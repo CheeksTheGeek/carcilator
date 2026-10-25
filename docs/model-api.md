@@ -218,3 +218,24 @@ Both blocks are checked against the tested source by `docs_embed_current_example
 
 See `carcilator_rt::main_support` (`run_main`): the time loop, `$finish` handling, exit codes
 and the `- file:line: Verilog $finish` message, mirroring `V3EmitCMain.cpp`.
+
+## System functions
+
+Methods on `Context` (generated code calls them; a testbench may too). Each is a port of the
+`verilated.cpp` function named in the module docs, tested against a recorded reference run
+(`crates/carcilator-rt/tests/sysfuncs.rs`, fixtures in `tests/fixtures/sys/`).
+
+| SystemVerilog | Carcilator |
+|---|---|
+| `$fopen(name, mode)` / `$fopen(name)` (MCD) | `fopen`, `fopen_mcd` (descriptors are Verilator's: first file `0x8000002c`, first MCD `1 << 30`) |
+| `$fclose`, `$fflush`, `$fseek`, `$ftell` | `fclose`, `fflush`/`fflush_all`, `fseek`, `ftell` |
+| `$fwrite`/`$fdisplay` | `fwrite` (bytes) / `fwritef` (format + args) |
+| `$fgetc`, `$ungetc`, `$feof`, `$ferror` | `fgetc`, `ungetc`, `feof`, `ferror` |
+| `$fgets`, `$fread` | `fgets_bits`, `fgets_string`, `fread` |
+| `$fscanf`, `$sscanf` | `fscanf`, `sscanf_bits`, `sscanf_str` with `scanf::ScanArg` targets |
+| `$test$plusargs`, `$value$plusargs` | `test_plusargs`, `value_plusargs`, `value_plusargs_str` |
+| `$readmemh/b`, `$writememh/b` | `readmem`, `writemem` (rows of `limbs(bits)` `u64`s) |
+| `$system` | `system` |
+
+Descriptor operations on closed or unknown descriptors return the failure value; Verilator
+dereferences a null `FILE*` for `$feof`/`$fgetc` there.

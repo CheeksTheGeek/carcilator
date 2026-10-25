@@ -14,11 +14,15 @@
 
 pub mod context;
 pub mod eval_loop;
+pub mod fileio;
 pub mod fmt;
 pub mod main_support;
 pub mod model;
 pub mod ops;
+pub mod plusargs;
 pub mod rand;
+pub mod readmem;
+pub mod scanf;
 pub mod timing;
 pub mod trigger;
 

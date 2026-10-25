@@ -8,14 +8,15 @@
 //!
 //! Differences from the C++ that are deliberate:
 //! * there is no global "current context"; every function takes the context explicitly;
-//! * output goes to a [`Sink`] so tests can capture it;
+//! * output goes to a [`Sink`] so tests can capture it; the default sink writes through C
+//!   stdio (`fwrite(stdout)`), the same stream `VL_PRINTF` and C DPI `printf` use, so
+//!   interleaving with foreign code matches Verilator;
 //! * `vl_fatal` ends in `std::process::exit(1)` ([`FatalAction::Exit`]) or, for tests, in a
 //!   panic carrying the printed `%Error` line ([`FatalAction::Panic`]);
 //! * the multithreaded message queue (`VL_*_MT`) is not needed yet, so the `_MT` entry
 //!   points are the plain ones.
 
 use crate::rand::{VlRng, pick_random_seed};
-use std::io::Write;
 
 /// `file:line` of the Verilog statement that triggered a report.
 #[derive(Clone, Copy, Debug)]
@@ -120,6 +121,8 @@ pub struct Context {
     pub threads: u32,
     /// `traceEverOn`: a model may be traced.
     pub trace_ever_on: bool,
+    pub(crate) files: crate::fileio::FileTable,
+    pub(crate) args_loaded: bool,
     pub(crate) rand_seed: i32,
     pub(crate) rng: VlRng,
     pub(crate) rng_valid: bool,
@@ -156,6 +159,8 @@ impl Context {
             out: Sink::Stdout,
             threads: 1,
             trace_ever_on: false,
+            files: crate::fileio::FileTable::new(),
+            args_loaded: false,
             rand_seed: 1,
             rng: VlRng::new(0),
             rng_valid: false,
@@ -190,9 +195,7 @@ impl Context {
     /// `VL_PRINTF`.
     pub fn print(&mut self, bytes: &[u8]) {
         match &mut self.out {
-            Sink::Stdout => {
-                let _ = std::io::stdout().lock().write_all(bytes);
-            }
+            Sink::Stdout => crate::fileio::c_stdout_write(bytes),
             Sink::Capture(v) => v.extend_from_slice(bytes),
         }
     }
@@ -246,7 +249,7 @@ impl Context {
     /// `Verilated::runFlushCallbacks`.
     pub fn flush(&mut self) {
         if let Sink::Stdout = self.out {
-            let _ = std::io::stdout().lock().flush();
+            crate::fileio::c_stdout_flush();
         }
     }
 
@@ -407,6 +410,7 @@ impl Context {
     /// options this skeleton supports: `seed`, `rand+reset`, `error+limit`, `quiet`,
     /// `noassert`-class flags that only affect later milestones are accepted and ignored.
     pub fn command_args<S: AsRef<str>>(&mut self, args: &[S]) {
+        self.args_loaded = true;
         for a in args {
             let a = a.as_ref().to_owned();
             self.command_arg_vl(&a);

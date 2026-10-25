@@ -1,0 +1,5 @@
+// comment
+0A1B2C  /* block
+ comment */ 000001 // trailing
+@3
+ff_ee_dd

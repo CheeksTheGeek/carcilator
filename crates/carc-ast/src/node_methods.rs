@@ -5,9 +5,9 @@
 //! Constructors that C++ spells `new AstX{fl, ...}` and that derive their `dtypep()`
 //! from the arguments take the [`DTypeTable`] explicitly (`v3Global.rootp()->typeTablep()`).
 
-use crate::{VEdgeType,
-    Ast, DTypeTable, NodeData, NodeId, NodeKind, VAccess, VBasicDTypeKwd, VNumRange, VSigning,
-    Visitor,
+use crate::{
+    Ast, DTypeTable, NodeData, NodeId, NodeKind, VAccess, VBasicDTypeKwd, VEdgeType, VNumRange,
+    VSigning, Visitor,
 };
 use carc_number::Number;
 use carc_util::FileLineId;
@@ -289,9 +289,7 @@ impl Ast {
                     8
                 }
             }
-            _ => self
-                .sub_dtypep(dt)
-                .map_or(1, |s| self.width_align_bytes(s)),
+            _ => self.sub_dtypep(dt).map_or(1, |s| self.width_align_bytes(s)),
         }
     }
 
@@ -313,9 +311,7 @@ impl Ast {
             NodeKind::UnpackArrayDType | NodeKind::PackArrayDType => {
                 self.elements_const(dt) * self.width_total_bytes(self.sub_dtypep(dt).unwrap())
             }
-            _ => self
-                .sub_dtypep(dt)
-                .map_or(1, |s| self.width_total_bytes(s)),
+            _ => self.sub_dtypep(dt).map_or(1, |s| self.width_total_bytes(s)),
         }
     }
 
@@ -431,7 +427,10 @@ impl Ast {
     /// `new AstVarRef{fl, varscp, access}` (V3AstInlines.h:192): `varp()` from the VarScope,
     /// dtype from the Var.
     pub fn new_var_ref_vscp(&mut self, fl: FileLineId, vscp: NodeId, access: VAccess) -> NodeId {
-        let varp = self.var_scope_data(vscp).varp.expect("VarScope without Var");
+        let varp = self
+            .var_scope_data(vscp)
+            .varp
+            .expect("VarScope without Var");
         let id = self.new_node(NodeKind::VarRef, fl);
         {
             let d = self.var_ref_data_mut(id);
@@ -506,11 +505,7 @@ impl Ast {
         } else if self.is_string_dtype(nodedtypep) {
             Number::from_str("")
         } else {
-            Number::with_value(
-                self.width(nodedtypep),
-                0,
-                self.width_sized(nodedtypep),
-            )
+            Number::with_value(self.width(nodedtypep), 0, self.width_sized(nodedtypep))
         };
         self.new_const_num(dt, fl, num)
     }
@@ -599,12 +594,7 @@ impl Ast {
     }
 
     /// `new AstConst{fl, String{}, text}`.
-    pub fn new_const_string(
-        &mut self,
-        dt: &mut DTypeTable,
-        fl: FileLineId,
-        text: &str,
-    ) -> NodeId {
+    pub fn new_const_string(&mut self, dt: &mut DTypeTable, fl: FileLineId, text: &str) -> NodeId {
         let id = self.new_node(NodeKind::Const, fl);
         self.const_data_mut(id).num = Number::from_str(text);
         let nd = dt.find_basic(self, fl, VBasicDTypeKwd::STRING);
@@ -655,7 +645,11 @@ impl Ast {
             d.decl_el_width = 1;
             d.width_const = bitwidth;
         }
-        let wm = if bitwidth_min != 0 { bitwidth_min } else { bitwidth };
+        let wm = if bitwidth_min != 0 {
+            bitwidth_min
+        } else {
+            bitwidth
+        };
         let nd = dt.find_bit_or_logic(self, fl, bitwidth, wm, VSigning::UNSIGNED, four);
         self.set_dtype(id, Some(nd));
         id
@@ -942,10 +936,7 @@ impl Ast {
                         && x.varp == y.varp
                 }
             }
-            NodeKind::Const => self
-                .const_data(a)
-                .num
-                .is_case_eq(&self.const_data(b).num),
+            NodeKind::Const => self.const_data(a).num.is_case_eq(&self.const_data(b).num),
             _ => true,
         }
     }
@@ -957,7 +948,12 @@ impl Ast {
     }
 
     /// `AstNode::sameTreeIter`.
-    pub fn same_tree_iter(&self, mut n1: Option<NodeId>, mut n2: Option<NodeId>, ign_next: bool) -> bool {
+    pub fn same_tree_iter(
+        &self,
+        mut n1: Option<NodeId>,
+        mut n2: Option<NodeId>,
+        ign_next: bool,
+    ) -> bool {
         loop {
             let (a, b) = match (n1, n2) {
                 (None, None) => return true,
@@ -1027,7 +1023,10 @@ impl Ast {
     }
 
     fn sen_tree_any(&self, id: NodeId, f: impl Fn(&Ast, NodeId) -> bool) -> bool {
-        let mut p = Some(self.op1p(id).expect("SENTREE without any SENITEMs under it"));
+        let mut p = Some(
+            self.op1p(id)
+                .expect("SENTREE without any SENITEMs under it"),
+        );
         while let Some(s) = p {
             if f(self, s) {
                 return true;
@@ -1090,5 +1089,123 @@ impl Ast {
             }
         }
         true
+    }
+}
+
+// ---------------------------------------------------------------------------------
+// Constructors used by V3Delayed / V3SharedTmps
+// ---------------------------------------------------------------------------------
+impl DTypeTable {
+    /// `AstTypeTable::findVoidDType` (V3AstNodes.cpp:4200).
+    pub fn find_void(&mut self, ast: &mut Ast, fl: FileLineId) -> NodeId {
+        if let Some(p) = ast.type_table_data(self.typetable).voidp {
+            return p;
+        }
+        let newp = ast.new_node(NodeKind::VoidDType, fl);
+        ast.set_dtype(newp, Some(newp));
+        ast.add_op1p(self.typetable, newp); // addTypesp
+        ast.type_table_data_mut(self.typetable).voidp = Some(newp);
+        newp
+    }
+
+    /// `new AstNBACommitQueueDType{fl, subDTypep, partial}` added to the type table
+    /// (V3AstNodeDType.h:1156; `typeTablep()->addTypesp`).
+    pub fn new_nba_commit_queue_dtype(
+        &mut self,
+        ast: &mut Ast,
+        fl: FileLineId,
+        sub_dtypep: NodeId,
+        partial: bool,
+    ) -> NodeId {
+        let id = ast.new_node(NodeKind::NBACommitQueueDType, fl);
+        {
+            let d = ast.nba_commit_queue_d_type_data_mut(id);
+            d.partial = partial;
+            d.sub_d_typep = Some(sub_dtypep);
+        }
+        ast.set_dtype(id, Some(id));
+        ast.add_op1p(self.typetable, id); // addTypesp
+        id
+    }
+}
+
+impl Ast {
+    /// `new AstVar{fl, type, name, dtypep}` (V3AstNodeOther.h:2450): `origName` is `name`.
+    pub fn new_var(
+        &mut self,
+        fl: FileLineId,
+        var_type: crate::VVarType,
+        name: &str,
+        dtypep: NodeId,
+    ) -> NodeId {
+        let id = self.new_node(NodeKind::Var, fl);
+        {
+            let d = self.var_data_mut(id);
+            d.name = name.to_string();
+            d.orig_name = name.to_string();
+            d.var_type = var_type;
+        }
+        self.set_dtype(id, Some(dtypep));
+        id
+    }
+
+    /// `new AstVarScope{fl, scopep, varp}` (V3AstNodeOther.h:2791): `trace` on, `dtypeFrom(varp)`.
+    pub fn new_var_scope(&mut self, fl: FileLineId, scopep: NodeId, varp: NodeId) -> NodeId {
+        let id = self.new_node(NodeKind::VarScope, fl);
+        {
+            let d = self.var_scope_data_mut(id);
+            d.scopep = Some(scopep);
+            d.varp = Some(varp);
+            d.trace = true;
+        }
+        self.dtype_from(id, varp);
+        id
+    }
+
+    /// `AstNode::shortName()` of a Var: the name with `__PVT__` removed (V3Ast.cpp:196).
+    pub fn var_short_name(&self, varp: NodeId) -> String {
+        self.var_data(varp).name.replace("__PVT__", "")
+    }
+
+    /// `new AstNot{fl, lhsp}` (`dtypeFrom(lhsp)`).
+    pub fn new_not(&mut self, fl: FileLineId, lhsp: NodeId) -> NodeId {
+        let id = self.new_node(NodeKind::Not, fl);
+        self.add_op1p(id, lhsp);
+        self.dtype_from(id, lhsp);
+        id
+    }
+
+    /// `new AstCMethodHard{fl, fromp, method}` (V3AstNodeExpr.h:834); callers set the dtype.
+    pub fn new_cmethod_hard(
+        &mut self,
+        fl: FileLineId,
+        fromp: NodeId,
+        method: crate::VCMethod,
+    ) -> NodeId {
+        let id = self.new_node(NodeKind::CMethodHard, fl);
+        self.add_op1p(id, fromp);
+        self.c_method_hard_data_mut(id).method = method;
+        id
+    }
+
+    /// `AstNodeExpr::makeStmt()`: wrap an expression in an `AstStmtExpr`.
+    pub fn make_stmt(&mut self, exprp: NodeId) -> NodeId {
+        let fl = self.fileline(exprp);
+        let id = self.new_node(NodeKind::StmtExpr, fl);
+        self.add_op1p(id, exprp);
+        id
+    }
+
+    /// `AstCStmt::add(const std::string&)`.
+    pub fn cstmt_add_text(&mut self, cstmtp: NodeId, text: &str) {
+        let fl = self.fileline(cstmtp);
+        let t = self.new_node(NodeKind::Text, fl);
+        self.text_data_mut(t).text = text.to_string();
+        self.add_op1p(cstmtp, t);
+    }
+
+    /// `AstSenTree::addSensesp`.
+    pub fn sen_tree_add_sensesp(&mut self, sentreep: NodeId, nodep: NodeId) {
+        self.add_op1p(sentreep, nodep);
     }
 }

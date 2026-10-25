@@ -8,7 +8,7 @@
 //! from the declaration's syntax.
 
 use super::*;
-use carc_ir::{ArgDir, DpiC, DpiImport, ImportId};
+use carc_ir::{ArgDir, DpiC, DpiExport, DpiImport, ImportId};
 use sv_lang::MethodFlags;
 
 /// The pieces of an `import "DPI-C"` header that slang's symbol does not expose.
@@ -104,6 +104,59 @@ impl<'d> P1<'d> {
         None
     }
 
+    /// Record every `export "DPI-C"` directive in `Design::exports`.
+    pub(super) fn collect_dpi_exports(&mut self) {
+        for ex in self.design.dpi_exports() {
+            let sub = ex.subroutine();
+            let c_name = ex.c_identifier();
+            let home = if let Some(&(pid, f)) = self.pkgs.funcs.get(&sub.id()) {
+                Some((Some(pid), None, f))
+            } else {
+                self.infos.iter().enumerate().find_map(|(di, i)| {
+                    i.funcs
+                        .get(&sub.id())
+                        .map(|&f| (None, Some(carc_ir::id::<DefId>(di)), f))
+                })
+            };
+            let Some((pkg, def, func)) = home else {
+                self.note(format!(
+                    "Unsupported in carcilator: DPI export '{c_name}' of '{}' (not found in a representative instance)",
+                    sub.name()
+                ));
+                continue;
+            };
+            let mut arg_c = Vec::new();
+            let mut arg_names = Vec::new();
+            let mut dirs = Vec::new();
+            for a in sub.subroutine_arguments() {
+                let Some(t) = a.declared_type().or_else(|| a.value_type()) else {
+                    continue;
+                };
+                arg_c.push(dpi_class(&t));
+                arg_names.push(carc_ir::Symbol::new(a.name()));
+                dirs.push(match a.formal_argument_direction() {
+                    sv_lang::ArgumentDirection::In => ArgDir::Input,
+                    sv_lang::ArgumentDirection::Out => ArgDir::Output,
+                    sv_lang::ArgumentDirection::InOut => ArgDir::Inout,
+                    sv_lang::ArgumentDirection::Ref => ArgDir::Ref,
+                });
+            }
+            let ret_c = sub
+                .subroutine_return_type()
+                .map_or(DpiC::Void, |t| dpi_class(&t));
+            self.out.exports.push(DpiExport {
+                c_name: carc_ir::Symbol::new(&c_name),
+                pkg,
+                def,
+                func,
+                arg_c,
+                ret_c,
+                arg_names,
+                dirs,
+            });
+        }
+    }
+
     /// Register `m` when it is a DPI import; its calls then lower to `Op::DpiCall`.
     pub(super) fn register_dpi_import(&mut self, m: &SSym<'d>) {
         if !m.subroutine_flags().contains(MethodFlags::DPI_IMPORT) {
@@ -138,6 +191,7 @@ impl<'d> P1<'d> {
         };
         let mut args = Vec::new();
         let mut arg_c = Vec::new();
+        let mut names = Vec::new();
         let mut dirs = Vec::new();
         for a in m.subroutine_arguments() {
             let Some(t) = a.declared_type().or_else(|| a.value_type()) else {
@@ -145,6 +199,7 @@ impl<'d> P1<'d> {
             };
             let four = self.mode.keep4(true);
             arg_c.push(dpi_class(&t));
+            names.push(carc_ir::Symbol::new(a.name()));
             match lower_type(&mut self.out.types, &t, four, &self.classes.table) {
                 Ok(t) => args.push(t),
                 Err(e) => {
@@ -165,6 +220,7 @@ impl<'d> P1<'d> {
         let mut imp = DpiImport::new(carc_ir::Symbol::new(&name), args, ret);
         imp.dirs = dirs;
         imp.arg_c = arg_c;
+        imp.arg_names = names;
         imp.ret_c = ret_c;
         imp.pure_fn = hdr.pure_fn;
         imp.context = m.subroutine_flags().contains(MethodFlags::DPI_CONTEXT);

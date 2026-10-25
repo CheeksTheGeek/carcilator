@@ -1001,6 +1001,7 @@ fn elaborate_in(
             p.out.tops.push(i);
         }
     }
+    p.collect_dpi_exports();
     // Global precision: the finest of the definitions (default 1ps).
     let prec = p
         .out

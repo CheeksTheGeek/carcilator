@@ -156,6 +156,9 @@ pub struct DpiImport {
     /// C class of the return value.
     #[serde(default)]
     pub ret_c: DpiC,
+    /// Formal argument names (for the generated `<prefix>__Dpi.h`; may be empty).
+    #[serde(default)]
+    pub arg_names: Vec<Symbol>,
 }
 
 impl DpiImport {
@@ -171,6 +174,7 @@ impl DpiImport {
             is_task: false,
             arg_c: Vec::new(),
             ret_c: DpiC::Other,
+            arg_names: Vec::new(),
         }
     }
 }
@@ -186,6 +190,18 @@ pub struct DpiExport {
     pub def: Option<DefId>,
     /// The function.
     pub func: FuncId,
+    /// C class of each argument (empty: not recorded).
+    #[serde(default)]
+    pub arg_c: Vec<DpiC>,
+    /// C class of the return value.
+    #[serde(default)]
+    pub ret_c: DpiC,
+    /// Formal argument names.
+    #[serde(default)]
+    pub arg_names: Vec<Symbol>,
+    /// Direction of each argument.
+    #[serde(default)]
+    pub dirs: Vec<crate::body::ArgDir>,
 }
 
 /// A class (spec section 9, "Classes"). Parameterized classes are elaborated specializations: each

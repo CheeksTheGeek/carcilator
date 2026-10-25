@@ -438,7 +438,7 @@ impl<'a> Fast<'a> {
                     } else {
                         format!("(({base}) >> {l})")
                     };
-                    conv(&sh, root_w - *l as u32, w)
+                    conv(&sh, root_w, w)
                 } else {
                     format!("(selb({base} as u128, {root_w}, {l}, {w}) as {})", ty(w))
                 }

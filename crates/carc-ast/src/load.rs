@@ -1196,36 +1196,12 @@ impl<'a> Loader<'a> {
                 cur.s = "";
                 data_mut!(self.ast, id, Text).text = t;
             }
-            NodeKind::ScopeName => {
-                // AstScopeName::dump: [DPIEX] [FMT] [SELFREL] scopeAttr="..." scopeEntr="..."
-                let d = data_mut!(self.ast, id, ScopeName);
-                flags!(cur, d; " [DPIEX]" => dpi_export, " [FMT]" => for_format,
-                    " [SELFREL]" => self_relative);
-                cur.expect(" scopeAttr=\"")?;
-                let attr = cur.until('"')?.to_string();
-                cur.expect(" scopeEntr=\"")?;
-                let entr = cur.until('"')?.to_string();
-                let d = data_mut!(self.ast, id, ScopeName);
-                d.scope_attr = attr;
-                d.scope_entr = entr;
-            }
             NodeKind::SFormatArg => {
                 // AstSFormatArg::dump: ` [<VFormatAttr ascii>]` (one character)
                 cur.expect(" [")?;
                 let a = cur.until(']')?;
                 data_mut!(self.ast, id, SFormatArg).format_attr =
                     crate::data::VFormatAttr(a.chars().next().map_or(0, |c| c as u32));
-            }
-            NodeKind::Time | NodeKind::TimeD => {
-                // AstTime::dump: ` <timescale>` (e.g. ` 1ps`)
-                cur.expect(" ")?;
-                let w = cur.word();
-                let ts = VTimescale::from_ascii(w).ok_or("bad Time timeunit")?;
-                match &mut self.ast.data[id.index()] {
-                    NodeData::Time(d) => d.timeunit = ts,
-                    NodeData::TimeD(d) => d.timeunit = ts,
-                    _ => unreachable!("kind checked by match"),
-                }
             }
             NodeKind::Triggered => {
                 cur.expect(" indices=")?;

@@ -1744,6 +1744,11 @@ impl<'d> Interp<'d> {
                     }
                 }
             }
+            // Statically scheduled units do not run before the active region: run the
+            // constant ones now so the other processes (pass 1) see the constants.
+            while pass == 0 && !self.pending_static.is_empty() {
+                self.run_static_one()?;
+            }
         }
         Ok(())
     }

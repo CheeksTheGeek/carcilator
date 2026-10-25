@@ -9,6 +9,7 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+carc-options.workspace = true
 
 [lib]
 name = "carcilator"

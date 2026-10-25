@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Compile the design with slang's driver.
+//!
+//! Include semantics follow Verilator (recon/06 `--relative-includes`): an include name
+//! resolves against the current directory first and then the `-I` directories; only with
+//! `--relative-includes` is the including file's directory searched first. slang's default
+//! is the opposite (file-relative first), so unless the flag is given slang's local lookup
+//! is disabled (`--disable-local-includes`) and `.` is searched first.
+
+use std::path::Path;
+
+use carc_options::options::Options;
+use carc_util::{Diag, FileLineId, Severity};
+use sv_lang::Driver;
+
+use crate::diag_router::DiagRouter;
+use crate::routing_table;
+
+/// slang `--std` value for a Verilator `--language` name.
+fn slang_std(language: &str) -> &'static str {
+    match language {
+        "1364-1995" | "1364-2001" | "1364-2005" => "1364-2005",
+        "1800-2005" | "1800-2009" | "1800-2012" | "1800-2017" => "1800-2017",
+        _ => "1800-2023",
+    }
+}
+
+/// The slang argument vector (without a program name) for `opts`.
+pub fn driver_args(opts: &Options, diag: &Diag) -> Vec<String> {
+    let mut a: Vec<String> = Vec::new();
+    let mut push = |s: &str| a.push(s.to_string());
+
+    push("--std");
+    push(slang_std(&opts.default_language));
+
+    if !opts.relative_includes {
+        push("--disable-local-includes");
+    }
+    // Verilator searches the current directory before any -I directory.
+    push("-I");
+    push(".");
+    for d in &opts.incdirs {
+        push("-I");
+        push(d);
+        // Verilator also looks for `module x` in files `x.<ext>` of every include directory.
+        push("-y");
+        push(d);
+    }
+    for d in &opts.incdir_fallbacks {
+        push("-I");
+        push(d);
+    }
+    for ext in &opts.lib_exts {
+        push("-Y");
+        push(ext);
+    }
+    for f in &opts.libraries {
+        push("-v");
+        push(f);
+    }
+    for (name, value) in &opts.defines {
+        push("-D");
+        if value.is_empty() {
+            push(name);
+        } else {
+            push(&format!("{name}={value}"));
+        }
+    }
+    for name in &opts.undefines {
+        push("-U");
+        push(name);
+    }
+    if !opts.top_module.is_empty() {
+        push("--top");
+        push(&opts.top_module);
+    }
+    for (name, value) in &opts.params {
+        push("-G");
+        push(&format!("{name}={value}"));
+    }
+
+    // slang only issues most lint diagnostics when asked; ask for each one whose
+    // Verilator code is enabled, and let `Diag` decide what prints.
+    let mut seen = std::collections::BTreeSet::new();
+    for r in routing_table::ROUTES {
+        if let Some(opt) = r.slang.option_name()
+            && !diag.warn_is_off(r.code)
+            && seen.insert(opt)
+        {
+            push(&format!("-W{opt}"));
+        }
+    }
+
+    for f in &opts.files {
+        push(f);
+    }
+    a
+}
+
+/// Compile `opts.files` with slang and route every diagnostic into `diag`.
+///
+/// Returns `None` when nothing could be compiled (no input files, a missing file,
+/// rejected arguments, or slang's freeze failing); the reason is already in `diag`.
+/// A design with source errors still comes back as `Some`: callers check
+/// `diag.error_count()` / `diag.exit_if_errors()` (design: slang errors exit 1).
+pub fn compile(opts: &Options, diag: &mut Diag) -> Option<sv_lang::Design> {
+    if opts.files.is_empty() {
+        // Verilator: V3Options.cpp:1177
+        diag.emit(
+            Severity::Fatal,
+            None,
+            FileLineId::NONE,
+            "verilator: No input Verilog file specified on command line, \
+             see 'verilator --help' for more information",
+        );
+        return None;
+    }
+    let mut missing = false;
+    for f in &opts.files {
+        if !Path::new(f).is_file() {
+            // Verilator: V3PreProc.cpp:865 `V3PreProcImp::openFile`
+            diag.emit(
+                Severity::Error,
+                None,
+                FileLineId::NONE,
+                &format!("File not found: {f}"),
+            );
+            missing = true;
+        }
+    }
+    if missing {
+        return None;
+    }
+
+    let args = driver_args(opts, diag);
+    let mut driver = match Driver::from_args(args) {
+        Ok(d) => d,
+        Err(e) => {
+            diag.emit(
+                Severity::Error,
+                None,
+                FileLineId::NONE,
+                &format!("slang rejected the command line: {e}"),
+            );
+            return None;
+        }
+    };
+    let design = match driver.compile() {
+        Ok(d) => d,
+        Err(e) => {
+            diag.emit(
+                Severity::Error,
+                None,
+                FileLineId::NONE,
+                &format!("slang elaboration failed: {e}"),
+            );
+            return None;
+        }
+    };
+    DiagRouter::route(&design, diag);
+    Some(design)
+}

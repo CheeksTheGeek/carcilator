@@ -10,3 +10,6 @@ authors.workspace = true
 
 [dependencies]
 sv-lang.workspace = true
+sv-lang-kinds.workspace = true
+carc-util.workspace = true
+carc-options.workspace = true

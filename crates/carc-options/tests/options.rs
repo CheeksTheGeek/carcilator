@@ -2,7 +2,7 @@
 //! Tests for the Verilator-compatible command-line parser
 //! (`V3Options::parseOptsList` / `V3OptionParser`).
 
-use carcilator::options::Options;
+use carc_options::options::Options;
 use std::fs;
 use std::path::PathBuf;
 
@@ -218,9 +218,9 @@ fn env_substitution_in_file_names() {
     assert_eq!(
         o.files,
         vec![
-            "carcilator/a.v".to_string(),
-            "carcilator/b.v".to_string(),
-            "carcilator/c.v".to_string(),
+            "carc-options/a.v".to_string(),
+            "carc-options/b.v".to_string(),
+            "carc-options/c.v".to_string(),
             "$NO_SUCH_VAR_Q/d.v".to_string(),
         ]
     );
@@ -696,7 +696,7 @@ fn early_exit_options() {
     );
     assert_eq!(
         parse("--getenv CARGO_PKG_NAME").early_exit.as_deref(),
-        Some("carcilator\n")
+        Some("carc-options\n")
     );
     // Parsing stops at the early exit: later bad options are never seen.
     assert!(Options::parse(&args("--version --bogus")).is_ok());
@@ -722,7 +722,7 @@ fn timescale_and_misc_values() {
 
 #[test]
 fn option_table_is_sorted_and_unique() {
-    let names = carcilator::optparse::option_names();
+    let names = carc_options::optparse::option_names();
     let mut sorted = names.clone();
     sorted.sort();
     sorted.dedup();

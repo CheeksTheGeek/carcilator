@@ -119,6 +119,7 @@ pub struct Context {
     pub(crate) rand_seed: i32,
     pub(crate) rng: VlRng,
     pub(crate) rng_valid: bool,
+    start: std::time::Instant,
 }
 
 impl Default for Context {
@@ -152,6 +153,7 @@ impl Context {
             rand_seed: 1,
             rng: VlRng::new(0),
             rng_valid: false,
+            start: std::time::Instant::now(),
         }
     }
 
@@ -187,6 +189,47 @@ impl Context {
             }
             Sink::Capture(v) => v.extend_from_slice(bytes),
         }
+    }
+
+    /// `VerilatedContext::timeWithUnitString` (`verilated.cpp:3428`).
+    pub fn time_with_unit_string(&self) -> String {
+        timescaled_double(self.sim_time_in_units(), TimescaleFmt::Plain)
+    }
+
+    fn sim_time_in_units(&self) -> f64 {
+        self.time as f64
+            * crate::fmt::time_multiplier(self.time_unit)
+            * crate::fmt::time_multiplier(self.time_precision - self.time_unit)
+    }
+
+    /// `VerilatedContext::statsPrintSummary` (`verilated.cpp:3795`). The memory and cpu
+    /// figures are approximations (wall-clock for cpu, zero MB).
+    pub fn stats_print_summary(&mut self) {
+        if self.quiet {
+            return;
+        }
+        let name = format!(
+            "- S i m u l a t i o n   R e p o r t: Verilator {}\n",
+            env!("CARGO_PKG_VERSION")
+        );
+        self.print(name.as_bytes());
+        let endwhy = if self.got_error {
+            "$stop"
+        } else if self.got_finish {
+            "$finish"
+        } else {
+            "end"
+        };
+        let wall = self.start.elapsed().as_secs_f64();
+        let simtime = self.time_with_unit_string();
+        let perf = timescaled_double(
+            if wall != 0.0 { self.sim_time_in_units() / wall } else { 0.0 },
+            TimescaleFmt::Perf,
+        );
+        let l1 = format!("- Verilator: {endwhy} at {simtime}; walltime {wall:.3} s; speed {perf}/s\n");
+        self.print(l1.as_bytes());
+        let l2 = format!("- Verilator: cpu {wall:.3} s on 1 threads; allocated 0 MB\n");
+        self.print(l2.as_bytes());
     }
 
     /// `Verilated::runFlushCallbacks`.
@@ -431,5 +474,37 @@ impl Context {
             fail(self, "");
         }
         Some(v)
+    }
+}
+
+enum TimescaleFmt {
+    /// `"%0.0f%s"`.
+    Plain,
+    /// `"%0.3f %s"`.
+    Perf,
+}
+
+/// `vl_timescaled_double` (`verilated.cpp:3126`).
+fn timescaled_double(value: f64, fmt: TimescaleFmt) -> String {
+    let (suffix, scaled) = if value >= 1e0 {
+        ("s", value)
+    } else if value >= 1e-3 {
+        ("ms", value * 1e3)
+    } else if value >= 1e-6 {
+        ("us", value * 1e6)
+    } else if value >= 1e-9 {
+        ("ns", value * 1e9)
+    } else if value >= 1e-12 {
+        ("ps", value * 1e12)
+    } else if value >= 1e-15 {
+        ("fs", value * 1e15)
+    } else if value >= 1e-18 {
+        ("as", value * 1e18)
+    } else {
+        ("s", value)
+    };
+    match fmt {
+        TimescaleFmt::Plain => format!("{scaled:.0}{suffix}"),
+        TimescaleFmt::Perf => format!("{scaled:.3} {suffix}"),
     }
 }

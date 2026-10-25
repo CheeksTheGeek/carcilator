@@ -278,6 +278,38 @@ impl Context {
         VlRng::new(self.seed_xor(scope_hash, salt)).rand64() & mask_u64(obits)
     }
 
+    /// `VL_SCOPED_RAND_RESET_W` (`verilated.cpp:610`): fills `out` (`VL_WORDS_I(obits)` words).
+    pub fn scoped_rand_reset_w(&self, obits: u32, out: &mut [u32], scope_hash: u64, salt: u64) {
+        let words = obits.div_ceil(32) as usize;
+        if self.rand_reset == 0 {
+            out[..words].fill(0);
+        } else if self.rand_reset == 1 {
+            out[..words].fill(!0);
+        } else {
+            let mut rng = VlRng::new(self.seed_xor(scope_hash, salt));
+            for w in &mut out[..words] {
+                *w = rng.rand64() as u32;
+            }
+        }
+        out[words - 1] &= mask_e(obits);
+    }
+
+    /// `VL_SCOPED_RAND_RESET_ASSIGN_W`.
+    pub fn scoped_rand_reset_assign_w(
+        &self,
+        obits: u32,
+        out: &mut [u32],
+        scope_hash: u64,
+        salt: u64,
+    ) {
+        let words = obits.div_ceil(32) as usize;
+        let mut rng = VlRng::new(self.seed_xor(scope_hash, salt));
+        for w in &mut out[..words - 1] {
+            *w = rng.rand64() as u32;
+        }
+        out[words - 1] = (rng.rand64() as u32) & mask_e(obits);
+    }
+
     /// `randSeed() ^ scopeHash ^ salt` with the C++ int-to-uint64 sign extension.
     #[inline]
     fn seed_xor(&self, scope_hash: u64, salt: u64) -> u64 {
@@ -293,4 +325,58 @@ fn mask_u32(bits: u32) -> u32 {
 #[inline]
 fn mask_u64(bits: u32) -> u64 {
     if bits >= 64 { !0 } else { (1u64 << bits) - 1 }
+}
+
+/// `VL_MASK_E`: mask of the valid bits in the most significant word of an `obits` value.
+#[inline]
+fn mask_e(obits: u32) -> u32 {
+    let rem = obits & 31;
+    if rem == 0 { !0 } else { (1u32 << rem) - 1 }
+}
+
+/// `VL_MURMUR64_HASH` (`verilated.cpp:2234`): MurmurHash64A with seed 0. Used for
+/// `__VscopeHash` and the per-variable `--x-initial` salts (`VString::hashMurmur`).
+pub fn murmur64_hash(key: &str) -> u64 {
+    const M: u64 = 0xc6a4_a793_5bd1_e995;
+    const R: u32 = 47;
+    let bytes = key.as_bytes();
+    let len = bytes.len();
+    let mut h: u64 = (len as u64).wrapping_mul(M);
+    let mut chunks = bytes.chunks_exact(8);
+    for c in &mut chunks {
+        let mut k = u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]);
+        k = k.wrapping_mul(M);
+        k ^= k >> R;
+        k = k.wrapping_mul(M);
+        h ^= k;
+        h = h.wrapping_mul(M);
+    }
+    let rest = chunks.remainder();
+    if !rest.is_empty() {
+        for (i, b) in rest.iter().enumerate() {
+            h ^= u64::from(*b) << (8 * i);
+        }
+        h = h.wrapping_mul(M);
+    }
+    h ^= h >> R;
+    h = h.wrapping_mul(M);
+    h ^= h >> R;
+    h
+}
+
+#[cfg(test)]
+mod murmur_tests {
+    use super::murmur64_hash;
+
+    #[test]
+    fn matches_reference_salt() {
+        // Reference Verilator emitted `VL_SCOPED_RAND_RESET_Q(64, ..., 6593275025263168747ULL)`
+        // for `alu.lfsr`.
+        assert_eq!(murmur64_hash("alu.lfsr"), 6593275025263168747);
+    }
+
+    #[test]
+    fn empty_string() {
+        assert_eq!(murmur64_hash(""), 0);
+    }
 }

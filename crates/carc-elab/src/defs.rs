@@ -684,6 +684,9 @@ impl<'d> P1<'d> {
                     }
                     if is_net && (m.initializer().is_some() || info.port_inits.contains_key(&v)) {
                         info.items.push(Item::NetInit(*m, v));
+                        if !crate::prim::pair_is_default(&m.net_drive_strength()) {
+                            self.tristate = true;
+                        }
                     }
                 }
                 YK::Parameter => {
@@ -1813,6 +1816,10 @@ fn lower_item<'d>(
         Item::Cont(s) => {
             let b = BodyBuilder::new(types);
             let mut lw = Lower::new(cx, b);
+            let ds = s.continuous_assign_drive_strength();
+            if !crate::prim::pair_is_default(&ds) {
+                lw.cx.drive = Some(crate::prim::drive_of(&ds));
+            }
             if let Some(a) = s.continuous_assign_assignment() {
                 lw.cont_assign(a, s.continuous_assign_delay());
             }
@@ -1822,6 +1829,10 @@ fn lower_item<'d>(
         Item::NetInit(s, v) => {
             let b = BodyBuilder::new(types);
             let mut lw = Lower::new(cx, b);
+            let ds = s.net_drive_strength();
+            if !crate::prim::pair_is_default(&ds) {
+                lw.cx.drive = Some(crate::prim::drive_of(&ds));
+            }
             let port_init = lw.cx.info().port_inits.get(&v).copied();
             if let Some(init) = s.initializer().or(port_init) {
                 if let Some(d) = s.net_delay() {

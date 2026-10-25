@@ -237,3 +237,19 @@
 - Pure continuous logic is settled before time-0 `initial` blocks run, matching V3Sched `createSettle`.
 - An open input (`.i()`) takes the port default value and `unconnected_drive pull0/pull1` drives
   unconnected inputs (IEEE 1800-2023 23.3.3.2, 22.8; slang supplies the setting per definition).
+
+## Gate and UDP primitives (lane v2-elab6, `crates/carc-elab/src/prim.rs`)
+- Gates lower to continuous drivers of their output connections; Verilator's V3Tristate/V3Gate
+  rewrite them to `assign`s the same way. `rnmos`/`rpmos`/`rcmos` only reduce the drive strength by
+  one level, the `tran` family (`tran`, `tranif0/1`, `rtran*`) is Unsupported (bidirectional net
+  merging has no CIR form), and a gate delay uses the first (rise) value only.
+- Combinational UDP: one priority mux over the table, the last matching row winning, unmatched
+  inputs giving `x` (resolved by `--x-assign` in two-state mode); `V3Udp.cpp:1-265` emits one `if`
+  per row in file order and drops rows containing `x` inputs, which the four-state `===` match
+  here keeps.
+- Sequential UDP: a hidden state variable plus the previous value of each input, one implicitly
+  sensitive process (NBA when the table has an edge cell, blocking otherwise, as V3Udp.cpp picks
+  `always @(edge)` vs `always @*`) and a continuous driver of the output from the state. A `-`
+  output keeps the state; an unmatched row also keeps it (the LRM would give `x`).
+- `inout` ports connected to a bit-select or part-select cannot alias storage; they stay
+  Unsupported (`t_strength_buf_not`, `t_tri_array_*`, `t_tri_various`).

@@ -1291,6 +1291,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
             EK::Conversion => self.conversion(e, t, ty),
             EK::NullLiteral => self.b.konst(ty, Const::Null),
+            EK::RealLiteral if e.real_literal_value().is_some() => {
+                self.b.konst(ty, Const::Real(e.real_literal_value().unwrap_or(0.0)))
+            }
             // A literal slang gave no constant value (a gate delay `#3`).
             EK::IntegerLiteral
                 if e.integer_literal_value()

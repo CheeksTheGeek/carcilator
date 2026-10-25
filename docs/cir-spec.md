@@ -1,0 +1,270 @@
+# CIR: Carcilator IR (draft 1, 2026-10-25)
+
+CIR is the single internal representation between slang and code generation (`docs/design-v2.md` §3.1).
+This document fixes its shape. It is reviewed against representative `test_regress` designs before
+implementation (plan task V2-2).
+
+## 1. Principles
+
+1. **slang decides semantics, CIR records them.**
+   - Every type, width, signedness and constant comes from slang's frozen `Design`.
+   - CIR never re-derives widths.
+   - Implicit conversions are explicit ops, because slang's `Conversion` nodes map one-to-one.
+2. **One body form for all behaviour.** Continuous assigns, `always_*`, `initial`, `final`, functions,
+   tasks and assertion bodies are all an SSA control-flow graph (CFG).
+   - "Combinational graph", "clock domains" and "arcs" are analyses (views) over bodies.
+   - They are not separate representations, so every optimisation sees one IR.
+3. **Places vs values.** Storage is addressed by *places*: variables, elements, slices and fields.
+   - Places are read into SSA *values* and written from them.
+   - Writes carry their scheduling kind (blocking, non-blocking, force, release, procedural assign).
+   - This keeps the IEEE region semantics explicit in the IR.
+4. **Per Definition, not per instance.** A Definition is one unique elaborated body (module, interface
+   or program, with its parameter values). Instances form a tree that references Definitions.
+   - Each Definition compiles once.
+   - Cross-instance references are explicit and resolved to (instance path, variable).
+5. **Arena plus typed ids, plain enums.** No global mutable tree. Every Definition is an independent arena.
+   - Passes take `&Definition` / `&mut Definition`, so they run in parallel across Definitions.
+   - The node set is small: about 60 operation kinds in total, against Verilator's 496.
+
+## 2. Top level
+
+```rust
+pub struct Design {
+    pub types: TypeTable,                 // interned, shared, immutable after elab
+    pub defs: IndexVec<DefId, Definition>,
+    pub packages: IndexVec<PkgId, Package>,   // package-scope vars + functions (a Definition-like body)
+    pub classes: IndexVec<ClassId, Class>,
+    pub insts: IndexVec<InstId, Instance>,     // the elaborated hierarchy
+    pub tops: Vec<InstId>,
+    pub timescale: TimeScale,                  // global precision; per-def units in Definition
+    pub files: SourceMap,                      // file table for SrcLoc
+}
+pub struct Instance {
+    pub name: Symbol,                // instance name (for %m, hierarchy, tracing)
+    pub def: DefId,
+    pub parent: Option<InstId>,
+    pub children: Vec<InstId>,       // in declaration order
+    pub ports: Vec<PortBinding>,     // one per port of def, in port order
+    pub loc: SrcLoc,
+}
+pub enum PortBinding {
+    /// Input or output: a continuous connection between a parent-side place/expression and the
+    /// child port var. Direction and width conversion are explicit in `conn` (a parent-side body).
+    Connect { port: VarId, conn: BodyId /* in the parent's definition */ },
+    /// inout / ref / interface: the child port aliases parent storage (net merge or reference).
+    Alias { port: VarId, target: HierPlace },
+    Unconnected { port: VarId },
+}
+```
+
+`Definition`:
+
+```rust
+pub struct Definition {
+    pub name: Symbol, pub kind: DefKind /* Module | Interface | Program */,
+    pub time_unit: TimeUnit, pub time_precision: TimeUnit,
+    pub vars: IndexVec<VarId, Var>,            // ports, nets, variables, params (as consts), memories
+    pub procs: IndexVec<ProcId, Process>,
+    pub funcs: IndexVec<FuncId, Func>,
+    pub bodies: IndexVec<BodyId, Body>,        // every CFG lives here
+    pub modports: Vec<Modport>,                // interfaces only
+    pub loc: SrcLoc,
+}
+pub struct Var {
+    pub name: Symbol, pub ty: TypeId,
+    pub kind: VarKind,     // Port{dir} | Net{kind: NetKind, resolution: Resolution} | Variable{lifetime}
+                           // | Param{value: Const} | Genvar-free (genvars are elaborated away)
+    pub init: Option<BodyId>,                  // declaration initializer (static: time 0 semantics)
+    pub attrs: VarAttrs,   // public, tracing on/off, split_var, isolate... (from metacomments/.vlt)
+    pub loc: SrcLoc,
+}
+pub struct Process {
+    pub kind: ProcKind,    // ContAssign | Initial | Final | Always | AlwaysComb | AlwaysLatch | AlwaysFF
+    pub sens: Sensitivity, // explicit event list, implicit (@*, always_comb: computed read set), or none
+    pub body: BodyId,
+    pub loc: SrcLoc,
+}
+```
+
+## 3. Types
+
+Interned (`TypeId`), shared by all definitions:
+
+| Kind | Fields | Notes |
+|---|---|---|
+| `Bits` | width, signed, four_state | every integral and packed type lowers here; packed structs, unions and arrays keep a **view** (field and dimension map) for `Field`/`Index` places and tracing |
+| `Real`, `ShortReal`, `RealTime` | | |
+| `String`, `Chandle`, `Event` | | |
+| `Unpacked` | elem, dims: `[Range]` | fixed-size unpacked arrays; memories |
+| `Dynamic`, `Queue { bound }`, `Assoc { key }` | elem | |
+| `Struct` / `Union` (unpacked) | fields `(name, TypeId)` | |
+| `Class` | `ClassId` | handle type |
+| `Enum` | base `Bits`, items `(name, Const)` | values for `%p`/`.name()`; arithmetic uses the base |
+| `Void`, `Null` | | |
+
+`four_state` comes from slang (`logic`/`reg`/nets are four-state, `bit`/`int` two-state). The `--two-state`
+default lowering (design-v2 §3.2) is a pass that rewrites types and ops. It is not a front-end decision.
+
+## 4. Bodies (SSA CFG)
+
+```rust
+pub struct Body {
+    pub blocks: IndexVec<BlockId, Block>,
+    pub values: IndexVec<ValueId, ValueDef>,    // type + defining op + loc
+    pub locals: IndexVec<LocalId, Local>,       // automatic variables and temporaries (places)
+    pub entry: BlockId,
+    pub params: Vec<LocalId>,                   // functions/tasks: arguments by direction
+}
+pub struct Block { pub ops: Vec<ValueId /* op results, in order */>, pub term: Terminator }
+```
+
+- **SSA:** values are defined once and blocks take no arguments.
+- **Mutable locals.** Automatic variables and the loop variables of `for`/`foreach` are `Local` places,
+  written and read by ops. A later pass promotes locals to SSA where profitable. The front end stays
+  simple, and the IR still supports full SSA optimisation.
+
+### 4.1 Places
+
+```rust
+pub enum Place {
+    Var(VarId),                         // this definition's storage
+    Local(LocalId),                     // body-local
+    Hier(HierPath, VarId),              // cross-module reference (resolved instance path relative/absolute)
+    Pkg(PkgId, VarId),
+    ClassField(ValueId /*handle*/, FieldId),
+    Index(Box<Place>, ValueId),         // unpacked element, or packed dim (bit/word select)
+    Slice(Box<Place>, ValueId /*lsb*/, u32 /*width*/, SliceDir),  // part-select, +: / -:
+    Field(Box<Place>, u32),             // struct/union member
+    Concat(Vec<Place>),                 // {a, b} = ... lvalue concatenation
+}
+```
+
+Out-of-range index semantics (reads give X/0; writes are dropped) are part of `Index`/`Slice`.
+
+### 4.2 Ops (value-producing or effectful), about 60 kinds
+
+- **Storage**
+  - `Read(Place)`.
+  - `Write { place, value, kind }`, where `kind` is one of `Blocking`, `NonBlocking { delay: Option<ValueId> }`,
+    `Force`, `Release`, `ProcAssign`, or `ProcDeassign`.
+- **Constants:** `Const(Const)`, holding a `carc-number`-backed bitvector, a real, a string, or an
+  aggregate literal.
+- **Bitvector arithmetic:** `Add Sub Mul Div Mod Pow Neg`, with signedness from the operand types.
+- **Bitwise and reduction:** `And Or Xor Not Xnor RedAnd RedOr RedXor`.
+- **Shifts:** `Shl Shr AShr`. The shift amount is any width, with LRM semantics.
+- **Comparisons:**
+  - `Eq Ne CaseEq CaseNe WildEq WildNe`;
+  - `Lt Le Gt Ge`, signed or unsigned per the operand types;
+  - `Inside(value, ranges)`.
+- **Logical:** `LogAnd LogOr LogNot LogImpl LogEquiv`.
+- **Bit layout:**
+  - `Concat(Vec)`, `Replicate(value, n)`;
+  - `Extract(value, lsb: ValueId, width)` (a dynamic part-select on a value);
+  - `ZExt SExt Trunc`, `Mux(cond, a, b)` (`?:` with LRM X-merge).
+- **Real and string:**
+  - real arithmetic, comparisons and math functions;
+  - conversions `IntToReal RealToInt BitsToReal RealToBits`;
+  - string ops (`len`, `substr`, compare, concat, `toupper`, `atoi`, ...).
+- **Aggregates:** element/size/method intrinsics for queues, dynamic arrays and associative arrays;
+  `New` (class or array).
+- **Calls:**
+  - `Call(FuncId | PkgFunc | Method, args)`;
+  - `SysCall(SysFn, args)`. `SysFn` is a closed enum: `$display` family (with a pre-parsed format),
+    `$time`, `$random`, `$urandom`, `$readmem*`, `$fopen`, `$fwrite`, `$finish`, `$stop`, `$clog2`, ...;
+  - `Dpi(ImportId, args)`.
+- **Events:** `Trigger(event place)` and `NbTrigger`.
+- **Assertions:** `AssertImmediate { kind, cond, pass: BlockId, fail: BlockId }`. Concurrent assertions
+  are lowered by `carc-elab` into processes (sampled values plus a state machine), as their own phase.
+
+### 4.3 Terminators
+
+```rust
+pub enum Terminator {
+    Jump(BlockId),
+    Branch { cond: ValueId, then_: BlockId, else_: BlockId, x_is: XBranch /* LRM: x/z -> else */ },
+    Switch { value, cases: Vec<(CaseLabel, BlockId)>, default: BlockId,
+             mode: CaseMode /* case | casez | casex | inside */, check: UniqPrio /* unique|priority|none */ },
+    Return(Option<ValueId>),
+    // Suspension points: only in processes/tasks; make the body a coroutine.
+    Delay { amount: ValueId, resume: BlockId },
+    Wait  { event: EventExpr, resume: BlockId },       // @(posedge a or b iff c), named events, @*
+    WaitCond { cond_body: BodyId, resume: BlockId },   // wait(expr)
+    Fork { branches: Vec<BlockId>, join: JoinKind, resume: BlockId },
+    Disable(Target), Finish(FinishKind), Unreachable,
+}
+```
+
+Bodies without suspension terminators are plain functions. This is the "purely clocked RTL never pays
+for timing" property (design-v2 §3.2).
+
+## 5. Semantics of evaluation (what the interpreter implements)
+
+- **The IEEE 1800 stratified event queue:**
+  - preponed;
+  - active (with inactive `#0`);
+  - NBA;
+  - observed;
+  - reactive (with re-inactive and re-NBA);
+  - postponed.
+- **Continuous assigns and port connections** are processes sensitive to their read sets.
+- **`always_comb` and `always @*`** use the read sets computed by analysis, with LRM rules: functions
+  are included, and variables written in the block are excluded for `always_comb`. `always_comb` also
+  runs at time 0.
+- **Nets with multiple drivers** resolve per `Resolution` (wire, wand, wor, tri0/1, trireg, and
+  user-defined nettypes) with strengths where they are modelled.
+- **Four-state operators** follow the LRM tables, and two-state lowering is semantics-preserving where
+  values are known. `--x-assign` and `--x-initial` choose how X is materialised.
+
+The interpreter (`carc-interp`) is the executable definition of the above. The optimiser and the backends
+must match it: `opt(N) ≡ interp`, `rust(N) ≡ interp`.
+
+## 6. Analyses (views, not representations)
+
+1. **Read and write sets** per process, at place granularity (variable, element or bit range).
+2. **Driver graph:** which processes write which places; multi-driver detection.
+3. **Clock domains:** processes whose sensitivity is an edge of a clock-like signal.
+4. **Combinational graph:** processes without suspension and with implicit or level sensitivity. Its
+   strongly connected components (SCCs) give the cycles, where Verilator would report UNOPTFLAT.
+5. **Arcs:** for each state element, the combinational cone that computes its next value (as in Arcilator).
+6. **Activity partitions:** groups of combinational logic that can be skipped when their inputs are
+   unchanged (as in ESSENT).
+
+The scheduler, `carc-sched`, builds a static schedule from these:
+- triggers;
+- levelised combinational evaluation;
+- non-blocking-assignment (NBA) commits;
+- settle loops only for SCCs.
+
+Anything that cannot be scheduled statically keeps dynamic event-driven evaluation through the same
+runtime the interpreter models.
+
+## 7. Mapping from slang (carc-elab)
+
+| slang | CIR |
+|---|---|
+| Instance body (deduplicated by `instance_body_has_same_type` plus parameter values) | `Definition` |
+| `Instance` symbol | `Instance` plus `PortBinding`s; `port_internal_symbol` gives the child var |
+| Net / Variable / Parameter symbols | `Var` (parameters become `Param{value}` from slang constants) |
+| ContinuousAssign, ProceduralBlock | `Process` (+ `Body`) |
+| Subroutine | `Func` |
+| Expression tree | SSA ops; `Conversion` becomes ZExt/SExt/Trunc/IntToReal; selects become Extract or Place |
+| Statement tree | CFG blocks and terminators; loops become back-edges; `disable` becomes Jump/Disable |
+| TimingControl | `Delay` / `Wait` / `WaitCond` terminators |
+| Hierarchical references | `Place::Hier` with a resolved path |
+| System subroutines | `SysCall` by name (closed enum; unknown names produce an UNSUPPORTED diagnostic) |
+| Diagnostics locations | `SrcLoc` from slang source ranges, resolved through the Session |
+
+The binding traps (bindings guide T1–T13) apply. In particular:
+- match on kinds rather than relying on `left()`/`right()`;
+- check `kind()` before using enum getters;
+- `IntegralFlags::UNSIGNED` is 0.
+
+## 8. Open points for review
+
+- Whether `Place::Concat` should exist, or be lowered to multiple `Write`s with a single read of the RHS.
+  The lowering affects non-blocking-assignment atomicity.
+- How interfaces and modports map: keep them as Definitions with alias bindings (current proposal), or
+  flatten them into the parent.
+- Classes: dynamic dispatch representation (vtables in the runtime, or match on class id) and the
+  garbage-collection or reference-counting policy (Verilator uses reference counting).
+- Constraint and randomize representation: a separate `Constraint` IR attached to classes.

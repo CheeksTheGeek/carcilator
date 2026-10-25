@@ -48,6 +48,10 @@ pub(crate) fn lower_type(
     if t.is_class() {
         return cl.type_of(&t);
     }
+    if t.is_virtual_interface() {
+        // A handle: 0 is null, `i + 1` the i-th instance of the interface (see `Cx::vif_*`).
+        return Ok(types.bits(32, false, false));
+    }
     if t.is_floating() {
         return Ok(types.real());
     }

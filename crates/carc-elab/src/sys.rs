@@ -2,8 +2,11 @@
 //! System function and task calls.
 
 use crate::expr::Lower;
-use carc_ir::{Arg, DisplayKind, Op, RealBinOp, RealUnOp, Severity, SysFn, TypeId, ValueId};
-use sv_lang::Expression;
+use carc_ir::{
+    Arg, DisplayKind, FinishKind, Op, RealBinOp, RealUnOp, Severity, SysFn, Terminator, TypeId,
+    ValueId,
+};
+use sv_lang::{Expression, SourceSpan};
 use sv_lang_kinds::ExpressionKind as EK;
 
 /// The text of a string-literal argument (looking through implicit conversions).
@@ -108,6 +111,49 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         (fmt, vals)
     }
 
+    /// The severity tasks and failing assertions, as Verilator's V3Assert lowers them
+    /// (`V3Assert.cpp:499-523` message text, `verilog.y:4332-4343` the `$stop` that follows an
+    /// error or fatal): `[time] %Severity: file:line: [Assertion failed in ]%m[: message]`.
+    pub(crate) fn fire_message(
+        &mut self,
+        sp: SourceSpan,
+        sev: Severity,
+        fmt: &str,
+        mut args: Vec<Arg>,
+    ) -> ValueId {
+        let (file, line) = self.cx.base_line(sp);
+        let (prefix, failed) = match sev {
+            Severity::Fatal => ("%%Fatal", "Assertion failed in "),
+            Severity::Error => ("%%Error", "Assertion failed in "),
+            Severity::Warning => ("%%Warning", ""),
+            Severity::Info => ("-Info", ""),
+        };
+        let sep = if fmt.is_empty() { "" } else { ": " };
+        let text = format!("[%0t] {prefix}: {file}:{line}: {failed}%m{sep}{fmt}\n");
+        let t64 = self.b.types().bits(64, false, false);
+        self.set_loc(sp);
+        let now = self.sys_emit(t64, SysFn::Time, vec![]);
+        args.insert(0, Arg::Val(now));
+        let void = self.b.types().void();
+        let shown = self.sys_emit(
+            void,
+            SysFn::Display {
+                kind: DisplayKind::Write,
+                fmt: text,
+                fd: false,
+            },
+            args,
+        );
+        if matches!(sev, Severity::Error | Severity::Fatal) {
+            // Verilator's `$stop` aborts at once: nothing after it in this thread runs.
+            self.set_loc(sp);
+            self.b.terminate(Terminator::Finish(FinishKind::Stop(1)));
+            let rest = self.b.new_block();
+            self.b.switch_to(rest);
+        }
+        shown
+    }
+
     fn sys_emit(&mut self, ty: TypeId, f: SysFn, args: Vec<Arg>) -> ValueId {
         self.b.emit(ty, Op::SysCall(f, args))
     }
@@ -196,8 +242,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 };
                 let first = usize::from(name == "$fatal");
                 let (fmt, a) = self.fmt_and_args(&args, first, 'd');
-                self.set_loc(sp);
-                self.sys_emit(void, SysFn::Severity { sev, fmt }, a)
+                self.fire_message(sp, sev, &fmt, a)
             }
             "$time" => self.sys_emit(ty, SysFn::Time, vec![]),
             "$stime" => self.sys_emit(ty, SysFn::STime, vec![]),

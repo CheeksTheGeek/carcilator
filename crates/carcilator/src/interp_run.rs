@@ -119,6 +119,13 @@ pub fn main_interp(
     diag: &mut Diag,
 ) -> i32 {
     diag.exit_if_errors();
+    if opts.exe && !opts.binary && !opts.main {
+        // A hand-written C++ harness drives the model through the generated C++ class.
+        eprintln!(
+            "%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)\n%Error: Exiting due to 1 error(s)"
+        );
+        return 1;
+    }
     let Some(d) = elaborate(design, diag) else {
         return 1;
     };
@@ -136,7 +143,7 @@ pub fn main_interp(
             .map(|p| p.display().to_string())
             .unwrap_or_default();
         let mut script = format!(
-            "#!/bin/sh\nexec {} --interp-run --interp-cwd {} \"$@\" --",
+            "#!/bin/sh\nexec ${{CARC_INTERP_TIMEOUT:+timeout $CARC_INTERP_TIMEOUT}} {} --interp-run --interp-cwd {} \"$@\" --",
             sh_quote(&exe),
             sh_quote(&cwd)
         );
@@ -160,6 +167,10 @@ pub fn main_interp(
             use std::os::unix::fs::PermissionsExt;
             let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755));
         }
+        return 0;
+    }
+    if opts.cc || opts.sc {
+        // `-cc`/`-sc` only verilate (the C++ model is for a separate harness); nothing to run.
         return 0;
     }
     run(&d, &[])

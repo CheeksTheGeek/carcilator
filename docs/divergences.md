@@ -35,3 +35,14 @@
 | `ACCEPTED_ERRORS` (routing_table.rs) | accepts the construct | slang error dropped | reference accepts, found by --frontend-only false-reject triage; DPI return type, DPI signature and UDP port order are NOT dropped because Verilator rejects them |
 | slang analysis crash | n/a | silent (Info under `-Wall`), not fatal | a slang defect must not fail a design Verilator accepts |
 | `lint_off -file/-lines/-match` | scoped | ignored (warning stays on) | scope forms not modelled |
+
+## Elaboration and the `--interp` path (lane v2-elab)
+
+| Area | Verilator | Carcilator | Why |
+|---|---|---|---|
+| Format flags across conversions (`$display("%-5d\|%05d", a, a)`) | the runtime keeps `left` set for later conversions (verilated.cpp:1110, `bool left` outside the loop), so a non-constant display prints `166  \|166  \|...`; the golden shows `00165` only because a display of never-modified variables is constant-folded (V3Number.cpp `displayed`) | each conversion is formatted on its own (LRM 21.2.1.1) | LRM-correct; `carcilator-rt` ports the leak and its module doc says to keep it, which only matters for a C++-harness replacement of the runtime |
+| `%m` | instance path only (e.g. `tb.dut`) | same | recorded because the LRM prints the full hierarchical name including the scope kind |
+| Process wake order in one time step; NBA race resolution (`x <= x+3` vs `x <= y` in two always blocks) | decided by V3Order's rank graph | LRM-arbitrary; `RtOptions.wake_verilator_order` (on for the driver) wakes resumed coroutine threads first, then static `always @(...)` blocks last-defined first | a heuristic fitted to `pipeline3` and `arrays_nba`, not a port of V3Order |
+| Source locations of variables, instances, processes | real | line 0 (`SrcLoc::NONE`) | sv-lang has no Symbol location accessor yet; expression and statement locations are real |
+| `--interp` with a hand-written C++ harness (`--exe` without `--binary`/`--main`) | builds and links | `%Error-UNSUPPORTED` | the interpreter has no generated C++ model class |
+| fork/join, streaming operators, `iff` event guards, pattern-matching `if`, `inout`/`ref` port connections, `$displayb/h/o` | supported | `%Error-UNSUPPORTED` with location | not yet lowered |

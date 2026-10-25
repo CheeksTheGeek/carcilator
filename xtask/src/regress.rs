@@ -30,6 +30,8 @@ use crate::refv;
 /// A compile log containing this string marks a test as `unsupported` rather
 /// than `fail`: Carcilator knows it does not implement the feature.
 pub const UNSUPPORTED_MARKER: &str = "%Error-CARC-UNSUPPORTED";
+/// What the CIR elaborator prints for a construct it does not lower (`Code::Unsupported`).
+pub const UNSUPPORTED_MARKER_V2: &str = "%Error-UNSUPPORTED";
 
 pub const REGRESS_ROOT: &str = "/mnt/bulk/carc-regress";
 
@@ -83,6 +85,9 @@ pub struct Opts {
     /// the reference Verilator and Carcilator; a test passes when their exit status agrees.
     /// Results go to `docs/regress-status-frontend.tsv`.
     pub frontend_only: bool,
+    /// `--simulator carcilator-interp`: `carcilator --interp` (slang -> CIR -> interpreter). Results
+    /// go to `docs/regress-status-v2.tsv` with a `cause` column.
+    pub interp: bool,
 }
 
 fn default_tag() -> String {
@@ -112,6 +117,7 @@ pub fn parse_args(args: &[String]) -> Result<Opts, String> {
         carcilator_bin: None,
         reference_port: false,
         frontend_only: false,
+        interp: false,
     };
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -134,6 +140,10 @@ pub fn parse_args(args: &[String]) -> Result<Opts, String> {
                 o.simulator = match val("--simulator")?.as_str() {
                     "carcilator" => Simulator::Carcilator,
                     "verilator" => Simulator::Verilator,
+                    "carcilator-interp" => {
+                        o.interp = true;
+                        Simulator::Carcilator
+                    }
                     s => return Err(format!("unknown simulator {s}")),
                 }
             }
@@ -567,6 +577,7 @@ fn make_shim_root(
     bin: &Path,
     reference_port: bool,
     frontend_only: bool,
+    interp: bool,
 ) -> Result<PathBuf, String> {
     let ref_root = Path::new(refv::REF_ROOT).join("install/share/verilator");
     let root = work.join("root");
@@ -585,6 +596,8 @@ fn make_shim_root(
             bin.display(),
             if reference_port {
                 " --reference-port"
+            } else if interp {
+                " --interp"
             } else {
                 ""
             }
@@ -695,6 +708,8 @@ pub fn run(opts: &Opts) -> Result<ExitCode, String> {
         .join(&opts.tag)
         .join(if opts.frontend_only {
             "carcilator-fe"
+        } else if opts.interp {
+            "carcilator-interp"
         } else {
             sim_name
         });
@@ -742,7 +757,13 @@ pub fn run(opts: &Opts) -> Result<ExitCode, String> {
                 Some(p) => p.clone(),
                 None => carcilator_bin()?,
             };
-            make_shim_root(&work, &bin, opts.reference_port, opts.frontend_only)?
+            make_shim_root(
+                &work,
+                &bin,
+                opts.reference_port,
+                opts.frontend_only,
+                opts.interp,
+            )?
         }
     };
     let tr = copy_test_regress(&work)?;
@@ -772,6 +793,7 @@ pub fn run(opts: &Opts) -> Result<ExitCode, String> {
         .env("CARC_TIER", required.letter())
         .env("CARC_DIAG_TESTS", &diag_list)
         .env("CARC_LOG_RETRIES", "1")
+        .env("CARC_INTERP_TIMEOUT", "60")
         .env("CCACHE_DIR", Path::new(REGRESS_ROOT).join("ccache"))
         .env("TMPDIR", &tmp)
         .env("PYTHONDONTWRITEBYTECODE", "1");
@@ -819,6 +841,7 @@ pub fn run(opts: &Opts) -> Result<ExitCode, String> {
     }
 
     let mut rows: BTreeMap<String, Row> = BTreeMap::new();
+    let mut causes: BTreeMap<String, String> = BTreeMap::new();
     for t in &tests {
         let od = objdir.join(&t.name);
         let (s, _msg) = state
@@ -826,6 +849,9 @@ pub fn run(opts: &Opts) -> Result<ExitCode, String> {
             .cloned()
             .unwrap_or(("nostatus".into(), String::new()));
         let (status, tier) = judge(&t.class, &s, &od, required);
+        if opts.interp && !matches!(status, "pass" | "skip") {
+            causes.insert(t.name.clone(), failure_cause(&od, &_msg));
+        }
         if matches!(status, "pass" | "skip") {
             let _ = fs::remove_dir_all(&od);
         }
@@ -840,6 +866,9 @@ pub fn run(opts: &Opts) -> Result<ExitCode, String> {
         );
     }
 
+    if opts.interp {
+        return interp_report(opts, &repo, &rows, &causes);
+    }
     let out = opts.out.clone().unwrap_or_else(|| {
         repo.join(match opts.simulator {
             Simulator::Carcilator if opts.reference_port && !opts.check => {
@@ -1041,6 +1070,72 @@ fn frontend_report(
     Ok(ExitCode::SUCCESS)
 }
 
+/// Why a test failed under `--interp`: the first diagnostic of the compile log, else of the run
+/// log, else the driver's own message, reduced with [`cause_key`].
+fn failure_cause(od: &Path, driver_msg: &str) -> String {
+    for log in ["vlt_compile.log", "vlt_sim.log", "vlt_run.log", "vlt.log"] {
+        let Ok(text) = fs::read_to_string(od.join(log)) else {
+            continue;
+        };
+        if let Some(l) = text.lines().find(|l| {
+            l.starts_with("%Error") || l.starts_with("%Fatal") || l.starts_with("%Warning-")
+        }) {
+            return cause_key(&l.replace('\t', " "));
+        }
+    }
+    let m = driver_msg.trim();
+    if m.is_empty() {
+        "no diagnostic".into()
+    } else {
+        format!("driver: {}", m.chars().take(90).collect::<String>())
+    }
+}
+
+/// Write `docs/regress-status-v2.tsv`: `#` summary lines (counts by class, top 15 causes) then
+/// `test class status tier cause` rows.
+fn interp_report(
+    opts: &Opts,
+    repo: &Path,
+    rows: &BTreeMap<String, Row>,
+    causes: &BTreeMap<String, String>,
+) -> Result<ExitCode, String> {
+    let summary = summarize(rows);
+    print!("{summary}");
+    let mut top: BTreeMap<&str, usize> = BTreeMap::new();
+    for c in causes.values() {
+        *top.entry(c).or_default() += 1;
+    }
+    let mut top: Vec<_> = top.into_iter().collect();
+    top.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    let mut text = String::from("# carcilator --interp regression (slang -> CIR -> interpreter)\n");
+    for l in summary.lines() {
+        text.push_str(&format!("# {l}\n"));
+    }
+    text.push_str("# top 15 failure causes (count, cause)\n");
+    for (k, n) in top.iter().take(15) {
+        text.push_str(&format!("# {n:6}  {k}\n"));
+        println!("{n:6}  {k}");
+    }
+    text.push_str("test\tclass\tstatus\ttier\tcause\n");
+    for r in rows.values() {
+        text.push_str(&format!(
+            "{}\t{}\t{}\t{}\t{}\n",
+            r.test,
+            r.class,
+            r.status,
+            r.tier,
+            causes.get(&r.test).map_or("", String::as_str)
+        ));
+    }
+    let out = opts
+        .out
+        .clone()
+        .unwrap_or_else(|| repo.join("docs/regress-status-v2.tsv"));
+    fs::write(&out, text).map_err(|e| format!("{}: {e}", out.display()))?;
+    println!("wrote {}", out.display());
+    Ok(ExitCode::SUCCESS)
+}
+
 /// Map driver state + recorded compares to (status, tier).
 fn judge(class: &str, state: &str, od: &Path, required: Tier) -> (&'static str, &'static str) {
     match state {
@@ -1048,7 +1143,7 @@ fn judge(class: &str, state: &str, od: &Path, required: Tier) -> (&'static str, 
         "ok" => {}
         _ => {
             let unsupported = fs::read_to_string(od.join("vlt_compile.log"))
-                .is_ok_and(|l| l.contains(UNSUPPORTED_MARKER));
+                .is_ok_and(|l| l.contains(UNSUPPORTED_MARKER) || l.contains(UNSUPPORTED_MARKER_V2));
             return (if unsupported { "unsupported" } else { "fail" }, "-");
         }
     }

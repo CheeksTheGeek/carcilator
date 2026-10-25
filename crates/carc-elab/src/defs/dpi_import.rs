@@ -104,6 +104,30 @@ impl<'d> P1<'d> {
         None
     }
 
+    /// The definition and function of module-level subroutine `sub`, which may live in an
+    /// instance other than the one that represents its definition (instances of one definition
+    /// share a single `DefInfo`, built from the first).
+    fn export_home(&self, sub: &SSym<'_>) -> Option<(carc_ir::DefId, carc_ir::FuncId)> {
+        if let Some((di, f)) = self
+            .infos
+            .iter()
+            .enumerate()
+            .find_map(|(di, i)| i.funcs.get(&sub.id()).map(|&f| (di, f)))
+        {
+            return Some((carc_ir::id(di), f));
+        }
+        let path = sub.hierarchical_path();
+        let (ipath, name) = path.rsplit_once('.')?;
+        let k = self
+            .inst_syms
+            .iter()
+            .position(|s| s.hierarchical_path() == ipath)?;
+        let di = self.out.insts[carc_ir::id::<carc_ir::InstId>(k)].def;
+        let info = &self.infos[di.index()];
+        let f = info.func_syms.iter().position(|s| s.name() == name)?;
+        Some((di, carc_ir::id(f)))
+    }
+
     /// Record every `export "DPI-C"` directive in `Design::exports`.
     pub(super) fn collect_dpi_exports(&mut self) {
         for ex in self.design.dpi_exports() {
@@ -112,11 +136,7 @@ impl<'d> P1<'d> {
             let home = if let Some(&(pid, f)) = self.pkgs.funcs.get(&sub.id()) {
                 Some((Some(pid), None, f))
             } else {
-                self.infos.iter().enumerate().find_map(|(di, i)| {
-                    i.funcs
-                        .get(&sub.id())
-                        .map(|&f| (None, Some(carc_ir::id::<DefId>(di)), f))
-                })
+                self.export_home(&sub).map(|(di, f)| (None, Some(di), f))
             };
             let Some((pkg, def, func)) = home else {
                 self.note(format!(
@@ -128,12 +148,14 @@ impl<'d> P1<'d> {
             let mut arg_c = Vec::new();
             let mut arg_names = Vec::new();
             let mut dirs = Vec::new();
+            let mut arg_w = Vec::new();
             for a in sub.subroutine_arguments() {
                 let Some(t) = a.declared_type().or_else(|| a.value_type()) else {
                     continue;
                 };
                 arg_c.push(dpi_class(&t));
                 arg_names.push(carc_ir::Symbol::new(a.name()));
+                arg_w.push(t.bit_width() as u32);
                 dirs.push(match a.formal_argument_direction() {
                     sv_lang::ArgumentDirection::In => ArgDir::Input,
                     sv_lang::ArgumentDirection::Out => ArgDir::Output,
@@ -153,6 +175,7 @@ impl<'d> P1<'d> {
                 ret_c,
                 arg_names,
                 dirs,
+                arg_w,
             });
         }
     }

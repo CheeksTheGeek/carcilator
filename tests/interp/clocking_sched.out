@@ -1,0 +1,99 @@
+[0] posedge
+[0] cb.y=0
+[0] b=0
+[0] z<=0
+[0] x<=0
+[0] y=0
+[0] c<=0
+[0] c<=1
+[0] cb.a=1
+[0] cb.b=1
+[0] posedge
+[0] x<=1
+[0] y=1
+[0] c<=0
+[0] cb.a=0
+[0] cb.b=1
+[0] cb.y=1
+[0] b=1
+[0] x<=0
+[0] y=0
+[0] 0 1 0 0 0 0
+[2] z<=1
+[15] posedge
+[15] c<=1
+[15] cb.a=1
+[15] cb.b=1
+[15] cb.y=0
+[15] b=0
+[15] posedge
+[15] x<=1
+[15] y=1
+[15] c<=0
+[15] cb.a=0
+[15] cb.b=1
+[15] cb.y=1
+[15] b=1
+[15] x<=0
+[15] y=0
+[15] 0 1 0 0 0 1
+[17] z<=0
+[25] posedge
+[25] c<=1
+[25] cb.a=1
+[25] cb.b=1
+[25] cb.y=0
+[25] b=0
+[25] posedge
+[25] x<=1
+[25] y=1
+[25] c<=0
+[25] cb.a=0
+[25] cb.b=1
+[25] cb.y=1
+[25] b=1
+[25] x<=0
+[25] y=0
+[25] 0 1 0 0 0 0
+[27] z<=1
+[35] posedge
+[35] c<=1
+[35] cb.a=1
+[35] cb.b=1
+[35] cb.y=0
+[35] b=0
+[35] posedge
+[35] x<=1
+[35] y=1
+[35] c<=0
+[35] cb.a=0
+[35] cb.b=1
+[35] cb.y=1
+[35] b=1
+[35] x<=0
+[35] y=0
+[35] 0 1 0 0 0 1
+[37] z<=0
+[45] posedge
+[45] c<=1
+[45] cb.a=1
+[45] cb.b=1
+[45] cb.y=0
+[45] b=0
+[45] posedge
+[45] x<=1
+[45] y=1
+[45] c<=0
+[45] cb.a=0
+[45] cb.b=1
+[45] cb.y=1
+[45] b=1
+[45] x<=0
+[45] y=0
+[45] 0 1 0 0 0 0
+[47] z<=1
+*-* All Finished *-*
+- /root/carcilator/.claude/worktrees/v2-regions/tests/interp/clocking_sched.sv:11: Verilog $finish
+- S i m u l a t i o n   R e p o r t: Verilator 5.053 devel
+- Verilator: $finish at 50ps; walltime 0.000 s; speed 512.101 ns/s
+- Verilator: cpu 0.000 s on 1 threads; allocated 4 MB

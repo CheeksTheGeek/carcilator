@@ -1653,21 +1653,7 @@ pub fn load_tree(text: &str, files: &mut FileLineTable) -> Result<(Ast, NodeId),
                     if !c.is_end() {
                         return c.err("unparsed tail");
                     }
-                    let mut key = ld.ast.basic_type_key(n);
-                    // The dump prints `widthMin() = m_widthMin ? m_widthMin : m_width`, so a
-                    // sized type is ambiguous between raw `m_widthMin == 0` (from constants)
-                    // and `m_widthMin == m_width` (from `findLogicDType(w, w)`), which are
-                    // separate map keys. `detailed` is printed in key order (raw 0 first):
-                    // the first of such a pair is the raw-0 key, a second the raw-width key,
-                    // and a lone entry is assumed raw 0.
-                    if key.width_min == key.width {
-                        let mut k0 = key;
-                        k0.width_min = 0;
-                        let tt = data_mut!(ld.ast, id, TypeTable);
-                        if !tt.detailed_map.contains_key(&k0) {
-                            key = k0;
-                        }
-                    }
+                    let key = ld.ast.basic_type_key(n);
                     data_mut!(ld.ast, id, TypeTable).detailed_map.insert(key, n);
                 } else {
                     let w = c.until(' ')?;

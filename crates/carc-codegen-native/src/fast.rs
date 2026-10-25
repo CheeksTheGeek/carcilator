@@ -242,6 +242,22 @@ pub(crate) struct Fast<'a> {
     /// (instance prefix, variable, width): no shadow field, no commit pass. Valid only when no
     /// other clocked unit reads the variable in the same evaluation (decided by the caller).
     direct: Vec<(String, usize, u32)>,
+    /// Direct targets of a straight-line unit written once, whole and unconditionally: the value
+    /// is stored into the field right after the last operation that reads the variable, so no
+    /// local (and no register pressure from hundreds of pending values) is needed.
+    sunk: std::collections::HashSet<(String, usize)>,
+    /// Operation index -> sunk targets stored after that operation.
+    sink_at: HashMap<usize, Vec<(String, usize)>>,
+    /// Top variables a dynamic process reads from their canonical source path (see the plan).
+    lazy: HashMap<usize, String>,
+    /// A static (clocked) unit may print and finish: ticks per time unit, time unit exponent and
+    /// the `%m` scope (`None` below the top: `%m` is refused). Such a unit takes `c: &mut Context`.
+    sys: Option<(u64, i32, Option<String>)>,
+}
+
+/// Does the body call a system task or function?
+pub(crate) fn has_sys(body: &Body) -> bool {
+    body.values.iter().any(|v| matches!(v.op, Op::SysCall(..)))
 }
 
 fn dname(pre: &str, v: usize) -> String {
@@ -282,12 +298,76 @@ impl<'a> Fast<'a> {
             k4: std::collections::HashSet::new(),
             warn_ok: false,
             direct: Vec::new(),
+            sunk: std::collections::HashSet::new(),
+            sink_at: HashMap::new(),
+            lazy: HashMap::new(),
+            sys: None,
+        }
+    }
+
+    /// Reads of these top variables by a dynamic process use the given source path instead.
+    pub fn with_lazy(mut self, l: HashMap<usize, String>) -> Self {
+        self.lazy = l;
+        self
+    }
+
+    /// Decide which direct targets of the straight-line operation list `ops` can be stored in
+    /// place (see `sunk`). Reads of other variables are unaffected; a variable that is read after
+    /// its write, written twice or partially keeps its local.
+    fn plan_sink(&mut self, ops: &[ValueId]) {
+        if self.direct.is_empty() {
+            return;
+        }
+        let mut write_at: HashMap<(String, usize), Option<usize>> = HashMap::new();
+        let mut last_read: HashMap<(String, usize), usize> = HashMap::new();
+        for (j, v) in ops.iter().enumerate() {
+            match &self.body.values[*v].op {
+                Op::Read(p) => {
+                    if let Ok(l) = self.resolve(p)
+                        && let Root::Field(pre, x, _) = l.root
+                    {
+                        last_read.insert((pre, x), j);
+                    }
+                }
+                Op::Write { place, kind, .. } => {
+                    let Ok(l) = self.resolve(place) else { continue };
+                    let Root::Field(pre, x, _) = l.root else {
+                        continue;
+                    };
+                    let whole = matches!(l.off, Off::Const(0)) && l.w == l.root_w;
+                    let nba = matches!(kind, WriteKind::NonBlocking { delay: None });
+                    let e = write_at.entry((pre, x)).or_insert(None);
+                    // a second write, or a partial / blocking one, disqualifies
+                    *e = if e.is_none() && whole && nba {
+                        Some(j)
+                    } else {
+                        Some(usize::MAX)
+                    };
+                }
+                _ => {}
+            }
+        }
+        for (pre, x, _) in self.direct.clone() {
+            let key = (pre.clone(), x);
+            if let Some(Some(w)) = write_at.get(&key)
+                && *w != usize::MAX
+            {
+                let at = last_read.get(&key).copied().map_or(*w, |r| r.max(*w));
+                self.sunk.insert(key.clone());
+                self.sink_at.entry(at).or_default().push(key);
+            }
         }
     }
 
     /// Non-blocking targets handled through a local (see the `direct` field).
     pub fn with_direct(mut self, d: Vec<(String, usize, u32)>) -> Self {
         self.direct = d;
+        self
+    }
+
+    /// Let a static unit print, finish and read the time (it then takes the context as `c`).
+    pub fn with_sys(mut self, tf: u64, unit: i32, scope: Option<String>) -> Self {
+        self.sys = Some((tf, unit, scope));
         self
     }
 
@@ -300,6 +380,9 @@ impl<'a> Fast<'a> {
     /// Store the direct non-blocking locals back (before every return of a unit).
     fn write_back(&mut self) {
         for (pre, v, _) in &self.direct {
+            if self.sunk.contains(&(pre.clone(), *v)) {
+                continue;
+            }
             let _ = writeln!(self.out, "{pre}.v{v} = {};", dname(pre, *v));
         }
     }
@@ -534,6 +617,12 @@ impl<'a> Fast<'a> {
         }
         let base = match &l.root {
             Root::Const(c) => lit(*c, l.root_w),
+            Root::Field(pre, v, _) if self.proc.is_some() && *pre == self.st => {
+                match self.lazy.get(v) {
+                    Some(src) => format!("{}{}", self.st, &src[1..]),
+                    None => self.root_expr(&l.root, false),
+                }
+            }
             r => self.root_expr(r, false),
         };
         let e = self.sel_expr(&base, l.root_w, &l.off, l.w);
@@ -582,8 +671,11 @@ impl<'a> Fast<'a> {
                 after.push_str("k.static_dirty = true;\n");
             }
         }
+        let sunk =
+            matches!(&l.root, Root::Field(pre, v, _) if self.sunk.contains(&(pre.clone(), *v)));
         let stmt = match &l.off {
             Off::Never => String::new(),
+            Off::Const(_) if sunk => format!("let {x} = {nv};\n"),
             Off::Const(o) if *o == 0 && l.w == rw => format!("{x} = {nv};\n"),
             Off::Const(o) if *o >= 0 && (*o as u64) + u64::from(l.w) <= u64::from(rw) => {
                 let m = mask_u128(!0, l.w) << o;
@@ -780,7 +872,9 @@ impl<'a> Fast<'a> {
                 };
                 self.set(vid, &conv(&format!("(({e}) as u8)"), 1, w));
             }
-            Op::SysCall(f, args) if self.proc.is_some() => self.emit_sys(vid, vd, f, args)?,
+            Op::SysCall(f, args) if self.proc.is_some() || self.sys.is_some() => {
+                self.emit_sys(vid, vd, f, args)?
+            }
             other => return unsup(format!("op {other:?} in the static path")),
         }
         Ok(())
@@ -795,10 +889,26 @@ impl<'a> Fast<'a> {
         args: &[carc_ir::Arg],
     ) -> Res<()> {
         use carc_ir::SysFn;
-        let Some(cfg) = &self.proc else {
+        // The context: `k.ctx` in a process, the `c` argument in a static unit.
+        let (tf, unit, scope, cx, in_unit) = if let Some(cfg) = &self.proc {
+            (
+                cfg.tf.max(1),
+                cfg.unit,
+                Some(format!("{:?}", cfg.scope)),
+                "k.ctx",
+                false,
+            )
+        } else if let Some((tf, unit, scope)) = &self.sys {
+            (
+                (*tf).max(1),
+                *unit,
+                scope.as_ref().map(|s| format!("{s:?}")),
+                "c",
+                true,
+            )
+        } else {
             return unsup("system task in the static path");
         };
-        let (tf, unit, scope) = (cfg.tf.max(1), cfg.unit, format!("{:?}", cfg.scope));
         let file = self.d.files.file_name(vd.loc).to_string();
         let line = vd.loc.line as i32;
         let mut vals = Vec::new();
@@ -818,6 +928,14 @@ impl<'a> Fast<'a> {
                 {
                     return unsup("$fdisplay, $strobe or $monitor");
                 }
+                // `%m` names the instance; a Definition shared by instances cannot know it.
+                let scope = match scope {
+                    Some(s) => s,
+                    None if fmt.contains("%m") || fmt.contains("%M") => {
+                        return unsup("%m below the top in the static path");
+                    }
+                    None => "\"\"".to_string(),
+                };
                 let mut parts = Vec::new();
                 for v in &vals {
                     let (w, signed) = self.vw(*v)?;
@@ -833,8 +951,19 @@ impl<'a> Fast<'a> {
                 };
                 let _ = writeln!(
                     self.out,
-                    "{{ let mut s = render(&k.ctx, {fmt:?}, &[{}], {unit}, \"\", {scope}); {nl} k.ctx.print(&s); }}",
+                    "{{ let mut s = render(&{cx}, {fmt:?}, &[{}], {unit}, \"\", {scope}); {nl} {cx}.print(&s); }}",
                     parts.join(", ")
+                );
+            }
+            SysFn::Finish { .. } if in_unit => {
+                // The kernel learns of it from `got_finish` after the static evaluation.
+                let _ = writeln!(self.out, "c.finish(FileLine::new({file:?}, {line}));");
+            }
+            SysFn::Stop { .. } if in_unit => {
+                // As `Kernel::finish(.., stop = true)`; the kernel takes `got_error` as the stop.
+                let _ = writeln!(
+                    self.out,
+                    "c.print_warn_error(\"%Error\", FileLine::new({file:?}, {line}), \"Verilog $stop\"); c.print(b\"Aborting...\\n\"); c.got_error = true; c.got_finish = true;"
                 );
             }
             SysFn::Finish { .. } => {
@@ -845,8 +974,11 @@ impl<'a> Fast<'a> {
             }
             SysFn::Time | SysFn::STime => {
                 let (w, _) = w_of(self.d, vd.ty)?;
-                let e = format!("((k.ctx.time + {tf}u64 / 2) / {tf}u64)");
+                let e = format!("(({cx}.time + {tf}u64 / 2) / {tf}u64)");
                 self.set(vid, &conv(&e, 64, w));
+            }
+            SysFn::Random | SysFn::Urandom if in_unit => {
+                return unsup("$random in the static path");
             }
             SysFn::Random | SysFn::Urandom => {
                 let (w, _) = w_of(self.d, vd.ty)?;
@@ -1238,20 +1370,35 @@ impl<'a> Fast<'a> {
         let rty = ret_w.map_or(String::new(), |w| format!(" -> {}", ty(w)));
         let _ = writeln!(
             text,
-            "#[inline(never)]\npub fn {name}({}: &mut D{}){rty} {{",
+            "#[inline(never)]\npub fn {name}({}: &mut D{}{}){rty} {{",
             self.st,
-            self.def.index()
+            self.def.index(),
+            if self.sys.is_some() && has_sys(body) {
+                ", c: &mut Context"
+            } else {
+                ""
+            }
         );
+        if !self.multi {
+            self.plan_sink(&body.blocks[entry].ops);
+        }
         for (id, l) in body.locals.iter_enumerated() {
             let (w, _) = w_of(self.d, l.ty)?;
             let _ = writeln!(text, "let mut l{}: {} = 0;", id.index(), ty(w));
         }
         for (pre, v, w) in &self.direct {
+            if self.sunk.contains(&(pre.clone(), *v)) {
+                continue;
+            }
             let _ = writeln!(text, "let mut {}: {} = {pre}.v{v};", dname(pre, *v), ty(*w));
         }
         if self.multi {
             for (id, vd) in body.values.iter_enumerated() {
                 if matches!(vd.op, Op::Write { .. }) {
+                    continue;
+                }
+                // System tasks have no value.
+                if self.d.types.bits_info(vd.ty).is_none() && matches!(vd.op, Op::SysCall(..)) {
                     continue;
                 }
                 // Four-state typed values are declared by width; using one is judged at the use.
@@ -1278,9 +1425,14 @@ impl<'a> Fast<'a> {
             self.out.push_str("_ => unreachable!(),\n} }\n");
         } else {
             let blk = &body.blocks[entry];
-            for v in &blk.ops {
+            for (j, v) in blk.ops.iter().enumerate() {
                 self.emit_op(*v, &body.values[*v])?;
                 ops += 1;
+                if let Some(ts) = self.sink_at.get(&j) {
+                    for (pre, x) in ts {
+                        let _ = writeln!(self.out, "{pre}.v{x} = {};", dname(pre, *x));
+                    }
+                }
             }
             self.emit_term(blk, mode)?;
         }

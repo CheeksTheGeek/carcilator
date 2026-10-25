@@ -38,10 +38,11 @@ fn emit_hierarchy_designs_run_static() {
     for (name, path, static_expected) in [
         ("hier_noarr", local.join("hier_noarr.sv"), true),
         ("counter", emit.join("counter.sv"), true),
-        ("fsm", emit.join("fsm.sv"), false),
+        ("fsm", emit.join("fsm.sv"), true),
+        // `pipeline3` prints from its clocked stages (system tasks in static units).
+        ("pipeline3", emit.join("pipeline3.sv"), true),
         // Testbench-only (tasks, 128-bit, no clocked logic worth scheduling) or an unpacked array.
         ("alu", emit.join("alu.sv"), false),
-        ("pipeline3", emit.join("pipeline3.sv"), false),
     ] {
         let d = elaborate_file(&path);
         let want = interp(&d);
@@ -241,12 +242,18 @@ fn random_hierarchical_designs_run_static() {
     eprintln!("{} hierarchies on the static path", n as usize * per);
 }
 
+/// The printed lines of a run, without the `- file:line: Verilog $finish` trailer.
+fn printed(out: &str) -> String {
+    out.lines()
+        .take_while(|l| !l.starts_with("- "))
+        .map(|l| format!("{l}\n"))
+        .collect()
+}
+
 /// Port connections that look like copies but are not: a truncating connection (8-bit net to a
 /// 3-bit port, both `u8` natively), an inverted one, a part-select, and a sign-extending one.
 /// None may be aliased; the design must still match the interpreter on the static path.
 #[test]
-#[ignore = "native time-0 ordering lacks the interpreter's pre-initial settle of continuous logic \
-            (carc-interp 74332a8, matches Verilator); lane v2-fast3 fixes it and removes this"]
 fn non_copy_connections_are_not_aliased() {
     let src = r#"
 module leaf(input logic clk, input logic [2:0] a, input logic [2:0] b, input logic [2:0] c,
@@ -280,9 +287,232 @@ endmodule
     let path = dir.join("noalias.sv");
     std::fs::write(&path, src).unwrap();
     let d = elaborate_file(&path);
-    let want = interp(&d);
+    // Recorded from the reference Verilator (`--binary --timing`). The testbench writes `x` in
+    // the time step of the edge the flop samples on, and the flop sees the new value; carc-interp
+    // after 74332a8 does not (it prints `02 5f` for the second line), so it is not the oracle here.
     let got = run_generated(&d, "noalias");
+    assert_eq!(
+        printed(&got.1),
+        "00 25\n03 5f\ndf 99\n35 d3\n8e 0d\nfb 47\na3\n",
+        "native differs from Verilator"
+    );
+    assert!(last_static_units() > 0, "static path not taken");
+}
+
+/// An initial block at time 0 reads nets driven by continuous assignments and port connections:
+/// they are settled first (the interpreter's fixture `tests/interp/time0_settled_nets.sv` minus
+/// its hierarchical reads, which the native generator does not take), both on the event kernel
+/// and next to a static clocked unit.
+#[test]
+fn time0_pure_continuous_logic_settles_before_initial_blocks() {
+    let src = r#"
+module sub (input x, output y);
+  assign y = x;
+endmodule
+module t;
+  wire [2:0] X = 3'b110;
+  wire [2:0] Y;
+  assign Y = X;
+  wire a, b;
+  sub s1 (.x(X[1]), .y(a));
+  sub s2 (.x(1'b1), .y(b));
+  logic clk = 0; logic [3:0] n = 0;
+  always #1 clk = ~clk;
+  always_ff @(posedge clk) n <= n + 4'd1;
+  initial begin
+    $display("%b %b %b %b", X, Y, a, b);
+    #5 $finish;
+  end
+endmodule
+"#;
+    let dir = tmp();
+    std::fs::create_dir_all(&dir).unwrap();
+    let plain = src.replace("always_ff @(posedge clk) n <= n + 4'd1;", "");
+    for (name, text, must_static) in [("t0plain", plain, false), ("t0ff", src.to_string(), true)] {
+        let path = dir.join(format!("{name}.sv"));
+        std::fs::write(&path, text).unwrap();
+        let d = elaborate_file(&path);
+        let want = interp(&d);
+        let got = run_generated(&d, name);
+        assert_eq!(want, got, "{name}: native differs from the interpreter");
+        assert!(got.1.starts_with("110 110 1 1\n"), "{name}: {got:?}");
+        if must_static {
+            assert!(last_static_units() > 0, "{name}: static path not taken");
+        }
+    }
+}
+
+/// Non-blocking targets stored in place right after their last read: swaps, rotations, a target
+/// read after its own write in program order (it must still see the old value), a partial write
+/// and a variable written twice. Static path taken and output equal to the interpreter.
+#[test]
+fn in_place_nba_stores_keep_old_values() {
+    let src = r#"
+module top;
+  logic clk = 0;
+  logic [7:0] a = 1, b = 2, c = 3, d = 4, e = 5, f = 0, g = 9;
+  logic [7:0] h = 0;
+  always_ff @(posedge clk) begin
+    a <= b;
+    b <= a;
+    c <= d + a;
+    d <= e ^ c;
+    e <= c + 8'd1;
+    f <= a + b + f;
+    f[0] <= ~f[1];
+    g <= g + 8'd1;
+    g <= g + 8'd2;
+    h <= a ^ b ^ c ^ d ^ e ^ f ^ g;
+  end
+  integer i;
+  always #1 clk = ~clk;
+  initial begin
+    for (i = 0; i < 40; i++) begin
+      @(posedge clk);
+      #0 $display("%h %h %h %h %h %h %h %h", a, b, c, d, e, f, g, h);
+    end
+    $finish;
+  end
+endmodule
+"#;
+    let dir = tmp();
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("inplace.sv");
+    std::fs::write(&path, src).unwrap();
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "inplace");
     assert_eq!(want, got, "native differs from the interpreter");
+    assert!(last_static_units() > 0, "static path not taken");
+}
+
+/// A child output that only the testbench reads (no copy is run; the read goes to the child's
+/// variable), and one a static unit reads (it keeps its copy).
+#[test]
+fn port_copies_read_lazily_match_interpreter() {
+    let src = r#"
+module leaf(input logic clk, input logic [7:0] a, output logic [7:0] q, output logic [7:0] w,
+            output logic [7:0] z);
+  logic [7:0] r;
+  always_ff @(posedge clk) r <= r * 8'd3 + a;
+  assign q = r;
+  assign w = r ^ 8'h5a;
+  assign z = r + 8'd1;
+endmodule
+module top;
+  logic clk = 0;
+  logic [7:0] x = 0;
+  logic [7:0] q, w, z, y;
+  leaf u(.clk(clk), .a(x), .q(q), .w(w), .z(z));
+  always_ff @(posedge clk) y <= z;
+  integer i, edges = 0;
+  always #1 clk = ~clk;
+  initial begin
+    for (i = 0; i < 300; i++) begin
+      @(posedge clk);
+      x = x + 8'd37;
+      if (i % 50 == 0) $display("%h %h %h %0d", q, y, w, edges);
+    end
+    $display("%h %h %0d", q, y, edges);
+    $finish;
+  end
+endmodule
+"#;
+    let dir = tmp();
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("lazy.sv");
+    std::fs::write(&path, src).unwrap();
+    let d = elaborate_file(&path);
+    // Recorded from the reference Verilator, as in `non_copy_connections_are_not_aliased`.
+    let got = run_generated(&d, "lazy");
+    assert_eq!(
+        printed(&got.1),
+        "00 00 5a 0\n51 5e 0b 0\n92 0b c8 0\n43 88 19 0\ne4 55 be 0\nf5 f2 af 0\nde 8e 0\n",
+        "native differs from Verilator"
+    );
+    assert!(last_static_units() > 0, "static path not taken");
+}
+
+/// `always @(w) n++` runs once per change of `w`; the read-driven static evaluation cannot tell a
+/// change from a re-run, so the generator refuses (it used to run the body only at time zero).
+#[test]
+fn level_sensitive_counter_is_not_taken_static() {
+    let src = r#"
+module leaf(input logic clk, output logic [7:0] w);
+  logic [7:0] r;
+  always_ff @(posedge clk) r <= r + 8'd1;
+  assign w = r;
+endmodule
+module top;
+  logic clk = 0;
+  logic [7:0] w;
+  integer i, edges = 0;
+  leaf u(.clk(clk), .w(w));
+  always #1 clk = ~clk;
+  always @(w) edges = edges + 1;
+  initial begin
+    for (i = 0; i < 40; i++) @(posedge clk);
+    $display("%0d", edges);
+    $finish;
+  end
+endmodule
+"#;
+    let dir = tmp();
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("level_ctr.sv");
+    std::fs::write(&path, src).unwrap();
+    let d = elaborate_file(&path);
+    let opts = carc_codegen_native::GenOptions {
+        crate_prefix: "level_ctr".into(),
+        ..Default::default()
+    };
+    match carc_codegen_native::generate(&d, &opts, &dir) {
+        Err(carc_codegen_native::GenError::Unsupported(why)) => {
+            assert!(why.contains("level-sensitive"), "{why}");
+        }
+        other => panic!(
+            "expected a refusal, got {:?}",
+            other.map(|r| r.static_units)
+        ),
+    }
+}
+
+/// `$display`/`$write` and conditional `$finish` in static clocked units (the schedule keeps two
+/// instances with output dynamic, so only the top prints): the unit takes the context, output order and the exit status match the interpreter.
+#[test]
+fn system_tasks_in_static_clocked_units_match_interpreter() {
+    let src = r#"
+module leaf(input logic clk, output logic [7:0] q);
+  logic [7:0] r = 0;
+  always_ff @(posedge clk) begin
+    r <= r + 8'd5;
+  end
+  assign q = r;
+endmodule
+module top;
+  logic clk = 0;
+  logic [7:0] n = 0, q;
+  leaf u(.clk(clk), .q(q));
+  always_ff @(posedge clk) begin
+    n <= n + 8'd1;
+    if (n % 8'd7 == 0) $write("n=%0d q=%0d t=%0t\n", n, q, $time);
+    if (n == 8'd30) begin
+      $display("done");
+      $finish;
+    end
+  end
+  always #1 clk = ~clk;
+endmodule
+"#;
+    let dir = tmp();
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("systasks.sv");
+    std::fs::write(&path, src).unwrap();
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "systasks");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("done"), "{got:?}");
     assert!(last_static_units() > 0, "static path not taken");
 }
 

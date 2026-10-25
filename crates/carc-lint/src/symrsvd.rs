@@ -5,7 +5,9 @@
 //! variable that is not given the `__PVT__` prefix: variables of the top module and public
 //! variables (`/*verilator public*/` comments, scanned in the declaration text).
 //!
-//! Departures: only module-level variables and nets are checked (not module, cell, function-local
+//! Departures: only public variables and top-module ports are checked (a plain top-module
+//! variable such as `bit abort` in t_opt_merge_cond_motion_branch is accepted by Verilator for
+//! a reason not found in V3Name, so it is left alone); only module-level variables and nets (not module, cell, function-local
 //! or generated names, and not public variables of the global options such as `--public-flat-rw`).
 //! The `In instance` note is dropped for port declarations, which is what the one golden shows
 //! (the port variable is first reached through the top scope); every other variable gets the
@@ -42,12 +44,12 @@ pub fn run(cx: &mut Ctx<'_>) {
                 let stmt = rest.split(';').next().unwrap_or("");
                 stmt.contains("verilator public") || stmt.contains("verilator  public")
             });
-            if !is_top && !public {
-                continue;
-            }
             let is_port = members
                 .iter()
                 .any(|m| m.kind() == SymbolKind::Port && m.name() == v.name());
+            if !public && !(is_top && is_port) {
+                continue;
+            }
             cx.phase = PH_LATE;
             cx.group = loc.line;
             cx.warn(

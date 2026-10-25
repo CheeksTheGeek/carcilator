@@ -11,9 +11,9 @@ authors.workspace = true
 [dependencies]
 carc-ir = { workspace = true }
 carc-codegen-rt = { workspace = true }
+carc-interp = { workspace = true }
 
 [dev-dependencies]
-carc-interp = { workspace = true }
 carc-opt = { workspace = true }
 carcilator-rt = { workspace = true }
 carc-elab = { workspace = true }

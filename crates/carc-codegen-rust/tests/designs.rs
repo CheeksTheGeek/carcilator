@@ -33,14 +33,21 @@ fn check(name: &str) {
     let dir = format!("{}/", designs_dir().canonicalize().unwrap().display());
     let (code, out) = run_generated(&d, name);
     assert_eq!(code, 0, "{name}: exit status");
-    let norm = |s: &str| s.replace(&dir, "").replace(&format!("{}/", designs_dir().display()), "");
+    let norm = |s: &str| {
+        s.replace(&dir, "")
+            .replace(&format!("{}/", designs_dir().display()), "")
+    };
     let gold = std::fs::read_to_string(
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../carc-elab/tests/golden")
             .join(format!("{name}.out")),
     )
     .expect("golden");
-    assert_eq!(norm(&out), gold, "{name}: differs from the reference Verilator");
+    assert_eq!(
+        norm(&out),
+        gold,
+        "{name}: differs from the reference Verilator"
+    );
 }
 
 #[test]

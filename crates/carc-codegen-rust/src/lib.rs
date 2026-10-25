@@ -35,6 +35,7 @@
 //! graph; here instance state lives in scheduler frames and cells.
 
 mod emit;
+mod native;
 
 use carc_ir::Design;
 use std::path::{Path, PathBuf};

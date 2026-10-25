@@ -55,7 +55,11 @@ fn check(file: &str, extra: &[String], top: Option<&str>, mode: Mode) -> Result<
     let file = std::fs::canonicalize(file).map_err(|e| format!("{file}: {e}"))?;
     let name = file.file_stem().and_then(|s| s.to_str()).unwrap_or("d");
     let top = top.map(str::to_string).unwrap_or_else(|| pick_top(&file));
-    let tag = if mode == Mode::Rust { "xtask-v2diff-rust" } else { "xtask-v2diff" };
+    let tag = if mode == Mode::Rust {
+        "xtask-v2diff-rust"
+    } else {
+        "xtask-v2diff"
+    };
     let base = target_base()?.join(tag).join(name);
     let (rdir, odir) = (base.join("ref"), base.join("ours"));
     fresh_dir(&rdir)?;
@@ -75,7 +79,11 @@ fn check(file: &str, extra: &[String], top: Option<&str>, mode: Mode) -> Result<
             .collect();
         return Err(format!(
             "carcilator {} failed (exit {}): {}",
-            if mode == Mode::Interp { "--interp" } else { "(rust)" },
+            if mode == Mode::Interp {
+                "--interp"
+            } else {
+                "(rust)"
+            },
             ov.code,
             first.join(" | ")
         ));
@@ -119,7 +127,9 @@ pub fn main(args: &[String]) -> ExitCode {
         }
     }
     if files.is_empty() {
-        eprintln!("usage: v2-diff <file.sv>... --mode interp|rust|both [--top tb] [-- verilator args]");
+        eprintln!(
+            "usage: v2-diff <file.sv>... --mode interp|rust|both [--top tb] [-- verilator args]"
+        );
         return ExitCode::FAILURE;
     }
     let mut bad = 0;

@@ -7,6 +7,7 @@
 //! status exactly as `carcilator --interp` does (0 for `$finish`/quiescence, 1 for `$stop` and
 //! errors). See `carc_interp::native` for how compiled segments plug in.
 
+pub mod nat;
 pub use carc_interp::native::{BodyOwner, CodeBody, Exec, SegExit, SegFn};
 use carc_interp::{ExitStatus, Interp, RtOptions, XInitial};
 use carcilator_rt::context::Context;
@@ -45,7 +46,11 @@ pub fn run(blob: &[u8], code: &[&[CodeEntry]]) -> i32 {
     let code: Vec<CodeEntry> = code.iter().flat_map(|c| c.iter().copied()).collect();
     let opts = RtOptions {
         x_initial: XInitial::Zero,
-        plusargs: args.iter().filter(|a| a.starts_with('+')).cloned().collect(),
+        plusargs: args
+            .iter()
+            .filter(|a| a.starts_with('+'))
+            .cloned()
+            .collect(),
         wake_verilator_order: true,
         ..RtOptions::default()
     };

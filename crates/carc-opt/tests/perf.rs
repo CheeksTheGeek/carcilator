@@ -194,6 +194,31 @@ fn pass_speed_serial_vs_rayon() {
 }
 
 #[test]
+#[ignore = "performance measurement (iteration cap lifted)"]
+fn converged_run() {
+    let d = design(200, 1500);
+    let before = count_ops(&d);
+    for (label, par) in [("serial", false), ("rayon", true)] {
+        let mut dd = d.clone();
+        let t = Instant::now();
+        let st = optimize(
+            &mut dd,
+            &Options {
+                parallel: par,
+                max_iters: 64,
+                ..Default::default()
+            },
+        );
+        eprintln!(
+            "converged {label:7} {:>9.3?} ops {before} -> {} iterations/body {:.1}",
+            t.elapsed(),
+            count_ops(&dd),
+            st.iterations as f64 / 200.0
+        );
+    }
+}
+
+#[test]
 #[ignore = "debug: which passes keep reporting changes"]
 fn convergence_probe() {
     use carc_opt::*;

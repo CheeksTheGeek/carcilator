@@ -27,6 +27,7 @@ pub mod load;
 pub mod node_methods;
 pub mod number;
 pub mod user;
+pub mod value_methods;
 
 use std::num::NonZeroU32;
 

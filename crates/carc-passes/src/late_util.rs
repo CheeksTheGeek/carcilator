@@ -380,7 +380,7 @@ pub fn new_const_number(
     c
 }
 
-/// `AstNode::dtypeChgWidth(width, widthMin)` (V3Ast.cpp:1644-1662).
+/// `AstNode::dtypeChgWidth(width, widthMin)` (V3Ast.cpp:1644-1647).
 pub fn dtype_chg_width(
     ast: &mut Ast,
     dtt: &mut carc_ast::DTypeTable,
@@ -390,6 +390,19 @@ pub fn dtype_chg_width(
 ) {
     let dt = ast.dtype(id).expect("No dtype when changing width");
     let numeric = ast.dtype_info_of(dt).expect("dtype info").2;
+    dtype_chg_width_signed(ast, dtt, id, width, width_min, numeric);
+}
+
+/// `AstNode::dtypeChgWidthSigned(width, widthMin, numeric)` (V3Ast.cpp:1649-1662).
+pub fn dtype_chg_width_signed(
+    ast: &mut Ast,
+    dtt: &mut carc_ast::DTypeTable,
+    id: NodeId,
+    width: i32,
+    width_min: i32,
+    numeric: carc_ast::VSigning,
+) {
+    let dt = ast.dtype(id).expect("No dtype when changing width");
     // skipRefToEnump(): skipRefIterp(skipConst=true, skipEnum=false)
     let mut enum_dt = dt;
     while matches!(

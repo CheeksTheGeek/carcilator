@@ -61,12 +61,16 @@ fn forall_node(ast: &Ast, root: NodeId, f: &mut dyn FnMut(&Ast, NodeId) -> bool)
 }
 
 /// `AstNode::exists`.
-fn exists_node(ast: &Ast, root: NodeId, f: &mut dyn FnMut(&Ast, NodeId) -> bool) -> bool {
+pub(crate) fn exists_node(
+    ast: &Ast,
+    root: NodeId,
+    f: &mut dyn FnMut(&Ast, NodeId) -> bool,
+) -> bool {
     !forall_node(ast, root, &mut |a, n| !f(a, n))
 }
 
 /// `AstVar::scVarRecurse` (V3AstNodes.cpp:4639), as a predicate.
-fn sc_var_recurse(ast: &Ast, nodep: NodeId) -> bool {
+pub(crate) fn sc_var_recurse(ast: &Ast, nodep: NodeId) -> bool {
     match ast.kind(nodep) {
         NodeKind::Var => ast.var_data(nodep).sc,
         NodeKind::VarRef => ast

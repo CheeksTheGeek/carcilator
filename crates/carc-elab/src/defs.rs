@@ -296,6 +296,36 @@ fn same_body<'d>(a: SSym<'d>, b: SSym<'d>) -> bool {
             })
 }
 
+/// The static local variables of a module- or package-level subroutine that must live outside
+/// its frame: those with a declaration initialiser (run once, not per call) and, in an
+/// `automatic` subroutine, every one declared `static` (the frame would not keep them).
+fn static_locals<'d>(sub: SSym<'d>) -> Vec<SSym<'d>> {
+    fn walk<'d>(scope: SSym<'d>, auto: bool, ret: &Option<SymbolId>, out: &mut Vec<SSym<'d>>) {
+        for m in scope.members() {
+            match m.kind() {
+                YK::Variable
+                    if Some(m.id()) != *ret
+                        && m.variable_lifetime() == sv_lang::VariableLifetime::Static
+                        && (auto || m.initializer().is_some()) =>
+                {
+                    out.push(m);
+                }
+                YK::StatementBlock => walk(m, auto, ret, out),
+                _ => {}
+            }
+        }
+    }
+    let auto = sub.subroutine_default_lifetime() == Some(sv_lang::VariableLifetime::Automatic);
+    let mut out = Vec::new();
+    walk(
+        sub,
+        auto,
+        &sub.subroutine_return_val_var().map(|r| r.id()),
+        &mut out,
+    );
+    out
+}
+
 /// The instance (not an interface) that owns `sym`, when it is not `body` itself.
 fn foreign_owner<'d>(sym: SSym<'d>, body: SSym<'d>) -> Option<SSym<'d>> {
     let mut cur = sym.parent();
@@ -649,6 +679,30 @@ impl<'d> P1<'d> {
                     let f: FuncId = carc_ir::id(info.func_syms.len());
                     info.funcs.insert(m.id(), f);
                     info.func_syms.push(*m);
+                    // Static locals live in the definition, so they keep their value between
+                    // calls and take their initialiser once (LRM 6.21, 6.8).
+                    for l in static_locals(*m) {
+                        let Some(ty) = self.type_of(l, "variable", false) else {
+                            continue;
+                        };
+                        let lname = format!("{name}.{}", l.name());
+                        let def = &mut self.out.defs[did];
+                        let v = def.vars.push(Var {
+                            name: Symbol::new(&lname),
+                            ty,
+                            kind: VarKind::Variable {
+                                lifetime: Lifetime::Static,
+                            },
+                            init: None,
+                            attrs: VarAttrs::default(),
+                            loc: SrcLoc::NONE,
+                        });
+                        let info = &mut self.infos[di];
+                        info.var_of.insert(l.id(), v);
+                        info.var_by_name.insert(lname, v);
+                        info.var_ty.push(ty);
+                        info.var_syms.push(Some(l));
+                    }
                 }
                 YK::ClassType => {
                     self.classes.declare(&mut self.out, *m);
@@ -842,6 +896,30 @@ impl<'d> P1<'d> {
                         let f: FuncId = carc_ir::id(info.funcs.len());
                         self.pkgs.funcs.insert(m.id(), (pid, f));
                         info.funcs.push(m);
+                        for l in static_locals(m) {
+                            let ty = l.declared_type().or_else(|| l.value_type()).and_then(|t| {
+                                lower_type(
+                                    &mut self.out.types,
+                                    &t,
+                                    self.mode.four_state,
+                                    &self.classes.table,
+                                )
+                                .ok()
+                            });
+                            let Some(ty) = ty else { continue };
+                            let v = pkg.vars.push(Var {
+                                name: Symbol::new(&format!("{}.{}", m.name(), l.name())),
+                                ty,
+                                kind: VarKind::Variable {
+                                    lifetime: Lifetime::Static,
+                                },
+                                init: None,
+                                attrs: VarAttrs::default(),
+                                loc: SrcLoc::NONE,
+                            });
+                            self.pkgs.vars.insert(l.id(), (pid, v, ty));
+                            info.vars.push((v, l));
+                        }
                     }
                     _ => {}
                 }
@@ -949,6 +1027,7 @@ pub(crate) fn elaborate(design: &sv_lang::Design, opts: ElabOptions) -> (Design,
     let mode = Mode {
         four_state: opts.four_state,
         x_ones: opts.x_assign_ones,
+        no_timing: opts.no_timing,
         nets4: false,
     };
     let (d, msgs, tristate) = elaborate_in(design, opts, mode);
@@ -1566,6 +1645,8 @@ pub(crate) fn lower_func<'d>(
             lw.ctor_prologue(m.info);
         }
     }
+    // Locals declared in the subroutine's own scope take their initialisers on each call.
+    lw.block_inits(sym);
     if let Some(st) = sym.body() {
         lw.stmt(st);
     }
@@ -1688,7 +1769,10 @@ fn lower_proc<'d>(
 /// The alias variable of `info`'s own interface port that stands for member `member` of the
 /// interface instance `inst` (element `key`), when `info`'s body is connected to it.
 fn own_iface_alias(info: &DefInfo<'_>, inst: SymbolId, key: &str, member: &str) -> Option<VarId> {
-    let ports = info.body.members().filter(|m| m.kind() == YK::InterfacePort);
+    let ports = info
+        .body
+        .members()
+        .filter(|m| m.kind() == YK::InterfacePort);
     for (port, ifc) in ports.zip(&info.ifaces) {
         let conn = port.interface_port_connection().0?;
         if !iface_targets(conn)

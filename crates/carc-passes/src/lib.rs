@@ -10,7 +10,9 @@
 pub use carc_options::options::Options;
 pub use carc_util::Diag;
 
+pub mod astutil;
 pub mod v3_const;
+pub mod v3_link_level;
 
 /// Verilator's global state, threaded explicitly through every pass.
 pub struct Ctx {

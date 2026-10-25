@@ -584,7 +584,16 @@ impl<'d> Interp<'d> {
         start: Option<i64>,
         finish: Option<i64>,
     ) -> Res<()> {
-        let text = std::fs::read_to_string(name).map_err(|e| format!("$readmem: {name}: {e}"))?;
+        let Ok(bytes) = std::fs::read(name) else {
+            // VlReadMem::VlReadMem
+            self.ctx.print_warn_error(
+                "%Warning",
+                FileLine::new(name, 0),
+                "$readmem file not found",
+            );
+            return Ok(());
+        };
+        let text: String = bytes.iter().map(|&c| c as char).collect();
         // An associative array takes entries at the file's addresses (VL_READMEM_N for
         // VlAssocArray); there is no declared range to bound them.
         let assoc = self.assoc_target(fr, p)?;
@@ -595,47 +604,41 @@ impl<'d> Interp<'d> {
                 None => return Ok(()),
             },
         };
-        let (mut addr, step) = match &assoc {
-            Some(_) => (
-                start.unwrap_or(0),
-                if finish.is_some_and(|f| f < start.unwrap_or(0)) {
-                    -1
-                } else {
-                    1
-                },
-            ),
-            None => Self::mem_walk(range, start, finish),
+        let lsb = match &assoc {
+            Some(_) => 0,
+            None => i64::from(range.left.min(range.right)),
         };
-        let mut clean = String::new();
-        for l in text.lines() {
-            clean.push_str(l.split("//").next().unwrap_or(""));
-            clean.push('\n');
-        }
-        while let (Some(a), Some(b)) = (clean.find("/*"), clean.find("*/")) {
-            if b < a {
+        // VL_READMEM_N: `start` below the first row is the first row; `end` defaults to ~0.
+        let start_u = start.map_or(lsb, |v| v.max(lsb)) as u64;
+        let end_u = finish.map_or(u64::MAX, |v| v as u64);
+        let mut scan = MemScan::new(&text, hex, start_u, end_u);
+        let mut fatal = None;
+        loop {
+            let Some((addr_u, tok, line)) = (match scan.get() {
+                Ok(v) => v,
+                Err(msg) => {
+                    fatal = Some((scan.line, msg));
+                    None
+                }
+            }) else {
                 break;
-            }
-            clean.replace_range(a..b + 2, " ");
-        }
-        for tok in clean.split_whitespace() {
-            if let Some(a) = tok.strip_prefix('@') {
-                addr = i64::from_str_radix(&a.replace('_', ""), 16)
-                    .map_err(|_| format!("$readmem: bad address {tok}"))?;
-                continue;
-            }
-            if finish.is_some_and(|f| (addr - f) * step > 0) {
-                break;
-            }
+            };
+            let addr = addr_u as i64;
             let (pos, w) = match &assoc {
                 Some((_, _, _, ew)) => (0, *ew),
                 None => {
-                    let Some(pos) = range.position(addr) else {
+                    // VL_READMEM_N: an address outside the array is fatal.
+                    let cur = range
+                        .position(addr)
+                        .and_then(|pos| match items.get(pos as usize) {
+                            Some(Value::Bits(cur)) => Some((pos, cur.width())),
+                            _ => None,
+                        });
+                    let Some(pw) = cur else {
+                        fatal = Some((line, "$readmem file address beyond bounds of array"));
                         break;
                     };
-                    let Some(Value::Bits(cur)) = items.get(pos as usize) else {
-                        break;
-                    };
-                    (pos, cur.width())
+                    pw
                 }
             };
             let mut b = BitVec::zero(w);
@@ -674,7 +677,13 @@ impl<'d> Interp<'d> {
                 None => sub.steps.push(Step::Elem(pos as usize)),
             }
             self.store(&sub, PTy::Raw(w, true), Value::Bits(b), None);
-            addr += step;
+        }
+        if let Some((line, msg)) = scan.warning.take() {
+            self.ctx
+                .print_warn_error("%Warning", FileLine::new(name, line as i32), msg);
+        }
+        if let Some((line, msg)) = fatal {
+            self.stop_run(name, line as i32, msg);
         }
         Ok(())
     }
@@ -1124,4 +1133,115 @@ fn scan(fmt: &[u8], inp: &[u8]) -> (Vec<Scanned>, usize) {
         }
     }
     (out, i)
+}
+
+/// `VlReadMem::get` (verilated.cpp): the `$readmem` file scanner, one character at a time.
+struct MemScan<'t> {
+    text: &'t [u8],
+    pos: usize,
+    hex: bool,
+    end: u64,
+    descending: bool,
+    addr: u64,
+    any_addr: bool,
+    line: u32,
+    /// The "file ended before specified final address" warning, once seen.
+    warning: Option<(u32, &'static str)>,
+}
+
+impl<'t> MemScan<'t> {
+    fn new(text: &'t str, hex: bool, start: u64, end: u64) -> Self {
+        MemScan {
+            text: text.as_bytes(),
+            pos: 0,
+            hex,
+            end,
+            descending: start > end,
+            addr: start,
+            any_addr: false,
+            line: 0, // m_linenum starts at 0 (verilated_types.h)
+            warning: None,
+        }
+    }
+
+    /// The next `(address, digits, line)`, `None` at the end of the file, or a fatal message.
+    fn get(&mut self) -> Result<Option<(u64, String, u32)>, &'static str> {
+        let mut value = String::new();
+        let (mut in_data, mut ignore_eol, mut ignore_comment, mut reading_addr) =
+            (false, false, false, false);
+        let mut last = b' ';
+        while self.pos < self.text.len() {
+            let c = self.text[self.pos];
+            let is_bin = matches!(c, b'0' | b'1' | b'x' | b'X' | b'z' | b'Z');
+            let is_hex2 = c.is_ascii_hexdigit();
+            let is_hex4 = is_hex2 || is_bin;
+            self.pos += 1;
+            if c == b'_' {
+                continue;
+            }
+            if in_data && !is_hex4 {
+                self.pos -= 1; // ungetc
+                let a = self.addr;
+                self.addr = if self.descending {
+                    a.wrapping_sub(1)
+                } else {
+                    a.wrapping_add(1)
+                };
+                return Ok(Some((a, value, self.line)));
+            }
+            if c == b'\n' {
+                self.line += 1;
+                ignore_eol = false;
+                reading_addr = false;
+            } else if matches!(c, b'\t' | b' ' | b'\r' | 0x0c) {
+                reading_addr = false;
+            } else if ignore_comment && last == b'*' && c == b'/' {
+                ignore_comment = false;
+                reading_addr = false;
+            } else if !ignore_eol && !ignore_comment {
+                if last == b'/' && c == b'*' {
+                    ignore_comment = true;
+                } else if last == b'/' && c == b'/' {
+                    ignore_eol = true;
+                } else if c == b'/' {
+                } else if c == b'#' {
+                    ignore_eol = true;
+                } else if c == b'@' {
+                    reading_addr = true;
+                    self.any_addr = true;
+                    self.addr = 0;
+                } else if reading_addr && is_hex2 {
+                    let d = u64::from((c.to_ascii_lowercase() as char).to_digit(16).unwrap_or(0));
+                    self.addr = (self.addr << 4).wrapping_add(d);
+                } else if reading_addr && is_hex4 {
+                    return Err("$readmem address contains 4-state characters");
+                } else if is_hex4 {
+                    in_data = true;
+                    value.push(c as char);
+                    if !self.hex && !is_bin {
+                        return Err("$readmemb (binary) file contains hex characters");
+                    }
+                } else {
+                    return Err("$readmem file syntax error");
+                }
+            }
+            last = c;
+        }
+        let before_end = if self.descending {
+            self.addr >= self.end
+        } else {
+            self.addr <= self.end
+        };
+        if self.end != u64::MAX && before_end && !self.any_addr {
+            self.warning = Some((
+                self.line,
+                "$readmem file ended before specified final address (IEEE 1800-2023 21.4)",
+            ));
+        }
+        Ok(if in_data {
+            Some((self.addr, value, self.line))
+        } else {
+            None
+        })
+    }
 }

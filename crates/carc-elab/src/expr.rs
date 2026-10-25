@@ -741,7 +741,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     fn vif_instance_of(&self, e: Expression<'d>) -> Option<(usize, usize)> {
         let sym = e.arbitrary_symbol().or_else(|| e.referenced_symbol())?;
         let t = self.cx.tree.by_sym.get(&sym.id()).copied()?;
-        let v = self.cx.tree.by_defname.get(sym.instance_definition()?.name())?;
+        let v = self
+            .cx
+            .tree
+            .by_defname
+            .get(sym.instance_definition()?.name())?;
         Some((t, v.iter().position(|&x| x == t)?))
     }
 
@@ -750,7 +754,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     fn vif_handle(&mut self, e: Expression<'d>, ty: TypeId) -> ValueId {
         let sp = e.source_range();
         let Some((_, i)) = self.vif_instance_of(e) else {
-            self.unsup(sp, "virtual interface assigned from this interface reference");
+            self.unsup(
+                sp,
+                "virtual interface assigned from this interface reference",
+            );
             return self.poison(ty);
         };
         self.b.konst(ty, Const::uint(32, i as u64 + 1))

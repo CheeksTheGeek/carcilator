@@ -1976,6 +1976,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         {
             return v;
         }
+        if sub
+            .subroutine_flags()
+            .contains(sv_lang::MethodFlags::DPI_IMPORT)
+        {
+            return self.dpi_call(e, sub, ty);
+        }
         let formals: Vec<Symbol<'d>> = sub.subroutine_arguments().collect();
         let mut actuals = e.operands();
         let mut recv = None;
@@ -2053,5 +2059,39 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
         self.set_loc(sp);
         self.b.emit(ty, Op::Call { callee, args })
+    }
+
+    /// A call of a DPI-C import (`defs/dpi_import.rs` created the `DpiImport`).
+    fn dpi_call(&mut self, e: Expression<'d>, sub: Symbol<'d>, ty: TypeId) -> ValueId {
+        let sp = e.source_range();
+        let Some(&import) = self.cx.pkgs.dpi.get(&sub.id()) else {
+            let why = self
+                .cx
+                .pkgs
+                .dpi_bad
+                .get(&sub.id())
+                .cloned()
+                .unwrap_or_else(|| "declaration not found".into());
+            self.unsup(sp, &format!("DPI import '{}': {why}", sub.name()));
+            return self.poison(ty);
+        };
+        let formals: Vec<Symbol<'d>> = sub.subroutine_arguments().collect();
+        let mut args = Vec::new();
+        for (i, a) in e.operands().iter().enumerate() {
+            let dir = formals.get(i).map_or(sv_lang::ArgumentDirection::In, |f| {
+                f.formal_argument_direction()
+            });
+            if dir == sv_lang::ArgumentDirection::In {
+                let v = self.expr(*a);
+                args.push(Arg::Val(v));
+            } else {
+                match self.place(*a) {
+                    Some((p, _)) => args.push(Arg::Place(p)),
+                    None => return self.poison(ty),
+                }
+            }
+        }
+        self.set_loc(sp);
+        self.b.emit(ty, Op::DpiCall { import, args })
     }
 }

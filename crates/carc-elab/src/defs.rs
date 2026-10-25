@@ -12,6 +12,7 @@ use carc_ir::{
     ProcKind, Process, Resolution, Sensitivity, SrcLoc, Symbol, TimeUnit, TypeId, TypeTable, Var,
     VarAttrs, VarId, VarKind, WriteKind,
 };
+mod dpi_import;
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use sv_lang::{Symbol as SSym, SymbolId};
@@ -144,6 +145,10 @@ pub(crate) struct PkgTable {
     /// becoming a local).
     pub bad: HashSet<SymbolId>,
     pub funcs: HashMap<SymbolId, (PkgId, FuncId)>,
+    /// DPI-C import subroutines (`dpi_import.rs`).
+    pub dpi: HashMap<SymbolId, carc_ir::ImportId>,
+    /// DPI-C imports whose signature cannot be passed to C yet, with the reason.
+    pub dpi_bad: HashMap<SymbolId, String>,
 }
 
 /// What phase 2 needs to lower one package.
@@ -645,6 +650,7 @@ impl<'d> P1<'d> {
                     info.var_syms.push(None);
                 }
                 YK::Subroutine => {
+                    self.register_dpi_import(m);
                     let info = &mut self.infos[di];
                     let f: FuncId = carc_ir::id(info.func_syms.len());
                     info.funcs.insert(m.id(), f);
@@ -839,6 +845,7 @@ impl<'d> P1<'d> {
                         info.vars.push((v, m));
                     }
                     YK::Subroutine => {
+                        self.register_dpi_import(&m);
                         let f: FuncId = carc_ir::id(info.funcs.len());
                         self.pkgs.funcs.insert(m.id(), (pid, f));
                         info.funcs.push(m);

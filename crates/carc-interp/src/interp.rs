@@ -279,6 +279,10 @@ pub struct Interp<'d> {
     pub(crate) preponed: Vec<(InstId, DefId, &'d Body)>,
     /// `ProcKind::Postponed` processes, run at the end of every time step.
     pub(crate) next_observed: bool,
+    /// Pseudo cell that stands for every heap (object field / frame local) location: waiters on a
+    /// local root subscribe to it and `store` bumps it after every local store (see `store`).
+    pub(crate) heap_cell: usize,
+    pub(crate) heap_ctr: u64,
     pub(crate) postponed_procs: Vec<(InstId, DefId, &'d Body)>,
     /// Runs of each comb unit since the last clocked run / commit (`--converge-limit`).
     pub(crate) comb_runs: HashMap<usize, u32>,
@@ -324,11 +328,22 @@ impl<'d> Interp<'d> {
             time0_fire: Vec::new(),
             preponed: Vec::new(),
             next_observed: false,
+            heap_cell: 0,
+            heap_ctr: 0,
             postponed_procs: Vec::new(),
             comb_runs: HashMap::new(),
             code: std::collections::HashMap::new(),
         };
         it.build_cells();
+        it.heap_cell = it.cells.len();
+        it.cells.push(Cell {
+            value: Value::Bits(BitVec::from_u64(64, 0)),
+            ty: carc_ir::id(0),
+            net: None,
+            waiters: Vec::new(),
+            forced: false,
+            shadow: None,
+        });
         it
     }
 

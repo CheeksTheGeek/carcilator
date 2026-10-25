@@ -116,7 +116,16 @@ impl<'d> Interp<'d> {
     pub(crate) fn store(&mut self, loc: &Loc, pty: PTy, v: Value, driver: Option<usize>) {
         let v = self.coerce_pty(pty, v);
         match &loc.root {
-            Root::Local(rc, i) => set_steps(&mut rc.borrow_mut()[*i], &loc.steps, v),
+            Root::Local(rc, i) => {
+                set_steps(&mut rc.borrow_mut()[*i], &loc.steps, v);
+                let h = self.heap_cell;
+                if !self.cells[h].waiters.is_empty() {
+                    let old = self.cells[h].value.clone();
+                    self.heap_ctr += 1;
+                    self.cells[h].value = Value::Bits(BitVec::from_u64(64, self.heap_ctr));
+                    self.notify(h, Some(old));
+                }
+            }
             Root::Cell(c) => self.store_cell(*c, &loc.steps, v, driver),
         }
     }
@@ -311,8 +320,10 @@ impl<'d> Interp<'d> {
             let Some((loc, _)) = self.resolve(env, &t.place)? else {
                 continue;
             };
-            let Root::Cell(c) = loc.root else {
-                return Err("unsupported: event on a local variable".into());
+            let c = match loc.root {
+                Root::Cell(c) => c,
+                // A frame local or an object field: woken by any local store (`store`).
+                Root::Local(..) => self.heap_cell,
             };
             out.push(TermW {
                 cell: c,

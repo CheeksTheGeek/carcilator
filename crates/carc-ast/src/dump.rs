@@ -290,6 +290,11 @@ impl Ast {
             NodeData::Netlist(_) => "$root".to_string(),
             NodeData::Const(d) => d.num.ascii(),
             NodeData::SFormatF(d) => d.text.clone(),
+            // V3AstInlines.h:197 AstVarRef::name(): the Var's name once linked
+            NodeData::VarRef(d) => match d.varp {
+                Some(v) => self.data_of(v).name().unwrap_or("").to_string(),
+                None => d.name.clone(),
+            },
             NodeData::CMethodHard(d) => d.method.ascii().to_string(),
             NodeData::VarScope(d) => match (d.scopep, d.varp) {
                 (Some(sc), Some(v)) => format!(

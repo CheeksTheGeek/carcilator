@@ -115,6 +115,12 @@ group_field! {
 }
 
 group_field! {
+    "AstNodeCCall";
+    [CCall, CMethodCall, CNew];
+    node_c_call_funcp, set_node_c_call_funcp, funcp: Option<NodeId>;
+}
+
+group_field! {
     "AstNodeUOrStructDType";
     [StructDType, UnionDType];
     node_struct_packed, set_node_struct_packed, packed: bool;

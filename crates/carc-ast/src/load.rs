@@ -1714,9 +1714,13 @@ pub fn load_tree(text: &str, files: &mut FileLineTable) -> Result<(Ast, NodeId),
             for c in ld.ast.op_list(root, n) {
                 match ld.ast.kind(c) {
                     NodeKind::Module => {
-                        for m in ld.ast.op_list(c, 2) {
-                            if ld.ast.kind(m) == NodeKind::TopScope {
-                                top_scope = Some(m);
+                        // The TopScope sits in the module's stmtsp, which is op1 for
+                        // `AstModule` in this tree format (seen as `1:TOPSCOPE` in dumps).
+                        for opn in 1..=4 {
+                            for m in ld.ast.op_list(c, opn) {
+                                if ld.ast.kind(m) == NodeKind::TopScope {
+                                    top_scope = Some(m);
+                                }
                             }
                         }
                     }

@@ -960,6 +960,19 @@ impl Ast {
                     s.push_str(" [PARTIAL]");
                 }
             }
+            NodeData::ConsArray(d) => {
+                // AstNodeCons::dump (V3AstNodes.cpp:2492)
+                if d.known_constant_tree {
+                    s.push_str(" [CONSTTREE]");
+                }
+            }
+            NodeData::ConsArrayItem(d) => {
+                // AstNodeConsItem::dump (V3AstNodes.cpp:2500), AstConsArrayItem::dump (:1389)
+                if d.known_constant_tree {
+                    s.push_str(" [CONSTTREE]");
+                }
+                let _ = write!(s, " [{}]", d.index);
+            }
             NodeData::Sampled(d) => {
                 // AstSampled::dump (V3AstNodes.cpp:3754)
                 if d.internal {

@@ -1049,6 +1049,23 @@ impl<'a> Loader<'a> {
                 let d = data_mut!(self.ast, id, NBACommitQueueDType);
                 flags!(cur, d; " [PARTIAL]" => partial);
             }
+            NodeKind::ConsArray => {
+                let d = data_mut!(self.ast, id, ConsArray);
+                flags!(cur, d; " [CONSTTREE]" => known_constant_tree);
+            }
+            NodeKind::ConsArrayItem => {
+                let known = cur.eat(" [CONSTTREE]");
+                if !cur.eat(" [") {
+                    return cur.err("expected ConsArrayItem index");
+                }
+                let index = cur.int()? as u64;
+                if !cur.eat("]") {
+                    return cur.err("expected ']'");
+                }
+                let d = data_mut!(self.ast, id, ConsArrayItem);
+                d.known_constant_tree = known;
+                d.index = index;
+            }
             NodeKind::Sampled => {
                 // AstSampled::dump (V3AstNodes.cpp:3754)
                 let d = data_mut!(self.ast, id, Sampled);

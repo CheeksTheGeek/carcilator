@@ -127,7 +127,11 @@ impl Ast {
                 let keys: Vec<u64> = self.cons_array_data(n).itemps.keys().copied().collect();
                 for k in keys {
                     let it = itemp.expect("Cloned items out of order");
-                    assert_eq!(self.cons_array_item_data(it).index, k, "Cloned items out of order");
+                    assert_eq!(
+                        self.cons_array_item_data(it).index,
+                        k,
+                        "Cloned items out of order"
+                    );
                     self.cons_array_data_mut(n).itemps.insert(k, it);
                     itemp = self.next(it);
                 }

@@ -102,7 +102,12 @@ impl Ast {
         let d = self.basic_d_type_data(id);
         VBasicTypeKey {
             width: d.width,
-            width_min: d.width_min,
+            // `widthMin()` (V3AstNodes.cpp:4146): a raw 0 means the width
+            width_min: if d.width_min != 0 {
+                d.width_min
+            } else {
+                d.width
+            },
             numeric: d.numeric,
             keyword: d.keyword,
             nrange: d.nrange,

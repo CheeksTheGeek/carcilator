@@ -94,12 +94,9 @@ pub fn build_h(hd: &[HDef], top: usize) -> HBuilt {
     let mut parent_of: Vec<Option<usize>> = vec![None; hd.len()];
     for (pi, h) in hd.iter().enumerate() {
         for k in &h.kids {
-            match parent_of[k.def] {
-                None => parent_of[k.def] = Some(pi),
-                // `E::Up` is typed after the first parent; a second parent with different
-                // variables makes the reference "variant" (see carc_analyze::global).
-                Some(_) => {}
-            }
+            // `E::Up` is typed after the first parent; a second parent with different variables
+            // makes the reference "variant" (see carc_analyze::global).
+            parent_of[k.def].get_or_insert(pi);
         }
     }
     let mut defs_out: Vec<Definition> = Vec::new();

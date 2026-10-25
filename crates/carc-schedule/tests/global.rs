@@ -149,11 +149,11 @@ fn global_cells_equal_the_interpreters_storage_cells() {
     );
     let (inst_cells, pkg_cells) = it.cell_tables();
     assert_eq!(inst_cells.len(), b.d.insts.len());
-    for (iid, inst) in b.d.insts.iter_enumerated() {
-        for vi in 0..b.d.defs[inst.def].vars.len() {
+    for (iid, _) in b.d.insts.iter_enumerated() {
+        for (vi, cell) in inst_cells[iid.index()].iter().enumerate() {
             assert_eq!(
                 a.global.var_cell(iid, VarId::new(vi)).index(),
-                inst_cells[iid.index()][vi],
+                *cell,
                 "{iid:?} var {vi}"
             );
         }

@@ -65,3 +65,12 @@
 | Multi-driver legality | MULTIDRIVEN heuristics per variable | per bit range: nets resolve (legal), several continuous drivers of a variable, continuous plus procedural, and `always_ff`/`always_comb`/`always_latch` sharing (LRM 6.5, 9.2.2) are illegal; `initial`-only extra writers are separate (`SingleWriterVsInitial`) | LRM; a conflict reports the hull of transitively overlapping drivers |
 | Hierarchy | whole design flattened before ordering | analysed per Definition; hierarchical places resolve against the first instance of the Definition; cross-Definition combinational loops, `Callee::Hier` and `Callee::Method` calls are not followed (flagged `incomplete`/opaque) | per-Definition compilation is the design goal; the cross-instance checks belong to a later whole-design pass |
 | Clock/reset roles | by sensitivity list order and AstSenTree equality | an edge term that overlaps what the first branch tests after wake-up is an asynchronous reset; domain = set of the remaining terms | CIR has no AstSenItem order |
+
+## Rust code generation (carc-codegen-rust)
+
+| Area | Verilator | Carcilator | Why |
+|---|---|---|---|
+| Model structure (V3EmitCModel.cpp, V3EmitCMain.cpp, V3EmitCFunc.cpp) | one flat C++ class per design with `eval`/`eval_step`; schedule emitted as C++ | generated Rust replaces only the execution of op sequences; the dynamic schedule (regions, threads, waiters, NBA and time queues) is `carc-interp`'s scheduler reached through `carc_interp::native` | equality with the interpreter holds by construction for every delegated op; the schedule stays in one place for `carc-schedule` to replace later |
+| Embedded design | none (all code is generated) | the optimised CIR is embedded as a postcard blob; the binary links `carc-interp` through `carc-codegen-rt` | needed by the reused scheduler; a standalone generated runtime is not done |
+| Native subset | every operation compiled | two-state vectors of at most 64 bits compile to `u64` Rust (semantics = `carc_interp::pure::eval` on known operands); four-state, wide, Div/Mod/Pow/WildEq, memories and calls delegate to the interpreter's implementation of the op | four-state and wide native code is future work; speedup today is small (see lane report) |
+| `carc-ir` serde | n/a | all CIR types derive Serialize/Deserialize | the blob embedding |

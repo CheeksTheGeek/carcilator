@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
-//! `cargo xtask v2-diff <file.sv>... --mode interp [--top tb] [-- verilator args]`: build each
+//! `cargo xtask v2-diff <file.sv>... --mode interp|rust|both [--top tb] [-- verilator args]`: build each
 //! design with the reference Verilator and with `carcilator --interp --binary` (slang -> CIR ->
-//! interpreter), run both executables and compare stdout (minus the statistics summary) and exit
+//! interpreter) and/or with plain `carcilator --binary` (`--mode rust`: slang -> CIR -> generated
+//! Rust; `--mode both` checks each), run both executables and compare stdout (minus the statistics summary) and exit
 //! status. Unlike [`crate::diff`], nothing here uses the frozen v1 pipeline.
 
 use std::path::Path;
@@ -16,10 +17,13 @@ use crate::refv::ref_bin;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
     Interp,
+    Rust,
+    Both,
 }
 
 fn verilate(
     reference: bool,
+    mode: Mode,
     file: &Path,
     top: &str,
     work: &Path,
@@ -29,7 +33,12 @@ fn verilate(
         Command::new(ref_bin())
     } else {
         let mut c = Command::new(carcilator_bin()?);
-        c.arg("--interp");
+        if mode == Mode::Interp {
+            c.arg("--interp");
+        } else if let Ok(base) = target_base() {
+            // Share the generated crates' runtime build between designs.
+            c.env("CARCILATOR_TARGET_DIR", base.join("xtask-v2diff-rt"));
+        }
         c
     };
     cmd.current_dir(work)
@@ -42,20 +51,21 @@ fn verilate(
     run_capture(&mut cmd)
 }
 
-fn check(file: &str, extra: &[String], top: Option<&str>, _mode: Mode) -> Result<(), String> {
+fn check(file: &str, extra: &[String], top: Option<&str>, mode: Mode) -> Result<(), String> {
     let file = std::fs::canonicalize(file).map_err(|e| format!("{file}: {e}"))?;
     let name = file.file_stem().and_then(|s| s.to_str()).unwrap_or("d");
     let top = top.map(str::to_string).unwrap_or_else(|| pick_top(&file));
-    let base = target_base()?.join("xtask-v2diff").join(name);
+    let tag = if mode == Mode::Rust { "xtask-v2diff-rust" } else { "xtask-v2diff" };
+    let base = target_base()?.join(tag).join(name);
     let (rdir, odir) = (base.join("ref"), base.join("ours"));
     fresh_dir(&rdir)?;
     fresh_dir(&odir)?;
 
-    let rv = verilate(true, &file, &top, &rdir, extra)?;
+    let rv = verilate(true, mode, &file, &top, &rdir, extra)?;
     if rv.code != 0 {
         return Err(format!("reference verilator failed:\n{}", rv.out));
     }
-    let ov = verilate(false, &file, &top, &odir, extra)?;
+    let ov = verilate(false, mode, &file, &top, &odir, extra)?;
     if ov.code != 0 {
         let first: Vec<&str> = ov
             .out
@@ -64,7 +74,8 @@ fn check(file: &str, extra: &[String], top: Option<&str>, _mode: Mode) -> Result
             .take(3)
             .collect();
         return Err(format!(
-            "carcilator --interp failed (exit {}): {}",
+            "carcilator {} failed (exit {}): {}",
+            if mode == Mode::Interp { "--interp" } else { "(rust)" },
             ov.code,
             first.join(" | ")
         ));
@@ -97,8 +108,10 @@ pub fn main(args: &[String]) -> ExitCode {
             "--top" => top = it.next().cloned(),
             "--mode" => match it.next().map(String::as_str) {
                 Some("interp") => mode = Mode::Interp,
+                Some("rust") => mode = Mode::Rust,
+                Some("both") => mode = Mode::Both,
                 other => {
-                    eprintln!("v2-diff: unknown mode {other:?}; available: interp");
+                    eprintln!("v2-diff: unknown mode {other:?}; available: interp, rust, both");
                     return ExitCode::FAILURE;
                 }
             },
@@ -106,20 +119,28 @@ pub fn main(args: &[String]) -> ExitCode {
         }
     }
     if files.is_empty() {
-        eprintln!("usage: v2-diff <file.sv>... --mode interp [--top tb] [-- verilator args]");
+        eprintln!("usage: v2-diff <file.sv>... --mode interp|rust|both [--top tb] [-- verilator args]");
         return ExitCode::FAILURE;
     }
     let mut bad = 0;
     for f in &files {
-        match check(f, &extra, top.as_deref(), mode) {
-            Ok(()) => println!("PASS {f}"),
-            Err(e) => {
-                bad += 1;
-                println!("FAIL {f}: {e}");
+        let modes: &[Mode] = match mode {
+            Mode::Both => &[Mode::Interp, Mode::Rust],
+            Mode::Interp => &[Mode::Interp],
+            Mode::Rust => &[Mode::Rust],
+        };
+        for &m in modes {
+            let label = if m == Mode::Interp { "interp" } else { "rust" };
+            match check(f, &extra, top.as_deref(), m) {
+                Ok(()) => println!("PASS {f} [{label}]"),
+                Err(e) => {
+                    bad += 1;
+                    println!("FAIL {f} [{label}]: {e}");
+                }
             }
         }
     }
-    println!("{} of {} designs match", files.len() - bad, files.len());
+    println!("{bad} failing checks over {} designs", files.len());
     if bad == 0 {
         ExitCode::SUCCESS
     } else {

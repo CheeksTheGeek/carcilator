@@ -231,7 +231,12 @@ pub struct Interp<'d> {
     /// Non-default drive strengths by driver id (LRM 28.11); empty in strength-free designs.
     pub(crate) strengths: HashMap<usize, DriveStrength>,
     pub(crate) finish: Option<ExitStatus>,
+    /// True when the thread being run started after `$finish`/`$stop` had already been requested
+    /// (finals run in that state); only a thread that requests the finish itself stops at once.
+    pub(crate) finish_at_entry: bool,
     pub(crate) activations: u64,
+    /// Execution-loop iterations in the current time step (zero-delay loop guard).
+    pub(crate) steps: u64,
     pub(crate) finals: Vec<usize>,
     /// Static schedule to run in scheduled mode (see `crate::scheduled`).
     pub(crate) schedule: Option<carc_schedule::Schedule>,
@@ -272,7 +277,9 @@ impl<'d> Interp<'d> {
             next_driver: 0,
             strengths: HashMap::new(),
             finish: None,
+            finish_at_entry: false,
             activations: 0,
+            steps: 0,
             finals: Vec::new(),
             schedule: None,
             pending_static: BTreeMap::new(),

@@ -19,6 +19,10 @@ pub(crate) enum Outcome {
     Done(Value),
 }
 
+/// Bound on execution-loop iterations in one time step; an infinite loop without a delay or event
+/// control fails with an error instead of hanging.
+const MAX_STEPS_PER_TIME_STEP: u64 = 400_000_000;
+
 enum OpRes {
     Next,
     Pushed,
@@ -514,6 +518,7 @@ impl<'d> Interp<'d> {
             frames.push(self.fresh_frame(Owner::Def(pi.def), pi.inst, pi.body));
         }
         self.meta[tid].running = true;
+        self.finish_at_entry = self.finish.is_some();
         let out = self.exec(tid, &mut frames);
         self.meta[tid].running = false;
         match out? {
@@ -535,6 +540,7 @@ impl<'d> Interp<'d> {
         };
         match pi.kind {
             ProcKindX::Initial | ProcKindX::Final => self.meta[tid].alive = false,
+            ProcKindX::Always if self.finish.is_some() => self.meta[tid].alive = false,
             ProcKindX::Always => match pi.sens {
                 Some(ev) => self.arm_explicit(tid, &pi, ev)?,
                 None => self.wake(tid),
@@ -627,8 +633,20 @@ impl<'d> Interp<'d> {
 
     pub(crate) fn exec(&mut self, tid: usize, frames: &mut Vec<Frame<'d>>) -> Res<Outcome> {
         loop {
-            if !self.meta[tid].alive && tid != 0 {
+            if tid != 0
+                && (!self.meta[tid].alive || (!self.finish_at_entry && self.finish.is_some()))
+            {
+                // A thread that executed `$finish`/`$stop` does not run another statement
+                // (Verilator: the always loop tests `gotFinish`; t_while_finish, t_timing_finish2).
                 return Ok(Outcome::Done(Value::Void));
+            }
+            self.steps += 1;
+            if self.steps > MAX_STEPS_PER_TIME_STEP {
+                return Err(format!(
+                    "time step at {} executed more than {MAX_STEPS_PER_TIME_STEP} statements \
+                     without advancing time (zero-delay loop?)",
+                    self.ctx.time
+                ));
             }
             let top = frames.len() - 1;
             if let Some(seg) = frames[top]
@@ -1367,6 +1385,7 @@ impl<'d> Interp<'d> {
             let items = self.timeq.remove(&t).unwrap_or_default();
             self.ctx.time = t;
             self.activations = 0;
+            self.steps = 0;
             for it in items {
                 match it {
                     Item::Run(tid) => {
@@ -1546,6 +1565,7 @@ impl<'d> Interp<'d> {
 
     fn run_finals(&mut self) -> Res<()> {
         self.ctx.executing_final = true;
+        self.finish_at_entry = true;
         for tid in std::mem::take(&mut self.finals) {
             let Some(pi) = self.meta[tid].proc_info.clone() else {
                 continue;

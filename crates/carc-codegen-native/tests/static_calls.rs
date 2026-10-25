@@ -179,3 +179,37 @@ endmodule
     assert!(out.starts_with("0: q=16 w=12\n1: q=49 w=28\n"), "{out}");
     assert!(out.contains("7: q=245 w=105\n"), "{out}");
 }
+
+/// t_math_cv_concat: `clk` is only written (by the initial block) and waited on (`@(negedge clk)`).
+/// The optimiser's dead-variable pass ignored process sensitivity, deleted the writes to `clk`
+/// and the clocked block never ran (interpreter and native alike printed 0). Verilator prints 3.
+#[test]
+fn variable_only_written_and_waited_on_is_live() {
+    let d = elaborate_src(
+        "cv_concat",
+        r#"
+module t;
+  reg clk;
+  reg signed [28:28] in1;
+  reg signed [21:8] reg_10;
+  always @(negedge clk) begin
+    reg_10[14:8] <= {1'b1, ~((in1[28:28] & ~(in1[28:28])))};
+  end
+  initial begin
+    clk = 1; in1 = 1'b0; reg_10 = '0;
+    #2; clk = 0;
+    #2; $display("a %0d", reg_10);
+    in1 = 1'b1; clk = 1;
+    #2; clk = 0;
+    #2; $display("b %0d", reg_10);
+    $finish;
+  end
+endmodule
+"#,
+    );
+    let want = interp(&d);
+    let got = run_generated(&d, "cv_concat");
+    // Recorded from the reference Verilator (`--binary --timing`).
+    assert!(want.1.starts_with("a 3\nb 3\n"), "interp: {want:?}");
+    assert_eq!(want, got);
+}

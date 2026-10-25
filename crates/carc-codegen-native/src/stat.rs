@@ -305,7 +305,12 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
     // ---- the eval function ------------------------------------------------------------------------
     let call = |u: &UnitRef| -> String {
         let i = &insts[&u.inst];
-        format!("u{}_{}(&mut {});", i.def.index(), u.unit.index(), i.path)
+        let arg = if i.path == "s" {
+            "s".to_string()
+        } else {
+            format!("&mut {}", i.path)
+        };
+        format!("u{}_{}({arg});", i.def.index(), u.unit.index())
     };
     let tdi = top_def.index();
     let mut steps = |list: &[&CombStep], tag: &str, code: &mut String, fns: &mut usize| -> String {
@@ -508,19 +513,26 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
             return unsup("dynamic write to a net");
         }
     }
-    let mut notify = String::new();
+    // Mirror synchronisation: dynamic code owns `w.s{i}` (BitVec); the static part owns `w.sd`.
+    let mut sync_in = String::new();
+    for v in inputs.difference(&written) {
+        let Some(w) = nat_top.get(v) else { continue };
+        let _ = writeln!(sync_in, "    w.sd.v{v} = ub(&w.s{v}) as {};", ty(*w));
+    }
+    let mut sync_out = String::new();
     for v in written.intersection(&dyn_refs) {
         let Some(w) = nat_top.get(v) else { continue };
         let _ = writeln!(
-            notify,
-            "    if k.watched({v}) {{ k.notify({v}, &bv({w}, s.v{v} as u128)); }}"
+            sync_out,
+            "    {{ let c = w.sd.v{v} as u128; if ub(&w.s{v}) != c {{ w.s{v} = bv({w}, c); if k.watched({v}) {{ k.notify({v}, &w.s{v}); }} }} }}"
         );
     }
+    let notify = sync_out;
     let lim = sch.options.converge_limit;
     let _ = write!(
         code,
         r#"pub fn static_eval(w: &mut World, k: &mut Kernel<World>) {{
-    let s = &mut w.sd;
+{sync_in}    let s = &mut w.sd;
     if !s.init_done {{
         s.init_done = true;
 {first}    }}

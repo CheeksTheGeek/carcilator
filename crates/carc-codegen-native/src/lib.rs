@@ -65,6 +65,10 @@ pub struct GenReport {
     pub groups: Vec<String>,
     /// Number of generated functions.
     pub functions: usize,
+    /// Units run by the generated static `eval` (0: the whole design runs on the event kernel).
+    pub static_units: usize,
+    /// Operations emitted into the static unit functions.
+    pub static_ops: usize,
     /// Files whose content changed on disk.
     pub files_written: usize,
 }
@@ -125,6 +129,8 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         binary: name,
         groups: Vec::new(),
         functions: em.functions,
+        static_units: em.static_units,
+        static_ops: em.static_ops,
         files_written: files,
     })
 }

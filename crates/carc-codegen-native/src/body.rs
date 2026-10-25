@@ -35,6 +35,8 @@ pub(crate) struct Cx<'a> {
     pub seen: std::collections::BTreeSet<usize>,
     /// Static-lifetime functions (their locals live in the world).
     pub statics: std::collections::BTreeSet<usize>,
+    /// Variables the static partition reads: a dynamic store to one sets `k.static_dirty`.
+    pub dirty: std::collections::BTreeSet<usize>,
 }
 
 impl<'a> Cx<'a> {
@@ -50,6 +52,7 @@ impl<'a> Cx<'a> {
             need: Vec::new(),
             seen: std::collections::BTreeSet::new(),
             statics: std::collections::BTreeSet::new(),
+            dirty: std::collections::BTreeSet::new(),
         }
     }
 
@@ -416,6 +419,9 @@ impl<'a, 'b> Em<'a, 'b> {
         };
         if let Some(c) = pr.notify {
             let _ = writeln!(s, "if k.watched({c}) {{ k.notify({c}, &w.s{c}); }}");
+            if self.cx.dirty.contains(&(c as usize)) {
+                s.push_str("k.static_dirty = true;\n");
+            }
         }
         s
     }

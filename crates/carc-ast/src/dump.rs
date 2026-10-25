@@ -297,7 +297,7 @@ impl Ast {
     /// `AstNode::name()` for the kinds whose name is not a plain `name` member.
     fn dump_name(&self, id: NodeId) -> String {
         match self.data_of(id) {
-            NodeData::BasicDType(d) => d.keyword.ascii().to_string(),
+            NodeData::BasicDType(d) => d.keyword.type_name().to_string(),
             NodeData::Netlist(_) => "$root".to_string(),
             NodeData::Const(d) => d.num.ascii(),
             NodeData::SFormatF(d) => d.text.clone(),

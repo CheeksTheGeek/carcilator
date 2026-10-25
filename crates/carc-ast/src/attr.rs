@@ -316,6 +316,15 @@ pub struct VBasicDTypeKwd(pub u8);
 macro_rules! kwds {
     ($($name:ident = $v:expr => $ascii:expr),+ $(,)?) => {
         impl VBasicDTypeKwd {
+    /// V3AstAttr.h:571 `typeName()`: the two-state variants print as their four-state names.
+    pub fn type_name(self) -> &'static str {
+        match self {
+            Self::LOGIC2STATE => Self::LOGIC.ascii(),
+            Self::INTEGER2STATE => Self::INTEGER.ascii(),
+            Self::TIME2STATE => Self::TIME.ascii(),
+            _ => self.ascii(),
+        }
+    }
             $(pub const $name: VBasicDTypeKwd = VBasicDTypeKwd($v);)+
             /// Number of enumerators (`_ENUM_MAX`).
             pub const ENUM_MAX: usize = 32;

@@ -154,5 +154,5 @@ strict_tests! {
     concat_const_stages_strict => "concat",
     ops_const_stages_strict => "ops",
     ops_o0_const_stages_strict => "ops_O0",
-    params_const_stages_strict => "params", "carc-ast loader/dumper: BASICDTYPE integer2state prints as kwd=integer (not V3Const; 3 stages)",
+    params_const_stages_strict => "params",
 }

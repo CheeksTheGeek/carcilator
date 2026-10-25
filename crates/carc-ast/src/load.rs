@@ -775,7 +775,13 @@ impl<'a> Loader<'a> {
             }
             NodeKind::BasicDType => {
                 cur.expect(" kwd=")?;
-                cur.word();
+                // The name word is `typeName()` (integer2state prints as integer);
+                // `kwd=` is the exact keyword.
+                let w = cur.word();
+                match VBasicDTypeKwd::from_ascii(w) {
+                    Some(k) => data_mut!(self.ast, id, BasicDType).keyword = k,
+                    None => return cur.err(&format!("unknown basic type `{w}`")),
+                }
                 if cur.eat(" range=[") {
                     let l = cur.int()? as i32;
                     cur.expect(":")?;

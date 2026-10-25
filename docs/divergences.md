@@ -11,3 +11,10 @@
 | `@(*)` / implicit event lists | `SENITEM [COMBO]` per read variable | approximated or reported unsupported | slang does not expose the implicit sensitivity set |
 | `UNPACKARRAYDTYPE` width | element width | element width (matches the dump `(w8)u[0:3]`) | recorded because the product `w*count` is the natural alternative |
 | Remaining tree-diff differences on `counter`, `alu`, `hier`, `widths` | none (goldens) | none with `skip_typetable` | TYPETABLE order and uniquing are not compared |
+| Relational operators with X/Z bits (`V3Number::opLt` family) | decided at the first differing known bit from the MSB, so `8'b0x100000 < 8'h81` is `1` | `carc-interp` returns X when either operand has an X/Z bit (LRM 11.4.4) | the interpreter is the four-state oracle; Verilator constant-folds with its own rule |
+| `$countones`, `$onehot`, `$onehot0` with X/Z bits (`V3Number::opCountOnes` etc.) | result all-X when any bit is unknown | counts only bits that are 1 (LRM 20.9) | LRM wording; Verilator is two-state at run time so the case never arises there |
+| `bufif1` enable (`V3Number::opBufIf1`) | per-bit enable vector | single-bit enable (`BitVec::buf_if1`) | LRM 28.4 gate enables are one bit |
+| Initial value of four-state variables (`--x-initial`) | two-state: `unique`/0 per `+verilator+rand+reset+` | X by default (LRM 6.8); `RtOptions::x_initial = Zero` selects 0 | `carc-interp` is the four-state oracle |
+| Statements after `$finish` in the same time step | still executed, other processes of the step still run, later steps never run (observed with 5.053) | identical (the step completes, `final` blocks then run) | recorded because the LRM says `$finish` ends simulation immediately |
+| Procedural `assign`/`deassign` | not supported | `assign` acts as a blocking write, `deassign` is a no-op | LRM 10.6.1 deprecated; snapshot semantics only |
+| User-defined nettypes | not supported | resolved as `wire` | strengths and resolution functions are out of the M0 interpreter |

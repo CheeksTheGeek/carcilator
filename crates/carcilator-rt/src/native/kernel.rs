@@ -555,6 +555,52 @@ impl<W> Kernel<W> {
         self.settle(w);
     }
 
+    /// Time of the earliest delayed event, if any (`nextTimeSlot()` of a model).
+    pub fn next_time(&self) -> Option<u64> {
+        self.timeq.peek().map(|e| e.t)
+    }
+
+    /// A model's `eval()` under an external clock: release the delayed events due at or before
+    /// `ctx.time` and run to quiescence (the static `eval` included), repeating until nothing is
+    /// due. Unlike [`Self::run`] it never moves time itself.
+    pub fn eval_timed(&mut self, w: &mut W) {
+        self.static_dirty = true;
+        loop {
+            self.settle(w);
+            if self.status.is_some() {
+                break;
+            }
+            let now = self.ctx.time;
+            if !self.timeq.peek().is_some_and(|e| e.t <= now) {
+                break;
+            }
+            self.activations = 0;
+            while self.timeq.peek().is_some_and(|e| e.t <= now) {
+                let Some(e) = self.timeq.pop() else { break };
+                match e.item {
+                    Item::Run(tid) => self.active.push_back(Item::Run(tid)),
+                    Item::Write(f) => self.nba.push_back(Item::Write(f)),
+                }
+            }
+        }
+    }
+
+    /// Run the `final` blocks (once).
+    pub fn run_finals(&mut self, w: &mut W) {
+        self.ctx.executing_final = true;
+        for tid in std::mem::take(&mut self.finals) {
+            self.th[tid as usize].alive = true;
+            let (f, inst) = {
+                let m = &self.th[tid as usize];
+                (m.run, m.inst)
+            };
+            f(w, self, Tc { tid, inst });
+            if matches!(self.status, Some(Exit::Error(_))) {
+                break;
+            }
+        }
+    }
+
     /// Run the model to completion (after the generated init code created and woke the threads).
     pub fn run(&mut self, w: &mut W) -> Exit {
         loop {

@@ -141,6 +141,11 @@ pub struct {model} {{
 impl VerilatedModel for {model} {{
     fn with_name(ctx: &ContextRef, name: &str) -> Self {{
         let (k, w) = make(Context::new());
+        // The design's time unit and precision belong to the shared context the step lends out.
+        ctx.with(|c| {{
+            c.time_unit = k.ctx.time_unit;
+            c.time_precision = k.ctx.time_precision;
+        }});
         let mut m = Self {{
             ctx: ctx.clone(),
             name: name.to_owned(),
@@ -156,11 +161,17 @@ impl VerilatedModel for {model} {{
     fn eval_step(&mut self) {{
 {from_limbs}{push_in}        // The kernel owns a `Context`; lend it the shared one for the step.
         self.ctx.with(|c| std::mem::swap(c, &mut self.k.ctx));
-        self.k.eval_static(&mut self.w);
+        self.k.eval_timed(&mut self.w);
         self.ctx.with(|c| std::mem::swap(c, &mut self.k.ctx));
         self.pull_ports();
     }}
-    fn final_(&mut self) {{}}
+    fn final_(&mut self) {{
+        self.ctx.with(|c| std::mem::swap(c, &mut self.k.ctx));
+        self.k.run_finals(&mut self.w);
+        self.ctx.with(|c| std::mem::swap(c, &mut self.k.ctx));
+    }}
+    fn events_pending(&self) -> bool {{ self.k.next_time().is_some() }}
+    fn next_time_slot(&self) -> u64 {{ self.k.next_time().unwrap_or(0) }}
 }}
 
 impl {model} {{

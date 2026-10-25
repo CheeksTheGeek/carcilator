@@ -19,11 +19,11 @@
 //! owns it. Input changes by the dynamic part are applied when it drains (see the kernel hook),
 //! so a pulse shorter than one time step is not seen by the static part, as in Verilator.
 
-use crate::fast::{ChildMap, FMode, Fast, nat_width, tbits, ty};
+use crate::fast::{ChildMap, FMode, Fast, has_sys, nat_width, tbits, ty};
 use crate::ty::{Res, unsup};
 use carc_analyze::units::UnitOrigin;
 use carc_ir::{Design, Edge, HierRoot, Idx, InstId, Op, Place, PortBinding};
-use carc_schedule::{CombStep, Placement, Schedule, UnitRef};
+use carc_schedule::{CombStep, DynReason, Placement, Schedule, UnitRef};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 
@@ -50,6 +50,10 @@ pub(crate) struct Plan {
     pub functions: usize,
     /// Ops of the largest unit function.
     pub max_fn_ops: usize,
+    /// Top variables only a copy-only port connection writes and only plain dynamic reads use:
+    /// the copy is not run; dynamic reads go to the canonical source path (`s.cK.vN`, rooted at
+    /// the top state) instead.
+    pub lazy: HashMap<usize, String>,
 }
 
 struct Inst {
@@ -106,7 +110,24 @@ fn var_cell(p: &Place) -> Option<usize> {
 /// Split a long list of statements into functions of at most `n` statements; returns the
 /// functions' text and the statement calling them.
 fn chunked(name: &str, defn: usize, stmts: &[String], out: &mut String, fns: &mut usize) -> String {
+    chunked_c(name, defn, stmts, out, fns, false)
+}
+
+/// As [`chunked`]; with `ctx` the functions take (and the statements use) the context as `c`.
+fn chunked_c(
+    name: &str,
+    defn: usize,
+    stmts: &[String],
+    out: &mut String,
+    fns: &mut usize,
+    ctx: bool,
+) -> String {
     const N: usize = 400;
+    let (decl, arg) = if ctx {
+        (", c: &mut Context", ", c")
+    } else {
+        ("", "")
+    };
     if stmts.is_empty() {
         return String::new();
     }
@@ -117,17 +138,17 @@ fn chunked(name: &str, defn: usize, stmts: &[String], out: &mut String, fns: &mu
     for (j, ch) in stmts.chunks(N).enumerate() {
         let _ = writeln!(
             out,
-            "#[inline(never)]\nfn {name}_{j}(s: &mut D{defn}) {{\n{}\n}}\n",
+            "#[inline(never)]\nfn {name}_{j}(s: &mut D{defn}{decl}) {{\n{}\n}}\n",
             ch.join("\n")
         );
         *fns += 1;
-        let _ = writeln!(call, "{name}_{j}(s);");
+        let _ = writeln!(call, "{name}_{j}(s{arg});");
     }
     call
 }
 
 /// Plan the static partition of `design`. `Ok(None)` when there is nothing static to run.
-pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
+pub(crate) fn plan(design: &Design, lazy_ok: bool) -> Res<Option<Plan>> {
     let d = design;
     if d.tops.len() != 1 {
         return unsup("more than one top");
@@ -164,7 +185,13 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
             let pl = sch.placement(*iid, uid);
             let is_top = *iid == top;
             match pl {
-                Placement::Ico | Placement::Comb | Placement::Clocked(_) => {}
+                Placement::Ico | Placement::Comb | Placement::Clocked(_) => {
+                    // A level-sensitive process runs once per change of its event terms, which the
+                    // read-driven static evaluation cannot tell from a re-run on unchanged input.
+                    if ds.units[uid].class == carc_analyze::UnitClass::Level {
+                        return unsup("level-sensitive process in the static path");
+                    }
+                }
                 Placement::Initial | Placement::Final | Placement::Dynamic if is_top => {
                     if matches!(ds.units[uid].origin, UnitOrigin::Conn { .. }) {
                         return unsup("dynamic port connection");
@@ -186,6 +213,19 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
     type Wr = Vec<(String, usize, carc_ir::DefId, bool, bool)>;
     let mut fn_io: BTreeMap<(usize, usize), (Rd, Wr)> = BTreeMap::new();
     let mut uniq: BTreeSet<(usize, usize)> = BTreeSet::new();
+    // Clocked units that print or finish take the context as an extra argument `c`.
+    let mut sys_units: BTreeSet<(usize, usize)> = BTreeSet::new();
+    let sys_cfg = |di: usize| -> (u64, i32, Option<String>) {
+        let def = &d.defs[carc_ir::DefId::new(di)];
+        let e = i32::from(def.time_unit.0) - i32::from(d.timescale.precision.0);
+        let tf = if e > 0 {
+            10u64.saturating_pow(e as u32)
+        } else {
+            1
+        };
+        let scope = (di == top_def.index()).then(|| d.insts[top].name.as_str().to_string());
+        (tf, i32::from(def.time_unit.0), scope)
+    };
     let mut alias_ok: BTreeSet<(usize, usize)> = BTreeSet::new();
     for u in &statics {
         uniq.insert((insts[&u.inst].def.index(), u.unit.index()));
@@ -214,7 +254,15 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
         };
         let body = &d.defs[def].bodies[bid];
         let warn_ok = clocked_units.contains(&(di, ui)) && !other_units.contains(&(di, ui));
-        let f = Fast::new(d, def, &kids, body, "s").with_warn(warn_ok);
+        let mut f = Fast::new(d, def, &kids, body, "s").with_warn(warn_ok);
+        if has_sys(body) {
+            if !warn_ok {
+                return unsup("a system task outside a clocked unit");
+            }
+            let (tf, unit, scope) = sys_cfg(di);
+            f = f.with_sys(tf, unit, scope);
+            sys_units.insert((di, ui));
+        }
         let name = format!("u{di}_{ui}");
         let (text, n, rd, wr) = f.function_io(&name, FMode::Unit, None)?;
         unit_text.insert((di, ui), (text, n));
@@ -326,9 +374,13 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
             };
             let body = &d.defs[def].bodies[bid];
             let warn_ok = clocked_units.contains(&(di, ui)) && !other_units.contains(&(di, ui));
-            let f = Fast::new(d, def, &kids, body, "s")
+            let mut f = Fast::new(d, def, &kids, body, "s")
                 .with_warn(warn_ok)
                 .with_direct(direct);
+            if sys_units.contains(&(di, ui)) {
+                let (tf, unit, scope) = sys_cfg(di);
+                f = f.with_sys(tf, unit, scope);
+            }
             let (text, n, rd, wr) = f.function_io(&format!("u{di}_{ui}"), FMode::Unit, None)?;
             unit_text.insert((di, ui), (text, n));
             fn_io.insert((di, ui), (rd, wr));
@@ -340,6 +392,84 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
         def_code.entry(*di).or_default().push_str(text);
         functions += 1;
     }
+
+    let dd = &d.defs[top_def];
+    let mut skip: BTreeSet<usize> = BTreeSet::new();
+    for (pid, _) in dd.procs.iter_enumerated() {
+        if let Some(Some(u)) = sch.defs[top_def].proc_unit.get(pid.index())
+            && matches!(
+                sch.placement(top, *u),
+                Placement::Ico | Placement::Comb | Placement::Clocked(_)
+            )
+        {
+            skip.insert(pid.index());
+        }
+    }
+    // Variables referenced by the threads that stay dynamic.
+    let mut dyn_refs: BTreeSet<usize> = BTreeSet::new();
+    // Top variables dynamic code waits on, and (further down) those a variable initialiser reads.
+    let mut dyn_evt: BTreeSet<usize> = BTreeSet::new();
+    let mut init_refs: BTreeSet<usize> = BTreeSet::new();
+    let mut dyn_writes: BTreeSet<usize> = BTreeSet::new();
+    // Writes that may overlap static writes of the same variable: those of a stimulus-like
+    // process (the schedule kept it out of any conflict: reasons only `Timed`/`Suspends`) and of
+    // variable initialisers run away from the static instants (precondition 1 of the equivalence
+    // rule in `carc-schedule`), so they are notified through the dynamic store path but do not
+    // reject the design.
+    let mut dyn_writes_excl: BTreeSet<usize> = BTreeSet::new();
+    for (pid, p) in dd.procs.iter_enumerated() {
+        if skip.contains(&pid.index()) {
+            continue;
+        }
+        let mut w = BTreeSet::new();
+        scan_refs(
+            d,
+            top_def,
+            &dd.bodies[p.body],
+            &mut dyn_refs,
+            &mut w,
+            &mut dyn_evt,
+            &mut BTreeSet::new(),
+        );
+        let stimulus = sch.defs[top_def]
+            .proc_unit
+            .get(pid.index())
+            .copied()
+            .flatten()
+            .and_then(|u| sch.reasons(top, u))
+            .is_some_and(|r| {
+                !r.is_empty()
+                    && r.iter()
+                        .all(|x| matches!(x, DynReason::Timed | DynReason::Suspends))
+            });
+        if !stimulus {
+            dyn_writes_excl.extend(w.iter().copied());
+        }
+        dyn_writes.extend(w);
+        if let carc_ir::Sensitivity::Explicit(ev) = &p.sens {
+            for t in &ev.terms {
+                if let Some(c) = var_cell(&t.place) {
+                    dyn_refs.insert(c);
+                    dyn_evt.insert(c);
+                }
+            }
+        }
+    }
+    for (vid, var) in dd.vars.iter_enumerated() {
+        if let Some(b) = var.init {
+            scan_refs(
+                d,
+                top_def,
+                &dd.bodies[b],
+                &mut init_refs,
+                &mut dyn_writes,
+                &mut dyn_evt,
+                &mut BTreeSet::new(),
+            );
+            let _ = vid;
+        }
+    }
+    dyn_refs.extend(init_refs.iter().copied());
 
     // ---- aliases: `child.port = parent.var` copies ----------------------------------------------
     // Verilator inlines modules, so a port connection costs nothing. Here a copy-only connection
@@ -418,6 +548,24 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
         // Top variables may be read by dynamic code, so only child variables can die.
         if !reads_all.contains(w) && w.contains(".c") {
             dead.insert(*u);
+        }
+    }
+    // A top variable the copy of which only plain dynamic reads need: those reads use the source.
+    let mut lazy: HashMap<usize, String> = HashMap::new();
+    if lazy_ok {
+        for (w, u) in &alias_unit {
+            let Some(v) = w.strip_prefix("s.v").and_then(|n| n.parse::<usize>().ok()) else {
+                continue;
+            };
+            if !reads_all.contains(w)
+                && !dyn_evt.contains(&v)
+                && !dyn_writes.contains(&v)
+                && !init_refs.contains(&v)
+                && let Some(src) = alias.get(w)
+            {
+                lazy.insert(v, canon(src));
+                dead.insert(*u);
+            }
         }
     }
     let live = |st: &&CombStep| !matches!(st, CombStep::Unit(u) if dead.contains(&(u.inst.index(), u.unit.index())));
@@ -597,7 +745,11 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
         } else {
             format!("&mut {}", i.path)
         };
-        format!("u{}_{}({arg});", i.def.index(), u.unit.index())
+        if sys_units.contains(&(i.def.index(), u.unit.index())) {
+            format!("u{}_{}({arg}, c);", i.def.index(), u.unit.index())
+        } else {
+            format!("u{}_{}({arg});", i.def.index(), u.unit.index())
+        }
     };
     let tdi = top_def.index();
     let steps = |list: &[&CombStep], tag: &str, code: &mut String, fns: &mut usize| -> String {
@@ -714,6 +866,35 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
     let both: Vec<&CombStep> = both_owned.iter().collect();
     let ico_body = steps(&both, "ico", &mut code, &mut functions);
     let comb_body = String::new();
+    // Time-0 settle: pure continuous assignments and port connections evaluate before any
+    // `initial` block runs (V3Sched `createSettle`; the interpreter's first spawn passes), so an
+    // initial block reads settled nets. Everything else waits for the first `static_eval`.
+    let pure_step = |st: &&CombStep| -> bool {
+        st.units().iter().all(|u| {
+            let def = insts[&u.inst].def;
+            let unit = &an.defs[def].units[u.unit];
+            let bid = match unit.origin {
+                UnitOrigin::Proc(p) if unit.kind == Some(carc_ir::ProcKind::ContAssign) => {
+                    d.defs[def].procs[p].body
+                }
+                UnitOrigin::Conn { body, .. } => body,
+                UnitOrigin::Proc(_) => return false,
+            };
+            d.defs[def].bodies[bid].values.iter().all(|vd| {
+                !matches!(
+                    vd.op,
+                    Op::Triggered(_) | Op::Call { .. } | Op::SysCall(..) | Op::DpiCall { .. }
+                )
+            })
+        })
+    };
+    let settle_list: Vec<&CombStep> = both.iter().copied().filter(pure_step).collect();
+    let settle_body = steps(&settle_list, "set", &mut code, &mut functions);
+    let _ = write!(
+        code,
+        "#[inline(never)]\npub fn static_settle(w: &mut World, k: &mut Kernel<World>) {{\n    let s = &mut w.sd;\n{settle_body}\n}}\n\n"
+    );
+    functions += 1;
     let post_list = closure(&both, &clocked_w);
     let post_refs: Vec<&CombStep> = post_list.iter().collect();
     let post_body = steps(&post_refs, "post", &mut code, &mut functions);
@@ -794,6 +975,7 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
         }
     }
     let mut gflags = String::new();
+    let mut any_sys = false;
     let mut any = Vec::new();
     let mut copyin = String::new();
     let mut run = String::new();
@@ -854,9 +1036,21 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
             }
         }
         let mut gfns = 0;
-        let body = chunked(&format!("grp{gi}"), tdi, &ucalls, &mut code, &mut gfns);
+        let gsys = gunits
+            .iter()
+            .any(|u| sys_units.contains(&(insts[&u.inst].def.index(), u.unit.index())));
+        any_sys |= gsys;
+        let body = chunked_c(
+            &format!("grp{gi}"),
+            tdi,
+            &ucalls,
+            &mut code,
+            &mut gfns,
+            gsys,
+        );
         functions += gfns;
-        let _ = writeln!(run, "        if g{gi} {{\n{body}\n        }}");
+        let cdecl = if gsys { "let c = &mut k.ctx; " } else { "" };
+        let _ = writeln!(run, "        if g{gi} {{ {cdecl}\n{body}\n        }}");
         // One statement per line; long lists become functions so no function grows past the
         // cap of docs/spikes/s1-build-time.md.
         let lines = |t: &str| -> Vec<String> { t.lines().map(str::to_string).collect() };
@@ -922,56 +1116,8 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
             inputs.insert(c);
         }
     }
-    let dd = &d.defs[top_def];
-    let mut skip: BTreeSet<usize> = BTreeSet::new();
-    for (pid, _) in dd.procs.iter_enumerated() {
-        if let Some(Some(u)) = sch.defs[top_def].proc_unit.get(pid.index())
-            && matches!(
-                sch.placement(top, *u),
-                Placement::Ico | Placement::Comb | Placement::Clocked(_)
-            )
-        {
-            skip.insert(pid.index());
-        }
-    }
-    // Variables referenced by the threads that stay dynamic.
-    let mut dyn_refs: BTreeSet<usize> = BTreeSet::new();
-    let mut dyn_writes: BTreeSet<usize> = BTreeSet::new();
-    for (pid, p) in dd.procs.iter_enumerated() {
-        if skip.contains(&pid.index()) {
-            continue;
-        }
-        scan_refs(
-            d,
-            top_def,
-            &dd.bodies[p.body],
-            &mut dyn_refs,
-            &mut dyn_writes,
-            &mut BTreeSet::new(),
-        );
-        if let carc_ir::Sensitivity::Explicit(ev) = &p.sens {
-            for t in &ev.terms {
-                if let Some(c) = var_cell(&t.place) {
-                    dyn_refs.insert(c);
-                }
-            }
-        }
-    }
-    for (vid, var) in dd.vars.iter_enumerated() {
-        if let Some(b) = var.init {
-            scan_refs(
-                d,
-                top_def,
-                &dd.bodies[b],
-                &mut dyn_refs,
-                &mut dyn_writes,
-                &mut BTreeSet::new(),
-            );
-            let _ = vid;
-        }
-    }
     for w in &dyn_writes {
-        if written.contains(w) {
+        if written.contains(w) && dyn_writes_excl.contains(w) {
             return unsup("a variable written by both dynamic and static code");
         }
         if matches!(
@@ -986,6 +1132,9 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
     let mut sync_out = String::new();
     for v in written.intersection(&dyn_refs) {
         let Some(w) = nat_top.get(v) else { continue };
+        if lazy.contains_key(v) {
+            continue;
+        }
         let _ = writeln!(
             sync_out,
             "    if k.watched({v}) {{ k.notify_u({v}, {w}, w.sd.v{v} as u128); }}"
@@ -1020,6 +1169,11 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
     let entry = format!(
         "    if first {{{save}\n        eval_ico(s, k);\n        eval_comb(s, k);\n    }} else {{\n{incr}    }}\n"
     );
+    let fin = if any_sys {
+        "        if k.ctx.got_finish { k.status.get_or_insert(if k.ctx.got_error { Exit::Stop } else { Exit::Finish }); }\n"
+    } else {
+        ""
+    };
     let _ = write!(
         code,
         r#"pub fn static_eval(w: &mut World, k: &mut Kernel<World>) {{
@@ -1031,7 +1185,7 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
     while moved {{
         moved = {retrig};
 {sample}{gflags}        if !({any_expr}) {{ break; }}
-{copyin}{run}{commit}        eval_post(s, k);
+{copyin}{run}{commit}{fin}        eval_post(s, k);
         iter += 1;
         if iter >= {lim} {{
             k.fail("DIDNOTCONVERGE: clocked logic did not converge after '--converge-limit' of {lim} tries".to_string());
@@ -1060,6 +1214,7 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
         ops: ops_total,
         functions,
         max_fn_ops,
+        lazy,
     }))
 }
 
@@ -1069,14 +1224,21 @@ fn scan_refs(
     body: &carc_ir::Body,
     reads: &mut BTreeSet<usize>,
     writes: &mut BTreeSet<usize>,
+    evt: &mut BTreeSet<usize>,
     seen: &mut BTreeSet<usize>,
 ) {
     let dd = &d.defs[def];
     for vd in body.values.iter() {
         match &vd.op {
-            Op::Read(pl) | Op::Triggered(pl) => {
+            Op::Read(pl) => {
                 if let Some(c) = var_cell(pl) {
                     reads.insert(c);
+                }
+            }
+            Op::Triggered(pl) => {
+                if let Some(c) = var_cell(pl) {
+                    reads.insert(c);
+                    evt.insert(c);
                 }
             }
             Op::Write { place, .. } => {
@@ -1099,7 +1261,15 @@ fn scan_refs(
                 } = &vd.op
                     && seen.insert(f.index())
                 {
-                    scan_refs(d, def, &dd.bodies[dd.funcs[*f].body], reads, writes, seen);
+                    scan_refs(
+                        d,
+                        def,
+                        &dd.bodies[dd.funcs[*f].body],
+                        reads,
+                        writes,
+                        evt,
+                        seen,
+                    );
                 }
             }
             _ => {}
@@ -1110,6 +1280,7 @@ fn scan_refs(
             for t in &event.terms {
                 if let Some(c) = var_cell(&t.place) {
                     reads.insert(c);
+                    evt.insert(c);
                 }
             }
         }

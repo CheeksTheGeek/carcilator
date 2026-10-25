@@ -781,23 +781,6 @@ impl Ast {
                     }
                 }
             }
-            // AstScopeName::dump (:3806)
-            NodeData::ScopeName(d) => {
-                for (on, txt) in [
-                    (d.dpi_export, " [DPIEX]"),
-                    (d.for_format, " [FMT]"),
-                    (d.self_relative, " [SELFREL]"),
-                ] {
-                    if on {
-                        s.push_str(txt);
-                    }
-                }
-                let _ = write!(
-                    s,
-                    " scopeAttr=\"{}\" scopeEntr=\"{}\"",
-                    d.scope_attr, d.scope_entr
-                );
-            }
             // AstPragma::dump (:3573)
             NodeData::Pragma(d) => {
                 let _ = write!(s, " {}", d.prag_type.ascii());
@@ -1221,6 +1204,9 @@ impl Ast {
             NodeData::SenItem(d) => {
                 let _ = write!(s, " [{}]", d.edge_type.ascii());
             }
+            NodeData::SFormatArg(d) => {
+                let _ = write!(s, " [{}]", char::from_u32(d.format_attr.0).unwrap_or('#'));
+            }
             NodeData::SFormatF(d) => {
                 if d.missing_arg_char != b'd' {
                     let _ = write!(s, " [{}]", d.missing_arg_char as char);
@@ -1242,6 +1228,23 @@ impl Ast {
             }
             NodeData::SystemCSection(d) => {
                 let _ = write!(s, " sectionType={}", d.section_type.ascii());
+            }
+            NodeData::ScopeName(d) => {
+                if d.dpi_export {
+                    s.push_str(" [DPIEX]");
+                }
+                if d.for_format {
+                    s.push_str(" [FMT]");
+                }
+                if d.self_relative {
+                    s.push_str(" [SELFREL]");
+                }
+                let _ = write!(
+                    s,
+                    " scopeAttr=\"{}\" scopeEntr=\"{}\"",
+                    text_escape(&d.scope_attr),
+                    text_escape(&d.scope_entr)
+                );
             }
             NodeData::Text(d) => {
                 let _ = write!(s, " \"{}\"", text_escape(&d.text));

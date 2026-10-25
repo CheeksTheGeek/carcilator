@@ -11,13 +11,26 @@ pub use carc_options::options::Options;
 pub use carc_util::Diag;
 
 pub mod astutil;
+pub mod expr_props;
+pub mod hasher;
+pub mod late_util;
 pub mod p3util;
 pub mod v3_active;
 pub mod v3_begin;
+pub mod v3_branch;
 pub mod v3_case;
+pub mod v3_cast;
+pub mod v3_cctors;
+pub mod v3_clean;
+pub mod v3_combine;
+pub mod v3_common;
 pub mod v3_const;
 pub mod v3_const_pool;
 pub mod v3_dead;
+pub mod v3_depth;
+pub mod v3_descope;
+pub mod v3_expand;
+pub mod v3_funcopt;
 pub mod v3_inline;
 pub mod v3_inst;
 pub mod v3_interface;
@@ -26,13 +39,18 @@ pub mod v3_life;
 pub mod v3_life_post;
 pub mod v3_link_dot_scoped;
 pub mod v3_link_level;
+pub mod v3_merge_cond;
 pub mod v3_name;
+pub mod v3_premit;
+pub mod v3_reloop;
 pub mod v3_reorder;
 pub mod v3_scope;
 pub mod v3_shared_tmps;
 pub mod v3_slice;
 pub mod v3_split;
+pub mod v3_subst;
 pub mod v3_unknown;
+pub mod v3_variableorder;
 
 /// Verilator's global state, threaded explicitly through every pass.
 pub struct Ctx {

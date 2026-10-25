@@ -52,8 +52,8 @@
 //! * `Func`/`Task`: `cname` (unless a DPI `c=`), `dpiCDecl`, `dpiOpenParent` (any value is
 //!   loaded as 1), `isConstructor`, `didProto`, `dpiContext`, `dpiPure`, `dpiTask`,
 //!   `isHideLocal`, `isHideProtected`, `underGenerate`, `isCovergroupSample`, `purity`.
-//! * `CFunc`: the `scopep` link, `isTrace`, `dontCombine`, `declPrivate`, `keepIfEmpty`,
-//!   `funcPublic`, `recursive`, `isCovergroupSample` and `slow` details not tagged;
+//! * `CFunc`: the `scopep` link (re-derived: the enclosing `Scope`), `isTrace`, `dontCombine`, `declPrivate`, `keepIfEmpty`,
+//!   `funcPublic` (re-derived: entry point and not loose, under a Scope), `recursive`, `isCovergroupSample` and `slow` details not tagged;
 //!   `isConst` is `UNKNOWN` when neither `[CONST]` nor `[!CONST]` is printed.
 //! * `CMethodHard`: `VIsCached` is stored as `0`/`1` (only the cached bit is printed).
 //! * `FuncRef`/`TaskRef`/`New`: `inlinedDots` only with `inline.=`; `purity`, `isImplicit`
@@ -836,18 +836,6 @@ impl<'a> Loader<'a> {
                     data_mut!(self.ast, id, CAwait).sentreep = Some(p);
                 }
             }
-            NodeKind::ScopeName => {
-                let d = data_mut!(self.ast, id, ScopeName);
-                flags!(cur, d; " [DPIEX]" => dpi_export, " [FMT]" => for_format,
-                    " [SELFREL]" => self_relative);
-                cur.expect(" scopeAttr=\"")?;
-                let a = cur.until('"')?.to_string();
-                cur.expect(" scopeEntr=\"")?;
-                let e = cur.until('"')?.to_string();
-                let d = data_mut!(self.ast, id, ScopeName);
-                d.scope_attr = a;
-                d.scope_entr = e;
-            }
             // AstPragma::dump (:3573)
             NodeKind::Pragma => {
                 cur.expect(" ")?;
@@ -1237,6 +1225,18 @@ impl<'a> Loader<'a> {
                 let w = cur.word();
                 let t = VSystemCSectionType::from_ascii(w).ok_or("bad sectionType")?;
                 data_mut!(self.ast, id, SystemCSection).section_type = t;
+            }
+            NodeKind::ScopeName => {
+                let d = data_mut!(self.ast, id, ScopeName);
+                flags!(cur, d; " [DPIEX]" => dpi_export, " [FMT]" => for_format,
+                    " [SELFREL]" => self_relative);
+                cur.expect(" scopeAttr=\"")?;
+                let a = cur.s.find("\" scopeEntr=\"").ok_or("bad scopeAttr")?;
+                d.scope_attr = unescape_text(&cur.s[..a]);
+                cur.s = &cur.s[a + 13..];
+                let e = cur.s.strip_suffix('"').ok_or("unterminated scopeEntr")?;
+                d.scope_entr = unescape_text(e);
+                cur.s = "";
             }
             NodeKind::Text => {
                 cur.expect(" \"")?;
@@ -1683,7 +1683,8 @@ impl<'a> Loader<'a> {
             d.cname = cur.s[..end].to_string();
             cur.s = &cur.s[end..];
         } else {
-            d.cname = d.name.clone();
+            // The AstCFunc constructor leaves `m_cname` empty (unlike AstNodeFTask).
+            d.cname = String::new();
         }
         if cur.eat(" cdecl=") {
             d.dpi_c_decl = cur.s.to_string();
@@ -1893,6 +1894,29 @@ pub fn load_tree(text: &str, files: &mut FileLineTable) -> Result<(Ast, NodeId),
         }
     }
     let root = root.ok_or("tree dump has no nodes")?;
+    // `AstCFunc::scopep` is not printed; every scoped function sits in its AstScope's
+    // `blocksp`, which is where `new AstCFunc{fl, name, scopep}` callers put it.
+    let mut work = vec![root];
+    while let Some(n) = work.pop() {
+        let is_scope = ld.ast.kind(n) == NodeKind::Scope;
+        for slot in 1..=4 {
+            for c in ld.ast.op_list(n, slot) {
+                if is_scope && ld.ast.kind(c) == NodeKind::CFunc {
+                    let d = data_mut!(ld.ast, c, CFunc);
+                    if d.scopep.is_none() {
+                        d.scopep = Some(n);
+                    }
+                    // `funcPublic` is not printed either. A scoped function that is an entry
+                    // point yet not `[LOOSE]` is a user `public` task/function (V3Task
+                    // makeUserFunc); the scheduler's `_eval_*` entry points are all loose.
+                    if d.entry_point && !d.is_loose {
+                        d.func_public = true;
+                    }
+                }
+                work.push(c);
+            }
+        }
+    }
     // Netlist globals derivable from the tree
     if ld.ast.kind(root) == NodeKind::Netlist {
         let mut top_scope = None;

@@ -360,6 +360,7 @@ const REAL_TYPES: &[&str] = &[
     "V3Number",
     "VBasicDTypeKwd",
     "VTimescale",
+    "VSelfPointerText",
 ];
 
 /// Members the spec extractor does not list (BasicDType::m, V3AstNodeDType.h).

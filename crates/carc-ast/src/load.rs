@@ -1645,7 +1645,14 @@ pub fn load_tree(text: &str, files: &mut FileLineTable) -> Result<(Ast, NodeId),
                     if !c.is_end() {
                         return c.err("unparsed tail");
                     }
-                    let key = ld.ast.basic_type_key(n);
+                    let mut key = ld.ast.basic_type_key(n);
+                    // The dump prints `widthMin() = m_widthMin ? m_widthMin : m_width`, so a
+                    // sized type (`m_widthMin == 0`, by far the common case for the generic
+                    // types in `detailed`) is indistinguishable from `m_widthMin == m_width`;
+                    // key it as sized.
+                    if key.width_min == key.width {
+                        key.width_min = 0;
+                    }
                     data_mut!(ld.ast, id, TypeTable).detailed_map.insert(key, n);
                 } else {
                     let w = c.until(' ')?;

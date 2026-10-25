@@ -459,12 +459,14 @@ impl Ast {
             .var_scope_data(vscp)
             .varp
             .expect("VarScope without Var");
+        let name = self.var_data(varp).name.clone();
         let id = self.new_node(NodeKind::VarRef, fl);
         {
             let d = self.var_ref_data_mut(id);
             d.varp = Some(varp);
             d.var_scopep = Some(vscp);
             d.access = access;
+            d.name = name;
         }
         self.dtype_from(id, varp);
         id
@@ -472,10 +474,12 @@ impl Ast {
 
     /// `new AstVarRef{fl, varp, access}` (V3AstInlines.h:179).
     pub fn new_var_ref_var(&mut self, fl: FileLineId, varp: NodeId, access: VAccess) -> NodeId {
+        let name = self.var_data(varp).name.clone();
         let id = self.new_node(NodeKind::VarRef, fl);
         {
             let d = self.var_ref_data_mut(id);
             d.varp = Some(varp);
+            d.name = name;
             d.access = access;
         }
         self.dtype_from(id, varp);

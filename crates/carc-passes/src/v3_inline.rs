@@ -841,16 +841,16 @@ fn inline_cell(
                 let n = format!("{prefix}{}", ast.name(nodep));
                 ast.set_name(nodep, n);
             }
-            NodeKind::CoverOtherDecl | NodeKind::CoverToggleDecl => {
-                // Fix path in coverage statements. Per instance ones are fixed in inlineScope.
-                if !ast.node_cover_decl_per_instance(nodep) {
-                    let hier = vstring_dot(
-                        &pretty_name(ast.name(cellp)),
-                        ".",
-                        ast.node_cover_decl_hier(nodep),
-                    );
-                    ast.set_node_cover_decl_hier(nodep, hier);
-                }
+            // Fix path in coverage statements. Per instance ones are fixed in inlineScope.
+            NodeKind::CoverOtherDecl | NodeKind::CoverToggleDecl
+                if !ast.node_cover_decl_per_instance(nodep) =>
+            {
+                let hier = vstring_dot(
+                    &pretty_name(ast.name(cellp)),
+                    ".",
+                    ast.node_cover_decl_hier(nodep),
+                );
+                ast.set_node_cover_decl_hier(nodep, hier);
             }
             _ => {}
         }

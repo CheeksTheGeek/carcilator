@@ -244,7 +244,10 @@ fn disable_block() {
     let (st, out) = run("disable_block", &d);
     assert_eq!(st, ExitStatus::Finish);
     assert_eq!(out, read_golden("disable_block.out"));
-    assert!(out.contains("tk reached 1") && !out.contains("not reached"), "{out}");
+    assert!(
+        out.contains("tk reached 1") && !out.contains("not reached"),
+        "{out}"
+    );
 }
 
 #[test]

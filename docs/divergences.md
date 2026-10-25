@@ -100,3 +100,12 @@
 | Embedded design | none (all code is generated) | the optimised CIR is embedded as a postcard blob; the binary links `carc-interp` through `carc-codegen-rt` | needed by the reused scheduler; a standalone generated runtime is not done |
 | Native subset | every operation compiled | two-state vectors of at most 64 bits compile to `u64` Rust (semantics = `carc_interp::pure::eval` on known operands); four-state, wide, Div/Mod/Pow/WildEq, memories and calls delegate to the interpreter's implementation of the op | four-state and wide native code is future work; speedup today is small (see lane report) |
 | `carc-ir` serde | n/a | all CIR types derive Serialize/Deserialize | the blob embedding |
+
+## elab (lane v2-elab2)
+
+- Recursive static subroutines that cannot suspend get per-call argument storage (Verilator
+  behaviour; the LRM's static storage would share arguments between recursion levels).
+- Two-state default: a conditional (`?:`) case item containing `x`/`z` bits loses them
+  (t_case_cond_item regressed; Verilator expands conditional case items).
+- `disable` of a named block that forks, or of another thread's block/task, is unsupported
+  (the interpreter's `Disable(ForkChildren)` has no successor block and hangs).

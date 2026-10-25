@@ -331,13 +331,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             for it in s.case_items() {
                 for e in it.expressions() {
                     let e = self.peel_widening(e);
-                    if let Some(t) = self.expr_ty(e) {
-                        if let Some(i) = self.b.types().bits_info(t) {
-                            w = w.max(i.width);
-                            sg &= i.signed;
-                            fs |= i.four_state;
-                            any = true;
-                        }
+                    if let Some(t) = self.expr_ty(e)
+                        && let Some(i) = self.b.types().bits_info(t)
+                    {
+                        w = w.max(i.width);
+                        sg &= i.signed;
+                        fs |= i.four_state;
+                        any = true;
                     }
                 }
             }
@@ -366,16 +366,16 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 } else {
                     self.expr_wild(e)
                 };
-                if let Some(t) = common {
-                    if self.is_bits(self.b.ty(v)) {
-                        // Keep the item's own four-state-ness: wildcard bits must survive.
-                        let (vf, ti) = (self.b.info(v).four_state, self.b.types().bits_info(t));
-                        let t = match ti {
-                            Some(ti) => self.b.types().bits(ti.width, ti.signed, vf),
-                            None => t,
-                        };
-                        v = self.convert_as(v, t);
-                    }
+                if let Some(t) = common
+                    && self.is_bits(self.b.ty(v))
+                {
+                    // Keep the item's own four-state-ness: wildcard bits must survive.
+                    let (vf, ti) = (self.b.info(v).four_state, self.b.types().bits_info(t));
+                    let t = match ti {
+                        Some(ti) => self.b.types().bits(ti.width, ti.signed, vf),
+                        None => t,
+                    };
+                    v = self.convert_as(v, t);
                 }
                 items.push(CaseItem::Value(v));
             }
@@ -420,10 +420,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let (Some(to), Some(from)) = (self.expr_ty(e), self.expr_ty(*inner)) else {
             return e;
         };
-        match (
-            self.b.types().bits_info(to),
-            self.b.types().bits_info(from),
-        ) {
+        match (self.b.types().bits_info(to), self.b.types().bits_info(from)) {
             (Some(t), Some(f)) if f.signed && !t.signed && f.width < t.width => *inner,
             _ => e,
         }
@@ -455,10 +452,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let v = self.expr_wild(e);
                 let (si, vi) = (self.b.info(sv), self.b.info(v));
                 let w = si.width.max(vi.width);
-                let t = self
-                    .b
-                    .types()
-                    .bits(w, si.signed && vi.signed, si.four_state || vi.four_state);
+                let t =
+                    self.b
+                        .types()
+                        .bits(w, si.signed && vi.signed, si.four_state || vi.four_state);
                 let (a, b) = (self.convert(sv, t), self.convert(v, t));
                 let eq = self.b.bin(BinOp::CaseEq, a, b);
                 let next = self.b.new_block();

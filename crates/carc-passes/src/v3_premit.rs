@@ -435,10 +435,10 @@ impl PremitVisitor {
         forall_node(ast, lhsp, &mut |a, n| {
             if a.kind(n) == NodeKind::VarRef {
                 let d = a.var_ref_data(n);
-                if d.access.is_write_or_rw() {
-                    if let Some(v) = d.varp {
-                        user3.insert(v);
-                    }
+                if d.access.is_write_or_rw()
+                    && let Some(v) = d.varp
+                {
+                    user3.insert(v);
                 }
             }
             true
@@ -529,14 +529,13 @@ impl PremitVisitor {
         // It's possible we end up with an 'a' = 'a' after expanding an AstCond
         let rhs = op_named(ast, nodep, "rhsp");
         let lhs = op_named(ast, nodep, "lhsp");
-        if let (Some(r), Some(l)) = (rhs, lhs) {
-            if ast.kind(r) == NodeKind::VarRef
-                && ast.kind(l) == NodeKind::VarRef
-                && ast.var_ref_data(l).varp == ast.var_ref_data(r).varp
-            {
-                let u = ast.unlink_fr_back_nolink(nodep);
-                ast.push_deletep(u);
-            }
+        if let (Some(r), Some(l)) = (rhs, lhs)
+            && ast.kind(r) == NodeKind::VarRef
+            && ast.kind(l) == NodeKind::VarRef
+            && ast.var_ref_data(l).varp == ast.var_ref_data(r).varp
+        {
+            let u = ast.unlink_fr_back_nolink(nodep);
+            ast.push_deletep(u);
         }
     }
 }

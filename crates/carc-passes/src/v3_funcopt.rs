@@ -194,7 +194,7 @@ impl BalanceConcatTree<'_> {
                 if end >= terms.len() - 1 {
                     break;
                 }
-                if terms[end].offset % VL_EDATASIZE == 0 {
+                if terms[end].offset.is_multiple_of(VL_EDATASIZE) {
                     make_term(self, ast, user1, &mut begin, end, &mut offset);
                 }
             }
@@ -233,10 +233,10 @@ impl BalanceConcatTree<'_> {
             return None; // Created by us, don't try to balance again
         }
         let back = ast.back(nodep);
-        if let Some(b) = back {
-            if matches!(ast.kind(b), NodeKind::Concat | NodeKind::Extend) {
-                return None; // Not root of tree
-            }
+        if let Some(b) = back
+            && matches!(ast.kind(b), NodeKind::Concat | NodeKind::Extend)
+        {
+            return None; // Not root of tree
         }
         let mut this = BalanceConcatTree { dtt };
         let exprp = this.balance(ast, user1, nodep);

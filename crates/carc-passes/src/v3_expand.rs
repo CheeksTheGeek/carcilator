@@ -36,7 +36,8 @@ use carc_util::FileLineId;
 use crate::Ctx;
 use crate::late_util::{
     dtype_chg_width, dtype_chg_width_signed, dtype_set_bit_unsized, dtype_table, is_pure,
-    new_assign, new_const_number, new_const_u32, new_const_widthed, new_var, new_var_ref, op_named,
+    new_assign, new_c_cast_from, new_const_number, new_const_sized_edata, new_const_u32,
+    new_const_widthed, new_var, new_var_ref, op_named,
 };
 use crate::v3_const::constify_edit_cpp;
 use crate::v3_premit::{exists_node, sc_var_recurse};
@@ -226,20 +227,7 @@ impl ExpandVisitor<'_> {
     }
     /// `new AstConst{fl, AstConst::SizedEData{}, num}` (V3AstNodeExpr.h:1091).
     fn sized_edata(&mut self, ast: &mut Ast, fl: FileLineId, num: u64) -> NodeId {
-        let c = ast.new_node(NodeKind::Const, fl);
-        let mut n = V3Number::new(VL_EDATASIZE);
-        n.set_quad(num);
-        ast.const_data_mut(c).num = n;
-        // dtypeSetBitSized(VL_EDATASIZE, UNSIGNED)
-        dtype_set_bit_unsized(
-            ast,
-            &mut self.dtt,
-            c,
-            VL_EDATASIZE,
-            VL_EDATASIZE,
-            VSigning::UNSIGNED,
-        );
-        c
+        new_const_sized_edata(ast, &mut self.dtt, fl, num)
     }
     fn const_num(&mut self, ast: &mut Ast, fl: FileLineId, n: V3Number) -> NodeId {
         new_const_number(ast, &mut self.dtt, fl, n)
@@ -405,11 +393,7 @@ impl ExpandVisitor<'_> {
         l: NodeId,
         type_fromp: NodeId,
     ) -> NodeId {
-        let n = ast.new_node(NodeKind::CCast, fl);
-        ast.set_op1p(n, l);
-        ast.dtype_from(n, type_fromp);
-        ast.c_cast_data_mut(n).size = ast.width(n);
-        n
+        new_c_cast_from(ast, fl, l, type_fromp)
     }
     /// `new AstWordSel{fl, fromp, bitp}`: `dtypeSetUInt32()`.
     fn word_sel(&mut self, ast: &mut Ast, fl: FileLineId, fromp: NodeId, bitp: NodeId) -> NodeId {
@@ -2009,6 +1993,6 @@ pub fn expand_all(ast: &mut Ast, netlist: NodeId, ctx: &mut Ctx) {
                 }
             })
             .collect();
-        stats.add_sum(&format!("Optimizations, Expand, pattern {s}"), sp[i]);
+        stats.add_sum(format!("Optimizations, Expand, pattern {s}"), sp[i]);
     }
 }

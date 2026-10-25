@@ -38,10 +38,7 @@ impl Ast {
                 | NodeKind::RefDType
                 | NodeKind::RequireDType
                 | NodeKind::ConstDType
-                | NodeKind::EnumDType => match self.sub_dtypep(nodep) {
-                    Some(sub) => nodep = sub,
-                    None => return None,
-                },
+                | NodeKind::EnumDType => nodep = self.sub_dtypep(nodep)?,
                 _ => return Some(nodep),
             }
         }

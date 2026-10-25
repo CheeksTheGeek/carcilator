@@ -619,3 +619,28 @@ pub fn pretty_name(namein: &str) -> String {
     }
     out
 }
+
+/// `new AstCCast{fl, lhsp, typeFromp}` (V3AstNodeExpr.h: `dtypeFrom(typeFromp); m_size = width()`).
+pub fn new_c_cast_from(ast: &mut Ast, fl: FileLineId, lhsp: NodeId, type_fromp: NodeId) -> NodeId {
+    let n = ast.new_node(NodeKind::CCast, fl);
+    ast.set_op1p(n, lhsp);
+    ast.dtype_from(n, type_fromp);
+    ast.c_cast_data_mut(n).size = ast.width(n);
+    n
+}
+
+/// `new AstConst{fl, AstConst::SizedEData{}, num}` (V3AstNodeExpr.h:1091): a 32-bit unsigned
+/// constant (`dtypeSetBitSized(VL_EDATASIZE, UNSIGNED)`); the value is truncated to 32 bits.
+pub fn new_const_sized_edata(
+    ast: &mut Ast,
+    dtt: &mut carc_ast::DTypeTable,
+    fl: FileLineId,
+    num: u64,
+) -> NodeId {
+    let c = ast.new_node(NodeKind::Const, fl);
+    let mut n = carc_ast::V3Number::new(32);
+    n.set_quad(num);
+    ast.const_data_mut(c).num = n;
+    dtype_set_bit_unsized(ast, dtt, c, 32, 32, carc_ast::VSigning::UNSIGNED);
+    c
+}

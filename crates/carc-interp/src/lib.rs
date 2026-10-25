@@ -2,6 +2,7 @@
 //! Reference interpreter for CIR: executable semantics of `docs/cir-spec.md` section 5.
 #![forbid(unsafe_code)]
 
+mod agg;
 pub mod bitvec;
 mod display;
 mod interp;

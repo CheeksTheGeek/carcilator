@@ -165,8 +165,9 @@ Out-of-range index semantics (reads give X/0; writes are dropped) are part of `I
   - real arithmetic, comparisons and math functions;
   - conversions `IntToReal RealToInt BitsToReal RealToBits`;
   - string ops (`len`, `substr`, compare, concat, `toupper`, `atoi`, ...).
-- **Aggregates:** element/size/method intrinsics for queues, dynamic arrays and associative arrays;
-  `New` (class or array).
+- **Aggregates:** `Agg{op, target, args, with}` for queues, dynamic arrays, associative arrays and
+  (for the array manipulation methods) fixed arrays; `Build` for queue/dynamic literals and
+  concatenations; `New` (class or array). Details in section 9, "Containers".
 - **Calls:**
   - `Call(FuncId | PkgFunc | Method, args)`;
   - `SysCall(SysFn, args)`. `SysFn` is a closed enum: `$display` family (with a pre-parsed format),
@@ -336,6 +337,29 @@ above, with reasons.
     discovery (`collect_rw`, used for `wait (cond)` sensitivity) does not follow handles, so a
     `wait` on a condition that reads class fields re-evaluates only on changes to the cells the
     condition reads directly. Constraints/`randomize` remain open (section 8).
-- **Interpreter limits.** Unsupported (reported as `ExitStatus::Error`): queues, dynamic and
-  associative arrays (`Agg`), DPI calls, user-defined nettypes (resolved like `wire`), drive
+- **Containers (decision, 2026-10-25).**
+  - Interpreter values: queues and dynamic arrays are `Value::Array`, associative arrays are
+    `Value::Map`, kept sorted by key. Integral keys compare numerically and independent of width
+    (signed when the key type is signed; wildcard keys are unsigned, LRM 7.8.1), `string` keys
+    lexicographically. A read of a missing entry yields the nonexistent-element value of the element
+    type and creates nothing; a write creates it.
+  - Queue index rules (LRM 7.10.1): an out-of-range or x/z read is the nonexistent-element value,
+    a write at `len` appends (`Q[$+1]`), any other out-of-range write is ignored. Dynamic arrays
+    never grow by indexing.
+  - `Type::Queue{bound: Some(n)}`: `n` is the highest legal index (`[$:n]`), so the queue holds at
+    most `n + 1` elements; every store discards the excess (LRM 7.10.5). Verilator agrees.
+  - `AggOp::FirstKey/LastKey/NextKey/PrevKey` take the key variable's current value as `args[0]`
+    and return the new key, or that value unchanged when there is none. The LRM status result is
+    `size() != 0` for `first/last` and `result != k` for `next/prev`; elaboration builds it, and the
+    `-1` truncation case of 7.9.8.
+  - `with` clauses are bodies with parameters `(item, index, captures...)` returning the clause
+    value; `args` of an array manipulation `Agg` are the captures. The result of `sum/product/and/or/
+    xor` has the width of `Op::Agg`'s type (elaboration sets it to the `with` expression's width, or
+    the element's, LRM 7.12.3); reductions of an empty array are 0 (as Verilator). `find*`, `min`,
+    `max`, `unique*` return queues (`*_index` of `int`, or of the key type for associative arrays);
+    `min`/`max` return the first extreme element. `shuffle` draws from the design's `$urandom`
+    stream, so the permutation differs from Verilator's `std::shuffle`.
+  - `pop_front/pop_back` on an empty queue return the nonexistent-element value and leave the queue
+    unchanged (LRM 7.10.2.4).
+- **Interpreter limits.** Unsupported (reported as `ExitStatus::Error`): DPI calls, user-defined nettypes (resolved like `wire`), drive
   strengths. Observed-region assertion evaluation is inline, not deferred.

@@ -407,8 +407,32 @@ impl Printer<'_> {
             Op::BitsToReal(a) => format!("bitstoreal {a}"),
             Op::RealToBits(a) => format!("realtobits {a}"),
             Op::Str(o, vs) => format!("str.{o:?} {}", self.vals(vs)).to_lowercase(),
-            Op::Agg { op, target, args } => {
-                format!("agg.{op:?} {}, [{}]", self.place(target), self.vals(args)).to_lowercase()
+            Op::Agg {
+                op,
+                target,
+                args,
+                with,
+            } => {
+                let w = with.map_or(String::new(), |b| format!(" with {b}"));
+                format!(
+                    "agg.{op:?} {}, [{}]{w}",
+                    self.place(target),
+                    self.vals(args)
+                )
+                .to_lowercase()
+            }
+            Op::Build(items) => {
+                let v: Vec<String> = items
+                    .iter()
+                    .map(|(v, sp)| {
+                        if *sp {
+                            format!("...{v}")
+                        } else {
+                            v.to_string()
+                        }
+                    })
+                    .collect();
+                format!("build [{}]", v.join(", "))
             }
             Op::New { ty, args } => format!("new {ty}, [{}]", self.vals(args)),
             Op::HandleEq { a, b, ne } => {

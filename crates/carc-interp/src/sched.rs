@@ -893,8 +893,18 @@ impl<'d> Interp<'d> {
                     }
                 }
             }
-            Op::Agg { .. } => {
-                return Err("unsupported: queue / dynamic array / associative array".into());
+            Op::Agg {
+                op,
+                target,
+                args,
+                with,
+            } => {
+                let v = self.exec_agg(&frames[top], vd, *op, target, args, *with)?;
+                frames[top].vals[vid.index()] = v;
+            }
+            Op::Build(items) => {
+                let v = self.exec_build(&frames[top], vd, items);
+                frames[top].vals[vid.index()] = v;
             }
             Op::New { ty, args } => {
                 if let Type::Class(c) = self.d.types.get(*ty) {

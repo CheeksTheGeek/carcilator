@@ -257,12 +257,62 @@ pub enum AggOp {
     Delete,
     /// `exists(k)` -> bit
     Exists,
-    /// `first(ref k)`: args none; returns the key, or the result type's X/0 when empty (see interp)
+    /// `first(k)`: `args = [k]`, the current value of the key variable. Returns the smallest key,
+    /// or `k` unchanged when the array is empty. The LRM status result (1 found / 0 empty) is
+    /// `size() != 0` and is built by elaboration; so is the `-1` truncation case of 7.9.8.
     FirstKey,
+    /// `last(k)`, like `FirstKey` with the largest key.
     LastKey,
-    /// `next(k)` / `prev(k)`: returns the following/preceding key, or X/0 if none.
+    /// `next(k)`: `args = [k]`. Returns the smallest key greater than `k`, or `k` unchanged when
+    /// there is none (so the LRM status is `result != k`).
     NextKey,
+    /// `prev(k)`, like `NextKey` with the largest key smaller than `k`.
     PrevKey,
+    /// `q[lo:hi]` of a queue or dynamic array; `args = [lo, hi]`; indices are clamped to the array
+    /// (LRM 7.10.1). The result type is the queue type.
+    Slice,
+    // Array manipulation methods (LRM 7.12). Each takes the optional `with` clause of the
+    // enclosing `Op::Agg`; `args` are then the values captured by that body (see `Op::Agg`).
+    /// `find` -> queue of elements whose `with` is true.
+    Find,
+    /// `find_index` -> queue of indices (`int`, or the key type for associative arrays).
+    FindIndex,
+    /// `find_first` -> queue of 0 or 1 elements.
+    FindFirst,
+    /// `find_first_index`
+    FindFirstIndex,
+    /// `find_last`
+    FindLast,
+    /// `find_last_index`
+    FindLastIndex,
+    /// `min` -> queue of 0 or 1 elements (the first minimum).
+    Min,
+    /// `max` -> queue of 0 or 1 elements (the first maximum).
+    Max,
+    /// `unique` -> first element of each distinct `with` value, in array order.
+    Unique,
+    /// `unique_index`
+    UniqueIndex,
+    /// `sum` -> scalar of the `with` expression's width (the element width without `with`).
+    Sum,
+    /// `product`
+    Product,
+    /// `and` (bitwise)
+    And,
+    /// `or` (bitwise)
+    Or,
+    /// `xor` (bitwise)
+    Xor,
+    /// `sort`, ascending by the `with` expression (the element without `with`). Stable.
+    Sort,
+    /// `rsort`
+    Rsort,
+    /// `reverse`
+    Reverse,
+    /// `shuffle` (uses the design's `$urandom` stream)
+    Shuffle,
+    /// `map` (LRM 7.12.5): same shape as the source, each element replaced by the `with` value.
+    Map,
 }
 
 /// How a `Write` is scheduled (spec section 4.2).
@@ -470,11 +520,21 @@ pub enum Op {
     /// String operation.
     Str(StrOp, Vec<ValueId>),
     /// Aggregate intrinsic on the container at `target`.
+    ///
+    /// `with` is the body of a `with` clause. Its parameters are `item`, `index`, then one per
+    /// element of `args` (values the clause captures from the enclosing body; a `with` body cannot
+    /// see its caller's locals otherwise). It returns the clause's value. Only the array
+    /// manipulation operations (`Find` .. `Map`) take a `with`; for them `args` holds only the
+    /// captures.
     Agg {
         op: AggOp,
         target: Place,
         args: Vec<ValueId>,
+        with: Option<BodyId>,
     },
+    /// Queue or dynamic-array literal/concatenation `{a, b, c}`: each item is a value, or (flag
+    /// set) an array whose elements are spread. The result type is the queue/dynamic type.
+    Build(Vec<(ValueId, bool)>),
     /// `new` of a class (`ty` is a class type; `args` go to the constructor) or `new[n]` of a
     /// dynamic array (`args` = size, then optionally the array to copy).
     New { ty: TypeId, args: Vec<ValueId> },
@@ -556,6 +616,7 @@ impl Op {
                 args.iter().for_each(|v| f(*v));
             }
             Op::New { args, .. } => args.iter().for_each(|v| f(*v)),
+            Op::Build(items) => items.iter().for_each(|(v, _)| f(*v)),
             Op::HandleEq { a, b, .. } => {
                 f(*a);
                 f(*b);

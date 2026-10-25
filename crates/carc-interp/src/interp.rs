@@ -367,7 +367,7 @@ impl<'d> Interp<'d> {
     }
 
     fn push_bits(steps: &mut Vec<Step>, lsb: i64, w: u32) {
-        if let Some(Step::Bits(l0, _)) = steps.last().copied() {
+        if let Some(Step::Bits(l0, _)) = steps.last().cloned() {
             steps.pop();
             steps.push(Step::Bits(l0 + lsb, w));
         } else {
@@ -460,6 +460,28 @@ impl<'d> Interp<'d> {
                 let Some((mut loc, pty)) = self.resolve(env, b)? else {
                     return Ok(None);
                 };
+                if let PTy::T(t) = pty {
+                    #[allow(clippy::collapsible_if)]
+                    if let Type::Assoc { elem, key } = types.get(t) {
+                        let kv = match (&env.vals[i.index()], key) {
+                            (Value::Bits(b), _) if b.has_unknown() => return Ok(None),
+                            (Value::Bits(b), Some(kt)) => {
+                                coerce(types, *kt, Value::Bits(b.clone()))
+                            }
+                            (v, _) => v.clone(),
+                        };
+                        let signed = key
+                            .and_then(|k| types.bits_info(k))
+                            .is_some_and(|i| i.signed);
+                        let default = default_value(types, *elem, self.opts.x_initial);
+                        loc.steps.push(Step::Key {
+                            key: Rc::new(kv),
+                            signed,
+                            default: Rc::new(default),
+                        });
+                        return Ok(Some((loc, PTy::T(*elem))));
+                    }
+                }
                 let Some(idx) = self.index_value(env, *i)? else {
                     return Ok(None);
                 };
@@ -469,6 +491,19 @@ impl<'d> Interp<'d> {
                         Some((loc, PTy::Raw(1, f)))
                     }
                     PTy::T(t) => match types.get(t) {
+                        Type::Queue { elem, .. } | Type::Dynamic { elem } => {
+                            if idx < 0 {
+                                None
+                            } else {
+                                let q = matches!(types.get(t), Type::Queue { .. });
+                                loc.steps.push(if q {
+                                    Step::QElem(idx as usize)
+                                } else {
+                                    Step::Elem(idx as usize)
+                                });
+                                Some((loc, PTy::T(*elem)))
+                            }
+                        }
                         Type::Unpacked { elem, range } => match range.position(idx) {
                             Some(pos) => {
                                 loc.steps.push(Step::Elem(pos as usize));

@@ -44,7 +44,14 @@ pub fn check(
         strict,
         ..DiffOptions::default()
     };
-    check_pass(before, after, &opts, ctx, run)
+    // CARC_DUMP_OURS=<dir> writes our post-pass tree to <dir>/<pass>_<name>.tree
+    check_pass(before, after, &opts, ctx, |ast, root, ctx| {
+        run(ast, root, ctx);
+        if let Ok(dir) = std::env::var("CARC_DUMP_OURS") {
+            let text = ast.dump_tree_file(root, &ctx.diag.files);
+            let _ = std::fs::write(format!("{dir}/{pass}_{name}.tree"), text);
+        }
+    })
 }
 
 /// Number of differences in a strict comparison (0 when equal), printed for the report.
@@ -56,11 +63,16 @@ pub fn strict_count(
 ) -> usize {
     let n = match check(pass, name, true, ctx, run) {
         Ok(()) => 0,
-        Err(e) => e
+        Err(e) => {
+            if std::env::var("CARC_STRICT_VERBOSE").is_ok() {
+                eprintln!("{}", e.lines().take(6).collect::<Vec<_>>().join("\n"));
+            }
+            e
             .split_whitespace()
             .next()
             .and_then(|w| w.parse().ok())
-            .unwrap_or_else(|| panic!("strict check failed to run: {e}")),
+            .unwrap_or_else(|| panic!("strict check failed to run: {e}"))
+        }
     };
     eprintln!("STRICT {pass}/{name}: {n} difference(s)");
     n

@@ -8,3 +8,5 @@ fx activetop mixed delayed activetop -- -Wno-MULTIDRIVEN -Wno-BLKANDNBLK
 fx activetop sampled delayed activetop
 fx activetop localize delayed activetop
 fx clock nba_basic sched clock -- --coverage-toggle
+fx activetop comb_init delayed activetop
+fx clock comb_init sched clock

@@ -30,8 +30,13 @@ fn localize() {
 }
 
 #[test]
+fn comb_init() {
+    run("comb_init", false).unwrap();
+}
+
+#[test]
 fn strict_counts() {
-    for name in ["nba_basic", "mixed", "sampled", "localize"] {
+    for name in ["nba_basic", "mixed", "sampled", "localize", "comb_init"] {
         strict_count("clock", name, &mut ctx(), |ast, root, ctx| {
             carc_passes::v3_clock::clock_all(ast, root, ctx)
         });

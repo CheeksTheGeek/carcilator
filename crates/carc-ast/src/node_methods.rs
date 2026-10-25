@@ -951,9 +951,9 @@ impl Ast {
     }
 
     /// `AstNode::sameTree(node2p)` (V3Ast.cpp:1233): structural equality of the two trees
-    /// (and of their `next` lists).
+    /// (the `next` list is ignored; `sameTreeIter(.., ignNext=true)`).
     pub fn same_tree(&self, a: NodeId, b: NodeId) -> bool {
-        self.same_tree_iter(Some(a), Some(b), false)
+        self.same_tree_iter(Some(a), Some(b), true)
     }
 
     /// `AstNode::sameTreeIter`.

@@ -250,6 +250,14 @@ pub(crate) struct Fast<'a> {
     sink_at: HashMap<usize, Vec<(String, usize)>>,
     /// Top variables a dynamic process reads from their canonical source path (see the plan).
     lazy: HashMap<usize, String>,
+    /// A static (clocked) unit may print and finish: ticks per time unit, time unit exponent and
+    /// the `%m` scope (`None` below the top: `%m` is refused). Such a unit takes `c: &mut Context`.
+    sys: Option<(u64, i32, Option<String>)>,
+}
+
+/// Does the body call a system task or function?
+pub(crate) fn has_sys(body: &Body) -> bool {
+    body.values.iter().any(|v| matches!(v.op, Op::SysCall(..)))
 }
 
 fn dname(pre: &str, v: usize) -> String {
@@ -293,6 +301,7 @@ impl<'a> Fast<'a> {
             sunk: std::collections::HashSet::new(),
             sink_at: HashMap::new(),
             lazy: HashMap::new(),
+            sys: None,
         }
     }
 
@@ -353,6 +362,12 @@ impl<'a> Fast<'a> {
     /// Non-blocking targets handled through a local (see the `direct` field).
     pub fn with_direct(mut self, d: Vec<(String, usize, u32)>) -> Self {
         self.direct = d;
+        self
+    }
+
+    /// Let a static unit print, finish and read the time (it then takes the context as `c`).
+    pub fn with_sys(mut self, tf: u64, unit: i32, scope: Option<String>) -> Self {
+        self.sys = Some((tf, unit, scope));
         self
     }
 
@@ -857,7 +872,9 @@ impl<'a> Fast<'a> {
                 };
                 self.set(vid, &conv(&format!("(({e}) as u8)"), 1, w));
             }
-            Op::SysCall(f, args) if self.proc.is_some() => self.emit_sys(vid, vd, f, args)?,
+            Op::SysCall(f, args) if self.proc.is_some() || self.sys.is_some() => {
+                self.emit_sys(vid, vd, f, args)?
+            }
             other => return unsup(format!("op {other:?} in the static path")),
         }
         Ok(())
@@ -872,10 +889,26 @@ impl<'a> Fast<'a> {
         args: &[carc_ir::Arg],
     ) -> Res<()> {
         use carc_ir::SysFn;
-        let Some(cfg) = &self.proc else {
+        // The context: `k.ctx` in a process, the `c` argument in a static unit.
+        let (tf, unit, scope, cx, in_unit) = if let Some(cfg) = &self.proc {
+            (
+                cfg.tf.max(1),
+                cfg.unit,
+                Some(format!("{:?}", cfg.scope)),
+                "k.ctx",
+                false,
+            )
+        } else if let Some((tf, unit, scope)) = &self.sys {
+            (
+                (*tf).max(1),
+                *unit,
+                scope.as_ref().map(|s| format!("{s:?}")),
+                "c",
+                true,
+            )
+        } else {
             return unsup("system task in the static path");
         };
-        let (tf, unit, scope) = (cfg.tf.max(1), cfg.unit, format!("{:?}", cfg.scope));
         let file = self.d.files.file_name(vd.loc).to_string();
         let line = vd.loc.line as i32;
         let mut vals = Vec::new();
@@ -895,6 +928,14 @@ impl<'a> Fast<'a> {
                 {
                     return unsup("$fdisplay, $strobe or $monitor");
                 }
+                // `%m` names the instance; a Definition shared by instances cannot know it.
+                let scope = match scope {
+                    Some(s) => s,
+                    None if fmt.contains("%m") || fmt.contains("%M") => {
+                        return unsup("%m below the top in the static path");
+                    }
+                    None => "\"\"".to_string(),
+                };
                 let mut parts = Vec::new();
                 for v in &vals {
                     let (w, signed) = self.vw(*v)?;
@@ -910,8 +951,19 @@ impl<'a> Fast<'a> {
                 };
                 let _ = writeln!(
                     self.out,
-                    "{{ let mut s = render(&k.ctx, {fmt:?}, &[{}], {unit}, \"\", {scope}); {nl} k.ctx.print(&s); }}",
+                    "{{ let mut s = render(&*{cx}, {fmt:?}, &[{}], {unit}, \"\", {scope}); {nl} {cx}.print(&s); }}",
                     parts.join(", ")
+                );
+            }
+            SysFn::Finish { .. } if in_unit => {
+                // The kernel learns of it from `got_finish` after the static evaluation.
+                let _ = writeln!(self.out, "c.finish(FileLine::new({file:?}, {line}));");
+            }
+            SysFn::Stop { .. } if in_unit => {
+                // As `Kernel::finish(.., stop = true)`; the kernel takes `got_error` as the stop.
+                let _ = writeln!(
+                    self.out,
+                    "c.print_warn_error(\"%Error\", FileLine::new({file:?}, {line}), \"Verilog $stop\"); c.print(b\"Aborting...\\n\"); c.got_error = true; c.got_finish = true;"
                 );
             }
             SysFn::Finish { .. } => {
@@ -922,8 +974,11 @@ impl<'a> Fast<'a> {
             }
             SysFn::Time | SysFn::STime => {
                 let (w, _) = w_of(self.d, vd.ty)?;
-                let e = format!("((k.ctx.time + {tf}u64 / 2) / {tf}u64)");
+                let e = format!("(({cx}.time + {tf}u64 / 2) / {tf}u64)");
                 self.set(vid, &conv(&e, 64, w));
+            }
+            SysFn::Random | SysFn::Urandom if in_unit => {
+                return unsup("$random in the static path");
             }
             SysFn::Random | SysFn::Urandom => {
                 let (w, _) = w_of(self.d, vd.ty)?;
@@ -1315,9 +1370,14 @@ impl<'a> Fast<'a> {
         let rty = ret_w.map_or(String::new(), |w| format!(" -> {}", ty(w)));
         let _ = writeln!(
             text,
-            "#[inline(never)]\npub fn {name}({}: &mut D{}){rty} {{",
+            "#[inline(never)]\npub fn {name}({}: &mut D{}{}){rty} {{",
             self.st,
-            self.def.index()
+            self.def.index(),
+            if self.sys.is_some() && has_sys(body) {
+                ", c: &mut Context"
+            } else {
+                ""
+            }
         );
         if !self.multi {
             self.plan_sink(&body.blocks[entry].ops);
@@ -1335,6 +1395,10 @@ impl<'a> Fast<'a> {
         if self.multi {
             for (id, vd) in body.values.iter_enumerated() {
                 if matches!(vd.op, Op::Write { .. }) {
+                    continue;
+                }
+                // System tasks have no value.
+                if self.d.types.bits_info(vd.ty).is_none() && matches!(vd.op, Op::SysCall(..)) {
                     continue;
                 }
                 // Four-state typed values are declared by width; using one is judged at the use.

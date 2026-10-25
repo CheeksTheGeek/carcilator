@@ -415,6 +415,45 @@ endmodule
     }
 }
 
+/// `$display`/`$write` and conditional `$finish` in static clocked units (the schedule keeps two
+/// instances with output dynamic, so only the top prints): the unit takes the context, output order and the exit status match the interpreter.
+#[test]
+fn system_tasks_in_static_clocked_units_match_interpreter() {
+    let src = r#"
+module leaf(input logic clk, output logic [7:0] q);
+  logic [7:0] r = 0;
+  always_ff @(posedge clk) begin
+    r <= r + 8'd5;
+  end
+  assign q = r;
+endmodule
+module top;
+  logic clk = 0;
+  logic [7:0] n = 0, q;
+  leaf u(.clk(clk), .q(q));
+  always_ff @(posedge clk) begin
+    n <= n + 8'd1;
+    if (n % 8'd7 == 0) $write("n=%0d q=%0d t=%0t\n", n, q, $time);
+    if (n == 8'd30) begin
+      $display("done");
+      $finish;
+    end
+  end
+  always #1 clk = ~clk;
+endmodule
+"#;
+    let dir = tmp();
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("systasks.sv");
+    std::fs::write(&path, src).unwrap();
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "systasks");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("done"), "{got:?}");
+    assert!(last_static_units() > 0, "static path not taken");
+}
+
 /// Grouped crates (one per `defs_per_group` Definitions, children first, plus a shared helper
 /// crate) must build and behave exactly as the single-crate layout and the interpreter.
 #[test]

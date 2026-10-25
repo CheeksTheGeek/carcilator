@@ -19,7 +19,7 @@
 //! owns it. Input changes by the dynamic part are applied when it drains (see the kernel hook),
 //! so a pulse shorter than one time step is not seen by the static part, as in Verilator.
 
-use crate::fast::{ChildMap, FMode, Fast, nat_width, tbits, ty};
+use crate::fast::{ChildMap, FMode, Fast, has_sys, nat_width, tbits, ty};
 use crate::ty::{Res, unsup};
 use carc_analyze::units::UnitOrigin;
 use carc_ir::{Design, Edge, HierRoot, Idx, InstId, Op, Place, PortBinding};
@@ -110,7 +110,24 @@ fn var_cell(p: &Place) -> Option<usize> {
 /// Split a long list of statements into functions of at most `n` statements; returns the
 /// functions' text and the statement calling them.
 fn chunked(name: &str, defn: usize, stmts: &[String], out: &mut String, fns: &mut usize) -> String {
+    chunked_c(name, defn, stmts, out, fns, false)
+}
+
+/// As [`chunked`]; with `ctx` the functions take (and the statements use) the context as `c`.
+fn chunked_c(
+    name: &str,
+    defn: usize,
+    stmts: &[String],
+    out: &mut String,
+    fns: &mut usize,
+    ctx: bool,
+) -> String {
     const N: usize = 400;
+    let (decl, arg) = if ctx {
+        (", c: &mut Context", ", c")
+    } else {
+        ("", "")
+    };
     if stmts.is_empty() {
         return String::new();
     }
@@ -121,11 +138,11 @@ fn chunked(name: &str, defn: usize, stmts: &[String], out: &mut String, fns: &mu
     for (j, ch) in stmts.chunks(N).enumerate() {
         let _ = writeln!(
             out,
-            "#[inline(never)]\nfn {name}_{j}(s: &mut D{defn}) {{\n{}\n}}\n",
+            "#[inline(never)]\nfn {name}_{j}(s: &mut D{defn}{decl}) {{\n{}\n}}\n",
             ch.join("\n")
         );
         *fns += 1;
-        let _ = writeln!(call, "{name}_{j}(s);");
+        let _ = writeln!(call, "{name}_{j}(s{arg});");
     }
     call
 }
@@ -196,6 +213,19 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool) -> Res<Option<Plan>> {
     type Wr = Vec<(String, usize, carc_ir::DefId, bool, bool)>;
     let mut fn_io: BTreeMap<(usize, usize), (Rd, Wr)> = BTreeMap::new();
     let mut uniq: BTreeSet<(usize, usize)> = BTreeSet::new();
+    // Clocked units that print or finish take the context as an extra argument `c`.
+    let mut sys_units: BTreeSet<(usize, usize)> = BTreeSet::new();
+    let sys_cfg = |di: usize| -> (u64, i32, Option<String>) {
+        let def = &d.defs[carc_ir::DefId::new(di)];
+        let e = i32::from(def.time_unit.0) - i32::from(d.timescale.precision.0);
+        let tf = if e > 0 {
+            10u64.saturating_pow(e as u32)
+        } else {
+            1
+        };
+        let scope = (di == top_def.index()).then(|| d.insts[top].name.as_str().to_string());
+        (tf, i32::from(def.time_unit.0), scope)
+    };
     let mut alias_ok: BTreeSet<(usize, usize)> = BTreeSet::new();
     for u in &statics {
         uniq.insert((insts[&u.inst].def.index(), u.unit.index()));
@@ -224,7 +254,15 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool) -> Res<Option<Plan>> {
         };
         let body = &d.defs[def].bodies[bid];
         let warn_ok = clocked_units.contains(&(di, ui)) && !other_units.contains(&(di, ui));
-        let f = Fast::new(d, def, &kids, body, "s").with_warn(warn_ok);
+        let mut f = Fast::new(d, def, &kids, body, "s").with_warn(warn_ok);
+        if has_sys(body) {
+            if !warn_ok {
+                return unsup("a system task outside a clocked unit");
+            }
+            let (tf, unit, scope) = sys_cfg(di);
+            f = f.with_sys(tf, unit, scope);
+            sys_units.insert((di, ui));
+        }
         let name = format!("u{di}_{ui}");
         let (text, n, rd, wr) = f.function_io(&name, FMode::Unit, None)?;
         unit_text.insert((di, ui), (text, n));
@@ -336,9 +374,13 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool) -> Res<Option<Plan>> {
             };
             let body = &d.defs[def].bodies[bid];
             let warn_ok = clocked_units.contains(&(di, ui)) && !other_units.contains(&(di, ui));
-            let f = Fast::new(d, def, &kids, body, "s")
+            let mut f = Fast::new(d, def, &kids, body, "s")
                 .with_warn(warn_ok)
                 .with_direct(direct);
+            if sys_units.contains(&(di, ui)) {
+                let (tf, unit, scope) = sys_cfg(di);
+                f = f.with_sys(tf, unit, scope);
+            }
             let (text, n, rd, wr) = f.function_io(&format!("u{di}_{ui}"), FMode::Unit, None)?;
             unit_text.insert((di, ui), (text, n));
             fn_io.insert((di, ui), (rd, wr));
@@ -703,7 +745,11 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool) -> Res<Option<Plan>> {
         } else {
             format!("&mut {}", i.path)
         };
-        format!("u{}_{}({arg});", i.def.index(), u.unit.index())
+        if sys_units.contains(&(i.def.index(), u.unit.index())) {
+            format!("u{}_{}({arg}, c);", i.def.index(), u.unit.index())
+        } else {
+            format!("u{}_{}({arg});", i.def.index(), u.unit.index())
+        }
     };
     let tdi = top_def.index();
     let steps = |list: &[&CombStep], tag: &str, code: &mut String, fns: &mut usize| -> String {
@@ -900,6 +946,7 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool) -> Res<Option<Plan>> {
         }
     }
     let mut gflags = String::new();
+    let mut any_sys = false;
     let mut any = Vec::new();
     let mut copyin = String::new();
     let mut run = String::new();
@@ -960,9 +1007,21 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool) -> Res<Option<Plan>> {
             }
         }
         let mut gfns = 0;
-        let body = chunked(&format!("grp{gi}"), tdi, &ucalls, &mut code, &mut gfns);
+        let gsys = gunits
+            .iter()
+            .any(|u| sys_units.contains(&(insts[&u.inst].def.index(), u.unit.index())));
+        any_sys |= gsys;
+        let body = chunked_c(
+            &format!("grp{gi}"),
+            tdi,
+            &ucalls,
+            &mut code,
+            &mut gfns,
+            gsys,
+        );
         functions += gfns;
-        let _ = writeln!(run, "        if g{gi} {{\n{body}\n        }}");
+        let cdecl = if gsys { "let c = &mut k.ctx; " } else { "" };
+        let _ = writeln!(run, "        if g{gi} {{ {cdecl}\n{body}\n        }}");
         // One statement per line; long lists become functions so no function grows past the
         // cap of docs/spikes/s1-build-time.md.
         let lines = |t: &str| -> Vec<String> { t.lines().map(str::to_string).collect() };
@@ -1081,6 +1140,11 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool) -> Res<Option<Plan>> {
     let entry = format!(
         "    if first {{{save}\n        eval_ico(s, k);\n        eval_comb(s, k);\n    }} else {{\n{incr}    }}\n"
     );
+    let fin = if any_sys {
+        "        if k.ctx.got_finish { k.status.get_or_insert(if k.ctx.got_error { Exit::Stop } else { Exit::Finish }); }\n"
+    } else {
+        ""
+    };
     let _ = write!(
         code,
         r#"pub fn static_eval(w: &mut World, k: &mut Kernel<World>) {{
@@ -1092,7 +1156,7 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool) -> Res<Option<Plan>> {
     while moved {{
         moved = {retrig};
 {sample}{gflags}        if !({any_expr}) {{ break; }}
-{copyin}{run}{commit}        eval_post(s, k);
+{copyin}{run}{commit}{fin}        eval_post(s, k);
         iter += 1;
         if iter >= {lim} {{
             k.fail("DIDNOTCONVERGE: clocked logic did not converge after '--converge-limit' of {lim} tries".to_string());

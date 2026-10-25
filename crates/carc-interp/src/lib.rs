@@ -9,6 +9,7 @@ pub mod dpi;
 mod interp;
 pub mod pure;
 mod sched;
+mod scheduled;
 mod sys;
 mod value;
 

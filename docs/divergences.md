@@ -65,3 +65,12 @@
 | Multi-driver legality | MULTIDRIVEN heuristics per variable | per bit range: nets resolve (legal), several continuous drivers of a variable, continuous plus procedural, and `always_ff`/`always_comb`/`always_latch` sharing (LRM 6.5, 9.2.2) are illegal; `initial`-only extra writers are separate (`SingleWriterVsInitial`) | LRM; a conflict reports the hull of transitively overlapping drivers |
 | Hierarchy | whole design flattened before ordering | analysed per Definition; hierarchical places resolve against the first instance of the Definition; cross-Definition combinational loops, `Callee::Hier` and `Callee::Method` calls are not followed (flagged `incomplete`/opaque) | per-Definition compilation is the design goal; the cross-instance checks belong to a later whole-design pass |
 | Clock/reset roles | by sensitivity list order and AstSenTree equality | an edge term that overlaps what the first branch tests after wake-up is an asynchronous reset; domain = set of the remaining terms | CIR has no AstSenItem order |
+
+## Scheduling (carc-schedule)
+
+| Area | Verilator | Carcilator | Why |
+|---|---|---|---|
+| Comb loops (V3SchedAcyclic.cpp:365-383, verilated.h:411-453) | loop broken by feedback variables; the settle iterates `--converge-limit` times then `DIDNOTCONVERGE` | a loop is a bounded settle step over its members; same limit and message class; the event-driven mode has no bound and fails on its activation limit | same observable fixed point; loops that read glitching combinational inputs stay event-driven (a ring can hold state) |
+| Anything not provably order-independent | statically ordered regardless | left to the event-driven partition (`DynReason`) instead of approximated | design goal: static scheduling only where provably equivalent |
+| Hierarchy | flattened | a Definition in a hierarchy is entirely dynamic | per-Definition analysis cannot see cross-instance ordering |
+| Side effects in clocked code | ordered by schedule | static only if it is the only side-effecting body outside initial/final/timed code | order between printing bodies is subscription order in the interpreter |

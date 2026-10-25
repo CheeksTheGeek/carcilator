@@ -231,6 +231,9 @@ facade. The user's direction: "the compatible interface like verilator.cpp or Vt
 - CIR node set and process SSA form: write the spec first, then review it against 20 representative
   `test_regress` designs.
 - Dynamic scheduler fallback: when exactly static scheduling is provably equivalent (the
-  read-before-write and multi-driver rules).
+  read-before-write and multi-driver rules). **Settled in `crates/carc-schedule/src/lib.rs`
+  (module doc, "The equivalence rule")**: three whole-design preconditions plus per-unit checks
+  A-F; anything not proven goes to the `Dynamic` partition. Hierarchical Definitions stay fully
+  dynamic until flattened.
 - Arc extraction vs ESSENT partitioning: benchmark both on RTLMeter designs before committing.
 - JIT backend timing: after the Rust backend beats Verilator, not before.

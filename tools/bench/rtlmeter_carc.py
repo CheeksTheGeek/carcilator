@@ -9,7 +9,8 @@ docs/bench/rtlmeter.{tsv,md}.
 
 Usage: rtlmeter_carc.py [--wait] CONFIG...        (CONFIG = Design:config, e.g. Servant:serv)
 Env:   RTLMETER, WORK, OUT (jsonl), CARC (binary), VERILATOR, CPUS (taskset range),
-       T_LINT, T_INTERP, T_BUILD, T_RUN (seconds)
+       T_LINT, T_INTERP, T_BUILD, T_RUN (seconds), OD_ROOT (scratch dir; use one per variant),
+       CARC_SLANG_ARGS (passed through to carcilator, e.g. --single-unit)
 Run with: python3 -I tools/bench/rtlmeter_carc.py ...   (stdlib only)
 """
 
@@ -23,7 +24,8 @@ import time
 
 RTLMETER = os.environ.get("RTLMETER", "/mnt/bulk/carc-bench/rtlmeter")
 WORK = os.environ.get("WORK", f"{RTLMETER}/work")
-OUT = os.environ.get("OUT", f"{RTLMETER}/carc/results.jsonl")
+OD_ROOT = os.environ.get("OD_ROOT", f"{RTLMETER}/carc")  # per-variant scratch dir
+OUT = os.environ.get("OUT", f"{OD_ROOT}/results.jsonl")
 CARC = os.environ.get("CARC", "/mnt/bulk/carc-target/v2-bench/release/carcilator")
 VERILATOR = os.environ.get("VERILATOR", "/mnt/bulk/carc-ref/install/bin/verilator")
 CPUS = os.environ.get("CPUS", "24-31")
@@ -129,7 +131,7 @@ def do_config(cfg, fp):
     d, c = cfg.split(":")
     comp = f"{WORK}/{d}/{c}/compile-0"
     cmdf = f"{comp}/_verilate/cmd"
-    od = f"{RTLMETER}/carc/{d}/{c}"
+    od = f"{OD_ROOT}/{d}/{c}"
     os.makedirs(od, exist_ok=True)
     if not os.path.exists(cmdf):
         rec(fp, cfg=cfg, stage="setup", status="no baseline compile dir")

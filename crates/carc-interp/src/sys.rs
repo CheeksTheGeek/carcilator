@@ -610,6 +610,7 @@ impl<'d> Interp<'d> {
                     | Op::Agg { .. }
                     | Op::New { .. }
                     | Op::Dpi(..)
+                    | Op::DpiCall { .. }
                     | Op::Trigger(_)
                     | Op::NbTrigger(_)
             ) {

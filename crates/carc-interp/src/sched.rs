@@ -978,7 +978,15 @@ impl<'d> Interp<'d> {
                 let v = self.new_dynamic(&frames[top], *ty, args)?;
                 frames[top].vals[vid.index()] = v;
             }
-            Op::Dpi(..) => return Err("unsupported: DPI import call".into()),
+            Op::Dpi(i, vs) => {
+                let args: Vec<carc_ir::Arg> = vs.iter().map(|v| carc_ir::Arg::Val(*v)).collect();
+                let v = self.exec_dpi(&frames[top], *i, &args)?;
+                frames[top].vals[vid.index()] = v;
+            }
+            Op::DpiCall { import, args } => {
+                let v = self.exec_dpi(&frames[top], *import, args)?;
+                frames[top].vals[vid.index()] = v;
+            }
             _ => {
                 let v = self.eval_pure(&frames[top].env(), vd)?;
                 frames[top].vals[vid.index()] = v;

@@ -1,0 +1,326 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! DPI-C call path (LRM 35 and Annex H, `svdpi.h` layouts).
+//!
+//! The interpreter does not call C itself (`#![forbid(unsafe_code)]`). It converts the CIR values of
+//! a call to [`DpiArg`]s, whose layouts are those of `svdpi.h`, and hands them to a [`DpiHost`].
+//! The `carc-dpi` crate provides a host that `dlopen`s a shared object and calls through the
+//! platform C ABI; tests use a plain Rust host.
+
+use crate::bitvec::BitVec;
+use crate::interp::*;
+use crate::sched::Outcome;
+use crate::value::*;
+use carc_ir::*;
+
+/// One DPI argument in its C representation.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DpiArg {
+    /// `byte`, `shortint`, `int`, `longint`: `width` is 8, 16, 32 or 64. The value is sign-extended
+    /// (`signed`) or zero-extended.
+    Int {
+        width: u32,
+        signed: bool,
+        value: i64,
+    },
+    /// `svBit` (a one-bit two-state value): 0 or 1.
+    Bit(u8),
+    /// `svLogic` (a one-bit four-state value): 0, 1, 2 (`z`) or 3 (`x`).
+    Logic(u8),
+    /// `svBitVecVal[(width+31)/32]`: 32-bit words, least significant word first.
+    BitVec { width: u32, words: Vec<u32> },
+    /// `svLogicVecVal[(width+31)/32]`: `[aval, bval]` pairs, least significant word first. Per bit
+    /// `(bval, aval)` is 00 for 0, 01 for 1, 10 for z and 11 for x.
+    LogicVec { width: u32, words: Vec<[u32; 2]> },
+    /// `real` (`double`).
+    Real(f64),
+    /// `shortreal` (`float`).
+    ShortReal(f32),
+    /// `string` (`const char*`), without the terminating NUL.
+    Str(Vec<u8>),
+    /// `chandle` (`void*`).
+    Chandle(u64),
+}
+
+/// Calls from C back into SystemVerilog (`export "DPI-C"`).
+pub trait DpiExports {
+    /// Call the exported function `name`. `Output`/`Inout` arguments are updated in place.
+    fn call_export(&mut self, name: &str, args: &mut [DpiArg]) -> Result<Option<DpiArg>, String>;
+}
+
+/// What a host needs to know about the import being called besides its arguments.
+#[derive(Clone, Debug)]
+pub struct DpiSig {
+    /// Direction of each argument.
+    pub dirs: Vec<ArgDir>,
+    /// A default value of the return type (its variant says how to read the C return value), or
+    /// `None` for `void`.
+    pub ret: Option<DpiArg>,
+}
+
+/// The C side of a simulation.
+pub trait DpiHost {
+    /// Call the imported function `name`. `Output`/`Inout` arguments are updated in place.
+    /// `exports` lets a `context` import call exported functions while it runs.
+    fn call(
+        &mut self,
+        name: &str,
+        sig: &DpiSig,
+        args: &mut [DpiArg],
+        exports: &mut dyn DpiExports,
+    ) -> Result<Option<DpiArg>, String>;
+}
+
+/// The words of a vector in `svBitVecVal` order.
+fn words32(b: &BitVec, plane: impl Fn(usize) -> u64) -> Vec<u32> {
+    let _ = b;
+    let n = b.width().div_ceil(32) as usize;
+    (0..n)
+        .map(|i| (plane(i / 2) >> (32 * (i % 2))) as u32)
+        .collect()
+}
+
+/// Convert a value of type `ty` to its DPI representation.
+pub fn to_dpi(types: &TypeTable, ty: TypeId, v: &Value) -> Result<DpiArg, String> {
+    Ok(match (types.get(ty), v) {
+        (Type::Real(RealKind::ShortReal), Value::Real(r)) => DpiArg::ShortReal(*r as f32),
+        (Type::Real(_), Value::Real(r)) => DpiArg::Real(*r),
+        (Type::String, Value::Str(s)) => DpiArg::Str(s.clone()),
+        (Type::Chandle, Value::Bits(b)) => DpiArg::Chandle(b.to_u64().unwrap_or(0)),
+        (Type::Chandle, _) => DpiArg::Chandle(0),
+        (Type::Enum { base, .. }, v) => return to_dpi(types, *base, v),
+        (Type::Bits { .. }, Value::Bits(b)) => {
+            let info = types.bits_info(ty).ok_or("DPI: not a vector type")?;
+            let (w, signed, four) = (info.width, info.signed, info.four_state);
+            match (four, w) {
+                (false, 1) => DpiArg::Bit(u8::from(b.val_plane()[0] & 1 == 1)),
+                (true, 1) => {
+                    let (a, bv) = (b.val_plane()[0] ^ b.unk_plane()[0], b.unk_plane()[0]);
+                    DpiArg::Logic((a & 1) as u8 | (((bv & 1) as u8) << 1))
+                }
+                (false, 8 | 16 | 32 | 64) if signed => DpiArg::Int {
+                    width: w,
+                    signed,
+                    value: b.to_i64(true).unwrap_or(0),
+                },
+                (false, _) => DpiArg::BitVec {
+                    width: w,
+                    words: words32(b, |i| b.val_plane()[i]),
+                },
+                (true, _) => {
+                    let (v, u) = (b.val_plane(), b.unk_plane());
+                    let a = words32(b, |i| v[i] ^ u[i]);
+                    let bv = words32(b, |i| u[i]);
+                    DpiArg::LogicVec {
+                        width: w,
+                        words: a.into_iter().zip(bv).map(|(a, b)| [a, b]).collect(),
+                    }
+                }
+            }
+        }
+        (t, v) => return Err(format!("DPI: cannot pass {t:?} / {v:?}")),
+    })
+}
+
+fn from_words(width: u32, a: impl Fn(usize) -> u32, b: impl Fn(usize) -> u32) -> BitVec {
+    let n = width.div_ceil(64) as usize;
+    let limb =
+        |f: &dyn Fn(usize) -> u32, i: usize| u64::from(f(2 * i)) | (u64::from(f(2 * i + 1)) << 32);
+    let (mut v, mut u) = (Vec::new(), Vec::new());
+    for i in 0..n {
+        let (aa, bb) = (limb(&a, i), limb(&b, i));
+        v.push(aa ^ bb);
+        u.push(bb);
+    }
+    BitVec::from_planes(width, &v, &u)
+}
+
+/// Convert a DPI argument back to a value of type `ty`.
+pub fn from_dpi(types: &TypeTable, ty: TypeId, a: &DpiArg) -> Result<Value, String> {
+    Ok(match (types.get(ty), a) {
+        (Type::Real(_), DpiArg::Real(r)) => Value::Real(*r),
+        (Type::Real(_), DpiArg::ShortReal(r)) => Value::Real(f64::from(*r)),
+        (Type::String, DpiArg::Str(s)) => Value::Str(s.clone()),
+        (Type::Chandle, DpiArg::Chandle(p)) => Value::Bits(BitVec::from_u64(64, *p)),
+        (Type::Enum { base, .. }, a) => return from_dpi(types, *base, a),
+        (Type::Bits { .. }, a) => {
+            let info = types.bits_info(ty).ok_or("DPI: not a vector type")?;
+            let w = info.width;
+            let b = match a {
+                DpiArg::Int { value, .. } => BitVec::from_i64(w, *value),
+                DpiArg::Bit(x) => BitVec::from_u64(w, u64::from(*x & 1)),
+                DpiArg::Logic(x) => {
+                    let (aa, bb) = (u64::from(*x & 1), u64::from((*x >> 1) & 1));
+                    BitVec::from_planes(w, &[aa ^ bb], &[bb])
+                }
+                DpiArg::BitVec { words, .. } => {
+                    from_words(w, |i| words.get(i).copied().unwrap_or(0), |_| 0)
+                }
+                DpiArg::LogicVec { words, .. } => from_words(
+                    w,
+                    |i| words.get(i).map_or(0, |p| p[0]),
+                    |i| words.get(i).map_or(0, |p| p[1]),
+                ),
+                other => return Err(format!("DPI: cannot convert {other:?} to a vector")),
+            };
+            Value::Bits(coerce_bits(b, w, info.four_state))
+        }
+        (t, a) => return Err(format!("DPI: cannot convert {a:?} to {t:?}")),
+    })
+}
+
+struct ExportCtx<'a, 'd> {
+    it: &'a mut Interp<'d>,
+}
+
+impl DpiExports for ExportCtx<'_, '_> {
+    fn call_export(&mut self, name: &str, args: &mut [DpiArg]) -> Result<Option<DpiArg>, String> {
+        self.it.call_export(name, args)
+    }
+}
+
+impl<'d> Interp<'d> {
+    /// Install the C side. Without one, any DPI import call ends the run with an error.
+    pub fn set_dpi_host(&mut self, host: Box<dyn DpiHost + 'd>) {
+        self.dpi = Some(host);
+    }
+
+    /// Call the exported SV function `name` from C.
+    pub(crate) fn call_export(
+        &mut self,
+        name: &str,
+        args: &mut [DpiArg],
+    ) -> Result<Option<DpiArg>, String> {
+        let d = self.d;
+        let ex = d
+            .exports
+            .iter()
+            .find(|e| e.c_name.as_str() == name)
+            .ok_or_else(|| format!("DPI: no export named {name}"))?;
+        let inst = match ex.def {
+            Some(def) => d
+                .insts
+                .iter_enumerated()
+                .find(|(_, i)| i.def == def)
+                .map(|(id, _)| id),
+            None => d.tops.first().copied(),
+        }
+        .ok_or("DPI: export has no instance")?;
+        let owner = match (ex.pkg, ex.def) {
+            (Some(p), _) => Owner::Pkg(p),
+            (None, Some(def)) => Owner::Def(def),
+            _ => return Err("DPI: export has no home".into()),
+        };
+        let func = self.func_of(owner, ex.func);
+        let body = self.body_of(owner, func.body);
+        let fr = self.fresh_frame(owner, inst, body);
+        for (k, &p) in body.params.iter().enumerate() {
+            let l = &body.locals[p];
+            if l.dir != Some(ArgDir::Output) {
+                let a = args.get(k).ok_or("DPI: too few arguments to export")?;
+                fr.locals.borrow_mut()[p.index()] = from_dpi(&d.types, l.ty, a)?;
+            }
+        }
+        let locals = fr.locals.clone();
+        let mut frames = vec![fr];
+        let ret = match self.exec(0, &mut frames)? {
+            Outcome::Done(v) => v,
+            Outcome::Suspended => return Err("DPI: exported task blocked".into()),
+        };
+        for (k, &p) in body.params.iter().enumerate() {
+            let l = &body.locals[p];
+            if matches!(l.dir, Some(ArgDir::Output | ArgDir::Inout)) && k < args.len() {
+                args[k] = to_dpi(&d.types, l.ty, &locals.borrow()[p.index()])?;
+            }
+        }
+        if matches!(d.types.get(func.ret), Type::Void) {
+            Ok(None)
+        } else {
+            to_dpi(&d.types, func.ret, &ret).map(Some)
+        }
+    }
+
+    /// Execute a DPI import call.
+    pub(crate) fn exec_dpi(
+        &mut self,
+        fr: &Frame<'d>,
+        import: ImportId,
+        args: &[Arg],
+    ) -> Res<Value> {
+        let d = self.d;
+        let imp = &d.imports[import];
+        let mut host = self
+            .dpi
+            .take()
+            .ok_or("unsupported: DPI import call (no DPI host installed or re-entrant call)")?;
+        let r = self.exec_dpi_with(&mut *host, fr, imp, args);
+        self.dpi = Some(host);
+        r
+    }
+
+    fn exec_dpi_with(
+        &mut self,
+        host: &mut (dyn DpiHost + 'd),
+        fr: &Frame<'d>,
+        imp: &'d DpiImport,
+        args: &[Arg],
+    ) -> Res<Value> {
+        let d = self.d;
+        let env = fr.env();
+        let mut dargs = Vec::new();
+        let mut outs = Vec::new();
+        for (k, a) in args.iter().enumerate() {
+            let ty = *imp
+                .args
+                .get(k)
+                .ok_or_else(|| format!("DPI call to {} passes too many arguments", imp.name))?;
+            match a {
+                Arg::Val(v) => dargs.push(to_dpi(&d.types, ty, &env.vals[v.index()])?),
+                Arg::Place(p) => {
+                    let Some((loc, pty)) = self.resolve(&env, p)? else {
+                        dargs.push(to_dpi(
+                            &d.types,
+                            ty,
+                            &default_value(&d.types, ty, XInitial::X),
+                        )?);
+                        continue;
+                    };
+                    let dir = imp.dirs.get(k).copied().unwrap_or(ArgDir::Output);
+                    let cur = if dir == ArgDir::Output {
+                        default_value(&d.types, ty, XInitial::Zero)
+                    } else {
+                        self.get_loc(&loc)
+                    };
+                    dargs.push(to_dpi(&d.types, ty, &cur)?);
+                    outs.push((k, loc, pty, ty));
+                }
+            }
+        }
+        let sig = DpiSig {
+            dirs: (0..args.len())
+                .map(|k| imp.dirs.get(k).copied().unwrap_or(ArgDir::Input))
+                .collect(),
+            ret: match d.types.get(imp.ret) {
+                Type::Void => None,
+                _ => Some(to_dpi(
+                    &d.types,
+                    imp.ret,
+                    &default_value(&d.types, imp.ret, XInitial::Zero),
+                )?),
+            },
+        };
+        let ret = host.call(
+            imp.name.as_str(),
+            &sig,
+            &mut dargs,
+            &mut ExportCtx { it: self },
+        )?;
+        for (k, loc, pty, ty) in outs {
+            let v = from_dpi(&d.types, ty, &dargs[k])?;
+            self.store(&loc, pty, v, None);
+        }
+        match (ret, d.types.get(imp.ret)) {
+            (_, Type::Void) | (None, _) => Ok(Value::Void),
+            (Some(a), _) => from_dpi(&d.types, imp.ret, &a),
+        }
+    }
+}

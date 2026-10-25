@@ -131,6 +131,7 @@ pub fn default_value(types: &TypeTable, ty: TypeId, xi: XInitial) -> Value {
         ),
         Type::Dynamic { .. } | Type::Queue { .. } => Value::Array(Vec::new()),
         Type::Assoc { .. } => Value::Map(Vec::new()),
+        Type::Chandle => Value::Bits(BitVec::zero(64)),
         Type::Class(_) | Type::Null => Value::Handle(None),
         _ => Value::Void,
     }

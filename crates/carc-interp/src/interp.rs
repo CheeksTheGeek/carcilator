@@ -212,6 +212,7 @@ pub struct Interp<'d> {
     pub(crate) timeq: BTreeMap<u64, Vec<Item>>,
     pub(crate) strobes: Vec<Postponed<'d>>,
     pub(crate) monitor: Option<Postponed<'d>>,
+    pub(crate) dpi: Option<Box<dyn crate::dpi::DpiHost + 'd>>,
     /// `$monitoroff` in effect.
     pub(crate) monitor_off: bool,
     pub(crate) files: HashMap<u32, std::fs::File>,
@@ -245,6 +246,7 @@ impl<'d> Interp<'d> {
             timeq: BTreeMap::new(),
             strobes: Vec::new(),
             monitor: None,
+            dpi: None,
             monitor_off: false,
             files: HashMap::new(),
             next_fd: 3,

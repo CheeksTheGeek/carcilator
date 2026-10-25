@@ -5,11 +5,13 @@
 mod agg;
 pub mod bitvec;
 mod display;
+pub mod dpi;
 mod interp;
 mod sched;
 mod sys;
 mod value;
 
 pub use bitvec::{Bit, BitVec};
+pub use dpi::{DpiArg, DpiExports, DpiHost, DpiSig};
 pub use interp::{ExitStatus, Interp, RtOptions};
 pub use value::{Value, XInitial};

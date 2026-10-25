@@ -9,4 +9,5 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+carc-number.workspace = true
 carc-util = { workspace = true }

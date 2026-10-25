@@ -216,7 +216,7 @@ impl Ast {
 
     fn const_value(&self, id: Option<NodeId>) -> Option<i64> {
         match self.data_of(id?) {
-            NodeData::Const(d) => Some(d.num.value as i64),
+            NodeData::Const(d) => Some(d.num.to_squad()),
             _ => None,
         }
     }

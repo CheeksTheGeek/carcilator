@@ -60,7 +60,7 @@ pub enum DataType {
 }
 
 /// A four-state, arbitrary-width constant (`V3Number`).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Number {
     pub(crate) width: i32,
     pub(crate) ty: DataType,
@@ -97,6 +97,13 @@ pub(crate) fn x86_f64_to_u64(v: f64) -> u64 {
 
 fn words_for(width: i32) -> usize {
     ((width + 31) / 32) as usize
+}
+
+/// A 32-bit zero, so AST payloads holding a `Number` can derive `Default`.
+impl Default for Number {
+    fn default() -> Number {
+        Number::new(32)
+    }
 }
 
 // CONSTRUCTORS  (V3Number.h:529-610)

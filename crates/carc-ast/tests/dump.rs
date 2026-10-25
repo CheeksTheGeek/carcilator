@@ -104,8 +104,8 @@ impl B {
         }
         self.ast.set_dtype(b, Some(b));
         if let Some((rc, lc, ldt, rcc, hi)) = range {
-            let l = self.cst(lc, ldt, V3Number::unsized_signed(32, hi));
-            let r = self.cst(rcc, rhs_dt, V3Number::unsized_signed(32, 0));
+            let l = self.cst(lc, ldt, num_unsized_signed(32, hi));
+            let r = self.cst(rcc, rhs_dt, num_unsized_signed(32, 0));
             let rg = self.with(NodeKind::Range, rc, &[(1, l), (2, r)]);
             self.ast.add_op(b, 1, rg);
         }
@@ -257,17 +257,17 @@ fn build() -> (B, NodeId) {
     let st = b.with(NodeKind::SenTree, "8an", &[(1, si)]);
     // body
     let d1 = b.pref("9ak", "d");
-    let c1 = b.cst("9ao", bc, V3Number::sized(8, 1));
+    let c1 = b.cst("9ao", bc, num_sized(8, 1));
     let add = b.with(NodeKind::Add, "9am", &[(1, d1), (2, c1)]);
     let r1 = b.pref("9af", "r");
     let a1 = b.with(NodeKind::AssignDly, "9ah", &[(1, add), (2, r1)]);
     let dd = b.pref("10aj", "d");
-    let z = b.cst("10al", o, V3Number::unsized_signed(32, 0));
+    let z = b.cst("10al", o, num_unsized_signed(32, 0));
     let sb = b.with(NodeKind::SelBit, "10ak", &[(1, dd), (2, z)]);
     let rr = b.pref("10au", "r");
     let ss = b.pref("10ap", "s");
     let a2 = b.with(NodeKind::AssignDly, "10ar", &[(1, rr), (2, ss)]);
-    let c0 = b.cst("10bh", bc, V3Number::sized(8, 0));
+    let c0 = b.cst("10bh", bc, num_sized(8, 0));
     let s2 = b.pref("10bc", "s");
     let a3 = b.with(NodeKind::AssignDly, "10be", &[(1, c0), (2, s2)]);
     let iff = b.with(NodeKind::If, "10af", &[(1, sb), (2, a2), (3, a3)]);
@@ -281,27 +281,27 @@ fn build() -> (B, NodeId) {
 
     // always_comb / case
     let dsel = b.pref("13al", "d");
-    let c1b = b.cst("13an", o, V3Number::unsized_signed(32, 1));
-    let c0b = b.cst("13ap", o, V3Number::unsized_signed(32, 0));
+    let c1b = b.cst("13an", o, num_unsized_signed(32, 1));
+    let c0b = b.cst("13ap", o, num_unsized_signed(32, 0));
     let sx = b.with(
         NodeKind::SelExtract,
         "13am",
         &[(1, dsel), (2, c1b), (3, c0b)],
     );
-    let k0 = b.cst("14ah", wc, V3Number::sized(2, 0));
+    let k0 = b.cst("14ah", wc, num_sized(2, 0));
     let r_ = b.pref("14ar", "r");
     let q0 = b.pref("14an", "q");
     let as0 = b.with(NodeKind::Assign, "14ap", &[(1, r_), (2, q0)]);
     let ci0 = b.with(NodeKind::CaseItem, "14al", &[(1, k0), (2, as0)]);
-    let k1 = b.cst("15ah", wc, V3Number::sized(2, 1));
+    let k1 = b.cst("15ah", wc, num_sized(2, 1));
     let s_ = b.pref("15ar", "s");
     let q1 = b.pref("15an", "q");
     let as1 = b.with(NodeKind::Assign, "15ap", &[(1, s_), (2, q1)]);
     let ci1 = b.with(NodeKind::CaseItem, "15al", &[(1, k1), (2, as1)]);
-    let z4 = b.cst("16av", ld, V3Number::sized(4, 0));
+    let z4 = b.cst("16av", ld, num_sized(4, 0));
     let w_ = b.pref("16bb", "w");
     let cc = b.with(NodeKind::Concat, "16az", &[(1, z4), (2, w_)]);
-    let n32 = b.cst("16au", od, V3Number::sized(32, 1));
+    let n32 = b.cst("16au", od, num_sized(32, 1));
     let rep = b.with(NodeKind::Replicate, "16au", &[(1, cc), (2, n32)]);
     b.ast.set_dtype(rep, Some(id));
     let q2 = b.pref("16aq", "q");
@@ -343,8 +343,8 @@ fn build() -> (B, NodeId) {
         o,
     );
     let ar = b.pref("2ao", "a");
-    let j2 = b.cst("2aq", jb, V3Number::unsized_signed(32, 3));
-    let j3 = b.cst("2as", o, V3Number::unsized_signed(32, 0));
+    let j2 = b.cst("2aq", jb, num_unsized_signed(32, 3));
+    let j3 = b.cst("2as", o, num_unsized_signed(32, 0));
     let sx2 = b.with(NodeKind::SelExtract, "2ap", &[(1, ar), (2, j2), (3, j3)]);
     let yr = b.pref("2ak", "y");
     let aw = b.with(NodeKind::AssignW, "2am", &[(1, sx2), (2, yr)]);
@@ -392,4 +392,15 @@ fn ptr_ids_follow_verilator_scheme() {
     }
     // 26th map entry (including null): id 26 -> 'A' then 'B'
     assert_eq!(ids.id(Some(ns[24])), "(AB)");
+}
+
+/// `<width>'h<value>`, as Verilator prints a sized constant.
+fn num_sized(width: u32, value: u64) -> V3Number {
+    V3Number::from_verilog(&format!("{width}'h{value:x}")).expect("valid literal")
+}
+
+/// An unsized decimal literal: 32-bit, signed, unsized (`?32?sh..`).
+fn num_unsized_signed(width: u32, value: u64) -> V3Number {
+    assert_eq!(width, 32, "unsized literals are 32 bits");
+    V3Number::from_verilog(&value.to_string()).expect("valid literal")
 }

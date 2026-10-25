@@ -46,3 +46,19 @@ subst_ignored!(subst_premit, "premit");
 subst_ignored!(subst_expand, "expand");
 subst_ignored!(subst_wide, "wide");
 subst_ignored!(subst_funcopt, "funcopt");
+
+const DESIGNS: [&str; 12] = [
+    "narrow", "cond", "loop", "deep", "many", "unlike", "reloop", "descope", "premit", "expand",
+    "wide", "funcopt",
+];
+
+#[test]
+fn subst_strict_report() {
+    let mut total = 0;
+    for d in DESIGNS {
+        let n = common::strict_count("subst", d, ctx(), subst_all);
+        eprintln!("strict diffs subst/{d}: {n}");
+        total += n;
+    }
+    eprintln!("strict diffs subst total: {total}");
+}

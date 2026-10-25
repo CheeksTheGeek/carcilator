@@ -158,24 +158,24 @@ pub(crate) fn same_tree_iter(
 }
 
 /// `AstNode::sameTree`.
-fn same_tree(ast: &Ast, a: NodeId, b: NodeId) -> bool {
+pub(crate) fn same_tree(ast: &Ast, a: NodeId, b: NodeId) -> bool {
     same_tree_iter(ast, Some(a), Some(b), true)
 }
 
 /// V3DupFinder.h: a multimap from node hash to node pointer.
-struct V3DupFinder {
+pub(crate) struct V3DupFinder {
     map: HashMap<V3Hash, Vec<NodeId>>,
 }
 
 impl V3DupFinder {
-    fn new() -> V3DupFinder {
+    pub(crate) fn new() -> V3DupFinder {
         V3DupFinder {
             map: HashMap::new(),
         }
     }
 
     /// `insert`.
-    fn insert(&mut self, ast: &Ast, nodep: NodeId) {
+    pub(crate) fn insert(&mut self, ast: &Ast, nodep: NodeId) {
         self.map
             .entry(uncached_hash(ast, nodep))
             .or_default()
@@ -194,7 +194,7 @@ impl V3DupFinder {
     }
 
     /// `findDuplicate` without a user check (V3DupFinder.cpp).
-    fn find_duplicate(&self, ast: &Ast, nodep: NodeId) -> Option<NodeId> {
+    pub(crate) fn find_duplicate(&self, ast: &Ast, nodep: NodeId) -> Option<NodeId> {
         let v = self.map.get(&uncached_hash(ast, nodep))?;
         v.iter()
             .copied()

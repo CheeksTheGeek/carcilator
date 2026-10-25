@@ -24,6 +24,7 @@ pub mod v3_depth;
 pub mod v3_descope;
 pub mod v3_expand;
 pub mod v3_funcopt;
+pub mod v3_merge_cond;
 pub mod v3_premit;
 pub mod v3_reloop;
 pub mod v3_subst;

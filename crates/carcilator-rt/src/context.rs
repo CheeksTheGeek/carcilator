@@ -223,10 +223,15 @@ impl Context {
         let wall = self.start.elapsed().as_secs_f64();
         let simtime = self.time_with_unit_string();
         let perf = timescaled_double(
-            if wall != 0.0 { self.sim_time_in_units() / wall } else { 0.0 },
+            if wall != 0.0 {
+                self.sim_time_in_units() / wall
+            } else {
+                0.0
+            },
             TimescaleFmt::Perf,
         );
-        let l1 = format!("- Verilator: {endwhy} at {simtime}; walltime {wall:.3} s; speed {perf}/s\n");
+        let l1 =
+            format!("- Verilator: {endwhy} at {simtime}; walltime {wall:.3} s; speed {perf}/s\n");
         self.print(l1.as_bytes());
         let l2 = format!("- Verilator: cpu {wall:.3} s on 1 threads; allocated 0 MB\n");
         self.print(l2.as_bytes());

@@ -134,7 +134,12 @@ impl DelayScheduler {
     #[inline]
     pub fn awaiting_current_time(&self, ctx: &Context) -> bool {
         // `m_queue.begin()->first <= time`: the multimap is ordered, so the front is min.
-        !ctx.got_finish && self.queue.keys().next().is_some_and(|&(t, _)| t <= ctx.time)
+        !ctx.got_finish
+            && self
+                .queue
+                .keys()
+                .next()
+                .is_some_and(|&(t, _)| t <= ctx.time)
     }
 
     /// `awaitingZeroDelay()`.
@@ -248,7 +253,11 @@ impl TriggerScheduler {
     /// `trigger(ready, ...)`: the `co_await`-able for `@(event)`.
     #[inline]
     pub fn trigger(&mut self, ready: bool) -> TriggerWait {
-        TriggerWait { sched: self, ready, polled: false }
+        TriggerWait {
+            sched: self,
+            ready,
+            polled: false,
+        }
     }
 
     /// `ready()`: moves everything from `awaiting` to `fired`.

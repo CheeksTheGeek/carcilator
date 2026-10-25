@@ -25,13 +25,21 @@ pub const fn mask_e(bits: u32) -> u32 {
 /// `VL_MASK_I(bits)`.
 #[inline(always)]
 pub const fn mask_i(bits: u32) -> u32 {
-    if bits >= 32 { u32::MAX } else { (1u32 << bits) - 1 }
+    if bits >= 32 {
+        u32::MAX
+    } else {
+        (1u32 << bits) - 1
+    }
 }
 
 /// `VL_MASK_Q(bits)`.
 #[inline(always)]
 pub const fn mask_q(bits: u32) -> u64 {
-    if bits >= 64 { u64::MAX } else { (1u64 << bits) - 1 }
+    if bits >= 64 {
+        u64::MAX
+    } else {
+        (1u64 << bits) - 1
+    }
 }
 
 /// `VL_EXTENDS_II(32, lbits, x)`: `VL_EXTENDSIGN_I(lbits, x) | x`.
@@ -143,7 +151,11 @@ pub fn redxor_q(l: u64) -> bool {
 /// A wide shift amount as a narrow one: any set bit above the first word is a huge shift.
 #[inline(always)]
 pub fn shift_amount_w(r: &[u32]) -> u64 {
-    if r[1..].iter().any(|&w| w != 0) { u64::MAX } else { r[0] as u64 }
+    if r[1..].iter().any(|&w| w != 0) {
+        u64::MAX
+    } else {
+        r[0] as u64
+    }
 }
 
 /// A wide value as a `u64` (low 64 bits), for operators whose other side is narrow.
@@ -513,8 +525,16 @@ pub fn muls_w(lbits: u32, out: &mut [u32], l: &[u32], r: &[u32]) {
     let n = words(lbits);
     let lneg = sign_e(lbits, l[n - 1]);
     let rneg = sign_e(lbits, r[n - 1]);
-    let lt = if lneg { negated(lbits, l) } else { l[..n].to_vec() };
-    let rt = if rneg { negated(lbits, r) } else { r[..n].to_vec() };
+    let lt = if lneg {
+        negated(lbits, l)
+    } else {
+        l[..n].to_vec()
+    };
+    let rt = if rneg {
+        negated(lbits, r)
+    } else {
+        r[..n].to_vec()
+    };
     mul_w(&mut out[..n], &lt, &rt);
     out[n - 1] &= mask_e(lbits);
     if lneg ^ rneg {
@@ -535,8 +555,16 @@ pub fn divs_w(lbits: u32, out: &mut [u32], l: &[u32], r: &[u32]) {
     let n = words(lbits);
     let lneg = sign_e(lbits, l[n - 1]);
     let rneg = sign_e(lbits, r[n - 1]);
-    let lt = if lneg { negated(lbits, l) } else { l[..n].to_vec() };
-    let rt = if rneg { negated(lbits, r) } else { r[..n].to_vec() };
+    let lt = if lneg {
+        negated(lbits, l)
+    } else {
+        l[..n].to_vec()
+    };
+    let rt = if rneg {
+        negated(lbits, r)
+    } else {
+        r[..n].to_vec()
+    };
     if lneg != rneg {
         let mut q = vec![0u32; n];
         moddiv_core(lbits, &mut q, &lt, &rt, false);
@@ -552,8 +580,16 @@ pub fn moddivs_w(lbits: u32, out: &mut [u32], l: &[u32], r: &[u32]) {
     let n = words(lbits);
     let lneg = sign_e(lbits, l[n - 1]);
     let rneg = sign_e(lbits, r[n - 1]);
-    let lt = if lneg { negated(lbits, l) } else { l[..n].to_vec() };
-    let rt = if rneg { negated(lbits, r) } else { r[..n].to_vec() };
+    let lt = if lneg {
+        negated(lbits, l)
+    } else {
+        l[..n].to_vec()
+    };
+    let rt = if rneg {
+        negated(lbits, r)
+    } else {
+        r[..n].to_vec()
+    };
     if lneg {
         let mut q = vec![0u32; n];
         moddiv_core(lbits, &mut q, &lt, &rt, true);
@@ -623,7 +659,12 @@ mod tests {
         w.iter().rev().fold(0u128, |a, &x| (a << 32) | x as u128)
     }
     fn from_u128(v: u128) -> [u32; 4] {
-        [v as u32, (v >> 32) as u32, (v >> 64) as u32, (v >> 96) as u32]
+        [
+            v as u32,
+            (v >> 32) as u32,
+            (v >> 64) as u32,
+            (v >> 96) as u32,
+        ]
     }
 
     #[test]
@@ -685,7 +726,11 @@ mod tests {
             shiftr_w(128, &mut o, &wa, sh);
             assert_eq!(to_u128(&o), if sh >= 128 { 0 } else { a >> sh }, "shr {sh}");
             shiftrs_w(128, 128, &mut o, &wa, sh);
-            let exp = if sh >= 128 { ((a as i128) >> 127) as u128 } else { ((a as i128) >> sh) as u128 };
+            let exp = if sh >= 128 {
+                ((a as i128) >> 127) as u128
+            } else {
+                ((a as i128) >> sh) as u128
+            };
             assert_eq!(to_u128(&o), exp, "shrs {sh}");
         }
     }

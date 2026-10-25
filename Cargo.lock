@@ -136,6 +136,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "carc-lint"
+version = "0.1.0"
+dependencies = [
+ "carc-front",
+ "carc-options",
+ "carc-util",
+ "sv-lang",
+ "sv-lang-kinds",
+]
+
+[[package]]
 name = "carc-number"
 version = "0.1.0"
 dependencies = [
@@ -221,6 +232,7 @@ dependencies = [
  "carc-front",
  "carc-interp",
  "carc-ir",
+ "carc-lint",
  "carc-opt",
  "carc-options",
  "carc-passes",

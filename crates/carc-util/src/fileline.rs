@@ -180,6 +180,20 @@ impl FileLineTable {
         )
     }
 
+    /// `FileLine::warnMore()` (V3FileLine.cpp:433): continuation-line prefix for a message
+    /// about this location, aligned under the message text (`<spaces>: `).
+    pub fn warn_more(&self, id: FileLineId) -> String {
+        use crate::error::{WARN_CONTEXT_BEGIN, WARN_CONTEXT_END, WARN_MORE};
+        if self.last_lineno(id) != 0 {
+            format!(
+                "{WARN_CONTEXT_BEGIN}{WARN_MORE}{}: {WARN_CONTEXT_END}",
+                " ".repeat(self.ascii(id).len())
+            )
+        } else {
+            WARN_MORE.to_string()
+        }
+    }
+
     /// `FileLine::warnOther()` (V3FileLine.cpp:441): prefix for secondary information
     /// located at a different FileLine.
     pub fn warn_other(&self, id: FileLineId) -> String {

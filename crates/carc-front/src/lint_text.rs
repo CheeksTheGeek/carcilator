@@ -12,6 +12,8 @@
 //! * BADVLTPRAGMA (`V3ParseImp.cpp:252`, `verilog.l:820-885`): a `/*verilator word ...*/` whose
 //!   word is not a meta-comment the lexer knows.
 //! * CASEX (`V3Case.cpp:84`): every `casex` statement, at the keyword.
+//! * PREPROCZERO (`V3PreProc.cpp:1242`): a symbol in an `` `ifdef ( expr ) `` expression whose
+//!   `` `define`` value is `0`. Defines are tracked per file in text order (no `` `include``).
 //! * DECLFILENAME (`V3LinkCells.cpp:497-510`): the first top-level design element of a file whose
 //!   name differs from the file's base name.
 //!
@@ -96,6 +98,7 @@ pub fn scan(src: &str, file_stem: &str) -> Vec<Finding> {
     scan_include_abs(src, &m, &mut out);
     scan_casex(&m, &mut out);
     scan_declfilename(&m, file_stem, &mut out);
+    scan_preproczero(&m, &mut out);
     out
 }
 
@@ -322,6 +325,95 @@ fn scan_declfilename(m: &str, stem: &str, out: &mut Vec<Finding>) {
             return;
         }
         depth += 1;
+    }
+}
+
+/// Leading identifier of `s` (empty when none).
+fn ident_prefix(s: &str) -> &str {
+    let n = s.bytes().take_while(|&c| is_ident_byte(c)).count();
+    &s[..n]
+}
+
+/// PREPROCZERO: `` `ifdef (A || B) `` style expressions naming a define whose value is 0.
+fn scan_preproczero(m: &str, out: &mut Vec<Finding>) {
+    use std::collections::HashMap;
+    let mut defs: HashMap<String, String> = HashMap::new();
+    let mut off = 0;
+    let mut lines = m.split_inclusive('\n').peekable();
+    while let Some(line) = lines.next() {
+        let start = off;
+        off += line.len();
+        let t = line.trim_start();
+        let Some(rest) = t.strip_prefix('`') else {
+            continue;
+        };
+        let dir: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_alphabetic())
+            .collect();
+        let after = rest[dir.len()..].trim_start();
+        match dir.as_str() {
+            "define" => {
+                let name = ident_prefix(after);
+                let tail = &after[name.len()..];
+                let mut value = tail.trim_end_matches(['\n', '\r']).to_string();
+                // Macros with arguments are not plain values.
+                let has_args = tail.starts_with('(');
+                while value.ends_with('\\') {
+                    value.pop();
+                    match lines.next() {
+                        Some(l) => {
+                            off += l.len();
+                            value += l.trim_end_matches(['\n', '\r']);
+                        }
+                        None => break,
+                    }
+                }
+                if !name.is_empty() && !has_args {
+                    defs.insert(name.to_string(), value.trim().to_string());
+                }
+            }
+            "undef" => {
+                defs.remove(ident_prefix(after));
+            }
+            "undefineall" => defs.clear(),
+            "ifdef" | "ifndef" | "elsif" if after.starts_with('(') => {
+                let base = start + (line.len() - after.len());
+                let b = after.as_bytes();
+                let mut i = 0;
+                let mut depth = 0;
+                while i < b.len() {
+                    match b[i] {
+                        b'(' => depth += 1,
+                        b')' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                        c if c.is_ascii_alphabetic() || c == b'_' => {
+                            let id = ident_prefix(&after[i..]);
+                            if let Some(v) = defs.get(id)
+                                && v.split_whitespace().collect::<String>() == "0"
+                            {
+                                out.push(Finding {
+                                    offset: base + i,
+                                    code: Code::PREPROCZERO,
+                                    message: format!(
+                                        "Preprocessor expression evaluates define with 0: '{id}' with value '{v}'\n... Suggest change define '{id}' to non-zero value if used in preprocessor expression"
+                                    ),
+                                });
+                            }
+                            i += id.len();
+                            continue;
+                        }
+                        _ => {}
+                    }
+                    i += 1;
+                }
+            }
+            _ => {}
+        }
     }
 }
 

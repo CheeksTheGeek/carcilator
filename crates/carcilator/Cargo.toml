@@ -17,6 +17,7 @@ carc-passes.workspace = true
 carc-sched.workspace = true
 carc-emit.workspace = true
 carc-elab.workspace = true
+carc-lint.workspace = true
 carc-interp.workspace = true
 carc-analyze.workspace = true
 carc-schedule.workspace = true

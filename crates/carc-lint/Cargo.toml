@@ -1,0 +1,16 @@
+[package]
+name = "carc-lint"
+description = "Verilator lint diagnostics that need an elaborated design (LATCH, MULTIDRIVEN, VARHIDDEN, ...)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+sv-lang.workspace = true
+sv-lang-kinds.workspace = true
+carc-util.workspace = true
+carc-options.workspace = true
+carc-front.workspace = true

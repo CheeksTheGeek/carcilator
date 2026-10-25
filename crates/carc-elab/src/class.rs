@@ -386,6 +386,7 @@ pub(crate) fn build_class<'d>(
         vif_pts: std::collections::HashMap::new(),
         waits: Vec::new(),
         samp: Default::default(),
+        drive: None,
     };
     for (fi, ms) in ci.methods.iter().enumerate() {
         let mcx = MethodCx {

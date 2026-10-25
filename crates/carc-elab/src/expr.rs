@@ -50,6 +50,8 @@ pub(crate) struct Cx<'a, 'd> {
     pub vif_pts: HashMap<SymbolId, Option<usize>>,
     /// Sampled-value helpers of the definition being lowered (`crate::sampled`).
     pub samp: crate::sampled::Sampling<'d>,
+    /// Drive strength of the process just lowered (`prim.rs`, `assign (strong0, weak1)`).
+    pub drive: Option<carc_ir::DriveStrength>,
 }
 
 /// First placeholder body id of a pending `wait` condition.
@@ -1289,6 +1291,18 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
             EK::Conversion => self.conversion(e, t, ty),
             EK::NullLiteral => self.b.konst(ty, Const::Null),
+            // A literal slang gave no constant value (a gate delay `#3`).
+            EK::IntegerLiteral
+                if e.integer_literal_value()
+                    .and_then(|c| c.as_integer().map(svint_bits))
+                    .is_some() =>
+            {
+                let c = e
+                    .integer_literal_value()
+                    .and_then(|c| c.as_integer().map(svint_bits))
+                    .unwrap_or_else(|| unreachable!());
+                self.b.konst(ty, Const::Bits(c))
+            }
             EK::ArbitrarySymbol if t.canonical().is_virtual_interface() => self.vif_handle(e, ty),
             EK::NewClass => {
                 if e.new_class_is_super_class() == Some(true) {

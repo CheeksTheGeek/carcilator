@@ -34,6 +34,7 @@ mod clocking;
 mod defs;
 mod expr;
 mod loc;
+mod prim;
 mod sampled;
 mod stdclass;
 mod stmt;

@@ -459,6 +459,12 @@ pub enum ProcKind {
     AlwaysComb,
     AlwaysLatch,
     AlwaysFF,
+    /// Sampling process (LRM 4.4.2.1 Preponed region): runs once before the first event of every
+    /// time step, including time 0 before any `initial` block. The body is non-suspending and its
+    /// blocking writes fill the shadow variables that `$sampled`, `$past` and clocking-block input
+    /// skews read. The sensitivity is `Sensitivity::None`. Carried by the interpreter only; the
+    /// code generators report it as unsupported.
+    Preponed,
 }
 
 /// When a process runs.

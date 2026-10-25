@@ -271,6 +271,9 @@ pub struct Interp<'d> {
     pub(crate) pending_static: BTreeMap<(u8, u32, u32, u32), usize>,
     /// `always @(x)` threads that fire once at time 0 instead of arming (see `spawn`).
     pub(crate) time0_fire: Vec<usize>,
+    /// `ProcKind::Preponed` processes (instance, body), run before the first event of every time
+    /// step.
+    pub(crate) preponed: Vec<(InstId, DefId, &'d Body)>,
     /// Runs of each comb unit since the last clocked run / commit (`--converge-limit`).
     pub(crate) comb_runs: HashMap<usize, u32>,
     /// Compiled code by body address (see [`crate::native`]).
@@ -313,6 +316,7 @@ impl<'d> Interp<'d> {
             schedule: None,
             pending_static: BTreeMap::new(),
             time0_fire: Vec::new(),
+            preponed: Vec::new(),
             comb_runs: HashMap::new(),
             code: std::collections::HashMap::new(),
         };

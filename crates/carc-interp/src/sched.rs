@@ -1594,6 +1594,8 @@ impl<'d> Interp<'d> {
         self.init_vars()?;
         self.init_class_statics()?;
         self.init_user_nets()?;
+        self.collect_preponed();
+        self.run_preponed()?;
         self.spawn_all()?;
         loop {
             self.settle()?;
@@ -1608,6 +1610,7 @@ impl<'d> Interp<'d> {
             self.ctx.time = t;
             self.activations = 0;
             self.steps = 0;
+            self.run_preponed()?;
             for it in items {
                 match it {
                     Item::Run(tid, g) => {
@@ -1622,6 +1625,28 @@ impl<'d> Interp<'d> {
             }
         }
         self.run_finals()
+    }
+
+    /// Gather the `Preponed` processes of every instance; `spawn_all` skips them.
+    fn collect_preponed(&mut self) {
+        let d = self.d;
+        for (iid, inst) in d.insts.iter_enumerated() {
+            let def = &d.defs[inst.def];
+            for p in def.procs.iter() {
+                if p.kind == ProcKind::Preponed {
+                    self.preponed.push((iid, inst.def, &def.bodies[p.body]));
+                }
+            }
+        }
+    }
+
+    /// The Preponed region (LRM 4.4.2.1): sample before the time step's first event.
+    fn run_preponed(&mut self) -> Res<()> {
+        for k in 0..self.preponed.len() {
+            let (inst, def, body) = self.preponed[k];
+            self.run_sync(Owner::Def(def), inst, body)?;
+        }
+        Ok(())
     }
 
     fn init_class_statics(&mut self) -> Res<()> {
@@ -1673,6 +1698,9 @@ impl<'d> Interp<'d> {
                 let def = &d.defs[inst.def];
                 let program = def.kind == DefKind::Program;
                 for (pid, p) in def.procs.iter_enumerated() {
+                    if p.kind == ProcKind::Preponed {
+                        continue;
+                    }
                     if (pass == 0)
                         != (p.kind == ProcKind::ContAssign && reads_nothing(&def.bodies[p.body]))
                     {

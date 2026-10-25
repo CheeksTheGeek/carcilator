@@ -130,6 +130,9 @@ pub(crate) fn emit(design: &Design) -> Res<Emitted> {
     let mut spawns = String::new();
     for (pid, p) in def.procs.iter_enumerated() {
         let n = pid.index();
+        if p.kind == ProcKind::Preponed {
+            return unsup("preponed sampling process ($sampled, $past, clocking input skew)");
+        }
         let body = &def.bodies[p.body];
         let sk = spawn_kind(p);
         let frame = body.may_suspend().then_some(n);

@@ -5,7 +5,7 @@
 use carc_analyze::{Analysis, AnalysisOptions, UnitId, analyze_design};
 use carc_interp::{ExitStatus, Interp, RtOptions, Value};
 use carc_ir::*;
-use carc_schedule::{Schedule, SchedOptions, schedule};
+use carc_schedule::{SchedOptions, Schedule, schedule};
 use carcilator_rt::context::Context;
 
 // ---------------------------------------------------------------- expressions and statements
@@ -310,10 +310,10 @@ pub fn build(spec: &Spec) -> Built {
     };
     let mut procs = Vec::new();
     let add = |def: &mut Definition,
-                   d: &mut Design,
-                   kind: ProcKind,
-                   sens: Sensitivity,
-                   f: &dyn Fn(&mut BodyBuilder)| {
+               d: &mut Design,
+               kind: ProcKind,
+               sens: Sensitivity,
+               f: &dyn Fn(&mut BodyBuilder)| {
         let mut b = BodyBuilder::new(&mut d.types);
         f(&mut b);
         if matches!(b.body().blocks[b.cur()].term, Terminator::Unreachable) {
@@ -516,7 +516,11 @@ pub fn same(name: &str, b: &Built) -> (Schedule, Outcome) {
         "{name}: default mode failed: {:?}",
         a.status
     );
-    assert_eq!(a.status, c.status, "{name}: exit status\n{}\n---\n{}", a.out, c.out);
+    assert_eq!(
+        a.status, c.status,
+        "{name}: exit status\n{}\n---\n{}",
+        a.out, c.out
+    );
     assert_eq!(a.out, c.out, "{name}: output");
     assert_eq!(a.state, c.state, "{name}: final state");
     (s, a)

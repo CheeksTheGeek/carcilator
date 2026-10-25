@@ -19,7 +19,10 @@ fn tb(s: &mut Spec, clk: Option<usize>, sets: &[(u64, usize, u8)], end: u64) {
         s.proc_(P::ClockGen(c, 5));
     }
     for (t, ..) in sets {
-        assert!(matches!(t % 5, 1 | 2 | 4), "set at {t} collides with an edge or a print");
+        assert!(
+            matches!(t % 5, 1 | 2 | 4),
+            "set at {t} collides with an edge or a print"
+        );
     }
     assert_eq!(end % 5, 3);
     let mut ev: Vec<(u64, u8, S)> = Vec::new();
@@ -59,7 +62,12 @@ fn rst_counter(async_reset: bool) -> Spec {
             vec![St::Nba(cnt, k(0))],
         )],
     ));
-    tb(&mut s, Some(clk), &[(1, rst, 0), (12, rst, 1), (62, rst, 0), (72, rst, 1)], 103);
+    tb(
+        &mut s,
+        Some(clk),
+        &[(1, rst, 0), (12, rst, 1), (62, rst, 0), (72, rst, 1)],
+        103,
+    );
     s
 }
 
@@ -82,7 +90,12 @@ fn designs() -> Vec<(&'static str, Spec)> {
         s.proc_(P::Comb(vec![St::Blk(c, add(v(q1), k(3)))]));
         s.proc_(P::Ff(vec![(Edge::Pos, clk)], vec![St::Nba(q2, v(c))]));
         s.proc_(P::Cont(y, xor(v(q2), v(q1))));
-        tb(&mut s, Some(clk), &[(1, inp, 7), (22, inp, 9), (44, inp, 200)], 83);
+        tb(
+            &mut s,
+            Some(clk),
+            &[(1, inp, 7), (22, inp, 9), (44, inp, 200)],
+            83,
+        );
         out.push(("pipeline", s));
     }
 
@@ -112,8 +125,11 @@ fn designs() -> Vec<(&'static str, Spec)> {
         let x = s.var("x");
         s.proc_(P::ClockGen(cb, 10));
         s.proc_(P::Ff(vec![(Edge::Pos, ca)], vec![St::Nba(a, inc(v(a)))]));
-        s.proc_(P::Ff(vec![(Edge::Pos, cb)], vec![St::Nba(b, add(v(b), v(a)))]));
-        s.proc_(P::Cont(x, xor(v(a), v(b))) );
+        s.proc_(P::Ff(
+            vec![(Edge::Pos, cb)],
+            vec![St::Nba(b, add(v(b), v(a)))],
+        ));
+        s.proc_(P::Cont(x, xor(v(a), v(b))));
         tb(&mut s, Some(ca), &[], 103);
         out.push(("two_clock_domains", s));
     }
@@ -141,7 +157,12 @@ fn designs() -> Vec<(&'static str, Spec)> {
                 vec![St::Nba(b, add(v(b), k(2)))],
             )],
         ));
-        tb(&mut s, Some(clk), &[(1, go, 0), (32, go, 1), (62, go, 0), (82, go, 1)], 123);
+        tb(
+            &mut s,
+            Some(clk),
+            &[(1, go, 0), (32, go, 1), (62, go, 0), (82, go, 1)],
+            123,
+        );
         out.push(("swap_two_ff_same_clock", s));
     }
 
@@ -153,7 +174,10 @@ fn designs() -> Vec<(&'static str, Spec)> {
         let seen = s.var("seen");
         s.proc_(P::Ff(vec![(Edge::Pos, clk)], vec![St::Blk(x, k(1))]));
         s.proc_(P::Ff(vec![(Edge::Pos, clk)], vec![St::Nba(x, k(2))]));
-        s.proc_(P::Ff(vec![(Edge::Neg, clk)], vec![St::Nba(seen, add(v(seen), v(x)))]));
+        s.proc_(P::Ff(
+            vec![(Edge::Neg, clk)],
+            vec![St::Nba(seen, add(v(seen), v(x)))],
+        ));
         tb(&mut s, Some(clk), &[], 63);
         out.push(("blocking_vs_nba_two_procs", s));
     }
@@ -166,7 +190,10 @@ fn designs() -> Vec<(&'static str, Spec)> {
         let c = s.var("c");
         let r = s.var("r");
         let r2 = s.var("r2");
-        s.proc_(P::Ff(vec![(Edge::Pos, clk)], vec![St::Nba(q, add(v(q), k(3)))]));
+        s.proc_(P::Ff(
+            vec![(Edge::Pos, clk)],
+            vec![St::Nba(q, add(v(q), k(3)))],
+        ));
         s.proc_(P::Comb(vec![St::Blk(c, add(v(q), v(q)))]));
         s.proc_(P::Ff(vec![(Edge::Pos, clk)], vec![St::Nba(r, v(c))]));
         s.proc_(P::Ff(vec![(Edge::Neg, clk)], vec![St::Nba(r2, v(c))]));
@@ -181,8 +208,14 @@ fn designs() -> Vec<(&'static str, Spec)> {
         let clk2 = s.bit("clk2");
         let n1 = s.var("n1");
         let n2 = s.var("n2");
-        s.proc_(P::Ff(vec![(Edge::Pos, clk)], vec![St::Nba(clk2, not(v(clk2))), St::Nba(n1, inc(v(n1)))]));
-        s.proc_(P::Ff(vec![(Edge::Pos, clk2)], vec![St::Nba(n2, add(v(n2), v(n1)))]));
+        s.proc_(P::Ff(
+            vec![(Edge::Pos, clk)],
+            vec![St::Nba(clk2, not(v(clk2))), St::Nba(n1, inc(v(n1)))],
+        ));
+        s.proc_(P::Ff(
+            vec![(Edge::Pos, clk2)],
+            vec![St::Nba(n2, add(v(n2), v(n1)))],
+        ));
         tb(&mut s, Some(clk), &[], 103);
         out.push(("derived_clock_same_step", s));
     }
@@ -196,7 +229,10 @@ fn designs() -> Vec<(&'static str, Spec)> {
         let n1 = s.var("n1");
         let c = s.var("c");
         let n2 = s.var("n2");
-        s.proc_(P::Ff(vec![(Edge::Pos, clk)], vec![St::Nba(clk2, not(v(clk2))), St::Nba(n1, inc(v(n1)))]));
+        s.proc_(P::Ff(
+            vec![(Edge::Pos, clk)],
+            vec![St::Nba(clk2, not(v(clk2))), St::Nba(n1, inc(v(n1)))],
+        ));
         s.proc_(P::Cont(c, xor(v(n1), k(0x55))));
         s.proc_(P::Ff(vec![(Edge::Pos, clk2)], vec![St::Nba(n2, v(c))]));
         tb(&mut s, Some(clk), &[], 103);
@@ -209,7 +245,10 @@ fn designs() -> Vec<(&'static str, Spec)> {
         let a = s.var("a");
         let x = s.var("x");
         let y = s.var("y");
-        s.proc_(P::Star(vec![St::Blk(x, or(v(x), v(a))), St::Blk(y, add(v(x), k(1)))]));
+        s.proc_(P::Star(vec![
+            St::Blk(x, or(v(x), v(a))),
+            St::Blk(y, add(v(x), k(1))),
+        ]));
         tb(&mut s, None, &[(1, a, 1), (12, a, 4), (24, a, 2)], 43);
         out.push(("star_reads_own_output", s));
     }
@@ -220,8 +259,24 @@ fn designs() -> Vec<(&'static str, Spec)> {
         let en = s.var("en");
         let d = s.var("d");
         let q = s.var("q");
-        s.proc_(P::Latch(vec![St::If(v(en), vec![St::Blk(q, v(d))], vec![])]));
-        tb(&mut s, None, &[(1, d, 3), (2, en, 1), (12, d, 9), (14, en, 0), (21, d, 5), (32, en, 1)], 53);
+        s.proc_(P::Latch(vec![St::If(
+            v(en),
+            vec![St::Blk(q, v(d))],
+            vec![],
+        )]));
+        tb(
+            &mut s,
+            None,
+            &[
+                (1, d, 3),
+                (2, en, 1),
+                (12, d, 9),
+                (14, en, 0),
+                (21, d, 5),
+                (32, en, 1),
+            ],
+            53,
+        );
         out.push(("latch_on_inputs", s));
     }
     {
@@ -231,8 +286,24 @@ fn designs() -> Vec<(&'static str, Spec)> {
         let dd = s.net("dd");
         let q = s.var("q");
         s.proc_(P::Cont(dd, add(v(d), k(1))));
-        s.proc_(P::Latch(vec![St::If(v(en), vec![St::Blk(q, v(dd))], vec![])]));
-        tb(&mut s, None, &[(1, d, 3), (2, en, 1), (12, d, 9), (14, en, 0), (21, d, 5), (32, en, 1)], 53);
+        s.proc_(P::Latch(vec![St::If(
+            v(en),
+            vec![St::Blk(q, v(dd))],
+            vec![],
+        )]));
+        tb(
+            &mut s,
+            None,
+            &[
+                (1, d, 3),
+                (2, en, 1),
+                (12, d, 9),
+                (14, en, 0),
+                (21, d, 5),
+                (32, en, 1),
+            ],
+            53,
+        );
         out.push(("latch_on_comb", s));
     }
 
@@ -270,8 +341,16 @@ fn designs() -> Vec<(&'static str, Spec)> {
             vec![St::Blk(y, add(v(a), v(b)))],
             vec![St::Blk(y, xor(v(a), v(b)))],
         )]));
-        s.proc_(P::Comb(vec![St::Blk(z, mux(cmp(BinOp::Lt, v(a), v(b)), v(a), v(b)))]));
-        tb(&mut s, None, &[(1, a, 9), (2, b, 4), (12, sel, 1), (24, a, 2), (34, sel, 0)], 53);
+        s.proc_(P::Comb(vec![St::Blk(
+            z,
+            mux(cmp(BinOp::Lt, v(a), v(b)), v(a), v(b)),
+        )]));
+        tb(
+            &mut s,
+            None,
+            &[(1, a, 9), (2, b, 4), (12, sel, 1), (24, a, 2), (34, sel, 0)],
+            53,
+        );
         out.push(("comb_if_mux", s));
     }
 
@@ -283,9 +362,17 @@ fn designs() -> Vec<(&'static str, Spec)> {
         let r: Vec<usize> = (0..4).map(|i| s.var(&format!("r{i}"))).collect();
         s.proc_(P::Ff(vec![(Edge::Pos, clk)], vec![St::Nba(r[0], v(din))]));
         for i in 1..4 {
-            s.proc_(P::Ff(vec![(Edge::Pos, clk)], vec![St::Nba(r[i], v(r[i - 1]))]));
+            s.proc_(P::Ff(
+                vec![(Edge::Pos, clk)],
+                vec![St::Nba(r[i], v(r[i - 1]))],
+            ));
         }
-        tb(&mut s, Some(clk), &[(1, din, 1), (12, din, 2), (22, din, 3), (32, din, 4)], 83);
+        tb(
+            &mut s,
+            Some(clk),
+            &[(1, din, 1), (12, din, 2), (22, din, 3), (32, din, 4)],
+            83,
+        );
         out.push(("shift_register", s));
     }
 
@@ -297,7 +384,10 @@ fn designs() -> Vec<(&'static str, Spec)> {
         let acc = s.var("acc");
         s.proc_(P::Ff(
             vec![(Edge::Pos, clk)],
-            vec![St::Blk(tmp, add(v(acc), k(2))), St::Nba(acc, xor(v(tmp), k(0x0f)))],
+            vec![
+                St::Blk(tmp, add(v(acc), k(2))),
+                St::Nba(acc, xor(v(tmp), k(0x0f))),
+            ],
         ));
         tb(&mut s, Some(clk), &[], 63);
         out.push(("private_blocking_temp", s));
@@ -321,7 +411,10 @@ fn designs() -> Vec<(&'static str, Spec)> {
         let x = s.var("x");
         let y = s.var("y");
         let z = s.var("z");
-        s.proc_(P::Initial(vec![St::Blk(x, k(5)), St::Show("init x=%0d", vec![x])]));
+        s.proc_(P::Initial(vec![
+            St::Blk(x, k(5)),
+            St::Show("init x=%0d", vec![x]),
+        ]));
         s.proc_(P::Cont(y, add(v(x), k(1))));
         s.proc_(P::Final(vec![St::Show("final y=%0d z=%0d", vec![y, z])]));
         s.proc_(P::Comb(vec![St::Blk(z, add(v(y), v(y)))]));
@@ -334,7 +427,10 @@ fn designs() -> Vec<(&'static str, Spec)> {
         let mut s = Spec::new();
         let a = s.var("a");
         let y = s.var("y");
-        s.proc_(P::Comb(vec![St::Blk(y, add(v(a), k(1))), St::Show("comb y=%0d", vec![y])]));
+        s.proc_(P::Comb(vec![
+            St::Blk(y, add(v(a), k(1))),
+            St::Show("comb y=%0d", vec![y]),
+        ]));
         tb(&mut s, None, &[(1, a, 4), (12, a, 8)], 33);
         out.push(("comb_display", s));
     }
@@ -358,8 +454,14 @@ fn designs() -> Vec<(&'static str, Spec)> {
         let clk = s.bit("clk");
         let n = s.var("n");
         let m = s.var("m");
-        s.proc_(P::Ff(vec![(Edge::Pos, clk)], vec![St::Nba(n, inc(v(n))), St::Show("A n=%0d", vec![n])]));
-        s.proc_(P::Ff(vec![(Edge::Pos, clk)], vec![St::Nba(m, add(v(m), k(2))), St::Show("B m=%0d", vec![m])]));
+        s.proc_(P::Ff(
+            vec![(Edge::Pos, clk)],
+            vec![St::Nba(n, inc(v(n))), St::Show("A n=%0d", vec![n])],
+        ));
+        s.proc_(P::Ff(
+            vec![(Edge::Pos, clk)],
+            vec![St::Nba(m, add(v(m), k(2))), St::Show("B m=%0d", vec![m])],
+        ));
         tb(&mut s, Some(clk), &[], 43);
         out.push(("two_printing_ffs", s));
     }
@@ -372,7 +474,10 @@ fn designs() -> Vec<(&'static str, Spec)> {
         let n = s.var("n");
         let d = s.var("d");
         s.proc_(P::Ff(vec![(Edge::Pos, clk)], vec![St::Nba(p, inc(v(p)))]));
-        s.proc_(P::Ff(vec![(Edge::Neg, clk)], vec![St::Nba(n, add(v(n), v(p)))]));
+        s.proc_(P::Ff(
+            vec![(Edge::Neg, clk)],
+            vec![St::Nba(n, add(v(n), v(p)))],
+        ));
         s.proc_(P::Cont(d, add(v(p), v(n))));
         tb(&mut s, Some(clk), &[], 73);
         out.push(("pos_and_neg_edge", s));
@@ -385,8 +490,16 @@ fn designs() -> Vec<(&'static str, Spec)> {
         let en = s.var("en");
         let d = s.var("d");
         let q = s.var("q");
-        s.proc_(P::Ff(vec![(Edge::Pos, clk)], vec![St::If(v(en), vec![St::Nba(q, v(d))], vec![])]));
-        tb(&mut s, Some(clk), &[(1, d, 3), (12, en, 1), (22, d, 8), (32, en, 0), (42, d, 1)], 63);
+        s.proc_(P::Ff(
+            vec![(Edge::Pos, clk)],
+            vec![St::If(v(en), vec![St::Nba(q, v(d))], vec![])],
+        ));
+        tb(
+            &mut s,
+            Some(clk),
+            &[(1, d, 3), (12, en, 1), (22, d, 8), (32, en, 0), (42, d, 1)],
+            63,
+        );
         out.push(("enable_register", s));
     }
 
@@ -396,7 +509,10 @@ fn designs() -> Vec<(&'static str, Spec)> {
         let clk = s.bit("clk");
         let r = s.var("r");
         let o: Vec<usize> = (0..8).map(|i| s.net(&format!("o{i}"))).collect();
-        s.proc_(P::Ff(vec![(Edge::Pos, clk)], vec![St::Nba(r, add(v(r), k(7)))]));
+        s.proc_(P::Ff(
+            vec![(Edge::Pos, clk)],
+            vec![St::Nba(r, add(v(r), k(7)))],
+        ));
         for (i, x) in o.iter().enumerate() {
             s.proc_(P::Cont(*x, add(v(r), k(i as u8))));
         }
@@ -413,7 +529,12 @@ fn designs() -> Vec<(&'static str, Spec)> {
         let q = s.var("q");
         s.proc_(P::Cont(g, and(v(clk), v(en))));
         s.proc_(P::Ff(vec![(Edge::Pos, g)], vec![St::Nba(q, inc(v(q)))]));
-        tb(&mut s, Some(clk), &[(1, en, 1), (32, en, 0), (52, en, 1)], 83);
+        tb(
+            &mut s,
+            Some(clk),
+            &[(1, en, 1), (32, en, 0), (52, en, 1)],
+            83,
+        );
         out.push(("gated_clock", s));
     }
 
@@ -436,8 +557,14 @@ fn designs() -> Vec<(&'static str, Spec)> {
         let a = s.var("a");
         let b = s.var("b");
         let c = s.var("c");
-        s.proc_(P::Ff(vec![(Edge::Pos, clk)], vec![St::Nba(a, add(v(c), k(1)))]));
-        s.proc_(P::Ff(vec![(Edge::Pos, clk)], vec![St::Nba(b, xor(v(a), k(0xaa)))]));
+        s.proc_(P::Ff(
+            vec![(Edge::Pos, clk)],
+            vec![St::Nba(a, add(v(c), k(1)))],
+        ));
+        s.proc_(P::Ff(
+            vec![(Edge::Pos, clk)],
+            vec![St::Nba(b, xor(v(a), k(0xaa)))],
+        ));
         s.proc_(P::Ff(vec![(Edge::Pos, clk)], vec![St::Nba(c, v(b))]));
         tb(&mut s, Some(clk), &[], 73);
         out.push(("register_ring", s));
@@ -469,7 +596,12 @@ fn designs() -> Vec<(&'static str, Spec)> {
         s.proc_(P::Cont(b, add(v(r1), v(r1))));
         s.proc_(P::Ff(vec![(Edge::Pos, clk)], vec![St::Nba(r2, v(b))]));
         s.proc_(P::Cont(o, and(v(r2), k(0x7f))));
-        tb(&mut s, Some(clk), &[(1, i, 3), (12, i, 9), (24, i, 200)], 53);
+        tb(
+            &mut s,
+            Some(clk),
+            &[(1, i, 3), (12, i, 9), (24, i, 200)],
+            53,
+        );
         out.push(("comb_between_registers", s));
     }
 
@@ -489,7 +621,12 @@ fn designs() -> Vec<(&'static str, Spec)> {
                 vec![St::Nba(acc, xor(v(acc), v(f)))],
             )],
         ));
-        tb(&mut s, Some(clk), &[(1, sel, 1), (22, sel, 0), (42, sel, 1)], 63);
+        tb(
+            &mut s,
+            Some(clk),
+            &[(1, sel, 1), (22, sel, 0), (42, sel, 1)],
+            63,
+        );
         out.push(("mux_accumulator", s));
     }
 
@@ -502,7 +639,10 @@ fn designs() -> Vec<(&'static str, Spec)> {
         let b = s.var("b");
         let y = s.net("y");
         s.proc_(P::Ff(vec![(Edge::Pos, ca)], vec![St::Nba(a, inc(v(a)))]));
-        s.proc_(P::Ff(vec![(Edge::Neg, cb)], vec![St::Nba(b, add(v(b), k(2)))]));
+        s.proc_(P::Ff(
+            vec![(Edge::Neg, cb)],
+            vec![St::Nba(b, add(v(b), k(2)))],
+        ));
         s.proc_(P::Cont(y, add(v(a), v(b))));
         tb(&mut s, Some(ca), &[], 53);
         out.push(("sum_of_two_domains", s));
@@ -524,9 +664,16 @@ fn sched_equals_interp() {
         let (dynamic, total) = s.counts();
         static_units += total - dynamic;
     }
-    println!("sched_equals_interp: {} designs, {} static units", ds.len(), static_units);
+    println!(
+        "sched_equals_interp: {} designs, {} static units",
+        ds.len(),
+        static_units
+    );
     // vacuity guard: scheduled mode must actually have scheduled something
-    assert!(static_units >= 60, "only {static_units} statically scheduled units");
+    assert!(
+        static_units >= 60,
+        "only {static_units} statically scheduled units"
+    );
 }
 
 #[test]
@@ -552,10 +699,10 @@ fn equiv_designs_are_not_all_dynamic() {
         let ds = &s.defs[b.def];
         // the only dynamic processes are clock generators and the testbench
         assert!(
-            ds.dynamic.iter().all(|d| d
-                .reasons
-                .iter()
-                .all(|r| matches!(r, carc_schedule::DynReason::Timed | carc_schedule::DynReason::Suspends))),
+            ds.dynamic.iter().all(|d| d.reasons.iter().all(|r| matches!(
+                r,
+                carc_schedule::DynReason::Timed | carc_schedule::DynReason::Suspends
+            ))),
             "{name}: dynamic: {:?}",
             ds.dynamic
         );
@@ -587,7 +734,9 @@ fn didnotconverge_true_oscillating_loop() {
     let s = schedule(&b.d, &a, &so);
     let ds = &s.defs[b.def];
     assert!(
-        ds.comb.iter().any(|c| matches!(c, carc_schedule::CombStep::Loop(us) if us.len() == 2)),
+        ds.comb
+            .iter()
+            .any(|c| matches!(c, carc_schedule::CombStep::Loop(us) if us.len() == 2)),
         "expected a two-unit settle loop, got {:?}",
         ds.comb
     );

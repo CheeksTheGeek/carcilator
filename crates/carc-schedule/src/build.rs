@@ -23,9 +23,7 @@ pub(crate) fn schedule_design(d: &Design, a: &Analysis, o: &SchedOptions) -> Sch
     let effects: usize = a
         .defs
         .iter()
-        .map(|da| {
-            da.units.iter().filter(|u| effectful(u)).count() * inst_count[da.def.index()]
-        })
+        .map(|da| da.units.iter().filter(|u| effectful(u)).count() * inst_count[da.def.index()])
         .sum();
     let refs: Vec<&DefAnalysis> = a.defs.iter().collect();
     let defs: Vec<DefSchedule> = refs
@@ -410,7 +408,9 @@ fn schedule_def(
             for w in &u.watches {
                 if matches!(w.edge, Edge::Pos | Edge::Neg) {
                     for a in w.acc.iter() {
-                        let g = *gen_memo.entry(a.slot).or_insert_with(|| b.generated(a.slot));
+                        let g = *gen_memo
+                            .entry(a.slot)
+                            .or_insert_with(|| b.generated(a.slot));
                         gen_ |= g;
                     }
                 }
@@ -426,15 +426,13 @@ fn schedule_def(
                 }
             }
         }
-        let proc_comb = u.class.is_comb_like()
-            && u.kind.is_some_and(|k| k != ProcKind::ContAssign);
+        let proc_comb = u.class.is_comb_like() && u.kind.is_some_and(|k| k != ProcKind::ContAssign);
         if proc_comb && let Some((_, body)) = b.proc_body(u) {
             let whole = whole_writes(body);
-            let hazard = u.writes.iter().any(|a| {
-                !da.slots
-                    .as_var(a.slot)
-                    .is_some_and(|v| whole.contains(&v))
-            });
+            let hazard = u
+                .writes
+                .iter()
+                .any(|a| !da.slots.as_var(a.slot).is_some_and(|v| whole.contains(&v)));
             if hazard {
                 let rd = u.reads.subtract(&u.writes);
                 if rd.iter().any(|a| comb_written[a.slot.index()]) {
@@ -472,12 +470,11 @@ fn schedule_def(
     // ---- closure: what feeds a dynamic unit is dynamic ---------------------------------
     let mut readers: HashMap<SlotId, Vec<(usize, Access)>> = HashMap::new();
     for (uid, u) in units.iter_enumerated() {
-        for a in u
-            .reads
-            .iter()
-            .chain(u.trigger.iter())
-            .chain(u.watches.iter().flat_map(|w| w.acc.iter().chain(w.iff_reads.iter())))
-        {
+        for a in u.reads.iter().chain(u.trigger.iter()).chain(
+            u.watches
+                .iter()
+                .flat_map(|w| w.acc.iter().chain(w.iff_reads.iter())),
+        ) {
             readers.entry(a.slot).or_default().push((uid.index(), *a));
         }
     }
@@ -500,7 +497,10 @@ fn schedule_def(
                 for (r, ra) in readers.get(&a.slot).into_iter().flatten() {
                     if *r != i
                         && b.why[*r].is_empty()
-                        && !matches!(units[UnitId::new(*r)].class, UnitClass::Initial | UnitClass::Final)
+                        && !matches!(
+                            units[UnitId::new(*r)].class,
+                            UnitClass::Initial | UnitClass::Final
+                        )
                         && overlaps(a, ra)
                     {
                         b.add(*r, DynReason::ReadsDynamic);

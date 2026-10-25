@@ -3,7 +3,9 @@
 mod common;
 use carc_analyze::UnitId;
 use carc_ir::Edge;
-use carc_schedule::{CombStep, DefSchedule, DynReason, Placement, SchedOptions, Schedule, schedule};
+use carc_schedule::{
+    CombStep, DefSchedule, DynReason, Placement, SchedOptions, Schedule, schedule,
+};
 use common::*;
 
 struct Sh {
@@ -38,7 +40,10 @@ impl Sh {
             .unwrap_or_else(|| panic!("process {n} is not a comb step: {:?}", self.place(n)))
     }
     fn reasons(&self, n: usize) -> Vec<DynReason> {
-        self.ds().reasons(self.u(n)).map(<[_]>::to_vec).unwrap_or_default()
+        self.ds()
+            .reasons(self.u(n))
+            .map(<[_]>::to_vec)
+            .unwrap_or_default()
     }
 }
 
@@ -104,7 +109,11 @@ fn two_clock_domains_have_two_groups() {
         panic!("{:?} {:?}", sh.place(p1), sh.place(p2))
     };
     assert_ne!(g1, g2);
-    assert_eq!(sh.ds().triggers.len(), 3, "posedge ca, posedge cb, negedge ca");
+    assert_eq!(
+        sh.ds().triggers.len(),
+        3,
+        "posedge ca, posedge cb, negedge ca"
+    );
 }
 
 #[test]
@@ -115,7 +124,11 @@ fn async_reset_ff_has_two_triggers_in_one_group() {
     let q = s.var("q");
     let p = s.proc_(P::Ff(
         vec![(Edge::Pos, clk), (Edge::Neg, rst)],
-        vec![St::If(v(rst), vec![St::Nba(q, inc(v(q)))], vec![St::Nba(q, k(0))])],
+        vec![St::If(
+            v(rst),
+            vec![St::Nba(q, inc(v(q)))],
+            vec![St::Nba(q, k(0))],
+        )],
     ));
     let sh = Sh::new(&s);
     let Placement::Clocked(g) = sh.place(p) else {
@@ -135,7 +148,10 @@ fn derived_clock_is_ordered_static_domain() {
         vec![(Edge::Pos, clk)],
         vec![St::Nba(clk2, not(v(clk2))), St::Nba(n1, inc(v(n1)))],
     ));
-    let p2 = s.proc_(P::Ff(vec![(Edge::Pos, clk2)], vec![St::Nba(n2, add(v(n2), v(n1)))]));
+    let p2 = s.proc_(P::Ff(
+        vec![(Edge::Pos, clk2)],
+        vec![St::Nba(n2, add(v(n2), v(n1)))],
+    ));
     let sh = Sh::new(&s);
     let (Placement::Clocked(g1), Placement::Clocked(g2)) = (sh.place(p1), sh.place(p2)) else {
         panic!("{:?} {:?}", sh.place(p1), sh.place(p2))
@@ -162,10 +178,18 @@ fn derived_clock_reading_comb_is_dynamic() {
     let p2 = s.proc_(P::Ff(vec![(Edge::Pos, clk2)], vec![St::Nba(n2, v(c))]));
     let sh = Sh::new(&s);
     assert_eq!(sh.place(p2), Placement::Dynamic);
-    assert!(sh.reasons(p2).contains(&DynReason::GeneratedClockReadsComb), "{:?}", sh.reasons(p2));
+    assert!(
+        sh.reasons(p2).contains(&DynReason::GeneratedClockReadsComb),
+        "{:?}",
+        sh.reasons(p2)
+    );
     // the comb unit feeding a dynamic unit is dragged along
     assert_eq!(sh.place(pc), Placement::Dynamic);
-    assert!(sh.reasons(pc).contains(&DynReason::FeedsDynamic), "{:?}", sh.reasons(pc));
+    assert!(
+        sh.reasons(pc).contains(&DynReason::FeedsDynamic),
+        "{:?}",
+        sh.reasons(pc)
+    );
 }
 
 #[test]
@@ -205,7 +229,12 @@ fn comb_loop_policy_dynamic_demotes_the_loop() {
     let sc = schedule(&b.d, &an, &so);
     let u = unit_of(&an, &b, pp);
     assert_eq!(sc.defs[b.def].placement[u], Placement::Dynamic);
-    assert!(sc.defs[b.def].reasons(u).unwrap().contains(&DynReason::LoopPolicy));
+    assert!(
+        sc.defs[b.def]
+            .reasons(u)
+            .unwrap()
+            .contains(&DynReason::LoopPolicy)
+    );
 }
 
 #[test]
@@ -214,7 +243,11 @@ fn latch_on_inputs_is_static_latch_on_comb_is_not() {
     let en = s.var("en");
     let d = s.var("d");
     let q = s.var("q");
-    let l1 = s.proc_(P::Latch(vec![St::If(v(en), vec![St::Blk(q, v(d))], vec![])]));
+    let l1 = s.proc_(P::Latch(vec![St::If(
+        v(en),
+        vec![St::Blk(q, v(d))],
+        vec![],
+    )]));
     let sh = Sh::new(&s);
     assert_eq!(sh.place(l1), Placement::Comb);
 
@@ -224,7 +257,11 @@ fn latch_on_inputs_is_static_latch_on_comb_is_not() {
     let dd = s.net("dd");
     let q = s.var("q");
     s.proc_(P::Cont(dd, inc(v(d))));
-    let l2 = s.proc_(P::Latch(vec![St::If(v(en), vec![St::Blk(q, v(dd))], vec![])]));
+    let l2 = s.proc_(P::Latch(vec![St::If(
+        v(en),
+        vec![St::Blk(q, v(dd))],
+        vec![],
+    )]));
     let sh = Sh::new(&s);
     assert_eq!(sh.place(l2), Placement::Dynamic);
     assert!(sh.reasons(l2).contains(&DynReason::LatchGlitch));
@@ -246,7 +283,11 @@ fn input_dependent_comb_goes_to_ico() {
     let sh = Sh::new(&s);
     assert_eq!(sh.place(pa), Placement::Ico);
     assert_eq!(sh.place(pb), Placement::Ico, "transitively input dependent");
-    assert_eq!(sh.place(pw), Placement::Comb, "register-fed logic is not ico");
+    assert_eq!(
+        sh.place(pw),
+        Placement::Comb,
+        "register-fed logic is not ico"
+    );
     assert!(sh.pos(pa) < sh.pos(pb));
 }
 
@@ -263,8 +304,15 @@ fn delay_is_dynamic() {
     m.stim = vec![S::At(7), S::Set(z, 3), S::Finish];
     let sh = Sh::new(&m);
     assert_eq!(sh.place(gen_), Placement::Dynamic);
-    assert!(sh.reasons(gen_).contains(&DynReason::Timed), "{:?}", sh.reasons(gen_));
-    assert!(matches!(sh.place(ff), Placement::Clocked(_)), "a clock driven by #delay is not 'generated'");
+    assert!(
+        sh.reasons(gen_).contains(&DynReason::Timed),
+        "{:?}",
+        sh.reasons(gen_)
+    );
+    assert!(
+        matches!(sh.place(ff), Placement::Clocked(_)),
+        "a clock driven by #delay is not 'generated'"
+    );
     let stim = m.procs.len();
     assert_eq!(sh.place(stim), Placement::Dynamic);
     let _ = (Edge::Pos, BinOp::Add);
@@ -293,11 +341,19 @@ fn blocking_write_seen_by_another_unit_is_dynamic() {
     let p2 = s.proc_(P::Ff(vec![(Edge::Pos, clk)], vec![St::Nba(r, v(t))]));
     let sh = Sh::new(&s);
     assert_eq!(sh.place(p1), Placement::Dynamic);
-    assert!(sh.reasons(p1).contains(&DynReason::BlockingRace), "{:?}", sh.reasons(p1));
+    assert!(
+        sh.reasons(p1).contains(&DynReason::BlockingRace),
+        "{:?}",
+        sh.reasons(p1)
+    );
     // the reader is dynamic too: a static reader would run after the dynamic writer whatever the
     // process order, while the event-driven order depends on it
     assert_eq!(sh.place(p2), Placement::Dynamic);
-    assert!(sh.reasons(p2).contains(&DynReason::BlockingRace), "{:?}", sh.reasons(p2));
+    assert!(
+        sh.reasons(p2).contains(&DynReason::BlockingRace),
+        "{:?}",
+        sh.reasons(p2)
+    );
 }
 
 #[test]
@@ -311,7 +367,9 @@ fn two_procedural_writers_are_dynamic() {
     for p in [p1, p2] {
         assert_eq!(sh.place(p), Placement::Dynamic, "{p}");
         assert!(
-            sh.reasons(p).iter().any(|r| matches!(r, DynReason::Conflict(_))),
+            sh.reasons(p)
+                .iter()
+                .any(|r| matches!(r, DynReason::Conflict(_))),
             "{:?}",
             sh.reasons(p)
         );
@@ -324,7 +382,10 @@ fn side_effects_are_dynamic_in_comb_and_ordered_in_clocked() {
     let mut s = Spec::new();
     let a = s.var("a");
     let y = s.var("y");
-    let c = s.proc_(P::Comb(vec![St::Blk(y, inc(v(a))), St::Show("y=%0d", vec![y])]));
+    let c = s.proc_(P::Comb(vec![
+        St::Blk(y, inc(v(a))),
+        St::Show("y=%0d", vec![y]),
+    ]));
     let sh = Sh::new(&s);
     assert_eq!(sh.place(c), Placement::Dynamic);
     assert!(sh.reasons(c).contains(&DynReason::SideEffectsInComb));
@@ -334,10 +395,16 @@ fn side_effects_are_dynamic_in_comb_and_ordered_in_clocked() {
     let clk = s.bit("clk");
     let n = s.var("n");
     let m = s.var("m");
-    let f1 = s.proc_(P::Ff(vec![(Edge::Pos, clk)], vec![St::Nba(n, inc(v(n))), St::Show("n=%0d", vec![n])]));
+    let f1 = s.proc_(P::Ff(
+        vec![(Edge::Pos, clk)],
+        vec![St::Nba(n, inc(v(n))), St::Show("n=%0d", vec![n])],
+    ));
     let sh = Sh::new(&s);
     assert!(matches!(sh.place(f1), Placement::Clocked(_)));
-    let f2 = s.proc_(P::Ff(vec![(Edge::Pos, clk)], vec![St::Nba(m, inc(v(m))), St::Show("m=%0d", vec![m])]));
+    let f2 = s.proc_(P::Ff(
+        vec![(Edge::Pos, clk)],
+        vec![St::Nba(m, inc(v(m))), St::Show("m=%0d", vec![m])],
+    ));
     let sh = Sh::new(&s);
     for p in [f1, f2] {
         assert_eq!(sh.place(p), Placement::Dynamic);
@@ -361,7 +428,13 @@ fn schedule_is_deterministic() {
     let a = analysis(&b.d);
     let one = format!("{:?}", schedule(&b.d, &a, &SchedOptions::default()));
     for _ in 0..5 {
-        assert_eq!(one, format!("{:?}", schedule(&b.d, &analysis(&b.d), &SchedOptions::default())));
+        assert_eq!(
+            one,
+            format!(
+                "{:?}",
+                schedule(&b.d, &analysis(&b.d), &SchedOptions::default())
+            )
+        );
     }
 }
 

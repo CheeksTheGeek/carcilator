@@ -169,7 +169,11 @@ pub fn gen_spec(seed: u64) -> Spec {
     if let Some(g) = gated {
         clock_choices.push(g);
     }
-    let printer = if r.chance(15) { Some(r.below(nreg)) } else { None };
+    let printer = if r.chance(15) {
+        Some(r.below(nreg))
+    } else {
+        None
+    };
     let mut rst = None;
     if r.chance(30) {
         let rr = s.bit("rst_n");
@@ -205,7 +209,11 @@ pub fn gen_spec(seed: u64) -> Spec {
     if r.chance(6) {
         let reg = *r.pick(&regs);
         let e = expr(&mut r, &readable, 1);
-        let st = if r.chance(50) { St::Nba(reg, e) } else { St::Blk(reg, e) };
+        let st = if r.chance(50) {
+            St::Nba(reg, e)
+        } else {
+            St::Blk(reg, e)
+        };
         s.proc_(P::Ff(vec![(Edge::Pos, clk)], vec![st]));
     }
     // a clocked body with a private blocking temp
@@ -236,7 +244,11 @@ pub fn gen_spec(seed: u64) -> Spec {
         } else {
             *r.pick(&inputs)
         };
-        let val = if s.vars[var].1 == 1 { r.below(2) as u8 } else { r.below(256) as u8 };
+        let val = if s.vars[var].1 == 1 {
+            r.below(2) as u8
+        } else {
+            r.below(256) as u8
+        };
         sets.push((t, var, val));
     }
     if let Some(rr) = rst {
@@ -244,7 +256,10 @@ pub fn gen_spec(seed: u64) -> Spec {
         sets.push((7, rr, 1));
     }
     sets.sort();
-    let mut ev: Vec<(u64, u8, S)> = sets.into_iter().map(|(t, v, x)| (t, 0, S::Set(v, x))).collect();
+    let mut ev: Vec<(u64, u8, S)> = sets
+        .into_iter()
+        .map(|(t, v, x)| (t, 0, S::Set(v, x)))
+        .collect();
     let mut t = 3;
     while t < end {
         ev.push((t, 1, S::Show("show")));
@@ -287,7 +302,10 @@ fn random_differential() {
     // vacuity guards: the generator must exercise both partitions
     // every case has a clock generator and a testbench (inherently dynamic, ~25% of units) and the
     // generator plants racy shapes whose cascades are also dynamic; ~49% static at 20000 cases
-    assert!(static_units * 5 > total_units * 2, "{static_units}/{total_units}");
+    assert!(
+        static_units * 5 > total_units * 2,
+        "{static_units}/{total_units}"
+    );
     assert!(with_clocked > CASES as usize / 2);
     assert!(dyn_cases > 20, "{dyn_cases} cases kept racy shapes dynamic");
 }
@@ -296,7 +314,10 @@ fn random_differential() {
 #[test]
 #[ignore]
 fn dump_seed() {
-    let seed: u64 = std::env::var("SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(1);
+    let seed: u64 = std::env::var("SEED")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(1);
     let spec = gen_spec(seed);
     println!("{spec:#?}");
     let b = build(&spec);

@@ -24,7 +24,9 @@ impl<'d> Interp<'d> {
             for (vi, v) in p.vars.iter_enumerated() {
                 out.push((
                     format!("pkg{}.{}", pi.index(), v.name),
-                    self.cells[self.pkg_cells[pi.index()][vi.index()]].value.clone(),
+                    self.cells[self.pkg_cells[pi.index()][vi.index()]]
+                        .value
+                        .clone(),
                 ));
             }
         }
@@ -32,7 +34,9 @@ impl<'d> Interp<'d> {
             for (vi, v) in self.d.defs[inst.def].vars.iter_enumerated() {
                 out.push((
                     format!("{}#{}.{}", inst.name, ii.index(), v.name),
-                    self.cells[self.inst_cells[ii.index()][vi.index()]].value.clone(),
+                    self.cells[self.inst_cells[ii.index()][vi.index()]]
+                        .value
+                        .clone(),
                 ));
             }
         }
@@ -65,7 +69,10 @@ impl<'d> Interp<'d> {
             return Ok(());
         };
         if key.0 == 0 {
-            let limit = self.schedule.as_ref().map_or(10_000, |s| s.options.converge_limit);
+            let limit = self
+                .schedule
+                .as_ref()
+                .map_or(10_000, |s| s.options.converge_limit);
             let n = self.comb_runs.entry(tid).or_insert(0);
             *n += 1;
             if *n > limit {

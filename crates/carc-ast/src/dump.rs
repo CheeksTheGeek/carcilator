@@ -1091,6 +1091,28 @@ impl Ast {
                     }
                 }
             }
+            NodeData::EnumItemRef(d) => {
+                // AstEnumItemRef::dump (V3AstNodes.cpp:1799)
+                if d.contains_gen_block {
+                    s.push_str(" [GENBLK]");
+                }
+                if !d.dotted.is_empty() {
+                    let _ = write!(s, " .={}", d.dotted);
+                }
+                s.push_str(" -> ");
+                match d.itemp {
+                    Some(i) => s.push_str(&self.sub_dump(i, fls, ids)),
+                    None => s.push_str("UNLINKED"),
+                }
+            }
+            NodeData::MemberSel(d) => {
+                // AstMemberSel::dump (V3AstNodes.cpp:2159)
+                let _ = write!(s, " {} ", d.access.arrow());
+                match d.varp {
+                    Some(v) => s.push_str(&self.sub_dump(v, fls, ids)),
+                    None => s.push_str("%E:UNLINKED"),
+                }
+            }
             NodeData::SelBit(d) => {
                 let _ = write!(s, " {}", d.access.arrow());
             }

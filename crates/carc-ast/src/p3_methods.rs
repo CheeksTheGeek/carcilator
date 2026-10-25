@@ -22,10 +22,10 @@ impl Ast {
     /// `AstNode::name()` for kinds that carry a `name` member; panics otherwise.
     /// `AstVarRef::name()` favors `varp()` (V3AstInlines.h:197).
     pub fn name(&self, id: NodeId) -> &str {
-        if let NodeData::VarRef(d) = &self.data[id.index()] {
-            if let Some(v) = d.varp {
-                return self.name(v);
-            }
+        if let NodeData::VarRef(d) = &self.data[id.index()]
+            && let Some(v) = d.varp
+        {
+            return self.name(v);
         }
         self.data[id.index()]
             .name()

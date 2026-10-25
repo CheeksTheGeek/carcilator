@@ -287,6 +287,8 @@ struct Loader<'a> {
     fls: &'a mut FileLineTable,
     labels: HashMap<String, NodeId>,
     stubs: HashSet<NodeId>,
+    /// `dumpSmall` info seen for a node before its defining line (forward reference).
+    pending_small: HashMap<NodeId, (i32, i32, VSigning, bool)>,
     kinds: HashMap<String, NodeKind>,
     /// Highest file number already interned in `fls`.
     files: u32,
@@ -326,6 +328,9 @@ impl<'a> Loader<'a> {
             if self.stubs.remove(&id) {
                 self.ast.hdr[id.index()].kind = kind;
                 self.ast.data[id.index()] = NodeData::new(kind);
+                if let Some(v) = self.pending_small.remove(&id) {
+                    set_dtype_info(&mut self.ast.data[id.index()], v);
+                }
             } else if self.ast.kind(id) != kind {
                 return cur.err(&format!(
                     "label {label} redefined as {} (was {})",
@@ -461,6 +466,9 @@ impl<'a> Loader<'a> {
 
     fn apply_small(&mut self, node: NodeId, small: Small) {
         if let Some(v) = small {
+            if self.stubs.contains(&node) {
+                self.pending_small.insert(node, v);
+            }
             set_dtype_info(&mut self.ast.data[node.index()], v);
         }
     }
@@ -784,6 +792,37 @@ impl<'a> Loader<'a> {
                 cur.expect(" sz")?;
                 let v = cur.int()? as _;
                 data_mut!(self.ast, id, CCast).size = v;
+            }
+            NodeKind::MemberSel => {
+                // `name [LV] => VAR ...` or `[LV] => %E:UNLINKED` (AstMemberSel::dump)
+                for a in [
+                    VAccess::READ,
+                    VAccess::WRITE,
+                    VAccess::READWRITE,
+                    VAccess::NOCHANGE,
+                ] {
+                    if cur.eat(&format!(" {} ", a.arrow())) {
+                        data_mut!(self.ast, id, MemberSel).access = a;
+                        if !cur.eat("%E:UNLINKED") {
+                            let p = self.inline(cur)?;
+                            data_mut!(self.ast, id, MemberSel).varp = Some(p);
+                        }
+                        break;
+                    }
+                }
+            }
+            NodeKind::EnumItemRef => {
+                // `name -> ENUMITEM ...` (AstEnumItemRef::dump, V3AstNodes.cpp)
+                if cur.eat(" [GENBLK]") {
+                    data_mut!(self.ast, id, EnumItemRef).contains_gen_block = true;
+                }
+                if cur.eat(" .=") {
+                    data_mut!(self.ast, id, EnumItemRef).dotted = cur.word().to_string();
+                }
+                if cur.eat(" -> ") && !cur.eat("UNLINKED") {
+                    let p = self.inline(cur)?;
+                    data_mut!(self.ast, id, EnumItemRef).itemp = Some(p);
+                }
             }
             NodeKind::Cell => {
                 let rec = cur.eat(" [RECURSIVE]");
@@ -1556,6 +1595,7 @@ pub fn load_tree(text: &str, files: &mut FileLineTable) -> Result<(Ast, NodeId),
         fls: files,
         labels: HashMap::new(),
         stubs: HashSet::new(),
+        pending_small: HashMap::new(),
         kinds: NodeKind::ALL
             .iter()
             .map(|k| (k.name().to_uppercase(), *k))

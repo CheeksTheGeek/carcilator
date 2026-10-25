@@ -282,6 +282,96 @@ impl Terminator {
             _ => {}
         }
     }
+    /// Visit every successor block without allocating (same order as [`Terminator::successors`]).
+    pub fn for_each_successor(&self, f: &mut impl FnMut(BlockId)) {
+        match self {
+            Terminator::Jump(b) => f(*b),
+            Terminator::Branch { then_, else_, .. } => {
+                f(*then_);
+                f(*else_);
+            }
+            Terminator::Switch { cases, default, .. } => {
+                cases.iter().for_each(|(_, b)| f(*b));
+                f(*default);
+            }
+            Terminator::Delay { resume, .. }
+            | Terminator::Wait { resume, .. }
+            | Terminator::WaitCond { resume, .. } => f(*resume),
+            Terminator::Fork {
+                branches, resume, ..
+            } => {
+                branches.iter().for_each(|b| f(*b));
+                f(*resume);
+            }
+            Terminator::Assert { pass, fail, .. } => {
+                f(*pass);
+                f(*fail);
+            }
+            Terminator::Return(_)
+            | Terminator::Disable(_)
+            | Terminator::Finish(_)
+            | Terminator::Unreachable => {}
+        }
+    }
+    /// Mutable visitor over the successor blocks (same order as [`Terminator::successors`]).
+    pub fn successors_mut(&mut self, f: &mut impl FnMut(&mut BlockId)) {
+        match self {
+            Terminator::Jump(b) => f(b),
+            Terminator::Branch { then_, else_, .. } => {
+                f(then_);
+                f(else_);
+            }
+            Terminator::Switch { cases, default, .. } => {
+                cases.iter_mut().for_each(|(_, b)| f(b));
+                f(default);
+            }
+            Terminator::Delay { resume, .. }
+            | Terminator::Wait { resume, .. }
+            | Terminator::WaitCond { resume, .. } => f(resume),
+            Terminator::Fork {
+                branches, resume, ..
+            } => {
+                branches.iter_mut().for_each(&mut *f);
+                f(resume);
+            }
+            Terminator::Assert { pass, fail, .. } => {
+                f(pass);
+                f(fail);
+            }
+            Terminator::Return(_)
+            | Terminator::Disable(_)
+            | Terminator::Finish(_)
+            | Terminator::Unreachable => {}
+        }
+    }
+    /// Mutable form of [`Terminator::operands`]: visits the same operands in the same order.
+    pub fn operands_mut(&mut self, f: &mut impl FnMut(&mut ValueId)) {
+        match self {
+            Terminator::Branch { cond, .. } | Terminator::Assert { cond, .. } => f(cond),
+            Terminator::Switch { value, cases, .. } => {
+                f(value);
+                for (l, _) in cases {
+                    for it in &mut l.items {
+                        match it {
+                            CaseItem::Value(v) => f(v),
+                            CaseItem::Range(a, b) => {
+                                f(a);
+                                f(b);
+                            }
+                        }
+                    }
+                }
+            }
+            Terminator::Return(Some(v)) => f(v),
+            Terminator::Delay { amount, .. } => f(amount),
+            Terminator::Wait { event, .. } => {
+                for t in &mut event.terms {
+                    t.place.values_mut(f);
+                }
+            }
+            _ => {}
+        }
+    }
     /// True for `Delay`, `Wait`, `WaitCond` and blocking `Fork`s.
     pub fn is_suspending(&self) -> bool {
         match self {

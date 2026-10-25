@@ -121,6 +121,14 @@ impl<I: Idx, T> IndexVec<I, T> {
     pub fn as_slice(&self) -> &[T] {
         &self.raw
     }
+    /// Underlying mutable slice (for parallel iteration over disjoint elements).
+    pub fn as_mut_slice(&mut self) -> &mut [T] {
+        &mut self.raw
+    }
+    /// Keep the first `n` elements.
+    pub fn truncate(&mut self, n: usize) {
+        self.raw.truncate(n);
+    }
 }
 
 impl<I: Idx, T> Index<I> for IndexVec<I, T> {

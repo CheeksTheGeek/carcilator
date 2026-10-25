@@ -748,7 +748,10 @@ impl<'d> Interp<'d> {
                         q.push_back(Item::Run(tid, run_gen));
                     } else {
                         let t = self.ctx.time + ticks;
-                        self.timeq.entry(t).or_default().push(Item::Run(tid, run_gen));
+                        self.timeq
+                            .entry(t)
+                            .or_default()
+                            .push(Item::Run(tid, run_gen));
                     }
                     return Ok(Outcome::Suspended);
                 }
@@ -979,7 +982,9 @@ impl<'d> Interp<'d> {
                     None => Ok(None),
                 }
             }
-            Target::Scope(_) => Err("a disable of a named block must be an op, not a terminator".into()),
+            Target::Scope(_) => {
+                Err("a disable of a named block must be an op, not a terminator".into())
+            }
             Target::Func(f) => {
                 if let Some(i) = frames
                     .iter()
@@ -1607,62 +1612,75 @@ impl<'d> Interp<'d> {
 
     fn spawn_all(&mut self) -> Res<()> {
         let d = self.d;
-        for (iid, inst) in d.insts.iter_enumerated() {
-            let def = &d.defs[inst.def];
-            let program = def.kind == DefKind::Program;
-            for (pid, p) in def.procs.iter_enumerated() {
-                let (kind, sens) = match (&p.kind, &p.sens) {
-                    (ProcKind::Initial, _) => (ProcKindX::Initial, None),
-                    (ProcKind::Final, _) => (ProcKindX::Final, None),
-                    (ProcKind::ContAssign, _) => (ProcKindX::Comb, None),
-                    (_, Sensitivity::Explicit(ev)) => (ProcKindX::Always, Some(ev)),
-                    (ProcKind::Always | ProcKind::AlwaysFF, Sensitivity::None) => {
-                        (ProcKindX::Always, None)
+        // Continuous assignments and port connections of constants are spawned (and so run at
+        // time 0) before everything else: Verilator folds them into the design, so an `initial`
+        // block reads the constant (`input bit x` connected to `1'b1`).
+        for pass in 0..2 {
+            for (iid, inst) in d.insts.iter_enumerated() {
+                let def = &d.defs[inst.def];
+                let program = def.kind == DefKind::Program;
+                for (pid, p) in def.procs.iter_enumerated() {
+                    if (pass == 0)
+                        != (p.kind == ProcKind::ContAssign && reads_nothing(&def.bodies[p.body]))
+                    {
+                        continue;
                     }
-                    _ => (ProcKindX::Comb, None),
-                };
-                let body = &def.bodies[p.body];
-                let excl = p.kind == ProcKind::AlwaysComb;
-                let driver = (p.kind == ProcKind::ContAssign).then(|| self.fresh_driver());
-                if let (Some(dr), Some((_, ds))) =
-                    (driver, def.drives.iter().find(|(q, _)| *q == pid))
-                {
-                    self.strengths.insert(dr, *ds);
-                }
-                self.spawn(
-                    iid,
-                    inst.def,
-                    body,
-                    kind,
-                    sens,
-                    excl,
-                    program,
-                    driver,
-                    Some((iid, pid.index())),
-                )?;
-            }
-            for pb in &inst.ports {
-                if let PortBinding::Connect { conn, .. } = pb {
-                    let Some(parent) = inst.parent else {
-                        return Err("port connection on an instance without a parent".into());
+                    let (kind, sens) = match (&p.kind, &p.sens) {
+                        (ProcKind::Initial, _) => (ProcKindX::Initial, None),
+                        (ProcKind::Final, _) => (ProcKindX::Final, None),
+                        (ProcKind::ContAssign, _) => (ProcKindX::Comb, None),
+                        (_, Sensitivity::Explicit(ev)) => (ProcKindX::Always, Some(ev)),
+                        (ProcKind::Always | ProcKind::AlwaysFF, Sensitivity::None) => {
+                            (ProcKindX::Always, None)
+                        }
+                        _ => (ProcKindX::Comb, None),
                     };
-                    let pdef = d.insts[parent].def;
-                    let body = &d.defs[pdef].bodies[*conn];
-                    let driver = Some(self.fresh_driver());
-                    let pprog = d.defs[pdef].kind == DefKind::Program;
+                    let body = &def.bodies[p.body];
+                    let excl = p.kind == ProcKind::AlwaysComb;
+                    let driver = (p.kind == ProcKind::ContAssign).then(|| self.fresh_driver());
+                    if let (Some(dr), Some((_, ds))) =
+                        (driver, def.drives.iter().find(|(q, _)| *q == pid))
+                    {
+                        self.strengths.insert(dr, *ds);
+                    }
                     self.spawn(
-                        parent,
-                        pdef,
+                        iid,
+                        inst.def,
                         body,
-                        ProcKindX::Comb,
-                        None,
-                        false,
-                        pprog,
+                        kind,
+                        sens,
+                        excl,
+                        program,
                         driver,
-                        // After the Definition's processes, so no `disable` matches it; the
-                        // schedule finds the unit of the connection by its body.
-                        Some((parent, d.defs[pdef].procs.len() + conn.index())),
+                        Some((iid, pid.index())),
                     )?;
+                }
+                for pb in &inst.ports {
+                    if let PortBinding::Connect { conn, .. } = pb {
+                        let Some(parent) = inst.parent else {
+                            return Err("port connection on an instance without a parent".into());
+                        };
+                        let pdef = d.insts[parent].def;
+                        let body = &d.defs[pdef].bodies[*conn];
+                        if (pass == 0) != reads_nothing(body) {
+                            continue;
+                        }
+                        let driver = Some(self.fresh_driver());
+                        let pprog = d.defs[pdef].kind == DefKind::Program;
+                        self.spawn(
+                            parent,
+                            pdef,
+                            body,
+                            ProcKindX::Comb,
+                            None,
+                            false,
+                            pprog,
+                            driver,
+                            // After the Definition's processes, so no `disable` matches it; the
+                            // schedule finds the unit of the connection by its body.
+                            Some((parent, d.defs[pdef].procs.len() + conn.index())),
+                        )?;
+                    }
                 }
             }
         }
@@ -1880,4 +1898,14 @@ fn redirect(frames: &mut Vec<Frame<'_>>, e: &ScopeEntry) {
     let f = frames.last_mut().expect("frame");
     f.block = e.exit;
     f.pc = 0;
+}
+
+/// True if no op of the body reads state or calls anything (a constant driver).
+fn reads_nothing(b: &Body) -> bool {
+    b.values.iter().all(|vd| {
+        !matches!(
+            vd.op,
+            Op::Read(_) | Op::Triggered(_) | Op::Call { .. } | Op::SysCall(..) | Op::DpiCall { .. }
+        )
+    })
 }

@@ -39,8 +39,15 @@ pub(crate) fn lower_type(
     types: &mut TypeTable,
     t: &Type<'_>,
     four: bool,
+    cl: &crate::class::ClassTable,
 ) -> Result<TypeId, String> {
     let t = t.canonical();
+    if t.is_null() {
+        return Ok(types.intern(carc_ir::Type::Null));
+    }
+    if t.is_class() {
+        return cl.type_of(&t);
+    }
     if t.is_floating() {
         return Ok(types.real());
     }
@@ -65,7 +72,7 @@ pub(crate) fn lower_type(
             let Some(el) = t.element_type() else {
                 return Err("container without element type".into());
             };
-            let elem = lower_type(types, &el, four)?;
+            let elem = lower_type(types, &el, four, cl)?;
             if t.is_queue() {
                 let b = t.queue_max_bound();
                 return Ok(types.intern(carc_ir::Type::Queue {
@@ -75,7 +82,7 @@ pub(crate) fn lower_type(
             }
             if t.is_associative_array() {
                 let key = match t.associative_index_type() {
-                    Some(k) => Some(lower_type(types, &k, four)?),
+                    Some(k) => Some(lower_type(types, &k, four, cl)?),
                     None => None,
                 };
                 return Ok(types.intern(carc_ir::Type::Assoc { elem, key }));
@@ -85,7 +92,7 @@ pub(crate) fn lower_type(
         let Some(el) = t.element_type() else {
             return Err("unpacked array without element type".into());
         };
-        let elem = lower_type(types, &el, four)?;
+        let elem = lower_type(types, &el, four, cl)?;
         let r = t.fixed_unpacked_array_range();
         return Ok(types.unpacked(
             elem,
@@ -103,7 +110,7 @@ pub(crate) fn lower_type(
             };
             fields.push((
                 carc_ir::Symbol::new(f.name()),
-                lower_type(types, &ft, four)?,
+                lower_type(types, &ft, four, cl)?,
             ));
         }
         return Ok(types.intern(if t.is_unpacked_struct() {
@@ -135,6 +142,7 @@ pub(crate) fn zero_const(types: &TypeTable, ty: TypeId) -> Const {
         T::Bits { width, .. } => Const::Bits(ConstBits::zero(*width)),
         T::Real(_) => Const::Real(0.0),
         T::String => Const::Str(String::new()),
+        T::Class(_) | T::Null | T::Chandle => Const::Null,
         _ => Const::Bits(ConstBits::zero(1)),
     }
 }

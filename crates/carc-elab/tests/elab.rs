@@ -493,3 +493,13 @@ fn net_delay() {
     assert_eq!(st, ExitStatus::Finish);
     assert_eq!(out, read_golden("net_delay.out"));
 }
+
+/// Classes: fields, constructors (implicit and explicit `super.new`), property initialisers,
+/// virtual dispatch, `super.f()`, static properties and methods, package classes, handle compares.
+#[test]
+fn classes() {
+    let d = elab_ok("classes");
+    let (st, out) = run("classes", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("classes.out"));
+}

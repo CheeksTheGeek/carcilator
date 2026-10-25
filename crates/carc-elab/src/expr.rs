@@ -24,6 +24,7 @@ pub(crate) struct Cx<'a, 'd> {
     pub all: &'a [DefInfo<'d>],
     pub tree: &'a crate::defs::InstTree,
     pub pkgs: &'a crate::defs::PkgTable,
+    pub classes: &'a crate::class::ClassTable,
     pub me: usize,
     pub msgs: Vec<Msg>,
     pub locs: Locs<'d>,
@@ -95,6 +96,12 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     pub expr4: bool,
     /// Net delay of the continuous assignment being lowered: its write is a delayed update.
     pub net_delay: Option<ValueId>,
+    /// Inside a class method: the `this` handle local.
+    pub this: Option<(LocalId, TypeId)>,
+    /// The class whose method or initialiser is being lowered.
+    pub cur_class: Option<carc_ir::ClassId>,
+    /// A constructor starting with `super.new`: the property initialisers to run after it.
+    pub pending_inits: Option<Vec<Symbol<'d>>>,
 }
 
 impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
@@ -114,6 +121,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             wild: false,
             expr4: false,
             net_delay: None,
+            this: None,
+            cur_class: None,
+            pending_inits: None,
         }
     }
 
@@ -136,7 +146,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
 
     pub(crate) fn lty(&mut self, t: &Type<'d>) -> Result<TypeId, String> {
         let four = self.cx.mode.four_state;
-        lower_type(self.b.types(), t, four)
+        lower_type(self.b.types(), t, four, self.cx.classes)
     }
 
     /// The CIR type of `e`, or report and return `None`.
@@ -464,6 +474,21 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             );
             return None;
         }
+        if sym.kind() == YK::ClassProperty {
+            let this = if self.cx.classes.stat.contains_key(&id) {
+                None
+            } else {
+                Some(self.this_value(span)?)
+            };
+            let r = self.property_place(this, id);
+            if r.is_none() {
+                self.unsup(
+                    span,
+                    &format!("class property '{}' of this type", sym.name()),
+                );
+            }
+            return r;
+        }
         match sym.kind() {
             YK::Variable | YK::FormalArgument | YK::Net | YK::Iterator => {
                 let Some(dt) = sym.declared_type().or_else(|| sym.value_type()) else {
@@ -555,6 +580,21 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let base = e.operands().first().copied().or_else(|| e.operand())?;
                 let bt = base.expr_type()?;
                 let f = e.member_symbol()?;
+                if bt.canonical().is_class() {
+                    let h = if self.cx.classes.stat.contains_key(&f.id()) {
+                        None
+                    } else {
+                        Some(self.expr(base))
+                    };
+                    let r = self.property_place(h, f.id());
+                    if r.is_none() {
+                        self.unsup(
+                            e.source_range(),
+                            &format!("class member '{}' of this kind", f.name()),
+                        );
+                    }
+                    return r;
+                }
                 if !(bt.canonical().is_struct() && bt.canonical().is_integral()) {
                     let (bp, bty) = self.place(base)?;
                     return self.field_place(bp, bty, f.name(), e.source_range());
@@ -633,7 +673,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return self.poison_bit();
         };
         let lowered = if self.expr4 {
-            lower_type(self.b.types(), &t, true)
+            lower_type(self.b.types(), &t, true, self.cx.classes)
         } else {
             self.lty(&t)
         };
@@ -860,6 +900,14 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.b.extract(v, lsb, w)
             }
             EK::Conversion => self.conversion(e, t, ty),
+            EK::NullLiteral => self.b.konst(ty, Const::Null),
+            EK::NewClass => {
+                if e.new_class_is_super_class() == Some(true) {
+                    self.super_new(e)
+                } else {
+                    self.new_object(e, ty)
+                }
+            }
             EK::Call => self.call(e, ty),
             k => {
                 self.unsup(sp, &format!("{k:?} expression"));
@@ -1072,8 +1120,18 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             };
             return self.convert(v, ty);
         }
+        if st.is_null() && tc.is_class() {
+            return self.b.konst(ty, Const::Null);
+        }
         let v = self.expr(op);
         self.set_loc(sp);
+        if st.is_class() && tc.is_class() {
+            // Upcast (slang only inserts conversions that always succeed).
+            return match self.cx.classes.class_of(&tc) {
+                Some(c) if self.b.ty(v) != ty => self.b.emit(ty, Op::DownCast(v, c)),
+                _ => v,
+            };
+        }
         if st.is_integral() && tc.is_integral() {
             self.convert(v, ty)
         } else if st.is_floating() && tc.is_floating() {
@@ -1211,6 +1269,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             (self.expr(l), self.expr(r))
         };
         self.set_loc(sp);
+        if l.expr_type()
+            .is_some_and(|t| t.canonical().is_class() || t.canonical().is_null())
+        {
+            let ne = matches!(op, BinaryOp::Inequality | BinaryOp::CaseInequality);
+            return self.handle_compare(a, b, ne, ty);
+        }
         let (at, bt) = (self.b.ty(a), self.b.ty(b));
         let is_real =
             |me: &mut Self, t: TypeId| matches!(me.b.types().get(t), carc_ir::Type::Real(_));
@@ -1426,11 +1490,48 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.unsup(sp, "call");
             return self.poison(ty);
         };
+        let formals: Vec<Symbol<'d>> = sub.subroutine_arguments().collect();
+        let mut actuals = e.operands();
+        let mut recv = None;
         let callee = if let Some(&fid) = self.cx.info().funcs.get(&sub.id()) {
             Callee::Func(fid)
         } else if let Some(&(p, f)) = self.cx.pkgs.funcs.get(&sub.id()) {
             self.cx.pkg_calls.push((p, f));
             Callee::Pkg(p, f)
+        } else if let Some(&m) = self.cx.classes.method.get(&sub.id()) {
+            if m.is_static {
+                Callee::Static(m.class, m.func)
+            } else {
+                let explicit = e.call_this_class();
+                let h = match explicit {
+                    Some(te) => {
+                        // The receiver is the first operand when the call names one.
+                        if actuals.len() > formals.len() {
+                            actuals.remove(0);
+                        }
+                        self.expr(te)
+                    }
+                    None => match self.this_value(sp) {
+                        Some(h) => h,
+                        None => return self.poison(ty),
+                    },
+                };
+                recv = Some(h);
+                // `super.f()`: the name resolved to a base method while this class overrides it.
+                let is_super = explicit.is_none()
+                    && self.cur_class.is_some_and(|c| {
+                        c != m.class
+                            && self
+                                .cx
+                                .classes
+                                .own
+                                .contains_key(&(c, sub.name().to_string()))
+                    });
+                match m.slot {
+                    Some(slot) if !is_super => Callee::Virtual(h, slot),
+                    _ => Callee::Method(h, m.class, m.func),
+                }
+            }
         } else {
             self.unsup(
                 sp,
@@ -1441,8 +1542,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             );
             return self.poison(ty);
         };
-        let formals: Vec<Symbol<'d>> = sub.subroutine_arguments().collect();
-        let actuals = e.operands();
+        let _ = recv;
         let mut args = Vec::new();
         for (i, a) in actuals.iter().enumerate() {
             let dir = formals.get(i).map_or(sv_lang::ArgumentDirection::In, |f| {

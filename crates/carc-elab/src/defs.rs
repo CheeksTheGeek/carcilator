@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
 //! Definitions, instances and the per-definition worker (phases 1 to 3 of the crate docs).
 
+use crate::class::{ClassSet, ClassTable, MethodCx, build_class, starts_with_super_new};
 use crate::expr::{Cx, Lower};
 use crate::loc::Locs;
 use crate::types::{Mode, const_of, lower_type, merge_types};
@@ -291,6 +292,7 @@ struct P1<'d> {
     tristate: bool,
     pkgs: PkgTable,
     pkg_infos: Vec<PkgInfo<'d>>,
+    classes: ClassSet<'d>,
 }
 
 impl<'d> P1<'d> {
@@ -306,7 +308,8 @@ impl<'d> P1<'d> {
     fn type_of(&mut self, sym: SSym<'d>, what: &str, keep4: bool) -> Option<TypeId> {
         let t = sym.declared_type().or_else(|| sym.value_type())?;
         let four = self.mode.keep4(keep4);
-        match lower_type(&mut self.out.types, &t, four) {
+        self.classes.declare_type(&mut self.out, &t);
+        match lower_type(&mut self.out.types, &t, four, &self.classes.table) {
             Ok(id) => Some(id),
             Err(m) => {
                 self.note(format!(
@@ -521,6 +524,9 @@ impl<'d> P1<'d> {
                     info.funcs.insert(m.id(), f);
                     info.func_syms.push(*m);
                 }
+                YK::ClassType => {
+                    self.classes.declare(&mut self.out, *m);
+                }
                 YK::InterfacePort => self.add_iface_port(di, *m),
                 YK::ContinuousAssign => self.infos[di].items.push(Item::Cont(*m)),
                 YK::ProceduralBlock => self.infos[di].items.push(Item::Proc(*m)),
@@ -564,6 +570,13 @@ impl<'d> P1<'d> {
             .filter(|p| p.name() != "std")
             .collect();
         scopes.extend(self.design.compilation_units());
+        for sc in &scopes {
+            for m in sc.members() {
+                if m.kind() == YK::ClassType {
+                    self.classes.declare(&mut self.out, m);
+                }
+            }
+        }
         for sc in scopes {
             let pid: PkgId = carc_ir::id(self.out.packages.len());
             let mut pkg = Package {
@@ -586,7 +599,14 @@ impl<'d> P1<'d> {
                 match m.kind() {
                     YK::Variable => {
                         let ty = m.declared_type().or_else(|| m.value_type()).and_then(|t| {
-                            lower_type(&mut self.out.types, &t, self.mode.four_state).ok()
+                            self.classes.declare_type(&mut self.out, &t);
+                            lower_type(
+                                &mut self.out.types,
+                                &t,
+                                self.mode.four_state,
+                                &self.classes.table,
+                            )
+                            .ok()
                         });
                         let Some(ty) = ty else {
                             self.pkgs.bad.insert(m.id());
@@ -742,6 +762,7 @@ fn elaborate_in(
         tristate: false,
         pkgs: PkgTable::default(),
         pkg_infos: Vec::new(),
+        classes: ClassSet::default(),
         design,
         out: Design::new(),
         infos: Vec::new(),
@@ -800,18 +821,33 @@ fn elaborate_in(
             .map(|(i, s)| (s.id(), i))
             .collect(),
     };
+    {
+        let used = p
+            .classes
+            .table
+            .used
+            .load(std::sync::atomic::Ordering::Relaxed);
+        let four = mode.four_state;
+        p.classes.define(&mut p.out, four);
+        p.classes
+            .table
+            .used
+            .store(used, std::sync::atomic::Ordering::Relaxed);
+    }
     let seed_len = p.out.types.len();
     let infos = std::mem::take(&mut p.infos);
     let defs: Vec<Definition> = p.out.defs.iter().cloned().collect();
     let seed_types = p.out.types.clone();
     let pkgs = std::mem::take(&mut p.pkgs);
     let pkg_infos = std::mem::take(&mut p.pkg_infos);
+    let classes = std::mem::take(&mut p.classes);
     let work = |(i, def): (usize, Definition)| -> DefOut {
         build_def(
             design,
             &infos,
             &tree,
             &pkgs,
+            &classes.table,
             i,
             def,
             seed_types.clone(),
@@ -858,6 +894,7 @@ fn elaborate_in(
                 &infos,
                 &tree,
                 &pkgs,
+                &classes.table,
                 pi,
                 p.out.packages[pi.id].clone(),
                 seed_types.clone(),
@@ -884,6 +921,41 @@ fn elaborate_in(
                 if used.contains(&(pi.id, carc_ir::id(fi))) {
                     msgs.extend(m);
                 }
+            }
+        }
+    }
+    // Classes (serial, like packages). Their diagnostics count only when non-class code uses a
+    // class type.
+    if !infos.is_empty() {
+        let class_used = classes
+            .table
+            .used
+            .load(std::sync::atomic::Ordering::Relaxed);
+        msgs.extend(classes.msgs.iter().filter(|_| class_used).map(|m| Msg {
+            file: m.file.clone(),
+            line: m.line,
+            col: m.col,
+            text: m.text.clone(),
+        }));
+        for ci in &classes.infos {
+            let mut o = build_class(
+                design,
+                &infos,
+                &tree,
+                &pkgs,
+                &classes.table,
+                ci,
+                p.out.classes[ci.id].clone(),
+                seed_types.clone(),
+                mode,
+            );
+            let map = merge_types(&mut p.out.types, &o.types, seed_len);
+            remap_bodies(&mut o.class.funcs, &mut o.class.bodies, &map, seed_len);
+            p.out.classes[ci.id] = o.class;
+            saw_z |= o.saw_z;
+            names.extend(o.names);
+            if class_used {
+                msgs.extend(o.msgs);
             }
         }
     }
@@ -958,6 +1030,7 @@ fn build_def<'d>(
     infos: &[DefInfo<'d>],
     tree: &InstTree,
     pkgs: &PkgTable,
+    classes: &ClassTable,
     me: usize,
     mut def: Definition,
     mut types: TypeTable,
@@ -969,6 +1042,7 @@ fn build_def<'d>(
         all: infos,
         tree,
         pkgs,
+        classes,
         me,
         msgs: Vec::new(),
         locs: Locs::new(design),
@@ -979,7 +1053,7 @@ fn build_def<'d>(
     };
     // Functions first (ids were assigned in phase 1).
     for &fs in &info.func_syms {
-        let (func, body) = lower_func(&mut cx, &mut types, fs);
+        let (func, body) = lower_func(&mut cx, &mut types, fs, None);
         let bid = def.bodies.push(body);
         let mut func = func;
         func.body = bid;
@@ -1036,7 +1110,7 @@ fn build_def<'d>(
 /// Build the condition bodies of the `wait (cond)` statements lowered into `bodies` and point
 /// their terminators at them. A condition body has no access to the waiting thread's locals, so
 /// a condition naming one is reported.
-fn finish_waits<'d>(
+pub(crate) fn finish_waits<'d>(
     cx: &mut Cx<'_, 'd>,
     types: &mut TypeTable,
     bodies: &mut carc_ir::IndexVec<carc_ir::BodyId, carc_ir::Body>,
@@ -1108,6 +1182,7 @@ fn build_pkg<'d>(
     infos: &[DefInfo<'d>],
     tree: &InstTree,
     pkgs: &PkgTable,
+    classes: &ClassTable,
     pi: &PkgInfo<'d>,
     mut pkg: Package,
     mut types: TypeTable,
@@ -1118,6 +1193,7 @@ fn build_pkg<'d>(
         all: infos,
         tree,
         pkgs,
+        classes,
         // Only used for definition-scope lookups, which never match a package symbol.
         me: 0,
         msgs: Vec::new(),
@@ -1133,7 +1209,7 @@ fn build_pkg<'d>(
             std::mem::take(&mut cx.msgs),
             std::mem::take(&mut cx.pkg_calls),
         );
-        let (mut func, body) = lower_func(&mut cx, &mut types, fs);
+        let (mut func, body) = lower_func(&mut cx, &mut types, fs, None);
         func.body = pkg.bodies.push(body);
         pkg.funcs.push(func);
         func_msgs.push((
@@ -1166,7 +1242,12 @@ fn build_pkg<'d>(
     }
 }
 
-fn lower_func<'d>(cx: &mut Cx<'_, 'd>, types: &mut TypeTable, sym: SSym<'d>) -> (Func, Body) {
+pub(crate) fn lower_func<'d>(
+    cx: &mut Cx<'_, 'd>,
+    types: &mut TypeTable,
+    sym: SSym<'d>,
+    mcx: Option<&MethodCx<'_, 'd>>,
+) -> (Func, Body) {
     let span_loc = SrcLoc::NONE;
     let kind = match sym.subroutine_kind() {
         Some(sv_lang::SubroutineKind::Task) => FuncKind::Task,
@@ -1179,7 +1260,7 @@ fn lower_func<'d>(cx: &mut Cx<'_, 'd>, types: &mut TypeTable, sym: SSym<'d>) -> 
     let ret_t = sym.subroutine_return_type();
     let ret_ty = match ret_t
         .as_ref()
-        .map(|t| lower_type(types, t, cx.mode.four_state))
+        .map(|t| lower_type(types, t, cx.mode.four_state, cx.classes))
     {
         Some(Ok(t)) => t,
         Some(Err(m)) => {
@@ -1200,6 +1281,14 @@ fn lower_func<'d>(cx: &mut Cx<'_, 'd>, types: &mut TypeTable, sym: SSym<'d>) -> 
     let b = BodyBuilder::new(types);
     let mut lw = Lower::new(cx, b);
     lw.func_sym = Some(sym.id());
+    if let Some(m) = mcx {
+        lw.cur_class = Some(m.info.id);
+        if let Some(tv) = sym.subroutine_this_var() {
+            let l = lw.b.param("this", m.info.ty, ArgDir::Input);
+            lw.this = Some((l, m.info.ty));
+            lw.locals.insert(tv.id(), (l, m.info.ty));
+        }
+    }
     for a in sym.subroutine_arguments() {
         let Some(t) = a.declared_type().or_else(|| a.value_type()) else {
             continue;
@@ -1235,6 +1324,13 @@ fn lower_func<'d>(cx: &mut Cx<'_, 'd>, types: &mut TypeTable, sym: SSym<'d>) -> 
     }
     let exit = lw.b.new_block();
     lw.exit_blk = Some(exit);
+    if let Some(m) = mcx.filter(|m| m.is_ctor) {
+        if sym.body().is_some_and(starts_with_super_new) {
+            lw.pending_inits = Some(m.info.props.clone());
+        } else {
+            lw.ctor_prologue(m.info);
+        }
+    }
     if let Some(st) = sym.body() {
         lw.stmt(st);
     }

@@ -45,7 +45,7 @@ pub fn equiv(
             std::fs::write(format!("{d}/{pass}-{}.tree", case.replace('/', "_")), txt).unwrap();
         }
     };
-    let sres = check_pass(&before, &after, &strict, &mut sctx, &run);
+    let sres = check_pass(&before, &after, &strict, &mut sctx, run);
     let n = match &sres {
         Ok(()) => 0,
         Err(s) => s
@@ -58,7 +58,7 @@ pub fn equiv(
     if let Err(s) = &sres {
         eprintln!("{s}");
     }
-    if let Err(e) = check_pass(&before, &after, &DiffOptions::default(), &mut ctx, &run) {
+    if let Err(e) = check_pass(&before, &after, &DiffOptions::default(), &mut ctx, run) {
         panic!("{pass}/{case}: {e}");
     }
 }

@@ -131,7 +131,8 @@ impl ScopeVisitor<'_> {
                 }
                 search = ast.scope_data(s).above_scopep;
             }
-            ast.var_ref_data_mut(nodep).var_scopep = Some(varscp.expect("Can't locate varref scope"));
+            ast.var_ref_data_mut(nodep).var_scopep =
+                Some(varscp.expect("Can't locate varref scope"));
         }
     }
 
@@ -183,25 +184,34 @@ impl Visitor for ScopeVisitor<'_> {
     fn visit_node_module(&mut self, ast: &mut Ast, nodep: NodeId) {
         // Create required blocks and add to module
         let scopename;
-        if self.above_scopep.is_none() {
-            scopename = "TOP".to_string();
-        } else {
-            let (asp, acp) = (self.above_scopep.unwrap(), self.above_cellp.unwrap());
+        if let Some(asp) = self.above_scopep {
+            let acp = self.above_cellp.unwrap();
             scopename = format!("{}.{}", ast.name(asp), ast.name(acp));
             // The top modules are directly under 'TOP'
             if ast.scope_data(asp).above_scopep.is_none() && ast.kind(nodep) == NodeKind::Module {
                 let pn = carc_ast::names::pretty_name(ast.name(acp));
                 ast.netlist_data_mut(self.netlist).l2_names.push(pn);
             }
+        } else {
+            scopename = "TOP".to_string();
         }
 
         self.user1.clear(); // AstNode::user1ClearTree()
 
         let fl = ast.fileline(self.above_cellp.unwrap_or(nodep));
-        let my_scopep = Self::new_scope(ast, fl, nodep, &scopename, self.above_scopep, self.above_cellp);
+        let my_scopep = Self::new_scope(
+            ast,
+            fl,
+            nodep,
+            &scopename,
+            self.above_scopep,
+            self.above_cellp,
+        );
         self.scopep = Some(my_scopep);
         if ast.kind(nodep) == NodeKind::Package {
-            self.class_or_package_scopes.entry(nodep).or_insert(my_scopep);
+            self.class_or_package_scopes
+                .entry(nodep)
+                .or_insert(my_scopep);
         }
 
         // Get list of cells before we edit, to avoid excess visits (issue #6059)
@@ -232,7 +242,10 @@ impl Visitor for ScopeVisitor<'_> {
         let my_scopep = self.scopep.expect("scopep");
         if ast.module_level(nodep) == 1 {
             // m_modp->isTop(): AstNetlist::createTopScope (V3AstNodes.cpp:2319)
-            assert!(ast.netlist_data(self.netlist).top_scopep.is_none(), "TopScope already exits");
+            assert!(
+                ast.netlist_data(self.netlist).top_scopep.is_none(),
+                "TopScope already exits"
+            );
             let mfl = ast.fileline(nodep);
             let ts = ast.new_node(NodeKind::TopScope, mfl);
             set_child(ast, ts, "scopep", my_scopep);
@@ -271,7 +284,14 @@ impl Visitor for ScopeVisitor<'_> {
         self.user1.clear();
 
         let fl = ast.fileline(self.above_cellp.unwrap_or(nodep));
-        let sp = Self::new_scope(ast, fl, nodep, &scopename, self.above_scopep, self.above_cellp);
+        let sp = Self::new_scope(
+            ast,
+            fl,
+            nodep,
+            &scopename,
+            self.above_scopep,
+            self.above_cellp,
+        );
         self.scopep = Some(sp);
         self.class_or_package_scopes.insert(nodep, sp);
 
@@ -400,7 +420,8 @@ impl Visitor for ScopeVisitor<'_> {
                 ast.var_scope_data_mut(varscp).trace = false;
             }
             self.user1.set(nodep, Some(varscp));
-            self.var_scopes.insert((nodep, self.scopep.unwrap()), varscp);
+            self.var_scopes
+                .insert((nodep, self.scopep.unwrap()), varscp);
             add_child(ast, self.scopep.unwrap(), "varsp", varscp);
         }
         ast.iterate_children(self, nodep);
@@ -413,7 +434,8 @@ impl Visitor for ScopeVisitor<'_> {
         assert!(ast.var_ref_data(nodep).varp.is_some(), "Unlinked");
         // We may have not made the variable yet, and we can't make it now as the var's
         // referenced package etc might not be created yet. So push to a list and post-correct.
-        self.var_ref_scopes.push((nodep, self.scopep.expect("scopep")));
+        self.var_ref_scopes
+            .push((nodep, self.scopep.expect("scopep")));
     }
 
     // V3Scope.cpp:352
@@ -502,7 +524,10 @@ impl Visitor for ScopeCleanupVisitor<'_> {
         if ftask_ref_class_or_packagep(ast, nodep).is_some() {
             // Point to the clone
             let taskp = crate::astutil::ftask_ref_taskp(ast, nodep).expect("Unlinked");
-            let newp = self.user2.get(taskp).expect("No clone for package function");
+            let newp = self
+                .user2
+                .get(taskp)
+                .expect("No clone for package function");
             set_ftask_ref_taskp(ast, nodep, Some(newp));
         } else if ast.kind(nodep) != NodeKind::MethodCall {
             set_ftask_ref_taskp(ast, nodep, None);

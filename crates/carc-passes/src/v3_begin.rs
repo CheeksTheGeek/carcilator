@@ -330,8 +330,9 @@ impl Visitor for BeginVisitor<'_> {
         }
         self.statep.user1.set(id, true);
         // If static variable, move it outside a function.
-        if ast.var_data(id).lifetime.is_static() && self.ftaskp.is_some() {
-            let ftaskp = self.ftaskp.expect("ftaskp");
+        if let Some(ftaskp) = self.ftaskp
+            && ast.var_data(id).lifetime.is_static()
+        {
             let new_name = format!(
                 "{}__Vstatic__{}",
                 ast.name(ftaskp),

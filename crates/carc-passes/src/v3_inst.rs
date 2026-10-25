@@ -78,7 +78,10 @@ fn mark_connection_lhs(ast: &mut Ast, nodep: NodeId) -> bool {
         return mark_connection_lhs(ast, fromp);
     }
     if k == NodeKind::Concat {
-        let (l, r) = (ast.op(nodep, 1).expect("lhsp"), ast.op(nodep, 2).expect("rhsp"));
+        let (l, r) = (
+            ast.op(nodep, 1).expect("lhsp"),
+            ast.op(nodep, 2).expect("rhsp"),
+        );
         return mark_connection_lhs(ast, l) && mark_connection_lhs(ast, r);
     }
     false
@@ -428,7 +431,9 @@ pub fn pin_reconnect_simple(
         // No-connect, perhaps promote based on `unconnected_drive,
         // otherwise done
         let dir_input = ast.var_data(pin_varp).direction == VDirection::INPUT;
-        let drive = ast.module_data(ast.cell_data(cellp).modp.expect("modp")).unconnected_drive;
+        let drive = ast
+            .module_data(ast.cell_data(cellp).modp.expect("modp"))
+            .unconnected_drive;
         let fl = ast.fileline(pinp);
         if dir_input && drive == VOptionBool::TRUE {
             let c = ast.new_const_num(dt, fl, Number::from_verilog("'1").expect("literal"));
@@ -462,9 +467,7 @@ pub fn pin_reconnect_simple(
         && !conn_is_sc
     {
         // Done. Same data type
-    } else if !always_cvt
-        && conn_varp.is_some_and(|v| ast.var_data(v).is_iface_ref())
-    {
+    } else if !always_cvt && conn_varp.is_some_and(|v| ast.var_data(v).is_iface_ref()) {
         // Done. Interface
     } else if !always_cvt
         && connect_xrefp
@@ -494,7 +497,11 @@ pub fn pin_reconnect_simple(
         let pvd_writable = ast.var_data(pin_varp).is_writable();
         let newvarname = format!(
             "{}{}__{}__{}",
-            if pvd_writable { "__Vcellout" } else { "__Vcellinp" },
+            if pvd_writable {
+                "__Vcellout"
+            } else {
+                "__Vcellinp"
+            },
             // Prevent name conflict if both tri & non-tri add signals
             if for_tristate { "t" } else { "" },
             ast.name(cellp),
@@ -587,7 +594,9 @@ pub fn check_output_short(ast: &mut Ast, ctx: &mut Ctx, nodep: NodeId) {
         let exprp = child(ast, nodep, "exprp").expect("exprp");
         let k = ast.kind(exprp);
         let concat_const = k == NodeKind::Concat
-            && ast.op(exprp, 1).is_some_and(|l| ast.kind(l) == NodeKind::Const);
+            && ast
+                .op(exprp, 1)
+                .is_some_and(|l| ast.kind(l) == NodeKind::Const);
         if k == NodeKind::Const || k == NodeKind::Extend || concat_const {
             // Uses v3warn for error, as might be found multiple times
             let fl = ast.fileline(nodep);

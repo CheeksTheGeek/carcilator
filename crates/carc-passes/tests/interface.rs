@@ -6,10 +6,5 @@ use carc_passes::v3_interface::interface_all;
 
 #[test]
 fn iface() {
-    common::equiv(
-        "interface",
-        "iface-trace",
-        |_| {},
-        |ast, root, ctx| interface_all(ast, root, ctx),
-    );
+    common::equiv("interface", "iface-trace", |_| {}, interface_all);
 }

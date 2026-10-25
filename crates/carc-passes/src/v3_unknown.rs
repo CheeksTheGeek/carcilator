@@ -162,8 +162,10 @@ impl UnknownVisitor<'_> {
                 break;
             }
         }
-        if let Some(b) = ast.back(prep) {
-            if matches!(ast.kind(b), NodeKind::AssignForce | NodeKind::Release) {
+        if let Some(b) = ast.back(prep)
+            && matches!(ast.kind(b), NodeKind::AssignForce | NodeKind::Release)
+        {
+            {
                 // The conversion done in this function breaks force and release statements
                 let fl = ast.fileline(nodep);
                 self.ctx.diag.emit(
@@ -617,10 +619,11 @@ impl Visitor for UnknownVisitor<'_> {
         let bitp0 = ast.op(id, 2).expect("bitp");
         if ast.kind(bitp0) == NodeKind::ModDiv {
             let m = rhsp(ast, bitp0);
-            if let Some(n) = Self::num(ast, m) {
-                if ast.width(m) <= 32 && n.to_uint() <= decl_elements as u32 {
-                    return;
-                }
+            if let Some(n) = Self::num(ast, m)
+                && ast.width(m) <= 32
+                && n.to_uint() <= decl_elements as u32
+            {
+                return;
             }
         }
 

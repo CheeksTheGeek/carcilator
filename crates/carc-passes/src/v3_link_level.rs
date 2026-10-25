@@ -147,15 +147,14 @@ fn wrap_top_cell(ast: &mut Ast, rootp: NodeId, ctx: &mut Ctx) {
                 if !io_names.insert(ast.name(subnodep).to_string()) {
                     dup_names.insert(ast.name(subnodep).to_string());
                 }
-            } else if top_ifaces_supported && vd.is_iface_ref() {
-                if let Some(st) = sub_dtypep(ast, subnodep) {
-                    if ast.kind(st) == NodeKind::IfaceRefDType
-                        && ast.iface_ref_d_type_data(st).cellp.is_none()
-                        && !io_names.insert(ast.name(subnodep).to_string())
-                    {
-                        dup_names.insert(ast.name(subnodep).to_string());
-                    }
-                }
+            } else if top_ifaces_supported
+                && vd.is_iface_ref()
+                && let Some(st) = sub_dtypep(ast, subnodep)
+                && ast.kind(st) == NodeKind::IfaceRefDType
+                && ast.iface_ref_d_type_data(st).cellp.is_none()
+                && !io_names.insert(ast.name(subnodep).to_string())
+            {
+                dup_names.insert(ast.name(subnodep).to_string());
             }
         }
     }

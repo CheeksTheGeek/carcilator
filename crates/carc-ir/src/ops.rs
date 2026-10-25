@@ -230,6 +230,19 @@ pub enum StrOp {
     Atoreal,
     /// `(s, i) -> byte`
     Getc,
+    /// `(s, i, c) -> string`: `s.putc(i, c)` as a value; elaboration assigns the result back to
+    /// the string. No change when `i` is out of range or `c` is 0 (LRM 6.16.3).
+    Putc,
+    /// `(v) -> string`: `s.itoa(v)`, signed decimal, as a value to assign back (LRM 6.16.9).
+    Itoa,
+    /// `(v) -> string`: `s.hextoa(v)`, lower-case hex of the unsigned value, no leading zeros.
+    Hextoa,
+    /// `(v) -> string`: `s.octtoa(v)`
+    Octtoa,
+    /// `(v) -> string`: `s.bintoa(v)`
+    Bintoa,
+    /// `(r) -> string`: `s.realtoa(r)`, `%g` formatting.
+    Realtoa,
     /// `(bits) -> string`, assignment of an integral to a string.
     FromBits,
     /// `(string) -> bits`, assignment of a string to an integral (width from the result type).

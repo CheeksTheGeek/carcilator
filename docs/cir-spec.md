@@ -164,7 +164,7 @@ Out-of-range index semantics (reads give X/0; writes are dropped) are part of `I
 - **Real and string:**
   - real arithmetic, comparisons and math functions;
   - conversions `IntToReal RealToInt BitsToReal RealToBits`;
-  - string ops (`len`, `substr`, compare, concat, `toupper`, `atoi`, ...).
+  - string ops (`len`, `substr`, compare, concat, `toupper`, `atoi`, `getc`, and the mutators `putc`, `itoa`, `hextoa`, `octtoa`, `bintoa`, `realtoa` which are value-returning: elaboration assigns the result back to the string).
 - **Aggregates:** `Agg{op, target, args, with}` for queues, dynamic arrays, associative arrays and
   (for the array manipulation methods) fixed arrays; `Build` for queue/dynamic literals and
   concatenations; `New` (class or array). Details in section 9, "Containers".

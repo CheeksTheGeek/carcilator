@@ -246,12 +246,11 @@ fn array_manipulation_methods_with_clauses() {
             let q = Place::Local(b.local("q", qint));
             let r = Place::Local(b.local("r", qint));
             assign_q(b, &q, qint, &[4, 1, 3, 1, 5]);
-            let go =
-                |b: &mut BodyBuilder, name: &str, op: AggOp, with: Option<usize>, n: usize| {
-                    let v = agg_with(b, qint, op, &q, &[], with.map(|k| w[k]));
-                    b.assign(r.clone(), v);
-                    show(b, name, &r, qint, int, n);
-                };
+            let go = |b: &mut BodyBuilder, name: &str, op: AggOp, with: Option<usize>, n: usize| {
+                let v = agg_with(b, qint, op, &q, &[], with.map(|k| w[k]));
+                b.assign(r.clone(), v);
+                show(b, name, &r, qint, int, n);
+            };
             go(b, "find", AggOp::Find, Some(0), 3);
             go(b, "find_index", AggOp::FindIndex, Some(0), 3);
             go(b, "find_first", AggOp::FindFirst, Some(0), 1);

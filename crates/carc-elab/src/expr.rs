@@ -70,6 +70,10 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     /// Function result local and the block that returns it.
     pub ret: Option<(LocalId, TypeId)>,
     pub exit_blk: Option<BlockId>,
+    /// Enclosing named sequential blocks of this thread and their exit blocks (`disable name`).
+    pub named_blocks: Vec<(SymbolId, BlockId, bool)>,
+    /// The subroutine being lowered (`disable task_name`).
+    pub func_sym: Option<SymbolId>,
     /// The current block already has its terminator.
     pub terminated: bool,
     /// The next constant lowered keeps its X/Z bits (a wildcard operand: case item, `===`,
@@ -92,6 +96,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             loops: Vec::new(),
             ret: None,
             exit_blk: None,
+            named_blocks: Vec::new(),
+            func_sym: None,
             terminated: false,
             wild: false,
             expr4: false,

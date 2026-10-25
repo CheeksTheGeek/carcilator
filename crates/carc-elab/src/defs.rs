@@ -906,6 +906,7 @@ fn lower_func<'d>(cx: &mut Cx<'_, 'd>, types: &mut TypeTable, sym: SSym<'d>) -> 
     let void_ty = types.void();
     let b = BodyBuilder::new(types);
     let mut lw = Lower::new(cx, b);
+    lw.func_sym = Some(sym.id());
     for a in sym.subroutine_arguments() {
         let Some(t) = a.declared_type().or_else(|| a.value_type()) else {
             continue;

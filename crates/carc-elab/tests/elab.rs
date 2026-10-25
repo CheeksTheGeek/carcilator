@@ -237,6 +237,16 @@ fn case_signed_width() {
     assert!(out.starts_with("B1\nA2\nB3\nA4"), "{out}");
 }
 
+/// `disable` of an enclosing named block or the current task is a jump.
+#[test]
+fn disable_block() {
+    let d = elab_ok("disable_block");
+    let (st, out) = run("disable_block", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("disable_block.out"));
+    assert!(out.contains("tk reached 1") && !out.contains("not reached"), "{out}");
+}
+
 #[test]
 fn xstate_four_state_follows_lrm() {
     let mut diag = Diag::new_buffered();

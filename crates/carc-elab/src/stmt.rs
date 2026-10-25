@@ -71,13 +71,25 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     self.fork(s, k);
                     return;
                 }
+                let named = s.block_symbol().filter(|b| !b.name().is_empty());
                 if let Some(blk) = s.block_symbol() {
                     self.block_inits(blk);
                 }
+                let exit = named.map(|b| {
+                    let x = self.b.new_block();
+                    self.named_blocks.push((b.id(), x, has_fork(s)));
+                    x
+                });
                 for c in s.statements() {
                     self.stmt(c);
                 }
+                if let Some(x) = exit {
+                    self.named_blocks.pop();
+                    self.b.jump(x);
+                    self.b.switch_to(x);
+                }
             }
+            SK::Disable => self.disable(s),
             SK::ExpressionStatement => {
                 if let Some(e) = s.expr() {
                     self.expr(e);
@@ -139,6 +151,33 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
     }
 
+    /// `disable name`: leaving an enclosing named block or the current subroutine is a jump.
+    fn disable(&mut self, s: Statement<'d>) {
+        let sp = s.source_range();
+        let Some(sym) = s.disable_target().and_then(|t| t.referenced_symbol()) else {
+            self.unsup(sp, "disable target");
+            return;
+        };
+        let id = sym.id();
+        if let Some(&(_, x, forks)) = self.named_blocks.iter().rev().find(|(b, ..)| *b == id) {
+            if forks {
+                // The interpreter's `Disable(ForkChildren)` does not advance to a successor
+                // block, so killing the processes the block forked cannot be expressed yet.
+                self.unsup(sp, "disable of a block that forks");
+                return;
+            }
+            self.b.jump(x);
+            self.dead_block();
+        } else if self.func_sym == Some(id)
+            && let Some(x) = self.exit_blk
+        {
+            self.b.jump(x);
+            self.dead_block();
+        } else {
+            self.unsup(sp, "disable of a block outside the current thread");
+        }
+    }
+
     /// `fork ... join*`: each statement of the block is a child thread starting in its own block
     /// and ending by jumping to the resume block (the interpreter treats reaching it as the end
     /// of the child). Variables declared in the block are initialised by the parent first.
@@ -171,11 +210,14 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             join,
             resume,
         });
+        // A child thread cannot jump out to a block of its parent.
+        let outer = std::mem::take(&mut self.named_blocks);
         for (c, bb) in kids.into_iter().zip(branches) {
             self.b.switch_to(bb);
             self.stmt(c);
             self.b.jump(resume);
         }
+        self.named_blocks = outer;
         self.b.switch_to(resume);
     }
 
@@ -544,4 +586,15 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
 /// True if evaluating `e` calls a subroutine (so it may have side effects).
 fn has_call(e: Expression<'_>) -> bool {
     e.kind() == EK::Call || e.operands().iter().any(|o| has_call(*o))
+}
+
+/// True if `s` contains a `fork`.
+fn has_fork(s: Statement<'_>) -> bool {
+    if s.kind() == SK::Block && s.block_kind() != Some(sv_lang::StatementBlockKind::Sequential) {
+        return true;
+    }
+    s.as_sem_node()
+        .children()
+        .into_iter()
+        .any(|n| n.as_statement().is_some_and(has_fork))
 }

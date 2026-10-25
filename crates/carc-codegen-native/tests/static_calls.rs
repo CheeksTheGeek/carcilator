@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Function and task calls in static code: each design must run on the static path (asserted) and
+//! print what the interpreter prints. The expected strings of the first design were also checked
+//! against the reference Verilator (`--binary --timing`).
+mod common;
+use common::*;
+use std::path::PathBuf;
+
+fn elaborate_src(name: &str, src: &str) -> carc_ir::Design {
+    let dir = std::env::var_os("TMPDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("carc-cn-calls");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{name}.sv"));
+    std::fs::write(&path, src).unwrap();
+    let opts = carc_options::options::Options::parse(&[
+        "--binary".to_string(),
+        path.display().to_string(),
+    ])
+    .expect("options");
+    let mut diag = carc_util::Diag::new_buffered();
+    let sd = carc_front::compile(&opts, &mut diag).expect("slang design");
+    assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
+    let mut d = carc_elab::elaborate(&sd, &mut diag);
+    assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
+    carc_opt::optimize(&mut d, &carc_opt::Options::default());
+    carc_ir::verify(&d).expect("optimised design verifies");
+    d
+}
+
+fn check_static(name: &str, src: &str) -> String {
+    let d = elaborate_src(name, src);
+    let want = interp(&d);
+    let got = run_generated(&d, name);
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert!(last_static_units() > 0, "{name}: static path not taken");
+    got.1
+}
+
+/// Automatic and static functions with locals, a nested call, a task with `inout`/`output`
+/// arguments, and a function in a continuous assignment, all called from static units.
+#[test]
+fn functions_and_tasks_in_static_units() {
+    let out = check_static(
+        "calls_basic",
+        r#"
+module top;
+  logic clk = 0;
+  logic [7:0] q = 0, acc = 0, xr = 0, zr = 0;
+  wire [7:0] s1;
+  function automatic [7:0] mix(input [7:0] a, input [7:0] b);
+    logic [7:0] t;
+    t = a ^ {b[3:0], b[7:4]};
+    return t + 8'd3;
+  endfunction
+  function [7:0] sq(input [3:0] a);
+    logic [7:0] w;
+    w = a * a;
+    return w;
+  endfunction
+  function [7:0] twice(input [7:0] a);
+    return mix(a, sq(a[3:0]));
+  endfunction
+  task automatic swapadd(inout [7:0] x, input [7:0] y, output [7:0] z);
+    x = x + y;
+    z = x ^ y;
+  endtask
+  assign s1 = mix(q, acc);
+  always #1 clk = ~clk;
+  always_ff @(posedge clk) begin
+    q <= twice(q) + 8'd1;
+    acc <= acc + sq(q[3:0]);
+  end
+  always_ff @(posedge clk) swapadd(xr, q, zr);
+  integer i;
+  initial begin
+    for (i = 0; i < 20; i++) begin
+      @(negedge clk);
+      $display("%0d: q=%0d acc=%0d s1=%0d xr=%0d zr=%0d", i, q, acc, s1, xr, zr);
+    end
+    $finish;
+  end
+endmodule
+"#,
+    );
+    // Recorded from the reference Verilator (`--binary --timing`).
+    assert!(
+        out.starts_with(
+            "0: q=4 acc=0 s1=7 xr=0 zr=0\n1: q=9 acc=16 s1=11 xr=4 zr=0\n2: q=32 acc=97 s1=57 xr=13 zr=4\n"
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains("19: q=201 acc=86 s1=175 xr=114 zr=182\n"),
+        "{out}"
+    );
+}
+
+/// A static function whose local carries a value from one call to the next is not taken (its
+/// local would have to live in the state), and a function that assigns each local first is. Both
+/// must print what the interpreter prints.
+#[test]
+fn static_function_locals_between_calls() {
+    for (name, body, taken) in [
+        // `c` is read before it is written: it keeps counting across calls.
+        (
+            "calls_static_keep",
+            "logic [7:0] c; c = c + 8'd1; return c ^ a;",
+            false,
+        ),
+        // `c` is assigned first: nothing survives a call.
+        (
+            "calls_static_fresh",
+            "logic [7:0] c; c = a + 8'd1; return c ^ a;",
+            true,
+        ),
+    ] {
+        let src = format!(
+            r#"
+module top;
+  logic clk = 0;
+  logic [7:0] q = 0;
+  function [7:0] f(input [7:0] a);
+    {body}
+  endfunction
+  always #1 clk = ~clk;
+  always_ff @(posedge clk) q <= f(q) + f(q + 8'd1);
+  integer i;
+  initial begin
+    for (i = 0; i < 12; i++) begin
+      @(negedge clk);
+      $display("%0d: q=%0d", i, q);
+    end
+    $finish;
+  end
+endmodule
+"#
+        );
+        let d = elaborate_src(name, &src);
+        let want = interp(&d);
+        let got = run_generated(&d, name);
+        assert_eq!(want, got, "{name}: native differs from the interpreter");
+        assert_eq!(last_static_units() > 0, taken, "{name}: static path taken");
+    }
+}

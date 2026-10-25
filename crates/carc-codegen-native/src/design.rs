@@ -125,11 +125,15 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
     match planned {
         Ok(Some(p)) => emit_with(design, Some(p), testbench, lay),
         Ok(None) if design.insts.len() == 1 => emit_with(design, None, testbench, lay),
-        Err(e) if design.insts.len() == 1 => {
-            let mut em = emit_with(design, None, testbench, lay)?;
-            em.static_why = Some(e.to_string());
-            Ok(em)
-        }
+        Err(e) if design.insts.len() == 1 => match emit_with(design, None, testbench, lay) {
+            Ok(mut em) => {
+                em.static_why = Some(e.to_string());
+                Ok(em)
+            }
+            // Keep the planner's reason: it is the one that explains the fallback.
+            Err(GenError::Unsupported(m)) => unsup(format!("{e} (kernel: {m})")),
+            Err(other) => Err(other),
+        },
         Ok(None) => unsup("hierarchy without a static schedule"),
         Err(e) => Err(e),
     }

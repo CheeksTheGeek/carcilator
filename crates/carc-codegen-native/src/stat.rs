@@ -19,7 +19,7 @@
 //! owns it. Input changes by the dynamic part are applied when it drains (see the kernel hook),
 //! so a pulse shorter than one time step is not seen by the static part, as in Verilator.
 
-use crate::fast::{ChildMap, FMode, Fast, has_sys, nat_width, tbits, ty};
+use crate::fast::{ChildMap, FMode, Fast, Funcs, has_sys, nat_width, tbits, ty};
 use crate::ty::{Res, unsup};
 use carc_analyze::units::UnitOrigin;
 use carc_ir::{Design, Edge, HierRoot, Idx, InstId, Op, Place, PortBinding};
@@ -244,6 +244,8 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool) -> Res<Option<Plan>> {
         }
     }
     let mut unit_text: BTreeMap<(usize, usize), (String, usize)> = BTreeMap::new();
+    // functions called by the units, generated once each
+    let fsink: Funcs = Funcs::default();
     for &(di, ui) in &uniq {
         let def = carc_ir::DefId::new(di);
         let uid = carc_analyze::UnitId::new(ui);
@@ -254,7 +256,9 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool) -> Res<Option<Plan>> {
         };
         let body = &d.defs[def].bodies[bid];
         let warn_ok = clocked_units.contains(&(di, ui)) && !other_units.contains(&(di, ui));
-        let mut f = Fast::new(d, def, &kids, body, "s").with_warn(warn_ok);
+        let mut f = Fast::new(d, def, &kids, body, "s")
+            .with_warn(warn_ok)
+            .with_funcs(fsink.clone());
         if has_sys(body) {
             if !warn_ok {
                 return unsup("a system task outside a clocked unit");
@@ -376,6 +380,7 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool) -> Res<Option<Plan>> {
             let warn_ok = clocked_units.contains(&(di, ui)) && !other_units.contains(&(di, ui));
             let mut f = Fast::new(d, def, &kids, body, "s")
                 .with_warn(warn_ok)
+                .with_funcs(fsink.clone())
                 .with_direct(direct);
             if sys_units.contains(&(di, ui)) {
                 let (tf, unit, scope) = sys_cfg(di);
@@ -385,6 +390,10 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool) -> Res<Option<Plan>> {
             unit_text.insert((di, ui), (text, n));
             fn_io.insert((di, ui), (rd, wr));
         }
+    }
+    for ((di, _), out) in &fsink.borrow().done {
+        def_code.entry(*di).or_default().push_str(&out.text);
+        functions += 1;
     }
     for ((di, _), (text, n)) in &unit_text {
         ops_total += n;

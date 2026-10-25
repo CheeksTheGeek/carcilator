@@ -440,13 +440,17 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool) -> Res<Option<Plan>> {
             &mut dyn_evt,
             &mut BTreeSet::new(),
         );
-        let stimulus = sch.defs[top_def]
+        let unit = sch.defs[top_def]
             .proc_unit
             .get(pid.index())
             .copied()
-            .flatten()
-            .and_then(|u| sch.reasons(top, u))
-            .is_some_and(|r| {
+            .flatten();
+        // A non-suspending `initial` body the schedule placed `Initial` runs once before any edge
+        // (the carc-schedule rule for `ProceduralShared` with one clocked writer), so like
+        // stimulus it cannot overlap a static write of the same variable.
+        let initial_once = unit.is_some_and(|u| *sch.placement(top, u) == Placement::Initial);
+        let stimulus = initial_once
+            || unit.and_then(|u| sch.reasons(top, u)).is_some_and(|r| {
                 !r.is_empty()
                     && r.iter()
                         .all(|x| matches!(x, DynReason::Timed | DynReason::Suspends))

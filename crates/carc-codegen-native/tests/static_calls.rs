@@ -144,3 +144,38 @@ endmodule
         assert_eq!(last_static_units() > 0, taken, "{name}: static path taken");
     }
 }
+
+/// A non-suspending `initial` that assigns a variable a clocked block also writes runs once before
+/// any edge, so it does not make the variable dynamic-and-static (the schedule places it
+/// `Initial`). The design must stay on the static path and print what the interpreter prints.
+#[test]
+fn initial_write_plus_clocked_writer_is_static() {
+    let out = check_static(
+        "initial_once",
+        r#"
+module top;
+  logic clk = 0;
+  logic [7:0] q;
+  logic [7:0] w;
+  initial q = 8'd5;
+  initial w = 8'd9;
+  always #1 clk = ~clk;
+  always_ff @(posedge clk) begin
+    q <= q * 8'd3 + 8'd1;
+    w <= w ^ q;
+  end
+  integer i;
+  initial begin
+    for (i = 0; i < 8; i++) begin
+      @(negedge clk);
+      $display("%0d: q=%0d w=%0d", i, q, w);
+    end
+    $finish;
+  end
+endmodule
+"#,
+    );
+    // Recorded from the reference Verilator (it warns about the two writers; -Wno-fatal).
+    assert!(out.starts_with("0: q=16 w=12\n1: q=49 w=28\n"), "{out}");
+    assert!(out.contains("7: q=245 w=105\n"), "{out}");
+}

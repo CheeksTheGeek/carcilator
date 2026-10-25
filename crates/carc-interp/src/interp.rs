@@ -25,6 +25,8 @@ pub struct RtOptions {
     /// the order of simultaneously triggered processes open; this is the order the reference
     /// (Verilator) produces on the eight acceptance designs, so races resolve the same way.
     pub wake_verilator_order: bool,
+    /// Instance name of the model (Verilator's `Vtop{"top"}` name): the `%m` prefix.
+    pub top_name: Option<String>,
 }
 
 /// How the run ended.

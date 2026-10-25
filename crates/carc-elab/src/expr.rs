@@ -39,6 +39,9 @@ pub(crate) struct Cx<'a, 'd> {
     pub waits: Vec<Expression<'d>>,
     /// Scope numbers of the named blocks of this definition (`Target::Scope`).
     pub scope_ids: HashMap<SymbolId, u32>,
+    /// Virtual interface variables resolved to the one instance they can designate
+    /// (`Cx::vif_target`); `None` when they can designate several or the analysis gives up.
+    pub vif_pts: HashMap<SymbolId, Option<usize>>,
 }
 
 /// First placeholder body id of a pending `wait` condition.
@@ -50,6 +53,18 @@ impl<'a, 'd> Cx<'a, 'd> {
     }
     pub(crate) fn loc(&mut self, span: SourceSpan) -> SrcLoc {
         self.locs.of(span)
+    }
+    /// Base name and line of `span`, as Verilator prints them in assertion messages.
+    pub(crate) fn base_line(&self, span: SourceSpan) -> (String, u32) {
+        match self.design.session().resolve_location(span.start) {
+            Some(l) => (
+                std::path::Path::new(&l.file)
+                    .file_name()
+                    .map_or_else(String::new, |f| f.to_string_lossy().into_owned()),
+                l.line as u32,
+            ),
+            None => (String::new(), 0),
+        }
     }
     /// Record `%Error-UNSUPPORTED` at `span`.
     pub(crate) fn unsup(&mut self, span: SourceSpan, what: &str) {
@@ -98,6 +113,9 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     /// `==?`, `inside` item; `V3Unknown.cpp:191-199` skips these constants) instead of being
     /// resolved to a two-state value.
     pub wild: bool,
+    /// The `wild` request that the expression being lowered was entered with, for the arms of
+    /// `?:` and the selects below it.
+    cur_wild: bool,
     /// Lowering the right-hand side of a net driver in a design with tri-state nets
     /// (`Mode::nets4`): expression types stay four-state so a `z` reaches the net resolution.
     pub expr4: bool,
@@ -131,6 +149,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             fork_depth: 0,
             terminated: false,
             wild: false,
+            cur_wild: false,
             expr4: false,
             net_delay: None,
             this: None,
@@ -401,6 +420,18 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         sym: Symbol<'d>,
         span: SourceSpan,
     ) -> Option<(Place, TypeId)> {
+        self.hier_place_in(sym, span, None)
+    }
+
+    /// [`Cx::hier_place`] with the owning instance given (`Some`) instead of taken from the
+    /// symbol's body: a member reached through a `virtual` interface handle belongs to the
+    /// handle type's own body, not to an instance of the tree.
+    fn hier_place_in(
+        &mut self,
+        sym: Symbol<'d>,
+        span: SourceSpan,
+        owner: Option<usize>,
+    ) -> Option<(Place, TypeId)> {
         let mut sym = sym;
         if sym.kind() == YK::ModportPort {
             sym = match sym.modport_port_internal_symbol() {
@@ -425,9 +456,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 }
             }
         };
-        let t = body
-            .instance_body_parent_instance()
-            .and_then(|i| self.cx.tree.by_sym.get(&i.id()).copied());
+        let t = owner.or_else(|| {
+            body.instance_body_parent_instance()
+                .and_then(|i| self.cx.tree.by_sym.get(&i.id()).copied())
+        });
         let mut ms = Vec::new();
         crate::defs::flatten(body, "", &mut ms);
         let name = ms
@@ -606,6 +638,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let base = e.operands().first().copied().or_else(|| e.operand())?;
                 let bt = base.expr_type()?;
                 let f = e.member_symbol()?;
+                if bt.canonical().is_virtual_interface() {
+                    if let Some(t) = self.vif_target(base) {
+                        return self.hier_place_in(f, e.source_range(), Some(t));
+                    }
+                    return self.vif_member(f, e.source_range());
+                }
                 if bt.canonical().is_class() {
                     let h = if self.cx.classes.stat.contains_key(&f.id()) {
                         None
@@ -660,6 +698,200 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
     }
 
+    /// The instances a `virtual` interface handle can designate for a member `f` of its type:
+    /// every instance of the interface's definition.
+    fn vif_candidates(&self, f: Symbol<'d>) -> Vec<usize> {
+        let mut cur = f.parent();
+        while let Some(s) = cur {
+            if s.kind() == YK::InstanceBody {
+                let name = s
+                    .instance_body_parent_instance()
+                    .and_then(|i| i.instance_definition())
+                    .map(|d| d.name().to_string());
+                return name
+                    .and_then(|n| self.cx.tree.by_defname.get(&n).cloned())
+                    .unwrap_or_default();
+            }
+            cur = s.parent();
+        }
+        Vec::new()
+    }
+
+    /// `vif.member`. Departure from Verilator (a pointer to the interface instance): the handle
+    /// is an index, and only an interface with a single instance is resolved, statically. A
+    /// handle that can designate several instances needs a dynamic place (CIR has none).
+    fn vif_member(&mut self, f: Symbol<'d>, span: SourceSpan) -> Option<(Place, TypeId)> {
+        let cands = self.vif_candidates(f);
+        if cands.len() != 1 {
+            self.unsup(
+                span,
+                &format!(
+                    "virtual interface member '{}' of an interface with {} instances",
+                    f.name(),
+                    cands.len()
+                ),
+            );
+            return None;
+        }
+        self.hier_place_in(f, span, Some(cands[0]))
+    }
+
+    /// The position (in `InstTree`) of the interface instance that `e` names, and its position
+    /// among the instances of its definition.
+    fn vif_instance_of(&self, e: Expression<'d>) -> Option<(usize, usize)> {
+        let sym = e.arbitrary_symbol().or_else(|| e.referenced_symbol())?;
+        let t = self.cx.tree.by_sym.get(&sym.id()).copied()?;
+        let v = self
+            .cx
+            .tree
+            .by_defname
+            .get(sym.instance_definition()?.name())?;
+        Some((t, v.iter().position(|&x| x == t)?))
+    }
+
+    /// The handle of the interface instance named by `e`: its position among the instances of
+    /// its definition, plus one (0 is null).
+    fn vif_handle(&mut self, e: Expression<'d>, ty: TypeId) -> ValueId {
+        let sp = e.source_range();
+        let Some((_, i)) = self.vif_instance_of(e) else {
+            self.unsup(
+                sp,
+                "virtual interface assigned from this interface reference",
+            );
+            return self.poison(ty);
+        };
+        self.b.konst(ty, Const::uint(32, i as u64 + 1))
+    }
+
+    /// The only interface instance the virtual interface variable named by `base` can hold, found
+    /// by reading every use of the variable in its declaring body: its initializer and the
+    /// right-hand sides of its assignments must all name one instance (or be `null`), and every
+    /// other use must be a member access or a comparison. Anything else (passed to a
+    /// subroutine, copied from another handle, class fields) gives `None`.
+    /// Departure from Verilator, which keeps a pointer at run time.
+    fn vif_target(&mut self, base: Expression<'d>) -> Option<usize> {
+        if base.kind() != EK::NamedValue {
+            return None;
+        }
+        let v = base.referenced_symbol()?;
+        if let Some(r) = self.cx.vif_pts.get(&v.id()) {
+            return *r;
+        }
+        let mut body = v.parent();
+        while let Some(b) = body {
+            if b.kind() == YK::InstanceBody {
+                break;
+            }
+            body = b.parent();
+        }
+        let mut targets = std::collections::BTreeSet::new();
+        let mut bad = body.is_none();
+        if let Some(body) = body {
+            let mut members = Vec::new();
+            crate::defs::flatten(body, "", &mut members);
+            for (m, _) in &members {
+                let mut roots = Vec::new();
+                match m.kind() {
+                    YK::Variable | YK::Net => {
+                        if let Some(i) = m.initializer() {
+                            if m.id() == v.id() {
+                                self.vif_record(i, &mut targets, &mut bad);
+                            }
+                            roots.push(i.as_sem_node());
+                        }
+                    }
+                    YK::ContinuousAssign => {
+                        roots.extend(m.continuous_assign_assignment().map(|a| a.as_sem_node()))
+                    }
+                    YK::ProceduralBlock | YK::Subroutine => {
+                        roots.extend(m.body().map(|b| b.as_sem_node()))
+                    }
+                    _ => {}
+                }
+                for r in roots {
+                    self.vif_scan(r, &v.id(), false, &mut targets, &mut bad);
+                }
+            }
+        }
+        let r = match (bad, targets.len()) {
+            (false, 1) => targets.into_iter().next(),
+            _ => None,
+        };
+        self.cx.vif_pts.insert(v.id(), r);
+        r
+    }
+
+    fn vif_record(
+        &self,
+        mut r: Expression<'d>,
+        targets: &mut std::collections::BTreeSet<usize>,
+        bad: &mut bool,
+    ) {
+        while r.kind() == EK::Conversion {
+            match r.operands().first().copied().or_else(|| r.operand()) {
+                Some(x) => r = x,
+                None => break,
+            }
+        }
+        if r.kind() == EK::NullLiteral {
+            return;
+        }
+        match self.vif_instance_of(r) {
+            Some((t, _)) => {
+                targets.insert(t);
+            }
+            None => *bad = true,
+        }
+    }
+
+    fn vif_scan(
+        &self,
+        n: sv_lang::SemNode<'d>,
+        v: &SymbolId,
+        ok: bool,
+        targets: &mut std::collections::BTreeSet<usize>,
+        bad: &mut bool,
+    ) {
+        let mut child_ok = false;
+        if let Some(e) = n.as_expression() {
+            let is_v = |x: Expression<'d>| {
+                x.kind() == EK::NamedValue && x.referenced_symbol().is_some_and(|s| s.id() == *v)
+            };
+            match e.kind() {
+                EK::NamedValue | EK::HierarchicalValue
+                    if e.referenced_symbol().is_some_and(|s| s.id() == *v) =>
+                {
+                    if !ok {
+                        *bad = true;
+                    }
+                    return;
+                }
+                EK::Assignment => {
+                    if let (Some(l), Some(r)) = (e.left(), e.right()) {
+                        if is_v(l) {
+                            self.vif_record(r, targets, bad);
+                        } else {
+                            self.vif_scan(l.as_sem_node(), v, false, targets, bad);
+                        }
+                        self.vif_scan(r.as_sem_node(), v, false, targets, bad);
+                        return;
+                    }
+                }
+                EK::MemberAccess => child_ok = true,
+                EK::BinaryOp => {
+                    child_ok = matches!(
+                        e.binary_op(),
+                        Some(BinaryOp::Equality | BinaryOp::Inequality)
+                    )
+                }
+                _ => {}
+            }
+        }
+        for c in n.children() {
+            self.vif_scan(c, v, child_ok, targets, bad);
+        }
+    }
+
     /// Store `v` in a fresh local and return its place.
     pub(crate) fn spill(&mut self, v: ValueId, ty: TypeId) -> Place {
         let l = self.b.local("$tmp", ty);
@@ -698,7 +930,17 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.unsup(e.source_range(), "expression without a type");
             return self.poison_bit();
         };
-        let lowered = if self.expr4 {
+        let wild = std::mem::take(&mut self.wild);
+        self.cur_wild = wild;
+        // A wildcard operand that can produce X on its own (an arm of `?:` holding an X/Z
+        // literal, an out-of-range select) stays four-state (V3Unknown.cpp:190-196 keeps X in
+        // case items; the X of an out-of-range select is V3Unknown.cpp:417-435).
+        let keep4 = wild
+            && matches!(
+                e.kind(),
+                EK::ConditionalOp | EK::ElementSelect | EK::RangeSelect
+            );
+        let lowered = if self.expr4 || keep4 {
             lower_type(self.b.types(), &t, true, self.cx.classes)
         } else {
             self.lty(&t)
@@ -710,10 +952,17 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 return self.poison_bit();
             }
         };
-        let wild = std::mem::take(&mut self.wild);
         if let Some(cv) = e.constant_value()
-            && let Some(c) = const_of(&cv, &t)
+            && let Some(mut c) = const_of(&cv, &t)
         {
+            // slang scales `5ns` to its own context unit, 1ns when the body declares none;
+            // Verilator's default is 1ps (V3Options.h:110), the unit the definition carries.
+            if let (EK::TimeLiteral, Const::Real(r), Some(sc)) =
+                (e.kind(), &mut c, e.time_literal_scale())
+            {
+                let from = crate::defs::time_exp(sc.base.unit, sc.base.magnitude);
+                *r *= 10f64.powi(i32::from(from) - i32::from(self.cx.info().time_exp));
+            }
             let (ty, c) = self.two_state_const(ty, c, wild);
             return self.b.konst(ty, c);
         }
@@ -798,6 +1047,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     self.unsup(sp, "pattern or multi-condition ?:");
                     return self.poison(ty);
                 }
+                let wild = self.cur_wild;
                 let c = self.expr(conds[0].expr());
                 let c = self.cond_bit(c);
                 let (Some(a), Some(b)) = (e.true_value(), e.false_value()) else {
@@ -806,7 +1056,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 if !self.is_bits(ty) {
                     return self.cond_aggregate(c, a, b, ty, sp);
                 }
+                // The arms of a wildcard `?:` are wildcard operands themselves.
+                self.wild = wild;
                 let a = self.expr(a);
+                self.wild = wild;
                 let b = self.expr(b);
                 self.set_loc(sp);
                 let a = self.fit(a, ty);
@@ -927,6 +1180,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
             EK::Conversion => self.conversion(e, t, ty),
             EK::NullLiteral => self.b.konst(ty, Const::Null),
+            EK::ArbitrarySymbol if t.canonical().is_virtual_interface() => self.vif_handle(e, ty),
             EK::NewClass => {
                 if e.new_class_is_super_class() == Some(true) {
                     self.super_new(e)
@@ -1111,11 +1365,21 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         bt: &Type<'d>,
         ty: TypeId,
     ) -> ValueId {
-        let v = self.expr(base);
+        let wild = self.cur_wild;
+        let mut v = self.expr(base);
         let Some((lsb, w)) = self.select_geometry(e, bt) else {
             return self.poison(ty);
         };
         self.set_loc(e.source_range());
+        if wild
+            && !self.cx.mode.four_state
+            && let Some(i) = self.bi(v)
+            && !i.four_state
+        {
+            // A case item reads an out-of-range select as X, not as the `--x-assign` value
+            // (V3Unknown.cpp:417-435 builds the X after the item is exempt from conversion).
+            v = self.b.cast(v, i.signed, true);
+        }
         self.b.extract(v, lsb, w)
     }
 
@@ -1148,6 +1412,16 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
         if st.is_null() && tc.is_class() {
             return self.b.konst(ty, Const::Null);
+        }
+        if tc.is_virtual_interface() {
+            self.set_loc(sp);
+            return if st.is_null() {
+                self.b.konst(ty, Const::uint(32, 0))
+            } else if st.is_virtual_interface() {
+                self.expr(op)
+            } else {
+                self.vif_handle(op, ty)
+            };
         }
         let v = self.expr(op);
         self.set_loc(sp);
@@ -1289,7 +1563,22 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 | BinaryOp::WildcardEquality
                 | BinaryOp::WildcardInequality
         );
-        let (a, b) = if wild {
+        let is_vif = |x: Expression<'d>| {
+            x.expr_type()
+                .is_some_and(|t| t.canonical().is_virtual_interface())
+        };
+        let (a, b) = if is_vif(l) || is_vif(r) {
+            // `vif == null`: the null side is the zero handle.
+            let h = |me: &mut Self, x: Expression<'d>| {
+                if x.expr_type().is_some_and(|t| t.canonical().is_null()) {
+                    let t = me.b.types().bits(32, false, false);
+                    me.b.konst(t, Const::uint(32, 0))
+                } else {
+                    me.expr(x)
+                }
+            };
+            (h(self, l), h(self, r))
+        } else if wild {
             (self.expr_wild(l), self.expr_wild(r))
         } else {
             (self.expr(l), self.expr(r))
@@ -1507,6 +1796,46 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
 
     // ---- calls ---------------------------------------------------------------------------------
 
+    /// A subroutine of another instance, named through a hierarchical path (`u.f(x)`).
+    fn hier_callee(&mut self, sub: Symbol<'d>) -> Option<Callee> {
+        if sub.kind() != YK::Subroutine {
+            return None;
+        }
+        let mut cur = sub.parent();
+        let body = loop {
+            match cur {
+                Some(s) if s.kind() == YK::InstanceBody => break s,
+                Some(s) => cur = s.parent(),
+                None => return None,
+            }
+        };
+        let via_inst = body
+            .instance_body_parent_instance()
+            .and_then(|i| self.cx.tree.by_sym.get(&i.id()).copied());
+        // A task of an interface called through a virtual interface handle: the only
+        // instance of the definition (see `vif_member`).
+        let t = match via_inst {
+            Some(t) => t,
+            None => match self.vif_candidates(sub)[..] {
+                [t] => t,
+                _ => return None,
+            },
+        };
+        // Subroutines are numbered in flattened member order (`defs::collect_def`).
+        let mut ms = Vec::new();
+        crate::defs::flatten(body, "", &mut ms);
+        let fid = ms
+            .iter()
+            .filter(|(m, _)| m.kind() == YK::Subroutine)
+            .position(|(m, _)| m.id() == sub.id())?;
+        let fid: carc_ir::FuncId = carc_ir::id(fid);
+        let from = self.cx.info().rep_inst;
+        if t == from {
+            return Some(Callee::Func(fid));
+        }
+        Some(Callee::Hier(self.cx.tree.rel_path(from, t)?, fid))
+    }
+
     fn call(&mut self, e: Expression<'d>, ty: TypeId) -> ValueId {
         let sp = e.source_range();
         if e.is_system_call() == Some(true) {
@@ -1558,6 +1887,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     _ => Callee::Method(h, m.class, m.func),
                 }
             }
+        } else if let Some(c) = self.hier_callee(sub) {
+            // `vif.f(x)` lists the handle as an extra leading operand.
+            if actuals.len() > formals.len() {
+                actuals.remove(0);
+            }
+            c
         } else {
             self.unsup(
                 sp,

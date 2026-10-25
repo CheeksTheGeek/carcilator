@@ -55,6 +55,12 @@ mod native_run {
             .map(std::path::PathBuf::from)
             .unwrap_or_else(std::env::temp_dir);
         let dir = tmp.join(format!("carc-cn-{bin}"));
+        // The test binary's name is the same in every worktree that shares a target directory, so
+        // a workspace left by another checkout lists members whose runtime paths no longer exist.
+        static FRESH: std::sync::Once = std::sync::Once::new();
+        FRESH.call_once(|| {
+            let _ = std::fs::remove_dir_all(&dir);
+        });
         let target = std::env::var_os("CARGO_TARGET_DIR")
             .map(|p| std::path::PathBuf::from(p).join("native-tests"))
             .unwrap_or_else(|| tmp.join("carc-cn-target"));

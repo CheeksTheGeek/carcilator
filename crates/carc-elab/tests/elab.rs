@@ -118,6 +118,75 @@ fn golden_xstate_two_state() {
 }
 
 #[test]
+fn golden_case_item_unknown() {
+    let d = elab_ok("case_item_unknown");
+    let (st, out) = run("case_item_unknown", &d);
+    assert!(
+        matches!(st, ExitStatus::Finish | ExitStatus::Quiescent),
+        "{st:?}"
+    );
+    assert_eq!(out, read_golden("case_item_unknown.out"));
+}
+
+#[test]
+fn golden_hier_per_instance() {
+    let d = elab_ok("hier_per_instance");
+    let (st, out) = run("hier_per_instance", &d);
+    assert!(
+        matches!(st, ExitStatus::Finish | ExitStatus::Quiescent),
+        "{st:?}"
+    );
+    assert_eq!(out, read_golden("hier_per_instance.out"));
+}
+
+#[test]
+fn golden_hier_call() {
+    let d = elab_ok("hier_call");
+    let (st, out) = run("hier_call", &d);
+    assert!(
+        matches!(st, ExitStatus::Finish | ExitStatus::Quiescent),
+        "{st:?}"
+    );
+    assert_eq!(out, read_golden("hier_call.out"));
+}
+
+#[test]
+fn golden_assert_immediate() {
+    let d = elab_ok("assert_immediate");
+    let (st, out) = run("assert_immediate", &d);
+    assert!(matches!(st, ExitStatus::Stop), "{st:?}");
+    assert_eq!(out, read_golden("assert_immediate.out"));
+}
+
+#[test]
+fn golden_time_literal_default() {
+    let d = elab_ok("time_literal_default");
+    let (_, out) = run("time_literal_default", &d);
+    assert_eq!(out, read_golden("time_literal_default.out"));
+}
+
+#[test]
+fn golden_vif_single() {
+    let d = elab_ok("vif_single");
+    let (_, out) = run("vif_single", &d);
+    assert_eq!(out, read_golden("vif_single.out"));
+}
+
+#[test]
+fn golden_let_decl() {
+    let d = elab_ok("let_decl");
+    let (_, out) = run("let_decl", &d);
+    assert_eq!(out, read_golden("let_decl.out"));
+}
+
+#[test]
+fn golden_vif_points_to() {
+    let d = elab_ok("vif_points_to");
+    let (_, out) = run("vif_points_to", &d);
+    assert_eq!(out, read_golden("vif_points_to.out"));
+}
+
+#[test]
 fn tristate_single_driver() {
     let d = elab_ok("tristate_single_driver");
     let (st, out) = run("tristate_single_driver", &d);

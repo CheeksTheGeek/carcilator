@@ -1,0 +1,4 @@
+11 22 11 22
+vb changed to 22 at 1
+different
+- vif_points_to.sv:23: Verilog $finish

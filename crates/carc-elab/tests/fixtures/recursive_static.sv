@@ -1,6 +1,6 @@
-// A recursive subroutine that cannot suspend gets one copy of its arguments per call, as in
 // Recursive subroutines that cannot suspend get one copy of their arguments per call,
 // not the LRM static storage shared between the levels.
+module t;
   task factorial1(input [31:0] x, output [31:0] out);
     if (x >= 2) begin
       factorial1(x - 1, out);

@@ -14,7 +14,7 @@ use carc_ir::{
 };
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use sv_lang::{Symbol as SSym, SymbolId};
+use sv_lang::{Expression, Symbol as SSym, SymbolId};
 use sv_lang_kinds::SymbolKind as YK;
 
 /// An ordered item of a definition body that becomes a process.
@@ -134,6 +134,8 @@ pub(crate) struct DefInfo<'d> {
     pub clocking: Vec<ClockInfo<'d>>,
     /// Clockvar symbol to `(clocking block, item)`.
     pub clk_item_of: HashMap<SymbolId, (usize, usize)>,
+    /// Output port variable to its port-declaration initialiser (`output integer o = 5`).
+    pub port_inits: HashMap<VarId, Expression<'d>>,
 }
 
 /// Package-scope variables and subroutines (packages and `$unit`), by slang symbol.
@@ -530,6 +532,7 @@ impl<'d> P1<'d> {
                     var_by_name: HashMap::new(),
                     clocking: Vec::new(),
                     clk_item_of: HashMap::new(),
+                    port_inits: HashMap::new(),
                 });
                 (i, true)
             }
@@ -569,6 +572,7 @@ impl<'d> P1<'d> {
     fn collect_def(&mut self, di: usize, body: SSym<'d>, members: &[(SSym<'d>, String)]) {
         let mut dirs: HashMap<String, PortDir> = HashMap::new();
         let mut port_order: Vec<String> = Vec::new();
+        let mut port_inits: HashMap<String, Expression<'d>> = HashMap::new();
         for m in body.members() {
             if m.kind() == YK::Port {
                 let d = match m.port_direction() {
@@ -579,6 +583,11 @@ impl<'d> P1<'d> {
                 };
                 dirs.insert(m.name().to_string(), d);
                 port_order.push(m.name().to_string());
+                if d == PortDir::Output
+                    && let Some(i) = m.port_initializer()
+                {
+                    port_inits.insert(m.name().to_string(), i);
+                }
             }
         }
         if let Some(ts) = body.time_scale() {
@@ -646,7 +655,12 @@ impl<'d> P1<'d> {
                         info.ports.push(v);
                         info.port_by_name.insert(m.name().to_string(), v);
                     }
-                    if is_net && m.initializer().is_some() {
+                    if port.is_some()
+                        && let Some(i) = port_inits.get(m.name())
+                    {
+                        info.port_inits.insert(v, *i);
+                    }
+                    if is_net && (m.initializer().is_some() || info.port_inits.contains_key(&v)) {
                         info.items.push(Item::NetInit(*m, v));
                     }
                 }
@@ -1376,7 +1390,10 @@ fn build_def<'d>(
         if vs.kind() == YK::Net {
             continue;
         }
-        let Some(init) = vs.initializer() else {
+        let Some(init) = vs
+            .initializer()
+            .or_else(|| info.port_inits.get(&carc_ir::id::<VarId>(vi)).copied())
+        else {
             continue;
         };
         let ty = info.var_ty[vi];
@@ -1692,7 +1709,8 @@ fn lower_item<'d>(
         Item::NetInit(s, v) => {
             let b = BodyBuilder::new(types);
             let mut lw = Lower::new(cx, b);
-            if let Some(init) = s.initializer() {
+            let port_init = lw.cx.info().port_inits.get(&v).copied();
+            if let Some(init) = s.initializer().or(port_init) {
                 if let Some(d) = s.net_delay() {
                     lw.net_delay = lw.delay_amount_of(d, init.source_range());
                 }

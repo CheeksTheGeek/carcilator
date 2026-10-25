@@ -48,7 +48,7 @@ pub fn run(cx: &mut Ctx<'_>, items: Vec<Diagnostic>) -> Vec<Diagnostic> {
                 "Latch inferred for signal '{name}' (not all control paths of combinational \
                  always assign a value)"
             );
-            let inst = (!b.inst_is_top).then_some(b.inst.as_str());
+            let inst = b.scope_note.as_deref();
             cx.phase = PH_ACTIVE;
             cx.group = b.index;
             cx.warn(
@@ -70,7 +70,7 @@ pub fn run(cx: &mut Ctx<'_>, items: Vec<Diagnostic>) -> Vec<Diagnostic> {
                 b.kw_line,
                 b.kw_col,
                 6,
-                (!b.inst_is_top).then_some(b.inst.as_str()),
+                b.scope_note.as_deref(),
                 "No latches detected in always_latch block",
                 &[],
             );

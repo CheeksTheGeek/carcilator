@@ -17,7 +17,9 @@ pub struct ProcBlock<'a> {
     /// Hierarchical path of the first instance of the enclosing module (Verilator
     /// `someInstanceName`), and whether that instance is a top module.
     pub inst: String,
-    pub inst_is_top: bool,
+    /// The `... note: In instance` name post-V3Scope: the nearest enclosing instance that
+    /// Verilator would not inline (an interface), `None` when that is the top module.
+    pub scope_note: Option<String>,
     pub kind: ProceduralBlockKind,
     pub file: String,
     /// Offset/line/column of the first token (`always_comb`, `always @`, ...).
@@ -46,7 +48,7 @@ pub struct Ctx<'a> {
 }
 
 /// Verilator pass order for the passes that emit lints (Verilator.cpp:150-420).
-pub const PH_BEGIN: u8 = 5;
+pub const PH_BEGIN: u8 = 25;
 pub const PH_WIDTHCOMMIT: u8 = 10;
 pub const PH_CONST: u8 = 15;
 pub const PH_UNDRIVEN: u8 = 20;
@@ -117,38 +119,53 @@ impl<'a> Ctx<'a> {
             let mut seen = HashSet::new();
             let design: &'a Design = self.design;
             // (scope, path of the enclosing instance, is that instance a top)
-            let mut stack: Vec<(Symbol<'a>, String, bool)> = design
+            // (symbol, own path, scope note, is a root instance)
+            type Entry<'x> = (Symbol<'x>, String, Option<String>, bool);
+            let mut stack: Vec<Entry<'a>> = design
                 .top_instances()
-                .map(|t| (t, t.hierarchical_path(), true))
+                .map(|t| (t, t.hierarchical_path(), None, true))
                 .collect();
             stack.reverse();
-            let mut raw: Vec<(Symbol<'a>, String, bool)> = Vec::new();
-            while let Some((s, path, top)) = stack.pop() {
-                let (scope, path, top) = if s.kind() == SymbolKind::Instance {
+            let mut raw: Vec<(Symbol<'a>, String, Option<String>)> = Vec::new();
+            while let Some((s, path, note, root)) = stack.pop() {
+                let (scope, path, note) = if s.kind() == SymbolKind::Instance {
                     match s.instance_body() {
-                        Some(b) => (b, s.hierarchical_path(), top),
+                        Some(b) => {
+                            let own = s.hierarchical_path();
+                            // Everything but interfaces is inlined into its parent's scope.
+                            let note = if root {
+                                None
+                            } else if s.instance_is_interface() {
+                                Some(own.clone())
+                            } else {
+                                note
+                            };
+                            (b, own, note)
+                        }
                         None => continue,
                     }
                 } else {
-                    (s, path, top)
+                    (s, path, note)
                 };
                 let mut kids = Vec::new();
                 for m in scope.members() {
                     match m.kind() {
                         SymbolKind::Instance | SymbolKind::InstanceArray => {
-                            kids.push((m, path.clone(), false));
+                            kids.push((m, path.clone(), note.clone(), false));
                         }
-                        SymbolKind::GenerateBlockArray => kids.push((m, path.clone(), top)),
+                        SymbolKind::GenerateBlockArray => {
+                            kids.push((m, path.clone(), note.clone(), false));
+                        }
                         SymbolKind::GenerateBlock if !m.generate_block_is_uninstantiated() => {
-                            kids.push((m, path.clone(), top));
+                            kids.push((m, path.clone(), note.clone(), false));
                         }
-                        SymbolKind::ProceduralBlock => raw.push((m, path.clone(), top)),
+                        SymbolKind::ProceduralBlock => raw.push((m, path.clone(), note.clone())),
                         _ => {}
                     }
                 }
                 stack.extend(kids.into_iter().rev());
             }
-            for (b, inst, inst_is_top) in raw {
+            for (b, inst, scope_note) in raw {
                 let Some(body) = b.body() else { continue };
                 let span = body.source_range();
                 let Some((file, _, _)) = self.resolve(span.start) else {
@@ -172,7 +189,7 @@ impl<'a> Ctx<'a> {
                 out.push(ProcBlock {
                     sym: b,
                     inst,
-                    inst_is_top,
+                    scope_note,
                     kind: b.procedural_block_procedure_kind(),
                     file,
                     kw_off,

@@ -12,6 +12,7 @@
 //! analysis diagnostics, takes over the ones it re-expresses in Verilator's text and location,
 //! and returns the rest for the generic router.
 
+mod case;
 mod ctx;
 mod latch;
 mod misc;
@@ -20,6 +21,7 @@ mod seq;
 
 use carc_options::options::Options;
 use carc_util::Diag;
+use sv_lang::kinds::diag;
 use sv_lang::{Design, Diagnostic};
 
 pub use ctx::Ctx;
@@ -34,7 +36,10 @@ pub fn hook(
     let mut cx = Ctx::new(design, opts, diag);
     seq::run(&mut cx);
     misc::run(&mut cx);
-    let rest = latch::run(&mut cx, items);
+    case::run(&mut cx);
+    let mut rest = latch::run(&mut cx, items);
+    // Re-expressed by case.rs.
+    rest.retain(|d| ![diag::CaseIncomplete, diag::CaseEnum, diag::CaseEnumExplicit].contains(&d.code));
     cx.flush();
     rest
 }

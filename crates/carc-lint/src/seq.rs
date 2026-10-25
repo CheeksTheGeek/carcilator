@@ -131,7 +131,7 @@ pub fn run(cx: &mut Ctx<'_>) {
                         line,
                         col,
                         len,
-                        (!b.inst_is_top).then_some(b.inst.as_str()),
+                        b.scope_note.as_deref(),
                         "Non-blocking assignment '<=' in combinational logic process",
                         &["... This will be executed as a blocking assignment '='!"],
                     );
@@ -145,7 +145,7 @@ pub fn run(cx: &mut Ctx<'_>) {
                         line,
                         col,
                         len,
-                        (!b.inst_is_top).then_some(b.inst.as_str()),
+                        b.scope_note.as_deref(),
                         "Non-blocking assignment '<=' in final block",
                         &[],
                     )

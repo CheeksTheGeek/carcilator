@@ -466,6 +466,12 @@ impl<'d> Interp<'d> {
 
     pub(crate) fn kill(&mut self, tid: usize) {
         if !self.meta[tid].alive {
+            // A finished thread's own forked children keep running (LRM 9.3.2); a kill of
+            // its ancestor (`disable fork`) still reaches them.
+            let kids = std::mem::take(&mut self.meta[tid].children);
+            for k in kids {
+                self.kill(k);
+            }
             return;
         }
         self.meta[tid].alive = false;

@@ -734,6 +734,30 @@ impl Ast {
                     }
                 }
             }
+            // AstScopeName::dump (:3806)
+            NodeData::ScopeName(d) => {
+                for (on, txt) in [
+                    (d.dpi_export, " [DPIEX]"),
+                    (d.for_format, " [FMT]"),
+                    (d.self_relative, " [SELFREL]"),
+                ] {
+                    if on {
+                        s.push_str(txt);
+                    }
+                }
+                let _ = write!(
+                    s,
+                    " scopeAttr=\"{}\" scopeEntr=\"{}\"",
+                    d.scope_attr, d.scope_entr
+                );
+            }
+            // AstTime::dump (:3983) / AstTimeD::dump
+            NodeData::Time(d) => {
+                let _ = write!(s, " {}", d.timeunit.ascii());
+            }
+            NodeData::TimeD(d) => {
+                let _ = write!(s, " {}", d.timeunit.ascii());
+            }
             NodeData::CAwait(d) => {
                 if let Some(t) = d.sentreep {
                     s.push_str(" => ");

@@ -506,7 +506,8 @@ impl<'a> Loader<'a> {
                 self.apply_small(dt, small);
             }
         }
-        if cur.starts("  ") {
+        // `IF` prints "  [UNQ]" (empty verilogKwd), which is not a name field.
+        if cur.starts("  ") && kind != NodeKind::If {
             self.name(id, kind, cur)?;
         }
         self.extras(id, kind, cur)
@@ -771,6 +772,28 @@ impl<'a> Loader<'a> {
                 if cur.eat(" => ") {
                     let p = self.inline(cur)?;
                     data_mut!(self.ast, id, CAwait).sentreep = Some(p);
+                }
+            }
+            NodeKind::ScopeName => {
+                let d = data_mut!(self.ast, id, ScopeName);
+                flags!(cur, d; " [DPIEX]" => dpi_export, " [FMT]" => for_format,
+                    " [SELFREL]" => self_relative);
+                cur.expect(" scopeAttr=\"")?;
+                let a = cur.until('"')?.to_string();
+                cur.expect(" scopeEntr=\"")?;
+                let e = cur.until('"')?.to_string();
+                let d = data_mut!(self.ast, id, ScopeName);
+                d.scope_attr = a;
+                d.scope_entr = e;
+            }
+            NodeKind::Time | NodeKind::TimeD => {
+                cur.expect(" ")?;
+                let w = cur.word();
+                let tu = VTimescale::from_ascii(w).ok_or_else(|| format!("bad timeunit `{w}`"))?;
+                match &mut self.ast.data[id.index()] {
+                    NodeData::Time(d) => d.timeunit = tu,
+                    NodeData::TimeD(d) => d.timeunit = tu,
+                    _ => unreachable!(),
                 }
             }
             NodeKind::CCall => {

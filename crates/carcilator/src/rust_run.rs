@@ -108,7 +108,11 @@ fn native_flow(
             let _ = ws;
             return None;
         }
-        Err(e) => return Some(fail(&format!("%Error: carcilator: code generation failed: {e}"))),
+        Err(e) => {
+            return Some(fail(&format!(
+                "%Error: carcilator: code generation failed: {e}"
+            )));
+        }
     };
     if !opts.build {
         return Some(0);

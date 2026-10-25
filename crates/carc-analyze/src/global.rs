@@ -205,10 +205,13 @@ impl GlobalView {
                             inst_cells[iid.index()][v.index()],
                             Some(d.defs[inst.def].vars[*v].ty),
                         ),
-                        SlotKind::Hier { inst: rep, path, var } => {
-                            let assumed = rep.and_then(|r| {
-                                d.defs[d.insts[r].def].vars.get(*var).map(|x| x.ty)
-                            });
+                        SlotKind::Hier {
+                            inst: rep,
+                            path,
+                            var,
+                        } => {
+                            let assumed = rep
+                                .and_then(|r| d.defs[d.insts[r].def].vars.get(*var).map(|x| x.ty));
                             let target = resolve_path(d, iid, path)
                                 .filter(|t| var.index() < inst_cells[t.index()].len());
                             match target {

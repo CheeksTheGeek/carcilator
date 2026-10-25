@@ -293,7 +293,7 @@ fn random_differential() {
         static_units += t - d;
         total_units += t;
         dyn_cases += usize::from(d > 2);
-        with_clocked += usize::from(!s.defs[b.def].clocked.is_empty());
+        with_clocked += usize::from(!s.clocked.is_empty());
     }
     println!(
         "random_differential: {CASES} cases, {static_units}/{total_units} units static, \
@@ -322,7 +322,7 @@ fn dump_seed() {
     println!("{spec:#?}");
     let b = build(&spec);
     let (_, s) = sched_of(&b.d);
-    println!("{:#?}", s.defs[b.def]);
+    println!("{:#?}", s.dynamic);
 }
 
 #[test]
@@ -332,7 +332,7 @@ fn reason_histogram() {
     for seed in 1..=CASES {
         let b = build(&gen_spec(seed));
         let (_, s) = sched_of(&b.d);
-        for d in &s.defs[b.def].dynamic {
+        for d in &s.dynamic {
             *h.entry(format!("{:?}", d.reasons)).or_default() += 1;
         }
     }

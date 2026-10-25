@@ -6,8 +6,8 @@ use crate::arcs::Arcs;
 use crate::comb::CombGraph;
 use crate::domains::Domains;
 use crate::drivers::Drivers;
-use crate::global::GlobalView;
 use crate::footprint::{Env, Summaries, discover_funcs, for_each_place, solve_summaries};
+use crate::global::GlobalView;
 use crate::layout::Layout;
 use crate::slots::{Ctx, SlotTable};
 use crate::units::{Unit, UnitId, UnitOrigin, analyze_conn, analyze_proc};
@@ -166,9 +166,7 @@ pub fn analyze_def(d: &Design, layout: &Layout, def: DefId, opts: AnalysisOption
         if let Ctx::Pkg(pk) = k.0 {
             let pkg = &d.packages[pk];
             if let Some(body) = pkg.funcs.get(k.1).and_then(|f| pkg.bodies.get(f.body)) {
-                for_each_place(body, &mut |p| {
-                    slots.intern_root(d, layout, Ctx::Pkg(pk), p)
-                });
+                for_each_place(body, &mut |p| slots.intern_root(d, layout, Ctx::Pkg(pk), p));
             }
         }
     }

@@ -312,7 +312,11 @@ fn event(c: &Ctx, edges: &[(Edge, usize)]) -> EventExpr {
 }
 
 /// Declare the variables of `spec` in a fresh Definition.
-fn declare(d: &mut Design, name: &str, spec: &Spec) -> (Definition, Vec<VarId>, Vec<TypeId>, Vec<u32>) {
+fn declare(
+    d: &mut Design,
+    name: &str,
+    spec: &Spec,
+) -> (Definition, Vec<VarId>, Vec<TypeId>, Vec<u32>) {
     let mut def = Definition::new(name, DefKind::Module);
     let mut ids = Vec::new();
     let mut tys = Vec::new();

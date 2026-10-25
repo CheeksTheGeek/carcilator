@@ -1,0 +1,4 @@
+10 1
+20 3
+30 3
+- case_impure.sv:19: Verilog $finish

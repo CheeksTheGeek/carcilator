@@ -263,6 +263,17 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.unsup(sp, "case on a non-integral value");
             return;
         }
+        // Items that call subroutines must be evaluated in order, each at most once, until one
+        // matches (a `Switch` evaluates every item first).
+        if mode == CaseMode::Case
+            && check == UniqPrio::None
+            && s.case_items()
+                .iter()
+                .any(|it| it.expressions().iter().any(|e| has_call(*e)))
+        {
+            self.case_lazy(s, sv);
+            return;
+        }
         let join = self.b.new_block();
         let mut cases = Vec::new();
         let mut arms = Vec::new();
@@ -306,6 +317,44 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         if let Some(d) = s.default_case() {
             self.b.switch_to(default);
             self.stmt(d);
+            self.b.jump(join);
+        }
+        self.b.switch_to(join);
+    }
+
+    /// A plain `case` whose items have side effects: a chain of equality tests.
+    fn case_lazy(&mut self, s: Statement<'d>, sv: ValueId) {
+        let join = self.b.new_block();
+        let mut arms = Vec::new();
+        for it in s.case_items() {
+            let arm = self.b.new_block();
+            for e in it.expressions() {
+                if e.kind() == EK::ValueRange {
+                    self.unsup(e.source_range(), "case range form");
+                    return;
+                }
+                let v = self.expr_wild(e);
+                let (si, vi) = (self.b.info(sv), self.b.info(v));
+                let w = si.width.max(vi.width);
+                let t = self
+                    .b
+                    .types()
+                    .bits(w, si.signed && vi.signed, si.four_state || vi.four_state);
+                let (a, b) = (self.convert(sv, t), self.convert(v, t));
+                let eq = self.b.bin(BinOp::CaseEq, a, b);
+                let next = self.b.new_block();
+                self.b.branch(eq, arm, next);
+                self.b.switch_to(next);
+            }
+            arms.push((arm, it.stmt()));
+        }
+        if let Some(d) = s.default_case() {
+            self.stmt(d);
+        }
+        self.b.jump(join);
+        for (blk, st) in arms {
+            self.b.switch_to(blk);
+            self.stmt(st);
             self.b.jump(join);
         }
         self.b.switch_to(join);
@@ -413,4 +462,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.b.write(Place::Local(l), v, WriteKind::Blocking);
         self.loop_shape(None, None, body, false, Some((l, t)));
     }
+}
+
+/// True if evaluating `e` calls a subroutine (so it may have side effects).
+fn has_call(e: Expression<'_>) -> bool {
+    e.kind() == EK::Call || e.operands().iter().any(|o| has_call(*o))
 }

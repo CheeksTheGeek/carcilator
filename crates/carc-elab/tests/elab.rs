@@ -217,6 +217,16 @@ fn recursive_static() {
     assert!(out.contains("f1=120 f2=720"), "{out}");
 }
 
+/// Case items with calls are evaluated lazily, in order.
+#[test]
+fn case_impure() {
+    let d = elab_ok("case_impure");
+    let (st, out) = run("case_impure", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("case_impure.out"));
+    assert!(out.contains("10 1\n20 3\n30 3"), "{out}");
+}
+
 #[test]
 fn xstate_four_state_follows_lrm() {
     let mut diag = Diag::new_buffered();

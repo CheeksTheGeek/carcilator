@@ -4,8 +4,8 @@
 # internal_inspect     n=  380  pass=14  fail=125  unsupported=224  skip=17
 # lint_accept          n=  145  pass=119  fail=26  unsupported=0  skip=0
 # other                n=   15  pass=7  fail=7  unsupported=1  skip=0
-# semantic_sim         n= 2970  pass=169  fail=365  unsupported=2204  skip=232
-# TOTAL                n= 4524  pass=591  fail=1241  unsupported=2438  skip=254
+# semantic_sim         n= 2970  pass=175  fail=359  unsupported=2204  skip=232
+# TOTAL                n= 4524  pass=597  fail=1235  unsupported=2438  skip=254
 # top 15 failure causes (count, cause)
 #   2077  %Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 #    248  driver: Exec of verilator ok, but expected to fail
@@ -291,7 +291,7 @@ t_case_huge	internal_inspect	unsupported	-	%Error-UNSUPPORTED: --interp cannot r
 t_case_huge_nocase	internal_inspect	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_case_huge_nocase_tree	internal_inspect	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_case_huge_noopt	internal_inspect	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_case_impure	semantic_sim	fail	-	%Error:  got=# exp=#
+t_case_impure	semantic_sim	pass	E	
 t_case_incrdecr	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_case_inside	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_case_inside_bad	diag_text	pass	T	
@@ -1614,8 +1614,8 @@ t_fork_join_none_virtual	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsuppor
 t_fork_join_none_wait_ev	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_fork_join_none_waiters	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: variable ?: dynamic array, queue or associative array
 t_fork_jumpblock	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: variable ?: type ?
-t_fork_label	semantic_sim	fail	-	%Error: internal: CIR verification failed: def# (t) body# bb# terminator: fork without branches
-t_fork_label_timing	semantic_sim	fail	-	%Error: internal: CIR verification failed: def# (t) body# bb# terminator: fork without branches
+t_fork_label	semantic_sim	pass	E	
+t_fork_label_timing	semantic_sim	pass	E	
 t_fork_none_var	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: Wait statement
 t_fork_output_arg	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: call of ? (package, class or hierarchical subroutine)
 t_fork_port	semantic_sim	pass	E	
@@ -2615,8 +2615,8 @@ t_math_shortreal_unsup_bad	diag_text	fail	-	driver: Exec of verilator ok, but ex
 t_math_sign_extend	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_math_signed	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_math_signed2	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_math_signed3	semantic_sim	fail	-	%Error: Verilog $stop
-t_math_signed3_noopt	semantic_sim	fail	-	%Error: Verilog $stop
+t_math_signed3	semantic_sim	pass	E	
+t_math_signed3_noopt	semantic_sim	pass	E	
 t_math_signed4	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_math_signed5	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: Invalid statement
 t_math_signed5_timing	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: Invalid statement
@@ -3608,7 +3608,7 @@ t_static_function_in_class	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --inte
 t_static_function_in_class_noparen	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_static_in_loop	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_static_init_pkg_order	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_static_task_args	semantic_sim	fail	-	%Error:  got=# exp=#
+t_static_task_args	semantic_sim	pass	E	
 t_static_task_args_bad	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
 t_static_var_xref	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_std_identifier	lint_accept	pass	E	

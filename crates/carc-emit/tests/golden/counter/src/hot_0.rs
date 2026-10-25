@@ -43,7 +43,7 @@ pub fn _eval_inact(root: &mut Root, ctx: &mut Context) -> bool {
     let mut __VinactExecute: u8 = 0u8;
     __VinactExecute = ((root.__VdlySched.awaiting_zero_delay()) as u8);
     if ((__VinactExecute) != 0) {
-        ctx.fatal(FileLine::new("/root/carcilator/.claude/worktrees/p8-emit/crates/carc-emit/tests/designs/counter.sv", 1), "ZERODLY: Des ... omitted ...");
+        ctx.fatal(FileLine::new("tb.sv", 1), "ZERODLY: Design Verilated with '--no-sched-zero-delay', but #0 delay executed at runtime");
     }
     return ((__VinactExecute) != 0);
 }

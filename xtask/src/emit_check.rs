@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::Instant;
 
-use carc_emit::{EmitOptions, emit_crate_report};
+use carc_emit::{EmitOptions, emit_crate_files};
 use carc_util::FileLineTable;
 
 use crate::refv::ref_bin;
@@ -145,8 +145,16 @@ fn check(args: &[String]) -> Result<(), String> {
         ..EmitOptions::default()
     };
     let crate_dir = work.join("emitted");
-    let unsup =
-        emit_crate_report(&ast, nl, &files, &opts, &crate_dir).map_err(|e| e.to_string())?;
+    let em = emit_crate_files(&ast, nl, &files, &opts);
+    for (rel, text) in &em.files {
+        let p = crate_dir.join(rel);
+        if let Some(d) = p.parent() {
+            std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(&p, text).map_err(|e| e.to_string())?;
+    }
+    println!("{name}: handled kinds: {}", em.handled.join(" "));
+    let unsup = em.unsupported;
     if !unsup.is_empty() {
         return Err(format!(
             "unsupported by carc-emit:\n  {}",

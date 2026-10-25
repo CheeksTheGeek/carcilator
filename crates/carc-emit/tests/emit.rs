@@ -66,8 +66,8 @@ fn emission_is_deterministic() {
 #[test]
 fn emitted_crate_builds() {
     let (ast, nl, files) = load();
-    let tmp = PathBuf::from(std::env::var("TMPDIR").unwrap_or_else(|_| "/tmp".into()))
-        .join(format!("carc-emit-test-{}", std::process::id()));
+    let tmp = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("emit-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     let rt = concat!(env!("CARGO_MANIFEST_DIR"), "/../carcilator-rt");
     let unsup = emit_crate_report(&ast, nl, &files, &opts(rt), &tmp.join("crate")).unwrap();

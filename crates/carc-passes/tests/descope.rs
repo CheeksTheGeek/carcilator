@@ -28,7 +28,9 @@ descope_test!(descope_public_multi, "descope");
 #[test]
 fn descope_strict_report() {
     let mut total = 0;
-    for d in ["wide", "narrow", "cond", "loop", "deep", "many", "unlike", "descope"] {
+    for d in [
+        "wide", "narrow", "cond", "loop", "deep", "many", "unlike", "descope",
+    ] {
         let n = common::strict_count("descope", d, Ctx::for_test(), descope_all);
         eprintln!("strict diffs descope/{d}: {n}");
         total += n;

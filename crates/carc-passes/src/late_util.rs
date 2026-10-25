@@ -575,12 +575,21 @@ pub fn pretty_name(namein: &str) -> String {
                 pos += 6;
                 continue;
             }
-            if at(pos + 2) == b'0' && at(pos + 3).is_ascii_hexdigit() && at(pos + 4).is_ascii_hexdigit()
+            if at(pos + 2) == b'0'
+                && at(pos + 3).is_ascii_hexdigit()
+                && at(pos + 4).is_ascii_hexdigit()
             {
                 let hex = |c: u8| -> u8 {
-                    if c.is_ascii_digit() { c - b'0' } else { c.to_ascii_lowercase() - b'a' + 10 }
+                    if c.is_ascii_digit() {
+                        c - b'0'
+                    } else {
+                        c.to_ascii_lowercase() - b'a' + 10
+                    }
                 };
-                pretty.push(16u8.wrapping_mul(hex(at(pos + 3))).wrapping_add(hex(at(pos + 4))));
+                pretty.push(
+                    16u8.wrapping_mul(hex(at(pos + 3)))
+                        .wrapping_add(hex(at(pos + 4))),
+                );
                 pos += 5;
                 continue;
             }

@@ -60,7 +60,9 @@ fn funcopt_o0() {
 #[test]
 fn funcopt_strict_report() {
     let mut total = 0;
-    for d in ["wide", "narrow", "cond", "loop", "deep", "many", "unlike", "funcopt"] {
+    for d in [
+        "wide", "narrow", "cond", "loop", "deep", "many", "unlike", "funcopt",
+    ] {
         let n = common::strict_count("funcopt", d, Ctx::for_test(), func_opt_all);
         eprintln!("strict diffs funcopt/{d}: {n}");
         total += n;

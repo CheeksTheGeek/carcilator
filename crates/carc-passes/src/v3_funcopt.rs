@@ -18,9 +18,7 @@ use std::collections::HashSet;
 use carc_ast::{Ast, DTypeTable, NodeId, NodeKind, VSigning, Visitor};
 
 use crate::Ctx;
-use crate::late_util::{
-    dtype_table, is_pure, new_assign, new_const_widthed, new_sel, op_named,
-};
+use crate::late_util::{dtype_table, is_pure, new_assign, new_const_widthed, new_sel, op_named};
 
 const VL_EDATASIZE: usize = 32;
 const VL_QUADSIZE: i32 = 64;
@@ -60,11 +58,23 @@ impl BalanceConcatTree<'_> {
         let mut terms = Vec::new();
         match ast.kind(rootp) {
             NodeKind::Concat => {
-                Self::gather_terms_recursive(ast, op_named(ast, rootp, "rhsp").unwrap(), &mut terms);
-                Self::gather_terms_recursive(ast, op_named(ast, rootp, "lhsp").unwrap(), &mut terms);
+                Self::gather_terms_recursive(
+                    ast,
+                    op_named(ast, rootp, "rhsp").unwrap(),
+                    &mut terms,
+                );
+                Self::gather_terms_recursive(
+                    ast,
+                    op_named(ast, rootp, "lhsp").unwrap(),
+                    &mut terms,
+                );
             }
             NodeKind::Extend => {
-                Self::gather_terms_recursive(ast, op_named(ast, rootp, "lhsp").unwrap(), &mut terms);
+                Self::gather_terms_recursive(
+                    ast,
+                    op_named(ast, rootp, "lhsp").unwrap(),
+                    &mut terms,
+                );
                 terms.push(rootp);
             }
             _ => panic!("Unexpected node type"),

@@ -292,7 +292,10 @@ impl Visitor for DescopeVisitor {
         assert!(self.scopep.is_some(), "Node not under scope");
         let varp = ast.var_scope_data(vscp).varp.expect("VarScope without var");
         let scopep = ast.var_scope_data(vscp).scopep;
-        let sc_modp = ast.scope_data(scopep.expect("VarScope without scope")).modp.unwrap();
+        let sc_modp = ast
+            .scope_data(scopep.expect("VarScope without scope"))
+            .modp
+            .unwrap();
         let sp = if ast.var_data(varp).func_local {
             // Reference to function locals need no self pointer
             VSelfPointerText::empty()

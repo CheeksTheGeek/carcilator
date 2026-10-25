@@ -116,7 +116,12 @@ fn same_node(ast: &Ast, a: NodeId, b: NodeId) -> bool {
 }
 
 /// `AstNode::sameTreeIter(node1p, node2p, ignNext, gateOnly=false)` (V3Ast.cpp:1260).
-fn same_tree_iter(ast: &Ast, n1: Option<NodeId>, n2: Option<NodeId>, ign_next: bool) -> bool {
+pub(crate) fn same_tree_iter(
+    ast: &Ast,
+    n1: Option<NodeId>,
+    n2: Option<NodeId>,
+    ign_next: bool,
+) -> bool {
     let (mut n1, mut n2) = (n1, n2);
     loop {
         let (a, b) = match (n1, n2) {

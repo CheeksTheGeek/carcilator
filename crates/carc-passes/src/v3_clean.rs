@@ -345,7 +345,9 @@ impl Visitor for CleanVisitor {
         self.compute_cpp_width(ast, nodep);
         self.set_clean(ast, nodep, false);
         // We always clean, as we don't trust those pesky users.
-        let backp_is_and = ast.back(nodep).is_some_and(|b| ast.kind(b) == NodeKind::And);
+        let backp_is_and = ast
+            .back(nodep)
+            .is_some_and(|b| ast.kind(b) == NodeKind::And);
         if !backp_is_and {
             self.insert_clean(ast, nodep);
         }

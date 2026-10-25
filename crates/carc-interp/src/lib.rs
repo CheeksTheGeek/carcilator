@@ -15,4 +15,8 @@ mod value;
 pub use bitvec::{Bit, BitVec};
 pub use dpi::{DpiArg, DpiExports, DpiHost, DpiSig};
 pub use interp::{ExitStatus, Interp, RtOptions};
-pub use value::{Value, XInitial, coerce, from_const};
+pub use display::{FmtArg, render};
+pub use value::{
+    Loc, Object, Root, Step, Value, XInitial, bits_to_string, cmp_keys, coerce, coerce_bits, from_const,
+    get_steps, map_find, set_steps,
+};

@@ -66,6 +66,13 @@ dependencies = [
 [[package]]
 name = "carc-sched"
 version = "0.1.0"
+dependencies = [
+ "carc-ast",
+ "carc-options",
+ "carc-passes",
+ "carc-passtest",
+ "carc-util",
+]
 
 [[package]]
 name = "carc-treediff"

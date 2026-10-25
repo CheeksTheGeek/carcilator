@@ -598,13 +598,6 @@ pub static ROUTES: &[Route] = &[
         "Verilator rejects the construct as Unsupported; every corpus occurrence agrees",
     ),
     row(
-        diag::SuperNoBase,
-        Code::E_UNSUPPORTED,
-        Severity::Error,
-        Status::Unconfirmed,
-        "Verilator rejects the construct as Unsupported; every corpus occurrence agrees",
-    ),
-    row(
         diag::ModportMemberParent,
         Code::E_UNSUPPORTED,
         Severity::Error,
@@ -613,13 +606,6 @@ pub static ROUTES: &[Route] = &[
     ),
     row(
         diag::ExpectedClassPropertyName,
-        Code::E_UNSUPPORTED,
-        Severity::Error,
-        Status::Unconfirmed,
-        "Verilator rejects the construct as Unsupported; every corpus occurrence agrees",
-    ),
-    row(
-        diag::InvalidDPIArgType,
         Code::E_UNSUPPORTED,
         Severity::Error,
         Status::Unconfirmed,

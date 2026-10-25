@@ -496,6 +496,13 @@ pub enum SysFn {
     PrintTimescale,
     /// Accepted and ignored (`$dumpfile`, `$dumpvars`, ...).
     Ignored(String),
+    /// `process::self()`: the argument is a freshly allocated process object that becomes the
+    /// calling thread's process handle unless it already has one; returns the handle.
+    ProcSelf,
+    /// `p.status()` -> `process::state` as an int (0 FINISHED, 1 RUNNING, 2 WAITING, 4 KILLED).
+    ProcStatus,
+    /// `p.kill()`: end the process and its descendants.
+    ProcKill,
 }
 
 /// A DPI import identifier is in `design.rs`; calls are `Op::Dpi`.

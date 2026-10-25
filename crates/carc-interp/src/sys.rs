@@ -142,6 +142,43 @@ impl<'d> Interp<'d> {
                 let a = self.fmt_args(fr, &ids);
                 Value::Str(render(&self.ctx, fmt, &a, unit, &module, &scope))
             }
+            SysFn::ProcSelf => {
+                if self.meta[_tid].proc_obj.is_none() {
+                    let cand = ids.first().map(|v| fr.vals[v.index()].clone());
+                    if let Some(Value::Handle(Some(o))) = &cand {
+                        o.fields.borrow_mut()[0] = Value::Bits(BitVec::from_u64(32, _tid as u64));
+                    }
+                    self.meta[_tid].proc_obj = cand;
+                }
+                self.meta[_tid].proc_obj.clone().unwrap_or(Value::Handle(None))
+            }
+            SysFn::ProcStatus | SysFn::ProcKill => {
+                let Some(Value::Handle(Some(o))) = ids.first().map(|v| &fr.vals[v.index()]) else {
+                    return Err("null object dereference".into());
+                };
+                let t = match &o.fields.borrow()[0] {
+                    Value::Bits(b) => b.to_u64().unwrap_or(0) as usize,
+                    _ => 0,
+                };
+                if *f == SysFn::ProcKill {
+                    if t != _tid && self.meta[t].alive {
+                        self.kill(t);
+                    }
+                    Value::Void
+                } else {
+                    let m = &self.meta[t];
+                    let st = if m.killed {
+                        4
+                    } else if !m.alive {
+                        0
+                    } else if t == _tid {
+                        1
+                    } else {
+                        2
+                    };
+                    Value::u(out_w, st)
+                }
+            }
             SysFn::Time | SysFn::STime => {
                 let f = self.tfactor(fr.inst).max(1);
                 Value::u(out_w, (self.ctx.time + f / 2) / f)

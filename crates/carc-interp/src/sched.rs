@@ -490,11 +490,13 @@ impl<'d> Interp<'d> {
             return;
         }
         self.meta[tid].alive = false;
+        self.meta[tid].killed = true;
         self.meta[tid].epoch += 1;
         let kids = std::mem::take(&mut self.meta[tid].children);
         for k in kids {
             self.kill(k);
         }
+        self.proc_ended(tid);
         self.child_finished(tid);
     }
 
@@ -557,18 +559,39 @@ impl<'d> Interp<'d> {
         Ok(())
     }
 
+    /// A thread with a `process` object ended: bump the object's version so `await` re-checks.
+    fn proc_ended(&mut self, tid: usize) {
+        let Some(Value::Handle(Some(o))) = self.meta[tid].proc_obj.clone() else {
+            return;
+        };
+        let cur = match o.fields.borrow().get(1) {
+            Some(Value::Bits(b)) => b.to_i64(true).unwrap_or(0),
+            _ => return,
+        };
+        let loc = Loc {
+            root: Root::Local(o.fields.clone(), 1),
+            steps: vec![],
+        };
+        self.store(&loc, PTy::Raw(32, true), Value::Bits(BitVec::from_i64(32, cur + 1)), None);
+    }
+
     fn thread_done(&mut self, tid: usize) -> Res<()> {
         if self.meta[tid].group.is_some() {
             self.meta[tid].alive = false;
+            self.proc_ended(tid);
             self.child_finished(tid);
             return Ok(());
         }
         let Some(pi) = self.meta[tid].proc_info.clone() else {
             self.meta[tid].alive = false;
+            self.proc_ended(tid);
             return Ok(());
         };
         match pi.kind {
-            ProcKindX::Initial | ProcKindX::Final => self.meta[tid].alive = false,
+            ProcKindX::Initial | ProcKindX::Final => {
+                self.meta[tid].alive = false;
+                self.proc_ended(tid);
+            }
             ProcKindX::Always if self.finish.is_some() => self.meta[tid].alive = false,
             ProcKindX::Always => match pi.sens {
                 Some(ev) => self.arm_explicit(tid, &pi, ev)?,

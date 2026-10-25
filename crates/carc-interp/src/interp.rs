@@ -177,6 +177,10 @@ pub(crate) struct Meta<'d> {
     pub proc_key: Option<(InstId, usize)>,
     /// Position in the static schedule (scheduled mode only): `(phase, rank, unit, instance)`.
     pub sched_key: Option<(u8, u32, u32, u32)>,
+    /// The `process` object of this thread (`process::self()`), if one was made.
+    pub proc_obj: Option<Value>,
+    /// Ended by `kill` / `disable fork` rather than by finishing.
+    pub killed: bool,
 }
 
 pub(crate) struct Group {

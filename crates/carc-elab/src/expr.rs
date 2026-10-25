@@ -1157,7 +1157,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let (Some(a), Some(b)) = (e.true_value(), e.false_value()) else {
                     return self.poison(ty);
                 };
-                if !self.is_bits(ty) {
+                // An arm that calls a subroutine runs only when taken (LRM 11.4.11).
+                if !self.is_bits(ty)
+                    || crate::stmt::has_call(a)
+                    || crate::stmt::has_call(b)
+                {
                     return self.cond_aggregate(c, a, b, ty, sp);
                 }
                 // The arms of a wildcard `?:` are wildcard operands themselves.
@@ -1659,6 +1663,50 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
     }
 
+    /// `l && r`, `l || r`, `l -> r` where `r` calls a subroutine: `r` is evaluated only when `l`
+    /// does not already decide the result (LRM 11.4.7).
+    fn short_circuit(
+        &mut self,
+        op: BinaryOp,
+        l: Expression<'d>,
+        r: Expression<'d>,
+        sp: SourceSpan,
+    ) -> ValueId {
+        let a = self.expr(l);
+        let a = self.cond_bit(a);
+        let t = self.b.ty(a);
+        let res = self.b.local("$sc", t);
+        let (eval, skip, join) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
+        self.set_loc(sp);
+        // `a` true: `||` is decided; `&&` and `->` need `r`.
+        let (on_true, on_false) = if op == BinaryOp::LogicalOr {
+            (skip, eval)
+        } else {
+            (eval, skip)
+        };
+        self.b.branch(a, on_true, on_false);
+        self.b.switch_to(eval);
+        let bv = self.expr(r);
+        let bv = self.cond_bit(bv);
+        let bop = match op {
+            BinaryOp::LogicalAnd => BinOp::LogAnd,
+            BinaryOp::LogicalOr => BinOp::LogOr,
+            _ => BinOp::LogImpl,
+        };
+        let v = self.b.bin(bop, a, bv);
+        let v = self.fit(v, t);
+        self.b.write(Place::Local(res), v, WriteKind::Blocking);
+        self.b.jump(join);
+        self.b.switch_to(skip);
+        // The deciding constant: `&&` skipped is 0, `||` skipped is 1, `->` skipped is 1.
+        let k = self.b.konst(t, Const::uint(1, u64::from(op != BinaryOp::LogicalAnd)));
+        self.b.write(Place::Local(res), k, WriteKind::Blocking);
+        self.b.jump(join);
+        self.b.switch_to(join);
+        self.set_loc(sp);
+        self.b.read(Place::Local(res), t)
+    }
+
     fn binary(&mut self, e: Expression<'d>, ty: TypeId) -> ValueId {
         let sp = e.source_range();
         let (Some(op), Some(l), Some(r)) = (e.binary_op(), e.left(), e.right()) else {
@@ -1675,6 +1723,15 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             x.expr_type()
                 .is_some_and(|t| t.canonical().is_virtual_interface())
         };
+        if matches!(
+            op,
+            BinaryOp::LogicalAnd | BinaryOp::LogicalOr | BinaryOp::LogicalImplication
+        ) && crate::stmt::has_call(r)
+            && !l.expr_type().is_some_and(|t| t.canonical().is_floating())
+            && !r.expr_type().is_some_and(|t| t.canonical().is_floating())
+        {
+            return self.short_circuit(op, l, r, sp);
+        }
         let (a, b) = if is_vif(l) || is_vif(r) {
             // `vif == null`: the null side is the zero handle.
             let h = |me: &mut Self, x: Expression<'d>| {

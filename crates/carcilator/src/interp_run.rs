@@ -13,7 +13,7 @@ use carc_interp::{ExitStatus, Interp, RtOptions, XInitial};
 use carc_util::Diag;
 use carcilator_rt::context::Context;
 use carcilator_rt::driver_main::{DriverMain, apply_context, run_driver_main};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Elaborate `design`, converting a panic inside the elaborator to a located-free
 /// `%Error-CARC-INTERNAL` rather than a crash.
@@ -45,7 +45,8 @@ pub(crate) fn elaborate(
 }
 
 /// Run `d`; returns the process exit status.
-fn run(d: &carc_ir::Design, plusargs: &[String], copts: &Options) -> i32 {
+fn run(d: &carc_ir::Design, plusargs: &[String], copts: &Options, dpi: Option<&str>) -> i32 {
+    let dpi = dpi.map(str::to_owned);
     let sched = want_sched(copts);
     // Two-state types never hold X, so the initial value only matters with `--four-state`, where
     // the LRM says X; `--x-initial 0|fast` selects 0 as in Verilator.
@@ -73,6 +74,12 @@ fn run(d: &carc_ir::Design, plusargs: &[String], copts: &Options) -> i32 {
         .stack_size(1 << 30)
         .spawn(move || {
             let mut it = Interp::new(d, opts, ctx);
+            if let Some(so) = &dpi {
+                match dpi_host(so) {
+                    Ok(h) => it.set_dpi_host(h),
+                    Err(e) => return ExitStatus::Error(e),
+                }
+            }
             if sched {
                 let a = carc_analyze::analyze_design(d, Default::default());
                 let s = carc_schedule::schedule(d, &a, &carc_schedule::SchedOptions::default());
@@ -119,53 +126,37 @@ fn run(d: &carc_ir::Design, plusargs: &[String], copts: &Options) -> i32 {
     }
 }
 
-/// The single `.cpp` named by `--exe`, if it is exactly the driver's generated main. `Ok(None)`:
-/// not one (a hand-written harness); `Err`: it is one, but needs something not implemented.
-/// Where an `--exe` file is: as given, else relative to `-Mdir` (where the generated Makefile
-/// runs), else relative to the directory of the first source file (the regression driver passes
-/// `../obj_vlt/<t>/V<t>__main.cpp`, which only exists from the test's `t/` directory).
-fn resolve_exe_cpp(opts: &Options, cpp: &str) -> String {
-    if Path::new(cpp).exists() {
-        return cpp.to_owned();
-    }
-    let mut bases = vec![PathBuf::from(&opts.mdir)];
-    bases.extend(
-        opts.files
-            .iter()
-            .filter_map(|f| Path::new(f).parent().map(Path::to_path_buf)),
-    );
-    for b in bases {
-        let p = b.join(cpp);
-        if p.exists() {
-            return p.display().to_string();
-        }
-    }
-    cpp.to_owned()
+/// A [`carc_dpi::CHost`] for the shared object `so`, as an interpreter DPI host.
+fn dpi_host(so: &str) -> Result<Box<dyn carc_interp::DpiHost>, String> {
+    Ok(Box::new(carc_dpi::CHost::open(so)?))
 }
 
-fn recognise_driver_main(opts: &Options) -> Result<Option<(String, DriverMain)>, String> {
-    let [cpp] = opts.cpp_files.as_slice() else {
-        return Ok(None);
+/// Make models built on this thread load the DPI library `so` and bind `svdpi.h` to their context.
+fn install_dpi(so: Option<&str>) {
+    let Some(so) = so.map(str::to_owned) else {
+        return;
     };
-    let cpp = resolve_exe_cpp(opts, cpp);
-    let cpp = &cpp;
-    let Ok(text) = std::fs::read_to_string(cpp) else {
-        return Ok(None);
-    };
-    let Some(dm) = DriverMain::parse(&text) else {
-        return Ok(None);
-    };
-    if let Some(why) = dm.unsupported() {
-        return Err(why.to_string());
-    }
-    let abs = std::fs::canonicalize(cpp)
-        .map(|p| p.display().to_string())
-        .unwrap_or_else(|_| cpp.clone());
-    Ok(Some((abs, dm)))
+    carc_interp::model::InterpModel::install_dpi(move |ctx| {
+        carcilator_dpi::set_thread_context(Some(ctx.clone()));
+        match dpi_host(&so) {
+            Ok(h) => h,
+            Err(e) => {
+                eprintln!("%Error: {e}");
+                std::process::exit(1)
+            }
+        }
+    });
 }
 
 /// Run `d` under the driver's generated main (`dm`) through [`carc_interp::model::InterpModel`].
-fn run_driver(d: &carc_ir::Design, plusargs: &[String], copts: &Options, dm: DriverMain) -> i32 {
+fn run_driver(
+    d: &carc_ir::Design,
+    plusargs: &[String],
+    copts: &Options,
+    dm: DriverMain,
+    dpi: Option<&str>,
+) -> i32 {
+    let dpi = dpi.map(str::to_owned);
     let d: &'static carc_ir::Design = Box::leak(Box::new(d.clone()));
     let sched = want_sched(copts);
     let x_initial = if copts.flag("four-state") && !matches!(copts.x_initial.as_str(), "0" | "fast")
@@ -190,6 +181,7 @@ fn run_driver(d: &carc_ir::Design, plusargs: &[String], copts: &Options, dm: Dri
         .spawn(move || {
             let ctx = carcilator_rt::ContextRef::new();
             apply_context(&ctx, &dm, &plusargs);
+            install_dpi(dpi.as_deref());
             let mut top = carc_interp::model::InterpModel::create(&ctx, &dm.top_name, d, opts);
             if sched {
                 let a = carc_analyze::analyze_design(d, Default::default());
@@ -210,19 +202,15 @@ fn run_driver(d: &carc_ir::Design, plusargs: &[String], copts: &Options, dm: Dri
     })
 }
 
-/// The stem of the single `--exe` `.cpp` when `test_regress_rs` has a Rust port of it.
-fn ported_tb(opts: &Options) -> Option<String> {
-    let [cpp] = opts.cpp_files.as_slice() else {
-        return None;
-    };
-    let stem = Path::new(cpp).file_stem()?.to_str()?;
-    test_regress_rs::PORTED
-        .contains(&stem)
-        .then(|| stem.to_owned())
-}
-
 /// Run the Rust port `stem` of a hand-written C++ testbench against `d`.
-fn run_tb(d: &carc_ir::Design, plusargs: &[String], copts: &Options, stem: &str) -> i32 {
+fn run_tb(
+    d: &carc_ir::Design,
+    plusargs: &[String],
+    copts: &Options,
+    stem: &str,
+    dpi: Option<&str>,
+) -> i32 {
+    let dpi = dpi.map(str::to_owned);
     let d: &'static carc_ir::Design = Box::leak(Box::new(d.clone()));
     let sched = want_sched(copts);
     let rt = RtOptions {
@@ -260,6 +248,7 @@ fn run_tb(d: &carc_ir::Design, plusargs: &[String], copts: &Options, stem: &str)
                 carc_schedule::schedule(d, &a, &carc_schedule::SchedOptions::default())
             });
             carc_interp::model::InterpModel::install_scheduled(d, rt, s);
+            install_dpi(dpi.as_deref());
             let env = test_regress_rs::Env::new(args, defines, &obj_dir);
             let Some(port) = test_regress_rs::lookup::<carc_interp::model::InterpModel>(&stem)
             else {
@@ -328,38 +317,41 @@ pub fn main_interp(
     diag: &mut Diag,
 ) -> i32 {
     diag.exit_if_errors();
-    let mut driver: Option<(String, DriverMain)> = None;
-    let mut tb: Option<String> = None;
-    if opts.exe && !opts.binary && !opts.main {
-        // The regression driver's generated `<prefix>__main.cpp` is emulated; any other C++
-        // harness drives the model through the generated C++ class and cannot run here.
-        match recognise_driver_main(opts) {
-            Ok(Some(dm)) => driver = Some(dm),
-            Ok(None) if ported_tb(opts).is_some() => tb = ported_tb(opts),
-            Ok(None) => {
-                eprintln!(
-                    "%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)\n%Error: Exiting due to 1 error(s)"
-                );
-                return 1;
-            }
-            Err(why) => {
-                eprintln!(
-                    "%Error-UNSUPPORTED: --interp cannot run the generated main: {why}\n%Error: Exiting due to 1 error(s)"
-                );
-                return 1;
-            }
+    let parts = match crate::dpi_lib::classify(opts) {
+        Ok(p) => p,
+        Err(why) => {
+            eprintln!(
+                "%Error-UNSUPPORTED: --interp cannot run the generated main: {why}\n%Error: Exiting due to 1 error(s)"
+            );
+            return 1;
         }
+    };
+    let crate::dpi_lib::Parts { driver, tb, libs } = parts;
+    // The regression driver's generated `<prefix>__main.cpp` is emulated; any other C++ harness
+    // drives the model through the generated C++ class and cannot run here.
+    if opts.exe && !opts.binary && !opts.main && driver.is_none() && tb.is_none() {
+        eprintln!(
+            "%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)\n%Error: Exiting due to 1 error(s)"
+        );
+        return 1;
     }
     let Some(d) = elaborate(design, diag, opts) else {
         return 1;
     };
     diag.exit_if_errors();
+    let prefix = if opts.prefix.is_empty() {
+        crate::default_prefix(opts)
+    } else {
+        opts.prefix.clone()
+    };
+    let dpi = match crate::dpi_lib::prepare(opts, &d, &prefix, &libs) {
+        Ok(so) => so,
+        Err(e) => {
+            eprintln!("{e}\n%Error: Exiting due to 1 error(s)");
+            return 1;
+        }
+    };
     if opts.binary || driver.is_some() || tb.is_some() {
-        let prefix = if opts.prefix.is_empty() {
-            crate::default_prefix(opts)
-        } else {
-            opts.prefix.clone()
-        };
         let exe = std::env::current_exe()
             .map(|p| p.display().to_string())
             .unwrap_or_default();
@@ -367,15 +359,19 @@ pub fn main_interp(
             .map(|p| p.display().to_string())
             .unwrap_or_default();
         let mut script = format!(
-            "#!/bin/sh\nexec ${{CARC_INTERP_TIMEOUT:+timeout $CARC_INTERP_TIMEOUT}} {} --interp-run --interp-cwd {}{} \"$@\" --",
+            "#!/bin/sh\nexec ${{CARC_INTERP_TIMEOUT:+timeout $CARC_INTERP_TIMEOUT}} {} --interp-run --interp-cwd {}",
             sh_quote(&exe),
             sh_quote(&cwd),
-            driver
-                .as_ref()
-                .map(|(p, _)| format!(" --interp-driver {}", sh_quote(p)))
-                .or_else(|| tb.as_ref().map(|t| format!(" --interp-tb {}", sh_quote(t))))
-                .unwrap_or_default()
         );
+        if let Some(so) = &dpi {
+            script.push_str(&format!(" --interp-dpi {}", sh_quote(so)));
+        }
+        if let Some((p, _)) = &driver {
+            script.push_str(&format!(" --interp-driver {}", sh_quote(p)));
+        } else if let Some(t) = &tb {
+            script.push_str(&format!(" --interp-tb {}", sh_quote(t)));
+        }
+        script.push_str(" \"$@\" --");
         for a in launcher_args(args) {
             script.push(' ');
             script.push_str(&sh_quote(&a));
@@ -411,7 +407,7 @@ pub fn main_interp(
         // `-cc`/`-sc` only verilate (the C++ model is for a separate harness); nothing to run.
         return 0;
     }
-    run(&d, &[], opts)
+    run(&d, &[], opts, dpi.as_deref())
 }
 
 /// Entry for the launcher: `--interp-run [--interp-cwd D] runtime-args -- compile-args`.
@@ -422,8 +418,13 @@ pub fn main_run(args: &[String]) -> i32 {
     let mut cwd = None;
     let mut driver = None;
     let mut tb = None;
+    let mut dpi = None;
     if rest.first().map(String::as_str) == Some("--interp-cwd") && rest.len() >= 2 {
         cwd = Some(rest[1].clone());
+        rest = &rest[2..];
+    }
+    if rest.first().map(String::as_str) == Some("--interp-dpi") && rest.len() >= 2 {
+        dpi = Some(rest[1].clone());
         rest = &rest[2..];
     }
     if rest.first().map(String::as_str) == Some("--interp-driver") && rest.len() >= 2 {
@@ -475,10 +476,10 @@ pub fn main_run(args: &[String]) -> i32 {
             eprintln!("%Error: --interp-driver {p}: not a driver-generated main");
             return 1;
         };
-        return run_driver(&d, runtime, &opts, dm);
+        return run_driver(&d, runtime, &opts, dm, dpi.as_deref());
     }
     if let Some(stem) = tb {
-        return run_tb(&d, runtime, &opts, &stem);
+        return run_tb(&d, runtime, &opts, &stem, dpi.as_deref());
     }
-    run(&d, runtime, &opts)
+    run(&d, runtime, &opts, dpi.as_deref())
 }

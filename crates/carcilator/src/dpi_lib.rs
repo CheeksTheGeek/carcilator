@@ -1,0 +1,295 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! DPI-C libraries for `--interp`: sorting the `.c`/`.cpp` files on the command line, writing the
+//! `V<prefix>__Dpi.h` and `svdpi.h` the user C code includes, and compiling the user code into one
+//! shared object that `carc_dpi::CHost` loads.
+//!
+//! Verilator reads: `V3EmitCSyms.cpp:1892` (`emitDpiHdr`: the header layout, exports before imports,
+//! each sorted by name), `V3AstNodes.cpp:48-115,4414` (`dpiPrimitiveType`, `dpiArgType`: the C type
+//! of every argument), `include/verilated.mk.in:88-110` (the compile defines the user code
+//! relies on: `VERILATOR`, `VM_PREFIX_INCLUDE_DPI`).
+//! Departures: the `// DPI import at file:line` decoration comments are omitted; the user code is
+//! compiled once into a shared object instead of being linked into a C++ model.
+
+use crate::options::Options;
+use carc_ir::{ArgDir, Design, DpiC};
+use carcilator_rt::driver_main::DriverMain;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// What the `.c`/`.cpp` files on the command line are.
+#[derive(Default)]
+pub(crate) struct Parts {
+    /// The regression driver's generated main (absolute path, parsed).
+    pub driver: Option<(String, DriverMain)>,
+    /// Stem of a hand-written testbench main that `test_regress_rs` ports.
+    pub tb: Option<String>,
+    /// User DPI sources (no `main`), resolved.
+    pub libs: Vec<String>,
+}
+
+/// Where a command-line file is: as given, else relative to `-Mdir`, else relative to the
+/// directory of the first source file (the regression driver passes `../obj_vlt/<t>/...`, which
+/// only exists from the test's `t/` directory).
+pub(crate) fn resolve(opts: &Options, file: &str) -> String {
+    if Path::new(file).exists() {
+        return file.to_owned();
+    }
+    let mut bases = vec![PathBuf::from(&opts.mdir)];
+    bases.extend(
+        opts.files
+            .iter()
+            .filter_map(|f| Path::new(f).parent().map(Path::to_path_buf)),
+    );
+    for b in bases {
+        let p = b.join(file);
+        if p.exists() {
+            return p.display().to_string();
+        }
+    }
+    file.to_owned()
+}
+
+/// True when C/C++ `text` defines a function named `main`.
+fn defines_main(text: &str) -> bool {
+    let b = text.as_bytes();
+    let mut from = 0;
+    while let Some(i) = text[from..].find("main") {
+        let at = from + i;
+        from = at + 4;
+        let before_ok = at == 0 || !(b[at - 1].is_ascii_alphanumeric() || b[at - 1] == b'_');
+        let rest = text[at + 4..].trim_start();
+        if before_ok && rest.starts_with('(') {
+            // `main (` as a call is rare in a DPI file; require a type before it on the line.
+            let line_start = text[..at].rfind('\n').map_or(0, |n| n + 1);
+            if text[line_start..at].trim_start().starts_with("int") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Partition `opts.cpp_files`. `Err` is a driver-main feature that is not implemented.
+pub(crate) fn classify(opts: &Options) -> Result<Parts, String> {
+    let mut parts = Parts::default();
+    for f in &opts.cpp_files {
+        let path = resolve(opts, f);
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        if let Some(dm) = DriverMain::parse(&text) {
+            if let Some(why) = dm.unsupported() {
+                return Err(why.to_string());
+            }
+            let abs = std::fs::canonicalize(&path)
+                .map(|p| p.display().to_string())
+                .unwrap_or(path);
+            parts.driver = Some((abs, dm));
+            continue;
+        }
+        let stem = Path::new(f).file_stem().and_then(|s| s.to_str());
+        if let Some(stem) = stem
+            && test_regress_rs::PORTED.contains(&stem)
+        {
+            parts.tb = Some(stem.to_owned());
+            continue;
+        }
+        if !defines_main(&text) {
+            parts.libs.push(path);
+        }
+    }
+    Ok(parts)
+}
+
+fn base_c(c: DpiC) -> &'static str {
+    match c {
+        DpiC::Void => "void",
+        DpiC::Int { bits: 8, unsigned } => ["char", "unsigned char"][usize::from(unsigned)],
+        DpiC::Int { bits: 16, unsigned } => ["short", "unsigned short"][usize::from(unsigned)],
+        DpiC::Int { bits: 64, unsigned } => {
+            ["long long", "unsigned long long"][usize::from(unsigned)]
+        }
+        DpiC::Int { unsigned, .. } => ["int", "unsigned int"][usize::from(unsigned)],
+        DpiC::Bit => "svBit",
+        DpiC::Logic => "svLogic",
+        DpiC::BitVec => "svBitVecVal",
+        DpiC::LogicVec => "svLogicVecVal",
+        DpiC::Real => "double",
+        DpiC::ShortReal => "float",
+        DpiC::Str => "const char*",
+        DpiC::Chandle => "void*",
+        DpiC::Other => "void*",
+    }
+}
+
+/// `AstVar::dpiArgType` (`V3AstNodes.cpp:4414`): inputs by value (vectors by `const` pointer),
+/// outputs and inouts by pointer.
+fn arg_c(c: DpiC, dir: ArgDir) -> String {
+    let input = matches!(dir, ArgDir::Input);
+    let base = base_c(c);
+    match c {
+        DpiC::BitVec | DpiC::LogicVec => {
+            format!("{}{base}*", if input { "const " } else { "" })
+        }
+        _ if input => base.to_owned(),
+        _ => format!("{base}*"),
+    }
+}
+
+fn prototype(name: &str, ret: DpiC, args: &[(DpiC, ArgDir, String)]) -> String {
+    let list: Vec<String> = args
+        .iter()
+        .map(|(c, d, n)| format!("{} {n}", arg_c(*c, *d)))
+        .collect();
+    format!("extern {} {name}({});\n", base_c(ret), list.join(", "))
+}
+
+/// The text of `V<prefix>__Dpi.h`.
+pub(crate) fn dpi_header(prefix: &str, d: &Design) -> String {
+    let mut exports = BTreeMap::new();
+    for e in &d.exports {
+        let args: Vec<_> = e
+            .arg_c
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let dir = e.dirs.get(i).copied().unwrap_or(ArgDir::Input);
+                let n = e.arg_names.get(i).map_or_else(String::new, |s| s.to_string());
+                (*c, dir, if n.is_empty() { format!("x{i}") } else { n })
+            })
+            .collect();
+        exports.insert(e.c_name.to_string(), prototype(e.c_name.as_str(), e.ret_c, &args));
+    }
+    let mut imports = BTreeMap::new();
+    for im in d.imports.iter() {
+        let args: Vec<_> = im
+            .arg_c
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let dir = im.dirs.get(i).copied().unwrap_or(ArgDir::Input);
+                let n = im.arg_names.get(i).map_or_else(String::new, |s| s.to_string());
+                (*c, dir, if n.is_empty() { format!("x{i}") } else { n })
+            })
+            .collect();
+        imports.insert(im.name.to_string(), prototype(im.name.as_str(), im.ret_c, &args));
+    }
+    let guard = format!("VERILATED_{}__DPI_H_", prefix.to_uppercase());
+    let mut s = String::new();
+    s.push_str("// Verilated -*- C++ -*-\n");
+    s.push_str("// DESCRIPTION: Verilator output: Prototypes for DPI import and export functions.\n");
+    s.push_str("//\n");
+    s.push_str("// Verilator includes this file in all generated .cpp files that use DPI functions.\n");
+    s.push_str("// Manually include this file where DPI .c import functions are declared to ensure\n");
+    s.push_str("// the C functions match the expectations of the DPI imports.\n\n");
+    s.push_str(&format!("#ifndef {guard}\n#define {guard}  // guard\n\n"));
+    s.push_str("#include \"svdpi.h\"\n\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n");
+    if !exports.is_empty() {
+        s.push_str("\n// DPI EXPORTS\n");
+        exports.values().for_each(|p| s.push_str(p));
+    }
+    if !imports.is_empty() {
+        s.push_str("\n// DPI IMPORTS\n");
+        imports.values().for_each(|p| s.push_str(p));
+    }
+    s.push_str("\n#ifdef __cplusplus\n}\n#endif\n\n#endif  // guard\n");
+    s
+}
+
+const SVDPI_H: &str = include_str!("../../carcilator-dpi/include/svdpi.h");
+
+fn run_cc(cmd: &mut Command, what: &str) -> Result<(), String> {
+    let out = cmd.output().map_err(|e| format!("%Error: cannot run the C compiler for {what}: {e}"))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "%Error: compiling {what} failed:\n{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ))
+    }
+}
+
+/// Write the DPI headers into `-Mdir` and compile the user DPI code. Returns the shared object.
+pub(crate) fn prepare(
+    opts: &Options,
+    d: &Design,
+    prefix: &str,
+    libs: &[String],
+) -> Result<Option<String>, String> {
+    let mdir = Path::new(&opts.mdir);
+    let has_dpi = !d.imports.is_empty() || !d.exports.is_empty();
+    if !has_dpi && libs.is_empty() {
+        return Ok(None);
+    }
+    std::fs::create_dir_all(mdir).map_err(|e| format!("%Error: {}: {e}", mdir.display()))?;
+    let w = |name: String, text: &str| {
+        std::fs::write(mdir.join(&name), text)
+            .map_err(|e| format!("%Error: Can't write {name} in {}: {e}", mdir.display()))
+    };
+    w(format!("{prefix}__Dpi.h"), &dpi_header(prefix, d))?;
+    w("svdpi.h".to_owned(), SVDPI_H)?;
+    if libs.is_empty() && opts.ld_lib_files.is_empty() {
+        return Ok(None);
+    }
+    let mdir_abs = std::fs::canonicalize(mdir).map_err(|e| e.to_string())?;
+    let mut defs = vec![
+        "-DVERILATOR=1".to_owned(),
+        format!("-DVM_PREFIX_INCLUDE_DPI=<{prefix}__Dpi.h>"),
+        format!("-D{}", prefix.trim_start_matches('V').to_uppercase()),
+    ];
+    for f in &opts.cflags_passthrough {
+        defs.extend(f.split_whitespace().map(str::to_owned));
+    }
+    let mut objs = Vec::new();
+    for (i, src) in libs.iter().enumerate() {
+        let c_lang = Path::new(src).extension().is_some_and(|e| e == "c");
+        let o = mdir_abs.join(format!("{prefix}__dpi{i}.o"));
+        let mut cc = Command::new(if c_lang { "cc" } else { "c++" });
+        cc.args(["-c", "-fPIC", "-w", "-O1", "-I"])
+            .arg(&mdir_abs)
+            .args(&defs)
+            .arg(src)
+            .arg("-o")
+            .arg(&o);
+        run_cc(&mut cc, src)?;
+        objs.push(o);
+    }
+    let so = mdir_abs.join(format!("{prefix}__dpi.so"));
+    let mut ld = Command::new("c++");
+    ld.args(["-shared", "-fPIC", "-o"]).arg(&so).args(&objs);
+    for f in &opts.ld_lib_files {
+        let p = resolve(opts, f);
+        let p = std::fs::canonicalize(&p).map_or(p, |a| a.display().to_string());
+        if p.ends_with(".a") {
+            ld.args(["-Wl,--whole-archive", &p, "-Wl,--no-whole-archive"]);
+        } else {
+            ld.arg(p);
+        }
+    }
+    for f in &opts.ldflags {
+        ld.args(f.split_whitespace());
+    }
+    run_cc(&mut ld, "the DPI library link")?;
+    Ok(Some(so.display().to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn main_detection() {
+        assert!(defines_main("#include <x>\nint main(int argc, char** argv) {}"));
+        assert!(!defines_main("int dpii_main_helper(int x);\nvoid domain(void);"));
+        assert!(!defines_main("int dpii_string(const char* s) { return 0; }"));
+    }
+
+    #[test]
+    fn arg_types() {
+        assert_eq!(arg_c(DpiC::Int { bits: 8, unsigned: false }, ArgDir::Output), "char*");
+        assert_eq!(arg_c(DpiC::BitVec, ArgDir::Input), "const svBitVecVal*");
+        assert_eq!(arg_c(DpiC::Str, ArgDir::Inout), "const char**");
+        assert_eq!(arg_c(DpiC::Chandle, ArgDir::Output), "void**");
+    }
+}

@@ -49,6 +49,7 @@ node_module_field! {
     module_lifetime, set_module_lifetime, lifetime: VLifetime;
     module_timeunit, set_module_timeunit, timeunit: VTimescale;
     mod_public, set_mod_public, mod_public: bool;
+    module_verilator_lib, set_module_verilator_lib, verilator_lib: bool;
     mod_trace, set_mod_trace, mod_trace: bool;
     module_dead, set_module_dead, dead: bool;
     module_recursive, set_module_recursive, recursive: bool;

@@ -15,6 +15,7 @@
 pub mod context;
 pub mod eval_loop;
 pub mod fmt;
+pub mod main_support;
 pub mod model;
 pub mod ops;
 pub mod rand;

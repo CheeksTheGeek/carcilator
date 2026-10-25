@@ -1209,3 +1209,22 @@ impl Ast {
         self.add_op1p(sentreep, nodep);
     }
 }
+
+impl Ast {
+    /// `AstNodeProcedure::isSuspendable()`.
+    pub fn node_procedure_suspendable(&self, id: NodeId) -> bool {
+        match self.kind(id) {
+            NodeKind::Always => self.always_data(id).suspendable,
+            NodeKind::AlwaysObserved => self.always_observed_data(id).suspendable,
+            NodeKind::AlwaysPost => self.always_post_data(id).suspendable,
+            NodeKind::AlwaysPostponed => self.always_postponed_data(id).suspendable,
+            NodeKind::AlwaysPre => self.always_pre_data(id).suspendable,
+            NodeKind::AlwaysReactive => self.always_reactive_data(id).suspendable,
+            NodeKind::Final => self.final_data(id).suspendable,
+            NodeKind::Initial => self.initial_data(id).suspendable,
+            NodeKind::InitialAutomatic => self.initial_automatic_data(id).suspendable,
+            NodeKind::InitialStatic => self.initial_static_data(id).suspendable,
+            k => panic!("node_procedure_suspendable on {k:?}"),
+        }
+    }
+}

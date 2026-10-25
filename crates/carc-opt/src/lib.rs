@@ -182,6 +182,15 @@ fn pipeline(opts: &Options) -> Vec<Box<dyn Pass>> {
     v
 }
 
+/// Run one pass; when it changed the body, drop orphaned values so the body stays verifiable.
+fn run_pass(p: &dyn Pass, body: &mut Body, cx: &Cx, stats: &mut Stats) -> bool {
+    let changed = p.run(body, cx, stats);
+    if changed {
+        util::compact_values(body);
+    }
+    changed
+}
+
 /// Run the pipeline on one body to a fixpoint.
 pub fn optimize_body(
     body: &mut Body,
@@ -199,7 +208,7 @@ pub fn optimize_body(
         stats.iterations += 1;
         let mut changed = false;
         for p in passes {
-            changed |= p.run(body, &cx, &mut stats);
+            changed |= run_pass(p.as_ref(), body, &cx, &mut stats);
         }
         if !changed {
             break;
@@ -380,7 +389,7 @@ fn run_verified(
                 info,
                 opts,
             };
-            changed |= p.run(&mut body, &cx, &mut stats);
+            changed |= run_pass(p.as_ref(), &mut body, &cx, &mut stats);
             d.defs[di].bodies[bi] = body;
             if let Err(e) = verify(d) {
                 panic!(

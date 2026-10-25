@@ -450,7 +450,7 @@ impl Gen<'_, '_> {
 }
 
 /// Build the design for (structure seed, input seed).
-fn build(sseed: u64, iseed: u64) -> Design {
+pub fn build(sseed: u64, iseed: u64) -> Design {
     let mut sr = Rng::new(sseed);
     let mut ir = Rng::new(iseed ^ 0xABCD_EF01);
     module(|d, def| {

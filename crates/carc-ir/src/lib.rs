@@ -7,6 +7,9 @@
 //! * [`builder`]: construct bodies; [`print`]: stable text form; [`verify`]: well-formedness checks.
 #![forbid(unsafe_code)]
 
+#[doc(hidden)]
+pub use serde;
+
 pub mod body;
 pub mod builder;
 pub mod design;

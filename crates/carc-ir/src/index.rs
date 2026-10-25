@@ -21,6 +21,16 @@ macro_rules! define_id {
         $(#[$m])*
         #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub struct $name(pub u32);
+        impl $crate::serde::Serialize for $name {
+            fn serialize<S: $crate::serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                s.serialize_u32(self.0)
+            }
+        }
+        impl<'de> $crate::serde::Deserialize<'de> for $name {
+            fn deserialize<D: $crate::serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                Ok($name(<u32 as $crate::serde::Deserialize>::deserialize(d)?))
+            }
+        }
         impl $crate::index::Idx for $name {
             #[inline]
             fn new(i: usize) -> Self {
@@ -60,6 +70,20 @@ impl<I: Idx, T> Default for IndexVec<I, T> {
 impl<I: Idx, T: fmt::Debug> fmt::Debug for IndexVec<I, T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list().entries(self.raw.iter()).finish()
+    }
+}
+
+impl<I: Idx, T: serde::Serialize> serde::Serialize for IndexVec<I, T> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        self.raw.serialize(s)
+    }
+}
+impl<'de, I: Idx, T: serde::Deserialize<'de>> serde::Deserialize<'de> for IndexVec<I, T> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(Self {
+            raw: Vec::<T>::deserialize(d)?,
+            _m: PhantomData,
+        })
     }
 }
 

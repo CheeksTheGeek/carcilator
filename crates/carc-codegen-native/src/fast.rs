@@ -242,6 +242,12 @@ pub(crate) struct Fast<'a> {
     /// (instance prefix, variable, width): no shadow field, no commit pass. Valid only when no
     /// other clocked unit reads the variable in the same evaluation (decided by the caller).
     direct: Vec<(String, usize, u32)>,
+    /// Direct targets of a straight-line unit written once, whole and unconditionally: the value
+    /// is stored into the field right after the last operation that reads the variable, so no
+    /// local (and no register pressure from hundreds of pending values) is needed.
+    sunk: std::collections::HashSet<(String, usize)>,
+    /// Operation index -> sunk targets stored after that operation.
+    sink_at: HashMap<usize, Vec<(String, usize)>>,
 }
 
 fn dname(pre: &str, v: usize) -> String {
@@ -282,6 +288,54 @@ impl<'a> Fast<'a> {
             k4: std::collections::HashSet::new(),
             warn_ok: false,
             direct: Vec::new(),
+            sunk: std::collections::HashSet::new(),
+            sink_at: HashMap::new(),
+        }
+    }
+
+    /// Decide which direct targets of the straight-line operation list `ops` can be stored in
+    /// place (see `sunk`). Reads of other variables are unaffected; a variable that is read after
+    /// its write, written twice or partially keeps its local.
+    fn plan_sink(&mut self, ops: &[ValueId]) {
+        if self.direct.is_empty() {
+            return;
+        }
+        let mut write_at: HashMap<(String, usize), Option<usize>> = HashMap::new();
+        let mut last_read: HashMap<(String, usize), usize> = HashMap::new();
+        for (j, v) in ops.iter().enumerate() {
+            match &self.body.values[*v].op {
+                Op::Read(p) => {
+                    if let Ok(l) = self.resolve(p)
+                        && let Root::Field(pre, x, _) = l.root
+                    {
+                        last_read.insert((pre, x), j);
+                    }
+                }
+                Op::Write { place, kind, .. } => {
+                    let Ok(l) = self.resolve(place) else { continue };
+                    let Root::Field(pre, x, _) = l.root else { continue };
+                    let whole = matches!(l.off, Off::Const(0)) && l.w == l.root_w;
+                    let nba = matches!(kind, WriteKind::NonBlocking { delay: None });
+                    let e = write_at.entry((pre, x)).or_insert(None);
+                    // a second write, or a partial / blocking one, disqualifies
+                    *e = if e.is_none() && whole && nba {
+                        Some(j)
+                    } else {
+                        Some(usize::MAX)
+                    };
+                }
+                _ => {}
+            }
+        }
+        for (pre, x, _) in self.direct.clone() {
+            let key = (pre.clone(), x);
+            if let Some(Some(w)) = write_at.get(&key)
+                && *w != usize::MAX
+            {
+                let at = last_read.get(&key).copied().map_or(*w, |r| r.max(*w));
+                self.sunk.insert(key.clone());
+                self.sink_at.entry(at).or_default().push(key);
+            }
         }
     }
 
@@ -300,6 +354,9 @@ impl<'a> Fast<'a> {
     /// Store the direct non-blocking locals back (before every return of a unit).
     fn write_back(&mut self) {
         for (pre, v, _) in &self.direct {
+            if self.sunk.contains(&(pre.clone(), *v)) {
+                continue;
+            }
             let _ = writeln!(self.out, "{pre}.v{v} = {};", dname(pre, *v));
         }
     }
@@ -582,8 +639,10 @@ impl<'a> Fast<'a> {
                 after.push_str("k.static_dirty = true;\n");
             }
         }
+        let sunk = matches!(&l.root, Root::Field(pre, v, _) if self.sunk.contains(&(pre.clone(), *v)));
         let stmt = match &l.off {
             Off::Never => String::new(),
+            Off::Const(_) if sunk => format!("let {x} = {nv};\n"),
             Off::Const(o) if *o == 0 && l.w == rw => format!("{x} = {nv};\n"),
             Off::Const(o) if *o >= 0 && (*o as u64) + u64::from(l.w) <= u64::from(rw) => {
                 let m = mask_u128(!0, l.w) << o;
@@ -1242,11 +1301,17 @@ impl<'a> Fast<'a> {
             self.st,
             self.def.index()
         );
+        if !self.multi {
+            self.plan_sink(&body.blocks[entry].ops);
+        }
         for (id, l) in body.locals.iter_enumerated() {
             let (w, _) = w_of(self.d, l.ty)?;
             let _ = writeln!(text, "let mut l{}: {} = 0;", id.index(), ty(w));
         }
         for (pre, v, w) in &self.direct {
+            if self.sunk.contains(&(pre.clone(), *v)) {
+                continue;
+            }
             let _ = writeln!(text, "let mut {}: {} = {pre}.v{v};", dname(pre, *v), ty(*w));
         }
         if self.multi {
@@ -1278,9 +1343,14 @@ impl<'a> Fast<'a> {
             self.out.push_str("_ => unreachable!(),\n} }\n");
         } else {
             let blk = &body.blocks[entry];
-            for v in &blk.ops {
+            for (j, v) in blk.ops.iter().enumerate() {
                 self.emit_op(*v, &body.values[*v])?;
                 ops += 1;
+                if let Some(ts) = self.sink_at.get(&j) {
+                    for (pre, x) in ts {
+                        let _ = writeln!(self.out, "{pre}.v{x} = {};", dname(pre, *x));
+                    }
+                }
             }
             self.emit_term(blk, mode)?;
         }

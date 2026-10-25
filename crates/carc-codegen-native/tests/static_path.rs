@@ -284,6 +284,50 @@ endmodule
     assert!(last_static_units() > 0, "static path not taken");
 }
 
+/// Non-blocking targets stored in place right after their last read: swaps, rotations, a target
+/// read after its own write in program order (it must still see the old value), a partial write
+/// and a variable written twice. Static path taken and output equal to the interpreter.
+#[test]
+fn in_place_nba_stores_keep_old_values() {
+    let src = r#"
+module top;
+  logic clk = 0;
+  logic [7:0] a = 1, b = 2, c = 3, d = 4, e = 5, f = 0, g = 9;
+  logic [7:0] h = 0;
+  always_ff @(posedge clk) begin
+    a <= b;
+    b <= a;
+    c <= d + a;
+    d <= e ^ c;
+    e <= c + 8'd1;
+    f <= a + b + f;
+    f[0] <= ~f[1];
+    g <= g + 8'd1;
+    g <= g + 8'd2;
+    h <= a ^ b ^ c ^ d ^ e ^ f ^ g;
+  end
+  integer i;
+  always #1 clk = ~clk;
+  initial begin
+    for (i = 0; i < 40; i++) begin
+      @(posedge clk);
+      #0 $display("%h %h %h %h %h %h %h %h", a, b, c, d, e, f, g, h);
+    end
+    $finish;
+  end
+endmodule
+"#;
+    let dir = tmp();
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("inplace.sv");
+    std::fs::write(&path, src).unwrap();
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "inplace");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(last_static_units() > 0, "static path not taken");
+}
+
 /// Grouped crates (one per `defs_per_group` Definitions, children first, plus a shared helper
 /// crate) must build and behave exactly as the single-crate layout and the interpreter.
 #[test]

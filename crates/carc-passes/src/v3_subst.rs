@@ -16,14 +16,15 @@
 //! * `V3Const::constifyEditCpp` is the identity placeholder in `v3_const.rs` (lane p4-const):
 //!   the `simplify()` folds and the CFunc-level `fConstEager` fold are missing.
 //! * `Var::noSubst` / `Var::substConstOnly` are not printed by Verilator's tree dump, so a
-//!   tree loaded from a dump never carries them; the tests chain V3Premit and V3Expand in
-//!   process (which set them) instead of starting from a dump.
+//!   tree loaded from a dump never carries them: every dump-based test runs with both false and
+//!   the `isSubstitutable` `noSubst` gate and the `substConstOnly` gate are NOT exercised (the
+//!   designs that match strictly do not depend on them). `constPoolEntry` does round-trip
+//!   (`[CONSTPOOL]`).
 //! * `iterateSubtreeReturnEdits` is emulated by re-reading the operand from its parent.
 
 use std::collections::HashMap;
 
 use carc_ast::{Ast, NodeId, NodeKind, VVarType, Visitor};
-use carc_util::FileLineId;
 
 use crate::Ctx;
 use crate::late_util::{dtype_table, is_pure, new_c_cast_from, new_const_sized_edata, op_named};
@@ -616,6 +617,3 @@ pub fn subst_all(ast: &mut Ast, netlist: NodeId, ctx: &mut Ctx) {
         ctx.diag.stats.add_sum(name, n as f64);
     }
 }
-
-#[allow(unused)]
-fn _unused(_: FileLineId) {}

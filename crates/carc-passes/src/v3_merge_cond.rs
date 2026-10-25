@@ -20,7 +20,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
-use carc_ast::{Ast, NodeId, NodeKind, VAccess, VBasicDTypeKwd, VBranchPred, VVarType, Visitor};
+use carc_ast::{Ast, NodeId, NodeKind, VBasicDTypeKwd, VBranchPred, VVarType, Visitor};
 
 use crate::Ctx;
 use crate::late_util::{ccall_funcp, dtype_table, is_pure, op_named};
@@ -80,7 +80,8 @@ impl StmtProperties {
 
 type PropMap = HashMap<NodeId, StmtProperties>;
 
-/// `AstVar::isSigPublic()` (V3AstNodes.cpp:4610).
+/// Local re-implementation of `AstVar::isSigPublic()` (V3AstNodes.cpp:4610); `allPublic()` is
+/// passed in because the option set is not reachable from the AST.
 fn is_sig_public(ast: &Ast, varp: NodeId, all_public: bool) -> bool {
     let d = ast.var_data(varp);
     (d.sig_public || (all_public && !d.var_type.is_temp() && d.var_type != VVarType::GENVAR))
@@ -1171,6 +1172,3 @@ pub fn merge_all(ast: &mut Ast, netlist: NodeId, ctx: &mut Ctx) {
         ctx.diag.stats.add_sum(name, n);
     }
 }
-
-#[allow(unused)]
-fn _unused(_: VAccess) {}

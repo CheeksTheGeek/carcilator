@@ -326,6 +326,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 };
                 if let Some(t) = common {
                     if self.is_bits(self.b.ty(v)) {
+                        // Keep the item's own four-state-ness: wildcard bits must survive.
+                        let (vf, ti) = (self.b.info(v).four_state, self.b.types().bits_info(t));
+                        let t = match ti {
+                            Some(ti) => self.b.types().bits(ti.width, ti.signed, vf),
+                            None => t,
+                        };
                         v = self.convert_as(v, t);
                     }
                 }

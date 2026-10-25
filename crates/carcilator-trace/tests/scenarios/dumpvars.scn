@@ -1,0 +1,37 @@
+# dumpvars filtering: only signals under top.a (level 1) and the exact scope top.b.c are traced.
+timeunit 1ns
+timeres 1ps
+dumpvars 1 top.a
+dumpvars 1 top.b.c
+codes 6
+push top module 0 0
+decl 1 t bit 0 0 -1 var none logic 0
+push a module 0 0
+decl 2 x bus 3 0 -1 var none logic 0
+push deep module 0 0
+decl 3 hidden bit 0 0 -1 var none logic 0
+pop
+pop
+push b module 0 0
+decl 4 y bus 3 0 -1 var none logic 0
+push c module 0 0
+decl 5 z bus 7 0 -1 var none logic 0
+decl 6 w bit 0 0 -1 var none logic 0
+pop
+pop
+pop
+dump 0
+v 1 0
+v 2 1
+v 3 0
+v 4 2
+v 5 3
+v 6 1
+dump 7
+v 1 1
+v 2 2
+v 3 1
+v 4 3
+v 5 4
+v 6 0
+close

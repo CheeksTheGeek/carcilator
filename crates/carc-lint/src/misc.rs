@@ -81,6 +81,12 @@ fn has_jump_delay(l: Statement<'_>) -> bool {
             {
                 found = true;
             }
+            // V3LinkJump.cpp:635-645 adds a jump to the end of the loop after `$finish`.
+            if e.kind() == ExpressionKind::Call
+                && e.call_subroutine_name().is_some_and(|n| n == "$finish")
+            {
+                found = true;
+            }
             if e.assignment_timing().is_some() {
                 found = true;
             }

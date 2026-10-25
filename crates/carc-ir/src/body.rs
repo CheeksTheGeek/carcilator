@@ -29,8 +29,7 @@ define_id!(
 );
 
 /// A defining op with its type.
-#[derive(serde::Serialize, serde::Deserialize)]
-#[derive(Clone, PartialEq, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Debug)]
 pub struct ValueDef {
     /// Result type (`Void` for effect-only ops).
     pub ty: TypeId,
@@ -41,8 +40,7 @@ pub struct ValueDef {
 }
 
 /// Direction of a function/task argument local.
-#[derive(serde::Serialize, serde::Deserialize)]
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum ArgDir {
     Input,
     Output,
@@ -51,8 +49,7 @@ pub enum ArgDir {
 }
 
 /// A body-local place.
-#[derive(serde::Serialize, serde::Deserialize)]
-#[derive(Clone, PartialEq, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Debug)]
 pub struct Local {
     /// Name (for printing).
     pub name: Symbol,
@@ -63,8 +60,7 @@ pub struct Local {
 }
 
 /// A basic block: ops in order, then a terminator.
-#[derive(serde::Serialize, serde::Deserialize)]
-#[derive(Clone, PartialEq, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Debug)]
 pub struct Block {
     /// Op results in execution order.
     pub ops: Vec<ValueId>,
@@ -75,8 +71,7 @@ pub struct Block {
 }
 
 /// A CFG.
-#[derive(serde::Serialize, serde::Deserialize)]
-#[derive(Clone, PartialEq, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Debug)]
 pub struct Body {
     /// Blocks.
     pub blocks: IndexVec<BlockId, Block>,
@@ -102,8 +97,7 @@ impl Body {
 }
 
 /// How `x`/`z` conditions branch.
-#[derive(serde::Serialize, serde::Deserialize)]
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum XBranch {
     /// LRM: an unknown condition takes the else branch.
     Else,
@@ -112,8 +106,7 @@ pub enum XBranch {
 }
 
 /// `case` flavours.
-#[derive(serde::Serialize, serde::Deserialize)]
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum CaseMode {
     /// `case`: `===`.
     Case,
@@ -126,8 +119,7 @@ pub enum CaseMode {
 }
 
 /// unique/priority qualifiers.
-#[derive(serde::Serialize, serde::Deserialize)]
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum UniqPrio {
     None,
     Unique,
@@ -136,8 +128,7 @@ pub enum UniqPrio {
 }
 
 /// One item of a case label.
-#[derive(serde::Serialize, serde::Deserialize)]
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum CaseItem {
     /// Match against a value.
     Value(ValueId),
@@ -146,16 +137,14 @@ pub enum CaseItem {
 }
 
 /// All items of one `case` arm (`a, b, c:`).
-#[derive(serde::Serialize, serde::Deserialize)]
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq, Hash, Debug)]
 pub struct CaseLabel {
     /// Items; the arm matches if any item matches.
     pub items: Vec<CaseItem>,
 }
 
 /// `fork ... join` flavours.
-#[derive(serde::Serialize, serde::Deserialize)]
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum JoinKind {
     Join,
     JoinAny,
@@ -163,8 +152,7 @@ pub enum JoinKind {
 }
 
 /// What `disable` kills.
-#[derive(serde::Serialize, serde::Deserialize)]
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Target {
     /// All forked children of the current thread (`disable fork`).
     ForkChildren,
@@ -175,16 +163,14 @@ pub enum Target {
 }
 
 /// `$finish`/`$stop` as terminators.
-#[derive(serde::Serialize, serde::Deserialize)]
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum FinishKind {
     Finish(u8),
     Stop(u8),
 }
 
 /// Immediate assertion flavours.
-#[derive(serde::Serialize, serde::Deserialize)]
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum AssertKind {
     Assert,
     Assume,
@@ -192,8 +178,7 @@ pub enum AssertKind {
 }
 
 /// Block terminators.
-#[derive(serde::Serialize, serde::Deserialize)]
-#[derive(Clone, PartialEq, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Debug)]
 pub enum Terminator {
     /// Unconditional.
     Jump(BlockId),

@@ -352,6 +352,104 @@ fn doc_attr(c: &Class) -> String {
     s
 }
 
+/// Opaque names that have a real, hand-written definition in `attr.rs` / `number.rs`
+/// instead of a generated `struct X(pub u32)` placeholder.
+const REAL_TYPES: &[&str] = &[
+    "VBasicTypeKey",
+    "VNumRange",
+    "V3Number",
+    "VBasicDTypeKwd",
+    "VTimescale",
+];
+
+/// Members the spec extractor does not list (BasicDType::m, V3AstNodeDType.h).
+const EXTRA_FIELDS: &[(&str, &str, &str)] = &[
+    ("BasicDType", "keyword", "VBasicDTypeKwd"),
+    ("BasicDType", "nrange", "VNumRange"),
+];
+
+/// `NodeData` enum, its constructors/visitors and the per-kind `Ast::<kind>_data` accessors.
+fn gen_node_data(out: &mut String, classes: &[Class], leaves: &[usize]) {
+    out.push_str("/// Per-node payload, one boxed `<Kind>Data` per concrete kind.\n#[derive(Clone, Debug, PartialEq)]\npub enum NodeData {\n    /// Freed slot.\n    Deleted,\n");
+    for &l in leaves {
+        let n = &classes[l].name;
+        let _ = writeln!(out, "    {n}(Box<{n}Data>),");
+    }
+    out.push_str("}\n\nimpl NodeData {\n    /// Default payload for `kind`.\n    pub fn new(kind: NodeKind) -> NodeData {\n        match kind {\n            NodeKind::Deleted => NodeData::Deleted,\n");
+    for &l in leaves {
+        let n = &classes[l].name;
+        let _ = writeln!(
+            out,
+            "            NodeKind::{n} => NodeData::{n}(Box::default()),"
+        );
+    }
+    out.push_str("        }\n    }\n\n    /// Kind this payload belongs to.\n    pub fn kind(&self) -> NodeKind {\n        match self {\n            NodeData::Deleted => NodeKind::Deleted,\n");
+    for &l in leaves {
+        let n = &classes[l].name;
+        let _ = writeln!(out, "            NodeData::{n}(_) => NodeKind::{n},");
+    }
+    out.push_str("        }\n    }\n\n");
+    // ptr visitors
+    out.push_str("    /// Call `f(name, target)` for every set non-owning `ptr` link.\n    pub fn for_each_ptr(&self, f: &mut dyn FnMut(&'static str, NodeId)) {\n        match self {\n");
+    let mut mut_arms = String::new();
+    for &l in leaves {
+        let n = &classes[l].name;
+        let mut ref_body = String::new();
+        let mut mut_body = String::new();
+        for &a in &chain(classes, l) {
+            for p in &classes[a].ptrs {
+                let id = rust_ident(&p.name);
+                if p.arity == "List" {
+                    let _ = write!(ref_body, "for t in &d.{id} {{ f({}, *t); }} ", q(&p.name));
+                    let _ = write!(mut_body, "for t in &mut d.{id} {{ f(t); }} ");
+                } else {
+                    let _ = write!(
+                        ref_body,
+                        "if let Some(t) = d.{id} {{ f({}, t); }} ",
+                        q(&p.name)
+                    );
+                    let _ = write!(mut_body, "if let Some(t) = &mut d.{id} {{ f(t); }} ");
+                }
+            }
+        }
+        if ref_body.is_empty() {
+            continue;
+        }
+        let _ = writeln!(out, "            NodeData::{n}(d) => {{ {ref_body}}}");
+        let _ = writeln!(mut_arms, "            NodeData::{n}(d) => {{ {mut_body}}}");
+    }
+    out.push_str("            _ => {}\n        }\n    }\n\n");
+    out.push_str("    /// Call `f` on every set `ptr` link, allowing retargeting.\n    pub fn for_each_ptr_mut(&mut self, f: &mut dyn FnMut(&mut NodeId)) {\n        match self {\n");
+    out.push_str(&mut_arms);
+    out.push_str("            _ => {}\n        }\n    }\n\n");
+    // name
+    out.push_str("    /// The `name: String` member, for kinds that have one.\n    pub fn name(&self) -> Option<&str> {\n        match self {\n");
+    for &l in leaves {
+        let n = &classes[l].name;
+        let has = chain(classes, l).iter().any(|&a| {
+            classes[a]
+                .fields
+                .iter()
+                .any(|f| f.name == "name" && f.rust == "String")
+        });
+        if has {
+            let _ = writeln!(out, "            NodeData::{n}(d) => Some(&d.name),");
+        }
+    }
+    out.push_str("            _ => None,\n        }\n    }\n}\n\n");
+    // accessors
+    out.push_str("impl Ast {\n");
+    for &l in leaves {
+        let n = &classes[l].name;
+        let s = snake(n);
+        let _ = writeln!(
+            out,
+            "    /// Payload of a `{n}` node; panics on a kind mismatch.\n    pub fn {s}_data(&self, id: NodeId) -> &{n}Data {{\n        match &self.data[id.index()] {{\n            NodeData::{n}(d) => d,\n            o => panic!(\"expected {n}, got {{:?}}\", o.kind()),\n        }}\n    }}\n\n    /// Mutable payload of a `{n}` node; panics on a kind mismatch.\n    pub fn {s}_data_mut(&mut self, id: NodeId) -> &mut {n}Data {{\n        match &mut self.data[id.index()] {{\n            NodeData::{n}(d) => d,\n            o => panic!(\"expected {n}, got {{:?}}\", o.kind()),\n        }}\n    }}\n"
+        );
+    }
+    out.push_str("}\n");
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=nodes.spec");
     println!("cargo:rerun-if-changed=build.rs");
@@ -563,6 +661,9 @@ fn finish(mut classes: Vec<Class>, opaque: Vec<String>) {
     // ---- data
     let mut data = String::new();
     for o in &opaque {
+        if REAL_TYPES.contains(&o.as_str()) {
+            continue;
+        }
         let _ = writeln!(
             data,
             "/// Placeholder for the Verilator value type `{o}` (an enum/small class with no Rust definition yet).\n#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]\npub struct {o}(pub u32);\n"
@@ -600,8 +701,17 @@ fn finish(mut classes: Vec<Class>, opaque: Vec<String>) {
                 );
             }
         }
+        for (cls, name, ty) in EXTRA_FIELDS {
+            if *cls == c.name {
+                let _ = writeln!(
+                    data,
+                    "    /// Member not in nodes.spec (C++ nested `m` struct).\n    pub {name}: {ty},"
+                );
+            }
+        }
         data.push_str("}\n\n");
     }
+    gen_node_data(&mut data, &classes, &leaves);
 
     // ---- visitor
     let mut vis = String::new();

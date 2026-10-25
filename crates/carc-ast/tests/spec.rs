@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
 use carc_ast::*;
+use carc_util::FileLineId;
 use std::collections::HashMap;
 
 type Golden = (usize, Vec<(u16, String)>, HashMap<String, (u16, u16)>);
@@ -222,8 +223,8 @@ impl Visitor for Seen {
 #[test]
 fn visitor_default_chain() {
     let mut ast = Ast::new();
-    let add = ast.new_node(NodeKind::Add);
-    let var = ast.new_node(NodeKind::Var);
+    let add = ast.new_node(NodeKind::Add, FileLineId::NONE);
+    let var = ast.new_node(NodeKind::Var, FileLineId::NONE);
     let mut v = Seen(Vec::new());
     ast.accept(&mut v, add);
     ast.accept(&mut v, var); // default chain ends in visit_node (iterate_children)
@@ -244,8 +245,8 @@ impl Visitor for Leaf {
 #[test]
 fn visitor_leaf_override_and_chain_order() {
     let mut ast = Ast::new();
-    let add = ast.new_node(NodeKind::Add);
-    let sub = ast.new_node(NodeKind::Sub);
+    let add = ast.new_node(NodeKind::Add, FileLineId::NONE);
+    let sub = ast.new_node(NodeKind::Sub, FileLineId::NONE);
     let mut v = Leaf(Vec::new());
     ast.accept(&mut v, add);
     ast.accept(&mut v, sub);

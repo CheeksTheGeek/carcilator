@@ -192,6 +192,29 @@ impl VVarType {
     pub fn is_param(self) -> bool {
         self == VVarType::GPARAM || self == VVarType::LPARAM
     }
+    /// `isSignal()` (V3AstAttr.h:2421).
+    pub fn is_signal(self) -> bool {
+        use VVarType as V;
+        matches!(
+            self,
+            V::WIRE
+                | V::WREAL
+                | V::TRIWIRE
+                | V::TRI0
+                | V::TRI1
+                | V::PORT
+                | V::SUPPLY0
+                | V::SUPPLY1
+                | V::VAR
+                | V::TRIOR
+                | V::TRIAND
+        )
+    }
+    /// `isTemp()` (V3AstAttr.h:2442).
+    pub fn is_temp(self) -> bool {
+        use VVarType as V;
+        matches!(self, V::BLOCKTEMP | V::MODULETEMP | V::STMTTEMP | V::XTEMP)
+    }
 }
 
 /// V3Options.h:96 `VTimescale`. The default is `NONE`, not the first enumerator.

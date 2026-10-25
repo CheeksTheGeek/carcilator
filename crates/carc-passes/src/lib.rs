@@ -18,6 +18,7 @@ pub mod v3_cast;
 pub mod v3_cctors;
 pub mod v3_const;
 pub mod v3_depth;
+pub mod v3_variableorder;
 
 /// Verilator's global state, threaded explicitly through every pass.
 pub struct Ctx {

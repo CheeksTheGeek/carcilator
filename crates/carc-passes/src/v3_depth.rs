@@ -37,9 +37,7 @@ impl DepthVisitor {
         let name = self.temp_names.get_node(ast, Some(nodep));
         let dtypep = ast.dtype(nodep).expect("expression without dtype");
         let varp = new_var(ast, fl, VVarType::STMTTEMP, &name, dtypep);
-        let cfuncp = self
-            .cfuncp
-            .expect("Deep expression not under a function");
+        let cfuncp = self.cfuncp.expect("Deep expression not under a function");
         ast.add_op(cfuncp, 2, varp); // addVarsp
         // Replace node tree with reference to var
         let newp = new_var_ref(ast, fl, varp, VAccess::READ);
@@ -113,7 +111,8 @@ impl Visitor for DepthVisitor {
             && i64::from(self.maxdepth - self.depth) > self.comp_limit_parens
             && !ast
                 .back(nodep)
-                .is_some_and(|b| ast.kind(b).is_node_stmt()) // Not much point if we're about to use it
+                .is_some_and(|b| ast.kind(b).is_node_stmt())
+        // Not much point if we're about to use it
         {
             self.maxdepth = self.depth;
             self.create_deep_temp(ast, nodep);

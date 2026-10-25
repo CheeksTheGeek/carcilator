@@ -21,15 +21,15 @@
 use std::collections::BTreeMap;
 
 use carc_ast::{
-    Ast, NodeId, NodeKind, VAccess, VBranchPred, VCStmtType, VSelfPointerText,
-    VSystemCSectionType, Visitor,
+    Ast, NodeId, NodeKind, VAccess, VBranchPred, VCStmtType, VSelfPointerText, VSystemCSectionType,
+    Visitor,
 };
 use carc_util::FileLineId;
 
 use crate::Ctx;
 use crate::late_util::{
-    dtype_set_void, dtype_table, make_stmt, new_assign, new_cfunc, new_const_u32,
-    new_const_widthed, new_cstmt, new_ccall, new_if, new_var_ref, op_named,
+    dtype_set_void, dtype_table, make_stmt, new_assign, new_ccall, new_cfunc, new_const_u32,
+    new_const_widthed, new_cstmt, new_if, new_var_ref, op_named,
 };
 
 /// V3CCtors.cpp:31 `VCtorType`.
@@ -232,7 +232,11 @@ impl Visitor for CCtorsVisitor {
             netlist,
             nodep,
             "_ctor_var_reset",
-            if is_class { VCtorType::Class } else { VCtorType::Module },
+            if is_class {
+                VCtorType::Class
+            } else {
+                VCtorType::Module
+            },
             self.opts,
         );
         self.var_resetp = Some(var_reset);
@@ -251,7 +255,10 @@ impl Visitor for CCtorsVisitor {
             while let Some(np) = cur {
                 let nextp = ast.next(np);
                 if ast.kind(np).is_node_cover_decl() {
-                    assert!(!is_class, "NodeCoverDecl should be in class's package, not class itself");
+                    assert!(
+                        !is_class,
+                        "NodeCoverDecl should be in class's package, not class itself"
+                    );
                     let coverp = ast.unlink_fr_back_nolink(np);
                     configure_coverage.add(ast, netlist, coverp);
                 }
@@ -261,13 +268,7 @@ impl Visitor for CCtorsVisitor {
         }
         if is_class {
             let fl = ast.fileline(nodep);
-            let funcp = new_cfunc_with(
-                ast,
-                self.opts,
-                fl,
-                "~",
-                "",
-            );
+            let funcp = new_cfunc_with(ast, self.opts, fl, "~", "");
             let extended = ast.class_data(nodep).extended;
             {
                 let d = ast.c_func_data_mut(funcp);
@@ -384,7 +385,9 @@ fn eval_asserts(ast: &mut Ast, netlist: NodeId, ctx: &Ctx) {
         if !(is_inish && !sc) {
             continue;
         }
-        let Some(dt) = ast.dtype(varp).and_then(|d| ast.skip_refp(d)) else { continue };
+        let Some(dt) = ast.dtype(varp).and_then(|d| ast.skip_refp(d)) else {
+            continue;
+        };
         if ast.kind(dt) != NodeKind::BasicDType {
             continue;
         }

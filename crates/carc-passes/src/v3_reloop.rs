@@ -118,7 +118,10 @@ impl ReloopVisitor {
         if self.mg_assignps.is_empty() {
             return;
         }
-        let items = self.mg_index_hi.wrapping_sub(self.mg_index_lo).wrapping_add(1);
+        let items = self
+            .mg_index_hi
+            .wrapping_sub(self.mg_index_lo)
+            .wrapping_add(1);
         if i64::from(items) >= self.reloop_limit {
             self.stat_reloops += 1.0;
             self.stat_re_items += f64::from(items);

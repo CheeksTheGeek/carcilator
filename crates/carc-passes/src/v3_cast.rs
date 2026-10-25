@@ -50,7 +50,14 @@ impl CastVisitor {
         ast.c_cast_data_mut(castp).size = needsize;
         if needsize != 0 {
             let wmin = if width_min == -1 { needsize } else { width_min };
-            dtype_set_bit_unsized(ast, &mut self.dtt, castp, needsize, wmin, VSigning::UNSIGNED);
+            dtype_set_bit_unsized(
+                ast,
+                &mut self.dtt,
+                castp,
+                needsize,
+                wmin,
+                VSigning::UNSIGNED,
+            );
         }
         ast.set_op1p(castp, nodep);
         relink.relink(ast, castp);
@@ -284,9 +291,7 @@ impl Visitor for CastVisitor {
         let d = ast.var_ref_data(nodep);
         let (access, varp) = (d.access, d.varp);
         let mut do_cast = false;
-        if let (true, Some(backp), Some(varp)) =
-            (access == carc_ast::VAccess::READ, backp, varp)
-        {
+        if let (true, Some(backp), Some(varp)) = (access == carc_ast::VAccess::READ, backp, varp) {
             let bk = ast.kind(backp);
             let basicp = ast.dtype(varp).and_then(|d| ast.basicp(d));
             let kwd = basicp.map(|b| ast.basic_d_type_data(b).keyword);
@@ -365,7 +370,10 @@ impl CastVisitor {
     /// Shared body of the `AstConsAssoc`/`AstConsDynArray`/`AstConsWildcard` visits.
     fn visit_cons_default(&mut self, ast: &mut Ast, nodep: NodeId) {
         ast.iterate_children(self, nodep);
-        if let Some(defaultp) = ast.op(nodep, 1).filter(|_| ast.kind(nodep) != NodeKind::ConsDynArray) {
+        if let Some(defaultp) = ast
+            .op(nodep, 1)
+            .filter(|_| ast.kind(nodep) != NodeKind::ConsDynArray)
+        {
             self.cons_default_cast(ast, nodep, defaultp);
         } else if ast.kind(nodep) == NodeKind::ConsDynArray {
             // ConsDynArray: op1 sizep, op2 defaultp? resolve by name

@@ -7,8 +7,8 @@ use carc_passes::v3_depth::depth_all;
 
 fn ctx_limit4() -> Ctx {
     let mut ctx = Ctx::for_test();
-    ctx.opts = Options::parse(&["--comp-limit-parens".to_string(), "4".to_string()])
-        .expect("options");
+    ctx.opts =
+        Options::parse(&["--comp-limit-parens".to_string(), "4".to_string()]).expect("options");
     ctx
 }
 

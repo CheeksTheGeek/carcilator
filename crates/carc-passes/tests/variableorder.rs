@@ -8,7 +8,8 @@ macro_rules! variableorder_test {
     ($name:ident, $design:expr) => {
         #[test]
         fn $name() {
-            if let Err(e) = common::run("variableorder", $design, false, Ctx::for_test(), order_all) {
+            if let Err(e) = common::run("variableorder", $design, false, Ctx::for_test(), order_all)
+            {
                 panic!("{e}");
             }
         }

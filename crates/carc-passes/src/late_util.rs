@@ -64,7 +64,13 @@ pub fn is_unlikely(ast: &Ast, id: NodeId) -> bool {
 
 /// `new AstVar{fl, type, name, dtp}` (V3AstNodeOther.h:2450): `init()` zeroes the
 /// flags (the payload default) and `combineType(type)` sets the derived ones.
-pub fn new_var(ast: &mut Ast, fl: FileLineId, var_type: VVarType, name: &str, dtypep: NodeId) -> NodeId {
+pub fn new_var(
+    ast: &mut Ast,
+    fl: FileLineId,
+    var_type: VVarType,
+    name: &str,
+    dtypep: NodeId,
+) -> NodeId {
     let varp = ast.new_node(NodeKind::Var, fl);
     {
         let d = ast.var_data_mut(varp);

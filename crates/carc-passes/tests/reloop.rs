@@ -27,7 +27,9 @@ reloop_test!(reloop_reloop, "reloop");
 #[test]
 fn reloop_strict_report() {
     let mut total = 0;
-    for d in ["wide", "narrow", "cond", "loop", "deep", "many", "unlike", "reloop"] {
+    for d in [
+        "wide", "narrow", "cond", "loop", "deep", "many", "unlike", "reloop",
+    ] {
         let n = common::strict_count("reloop", d, Ctx::for_test(), reloop_all);
         eprintln!("strict diffs reloop/{d}: {n}");
         total += n;

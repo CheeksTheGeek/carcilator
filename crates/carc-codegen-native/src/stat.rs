@@ -1,0 +1,647 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! The static partition: per-Definition state structs, one function per (Definition, unit), and
+//! the generated `static_eval` that walks the `carc-schedule` schedule (design-v2 sections 3.3
+//! and 3.6): triggers are sampled by comparing current and previous values, the units of fired
+//! clocked groups run with non-blocking writes going to shadow fields that are then committed,
+//! and the combinational steps run in topological order as plain calls (a settle loop only for a
+//! strongly connected component).
+//!
+//! Verilator code read and departures. Read: `V3Sched.cpp` (`schedule`, the `ico`/`act`/`nba`
+//! regions and the trigger vector), `V3SchedTiming`-free paths only, `V3EmitCModel.cpp`
+//! `_eval`/`_eval_triggers__act`/`_eval_nba` (the `__VactIterCount` loop at ~350-420, trigger
+//! computation by comparing `__Vtrigprevexpr___TOP__clk__0` with the current value,
+//! `__VnbaTriggered`), `V3Delayed.cpp` (shadow `__Vdly__` variables, written by the delayed
+//! assignment and committed after the clocked logic). Departures: the shadow fields are copied
+//! from the live field before every clocked iteration instead of Verilator's "assign shadow at
+//! first write" (equal results for whole-variable NBAs, which is what both do; partial NBAs
+//! read-modify-write the shadow, which has the live value); the iteration limit is
+//! `converge_limit` (10000, `--converge-limit` default 100 in Verilator) because the schedule
+//! owns it. Input changes by the dynamic part are applied when it drains (see the kernel hook),
+//! so a pulse shorter than one time step is not seen by the static part, as in Verilator.
+
+use crate::fast::{ChildMap, FMode, Fast, nat_width, tbits, ty};
+use crate::ty::{Res, unsup};
+use carc_analyze::units::UnitOrigin;
+use carc_ir::{Design, Edge, HierRoot, Idx, InstId, Op, Place, PortBinding};
+use carc_schedule::{CombStep, Placement, Schedule, UnitRef};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt::Write as _;
+
+/// What the static partition contributes to the generated crate.
+pub(crate) struct Plan {
+    /// Structs, unit functions, initialisers and `static_eval`.
+    pub code: String,
+    /// Native variables of the top Definition: index to width.
+    pub nat: HashMap<usize, u32>,
+    /// Top variables the static part reads: a dynamic write sets `static_dirty`.
+    pub inputs: BTreeSet<usize>,
+    /// Processes of the top Definition run by the static part (not spawned as threads).
+    pub skip: BTreeSet<usize>,
+    /// Top Definition id.
+    pub top_def: usize,
+    /// Static units / ops emitted / functions emitted.
+    pub units: usize,
+    pub ops: usize,
+    pub functions: usize,
+}
+
+struct Inst {
+    path: String,
+    def: carc_ir::DefId,
+}
+
+fn walk(
+    d: &Design,
+    inst: InstId,
+    path: String,
+    out: &mut HashMap<InstId, Inst>,
+    kids: &mut ChildMap,
+) -> Res<()> {
+    let i = &d.insts[inst];
+    for pb in &i.ports {
+        if matches!(pb, PortBinding::Alias { .. }) {
+            return unsup("aliased port in the static path");
+        }
+    }
+    let cd: Vec<carc_ir::DefId> = i.children.iter().map(|c| d.insts[*c].def).collect();
+    match kids.get(&i.def) {
+        Some(prev) if *prev != cd => {
+            return unsup("instances of one Definition with different children");
+        }
+        Some(_) => {}
+        None => {
+            kids.insert(i.def, cd);
+        }
+    }
+    out.insert(
+        inst,
+        Inst {
+            path: path.clone(),
+            def: i.def,
+        },
+    );
+    for (k, c) in i.children.iter().enumerate() {
+        walk(d, *c, format!("{path}.c{k}"), out, kids)?;
+    }
+    Ok(())
+}
+
+fn var_cell(p: &Place) -> Option<usize> {
+    match p.root() {
+        Some(Place::Var(v)) => Some(v.index()),
+        _ => None,
+    }
+}
+
+/// Split a long list of statements into functions of at most `n` statements; returns the
+/// functions' text and the statement calling them.
+fn chunked(name: &str, defn: usize, stmts: &[String], out: &mut String, fns: &mut usize) -> String {
+    const N: usize = 400;
+    if stmts.is_empty() {
+        return String::new();
+    }
+    if stmts.len() <= N {
+        return stmts.join("\n");
+    }
+    let mut call = String::new();
+    for (j, ch) in stmts.chunks(N).enumerate() {
+        let _ = writeln!(
+            out,
+            "#[inline(never)]\nfn {name}_{j}(s: &mut D{defn}) {{\n{}\n}}\n",
+            ch.join("\n")
+        );
+        *fns += 1;
+        let _ = writeln!(call, "{name}_{j}(s);");
+    }
+    call
+}
+
+/// Plan the static partition of `design`. `Ok(None)` when there is nothing static to run.
+pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
+    let d = design;
+    if d.tops.len() != 1 {
+        return unsup("more than one top");
+    }
+    let top = d.tops[0];
+    let an = carc_analyze::analyze_design(d, Default::default());
+    let sch: Schedule = carc_schedule::schedule(d, &an, &Default::default());
+    let mut insts: HashMap<InstId, Inst> = HashMap::new();
+    let mut kids: ChildMap = HashMap::new();
+    walk(d, top, "s".into(), &mut insts, &mut kids)?;
+    let top_def = d.insts[top].def;
+
+    // ---- which units are static ------------------------------------------------------------
+    let mut statics: Vec<UnitRef> = Vec::new();
+    let mut ico_steps: Vec<&CombStep> = Vec::new();
+    for s in &sch.ico {
+        ico_steps.push(s);
+        statics.extend_from_slice(s.units());
+    }
+    let mut comb_steps: Vec<&CombStep> = Vec::new();
+    for s in &sch.comb {
+        comb_steps.push(s);
+        statics.extend_from_slice(s.units());
+    }
+    for g in &sch.clocked {
+        statics.extend_from_slice(&g.units);
+    }
+    if statics.is_empty() {
+        return Ok(None);
+    }
+    for (iid, inst) in &insts {
+        let ds = &an.defs[inst.def];
+        for (uid, _) in ds.units.iter_enumerated() {
+            let pl = sch.placement(*iid, uid);
+            let is_top = *iid == top;
+            match pl {
+                Placement::Ico | Placement::Comb | Placement::Clocked(_) => {}
+                Placement::Initial | Placement::Final | Placement::Dynamic if is_top => {
+                    if matches!(ds.units[uid].origin, UnitOrigin::Conn { .. }) {
+                        return unsup("dynamic port connection");
+                    }
+                }
+                _ => return unsup("a unit of a child instance runs dynamically"),
+            }
+        }
+    }
+
+    // ---- unit functions ------------------------------------------------------------------
+    let mut code = String::new();
+    let mut functions = 0usize;
+    let mut ops_total = 0usize;
+    // (def, unit) -> (reads, writes) with prefix relative to the instance.
+    type Rd = Vec<(String, usize, carc_ir::DefId)>;
+    type Wr = Vec<(String, usize, carc_ir::DefId, bool)>;
+    let mut fn_io: BTreeMap<(usize, usize), (Rd, Wr)> = BTreeMap::new();
+    let mut uniq: BTreeSet<(usize, usize)> = BTreeSet::new();
+    for u in &statics {
+        uniq.insert((insts[&u.inst].def.index(), u.unit.index()));
+    }
+    for &(di, ui) in &uniq {
+        let def = carc_ir::DefId::new(di);
+        let uid = carc_analyze::UnitId::new(ui);
+        let unit = &an.defs[def].units[uid];
+        let bid = match unit.origin {
+            UnitOrigin::Proc(p) => d.defs[def].procs[p].body,
+            UnitOrigin::Conn { body, .. } => body,
+        };
+        let body = &d.defs[def].bodies[bid];
+        let f = Fast::new(d, def, &kids, body, "s");
+        let name = format!("u{di}_{ui}");
+        let (text, n, rd, wr) = f.function_io(&name, FMode::Unit, None)?;
+        ops_total += n;
+        code.push_str(&text);
+        functions += 1;
+        fn_io.insert((di, ui), (rd, wr));
+    }
+
+    // ---- shadow and blocking write sets, per owner Definition ------------------------------------
+    let mut nba_vars: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+    let mut blk_vars: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+    for (_, wr) in fn_io.values() {
+        for (_, v, o, nba) in wr {
+            if *nba {
+                nba_vars.entry(o.index()).or_default().insert(*v);
+            } else {
+                blk_vars.entry(o.index()).or_default().insert(*v);
+            }
+        }
+    }
+    for (o, ns) in &nba_vars {
+        if let Some(bs) = blk_vars.get(o)
+            && ns.intersection(bs).next().is_some()
+        {
+            return unsup("a variable written both blocking and non-blocking by static units");
+        }
+    }
+
+    // ---- state structs ------------------------------------------------------------------------
+    let mut defs_seen: BTreeSet<usize> = BTreeSet::new();
+    for i in insts.values() {
+        defs_seen.insert(i.def.index());
+    }
+    // Triggers: previous-value fields live in the top struct.
+    let mut tfields = String::new();
+    for (ti, t) in sch.triggers.iter().enumerate() {
+        let tw = trigger_width(d, &insts, &kids, t)?;
+        let tt = if t.edge == Edge::Change { ty(tw) } else { "u8" };
+        let _ = writeln!(tfields, "    pub tp{ti}: {tt},");
+    }
+    let mut nat_top: HashMap<usize, u32> = HashMap::new();
+    for &di in &defs_seen {
+        let def = carc_ir::DefId::new(di);
+        let mut fields = String::new();
+        let mut inits = String::new();
+        for (vid, _) in d.defs[def].vars.iter_enumerated() {
+            if let Some(w) = nat_width(d, def, vid) {
+                let i = vid.index();
+                let _ = writeln!(fields, "    pub v{i}: {},", ty(w));
+                let _ = writeln!(inits, "            v{i}: 0,");
+                if nba_vars.get(&di).is_some_and(|s| s.contains(&i)) {
+                    let _ = writeln!(fields, "    pub n{i}: {},", ty(w));
+                    let _ = writeln!(inits, "            n{i}: 0,");
+                }
+                if def == top_def {
+                    nat_top.insert(i, w);
+                }
+            }
+        }
+        for (k, cd) in kids.get(&def).into_iter().flatten().enumerate() {
+            let _ = writeln!(fields, "    pub c{k}: D{},", cd.index());
+            let _ = writeln!(inits, "            c{k}: D{}::new(),", cd.index());
+        }
+        if def == top_def {
+            fields.push_str(&tfields);
+            fields.push_str("    pub init_done: bool,\n");
+            for ti in 0..sch.triggers.len() {
+                let _ = writeln!(inits, "            tp{ti}: 0,");
+            }
+            inits.push_str("            init_done: false,\n");
+        }
+        let _ = write!(
+            code,
+            "#[derive(Clone)]\npub struct D{di} {{\n{fields}}}\n\nimpl D{di} {{\n    pub fn new() -> Self {{\n        D{di} {{\n{inits}        }}\n    }}\n}}\n\n"
+        );
+    }
+
+    // Variable initialisers of child instances (the top's are run by the dynamic initialisers).
+    let mut init_calls = String::new();
+    for (iid, inst) in &insts {
+        if *iid == top {
+            continue;
+        }
+        let def = inst.def;
+        for (vid, var) in d.defs[def].vars.iter_enumerated() {
+            let Some(b) = var.init else { continue };
+            if matches!(var.kind, carc_ir::VarKind::Param { .. }) {
+                continue;
+            }
+            let Some(w) = nat_width(d, def, vid) else {
+                return unsup("initialised non-native variable in a child instance");
+            };
+            let name = format!("vi{}_{}", def.index(), vid.index());
+            if !code.contains(&format!("fn {name}(")) {
+                let body = &d.defs[def].bodies[b];
+                let f = Fast::new(d, def, &kids, body, "s");
+                let (t, n) = f.function(&name, FMode::Value, Some(w))?;
+                ops_total += n;
+                code.push_str(&t);
+                functions += 1;
+            }
+            let _ = writeln!(
+                init_calls,
+                "    {{ let v = {name}(&mut {}); {}.v{} = v; }}",
+                inst.path.replace('s', "w.sd").replacen("w.sd", "w.sd", 1),
+                inst.path.replace('s', "w.sd"),
+                vid.index()
+            );
+        }
+    }
+    let _ = writeln!(
+        code,
+        "pub fn static_init(w: &mut World) {{\n{init_calls}}}\n"
+    );
+
+    // ---- the eval function ------------------------------------------------------------------------
+    let call = |u: &UnitRef| -> String {
+        let i = &insts[&u.inst];
+        format!("u{}_{}(&mut {});", i.def.index(), u.unit.index(), i.path)
+    };
+    let tdi = top_def.index();
+    let mut steps = |list: &[&CombStep], tag: &str, code: &mut String, fns: &mut usize| -> String {
+        let mut stmts: Vec<String> = Vec::new();
+        for (si, st) in list.iter().enumerate() {
+            match st {
+                CombStep::Unit(u) => stmts.push(call(u)),
+                CombStep::Loop(us) => {
+                    // Settle loop: iterate until the variables the members write stop changing.
+                    let mut snap = Vec::new();
+                    for u in us {
+                        let i = &insts[&u.inst];
+                        if let Some((_, wr)) = fn_io.get(&(i.def.index(), u.unit.index())) {
+                            for (pre, v, _, _) in wr {
+                                let full = format!("{}{}", i.path, &pre[1..]);
+                                let e = format!("{full}.v{v}");
+                                if !snap.contains(&e) {
+                                    snap.push(e);
+                                }
+                            }
+                        }
+                    }
+                    let tuple = format!("({},)", snap.join(", "));
+                    let body: String = us.iter().map(&call).collect::<Vec<_>>().join("\n");
+                    let lim = sch.options.converge_limit;
+                    let f = format!(
+                        "#[inline(never)]\nfn {tag}loop{si}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    let mut r = 0u32;\n    loop {{\n        let before = {tuple};\n        {body}\n        if before == {tuple} {{ break; }}\n        r += 1;\n        if r >= {lim} {{ k.fail(\"DIDNOTCONVERGE: combinational logic did not converge after '--converge-limit' of {lim} tries\".to_string()); break; }}\n    }}\n}}\n"
+                    );
+                    code.push_str(&f);
+                    *fns += 1;
+                    stmts.push(format!("{tag}loop{si}(s, k);"));
+                }
+            }
+        }
+        chunked(&format!("{tag}chunk"), tdi, &stmts, code, fns)
+    };
+    let ico_body = steps(&ico_steps, "ico", &mut code, &mut functions);
+    let comb_body = steps(&comb_steps, "comb", &mut code, &mut functions);
+    // The comb/ico functions that contain settle loops take the kernel; keep one signature.
+    let comb_fn = format!(
+        "#[inline(never)]\nfn eval_comb(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{}\n}}\n",
+        comb_body
+    );
+    let ico_fn = format!(
+        "#[inline(never)]\nfn eval_ico(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{}\n}}\n",
+        ico_body
+    );
+    code.push_str(&comb_fn);
+    code.push_str(&ico_fn);
+    functions += 2;
+
+    // Triggers and groups.
+    let mut sample = String::new();
+    let mut first = String::new();
+    for (ti, t) in sch.triggers.iter().enumerate() {
+        if t.iff.is_some() {
+            return unsup("trigger with an iff guard");
+        }
+        let (cur, tw) = trigger_expr(d, &insts, &kids, t)?;
+        let _ = writeln!(first, "    {{ let c = {cur}; s.tp{ti} = {}; }}", {
+            if t.edge == Edge::Change {
+                "c".to_string()
+            } else {
+                format!("(c & 1) as u8")
+            }
+        });
+        let _ = tw;
+        match t.edge {
+            Edge::Pos => {
+                let _ = writeln!(
+                    sample,
+                    "        let t{ti}; {{ let c = (({cur}) & 1) as u8; t{ti} = s.tp{ti} == 0 && c == 1; s.tp{ti} = c; }}"
+                );
+            }
+            Edge::Neg => {
+                let _ = writeln!(
+                    sample,
+                    "        let t{ti}; {{ let c = (({cur}) & 1) as u8; t{ti} = s.tp{ti} == 1 && c == 0; s.tp{ti} = c; }}"
+                );
+            }
+            Edge::Change => {
+                let _ = writeln!(
+                    sample,
+                    "        let t{ti}; {{ let c = {cur}; t{ti} = s.tp{ti} != c; s.tp{ti} = c; }}"
+                );
+            }
+            Edge::Event => return unsup("named event trigger"),
+        }
+    }
+    let mut gflags = String::new();
+    let mut any = Vec::new();
+    let mut copyin = String::new();
+    let mut run = String::new();
+    let mut commit = String::new();
+    let mut shadow_seen: BTreeSet<String> = BTreeSet::new();
+    for (gi, g) in sch.clocked.iter().enumerate() {
+        let cond: Vec<String> = g.triggers.iter().map(|t| format!("t{}", t.index())).collect();
+        let _ = writeln!(
+            gflags,
+            "        let g{gi} = {};",
+            if cond.is_empty() {
+                "false".into()
+            } else {
+                cond.join(" | ")
+            }
+        );
+        any.push(format!("g{gi}"));
+        let mut ucalls = Vec::new();
+        for u in &g.units {
+            ucalls.push(call(u));
+            let i = &insts[&u.inst];
+            if let Some((_, wr)) = fn_io.get(&(i.def.index(), u.unit.index())) {
+                for (pre, v, _, nba) in wr {
+                    if *nba {
+                        let full = format!("{}{}", i.path, &pre[1..]);
+                        if shadow_seen.insert(format!("{full}.{v}")) {
+                            let _ = writeln!(copyin, "        {full}.n{v} = {full}.v{v};");
+                            let _ = writeln!(commit, "        {full}.v{v} = {full}.n{v};");
+                        }
+                    }
+                }
+            }
+        }
+        let mut gfns = 0;
+        let body = chunked(&format!("grp{gi}"), tdi, &ucalls, &mut code, &mut gfns);
+        functions += gfns;
+        let _ = writeln!(run, "        if g{gi} {{\n{body}\n        }}");
+    }
+    let any_expr = if any.is_empty() {
+        "false".to_string()
+    } else {
+        any.join(" | ")
+    };
+    // Which top variables dynamic code must hear about, which the static part reads.
+    let mut inputs: BTreeSet<usize> = BTreeSet::new();
+    let mut written: BTreeSet<usize> = BTreeSet::new();
+    for u in &statics {
+        if u.inst != top {
+            continue;
+        }
+        if let Some((rd, wr)) = fn_io.get(&(top_def.index(), u.unit.index())) {
+            for (pre, v, o) in rd {
+                if pre == "s" && *o == top_def {
+                    inputs.insert(*v);
+                }
+            }
+            for (pre, v, o, _) in wr {
+                if pre == "s" && *o == top_def {
+                    written.insert(*v);
+                }
+            }
+        }
+    }
+    for t in &sch.triggers {
+        if t.unit.inst == top
+            && let Some(c) = var_cell(&t.place)
+        {
+            inputs.insert(c);
+        }
+    }
+    let dd = &d.defs[top_def];
+    let mut skip: BTreeSet<usize> = BTreeSet::new();
+    for (pid, _) in dd.procs.iter_enumerated() {
+        if let Some(Some(u)) = sch.defs[top_def].proc_unit.get(pid.index())
+            && matches!(
+                sch.placement(top, *u),
+                Placement::Ico | Placement::Comb | Placement::Clocked(_)
+            )
+        {
+            skip.insert(pid.index());
+        }
+    }
+    // Variables referenced by the threads that stay dynamic.
+    let mut dyn_refs: BTreeSet<usize> = BTreeSet::new();
+    let mut dyn_writes: BTreeSet<usize> = BTreeSet::new();
+    for (pid, p) in dd.procs.iter_enumerated() {
+        if skip.contains(&pid.index()) {
+            continue;
+        }
+        scan_refs(d, top_def, &dd.bodies[p.body], &mut dyn_refs, &mut dyn_writes, &mut BTreeSet::new());
+        if let carc_ir::Sensitivity::Explicit(ev) = &p.sens {
+            for t in &ev.terms {
+                if let Some(c) = var_cell(&t.place) {
+                    dyn_refs.insert(c);
+                }
+            }
+        }
+    }
+    for (vid, var) in dd.vars.iter_enumerated() {
+        if let Some(b) = var.init {
+            scan_refs(d, top_def, &dd.bodies[b], &mut dyn_refs, &mut dyn_writes, &mut BTreeSet::new());
+            let _ = vid;
+        }
+    }
+    for w in &dyn_writes {
+        if written.contains(w) {
+            return unsup("a variable written by both dynamic and static code");
+        }
+        if matches!(dd.vars[carc_ir::VarId::new(*w)].kind, carc_ir::VarKind::Net { .. }) {
+            return unsup("dynamic write to a net");
+        }
+    }
+    let mut notify = String::new();
+    for v in written.intersection(&dyn_refs) {
+        let Some(w) = nat_top.get(v) else { continue };
+        let _ = writeln!(
+            notify,
+            "    if k.watched({v}) {{ k.notify({v}, &bv({w}, s.v{v} as u128)); }}"
+        );
+    }
+    let lim = sch.options.converge_limit;
+    let _ = write!(
+        code,
+        r#"pub fn static_eval(w: &mut World, k: &mut Kernel<World>) {{
+    let s = &mut w.sd;
+    if !s.init_done {{
+        s.init_done = true;
+{first}    }}
+    eval_ico(s, k);
+    eval_comb(s, k);
+    let mut iter = 0u32;
+    loop {{
+{sample}{gflags}        if !({any_expr}) {{ break; }}
+{copyin}{run}{commit}        eval_comb(s, k);
+        iter += 1;
+        if iter >= {lim} {{
+            k.fail("DIDNOTCONVERGE: clocked logic did not converge after '--converge-limit' of {lim} tries".to_string());
+            break;
+        }}
+    }}
+{notify}}}
+
+"#
+    );
+    functions += 1;
+    Ok(Some(Plan {
+        code,
+        nat: nat_top,
+        inputs,
+        skip,
+        top_def: tdi,
+        units: statics.len(),
+        ops: ops_total,
+        functions,
+    }))
+}
+
+fn scan_refs(
+    d: &Design,
+    def: carc_ir::DefId,
+    body: &carc_ir::Body,
+    reads: &mut BTreeSet<usize>,
+    writes: &mut BTreeSet<usize>,
+    seen: &mut BTreeSet<usize>,
+) {
+    let dd = &d.defs[def];
+    for vd in body.values.iter() {
+        match &vd.op {
+            Op::Read(pl) | Op::Triggered(pl) => {
+                if let Some(c) = var_cell(pl) {
+                    reads.insert(c);
+                }
+            }
+            Op::Write { place, .. } => {
+                if let Some(c) = var_cell(place) {
+                    writes.insert(c);
+                }
+            }
+            Op::SysCall(_, args) | Op::Call { args, .. } => {
+                for a in args {
+                    if let carc_ir::Arg::Place(p) = a
+                        && let Some(c) = var_cell(p)
+                    {
+                        reads.insert(c);
+                        writes.insert(c);
+                    }
+                }
+                if let Op::Call {
+                    callee: carc_ir::Callee::Func(f),
+                    ..
+                } = &vd.op
+                    && seen.insert(f.index())
+                {
+                    scan_refs(d, def, &dd.bodies[dd.funcs[*f].body], reads, writes, seen);
+                }
+            }
+            _ => {}
+        }
+    }
+    for b in body.blocks.iter() {
+        if let carc_ir::Terminator::Wait { event, .. } = &b.term {
+            for t in &event.terms {
+                if let Some(c) = var_cell(&t.place) {
+                    reads.insert(c);
+                }
+            }
+        }
+    }
+}
+
+/// Width of the value a trigger samples.
+fn trigger_width(
+    d: &Design,
+    insts: &HashMap<InstId, Inst>,
+    kids: &ChildMap,
+    t: &carc_schedule::Trigger,
+) -> Res<u32> {
+    Ok(trigger_expr(d, insts, kids, t)?.1)
+}
+
+/// Expression reading a trigger's place from the state of its instance, and its width.
+fn trigger_expr(
+    d: &Design,
+    insts: &HashMap<InstId, Inst>,
+    kids: &ChildMap,
+    t: &carc_schedule::Trigger,
+) -> Res<(String, u32)> {
+    let inst = &insts[&t.unit.inst];
+    match &t.place {
+        Place::Var(_) => {}
+        Place::Hier(h, _) if matches!(h.root, HierRoot::Up(0)) => {}
+        _ => return unsup("trigger on something other than a variable"),
+    }
+    // Any body will do: the place has no value operands.
+    let empty = carc_ir::Body {
+        blocks: carc_ir::IndexVec::new(),
+        values: carc_ir::IndexVec::new(),
+        locals: carc_ir::IndexVec::new(),
+        entry: carc_ir::BlockId::new(0),
+        params: vec![],
+    };
+    let mut f = Fast::new(d, inst.def, kids, &empty, inst.path.clone());
+    f.trigger_read(&t.place)
+}
+
+#[allow(dead_code)]
+fn unused(_: u32) -> usize {
+    tbits(1) as usize
+}

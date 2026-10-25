@@ -20,6 +20,8 @@
 
 mod body;
 mod design;
+mod fast;
+mod stat;
 mod ty;
 
 use carc_ir::Design;

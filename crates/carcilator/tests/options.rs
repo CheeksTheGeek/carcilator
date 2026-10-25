@@ -6,8 +6,7 @@ use carcilator::options::Options;
 use std::fs;
 use std::path::PathBuf;
 
-const FOOTER: &str =
-    "        ... See the manual at https://verilator.org/verilator_doc.html?v=latest for more assistance.";
+const FOOTER: &str = "        ... See the manual at https://verilator.org/verilator_doc.html?v=latest for more assistance.";
 
 fn args(s: &str) -> Vec<String> {
     s.split_whitespace().map(str::to_string).collect()
@@ -111,7 +110,7 @@ fn on_off_forms() {
     let o = parse("--trace --no-trace --lint-only --notrace-structs");
     assert!(!o.trace);
     assert!(o.lint_only);
-    assert!(parse("--no-lint-only t.v").lint_only == false);
+    assert!(!parse("--no-lint-only t.v").lint_only);
     assert!(parse("--stop-fail").flag("stop-fail"));
     assert!(!parse("--stop-fail --no-stop-fail").flag("stop-fail"));
     assert!(parse("--relative-includes").relative_includes);
@@ -154,7 +153,10 @@ fn f_comment_rules() {
 #[test]
 fn f_fargs_comment_wins() {
     let s = Scratch::new("fa");
-    let f = s.write("a.f", "ignored.v\n// verilator fargs --cc picked.v\nalso_ignored.v\n");
+    let f = s.write(
+        "a.f",
+        "ignored.v\n// verilator fargs --cc picked.v\nalso_ignored.v\n",
+    );
     let o = parse(&format!("-f {f}"));
     assert!(o.cc);
     assert_eq!(o.files, vec!["picked.v".to_string()]);
@@ -165,18 +167,27 @@ fn f_unterminated_comment_and_missing_file() {
     let s = Scratch::new("fe");
     let f = s.write("u.f", "t.v /* never closed\n");
     let e = parse_err(&format!("-f {f}"));
-    assert!(e.starts_with("%Error: Unterminated /* comment inside -f file.\n"), "{e}");
+    assert!(
+        e.starts_with("%Error: Unterminated /* comment inside -f file.\n"),
+        "{e}"
+    );
     assert!(e.contains(FOOTER));
     assert!(e.ends_with("%Error: Exiting due to 1 error(s)"), "{e}");
 
     let e = parse_err("-f no_such_file_xyz.vc");
-    assert!(e.starts_with("%Error: Cannot open -f command file: no_such_file_xyz.vc\n"), "{e}");
+    assert!(
+        e.starts_with("%Error: Cannot open -f command file: no_such_file_xyz.vc\n"),
+        "{e}"
+    );
 }
 
 #[test]
 fn big_f_is_relative_to_file() {
     let s = Scratch::new("bigf");
-    let sub = s.write("sub/list.f", "inner.v -Isub_inc +incdir+a+b -v lib.v -y ydir\n");
+    let sub = s.write(
+        "sub/list.f",
+        "inner.v -Isub_inc +incdir+a+b -v lib.v -y ydir\n",
+    );
     let o = parse(&format!("-F {sub}"));
     let d = s.path("sub");
     assert_eq!(o.files, vec![format!("{d}/inner.v")]);
@@ -202,7 +213,8 @@ fn big_f_is_relative_to_file() {
 #[test]
 fn env_substitution_in_file_names() {
     // CARGO_PKG_NAME is set by cargo for test runs.
-    let o = parse("$CARGO_PKG_NAME/a.v ${CARGO_PKG_NAME}/b.v $(CARGO_PKG_NAME)/c.v $NO_SUCH_VAR_Q/d.v");
+    let o =
+        parse("$CARGO_PKG_NAME/a.v ${CARGO_PKG_NAME}/b.v $(CARGO_PKG_NAME)/c.v $NO_SUCH_VAR_Q/d.v");
     assert_eq!(
         o.files,
         vec![
@@ -214,7 +226,9 @@ fn env_substitution_in_file_names() {
     );
     let e = parse_err("${CARGO_PKG_NAME/a.v");
     assert!(
-        e.starts_with("%Error: Unmatched brackets in variable substitution in file: ${CARGO_PKG_NAME/a.v"),
+        e.starts_with(
+            "%Error: Unmatched brackets in variable substitution in file: ${CARGO_PKG_NAME/a.v"
+        ),
         "{e}"
     );
 }
@@ -239,15 +253,27 @@ fn defines_and_undefines() {
 
 #[test]
 fn include_dirs_and_library_options() {
-    let o = parse("-Iinc1 +incdir+inc2+inc3 -y ydir -v lib.v +libext+.vh+.svh -libmap m.map -work mylib");
+    let o = parse(
+        "-Iinc1 +incdir+inc2+inc3 -y ydir -v lib.v +libext+.vh+.svh -libmap m.map -work mylib",
+    );
     assert_eq!(
         o.incdirs,
-        vec!["inc1".to_string(), "inc2".to_string(), "inc3".to_string(), "ydir".to_string()]
+        vec![
+            "inc1".to_string(),
+            "inc2".to_string(),
+            "inc3".to_string(),
+            "ydir".to_string()
+        ]
     );
     assert_eq!(o.libraries, vec!["lib.v".to_string()]);
     assert_eq!(
         o.lib_exts,
-        vec![".v".to_string(), ".sv".to_string(), ".vh".to_string(), ".svh".to_string()]
+        vec![
+            ".v".to_string(),
+            ".sv".to_string(),
+            ".vh".to_string(),
+            ".svh".to_string()
+        ]
     );
     assert_eq!(o.libmap_files, vec!["m.map".to_string()]);
     assert_eq!(o.work, "mylib");
@@ -280,9 +306,14 @@ fn classify_files_by_suffix() {
 
 #[test]
 fn wno_codes() {
-    let o = parse("-Wno-WIDTH -Wno-UNUSED,DECLFILENAME -Wwarn-UNUSED --Wno-fatal -Wno-lint -Wno-style -Wno-context -Wall");
+    let o = parse(
+        "-Wno-WIDTH -Wno-UNUSED,DECLFILENAME -Wwarn-UNUSED --Wno-fatal -Wno-lint -Wno-style -Wno-context -Wall",
+    );
     // -Wwarn-UNUSED undoes the earlier -Wno-UNUSED.
-    assert_eq!(o.warn_off, vec!["WIDTH".to_string(), "DECLFILENAME".to_string()]);
+    assert_eq!(
+        o.warn_off,
+        vec!["WIDTH".to_string(), "DECLFILENAME".to_string()]
+    );
     assert!(o.warn_on.contains(&"UNUSED".to_string()));
     assert!(!o.warn_fatal);
     assert!(!o.context);
@@ -311,19 +342,30 @@ fn unknown_warning_is_fatal() {
         format!("%Error: Unknown warning specified: -Wno-NOSUCHERRORASTHIS\n{FOOTER}")
     );
     let e = parse_err("-Wwarn-NOSUCHERRORASTHIS");
-    assert!(e.starts_with("%Error: Unknown warning specified: -Wwarn-NOSUCHERRORASTHIS\n"), "{e}");
+    assert!(
+        e.starts_with("%Error: Unknown warning specified: -Wwarn-NOSUCHERRORASTHIS\n"),
+        "{e}"
+    );
     let e = parse_err("-Werror-NOSUCHERRORASTHIS");
-    assert!(e.starts_with("%Error: Unknown warning specified: -Werror-NOSUCHERRORASTHIS\n"), "{e}");
+    assert!(
+        e.starts_with("%Error: Unknown warning specified: -Werror-NOSUCHERRORASTHIS\n"),
+        "{e}"
+    );
     // Hard-error codes cannot be disabled with -Wno-, but -Wwarn-/-Werror- take them.
     let e = parse_err("-Wno-UNSUPPORTED");
-    assert!(e.starts_with("%Error: Unknown warning specified: -Wno-UNSUPPORTED"), "{e}");
+    assert!(
+        e.starts_with("%Error: Unknown warning specified: -Wno-UNSUPPORTED"),
+        "{e}"
+    );
     let o = parse("-Wwarn-UNSUPPORTED -Werror-UNSUPPORTED");
     assert!(o.warn_on.contains(&"UNSUPPORTED".to_string()));
     assert!(o.werror.contains(&"UNSUPPORTED".to_string()));
     // A near miss gets a suggestion.
     let e = parse_err("-Wno-WIDHT");
     assert!(
-        e.starts_with("%Error: Unknown warning specified: -Wno-WIDHT... Suggested alternative: '-Wno-WIDTH'\n"),
+        e.starts_with(
+            "%Error: Unknown warning specified: -Wno-WIDHT... Suggested alternative: '-Wno-WIDTH'\n"
+        ),
         "{e}"
     );
 }
@@ -333,7 +375,10 @@ fn invalid_option_message() {
     let e = parse_err("--foo t.v");
     assert_eq!(e, format!("%Error: Invalid option: --foo\n{FOOTER}"));
     let e = parse_err("+invalid-plus");
-    assert_eq!(e, format!("%Error: Invalid option: +invalid-plus\n{FOOTER}"));
+    assert_eq!(
+        e,
+        format!("%Error: Invalid option: +invalid-plus\n{FOOTER}")
+    );
     // Close to a real option: suggestion text, no separator.
     let e = parse_err("--ccc");
     assert!(
@@ -400,7 +445,9 @@ fn x_assign_and_x_initial() {
 
 #[test]
 fn errors_accumulate_with_one_footer() {
-    let e = parse_err("--output-split-cfuncs -1 --output-split-ctrace -1 --preproc-token-limit 0 --reloop-limit -1 --replication-limit -1");
+    let e = parse_err(
+        "--output-split-cfuncs -1 --output-split-ctrace -1 --preproc-token-limit 0 --reloop-limit -1 --replication-limit -1",
+    );
     assert_eq!(
         e,
         format!(
@@ -423,7 +470,10 @@ fn validation_errors() {
     let e = parse_err("--threads-dpi foo");
     assert!(e.starts_with("%Error: Unknown setting for --threads-dpi: 'foo'\n        ... Suggest 'all', 'none', or 'pure'\n"), "{e}");
     let e = parse_err("--make foo");
-    assert!(e.starts_with("%Error: Unknown --make system specified: 'foo'\n"), "{e}");
+    assert!(
+        e.starts_with("%Error: Unknown --make system specified: 'foo'\n"),
+        "{e}"
+    );
     let e = parse_err("--prefix 1bad-name");
     assert!(
         e.starts_with("%Error: --prefix argument must be a legal C++ identifier: '1bad-name'\n"),
@@ -432,15 +482,29 @@ fn validation_errors() {
     // Digits are identifier characters to Verilator, only punctuation fails.
     assert_eq!(parse("--prefix V1ok --mod-prefix M_2 t.v").prefix, "V1ok");
     let e = parse_err("--build-jobs -3");
-    assert!(e.starts_with("%Error: --build-jobs requires a non-negative integer, but '-3' was passed\n"), "{e}");
+    assert!(
+        e.starts_with(
+            "%Error: --build-jobs requires a non-negative integer, but '-3' was passed\n"
+        ),
+        "{e}"
+    );
     let e = parse_err("--coverage-max-bins 0");
     assert!(e.starts_with("%Error: --coverage-max-bins requires an integer from 1 to 4294967295, but '0' was passed\n"), "{e}");
     let e = parse_err("--pins-bv 70");
-    assert!(e.starts_with("%Error: --pins-bv maximum is 65: 70\n"), "{e}");
+    assert!(
+        e.starts_with("%Error: --pins-bv maximum is 65: 70\n"),
+        "{e}"
+    );
     let e = parse_err("--language 1-2-3-4");
-    assert!(e.starts_with("%Error: Unknown language specified: 1-2-3-4\n"), "{e}");
+    assert!(
+        e.starts_with("%Error: Unknown language specified: 1-2-3-4\n"),
+        "{e}"
+    );
     let e = parse_err("--output-groups -2");
-    assert!(e.starts_with("%Error: --output-groups must be >= -1: -2\n"), "{e}");
+    assert!(
+        e.starts_with("%Error: --output-groups must be >= -1: -2\n"),
+        "{e}"
+    );
 }
 
 #[test]
@@ -448,24 +512,41 @@ fn fatal_validation() {
     let e = parse_err("--threads -1");
     assert_eq!(e, format!("%Error: --threads must be >= 0: -1\n{FOOTER}"));
     let e = parse_err("--hierarchical-threads -1");
-    assert!(e.starts_with("%Error: --hierarchical-threads must be >= 0: -1\n"), "{e}");
+    assert!(
+        e.starts_with("%Error: --hierarchical-threads must be >= 0: -1\n"),
+        "{e}"
+    );
     let e = parse_err("--threads-max-mtasks 0");
-    assert!(e.starts_with("%Error: --threads-max-mtasks must be >= 1: 0\n"), "{e}");
+    assert!(
+        e.starts_with("%Error: --threads-max-mtasks must be >= 1: 0\n"),
+        "{e}"
+    );
     let e = parse_err("--fslice-element-limit -1");
-    assert!(e.starts_with("%Error: --fslice-element-limit must be >= 0: -1\n"), "{e}");
+    assert!(
+        e.starts_with("%Error: --fslice-element-limit must be >= 0: -1\n"),
+        "{e}"
+    );
     // A fatal error after an earlier error does not repeat the footer or add a count.
     let e = parse_err("--reloop-limit 0 --threads -1");
     assert_eq!(
         e,
-        format!("%Error: --reloop-limit must be >= 2: 0\n{FOOTER}\n%Error: --threads must be >= 0: -1")
+        format!(
+            "%Error: --reloop-limit must be >= 2: 0\n{FOOTER}\n%Error: --threads must be >= 0: -1"
+        )
     );
 }
 
 #[test]
 fn language_options() {
     assert_eq!(parse("t.v").default_language, "1800-2023");
-    assert_eq!(parse("--language 1364-2001 t.v").default_language, "1364-2001");
-    assert_eq!(parse("--default-language 1800-2005").default_language, "1800-2005");
+    assert_eq!(
+        parse("--language 1364-2001 t.v").default_language,
+        "1364-2001"
+    );
+    assert_eq!(
+        parse("--default-language 1800-2005").default_language,
+        "1800-2005"
+    );
     assert_eq!(parse("-sv").default_language, "1800-2023");
     let o = parse("+systemverilogext+.svh+.sv2 +verilog2001ext+.v01 +1364-1995ext+.old");
     assert_eq!(
@@ -499,7 +580,9 @@ fn threads_and_jobs() {
 
 #[test]
 fn deprecated_options_warn() {
-    let o = parse("--trace-fst-thread --trace-threads 2 --order-clock-delay --clk foo --no-clk bar -fno-dfg-pre-inline -fno-dfg-post-inline -fno-dfg-scoped -fno-dfg-break-cycles -fno-lift-expr -fno-merge-const-pool -fno-var-split --assert-unroll-limit 1024");
+    let o = parse(
+        "--trace-fst-thread --trace-threads 2 --order-clock-delay --clk foo --no-clk bar -fno-dfg-pre-inline -fno-dfg-post-inline -fno-dfg-scoped -fno-dfg-break-cycles -fno-lift-expr -fno-merge-const-pool -fno-var-split --assert-unroll-limit 1024",
+    );
     let w: Vec<&str> = o.warnings.iter().map(String::as_str).collect();
     assert_eq!(
         w,
@@ -535,7 +618,9 @@ fn deprecated_options_warn() {
 
 #[test]
 fn output_mode_options() {
-    let o = parse("--sc --prefix Vtop --mod-prefix Mod --l2-name vv -o prog --pins-uint8 --pins64 --dpi-hdr-only");
+    let o = parse(
+        "--sc --prefix Vtop --mod-prefix Mod --l2-name vv -o prog --pins-uint8 --pins64 --dpi-hdr-only",
+    );
     assert!(o.sc && !o.cc);
     assert_eq!((o.prefix.as_str(), o.mod_prefix.as_str()), ("Vtop", "Mod"));
     assert_eq!(o.l2_name, "vv");
@@ -557,7 +642,10 @@ fn output_mode_options() {
 #[test]
 fn passthrough_flags() {
     let o = parse("-CFLAGS -O2 -CFLAGS -DX=1 -LDFLAGS -lm --cc t.v");
-    assert_eq!(o.cflags_passthrough, vec!["-O2".to_string(), "-DX=1".to_string()]);
+    assert_eq!(
+        o.cflags_passthrough,
+        vec!["-O2".to_string(), "-DX=1".to_string()]
+    );
     assert_eq!(o.ldflags, vec!["-lm".to_string()]);
 }
 
@@ -598,9 +686,18 @@ fn early_exit_options() {
         Some("Carcilator 0.1.0 (Verilator-compatible 5.053)\n")
     );
     assert!(parse("-V").early_exit.is_some());
-    assert_eq!(parse("--get-supported COROUTINES").early_exit.as_deref(), Some("1\n"));
-    assert_eq!(parse("--get-supported NOSUCH").early_exit.as_deref(), Some("\n"));
-    assert_eq!(parse("--getenv CARGO_PKG_NAME").early_exit.as_deref(), Some("carcilator\n"));
+    assert_eq!(
+        parse("--get-supported COROUTINES").early_exit.as_deref(),
+        Some("1\n")
+    );
+    assert_eq!(
+        parse("--get-supported NOSUCH").early_exit.as_deref(),
+        Some("\n")
+    );
+    assert_eq!(
+        parse("--getenv CARGO_PKG_NAME").early_exit.as_deref(),
+        Some("carcilator\n")
+    );
     // Parsing stops at the early exit: later bad options are never seen.
     assert!(Options::parse(&args("--version --bogus")).is_ok());
 }
@@ -610,7 +707,9 @@ fn timescale_and_misc_values() {
     let o = parse("--timescale 1ns/1ps --timescale-override 1us/1ns --top-module-encoded x");
     assert_eq!(o.timescale, "1ns/1ps");
     assert_eq!(o.timescale_override, "1us/1ns");
-    let o = parse("--unused-regexp *unused* --max-num-width 128 --func-recursion-depth 9 --if-depth 4 --replication-limit 10");
+    let o = parse(
+        "--unused-regexp *unused* --max-num-width 128 --func-recursion-depth 9 --if-depth 4 --replication-limit 10",
+    );
     assert_eq!(o.unused_regexp, "*unused*");
     assert_eq!(o.int("max-num-width"), 128);
     assert_eq!(o.int("func-recursion-depth"), 9);
@@ -627,6 +726,9 @@ fn option_table_is_sorted_and_unique() {
     let mut sorted = names.clone();
     sorted.sort();
     sorted.dedup();
-    assert_eq!(names, sorted, "table must be strictly sorted without duplicates");
+    assert_eq!(
+        names, sorted,
+        "table must be strictly sorted without duplicates"
+    );
     assert!(names.len() >= 300);
 }

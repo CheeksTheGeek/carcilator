@@ -3,3 +3,4 @@
 //! command-line parser.
 
 pub mod options;
+pub mod optparse;

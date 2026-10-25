@@ -416,6 +416,8 @@ pub fn main_interp(
 
 /// Entry for the launcher: `--interp-run [--interp-cwd D] runtime-args -- compile-args`.
 pub fn main_run(args: &[String]) -> i32 {
+    // Keep the svdpi.h C ABI linked and exported for dlopen'ed user DPI libraries.
+    std::hint::black_box(carcilator_dpi::force_link());
     let mut rest = &args[1..];
     let mut cwd = None;
     let mut driver = None;

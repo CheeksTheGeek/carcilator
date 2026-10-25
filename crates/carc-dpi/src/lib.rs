@@ -344,6 +344,21 @@ impl DpiHost for CHost {
                     unsafe { CStr::from_ptr(p) }.to_bytes().to_vec()
                 }))
             }
+            // A narrow vector is returned by value: `svBitVecVal` is a `uint32_t`, and
+            // `svLogicVecVal` is the `{aval, bval}` pair packed into one 64-bit register.
+            Some(DpiArg::BitVec { width, words }) if words.len() <= 2 => {
+                let lo = raw_i as u32;
+                Some(DpiArg::BitVec {
+                    width: *width,
+                    words: [lo, (raw_i >> 32) as u32][..words.len()].to_vec(),
+                })
+            }
+            Some(DpiArg::LogicVec { width, words }) if words.len() == 1 => {
+                Some(DpiArg::LogicVec {
+                    width: *width,
+                    words: vec![[raw_i as u32, (raw_i >> 32) as u32]],
+                })
+            }
             Some(other) => return Err(format!("{name}: unsupported return class {other:?}")),
         })
     }

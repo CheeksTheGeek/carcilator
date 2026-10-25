@@ -121,6 +121,46 @@ pub fn to_dpi(types: &TypeTable, ty: TypeId, v: &Value) -> Result<DpiArg, String
     })
 }
 
+/// Like [`to_dpi`], but with the C class the SystemVerilog declaration gave (`int unsigned` and
+/// `bit [31:0]` are one CIR type; `logic` may be two-state in the CIR). [`DpiC::Other`] and
+/// [`DpiC::Void`] defer to the CIR type.
+pub fn to_dpi_c(types: &TypeTable, ty: TypeId, class: DpiC, v: &Value) -> Result<DpiArg, String> {
+    let (Type::Bits { .. }, Value::Bits(b)) = (types.get(ty), v) else {
+        return to_dpi(types, ty, v);
+    };
+    let w = b.width();
+    let (val, unk) = (b.val_plane(), b.unk_plane());
+    Ok(match class {
+        DpiC::Int { bits, unsigned } => DpiArg::Int {
+            width: u32::from(bits),
+            signed: !unsigned,
+            value: if unsigned {
+                b.to_u64().unwrap_or(0) as i64
+            } else {
+                b.to_i64(true).unwrap_or(0)
+            },
+        },
+        DpiC::Bit => DpiArg::Bit(u8::from(val[0] & 1 == 1 && unk[0] & 1 == 0)),
+        DpiC::Logic => {
+            let (a, bv) = (val[0] ^ unk[0], unk[0]);
+            DpiArg::Logic((a & 1) as u8 | (((bv & 1) as u8) << 1))
+        }
+        DpiC::BitVec => DpiArg::BitVec {
+            width: w,
+            words: words32(b, |i| val[i] & !unk[i]),
+        },
+        DpiC::LogicVec => {
+            let a = words32(b, |i| val[i] ^ unk[i]);
+            let bv = words32(b, |i| unk[i]);
+            DpiArg::LogicVec {
+                width: w,
+                words: a.into_iter().zip(bv).map(|(a, b)| [a, b]).collect(),
+            }
+        }
+        _ => return to_dpi(types, ty, v),
+    })
+}
+
 fn from_words(width: u32, a: impl Fn(usize) -> u32, b: impl Fn(usize) -> u32) -> BitVec {
     let n = width.div_ceil(64) as usize;
     let limb =
@@ -282,6 +322,7 @@ impl<'d> Interp<'d> {
     ) -> Res<Value> {
         let d = self.d;
         let env = fr.env();
+        let class = |k: usize| imp.arg_c.get(k).copied().unwrap_or_default();
         let mut dargs = Vec::new();
         let mut outs = Vec::new();
         for (k, a) in args.iter().enumerate() {
@@ -290,12 +331,13 @@ impl<'d> Interp<'d> {
                 .get(k)
                 .ok_or_else(|| format!("DPI call to {} passes too many arguments", imp.name))?;
             match a {
-                Arg::Val(v) => dargs.push(to_dpi(&d.types, ty, &env.vals[v.index()])?),
+                Arg::Val(v) => dargs.push(to_dpi_c(&d.types, ty, class(k), &env.vals[v.index()])?),
                 Arg::Place(p) => {
                     let Some((loc, pty)) = self.resolve(&env, p)? else {
-                        dargs.push(to_dpi(
+                        dargs.push(to_dpi_c(
                             &d.types,
                             ty,
+                            class(k),
                             &default_value(&d.types, ty, XInitial::X),
                         )?);
                         continue;
@@ -306,7 +348,7 @@ impl<'d> Interp<'d> {
                     } else {
                         self.get_loc(&loc)
                     };
-                    dargs.push(to_dpi(&d.types, ty, &cur)?);
+                    dargs.push(to_dpi_c(&d.types, ty, class(k), &cur)?);
                     outs.push((k, loc, pty, ty));
                 }
             }
@@ -317,9 +359,10 @@ impl<'d> Interp<'d> {
                 .collect(),
             ret: match d.types.get(imp.ret) {
                 Type::Void => None,
-                _ => Some(to_dpi(
+                _ => Some(to_dpi_c(
                     &d.types,
                     imp.ret,
+                    imp.ret_c,
                     &default_value(&d.types, imp.ret, XInitial::Zero),
                 )?),
             },

@@ -50,14 +50,20 @@ fn bin_op(op: &str) -> Option<(Bin, bool)> {
     // (function, output width = 1 instead of a.width())
     macro_rules! t {
         ($m:ident) => {
-            Some((|r, a, b| {
-                r.$m(a, b);
-            }, false))
+            Some((
+                |r, a, b| {
+                    r.$m(a, b);
+                },
+                false,
+            ))
         };
         ($m:ident, one) => {
-            Some((|r, a, b| {
-                r.$m(a, b);
-            }, true))
+            Some((
+                |r, a, b| {
+                    r.$m(a, b);
+                },
+                true,
+            ))
         };
     }
     match op {
@@ -107,9 +113,12 @@ fn un_op(op: &str) -> Option<(Un, i32)> {
     // (function, output width; -1 = a.width())
     macro_rules! t {
         ($m:ident, $w:expr) => {
-            Some((|r, a| {
-                r.$m(a);
-            }, $w))
+            Some((
+                |r, a| {
+                    r.$m(a);
+                },
+                $w,
+            ))
         };
     }
     match op {
@@ -212,7 +221,12 @@ fn eval(op: &str, a: &Number, b: &str) -> Vec<u8> {
         }
         "count_bits" => {
             let mut r = mk(32);
-            r.op_count_bits(a, &operand(parts[0]), &operand(parts[1]), &operand(parts[2]));
+            r.op_count_bits(
+                a,
+                &operand(parts[0]),
+                &operand(parts[1]),
+                &operand(parts[2]),
+            );
             asc(&r)
         }
         "stream_l" => {
@@ -276,7 +290,11 @@ fn eval(op: &str, a: &Number, b: &str) -> Vec<u8> {
             sc(b01(a.is_bits_zero(p_i32(p[0]), p_i32(p[1]))))
         }
         "fmt" => {
-            let attr = if a.is_signed() { VFormatAttr::Signed } else { VFormatAttr::Unsigned };
+            let attr = if a.is_signed() {
+                VFormatAttr::Signed
+            } else {
+                VFormatAttr::Unsigned
+            };
             a.displayed(parts[0], attr)
         }
         "i_to_rd" => {
@@ -327,7 +345,15 @@ fn eval(op: &str, a: &Number, b: &str) -> Vec<u8> {
         "add_d" | "sub_d" | "mul_d" | "div_d" | "pow_d" | "eq_d" | "neq_d" | "gt_d" | "gte_d"
         | "lt_d" | "lte_d" => {
             let bb = operand(parts[0]);
-            let mut r = mk(if op.ends_with("_d") && ["eq_d", "neq_d", "gt_d", "gte_d", "lt_d", "lte_d"].contains(&op) { 1 } else { 64 });
+            let mut r = mk(
+                if op.ends_with("_d")
+                    && ["eq_d", "neq_d", "gt_d", "gte_d", "lt_d", "lte_d"].contains(&op)
+                {
+                    1
+                } else {
+                    64
+                },
+            );
             match op {
                 "add_d" => r.op_add_d(a, &bb),
                 "sub_d" => r.op_sub_d(a, &bb),
@@ -442,19 +468,30 @@ fn golden_matches_v3number() {
         diag::clear();
         let got: String = if op == "parse" {
             let n = operand(a);
-            if diag::error_count() > 0 { "ERR".to_string() } else { escape(n.ascii().as_bytes()) }
+            if diag::error_count() > 0 {
+                "ERR".to_string()
+            } else {
+                escape(n.ascii().as_bytes())
+            }
         } else {
             let an = operand(a);
             if diag::error_count() > 0 {
                 "ERR".to_string()
             } else {
                 let res = eval(op, &an, b);
-                if diag::error_count() > 0 { "ERR".to_string() } else { escape(&res) }
+                if diag::error_count() > 0 {
+                    "ERR".to_string()
+                } else {
+                    escape(&res)
+                }
             }
         };
         rows += 1;
         if got != want {
-            mismatches.push(format!("line {}: {op} {a} {b}\n  want {want}\n  got  {got}", lineno + 1));
+            mismatches.push(format!(
+                "line {}: {op} {a} {b}\n  want {want}\n  got  {got}",
+                lineno + 1
+            ));
         }
     }
     assert!(rows > 2000, "golden TSV too small: {rows} rows");
@@ -462,6 +499,11 @@ fn golden_matches_v3number() {
         mismatches.is_empty(),
         "{} of {rows} golden rows mismatched; first 20:\n{}",
         mismatches.len(),
-        mismatches.iter().take(20).cloned().collect::<Vec<_>>().join("\n")
+        mismatches
+            .iter()
+            .take(20)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
     );
 }

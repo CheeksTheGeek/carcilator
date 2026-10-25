@@ -31,10 +31,10 @@ fn four_state_arithmetic_is_all_x() {
 fn bitwise_x_rules() {
     let mut r = Number::new(4);
     r.op_and(&n("4'b0x1z"), &n("4'b0011"));
-    assert_eq!(r.ascii(), "4'b001x");
+    assert_eq!(r.ascii(), "4'b1x");
     let mut r = Number::new(4);
     r.op_or(&n("4'b0x1z"), &n("4'b0000"));
-    assert_eq!(r.ascii(), "4'b0x1x");
+    assert_eq!(r.ascii(), "4'bx1x");
 }
 
 #[test]

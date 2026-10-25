@@ -1685,6 +1685,25 @@ fn lower_proc<'d>(
     (kind, sens, lw.b.finish())
 }
 
+/// The alias variable of `info`'s own interface port that stands for member `member` of the
+/// interface instance `inst` (element `key`), when `info`'s body is connected to it.
+fn own_iface_alias(info: &DefInfo<'_>, inst: SymbolId, key: &str, member: &str) -> Option<VarId> {
+    let ports = info.body.members().filter(|m| m.kind() == YK::InterfacePort);
+    for (port, ifc) in ports.zip(&info.ifaces) {
+        let conn = port.interface_port_connection().0?;
+        if !iface_targets(conn)
+            .iter()
+            .any(|(k, i)| k == key && i.id() == inst)
+        {
+            continue;
+        }
+        if let Some((v, _, _)) = ifc.members.iter().find(|(_, k, m)| k == key && m == member) {
+            return Some(*v);
+        }
+    }
+    None
+}
+
 fn lower_conns<'d>(
     cx: &mut Cx<'_, 'd>,
     types: &mut TypeTable,
@@ -1759,7 +1778,7 @@ fn lower_conns<'d>(
     }
     // Interface ports: each alias variable aliases the connected interface's variable.
     for ifc in &cinfo.ifaces {
-        let targets: HashMap<String, usize> = child
+        let targets: HashMap<String, (SymbolId, usize)> = child
             .sym
             .instance_port_connections()
             .find(|pc| pc.port().name() == ifc.name)
@@ -1767,10 +1786,25 @@ fn lower_conns<'d>(
             .map(iface_targets)
             .unwrap_or_default()
             .into_iter()
-            .filter_map(|(k, x)| Some((k, cx.tree.by_sym.get(&x.id()).copied()?)))
+            .filter_map(|(k, x)| Some((k, (x.id(), cx.tree.by_sym.get(&x.id()).copied()?))))
             .collect();
         for (port, key, member) in &ifc.members {
-            let target = targets.get(key).and_then(|&t| {
+            let target = targets.get(key).and_then(|(xid, t)| {
+                let t = *t;
+                // A shared definition is lowered once, from its first instance. An interface
+                // that lives outside this instance (reached through one of its own interface
+                // ports) must bind to this definition's alias variable, which each instance ties
+                // to its own interface; a route to the first instance's interface would be
+                // wrong for every other instance.
+                if !cx.tree.chain(t).contains(&cx.info().rep_inst)
+                    && let Some(v) = own_iface_alias(cx.info(), xid.clone(), key, member)
+                {
+                    let path = carc_ir::HierPath {
+                        root: carc_ir::HierRoot::Up(0),
+                        steps: Vec::new(),
+                    };
+                    return Some(carc_ir::HierPlace { path, var: v });
+                }
                 let v = *cx.all[cx.tree.def[t]].var_by_name.get(member)?;
                 let path = cx.tree.rel_path(cx.info().rep_inst, t)?;
                 Some(carc_ir::HierPlace { path, var: v })

@@ -1041,12 +1041,16 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
 
 /// True if evaluating `e` calls a subroutine (so it may have side effects).
 pub(crate) fn has_call(e: Expression<'_>) -> bool {
-    e.kind() == EK::Call
-        || e.operands().iter().any(|o| has_call(*o))
-        || (e.kind() == EK::ConditionalOp
-            && (e.conditions().iter().any(|c| has_call(c.expr()))
+    match e.kind() {
+        EK::Call => true,
+        // Visit each part once: walking `operands` as well doubles the work per nesting level.
+        EK::ConditionalOp => {
+            e.conditions().iter().any(|c| has_call(c.expr()))
                 || e.true_value().is_some_and(has_call)
-                || e.false_value().is_some_and(has_call)))
+                || e.false_value().is_some_and(has_call)
+        }
+        _ => e.operands().iter().any(|o| has_call(*o)),
+    }
 }
 
 /// True if `s` contains a `fork`.

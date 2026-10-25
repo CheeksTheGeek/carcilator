@@ -151,6 +151,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
             SK::Timed => self.timed(s),
             SK::EventTrigger => self.event_trigger(s),
+            SK::ProceduralAssign => self.proc_assign(s),
+            SK::ProceduralDeassign => self.proc_deassign(s),
             k => self.unsup(s.source_range(), &format!("{k:?} statement")),
         }
     }
@@ -184,6 +186,51 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
 
     /// `-> ev` / `->> ev`. `Statement::expr()` is empty for these (BR-elab-4); the target is the
     /// expression child of the statement's semantic node.
+    /// `assign v = e;` / `force v = e;` (the child expression is the assignment).
+    fn proc_assign(&mut self, s: Statement<'d>) {
+        let sp = s.source_range();
+        let Some(a) = s.as_sem_node().children().into_iter().find_map(|n| n.as_expression())
+        else {
+            self.unsup(sp, "procedural assign without an assignment");
+            return;
+        };
+        let ops = a.operands();
+        let (Some(&lhs), Some(&rhs)) = (ops.first(), ops.get(1)) else {
+            self.unsup(sp, "procedural assign operands");
+            return;
+        };
+        let Some((p, pty)) = self.place(lhs) else { return };
+        let v = self.expr(rhs);
+        let v = self.fit(v, pty);
+        self.set_loc(sp);
+        let kind = if s.procedural_assign_is_force() {
+            WriteKind::Force
+        } else {
+            WriteKind::ProcAssign
+        };
+        self.b.write(p, v, kind);
+    }
+
+    /// `deassign v;` / `release v;`
+    fn proc_deassign(&mut self, s: Statement<'d>) {
+        let sp = s.source_range();
+        let Some(t) = s.as_sem_node().children().into_iter().find_map(|n| n.as_expression())
+        else {
+            self.unsup(sp, "deassign without a target");
+            return;
+        };
+        let Some((p, pty)) = self.place(t) else { return };
+        self.set_loc(sp);
+        // The written value is ignored; the current value has the right type.
+        let z = self.b.read(p.clone(), pty);
+        let kind = if s.procedural_deassign_is_release() {
+            WriteKind::Release
+        } else {
+            WriteKind::ProcDeassign
+        };
+        self.b.write(p, z, kind);
+    }
+
     fn event_trigger(&mut self, s: Statement<'d>) {
         let sp = s.source_range();
         if s.timing_control().is_some() {

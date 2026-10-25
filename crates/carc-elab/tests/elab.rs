@@ -466,3 +466,12 @@ fn streaming() {
     assert_eq!(st, ExitStatus::Finish);
     assert_eq!(out, read_golden("streaming.out"));
 }
+
+/// `force`/`release` on a variable and a net, and procedural `assign`/`deassign`.
+#[test]
+fn force_release() {
+    let d = elab_ok("force_release");
+    let (st, out) = run("force_release", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("force_release.out"));
+}

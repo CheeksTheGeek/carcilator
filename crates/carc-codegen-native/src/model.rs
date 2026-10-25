@@ -4,7 +4,8 @@
 //! an optional Rust testbench entry.
 //!
 //! Verilator read: `V3EmitCModel.cpp` `emitHeader` (the port members are public typed fields,
-//! lines ~85-175) and `emitImplementation` (`eval`, `eval_step`, `final`, ~200-475). Departure:
+//! lines 66-330: `VerilatedModel` base, public port members, constructors) and `emitImplementation`
+//! (723+: `eval_step` at 470, `final`). Departure:
 //! Verilator's ports are the model's storage; here the state struct holds native fields of the
 //! width class (u8..u128), so `V<top>` keeps pub typed fields per port plus a `u64`-limb mirror
 //! for `PortAccess`. `eval_step` copies inputs in (typed fields win unless the limbs were

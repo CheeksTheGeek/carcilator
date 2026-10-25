@@ -8,9 +8,9 @@
 //!
 //! Verilator code read and departures. Read: `V3Sched.cpp` (`schedule`, the `ico`/`act`/`nba`
 //! regions and the trigger vector), `V3SchedTiming`-free paths only, `V3EmitCModel.cpp`
-//! `_eval`/`_eval_triggers__act`/`_eval_nba` (the `__VactIterCount` loop at ~350-420, trigger
-//! computation by comparing `__Vtrigprevexpr___TOP__clk__0` with the current value,
-//! `__VnbaTriggered`), `V3Delayed.cpp` (shadow `__Vdly__` variables, written by the delayed
+//! `createEvalRegion` (113) and `createEval` (582-660) (the act/nba iteration loop and trigger
+//! computation by comparing each trigger's previous expression with its current value),
+//! `V3Delayed.cpp` (shadow `__Vdly__` variables, written by the delayed
 //! assignment and committed after the clocked logic). Departures: the shadow fields are copied
 //! from the live field before every clocked iteration instead of Verilator's "assign shadow at
 //! first write" (equal results for whole-variable NBAs, which is what both do; partial NBAs

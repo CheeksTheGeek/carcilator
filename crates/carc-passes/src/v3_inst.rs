@@ -117,7 +117,7 @@ fn new_var_x_ref(
 }
 
 /// `new AstAlways{assignp}` (V3AstInlines.h:155).
-fn new_always_assign(ast: &mut Ast, assignp: NodeId) -> NodeId {
+pub(crate) fn new_always_assign(ast: &mut Ast, assignp: NodeId) -> NodeId {
     let fl = ast.fileline(assignp);
     let id = ast.new_node(NodeKind::Always, fl);
     ast.always_data_mut(id).keyword = VAlwaysKwd::CONT_ASSIGN;
@@ -271,7 +271,7 @@ impl InstVisitor<'_> {
 }
 
 /// `AstVar::propagateAttrFrom` (V3AstNodeOther.h:2747): `this` is getting connected to `fromp`.
-fn propagate_attr_from(ast: &mut Ast, this: NodeId, fromp: NodeId) {
+pub(crate) fn propagate_attr_from(ast: &mut Ast, this: NodeId, fromp: NodeId) {
     let (fd, cont) = {
         let f = ast.var_data(fromp);
         (f.attr_file_descr, f.is_continuously)

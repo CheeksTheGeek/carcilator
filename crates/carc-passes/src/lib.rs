@@ -18,6 +18,7 @@ pub mod v3_const_pool;
 pub mod v3_inst;
 pub mod v3_interface;
 pub mod v3_language_words;
+pub mod v3_link_dot_scoped;
 pub mod v3_link_level;
 pub mod v3_name;
 pub mod v3_scope;

@@ -28,6 +28,7 @@ carc-sched = { path = "crates/carc-sched" }
 carc-emit = { path = "crates/carc-emit" }
 carcilator-rt = { path = "crates/carcilator-rt" }
 carcilator-trace = { path = "crates/carcilator-trace" }
+carcilator-dpi = { path = "crates/carcilator-dpi" }
 
 [profile.release]
 debug = "line-tables-only"

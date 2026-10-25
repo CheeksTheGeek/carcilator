@@ -124,8 +124,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "carcilator-dpi"
+version = "0.1.0"
+dependencies = [
+ "carcilator-rt",
+ "cc",
+]
+
+[[package]]
 name = "carcilator-rt"
 version = "0.1.0"
+dependencies = [
+ "carcilator-trace",
+ "libc",
+]
 
 [[package]]
 name = "carcilator-trace"

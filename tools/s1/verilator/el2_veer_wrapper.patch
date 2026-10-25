@@ -1,0 +1,19 @@
+--- a/design/el2_veer_wrapper.sv
++++ b/design/el2_veer_wrapper.sv
+@@ -414,7 +414,6 @@
+    /*pragma coverage on*/
+ 
+    // Memory Export Interface
+-   el2_mem_if.veer_sram_src                el2_mem_export,
+ 
+ `ifdef RV_LOCKSTEP_ENABLE
+    // Shadow Core trace
+@@ -463,6 +462,8 @@
+    output logic                            dmi_active
+    /* pragma coverage on */
+ );
++   el2_mem_if el2_mem_export ();
++
+ 
+    logic                             active_l2clk;
+    logic                             free_l2clk;

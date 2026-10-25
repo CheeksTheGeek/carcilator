@@ -1,0 +1,4 @@
+time:   1.503; rss:   41MB ->  219MB ( +178MB)	expand_crate
+time:   1.504; rss:   41MB ->  219MB ( +178MB)	macro_expand_crate
+time:   1.192; rss:  358MB ->  372MB (  +14MB)	type_check_crate
+time:   5.596; rss:   26MB ->   95MB (  +69MB)	total

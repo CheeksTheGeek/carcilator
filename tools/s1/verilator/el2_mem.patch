@@ -1,0 +1,20 @@
+--- a/design/el2_mem.sv
++++ b/design/el2_mem.sv
+@@ -120,8 +120,6 @@
+    assign icache_export   .ic_rw_addr_bank_q          = mem_export_local.ic_rw_addr_bank_q;
+    assign icache_export   .ic_bank_way_clken_final    = mem_export_local.ic_bank_way_clken_final;
+    assign icache_export   .ic_bank_way_clken_final_up = mem_export_local.ic_bank_way_clken_final_up;
+-   assign mem_export_local.wb_packeddout_pre          = icache_export   .wb_packeddout_pre;
+-   assign mem_export_local.wb_dout_pre_up             = icache_export   .wb_dout_pre_up;
+ 
+    // icache tag
+    assign icache_export   .ic_tag_clken_final         = mem_export_local.ic_tag_clken_final;
+@@ -129,8 +127,6 @@
+    assign icache_export   .ic_tag_wren_biten_vec      = mem_export_local.ic_tag_wren_biten_vec;
+    assign icache_export   .ic_tag_wr_data             = mem_export_local.ic_tag_wr_data;
+    assign icache_export   .ic_rw_addr_q               = mem_export_local.ic_rw_addr_q;
+-   assign mem_export_local.ic_tag_data_raw_packed_pre = icache_export   .ic_tag_data_raw_packed_pre;
+-   assign mem_export_local.ic_tag_data_raw_pre        = icache_export   .ic_tag_data_raw_pre;
+ 
+    // DCCM Instantiation
+    if (pt.DCCM_ENABLE == 1) begin: Gen_dccm_enable

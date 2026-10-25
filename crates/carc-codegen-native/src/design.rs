@@ -7,9 +7,7 @@
 
 use crate::body::{Cx, Em, Mode};
 use crate::ty::{Res, Rt, bits_expr, rt, storage, unsup};
-use carc_ir::{
-    Const, Design, Idx, Op, Place, ProcKind, Sensitivity, Type, VarKind,
-};
+use carc_ir::{Const, Design, Idx, Op, Place, ProcKind, Sensitivity, Type, VarKind};
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
@@ -48,6 +46,40 @@ fn var_cell(p: &Place) -> Option<usize> {
     }
 }
 
+/// Cells a body (and the functions it calls) reads and writes.
+fn collect_rw(
+    def: &carc_ir::Definition,
+    body: &carc_ir::Body,
+    reads: &mut BTreeSet<usize>,
+    writes: &mut BTreeSet<usize>,
+    seen: &mut BTreeSet<usize>,
+) -> Res<()> {
+    for vd in body.values.iter() {
+        match &vd.op {
+            Op::Read(pl) | Op::Triggered(pl) => {
+                if let Some(c) = var_cell(pl) {
+                    reads.insert(c);
+                }
+            }
+            Op::Write { place, .. } => {
+                if let Some(c) = var_cell(place) {
+                    writes.insert(c);
+                }
+            }
+            Op::Call { callee, .. } => {
+                let carc_ir::Callee::Func(f) = callee else {
+                    return unsup("call target other than a plain function");
+                };
+                if seen.insert(f.index()) {
+                    collect_rw(def, &def.bodies[def.funcs[*f].body], reads, writes, seen)?;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn emit(design: &Design) -> Res<Emitted> {
     if design.insts.len() != 1 || design.tops.len() != 1 {
         return unsup("hierarchy (more than one instance)");
@@ -56,7 +88,11 @@ pub(crate) fn emit(design: &Design) -> Res<Emitted> {
     let def = &design.defs[design.insts[inst].def];
     let tf = {
         let e = i32::from(def.time_unit.0) - i32::from(design.timescale.precision.0);
-        if e > 0 { 10u64.saturating_pow(e as u32) } else { 1 }
+        if e > 0 {
+            10u64.saturating_pow(e as u32)
+        } else {
+            1
+        }
     };
     let scope = design.insts[inst].name.as_str().to_string();
     let mut cx = Cx::new(design, scope, i32::from(def.time_unit.0), tf);
@@ -80,6 +116,7 @@ pub(crate) fn emit(design: &Design) -> Res<Emitted> {
                     format!("ops::fit({}, {w}, {four})", bits_expr(b))
                 }
                 (Const::Real(r), Rt::Real) => format!("f64::from_bits({:#x}u64)", r.to_bits()),
+                (Const::Str(t), Rt::Str) => format!("{t:?}.as_bytes().to_vec()"),
                 (c, r) => return unsup(format!("parameter value {c:?} for {r:?}")),
             },
             _ => sdef,
@@ -99,10 +136,14 @@ pub(crate) fn emit(design: &Design) -> Res<Emitted> {
         let mut em = Em::new(&mut cx, body, frame);
         let slots = em.slots()?;
         let mut f = format!("fn p{n}(w: &mut World, k: &mut Kernel<World>, tc: Tc) {{\n");
+        #[allow(clippy::needless_late_init)]
         let start;
         if frame.is_some() {
             let mut fs = format!("pub struct F{n} {{\n    pub blk: usize,\n");
-            let mut fi = format!("impl F{n} {{\n    pub fn new() -> Self {{\n        F{n} {{\n            blk: {},\n", body.entry.index());
+            let mut fi = format!(
+                "impl F{n} {{\n    pub fn new() -> Self {{\n        F{n} {{\n            blk: {},\n",
+                body.entry.index()
+            );
             for (name, t, init) in &slots {
                 let _ = writeln!(fs, "    pub {name}: {t},");
                 let _ = writeln!(fi, "            {name}: {init},");
@@ -138,22 +179,8 @@ pub(crate) fn emit(design: &Design) -> Res<Emitted> {
             Spawn::Comb => {
                 let mut reads = BTreeSet::new();
                 let mut writes = BTreeSet::new();
-                for vd in body.values.iter() {
-                    match &vd.op {
-                        Op::Read(pl) | Op::Triggered(pl) => {
-                            if let Some(c) = var_cell(pl) {
-                                reads.insert(c);
-                            }
-                        }
-                        Op::Write { place, .. } => {
-                            if let Some(c) = var_cell(place) {
-                                writes.insert(c);
-                            }
-                        }
-                        Op::Call { .. } => return unsup("function call in a combinational process"),
-                        _ => {}
-                    }
-                }
+                let mut seen = BTreeSet::new();
+                collect_rw(def, body, &mut reads, &mut writes, &mut seen)?;
                 if p.kind == ProcKind::AlwaysComb {
                     for c in &writes {
                         reads.remove(c);
@@ -165,10 +192,7 @@ pub(crate) fn emit(design: &Design) -> Res<Emitted> {
                     if ty.bits_info(vt).is_none() {
                         return unsup("combinational process reading an array or real variable");
                     }
-                    let _ = writeln!(
-                        terms,
-                        "terms.push(term_cell({c}, KEdge::Change, &w.s{c}));"
-                    );
+                    let _ = writeln!(terms, "terms.push(term_cell({c}, KEdge::Change, &w.s{c}));");
                 }
                 if reads.is_empty() {
                     f.push_str("k.end(tc.tid);\n");
@@ -219,6 +243,8 @@ pub(crate) fn emit(design: &Design) -> Res<Emitted> {
         }
     }
 
+    // ---- functions (worklist: calls request their callees) -----------------------------------
+    // Variable initialisers may call functions too, so they are emitted first below.
     // ---- variable initialisers ------------------------------------------------------------
     let mut init_calls = String::new();
     for (vid, var) in def.vars.iter_enumerated() {
@@ -235,6 +261,7 @@ pub(crate) fn emit(design: &Design) -> Res<Emitted> {
         let ret = match r {
             Rt::Bits { .. } => "BitVec",
             Rt::Real => "f64",
+            Rt::Str => "Vec<u8>",
             Rt::Void => return unsup("void variable"),
         };
         let mut em = Em::new(&mut cx, body, None);
@@ -256,11 +283,57 @@ pub(crate) fn emit(design: &Design) -> Res<Emitted> {
                 );
             }
             _ => {
-                let _ = writeln!(init_calls, "    {{ let v = init{i}(&mut w, &mut k); w.s{i} = v; }}");
+                let _ = writeln!(
+                    init_calls,
+                    "    {{ let v = init{i}(&mut w, &mut k); w.s{i} = v; }}"
+                );
             }
         }
     }
     // Initialisers do not notify: no thread is subscribed yet.
+
+    // ---- functions ---------------------------------------------------------------------
+    let mut fn_structs = String::new();
+    let mut st_fields = String::new();
+    let mut st_inits = String::new();
+    while let Some(fi) = cx.need.pop() {
+        let func = &def.funcs[carc_ir::FuncId::new(fi)];
+        let body = &def.bodies[func.body];
+        let r = rt(ty, func.ret)?;
+        let ret = match r {
+            Rt::Bits { .. } => "BitVec",
+            Rt::Real => "f64",
+            Rt::Str => "Vec<u8>",
+            Rt::Void => "()",
+        };
+        let mut em = Em::for_func(&mut cx, body);
+        let mut st = format!("pub struct L{fi} {{\n");
+        let mut sn = format!("impl L{fi} {{\n    pub fn new() -> Self {{\n        L{fi} {{\n");
+        for (id, l) in body.locals.iter_enumerated() {
+            let (t, init) = storage(ty, l.ty)?;
+            let _ = writeln!(st, "    pub l{}: {t},", id.index());
+            let _ = writeln!(sn, "            l{}: {init},", id.index());
+        }
+        st.push_str("}\n");
+        sn.push_str("        }\n    }\n}\n");
+        fn_structs.push_str(&st);
+        fn_structs.push_str(&sn);
+        let mut f =
+            format!("fn f{fi}(w: &mut World, k: &mut Kernel<World>, lc: &mut L{fi}) -> {ret} {{\n");
+        for (name, t, init) in em.slots()? {
+            let _ = writeln!(f, "let mut {name}: {t} = {init};");
+        }
+        let start = format!("let mut blk: usize = {};", body.entry.index());
+        em.emit_blocks(Mode::Value, &start)?;
+        f.push_str(&em.out);
+        f.push_str("}\n\n");
+        funcs.push_str(&f);
+        cx.functions += 1;
+    }
+    for fi in &cx.statics {
+        let _ = writeln!(st_fields, "    pub st{fi}: L{fi},");
+        let _ = writeln!(st_inits, "            st{fi}: L{fi}::new(),");
+    }
 
     // ---- frames in the world ----------------------------------------------------------------
     let mut frame_fields = String::new();
@@ -285,7 +358,7 @@ pub(crate) fn emit(design: &Design) -> Res<Emitted> {
         .collect::<String>();
     let _ = write!(
         s,
-        "pub struct World {{\n{fields}    pub k: Vec<BitVec>,\n{frame_fields}}}\n\nimpl World {{\n    fn new() -> Self {{\n        World {{\n{inits}            k: vec![\n{consts}            ],\n{frame_inits}        }}\n    }}\n}}\n\n{frames}\n{funcs}"
+        "pub struct World {{\n{fields}    pub k: Vec<BitVec>,\n{frame_fields}{st_fields}}}\n\nimpl World {{\n    fn new() -> Self {{\n        World {{\n{inits}            k: vec![\n{consts}            ],\n{frame_inits}{st_inits}        }}\n    }}\n}}\n\n{frames}\n{fn_structs}\n{funcs}"
     );
     let _ = write!(
         s,

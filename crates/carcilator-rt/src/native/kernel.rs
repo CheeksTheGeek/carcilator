@@ -378,7 +378,11 @@ impl<W> Kernel<W> {
 
     fn settle(&mut self, w: &mut W) {
         loop {
-            if self.status.as_ref().is_some_and(|s| matches!(s, Exit::Error(_))) {
+            if self
+                .status
+                .as_ref()
+                .is_some_and(|s| matches!(s, Exit::Error(_)))
+            {
                 return;
             }
             if let Some(it) = self.active.pop_front() {

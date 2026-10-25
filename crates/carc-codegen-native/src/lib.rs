@@ -91,7 +91,11 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
     let em = design::emit(design)?;
     let name = format!("{}_top", opts.crate_prefix);
     let mut files = 0usize;
-    write_if_changed(&out_dir.join("Cargo.toml"), WORKSPACE_TOML.as_bytes(), &mut files)?;
+    write_if_changed(
+        &out_dir.join("Cargo.toml"),
+        WORKSPACE_TOML.as_bytes(),
+        &mut files,
+    )?;
     if let Ok(lock) = std::fs::read(opts.crates_root.join("../Cargo.lock"))
         && !out_dir.join("Cargo.lock").exists()
     {

@@ -22,6 +22,10 @@ mod native_run {
     use carc_ir::Design;
     use std::sync::Mutex;
 
+    /// Designs the native generator rejects on purpose (milestone 1), each run by the hybrid
+    /// instead: `hier`/`pipeline3` need hierarchy (stage 3), `fork_join` needs fork.
+    const EXPECTED_FALLBACK: &[&str] = &["hier", "pipeline3", "fork_join"];
+
     pub fn run(d: &Design, name: &str) -> (i32, String) {
         static CARGO: Mutex<()> = Mutex::new(());
         let bin = std::env::current_exe()
@@ -45,8 +49,16 @@ mod native_run {
         };
         let exe = {
             let _g = CARGO.lock().unwrap_or_else(|e| e.into_inner());
-            let rep = carc_codegen_native::generate(d, &opts, &dir)
-                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            let rep = match carc_codegen_native::generate(d, &opts, &dir) {
+                Ok(r) => r,
+                Err(carc_codegen_native::GenError::Unsupported(why))
+                    if EXPECTED_FALLBACK.contains(&name) =>
+                {
+                    eprintln!("FALLBACK {name}: {why}");
+                    return super::hybrid::run_generated(d, name);
+                }
+                Err(e) => panic!("{name}: {e}"),
+            };
             carc_codegen_native::build(&rep, &target).unwrap_or_else(|e| panic!("{name}: {e}"))
         };
         let out = std::process::Command::new(&exe)

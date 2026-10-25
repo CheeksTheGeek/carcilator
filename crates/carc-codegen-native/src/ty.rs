@@ -18,6 +18,8 @@ pub(crate) enum Rt {
     Bits { w: u32, signed: bool, four: bool },
     /// An `f64`.
     Real,
+    /// A `Vec<u8>` string.
+    Str,
     /// No value.
     Void,
 }
@@ -32,6 +34,7 @@ pub(crate) fn rt(t: &TypeTable, ty: TypeId) -> Res<Rt> {
     }
     match t.get(ty) {
         Type::Real(_) => Ok(Rt::Real),
+        Type::String => Ok(Rt::Str),
         Type::Void => Ok(Rt::Void),
         other => unsup(format!("value of type {other:?}")),
     }
@@ -60,6 +63,7 @@ pub(crate) fn storage(t: &TypeTable, ty: TypeId) -> Res<(String, String)> {
     }
     match t.get(ty) {
         Type::Real(_) => Ok(("f64".into(), "0.0f64".into())),
+        Type::String => Ok(("Vec<u8>".into(), "Vec::new()".into())),
         Type::Unpacked { elem, range } => {
             let (ety, edef) = storage(t, *elem)?;
             Ok((

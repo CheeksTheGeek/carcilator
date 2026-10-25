@@ -8,9 +8,9 @@
 use crate::GenError;
 use crate::ty::{Res, Rt, bits_expr, rt, storage, unsup};
 use carc_ir::{
-    Arg, BitsInfo, Block, Body, CaseItem, CaseMode, Const, Design, Edge, EventExpr, FinishKind,
-    Idx, InsideItem, Op, PackedView, Place, RealBinOp, RealUnOp, Severity, SysFn, Terminator, Type,
-    UniqPrio, ValueDef, ValueId, WriteKind, XBranch,
+    Arg, ArgDir, BitsInfo, Block, Body, Callee, CaseItem, CaseMode, Const, Design, Edge, EventExpr,
+    FinishKind, Idx, InsideItem, Lifetime, Op, PackedView, Place, RealBinOp, RealUnOp, Severity,
+    SysFn, Terminator, Type, UniqPrio, ValueDef, ValueId, WriteKind, XBranch,
 };
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -29,6 +29,12 @@ pub(crate) struct Cx<'a> {
     const_ix: HashMap<String, usize>,
     /// Number of functions emitted.
     pub functions: usize,
+    /// Functions requested by call sites, not yet emitted.
+    pub need: Vec<usize>,
+    /// Every function requested so far.
+    pub seen: std::collections::BTreeSet<usize>,
+    /// Static-lifetime functions (their locals live in the world).
+    pub statics: std::collections::BTreeSet<usize>,
 }
 
 impl<'a> Cx<'a> {
@@ -41,6 +47,21 @@ impl<'a> Cx<'a> {
             consts: Vec::new(),
             const_ix: HashMap::new(),
             functions: 0,
+            need: Vec::new(),
+            seen: std::collections::BTreeSet::new(),
+            statics: std::collections::BTreeSet::new(),
+        }
+    }
+
+    pub fn def(&self) -> &'a carc_ir::Definition {
+        let inst = self.d.tops[0];
+        &self.d.defs[self.d.insts[inst].def]
+    }
+
+    /// Request that function `f` be emitted.
+    pub fn need_func(&mut self, f: usize) {
+        if self.seen.insert(f) {
+            self.need.push(f);
         }
     }
 
@@ -124,6 +145,8 @@ pub(crate) struct Em<'a, 'b> {
     pub body: &'a Body,
     /// `Some(process index)` when values live in `w.f<pid>` (a body that suspends).
     pub frame: Option<usize>,
+    /// Prefix of local-variable names when they live in a struct (`w.f3.` or `lc.`).
+    lpre: Option<String>,
     pub out: String,
     label: usize,
 }
@@ -142,9 +165,17 @@ impl<'a, 'b> Em<'a, 'b> {
             cx,
             body,
             frame,
+            lpre: frame.map(|p| format!("w.f{p}.")),
             out: String::new(),
             label: 0,
         }
+    }
+
+    /// An emitter for a function body: locals live in `lc: &mut L<f>`.
+    pub fn for_func(cx: &'b mut Cx<'a>, body: &'a Body) -> Self {
+        let mut e = Self::new(cx, body, None);
+        e.lpre = Some("lc.".into());
+        e
     }
 
     // ---------------------------------------------------------------------------------
@@ -159,8 +190,8 @@ impl<'a, 'b> Em<'a, 'b> {
     }
 
     fn ln(&self, l: usize) -> String {
-        match self.frame {
-            Some(p) => format!("w.f{p}.l{l}"),
+        match &self.lpre {
+            Some(p) => format!("{p}l{l}"),
             None => format!("l{l}"),
         }
     }
@@ -189,10 +220,7 @@ impl<'a, 'b> Em<'a, 'b> {
     }
 
     fn fileline(&self, loc: carc_ir::SrcLoc) -> (String, i32) {
-        (
-            self.cx.d.files.file_name(loc).to_string(),
-            loc.line as i32,
-        )
+        (self.cx.d.files.file_name(loc).to_string(), loc.line as i32)
     }
 
     /// `(name, rust type, initial expression)` of every value and local the body needs.
@@ -205,9 +233,13 @@ impl<'a, 'b> Em<'a, 'b> {
             let (ty, init) = match self.rtv(vd.ty) {
                 Ok(Rt::Bits { .. }) => ("BitVec", "BitVec::placeholder()"),
                 Ok(Rt::Real) => ("f64", "0.0f64"),
+                Ok(Rt::Str) => ("Vec<u8>", "Vec::new()"),
                 _ => continue,
             };
             v.push((format!("v{}", id.index()), ty.into(), init.into()));
+        }
+        if self.lpre.is_some() && self.frame.is_none() {
+            return Ok(v);
         }
         for (id, l) in self.body.locals.iter_enumerated() {
             let (ty, init) = storage(self.types(), l.ty)?;
@@ -281,10 +313,7 @@ impl<'a, 'b> Em<'a, 'b> {
                         } => {
                             let ew = types.bits_info(*elem).map_or(1, |i| i.width);
                             r.push_bits(
-                                format!(
-                                    "ops::poff({idx}, {}, {}, {ew})",
-                                    range.left, range.right
-                                ),
+                                format!("ops::poff({idx}, {}, {}, {ew})", range.left, range.right),
                                 ew,
                             );
                             r.pty = Pty::T(*elem);
@@ -337,9 +366,7 @@ impl<'a, 'b> Em<'a, 'b> {
 
     fn def_vars(&self) -> &'a [carc_ir::Var] {
         // The single top instance's Definition (checked by the caller of `generate`).
-        let inst = self.cx.d.tops[0];
-        let def = &self.cx.d.defs[self.cx.d.insts[inst].def];
-        def.vars.as_slice()
+        self.cx.def().vars.as_slice()
     }
 
     fn read_expr(&mut self, p: &Place, ty: carc_ir::TypeId) -> Res<String> {
@@ -348,6 +375,7 @@ impl<'a, 'b> Em<'a, 'b> {
         let (unk, copy) = match r {
             Rt::Bits { w, four, .. } => (format!("ops::unknown({w}, {four})"), false),
             Rt::Real => ("0.0f64".to_string(), true),
+            Rt::Str => ("Vec::new()".to_string(), false),
             Rt::Void => return unsup("read of a void place"),
         };
         if pr.elems.is_empty() && pr.lsb.is_none() {
@@ -375,7 +403,7 @@ impl<'a, 'b> Em<'a, 'b> {
     fn coerce_expr(&self, pr: &PRes, val: &str) -> String {
         match self.pty_bits(pr.pty) {
             Some(i) => format!("ops::fit({val}.clone(), {}, {})", i.width, i.four_state),
-            None => val.to_string(),
+            None => format!("{val}.clone()"),
         }
     }
 
@@ -395,9 +423,12 @@ impl<'a, 'b> Em<'a, 'b> {
     fn ticks_expr(&self, v: ValueId) -> Res<String> {
         let tf = self.cx.tf;
         Ok(match self.rtv(self.body.values[v].ty)? {
-            Rt::Bits { .. } => format!("{}.to_u64().unwrap_or(0).saturating_mul({tf}u64)", self.vn(v)),
+            Rt::Bits { .. } => format!(
+                "{}.to_u64().unwrap_or(0).saturating_mul({tf}u64)",
+                self.vn(v)
+            ),
             Rt::Real => format!("({} * {tf}u64 as f64).round().max(0.0) as u64", self.vn(v)),
-            Rt::Void => return unsup("delay of a void value"),
+            _ => return unsup("delay of a non-numeric value"),
         })
     }
 
@@ -453,8 +484,11 @@ impl<'a, 'b> Em<'a, 'b> {
             let n = self.vn(*v);
             let signed = self.vinfo(*v).signed;
             parts.push(match self.rtv(self.body.values[*v].ty)? {
-                Rt::Bits { .. } => format!("FmtArg {{ value: FmtVal::Bits(&{n}), signed: {signed} }}"),
+                Rt::Bits { .. } => {
+                    format!("FmtArg {{ value: FmtVal::Bits(&{n}), signed: {signed} }}")
+                }
                 Rt::Real => format!("FmtArg {{ value: FmtVal::Real({n}), signed: false }}"),
+                Rt::Str => format!("FmtArg {{ value: FmtVal::Str(&{n}), signed: false }}"),
                 Rt::Void => return unsup("format argument without a value"),
             });
         }
@@ -487,6 +521,7 @@ impl<'a, 'b> Em<'a, 'b> {
                         format!("w.k[{k}].clone()")
                     }
                     (Const::Real(r), Rt::Real) => format!("f64::from_bits({:#x}u64)", r.to_bits()),
+                    (Const::Str(t), Rt::Str) => format!("{t:?}.as_bytes().to_vec()"),
                     (c, r) => return unsup(format!("constant {c:?} of type {r:?}")),
                 };
                 self.assign(vid, &e);
@@ -583,7 +618,7 @@ impl<'a, 'b> Em<'a, 'b> {
                         self.vn(*b),
                         self.vn(*a)
                     ),
-                    Rt::Void => return unsup("mux of void"),
+                    _ => return unsup("mux of a non-numeric value"),
                 };
                 self.assign(vid, &e);
             }
@@ -625,7 +660,11 @@ impl<'a, 'b> Em<'a, 'b> {
                 self.assign(vid, &e);
             }
             Op::IntToReal(a) => {
-                let e = format!("ops::int_to_real(&{}, {})", self.vn(*a), self.vinfo(*a).signed);
+                let e = format!(
+                    "ops::int_to_real(&{}, {})",
+                    self.vn(*a),
+                    self.vinfo(*a).signed
+                );
                 self.assign(vid, &e);
             }
             Op::RealToInt(a) => {
@@ -644,12 +683,18 @@ impl<'a, 'b> Em<'a, 'b> {
                 self.assign(vid, &e);
             }
             Op::SysCall(f, args) => self.emit_sys(vid, vd, f, args)?,
+            Op::Call { callee, args } => self.emit_call(vid, vd, callee, args)?,
             other => return unsup(format!("op {other:?}")),
         }
         Ok(())
     }
 
     fn emit_write(&mut self, place: &Place, value: ValueId, kind: WriteKind) -> Res<()> {
+        let v = self.vn(value);
+        self.emit_store(place, &v, kind)
+    }
+
+    fn emit_store(&mut self, place: &Place, valexpr: &str, kind: WriteKind) -> Res<()> {
         match kind {
             WriteKind::Blocking | WriteKind::ProcAssign | WriteKind::NonBlocking { .. } => {}
             WriteKind::Force | WriteKind::Release => return unsup("force/release"),
@@ -661,7 +706,7 @@ impl<'a, 'b> Em<'a, 'b> {
         let pr = self.resolve(place)?;
         let l = format!("p{}", self.next_label());
         let lines = pr.resolve_lines(&l);
-        let nv = self.coerce_expr(&pr, &self.vn(value));
+        let nv = self.coerce_expr(&pr, valexpr);
         match kind {
             WriteKind::NonBlocking { delay } => {
                 if pr.plain_local {
@@ -684,6 +729,83 @@ impl<'a, 'b> Em<'a, 'b> {
                 let _ = writeln!(self.out, "'{l}: {{ {lines} let nv = {nv}; {core} }}");
             }
         }
+        Ok(())
+    }
+
+    fn emit_call(&mut self, vid: ValueId, vd: &ValueDef, callee: &Callee, args: &[Arg]) -> Res<()> {
+        let Callee::Func(fid) = callee else {
+            return unsup(format!("call target {callee:?}"));
+        };
+        let def = self.cx.def();
+        let func = &def.funcs[*fid];
+        let fb = &def.bodies[func.body];
+        if fb.may_suspend() {
+            return unsup(format!("task `{}` that suspends", func.name.as_str()));
+        }
+        let fi = fid.index();
+        self.cx.need_func(fi);
+        let st = func.lifetime == Lifetime::Static;
+        let mut s = String::from("{ ");
+        if st {
+            self.cx.statics.insert(fi);
+            let _ = write!(
+                s,
+                "let mut clc = std::mem::replace(&mut w.st{fi}, L{fi}::new()); "
+            );
+        } else {
+            let _ = write!(s, "let mut clc = L{fi}::new(); ");
+        }
+        let mut copyout: Vec<(&Place, usize)> = Vec::new();
+        for (k, a) in args.iter().enumerate() {
+            let Some(&param) = fb.params.get(k) else {
+                return unsup("call passes too many arguments");
+            };
+            let pty = fb.locals[param].ty;
+            let prt = rt(self.types(), pty)?;
+            let coerce = |e: String| -> Res<String> {
+                Ok(match prt {
+                    Rt::Bits { w, four, .. } => format!("ops::fit({e}, {w}, {four})"),
+                    _ => e,
+                })
+            };
+            match a {
+                Arg::Val(v) => {
+                    let e = coerce(format!("{}.clone()", self.vn(*v)))?;
+                    let _ = write!(s, "clc.l{} = {e}; ", param.index());
+                }
+                Arg::Place(p) => {
+                    if fb.locals[param].dir != Some(ArgDir::Output) {
+                        let r = self.read_expr(p, pty)?;
+                        let e = coerce(r)?;
+                        let _ = write!(s, "clc.l{} = {e}; ", param.index());
+                    }
+                    copyout.push((p, param.index()));
+                }
+            }
+        }
+        let _ = write!(s, "let r = f{fi}(w, k, &mut clc);");
+        self.out.push_str(&s);
+        self.out.push('\n');
+        for (p, li) in copyout {
+            let e = format!("clc.l{li}.clone()");
+            self.emit_store(p, &e, WriteKind::Blocking)?;
+        }
+        if st {
+            let _ = writeln!(self.out, "w.st{fi} = clc;");
+        }
+        match (self.rtv(vd.ty)?, self.rtv(func.ret)?) {
+            (Rt::Bits { w, four, .. }, Rt::Bits { .. }) => {
+                let n = self.vn(vid);
+                let _ = writeln!(self.out, "{n} = ops::fit(r, {w}, {four});");
+            }
+            (Rt::Real, Rt::Real) => {
+                let n = self.vn(vid);
+                let _ = writeln!(self.out, "{n} = r;");
+            }
+            (Rt::Void, _) => {}
+            (a, b) => return unsup(format!("call result {b:?} used as {a:?}")),
+        }
+        self.out.push_str("}\n");
         Ok(())
     }
 
@@ -723,9 +845,7 @@ impl<'a, 'b> Em<'a, 'b> {
             }
             SysFn::Time | SysFn::STime => {
                 let tf = self.cx.tf.max(1);
-                let e = format!(
-                    "BitVec::from_u64({out_w}, (k.ctx.time + {tf}u64 / 2) / {tf}u64)"
-                );
+                let e = format!("BitVec::from_u64({out_w}, (k.ctx.time + {tf}u64 / 2) / {tf}u64)");
                 self.assign(vid, &e);
             }
             SysFn::RealTime => {
@@ -895,7 +1015,7 @@ impl<'a, 'b> Em<'a, 'b> {
                         };
                         let _ = writeln!(self.out, "return {n}{clone};");
                     }
-                    None => return unsup("value body returning nothing"),
+                    None => self.out.push_str("return ();\n"),
                 },
             },
             Terminator::Delay { amount, resume } => {
@@ -931,7 +1051,9 @@ impl<'a, 'b> Em<'a, 'b> {
                     Mode::Value => return unsup("$finish ends an initialiser"),
                 }
             }
-            Terminator::Assert { cond, pass, fail, .. } => {
+            Terminator::Assert {
+                cond, pass, fail, ..
+            } => {
                 let _ = writeln!(
                     self.out,
                     "blk = if {}.truth() == Bit::One {{ {} }} else {{ {} }}; continue 'run;",

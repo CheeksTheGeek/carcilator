@@ -1,5 +1,5 @@
 // $c / $cN with an integer-literal body are optimisation barriers: their value is the literal.
-`define IMPURE_ONE $c(1)
+`define IMPURE_ONE 8'($c(1))
 module t;
   integer i, j;
   logic x;

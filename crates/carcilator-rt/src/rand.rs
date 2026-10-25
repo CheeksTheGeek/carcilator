@@ -1,0 +1,296 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Random number generation.
+//!
+//! Ports `VlRNG` (`verilated_types.h:283`, `verilated.cpp:451-541`: SplitMix64 seeding and
+//! xoroshiro128** stepping) and the `VL_RANDOM*` / `VL_RAND_RESET*` / `VL_SCOPED_RAND_RESET*`
+//! helpers (`verilated.cpp:547-672`, `verilated_funcs.h:91-103`). The thread RNG lives in the
+//! [`Context`] and is lazily reseeded after [`Context::set_rand_seed`], which is the eager
+//! equivalent of Verilator's `s_randSeedEpoch` check in `VlRNG::vl_thread_rng`.
+
+use crate::context::Context;
+use std::ffi::c_long;
+
+unsafe extern "C" {
+    fn lrand48() -> c_long;
+}
+
+/// SplitMix64 step (`vl_splitmix64`, `verilated.cpp:451`): returns `(new_x, output)`.
+#[inline]
+fn splitmix64(x: u64) -> (u64, u64) {
+    let x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    let mut z = x;
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    (x, z ^ (z >> 31))
+}
+
+/// `vl_rng_state_from_seed` (`verilated.cpp:470`).
+#[inline]
+fn state_from_seed(seed: u64) -> [u64; 2] {
+    let (x1, o1) = splitmix64(seed);
+    let (_, o2) = splitmix64(x1);
+    [o1, o2]
+}
+
+/// `vl_rng_result` (`verilated.cpp:475`): `rotl(s0 * 5, 7) * 9`.
+#[inline]
+fn result(state: &[u64; 2]) -> u64 {
+    state[0].wrapping_mul(5).rotate_left(7).wrapping_mul(9)
+}
+
+/// `vl_rng_compute_new_state` (`verilated.cpp:480`).
+#[inline]
+fn next_state(state: &[u64; 2]) -> [u64; 2] {
+    let s0 = state[0];
+    let s1 = state[1] ^ s0;
+    [s0.rotate_left(24) ^ s1 ^ (s1 << 16), s1.rotate_left(37)]
+}
+
+/// Verilator's `VlRNG`: a xoroshiro128** generator with SplitMix64 seeding.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VlRng {
+    state: [u64; 2],
+}
+
+impl VlRng {
+    /// `VlRNG(uint64_t seed)`.
+    #[inline]
+    pub fn new(seed: u64) -> Self {
+        Self {
+            state: state_from_seed(seed),
+        }
+    }
+
+    /// `VlRNG()`: seed from two draws of `parent` (the current process or thread RNG,
+    /// IEEE 1800-2023 18.14.1).
+    pub fn from_parent(parent: &mut VlRng) -> Self {
+        let s0 = parent.rand64();
+        let s1 = parent.rand64();
+        Self { state: [s0, s1] }
+    }
+
+    /// `srandom`.
+    #[inline]
+    pub fn srandom(&mut self, seed: u64) {
+        self.state = state_from_seed(seed);
+    }
+
+    /// `rand64`.
+    #[inline]
+    pub fn rand64(&mut self) -> u64 {
+        let r = result(&self.state);
+        self.state = next_state(&self.state);
+        r
+    }
+
+    /// `get_randstate`: `R` followed by 32 letters `a..p`, one per nibble of the state
+    /// in memory (little-endian) order.
+    pub fn get_randstate(&self) -> String {
+        let mut out = String::from("R");
+        for w in &self.state {
+            for b in w.to_le_bytes() {
+                out.push(char::from(b'a' + (b >> 4)));
+                out.push(char::from(b'a' + (b & 15)));
+            }
+        }
+        out
+    }
+
+    /// `set_randstate`. Returns false (state unchanged) for a string not produced by
+    /// [`get_randstate`](Self::get_randstate); the caller prints Verilator's warning
+    /// `%Warning: set_randstate ignored as state string not from get_randstate`.
+    pub fn set_randstate(&mut self, state: &str) -> bool {
+        let s = state.as_bytes();
+        if s.len() != 33 || s[0] != b'R' {
+            return false;
+        }
+        let mut bytes = [0u8; 16];
+        for (i, b) in bytes.iter_mut().enumerate() {
+            *b = (((s[1 + i * 2].wrapping_sub(b'a')) & 15) << 4)
+                | ((s[1 + i * 2 + 1].wrapping_sub(b'a')) & 15);
+        }
+        self.state = [
+            u64::from_le_bytes(bytes[0..8].try_into().unwrap()),
+            u64::from_le_bytes(bytes[8..16].try_into().unwrap()),
+        ];
+        true
+    }
+}
+
+/// `vl_sys_rand32` (`verilated.cpp:547`): `(lrand48() << 16) ^ lrand48()`, truncated.
+fn sys_rand32() -> u32 {
+    // SAFETY: lrand48 has no preconditions; the mutex in the C++ only guards its global state.
+    let a = unsafe { lrand48() };
+    let b = unsafe { lrand48() };
+    ((a << 16) ^ b) as u32
+}
+
+/// `VerilatedContextImp::randSeedDefault64` (`verilated.cpp:3776`).
+fn seed_default64(seed: i32) -> u64 {
+    if seed != 0 {
+        // static_cast<uint64_t>(int) sign-extends
+        let s = i64::from(seed) as u64;
+        (s << 32) ^ s
+    } else {
+        (u64::from(sys_rand32()) << 32) ^ u64::from(sys_rand32())
+    }
+}
+
+/// `pickRandomSeed` (`verilated.cpp:3635`): used for `+verilator+seed+0`.
+pub(crate) fn pick_random_seed() -> u64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    // Verilator mixes steady_clock and system_clock; std has no steady-clock epoch, so the
+    // process id stands in for it.
+    let t1 = u64::from(std::process::id()) << 20;
+    let t2 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_micros() as u64)
+        .unwrap_or(1);
+    let seed = splitmix64(t1 ^ t2).1 & 0x7fff_ffff;
+    if seed == 0 { 1 } else { seed }
+}
+
+impl Context {
+    /// The (lazily reseeded) thread RNG: `VlRNG::vl_thread_rng`.
+    #[inline]
+    pub fn thread_rng(&mut self) -> &mut VlRng {
+        if !self.rng_valid {
+            self.reseed_thread_rng();
+        }
+        &mut self.rng
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn reseed_thread_rng(&mut self) {
+        self.rng = VlRng::new(seed_default64(self.rand_seed));
+        self.rng_valid = true;
+    }
+
+    /// `vl_rand64()`.
+    #[inline]
+    pub fn rand64(&mut self) -> u64 {
+        self.thread_rng().rand64()
+    }
+
+    /// `VL_RANDOM_I`: low 32 bits of `vl_rand64()`.
+    #[inline]
+    pub fn random_i(&mut self) -> u32 {
+        self.rand64() as u32
+    }
+
+    /// `VL_RANDOM_Q`.
+    #[inline]
+    pub fn random_q(&mut self) -> u64 {
+        self.rand64()
+    }
+
+    /// `VL_RANDOM_W`: fills `out` with `rand64` low halves, one per 32-bit word is
+    /// Verilator's behaviour; here words are 64-bit so one draw per word.
+    pub fn random_w(&mut self, out: &mut [u64]) {
+        for w in out {
+            *w = self.rand64();
+        }
+    }
+
+    /// `VL_RANDOM_SEEDED_II` (`$random(seed)`): apply `*seed` as the new seed, store a new
+    /// seed value back and return the following value.
+    pub fn random_seeded_ii(&mut self, seed: &mut u32) -> u32 {
+        self.set_rand_seed(*seed as i32);
+        *seed = self.random_i();
+        self.random_i()
+    }
+
+    /// `VL_URANDOM_SEEDED_II` (`$urandom(seed)`).
+    pub fn urandom_seeded_ii(&mut self, seed: u32) -> u32 {
+        self.set_rand_seed(seed as i32);
+        self.random_i()
+    }
+
+    /// `VL_URANDOM_RANGE_I` (`verilated_funcs.h:91`).
+    #[inline]
+    pub fn urandom_range_i(&mut self, hi: u32, lo: u32) -> u32 {
+        let rnd = self.rand64();
+        let (a, b) = if hi > lo { (hi, lo) } else { (lo, hi) };
+        let span = a.wrapping_sub(b).wrapping_add(1);
+        if span == 0 {
+            return rnd as u32;
+        }
+        ((rnd % u64::from(span)) as u32).wrapping_add(b)
+    }
+
+    /// `VL_RAND_RESET_I` (`verilated.cpp:661`): initial value of a variable of `obits` bits
+    /// according to `+verilator+rand+reset+` (0 zeros, 1 ones, 2 random).
+    pub fn rand_reset_i(&mut self, obits: u32) -> u32 {
+        if self.rand_reset == 0 {
+            return 0;
+        }
+        let mut data = !0u32;
+        if self.rand_reset != 1 {
+            data = self.random_i();
+        }
+        data & mask_u32(obits)
+    }
+
+    /// `VL_RAND_RESET_Q`: 64-bit variant (`verilated_funcs.h`), one `vl_rand64` draw.
+    pub fn rand_reset_q(&mut self, obits: u32) -> u64 {
+        if self.rand_reset == 0 {
+            return 0;
+        }
+        let mut data = !0u64;
+        if self.rand_reset != 1 {
+            data = self.rand64();
+        }
+        data & mask_u64(obits)
+    }
+
+    /// `VL_SCOPED_RAND_RESET_I` (`verilated.cpp:599`).
+    pub fn scoped_rand_reset_i(&self, obits: u32, scope_hash: u64, salt: u64) -> u32 {
+        if self.rand_reset == 0 {
+            return 0;
+        }
+        let mut data = !0u32;
+        if self.rand_reset != 1 {
+            data = VlRng::new(self.seed_xor(scope_hash, salt)).rand64() as u32;
+        }
+        data & mask_u32(obits)
+    }
+
+    /// `VL_SCOPED_RAND_RESET_Q`.
+    pub fn scoped_rand_reset_q(&self, obits: u32, scope_hash: u64, salt: u64) -> u64 {
+        if self.rand_reset == 0 {
+            return 0;
+        }
+        let mut data = !0u64;
+        if self.rand_reset != 1 {
+            data = VlRng::new(self.seed_xor(scope_hash, salt)).rand64();
+        }
+        data & mask_u64(obits)
+    }
+
+    /// `VL_SCOPED_RAND_RESET_ASSIGN_I`: always random, regardless of `rand_reset`.
+    pub fn scoped_rand_reset_assign_i(&self, obits: u32, scope_hash: u64, salt: u64) -> u32 {
+        (VlRng::new(self.seed_xor(scope_hash, salt)).rand64() as u32) & mask_u32(obits)
+    }
+
+    /// `VL_SCOPED_RAND_RESET_ASSIGN_Q`.
+    pub fn scoped_rand_reset_assign_q(&self, obits: u32, scope_hash: u64, salt: u64) -> u64 {
+        VlRng::new(self.seed_xor(scope_hash, salt)).rand64() & mask_u64(obits)
+    }
+
+    /// `randSeed() ^ scopeHash ^ salt` with the C++ int-to-uint64 sign extension.
+    #[inline]
+    fn seed_xor(&self, scope_hash: u64, salt: u64) -> u64 {
+        (i64::from(self.rand_seed) as u64) ^ scope_hash ^ salt
+    }
+}
+
+#[inline]
+fn mask_u32(bits: u32) -> u32 {
+    if bits >= 32 { !0 } else { (1u32 << bits) - 1 }
+}
+
+#[inline]
+fn mask_u64(bits: u32) -> u64 {
+    if bits >= 64 { !0 } else { (1u64 << bits) - 1 }
+}

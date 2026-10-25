@@ -1,0 +1,435 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Simulation context.
+//!
+//! Ports the state and termination behaviour of `VerilatedContext` (`verilated.h:505`,
+//! `verilated.cpp:3159-3440`, `3635-3781`) and the user-definable report functions
+//! `vl_finish` / `vl_stop` / `vl_fatal` / `vl_warn` / `vl_stop_maybe` /
+//! `vl_print_warn_error` (`verilated.cpp:126-243`).
+//!
+//! Differences from the C++ that are deliberate:
+//! * there is no global "current context"; every function takes the context explicitly;
+//! * output goes to a [`Sink`] so tests can capture it;
+//! * `vl_fatal` ends in `std::process::exit(1)` ([`FatalAction::Exit`]) or, for tests, in a
+//!   panic carrying the printed `%Error` line ([`FatalAction::Panic`]);
+//! * the multithreaded message queue (`VL_*_MT`) is not needed yet, so the `_MT` entry
+//!   points are the plain ones.
+
+use crate::rand::{VlRng, pick_random_seed};
+use std::io::Write;
+
+/// `file:line` of the Verilog statement that triggered a report.
+#[derive(Clone, Copy, Debug)]
+pub struct FileLine<'a> {
+    /// Source file name (empty means "none", as a null `filename` in C++).
+    pub file: &'a str,
+    /// Line number.
+    pub line: i32,
+}
+
+impl<'a> FileLine<'a> {
+    /// A location.
+    pub const fn new(file: &'a str, line: i32) -> Self {
+        Self { file, line }
+    }
+}
+
+/// Where `VL_PRINTF` output goes.
+#[derive(Debug)]
+pub enum Sink {
+    /// Process stdout (the default).
+    Stdout,
+    /// Collected in memory (tests).
+    Capture(Vec<u8>),
+}
+
+/// What `vl_fatal` does after printing `Aborting...`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FatalAction {
+    /// `std::exit(1)`, like Verilator.
+    Exit,
+    /// Panic with the printed `%Error` line (for tests and embedding).
+    Panic,
+}
+
+/// `$timeformat` state (`VerilatedContext::Serialized` timeFormat*).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TimeFormat {
+    /// Units as a power of ten (0..-15), or [`TimeFormat::UNITS_NONE`] meaning "use the
+    /// time precision".
+    pub units: i32,
+    /// Number of decimal places.
+    pub precision: i32,
+    /// Minimum field width.
+    pub width: i32,
+    /// Suffix string.
+    pub suffix: String,
+}
+
+impl TimeFormat {
+    /// `VerilatedContext::Serialized::UNITS_NONE`.
+    pub const UNITS_NONE: i32 = 99;
+}
+
+impl Default for TimeFormat {
+    fn default() -> Self {
+        Self {
+            units: Self::UNITS_NONE,
+            precision: 0,
+            width: 20,
+            suffix: String::new(),
+        }
+    }
+}
+
+/// The simulation context shared by one or more models.
+#[derive(Debug)]
+pub struct Context {
+    /// Current simulation time in units of `time_precision` (`VerilatedContext::time`).
+    pub time: u64,
+    /// Time unit as a power of ten, e.g. -9 for ns (`timeunit()`).
+    pub time_unit: i32,
+    /// Time precision as a power of ten, e.g. -12 for ps (`timeprecision()`).
+    pub time_precision: i32,
+    /// A `$finish` or `$stop` executed.
+    pub got_finish: bool,
+    /// An error occurred (`$stop`, fatal).
+    pub got_error: bool,
+    /// Running generated `final` code.
+    pub executing_final: bool,
+    /// `$stop` / error is fatal (default true).
+    pub fatal_on_error: bool,
+    /// Number of `$stop`-class errors so far.
+    pub error_count: i32,
+    /// `+verilator+error+limit+` (default 1).
+    pub error_limit: i32,
+    /// `+verilator+rand+reset+`: 0 zeros, 1 ones, 2 random.
+    pub rand_reset: i32,
+    /// `+verilator+quiet`.
+    pub quiet: bool,
+    /// `--converge-limit` the model was built with (default 100).
+    pub converge_limit: u32,
+    /// `$timeformat` state.
+    pub time_format: TimeFormat,
+    /// Arguments passed to [`Context::command_args`] (without the program name).
+    pub command_args: Vec<String>,
+    /// What `vl_fatal` does at the end.
+    pub fatal_action: FatalAction,
+    /// Output sink.
+    pub out: Sink,
+    pub(crate) rand_seed: i32,
+    pub(crate) rng: VlRng,
+    pub(crate) rng_valid: bool,
+}
+
+impl Default for Context {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Context {
+    /// A fresh context. Defaults follow the 5.053 reference tree: seed 1
+    /// (`verilated.h:565`, "default 1; +verilator+seed+0 picks at parse time"), time unit
+    /// and precision 1ps (`Serialized::Serialized`), converge limit 100.
+    pub fn new() -> Self {
+        Self {
+            time: 0,
+            time_unit: -12,
+            time_precision: -12,
+            got_finish: false,
+            got_error: false,
+            executing_final: false,
+            fatal_on_error: true,
+            error_count: 0,
+            error_limit: 1,
+            rand_reset: 0,
+            quiet: false,
+            converge_limit: 100,
+            time_format: TimeFormat::default(),
+            command_args: Vec::new(),
+            fatal_action: FatalAction::Exit,
+            out: Sink::Stdout,
+            rand_seed: 1,
+            rng: VlRng::new(0),
+            rng_valid: false,
+        }
+    }
+
+    /// A context whose output is captured in memory and whose fatal errors panic.
+    pub fn for_test() -> Self {
+        let mut c = Self::new();
+        c.out = Sink::Capture(Vec::new());
+        c.fatal_action = FatalAction::Panic;
+        c
+    }
+
+    /// Captured output so far (empty unless the sink is [`Sink::Capture`]).
+    pub fn captured(&self) -> &[u8] {
+        match &self.out {
+            Sink::Capture(v) => v,
+            Sink::Stdout => &[],
+        }
+    }
+
+    /// Take (and clear) the captured output.
+    pub fn take_captured(&mut self) -> Vec<u8> {
+        match &mut self.out {
+            Sink::Capture(v) => std::mem::take(v),
+            Sink::Stdout => Vec::new(),
+        }
+    }
+
+    /// `VL_PRINTF`.
+    pub fn print(&mut self, bytes: &[u8]) {
+        match &mut self.out {
+            Sink::Stdout => {
+                let _ = std::io::stdout().lock().write_all(bytes);
+            }
+            Sink::Capture(v) => v.extend_from_slice(bytes),
+        }
+    }
+
+    /// `Verilated::runFlushCallbacks`.
+    pub fn flush(&mut self) {
+        if let Sink::Stdout = self.out {
+            let _ = std::io::stdout().lock().flush();
+        }
+    }
+
+    // ----- random seed ------------------------------------------------------------------
+
+    /// `randSeed()`.
+    pub fn rand_seed(&self) -> i32 {
+        self.rand_seed
+    }
+
+    /// `randSeed(int)`: sets the seed and makes the thread RNG reseed on next use.
+    pub fn set_rand_seed(&mut self, seed: i32) {
+        self.rand_seed = seed;
+        self.rng_valid = false;
+    }
+
+    // ----- time -------------------------------------------------------------------------
+
+    /// `timeInc`.
+    #[inline]
+    pub fn time_inc(&mut self, add: u64) {
+        self.time += add;
+    }
+
+    /// `timeunit(int)`: accepts the exponent in either sign convention (`-9` or `9`).
+    pub fn set_time_unit(&mut self, value: i32) {
+        self.time_unit = -value.abs();
+    }
+
+    /// `timeprecision(int)`: accepts either sign convention.
+    pub fn set_time_precision(&mut self, value: i32) {
+        self.time_precision = -value.abs();
+    }
+
+    /// `VerilatedContextImp::timeFormatUnits`: falls back to the time precision.
+    #[inline]
+    pub fn time_format_units(&self) -> i32 {
+        if self.time_format.units == TimeFormat::UNITS_NONE {
+            self.time_precision
+        } else {
+            self.time_format.units
+        }
+    }
+
+    /// `VL_TIMEFORMAT_IINI` (`$timeformat`): each `Some` field is applied.
+    pub fn timeformat(
+        &mut self,
+        units: Option<i32>,
+        precision: Option<i32>,
+        suffix: Option<&str>,
+        width: Option<i32>,
+    ) {
+        if let Some(u) = units {
+            self.time_format.units = u;
+        }
+        if let Some(p) = precision {
+            self.time_format.precision = p;
+        }
+        if let Some(s) = suffix {
+            self.time_format.suffix = s.to_owned();
+        }
+        if let Some(w) = width {
+            self.time_format.width = w;
+        }
+    }
+
+    // ----- termination ------------------------------------------------------------------
+
+    /// `vl_print_warn_error` (`verilated.cpp:126`). A message of the form `CODE: text`
+    /// (upper-case code) becomes `prefix-CODE: ...`.
+    pub fn print_warn_error(&mut self, prefix: &str, fl: FileLine<'_>, msg: &str) {
+        let code_len = msg.bytes().take_while(u8::is_ascii_uppercase).count();
+        let rest = &msg[code_len..];
+        let has_file = !fl.file.is_empty();
+        let line = if let Some(text) = rest.strip_prefix(": ") {
+            let code = &msg[..code_len];
+            if has_file {
+                format!("{prefix}-{code}: {}:{}: {text}\n", fl.file, fl.line)
+            } else {
+                format!("{prefix}-{code}: {text}\n")
+            }
+        } else if has_file {
+            format!("{prefix}: {}:{}: {msg}\n", fl.file, fl.line)
+        } else {
+            format!("{prefix}: {msg}\n")
+        };
+        self.print(line.as_bytes());
+    }
+
+    /// `vl_finish`: prints `- file:line: Verilog $finish` and sets `got_finish`.
+    pub fn finish(&mut self, fl: FileLine<'_>) {
+        let line = format!("- {}:{}: Verilog $finish\n", fl.file, fl.line);
+        self.print(line.as_bytes());
+        self.got_finish = true;
+    }
+
+    /// `vl_stop` (`$stop` / `$fatal` reporting).
+    pub fn stop(&mut self, fl: FileLine<'_>) {
+        if self.got_finish && !self.executing_final {
+            return;
+        }
+        self.got_error = true;
+        self.got_finish = true;
+        if self.fatal_on_error {
+            self.fatal(fl, "Verilog $stop");
+        } else {
+            self.print_warn_error("%Error", fl, "Verilog $stop");
+            self.flush();
+        }
+    }
+
+    /// `vl_stop_maybe`: `$stop` honouring `+verilator+error+limit+`.
+    pub fn stop_maybe(&mut self, fl: FileLine<'_>, maybe: bool) {
+        self.error_count += 1;
+        if maybe && self.error_count < self.error_limit {
+            if self.error_count == 1 {
+                self.print_warn_error(
+                    "-Info",
+                    fl,
+                    "Verilog $stop, ignored due to +verilator+error+limit",
+                );
+            }
+        } else {
+            self.stop(fl);
+        }
+    }
+
+    /// `vl_warn`.
+    pub fn warn(&mut self, fl: FileLine<'_>, msg: &str) {
+        self.print_warn_error("%Warning", fl, msg);
+        self.flush();
+    }
+
+    /// `vl_fatal`: report, print `Aborting...`, then exit (or panic, see [`FatalAction`]).
+    #[cold]
+    #[inline(never)]
+    pub fn fatal(&mut self, fl: FileLine<'_>, msg: &str) {
+        self.got_error = true;
+        self.got_finish = true;
+        let before = self.captured().len();
+        self.print_warn_error("%Error", fl, msg);
+        let printed: String = match &self.out {
+            Sink::Capture(v) => String::from_utf8_lossy(&v[before..]).trim_end().to_owned(),
+            Sink::Stdout => format!("%Error: {msg}"),
+        };
+        self.flush();
+        self.print(b"Aborting...\n");
+        self.flush();
+        match self.fatal_action {
+            FatalAction::Exit => std::process::exit(1),
+            FatalAction::Panic => panic!("{printed}"),
+        }
+    }
+
+    // ----- +verilator+ runtime arguments ------------------------------------------------
+
+    /// `commandArgs`: remember `args` (program name excluded) and apply the `+verilator+`
+    /// options this skeleton supports: `seed`, `rand+reset`, `error+limit`, `quiet`,
+    /// `noassert`-class flags that only affect later milestones are accepted and ignored.
+    pub fn command_args<S: AsRef<str>>(&mut self, args: &[S]) {
+        for a in args {
+            let a = a.as_ref().to_owned();
+            self.command_arg_vl(&a);
+            self.command_args.push(a);
+        }
+    }
+
+    fn command_arg_vl(&mut self, arg: &str) {
+        let Some(_) = arg.strip_prefix("+verilator+") else {
+            return;
+        };
+        if let Some(v) = self.vl_uint64(arg, "+verilator+error+limit+", 0, i32::MAX as u64) {
+            self.error_limit = v as i32;
+        } else if arg == "+verilator+quiet" {
+            self.quiet = true;
+        } else if let Some(v) = self.vl_uint64(arg, "+verilator+rand+reset+", 0, 2) {
+            self.rand_reset = v as i32;
+        } else if let Some(mut v) = self.vl_uint64(arg, "+verilator+seed+", 0, i32::MAX as u64) {
+            // +verilator+seed+0 means "pick a random seed" (verilated.cpp:3697).
+            if v == 0 {
+                v = pick_random_seed();
+            }
+            self.set_rand_seed(v as i32);
+        } else if matches!(
+            arg,
+            "+verilator+assert+lock" | "+verilator+debug" | "+verilator+noassert"
+        ) || arg.starts_with("+verilator+debugi+")
+            || arg.starts_with("+verilator+coverage+file+")
+            || arg.starts_with("+verilator+log+file+")
+            || arg.starts_with("+verilator+prof+")
+            || arg.starts_with("+verilator+solver+file+")
+            || arg.starts_with("+verilator+wno+unsatconstr+")
+            || arg.starts_with("+verilator+vpi+")
+        {
+            // Accepted, handled by later milestones.
+        } else if arg == "+verilator+V" || arg == "+verilator+version" || arg == "+verilator+help" {
+            self.fatal(
+                FileLine::new("COMMAND_LINE", 0),
+                "Exiting due to command line argument (not an error)",
+            );
+        } else {
+            let msg = format!("Unknown runtime argument: {arg}");
+            self.fatal(FileLine::new("COMMAND_LINE", 0), &msg);
+        }
+    }
+
+    /// `commandArgVlUint64`: `Some(value)` if `arg` starts with `prefix`; fatal if the
+    /// rest is not an unsigned integer in `min..=max`.
+    fn vl_uint64(&mut self, arg: &str, prefix: &str, min: u64, max: u64) -> Option<u64> {
+        let rest = arg.strip_prefix(prefix)?;
+        let fail = |this: &mut Self, extra: &str| {
+            let mut msg = format!("Argument '{prefix}' must be an unsigned integer");
+            if min != 0 {
+                msg.push_str(&format!(", greater than {}", min - 1));
+            }
+            if max != u64::MAX {
+                msg.push_str(&format!(", less than {}", max + 1));
+            }
+            if !extra.is_empty() {
+                msg.push_str(". ");
+                msg.push_str(extra);
+            }
+            this.fatal(FileLine::new("COMMAND_LINE", 0), &msg);
+        };
+        if rest.bytes().any(|c| !c.is_ascii_digit()) {
+            fail(self, "");
+        }
+        let v = match rest.parse::<u64>() {
+            Ok(v) => v,
+            Err(_) => {
+                fail(self, "Value out of range of uint64_t");
+                0
+            }
+        };
+        if v < min || v > max {
+            fail(self, "");
+        }
+        Some(v)
+    }
+}

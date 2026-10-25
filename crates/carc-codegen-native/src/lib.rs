@@ -8,6 +8,10 @@
 //! [`GenError::Unsupported`] with the reason, so callers can fall back to the hybrid instead of
 //! silently producing something different.
 
+mod body;
+mod design;
+mod ty;
+
 use carc_ir::Design;
 use std::path::{Path, PathBuf};
 
@@ -83,14 +87,45 @@ impl From<std::io::Error> for GenError {
 ///
 /// # Errors
 /// [`GenError::Unsupported`] when the design needs a construct not emitted natively yet.
-pub fn generate(
-    _design: &Design,
-    _opts: &GenOptions,
-    _out_dir: &Path,
-) -> Result<GenReport, GenError> {
-    Err(GenError::Unsupported(
-        "native generator not implemented".into(),
-    ))
+pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<GenReport, GenError> {
+    let em = design::emit(design)?;
+    let name = format!("{}_top", opts.crate_prefix);
+    let mut files = 0usize;
+    write_if_changed(&out_dir.join("Cargo.toml"), WORKSPACE_TOML.as_bytes(), &mut files)?;
+    if let Ok(lock) = std::fs::read(opts.crates_root.join("../Cargo.lock"))
+        && !out_dir.join("Cargo.lock").exists()
+    {
+        std::fs::write(out_dir.join("Cargo.lock"), lock)?;
+    }
+    let dir = out_dir.join("c").join(&name);
+    let toml = format!(
+        "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\ncarcilator-rt = {{ path = {:?} }}\n",
+        opts.crates_root.join("carcilator-rt").display().to_string()
+    );
+    write_if_changed(&dir.join("Cargo.toml"), toml.as_bytes(), &mut files)?;
+    write_if_changed(&dir.join("src/main.rs"), em.main_rs.as_bytes(), &mut files)?;
+    Ok(GenReport {
+        workspace: out_dir.to_path_buf(),
+        binary: name,
+        groups: Vec::new(),
+        functions: em.functions,
+        files_written: files,
+    })
+}
+
+const WORKSPACE_TOML: &str = "[workspace]\nresolver = \"3\"\nmembers = [\"c/*\"]\n\n[profile.release]\nopt-level = 2\ncodegen-units = 16\nlto = false\ndebug = false\nincremental = false\n";
+
+/// Write `path` only when the content differs (keeps mtimes, so cargo does not rebuild).
+fn write_if_changed(path: &Path, content: &[u8], count: &mut usize) -> std::io::Result<()> {
+    if std::fs::read(path).is_ok_and(|old| old == content) {
+        return Ok(());
+    }
+    if let Some(p) = path.parent() {
+        std::fs::create_dir_all(p)?;
+    }
+    std::fs::write(path, content)?;
+    *count += 1;
+    Ok(())
 }
 
 /// Cargo profile used by [`build`].

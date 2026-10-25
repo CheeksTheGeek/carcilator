@@ -49,6 +49,7 @@ opaque VOptionBool
 opaque VPragmaType
 opaque VPropStrength
 opaque VRandAttr
+opaque VSelfPointerText
 opaque VSigning
 opaque VStrength
 opaque VSystemCSectionType
@@ -2221,6 +2222,7 @@ abstract NodeCCall : NodeExpr @ V3AstNodeExpr.h:222 {
 
 ## C++ function call
 node CCall : NodeCCall @ V3AstNodeExpr.h:5040 {
+  field selfPointer: VSelfPointerText cpp "VSelfPointerText"
 }
 
 ## C++ method call
@@ -2701,6 +2703,7 @@ abstract NodeVarRef : NodeExpr @ V3AstNodeExpr.h:538 {
   ptr? varScopep: VarScope
   ptr? classOrPackagep: NodeModule
   field access: VAccess cpp "VAccess"
+  field selfPointer: VSelfPointerText cpp "VSelfPointerText"
 }
 
 ## A reference to a variable (lvalue or rvalue)

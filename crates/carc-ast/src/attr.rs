@@ -598,3 +598,39 @@ impl crate::data::VCMethod {
             .map(|i| crate::data::VCMethod(i as u32))
     }
 }
+
+/// V3AstAttr.h:2136 `VSelfPointerText`: how generated code reaches the object a variable or
+/// function lives in (`""`, `"this"`, `"this->field"`, `"(&vlSymsp->vlInst.field)"`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct VSelfPointerText(pub String);
+
+impl VSelfPointerText {
+    /// `VSelfPointerText{Empty}`.
+    pub fn empty() -> VSelfPointerText {
+        VSelfPointerText(String::new())
+    }
+    /// `VSelfPointerText{This}`.
+    pub fn this() -> VSelfPointerText {
+        VSelfPointerText("this".to_string())
+    }
+    /// `VSelfPointerText{This, field}`.
+    pub fn this_field(field: &str) -> VSelfPointerText {
+        VSelfPointerText(format!("this->{field}"))
+    }
+    /// `VSelfPointerText{VlSyms, field}`.
+    pub fn vl_syms(field: &str) -> VSelfPointerText {
+        VSelfPointerText(format!("(&vlSymsp->vlInst.{field})"))
+    }
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+    pub fn is_vl_sym(&self) -> bool {
+        self.0.contains("vlSymsp")
+    }
+    pub fn has_this(&self) -> bool {
+        self.0.starts_with("this")
+    }
+    pub fn as_string(&self) -> &str {
+        &self.0
+    }
+}

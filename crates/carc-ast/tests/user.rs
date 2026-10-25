@@ -32,7 +32,11 @@ fn user_clear_is_generation_bump() {
     assert_eq!(u.get(n), 7);
     u.clear();
     assert_eq!(ast.user_generation(1), g0 + 1);
-    assert_eq!(u.get(n), 0, "clear forgets every value without touching the nodes");
+    assert_eq!(
+        u.get(n),
+        0,
+        "clear forgets every value without touching the nodes"
+    );
     *u.get_mut(n) = 9;
     drop(u);
     // A fresh acquisition never sees old values.

@@ -115,7 +115,9 @@ impl Ast {
 
     /// Whether `id` is a valid, not deleted slot.
     pub fn is_live(&self, id: NodeId) -> bool {
-        self.hdr.get(id.index()).is_some_and(|h| h.kind != NodeKind::Deleted)
+        self.hdr
+            .get(id.index())
+            .is_some_and(|h| h.kind != NodeKind::Deleted)
     }
 
     /// All live node ids in allocation order.
@@ -227,7 +229,9 @@ impl Ast {
 
     /// The list in op slot `n` of `id` (empty if the slot is empty).
     pub fn op_list(&self, id: NodeId, n: usize) -> Vec<NodeId> {
-        self.op(id, n).map(|f| self.op_list_from(f)).unwrap_or_default()
+        self.op(id, n)
+            .map(|f| self.op_list_from(f))
+            .unwrap_or_default()
     }
 
     /// `firstAbovep()`: the parent/previous node when `id` is first in its list.
@@ -246,14 +250,21 @@ impl Ast {
             self.h(id).next.is_none() || first,
             "above() not allowed when in midlist"
         );
-        let firstp = if first { id } else { self.h(id).headtail.expect("tail has headtail") };
+        let firstp = if first {
+            id
+        } else {
+            self.h(id).headtail.expect("tail has headtail")
+        };
         self.h(firstp).back.expect("above(): list has no parent")
     }
 
     /// `abovep()` returning `None` for a root.
     pub fn above_opt(&self, id: NodeId) -> Option<NodeId> {
         let first = self.first_above(id).is_some();
-        assert!(self.h(id).next.is_none() || first, "above() not allowed when in midlist");
+        assert!(
+            self.h(id).next.is_none() || first,
+            "above() not allowed when in midlist"
+        );
         let firstp = if first { id } else { self.h(id).headtail? };
         self.h(firstp).back
     }

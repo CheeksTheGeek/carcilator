@@ -3,7 +3,7 @@
 //! C++ it ports. The iterator-fixup semantics (`m_iterpp`) are kept: editing the node an
 //! `iterate_and_next` loop is sitting on moves that loop's cursor exactly as Verilator does.
 
-use crate::{Ast, Arity, NodeData, NodeId, NodeKind};
+use crate::{Arity, Ast, NodeData, NodeId, NodeKind};
 
 /// Which link of `backp` pointed at the unlinked node (`VNRelinker::m_chg`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,7 +31,12 @@ pub struct Relinker {
 impl Relinker {
     /// A relinker that points nowhere (`VNRelinker()`).
     pub fn empty() -> Relinker {
-        Relinker { oldp: None, backp: None, iter: 0, chg: RelinkKind::None }
+        Relinker {
+            oldp: None,
+            backp: None,
+            iter: 0,
+            chg: RelinkKind::None,
+        }
     }
 
     /// The node that was unlinked.
@@ -68,7 +73,10 @@ impl Ast {
         if self.h(oldtailp).next.is_some() {
             if let Some(ht) = self.h(oldtailp).headtail {
                 oldtailp = ht; // This=beginning of list, jump to end
-                debug_assert!(self.h(oldtailp).next.is_none(), "headtail says it shouldn't");
+                debug_assert!(
+                    self.h(oldtailp).next.is_none(),
+                    "headtail says it shouldn't"
+                );
             } else {
                 // occasionally passed an addNext in the middle of a list
                 while let Some(n) = self.h(oldtailp).next {
@@ -100,10 +108,16 @@ impl Ast {
 
     /// `addNextHere` (V3Ast.cpp:441-488): splice `newp` (a node or list) right after `this`.
     pub fn add_next_here(&mut self, this: NodeId, newp: NodeId) {
-        assert!(self.h(newp).back.is_none(), "New node (back) already assigned?");
+        assert!(
+            self.h(newp).back.is_none(),
+            "New node (back) already assigned?"
+        );
         self.edit_count_inc(newp);
         let addlastp = self.h(newp).headtail.expect("headtail set on new node");
-        assert!(self.h(addlastp).next.is_none(), "Headtailp tail isn't at the tail");
+        assert!(
+            self.h(addlastp).next.is_none(),
+            "Headtailp tail isn't at the tail"
+        );
         // Forward links
         let oldnextp = self.h(this).next;
         self.hm(this).next = Some(newp);
@@ -133,7 +147,10 @@ impl Ast {
 
     /// `setOp<n>p` (V3Ast.cpp:490-540): put `newp` in the empty slot `n` (1..=4).
     pub fn set_op(&mut self, id: NodeId, n: usize, newp: NodeId) {
-        assert!(self.h(id).ops[n - 1].is_none(), "Adding to non-empty, non-list op{n}");
+        assert!(
+            self.h(id).ops[n - 1].is_none(),
+            "Adding to non-empty, non-list op{n}"
+        );
         assert!(self.h(newp).back.is_none(), "Adding already linked node");
         debug_assert!(
             self.h(newp).next.is_none() || self.op_arity(id, n) == Arity::List,
@@ -228,7 +245,10 @@ impl Ast {
     /// `unlinkFrBackWithNext(linkerp)` (V3Ast.cpp:644-708): remove `oldp` and everything
     /// after it in its list.
     pub fn unlink_fr_back_with_next_relinker(&mut self, oldp: NodeId) -> (NodeId, Relinker) {
-        let backp = self.h(oldp).back.expect("Node has no back, already unlinked?");
+        let backp = self
+            .h(oldp)
+            .back
+            .expect("Node has no back, already unlinked?");
         self.edit_count_inc(oldp);
         let link = Relinker {
             oldp: Some(oldp),
@@ -242,7 +262,10 @@ impl Ast {
 
     /// `unlinkFrBackWithNext(nullptr)`
     pub fn unlink_fr_back_with_next(&mut self, oldp: NodeId) -> NodeId {
-        let backp = self.h(oldp).back.expect("Node has no back, already unlinked?");
+        let backp = self
+            .h(oldp)
+            .back
+            .expect("Node has no back, already unlinked?");
         self.edit_count_inc(oldp);
         self.find_chg(backp, oldp);
         self.unlink_with_next_body(oldp, backp);
@@ -272,7 +295,12 @@ impl Ast {
             self.hm(oldp).headtail = Some(oldtailp);
             self.hm(oldtailp).headtail = Some(oldp);
         } else {
-            let i = self.h(backp).ops.iter().position(|o| *o == Some(oldp)).expect("op link");
+            let i = self
+                .h(backp)
+                .ops
+                .iter()
+                .position(|o| *o == Some(oldp))
+                .expect("op link");
             self.hm(backp).ops[i] = None;
         }
         // Relink
@@ -289,9 +317,17 @@ impl Ast {
     /// [`Relinker`] puts a replacement in its place. A cursor sitting on `oldp` is parked
     /// (null) until `relink`, which moves it to the new node.
     pub fn unlink_fr_back(&mut self, oldp: NodeId) -> (NodeId, Relinker) {
-        let backp = self.h(oldp).back.expect("Node has no back, already unlinked?");
+        let backp = self
+            .h(oldp)
+            .back
+            .expect("Node has no back, already unlinked?");
         let chg = self.find_chg(backp, oldp);
-        let mut link = Relinker { oldp: Some(oldp), backp: Some(backp), iter: 0, chg };
+        let mut link = Relinker {
+            oldp: Some(oldp),
+            backp: Some(backp),
+            iter: 0,
+            chg,
+        };
         let it = self.h(oldp).iter;
         if it != 0 {
             // Assumes we will always relink() if want to keep iterating
@@ -306,7 +342,10 @@ impl Ast {
     /// `unlinkFrBack(nullptr)`: remove just `oldp`; a cursor sitting on it advances to its
     /// old successor.
     pub fn unlink_fr_back_nolink(&mut self, oldp: NodeId) -> NodeId {
-        let backp = self.h(oldp).back.expect("Node has no back, already unlinked?");
+        let backp = self
+            .h(oldp)
+            .back
+            .expect("Node has no back, already unlinked?");
         self.find_chg(backp, oldp);
         self.unlink_body(oldp, backp);
         oldp
@@ -327,7 +366,12 @@ impl Ast {
                 self.hm(ht).headtail = Some(backp);
             }
         } else {
-            let i = self.h(backp).ops.iter().position(|o| *o == Some(oldp)).expect("op link");
+            let i = self
+                .h(backp)
+                .ops
+                .iter()
+                .position(|o| *o == Some(oldp))
+                .expect("op link");
             self.hm(backp).ops[i] = oldnext;
             if let Some(newheadp) = oldnext {
                 self.hm(newheadp).back = Some(backp);
@@ -402,8 +446,14 @@ impl Ast {
     /// `{back}->newp->this->{next}`; the whole list `newp` goes before `this`.
     pub fn add_here_this_as_next(&mut self, this: NodeId, newp: NodeId) {
         assert!(self.h(newp).back.is_none(), "New node already linked?");
-        let backp = self.h(this).back.expect("'this' node has no back, already unlinked?");
-        let new_lastp = self.h(newp).headtail.expect("m_headtailp not set on new node");
+        let backp = self
+            .h(this)
+            .back
+            .expect("'this' node has no back, already unlinked?");
+        let new_lastp = self
+            .h(newp)
+            .headtail
+            .expect("m_headtailp not set on new node");
         self.edit_count_inc(this);
         // Common linkage
         self.hm(new_lastp).next = Some(this);
@@ -446,7 +496,10 @@ impl Ast {
     /// `deleteNode` (V3Ast.cpp:974): free one unlinked node. The slot stays allocated with
     /// kind `Deleted` so stale ids are detectable.
     fn delete_node(&mut self, id: NodeId) {
-        assert!(self.h(id).back.is_none(), "Delete called on node with backlink still set");
+        assert!(
+            self.h(id).back.is_none(),
+            "Delete called on node with backlink still set"
+        );
         self.edit_count_inc(id);
         let it = self.h(id).iter;
         if it != 0 {
@@ -485,7 +538,10 @@ impl Ast {
     /// `deleteTree` (V3Ast.cpp:1016): delete `id`, its following list and all children.
     /// `id` must have been unlinked first.
     pub fn delete_tree(&mut self, id: NodeId) {
-        assert!(self.h(id).back.is_none(), "Delete called on node with backlink still set");
+        assert!(
+            self.h(id).back.is_none(),
+            "Delete called on node with backlink still set"
+        );
         self.edit_count_inc(id);
         self.delete_tree_iter(id);
     }

@@ -40,7 +40,11 @@ fn replace_current_during_iteration() {
     let mut ast = Ast::new();
     let (b, v) = block(&mut ast, 3);
     let d = mk(&mut ast, NodeKind::Const);
-    let mut r = Replace { order: vec![], target: v[1], with: d };
+    let mut r = Replace {
+        order: vec![],
+        target: v[1],
+        with: d,
+    };
     ast.iterate_children(&mut r, b);
     // The replacement is visited next, then the remainder of the list.
     assert_eq!(r.order, [v[0], v[1], d, v[2]]);
@@ -67,7 +71,11 @@ impl Visitor for DelNext {
 fn delete_next_during_iteration() {
     let mut ast = Ast::new();
     let (b, v) = block(&mut ast, 3);
-    let mut d = DelNext { order: vec![], victim: v[1], at: v[0] };
+    let mut d = DelNext {
+        order: vec![],
+        victim: v[1],
+        at: v[0],
+    };
     ast.iterate_children(&mut d, b);
     assert_eq!(d.order, [v[0], v[2]]);
     assert_eq!(ast.op_list(b, 2), [v[0], v[2]]);
@@ -78,7 +86,11 @@ fn delete_next_during_iteration() {
 fn delete_current_during_iteration() {
     let mut ast = Ast::new();
     let (b, v) = block(&mut ast, 3);
-    let mut d = DelNext { order: vec![], victim: v[1], at: v[1] };
+    let mut d = DelNext {
+        order: vec![],
+        victim: v[1],
+        at: v[1],
+    };
     ast.iterate_children(&mut d, b);
     // Cursor moves on to the old next.
     assert_eq!(d.order, [v[0], v[1], v[2]]);

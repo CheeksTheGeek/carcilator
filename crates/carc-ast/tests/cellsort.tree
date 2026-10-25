@@ -1,0 +1,105 @@
+     NETLIST (B) {a0aa}  $root [1ps/1ps]
+    1: MODULE (C) {e4ai}  t  L1 D2 [1ps]
+    1:1: PORT (D) {e4aw}  clk
+    1:1: VAR (E) {e4aw} @dt=0@  clk INPUT PORT
+    1:1:1: BASICDTYPE (G) {e4aq} @dt=this@(w1)  logic kwd=logic
+    1:1: PORT (H) {e4bt}  d
+    1:1: VAR (I) {e4bt} @dt=0@  d INPUT PORT
+    1:1:1: BASICDTYPE (J) {e4bh} @dt=this@(w1)  logic kwd=logic
+    1:1:1:1: RANGE (K) {e4bn}
+    1:1:1:1:1: CONST (L) {e4bo} @dt=(M)@(G/swu32/3)  ?32?sh7
+    1:1:1:1:2: CONST (N) {e4bq} @dt=(O)@(G/swu32/1)  ?32?sh0
+    1:1: PORT (P) {e4cp}  q
+    1:1: VAR (Q) {e4cp} @dt=0@  q OUTPUT PORT
+    1:1:1: BASICDTYPE (R) {e4cd} @dt=this@(w1)  logic kwd=logic
+    1:1:1:1: RANGE (S) {e4cj}
+    1:1:1:1:1: CONST (T) {e4ck} @dt=(M)@(G/swu32/3)  ?32?sh7
+    1:1:1:1:2: CONST (U) {e4cm} @dt=(O)@(G/swu32/1)  ?32?sh0
+    1:1: VAR (V) {e5ap} @dt=0@  r VAR
+    1:1:1: BASICDTYPE (W) {e5ad} @dt=this@(w1)  logic kwd=logic
+    1:1:1:1: RANGE (X) {e5aj}
+    1:1:1:1:1: CONST (Y) {e5ak} @dt=(M)@(G/swu32/3)  ?32?sh7
+    1:1:1:1:2: CONST (Z) {e5am} @dt=(O)@(G/swu32/1)  ?32?sh0
+    1:1: VAR (AB) {e5as} @dt=0@  s VAR
+    1:1:1: BASICDTYPE (BB) {e5ad} @dt=this@(w1)  logic kwd=logic
+    1:1:1:1: RANGE (CB) {e5aj}
+    1:1:1:1:1: CONST (DB) {e5ak} @dt=(M)@(G/swu32/3)  ?32?sh7
+    1:1:1:1:2: CONST (EB) {e5am} @dt=(O)@(G/swu32/1)  ?32?sh0
+    1:1: VAR (FB) {e6ap} @dt=0@  w VAR
+    1:1:1: BASICDTYPE (GB) {e6ad} @dt=this@(w1)  logic kwd=logic
+    1:1:1:1: RANGE (HB) {e6aj}
+    1:1:1:1:1: CONST (IB) {e6ak} @dt=(JB)@(G/swu32/2)  ?32?sh3
+    1:1:1:1:2: CONST (KB) {e6am} @dt=(O)@(G/swu32/1)  ?32?sh0
+    1:1: CELL (LB) {e7ah}  u -> MODULE (MB) {e1ai}  sub  L2 D3 [1ps]
+    1:1:1: PIN (NB) {e7ak}  a ->UNLINKED [.n]
+    1:1:1:1: PARSEREF (OB) {e7am} @dt=0@  d
+    1:1:1: PIN (PB) {e7ar}  y ->UNLINKED [.n]
+    1:1:1:1: PARSEREF (QB) {e7at} @dt=0@  w
+    1:1: ALWAYS (RB) {e8ad} [always_ff]
+    1:1:2: EVENTCONTROL (SB) {e8an}
+    1:1:2:1: SENTREE (TB) {e8an}
+    1:1:2:1:1: SENITEM (UB) {e8ap} [POS]
+    1:1:2:1:1:1: PARSEREF (VB) {e8ax} @dt=0@  clk
+    1:1:2:2: BEGIN (WB) {e8bc} [UNNAMED]
+    1:1:2:2:2: ASSIGNDLY (XB) {e9ah} @dt=0@
+    1:1:2:2:2:1: ADD (YB) {e9am} @dt=0@
+    1:1:2:2:2:1:1: PARSEREF (ZB) {e9ak} @dt=0@  d
+    1:1:2:2:2:1:2: CONST (AC) {e9ao} @dt=(BC)@(G/w8)  8'h1
+    1:1:2:2:2:2: PARSEREF (CC) {e9af} @dt=0@  r
+    1:1:2:2:2: IF (DC) {e10af} 
+    1:1:2:2:2:1: SELBIT (EC) {e10ak} @dt=0@ [RV] <-
+    1:1:2:2:2:1:1: PARSEREF (FC) {e10aj} @dt=0@  d
+    1:1:2:2:2:1:2: CONST (GC) {e10al} @dt=(O)@(G/swu32/1)  ?32?sh0
+    1:1:2:2:2:2: ASSIGNDLY (HC) {e10ar} @dt=0@
+    1:1:2:2:2:2:1: PARSEREF (IC) {e10au} @dt=0@  r
+    1:1:2:2:2:2:2: PARSEREF (JC) {e10ap} @dt=0@  s
+    1:1:2:2:2:3: ASSIGNDLY (KC) {e10be} @dt=0@
+    1:1:2:2:2:3:1: CONST (LC) {e10bh} @dt=(BC)@(G/w8)  8'h0
+    1:1:2:2:2:3:2: PARSEREF (MC) {e10bc} @dt=0@  s
+    1:1: ALWAYS (NC) {e12ad} [always_comb]
+    1:1:2: BEGIN (OC) {e12ap} [UNNAMED]
+    1:1:2:2: CASE (PC) {e13af} [CASE]
+    1:1:2:2:1: SELEXTRACT (QC) {e13am} @dt=0@
+    1:1:2:2:1:1: PARSEREF (RC) {e13al} @dt=0@  d
+    1:1:2:2:1:2: CONST (SC) {e13an} @dt=(O)@(G/swu32/1)  ?32?sh1
+    1:1:2:2:1:3: CONST (TC) {e13ap} @dt=(O)@(G/swu32/1)  ?32?sh0
+    1:1:2:2:2: CASEITEM (UC) {e14al}
+    1:1:2:2:2:1: CONST (VC) {e14ah} @dt=(WC)@(G/w2)  2'h0
+    1:1:2:2:2:2: ASSIGN (XC) {e14ap} @dt=0@
+    1:1:2:2:2:2:1: PARSEREF (YC) {e14ar} @dt=0@  r
+    1:1:2:2:2:2:2: PARSEREF (ZC) {e14an} @dt=0@  q
+    1:1:2:2:2: CASEITEM (AD) {e15al}
+    1:1:2:2:2:1: CONST (BD) {e15ah} @dt=(WC)@(G/w2)  2'h1
+    1:1:2:2:2:2: ASSIGN (CD) {e15ap} @dt=0@
+    1:1:2:2:2:2:1: PARSEREF (DD) {e15ar} @dt=0@  s
+    1:1:2:2:2:2:2: PARSEREF (ED) {e15an} @dt=0@  q
+    1:1:2:2:2: CASEITEM (FD) {e16ah}
+    1:1:2:2:2:2: ASSIGN (GD) {e16as} @dt=0@
+    1:1:2:2:2:2:1: REPLICATE (HD) {e16au} @dt=(ID)@(G/w0)
+    1:1:2:2:2:2:1:1: CONCAT (JD) {e16az} @dt=0@
+    1:1:2:2:2:2:1:1:1: CONST (KD) {e16av} @dt=(LD)@(G/w4)  4'h0
+    1:1:2:2:2:2:1:1:2: PARSEREF (MD) {e16bb} @dt=0@  w
+    1:1:2:2:2:2:1:2: CONST (ND) {e16au} @dt=(OD)@(G/w32)  32'h1
+    1:1:2:2:2:2:2: PARSEREF (PD) {e16aq} @dt=0@  q
+    1: PACKAGE (QD) {a0aa}  __024unit  L2 D3 [LIB] [1ps]
+    1: PACKAGE (RD) {a0aa}  __Vconstpool  L2 D3 [LIB] [1ps]
+    1: MODULE (MB) {e1ai}  sub  L2 D3 [1ps]
+    1:1: PORT (SD) {e1be}  a
+    1:1: VAR (TD) {e1be} @dt=0@  a INPUT PORT
+    1:1:1: BASICDTYPE (UD) {e1as} @dt=this@(w1)  logic kwd=logic
+    1:1:1:1: RANGE (VD) {e1ay}
+    1:1:1:1:1: CONST (WD) {e1az} @dt=(M)@(G/swu32/3)  ?32?sh7
+    1:1:1:1:2: CONST (XD) {e1bb} @dt=(O)@(G/swu32/1)  ?32?sh0
+    1:1: PORT (YD) {e1ca}  y
+    1:1: VAR (ZD) {e1ca} @dt=0@  y OUTPUT PORT
+    1:1:1: BASICDTYPE (AE) {e1bo} @dt=this@(w1)  logic kwd=logic
+    1:1:1:1: RANGE (BE) {e1bu}
+    1:1:1:1:1: CONST (CE) {e1bv} @dt=(JB)@(G/swu32/2)  ?32?sh3
+    1:1:1:1:2: CONST (DE) {e1bx} @dt=(O)@(G/swu32/1)  ?32?sh0
+    1:1: ALWAYS (EE) {e2am} [cont_assign]
+    1:1:2: ASSIGNW (FE) {e2am} @dt=0@
+    1:1:2:1: SELEXTRACT (GE) {e2ap} @dt=0@
+    1:1:2:1:1: PARSEREF (HE) {e2ao} @dt=0@  a
+    1:1:2:1:2: CONST (IE) {e2aq} @dt=(JB)@(G/swu32/2)  ?32?sh3
+    1:1:2:1:3: CONST (JE) {e2as} @dt=(O)@(G/swu32/1)  ?32?sh0
+    1:1:2:2: PARSEREF (KE) {e2ak} @dt=0@  y

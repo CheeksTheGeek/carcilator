@@ -13,7 +13,11 @@ impl Ast {
     /// `clonep()`: the clone made by the most recent `clone_tree`, if `id` was part of it.
     pub fn clonep(&self, id: NodeId) -> Option<NodeId> {
         let h = self.h(id);
-        if h.clone_cnt == self.clone_gbl { h.clonep } else { None }
+        if h.clone_cnt == self.clone_gbl {
+            h.clonep
+        } else {
+            None
+        }
     }
 
     /// `clonep(nodep)` setter (V3Ast.h:583).
@@ -100,20 +104,20 @@ impl Ast {
         while let Some(n) = cur {
             if let Some(d) = self.h(n).dtype {
                 let h = self.h(d);
-                if h.clone_cnt == gbl {
-                    if let Some(c) = h.clonep {
-                        self.hm(n).dtype = Some(c);
-                    }
+                if h.clone_cnt == gbl
+                    && let Some(c) = h.clonep
+                {
+                    self.hm(n).dtype = Some(c);
                 }
             }
             // cloneRelink(): every ptr field
             let hdr = &self.hdr;
             self.data[n.index()].for_each_ptr_mut(&mut |t| {
                 let h = &hdr[t.index()];
-                if h.clone_cnt == gbl {
-                    if let Some(c) = h.clonep {
-                        *t = c;
-                    }
+                if h.clone_cnt == gbl
+                    && let Some(c) = h.clonep
+                {
+                    *t = c;
                 }
             });
             for i in 0..4 {

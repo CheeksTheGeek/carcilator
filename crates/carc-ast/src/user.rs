@@ -38,7 +38,10 @@ impl Ast {
         let was = slot.in_use.swap(true, Ordering::AcqRel);
         assert!(!was, "Conflicting use of user{N}: slot already in use");
         slot.generation.fetch_add(1, Ordering::AcqRel);
-        UserGuard { slot, vals: Vec::new() }
+        UserGuard {
+            slot,
+            vals: Vec::new(),
+        }
     }
 
     /// Generation counter of slot `n` (`s_userNCntGbl`): bumped by every acquisition and

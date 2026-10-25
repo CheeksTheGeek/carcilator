@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
-use carc_util::FileLineId;
 use carc_ast::*;
+use carc_util::FileLineId;
 use std::collections::HashMap;
 
 type Golden = (usize, Vec<(u16, String)>, HashMap<String, (u16, u16)>);

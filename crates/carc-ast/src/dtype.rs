@@ -77,7 +77,11 @@ impl Ast {
                 nrange = VNumRange::with_hi_lo(wantwidth - 1, 0, false);
             }
             w = wantwidth;
-            wmin = if wantwidthmin >= 0 { wantwidthmin } else { wantwidth };
+            wmin = if wantwidthmin >= 0 {
+                wantwidthmin
+            } else {
+                wantwidth
+            };
         } else {
             // Set based on keyword properties
             if keyword.width() > 1 && !keyword.is_opaque() {
@@ -111,7 +115,10 @@ impl Ast {
 impl DTypeTable {
     /// Wrap an existing `TypeTable` node (empty cache).
     pub fn new(typetable: NodeId) -> DTypeTable {
-        DTypeTable { typetable, basicps: [None; VBasicDTypeKwd::ENUM_MAX] }
+        DTypeTable {
+            typetable,
+            basicps: [None; VBasicDTypeKwd::ENUM_MAX],
+        }
     }
 
     /// `addTypesp`
@@ -129,7 +136,9 @@ impl DTypeTable {
         }
         let entry = ast.clone_tree(node, false);
         ast.basic_d_type_data_mut(entry).generic = true;
-        ast.type_table_data_mut(self.typetable).detailed_map.insert(key, entry);
+        ast.type_table_data_mut(self.typetable)
+            .detailed_map
+            .insert(key, entry);
         self.add_typesp(ast, entry);
         entry
     }

@@ -89,7 +89,11 @@ impl VSigning {
         self.0 == 2
     }
     pub fn from_bool(signed: bool) -> VSigning {
-        if signed { VSigning::SIGNED } else { VSigning::UNSIGNED }
+        if signed {
+            VSigning::SIGNED
+        } else {
+            VSigning::UNSIGNED
+        }
     }
 }
 // V3AstAttr.h:2379
@@ -151,7 +155,11 @@ impl Ord for VNumRange {
 impl VNumRange {
     /// `VNumRange(left, right)`.
     pub fn new(left: i32, right: i32) -> VNumRange {
-        VNumRange { left, right, ranged: true }
+        VNumRange {
+            left,
+            right,
+            ranged: true,
+        }
     }
     /// `VNumRange(hi, lo, ascending)` / `init`. V3AstAttr.h:2000.
     pub fn with_hi_lo(hi: i32, lo: i32, ascending: bool) -> VNumRange {
@@ -236,28 +244,55 @@ impl VBasicDTypeKwd {
     pub fn is_signed(self) -> bool {
         matches!(
             self,
-            Self::BYTE | Self::SHORTINT | Self::INT | Self::LONGINT | Self::INTEGER
-                | Self::INTEGER2STATE | Self::DOUBLE
+            Self::BYTE
+                | Self::SHORTINT
+                | Self::INT
+                | Self::LONGINT
+                | Self::INTEGER
+                | Self::INTEGER2STATE
+                | Self::DOUBLE
         )
     }
     pub fn is_unsigned(self) -> bool {
         matches!(
             self,
-            Self::CHANDLE | Self::EVENT | Self::STRING | Self::SCOPEPTR | Self::CHARPTR
-                | Self::UINT32 | Self::UINT64 | Self::BIT | Self::LOGIC | Self::LOGIC2STATE
-                | Self::TIME | Self::TIME2STATE
+            Self::CHANDLE
+                | Self::EVENT
+                | Self::STRING
+                | Self::SCOPEPTR
+                | Self::CHARPTR
+                | Self::UINT32
+                | Self::UINT64
+                | Self::BIT
+                | Self::LOGIC
+                | Self::LOGIC2STATE
+                | Self::TIME
+                | Self::TIME2STATE
         )
     }
     pub fn is_fourstate(self) -> bool {
-        matches!(self, Self::INTEGER | Self::LOGIC | Self::LOGIC_IMPLICIT | Self::TIME)
+        matches!(
+            self,
+            Self::INTEGER | Self::LOGIC | Self::LOGIC_IMPLICIT | Self::TIME
+        )
     }
     pub fn is_opaque(self) -> bool {
         matches!(
             self,
-            Self::EVENT | Self::STRING | Self::SCOPEPTR | Self::CHARPTR | Self::DELAY_SCHEDULER
-                | Self::TRIGGER_SCHEDULER | Self::DYNAMIC_TRIGGER_SCHEDULER | Self::FORK_SYNC
-                | Self::PROCESS_REFERENCE | Self::RANDOM_GENERATOR | Self::RANDOM_STDGENERATOR
-                | Self::COVERGROUP_INSTHANDLE | Self::DOUBLE | Self::UNTYPED
+            Self::EVENT
+                | Self::STRING
+                | Self::SCOPEPTR
+                | Self::CHARPTR
+                | Self::DELAY_SCHEDULER
+                | Self::TRIGGER_SCHEDULER
+                | Self::DYNAMIC_TRIGGER_SCHEDULER
+                | Self::FORK_SYNC
+                | Self::PROCESS_REFERENCE
+                | Self::RANDOM_GENERATOR
+                | Self::RANDOM_STDGENERATOR
+                | Self::COVERGROUP_INSTHANDLE
+                | Self::DOUBLE
+                | Self::UNTYPED
         )
     }
     pub fn is_double(self) -> bool {

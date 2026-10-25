@@ -23,7 +23,10 @@ impl Ast {
         let mut stack = vec![root];
         while let Some(n) = stack.pop() {
             if !self.is_live(n) {
-                return Err(format!("node {} in tree is Deleted or out of range", n.index()));
+                return Err(format!(
+                    "node {} in tree is Deleted or out of range",
+                    n.index()
+                ));
             }
             if !reach.insert(n) {
                 return Err(format!("{}: cycle in tree", self.describe(n)));
@@ -51,19 +54,25 @@ impl Ast {
         reach: Option<&HashSet<NodeId>>,
     ) -> Result<(), String> {
         if t.index() >= self.hdr.len() {
-            return Err(format!("{}: {what} points outside the arena", self.describe(n)));
+            return Err(format!(
+                "{}: {what} points outside the arena",
+                self.describe(n)
+            ));
         }
         if !self.is_live(t) {
-            return Err(format!("{}: {what} points to a Deleted node", self.describe(n)));
+            return Err(format!(
+                "{}: {what} points to a Deleted node",
+                self.describe(n)
+            ));
         }
-        if let Some(r) = reach {
-            if !r.contains(&t) {
-                return Err(format!(
-                    "{}: {what} points to {} which is not in the tree",
-                    self.describe(n),
-                    self.describe(t)
-                ));
-            }
+        if let Some(r) = reach
+            && !r.contains(&t)
+        {
+            return Err(format!(
+                "{}: {what} points to {} which is not in the tree",
+                self.describe(n),
+                self.describe(t)
+            ));
         }
         Ok(())
     }
@@ -80,7 +89,9 @@ impl Ast {
             }
             let hb = self.h(b);
             if hb.next != Some(n) && !hb.ops.contains(&Some(n)) {
-                return Err(format!("{me}: back node inconsistent (parent does not link to it)"));
+                return Err(format!(
+                    "{me}: back node inconsistent (parent does not link to it)"
+                ));
             }
         }
         if let Some(nx) = hn.next {
@@ -110,7 +121,9 @@ impl Ast {
                         return Err(format!("{me}: {opname}() is a Deleted node"));
                     }
                     if self.h(c).next.is_some() {
-                        return Err(format!("{me}::{opname}() cannot have a non-nullptr nextp()"));
+                        return Err(format!(
+                            "{me}::{opname}() cannot have a non-nullptr nextp()"
+                        ));
                     }
                     if self.h(c).back != Some(n) {
                         return Err(format!("{me}: back node inconsistent in {opname}()"));

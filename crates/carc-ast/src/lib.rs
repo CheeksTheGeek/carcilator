@@ -32,7 +32,8 @@ pub use arena::{Ast, NodeHdr};
 pub use attr::*;
 pub use data::*;
 pub use dtype::DTypeTable;
-pub use edit::{Relinker, RelinkKind};
+pub use dump::PtrIds;
+pub use edit::{RelinkKind, Relinker};
 pub use kind::{
     Arity, FieldInfo, GROUP_INFO, Group, GroupInfo, NODE_INFO, NUM_GROUPS, NUM_KINDS, NodeInfo,
     NodeKind, PtrInfo,

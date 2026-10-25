@@ -378,7 +378,10 @@ fn gen_node_data(out: &mut String, classes: &[Class], leaves: &[usize]) {
     out.push_str("}\n\nimpl NodeData {\n    /// Default payload for `kind`.\n    pub fn new(kind: NodeKind) -> NodeData {\n        match kind {\n            NodeKind::Deleted => NodeData::Deleted,\n");
     for &l in leaves {
         let n = &classes[l].name;
-        let _ = writeln!(out, "            NodeKind::{n} => NodeData::{n}(Box::default()),");
+        let _ = writeln!(
+            out,
+            "            NodeKind::{n} => NodeData::{n}(Box::default()),"
+        );
     }
     out.push_str("        }\n    }\n\n    /// Kind this payload belongs to.\n    pub fn kind(&self) -> NodeKind {\n        match self {\n            NodeData::Deleted => NodeKind::Deleted,\n");
     for &l in leaves {
@@ -423,9 +426,12 @@ fn gen_node_data(out: &mut String, classes: &[Class], leaves: &[usize]) {
     out.push_str("    /// The `name: String` member, for kinds that have one.\n    pub fn name(&self) -> Option<&str> {\n        match self {\n");
     for &l in leaves {
         let n = &classes[l].name;
-        let has = chain(classes, l)
-            .iter()
-            .any(|&a| classes[a].fields.iter().any(|f| f.name == "name" && f.rust == "String"));
+        let has = chain(classes, l).iter().any(|&a| {
+            classes[a]
+                .fields
+                .iter()
+                .any(|f| f.name == "name" && f.rust == "String")
+        });
         if has {
             let _ = writeln!(out, "            NodeData::{n}(d) => Some(&d.name),");
         }

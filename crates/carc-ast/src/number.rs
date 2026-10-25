@@ -18,11 +18,21 @@ pub struct PlaceholderNumber {
 impl PlaceholderNumber {
     /// Sized constant such as `8'h1`.
     pub fn sized(width: u32, value: u64) -> Self {
-        PlaceholderNumber { width, sized: true, signed: false, value }
+        PlaceholderNumber {
+            width,
+            sized: true,
+            signed: false,
+            value,
+        }
     }
     /// Unsized signed constant as printed by Verilator: `?32?sh7`.
     pub fn unsized_signed(width: u32, value: u64) -> Self {
-        PlaceholderNumber { width, sized: false, signed: true, value }
+        PlaceholderNumber {
+            width,
+            sized: false,
+            signed: true,
+            value,
+        }
     }
     /// V3Number::ascii() for two-state values (hex, minimal digits).
     pub fn ascii(&self) -> String {

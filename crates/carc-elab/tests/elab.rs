@@ -207,6 +207,16 @@ fn fork_join_kinds() {
     assert!(out.contains("after join_any"), "{out}");
 }
 
+/// Recursive static tasks and functions keep per-call arguments (Verilator behaviour).
+#[test]
+fn recursive_static() {
+    let d = elab_ok("recursive_static");
+    let (st, out) = run("recursive_static", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("recursive_static.out"));
+    assert!(out.contains("f1=120 f2=720"), "{out}");
+}
+
 #[test]
 fn xstate_four_state_follows_lrm() {
     let mut diag = Diag::new_buffered();

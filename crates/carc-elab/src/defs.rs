@@ -813,6 +813,21 @@ fn build_def<'d>(
         func.body = bid;
         def.funcs.push(func);
     }
+    // Verilator gives the arguments of a recursive subroutine that cannot suspend one copy per
+    // call (the LRM's static storage would share them between the recursion levels).
+    for fi in 0..def.funcs.len() {
+        let f = &def.funcs[carc_ir::id::<FuncId>(fi)];
+        if f.lifetime != Lifetime::Static {
+            continue;
+        }
+        let body = &def.bodies[f.body];
+        let recursive = body.values.iter().any(|v| {
+            matches!(&v.op, Op::Call { callee: carc_ir::Callee::Func(g), .. } if g.index() == fi)
+        });
+        if recursive && !body.may_suspend() {
+            def.funcs[carc_ir::id::<FuncId>(fi)].lifetime = Lifetime::Automatic;
+        }
+    }
     // Declaration initializers.
     for (vi, vs) in info.var_syms.iter().enumerate() {
         let Some(vs) = vs else { continue };

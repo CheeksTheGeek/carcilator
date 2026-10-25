@@ -115,4 +115,19 @@
 - Classes: `super.f()` is recognised by heuristic (no explicit receiver, called from a class other
   than the method's owner that itself overrides a method of that name) because the slang binding
   does not flag it; such calls dispatch statically. Mailbox, semaphore and `process` (std package)
-  and virtual interfaces are unsupported.
+  are unsupported (slang gives them no bodies, and the interpreter cannot wake a thread on a heap
+  field).
+- Virtual interfaces (lane v2-elab4): a handle is a 32-bit index (0 null, i+1 the i-th instance of
+  the definition), not Verilator's pointer. A member access resolves statically, either because the
+  interface has one instance or because `Cx::vif_target` finds that the variable is only ever
+  assigned one instance (its initializer and assignments in the declaring body; any other use such
+  as passing it on makes the analysis give up). Handles that can name several instances, class
+  fields of virtual interface type and formal arguments are reported unsupported.
+- Time literals: a module with no `timescale` runs in 1ps (V3Options.h:110) whereas slang scales
+  `5ns` to its own 1ns default; elab rescales every `TimeLiteral` into the definition's unit.
+- Two-state `Z` literals: Verilator's one-settle lag of `u = en & out` (the tristate it keeps
+  four-state) is not emulated.
+- Deferred immediate assertions (`assert #0`, `assert final`) run in place, not in the Observed
+  region; `cover` immediates are dropped.
+- Verilator fires every `always @(x)` (value-change, no edge) once at time 0; the interpreter does
+  not (about a dozen virtual-interface and event tests differ only by those lines).

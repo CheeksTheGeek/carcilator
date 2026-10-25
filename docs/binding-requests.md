@@ -102,3 +102,20 @@ T13): `Analysis::diagnostics()` returns an empty list if the C call fails rather
   `Statement::event_trigger_target()`.
 - Workaround in use: the target is the expression child of `stmt.as_sem_node().children()`, so
   this is no longer blocking; the accessor would only make it explicit.
+
+## BR-elab-5: primitive of a PrimitiveInstance (lane v2-elab4)
+
+- `Symbol::primitive_kind()` and `primitive_table()` work on a `Primitive` symbol, but a
+  `PrimitiveInstance` (`and g (y, a, b);`, a UDP instance) offers only its connections, delay and
+  strength. Without the instantiated primitive no elaboration can tell `and` from `xor`.
+  Blocks `t_force_release`, `t_pull_bitsel`, `t_strength_buf_not`, `t_altera_lpm_counter`.
+- Request: `Symbol::primitive_instance_primitive() -> Option<Symbol>` (slang
+  `PrimitiveInstanceSymbol::primitiveType`).
+
+## BR-elab-6: hierarchical type references (lane v2-elab4)
+
+- `typedef if0.rq_t t;` (a type named through an interface instance) is rejected by slang with
+  `TypeHierarchical` (source/ast/Lookup.cpp:572) and has no option to allow it, so the type is the
+  error type. About 35 tests (`t_typedef_iface_typedef*`, `t_lparam_assign_iface_typedef*`,
+  `t_paramgraph_*`, `t_iface_nested_width*`). Request: a compilation option or flag that lets such
+  references resolve, as Verilator does.

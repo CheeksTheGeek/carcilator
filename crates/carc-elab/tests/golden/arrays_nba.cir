@@ -1,21 +1,18 @@
 design timescale=1ps/1ps
-  t0 = bits<1,u,4s>
-  t1 = bits<32,u,4s>
+  t0 = bits<1,u,2s>
+  t1 = bits<32,u,2s>
   t2 = unpacked<t1,[0:7]>
-  t3 = bits<8,u,4s>
+  t3 = bits<8,u,2s>
   t4 = unpacked<t3,[0:15]>
   t5 = unpacked<t3,[0:3]>
-  t6 = bits<4,u,4s>
-  t7 = bits<32,s,4s>
-  t8 = bits<32,s,2s>
-  t9 = bits<64,u,2s>
-  t10 = bits<64,s,2s>
-  t11 = void
-  t12 = bits<3,u,4s>
-  t13 = bits<4,u,2s>
-  t14 = bits<8,s,4s>
-  t15 = bits<1,u,2s>
-def0 arrays_nba module unit=1ps prec=1ps
+  t6 = bits<4,u,2s>
+  t7 = bits<32,s,2s>
+  t8 = bits<64,u,2s>
+  t9 = bits<64,s,2s>
+  t10 = void
+  t11 = bits<3,u,2s>
+  t12 = bits<8,s,2s>
+def0 arrays_nba module unit=1ps prec=1ps two-state
   v0 clk : t0 var(static) init=body0
   v1 rf : t2 var(static)
   v2 mem : t4 var(static)
@@ -35,9 +32,9 @@ def0 arrays_nba module unit=1ps prec=1ps
       return %0
   body1: entry=bb0
     bb0:
-      %0 : t8 = const 32'sh00000005
-      %1 : t10 = sext %0
-      %2 : t9 = cast %1
+      %0 : t7 = const 32'sh00000005
+      %1 : t9 = sext %0
+      %2 : t8 = cast %1
       delay %2 -> bb1
     bb1:
       %3 : t0 = read v0
@@ -47,13 +44,13 @@ def0 arrays_nba module unit=1ps prec=1ps
   body2: entry=bb0
     bb0:
       %0 : t6 = read v4
-      %1 : t8 = const 32'sh00000000
-      %2 : t12 = extract %0, %1, 3
+      %1 : t7 = const 32'sh00000000
+      %2 : t11 = extract %0, %1, 3
       %3 : t6 = read v4
-      %4 : t8 = const 32'sh00000000
-      %5 : t12 = extract %3, %4, 3
-      %6 : t12 = const 3'h1
-      %7 : t12 = sub %5, %6
+      %4 : t7 = const 32'sh00000000
+      %5 : t11 = extract %3, %4, 3
+      %6 : t11 = const 3'h1
+      %7 : t11 = sub %5, %6
       %8 : t1 = read v1[%7]
       %9 : t7 = read v7
       %10 : t1 = cast %9
@@ -62,26 +59,26 @@ def0 arrays_nba module unit=1ps prec=1ps
       %13 : t6 = read v4
       %14 : t6 = read v4
       %15 : t3 = read v2[%14]
-      %16 : t13 = const 4'h0
+      %16 : t6 = const 4'h0
       %17 : t6 = read v4
       %18 : t3 = concat %16, %17
       %19 : t3 = add %15, %18
       %20 : t3 = const 8'h01
       %21 : t3 = add %19, %20
       write[nba] v2[%13], %21
-      %23 : t8 = const 32'sh00000000
+      %23 : t7 = const 32'sh00000000
       %24 : t3 = read v5
       write[nba] v3[%23], %24
-      %26 : t8 = const 32'sh00000001
-      %27 : t8 = const 32'sh00000000
+      %26 : t7 = const 32'sh00000001
+      %27 : t7 = const 32'sh00000000
       %28 : t3 = read v3[%27]
       write[nba] v3[%26], %28
-      %30 : t8 = const 32'sh00000002
-      %31 : t8 = const 32'sh00000001
+      %30 : t7 = const 32'sh00000002
+      %31 : t7 = const 32'sh00000001
       %32 : t3 = read v3[%31]
       write[nba] v3[%30], %32
-      %34 : t8 = const 32'sh00000003
-      %35 : t8 = const 32'sh00000002
+      %34 : t7 = const 32'sh00000003
+      %35 : t7 = const 32'sh00000002
       %36 : t3 = read v3[%35]
       write[nba] v3[%34], %36
       %38 : t3 = read v5
@@ -105,7 +102,7 @@ def0 arrays_nba module unit=1ps prec=1ps
       write[nba] v6, %2
       return
   body4: entry=bb0
-    loc0 repeat : t10
+    loc0 repeat : t9
     bb0:
       %0 : t7 = const 32'sh00000000
       write[blocking] v8, %0
@@ -141,7 +138,7 @@ def0 arrays_nba module unit=1ps prec=1ps
     bb6:
       %20 : t7 = read v8
       %21 : t7 = read v8
-      %22 : t14 = trunc %21
+      %22 : t12 = trunc %21
       %23 : t3 = cast %22
       write[blocking] v2[%20], %23
       jump bb7
@@ -180,55 +177,55 @@ def0 arrays_nba module unit=1ps prec=1ps
       write[blocking] v6, %45
       %47 : t7 = const 32'sh00000000
       write[blocking] v7, %47
-      %49 : t8 = const 32'sh00000014
-      %50 : t10 = sext %49
+      %49 : t7 = const 32'sh00000014
+      %50 : t9 = sext %49
       write[blocking] loc0, %50
       jump bb13
     bb13:
-      %52 : t10 = read loc0
-      %53 : t10 = const 64'sh0000000000000000
-      %54 : t15 = gt %52, %53
+      %52 : t9 = read loc0
+      %53 : t9 = const 64'sh0000000000000000
+      %54 : t0 = gt %52, %53
       br %54, bb14, bb16
     bb14:
       wait [posedge v0] -> bb17
     bb15:
-      %81 : t10 = read loc0
-      %82 : t10 = const 64'sh0000000000000001
-      %83 : t10 = sub %81, %82
+      %81 : t9 = read loc0
+      %82 : t9 = const 64'sh0000000000000001
+      %83 : t9 = sub %81, %82
       write[blocking] loc0, %83
       jump bb13
     bb16:
-      %85 : t11 = syscall finish(1)()
+      %85 : t10 = syscall finish(1)()
       return
     bb17:
-      %55 : t8 = const 32'sh00000001
-      %56 : t10 = sext %55
-      %57 : t9 = cast %56
+      %55 : t7 = const 32'sh00000001
+      %56 : t9 = sext %55
+      %57 : t8 = cast %56
       delay %57 -> bb18
     bb18:
       %58 : t7 = read v7
       %59 : t6 = read v4
       %60 : t3 = read v5
       %61 : t3 = read v6
-      %62 : t8 = const 32'sh00000000
+      %62 : t7 = const 32'sh00000000
       %63 : t3 = read v3[%62]
-      %64 : t8 = const 32'sh00000001
+      %64 : t7 = const 32'sh00000001
       %65 : t3 = read v3[%64]
-      %66 : t8 = const 32'sh00000002
+      %66 : t7 = const 32'sh00000002
       %67 : t3 = read v3[%66]
-      %68 : t8 = const 32'sh00000003
+      %68 : t7 = const 32'sh00000003
       %69 : t3 = read v3[%68]
-      %70 : t8 = const 32'sh00000000
+      %70 : t7 = const 32'sh00000000
       %71 : t1 = read v1[%70]
-      %72 : t8 = const 32'sh00000001
+      %72 : t7 = const 32'sh00000001
       %73 : t1 = read v1[%72]
-      %74 : t8 = const 32'sh00000007
+      %74 : t7 = const 32'sh00000007
       %75 : t1 = read v1[%74]
-      %76 : t8 = const 32'sh00000000
+      %76 : t7 = const 32'sh00000000
       %77 : t3 = read v2[%76]
-      %78 : t8 = const 32'sh0000000f
+      %78 : t7 = const 32'sh0000000f
       %79 : t3 = read v2[%78]
-      %80 : t11 = syscall display("cyc=%0d wp=%0d x=%0d y=%0d sh=%0d,%0d,%0d,%0d rf=%0d,%0d,%0d mem=%0d,%0d")(%58, %59, %60, %61, %63, %65, %67, %69, %71, %73, %75, %77, %79)
+      %80 : t10 = syscall display("cyc=%0d wp=%0d x=%0d y=%0d sh=%0d,%0d,%0d,%0d rf=%0d,%0d,%0d mem=%0d,%0d")(%58, %59, %60, %61, %63, %65, %67, %69, %71, %73, %75, %77, %79)
       jump bb15
 inst0 arrays_nba : def0 parent=- children=[]
 tops [inst0]

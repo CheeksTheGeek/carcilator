@@ -1,0 +1,14 @@
+u=0010 v=0011
+uninit=0000 wi=0000
+isunk=0
+eq3=0 ne3=1
+eq=1
+weq=1 wne=0
+casez hit
+casex miss-or-hit
+case x miss
+if x false
+tern=0000
+div=0 mod=0
+r=0000
+inside=1

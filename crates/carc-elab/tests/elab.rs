@@ -56,8 +56,12 @@ fn elab_ok(name: &str) -> carc_ir::Design {
 
 /// Run in the interpreter; output normalised like `regen_ref.sh`.
 fn run(name: &str, d: &carc_ir::Design) -> (ExitStatus, String) {
+    run_with(name, d, XInitial::Zero)
+}
+
+fn run_with(name: &str, d: &carc_ir::Design, x_initial: XInitial) -> (ExitStatus, String) {
     let opts = RtOptions {
-        x_initial: XInitial::Zero,
+        x_initial,
         wake_verilator_order: true,
         ..RtOptions::default()
     };
@@ -96,6 +100,58 @@ fn check_golden(name: &str) {
         "{name}: {st:?}"
     );
     assert_eq!(out, read_golden(&format!("{name}.out")), "{name}: output");
+}
+
+#[test]
+fn golden_xstate_two_state() {
+    let d = elab_ok("xstate_two_state");
+    assert!(
+        carc_ir::print(&d).contains("two-state"),
+        "definition not marked two-state"
+    );
+    let (st, out) = run("xstate_two_state", &d);
+    assert!(
+        matches!(st, ExitStatus::Finish | ExitStatus::Quiescent),
+        "{st:?}"
+    );
+    assert_eq!(out, read_golden("xstate_two_state.out"));
+}
+
+#[test]
+fn tristate_single_driver() {
+    let d = elab_ok("tristate_single_driver");
+    let (st, out) = run("tristate_single_driver", &d);
+    assert!(
+        matches!(st, ExitStatus::Finish | ExitStatus::Quiescent),
+        "{st:?}"
+    );
+    assert_eq!(out, read_golden("tristate_single_driver.out"));
+}
+
+/// `--four-state`: the same design gives the LRM's four-state answers (Verilator cannot produce
+/// these, so the expected text is derived from IEEE 1800-2023 clauses 11.4.5, 11.4.6, 12.5, 12.6).
+#[test]
+fn xstate_four_state_follows_lrm() {
+    let mut diag = Diag::new_buffered();
+    let sd = slang(&design_path("xstate_two_state"));
+    let eo = ElabOptions {
+        four_state: true,
+        ..ElabOptions::default()
+    };
+    let d = elaborate_with(&sd, &mut diag, eo);
+    assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
+    carc_ir::verify(&d).expect("verify");
+    let (st, out) = run_with("xstate_two_state", &d, XInitial::X);
+    assert!(
+        matches!(st, ExitStatus::Finish | ExitStatus::Quiescent),
+        "{st:?}"
+    );
+    assert_eq!(
+        out,
+        "u=x01x v=xxxx\nuninit=xxxx wi=zzzz\nisunk=1\neq3=1 ne3=0\neq=x\nweq=x wne=x\n\
+         casez hit\ncasex miss-or-hit\ncase x miss\nif x false\ntern=xxxx\ndiv=x mod=x\n\
+         r=xxxx\ninside=1\n"
+    );
 }
 
 #[test]
@@ -194,7 +250,14 @@ fn parallel_is_deterministic() {
         let sd = slang(&design_path(name));
         let go = |parallel| {
             let mut diag = Diag::new_buffered();
-            let d = elaborate_with(&sd, &mut diag, ElabOptions { parallel });
+            let d = elaborate_with(
+                &sd,
+                &mut diag,
+                ElabOptions {
+                    parallel,
+                    ..ElabOptions::default()
+                },
+            );
             assert_eq!(diag.error_count(), 0);
             format!("{}\n{:?}", carc_ir::print(&d), d.files)
         };

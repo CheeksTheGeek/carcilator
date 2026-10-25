@@ -43,11 +43,21 @@ use carc_util::{Code, Diag, Severity};
 pub struct ElabOptions {
     /// Build the definitions on the rayon pool.
     pub parallel: bool,
+    /// LRM four-state values (`--four-state`). The default is Verilator's two-state model:
+    /// `logic`/`reg`/net types are lowered to two-state types and literal X/Z bits are replaced
+    /// per `x_assign_ones`. Tri-state designs keep four-state nets (see `types::Mode`).
+    pub four_state: bool,
+    /// Two-state mode: literal X/Z bits become 1 (`--x-assign 1`) instead of 0.
+    pub x_assign_ones: bool,
 }
 
 impl Default for ElabOptions {
     fn default() -> Self {
-        ElabOptions { parallel: true }
+        ElabOptions {
+            parallel: true,
+            four_state: false,
+            x_assign_ones: false,
+        }
     }
 }
 

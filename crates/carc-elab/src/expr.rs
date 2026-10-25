@@ -9,7 +9,7 @@
 use crate::Msg;
 use crate::defs::DefInfo;
 use crate::loc::Locs;
-use crate::types::{const_of, lower_type, svint_bits, zero_const};
+use crate::types::{Mode, const_of, lower_type, resolve_unknown, svint_bits, zero_const};
 use carc_ir::{
     Arg, BinOp, BlockId, BodyBuilder, Callee, Const, Idx, InsideItem, LocalId, Op, Place,
     RealBinOp, RealUnOp, SliceDir, SrcLoc, TypeId, UnOp, ValueId, VarId, WriteKind,
@@ -25,6 +25,9 @@ pub(crate) struct Cx<'a, 'd> {
     pub me: usize,
     pub msgs: Vec<Msg>,
     pub locs: Locs<'d>,
+    pub mode: Mode,
+    /// A literal with a Z bit was lowered (the design needs four-state nets in two-state mode).
+    pub saw_z: bool,
 }
 
 impl<'a, 'd> Cx<'a, 'd> {
@@ -68,6 +71,10 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     pub exit_blk: Option<BlockId>,
     /// The current block already has its terminator.
     pub terminated: bool,
+    /// The next constant lowered keeps its X/Z bits (a wildcard operand: case item, `===`,
+    /// `==?`, `inside` item; `V3Unknown.cpp:191-199` skips these constants) instead of being
+    /// resolved to a two-state value.
+    pub wild: bool,
 }
 
 impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
@@ -82,7 +89,16 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             ret: None,
             exit_blk: None,
             terminated: false,
+            wild: false,
         }
+    }
+
+    /// Lower `e` as a wildcard operand (see [`Lower::wild`]).
+    pub(crate) fn expr_wild(&mut self, e: Expression<'d>) -> ValueId {
+        self.wild = true;
+        let v = self.expr(e);
+        self.wild = false;
+        v
     }
 
     pub(crate) fn unsup(&mut self, span: SourceSpan, what: &str) {
@@ -95,7 +111,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     }
 
     pub(crate) fn lty(&mut self, t: &Type<'d>) -> Result<TypeId, String> {
-        lower_type(self.b.types(), t)
+        let four = self.cx.mode.four_state;
+        lower_type(self.b.types(), t, four)
     }
 
     /// The CIR type of `e`, or report and return `None`.
@@ -460,13 +477,37 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 return self.poison_bit();
             }
         };
+        let wild = std::mem::take(&mut self.wild);
         if let Some(cv) = e.constant_value()
             && let Some(c) = const_of(&cv, &t)
         {
+            let (ty, c) = self.two_state_const(ty, c, wild);
             return self.b.konst(ty, c);
         }
         let v = self.expr_inner(e, &t, ty);
         self.fit(v, ty)
+    }
+
+    /// A constant of type `ty` in the design's value domain. In two-state mode its X/Z bits are
+    /// replaced by `--x-assign` (`V3Unknown.cpp:330-355`) unless it is a wildcard operand, which
+    /// keeps them in a four-state type.
+    fn two_state_const(&mut self, ty: TypeId, c: Const, wild: bool) -> (TypeId, Const) {
+        let Const::Bits(mut b) = c else {
+            return (ty, c);
+        };
+        if self.cx.mode.four_state || b.unknown.iter().all(|u| *u == 0) {
+            return (ty, Const::Bits(b));
+        }
+        let has_z = b.value.iter().zip(&b.unknown).any(|(v, u)| v & u != 0);
+        self.cx.saw_z |= has_z;
+        if wild || (has_z && self.cx.mode.nets4) {
+            // Wildcards keep their X/Z; in a tri-state design a Z literal must reach the net
+            // resolution as Z (it is cast to two-state where it meets two-state operands).
+            let t = self.b.types().bits(b.width, b.signed, true);
+            return (t, Const::Bits(b));
+        }
+        resolve_unknown(&mut b, self.cx.mode.x_ones);
+        (ty, Const::Bits(b))
     }
 
     fn expr_inner(&mut self, e: Expression<'d>, t: &Type<'d>, ty: TypeId) -> ValueId {
@@ -769,8 +810,18 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let (Some(op), Some(l), Some(r)) = (e.binary_op(), e.left(), e.right()) else {
             return self.poison(ty);
         };
-        let a = self.expr(l);
-        let b = self.expr(r);
+        let wild = matches!(
+            op,
+            BinaryOp::CaseEquality
+                | BinaryOp::CaseInequality
+                | BinaryOp::WildcardEquality
+                | BinaryOp::WildcardInequality
+        );
+        let (a, b) = if wild {
+            (self.expr_wild(l), self.expr_wild(r))
+        } else {
+            (self.expr(l), self.expr(r))
+        };
         self.set_loc(sp);
         let (at, bt) = (self.b.ty(a), self.b.ty(b));
         let is_real =
@@ -890,7 +941,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let (a, b) = (self.expr(ops[0]), self.expr(ops[1]));
                 raw.push(Raw::R(a, b));
             } else {
-                raw.push(Raw::V(self.expr(it)));
+                raw.push(Raw::V(self.expr_wild(it)));
             }
         }
         for r in &raw {
@@ -920,7 +971,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
         }
         self.set_loc(sp);
-        let bt = self.b.types().bits(1, false, true);
+        let bt = self.b.types().bits(1, false, self.cx.mode.four_state);
         let v = self.b.emit(bt, Op::Inside(lv2, items));
         self.fit(v, ty)
     }

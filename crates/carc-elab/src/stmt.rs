@@ -237,7 +237,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     self.unsup(e.source_range(), "case range form");
                     return;
                 }
-                let v = self.expr(e);
+                let v = self.expr_wild(e);
                 items.push(CaseItem::Value(v));
             }
             let blk = self.b.new_block();

@@ -9,8 +9,37 @@
 use carc_ir::{Const, ConstBits, Range, TypeId, TypeTable};
 use sv_lang::{ConstantValue, SVInt, Type};
 
+/// The value domain a design is elaborated in (design-v2 section 3.2).
+///
+/// Verilator is two-state (`V3Unknown.cpp`): `logic`/`reg`/net values are 0/1 only, and every
+/// literal X/Z bit is replaced by `--x-assign` (0 by default, 1 for `--x-assign 1`) before the
+/// design is simulated. `--four-state` keeps the LRM domain.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Mode {
+    /// LRM four-state: slang's `logic`/`reg`/net types stay four-state.
+    pub four_state: bool,
+    /// `--x-assign 1`: unknown literal bits become 1 instead of 0 (two-state mode only).
+    pub x_ones: bool,
+    /// Two-state mode, but the design resolves tri-state drivers (a `tri*` net, an `inout` port or
+    /// a literal with a Z bit): nets and `inout` ports keep their four-state type so Z survives
+    /// resolution; everything read from them is converted to two-state.
+    pub nets4: bool,
+}
+
+impl Mode {
+    /// Keep the declared four-state type of a variable of this class?
+    pub(crate) fn keep4(&self, is_net_or_inout: bool) -> bool {
+        self.four_state || (self.nets4 && is_net_or_inout)
+    }
+}
+
 /// Map a slang type to a CIR type. `Err` carries the construct name for `%Error-UNSUPPORTED`.
-pub(crate) fn lower_type(types: &mut TypeTable, t: &Type<'_>) -> Result<TypeId, String> {
+/// `four` is false when four-state types are lowered to two-state ones.
+pub(crate) fn lower_type(
+    types: &mut TypeTable,
+    t: &Type<'_>,
+    four: bool,
+) -> Result<TypeId, String> {
     let t = t.canonical();
     if t.is_floating() {
         return Ok(types.real());
@@ -29,7 +58,7 @@ pub(crate) fn lower_type(types: &mut TypeTable, t: &Type<'_>) -> Result<TypeId, 
         if w == 0 || w > u64::from(u32::MAX) {
             return Err(format!("integral type of width {w}"));
         }
-        return Ok(types.bits(w as u32, t.is_signed(), t.is_four_state()));
+        return Ok(types.bits(w as u32, t.is_signed(), four && t.is_four_state()));
     }
     if t.is_unpacked_array() {
         if t.is_dynamically_sized_array() || t.is_queue() || t.is_associative_array() {
@@ -38,7 +67,7 @@ pub(crate) fn lower_type(types: &mut TypeTable, t: &Type<'_>) -> Result<TypeId, 
         let Some(el) = t.element_type() else {
             return Err("unpacked array without element type".into());
         };
-        let elem = lower_type(types, &el)?;
+        let elem = lower_type(types, &el, four)?;
         let r = t.fixed_unpacked_array_range();
         return Ok(types.unpacked(
             elem,
@@ -49,6 +78,19 @@ pub(crate) fn lower_type(types: &mut TypeTable, t: &Type<'_>) -> Result<TypeId, 
         ));
     }
     Err(format!("type '{}'", t.to_sv_string()))
+}
+
+/// `c` with its unknown bits replaced for a two-state type: X and Z become 0, or 1 with
+/// `--x-assign 1` (`V3Unknown.cpp:330-355`, the `opBitsOne` / `opOr(numb1, numbx)` branches).
+pub(crate) fn resolve_unknown(c: &mut ConstBits, ones: bool) {
+    for (v, u) in c.value.iter_mut().zip(c.unknown.iter_mut()) {
+        if ones {
+            *v |= *u;
+        } else {
+            *v &= !*u;
+        }
+        *u = 0;
+    }
 }
 
 /// A zero value of `ty` (used after an error so lowering can go on).

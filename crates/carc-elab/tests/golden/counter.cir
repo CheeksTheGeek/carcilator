@@ -1,12 +1,12 @@
 design timescale=1ps/1ps
-  t0 = bits<1,u,4s>
-  t1 = bits<8,u,4s>
+  t0 = bits<1,u,2s>
+  t1 = bits<8,u,2s>
   t2 = void
-  t3 = bits<32,u,4s>
+  t3 = bits<32,u,2s>
   t4 = bits<32,s,2s>
   t5 = bits<64,u,2s>
   t6 = bits<64,s,2s>
-def0 tb module unit=1ps prec=1ps
+def0 tb module unit=1ps prec=1ps two-state
   v0 clk : t0 var(static) init=body0
   v1 rst_n : t0 var(static) init=body1
   v2 q : t1 var(static)

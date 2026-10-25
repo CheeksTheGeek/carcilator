@@ -1,16 +1,13 @@
 design timescale=1ps/1ps
-  t0 = bits<1,u,4s>
-  t1 = bits<16,u,4s>
-  t2 = bits<32,u,4s>
-  t3 = bits<32,s,4s>
+  t0 = bits<1,u,2s>
+  t1 = bits<16,u,2s>
+  t2 = bits<32,u,2s>
+  t3 = bits<32,s,2s>
   t4 = unpacked<t2,[0:15]>
-  t5 = bits<32,s,2s>
-  t6 = bits<64,u,2s>
-  t7 = bits<64,s,2s>
-  t8 = void
-  t9 = bits<1,u,2s>
-  t10 = bits<64,u,4s>
-def0 tb module unit=1ps prec=1ps
+  t5 = bits<64,u,2s>
+  t6 = bits<64,s,2s>
+  t7 = void
+def0 tb module unit=1ps prec=1ps two-state
   v0 clk : t0 var(static) init=body0
   v1 rst : t0 var(static) init=body1
   v2 vin : t0 var(static) init=body2
@@ -41,9 +38,9 @@ def0 tb module unit=1ps prec=1ps
       return %0
   body4: entry=bb0
     bb0:
-      %0 : t5 = const 32'sh00000005
-      %1 : t7 = sext %0
-      %2 : t6 = cast %1
+      %0 : t3 = const 32'sh00000005
+      %1 : t6 = sext %0
+      %2 : t5 = cast %1
       delay %2 -> bb1
     bb1:
       %3 : t0 = read v0
@@ -51,26 +48,26 @@ def0 tb module unit=1ps prec=1ps
       write[blocking] v0, %4
       return
   body5: entry=bb0
-    loc0 repeat : t7
-    loc1 repeat : t7
+    loc0 repeat : t6
+    loc1 repeat : t6
     bb0:
       %0 : t3 = const 32'sh00000000
       write[blocking] v7, %0
-      %2 : t5 = const 32'sh00000003
-      %3 : t7 = sext %2
+      %2 : t3 = const 32'sh00000003
+      %3 : t6 = sext %2
       write[blocking] loc0, %3
       jump bb1
     bb1:
-      %5 : t7 = read loc0
-      %6 : t7 = const 64'sh0000000000000000
-      %7 : t9 = gt %5, %6
+      %5 : t6 = read loc0
+      %6 : t6 = const 64'sh0000000000000000
+      %7 : t0 = gt %5, %6
       br %7, bb2, bb4
     bb2:
       wait [posedge v0] -> bb5
     bb3:
-      %8 : t7 = read loc0
-      %9 : t7 = const 64'sh0000000000000001
-      %10 : t7 = sub %8, %9
+      %8 : t6 = read loc0
+      %9 : t6 = const 64'sh0000000000000001
+      %10 : t6 = sub %8, %9
       write[blocking] loc0, %10
       jump bb1
     bb4:
@@ -97,8 +94,8 @@ def0 tb module unit=1ps prec=1ps
     bb9:
       %37 : t0 = const 1'h0
       write[nba] v2, %37
-      %39 : t5 = const 32'sh00000006
-      %40 : t7 = sext %39
+      %39 : t3 = const 32'sh00000006
+      %40 : t6 = sext %39
       write[blocking] loc1, %40
       jump bb11
     bb10:
@@ -110,7 +107,7 @@ def0 tb module unit=1ps prec=1ps
       write[nba] v2, %23
       %25 : t1 = const 16'h0025
       %26 : t3 = read v6
-      %27 : t5 = const 32'sh00000000
+      %27 : t3 = const 32'sh00000000
       %28 : t1 = extract %26, %27, 16
       %29 : t1 = mul %25, %28
       %30 : t1 = const 16'h0005
@@ -118,22 +115,22 @@ def0 tb module unit=1ps prec=1ps
       write[nba] v4, %31
       jump bb8
     bb11:
-      %42 : t7 = read loc1
-      %43 : t7 = const 64'sh0000000000000000
-      %44 : t9 = gt %42, %43
+      %42 : t6 = read loc1
+      %43 : t6 = const 64'sh0000000000000000
+      %44 : t0 = gt %42, %43
       br %44, bb12, bb14
     bb12:
       wait [posedge v0] -> bb15
     bb13:
-      %45 : t7 = read loc1
-      %46 : t7 = const 64'sh0000000000000001
-      %47 : t7 = sub %45, %46
+      %45 : t6 = read loc1
+      %46 : t6 = const 64'sh0000000000000001
+      %47 : t6 = sub %45, %46
       write[blocking] loc1, %47
       jump bb11
     bb14:
       %49 : t3 = read v7
-      %50 : t8 = syscall display("errors=%0d")(%49)
-      %51 : t8 = syscall finish(1)()
+      %50 : t7 = syscall display("errors=%0d")(%49)
+      %51 : t7 = syscall finish(1)()
       return
     bb15:
       jump bb13
@@ -143,12 +140,12 @@ def0 tb module unit=1ps prec=1ps
       %1 : t0 = lognot %0
       br %1, bb1, bb2
     bb1:
-      %2 : t10 = syscall time()
+      %2 : t5 = syscall time()
       %3 : t0 = read v2
       %4 : t1 = read v4
       %5 : t0 = read v3
       %6 : t2 = read v5
-      %7 : t8 = syscall display("t=%0t vin=%b din=%0d | vout=%b dout=%0d")(%2, %3, %4, %5, %6)
+      %7 : t7 = syscall display("t=%0t vin=%b din=%0d | vout=%b dout=%0d")(%2, %3, %4, %5, %6)
       jump bb2
     bb2:
       return
@@ -182,7 +179,7 @@ def0 tb module unit=1ps prec=1ps
       %0 : t2 = read up0.c0.v5
       write[blocking] v5, %0
       return
-def1 pipeline3 module unit=1ps prec=1ps
+def1 pipeline3 module unit=1ps prec=1ps two-state
   v0 clk : t0 port(input)
   v1 rst : t0 port(input)
   v2 vin : t0 port(input)

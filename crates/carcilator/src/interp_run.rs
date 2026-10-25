@@ -16,9 +16,14 @@ use std::path::Path;
 
 /// Elaborate `design`, converting a panic inside the elaborator to a located-free
 /// `%Error-CARC-INTERNAL` rather than a crash.
-fn elaborate(design: &sv_lang::Design, diag: &mut Diag) -> Option<carc_ir::Design> {
+fn elaborate(design: &sv_lang::Design, diag: &mut Diag, opts: &Options) -> Option<carc_ir::Design> {
+    let eo = carc_elab::ElabOptions {
+        four_state: opts.flag("four-state"),
+        x_assign_ones: opts.x_assign == "1",
+        ..carc_elab::ElabOptions::default()
+    };
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        carc_elab::elaborate(design, diag)
+        carc_elab::elaborate_with(design, diag, eo)
     }));
     match r {
         Ok(d) => Some(d),
@@ -35,9 +40,17 @@ fn elaborate(design: &sv_lang::Design, diag: &mut Diag) -> Option<carc_ir::Desig
 }
 
 /// Run `d`; returns the process exit status.
-fn run(d: &carc_ir::Design, plusargs: &[String]) -> i32 {
+fn run(d: &carc_ir::Design, plusargs: &[String], copts: &Options) -> i32 {
+    // Two-state types never hold X, so the initial value only matters with `--four-state`, where
+    // the LRM says X; `--x-initial 0|fast` selects 0 as in Verilator.
+    let x_initial = if copts.flag("four-state") && !matches!(copts.x_initial.as_str(), "0" | "fast")
+    {
+        XInitial::X
+    } else {
+        XInitial::Zero
+    };
     let opts = RtOptions {
-        x_initial: XInitial::Zero,
+        x_initial,
         plusargs: plusargs
             .iter()
             .filter(|a| a.starts_with('+'))
@@ -126,7 +139,7 @@ pub fn main_interp(
         );
         return 1;
     }
-    let Some(d) = elaborate(design, diag) else {
+    let Some(d) = elaborate(design, diag, opts) else {
         return 1;
     };
     diag.exit_if_errors();
@@ -173,7 +186,7 @@ pub fn main_interp(
         // `-cc`/`-sc` only verilate (the C++ model is for a separate harness); nothing to run.
         return 0;
     }
-    run(&d, &[])
+    run(&d, &[], opts)
 }
 
 /// Entry for the launcher: `--interp-run [--interp-cwd D] runtime-args -- compile-args`.
@@ -205,7 +218,7 @@ pub fn main_run(args: &[String]) -> i32 {
     let design = carc_front::compile(&opts, &mut diag);
     let d = design.and_then(|design| {
         if diag.error_count() == 0 {
-            elaborate(&design, &mut diag)
+            elaborate(&design, &mut diag, &opts)
         } else {
             None
         }
@@ -217,5 +230,5 @@ pub fn main_run(args: &[String]) -> i32 {
     if let Some(r) = run_dir {
         let _ = std::env::set_current_dir(r);
     }
-    run(&d, runtime)
+    run(&d, runtime, &opts)
 }

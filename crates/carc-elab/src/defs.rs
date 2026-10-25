@@ -3,7 +3,7 @@
 
 use crate::expr::{Cx, Lower};
 use crate::loc::Locs;
-use crate::types::{const_of, lower_type, merge_types};
+use crate::types::{Mode, const_of, lower_type, merge_types};
 use crate::{ElabOptions, Msg};
 use carc_ir::{
     ArgDir, Body, BodyBuilder, DefId, DefKind, Definition, Design, Func, FuncId, FuncKind,
@@ -52,6 +52,7 @@ struct DefOut {
     conns: Vec<Vec<PortBinding>>,
     msgs: Vec<Msg>,
     names: BTreeMap<u32, String>,
+    saw_z: bool,
 }
 
 fn time_exp(u: sv_lang::TimeUnit, magnitude: u8) -> i8 {
@@ -148,6 +149,9 @@ struct P1<'d> {
     msgs: Vec<Msg>,
     prec: i8,
     inst_syms: Vec<SSym<'d>>,
+    mode: Mode,
+    /// A `tri*` net or an `inout` port exists.
+    tristate: bool,
 }
 
 impl<'d> P1<'d> {
@@ -160,9 +164,10 @@ impl<'d> P1<'d> {
         });
     }
 
-    fn type_of(&mut self, sym: SSym<'d>, what: &str) -> Option<TypeId> {
+    fn type_of(&mut self, sym: SSym<'d>, what: &str, keep4: bool) -> Option<TypeId> {
         let t = sym.declared_type().or_else(|| sym.value_type())?;
-        match lower_type(&mut self.out.types, &t) {
+        let four = self.mode.keep4(keep4);
+        match lower_type(&mut self.out.types, &t, four) {
             Ok(id) => Some(id),
             Err(m) => {
                 self.note(format!(
@@ -210,7 +215,9 @@ impl<'d> P1<'d> {
                     .entry(defname.clone())
                     .or_default()
                     .push((body, i));
-                self.out.defs.push(Definition::new(&defname, kind));
+                let mut def = Definition::new(&defname, kind);
+                def.four_state = self.mode.four_state;
+                self.out.defs.push(def);
                 self.infos.push(DefInfo {
                     body,
                     var_of: HashMap::new(),
@@ -283,14 +290,27 @@ impl<'d> P1<'d> {
             let name = format!("{prefix}{}", m.name());
             match m.kind() {
                 YK::Variable | YK::Net => {
-                    let Some(ty) = self.type_of(*m, "variable") else {
-                        continue;
-                    };
                     let is_net = m.kind() == YK::Net;
                     let port = if prefix.is_empty() {
                         dirs.get(m.name()).copied()
                     } else {
                         None
+                    };
+                    let inout = port == Some(PortDir::Inout);
+                    if inout
+                        || (is_net
+                            && matches!(
+                                m.net_kind(),
+                                sv_lang::NetKind::Tri
+                                    | sv_lang::NetKind::Tri0
+                                    | sv_lang::NetKind::Tri1
+                                    | sv_lang::NetKind::TriReg
+                            ))
+                    {
+                        self.tristate = true;
+                    }
+                    let Some(ty) = self.type_of(*m, "variable", is_net || inout) else {
+                        continue;
                     };
                     let kind = match (port, is_net) {
                         (Some(dir), _) => VarKind::Port { dir },
@@ -324,7 +344,7 @@ impl<'d> P1<'d> {
                     }
                 }
                 YK::Parameter => {
-                    let Some(ty) = self.type_of(*m, "parameter") else {
+                    let Some(ty) = self.type_of(*m, "parameter", false) else {
                         continue;
                     };
                     let Some(t) = m.declared_type().or_else(|| m.value_type()) else {
@@ -384,7 +404,33 @@ impl<'d> P1<'d> {
 
 /// Elaborate the whole design.
 pub(crate) fn elaborate(design: &sv_lang::Design, opts: ElabOptions) -> (Design, Vec<Msg>) {
+    let mode = Mode {
+        four_state: opts.four_state,
+        x_ones: opts.x_assign_ones,
+        nets4: false,
+    };
+    let (d, msgs, tristate) = elaborate_in(design, opts, mode);
+    if tristate && !mode.four_state {
+        // Z must survive net resolution: elaborate again with four-state nets.
+        let m = Mode {
+            nets4: true,
+            ..mode
+        };
+        let (d, msgs, _) = elaborate_in(design, opts, m);
+        return (d, msgs);
+    }
+    (d, msgs)
+}
+
+/// One elaboration in `mode`; the flag is true when the design has tri-state constructs.
+fn elaborate_in(
+    design: &sv_lang::Design,
+    opts: ElabOptions,
+    mode: Mode,
+) -> (Design, Vec<Msg>, bool) {
     let mut p = P1 {
+        mode,
+        tristate: false,
         design,
         out: Design::new(),
         infos: Vec::new(),
@@ -425,7 +471,7 @@ pub(crate) fn elaborate(design: &sv_lang::Design, opts: ElabOptions) -> (Design,
     let defs: Vec<Definition> = p.out.defs.iter().cloned().collect();
     let seed_types = p.out.types.clone();
     let work = |(i, def): (usize, Definition)| -> DefOut {
-        build_def(design, &infos, i, def, seed_types.clone())
+        build_def(design, &infos, i, def, seed_types.clone(), mode)
     };
     let outs: Vec<DefOut> = if opts.parallel {
         defs.into_iter()
@@ -440,6 +486,7 @@ pub(crate) fn elaborate(design: &sv_lang::Design, opts: ElabOptions) -> (Design,
 
     // Phase 3: merge in definition order.
     let mut msgs = p.msgs;
+    let mut saw_z = p.tristate;
     let mut names: BTreeMap<u32, String> = BTreeMap::new();
     let mut conns: Vec<Vec<Vec<PortBinding>>> = Vec::new();
     let mut newdefs = carc_ir::IndexVec::new();
@@ -448,6 +495,7 @@ pub(crate) fn elaborate(design: &sv_lang::Design, opts: ElabOptions) -> (Design,
         let mut def = o.def;
         remap_def(&mut def, &map, seed_len);
         newdefs.push(def);
+        saw_z |= o.saw_z;
         msgs.extend(o.msgs);
         names.extend(o.names);
         conns.push(o.conns);
@@ -478,7 +526,7 @@ pub(crate) fn elaborate(design: &sv_lang::Design, opts: ElabOptions) -> (Design,
         files[k as usize] = v;
     }
     p.out.files.files = files;
-    (p.out, msgs)
+    (p.out, msgs, saw_z)
 }
 
 fn remap_def(def: &mut Definition, map: &[TypeId], seed: usize) {
@@ -512,6 +560,7 @@ fn build_def<'d>(
     me: usize,
     mut def: Definition,
     mut types: TypeTable,
+    mode: Mode,
 ) -> DefOut {
     let info = &infos[me];
     let mut cx = Cx {
@@ -520,6 +569,8 @@ fn build_def<'d>(
         me,
         msgs: Vec::new(),
         locs: Locs::new(design),
+        mode,
+        saw_z: false,
     };
     // Functions first (ids were assigned in phase 1).
     for &fs in &info.func_syms {
@@ -569,6 +620,7 @@ fn build_def<'d>(
         types,
         conns,
         names: std::mem::take(&mut cx.locs.names),
+        saw_z: cx.saw_z,
         msgs: cx.msgs,
     }
 }
@@ -584,7 +636,10 @@ fn lower_func<'d>(cx: &mut Cx<'_, 'd>, types: &mut TypeTable, sym: SSym<'d>) -> 
         _ => Lifetime::Static,
     };
     let ret_t = sym.subroutine_return_type();
-    let ret_ty = match ret_t.as_ref().map(|t| lower_type(types, t)) {
+    let ret_ty = match ret_t
+        .as_ref()
+        .map(|t| lower_type(types, t, cx.mode.four_state))
+    {
         Some(Ok(t)) => t,
         Some(Err(m)) => {
             cx.msgs.push(Msg {

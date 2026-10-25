@@ -148,13 +148,20 @@ pub fn pinned_blocks(body: &Body) -> Vec<bool> {
             }
             pin[resume.index()] = true;
         }
+        if let Terminator::ScopeEnter { body: sb, exit, .. } = &b.term {
+            pin[sb.index()] = true;
+            pin[exit.index()] = true;
+        }
     }
     pin
 }
 
 /// True if the body contains a `Fork` (children share the parent's locals).
 pub fn has_fork(body: &Body) -> bool {
-    body.blocks
-        .iter()
-        .any(|b| matches!(b.term, Terminator::Fork { .. }))
+    body.blocks.iter().any(|b| {
+        matches!(
+            b.term,
+            Terminator::Fork { .. } | Terminator::ScopeEnter { .. }
+        )
+    })
 }

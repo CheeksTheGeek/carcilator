@@ -458,6 +458,8 @@ impl Printer<'_> {
             Op::Trigger(p) => format!("trigger {}", self.place(p)),
             Op::NbTrigger(p) => format!("nbtrigger {}", self.place(p)),
             Op::Triggered(p) => format!("triggered {}", self.place(p)),
+            Op::Disable(t) => format!("disable {t:?}"),
+            Op::ScopeLeave(s) => format!("scope.leave {s}"),
         }
     }
 
@@ -542,6 +544,9 @@ impl Printer<'_> {
                 format!("fork[{join:?}] [{}] -> {resume}", bs.join(", "))
             }
             Terminator::Disable(t) => format!("disable {t:?}"),
+            Terminator::ScopeEnter { scope, body, exit } => {
+                format!("scope.enter {scope} -> {body}, exit {exit}")
+            }
             Terminator::Finish(k) => format!("finish {k:?}"),
             Terminator::Assert {
                 kind,

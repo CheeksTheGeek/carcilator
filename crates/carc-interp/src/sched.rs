@@ -19,6 +19,10 @@ pub(crate) enum Outcome {
     Done(Value),
 }
 
+/// Bound on execution-loop iterations in one time step; an infinite loop without a delay or event
+/// control fails with an error instead of hanging.
+const MAX_STEPS_PER_TIME_STEP: u64 = 400_000_000;
+
 enum OpRes {
     Next,
     Pushed,
@@ -242,6 +246,8 @@ impl<'d> Interp<'d> {
             fire |= hit;
         }
         if fire {
+            self.meta[w.thread].snap = Some(w.terms.iter().map(|t| t.last.clone()).collect());
+            self.meta[w.thread].snap_locs = Some(w.terms.iter().map(|t| t.loc.clone()).collect());
             self.meta[w.thread].epoch += 1;
             self.wake(w.thread);
         } else {
@@ -258,9 +264,9 @@ impl<'d> Interp<'d> {
         if let Some(k) = m.sched_key {
             self.pending_static.insert(k, tid);
         } else if m.program {
-            self.regions.reactive.push_back(Item::Run(tid));
+            self.regions.reactive.push_back(Item::Run(tid, m.run_gen));
         } else {
-            self.regions.active.push_back(Item::Run(tid));
+            self.regions.active.push_back(Item::Run(tid, m.run_gen));
         }
     }
 
@@ -462,6 +468,12 @@ impl<'d> Interp<'d> {
 
     pub(crate) fn kill(&mut self, tid: usize) {
         if !self.meta[tid].alive {
+            // A finished thread's own forked children keep running (LRM 9.3.2); a kill of
+            // its ancestor (`disable fork`) still reaches them.
+            let kids = std::mem::take(&mut self.meta[tid].children);
+            for k in kids {
+                self.kill(k);
+            }
             return;
         }
         self.meta[tid].alive = false;
@@ -494,6 +506,9 @@ impl<'d> Interp<'d> {
         if !self.meta[tid].alive {
             return Ok(());
         }
+        if let Some(locs) = self.meta[tid].snap_locs.take() {
+            self.meta[tid].snap = Some(locs.iter().map(|l| self.get_loc(l)).collect());
+        }
         self.activations += 1;
         let limit = if self.opts.max_activations == 0 {
             50_000_000
@@ -511,13 +526,19 @@ impl<'d> Interp<'d> {
             let Some(pi) = self.meta[tid].proc_info.clone() else {
                 return Ok(());
             };
+            self.meta[tid].scopes.clear();
             frames.push(self.fresh_frame(Owner::Def(pi.def), pi.inst, pi.body));
         }
         self.meta[tid].running = true;
+        self.finish_at_entry = self.finish.is_some();
         let out = self.exec(tid, &mut frames);
         self.meta[tid].running = false;
         match out? {
-            Outcome::Suspended => self.frames[tid] = frames,
+            Outcome::Suspended => {
+                self.meta[tid].snap = None;
+                self.meta[tid].snap_locs = None;
+                self.frames[tid] = frames;
+            }
             Outcome::Done(_) => self.thread_done(tid)?,
         }
         Ok(())
@@ -535,6 +556,7 @@ impl<'d> Interp<'d> {
         };
         match pi.kind {
             ProcKindX::Initial | ProcKindX::Final => self.meta[tid].alive = false,
+            ProcKindX::Always if self.finish.is_some() => self.meta[tid].alive = false,
             ProcKindX::Always => match pi.sens {
                 Some(ev) => self.arm_explicit(tid, &pi, ev)?,
                 None => self.wake(tid),
@@ -558,8 +580,26 @@ impl<'d> Interp<'d> {
     ) -> Res<()> {
         let mut fr = self.fresh_frame(Owner::Def(pi.def), pi.inst, pi.body);
         self.prefill_consts(&mut fr);
-        let terms = self.event_terms(&fr.env(), ev, Owner::Def(pi.def))?;
+        let mut terms = self.event_terms(&fr.env(), ev, Owner::Def(pi.def))?;
+        let snap = self.meta[tid].snap.take();
+        let mut cells = Vec::new();
+        if let Some(snap) = snap
+            && snap.len() == terms.len()
+        {
+            for (t, v) in terms.iter_mut().zip(snap) {
+                t.last = v;
+                cells.push(t.cell);
+            }
+        }
         self.subscribe(tid, terms);
+        if !cells.is_empty() {
+            let wid = self.waiters.len() - 1;
+            cells.sort_unstable();
+            cells.dedup();
+            for c in cells {
+                self.check_waiter(wid, c);
+            }
+        }
         Ok(())
     }
 
@@ -627,8 +667,16 @@ impl<'d> Interp<'d> {
 
     pub(crate) fn exec(&mut self, tid: usize, frames: &mut Vec<Frame<'d>>) -> Res<Outcome> {
         loop {
-            if !self.meta[tid].alive && tid != 0 {
+            if tid != 0 && !self.meta[tid].alive {
                 return Ok(Outcome::Done(Value::Void));
+            }
+            self.steps += 1;
+            if self.steps > MAX_STEPS_PER_TIME_STEP {
+                return Err(format!(
+                    "time step at {} executed more than {MAX_STEPS_PER_TIME_STEP} statements \
+                     without advancing time (zero-delay loop?)",
+                    self.ctx.time
+                ));
             }
             let top = frames.len() - 1;
             if let Some(seg) = frames[top]
@@ -646,8 +694,20 @@ impl<'d> Interp<'d> {
             if frames[top].pc < blk.ops.len() {
                 let vid = blk.ops[frames[top].pc];
                 frames[top].pc += 1;
+                let had_finish = self.finish.is_some();
                 match self.exec_op(tid, frames, vid)? {
                     OpRes::Next | OpRes::Pushed => {}
+                }
+                // `$finish` outside a loop lets the rest of the straight-line code run, but in a
+                // loop Verilator leaves it (the loop tests `gotFinish`; t_while_finish,
+                // t_timing_finish2), so a thread that finishes inside a cycle ends at once.
+                if !had_finish
+                    && tid != 0
+                    && !self.finish_at_entry
+                    && self.finish.is_some()
+                    && frames.iter().any(|f| on_cycle(f.body, f.block))
+                {
+                    return Ok(Outcome::Done(Value::Void));
                 }
                 continue;
             }
@@ -719,17 +779,20 @@ impl<'d> Interp<'d> {
                     frames[top].pc = 0;
                     let m = &mut self.meta[tid];
                     m.queued = true;
-                    let prog = m.program;
+                    let (prog, run_gen) = (m.program, m.run_gen);
                     if ticks == 0 {
                         let q = if prog {
                             &mut self.regions.re_inactive
                         } else {
                             &mut self.regions.inactive
                         };
-                        q.push_back(Item::Run(tid));
+                        q.push_back(Item::Run(tid, run_gen));
                     } else {
                         let t = self.ctx.time + ticks;
-                        self.timeq.entry(t).or_default().push(Item::Run(tid));
+                        self.timeq
+                            .entry(t)
+                            .or_default()
+                            .push(Item::Run(tid, run_gen));
                     }
                     return Ok(Outcome::Suspended);
                 }
@@ -772,6 +835,21 @@ impl<'d> Interp<'d> {
                 Terminator::Disable(t) => {
                     if let Some(out) = self.do_disable(tid, frames, *t)? {
                         return Ok(out);
+                    }
+                }
+                Terminator::ScopeEnter { scope, body, exit } => {
+                    let depth = frames.len() - 1;
+                    let inst = frames[depth].inst;
+                    let sc = &mut self.meta[tid].scopes;
+                    sc.retain(|e| !(e.scope == *scope && e.depth == depth && e.inst == inst));
+                    sc.push(ScopeEntry {
+                        scope: *scope,
+                        depth,
+                        exit: *exit,
+                        inst,
+                    });
+                    if self.enter(frames, *body) {
+                        return Ok(Outcome::Done(Value::Void));
                     }
                 }
                 Terminator::Finish(k) => {
@@ -850,6 +928,8 @@ impl<'d> Interp<'d> {
         val: Value,
     ) -> Res<Option<Outcome>> {
         let done = frames.pop().expect("frame");
+        let depth = frames.len();
+        self.meta[tid].scopes.retain(|e| e.depth < depth);
         if frames.is_empty() || done.func.is_none() {
             frames.clear();
             return Ok(Some(Outcome::Done(val)));
@@ -884,8 +964,17 @@ impl<'d> Interp<'d> {
             woke: false,
         });
         let (program, driver) = (self.meta[tid].program, self.meta[tid].driver);
+        let mut anc = self.meta[tid].anc.clone();
+        anc.extend(self.meta[tid].scopes.iter().map(|e| (e.scope, e.inst)));
         for &b in branches {
             let mut f = Self::snapshot(&frames[top]);
+            if join != JoinKind::Join && !branch_writes_locals(frames[top].body, b, resume) {
+                // Verilator passes the enclosing function's locals to the branches of a
+                // `join_any`/`join_none` fork by value (V3SchedTiming remapLocals), so a
+                // branch outliving the parent's loop iteration sees the values of the fork.
+                let copy = f.locals.borrow().clone();
+                f.locals = Rc::new(RefCell::new(copy));
+            }
             f.block = b;
             f.pc = 0;
             f.fork_resume = Some(resume);
@@ -894,6 +983,7 @@ impl<'d> Interp<'d> {
                 program,
                 driver,
                 group: Some(gid),
+                anc: anc.clone(),
                 ..Meta::default()
             });
             self.frames[cid] = vec![f];
@@ -933,6 +1023,9 @@ impl<'d> Interp<'d> {
                     None => Ok(None),
                 }
             }
+            Target::Scope(_) => {
+                Err("a disable of a named block must be an op, not a terminator".into())
+            }
             Target::Func(f) => {
                 if let Some(i) = frames
                     .iter()
@@ -944,6 +1037,130 @@ impl<'d> Interp<'d> {
                 Ok(None)
             }
         }
+    }
+
+    /// `Op::Disable`: the executing thread continues after the op unless the disable ended or
+    /// redirected it (then `OpRes::Pushed` makes the execution loop re-read its state).
+    fn disable_op(&mut self, tid: usize, frames: &mut Vec<Frame<'d>>, t: Target) -> Res<OpRes> {
+        match t {
+            Target::ForkChildren => {
+                let kids = self.meta[tid].children.clone();
+                for k in kids {
+                    self.kill(k);
+                }
+                Ok(OpRes::Next)
+            }
+            Target::Process(_) => match self.do_disable(tid, frames, t)? {
+                Some(_) => {
+                    self.kill(tid);
+                    Ok(OpRes::Pushed)
+                }
+                None => Ok(OpRes::Next),
+            },
+            Target::Scope(s) => {
+                let inst = frames.last().expect("frame").inst;
+                let n = self.meta.len();
+                // Threads forked from inside the block end.
+                let doomed: Vec<usize> = (1..n)
+                    .filter(|&t| {
+                        self.meta[t].alive
+                            && self.meta[t]
+                                .anc
+                                .iter()
+                                .any(|(sc, i)| *sc == s && *i == inst)
+                    })
+                    .collect();
+                for t in doomed {
+                    self.kill(t);
+                }
+                // Threads inside the block continue at its exit.
+                let mut me = false;
+                for t in 1..n {
+                    if !self.meta[t].alive {
+                        continue;
+                    }
+                    let Some(p) = self.meta[t]
+                        .scopes
+                        .iter()
+                        .position(|e| e.scope == s && e.inst == inst)
+                    else {
+                        continue;
+                    };
+                    let e = self.meta[t].scopes[p].clone();
+                    self.meta[t].scopes.truncate(p);
+                    if t == tid {
+                        redirect(frames, &e);
+                        me = true;
+                    } else {
+                        redirect(&mut self.frames[t], &e);
+                        self.cancel_and_wake(t);
+                    }
+                }
+                Ok(if me || !self.meta[tid].alive {
+                    OpRes::Pushed
+                } else {
+                    OpRes::Next
+                })
+            }
+            Target::Func(f) => {
+                let inst = frames.last().expect("frame").inst;
+                let mut me = false;
+                for t in 1..self.meta.len() {
+                    if !self.meta[t].alive {
+                        continue;
+                    }
+                    let is_me = t == tid;
+                    let fr: &Vec<Frame<'d>> = if is_me { frames } else { &self.frames[t] };
+                    let Some(i) = fr
+                        .iter()
+                        .position(|x| x.inst == inst && x.func.is_some_and(|(_, ff)| ff == f))
+                    else {
+                        continue;
+                    };
+                    if i == 0 {
+                        // A fork branch of the task body: it ends with the task.
+                        self.kill(t);
+                        me |= is_me;
+                        continue;
+                    }
+                    if is_me {
+                        frames.truncate(i + 1);
+                        if self.do_return(t, frames, Value::Void)?.is_some() {
+                            self.kill(t);
+                        }
+                        me = true;
+                    } else {
+                        let mut fr = std::mem::take(&mut self.frames[t]);
+                        fr.truncate(i + 1);
+                        if self.do_return(t, &mut fr, Value::Void)?.is_some() {
+                            self.kill(t);
+                        } else {
+                            self.frames[t] = fr;
+                            self.cancel_and_wake(t);
+                        }
+                    }
+                }
+                Ok(if me || !self.meta[tid].alive {
+                    OpRes::Pushed
+                } else {
+                    OpRes::Next
+                })
+            }
+        }
+    }
+
+    /// Drop everything a suspended thread is waiting for and run it from its (rewritten) state.
+    fn cancel_and_wake(&mut self, t: usize) {
+        let m = &mut self.meta[t];
+        m.queued = false;
+        m.run_gen += 1;
+        m.epoch += 1;
+        if let Some(k) = m.sched_key
+            && self.pending_static.get(&k) == Some(&t)
+        {
+            self.pending_static.remove(&k);
+        }
+        self.wake(t);
     }
 
     // ----------------------------------------------------------------------------------
@@ -971,6 +1188,18 @@ impl<'d> Interp<'d> {
             Op::Call { callee, args } => {
                 self.do_call(tid, frames, vid, callee, args)?;
                 return Ok(OpRes::Pushed);
+            }
+            Op::Disable(t) => return self.disable_op(tid, frames, *t),
+            Op::ScopeLeave(s) => {
+                let depth = frames.len() - 1;
+                let inst = frames[depth].inst;
+                let sc = &mut self.meta[tid].scopes;
+                if let Some(p) = sc
+                    .iter()
+                    .rposition(|e| e.scope == *s && e.depth == depth && e.inst == inst)
+                {
+                    sc.truncate(p);
+                }
             }
             Op::SysCall(f, args) => {
                 let v = self.exec_sys(tid, &frames[top], vd, f, args)?;
@@ -1112,6 +1341,17 @@ impl<'d> Interp<'d> {
                     self.queue_nba(tid, w);
                 } else {
                     let t = self.ctx.time + ticks;
+                    if let (Some(d), Root::Cell(c)) = (drv, &w.loc.root) {
+                        // A delayed continuous assignment is inertial: a new evaluation
+                        // supersedes the update still pending from the same driver.
+                        for q in self.timeq.values_mut() {
+                            q.retain(|it| {
+                                !matches!(it, Item::Write(p) if p.driver == Some(d)
+                                    && matches!(&p.loc.root, Root::Cell(pc) if pc == c)
+                                    && p.loc.steps == w.loc.steps)
+                            });
+                        }
+                    }
                     self.timeq.entry(t).or_default().push(Item::Write(w));
                 }
             }
@@ -1367,13 +1607,14 @@ impl<'d> Interp<'d> {
             let items = self.timeq.remove(&t).unwrap_or_default();
             self.ctx.time = t;
             self.activations = 0;
+            self.steps = 0;
             for it in items {
                 match it {
-                    Item::Run(tid) => {
+                    Item::Run(tid, g) => {
                         if self.meta[tid].program {
-                            self.regions.reactive.push_back(Item::Run(tid));
+                            self.regions.reactive.push_back(Item::Run(tid, g));
                         } else {
-                            self.regions.active.push_back(Item::Run(tid));
+                            self.regions.active.push_back(Item::Run(tid, g));
                         }
                     }
                     Item::Write(w) => self.regions.nba.push_back(Item::Write(w)),
@@ -1424,63 +1665,89 @@ impl<'d> Interp<'d> {
 
     fn spawn_all(&mut self) -> Res<()> {
         let d = self.d;
-        for (iid, inst) in d.insts.iter_enumerated() {
-            let def = &d.defs[inst.def];
-            let program = def.kind == DefKind::Program;
-            for (pid, p) in def.procs.iter_enumerated() {
-                let (kind, sens) = match (&p.kind, &p.sens) {
-                    (ProcKind::Initial, _) => (ProcKindX::Initial, None),
-                    (ProcKind::Final, _) => (ProcKindX::Final, None),
-                    (ProcKind::ContAssign, _) => (ProcKindX::Comb, None),
-                    (_, Sensitivity::Explicit(ev)) => (ProcKindX::Always, Some(ev)),
-                    (ProcKind::Always | ProcKind::AlwaysFF, Sensitivity::None) => {
-                        (ProcKindX::Always, None)
+        // Continuous assignments and port connections of constants are spawned (and so run at
+        // time 0) before everything else: Verilator folds them into the design, so an `initial`
+        // block reads the constant (`input bit x` connected to `1'b1`).
+        for pass in 0..2 {
+            for (iid, inst) in d.insts.iter_enumerated() {
+                let def = &d.defs[inst.def];
+                let program = def.kind == DefKind::Program;
+                for (pid, p) in def.procs.iter_enumerated() {
+                    if (pass == 0)
+                        != (p.kind == ProcKind::ContAssign && reads_nothing(&def.bodies[p.body]))
+                    {
+                        continue;
                     }
-                    _ => (ProcKindX::Comb, None),
-                };
-                let body = &def.bodies[p.body];
-                let excl = p.kind == ProcKind::AlwaysComb;
-                let driver = (p.kind == ProcKind::ContAssign).then(|| self.fresh_driver());
-                if let (Some(dr), Some((_, ds))) =
-                    (driver, def.drives.iter().find(|(q, _)| *q == pid))
-                {
-                    self.strengths.insert(dr, *ds);
-                }
-                self.spawn(
-                    iid,
-                    inst.def,
-                    body,
-                    kind,
-                    sens,
-                    excl,
-                    program,
-                    driver,
-                    Some((iid, pid.index())),
-                )?;
-            }
-            for pb in &inst.ports {
-                if let PortBinding::Connect { conn, .. } = pb {
-                    let Some(parent) = inst.parent else {
-                        return Err("port connection on an instance without a parent".into());
+                    let (kind, sens) = match (&p.kind, &p.sens) {
+                        (ProcKind::Initial, _) => (ProcKindX::Initial, None),
+                        (ProcKind::Final, _) => (ProcKindX::Final, None),
+                        (ProcKind::ContAssign, _) => (ProcKindX::Comb, None),
+                        (_, Sensitivity::Explicit(ev)) => (ProcKindX::Always, Some(ev)),
+                        (ProcKind::Always | ProcKind::AlwaysFF, Sensitivity::None) => {
+                            (ProcKindX::Always, None)
+                        }
+                        _ => (ProcKindX::Comb, None),
                     };
-                    let pdef = d.insts[parent].def;
-                    let body = &d.defs[pdef].bodies[*conn];
-                    let driver = Some(self.fresh_driver());
-                    let pprog = d.defs[pdef].kind == DefKind::Program;
+                    let body = &def.bodies[p.body];
+                    if p.kind == ProcKind::Always
+                        && p.sens == Sensitivity::Implicit
+                        && reads_nothing(body)
+                    {
+                        // `always @*` that reads nothing has an empty event list: it never
+                        // wakes (LRM 9.4.2.2).
+                        continue;
+                    }
+                    let excl = p.kind == ProcKind::AlwaysComb;
+                    let driver = (p.kind == ProcKind::ContAssign).then(|| self.fresh_driver());
+                    if let (Some(dr), Some((_, ds))) =
+                        (driver, def.drives.iter().find(|(q, _)| *q == pid))
+                    {
+                        self.strengths.insert(dr, *ds);
+                    }
                     self.spawn(
-                        parent,
-                        pdef,
+                        iid,
+                        inst.def,
                         body,
-                        ProcKindX::Comb,
-                        None,
-                        false,
-                        pprog,
+                        kind,
+                        sens,
+                        excl,
+                        program,
                         driver,
-                        // After the Definition's processes, so no `disable` matches it; the
-                        // schedule finds the unit of the connection by its body.
-                        Some((parent, d.defs[pdef].procs.len() + conn.index())),
+                        Some((iid, pid.index())),
                     )?;
                 }
+                for pb in &inst.ports {
+                    if let PortBinding::Connect { conn, .. } = pb {
+                        let Some(parent) = inst.parent else {
+                            return Err("port connection on an instance without a parent".into());
+                        };
+                        let pdef = d.insts[parent].def;
+                        let body = &d.defs[pdef].bodies[*conn];
+                        if (pass == 0) != reads_nothing(body) {
+                            continue;
+                        }
+                        let driver = Some(self.fresh_driver());
+                        let pprog = d.defs[pdef].kind == DefKind::Program;
+                        self.spawn(
+                            parent,
+                            pdef,
+                            body,
+                            ProcKindX::Comb,
+                            None,
+                            false,
+                            pprog,
+                            driver,
+                            // After the Definition's processes, so no `disable` matches it; the
+                            // schedule finds the unit of the connection by its body.
+                            Some((parent, d.defs[pdef].procs.len() + conn.index())),
+                        )?;
+                    }
+                }
+            }
+            // Statically scheduled units do not run before the active region: run the
+            // constant ones now so the other processes (pass 1) see the constants.
+            while pass == 0 && !self.pending_static.is_empty() {
+                self.run_static_one()?;
             }
         }
         Ok(())
@@ -1546,6 +1813,7 @@ impl<'d> Interp<'d> {
 
     fn run_finals(&mut self) -> Res<()> {
         self.ctx.executing_final = true;
+        self.finish_at_entry = true;
         for tid in std::mem::take(&mut self.finals) {
             let Some(pi) = self.meta[tid].proc_info.clone() else {
                 continue;
@@ -1590,7 +1858,11 @@ impl<'d> Interp<'d> {
 
     fn exec_item(&mut self, it: Item) -> Res<()> {
         match it {
-            Item::Run(tid) => self.run_thread(tid),
+            Item::Run(tid, g) if self.meta[tid].run_gen != g => {
+                let _ = tid;
+                Ok(())
+            }
+            Item::Run(tid, _) => self.run_thread(tid),
             Item::Write(w) => {
                 self.store(&w.loc, w.ty, w.value, w.driver);
                 Ok(())
@@ -1684,4 +1956,73 @@ pub(crate) fn resolve_net(
         out.set_bit(i, b);
     }
     out
+}
+
+/// Continue the frame that holds the disabled block at the block's exit.
+fn redirect(frames: &mut Vec<Frame<'_>>, e: &ScopeEntry) {
+    frames.truncate(e.depth + 1);
+    let f = frames.last_mut().expect("frame");
+    f.block = e.exit;
+    f.pc = 0;
+}
+
+/// True if no op of the body reads state or calls anything (a constant driver).
+fn reads_nothing(b: &Body) -> bool {
+    b.values.iter().all(|vd| {
+        !matches!(
+            vd.op,
+            Op::Read(_) | Op::Triggered(_) | Op::Call { .. } | Op::SysCall(..) | Op::DpiCall { .. }
+        )
+    })
+}
+
+/// True if any block reachable from `start` writes a body-local place (directly or through a
+/// by-reference call argument).
+fn branch_writes_locals(body: &carc_ir::Body, start: BlockId, resume: BlockId) -> bool {
+    fn has_local(p: &Place) -> bool {
+        match p {
+            Place::Local(_) => true,
+            Place::Index(b, _) | Place::Slice(b, ..) | Place::Field(b, _) => has_local(b),
+            Place::Concat(v) => v.iter().any(has_local),
+            _ => false,
+        }
+    }
+    let mut seen = vec![false; body.blocks.len()];
+    seen[resume.index()] = true;
+    let mut stack = vec![start];
+    while let Some(b) = stack.pop() {
+        if std::mem::replace(&mut seen[b.index()], true) {
+            continue;
+        }
+        for &v in &body.blocks[b].ops {
+            let w = match &body.values[v].op {
+                Op::Write { place, .. } => has_local(place),
+                Op::Agg { target, .. } => has_local(target),
+                Op::Call { args, .. } | Op::SysCall(_, args) | Op::DpiCall { args, .. } => args
+                    .iter()
+                    .any(|a| matches!(a, carc_ir::Arg::Place(p) if has_local(p))),
+                _ => false,
+            };
+            if w {
+                return true;
+            }
+        }
+        stack.extend(body.successors(b));
+    }
+    false
+}
+
+/// True when `start` can reach itself through the control-flow graph of `body`.
+fn on_cycle(body: &carc_ir::Body, start: BlockId) -> bool {
+    let mut seen = vec![false; body.blocks.len()];
+    let mut stack = body.successors(start);
+    while let Some(b) = stack.pop() {
+        if b == start {
+            return true;
+        }
+        if !std::mem::replace(&mut seen[b.index()], true) {
+            stack.extend(body.successors(b));
+        }
+    }
+    false
 }

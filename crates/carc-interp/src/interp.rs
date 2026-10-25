@@ -135,8 +135,34 @@ pub(crate) struct ProcInfo<'d> {
     pub implicit_cells: Vec<usize>,
 }
 
+/// An entered named block that a `disable` can leave (see `Terminator::ScopeEnter`).
+#[derive(Clone)]
+pub(crate) struct ScopeEntry {
+    pub scope: u32,
+    /// Index of the frame the block lives in.
+    pub depth: usize,
+    /// Where the owning thread continues when the block is disabled.
+    pub exit: BlockId,
+    /// The module instance: a `disable` reaches every activation within its instance (LRM 9.6.2).
+    pub inst: InstId,
+}
+
 #[derive(Default)]
 pub(crate) struct Meta<'d> {
+    /// Bumped when queued run items of the thread become stale (a `disable` redirected it).
+    pub run_gen: u64,
+    /// Event-term values at the moment an `always @(...)` block woke. A body that runs to its
+    /// end without suspending re-arms against these, so a change it made itself to a signal in
+    /// its own event list wakes it again (Verilator evaluates triggers by value comparison).
+    pub snap: Option<Vec<Value>>,
+    /// The event terms' locations, to sample `snap` when the woken thread actually starts
+    /// (writes between the wake and the run belong to the same trigger evaluation).
+    pub snap_locs: Option<Vec<Loc>>,
+    /// Named blocks the thread is currently inside, outermost first.
+    pub scopes: Vec<ScopeEntry>,
+    /// Named blocks (scope, activation) that were active in the ancestors when this thread was
+    /// forked: `disable` of such a block ends the thread (LRM 9.6.2).
+    pub anc: Vec<(u32, InstId)>,
     pub alive: bool,
     pub queued: bool,
     pub epoch: u64,
@@ -180,7 +206,8 @@ pub(crate) struct PendingWrite {
 }
 
 pub(crate) enum Item {
-    Run(usize),
+    /// Run a thread; ignored if the thread's `gen` has moved on.
+    Run(usize, u64),
     Write(PendingWrite),
 }
 
@@ -231,7 +258,12 @@ pub struct Interp<'d> {
     /// Non-default drive strengths by driver id (LRM 28.11); empty in strength-free designs.
     pub(crate) strengths: HashMap<usize, DriveStrength>,
     pub(crate) finish: Option<ExitStatus>,
+    /// True when the thread being run started after `$finish`/`$stop` had already been requested
+    /// (finals run in that state); only a thread that requests the finish itself stops at once.
+    pub(crate) finish_at_entry: bool,
     pub(crate) activations: u64,
+    /// Execution-loop iterations in the current time step (zero-delay loop guard).
+    pub(crate) steps: u64,
     pub(crate) finals: Vec<usize>,
     /// Static schedule to run in scheduled mode (see `crate::scheduled`).
     pub(crate) schedule: Option<carc_schedule::Schedule>,
@@ -272,7 +304,9 @@ impl<'d> Interp<'d> {
             next_driver: 0,
             strengths: HashMap::new(),
             finish: None,
+            finish_at_entry: false,
             activations: 0,
+            steps: 0,
             finals: Vec::new(),
             schedule: None,
             pending_static: BTreeMap::new(),

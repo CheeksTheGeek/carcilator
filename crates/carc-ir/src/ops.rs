@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
 //! Operations (spec section 4.2).
 
-use crate::body::{BodyId, ValueId};
+use crate::body::{BodyId, Target, ValueId};
 use crate::design::{FuncId, ImportId, PkgId};
 use crate::place::{HierPath, Place};
 use crate::types::{Const, TypeId};
@@ -594,6 +594,13 @@ pub enum Op {
     NbTrigger(Place),
     /// `ev.triggered`
     Triggered(Place),
+    /// `disable fork` (`Target::ForkChildren`), `disable <task>` (`Target::Func`) or `disable
+    /// <named block/fork>` (`Target::Scope`). Execution continues with the next op unless the
+    /// executing thread is itself unwound or ended by the disable.
+    Disable(Target),
+    /// Leave the named block `scope` entered by `Terminator::ScopeEnter` (no effect if a `disable`
+    /// already left it). The void value.
+    ScopeLeave(u32),
 }
 
 /// Value operands of an op, in a fixed order.
@@ -609,7 +616,7 @@ impl Op {
                     f(*d);
                 }
             }
-            Op::Const(_) => {}
+            Op::Const(_) | Op::Disable(_) | Op::ScopeLeave(_) => {}
             Op::Un(_, a)
             | Op::Replicate(a, _)
             | Op::ZExt(a)
@@ -680,6 +687,8 @@ impl Op {
                 | Op::DpiCall { .. }
                 | Op::Trigger(_)
                 | Op::NbTrigger(_)
+                | Op::Disable(_)
+                | Op::ScopeLeave(_)
                 | Op::New { .. }
         )
     }
@@ -697,7 +706,7 @@ impl Op {
                     f(d);
                 }
             }
-            Op::Const(_) => {}
+            Op::Const(_) | Op::Disable(_) | Op::ScopeLeave(_) => {}
             Op::Un(_, a)
             | Op::Replicate(a, _)
             | Op::ZExt(a)

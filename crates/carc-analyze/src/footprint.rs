@@ -681,6 +681,11 @@ pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footp
                 }
             }
             Op::New { .. } => fp.flags.side_effects = true,
+            Op::Disable(_) => {
+                fp.flags.side_effects = true;
+                fp.flags.forks = true;
+            }
+            Op::ScopeLeave(_) => {}
             Op::SysCall(f, args) => {
                 if !pure_sysfn(f) {
                     fp.flags.side_effects = true;
@@ -796,7 +801,7 @@ pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footp
                     iff_reads: AccessSet::new(),
                 });
             }
-            Terminator::Fork { .. } => fp.flags.forks = true,
+            Terminator::Fork { .. } | Terminator::ScopeEnter { .. } => fp.flags.forks = true,
             Terminator::Finish(_) => fp.flags.finishes = true,
             _ => {}
         }

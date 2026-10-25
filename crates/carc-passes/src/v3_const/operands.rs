@@ -6,8 +6,8 @@
 use carc_ast::{Ast, NodeId, NodeKind as K};
 use carc_util::Code;
 
-use super::astx as ax;
 use super::ConstVisitor;
+use super::astx as ax;
 use super::{CONCAT_MERGABLE_MAX_DEPTH, SAME_TREE_MAX_NODES};
 
 fn is_biop(ast: &Ast, id: NodeId) -> bool {
@@ -416,13 +416,22 @@ impl ConstVisitor<'_> {
             return;
         }
         // Iterate bodies in reverse
-        let mut tp = ast.headtail(thens).or(Some(thens)).map(|t| self.list_last(ast, t));
-        let mut ep = ast.headtail(elses).or(Some(elses)).map(|t| self.list_last(ast, t));
+        let mut tp = ast
+            .headtail(thens)
+            .or(Some(thens))
+            .map(|t| self.list_last(ast, t));
+        let mut ep = ast
+            .headtail(elses)
+            .or(Some(elses))
+            .map(|t| self.list_last(ast, t));
         while let (Some(t), Some(e)) = (tp, ep) {
             if !ax::same_tree(ast, t, e) {
                 break;
             }
-            assert!(ast.next(t).is_none() && ast.next(e).is_none(), "Expected no nextp");
+            assert!(
+                ast.next(t).is_none() && ast.next(e).is_none(),
+                "Expected no nextp"
+            );
             let t_prev = ast.prev(t).filter(|p| ast.next(*p) == Some(t));
             let e_prev = ast.prev(e).filter(|p| ast.next(*p) == Some(e));
             let tu = ast.unlink_fr_back_nolink(t);
@@ -937,10 +946,13 @@ impl ConstVisitor<'_> {
                     ast.const_data(lsbp).num.ascii(),
                     sel.width_const
                 );
-                self.ctx.diag.emit(carc_util::Severity::Error, None, fl, &msg);
+                self.ctx
+                    .diag
+                    .emit(carc_util::Severity::Error, None, fl, &msg);
                 // Replacing nodep will make a mess above, so we replace the offender
                 self.replace_zero(ast, lsbp);
-            } else if sel.decl_range.ranged && (msb_const > max_decl_bit || lsb_const > max_decl_bit)
+            } else if sel.decl_range.ranged
+                && (msb_const > max_decl_bit || lsb_const > max_decl_bit)
             {
                 // See also warning in V3Width
                 let msb_lsb_protected = if el == 0 {
@@ -960,12 +972,9 @@ impl ConstVisitor<'_> {
                     "Selection index out of range: {} outside {}:0{}",
                     msb_lsb_protected, hi_max_select, adj
                 );
-                self.ctx.diag.emit(
-                    carc_util::Severity::Warning,
-                    Some(Code::SELRANGE),
-                    fl,
-                    &msg,
-                );
+                self.ctx
+                    .diag
+                    .emit(carc_util::Severity::Warning, Some(Code::SELRANGE), fl, &msg);
                 // Don't replace with zero, we'll do it later
             }
         }
@@ -1068,10 +1077,10 @@ impl ConstVisitor<'_> {
         if ast.kind(nodep) != ast.kind(lower) {
             return false;
         }
-        if let Some(e) = ax::opt(ast, lower, "elsesp") {
-            if self.after_commentp(ast, e).is_some() {
-                return false;
-            }
+        if let Some(e) = ax::opt(ast, lower, "elsesp")
+            && self.after_commentp(ast, e).is_some()
+        {
+            return false;
         }
         true
     }
@@ -1177,8 +1186,8 @@ impl ConstVisitor<'_> {
         let lsb_const = |ast: &Ast, s: NodeId| ast.const_data(ax::lsbp(ast, s)).num.to_sint();
         let lstart = lselp.map_or(0, |l| lsb_const(ast, l));
         let rstart = rselp.map_or(0, |r| lsb_const(ast, r));
-        let rend = rstart
-            + rselp.map_or_else(|| ax::width(ast, rhsp), |r| ast.sel_data(r).width_const);
+        let rend =
+            rstart + rselp.map_or_else(|| ax::width(ast, rhsp), |r| ast.sel_data(r).width_const);
         // a[i:j] a[j-1:k]
         if rend == lstart {
             return true;
@@ -1228,7 +1237,8 @@ impl ConstVisitor<'_> {
             return true;
         }
         // {(a[]&b[])&(c[]&d[]), (a[]&b[])&(c[]&d[])}
-        self.concat_mergeable(ast, ll, rl, depth + 1) && self.concat_mergeable(ast, lr, rr, depth + 1)
+        self.concat_mergeable(ast, ll, rl, depth + 1)
+            && self.concat_mergeable(ast, lr, rr, depth + 1)
     }
 
     /// `operandsSameWidth` (V3Const.cpp:1947)

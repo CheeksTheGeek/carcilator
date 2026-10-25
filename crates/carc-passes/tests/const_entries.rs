@@ -42,7 +42,11 @@ fn check_folds(f: fn(&mut Ast, NodeId, &mut Ctx) -> NodeId) {
     let (mut ast, root, mut ctx) = load("Varith_024_wraptop.tree");
     let sub = sub_of_consts(&ast, root);
     let r = f(&mut ast, sub, &mut ctx);
-    assert_eq!(ast.kind(r), NodeKind::Const, "5 - 2 must fold to a constant");
+    assert_eq!(
+        ast.kind(r),
+        NodeKind::Const,
+        "5 - 2 must fold to a constant"
+    );
     assert_eq!(ast.const_data(r).num.to_uint(), 3);
 }
 

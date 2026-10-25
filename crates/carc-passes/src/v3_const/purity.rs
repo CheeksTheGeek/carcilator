@@ -15,17 +15,19 @@ use super::astx::{
 
 /// `VCMethod::isPure()` indexed by enumerator ordinal (V3AstAttr.h:898 `FOR_EACH_CMETHOD`).
 const CMETHOD_PURE: [bool; 173] = [
-    false, true, true, true, true, true, true, true, true, true, false, true, false, true, true, true,
-    false, false, false, false, false, false, false, false, true, true, true, true, true, false, true, false,
-    true, true, false, false, true, false, false, true, false, false, false, false, false, false, false, false,
-    false, false, false, false, false, false, false, false, false, false, false, true, false, false, false, false,
-    false, false, false, false, false, false, false, false, false, true, false, true, false, false, false, false,
-    false, false, true, true, false, false, false, false, false, false, false, false, false, false, false, false,
-    false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-    false, true, true, false, false, false, true, true, false, false, false, true, true, false, true, true,
-    true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-    false, false, false, false, false, false, false, false, false, true, false, false, true, true, false, false,
-    false, false, false, false, false, false, false, false, false, false, false, false, true,
+    false, true, true, true, true, true, true, true, true, true, false, true, false, true, true,
+    true, false, false, false, false, false, false, false, false, true, true, true, true, true,
+    false, true, false, true, true, false, false, true, false, false, true, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, true, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, true, false, true, false, false, false, false, false, false, true,
+    true, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, true, true, false, false, false, true, true, false, false, false,
+    true, true, false, true, true, true, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, true, false, false, true, true, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, true,
 ];
 
 /// `VCFunction::isPure()` (V3AstAttr.h:1150): only `RANDOMIZER_TO_SOLVER_HEX` is pure.
@@ -72,12 +74,12 @@ fn ftask_get_purity_recurse(ast: &Ast, taskp: NodeId) -> bool {
             return false;
         }
         let bad = super::astx::exists(ast, stmtp, &mut |a, n| {
-            if matches!(a.kind(n), NodeKind::VarRef | NodeKind::VarXRef) {
-                if let Some(v) = varref_varp(a, n) {
-                    let d = a.var_data(v);
-                    return (!d.func_local || lifetime_is_static(d.lifetime))
-                        && access_is_write_or_rw(varref_access(a, n));
-                }
+            if matches!(a.kind(n), NodeKind::VarRef | NodeKind::VarXRef)
+                && let Some(v) = varref_varp(a, n)
+            {
+                let d = a.var_data(v);
+                return (!d.func_local || lifetime_is_static(d.lifetime))
+                    && access_is_write_or_rw(varref_access(a, n));
             }
             !is_pure(a, n)
         });
@@ -183,7 +185,10 @@ pub fn is_pure(ast: &Ast, id: NodeId) -> bool {
                         && varref_varp(ast, a).is_some_and(|v| ast.var_data(v).used_loop_idx)
                 });
             }
-            CMETHOD_PURE.get(method.0 as usize).copied().unwrap_or(false)
+            CMETHOD_PURE
+                .get(method.0 as usize)
+                .copied()
+                .unwrap_or(false)
                 && opt(ast, id, "fromp").is_none_or(|f| is_pure(ast, f))
                 && next_list_pure(ast, opt(ast, id, "pinsp"))
         }

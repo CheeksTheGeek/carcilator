@@ -2,18 +2,17 @@
 //! The hand-written `visit(...)` overrides of `ConstVisitor` (V3Const.cpp:2960-4311), as
 //! inherent `v_*` methods.  `visitor.rs` forwards the `carc_ast::Visitor` entry points here.
 
+#![allow(clippy::if_same_then_else)]
 use std::cmp::Ordering;
 
-use carc_ast::{
-    Ast, NodeId, NodeKind as K, VBranchPred, VDisplayType, VEdgeType, VVarType,
-};
+use carc_ast::{Ast, NodeId, NodeKind as K, VBranchPred, VDisplayType, VEdgeType, VVarType};
 use carc_number::VFormatAttr;
 use carc_util::Code;
 use carc_util::Severity;
 
+use super::ConstVisitor;
 use super::astx as ax;
 use super::purity::is_pure;
-use super::ConstVisitor;
 
 /// Stand-in for `V3Hasher::uncachedHash(nodep).toString()`: V3Hasher is not ported, so the
 /// hash is a structural FNV-1a over node kinds, constants and names.  Only used to make
@@ -227,7 +226,11 @@ impl ConstVisitor<'_> {
         if ax::is_const(ast, fromp) {
             // It did.
             if self.selp.is_none() {
-                self.v3error(ast, nodep, "Illegal assignment of constant to unpacked array");
+                self.v3error(
+                    ast,
+                    nodep,
+                    "Illegal assignment of constant to unpacked array",
+                );
             } else {
                 let f = ast.unlink_fr_back_nolink(fromp);
                 ast.replace_with_keep_dtype(nodep, f);
@@ -305,7 +308,7 @@ impl ConstVisitor<'_> {
                 }
                 _ => None,
             };
-            let readonly = (ax::varref_access(ast, nodep) == carc_ast::VAccess::READ);
+            let readonly = ax::varref_access(ast, nodep) == carc_ast::VAccess::READ;
             if let (true, Some(valuep)) = (readonly, valuep) {
                 let isconst = ast.var_data(varp).is_const;
                 if (!self.params && self.do_n_const && self.ctx.opts.fopt("const") && isconst)
@@ -351,7 +354,11 @@ impl ConstVisitor<'_> {
 
     pub(super) fn v_expr_stmt(&mut self, ast: &mut Ast, nodep: NodeId) {
         if self.required {
-            self.v3error(ast, nodep, "Expecting constant expression, but it has side effects");
+            self.v3error(
+                ast,
+                nodep,
+                "Expecting constant expression, but it has side effects",
+            );
             return;
         }
         self.iterate_children(ast, nodep);
@@ -372,10 +379,7 @@ impl ConstVisitor<'_> {
         let mut did = false;
         if let Some(value) = ax::opt(ast, itemp, "valuep") {
             if self.recursing_enum_items.contains(&itemp) {
-                let msg = format!(
-                    "Recursive enum value: '{}'",
-                    enum_item_name(ast, itemp)
-                );
+                let msg = format!("Recursive enum value: '{}'", enum_item_name(ast, itemp));
                 self.v3error(ast, nodep, &msg);
             } else {
                 self.recursing_enum_items.insert(itemp);
@@ -401,8 +405,7 @@ impl ConstVisitor<'_> {
 
     fn only_sen_item_in_sen_tree(&self, ast: &Ast, nodep: NodeId) -> bool {
         // Only one if it's not in a list
-        ast.next(nodep).is_none()
-            && ast.back(nodep).is_some_and(|b| ast.next(b) != Some(nodep))
+        ast.next(nodep).is_none() && ast.back(nodep).is_some_and(|b| ast.next(b) != Some(nodep))
     }
 
     fn new_sen_item(&self, ast: &mut Ast, fl: carc_util::FileLineId, e: VEdgeType) -> NodeId {
@@ -415,8 +418,7 @@ impl ConstVisitor<'_> {
         self.iterate_children(ast, nodep);
         let sensp = ax::opt(ast, nodep, "sensp");
         let is_param_ref = sensp.is_some_and(|s| {
-            ast.kind(s) == K::VarRef
-                && ax::varref_varp(ast, s).is_some_and(|v| is_param(ast, v))
+            ast.kind(s) == K::VarRef && ax::varref_varp(ast, s).is_some_and(|v| is_param(ast, v))
         });
         if self.do_n_const
             && self.ctx.opts.timing != Some(true) // If --timing, V3Sched would turn this into an infinite loop. See #5080
@@ -580,34 +582,34 @@ impl ConstVisitor<'_> {
         let mut senp = ax::opt(ast, nodep, "sensesp");
         while let Some(s) = senp {
             let nextp = ast.next(s);
-            if let Some(n) = nextp {
-                if !self.sen_item_less(ast, s, n) {
-                    // Something's out of order, sort it
-                    let mut vec = Vec::new();
-                    let mut cur = ax::opt(ast, nodep, "sensesp");
-                    while let Some(c) = cur {
-                        vec.push(c);
-                        cur = ast.next(c);
-                    }
-                    let this: &Self = self;
-                    vec.sort_by(|&a, &b| {
-                        if this.sen_item_less(ast, a, b) {
-                            Ordering::Less
-                        } else if this.sen_item_less(ast, b, a) {
-                            Ordering::Greater
-                        } else {
-                            Ordering::Equal
-                        }
-                    });
-                    for &ip in &vec {
-                        ast.unlink_fr_back_nolink(ip);
-                    }
-                    let slot = ax::op_slot(K::SenTree, "sensesp");
-                    for &ip in &vec {
-                        ast.add_op(nodep, slot, ip);
-                    }
-                    break;
+            if let Some(n) = nextp
+                && !self.sen_item_less(ast, s, n)
+            {
+                // Something's out of order, sort it
+                let mut vec = Vec::new();
+                let mut cur = ax::opt(ast, nodep, "sensesp");
+                while let Some(c) = cur {
+                    vec.push(c);
+                    cur = ast.next(c);
                 }
+                let this: &Self = self;
+                vec.sort_by(|&a, &b| {
+                    if this.sen_item_less(ast, a, b) {
+                        Ordering::Less
+                    } else if this.sen_item_less(ast, b, a) {
+                        Ordering::Greater
+                    } else {
+                        Ordering::Equal
+                    }
+                });
+                for &ip in &vec {
+                    ast.unlink_fr_back_nolink(ip);
+                }
+                let slot = ax::op_slot(K::SenTree, "sensesp");
+                for &ip in &vec {
+                    ast.add_op(nodep, slot, ip);
+                }
+                break;
             }
             senp = nextp;
         }
@@ -618,24 +620,23 @@ impl ConstVisitor<'_> {
             let (l_item, r_item) = (s, nextp);
             let mut following = Some(nextp);
             let (l_sen, r_sen) = (ax::opt(ast, l_item, "sensp"), ax::opt(ast, r_item, "sensp"));
-            if let (Some(ls), Some(rs)) = (l_sen, r_sen) {
-                if ax::same_gate_tree(ast, ls, rs) {
-                    // POSEDGE or NEGEDGE -> BOTHEDGE. (We've sorted POSEDGE, before NEGEDGE,
-                    // so we do not need to test for the opposite orders.)
-                    if ast.sen_item_data(l_item).edge_type == ET_POSEDGE
-                        && ast.sen_item_data(r_item).edge_type == ET_NEGEDGE
-                    {
-                        // Make both terms BOTHEDGE, the second will be removed below
-                        ast.sen_item_data_mut(l_item).edge_type = ET_BOTHEDGE;
-                        ast.sen_item_data_mut(r_item).edge_type = ET_BOTHEDGE;
-                    }
-                    // Remove identical expressions
-                    if ast.sen_item_data(l_item).edge_type == ast.sen_item_data(r_item).edge_type
-                    {
-                        let n = ast.unlink_fr_back_nolink(r_item);
-                        ast.push_deletep(n);
-                        following = Some(l_item);
-                    }
+            if let (Some(ls), Some(rs)) = (l_sen, r_sen)
+                && ax::same_gate_tree(ast, ls, rs)
+            {
+                // POSEDGE or NEGEDGE -> BOTHEDGE. (We've sorted POSEDGE, before NEGEDGE,
+                // so we do not need to test for the opposite orders.)
+                if ast.sen_item_data(l_item).edge_type == ET_POSEDGE
+                    && ast.sen_item_data(r_item).edge_type == ET_NEGEDGE
+                {
+                    // Make both terms BOTHEDGE, the second will be removed below
+                    ast.sen_item_data_mut(l_item).edge_type = ET_BOTHEDGE;
+                    ast.sen_item_data_mut(r_item).edge_type = ET_BOTHEDGE;
+                }
+                // Remove identical expressions
+                if ast.sen_item_data(l_item).edge_type == ast.sen_item_data(r_item).edge_type {
+                    let n = ast.unlink_fr_back_nolink(r_item);
+                    ast.push_deletep(n);
+                    following = Some(l_item);
                 }
             }
             senp = following;
@@ -681,7 +682,8 @@ impl ConstVisitor<'_> {
             if !vd.has_strength_assignment // Strengths are resolved in V3Tristate
                 && ax::opt(ast, varp, "valuep").is_none() // Not already constified
                 && ast.var_ref_data(varrefp).var_scopep.is_none() // Not scoped
-                && !(vd.is_forceable || vd.is_forced_by_code) // Not forced
+                && !(vd.is_forceable || vd.is_forced_by_code)
+            // Not forced
             {
                 // ASSIGNW (VARREF, const) -> INITIAL ( ASSIGN (VARREF, const) )
                 // Make a initial assignment
@@ -782,7 +784,11 @@ impl ConstVisitor<'_> {
         let mut cur = ax::opt(ast, scopep, "varsp");
         while let Some(vscp) = cur {
             let nextp = ast.next(vscp);
-            if ast.var_scope_data(vscp).varp.is_some_and(|v| varps.contains(&v)) {
+            if ast
+                .var_scope_data(vscp)
+                .varp
+                .is_some_and(|v| varps.contains(&v))
+            {
                 let n = ast.unlink_fr_back_nolink(vscp);
                 ast.push_deletep(n);
             }
@@ -1034,9 +1040,9 @@ impl ConstVisitor<'_> {
                 "Non-format $sformatf should have text format == \"\""
             );
             let first = ax::opt(ast, nodep, "exprsp");
-            if let Some(f) = first.filter(|f| {
-                ax::is_const(ast, *f) && ast.const_data(*f).num.is_from_string()
-            }) {
+            if let Some(f) =
+                first.filter(|f| ax::is_const(ast, *f) && ast.const_data(*f).num.is_from_string())
+            {
                 let f = ast.unlink_fr_back_nolink(f);
                 let text = bytes_to_string(&ast.const_data(f).num.to_string_bytes());
                 ast.s_format_f_data_mut(nodep).text = text;
@@ -1050,7 +1056,11 @@ impl ConstVisitor<'_> {
         let mut anyconst = false;
         let mut argp = ax::opt(ast, nodep, "exprsp");
         while let Some(a) = argp {
-            let sub = if ast.kind(a) == K::SFormatArg { ax::exprp(ast, a) } else { a };
+            let sub = if ast.kind(a) == K::SFormatArg {
+                ax::exprp(ast, a)
+            } else {
+                a
+            };
             if ax::is_const(ast, sub) {
                 anyconst = true;
                 break;
@@ -1090,9 +1100,15 @@ impl ConstVisitor<'_> {
                                 let sub = if is_arg { ax::exprp(ast, a) } else { a };
                                 let raw = if is_arg {
                                     ast.s_format_arg_data(a).format_attr.0
-                                } else if ast.dtype(sub).is_some_and(|d| ax::dtype_is_double(ast, d)) {
+                                } else if ast
+                                    .dtype(sub)
+                                    .is_some_and(|d| ax::dtype_is_double(ast, d))
+                                {
                                     u32::from(b'D')
-                                } else if ast.dtype(sub).is_some_and(|d| ax::dtype_is_string(ast, d)) {
+                                } else if ast
+                                    .dtype(sub)
+                                    .is_some_and(|d| ax::dtype_is_string(ast, d))
+                                {
                                     u32::from(b'S')
                                 } else {
                                     u32::from(b'#')
@@ -1102,8 +1118,7 @@ impl ConstVisitor<'_> {
                                     // representable: left unfolded)
                                     if let Some(attr) = format_attr_of(raw) {
                                         let num = self.const_num_v(ast, sub);
-                                        let out =
-                                            bytes_to_string(&num.displayed(&fmt, attr));
+                                        let out = bytes_to_string(&num.displayed(&fmt, attr));
                                         // fmt = out w/ replace % with %% as it must later when
                                         // used as a format output as literal.
                                         fmt = out.replace('%', "%%");
@@ -1136,19 +1151,16 @@ impl ConstVisitor<'_> {
             .is_some_and(|b| ast.kind(b).is_group(carc_ast::Group::NodeAssign))
             // Can't remove under Display etc
             && text == "%s"
-        {
-            if let Some(e) = exprsp {
-                if ast.kind(e) == K::SFormatArg
+            && let Some(e) = exprsp
+                && ast.kind(e) == K::SFormatArg
                     && format_attr_of(ast.s_format_arg_data(e).format_attr.0)
                         == Some(VFormatAttr::String)
                     && ast.next(e).is_none()
-                {
-                    // Display(%p, expr) -> constant expr
-                    let x = ast.unlink_fr_back_nolink(ax::exprp(ast, e));
-                    ast.replace_with(nodep, x);
-                    ast.push_deletep(nodep);
-                }
-            }
+        {
+            // Display(%p, expr) -> constant expr
+            let x = ast.unlink_fr_back_nolink(ax::exprp(ast, e));
+            ast.replace_with(nodep, x);
+            ast.push_deletep(nodep);
         }
     }
 
@@ -1227,21 +1239,20 @@ impl ConstVisitor<'_> {
     fn v_loop_tail(&mut self, ast: &mut Ast, nodep: NodeId, this_loop_has_jump_delay: bool) {
         // If the first statement always break, the loop is useless
         let stmtsp = ax::opt(ast, nodep, "stmtsp");
-        if let Some(testp) = stmtsp.filter(|s| ast.kind(*s) == K::LoopTest) {
-            if ax::is_zero(ast, ax::condp(ast, testp))
-                && (ast.next(testp).is_none() || self.can_delete_statements())
-            {
-                let fl = ast.fileline(nodep);
-                self.ctx.diag.emit(
-                    Severity::Warning,
-                    Some(Code::UNUSEDLOOP),
-                    fl,
-                    "Loop condition is always false",
-                );
-                let n = ast.unlink_fr_back_nolink(nodep);
-                ast.push_deletep(n);
-                return;
-            }
+        if let Some(testp) = stmtsp.filter(|s| ast.kind(*s) == K::LoopTest)
+            && ax::is_zero(ast, ax::condp(ast, testp))
+            && (ast.next(testp).is_none() || self.can_delete_statements())
+        {
+            let fl = ast.fileline(nodep);
+            self.ctx.diag.emit(
+                Severity::Warning,
+                Some(Code::UNUSEDLOOP),
+                fl,
+                "Loop condition is always false",
+            );
+            let n = ast.unlink_fr_back_nolink(nodep);
+            ast.push_deletep(n);
+            return;
         }
         // If last statement always breaks, repalce loop with body
         if let Some(first) = stmtsp {
@@ -1283,11 +1294,11 @@ impl ConstVisitor<'_> {
         self.has_loop_test = true;
         // If always breaks, subsequent statements are dead code, delete them
         if ax::is_zero(ast, condp) {
-            if let Some(nextp) = ast.next(nodep) {
-                if self.can_delete_statements() {
-                    let n = ast.unlink_fr_back_with_next(nextp);
-                    ast.push_deletep(n);
-                }
+            if let Some(nextp) = ast.next(nodep)
+                && self.can_delete_statements()
+            {
+                let n = ast.unlink_fr_back_with_next(nextp);
+                ast.push_deletep(n);
             }
             return;
         }
@@ -1321,13 +1332,13 @@ impl ConstVisitor<'_> {
             return;
         }
         // Remove calls to empty functions
-        if ast.kind(exprp) == K::CCall {
-            if let Some(funcp) = ast.c_call_data(exprp).funcp {
-                if ax::opt(ast, exprp, "argsp").is_none() && cfunc_empty_body(ast, funcp) {
-                    let n = ast.unlink_fr_back_nolink(nodep);
-                    ast.push_deletep(n);
-                }
-            }
+        if ast.kind(exprp) == K::CCall
+            && let Some(funcp) = ast.c_call_data(exprp).funcp
+            && ax::opt(ast, exprp, "argsp").is_none()
+            && cfunc_empty_body(ast, funcp)
+        {
+            let n = ast.unlink_fr_back_nolink(nodep);
+            ast.push_deletep(n);
         }
     }
 
@@ -1338,13 +1349,16 @@ impl ConstVisitor<'_> {
 
     pub(super) fn v_jump_go(&mut self, ast: &mut Ast, nodep: NodeId) {
         // Any statements following the JumpGo (at this statement level) never execute, delete
-        if let Some(nextp) = ast.next(nodep) {
-            if self.can_delete_statements() {
-                let n = ast.unlink_fr_back_with_next(nextp);
-                ast.push_deletep(n);
-            }
+        if let Some(nextp) = ast.next(nodep)
+            && self.can_delete_statements()
+        {
+            let n = ast.unlink_fr_back_with_next(nextp);
+            ast.push_deletep(n);
         }
-        let blockp = ast.jump_go_data(nodep).blockp.expect("JumpGo without block");
+        let blockp = ast
+            .jump_go_data(nodep)
+            .blockp
+            .expect("JumpGo without block");
         // JumpGo as last statement in target JumpBlock (including last in a last sub-list),
         // is a no-op, remove it.
         if ast.next(nodep).is_none() {
@@ -1405,10 +1419,10 @@ fn cons_array_value(ast: &Ast, consp: NodeId, index: u64) -> Option<NodeId> {
 fn cons_struct_member_value(ast: &Ast, consp: NodeId, name: &str) -> NodeId {
     let mut cur = ax::opt(ast, consp, "itemsp");
     while let Some(item) = cur {
-        if let Some(m) = ast.cons_struct_item_data(item).memberp {
-            if ast.member_d_type_data(m).name == name {
-                return ax::req(ast, item, "valuep");
-            }
+        if let Some(m) = ast.cons_struct_item_data(item).memberp
+            && ast.member_d_type_data(m).name == name
+        {
+            return ax::req(ast, item, "valuep");
         }
         cur = ast.next(item);
     }

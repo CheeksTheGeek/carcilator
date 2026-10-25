@@ -5,9 +5,9 @@
 use carc_ast::{Ast, NodeId, NodeKind as K, V3Number, VSigning};
 use carc_util::{Code, Severity};
 
-use super::astx as ax;
-use super::numop::{number_operate, NumAux};
 use super::ConstVisitor;
+use super::astx as ax;
+use super::numop::{NumAux, number_operate};
 
 fn setl(ast: &mut Ast, p: NodeId, c: NodeId) {
     let s = ax::op_slot(ast.kind(p), "lhsp");
@@ -82,8 +82,7 @@ impl ConstVisitor<'_> {
     /// `replaceNumSigned`
     pub(super) fn replace_num_signed(&mut self, ast: &mut Ast, nodep: NodeId, val: u32) {
         // We allow both sides to be constant, as one may have come from parameter propagation
-        if self.warn
-            && !(ax::is_const(ast, lhs(ast, nodep)) && ax::is_const(ast, rhs(ast, nodep)))
+        if self.warn && !(ax::is_const(ast, lhs(ast, nodep)) && ax::is_const(ast, rhs(ast, nodep)))
         {
             let fl = ast.fileline(nodep);
             self.ctx.diag.emit(
@@ -130,10 +129,10 @@ impl ConstVisitor<'_> {
         let mut numv = V3Number::new(wmv);
         let mut args: Vec<V3Number> = Vec::new();
         for slot in 1..=4 {
-            if let Some(c) = ast.op(nodep, slot) {
-                if ast.kind(c) == K::Const || slot == 1 {
-                    args.push(self.const_num_v(ast, c));
-                }
+            if let Some(c) = ast.op(nodep, slot)
+                && (ast.kind(c) == K::Const || slot == 1)
+            {
+                args.push(self.const_num_v(ast, c));
             }
         }
         let mut aux = NumAux::default();
@@ -336,10 +335,15 @@ impl ConstVisitor<'_> {
         let rstart = self.sel_lsb_const(ast, rselp);
         let rwidth = ast.sel_data(rselp).width_const;
         let lstart = self.sel_lsb_const(ast, lselp);
-        assert!(rstart + rwidth == lstart, "tried to merge two selects which are not adjacent");
+        assert!(
+            rstart + rwidth == lstart,
+            "tried to merge two selects which are not adjacent"
+        );
         let lfromfl = ast.fileline(ax::fromp(ast, lselp));
         let rfrom = unl(ast, ax::fromp(ast, rselp));
-        let newselp = self.mk.sel_lsb(ast, lfromfl, rfrom, rstart, lwidth + rwidth, 0);
+        let newselp = self
+            .mk
+            .sel_lsb(ast, lfromfl, rfrom, rstart, lwidth + rwidth, 0);
         ast.replace_with_keep_dtype(nodep, newselp);
         ast.push_deletep(lselp);
         ast.push_deletep(rselp);
@@ -393,7 +397,14 @@ impl ConstVisitor<'_> {
         // -> EXTEND(nodep): like a AstExtend{$rhsp}, but width comes from the base node
         let a = unl(ast, arg0p);
         let fl = ast.fileline(nodep);
-        let newp = ast.new_node(if ast.kind(nodep) == K::ExtendS { K::ExtendS } else { K::Extend }, fl);
+        let newp = ast.new_node(
+            if ast.kind(nodep) == K::ExtendS {
+                K::ExtendS
+            } else {
+                K::Extend
+            },
+            fl,
+        );
         ast.set_op(newp, 1, a);
         ast.replace_with_keep_dtype(nodep, newp);
         ast.push_deletep(nodep);
@@ -415,7 +426,7 @@ impl ConstVisitor<'_> {
         let amount = ast.const_data(lhs(ast, nodep)).num.most_set_bit_p1() - 1; // 2^n->n+1
         let opp = unl(ast, rhs(ast, nodep));
         let fl = ast.fileline(nodep);
-        let c = self.mk.const_u32(ast, fl, amount as u32);
+        let c = self.mk.const_u32(ast, fl, amount);
         let newp = self.mk.shift(ast, K::ShiftL, fl, opp, c, 0);
         ast.replace_with_keep_dtype(nodep, newp);
         ast.push_deletep(nodep);
@@ -426,7 +437,7 @@ impl ConstVisitor<'_> {
         let amount = ast.const_data(rhs(ast, nodep)).num.most_set_bit_p1() - 1;
         let opp = unl(ast, lhs(ast, nodep));
         let fl = ast.fileline(nodep);
-        let c = self.mk.const_u32(ast, fl, amount as u32);
+        let c = self.mk.const_u32(ast, fl, amount);
         let newp = self.mk.shift(ast, K::ShiftR, fl, opp, c, 0);
         ast.replace_with_keep_dtype(nodep, newp);
         ast.push_deletep(nodep);
@@ -466,8 +477,11 @@ impl ConstVisitor<'_> {
         setl(ast, newp, shift1p);
         setr(ast, newp, shift2p);
         // The new AND must have width of the original SHIFT
-        let numeric = ast.dtype(newp).map_or(VSigning::UNSIGNED, |d| ax::dtype_meta(ast, d).2);
-        self.mk.chg_width_signed(ast, newp, width, width_min, numeric);
+        let numeric = ast
+            .dtype(newp)
+            .map_or(VSigning::UNSIGNED, |d| ax::dtype_meta(ast, d).2);
+        self.mk
+            .chg_width_signed(ast, newp, width, width_min, numeric);
         ast.relink(&mut handle, newp);
         self.iterate(ast, newp); // Further reduce, either node may have more reductions.
     }
@@ -542,7 +556,10 @@ impl ConstVisitor<'_> {
         let fromp = unl(ast, lhs(ast, shiftr));
         let shift_const = rhs(ast, shiftr);
         let mut val = V3Number::new(ax::width(ast, and_const));
-        val.op_shift_l(&ast.const_data(and_const).num, &ast.const_data(shift_const).num);
+        val.op_shift_l(
+            &ast.const_data(and_const).num,
+            &ast.const_data(shift_const).num,
+        );
         let fl = ast.fileline(nodep);
         let vc = self.mk.const_num(ast, fl, &val);
         let newp = self.mk.expr(ast, K::And, fl, &[vc, fromp]);
@@ -764,7 +781,11 @@ impl ConstVisitor<'_> {
     }
 
     /// `containsMemberAccessRecurse` (V3Const.cpp:3008)
-    pub(super) fn contains_member_access_recurse(&mut self, ast: &Ast, nodep: Option<NodeId>) -> bool {
+    pub(super) fn contains_member_access_recurse(
+        &mut self,
+        ast: &Ast,
+        nodep: Option<NodeId>,
+    ) -> bool {
         let Some(nodep) = nodep else { return false };
         if let Some(r) = self.contains_member_access.get(&nodep) {
             return *r;

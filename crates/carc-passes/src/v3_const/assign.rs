@@ -2,13 +2,14 @@
 //! Assignment rewrites of `ConstVisitor` (V3Const.cpp:2385-2905): `replaceAssignMultiSel`,
 //! `replaceAssignSFormatF`, `varNotReferenced`, `replaceNodeAssign`.
 
+#![allow(clippy::if_same_then_else)]
 use carc_ast::{Ast, NodeId, NodeKind as K, VAccess, VLifetime, VVarType};
 use carc_util::FileLineId;
 
+use super::CONCAT_ASSIGN_MAX_RHS_NODES;
+use super::ConstVisitor;
 use super::astx as ax;
 use super::purity::is_pure;
-use super::ConstVisitor;
-use super::CONCAT_ASSIGN_MAX_RHS_NODES;
 
 /// `new AstVarRef{fl, varp, access}`
 pub(super) fn new_var_ref(ast: &mut Ast, fl: FileLineId, varp: NodeId, access: VAccess) -> NodeId {
@@ -64,7 +65,13 @@ impl ConstVisitor<'_> {
     }
 
     /// `new AstVar{fl, BLOCKTEMP, name, dtypep}` added to `m_modp`, STATIC_EXPLICIT
-    fn new_temp_var(&mut self, ast: &mut Ast, fl: FileLineId, name: String, dtypep: Option<NodeId>) -> NodeId {
+    fn new_temp_var(
+        &mut self,
+        ast: &mut Ast,
+        fl: FileLineId,
+        name: String,
+        dtypep: Option<NodeId>,
+    ) -> NodeId {
         let varp = ast.new_node(K::Var, fl);
         {
             let d = ast.var_data_mut(varp);
@@ -98,7 +105,9 @@ impl ConstVisitor<'_> {
         if ast.kind(sel1p) != K::Sel {
             return false;
         }
-        let Some(nextp) = ast.next(nodep) else { return false };
+        let Some(nextp) = ast.next(nodep) else {
+            return false;
+        };
         if !ast.kind(nextp).is_group(carc_ast::Group::NodeAssign) {
             return false;
         }
@@ -158,7 +167,11 @@ impl ConstVisitor<'_> {
         let fl1 = ast.fileline(sel1p);
         let rfl = ast.fileline(rhs1p);
         let var_ref = ast.unlink_fr_back_nolink(varref1p);
-        let (lsb, selw) = if lsb_first_assign { (c1s, w1 + w2) } else { (c2s, w1 + w2) };
+        let (lsb, selw) = if lsb_first_assign {
+            (c1s, w1 + w2)
+        } else {
+            (c2s, w1 + w2)
+        };
         let sel = self.mk.sel_lsb(ast, fl1, var_ref, lsb, selw, 0);
         let concat = if lsb_first_assign {
             self.mk.expr(ast, K::Concat, rfl, &[rhs2p, rhs1p])
@@ -253,8 +266,10 @@ impl ConstVisitor<'_> {
         } else if self.do_v && ast.kind(lhsp) == K::Concat {
             return self.split_concat_assign(ast, nodep);
         } else if self.do_v
-            && (matches!(ast.kind(rhsp), K::StreamR | K::StreamL | K::CvtPackedToArray)
-                || matches!(ast.kind(lhsp), K::StreamR | K::StreamL))
+            && (matches!(
+                ast.kind(rhsp),
+                K::StreamR | K::StreamL | K::CvtPackedToArray
+            ) || matches!(ast.kind(lhsp), K::StreamR | K::StreamL))
         {
             // Not ported: stream-operator and fixed-aggregate lowering (V3Const.cpp:2628-2898)
             return false;
@@ -324,11 +339,9 @@ impl ConstVisitor<'_> {
             let rd = new_var_ref(ast, rfl, temp_pure, VAccess::READ);
             ast.set_op(nodep, ax::op_slot(kind, "rhsp"), rd);
             // Only the assignment of the temporary waits
-            if waits {
-                if let Some(t) = ax::opt(ast, nodep, "timingControlp") {
-                    let t = ast.unlink_fr_back_nolink(t);
-                    ast.push_deletep(t);
-                }
+            if waits && let Some(t) = ax::opt(ast, nodep, "timingControlp") {
+                let t = ast.unlink_fr_back_nolink(t);
+                ast.push_deletep(t);
             }
         }
         // The NBA evaluates its intra-assignment delay as it executes (IEEE 1800-2023 4.9.4),
@@ -424,7 +437,13 @@ impl ConstVisitor<'_> {
     }
 
     /// `new AstVar{fl, BLOCKTEMP, name, VFlagLogicPacked{}, width}` added to `m_modp`
-    fn new_logic_packed_var(&mut self, ast: &mut Ast, fl: FileLineId, name: String, width: i32) -> NodeId {
+    fn new_logic_packed_var(
+        &mut self,
+        ast: &mut Ast,
+        fl: FileLineId,
+        name: String,
+        width: i32,
+    ) -> NodeId {
         let varp = ast.new_node(K::Var, fl);
         {
             let d = ast.var_data_mut(varp);

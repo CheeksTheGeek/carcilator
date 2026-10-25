@@ -324,7 +324,13 @@ impl Mk {
 
     /// `new AstX{fl, kids...}` for the unary/binary/ternary expression classes whose
     /// constructor computes the data type from the operands.
-    pub fn expr(&mut self, ast: &mut Ast, kind: NodeKind, fl: FileLineId, kids: &[NodeId]) -> NodeId {
+    pub fn expr(
+        &mut self,
+        ast: &mut Ast,
+        kind: NodeKind,
+        fl: FileLineId,
+        kids: &[NodeId],
+    ) -> NodeId {
         use NodeKind as K;
         let id = ast.new_node(kind, fl);
         for (i, k) in kids.iter().enumerate() {
@@ -337,12 +343,35 @@ impl Mk {
                 || astx::is_fourstate_or_no_dtype(ast, r.unwrap())
         };
         match kind {
-            K::Add | K::Sub | K::And | K::Or | K::Xor | K::Mul | K::MulS | K::Div | K::DivS
-            | K::ModDiv | K::ModDivS | K::Not | K::Negate => {
+            K::Add
+            | K::Sub
+            | K::And
+            | K::Or
+            | K::Xor
+            | K::Mul
+            | K::MulS
+            | K::Div
+            | K::DivS
+            | K::ModDiv
+            | K::ModDivS
+            | K::Not
+            | K::Negate => {
                 ast.dtype_from(id, l.unwrap());
             }
-            K::Eq | K::Neq | K::Gt | K::GtS | K::Gte | K::GteS | K::Lt | K::LtS | K::Lte
-            | K::LteS | K::LogAnd | K::LogOr | K::LogIf | K::LogEq => {
+            K::Eq
+            | K::Neq
+            | K::Gt
+            | K::GtS
+            | K::Gte
+            | K::GteS
+            | K::Lt
+            | K::LtS
+            | K::Lte
+            | K::LteS
+            | K::LogAnd
+            | K::LogOr
+            | K::LogIf
+            | K::LogEq => {
                 let f = four2(ast);
                 self.set_bit_or_logic(ast, id, f);
             }
@@ -396,8 +425,8 @@ impl Mk {
         let id = ast.new_node(kind, fl);
         ast.set_op(id, 1, lhsp);
         ast.set_op(id, 2, rhsp);
-        let four = astx::is_fourstate_or_no_dtype(ast, lhsp)
-            || astx::is_fourstate_or_no_dtype(ast, rhsp);
+        let four =
+            astx::is_fourstate_or_no_dtype(ast, lhsp) || astx::is_fourstate_or_no_dtype(ast, rhsp);
         let signed_kind = kind == NodeKind::ShiftRS;
         let ldt = ast.dtype(lhsp);
         if setwidth != 0 {
@@ -478,7 +507,11 @@ impl Mk {
         ast.sel_data_mut(id).decl_el_width = 1;
         ast.sel_data_mut(id).width_const = bitwidth;
         let four = astx::is_fourstate_or_no_dtype(ast, fromp);
-        let wm = if bitwidth_min != 0 { bitwidth_min } else { bitwidth };
+        let wm = if bitwidth_min != 0 {
+            bitwidth_min
+        } else {
+            bitwidth
+        };
         self.set_bit_or_logic_unsized(ast, id, bitwidth, wm, VSigning::UNSIGNED, four);
         id
     }

@@ -11,9 +11,9 @@ use std::collections::BTreeMap;
 use carc_ast::{Ast, Group, NodeId, NodeKind as K, VBasicDTypeKwd, VSigning};
 use carc_number::Number;
 
+use super::ConstVisitor;
 use super::astx as ax;
 use super::mk::Mk;
-use super::ConstVisitor;
 
 const VL_EDATASIZE: i32 = 32;
 const VL_IDATASIZE: i32 = 32;
@@ -69,22 +69,38 @@ struct LeafInfo {
 
 impl LeafInfo {
     fn empty() -> LeafInfo {
-        LeafInfo { polarity: true, lsb: 0, msb: 0, word_idx: -1, refp: None, constp: None }
+        LeafInfo {
+            polarity: true,
+            lsb: 0,
+            msb: 0,
+            word_idx: -1,
+            refp: None,
+            constp: None,
+        }
     }
 
     fn with_lsb(lsb: i32) -> LeafInfo {
-        LeafInfo { lsb, ..LeafInfo::empty() }
+        LeafInfo {
+            lsb,
+            ..LeafInfo::empty()
+        }
     }
 
     fn set_leaf_ref(&mut self, ast: &Ast, refp: NodeId) {
-        assert!(self.refp.is_none() && self.constp.is_none(), "Must be called just once");
+        assert!(
+            self.refp.is_none() && self.constp.is_none(),
+            "Must be called just once"
+        );
         self.refp = Some(refp);
         let varp = ax::varref_varp(ast, refp).expect("Unlinked VarRef");
         self.msb = ax::width_min(ast, varp) - 1;
     }
 
     fn set_leaf_const(&mut self, ast: &Ast, constp: NodeId) {
-        assert!(self.refp.is_none() && self.constp.is_none(), "Must be called just once");
+        assert!(
+            self.refp.is_none() && self.constp.is_none(),
+            "Must be called just once"
+        );
         self.constp = Some(constp);
         self.msb = ax::width_min(ast, constp) - 1;
     }
@@ -92,7 +108,8 @@ impl LeafInfo {
     // updateBitRange(), limitBitRangeToLsb(), and polarity() must be called during ascending
     // back to the root.
     fn update_bit_range(&mut self, new_lsb: i32, new_msb: i32) {
-        if (self.lsb <= self.msb && new_lsb > new_msb) || (self.lsb > self.msb && self.lsb < new_lsb)
+        if (self.lsb <= self.msb && new_lsb > new_msb)
+            || (self.lsb > self.msb && self.lsb < new_lsb)
         {
             // When the new bit range is out of m_refp, clear polarity because nodes below is
             // shifted out to zero.
@@ -138,7 +155,11 @@ impl LeafInfo {
                 return width;
             }
             assert!(self.word_idx >= 0, "Bad word index into wide");
-            let bits_in_msw = if width & 31 != 0 { width & 31 } else { VL_EDATASIZE };
+            let bits_in_msw = if width & 31 != 0 {
+                width & 31
+            } else {
+                VL_EDATASIZE
+            };
             let words = (ax::width(ast, refp) + 31) / 32;
             if self.word_idx == words - 1 {
                 bits_in_msw
@@ -187,7 +208,12 @@ impl VarInfo {
     fn new(refp: NodeId, width: i32) -> VarInfo {
         let mut bit_polarity = Number::new(width);
         bit_polarity.set_all_bits_x();
-        VarInfo { known_result: -1, refp, width, bit_polarity }
+        VarInfo {
+            known_result: -1,
+            refp,
+            width,
+            bit_polarity,
+        }
     }
 
     fn has_const_result(&self) -> bool {
@@ -206,7 +232,12 @@ impl VarInfo {
         if self.known_result >= 0 {
             return;
         }
-        assert!(bit < self.width, "Bit index out of range: {} width: {}", bit, self.width);
+        assert!(
+            bit < self.width,
+            "Bit index out of range: {} width: {}",
+            bit,
+            self.width
+        );
         if self.bit_polarity.bit_is_x(bit) {
             // The bit is not yet marked with either polarity
             self.bit_polarity.set_bit(bit, u8::from(comp_bit));
@@ -233,17 +264,20 @@ impl VarInfo {
     /// Return reduction term for this VarInfo, together with the number of ops in the term,
     /// and a boolean indicating if the term is clean (1-bit vs multi-bit value)
     fn result_term(&self, ast: &mut Ast, mk: &mut Mk, tree: Tree) -> ResultTerm {
-        assert!(!self.has_const_result(), "getTerm on reduction that yields constant");
+        assert!(
+            !self.has_const_result(),
+            "getTerm on reduction that yields constant"
+        );
         let refp = self.refp;
         let fl = ast.fileline(refp);
         let varp = ax::varref_varp(ast, refp).expect("Unlinked VarRef");
 
         // Get the term we are referencing (the WordSel, if wide, otherwise just the VarRef)
         let mut srcp = refp;
-        if let Some(b) = ast.back(refp) {
-            if ast.kind(b) == K::WordSel {
-                srcp = b;
-            }
+        if let Some(b) = ast.back(refp)
+            && ast.kind(b) == K::WordSel
+        {
+            srcp = b;
         }
         let srcp = ast.clone_tree(srcp, false);
 
@@ -260,7 +294,10 @@ impl VarInfo {
         let mut mask_num = Number::with_value(width, 0, true);
         mask_num.op_bits_non_xz(&self.bit_polarity); // 'x' -> 0, 0->1, 1->1
         let mask_val = mask_num.to_uquad();
-        assert!(mask_val != 0, "Should have been recognized as having const 0 result");
+        assert!(
+            mask_val != 0,
+            "Should have been recognized as having const 0 result"
+        );
 
         // Parts of the return value
         let mut resultp = srcp; // The tree for this term
@@ -424,8 +461,14 @@ impl<'a> Analyzer<'a> {
     }
 
     fn restore(&mut self, s: &Saved) {
-        assert!(self.bit_pols.len() >= s.polarities, "m_bitPolarities must grow monotonically");
-        assert!(self.frozen.len() >= s.frozen, "m_frozenNodes must grow monotonically");
+        assert!(
+            self.bit_pols.len() >= s.polarities,
+            "m_bitPolarities must grow monotonically"
+        );
+        assert!(
+            self.frozen.len() >= s.frozen,
+            "m_frozenNodes must grow monotonically"
+        );
         self.bit_pols.truncate(s.polarities);
         self.frozen.truncate(s.frozen);
         self.ops = s.ops;
@@ -476,7 +519,10 @@ impl<'a> Analyzer<'a> {
     /// Traverse down to see AstConst or AstVarRef
     fn find_leaf(&mut self, nodep: NodeId, expect_const: bool) -> LeafInfo {
         let ast = self.ast;
-        if !ast.dtype(nodep).is_some_and(|d| is_integral_or_packed(ast, d)) {
+        if !ast
+            .dtype(nodep)
+            .is_some_and(|d| is_integral_or_packed(ast, d))
+        {
             return LeafInfo::empty();
         }
         let saved = self.leaf.replace(LeafInfo::with_lsb(self.lsb));
@@ -488,11 +534,7 @@ impl<'a> Analyzer<'a> {
         } else {
             ok &= info.refp.is_some() && info.constp.is_none();
         }
-        if ok {
-            info
-        } else {
-            LeafInfo::empty()
-        }
+        if ok { info } else { LeafInfo::empty() }
     }
 
     fn iterate_children(&mut self, nodep: NodeId) {
@@ -555,7 +597,10 @@ impl<'a> Analyzer<'a> {
         self.lsb += amount;
         self.incr_ops();
         self.visit(ax::lhsp(ast, nodep));
-        self.leaf.as_mut().unwrap().update_bit_range_shift(ast, nodep);
+        self.leaf
+            .as_mut()
+            .unwrap()
+            .update_bit_range_shift(ast, nodep);
         self.lsb -= amount;
     }
 
@@ -648,7 +693,11 @@ impl<'a> Analyzer<'a> {
                     continue;
                 }
                 // Set true, m_polarity takes care of the entire parity
-                self.bit_pols.push(BitPolarityEntry { info: r.clone(), polarity: true, bit: bit_idx });
+                self.bit_pols.push(BitPolarityEntry {
+                    info: r.clone(),
+                    polarity: true,
+                    bit: bit_idx,
+                });
             }
         } else {
             // '^leaf'
@@ -663,7 +712,11 @@ impl<'a> Analyzer<'a> {
             self.incr_ops();
             // Mark all bits checked by this comparison
             for bit_idx in r.lsb..=r.msb(ast) {
-                self.bit_pols.push(BitPolarityEntry { info: r.clone(), polarity: true, bit: bit_idx });
+                self.bit_pols.push(BitPolarityEntry {
+                    info: r.clone(),
+                    polarity: true,
+                    bit: bit_idx,
+                });
             }
         }
         true
@@ -683,7 +736,6 @@ impl<'a> Analyzer<'a> {
             }
             if self.ret_if(self.failed) {
                 self.restore(&saved);
-                return;
             }
             // Now all checks passed
         } else if kind == self.root_kind {
@@ -696,7 +748,11 @@ impl<'a> Analyzer<'a> {
             for right in [false, true] {
                 let saved_leaf = self.leaf.replace(LeafInfo::with_lsb(self.lsb));
                 let saved = self.save();
-                let mut opp = if right { ax::rhsp(ast, nodep) } else { ax::lhsp(ast, nodep) };
+                let mut opp = if right {
+                    ax::rhsp(ast, nodep)
+                } else {
+                    ax::lhsp(ast, nodep)
+                };
                 let orig_failed = self.failed;
                 self.visit(opp);
                 let leaf_info = std::mem::replace(&mut self.leaf, saved_leaf).expect("leaf");
@@ -709,7 +765,13 @@ impl<'a> Analyzer<'a> {
                     }
                     let pol = self.is_xor_tree() || self.polarity; // Only AND/OR tree needs polarity
                     assert!(pol, "AND/OR tree expects m_polarity==true");
-                    self.frozen.push((opp, FrozenNodeInfo { lsb: self.lsb, polarity: pol }));
+                    self.frozen.push((
+                        opp,
+                        FrozenNodeInfo {
+                            lsb: self.lsb,
+                            polarity: pol,
+                        },
+                    ));
                     self.failed = orig_failed;
                     continue;
                 }
@@ -721,7 +783,11 @@ impl<'a> Analyzer<'a> {
                     if leaf_info.lsb <= leaf_info.msb(ast) {
                         let pol = self.is_xor_tree() || leaf_info.polarity;
                         let bit = leaf_info.lsb;
-                        self.bit_pols.push(BitPolarityEntry { info: leaf_info, polarity: pol, bit });
+                        self.bit_pols.push(BitPolarityEntry {
+                            info: leaf_info,
+                            polarity: pol,
+                            bit,
+                        });
                     } else if (self.is_and_tree() && leaf_info.polarity)
                         || (self.is_or_tree() && !leaf_info.polarity)
                     {
@@ -736,7 +802,11 @@ impl<'a> Analyzer<'a> {
                             polarity: true,
                             bit: 0,
                         });
-                        self.bit_pols.push(BitPolarityEntry { info: leaf_info, polarity: false, bit: 0 });
+                        self.bit_pols.push(BitPolarityEntry {
+                            info: leaf_info,
+                            polarity: false,
+                            bit: 0,
+                        });
                     }
                 }
             }
@@ -818,8 +888,16 @@ impl<'a> Analyzer<'a> {
                     // LHS is 1
                     // And tree: 1 == 0 => always false, set v && !v
                     // Or tree : 1 != 0 => always true, set v || !v
-                    self.bit_pols.push(BitPolarityEntry { info: r.clone(), polarity: true, bit: 0 });
-                    self.bit_pols.push(BitPolarityEntry { info: r.clone(), polarity: false, bit: 0 });
+                    self.bit_pols.push(BitPolarityEntry {
+                        info: r.clone(),
+                        polarity: true,
+                        bit: 0,
+                    });
+                    self.bit_pols.push(BitPolarityEntry {
+                        info: r.clone(),
+                        polarity: false,
+                        bit: 0,
+                    });
                     break;
                 } else {
                     // This bitIdx is irrelevant
@@ -827,7 +905,11 @@ impl<'a> Analyzer<'a> {
                 }
             }
             let polarity = comp_num.bit_is1(mask_idx) != mask_flip;
-            self.bit_pols.push(BitPolarityEntry { info: r.clone(), polarity, bit: bit_idx });
+            self.bit_pols.push(BitPolarityEntry {
+                info: r.clone(),
+                polarity,
+                bit: bit_idx,
+            });
         }
     }
 
@@ -857,7 +939,10 @@ impl<'a> Analyzer<'a> {
                 .set_polarity(tree, entry.polarity, entry.bit);
         }
         self.bit_pols = entries;
-        assert!(self.is_xor_tree() || self.polarity, "must be the original polarity");
+        assert!(
+            self.is_xor_tree() || self.polarity,
+            "must be the original polarity"
+        );
     }
 }
 
@@ -901,7 +986,15 @@ pub(super) fn simplify(
         base_idxs: std::collections::HashMap::new(),
     };
     an.run();
-    let Analyzer { failed, polarity, ops: visitor_ops, frozen, var_infos, root_kind, .. } = an;
+    let Analyzer {
+        failed,
+        polarity,
+        ops: visitor_ops,
+        frozen,
+        var_infos,
+        root_kind,
+        ..
+    } = an;
     let is_and = root_kind == K::And;
     let is_or = root_kind == K::Or;
     let is_xor = root_kind == K::Xor || root_kind == K::RedXor;
@@ -967,8 +1060,10 @@ pub(super) fn simplify(
     // Check if frozen terms are clean or not
     for (termp, info) in &frozen {
         // Comparison operators are clean
-        if matches!(ast.kind(*termp), K::Eq | K::Neq | K::Lt | K::Lte | K::Gt | K::Gte)
-            && info.lsb == 0
+        if matches!(
+            ast.kind(*termp),
+            K::Eq | K::Neq | K::Lt | K::Lte | K::Gt | K::Gte
+        ) && info.lsb == 0
         {
             has_clean_term = true;
         } else {
@@ -982,7 +1077,11 @@ pub(super) fn simplify(
     let needs_flip = is_xor && !polarity;
 
     // Figure out if the final tree needs cleaning
-    let needs_cleaning = if is_and { !has_clean_term } else { has_dirty_term };
+    let needs_cleaning = if is_and {
+        !has_clean_term
+    } else {
+        has_dirty_term
+    };
 
     // Add size of reduction tree to op count
     result_ops = result_ops.wrapping_add((termps.len() as u32).wrapping_sub(1));

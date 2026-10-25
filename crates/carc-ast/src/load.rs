@@ -1645,7 +1645,7 @@ pub fn load_tree(text: &str, files: &mut FileLineTable) -> Result<(Ast, NodeId),
                     // a loaded `widthMin == width` may really have been 0 (a sized
                     // `AstConst`'s type, `initWithNumber`).  Index both spellings so
                     // `findLogicBitDType` finds the same node Verilator's cache would.
-                    let mut alt = key.clone();
+                    let mut alt = key;
                     if alt.width_min == alt.width {
                         alt.width_min = 0;
                     }

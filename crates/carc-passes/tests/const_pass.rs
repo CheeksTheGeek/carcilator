@@ -60,12 +60,18 @@ fn run(fix: &str, entry: Entry, n: usize, strict: bool) -> Result<(), String> {
         strict,
         ..DiffOptions::default()
     };
-    check_pass(&before, &after, &opts, &mut ctx, |ast, root, ctx| match entry {
-        Entry::Live => v3_const::constify_all_live(ast, root, ctx),
-        Entry::Lint => v3_const::constify_all_lint(ast, root, ctx),
-        Entry::All => v3_const::constify_all(ast, root, ctx),
-        Entry::Cpp => v3_const::constify_cpp(ast, root, ctx),
-    })
+    check_pass(
+        &before,
+        &after,
+        &opts,
+        &mut ctx,
+        |ast, root, ctx| match entry {
+            Entry::Live => v3_const::constify_all_live(ast, root, ctx),
+            Entry::Lint => v3_const::constify_all_lint(ast, root, ctx),
+            Entry::All => v3_const::constify_all(ast, root, ctx),
+            Entry::Cpp => v3_const::constify_cpp(ast, root, ctx),
+        },
+    )
 }
 
 fn entry_of(n: usize) -> Entry {

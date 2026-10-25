@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use carc_ast::{Ast, AsVisitorDyn, Group, NodeId, NodeKind as K, V3Number};
+use carc_ast::{AsVisitorDyn, Ast, Group, NodeId, NodeKind as K, V3Number};
 use carc_util::{FileLineId, Severity};
 
 use super::astx as ax;
@@ -159,16 +159,25 @@ impl<'a> ConstVisitor<'a> {
     }
 
     /// `~ConstVisitor()` statistics (V3Const.cpp:4721)
-    pub(super) fn finish(mut self) {
+    pub(super) fn finish(self) {
         let st = &mut self.ctx.diag.stats;
         if self.do_cpp {
             if self.global_pass {
-                st.add("Optimizations, Const bit op reduction", self.stat_bit_op_reduction);
+                st.add(
+                    "Optimizations, Const bit op reduction",
+                    self.stat_bit_op_reduction,
+                );
             } else {
-                st.add_sum("Optimizations, Const bit op reduction", self.stat_bit_op_reduction);
+                st.add_sum(
+                    "Optimizations, Const bit op reduction",
+                    self.stat_bit_op_reduction,
+                );
             }
         }
-        st.add_sum("Optimizations, Cond redundant expressions", self.stat_cond_expr_redundant);
+        st.add_sum(
+            "Optimizations, Cond redundant expressions",
+            self.stat_cond_expr_redundant,
+        );
         st.add_sum(
             "Optimizations, If cond redundant expressions",
             self.stat_if_cond_expr_redundant,
@@ -208,7 +217,8 @@ impl<'a> ConstVisitor<'a> {
             if via_next {
                 ast.next(backp).expect("edit removed node")
             } else {
-                ast.op(backp, slot.expect("op slot")).expect("edit removed node")
+                ast.op(backp, slot.expect("op slot"))
+                    .expect("edit removed node")
             }
         };
         ast.do_deletes();
@@ -237,7 +247,9 @@ impl<'a> ConstVisitor<'a> {
     /// `iterateChildrenBackwardsConst(nodep)`: visit every op list tail-to-head.
     pub(super) fn iterate_children_backwards(&mut self, ast: &mut Ast, nodep: NodeId) {
         for n in 1..=4 {
-            let Some(first) = ast.op(nodep, n) else { continue };
+            let Some(first) = ast.op(nodep, n) else {
+                continue;
+            };
             let mut list = vec![first];
             while let Some(nx) = ast.next(*list.last().unwrap()) {
                 list.push(nx);
@@ -261,7 +273,10 @@ impl<'a> ConstVisitor<'a> {
     pub(super) fn const_num_v(&self, ast: &Ast, nodep: NodeId) -> V3Number {
         let numc = &ast.const_data(nodep).num;
         if numc.is_number() {
-            V3Number::with_width_of(ax::width_min_v(ast, self.ctx.globals.width_min_usage, nodep), numc)
+            V3Number::with_width_of(
+                ax::width_min_v(ast, self.ctx.globals.width_min_usage, nodep),
+                numc,
+            )
         } else {
             numc.clone()
         }

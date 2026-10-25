@@ -3,6 +3,10 @@
 //!
 //! Port of V3Const.cpp (Verilator 5.053 rev 1838b6ed0).
 
+// The helper layers (`astx`, `mk`) and a few ported-but-unreferenced C++ members (operandConst,
+// operandIfIf, replaceAllOnes, m_concswapNames counter) mirror the C++ API one to one.
+#![allow(dead_code)]
+
 mod assign;
 mod astx;
 mod bitop;
@@ -21,11 +25,11 @@ use crate::Ctx;
 use visitor::{ConstVisitor, ProcMode};
 
 /// `CONCAT_MERGABLE_MAX_DEPTH` (V3Const.cpp:~930).
-pub(self) const CONCAT_MERGABLE_MAX_DEPTH: u32 = 10;
+const CONCAT_MERGABLE_MAX_DEPTH: u32 = 10;
 /// `SAME_TREE_MAX_NODES`: node budget of `operandsSameTree`.
-pub(self) const SAME_TREE_MAX_NODES: i32 = 16;
+const SAME_TREE_MAX_NODES: i32 = 16;
 /// Largest RHS (in nodes) `ifMergeAdjacent` will merge.
-pub(self) const CONCAT_ASSIGN_MAX_RHS_NODES: u32 = 16;
+const CONCAT_ASSIGN_MAX_RHS_NODES: u32 = 16;
 
 /// Params-family entry (V3Const.cpp:4750-4790): `widthParamsEdit` is provided by the
 /// elaboration lane, so only the constification step is performed here.

@@ -819,6 +819,28 @@ impl Scope<'_> {
                     e("inside yields one bit".into());
                 }
             }
+            Op::Dpi(i, vs) => match self.d.imports.get(*i) {
+                None => e("DPI import does not exist".into()),
+                Some(imp) if imp.args.len() != vs.len() => {
+                    e(format!(
+                        "DPI call passes {} arguments, import takes {}",
+                        vs.len(),
+                        imp.args.len()
+                    ));
+                }
+                Some(_) => {}
+            },
+            Op::DpiCall { import, args } => match self.d.imports.get(*import) {
+                None => e("DPI import does not exist".into()),
+                Some(imp) if imp.args.len() != args.len() => {
+                    e(format!(
+                        "DPI call passes {} arguments, import takes {}",
+                        args.len(),
+                        imp.args.len()
+                    ));
+                }
+                Some(_) => {}
+            },
             Op::Call { callee, args } => {
                 let class_target = match callee {
                     Callee::Method(_, c, f) | Callee::Static(c, f) => Some((*c, *f)),

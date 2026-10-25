@@ -585,6 +585,9 @@ pub enum Op {
     SysCall(SysFn, Vec<Arg>),
     /// DPI-C import call.
     Dpi(ImportId, Vec<ValueId>),
+    /// DPI import call with `output`/`inout` arguments: like `Call`, `Arg::Val` is an input and
+    /// `Arg::Place` is copied in and back out. The value is the C return value (void: none).
+    DpiCall { import: ImportId, args: Vec<Arg> },
     /// `-> ev`
     Trigger(Place),
     /// `->> ev`
@@ -661,7 +664,7 @@ impl Op {
                 }
                 visit_args(args, f);
             }
-            Op::SysCall(_, args) => visit_args(args, f),
+            Op::SysCall(_, args) | Op::DpiCall { args, .. } => visit_args(args, f),
         }
     }
 
@@ -674,6 +677,7 @@ impl Op {
                 | Op::Call { .. }
                 | Op::SysCall(..)
                 | Op::Dpi(..)
+                | Op::DpiCall { .. }
                 | Op::Trigger(_)
                 | Op::NbTrigger(_)
                 | Op::New { .. }

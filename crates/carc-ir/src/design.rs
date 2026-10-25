@@ -59,6 +59,8 @@ pub struct Design {
     pub classes: IndexVec<ClassId, Class>,
     /// DPI imports.
     pub imports: IndexVec<ImportId, DpiImport>,
+    /// DPI exports (SV functions callable from C).
+    pub exports: Vec<DpiExport>,
     /// The instance hierarchy.
     pub insts: IndexVec<InstId, Instance>,
     /// Roots of the hierarchy.
@@ -84,6 +86,7 @@ impl Design {
             packages: IndexVec::new(),
             classes: IndexVec::new(),
             imports: IndexVec::new(),
+            exports: Vec::new(),
             insts: IndexVec::new(),
             tops: Vec::new(),
             timescale: TimeScale::default(),
@@ -101,6 +104,43 @@ pub struct DpiImport {
     pub args: Vec<TypeId>,
     /// Return type.
     pub ret: TypeId,
+    /// Direction of each argument (`Input` when empty). `Output`/`Inout` arguments are passed to C
+    /// by pointer and copied back (spec section 9, "DPI").
+    pub dirs: Vec<crate::body::ArgDir>,
+    /// `pure`: no side effects, so calls may be removed or merged.
+    pub pure_fn: bool,
+    /// `context`: the C code may call exports or query the scope.
+    pub context: bool,
+    /// Declared as a `task` (it may call exported tasks and consume time).
+    pub is_task: bool,
+}
+
+impl DpiImport {
+    /// An all-input, non-pure, non-context function import.
+    pub fn new(name: Symbol, args: Vec<TypeId>, ret: TypeId) -> DpiImport {
+        DpiImport {
+            name,
+            args,
+            ret,
+            dirs: Vec::new(),
+            pure_fn: false,
+            context: false,
+            is_task: false,
+        }
+    }
+}
+
+/// A `DPI-C` export: SV function `func` is callable from C as `c_name`.
+#[derive(Clone, PartialEq, Debug)]
+pub struct DpiExport {
+    /// C name.
+    pub c_name: Symbol,
+    /// The package the function lives in, or `None` for the definition `def`.
+    pub pkg: Option<PkgId>,
+    /// The definition holding the function when `pkg` is `None`.
+    pub def: Option<DefId>,
+    /// The function.
+    pub func: FuncId,
 }
 
 /// A class (spec section 9, "Classes"). Parameterized classes are elaborated specializations: each

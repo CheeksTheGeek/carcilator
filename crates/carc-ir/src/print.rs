@@ -452,6 +452,7 @@ impl Printer<'_> {
                 format!("call {c}({})", self.args(args))
             }
             Op::SysCall(f, args) => format!("syscall {}({})", self.sysfn(f), self.args(args)),
+            Op::DpiCall { import, args } => format!("dpicall {import}({})", self.args(args)),
             Op::Dpi(i, vs) => format!("dpi {i}({})", self.vals(vs)),
             Op::Trigger(p) => format!("trigger {}", self.place(p)),
             Op::NbTrigger(p) => format!("nbtrigger {}", self.place(p)),

@@ -18,6 +18,9 @@ use carcilator::{binary, default_prefix};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--interp-run") {
+        std::process::exit(carcilator::interp_run::main_run(&args));
+    }
     let mut opts = match Options::parse(&args) {
         Ok(opts) => opts,
         Err(text) => {
@@ -49,6 +52,15 @@ fn main() {
 
     if opts.lint_only {
         return;
+    }
+    if opts.flag("interp") {
+        let Some(design) = design else {
+            diag.exit_if_errors();
+            std::process::exit(1);
+        };
+        std::process::exit(carcilator::interp_run::main_interp(
+            &opts, &args, &design, &mut diag,
+        ));
     }
     if !opts.binary {
         eprintln!(

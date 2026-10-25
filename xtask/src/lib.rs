@@ -7,4 +7,5 @@ pub mod emit_check;
 pub mod pipeline_diff;
 pub mod refv;
 pub mod regress;
+pub mod v2diff;
 pub use carc_treediff as treediff;

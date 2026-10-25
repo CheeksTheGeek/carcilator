@@ -5,6 +5,7 @@
 pub use carc_options::{options, optparse};
 
 pub mod binary;
+pub mod interp_run;
 pub mod pipeline;
 
 /// `V3Options::parseOptsList` tail: the default `--prefix` is `V<top-module>` or, without one,

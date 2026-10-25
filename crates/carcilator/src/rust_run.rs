@@ -18,7 +18,7 @@ fn fail(msg: &str) -> i32 {
 /// Run the `--binary` flow for `design`; returns the process exit status.
 pub fn main_rust(opts: &Options, design: &sv_lang::Design, diag: &mut Diag) -> i32 {
     diag.exit_if_errors();
-    let Some(mut d) = crate::interp_run::elaborate(design, diag) else {
+    let Some(mut d) = crate::interp_run::elaborate(design, diag, opts) else {
         return 1;
     };
     diag.exit_if_errors();

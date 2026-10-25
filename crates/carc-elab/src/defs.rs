@@ -3,7 +3,7 @@
 
 use crate::expr::{Cx, Lower};
 use crate::loc::Locs;
-use crate::types::{const_of, lower_type, merge_types};
+use crate::types::{Mode, const_of, lower_type, merge_types};
 use crate::{ElabOptions, Msg};
 use carc_ir::{
     ArgDir, Body, BodyBuilder, DefId, DefKind, Definition, Design, Func, FuncId, FuncKind,
@@ -30,6 +30,52 @@ pub(crate) struct ChildInfo<'d> {
     pub def: usize,
 }
 
+/// An interface port of a definition: one alias variable per variable of the connected interface.
+pub(crate) struct IfacePortInfo {
+    /// Port name.
+    pub name: String,
+    /// `(alias variable, element key, member name in the interface definition)`; the element key
+    /// is empty for a single interface and `[i][j]` for an element of an interface array.
+    pub members: Vec<(VarId, String, String)>,
+}
+
+/// The elaborated instance tree, read-only for the workers.
+pub(crate) struct InstTree {
+    pub parent: Vec<Option<usize>>,
+    pub children: Vec<Vec<usize>>,
+    pub def: Vec<usize>,
+    pub by_sym: HashMap<SymbolId, usize>,
+}
+
+impl InstTree {
+    fn chain(&self, mut i: usize) -> Vec<usize> {
+        let mut v = vec![i];
+        while let Some(p) = self.parent[i] {
+            v.push(p);
+            i = p;
+        }
+        v
+    }
+
+    /// Path from instance `from` to instance `to`: up to the nearest common ancestor, then down.
+    pub(crate) fn rel_path(&self, from: usize, to: usize) -> Option<HierPath> {
+        let up = self.chain(from);
+        let down = self.chain(to);
+        let (n, a) = up.iter().enumerate().find(|(_, a)| down.contains(a))?;
+        let at = down.iter().position(|x| x == a)?;
+        let mut steps = Vec::new();
+        for w in (0..at).rev() {
+            let c = down[w];
+            let par = self.parent[c]?;
+            steps.push(self.children[par].iter().position(|x| *x == c)? as u32);
+        }
+        Some(HierPath {
+            root: carc_ir::HierRoot::Up(n as u32),
+            steps,
+        })
+    }
+}
+
 /// Everything phase 2 needs to know about a definition without looking at any other worker.
 pub(crate) struct DefInfo<'d> {
     pub body: SSym<'d>,
@@ -43,6 +89,13 @@ pub(crate) struct DefInfo<'d> {
     pub ports: Vec<VarId>,
     pub port_by_name: HashMap<String, VarId>,
     pub items: Vec<Item<'d>>,
+    /// First instance of this definition; hierarchical references resolve relative to it.
+    pub rep_inst: usize,
+    pub ifaces: Vec<IfacePortInfo>,
+    /// Interface member symbol (in the representative's connected interface) to alias variable.
+    pub iface_var_of: HashMap<SymbolId, VarId>,
+    /// Variable by its name with generate prefix.
+    pub var_by_name: HashMap<String, VarId>,
 }
 
 /// Result of one worker.
@@ -52,6 +105,7 @@ struct DefOut {
     conns: Vec<Vec<PortBinding>>,
     msgs: Vec<Msg>,
     names: BTreeMap<u32, String>,
+    saw_z: bool,
 }
 
 fn time_exp(u: sv_lang::TimeUnit, magnitude: u8) -> i8 {
@@ -92,7 +146,7 @@ fn net_kinds(k: sv_lang::NetKind) -> (NetKind, Resolution) {
 
 /// Members of `scope` with generate blocks and instance arrays flattened; the string is the
 /// hierarchical prefix (`genblk1.`, `g[2].`).
-fn flatten<'d>(scope: SSym<'d>, prefix: &str, out: &mut Vec<(SSym<'d>, String)>) {
+pub(crate) fn flatten<'d>(scope: SSym<'d>, prefix: &str, out: &mut Vec<(SSym<'d>, String)>) {
     for m in scope.members() {
         match m.kind() {
             YK::GenerateBlock => {
@@ -122,6 +176,57 @@ fn flatten<'d>(scope: SSym<'d>, prefix: &str, out: &mut Vec<(SSym<'d>, String)>)
     }
 }
 
+/// The bodies of the interface instances connected to `body`'s interface ports, in port order.
+fn iface_conn_bodies<'d>(body: SSym<'d>) -> Vec<Vec<SSym<'d>>> {
+    body.members()
+        .filter(|m| m.kind() == YK::InterfacePort)
+        .map(|m| {
+            m.interface_port_connection()
+                .0
+                .map(iface_targets)
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|(_, i)| i.instance_body())
+                .collect()
+        })
+        .collect()
+}
+
+/// The interface instances behind a connection: the instance itself (key `""`) or the elements of
+/// an array of instances (key `[i][j]`).
+pub(crate) fn iface_targets<'d>(conn: SSym<'d>) -> Vec<(String, SSym<'d>)> {
+    match conn.kind() {
+        YK::Instance => vec![(String::new(), conn)],
+        YK::InstanceArray => {
+            let mut tmp = Vec::new();
+            flatten_array(conn, "", &mut tmp);
+            tmp.into_iter()
+                .map(|(e, p)| {
+                    let k = p.strip_prefix(conn.name()).unwrap_or(&p);
+                    (k.strip_suffix('#').unwrap_or(k).to_string(), e)
+                })
+                .collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Two instances share a definition when slang says their bodies have the same type and their
+/// interface ports are connected to interfaces of the same type (the port members, and so the
+/// variable widths, come from the connected interface).
+fn same_body<'d>(a: SSym<'d>, b: SSym<'d>) -> bool {
+    a.instance_body_has_same_type(&b)
+        && iface_conn_bodies(a)
+            .into_iter()
+            .zip(iface_conn_bodies(b))
+            .all(|(x, y)| {
+                x.len() == y.len()
+                    && x.iter()
+                        .zip(&y)
+                        .all(|(x, y)| x.instance_body_has_same_type(y))
+            })
+}
+
 fn flatten_array<'d>(arr: SSym<'d>, prefix: &str, out: &mut Vec<(SSym<'d>, String)>) {
     for (i, e) in arr.instance_array_elements().enumerate() {
         if e.kind() == YK::InstanceArray {
@@ -141,6 +246,8 @@ fn inst_name(sym: SSym<'_>, prefix: &str) -> String {
 
 struct P1<'d> {
     design: &'d sv_lang::Design,
+    /// Syntax trees, to read a net's keyword (BR-elab-2: no `Net::netType` accessor).
+    trees: Vec<sv_lang::SyntaxTree>,
     out: Design,
     infos: Vec<DefInfo<'d>>,
     /// Definition name to `(representative body, def index)`.
@@ -148,6 +255,9 @@ struct P1<'d> {
     msgs: Vec<Msg>,
     prec: i8,
     inst_syms: Vec<SSym<'d>>,
+    mode: Mode,
+    /// A `tri*` net or an `inout` port exists.
+    tristate: bool,
 }
 
 impl<'d> P1<'d> {
@@ -160,9 +270,10 @@ impl<'d> P1<'d> {
         });
     }
 
-    fn type_of(&mut self, sym: SSym<'d>, what: &str) -> Option<TypeId> {
+    fn type_of(&mut self, sym: SSym<'d>, what: &str, keep4: bool) -> Option<TypeId> {
         let t = sym.declared_type().or_else(|| sym.value_type())?;
-        match lower_type(&mut self.out.types, &t) {
+        let four = self.mode.keep4(keep4);
+        match lower_type(&mut self.out.types, &t, four) {
             Ok(id) => Some(id),
             Err(m) => {
                 self.note(format!(
@@ -195,7 +306,7 @@ impl<'d> P1<'d> {
         let found = self
             .buckets
             .get(&defname)
-            .and_then(|v| v.iter().find(|(b, _)| body.instance_body_has_same_type(b)))
+            .and_then(|v| v.iter().find(|(b, _)| same_body(body, *b)))
             .map(|(_, i)| *i);
         let (di, is_new) = match found {
             Some(i) => (i, false),
@@ -210,7 +321,9 @@ impl<'d> P1<'d> {
                     .entry(defname.clone())
                     .or_default()
                     .push((body, i));
-                self.out.defs.push(Definition::new(&defname, kind));
+                let mut def = Definition::new(&defname, kind);
+                def.four_state = self.mode.four_state;
+                self.out.defs.push(def);
                 self.infos.push(DefInfo {
                     body,
                     var_of: HashMap::new(),
@@ -222,6 +335,10 @@ impl<'d> P1<'d> {
                     ports: Vec::new(),
                     port_by_name: HashMap::new(),
                     items: Vec::new(),
+                    rep_inst: self.out.insts.len(),
+                    ifaces: Vec::new(),
+                    iface_var_of: HashMap::new(),
+                    var_by_name: HashMap::new(),
                 });
                 (i, true)
             }
@@ -283,19 +400,36 @@ impl<'d> P1<'d> {
             let name = format!("{prefix}{}", m.name());
             match m.kind() {
                 YK::Variable | YK::Net => {
-                    let Some(ty) = self.type_of(*m, "variable") else {
-                        continue;
-                    };
                     let is_net = m.kind() == YK::Net;
                     let port = if prefix.is_empty() {
                         dirs.get(m.name()).copied()
                     } else {
                         None
                     };
+                    let inout = port == Some(PortDir::Inout);
+                    let nk = if is_net {
+                        self.net_keyword(m)
+                    } else {
+                        sv_lang::NetKind::Unknown
+                    };
+                    if inout
+                        || matches!(
+                            nk,
+                            sv_lang::NetKind::Tri
+                                | sv_lang::NetKind::Tri0
+                                | sv_lang::NetKind::Tri1
+                                | sv_lang::NetKind::TriReg
+                        )
+                    {
+                        self.tristate = true;
+                    }
+                    let Some(ty) = self.type_of(*m, "variable", is_net || inout) else {
+                        continue;
+                    };
                     let kind = match (port, is_net) {
                         (Some(dir), _) => VarKind::Port { dir },
                         (None, true) => {
-                            let (kind, resolution) = net_kinds(m.net_kind());
+                            let (kind, resolution) = net_kinds(nk);
                             VarKind::Net { kind, resolution }
                         }
                         (None, false) => VarKind::Variable {
@@ -313,6 +447,7 @@ impl<'d> P1<'d> {
                     });
                     let info = &mut self.infos[di];
                     info.var_of.insert(m.id(), v);
+                    info.var_by_name.insert(name.clone(), v);
                     info.var_ty.push(ty);
                     info.var_syms.push(Some(*m));
                     if port.is_some() {
@@ -324,7 +459,7 @@ impl<'d> P1<'d> {
                     }
                 }
                 YK::Parameter => {
-                    let Some(ty) = self.type_of(*m, "parameter") else {
+                    let Some(ty) = self.type_of(*m, "parameter", false) else {
                         continue;
                     };
                     let Some(t) = m.declared_type().or_else(|| m.value_type()) else {
@@ -353,10 +488,13 @@ impl<'d> P1<'d> {
                     info.funcs.insert(m.id(), f);
                     info.func_syms.push(*m);
                 }
+                YK::InterfacePort => self.add_iface_port(di, *m),
                 YK::ContinuousAssign => self.infos[di].items.push(Item::Cont(*m)),
                 YK::ProceduralBlock => self.infos[di].items.push(Item::Proc(*m)),
                 YK::Instance
                 | YK::Port
+                | YK::Modport
+                | YK::ModportPort
                 | YK::Genvar
                 | YK::TypeAlias
                 | YK::EmptyMember
@@ -382,15 +520,133 @@ impl<'d> P1<'d> {
     }
 }
 
+impl<'d> P1<'d> {
+    /// An interface port becomes one alias variable per variable of the interface instance it is
+    /// connected to (`isub.value`); `PortBinding::Alias` ties each to the real storage.
+    fn add_iface_port(&mut self, di: usize, port: SSym<'d>) {
+        let (inst, _modport) = port.interface_port_connection();
+        let Some(inst) = inst else {
+            self.note(format!(
+                "Unsupported in carcilator: unconnected interface port '{}'",
+                port.name()
+            ));
+            return;
+        };
+        let targets = iface_targets(inst);
+        if targets.is_empty() {
+            self.note(format!(
+                "Unsupported in carcilator: interface port '{}' connected to an unsupported interface array",
+                port.name()
+            ));
+            return;
+        }
+        let did: DefId = carc_ir::id(di);
+        let mut info = IfacePortInfo {
+            name: port.name().to_string(),
+            members: Vec::new(),
+        };
+        for (key, el) in targets {
+            let Some(ibody) = el.instance_body() else {
+                continue;
+            };
+            let mut members = Vec::new();
+            flatten(ibody, "", &mut members);
+            for (m, prefix) in members {
+                if !matches!(m.kind(), YK::Variable | YK::Net) {
+                    continue;
+                }
+                let Some(ty) = self.type_of(m, "interface variable", m.kind() == YK::Net) else {
+                    continue;
+                };
+                let mname = format!("{prefix}{}", m.name());
+                let def = &mut self.out.defs[did];
+                let v = def.vars.push(Var {
+                    name: Symbol::new(&format!("{}{key}.{mname}", port.name())),
+                    ty,
+                    kind: VarKind::Port {
+                        dir: PortDir::Inout,
+                    },
+                    init: None,
+                    attrs: VarAttrs::default(),
+                    loc: SrcLoc::NONE,
+                });
+                let i = &mut self.infos[di];
+                i.iface_var_of.insert(m.id(), v);
+                i.var_ty.push(ty);
+                i.var_syms.push(None);
+                info.members.push((v, key.clone(), mname));
+            }
+        }
+        self.infos[di].ifaces.push(info);
+    }
+
+    /// The net-type keyword of a net declaration (`wire` when it is implicit or not found).
+    /// slang's `Net::netType` has no safe accessor yet, so read the declaration's keyword.
+    fn net_keyword(&self, m: &SSym<'_>) -> sv_lang::NetKind {
+        use sv_lang::NetKind as N;
+        for t in &self.trees {
+            let Some(n) = m.syntax(t) else { continue };
+            let Some(decl) = n.parent() else {
+                continue;
+            };
+            let Some(first) = decl.first_token() else {
+                continue;
+            };
+            return match first.text() {
+                "tri" => N::Tri,
+                "tri0" => N::Tri0,
+                "tri1" => N::Tri1,
+                "trireg" => N::TriReg,
+                "wand" => N::WAnd,
+                "triand" => N::TriAnd,
+                "wor" => N::WOr,
+                "trior" => N::TriOr,
+                "supply0" => N::Supply0,
+                "supply1" => N::Supply1,
+                "uwire" => N::UWire,
+                _ => N::Wire,
+            };
+        }
+        N::Wire
+    }
+}
+
 /// Elaborate the whole design.
 pub(crate) fn elaborate(design: &sv_lang::Design, opts: ElabOptions) -> (Design, Vec<Msg>) {
+    let mode = Mode {
+        four_state: opts.four_state,
+        x_ones: opts.x_assign_ones,
+        nets4: false,
+    };
+    let (d, msgs, tristate) = elaborate_in(design, opts, mode);
+    if tristate && !mode.four_state {
+        // Z must survive net resolution: elaborate again with four-state nets.
+        let m = Mode {
+            nets4: true,
+            ..mode
+        };
+        let (d, msgs, _) = elaborate_in(design, opts, m);
+        return (d, msgs);
+    }
+    (d, msgs)
+}
+
+/// One elaboration in `mode`; the flag is true when the design has tri-state constructs.
+fn elaborate_in(
+    design: &sv_lang::Design,
+    opts: ElabOptions,
+    mode: Mode,
+) -> (Design, Vec<Msg>, bool) {
     let mut p = P1 {
+        mode,
+        tristate: false,
         design,
         out: Design::new(),
         infos: Vec::new(),
         buckets: HashMap::new(),
         msgs: Vec::new(),
         prec: 0,
+        trees: design.syntax_trees(),
         inst_syms: Vec::new(),
     };
     let _ = p.design;
@@ -420,12 +676,33 @@ pub(crate) fn elaborate(design: &sv_lang::Design, opts: ElabOptions) -> (Design,
     p.out.timescale.unit = TimeUnit(unit);
     let _ = p.prec;
 
+    let tree = InstTree {
+        parent: p
+            .out
+            .insts
+            .iter()
+            .map(|i| i.parent.map(|x| x.index()))
+            .collect(),
+        children: p
+            .out
+            .insts
+            .iter()
+            .map(|i| i.children.iter().map(|c| c.index()).collect())
+            .collect(),
+        def: p.out.insts.iter().map(|i| i.def.index()).collect(),
+        by_sym: p
+            .inst_syms
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.id(), i))
+            .collect(),
+    };
     let seed_len = p.out.types.len();
     let infos = std::mem::take(&mut p.infos);
     let defs: Vec<Definition> = p.out.defs.iter().cloned().collect();
     let seed_types = p.out.types.clone();
     let work = |(i, def): (usize, Definition)| -> DefOut {
-        build_def(design, &infos, i, def, seed_types.clone())
+        build_def(design, &infos, &tree, i, def, seed_types.clone(), mode)
     };
     let outs: Vec<DefOut> = if opts.parallel {
         defs.into_iter()
@@ -440,6 +717,7 @@ pub(crate) fn elaborate(design: &sv_lang::Design, opts: ElabOptions) -> (Design,
 
     // Phase 3: merge in definition order.
     let mut msgs = p.msgs;
+    let mut saw_z = p.tristate;
     let mut names: BTreeMap<u32, String> = BTreeMap::new();
     let mut conns: Vec<Vec<Vec<PortBinding>>> = Vec::new();
     let mut newdefs = carc_ir::IndexVec::new();
@@ -448,6 +726,7 @@ pub(crate) fn elaborate(design: &sv_lang::Design, opts: ElabOptions) -> (Design,
         let mut def = o.def;
         remap_def(&mut def, &map, seed_len);
         newdefs.push(def);
+        saw_z |= o.saw_z;
         msgs.extend(o.msgs);
         names.extend(o.names);
         conns.push(o.conns);
@@ -478,7 +757,7 @@ pub(crate) fn elaborate(design: &sv_lang::Design, opts: ElabOptions) -> (Design,
         files[k as usize] = v;
     }
     p.out.files.files = files;
-    (p.out, msgs)
+    (p.out, msgs, saw_z)
 }
 
 fn remap_def(def: &mut Definition, map: &[TypeId], seed: usize) {
@@ -509,17 +788,22 @@ fn remap_def(def: &mut Definition, map: &[TypeId], seed: usize) {
 fn build_def<'d>(
     design: &'d sv_lang::Design,
     infos: &[DefInfo<'d>],
+    tree: &InstTree,
     me: usize,
     mut def: Definition,
     mut types: TypeTable,
+    mode: Mode,
 ) -> DefOut {
     let info = &infos[me];
     let mut cx = Cx {
         design,
         all: infos,
+        tree,
         me,
         msgs: Vec::new(),
         locs: Locs::new(design),
+        mode,
+        saw_z: false,
     };
     // Functions first (ids were assigned in phase 1).
     for &fs in &info.func_syms {
@@ -528,6 +812,21 @@ fn build_def<'d>(
         let mut func = func;
         func.body = bid;
         def.funcs.push(func);
+    }
+    // Verilator gives the arguments of a recursive subroutine that cannot suspend one copy per
+    // call (the LRM's static storage would share them between the recursion levels).
+    for fi in 0..def.funcs.len() {
+        let f = &def.funcs[carc_ir::id::<FuncId>(fi)];
+        if f.lifetime != Lifetime::Static {
+            continue;
+        }
+        let body = &def.bodies[f.body];
+        let recursive = body.values.iter().any(|v| {
+            matches!(&v.op, Op::Call { callee: carc_ir::Callee::Func(g), .. } if g.index() == fi)
+        });
+        if recursive && !body.may_suspend() {
+            def.funcs[carc_ir::id::<FuncId>(fi)].lifetime = Lifetime::Automatic;
+        }
     }
     // Declaration initializers.
     for (vi, vs) in info.var_syms.iter().enumerate() {
@@ -569,6 +868,7 @@ fn build_def<'d>(
         types,
         conns,
         names: std::mem::take(&mut cx.locs.names),
+        saw_z: cx.saw_z,
         msgs: cx.msgs,
     }
 }
@@ -584,7 +884,10 @@ fn lower_func<'d>(cx: &mut Cx<'_, 'd>, types: &mut TypeTable, sym: SSym<'d>) -> 
         _ => Lifetime::Static,
     };
     let ret_t = sym.subroutine_return_type();
-    let ret_ty = match ret_t.as_ref().map(|t| lower_type(types, t)) {
+    let ret_ty = match ret_t
+        .as_ref()
+        .map(|t| lower_type(types, t, cx.mode.four_state))
+    {
         Some(Ok(t)) => t,
         Some(Err(m)) => {
             cx.msgs.push(Msg {
@@ -603,6 +906,7 @@ fn lower_func<'d>(cx: &mut Cx<'_, 'd>, types: &mut TypeTable, sym: SSym<'d>) -> 
     let void_ty = types.void();
     let b = BodyBuilder::new(types);
     let mut lw = Lower::new(cx, b);
+    lw.func_sym = Some(sym.id());
     for a in sym.subroutine_arguments() {
         let Some(t) = a.declared_type().or_else(|| a.value_type()) else {
             continue;
@@ -685,7 +989,9 @@ fn lower_item<'d>(
             let mut lw = Lower::new(cx, b);
             if let Some(init) = s.initializer() {
                 let ty = lw.cx.info().var_ty[v.index()];
+                lw.expr4 = lw.cx.mode.nets4;
                 let val = lw.expr(init);
+                lw.expr4 = false;
                 let val = lw.fit(val, ty);
                 lw.b.write(Place::Var(v), val, WriteKind::Blocking);
             }
@@ -800,5 +1106,37 @@ fn lower_conns<'d>(
         let conn = def.bodies.push(body);
         out.push(PortBinding::Connect { port, conn });
     }
+    // Interface ports: each alias variable aliases the connected interface's variable.
+    for ifc in &cinfo.ifaces {
+        let targets: HashMap<String, usize> = child
+            .sym
+            .instance_port_connections()
+            .find(|pc| pc.port().name() == ifc.name)
+            .and_then(|pc| pc.iface_conn().0)
+            .map(iface_targets)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(k, x)| Some((k, cx.tree.by_sym.get(&x.id()).copied()?)))
+            .collect();
+        for (port, key, member) in &ifc.members {
+            let target = targets.get(key).and_then(|&t| {
+                let v = *cx.all[cx.tree.def[t]].var_by_name.get(member)?;
+                let path = cx.tree.rel_path(cx.info().rep_inst, t)?;
+                Some(carc_ir::HierPlace { path, var: v })
+            });
+            out.push(match target {
+                Some(target) => PortBinding::Alias {
+                    port: *port,
+                    target,
+                },
+                None => PortBinding::Unconnected { port: *port },
+            });
+        }
+    }
+    out.sort_by_key(|b| match b {
+        PortBinding::Connect { port, .. }
+        | PortBinding::Alias { port, .. }
+        | PortBinding::Unconnected { port } => port.index(),
+    });
     out
 }

@@ -1,0 +1,12 @@
+one-statement fork
+t=3 b
+t=5 a
+t=5 join a=1 b=2
+t=7 fast
+t=7 after join_any
+t=7 after join_none
+t=11 none1
+t=13 none2
+t=15 slow
+t=27 end
+- fork_join.sv:22: Verilog $finish

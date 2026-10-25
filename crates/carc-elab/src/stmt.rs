@@ -18,7 +18,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     /// `assign lhs = rhs;`
     pub(crate) fn cont_assign(&mut self, a: Expression<'d>) {
         if let Some(ty) = self.expr_ty(a) {
+            self.expr4 = self.cx.mode.nets4;
             self.assign_expr(a, ty);
+            self.expr4 = false;
         }
     }
 
@@ -66,16 +68,28 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 if let Some(k) = s.block_kind()
                     && k != sv_lang::StatementBlockKind::Sequential
                 {
-                    self.unsup(s.source_range(), "fork/join");
+                    self.fork(s, k);
                     return;
                 }
+                let named = s.block_symbol().filter(|b| !b.name().is_empty());
                 if let Some(blk) = s.block_symbol() {
                     self.block_inits(blk);
                 }
+                let exit = named.map(|b| {
+                    let x = self.b.new_block();
+                    self.named_blocks.push((b.id(), x, has_fork(s)));
+                    x
+                });
                 for c in s.statements() {
                     self.stmt(c);
                 }
+                if let Some(x) = exit {
+                    self.named_blocks.pop();
+                    self.b.jump(x);
+                    self.b.switch_to(x);
+                }
             }
+            SK::Disable => self.disable(s),
             SK::ExpressionStatement => {
                 if let Some(e) = s.expr() {
                     self.expr(e);
@@ -133,8 +147,110 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.dead_block();
             }
             SK::Timed => self.timed(s),
+            SK::EventTrigger => self.event_trigger(s),
             k => self.unsup(s.source_range(), &format!("{k:?} statement")),
         }
+    }
+
+    /// `disable name`: leaving an enclosing named block or the current subroutine is a jump.
+    fn disable(&mut self, s: Statement<'d>) {
+        let sp = s.source_range();
+        let Some(sym) = s.disable_target().and_then(|t| t.referenced_symbol()) else {
+            self.unsup(sp, "disable target");
+            return;
+        };
+        let id = sym.id();
+        if let Some(&(_, x, forks)) = self.named_blocks.iter().rev().find(|(b, ..)| *b == id) {
+            if forks {
+                // The interpreter's `Disable(ForkChildren)` does not advance to a successor
+                // block, so killing the processes the block forked cannot be expressed yet.
+                self.unsup(sp, "disable of a block that forks");
+                return;
+            }
+            self.b.jump(x);
+            self.dead_block();
+        } else if self.func_sym == Some(id)
+            && let Some(x) = self.exit_blk
+        {
+            self.b.jump(x);
+            self.dead_block();
+        } else {
+            self.unsup(sp, "disable of a block outside the current thread");
+        }
+    }
+
+    /// `-> ev` / `->> ev`. `Statement::expr()` is empty for these (BR-elab-4); the target is the
+    /// expression child of the statement's semantic node.
+    fn event_trigger(&mut self, s: Statement<'d>) {
+        let sp = s.source_range();
+        if s.timing_control().is_some() {
+            self.unsup(sp, "event trigger with a delay");
+            return;
+        }
+        let Some(target) = s
+            .as_sem_node()
+            .children()
+            .into_iter()
+            .find_map(|n| n.as_expression())
+        else {
+            self.unsup(sp, "event trigger without a target");
+            return;
+        };
+        let Some((pl, _)) = self.place(target) else {
+            self.unsup(sp, "event trigger target");
+            return;
+        };
+        let vt = self.b.types().void();
+        self.set_loc(sp);
+        let op = if s.is_nonblocking_trigger() == Some(true) {
+            carc_ir::Op::NbTrigger(pl)
+        } else {
+            carc_ir::Op::Trigger(pl)
+        };
+        self.b.emit(vt, op);
+    }
+
+    /// `fork ... join*`: each statement of the block is a child thread starting in its own block
+    /// and ending by jumping to the resume block (the interpreter treats reaching it as the end
+    /// of the child). Variables declared in the block are initialised by the parent first.
+    fn fork(&mut self, s: Statement<'d>, kind: sv_lang::StatementBlockKind) {
+        use sv_lang::StatementBlockKind as K;
+        let join = match kind {
+            K::JoinAny => carc_ir::JoinKind::JoinAny,
+            K::JoinNone => carc_ir::JoinKind::JoinNone,
+            _ => carc_ir::JoinKind::Join,
+        };
+        if let Some(blk) = s.block_symbol() {
+            self.block_inits(blk);
+        }
+        let mut kids: Vec<Statement<'d>> = Vec::new();
+        for c in s.statements() {
+            if c.kind() == SK::List {
+                kids.extend(c.statements());
+            } else {
+                kids.push(c);
+            }
+        }
+        kids.retain(|c| !matches!(c.kind(), SK::Empty | SK::VariableDeclaration));
+        if kids.is_empty() {
+            return;
+        }
+        let resume = self.b.new_block();
+        let branches: Vec<_> = kids.iter().map(|_| self.b.new_block()).collect();
+        self.b.terminate(Terminator::Fork {
+            branches: branches.clone(),
+            join,
+            resume,
+        });
+        // A child thread cannot jump out to a block of its parent.
+        let outer = std::mem::take(&mut self.named_blocks);
+        for (c, bb) in kids.into_iter().zip(branches) {
+            self.b.switch_to(bb);
+            self.stmt(c);
+            self.b.jump(resume);
+        }
+        self.named_blocks = outer;
+        self.b.switch_to(resume);
     }
 
     fn timed(&mut self, s: Statement<'d>) {
@@ -216,6 +332,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             Some(UniquePriorityCheck::Priority) => UniqPrio::Priority,
             _ => UniqPrio::None,
         };
+        let subj = self.peel_widening(subj);
         let sv = self.expr(subj);
         if self.bi(sv).is_none() {
             self.unsup(sp, "case on a non-integral value");
@@ -224,6 +341,44 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let join = self.b.new_block();
         let mut cases = Vec::new();
         let mut arms = Vec::new();
+        // Subject and items are compared at their common width, signed only if all are signed.
+        let mut sv = sv;
+        let mut common = None;
+        if mode != CaseMode::Inside {
+            let mut w = self.b.info(sv).width;
+            let mut sg = self.b.info(sv).signed;
+            let mut fs = self.b.info(sv).four_state;
+            let mut any = false;
+            for it in s.case_items() {
+                for e in it.expressions() {
+                    let e = self.peel_widening(e);
+                    if let Some(t) = self.expr_ty(e)
+                        && let Some(i) = self.b.types().bits_info(t)
+                    {
+                        w = w.max(i.width);
+                        sg &= i.signed;
+                        fs |= i.four_state;
+                        any = true;
+                    }
+                }
+            }
+            if any {
+                let t = self.b.types().bits(w, sg, fs);
+                sv = self.convert_as(sv, t);
+                common = Some(t);
+            }
+        }
+        // Items that call subroutines must be evaluated in order, each at most once, until one
+        // matches (a `Switch` evaluates every item first).
+        if mode == CaseMode::Case
+            && check == UniqPrio::None
+            && s.case_items()
+                .iter()
+                .any(|it| it.expressions().iter().any(|e| has_call(*e)))
+        {
+            self.case_lazy(s, sv, common);
+            return;
+        }
         for it in s.case_items() {
             let mut items = Vec::new();
             for e in it.expressions() {
@@ -237,7 +392,23 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     self.unsup(e.source_range(), "case range form");
                     return;
                 }
-                let v = self.expr(e);
+                let mut v = if common.is_some() {
+                    let e = self.peel_widening(e);
+                    self.expr_wild(e)
+                } else {
+                    self.expr_wild(e)
+                };
+                if let Some(t) = common
+                    && self.is_bits(self.b.ty(v))
+                {
+                    // Keep the item's own four-state-ness: wildcard bits must survive.
+                    let (vf, ti) = (self.b.info(v).four_state, self.b.types().bits_info(t));
+                    let t = match ti {
+                        Some(ti) => self.b.types().bits(ti.width, ti.signed, vf),
+                        None => t,
+                    };
+                    v = self.convert_as(v, t);
+                }
                 items.push(CaseItem::Value(v));
             }
             let blk = self.b.new_block();
@@ -264,6 +435,84 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         if let Some(d) = s.default_case() {
             self.b.switch_to(default);
             self.stmt(d);
+            self.b.jump(join);
+        }
+        self.b.switch_to(join);
+    }
+
+    /// slang widens case subjects and items to a common type, sign-extending signed operands even
+    /// when that type is unsigned; the LRM extends by the propagated type's signedness. Look
+    /// through such a widening so the case can be sized by its own rule.
+    fn peel_widening(&mut self, e: Expression<'d>) -> Expression<'d> {
+        if e.kind() != EK::Conversion {
+            return e;
+        }
+        let ops = e.operands();
+        let [inner] = ops.as_slice() else { return e };
+        let (Some(to), Some(from)) = (self.expr_ty(e), self.expr_ty(*inner)) else {
+            return e;
+        };
+        match (self.b.types().bits_info(to), self.b.types().bits_info(from)) {
+            (Some(t), Some(f)) if f.signed && !t.signed && f.width < t.width => *inner,
+            _ => e,
+        }
+    }
+
+    /// Extend `v` to `t` using the signedness of `t` (not of `v`) to pick sign/zero extension.
+    fn convert_as(&mut self, v: ValueId, t: carc_ir::TypeId) -> ValueId {
+        let (vi, ti) = (self.b.info(v), self.b.types().bits_info(t));
+        let v = match ti {
+            Some(ti) if vi.signed != ti.signed && ti.width > vi.width => {
+                self.b.cast(v, ti.signed, vi.four_state)
+            }
+            _ => v,
+        };
+        self.convert(v, t)
+    }
+
+    /// A plain `case` whose items have side effects: a chain of equality tests.
+    fn case_lazy(&mut self, s: Statement<'d>, sv: ValueId, common: Option<carc_ir::TypeId>) {
+        let join = self.b.new_block();
+        let mut arms = Vec::new();
+        for it in s.case_items() {
+            let arm = self.b.new_block();
+            for e in it.expressions() {
+                if e.kind() == EK::ValueRange {
+                    self.unsup(e.source_range(), "case range form");
+                    return;
+                }
+                let e = self.peel_widening(e);
+                let mut v = self.expr_wild(e);
+                if let Some(t) = common
+                    && self.is_bits(self.b.ty(v))
+                {
+                    let vf = self.b.info(v).four_state;
+                    if let Some(ti) = self.b.types().bits_info(t) {
+                        let t = self.b.types().bits(ti.width, ti.signed, vf);
+                        v = self.convert_as(v, t);
+                    }
+                }
+                let (si, vi) = (self.b.info(sv), self.b.info(v));
+                let t = self.b.types().bits(
+                    si.width.max(vi.width),
+                    si.signed && vi.signed,
+                    si.four_state || vi.four_state,
+                );
+                let (a, b) = (self.convert_as(sv, t), self.convert_as(v, t));
+                let eq = self.b.bin(BinOp::CaseEq, a, b);
+                let next = self.b.new_block();
+                self.b.branch(eq, arm, next);
+                self.b.switch_to(next);
+            }
+            arms.push((arm, it.stmt()));
+        }
+        if let Some(d) = s.default_case() {
+            self.stmt(d);
+        }
+        self.b.jump(join);
+        for (blk, st) in arms {
+            self.b.switch_to(blk);
+            self.stmt(st);
             self.b.jump(join);
         }
         self.b.switch_to(join);
@@ -371,4 +620,20 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.b.write(Place::Local(l), v, WriteKind::Blocking);
         self.loop_shape(None, None, body, false, Some((l, t)));
     }
+}
+
+/// True if evaluating `e` calls a subroutine (so it may have side effects).
+fn has_call(e: Expression<'_>) -> bool {
+    e.kind() == EK::Call || e.operands().iter().any(|o| has_call(*o))
+}
+
+/// True if `s` contains a `fork`.
+fn has_fork(s: Statement<'_>) -> bool {
+    if s.kind() == SK::Block && s.block_kind() != Some(sv_lang::StatementBlockKind::Sequential) {
+        return true;
+    }
+    s.as_sem_node()
+        .children()
+        .into_iter()
+        .any(|n| n.as_statement().is_some_and(has_fork))
 }

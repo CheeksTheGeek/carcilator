@@ -1,0 +1,5 @@
+e at 1 n=1
+f at 2
+e at 3 n=2
+n=2
+- event_trigger.sv:11: Verilog $finish

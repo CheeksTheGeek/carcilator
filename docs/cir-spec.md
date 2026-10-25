@@ -102,8 +102,14 @@ Interned (`TypeId`), shared by all definitions:
 | `Enum` | base `Bits`, items `(name, Const)` | values for `%p`/`.name()`; arithmetic uses the base |
 | `Void`, `Null` | | |
 
-`four_state` comes from slang (`logic`/`reg`/nets are four-state, `bit`/`int` two-state). The `--two-state`
-default lowering (design-v2 §3.2) is a pass that rewrites types and ops. It is not a front-end decision.
+`four_state` is decided by elaboration. With `--four-state` it comes from slang (`logic`/`reg`/nets are
+four-state, `bit`/`int` two-state). By default (Verilator's model) elaboration lowers every type to two-state
+and replaces X/Z bits of literals by 0 (1 with `--x-assign 1`), except in wildcard positions (case items,
+`===`/`!==`/`==?`/`!=?` and `inside` operands), which keep their four-state constants. A design with a Z
+literal, `tri*` net or `inout` port is elaborated a second time with four-state nets and `inout` ports so
+that Z survives resolution; reads cast to two-state. `Definition.four_state` records which mode produced a
+definition (printed as the `two-state` suffix). DPI signatures must keep their declared four-state types when
+elaboration lowers them (the ABI differs: `svLogicVecVal` vs `svBitVecVal`).
 
 ## 4. Bodies (SSA CFG)
 

@@ -1,23 +1,19 @@
 design timescale=1ps/1ps
-  t0 = bits<1,u,4s>
-  t1 = bits<8,u,4s>
-  t2 = bits<16,u,4s>
-  t3 = bits<40,u,4s>
-  t4 = bits<4,u,4s>
+  t0 = bits<1,u,2s>
+  t1 = bits<8,u,2s>
+  t2 = bits<16,u,2s>
+  t3 = bits<40,u,2s>
+  t4 = bits<4,u,2s>
   t5 = unpacked<t4,[0:3]>
-  t6 = bits<32,s,4s>
-  t7 = bits<17,u,4s>
-  t8 = bits<9,u,4s>
-  t9 = bits<41,u,4s>
-  t10 = bits<32,s,2s>
-  t11 = void
-  t12 = bits<64,u,2s>
-  t13 = bits<64,s,2s>
-  t14 = bits<1,u,2s>
-  t15 = bits<64,u,4s>
-  t16 = bits<8,u,2s>
-  t17 = bits<32,u,2s>
-def0 hier module unit=1ps prec=1ps
+  t6 = bits<32,s,2s>
+  t7 = bits<17,u,2s>
+  t8 = bits<9,u,2s>
+  t9 = bits<41,u,2s>
+  t10 = void
+  t11 = bits<64,u,2s>
+  t12 = bits<64,s,2s>
+  t13 = bits<32,u,2s>
+def0 hier module unit=1ps prec=1ps two-state
   v0 clk : t0 var(static) init=body0
   v1 rst : t0 var(static) init=body1
   v2 d8 : t1 var(static)
@@ -54,7 +50,7 @@ def0 hier module unit=1ps prec=1ps
   body2: entry=bb0
     bb0:
       %0 : t1 = read v2
-      %1 : t10 = const 32'sh00000000
+      %1 : t6 = const 32'sh00000000
       %2 : t4 = extract %0, %1, 4
       %3 : t4 = const 4'h0
       %4 : t4 = add %2, %3
@@ -69,7 +65,7 @@ def0 hier module unit=1ps prec=1ps
   body4: entry=bb0
     bb0:
       %0 : t1 = read v2
-      %1 : t10 = const 32'sh00000000
+      %1 : t6 = const 32'sh00000000
       %2 : t4 = extract %0, %1, 4
       %3 : t4 = const 4'h1
       %4 : t4 = add %2, %3
@@ -84,7 +80,7 @@ def0 hier module unit=1ps prec=1ps
   body6: entry=bb0
     bb0:
       %0 : t1 = read v2
-      %1 : t10 = const 32'sh00000000
+      %1 : t6 = const 32'sh00000000
       %2 : t4 = extract %0, %1, 4
       %3 : t4 = const 4'h2
       %4 : t4 = add %2, %3
@@ -99,7 +95,7 @@ def0 hier module unit=1ps prec=1ps
   body8: entry=bb0
     bb0:
       %0 : t1 = read v2
-      %1 : t10 = const 32'sh00000000
+      %1 : t6 = const 32'sh00000000
       %2 : t4 = extract %0, %1, 4
       %3 : t4 = const 4'h3
       %4 : t4 = add %2, %3
@@ -113,9 +109,9 @@ def0 hier module unit=1ps prec=1ps
       return
   body10: entry=bb0
     bb0:
-      %0 : t10 = const 32'sh00000005
-      %1 : t13 = sext %0
-      %2 : t12 = cast %1
+      %0 : t6 = const 32'sh00000005
+      %1 : t12 = sext %0
+      %2 : t11 = cast %1
       delay %2 -> bb1
     bb1:
       %3 : t0 = read v0
@@ -123,56 +119,56 @@ def0 hier module unit=1ps prec=1ps
       write[blocking] v0, %4
       return
   body11: entry=bb0
-    loc0 repeat : t13
+    loc0 repeat : t12
     bb0:
       %0 : t1 = const 8'h07
       write[blocking] v2, %0
-      %2 : t10 = const 32'sh0000000c
-      %3 : t13 = sext %2
-      %4 : t12 = cast %3
+      %2 : t6 = const 32'sh0000000c
+      %3 : t12 = sext %2
+      %4 : t11 = cast %3
       delay %4 -> bb1
     bb1:
       %5 : t0 = const 1'h0
       write[blocking] v1, %5
-      %7 : t10 = const 32'sh0000000a
-      %8 : t13 = sext %7
+      %7 : t6 = const 32'sh0000000a
+      %8 : t12 = sext %7
       write[blocking] loc0, %8
       jump bb2
     bb2:
-      %10 : t13 = read loc0
-      %11 : t13 = const 64'sh0000000000000000
-      %12 : t14 = gt %10, %11
+      %10 : t12 = read loc0
+      %11 : t12 = const 64'sh0000000000000000
+      %12 : t0 = gt %10, %11
       br %12, bb3, bb5
     bb3:
       wait [posedge v0] -> bb6
     bb4:
-      %33 : t13 = read loc0
-      %34 : t13 = const 64'sh0000000000000001
-      %35 : t13 = sub %33, %34
+      %33 : t12 = read loc0
+      %34 : t12 = const 64'sh0000000000000001
+      %35 : t12 = sub %33, %34
       write[blocking] loc0, %35
       jump bb2
     bb5:
-      %37 : t11 = syscall finish(1)()
+      %37 : t10 = syscall finish(1)()
       return
     bb6:
-      %13 : t10 = const 32'sh00000001
-      %14 : t13 = sext %13
-      %15 : t12 = cast %14
+      %13 : t6 = const 32'sh00000001
+      %14 : t12 = sext %13
+      %15 : t11 = cast %14
       delay %15 -> bb7
     bb7:
-      %16 : t15 = syscall time()
+      %16 : t11 = syscall time()
       %17 : t2 = read v3
       %18 : t1 = read v4
       %19 : t3 = read v5
-      %20 : t10 = const 32'sh00000000
+      %20 : t6 = const 32'sh00000000
       %21 : t4 = read v6[%20]
-      %22 : t10 = const 32'sh00000001
+      %22 : t6 = const 32'sh00000001
       %23 : t4 = read v6[%22]
-      %24 : t10 = const 32'sh00000002
+      %24 : t6 = const 32'sh00000002
       %25 : t4 = read v6[%24]
-      %26 : t10 = const 32'sh00000003
+      %26 : t6 = const 32'sh00000003
       %27 : t4 = read v6[%26]
-      %28 : t11 = syscall display("t=%0t q16=%0d q8=%0d q40=%0d gv=%h%h%h%h")(%16, %17, %18, %19, %21, %23, %25, %27)
+      %28 : t10 = syscall display("t=%0t q16=%0d q8=%0d q40=%0d gv=%h%h%h%h")(%16, %17, %18, %19, %21, %23, %25, %27)
       %29 : t1 = read v2
       %30 : t1 = const 8'h1d
       %31 : t1 = add %29, %30
@@ -191,7 +187,7 @@ def0 hier module unit=1ps prec=1ps
   body14: entry=bb0
     bb0:
       %0 : t2 = const 16'h0003
-      %1 : t16 = const 8'h00
+      %1 : t1 = const 8'h00
       %2 : t1 = read v2
       %3 : t2 = concat %1, %2
       %4 : t2 = mul %0, %3
@@ -234,7 +230,7 @@ def0 hier module unit=1ps prec=1ps
       return
   body22: entry=bb0
     bb0:
-      %0 : t17 = const 32'h00000000
+      %0 : t13 = const 32'h00000000
       %1 : t1 = read v2
       %2 : t3 = concat %0, %1
       write[blocking] up0.c2.v3, %2
@@ -244,7 +240,7 @@ def0 hier module unit=1ps prec=1ps
       %0 : t3 = read up0.c2.v4
       write[blocking] v5, %0
       return
-def1 acc module unit=1ps prec=1ps
+def1 acc module unit=1ps prec=1ps two-state
   v0 W : t6 param(32'sh00000010)
   v1 clk : t0 port(input)
   v2 rst : t0 port(input)
@@ -264,7 +260,7 @@ def1 acc module unit=1ps prec=1ps
       return
     bb3:
       %3 : t7 = read v5
-      %4 : t10 = const 32'sh00000000
+      %4 : t6 = const 32'sh00000000
       %5 : t2 = extract %3, %4, 16
       write[nba] v4, %5
       jump bb2
@@ -283,7 +279,7 @@ def1 acc module unit=1ps prec=1ps
       %0 : t7 = read up0.c0.v3
       write[blocking] v5, %0
       return
-def2 adder module unit=1ps prec=1ps
+def2 adder module unit=1ps prec=1ps two-state
   v0 W : t6 param(32'sh00000010)
   v1 a : t2 port(input)
   v2 b : t2 port(input)
@@ -298,7 +294,7 @@ def2 adder module unit=1ps prec=1ps
       %4 : t7 = add %1, %3
       write[blocking] v3, %4
       return
-def3 acc module unit=1ps prec=1ps
+def3 acc module unit=1ps prec=1ps two-state
   v0 W : t6 param(32'sh00000008)
   v1 clk : t0 port(input)
   v2 rst : t0 port(input)
@@ -318,7 +314,7 @@ def3 acc module unit=1ps prec=1ps
       return
     bb3:
       %3 : t8 = read v5
-      %4 : t10 = const 32'sh00000000
+      %4 : t6 = const 32'sh00000000
       %5 : t1 = extract %3, %4, 8
       write[nba] v4, %5
       jump bb2
@@ -337,7 +333,7 @@ def3 acc module unit=1ps prec=1ps
       %0 : t8 = read up0.c0.v3
       write[blocking] v5, %0
       return
-def4 adder module unit=1ps prec=1ps
+def4 adder module unit=1ps prec=1ps two-state
   v0 W : t6 param(32'sh00000008)
   v1 a : t1 port(input)
   v2 b : t1 port(input)
@@ -352,7 +348,7 @@ def4 adder module unit=1ps prec=1ps
       %4 : t8 = add %1, %3
       write[blocking] v3, %4
       return
-def5 acc module unit=1ps prec=1ps
+def5 acc module unit=1ps prec=1ps two-state
   v0 W : t6 param(32'sh00000028)
   v1 clk : t0 port(input)
   v2 rst : t0 port(input)
@@ -372,7 +368,7 @@ def5 acc module unit=1ps prec=1ps
       return
     bb3:
       %3 : t9 = read v5
-      %4 : t10 = const 32'sh00000000
+      %4 : t6 = const 32'sh00000000
       %5 : t3 = extract %3, %4, 40
       write[nba] v4, %5
       jump bb2
@@ -391,7 +387,7 @@ def5 acc module unit=1ps prec=1ps
       %0 : t9 = read up0.c0.v3
       write[blocking] v5, %0
       return
-def6 adder module unit=1ps prec=1ps
+def6 adder module unit=1ps prec=1ps two-state
   v0 W : t6 param(32'sh00000028)
   v1 a : t3 port(input)
   v2 b : t3 port(input)

@@ -1,23 +1,19 @@
 design timescale=1ps/1ps
-  t0 = bits<8,u,4s>
-  t1 = bits<16,u,4s>
-  t2 = bits<32,u,4s>
-  t3 = bits<64,u,4s>
-  t4 = bits<96,u,4s>
-  t5 = bits<8,s,4s>
-  t6 = bits<32,s,4s>
-  t7 = bits<64,s,4s>
-  t8 = bits<3,u,4s>
-  t9 = bits<1,u,4s>
+  t0 = bits<8,u,2s>
+  t1 = bits<16,u,2s>
+  t2 = bits<32,u,2s>
+  t3 = bits<64,u,2s>
+  t4 = bits<96,u,2s>
+  t5 = bits<8,s,2s>
+  t6 = bits<32,s,2s>
+  t7 = bits<64,s,2s>
+  t8 = bits<3,u,2s>
+  t9 = bits<1,u,2s>
   t10 = real
   t11 = string
-  t12 = bits<40,u,4s>
+  t12 = bits<40,u,2s>
   t13 = void
-  t14 = bits<8,u,2s>
-  t15 = bits<32,s,2s>
-  t16 = bits<64,u,2s>
-  t17 = bits<64,s,2s>
-def0 display_all module unit=1ps prec=1ps
+def0 display_all module unit=1ps prec=1ps two-state
   v0 b8 : t0 var(static) init=body0
   v1 b16 : t1 var(static) init=body1
   v2 b32 : t2 var(static) init=body2
@@ -121,9 +117,9 @@ def0 display_all module unit=1ps prec=1ps
       %27 : t0 = read v0
       %28 : t8 = read v8
       %29 : t13 = syscall display("b: %b|%0b|%b|%8b")(%25, %26, %27, %28)
-      %30 : t14 = const 8'h48
-      %31 : t14 = const 8'h69
-      %32 : t14 = const 8'h21
+      %30 : t0 = const 8'h48
+      %31 : t0 = const 8'h69
+      %32 : t0 = const 8'h21
       %33 : t13 = syscall display("c: %c%c%c")(%30, %31, %32)
       %34 : t11 = read v12
       %35 : t11 = read v12
@@ -133,7 +129,7 @@ def0 display_all module unit=1ps prec=1ps
       %39 : t12 = read v13
       %40 : t12 = read v13
       %41 : t12 = read v13
-      %42 : t15 = const 32'sh00000000
+      %42 : t6 = const 32'sh00000000
       %43 : t0 = extract %41, %42, 8
       %44 : t13 = syscall display("vs: %s|%0s|%0d")(%39, %40, %43)
       %45 : t10 = read v10
@@ -175,14 +171,14 @@ def0 display_all module unit=1ps prec=1ps
       %81 : t9 = read v9
       %82 : t13 = syscall display("1bit: %b %d %h %o")(%78, %79, %80, %81)
       %83 : t13 = syscall write("write no newline|")()
-      %84 : t15 = const 32'sh0000002a
+      %84 : t6 = const 32'sh0000002a
       %85 : t13 = syscall write("second|%0d\n")(%84)
       %86 : t13 = syscall display("")()
-      %87 : t15 = const 32'sh00000007
+      %87 : t6 = const 32'sh00000007
       %88 : t13 = syscall display("tail %0d")(%87)
-      %89 : t15 = const 32'sh00000007
-      %90 : t17 = sext %89
-      %91 : t16 = cast %90
+      %89 : t6 = const 32'sh00000007
+      %90 : t7 = sext %89
+      %91 : t3 = cast %90
       delay %91 -> bb1
     bb1:
       %92 : t3 = syscall time()

@@ -1,0 +1,5 @@
+i=0
+i=1
+tk reached 1
+after
+- disable_block.sv:16: Verilog $finish

@@ -1,0 +1,2 @@
+f1=120 f2=720
+- recursive_static.sv:21: Verilog $finish

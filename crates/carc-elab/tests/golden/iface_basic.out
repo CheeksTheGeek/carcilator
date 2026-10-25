@@ -1,0 +1,4 @@
+s1=14 s2=19 link1=4 link2=9
+s1=20 s2=19 valid=1
+after poke: s2=10
+- iface_basic.sv:38: Verilog $finish

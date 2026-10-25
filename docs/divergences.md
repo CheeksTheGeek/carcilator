@@ -56,6 +56,13 @@
 | `%m` | instance path only (e.g. `tb.dut`) | same | recorded because the LRM prints the full hierarchical name including the scope kind |
 | Process wake order in one time step; NBA race resolution (`x <= x+3` vs `x <= y` in two always blocks) | decided by V3Order's rank graph | LRM-arbitrary; `RtOptions.wake_verilator_order` (on for the driver) wakes resumed coroutine threads first, then static `always @(...)` blocks last-defined first | a heuristic fitted to `pipeline3` and `arrays_nba`, not a port of V3Order |
 | Source locations of variables, instances, processes | real | line 0 (`SrcLoc::NONE`) | sv-lang has no Symbol location accessor yet; expression and statement locations are real |
+| Value model | two-state by default: X/Z literal bits are 0 (V3Unknown `--x-assign fast`), uninitialised is 0, `$isunknown` is 0, X conditions are false, `===` against a literal with X/Z is constant false | same by default (`--x-assign 1` makes literal X/Z bits 1; `unique` is treated as 0). `--four-state` (carcilator-only) selects the LRM model with `x-initial` X unless `--x-initial 0/fast`, and ignores `--x-assign` | Verilator's observable model; LRM mode kept for design checking |
+| Tri-state nets | a net with `tri`/`tri0`/`tri1`/`trireg` keyword, an inout port, or a `z` literal keeps four-state storage through resolution (V3Tristate); conflicting drivers resolve oddly (two enabled drivers `0011` and `1100` read `1111`: bitwise OR) | design re-elaborated with four-state nets and four-state driver expressions; resolution per LRM 28.12 (conflict is X, which reads 0 in two-state); `tri1`/`tri0` pull values and `z` on an undriven net match. `inout`/`ref` port connections are still unsupported | Verilator's conflict result is an implementation artifact of its tristate-to-mux pass |
+| Parameter with X/Z | `parameter P = 4'bx01z` displays `x01z` when read directly, but a variable initialised from it reads 0 where X/Z were | parameters are stored two-state (X/Z bits 0) in the default mode | rare; value model above |
+| All-constant `$display` arguments | constant-folded in four-state (`$display("%b", 4'bx01z+4'd1)` prints `xxxx`, `~4'bx01x` prints `x10x`), while the same expression on a variable prints the two-state value | two-state value always | a Verilator constant-folding artifact, not a model |
+| Variable assigned a Z literal and read elsewhere | V3Tristate turns it into an enable/out pair whose out is never driven procedurally, so it reads 0 (`u = 4'bx01z; v = u` gives `u=0000`, but 0010 if u is only displayed) | the literal with Z bits becomes 0 (`0010`) | tristate-conversion quirk |
+| Out-of-range non-constant index (`m[5]` on 4 entries, `sel[i]`) | power-of-two sizes wrap the index (`m[5]` reads `m[1]`, a write hits `m[1]`) | LRM: read 0 (two-state), write ignored | out-of-range is undefined behaviour in the reference |
+| Multiple Z drivers on one net | resolved | not yet resolved: the last writer wins (net resolution is unimplemented in elaboration) | not yet lowered |
 | `--interp` with a hand-written C++ harness (`--exe` without `--binary`/`--main`) | builds and links | `%Error-UNSUPPORTED` | the interpreter has no generated C++ model class |
 | fork/join, streaming operators, `iff` event guards, pattern-matching `if`, `inout`/`ref` port connections, `$displayb/h/o` | supported | `%Error-UNSUPPORTED` with location | not yet lowered |
 
@@ -93,3 +100,12 @@
 | Embedded design | none (all code is generated) | the optimised CIR is embedded as a postcard blob; the binary links `carc-interp` through `carc-codegen-rt` | needed by the reused scheduler; a standalone generated runtime is not done |
 | Native subset | every operation compiled | two-state vectors of at most 64 bits compile to `u64` Rust (semantics = `carc_interp::pure::eval` on known operands); four-state, wide, Div/Mod/Pow/WildEq, memories and calls delegate to the interpreter's implementation of the op | four-state and wide native code is future work; speedup today is small (see lane report) |
 | `carc-ir` serde | n/a | all CIR types derive Serialize/Deserialize | the blob embedding |
+
+## elab (lane v2-elab2)
+
+- Recursive static subroutines that cannot suspend get per-call argument storage (Verilator
+  behaviour; the LRM's static storage would share arguments between recursion levels).
+- Two-state default: a conditional (`?:`) case item containing `x`/`z` bits loses them
+  (t_case_cond_item regressed; Verilator expands conditional case items).
+- `disable` of a named block that forks, or of another thread's block/task, is unsupported
+  (the interpreter's `Disable(ForkChildren)` has no successor block and hangs).

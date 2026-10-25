@@ -1,22 +1,20 @@
 design timescale=1ps/1ps
-  t0 = bits<128,u,4s>
-  t1 = bits<96,u,4s>
-  t2 = bits<65,u,4s>
-  t3 = bits<128,s,4s>
-  t4 = bits<8,u,4s>
-  t5 = bits<32,u,4s>
-  t6 = bits<32,s,4s>
-  t7 = bits<1,u,4s>
-  t8 = bits<32,s,2s>
-  t9 = bits<64,u,2s>
-  t10 = bits<64,s,2s>
-  t11 = void
-  t12 = bits<8,s,4s>
-  t13 = bits<64,u,4s>
-  t14 = bits<7,u,4s>
-  t15 = bits<127,u,4s>
-  t16 = bits<95,u,4s>
-def0 wide_shift module unit=1ps prec=1ps
+  t0 = bits<128,u,2s>
+  t1 = bits<96,u,2s>
+  t2 = bits<65,u,2s>
+  t3 = bits<128,s,2s>
+  t4 = bits<8,u,2s>
+  t5 = bits<32,u,2s>
+  t6 = bits<32,s,2s>
+  t7 = bits<1,u,2s>
+  t8 = bits<64,u,2s>
+  t9 = bits<64,s,2s>
+  t10 = void
+  t11 = bits<8,s,2s>
+  t12 = bits<7,u,2s>
+  t13 = bits<127,u,2s>
+  t14 = bits<95,u,2s>
+def0 wide_shift module unit=1ps prec=1ps two-state
   v0 w : t0 var(static)
   v1 m : t1 var(static)
   v2 n : t2 var(static)
@@ -37,9 +35,9 @@ def0 wide_shift module unit=1ps prec=1ps
       return %0
   body1: entry=bb0
     bb0:
-      %0 : t8 = const 32'sh00000005
-      %1 : t10 = sext %0
-      %2 : t9 = cast %1
+      %0 : t6 = const 32'sh00000005
+      %1 : t9 = sext %0
+      %2 : t8 = cast %1
       delay %2 -> bb1
     bb1:
       %3 : t7 = read v10
@@ -66,7 +64,7 @@ def0 wide_shift module unit=1ps prec=1ps
       %2 : t6 = mul %0, %1
       %3 : t6 = const 32'sh0000008c
       %4 : t6 = mod %2, %3
-      %5 : t12 = trunc %4
+      %5 : t11 = trunc %4
       %6 : t4 = cast %5
       write[blocking] v7, %6
       %8 : t6 = read v9
@@ -80,14 +78,14 @@ def0 wide_shift module unit=1ps prec=1ps
       write[blocking] v4, %15
       %17 : t4 = read v7
       %18 : t0 = read v4
-      %19 : t11 = syscall display("shl128 amt=%0d %h")(%17, %18)
+      %19 : t10 = syscall display("shl128 amt=%0d %h")(%17, %18)
       %20 : t0 = read v0
       %21 : t4 = read v7
       %22 : t0 = shr %20, %21
       write[blocking] v4, %22
       %24 : t4 = read v7
       %25 : t0 = read v4
-      %26 : t11 = syscall display("shr128 amt=%0d %h")(%24, %25)
+      %26 : t10 = syscall display("shr128 amt=%0d %h")(%24, %25)
       %27 : t3 = read v3
       %28 : t4 = read v7
       %29 : t3 = ashr %27, %28
@@ -95,47 +93,47 @@ def0 wide_shift module unit=1ps prec=1ps
       write[blocking] v4, %30
       %32 : t4 = read v7
       %33 : t0 = read v4
-      %34 : t11 = syscall display("sra128 amt=%0d %h")(%32, %33)
+      %34 : t10 = syscall display("sra128 amt=%0d %h")(%32, %33)
       %35 : t1 = read v1
       %36 : t4 = read v7
       %37 : t1 = shl %35, %36
       write[blocking] v5, %37
       %39 : t4 = read v7
       %40 : t1 = read v5
-      %41 : t11 = syscall display("shl96  amt=%0d %h")(%39, %40)
+      %41 : t10 = syscall display("shl96  amt=%0d %h")(%39, %40)
       %42 : t1 = read v1
       %43 : t4 = read v7
       %44 : t1 = shr %42, %43
       write[blocking] v5, %44
       %46 : t4 = read v7
       %47 : t1 = read v5
-      %48 : t11 = syscall display("shr96  amt=%0d %h")(%46, %47)
+      %48 : t10 = syscall display("shr96  amt=%0d %h")(%46, %47)
       %49 : t2 = read v2
       %50 : t4 = read v7
       %51 : t2 = shl %49, %50
       write[blocking] v6, %51
       %53 : t4 = read v7
       %54 : t2 = read v6
-      %55 : t11 = syscall display("shl65  amt=%0d %h")(%53, %54)
+      %55 : t10 = syscall display("shl65  amt=%0d %h")(%53, %54)
       %56 : t2 = read v2
       %57 : t4 = read v7
       %58 : t2 = shr %56, %57
       write[blocking] v6, %58
       %60 : t4 = read v7
       %61 : t2 = read v6
-      %62 : t11 = syscall display("shr65  amt=%0d %h")(%60, %61)
+      %62 : t10 = syscall display("shr65  amt=%0d %h")(%60, %61)
       %63 : t0 = read v0
       %64 : t5 = read v8
       %65 : t0 = shl %63, %64
       write[blocking] v4, %65
       %67 : t0 = read v4
-      %68 : t11 = syscall display("shl128v %h")(%67)
+      %68 : t10 = syscall display("shl128v %h")(%67)
       %69 : t0 = read v0
-      %70 : t8 = const 32'sh00000000
-      %71 : t13 = extract %69, %70, 64
+      %70 : t6 = const 32'sh00000000
+      %71 : t8 = extract %69, %70, 64
       %72 : t0 = read v0
-      %73 : t8 = const 32'sh00000040
-      %74 : t13 = extract %72, %73, 64
+      %73 : t6 = const 32'sh00000040
+      %74 : t8 = extract %72, %73, 64
       %75 : t0 = concat %71, %74
       %76 : t4 = read v7
       %77 : t5 = zext %76
@@ -144,123 +142,123 @@ def0 wide_shift module unit=1ps prec=1ps
       %80 : t0 = shr %75, %79
       write[blocking] v4, %80
       %82 : t0 = read v4
-      %83 : t11 = syscall display("rot %h")(%82)
+      %83 : t10 = syscall display("rot %h")(%82)
       %84 : t0 = read v0
-      %85 : t8 = const 32'sh00000000
+      %85 : t6 = const 32'sh00000000
       %86 : t5 = extract %84, %85, 32
       %87 : t5 = concat %86
       %88 : t0 = replicate %87, 4
       write[blocking] v4, %88
       %90 : t0 = read v4
-      %91 : t11 = syscall display("rep4 %h")(%90)
+      %91 : t10 = syscall display("rep4 %h")(%90)
       %92 : t1 = read v1
-      %93 : t8 = const 32'sh00000000
+      %93 : t6 = const 32'sh00000000
       %94 : t5 = extract %92, %93, 32
       %95 : t5 = concat %94
       %96 : t1 = replicate %95, 3
       write[blocking] v5, %96
       %98 : t1 = read v5
-      %99 : t11 = syscall display("rep3 %h")(%98)
+      %99 : t10 = syscall display("rep3 %h")(%98)
       %100 : t1 = read v1
       %101 : t0 = read v0
-      %102 : t8 = const 32'sh00000000
+      %102 : t6 = const 32'sh00000000
       %103 : t5 = extract %101, %102, 32
       %104 : t0 = concat %100, %103
       write[blocking] v4, %104
       %106 : t0 = read v4
-      %107 : t11 = syscall display("cat %h")(%106)
+      %107 : t10 = syscall display("cat %h")(%106)
       %108 : t0 = read v0
       %109 : t4 = read v7
-      %110 : t8 = const 32'sh00000000
-      %111 : t14 = extract %109, %110, 7
+      %110 : t6 = const 32'sh00000000
+      %111 : t12 = extract %109, %110, 7
       %112 : t5 = zext %111
       %113 : t6 = cast %112
-      %114 : t8 = const 32'sh00000000
+      %114 : t6 = const 32'sh00000000
       %115 : t6 = sub %113, %114
       %116 : t4 = extract %108, %115, 8
       %117 : t0 = zext %116
       write[blocking] v4, %117
       %119 : t0 = read v4
-      %120 : t8 = const 32'sh00000000
+      %120 : t6 = const 32'sh00000000
       %121 : t4 = extract %119, %120, 8
-      %122 : t11 = syscall display("psel %h")(%121)
+      %122 : t10 = syscall display("psel %h")(%121)
       %123 : t4 = read v7
-      %124 : t8 = const 32'sh00000000
-      %125 : t14 = extract %123, %124, 7
+      %124 : t6 = const 32'sh00000000
+      %125 : t12 = extract %123, %124, 7
       %126 : t5 = zext %125
       %127 : t6 = cast %126
-      %128 : t8 = const 32'sh00000000
+      %128 : t6 = const 32'sh00000000
       %129 : t6 = sub %127, %128
       %130 : t7 = const 1'h1
       write[blocking] v4[%129 .. 1], %130
       %132 : t0 = read v4
-      %133 : t11 = syscall display("bitset %h")(%132)
+      %133 : t10 = syscall display("bitset %h")(%132)
       %134 : t0 = read v0
-      %135 : t8 = const 32'sh00000000
-      %136 : t15 = extract %134, %135, 127
+      %135 : t6 = const 32'sh00000000
+      %136 : t13 = extract %134, %135, 127
       %137 : t0 = read v0
-      %138 : t8 = const 32'sh0000007f
-      %139 : t8 = const 32'sh00000000
-      %140 : t8 = sub %138, %139
+      %138 : t6 = const 32'sh0000007f
+      %139 : t6 = const 32'sh00000000
+      %140 : t6 = sub %138, %139
       %141 : t7 = extract %137, %140, 1
       %142 : t0 = read v0
-      %143 : t8 = const 32'sh00000000
-      %144 : t8 = const 32'sh00000000
-      %145 : t8 = sub %143, %144
+      %143 : t6 = const 32'sh00000000
+      %144 : t6 = const 32'sh00000000
+      %145 : t6 = sub %143, %144
       %146 : t7 = extract %142, %145, 1
       %147 : t7 = xor %141, %146
       %148 : t0 = read v0
-      %149 : t8 = const 32'sh0000003f
-      %150 : t8 = const 32'sh00000000
-      %151 : t8 = sub %149, %150
+      %149 : t6 = const 32'sh0000003f
+      %150 : t6 = const 32'sh00000000
+      %151 : t6 = sub %149, %150
       %152 : t7 = extract %148, %151, 1
       %153 : t7 = xor %147, %152
       %154 : t0 = concat %136, %153
       write[blocking] v0, %154
       %156 : t1 = read v1
-      %157 : t8 = const 32'sh00000000
-      %158 : t16 = extract %156, %157, 95
+      %157 : t6 = const 32'sh00000000
+      %158 : t14 = extract %156, %157, 95
       %159 : t1 = read v1
-      %160 : t8 = const 32'sh0000005f
-      %161 : t8 = const 32'sh00000000
-      %162 : t8 = sub %160, %161
+      %160 : t6 = const 32'sh0000005f
+      %161 : t6 = const 32'sh00000000
+      %162 : t6 = sub %160, %161
       %163 : t7 = extract %159, %162, 1
       %164 : t1 = read v1
-      %165 : t8 = const 32'sh00000028
-      %166 : t8 = const 32'sh00000000
-      %167 : t8 = sub %165, %166
+      %165 : t6 = const 32'sh00000028
+      %166 : t6 = const 32'sh00000000
+      %167 : t6 = sub %165, %166
       %168 : t7 = extract %164, %167, 1
       %169 : t7 = xor %163, %168
       %170 : t1 = concat %158, %169
       write[blocking] v1, %170
       %172 : t2 = read v2
-      %173 : t8 = const 32'sh00000000
-      %174 : t13 = extract %172, %173, 64
+      %173 : t6 = const 32'sh00000000
+      %174 : t8 = extract %172, %173, 64
       %175 : t2 = read v2
-      %176 : t8 = const 32'sh00000040
-      %177 : t8 = const 32'sh00000000
-      %178 : t8 = sub %176, %177
+      %176 : t6 = const 32'sh00000040
+      %177 : t6 = const 32'sh00000000
+      %178 : t6 = sub %176, %177
       %179 : t7 = extract %175, %178, 1
       %180 : t2 = read v2
-      %181 : t8 = const 32'sh00000001
-      %182 : t8 = const 32'sh00000000
-      %183 : t8 = sub %181, %182
+      %181 : t6 = const 32'sh00000001
+      %182 : t6 = const 32'sh00000000
+      %183 : t6 = sub %181, %182
       %184 : t7 = extract %180, %183, 1
       %185 : t7 = xor %179, %184
       %186 : t2 = concat %174, %185
       write[blocking] v2, %186
       %188 : t3 = read v3
-      %189 : t8 = const 32'sh00000000
-      %190 : t15 = extract %188, %189, 127
+      %189 : t6 = const 32'sh00000000
+      %190 : t13 = extract %188, %189, 127
       %191 : t3 = read v3
-      %192 : t8 = const 32'sh0000007f
-      %193 : t8 = const 32'sh00000000
-      %194 : t8 = sub %192, %193
+      %192 : t6 = const 32'sh0000007f
+      %193 : t6 = const 32'sh00000000
+      %194 : t6 = sub %192, %193
       %195 : t7 = extract %191, %194, 1
       %196 : t3 = read v3
-      %197 : t8 = const 32'sh00000005
-      %198 : t8 = const 32'sh00000000
-      %199 : t8 = sub %197, %198
+      %197 : t6 = const 32'sh00000005
+      %198 : t6 = const 32'sh00000000
+      %199 : t6 = sub %197, %198
       %200 : t7 = extract %196, %199, 1
       %201 : t7 = xor %195, %200
       %202 : t0 = concat %190, %201
@@ -279,8 +277,8 @@ def0 wide_shift module unit=1ps prec=1ps
       %213 : t1 = read v1
       %214 : t2 = read v2
       %215 : t3 = read v3
-      %216 : t11 = syscall display("%h %h %h %h")(%212, %213, %214, %215)
-      %217 : t11 = syscall finish(1)()
+      %216 : t10 = syscall display("%h %h %h %h")(%212, %213, %214, %215)
+      %217 : t10 = syscall finish(1)()
       jump bb2
     bb2:
       return

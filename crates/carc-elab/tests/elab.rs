@@ -56,8 +56,12 @@ fn elab_ok(name: &str) -> carc_ir::Design {
 
 /// Run in the interpreter; output normalised like `regen_ref.sh`.
 fn run(name: &str, d: &carc_ir::Design) -> (ExitStatus, String) {
+    run_with(name, d, XInitial::Zero)
+}
+
+fn run_with(name: &str, d: &carc_ir::Design, x_initial: XInitial) -> (ExitStatus, String) {
     let opts = RtOptions {
-        x_initial: XInitial::Zero,
+        x_initial,
         wake_verilator_order: true,
         ..RtOptions::default()
     };
@@ -96,6 +100,198 @@ fn check_golden(name: &str) {
         "{name}: {st:?}"
     );
     assert_eq!(out, read_golden(&format!("{name}.out")), "{name}: output");
+}
+
+#[test]
+fn golden_xstate_two_state() {
+    let d = elab_ok("xstate_two_state");
+    assert!(
+        carc_ir::print(&d).contains("two-state"),
+        "definition not marked two-state"
+    );
+    let (st, out) = run("xstate_two_state", &d);
+    assert!(
+        matches!(st, ExitStatus::Finish | ExitStatus::Quiescent),
+        "{st:?}"
+    );
+    assert_eq!(out, read_golden("xstate_two_state.out"));
+}
+
+#[test]
+fn tristate_single_driver() {
+    let d = elab_ok("tristate_single_driver");
+    let (st, out) = run("tristate_single_driver", &d);
+    assert!(
+        matches!(st, ExitStatus::Finish | ExitStatus::Quiescent),
+        "{st:?}"
+    );
+    assert_eq!(out, read_golden("tristate_single_driver.out"));
+}
+
+/// `--four-state`: the same design gives the LRM's four-state answers (Verilator cannot produce
+/// these, so the expected text is derived from IEEE 1800-2023 clauses 11.4.5, 11.4.6, 12.5, 12.6).
+/// Net resolution needs four-state nets even in the two-state default: a `tri1` net driven with
+/// Z shows its pull-up, and a bus with two enable-gated drivers shows the enabled one.
+#[test]
+fn tristate_pull_and_bus() {
+    for n in ["tristate_pull", "tristate_bus"] {
+        let d = elab_ok(n);
+        let (st, out) = run(n, &d);
+        assert!(
+            matches!(st, ExitStatus::Finish | ExitStatus::Quiescent),
+            "{st:?}"
+        );
+        assert_eq!(out, read_golden(&format!("{n}.out")), "{n}");
+    }
+}
+
+/// Interface ports with modports, a definition shared by two instances connected to different
+/// interface instances, and hierarchical reads and writes through the interface.
+#[test]
+fn iface_basic() {
+    let d = elab_ok("iface_basic");
+    let (st, out) = run("iface_basic", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("iface_basic.out"));
+    assert!(out.contains("link1=4 link2=9"), "{out}");
+}
+
+/// Modport ports named by an expression (`input .a(sig_a)`) read and write the interface member.
+#[test]
+fn iface_modport_expr() {
+    let d = elab_ok("iface_modport_expr");
+    let (st, out) = run("iface_modport_expr", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("iface_modport_expr.out"));
+    assert!(out.contains("All Finished"), "{out}");
+}
+
+/// One module definition instantiated with interfaces of different parameters must not share a
+/// CIR definition (the interface member widths differ).
+#[test]
+fn iface_port_generic_width() {
+    let d = elab_ok("iface_port_generic_width");
+    let (st, out) = run("iface_port_generic_width", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("iface_port_generic_width.out"));
+    assert!(out.contains("All Finished"), "{out}");
+}
+
+/// Unpacked-array parameters become aggregate constants (storage order from the left bound).
+#[test]
+fn param_array_const() {
+    let d = elab_ok("param_array_const");
+    let (st, out) = run("param_array_const", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("param_array_const.out"));
+    assert!(out.contains("up=10 20 30"), "{out}");
+}
+
+/// A two-dimensional array of interfaces connected to an array interface port.
+#[test]
+fn iface_array_port() {
+    let d = elab_ok("iface_array_port");
+    let (st, out) = run("iface_array_port", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("iface_array_port.out"));
+    assert!(out.contains("All Finished"), "{out}");
+}
+
+/// `fork` with `join`, `join_any` and `join_none` resumes the parent at the right time.
+#[test]
+fn fork_join_kinds() {
+    let d = elab_ok("fork_join");
+    let (st, out) = run("fork_join", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("fork_join.out"));
+    assert!(out.contains("after join_any"), "{out}");
+}
+
+/// Recursive static tasks and functions keep per-call arguments (Verilator behaviour).
+#[test]
+fn recursive_static() {
+    let d = elab_ok("recursive_static");
+    let (st, out) = run("recursive_static", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("recursive_static.out"));
+    assert!(out.contains("f1=120 f2=720"), "{out}");
+}
+
+/// Case items with calls are evaluated lazily, in order.
+#[test]
+fn case_impure() {
+    let d = elab_ok("case_impure");
+    let (st, out) = run("case_impure", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("case_impure.out"));
+    assert!(out.contains("10 1\n20 3\n30 3"), "{out}");
+}
+
+/// Case operands are extended by the common type's signedness.
+#[test]
+fn case_signed_width() {
+    let d = elab_ok("case_signed_width");
+    let (st, out) = run("case_signed_width", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("case_signed_width.out"));
+    assert!(out.starts_with("B1\nA2\nB3\nA4"), "{out}");
+}
+
+/// `disable` of an enclosing named block or the current task is a jump.
+#[test]
+fn disable_block() {
+    let d = elab_ok("disable_block");
+    let (st, out) = run("disable_block", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("disable_block.out"));
+    assert!(
+        out.contains("tk reached 1") && !out.contains("not reached"),
+        "{out}"
+    );
+}
+
+/// `->` and `->>` trigger events.
+#[test]
+fn event_trigger() {
+    let d = elab_ok("event_trigger");
+    let (st, out) = run("event_trigger", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("event_trigger.out"));
+    assert!(out.contains("e at 3 n=2"), "{out}");
+}
+
+/// The lazy (impure item) case path sizes operands like the eager one.
+#[test]
+fn case_lazy_signed() {
+    let d = elab_ok("case_lazy_signed");
+    let (st, out) = run("case_lazy_signed", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("case_lazy_signed.out"));
+    assert!(out.starts_with("B\nA2"), "{out}");
+}
+
+#[test]
+fn xstate_four_state_follows_lrm() {
+    let mut diag = Diag::new_buffered();
+    let sd = slang(&design_path("xstate_two_state"));
+    let eo = ElabOptions {
+        four_state: true,
+        ..ElabOptions::default()
+    };
+    let d = elaborate_with(&sd, &mut diag, eo);
+    assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
+    carc_ir::verify(&d).expect("verify");
+    let (st, out) = run_with("xstate_two_state", &d, XInitial::X);
+    assert!(
+        matches!(st, ExitStatus::Finish | ExitStatus::Quiescent),
+        "{st:?}"
+    );
+    assert_eq!(
+        out,
+        "u=x01x v=xxxx\nuninit=xxxx wi=zzzz\nisunk=1\neq3=1 ne3=0\neq=x\nweq=x wne=x\n\
+         casez hit\ncasex miss-or-hit\ncase x miss\nif x false\ntern=xxxx\ndiv=x mod=x\n\
+         r=xxxx\ninside=1\n"
+    );
 }
 
 #[test]
@@ -194,7 +390,14 @@ fn parallel_is_deterministic() {
         let sd = slang(&design_path(name));
         let go = |parallel| {
             let mut diag = Diag::new_buffered();
-            let d = elaborate_with(&sd, &mut diag, ElabOptions { parallel });
+            let d = elaborate_with(
+                &sd,
+                &mut diag,
+                ElabOptions {
+                    parallel,
+                    ..ElabOptions::default()
+                },
+            );
             assert_eq!(diag.error_count(), 0);
             format!("{}\n{:?}", carc_ir::print(&d), d.files)
         };

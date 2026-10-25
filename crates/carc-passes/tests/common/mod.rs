@@ -76,3 +76,17 @@ pub fn strict_count(
     eprintln!("STRICT {pass}/{name}: {n} difference(s)");
     n
 }
+
+/// Tree dumps do not print `AstVar::attrSplitVar`, so the loader cannot recover it; restore
+/// the `/* verilator split_var */` attribute of the named variables from the design source.
+pub fn mark_split_var(ast: &mut Ast, root: NodeId, names: &[&str]) {
+    struct V<'a>(&'a [&'a str]);
+    impl carc_ast::Visitor for V<'_> {
+        fn visit_var(&mut self, ast: &mut Ast, id: NodeId) {
+            if self.0.contains(&ast.var_data(id).name.as_str()) {
+                ast.var_data_mut(id).attr_split_var = true;
+            }
+        }
+    }
+    ast.accept(&mut V(names), root);
+}

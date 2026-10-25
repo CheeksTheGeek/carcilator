@@ -11,6 +11,7 @@ pub use carc_options::options::Options;
 pub use carc_util::Diag;
 
 pub mod v3_active_top;
+pub mod v3_bitblast;
 pub mod v3_clock;
 pub mod v3_const;
 pub mod v3_delayed;

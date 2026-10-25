@@ -16,6 +16,13 @@ impl<'d> Interp<'d> {
         self
     }
 
+    /// The interpreter's storage cell of every variable: `(per instance, per package)`, indexed
+    /// `[inst][var]` / `[pkg][var]`. The scheduler's cell numbering (`carc_analyze::global`) must
+    /// equal it; tests assert that.
+    pub fn cell_tables(&self) -> (&[Vec<usize>], &[Vec<usize>]) {
+        (&self.inst_cells, &self.pkg_cells)
+    }
+
     /// Every variable of every instance and package as `(name, value)`, in design order. Used by
     /// tests to compare final states of two execution modes.
     pub fn dump_state(&self) -> Vec<(String, Value)> {

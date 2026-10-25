@@ -193,15 +193,7 @@ fn native_sample_sweep() {
             .env("CARCILATOR_CODEGEN", "native")
             .env("CARCILATOR_TARGET_DIR", tmp.join("target"))
             .args([
-                "--binary",
-                "--timing",
-                "--exe",
-                "--prefix",
-                "Vt",
-                "-Mdir",
-                "obj",
-                "--top-module",
-                "t",
+                "--binary", "--timing", "--exe", "--prefix", "Vt", "-Mdir", "obj",
             ])
             .arg(sv)
             .arg("main.cpp")

@@ -309,10 +309,11 @@ fn static_locals_fresh(body: &Body) -> bool {
                 inited.insert(*l);
             }
             Op::Read(p) => {
-                if let Some(l) = local_of(p) {
-                    if !inited.contains(&l) && body.locals[l].dir.is_none() {
-                        return false;
-                    }
+                if let Some(l) = local_of(p)
+                    && !inited.contains(&l)
+                    && body.locals[l].dir.is_none()
+                {
+                    return false;
                 }
             }
             _ => {}

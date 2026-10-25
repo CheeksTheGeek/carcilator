@@ -23,6 +23,7 @@ pub mod clone;
 pub mod dtype;
 pub mod dump;
 pub mod edit;
+pub mod expr_methods;
 pub mod load;
 pub mod number;
 pub mod p3_methods;

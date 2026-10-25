@@ -2,7 +2,7 @@
 //! Predicates of the small value enums and of `AstVar`, mirroring V3AstAttr.h
 //! (`VDirection`, `VVarType`) and V3AstNodeOther.h:2441-2760 (`AstVar`).
 
-use crate::{VAccess, VDirection, VVarType, VarData};
+use crate::{VAccess, VDirection, VLifetime, VVarType, VarData};
 
 impl VDirection {
     /// V3AstAttr.h:1490 `isInout()`.
@@ -58,6 +58,21 @@ impl VDirection {
             VDirection::OUTPUT => VAccess::WRITE,
             _ => VAccess::READWRITE,
         }
+    }
+}
+
+impl VLifetime {
+    /// V3AstAttr.h:1922 `isAutomatic()`.
+    pub fn is_automatic(self) -> bool {
+        matches!(self, VLifetime::AUTOMATIC_EXPLICIT | VLifetime::AUTOMATIC_IMPLICIT)
+    }
+    /// V3AstAttr.h:1923 `isStatic()`.
+    pub fn is_static(self) -> bool {
+        matches!(self, VLifetime::STATIC_EXPLICIT | VLifetime::STATIC_IMPLICIT)
+    }
+    /// V3AstAttr.h:1924 `isStaticExplicit()`.
+    pub fn is_static_explicit(self) -> bool {
+        self == VLifetime::STATIC_EXPLICIT
     }
 }
 

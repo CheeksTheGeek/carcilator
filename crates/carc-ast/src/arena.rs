@@ -59,6 +59,10 @@ pub struct Ast {
     /// is process-wide in Verilator, so the labels of one stage file depend on every
     /// earlier dump; [`Ast::dump_tree_file`] reuses these instead of numbering afresh.
     pub(crate) dump_labels: std::collections::HashMap<NodeId, String>,
+    /// Keys of loaded `detailed` basic dtypes whose raw `m_widthMin` is ambiguous in a dump
+    /// (sized: raw 0 or raw == width print identically). A lookup that misses may reuse the
+    /// other spelling of such an entry (see `DTypeTable::find_create_same`).
+    pub(crate) ambiguous_dtype_keys: std::collections::HashSet<crate::VBasicTypeKey>,
 }
 
 impl Ast {

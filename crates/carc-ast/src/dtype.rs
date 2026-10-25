@@ -129,6 +129,25 @@ impl DTypeTable {
         if let Some(&e) = ast.type_table_data(self.typetable).detailed_map.get(&key) {
             return e;
         }
+        // A dump cannot tell raw `widthMin == 0` from `widthMin == width` on a sized
+        // loaded type, so a miss may match the other spelling of a loaded entry.
+        let alt_wm = if key.width_min == 0 {
+            Some(key.width)
+        } else if key.width_min == key.width {
+            Some(0)
+        } else {
+            None
+        };
+        if let Some(wm) = alt_wm {
+            let mut alt = key;
+            alt.width_min = wm;
+            let amb = if wm == 0 { key } else { alt };
+            if ast.ambiguous_dtype_keys.contains(&amb) {
+                if let Some(&e) = ast.type_table_data(self.typetable).detailed_map.get(&alt) {
+                    return e;
+                }
+            }
+        }
         let entry = ast.clone_tree(node, false);
         ast.basic_d_type_data_mut(entry).generic = true;
         ast.type_table_data_mut(self.typetable)

@@ -1654,6 +1654,9 @@ pub fn load_tree(text: &str, files: &mut FileLineTable) -> Result<(Ast, NodeId),
                         return c.err("unparsed tail");
                     }
                     let key = ld.ast.basic_type_key(n);
+                    if key.width_min == key.width {
+                        ld.ast.ambiguous_dtype_keys.insert(key);
+                    }
                     data_mut!(ld.ast, id, TypeTable).detailed_map.insert(key, n);
                 } else {
                     let w = c.until(' ')?;

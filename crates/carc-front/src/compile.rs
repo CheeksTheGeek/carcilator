@@ -305,6 +305,19 @@ pub fn compile(opts: &Options, diag: &mut Diag) -> Option<sv_lang::Design> {
             );
         }
     }
+    crate::vlt_config::apply(opts, diag);
+    // Verilator order: MODDUP (V3LinkCells) comes before MULTITOP (V3LinkLevel), which comes
+    // before the link-dot and width diagnostics.
+    let (dups, items): (Vec<_>, Vec<_>) = items
+        .into_iter()
+        .partition(|d| d.code == diag::DuplicateDefinition);
+    DiagRouter::route_items(&dups, diag, policy);
+    if !items
+        .iter()
+        .any(|d| d.is_error() && d.code.subsystem <= sv_lang::kinds::DiagSubsystem::Parser)
+    {
+        crate::multitop::run(opts, &design, &resolved_files(opts), diag);
+    }
     DiagRouter::route_items(&items, diag, policy);
     crate::own_lints::run(opts, &resolved_files(opts), diag);
     // Lints that come from slang's analysis pass (unused/undriven nets, latches,
@@ -350,6 +363,11 @@ fn build(
     match driver.compile() {
         Ok(d) => {
             let items = d.diagnostics().items().to_vec();
+            if items.iter().any(is_unknown_c_function)
+                && let Some(r) = compile_with_c_functions(&driver)
+            {
+                return Some(r);
+            }
             Some((d, items))
         }
         Err(e) => {
@@ -362,6 +380,57 @@ fn build(
             None
         }
     }
+}
+
+/// slang's "unknown system name '$c...'" for Verilator's inline-C functions `$c` / `$cN`.
+fn is_unknown_c_function(d: &Diagnostic) -> bool {
+    d.code == diag::UnknownSystemName
+        && d.message.split('\'').nth(1).is_some_and(|n| {
+            n.strip_prefix("$c")
+                .is_some_and(|r| r.is_empty() || r.bytes().all(|b| b.is_ascii_digit()))
+        })
+}
+
+/// Recompile the driver's parsed sources with `$c` and `$c1`..`$c64` registered as
+/// non-constant system functions (Verilator's inline C, `verilog.y` `yD_C`/`yD_CI`...). slang's
+/// driver has no hook for this (BR-elab-7), so the compilation is assembled by hand from the
+/// driver's option bag and trees; library maps are not carried over, which is why this path
+/// only runs when the ordinary compile reported an unknown `$c`. `$c` yields a 32-bit value
+/// (Verilator sizes it from context), `$cN` N bits; one string argument is modelled.
+fn compile_with_c_functions(driver: &Driver) -> Option<(sv_lang::Design, Vec<Diagnostic>)> {
+    use sv_lang::SystemFunctionType as T;
+    let bag = driver.create_option_bag().ok()?;
+    let mut comp = sv_lang::Compilation::from_option_bag(driver.session(), &bag).ok()?;
+    comp.add_nonconstant_system_function_sized("$c", 32, false, &[T::String])
+        .ok()?;
+    for n in 1..=64u32 {
+        comp.add_nonconstant_system_function_sized(&format!("$c{n}"), n, false, &[T::String])
+            .ok()?;
+    }
+    for t in driver.trees() {
+        comp.add(&t).ok()?;
+    }
+    let d = comp.compile().ok()?;
+    let mut items = d.diagnostics().items().to_vec();
+    // Unnumbered `$c` takes its width from the context and never warns about it
+    // (`V3Width.cpp` visit `AstCExpr`), and a bare `$c("...");` statement is not an ignored
+    // return. Drop those slang diagnostics; `$cN` keeps its real width diagnostics.
+    items.retain(|i| {
+        if i.code == diag::UnusedResult {
+            return !i.message.contains("'$c'");
+        }
+        if i.code != diag::WidthTruncate && i.code != diag::WidthExpand {
+            return true;
+        }
+        let line = i.source.as_deref().and_then(|src| {
+            let at = i.byte_offset.min(src.len());
+            let a = src[..at].rfind('\n').map_or(0, |k| k + 1);
+            let b = src[at..].find('\n').map_or(src.len(), |k| at + k);
+            src.get(a..b)
+        });
+        !line.is_some_and(|l| l.contains("$c("))
+    });
+    Some((d, items))
 }
 
 /// The identifier of an "identifier 'X' used before its declaration" message.

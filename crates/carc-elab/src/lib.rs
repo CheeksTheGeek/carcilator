@@ -55,6 +55,9 @@ pub struct ElabOptions {
     pub four_state: bool,
     /// Two-state mode: literal X/Z bits become 1 (`--x-assign 1`) instead of 0.
     pub x_assign_ones: bool,
+    /// `--no-timing`: delays and intra-assignment delays are ignored, as in Verilator
+    /// (`V3Width.cpp:915-925` for statements, `:7055-7067` for assignments).
+    pub no_timing: bool,
 }
 
 impl Default for ElabOptions {
@@ -63,6 +66,7 @@ impl Default for ElabOptions {
             parallel: true,
             four_state: false,
             x_assign_ones: false,
+            no_timing: false,
         }
     }
 }

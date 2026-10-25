@@ -25,6 +25,7 @@ pub(crate) fn elaborate(
     let eo = carc_elab::ElabOptions {
         four_state: opts.flag("four-state"),
         x_assign_ones: opts.x_assign == "1",
+        no_timing: opts.timing == Some(false),
         ..carc_elab::ElabOptions::default()
     };
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -448,6 +449,7 @@ pub fn main_run(args: &[String]) -> i32 {
             return 1;
         }
     };
+    carc_front::own_lints::set_replay(true);
     // The build step already reported warnings; only errors matter when re-running.
     let mut diag = Diag::new_buffered();
     let design = carc_front::compile(&opts, &mut diag);

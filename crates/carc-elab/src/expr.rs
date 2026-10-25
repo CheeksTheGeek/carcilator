@@ -1045,6 +1045,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
         };
         if let Some(cv) = e.constant_value()
+            && !calls_stateful(e)
             && let Some(mut c) = const_of(&cv, &t)
         {
             // slang scales `5ns` to its own context unit, 1ns when the body declares none;
@@ -1886,7 +1887,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         val = self.fit(val, pty);
         self.set_loc(sp);
         let nb = e.is_nonblocking() == Some(true);
-        let timing = e.assignment_timing();
+        let timing = e.assignment_timing().filter(|_| !self.cx.mode.no_timing);
         let kind = if nb {
             let delay = match timing {
                 None => None,
@@ -1905,7 +1906,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     self.b.switch_to(resume);
                 }
             }
-            match self.cont_delay.take().or(self.net_delay) {
+            let cd = self.cont_delay.take().or(self.net_delay);
+            match cd.filter(|_| !self.cx.mode.no_timing) {
                 Some(d) => WriteKind::NonBlocking { delay: Some(d) },
                 None => WriteKind::Blocking,
             }
@@ -2054,4 +2056,24 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.set_loc(sp);
         self.b.emit(ty, Op::Call { callee, args })
     }
+}
+
+/// True if evaluating `e` calls a user subroutine with a static local variable. slang folds such
+/// a call to the value of one evaluation from the initial state, but each run-time call sees the
+/// state the previous one left (LRM 6.21, 13.4.2: `static int i = 0; return ++i;` counts up).
+fn calls_stateful(e: Expression<'_>) -> bool {
+    fn has_static(scope: Symbol<'_>) -> bool {
+        scope.members().any(|m| match m.kind() {
+            YK::Variable => m.variable_lifetime() == sv_lang::VariableLifetime::Static,
+            YK::StatementBlock => has_static(m),
+            _ => false,
+        })
+    }
+    if e.kind() == EK::Call
+        && e.is_system_call() != Some(true)
+        && e.call_subroutine().is_some_and(has_static)
+    {
+        return true;
+    }
+    e.operands().iter().any(|o| calls_stateful(*o))
 }

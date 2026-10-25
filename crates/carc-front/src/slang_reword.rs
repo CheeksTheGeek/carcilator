@@ -22,8 +22,9 @@ use sv_lang::Diagnostic;
 use sv_lang::kinds::diag;
 
 /// Slang warnings the router must ask slang to keep (they are `Ignored` under `-Wnone`).
-pub fn needed_slang_warnings() -> [sv_lang::kinds::DiagCode; 4] {
+pub fn needed_slang_warnings() -> [sv_lang::kinds::DiagCode; 5] {
     [
+        diag::ConstantConversion,
         diag::ImplicitNet,
         diag::VectorLiteralOverflow,
         diag::MemberImplNotFound,
@@ -33,6 +34,12 @@ pub fn needed_slang_warnings() -> [sv_lang::kinds::DiagCode; 4] {
 
 /// The routed form of `d` when it needs a code or wording the table cannot express.
 pub fn route(d: &Diagnostic) -> Option<Option<Routed>> {
+    if d.code == diag::ConstantConversion {
+        return Some(constant_conversion(d));
+    }
+    if let Some(r) = crate::slang_reroute::route(d) {
+        return Some(r);
+    }
     // Masking the whole file per diagnostic is quadratic on a file with thousands of
     // diagnostics (t_const_number_unsized_parse has 50000), so look at handled codes only.
     const HANDLED: [sv_lang::kinds::DiagCode; 8] = [
@@ -446,6 +453,90 @@ fn literal_overflow(m: &str, off: usize) -> Option<Routed> {
     // the width and opCleanThis then finds nothing to warn about (21'h91040C, t_math_countbits).
     let _ = (n, trunc);
     None
+}
+
+/// Bit width of a slang type name such as `logic[5:0]`, `int` or `bit signed[3:0]`.
+fn type_name_width(t: &str) -> Option<u64> {
+    let (base, dims) = t.split_once('[').map_or((t, ""), |(b, d)| (b, d));
+    let base = base
+        .trim()
+        .trim_end_matches("unsigned")
+        .trim_end_matches("signed")
+        .trim();
+    let mut w: u64 = match base {
+        "logic" | "bit" | "reg" => 1,
+        "byte" => 8,
+        "shortint" => 16,
+        "int" | "integer" => 32,
+        "longint" | "time" => 64,
+        _ => return None,
+    };
+    let mut rest = dims;
+    while !rest.is_empty() {
+        let (inner, tail) = rest.split_once(']')?;
+        let (a, b) = inner.split_once(':')?;
+        let (a, b): (i64, i64) = (a.trim().parse().ok()?, b.trim().parse().ok()?);
+        w = w.checked_mul(a.abs_diff(b) + 1)?;
+        rest = tail.trim_start_matches('[');
+    }
+    Some(w)
+}
+
+/// A constant whose value changes in an implicit conversion between different widths.
+/// Verilator's WIDTH check (`V3Width.cpp` `widthCheckSized`) reports the width change; slang
+/// only reports it (as `ConstantConversion`) when the value is altered. Equal widths (a pure
+/// signedness change) are never a WIDTH warning in Verilator.
+fn constant_conversion(d: &Diagnostic) -> Option<Routed> {
+    let rest = d.message.strip_prefix("implicit conversion from '")?;
+    let (from, rest) = rest.split_once("' to '")?;
+    let (to, _) = rest.split_once('\'')?;
+    let (fw, tw) = (type_name_width(from)?, type_name_width(to)?);
+    // A macro-expanded location (column 0) may sit under a `lint_off WIDTH` written inside the
+    // macro body, which the pragma scan cannot see.
+    if d.column == 0 {
+        return None;
+    }
+    // Verilator checks these widths per assignment, not in assignment patterns, parameter
+    // overrides or bin ranges, and an all-ones `-1`/`~0` is not a width error either.
+    if let Some(src) = d.source.as_deref() {
+        let off = d.byte_offset.min(src.len());
+        let ls = src[..off].rfind('\n').map_or(0, |i| i + 1);
+        let le = src[off..].find('\n').map_or(src.len(), |i| off + i);
+        let line = &src[ls..le];
+        if line.contains("'{") || line.contains("#(") || line.contains("bins") {
+            return None;
+        }
+    }
+    let changed_from = rest
+        .split_once("changes value from ")
+        .and_then(|(_, r)| r.split_whitespace().next());
+    if changed_from.is_some_and(|v| v.starts_with('-')) {
+        return None;
+    }
+    // Verilator does not warn on an unsized 32-bit literal whose value fits the target
+    // (V3Width.cpp widthCheckSized: "!underp->isSized() && value fits").
+    if fw == 32
+        && tw < 32
+        && let Some(v) = rest
+            .split_once("changes value from ")
+            .and_then(|(_, r)| r.split_whitespace().next())
+            .and_then(|v| v.parse::<u64>().ok())
+        && v >> tw == 0
+    {
+        return None;
+    }
+    let (code, what) = match fw.cmp(&tw) {
+        std::cmp::Ordering::Greater => (Code::WIDTHTRUNC, "generates"),
+        std::cmp::Ordering::Less => (Code::WIDTHEXPAND, "generates"),
+        std::cmp::Ordering::Equal => return None,
+    };
+    Some(Routed {
+        severity: Severity::Warning,
+        code: Some(code),
+        message: format!(
+            "Operator ASSIGN expects {tw} bits on the Assign RHS, but Assign RHS's CONST {what} {fw} bits."
+        ),
+    })
 }
 
 #[cfg(test)]

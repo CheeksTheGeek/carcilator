@@ -119,3 +119,11 @@ T13): `Analysis::diagnostics()` returns an empty list if the C call fails rather
   error type. About 35 tests (`t_typedef_iface_typedef*`, `t_lparam_assign_iface_typedef*`,
   `t_paramgraph_*`, `t_iface_nested_width*`). Request: a compilation option or flag that lets such
   references resolve, as Verilator does.
+
+## BR-elab-7: user system functions on the Driver path (lane v2-elab5)
+`Compilation::add_nonconstant_system_function*` exists, but `Driver::compile()` offers no hook, and the registered
+function takes a fixed argument list. carc-front works around it by rebuilding from `create_option_bag()` and
+`trees()` (library maps are dropped), with `$c`/`$cN` taking exactly one string argument. Wanted: a Driver-level
+registration hook and a variadic/any-type argument form, so `$c("x", y, "z")` and `$c` with a context-determined
+width bind. Also wanted: a way to downgrade `TaskFromFinal` (Verilator allows a task call in a `final` block,
+t_timescale_parse); today slang turns the call into an Invalid statement even when the diagnostic is dropped.

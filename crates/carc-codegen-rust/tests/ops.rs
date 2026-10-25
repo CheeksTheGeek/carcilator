@@ -11,7 +11,7 @@ use common::*;
 /// A deterministic `w`-bit pattern string (MSB first). `kind` picks the shape.
 fn pattern(w: u32, kind: u32, four: bool) -> String {
     let mut s = String::new();
-    let mut x = 0x9E37_79B9u64.wrapping_mul(u64::from(w) + 1) ^ u64::from(kind) * 0x85EB_CA6B;
+    let mut x = 0x9E37_79B9u64.wrapping_mul(u64::from(w) + 1) ^ (u64::from(kind) * 0x85EB_CA6B);
     for i in 0..w {
         x ^= x << 13;
         x ^= x >> 7;
@@ -35,8 +35,8 @@ fn pattern(w: u32, kind: u32, four: bool) -> String {
                     '0'
                 }
             }
-            4 if four && x % 7 == 0 => 'x',
-            4 if four && x % 11 == 0 => 'z',
+            4 if four && x.is_multiple_of(7) => 'x',
+            4 if four && x.is_multiple_of(11) => 'z',
             _ => {
                 if x & 1 == 1 {
                     '1'

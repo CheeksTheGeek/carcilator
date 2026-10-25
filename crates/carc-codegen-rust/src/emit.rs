@@ -383,8 +383,8 @@ impl<'a> Plan<'a> {
 fn split_segments(ops: &[ValueId], body: &Body, cap: usize) -> Vec<Seg> {
     let mut out = Vec::new();
     let mut start = 0;
-    for i in 0..ops.len() {
-        let pushes = matches!(body.values[ops[i]].op, Op::Call { .. } | Op::New { .. });
+    for (i, &v) in ops.iter().enumerate() {
+        let pushes = matches!(body.values[v].op, Op::Call { .. } | Op::New { .. });
         if pushes || i + 1 - start >= cap {
             out.push(Seg {
                 start,

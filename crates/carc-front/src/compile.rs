@@ -97,7 +97,7 @@ fn resolve_file(opts: &Options, f: &str) -> Option<String> {
         .map(|p| p.to_string_lossy().into_owned())
 }
 
-fn resolved_files(opts: &Options) -> Vec<String> {
+pub(crate) fn resolved_files(opts: &Options) -> Vec<String> {
     opts.files
         .iter()
         .map(|f| resolve_file(opts, f).unwrap_or_else(|| f.clone()))
@@ -306,6 +306,7 @@ pub fn compile(opts: &Options, diag: &mut Diag) -> Option<sv_lang::Design> {
         }
     }
     DiagRouter::route_items(&items, diag, policy);
+    crate::own_lints::run(opts, &resolved_files(opts), diag);
     // Lints that come from slang's analysis pass (unused/undriven nets, latches,
     // multi-driven variables) are not in `Design::diagnostics()`; run the
     // analysis on the frozen design and route its diagnostics too. Skipped

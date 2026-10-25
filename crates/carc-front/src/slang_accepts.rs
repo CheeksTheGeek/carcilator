@@ -221,9 +221,18 @@ fn covergroup_leniency(d: &Diagnostic) -> bool {
         "auto_bin_max",
     ];
     match d.code.name() {
-        "UnknownMember" => LRM_OPTIONS
-            .iter()
-            .any(|o| d.message.starts_with(&format!("no member named '{o}'"))),
+        // `type_option.auto_bin_max` is still an error: only `option.` accepts these names
+        // (t_covergroup_option_bad.out line 25, "use 'option.auto_bin_max' instead").
+        "UnknownMember" => {
+            let before = d
+                .source
+                .as_deref()
+                .map_or("", |s| &s[..d.byte_offset.min(s.len())]);
+            !before.trim_end().ends_with("type_option.")
+                && LRM_OPTIONS
+                    .iter()
+                    .any(|o| d.message.starts_with(&format!("no member named '{o}'")))
+        }
         "NonStaticClassProperty"
         | "NotAValue"
         | "InvalidThisHandle"

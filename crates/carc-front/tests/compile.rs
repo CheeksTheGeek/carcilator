@@ -684,3 +684,31 @@ fn oversize_literal_codes() {
         "{out}"
     );
 }
+
+/// STMTDLY is raised only under --no-timing (V3Width.cpp:919); ASCRANGE is on by default
+/// (measured against the reference).
+#[test]
+fn own_lints_stmtdly_and_ascrange() {
+    let sb = Sandbox::new("ownlints");
+    sb.write(
+        "t.v",
+        "module t;\n  reg [0:1] r;\n  initial begin #1 r = 0; end\nendmodule\n",
+    );
+    let plain = run("--lint-only t.v").2;
+    assert!(
+        !plain.contains("STMTDLY") && plain.contains("%Warning-ASCRANGE: t.v:2:7:"),
+        "{plain}"
+    );
+    let nt = run("--lint-only --no-timing t.v").2;
+    assert!(
+        nt.contains("%Warning-STMTDLY: t.v:3:")
+            && nt.contains("Ignoring delay on this statement due to --no-timing"),
+        "{nt}"
+    );
+    sb.write(
+        "u.v",
+        "module u;\n  initial begin\n    /*verilator lint_off STMTDLY*/\n    #1;\n    /*verilator lint_on STMTDLY*/\n  end\nendmodule\n",
+    );
+    let off = run("--lint-only --no-timing u.v").2;
+    assert!(!off.contains("STMTDLY"), "{off}");
+}

@@ -33,6 +33,21 @@ pub fn needed_slang_warnings() -> [sv_lang::kinds::DiagCode; 4] {
 
 /// The routed form of `d` when it needs a code or wording the table cannot express.
 pub fn route(d: &Diagnostic) -> Option<Option<Routed>> {
+    // Masking the whole file per diagnostic is quadratic on a file with thousands of
+    // diagnostics (t_const_number_unsized_parse has 50000), so look at handled codes only.
+    const HANDLED: [sv_lang::kinds::DiagCode; 8] = [
+        diag::Redefinition,
+        diag::RedefinitionDifferentType,
+        diag::CannotIndexScalar,
+        diag::PackageImportInClass,
+        diag::RefArgAutomaticFunc,
+        diag::ImplicitNet,
+        diag::MemberImplNotFound,
+        diag::VectorLiteralOverflow,
+    ];
+    if !HANDLED.contains(&d.code) {
+        return None;
+    }
     route_inner(d)
 }
 
@@ -41,10 +56,10 @@ fn route_inner(d: &Diagnostic) -> Option<Option<Routed>> {
     let m = mask_comments(src);
     let off = d.byte_offset.min(m.len());
     // Text Verilator never parses (`systemc_* blocks, inline .vlt) carries none of these errors.
-    if d.is_error() || d.severity == sv_lang::kinds::DiagSeverity::Warning {
-        if crate::slang_accepts::in_non_verilog_region(&m, off) {
-            return Some(None);
-        }
+    if (d.is_error() || d.severity == sv_lang::kinds::DiagSeverity::Warning)
+        && crate::slang_accepts::in_non_verilog_region(&m, off)
+    {
+        return Some(None);
     }
     let plain = |message: String| {
         Some(Some(Routed {
@@ -150,8 +165,7 @@ fn enclosing_subroutine_name(m: &str, off: usize) -> Option<&str> {
     let hdr = &m[start..hdr_end];
     let last = hdr
         .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-        .filter(|w| !w.is_empty())
-        .last()?;
+        .rfind(|w| !w.is_empty())?;
     Some(last)
 }
 

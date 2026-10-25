@@ -7,6 +7,7 @@ pub mod build;
 pub mod compile;
 pub mod diag_router;
 pub mod lint_pragmas;
+pub mod own_lints;
 pub mod procasswire;
 pub mod routing_table;
 pub mod slang_accepts;

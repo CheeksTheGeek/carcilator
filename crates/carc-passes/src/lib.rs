@@ -20,6 +20,7 @@ pub mod v3_combine;
 pub mod v3_common;
 pub mod v3_const;
 pub mod v3_depth;
+pub mod v3_descope;
 pub mod v3_funcopt;
 pub mod v3_reloop;
 pub mod v3_variableorder;

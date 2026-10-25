@@ -457,3 +457,73 @@ pub fn new_sel(
     ast.set_dtype(selp, Some(dt));
     selp
 }
+
+/// `AstNode::prettyName(const string&)` (V3Ast.cpp:227): the user-visible form of an internal
+/// name.
+pub fn pretty_name(namein: &str) -> String {
+    let b = namein.as_bytes();
+    let mut pretty: Vec<u8> = Vec::with_capacity(b.len());
+    let at = |i: usize| -> u8 { b.get(i).copied().unwrap_or(0) };
+    let mut pos = 0;
+    while pos < b.len() {
+        if at(pos) == b'-' && at(pos + 1) == b'>' {
+            pretty.push(b'.');
+            pos += 2;
+            continue;
+        }
+        if at(pos) == b'_' && at(pos + 1) == b'_' {
+            let rest = &b[pos..];
+            if rest.starts_with(b"__BRA__") {
+                pretty.push(b'[');
+                pos += 7;
+                continue;
+            }
+            if rest.starts_with(b"__KET__") {
+                pretty.push(b']');
+                pos += 7;
+                continue;
+            }
+            if rest.starts_with(b"__DOT__") {
+                pretty.push(b'.');
+                pos += 7;
+                continue;
+            }
+            if rest.starts_with(b"__LIB__") {
+                pretty.clear(); // Trim library name before module name
+                pos += 7;
+                continue;
+            }
+            if rest.starts_with(b"__PVT__") {
+                pos += 7;
+                continue;
+            }
+            if rest.starts_with(b"__Viftop") {
+                pos += 8;
+                continue;
+            }
+            if rest.starts_with(b"__Vpkg") {
+                pos += 6;
+                continue;
+            }
+            if at(pos + 2) == b'0' && at(pos + 3).is_ascii_hexdigit() && at(pos + 4).is_ascii_hexdigit()
+            {
+                let hex = |c: u8| -> u8 {
+                    if c.is_ascii_digit() { c - b'0' } else { c.to_ascii_lowercase() - b'a' + 10 }
+                };
+                pretty.push(16u8.wrapping_mul(hex(at(pos + 3))).wrapping_add(hex(at(pos + 4))));
+                pos += 5;
+                continue;
+            }
+        }
+        pretty.push(b[pos]);
+        pos += 1;
+    }
+    let mut out = String::from_utf8_lossy(&pretty).into_owned();
+    if let Some(r) = out.strip_prefix("TOP.") {
+        out = r.to_string();
+    }
+    if let Some(r) = out.strip_prefix("TOP->") {
+        out = r.to_string();
+    }
+    out
+}

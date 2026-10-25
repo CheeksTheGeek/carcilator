@@ -200,6 +200,9 @@ impl<'d> ClassSet<'d> {
                         props.push(m);
                     }
                 }
+                YK::MethodPrototype if m.method_prototype_flags().contains(MethodFlags::PURE) => {
+                    methods.push(Some(m));
+                }
                 YK::Subroutine => {
                     let flags = m.subroutine_flags();
                     if flags.contains(MethodFlags::BUILT_IN) {
@@ -220,29 +223,39 @@ impl<'d> ClassSet<'d> {
             let Some(m) = *ms else { continue };
             let func: FuncId = carc_ir::id(i);
             let is_ctor = i == 0;
-            let is_static = m.subroutine_this_var().is_none() && !is_ctor;
+            let proto = m.kind() == YK::MethodPrototype;
+            let is_static = !is_ctor
+                && if proto {
+                    m.method_prototype_flags().contains(MethodFlags::STATIC)
+                } else {
+                    m.subroutine_this_var().is_none()
+                };
             let mut slot = None;
             if !is_ctor && !is_static {
-                let ov = m
-                    .subroutine_override()
-                    .and_then(|o| self.table.method.get(&o.id()).and_then(|x| x.slot));
+                let ov = if proto {
+                    m.method_prototype_override()
+                } else {
+                    m.subroutine_override()
+                }
+                .and_then(|o| self.table.method.get(&o.id()).and_then(|x| x.slot));
                 if let Some(s) = ov {
                     vtable[s as usize] = (cid, func);
                     slot = Some(s);
-                } else if m.subroutine_is_virtual() {
+                } else if proto || m.subroutine_is_virtual() {
                     slot = Some(vtable.len() as u32);
                     vtable.push((cid, func));
                 }
             }
-            self.table.method.insert(
-                m.id(),
-                Method {
-                    class: cid,
-                    func,
-                    slot,
-                    is_static,
-                },
-            );
+            let meth = Method {
+                class: cid,
+                func,
+                slot,
+                is_static,
+            };
+            if proto && let Some(alias) = m.method_prototype_subroutine() {
+                self.table.method.insert(alias.id(), meth);
+            }
+            self.table.method.insert(m.id(), meth);
             self.table.own.insert((cid, m.name().to_string()), m.id());
         }
         let c = &mut out.classes[cid];
@@ -310,6 +323,9 @@ pub(crate) fn build_class<'d>(
             is_ctor: fi == 0,
         };
         let (mut func, body) = match *ms {
+            Some(sym) if sym.kind() == YK::MethodPrototype => {
+                abstract_method(&mut cx, &mut types, ci, sym)
+            }
             Some(sym) => crate::defs::lower_func(&mut cx, &mut types, sym, Some(&mcx)),
             None => default_ctor(&mut cx, &mut types, ci),
         };
@@ -338,6 +354,57 @@ pub(crate) fn build_class<'d>(
         saw_z: cx.saw_z,
         msgs: cx.msgs,
     }
+}
+
+/// A `pure virtual` method: a stub that returns a zero value (it is always overridden).
+fn abstract_method<'d>(
+    cx: &mut Cx<'_, 'd>,
+    types: &mut TypeTable,
+    ci: &ClassInfo<'d>,
+    sym: SSym<'d>,
+) -> (Func, carc_ir::Body) {
+    let void = types.void();
+    let ret_ty = match sym
+        .method_prototype_return_type()
+        .map(|t| lower_type(types, &t, cx.mode.four_state, cx.classes))
+    {
+        Some(Ok(t)) => t,
+        _ => void,
+    };
+    let b = BodyBuilder::new(types);
+    let mut lw = Lower::new(cx, b);
+    if !sym.method_prototype_flags().contains(MethodFlags::STATIC) {
+        lw.b.param("this", ci.ty, ArgDir::Input);
+    }
+    for i in 0..sym.method_prototype_argument_count() {
+        let Some(a) = sym.method_prototype_argument(i) else {
+            continue;
+        };
+        let Some(t) = a.declared_type().or_else(|| a.value_type()) else {
+            continue;
+        };
+        if let Ok(ty) = lw.lty(&t) {
+            lw.b.param(a.name(), ty, ArgDir::Input);
+        }
+    }
+    if ret_ty == void {
+        lw.b.ret(None);
+    } else {
+        let z = lw.poison(ret_ty);
+        lw.b.ret(Some(z));
+    }
+    let body = lw.b.finish();
+    (
+        Func {
+            name: Symbol::new(sym.name()),
+            kind: FuncKind::Function,
+            ret: ret_ty,
+            lifetime: Lifetime::Automatic,
+            body: carc_ir::id(0),
+            loc: SrcLoc::NONE,
+        },
+        body,
+    )
 }
 
 /// The constructor of a class that declares none: call the base constructor, run the property
@@ -502,6 +569,60 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return Some((Place::ClassStatic(c, idx), ty));
         }
         None
+    }
+
+    /// `$cast(dst, src)` between class handles: assigns on success and returns 1, else 0.
+    pub(crate) fn dollar_cast(&mut self, e: Expression<'d>, ty: TypeId) -> carc_ir::ValueId {
+        let sp = e.source_range();
+        let args = e.operands();
+        let (Some(&dst_e), Some(&src_e)) = (args.first(), args.get(1)) else {
+            self.unsup(sp, "$cast arguments");
+            return self.poison(ty);
+        };
+        let is_class = |x: Expression<'d>| x.expr_type().is_some_and(|t| t.canonical().is_class());
+        if !is_class(dst_e) || !is_class(src_e) {
+            self.unsup(sp, "$cast between non-class types");
+            return self.poison(ty);
+        }
+        let Some(cid) = dst_e.expr_type().and_then(|t| self.cx.classes.class_of(&t)) else {
+            self.unsup(sp, "$cast to this class");
+            return self.poison(ty);
+        };
+        let Some((place, pty)) = self.place(dst_e) else {
+            return self.poison(ty);
+        };
+        let s = self.expr(src_e);
+        self.set_loc(sp);
+        let r = self.b.emit(pty, Op::DownCast(s, cid));
+        let bit = self.b.types().bits(1, false, false);
+        let null_r = self.b.konst(pty, Const::Null);
+        let r_ok = self.b.emit(
+            bit,
+            Op::HandleEq {
+                a: r,
+                b: null_r,
+                ne: true,
+            },
+        );
+        let st = self.b.ty(s);
+        let null_s = self.b.konst(st, Const::Null);
+        let s_null = self.b.emit(
+            bit,
+            Op::HandleEq {
+                a: s,
+                b: null_s,
+                ne: false,
+            },
+        );
+        let ok = self.b.bin(carc_ir::BinOp::Or, r_ok, s_null);
+        let wr = self.b.new_block();
+        let join = self.b.new_block();
+        self.b.branch(ok, wr, join);
+        self.b.switch_to(wr);
+        self.b.write(place, r, WriteKind::Blocking);
+        self.b.jump(join);
+        self.b.switch_to(join);
+        self.convert(ok, ty)
     }
 
     /// `a == b` / `a != b` on class handles (`null` is a handle).

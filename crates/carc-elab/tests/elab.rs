@@ -503,3 +503,12 @@ fn classes() {
     assert_eq!(st, ExitStatus::Finish);
     assert_eq!(out, read_golden("classes.out"));
 }
+
+/// Abstract classes (`pure virtual`), `$cast` downcasts, handles as conditions, parameterised classes.
+#[test]
+fn classes2() {
+    let d = elab_ok("classes2");
+    let (st, out) = run("classes2", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("classes2.out"));
+}

@@ -119,6 +119,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.set_loc(sp);
         let void = self.b.types().void();
         match name.as_str() {
+            "$cast" => self.dollar_cast(e, ty),
             "$display" | "$write" | "$strobe" | "$monitor" | "$displayb" | "$displayh"
             | "$displayo" | "$writeb" | "$writeh" | "$writeo" | "$strobeb" | "$strobeh"
             | "$strobeo" | "$monitorb" | "$monitorh" | "$monitoro" => {

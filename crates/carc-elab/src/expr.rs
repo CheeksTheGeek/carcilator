@@ -227,6 +227,19 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             let bt = self.b.types().bits(1, false, false);
             return self.b.emit(bt, Op::RealBin(RealBinOp::Ne, v, z));
         }
+        if matches!(self.b.types().get(t), carc_ir::Type::Class(_)) {
+            // A handle is true when it is not null.
+            let null = self.b.konst(t, Const::Null);
+            let bt = self.b.types().bits(1, false, false);
+            return self.b.emit(
+                bt,
+                Op::HandleEq {
+                    a: v,
+                    b: null,
+                    ne: true,
+                },
+            );
+        }
         match self.b.types().bits_info(t) {
             Some(i) if i.width == 1 => v,
             Some(_) => self.b.un(UnOp::RedOr, v),
@@ -1536,8 +1549,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.unsup(
                 sp,
                 &format!(
-                    "call of '{}' (package, class or hierarchical subroutine)",
-                    sub.name()
+                    "call of '{}' [{:?}] (package, class or hierarchical subroutine)",
+                    sub.name(),
+                    sub.kind()
                 ),
             );
             return self.poison(ty);

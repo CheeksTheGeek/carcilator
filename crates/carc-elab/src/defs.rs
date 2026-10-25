@@ -544,6 +544,7 @@ impl<'d> P1<'d> {
                 | YK::ExplicitImport
                 | YK::WildcardImport
                 | YK::ForwardingTypedef
+                | YK::GenericClassDef
                 // Named procedural blocks: their variables are allocated when a process uses them.
                 | YK::StatementBlock
                 | YK::ElabSystemTask => {}

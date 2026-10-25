@@ -328,60 +328,6 @@ fn scan_declfilename(m: &str, stem: &str, out: &mut Vec<Finding>) {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn codes(src: &str, stem: &str) -> Vec<(Code, usize)> {
-        scan(src, stem)
-            .into_iter()
-            .map(|f| (f.code, f.offset))
-            .collect()
-    }
-
-    #[test]
-    fn eof_newline_points_past_last_char() {
-        let c = codes("module t;\nendmodule", "t");
-        assert_eq!(c, vec![(Code::EOFNEWLINE, 19)]);
-        assert!(codes("module t;\nendmodule\n", "t").is_empty());
-    }
-
-    #[test]
-    fn defparam_each_assignment() {
-        let c = codes("module t;\n defparam a.P = 1, b.Q = 2;\nendmodule\n", "t");
-        assert_eq!(c.iter().filter(|x| x.0 == Code::DEFPARAM).count(), 2);
-    }
-
-    #[test]
-    fn badvltpragma_only_unknown_words() {
-        let c = codes(
-            "/*verilator public*/ /*verilator lintt_off X*/ /* plain */\n",
-            "t",
-        );
-        assert_eq!(c, vec![(Code::BADVLTPRAGMA, 21)]);
-    }
-
-    #[test]
-    fn deprecated_metacomments() {
-        let c = codes("input clk /*verilator sc_clock*/;\n", "t");
-        assert_eq!(c, vec![(Code::DEPRECATED, 10)]);
-    }
-
-    #[test]
-    fn casex_word_boundary() {
-        let c = codes("always casex (a) endcase\nxcasex\n", "t");
-        assert_eq!(c, vec![(Code::CASEX, 7)]);
-    }
-
-    #[test]
-    fn declfilename_first_mismatch_only() {
-        let c = codes("module a; endmodule\nmodule b; endmodule\n", "t");
-        assert_eq!(c, vec![(Code::DECLFILENAME, 7)]);
-        assert!(codes("module t; module u; endmodule endmodule\n", "t").is_empty());
-        assert!(codes("module x; endmodule\n// module y\n", "x").is_empty());
-    }
-}
-
 /// Leading identifier of `s` (empty when none).
 fn ident_prefix(s: &str) -> &str {
     let n = s.bytes().take_while(|&c| is_ident_byte(c)).count();
@@ -401,7 +347,10 @@ fn scan_preproczero(m: &str, out: &mut Vec<Finding>) {
         let Some(rest) = t.strip_prefix('`') else {
             continue;
         };
-        let dir: String = rest.chars().take_while(|c| c.is_ascii_alphabetic()).collect();
+        let dir: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_alphabetic())
+            .collect();
         let after = rest[dir.len()..].trim_start();
         match dir.as_str() {
             "define" => {
@@ -465,5 +414,59 @@ fn scan_preproczero(m: &str, out: &mut Vec<Finding>) {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn codes(src: &str, stem: &str) -> Vec<(Code, usize)> {
+        scan(src, stem)
+            .into_iter()
+            .map(|f| (f.code, f.offset))
+            .collect()
+    }
+
+    #[test]
+    fn eof_newline_points_past_last_char() {
+        let c = codes("module t;\nendmodule", "t");
+        assert_eq!(c, vec![(Code::EOFNEWLINE, 19)]);
+        assert!(codes("module t;\nendmodule\n", "t").is_empty());
+    }
+
+    #[test]
+    fn defparam_each_assignment() {
+        let c = codes("module t;\n defparam a.P = 1, b.Q = 2;\nendmodule\n", "t");
+        assert_eq!(c.iter().filter(|x| x.0 == Code::DEFPARAM).count(), 2);
+    }
+
+    #[test]
+    fn badvltpragma_only_unknown_words() {
+        let c = codes(
+            "/*verilator public*/ /*verilator lintt_off X*/ /* plain */\n",
+            "t",
+        );
+        assert_eq!(c, vec![(Code::BADVLTPRAGMA, 21)]);
+    }
+
+    #[test]
+    fn deprecated_metacomments() {
+        let c = codes("input clk /*verilator sc_clock*/;\n", "t");
+        assert_eq!(c, vec![(Code::DEPRECATED, 10)]);
+    }
+
+    #[test]
+    fn casex_word_boundary() {
+        let c = codes("always casex (a) endcase\nxcasex\n", "t");
+        assert_eq!(c, vec![(Code::CASEX, 7)]);
+    }
+
+    #[test]
+    fn declfilename_first_mismatch_only() {
+        let c = codes("module a; endmodule\nmodule b; endmodule\n", "t");
+        assert_eq!(c, vec![(Code::DECLFILENAME, 7)]);
+        assert!(codes("module t; module u; endmodule endmodule\n", "t").is_empty());
+        assert!(codes("module x; endmodule\n// module y\n", "x").is_empty());
     }
 }

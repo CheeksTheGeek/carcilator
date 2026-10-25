@@ -103,16 +103,21 @@ fn visit_members<'a>(cx: &mut Ctx<'a>, scope: Symbol<'a>, chain: &mut Vec<Symbol
             continue;
         }
         if m.kind() == SymbolKind::FormalArgument
-            && scope
-                .subroutine_flags()
-                .contains(MethodFlags::DPI_IMPORT)
+            && scope.subroutine_flags().contains(MethodFlags::DPI_IMPORT)
         {
             continue;
         }
         let Some(found) = find_upper(cx, m, chain) else {
             continue;
         };
-        let (Some(new), Some(old)) = (cx.decl_loc(m), cx.decl_loc(found).or_else(|| found.instance_body().and_then(|b| cx.decl_loc_named(b, found.name())))) else {
+        let (Some(new), Some(old)) = (
+            cx.decl_loc(m),
+            cx.decl_loc(found).or_else(|| {
+                found
+                    .instance_body()
+                    .and_then(|b| cx.decl_loc_named(b, found.name()))
+            }),
+        ) else {
             continue;
         };
         if cx.waived_at(&old, Code::VARHIDDEN) {

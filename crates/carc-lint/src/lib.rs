@@ -13,15 +13,15 @@
 //! and returns the rest for the generic router.
 
 mod case;
+mod constraint;
+mod ctx;
 mod hidden;
 mod impure;
-mod constraint;
 mod init;
-mod ctx;
 mod latch;
 mod misc;
-mod sem;
 mod rsvd_words;
+mod sem;
 mod seq;
 mod symrsvd;
 mod timing;
@@ -53,7 +53,9 @@ pub fn hook(
     timing::run(&mut cx);
     let mut rest = latch::run(&mut cx, items);
     // Re-expressed by case.rs.
-    rest.retain(|d| ![diag::CaseIncomplete, diag::CaseEnum, diag::CaseEnumExplicit].contains(&d.code));
+    rest.retain(|d| {
+        ![diag::CaseIncomplete, diag::CaseEnum, diag::CaseEnumExplicit].contains(&d.code)
+    });
     cx.flush();
     rest
 }

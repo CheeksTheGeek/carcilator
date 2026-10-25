@@ -76,10 +76,7 @@ pub fn run(cx: &mut Ctx<'_>) {
                 && s.kind() == StatementKind::Timed
                 && let Some(tc) = s.timing_control()
                 && tc.kind() == TimingControlKind::Delay
-                && let Some(e) = tc
-                    .children()
-                    .into_iter()
-                    .find_map(|c| c.as_expression())
+                && let Some(e) = tc.children().into_iter().find_map(|c| c.as_expression())
             {
                 delays.push((s.source_range().start.offset as usize, e));
             }

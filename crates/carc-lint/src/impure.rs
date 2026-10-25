@@ -94,7 +94,9 @@ fn impure<'a>(
     }
     busy.push(key.clone());
     let mut calls = Vec::new();
-    let own = task.body().and_then(|b| find(cx, task, b.as_sem_node(), &mut calls));
+    let own = task
+        .body()
+        .and_then(|b| find(cx, task, b.as_sem_node(), &mut calls));
     let r = own.or_else(|| {
         calls
             .into_iter()
@@ -125,7 +127,9 @@ pub fn run(cx: &mut Ctx<'_>) {
             if t.kind() != SymbolKind::Subroutine {
                 continue;
             }
-            let Some(text) = cx.syntax_text(t) else { continue };
+            let Some(text) = cx.syntax_text(t) else {
+                continue;
+            };
             if !text.contains("no_inline_task") {
                 continue;
             }
@@ -167,7 +171,10 @@ pub fn run(cx: &mut Ctx<'_>) {
                     Seg::Context(tloc.clone()),
                     Seg::Other(
                         rloc.clone(),
-                        format!("... Location of the external reference: {}", q(var.name(), same)),
+                        format!(
+                            "... Location of the external reference: {}",
+                            q(var.name(), same)
+                        ),
                     ),
                     Seg::Context(rloc),
                 ],

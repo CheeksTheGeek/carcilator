@@ -5,7 +5,10 @@ pub static WORDS: &[(&str, &str)] = &[
     ("`__FILE__", "Verilog preprocessor directive"),
     ("`__LINE__", "Verilog preprocessor directive"),
     ("`accelerate", "Verilog-XL preprocessor directive"),
-    ("`autoexpand_vectornets", "Verilog-XL preprocessor directive"),
+    (
+        "`autoexpand_vectornets",
+        "Verilog-XL preprocessor directive",
+    ),
     ("`begin_keywords", "Verilog preprocessor directive"),
     ("`celldefine", "Verilog preprocessor directive"),
     ("`default_decay_time", "Verilog preprocessor directive"),
@@ -51,7 +54,10 @@ pub static WORDS: &[(&str, &str)] = &[
     ("`systemc_header", "Verilator preprocessor directive"),
     ("`systemc_header_post", "Verilator preprocessor directive"),
     ("`systemc_imp_header", "Verilator preprocessor directive"),
-    ("`systemc_implementation", "Verilator preprocessor directive"),
+    (
+        "`systemc_implementation",
+        "Verilator preprocessor directive",
+    ),
     ("`systemc_interface", "Verilator preprocessor directive"),
     ("`timescale", "Verilog preprocessor directive"),
     ("`undef", "Verilog preprocessor directive"),
@@ -192,5 +198,8 @@ pub static WORDS: &[(&str, &str)] = &[
 ];
 
 pub fn lookup(name: &str) -> Option<&'static str> {
-    WORDS.binary_search_by(|(k, _)| (*k).cmp(name)).ok().map(|i| WORDS[i].1)
+    WORDS
+        .binary_search_by(|(k, _)| (*k).cmp(name))
+        .ok()
+        .map(|i| WORDS[i].1)
 }

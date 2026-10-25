@@ -123,7 +123,9 @@ impl<'a> Ctx<'a> {
     pub fn new(
         design: &'a Design,
         analysis: Option<&'a sv_lang::Analysis<'a>>,
-        opts: &'a Options, diag: &'a mut Diag) -> Self {
+        opts: &'a Options,
+        diag: &'a mut Diag,
+    ) -> Self {
         Ctx {
             design,
             analysis,
@@ -153,8 +155,17 @@ impl<'a> Ctx<'a> {
     pub fn loc_of(&self, start: SourceLoc, end: SourceLoc) -> Option<Loc> {
         let (file, line, col) = self.resolve(start)?;
         let (_, eline, ecol) = self.resolve(end)?;
-        let len = if eline == line { ecol.saturating_sub(col) } else { 1 };
-        Some(Loc { file, line, col, len })
+        let len = if eline == line {
+            ecol.saturating_sub(col)
+        } else {
+            1
+        };
+        Some(Loc {
+            file,
+            line,
+            col,
+            len,
+        })
     }
 
     /// Resolve a slang location to (file, line, column).
@@ -491,7 +502,11 @@ impl<'a> Ctx<'a> {
                     Seg::Context(l) => {
                         let id = self.loc_id(l);
                         msg.push('\n');
-                        msg += self.diag.files.warn_context_primary(id).trim_end_matches('\n');
+                        msg += self
+                            .diag
+                            .files
+                            .warn_context_primary(id)
+                            .trim_end_matches('\n');
                     }
                     Seg::Other(l, t) => {
                         let id = self.loc_id(l);
@@ -505,8 +520,14 @@ impl<'a> Ctx<'a> {
                 .inst
                 .as_ref()
                 .map_or_else(String::new, |i| format!("... note: In instance '{i}'"));
-            self.diag
-                .emit_ex(Severity::Warning, Some(p.code), fl, &msg, &extra, p.no_context);
+            self.diag.emit_ex(
+                Severity::Warning,
+                Some(p.code),
+                fl,
+                &msg,
+                &extra,
+                p.no_context,
+            );
         }
     }
 }

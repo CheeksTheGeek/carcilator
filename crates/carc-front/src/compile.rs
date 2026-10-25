@@ -364,7 +364,13 @@ pub fn compile_with(
             }
         };
         let items = match hook {
-            Some(h) => h(&design, analysis.as_ref().ok(), items.unwrap_or_default(), opts, diag),
+            Some(h) => h(
+                &design,
+                analysis.as_ref().ok(),
+                items.unwrap_or_default(),
+                opts,
+                diag,
+            ),
             None => items.unwrap_or_default(),
         };
         DiagRouter::route_items(&items, diag, policy);

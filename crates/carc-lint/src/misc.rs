@@ -41,7 +41,12 @@ fn tail_continues(s: Statement<'_>, out: &mut Vec<u32>) {
     match s.kind() {
         StatementKind::Continue => out.push(s.source_range().start.offset as u32),
         StatementKind::Block | StatementKind::List => {
-            if let Some(last) = s.children().into_iter().last().and_then(|c| c.as_statement()) {
+            if let Some(last) = s
+                .children()
+                .into_iter()
+                .last()
+                .and_then(|c| c.as_statement())
+            {
                 tail_continues(last, out);
             }
         }

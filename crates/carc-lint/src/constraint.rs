@@ -71,16 +71,21 @@ pub fn run(cx: &mut Ctx<'_>) {
                     continue;
                 };
                 let (file, ..) = start;
-                let Some(src) = cx.source(&file) else { continue };
+                let Some(src) = cx.source(&file) else {
+                    continue;
+                };
                 let mut p = l.source_range().end.offset as usize;
                 let bytes = src.as_bytes();
                 while p < bytes.len() && bytes[p] != b'*' {
                     p += 1;
                 }
-                
+
                 let (line, col) = line_col(&src, p);
                 // A constant base of 2 is lowered to a shift.
-                let base2 = l.constant_value().and_then(|v| v.as_integer().and_then(|i| i.as_u64())) == Some(2);
+                let base2 = l
+                    .constant_value()
+                    .and_then(|v| v.as_integer().and_then(|i| i.as_u64()))
+                    == Some(2);
                 if const_base && base2 {
                     continue;
                 }

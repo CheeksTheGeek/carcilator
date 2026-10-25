@@ -8,7 +8,7 @@
 //!
 //! Read: `V3EmitCModel.cpp` (the `eval`/`eval_step`/`m_evalLoop` model class, lines ~200-475),
 //! `V3EmitCFunc.h` (`visit(AstNodeAssign)` at 581, `AstCReturn`, `AstDisplay` at 1018-1025) and
-//! the `V3EmitCFunc.cpp` statement emitters. Departures (also in `docs/divergences.md`): Verilator
+//! the `V3EmitCFunc.cpp` `displayNode` (241-330; the format string is passed to a run-time formatter, as the rt `$display` renderer does). Departures (also in `docs/divergences.md`): Verilator
 //! emits statically ordered functions over C words and runs them from `eval()`; this generator
 //! emits one function per process over `BitVec` values and a runtime kernel that reproduces the
 //! interpreter's scheduler, because milestone 1 is gated on equality with `carc-interp`. The

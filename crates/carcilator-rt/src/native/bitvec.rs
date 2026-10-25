@@ -49,9 +49,12 @@ impl Bit {
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct BitVec {
     w: u32,
-    val: Vec<u64>,
-    unk: Vec<u64>,
+    val: Limbs,
+    unk: Limbs,
 }
+
+/// Limb storage: up to 128 bits live inline (no allocation per value).
+type Limbs = smallvec::SmallVec<[u64; 2]>;
 
 fn limbs(w: u32) -> usize {
     (w as usize).div_ceil(64).max(1)
@@ -63,16 +66,16 @@ impl BitVec {
     pub const fn placeholder() -> Self {
         BitVec {
             w: 0,
-            val: Vec::new(),
-            unk: Vec::new(),
+            val: smallvec::SmallVec::new_const(),
+            unk: smallvec::SmallVec::new_const(),
         }
     }
     /// All zeros.
     pub fn zero(w: u32) -> Self {
         BitVec {
             w,
-            val: vec![0; limbs(w)],
-            unk: vec![0; limbs(w)],
+            val: smallvec::smallvec![0; limbs(w)],
+            unk: smallvec::smallvec![0; limbs(w)],
         }
     }
     /// Every bit the same.

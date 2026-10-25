@@ -287,7 +287,7 @@ impl<'a, 'b> Em<'a, 'b> {
             Place::Local(l) => PRes {
                 root: self.ln(l.index()),
                 notify: None,
-                plain_local: self.frame.is_none(),
+                plain_local: true,
                 elems: vec![],
                 lsb: None,
                 width: 0,

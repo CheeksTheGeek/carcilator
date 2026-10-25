@@ -214,6 +214,7 @@ version = "0.1.0"
 dependencies = [
  "carc-analyze",
  "carc-ast",
+ "carc-codegen-native",
  "carc-codegen-rust",
  "carc-elab",
  "carc-emit",
@@ -244,6 +245,7 @@ version = "0.1.0"
 dependencies = [
  "carcilator-trace",
  "libc",
+ "smallvec",
 ]
 
 [[package]]

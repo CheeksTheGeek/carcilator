@@ -19,9 +19,18 @@ pub trait Idx: Copy + Eq + Ord + Hash + fmt::Debug {
 macro_rules! define_id {
     ($(#[$m:meta])* $name:ident, $prefix:literal) => {
         $(#[$m])*
-        #[derive(serde::Serialize, serde::Deserialize)]
         #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub struct $name(pub u32);
+        impl $crate::serde::Serialize for $name {
+            fn serialize<S: $crate::serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                s.serialize_u32(self.0)
+            }
+        }
+        impl<'de> $crate::serde::Deserialize<'de> for $name {
+            fn deserialize<D: $crate::serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                Ok($name(<u32 as $crate::serde::Deserialize>::deserialize(d)?))
+            }
+        }
         impl $crate::index::Idx for $name {
             #[inline]
             fn new(i: usize) -> Self {

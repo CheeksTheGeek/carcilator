@@ -295,3 +295,14 @@ above, with reasons.
 - **Calls.** `Op::Call` and `Op::SysCall` take `Vec<Arg>` where `Arg::Val(v)` is by value and
   `Arg::Place(p)` is by reference (output/inout/ref arguments).
 - **Hierarchical places** are `HierPath{root: Up(n)|Top(n), steps}` with child indices, not names.
+- **Fork children (`carc-interp`).** Each branch of `Terminator::Fork` starts a thread at the branch
+  block with a copy of the parent's SSA values and the parent's locals (shared). A child ends when it
+  executes `Return` or *enters the fork's `resume` block*; the parent resumes there once the join
+  condition holds. `JoinNone` resumes the parent immediately.
+- **`Explicit` sensitivity** places are resolved once, at process start, with only the body's
+  `Const` ops evaluated. An event place whose index depends on a non-constant value is an error.
+- **`Alias` target paths** are relative to the *binding instance's parent*, like `Connect`.
+- **`Var.init` bodies** return the initial value (`Return(Some(v))`) and run once before time 0.
+- **Interpreter limits.** Unsupported (reported as `ExitStatus::Error`): classes, queues, dynamic and
+  associative arrays (`Agg`, `New`), DPI calls, user-defined nettypes (resolved like `wire`), drive
+  strengths, class methods. Observed-region assertion evaluation is inline, not deferred.

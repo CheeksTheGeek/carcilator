@@ -429,7 +429,11 @@ impl BitVec {
             return Self::bit1(Bit::X);
         }
         let ones: u32 = self.val.iter().map(|l| l.count_ones()).sum();
-        Self::bit1(if !ones.is_multiple_of(2) { Bit::One } else { Bit::Zero })
+        Self::bit1(if !ones.is_multiple_of(2) {
+            Bit::One
+        } else {
+            Bit::Zero
+        })
     }
     /// `!a`
     pub fn log_not(&self) -> BitVec {

@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! `$display` formatting: LRM four-state rendering on top of `carcilator_rt::fmt`.
+//!
+//! The runtime formatter takes two-state integers only. Conversions whose argument has X/Z bits
+//! are rendered here (LRM 21.2.1.2: `%b` per bit, `%h`/`%o` per digit with `x`/`X`/`z`/`Z`, `%d`
+//! `x`/`X`/`z`/`Z`) and substituted as `%s` arguments.
+
+use crate::bitvec::{Bit, BitVec};
+use crate::value::Value;
+use carcilator_rt::context::Context;
+use carcilator_rt::fmt::{Arg, FmtSpec, format};
+
+/// One formatting argument: the value and its signedness.
+pub struct FmtArg {
+    pub value: Value,
+    pub signed: bool,
+}
+
+fn digit(bits: &[Bit]) -> char {
+    // `bits` is one digit's bits (any length, LSB first).
+    if bits.iter().all(|b| *b == Bit::X) {
+        'x'
+    } else if bits.iter().all(|b| *b == Bit::Z) {
+        'z'
+    } else if bits.contains(&Bit::X) {
+        'X'
+    } else if bits.contains(&Bit::Z) {
+        'Z'
+    } else {
+        let v = bits
+            .iter()
+            .enumerate()
+            .fold(0u32, |a, (i, b)| a | (u32::from(*b == Bit::One) << i));
+        char::from_digit(v, 16).unwrap_or('0')
+    }
+}
+
+fn radix_string(b: &BitVec, bits_per_digit: u32) -> String {
+    let n = b.width().div_ceil(bits_per_digit);
+    let mut s = String::new();
+    for d in (0..n).rev() {
+        let digit_bits: Vec<Bit> = (0..bits_per_digit)
+            .map(|k| {
+                let i = d * bits_per_digit + k;
+                if i < b.width() { b.bit(i) } else { Bit::Zero }
+            })
+            .collect();
+        s.push(digit(&digit_bits));
+    }
+    s
+}
+
+/// Render an argument with unknown bits for a conversion; `None` if this conversion keeps the
+/// default path.
+fn render_unknown(conv: u8, arg: &FmtArg, minimal: bool) -> Option<String> {
+    let b = arg.value.bits().ok()?;
+    if !b.has_unknown() {
+        return None;
+    }
+    let s = match conv {
+        b'b' => (0..b.width()).rev().map(|i| b.bit(i).to_char()).collect(),
+        b'o' => radix_string(b, 3),
+        b'h' | b'x' => radix_string(b, 4),
+        b'd' => {
+            let all = |t: Bit| (0..b.width()).all(|i| b.bit(i) == t);
+            let c = if all(Bit::X) {
+                'x'
+            } else if all(Bit::Z) {
+                'z'
+            } else if (0..b.width()).any(|i| b.bit(i) == Bit::X) {
+                'X'
+            } else {
+                'Z'
+            };
+            let digits = (f64::from(b.width()) * std::f64::consts::LOG10_2).floor() as usize
+                + 1
+                + usize::from(arg.signed);
+            if minimal {
+                c.to_string()
+            } else {
+                format!("{c:>digits$}")
+            }
+        }
+        _ => return None,
+    };
+    if minimal && conv != b'd' {
+        let t = s.trim_start_matches('0');
+        return Some(if t.is_empty() { "0".into() } else { t.into() });
+    }
+    Some(s)
+}
+
+/// Format `fmt` with `args`; `unit` is the module's time unit exponent for `%t`.
+pub fn render(
+    ctx: &Context,
+    fmt: &str,
+    args: &[FmtArg],
+    unit: i32,
+    module: &str,
+    scope: &str,
+) -> Vec<u8> {
+    let bytes = fmt.as_bytes();
+    let mut new_fmt: Vec<u8> = Vec::with_capacity(bytes.len());
+    // Per consumed argument: None keeps the value; Some(text) replaces it with a string.
+    let mut subst: Vec<Option<String>> = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'%' {
+            new_fmt.push(bytes[i]);
+            i += 1;
+            continue;
+        }
+        let start = i;
+        i += 1;
+        let mut left = false;
+        let mut zero_minimal = false;
+        let mut width_digits = String::new();
+        while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'-' || bytes[i] == b'.')
+        {
+            match bytes[i] {
+                b'-' => left = true,
+                b'.' => {}
+                c => {
+                    if width_digits.is_empty() && c == b'0' {
+                        zero_minimal = true;
+                    } else {
+                        width_digits.push(c as char);
+                    }
+                }
+            }
+            i += 1;
+        }
+        if i >= bytes.len() {
+            new_fmt.extend_from_slice(&bytes[start..]);
+            break;
+        }
+        let conv = bytes[i].to_ascii_lowercase();
+        i += 1;
+        match conv {
+            b'%' | b'm' | b'l' => new_fmt.extend_from_slice(&bytes[start..i]),
+            b'b' | b'o' | b'h' | b'x' | b'd' => {
+                let idx = subst.len();
+                let minimal = zero_minimal && width_digits.is_empty();
+                match args.get(idx).and_then(|a| render_unknown(conv, a, minimal)) {
+                    Some(text) => {
+                        new_fmt.push(b'%');
+                        if left {
+                            new_fmt.push(b'-');
+                        }
+                        new_fmt.extend_from_slice(width_digits.as_bytes());
+                        new_fmt.push(b's');
+                        subst.push(Some(text));
+                    }
+                    None => {
+                        new_fmt.extend_from_slice(&bytes[start..i]);
+                        subst.push(None);
+                    }
+                }
+            }
+            _ => {
+                new_fmt.extend_from_slice(&bytes[start..i]);
+                subst.push(None);
+            }
+        }
+    }
+    let mut rt: Vec<Arg<'_>> = vec![Arg::TimeUnit(unit), Arg::Scope { module, scope }];
+    for (k, a) in args.iter().enumerate() {
+        if let Some(Some(text)) = subst.get(k) {
+            rt.push(Arg::Str(text.as_bytes()));
+            continue;
+        }
+        rt.push(match &a.value {
+            Value::Bits(b) => Arg::Int {
+                bits: b.width(),
+                signed: a.signed,
+                words: b.val_plane(),
+            },
+            Value::Real(r) => Arg::Real(*r),
+            Value::Str(s) => Arg::Str(s),
+            _ => Arg::Complex(b"<complex>"),
+        });
+    }
+    format(ctx, &FmtSpec::new(&new_fmt), &rt)
+}

@@ -788,6 +788,8 @@ impl<'d> P1<'d> {
                 | YK::ExplicitImport
                 | YK::WildcardImport
                 | YK::ForwardingTypedef
+                // slang resolves `defparam` itself: the target parameter already carries the value.
+                | YK::DefParam
                 | YK::GenericClassDef
                 // Expanded by slang at each use.
                 | YK::LetDecl

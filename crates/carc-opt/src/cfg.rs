@@ -148,6 +148,10 @@ pub fn pinned_blocks(body: &Body) -> Vec<bool> {
             }
             pin[resume.index()] = true;
         }
+        if let Terminator::ScopeEnter { body: sb, exit, .. } = &b.term {
+            pin[sb.index()] = true;
+            pin[exit.index()] = true;
+        }
     }
     pin
 }
@@ -156,5 +160,5 @@ pub fn pinned_blocks(body: &Body) -> Vec<bool> {
 pub fn has_fork(body: &Body) -> bool {
     body.blocks
         .iter()
-        .any(|b| matches!(b.term, Terminator::Fork { .. }))
+        .any(|b| matches!(b.term, Terminator::Fork { .. } | Terminator::ScopeEnter { .. }))
 }

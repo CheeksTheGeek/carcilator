@@ -160,6 +160,9 @@ pub enum Target {
     Process(ProcId),
     /// The current activation of a task/function.
     Func(FuncId),
+    /// A named block or fork of this definition (numbered by the front end): the thread that is
+    /// inside it continues at the block's exit, every thread started inside it ends (LRM 9.6.2).
+    Scope(u32),
 }
 
 /// `$finish`/`$stop` as terminators.
@@ -211,8 +214,17 @@ pub enum Terminator {
         join: JoinKind,
         resume: BlockId,
     },
-    /// `disable`
+    /// `disable` that has no successor (ends the thread, or the interpreter reports an error).
+    /// Front ends emit `Op::Disable` instead, which continues with the next op.
     Disable(Target),
+    /// Enter the named block/fork `scope` (see `Target::Scope`): continue at `body`; `disable` of
+    /// the scope continues at `exit` instead. `exit` starts with `Op::ScopeLeave(scope)`. Used only
+    /// for blocks that are disabled from another thread or that contain forks.
+    ScopeEnter {
+        scope: u32,
+        body: BlockId,
+        exit: BlockId,
+    },
     /// End of simulation request; ends the thread.
     Finish(FinishKind),
     /// Immediate assertion: evaluate `cond`, continue at `pass` or `fail`.
@@ -248,6 +260,7 @@ impl Terminator {
                 v
             }
             Terminator::Assert { pass, fail, .. } => vec![*pass, *fail],
+            Terminator::ScopeEnter { body, exit, .. } => vec![*body, *exit],
             Terminator::Return(_)
             | Terminator::Disable(_)
             | Terminator::Finish(_)
@@ -307,6 +320,10 @@ impl Terminator {
                 f(*pass);
                 f(*fail);
             }
+            Terminator::ScopeEnter { body, exit, .. } => {
+                f(*body);
+                f(*exit);
+            }
             Terminator::Return(_)
             | Terminator::Disable(_)
             | Terminator::Finish(_)
@@ -337,6 +354,10 @@ impl Terminator {
             Terminator::Assert { pass, fail, .. } => {
                 f(pass);
                 f(fail);
+            }
+            Terminator::ScopeEnter { body, exit, .. } => {
+                f(body);
+                f(exit);
             }
             Terminator::Return(_)
             | Terminator::Disable(_)

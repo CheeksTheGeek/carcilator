@@ -91,6 +91,7 @@ pub(crate) struct Frame<'d> {
     pub ret_to: Option<ValueId>,
     pub copyout: Vec<CopyOut>,
     pub fork_resume: Option<BlockId>,
+    pub code: Option<&'static crate::native::CodeBody>,
 }
 
 pub(crate) struct Env<'a> {
@@ -230,6 +231,8 @@ pub struct Interp<'d> {
     pub(crate) finish: Option<ExitStatus>,
     pub(crate) activations: u64,
     pub(crate) finals: Vec<usize>,
+    /// Compiled code by body address (see [`crate::native`]).
+    pub(crate) code: std::collections::HashMap<*const Body, &'static crate::native::CodeBody>,
 }
 
 impl<'d> Interp<'d> {
@@ -263,6 +266,7 @@ impl<'d> Interp<'d> {
             finish: None,
             activations: 0,
             finals: Vec::new(),
+            code: std::collections::HashMap::new(),
         };
         it.build_cells();
         it

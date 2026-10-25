@@ -590,9 +590,12 @@ impl<'a> Fast<'a> {
 
     fn emit_op(&mut self, vid: ValueId, vd: &ValueDef) -> Res<()> {
         match &vd.op {
-            Op::Const(Const::Bits(b)) if self.d.types.bits_info(vd.ty).is_some_and(|i| {
-                i.four_state && (1..=128).contains(&i.width)
-            }) =>
+            Op::Const(Const::Bits(b))
+                if self
+                    .d
+                    .types
+                    .bits_info(vd.ty)
+                    .is_some_and(|i| i.four_state && (1..=128).contains(&i.width)) =>
             {
                 // A four-state constant: only a case label may use it as such (a wildcard
                 // pattern); anywhere else it is read as the two-state value (X/Z are 0).
@@ -839,7 +842,10 @@ impl<'a> Fast<'a> {
         let shift = matches!(op, B::Shl | B::Shr | B::AShr);
         let logical = matches!(op, B::LogAnd | B::LogOr | B::LogImpl | B::LogEquiv);
         if matches!(op, B::Pow) {
-            let e = format!("powu({xa} as u128, {wa}, {xb} as u128, {wb}, {sa}, {sb}) as {}", ty(wa));
+            let e = format!(
+                "powu({xa} as u128, {wa}, {xb} as u128, {wb}, {sa}, {sb}) as {}",
+                ty(wa)
+            );
             self.set(vid, &conv(&format!("({e})"), wa, w));
             return Ok(());
         }
@@ -1016,7 +1022,11 @@ impl<'a> Fast<'a> {
                         conv(x, wx, m)
                     }
                 };
-                let (v, l, h) = (ext(&xv, wv), ext(&Self::vn(*lo), wl), ext(&Self::vn(*hi), wh));
+                let (v, l, h) = (
+                    ext(&xv, wv),
+                    ext(&Self::vn(*lo), wl),
+                    ext(&Self::vn(*hi), wh),
+                );
                 Ok(format!("({v} >= {l} && {v} <= {h})"))
             }
         }
@@ -1204,9 +1214,7 @@ impl<'a> Fast<'a> {
                 }
                 // Four-state typed values are declared by width; using one is judged at the use.
                 let (w, _) = match self.d.types.bits_info(vd.ty) {
-                    Some(i) if i.four_state && (1..=128).contains(&i.width) => {
-                        (i.width, i.signed)
-                    }
+                    Some(i) if i.four_state && (1..=128).contains(&i.width) => (i.width, i.signed),
                     _ => w_of(self.d, vd.ty)?,
                 };
                 let _ = writeln!(text, "let mut v{}: {} = 0;", id.index(), ty(w));

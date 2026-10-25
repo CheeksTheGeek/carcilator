@@ -80,6 +80,10 @@ pub struct GenReport {
     /// Why the static partition was not taken for a single-instance design that fell back to the
     /// event kernel (`None`: it was taken, or there was nothing static to run).
     pub static_why: Option<String>,
+    /// Ops of the largest generated unit function. `docs/spikes/s1-build-time.md` caps a
+    /// function at 20000 ops (LLVM time grows superlinearly above that); a single unit above it
+    /// is not split yet (straight-line chunks of the eval functions are, at 400 statements).
+    pub max_fn_ops: usize,
 }
 
 /// Why generation failed.
@@ -134,7 +138,8 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         "carcilator-rt = {{ path = {:?} }}\n",
         opts.crates_root.join("carcilator-rt").display().to_string()
     );
-    let pkg = |n: &str| format!("[package]\nname = \"{n}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n");
+    let pkg =
+        |n: &str| format!("[package]\nname = \"{n}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n");
     let mut group_names: Vec<String> = Vec::new();
     if let Some(pre) = &em.pre_rs {
         let n = format!("{}_pre", opts.crate_prefix);
@@ -189,10 +194,11 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         static_ops: em.static_ops,
         files_written: files,
         static_why: em.static_why,
+        max_fn_ops: em.max_fn_ops,
     })
 }
 
-const WORKSPACE_TOML: &str = "[workspace]\nresolver = \"3\"\nmembers = [\"c/*\"]\n\n[profile.release]\nopt-level = 2\ncodegen-units = 16\nlto = false\ndebug = false\nincremental = false\n";
+const WORKSPACE_TOML: &str = "[workspace]\nresolver = \"3\"\nmembers = [\"c/*\"]\n\n[profile.release]\nopt-level = 2\ncodegen-units = 16\nlto = \"off\"\ndebug = false\nincremental = false\n";
 
 /// Write `path` only when the content differs (keeps mtimes, so cargo does not rebuild).
 fn write_if_changed(path: &Path, content: &[u8], count: &mut usize) -> std::io::Result<()> {

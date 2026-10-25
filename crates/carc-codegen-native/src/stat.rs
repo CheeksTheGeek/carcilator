@@ -48,6 +48,8 @@ pub(crate) struct Plan {
     pub units: usize,
     pub ops: usize,
     pub functions: usize,
+    /// Ops of the largest unit function.
+    pub max_fn_ops: usize,
 }
 
 struct Inst {
@@ -175,6 +177,7 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
     let mut def_code: BTreeMap<usize, String> = BTreeMap::new();
     let mut functions = 0usize;
     let mut ops_total = 0usize;
+    let mut max_fn_ops = 0usize;
     // (def, unit) -> (reads, writes) with prefix relative to the instance.
     type Rd = Vec<(String, usize, carc_ir::DefId)>;
     type Wr = Vec<(String, usize, carc_ir::DefId, bool, bool)>;
@@ -211,6 +214,7 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
         let name = format!("u{di}_{ui}");
         let (text, n, rd, wr) = f.function_io(&name, FMode::Unit, None)?;
         ops_total += n;
+        max_fn_ops = max_fn_ops.max(n);
         def_code.entry(di).or_default().push_str(&text);
         functions += 1;
         // A port connection that only copies one variable to an equally wide one is an alias.
@@ -747,11 +751,28 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
         let body = chunked(&format!("grp{gi}"), tdi, &ucalls, &mut code, &mut gfns);
         functions += gfns;
         let _ = writeln!(run, "        if g{gi} {{\n{body}\n        }}");
+        // One statement per line; long lists become functions so no function grows past the
+        // cap of docs/spikes/s1-build-time.md.
+        let lines = |t: &str| -> Vec<String> { t.lines().map(str::to_string).collect() };
         if !gcopy.is_empty() {
-            let _ = writeln!(copyin, "        if g{gi} {{\n{gcopy}        }}");
+            let b = chunked(
+                &format!("gcp{gi}"),
+                tdi,
+                &lines(&gcopy),
+                &mut code,
+                &mut functions,
+            );
+            let _ = writeln!(copyin, "        if g{gi} {{\n{b}\n        }}");
         }
         if !gcommit.is_empty() {
-            let _ = writeln!(commit, "        if g{gi} {{\n{gcommit}        }}");
+            let b = chunked(
+                &format!("gcm{gi}"),
+                tdi,
+                &lines(&gcommit),
+                &mut code,
+                &mut functions,
+            );
+            let _ = writeln!(commit, "        if g{gi} {{\n{b}\n        }}");
         }
     }
     let any_expr = if any.is_empty() {
@@ -932,6 +953,7 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
         units: statics.len(),
         ops: ops_total,
         functions,
+        max_fn_ops,
     }))
 }
 

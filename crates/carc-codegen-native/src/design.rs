@@ -27,6 +27,7 @@ pub(crate) struct Emitted {
     pub static_ops: usize,
     /// Why the static partition was not taken (None: taken, or nothing static to run).
     pub static_why: Option<String>,
+    pub max_fn_ops: usize,
 }
 
 /// One group crate: the state structs and unit functions of a set of Definitions.
@@ -485,7 +486,13 @@ fn emit_with(
                 if let Some(x) = m.get(&d) {
                     return *x;
                 }
-                let x = p.deps.get(&d).into_iter().flatten().map(|c| h(*c, p, m) + 1).max();
+                let x = p
+                    .deps
+                    .get(&d)
+                    .into_iter()
+                    .flatten()
+                    .map(|c| h(*c, p, m) + 1)
+                    .max();
                 let x = x.unwrap_or(0);
                 m.insert(d, x);
                 x
@@ -615,6 +622,7 @@ fn main() {{
         static_units: plan.as_ref().map_or(0, |p| p.units),
         static_ops: plan.as_ref().map_or(0, |p| p.ops),
         static_why: None,
+        max_fn_ops: plan.as_ref().map_or(0, |p| p.max_fn_ops),
     })
 }
 

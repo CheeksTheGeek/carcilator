@@ -3,6 +3,7 @@
 export RUSTC_WRAPPER= LC_ALL=C CARGO_TARGET_DIR=/mnt/bulk/carc-target/v2-fast2
 C=/mnt/bulk/carc-target/v2-fast2/release/carcilator
 V=/mnt/bulk/carc-ref/install/bin/verilator
+export OBJCACHE=   # Verilator would otherwise use ccache and report a cached build
 S=/dev/shm/carc-tmp-v2-fast2/m
 mkdir -p $S; n=$1; f=$2; top=$3
 now(){ date +%s.%N; }

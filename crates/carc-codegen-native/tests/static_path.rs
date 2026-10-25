@@ -298,9 +298,20 @@ fn grouped_crates_match_interpreter() {
         let d = elaborate_file(&path);
         let want = interp(&d);
         let (got, ngroups) = run_generated_grouped(&d, &format!("grp{seed}"), 2);
-        assert_eq!(want, got, "seed {seed}: grouped native differs ({})", path.display());
-        assert!(last_static_units() > 0, "seed {seed}: static path not taken");
-        assert!(ngroups >= 2, "seed {seed}: expected several group crates, got {ngroups}");
+        assert_eq!(
+            want,
+            got,
+            "seed {seed}: grouped native differs ({})",
+            path.display()
+        );
+        assert!(
+            last_static_units() > 0,
+            "seed {seed}: static path not taken"
+        );
+        assert!(
+            ngroups >= 2,
+            "seed {seed}: expected several group crates, got {ngroups}"
+        );
         grouped += ngroups;
     }
     eprintln!("{grouped} group crates built");

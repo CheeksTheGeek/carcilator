@@ -26,7 +26,11 @@ pub fn last_static_units() -> usize {
 
 /// Like [`run_generated`], with `defs_per_group` Definitions per group crate; returns the output
 /// and the number of group crates generated.
-pub fn run_generated_grouped(d: &Design, name: &str, defs_per_group: usize) -> ((i32, String), usize) {
+pub fn run_generated_grouped(
+    d: &Design,
+    name: &str,
+    defs_per_group: usize,
+) -> ((i32, String), usize) {
     let out = native_run::run_opts(d, name, None, Some(defs_per_group));
     (out, native_run::LAST_GROUPS.with(|c| c.get()))
 }

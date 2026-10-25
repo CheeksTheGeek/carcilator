@@ -177,13 +177,11 @@ impl Now<'_> {
     fn big(&self) -> std::borrow::Cow<'_, BitVec> {
         match *self {
             Now::Big(b) => std::borrow::Cow::Borrowed(b),
-            Now::Small(w, v) => {
-                std::borrow::Cow::Owned(if w <= 64 {
-                    BitVec::from_u64(w, v as u64)
-                } else {
-                    BitVec::from_planes(w, &[v as u64, (v >> 64) as u64], &[0, 0])
-                })
-            }
+            Now::Small(w, v) => std::borrow::Cow::Owned(if w <= 64 {
+                BitVec::from_u64(w, v as u64)
+            } else {
+                BitVec::from_planes(w, &[v as u64, (v >> 64) as u64], &[0, 0])
+            }),
         }
     }
 }

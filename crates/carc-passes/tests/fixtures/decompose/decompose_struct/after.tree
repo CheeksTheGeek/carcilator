@@ -1,0 +1,79 @@
+Verilator Tree Dump (format 0x3900) from <e16863> to <e16957>
+     NETLIST (B) {a0aa}  $root [1ps/1ps] top=decompose_struct l2Name=decompose_struct
+    1: MODULE (KC) {e1ai}  __024root  L1 D1 [P] [1ps]
+    1:1: VAR (IC) {e1br} @dt=(UM)@(G/w4)  in INPUT [PI] [P] [VSTATICI]  PORT
+    1:1: VAR (KB) {e1co} @dt=(UM)@(G/w4)  out OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: CELL (LD) {a0aa}  __PVT____024unit -> PACKAGE (C) {a0aa}  __024unit  L3 D3 [LIB] [1ps]
+    1:1: CELL (WC) {a0aa}  __PVT____Vconstpool -> PACKAGE (D) {a0aa}  __Vconstpool  L3 D3 [LIB] [1ps]
+    1:1: TOPSCOPE (WB) {e1ai}
+    1:1:2: SCOPE (HO) {e1ai}  TOP [abovep=0] [cellp=0] [modp=(KC)]
+    1:1:2:1: VARSCOPE (BJ) {e1br} @dt=(UM)@(G/w4)  TOP->in [T] [scopep=(HO)] -> VAR (IC) {e1br} @dt=(UM)@(G/w4)  in INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (DJ) {e1co} @dt=(UM)@(G/w4)  TOP->out [T] [scopep=(HO)] -> VAR (KB) {e1co} @dt=(UM)@(G/w4)  out OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (Q) {e1br} @dt=(UM)@(G/w4)  TOP->decompose_struct__DOT__in [T] [scopep=(HO)] -> VAR (TM) {e1br} @dt=(UM)@(G/w4)  decompose_struct__DOT__in dd=NONE [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (CO) {e1co} @dt=(UM)@(G/w4)  TOP->decompose_struct__DOT__out [T] [scopep=(HO)] -> VAR (ZM) {e1co} @dt=(UM)@(G/w4)  decompose_struct__DOT__out dd=NONE [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (UH) {e6ak} @dt=(NN)@(w4)  TOP->decompose_struct__DOT__a__DOT__lo [T] [scopep=(HO)] -> VAR (GB) {e6ak} @dt=(NN)@(w4)  decompose_struct__DOT__a__DOT__lo [VSTATICI]  VAR
+    1:1:2:1: VARSCOPE (NH) {e6ak} @dt=(IN)@(w4)  TOP->decompose_struct__DOT__a__DOT__hi [T] [scopep=(HO)] -> VAR (S) {e6ak} @dt=(IN)@(w4)  decompose_struct__DOT__a__DOT__hi [VSTATICI]  VAR
+    1:1:2:1: VARSCOPE (PH) {e6ak} @dt=(SN)@(w8)ref  TOP->decompose_struct__DOT__a [T] [scopep=(HO)] -> VAR (RN) {e6ak} @dt=(SN)@(w8)ref  decompose_struct__DOT__a [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:1: VARSCOPE (YN) {e6an} @dt=(NN)@(w4)  TOP->decompose_struct__DOT__b__DOT__lo [T] [scopep=(HO)] -> VAR (M) {e6an} @dt=(NN)@(w4)  decompose_struct__DOT__b__DOT__lo [VSTATICI]  VAR
+    1:1:2:1: VARSCOPE (SG) {e6an} @dt=(IN)@(w4)  TOP->decompose_struct__DOT__b__DOT__hi [T] [scopep=(HO)] -> VAR (K) {e6an} @dt=(IN)@(w4)  decompose_struct__DOT__b__DOT__hi [VSTATICI]  VAR
+    1:1:2:1: VARSCOPE (TI) {e6an} @dt=(UN)@(w8)ref  TOP->decompose_struct__DOT__b [T] [scopep=(HO)] -> VAR (TN) {e6an} @dt=(UN)@(w8)ref  decompose_struct__DOT__b [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:2: ACTIVE (SM) {e7am} => SENTREE (CP) {e7am}
+    1:1:2:2:1: SENTREE (CP) {e7am}
+    1:1:2:2:1:1: SENITEM (SB) {e7am} [COMBO]
+    1:1:2:2:2: ALWAYS (VN) {e7am} [cont_assign]
+    1:1:2:2:2:2: ASSIGNW (P) {e7am} @dt=(NN)@(w4)
+    1:1:2:2:2:2:1: VARREF (UF) {e7bc} @dt=(UM)@(G/w4)  in [RV] <- VARSCOPE (BJ) {e1br} @dt=(UM)@(G/w4)  TOP->in [T] [scopep=(HO)] -> VAR (IC) {e1br} @dt=(UM)@(G/w4)  in INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:2:2:2:2: VARREF (NG) {e7am} @dt=(NN)@(w4)  decompose_struct__DOT__b__DOT__lo [LV] => VARSCOPE (YN) {e6an} @dt=(NN)@(w4)  TOP->decompose_struct__DOT__b__DOT__lo [T] [scopep=(HO)] -> VAR (M) {e6an} @dt=(NN)@(w4)  decompose_struct__DOT__b__DOT__lo [VSTATICI]  VAR
+    1:1:2:2:2:2: ASSIGNW (BB) {e7am} @dt=(IN)@(w4)
+    1:1:2:2:2:2:1: ADD (PB) {e7au} @dt=(UM)@(G/w4)
+    1:1:2:2:2:2:1:1: CONST (GC) {e7aw} @dt=(FO)@(G/w4)  4'h1
+    1:1:2:2:2:2:1:2: VARREF (ZF) {e7ar} @dt=(NN)@(w4)  decompose_struct__DOT__a__DOT__lo [RV] <- VARSCOPE (UH) {e6ak} @dt=(NN)@(w4)  TOP->decompose_struct__DOT__a__DOT__lo [T] [scopep=(HO)] -> VAR (GB) {e6ak} @dt=(NN)@(w4)  decompose_struct__DOT__a__DOT__lo [VSTATICI]  VAR
+    1:1:2:2:2:2:2: VARREF (JH) {e7am} @dt=(IN)@(w4)  decompose_struct__DOT__b__DOT__hi [LV] => VARSCOPE (SG) {e6an} @dt=(IN)@(w4)  TOP->decompose_struct__DOT__b__DOT__hi [T] [scopep=(HO)] -> VAR (K) {e6an} @dt=(IN)@(w4)  decompose_struct__DOT__b__DOT__hi [VSTATICI]  VAR
+    1:1:2:2:2: ALWAYS (KO) {e8am} [cont_assign]
+    1:1:2:2:2:2: ASSIGNW (W) {e8am} @dt=(NN)@(w4)
+    1:1:2:2:2:2:1: VARREF (KH) {e8am} @dt=(NN)@(w4)  decompose_struct__DOT__b__DOT__lo [RV] <- VARSCOPE (YN) {e6an} @dt=(NN)@(w4)  TOP->decompose_struct__DOT__b__DOT__lo [T] [scopep=(HO)] -> VAR (M) {e6an} @dt=(NN)@(w4)  decompose_struct__DOT__b__DOT__lo [VSTATICI]  VAR
+    1:1:2:2:2:2:2: VARREF (SI) {e8am} @dt=(NN)@(w4)  decompose_struct__DOT__a__DOT__lo [LV] => VARSCOPE (UH) {e6ak} @dt=(NN)@(w4)  TOP->decompose_struct__DOT__a__DOT__lo [T] [scopep=(HO)] -> VAR (GB) {e6ak} @dt=(NN)@(w4)  decompose_struct__DOT__a__DOT__lo [VSTATICI]  VAR
+    1:1:2:2:2:2: ASSIGNW (DP) {e8am} @dt=(IN)@(w4)
+    1:1:2:2:2:2:1: VARREF (E) {e8am} @dt=(IN)@(w4)  decompose_struct__DOT__b__DOT__hi [RV] <- VARSCOPE (SG) {e6an} @dt=(IN)@(w4)  TOP->decompose_struct__DOT__b__DOT__hi [T] [scopep=(HO)] -> VAR (K) {e6an} @dt=(IN)@(w4)  decompose_struct__DOT__b__DOT__hi [VSTATICI]  VAR
+    1:1:2:2:2:2:2: VARREF (OK) {e8am} @dt=(IN)@(w4)  decompose_struct__DOT__a__DOT__hi [LV] => VARSCOPE (NH) {e6ak} @dt=(IN)@(w4)  TOP->decompose_struct__DOT__a__DOT__hi [T] [scopep=(HO)] -> VAR (S) {e6ak} @dt=(IN)@(w4)  decompose_struct__DOT__a__DOT__hi [VSTATICI]  VAR
+    1:1:2:2:2: ALWAYS (OO) {e9ao} [cont_assign]
+    1:1:2:2:2:2: ASSIGNW (PO) {e9ao} @dt=(UM)@(G/w4)
+    1:1:2:2:2:2:1: VARREF (TF) {e9as} @dt=(IN)@(w4)  decompose_struct__DOT__a__DOT__hi [RV] <- VARSCOPE (NH) {e6ak} @dt=(IN)@(w4)  TOP->decompose_struct__DOT__a__DOT__hi [T] [scopep=(HO)] -> VAR (S) {e6ak} @dt=(IN)@(w4)  decompose_struct__DOT__a__DOT__hi [VSTATICI]  VAR
+    1:1:2:2:2:2:2: VARREF (ZO) {e9ak} @dt=(UM)@(G/w4)  out [LV] => VARSCOPE (DJ) {e1co} @dt=(UM)@(G/w4)  TOP->out [T] [scopep=(HO)] -> VAR (KB) {e1co} @dt=(UM)@(G/w4)  out OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:2:2: ALWAYS (XB) {e1br} [cont_assign]
+    1:1:2:2:2:2: ASSIGNW (FC) {e1br} @dt=(UM)@(G/w4)
+    1:1:2:2:2:2:1: VARREF (XL) {e1br} @dt=(UM)@(G/w4)  in [RV] <- VARSCOPE (BJ) {e1br} @dt=(UM)@(G/w4)  TOP->in [T] [scopep=(HO)] -> VAR (IC) {e1br} @dt=(UM)@(G/w4)  in INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:2:2:2:2: VARREF (YD) {e1br} @dt=(UM)@(G/w4)  decompose_struct__DOT__in [LV] => VARSCOPE (Q) {e1br} @dt=(UM)@(G/w4)  TOP->decompose_struct__DOT__in [T] [scopep=(HO)] -> VAR (TM) {e1br} @dt=(UM)@(G/w4)  decompose_struct__DOT__in dd=NONE [VSTATICI]  PORT
+    1:1:2:2:2: ALWAYS (NB) {e1co} [cont_assign]
+    1:1:2:2:2:2: ASSIGNW (DC) {e1co} @dt=(UM)@(G/w4)
+    1:1:2:2:2:2:1: VARREF (AJ) {e1co} @dt=(UM)@(G/w4)  out [RV] <- VARSCOPE (DJ) {e1co} @dt=(UM)@(G/w4)  TOP->out [T] [scopep=(HO)] -> VAR (KB) {e1co} @dt=(UM)@(G/w4)  out OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:2:2:2:2: VARREF (JM) {e1co} @dt=(UM)@(G/w4)  decompose_struct__DOT__out [LV] => VARSCOPE (CO) {e1co} @dt=(UM)@(G/w4)  TOP->decompose_struct__DOT__out [T] [scopep=(HO)] -> VAR (ZM) {e1co} @dt=(UM)@(G/w4)  decompose_struct__DOT__out dd=NONE [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: VAR (TM) {e1br} @dt=(UM)@(G/w4)  decompose_struct__DOT__in dd=NONE [VSTATICI]  PORT
+    1:1: VAR (ZM) {e1co} @dt=(UM)@(G/w4)  decompose_struct__DOT__out dd=NONE [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: TYPEDEF (EN) {e5af} @dt=(GN)@(w8)  decompose_struct__DOT__pair_t -> STRUCTDTYPE (GN) {e2al} @dt=this@(w8)  decompose_struct__DOT__pair_t__struct__0 [PACKED] [4STATE] typedefName=decompose_struct.pair_t
+    1:1: VAR (GB) {e6ak} @dt=(NN)@(w4)  decompose_struct__DOT__a__DOT__lo [VSTATICI]  VAR
+    1:1: VAR (S) {e6ak} @dt=(IN)@(w4)  decompose_struct__DOT__a__DOT__hi [VSTATICI]  VAR
+    1:1: VAR (RN) {e6ak} @dt=(SN)@(w8)ref  decompose_struct__DOT__a [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1: VAR (M) {e6an} @dt=(NN)@(w4)  decompose_struct__DOT__b__DOT__lo [VSTATICI]  VAR
+    1:1: VAR (K) {e6an} @dt=(IN)@(w4)  decompose_struct__DOT__b__DOT__hi [VSTATICI]  VAR
+    1:1: VAR (TN) {e6an} @dt=(UN)@(w8)ref  decompose_struct__DOT__b [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1: PACKAGE (C) {a0aa}  __024unit  L3 D3 [LIB] [1ps]
+    1: PACKAGE (D) {a0aa}  __Vconstpool  L3 D3 [LIB] [1ps]
+    1:1: SCOPE (EC) {a0aa}  TOP.__PVT____Vconstpool [abovep=(HO)] [cellp=(WC)] [modp=(D)]
+    3: TYPETABLE (UO) {a0aa}
+		detailed  ->  BASICDTYPE (FO) {e7aw} @dt=this@(G/w4)  bit [GENERIC] kwd=bit range=[3:0]
+		detailed  ->  BASICDTYPE (UM) {e1bf} @dt=this@(G/w4)  logic [GENERIC] kwd=logic range=[3:0]
+		detailed  ->  BASICDTYPE (CE) {e2al} @dt=this@(G/w8)  logic [GENERIC] kwd=logic range=[7:0]
+		detailed  ->  BASICDTYPE (IO) {e7ao} @dt=this@(G/w32)  bit [GENERIC] kwd=bit range=[31:0]
+    3:1: VOIDDTYPE (AC) {d61ar} @dt=this@(w0)void
+    3:1: BASICDTYPE (FO) {e7aw} @dt=this@(G/w4)  bit [GENERIC] kwd=bit range=[3:0]
+    3:1: BASICDTYPE (IO) {e7ao} @dt=this@(G/w32)  bit [GENERIC] kwd=bit range=[31:0]
+    3:1: BASICDTYPE (UM) {e1bf} @dt=this@(G/w4)  logic [GENERIC] kwd=logic range=[3:0]
+    3:1: BASICDTYPE (IN) {e3af} @dt=this@(w4)  logic kwd=logic range=[3:0]
+    3:1: BASICDTYPE (NN) {e4af} @dt=this@(w4)  logic kwd=logic range=[3:0]
+    3:1: STRUCTDTYPE (GN) {e2al} @dt=this@(w8)  decompose_struct__DOT__pair_t__struct__0 [PACKED] [4STATE] typedefName=decompose_struct.pair_t
+    3:1:1: MEMBERDTYPE (HN) {e3ar} @dt=(IN)@(w4)  hi refdt=(IN)(w4) lsb=4 name=hi
+    3:1:1: MEMBERDTYPE (MN) {e4ar} @dt=(NN)@(w4)  lo refdt=(NN)(w4) name=lo
+    3:1: REFDTYPE (SN) {e6ad} @dt=(GN)@(w8)  pair_t refdt=(GN)(w8) refDTypep=(GN) -> STRUCTDTYPE (GN) {e2al} @dt=this@(w8)  decompose_struct__DOT__pair_t__struct__0 [PACKED] [4STATE] typedefName=decompose_struct.pair_t
+    3:1: REFDTYPE (UN) {e6ad} @dt=(GN)@(w8)  pair_t refdt=(GN)(w8) refDTypep=(GN) -> STRUCTDTYPE (GN) {e2al} @dt=this@(w8)  decompose_struct__DOT__pair_t__struct__0 [PACKED] [4STATE] typedefName=decompose_struct.pair_t
+    3:1: BASICDTYPE (CE) {e2al} @dt=this@(G/w8)  logic [GENERIC] kwd=logic range=[7:0]

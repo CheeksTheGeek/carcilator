@@ -26,6 +26,17 @@ You port Verilator passes into Carcilator faithfully. Read `docs/design.md`, the
 6. If the AST crate lacks something (an enum value table, a payload field the spec missed, a helper that
    mirrors an `AstNode` method), add it to `crates/carc-ast` in a separate small commit. Mirror C++
    method names. Keep such commits minimal; other lanes edit carc-ast in parallel.
+7. **Search before adding any helper.** Parallel lanes once wrote ~90 duplicate helpers between them, and
+   merging them cost hours. Before writing `fn <name>` in carc-ast or a shared carc-passes module, run
+   `git -C /root/carcilator grep -n "fn <name>" main -- crates/`. Canonical homes on main:
+   - `props.rs`: width/width_min/is_signed/width_words/is_quad/is_wide/basicp/is_fourstate_dtype/width_align_bytes/skip_refp_opt
+   - `expr_methods.rs`: sub_dtypep/skip_refp
+   - `attr.rs`: VAccess predicates
+   - `value_methods.rs`: VDirection/VVarType predicates
+   - `node_methods.rs`: name/node_data/constructors
+   - `same_tree.rs`
+   If the helper exists, use it. If it is missing, add it in the canonical file, never under the same name in
+   a new file. Private helpers inside your own pass module are fine but must not duplicate a public one.
 
 ## Workspace (strict)
 - Work only in your worktree (`/root/carcilator/.claude/worktrees/<lane>`). Use absolute paths, never `cd` elsewhere.

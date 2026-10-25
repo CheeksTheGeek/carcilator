@@ -41,6 +41,22 @@ impl VAccess {
     pub fn arrow(self) -> &'static str {
         ["[RV] <-", "[LV] =>", "[LRV] <=>", "--"][self.0 as usize]
     }
+    /// V3AstAttr.h:66 `VAccess::isReadOnly()`.
+    pub fn is_read_only(self) -> bool {
+        self == VAccess::READ
+    }
+    /// `isReadOrRW()`.
+    pub fn is_read_or_rw(self) -> bool {
+        self == VAccess::READ || self == VAccess::READWRITE
+    }
+    /// `isWriteOrRW()`.
+    pub fn is_write_or_rw(self) -> bool {
+        self == VAccess::WRITE || self == VAccess::READWRITE
+    }
+    /// `isRW()`.
+    pub fn is_rw(self) -> bool {
+        self == VAccess::READWRITE
+    }
 }
 // V3AstAttr.h:110
 ordinals!(VAlwaysKwd {
@@ -70,6 +86,8 @@ impl VDirection {
     pub fn is_any(self) -> bool {
         self.0 != 0
     }
+    // `pinAccess()` / `isNonOutput()` live in `value_methods.rs` with the other
+    // `VDirection` predicates.
 }
 // V3AstAttr.h:1602
 ordinals!(VEdgeType {
@@ -192,6 +210,7 @@ ordinals!(VVarType {
     BLOCKTEMP = 16 => "BLOCKTEMP", MODULETEMP = 17 => "MODULETEMP", STMTTEMP = 18 => "STMTTEMP",
     XTEMP = 19 => "XTEMP", IFACEREF = 20 => "IFACEREF", MEMBER = 21 => "MEMBER"
 });
+// `VVarType::isParam()` / `isSignal()` / `isTemp()` live in `value_methods.rs`.
 
 /// V3Options.h:96 `VTimescale`. The default is `NONE`, not the first enumerator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -369,6 +388,25 @@ impl VBasicDTypeKwd {
                 | Self::BIT
                 | Self::LOGIC
                 | Self::LOGIC2STATE
+                | Self::TIME
+                | Self::TIME2STATE
+        )
+    }
+    /// `VBasicDTypeKwd::isIntNumeric()`.
+    pub fn is_int_numeric(self) -> bool {
+        matches!(
+            self,
+            Self::BIT
+                | Self::BYTE
+                | Self::INT
+                | Self::INTEGER
+                | Self::INTEGER2STATE
+                | Self::LOGIC
+                | Self::LOGIC2STATE
+                | Self::LONGINT
+                | Self::SHORTINT
+                | Self::UINT32
+                | Self::UINT64
                 | Self::TIME
                 | Self::TIME2STATE
         )
@@ -608,5 +646,41 @@ impl crate::data::VCMethod {
             .iter()
             .position(|n| *n == s)
             .map(|i| crate::data::VCMethod(i as u32))
+    }
+}
+
+/// V3AstAttr.h:2136 `VSelfPointerText`: how generated code reaches the object a variable or
+/// function lives in (`""`, `"this"`, `"this->field"`, `"(&vlSymsp->vlInst.field)"`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct VSelfPointerText(pub String);
+
+impl VSelfPointerText {
+    /// `VSelfPointerText{Empty}`.
+    pub fn empty() -> VSelfPointerText {
+        VSelfPointerText(String::new())
+    }
+    /// `VSelfPointerText{This}`.
+    pub fn this() -> VSelfPointerText {
+        VSelfPointerText("this".to_string())
+    }
+    /// `VSelfPointerText{This, field}`.
+    pub fn this_field(field: &str) -> VSelfPointerText {
+        VSelfPointerText(format!("this->{field}"))
+    }
+    /// `VSelfPointerText{VlSyms, field}`.
+    pub fn vl_syms(field: &str) -> VSelfPointerText {
+        VSelfPointerText(format!("(&vlSymsp->vlInst.{field})"))
+    }
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+    pub fn is_vl_sym(&self) -> bool {
+        self.0.contains("vlSymsp")
+    }
+    pub fn has_this(&self) -> bool {
+        self.0.starts_with("this")
+    }
+    pub fn as_string(&self) -> &str {
+        &self.0
     }
 }

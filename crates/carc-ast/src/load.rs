@@ -52,8 +52,8 @@
 //! * `Func`/`Task`: `cname` (unless a DPI `c=`), `dpiCDecl`, `dpiOpenParent` (any value is
 //!   loaded as 1), `isConstructor`, `didProto`, `dpiContext`, `dpiPure`, `dpiTask`,
 //!   `isHideLocal`, `isHideProtected`, `underGenerate`, `isCovergroupSample`, `purity`.
-//! * `CFunc`: the `scopep` link, `isTrace`, `dontCombine`, `declPrivate`, `keepIfEmpty`,
-//!   `funcPublic`, `recursive`, `isCovergroupSample` and `slow` details not tagged;
+//! * `CFunc`: the `scopep` link (re-derived: the enclosing `Scope`), `isTrace`, `dontCombine`, `declPrivate`, `keepIfEmpty`,
+//!   `funcPublic` (re-derived: entry point and not loose, under a Scope), `recursive`, `isCovergroupSample` and `slow` details not tagged;
 //!   `isConst` is `UNKNOWN` when neither `[CONST]` nor `[!CONST]` is printed.
 //! * `CMethodHard`: `VIsCached` is stored as `0`/`1` (only the cached bit is printed).
 //! * `FuncRef`/`TaskRef`/`New`: `inlinedDots` only with `inline.=`; `purity`, `isImplicit`
@@ -836,18 +836,6 @@ impl<'a> Loader<'a> {
                     data_mut!(self.ast, id, CAwait).sentreep = Some(p);
                 }
             }
-            NodeKind::ScopeName => {
-                let d = data_mut!(self.ast, id, ScopeName);
-                flags!(cur, d; " [DPIEX]" => dpi_export, " [FMT]" => for_format,
-                    " [SELFREL]" => self_relative);
-                cur.expect(" scopeAttr=\"")?;
-                let a = cur.until('"')?.to_string();
-                cur.expect(" scopeEntr=\"")?;
-                let e = cur.until('"')?.to_string();
-                let d = data_mut!(self.ast, id, ScopeName);
-                d.scope_attr = a;
-                d.scope_entr = e;
-            }
             // AstPragma::dump (:3573)
             NodeKind::Pragma => {
                 cur.expect(" ")?;
@@ -1208,6 +1196,36 @@ impl<'a> Loader<'a> {
                 }
                 data_mut!(self.ast, id, SelBit).access = access.ok_or("bad SelBit access")?;
             }
+            NodeKind::FireEvent => {
+                let d = data_mut!(self.ast, id, FireEvent);
+                flags!(cur, d; " [DLY]" => delayed);
+            }
+            NodeKind::NBACommitQueueDType => {
+                let d = data_mut!(self.ast, id, NBACommitQueueDType);
+                flags!(cur, d; " [PARTIAL]" => partial);
+            }
+            NodeKind::ConsArray => {
+                let d = data_mut!(self.ast, id, ConsArray);
+                flags!(cur, d; " [CONSTTREE]" => known_constant_tree);
+            }
+            NodeKind::ConsArrayItem => {
+                let known = cur.eat(" [CONSTTREE]");
+                if !cur.eat(" [") {
+                    return cur.err("expected ConsArrayItem index");
+                }
+                let index = cur.int()? as u64;
+                if !cur.eat("]") {
+                    return cur.err("expected ']'");
+                }
+                let d = data_mut!(self.ast, id, ConsArrayItem);
+                d.known_constant_tree = known;
+                d.index = index;
+            }
+            NodeKind::Sampled => {
+                // AstSampled::dump (V3AstNodes.cpp:3754)
+                let d = data_mut!(self.ast, id, Sampled);
+                flags!(cur, d; " [INTERNAL]" => internal);
+            }
             NodeKind::SenItem => {
                 let Some(t) = cur.eat_enum(VEdgeType::from_ascii) else {
                     return cur.err("expected edge type");
@@ -1237,6 +1255,18 @@ impl<'a> Loader<'a> {
                 let w = cur.word();
                 let t = VSystemCSectionType::from_ascii(w).ok_or("bad sectionType")?;
                 data_mut!(self.ast, id, SystemCSection).section_type = t;
+            }
+            NodeKind::ScopeName => {
+                let d = data_mut!(self.ast, id, ScopeName);
+                flags!(cur, d; " [DPIEX]" => dpi_export, " [FMT]" => for_format,
+                    " [SELFREL]" => self_relative);
+                cur.expect(" scopeAttr=\"")?;
+                let a = cur.s.find("\" scopeEntr=\"").ok_or("bad scopeAttr")?;
+                d.scope_attr = unescape_text(&cur.s[..a]);
+                cur.s = &cur.s[a + 13..];
+                let e = cur.s.strip_suffix('"').ok_or("unterminated scopeEntr")?;
+                d.scope_entr = unescape_text(e);
+                cur.s = "";
             }
             NodeKind::Text => {
                 cur.expect(" \"")?;
@@ -1683,7 +1713,8 @@ impl<'a> Loader<'a> {
             d.cname = cur.s[..end].to_string();
             cur.s = &cur.s[end..];
         } else {
-            d.cname = d.name.clone();
+            // The AstCFunc constructor leaves `m_cname` empty (unlike AstNodeFTask).
+            d.cname = String::new();
         }
         if cur.eat(" cdecl=") {
             d.dpi_c_decl = cur.s.to_string();
@@ -1869,7 +1900,17 @@ pub fn load_tree(text: &str, files: &mut FileLineTable) -> Result<(Ast, NodeId),
                         return c.err("unparsed tail");
                     }
                     let key = ld.ast.basic_type_key(n);
-                    data_mut!(ld.ast, id, TypeTable).detailed_map.insert(key, n);
+                    // The dump prints `widthMin` only when it is neither 0 nor `width`, so
+                    // a loaded `widthMin == width` may really have been 0 (a sized
+                    // `AstConst`'s type, `initWithNumber`).  Index both spellings so
+                    // `findLogicBitDType` finds the same node Verilator's cache would.
+                    let mut alt = key;
+                    if alt.width_min == alt.width {
+                        alt.width_min = 0;
+                    }
+                    let map = &mut data_mut!(ld.ast, id, TypeTable).detailed_map;
+                    map.insert(key, n);
+                    map.entry(alt).or_insert(n);
                 } else {
                     let w = c.until(' ')?;
                     let kw = if w.is_empty() {
@@ -1893,6 +1934,29 @@ pub fn load_tree(text: &str, files: &mut FileLineTable) -> Result<(Ast, NodeId),
         }
     }
     let root = root.ok_or("tree dump has no nodes")?;
+    // `AstCFunc::scopep` is not printed; every scoped function sits in its AstScope's
+    // `blocksp`, which is where `new AstCFunc{fl, name, scopep}` callers put it.
+    let mut work = vec![root];
+    while let Some(n) = work.pop() {
+        let is_scope = ld.ast.kind(n) == NodeKind::Scope;
+        for slot in 1..=4 {
+            for c in ld.ast.op_list(n, slot) {
+                if is_scope && ld.ast.kind(c) == NodeKind::CFunc {
+                    let d = data_mut!(ld.ast, c, CFunc);
+                    if d.scopep.is_none() {
+                        d.scopep = Some(n);
+                    }
+                    // `funcPublic` is not printed either. A scoped function that is an entry
+                    // point yet not `[LOOSE]` is a user `public` task/function (V3Task
+                    // makeUserFunc); the scheduler's `_eval_*` entry points are all loose.
+                    if d.entry_point && !d.is_loose {
+                        d.func_public = true;
+                    }
+                }
+                work.push(c);
+            }
+        }
+    }
     // Netlist globals derivable from the tree
     if ld.ast.kind(root) == NodeKind::Netlist {
         let mut top_scope = None;
@@ -1918,6 +1982,27 @@ pub fn load_tree(text: &str, files: &mut FileLineTable) -> Result<(Ast, NodeId),
                 }
             }
         }
+        // `AstCFunc::m_scopep` is not printed; a function in a scope's blocks belongs to it.
+        let mut scopes = Vec::new();
+        for c in ld.ast.op_list(root, 1) {
+            if ld.ast.kind(c) != NodeKind::Module {
+                continue;
+            }
+            for m in ld.ast.op_list(c, 1) {
+                match ld.ast.kind(m) {
+                    NodeKind::Scope => scopes.push(m),
+                    NodeKind::TopScope => scopes.extend(ld.ast.op2p(m)),
+                    _ => {}
+                }
+            }
+        }
+        for sc in scopes {
+            for f in ld.ast.op_list(sc, 2) {
+                if ld.ast.kind(f) == NodeKind::CFunc && ld.ast.c_func_data(f).scopep.is_none() {
+                    data_mut!(ld.ast, f, CFunc).scopep = Some(sc);
+                }
+            }
+        }
         let origs = std::mem::take(&mut ld.orig_params);
         let d = data_mut!(ld.ast, root, Netlist);
         d.type_tablep = typetable;
@@ -1927,6 +2012,17 @@ pub fn load_tree(text: &str, files: &mut FileLineTable) -> Result<(Ast, NodeId),
         d.const_pool_pkgp = const_pool;
         d.dollar_unit_pkgp = unit;
         d.const_orig_param_names = origs;
+        // `TypeTable::m_voidp` is not printed; recover it from the first VoidDType.
+        if let Some(tt) = typetable {
+            let mut c = ld.ast.op1p(tt);
+            while let Some(n) = c {
+                if ld.ast.kind(n) == NodeKind::VoidDType {
+                    data_mut!(ld.ast, tt, TypeTable).voidp = Some(n);
+                    break;
+                }
+                c = ld.ast.next(n);
+            }
+        }
     }
     ld.ast.edit_count = global;
     ld.ast.edit_count_last = last;

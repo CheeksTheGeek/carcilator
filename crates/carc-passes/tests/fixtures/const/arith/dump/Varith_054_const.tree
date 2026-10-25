@@ -1,0 +1,80 @@
+Verilator Tree Dump (format 0x3900) from <e2097> to <e2097>
+     NETLIST (B) {a0aa}  $root [1ps/1ps] top=t l2Name=t
+    1: MODULE (KC) {e1ai}  __024root  L1 D1 [P] [1ps]
+    1:1: VAR (IC) {e1bd} @dt=(UM)@(G/w32)  a INPUT [PI] [P] [VSTATICI]  PORT
+    1:1: VAR (KB) {e1bz} @dt=(BN)@(G/w33)  b INPUT [PI] [P] [VSTATICI]  PORT
+    1:1: VAR (GB) {e1cw} @dt=(UM)@(G/w32)  y OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: VAR (S) {e1dt} @dt=(BN)@(G/w33)  z OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: VAR (M) {e1ej} @dt=(UN)@(G/w1)  o1 OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: CELL (ZB) {a0aa}  __PVT____024unit -> PACKAGE (C) {a0aa}  __024unit  L3 D3 [LIB] [1ps]
+    1:1: CELL (TB) {a0aa}  __PVT____Vconstpool -> PACKAGE (D) {a0aa}  __Vconstpool  L3 D3 [LIB] [1ps]
+    1:1: TOPSCOPE (P) {e1ai}
+    1:1:2: SCOPE (RC) {e1ai}  TOP [abovep=0] [cellp=0] [modp=(KC)]
+    1:1:2:1: VARSCOPE (YB) {e1bd} @dt=(UM)@(G/w32)  TOP->a [T] [scopep=(RC)] -> VAR (IC) {e1bd} @dt=(UM)@(G/w32)  a INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (AB) {e1bz} @dt=(BN)@(G/w33)  TOP->b [T] [scopep=(RC)] -> VAR (KB) {e1bz} @dt=(BN)@(G/w33)  b INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (TO) {e1cw} @dt=(UM)@(G/w32)  TOP->y [T] [scopep=(RC)] -> VAR (GB) {e1cw} @dt=(UM)@(G/w32)  y OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (QO) {e1dt} @dt=(BN)@(G/w33)  TOP->z [T] [scopep=(RC)] -> VAR (S) {e1dt} @dt=(BN)@(G/w33)  z OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (KP) {e1ej} @dt=(UN)@(G/w1)  TOP->o1 [T] [scopep=(RC)] -> VAR (M) {e1ej} @dt=(UN)@(G/w1)  o1 OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (Q) {e1bd} @dt=(UM)@(G/w32)  TOP->t__DOT__a [T] [scopep=(RC)] -> VAR (TM) {e1bd} @dt=(UM)@(G/w32)  t__DOT__a dd=NONE [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (LC) {e1bz} @dt=(BN)@(G/w33)  TOP->t__DOT__b [T] [scopep=(RC)] -> VAR (AN) {e1bz} @dt=(BN)@(G/w33)  t__DOT__b dd=NONE [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (TI) {e1cw} @dt=(UM)@(G/w32)  TOP->t__DOT__y [T] [scopep=(RC)] -> VAR (HN) {e1cw} @dt=(UM)@(G/w32)  t__DOT__y dd=NONE [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (BJ) {e1dt} @dt=(BN)@(G/w33)  TOP->t__DOT__z [T] [scopep=(RC)] -> VAR (NN) {e1dt} @dt=(BN)@(G/w33)  t__DOT__z dd=NONE [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (GO) {e1ej} @dt=(UN)@(G/w1)  TOP->t__DOT__o1 [T] [scopep=(RC)] -> VAR (TN) {e1ej} @dt=(UN)@(G/w1)  t__DOT__o1 dd=NONE [CONST] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (LE) {e2as} @dt=(WN)@(G/sw32)  TOP->t__DOT__P [T] [scopep=(RC)] -> VAR (VN) {e2as} @dt=(WN)@(G/sw32)  t__DOT__P [CONST] [UINIT] [VSTATICI]  LPARAM
+    1:1:2:2: ALWAYS (CO) {e3am} [cont_assign]
+    1:1:2:2:2: ASSIGNW (DO) {e3am} @dt=(UM)@(G/w32)
+    1:1:2:2:2:1: ADD (EO) {e3bi} @dt=(UM)@(G/w32)
+    1:1:2:2:2:1:1: CONST (AO) {e3aq} @dt=(UM)@(G/w32)  32'he
+    1:1:2:2:2:1:2: VARREF (ED) {e3ao} @dt=(UM)@(G/w32)  a [RV] <- VARSCOPE (YB) {e1bd} @dt=(UM)@(G/w32)  TOP->a [T] [scopep=(RC)] -> VAR (IC) {e1bd} @dt=(UM)@(G/w32)  a INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:2:2:2: VARREF (JC) {e3ak} @dt=(UM)@(G/w32)  y [LV] => VARSCOPE (TO) {e1cw} @dt=(UM)@(G/w32)  TOP->y [T] [scopep=(RC)] -> VAR (GB) {e1cw} @dt=(UM)@(G/w32)  y OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:2: ALWAYS (NO) {e4am} [cont_assign]
+    1:1:2:2:2: ASSIGNW (OO) {e4am} @dt=(BN)@(G/w33)
+    1:1:2:2:2:1: VARREF (LB) {e4ao} @dt=(BN)@(G/w33)  b [RV] <- VARSCOPE (AB) {e1bz} @dt=(BN)@(G/w33)  TOP->b [T] [scopep=(RC)] -> VAR (KB) {e1bz} @dt=(BN)@(G/w33)  b INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:2:2:2: VARREF (HB) {e4ak} @dt=(BN)@(G/w33)  z [LV] => VARSCOPE (QO) {e1dt} @dt=(BN)@(G/w33)  TOP->z [T] [scopep=(RC)] -> VAR (S) {e1dt} @dt=(BN)@(G/w33)  z OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:2: INITIAL (ZN) {e5an}
+    1:1:2:2:2: ASSIGN (FC) {e5an} @dt=(UN)@(G/w1)
+    1:1:2:2:2:1: CONST (BP) {e5ba} @dt=(UN)@(G/w1)  1'h1
+    1:1:2:2:2:2: VARREF (YD) {e5ak} @dt=(UN)@(G/w1)  o1 [LV] => VARSCOPE (KP) {e1ej} @dt=(UN)@(G/w1)  TOP->o1 [T] [scopep=(RC)] -> VAR (M) {e1ej} @dt=(UN)@(G/w1)  o1 OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:2: ALWAYS (FO) {e1bd} [cont_assign]
+    1:1:2:2:2: ASSIGNW (VO) {e1bd} @dt=(UM)@(G/w32)
+    1:1:2:2:2:1: VARREF (O) {e1bd} @dt=(UM)@(G/w32)  a [RV] <- VARSCOPE (YB) {e1bd} @dt=(UM)@(G/w32)  TOP->a [T] [scopep=(RC)] -> VAR (IC) {e1bd} @dt=(UM)@(G/w32)  a INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:2:2:2: VARREF (JP) {e1bd} @dt=(UM)@(G/w32)  t__DOT__a [LV] => VARSCOPE (Q) {e1bd} @dt=(UM)@(G/w32)  TOP->t__DOT__a [T] [scopep=(RC)] -> VAR (TM) {e1bd} @dt=(UM)@(G/w32)  t__DOT__a dd=NONE [VSTATICI]  PORT
+    1:1:2:2: ALWAYS (NB) {e1bz} [cont_assign]
+    1:1:2:2:2: ASSIGNW (DC) {e1bz} @dt=(BN)@(G/w33)
+    1:1:2:2:2:1: VARREF (FL) {e1bz} @dt=(BN)@(G/w33)  b [RV] <- VARSCOPE (AB) {e1bz} @dt=(BN)@(G/w33)  TOP->b [T] [scopep=(RC)] -> VAR (KB) {e1bz} @dt=(BN)@(G/w33)  b INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:2:2:2: VARREF (NC) {e1bz} @dt=(BN)@(G/w33)  t__DOT__b [LV] => VARSCOPE (LC) {e1bz} @dt=(BN)@(G/w33)  TOP->t__DOT__b [T] [scopep=(RC)] -> VAR (AN) {e1bz} @dt=(BN)@(G/w33)  t__DOT__b dd=NONE [VSTATICI]  PORT
+    1:1:2:2: ALWAYS (SB) {e1cw} [cont_assign]
+    1:1:2:2:2: ASSIGNW (WB) {e1cw} @dt=(UM)@(G/w32)
+    1:1:2:2:2:1: VARREF (YG) {e1cw} @dt=(UM)@(G/w32)  y [RV] <- VARSCOPE (TO) {e1cw} @dt=(UM)@(G/w32)  TOP->y [T] [scopep=(RC)] -> VAR (GB) {e1cw} @dt=(UM)@(G/w32)  y OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:2:2:2: VARREF (XL) {e1cw} @dt=(UM)@(G/w32)  t__DOT__y [LV] => VARSCOPE (TI) {e1cw} @dt=(UM)@(G/w32)  TOP->t__DOT__y [T] [scopep=(RC)] -> VAR (HN) {e1cw} @dt=(UM)@(G/w32)  t__DOT__y dd=NONE [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:2: ALWAYS (PB) {e1dt} [cont_assign]
+    1:1:2:2:2: ASSIGNW (BB) {e1dt} @dt=(BN)@(G/w33)
+    1:1:2:2:2:1: VARREF (MC) {e1dt} @dt=(BN)@(G/w33)  z [RV] <- VARSCOPE (QO) {e1dt} @dt=(BN)@(G/w33)  TOP->z [T] [scopep=(RC)] -> VAR (S) {e1dt} @dt=(BN)@(G/w33)  z OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:2:2:2: VARREF (JM) {e1dt} @dt=(BN)@(G/w33)  t__DOT__z [LV] => VARSCOPE (BJ) {e1dt} @dt=(BN)@(G/w33)  TOP->t__DOT__z [T] [scopep=(RC)] -> VAR (NN) {e1dt} @dt=(BN)@(G/w33)  t__DOT__z dd=NONE [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:2: ALWAYS (CB) {e1ej} [cont_assign]
+    1:1:2:2:2: ASSIGNW (W) {e1ej} @dt=(UN)@(G/w1)
+    1:1:2:2:2:1: VARREF (GF) {e1ej} @dt=(UN)@(G/w1)  o1 [RV] <- VARSCOPE (KP) {e1ej} @dt=(UN)@(G/w1)  TOP->o1 [T] [scopep=(RC)] -> VAR (M) {e1ej} @dt=(UN)@(G/w1)  o1 OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:2:2:2: VARREF (CF) {e1ej} @dt=(UN)@(G/w1)  t__DOT__o1 [LV] => VARSCOPE (GO) {e1ej} @dt=(UN)@(G/w1)  TOP->t__DOT__o1 [T] [scopep=(RC)] -> VAR (TN) {e1ej} @dt=(UN)@(G/w1)  t__DOT__o1 dd=NONE [CONST] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: VAR (TM) {e1bd} @dt=(UM)@(G/w32)  t__DOT__a dd=NONE [VSTATICI]  PORT
+    1:1: VAR (AN) {e1bz} @dt=(BN)@(G/w33)  t__DOT__b dd=NONE [VSTATICI]  PORT
+    1:1: VAR (HN) {e1cw} @dt=(UM)@(G/w32)  t__DOT__y dd=NONE [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: VAR (NN) {e1dt} @dt=(BN)@(G/w33)  t__DOT__z dd=NONE [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: VAR (TN) {e1ej} @dt=(UN)@(G/w1)  t__DOT__o1 dd=NONE [CONST] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:3: CONST (GC) {e5ba} @dt=(UN)@(G/w1)  1'h1
+    1:1: VAR (VN) {e2as} @dt=(WN)@(G/sw32)  t__DOT__P [CONST] [UINIT] [VSTATICI]  LPARAM
+    1:1:3: CONST (ZC) {e2ay} @dt=(GE)@(G/sw32)  32'hb
+    1: PACKAGE (C) {a0aa}  __024unit  L3 D3 [LIB] [1ps]
+    1: PACKAGE (D) {a0aa}  __Vconstpool  L3 D3 [LIB] [1ps]
+    1:1: SCOPE (JO) {a0aa}  TOP.__PVT____Vconstpool [abovep=(RC)] [cellp=(TB)] [modp=(D)]
+    3: TYPETABLE (EP) {a0aa}
+		detailed  ->  BASICDTYPE (UN) {e1ed} @dt=this@(G/w1)  logic [GENERIC] kwd=logic
+		detailed  ->  BASICDTYPE (UM) {e1aq} @dt=this@(G/w32)  logic [GENERIC] kwd=logic range=[31:0]
+		detailed  ->  BASICDTYPE (GE) {e2ay} @dt=this@(G/sw32)  bit [GENERIC] kwd=bit range=[31:0]
+		detailed  ->  BASICDTYPE (WN) {e2ao} @dt=this@(G/sw32)  int [GENERIC] kwd=int range=[31:0]
+		detailed  ->  BASICDTYPE (BN) {e1bm} @dt=this@(G/w33)  logic [GENERIC] kwd=logic range=[32:0]
+    3:1: VOIDDTYPE (AC) {d61ar} @dt=this@(w0)void
+    3:1: BASICDTYPE (WN) {e2ao} @dt=this@(G/sw32)  int [GENERIC] kwd=int range=[31:0]
+    3:1: BASICDTYPE (UM) {e1aq} @dt=this@(G/w32)  logic [GENERIC] kwd=logic range=[31:0]
+    3:1: BASICDTYPE (BN) {e1bm} @dt=this@(G/w33)  logic [GENERIC] kwd=logic range=[32:0]
+    3:1: BASICDTYPE (UN) {e1ed} @dt=this@(G/w1)  logic [GENERIC] kwd=logic
+    3:1: BASICDTYPE (GE) {e2ay} @dt=this@(G/sw32)  bit [GENERIC] kwd=bit range=[31:0]

@@ -947,7 +947,7 @@ impl CaseVisitor<'_> {
         } else {
             &mut self.decoder_out_tmps
         };
-        let temp_vscp = tmps.make_width(ast, &mut self.dt, flp, scopep, entry_width, "");
+        let temp_vscp = tmps.make_bits(ast, &mut self.dt, flp, scopep, entry_width, "");
         let temp_writep = ast.new_var_ref_vscp(flp, temp_vscp, VAccess::WRITE);
         let resultp = ast.new_node_assign(NodeKind::Assign, flp, temp_writep, exprp);
 
@@ -1252,7 +1252,7 @@ impl CaseVisitor<'_> {
         let scopep = self.scopep.expect("case outside scope");
         let vscp = self
             .cond_tmps
-            .make_width(ast, &mut self.dt, flp, scopep, 1, "");
+            .make_bits(ast, &mut self.dt, flp, scopep, 1, "");
         let mut stmtsp: Option<NodeId> = None;
         for &term in termps.iter().rev() {
             let mut termp = term;

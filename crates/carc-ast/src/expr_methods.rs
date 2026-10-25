@@ -15,36 +15,12 @@ use crate::{
 use carc_number::Number;
 use carc_util::FileLineId;
 
-/// `VL_IDATASIZE` / `VL_QUADSIZE` / `VL_EDATASIZE`.
-pub const VL_IDATASIZE: i32 = 32;
-pub const VL_QUADSIZE: i32 = 64;
-pub const VL_EDATASIZE: i32 = 32;
-
-/// `VL_WORDS_I(bits)`.
-pub fn vl_words_i(bits: i32) -> i32 {
-    (bits + 31) >> 5
-}
+pub use crate::props::{VL_EDATASIZE, VL_IDATASIZE, VL_QUADSIZE, vl_words_i};
 
 impl VAccess {
-    /// `VAccess::isReadOnly`.
-    pub fn is_read_only(self) -> bool {
-        self == VAccess::READ
-    }
     /// `VAccess::isWriteOnly`.
     pub fn is_write_only(self) -> bool {
         self == VAccess::WRITE
-    }
-    /// `VAccess::isRW`.
-    pub fn is_rw(self) -> bool {
-        self == VAccess::READWRITE
-    }
-    /// `VAccess::isReadOrRW`.
-    pub fn is_read_or_rw(self) -> bool {
-        self == VAccess::READ || self == VAccess::READWRITE
-    }
-    /// `VAccess::isWriteOrRW`.
-    pub fn is_write_or_rw(self) -> bool {
-        self == VAccess::WRITE || self == VAccess::READWRITE
     }
     /// `VAccess::isNoChange` (never part of a lvalue).
     pub fn is_no_change(self) -> bool {
@@ -71,24 +47,6 @@ impl Ast {
         crate::dump::dtype_info(&self.data[id.index()])
     }
 
-    /// `AstNodeDType::width()` for a dtype node, `AstNode::width()` (`dtypep()->width()`) otherwise.
-    pub fn width(&self, id: NodeId) -> i32 {
-        if let Some((w, ..)) = self.own_dtype_info(id) {
-            return w;
-        }
-        let dt = self.dtype(id).expect("width() of a node without dtype");
-        self.own_dtype_info(dt).map_or(0, |i| i.0)
-    }
-
-    /// `AstNodeDType::widthMin()` (`m_widthMin ? m_widthMin : m_width`) / `AstNode::widthMin()`.
-    pub fn width_min(&self, id: NodeId) -> i32 {
-        let info = self.own_dtype_info(id).or_else(|| {
-            let dt = self.dtype(id).expect("widthMin() of a node without dtype");
-            self.own_dtype_info(dt)
-        });
-        info.map_or(0, |(w, wm, ..)| if wm != 0 { wm } else { w })
-    }
-
     /// `AstNodeDType::widthSized()`.
     pub fn width_sized(&self, id: NodeId) -> bool {
         let (w, wm, ..) = self.own_dtype_info(id).expect("dtype node");
@@ -102,27 +60,6 @@ impl Ast {
             self.own_dtype_info(dt)
         });
         info.map_or(VSigning::NOSIGN, |i| i.2)
-    }
-
-    /// `isSigned()`.
-    pub fn is_signed(&self, id: NodeId) -> bool {
-        self.numeric(id).is_signed()
-    }
-
-    /// `AstNode::widthWords()`.
-    pub fn width_words(&self, id: NodeId) -> i32 {
-        vl_words_i(self.width(id))
-    }
-
-    /// `AstNode::isQuad()`.
-    pub fn is_quad(&self, id: NodeId) -> bool {
-        let w = self.width(id);
-        w > VL_IDATASIZE && w <= VL_QUADSIZE
-    }
-
-    /// `AstNode::isWide()`.
-    pub fn is_wide(&self, id: NodeId) -> bool {
-        self.width(id) > VL_QUADSIZE
     }
 
     /// `AstNodeDType::subDTypep()` (or `None` for kinds without one).
@@ -184,7 +121,8 @@ impl Ast {
         panic!("type chain too deep or recursive");
     }
 
-    /// `AstNodeDType::skipRefp()`.
+    /// `AstNodeDType::skipRefp()` (`skipRefIterp(true, true)`); panics when a reference is
+    /// unlinked, like `v3fatalSrc`. [`Ast::skip_refp_opt`] is the non-panicking form.
     pub fn skip_refp(&self, dt: NodeId) -> NodeId {
         self.skip_ref_iterp(dt, true, true)
     }
@@ -195,39 +133,6 @@ impl Ast {
     /// `AstNodeDType::skipRefToNonRefp()`.
     pub fn skip_ref_to_non_refp(&self, dt: NodeId) -> NodeId {
         self.skip_ref_iterp(dt, false, false)
-    }
-
-    /// `AstNodeDType::basicp()`: the underlying `AstBasicDType`, if any.
-    pub fn basicp(&self, dt: NodeId) -> Option<NodeId> {
-        match self.kind(dt) {
-            NodeKind::BasicDType => Some(dt),
-            NodeKind::StructDType | NodeKind::UnionDType => None,
-            NodeKind::PackArrayDType
-            | NodeKind::UnpackArrayDType
-            | NodeKind::RefDType
-            | NodeKind::ConstDType
-            | NodeKind::EnumDType
-            | NodeKind::MemberDType
-            | NodeKind::DynArrayDType
-            | NodeKind::QueueDType
-            | NodeKind::AssocArrayDType
-            | NodeKind::WildcardArrayDType
-            | NodeKind::ParamTypeDType
-            | NodeKind::RequireDType => self.sub_dtypep(dt).and_then(|s| self.basicp(s)),
-            _ => None,
-        }
-    }
-
-    /// `AstNodeDType::isFourstate()`.
-    pub fn is_fourstate_dtype(&self, dt: NodeId) -> bool {
-        match self.kind(dt) {
-            NodeKind::BasicDType => self.basic_d_type_data(dt).keyword.is_fourstate(),
-            NodeKind::StructDType => self.struct_d_type_data(dt).is_fourstate,
-            NodeKind::UnionDType => self.union_d_type_data(dt).is_fourstate,
-            _ => self
-                .basicp(dt)
-                .is_some_and(|b| self.basic_d_type_data(b).keyword.is_fourstate()),
-        }
     }
 
     /// `AstNode::isFourstate()` of an expression (its dtype's).
@@ -263,37 +168,6 @@ impl Ast {
         let b = self.skip_refp(dt);
         self.kind(b) == NodeKind::BasicDType
             && self.basic_d_type_data(b).keyword == VBasicDTypeKwd::EVENT
-    }
-
-    /// `AstNodeDType::widthAlignBytes()`.
-    pub fn width_align_bytes(&self, dt: NodeId) -> i32 {
-        match self.kind(dt) {
-            NodeKind::BasicDType => {
-                let w = self.width(dt);
-                if w <= 8 {
-                    1
-                } else if w <= 16 {
-                    2
-                } else if self.is_quad(dt) {
-                    8
-                } else {
-                    4
-                }
-            }
-            NodeKind::StructDType | NodeKind::UnionDType => {
-                let w = self.width(dt);
-                if w <= 8 {
-                    1
-                } else if w <= 16 {
-                    2
-                } else if w <= 32 {
-                    4
-                } else {
-                    8
-                }
-            }
-            _ => self.sub_dtypep(dt).map_or(1, |s| self.width_align_bytes(s)),
-        }
     }
 
     /// `AstNodeDType::widthTotalBytes()`.

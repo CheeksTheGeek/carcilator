@@ -320,7 +320,7 @@ impl Ast {
     }
 
     /// `VNumRange{left(), right()}` of an array data type (its `rangep` constants).
-    fn array_decl_range(&self, id: NodeId) -> VNumRange {
+    pub fn array_decl_range(&self, id: NodeId) -> VNumRange {
         match self.op2p(id) {
             Some(r) => VNumRange::new(
                 self.const_value(self.op1p(r)).unwrap_or(0) as i32,
@@ -781,23 +781,6 @@ impl Ast {
                     }
                 }
             }
-            // AstScopeName::dump (:3806)
-            NodeData::ScopeName(d) => {
-                for (on, txt) in [
-                    (d.dpi_export, " [DPIEX]"),
-                    (d.for_format, " [FMT]"),
-                    (d.self_relative, " [SELFREL]"),
-                ] {
-                    if on {
-                        s.push_str(txt);
-                    }
-                }
-                let _ = write!(
-                    s,
-                    " scopeAttr=\"{}\" scopeEntr=\"{}\"",
-                    d.scope_attr, d.scope_entr
-                );
-            }
             // AstPragma::dump (:3573)
             NodeData::Pragma(d) => {
                 let _ = write!(s, " {}", d.prag_type.ascii());
@@ -1024,6 +1007,37 @@ impl Ast {
                     s.push_str(" [fromProperty]");
                 }
             }
+            NodeData::FireEvent(d) => {
+                // AstFireEvent::dump (V3AstNodes.cpp:1858)
+                if d.delayed {
+                    s.push_str(" [DLY]");
+                }
+            }
+            NodeData::NBACommitQueueDType(d) => {
+                // AstNBACommitQueueDType::dump (V3AstNodes.cpp:2235)
+                if d.partial {
+                    s.push_str(" [PARTIAL]");
+                }
+            }
+            NodeData::ConsArray(d) => {
+                // AstNodeCons::dump (V3AstNodes.cpp:2492)
+                if d.known_constant_tree {
+                    s.push_str(" [CONSTTREE]");
+                }
+            }
+            NodeData::ConsArrayItem(d) => {
+                // AstNodeConsItem::dump (V3AstNodes.cpp:2500), AstConsArrayItem::dump (:1389)
+                if d.known_constant_tree {
+                    s.push_str(" [CONSTTREE]");
+                }
+                let _ = write!(s, " [{}]", d.index);
+            }
+            NodeData::Sampled(d) => {
+                // AstSampled::dump (V3AstNodes.cpp:3754)
+                if d.internal {
+                    s.push_str(" [INTERNAL]");
+                }
+            }
             NodeData::Loop(d) => {
                 if d.unroll == VOptionBool::TRUE {
                     s.push_str(" [unrollfull]");
@@ -1221,6 +1235,9 @@ impl Ast {
             NodeData::SenItem(d) => {
                 let _ = write!(s, " [{}]", d.edge_type.ascii());
             }
+            NodeData::SFormatArg(d) => {
+                let _ = write!(s, " [{}]", char::from_u32(d.format_attr.0).unwrap_or('#'));
+            }
             NodeData::SFormatF(d) => {
                 if d.missing_arg_char != b'd' {
                     let _ = write!(s, " [{}]", d.missing_arg_char as char);
@@ -1242,6 +1259,23 @@ impl Ast {
             }
             NodeData::SystemCSection(d) => {
                 let _ = write!(s, " sectionType={}", d.section_type.ascii());
+            }
+            NodeData::ScopeName(d) => {
+                if d.dpi_export {
+                    s.push_str(" [DPIEX]");
+                }
+                if d.for_format {
+                    s.push_str(" [FMT]");
+                }
+                if d.self_relative {
+                    s.push_str(" [SELFREL]");
+                }
+                let _ = write!(
+                    s,
+                    " scopeAttr=\"{}\" scopeEntr=\"{}\"",
+                    text_escape(&d.scope_attr),
+                    text_escape(&d.scope_entr)
+                );
             }
             NodeData::Text(d) => {
                 let _ = write!(s, " \"{}\"", text_escape(&d.text));
@@ -1275,7 +1309,11 @@ impl Ast {
                     let _ = write!(s, "\n\t\t{:>8}  -> ", kwd.ascii());
                     s.push_str(&self.sub_dump(*p, fls, ids));
                 }
-                for p in d.detailed_map.values() {
+                for (k, p) in &d.detailed_map {
+                    // Skip the loader's widthMin-0 alias spellings of an entry.
+                    if *k != self.basic_type_key(*p) {
+                        continue;
+                    }
                     s.push_str("\n\t\tdetailed  ->  ");
                     s.push_str(&self.sub_dump(*p, fls, ids));
                 }

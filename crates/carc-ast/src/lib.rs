@@ -23,12 +23,14 @@ pub mod clone;
 pub mod dtype;
 pub mod dump;
 pub mod edit;
+pub mod eval;
 pub mod expr_methods;
 pub mod load;
 pub mod names;
 pub mod node_methods;
 pub mod number;
 pub mod p3_methods;
+pub mod props;
 pub mod same_tree;
 pub mod user;
 pub mod value_methods;
@@ -41,6 +43,7 @@ pub use data::*;
 pub use dtype::DTypeTable;
 pub use dump::{DumpUser, PtrIds};
 pub use edit::{RelinkKind, Relinker};
+pub use eval::VEval;
 pub use kind::{
     Arity, FieldInfo, GROUP_INFO, Group, GroupInfo, NODE_INFO, NUM_GROUPS, NUM_KINDS, NodeInfo,
     NodeKind, PtrInfo,

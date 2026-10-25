@@ -1,18 +1,21 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
 //! Port of V3SharedTmps.h (Verilator 5.053 rev 1838b6ed0)
 //!
-//! Temporaries shared between the scopes of one module. The n-th request with the same name
-//! and type from each scope of a module yields the same `AstVar`; a scope never gets the same
-//! `AstVar` twice. Data types are compared by identity (V3SharedTmps.h:50-60).
+//! Creates temporary variables that are shared between the scopes of a module: the n-th
+//! request with the same name and type from each scope of a module yields the same `AstVar`
+//! (which keeps V3Combine able to share their logic). Variables are named
+//! `<prefix>_<name>_<n>`.
 //!
-//! Not ported: the process-wide uniqueness check of prefixes (`s_prefixes`), the `m_nReused`
-//! counter.
+//! Not ported: the process-wide uniqueness check of prefixes (`s_prefixes`, V3SharedTmps.h
+//! constructor), as test binaries run a pass more than once per process.
 
 use std::collections::HashMap;
 
-use carc_ast::{Ast, DTypeTable, NodeId, NodeKind, VSigning, VVarType};
+use carc_ast::{Ast, DTypeTable, NodeId, VSigning, VVarType};
 use carc_util::FileLineId;
 
-use crate::astutil::{add_child, new_var};
+/// Temporaries are identified by their module, name and data type (identity).
+type Key = (NodeId, String, NodeId);
 
 #[derive(Default)]
 struct Tmps {
@@ -22,19 +25,18 @@ struct Tmps {
     n_used: HashMap<NodeId, usize>,
 }
 
+/// `V3SharedTmps`.
 pub struct SharedTmps {
-    /// Prefix of all variable names.
     prefix: String,
-    /// Type of all variables.
     var_type: VVarType,
-    /// The temporaries created so far, by (module, name, dtype).
-    tmps: HashMap<(NodeId, String, NodeId), Tmps>,
+    tmps: HashMap<Key, Tmps>,
     /// Number of variables created, used to make unique names.
     n_vars: usize,
+    /// Number of temporaries using an existing variable.
+    pub n_reused: usize,
 }
 
 impl SharedTmps {
-    /// `V3SharedTmps{prefix, varType}`.
     pub fn new(prefix: &str, var_type: VVarType) -> SharedTmps {
         assert!(prefix.starts_with("__V"), "Prefix must start with '__V'");
         assert!(!prefix.ends_with('_'), "Prefix must not end with '_'");
@@ -43,31 +45,31 @@ impl SharedTmps {
             var_type,
             tmps: HashMap::new(),
             n_vars: 0,
+            n_reused: 0,
         }
     }
 
-    /// `make(flp, scopep, dtypep, name)` (V3SharedTmps.h:115): a new temporary of type `dtypep`
-    /// in `scopep`, returning its `AstVarScope`.
+    /// Create a new temporary of type `dtypep` in `scopep`, and return its `AstVarScope`
+    /// (V3SharedTmps.h `make`).
     pub fn make(
         &mut self,
         ast: &mut Ast,
-        fl: FileLineId,
+        flp: FileLineId,
         scopep: NodeId,
         dtypep: NodeId,
         name: &str,
     ) -> NodeId {
-        let modp = ast.scope_data(scopep).modp.expect("scope modp");
+        let modp = ast.scope_data(scopep).modp.expect("Scope without module");
         let tmps = self
             .tmps
             .entry((modp, name.to_string(), dtypep))
             .or_default();
-        let n = {
-            let slot = tmps.n_used.entry(scopep).or_insert(0);
-            let n = *slot;
-            *slot += 1;
-            n
-        };
-        if n >= tmps.varps.len() {
+        let n_used = tmps.n_used.entry(scopep).or_insert(0);
+        let n = *n_used;
+        *n_used += 1;
+        if n < tmps.varps.len() {
+            self.n_reused += 1;
+        } else {
             let mut unique_name = format!("{}_", self.prefix);
             if !name.is_empty() {
                 unique_name.push_str(name);
@@ -75,37 +77,29 @@ impl SharedTmps {
             }
             unique_name.push_str(&self.n_vars.to_string());
             self.n_vars += 1;
-            let varp = new_var(ast, fl, self.var_type, &unique_name, Some(dtypep));
-            add_child(ast, modp, "stmtsp", varp);
+            let varp = ast.new_var(flp, self.var_type, &unique_name, dtypep);
+            ast.add_op1p(modp, varp); // modp()->addStmtsp
             tmps.varps.push(varp);
         }
         let varp = tmps.varps[n];
-        let vscp = ast.new_node(NodeKind::VarScope, fl);
-        {
-            let d = ast.var_scope_data_mut(vscp);
-            d.scopep = Some(scopep);
-            d.varp = Some(varp);
-            // AstVarScope ctor defaults (V3AstNodeOther.h:2778), as in V3Scope
-            d.trace = true;
-            d.optimize_life_post = false;
-            d.fork_by_value = false;
-        }
-        ast.dtype_from(vscp, varp);
-        add_child(ast, scopep, "varsp", vscp);
+        let vscp = ast.new_var_scope(flp, scopep, varp);
+        ast.add_op1p(scopep, vscp); // scopep->addVarsp
         vscp
     }
 
-    /// Same as [`SharedTmps::make`], but with a 2-state unsigned packed type of `width`.
-    pub fn make_width(
+    /// Same as [`make`](Self::make), but with a 2-state unsigned packed type of the given
+    /// `width`.
+    pub fn make_bits(
         &mut self,
         ast: &mut Ast,
         dt: &mut DTypeTable,
-        fl: FileLineId,
+        flp: FileLineId,
         scopep: NodeId,
         width: i32,
         name: &str,
     ) -> NodeId {
-        let dtypep = dt.find_bit(ast, fl, width, width, VSigning::UNSIGNED);
-        self.make(ast, fl, scopep, dtypep, name)
+        let sfl = ast.fileline(scopep);
+        let dtypep = dt.find_bit(ast, sfl, width, width, VSigning::UNSIGNED);
+        self.make(ast, flp, scopep, dtypep, name)
     }
 }

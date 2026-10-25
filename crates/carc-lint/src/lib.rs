@@ -20,7 +20,9 @@ mod ctx;
 mod latch;
 mod misc;
 mod sem;
+mod rsvd_words;
 mod seq;
+mod symrsvd;
 mod timing;
 
 use carc_options::options::Options;
@@ -44,6 +46,7 @@ pub fn hook(
     case::run(&mut cx);
     hidden::run(&mut cx);
     init::run(&mut cx);
+    symrsvd::run(&mut cx);
     impure::run(&mut cx);
     timing::run(&mut cx);
     let mut rest = latch::run(&mut cx, items);

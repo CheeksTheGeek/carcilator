@@ -292,6 +292,8 @@ pub struct Interp<'d> {
     pub(crate) comb_runs: HashMap<usize, u32>,
     /// Compiled code by body address (see [`crate::native`]).
     pub(crate) code: std::collections::HashMap<*const Body, &'static crate::native::CodeBody>,
+    /// Stepping-mode state (see `crate::drive`).
+    pub(crate) drive: crate::drive::DriveState,
 }
 
 impl<'d> Interp<'d> {
@@ -337,6 +339,7 @@ impl<'d> Interp<'d> {
             postponed_procs: Vec::new(),
             comb_runs: HashMap::new(),
             code: std::collections::HashMap::new(),
+            drive: Default::default(),
         };
         it.build_cells();
         it.heap_cell = it.cells.len();

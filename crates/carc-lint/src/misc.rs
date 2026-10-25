@@ -7,12 +7,13 @@
 //! loop whose condition is constant true and that contains no break/continue/return/disable,
 //! no timing control and no task or function call, `m_hasJumpDelay`).
 //!
-//! Departures: only procedural-block bodies are searched (not subroutine bodies); constant
+//! Departures: a `continue` in tail position of the loop body is ignored (V3Begin lowers it to
+//! nothing); constant
 //! truth comes from slang's constant evaluation plus the `unsigned >= 0` fold Verilator's
 //! constifier performs.
 
 use carc_util::Code;
-use sv_lang::kinds::{ExpressionKind, StatementKind};
+use sv_lang::kinds::{ExpressionKind, StatementKind, SymbolKind};
 use sv_lang::{BinaryOp, Expression, SemNode, Statement, UniquePriorityCheck};
 
 use crate::ctx::{Ctx, PH_BEGIN, PH_CONST, ProcBlock, line_col};
@@ -34,12 +35,34 @@ fn is_const_true(e: Expression<'_>) -> bool {
     false
 }
 
+/// Offsets of `continue` statements in tail position of a loop body: Verilator drops those as
+/// no-ops while lowering, so they never mark the loop as having a jump.
+fn tail_continues(s: Statement<'_>, out: &mut Vec<u32>) {
+    match s.kind() {
+        StatementKind::Continue => out.push(s.source_range().start.offset as u32),
+        StatementKind::Block | StatementKind::List => {
+            if let Some(last) = s.children().into_iter().last().and_then(|c| c.as_statement()) {
+                tail_continues(last, out);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// True if anything in `n` counts as `m_hasJumpDelay` (a jump, a timing control or a call).
-fn has_jump_delay(n: SemNode<'_>) -> bool {
+fn has_jump_delay(l: Statement<'_>) -> bool {
+    let n = l.as_sem_node();
+    let mut tails = Vec::new();
+    if let Some(b) = l.body() {
+        tail_continues(b, &mut tails);
+    }
     let mut found = false;
     walk(n, &mut |c: SemNode<'_>| {
         if let Some(s) = c.as_statement() {
             use StatementKind as K;
+            if s.kind() == K::Continue && tails.contains(&(s.source_range().start.offset as u32)) {
+                return true;
+            }
             if matches!(
                 s.kind(),
                 K::Break | K::Continue | K::Return | K::Disable | K::Timed | K::Wait | K::WaitFork
@@ -76,49 +99,77 @@ pub fn run(cx: &mut Ctx<'_>) {
         if depth_limit >= 1 {
             if_depth(cx, &b, &src, body, 0, depth_limit);
         }
-        let mut loops: Vec<Statement<'_>> = Vec::new();
-        walk(body.as_sem_node(), &mut |n: SemNode<'_>| {
-            if let Some(s) = n.as_statement()
-                && matches!(
-                    s.kind(),
-                    StatementKind::ForeverLoop
-                        | StatementKind::WhileLoop
-                        | StatementKind::DoWhileLoop
-                        | StatementKind::ForLoop
-                )
-            {
-                loops.push(s);
-            }
-            true
-        });
-        for l in loops {
-            let always_true = match l.kind() {
-                StatementKind::ForeverLoop => true,
-                StatementKind::ForLoop => l.condition().is_none_or(is_const_true),
-                _ => l.condition().is_some_and(is_const_true),
-            };
-            if !always_true || has_jump_delay(l.as_sem_node()) {
+        infinite_loops(cx, body, &src, &b.file, b.index, &b.inst);
+    }
+    for sc in cx.scopes() {
+        for t in sc.scope.members() {
+            if t.kind() != sc_sub() {
                 continue;
             }
-            let off = l.source_range().start.offset as usize;
-            let (line, col) = line_col(&src, off);
-            let len = src[off..]
-                .bytes()
-                .take_while(|c| c.is_ascii_alphabetic())
-                .count();
-            cx.phase = PH_CONST;
-            cx.group = b.index;
-            cx.warn(
-                Code::INFINITELOOP,
-                &b.file,
-                line,
-                col,
-                len,
-                Some(&b.inst),
-                "Infinite loop (condition always true)",
-                &[],
-            );
+            let Some(body) = t.body() else { continue };
+            let Some(loc) = cx.decl_loc(t) else { continue };
+            let Some(src) = cx.source(&loc.file) else {
+                continue;
+            };
+            infinite_loops(cx, body, &src, &loc.file, 1_000_000, &sc.inst);
         }
+    }
+}
+
+fn sc_sub() -> SymbolKind {
+    SymbolKind::Subroutine
+}
+
+fn infinite_loops(
+    cx: &mut Ctx<'_>,
+    body: Statement<'_>,
+    src: &str,
+    file: &str,
+    group: usize,
+    inst: &str,
+) {
+    let mut loops: Vec<Statement<'_>> = Vec::new();
+    walk(body.as_sem_node(), &mut |n: SemNode<'_>| {
+        if let Some(s) = n.as_statement()
+            && matches!(
+                s.kind(),
+                StatementKind::ForeverLoop
+                    | StatementKind::WhileLoop
+                    | StatementKind::DoWhileLoop
+                    | StatementKind::ForLoop
+            )
+        {
+            loops.push(s);
+        }
+        true
+    });
+    for l in loops {
+        let always_true = match l.kind() {
+            StatementKind::ForeverLoop => true,
+            StatementKind::ForLoop => l.condition().is_none_or(is_const_true),
+            _ => l.condition().is_some_and(is_const_true),
+        };
+        if !always_true || has_jump_delay(l) {
+            continue;
+        }
+        let off = l.source_range().start.offset as usize;
+        let (line, col) = line_col(src, off);
+        let len = src[off..]
+            .bytes()
+            .take_while(|c| c.is_ascii_alphabetic())
+            .count();
+        cx.phase = PH_CONST;
+        cx.group = group;
+        cx.warn(
+            Code::INFINITELOOP,
+            file,
+            line,
+            col,
+            len,
+            Some(inst),
+            "Infinite loop (condition always true)",
+            &[],
+        );
     }
 }
 

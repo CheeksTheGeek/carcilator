@@ -28,6 +28,7 @@ pub mod load;
 pub mod names;
 pub mod node_methods;
 pub mod number;
+pub mod p3_methods;
 pub mod same_tree;
 pub mod user;
 pub mod value_methods;

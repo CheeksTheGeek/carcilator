@@ -163,6 +163,16 @@ fn parse_head(s: &str) -> Option<(String, String, &str)> {
     } else {
         rest
     };
+    // Dumped user pointers (`u4=(FO)`) precede the name field; they carry no structure.
+    let mut rest = rest;
+    while let Some(r) = rest.strip_prefix(' ') {
+        let b = r.as_bytes();
+        if b.len() > 3 && b[0] == b'u' && (b'1'..=b'5').contains(&b[1]) && b[2] == b'=' {
+            rest = &r[r.find(' ').unwrap_or(r.len())..];
+        } else {
+            break;
+        }
+    }
     Some((kind.to_string(), id, rest))
 }
 

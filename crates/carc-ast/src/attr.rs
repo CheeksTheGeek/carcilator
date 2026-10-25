@@ -10,8 +10,8 @@
 
 use crate::data::{
     VAccess, VAlwaysKwd, VBaseOverride, VBoolOrUnknown, VBranchPred, VCStmtType, VCaseType,
-    VDirection, VDisplayType, VEdgeType, VFwdType, VJoinType, VLifetime, VOptionBool, VRandAttr,
-    VSigning, VSystemCSectionType, VVarType,
+    VDirection, VDisplayType, VEdgeType, VFwdType, VJoinType, VLifetime, VOptionBool, VPragmaType,
+    VRandAttr, VSigning, VSystemCSectionType, VVarType,
 };
 
 macro_rules! ordinals {
@@ -84,6 +84,16 @@ ordinals!(VJoinType { JOIN = 0 => "JOIN", JOIN_ANY = 1 => "JOIN_ANY", JOIN_NONE 
 ordinals!(VLifetime {
     NONE = 0 => "NONE", AUTOMATIC_EXPLICIT = 1 => "VAUTOM", AUTOMATIC_IMPLICIT = 2 => "VAUTOMI",
     STATIC_EXPLICIT = 3 => "VSTATIC", STATIC_IMPLICIT = 4 => "VSTATICI"
+});
+// V3AstAttr.h:2045
+ordinals!(VPragmaType {
+    COVERAGE_BLOCK_OFF = 0 => "COVERAGE_BLOCK_OFF", HIER_BLOCK = 1 => "HIER_BLOCK",
+    HIER_PARAMS = 2 => "HIER_PARAMS", INLINE_MODULE = 3 => "INLINE_MODULE",
+    NO_INLINE_MODULE = 4 => "NO_INLINE_MODULE", NO_INLINE_TASK = 5 => "NO_INLINE_TASK",
+    PUBLIC_MODULE = 6 => "PUBLIC_MODULE", PUBLIC_TASK = 7 => "PUBLIC_TASK",
+    TIMEUNIT_SET = 8 => "TIMEUNIT_SET", UNROLL_DISABLE = 9 => "UNROLL_DISABLE",
+    UNROLL_FULL = 10 => "UNROLL_FULL", FULL_CASE = 11 => "FULL_CASE",
+    PARALLEL_CASE = 12 => "PARALLEL_CASE", VERILATOR_LIB = 13 => "VERILATOR_LIB"
 });
 // V3AstAttr.h:2104
 ordinals!(VRandAttr { NONE = 0 => "NONE", RAND = 1 => "RAND", RAND_CYCLIC = 2 => "RANDC", RAND_INLINE = 3 => "RAND_INLINE" });

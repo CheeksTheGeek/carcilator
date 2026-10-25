@@ -534,7 +534,8 @@ impl<'a> Loader<'a> {
                 self.apply_small(dt, small);
             }
         }
-        if cur.starts("  ") {
+        // `IF` prints "  [UNQ]" (empty verilogKwd), which is not a name field.
+        if cur.starts("  ") && kind != NodeKind::If {
             self.name(id, kind, cur)?;
         }
         self.extras(id, kind, cur)
@@ -835,6 +836,46 @@ impl<'a> Loader<'a> {
                     data_mut!(self.ast, id, CAwait).sentreep = Some(p);
                 }
             }
+            NodeKind::ScopeName => {
+                let d = data_mut!(self.ast, id, ScopeName);
+                flags!(cur, d; " [DPIEX]" => dpi_export, " [FMT]" => for_format,
+                    " [SELFREL]" => self_relative);
+                cur.expect(" scopeAttr=\"")?;
+                let a = cur.until('"')?.to_string();
+                cur.expect(" scopeEntr=\"")?;
+                let e = cur.until('"')?.to_string();
+                let d = data_mut!(self.ast, id, ScopeName);
+                d.scope_attr = a;
+                d.scope_entr = e;
+            }
+            // AstPragma::dump (:3573)
+            NodeKind::Pragma => {
+                cur.expect(" ")?;
+                let w = cur.word();
+                let t = VPragmaType::from_ascii(w).ok_or_else(|| format!("bad pragma `{w}`"))?;
+                let mut ts = None;
+                if cur.eat(" timescale=") {
+                    let w = cur.word();
+                    ts = Some(
+                        VTimescale::from_ascii(w).ok_or_else(|| format!("bad timescale `{w}`"))?,
+                    );
+                }
+                let d = data_mut!(self.ast, id, Pragma);
+                d.prag_type = t;
+                if let Some(ts) = ts {
+                    d.timescale = ts;
+                }
+            }
+            NodeKind::Time | NodeKind::TimeD => {
+                cur.expect(" ")?;
+                let w = cur.word();
+                let tu = VTimescale::from_ascii(w).ok_or_else(|| format!("bad timeunit `{w}`"))?;
+                match &mut self.ast.data[id.index()] {
+                    NodeData::Time(d) => d.timeunit = tu,
+                    NodeData::TimeD(d) => d.timeunit = tu,
+                    _ => unreachable!(),
+                }
+            }
             NodeKind::CCall => {
                 let sup = cur.eat(" [SUPERREF]");
                 cur.expect(" ")?;
@@ -854,6 +895,37 @@ impl<'a> Loader<'a> {
                 cur.expect(" sz")?;
                 let v = cur.int()? as _;
                 data_mut!(self.ast, id, CCast).size = v;
+            }
+            NodeKind::MemberSel => {
+                // `name [LV] => VAR ...` or `[LV] => %E:UNLINKED` (AstMemberSel::dump)
+                for a in [
+                    VAccess::READ,
+                    VAccess::WRITE,
+                    VAccess::READWRITE,
+                    VAccess::NOCHANGE,
+                ] {
+                    if cur.eat(&format!(" {} ", a.arrow())) {
+                        data_mut!(self.ast, id, MemberSel).access = a;
+                        if !cur.eat("%E:UNLINKED") {
+                            let p = self.inline(cur)?;
+                            data_mut!(self.ast, id, MemberSel).varp = Some(p);
+                        }
+                        break;
+                    }
+                }
+            }
+            NodeKind::EnumItemRef => {
+                // `name -> ENUMITEM ...` (AstEnumItemRef::dump, V3AstNodes.cpp)
+                if cur.eat(" [GENBLK]") {
+                    data_mut!(self.ast, id, EnumItemRef).contains_gen_block = true;
+                }
+                if cur.eat(" .=") {
+                    data_mut!(self.ast, id, EnumItemRef).dotted = cur.word().to_string();
+                }
+                if cur.eat(" -> ") && !cur.eat("UNLINKED") {
+                    let p = self.inline(cur)?;
+                    data_mut!(self.ast, id, EnumItemRef).itemp = Some(p);
+                }
             }
             NodeKind::Cell => {
                 let rec = cur.eat(" [RECURSIVE]");
@@ -878,6 +950,9 @@ impl<'a> Loader<'a> {
                 d.array_idx = idx;
                 d.modp = modp;
                 d.mod_name = mod_name;
+                // AstCell::m_trace is not dumped; the constructor default is true
+                // (V3AstNodeOther.h:756).
+                d.trace = true;
             }
             NodeKind::CExpr => {
                 let d = data_mut!(self.ast, id, CExpr);
@@ -1017,32 +1092,6 @@ impl<'a> Loader<'a> {
                 if cur.eat(" mp=") {
                     d.modport_name = cur.word().to_string();
                 }
-            }
-            NodeKind::Time | NodeKind::TimeD => {
-                cur.expect(" ")?;
-                let w = cur.word();
-                let tu = VTimescale::from_ascii(w)
-                    .ok_or_else(|| format!("tree line {}: bad timeunit `{w}`", self.line))?;
-                if kind == NodeKind::Time {
-                    data_mut!(self.ast, id, Time).timeunit = tu;
-                } else {
-                    data_mut!(self.ast, id, TimeD).timeunit = tu;
-                }
-            }
-            NodeKind::ScopeName => {
-                let dpi = cur.eat(" [DPIEX]");
-                let fmt = cur.eat(" [FMT]");
-                let selfrel = cur.eat(" [SELFREL]");
-                cur.expect(" scopeAttr=\"")?;
-                let attr = cur.until('"')?.to_string();
-                cur.expect(" scopeEntr=\"")?;
-                let entr = cur.until('"')?.to_string();
-                let d = data_mut!(self.ast, id, ScopeName);
-                d.dpi_export = dpi;
-                d.for_format = fmt;
-                d.self_relative = selfrel;
-                d.scope_attr = attr;
-                d.scope_entr = entr;
             }
             NodeKind::Netlist => {
                 let mut ts = false;
@@ -1653,9 +1702,11 @@ impl<'a> Loader<'a> {
             d.direction = dir;
         }
         d.decl_direction = d.direction;
-        if cur.eat(" dd=") {
-            let w = cur.word();
-            let _ = w;
+        let dd_seen = cur.eat(" dd=");
+        if dd_seen {
+            cur.word();
+            // The dump prints only `direction()`, never the declared one; fixed up below once
+            // the variable type is known.
             d.decl_direction = if d.direction == VDirection::INPUT {
                 VDirection::OUTPUT
             } else {
@@ -1698,6 +1749,11 @@ impl<'a> Loader<'a> {
         cur.expect(" ")?;
         let w = cur.word();
         d.var_type = VVarType::from_ascii(w).ok_or_else(|| format!("bad var type `{w}`"))?;
+        // Compiler-made temporaries (V3Tristate `__out`/`__en`...) never set the declared
+        // direction, so it is NONE; a port declared INPUT/OUTPUT/INOUT is the other case.
+        if dd_seen && d.var_type == VVarType::MODULETEMP && d.direction != VDirection::NONE {
+            d.decl_direction = VDirection::NONE;
+        }
         Ok(())
     }
 }

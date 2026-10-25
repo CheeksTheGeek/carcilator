@@ -5,6 +5,7 @@
 pub mod code;
 pub mod error;
 pub mod fileline;
+pub mod graph;
 pub mod stats;
 
 pub use code::Code;

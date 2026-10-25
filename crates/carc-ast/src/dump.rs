@@ -301,12 +301,12 @@ impl Ast {
             NodeData::Netlist(_) => "$root".to_string(),
             NodeData::Const(d) => d.num.ascii(),
             NodeData::SFormatF(d) => d.text.clone(),
-            NodeData::CMethodHard(d) => d.method.ascii().to_string(),
             // V3AstInlines.h:197 AstVarRef::name(): the Var's name once linked
             NodeData::VarRef(d) => match d.varp {
                 Some(v) => self.data_of(v).name().unwrap_or("").to_string(),
                 None => d.name.clone(),
             },
+            NodeData::CMethodHard(d) => d.method.ascii().to_string(),
             NodeData::VarScope(d) => match (d.scopep, d.varp) {
                 (Some(sc), Some(v)) => format!(
                     "{}->{}",
@@ -781,6 +781,37 @@ impl Ast {
                     }
                 }
             }
+            // AstScopeName::dump (:3806)
+            NodeData::ScopeName(d) => {
+                for (on, txt) in [
+                    (d.dpi_export, " [DPIEX]"),
+                    (d.for_format, " [FMT]"),
+                    (d.self_relative, " [SELFREL]"),
+                ] {
+                    if on {
+                        s.push_str(txt);
+                    }
+                }
+                let _ = write!(
+                    s,
+                    " scopeAttr=\"{}\" scopeEntr=\"{}\"",
+                    d.scope_attr, d.scope_entr
+                );
+            }
+            // AstPragma::dump (:3573)
+            NodeData::Pragma(d) => {
+                let _ = write!(s, " {}", d.prag_type.ascii());
+                if d.prag_type == VPragmaType::TIMEUNIT_SET {
+                    let _ = write!(s, " timescale={}", d.timescale.ascii());
+                }
+            }
+            // AstTime::dump (:3983) / AstTimeD::dump
+            NodeData::Time(d) => {
+                let _ = write!(s, " {}", d.timeunit.ascii());
+            }
+            NodeData::TimeD(d) => {
+                let _ = write!(s, " {}", d.timeunit.ascii());
+            }
             NodeData::CAwait(d) => {
                 if let Some(t) = d.sentreep {
                     s.push_str(" => ");
@@ -1149,6 +1180,28 @@ impl Ast {
                     let _ = write!(s, " decl{}", d.decl_range.ascii());
                 }
             }
+            NodeData::EnumItemRef(d) => {
+                // AstEnumItemRef::dump (V3AstNodes.cpp:1799)
+                if d.contains_gen_block {
+                    s.push_str(" [GENBLK]");
+                }
+                if !d.dotted.is_empty() {
+                    let _ = write!(s, " .={}", d.dotted);
+                }
+                s.push_str(" -> ");
+                match d.itemp {
+                    Some(i) => s.push_str(&self.sub_dump(i, fls, ids)),
+                    None => s.push_str("UNLINKED"),
+                }
+            }
+            NodeData::MemberSel(d) => {
+                // AstMemberSel::dump (V3AstNodes.cpp:2159)
+                let _ = write!(s, " {} ", d.access.arrow());
+                match d.varp {
+                    Some(v) => s.push_str(&self.sub_dump(v, fls, ids)),
+                    None => s.push_str("%E:UNLINKED"),
+                }
+            }
             NodeData::SelBit(d) => {
                 let _ = write!(s, " {}", d.access.arrow());
             }
@@ -1164,29 +1217,6 @@ impl Ast {
                 if !d.modport_name.is_empty() {
                     let _ = write!(s, " mp={}", d.modport_name);
                 }
-            }
-            NodeData::Time(d) => {
-                let _ = write!(s, " {}", d.timeunit.ascii());
-            }
-            NodeData::TimeD(d) => {
-                let _ = write!(s, " {}", d.timeunit.ascii());
-            }
-            // AstScopeName::dump (V3AstNodes.cpp:3806)
-            NodeData::ScopeName(d) => {
-                if d.dpi_export {
-                    s.push_str(" [DPIEX]");
-                }
-                if d.for_format {
-                    s.push_str(" [FMT]");
-                }
-                if d.self_relative {
-                    s.push_str(" [SELFREL]");
-                }
-                let _ = write!(
-                    s,
-                    " scopeAttr=\"{}\" scopeEntr=\"{}\"",
-                    d.scope_attr, d.scope_entr
-                );
             }
             NodeData::SenItem(d) => {
                 let _ = write!(s, " [{}]", d.edge_type.ascii());

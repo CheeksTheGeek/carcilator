@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! CIR to a standalone Rust model (design-v2 section 3.3): per-Definition state structs with
+//! native fields, one function per process, and a generated `V<top>` implementing
+//! `carcilator_rt::VerilatedModel`. Unlike `carc-codegen-rust` (the interim hybrid) the output
+//! has no `carc-interp` dependency and embeds no IR.
+//!
+//! # Verilator code read, and departures
+//!
+//! Read: `V3EmitCModel.cpp` (the `eval`/`eval_step`/`m_evalLoop` model class, lines ~200-475),
+//! `V3EmitCFunc.h` (`visit(AstNodeAssign)` at 581, `AstCReturn`, `AstDisplay` at 1018-1025) and
+//! the `V3EmitCFunc.cpp` `displayNode` (241-330; the format string is passed to a run-time formatter, as the rt `$display` renderer does). Departures (also in `docs/divergences.md`): Verilator
+//! emits statically ordered functions over C words and runs them from `eval()`; this generator
+//! emits one function per process over `BitVec` values and a runtime kernel that reproduces the
+//! interpreter's scheduler, because milestone 1 is gated on equality with `carc-interp`. The
+//! static schedule (`carc-schedule`), word-sized values and the `V<top>` model class come later.
+//!
+//! Every construct the generator cannot yet emit makes [`generate`] return
+//! [`GenError::Unsupported`] with the reason, so callers can fall back to the hybrid instead of
+//! silently producing something different.
+
+mod body;
+mod design;
+mod ty;
+
+use carc_ir::Design;
+use std::path::{Path, PathBuf};
+
+/// Generation options.
+#[derive(Clone, Debug)]
+pub struct GenOptions {
+    /// Prefix of every generated crate name (unique per design in a shared `out_dir`).
+    pub crate_prefix: String,
+    /// Definitions per group crate.
+    pub defs_per_group: usize,
+    /// Ops per generated function before it is split.
+    pub max_ops_per_fn: usize,
+    /// Directory holding the `carc-*`/`carcilator-*` workspace crates.
+    pub crates_root: PathBuf,
+}
+
+impl Default for GenOptions {
+    fn default() -> Self {
+        Self {
+            crate_prefix: "gen".into(),
+            defs_per_group: 20,
+            max_ops_per_fn: 3000,
+            crates_root: Path::new(env!("CARGO_MANIFEST_DIR"))
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_default(),
+        }
+    }
+}
+
+/// What `generate` produced.
+#[derive(Clone, Debug, Default)]
+pub struct GenReport {
+    /// The cargo workspace root.
+    pub workspace: PathBuf,
+    /// Package (and binary) name of the top crate.
+    pub binary: String,
+    /// Group crate package names.
+    pub groups: Vec<String>,
+    /// Number of generated functions.
+    pub functions: usize,
+    /// Files whose content changed on disk.
+    pub files_written: usize,
+}
+
+/// Why generation failed.
+#[derive(Debug)]
+pub enum GenError {
+    /// The design uses a construct the native generator does not emit yet.
+    Unsupported(String),
+    /// Writing the workspace failed.
+    Io(std::io::Error),
+}
+
+impl std::fmt::Display for GenError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            GenError::Unsupported(s) => write!(f, "unsupported by the native generator: {s}"),
+            GenError::Io(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for GenError {}
+
+impl From<std::io::Error> for GenError {
+    fn from(e: std::io::Error) -> Self {
+        GenError::Io(e)
+    }
+}
+
+/// Generate a cargo workspace for `design` under `out_dir`.
+///
+/// # Errors
+/// [`GenError::Unsupported`] when the design needs a construct not emitted natively yet.
+pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<GenReport, GenError> {
+    let em = design::emit(design)?;
+    let name = format!("{}_top", opts.crate_prefix);
+    let mut files = 0usize;
+    write_if_changed(
+        &out_dir.join("Cargo.toml"),
+        WORKSPACE_TOML.as_bytes(),
+        &mut files,
+    )?;
+    if let Ok(lock) = std::fs::read(opts.crates_root.join("../Cargo.lock"))
+        && !out_dir.join("Cargo.lock").exists()
+    {
+        std::fs::write(out_dir.join("Cargo.lock"), lock)?;
+    }
+    let dir = out_dir.join("c").join(&name);
+    let toml = format!(
+        "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\ncarcilator-rt = {{ path = {:?} }}\n",
+        opts.crates_root.join("carcilator-rt").display().to_string()
+    );
+    write_if_changed(&dir.join("Cargo.toml"), toml.as_bytes(), &mut files)?;
+    write_if_changed(&dir.join("src/main.rs"), em.main_rs.as_bytes(), &mut files)?;
+    Ok(GenReport {
+        workspace: out_dir.to_path_buf(),
+        binary: name,
+        groups: Vec::new(),
+        functions: em.functions,
+        files_written: files,
+    })
+}
+
+const WORKSPACE_TOML: &str = "[workspace]\nresolver = \"3\"\nmembers = [\"c/*\"]\n\n[profile.release]\nopt-level = 2\ncodegen-units = 16\nlto = false\ndebug = false\nincremental = false\n";
+
+/// Write `path` only when the content differs (keeps mtimes, so cargo does not rebuild).
+fn write_if_changed(path: &Path, content: &[u8], count: &mut usize) -> std::io::Result<()> {
+    if std::fs::read(path).is_ok_and(|old| old == content) {
+        return Ok(());
+    }
+    if let Some(p) = path.parent() {
+        std::fs::create_dir_all(p)?;
+    }
+    std::fs::write(path, content)?;
+    *count += 1;
+    Ok(())
+}
+
+/// Cargo profile used by [`build`].
+pub const PROFILE: &str = "release";
+
+/// `cargo build --offline` the generated binary into `target_dir`; returns the executable path.
+///
+/// # Errors
+/// If cargo fails (its stderr is the error message).
+pub fn build(report: &GenReport, target_dir: &Path) -> std::io::Result<PathBuf> {
+    let out = std::process::Command::new("cargo")
+        .args(["build", "--offline", "--release", "-p", &report.binary])
+        .arg("--manifest-path")
+        .arg(report.workspace.join("Cargo.toml"))
+        .env("CARGO_TARGET_DIR", target_dir)
+        .output()?;
+    if !out.status.success() {
+        return Err(std::io::Error::other(format!(
+            "cargo build of generated crate {} failed:\n{}",
+            report.binary,
+            String::from_utf8_lossy(&out.stderr)
+        )));
+    }
+    Ok(target_dir.join(PROFILE).join(&report.binary))
+}

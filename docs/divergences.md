@@ -108,9 +108,17 @@
   behaviour; the LRM's static storage would share arguments between recursion levels).
 - Two-state default: a conditional (`?:`) case item containing `x`/`z` bits loses them
   (t_case_cond_item regressed; Verilator expands conditional case items).
-- `disable` of a named block that forks, or of another thread's block/task, is unsupported
-  (the interpreter's `Disable(ForkChildren)` has no successor block and hangs).
 - Classes: `super.f()` is recognised by heuristic (no explicit receiver, called from a class other
   than the method's owner that itself overrides a method of that name) because the slang binding
   does not flag it; such calls dispatch statically. Mailbox, semaphore and `process` (std package)
   and virtual interfaces are unsupported.
+
+## Standalone native code generation (carc-codegen-native, lane v2-native)
+
+| Area | Verilator | Carcilator | Why |
+|---|---|---|---|
+| Model structure (V3EmitCModel.cpp 200-475, V3EmitCFunc.h `AstNodeAssign`/`AstCReturn`/`AstDisplay`) | `eval()` drives `m_evalLoop` over statically ordered, triggered C++ functions; values are C words or `VlWide` arrays | generated Rust owns the whole run: one function per process and a runtime kernel (`carcilator_rt::native::kernel`) that ports the interpreter's scheduler (regions, waiters, NBA and time queues); values are heap-free `BitVec` limbs (inline up to 128 bits) | milestone 1 reproduces the interpreter's dynamic semantics exactly (equality with it is the gate); the static schedule from `carc-schedule` replaces the kernel later |
+| Initial value of four-state variables | two-state: 0 or randomised by `+verilator+rand+reset+` | zero (the `carc-codegen-rt` runtime's `x_initial = Zero`); the interpreter default is X | matches what `--binary` already does for the hybrid, so both backends print the same |
+| One crate per design | n/a (one C++ unit per module) | milestone 1: one generated crate for the single Definition; group crates and per-Definition incremental builds are not done | see the lane report |
+| Static-lifetime functions | per-function static storage | locals of a static function live in the world and are moved out for the call | a recursive static function would see fresh locals (not detected; automatic functions are exact) |
+| Place arguments to calls (`ref`/`output`/`inout`) | by reference | copy-in and copy-out like the interpreter, but an unresolvable (out-of-range) place argument reads as unknown instead of leaving the parameter at its default | out-of-range place arguments only |

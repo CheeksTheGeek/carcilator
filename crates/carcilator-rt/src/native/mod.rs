@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Runtime support for natively generated models (`carc-codegen-native`): the four-state bit
+//! vector, the pure-op evaluation shared by every generated function, and the event kernel.
+//!
+//! `bitvec` is a copy of `carc-interp`'s `BitVec` (this crate cannot depend on the interpreter);
+//! `carc-codegen-native/tests/bitvec_diff.rs` keeps the two equal.
+
+pub mod bitvec;
+pub mod display;
+pub mod kernel;
+pub mod ops;
+
+pub use bitvec::{Bit, BitVec};

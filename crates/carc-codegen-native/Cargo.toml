@@ -1,0 +1,24 @@
+[package]
+name = "carc-codegen-native"
+description = "CIR to standalone Rust models: native state structs, a native schedule, no interpreter and no embedded IR"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+carc-ir = { workspace = true }
+carc-analyze = { workspace = true }
+carc-schedule = { workspace = true }
+carc-codegen-rust = { workspace = true }
+
+[dev-dependencies]
+carc-interp = { workspace = true }
+carc-opt = { workspace = true }
+carcilator-rt = { workspace = true }
+carc-elab = { workspace = true }
+carc-options = { workspace = true }
+carc-front = { workspace = true }
+carc-util = { workspace = true }

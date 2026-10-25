@@ -31,6 +31,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "carc-codegen-native"
+version = "0.1.0"
+dependencies = [
+ "carc-analyze",
+ "carc-codegen-rust",
+ "carc-elab",
+ "carc-front",
+ "carc-interp",
+ "carc-ir",
+ "carc-opt",
+ "carc-options",
+ "carc-schedule",
+ "carc-util",
+ "carcilator-rt",
+]
+
+[[package]]
 name = "carc-codegen-rt"
 version = "0.1.0"
 dependencies = [
@@ -197,6 +214,7 @@ version = "0.1.0"
 dependencies = [
  "carc-analyze",
  "carc-ast",
+ "carc-codegen-native",
  "carc-codegen-rust",
  "carc-elab",
  "carc-emit",
@@ -227,6 +245,7 @@ version = "0.1.0"
 dependencies = [
  "carcilator-trace",
  "libc",
+ "smallvec",
 ]
 
 [[package]]

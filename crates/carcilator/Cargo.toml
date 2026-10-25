@@ -22,6 +22,7 @@ carc-analyze.workspace = true
 carc-schedule.workspace = true
 carc-opt.workspace = true
 carc-codegen-rust.workspace = true
+carc-codegen-native.workspace = true
 carc-ir.workspace = true
 carcilator-rt.workspace = true
 sv-lang.workspace = true

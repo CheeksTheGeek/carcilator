@@ -11,3 +11,4 @@ authors.workspace = true
 [dependencies]
 carcilator-trace.workspace = true
 libc = "0.2"
+smallvec = { version = "1", features = ["const_new"] }

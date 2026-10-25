@@ -18,6 +18,7 @@ pub mod fileio;
 pub mod fmt;
 pub mod main_support;
 pub mod model;
+pub mod native;
 pub mod ops;
 pub mod plusargs;
 pub mod rand;

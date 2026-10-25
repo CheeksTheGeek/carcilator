@@ -4,8 +4,10 @@
 use crate::class::{ClassSet, ClassTable, MethodCx, build_class, starts_with_super_new};
 use crate::expr::{Cx, Lower};
 use crate::loc::Locs;
+use crate::types::svint_bits;
 use crate::types::{Mode, const_of, lower_type, merge_types};
 use crate::{ElabOptions, Msg};
+use carc_ir::ConstBits;
 use carc_ir::{
     ArgDir, Body, BodyBuilder, DefId, DefKind, Definition, Design, Func, FuncId, FuncKind,
     HierPath, Idx, Instance, Lifetime, NetKind, Op, Package, PkgId, Place, PortBinding, PortDir,
@@ -14,8 +16,6 @@ use carc_ir::{
 };
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use crate::types::svint_bits;
-use carc_ir::ConstBits;
 use sv_lang::{Expression, Symbol as SSym, SymbolId};
 use sv_lang_kinds::SymbolKind as YK;
 
@@ -814,7 +814,10 @@ impl<'d> P1<'d> {
             return;
         }
         let did: DefId = carc_ir::id(di);
-        let n_in = inst.primitive_instance_port_connections().count().saturating_sub(1);
+        let n_in = inst
+            .primitive_instance_port_connections()
+            .count()
+            .saturating_sub(1);
         let uid = self.infos[di].items.len();
         let ty = self.out.types.bits(1, false, self.mode.keep4(false));
         let init = prim.primitive_init_val();
@@ -850,7 +853,9 @@ impl<'d> P1<'d> {
             c.normalize();
             self.infos[di].udp_init.push((q, c));
         }
-        self.infos[di].items.push(Item::UdpState(inst, prim, q, prev0));
+        self.infos[di]
+            .items
+            .push(Item::UdpState(inst, prim, q, prev0));
         self.infos[di].items.push(Item::UdpOut(inst, q));
     }
 

@@ -1290,10 +1290,18 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.b.extract(v, lsb, w)
             }
             EK::Conversion => self.conversion(e, t, ty),
-            EK::NullLiteral => self.b.konst(ty, Const::Null),
-            EK::RealLiteral if e.real_literal_value().is_some() => {
-                self.b.konst(ty, Const::Real(e.real_literal_value().unwrap_or(0.0)))
+            EK::NullLiteral => {
+                let c = zero_const(self.b.types(), ty);
+                let c = if matches!(c, Const::Bits(_)) {
+                    c
+                } else {
+                    Const::Null
+                };
+                self.b.konst(ty, c)
             }
+            EK::RealLiteral if e.real_literal_value().is_some() => self
+                .b
+                .konst(ty, Const::Real(e.real_literal_value().unwrap_or(0.0))),
             // A literal slang gave no constant value (a gate delay `#3`).
             EK::IntegerLiteral
                 if e.integer_literal_value()
@@ -1539,6 +1547,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         if st.is_null() && tc.is_class() {
             return self.b.konst(ty, Const::Null);
         }
+        if st.is_null() && tc.is_chandle() {
+            self.set_loc(sp);
+            return self.b.konst(ty, Const::uint(64, 0));
+        }
         if tc.is_virtual_interface() {
             self.set_loc(sp);
             return if st.is_null() {
@@ -1691,14 +1703,21 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         );
         let is_vif = |x: Expression<'d>| {
             x.expr_type()
-                .is_some_and(|t| t.canonical().is_virtual_interface())
+                .is_some_and(|t| t.canonical().is_virtual_interface() || t.canonical().is_chandle())
         };
+        let is_chandle =
+            |x: Expression<'d>| x.expr_type().is_some_and(|t| t.canonical().is_chandle());
         let (a, b) = if is_vif(l) || is_vif(r) {
             // `vif == null`: the null side is the zero handle.
             let h = |me: &mut Self, x: Expression<'d>| {
                 if x.expr_type().is_some_and(|t| t.canonical().is_null()) {
-                    let t = me.b.types().bits(32, false, false);
-                    me.b.konst(t, Const::uint(32, 0))
+                    let w = if is_chandle(l) || is_chandle(r) {
+                        64
+                    } else {
+                        32
+                    };
+                    let t = me.b.types().bits(w, false, false);
+                    me.b.konst(t, Const::uint(w, 0))
                 } else {
                     me.expr(x)
                 }

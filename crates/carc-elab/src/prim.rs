@@ -52,7 +52,15 @@ pub(crate) fn gate_of(kw: &str) -> Option<&'static str> {
 pub(crate) fn gate_has_z(g: &str) -> bool {
     matches!(
         g,
-        "bufif0" | "bufif1" | "notif0" | "notif1" | "nmos" | "pmos" | "rnmos" | "rpmos" | "cmos"
+        "bufif0"
+            | "bufif1"
+            | "notif0"
+            | "notif1"
+            | "nmos"
+            | "pmos"
+            | "rnmos"
+            | "rpmos"
+            | "cmos"
             | "rcmos"
     )
 }
@@ -115,7 +123,10 @@ fn parse_cells(s: &str) -> Vec<Cell> {
     let mut i = 0;
     while i < cs.len() {
         if cs[i] == '(' && i + 3 < cs.len() {
-            let (a, b) = (cs[i + 1].to_ascii_lowercase(), cs[i + 2].to_ascii_lowercase());
+            let (a, b) = (
+                cs[i + 1].to_ascii_lowercase(),
+                cs[i + 2].to_ascii_lowercase(),
+            );
             out.push(Cell::Edge(a, b));
             i += 4;
             continue;
@@ -214,10 +225,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     /// Lower a gate instance into the (continuous) body being built.
     pub(crate) fn lower_gate(&mut self, inst: Sym<'d>, gate: &'static str) {
         let conns: Vec<Expression<'d>> = inst.primitive_instance_port_connections().collect();
-        let span = conns.first().map_or_else(
-            || sv_lang::SourceSpan::default(),
-            |c| c.source_range(),
-        );
+        let span = conns
+            .first()
+            .map_or_else(|| sv_lang::SourceSpan::default(), |c| c.source_range());
         let ds = inst.primitive_instance_drive_strength();
         let delay = self.pgate_delay(inst, span);
         let mut cur = if pair_is_default(&ds) {
@@ -246,7 +256,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let Some((&out, ins)) = conns.split_first() else {
                     return;
                 };
-                let mut it = ins.iter().map(|&c| self.pin(c)).collect::<Vec<_>>().into_iter();
+                let mut it = ins
+                    .iter()
+                    .map(|&c| self.pin(c))
+                    .collect::<Vec<_>>()
+                    .into_iter();
                 let Some(mut acc) = it.next() else { return };
                 let op = match gate {
                     "and" | "nand" => BinOp::And,
@@ -309,7 +323,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.pout(out, v, delay);
             }
             "cmos" | "rcmos" => {
-                let [out, inp, nc, pc] = conns[..] else { return };
+                let [out, inp, nc, pc] = conns[..] else {
+                    return;
+                };
                 let d = self.pin(inp);
                 let (n, p) = (self.pin(nc), self.pin(pc));
                 let (n1, p0) = (self.ceq(n, '1'), self.ceq(p, '0'));
@@ -326,7 +342,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.pout(out, v, delay);
             }
             _ => {
-                self.cx.unsup(span, &format!("bidirectional pass gate '{gate}'"));
+                self.cx
+                    .unsup(span, &format!("bidirectional pass gate '{gate}'"));
                 return;
             }
         }

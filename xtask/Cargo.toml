@@ -7,3 +7,6 @@ publish = false
 
 [dependencies]
 carc-treediff.workspace = true
+carc-ast.workspace = true
+carc-emit.workspace = true
+carc-util.workspace = true

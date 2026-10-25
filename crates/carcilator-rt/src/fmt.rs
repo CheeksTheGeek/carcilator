@@ -297,7 +297,7 @@ fn c_call(f: impl Fn(*mut c_char, usize) -> c_int) -> Vec<u8> {
 }
 
 /// `vl_time_multiplier` (`verilated.cpp:3057`): the same decimal literals, parsed once.
-fn time_multiplier(scale: i32) -> f64 {
+pub(crate) fn time_multiplier(scale: i32) -> f64 {
     format!("1e{scale}").parse().unwrap_or(1.0)
 }
 

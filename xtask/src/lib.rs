@@ -2,6 +2,7 @@
 //! Developer-task library: reference Verilator build/dump driver and the
 //! `.tree` structural comparator (re-exported from `carc-treediff`).
 
+pub mod emit_check;
 pub mod refv;
 pub mod regress;
 pub use carc_treediff as treediff;

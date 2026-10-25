@@ -1,0 +1,15 @@
+[package]
+name = "vtb"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+carcilator-rt = { path = "RUNTIME" }
+
+[profile.release]
+opt-level = 3
+codegen-units = 16
+panic = "abort"
+
+[workspace]

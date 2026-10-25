@@ -9,3 +9,7 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+carc-ast.workspace = true
+carc-number.workspace = true
+carc-util.workspace = true
+carcilator-rt = { path = "../carcilator-rt" }

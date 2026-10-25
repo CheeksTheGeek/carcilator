@@ -15,7 +15,9 @@
 pub mod context;
 pub mod eval_loop;
 pub mod fmt;
+pub mod ops;
 pub mod rand;
+pub mod timing;
 pub mod trigger;
 
 pub use context::{Context, FatalAction, FileLine, Sink, TimeFormat};

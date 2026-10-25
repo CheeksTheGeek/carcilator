@@ -122,6 +122,8 @@ fixture_tests! {
     ctrl_o0_const_stages => "ctrl_O0",
     concat_const_stages => "concat",
     params_const_stages => "params",
+    ops_const_stages => "ops",
+    ops_o0_const_stages => "ops_O0",
 }
 
 macro_rules! strict_tests {
@@ -144,5 +146,7 @@ strict_tests! {
     ctrl_const_stages_strict => "ctrl",
     ctrl_o0_const_stages_strict => "ctrl_O0",
     concat_const_stages_strict => "concat",
+    ops_const_stages_strict => "ops",
+    ops_o0_const_stages_strict => "ops_O0",
     params_const_stages_strict => "params", "carc-ast loader/dumper: BASICDTYPE integer2state prints as kwd=integer (not V3Const; 3 stages)",
 }

@@ -484,7 +484,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let bt = base.expr_type()?;
                 if bt.canonical().is_unpacked_array() {
                     let (bp, bty) = self.place(base)?;
-                    let carc_ir::Type::Unpacked { elem, .. } = self.b.types().get(bty).clone()
+                    let (carc_ir::Type::Unpacked { elem, .. }
+                    | carc_ir::Type::Dynamic { elem }
+                    | carc_ir::Type::Queue { elem, .. }
+                    | carc_ir::Type::Assoc { elem, .. }) = self.b.types().get(bty).clone()
                     else {
                         self.unsup(e.source_range(), "select of a non-array");
                         return None;
@@ -521,8 +524,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let bt = base.expr_type()?;
                 let f = e.member_symbol()?;
                 if !(bt.canonical().is_struct() && bt.canonical().is_integral()) {
-                    self.unsup(e.source_range(), "member access of an unpacked aggregate");
-                    return None;
+                    let (bp, bty) = self.place(base)?;
+                    return self.field_place(bp, bty, f.name(), e.source_range());
                 }
                 let (bp, bty) = self.place(base)?;
                 let w = e.expr_type()?.bit_width() as u32;
@@ -545,11 +548,47 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let ty = self.b.types().bits(total, false, fs);
                 Some((Place::Concat(ps), ty))
             }
+            _ if e.expr_type().is_some_and(|t| !t.canonical().is_integral()) => {
+                // A value without storage (call result, pattern, `?:`): spill it to a temporary
+                // so selects and member accesses can address into it.
+                let ty = self.expr_ty(e)?;
+                let v = self.expr(e);
+                Some((self.spill(v, ty), ty))
+            }
             k => {
                 self.unsup(e.source_range(), &format!("{k:?} as an assignment target"));
                 None
             }
         }
+    }
+
+    /// Store `v` in a fresh local and return its place.
+    pub(crate) fn spill(&mut self, v: ValueId, ty: TypeId) -> Place {
+        let l = self.b.local("$tmp", ty);
+        let p = Place::Local(l);
+        self.b.write(p.clone(), v, WriteKind::Blocking);
+        p
+    }
+
+    /// Member `name` of the unpacked struct or union at `bp` (of CIR type `bty`).
+    fn field_place(
+        &mut self,
+        bp: Place,
+        bty: TypeId,
+        name: &str,
+        span: SourceSpan,
+    ) -> Option<(Place, TypeId)> {
+        let (carc_ir::Type::Struct { fields } | carc_ir::Type::Union { fields }) =
+            self.b.types().get(bty).clone()
+        else {
+            self.unsup(span, "member access of this type");
+            return None;
+        };
+        let Some(i) = fields.iter().position(|(n, _)| n.as_str() == name) else {
+            self.unsup(span, &format!("unknown member '{name}'"));
+            return None;
+        };
+        Some((Place::Field(Box::new(bp), i as u32), fields[i].1))
     }
 
     // ---- expressions --------------------------------------------------------------------------
@@ -666,17 +705,29 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let (Some(a), Some(b)) = (e.true_value(), e.false_value()) else {
                     return self.poison(ty);
                 };
+                if !self.is_bits(ty) {
+                    return self.cond_aggregate(c, a, b, ty, sp);
+                }
                 let a = self.expr(a);
                 let b = self.expr(b);
                 self.set_loc(sp);
-                if self.bi(a).is_some() {
-                    let a = self.fit(a, ty);
-                    let b = self.fit(b, ty);
-                    self.b.mux(c, a, b)
-                } else {
-                    self.unsup(sp, "?: on non-integral operands");
-                    self.poison(ty)
+                let a = self.fit(a, ty);
+                let b = self.fit(b, ty);
+                self.b.mux(c, a, b)
+            }
+            EK::SimpleAssignmentPattern
+            | EK::StructuredAssignmentPattern
+            | EK::ReplicatedAssignmentPattern => self.pattern(e, ty),
+            EK::NewArray => {
+                let Some(size) = e.new_array_size() else {
+                    return self.poison(ty);
+                };
+                let mut args = vec![self.expr(size)];
+                if let Some(init) = e.new_array_init() {
+                    args.push(self.expr(init));
                 }
+                self.set_loc(sp);
+                self.b.emit(ty, Op::New { ty, args })
             }
             EK::Inside => self.inside(e, ty),
             EK::Assignment => self.assign_expr(e, ty),
@@ -686,6 +737,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     return self.poison(ty);
                 }
                 let ops = e.operands();
+                if t.canonical().is_unpacked_array() {
+                    return self.array_concat(&ops, ty);
+                }
                 if ops.is_empty() {
                     return self.poison(ty);
                 }
@@ -758,8 +812,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     return self.poison(ty);
                 };
                 if !(bt.canonical().is_struct() && bt.canonical().is_integral()) {
-                    self.unsup(sp, "member access of an unpacked aggregate");
-                    return self.poison(ty);
+                    return match self.place(e) {
+                        Some((p, pty)) => {
+                            self.set_loc(sp);
+                            self.b.read(p, pty)
+                        }
+                        None => self.poison(ty),
+                    };
                 }
                 let v = self.expr(base);
                 let lsb = self.b.sint(32, f.field_bit_offset() as i64);
@@ -774,6 +833,119 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.poison(ty)
             }
         }
+    }
+
+    /// `c ? a : b` on a value that is not a bit-vector: each arm writes a temporary.
+    fn cond_aggregate(
+        &mut self,
+        c: ValueId,
+        a: Expression<'d>,
+        b: Expression<'d>,
+        ty: TypeId,
+        sp: SourceSpan,
+    ) -> ValueId {
+        let l = self.b.local("$cond", ty);
+        let (tb, eb, join) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
+        self.set_loc(sp);
+        self.b.branch(c, tb, eb);
+        for (blk, arm) in [(tb, a), (eb, b)] {
+            self.b.switch_to(blk);
+            let v = self.expr(arm);
+            let v = self.fit(v, ty);
+            self.b.write(Place::Local(l), v, WriteKind::Blocking);
+            self.b.jump(join);
+        }
+        self.b.switch_to(join);
+        self.set_loc(sp);
+        self.b.read(Place::Local(l), ty)
+    }
+
+    /// `'{...}` for an unpacked struct, array, queue or dynamic array. `elements()` holds one
+    /// converted expression per member or element in storage order, also for the keyed
+    /// (`'{a: 1, default: 0}`) and replicated forms.
+    fn pattern(&mut self, e: Expression<'d>, ty: TypeId) -> ValueId {
+        let sp = e.source_range();
+        let mut elems = e.pattern_elements();
+        if e.kind() == EK::ReplicatedAssignmentPattern {
+            let Some(n) = e.replicated_pattern_count().and_then(Self::const_i64) else {
+                self.unsup(sp, "non-constant replication count");
+                return self.poison(ty);
+            };
+            let one = elems.clone();
+            elems = (0..n.max(0)).flat_map(|_| one.iter().copied()).collect();
+        }
+        let cty = self.b.types().get(ty).clone();
+        let mut writes: Vec<(Place, ValueId)> = Vec::new();
+        let l = self.b.local("$pat", ty);
+        match cty {
+            carc_ir::Type::Struct { fields } | carc_ir::Type::Union { fields } => {
+                if elems.len() != fields.len() && elems.len() != 1 {
+                    self.unsup(sp, "assignment pattern with this member list");
+                    return self.poison(ty);
+                }
+                for (i, el) in elems.iter().enumerate() {
+                    let v = self.expr(*el);
+                    let v = self.fit(v, fields[i].1);
+                    writes.push((Place::Field(Box::new(Place::Local(l)), i as u32), v));
+                }
+            }
+            carc_ir::Type::Unpacked { range, .. } => {
+                let dir = if range.left >= range.right { -1 } else { 1 };
+                for (i, el) in elems.iter().enumerate() {
+                    let v = self.expr(*el);
+                    let idx = self.b.sint(32, range.left as i64 + dir * i as i64);
+                    writes.push((BodyBuilder::index(Place::Local(l), idx), v));
+                }
+            }
+            carc_ir::Type::Queue { elem, .. } | carc_ir::Type::Dynamic { elem } => {
+                let items: Vec<(ValueId, bool)> = elems
+                    .iter()
+                    .map(|el| {
+                        let v = self.expr(*el);
+                        (self.fit(v, elem), false)
+                    })
+                    .collect();
+                self.set_loc(sp);
+                return self.b.emit(ty, Op::Build(items));
+            }
+            _ => {
+                self.unsup(sp, "assignment pattern for this type");
+                return self.poison(ty);
+            }
+        }
+        self.set_loc(sp);
+        for (p, v) in writes {
+            self.b.write(p, v, WriteKind::Blocking);
+        }
+        self.b.read(Place::Local(l), ty)
+    }
+
+    /// `{a, b, c}` building a queue or dynamic array; an operand that is itself an array is
+    /// spread into its elements.
+    fn array_concat(&mut self, ops: &[Expression<'d>], ty: TypeId) -> ValueId {
+        let elem = match self.b.types().get(ty).clone() {
+            carc_ir::Type::Queue { elem, .. } | carc_ir::Type::Dynamic { elem } => Some(elem),
+            _ => None,
+        };
+        let Some(elem) = elem else {
+            self.unsup(
+                ops.first().map_or_else(Default::default, |o| o.source_range()),
+                "concatenation building a fixed-size array",
+            );
+            return self.poison(ty);
+        };
+        let items: Vec<(ValueId, bool)> = ops
+            .iter()
+            .map(|o| {
+                let v = self.expr(*o);
+                if self.b.ty(v) == elem || self.bi(v).is_some() {
+                    (self.fit(v, elem), false)
+                } else {
+                    (v, true)
+                }
+            })
+            .collect();
+        self.b.emit(ty, Op::Build(items))
     }
 
     fn packed_select(
@@ -819,6 +991,20 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.convert(r, ty)
         } else if st.is_string() && tc.is_string() {
             v
+        } else if st.is_unpacked_array() && tc.is_unpacked_array() {
+            if self.b.ty(v) == ty {
+                return v;
+            }
+            let dynamic = matches!(
+                self.b.types().get(ty),
+                carc_ir::Type::Queue { .. } | carc_ir::Type::Dynamic { .. }
+            );
+            if dynamic {
+                self.b.emit(ty, Op::Build(vec![(v, true)]))
+            } else {
+                self.unsup(sp, "conversion between unpacked array types");
+                self.poison(ty)
+            }
         } else {
             self.unsup(
                 sp,

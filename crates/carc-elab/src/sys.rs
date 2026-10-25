@@ -254,6 +254,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.sys_emit(void, SysFn::Ignored(name.clone()), vec![])
             }
             _ => {
+                if let Some(v) = self.container_method(&name, e, ty) {
+                    return v;
+                }
                 self.unsup(sp, &format!("system call {name}"));
                 self.poison(ty)
             }

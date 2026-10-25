@@ -427,3 +427,14 @@ fn package_basic() {
     assert_eq!(out, read_golden("package_basic.out"));
     assert!(out.contains("combo 14"), "{out}");
 }
+
+/// Unpacked structs and unions, dynamic arrays, queues, associative arrays, `foreach`,
+/// assignment patterns and the container methods.
+#[test]
+fn aggregates() {
+    let d = elab_ok("aggregates");
+    let (st, out) = run("aggregates", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("aggregates.out"));
+    assert!(out.contains("total 300"), "{out}");
+}

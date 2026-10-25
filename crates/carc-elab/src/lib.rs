@@ -27,6 +27,7 @@
 //! `%Error-CARC-UNSUPPORTED` with the slang location; elaboration never panics on user input.
 #![forbid(unsafe_code)]
 
+mod agg;
 mod defs;
 mod expr;
 mod loc;

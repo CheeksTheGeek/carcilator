@@ -6,6 +6,7 @@
 //! nothing jumps to, so later statements never overwrite a terminator.
 
 use crate::expr::Lower;
+use carc_ir::BodyBuilder;
 use carc_ir::{
     BinOp, CaseItem, CaseLabel, CaseMode, Const, Place, Terminator, UniqPrio, ValueId, WriteKind,
 };
@@ -115,6 +116,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.loop_shape(None, None, body, false, None);
             }
             SK::RepeatLoop => self.repeat(s),
+            SK::ForeachLoop => self.foreach(s),
             SK::Return => {
                 if let (Some(e), Some((l, t))) = (s.expr(), self.ret) {
                     let v = self.expr(e);
@@ -571,6 +573,189 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
         } else {
             self.b.jump(cond_blk);
+        }
+        self.b.switch_to(exit);
+    }
+
+    /// `foreach (a[i, j])`: one loop per dimension, outermost first. Fixed dimensions run from
+    /// the left bound to the right bound; dynamic arrays and queues from 0 to `size() - 1`
+    /// (re-read every iteration); associative arrays visit the keys in order with
+    /// `first`/`next`.
+    fn foreach(&mut self, s: Statement<'d>) {
+        let sp = s.source_range();
+        let (Some(arr), Some(body)) = (s.expr(), s.body()) else {
+            self.unsup(sp, "foreach without an array");
+            return;
+        };
+        let Some((place, ty)) = self.place(arr) else {
+            return;
+        };
+        let dims = s.foreach_loop_dims();
+        // `break` leaves the whole nest, `continue` steps the innermost loop.
+        let brk = self.b.new_block();
+        self.foreach_dim(&dims, place, ty, body, sp, brk, brk);
+        self.b.jump(brk);
+        self.b.switch_to(brk);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn foreach_dim(
+        &mut self,
+        dims: &[sv_lang::LoopDim<'d>],
+        base: Place,
+        bty: carc_ir::TypeId,
+        body: Statement<'d>,
+        sp: sv_lang::SourceSpan,
+        brk: carc_ir::BlockId,
+        step: carc_ir::BlockId,
+    ) {
+        use carc_ir::{AggOp, Op, Type};
+        let Some((dim, rest)) = dims.split_first() else {
+            self.loops.push((brk, step));
+            self.stmt(body);
+            self.loops.pop();
+            return;
+        };
+        let cty = self.b.types().get(bty).clone();
+        let (elem, kind) = match &cty {
+            Type::Unpacked { elem, range } => (*elem, Ok(*range)),
+            Type::Dynamic { elem } | Type::Queue { elem, .. } => (*elem, Err(None)),
+            Type::Assoc { elem, key } => (*elem, Err(Some(*key))),
+            _ => {
+                self.unsup(sp, "foreach over this type");
+                return;
+            }
+        };
+        // The loop variable (a hidden counter when the dimension is skipped).
+        let int = self.b.types().bits(32, true, false);
+        let (var, vty) = match dim.loop_var() {
+            Some(v) => match self.sym_place(v, sp) {
+                Some(x) => x,
+                None => return,
+            },
+            None => {
+                let l = self.b.local("$i", int);
+                (Place::Local(l), int)
+            }
+        };
+        let (cond_blk, body_blk, step_blk, exit) = (
+            self.b.new_block(),
+            self.b.new_block(),
+            self.b.new_block(),
+            self.b.new_block(),
+        );
+        let bit = self.b.types().bits(1, false, false);
+        // Initial value of the variable and the entry test.
+        match kind {
+            Ok(range) => {
+                let l = self.b.sint(32, range.left as i64);
+                let l = self.fit(l, vty);
+                self.b.write(var.clone(), l, WriteKind::Blocking);
+                self.b.jump(cond_blk);
+            }
+            Err(None) => {
+                let z = self.b.sint(32, 0);
+                let z = self.fit(z, vty);
+                self.b.write(var.clone(), z, WriteKind::Blocking);
+                self.b.jump(cond_blk);
+            }
+            Err(Some(_)) => {
+                let cur = self.b.read(var.clone(), vty);
+                let first = self.b.emit(
+                    vty,
+                    Op::Agg {
+                        op: AggOp::FirstKey,
+                        target: base.clone(),
+                        args: vec![cur],
+                        with: None,
+                    },
+                );
+                self.b.write(var.clone(), first, WriteKind::Blocking);
+                self.b.jump(cond_blk);
+            }
+        }
+        self.b.switch_to(cond_blk);
+        let cur = self.b.read(var.clone(), vty);
+        let c = match kind {
+            Ok(range) => {
+                let r = self.b.sint(32, range.right as i64);
+                let op = if range.left >= range.right {
+                    BinOp::Ge
+                } else {
+                    BinOp::Le
+                };
+                self.b.bin(op, cur, r)
+            }
+            Err(None) => {
+                let size = self.b.emit(
+                    int,
+                    Op::Agg {
+                        op: AggOp::Size,
+                        target: base.clone(),
+                        args: vec![],
+                        with: None,
+                    },
+                );
+                self.b.bin(BinOp::Lt, cur, size)
+            }
+            Err(Some(_)) => {
+                // Keep going while the array is non-empty and the key still exists (after
+                // `next` runs off the end the key is unchanged, which the step block detects).
+                let ex = self.b.emit(
+                    bit,
+                    Op::Agg {
+                        op: AggOp::Exists,
+                        target: base.clone(),
+                        args: vec![cur],
+                        with: None,
+                    },
+                );
+                ex
+            }
+        };
+        self.set_loc(sp);
+        self.b.branch(c, body_blk, exit);
+        self.b.switch_to(body_blk);
+        let ep = BodyBuilder::index(base.clone(), self.b.read(var.clone(), vty));
+        self.foreach_dim(rest, ep, elem, body, sp, brk, step_blk);
+        self.b.jump(step_blk);
+        self.b.switch_to(step_blk);
+        let cur = self.b.read(var.clone(), vty);
+        match kind {
+            Ok(range) => {
+                let d = if range.left >= range.right { -1 } else { 1 };
+                let one = self.b.sint(32, d);
+                let n = self.b.bin(BinOp::Add, cur, one);
+                let n = self.fit(n, vty);
+                self.b.write(var, n, WriteKind::Blocking);
+                self.b.jump(cond_blk);
+            }
+            Err(None) => {
+                let one = self.b.sint(32, 1);
+                let n = self.b.bin(BinOp::Add, cur, one);
+                let n = self.fit(n, vty);
+                self.b.write(var, n, WriteKind::Blocking);
+                self.b.jump(cond_blk);
+            }
+            Err(Some(_)) => {
+                let next = self.b.emit(
+                    vty,
+                    Op::Agg {
+                        op: AggOp::NextKey,
+                        target: base,
+                        args: vec![cur],
+                        with: None,
+                    },
+                );
+                // `next` returns the key unchanged when there is none: stop then.
+                let moved = if self.is_bits(vty) {
+                    self.b.bin(BinOp::Ne, next, cur)
+                } else {
+                    self.b.emit(bit, Op::Str(carc_ir::StrOp::Ne, vec![next, cur]))
+                };
+                self.b.write(var, next, WriteKind::Blocking);
+                self.b.branch(moved, cond_blk, exit);
+            }
         }
         self.b.switch_to(exit);
     }

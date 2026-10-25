@@ -32,7 +32,14 @@ pub(crate) struct Cx<'a, 'd> {
     pub saw_z: bool,
     /// Package subroutines called by the code lowered so far (reachability of package code).
     pub pkg_calls: Vec<(carc_ir::PkgId, carc_ir::FuncId)>,
+    /// Conditions of `wait (cond)` statements lowered so far. The terminator names the body of
+    /// condition `k` as `BodyId(WAIT_BODY_BASE + k)`; `defs::finish_waits` builds these bodies
+    /// once the enclosing body has released the type table, and patches the ids.
+    pub waits: Vec<Expression<'d>>,
 }
+
+/// First placeholder body id of a pending `wait` condition.
+pub(crate) const WAIT_BODY_BASE: usize = 0x4000_0000;
 
 impl<'a, 'd> Cx<'a, 'd> {
     pub(crate) fn info(&self) -> &'a DefInfo<'d> {

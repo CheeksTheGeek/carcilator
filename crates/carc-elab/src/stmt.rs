@@ -117,6 +117,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
             SK::RepeatLoop => self.repeat(s),
             SK::ForeachLoop => self.foreach(s),
+            SK::Wait => self.wait_cond(s),
             SK::Return => {
                 if let (Some(e), Some((l, t))) = (s.expr(), self.ret) {
                     let v = self.expr(e);
@@ -575,6 +576,27 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.b.jump(cond_blk);
         }
         self.b.switch_to(exit);
+    }
+
+    /// `wait (cond) stmt`: suspend until the condition (evaluated in its own body) is true.
+    fn wait_cond(&mut self, s: Statement<'d>) {
+        let sp = s.source_range();
+        let Some(cond) = s.condition() else {
+            self.unsup(sp, "wait without a condition");
+            return;
+        };
+        let k = self.cx.waits.len();
+        self.cx.waits.push(cond);
+        let resume = self.b.new_block();
+        self.set_loc(sp);
+        self.b.terminate(Terminator::WaitCond {
+            cond_body: carc_ir::id(crate::expr::WAIT_BODY_BASE + k),
+            resume,
+        });
+        self.b.switch_to(resume);
+        if let Some(body) = s.body() {
+            self.stmt(body);
+        }
     }
 
     /// `foreach (a[i, j])`: one loop per dimension, outermost first. Fixed dimensions run from

@@ -975,6 +975,7 @@ fn build_def<'d>(
         mode,
         saw_z: false,
         pkg_calls: Vec::new(),
+        waits: Vec::new(),
     };
     // Functions first (ids were assigned in phase 1).
     for &fs in &info.func_syms {
@@ -1020,6 +1021,7 @@ fn build_def<'d>(
     for (ci, child) in info.children.iter().enumerate() {
         conns.push(lower_conns(&mut cx, &mut types, &mut def, ci, child));
     }
+    finish_waits(&mut cx, &mut types, &mut def.bodies);
     DefOut {
         def,
         types,
@@ -1028,6 +1030,44 @@ fn build_def<'d>(
         saw_z: cx.saw_z,
         pkg_calls: std::mem::take(&mut cx.pkg_calls),
         msgs: cx.msgs,
+    }
+}
+
+/// Build the condition bodies of the `wait (cond)` statements lowered into `bodies` and point
+/// their terminators at them. A condition body has no access to the waiting thread's locals, so
+/// a condition naming one is reported.
+fn finish_waits<'d>(
+    cx: &mut Cx<'_, 'd>,
+    types: &mut TypeTable,
+    bodies: &mut carc_ir::IndexVec<carc_ir::BodyId, carc_ir::Body>,
+) {
+    use crate::expr::WAIT_BODY_BASE;
+    let pending = std::mem::take(&mut cx.waits);
+    if pending.is_empty() {
+        return;
+    }
+    let mut ids = Vec::new();
+    for cond in pending {
+        let b = BodyBuilder::new(types);
+        let mut lw = Lower::new(cx, b);
+        let v = lw.expr(cond);
+        let v = lw.cond_bit(v);
+        lw.b.ret(Some(v));
+        let body = lw.b.finish();
+        if !body.locals.is_empty() {
+            cx.unsup(cond.source_range(), "wait on a local variable");
+        }
+        ids.push(bodies.push(body));
+    }
+    for body in bodies.iter_mut() {
+        for blk in body.blocks.iter_mut() {
+            if let carc_ir::Terminator::WaitCond { cond_body, .. } = &mut blk.term {
+                let k = cond_body.index();
+                if k >= WAIT_BODY_BASE {
+                    *cond_body = ids[k - WAIT_BODY_BASE];
+                }
+            }
+        }
     }
 }
 
@@ -1085,6 +1125,7 @@ fn build_pkg<'d>(
         mode,
         saw_z: false,
         pkg_calls: Vec::new(),
+        waits: Vec::new(),
     };
     let mut func_msgs = Vec::new();
     for &fs in &pi.funcs {
@@ -1114,6 +1155,7 @@ fn build_pkg<'d>(
         let body = lw.b.finish();
         pkg.vars[v].init = Some(pkg.bodies.push(body));
     }
+    finish_waits(&mut cx, &mut types, &mut pkg.bodies);
     PkgOut {
         pkg,
         types,

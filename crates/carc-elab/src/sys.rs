@@ -18,20 +18,61 @@ fn literal_text(e: Expression<'_>) -> Option<String> {
     }
 }
 
+/// Number of arguments a format string consumes (`%%`, `%m` and `%l` take none).
+fn consumed_args(fmt: &str) -> usize {
+    let mut n = 0;
+    let mut it = fmt.chars();
+    while let Some(c) = it.next() {
+        if c != '%' {
+            continue;
+        }
+        let spec = it.by_ref().find(|c| !(c.is_ascii_digit() || matches!(c, '.' | '-' | '+')));
+        if !matches!(spec, Some('%' | 'm' | 'M' | 'l' | 'L') | None) {
+            n += 1;
+        }
+    }
+    n
+}
+
+/// `("$displayb") -> ("$display", 'b')`: the base task name and its default radix.
+fn split_radix(name: &str) -> (&str, char) {
+    match name.strip_suffix(['b', 'h', 'o']) {
+        Some(base) if matches!(base, "$display" | "$write" | "$strobe" | "$monitor" | "$fdisplay" | "$fwrite" | "$fstrobe" | "$fmonitor") => {
+            (base, name.chars().last().unwrap_or('d'))
+        }
+        _ => (name, 'd'),
+    }
+}
+
 impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     /// `(format, arguments)` of a display-like call whose format starts at `args[first]`.
-    fn fmt_and_args(&mut self, args: &[Expression<'d>], first: usize) -> (String, Vec<Arg>) {
+    ///
+    /// Arguments beyond what the format consumes print in the default radix and string literals
+    /// among them are spliced into the format text, as in the reference (`$write("x", a, "\n")`
+    /// prints `xa5` and a newline).
+    fn fmt_and_args(
+        &mut self,
+        args: &[Expression<'d>],
+        first: usize,
+        radix: char,
+    ) -> (String, Vec<Arg>) {
         let mut vals = Vec::new();
         let mut fmt = String::new();
         let mut rest = first;
+        let mut needed = 0;
         if let Some(a) = args.get(first)
             && let Some(s) = literal_text(*a)
         {
+            needed = consumed_args(&s);
             fmt = s;
             rest += 1;
-        } else {
-            // No format string: every argument prints in its default format.
-            for a in args.iter().skip(first) {
+        }
+        for (k, a) in args.iter().skip(rest).enumerate() {
+            if k >= needed {
+                if let Some(text) = literal_text(*a) {
+                    fmt.push_str(&text.replace('%', "%%"));
+                    continue;
+                }
                 let is_str = a.expr_type().is_some_and(|t| t.canonical().is_string());
                 let is_real = a.expr_type().is_some_and(|t| t.canonical().is_floating());
                 fmt.push_str(if is_str {
@@ -39,12 +80,14 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 } else if is_real {
                     "%g"
                 } else {
-                    "%d"
+                    match radix {
+                        'b' => "%b",
+                        'h' => "%h",
+                        'o' => "%o",
+                        _ => "%d",
+                    }
                 });
             }
-            rest = first;
-        }
-        for a in args.iter().skip(rest) {
             let v = self.expr(*a);
             vals.push(Arg::Val(v));
         }
@@ -63,21 +106,16 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let void = self.b.types().void();
         match name.as_str() {
             "$display" | "$write" | "$strobe" | "$monitor" | "$displayb" | "$displayh"
-            | "$displayo" | "$writeb" | "$writeh" | "$writeo" => {
-                let kind = match name.as_str() {
+            | "$displayo" | "$writeb" | "$writeh" | "$writeo" | "$strobeb" | "$strobeh"
+            | "$strobeo" | "$monitorb" | "$monitorh" | "$monitoro" => {
+                let (base, radix) = split_radix(&name);
+                let kind = match base {
                     "$strobe" => DisplayKind::Strobe,
                     "$monitor" => DisplayKind::Monitor,
-                    n if n.starts_with("$write") => DisplayKind::Write,
+                    "$write" => DisplayKind::Write,
                     _ => DisplayKind::Display,
                 };
-                if name.len() > 8
-                    && !matches!(name.as_str(), "$strobe" | "$monitor")
-                    && name != "$display"
-                {
-                    self.unsup(sp, &name);
-                    return self.poison(ty);
-                }
-                let (fmt, a) = self.fmt_and_args(&args, 0);
+                let (fmt, a) = self.fmt_and_args(&args, 0, radix);
                 self.set_loc(sp);
                 self.sys_emit(
                     void,
@@ -89,18 +127,21 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     a,
                 )
             }
-            "$fdisplay" | "$fwrite" | "$fstrobe" | "$fmonitor" => {
+            "$fdisplay" | "$fwrite" | "$fstrobe" | "$fmonitor" | "$fdisplayb" | "$fdisplayh"
+            | "$fdisplayo" | "$fwriteb" | "$fwriteh" | "$fwriteo" | "$fstrobeb" | "$fstrobeh"
+            | "$fstrobeo" | "$fmonitorb" | "$fmonitorh" | "$fmonitoro" => {
                 if args.is_empty() {
                     return self.poison(ty);
                 }
-                let kind = match name.as_str() {
+                let (base, radix) = split_radix(&name);
+                let kind = match base {
                     "$fwrite" => DisplayKind::Write,
                     "$fstrobe" => DisplayKind::Strobe,
                     "$fmonitor" => DisplayKind::Monitor,
                     _ => DisplayKind::Display,
                 };
                 let fd = self.expr(args[0]);
-                let (fmt, mut a) = self.fmt_and_args(&args, 1);
+                let (fmt, mut a) = self.fmt_and_args(&args, 1, radix);
                 a.insert(0, Arg::Val(fd));
                 self.set_loc(sp);
                 self.sys_emit(
@@ -114,7 +155,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 )
             }
             "$sformatf" => {
-                let (fmt, a) = self.fmt_and_args(&args, 0);
+                let (fmt, a) = self.fmt_and_args(&args, 0, 'd');
                 self.set_loc(sp);
                 self.sys_emit(ty, SysFn::SFormatF { fmt }, a)
             }
@@ -139,7 +180,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     _ => Severity::Info,
                 };
                 let first = usize::from(name == "$fatal");
-                let (fmt, a) = self.fmt_and_args(&args, first);
+                let (fmt, a) = self.fmt_and_args(&args, first, 'd');
                 self.set_loc(sp);
                 self.sys_emit(void, SysFn::Severity { sev, fmt }, a)
             }
@@ -253,6 +294,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 }
                 self.sys_emit(void, SysFn::Ignored(name.clone()), vec![])
             }
+            "triggered" => match args.first().and_then(|r| self.place(*r)) {
+                Some((p, _)) => self.b.emit(ty, Op::Triggered(p)),
+                None => self.poison(ty),
+            },
             _ => {
                 if let Some(v) = self.container_method(&name, e, ty) {
                     return v;

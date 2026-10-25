@@ -448,3 +448,12 @@ fn aggregates2() {
     assert_eq!(st, ExitStatus::Finish);
     assert_eq!(out, read_golden("aggregates2.out"));
 }
+
+/// `$displayb/h/o`, `$writeb/h`, and the `.triggered` event property.
+#[test]
+fn radix_event() {
+    let d = elab_ok("radix_event");
+    let (st, out) = run("radix_event", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("radix_event.out"));
+}

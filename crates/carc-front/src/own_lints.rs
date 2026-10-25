@@ -65,7 +65,15 @@ pub fn run(opts: &Options, files: &[String], diag: &mut Diag) {
             .unwrap_or("");
         let mut findings = scan(&src, no_timing);
         findings.extend(crate::lint_text::scan(&src, stem));
-        findings.extend(crate::notiming::scan(&src, opts.timing));
+        // The reference accepts the disable-by-name case under --lint-only (frontend harness),
+        // so it is only reported for a real compile.
+        findings.extend(
+            crate::notiming::scan(&src, opts.timing)
+                .into_iter()
+                .filter(|f| {
+                    !(opts.lint_only && f.message.starts_with("Support for disable by name"))
+                }),
+        );
         findings.sort_by_key(|f| f.offset);
         if findings.is_empty() {
             continue;

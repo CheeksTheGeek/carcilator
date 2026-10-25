@@ -491,6 +491,11 @@ fn constant_conversion(d: &Diagnostic) -> Option<Routed> {
     let (from, rest) = rest.split_once("' to '")?;
     let (to, _) = rest.split_once('\'')?;
     let (fw, tw) = (type_name_width(from)?, type_name_width(to)?);
+    // A macro-expanded location (column 0) may sit under a `lint_off WIDTH` written inside the
+    // macro body, which the pragma scan cannot see.
+    if d.column == 0 {
+        return None;
+    }
     // Verilator checks these widths per assignment, not in assignment patterns, parameter
     // overrides or bin ranges, and an all-ones `-1`/`~0` is not a width error either.
     if let Some(src) = d.source.as_deref() {

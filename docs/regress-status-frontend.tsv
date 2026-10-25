@@ -72,7 +72,7 @@ t_array_pattern_bad	diag_text	pass	FE
 t_array_pattern_bad2	diag_text	pass	FE
 t_array_pattern_bad3	diag_text	pass	FE
 t_array_pattern_concat	semantic_sim	pass	FE
-t_array_pattern_default_recursive	semantic_sim	fail	false-reject
+t_array_pattern_default_recursive	semantic_sim	pass	FE
 t_array_pattern_enum	semantic_sim	skip	norun
 t_array_pattern_packed	semantic_sim	pass	FE
 t_array_pattern_scalar_bad	diag_text	pass	FE
@@ -478,7 +478,7 @@ t_class_param_noinit_bad	diag_text	pass	FE
 t_class_param_noparen	semantic_sim	pass	FE
 t_class_param_noparen_bad	diag_text	pass	FE
 t_class_param_override_local_bad	diag_text	pass	FE
-t_class_param_pin_order	semantic_sim	fail	false-reject
+t_class_param_pin_order	semantic_sim	pass	FE
 t_class_param_pkg	semantic_sim	pass	FE
 t_class_param_rewrite	semantic_sim	pass	FE
 t_class_param_scoped_index	semantic_sim	skip	norun
@@ -888,7 +888,7 @@ t_covergroup_args	semantic_sim	pass	FE
 t_covergroup_args_bad	diag_text	pass	FE
 t_covergroup_args_expr_bad	diag_text	pass	FE
 t_covergroup_args_type_bad	diag_text	pass	FE
-t_covergroup_array_bins	semantic_sim	fail	false-reject
+t_covergroup_array_bins	semantic_sim	pass	FE
 t_covergroup_auto_bin_max	semantic_sim	pass	FE
 t_covergroup_auto_bin_max_bad	diag_text	fail	false-accept
 t_covergroup_auto_bins	semantic_sim	fail	false-reject
@@ -910,8 +910,8 @@ t_covergroup_clocked_sample	semantic_sim	pass	FE
 t_covergroup_coverpoint_method_unsup	diag_text	fail	false-accept
 t_covergroup_cross	semantic_sim	pass	FE
 t_covergroup_cross_auto_max	diag_text	pass	FE
-t_covergroup_cross_bins	internal_inspect	fail	false-reject
-t_covergroup_cross_bins_off	semantic_sim	fail	false-reject
+t_covergroup_cross_bins	internal_inspect	pass	FE
+t_covergroup_cross_bins_off	semantic_sim	pass	FE
 t_covergroup_cross_illegal	semantic_sim	pass	FE
 t_covergroup_cross_no_coverage	semantic_sim	pass	FE
 t_covergroup_cross_opt_unsup	diag_text	pass	FE
@@ -931,7 +931,7 @@ t_covergroup_embedded_nested_bad	diag_text	skip	norun
 t_covergroup_embedded_timing	semantic_sim	skip	norun
 t_covergroup_empty	semantic_sim	pass	FE
 t_covergroup_enum_autobins	semantic_sim	pass	FE
-t_covergroup_excl_protect_ids	semantic_sim	fail	false-reject
+t_covergroup_excl_protect_ids	semantic_sim	pass	FE
 t_covergroup_exclusions_unsup	diag_text	skip	norun
 t_covergroup_func_override_bad	diag_text	pass	FE
 t_covergroup_fwd_class_factory	semantic_sim	pass	FE
@@ -1108,8 +1108,8 @@ t_disable_genfor_unsup	diag_text	fail	false-accept
 t_disable_iff_multi_bad	diag_text	pass	FE
 t_disable_inside	semantic_sim	skip	norun
 t_disable_name	semantic_sim	skip	norun
-t_disable_name_needtimingopt_bad	diag_text	fail	false-reject
-t_disable_name_notiming_bad	diag_text	pass	FE
+t_disable_name_needtimingopt_bad	diag_text	pass	FE
+t_disable_name_notiming_bad	diag_text	fail	false-accept
 t_disable_outside	semantic_sim	skip	norun
 t_disable_outside2	semantic_sim	skip	norun
 t_disable_outside3	semantic_sim	skip	norun
@@ -1168,9 +1168,9 @@ t_dpi_accessors	semantic_sim	fail	false-reject
 t_dpi_arg_inout_type	semantic_sim	fail	false-reject
 t_dpi_arg_inout_unpack	semantic_sim	pass	FE
 t_dpi_arg_input_type	semantic_sim	fail	false-reject
-t_dpi_arg_input_unpack	semantic_sim	fail	false-reject
+t_dpi_arg_input_unpack	semantic_sim	pass	FE
 t_dpi_arg_output_type	semantic_sim	fail	false-reject
-t_dpi_arg_output_unpack	semantic_sim	fail	false-reject
+t_dpi_arg_output_unpack	semantic_sim	pass	FE
 t_dpi_argtype_bad	diag_text	pass	FE
 t_dpi_binary	semantic_sim	skip	norun
 t_dpi_class_param	semantic_sim	skip	norun
@@ -2892,7 +2892,7 @@ t_package_using_dollar_unit	semantic_sim	fail	false-reject
 t_package_verb	semantic_sim	pass	FE
 t_package_y_cell_bad	diag_text	pass	FE
 t_packed_concat_bad	diag_text	fail	false-accept
-t_param	semantic_sim	fail	false-reject
+t_param	semantic_sim	pass	FE
 t_param_array	semantic_sim	pass	FE
 t_param_array2	semantic_sim	pass	FE
 t_param_array3	semantic_sim	pass	FE
@@ -2949,7 +2949,7 @@ t_param_name_unresolved	semantic_sim	pass	FE
 t_param_name_unresolved_bad	diag_text	pass	FE
 t_param_named	semantic_sim	pass	FE
 t_param_named_2	semantic_sim	pass	FE
-t_param_no_parentheses	semantic_sim	fail	false-reject
+t_param_no_parentheses	semantic_sim	pass	FE
 t_param_noval_bad	diag_text	pass	FE
 t_param_order	semantic_sim	pass	FE
 t_param_override_pattern	semantic_sim	skip	norun
@@ -3471,10 +3471,10 @@ t_savable_open_bad2	semantic_sim	fail	false-accept
 t_savable_timing_bad	diag_text	skip	norun
 t_sc_names	semantic_sim	skip	norun
 t_sc_vl_assign_sbw	semantic_sim	skip	norun
-t_sched_ico_change_detect_input_assigned	internal_inspect	fail	false-reject
-t_sched_ico_change_detect_input_assigned_off	internal_inspect	fail	false-reject
-t_sched_ico_change_detect_input_assigned_vpi	internal_inspect	fail	false-reject
-t_sched_ico_change_detect_input_assigned_vpi_on	internal_inspect	fail	false-reject
+t_sched_ico_change_detect_input_assigned	internal_inspect	pass	FE
+t_sched_ico_change_detect_input_assigned_off	internal_inspect	pass	FE
+t_sched_ico_change_detect_input_assigned_vpi	internal_inspect	pass	FE
+t_sched_ico_change_detect_input_assigned_vpi_on	internal_inspect	pass	FE
 t_sched_noninlined_func_suspendable	internal_inspect	skip	norun
 t_sched_noninlined_virt_func_suspendable	internal_inspect	skip	norun
 t_sched_noninlined_virt_func_suspendable2	internal_inspect	skip	norun
@@ -3716,7 +3716,7 @@ t_sys_file_scan2	semantic_sim	pass	FE
 t_sys_file_scan_delay	semantic_sim	pass	FE
 t_sys_file_zero	semantic_sim	pass	FE
 t_sys_fmonitor	semantic_sim	pass	FE
-t_sys_fread	semantic_sim	fail	false-reject
+t_sys_fread	semantic_sim	pass	FE
 t_sys_fscanf_bad	diag_text	fail	false-accept
 t_sys_fstrobe	semantic_sim	pass	FE
 t_sys_get_init_seed	semantic_sim	pass	FE

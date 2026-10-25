@@ -99,12 +99,10 @@ fn check(args: &[String]) -> Result<(), String> {
             name.clone()
         }
     });
-    let tmp = std::env::var("TMPDIR").unwrap_or_else(|_| "/tmp".into());
-    let work = PathBuf::from(tmp).join("emit-check").join(&name);
-    let _ = std::fs::remove_dir_all(&work);
-    std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
-    let target = PathBuf::from(std::env::var("CARGO_TARGET_DIR").unwrap_or_else(|_| "/tmp".into()))
-        .join("emit-check-build");
+    let base = target_base()?;
+    let work = base.join("emit-check").join(&name);
+    fresh_dir(&work)?;
+    let target = base.join("emit-check-build");
 
     // 1. Reference Verilator flow.
     let t = Instant::now();
@@ -198,4 +196,73 @@ fn rt_path() -> String {
     let root = std::env::var("CARCILATOR_ROOT")
         .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/..").to_string());
     format!("{root}/crates/carcilator-rt")
+}
+
+/// `$CARGO_TARGET_DIR`, which must be exported (no shared `/tmp` fallback).
+fn target_base() -> Result<PathBuf, String> {
+    match std::env::var_os("CARGO_TARGET_DIR") {
+        Some(v) if !v.is_empty() => Ok(PathBuf::from(v)),
+        _ => Err("CARGO_TARGET_DIR is not set; export it (work dirs live under it)".into()),
+    }
+}
+
+/// Remove `path` if it is a real directory, then recreate it empty. Refuses a symlink or any
+/// non-directory so `remove_dir_all` can never be steered through a planted link.
+fn fresh_dir(path: &Path) -> Result<(), String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_symlink() => {
+            return Err(format!("refusing to remove symlink {}", path.display()));
+        }
+        Ok(m) if !m.is_dir() => {
+            return Err(format!(
+                "refusing to remove non-directory {}",
+                path.display()
+            ));
+        }
+        Ok(_) => std::fs::remove_dir_all(path).map_err(|e| format!("{}: {e}", path.display()))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    }
+    std::fs::create_dir_all(path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(tag: &str) -> PathBuf {
+        let base = target_base().expect("CARGO_TARGET_DIR exported");
+        let d = base.join("emit-check-tests").join(tag);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn fresh_dir_replaces_real_directory() {
+        let d = scratch("real").join("w");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("old"), "x").unwrap();
+        fresh_dir(&d).unwrap();
+        assert!(d.is_dir() && !d.join("old").exists());
+    }
+
+    #[test]
+    fn fresh_dir_refuses_symlink() {
+        let root = scratch("link");
+        let victim = root.join("victim");
+        std::fs::create_dir_all(&victim).unwrap();
+        std::fs::write(victim.join("keep"), "x").unwrap();
+        let l = root.join("l");
+        let _ = std::fs::remove_file(&l);
+        std::os::unix::fs::symlink(&victim, &l).unwrap();
+        assert!(fresh_dir(&l).unwrap_err().contains("symlink"));
+        assert!(victim.join("keep").exists());
+    }
+
+    #[test]
+    fn fresh_dir_refuses_plain_file() {
+        let f = scratch("file").join("f");
+        std::fs::write(&f, "x").unwrap();
+        assert!(fresh_dir(&f).unwrap_err().contains("non-directory"));
+    }
 }

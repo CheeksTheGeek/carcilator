@@ -224,12 +224,12 @@ impl Gen<'_> {
             }
         };
         out.push_str(&format!("{i}{init}\n"));
-        if let Some(n) = count {
-            if n > 1 {
-                out.push_str(&format!(
-                    "{i}{{ let __v = {place}[0]; {place}.fill(__v); }}\n"
-                ));
-            }
+        if let Some(n) = count
+            && n > 1
+        {
+            out.push_str(&format!(
+                "{i}{{ let __v = {place}[0]; {place}.fill(__v); }}\n"
+            ));
         }
     }
 
@@ -249,14 +249,14 @@ impl Gen<'_> {
             return String::new();
         }
         let joined: String = texts.concat();
-        if let Some(rest) = joined.trim().strip_prefix("VL_FATAL_MT(") {
-            if let Some(args) = parse_fatal(rest) {
-                self.handled(K::Text);
-                return format!(
-                    "ctx.fatal(FileLine::new({:?}, {}), {:?});",
-                    args.0, args.1, args.3
-                );
-            }
+        if let Some(rest) = joined.trim().strip_prefix("VL_FATAL_MT(")
+            && let Some(args) = parse_fatal(rest)
+        {
+            self.handled(K::Text);
+            return format!(
+                "ctx.fatal(FileLine::new({:?}, {}), {:?});",
+                args.0, args.1, args.3
+            );
         }
         self.unsupported(format!("CSTMT text `{}`", joined.trim()));
         "unimplemented!();".into()

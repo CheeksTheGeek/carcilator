@@ -662,13 +662,13 @@ impl Gen<'_> {
                 &format!("ops::{f}_w({obits}, &mut __o, &{x}, {amount})"),
             ),
             t => {
-                if let Some(v) = self.const_val(b) {
-                    if v < u64::from(class_bits(t)) {
-                        return E {
-                            s: format!("({x} {op} {v}u32)"),
-                            t: t.clone(),
-                        };
-                    }
+                if let Some(v) = self.const_val(b)
+                    && v < u64::from(class_bits(t))
+                {
+                    return E {
+                        s: format!("({x} {op} {v}u32)"),
+                        t: t.clone(),
+                    };
                 }
                 format!("ops::{f}_{}({x}, {amount})", sfx(t))
             }

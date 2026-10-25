@@ -132,14 +132,14 @@ pub fn dtype_widths(ast: &Ast, dt: NodeId) -> (i32, i32) {
 
 /// Number of elements of an unpacked array dtype (`|left-right|+1` of its RANGE).
 pub fn array_len(ast: &Ast, dt: NodeId) -> usize {
-    if let Some(r) = ast.op2p(dt) {
-        if let (Some(l), Some(h)) = (ast.op1p(r), ast.op2p(r)) {
-            if ast.kind(l) == NodeKind::Const && ast.kind(h) == NodeKind::Const {
-                let a = i64::from(ast.const_data(l).num.to_uint() as i32);
-                let b = i64::from(ast.const_data(h).num.to_uint() as i32);
-                return ((a - b).abs() + 1) as usize;
-            }
-        }
+    if let Some(r) = ast.op2p(dt)
+        && let (Some(l), Some(h)) = (ast.op1p(r), ast.op2p(r))
+        && ast.kind(l) == NodeKind::Const
+        && ast.kind(h) == NodeKind::Const
+    {
+        let a = i64::from(ast.const_data(l).num.to_uint() as i32);
+        let b = i64::from(ast.const_data(h).num.to_uint() as i32);
+        return ((a - b).abs() + 1) as usize;
     }
     1
 }

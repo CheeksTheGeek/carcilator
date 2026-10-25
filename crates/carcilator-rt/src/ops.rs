@@ -8,6 +8,12 @@
 //! machine code as the C++ macros. Nothing here can panic on overflow: shifts are
 //! guarded, divisions by zero yield zero and arithmetic wraps, exactly as Verilator's
 //! C++ does.
+// The word loops mirror the C++ index loops one to one; keep them recognisable.
+#![allow(
+    clippy::needless_range_loop,
+    clippy::assign_op_pattern,
+    clippy::manual_memcpy
+)]
 
 /// `VL_WORDS_I`.
 #[inline(always)]

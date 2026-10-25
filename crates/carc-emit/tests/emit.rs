@@ -32,7 +32,11 @@ fn load() -> (carc_ast::Ast, carc_ast::NodeId, FileLineTable) {
 fn counter_matches_golden() {
     let (ast, nl, files) = load();
     let em = emit_crate_files(&ast, nl, &files, &opts("RUNTIME"));
-    assert!(em.unsupported.is_empty(), "unsupported: {:?}", em.unsupported);
+    assert!(
+        em.unsupported.is_empty(),
+        "unsupported: {:?}",
+        em.unsupported
+    );
     let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/counter");
     let bless = std::env::var_os("UPDATE_GOLDEN").is_some();
     for (rel, text) in &em.files {
@@ -41,8 +45,12 @@ fn counter_matches_golden() {
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(&p, text).unwrap();
         } else {
-            let want = std::fs::read_to_string(&p).unwrap_or_else(|_| panic!("missing golden {rel}"));
-            assert_eq!(&want, text, "golden mismatch for {rel} (UPDATE_GOLDEN=1 to bless)");
+            let want =
+                std::fs::read_to_string(&p).unwrap_or_else(|_| panic!("missing golden {rel}"));
+            assert_eq!(
+                &want, text,
+                "golden mismatch for {rel} (UPDATE_GOLDEN=1 to bless)"
+            );
         }
     }
 }

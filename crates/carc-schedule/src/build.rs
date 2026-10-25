@@ -396,6 +396,15 @@ impl<'a> Sched<'a> {
         }
 
         // ---- conflicting drivers -------------------------------------------------------
+        // judged on the intrinsic reasons only, before conflicts add theirs
+        let exempt: Vec<bool> = (0..n)
+            .map(|i| {
+                matches!(
+                    units[UnitId::new(i)].class,
+                    UnitClass::Initial | UnitClass::Timed
+                ) && self.timed_only(i)
+            })
+            .collect();
         for c in &g.drivers.conflicts {
             // Resolved nets are legal and scheduled, except where a port connection drives
             // them: the driver of a connection is resolved with the others by the interpreter,
@@ -407,6 +416,21 @@ impl<'a> Sched<'a> {
                     .any(|u| matches!(units[*u].origin, UnitOrigin::Conn { .. }))
             {
                 continue;
+            }
+            // Procedural sharing between one clocked body and a single one-shot `initial` body or
+            // stimulus-like timed code is order independent: the `initial` body runs once before
+            // any edge, the stimulus writes away from the static instants (precondition 1). A
+            // second clocked or combinational writer, or two such exempt writers, keeps the
+            // conflict.
+            if matches!(
+                c.kind,
+                ConflictKind::ProceduralShared | ConflictKind::SingleWriterVsInitial
+            ) {
+                let n_exempt = c.units.iter().filter(|u| exempt[u.index()]).count();
+                let rest: Vec<&UnitId> = c.units.iter().filter(|u| !exempt[u.index()]).collect();
+                if n_exempt == 1 && rest.len() == 1 && units[*rest[0]].class == UnitClass::Clocked {
+                    continue;
+                }
             }
             for u in &c.units {
                 self.add(u.index(), DynReason::Conflict(c.kind));

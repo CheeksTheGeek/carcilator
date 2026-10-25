@@ -14,7 +14,7 @@ use carc_ir::{
 };
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use sv_lang::{Symbol as SSym, SymbolId};
+use sv_lang::{Expression, Symbol as SSym, SymbolId};
 use sv_lang_kinds::SymbolKind as YK;
 
 /// An ordered item of a definition body that becomes a process.
@@ -134,6 +134,8 @@ pub(crate) struct DefInfo<'d> {
     pub clocking: Vec<ClockInfo<'d>>,
     /// Clockvar symbol to `(clocking block, item)`.
     pub clk_item_of: HashMap<SymbolId, (usize, usize)>,
+    /// Output port variable to its port-declaration initialiser (`output integer o = 5`).
+    pub port_inits: HashMap<VarId, Expression<'d>>,
 }
 
 /// Package-scope variables and subroutines (packages and `$unit`), by slang symbol.
@@ -294,6 +296,36 @@ fn same_body<'d>(a: SSym<'d>, b: SSym<'d>) -> bool {
                         .zip(&y)
                         .all(|(x, y)| x.instance_body_has_same_type(y))
             })
+}
+
+/// The static local variables of a module- or package-level subroutine that must live outside
+/// its frame: those with a declaration initialiser (run once, not per call) and, in an
+/// `automatic` subroutine, every one declared `static` (the frame would not keep them).
+fn static_locals<'d>(sub: SSym<'d>) -> Vec<SSym<'d>> {
+    fn walk<'d>(scope: SSym<'d>, auto: bool, ret: &Option<SymbolId>, out: &mut Vec<SSym<'d>>) {
+        for m in scope.members() {
+            match m.kind() {
+                YK::Variable
+                    if Some(m.id()) != *ret
+                        && m.variable_lifetime() == sv_lang::VariableLifetime::Static
+                        && (auto || m.initializer().is_some()) =>
+                {
+                    out.push(m);
+                }
+                YK::StatementBlock => walk(m, auto, ret, out),
+                _ => {}
+            }
+        }
+    }
+    let auto = sub.subroutine_default_lifetime() == Some(sv_lang::VariableLifetime::Automatic);
+    let mut out = Vec::new();
+    walk(
+        sub,
+        auto,
+        &sub.subroutine_return_val_var().map(|r| r.id()),
+        &mut out,
+    );
+    out
 }
 
 /// The instance (not an interface) that owns `sym`, when it is not `body` itself.
@@ -500,6 +532,7 @@ impl<'d> P1<'d> {
                     var_by_name: HashMap::new(),
                     clocking: Vec::new(),
                     clk_item_of: HashMap::new(),
+                    port_inits: HashMap::new(),
                 });
                 (i, true)
             }
@@ -539,6 +572,7 @@ impl<'d> P1<'d> {
     fn collect_def(&mut self, di: usize, body: SSym<'d>, members: &[(SSym<'d>, String)]) {
         let mut dirs: HashMap<String, PortDir> = HashMap::new();
         let mut port_order: Vec<String> = Vec::new();
+        let mut port_inits: HashMap<String, Expression<'d>> = HashMap::new();
         for m in body.members() {
             if m.kind() == YK::Port {
                 let d = match m.port_direction() {
@@ -549,6 +583,11 @@ impl<'d> P1<'d> {
                 };
                 dirs.insert(m.name().to_string(), d);
                 port_order.push(m.name().to_string());
+                if d == PortDir::Output
+                    && let Some(i) = m.port_initializer()
+                {
+                    port_inits.insert(m.name().to_string(), i);
+                }
             }
         }
         if let Some(ts) = body.time_scale() {
@@ -616,7 +655,12 @@ impl<'d> P1<'d> {
                         info.ports.push(v);
                         info.port_by_name.insert(m.name().to_string(), v);
                     }
-                    if is_net && m.initializer().is_some() {
+                    if port.is_some()
+                        && let Some(i) = port_inits.get(m.name())
+                    {
+                        info.port_inits.insert(v, *i);
+                    }
+                    if is_net && (m.initializer().is_some() || info.port_inits.contains_key(&v)) {
                         info.items.push(Item::NetInit(*m, v));
                     }
                 }
@@ -649,6 +693,30 @@ impl<'d> P1<'d> {
                     let f: FuncId = carc_ir::id(info.func_syms.len());
                     info.funcs.insert(m.id(), f);
                     info.func_syms.push(*m);
+                    // Static locals live in the definition, so they keep their value between
+                    // calls and take their initialiser once (LRM 6.21, 6.8).
+                    for l in static_locals(*m) {
+                        let Some(ty) = self.type_of(l, "variable", false) else {
+                            continue;
+                        };
+                        let lname = format!("{name}.{}", l.name());
+                        let def = &mut self.out.defs[did];
+                        let v = def.vars.push(Var {
+                            name: Symbol::new(&lname),
+                            ty,
+                            kind: VarKind::Variable {
+                                lifetime: Lifetime::Static,
+                            },
+                            init: None,
+                            attrs: VarAttrs::default(),
+                            loc: SrcLoc::NONE,
+                        });
+                        let info = &mut self.infos[di];
+                        info.var_of.insert(l.id(), v);
+                        info.var_by_name.insert(lname, v);
+                        info.var_ty.push(ty);
+                        info.var_syms.push(Some(l));
+                    }
                 }
                 YK::ClassType => {
                     self.classes.declare(&mut self.out, *m);
@@ -842,6 +910,30 @@ impl<'d> P1<'d> {
                         let f: FuncId = carc_ir::id(info.funcs.len());
                         self.pkgs.funcs.insert(m.id(), (pid, f));
                         info.funcs.push(m);
+                        for l in static_locals(m) {
+                            let ty = l.declared_type().or_else(|| l.value_type()).and_then(|t| {
+                                lower_type(
+                                    &mut self.out.types,
+                                    &t,
+                                    self.mode.four_state,
+                                    &self.classes.table,
+                                )
+                                .ok()
+                            });
+                            let Some(ty) = ty else { continue };
+                            let v = pkg.vars.push(Var {
+                                name: Symbol::new(&format!("{}.{}", m.name(), l.name())),
+                                ty,
+                                kind: VarKind::Variable {
+                                    lifetime: Lifetime::Static,
+                                },
+                                init: None,
+                                attrs: VarAttrs::default(),
+                                loc: SrcLoc::NONE,
+                            });
+                            self.pkgs.vars.insert(l.id(), (pid, v, ty));
+                            info.vars.push((v, l));
+                        }
                     }
                     _ => {}
                 }
@@ -949,6 +1041,7 @@ pub(crate) fn elaborate(design: &sv_lang::Design, opts: ElabOptions) -> (Design,
     let mode = Mode {
         four_state: opts.four_state,
         x_ones: opts.x_assign_ones,
+        no_timing: opts.no_timing,
         nets4: false,
     };
     let (d, msgs, tristate) = elaborate_in(design, opts, mode);
@@ -1297,7 +1390,10 @@ fn build_def<'d>(
         if vs.kind() == YK::Net {
             continue;
         }
-        let Some(init) = vs.initializer() else {
+        let Some(init) = vs
+            .initializer()
+            .or_else(|| info.port_inits.get(&carc_ir::id::<VarId>(vi)).copied())
+        else {
             continue;
         };
         let ty = info.var_ty[vi];
@@ -1566,6 +1662,8 @@ pub(crate) fn lower_func<'d>(
             lw.ctor_prologue(m.info);
         }
     }
+    // Locals declared in the subroutine's own scope take their initialisers on each call.
+    lw.block_inits(sym);
     if let Some(st) = sym.body() {
         lw.stmt(st);
     }
@@ -1611,7 +1709,8 @@ fn lower_item<'d>(
         Item::NetInit(s, v) => {
             let b = BodyBuilder::new(types);
             let mut lw = Lower::new(cx, b);
-            if let Some(init) = s.initializer() {
+            let port_init = lw.cx.info().port_inits.get(&v).copied();
+            if let Some(init) = s.initializer().or(port_init) {
                 if let Some(d) = s.net_delay() {
                     lw.net_delay = lw.delay_amount_of(d, init.source_range());
                 }
@@ -1685,6 +1784,28 @@ fn lower_proc<'d>(
     (kind, sens, lw.b.finish())
 }
 
+/// The alias variable of `info`'s own interface port that stands for member `member` of the
+/// interface instance `inst` (element `key`), when `info`'s body is connected to it.
+fn own_iface_alias(info: &DefInfo<'_>, inst: SymbolId, key: &str, member: &str) -> Option<VarId> {
+    let ports = info
+        .body
+        .members()
+        .filter(|m| m.kind() == YK::InterfacePort);
+    for (port, ifc) in ports.zip(&info.ifaces) {
+        let conn = port.interface_port_connection().0?;
+        if !iface_targets(conn)
+            .iter()
+            .any(|(k, i)| k == key && i.id() == inst)
+        {
+            continue;
+        }
+        if let Some((v, _, _)) = ifc.members.iter().find(|(_, k, m)| k == key && m == member) {
+            return Some(*v);
+        }
+    }
+    None
+}
+
 fn lower_conns<'d>(
     cx: &mut Cx<'_, 'd>,
     types: &mut TypeTable,
@@ -1707,7 +1828,52 @@ fn lower_conns<'d>(
     let mut ordered = cdef_vars;
     ordered.sort_by_key(|(v, _)| v.index());
     for (port, name) in ordered {
-        let Some(Some(e)) = by_name.get(&name).copied() else {
+        // An explicitly open input (`.i()`) takes the port's default value (IEEE 1800-2023
+        // 23.3.3.2), as an omitted one does.
+        let open_default = || {
+            cinfo
+                .body
+                .members()
+                .find(|m| m.kind() == YK::Port && m.name() == name)
+                .filter(|m| m.port_direction() == sv_lang::ArgumentDirection::In)
+                .and_then(|m| m.port_initializer())
+        };
+        let Some(e) = by_name
+            .get(&name)
+            .copied()
+            .and_then(|e| e.or_else(open_default))
+        else {
+            // `unconnected_drive pull0/pull1 (in force where the child was declared) drives an
+            // unconnected input to 0 / all ones (IEEE 1800-2023 22.8; slang records it on the
+            // definition).
+            let pull = child
+                .sym
+                .instance_definition()
+                .and_then(|d| d.definition_unconnected_drive())
+                .filter(|d| *d != sv_lang::UnconnectedDrive::None);
+            let is_input = cinfo.body.members().any(|m| {
+                m.kind() == YK::Port
+                    && m.name() == name
+                    && m.port_direction() == sv_lang::ArgumentDirection::In
+            });
+            if let (Some(pull), true) = (pull, is_input) {
+                let pty = cinfo.var_ty[port.index()];
+                let b = BodyBuilder::new(types);
+                let mut lw = Lower::new(cx, b);
+                let ones = pull == sv_lang::UnconnectedDrive::Pull1;
+                let c = lw.b.uint(64, if ones { u64::MAX } else { 0 });
+                let v = lw.fit(c, pty);
+                lw.b.write(
+                    Place::Hier(HierPath::child(ci as u32), port),
+                    v,
+                    WriteKind::Blocking,
+                );
+                lw.b.ret(None);
+                let body = lw.b.finish();
+                let conn = def.bodies.push(body);
+                out.push(PortBinding::Connect { port, conn });
+                continue;
+            }
             out.push(PortBinding::Unconnected { port });
             continue;
         };
@@ -1759,7 +1925,7 @@ fn lower_conns<'d>(
     }
     // Interface ports: each alias variable aliases the connected interface's variable.
     for ifc in &cinfo.ifaces {
-        let targets: HashMap<String, usize> = child
+        let targets: HashMap<String, (SymbolId, usize)> = child
             .sym
             .instance_port_connections()
             .find(|pc| pc.port().name() == ifc.name)
@@ -1767,10 +1933,25 @@ fn lower_conns<'d>(
             .map(iface_targets)
             .unwrap_or_default()
             .into_iter()
-            .filter_map(|(k, x)| Some((k, cx.tree.by_sym.get(&x.id()).copied()?)))
+            .filter_map(|(k, x)| Some((k, (x.id(), cx.tree.by_sym.get(&x.id()).copied()?))))
             .collect();
         for (port, key, member) in &ifc.members {
-            let target = targets.get(key).and_then(|&t| {
+            let target = targets.get(key).and_then(|(xid, t)| {
+                let t = *t;
+                // A shared definition is lowered once, from its first instance. An interface
+                // that lives outside this instance (reached through one of its own interface
+                // ports) must bind to this definition's alias variable, which each instance ties
+                // to its own interface; a route to the first instance's interface would be
+                // wrong for every other instance.
+                if !cx.tree.chain(t).contains(&cx.info().rep_inst)
+                    && let Some(v) = own_iface_alias(cx.info(), xid.clone(), key, member)
+                {
+                    let path = carc_ir::HierPath {
+                        root: carc_ir::HierRoot::Up(0),
+                        steps: Vec::new(),
+                    };
+                    return Some(carc_ir::HierPlace { path, var: v });
+                }
                 let v = *cx.all[cx.tree.def[t]].var_by_name.get(member)?;
                 let path = cx.tree.rel_path(cx.info().rep_inst, t)?;
                 Some(carc_ir::HierPlace { path, var: v })

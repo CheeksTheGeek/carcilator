@@ -2,7 +2,7 @@
 //! Source-level interpreter fixtures: every `tests/interp/*.sv` is run by `carcilator --interp
 //! --binary --timing` in the default and in the scheduled (`CARC_SCHED=1`) mode, and its stdout
 //! (minus `- ` statistics lines) must equal `<name>.out`. The `.out` files were produced by the
-//! reference Verilator (`--binary --timing`) unless the fixture says otherwise.
+//! reference Verilator (`--binary --timing`, or `--no-timing` for `*_notiming.sv`) unless the fixture says otherwise.
 
 use std::path::Path;
 use std::process::Command;
@@ -12,10 +12,23 @@ fn run_mode(bin: &Path, sv: &Path, work: &Path, sched: bool) -> Result<String, S
     let mdir = work.join(format!("{stem}-{}", if sched { "s" } else { "d" }));
     xtask::diff::fresh_dir(&mdir)?;
     let mut c = Command::new(bin);
-    c.args(["--interp", "--binary", "--timing", "--Mdir"])
-        .arg(&mdir)
-        .arg(sv)
-        .current_dir(work);
+    // A fixture named `*_notiming` is built with `--no-timing` (delays ignored).
+    let timing = if stem.ends_with("_notiming") {
+        "--no-timing"
+    } else {
+        "--timing"
+    };
+    c.args([
+        "--interp",
+        "--binary",
+        timing,
+        "-Wno-STMTDLY",
+        "-Wno-ASSIGNDLY",
+        "--Mdir",
+    ])
+    .arg(&mdir)
+    .arg(sv)
+    .current_dir(work);
     let r = xtask::diff::run_capture(&mut c)?;
     if r.code != 0 {
         return Err(format!("build failed:\n{}", r.out));

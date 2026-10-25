@@ -103,6 +103,11 @@
 //! * **C blocking race**: a clocked unit's blocking write to bits that any other unit reads or
 //!   writes makes both units dynamic (the order between them is the event order). Stimulus-like
 //!   code (delays/waits only, no reactive logic) is exempt by precondition 1.
+//!   The same exemption covers `ProceduralShared`/`SingleWriterVsInitial` conflicts: exactly one
+//!   non-suspending `initial` body or stimulus-like unit plus exactly one clocked body writing a
+//!   variable is not a conflict (the initial body runs once before any edge, stimulus writes
+//!   away from the static instants); any other mix, including two clocked writers or a
+//!   combinational writer, keeps every writer dynamic.
 //! * **D clocks and latches**: a clocked unit on a clock that is itself driven by clocked logic
 //!   must not read combinationally computed values (their settle time relative to the generated
 //!   edge differs); a combinational unit that may retain state (not every written variable is

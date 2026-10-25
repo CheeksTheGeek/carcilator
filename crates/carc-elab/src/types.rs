@@ -20,6 +20,8 @@ pub(crate) struct Mode {
     pub four_state: bool,
     /// `--x-assign 1`: unknown literal bits become 1 instead of 0 (two-state mode only).
     pub x_ones: bool,
+    /// `--no-timing`: ignore `#delay` statements and assignment delays.
+    pub no_timing: bool,
     /// Two-state mode, but the design resolves tri-state drivers (a `tri*` net, an `inout` port or
     /// a literal with a Z bit): nets and `inout` ports keep their four-state type so Z survives
     /// resolution; everything read from them is converted to two-state.

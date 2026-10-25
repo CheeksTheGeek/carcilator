@@ -1758,7 +1758,10 @@ impl<'d> Interp<'d> {
         // Continuous assignments and port connections of constants are spawned (and so run at
         // time 0) before everything else: Verilator folds them into the design, so an `initial`
         // block reads the constant (`input bit x` connected to `1'b1`).
-        for pass in 0..2 {
+        // Pass 1 adds the pure continuous assignments and port connections and settles them, so
+        // an `initial` block at time 0 reads the settled nets (V3Gate and V3Inline substitute
+        // such wires into their readers, `t_interface_array_nocolon`); pass 2 is everything else.
+        for pass in 0..3 {
             for (iid, inst) in d.insts.iter_enumerated() {
                 let def = &d.defs[inst.def];
                 let program = def.kind == DefKind::Program;
@@ -1766,9 +1769,16 @@ impl<'d> Interp<'d> {
                     if matches!(p.kind, ProcKind::Preponed | ProcKind::Postponed) {
                         continue;
                     }
-                    if (pass == 0)
-                        != (p.kind == ProcKind::ContAssign && reads_nothing(&def.bodies[p.body]))
-                    {
+                    let class = if p.kind != ProcKind::ContAssign {
+                        2
+                    } else if reads_nothing(&def.bodies[p.body]) {
+                        0
+                    } else if calls_nothing(&def.bodies[p.body]) {
+                        1
+                    } else {
+                        2
+                    };
+                    if pass != class {
                         continue;
                     }
                     let (kind, sens) = match (&p.kind, &p.sens) {
@@ -1817,7 +1827,14 @@ impl<'d> Interp<'d> {
                         };
                         let pdef = d.insts[parent].def;
                         let body = &d.defs[pdef].bodies[*conn];
-                        if (pass == 0) != reads_nothing(body) {
+                        let class = if reads_nothing(body) {
+                            0
+                        } else if calls_nothing(body) {
+                            1
+                        } else {
+                            2
+                        };
+                        if pass != class {
                             continue;
                         }
                         let driver = Some(self.fresh_driver());
@@ -1843,8 +1860,25 @@ impl<'d> Interp<'d> {
             while pass == 0 && !self.pending_static.is_empty() {
                 self.run_static_one()?;
             }
+            if pass == 1 {
+                self.settle()?;
+            }
         }
-        // After every other process was queued, so they see what the `initial` blocks wrote.
+        // After every other process was queued, so they see what the `initial` blocks wrote and
+        // the combinational logic those writes drive (the settle region precedes the first
+        // trigger evaluation, `V3Sched.cpp` `createSettle`).
+        loop {
+            if let Some(it) = self.regions.active.pop_front() {
+                self.exec_item(it)?;
+            } else if !self.regions.inactive.is_empty() {
+                let q = std::mem::take(&mut self.regions.inactive);
+                self.regions.active.extend(q);
+            } else if !self.pending_static.is_empty() {
+                self.run_static_one()?;
+            } else {
+                break;
+            }
+        }
         for tid in std::mem::take(&mut self.time0_fire) {
             self.wake(tid);
         }
@@ -2089,6 +2123,16 @@ fn redirect(frames: &mut Vec<Frame<'_>>, e: &ScopeEntry) {
     let f = frames.last_mut().expect("frame");
     f.block = e.exit;
     f.pc = 0;
+}
+
+/// True if no op of the body calls anything or waits on a trigger (reads of variables are fine).
+fn calls_nothing(b: &Body) -> bool {
+    b.values.iter().all(|vd| {
+        !matches!(
+            vd.op,
+            Op::Triggered(_) | Op::Call { .. } | Op::SysCall(..) | Op::DpiCall { .. }
+        )
+    })
 }
 
 /// True if no op of the body reads state or calls anything (a constant driver).

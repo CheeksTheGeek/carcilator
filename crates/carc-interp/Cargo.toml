@@ -1,0 +1,16 @@
+[package]
+name = "carc-interp"
+description = "Reference interpreter for CIR: four-state values and the IEEE stratified event scheduler"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+carc-ir = { workspace = true }
+carcilator-rt = { workspace = true }
+
+[dev-dependencies]
+carc-number = { workspace = true }

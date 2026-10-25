@@ -1041,6 +1041,11 @@ impl<'a> Loader<'a> {
                 }
                 data_mut!(self.ast, id, SelBit).access = access.ok_or("bad SelBit access")?;
             }
+            NodeKind::Sampled => {
+                // AstSampled::dump (V3AstNodes.cpp:3754)
+                let d = data_mut!(self.ast, id, Sampled);
+                flags!(cur, d; " [INTERNAL]" => internal);
+            }
             NodeKind::SenItem => {
                 let Some(t) = cur.eat_enum(VEdgeType::from_ascii) else {
                     return cur.err("expected edge type");

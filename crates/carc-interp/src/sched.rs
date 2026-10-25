@@ -1142,10 +1142,10 @@ impl<'d> Interp<'d> {
         m.queued = false;
         m.run_gen += 1;
         m.epoch += 1;
-        if let Some(k) = m.sched_key {
-            if self.pending_static.get(&k) == Some(&t) {
-                self.pending_static.remove(&k);
-            }
+        if let Some(k) = m.sched_key
+            && self.pending_static.get(&k) == Some(&t)
+        {
+            self.pending_static.remove(&k);
         }
         self.wake(t);
     }

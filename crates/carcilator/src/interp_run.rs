@@ -13,7 +13,7 @@ use carc_interp::{ExitStatus, Interp, RtOptions, XInitial};
 use carc_util::Diag;
 use carcilator_rt::context::Context;
 use carcilator_rt::driver_main::{DriverMain, apply_context, run_driver_main};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Elaborate `design`, converting a panic inside the elaborator to a located-free
 /// `%Error-CARC-INTERNAL` rather than a crash.
@@ -121,17 +121,33 @@ fn run(d: &carc_ir::Design, plusargs: &[String], copts: &Options) -> i32 {
 
 /// The single `.cpp` named by `--exe`, if it is exactly the driver's generated main. `Ok(None)`:
 /// not one (a hand-written harness); `Err`: it is one, but needs something not implemented.
+/// Where an `--exe` file is: as given, else relative to `-Mdir` (where the generated Makefile
+/// runs), else relative to the directory of the first source file (the regression driver passes
+/// `../obj_vlt/<t>/V<t>__main.cpp`, which only exists from the test's `t/` directory).
+fn resolve_exe_cpp(opts: &Options, cpp: &str) -> String {
+    if Path::new(cpp).exists() {
+        return cpp.to_owned();
+    }
+    let mut bases = vec![PathBuf::from(&opts.mdir)];
+    bases.extend(
+        opts.files
+            .iter()
+            .filter_map(|f| Path::new(f).parent().map(Path::to_path_buf)),
+    );
+    for b in bases {
+        let p = b.join(cpp);
+        if p.exists() {
+            return p.display().to_string();
+        }
+    }
+    cpp.to_owned()
+}
+
 fn recognise_driver_main(opts: &Options) -> Result<Option<(String, DriverMain)>, String> {
     let [cpp] = opts.cpp_files.as_slice() else {
         return Ok(None);
     };
-    // The generated Makefile runs in `-Mdir`, so a relative path is relative to it.
-    let in_mdir = Path::new(&opts.mdir).join(cpp);
-    let cpp = if Path::new(cpp).exists() || !in_mdir.exists() {
-        cpp.clone()
-    } else {
-        in_mdir.display().to_string()
-    };
+    let cpp = resolve_exe_cpp(opts, cpp);
     let cpp = &cpp;
     let Ok(text) = std::fs::read_to_string(cpp) else {
         return Ok(None);

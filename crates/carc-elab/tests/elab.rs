@@ -475,3 +475,12 @@ fn force_release() {
     assert_eq!(st, ExitStatus::Finish);
     assert_eq!(out, read_golden("force_release.out"));
 }
+
+/// `ref` and `inout` ports connected to whole variables alias the parent's storage.
+#[test]
+fn ports_ref_inout() {
+    let d = elab_ok("ports_ref_inout");
+    let (st, out) = run("ports_ref_inout", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("ports_ref_inout.out"));
+}

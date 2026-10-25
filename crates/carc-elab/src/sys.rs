@@ -26,7 +26,9 @@ fn consumed_args(fmt: &str) -> usize {
         if c != '%' {
             continue;
         }
-        let spec = it.by_ref().find(|c| !(c.is_ascii_digit() || matches!(c, '.' | '-' | '+')));
+        let spec = it
+            .by_ref()
+            .find(|c| !(c.is_ascii_digit() || matches!(c, '.' | '-' | '+')));
         if !matches!(spec, Some('%' | 'm' | 'M' | 'l' | 'L') | None) {
             n += 1;
         }
@@ -37,7 +39,19 @@ fn consumed_args(fmt: &str) -> usize {
 /// `("$displayb") -> ("$display", 'b')`: the base task name and its default radix.
 fn split_radix(name: &str) -> (&str, char) {
     match name.strip_suffix(['b', 'h', 'o']) {
-        Some(base) if matches!(base, "$display" | "$write" | "$strobe" | "$monitor" | "$fdisplay" | "$fwrite" | "$fstrobe" | "$fmonitor") => {
+        Some(base)
+            if matches!(
+                base,
+                "$display"
+                    | "$write"
+                    | "$strobe"
+                    | "$monitor"
+                    | "$fdisplay"
+                    | "$fwrite"
+                    | "$fstrobe"
+                    | "$fmonitor"
+            ) =>
+        {
             (base, name.chars().last().unwrap_or('d'))
         }
         _ => (name, 'd'),

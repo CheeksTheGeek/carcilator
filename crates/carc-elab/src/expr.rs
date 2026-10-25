@@ -416,6 +416,28 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         Some((Place::Hier(path, v), ty))
     }
 
+    /// A whole variable of this instance (or of a child, through a hierarchical name) of exactly
+    /// type `ty`, for an inout/ref port alias.
+    pub(crate) fn alias_target(
+        &mut self,
+        e: Expression<'d>,
+        ty: TypeId,
+    ) -> Option<carc_ir::HierPlace> {
+        let e = if e.kind() == EK::Assignment {
+            *e.operands().first()?
+        } else {
+            e
+        };
+        if e.kind() != EK::NamedValue {
+            return None;
+        }
+        let v = *self.cx.info().var_of.get(&e.referenced_symbol()?.id())?;
+        (self.var_ty(v) == ty).then(|| carc_ir::HierPlace {
+            path: carc_ir::HierPath::here(),
+            var: v,
+        })
+    }
+
     /// The place of a named symbol and its type.
     pub(crate) fn sym_place(
         &mut self,
@@ -871,7 +893,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return self.poison(ty);
         }
         self.set_loc(sp);
-        let all = if vs.len() == 1 { vs[0] } else { self.b.concat(&vs) };
+        let all = if vs.len() == 1 {
+            vs[0]
+        } else {
+            self.b.concat(&vs)
+        };
         let w = self.bi(all).map_or(0, |i| i.width as u64);
         if slice == 0 || slice >= w {
             return all;
@@ -981,7 +1007,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         };
         let Some(elem) = elem else {
             self.unsup(
-                ops.first().map_or_else(Default::default, |o| o.source_range()),
+                ops.first()
+                    .map_or_else(Default::default, |o| o.source_range()),
                 "concatenation building a fixed-size array",
             );
             return self.poison(ty);

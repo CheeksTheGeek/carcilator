@@ -101,7 +101,10 @@ pub(crate) fn lower_type(
             let Some(ft) = f.declared_type().or_else(|| f.value_type()) else {
                 return Err("member without a type".into());
             };
-            fields.push((carc_ir::Symbol::new(f.name()), lower_type(types, &ft, four)?));
+            fields.push((
+                carc_ir::Symbol::new(f.name()),
+                lower_type(types, &ft, four)?,
+            ));
         }
         return Ok(types.intern(if t.is_unpacked_struct() {
             carc_ir::Type::Struct { fields }

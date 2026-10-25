@@ -189,7 +189,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     /// `assign v = e;` / `force v = e;` (the child expression is the assignment).
     fn proc_assign(&mut self, s: Statement<'d>) {
         let sp = s.source_range();
-        let Some(a) = s.as_sem_node().children().into_iter().find_map(|n| n.as_expression())
+        let Some(a) = s
+            .as_sem_node()
+            .children()
+            .into_iter()
+            .find_map(|n| n.as_expression())
         else {
             self.unsup(sp, "procedural assign without an assignment");
             return;
@@ -199,7 +203,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.unsup(sp, "procedural assign operands");
             return;
         };
-        let Some((p, pty)) = self.place(lhs) else { return };
+        let Some((p, pty)) = self.place(lhs) else {
+            return;
+        };
         let v = self.expr(rhs);
         let v = self.fit(v, pty);
         self.set_loc(sp);
@@ -214,12 +220,18 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     /// `deassign v;` / `release v;`
     fn proc_deassign(&mut self, s: Statement<'d>) {
         let sp = s.source_range();
-        let Some(t) = s.as_sem_node().children().into_iter().find_map(|n| n.as_expression())
+        let Some(t) = s
+            .as_sem_node()
+            .children()
+            .into_iter()
+            .find_map(|n| n.as_expression())
         else {
             self.unsup(sp, "deassign without a target");
             return;
         };
-        let Some((p, pty)) = self.place(t) else { return };
+        let Some((p, pty)) = self.place(t) else {
+            return;
+        };
         self.set_loc(sp);
         // The written value is ignored; the current value has the right type.
         let z = self.b.read(p.clone(), pty);
@@ -820,7 +832,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let moved = if self.is_bits(vty) {
                     self.b.bin(BinOp::Ne, next, cur)
                 } else {
-                    self.b.emit(bit, Op::Str(carc_ir::StrOp::Ne, vec![next, cur]))
+                    self.b
+                        .emit(bit, Op::Str(carc_ir::StrOp::Ne, vec![next, cur]))
                 };
                 self.b.write(var, next, WriteKind::Blocking);
                 self.b.branch(moved, cond_blk, exit);

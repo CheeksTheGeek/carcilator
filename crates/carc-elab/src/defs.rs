@@ -1388,6 +1388,14 @@ fn lower_conns<'d>(
                     lw.b.write(p, v, WriteKind::Blocking);
                 }
             }
+            Some(sv_lang::ArgumentDirection::InOut | sv_lang::ArgumentDirection::Ref)
+                if lw.alias_target(e, pty).is_some() =>
+            {
+                // The child's port shares the parent's storage.
+                let target = lw.alias_target(e, pty).unwrap_or_else(|| unreachable!());
+                out.push(PortBinding::Alias { port, target });
+                continue;
+            }
             _ => {
                 lw.unsup(e.source_range(), "inout, ref or interface port connection");
                 out.push(PortBinding::Unconnected { port });

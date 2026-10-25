@@ -27,3 +27,21 @@ T13): `Analysis::diagnostics()` returns an empty list if the C call fails rather
   `include_is_cwd_relative_by_default`, `cwd_copy_wins_over_file_relative`,
   `relative_includes_uses_including_file_directory`). No binding change needed; recorded in
   case slang changes the flag's semantics.
+
+## BR-4: No safe API for a parameter's default value
+
+- Needed by: Task 10 (module naming). `V3Param` names a specialization after the parameters
+  that differ from their declared default, so the builder must know each default.
+- Observed: `Symbol::constant_value()` gives the effective (possibly overridden) value, but
+  there is no accessor for the declared initializer's value on a port parameter.
+- Request: `Symbol::parameter_default_value() -> Option<ConstantValue>`.
+- Workaround: parse `parameter_default_syntax(&SyntaxTree).text()` as a plain integer; a
+  default that is not a plain integer literal is treated as "differs" (can only add a
+  suffix, never merge two specializations).
+
+## BR-5: Symbols and CST nodes carry no source location (extends BR-2)
+
+- Needed by: Task 10. `Var`, `Module`, `Cell` and `Pin` nodes get `FileLineId::NONE`
+  because only expressions and statements expose `source_range()`. This does not affect the
+  tree diff (locations are ignored) but would for diagnostics anchored at declarations.
+- Request: see BR-2 (`Symbol::location()`).

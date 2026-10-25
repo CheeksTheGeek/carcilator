@@ -131,7 +131,7 @@ fn dead_dtypes_scoped_second_tasks() {
 }
 
 #[test]
-#[ignore = "reference dump 066 has an extra generic logic[7:0] BasicDType (struct fileline) that V3Dead.cpp never creates; cause unknown"]
+#[ignore = "reference dump 066 contains a logic[7:0] BasicDType that the reference dumper itself created: AstNodeDType::dumpSmall calls isSigned()/basicp(), and AstNodeUOrStructDType::basicp() does findLogicRangeDType (V3AstNodeDType.h:292) after V3Dead repairCache dropped the cached one; not a V3Dead effect, our const dumper cannot mutate the typetable"]
 fn dead_all_scoped_first_tasks() {
     ok("dead2", "deadAllScoped", 0, v3_dead::deadify_all_scoped);
 }

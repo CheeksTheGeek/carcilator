@@ -803,7 +803,9 @@ impl<'a> Loader<'a> {
                 d.declp = declp;
                 d.is_duplicate = dup;
             }
-            NodeKind::CoverToggleDecl | NodeKind::CoverOtherDecl => self.cover_decl(id, kind, cur)?,
+            NodeKind::CoverToggleDecl | NodeKind::CoverOtherDecl => {
+                self.cover_decl(id, kind, cur)?
+            }
             NodeKind::Fork => {
                 cur.expect(" [")?;
                 let w = cur.until(']')?;
@@ -1448,7 +1450,10 @@ impl<'a> Loader<'a> {
             }
         } else {
             let mut strs: [String; 5] = Default::default();
-            for (i, tag) in [" lc=", " fv=", " ff=", " ft=", " fg="].into_iter().enumerate() {
+            for (i, tag) in [" lc=", " fv=", " ff=", " ft=", " fg="]
+                .into_iter()
+                .enumerate()
+            {
                 if cur.eat(tag) {
                     strs[i] = cur.word().to_string();
                 }

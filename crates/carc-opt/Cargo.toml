@@ -1,0 +1,17 @@
+[package]
+name = "carc-opt"
+description = "CIR optimiser: pass manager (parallel per body) with mem2reg, folding, GVN, bit simplification, DCE and CFG simplification"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+carc-ir = { workspace = true }
+carc-interp = { workspace = true }
+rayon = "1.12"
+
+[dev-dependencies]
+carcilator-rt = { workspace = true }

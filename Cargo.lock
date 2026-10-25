@@ -15,11 +15,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
+name = "carc-analyze"
+version = "0.1.0"
+dependencies = [
+ "carc-ir",
+ "rayon",
+]
+
+[[package]]
 name = "carc-ast"
 version = "0.1.0"
 dependencies = [
  "carc-number",
  "carc-util",
+]
+
+[[package]]
+name = "carc-dpi"
+version = "0.1.0"
+dependencies = [
+ "carc-interp",
+ "carc-ir",
 ]
 
 [[package]]
@@ -78,6 +94,16 @@ name = "carc-number"
 version = "0.1.0"
 dependencies = [
  "smallvec",
+]
+
+[[package]]
+name = "carc-opt"
+version = "0.1.0"
+dependencies = [
+ "carc-interp",
+ "carc-ir",
+ "carcilator-rt",
+ "rayon",
 ]
 
 [[package]]
@@ -144,8 +170,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "carcilator-dpi"
+version = "0.1.0"
+dependencies = [
+ "carcilator-rt",
+ "cc",
+]
+
+[[package]]
 name = "carcilator-rt"
 version = "0.1.0"
+dependencies = [
+ "carcilator-trace",
+ "libc",
+]
 
 [[package]]
 name = "carcilator-trace"

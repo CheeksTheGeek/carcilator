@@ -18,6 +18,8 @@
 | Statements after `$finish` in the same time step | still executed, other processes of the step still run, later steps never run (observed with 5.053) | identical (the step completes, `final` blocks then run) | recorded because the LRM says `$finish` ends simulation immediately |
 | Procedural `assign`/`deassign` | not supported | `assign` acts as a blocking write, `deassign` is a no-op | LRM 10.6.1 deprecated; snapshot semantics only |
 | User-defined nettypes | not supported | resolved as `wire` | strengths and resolution functions are out of the M0 interpreter |
+| Associative array key order (`VlAssocArray`, `std::map<T_Key,...>` over the unsigned `T_Key`) | `int a[int]` with key `-3` iterates after `100` (0, 5, 100, -3); `prev` from there misbehaves (observed with 5.053) | numeric and signed for signed key types: -3, 0, 5, 100 | LRM 7.8 orders by the index data type; Verilator compares the two's-complement bits as unsigned |
+| `shuffle()` (`VlQueue::shuffle`, `std::shuffle(..., VlURNG{})`) | permutation from the C++ library's algorithm | Fisher-Yates driven by the design's `$urandom` stream | LRM 7.12.2 allows any permutation; matching `std::shuffle` is not portable |
 
 ## Front end: warning policy and slang compatibility (lane fc-compat)
 
@@ -46,3 +48,20 @@
 | Source locations of variables, instances, processes | real | line 0 (`SrcLoc::NONE`) | sv-lang has no Symbol location accessor yet; expression and statement locations are real |
 | `--interp` with a hand-written C++ harness (`--exe` without `--binary`/`--main`) | builds and links | `%Error-UNSUPPORTED` | the interpreter has no generated C++ model class |
 | fork/join, streaming operators, `iff` event guards, pattern-matching `if`, `inout`/`ref` port connections, `$displayb/h/o` | supported | `%Error-UNSUPPORTED` with location | not yet lowered |
+
+| string `compare` result | libstdc++ `std::string::compare` raw difference (32 for "Hello World" vs "Hello") | -1/0/1 | LRM 6.16.8 only specifies the sign; the raw value is an implementation leak |
+| `$printtimescale` text | `Time scale of t is 1ns / 1ps` (verilated.cpp:3144) | `Time scale of (t) is 1ns / 1ps` | LRM 20.4.1 example output parenthesises the scope |
+| `$writemem*` address lines | never writes `@addr` | same (the LRM makes them optional); addresses count from the lowest declared address upward (21.4) | matches Verilator for ascending memories |
+| drive-strength resolution of continuous assignments | strengths ignored: two `strong` drivers `1'b1`/`1'b0` on a `wire` read 1 (Verilator 5.053, empirically) | `x` (LRM 28.12: equal strength, opposite values) | LRM wins. Strong-over-weak, pullup-over-Z and pulldown results agree with Verilator |
+
+## Design analyses (carc-analyze)
+
+| Area | Verilator | Carcilator | Why |
+|---|---|---|---|
+| Combinational loops (V3SchedAcyclic.cpp:100-330) | splits the offending variable into per-element pieces (`removeNonCyclic`, `gatherSCCCandidates`) and reports UNOPTFLAT for what remains | keeps the strongly connected component and reports it with one shortest cycle path and split candidates (narrowest signal first); the scheduler settles it by iteration | no variable splitting in CIR; the loop report and its candidates carry the same information |
+| Granularity | whole variable (UNOPTFLAT on `v[3:0] = v[7:4]`) | constant bit ranges and elements; dynamic selects use the longest static prefix (LRM 11.5.3) and are marked inexact | fewer false loops and false multi-driver reports |
+| Own writes (V3SchedAcyclic.cpp:130-150) | reads of a variable written by the same logic are ignored | ignored only for procedural comb logic (`always_comb`, `always_latch`, `@*`); a continuous assignment reading its own target is a loop | a continuous assignment has no ordering inside it |
+| `@*` (LRM 9.4.2.2) | verified (V3Active.cpp:451-486): an `@*` list expands to change-only items, which sends the process to the Combo active exactly like `always_comb`; a change-only explicit list `@(a or b)` whose body qualifies (`m_canBeComb`) is also made combinational | `@*` classified Comb like Verilator; its `Unit.trigger` keeps the LRM 9.4.2.2 set (identifiers read in the statement, own writes included, no function internals) while `always_comb` uses the 9.2.2.2.1 set; a change-only explicit list stays `Level` (still comb-like in the graph, but not merged into Comb) | graph behaviour matches Verilator; the trigger sets keep the LRM difference for the scheduler to choose from |
+| Multi-driver legality | MULTIDRIVEN heuristics per variable | per bit range: nets resolve (legal), several continuous drivers of a variable, continuous plus procedural, and `always_ff`/`always_comb`/`always_latch` sharing (LRM 6.5, 9.2.2) are illegal; `initial`-only extra writers are separate (`SingleWriterVsInitial`) | LRM; a conflict reports the hull of transitively overlapping drivers |
+| Hierarchy | whole design flattened before ordering | analysed per Definition; hierarchical places resolve against the first instance of the Definition; cross-Definition combinational loops, `Callee::Hier` and `Callee::Method` calls are not followed (flagged `incomplete`/opaque) | per-Definition compilation is the design goal; the cross-instance checks belong to a later whole-design pass |
+| Clock/reset roles | by sensitivity list order and AstSenTree equality | an edge term that overlaps what the first branch tests after wake-up is an asynchronous reset; domain = set of the remaining terms | CIR has no AstSenItem order |

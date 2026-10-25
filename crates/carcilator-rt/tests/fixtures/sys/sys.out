@@ -1,0 +1,60 @@
+fd=8000002c mcd=40000000
+both
+fd2=8000002c
+scan r=3 str=alpha a=12 b=-7
+scan r=2 w=0000001f rl=3.500000
+fgets r=1 [
+]
+fgets5 r=5 [line ] 6c696e6520
+tell=26
+seek r=0 tell=0 c=97
+unget r=0 c=65
+eof=1 next=-1
+scan at eof r=-1
+badopen=0
+sscanf r=5 sv=-42 str=abc w=0000001f rl=1000.000000 c8=077
+us r=1 q=1000000
+negunsigned r=1 q=fffffffffffffffb
+negsigned r=1 sv=-5
+bin r=3 c8=00001010 big=00000000000000000000000000000003 w=00000000
+width r=2 s5=  abc c8=e
+lit r=2 a=12 b=34
+skip r=1 a=7 b=34
+xdec r=1 a=0
+empty r=-1
+nomatch r=1
+pct r=1 a=100
+chr r=2 c8=97 w=98
+h r=1 0012ab
+fromint r=1 a=12
+fromstr r=2 line=words c8=e
+bigdec r=1 big=00000000000000007fffffffffffffff
+t1=1 t2=0 t3=1
+NUM r=1 a=1234
+HEX r=1 w=deadbeef
+BIN r=1 c8=00000101
+STR r=1 s5=hello
+STRs r=1 str=hello
+REAL r=1 rl=2.500000
+MISSING r=0
+NEG r=1 sv=-9
+NUMnoeq r=1 a=0
+mem24[0]=0a1b2c
+mem24[1]=000001
+mem24[2]=000000
+mem24[3]=ffeedd
+m8[0]=00000000
+m8[1]=00001010
+m8[2]=00001111
+m8[3]=00000001
+m8[4]=11111111
+m8[5]=00000000
+mw[0]=000000000000000005
+mw[1]=23456789abcdef0123
+mw[2]=00000000000000003f
+%Warning: nonexist.hex:0: $readmem file not found
+done
+- sys.sv:106: Verilog $finish
+- S i m u l a t i o n   R e p o r t: Verilator 5.053 devel
+- Verilator: $finish at 0s; walltime 0.000 s; speed 0.000 s/s
+- Verilator: cpu 0.000 s on 1 threads; allocated 4 MB

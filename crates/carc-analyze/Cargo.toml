@@ -1,0 +1,13 @@
+[package]
+name = "carc-analyze"
+description = "CIR analyses: read/write sets, drivers, clock domains, combinational graph and cycles, arcs, activity partitions"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+carc-ir = { workspace = true }
+rayon = "1.12"

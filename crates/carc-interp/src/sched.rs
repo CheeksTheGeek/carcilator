@@ -11,7 +11,7 @@ use crate::interp::*;
 use crate::value::*;
 use carc_ir::*;
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 pub(crate) enum Outcome {
@@ -40,6 +40,15 @@ impl<'d> Interp<'d> {
         match owner {
             Owner::Def(d) => &self.d.defs[d].bodies[id],
             Owner::Pkg(p) => &self.d.packages[p].bodies[id],
+            Owner::Class(c) => &self.d.classes[c].bodies[id],
+        }
+    }
+
+    pub(crate) fn func_of(&self, owner: Owner, id: FuncId) -> &'d Func {
+        match owner {
+            Owner::Def(d) => &self.d.defs[d].funcs[id],
+            Owner::Pkg(p) => &self.d.packages[p].funcs[id],
+            Owner::Class(c) => &self.d.classes[c].funcs[id],
         }
     }
 
@@ -114,6 +123,31 @@ impl<'d> Interp<'d> {
             set_steps(cell.shadow.get_or_insert(cur), steps, v);
             return;
         }
+        if let (Some(drv), Some(net)) = (driver, cell.net.as_mut())
+            && let Resolution::User(f) = net.resolution
+            && let Some(home) = net.home
+        {
+            // LRM 6.6.7: the resolution function sees every driver's value.
+            let pos = match net.user.iter().position(|d| d.0 == drv) {
+                Some(p) => p,
+                None => {
+                    net.user
+                        .push((drv, default_value(&self.d.types, cell.ty, XInitial::X)));
+                    net.user.len() - 1
+                }
+            };
+            set_steps(&mut net.user[pos].1, steps, v);
+            let all: Vec<Value> = net.user.iter().map(|d| d.1.clone()).collect();
+            let ty = cell.ty;
+            match self.call_user_res(home, f, all) {
+                Ok(r) => self.cells[c].value = coerce(&self.d.types, ty, r),
+                Err(e) => {
+                    self.finish.get_or_insert(ExitStatus::Error(e));
+                }
+            }
+            self.notify(c, old);
+            return;
+        }
         let only_bits = steps.iter().all(|s| matches!(s, Step::Bits(..)));
         match (driver, cell.net.as_mut(), &cell.value) {
             (Some(drv), Some(net), Value::Bits(cur)) if only_bits => {
@@ -130,7 +164,7 @@ impl<'d> Interp<'d> {
                 if let Value::Bits(b) = sv {
                     net.drivers[pos].1 = b;
                 }
-                let r = resolve_net(net.resolution, &net.drivers, cur);
+                let r = resolve_net(net.resolution, &net.drivers, &self.strengths, cur);
                 let ty = cell.ty;
                 cell.value = coerce(&self.d.types, ty, Value::Bits(r));
             }
@@ -324,7 +358,7 @@ impl<'d> Interp<'d> {
         }
         let pkg = match owner {
             Owner::Pkg(p) => Some(p),
-            Owner::Def(_) => None,
+            Owner::Def(_) | Owner::Class(_) => None,
         };
         for (_, vd) in body.values.iter_enumerated() {
             let mut roots = Vec::new();
@@ -352,13 +386,14 @@ impl<'d> Interp<'d> {
                         Callee::Hier(path, f) => self
                             .walk(inst, path)
                             .map(|i| (Owner::Def(self.d.insts[i].def), i, *f)),
-                        Callee::Method(..) => None,
+                        Callee::Method(_, c, f) | Callee::Static(c, f) => {
+                            Some((Owner::Class(*c), inst, *f))
+                        }
+                        // Dispatch target unknown statically: reads through handles are not tracked.
+                        Callee::Virtual(..) => None,
                     };
                     if let Some((o, i, f)) = target {
-                        let func = match o {
-                            Owner::Def(d) => &self.d.defs[d].funcs[f],
-                            Owner::Pkg(p) => &self.d.packages[p].funcs[f],
-                        };
+                        let func = self.func_of(o, f);
                         let b = self.body_of(o, func.body);
                         self.collect_rw(o, i, b, reads, writes, seen);
                     }
@@ -401,7 +436,7 @@ impl<'d> Interp<'d> {
         if let (Some(net), Value::Bits(cur)) = (&cell.net, &cell.value)
             && !net.drivers.is_empty()
         {
-            let r = resolve_net(net.resolution, &net.drivers, cur);
+            let r = resolve_net(net.resolution, &net.drivers, &self.strengths, cur);
             cell.value = Value::Bits(r);
         } else if let Some(s) = shadow {
             // A variable keeps the forced value until the next procedural write (LRM 10.6.2);
@@ -526,6 +561,45 @@ impl<'d> Interp<'d> {
 
     /// Run a body to completion in the calling context (initialisers, `iff` guards, `wait`
     /// conditions). Blocking constructs are an error.
+    /// Run a user nettype resolution function on the driver values (LRM 6.6.7).
+    pub(crate) fn call_user_res(
+        &mut self,
+        (owner, inst): (Owner, InstId),
+        f: FuncId,
+        drivers: Vec<Value>,
+    ) -> Res<Value> {
+        let func = self.func_of(owner, f);
+        let body = self.body_of(owner, func.body);
+        let fr = self.fresh_frame(owner, inst, body);
+        if let Some(p) = body.params.first() {
+            fr.locals.borrow_mut()[p.index()] = Value::Array(drivers);
+        }
+        let mut frames = vec![fr];
+        match self.exec(0, &mut frames)? {
+            Outcome::Done(v) => Ok(v),
+            Outcome::Suspended => Err("blocking construct in a resolution function".into()),
+        }
+    }
+
+    /// Time-zero activation of every user nettype resolution function (an empty driver array
+    /// for undriven nets, LRM 6.6.7).
+    fn init_user_nets(&mut self) -> Res<()> {
+        for c in 0..self.cells.len() {
+            let Some(NetInfo {
+                resolution: Resolution::User(f),
+                home: Some(home),
+                ..
+            }) = self.cells[c].net
+            else {
+                continue;
+            };
+            let r = self.call_user_res(home, f, Vec::new())?;
+            let ty = self.cells[c].ty;
+            self.cells[c].value = coerce(&self.d.types, ty, r);
+        }
+        Ok(())
+    }
+
     pub(crate) fn run_sync(&mut self, owner: Owner, inst: InstId, body: &'d Body) -> Res<Value> {
         let mut frames = vec![self.fresh_frame(owner, inst, body)];
         match self.exec(0, &mut frames)? {
@@ -902,11 +976,36 @@ impl<'d> Interp<'d> {
                     }
                 }
             }
-            Op::Agg { .. } => {
-                return Err("unsupported: queue / dynamic array / associative array".into());
+            Op::Agg {
+                op,
+                target,
+                args,
+                with,
+            } => {
+                let v = self.exec_agg(&frames[top], vd, *op, target, args, *with)?;
+                frames[top].vals[vid.index()] = v;
             }
-            Op::New { .. } => return Err("unsupported: new (classes, dynamic arrays)".into()),
-            Op::Dpi(..) => return Err("unsupported: DPI import call".into()),
+            Op::Build(items) => {
+                let v = self.exec_build(&frames[top], vd, items);
+                frames[top].vals[vid.index()] = v;
+            }
+            Op::New { ty, args } => {
+                if let Type::Class(c) = self.d.types.get(*ty) {
+                    self.new_object(tid, frames, vid, *c, args)?;
+                    return Ok(OpRes::Pushed);
+                }
+                let v = self.new_dynamic(&frames[top], *ty, args)?;
+                frames[top].vals[vid.index()] = v;
+            }
+            Op::Dpi(i, vs) => {
+                let args: Vec<carc_ir::Arg> = vs.iter().map(|v| carc_ir::Arg::Val(*v)).collect();
+                let v = self.exec_dpi(&frames[top], *i, &args)?;
+                frames[top].vals[vid.index()] = v;
+            }
+            Op::DpiCall { import, args } => {
+                let v = self.exec_dpi(&frames[top], *import, args)?;
+                frames[top].vals[vid.index()] = v;
+            }
             _ => {
                 let v = self.eval_pure(&frames[top].env(), vd)?;
                 frames[top].vals[vid.index()] = v;
@@ -1005,6 +1104,7 @@ impl<'d> Interp<'d> {
         args: &[carc_ir::Arg],
     ) -> Res<()> {
         let top = frames.len() - 1;
+        let mut this: Option<Value> = None;
         let (owner, inst, fid) = match callee {
             Callee::Func(f) => (frames[top].owner, frames[top].inst, *f),
             Callee::Pkg(p, f) => (Owner::Pkg(*p), frames[top].inst, *f),
@@ -1014,19 +1114,33 @@ impl<'d> Interp<'d> {
                     .ok_or("unresolvable hierarchical call")?;
                 (Owner::Def(self.d.insts[i].def), i, *f)
             }
-            Callee::Method(..) => return Err("unsupported: class method call".into()),
+            Callee::Method(h, c, f) => {
+                let hv = frames[top].vals[h.index()].clone();
+                Self::live_object(&hv)?;
+                this = Some(hv);
+                (Owner::Class(*c), frames[top].inst, *f)
+            }
+            Callee::Virtual(h, slot) => {
+                let hv = frames[top].vals[h.index()].clone();
+                let class = Self::live_object(&hv)?;
+                let (c, f) = *self.d.classes[class]
+                    .vtable
+                    .get(*slot as usize)
+                    .ok_or_else(|| format!("class {class} has no virtual slot {slot}"))?;
+                this = Some(hv);
+                (Owner::Class(c), frames[top].inst, f)
+            }
+            Callee::Static(c, f) => (Owner::Class(*c), frames[top].inst, *f),
         };
-        let func: &'d Func = match owner {
-            Owner::Def(d) => &self.d.defs[d].funcs[fid],
-            Owner::Pkg(p) => &self.d.packages[p].funcs[fid],
-        };
+        let func: &'d Func = self.func_of(owner, fid);
         let body = self.body_of(owner, func.body);
         let locals = match func.lifetime {
             Lifetime::Automatic => Rc::new(RefCell::new(self.local_defaults(body))),
             Lifetime::Static => {
                 let code = match owner {
-                    Owner::Def(d) => d.index() * 2,
-                    Owner::Pkg(p) => p.index() * 2 + 1,
+                    Owner::Def(d) => d.index() * 3,
+                    Owner::Pkg(p) => p.index() * 3 + 1,
+                    Owner::Class(c) => c.index() * 3 + 2,
                 };
                 let key = (inst.index(), code, fid.index());
                 if !self.statics.contains_key(&key) {
@@ -1036,11 +1150,19 @@ impl<'d> Interp<'d> {
                 self.statics[&key].clone()
             }
         };
+        let mut off = 0;
+        if let Some(h) = this {
+            let Some(&p0) = body.params.first() else {
+                return Err(format!("method {} has no `this` parameter", func.name));
+            };
+            locals.borrow_mut()[p0.index()] = h;
+            off = 1;
+        }
         let mut copyout = Vec::new();
         {
             let env = frames[top].env();
             for (k, a) in args.iter().enumerate() {
-                let Some(&param) = body.params.get(k) else {
+                let Some(&param) = body.params.get(k + off) else {
                     return Err(format!("call to {} passes too many arguments", func.name));
                 };
                 let pty = body.locals[param].ty;
@@ -1073,6 +1195,100 @@ impl<'d> Interp<'d> {
         let _ = tid;
         frames.push(f);
         Ok(())
+    }
+
+    /// The class of a non-null handle, or the null-dereference error.
+    pub(crate) fn live_object(v: &Value) -> Res<ClassId> {
+        match v {
+            Value::Handle(Some(o)) => Ok(o.class),
+            Value::Handle(None) => Err("null object dereference".into()),
+            other => Err(format!("expected a class handle, found {other:?}")),
+        }
+    }
+
+    /// `new` of a class: allocate, then run the constructor (pushed as a frame) with `this`.
+    fn new_object(
+        &mut self,
+        _tid: usize,
+        frames: &mut Vec<Frame<'d>>,
+        vid: ValueId,
+        c: ClassId,
+        args: &[ValueId],
+    ) -> Res<()> {
+        let top = frames.len() - 1;
+        let fields: Vec<Value> = self
+            .d
+            .class_fields(c)
+            .iter()
+            .map(|(_, t)| default_value(&self.d.types, *t, self.opts.x_initial))
+            .collect();
+        let obj = Value::Handle(Some(Rc::new(Object {
+            class: c,
+            fields: Rc::new(RefCell::new(fields)),
+        })));
+        frames[top].vals[vid.index()] = obj.clone();
+        // The constructor: this class's, else the nearest base class's that takes no arguments.
+        let mut k = Some(c);
+        let mut found = None;
+        while let Some(cc) = k {
+            if let Some(f) = self.d.classes[cc].ctor {
+                found = Some((cc, f));
+                break;
+            }
+            k = self.d.classes[cc].base;
+        }
+        let Some((cc, f)) = found else {
+            return if args.is_empty() {
+                Ok(())
+            } else {
+                Err(format!("class {c} has no constructor taking arguments"))
+            };
+        };
+        let owner = Owner::Class(cc);
+        let func = self.func_of(owner, f);
+        let body = self.body_of(owner, func.body);
+        if body.params.len() != args.len() + 1 {
+            return Err(format!(
+                "constructor of {c} takes {} arguments, {} given",
+                body.params.len().saturating_sub(1),
+                args.len()
+            ));
+        }
+        let locals = Rc::new(RefCell::new(self.local_defaults(body)));
+        {
+            let mut l = locals.borrow_mut();
+            l[body.params[0].index()] = obj;
+            for (k, a) in args.iter().enumerate() {
+                let p = body.params[k + 1];
+                l[p.index()] = coerce(
+                    &self.d.types,
+                    body.locals[p].ty,
+                    frames[top].vals[a.index()].clone(),
+                );
+            }
+        }
+        let mut fr = self.fresh_frame_with(owner, frames[top].inst, body, locals);
+        fr.func = Some((owner, f));
+        frames.push(fr);
+        Ok(())
+    }
+
+    /// `new[n]` / `new[n](src)` of a dynamic array.
+    fn new_dynamic(&self, fr: &Frame<'d>, ty: TypeId, args: &[ValueId]) -> Res<Value> {
+        let Type::Dynamic { elem } = self.d.types.get(ty) else {
+            return Err(format!("`new` of a non-class, non-dynamic-array type {ty}"));
+        };
+        let n = match args.first() {
+            Some(a) => fr.vals[a.index()].bits()?.to_i64(true).unwrap_or(0).max(0) as usize,
+            None => 0,
+        };
+        let mut v = vec![default_value(&self.d.types, *elem, self.opts.x_initial); n];
+        if let Some(Value::Array(src)) = args.get(1).map(|a| &fr.vals[a.index()]) {
+            for (d, s) in v.iter_mut().zip(src) {
+                *d = s.clone();
+            }
+        }
+        Ok(Value::Array(v))
     }
 
     fn fresh_frame_with(
@@ -1111,6 +1327,8 @@ impl<'d> Interp<'d> {
 
     fn run_inner(&mut self) -> Res<()> {
         self.init_vars()?;
+        self.init_class_statics()?;
+        self.init_user_nets()?;
         self.spawn_all()?;
         loop {
             self.settle()?;
@@ -1138,6 +1356,20 @@ impl<'d> Interp<'d> {
             }
         }
         self.run_finals()
+    }
+
+    fn init_class_statics(&mut self) -> Res<()> {
+        let d = self.d;
+        for (cid, c) in d.classes.iter_enumerated() {
+            for (i, b) in &c.static_inits {
+                let inst = d.tops.first().copied().ok_or("design has no top")?;
+                let val = self.run_sync(Owner::Class(cid), inst, &c.bodies[*b])?;
+                let ty = c.statics[*i as usize].1;
+                self.class_statics[cid.index()].borrow_mut()[*i as usize] =
+                    coerce(&d.types, ty, val);
+            }
+        }
+        Ok(())
     }
 
     fn init_vars(&mut self) -> Res<()> {
@@ -1184,6 +1416,11 @@ impl<'d> Interp<'d> {
                 let body = &def.bodies[p.body];
                 let excl = p.kind == ProcKind::AlwaysComb;
                 let driver = (p.kind == ProcKind::ContAssign).then(|| self.fresh_driver());
+                if let (Some(dr), Some((_, ds))) =
+                    (driver, def.drives.iter().find(|(q, _)| *q == pid))
+                {
+                    self.strengths.insert(dr, *ds);
+                }
                 self.spawn(
                     iid,
                     inst.def,
@@ -1332,7 +1569,15 @@ impl<'d> Interp<'d> {
 
 /// Resolve the drivers of a net bit by bit (IEEE 1800-2023 section 28.12 for the strength-free
 /// subset: `wire`/`tri`, `wand`, `wor`, `tri0`, `tri1`, `trireg`).
-pub(crate) fn resolve_net(res: Resolution, drivers: &[(usize, BitVec)], prev: &BitVec) -> BitVec {
+pub(crate) fn resolve_net(
+    res: Resolution,
+    drivers: &[(usize, BitVec)],
+    strengths: &HashMap<usize, DriveStrength>,
+    prev: &BitVec,
+) -> BitVec {
+    let graded = !strengths.is_empty()
+        && !matches!(res, Resolution::Wand | Resolution::Wor)
+        && drivers.iter().any(|d| strengths.contains_key(&d.0));
     let w = prev.width();
     let mut out = BitVec::zero(w);
     for i in 0..w {
@@ -1361,6 +1606,31 @@ pub(crate) fn resolve_net(res: Resolution, drivers: &[(usize, BitVec)], prev: &B
                 } else {
                     Bit::Z
                 }
+            }
+            _ if graded => {
+                // LRM 28.12: the strongest contribution wins; equal strengths that disagree (or
+                // an unknown at the top level) give X. A `highz` side contributes nothing.
+                let mut best: Option<(Strength, Bit)> = None;
+                for (id, v) in drivers {
+                    let ds = strengths.get(id).copied().unwrap_or(DriveStrength::STRONG);
+                    let (st, val) = match v.bit(i) {
+                        Bit::Zero => (ds.zero, Bit::Zero),
+                        Bit::One => (ds.one, Bit::One),
+                        Bit::X => (ds.zero.max(ds.one), Bit::X),
+                        Bit::Z => continue,
+                    };
+                    if st == Strength::HighZ {
+                        continue;
+                    }
+                    best = match best {
+                        Some((bs, _)) if bs > st => best,
+                        Some((bs, bv)) if bs == st => {
+                            Some((bs, if bv == val { bv } else { Bit::X }))
+                        }
+                        _ => Some((st, val)),
+                    };
+                }
+                best.map_or(Bit::Z, |b| b.1)
             }
             _ => {
                 let known: Vec<Bit> = bits.iter().copied().filter(|b| *b != Bit::Z).collect();

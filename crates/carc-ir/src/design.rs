@@ -59,6 +59,8 @@ pub struct Design {
     pub classes: IndexVec<ClassId, Class>,
     /// DPI imports.
     pub imports: IndexVec<ImportId, DpiImport>,
+    /// DPI exports (SV functions callable from C).
+    pub exports: Vec<DpiExport>,
     /// The instance hierarchy.
     pub insts: IndexVec<InstId, Instance>,
     /// Roots of the hierarchy.
@@ -84,6 +86,7 @@ impl Design {
             packages: IndexVec::new(),
             classes: IndexVec::new(),
             imports: IndexVec::new(),
+            exports: Vec::new(),
             insts: IndexVec::new(),
             tops: Vec::new(),
             timescale: TimeScale::default(),
@@ -101,21 +104,127 @@ pub struct DpiImport {
     pub args: Vec<TypeId>,
     /// Return type.
     pub ret: TypeId,
+    /// Direction of each argument (`Input` when empty). `Output`/`Inout` arguments are passed to C
+    /// by pointer and copied back (spec section 9, "DPI").
+    pub dirs: Vec<crate::body::ArgDir>,
+    /// `pure`: no side effects, so calls may be removed or merged.
+    pub pure_fn: bool,
+    /// `context`: the C code may call exports or query the scope.
+    pub context: bool,
+    /// Declared as a `task` (it may call exported tasks and consume time).
+    pub is_task: bool,
 }
 
-/// A class (minimal: fields and methods; semantics are not implemented by the interpreter yet).
+impl DpiImport {
+    /// An all-input, non-pure, non-context function import.
+    pub fn new(name: Symbol, args: Vec<TypeId>, ret: TypeId) -> DpiImport {
+        DpiImport {
+            name,
+            args,
+            ret,
+            dirs: Vec::new(),
+            pure_fn: false,
+            context: false,
+            is_task: false,
+        }
+    }
+}
+
+/// A `DPI-C` export: SV function `func` is callable from C as `c_name`.
+#[derive(Clone, PartialEq, Debug)]
+pub struct DpiExport {
+    /// C name.
+    pub c_name: Symbol,
+    /// The package the function lives in, or `None` for the definition `def`.
+    pub pkg: Option<PkgId>,
+    /// The definition holding the function when `pkg` is `None`.
+    pub def: Option<DefId>,
+    /// The function.
+    pub func: FuncId,
+}
+
+/// A class (spec section 9, "Classes"). Parameterized classes are elaborated specializations: each
+/// specialization is its own `Class`.
 #[derive(Clone, Debug)]
 pub struct Class {
     /// Name.
     pub name: Symbol,
     /// Base class.
     pub base: Option<ClassId>,
-    /// Fields.
+    /// Own instance fields. A field's `FieldId` is its index in the flattened layout: the base
+    /// class's fields first (recursively), then these.
     pub fields: Vec<(Symbol, TypeId)>,
-    /// Methods.
+    /// Static properties, addressed by `Place::ClassStatic(class, index)`.
+    pub statics: Vec<(Symbol, TypeId)>,
+    /// Static property initialisers `(index into statics, body returning the value)`, run once
+    /// before time 0 in this order.
+    pub static_inits: Vec<(u32, BodyId)>,
+    /// Constructor (`new`). Called by `Op::New` with `this` followed by the arguments. Elaboration
+    /// synthesises one for every class, including the implicit `super.new()` call and the property
+    /// initialisers. A hand-built class without one gets all-default fields, and inherits the
+    /// nearest base constructor that takes no arguments.
+    pub ctor: Option<FuncId>,
+    /// Virtual table: slot number to implementing `(class, function)`. A derived class's table
+    /// starts with its base's slots (same numbers); an override replaces the entry, a new virtual
+    /// method appends a slot.
+    pub vtable: Vec<(ClassId, FuncId)>,
+    /// Methods. A non-static method's body has `this` as `params[0]` (type `Class(self)`); the
+    /// remaining parameters are the declared arguments.
     pub funcs: IndexVec<FuncId, Func>,
     /// Method bodies.
     pub bodies: IndexVec<BodyId, Body>,
+}
+
+impl Class {
+    /// A class with no members.
+    pub fn new(name: &str, base: Option<ClassId>) -> Self {
+        Class {
+            name: Symbol::new(name),
+            base,
+            fields: Vec::new(),
+            statics: Vec::new(),
+            static_inits: Vec::new(),
+            ctor: None,
+            vtable: Vec::new(),
+            funcs: IndexVec::new(),
+            bodies: IndexVec::new(),
+        }
+    }
+}
+
+impl Design {
+    /// The flattened instance-field layout of `c`: base-class fields first.
+    pub fn class_fields(&self, c: ClassId) -> Vec<(Symbol, TypeId)> {
+        let mut chain = vec![c];
+        while let Some(b) = self.classes[*chain.last().expect("non-empty")].base {
+            if chain.contains(&b) {
+                break;
+            }
+            chain.push(b);
+        }
+        chain
+            .iter()
+            .rev()
+            .flat_map(|k| self.classes[*k].fields.iter().cloned())
+            .collect()
+    }
+
+    /// True if `c` is `base` or derives from it.
+    pub fn class_derives(&self, c: ClassId, base: ClassId) -> bool {
+        let mut cur = Some(c);
+        let mut steps = 0;
+        while let Some(k) = cur {
+            if k == base {
+                return true;
+            }
+            steps += 1;
+            if steps > self.classes.len() {
+                return false;
+            }
+            cur = self.classes[k].base;
+        }
+        false
+    }
 }
 
 /// A package: variables and subroutines.
@@ -163,8 +272,40 @@ pub struct Definition {
     pub bodies: IndexVec<BodyId, Body>,
     /// Modports (interfaces only).
     pub modports: Vec<Modport>,
+    /// Drive strengths of continuous assignments and gate outputs (LRM 28.11); a `ContAssign`
+    /// process not listed drives `strong0`/`strong1`. `pullup`/`pulldown` are a `ContAssign` of
+    /// a constant with `pull` strength.
+    pub drives: Vec<(ProcId, DriveStrength)>,
     /// Location.
     pub loc: SrcLoc,
+}
+
+/// A drive strength level (LRM 28.11), weakest first. `trireg` capacitor strengths are not modelled.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Strength {
+    /// `highz`: the driver contributes nothing for that value.
+    HighZ,
+    Weak,
+    Pull,
+    Strong,
+    Supply,
+}
+
+/// `(strength0, strength1)` of a driver.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct DriveStrength {
+    /// Strength when driving 0.
+    pub zero: Strength,
+    /// Strength when driving 1.
+    pub one: Strength,
+}
+
+impl DriveStrength {
+    /// The default, `(strong0, strong1)`.
+    pub const STRONG: DriveStrength = DriveStrength {
+        zero: Strength::Strong,
+        one: Strength::Strong,
+    };
 }
 
 impl Definition {
@@ -180,6 +321,7 @@ impl Definition {
             funcs: IndexVec::new(),
             bodies: IndexVec::new(),
             modports: Vec::new(),
+            drives: Vec::new(),
             loc: SrcLoc::NONE,
         }
     }
@@ -244,7 +386,10 @@ pub enum Resolution {
     Tri1,
     /// Undriven nets keep their last value.
     Trireg,
-    /// A user resolution function.
+    /// A user resolution function (LRM 6.6.7): a function of the net's defining definition (or
+    /// package) whose one parameter is the dynamic array of driver values and whose result is the
+    /// net value. The net may have any data type. It runs once at time zero on an empty array and
+    /// again whenever a driver changes.
     User(FuncId),
 }
 

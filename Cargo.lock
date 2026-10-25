@@ -180,11 +180,13 @@ name = "carcilator"
 version = "0.1.0"
 dependencies = [
  "carc-ast",
+ "carc-codegen-rust",
  "carc-elab",
  "carc-emit",
  "carc-front",
  "carc-interp",
  "carc-ir",
+ "carc-opt",
  "carc-options",
  "carc-passes",
  "carc-sched",

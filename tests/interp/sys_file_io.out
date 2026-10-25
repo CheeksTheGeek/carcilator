@@ -1,0 +1,15 @@
+scanf n=2 a=10 b=20
+fgets n=1 [
+]
+fgets n=7 [abc 42
+]
+fgets n=0
+sscanf n=1 a=7
+0001 0034 0078
+dead 0009 0018
+dead 0002 000c dead dead
+10100101 00001111 11110000
+plusarg absent [dflt]
+cnt absent 7
+big absent 5
+test$plusargs 0

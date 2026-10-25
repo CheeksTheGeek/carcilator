@@ -458,6 +458,18 @@ pub enum SysFn {
     Fopen,
     /// `$fclose(fd)`.
     Fclose,
+    /// `$feof(fd)` -> int (1 once a read has hit the end of file).
+    Feof,
+    /// `$fgetc(fd)` -> int (the byte, or -1 at end of file).
+    Fgetc,
+    /// `$ungetc(c, fd)` -> int (0, or -1 on failure).
+    Ungetc,
+    /// `$ftell(fd)` -> int.
+    Ftell,
+    /// `$fseek(fd, offset, origin)` -> int (0 on success).
+    Fseek,
+    /// `$rewind(fd)` -> int (0 on success).
+    Rewind,
     /// `$fflush([fd])`.
     Fflush,
     /// `$readmemh`/`$readmemb(file, mem[, start[, finish]])`: args = (file value, mem place,
@@ -475,6 +487,9 @@ pub enum SysFn {
     MonitorOff,
     /// `$fgets(str_place, fd)` -> int, characters read (0 at end of file).
     Fgets,
+    /// `$fread(place, fd[, start[, count]])` -> int, bytes read. Operands: the place, the fd, then
+    /// the optional start and count values (a missing start is passed as no operand).
+    Fread,
     /// `$fscanf(fd, fmt, places...)` -> int, the number of assignments (-1 at end of file).
     /// `fmt` is the constant format.
     Fscanf {

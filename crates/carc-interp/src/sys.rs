@@ -8,6 +8,7 @@ use crate::value::*;
 use carc_ir::*;
 use carcilator_rt::context::FileLine;
 use std::io::{Read, Seek, Write};
+use std::rc::Rc;
 
 impl<'d> Interp<'d> {
     pub(crate) fn fileline(&self, loc: SrcLoc) -> (String, i32) {
@@ -264,8 +265,74 @@ impl<'d> Interp<'d> {
             SysFn::Fclose => {
                 if let Some(n) = int_arg(0) {
                     self.files.remove(&(n as u32));
+                    self.eof.remove(&(n as u32));
                 }
                 Value::Void
+            }
+            SysFn::Feof => {
+                let fd = int_arg(0).unwrap_or(0) as u32;
+                Value::Bits(BitVec::from_i64(
+                    out_w.max(1),
+                    i64::from(self.eof.contains(&fd)),
+                ))
+            }
+            SysFn::Fgetc => {
+                let fd = int_arg(0).unwrap_or(0) as u32;
+                let mut byte = [0u8];
+                let got = self
+                    .files
+                    .get_mut(&fd)
+                    .is_some_and(|fh| fh.read(&mut byte).unwrap_or(0) == 1);
+                if got {
+                    Value::Bits(BitVec::from_i64(out_w.max(1), i64::from(byte[0])))
+                } else {
+                    self.eof.insert(fd);
+                    Value::Bits(BitVec::from_i64(out_w.max(1), -1))
+                }
+            }
+            SysFn::Ungetc => {
+                // `$ungetc(c, fd)`: only pushing back the byte just read is supported.
+                let fd = int_arg(1).unwrap_or(0) as u32;
+                let ok = self
+                    .files
+                    .get_mut(&fd)
+                    .is_some_and(|fh| fh.seek(std::io::SeekFrom::Current(-1)).is_ok());
+                self.eof.remove(&fd);
+                Value::Bits(BitVec::from_i64(out_w.max(1), if ok { 0 } else { -1 }))
+            }
+            SysFn::Ftell => {
+                let fd = int_arg(0).unwrap_or(0) as u32;
+                let pos = self
+                    .files
+                    .get_mut(&fd)
+                    .and_then(|fh| fh.stream_position().ok())
+                    .map_or(-1, |p| p as i64);
+                Value::Bits(BitVec::from_i64(out_w.max(1), pos))
+            }
+            SysFn::Fseek | SysFn::Rewind => {
+                let fd = int_arg(0).unwrap_or(0) as u32;
+                let to = if matches!(f, SysFn::Rewind) {
+                    Some(std::io::SeekFrom::Start(0))
+                } else {
+                    let off = ids
+                        .get(1)
+                        .and_then(|v| fr.vals[v.index()].bits().ok())
+                        .and_then(|b| b.to_i64(true))
+                        .unwrap_or(0);
+                    match int_arg(2) {
+                        Some(0) => Some(std::io::SeekFrom::Start(off as u64)),
+                        Some(1) => Some(std::io::SeekFrom::Current(off)),
+                        Some(2) => Some(std::io::SeekFrom::End(off)),
+                        _ => None,
+                    }
+                };
+                self.eof.remove(&fd);
+                let ok = to.is_some_and(|to| {
+                    self.files
+                        .get_mut(&fd)
+                        .is_some_and(|fh| fh.seek(to).is_ok())
+                });
+                Value::Bits(BitVec::from_i64(out_w.max(1), if ok { 0 } else { -1 }))
             }
             SysFn::Fflush => {
                 if let Some(n) = int_arg(0)
@@ -313,7 +380,11 @@ impl<'d> Interp<'d> {
                 let mut line = Vec::new();
                 if let Some(fh) = self.files.get_mut(&fd) {
                     let mut byte = [0u8];
-                    while fh.read(&mut byte).unwrap_or(0) == 1 {
+                    loop {
+                        if fh.read(&mut byte).unwrap_or(0) != 1 {
+                            self.eof.insert(fd);
+                            break;
+                        }
                         line.push(byte[0]);
                         if byte[0] == b'\n' {
                             break;
@@ -325,6 +396,14 @@ impl<'d> Interp<'d> {
                     self.store(&loc, pty, v, None);
                 }
                 Value::u(out_w, line.len() as u64)
+            }
+            SysFn::Fread => {
+                let Some(Arg::Place(p)) = args.first() else {
+                    return Err("$fread needs a destination".into());
+                };
+                let fd = int_arg(0).unwrap_or(0) as u32;
+                let n = self.fread(fr, p, fd, int_arg(1).map(|v| v as i64), int_arg(2))?;
+                Value::u(out_w, n)
             }
             SysFn::Fscanf { fmt } | SysFn::Sscanf { fmt } => {
                 let from_file = matches!(f, SysFn::Fscanf { .. });
@@ -348,6 +427,9 @@ impl<'d> Interp<'d> {
                 let (items, used) = scan(fmt.as_bytes(), &input);
                 if from_file && let Some(fh) = self.files.get_mut(&fd) {
                     let _ = fh.seek(std::io::SeekFrom::Start(origin + used as u64));
+                    if used >= input.len() {
+                        self.eof.insert(fd);
+                    }
                 }
                 let places: Vec<&Place> = args
                     .iter()
@@ -390,23 +472,11 @@ impl<'d> Interp<'d> {
                 match (found, args.first()) {
                     (Some(text), Some(Arg::Place(p))) => {
                         if let Some((loc, pty)) = self.resolve(&fr.env(), p)? {
-                            let w = self.pty_width(pty);
-                            let v = match conv {
-                                'h' | 'x' => u64::from_str_radix(&text, 16).ok(),
-                                'b' => u64::from_str_radix(&text, 2).ok(),
-                                'o' => u64::from_str_radix(&text, 8).ok(),
-                                's' => None,
-                                _ => text.parse::<i64>().ok().map(|x| x as u64),
+                            let conv = match conv {
+                                'x' => b'h',
+                                c => c as u8,
                             };
-                            let val = if conv == 's' {
-                                let mut b = BitVec::zero(w);
-                                for (i, c) in text.bytes().rev().enumerate() {
-                                    b.set_slice(i as i64 * 8, &BitVec::from_u64(8, u64::from(c)));
-                                }
-                                Value::Bits(b)
-                            } else {
-                                Value::Bits(BitVec::from_u64(w.max(1), v.unwrap_or(0)))
-                            };
+                            let val = self.scan_value(pty, conv, text.as_bytes());
                             self.store(&loc, pty, val, None);
                         }
                         Value::bit(Bit::One)
@@ -439,6 +509,34 @@ impl<'d> Interp<'d> {
             }
             SysFn::Ignored(_) => Value::Void,
         })
+    }
+
+    /// The associative array behind `p`: its location, key type, element type and element width.
+    #[allow(clippy::type_complexity)]
+    fn assoc_target(
+        &mut self,
+        fr: &Frame<'d>,
+        p: &Place,
+    ) -> Res<Option<(Loc, Option<TypeId>, TypeId, u32)>> {
+        let Some((loc, PTy::T(t))) = self.resolve(&fr.env(), p)? else {
+            return Ok(None);
+        };
+        let Type::Assoc { elem, key } = self.d.types.get(t) else {
+            return Ok(None);
+        };
+        let (elem, key) = (*elem, *key);
+        let w = self.d.types.bits_info(elem).map_or(1, |i| i.width);
+        Ok(Some((loc, key, elem, w)))
+    }
+
+    /// An address as a key of the array's index type.
+    fn assoc_key(&self, key: Option<TypeId>, addr: i64) -> (Value, bool) {
+        let info = key.and_then(|k| self.d.types.bits_info(k));
+        let w = info.map_or(32, |i| i.width);
+        (
+            Value::Bits(BitVec::from_i64(w, addr)),
+            info.is_some_and(|i| i.signed),
+        )
     }
 
     /// The unpacked memory behind `p`: its location, declared index range and element count.
@@ -486,38 +584,60 @@ impl<'d> Interp<'d> {
         start: Option<i64>,
         finish: Option<i64>,
     ) -> Res<()> {
-        let text = std::fs::read_to_string(name).map_err(|e| format!("$readmem: {name}: {e}"))?;
-        let Some((loc, range, items)) = self.mem_target(fr, p)? else {
+        let Ok(bytes) = std::fs::read(name) else {
+            // VlReadMem::VlReadMem
+            self.ctx.print_warn_error(
+                "%Warning",
+                FileLine::new(name, 0),
+                "$readmem file not found",
+            );
             return Ok(());
         };
-        let (mut addr, step) = Self::mem_walk(range, start, finish);
-        let mut clean = String::new();
-        for l in text.lines() {
-            clean.push_str(l.split("//").next().unwrap_or(""));
-            clean.push('\n');
-        }
-        while let (Some(a), Some(b)) = (clean.find("/*"), clean.find("*/")) {
-            if b < a {
-                break;
+        let text: String = bytes.iter().map(|&c| c as char).collect();
+        // An associative array takes entries at the file's addresses (VL_READMEM_N for
+        // VlAssocArray); there is no declared range to bound them.
+        let assoc = self.assoc_target(fr, p)?;
+        let (loc, range, items) = match &assoc {
+            Some((loc, ..)) => (loc.clone(), Range { left: 0, right: -1 }, Vec::new()),
+            None => match self.mem_target(fr, p)? {
+                Some(t) => t,
+                None => return Ok(()),
+            },
+        };
+        let lsb = match &assoc {
+            Some(_) => 0,
+            None => i64::from(range.left.min(range.right)),
+        };
+        // VL_READMEM_N: `start` below the first row is the first row; `end` defaults to ~0.
+        let start_u = start.map_or(lsb, |v| v.max(lsb)) as u64;
+        let end_u = finish.map_or(u64::MAX, |v| v as u64);
+        let mut scan = MemScan::new(&text, hex, start_u, end_u);
+        let mut fatal = None;
+        while let Some((addr_u, tok, line)) = match scan.get() {
+            Ok(v) => v,
+            Err(msg) => {
+                fatal = Some((scan.line, msg));
+                None
             }
-            clean.replace_range(a..b + 2, " ");
-        }
-        for tok in clean.split_whitespace() {
-            if let Some(a) = tok.strip_prefix('@') {
-                addr = i64::from_str_radix(a, 16)
-                    .map_err(|_| format!("$readmem: bad address {tok}"))?;
-                continue;
-            }
-            if finish.is_some_and(|f| (addr - f) * step > 0) {
-                break;
-            }
-            let Some(pos) = range.position(addr) else {
-                break;
+        } {
+            let addr = addr_u as i64;
+            let (pos, w) = match &assoc {
+                Some((_, _, _, ew)) => (0, *ew),
+                None => {
+                    // VL_READMEM_N: an address outside the array is fatal.
+                    let cur = range
+                        .position(addr)
+                        .and_then(|pos| match items.get(pos as usize) {
+                            Some(Value::Bits(cur)) => Some((pos, cur.width())),
+                            _ => None,
+                        });
+                    let Some(pw) = cur else {
+                        fatal = Some((line, "$readmem file address beyond bounds of array"));
+                        break;
+                    };
+                    pw
+                }
             };
-            let Some(Value::Bits(cur)) = items.get(pos as usize) else {
-                break;
-            };
-            let w = cur.width();
             let mut b = BitVec::zero(w);
             let bpd = if hex { 4 } else { 1 };
             for (i, c) in tok.chars().rev().filter(|c| *c != '_').enumerate() {
@@ -541,9 +661,26 @@ impl<'d> Interp<'d> {
                 }
             }
             let mut sub = loc.clone();
-            sub.steps.push(Step::Elem(pos as usize));
+            match &assoc {
+                Some((_, key, elem, _)) => {
+                    let (kv, signed) = self.assoc_key(*key, addr);
+                    let default = default_value(&self.d.types, *elem, self.opts.x_initial);
+                    sub.steps.push(Step::Key {
+                        key: Rc::new(kv),
+                        signed,
+                        default: Rc::new(default),
+                    });
+                }
+                None => sub.steps.push(Step::Elem(pos as usize)),
+            }
             self.store(&sub, PTy::Raw(w, true), Value::Bits(b), None);
-            addr += step;
+        }
+        if let Some((line, msg)) = scan.warning.take() {
+            self.ctx
+                .print_warn_error("%Warning", FileLine::new(name, line as i32), msg);
+        }
+        if let Some((line, msg)) = fatal {
+            self.stop_run(name, line as i32, msg);
         }
         Ok(())
     }
@@ -559,12 +696,49 @@ impl<'d> Interp<'d> {
         start: Option<i64>,
         finish: Option<i64>,
     ) -> Res<()> {
+        let mut out = String::new();
+        if let Some((loc, ..)) = self.assoc_target(fr, p)? {
+            // VL_WRITEMEM_N for VlAssocArray: the entries inside [lo, hi] in key order (reverse
+            // when start > finish), an `@addr` line wherever the address is not the next one.
+            let (s0, e0) = (
+                start.unwrap_or(0) as u64,
+                finish.map_or(u64::MAX, |f| f as u64),
+            );
+            let (lo, hi) = (s0.min(e0), s0.max(e0));
+            let Value::Map(m) = self.get_loc(&loc) else {
+                return Err("$writemem: not an associative array".into());
+            };
+            let mut ents: Vec<(u64, &Value)> = m
+                .iter()
+                .filter_map(|(k, v)| match k {
+                    Value::Bits(b) => Some((b.low_u64(), v)),
+                    _ => None,
+                })
+                .filter(|(a, _)| *a >= lo && *a <= hi)
+                .collect();
+            let desc = s0 > e0;
+            if desc {
+                ents.reverse();
+            }
+            let mut next = 0u64;
+            for (a, v) in ents {
+                let Value::Bits(b) = v else {
+                    return Err("$writemem: element is not a vector".into());
+                };
+                if a != next {
+                    out.push_str(&format!("@{a:x}\n"));
+                }
+                next = if desc { a.wrapping_sub(1) } else { a + 1 };
+                out.push_str(&Self::mem_word_text(b, hex));
+                out.push('\n');
+            }
+            return std::fs::write(name, out).map_err(|e| format!("$writemem: {name}: {e}"));
+        }
         let Some((_, range, items)) = self.mem_target(fr, p)? else {
             return Ok(());
         };
         let (mut addr, step) = Self::mem_walk(range, start, finish);
         let last = finish.unwrap_or(i64::from(range.left.max(range.right)));
-        let mut out = String::new();
         while (last - addr) * step >= 0 {
             let Some(pos) = range.position(addr) else {
                 break;
@@ -572,29 +746,116 @@ impl<'d> Interp<'d> {
             let Some(Value::Bits(b)) = items.get(pos as usize) else {
                 return Err("$writemem: element is not a vector".into());
             };
-            let bpd = if hex { 4 } else { 1 };
-            for d in (0..b.width().div_ceil(bpd)).rev() {
-                let digit = b.sel(i64::from(d * bpd), bpd.min(b.width() - d * bpd));
-                out.push(if digit.has_unknown() {
-                    // A digit that mixes X and Z prints X; all-Z prints z.
-                    if digit
-                        .unk_plane()
-                        .iter()
-                        .zip(digit.val_plane())
-                        .all(|(u, v)| u & v == *u)
-                    {
-                        'z'
-                    } else {
-                        'x'
-                    }
-                } else {
-                    char::from_digit(digit.low_u64() as u32, 16).unwrap_or('0')
-                });
-            }
+            out.push_str(&Self::mem_word_text(b, hex));
             out.push('\n');
             addr += step;
         }
         std::fs::write(name, out).map_err(|e| format!("$writemem: {name}: {e}"))
+    }
+
+    /// `$fread` (VL_FREAD_I): raw bytes, most significant byte of each element first; an unpacked
+    /// array is filled from its lowest address (or `start`) for at most `count` elements.
+    /// Returns the number of bytes read.
+    fn fread(
+        &mut self,
+        fr: &Frame<'d>,
+        p: &Place,
+        fd: u32,
+        start: Option<i64>,
+        count: Option<u64>,
+    ) -> Res<u64> {
+        let Some((loc, pty)) = self.resolve(&fr.env(), p)? else {
+            return Ok(0);
+        };
+        let (range, widths) = match self.get_loc(&loc) {
+            Value::Array(_) => {
+                let (_, range, items) = self
+                    .mem_target(fr, p)?
+                    .ok_or_else(|| "$fread: no destination".to_string())?;
+                let ws: Vec<u32> = items
+                    .iter()
+                    .map(|v| v.bits().map_or(1, BitVec::width))
+                    .collect();
+                (Some(range), ws)
+            }
+            _ => (None, vec![self.pty_width(pty).max(1)]),
+        };
+        // Elements fill upward from the lowest declared address, whichever way the range runs.
+        let lowest = range.map_or(0, |r| i64::from(r.left.min(r.right)));
+        let first = start.map_or(0, |s| (s - lowest).max(0) as usize);
+        let limit =
+            (widths.len() - first.min(widths.len())).min(count.map_or(usize::MAX, |c| c as usize));
+        let slot = |k: usize| -> usize {
+            range.map_or(0, |r| {
+                r.position(lowest + (first + k) as i64).unwrap_or(0) as usize
+            })
+        };
+        let mut total = 0u64;
+        let mut byte = [0u8];
+        'elems: for k in 0..limit {
+            let w = widths[slot(k)];
+            let top = ((w - 1) & !7) as i32;
+            let mut b = BitVec::zero(w);
+            let mut shift = top;
+            let mut got = false;
+            while shift >= 0 {
+                let ok = self
+                    .files
+                    .get_mut(&fd)
+                    .is_some_and(|fh| fh.read(&mut byte).unwrap_or(0) == 1);
+                if !ok {
+                    self.eof.insert(fd);
+                    if got {
+                        self.fread_store(&loc, range.is_some(), slot(k), w, b);
+                    }
+                    break 'elems;
+                }
+                got = true;
+                total += 1;
+                for bit in 0..8 {
+                    let at = shift as u32 + bit;
+                    if at < w {
+                        b.set_bit(at, bit_of((byte[0] >> bit) & 1 == 1));
+                    }
+                }
+                shift -= 8;
+            }
+            self.fread_store(&loc, range.is_some(), slot(k), w, b);
+        }
+        Ok(total)
+    }
+
+    fn fread_store(&mut self, loc: &Loc, array: bool, pos: usize, w: u32, b: BitVec) {
+        let mut sub = loc.clone();
+        if array {
+            sub.steps.push(Step::Elem(pos));
+        }
+        self.store(&sub, PTy::Raw(w, true), Value::Bits(b), None);
+    }
+
+    /// One memory word as hex or binary digits (X and Z kept), most significant first.
+    fn mem_word_text(b: &BitVec, hex: bool) -> String {
+        let mut out = String::new();
+        let bpd = if hex { 4 } else { 1 };
+        for d in (0..b.width().div_ceil(bpd)).rev() {
+            let digit = b.sel(i64::from(d * bpd), bpd.min(b.width() - d * bpd));
+            out.push(if digit.has_unknown() {
+                // A digit that mixes X and Z prints X; all-Z prints z.
+                if digit
+                    .unk_plane()
+                    .iter()
+                    .zip(digit.val_plane())
+                    .all(|(u, v)| u & v == *u)
+                {
+                    'z'
+                } else {
+                    'x'
+                }
+            } else {
+                char::from_digit(digit.low_u64() as u32, 16).unwrap_or('0')
+            });
+        }
+        out
     }
 
     /// A scanned token as the value of a destination of type `pty`.
@@ -869,4 +1130,115 @@ fn scan(fmt: &[u8], inp: &[u8]) -> (Vec<Scanned>, usize) {
         }
     }
     (out, i)
+}
+
+/// `VlReadMem::get` (verilated.cpp): the `$readmem` file scanner, one character at a time.
+struct MemScan<'t> {
+    text: &'t [u8],
+    pos: usize,
+    hex: bool,
+    end: u64,
+    descending: bool,
+    addr: u64,
+    any_addr: bool,
+    line: u32,
+    /// The "file ended before specified final address" warning, once seen.
+    warning: Option<(u32, &'static str)>,
+}
+
+impl<'t> MemScan<'t> {
+    fn new(text: &'t str, hex: bool, start: u64, end: u64) -> Self {
+        MemScan {
+            text: text.as_bytes(),
+            pos: 0,
+            hex,
+            end,
+            descending: start > end,
+            addr: start,
+            any_addr: false,
+            line: 0, // m_linenum starts at 0 (verilated_types.h)
+            warning: None,
+        }
+    }
+
+    /// The next `(address, digits, line)`, `None` at the end of the file, or a fatal message.
+    fn get(&mut self) -> Result<Option<(u64, String, u32)>, &'static str> {
+        let mut value = String::new();
+        let (mut in_data, mut ignore_eol, mut ignore_comment, mut reading_addr) =
+            (false, false, false, false);
+        let mut last = b' ';
+        while self.pos < self.text.len() {
+            let c = self.text[self.pos];
+            let is_bin = matches!(c, b'0' | b'1' | b'x' | b'X' | b'z' | b'Z');
+            let is_hex2 = c.is_ascii_hexdigit();
+            let is_hex4 = is_hex2 || is_bin;
+            self.pos += 1;
+            if c == b'_' {
+                continue;
+            }
+            if in_data && !is_hex4 {
+                self.pos -= 1; // ungetc
+                let a = self.addr;
+                self.addr = if self.descending {
+                    a.wrapping_sub(1)
+                } else {
+                    a.wrapping_add(1)
+                };
+                return Ok(Some((a, value, self.line)));
+            }
+            if c == b'\n' {
+                self.line += 1;
+                ignore_eol = false;
+                reading_addr = false;
+            } else if matches!(c, b'\t' | b' ' | b'\r' | 0x0c) {
+                reading_addr = false;
+            } else if ignore_comment && last == b'*' && c == b'/' {
+                ignore_comment = false;
+                reading_addr = false;
+            } else if !ignore_eol && !ignore_comment {
+                if last == b'/' && c == b'*' {
+                    ignore_comment = true;
+                } else if last == b'/' && c == b'/' {
+                    ignore_eol = true;
+                } else if c == b'/' {
+                } else if c == b'#' {
+                    ignore_eol = true;
+                } else if c == b'@' {
+                    reading_addr = true;
+                    self.any_addr = true;
+                    self.addr = 0;
+                } else if reading_addr && is_hex2 {
+                    let d = u64::from((c.to_ascii_lowercase() as char).to_digit(16).unwrap_or(0));
+                    self.addr = (self.addr << 4).wrapping_add(d);
+                } else if reading_addr && is_hex4 {
+                    return Err("$readmem address contains 4-state characters");
+                } else if is_hex4 {
+                    in_data = true;
+                    value.push(c as char);
+                    if !self.hex && !is_bin {
+                        return Err("$readmemb (binary) file contains hex characters");
+                    }
+                } else {
+                    return Err("$readmem file syntax error");
+                }
+            }
+            last = c;
+        }
+        let before_end = if self.descending {
+            self.addr >= self.end
+        } else {
+            self.addr <= self.end
+        };
+        if self.end != u64::MAX && before_end && !self.any_addr {
+            self.warning = Some((
+                self.line,
+                "$readmem file ended before specified final address (IEEE 1800-2023 21.4)",
+            ));
+        }
+        Ok(if in_data {
+            Some((self.addr, value, self.line))
+        } else {
+            None
+        })
+    }
 }

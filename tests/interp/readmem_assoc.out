@@ -1,0 +1,10 @@
+size=6 a[0]=0a a[1]=0b a[16]=20 a[17]=21 a[256]=77 a[300]=99
+out: 0a
+out: 0b
+out: @10
+out: 20
+out: 21
+out: @100
+out: 77
+out: @12c
+out: 99

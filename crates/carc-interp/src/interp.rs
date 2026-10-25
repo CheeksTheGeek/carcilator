@@ -264,6 +264,8 @@ pub struct Interp<'d> {
     pub(crate) monitor_off: bool,
     pub(crate) files: HashMap<u32, std::fs::File>,
     pub(crate) next_fd: u32,
+    /// Descriptors whose last read hit the end of the file (`$feof`).
+    pub(crate) eof: std::collections::HashSet<u32>,
     pub(crate) statics: HashMap<(usize, usize, usize), Locals>,
     /// Static properties of each class.
     pub(crate) class_statics: Vec<Locals>,
@@ -326,6 +328,7 @@ impl<'d> Interp<'d> {
             monitor_off: false,
             files: HashMap::new(),
             next_fd: 3,
+            eof: Default::default(),
             statics: HashMap::new(),
             class_statics: Vec::new(),
             next_driver: 0,

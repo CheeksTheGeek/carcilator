@@ -698,7 +698,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     }
                     return r;
                 }
-                if !(bt.canonical().is_struct() && bt.canonical().is_integral()) {
+                if !((bt.canonical().is_struct() || bt.canonical().is_union())
+                    && bt.canonical().is_integral())
+                {
                     let (bp, bty) = self.place(base)?;
                     return self.field_place(bp, bty, f.name(), e.source_range());
                 }
@@ -718,7 +720,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     let i = self.b.types().bits_info(t)?;
                     total += i.width;
                     fs |= i.four_state;
-                    ps.push(p);
+                    // A nested concatenation splices in (most significant part first).
+                    match p {
+                        Place::Concat(inner) => ps.extend(inner),
+                        p => ps.push(p),
+                    }
                 }
                 let ty = self.b.types().bits(total, false, fs);
                 Some((Place::Concat(ps), ty))
@@ -1204,10 +1210,16 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 if t.canonical().is_string() {
                     return self.string_concat(e, ty);
                 }
-                let ops = e.operands();
+                let mut ops = e.operands();
                 if t.canonical().is_unpacked_array() {
                     return self.array_concat(&ops, ty);
                 }
+                // `{a, {0{b}}}`: a zero-count replication is void and contributes nothing
+                // (LRM 11.4.12.1); slang keeps it as an operand.
+                ops.retain(|o| {
+                    !(o.kind() == EK::Replication
+                        && o.replication_count().and_then(Self::const_i64) == Some(0))
+                });
                 if ops.is_empty() {
                     return self.poison(ty);
                 }
@@ -1283,7 +1295,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let Some(bt) = base.expr_type() else {
                     return self.poison(ty);
                 };
-                if !(bt.canonical().is_struct() && bt.canonical().is_integral()) {
+                if !((bt.canonical().is_struct() || bt.canonical().is_union())
+                    && bt.canonical().is_integral())
+                {
                     if let Some(m) = self.vif_multi(e) {
                         let v = self.vif_multi_read(&m);
                         return self.fit(v, ty);
@@ -1455,6 +1469,17 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     .collect();
                 self.set_loc(sp);
                 return self.b.emit(ty, Op::Build(items));
+            }
+            carc_ir::Type::Bits { .. } => {
+                // A packed struct or array: the elements, most significant first, side by side.
+                let vs: Vec<ValueId> = elems.iter().map(|el| self.expr(*el)).collect();
+                if vs.is_empty() || vs.iter().any(|v| self.bi(*v).is_none()) {
+                    self.unsup(sp, "assignment pattern with these elements");
+                    return self.poison(ty);
+                }
+                self.set_loc(sp);
+                let v = self.b.concat(&vs);
+                return self.fit(v, ty);
             }
             _ => {
                 self.unsup(sp, "assignment pattern for this type");
@@ -1925,7 +1950,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let compound = e.assignment_op().is_some();
         if compound {
             self.set_loc(sp);
-            let cur = self.b.read(p.clone(), pty);
+            let cur = if matches!(p, Place::Concat(_)) {
+                // No single location to read: evaluate the concatenation as a value.
+                let v = self.expr(lhs);
+                self.fit(v, pty)
+            } else {
+                self.b.read(p.clone(), pty)
+            };
             self.lv_stack.push((p.clone(), pty, cur));
         }
         let mut val = self.expr(rhs);
@@ -2087,6 +2118,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         };
         let _ = recv;
         let mut args = Vec::new();
+        let mut copy_back = Vec::new();
         for (i, a) in actuals.iter().enumerate() {
             let dir = formals.get(i).map_or(sv_lang::ArgumentDirection::In, |f| {
                 f.formal_argument_direction()
@@ -2096,13 +2128,29 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 args.push(Arg::Val(v));
             } else {
                 match self.place(*a) {
+                    // A concatenation has no single location: pass a temporary, split back after.
+                    Some((p @ Place::Concat(_), cty)) => {
+                        let tmp = self.b.local("$cat", cty);
+                        if dir != sv_lang::ArgumentDirection::Out {
+                            let v = self.expr(*a);
+                            let v = self.fit(v, cty);
+                            self.b.write(Place::Local(tmp), v, WriteKind::Blocking);
+                        }
+                        args.push(Arg::Place(Place::Local(tmp)));
+                        copy_back.push((p, tmp, cty));
+                    }
                     Some((p, _)) => args.push(Arg::Place(p)),
                     None => return self.poison(ty),
                 }
             }
         }
         self.set_loc(sp);
-        self.b.emit(ty, Op::Call { callee, args })
+        let call = self.b.emit(ty, Op::Call { callee, args });
+        for (p, tmp, cty) in copy_back {
+            let v = self.b.read(Place::Local(tmp), cty);
+            self.b.write(p, v, WriteKind::Blocking);
+        }
+        call
     }
 }
 

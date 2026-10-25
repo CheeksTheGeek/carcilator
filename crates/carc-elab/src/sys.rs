@@ -21,6 +21,17 @@ fn literal_text(e: Expression<'_>) -> Option<String> {
     }
 }
 
+/// The text of a constant string argument: a literal or any constant-folded value.
+fn const_text(e: Expression<'_>) -> Option<String> {
+    literal_text(e).or_else(|| {
+        let mut e = e;
+        while e.kind() == EK::Conversion {
+            e = e.conversion_operand()?;
+        }
+        e.constant_value()?.as_str().map(str::to_string)
+    })
+}
+
 /// Number of arguments a format string consumes (`%%`, `%m` and `%l` take none).
 fn consumed_args(fmt: &str) -> usize {
     let mut n = 0;
@@ -280,6 +291,120 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     _ => SysFn::IsUnknown,
                 };
                 let a: Vec<Arg> = args.iter().map(|x| Arg::Val(self.expr(*x))).collect();
+                self.sys_emit(ty, f, a)
+            }
+            "$fopen" | "$fclose" | "$fflush" | "$feof" | "$fgetc" | "$ungetc" | "$ftell"
+            | "$fseek" | "$rewind" => {
+                let f = match name.as_str() {
+                    "$fopen" => SysFn::Fopen,
+                    "$fclose" => SysFn::Fclose,
+                    "$fflush" => SysFn::Fflush,
+                    "$feof" => SysFn::Feof,
+                    "$fgetc" => SysFn::Fgetc,
+                    "$ungetc" => SysFn::Ungetc,
+                    "$ftell" => SysFn::Ftell,
+                    "$fseek" => SysFn::Fseek,
+                    _ => SysFn::Rewind,
+                };
+                let a: Vec<Arg> = args.iter().map(|x| Arg::Val(self.expr(*x))).collect();
+                self.set_loc(sp);
+                self.sys_emit(
+                    if f == SysFn::Fclose || f == SysFn::Fflush {
+                        void
+                    } else {
+                        ty
+                    },
+                    f,
+                    a,
+                )
+            }
+            "$readmemh" | "$readmemb" | "$writememh" | "$writememb" => {
+                if args.len() < 2 {
+                    return self.poison(ty);
+                }
+                let hex = name.ends_with('h');
+                let f = if name.starts_with("$readmem") {
+                    SysFn::ReadMem { hex }
+                } else {
+                    SysFn::WriteMem { hex }
+                };
+                let file = self.expr(args[0]);
+                let Some((mem, _)) = self.place(args[1]) else {
+                    self.unsup(sp, &format!("{name} target"));
+                    return self.poison(ty);
+                };
+                let mut a = vec![Arg::Val(file), Arg::Place(mem)];
+                for x in &args[2..] {
+                    a.push(Arg::Val(self.expr(*x)));
+                }
+                self.set_loc(sp);
+                self.sys_emit(void, f, a)
+            }
+            "$value$plusargs" => {
+                let (Some(fmt), Some(dst)) =
+                    (args.first().and_then(|a| const_text(*a)), args.get(1))
+                else {
+                    self.unsup(sp, "$value$plusargs with a non-constant format");
+                    return self.poison(ty);
+                };
+                let Some((p, _)) = self.place(*dst) else {
+                    self.unsup(sp, "$value$plusargs destination");
+                    return self.poison(ty);
+                };
+                self.set_loc(sp);
+                self.sys_emit(ty, SysFn::ValuePlusargs { fmt }, vec![Arg::Place(p)])
+            }
+            "$fgets" => {
+                let (Some(dst), Some(fd)) = (args.first(), args.get(1)) else {
+                    return self.poison(ty);
+                };
+                let Some((p, _)) = self.place(*dst) else {
+                    self.unsup(sp, "$fgets destination");
+                    return self.poison(ty);
+                };
+                let fd = self.expr(*fd);
+                self.set_loc(sp);
+                self.sys_emit(ty, SysFn::Fgets, vec![Arg::Place(p), Arg::Val(fd)])
+            }
+            "$fread" => {
+                let (Some(dst), true) = (args.first(), args.len() >= 2) else {
+                    return self.poison(ty);
+                };
+                let Some((p, _)) = self.place(*dst) else {
+                    self.unsup(sp, "$fread destination");
+                    return self.poison(ty);
+                };
+                let mut ops = vec![Arg::Place(p)];
+                for a in args.iter().skip(1).take(3) {
+                    let v = self.expr(*a);
+                    ops.push(Arg::Val(v));
+                }
+                self.set_loc(sp);
+                self.sys_emit(ty, SysFn::Fread, ops)
+            }
+            "$fscanf" | "$sscanf" => {
+                let (Some(src), Some(fmt)) =
+                    (args.first(), args.get(1).and_then(|a| const_text(*a)))
+                else {
+                    self.unsup(sp, &format!("{name} with a non-constant format"));
+                    return self.poison(ty);
+                };
+                let mut a = vec![Arg::Val(self.expr(*src))];
+                for x in &args[2..] {
+                    match self.place(*x) {
+                        Some((p, _)) => a.push(Arg::Place(p)),
+                        None => {
+                            self.unsup(sp, &format!("{name} destination"));
+                            return self.poison(ty);
+                        }
+                    }
+                }
+                self.set_loc(sp);
+                let f = if name == "$fscanf" {
+                    SysFn::Fscanf { fmt }
+                } else {
+                    SysFn::Sscanf { fmt }
+                };
                 self.sys_emit(ty, f, a)
             }
             "$test$plusargs" => {

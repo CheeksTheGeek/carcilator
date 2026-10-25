@@ -3,6 +3,11 @@
 //! `TYPETABLE`) of a real `verilator --dump-tree-addrids` run on the module pair
 //! `t`/`sub`; the test rebuilds that tree by hand and compares line by line.
 //! The `TYPETABLE` block and the header counters are not compared.
+//!
+//! Provenance: `cellsort.sv` is the input. `cellsort.tree` is lines 2.. of
+//! `obj/Vt_002_cellsort.tree` up to (excluding) `3: TYPETABLE`, produced by
+//! `verilator --cc --dump-tree 3 --dump-tree-addrids --debug-check cellsort.sv`
+//! (built from /root/verilator-og-reference at 1838b6ed0, "Verilator 5.053 devel").
 
 use carc_ast::*;
 use carc_util::{FileLineId, FileLineTable};

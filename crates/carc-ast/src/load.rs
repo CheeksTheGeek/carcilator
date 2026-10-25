@@ -1900,7 +1900,17 @@ pub fn load_tree(text: &str, files: &mut FileLineTable) -> Result<(Ast, NodeId),
                         return c.err("unparsed tail");
                     }
                     let key = ld.ast.basic_type_key(n);
-                    data_mut!(ld.ast, id, TypeTable).detailed_map.insert(key, n);
+                    // The dump prints `widthMin` only when it is neither 0 nor `width`, so
+                    // a loaded `widthMin == width` may really have been 0 (a sized
+                    // `AstConst`'s type, `initWithNumber`).  Index both spellings so
+                    // `findLogicBitDType` finds the same node Verilator's cache would.
+                    let mut alt = key;
+                    if alt.width_min == alt.width {
+                        alt.width_min = 0;
+                    }
+                    let map = &mut data_mut!(ld.ast, id, TypeTable).detailed_map;
+                    map.insert(key, n);
+                    map.entry(alt).or_insert(n);
                 } else {
                     let w = c.until(' ')?;
                     let kw = if w.is_empty() {

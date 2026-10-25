@@ -1,0 +1,2681 @@
+[
+ {
+  "ty": "Add",
+  "n": 0,
+  "node": "AstAdd",
+  "com": "// TREEOP (\"AstAdd   {$lhsp.isZero, $rhsp}\",   \"replaceWRhs(nodep)\")",
+  "cond": "m_doNConst && nodep->lhsp()->isZero()",
+  "exec": [
+   "replaceWRhs(nodep);"
+  ]
+ },
+ {
+  "ty": "Add",
+  "n": 1,
+  "node": "AstAdd",
+  "com": "// TREEOP (\"AstAdd   {$lhsp, $rhsp.isZero}\",   \"replaceWLhs(nodep)\")",
+  "cond": "m_doNConst && nodep->rhsp()->isZero()",
+  "exec": [
+   "replaceWLhs(nodep);"
+  ]
+ },
+ {
+  "ty": "And",
+  "n": 0,
+  "node": "AstAnd",
+  "com": "// TREEOP (\"AstAnd   {$lhsp.isZero, $rhsp}\",   \"replaceValChkPure(nodep, 0)\")",
+  "cond": "m_doNConst && nodep->lhsp()->isZero()",
+  "exec": [
+   "replaceValChkPure(nodep, 0);"
+  ]
+ },
+ {
+  "ty": "And",
+  "n": 1,
+  "node": "AstAnd",
+  "com": "// TREEOP (\"AstAnd   {$lhsp.castConst, matchMaskedZero(nodep)}\", \"replaceValChkPure(nodep, 0)\")",
+  "cond": "m_doNConst && VN_IS(nodep->lhsp(),Const) && matchMaskedZero(nodep)",
+  "exec": [
+   "replaceValChkPure(nodep, 0);"
+  ]
+ },
+ {
+  "ty": "And",
+  "n": 2,
+  "node": "AstAnd",
+  "com": "// TREEOP (\"AstAnd   {$lhsp, $rhsp.isZero}\",   \"replaceValChkPure(nodep, 0)\")",
+  "cond": "m_doNConst && nodep->rhsp()->isZero()",
+  "exec": [
+   "replaceValChkPure(nodep, 0);"
+  ]
+ },
+ {
+  "ty": "And",
+  "n": 3,
+  "node": "AstAnd",
+  "com": "// TREEOP (\"AstAnd   {$lhsp.isAllOnes, $rhsp}\",        \"replaceWRhs(nodep)\")",
+  "cond": "m_doNConst && nodep->lhsp()->isAllOnes()",
+  "exec": [
+   "replaceWRhs(nodep);"
+  ]
+ },
+ {
+  "ty": "And",
+  "n": 4,
+  "node": "AstAnd",
+  "com": "// TREEOP (\"AstAnd   {$lhsp, $rhsp.isAllOnes}\",        \"replaceWLhs(nodep)\")",
+  "cond": "m_doNConst && nodep->rhsp()->isAllOnes()",
+  "exec": [
+   "replaceWLhs(nodep);"
+  ]
+ },
+ {
+  "ty": "And",
+  "n": 5,
+  "node": "AstAnd",
+  "com": "// TREEOPC(\"AstAnd   {$lhsp.isOne, matchRedundantClean(nodep)}\", \"DONE\")",
+  "cond": "m_doCpp && nodep->lhsp()->isOne() && matchRedundantClean(nodep)",
+  "exec": []
+ },
+ {
+  "ty": "And",
+  "n": 6,
+  "node": "AstAnd",
+  "com": "// TREEOP (\"AstAnd    {operandsSameTree($lhsp,,$rhsp)}\",   \"replaceWLhs(nodep)\")",
+  "cond": "m_doNConst && operandsSameTree(nodep->lhsp(),nodep->rhsp())",
+  "exec": [
+   "replaceWLhs(nodep);"
+  ]
+ },
+ {
+  "ty": "And",
+  "n": 7,
+  "node": "AstAnd",
+  "com": "// TREEOPC(\"AstAnd {$lhsp.castConst, $rhsp.castRedXor, matchBitOpTree(nodep)}\", \"DONE\")",
+  "cond": "m_doCpp && VN_IS(nodep->lhsp(),Const) && VN_IS(nodep->rhsp(),RedXor) && matchBitOpTree(nodep)",
+  "exec": []
+ },
+ {
+  "ty": "And",
+  "n": 8,
+  "node": "AstAnd",
+  "com": "// TREEOP (\"AstAnd {$lhsp.castConst,matchAndCond(nodep)}\", \"DONE\")",
+  "cond": "m_doNConst && VN_IS(nodep->lhsp(),Const) && matchAndCond(nodep)",
+  "exec": []
+ },
+ {
+  "ty": "And",
+  "n": 9,
+  "node": "AstAnd",
+  "com": "// TREEOP (\"AstAnd {$lhsp.castConst, $rhsp.castOr, matchMaskedOr(nodep)}\", \"DONE\")",
+  "cond": "m_doNConst && VN_IS(nodep->lhsp(),Const) && VN_IS(nodep->rhsp(),Or) && matchMaskedOr(nodep)",
+  "exec": []
+ },
+ {
+  "ty": "And",
+  "n": 10,
+  "node": "AstAnd",
+  "com": "// TREEOPC(\"AstAnd {$lhsp.castConst, matchMaskedShift(nodep)}\", \"DONE\")",
+  "cond": "m_doCpp && VN_IS(nodep->lhsp(),Const) && matchMaskedShift(nodep)",
+  "exec": []
+ },
+ {
+  "ty": "And",
+  "n": 11,
+  "node": "AstAnd",
+  "com": "// TREEOP (\"AstAnd {$lhsp.castOr, $rhsp.castOr, operandAndOrSame(nodep)}\", \"replaceAndOr(nodep)\")",
+  "cond": "m_doNConst && VN_IS(nodep->lhsp(),Or) && VN_IS(nodep->rhsp(),Or) && operandAndOrSame(nodep)",
+  "exec": [
+   "replaceAndOr(nodep);"
+  ]
+ },
+ {
+  "ty": "And",
+  "n": 12,
+  "node": "AstAnd",
+  "com": "// TREEOP (\"AstAnd {operandShiftSame(nodep)}\",         \"replaceShiftSame(nodep)\")",
+  "cond": "m_doNConst && operandShiftSame(nodep)",
+  "exec": [
+   "replaceShiftSame(nodep);"
+  ]
+ },
+ {
+  "ty": "And",
+  "n": 13,
+  "node": "AstAnd",
+  "com": "// TREEOPC(\"AstAnd {matchBitOpTree(nodep)}\", \"DONE\")",
+  "cond": "m_doCpp && matchBitOpTree(nodep)",
+  "exec": []
+ },
+ {
+  "ty": "Concat",
+  "n": 0,
+  "node": "AstConcat",
+  "com": "// TREEOPV(\"AstConcat{matchConcatRand(nodep)}\",      \"DONE\")",
+  "cond": "m_doV && matchConcatRand(nodep)",
+  "exec": []
+ },
+ {
+  "ty": "Concat",
+  "n": 1,
+  "node": "AstConcat",
+  "com": "// TREEOPV(\"AstConcat{operandConcatMove(nodep)}\",      \"moveConcat(nodep)\")",
+  "cond": "m_doV && operandConcatMove(nodep)",
+  "exec": [
+   "moveConcat(nodep);"
+  ]
+ },
+ {
+  "ty": "Concat",
+  "n": 2,
+  "node": "AstConcat",
+  "com": "// TREEOPV(\"AstConcat{$lhsp.isZero, $rhsp}\",           \"replaceExtend(nodep, nodep->rhsp())\")",
+  "cond": "m_doV && nodep->lhsp()->isZero()",
+  "exec": [
+   "replaceExtend(nodep, nodep->rhsp());"
+  ]
+ },
+ {
+  "ty": "Concat",
+  "n": 3,
+  "node": "AstConcat",
+  "com": "// TREEOPV(\"AstConcat{$lhsp.castSel, $rhsp.castSel, ifAdjacentSel(VN_AS($lhsp,,Sel),,VN_AS($rhsp,,Sel))}\",  \"replaceConcatSel(nodep)\")",
+  "cond": "m_doV && VN_IS(nodep->lhsp(),Sel) && VN_IS(nodep->rhsp(),Sel) && ifAdjacentSel(VN_AS(nodep->lhsp(),Sel),VN_AS(nodep->rhsp(),Sel))",
+  "exec": [
+   "replaceConcatSel(nodep);"
+  ]
+ },
+ {
+  "ty": "Concat",
+  "n": 4,
+  "node": "AstConcat",
+  "com": "// TREEOPV(\"AstConcat{ifConcatMergeableBiop($lhsp), concatMergeable($lhsp,,$rhsp,,0)}\", \"replaceConcatMerge(nodep)\")",
+  "cond": "m_doV && ifConcatMergeableBiop(nodep->lhsp()) && concatMergeable(nodep->lhsp(),nodep->rhsp(),0)",
+  "exec": [
+   "replaceConcatMerge(nodep);"
+  ]
+ },
+ {
+  "ty": "Concat",
+  "n": 5,
+  "node": "AstConcat",
+  "com": "// TREEOPV(\"AstConcat{operandConcatSame(nodep)}\", \"DONE\")",
+  "cond": "m_doV && operandConcatSame(nodep)",
+  "exec": []
+ },
+ {
+  "ty": "Cond",
+  "n": 0,
+  "node": "AstCond",
+  "com": "// TREEOP (\"AstCond{$condp.isZero,       $thenp, $elsep}\", \"replaceWChild(nodep,$elsep)\")",
+  "cond": "m_doNConst && nodep->condp()->isZero()",
+  "exec": [
+   "replaceWChild(nodep,nodep->elsep());"
+  ]
+ },
+ {
+  "ty": "Cond",
+  "n": 1,
+  "node": "AstCond",
+  "com": "// TREEOP (\"AstCond{$condp.isNeqZero,    $thenp, $elsep}\", \"replaceWChild(nodep,$thenp)\")",
+  "cond": "m_doNConst && nodep->condp()->isNeqZero()",
+  "exec": [
+   "replaceWChild(nodep,nodep->thenp());"
+  ]
+ },
+ {
+  "ty": "Cond",
+  "n": 2,
+  "node": "AstCond",
+  "com": "// TREEOPA(\"AstCond{$condp.isZero,       $thenp.castConst, $elsep.castConst}\", \"replaceWChild(nodep,$elsep)\")",
+  "cond": "nodep->condp()->isZero() && VN_IS(nodep->thenp(),Const) && VN_IS(nodep->elsep(),Const)",
+  "exec": [
+   "replaceWChild(nodep,nodep->elsep());"
+  ]
+ },
+ {
+  "ty": "Cond",
+  "n": 3,
+  "node": "AstCond",
+  "com": "// TREEOPA(\"AstCond{$condp.isNeqZero,    $thenp.castConst, $elsep.castConst}\", \"replaceWChild(nodep,$thenp)\")",
+  "cond": "nodep->condp()->isNeqZero() && VN_IS(nodep->thenp(),Const) && VN_IS(nodep->elsep(),Const)",
+  "exec": [
+   "replaceWChild(nodep,nodep->thenp());"
+  ]
+ },
+ {
+  "ty": "Cond",
+  "n": 4,
+  "node": "AstCond",
+  "com": "// TREEOP (\"AstCond{$condp, operandsSameTree($thenp,,$elsep)}\",\"replaceWChild(nodep,$thenp)\")",
+  "cond": "m_doNConst && operandsSameTree(nodep->thenp(),nodep->elsep())",
+  "exec": [
+   "replaceWChild(nodep,nodep->thenp());"
+  ]
+ },
+ {
+  "ty": "Cond",
+  "n": 5,
+  "node": "AstCond",
+  "com": "// TREEOP (\"AstCond{$condp, matchCondCond(nodep)}\", \"DONE\")",
+  "cond": "m_doNConst && matchCondCond(nodep)",
+  "exec": []
+ },
+ {
+  "ty": "Cond",
+  "n": 6,
+  "node": "AstCond",
+  "com": "// TREEOPS(\"AstCond{$condp.isZero}\",           \"replaceWIteratedThs(nodep)\")",
+  "cond": "m_doNConst && nodep->condp()->isZero()",
+  "exec": [
+   "replaceWIteratedThs(nodep);"
+  ]
+ },
+ {
+  "ty": "Cond",
+  "n": 7,
+  "node": "AstCond",
+  "com": "// TREEOPS(\"AstCond{$condp.isNeqZero}\",        \"replaceWIteratedRhs(nodep)\")",
+  "cond": "m_doNConst && nodep->condp()->isNeqZero()",
+  "exec": [
+   "replaceWIteratedRhs(nodep);"
+  ]
+ },
+ {
+  "ty": "Cond",
+  "n": 8,
+  "node": "AstCond",
+  "com": "// TREEOP (\"AstCond{$condp.castNot, $thenp, $elsep}\", \"AstCond{$condp->castNot()->lhsp(), $elsep, $thenp}\")",
+  "cond": "m_doNConst && VN_IS(nodep->condp(),Not)",
+  "exec": [
+   "AstNodeExpr* arg1p = VN_CAST(nodep->condp(),Not)->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = nodep->elsep()->unlinkFrBack();",
+   "AstNodeExpr* arg3p = nodep->thenp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstCond(nodep->fileline(), arg1p, arg2p, arg3p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "Cond",
+  "n": 9,
+  "node": "AstCond",
+  "com": "// TREEOP (\"AstCond{$condp.width1, $thenp.width1, $thenp.isAllOnes, $elsep}\", \"AstLogOr {$condp, $elsep}\")",
+  "cond": "m_doNConst && nodep->condp()->width1() && nodep->thenp()->width1() && nodep->thenp()->isAllOnes()",
+  "exec": [
+   "AstNodeExpr* arg1p = nodep->condp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = nodep->elsep()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstLogOr(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "Cond",
+  "n": 10,
+  "node": "AstCond",
+  "com": "// TREEOP (\"AstCond{$condp.width1, $thenp.width1, $thenp, $elsep.isZero, !$elsep.isClassHandleValue}\", \"AstLogAnd{$condp, $thenp}\")",
+  "cond": "m_doNConst && nodep->condp()->width1() && nodep->thenp()->width1() && nodep->elsep()->isZero() && !nodep->elsep()->isClassHandleValue()",
+  "exec": [
+   "AstNodeExpr* arg1p = nodep->condp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = nodep->thenp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstLogAnd(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "Cond",
+  "n": 11,
+  "node": "AstCond",
+  "com": "// TREEOP (\"AstCond{$condp.width1, $thenp.width1, $thenp, $elsep.isAllOnes}\", \"AstLogOr {AstNot{$condp}, $thenp}\")",
+  "cond": "m_doNConst && nodep->condp()->width1() && nodep->thenp()->width1() && nodep->elsep()->isAllOnes()",
+  "exec": [
+   "AstNodeExpr* arg1p = nodep->condp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = nodep->thenp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstLogOr(nodep->fileline(), new AstNot(nodep->fileline(), arg1p), arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "Cond",
+  "n": 12,
+  "node": "AstCond",
+  "com": "// TREEOP (\"AstCond{$condp.width1, $thenp.width1, $thenp.isZero, !$thenp.isClassHandleValue, $elsep}\", \"AstLogAnd{AstNot{$condp}, $elsep}\")",
+  "cond": "m_doNConst && nodep->condp()->width1() && nodep->thenp()->width1() && nodep->thenp()->isZero() && !nodep->thenp()->isClassHandleValue()",
+  "exec": [
+   "AstNodeExpr* arg1p = nodep->condp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = nodep->elsep()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstLogAnd(nodep->fileline(), new AstNot(nodep->fileline(), arg1p), arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "Cond",
+  "n": 13,
+  "node": "AstCond",
+  "com": "// TREEOP (\"AstCond{!$condp.width1, operandBoolShift(nodep->condp())}\", \"replaceBoolShift(nodep->condp())\")",
+  "cond": "m_doNConst && !nodep->condp()->width1() && operandBoolShift(nodep->condp())",
+  "exec": [
+   "replaceBoolShift(nodep->condp());"
+  ]
+ },
+ {
+  "ty": "Div",
+  "n": 0,
+  "node": "AstDiv",
+  "com": "// TREEOP (\"AstDiv   {$lhsp.isZero, $rhsp}\",   \"replaceValChkPure(nodep, 0)\")",
+  "cond": "m_doNConst && nodep->lhsp()->isZero()",
+  "exec": [
+   "replaceValChkPure(nodep, 0);"
+  ]
+ },
+ {
+  "ty": "Div",
+  "n": 1,
+  "node": "AstDiv",
+  "com": "// TREEOP (\"AstDiv   {$lhsp, $rhsp.isOne}\",    \"replaceWLhs(nodep)\")",
+  "cond": "m_doNConst && nodep->rhsp()->isOne()",
+  "exec": [
+   "replaceWLhs(nodep);"
+  ]
+ },
+ {
+  "ty": "Div",
+  "n": 2,
+  "node": "AstDiv",
+  "com": "// TREEOP (\"AstDiv   {$lhsp, operandIsPowTwo($rhsp)}\", \"replaceDivShift(nodep)\")",
+  "cond": "m_doNConst && operandIsPowTwo(nodep->rhsp())",
+  "exec": [
+   "replaceDivShift(nodep);"
+  ]
+ },
+ {
+  "ty": "Div",
+  "n": 3,
+  "node": "AstDiv",
+  "com": "// TREEOP (\"AstDiv    {operandsSame($lhsp,,$rhsp)}\",   \"replaceNum(nodep,1)\")",
+  "cond": "m_doNConst && operandsSame(nodep->lhsp(),nodep->rhsp())",
+  "exec": [
+   "replaceNum(nodep,1);"
+  ]
+ },
+ {
+  "ty": "DivS",
+  "n": 0,
+  "node": "AstDivS",
+  "com": "// TREEOP (\"AstDivS  {$lhsp.isZero, $rhsp}\",   \"replaceValChkPure(nodep, 0)\")",
+  "cond": "m_doNConst && nodep->lhsp()->isZero()",
+  "exec": [
+   "replaceValChkPure(nodep, 0);"
+  ]
+ },
+ {
+  "ty": "DivS",
+  "n": 1,
+  "node": "AstDivS",
+  "com": "// TREEOP (\"AstDivS  {$lhsp, $rhsp.isOne}\",    \"replaceWLhs(nodep)\")",
+  "cond": "m_doNConst && nodep->rhsp()->isOne()",
+  "exec": [
+   "replaceWLhs(nodep);"
+  ]
+ },
+ {
+  "ty": "DivS",
+  "n": 2,
+  "node": "AstDivS",
+  "com": "// TREEOP (\"AstDivS   {operandsSame($lhsp,,$rhsp)}\",   \"replaceNum(nodep,1)\")",
+  "cond": "m_doNConst && operandsSame(nodep->lhsp(),nodep->rhsp())",
+  "exec": [
+   "replaceNum(nodep,1);"
+  ]
+ },
+ {
+  "ty": "Eq",
+  "n": 0,
+  "node": "AstEq",
+  "com": "// TREEOPV(\"AstEq    {$rhsp.castExtend,operandBiExtendConstShrink(nodep)}\",    \"DONE\")",
+  "cond": "m_doV && VN_IS(nodep->rhsp(),Extend) && operandBiExtendConstShrink(nodep)",
+  "exec": []
+ },
+ {
+  "ty": "Eq",
+  "n": 1,
+  "node": "AstEq",
+  "com": "// TREEOPV(\"AstEq    {$rhsp.castExtend,operandBiExtendConstOver(nodep)}\",      \"replaceZero(nodep)\")",
+  "cond": "m_doV && VN_IS(nodep->rhsp(),Extend) && operandBiExtendConstOver(nodep)",
+  "exec": [
+   "replaceZero(nodep);"
+  ]
+ },
+ {
+  "ty": "Eq",
+  "n": 2,
+  "node": "AstEq",
+  "com": "// TREEOP (\"AstEq     {operandsSameTree($lhsp,,$rhsp)}\",   \"replaceNum(nodep,1)\")",
+  "cond": "m_doNConst && operandsSameTree(nodep->lhsp(),nodep->rhsp())",
+  "exec": [
+   "replaceNum(nodep,1);"
+  ]
+ },
+ {
+  "ty": "Eq",
+  "n": 3,
+  "node": "AstEq",
+  "com": "// TREEOPV(\"AstEq    {$rhsp.width1, $lhsp.isZero,    $rhsp}\",  \"AstNot{$rhsp}\")",
+  "cond": "m_doV && nodep->rhsp()->width1() && nodep->lhsp()->isZero()",
+  "exec": [
+   "AstNodeExpr* arg1p = nodep->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstNot(nodep->fileline(), arg1p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "Eq",
+  "n": 4,
+  "node": "AstEq",
+  "com": "// TREEOPV(\"AstEq    {$lhsp.width1, $lhsp, $rhsp.isZero}\",     \"AstNot{$lhsp}\")",
+  "cond": "m_doV && nodep->lhsp()->width1() && nodep->rhsp()->isZero()",
+  "exec": [
+   "AstNodeExpr* arg1p = nodep->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstNot(nodep->fileline(), arg1p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "Eq",
+  "n": 5,
+  "node": "AstEq",
+  "com": "// TREEOPV(\"AstEq    {$rhsp.width1, $lhsp.isAllOnes, $rhsp}\",  \"replaceWRhs(nodep)\")",
+  "cond": "m_doV && nodep->rhsp()->width1() && nodep->lhsp()->isAllOnes()",
+  "exec": [
+   "replaceWRhs(nodep);"
+  ]
+ },
+ {
+  "ty": "Eq",
+  "n": 6,
+  "node": "AstEq",
+  "com": "// TREEOPV(\"AstEq    {$lhsp.width1, $lhsp, $rhsp.isAllOnes}\",  \"replaceWLhs(nodep)\")",
+  "cond": "m_doV && nodep->lhsp()->width1() && nodep->rhsp()->isAllOnes()",
+  "exec": [
+   "replaceWLhs(nodep);"
+  ]
+ },
+ {
+  "ty": "EqCase",
+  "n": 0,
+  "node": "AstEqCase",
+  "com": "// TREEOP (\"AstEqCase {operandsSameTree($lhsp,,$rhsp)}\",   \"replaceNum(nodep,1)\")",
+  "cond": "m_doNConst && operandsSameTree(nodep->lhsp(),nodep->rhsp())",
+  "exec": [
+   "replaceNum(nodep,1);"
+  ]
+ },
+ {
+  "ty": "EqN",
+  "n": 0,
+  "node": "AstEqN",
+  "com": "// TREEOP (\"AstEqN    {operandsSameTree($lhsp,,$rhsp)}\",   \"replaceNum(nodep,1)\")",
+  "cond": "m_doNConst && operandsSameTree(nodep->lhsp(),nodep->rhsp())",
+  "exec": [
+   "replaceNum(nodep,1);"
+  ]
+ },
+ {
+  "ty": "EqWild",
+  "n": 0,
+  "node": "AstEqWild",
+  "com": "// TREEOP (\"AstEqWild {operandsSameTree($lhsp,,$rhsp)}\",   \"replaceNum(nodep,1)\")",
+  "cond": "m_doNConst && operandsSameTree(nodep->lhsp(),nodep->rhsp())",
+  "exec": [
+   "replaceNum(nodep,1);"
+  ]
+ },
+ {
+  "ty": "Extend",
+  "n": 0,
+  "node": "AstExtend",
+  "com": "// TREEOPV(\"AstExtend{operandsSameWidth(nodep,,$lhsp)}\",  \"replaceWLhs(nodep)\")",
+  "cond": "m_doV && operandsSameWidth(nodep,nodep->lhsp())",
+  "exec": [
+   "replaceWLhs(nodep);"
+  ]
+ },
+ {
+  "ty": "Extend",
+  "n": 1,
+  "node": "AstExtend",
+  "com": "// TREEOPV(\"AstExtend{$lhsp.castExtend}\",  \"replaceExtend(nodep, VN_AS(nodep->lhsp(), Extend)->lhsp())\")",
+  "cond": "m_doV && VN_IS(nodep->lhsp(),Extend)",
+  "exec": [
+   "replaceExtend(nodep, VN_AS(nodep->lhsp(), Extend)->lhsp());"
+  ]
+ },
+ {
+  "ty": "ExtendS",
+  "n": 0,
+  "node": "AstExtendS",
+  "com": "// TREEOPV(\"AstExtendS{$lhsp.castExtendS}\", \"replaceExtend(nodep, VN_AS(nodep->lhsp(), ExtendS)->lhsp())\")",
+  "cond": "m_doV && VN_IS(nodep->lhsp(),ExtendS)",
+  "exec": [
+   "replaceExtend(nodep, VN_AS(nodep->lhsp(), ExtendS)->lhsp());"
+  ]
+ },
+ {
+  "ty": "Gt",
+  "n": 0,
+  "node": "AstGt",
+  "com": "// TREEOP (\"AstGt   {!$lhsp.castConst,$rhsp.castConst}\",       \"AstLt  {$rhsp,$lhsp}\")",
+  "cond": "m_doNConst && !VN_IS(nodep->lhsp(),Const) && VN_IS(nodep->rhsp(),Const)",
+  "exec": [
+   "AstNodeExpr* arg1p = nodep->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = nodep->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstLt(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "Gt",
+  "n": 1,
+  "node": "AstGt",
+  "com": "// TREEOP1(\"AstGt   {$lhsp.isZero, $rhsp}\",            \"replaceNumSigned(nodep,0)\")",
+  "cond": "m_doNConst && nodep->lhsp()->isZero()",
+  "exec": [
+   "replaceNumSigned(nodep,0);"
+  ]
+ },
+ {
+  "ty": "Gt",
+  "n": 2,
+  "node": "AstGt",
+  "com": "// TREEOP1(\"AstGt   {$lhsp, $rhsp.isAllOnes, $lhsp->width()==$rhsp->width()}\",  \"replaceNumLimited(nodep,0)\")",
+  "cond": "m_doNConst && nodep->rhsp()->isAllOnes() && nodep->lhsp()->width()==nodep->rhsp()->width()",
+  "exec": [
+   "replaceNumLimited(nodep,0);"
+  ]
+ },
+ {
+  "ty": "Gt",
+  "n": 3,
+  "node": "AstGt",
+  "com": "// TREEOPV(\"AstGt    {$rhsp.castExtend,operandBiExtendConstShrink(nodep)}\",    \"DONE\")",
+  "cond": "m_doV && VN_IS(nodep->rhsp(),Extend) && operandBiExtendConstShrink(nodep)",
+  "exec": []
+ },
+ {
+  "ty": "Gt",
+  "n": 4,
+  "node": "AstGt",
+  "com": "// TREEOPV(\"AstGt    {$rhsp.castExtend,operandBiExtendConstOver(nodep)}\",      \"replaceNum(nodep,1)\")",
+  "cond": "m_doV && VN_IS(nodep->rhsp(),Extend) && operandBiExtendConstOver(nodep)",
+  "exec": [
+   "replaceNum(nodep,1);"
+  ]
+ },
+ {
+  "ty": "Gt",
+  "n": 5,
+  "node": "AstGt",
+  "com": "// TREEOP (\"AstGt     {operandsSameTree($lhsp,,$rhsp)}\",   \"replaceZero(nodep)\")",
+  "cond": "m_doNConst && operandsSameTree(nodep->lhsp(),nodep->rhsp())",
+  "exec": [
+   "replaceZero(nodep);"
+  ]
+ },
+ {
+  "ty": "Gt",
+  "n": 6,
+  "node": "AstGt",
+  "com": "// TREEOPV(\"AstGt    {$lhsp.width1, $lhsp, $rhsp.isZero}\",     \"replaceWLhs(nodep)\")",
+  "cond": "m_doV && nodep->lhsp()->width1() && nodep->rhsp()->isZero()",
+  "exec": [
+   "replaceWLhs(nodep);"
+  ]
+ },
+ {
+  "ty": "GtD",
+  "n": 0,
+  "node": "AstGtD",
+  "com": "// TREEOP (\"AstGtD    {operandsSameTree($lhsp,,$rhsp)}\",   \"replaceZero(nodep)\")",
+  "cond": "m_doNConst && operandsSameTree(nodep->lhsp(),nodep->rhsp())",
+  "exec": [
+   "replaceZero(nodep);"
+  ]
+ },
+ {
+  "ty": "GtN",
+  "n": 0,
+  "node": "AstGtN",
+  "com": "// TREEOP (\"AstGtN    {operandsSameTree($lhsp,,$rhsp)}\",   \"replaceZero(nodep)\")",
+  "cond": "m_doNConst && operandsSameTree(nodep->lhsp(),nodep->rhsp())",
+  "exec": [
+   "replaceZero(nodep);"
+  ]
+ },
+ {
+  "ty": "GtS",
+  "n": 0,
+  "node": "AstGtS",
+  "com": "// TREEOP (\"AstGtS  {!$lhsp.castConst,$rhsp.castConst}\",       \"AstLtS {$rhsp,$lhsp}\")",
+  "cond": "m_doNConst && !VN_IS(nodep->lhsp(),Const) && VN_IS(nodep->rhsp(),Const)",
+  "exec": [
+   "AstNodeExpr* arg1p = nodep->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = nodep->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstLtS(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "GtS",
+  "n": 1,
+  "node": "AstGtS",
+  "com": "// TREEOP (\"AstGtS    {operandsSameTree($lhsp,,$rhsp)}\",   \"replaceZero(nodep)\")",
+  "cond": "m_doNConst && operandsSameTree(nodep->lhsp(),nodep->rhsp())",
+  "exec": [
+   "replaceZero(nodep);"
+  ]
+ },
+ {
+  "ty": "Gte",
+  "n": 0,
+  "node": "AstGte",
+  "com": "// TREEOP (\"AstGte  {!$lhsp.castConst,$rhsp.castConst}\",       \"AstLte {$rhsp,$lhsp}\")",
+  "cond": "m_doNConst && !VN_IS(nodep->lhsp(),Const) && VN_IS(nodep->rhsp(),Const)",
+  "exec": [
+   "AstNodeExpr* arg1p = nodep->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = nodep->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstLte(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "Gte",
+  "n": 1,
+  "node": "AstGte",
+  "com": "// TREEOP1(\"AstGte  {$lhsp, $rhsp.isZero}\",            \"replaceNumSigned(nodep,1)\")",
+  "cond": "m_doNConst && nodep->rhsp()->isZero()",
+  "exec": [
+   "replaceNumSigned(nodep,1);"
+  ]
+ },
+ {
+  "ty": "Gte",
+  "n": 2,
+  "node": "AstGte",
+  "com": "// TREEOP1(\"AstGte  {$lhsp.isAllOnes, $rhsp, $lhsp->width()==$rhsp->width()}\",  \"replaceNumLimited(nodep,1)\")",
+  "cond": "m_doNConst && nodep->lhsp()->isAllOnes() && nodep->lhsp()->width()==nodep->rhsp()->width()",
+  "exec": [
+   "replaceNumLimited(nodep,1);"
+  ]
+ },
+ {
+  "ty": "Gte",
+  "n": 3,
+  "node": "AstGte",
+  "com": "// TREEOPV(\"AstGte   {$rhsp.castExtend,operandBiExtendConstShrink(nodep)}\",    \"DONE\")",
+  "cond": "m_doV && VN_IS(nodep->rhsp(),Extend) && operandBiExtendConstShrink(nodep)",
+  "exec": []
+ },
+ {
+  "ty": "Gte",
+  "n": 4,
+  "node": "AstGte",
+  "com": "// TREEOPV(\"AstGte   {$rhsp.castExtend,operandBiExtendConstOver(nodep)}\",      \"replaceNum(nodep,1)\")",
+  "cond": "m_doV && VN_IS(nodep->rhsp(),Extend) && operandBiExtendConstOver(nodep)",
+  "exec": [
+   "replaceNum(nodep,1);"
+  ]
+ },
+ {
+  "ty": "Gte",
+  "n": 5,
+  "node": "AstGte",
+  "com": "// TREEOP (\"AstGte    {operandsSameTree($lhsp,,$rhsp)}\",   \"replaceNum(nodep,1)\")",
+  "cond": "m_doNConst && operandsSameTree(nodep->lhsp(),nodep->rhsp())",
+  "exec": [
+   "replaceNum(nodep,1);"
+  ]
+ },
+ {
+  "ty": "GteN",
+  "n": 0,
+  "node": "AstGteN",
+  "com": "// TREEOP (\"AstGteN   {operandsSameTree($lhsp,,$rhsp)}\",   \"replaceNum(nodep,1)\")",
+  "cond": "m_doNConst && operandsSameTree(nodep->lhsp(),nodep->rhsp())",
+  "exec": [
+   "replaceNum(nodep,1);"
+  ]
+ },
+ {
+  "ty": "GteS",
+  "n": 0,
+  "node": "AstGteS",
+  "com": "// TREEOP (\"AstGteS {!$lhsp.castConst,$rhsp.castConst}\",       \"AstLteS{$rhsp,$lhsp}\")",
+  "cond": "m_doNConst && !VN_IS(nodep->lhsp(),Const) && VN_IS(nodep->rhsp(),Const)",
+  "exec": [
+   "AstNodeExpr* arg1p = nodep->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = nodep->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstLteS(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "GteS",
+  "n": 1,
+  "node": "AstGteS",
+  "com": "// TREEOP (\"AstGteS   {operandsSameTree($lhsp,,$rhsp)}\",   \"replaceNum(nodep,1)\")",
+  "cond": "m_doNConst && operandsSameTree(nodep->lhsp(),nodep->rhsp())",
+  "exec": [
+   "replaceNum(nodep,1);"
+  ]
+ },
+ {
+  "ty": "IsUnbounded",
+  "n": 0,
+  "node": "AstIsUnbounded",
+  "com": "// TREEOPV(\"AstIsUnbounded{$lhsp.castUnbounded}\", \"replaceNum(nodep, 1)\")",
+  "cond": "m_doV && VN_IS(nodep->lhsp(),Unbounded)",
+  "exec": [
+   "replaceNum(nodep, 1);"
+  ]
+ },
+ {
+  "ty": "LogAnd",
+  "n": 0,
+  "node": "AstLogAnd",
+  "com": "// TREEOPS(\"AstLogAnd   {$lhsp.isZero}\",       \"replaceZero(nodep)\")",
+  "cond": "m_doNConst && nodep->lhsp()->isZero()",
+  "exec": [
+   "replaceZero(nodep);"
+  ]
+ },
+ {
+  "ty": "LogAnd",
+  "n": 1,
+  "node": "AstLogAnd",
+  "com": "// TREEOP (\"AstLogAnd{$lhsp.isZero, $rhsp}\",   \"replaceZero(nodep)\")",
+  "cond": "m_doNConst && nodep->lhsp()->isZero()",
+  "exec": [
+   "replaceZero(nodep);"
+  ]
+ },
+ {
+  "ty": "LogAnd",
+  "n": 2,
+  "node": "AstLogAnd",
+  "com": "// TREEOP (\"AstLogAnd{$lhsp, $rhsp.isZero}\",   \"replaceValChkPure(nodep, 0)\")",
+  "cond": "m_doNConst && nodep->rhsp()->isZero()",
+  "exec": [
+   "replaceValChkPure(nodep, 0);"
+  ]
+ },
+ {
+  "ty": "LogAnd",
+  "n": 3,
+  "node": "AstLogAnd",
+  "com": "// TREEOP (\"AstLogAnd{$lhsp.isNeqZero, $rhsp}\",        \"replaceWRhsBool(nodep)\")",
+  "cond": "m_doNConst && nodep->lhsp()->isNeqZero()",
+  "exec": [
+   "replaceWRhsBool(nodep);"
+  ]
+ },
+ {
+  "ty": "LogAnd",
+  "n": 4,
+  "node": "AstLogAnd",
+  "com": "// TREEOP (\"AstLogAnd{$lhsp, $rhsp.isNeqZero}\",        \"replaceWLhsBool(nodep)\")",
+  "cond": "m_doNConst && nodep->rhsp()->isNeqZero()",
+  "exec": [
+   "replaceWLhsBool(nodep);"
+  ]
+ },
+ {
+  "ty": "LogAnd",
+  "n": 5,
+  "node": "AstLogAnd",
+  "com": "// TREEOP (\"AstLogAnd {operandsSameTree($lhsp,,$rhsp)}\",   \"replaceWLhsBool(nodep)\")",
+  "cond": "m_doNConst && operandsSameTree(nodep->lhsp(),nodep->rhsp())",
+  "exec": [
+   "replaceWLhsBool(nodep);"
+  ]
+ },
+ {
+  "ty": "LogAnd",
+  "n": 6,
+  "node": "AstLogAnd",
+  "com": "// TREEOPV(\"AstLogAnd{matchBiopToBitwise(nodep)}\", \"AstAnd{$lhsp,$rhsp}\")",
+  "cond": "m_doV && matchBiopToBitwise(nodep)",
+  "exec": [
+   "AstNodeExpr* arg1p = nodep->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = nodep->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstAnd(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "LogEq",
+  "n": 0,
+  "node": "AstLogEq",
+  "com": "// TREEOPV(\"AstLogEq{$lhsp, $rhsp}\",  \"replaceLogEq(nodep)\")",
+  "cond": "m_doV",
+  "exec": [
+   "replaceLogEq(nodep);"
+  ]
+ },
+ {
+  "ty": "LogIf",
+  "n": 0,
+  "node": "AstLogIf",
+  "com": "// TREEOPS(\"AstLogIf{$lhsp.isZero}\",  \"replaceNum(nodep, 1)\")",
+  "cond": "m_doNConst && nodep->lhsp()->isZero()",
+  "exec": [
+   "replaceNum(nodep, 1);"
+  ]
+ },
+ {
+  "ty": "LogIf",
+  "n": 1,
+  "node": "AstLogIf",
+  "com": "// TREEOPV(\"AstLogIf{$lhsp, $rhsp}\",  \"AstLogOr{AstLogNot{$lhsp},$rhsp}\")",
+  "cond": "m_doV",
+  "exec": [
+   "AstNodeExpr* arg1p = nodep->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = nodep->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstLogOr(nodep->fileline(), new AstLogNot(nodep->fileline(), arg1p), arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "LogNot",
+  "n": 0,
+  "node": "AstLogNot",
+  "com": "// TREEOP (\"AstLogNot{$lhsp.castLogNot}\",              \"replaceWChild(nodep, $lhsp->castLogNot()->lhsp())\")",
+  "cond": "m_doNConst && VN_IS(nodep->lhsp(),LogNot)",
+  "exec": [
+   "replaceWChild(nodep, VN_CAST(nodep->lhsp(),LogNot)->lhsp());"
+  ]
+ },
+ {
+  "ty": "LogNot",
+  "n": 1,
+  "node": "AstLogNot",
+  "com": "// TREEOP (\"AstLogNot{$lhsp.castEqCase}\",              \"AstNeqCase{$lhsp->castEqCase()->lhsp(),$lhsp->castEqCase()->rhsp()}\")",
+  "cond": "m_doNConst && VN_IS(nodep->lhsp(),EqCase)",
+  "exec": [
+   "AstNodeExpr* arg1p = VN_CAST(nodep->lhsp(),EqCase)->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = VN_CAST(nodep->lhsp(),EqCase)->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstNeqCase(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "LogNot",
+  "n": 2,
+  "node": "AstLogNot",
+  "com": "// TREEOP (\"AstLogNot{$lhsp.castNeqCase}\",             \"AstEqCase {$lhsp->castNeqCase()->lhsp(),$lhsp->castNeqCase()->rhsp()}\")",
+  "cond": "m_doNConst && VN_IS(nodep->lhsp(),NeqCase)",
+  "exec": [
+   "AstNodeExpr* arg1p = VN_CAST(nodep->lhsp(),NeqCase)->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = VN_CAST(nodep->lhsp(),NeqCase)->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstEqCase(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "LogNot",
+  "n": 3,
+  "node": "AstLogNot",
+  "com": "// TREEOP (\"AstLogNot{$lhsp.castEqWild}\",              \"AstNeqWild{$lhsp->castEqWild()->lhsp(),$lhsp->castEqWild()->rhsp()}\")",
+  "cond": "m_doNConst && VN_IS(nodep->lhsp(),EqWild)",
+  "exec": [
+   "AstNodeExpr* arg1p = VN_CAST(nodep->lhsp(),EqWild)->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = VN_CAST(nodep->lhsp(),EqWild)->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstNeqWild(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "LogNot",
+  "n": 4,
+  "node": "AstLogNot",
+  "com": "// TREEOP (\"AstLogNot{$lhsp.castNeqWild}\",             \"AstEqWild {$lhsp->castNeqWild()->lhsp(),$lhsp->castNeqWild()->rhsp()}\")",
+  "cond": "m_doNConst && VN_IS(nodep->lhsp(),NeqWild)",
+  "exec": [
+   "AstNodeExpr* arg1p = VN_CAST(nodep->lhsp(),NeqWild)->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = VN_CAST(nodep->lhsp(),NeqWild)->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstEqWild(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "LogNot",
+  "n": 5,
+  "node": "AstLogNot",
+  "com": "// TREEOP (\"AstLogNot{$lhsp.castEq}\",                  \"AstNeq {$lhsp->castEq()->lhsp(),$lhsp->castEq()->rhsp()}\")",
+  "cond": "m_doNConst && VN_IS(nodep->lhsp(),Eq)",
+  "exec": [
+   "AstNodeExpr* arg1p = VN_CAST(nodep->lhsp(),Eq)->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = VN_CAST(nodep->lhsp(),Eq)->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstNeq(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "LogNot",
+  "n": 6,
+  "node": "AstLogNot",
+  "com": "// TREEOP (\"AstLogNot{$lhsp.castNeq}\",                 \"AstEq  {$lhsp->castNeq()->lhsp(),$lhsp->castNeq()->rhsp()}\")",
+  "cond": "m_doNConst && VN_IS(nodep->lhsp(),Neq)",
+  "exec": [
+   "AstNodeExpr* arg1p = VN_CAST(nodep->lhsp(),Neq)->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = VN_CAST(nodep->lhsp(),Neq)->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstEq(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "LogNot",
+  "n": 7,
+  "node": "AstLogNot",
+  "com": "// TREEOP (\"AstLogNot{$lhsp.castLt}\",                  \"AstGte {$lhsp->castLt()->lhsp(),$lhsp->castLt()->rhsp()}\")",
+  "cond": "m_doNConst && VN_IS(nodep->lhsp(),Lt)",
+  "exec": [
+   "AstNodeExpr* arg1p = VN_CAST(nodep->lhsp(),Lt)->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = VN_CAST(nodep->lhsp(),Lt)->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstGte(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "LogNot",
+  "n": 8,
+  "node": "AstLogNot",
+  "com": "// TREEOP (\"AstLogNot{$lhsp.castLtS}\",                 \"AstGteS{$lhsp->castLtS()->lhsp(),$lhsp->castLtS()->rhsp()}\")",
+  "cond": "m_doNConst && VN_IS(nodep->lhsp(),LtS)",
+  "exec": [
+   "AstNodeExpr* arg1p = VN_CAST(nodep->lhsp(),LtS)->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = VN_CAST(nodep->lhsp(),LtS)->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstGteS(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "LogNot",
+  "n": 9,
+  "node": "AstLogNot",
+  "com": "// TREEOP (\"AstLogNot{$lhsp.castLte}\",                 \"AstGt  {$lhsp->castLte()->lhsp(),$lhsp->castLte()->rhsp()}\")",
+  "cond": "m_doNConst && VN_IS(nodep->lhsp(),Lte)",
+  "exec": [
+   "AstNodeExpr* arg1p = VN_CAST(nodep->lhsp(),Lte)->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = VN_CAST(nodep->lhsp(),Lte)->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstGt(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "LogNot",
+  "n": 10,
+  "node": "AstLogNot",
+  "com": "// TREEOP (\"AstLogNot{$lhsp.castLteS}\",                \"AstGtS {$lhsp->castLteS()->lhsp(),$lhsp->castLteS()->rhsp()}\")",
+  "cond": "m_doNConst && VN_IS(nodep->lhsp(),LteS)",
+  "exec": [
+   "AstNodeExpr* arg1p = VN_CAST(nodep->lhsp(),LteS)->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = VN_CAST(nodep->lhsp(),LteS)->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstGtS(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "LogNot",
+  "n": 11,
+  "node": "AstLogNot",
+  "com": "// TREEOP (\"AstLogNot{$lhsp.castGt}\",                  \"AstLte {$lhsp->castGt()->lhsp(),$lhsp->castGt()->rhsp()}\")",
+  "cond": "m_doNConst && VN_IS(nodep->lhsp(),Gt)",
+  "exec": [
+   "AstNodeExpr* arg1p = VN_CAST(nodep->lhsp(),Gt)->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = VN_CAST(nodep->lhsp(),Gt)->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstLte(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "LogNot",
+  "n": 12,
+  "node": "AstLogNot",
+  "com": "// TREEOP (\"AstLogNot{$lhsp.castGtS}\",                 \"AstLteS{$lhsp->castGtS()->lhsp(),$lhsp->castGtS()->rhsp()}\")",
+  "cond": "m_doNConst && VN_IS(nodep->lhsp(),GtS)",
+  "exec": [
+   "AstNodeExpr* arg1p = VN_CAST(nodep->lhsp(),GtS)->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = VN_CAST(nodep->lhsp(),GtS)->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstLteS(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "LogNot",
+  "n": 13,
+  "node": "AstLogNot",
+  "com": "// TREEOP (\"AstLogNot{$lhsp.castGte}\",                 \"AstLt  {$lhsp->castGte()->lhsp(),$lhsp->castGte()->rhsp()}\")",
+  "cond": "m_doNConst && VN_IS(nodep->lhsp(),Gte)",
+  "exec": [
+   "AstNodeExpr* arg1p = VN_CAST(nodep->lhsp(),Gte)->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = VN_CAST(nodep->lhsp(),Gte)->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstLt(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "LogNot",
+  "n": 14,
+  "node": "AstLogNot",
+  "com": "// TREEOP (\"AstLogNot{$lhsp.castGteS}\",                \"AstLtS {$lhsp->castGteS()->lhsp(),$lhsp->castGteS()->rhsp()}\")",
+  "cond": "m_doNConst && VN_IS(nodep->lhsp(),GteS)",
+  "exec": [
+   "AstNodeExpr* arg1p = VN_CAST(nodep->lhsp(),GteS)->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = VN_CAST(nodep->lhsp(),GteS)->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstLtS(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "LogNot",
+  "n": 15,
+  "node": "AstLogNot",
+  "com": "// TREEOPV(\"AstLogNot{$lhsp.width1}\",  \"AstNot{$lhsp}\")",
+  "cond": "m_doV && nodep->lhsp()->width1()",
+  "exec": [
+   "AstNodeExpr* arg1p = nodep->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstNot(nodep->fileline(), arg1p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "LogOr",
+  "n": 0,
+  "node": "AstLogOr",
+  "com": "// TREEOPS(\"AstLogOr   {$lhsp.isOne}\",         \"replaceNum(nodep, 1)\")",
+  "cond": "m_doNConst && nodep->lhsp()->isOne()",
+  "exec": [
+   "replaceNum(nodep, 1);"
+  ]
+ },
+ {
+  "ty": "LogOr",
+  "n": 1,
+  "node": "AstLogOr",
+  "com": "// TREEOP (\"AstLogOr {$lhsp.isZero, $rhsp}\",   \"replaceWRhsBool(nodep)\")",
+  "cond": "m_doNConst && nodep->lhsp()->isZero()",
+  "exec": [
+   "replaceWRhsBool(nodep);"
+  ]
+ },
+ {
+  "ty": "LogOr",
+  "n": 2,
+  "node": "AstLogOr",
+  "com": "// TREEOP (\"AstLogOr {$lhsp, $rhsp.isZero}\",   \"replaceWLhsBool(nodep)\")",
+  "cond": "m_doNConst && nodep->rhsp()->isZero()",
+  "exec": [
+   "replaceWLhsBool(nodep);"
+  ]
+ },
+ {
+  "ty": "LogOr",
+  "n": 3,
+  "node": "AstLogOr",
+  "com": "// TREEOP (\"AstLogOr {$lhsp.isNeqZero, $rhsp}\",        \"replaceNum(nodep,1)\")",
+  "cond": "m_doNConst && nodep->lhsp()->isNeqZero()",
+  "exec": [
+   "replaceNum(nodep,1);"
+  ]
+ },
+ {
+  "ty": "LogOr",
+  "n": 4,
+  "node": "AstLogOr",
+  "com": "// TREEOP (\"AstLogOr {$lhsp, $rhsp.isNeqZero, $lhsp.isPure, nodep->isPure()}\",        \"replaceNum(nodep,1)\")",
+  "cond": "m_doNConst && nodep->rhsp()->isNeqZero() && nodep->lhsp()->isPure() && nodep->isPure()",
+  "exec": [
+   "replaceNum(nodep,1);"
+  ]
+ },
+ {
+  "ty": "LogOr",
+  "n": 5,
+  "node": "AstLogOr",
+  "com": "// TREEOP (\"AstLogOr  {operandsSameTree($lhsp,,$rhsp)}\",   \"replaceWLhsBool(nodep)\")",
+  "cond": "m_doNConst && operandsSameTree(nodep->lhsp(),nodep->rhsp())",
+  "exec": [
+   "replaceWLhsBool(nodep);"
+  ]
+ },
+ {
+  "ty": "LogOr",
+  "n": 6,
+  "node": "AstLogOr",
+  "com": "// TREEOPV(\"AstLogOr {matchBiopToBitwise(nodep)}\", \"AstOr{$lhsp,$rhsp}\")",
+  "cond": "m_doV && matchBiopToBitwise(nodep)",
+  "exec": [
+   "AstNodeExpr* arg1p = nodep->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = nodep->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstOr(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "Lt",
+  "n": 0,
+  "node": "AstLt",
+  "com": "// TREEOP (\"AstLt   {!$lhsp.castConst,$rhsp.castConst}\",       \"AstGt  {$rhsp,$lhsp}\")",
+  "cond": "m_doNConst && !VN_IS(nodep->lhsp(),Const) && VN_IS(nodep->rhsp(),Const)",
+  "exec": [
+   "AstNodeExpr* arg1p = nodep->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = nodep->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstGt(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "Lt",
+  "n": 1,
+  "node": "AstLt",
+  "com": "// TREEOP1(\"AstLt   {$lhsp, $rhsp.isZero}\",            \"replaceNumSigned(nodep,0)\")",
+  "cond": "m_doNConst && nodep->rhsp()->isZero()",
+  "exec": [
+   "replaceNumSigned(nodep,0);"
+  ]
+ },
+ {
+  "ty": "Lt",
+  "n": 2,
+  "node": "AstLt",
+  "com": "// TREEOP1(\"AstLt   {$lhsp.isAllOnes, $rhsp, $lhsp->width()==$rhsp->width()}\",  \"replaceNumLimited(nodep,0)\")",
+  "cond": "m_doNConst && nodep->lhsp()->isAllOnes() && nodep->lhsp()->width()==nodep->rhsp()->width()",
+  "exec": [
+   "replaceNumLimited(nodep,0);"
+  ]
+ },
+ {
+  "ty": "Lt",
+  "n": 3,
+  "node": "AstLt",
+  "com": "// TREEOPV(\"AstLt    {$rhsp.castExtend,operandBiExtendConstShrink(nodep)}\",    \"DONE\")",
+  "cond": "m_doV && VN_IS(nodep->rhsp(),Extend) && operandBiExtendConstShrink(nodep)",
+  "exec": []
+ },
+ {
+  "ty": "Lt",
+  "n": 4,
+  "node": "AstLt",
+  "com": "// TREEOPV(\"AstLt    {$rhsp.castExtend,operandBiExtendConstOver(nodep)}\",      \"replaceZero(nodep)\")",
+  "cond": "m_doV && VN_IS(nodep->rhsp(),Extend) && operandBiExtendConstOver(nodep)",
+  "exec": [
+   "replaceZero(nodep);"
+  ]
+ },
+ {
+  "ty": "Lt",
+  "n": 5,
+  "node": "AstLt",
+  "com": "// TREEOP (\"AstLt     {operandsSameTree($lhsp,,$rhsp)}\",   \"replaceZero(nodep)\")",
+  "cond": "m_doNConst && operandsSameTree(nodep->lhsp(),nodep->rhsp())",
+  "exec": [
+   "replaceZero(nodep);"
+  ]
+ },
+ {
+  "ty": "Lt",
+  "n": 6,
+  "node": "AstLt",
+  "com": "// TREEOPV(\"AstLt    {$rhsp.width1, $lhsp.isZero,    $rhsp}\",  \"replaceWRhs(nodep)\")",
+  "cond": "m_doV && nodep->rhsp()->width1() && nodep->lhsp()->isZero()",
+  "exec": [
+   "replaceWRhs(nodep);"
+  ]
+ },
+ {
+  "ty": "LtD",
+  "n": 0,
+  "node": "AstLtD",
+  "com": "// TREEOP (\"AstLtD    {operandsSameTree($lhsp,,$rhsp)}\",   \"replaceZero(nodep)\")",
+  "cond": "m_doNConst && operandsSameTree(nodep->lhsp(),nodep->rhsp())",
+  "exec": [
+   "replaceZero(nodep);"
+  ]
+ },
+ {
+  "ty": "LtN",
+  "n": 0,
+  "node": "AstLtN",
+  "com": "// TREEOP (\"AstLtN    {operandsSameTree($lhsp,,$rhsp)}\",   \"replaceZero(nodep)\")",
+  "cond": "m_doNConst && operandsSameTree(nodep->lhsp(),nodep->rhsp())",
+  "exec": [
+   "replaceZero(nodep);"
+  ]
+ },
+ {
+  "ty": "LtS",
+  "n": 0,
+  "node": "AstLtS",
+  "com": "// TREEOP (\"AstLtS  {!$lhsp.castConst,$rhsp.castConst}\",       \"AstGtS {$rhsp,$lhsp}\")",
+  "cond": "m_doNConst && !VN_IS(nodep->lhsp(),Const) && VN_IS(nodep->rhsp(),Const)",
+  "exec": [
+   "AstNodeExpr* arg1p = nodep->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = nodep->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstGtS(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "LtS",
+  "n": 1,
+  "node": "AstLtS",
+  "com": "// TREEOP (\"AstLtS    {operandsSameTree($lhsp,,$rhsp)}\",   \"replaceZero(nodep)\")",
+  "cond": "m_doNConst && operandsSameTree(nodep->lhsp(),nodep->rhsp())",
+  "exec": [
+   "replaceZero(nodep);"
+  ]
+ },
+ {
+  "ty": "Lte",
+  "n": 0,
+  "node": "AstLte",
+  "com": "// TREEOP (\"AstLte  {!$lhsp.castConst,$rhsp.castConst}\",       \"AstGte {$rhsp,$lhsp}\")",
+  "cond": "m_doNConst && !VN_IS(nodep->lhsp(),Const) && VN_IS(nodep->rhsp(),Const)",
+  "exec": [
+   "AstNodeExpr* arg1p = nodep->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = nodep->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstGte(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "Lte",
+  "n": 1,
+  "node": "AstLte",
+  "com": "// TREEOP1(\"AstLte  {$lhsp.isZero, $rhsp}\",            \"replaceNumSigned(nodep,1)\")",
+  "cond": "m_doNConst && nodep->lhsp()->isZero()",
+  "exec": [
+   "replaceNumSigned(nodep,1);"
+  ]
+ },
+ {
+  "ty": "Lte",
+  "n": 2,
+  "node": "AstLte",
+  "com": "// TREEOP1(\"AstLte  {$lhsp, $rhsp.isAllOnes, $lhsp->width()==$rhsp->width()}\",  \"replaceNumLimited(nodep,1)\")",
+  "cond": "m_doNConst && nodep->rhsp()->isAllOnes() && nodep->lhsp()->width()==nodep->rhsp()->width()",
+  "exec": [
+   "replaceNumLimited(nodep,1);"
+  ]
+ },
+ {
+  "ty": "Lte",
+  "n": 3,
+  "node": "AstLte",
+  "com": "// TREEOPV(\"AstLte   {$rhsp.castExtend,operandBiExtendConstShrink(nodep)}\",    \"DONE\")",
+  "cond": "m_doV && VN_IS(nodep->rhsp(),Extend) && operandBiExtendConstShrink(nodep)",
+  "exec": []
+ },
+ {
+  "ty": "Lte",
+  "n": 4,
+  "node": "AstLte",
+  "com": "// TREEOPV(\"AstLte   {$rhsp.castExtend,operandBiExtendConstOver(nodep)}\",      \"replaceZero(nodep)\")",
+  "cond": "m_doV && VN_IS(nodep->rhsp(),Extend) && operandBiExtendConstOver(nodep)",
+  "exec": [
+   "replaceZero(nodep);"
+  ]
+ },
+ {
+  "ty": "Lte",
+  "n": 5,
+  "node": "AstLte",
+  "com": "// TREEOP (\"AstLte    {operandsSameTree($lhsp,,$rhsp)}\",   \"replaceNum(nodep,1)\")",
+  "cond": "m_doNConst && operandsSameTree(nodep->lhsp(),nodep->rhsp())",
+  "exec": [
+   "replaceNum(nodep,1);"
+  ]
+ },
+ {
+  "ty": "Lte",
+  "n": 6,
+  "node": "AstLte",
+  "com": "// TREEOPV(\"AstLte   {$lhsp->width()==$rhsp->width(), $rhsp.isAllOnes}\", \"replaceNum(nodep,1)\")",
+  "cond": "m_doV && nodep->lhsp()->width()==nodep->rhsp()->width() && nodep->rhsp()->isAllOnes()",
+  "exec": [
+   "replaceNum(nodep,1);"
+  ]
+ },
+ {
+  "ty": "LteN",
+  "n": 0,
+  "node": "AstLteN",
+  "com": "// TREEOP (\"AstLteN   {operandsSameTree($lhsp,,$rhsp)}\",   \"replaceNum(nodep,1)\")",
+  "cond": "m_doNConst && operandsSameTree(nodep->lhsp(),nodep->rhsp())",
+  "exec": [
+   "replaceNum(nodep,1);"
+  ]
+ },
+ {
+  "ty": "LteS",
+  "n": 0,
+  "node": "AstLteS",
+  "com": "// TREEOP (\"AstLteS {!$lhsp.castConst,$rhsp.castConst}\",       \"AstGteS{$rhsp,$lhsp}\")",
+  "cond": "m_doNConst && !VN_IS(nodep->lhsp(),Const) && VN_IS(nodep->rhsp(),Const)",
+  "exec": [
+   "AstNodeExpr* arg1p = nodep->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = nodep->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstGteS(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "LteS",
+  "n": 1,
+  "node": "AstLteS",
+  "com": "// TREEOP (\"AstLteS   {operandsSameTree($lhsp,,$rhsp)}\",   \"replaceNum(nodep,1)\")",
+  "cond": "m_doNConst && operandsSameTree(nodep->lhsp(),nodep->rhsp())",
+  "exec": [
+   "replaceNum(nodep,1);"
+  ]
+ },
+ {
+  "ty": "ModDiv",
+  "n": 0,
+  "node": "AstModDiv",
+  "com": "// TREEOP (\"AstModDiv{$lhsp, operandIsPowTwo($rhsp)}\", \"replaceModAnd(nodep)\")",
+  "cond": "m_doNConst && operandIsPowTwo(nodep->rhsp())",
+  "exec": [
+   "replaceModAnd(nodep);"
+  ]
+ },
+ {
+  "ty": "Mul",
+  "n": 0,
+  "node": "AstMul",
+  "com": "// TREEOP (\"AstMul   {$lhsp.isZero, $rhsp}\",   \"replaceValChkPure(nodep, 0)\")",
+  "cond": "m_doNConst && nodep->lhsp()->isZero()",
+  "exec": [
+   "replaceValChkPure(nodep, 0);"
+  ]
+ },
+ {
+  "ty": "Mul",
+  "n": 1,
+  "node": "AstMul",
+  "com": "// TREEOP (\"AstMul   {$lhsp, $rhsp.isZero}\",   \"replaceValChkPure(nodep, 0)\")",
+  "cond": "m_doNConst && nodep->rhsp()->isZero()",
+  "exec": [
+   "replaceValChkPure(nodep, 0);"
+  ]
+ },
+ {
+  "ty": "Mul",
+  "n": 2,
+  "node": "AstMul",
+  "com": "// TREEOP (\"AstMul   {$lhsp.isOne, $rhsp}\",    \"replaceWRhs(nodep)\")",
+  "cond": "m_doNConst && nodep->lhsp()->isOne()",
+  "exec": [
+   "replaceWRhs(nodep);"
+  ]
+ },
+ {
+  "ty": "Mul",
+  "n": 3,
+  "node": "AstMul",
+  "com": "// TREEOP (\"AstMul   {operandIsPowTwo($lhsp), operandsSameWidth($lhsp,,$rhsp)}\", \"replaceMulShift(nodep)\")",
+  "cond": "m_doNConst && operandIsPowTwo(nodep->lhsp()) && operandsSameWidth(nodep->lhsp(),nodep->rhsp())",
+  "exec": [
+   "replaceMulShift(nodep);"
+  ]
+ },
+ {
+  "ty": "MulS",
+  "n": 0,
+  "node": "AstMulS",
+  "com": "// TREEOP (\"AstMulS  {$lhsp.isZero, $rhsp}\",   \"replaceValChkPure(nodep, 0)\")",
+  "cond": "m_doNConst && nodep->lhsp()->isZero()",
+  "exec": [
+   "replaceValChkPure(nodep, 0);"
+  ]
+ },
+ {
+  "ty": "MulS",
+  "n": 1,
+  "node": "AstMulS",
+  "com": "// TREEOP (\"AstMulS  {$lhsp, $rhsp.isZero}\",   \"replaceValChkPure(nodep, 0)\")",
+  "cond": "m_doNConst && nodep->rhsp()->isZero()",
+  "exec": [
+   "replaceValChkPure(nodep, 0);"
+  ]
+ },
+ {
+  "ty": "MulS",
+  "n": 2,
+  "node": "AstMulS",
+  "com": "// TREEOP (\"AstMulS  {$lhsp.isOne, $rhsp}\",    \"replaceWRhs(nodep)\")",
+  "cond": "m_doNConst && nodep->lhsp()->isOne()",
+  "exec": [
+   "replaceWRhs(nodep);"
+  ]
+ },
+ {
+  "ty": "Neq",
+  "n": 0,
+  "node": "AstNeq",
+  "com": "// TREEOPV(\"AstNeq   {$rhsp.castExtend,operandBiExtendConstShrink(nodep)}\",    \"DONE\")",
+  "cond": "m_doV && VN_IS(nodep->rhsp(),Extend) && operandBiExtendConstShrink(nodep)",
+  "exec": []
+ },
+ {
+  "ty": "Neq",
+  "n": 1,
+  "node": "AstNeq",
+  "com": "// TREEOPV(\"AstNeq   {$rhsp.castExtend,operandBiExtendConstOver(nodep)}\",      \"replaceNum(nodep,1)\")",
+  "cond": "m_doV && VN_IS(nodep->rhsp(),Extend) && operandBiExtendConstOver(nodep)",
+  "exec": [
+   "replaceNum(nodep,1);"
+  ]
+ },
+ {
+  "ty": "Neq",
+  "n": 2,
+  "node": "AstNeq",
+  "com": "// TREEOP (\"AstNeq    {operandsSameTree($lhsp,,$rhsp)}\",   \"replaceZero(nodep)\")",
+  "cond": "m_doNConst && operandsSameTree(nodep->lhsp(),nodep->rhsp())",
+  "exec": [
+   "replaceZero(nodep);"
+  ]
+ },
+ {
+  "ty": "Neq",
+  "n": 3,
+  "node": "AstNeq",
+  "com": "// TREEOPV(\"AstNeq   {$rhsp.width1, $lhsp.isZero,    $rhsp}\",  \"replaceWRhs(nodep)\")",
+  "cond": "m_doV && nodep->rhsp()->width1() && nodep->lhsp()->isZero()",
+  "exec": [
+   "replaceWRhs(nodep);"
+  ]
+ },
+ {
+  "ty": "Neq",
+  "n": 4,
+  "node": "AstNeq",
+  "com": "// TREEOPV(\"AstNeq   {$lhsp.width1, $lhsp, $rhsp.isZero}\",     \"replaceWLhs(nodep)\")",
+  "cond": "m_doV && nodep->lhsp()->width1() && nodep->rhsp()->isZero()",
+  "exec": [
+   "replaceWLhs(nodep);"
+  ]
+ },
+ {
+  "ty": "Neq",
+  "n": 5,
+  "node": "AstNeq",
+  "com": "// TREEOPV(\"AstNeq   {$rhsp.width1, $lhsp.isAllOnes, $rhsp}\",  \"AstNot{$rhsp}\")",
+  "cond": "m_doV && nodep->rhsp()->width1() && nodep->lhsp()->isAllOnes()",
+  "exec": [
+   "AstNodeExpr* arg1p = nodep->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstNot(nodep->fileline(), arg1p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "Neq",
+  "n": 6,
+  "node": "AstNeq",
+  "com": "// TREEOPV(\"AstNeq   {$lhsp.width1, $lhsp, $rhsp.isAllOnes}\",  \"AstNot{$lhsp}\")",
+  "cond": "m_doV && nodep->lhsp()->width1() && nodep->rhsp()->isAllOnes()",
+  "exec": [
+   "AstNodeExpr* arg1p = nodep->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstNot(nodep->fileline(), arg1p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "NeqCase",
+  "n": 0,
+  "node": "AstNeqCase",
+  "com": "// TREEOP (\"AstNeqCase{operandsSameTree($lhsp,,$rhsp)}\",   \"replaceZero(nodep)\")",
+  "cond": "m_doNConst && operandsSameTree(nodep->lhsp(),nodep->rhsp())",
+  "exec": [
+   "replaceZero(nodep);"
+  ]
+ },
+ {
+  "ty": "NeqN",
+  "n": 0,
+  "node": "AstNeqN",
+  "com": "// TREEOP (\"AstNeqN   {operandsSameTree($lhsp,,$rhsp)}\",   \"replaceZero(nodep)\")",
+  "cond": "m_doNConst && operandsSameTree(nodep->lhsp(),nodep->rhsp())",
+  "exec": [
+   "replaceZero(nodep);"
+  ]
+ },
+ {
+  "ty": "NeqWild",
+  "n": 0,
+  "node": "AstNeqWild",
+  "com": "// TREEOP (\"AstNeqWild{operandsSameTree($lhsp,,$rhsp)}\",   \"replaceZero(nodep)\")",
+  "cond": "m_doNConst && operandsSameTree(nodep->lhsp(),nodep->rhsp())",
+  "exec": [
+   "replaceZero(nodep);"
+  ]
+ },
+ {
+  "ty": "NodeBiCom",
+  "n": 0,
+  "node": "AstNodeBiCom",
+  "com": "// TREEOP (\"AstNodeBiCom{!$lhsp.castConst, $rhsp.castConst}\",  \"swapSides(nodep)\")",
+  "cond": "m_doNConst && !VN_IS(nodep->lhsp(),Const) && VN_IS(nodep->rhsp(),Const)",
+  "exec": [
+   "swapSides(nodep);"
+  ]
+ },
+ {
+  "ty": "NodeBiComAsv",
+  "n": 0,
+  "node": "AstNodeBiComAsv",
+  "com": "// TREEOP (\"AstNodeBiComAsv{operandAsvConst(nodep)}\",  \"replaceAsv(nodep)\")",
+  "cond": "m_doNConst && operandAsvConst(nodep)",
+  "exec": [
+   "replaceAsv(nodep);"
+  ]
+ },
+ {
+  "ty": "NodeBiComAsv",
+  "n": 1,
+  "node": "AstNodeBiComAsv",
+  "com": "// TREEOP (\"AstNodeBiComAsv{operandAsvSame(nodep)}\",   \"replaceAsv(nodep)\")",
+  "cond": "m_doNConst && operandAsvSame(nodep)",
+  "exec": [
+   "replaceAsv(nodep);"
+  ]
+ },
+ {
+  "ty": "NodeBiComAsv",
+  "n": 2,
+  "node": "AstNodeBiComAsv",
+  "com": "// TREEOP (\"AstNodeBiComAsv{operandAsvLUp(nodep)}\",    \"replaceAsvLUp(nodep)\")",
+  "cond": "m_doNConst && operandAsvLUp(nodep)",
+  "exec": [
+   "replaceAsvLUp(nodep);"
+  ]
+ },
+ {
+  "ty": "NodeBiComAsv",
+  "n": 3,
+  "node": "AstNodeBiComAsv",
+  "com": "// TREEOP (\"AstNodeBiComAsv{operandAsvRUp(nodep)}\",    \"replaceAsvRUp(nodep)\")",
+  "cond": "m_doNConst && operandAsvRUp(nodep)",
+  "exec": [
+   "replaceAsvRUp(nodep);"
+  ]
+ },
+ {
+  "ty": "NodeBiop",
+  "n": 0,
+  "node": "AstNodeBiop",
+  "com": "// TREEOPA(\"AstNodeBiop {$lhsp.castConst, $rhsp.castConst, nodep->isPredictOptimizable()}\",  \"replaceConst(nodep)\")",
+  "cond": "VN_IS(nodep->lhsp(),Const) && VN_IS(nodep->rhsp(),Const) && nodep->isPredictOptimizable()",
+  "exec": [
+   "replaceConst(nodep);"
+  ]
+ },
+ {
+  "ty": "NodeQuadop",
+  "n": 0,
+  "node": "AstNodeQuadop",
+  "com": "// TREEOPA(\"AstNodeQuadop{$lhsp.castConst, $rhsp.castConst, $thsp.castConst, $fhsp.castConst}\",  \"replaceConst(nodep)\")",
+  "cond": "VN_IS(nodep->lhsp(),Const) && VN_IS(nodep->rhsp(),Const) && VN_IS(nodep->thsp(),Const) && VN_IS(nodep->fhsp(),Const)",
+  "exec": [
+   "replaceConst(nodep);"
+  ]
+ },
+ {
+  "ty": "NodeUniop",
+  "n": 0,
+  "node": "AstNodeUniop",
+  "com": "// TREEOPA(\"AstNodeUniop{$lhsp.castConst, nodep->isPredictOptimizable()}\",  \"replaceConst(nodep)\")",
+  "cond": "VN_IS(nodep->lhsp(),Const) && nodep->isPredictOptimizable()",
+  "exec": [
+   "replaceConst(nodep);"
+  ]
+ },
+ {
+  "ty": "Not",
+  "n": 0,
+  "node": "AstNot",
+  "com": "// TREEOP (\"AstNot   {$lhsp.castNot,  $lhsp->width()==VN_AS($lhsp,,Not)->lhsp()->width()}\", \"replaceWChild(nodep, $lhsp->castNot()->lhsp())\")",
+  "cond": "m_doNConst && VN_IS(nodep->lhsp(),Not) && nodep->lhsp()->width()==VN_AS(nodep->lhsp(),Not)->lhsp()->width()",
+  "exec": [
+   "replaceWChild(nodep, VN_CAST(nodep->lhsp(),Not)->lhsp());"
+  ]
+ },
+ {
+  "ty": "Not",
+  "n": 1,
+  "node": "AstNot",
+  "com": "// TREEOPV(\"AstNot   {$lhsp.castEqCase, $lhsp.width1}\",\"AstNeqCase{$lhsp->castEqCase()->lhsp(),$lhsp->castEqCase()->rhsp()}\")",
+  "cond": "m_doV && VN_IS(nodep->lhsp(),EqCase) && nodep->lhsp()->width1()",
+  "exec": [
+   "AstNodeExpr* arg1p = VN_CAST(nodep->lhsp(),EqCase)->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = VN_CAST(nodep->lhsp(),EqCase)->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstNeqCase(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "Not",
+  "n": 2,
+  "node": "AstNot",
+  "com": "// TREEOPV(\"AstNot   {$lhsp.castNeqCase, $lhsp.width1}\",\"AstEqCase{$lhsp->castNeqCase()->lhsp(),$lhsp->castNeqCase()->rhsp()}\")",
+  "cond": "m_doV && VN_IS(nodep->lhsp(),NeqCase) && nodep->lhsp()->width1()",
+  "exec": [
+   "AstNodeExpr* arg1p = VN_CAST(nodep->lhsp(),NeqCase)->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = VN_CAST(nodep->lhsp(),NeqCase)->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstEqCase(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "Not",
+  "n": 3,
+  "node": "AstNot",
+  "com": "// TREEOPV(\"AstNot   {$lhsp.castEqWild, $lhsp.width1}\",\"AstNeqWild{$lhsp->castEqWild()->lhsp(),$lhsp->castEqWild()->rhsp()}\")",
+  "cond": "m_doV && VN_IS(nodep->lhsp(),EqWild) && nodep->lhsp()->width1()",
+  "exec": [
+   "AstNodeExpr* arg1p = VN_CAST(nodep->lhsp(),EqWild)->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = VN_CAST(nodep->lhsp(),EqWild)->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstNeqWild(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "Not",
+  "n": 4,
+  "node": "AstNot",
+  "com": "// TREEOPV(\"AstNot   {$lhsp.castNeqWild, $lhsp.width1}\",\"AstEqWild{$lhsp->castNeqWild()->lhsp(),$lhsp->castNeqWild()->rhsp()}\")",
+  "cond": "m_doV && VN_IS(nodep->lhsp(),NeqWild) && nodep->lhsp()->width1()",
+  "exec": [
+   "AstNodeExpr* arg1p = VN_CAST(nodep->lhsp(),NeqWild)->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = VN_CAST(nodep->lhsp(),NeqWild)->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstEqWild(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "Not",
+  "n": 5,
+  "node": "AstNot",
+  "com": "// TREEOPV(\"AstNot   {$lhsp.castEq, $lhsp.width1}\",    \"AstNeq {$lhsp->castEq()->lhsp(),$lhsp->castEq()->rhsp()}\")",
+  "cond": "m_doV && VN_IS(nodep->lhsp(),Eq) && nodep->lhsp()->width1()",
+  "exec": [
+   "AstNodeExpr* arg1p = VN_CAST(nodep->lhsp(),Eq)->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = VN_CAST(nodep->lhsp(),Eq)->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstNeq(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "Not",
+  "n": 6,
+  "node": "AstNot",
+  "com": "// TREEOPV(\"AstNot   {$lhsp.castNeq, $lhsp.width1}\",   \"AstEq  {$lhsp->castNeq()->lhsp(),$lhsp->castNeq()->rhsp()}\")",
+  "cond": "m_doV && VN_IS(nodep->lhsp(),Neq) && nodep->lhsp()->width1()",
+  "exec": [
+   "AstNodeExpr* arg1p = VN_CAST(nodep->lhsp(),Neq)->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = VN_CAST(nodep->lhsp(),Neq)->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstEq(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "Not",
+  "n": 7,
+  "node": "AstNot",
+  "com": "// TREEOPV(\"AstNot   {$lhsp.castLt, $lhsp.width1}\",    \"AstGte {$lhsp->castLt()->lhsp(),$lhsp->castLt()->rhsp()}\")",
+  "cond": "m_doV && VN_IS(nodep->lhsp(),Lt) && nodep->lhsp()->width1()",
+  "exec": [
+   "AstNodeExpr* arg1p = VN_CAST(nodep->lhsp(),Lt)->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = VN_CAST(nodep->lhsp(),Lt)->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstGte(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "Not",
+  "n": 8,
+  "node": "AstNot",
+  "com": "// TREEOPV(\"AstNot   {$lhsp.castLtS, $lhsp.width1}\",   \"AstGteS{$lhsp->castLtS()->lhsp(),$lhsp->castLtS()->rhsp()}\")",
+  "cond": "m_doV && VN_IS(nodep->lhsp(),LtS) && nodep->lhsp()->width1()",
+  "exec": [
+   "AstNodeExpr* arg1p = VN_CAST(nodep->lhsp(),LtS)->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = VN_CAST(nodep->lhsp(),LtS)->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstGteS(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "Not",
+  "n": 9,
+  "node": "AstNot",
+  "com": "// TREEOPV(\"AstNot   {$lhsp.castLte, $lhsp.width1}\",   \"AstGt  {$lhsp->castLte()->lhsp(),$lhsp->castLte()->rhsp()}\")",
+  "cond": "m_doV && VN_IS(nodep->lhsp(),Lte) && nodep->lhsp()->width1()",
+  "exec": [
+   "AstNodeExpr* arg1p = VN_CAST(nodep->lhsp(),Lte)->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = VN_CAST(nodep->lhsp(),Lte)->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstGt(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "Not",
+  "n": 10,
+  "node": "AstNot",
+  "com": "// TREEOPV(\"AstNot   {$lhsp.castLteS, $lhsp.width1}\",  \"AstGtS {$lhsp->castLteS()->lhsp(),$lhsp->castLteS()->rhsp()}\")",
+  "cond": "m_doV && VN_IS(nodep->lhsp(),LteS) && nodep->lhsp()->width1()",
+  "exec": [
+   "AstNodeExpr* arg1p = VN_CAST(nodep->lhsp(),LteS)->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = VN_CAST(nodep->lhsp(),LteS)->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstGtS(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "Not",
+  "n": 11,
+  "node": "AstNot",
+  "com": "// TREEOPV(\"AstNot   {$lhsp.castGt, $lhsp.width1}\",    \"AstLte {$lhsp->castGt()->lhsp(),$lhsp->castGt()->rhsp()}\")",
+  "cond": "m_doV && VN_IS(nodep->lhsp(),Gt) && nodep->lhsp()->width1()",
+  "exec": [
+   "AstNodeExpr* arg1p = VN_CAST(nodep->lhsp(),Gt)->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = VN_CAST(nodep->lhsp(),Gt)->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstLte(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "Not",
+  "n": 12,
+  "node": "AstNot",
+  "com": "// TREEOPV(\"AstNot   {$lhsp.castGtS, $lhsp.width1}\",   \"AstLteS{$lhsp->castGtS()->lhsp(),$lhsp->castGtS()->rhsp()}\")",
+  "cond": "m_doV && VN_IS(nodep->lhsp(),GtS) && nodep->lhsp()->width1()",
+  "exec": [
+   "AstNodeExpr* arg1p = VN_CAST(nodep->lhsp(),GtS)->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = VN_CAST(nodep->lhsp(),GtS)->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstLteS(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "Not",
+  "n": 13,
+  "node": "AstNot",
+  "com": "// TREEOPV(\"AstNot   {$lhsp.castGte, $lhsp.width1}\",   \"AstLt  {$lhsp->castGte()->lhsp(),$lhsp->castGte()->rhsp()}\")",
+  "cond": "m_doV && VN_IS(nodep->lhsp(),Gte) && nodep->lhsp()->width1()",
+  "exec": [
+   "AstNodeExpr* arg1p = VN_CAST(nodep->lhsp(),Gte)->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = VN_CAST(nodep->lhsp(),Gte)->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstLt(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "Not",
+  "n": 14,
+  "node": "AstNot",
+  "com": "// TREEOPV(\"AstNot   {$lhsp.castGteS, $lhsp.width1}\",  \"AstLtS {$lhsp->castGteS()->lhsp(),$lhsp->castGteS()->rhsp()}\")",
+  "cond": "m_doV && VN_IS(nodep->lhsp(),GteS) && nodep->lhsp()->width1()",
+  "exec": [
+   "AstNodeExpr* arg1p = VN_CAST(nodep->lhsp(),GteS)->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = VN_CAST(nodep->lhsp(),GteS)->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstLtS(nodep->fileline(), arg1p, arg2p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "OneHot",
+  "n": 0,
+  "node": "AstOneHot",
+  "com": "// TREEOPV(\"AstOneHot{$lhsp.width1}\",          \"replaceWLhs(nodep)\")",
+  "cond": "m_doV && nodep->lhsp()->width1()",
+  "exec": [
+   "replaceWLhs(nodep);"
+  ]
+ },
+ {
+  "ty": "OneHot0",
+  "n": 0,
+  "node": "AstOneHot0",
+  "com": "// TREEOPV(\"AstOneHot0{$lhsp.width1}\",         \"replaceNum(nodep,1)\")",
+  "cond": "m_doV && nodep->lhsp()->width1()",
+  "exec": [
+   "replaceNum(nodep,1);"
+  ]
+ },
+ {
+  "ty": "Or",
+  "n": 0,
+  "node": "AstOr",
+  "com": "// TREEOP (\"AstOr    {$lhsp.isZero, $rhsp}\",   \"replaceWRhs(nodep)\")",
+  "cond": "m_doNConst && nodep->lhsp()->isZero()",
+  "exec": [
+   "replaceWRhs(nodep);"
+  ]
+ },
+ {
+  "ty": "Or",
+  "n": 1,
+  "node": "AstOr",
+  "com": "// TREEOP (\"AstOr    {$lhsp, $rhsp.isZero}\",   \"replaceWLhs(nodep)\")",
+  "cond": "m_doNConst && nodep->rhsp()->isZero()",
+  "exec": [
+   "replaceWLhs(nodep);"
+  ]
+ },
+ {
+  "ty": "Or",
+  "n": 2,
+  "node": "AstOr",
+  "com": "// TREEOP (\"AstOr    {$lhsp.isAllOnes, $rhsp, $rhsp.isPure}\",        \"replaceWLhs(nodep)\")",
+  "cond": "m_doNConst && nodep->lhsp()->isAllOnes() && nodep->rhsp()->isPure()",
+  "exec": [
+   "replaceWLhs(nodep);"
+  ]
+ },
+ {
+  "ty": "Or",
+  "n": 3,
+  "node": "AstOr",
+  "com": "// TREEOP (\"AstOr    {$lhsp, $rhsp.isAllOnes, $lhsp.isPure}\",        \"replaceWRhs(nodep)\")",
+  "cond": "m_doNConst && nodep->rhsp()->isAllOnes() && nodep->lhsp()->isPure()",
+  "exec": [
+   "replaceWRhs(nodep);"
+  ]
+ },
+ {
+  "ty": "Or",
+  "n": 4,
+  "node": "AstOr",
+  "com": "// TREEOP (\"AstOr     {operandsSameTree($lhsp,,$rhsp)}\",   \"replaceWLhs(nodep)\")",
+  "cond": "m_doNConst && operandsSameTree(nodep->lhsp(),nodep->rhsp())",
+  "exec": [
+   "replaceWLhs(nodep);"
+  ]
+ },
+ {
+  "ty": "Or",
+  "n": 5,
+  "node": "AstOr",
+  "com": "// TREEOP (\"AstOr  {$lhsp.castAnd,$rhsp.castAnd,operandAndOrSame(nodep)}\", \"replaceAndOr(nodep)\")",
+  "cond": "m_doNConst && VN_IS(nodep->lhsp(),And) && VN_IS(nodep->rhsp(),And) && operandAndOrSame(nodep)",
+  "exec": [
+   "replaceAndOr(nodep);"
+  ]
+ },
+ {
+  "ty": "Or",
+  "n": 6,
+  "node": "AstOr",
+  "com": "// TREEOP (\"AstOr  {matchOrAndNot(nodep)}\",            \"DONE\")",
+  "cond": "m_doNConst && matchOrAndNot(nodep)",
+  "exec": []
+ },
+ {
+  "ty": "Or",
+  "n": 7,
+  "node": "AstOr",
+  "com": "// TREEOP (\"AstOr  {operandShiftSame(nodep)}\",         \"replaceShiftSame(nodep)\")",
+  "cond": "m_doNConst && operandShiftSame(nodep)",
+  "exec": [
+   "replaceShiftSame(nodep);"
+  ]
+ },
+ {
+  "ty": "Or",
+  "n": 8,
+  "node": "AstOr",
+  "com": "// TREEOPC(\"AstOr  {matchBitOpTree(nodep)}\", \"DONE\")",
+  "cond": "m_doCpp && matchBitOpTree(nodep)",
+  "exec": []
+ },
+ {
+  "ty": "Past",
+  "n": 0,
+  "node": "AstPast",
+  "com": "// TREEOPV(\"AstPast{$exprp.castConst, !$ticksp}\", \"replaceWChild(nodep, nodep->exprp())\")",
+  "cond": "m_doV && VN_IS(nodep->exprp(),Const) && !nodep->ticksp()",
+  "exec": [
+   "replaceWChild(nodep, nodep->exprp());"
+  ]
+ },
+ {
+  "ty": "Pow",
+  "n": 0,
+  "node": "AstPow",
+  "com": "// TREEOP (\"AstPow   {$rhsp.isZero}\",          \"replaceNum(nodep, 1)\")",
+  "cond": "m_doNConst && nodep->rhsp()->isZero()",
+  "exec": [
+   "replaceNum(nodep, 1);"
+  ]
+ },
+ {
+  "ty": "Pow",
+  "n": 1,
+  "node": "AstPow",
+  "com": "// TREEOP (\"AstPow   {operandIsTwo($lhsp), !$rhsp.isZero}\",    \"replacePowShift(nodep)\")",
+  "cond": "m_doNConst && operandIsTwo(nodep->lhsp()) && !nodep->rhsp()->isZero()",
+  "exec": [
+   "replacePowShift(nodep);"
+  ]
+ },
+ {
+  "ty": "PowSS",
+  "n": 0,
+  "node": "AstPowSS",
+  "com": "// TREEOP (\"AstPowSS {$rhsp.isZero}\",          \"replaceNum(nodep, 1)\")",
+  "cond": "m_doNConst && nodep->rhsp()->isZero()",
+  "exec": [
+   "replaceNum(nodep, 1);"
+  ]
+ },
+ {
+  "ty": "PowSU",
+  "n": 0,
+  "node": "AstPowSU",
+  "com": "// TREEOP (\"AstPowSU {$rhsp.isZero}\",          \"replaceNum(nodep, 1)\")",
+  "cond": "m_doNConst && nodep->rhsp()->isZero()",
+  "exec": [
+   "replaceNum(nodep, 1);"
+  ]
+ },
+ {
+  "ty": "PowSU",
+  "n": 1,
+  "node": "AstPowSU",
+  "com": "// TREEOP (\"AstPowSU {operandIsTwo($lhsp), !$rhsp.isZero}\",    \"replacePowShift(nodep)\")",
+  "cond": "m_doNConst && operandIsTwo(nodep->lhsp()) && !nodep->rhsp()->isZero()",
+  "exec": [
+   "replacePowShift(nodep);"
+  ]
+ },
+ {
+  "ty": "PowUS",
+  "n": 0,
+  "node": "AstPowUS",
+  "com": "// TREEOP (\"AstPowUS {$rhsp.isZero}\",          \"replaceNum(nodep, 1)\")",
+  "cond": "m_doNConst && nodep->rhsp()->isZero()",
+  "exec": [
+   "replaceNum(nodep, 1);"
+  ]
+ },
+ {
+  "ty": "PutcN",
+  "n": 0,
+  "node": "AstPutcN",
+  "com": "// TREEOPA(\"AstPutcN{$lhsp.castConst, $rhsp.castConst, $thsp.castConst}\",  \"replaceConst(nodep)\")",
+  "cond": "VN_IS(nodep->lhsp(),Const) && VN_IS(nodep->rhsp(),Const) && VN_IS(nodep->thsp(),Const)",
+  "exec": [
+   "replaceConst(nodep);"
+  ]
+ },
+ {
+  "ty": "RedAnd",
+  "n": 0,
+  "node": "AstRedAnd",
+  "com": "// TREEOPV(\"AstRedAnd{$lhsp, $lhsp.width1}\",   \"replaceWLhs(nodep)\")",
+  "cond": "m_doV && nodep->lhsp()->width1()",
+  "exec": [
+   "replaceWLhs(nodep);"
+  ]
+ },
+ {
+  "ty": "RedAnd",
+  "n": 1,
+  "node": "AstRedAnd",
+  "com": "// TREEOPV(\"AstRedAnd{$lhsp.castConcat}\",      \"AstAnd{AstRedAnd{$lhsp->castConcat()->lhsp()}, AstRedAnd{$lhsp->castConcat()->rhsp()}}\")",
+  "cond": "m_doV && VN_IS(nodep->lhsp(),Concat)",
+  "exec": [
+   "AstNodeExpr* arg1p = VN_CAST(nodep->lhsp(),Concat)->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = VN_CAST(nodep->lhsp(),Concat)->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstAnd(nodep->fileline(), new AstRedAnd(nodep->fileline(), arg1p), new AstRedAnd(nodep->fileline(), arg2p));",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "RedAnd",
+  "n": 2,
+  "node": "AstRedAnd",
+  "com": "// TREEOPV(\"AstRedAnd{$lhsp.castExtend, $lhsp->width() > VN_AS($lhsp,,Extend)->lhsp()->width()}\", \"replaceZero(nodep)\")",
+  "cond": "m_doV && VN_IS(nodep->lhsp(),Extend) && nodep->lhsp()->width() > VN_AS(nodep->lhsp(),Extend)->lhsp()->width()",
+  "exec": [
+   "replaceZero(nodep);"
+  ]
+ },
+ {
+  "ty": "RedOr",
+  "n": 0,
+  "node": "AstRedOr",
+  "com": "// TREEOPV(\"AstRedOr {$lhsp, $lhsp.width1}\",   \"replaceWLhs(nodep)\")",
+  "cond": "m_doV && nodep->lhsp()->width1()",
+  "exec": [
+   "replaceWLhs(nodep);"
+  ]
+ },
+ {
+  "ty": "RedOr",
+  "n": 1,
+  "node": "AstRedOr",
+  "com": "// TREEOPV(\"AstRedOr {$lhsp.castConcat}\",      \"AstOr {AstRedOr {$lhsp->castConcat()->lhsp()}, AstRedOr {$lhsp->castConcat()->rhsp()}}\")",
+  "cond": "m_doV && VN_IS(nodep->lhsp(),Concat)",
+  "exec": [
+   "AstNodeExpr* arg1p = VN_CAST(nodep->lhsp(),Concat)->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = VN_CAST(nodep->lhsp(),Concat)->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstOr(nodep->fileline(), new AstRedOr(nodep->fileline(), arg1p), new AstRedOr(nodep->fileline(), arg2p));",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "RedOr",
+  "n": 2,
+  "node": "AstRedOr",
+  "com": "// TREEOPV(\"AstRedOr {$lhsp.castExtend}\",      \"AstRedOr {$lhsp->castExtend()->lhsp()}\")",
+  "cond": "m_doV && VN_IS(nodep->lhsp(),Extend)",
+  "exec": [
+   "AstNodeExpr* arg1p = VN_CAST(nodep->lhsp(),Extend)->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstRedOr(nodep->fileline(), arg1p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "RedXor",
+  "n": 0,
+  "node": "AstRedXor",
+  "com": "// TREEOPV(\"AstRedXor{$lhsp, $lhsp.width1}\",   \"replaceWLhs(nodep)\")",
+  "cond": "m_doV && nodep->lhsp()->width1()",
+  "exec": [
+   "replaceWLhs(nodep);"
+  ]
+ },
+ {
+  "ty": "RedXor",
+  "n": 1,
+  "node": "AstRedXor",
+  "com": "// TREEOPV(\"AstRedXor{$lhsp.castConcat}\",      \"AstXor{AstRedXor{$lhsp->castConcat()->lhsp()}, AstRedXor{$lhsp->castConcat()->rhsp()}}\")",
+  "cond": "m_doV && VN_IS(nodep->lhsp(),Concat)",
+  "exec": [
+   "AstNodeExpr* arg1p = VN_CAST(nodep->lhsp(),Concat)->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = VN_CAST(nodep->lhsp(),Concat)->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstXor(nodep->fileline(), new AstRedXor(nodep->fileline(), arg1p), new AstRedXor(nodep->fileline(), arg2p));",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "RedXor",
+  "n": 2,
+  "node": "AstRedXor",
+  "com": "// TREEOPV(\"AstRedXor{$lhsp.castExtend}\",      \"AstRedXor{$lhsp->castExtend()->lhsp()}\")",
+  "cond": "m_doV && VN_IS(nodep->lhsp(),Extend)",
+  "exec": [
+   "AstNodeExpr* arg1p = VN_CAST(nodep->lhsp(),Extend)->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstRedXor(nodep->fileline(), arg1p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "RedXor",
+  "n": 3,
+  "node": "AstRedXor",
+  "com": "// TREEOP (\"AstRedXor{$lhsp.castXor, VN_IS(VN_AS($lhsp,,Xor)->lhsp(),,Const)}\", \"AstXor{AstRedXor{$lhsp->castXor()->lhsp()}, AstRedXor{$lhsp->castXor()->rhsp()}}\")",
+  "cond": "m_doNConst && VN_IS(nodep->lhsp(),Xor) && VN_IS(VN_AS(nodep->lhsp(),Xor)->lhsp(),Const)",
+  "exec": [
+   "AstNodeExpr* arg1p = VN_CAST(nodep->lhsp(),Xor)->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = VN_CAST(nodep->lhsp(),Xor)->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstXor(nodep->fileline(), new AstRedXor(nodep->fileline(), arg1p), new AstRedXor(nodep->fileline(), arg2p));",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "Replicate",
+  "n": 0,
+  "node": "AstReplicate",
+  "com": "// TREEOPV(\"AstReplicate{$srcp, $countp.isOne, $srcp->width()==nodep->width()}\", \"replaceWLhs(nodep)\")",
+  "cond": "m_doV && nodep->countp()->isOne() && nodep->srcp()->width()==nodep->width()",
+  "exec": [
+   "replaceWLhs(nodep);"
+  ]
+ },
+ {
+  "ty": "Replicate",
+  "n": 1,
+  "node": "AstReplicate",
+  "com": "// TREEOPV(\"AstReplicate{$srcp.castReplicate, operandRepRep(nodep)}\", \"DONE\")",
+  "cond": "m_doV && VN_IS(nodep->srcp(),Replicate) && operandRepRep(nodep)",
+  "exec": []
+ },
+ {
+  "ty": "ReplicateN",
+  "n": 0,
+  "node": "AstReplicateN",
+  "com": "// TREEOPV(\"AstReplicateN{$lhsp, $rhsp.isOne, $lhsp->width()==nodep->width()}\", \"replaceWLhs(nodep)\")",
+  "cond": "m_doV && nodep->rhsp()->isOne() && nodep->lhsp()->width()==nodep->width()",
+  "exec": [
+   "replaceWLhs(nodep);"
+  ]
+ },
+ {
+  "ty": "Sampled",
+  "n": 0,
+  "node": "AstSampled",
+  "com": "// TREEOPV(\"AstSampled{$exprp.castConst}\", \"replaceWChild(nodep, VN_AS(nodep->exprp(), NodeExpr))\")",
+  "cond": "m_doV && VN_IS(nodep->exprp(),Const)",
+  "exec": [
+   "replaceWChild(nodep, VN_AS(nodep->exprp(), NodeExpr));"
+  ]
+ },
+ {
+  "ty": "Sel",
+  "n": 0,
+  "node": "AstSel",
+  "com": "// TREEOP1(\"AstSel{warnSelect(nodep)}\",        \"NEVER\")",
+  "cond": "m_doNConst && warnSelect(nodep)",
+  "exec": [
+   "nodep->v3fatalSrc(\"Executing transform that was NEVERed\");"
+  ]
+ },
+ {
+  "ty": "Sel",
+  "n": 1,
+  "node": "AstSel",
+  "com": "// TREEOPV(\"AstSel{matchSelRand(nodep)}\",      \"DONE\")",
+  "cond": "m_doV && matchSelRand(nodep)",
+  "exec": []
+ },
+ {
+  "ty": "Sel",
+  "n": 2,
+  "node": "AstSel",
+  "com": "// TREEOPV(\"AstSel{operandSelExtend(nodep)}\",  \"DONE\")",
+  "cond": "m_doV && operandSelExtend(nodep)",
+  "exec": []
+ },
+ {
+  "ty": "Sel",
+  "n": 3,
+  "node": "AstSel",
+  "com": "// TREEOPV(\"AstSel{operandSelFull(nodep)}\",    \"replaceWChild(nodep, nodep->fromp())\")",
+  "cond": "m_doV && operandSelFull(nodep)",
+  "exec": [
+   "replaceWChild(nodep, nodep->fromp());"
+  ]
+ },
+ {
+  "ty": "Sel",
+  "n": 4,
+  "node": "AstSel",
+  "com": "// TREEOPV(\"AstSel{$fromp.castSel}\",           \"replaceSelSel(nodep)\")",
+  "cond": "m_doV && VN_IS(nodep->fromp(),Sel)",
+  "exec": [
+   "replaceSelSel(nodep);"
+  ]
+ },
+ {
+  "ty": "Sel",
+  "n": 5,
+  "node": "AstSel",
+  "com": "// TREEOPV(\"AstSel{$fromp.castAdd, operandSelBiLower(nodep)}\", \"DONE\")",
+  "cond": "m_doV && VN_IS(nodep->fromp(),Add) && operandSelBiLower(nodep)",
+  "exec": []
+ },
+ {
+  "ty": "Sel",
+  "n": 6,
+  "node": "AstSel",
+  "com": "// TREEOPV(\"AstSel{$fromp.castAnd, operandSelBiLower(nodep)}\", \"DONE\")",
+  "cond": "m_doV && VN_IS(nodep->fromp(),And) && operandSelBiLower(nodep)",
+  "exec": []
+ },
+ {
+  "ty": "Sel",
+  "n": 7,
+  "node": "AstSel",
+  "com": "// TREEOPV(\"AstSel{$fromp.castOr,  operandSelBiLower(nodep)}\", \"DONE\")",
+  "cond": "m_doV && VN_IS(nodep->fromp(),Or) && operandSelBiLower(nodep)",
+  "exec": []
+ },
+ {
+  "ty": "Sel",
+  "n": 8,
+  "node": "AstSel",
+  "com": "// TREEOPV(\"AstSel{$fromp.castSub, operandSelBiLower(nodep)}\", \"DONE\")",
+  "cond": "m_doV && VN_IS(nodep->fromp(),Sub) && operandSelBiLower(nodep)",
+  "exec": []
+ },
+ {
+  "ty": "Sel",
+  "n": 9,
+  "node": "AstSel",
+  "com": "// TREEOPV(\"AstSel{$fromp.castXor, operandSelBiLower(nodep)}\", \"DONE\")",
+  "cond": "m_doV && VN_IS(nodep->fromp(),Xor) && operandSelBiLower(nodep)",
+  "exec": []
+ },
+ {
+  "ty": "Sel",
+  "n": 10,
+  "node": "AstSel",
+  "com": "// TREEOPV(\"AstSel{$fromp.castShiftR, operandSelShiftLower(nodep)}\",   \"DONE\")",
+  "cond": "m_doV && VN_IS(nodep->fromp(),ShiftR) && operandSelShiftLower(nodep)",
+  "exec": []
+ },
+ {
+  "ty": "Sel",
+  "n": 11,
+  "node": "AstSel",
+  "com": "// TREEOPA(\"AstSel{$fromp.castConst, $lsbp.castConst, }\",   \"replaceConst(nodep)\")",
+  "cond": "VN_IS(nodep->fromp(),Const) && VN_IS(nodep->lsbp(),Const)",
+  "exec": [
+   "replaceConst(nodep);"
+  ]
+ },
+ {
+  "ty": "Sel",
+  "n": 12,
+  "node": "AstSel",
+  "com": "// TREEOPV(\"AstSel{$fromp.castConcat, $lsbp.castConst, }\",  \"replaceSelConcat(nodep)\")",
+  "cond": "m_doV && VN_IS(nodep->fromp(),Concat) && VN_IS(nodep->lsbp(),Const)",
+  "exec": [
+   "replaceSelConcat(nodep);"
+  ]
+ },
+ {
+  "ty": "Sel",
+  "n": 13,
+  "node": "AstSel",
+  "com": "// TREEOPV(\"AstSel{$fromp.castReplicate, $lsbp.castConst, operandSelReplicate(nodep) }\",    \"DONE\")",
+  "cond": "m_doV && VN_IS(nodep->fromp(),Replicate) && VN_IS(nodep->lsbp(),Const) && operandSelReplicate(nodep) ",
+  "exec": []
+ },
+ {
+  "ty": "Sel",
+  "n": 14,
+  "node": "AstSel",
+  "com": "// TREEOPV(\"AstSel{$fromp.castBufIf1}\",                \"replaceSelIntoBiop(nodep)\")",
+  "cond": "m_doV && VN_IS(nodep->fromp(),BufIf1)",
+  "exec": [
+   "replaceSelIntoBiop(nodep);"
+  ]
+ },
+ {
+  "ty": "Sel",
+  "n": 15,
+  "node": "AstSel",
+  "com": "// TREEOPV(\"AstSel{$fromp.castNot}\",                   \"replaceSelIntoUniop(nodep)\")",
+  "cond": "m_doV && VN_IS(nodep->fromp(),Not)",
+  "exec": [
+   "replaceSelIntoUniop(nodep);"
+  ]
+ },
+ {
+  "ty": "Sel",
+  "n": 16,
+  "node": "AstSel",
+  "com": "// TREEOPV(\"AstSel{$fromp.castAnd,$lsbp.castConst}\",   \"replaceSelIntoBiop(nodep)\")",
+  "cond": "m_doV && VN_IS(nodep->fromp(),And) && VN_IS(nodep->lsbp(),Const)",
+  "exec": [
+   "replaceSelIntoBiop(nodep);"
+  ]
+ },
+ {
+  "ty": "Sel",
+  "n": 17,
+  "node": "AstSel",
+  "com": "// TREEOPV(\"AstSel{$fromp.castOr,$lsbp.castConst}\",    \"replaceSelIntoBiop(nodep)\")",
+  "cond": "m_doV && VN_IS(nodep->fromp(),Or) && VN_IS(nodep->lsbp(),Const)",
+  "exec": [
+   "replaceSelIntoBiop(nodep);"
+  ]
+ },
+ {
+  "ty": "Sel",
+  "n": 18,
+  "node": "AstSel",
+  "com": "// TREEOPV(\"AstSel{$fromp.castXor,$lsbp.castConst}\",   \"replaceSelIntoBiop(nodep)\")",
+  "cond": "m_doV && VN_IS(nodep->fromp(),Xor) && VN_IS(nodep->lsbp(),Const)",
+  "exec": [
+   "replaceSelIntoBiop(nodep);"
+  ]
+ },
+ {
+  "ty": "ShiftL",
+  "n": 0,
+  "node": "AstShiftL",
+  "com": "// TREEOP (\"AstShiftL    {$lhsp.isZero, $rhsp}\",  \"replaceValChkPure(nodep, 0)\")",
+  "cond": "m_doNConst && nodep->lhsp()->isZero()",
+  "exec": [
+   "replaceValChkPure(nodep, 0);"
+  ]
+ },
+ {
+  "ty": "ShiftL",
+  "n": 1,
+  "node": "AstShiftL",
+  "com": "// TREEOP (\"AstShiftL    {$lhsp, $rhsp.isZero}\",  \"replaceWLhs(nodep)\")",
+  "cond": "m_doNConst && nodep->rhsp()->isZero()",
+  "exec": [
+   "replaceWLhs(nodep);"
+  ]
+ },
+ {
+  "ty": "ShiftL",
+  "n": 2,
+  "node": "AstShiftL",
+  "com": "// TREEOP (\"AstShiftL   {operandHugeShiftL(nodep)}\",   \"replaceZero(nodep)\")",
+  "cond": "m_doNConst && operandHugeShiftL(nodep)",
+  "exec": [
+   "replaceZero(nodep);"
+  ]
+ },
+ {
+  "ty": "ShiftL",
+  "n": 3,
+  "node": "AstShiftL",
+  "com": "// TREEOP (\"AstShiftL{operandShiftOp(nodep)}\",         \"replaceShiftOp(nodep)\")",
+  "cond": "m_doNConst && operandShiftOp(nodep)",
+  "exec": [
+   "replaceShiftOp(nodep);"
+  ]
+ },
+ {
+  "ty": "ShiftL",
+  "n": 4,
+  "node": "AstShiftL",
+  "com": "// TREEOP (\"AstShiftL{operandShiftShift(nodep)}\",      \"replaceShiftShift(nodep)\")",
+  "cond": "m_doNConst && operandShiftShift(nodep)",
+  "exec": [
+   "replaceShiftShift(nodep);"
+  ]
+ },
+ {
+  "ty": "ShiftLOvr",
+  "n": 0,
+  "node": "AstShiftLOvr",
+  "com": "// TREEOP (\"AstShiftLOvr {$lhsp.isZero, $rhsp}\",  \"replaceValChkPure(nodep, 0)\")",
+  "cond": "m_doNConst && nodep->lhsp()->isZero()",
+  "exec": [
+   "replaceValChkPure(nodep, 0);"
+  ]
+ },
+ {
+  "ty": "ShiftLOvr",
+  "n": 1,
+  "node": "AstShiftLOvr",
+  "com": "// TREEOP (\"AstShiftLOvr {$lhsp, $rhsp.isZero}\",  \"replaceWLhs(nodep)\")",
+  "cond": "m_doNConst && nodep->rhsp()->isZero()",
+  "exec": [
+   "replaceWLhs(nodep);"
+  ]
+ },
+ {
+  "ty": "ShiftLOvr",
+  "n": 2,
+  "node": "AstShiftLOvr",
+  "com": "// TREEOP (\"AstShiftLOvr{operandHugeShiftL(nodep)}\",   \"replaceZero(nodep)\")",
+  "cond": "m_doNConst && operandHugeShiftL(nodep)",
+  "exec": [
+   "replaceZero(nodep);"
+  ]
+ },
+ {
+  "ty": "ShiftR",
+  "n": 0,
+  "node": "AstShiftR",
+  "com": "// TREEOP (\"AstShiftR    {$lhsp.isZero, $rhsp}\",  \"replaceValChkPure(nodep, 0)\")",
+  "cond": "m_doNConst && nodep->lhsp()->isZero()",
+  "exec": [
+   "replaceValChkPure(nodep, 0);"
+  ]
+ },
+ {
+  "ty": "ShiftR",
+  "n": 1,
+  "node": "AstShiftR",
+  "com": "// TREEOP (\"AstShiftR    {$lhsp, $rhsp.isZero}\",  \"replaceWLhs(nodep)\")",
+  "cond": "m_doNConst && nodep->rhsp()->isZero()",
+  "exec": [
+   "replaceWLhs(nodep);"
+  ]
+ },
+ {
+  "ty": "ShiftR",
+  "n": 2,
+  "node": "AstShiftR",
+  "com": "// TREEOP (\"AstShiftR   {operandHugeShiftR(nodep)}\",   \"replaceZero(nodep)\")",
+  "cond": "m_doNConst && operandHugeShiftR(nodep)",
+  "exec": [
+   "replaceZero(nodep);"
+  ]
+ },
+ {
+  "ty": "ShiftR",
+  "n": 3,
+  "node": "AstShiftR",
+  "com": "// TREEOP (\"AstShiftR{operandShiftOp(nodep)}\",         \"replaceShiftOp(nodep)\")",
+  "cond": "m_doNConst && operandShiftOp(nodep)",
+  "exec": [
+   "replaceShiftOp(nodep);"
+  ]
+ },
+ {
+  "ty": "ShiftR",
+  "n": 4,
+  "node": "AstShiftR",
+  "com": "// TREEOP (\"AstShiftR{operandShiftShift(nodep)}\",      \"replaceShiftShift(nodep)\")",
+  "cond": "m_doNConst && operandShiftShift(nodep)",
+  "exec": [
+   "replaceShiftShift(nodep);"
+  ]
+ },
+ {
+  "ty": "ShiftROvr",
+  "n": 0,
+  "node": "AstShiftROvr",
+  "com": "// TREEOP (\"AstShiftROvr {$lhsp.isZero, $rhsp}\",  \"replaceValChkPure(nodep, 0)\")",
+  "cond": "m_doNConst && nodep->lhsp()->isZero()",
+  "exec": [
+   "replaceValChkPure(nodep, 0);"
+  ]
+ },
+ {
+  "ty": "ShiftROvr",
+  "n": 1,
+  "node": "AstShiftROvr",
+  "com": "// TREEOP (\"AstShiftROvr {$lhsp, $rhsp.isZero}\",  \"replaceWLhs(nodep)\")",
+  "cond": "m_doNConst && nodep->rhsp()->isZero()",
+  "exec": [
+   "replaceWLhs(nodep);"
+  ]
+ },
+ {
+  "ty": "ShiftROvr",
+  "n": 2,
+  "node": "AstShiftROvr",
+  "com": "// TREEOP (\"AstShiftROvr{operandHugeShiftR(nodep)}\",   \"replaceZero(nodep)\")",
+  "cond": "m_doNConst && operandHugeShiftR(nodep)",
+  "exec": [
+   "replaceZero(nodep);"
+  ]
+ },
+ {
+  "ty": "ShiftRS",
+  "n": 0,
+  "node": "AstShiftRS",
+  "com": "// TREEOP (\"AstShiftRS   {$lhsp.isZero, $rhsp}\",  \"replaceValChkPure(nodep, 0)\")",
+  "cond": "m_doNConst && nodep->lhsp()->isZero()",
+  "exec": [
+   "replaceValChkPure(nodep, 0);"
+  ]
+ },
+ {
+  "ty": "ShiftRS",
+  "n": 1,
+  "node": "AstShiftRS",
+  "com": "// TREEOP (\"AstShiftRS   {$lhsp, $rhsp.isZero}\",  \"replaceWLhs(nodep)\")",
+  "cond": "m_doNConst && nodep->rhsp()->isZero()",
+  "exec": [
+   "replaceWLhs(nodep);"
+  ]
+ },
+ {
+  "ty": "ShiftRSOvr",
+  "n": 0,
+  "node": "AstShiftRSOvr",
+  "com": "// TREEOP (\"AstShiftRSOvr{$lhsp.isZero, $rhsp}\",  \"replaceValChkPure(nodep, 0)\")",
+  "cond": "m_doNConst && nodep->lhsp()->isZero()",
+  "exec": [
+   "replaceValChkPure(nodep, 0);"
+  ]
+ },
+ {
+  "ty": "ShiftRSOvr",
+  "n": 1,
+  "node": "AstShiftRSOvr",
+  "com": "// TREEOP (\"AstShiftRSOvr{$lhsp, $rhsp.isZero}\",  \"replaceWLhs(nodep)\")",
+  "cond": "m_doNConst && nodep->rhsp()->isZero()",
+  "exec": [
+   "replaceWLhs(nodep);"
+  ]
+ },
+ {
+  "ty": "Sub",
+  "n": 0,
+  "node": "AstSub",
+  "com": "// TREEOP (\"AstSub   {$lhsp.isZero, $rhsp}\",   \"AstNegate{$rhsp}\")",
+  "cond": "m_doNConst && nodep->lhsp()->isZero()",
+  "exec": [
+   "AstNodeExpr* arg1p = nodep->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstNegate(nodep->fileline(), arg1p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "Sub",
+  "n": 1,
+  "node": "AstSub",
+  "com": "// TREEOP (\"AstSub   {$lhsp, $rhsp.isZero}\",   \"replaceWLhs(nodep)\")",
+  "cond": "m_doNConst && nodep->rhsp()->isZero()",
+  "exec": [
+   "replaceWLhs(nodep);"
+  ]
+ },
+ {
+  "ty": "Sub",
+  "n": 2,
+  "node": "AstSub",
+  "com": "// TREEOP (\"AstSub   {$lhsp.castAdd, operandSubAdd(nodep)}\", \"AstAdd{AstSub{$lhsp->castAdd()->lhsp(),$rhsp}, $lhsp->castAdd()->rhsp()}\")",
+  "cond": "m_doNConst && VN_IS(nodep->lhsp(),Add) && operandSubAdd(nodep)",
+  "exec": [
+   "AstNodeExpr* arg1p = VN_CAST(nodep->lhsp(),Add)->lhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg2p = nodep->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* arg3p = VN_CAST(nodep->lhsp(),Add)->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstAdd(nodep->fileline(), new AstSub(nodep->fileline(), arg1p, arg2p), arg3p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "Sub",
+  "n": 3,
+  "node": "AstSub",
+  "com": "// TREEOP (\"AstSub    {operandsSameTree($lhsp,,$rhsp)}\",   \"replaceZero(nodep)\")",
+  "cond": "m_doNConst && operandsSameTree(nodep->lhsp(),nodep->rhsp())",
+  "exec": [
+   "replaceZero(nodep);"
+  ]
+ },
+ {
+  "ty": "SubstrN",
+  "n": 0,
+  "node": "AstSubstrN",
+  "com": "// TREEOPA(\"AstSubstrN{$lhsp.castConst, $rhsp.castConst, $thsp.castConst}\",  \"replaceConst(nodep)\")",
+  "cond": "VN_IS(nodep->lhsp(),Const) && VN_IS(nodep->rhsp(),Const) && VN_IS(nodep->thsp(),Const)",
+  "exec": [
+   "replaceConst(nodep);"
+  ]
+ },
+ {
+  "ty": "ToStringN",
+  "n": 0,
+  "node": "AstToStringN",
+  "com": "// TREEOP (\"AstToStringN{matchToStringNConst(nodep)}\", \"DONE\")",
+  "cond": "m_doNConst && matchToStringNConst(nodep)",
+  "exec": []
+ },
+ {
+  "ty": "WordSel",
+  "n": 0,
+  "node": "AstWordSel",
+  "com": "// TREEOP (\"AstWordSel{operandWordOOB(nodep)}\",        \"replaceZero(nodep)\")",
+  "cond": "m_doNConst && operandWordOOB(nodep)",
+  "exec": [
+   "replaceZero(nodep);"
+  ]
+ },
+ {
+  "ty": "Xor",
+  "n": 0,
+  "node": "AstXor",
+  "com": "// TREEOP (\"AstXor   {$lhsp.isZero, $rhsp}\",   \"replaceWRhs(nodep)\")",
+  "cond": "m_doNConst && nodep->lhsp()->isZero()",
+  "exec": [
+   "replaceWRhs(nodep);"
+  ]
+ },
+ {
+  "ty": "Xor",
+  "n": 1,
+  "node": "AstXor",
+  "com": "// TREEOP (\"AstXor   {$lhsp, $rhsp.isZero}\",   \"replaceWLhs(nodep)\")",
+  "cond": "m_doNConst && nodep->rhsp()->isZero()",
+  "exec": [
+   "replaceWLhs(nodep);"
+  ]
+ },
+ {
+  "ty": "Xor",
+  "n": 2,
+  "node": "AstXor",
+  "com": "// TREEOP (\"AstXor   {$lhsp.isAllOnes, $rhsp}\",        \"AstNot{$rhsp}\")",
+  "cond": "m_doNConst && nodep->lhsp()->isAllOnes()",
+  "exec": [
+   "AstNodeExpr* arg1p = nodep->rhsp()->unlinkFrBack();",
+   "AstNodeExpr* newp = new AstNot(nodep->fileline(), arg1p);",
+   "nodep->replaceWith(newp);VL_DO_DANGLING(nodep->deleteTree(), nodep);"
+  ]
+ },
+ {
+  "ty": "Xor",
+  "n": 3,
+  "node": "AstXor",
+  "com": "// TREEOP (\"AstXor    {operandsSameTree($lhsp,,$rhsp)}\",   \"replaceZero(nodep)\")",
+  "cond": "m_doNConst && operandsSameTree(nodep->lhsp(),nodep->rhsp())",
+  "exec": [
+   "replaceZero(nodep);"
+  ]
+ },
+ {
+  "ty": "Xor",
+  "n": 4,
+  "node": "AstXor",
+  "com": "// TREEOP (\"AstXor {operandShiftSame(nodep)}\",         \"replaceShiftSame(nodep)\")",
+  "cond": "m_doNConst && operandShiftSame(nodep)",
+  "exec": [
+   "replaceShiftSame(nodep);"
+  ]
+ },
+ {
+  "ty": "Xor",
+  "n": 5,
+  "node": "AstXor",
+  "com": "// TREEOPC(\"AstXor {matchBitOpTree(nodep)}\", \"DONE\")",
+  "cond": "m_doCpp && matchBitOpTree(nodep)",
+  "exec": []
+ }
+]

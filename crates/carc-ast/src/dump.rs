@@ -1309,7 +1309,11 @@ impl Ast {
                     let _ = write!(s, "\n\t\t{:>8}  -> ", kwd.ascii());
                     s.push_str(&self.sub_dump(*p, fls, ids));
                 }
-                for p in d.detailed_map.values() {
+                for (k, p) in &d.detailed_map {
+                    // Skip the loader's widthMin-0 alias spellings of an entry.
+                    if *k != self.basic_type_key(*p) {
+                        continue;
+                    }
                     s.push_str("\n\t\tdetailed  ->  ");
                     s.push_str(&self.sub_dump(*p, fls, ids));
                 }

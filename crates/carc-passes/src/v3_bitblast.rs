@@ -55,7 +55,7 @@ fn encode_name(namein: &str) -> String {
 }
 
 /// `AstNode::encodeNumber` (V3Ast.cpp:188)
-fn encode_number(num: i64) -> String {
+pub(crate) fn encode_number(num: i64) -> String {
     if num < 0 {
         return format!("__02D{}", -num); // 2D=-
     }
@@ -94,6 +94,79 @@ struct VscpInfo {
     wr_refs: Vec<WrRef>,
     fragments: Vec<Fragment>, // In LSB order, empty if not split
     blocked: bool,            // Referenced other than by an RdRef or WrRef
+}
+
+/// `AstVar::propagateSplitAttrFrom` (V3AstNodeOther.h): copy the attributes a component
+/// variable inherits from the variable it was split from.
+pub(crate) fn propagate_split_attr_from(ast: &mut Ast, to: NodeId, from: NodeId) {
+    let (cont, fdescr, lifetime, func_local, no_reset, no_c_reset, split) = {
+        let s = ast.var_data(from);
+        (
+            s.is_continuously,
+            s.attr_file_descr,
+            s.lifetime,
+            s.func_local,
+            s.no_reset,
+            s.no_c_reset,
+            s.attr_split_var,
+        )
+    };
+    let d = ast.var_data_mut(to);
+    if fdescr {
+        d.attr_file_descr = true;
+    }
+    if cont {
+        d.is_continuously = true;
+    }
+    d.lifetime = lifetime;
+    d.func_local = func_local;
+    d.no_reset = no_reset;
+    d.no_c_reset = no_c_reset;
+    d.attr_split_var = split;
+}
+
+/// `AstVar::cannotSplitKindReason` (V3AstNodes.cpp:4374)
+pub(crate) fn cannot_split_kind_reason(
+    ast: &Ast,
+    all_public: bool,
+    varp: NodeId,
+) -> Option<&'static str> {
+    let d = ast.var_data(varp);
+    let is_iface_ref = d.var_type == VVarType::IFACEREF;
+    let sig_public = (d.sig_public
+        || (all_public && !d.var_type.is_temp() && d.var_type != VVarType::GENVAR))
+        && !is_iface_ref;
+    if !d.var_type.is_signal() && !d.var_type.is_temp() {
+        return Some("it is not a regular signal or temporary");
+    }
+    if d.is_const {
+        return Some("it is a constant");
+    }
+    if d.primary_io {
+        return Some("it is a primary input or output");
+    }
+    if d.func_local && d.direction.is_any() {
+        return Some("it is a function argument");
+    }
+    if d.direction.is_ref() {
+        return Some("it is a ref port");
+    }
+    if sig_public {
+        return Some("it is public");
+    }
+    if d.is_forceable || d.is_forced_by_code {
+        return Some("it is forceable");
+    }
+    if d.is_read_by_dpi {
+        return Some("it is read via DPI");
+    }
+    if d.is_written_by_dpi {
+        return Some("it is written via DPI");
+    }
+    if ast.op2p(varp).is_some() {
+        return Some("it has a net delay"); // delayp
+    }
+    None
 }
 
 struct BitBlastVisitor<'a> {
@@ -145,44 +218,7 @@ impl BitBlastVisitor<'_> {
 
     /// `AstVar::cannotSplitKindReason` (V3AstNodes.cpp:4374)
     fn cannot_split_kind_reason(&self, ast: &Ast, varp: NodeId) -> Option<&'static str> {
-        let d = ast.var_data(varp);
-        let is_iface_ref = d.var_type == VVarType::IFACEREF;
-        let sig_public = (d.sig_public
-            || (self.ctx.opts.flag("public")
-                && !d.var_type.is_temp()
-                && d.var_type != VVarType::GENVAR))
-            && !is_iface_ref;
-        if !d.var_type.is_signal() && !d.var_type.is_temp() {
-            return Some("it is not a regular signal or temporary");
-        }
-        if d.is_const {
-            return Some("it is a constant");
-        }
-        if d.primary_io {
-            return Some("it is a primary input or output");
-        }
-        if d.func_local && d.direction.is_any() {
-            return Some("it is a function argument");
-        }
-        if d.direction.is_ref() {
-            return Some("it is a ref port");
-        }
-        if sig_public {
-            return Some("it is public");
-        }
-        if d.is_forceable || d.is_forced_by_code {
-            return Some("it is forceable");
-        }
-        if d.is_read_by_dpi {
-            return Some("it is read via DPI");
-        }
-        if d.is_written_by_dpi {
-            return Some("it is written via DPI");
-        }
-        if ast.op2p(varp).is_some() {
-            return Some("it has a net delay"); // delayp
-        }
-        None
+        cannot_split_kind_reason(ast, self.ctx.opts.flag("public"), varp)
     }
 
     /// Is the variable eligible for splitting by its type and properties. Note this might be
@@ -322,33 +358,7 @@ impl BitBlastVisitor<'_> {
         };
         let var_type = ast.var_data(varp).var_type;
         let frag = ast.new_var(fl, var_type, &name, dtypep);
-        // propagateSplitAttrFrom
-        let (cont, fdescr, lifetime, func_local, no_reset, no_c_reset, split) = {
-            let s = ast.var_data(varp);
-            (
-                s.is_continuously,
-                s.attr_file_descr,
-                s.lifetime,
-                s.func_local,
-                s.no_reset,
-                s.no_c_reset,
-                s.attr_split_var,
-            )
-        };
-        {
-            let d = ast.var_data_mut(frag);
-            if fdescr {
-                d.attr_file_descr = true;
-            }
-            if cont {
-                d.is_continuously = true;
-            }
-            d.lifetime = lifetime;
-            d.func_local = func_local;
-            d.no_reset = no_reset;
-            d.no_c_reset = no_c_reset;
-            d.attr_split_var = split;
-        }
+        propagate_split_attr_from(ast, frag, varp);
         ast.add_here_this_as_next(varp, frag);
         self.fragment_varps
             .entry(varp)

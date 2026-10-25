@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
 //! String methods of LRM 6.16. The expected text is Verilator 5.053's output for the equivalent
-//! SystemVerilog (except `compare`, which returns the sign: Verilator leaks libstdc++'s raw difference, 32) (`s.putc`, `s.itoa`, ... are modelled as value-returning `StrOp`s that
+//! SystemVerilog (`compare` returns libstdc++'s raw byte difference, as Verilator does, not just the sign) (`s.putc`, `s.itoa`, ... are modelled as value-returning `StrOp`s that
 //! elaboration assigns back to the string).
 mod common;
 use carc_interp::{ExitStatus, RtOptions};
@@ -86,6 +86,6 @@ fn string_methods() {
     assert_eq!(
         out,
         "hAllo\nhAllo\nhAllo\n-42\nff\n0\n100\n1010\n3.5\n1e+10\n\
-         HELLO WORLD hello world 11 101\n1 0\n[llo]\n123\n255\n15\n5\n25\n"
+         HELLO WORLD hello world 11 101\n6 0\n[llo]\n123\n255\n15\n5\n25\n"
     );
 }

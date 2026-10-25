@@ -1,0 +1,10 @@
+self status running=1
+self twice same=1
+q differs=1
+[3] st0=1 st1=1 st2=1
+[3] killed=1
+[6] kid2 done
+[11] kid0 done
+[11] kid0 finished=1
+[11] all awaited ticks=0
+ticks=0

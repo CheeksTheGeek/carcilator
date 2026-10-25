@@ -179,6 +179,7 @@ impl<'d> ClassSet<'d> {
         let kind = match sym.name() {
             "mailbox" => StdKind::Mailbox,
             "semaphore" => StdKind::Semaphore,
+            "process" => StdKind::Process,
             _ => return None,
         };
         let elem = if kind == StdKind::Mailbox {

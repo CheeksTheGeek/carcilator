@@ -23,6 +23,7 @@ use sv_lang::{Expression, Symbol};
 pub(crate) enum StdKind {
     Mailbox,
     Semaphore,
+    Process,
 }
 
 /// A built-in class specialization.
@@ -56,6 +57,7 @@ impl StdInfo {
                 });
                 vec![("m_bound", int), ("m_queue", q), ("m_ver", int)]
             }
+            StdKind::Process => vec![("m_pid", int), ("m_ver", int)],
             StdKind::Semaphore => {
                 let q = types.intern(Type::Queue {
                     elem: int,
@@ -107,6 +109,9 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let parent = sub.parent()?;
         let cid = *self.cx.classes.id.get(&parent.id())?;
         let info = *self.cx.classes.std.get(&cid)?;
+        if info.kind == StdKind::Process {
+            return self.process_method(e, sub, cid, ty);
+        }
         let recv = e.call_this_class()?;
         let nformals = sub.subroutine_arguments().count();
         let mut args = e.operands();
@@ -123,11 +128,66 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let r = match info.kind {
             StdKind::Mailbox => self.mailbox_method(&name, hl, cty, info, &args, ty),
             StdKind::Semaphore => self.semaphore_method(&name, hl, cty, &args, ty),
+            StdKind::Process => None,
         };
         if r.is_none() {
             self.unsup(sp, &format!("call of '{name}' on a built-in class"));
         }
         Some(r.unwrap_or_else(|| self.b.uint(1, 0)))
+    }
+
+    /// `process::self()`, `p.status()`, `p.kill()`, `p.await()`.
+    fn process_method(
+        &mut self,
+        e: Expression<'d>,
+        sub: Symbol<'d>,
+        cid: carc_ir::ClassId,
+        ty: TypeId,
+    ) -> Option<ValueId> {
+        use carc_ir::{Arg, SysFn};
+        let sp = e.source_range();
+        let name = sub.name().to_string();
+        let int = self.int();
+        let void = self.b.types().void();
+        let cty = self.b.types().intern(Type::Class(cid));
+        if name == "self" {
+            self.set_loc(sp);
+            let cand = self.b.emit(cty, Op::New { ty: cty, args: Vec::new() });
+            return Some(self.b.emit(cty, Op::SysCall(SysFn::ProcSelf, vec![Arg::Val(cand)])));
+        }
+        let recv = e.call_this_class()?;
+        let hv = self.expr(recv);
+        let hl = self.b.local("std_this", cty);
+        self.b.assign(Place::Local(hl), hv);
+        self.set_loc(sp);
+        let sys = |this: &mut Self, f: SysFn, rty: TypeId| {
+            let h = this.b.read(Place::Local(hl), cty);
+            this.b.emit(rty, Op::SysCall(f, vec![Arg::Val(h)]))
+        };
+        match name.as_str() {
+            "status" => {
+                let v = sys(self, SysFn::ProcStatus, int);
+                Some(self.fit(v, ty))
+            }
+            "kill" => Some(sys(self, SysFn::ProcKill, void)),
+            "await" => {
+                let (check, wait, done) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
+                self.b.jump(check);
+                self.b.switch_to(check);
+                let st = sys(self, SysFn::ProcStatus, int);
+                let z = self.b.sint(32, 0);
+                let four = self.b.sint(32, 4);
+                let fin = self.b.bin(BinOp::Eq, st, z);
+                let kil = self.b.bin(BinOp::Eq, st, four);
+                let ok = self.b.bin(BinOp::LogOr, fin, kil);
+                self.b.branch(ok, done, wait);
+                self.b.switch_to(wait);
+                self.wait_ver(hl, cty, 1, check);
+                self.b.switch_to(done);
+                Some(self.b.uint(1, 0))
+            }
+            _ => None,
+        }
     }
 
     fn fld(&mut self, hl: carc_ir::LocalId, cty: TypeId, f: usize) -> Place {

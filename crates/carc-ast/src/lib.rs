@@ -25,6 +25,7 @@ pub mod dump;
 pub mod edit;
 pub mod load;
 pub mod number;
+pub mod props;
 pub mod user;
 
 use std::num::NonZeroU32;

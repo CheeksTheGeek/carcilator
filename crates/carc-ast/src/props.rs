@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! `AstNode` / `AstNodeDType` width and type queries (V3Ast.h:715-721,
+//! V3AstInlines.h:28-49, V3AstNodeDType.h:80-170, V3AstNodes.cpp:2876).
+
+use crate::dump::{dtype_info, virt_ref_dtype};
+use crate::{Ast, NodeId, NodeKind, VBasicDTypeKwd, VSigning};
+
+/// `VL_IDATASIZE`.
+pub const VL_IDATASIZE: i32 = 32;
+/// `VL_QUADSIZE`.
+pub const VL_QUADSIZE: i32 = 64;
+/// `VL_EDATASIZE`.
+pub const VL_EDATASIZE: i32 = 32;
+
+/// `VL_WORDS_I(bits)`.
+pub fn vl_words_i(bits: i32) -> i32 {
+    (bits + VL_EDATASIZE - 1) / VL_EDATASIZE
+}
+
+impl Ast {
+    /// `(width, widthMin, numeric, generic)` of a data-type node, `None` for other nodes.
+    pub fn dtype_info_of(&self, dtypep: NodeId) -> Option<(i32, i32, VSigning, bool)> {
+        dtype_info(&self.data[dtypep.index()])
+    }
+
+    /// `AstNodeDType::subDTypep()` for the kinds that carry a `m_refDTypep`.
+    pub fn sub_dtypep(&self, dtypep: NodeId) -> Option<NodeId> {
+        virt_ref_dtype(&self.data[dtypep.index()])
+    }
+
+    /// `AstNodeDType::skipRefp()` (`skipRefIterp(true, true)`, V3AstNodes.cpp:2876).
+    pub fn skip_refp(&self, dtypep: NodeId) -> Option<NodeId> {
+        let mut nodep = dtypep;
+        for _ in 0..1000 {
+            match self.kind(nodep) {
+                NodeKind::MemberDType
+                | NodeKind::ParamTypeDType
+                | NodeKind::RefDType
+                | NodeKind::RequireDType
+                | NodeKind::ConstDType
+                | NodeKind::EnumDType => match self.sub_dtypep(nodep) {
+                    Some(sub) => nodep = sub,
+                    None => return None,
+                },
+                _ => return Some(nodep),
+            }
+        }
+        None
+    }
+
+    /// `AstNodeDType::basicp()`.
+    pub fn basicp(&self, dtypep: NodeId) -> Option<NodeId> {
+        let mut nodep = dtypep;
+        for _ in 0..1000 {
+            match self.kind(nodep) {
+                NodeKind::BasicDType => return Some(nodep),
+                NodeKind::MemberDType
+                | NodeKind::RefDType
+                | NodeKind::ConstDType
+                | NodeKind::EnumDType
+                | NodeKind::PackArrayDType
+                | NodeKind::UnpackArrayDType
+                | NodeKind::DynArrayDType
+                | NodeKind::QueueDType
+                | NodeKind::UnsizedArrayDType
+                | NodeKind::WildcardArrayDType
+                | NodeKind::AssocArrayDType => nodep = self.sub_dtypep(nodep)?,
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// `AstNode::width()`: own width for a data type, else `dtypep()->width()`.
+    pub fn width(&self, id: NodeId) -> i32 {
+        if let Some((w, ..)) = self.dtype_info_of(id) {
+            return w;
+        }
+        self.dtype(id)
+            .and_then(|d| self.dtype_info_of(d))
+            .map_or(0, |i| i.0)
+    }
+
+    /// `AstNode::widthMin()`.
+    pub fn width_min(&self, id: NodeId) -> i32 {
+        if let Some((_, w, ..)) = self.dtype_info_of(id) {
+            return w;
+        }
+        self.dtype(id)
+            .and_then(|d| self.dtype_info_of(d))
+            .map_or(0, |i| i.1)
+    }
+
+    /// `AstNode::widthWords()`.
+    pub fn width_words(&self, id: NodeId) -> i32 {
+        vl_words_i(self.width(id))
+    }
+
+    /// `AstNode::isQuad()`.
+    pub fn is_quad(&self, id: NodeId) -> bool {
+        let w = self.width(id);
+        w > VL_IDATASIZE && w <= VL_QUADSIZE
+    }
+
+    /// `AstNode::isWide()`.
+    pub fn is_wide(&self, id: NodeId) -> bool {
+        self.width(id) > VL_QUADSIZE
+    }
+
+    /// `AstNode::isSigned()` (`dtypep() && dtypep()->isSigned()`).
+    pub fn is_signed(&self, id: NodeId) -> bool {
+        self.dtype(id)
+            .and_then(|d| self.dtype_info_of(d))
+            .is_some_and(|i| i.2.is_signed())
+    }
+
+    fn basic_kwd(&self, id: NodeId) -> Option<VBasicDTypeKwd> {
+        let b = self.basicp(self.dtype(id)?)?;
+        Some(self.basic_d_type_data(b).keyword)
+    }
+
+    /// `AstNode::isDouble()`.
+    pub fn is_double(&self, id: NodeId) -> bool {
+        self.basic_kwd(id) == Some(VBasicDTypeKwd::DOUBLE)
+    }
+
+    /// `AstNode::isString()`.
+    pub fn is_string(&self, id: NodeId) -> bool {
+        self.basic_kwd(id) == Some(VBasicDTypeKwd::STRING)
+    }
+}

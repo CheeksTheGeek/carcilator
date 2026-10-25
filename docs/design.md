@@ -27,7 +27,13 @@ Unless marked as the user's, every decision here is the author's call.
 
    Carcilator never re-derives these. Where Verilator's own width pass would compute something different, slang's answer wins, and the difference is recorded in `docs/divergences.md`.
 3. **The pipeline starts after width resolution.** The front end, `carc-front`, builds Carcilator's AST in the form Verilator's AST has after `V3Width`/`V3WidthCommit`: resolved dtypes, explicit extend/extract/cast, and the signed/unsigned/double operator variants (the "D/N/S" forms). The parser and link nodes never appear. The node spec still contains all 496 concrete node kinds, so type-id order, the visitor default chain and hashing stay identical to Verilator's, which makes ports mechanical.
-4. **Every Verilator pass from `V3LinkLValue` onward is ported faithfully**, in the same order and under the same names, with the same option gating (`-O0..-O3`, `-f*`). The exception is a pass whose output is C++-specific, which is replaced by its Rust-emission equivalent (recon/01 tags each step). A port keeps the algorithm, the invariants and the statistics names, so differential debugging against Verilator's `--dump-tree` stays possible.
+
+   **Residual logic carried in `carc-front`:**
+   - **Access marking** (`V3LinkLValue`).
+   - **Loop and jump lowering** (`V3LinkJump`).
+   - **Increment and decrement lowering** (`V3LinkInc`).
+   - **`widthMin`.** This is Verilator's self-determined width, needed by V3Const, V3Clean and the WIDTH warnings. slang does not expose the self-determined type. It retypes interior nodes in place and wraps context-extended leaves in `Conversion(Propagated)`. So `widthMin` is recomputed bottom-up by the LRM 11.6 rules: strip Propagated conversions at the leaves to recover declared widths, then apply the operator width rules upward. This is a pure function over the slang tree, tested against Verilator's `--dump-tree` `w`/`wm` fields.
+4. **Every Verilator pass after `V3WidthCommit` is ported faithfully**, in the same order and under the same names, with the same option gating (`-O0..-O3`, `-f*`). The exception is a pass whose output is C++-specific, which is replaced by its Rust-emission equivalent (recon/01 tags each step). A port keeps the algorithm, the invariants and the statistics names, so differential debugging against Verilator's `--dump-tree` stays possible.
 5. **IR** (recon/02 §6):
    - an arena of nodes with 32-bit `NodeId`s and typed `Id<K>` handles;
    - intrusive `next`/`back` sibling lists, with `replace_with`/`unlink`/iterator fix-up semantics identical to Verilator's;
@@ -36,11 +42,19 @@ Unless marked as the user's, every decision here is the author's call.
 
    Node definitions come from `crates/carc-ast/nodes.spec`, bootstrapped from Verilator's headers, through a `build.rs` generator (the astgen equivalent).
 6. **Two-state by default, four-state as an option.** Code generation defaults to Verilator-compatible two-state values with `--x-assign`/`--x-initial` semantics. `--four-state` emits LRM-exact four-state values with value and X planes. Both modes use the same IR, and the dtype records four-stateness.
+
+   This is the one place where the default deliberately follows Verilator rather than the LRM. RTLMeter and Verilator's regression suite are defined against two-state behaviour, and two-state is what makes the speed gate meaningful. It is a documented, selectable mode, not a silent divergence, so it does not violate the §6 anti-goal.
 7. **The generated model is a Rust crate.** It holds:
    - one `#[repr(C)] Root` state struct;
    - functions grouped into modules (hot/cold split, each module one codegen unit), with no generics other than `trait Model`.
 
    It links a prebuilt `carcilator-rt`. Wide values are `u128` up to 128 bits, then `[u64; N]` with carry chains. Delays and event waits (`--timing`) are emitted as `async fn` and run on a small custom executor in the runtime, with no tokio.
+
+   **State access under timing.** N suspended processes cannot each hold `&mut Root`. As in Verilator's C++ coroutines, a process future captures a `RootPtr` (`*mut Root`). Its body is emitted as segments that each create a short-lived `&mut Root` between await points; no reference is held across an `.await`. The executor is single-threaded per model, so segments never overlap. Consequences:
+   - the noalias optimisation benefit applies to the synchronous evaluation functions (all non-timing logic, the hot path);
+   - in process bodies it applies only within a segment.
+
+   recon/04's hand-written state machines remain the fallback if `async` codegen proves slower.
 8. **Runtime** (recon/03):
    - `carcilator-rt`: the scheduler loop as a `trait Model` with region hooks, types, operators, formatting, files, random, coverage, tracing (VCD/FST/SAIF), threads (a static-DAG pool mirroring `VlThreadPool`) and timing;
    - `carcilator-dpi` and `carcilator-vpi`: bit-exact C ABIs (`svdpi.h`, `vpi_user.h`);
@@ -52,7 +66,17 @@ Unless marked as the user's, every decision here is the author's call.
    - C++ flags map to Rust equivalents: `-CFLAGS` → `--rustflags`, `--build` → `cargo build`, `-j`.
 10. **Include resolution follows Verilator:** relative to the current directory unless `--relative-includes` is given.
 11. **License:** LGPL-3.0-only OR Artistic-2.0, matching Verilator, because the passes are a derivative port.
-12. **Bindings:** sv-lang is used from the local fork (`/root/lab/slang/rust`) as a path dependency, not from crates.io, whose copy of slang is 40 commits stale. Accessors Carcilator needs are added to the bindings in the fork, under the bindings' own rules (each needs a `FreezeVisitor` force).
+12. **Bindings:** sv-lang is used from the local fork (`/root/lab/slang/rust`) as a path dependency, not from crates.io, whose copy of slang is 40 commits stale. The fork is read-only for this project unless the user lifts that rule.
+
+    Missing accessors whose C functions already exist go in a `carc-svlang-ext` crate over `sv-lang-sys`:
+    - trivia text;
+    - `slang_symbol_location`;
+    - `slang_constant_flat_int`;
+    - typed accessors for children reached by position.
+
+    The ones that need new C or C++ capi code are listed in `docs/binding-requests.md` and wait for permission:
+    - dataflow `getReturnStates`;
+    - the `DriverInfo` bit range.
 
 ## 2. Workspace
 

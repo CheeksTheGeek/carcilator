@@ -14,6 +14,7 @@
 
 mod case;
 mod hidden;
+mod impure;
 mod init;
 mod ctx;
 mod latch;
@@ -43,6 +44,7 @@ pub fn hook(
     case::run(&mut cx);
     hidden::run(&mut cx);
     init::run(&mut cx);
+    impure::run(&mut cx);
     timing::run(&mut cx);
     let mut rest = latch::run(&mut cx, items);
     // Re-expressed by case.rs.

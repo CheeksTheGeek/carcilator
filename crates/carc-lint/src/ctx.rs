@@ -265,15 +265,7 @@ impl<'a> Ctx<'a> {
         self.blocks.as_deref().unwrap_or(&[])
     }
 
-    /// Where `sym` is declared: the first whole-word occurrence of its name inside its syntax
-    /// node. `None` for compiler-made symbols or when the file cannot be identified (the syntax
-    /// trees carry no path, so each is matched to a source file by its text).
-    pub fn decl_loc(&mut self, sym: Symbol<'a>) -> Option<Loc> {
-        self.decl_loc_named(sym, sym.name())
-    }
-
-    /// [`Self::decl_loc`] searching `sym`'s syntax for `name`.
-    pub fn decl_loc_named(&mut self, sym: Symbol<'a>, name: &str) -> Option<Loc> {
+    fn ensure_trees(&mut self) {
         if self.trees.is_none() {
             let files = carc_front::compile::resolved_files(self.opts);
             let texts: Vec<(String, Arc<str>)> = files
@@ -295,6 +287,30 @@ impl<'a> Ctx<'a> {
                 .collect();
             self.trees = Some(v);
         }
+    }
+
+    /// The source text of `sym`'s declaration syntax.
+    pub fn syntax_text(&mut self, sym: Symbol<'a>) -> Option<String> {
+        self.ensure_trees();
+        for (t, _) in self.trees.as_ref()? {
+            let Some(n) = sym.syntax(t) else { continue };
+            let text = t.text();
+            let r = n.byte_range();
+            return text.get(r.start..r.end.min(text.len())).map(str::to_string);
+        }
+        None
+    }
+
+    /// Where `sym` is declared: the first whole-word occurrence of its name inside its syntax
+    /// node. `None` for compiler-made symbols or when the file cannot be identified (the syntax
+    /// trees carry no path, so each is matched to a source file by its text).
+    pub fn decl_loc(&mut self, sym: Symbol<'a>) -> Option<Loc> {
+        self.decl_loc_named(sym, sym.name())
+    }
+
+    /// [`Self::decl_loc`] searching `sym`'s syntax for `name`.
+    pub fn decl_loc_named(&mut self, sym: Symbol<'a>, name: &str) -> Option<Loc> {
+        self.ensure_trees();
         if name.is_empty() {
             return None;
         }

@@ -346,12 +346,22 @@ impl<'d> Interp<'d> {
                     }
                     up = d.insts[i].parent;
                 }
-                found.or_else(|| {
-                    d.insts
-                        .iter_enumerated()
-                        .find(|(_, i)| i.def == def)
-                        .map(|(id, _)| id)
-                })
+                if found.is_none() {
+                    // Verilator calls an export defined in a single scope directly (flat).
+                    let mut all = d.insts.iter_enumerated().filter(|(_, i)| i.def == def);
+                    let dup = d.exports.iter().filter(|e| e.c_name == ex.c_name).count() > 1;
+                    match (all.next(), all.next()) {
+                        (Some((id, _)), None) if !dup => Some(id),
+                        _ => {
+                            let (_, n) = self.scope_names(scope);
+                            return Err(format!(
+                                "Testbench C called '{name}' but this DPI export function exists only in other scopes, not scope '{n}'"
+                            ));
+                        }
+                    }
+                } else {
+                    found
+                }
             }
             None => d.tops.first().copied(),
         }

@@ -153,11 +153,17 @@ pub(crate) fn dpi_header(prefix: &str, d: &Design) -> String {
             .enumerate()
             .map(|(i, c)| {
                 let dir = e.dirs.get(i).copied().unwrap_or(ArgDir::Input);
-                let n = e.arg_names.get(i).map_or_else(String::new, |s| s.to_string());
+                let n = e
+                    .arg_names
+                    .get(i)
+                    .map_or_else(String::new, |s| s.to_string());
                 (*c, dir, if n.is_empty() { format!("x{i}") } else { n })
             })
             .collect();
-        exports.insert(e.c_name.to_string(), prototype(e.c_name.as_str(), e.ret_c, &args));
+        exports.insert(
+            e.c_name.to_string(),
+            prototype(e.c_name.as_str(), e.ret_c, &args),
+        );
     }
     let mut imports = BTreeMap::new();
     for im in d.imports.iter() {
@@ -167,23 +173,42 @@ pub(crate) fn dpi_header(prefix: &str, d: &Design) -> String {
             .enumerate()
             .map(|(i, c)| {
                 let dir = im.dirs.get(i).copied().unwrap_or(ArgDir::Input);
-                let n = im.arg_names.get(i).map_or_else(String::new, |s| s.to_string());
+                let n = im
+                    .arg_names
+                    .get(i)
+                    .map_or_else(String::new, |s| s.to_string());
                 (*c, dir, if n.is_empty() { format!("x{i}") } else { n })
             })
             .collect();
-        imports.insert(im.name.to_string(), prototype(
+        imports.insert(
+            im.name.to_string(),
+            prototype(
                 im.name.as_str(),
-                if im.is_task { DpiC::Int { bits: 32, unsigned: false } } else { im.ret_c },
+                if im.is_task {
+                    DpiC::Int {
+                        bits: 32,
+                        unsigned: false,
+                    }
+                } else {
+                    im.ret_c
+                },
                 &args,
-            ));
+            ),
+        );
     }
     let guard = format!("VERILATED_{}__DPI_H_", prefix.to_uppercase());
     let mut s = String::new();
     s.push_str("// Verilated -*- C++ -*-\n");
-    s.push_str("// DESCRIPTION: Verilator output: Prototypes for DPI import and export functions.\n");
+    s.push_str(
+        "// DESCRIPTION: Verilator output: Prototypes for DPI import and export functions.\n",
+    );
     s.push_str("//\n");
-    s.push_str("// Verilator includes this file in all generated .cpp files that use DPI functions.\n");
-    s.push_str("// Manually include this file where DPI .c import functions are declared to ensure\n");
+    s.push_str(
+        "// Verilator includes this file in all generated .cpp files that use DPI functions.\n",
+    );
+    s.push_str(
+        "// Manually include this file where DPI .c import functions are declared to ensure\n",
+    );
     s.push_str("// the C functions match the expectations of the DPI imports.\n\n");
     s.push_str(&format!("#ifndef {guard}\n#define {guard}  // guard\n\n"));
     s.push_str("#include \"svdpi.h\"\n\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n");
@@ -247,7 +272,11 @@ pub(crate) fn export_stubs(prefix: &str, d: &Design) -> String {
             let n = format!("x{i}");
             let ptr = matches!(dir, ArgDir::Output | ArgDir::Inout)
                 || (matches!(c, DpiC::BitVec | DpiC::LogicVec));
-            addrs.push(if ptr { format!("(void*){n}") } else { format!("(void*)&{n}") });
+            addrs.push(if ptr {
+                format!("(void*){n}")
+            } else {
+                format!("(void*)&{n}")
+            });
             params.push(format!("{} {n}", arg_c(*c, dir)));
         }
         if !ok {
@@ -257,7 +286,11 @@ pub(crate) fn export_stubs(prefix: &str, d: &Design) -> String {
         s.push_str(&format!(
             "{} {name}({}) {{\n  void* a[] = {{{}0}};\n",
             base_c(e.ret_c),
-            if params.is_empty() { "void".to_owned() } else { params.join(", ") },
+            if params.is_empty() {
+                "void".to_owned()
+            } else {
+                params.join(", ")
+            },
             addrs.iter().map(|a| format!("{a}, ")).collect::<String>(),
         ));
         if !void {
@@ -282,7 +315,9 @@ const SV_VPI_USER_H: &str = include_str!("../../carcilator-vpi/include/sv_vpi_us
 const SVDPI_H: &str = include_str!("../../carcilator-dpi/include/svdpi.h");
 
 fn run_cc(cmd: &mut Command, what: &str) -> Result<(), String> {
-    let out = cmd.output().map_err(|e| format!("%Error: cannot run the C compiler for {what}: {e}"))?;
+    let out = cmd
+        .output()
+        .map_err(|e| format!("%Error: cannot run the C compiler for {what}: {e}"))?;
     if out.status.success() {
         Ok(())
     } else {
@@ -354,7 +389,11 @@ pub(crate) fn prepare(
             .map_err(|e| format!("%Error: Can't write {}: {e}", c.display()))?;
         let o = mdir_abs.join(format!("{prefix}__dpi_exports.o"));
         let mut cc = Command::new("cc");
-        cc.args(["-c", "-fPIC", "-w", "-I"]).arg(&mdir_abs).arg(&c).arg("-o").arg(&o);
+        cc.args(["-c", "-fPIC", "-w", "-I"])
+            .arg(&mdir_abs)
+            .arg(&c)
+            .arg("-o")
+            .arg(&o);
         run_cc(&mut cc, "the DPI export stubs")?;
         objs.push(o);
     }
@@ -388,14 +427,29 @@ mod tests {
 
     #[test]
     fn main_detection() {
-        assert!(defines_main("#include <x>\nint main(int argc, char** argv) {}"));
-        assert!(!defines_main("int dpii_main_helper(int x);\nvoid domain(void);"));
-        assert!(!defines_main("int dpii_string(const char* s) { return 0; }"));
+        assert!(defines_main(
+            "#include <x>\nint main(int argc, char** argv) {}"
+        ));
+        assert!(!defines_main(
+            "int dpii_main_helper(int x);\nvoid domain(void);"
+        ));
+        assert!(!defines_main(
+            "int dpii_string(const char* s) { return 0; }"
+        ));
     }
 
     #[test]
     fn arg_types() {
-        assert_eq!(arg_c(DpiC::Int { bits: 8, unsigned: false }, ArgDir::Output), "char*");
+        assert_eq!(
+            arg_c(
+                DpiC::Int {
+                    bits: 8,
+                    unsigned: false
+                },
+                ArgDir::Output
+            ),
+            "char*"
+        );
         assert_eq!(arg_c(DpiC::BitVec, ArgDir::Input), "const svBitVecVal*");
         assert_eq!(arg_c(DpiC::Str, ArgDir::Inout), "const char**");
         assert_eq!(arg_c(DpiC::Chandle, ArgDir::Output), "void**");

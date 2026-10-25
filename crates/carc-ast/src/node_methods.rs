@@ -1260,3 +1260,29 @@ impl Ast {
         }
     }
 }
+
+impl Ast {
+    /// `new AstVar{fl, type, name, examplep}` (V3AstNodeOther.h:2475): a variable of the
+    /// same data type as `examplep`.
+    pub fn new_var_example(
+        &mut self,
+        fl: FileLineId,
+        var_type: crate::VVarType,
+        name: &str,
+        examplep: NodeId,
+    ) -> NodeId {
+        let id = self.new_node(NodeKind::Var, fl);
+        {
+            let d = self.var_data_mut(id);
+            d.name = name.to_string();
+            d.orig_name = name.to_string();
+            d.var_type = var_type;
+        }
+        if let Some(child) = self.op1p(examplep) {
+            let c = self.clone_tree(child, true);
+            self.set_op1p(id, c); // childDTypep
+        }
+        self.dtype_from(id, examplep);
+        id
+    }
+}

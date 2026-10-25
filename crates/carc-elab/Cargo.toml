@@ -1,0 +1,23 @@
+[package]
+name = "carc-elab"
+description = "Elaboration: slang design to CIR (one Definition per unique instance body, built in parallel)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+sv-lang.workspace = true
+sv-lang-kinds.workspace = true
+carc-ir.workspace = true
+carc-util.workspace = true
+# Only `display_name`: the spelling Verilator prints for a source file.
+carc-front.workspace = true
+rayon = "1.12"
+
+[dev-dependencies]
+carc-options.workspace = true
+carc-interp.workspace = true
+carcilator-rt.workspace = true

@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Elaboration tests: slang design -> CIR.
+//!
+//! * `golden_*`: the printed CIR of each of the eight designs in `carc-emit/tests/designs` equals
+//!   `tests/golden/<name>.cir` (`UPDATE_GOLDENS=1` rewrites them; review the diff), the design
+//!   passes `verify()`, and running it in the interpreter reproduces `tests/golden/<name>.out`,
+//!   which `regen_ref.sh` captured from the reference Verilator.
+//! * the named tests below exercise one feature each.
+
+use carc_elab::{ElabOptions, elaborate, elaborate_with};
+use carc_interp::{ExitStatus, Interp, RtOptions, XInitial};
+use carc_options::options::Options;
+use carc_util::Diag;
+use carcilator_rt::context::Context;
+use std::path::{Path, PathBuf};
+
+fn manifest() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn design_path(name: &str) -> PathBuf {
+    let m = manifest();
+    let p = m.join("tests/fixtures").join(format!("{name}.sv"));
+    if p.exists() {
+        p
+    } else {
+        m.join("../carc-emit/tests/designs").join(format!("{name}.sv"))
+    }
+}
+
+/// Compile `path` with slang through the shared front end.
+fn slang(path: &Path) -> sv_lang::Design {
+    let opts = Options::parse(&["--binary".to_string(), path.display().to_string()]).expect("opts");
+    let mut diag = Diag::new_buffered();
+    let d = carc_front::compile(&opts, &mut diag).expect("slang design");
+    assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
+    d
+}
+
+fn elab(name: &str) -> (carc_ir::Design, Diag) {
+    let mut diag = Diag::new_buffered();
+    let sd = slang(&design_path(name));
+    let d = elaborate(&sd, &mut diag);
+    (d, diag)
+}
+
+fn elab_ok(name: &str) -> carc_ir::Design {
+    let (d, mut diag) = elab(name);
+    assert_eq!(diag.error_count(), 0, "{name}: {}", diag.take_output());
+    if let Err(e) = carc_ir::verify(&d) {
+        panic!("{name}: verify failed: {e:?}\n{}", carc_ir::print(&d));
+    }
+    d
+}
+
+/// Run in the interpreter; output normalised like `regen_ref.sh`.
+fn run(name: &str, d: &carc_ir::Design) -> (ExitStatus, String) {
+    let opts = RtOptions {
+        x_initial: XInitial::Zero,
+        ..RtOptions::default()
+    };
+    let mut i = Interp::new(d, opts, Context::for_test());
+    let st = i.run();
+    let dir = format!("{}/", design_path(name).parent().unwrap().display());
+    let text = String::from_utf8_lossy(i.ctx.captured())
+        .lines()
+        .filter(|l| !l.starts_with("- S i m u l a t i o n") && !l.starts_with("- Verilator: "))
+        .map(|l| format!("{}\n", l.replace(&dir, "")))
+        .collect::<String>();
+    (st, text)
+}
+
+fn read_golden(file: &str) -> String {
+    std::fs::read_to_string(manifest().join("tests/golden").join(file))
+        .unwrap_or_else(|e| panic!("missing golden {file}: {e} (UPDATE_GOLDENS=1 to create)"))
+}
+
+fn check_golden(name: &str) {
+    let d = elab_ok(name);
+    let printed = carc_ir::print(&d);
+    let gold = manifest().join("tests/golden").join(format!("{name}.cir"));
+    if std::env::var_os("UPDATE_GOLDENS").is_some() {
+        std::fs::write(&gold, &printed).unwrap();
+    } else {
+        assert_eq!(printed, read_golden(&format!("{name}.cir")), "{name}.cir differs");
+    }
+    let (st, out) = run(name, &d);
+    assert!(
+        matches!(st, ExitStatus::Finish | ExitStatus::Quiescent),
+        "{name}: {st:?}"
+    );
+    assert_eq!(out, read_golden(&format!("{name}.out")), "{name}: output");
+}
+
+#[test]
+fn golden_counter() {
+    check_golden("counter");
+}
+#[test]
+fn golden_alu() {
+    check_golden("alu");
+}
+#[test]
+fn golden_wide_shift() {
+    check_golden("wide_shift");
+}
+#[test]
+fn golden_hier() {
+    check_golden("hier");
+}
+#[test]
+fn golden_arrays_nba() {
+    check_golden("arrays_nba");
+}
+#[test]
+fn golden_pipeline3() {
+    check_golden("pipeline3");
+}
+#[test]
+fn golden_fsm() {
+    check_golden("fsm");
+}
+#[test]
+fn golden_display_all() {
+    check_golden("display_all");
+}
+
+/// `reg_w #(8)` twice and `#(16)` once: two unique bodies, four instances (top included).
+#[test]
+fn param_instances_two_defs() {
+    let d = elab_ok("param_instances_two_defs");
+    assert_eq!(d.defs.len(), 3, "top + reg_w#8 + reg_w#16:\n{}", carc_ir::print(&d));
+    assert_eq!(d.insts.len(), 4);
+    assert_eq!(d.tops.len(), 1);
+    let (st, out) = run("param_instances_two_defs", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("param_instances_two_defs.out"));
+    assert!(out.starts_with("a5 beef\n"), "{out}");
+}
+
+/// Functions, tasks (inout), compound assignment, ++/--, every loop form.
+#[test]
+fn functions_and_loops() {
+    let d = elab_ok("functions_and_loops");
+    assert!(d.defs.iter().any(|def| def.funcs.len() >= 3), "fact, add3, bump");
+    let (st, out) = run("functions_and_loops", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("functions_and_loops.out"));
+}
+
+/// `#`, `@(edge)`, `@(a or b)`, `always #5`, with the same `t=` values as Verilator.
+#[test]
+fn delays_and_events() {
+    let d = elab_ok("delays_and_events");
+    let (st, out) = run("delays_and_events", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("delays_and_events.out"));
+}
+
+/// A construct we do not handle gives `%Error-CARC-UNSUPPORTED` at its real line, never a panic.
+#[test]
+fn unsupported_has_location() {
+    let (d, mut diag) = elab("unsupported");
+    assert!(diag.error_count() >= 1, "expected an error");
+    let text = diag.take_output();
+    assert!(text.contains("%Error-CARC-UNSUPPORTED"), "{text}");
+    assert!(text.contains("unsupported.sv:4:"), "{text}");
+    drop(d);
+}
+
+/// Serial and parallel elaboration are byte-identical, and so are two parallel runs.
+#[test]
+fn parallel_is_deterministic() {
+    for name in ["hier", "pipeline3", "param_instances_two_defs", "functions_and_loops"] {
+        let sd = slang(&design_path(name));
+        let go = |parallel| {
+            let mut diag = Diag::new_buffered();
+            let d = elaborate_with(&sd, &mut diag, ElabOptions { parallel });
+            assert_eq!(diag.error_count(), 0);
+            format!("{}\n{:?}", carc_ir::print(&d), d.files)
+        };
+        let s = go(false);
+        assert_eq!(s, go(true), "{name}: serial vs parallel");
+        assert_eq!(go(true), go(true), "{name}: parallel twice");
+    }
+}

@@ -46,7 +46,13 @@ pub fn route(d: &Diagnostic) -> Option<Option<Routed>> {
         diag::VectorLiteralOverflow,
     ];
     if !HANDLED.contains(&d.code) {
-        return None;
+        // Errors and warnings inside text Verilator never parses are dropped whatever their
+        // code (t_extend: `unknown module 'uint32_t'` inside `systemc_interface`), but only
+        // files that contain such a region pay for the masking.
+        let src = d.source.as_deref()?;
+        if !(src.contains("`systemc_") || src.contains("`verilator_config")) {
+            return None;
+        }
     }
     route_inner(d)
 }

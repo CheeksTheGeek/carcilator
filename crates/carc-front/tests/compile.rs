@@ -418,3 +418,297 @@ fn command_line_file_found_via_incdir() {
     assert!(design.is_some());
     assert_eq!(diag.error_count(), 0, "output:\n{out}");
 }
+
+/// Compile `src` as t.v and return the diagnostic text.
+fn lint(name: &str, src: &str) -> String {
+    let sb = Sandbox::new(name);
+    sb.write("t.v", src);
+    run("--lint-only t.v").2
+}
+
+/// V3Undriven.cpp:548-566: a constant-LSB select never visits the VarRef, so PROCASSWIRE
+/// does not fire; the whole variable, a variable index and an unpacked element still do
+/// (all measured against the reference binary).
+#[test]
+fn procasswire_matches_verilator_select_rule() {
+    for (n, src, warns) in [
+        (
+            "pw_whole",
+            "module t; wire [1:0] w; initial w = 1; endmodule\n",
+            true,
+        ),
+        (
+            "pw_bit",
+            "module t; wire [1:0] w; initial w[0] = 1; endmodule\n",
+            false,
+        ),
+        (
+            "pw_part",
+            "module t; wire [1:0] w; initial w[1:0] = 1; endmodule\n",
+            false,
+        ),
+        (
+            "pw_var_idx",
+            "module t; wire [1:0] w; int i; initial w[i] = 1; endmodule\n",
+            true,
+        ),
+        (
+            "pw_param_idx",
+            "module t; parameter P=1; wire [1:0] w; initial w[P] = 1; endmodule\n",
+            true,
+        ),
+        (
+            "pw_unpacked",
+            "module t; wire w [1:0]; initial w[0] = 1; endmodule\n",
+            true,
+        ),
+        (
+            "pw_genvar",
+            "module t(input c); wire [3:0] w; genvar g;\n\
+             for (g=0;g<2;g++) always @(posedge c) w[g*2 +: 2] <= 1; endmodule\n",
+            false,
+        ),
+    ] {
+        let out = lint(n, src);
+        assert_eq!(out.contains("PROCASSWIRE"), warns, "{n}:\n{out}");
+    }
+}
+
+/// verilog.y:107-110 and 1482: `m_varDeclTyped` set by an earlier typed ANSI port stays set,
+/// so a later untyped output (a net per IEEE 23.2.2.3) is assignable procedurally.
+#[test]
+fn procasswire_ansi_port_inherits_decl_typed() {
+    for (n, src, warns) in [
+        (
+            "pa_first",
+            "module t(output o); initial o = 1; endmodule\n",
+            true,
+        ),
+        (
+            "pa_after_typed",
+            "module t(output logic x, input a, output o); initial o = 1; endmodule\n",
+            false,
+        ),
+        (
+            "pa_after_wire",
+            "module t(output wire x, output o); initial o = 1; endmodule\n",
+            true,
+        ),
+        (
+            "pa_nonansi",
+            "module t(o, p); output [1:0] o; output reg p; initial o = 1; endmodule\n",
+            true,
+        ),
+    ] {
+        let out = lint(n, src);
+        assert_eq!(out.contains("PROCASSWIRE"), warns, "{n}:\n{out}");
+    }
+}
+
+/// V3Width.cpp:7878-7883: NORETURN needs the return variable to be unreferenced; no
+/// control-flow analysis.
+#[test]
+fn noreturn_only_when_return_var_unreferenced() {
+    for (n, src, warns) in [
+        (
+            "nr_none",
+            "module t; function int f(); endfunction initial void'(f()); endmodule\n",
+            true,
+        ),
+        (
+            "nr_partial",
+            "module t; function int f(input a); if (a) f = 1; endfunction initial void'(f(1)); endmodule\n",
+            false,
+        ),
+        (
+            "nr_elem",
+            "module t; typedef int q_t[2]; function q_t f(); f[0] = 1; endfunction initial void'(f()); endmodule\n",
+            false,
+        ),
+    ] {
+        let out = lint(n, src);
+        assert_eq!(out.contains("NORETURN"), warns, "{n}:\n{out}");
+    }
+}
+
+/// Context-dependent slang errors Verilator accepts (slang_accepts.rs); each source was run
+/// through the reference binary: the first group exits 0, the `kept` group still errors.
+#[test]
+fn slang_errors_verilator_accepts_are_dropped_but_siblings_kept() {
+    for (n, src) in [
+        (
+            "acc_assign_index",
+            "module t(input clk); logic [1:0] tab; assign tab[clk ? 1 : 0] = 1; endmodule\n",
+        ),
+        (
+            "acc_enum_range",
+            "module t; typedef enum [2:0] {A=1} e_t; endmodule\n",
+        ),
+        (
+            "acc_dpi_bit8",
+            "module t; import \"DPI-C\" function bit [7:0] f(); endmodule\n",
+        ),
+        ("acc_final_null", "module t; final ; endmodule\n"),
+        (
+            "acc_port_default",
+            "module t(input wire i, input wire j = i); endmodule\n",
+        ),
+        (
+            "acc_chandle",
+            "module t; chandle c; bit [63:0] b; initial b = c; endmodule\n",
+        ),
+    ] {
+        let out = lint(n, src);
+        assert!(!out.contains("%Error"), "{n}:\n{out}");
+    }
+    for (n, src) in [
+        (
+            "kept_dpi_bit33",
+            "module t; import \"DPI-C\" function bit [32:0] g(); endmodule\n",
+        ),
+        (
+            "kept_iface_array_index",
+            "interface i; logic a; endinterface module t(input [1:0] b); i foos[2](); assign foos[b].a = 1; endmodule\n",
+        ),
+    ] {
+        let out = lint(n, src);
+        assert!(out.contains("%Error"), "{n}:\n{out}");
+    }
+}
+
+/// V3AstNodes.cpp:1990 and V3LinkLevel.cpp:127-143 give these two slang errors Verilator codes.
+#[test]
+fn unbounded_inside_and_missing_timescale_are_warnings() {
+    let out = lint(
+        "insidetrue",
+        "module t; logic x; initial if (!(x inside {[$:$]})) $stop; endmodule\n",
+    );
+    assert!(out.contains("%Warning-INSIDETRUE"), "{out}");
+    assert!(
+        out.contains("Unbounded on both sides of inside range [$:$] is always true"),
+        "{out}"
+    );
+    let out = lint(
+        "tsmod",
+        "module a; endmodule\n`timescale 1ns/1ps\nmodule t; endmodule\n",
+    );
+    assert!(out.contains("%Warning-TIMESCALEMOD"), "{out}");
+}
+
+/// V3LinkLevel.cpp:130-136: `--timescale` supplies the unit, so TIMESCALEMOD is not raised.
+#[test]
+fn timescale_option_suppresses_timescalemod() {
+    let sb = Sandbox::new("tsopt");
+    sb.write(
+        "t.v",
+        "module a; endmodule\n`timescale 1ns/1ps\nmodule t; endmodule\n",
+    );
+    let out = run("--lint-only --timescale 1ns/1ns t.v").2;
+    assert!(!out.contains("TIMESCALEMOD"), "{out}");
+    let out = run("--lint-only t.v").2;
+    assert!(out.contains("TIMESCALEMOD"), "{out}");
+}
+
+/// Verilator's MULTIDRIVEN (V3Undriven/V3DfgSynthesize) never fires on a struct member or bit
+/// driven by one `assign` plus a procedural write (t_cover_toggle `strl.a`); slang's
+/// MultipleContAssigns/MixedVarAssigns are dropped until an own order-sensitive check exists.
+#[test]
+fn slang_mixed_driver_errors_are_not_multidriven() {
+    let out = lint(
+        "mixdrv",
+        "module t(input clk); typedef struct packed {logic a; logic b;} s_t; s_t s;\n  initial s = '0;\n  assign s.a = clk;\nendmodule\n",
+    );
+    assert!(
+        !out.contains("MULTIDRIVEN") && !out.contains("%Error"),
+        "{out}"
+    );
+}
+
+/// Duplicate declarations are plain errors with Verilator's per-kind wording (V3LinkDot
+/// reportDuplicate); slang reports them as warnings only.
+#[test]
+fn duplicate_declaration_is_an_error() {
+    let out = lint("dupdecl", "module t;\n  int a;\n  int a;\nendmodule\n");
+    assert!(
+        out.contains("%Error: ") && out.contains("Duplicate declaration of signal: 'a'"),
+        "{out}"
+    );
+}
+
+/// A function's body may redeclare its own name (the return variable); Verilator accepts.
+#[test]
+fn function_name_local_is_not_a_duplicate() {
+    let out = lint(
+        "fnlocal",
+        "module t;\n  function string f(input int x);\n    string f = \"a\";\n    return f;\n  endfunction\nendmodule\n",
+    );
+    assert!(!out.contains("Duplicate declaration"), "{out}");
+}
+
+/// `ref` on a static subroutine is only an error when the body has timing control
+/// (V3LinkParse.cpp:407-413 makes the port static only then).
+#[test]
+fn ref_arg_static_needs_timing_control() {
+    let ok = lint(
+        "refok",
+        "module t;\n  function void f(ref int x);\n    x = 1;\n  endfunction\nendmodule\n",
+    );
+    assert!(!ok.contains("%Error"), "{ok}");
+    let bad = lint(
+        "refbad",
+        "module t;\n  task f(ref int x);\n    x = #1 1;\n  endtask\nendmodule\n",
+    );
+    assert!(
+        bad.contains("argument passing by reference for subroutines with a lifetime of static"),
+        "{bad}"
+    );
+}
+
+/// WIDTHDIGITS vs WIDTHTRUNC for oversize literals (V3Number.cpp:259-263, 2587-2591).
+#[test]
+fn oversize_literal_codes() {
+    let out = lint(
+        "lits",
+        "module t;\n  localparam A = 8'd256;\n  localparam B = 8'habc;\n  localparam C = 4'sd8;\n  localparam D = 21'h91040C;\nendmodule\n",
+    );
+    assert!(
+        out.contains("WIDTHTRUNC") && out.contains("Value too large for 8 bit number: 256"),
+        "{out}"
+    );
+    assert!(
+        out.contains("WIDTHDIGITS") && out.contains("'8'habc'"),
+        "{out}"
+    );
+    assert!(
+        !out.contains("4 bit number") && !out.contains("21 bit number"),
+        "{out}"
+    );
+}
+
+/// STMTDLY is raised only under --no-timing (V3Width.cpp:919); ASCRANGE is on by default
+/// (measured against the reference).
+#[test]
+fn own_lints_stmtdly_and_ascrange() {
+    let sb = Sandbox::new("ownlints");
+    sb.write(
+        "t.v",
+        "module t;\n  reg [0:1] r;\n  initial begin #1 r = 0; end\nendmodule\n",
+    );
+    let plain = run("--lint-only t.v").2;
+    assert!(
+        !plain.contains("STMTDLY") && plain.contains("%Warning-ASCRANGE: t.v:2:7:"),
+        "{plain}"
+    );
+    let nt = run("--lint-only --no-timing t.v").2;
+    assert!(
+        nt.contains("%Warning-STMTDLY: t.v:3:")
+            && nt.contains("Ignoring delay on this statement due to --no-timing"),
+        "{nt}"
+    );
+    sb.write(
+        "u.v",
+        "module u;\n  initial begin\n    /*verilator lint_off STMTDLY*/\n    #1;\n    /*verilator lint_on STMTDLY*/\n  end\nendmodule\n",
+    );
+    let off = run("--lint-only --no-timing u.v").2;
+    assert!(!off.contains("STMTDLY"), "{off}");
+}

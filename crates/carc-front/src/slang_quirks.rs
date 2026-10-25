@@ -18,6 +18,12 @@ pub fn is_false_positive(d: &Diagnostic) -> bool {
         !ignored_return_is_user_function(&d.message, src)
     } else if d.code == diag::DynamicCastConst {
         cast_target_is_enum(&d.message, src)
+    } else if d.code == diag::MissingReturn {
+        body_references_return_var(d)
+    } else if d.code == diag::MultipleContAssigns || d.code == diag::MixedVarAssigns {
+        true
+    } else if d.code == diag::AssignToNet {
+        crate::procasswire::accepted_by_verilator(d)
     } else {
         false
     }
@@ -77,5 +83,28 @@ fn cast_target_is_enum(msg: &str, src: &str) -> bool {
     };
     crate::compile::word_positions(src, to).any(|p| {
         src[..p].trim_end().ends_with('}') && src[p + to.len()..].trim_start().starts_with(';')
+    })
+}
+
+/// Verilator's NORETURN (`V3Width.cpp:7878-7883`) fires only when no statement of the function
+/// references its return variable (`varrefp->varp() == nodep->fvarp()`), so an element or
+/// member write such as `f[i] = x` or `f.field = x` satisfies it, while slang wants the whole
+/// variable assigned. The diagnostic sits on the function name; calls (`name(`) are not
+/// references to the return variable.
+fn body_references_return_var(d: &Diagnostic) -> bool {
+    let Some(src) = d.source.as_deref() else {
+        return false;
+    };
+    let m = crate::src_text::mask_comments(src);
+    let Some((name, rest)) = m.get(d.byte_offset..).and_then(crate::src_text::take_ident) else {
+        return false;
+    };
+    let body_start = m.len() - rest.len();
+    let body_end = m[body_start..]
+        .find("endfunction")
+        .map_or(m.len(), |e| body_start + e);
+    crate::compile::word_positions(&m[body_start..body_end], name).any(|p| {
+        let after = m[body_start + p + name.len()..body_end].trim_start();
+        !after.starts_with('(')
     })
 }

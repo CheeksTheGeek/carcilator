@@ -276,6 +276,13 @@ pub struct Definition {
     /// process not listed drives `strong0`/`strong1`. `pullup`/`pulldown` are a `ContAssign` of
     /// a constant with `pull` strength.
     pub drives: Vec<(ProcId, DriveStrength)>,
+    /// Value domain chosen when this definition was elaborated (design-v2 section 3.2).
+    /// `true` is LRM four-state: types keep the `logic`/`reg`/net four-state of the source.
+    /// `false` is Verilator's two-state model: variables, expression results and constants were
+    /// lowered to two-state types (unknown bits already mapped to 0 or 1 by `--x-assign`), and
+    /// only the nets of a design that resolves tri-state drivers keep four-state types. Every
+    /// consumer of the IR reads the domain from the types; the flag records the choice.
+    pub four_state: bool,
     /// Location.
     pub loc: SrcLoc,
 }
@@ -322,6 +329,7 @@ impl Definition {
             bodies: IndexVec::new(),
             modports: Vec::new(),
             drives: Vec::new(),
+            four_state: true,
             loc: SrcLoc::NONE,
         }
     }

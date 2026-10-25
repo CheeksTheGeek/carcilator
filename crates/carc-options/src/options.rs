@@ -1370,6 +1370,9 @@ impl Options {
             "-interp" => {
                 self.flags.insert("interp".into(), true);
             }
+            "-four-state" => {
+                self.flags.insert("four-state".into(), true);
+            }
             "-reference-port" => {
                 self.flags.insert("reference-port".into(), true);
             }

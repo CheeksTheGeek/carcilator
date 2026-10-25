@@ -67,6 +67,7 @@ const TABLE: &[(&str, Kind, bool)] = &[
     ("-binary", Kind::Call, false),  // V3Options.cpp:1319
     ("-build", Kind::Call, false),  // V3Options.cpp:1326
     ("-interp", Kind::Call, false),  // carcilator-only: elaborate to CIR and run the interpreter
+    ("-four-state", Kind::Call, false),  // carcilator-only: LRM four-state values (default is two-state)
     ("-reference-port", Kind::Call, false),  // carcilator-only: select the frozen v1 pipeline
     ("-build-dep-bin", Kind::Val, false),  // V3Options.cpp:1327
     ("-build-jobs", Kind::Val, false),  // V3Options.cpp:1328

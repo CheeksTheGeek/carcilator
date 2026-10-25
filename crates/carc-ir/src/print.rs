@@ -272,10 +272,11 @@ impl Printer<'_> {
         };
         let _ = writeln!(
             self.out,
-            "{id} {} {k} unit={} prec={}",
+            "{id} {} {k} unit={} prec={}{}",
             df.name,
             unit(df.time_unit),
-            unit(df.time_precision)
+            unit(df.time_precision),
+            if df.four_state { "" } else { " two-state" }
         );
         self.vars(&df.vars);
         for (i, p) in df.procs.iter_enumerated() {

@@ -179,6 +179,9 @@ struct Loc {
     pty: Pty,
 }
 
+/// Units of at most this many ops are `#[inline]`.
+const INLINE_OPS: usize = 40;
+
 /// What kind of function a body becomes.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FMode {
@@ -220,7 +223,7 @@ pub(crate) struct Fast<'a> {
     /// Native variables read: (instance path prefix, variable, owner Definition).
     pub rd: Vec<(String, usize, DefId)>,
     /// Native variables written: (prefix, variable, owner, non-blocking).
-    pub wr: Vec<(String, usize, DefId, bool)>,
+    pub wr: Vec<(String, usize, DefId, bool, bool)>,
     proc: Option<ProcCfg>,
     spill: String,
 }
@@ -484,7 +487,7 @@ impl<'a> Fast<'a> {
             return unsup("non-blocking write to a local");
         }
         if let Root::Field(pre, v, o) = &l.root {
-            self.wr.push((pre.clone(), *v, *o, nba));
+            self.wr.push((pre.clone(), *v, *o, nba, self.multi || l.w != l.root_w));
         }
         let x = self.root_expr(&l.root, nba);
         let rw = l.root_w;
@@ -1025,9 +1028,10 @@ impl<'a> Fast<'a> {
         String,
         usize,
         Vec<(String, usize, DefId)>,
-        Vec<(String, usize, DefId, bool)>,
+        Vec<(String, usize, DefId, bool, bool)>,
     )> {
         let body = self.body;
+        let multi = self.multi;
         let mut ops = 0usize;
         // Entry: skip a pure leading wait (the single entry event control of a clocked unit).
         let entry = {
@@ -1082,6 +1086,11 @@ impl<'a> Fast<'a> {
         }
         text.push_str(&self.out);
         text.push_str("}\n\n");
+        // Small units are inlined into their callers (the per-call overhead dominates them);
+        // large ones stay separate functions so no single function grows past a few thousand ops.
+        if ops <= INLINE_OPS && !multi {
+            text = text.replacen("#[inline(never)]", "#[inline]", 1);
+        }
         Ok((text, ops, self.rd, self.wr))
     }
 

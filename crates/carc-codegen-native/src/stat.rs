@@ -171,7 +171,7 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
     let mut ops_total = 0usize;
     // (def, unit) -> (reads, writes) with prefix relative to the instance.
     type Rd = Vec<(String, usize, carc_ir::DefId)>;
-    type Wr = Vec<(String, usize, carc_ir::DefId, bool)>;
+    type Wr = Vec<(String, usize, carc_ir::DefId, bool, bool)>;
     let mut fn_io: BTreeMap<(usize, usize), (Rd, Wr)> = BTreeMap::new();
     let mut uniq: BTreeSet<(usize, usize)> = BTreeSet::new();
     for u in &statics {
@@ -199,7 +199,7 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
     let mut nba_vars: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     let mut blk_vars: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     for (_, wr) in fn_io.values() {
-        for (_, v, o, nba) in wr {
+        for (_, v, o, nba, _) in wr {
             if *nba {
                 nba_vars.entry(o.index()).or_default().insert(*v);
             } else {
@@ -214,6 +214,53 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
             return unsup("a variable written both blocking and non-blocking by static units");
         }
     }
+
+    // Top variables that the input-combo and comb steps read but no static unit writes: the
+    // only way those steps need re-running on entry is one of these changing (a dynamic write).
+    let mut top_written: BTreeSet<usize> = BTreeSet::new();
+    for u in &statics {
+        if u.inst == top
+            && let Some((_, wr)) = fn_io.get(&(top_def.index(), u.unit.index()))
+        {
+            for (pre, v, o, _, _) in wr {
+                if pre == "s" && *o == top_def {
+                    top_written.insert(*v);
+                }
+            }
+        }
+    }
+    let mut comb_in: BTreeSet<usize> = BTreeSet::new();
+    for st in ico_steps.iter().chain(comb_steps.iter()) {
+        let us: Vec<&UnitRef> = match st {
+            CombStep::Unit(u) => vec![u],
+            CombStep::Loop(us) => us.iter().collect(),
+        };
+        for u in us {
+            if u.inst == top
+                && let Some((rd, _)) = fn_io.get(&(top_def.index(), u.unit.index()))
+            {
+                for (pre, v, o) in rd {
+                    if pre == "s" && *o == top_def && !top_written.contains(v) {
+                        comb_in.insert(*v);
+                    }
+                }
+            }
+        }
+    }
+    // Top variables that are trigger sources and that no static unit writes: dynamic code moves them.
+    let mut trig_top: BTreeSet<usize> = BTreeSet::new();
+    for t in &sch.triggers {
+        if t.unit.inst == top
+            && let Some(c) = var_cell(&t.place)
+            && !top_written.contains(&c)
+        {
+            trig_top.insert(c);
+        }
+    }
+    let watch: BTreeSet<usize> = comb_in.union(&trig_top).copied().collect();
+    // Reads of a top variable through a child's port-connection unit use the child's path:
+    // rather than track them, any unit outside the top instance reading outside its own state
+    // is covered because connections are units of the parent (def of `u.inst`).
 
     // ---- state structs ------------------------------------------------------------------------
     let mut defs_seen: BTreeSet<usize> = BTreeSet::new();
@@ -253,6 +300,12 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
         if def == top_def {
             fields.push_str(&tfields);
             fields.push_str("    pub init_done: bool,\n");
+            for v in &watch {
+                if let Some(w) = nat_top.get(v) {
+                    let _ = writeln!(fields, "    pub ip{v}: {},", ty(*w));
+                    let _ = writeln!(inits, "            ip{v}: 0,");
+                }
+            }
             for ti in 0..sch.triggers.len() {
                 let _ = writeln!(inits, "            tp{ti}: 0,");
             }
@@ -324,7 +377,7 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
                     for u in us {
                         let i = &insts[&u.inst];
                         if let Some((_, wr)) = fn_io.get(&(i.def.index(), u.unit.index())) {
-                            for (pre, v, _, _) in wr {
+                            for (pre, v, _, _, _) in wr {
                                 let full = format!("{}{}", i.path, &pre[1..]);
                                 let e = format!("{full}.v{v}");
                                 if !snap.contains(&e) {
@@ -349,6 +402,70 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
     };
     let ico_body = steps(&ico_steps, "ico", &mut code, &mut functions);
     let comb_body = steps(&comb_steps, "comb", &mut code, &mut functions);
+    // Incremental comb evaluation: only the steps downstream of what changed need to run.
+    let step_io = |st: &CombStep| -> (BTreeSet<String>, BTreeSet<String>) {
+        let us: Vec<&UnitRef> = match st {
+            CombStep::Unit(u) => vec![u],
+            CombStep::Loop(us) => us.iter().collect(),
+        };
+        let (mut r, mut w) = (BTreeSet::new(), BTreeSet::new());
+        for u in us {
+            let i = &insts[&u.inst];
+            if let Some((rd, wr)) = fn_io.get(&(i.def.index(), u.unit.index())) {
+                for (pre, v, _) in rd {
+                    r.insert(format!("{}{}.v{v}", i.path, &pre[1..]));
+                }
+                for (pre, v, _, _, _) in wr {
+                    w.insert(format!("{}{}.v{v}", i.path, &pre[1..]));
+                }
+            }
+        }
+        (r, w)
+    };
+    let closure = |list: &[&CombStep], seed: &BTreeSet<String>| -> Vec<CombStep> {
+        let mut seen = seed.clone();
+        let mut out = Vec::new();
+        for st in list {
+            let (r, w) = step_io(st);
+            if r.intersection(&seen).next().is_some() {
+                seen.extend(w);
+                out.push((*st).clone());
+            }
+        }
+        out
+    };
+    let mut clocked_w: BTreeSet<String> = BTreeSet::new();
+    for g in &sch.clocked {
+        for u in &g.units {
+            let i = &insts[&u.inst];
+            if let Some((_, wr)) = fn_io.get(&(i.def.index(), u.unit.index())) {
+                for (pre, v, _, _, _) in wr {
+                    clocked_w.insert(format!("{}{}.v{v}", i.path, &pre[1..]));
+                }
+            }
+        }
+    }
+    let both: Vec<&CombStep> = ico_steps.iter().chain(comb_steps.iter()).copied().collect();
+    let post_list = closure(&comb_steps, &clocked_w);
+    let post_refs: Vec<&CombStep> = post_list.iter().collect();
+    let post_body = steps(&post_refs, "post", &mut code, &mut functions);
+    let mut in_fns = String::new();
+    for v in &comb_in {
+        let seed: BTreeSet<String> = std::iter::once(format!("s.v{v}")).collect();
+        let l = closure(&both, &seed);
+        let refs: Vec<&CombStep> = l.iter().collect();
+        let body = steps(&refs, &format!("in{v}_"), &mut code, &mut functions);
+        let _ = writeln!(
+            in_fns,
+            "#[inline(never)]\nfn ein{v}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{body}\n}}\n"
+        );
+        functions += 1;
+    }
+    code.push_str(&in_fns);
+    code.push_str(&format!(
+        "#[inline(never)]\nfn eval_post(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{post_body}\n}}\n"
+    ));
+    functions += 1;
     // The comb/ico functions that contain settle loops take the kernel; keep one signature.
     let comb_fn = format!(
         "#[inline(never)]\nfn eval_comb(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{}\n}}\n",
@@ -405,7 +522,6 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
     let mut copyin = String::new();
     let mut run = String::new();
     let mut commit = String::new();
-    let mut shadow_seen: BTreeSet<String> = BTreeSet::new();
     for (gi, g) in sch.clocked.iter().enumerate() {
         let cond: Vec<String> = g
             .triggers
@@ -423,16 +539,24 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
         );
         any.push(format!("g{gi}"));
         let mut ucalls = Vec::new();
+        let mut shadow_seen: BTreeSet<String> = BTreeSet::new();
+        let mut partial_seen: BTreeSet<String> = BTreeSet::new();
+        let (mut gcopy, mut gcommit) = (String::new(), String::new());
         for u in &g.units {
             ucalls.push(call(u));
             let i = &insts[&u.inst];
             if let Some((_, wr)) = fn_io.get(&(i.def.index(), u.unit.index())) {
-                for (pre, v, _, nba) in wr {
+                for (pre, v, _, nba, partial) in wr {
                     if *nba {
                         let full = format!("{}{}", i.path, &pre[1..]);
-                        if shadow_seen.insert(format!("{full}.{v}")) {
-                            let _ = writeln!(copyin, "        {full}.n{v} = {full}.v{v};");
-                            let _ = writeln!(commit, "        {full}.v{v} = {full}.n{v};");
+                        let key = format!("{full}.{v}");
+                        if shadow_seen.insert(key.clone()) {
+                            let _ = writeln!(gcommit, "            {full}.v{v} = {full}.n{v};");
+                        }
+                        // A shadow needs the old value only when some store leaves bits or
+                        // paths unwritten.
+                        if *partial && partial_seen.insert(key) {
+                            let _ = writeln!(gcopy, "            {full}.n{v} = {full}.v{v};");
                         }
                     }
                 }
@@ -442,6 +566,12 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
         let body = chunked(&format!("grp{gi}"), tdi, &ucalls, &mut code, &mut gfns);
         functions += gfns;
         let _ = writeln!(run, "        if g{gi} {{\n{body}\n        }}");
+        if !gcopy.is_empty() {
+            let _ = writeln!(copyin, "        if g{gi} {{\n{gcopy}        }}");
+        }
+        if !gcommit.is_empty() {
+            let _ = writeln!(commit, "        if g{gi} {{\n{gcommit}        }}");
+        }
     }
     let any_expr = if any.is_empty() {
         "false".to_string()
@@ -461,7 +591,7 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
                     inputs.insert(*v);
                 }
             }
-            for (pre, v, o, _) in wr {
+            for (pre, v, o, _, _) in wr {
                 if pre == "s" && *o == top_def {
                     written.insert(*v);
                 }
@@ -546,19 +676,47 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
     }
     let notify = sync_out;
     let lim = sch.options.converge_limit;
+    let mut save = String::new();
+    let mut incr = String::new();
+    for v in &watch {
+        let _ = write!(save, " s.ip{v} = s.v{v};");
+        let call = if comb_in.contains(v) {
+            format!(" ein{v}(s, k);")
+        } else {
+            String::new()
+        };
+        let _ = writeln!(
+            incr,
+            "        if s.v{v} != s.ip{v} {{ s.ip{v} = s.v{v};{call} moved = true; }}"
+        );
+    }
+    // Can the static units themselves move a trigger source (derived clocks)?
+    let mut moved_by_static: BTreeSet<String> = clocked_w.clone();
+    for st in &post_list {
+        moved_by_static.extend(step_io(st).1);
+    }
+    let mut retrig = false;
+    for (ti, t) in sch.triggers.iter().enumerate() {
+        let (cur, _) = trigger_expr(d, &insts, &kids, t)?;
+        let _ = ti;
+        retrig |= moved_by_static.iter().any(|k| mentions(&cur, k));
+    }
+    let pre = "    let first = !s.init_done;\n    let mut moved = first;\n".to_string();
+    let entry = format!(
+        "    if first {{{save}\n        eval_ico(s, k);\n        eval_comb(s, k);\n    }} else {{\n{incr}    }}\n"
+    );
     let _ = write!(
         code,
         r#"pub fn static_eval(w: &mut World, k: &mut Kernel<World>) {{
     let s = &mut w.sd;
-    if !s.init_done {{
+{pre}    if !s.init_done {{
         s.init_done = true;
 {first}    }}
-    eval_ico(s, k);
-    eval_comb(s, k);
-    let mut iter = 0u32;
-    loop {{
+{entry}    let mut iter = 0u32;
+    while moved {{
+        moved = {retrig};
 {sample}{gflags}        if !({any_expr}) {{ break; }}
-{copyin}{run}{commit}        eval_comb(s, k);
+{copyin}{run}{commit}        eval_post(s, k);
         iter += 1;
         if iter >= {lim} {{
             k.fail("DIDNOTCONVERGE: clocked logic did not converge after '--converge-limit' of {lim} tries".to_string());
@@ -673,4 +831,18 @@ fn trigger_expr(
 #[allow(dead_code)]
 fn unused(_: u32) -> usize {
     tbits(1) as usize
+}
+
+/// Does the generated expression `e` mention the field path `k` (as a whole token)?
+fn mentions(e: &str, k: &str) -> bool {
+    let b = e.as_bytes();
+    let mut from = 0;
+    while let Some(i) = e[from..].find(k) {
+        let end = from + i + k.len();
+        if end >= b.len() || !b[end].is_ascii_alphanumeric() && b[end] != b'_' {
+            return true;
+        }
+        from = from + i + 1;
+    }
+    false
 }

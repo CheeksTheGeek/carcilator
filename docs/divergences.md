@@ -227,3 +227,13 @@
   ASSIGNIN/CONSTWRITTEN vs plain errors, FUNCTIMECTL vs "not legal in functions", the missing
   interface error of V3LinkDot.cpp:645,4772 vs MODMISSING). These are heuristics; the corpus decides.
 - `.vlt` `lint_off`/`lint_on` line ranges and `-match` waivers are applied in `carc_util::Diag`.
+
+## Elaboration semantics (lane v2-elab5)
+- `$c` / `$cN` with an integer-literal body evaluate to that literal and an empty body is a no-op;
+  other C bodies are Unsupported (no C compiler in the interpreter path). Verilator emits the text
+  verbatim into C++ and treats it as an optimisation barrier (V3Const.cpp, `$c` handling).
+- `--no-timing` ignores `#` delays, intra-assignment/NBA delays and net delays, as V3Width.cpp:915-925
+  and :7055-7067 do.
+- Pure continuous logic is settled before time-0 `initial` blocks run, matching V3Sched `createSettle`.
+- An open input (`.i()`) takes the port default value and `unconnected_drive pull0/pull1` drives
+  unconnected inputs (IEEE 1800-2023 23.3.3.2, 22.8; slang supplies the setting per definition).

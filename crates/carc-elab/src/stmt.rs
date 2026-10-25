@@ -44,7 +44,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     }
 
     /// Initialise the variables declared directly in a block.
-    fn block_inits(&mut self, blk: sv_lang::Symbol<'d>) {
+    pub(crate) fn block_inits(&mut self, blk: sv_lang::Symbol<'d>) {
         for m in blk.members() {
             if m.kind() != YK::Variable {
                 continue;
@@ -53,6 +53,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 continue;
             };
             if !self.inited.insert(m.id()) {
+                continue;
+            }
+            // A static local of a subroutine lives in the definition and took its initialiser
+            // once, at time 0.
+            if self.cx.info().var_of.contains_key(&m.id())
+                || self.cx.pkgs.vars.contains_key(&m.id())
+            {
                 continue;
             }
             let Some((p, ty)) = self.sym_place(m, init.source_range()) else {
@@ -420,11 +427,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     self.unsup(sp, "delay without an amount");
                     return;
                 };
-                let amt = self.delay_value(e);
-                let resume = self.b.new_block();
-                self.set_loc(sp);
-                self.b.delay(amt, resume);
-                self.b.switch_to(resume);
+                if !self.cx.mode.no_timing {
+                    let amt = self.delay_value(e);
+                    let resume = self.b.new_block();
+                    self.set_loc(sp);
+                    self.b.delay(amt, resume);
+                    self.b.switch_to(resume);
+                }
             }
             TK::SignalEvent | TK::EventList => {
                 let Some(ev) = self.event_expr(tc, sp) else {

@@ -24,8 +24,10 @@ use carcilator_rt::model::{PortAccess, PortDir, PortInfo, VerilatedModel, mask_t
 use carcilator_rt::ContextRef;
 use std::cell::{Cell, RefCell};
 
+type Installed = (&'static Design, RtOptions, Option<carc_schedule::Schedule>);
+
 thread_local! {
-    static INSTALLED: RefCell<Option<(&'static Design, RtOptions)>> = const { RefCell::new(None) };
+    static INSTALLED: RefCell<Option<Installed>> = const { RefCell::new(None) };
     static LAST_PORTS: Cell<&'static [PortInfo]> = const { Cell::new(&[]) };
 }
 
@@ -62,8 +64,13 @@ fn limbs_of(b: &BitVec, width: u32) -> Vec<u64> {
 impl InterpModel {
     /// Make `d` the design built by [`VerilatedModel::new`] / `with_name` on this thread.
     pub fn install(d: &Design, opts: RtOptions) {
+        Self::install_scheduled(d, opts, None);
+    }
+
+    /// [`Self::install`] with a static schedule (the `--sched` mode) for every model built.
+    pub fn install_scheduled(d: &Design, opts: RtOptions, s: Option<carc_schedule::Schedule>) {
         let d: &'static Design = Box::leak(Box::new(d.clone()));
-        INSTALLED.with(|i| *i.borrow_mut() = Some((d, opts)));
+        INSTALLED.with(|i| *i.borrow_mut() = Some((d, opts, s)));
     }
 
     /// Build a model of `d` under `ctx`, named `name` (the `%m` prefix, e.g. `"top"`).
@@ -186,10 +193,14 @@ impl VerilatedModel for InterpModel {
     const TIMING: bool = true;
 
     fn with_name(ctx: &ContextRef, name: &str) -> Self {
-        let (d, opts) = INSTALLED
+        let (d, opts, sched) = INSTALLED
             .with(|i| i.borrow().clone())
             .expect("InterpModel::install must be called before VerilatedModel::new");
-        InterpModel::create(ctx, name, d, opts)
+        let m = InterpModel::create(ctx, name, d, opts);
+        match sched {
+            Some(s) => m.with_schedule(s),
+            None => m,
+        }
     }
     fn name(&self) -> &str {
         &self.name

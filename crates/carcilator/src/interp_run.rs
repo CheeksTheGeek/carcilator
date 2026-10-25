@@ -194,6 +194,67 @@ fn run_driver(d: &carc_ir::Design, plusargs: &[String], copts: &Options, dm: Dri
     })
 }
 
+/// The stem of the single `--exe` `.cpp` when `test_regress_rs` has a Rust port of it.
+fn ported_tb(opts: &Options) -> Option<String> {
+    let [cpp] = opts.cpp_files.as_slice() else {
+        return None;
+    };
+    let stem = Path::new(cpp).file_stem()?.to_str()?;
+    test_regress_rs::PORTED.contains(&stem).then(|| stem.to_owned())
+}
+
+/// Run the Rust port `stem` of a hand-written C++ testbench against `d`.
+fn run_tb(d: &carc_ir::Design, plusargs: &[String], copts: &Options, stem: &str) -> i32 {
+    let d: &'static carc_ir::Design = Box::leak(Box::new(d.clone()));
+    let sched = want_sched(copts);
+    let rt = RtOptions {
+        x_initial: XInitial::Zero,
+        plusargs: plusargs.iter().filter(|a| a.starts_with('+')).cloned().collect(),
+        wake_verilator_order: true,
+        ..RtOptions::default()
+    };
+    // `Makefile_obj` compiles the C++ with -D<TEST_NAME> and the test's `-CFLAGS -D...`.
+    let mut defines = std::collections::BTreeMap::new();
+    let prefix = if copts.prefix.is_empty() {
+        crate::default_prefix(copts)
+    } else {
+        copts.prefix.clone()
+    };
+    defines.insert(prefix.trim_start_matches('V').to_uppercase(), String::new());
+    for f in &copts.cflags_passthrough {
+        for w in f.split_whitespace() {
+            if let Some(m) = w.strip_prefix("-D") {
+                let (k, v) = m.split_once('=').unwrap_or((m, ""));
+                defines.insert(k.to_owned(), v.to_owned());
+            }
+        }
+    }
+    let (args, obj_dir, stem) = (plusargs.to_vec(), copts.mdir.clone(), stem.to_owned());
+    let h = std::thread::Builder::new()
+        .stack_size(1 << 30)
+        .spawn(move || {
+            let s = sched.then(|| {
+                let a = carc_analyze::analyze_design(d, Default::default());
+                carc_schedule::schedule(d, &a, &carc_schedule::SchedOptions::default())
+            });
+            carc_interp::model::InterpModel::install_scheduled(d, rt, s);
+            let env = test_regress_rs::Env::new(args, defines, &obj_dir);
+            let Some(port) = test_regress_rs::lookup::<carc_interp::model::InterpModel>(&stem)
+            else {
+                eprintln!("%Error: no Rust port of {stem}.cpp");
+                return 1;
+            };
+            let rc = port(&env);
+            env.flush_all();
+            rc
+        })
+        .expect("spawn interpreter thread");
+    h.join().unwrap_or_else(|_| {
+        eprintln!("%Error-CARC-INTERNAL: the interpreter panicked");
+        1
+    })
+}
+
 /// Compile arguments for the launcher: the original ones without the build-only options.
 fn launcher_args(args: &[String]) -> Vec<String> {
     let with_value = [
@@ -246,11 +307,13 @@ pub fn main_interp(
 ) -> i32 {
     diag.exit_if_errors();
     let mut driver: Option<(String, DriverMain)> = None;
+    let mut tb: Option<String> = None;
     if opts.exe && !opts.binary && !opts.main {
         // The regression driver's generated `<prefix>__main.cpp` is emulated; any other C++
         // harness drives the model through the generated C++ class and cannot run here.
         match recognise_driver_main(opts) {
             Ok(Some(dm)) => driver = Some(dm),
+            Ok(None) if ported_tb(opts).is_some() => tb = ported_tb(opts),
             Ok(None) => {
                 eprintln!(
                     "%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)\n%Error: Exiting due to 1 error(s)"
@@ -269,7 +332,7 @@ pub fn main_interp(
         return 1;
     };
     diag.exit_if_errors();
-    if opts.binary || driver.is_some() {
+    if opts.binary || driver.is_some() || tb.is_some() {
         let prefix = if opts.prefix.is_empty() {
             crate::default_prefix(opts)
         } else {
@@ -288,6 +351,7 @@ pub fn main_interp(
             driver
                 .as_ref()
                 .map(|(p, _)| format!(" --interp-driver {}", sh_quote(p)))
+                .or_else(|| tb.as_ref().map(|t| format!(" --interp-tb {}", sh_quote(t))))
                 .unwrap_or_default()
         );
         for a in launcher_args(args) {
@@ -301,7 +365,7 @@ pub fn main_interp(
             opts.exe_name.clone()
         };
         let path = Path::new(&opts.mdir).join(&exe_name);
-        if driver.is_some() {
+        if driver.is_some() || tb.is_some() {
             // The driver then runs `make -f Makefile_obj ... <prefix>`, which includes
             // `<prefix>.mk`; the launcher is already the finished program.
             let mk = Path::new(&opts.mdir).join(format!("{prefix}.mk"));
@@ -333,12 +397,17 @@ pub fn main_run(args: &[String]) -> i32 {
     let mut rest = &args[1..];
     let mut cwd = None;
     let mut driver = None;
+    let mut tb = None;
     if rest.first().map(String::as_str) == Some("--interp-cwd") && rest.len() >= 2 {
         cwd = Some(rest[1].clone());
         rest = &rest[2..];
     }
     if rest.first().map(String::as_str) == Some("--interp-driver") && rest.len() >= 2 {
         driver = Some(rest[1].clone());
+        rest = &rest[2..];
+    }
+    if rest.first().map(String::as_str) == Some("--interp-tb") && rest.len() >= 2 {
+        tb = Some(rest[1].clone());
         rest = &rest[2..];
     }
     let Some(split) = rest.iter().position(|a| a == "--") else {
@@ -383,6 +452,9 @@ pub fn main_run(args: &[String]) -> i32 {
             return 1;
         };
         return run_driver(&d, runtime, &opts, dm);
+    }
+    if let Some(stem) = tb {
+        return run_tb(&d, runtime, &opts, &stem);
     }
     run(&d, runtime, &opts)
 }

@@ -1078,6 +1078,7 @@ impl<'a, 'b> Em<'a, 'b> {
             Terminator::WaitCond { .. } => return unsup("wait(condition)"),
             Terminator::Fork { .. } => return unsup("fork"),
             Terminator::Disable(_) => return unsup("disable"),
+            Terminator::ScopeEnter { .. } => return unsup("disable scope"),
         }
         Ok(())
     }

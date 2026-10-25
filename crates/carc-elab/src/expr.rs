@@ -404,6 +404,18 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         sym: Symbol<'d>,
         span: SourceSpan,
     ) -> Option<(Place, TypeId)> {
+        self.hier_place_in(sym, span, None)
+    }
+
+    /// [`Cx::hier_place`] with the owning instance given (`Some`) instead of taken from the
+    /// symbol's body: a member reached through a `virtual` interface handle belongs to the
+    /// handle type's own body, not to an instance of the tree.
+    fn hier_place_in(
+        &mut self,
+        sym: Symbol<'d>,
+        span: SourceSpan,
+        owner: Option<usize>,
+    ) -> Option<(Place, TypeId)> {
         let mut sym = sym;
         if sym.kind() == YK::ModportPort {
             sym = match sym.modport_port_internal_symbol() {
@@ -428,9 +440,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 }
             }
         };
-        let t = body
-            .instance_body_parent_instance()
-            .and_then(|i| self.cx.tree.by_sym.get(&i.id()).copied());
+        let t = owner.or_else(|| {
+            body.instance_body_parent_instance()
+                .and_then(|i| self.cx.tree.by_sym.get(&i.id()).copied())
+        });
         let mut ms = Vec::new();
         crate::defs::flatten(body, "", &mut ms);
         let name = ms
@@ -609,6 +622,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let base = e.operands().first().copied().or_else(|| e.operand())?;
                 let bt = base.expr_type()?;
                 let f = e.member_symbol()?;
+                if bt.canonical().is_virtual_interface() {
+                    return self.vif_member(f, e.source_range());
+                }
                 if bt.canonical().is_class() {
                     let h = if self.cx.classes.stat.contains_key(&f.id()) {
                         None
@@ -661,6 +677,62 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 None
             }
         }
+    }
+
+    /// The instances a `virtual` interface handle can designate for a member `f` of its type:
+    /// every instance of the interface's definition.
+    fn vif_candidates(&self, f: Symbol<'d>) -> Vec<usize> {
+        let mut cur = f.parent();
+        while let Some(s) = cur {
+            if s.kind() == YK::InstanceBody {
+                let name = s
+                    .instance_body_parent_instance()
+                    .and_then(|i| i.instance_definition())
+                    .map(|d| d.name().to_string());
+                return name
+                    .and_then(|n| self.cx.tree.by_defname.get(&n).cloned())
+                    .unwrap_or_default();
+            }
+            cur = s.parent();
+        }
+        Vec::new()
+    }
+
+    /// `vif.member`. Departure from Verilator (a pointer to the interface instance): the handle
+    /// is an index, and only an interface with a single instance is resolved, statically. A
+    /// handle that can designate several instances needs a dynamic place (CIR has none).
+    fn vif_member(&mut self, f: Symbol<'d>, span: SourceSpan) -> Option<(Place, TypeId)> {
+        let cands = self.vif_candidates(f);
+        if cands.len() != 1 {
+            self.unsup(
+                span,
+                &format!(
+                    "virtual interface member '{}' of an interface with {} instances",
+                    f.name(),
+                    cands.len()
+                ),
+            );
+            return None;
+        }
+        self.hier_place_in(f, span, Some(cands[0]))
+    }
+
+    /// The handle of the interface instance named by `e`: its position among the instances of
+    /// its definition, plus one (0 is null).
+    fn vif_handle(&mut self, e: Expression<'d>, ty: TypeId) -> ValueId {
+        let sp = e.source_range();
+        let sym = e.arbitrary_symbol().or_else(|| e.referenced_symbol());
+        let t = sym.and_then(|s| self.cx.tree.by_sym.get(&s.id()).copied());
+        let idx = sym
+            .and_then(|s| s.instance_definition())
+            .and_then(|d| self.cx.tree.by_defname.get(d.name()))
+            .zip(t)
+            .and_then(|(v, t)| v.iter().position(|&x| x == t));
+        let Some(i) = idx else {
+            self.unsup(sp, "virtual interface assigned from this interface reference");
+            return self.poison(ty);
+        };
+        self.b.konst(ty, Const::uint(32, i as u64 + 1))
     }
 
     /// Store `v` in a fresh local and return its place.
@@ -943,6 +1015,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
             EK::Conversion => self.conversion(e, t, ty),
             EK::NullLiteral => self.b.konst(ty, Const::Null),
+            EK::ArbitrarySymbol if t.canonical().is_virtual_interface() => self.vif_handle(e, ty),
             EK::NewClass => {
                 if e.new_class_is_super_class() == Some(true) {
                     self.super_new(e)
@@ -1174,6 +1247,16 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
         if st.is_null() && tc.is_class() {
             return self.b.konst(ty, Const::Null);
+        }
+        if tc.is_virtual_interface() {
+            self.set_loc(sp);
+            return if st.is_null() {
+                self.b.konst(ty, Const::uint(32, 0))
+            } else if st.is_virtual_interface() {
+                self.expr(op)
+            } else {
+                self.vif_handle(op, ty)
+            };
         }
         let v = self.expr(op);
         self.set_loc(sp);

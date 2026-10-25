@@ -46,6 +46,9 @@ pub(crate) struct InstTree {
     pub children: Vec<Vec<usize>>,
     pub def: Vec<usize>,
     pub by_sym: HashMap<SymbolId, usize>,
+    /// Instances by definition name, in elaboration order: the candidates a `virtual` interface
+    /// handle of that interface can designate.
+    pub by_defname: HashMap<String, Vec<usize>>,
 }
 
 impl InstTree {
@@ -906,6 +909,15 @@ fn elaborate_in(
             .enumerate()
             .map(|(i, s)| (s.id(), i))
             .collect(),
+        by_defname: {
+            let mut m: HashMap<String, Vec<usize>> = HashMap::new();
+            for (i, s) in p.inst_syms.iter().enumerate() {
+                if let Some(d) = s.instance_definition() {
+                    m.entry(d.name().to_string()).or_default().push(i);
+                }
+            }
+            m
+        },
     };
     {
         let used = p

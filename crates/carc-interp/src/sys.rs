@@ -762,7 +762,7 @@ impl<'d> Interp<'d> {
             return Ok(0);
         };
         let (range, widths) = match self.get_loc(&loc) {
-            Value::Array(items) => {
+            Value::Array(_) => {
                 let (_, range, items) = self
                     .mem_target(fr, p)?
                     .ok_or_else(|| "$fread: no destination".to_string())?;

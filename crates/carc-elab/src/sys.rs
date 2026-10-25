@@ -367,7 +367,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.sys_emit(ty, SysFn::Fgets, vec![Arg::Place(p), Arg::Val(fd)])
             }
             "$fread" => {
-                let (Some(dst), Some(fd)) = (args.first(), args.get(1)) else {
+                let (Some(dst), true) = (args.first(), args.len() >= 2) else {
                     return self.poison(ty);
                 };
                 let Some((p, _)) = self.place(*dst) else {

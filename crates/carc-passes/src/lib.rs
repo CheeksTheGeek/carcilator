@@ -13,6 +13,7 @@ pub use carc_util::Diag;
 pub mod astutil;
 pub mod v3_begin;
 pub mod v3_const;
+pub mod v3_inst;
 pub mod v3_interface;
 pub mod v3_link_level;
 pub mod v3_unknown;

@@ -7,6 +7,7 @@ use crate::place::{HierPath, Place};
 use crate::types::{Const, TypeId};
 
 /// Unary bit-vector operators.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum UnOp {
     /// Arithmetic negation.
@@ -52,6 +53,7 @@ impl UnOp {
 
 /// Binary bit-vector operators. Signedness comes from the operand types: an operation is signed
 /// when both operands are signed.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum BinOp {
     Add,
@@ -143,6 +145,7 @@ impl BinOp {
 }
 
 /// Real-number binary operators (compare and logical ones give a 1-bit result).
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum RealBinOp {
     Add,
@@ -171,6 +174,7 @@ impl RealBinOp {
 }
 
 /// Real-number unary operators and math functions.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum RealUnOp {
     Neg,
@@ -197,6 +201,7 @@ pub enum RealUnOp {
 }
 
 /// String operations. Operand order is documented per variant.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum StrOp {
     /// `(s) -> int`
@@ -250,6 +255,7 @@ pub enum StrOp {
 }
 
 /// Aggregate (queue, dynamic array, associative array) intrinsics acting on a place.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum AggOp {
     /// `size()` / `num()` -> int
@@ -329,6 +335,7 @@ pub enum AggOp {
 }
 
 /// How a `Write` is scheduled (spec section 4.2).
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum WriteKind {
     /// `=`
@@ -349,6 +356,7 @@ pub enum WriteKind {
 }
 
 /// One item of an `inside` set.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum InsideItem {
     /// `==?` against a value.
@@ -358,6 +366,7 @@ pub enum InsideItem {
 }
 
 /// Who a `Call` calls.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Callee {
     /// Function/task of the executing definition.
@@ -379,6 +388,7 @@ pub enum Callee {
 }
 
 /// A call argument: input by value, output/inout/ref by place (copy-in, copy-out).
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Arg {
     /// An input value.
@@ -388,6 +398,7 @@ pub enum Arg {
 }
 
 /// Display flavours.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum DisplayKind {
     /// `$display`: prints with a trailing newline now.
@@ -401,6 +412,7 @@ pub enum DisplayKind {
 }
 
 /// Severity system tasks.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Severity {
     Fatal,
@@ -410,6 +422,7 @@ pub enum Severity {
 }
 
 /// System functions and tasks (a closed set; unknown names are an elaboration diagnostic).
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum SysFn {
     /// `$display`/`$write`/`$strobe`/`$monitor`. `fmt` is the Verilator-style format; arguments
@@ -499,6 +512,7 @@ pub enum SysFn {
 }
 
 /// A DPI import identifier is in `design.rs`; calls are `Op::Dpi`.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, PartialEq, Debug)]
 pub enum Op {
     /// Load from a place.
@@ -776,6 +790,7 @@ fn visit_args(args: &[Arg], f: &mut impl FnMut(ValueId)) {
 }
 
 /// Edge sensitivity of one event term.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Edge {
     /// Any change of value (`@(x)`).
@@ -789,6 +804,7 @@ pub enum Edge {
 }
 
 /// One term of an event expression: `edge place iff cond`.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct EventTerm {
     /// Edge kind.
@@ -802,6 +818,7 @@ pub struct EventTerm {
 
 /// `@(t1 or t2 ...)`. `@*` is expanded by elaboration into the read set, or expressed with
 /// `Sensitivity::Implicit` on a process.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct EventExpr {
     /// Terms; the wait completes when any fires.

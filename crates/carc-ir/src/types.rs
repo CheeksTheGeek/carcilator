@@ -38,6 +38,17 @@ impl Symbol {
         &self.0
     }
 }
+impl serde::Serialize for Symbol {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&self.0)
+    }
+}
+impl<'de> serde::Deserialize<'de> for Symbol {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        Ok(Symbol::new(&s))
+    }
+}
 impl Deref for Symbol {
     type Target = str;
     fn deref(&self) -> &str {
@@ -66,6 +77,7 @@ impl fmt::Debug for Symbol {
 }
 
 /// Source location: index into `SourceMap::files` (`u32::MAX` = none), 1-based line and column.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct SrcLoc {
     /// File index.
@@ -96,6 +108,7 @@ impl Default for SrcLoc {
 }
 
 /// File table for `SrcLoc`.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
 pub struct SourceMap {
     /// File names.
@@ -118,6 +131,7 @@ impl SourceMap {
 }
 
 /// A time unit/precision as a power of ten of seconds: `-9` is 1ns.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
 pub struct TimeUnit(pub i8);
 
@@ -131,6 +145,7 @@ impl TimeUnit {
 }
 
 /// Global timescale of the design.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct TimeScale {
     /// Default unit.
@@ -149,6 +164,7 @@ impl Default for TimeScale {
 }
 
 /// A packed or unpacked dimension `[left:right]`.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Range {
     /// Left bound.
@@ -195,6 +211,7 @@ impl Range {
 }
 
 /// Member of a packed struct/union view.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct PackedField {
     /// Member name.
@@ -206,6 +223,7 @@ pub struct PackedField {
 }
 
 /// Structured view of a packed type, kept for `Field`/`Index` places and tracing.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum PackedView {
     /// Packed struct; the first member is at the MSB end.
@@ -222,6 +240,7 @@ pub enum PackedView {
 }
 
 /// Real-number flavours.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum RealKind {
     /// `real`
@@ -233,6 +252,7 @@ pub enum RealKind {
 }
 
 /// A CIR type (spec section 3).
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Type {
     /// Every integral and packed type.
@@ -310,6 +330,19 @@ pub enum Type {
 pub struct TypeTable {
     types: IndexVec<TypeId, Type>,
     map: HashMap<Type, TypeId>,
+}
+
+impl serde::Serialize for TypeTable {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        self.types.serialize(s)
+    }
+}
+impl<'de> serde::Deserialize<'de> for TypeTable {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let types = IndexVec::<TypeId, Type>::deserialize(d)?;
+        let map = types.iter_enumerated().map(|(i, t)| (t.clone(), i)).collect();
+        Ok(TypeTable { types, map })
+    }
 }
 
 impl TypeTable {
@@ -407,6 +440,7 @@ impl TypeTable {
 }
 
 /// Shape of a `Bits` type.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct BitsInfo {
     /// Width.
@@ -426,6 +460,7 @@ pub const fn limbs(width: u32) -> usize {
 ///
 /// Bit encoding (same as `V3Number`): `0 = (v0,u0)`, `1 = (v1,u0)`, `x = (v0,u1)`, `z = (v1,u1)`.
 /// Bits at and above `width` are zero in both planes.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct ConstBits {
     /// Width in bits.
@@ -606,6 +641,7 @@ impl ConstBits {
 }
 
 /// A constant (spec section 4.2).
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, PartialEq, Debug)]
 pub enum Const {
     /// Packed bit vector (two- or four-state; the op's type decides which).

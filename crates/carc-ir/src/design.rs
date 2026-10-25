@@ -47,6 +47,7 @@ define_id!(
 );
 
 /// The whole elaborated design.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, Debug)]
 pub struct Design {
     /// Interned types.
@@ -96,6 +97,7 @@ impl Design {
 }
 
 /// A DPI-C import declaration.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, PartialEq, Debug)]
 pub struct DpiImport {
     /// C name.
@@ -131,6 +133,7 @@ impl DpiImport {
 }
 
 /// A `DPI-C` export: SV function `func` is callable from C as `c_name`.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, PartialEq, Debug)]
 pub struct DpiExport {
     /// C name.
@@ -145,6 +148,7 @@ pub struct DpiExport {
 
 /// A class (spec section 9, "Classes"). Parameterized classes are elaborated specializations: each
 /// specialization is its own `Class`.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, Debug)]
 pub struct Class {
     /// Name.
@@ -228,6 +232,7 @@ impl Design {
 }
 
 /// A package: variables and subroutines.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, Debug)]
 pub struct Package {
     /// Name.
@@ -243,6 +248,7 @@ pub struct Package {
 }
 
 /// Kinds of definition.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum DefKind {
     Module,
@@ -252,6 +258,7 @@ pub enum DefKind {
 }
 
 /// A unique elaborated body.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, Debug)]
 pub struct Definition {
     /// Name.
@@ -281,6 +288,7 @@ pub struct Definition {
 }
 
 /// A drive strength level (LRM 28.11), weakest first. `trireg` capacitor strengths are not modelled.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Strength {
     /// `highz`: the driver contributes nothing for that value.
@@ -292,6 +300,7 @@ pub enum Strength {
 }
 
 /// `(strength0, strength1)` of a driver.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct DriveStrength {
     /// Strength when driving 0.
@@ -328,6 +337,7 @@ impl Definition {
 }
 
 /// A modport: named subset of an interface's variables with directions.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, PartialEq, Debug)]
 pub struct Modport {
     /// Name.
@@ -337,6 +347,7 @@ pub struct Modport {
 }
 
 /// Port direction.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum PortDir {
     Input,
@@ -346,6 +357,7 @@ pub enum PortDir {
 }
 
 /// Variable lifetime.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Lifetime {
     Static,
@@ -353,6 +365,7 @@ pub enum Lifetime {
 }
 
 /// Net types.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum NetKind {
     Wire,
@@ -372,6 +385,7 @@ pub enum NetKind {
 }
 
 /// How multiple drivers of a net combine.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Resolution {
     /// `wire`/`tri`/`uwire`: conflicting drivers give X.
@@ -394,6 +408,7 @@ pub enum Resolution {
 }
 
 /// What kind of storage a `Var` is.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, PartialEq, Debug)]
 pub enum VarKind {
     /// A port (the storage is a variable; resolution happens on the net it connects to).
@@ -410,6 +425,7 @@ pub enum VarKind {
 }
 
 /// Attributes from metacomments / `.vlt`.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
 pub struct VarAttrs {
     /// `public`.
@@ -423,6 +439,7 @@ pub struct VarAttrs {
 }
 
 /// A variable.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, PartialEq, Debug)]
 pub struct Var {
     /// Name.
@@ -440,6 +457,7 @@ pub struct Var {
 }
 
 /// Process kinds.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum ProcKind {
     ContAssign,
@@ -452,6 +470,7 @@ pub enum ProcKind {
 }
 
 /// When a process runs.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Sensitivity {
     /// The body runs each time the explicit event expression fires (after first waiting for it).
@@ -464,6 +483,7 @@ pub enum Sensitivity {
 }
 
 /// A process.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, PartialEq, Debug)]
 pub struct Process {
     /// Kind.
@@ -477,6 +497,7 @@ pub struct Process {
 }
 
 /// Function or task.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum FuncKind {
     Function,
@@ -485,6 +506,7 @@ pub enum FuncKind {
 }
 
 /// Function or task.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, PartialEq, Debug)]
 pub struct Func {
     /// Name.
@@ -502,6 +524,7 @@ pub struct Func {
 }
 
 /// An elaborated instance.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, Debug)]
 pub struct Instance {
     /// Instance name.
@@ -519,6 +542,7 @@ pub struct Instance {
 }
 
 /// How a port connects.
+#[derive(serde::Serialize, serde::Deserialize)]
 #[derive(Clone, PartialEq, Debug)]
 pub enum PortBinding {
     /// Input or output: a continuous connection. `conn` is a body of the *parent's* definition,

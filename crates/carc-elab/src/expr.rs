@@ -758,6 +758,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 }
                 self.b.concat(&vs)
             }
+            EK::Streaming => self.streaming(e, ty),
             EK::Replication => {
                 let (Some(cnt), Some(inner)) = (e.replication_count(), e.replication_concat())
                 else {
@@ -840,6 +841,50 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.poison(ty)
             }
         }
+    }
+
+    /// `{>>{a, b}}` / `{<< n {a, b}}` on integral operands. The operands concatenate left to
+    /// right; a right-to-left stream then reverses the order of its `n`-bit blocks counted from
+    /// the least significant end (the leftover block, if any, is the most significant and
+    /// smaller, LRM 11.4.14.4).
+    fn streaming(&mut self, e: Expression<'d>, ty: TypeId) -> ValueId {
+        let sp = e.source_range();
+        let (Some(slice), Some(true)) = (e.streaming_slice_size(), e.streaming_is_fixed_size())
+        else {
+            self.unsup(sp, "streaming of dynamically sized operands");
+            return self.poison(ty);
+        };
+        let mut vs = Vec::new();
+        for st in e.streams() {
+            if st.with_expr().is_some() {
+                self.unsup(sp, "streaming with an array slice");
+                return self.poison(ty);
+            }
+            let v = self.expr(st.operand());
+            if self.bi(v).is_none() {
+                self.unsup(sp, "streaming of non-integral operands");
+                return self.poison(ty);
+            }
+            vs.push(v);
+        }
+        if vs.is_empty() {
+            return self.poison(ty);
+        }
+        self.set_loc(sp);
+        let all = if vs.len() == 1 { vs[0] } else { self.b.concat(&vs) };
+        let w = self.bi(all).map_or(0, |i| i.width as u64);
+        if slice == 0 || slice >= w {
+            return all;
+        }
+        let mut blocks = Vec::new();
+        let mut lsb = 0;
+        while lsb < w {
+            let bw = slice.min(w - lsb);
+            let l = self.b.sint(32, lsb as i64);
+            blocks.push(self.b.extract(all, l, bw as u32));
+            lsb += bw;
+        }
+        self.b.concat(&blocks)
     }
 
     /// `c ? a : b` on a value that is not a bit-vector: each arm writes a temporary.
@@ -982,6 +1027,20 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         if tc.is_string() && op.kind() == EK::StringLiteral {
             let s = op.string_literal_value().unwrap_or_default();
             return self.b.konst(ty, Const::Str(s));
+        }
+        if op.kind() == EK::Streaming && tc.is_integral() {
+            // The stream is left-aligned in a wider target (LRM 11.4.14.3).
+            let v = self.streaming(op, ty);
+            let (sw, tw) = (self.bi(v).map_or(0, |i| i.width), tc.bit_width() as u32);
+            self.set_loc(sp);
+            let v = if sw < tw {
+                let zt = self.b.types().bits(tw - sw, false, false);
+                let z = self.b.konst(zt, Const::uint(tw - sw, 0));
+                self.b.concat(&[v, z])
+            } else {
+                v
+            };
+            return self.convert(v, ty);
         }
         let v = self.expr(op);
         self.set_loc(sp);

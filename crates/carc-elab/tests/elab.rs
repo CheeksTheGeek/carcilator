@@ -457,3 +457,12 @@ fn radix_event() {
     assert_eq!(st, ExitStatus::Finish);
     assert_eq!(out, read_golden("radix_event.out"));
 }
+
+/// Streaming concatenation of integral operands (`>>` and `<<` with slice sizes).
+#[test]
+fn streaming() {
+    let d = elab_ok("streaming");
+    let (st, out) = run("streaming", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("streaming.out"));
+}

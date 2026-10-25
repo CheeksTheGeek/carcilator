@@ -22,6 +22,7 @@ use sv_lang_kinds::{ExpressionKind as EK, SymbolKind as YK};
 pub(crate) struct Cx<'a, 'd> {
     pub design: &'d sv_lang::Design,
     pub all: &'a [DefInfo<'d>],
+    pub tree: &'a crate::defs::InstTree,
     pub me: usize,
     pub msgs: Vec<Msg>,
     pub locs: Locs<'d>,
@@ -339,6 +340,60 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.cx.info().var_ty[v.index()]
     }
 
+    /// The place of a variable named through a hierarchical path (`u.x`, `ifc.sig`).
+    pub(crate) fn hier_place(
+        &mut self,
+        sym: Symbol<'d>,
+        span: SourceSpan,
+    ) -> Option<(Place, TypeId)> {
+        let mut sym = sym;
+        if sym.kind() == YK::ModportPort {
+            sym = sym.modport_port_internal_symbol()?;
+        }
+        if let Some(&v) = self.cx.info().iface_var_of.get(&sym.id()) {
+            return Some((Place::Var(v), self.var_ty(v)));
+        }
+        let mut cur = sym.parent();
+        let body = loop {
+            match cur {
+                Some(s) if s.kind() == YK::InstanceBody => break s,
+                Some(s) => cur = s.parent(),
+                None => {
+                    self.unsup(span, &format!("hierarchical reference to '{}'", sym.name()));
+                    return None;
+                }
+            }
+        };
+        let t = body
+            .instance_body_parent_instance()
+            .and_then(|i| self.cx.tree.by_sym.get(&i.id()).copied());
+        let mut ms = Vec::new();
+        crate::defs::flatten(body, "", &mut ms);
+        let name = ms
+            .iter()
+            .find(|(m, _)| m.id() == sym.id())
+            .map(|(m, pre)| format!("{pre}{}", m.name()));
+        let (Some(t), Some(name)) = (t, name) else {
+            self.unsup(span, &format!("hierarchical reference to '{}'", sym.name()));
+            return None;
+        };
+        let tdef = self.cx.tree.def[t];
+        let Some(&v) = self.cx.all[tdef].var_by_name.get(&name) else {
+            self.unsup(span, &format!("hierarchical reference to '{}'", sym.name()));
+            return None;
+        };
+        let ty = self.cx.all[tdef].var_ty[v.index()];
+        let from = self.cx.info().rep_inst;
+        if t == from {
+            return Some((Place::Var(v), ty));
+        }
+        let Some(path) = self.cx.tree.rel_path(from, t) else {
+            self.unsup(span, &format!("hierarchical reference to '{}'", sym.name()));
+            return None;
+        };
+        Some((Place::Hier(path, v), ty))
+    }
+
     /// The place of a named symbol and its type.
     pub(crate) fn sym_place(
         &mut self,
@@ -385,6 +440,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     return None;
                 };
                 self.sym_place(sym, e.source_range())
+            }
+            EK::HierarchicalValue => {
+                let Some(sym) = e.referenced_symbol() else {
+                    self.unsup(e.source_range(), "unresolved hierarchical name");
+                    return None;
+                };
+                self.hier_place(sym, e.source_range())
             }
             EK::Assignment => self.place(*e.operands().first()?),
             EK::Conversion => self.place(e.conversion_operand()?),
@@ -545,6 +607,16 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     return self.poison(ty);
                 };
                 match self.sym_place(sym, sp) {
+                    Some((p, pty)) => self.b.read(p, pty),
+                    None => self.poison(ty),
+                }
+            }
+            EK::HierarchicalValue => {
+                let Some(sym) = e.referenced_symbol() else {
+                    self.unsup(sp, "unresolved hierarchical name");
+                    return self.poison(ty);
+                };
+                match self.hier_place(sym, sp) {
                     Some((p, pty)) => self.b.read(p, pty),
                     None => self.poison(ty),
                 }

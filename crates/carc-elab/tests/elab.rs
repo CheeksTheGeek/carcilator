@@ -145,6 +145,17 @@ fn tristate_pull_and_bus() {
     }
 }
 
+/// Interface ports with modports, a definition shared by two instances connected to different
+/// interface instances, and hierarchical reads and writes through the interface.
+#[test]
+fn iface_basic() {
+    let d = elab_ok("iface_basic");
+    let (st, out) = run("iface_basic", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("iface_basic.out"));
+    assert!(out.contains("link1=4 link2=9"), "{out}");
+}
+
 #[test]
 fn xstate_four_state_follows_lrm() {
     let mut diag = Diag::new_buffered();

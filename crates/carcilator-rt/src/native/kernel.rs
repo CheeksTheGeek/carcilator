@@ -366,11 +366,12 @@ impl<W> Kernel<W> {
     }
 
     fn check_waiter(&mut self, wid: u32, cell: u32, now: Now<'_>) {
-        let Some(mut w) = self.waiters[wid as usize].take() else {
+        let Some(w) = self.waiters[wid as usize].as_mut() else {
             return;
         };
         let m = &self.th[w.thread as usize];
         if !m.alive || m.epoch != w.epoch {
+            self.waiters[wid as usize] = None;
             self.free_waiters.push(wid);
             return;
         }
@@ -412,11 +413,11 @@ impl<W> Kernel<W> {
             };
         }
         if fire {
-            self.th[w.thread as usize].epoch += 1;
+            let thread = w.thread;
+            self.waiters[wid as usize] = None;
+            self.th[thread as usize].epoch += 1;
             self.free_waiters.push(wid);
-            self.wake(w.thread);
-        } else {
-            self.waiters[wid as usize] = Some(w);
+            self.wake(thread);
         }
     }
 

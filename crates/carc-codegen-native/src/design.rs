@@ -530,10 +530,39 @@ fn main() {{
         return unsup("a testbench needs the static partition");
     }
     Ok(Emitted {
-        main_rs: s,
+        main_rs: prune_notifies(s),
         functions: cx.functions + plan.as_ref().map_or(0, |p| p.functions),
         static_units: plan.as_ref().map_or(0, |p| p.units),
         static_ops: plan.as_ref().map_or(0, |p| p.ops),
         static_why: None,
     })
+}
+
+/// Drop the `if k.watched(N) { k.notify_u(N, ..) }` lines of cells no event control in the
+/// design can ever wait on (a store to such a cell has no one to tell; the check is a load per
+/// cell per evaluation).
+fn prune_notifies(src: String) -> String {
+    let mut waited: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    for pat in ["term_cell(", "term_bits(", "term_u("] {
+        let mut rest = src.as_str();
+        while let Some(i) = rest.find(pat) {
+            rest = &rest[i + pat.len()..];
+            if let Some(n) = rest.split(',').next() {
+                waited.insert(n.trim());
+            }
+        }
+    }
+    let mut out = String::with_capacity(src.len());
+    for line in src.split_inclusive('\n') {
+        let t = line.trim_start();
+        if let Some(r) = t.strip_prefix("if k.watched(")
+            && let Some((n, tail)) = r.split_once(')')
+            && tail.trim_start().starts_with("{ k.notify_u(")
+            && !waited.contains(n)
+        {
+            continue;
+        }
+        out.push_str(line);
+    }
+    out
 }

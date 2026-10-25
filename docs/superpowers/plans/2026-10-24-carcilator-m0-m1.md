@@ -25,7 +25,7 @@
 - **Read-only trees:**
   - `/root/lab/slang`, `/root/verilator-og-reference`, `~/.cargo/registry` and `/root/sv-sim` are never modified.
   - Set `PYTHONDONTWRITEBYTECODE=1` in `.cargo/config.toml` `[env]` so slang's generators leave no `__pycache__`.
-- **Build output:** `CARGO_TARGET_DIR` is under `/mnt/bulk/carc-target/<tag>` (default `main`). Lane target directories are deleted at merge.
+- **Build output:** `CARGO_TARGET_DIR` is under `/mnt/bulk/carc-target/<tag>` and must always be exported explicitly: there is no default in `.cargo/config.toml`, because cargo gives workspace crates the same metadata hash in every worktree and a shared default lets one lane overwrite another lane's build outputs. Lane target directories are deleted at merge.
 - **Temp files:** under `$TMPDIR=/dev/shm/carc-tmp-<tag>`, and every test cleans up after itself.
 - **Commits:** `git -c user.name="Chaitanya Sharma" -c user.email="39400946+CheeksTheGeek@users.noreply.github.com" commit`, with no AI attribution. Never push.
 - **Fidelity:**

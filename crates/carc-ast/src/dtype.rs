@@ -102,7 +102,13 @@ impl Ast {
         let d = self.basic_d_type_data(id);
         VBasicTypeKey {
             width: d.width,
-            width_min: d.width_min,
+            // A dump shows `widthMin == 0` and `widthMin == width` alike (`widthSized()`), so a
+            // loaded type can not tell which it was built with; treat them as one key.
+            width_min: if d.width_min == 0 {
+                d.width
+            } else {
+                d.width_min
+            },
             numeric: d.numeric,
             keyword: d.keyword,
             nrange: d.nrange,

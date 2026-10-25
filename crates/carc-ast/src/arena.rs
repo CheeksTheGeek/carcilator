@@ -99,7 +99,7 @@ impl Ast {
     }
 
     /// `editCountInc()`
-    pub(crate) fn edit_count_inc(&mut self, id: NodeId) {
+    pub fn edit_count_inc(&mut self, id: NodeId) {
         self.edit_count += 1;
         self.hdr[id.index()].edit_count = self.edit_count;
     }

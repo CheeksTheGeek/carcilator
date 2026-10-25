@@ -1,0 +1,232 @@
+Verilator Tree Dump (format 0x3900) from <e4135> to <e4272>
+     NETLIST (B) {a0aa}  $root [1ps/1ps] top=begin_t l2Name=begin_t
+    1: MODULE (AE) {e2ai}  __024root  L1 D1 [P] [1ps]
+    1:1: VAR (M) {e3ay} @dt=(KV)@(G/w1)  clk INPUT [PI] [P] [VSTATICI]  PORT
+    1:1: VAR (K) {e4ay} @dt=(NV)@(G/w4)  a INPUT [PI] [P] [VSTATICI]  PORT
+    1:1: VAR (G) {e5ay} @dt=(NV)@(G/w4)  y OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: CELL (XC) {a0aa}  __024unit -> PACKAGE (C) {a0aa}  __024unit  L3 D3 [LIB] [1ps]
+    1:1: CELL (RC) {a0aa}  __Vconstpool -> PACKAGE (D) {a0aa}  __Vconstpool  L3 D3 [LIB] [1ps]
+    1:1: TOPSCOPE (QE) {e2ai}
+    1:1:2: SCOPE (WQ) {e2ai}  TOP [abovep=0] [cellp=0] [modp=(AE)]
+    1:1:2:1: VARSCOPE (AB) {e3ay} @dt=(KV)@(G/w1)  TOP->clk [T] [scopep=(WQ)] -> VAR (M) {e3ay} @dt=(KV)@(G/w1)  clk INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (OC) {e4ay} @dt=(NV)@(G/w4)  TOP->a [T] [scopep=(WQ)] -> VAR (K) {e4ay} @dt=(NV)@(G/w4)  a INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (XH) {e5ay} @dt=(NV)@(G/w4)  TOP->y [T] [scopep=(WQ)] -> VAR (G) {e5ay} @dt=(NV)@(G/w4)  y OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (RG) {e3ay} @dt=(KV)@(G/w1)  TOP->begin_t__DOT__clk [T] [scopep=(WQ)] -> VAR (JV) {e3ay} @dt=(KV)@(G/w1)  begin_t__DOT__clk dd=NONE [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (LB) {e4ay} @dt=(NV)@(G/w4)  TOP->begin_t__DOT__a [T] [scopep=(WQ)] -> VAR (MV) {e4ay} @dt=(NV)@(G/w4)  begin_t__DOT__a dd=NONE [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (V) {e5ay} @dt=(NV)@(G/w4)  TOP->begin_t__DOT__y [T] [scopep=(WQ)] -> VAR (SV) {e5ay} @dt=(NV)@(G/w4)  begin_t__DOT__y dd=NONE [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (Q) {e7ah} @dt=(XW)@(sw32)u[0:3]  TOP->begin_t__DOT__arr [T] [scopep=(WQ)] -> VAR (XV) {e7ah} @dt=(XW)@(sw32)u[0:3]  begin_t__DOT__arr [VSTATICI]  VAR
+    1:1:2:1: VARSCOPE (GL) {e8ap} @dt=(CW)@(G/w8)  TOP->begin_t__DOT__vec [T] [scopep=(WQ)] -> VAR (BW) {e8ap} @dt=(CW)@(G/w8)  begin_t__DOT__vec [VSTATICI]  VAR
+    1:1:2:1: VARSCOPE (II) {e9ah} @dt=(LE)@(w0)[queue]  TOP->begin_t__DOT__q [T] [scopep=(WQ)] -> VAR (GW) {e9ah} @dt=(LE)@(w0)[queue]  begin_t__DOT__q [VSTATICI]  VAR
+    1:1:2:1: VARSCOPE (OI) {e10ah} @dt=(ZV)@(G/sw32)  TOP->begin_t__DOT__sum [T] [scopep=(WQ)] -> VAR (KW) {e10ah} @dt=(ZV)@(G/sw32)  begin_t__DOT__sum [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:1: VARSCOPE (UI) {e21aq} @dt=(ZV)@(G/sw32)  TOP->begin_t__DOT__tk__Vstatic__cnt [T] [scopep=(WQ)] -> VAR (DX) {e21aq} @dt=(ZV)@(G/sw32)  begin_t__DOT__tk__Vstatic__cnt [!CRST] [UINIT] [ICOMAYBEWRITTEN] [VSTATIC]  VAR
+    1:1:2:1: VARSCOPE (T) {e30aj} @dt=(ZV)@(G/sw32)  TOP->begin_t__DOT__blk__DOT__i [T] [scopep=(WQ)] -> VAR (XX) {e30aj} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__i [!CRST] [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:1: VARSCOPE (SM) {e32at} @dt=(NV)@(G/w4)  TOP->begin_t__DOT__blk__DOT__unnamedblk2__DOT__inner [T] [scopep=(WQ)] -> VAR (AY) {e32at} @dt=(NV)@(G/w4)  begin_t__DOT__blk__DOT__unnamedblk2__DOT__inner [!CRST] [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:1: VARSCOPE (GI) {e36as} @dt=(ZV)@(G/sw32)  TOP->begin_t__DOT__blk__DOT__unnamedblk3__DOT__k [T] [scopep=(WQ)] -> VAR (JC) {e36as} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__unnamedblk3__DOT__k [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1:2:1: VARSCOPE (X) {e37as} @dt=(ZV)@(G/sw32)  TOP->begin_t__DOT__blk__DOT__unnamedblk4__DOT__j [T] [scopep=(WQ)] -> VAR (GB) {e37as} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__unnamedblk4__DOT__j [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1:2:1: VARSCOPE (FBB) {e38aq} @dt=(ZV)@(G/sw32)  TOP->begin_t__DOT__blk__DOT__unnamedblk5__DOT__m [T] [scopep=(WQ)] -> VAR (S) {e38aq} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__unnamedblk5__DOT__m [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1:2:1: VARSCOPE (FI) {e12ba} @dt=(ZV)@(G/sw32)  TOP->__Vfunc_begin_t__DOT__f__Vfuncout_0 [T] [scopep=(WQ)] -> VAR (W) {e12ba} @dt=(ZV)@(G/sw32)  __Vfunc_begin_t__DOT__f__Vfuncout_0 [INTERNAL] BLOCKTEMP
+    1:1:2:1: VARSCOPE (XZ) {e12bm} @dt=(ZV)@(G/sw32)  TOP->__Vfunc_begin_t__DOT__f__x_1 [T] [scopep=(WQ)] -> VAR (HU) {e12bm} @dt=(ZV)@(G/sw32)  __Vfunc_begin_t__DOT__f__x_1 [INTERNAL] BLOCKTEMP
+    1:1:2:1: VARSCOPE (UH) {e14al} @dt=(ZV)@(G/sw32)  TOP->__Vfunc_begin_t__DOT__f__fb__DOT__t_2 [T] [scopep=(WQ)] -> VAR (RU) {e14al} @dt=(ZV)@(G/sw32)  __Vfunc_begin_t__DOT__f__fb__DOT__t_2 [INTERNAL] BLOCKTEMP
+    1:1:2:1: VARSCOPE (CAB) {e20bf} @dt=(ZV)@(G/sw32)  TOP->__Vtask_begin_t__DOT__tk__x_0 [T] [scopep=(WQ)] -> VAR (KK) {e20bf} @dt=(ZV)@(G/sw32)  __Vtask_begin_t__DOT__tk__x_0 [INTERNAL] BLOCKTEMP
+    1:1:2:1: VARSCOPE (SG) {e23al} @dt=(ZV)@(G/sw32)  TOP->__Vtask_begin_t__DOT__tk__unnamedblk1__DOT__loc_1 [T] [scopep=(WQ)] -> VAR (UT) {e23al} @dt=(ZV)@(G/sw32)  __Vtask_begin_t__DOT__tk__unnamedblk1__DOT__loc_1 [INTERNAL] BLOCKTEMP
+    1:1:2:2: INITIALSTATIC (MB) {e21aw}
+    1:1:2:2:2: ASSIGN (UB) {e21aw} @dt=(ZV)@(G/sw32)
+    1:1:2:2:2:1: CONST (RE) {e21aw} @dt=(GH)@(G/sw32)  32'sh0
+    1:1:2:2:2:2: VARREF (O) {e21aw} @dt=(ZV)@(G/sw32)  begin_t__DOT__tk__Vstatic__cnt [LV] => VARSCOPE (UI) {e21aq} @dt=(ZV)@(G/sw32)  TOP->begin_t__DOT__tk__Vstatic__cnt [T] [scopep=(WQ)] -> VAR (DX) {e21aq} @dt=(ZV)@(G/sw32)  begin_t__DOT__tk__Vstatic__cnt [!CRST] [UINIT] [ICOMAYBEWRITTEN] [VSTATIC]  VAR
+    1:1:2:2: INITIALSTATIC (QB) {e30aj}
+    1:1:2:2:2: ASSIGN (WAB) {e30aj} @dt=(ZV)@(G/sw32)
+    1:1:2:2:2:1: CONST (WW) {e30aj} @dt=(XD)@(G/w32)  32'h0
+    1:1:2:2:2:2: VARREF (NU) {e30aj} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__i [LV] => VARSCOPE (T) {e30aj} @dt=(ZV)@(G/sw32)  TOP->begin_t__DOT__blk__DOT__i [T] [scopep=(WQ)] -> VAR (XX) {e30aj} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__i [!CRST] [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:2: INITIALSTATIC (PB) {e32at}
+    1:1:2:2:2: ASSIGN (AD) {e32at} @dt=(NV)@(G/w4)
+    1:1:2:2:2:1: CRESET (CB) {e32at} @dt=(NV)@(G/w4)
+    1:1:2:2:2:2: VARREF (ZU) {e32at} @dt=(NV)@(G/w4)  begin_t__DOT__blk__DOT__unnamedblk2__DOT__inner [LV] => VARSCOPE (SM) {e32at} @dt=(NV)@(G/w4)  TOP->begin_t__DOT__blk__DOT__unnamedblk2__DOT__inner [T] [scopep=(WQ)] -> VAR (AY) {e32at} @dt=(NV)@(G/w4)  begin_t__DOT__blk__DOT__unnamedblk2__DOT__inner [!CRST] [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:2: ALWAYS (RX) {e29ad}
+    1:1:2:2:1: SENTREE (TX) {e29ak}
+    1:1:2:2:1:1: SENITEM (UX) {e29am} [POS]
+    1:1:2:2:1:1:1: VARREF (VT) {e29au} @dt=(KV)@(G/w1)  clk [RV] <- VARSCOPE (AB) {e3ay} @dt=(KV)@(G/w1)  TOP->clk [T] [scopep=(WQ)] -> VAR (M) {e3ay} @dt=(KV)@(G/w1)  clk INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:2:2: ASSIGN (FY) {e33an} @dt=(NV)@(G/w4)
+    1:1:2:2:2:1: VARREF (IV) {e33ap} @dt=(NV)@(G/w4)  a [RV] <- VARSCOPE (OC) {e4ay} @dt=(NV)@(G/w4)  TOP->a [T] [scopep=(WQ)] -> VAR (K) {e4ay} @dt=(NV)@(G/w4)  a INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:2:2:2: VARREF (CE) {e33ah} @dt=(NV)@(G/w4)  begin_t__DOT__blk__DOT__unnamedblk2__DOT__inner [LV] => VARSCOPE (SM) {e32at} @dt=(NV)@(G/w4)  TOP->begin_t__DOT__blk__DOT__unnamedblk2__DOT__inner [T] [scopep=(WQ)] -> VAR (AY) {e32at} @dt=(NV)@(G/w4)  begin_t__DOT__blk__DOT__unnamedblk2__DOT__inner [!CRST] [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:2:2: ASSIGNDLY (IY) {e34aj} @dt=(NV)@(G/w4)
+    1:1:2:2:2:1: VARREF (TE) {e34am} @dt=(NV)@(G/w4)  begin_t__DOT__blk__DOT__unnamedblk2__DOT__inner [RV] <- VARSCOPE (SM) {e32at} @dt=(NV)@(G/w4)  TOP->begin_t__DOT__blk__DOT__unnamedblk2__DOT__inner [T] [scopep=(WQ)] -> VAR (AY) {e32at} @dt=(NV)@(G/w4)  begin_t__DOT__blk__DOT__unnamedblk2__DOT__inner [!CRST] [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:2:2:2: VARREF (VM) {e34ah} @dt=(NV)@(G/w4)  y [LV] => VARSCOPE (XH) {e5ay} @dt=(NV)@(G/w4)  TOP->y [T] [scopep=(WQ)] -> VAR (G) {e5ay} @dt=(NV)@(G/w4)  y OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:2:2: ASSIGN (YW) {e36as} @dt=(ZV)@(G/sw32)
+    1:1:2:2:2:1: CONST (BD) {e36as} @dt=(GH)@(G/sw32)  32'sh0
+    1:1:2:2:2:2: VARREF (GJ) {e36as} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__unnamedblk3__DOT__k [LV] => VARSCOPE (GI) {e36as} @dt=(ZV)@(G/sw32)  TOP->begin_t__DOT__blk__DOT__unnamedblk3__DOT__k [T] [scopep=(WQ)] -> VAR (JC) {e36as} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__unnamedblk3__DOT__k [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1:2:2:2: LOOP (DW) {e36as}
+    1:1:2:2:2:1: LOOPTEST (OV) {e36as} -> LOOP (DW) {e36as}
+    1:1:2:2:2:1:1: GTES (RZ) {e36as} @dt=(LH)@(G/w1)
+    1:1:2:2:2:1:1:1: CONST (AW) {e36as} @dt=(GH)@(G/sw32)  32'sh3
+    1:1:2:2:2:1:1:2: VARREF (GC) {e36as} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__unnamedblk3__DOT__k [RV] <- VARSCOPE (GI) {e36as} @dt=(ZV)@(G/sw32)  TOP->begin_t__DOT__blk__DOT__unnamedblk3__DOT__k [T] [scopep=(WQ)] -> VAR (JC) {e36as} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__unnamedblk3__DOT__k [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1:2:2:2:1: ASSIGN (QY) {e36ba} @dt=(ZV)@(G/sw32)
+    1:1:2:2:2:1:1: ADD (RY) {e36bg} @dt=(ZV)@(G/sw32)
+    1:1:2:2:2:1:1:1: VARREF (SE) {e36bc} @dt=(ZV)@(G/sw32)  begin_t__DOT__sum [RV] <- VARSCOPE (OI) {e10ah} @dt=(ZV)@(G/sw32)  TOP->begin_t__DOT__sum [T] [scopep=(WQ)] -> VAR (KW) {e10ah} @dt=(ZV)@(G/sw32)  begin_t__DOT__sum [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:2:2:1:1:2: ARRAYSEL (CY) {e36bl} @dt=(ZV)@(G/sw32)
+    1:1:2:2:2:1:1:2:1: VARREF (OF) {e36bi} @dt=(XW)@(sw32)u[0:3]  begin_t__DOT__arr [RV] <- VARSCOPE (Q) {e7ah} @dt=(XW)@(sw32)u[0:3]  TOP->begin_t__DOT__arr [T] [scopep=(WQ)] -> VAR (XV) {e7ah} @dt=(XW)@(sw32)u[0:3]  begin_t__DOT__arr [VSTATICI]  VAR
+    1:1:2:2:2:1:1:2:2: SEL (ZB) {e36bm} @dt=(KG)@(G/sw2) widthConst=2
+    1:1:2:2:2:1:1:2:2:1: VARREF (JI) {e36bm} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__unnamedblk3__DOT__k [RV] <- VARSCOPE (GI) {e36as} @dt=(ZV)@(G/sw32)  TOP->begin_t__DOT__blk__DOT__unnamedblk3__DOT__k [T] [scopep=(WQ)] -> VAR (JC) {e36as} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__unnamedblk3__DOT__k [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1:2:2:2:1:1:2:2:2: CONST (EW) {e36bm} @dt=(XD)@(G/w32)  32'h0
+    1:1:2:2:2:1:2: VARREF (RI) {e36aw} @dt=(ZV)@(G/sw32)  begin_t__DOT__sum [LV] => VARSCOPE (OI) {e10ah} @dt=(ZV)@(G/sw32)  TOP->begin_t__DOT__sum [T] [scopep=(WQ)] -> VAR (KW) {e10ah} @dt=(ZV)@(G/sw32)  begin_t__DOT__sum [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:2:2:1: ASSIGN (JW) {e36as} @dt=(ZV)@(G/sw32)
+    1:1:2:2:2:1:1: ADD (HW) {e36as} @dt=(XD)@(G/w32)
+    1:1:2:2:2:1:1:1: CONST (OB) {e36as} @dt=(XD)@(G/w32)  32'h1
+    1:1:2:2:2:1:1:2: VARREF (LD) {e36as} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__unnamedblk3__DOT__k [RV] <- VARSCOPE (GI) {e36as} @dt=(ZV)@(G/sw32)  TOP->begin_t__DOT__blk__DOT__unnamedblk3__DOT__k [T] [scopep=(WQ)] -> VAR (JC) {e36as} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__unnamedblk3__DOT__k [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1:2:2:2:1:2: VARREF (WI) {e36as} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__unnamedblk3__DOT__k [LV] => VARSCOPE (GI) {e36as} @dt=(ZV)@(G/sw32)  TOP->begin_t__DOT__blk__DOT__unnamedblk3__DOT__k [T] [scopep=(WQ)] -> VAR (JC) {e36as} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__unnamedblk3__DOT__k [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1:2:2:2: ASSIGN (NY) {e37as} @dt=(ZV)@(G/sw32)
+    1:1:2:2:2:1: CONST (GBB) {e37as} @dt=(GH)@(G/sw32)  32'sh7
+    1:1:2:2:2:2: VARREF (XAB) {e37as} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__unnamedblk4__DOT__j [LV] => VARSCOPE (X) {e37as} @dt=(ZV)@(G/sw32)  TOP->begin_t__DOT__blk__DOT__unnamedblk4__DOT__j [T] [scopep=(WQ)] -> VAR (GB) {e37as} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__unnamedblk4__DOT__j [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1:2:2:2: LOOP (QH) {e37as}
+    1:1:2:2:2:1: LOOPTEST (KJ) {e37as} -> LOOP (QH) {e37as}
+    1:1:2:2:2:1:1: LTES (TY) {e37as} @dt=(LH)@(G/w1)
+    1:1:2:2:2:1:1:1: CONST (HBB) {e37as} @dt=(GH)@(G/sw32)  32'sh0
+    1:1:2:2:2:1:1:2: VARREF (LX) {e37as} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__unnamedblk4__DOT__j [RV] <- VARSCOPE (X) {e37as} @dt=(ZV)@(G/sw32)  TOP->begin_t__DOT__blk__DOT__unnamedblk4__DOT__j [T] [scopep=(WQ)] -> VAR (GB) {e37as} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__unnamedblk4__DOT__j [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1:2:2:2:1: ASSIGN (CZ) {e37ba} @dt=(ZV)@(G/sw32)
+    1:1:2:2:2:1:1: ADD (DZ) {e37bg} @dt=(UG)@(G/w32)
+    1:1:2:2:2:1:1:1: VARREF (CJ) {e37bc} @dt=(ZV)@(G/sw32)  begin_t__DOT__sum [RV] <- VARSCOPE (OI) {e10ah} @dt=(ZV)@(G/sw32)  TOP->begin_t__DOT__sum [T] [scopep=(WQ)] -> VAR (KW) {e10ah} @dt=(ZV)@(G/sw32)  begin_t__DOT__sum [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:2:2:1:1:2: EXTEND (FZ) {e37bl} @dt=(UG)@(G/w32)
+    1:1:2:2:2:1:1:2:1: SEL (LG) {e37bl} @dt=(KV)@(G/w1) widthConst=1 decl[7:0]]
+    1:1:2:2:2:1:1:2:1:1: VARREF (HJ) {e37bi} @dt=(CW)@(G/w8)  begin_t__DOT__vec [RV] <- VARSCOPE (GL) {e8ap} @dt=(CW)@(G/w8)  TOP->begin_t__DOT__vec [T] [scopep=(WQ)] -> VAR (BW) {e8ap} @dt=(CW)@(G/w8)  begin_t__DOT__vec [VSTATICI]  VAR
+    1:1:2:2:2:1:1:2:1:2: SEL (PG) {e37bm} @dt=(NG)@(G/sw3) widthConst=3
+    1:1:2:2:2:1:1:2:1:2:1: VARREF (QJ) {e37bm} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__unnamedblk4__DOT__j [RV] <- VARSCOPE (X) {e37as} @dt=(ZV)@(G/sw32)  TOP->begin_t__DOT__blk__DOT__unnamedblk4__DOT__j [T] [scopep=(WQ)] -> VAR (GB) {e37as} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__unnamedblk4__DOT__j [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1:2:2:2:1:1:2:1:2:2: CONST (U) {e37bm} @dt=(XD)@(G/w32)  32'h0
+    1:1:2:2:2:1:2: VARREF (MK) {e37aw} @dt=(ZV)@(G/sw32)  begin_t__DOT__sum [LV] => VARSCOPE (OI) {e10ah} @dt=(ZV)@(G/sw32)  TOP->begin_t__DOT__sum [T] [scopep=(WQ)] -> VAR (KW) {e10ah} @dt=(ZV)@(G/sw32)  begin_t__DOT__sum [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:2:2:1: ASSIGN (MY) {e37as} @dt=(ZV)@(G/sw32)
+    1:1:2:2:2:1:1: SUB (QD) {e37as} @dt=(XD)@(G/w32)
+    1:1:2:2:2:1:1:1: VARREF (ER) {e37as} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__unnamedblk4__DOT__j [RV] <- VARSCOPE (X) {e37as} @dt=(ZV)@(G/sw32)  TOP->begin_t__DOT__blk__DOT__unnamedblk4__DOT__j [T] [scopep=(WQ)] -> VAR (GB) {e37as} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__unnamedblk4__DOT__j [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1:2:2:2:1:1:2: CONST (ND) {e37as} @dt=(XD)@(G/w32)  32'h1
+    1:1:2:2:2:1:2: VARREF (QX) {e37as} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__unnamedblk4__DOT__j [LV] => VARSCOPE (X) {e37as} @dt=(ZV)@(G/sw32)  TOP->begin_t__DOT__blk__DOT__unnamedblk4__DOT__j [T] [scopep=(WQ)] -> VAR (GB) {e37as} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__unnamedblk4__DOT__j [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1:2:2:2: ASSIGN (ZY) {e38aq} @dt=(ZV)@(G/sw32)
+    1:1:2:2:2:1: CONST (VF) {e38aq} @dt=(XD)@(G/w32)  32'h0
+    1:1:2:2:2:2: VARREF (IZ) {e38aq} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__unnamedblk5__DOT__m [LV] => VARSCOPE (FBB) {e38aq} @dt=(ZV)@(G/sw32)  TOP->begin_t__DOT__blk__DOT__unnamedblk5__DOT__m [T] [scopep=(WQ)] -> VAR (S) {e38aq} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__unnamedblk5__DOT__m [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1:2:2:2: LOOP (EI) {e38aq}
+    1:1:2:2:2:1: LOOPTEST (TF) {e38aq} -> LOOP (EI) {e38aq}
+    1:1:2:2:2:1:1: LTS (SF) {e38aq} @dt=(LH)@(G/w1)
+    1:1:2:2:2:1:1:1: VARREF (UY) {e38aq} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__unnamedblk5__DOT__m [RV] <- VARSCOPE (FBB) {e38aq} @dt=(ZV)@(G/sw32)  TOP->begin_t__DOT__blk__DOT__unnamedblk5__DOT__m [T] [scopep=(WQ)] -> VAR (S) {e38aq} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__unnamedblk5__DOT__m [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1:2:2:2:1:1:2: CMETHODHARD (FH) {e38aq} @dt=(ZV)@(G/sw32)  size [PURE]
+    1:1:2:2:2:1:1:2:1: VARREF (CBB) {e38ao} @dt=(LE)@(w0)[queue]  begin_t__DOT__q [RV] <- VARSCOPE (II) {e9ah} @dt=(LE)@(w0)[queue]  TOP->begin_t__DOT__q [T] [scopep=(WQ)] -> VAR (GW) {e9ah} @dt=(LE)@(w0)[queue]  begin_t__DOT__q [VSTATICI]  VAR
+    1:1:2:2:2:1: ASSIGN (OZ) {e38ay} @dt=(ZV)@(G/sw32)
+    1:1:2:2:2:1:1: ADD (PZ) {e38be} @dt=(ZV)@(G/sw32)
+    1:1:2:2:2:1:1:1: VARREF (WL) {e38ba} @dt=(ZV)@(G/sw32)  begin_t__DOT__sum [RV] <- VARSCOPE (OI) {e10ah} @dt=(ZV)@(G/sw32)  TOP->begin_t__DOT__sum [T] [scopep=(WQ)] -> VAR (KW) {e10ah} @dt=(ZV)@(G/sw32)  begin_t__DOT__sum [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:2:2:1:1:2: CMETHODHARD (EH) {e38bh} @dt=(ZV)@(G/sw32)  at [PURE]
+    1:1:2:2:2:1:1:2:1: VARREF (UM) {e38bg} @dt=(LE)@(w0)[queue]  begin_t__DOT__q [RV] <- VARSCOPE (II) {e9ah} @dt=(LE)@(w0)[queue]  TOP->begin_t__DOT__q [T] [scopep=(WQ)] -> VAR (GW) {e9ah} @dt=(LE)@(w0)[queue]  begin_t__DOT__q [VSTATICI]  VAR
+    1:1:2:2:2:1:1:2:2: VARREF (E) {e38bi} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__unnamedblk5__DOT__m [RV] <- VARSCOPE (FBB) {e38aq} @dt=(ZV)@(G/sw32)  TOP->begin_t__DOT__blk__DOT__unnamedblk5__DOT__m [T] [scopep=(WQ)] -> VAR (S) {e38aq} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__unnamedblk5__DOT__m [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1:2:2:2:1:2: VARREF (AI) {e38au} @dt=(ZV)@(G/sw32)  begin_t__DOT__sum [LV] => VARSCOPE (OI) {e10ah} @dt=(ZV)@(G/sw32)  TOP->begin_t__DOT__sum [T] [scopep=(WQ)] -> VAR (KW) {e10ah} @dt=(ZV)@(G/sw32)  begin_t__DOT__sum [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:2:2:1: ASSIGN (YY) {e38aq} @dt=(ZV)@(G/sw32)
+    1:1:2:2:2:1:1: ADD (QK) {e38aq} @dt=(XD)@(G/w32)
+    1:1:2:2:2:1:1:1: CONST (IF) {e38aq} @dt=(XD)@(G/w32)  32'h1
+    1:1:2:2:2:1:1:2: VARREF (WY) {e38aq} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__unnamedblk5__DOT__m [RV] <- VARSCOPE (FBB) {e38aq} @dt=(ZV)@(G/sw32)  TOP->begin_t__DOT__blk__DOT__unnamedblk5__DOT__m [T] [scopep=(WQ)] -> VAR (S) {e38aq} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__unnamedblk5__DOT__m [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1:2:2:2:1:2: VARREF (GZ) {e38aq} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__unnamedblk5__DOT__m [LV] => VARSCOPE (FBB) {e38aq} @dt=(ZV)@(G/sw32)  TOP->begin_t__DOT__blk__DOT__unnamedblk5__DOT__m [T] [scopep=(WQ)] -> VAR (S) {e38aq} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__unnamedblk5__DOT__m [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1:2:2:2: COMMENT (MH) {e39al}  Function: f [SHOWAT]
+    1:1:2:2:2: ASSIGN (EG) {e39an} @dt=(ZV)@(G/sw32)
+    1:1:2:2:2:1: VARREF (JU) {e39an} @dt=(ZV)@(G/sw32)  begin_t__DOT__sum [RV] <- VARSCOPE (OI) {e10ah} @dt=(ZV)@(G/sw32)  TOP->begin_t__DOT__sum [T] [scopep=(WQ)] -> VAR (KW) {e10ah} @dt=(ZV)@(G/sw32)  begin_t__DOT__sum [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:2:2:2: VARREF (OU) {e12bm} @dt=(ZV)@(G/sw32)  __Vfunc_begin_t__DOT__f__x_1 [LV] => VARSCOPE (XZ) {e12bm} @dt=(ZV)@(G/sw32)  TOP->__Vfunc_begin_t__DOT__f__x_1 [T] [scopep=(WQ)] -> VAR (HU) {e12bm} @dt=(ZV)@(G/sw32)  __Vfunc_begin_t__DOT__f__x_1 [INTERNAL] BLOCKTEMP
+    1:1:2:2:2: ASSIGN (SW) {e12ba} @dt=(ZV)@(G/sw32)
+    1:1:2:2:2:1: CONST (VG) {e12ba} @dt=(XD)@(G/w32)  32'h0
+    1:1:2:2:2:2: VARREF (RT) {e12ba} @dt=(ZV)@(G/sw32)  __Vfunc_begin_t__DOT__f__Vfuncout_0 [LV] => VARSCOPE (FI) {e12ba} @dt=(ZV)@(G/sw32)  TOP->__Vfunc_begin_t__DOT__f__Vfuncout_0 [T] [scopep=(WQ)] -> VAR (W) {e12ba} @dt=(ZV)@(G/sw32)  __Vfunc_begin_t__DOT__f__Vfuncout_0 [INTERNAL] BLOCKTEMP
+    1:1:2:2:2: ASSIGN (CD) {e14al} @dt=(ZV)@(G/sw32)
+    1:1:2:2:2:1: CONST (KH) {e14al} @dt=(XD)@(G/w32)  32'h0
+    1:1:2:2:2:2: VARREF (WT) {e14al} @dt=(ZV)@(G/sw32)  __Vfunc_begin_t__DOT__f__fb__DOT__t_2 [LV] => VARSCOPE (UH) {e14al} @dt=(ZV)@(G/sw32)  TOP->__Vfunc_begin_t__DOT__f__fb__DOT__t_2 [T] [scopep=(WQ)] -> VAR (RU) {e14al} @dt=(ZV)@(G/sw32)  __Vfunc_begin_t__DOT__f__fb__DOT__t_2 [INTERNAL] BLOCKTEMP
+    1:1:2:2:2: ASSIGN (OE) {e15aj} @dt=(ZV)@(G/sw32)
+    1:1:2:2:2:1: ADD (YV) {e15an} @dt=(ZV)@(G/sw32)
+    1:1:2:2:2:1:1: CONST (DG) {e15ap} @dt=(GH)@(G/sw32)  32'sh1
+    1:1:2:2:2:1:2: VARREF (ZT) {e15al} @dt=(ZV)@(G/sw32)  __Vfunc_begin_t__DOT__f__x_1 [RV] <- VARSCOPE (XZ) {e12bm} @dt=(ZV)@(G/sw32)  TOP->__Vfunc_begin_t__DOT__f__x_1 [T] [scopep=(WQ)] -> VAR (HU) {e12bm} @dt=(ZV)@(G/sw32)  __Vfunc_begin_t__DOT__f__x_1 [INTERNAL] BLOCKTEMP
+    1:1:2:2:2:2: VARREF (BU) {e15ah} @dt=(ZV)@(G/sw32)  __Vfunc_begin_t__DOT__f__fb__DOT__t_2 [LV] => VARSCOPE (UH) {e14al} @dt=(ZV)@(G/sw32)  TOP->__Vfunc_begin_t__DOT__f__fb__DOT__t_2 [T] [scopep=(WQ)] -> VAR (RU) {e14al} @dt=(ZV)@(G/sw32)  __Vfunc_begin_t__DOT__f__fb__DOT__t_2 [INTERNAL] BLOCKTEMP
+    1:1:2:2:2: ASSIGN (PD) {e16ah} @dt=(ZV)@(G/sw32)
+    1:1:2:2:2:1: VARREF (DU) {e16ao} @dt=(ZV)@(G/sw32)  __Vfunc_begin_t__DOT__f__fb__DOT__t_2 [RV] <- VARSCOPE (UH) {e14al} @dt=(ZV)@(G/sw32)  TOP->__Vfunc_begin_t__DOT__f__fb__DOT__t_2 [T] [scopep=(WQ)] -> VAR (RU) {e14al} @dt=(ZV)@(G/sw32)  __Vfunc_begin_t__DOT__f__fb__DOT__t_2 [INTERNAL] BLOCKTEMP
+    1:1:2:2:2:2: VARREF (FU) {e16ah} @dt=(ZV)@(G/sw32)  __Vfunc_begin_t__DOT__f__Vfuncout_0 [LV] => VARSCOPE (FI) {e12ba} @dt=(ZV)@(G/sw32)  TOP->__Vfunc_begin_t__DOT__f__Vfuncout_0 [T] [scopep=(WQ)] -> VAR (W) {e12ba} @dt=(ZV)@(G/sw32)  __Vfunc_begin_t__DOT__f__Vfuncout_0 [INTERNAL] BLOCKTEMP
+    1:1:2:2:2: ASSIGN (VZ) {e39aj} @dt=(ZV)@(G/sw32)
+    1:1:2:2:2:1: VARREF (TU) {e39al} @dt=(ZV)@(G/sw32)  __Vfunc_begin_t__DOT__f__Vfuncout_0 [RV] <- VARSCOPE (FI) {e12ba} @dt=(ZV)@(G/sw32)  TOP->__Vfunc_begin_t__DOT__f__Vfuncout_0 [T] [scopep=(WQ)] -> VAR (W) {e12ba} @dt=(ZV)@(G/sw32)  __Vfunc_begin_t__DOT__f__Vfuncout_0 [INTERNAL] BLOCKTEMP
+    1:1:2:2:2:2: VARREF (ZK) {e39af} @dt=(ZV)@(G/sw32)  begin_t__DOT__sum [LV] => VARSCOPE (OI) {e10ah} @dt=(ZV)@(G/sw32)  TOP->begin_t__DOT__sum [T] [scopep=(WQ)] -> VAR (KW) {e10ah} @dt=(ZV)@(G/sw32)  begin_t__DOT__sum [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:2:2: COMMENT (WF) {e40af}  Function: tk [SHOWAT]
+    1:1:2:2:2: ASSIGN (LBB) {e40ai} @dt=(ZV)@(G/sw32)
+    1:1:2:2:2:1: VARREF (OS) {e40ai} @dt=(ZV)@(G/sw32)  begin_t__DOT__sum [RV] <- VARSCOPE (OI) {e10ah} @dt=(ZV)@(G/sw32)  TOP->begin_t__DOT__sum [T] [scopep=(WQ)] -> VAR (KW) {e10ah} @dt=(ZV)@(G/sw32)  begin_t__DOT__sum [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:2:2:2: VARREF (ET) {e20bf} @dt=(ZV)@(G/sw32)  __Vtask_begin_t__DOT__tk__x_0 [LV] => VARSCOPE (CAB) {e20bf} @dt=(ZV)@(G/sw32)  TOP->__Vtask_begin_t__DOT__tk__x_0 [T] [scopep=(WQ)] -> VAR (KK) {e20bf} @dt=(ZV)@(G/sw32)  __Vtask_begin_t__DOT__tk__x_0 [INTERNAL] BLOCKTEMP
+    1:1:2:2:2: ASSIGN (CG) {e23al} @dt=(ZV)@(G/sw32)
+    1:1:2:2:2:1: CONST (UD) {e23al} @dt=(XD)@(G/w32)  32'h0
+    1:1:2:2:2:2: VARREF (DV) {e23al} @dt=(ZV)@(G/sw32)  __Vtask_begin_t__DOT__tk__unnamedblk1__DOT__loc_1 [LV] => VARSCOPE (SG) {e23al} @dt=(ZV)@(G/sw32)  TOP->__Vtask_begin_t__DOT__tk__unnamedblk1__DOT__loc_1 [T] [scopep=(WQ)] -> VAR (UT) {e23al} @dt=(ZV)@(G/sw32)  __Vtask_begin_t__DOT__tk__unnamedblk1__DOT__loc_1 [INTERNAL] BLOCKTEMP
+    1:1:2:2:2: ASSIGN (MBB) {e24al} @dt=(ZV)@(G/sw32)
+    1:1:2:2:2:1: VARREF (FV) {e24an} @dt=(ZV)@(G/sw32)  __Vtask_begin_t__DOT__tk__x_0 [RV] <- VARSCOPE (CAB) {e20bf} @dt=(ZV)@(G/sw32)  TOP->__Vtask_begin_t__DOT__tk__x_0 [T] [scopep=(WQ)] -> VAR (KK) {e20bf} @dt=(ZV)@(G/sw32)  __Vtask_begin_t__DOT__tk__x_0 [INTERNAL] BLOCKTEMP
+    1:1:2:2:2:2: VARREF (PV) {e24ah} @dt=(ZV)@(G/sw32)  __Vtask_begin_t__DOT__tk__unnamedblk1__DOT__loc_1 [LV] => VARSCOPE (SG) {e23al} @dt=(ZV)@(G/sw32)  TOP->__Vtask_begin_t__DOT__tk__unnamedblk1__DOT__loc_1 [T] [scopep=(WQ)] -> VAR (UT) {e23al} @dt=(ZV)@(G/sw32)  __Vtask_begin_t__DOT__tk__unnamedblk1__DOT__loc_1 [INTERNAL] BLOCKTEMP
+    1:1:2:2:2: ASSIGN (NBB) {e25al} @dt=(ZV)@(G/sw32)
+    1:1:2:2:2:1: ADD (FE) {e25ar} @dt=(ZV)@(G/sw32)
+    1:1:2:2:2:1:1: VARREF (VV) {e25an} @dt=(ZV)@(G/sw32)  begin_t__DOT__tk__Vstatic__cnt [RV] <- VARSCOPE (UI) {e21aq} @dt=(ZV)@(G/sw32)  TOP->begin_t__DOT__tk__Vstatic__cnt [T] [scopep=(WQ)] -> VAR (DX) {e21aq} @dt=(ZV)@(G/sw32)  begin_t__DOT__tk__Vstatic__cnt [!CRST] [UINIT] [ICOMAYBEWRITTEN] [VSTATIC]  VAR
+    1:1:2:2:2:1:2: VARREF (DY) {e25at} @dt=(ZV)@(G/sw32)  __Vtask_begin_t__DOT__tk__unnamedblk1__DOT__loc_1 [RV] <- VARSCOPE (SG) {e23al} @dt=(ZV)@(G/sw32)  TOP->__Vtask_begin_t__DOT__tk__unnamedblk1__DOT__loc_1 [T] [scopep=(WQ)] -> VAR (UT) {e23al} @dt=(ZV)@(G/sw32)  __Vtask_begin_t__DOT__tk__unnamedblk1__DOT__loc_1 [INTERNAL] BLOCKTEMP
+    1:1:2:2:2:2: VARREF (OH) {e25ah} @dt=(ZV)@(G/sw32)  begin_t__DOT__tk__Vstatic__cnt [LV] => VARSCOPE (UI) {e21aq} @dt=(ZV)@(G/sw32)  TOP->begin_t__DOT__tk__Vstatic__cnt [T] [scopep=(WQ)] -> VAR (DX) {e21aq} @dt=(ZV)@(G/sw32)  begin_t__DOT__tk__Vstatic__cnt [!CRST] [UINIT] [ICOMAYBEWRITTEN] [VSTATIC]  VAR
+    1:1:2:2:2: DISPLAY (EAB) {e41af} [display]
+    1:1:2:2:2:1: SFORMATF (FAB) {e41af} @dt=(YI)@(G/str)  %m [HID]
+    1:1:2:2:2:1:2: SCOPENAME (DBB) {e41af} @dt=(L)@(G/w64) [FMT] scopeAttr="__DOT__TOP.begin_t__DOT__blk" scopeEntr="__DOT__TOP.begin_t"
+    1:1:2:2: INITIAL (IAB) {e44ad}
+    1:1:2:2:2: FORK (KAB) {e45af} [JOIN]
+    1:1:2:2:2:3: BEGIN (LAB) {e46ah}
+    1:1:2:2:2:3:2: ASSIGN (MAB) {e47an} @dt=(ZV)@(G/sw32)
+    1:1:2:2:2:3:2:1: CONST (PE) {e47ap} @dt=(GH)@(G/sw32)  32'sh1
+    1:1:2:2:2:3:2:2: VARREF (WP) {e47aj} @dt=(ZV)@(G/sw32)  begin_t__DOT__sum [LV] => VARSCOPE (OI) {e10ah} @dt=(ZV)@(G/sw32)  TOP->begin_t__DOT__sum [T] [scopep=(WQ)] -> VAR (KW) {e10ah} @dt=(ZV)@(G/sw32)  begin_t__DOT__sum [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:2:2:3: BEGIN (PAB) {e49ah} [UNNAMED]
+    1:1:2:2:2:3:2: ASSIGN (QAB) {e50an} @dt=(ZV)@(G/sw32)
+    1:1:2:2:2:3:2:1: CONST (HE) {e50ap} @dt=(GH)@(G/sw32)  32'sh2
+    1:1:2:2:2:3:2:2: VARREF (NC) {e50aj} @dt=(ZV)@(G/sw32)  begin_t__DOT__sum [LV] => VARSCOPE (OI) {e10ah} @dt=(ZV)@(G/sw32)  TOP->begin_t__DOT__sum [T] [scopep=(WQ)] -> VAR (KW) {e10ah} @dt=(ZV)@(G/sw32)  begin_t__DOT__sum [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:2: ALWAYS (I) {e3ay} [cont_assign]
+    1:1:2:2:2: ASSIGNW (AC) {e3ay} @dt=(KV)@(G/w1)
+    1:1:2:2:2:1: VARREF (IBB) {e3ay} @dt=(KV)@(G/w1)  clk [RV] <- VARSCOPE (AB) {e3ay} @dt=(KV)@(G/w1)  TOP->clk [T] [scopep=(WQ)] -> VAR (M) {e3ay} @dt=(KV)@(G/w1)  clk INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:2:2:2: VARREF (VI) {e3ay} @dt=(KV)@(G/w1)  begin_t__DOT__clk [LV] => VARSCOPE (RG) {e3ay} @dt=(KV)@(G/w1)  TOP->begin_t__DOT__clk [T] [scopep=(WQ)] -> VAR (JV) {e3ay} @dt=(KV)@(G/w1)  begin_t__DOT__clk dd=NONE [VSTATICI]  PORT
+    1:1:2:2: ALWAYS (EBB) {e4ay} [cont_assign]
+    1:1:2:2:2: ASSIGNW (KZ) {e4ay} @dt=(NV)@(G/w4)
+    1:1:2:2:2:1: VARREF (HY) {e4ay} @dt=(NV)@(G/w4)  a [RV] <- VARSCOPE (OC) {e4ay} @dt=(NV)@(G/w4)  TOP->a [T] [scopep=(WQ)] -> VAR (K) {e4ay} @dt=(NV)@(G/w4)  a INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:2:2:2: VARREF (AL) {e4ay} @dt=(NV)@(G/w4)  begin_t__DOT__a [LV] => VARSCOPE (LB) {e4ay} @dt=(NV)@(G/w4)  TOP->begin_t__DOT__a [T] [scopep=(WQ)] -> VAR (MV) {e4ay} @dt=(NV)@(G/w4)  begin_t__DOT__a dd=NONE [VSTATICI]  PORT
+    1:1:2:2: ALWAYS (N) {e5ay} [cont_assign]
+    1:1:2:2:2: ASSIGNW (LZ) {e5ay} @dt=(NV)@(G/w4)
+    1:1:2:2:2:1: VARREF (IG) {e5ay} @dt=(NV)@(G/w4)  y [RV] <- VARSCOPE (XH) {e5ay} @dt=(NV)@(G/w4)  TOP->y [T] [scopep=(WQ)] -> VAR (G) {e5ay} @dt=(NV)@(G/w4)  y OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:2:2:2: VARREF (JBB) {e5ay} @dt=(NV)@(G/w4)  begin_t__DOT__y [LV] => VARSCOPE (V) {e5ay} @dt=(NV)@(G/w4)  TOP->begin_t__DOT__y [T] [scopep=(WQ)] -> VAR (SV) {e5ay} @dt=(NV)@(G/w4)  begin_t__DOT__y dd=NONE [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: VAR (JV) {e3ay} @dt=(KV)@(G/w1)  begin_t__DOT__clk dd=NONE [VSTATICI]  PORT
+    1:1: VAR (MV) {e4ay} @dt=(NV)@(G/w4)  begin_t__DOT__a dd=NONE [VSTATICI]  PORT
+    1:1: VAR (SV) {e5ay} @dt=(NV)@(G/w4)  begin_t__DOT__y dd=NONE [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: VAR (XV) {e7ah} @dt=(XW)@(sw32)u[0:3]  begin_t__DOT__arr [VSTATICI]  VAR
+    1:1: VAR (BW) {e8ap} @dt=(CW)@(G/w8)  begin_t__DOT__vec [VSTATICI]  VAR
+    1:1: VAR (GW) {e9ah} @dt=(LE)@(w0)[queue]  begin_t__DOT__q [VSTATICI]  VAR
+    1:1: VAR (KW) {e10ah} @dt=(ZV)@(G/sw32)  begin_t__DOT__sum [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1: VAR (DX) {e21aq} @dt=(ZV)@(G/sw32)  begin_t__DOT__tk__Vstatic__cnt [!CRST] [UINIT] [ICOMAYBEWRITTEN] [VSTATIC]  VAR
+    1:1: VAR (XX) {e30aj} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__i [!CRST] [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1: VAR (AY) {e32at} @dt=(NV)@(G/w4)  begin_t__DOT__blk__DOT__unnamedblk2__DOT__inner [!CRST] [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1: VAR (JC) {e36as} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__unnamedblk3__DOT__k [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1: VAR (GB) {e37as} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__unnamedblk4__DOT__j [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1: VAR (S) {e38aq} @dt=(ZV)@(G/sw32)  begin_t__DOT__blk__DOT__unnamedblk5__DOT__m [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1: VAR (W) {e12ba} @dt=(ZV)@(G/sw32)  __Vfunc_begin_t__DOT__f__Vfuncout_0 [INTERNAL] BLOCKTEMP
+    1:1: VAR (HU) {e12bm} @dt=(ZV)@(G/sw32)  __Vfunc_begin_t__DOT__f__x_1 [INTERNAL] BLOCKTEMP
+    1:1: VAR (RU) {e14al} @dt=(ZV)@(G/sw32)  __Vfunc_begin_t__DOT__f__fb__DOT__t_2 [INTERNAL] BLOCKTEMP
+    1:1: VAR (KK) {e20bf} @dt=(ZV)@(G/sw32)  __Vtask_begin_t__DOT__tk__x_0 [INTERNAL] BLOCKTEMP
+    1:1: VAR (UT) {e23al} @dt=(ZV)@(G/sw32)  __Vtask_begin_t__DOT__tk__unnamedblk1__DOT__loc_1 [INTERNAL] BLOCKTEMP
+    1: PACKAGE (C) {a0aa}  __024unit  L3 D3 [LIB] [1ps]
+    1: PACKAGE (D) {a0aa}  __Vconstpool  L3 D3 [LIB] [1ps]
+    1:1: SCOPE (UR) {a0aa}  TOP.__Vconstpool [abovep=(WQ)] [cellp=(RC)] [modp=(D)]
+    3: TYPETABLE (TAB) {a0aa}
+		detailed  ->  BASICDTYPE (LH) {d120aq} @dt=this@(G/w1)  bit [GENERIC] kwd=bit
+		detailed  ->  BASICDTYPE (KV) {e3am} @dt=this@(G/w1)  logic [GENERIC] kwd=logic
+		detailed  ->  BASICDTYPE (KG) {e36bl} @dt=this@(G/sw2)  bit [GENERIC] kwd=bit range=[1:0]
+		detailed  ->  BASICDTYPE (NG) {e37bl} @dt=this@(G/sw3)  bit [GENERIC] kwd=bit range=[2:0]
+		detailed  ->  BASICDTYPE (NV) {e4am} @dt=this@(G/w4)  logic [GENERIC] kwd=logic range=[3:0]
+		detailed  ->  BASICDTYPE (CW) {e8ad} @dt=this@(G/w8)  logic [GENERIC] kwd=logic range=[7:0]
+		detailed  ->  BASICDTYPE (XD) {e7am} @dt=this@(G/w32)  bit [GENERIC] kwd=bit range=[31:0]
+		detailed  ->  BASICDTYPE (UG) {e37bg} @dt=this@(G/w32)  logic [GENERIC] kwd=logic range=[31:0]
+		detailed  ->  BASICDTYPE (GH) {e15ap} @dt=this@(G/sw32)  bit [GENERIC] kwd=bit range=[31:0]
+		detailed  ->  BASICDTYPE (ZV) {e7ad} @dt=this@(G/sw32)  int [GENERIC] kwd=int range=[31:0]
+		detailed  ->  BASICDTYPE (YI) {d153ah} @dt=this@(G/str)  string [GENERIC] kwd=string
+		detailed  ->  BASICDTYPE (L) {e41af} @dt=this@(G/w64)  QData [GENERIC] kwd=QData range=[63:0]
+    3:1: VOIDDTYPE (EC) {d55ap} @dt=this@(w0)void
+    3:1: BASICDTYPE (LH) {d120aq} @dt=this@(G/w1)  bit [GENERIC] kwd=bit
+    3:1: BASICDTYPE (YI) {d153ah} @dt=this@(G/str)  string [GENERIC] kwd=string
+    3:1: BASICDTYPE (L) {e41af} @dt=this@(G/w64)  QData [GENERIC] kwd=QData range=[63:0]
+    3:1: BASICDTYPE (KV) {e3am} @dt=this@(G/w1)  logic [GENERIC] kwd=logic
+    3:1: BASICDTYPE (NV) {e4am} @dt=this@(G/w4)  logic [GENERIC] kwd=logic range=[3:0]
+    3:1: BASICDTYPE (XD) {e7am} @dt=this@(G/w32)  bit [GENERIC] kwd=bit range=[31:0]
+    3:1: BASICDTYPE (ZV) {e7ad} @dt=this@(G/sw32)  int [GENERIC] kwd=int range=[31:0]
+    3:1: UNPACKARRAYDTYPE (XW) {e7al} @dt=this@(sw32)u[0:3] refdt=(ZV)(G/sw32) [0:3] [0:3]
+    3:1:2: RANGE (UV) {e7al} [FB] [ASCENDING]
+    3:1:2:1: CONST (DD) {e7am} @dt=(XD)@(G/w32)  32'h0
+    3:1:2:2: CONST (PC) {e7am} @dt=(XD)@(G/w32)  32'h3
+    3:1: BASICDTYPE (CW) {e8ad} @dt=this@(G/w8)  logic [GENERIC] kwd=logic range=[7:0]
+    3:1: QUEUEDTYPE (LE) {e9aj} @dt=this@(w0)[queue] refdt=(ZV)(G/sw32)
+    3:1: BASICDTYPE (KG) {e36bl} @dt=this@(G/sw2)  bit [GENERIC] kwd=bit range=[1:0]
+    3:1: BASICDTYPE (NG) {e37bl} @dt=this@(G/sw3)  bit [GENERIC] kwd=bit range=[2:0]
+    3:1: BASICDTYPE (UG) {e37bg} @dt=this@(G/w32)  logic [GENERIC] kwd=logic range=[31:0]
+    3:1: BASICDTYPE (GH) {e15ap} @dt=this@(G/sw32)  bit [GENERIC] kwd=bit range=[31:0]

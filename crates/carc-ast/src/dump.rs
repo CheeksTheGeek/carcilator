@@ -31,6 +31,9 @@ pub struct PtrIds {
     orig_param_names: HashMap<NodeId, String>,
     /// `AstRefDType::dump`'s `s_recursing` guard.
     recursing: bool,
+    /// Next candidate number for a fresh label (labels skipped because a loaded dump owns
+    /// them must not be handed out twice).
+    next_fresh: usize,
 }
 
 /// A `userN` value as `AstNode::dump` shows it (`VNUser::dumpStr`): `#<int>` or a pointer.
@@ -54,17 +57,25 @@ impl PtrIds {
         let s = if let Some(l) = p.and_then(|n| self.preset.get(&n)) {
             l.clone()
         } else if p.is_some() {
-            let mut id = self.map.len() + 1;
-            let mut s = String::from("(");
+            // Skip labels a loaded dump already owns, so fresh nodes never alias them.
+            let mut n = self.next_fresh.max(self.map.len() + 1);
             loop {
-                s.push((b'A' + (id % 26) as u8) as char);
-                id /= 26;
-                if id == 0 {
-                    break;
+                let mut id = n;
+                let mut s = String::from("(");
+                loop {
+                    s.push((b'A' + (id % 26) as u8) as char);
+                    id /= 26;
+                    if id == 0 {
+                        break;
+                    }
+                }
+                s.push(')');
+                n += 1;
+                if !self.preset.values().any(|l| *l == s) {
+                    self.next_fresh = n;
+                    break s;
                 }
             }
-            s.push(')');
-            s
         } else {
             "0".to_string()
         };
@@ -291,6 +302,11 @@ impl Ast {
             NodeData::Const(d) => d.num.ascii(),
             NodeData::SFormatF(d) => d.text.clone(),
             NodeData::CMethodHard(d) => d.method.ascii().to_string(),
+            // V3AstInlines.h:197 AstVarRef::name(): the Var's name once linked
+            NodeData::VarRef(d) => match d.varp {
+                Some(v) => self.data_of(v).name().unwrap_or("").to_string(),
+                None => d.name.clone(),
+            },
             NodeData::VarScope(d) => match (d.scopep, d.varp) {
                 (Some(sc), Some(v)) => format!(
                     "{}->{}",
@@ -536,6 +552,7 @@ impl Ast {
             // AstNodeBlock::dump (:2467)
             let unnamed = match data {
                 NodeData::Begin(d) => d.unnamed,
+                NodeData::Fork(d) => d.unnamed,
                 _ => false,
             };
             if unnamed {
@@ -707,12 +724,47 @@ impl Ast {
                     let _ = write!(s, " range=[{}:{}]", d.nrange.left, d.nrange.right);
                 }
             }
+            // AstFork::dump (V3AstNodes.cpp:1866)
+            NodeData::Fork(d) => {
+                let _ = write!(s, " [{}]", d.join_type.ascii());
+                if d.immediate_start {
+                    s.push_str(" [IMMEDIATE]");
+                }
+            }
+            // AstCellInline::dump / AstCellInlineScope::dump (V3AstNodes.cpp:1016-1026)
+            NodeData::CellInline(d) => {
+                let _ = write!(s, " -> {}", d.orig_mod_name);
+            }
+            NodeData::CellInlineScope(d) => {
+                let _ = write!(s, " -> {}", d.orig_mod_name);
+            }
             NodeData::Begin(d) => {
                 if d.implied {
                     s.push_str(" [IMPLIED]");
                 }
                 if d.need_process {
                     s.push_str(" [NPRC]");
+                }
+            }
+            NodeData::GenBlock(d) => {
+                // AstGenBlock::dump (V3AstNodes.cpp:1883)
+                if d.implied {
+                    s.push_str(" [IMPLIED]");
+                }
+                if d.unnamed {
+                    s.push_str(" [UNNAMED]");
+                }
+            }
+            NodeData::Iface(d) => {
+                // AstIface::dump (V3AstNodes.cpp:1915)
+                if d.has_virtual_ref {
+                    s.push_str(" [VIRTREF]");
+                }
+                if !d.dtype_name_full.is_empty() {
+                    let _ = write!(s, " dtypeName={}", d.dtype_name_full);
+                }
+                if !d.dtype_name_short.is_empty() {
+                    let _ = write!(s, " dtypeNameShort={}", d.dtype_name_short);
                 }
             }
             NodeData::Case(d) => {
@@ -1091,8 +1143,50 @@ impl Ast {
                     }
                 }
             }
+            // AstSliceSel::dump (V3AstNodes.cpp)
+            NodeData::SliceSel(d) => {
+                if d.decl_range.ranged {
+                    let _ = write!(s, " decl{}", d.decl_range.ascii());
+                }
+            }
             NodeData::SelBit(d) => {
                 let _ = write!(s, " {}", d.access.arrow());
+            }
+            // AstTime::dump / AstTimeD::dump (V3AstNodes.cpp:3983-3994)
+            // AstIntfRef::dump (V3AstNodes.cpp:2026)
+            NodeData::IntfRef(d) => {
+                if !d.parent_name.is_empty() {
+                    let _ = write!(s, " parent={}", d.parent_name);
+                }
+                if !d.base_name.is_empty() {
+                    let _ = write!(s, " base={}", d.base_name);
+                }
+                if !d.modport_name.is_empty() {
+                    let _ = write!(s, " mp={}", d.modport_name);
+                }
+            }
+            NodeData::Time(d) => {
+                let _ = write!(s, " {}", d.timeunit.ascii());
+            }
+            NodeData::TimeD(d) => {
+                let _ = write!(s, " {}", d.timeunit.ascii());
+            }
+            // AstScopeName::dump (V3AstNodes.cpp:3806)
+            NodeData::ScopeName(d) => {
+                if d.dpi_export {
+                    s.push_str(" [DPIEX]");
+                }
+                if d.for_format {
+                    s.push_str(" [FMT]");
+                }
+                if d.self_relative {
+                    s.push_str(" [SELFREL]");
+                }
+                let _ = write!(
+                    s,
+                    " scopeAttr=\"{}\" scopeEntr=\"{}\"",
+                    d.scope_attr, d.scope_entr
+                );
             }
             NodeData::SenItem(d) => {
                 let _ = write!(s, " [{}]", d.edge_type.ascii());
@@ -1162,6 +1256,43 @@ impl Ast {
                 (None, Some(v)) => s.push_str(&self.sub_dump(v, fls, ids)),
                 _ => s.push_str("UNLINKED"),
             },
+            NodeData::IfaceRefDType(d) => {
+                // AstIfaceRefDType::dump (V3AstNodes.cpp:1931)
+                if d.virtual_ {
+                    s.push_str(" [VIRT]");
+                }
+                if !d.cell_name.is_empty() {
+                    let _ = write!(s, " cell={}", d.cell_name);
+                }
+                if !d.iface_name.is_empty() {
+                    let _ = write!(s, " if={}", d.iface_name);
+                }
+                if !d.modport_name.is_empty() {
+                    let _ = write!(s, " mp={}", d.modport_name);
+                }
+                if let Some(c) = d.cellp {
+                    s.push_str(" c-> ");
+                    s.push_str(&self.sub_dump(c, fls, ids));
+                } else if let Some(i) = d.ifacep {
+                    s.push_str(" i-> ");
+                    s.push_str(&self.sub_dump(i, fls, ids));
+                } else {
+                    s.push_str(" -> UNLINKED");
+                }
+            }
+            NodeData::ModportVarRef(d) => {
+                // AstModportVarRef::dump (V3AstNodes.cpp:2202)
+                if d.direction.is_any() {
+                    let _ = write!(s, " {}", d.direction.ascii());
+                }
+                match d.varp {
+                    Some(v) => {
+                        s.push_str(" -> ");
+                        s.push_str(&self.sub_dump(v, fls, ids));
+                    }
+                    None => s.push_str(" -> UNLINKED"),
+                }
+            }
             NodeData::VarScope(d) => {
                 if d.trace {
                     s.push_str(" [T]");

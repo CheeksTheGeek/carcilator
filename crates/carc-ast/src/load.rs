@@ -214,6 +214,34 @@ fn parse_const(t: &str) -> Result<carc_number::Number, String> {
         let v: f64 = t.parse().map_err(|_| "bad real constant".to_string())?;
         return Ok(Number::from_f64(v));
     }
+    // `Number::ascii` drops leading zero digits, but `from_verilog` extends a leading x/z
+    // digit; restore the zeros so e.g. `4'bz1z` (= 4'b0z1z) round-trips.
+    if let Some((w, rest)) = t.split_once('\'') {
+        let rest = rest.strip_prefix(['s', 'S']).unwrap_or(rest);
+        if let (Ok(width), Some(base), digits) = (
+            w.parse::<usize>(),
+            rest.chars().next().map(|c| c.to_ascii_lowercase()),
+            rest.get(1..).unwrap_or(""),
+        ) && let Some(bits) = match base {
+            'b' => Some(1),
+            'o' => Some(3),
+            'h' => Some(4),
+            _ => None,
+        } && digits.starts_with(['x', 'X', 'z', 'Z', '?'])
+        {
+            let want = width.div_ceil(bits);
+            if digits.len() < want {
+                let (sg, _) = t.split_at(t.find('\'').unwrap() + 1);
+                let signed = if rest.len() != t.len() - sg.len() {
+                    "s"
+                } else {
+                    ""
+                };
+                let pad = "0".repeat(want - digits.len());
+                return Number::from_verilog(&format!("{sg}{signed}{base}{pad}{digits}"));
+            }
+        }
+    }
     Number::from_verilog(t)
 }
 
@@ -287,6 +315,8 @@ struct Loader<'a> {
     fls: &'a mut FileLineTable,
     labels: HashMap<String, NodeId>,
     stubs: HashSet<NodeId>,
+    /// dtype descriptions seen at a use site before the dtype node's own line
+    stub_small: HashMap<NodeId, (i32, i32, VSigning, bool)>,
     kinds: HashMap<String, NodeKind>,
     /// Highest file number already interned in `fls`.
     files: u32,
@@ -326,6 +356,9 @@ impl<'a> Loader<'a> {
             if self.stubs.remove(&id) {
                 self.ast.hdr[id.index()].kind = kind;
                 self.ast.data[id.index()] = NodeData::new(kind);
+                if let Some(v) = self.stub_small.remove(&id) {
+                    set_dtype_info(&mut self.ast.data[id.index()], v);
+                }
             } else if self.ast.kind(id) != kind {
                 return cur.err(&format!(
                     "label {label} redefined as {} (was {})",
@@ -461,6 +494,9 @@ impl<'a> Loader<'a> {
 
     fn apply_small(&mut self, node: NodeId, small: Small) {
         if let Some(v) = small {
+            if self.stubs.contains(&node) {
+                self.stub_small.insert(node, v);
+            }
             set_dtype_info(&mut self.ast.data[node.index()], v);
         }
     }
@@ -660,11 +696,12 @@ impl<'a> Loader<'a> {
                 _ => {}
             }
         }
-        if let (true, NodeData::Begin(d)) = (
-            kind.is_node_block() && cur.eat(" [UNNAMED]"),
-            &mut self.ast.data[id.index()],
-        ) {
-            d.unnamed = true;
+        if kind.is_node_block() && cur.eat(" [UNNAMED]") {
+            match &mut self.ast.data[id.index()] {
+                NodeData::Begin(d) => d.unnamed = true,
+                NodeData::Fork(d) => d.unnamed = true,
+                _ => {}
+            }
         }
         if kind.is_node_assign() && cur.eat(" [TIMING=") {
             let l = cur.until(']')?;
@@ -746,9 +783,42 @@ impl<'a> Loader<'a> {
                     data_mut!(self.ast, id, BasicDType).nrange = VNumRange::new(l, r);
                 }
             }
+            NodeKind::Fork => {
+                cur.expect(" [")?;
+                let w = cur.until(']')?;
+                let jt = VJoinType::from_ascii(w)
+                    .ok_or_else(|| format!("tree line {}: bad join type `{w}`", self.line))?;
+                let imm = cur.eat(" [IMMEDIATE]");
+                let d = data_mut!(self.ast, id, Fork);
+                d.join_type = jt;
+                d.immediate_start = imm;
+            }
+            NodeKind::CellInline | NodeKind::CellInlineScope => {
+                cur.expect(" -> ")?;
+                let o = cur.word().to_string();
+                if kind == NodeKind::CellInline {
+                    data_mut!(self.ast, id, CellInline).orig_mod_name = o;
+                } else {
+                    data_mut!(self.ast, id, CellInlineScope).orig_mod_name = o;
+                }
+            }
             NodeKind::Begin => {
                 let d = data_mut!(self.ast, id, Begin);
                 flags!(cur, d; " [IMPLIED]" => implied, " [NPRC]" => need_process);
+            }
+            NodeKind::GenBlock => {
+                let d = data_mut!(self.ast, id, GenBlock);
+                flags!(cur, d; " [IMPLIED]" => implied, " [UNNAMED]" => unnamed);
+            }
+            NodeKind::Iface => {
+                let d = data_mut!(self.ast, id, Iface);
+                flags!(cur, d; " [VIRTREF]" => has_virtual_ref);
+                if cur.eat(" dtypeName=") {
+                    d.dtype_name_full = cur.word().to_string();
+                }
+                if cur.eat(" dtypeNameShort=") {
+                    d.dtype_name_short = cur.word().to_string();
+                }
             }
             NodeKind::Case => {
                 let Some(t) = cur.eat_enum(VCaseType::from_ascii) else {
@@ -935,6 +1005,45 @@ impl<'a> Loader<'a> {
                 flags!(cur, d; " [CHECKER]" => is_checker, " [PROGRAM]" => is_program,
                     " [HASGENERICIFACE]" => has_generic_iface);
             }
+            NodeKind::IntfRef => {
+                // AstIntfRef::dump (V3AstNodes.cpp:2026)
+                let d = data_mut!(self.ast, id, IntfRef);
+                if cur.eat(" parent=") {
+                    d.parent_name = cur.word().to_string();
+                }
+                if cur.eat(" base=") {
+                    d.base_name = cur.word().to_string();
+                }
+                if cur.eat(" mp=") {
+                    d.modport_name = cur.word().to_string();
+                }
+            }
+            NodeKind::Time | NodeKind::TimeD => {
+                cur.expect(" ")?;
+                let w = cur.word();
+                let tu = VTimescale::from_ascii(w)
+                    .ok_or_else(|| format!("tree line {}: bad timeunit `{w}`", self.line))?;
+                if kind == NodeKind::Time {
+                    data_mut!(self.ast, id, Time).timeunit = tu;
+                } else {
+                    data_mut!(self.ast, id, TimeD).timeunit = tu;
+                }
+            }
+            NodeKind::ScopeName => {
+                let dpi = cur.eat(" [DPIEX]");
+                let fmt = cur.eat(" [FMT]");
+                let selfrel = cur.eat(" [SELFREL]");
+                cur.expect(" scopeAttr=\"")?;
+                let attr = cur.until('"')?.to_string();
+                cur.expect(" scopeEntr=\"")?;
+                let entr = cur.until('"')?.to_string();
+                let d = data_mut!(self.ast, id, ScopeName);
+                d.dpi_export = dpi;
+                d.for_format = fmt;
+                d.self_relative = selfrel;
+                d.scope_attr = attr;
+                d.scope_entr = entr;
+            }
             NodeKind::Netlist => {
                 let mut ts = false;
                 ts |= cur.eat(" [TIMESCALES]");
@@ -1004,6 +1113,15 @@ impl<'a> Loader<'a> {
                 d.above_scopep = above;
                 d.above_cellp = cell;
                 d.modp = modp;
+            }
+            NodeKind::SliceSel => {
+                if cur.eat(" decl[") {
+                    let l = cur.int()? as i32;
+                    cur.expect(":")?;
+                    let r = cur.int()? as i32;
+                    cur.expect("]")?;
+                    data_mut!(self.ast, id, SliceSel).decl_range = VNumRange::new(l, r);
+                }
             }
             NodeKind::Sel => {
                 cur.expect(" widthConst=")?;
@@ -1137,6 +1255,52 @@ impl<'a> Loader<'a> {
             }
             NodeKind::Var => self.var(id, cur)?,
             NodeKind::VarRef | NodeKind::VarXRef => self.var_ref_target(id, kind, cur)?,
+            NodeKind::IfaceRefDType => {
+                // AstIfaceRefDType::dump (V3AstNodes.cpp:1931)
+                let virt = cur.eat(" [VIRT]");
+                let mut cell_name = String::new();
+                let mut iface_name = String::new();
+                let mut modport_name = String::new();
+                if cur.eat(" cell=") {
+                    cell_name = cur.word().to_string();
+                }
+                if cur.eat(" if=") {
+                    iface_name = cur.word().to_string();
+                }
+                if cur.eat(" mp=") {
+                    modport_name = cur.word().to_string();
+                }
+                let (mut cellp, mut ifacep) = (None, None);
+                if cur.eat(" c-> ") {
+                    cellp = Some(self.inline(cur)?);
+                } else if cur.eat(" i-> ") {
+                    ifacep = Some(self.inline(cur)?);
+                } else {
+                    cur.expect(" -> UNLINKED")?;
+                }
+                let d = data_mut!(self.ast, id, IfaceRefDType);
+                d.virtual_ = virt;
+                d.cell_name = cell_name;
+                d.iface_name = iface_name;
+                d.modport_name = modport_name;
+                d.cellp = cellp;
+                d.ifacep = ifacep;
+            }
+            NodeKind::ModportVarRef => {
+                // AstModportVarRef::dump (V3AstNodes.cpp:2202)
+                let dir = cur.eat_enum_bare(|s| VDirection::from_ascii(s).filter(|v| v.is_any()));
+                let varp = if cur.eat(" -> UNLINKED") {
+                    None
+                } else {
+                    cur.expect(" -> ")?;
+                    Some(self.inline(cur)?)
+                };
+                let d = data_mut!(self.ast, id, ModportVarRef);
+                if let Some(dir) = dir {
+                    d.direction = dir;
+                }
+                d.varp = varp;
+            }
             NodeKind::VarScope => {
                 let d = data_mut!(self.ast, id, VarScope);
                 flags!(cur, d; " [T]" => trace);
@@ -1587,6 +1751,7 @@ pub fn load_tree(text: &str, files: &mut FileLineTable) -> Result<(Ast, NodeId),
         fls: files,
         labels: HashMap::new(),
         stubs: HashSet::new(),
+        stub_small: HashMap::new(),
         kinds: NodeKind::ALL
             .iter()
             .map(|k| (k.name().to_uppercase(), *k))

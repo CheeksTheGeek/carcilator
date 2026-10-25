@@ -1,0 +1,215 @@
+Verilator Tree Dump (format 0x3900) from <e3882> to <e3882>
+     NETLIST (B) {a0aa}  $root [1ps/1ps] top=begin_t
+    1: MODULE (AE) {e2ai}  __024root  L1 D1 [P] [1ps]
+    1:1: CELL (MD) {e2ai}  begin_t -> MODULE (HV) {e2ai}  begin_t  L2 D2 [1ps]
+    1:1: ALIAS (LZ) {e5ay}
+    1:1:1: VARXREF (FB) {e5ay} @dt=(NV)@(G/w4)  y [LRV] <=> .=begin_t VAR (SV) {e5ay} @dt=(NV)@(G/w4)  y OUTPUT [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:1: VARREF (AL) {e5ay} @dt=(NV)@(G/w4)  y [LRV] <=> VAR (G) {e5ay} @dt=(NV)@(G/w4)  y OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: ALIAS (KZ) {e4ay}
+    1:1:1: VARXREF (HC) {e4ay} @dt=(NV)@(G/w4)  a [LRV] <=> .=begin_t VAR (MV) {e4ay} @dt=(NV)@(G/w4)  a INPUT [VSTATICI]  PORT
+    1:1:1: VARREF (IBB) {e4ay} @dt=(NV)@(G/w4)  a [LRV] <=> VAR (K) {e4ay} @dt=(NV)@(G/w4)  a INPUT [PI] [P] [VSTATICI]  PORT
+    1:1: ALIAS (AC) {e3ay}
+    1:1:1: VARXREF (ED) {e3ay} @dt=(KV)@(G/w1)  clk [LRV] <=> .=begin_t VAR (JV) {e3ay} @dt=(KV)@(G/w1)  clk INPUT [VSTATICI]  PORT
+    1:1:1: VARREF (VI) {e3ay} @dt=(KV)@(G/w1)  clk [LRV] <=> VAR (M) {e3ay} @dt=(KV)@(G/w1)  clk INPUT [PI] [P] [VSTATICI]  PORT
+    1:1: VAR (M) {e3ay} @dt=(KV)@(G/w1)  clk INPUT [PI] [P] [VSTATICI]  PORT
+    1:1: VAR (K) {e4ay} @dt=(NV)@(G/w4)  a INPUT [PI] [P] [VSTATICI]  PORT
+    1:1: VAR (G) {e5ay} @dt=(NV)@(G/w4)  y OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: CELL (XC) {a0aa}  __024unit -> PACKAGE (C) {a0aa}  __024unit  L3 D3 [LIB] [1ps]
+    1:1: CELL (RC) {a0aa}  __Vconstpool -> PACKAGE (D) {a0aa}  __Vconstpool  L3 D3 [LIB] [1ps]
+    1: MODULE (HV) {e2ai}  begin_t  L2 D2 [1ps]
+    1:1: CELLINLINE (UD) {e29az}  blk -> __BEGIN__
+    1:1: CELLINLINE (DG) {e31af}  blk__DOT__unnamedblk2 -> __BEGIN__
+    1:1: CELLINLINE (KH) {e36af}  blk__DOT__unnamedblk3 -> __BEGIN__
+    1:1: CELLINLINE (VG) {e37af}  blk__DOT__unnamedblk4 -> __BEGIN__
+    1:1: CELLINLINE (TG) {e38af}  blk__DOT__unnamedblk5 -> __BEGIN__
+    1:1: CELLINLINE (QG) {e44al}  init_blk -> __BEGIN__
+    1:1: CELLINLINE (OG) {e45af}  init_blk__DOT__fk -> __FORK__
+    1:1: CELLINLINE (MG) {e46ah}  init_blk__DOT__fk__DOT__f1 -> __BEGIN__
+    1:1: VAR (JV) {e3ay} @dt=(KV)@(G/w1)  clk INPUT [VSTATICI]  PORT
+    1:1: VAR (MV) {e4ay} @dt=(NV)@(G/w4)  a INPUT [VSTATICI]  PORT
+    1:1: VAR (SV) {e5ay} @dt=(NV)@(G/w4)  y OUTPUT [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: VAR (XV) {e7ah} @dt=(XW)@(sw32)u[0:3]  arr [VSTATICI]  VAR
+    1:1: VAR (BW) {e8ap} @dt=(CW)@(G/w8)  vec [VSTATICI]  VAR
+    1:1: VAR (GW) {e9ah} @dt=(LE)@(w0)[queue]  q [VSTATICI]  VAR
+    1:1: VAR (KW) {e10ah} @dt=(ZV)@(G/sw32)  sum [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1: FUNC (MW) {e12ba} @dt=(ZV)@(G/sw32)  f [VFUNC] [VAUTOM] 
+    1:1:1: VAR (FD) {e12ba} @dt=(ZV)@(G/sw32)  f OUTPUT dd=OUTPUT [!CRST] [FUNCRTN] [ICOMAYBEWRITTEN] [VAUTOM]  VAR
+    1:1:3: VAR (RW) {e14al} @dt=(ZV)@(G/sw32)  fb__DOT__t [!CRST] [FUNC] [ICOMAYBEWRITTEN] [VAUTOMI]  VAR
+    1:1:3: VAR (OW) {e12bm} @dt=(ZV)@(G/sw32)  x INPUT [FUNC] [VAUTOMI]  PORT
+    1:1:3: ASSIGN (SX) {e12ba} @dt=(ZV)@(G/sw32)
+    1:1:3:1: CONST (RAB) {e12ba} @dt=(XD)@(G/w32)  32'h0
+    1:1:3:2: VARREF (UE) {e12ba} @dt=(ZV)@(G/sw32)  f [LV] => VAR (FD) {e12ba} @dt=(ZV)@(G/sw32)  f OUTPUT dd=OUTPUT [!CRST] [FUNCRTN] [ICOMAYBEWRITTEN] [VAUTOM]  VAR
+    1:1:3: ASSIGN (UC) {e14al} @dt=(ZV)@(G/sw32)
+    1:1:3:1: CONST (NAB) {e14al} @dt=(XD)@(G/w32)  32'h0
+    1:1:3:2: VARREF (DE) {e14al} @dt=(ZV)@(G/sw32)  fb__DOT__t [LV] => VAR (RW) {e14al} @dt=(ZV)@(G/sw32)  fb__DOT__t [!CRST] [FUNC] [ICOMAYBEWRITTEN] [VAUTOMI]  VAR
+    1:1:3: ASSIGN (TW) {e15aj} @dt=(ZV)@(G/sw32)
+    1:1:3:1: ADD (UW) {e15an} @dt=(ZV)@(G/sw32)
+    1:1:3:1:1: CONST (BF) {e15ap} @dt=(GH)@(G/sw32)  32'sh1
+    1:1:3:1:2: VARREF (GD) {e15al} @dt=(ZV)@(G/sw32)  x [RV] <- VAR (OW) {e12bm} @dt=(ZV)@(G/sw32)  x INPUT [FUNC] [VAUTOMI]  PORT
+    1:1:3:2: VARREF (KC) {e15ah} @dt=(ZV)@(G/sw32)  fb__DOT__t [LV] => VAR (RW) {e14al} @dt=(ZV)@(G/sw32)  fb__DOT__t [!CRST] [FUNC] [ICOMAYBEWRITTEN] [VAUTOMI]  VAR
+    1:1:3: ASSIGN (DF) {e16ah} @dt=(ZV)@(G/sw32)
+    1:1:3:1: VARREF (HB) {e16ao} @dt=(ZV)@(G/sw32)  fb__DOT__t [RV] <- VAR (RW) {e14al} @dt=(ZV)@(G/sw32)  fb__DOT__t [!CRST] [FUNC] [ICOMAYBEWRITTEN] [VAUTOMI]  VAR
+    1:1:3:2: VARREF (SK) {e16ah} @dt=(ZV)@(G/sw32)  f [LV] => VAR (FD) {e12ba} @dt=(ZV)@(G/sw32)  f OUTPUT dd=OUTPUT [!CRST] [FUNCRTN] [ICOMAYBEWRITTEN] [VAUTOM]  VAR
+    1:1: VAR (DX) {e21aq} @dt=(ZV)@(G/sw32)  tk__Vstatic__cnt [!CRST] [UINIT] [ICOMAYBEWRITTEN] [VSTATIC]  VAR
+    1:1: INITIALSTATIC (MB) {e21aw}
+    1:1:2: ASSIGN (UB) {e21aw} @dt=(ZV)@(G/sw32)
+    1:1:2:1: CONST (RE) {e21aw} @dt=(GH)@(G/sw32)  32'sh0
+    1:1:2:2: VARREF (O) {e21aw} @dt=(ZV)@(G/sw32)  tk__Vstatic__cnt [LV] => VAR (DX) {e21aq} @dt=(ZV)@(G/sw32)  tk__Vstatic__cnt [!CRST] [UINIT] [ICOMAYBEWRITTEN] [VSTATIC]  VAR
+    1:1: TASK (AX) {e20as}  tk [VTASK] [VAUTOM] 
+    1:1:3: VAR (HX) {e23al} @dt=(ZV)@(G/sw32)  unnamedblk1__DOT__loc [!CRST] [FUNC] [ICOMAYBEWRITTEN] [VAUTOMI]  VAR
+    1:1:3: VAR (BX) {e20bf} @dt=(ZV)@(G/sw32)  x INPUT [FUNC] [VAUTOMI]  PORT
+    1:1:3: ASSIGN (BB) {e23al} @dt=(ZV)@(G/sw32)
+    1:1:3:1: CONST (FX) {e23al} @dt=(XD)@(G/w32)  32'h0
+    1:1:3:2: VARREF (ABB) {e23al} @dt=(ZV)@(G/sw32)  unnamedblk1__DOT__loc [LV] => VAR (HX) {e23al} @dt=(ZV)@(G/sw32)  unnamedblk1__DOT__loc [!CRST] [FUNC] [ICOMAYBEWRITTEN] [VAUTOMI]  VAR
+    1:1:3: ASSIGN (JX) {e24al} @dt=(ZV)@(G/sw32)
+    1:1:3:1: VARREF (HG) {e24an} @dt=(ZV)@(G/sw32)  x [RV] <- VAR (BX) {e20bf} @dt=(ZV)@(G/sw32)  x INPUT [FUNC] [VAUTOMI]  PORT
+    1:1:3:2: VARREF (WH) {e24ah} @dt=(ZV)@(G/sw32)  unnamedblk1__DOT__loc [LV] => VAR (HX) {e23al} @dt=(ZV)@(G/sw32)  unnamedblk1__DOT__loc [!CRST] [FUNC] [ICOMAYBEWRITTEN] [VAUTOMI]  VAR
+    1:1:3: ASSIGN (MX) {e25al} @dt=(ZV)@(G/sw32)
+    1:1:3:1: ADD (NX) {e25ar} @dt=(ZV)@(G/sw32)
+    1:1:3:1:1: VARREF (BBB) {e25an} @dt=(ZV)@(G/sw32)  tk__Vstatic__cnt [RV] <- VAR (DX) {e21aq} @dt=(ZV)@(G/sw32)  tk__Vstatic__cnt [!CRST] [UINIT] [ICOMAYBEWRITTEN] [VSTATIC]  VAR
+    1:1:3:1:2: VARREF (PS) {e25at} @dt=(ZV)@(G/sw32)  unnamedblk1__DOT__loc [RV] <- VAR (HX) {e23al} @dt=(ZV)@(G/sw32)  unnamedblk1__DOT__loc [!CRST] [FUNC] [ICOMAYBEWRITTEN] [VAUTOMI]  VAR
+    1:1:3:2: VARREF (FT) {e25ah} @dt=(ZV)@(G/sw32)  tk__Vstatic__cnt [LV] => VAR (DX) {e21aq} @dt=(ZV)@(G/sw32)  tk__Vstatic__cnt [!CRST] [UINIT] [ICOMAYBEWRITTEN] [VSTATIC]  VAR
+    1:1: INITIALSTATIC (QB) {e30aj}
+    1:1:2: ASSIGN (WAB) {e30aj} @dt=(ZV)@(G/sw32)
+    1:1:2:1: CONST (WW) {e30aj} @dt=(XD)@(G/w32)  32'h0
+    1:1:2:2: VARREF (NU) {e30aj} @dt=(ZV)@(G/sw32)  blk__DOT__i [LV] => VAR (XX) {e30aj} @dt=(ZV)@(G/sw32)  blk__DOT__i [!CRST] [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1: INITIALSTATIC (PB) {e32at}
+    1:1:2: ASSIGN (AD) {e32at} @dt=(NV)@(G/w4)
+    1:1:2:1: CRESET (CB) {e32at} @dt=(NV)@(G/w4)
+    1:1:2:2: VARREF (ZU) {e32at} @dt=(NV)@(G/w4)  blk__DOT__unnamedblk2__DOT__inner [LV] => VAR (AY) {e32at} @dt=(NV)@(G/w4)  blk__DOT__unnamedblk2__DOT__inner [!CRST] [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1: ALWAYS (RX) {e29ad}
+    1:1:1: SENTREE (TX) {e29ak}
+    1:1:1:1: SENITEM (UX) {e29am} [POS]
+    1:1:1:1:1: VARREF (VT) {e29au} @dt=(KV)@(G/w1)  clk [RV] <- VAR (JV) {e3ay} @dt=(KV)@(G/w1)  clk INPUT [VSTATICI]  PORT
+    1:1:2: ASSIGN (FY) {e33an} @dt=(NV)@(G/w4)
+    1:1:2:1: VARREF (IV) {e33ap} @dt=(NV)@(G/w4)  a [RV] <- VAR (MV) {e4ay} @dt=(NV)@(G/w4)  a INPUT [VSTATICI]  PORT
+    1:1:2:2: VARREF (CE) {e33ah} @dt=(NV)@(G/w4)  blk__DOT__unnamedblk2__DOT__inner [LV] => VAR (AY) {e32at} @dt=(NV)@(G/w4)  blk__DOT__unnamedblk2__DOT__inner [!CRST] [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2: ASSIGNDLY (IY) {e34aj} @dt=(NV)@(G/w4)
+    1:1:2:1: VARREF (TE) {e34am} @dt=(NV)@(G/w4)  blk__DOT__unnamedblk2__DOT__inner [RV] <- VAR (AY) {e32at} @dt=(NV)@(G/w4)  blk__DOT__unnamedblk2__DOT__inner [!CRST] [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:2: VARREF (VM) {e34ah} @dt=(NV)@(G/w4)  y [LV] => VAR (SV) {e5ay} @dt=(NV)@(G/w4)  y OUTPUT [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2: ASSIGN (YW) {e36as} @dt=(ZV)@(G/sw32)
+    1:1:2:1: CONST (BD) {e36as} @dt=(GH)@(G/sw32)  32'sh0
+    1:1:2:2: VARREF (GJ) {e36as} @dt=(ZV)@(G/sw32)  blk__DOT__unnamedblk3__DOT__k [LV] => VAR (JC) {e36as} @dt=(ZV)@(G/sw32)  blk__DOT__unnamedblk3__DOT__k [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1:2: LOOP (DW) {e36as}
+    1:1:2:1: LOOPTEST (OV) {e36as} -> LOOP (DW) {e36as}
+    1:1:2:1:1: GTES (RZ) {e36as} @dt=(LH)@(G/w1)
+    1:1:2:1:1:1: CONST (AW) {e36as} @dt=(GH)@(G/sw32)  32'sh3
+    1:1:2:1:1:2: VARREF (GC) {e36as} @dt=(ZV)@(G/sw32)  blk__DOT__unnamedblk3__DOT__k [RV] <- VAR (JC) {e36as} @dt=(ZV)@(G/sw32)  blk__DOT__unnamedblk3__DOT__k [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1:2:1: ASSIGN (QY) {e36ba} @dt=(ZV)@(G/sw32)
+    1:1:2:1:1: ADD (RY) {e36bg} @dt=(ZV)@(G/sw32)
+    1:1:2:1:1:1: VARREF (SE) {e36bc} @dt=(ZV)@(G/sw32)  sum [RV] <- VAR (KW) {e10ah} @dt=(ZV)@(G/sw32)  sum [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:1:1:2: ARRAYSEL (CY) {e36bl} @dt=(ZV)@(G/sw32)
+    1:1:2:1:1:2:1: VARREF (OF) {e36bi} @dt=(XW)@(sw32)u[0:3]  arr [RV] <- VAR (XV) {e7ah} @dt=(XW)@(sw32)u[0:3]  arr [VSTATICI]  VAR
+    1:1:2:1:1:2:2: SEL (ZB) {e36bm} @dt=(KG)@(G/sw2) widthConst=2
+    1:1:2:1:1:2:2:1: VARREF (JI) {e36bm} @dt=(ZV)@(G/sw32)  blk__DOT__unnamedblk3__DOT__k [RV] <- VAR (JC) {e36as} @dt=(ZV)@(G/sw32)  blk__DOT__unnamedblk3__DOT__k [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1:2:1:1:2:2:2: CONST (EW) {e36bm} @dt=(XD)@(G/w32)  32'h0
+    1:1:2:1:2: VARREF (RI) {e36aw} @dt=(ZV)@(G/sw32)  sum [LV] => VAR (KW) {e10ah} @dt=(ZV)@(G/sw32)  sum [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:1: ASSIGN (JW) {e36as} @dt=(ZV)@(G/sw32)
+    1:1:2:1:1: ADD (HW) {e36as} @dt=(XD)@(G/w32)
+    1:1:2:1:1:1: CONST (OB) {e36as} @dt=(XD)@(G/w32)  32'h1
+    1:1:2:1:1:2: VARREF (LD) {e36as} @dt=(ZV)@(G/sw32)  blk__DOT__unnamedblk3__DOT__k [RV] <- VAR (JC) {e36as} @dt=(ZV)@(G/sw32)  blk__DOT__unnamedblk3__DOT__k [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1:2:1:2: VARREF (WI) {e36as} @dt=(ZV)@(G/sw32)  blk__DOT__unnamedblk3__DOT__k [LV] => VAR (JC) {e36as} @dt=(ZV)@(G/sw32)  blk__DOT__unnamedblk3__DOT__k [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1:2: ASSIGN (NY) {e37as} @dt=(ZV)@(G/sw32)
+    1:1:2:1: CONST (GBB) {e37as} @dt=(GH)@(G/sw32)  32'sh7
+    1:1:2:2: VARREF (XAB) {e37as} @dt=(ZV)@(G/sw32)  blk__DOT__unnamedblk4__DOT__j [LV] => VAR (GB) {e37as} @dt=(ZV)@(G/sw32)  blk__DOT__unnamedblk4__DOT__j [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1:2: LOOP (QH) {e37as}
+    1:1:2:1: LOOPTEST (KJ) {e37as} -> LOOP (QH) {e37as}
+    1:1:2:1:1: LTES (TY) {e37as} @dt=(LH)@(G/w1)
+    1:1:2:1:1:1: CONST (HBB) {e37as} @dt=(GH)@(G/sw32)  32'sh0
+    1:1:2:1:1:2: VARREF (LX) {e37as} @dt=(ZV)@(G/sw32)  blk__DOT__unnamedblk4__DOT__j [RV] <- VAR (GB) {e37as} @dt=(ZV)@(G/sw32)  blk__DOT__unnamedblk4__DOT__j [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1:2:1: ASSIGN (CZ) {e37ba} @dt=(ZV)@(G/sw32)
+    1:1:2:1:1: ADD (DZ) {e37bg} @dt=(UG)@(G/w32)
+    1:1:2:1:1:1: VARREF (CJ) {e37bc} @dt=(ZV)@(G/sw32)  sum [RV] <- VAR (KW) {e10ah} @dt=(ZV)@(G/sw32)  sum [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:1:1:2: EXTEND (FZ) {e37bl} @dt=(UG)@(G/w32)
+    1:1:2:1:1:2:1: SEL (LG) {e37bl} @dt=(KV)@(G/w1) widthConst=1 decl[7:0]]
+    1:1:2:1:1:2:1:1: VARREF (HJ) {e37bi} @dt=(CW)@(G/w8)  vec [RV] <- VAR (BW) {e8ap} @dt=(CW)@(G/w8)  vec [VSTATICI]  VAR
+    1:1:2:1:1:2:1:2: SEL (PG) {e37bm} @dt=(NG)@(G/sw3) widthConst=3
+    1:1:2:1:1:2:1:2:1: VARREF (QJ) {e37bm} @dt=(ZV)@(G/sw32)  blk__DOT__unnamedblk4__DOT__j [RV] <- VAR (GB) {e37as} @dt=(ZV)@(G/sw32)  blk__DOT__unnamedblk4__DOT__j [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1:2:1:1:2:1:2:2: CONST (U) {e37bm} @dt=(XD)@(G/w32)  32'h0
+    1:1:2:1:2: VARREF (MK) {e37aw} @dt=(ZV)@(G/sw32)  sum [LV] => VAR (KW) {e10ah} @dt=(ZV)@(G/sw32)  sum [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:1: ASSIGN (MY) {e37as} @dt=(ZV)@(G/sw32)
+    1:1:2:1:1: SUB (QD) {e37as} @dt=(XD)@(G/w32)
+    1:1:2:1:1:1: VARREF (ER) {e37as} @dt=(ZV)@(G/sw32)  blk__DOT__unnamedblk4__DOT__j [RV] <- VAR (GB) {e37as} @dt=(ZV)@(G/sw32)  blk__DOT__unnamedblk4__DOT__j [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1:2:1:1:2: CONST (ND) {e37as} @dt=(XD)@(G/w32)  32'h1
+    1:1:2:1:2: VARREF (QX) {e37as} @dt=(ZV)@(G/sw32)  blk__DOT__unnamedblk4__DOT__j [LV] => VAR (GB) {e37as} @dt=(ZV)@(G/sw32)  blk__DOT__unnamedblk4__DOT__j [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1:2: ASSIGN (ZY) {e38aq} @dt=(ZV)@(G/sw32)
+    1:1:2:1: CONST (VF) {e38aq} @dt=(XD)@(G/w32)  32'h0
+    1:1:2:2: VARREF (IZ) {e38aq} @dt=(ZV)@(G/sw32)  blk__DOT__unnamedblk5__DOT__m [LV] => VAR (S) {e38aq} @dt=(ZV)@(G/sw32)  blk__DOT__unnamedblk5__DOT__m [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1:2: LOOP (EI) {e38aq}
+    1:1:2:1: LOOPTEST (TF) {e38aq} -> LOOP (EI) {e38aq}
+    1:1:2:1:1: LTS (SF) {e38aq} @dt=(LH)@(G/w1)
+    1:1:2:1:1:1: VARREF (UY) {e38aq} @dt=(ZV)@(G/sw32)  blk__DOT__unnamedblk5__DOT__m [RV] <- VAR (S) {e38aq} @dt=(ZV)@(G/sw32)  blk__DOT__unnamedblk5__DOT__m [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1:2:1:1:2: CMETHODHARD (FH) {e38aq} @dt=(ZV)@(G/sw32)  size [PURE]
+    1:1:2:1:1:2:1: VARREF (CBB) {e38ao} @dt=(LE)@(w0)[queue]  q [RV] <- VAR (GW) {e9ah} @dt=(LE)@(w0)[queue]  q [VSTATICI]  VAR
+    1:1:2:1: ASSIGN (OZ) {e38ay} @dt=(ZV)@(G/sw32)
+    1:1:2:1:1: ADD (PZ) {e38be} @dt=(ZV)@(G/sw32)
+    1:1:2:1:1:1: VARREF (WL) {e38ba} @dt=(ZV)@(G/sw32)  sum [RV] <- VAR (KW) {e10ah} @dt=(ZV)@(G/sw32)  sum [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:1:1:2: CMETHODHARD (EH) {e38bh} @dt=(ZV)@(G/sw32)  at [PURE]
+    1:1:2:1:1:2:1: VARREF (UM) {e38bg} @dt=(LE)@(w0)[queue]  q [RV] <- VAR (GW) {e9ah} @dt=(LE)@(w0)[queue]  q [VSTATICI]  VAR
+    1:1:2:1:1:2:2: VARREF (E) {e38bi} @dt=(ZV)@(G/sw32)  blk__DOT__unnamedblk5__DOT__m [RV] <- VAR (S) {e38aq} @dt=(ZV)@(G/sw32)  blk__DOT__unnamedblk5__DOT__m [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1:2:1:2: VARREF (AI) {e38au} @dt=(ZV)@(G/sw32)  sum [LV] => VAR (KW) {e10ah} @dt=(ZV)@(G/sw32)  sum [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:1: ASSIGN (YY) {e38aq} @dt=(ZV)@(G/sw32)
+    1:1:2:1:1: ADD (QK) {e38aq} @dt=(XD)@(G/w32)
+    1:1:2:1:1:1: CONST (IF) {e38aq} @dt=(XD)@(G/w32)  32'h1
+    1:1:2:1:1:2: VARREF (WY) {e38aq} @dt=(ZV)@(G/sw32)  blk__DOT__unnamedblk5__DOT__m [RV] <- VAR (S) {e38aq} @dt=(ZV)@(G/sw32)  blk__DOT__unnamedblk5__DOT__m [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1:2:1:2: VARREF (GZ) {e38aq} @dt=(ZV)@(G/sw32)  blk__DOT__unnamedblk5__DOT__m [LV] => VAR (S) {e38aq} @dt=(ZV)@(G/sw32)  blk__DOT__unnamedblk5__DOT__m [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1:2: ASSIGN (VZ) {e39aj} @dt=(ZV)@(G/sw32)
+    1:1:2:1: FUNCREF (WZ) {e39al} @dt=(ZV)@(G/sw32)  f ->  inline.=blk - FUNC (MW) {e12ba} @dt=(ZV)@(G/sw32)  f [VFUNC] [VAUTOM] 
+    1:1:2:1:2: ARG (XZ) {e39an}
+    1:1:2:1:2:1: VARREF (NJ) {e39an} @dt=(ZV)@(G/sw32)  sum [RV] <- VAR (KW) {e10ah} @dt=(ZV)@(G/sw32)  sum [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:2: VARREF (ZK) {e39af} @dt=(ZV)@(G/sw32)  sum [LV] => VAR (KW) {e10ah} @dt=(ZV)@(G/sw32)  sum [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2: STMTEXPR (AAB) {e40af}
+    1:1:2:1: TASKREF (BAB) {e40af} @dt=(EC)@(w0)void  tk ->  inline.=blk - TASK (AX) {e20as}  tk [VTASK] [VAUTOM] 
+    1:1:2:1:2: ARG (CAB) {e40ai}
+    1:1:2:1:2:1: VARREF (ZM) {e40ai} @dt=(ZV)@(G/sw32)  sum [RV] <- VAR (KW) {e10ah} @dt=(ZV)@(G/sw32)  sum [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2: DISPLAY (EAB) {e41af} [display]
+    1:1:2:1: SFORMATF (FAB) {e41af} @dt=(YI)@(G/str)  %m [HID]
+    1:1:2:1:2: SCOPENAME (DBB) {e41af} @dt=(L)@(G/w64) [FMT] scopeAttr="__DOT__blk" scopeEntr=""
+    1:1: INITIAL (IAB) {e44ad}
+    1:1:2: FORK (KAB) {e45af} [JOIN]
+    1:1:2:3: BEGIN (LAB) {e46ah}
+    1:1:2:3:2: ASSIGN (MAB) {e47an} @dt=(ZV)@(G/sw32)
+    1:1:2:3:2:1: CONST (PE) {e47ap} @dt=(GH)@(G/sw32)  32'sh1
+    1:1:2:3:2:2: VARREF (WP) {e47aj} @dt=(ZV)@(G/sw32)  sum [LV] => VAR (KW) {e10ah} @dt=(ZV)@(G/sw32)  sum [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:3: BEGIN (PAB) {e49ah} [UNNAMED]
+    1:1:2:3:2: ASSIGN (QAB) {e50an} @dt=(ZV)@(G/sw32)
+    1:1:2:3:2:1: CONST (HE) {e50ap} @dt=(GH)@(G/sw32)  32'sh2
+    1:1:2:3:2:2: VARREF (NC) {e50aj} @dt=(ZV)@(G/sw32)  sum [LV] => VAR (KW) {e10ah} @dt=(ZV)@(G/sw32)  sum [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1: VAR (XX) {e30aj} @dt=(ZV)@(G/sw32)  blk__DOT__i [!CRST] [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1: VAR (AY) {e32at} @dt=(NV)@(G/w4)  blk__DOT__unnamedblk2__DOT__inner [!CRST] [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1: VAR (JC) {e36as} @dt=(ZV)@(G/sw32)  blk__DOT__unnamedblk3__DOT__k [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1: VAR (GB) {e37as} @dt=(ZV)@(G/sw32)  blk__DOT__unnamedblk4__DOT__j [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1:1: VAR (S) {e38aq} @dt=(ZV)@(G/sw32)  blk__DOT__unnamedblk5__DOT__m [LOOPIDX] [ICOMAYBEWRITTEN] [VAUTOM]  BLOCKTEMP
+    1: PACKAGE (C) {a0aa}  __024unit  L3 D3 [LIB] [1ps]
+    1: PACKAGE (D) {a0aa}  __Vconstpool  L3 D3 [LIB] [1ps]
+    3: TYPETABLE (TAB) {a0aa}
+		detailed  ->  BASICDTYPE (LH) {d120aq} @dt=this@(G/w1)  bit [GENERIC] kwd=bit
+		detailed  ->  BASICDTYPE (KV) {e3am} @dt=this@(G/w1)  logic [GENERIC] kwd=logic
+		detailed  ->  BASICDTYPE (KG) {e36bl} @dt=this@(G/sw2)  bit [GENERIC] kwd=bit range=[1:0]
+		detailed  ->  BASICDTYPE (NG) {e37bl} @dt=this@(G/sw3)  bit [GENERIC] kwd=bit range=[2:0]
+		detailed  ->  BASICDTYPE (NV) {e4am} @dt=this@(G/w4)  logic [GENERIC] kwd=logic range=[3:0]
+		detailed  ->  BASICDTYPE (CW) {e8ad} @dt=this@(G/w8)  logic [GENERIC] kwd=logic range=[7:0]
+		detailed  ->  BASICDTYPE (XD) {e7am} @dt=this@(G/w32)  bit [GENERIC] kwd=bit range=[31:0]
+		detailed  ->  BASICDTYPE (UG) {e37bg} @dt=this@(G/w32)  logic [GENERIC] kwd=logic range=[31:0]
+		detailed  ->  BASICDTYPE (GH) {e15ap} @dt=this@(G/sw32)  bit [GENERIC] kwd=bit range=[31:0]
+		detailed  ->  BASICDTYPE (ZV) {e7ad} @dt=this@(G/sw32)  int [GENERIC] kwd=int range=[31:0]
+		detailed  ->  BASICDTYPE (YI) {d153ah} @dt=this@(G/str)  string [GENERIC] kwd=string
+		detailed  ->  BASICDTYPE (L) {e41af} @dt=this@(G/w64)  QData [GENERIC] kwd=QData range=[63:0]
+    3:1: VOIDDTYPE (EC) {d55ap} @dt=this@(w0)void
+    3:1: BASICDTYPE (LH) {d120aq} @dt=this@(G/w1)  bit [GENERIC] kwd=bit
+    3:1: BASICDTYPE (YI) {d153ah} @dt=this@(G/str)  string [GENERIC] kwd=string
+    3:1: BASICDTYPE (L) {e41af} @dt=this@(G/w64)  QData [GENERIC] kwd=QData range=[63:0]
+    3:1: BASICDTYPE (KV) {e3am} @dt=this@(G/w1)  logic [GENERIC] kwd=logic
+    3:1: BASICDTYPE (NV) {e4am} @dt=this@(G/w4)  logic [GENERIC] kwd=logic range=[3:0]
+    3:1: BASICDTYPE (XD) {e7am} @dt=this@(G/w32)  bit [GENERIC] kwd=bit range=[31:0]
+    3:1: BASICDTYPE (ZV) {e7ad} @dt=this@(G/sw32)  int [GENERIC] kwd=int range=[31:0]
+    3:1: UNPACKARRAYDTYPE (XW) {e7al} @dt=this@(sw32)u[0:3] refdt=(ZV)(G/sw32) [0:3] [0:3]
+    3:1:2: RANGE (UV) {e7al} [FB] [ASCENDING]
+    3:1:2:1: CONST (DD) {e7am} @dt=(XD)@(G/w32)  32'h0
+    3:1:2:2: CONST (PC) {e7am} @dt=(XD)@(G/w32)  32'h3
+    3:1: BASICDTYPE (CW) {e8ad} @dt=this@(G/w8)  logic [GENERIC] kwd=logic range=[7:0]
+    3:1: QUEUEDTYPE (LE) {e9aj} @dt=this@(w0)[queue] refdt=(ZV)(G/sw32)
+    3:1: BASICDTYPE (KG) {e36bl} @dt=this@(G/sw2)  bit [GENERIC] kwd=bit range=[1:0]
+    3:1: BASICDTYPE (NG) {e37bl} @dt=this@(G/sw3)  bit [GENERIC] kwd=bit range=[2:0]
+    3:1: BASICDTYPE (UG) {e37bg} @dt=this@(G/w32)  logic [GENERIC] kwd=logic range=[31:0]
+    3:1: BASICDTYPE (GH) {e15ap} @dt=this@(G/sw32)  bit [GENERIC] kwd=bit range=[31:0]

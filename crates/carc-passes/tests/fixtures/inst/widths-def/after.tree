@@ -1,0 +1,104 @@
+Verilator Tree Dump (format 0x3900) from <e2295> to <e2394>
+     NETLIST (B) {a0aa}  $root [1ps/1ps] top=top
+    1: MODULE (HC) {e4ai}  __024root  L1 D1 [P] [1ps]
+    1:1: CELL (QF) {e4ai}  top -> MODULE (QN) {e4ai}  top  L2 D2 [1ps]
+    1:1: ALIAS (AB) {e4es}
+    1:1:1: VARXREF (RQ) {e4es} @dt=(TN)@(G/w8)  p8 [LRV] <=> .=top VAR (QO) {e4es} @dt=(TN)@(G/w8)  p8 OUTPUT [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:1: VARREF (ZF) {e4es} @dt=(TN)@(G/w8)  p8 [LRV] <=> VAR (QQ) {e4es} @dt=(TN)@(G/w8)  p8 OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: ALIAS (SQ) {e4dv}
+    1:1:1: VARXREF (R) {e4dv} @dt=(TN)@(G/w8)  o8 [LRV] <=> .=top VAR (KO) {e4dv} @dt=(TN)@(G/w8)  o8 OUTPUT [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:1: VARREF (ED) {e4dv} @dt=(TN)@(G/w8)  o8 [LRV] <=> VAR (G) {e4dv} @dt=(TN)@(G/w8)  o8 OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: ALIAS (P) {e4cy}
+    1:1:1: VARXREF (Z) {e4cy} @dt=(ZN)@(G/w4)  o4 [LRV] <=> .=top VAR (EO) {e4cy} @dt=(ZN)@(G/w4)  o4 OUTPUT [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:1: VARREF (NC) {e4cy} @dt=(ZN)@(G/w4)  o4 [LRV] <=> VAR (K) {e4cy} @dt=(ZN)@(G/w4)  o4 OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: ALIAS (W) {e4cb}
+    1:1:1: VARXREF (FB) {e4cb} @dt=(ZN)@(G/w4)  i4 [LRV] <=> .=top VAR (YN) {e4cb} @dt=(ZN)@(G/w4)  i4 INPUT [VSTATICI]  PORT
+    1:1:1: VARREF (JC) {e4cb} @dt=(ZN)@(G/w4)  i4 [LRV] <=> VAR (M) {e4cb} @dt=(ZN)@(G/w4)  i4 INPUT [PI] [P] [VSTATICI]  PORT
+    1:1: ALIAS (BB) {e4bf}
+    1:1:1: VARXREF (IB) {e4bf} @dt=(TN)@(G/w8)  i8 [LRV] <=> .=top VAR (SN) {e4bf} @dt=(TN)@(G/w8)  i8 INPUT [VSTATICI]  PORT
+    1:1:1: VARREF (TQ) {e4bf} @dt=(TN)@(G/w8)  i8 [LRV] <=> VAR (S) {e4bf} @dt=(TN)@(G/w8)  i8 INPUT [PI] [P] [VSTATICI]  PORT
+    1:1: VAR (S) {e4bf} @dt=(TN)@(G/w8)  i8 INPUT [PI] [P] [VSTATICI]  PORT
+    1:1: VAR (M) {e4cb} @dt=(ZN)@(G/w4)  i4 INPUT [PI] [P] [VSTATICI]  PORT
+    1:1: VAR (K) {e4cy} @dt=(ZN)@(G/w4)  o4 OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: VAR (G) {e4dv} @dt=(TN)@(G/w8)  o8 OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: VAR (QQ) {e4es} @dt=(TN)@(G/w8)  p8 OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: CELL (LD) {a0aa}  __024unit -> PACKAGE (C) {a0aa}  __024unit  L3 D3 [LIB] [1ps]
+    1:1: CELL (WC) {a0aa}  __Vconstpool -> PACKAGE (D) {a0aa}  __Vconstpool  L3 D3 [LIB] [1ps]
+    1: MODULE (QN) {e4ai}  top  L2 D2 [1ps]
+    1:1: VAR (SN) {e4bf} @dt=(TN)@(G/w8)  i8 INPUT [VSTATICI]  PORT
+    1:1: VAR (YN) {e4cb} @dt=(ZN)@(G/w4)  i4 INPUT [VSTATICI]  PORT
+    1:1: VAR (EO) {e4cy} @dt=(ZN)@(G/w4)  o4 OUTPUT [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: VAR (KO) {e4dv} @dt=(TN)@(G/w8)  o8 OUTPUT [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: VAR (QO) {e4es} @dt=(TN)@(G/w8)  p8 OUTPUT [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: CELL (VO) {e5aq}  u0 -> MODULE (RM) {e1ai}  sub  L3 D2 [PAR-TEMPL] [1ps]
+    1:1: ALIAS (UB) {e5bf}
+    1:1:1: VARXREF (E) {e5bf} @dt=(ZN)@(G/w4)  y [LRV] <=> .=u0 VAR (EN) {e1cy} @dt=(ZN)@(G/w4)  y OUTPUT [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:1: VARREF (HF) {e5bf} @dt=(ZN)@(G/w4)  o4 [LRV] <=> VAR (EO) {e4cy} @dt=(ZN)@(G/w4)  o4 OUTPUT [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: ALIAS (QB) {e5av}
+    1:1:1: VARXREF (NG) {e5av} @dt=(ZN)@(G/w4)  a [LRV] <=> .=u0 VAR (WM) {e1ca} @dt=(ZN)@(G/w4)  a INPUT [VSTATICI]  PORT
+    1:1:1: VARREF (JM) {e5av} @dt=(ZN)@(G/w4)  __Vcellinp__u0__a [LRV] <=> VAR (CF) {e1ca} @dt=(ZN)@(G/w4)  __Vcellinp__u0__a MODULETEMP
+    1:1: ALWAYS (EP) {e5av} [cont_assign]
+    1:1:2: ASSIGNW (DC) {e5av} @dt=(ZN)@(G/w4)
+    1:1:2:1: SEL (AG) {e5ax} @dt=(ZN)@(G/w4) widthConst=4
+    1:1:2:1:1: VARREF (O) {e5ax} @dt=(TN)@(G/w8)  i8 [RV] <- VAR (SN) {e4bf} @dt=(TN)@(G/w8)  i8 INPUT [VSTATICI]  PORT
+    1:1:2:1:2: CONST (JN) {e5ax} @dt=(LP)@(G/w32)  32'h0
+    1:1:2:2: VARREF (GF) {e5av} @dt=(ZN)@(G/w4)  __Vcellinp__u0__a [LV] => VAR (CF) {e1ca} @dt=(ZN)@(G/w4)  __Vcellinp__u0__a MODULETEMP
+    1:1: VAR (CF) {e1ca} @dt=(ZN)@(G/w4)  __Vcellinp__u0__a MODULETEMP
+    1:1: CELL (CP) {e6aq}  u1 -> MODULE (KC) {e1ai}  sub__W8  L3 D2 [1ps]
+    1:1: ALIAS (L) {e6bn}
+    1:1:1: VARXREF (KH) {e6bn} @dt=(TN)@(G/w8)  y [LRV] <=> .=u1 VAR (GB) {e1cy} @dt=(TN)@(G/w8)  y OUTPUT [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:1: VARREF (UF) {e6bn} @dt=(TN)@(G/w8)  p8 [LRV] <=> VAR (QO) {e4es} @dt=(TN)@(G/w8)  p8 OUTPUT [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: ALIAS (YB) {e6av}
+    1:1:1: VARXREF (SI) {e6av} @dt=(TN)@(G/w8)  a [LRV] <=> .=u1 VAR (KB) {e1ca} @dt=(TN)@(G/w8)  a INPUT [VSTATICI]  PORT
+    1:1:1: VARREF (PQ) {e6av} @dt=(TN)@(G/w8)  __Vcellinp__u1__a [LRV] <=> VAR (OF) {e1ca} @dt=(TN)@(G/w8)  __Vcellinp__u1__a MODULETEMP
+    1:1: ALWAYS (GP) {e6av} [cont_assign]
+    1:1:2: ASSIGNW (WB) {e6av} @dt=(TN)@(G/w8)
+    1:1:2:1: EXTEND (YM) {e6bc} @dt=(TN)@(G/w8)
+    1:1:2:1:1: VARREF (YD) {e6be} @dt=(ZN)@(G/w4)  i4 [RV] <- VAR (YN) {e4cb} @dt=(ZN)@(G/w4)  i4 INPUT [VSTATICI]  PORT
+    1:1:2:2: VARREF (TF) {e6av} @dt=(TN)@(G/w8)  __Vcellinp__u1__a [LV] => VAR (OF) {e1ca} @dt=(TN)@(G/w8)  __Vcellinp__u1__a MODULETEMP
+    1:1: VAR (OF) {e1ca} @dt=(TN)@(G/w8)  __Vcellinp__u1__a MODULETEMP
+    1:1: VAR (RP) {e7ap} @dt=(ZN)@(G/w4)  t4 [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1: CELL (WP) {e8aq}  u2 -> MODULE (RM) {e1ai}  sub  L3 D2 [PAR-TEMPL] [1ps]
+    1:1: ALIAS (UQ) {e8bf}
+    1:1:1: VARXREF (ME) {e8bf} @dt=(ZN)@(G/w4)  y [LRV] <=> .=u2 VAR (EN) {e1cy} @dt=(ZN)@(G/w4)  y OUTPUT [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:1: VARREF (ZI) {e8bf} @dt=(ZN)@(G/w4)  t4 [LRV] <=> VAR (RP) {e7ap} @dt=(ZN)@(G/w4)  t4 [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1: ALIAS (VQ) {e8ax}
+    1:1:1: VARXREF (JH) {e8ax} @dt=(ZN)@(G/w4)  a [LRV] <=> .=u2 VAR (WM) {e1ca} @dt=(ZN)@(G/w4)  a INPUT [VSTATICI]  PORT
+    1:1:1: VARREF (WO) {e8ax} @dt=(ZN)@(G/w4)  i4 [LRV] <=> VAR (YN) {e4cb} @dt=(ZN)@(G/w4)  i4 INPUT [VSTATICI]  PORT
+    1:1: ALWAYS (DQ) {e9an} [cont_assign]
+    1:1:2: ASSIGNW (EQ) {e9an} @dt=(TN)@(G/w8)
+    1:1:2:1: EXTEND (ZM) {e9au} @dt=(TN)@(G/w8)
+    1:1:2:1:1: VARREF (FL) {e9aw} @dt=(ZN)@(G/w4)  t4 [RV] <- VAR (RP) {e7ap} @dt=(ZN)@(G/w4)  t4 [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:2: VARREF (XL) {e9ak} @dt=(TN)@(G/w8)  o8 [LV] => VAR (KO) {e4dv} @dt=(TN)@(G/w8)  o8 OUTPUT [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1: PACKAGE (C) {a0aa}  __024unit  L3 D3 [LIB] [1ps]
+    1: PACKAGE (D) {a0aa}  __Vconstpool  L3 D3 [LIB] [1ps]
+    1: MODULE (RM) {e1ai}  sub  L3 D2 [PAR-TEMPL] [1ps]
+    1:1: VAR (SM) {e1ay} @dt=(BJ)@(G/sw32)  W [CONST] [UINIT] [VSTATICI]  GPARAM
+    1:1:3: CONST (UP) {e1bc} @dt=(BJ)@(G/sw32)  32'sh4
+    1:1: VAR (WM) {e1ca} @dt=(ZN)@(G/w4)  a INPUT [VSTATICI]  PORT
+    1:1: VAR (EN) {e1cy} @dt=(ZN)@(G/w4)  y OUTPUT [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: ALWAYS (LN) {e2am} [cont_assign]
+    1:1:2: ASSIGNW (MN) {e2am} @dt=(ZN)@(G/w4)
+    1:1:2:1: NOT (NN) {e2ao} @dt=(ZN)@(G/w4)
+    1:1:2:1:1: VARREF (LB) {e2ap} @dt=(ZN)@(G/w4)  a [RV] <- VAR (WM) {e1ca} @dt=(ZN)@(G/w4)  a INPUT [VSTATICI]  PORT
+    1:1:2:2: VARREF (HB) {e2ak} @dt=(ZN)@(G/w4)  y [LV] => VAR (EN) {e1cy} @dt=(ZN)@(G/w4)  y OUTPUT [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1: MODULE (KC) {e1ai}  sub__W8  L3 D2 [1ps]
+    1:1: VAR (IC) {e1ay} @dt=(BJ)@(G/sw32)  W [CONST] [UINIT] [VSTATICI]  GPARAM
+    1:1:3: CONST (BN) {e6am} @dt=(BJ)@(G/sw32)  32'sh8
+    1:1: VAR (KB) {e1ca} @dt=(TN)@(G/w8)  a INPUT [VSTATICI]  PORT
+    1:1: VAR (GB) {e1cy} @dt=(TN)@(G/w8)  y OUTPUT [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: ALWAYS (CB) {e2am} [cont_assign]
+    1:1:2: ASSIGNW (FC) {e2am} @dt=(TN)@(G/w8)
+    1:1:2:1: NOT (N) {e2ao} @dt=(TN)@(G/w8)
+    1:1:2:1:1: VARREF (AP) {e2ap} @dt=(TN)@(G/w8)  a [RV] <- VAR (KB) {e1ca} @dt=(TN)@(G/w8)  a INPUT [VSTATICI]  PORT
+    1:1:2:2: VARREF (MC) {e2ak} @dt=(TN)@(G/w8)  y [LV] => VAR (GB) {e1cy} @dt=(TN)@(G/w8)  y OUTPUT [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    3: TYPETABLE (LQ) {a0aa}
+		detailed  ->  BASICDTYPE (ZN) {e4bp} @dt=this@(G/w4)  logic [GENERIC] kwd=logic range=[3:0]
+		detailed  ->  BASICDTYPE (TN) {e4at} @dt=this@(G/w8)  logic [GENERIC] kwd=logic range=[7:0]
+		detailed  ->  BASICDTYPE (LP) {e6ax} @dt=this@(G/w32)  bit [GENERIC] kwd=bit range=[31:0]
+		detailed  ->  BASICDTYPE (BJ) {e1bc} @dt=this@(G/sw32)  bit [GENERIC] kwd=bit range=[31:0]
+    3:1: VOIDDTYPE (AC) {d61ar} @dt=this@(w0)void
+    3:1: BASICDTYPE (LP) {e6ax} @dt=this@(G/w32)  bit [GENERIC] kwd=bit range=[31:0]
+    3:1: BASICDTYPE (TN) {e4at} @dt=this@(G/w8)  logic [GENERIC] kwd=logic range=[7:0]
+    3:1: BASICDTYPE (ZN) {e4bp} @dt=this@(G/w4)  logic [GENERIC] kwd=logic range=[3:0]
+    3:1: BASICDTYPE (BJ) {e1bc} @dt=this@(G/sw32)  bit [GENERIC] kwd=bit range=[31:0]

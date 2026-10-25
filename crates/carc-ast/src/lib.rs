@@ -23,9 +23,14 @@ pub mod clone;
 pub mod dtype;
 pub mod dump;
 pub mod edit;
+pub mod expr_methods;
 pub mod load;
+pub mod names;
+pub mod node_methods;
 pub mod number;
+pub mod same_tree;
 pub mod user;
+pub mod value_methods;
 
 use std::num::NonZeroU32;
 

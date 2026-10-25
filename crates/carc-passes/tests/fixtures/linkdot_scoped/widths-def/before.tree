@@ -1,0 +1,139 @@
+Verilator Tree Dump (format 0x3900) from <e2394> to <e2497>
+     NETLIST (B) {a0aa}  $root [1ps/1ps] top=top l2Name=top
+    1: MODULE (HC) {e4ai}  __024root  L1 D1 [P] [1ps]
+    1:1: CELL (QF) {e4ai}  top -> MODULE (QN) {e4ai}  top  L2 D2 [1ps]
+    1:1: VAR (S) {e4bf} @dt=(TN)@(G/w8)  i8 INPUT [PI] [P] [VSTATICI]  PORT
+    1:1: VAR (M) {e4cb} @dt=(ZN)@(G/w4)  i4 INPUT [PI] [P] [VSTATICI]  PORT
+    1:1: VAR (K) {e4cy} @dt=(ZN)@(G/w4)  o4 OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: VAR (G) {e4dv} @dt=(TN)@(G/w8)  o8 OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: VAR (QQ) {e4es} @dt=(TN)@(G/w8)  p8 OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: CELL (LD) {a0aa}  __024unit -> PACKAGE (C) {a0aa}  __024unit  L3 D3 [LIB] [1ps]
+    1:1: CELL (WC) {a0aa}  __Vconstpool -> PACKAGE (D) {a0aa}  __Vconstpool  L3 D3 [LIB] [1ps]
+    1:1: TOPSCOPE (IN) {e4ai}
+    1:1:2: SCOPE (BD) {e4ai}  TOP [abovep=0] [cellp=0] [modp=(HC)]
+    1:1:2:1: VARSCOPE (KF) {e4bf} @dt=(TN)@(G/w8)  TOP->i8 [T] [scopep=(BD)] -> VAR (S) {e4bf} @dt=(TN)@(G/w8)  i8 INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (MF) {e4cb} @dt=(ZN)@(G/w4)  TOP->i4 [T] [scopep=(BD)] -> VAR (M) {e4cb} @dt=(ZN)@(G/w4)  i4 INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (OB) {e4cy} @dt=(ZN)@(G/w4)  TOP->o4 [T] [scopep=(BD)] -> VAR (K) {e4cy} @dt=(ZN)@(G/w4)  o4 OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (V) {e4dv} @dt=(TN)@(G/w8)  TOP->o8 [T] [scopep=(BD)] -> VAR (G) {e4dv} @dt=(TN)@(G/w8)  o8 OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (BE) {e4es} @dt=(TN)@(G/w8)  TOP->p8 [T] [scopep=(BD)] -> VAR (QQ) {e4es} @dt=(TN)@(G/w8)  p8 OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:2: ALIAS (AB) {e4es}
+    1:1:2:2:1: VARXREF (RQ) {e4es} @dt=(TN)@(G/w8)  p8 [LRV] <=> .=top UNLINKED
+    1:1:2:2:1: VARREF (ZF) {e4es} @dt=(TN)@(G/w8)  p8 [LRV] <=> VARSCOPE (BE) {e4es} @dt=(TN)@(G/w8)  TOP->p8 [T] [scopep=(BD)] -> VAR (QQ) {e4es} @dt=(TN)@(G/w8)  p8 OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:2: ALIAS (SQ) {e4dv}
+    1:1:2:2:1: VARXREF (R) {e4dv} @dt=(TN)@(G/w8)  o8 [LRV] <=> .=top UNLINKED
+    1:1:2:2:1: VARREF (ED) {e4dv} @dt=(TN)@(G/w8)  o8 [LRV] <=> VARSCOPE (V) {e4dv} @dt=(TN)@(G/w8)  TOP->o8 [T] [scopep=(BD)] -> VAR (G) {e4dv} @dt=(TN)@(G/w8)  o8 OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:2: ALIAS (P) {e4cy}
+    1:1:2:2:1: VARXREF (Z) {e4cy} @dt=(ZN)@(G/w4)  o4 [LRV] <=> .=top UNLINKED
+    1:1:2:2:1: VARREF (NC) {e4cy} @dt=(ZN)@(G/w4)  o4 [LRV] <=> VARSCOPE (OB) {e4cy} @dt=(ZN)@(G/w4)  TOP->o4 [T] [scopep=(BD)] -> VAR (K) {e4cy} @dt=(ZN)@(G/w4)  o4 OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:2: ALIAS (W) {e4cb}
+    1:1:2:2:1: VARXREF (FB) {e4cb} @dt=(ZN)@(G/w4)  i4 [LRV] <=> .=top UNLINKED
+    1:1:2:2:1: VARREF (JC) {e4cb} @dt=(ZN)@(G/w4)  i4 [LRV] <=> VARSCOPE (MF) {e4cb} @dt=(ZN)@(G/w4)  TOP->i4 [T] [scopep=(BD)] -> VAR (M) {e4cb} @dt=(ZN)@(G/w4)  i4 INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:2: ALIAS (BB) {e4bf}
+    1:1:2:2:1: VARXREF (IB) {e4bf} @dt=(TN)@(G/w8)  i8 [LRV] <=> .=top UNLINKED
+    1:1:2:2:1: VARREF (TQ) {e4bf} @dt=(TN)@(G/w8)  i8 [LRV] <=> VARSCOPE (KF) {e4bf} @dt=(TN)@(G/w8)  TOP->i8 [T] [scopep=(BD)] -> VAR (S) {e4bf} @dt=(TN)@(G/w8)  i8 INPUT [PI] [P] [VSTATICI]  PORT
+    1: MODULE (QN) {e4ai}  top  L2 D2 [1ps]
+    1:1: VAR (SN) {e4bf} @dt=(TN)@(G/w8)  i8 INPUT [VSTATICI]  PORT
+    1:1: VAR (YN) {e4cb} @dt=(ZN)@(G/w4)  i4 INPUT [VSTATICI]  PORT
+    1:1: VAR (EO) {e4cy} @dt=(ZN)@(G/w4)  o4 OUTPUT [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: VAR (KO) {e4dv} @dt=(TN)@(G/w8)  o8 OUTPUT [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: VAR (QO) {e4es} @dt=(TN)@(G/w8)  p8 OUTPUT [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: CELL (VO) {e5aq}  u0 -> MODULE (RM) {e1ai}  sub  L3 D2 [PAR-TEMPL] [1ps]
+    1:1: VAR (CF) {e1ca} @dt=(ZN)@(G/w4)  __Vcellinp__u0__a MODULETEMP
+    1:1: CELL (CP) {e6aq}  u1 -> MODULE (KC) {e1ai}  sub__W8  L3 D2 [1ps]
+    1:1: VAR (OF) {e1ca} @dt=(TN)@(G/w8)  __Vcellinp__u1__a MODULETEMP
+    1:1: VAR (RP) {e7ap} @dt=(ZN)@(G/w4)  t4 [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1: CELL (WP) {e8aq}  u2 -> MODULE (RM) {e1ai}  sub  L3 D2 [PAR-TEMPL] [1ps]
+    1:1: SCOPE (UM) {e4ai}  TOP.top [abovep=(BD)] [cellp=(QF)] [modp=(QN)]
+    1:1:1: VARSCOPE (HG) {e4bf} @dt=(TN)@(G/w8)  TOP.top->i8 [T] [scopep=(UM)] -> VAR (SN) {e4bf} @dt=(TN)@(G/w8)  i8 INPUT [VSTATICI]  PORT
+    1:1:1: VARSCOPE (RG) {e4cb} @dt=(ZN)@(G/w4)  TOP.top->i4 [T] [scopep=(UM)] -> VAR (YN) {e4cb} @dt=(ZN)@(G/w4)  i4 INPUT [VSTATICI]  PORT
+    1:1:1: VARSCOPE (CH) {e4cy} @dt=(ZN)@(G/w4)  TOP.top->o4 [T] [scopep=(UM)] -> VAR (EO) {e4cy} @dt=(ZN)@(G/w4)  o4 OUTPUT [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:1: VARSCOPE (UG) {e4dv} @dt=(TN)@(G/w8)  TOP.top->o8 [T] [scopep=(UM)] -> VAR (KO) {e4dv} @dt=(TN)@(G/w8)  o8 OUTPUT [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:1: VARSCOPE (TG) {e4es} @dt=(TN)@(G/w8)  TOP.top->p8 [T] [scopep=(UM)] -> VAR (QO) {e4es} @dt=(TN)@(G/w8)  p8 OUTPUT [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:1: VARSCOPE (IG) {e1ca} @dt=(ZN)@(G/w4)  TOP.top->__Vcellinp__u0__a [T] [scopep=(UM)] -> VAR (CF) {e1ca} @dt=(ZN)@(G/w4)  __Vcellinp__u0__a MODULETEMP
+    1:1:1: VARSCOPE (EE) {e1ca} @dt=(TN)@(G/w8)  TOP.top->__Vcellinp__u1__a [T] [scopep=(UM)] -> VAR (OF) {e1ca} @dt=(TN)@(G/w8)  __Vcellinp__u1__a MODULETEMP
+    1:1:1: VARSCOPE (QP) {e7ap} @dt=(ZN)@(G/w4)  TOP.top->t4 [T] [scopep=(UM)] -> VAR (RP) {e7ap} @dt=(ZN)@(G/w4)  t4 [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2: ALIAS (UB) {e5bf}
+    1:1:2:1: VARXREF (E) {e5bf} @dt=(ZN)@(G/w4)  y [LRV] <=> .=u0 UNLINKED
+    1:1:2:1: VARREF (HF) {e5bf} @dt=(ZN)@(G/w4)  o4 [LRV] <=> VARSCOPE (CH) {e4cy} @dt=(ZN)@(G/w4)  TOP.top->o4 [T] [scopep=(UM)] -> VAR (EO) {e4cy} @dt=(ZN)@(G/w4)  o4 OUTPUT [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2: ALIAS (QB) {e5av}
+    1:1:2:1: VARXREF (NG) {e5av} @dt=(ZN)@(G/w4)  a [LRV] <=> .=u0 UNLINKED
+    1:1:2:1: VARREF (JM) {e5av} @dt=(ZN)@(G/w4)  __Vcellinp__u0__a [LRV] <=> VARSCOPE (IG) {e1ca} @dt=(ZN)@(G/w4)  TOP.top->__Vcellinp__u0__a [T] [scopep=(UM)] -> VAR (CF) {e1ca} @dt=(ZN)@(G/w4)  __Vcellinp__u0__a MODULETEMP
+    1:1:2: ALWAYS (EP) {e5av} [cont_assign]
+    1:1:2:2: ASSIGNW (DC) {e5av} @dt=(ZN)@(G/w4)
+    1:1:2:2:1: SEL (AG) {e5ax} @dt=(ZN)@(G/w4) widthConst=4
+    1:1:2:2:1:1: VARREF (O) {e5ax} @dt=(TN)@(G/w8)  i8 [RV] <- VARSCOPE (HG) {e4bf} @dt=(TN)@(G/w8)  TOP.top->i8 [T] [scopep=(UM)] -> VAR (SN) {e4bf} @dt=(TN)@(G/w8)  i8 INPUT [VSTATICI]  PORT
+    1:1:2:2:1:2: CONST (JN) {e5ax} @dt=(LP)@(G/w32)  32'h0
+    1:1:2:2:2: VARREF (GF) {e5av} @dt=(ZN)@(G/w4)  __Vcellinp__u0__a [LV] => VARSCOPE (IG) {e1ca} @dt=(ZN)@(G/w4)  TOP.top->__Vcellinp__u0__a [T] [scopep=(UM)] -> VAR (CF) {e1ca} @dt=(ZN)@(G/w4)  __Vcellinp__u0__a MODULETEMP
+    1:1:2: ALIAS (L) {e6bn}
+    1:1:2:1: VARXREF (KH) {e6bn} @dt=(TN)@(G/w8)  y [LRV] <=> .=u1 UNLINKED
+    1:1:2:1: VARREF (UF) {e6bn} @dt=(TN)@(G/w8)  p8 [LRV] <=> VARSCOPE (TG) {e4es} @dt=(TN)@(G/w8)  TOP.top->p8 [T] [scopep=(UM)] -> VAR (QO) {e4es} @dt=(TN)@(G/w8)  p8 OUTPUT [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2: ALIAS (YB) {e6av}
+    1:1:2:1: VARXREF (SI) {e6av} @dt=(TN)@(G/w8)  a [LRV] <=> .=u1 UNLINKED
+    1:1:2:1: VARREF (PQ) {e6av} @dt=(TN)@(G/w8)  __Vcellinp__u1__a [LRV] <=> VARSCOPE (EE) {e1ca} @dt=(TN)@(G/w8)  TOP.top->__Vcellinp__u1__a [T] [scopep=(UM)] -> VAR (OF) {e1ca} @dt=(TN)@(G/w8)  __Vcellinp__u1__a MODULETEMP
+    1:1:2: ALWAYS (GP) {e6av} [cont_assign]
+    1:1:2:2: ASSIGNW (WB) {e6av} @dt=(TN)@(G/w8)
+    1:1:2:2:1: EXTEND (YM) {e6bc} @dt=(TN)@(G/w8)
+    1:1:2:2:1:1: VARREF (YD) {e6be} @dt=(ZN)@(G/w4)  i4 [RV] <- VARSCOPE (RG) {e4cb} @dt=(ZN)@(G/w4)  TOP.top->i4 [T] [scopep=(UM)] -> VAR (YN) {e4cb} @dt=(ZN)@(G/w4)  i4 INPUT [VSTATICI]  PORT
+    1:1:2:2:2: VARREF (TF) {e6av} @dt=(TN)@(G/w8)  __Vcellinp__u1__a [LV] => VARSCOPE (EE) {e1ca} @dt=(TN)@(G/w8)  TOP.top->__Vcellinp__u1__a [T] [scopep=(UM)] -> VAR (OF) {e1ca} @dt=(TN)@(G/w8)  __Vcellinp__u1__a MODULETEMP
+    1:1:2: ALIAS (UQ) {e8bf}
+    1:1:2:1: VARXREF (ME) {e8bf} @dt=(ZN)@(G/w4)  y [LRV] <=> .=u2 UNLINKED
+    1:1:2:1: VARREF (ZI) {e8bf} @dt=(ZN)@(G/w4)  t4 [LRV] <=> VARSCOPE (QP) {e7ap} @dt=(ZN)@(G/w4)  TOP.top->t4 [T] [scopep=(UM)] -> VAR (RP) {e7ap} @dt=(ZN)@(G/w4)  t4 [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2: ALIAS (VQ) {e8ax}
+    1:1:2:1: VARXREF (JH) {e8ax} @dt=(ZN)@(G/w4)  a [LRV] <=> .=u2 UNLINKED
+    1:1:2:1: VARREF (WO) {e8ax} @dt=(ZN)@(G/w4)  i4 [LRV] <=> VARSCOPE (RG) {e4cb} @dt=(ZN)@(G/w4)  TOP.top->i4 [T] [scopep=(UM)] -> VAR (YN) {e4cb} @dt=(ZN)@(G/w4)  i4 INPUT [VSTATICI]  PORT
+    1:1:2: ALWAYS (DQ) {e9an} [cont_assign]
+    1:1:2:2: ASSIGNW (EQ) {e9an} @dt=(TN)@(G/w8)
+    1:1:2:2:1: EXTEND (ZM) {e9au} @dt=(TN)@(G/w8)
+    1:1:2:2:1:1: VARREF (FL) {e9aw} @dt=(ZN)@(G/w4)  t4 [RV] <- VARSCOPE (QP) {e7ap} @dt=(ZN)@(G/w4)  TOP.top->t4 [T] [scopep=(UM)] -> VAR (RP) {e7ap} @dt=(ZN)@(G/w4)  t4 [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:2:2: VARREF (XL) {e9ak} @dt=(TN)@(G/w8)  o8 [LV] => VARSCOPE (UG) {e4dv} @dt=(TN)@(G/w8)  TOP.top->o8 [T] [scopep=(UM)] -> VAR (KO) {e4dv} @dt=(TN)@(G/w8)  o8 OUTPUT [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1: PACKAGE (C) {a0aa}  __024unit  L3 D3 [LIB] [1ps]
+    1:1: SCOPE (RB) {a0aa}  TOP.__024unit [abovep=(BD)] [cellp=(LD)] [modp=(C)]
+    1: PACKAGE (D) {a0aa}  __Vconstpool  L3 D3 [LIB] [1ps]
+    1:1: SCOPE (U) {a0aa}  TOP.__Vconstpool [abovep=(BD)] [cellp=(WC)] [modp=(D)]
+    1: MODULE (RM) {e1ai}  sub  L3 D2 [PAR-TEMPL] [1ps]
+    1:1: VAR (SM) {e1ay} @dt=(BJ)@(G/sw32)  W [CONST] [UINIT] [VSTATICI]  GPARAM
+    1:1:3: CONST (UP) {e1bc} @dt=(BJ)@(G/sw32)  32'sh4
+    1:1: VAR (WM) {e1ca} @dt=(ZN)@(G/w4)  a INPUT [VSTATICI]  PORT
+    1:1: VAR (EN) {e1cy} @dt=(ZN)@(G/w4)  y OUTPUT [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: SCOPE (RC) {e5aq}  TOP.top.u0 [abovep=(UM)] [cellp=(VO)] [modp=(RM)]
+    1:1:1: VARSCOPE (Q) {e1ay} @dt=(BJ)@(G/sw32)  TOP.top.u0->W [scopep=(RC)] -> VAR (SM) {e1ay} @dt=(BJ)@(G/sw32)  W [CONST] [UINIT] [VSTATICI]  GPARAM
+    1:1:1: VARSCOPE (WQ) {e1ca} @dt=(ZN)@(G/w4)  TOP.top.u0->a [scopep=(RC)] -> VAR (WM) {e1ca} @dt=(ZN)@(G/w4)  a INPUT [VSTATICI]  PORT
+    1:1:1: VARSCOPE (KG) {e1cy} @dt=(ZN)@(G/w4)  TOP.top.u0->y [scopep=(RC)] -> VAR (EN) {e1cy} @dt=(ZN)@(G/w4)  y OUTPUT [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2: ALWAYS (SB) {e2am} [cont_assign]
+    1:1:2:2: ASSIGNW (AN) {e2am} @dt=(ZN)@(G/w4)
+    1:1:2:2:1: NOT (PB) {e2ao} @dt=(ZN)@(G/w4)
+    1:1:2:2:1:1: VARREF (ZJ) {e2ap} @dt=(ZN)@(G/w4)  a [RV] <- VARSCOPE (WQ) {e1ca} @dt=(ZN)@(G/w4)  TOP.top.u0->a [scopep=(RC)] -> VAR (WM) {e1ca} @dt=(ZN)@(G/w4)  a INPUT [VSTATICI]  PORT
+    1:1:2:2:2: VARREF (XP) {e2ak} @dt=(ZN)@(G/w4)  y [LV] => VARSCOPE (KG) {e1cy} @dt=(ZN)@(G/w4)  TOP.top.u0->y [scopep=(RC)] -> VAR (EN) {e1cy} @dt=(ZN)@(G/w4)  y OUTPUT [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: SCOPE (CQ) {e8aq}  TOP.top.u2 [abovep=(UM)] [cellp=(WP)] [modp=(RM)]
+    1:1:1: VARSCOPE (T) {e1ay} @dt=(BJ)@(G/sw32)  TOP.top.u2->W [scopep=(CQ)] -> VAR (SM) {e1ay} @dt=(BJ)@(G/sw32)  W [CONST] [UINIT] [VSTATICI]  GPARAM
+    1:1:1: VARSCOPE (IQ) {e1ca} @dt=(ZN)@(G/w4)  TOP.top.u2->a [scopep=(CQ)] -> VAR (WM) {e1ca} @dt=(ZN)@(G/w4)  a INPUT [VSTATICI]  PORT
+    1:1:1: VARSCOPE (MG) {e1cy} @dt=(ZN)@(G/w4)  TOP.top.u2->y [scopep=(CQ)] -> VAR (EN) {e1cy} @dt=(ZN)@(G/w4)  y OUTPUT [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2: ALWAYS (LN) {e2am} [cont_assign]
+    1:1:2:2: ASSIGNW (MN) {e2am} @dt=(ZN)@(G/w4)
+    1:1:2:2:1: NOT (NN) {e2ao} @dt=(ZN)@(G/w4)
+    1:1:2:2:1:1: VARREF (LB) {e2ap} @dt=(ZN)@(G/w4)  a [RV] <- VARSCOPE (IQ) {e1ca} @dt=(ZN)@(G/w4)  TOP.top.u2->a [scopep=(CQ)] -> VAR (WM) {e1ca} @dt=(ZN)@(G/w4)  a INPUT [VSTATICI]  PORT
+    1:1:2:2:2: VARREF (HB) {e2ak} @dt=(ZN)@(G/w4)  y [LV] => VARSCOPE (MG) {e1cy} @dt=(ZN)@(G/w4)  TOP.top.u2->y [scopep=(CQ)] -> VAR (EN) {e1cy} @dt=(ZN)@(G/w4)  y OUTPUT [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1: MODULE (KC) {e1ai}  sub__W8  L3 D2 [1ps]
+    1:1: VAR (IC) {e1ay} @dt=(BJ)@(G/sw32)  W [CONST] [UINIT] [VSTATICI]  GPARAM
+    1:1:3: CONST (BN) {e6am} @dt=(BJ)@(G/sw32)  32'sh8
+    1:1: VAR (KB) {e1ca} @dt=(TN)@(G/w8)  a INPUT [VSTATICI]  PORT
+    1:1: VAR (GB) {e1cy} @dt=(TN)@(G/w8)  y OUTPUT [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: SCOPE (ZC) {e6aq}  TOP.top.u1 [abovep=(UM)] [cellp=(CP)] [modp=(KC)]
+    1:1:1: VARSCOPE (JG) {e1ay} @dt=(BJ)@(G/sw32)  TOP.top.u1->W [scopep=(ZC)] -> VAR (IC) {e1ay} @dt=(BJ)@(G/sw32)  W [CONST] [UINIT] [VSTATICI]  GPARAM
+    1:1:1: VARSCOPE (TI) {e1ca} @dt=(TN)@(G/w8)  TOP.top.u1->a [scopep=(ZC)] -> VAR (KB) {e1ca} @dt=(TN)@(G/w8)  a INPUT [VSTATICI]  PORT
+    1:1:1: VARSCOPE (X) {e1cy} @dt=(TN)@(G/w8)  TOP.top.u1->y [scopep=(ZC)] -> VAR (GB) {e1cy} @dt=(TN)@(G/w8)  y OUTPUT [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2: ALWAYS (CB) {e2am} [cont_assign]
+    1:1:2:2: ASSIGNW (FC) {e2am} @dt=(TN)@(G/w8)
+    1:1:2:2:1: NOT (N) {e2ao} @dt=(TN)@(G/w8)
+    1:1:2:2:1:1: VARREF (AP) {e2ap} @dt=(TN)@(G/w8)  a [RV] <- VARSCOPE (TI) {e1ca} @dt=(TN)@(G/w8)  TOP.top.u1->a [scopep=(ZC)] -> VAR (KB) {e1ca} @dt=(TN)@(G/w8)  a INPUT [VSTATICI]  PORT
+    1:1:2:2:2: VARREF (MC) {e2ak} @dt=(TN)@(G/w8)  y [LV] => VARSCOPE (X) {e1cy} @dt=(TN)@(G/w8)  TOP.top.u1->y [scopep=(ZC)] -> VAR (GB) {e1cy} @dt=(TN)@(G/w8)  y OUTPUT [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    3: TYPETABLE (LQ) {a0aa}
+		detailed  ->  BASICDTYPE (ZN) {e4bp} @dt=this@(G/w4)  logic [GENERIC] kwd=logic range=[3:0]
+		detailed  ->  BASICDTYPE (TN) {e4at} @dt=this@(G/w8)  logic [GENERIC] kwd=logic range=[7:0]
+		detailed  ->  BASICDTYPE (LP) {e6ax} @dt=this@(G/w32)  bit [GENERIC] kwd=bit range=[31:0]
+		detailed  ->  BASICDTYPE (BJ) {e1bc} @dt=this@(G/sw32)  bit [GENERIC] kwd=bit range=[31:0]
+    3:1: VOIDDTYPE (AC) {d61ar} @dt=this@(w0)void
+    3:1: BASICDTYPE (LP) {e6ax} @dt=this@(G/w32)  bit [GENERIC] kwd=bit range=[31:0]
+    3:1: BASICDTYPE (TN) {e4at} @dt=this@(G/w8)  logic [GENERIC] kwd=logic range=[7:0]
+    3:1: BASICDTYPE (ZN) {e4bp} @dt=this@(G/w4)  logic [GENERIC] kwd=logic range=[3:0]
+    3:1: BASICDTYPE (BJ) {e1bc} @dt=this@(G/sw32)  bit [GENERIC] kwd=bit range=[31:0]

@@ -103,6 +103,11 @@ pub fn render(
     let mut new_fmt: Vec<u8> = Vec::with_capacity(bytes.len());
     // Per consumed argument: None keeps the value; Some(text) replaces it with a string.
     let mut subst: Vec<Option<String>> = Vec::new();
+    // End offset in `new_fmt` of each conversion, and whether it consumes an argument. Each
+    // conversion is formatted on its own: the runtime's `%-` flag would otherwise leak into every
+    // later conversion of the same format (a Verilator quirk that the LRM does not have; the
+    // reference constant-folds such displays, so it does not show there either).
+    let mut cuts: Vec<(usize, bool)> = Vec::new();
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] != b'%' {
@@ -136,6 +141,7 @@ pub fn render(
         }
         let conv = bytes[i].to_ascii_lowercase();
         i += 1;
+        let before = subst.len();
         match conv {
             b'%' | b'm' | b'l' => new_fmt.extend_from_slice(&bytes[start..i]),
             b'b' | b'o' | b'h' | b'x' | b'd' => {
@@ -162,23 +168,37 @@ pub fn render(
                 subst.push(None);
             }
         }
+        cuts.push((new_fmt.len(), subst.len() > before));
     }
-    let mut rt: Vec<Arg<'_>> = vec![Arg::TimeUnit(unit), Arg::Scope { module, scope }];
-    for (k, a) in args.iter().enumerate() {
+    let arg_of = |k: usize| -> Arg<'_> {
         if let Some(Some(text)) = subst.get(k) {
-            rt.push(Arg::Str(text.as_bytes()));
-            continue;
+            return Arg::Str(text.as_bytes());
         }
-        rt.push(match &a.value {
+        match &args[k].value {
             Value::Bits(b) => Arg::Int {
                 bits: b.width(),
-                signed: a.signed,
+                signed: args[k].signed,
                 words: b.val_plane(),
             },
             Value::Real(r) => Arg::Real(*r),
             Value::Str(s) => Arg::Str(s),
             _ => Arg::Complex(b"<complex>"),
-        });
+        }
+    };
+    let mut out = Vec::new();
+    let (mut prev, mut next_arg) = (0, 0);
+    for (end, consumes) in cuts {
+        let mut rt: Vec<Arg<'_>> = vec![Arg::TimeUnit(unit), Arg::Scope { module, scope }];
+        if consumes && next_arg < args.len() {
+            rt.push(arg_of(next_arg));
+        }
+        if consumes {
+            next_arg += 1;
+        }
+        out.extend(format(ctx, &FmtSpec::new(&new_fmt[prev..end]), &rt));
+        prev = end;
     }
-    format(ctx, &FmtSpec::new(&new_fmt), &rt)
+    let rt: Vec<Arg<'_>> = vec![Arg::TimeUnit(unit), Arg::Scope { module, scope }];
+    out.extend(format(ctx, &FmtSpec::new(&new_fmt[prev..]), &rt));
+    out
 }

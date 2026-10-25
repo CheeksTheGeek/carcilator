@@ -1,0 +1,2 @@
+cnt=10
+- counter.sv:14: Verilog $finish

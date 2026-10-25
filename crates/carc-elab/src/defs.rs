@@ -1,0 +1,804 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Definitions, instances and the per-definition worker (phases 1 to 3 of the crate docs).
+
+use crate::expr::{Cx, Lower};
+use crate::loc::Locs;
+use crate::types::{const_of, lower_type, merge_types};
+use crate::{ElabOptions, Msg};
+use carc_ir::{
+    ArgDir, Body, BodyBuilder, DefId, DefKind, Definition, Design, Func, FuncId, FuncKind,
+    HierPath, Idx, Instance, Lifetime, NetKind, Op, Place, PortBinding, PortDir, ProcKind, Process,
+    Resolution, Sensitivity, SrcLoc, Symbol, TimeUnit, TypeId, TypeTable, Var, VarAttrs, VarId,
+    VarKind, WriteKind,
+};
+use rayon::prelude::*;
+use std::collections::{BTreeMap, HashMap};
+use sv_lang::{Symbol as SSym, SymbolId};
+use sv_lang_kinds::SymbolKind as YK;
+
+/// An ordered item of a definition body that becomes a process.
+#[derive(Clone, Copy)]
+pub(crate) enum Item<'d> {
+    Cont(SSym<'d>),
+    Proc(SSym<'d>),
+    /// `wire w = expr;`
+    NetInit(SSym<'d>, VarId),
+}
+
+pub(crate) struct ChildInfo<'d> {
+    pub sym: SSym<'d>,
+    pub def: usize,
+}
+
+/// Everything phase 2 needs to know about a definition without looking at any other worker.
+pub(crate) struct DefInfo<'d> {
+    pub body: SSym<'d>,
+    pub var_of: HashMap<SymbolId, VarId>,
+    pub var_ty: Vec<TypeId>,
+    /// Symbol per var (variables with a declaration initializer have it applied in phase 2).
+    pub var_syms: Vec<Option<SSym<'d>>>,
+    pub funcs: HashMap<SymbolId, FuncId>,
+    pub func_syms: Vec<SSym<'d>>,
+    pub children: Vec<ChildInfo<'d>>,
+    pub ports: Vec<VarId>,
+    pub port_by_name: HashMap<String, VarId>,
+    pub items: Vec<Item<'d>>,
+}
+
+/// Result of one worker.
+struct DefOut {
+    def: Definition,
+    types: TypeTable,
+    conns: Vec<Vec<PortBinding>>,
+    msgs: Vec<Msg>,
+    names: BTreeMap<u32, String>,
+}
+
+fn time_exp(u: sv_lang::TimeUnit, magnitude: u8) -> i8 {
+    use sv_lang::TimeUnit as T;
+    let base: i8 = match u {
+        T::Seconds => 0,
+        T::Milliseconds => -3,
+        T::Microseconds => -6,
+        T::Nanoseconds => -9,
+        T::Picoseconds => -12,
+        T::Femtoseconds => -15,
+        _ => -12,
+    };
+    base + match magnitude {
+        10 => 1,
+        100 => 2,
+        _ => 0,
+    }
+}
+
+fn net_kinds(k: sv_lang::NetKind) -> (NetKind, Resolution) {
+    use sv_lang::NetKind as N;
+    match k {
+        N::WAnd => (NetKind::Wand, Resolution::Wand),
+        N::TriAnd => (NetKind::Triand, Resolution::Wand),
+        N::WOr => (NetKind::Wor, Resolution::Wor),
+        N::TriOr => (NetKind::Trior, Resolution::Wor),
+        N::Tri => (NetKind::Tri, Resolution::Wire),
+        N::Tri0 => (NetKind::Tri0, Resolution::Tri0),
+        N::Tri1 => (NetKind::Tri1, Resolution::Tri1),
+        N::TriReg => (NetKind::Trireg, Resolution::Trireg),
+        N::Supply0 => (NetKind::Supply0, Resolution::Tri0),
+        N::Supply1 => (NetKind::Supply1, Resolution::Tri1),
+        N::UWire => (NetKind::Uwire, Resolution::Wire),
+        _ => (NetKind::Wire, Resolution::Wire),
+    }
+}
+
+/// Members of `scope` with generate blocks and instance arrays flattened; the string is the
+/// hierarchical prefix (`genblk1.`, `g[2].`).
+fn flatten<'d>(scope: SSym<'d>, prefix: &str, out: &mut Vec<(SSym<'d>, String)>) {
+    for m in scope.members() {
+        match m.kind() {
+            YK::GenerateBlock => {
+                if !m.generate_block_is_uninstantiated() {
+                    flatten(m, &format!("{prefix}{}.", m.name()), out);
+                }
+            }
+            YK::GenerateBlockArray => {
+                for e in m.generate_block_array_entries() {
+                    if e.generate_block_is_uninstantiated() {
+                        continue;
+                    }
+                    let idx = e
+                        .generate_block_array_index()
+                        .and_then(|c| c.as_integer().and_then(|i| i.as_i64()))
+                        .unwrap_or(0);
+                    flatten(e, &format!("{prefix}{}[{idx}].", m.name()), out);
+                }
+            }
+            YK::InstanceArray => {
+                let mut tmp = Vec::new();
+                flatten_array(m, prefix, &mut tmp);
+                out.extend(tmp);
+            }
+            _ => out.push((m, prefix.to_string())),
+        }
+    }
+}
+
+fn flatten_array<'d>(arr: SSym<'d>, prefix: &str, out: &mut Vec<(SSym<'d>, String)>) {
+    for (i, e) in arr.instance_array_elements().enumerate() {
+        if e.kind() == YK::InstanceArray {
+            flatten_array(e, &format!("{prefix}{}[{i}].", arr.name()), out);
+        } else {
+            out.push((e, format!("{prefix}{}[{i}]#", arr.name())));
+        }
+    }
+}
+
+fn inst_name(sym: SSym<'_>, prefix: &str) -> String {
+    match prefix.strip_suffix('#') {
+        Some(p) => p.to_string(),
+        None => format!("{prefix}{}", sym.name()),
+    }
+}
+
+struct P1<'d> {
+    design: &'d sv_lang::Design,
+    out: Design,
+    infos: Vec<DefInfo<'d>>,
+    /// Definition name to `(representative body, def index)`.
+    buckets: HashMap<String, Vec<(SSym<'d>, usize)>>,
+    msgs: Vec<Msg>,
+    prec: i8,
+    inst_syms: Vec<SSym<'d>>,
+}
+
+impl<'d> P1<'d> {
+    fn note(&mut self, text: String) {
+        self.msgs.push(Msg {
+            file: String::new(),
+            line: 0,
+            col: 0,
+            text,
+        });
+    }
+
+    fn type_of(&mut self, sym: SSym<'d>, what: &str) -> Option<TypeId> {
+        let t = sym.declared_type().or_else(|| sym.value_type())?;
+        match lower_type(&mut self.out.types, &t) {
+            Ok(id) => Some(id),
+            Err(m) => {
+                self.note(format!(
+                    "Unsupported in carcilator: {what} '{}': {m}",
+                    sym.name()
+                ));
+                None
+            }
+        }
+    }
+
+    /// Instance (and, the first time its body type is seen, definition) for `sym`.
+    fn visit(
+        &mut self,
+        sym: SSym<'d>,
+        name: String,
+        parent: Option<carc_ir::InstId>,
+    ) -> Option<carc_ir::InstId> {
+        let Some(body) = sym.instance_body() else {
+            self.note(format!(
+                "Unsupported in carcilator: instance '{}' without a body",
+                sym.name()
+            ));
+            return None;
+        };
+        let defname = sym
+            .instance_definition()
+            .map(|d| d.name().to_string())
+            .unwrap_or_else(|| sym.name().to_string());
+        let found = self
+            .buckets
+            .get(&defname)
+            .and_then(|v| v.iter().find(|(b, _)| body.instance_body_has_same_type(b)))
+            .map(|(_, i)| *i);
+        let (di, is_new) = match found {
+            Some(i) => (i, false),
+            None => {
+                let i = self.infos.len();
+                let kind = if sym.instance_is_interface() {
+                    DefKind::Interface
+                } else {
+                    DefKind::Module
+                };
+                self.buckets
+                    .entry(defname.clone())
+                    .or_default()
+                    .push((body, i));
+                self.out.defs.push(Definition::new(&defname, kind));
+                self.infos.push(DefInfo {
+                    body,
+                    var_of: HashMap::new(),
+                    var_ty: Vec::new(),
+                    var_syms: Vec::new(),
+                    funcs: HashMap::new(),
+                    func_syms: Vec::new(),
+                    children: Vec::new(),
+                    ports: Vec::new(),
+                    port_by_name: HashMap::new(),
+                    items: Vec::new(),
+                });
+                (i, true)
+            }
+        };
+        let iid = self.out.insts.push(Instance {
+            name: Symbol::new(&name),
+            def: carc_ir::id(di),
+            parent,
+            children: vec![],
+            ports: vec![],
+            loc: SrcLoc::NONE,
+        });
+        self.inst_syms.push(sym);
+        let mut members = Vec::new();
+        flatten(body, "", &mut members);
+        if is_new {
+            self.collect_def(di, body, &members);
+        }
+        for (m, prefix) in members {
+            if m.kind() != YK::Instance {
+                continue;
+            }
+            let nm = inst_name(m, &prefix);
+            let child = self.visit(m, nm, Some(iid));
+            if let Some(c) = child {
+                let ci = self.out.insts[c].def.index();
+                self.out.insts[iid].children.push(c);
+                if is_new {
+                    self.infos[di].children.push(ChildInfo { sym: m, def: ci });
+                }
+            }
+        }
+        Some(iid)
+    }
+
+    /// Variables, functions and items of a new definition.
+    fn collect_def(&mut self, di: usize, body: SSym<'d>, members: &[(SSym<'d>, String)]) {
+        let mut dirs: HashMap<String, PortDir> = HashMap::new();
+        let mut port_order: Vec<String> = Vec::new();
+        for m in body.members() {
+            if m.kind() == YK::Port {
+                let d = match m.port_direction() {
+                    sv_lang::ArgumentDirection::In => PortDir::Input,
+                    sv_lang::ArgumentDirection::Out => PortDir::Output,
+                    sv_lang::ArgumentDirection::InOut => PortDir::Inout,
+                    sv_lang::ArgumentDirection::Ref => PortDir::Ref,
+                };
+                dirs.insert(m.name().to_string(), d);
+                port_order.push(m.name().to_string());
+            }
+        }
+        if let Some(ts) = body.time_scale() {
+            let d = &mut self.out.defs[carc_ir::id::<DefId>(di)];
+            d.time_unit = TimeUnit(time_exp(ts.base.unit, ts.base.magnitude));
+            d.time_precision = TimeUnit(time_exp(ts.precision.unit, ts.precision.magnitude));
+        }
+        let did: DefId = carc_ir::id(di);
+        for (m, prefix) in members {
+            let name = format!("{prefix}{}", m.name());
+            match m.kind() {
+                YK::Variable | YK::Net => {
+                    let Some(ty) = self.type_of(*m, "variable") else {
+                        continue;
+                    };
+                    let is_net = m.kind() == YK::Net;
+                    let port = if prefix.is_empty() {
+                        dirs.get(m.name()).copied()
+                    } else {
+                        None
+                    };
+                    let kind = match (port, is_net) {
+                        (Some(dir), _) => VarKind::Port { dir },
+                        (None, true) => {
+                            let (kind, resolution) = net_kinds(m.net_kind());
+                            VarKind::Net { kind, resolution }
+                        }
+                        (None, false) => VarKind::Variable {
+                            lifetime: Lifetime::Static,
+                        },
+                    };
+                    let def = &mut self.out.defs[did];
+                    let v = def.vars.push(Var {
+                        name: Symbol::new(&name),
+                        ty,
+                        kind,
+                        init: None,
+                        attrs: VarAttrs::default(),
+                        loc: SrcLoc::NONE,
+                    });
+                    let info = &mut self.infos[di];
+                    info.var_of.insert(m.id(), v);
+                    info.var_ty.push(ty);
+                    info.var_syms.push(Some(*m));
+                    if port.is_some() {
+                        info.ports.push(v);
+                        info.port_by_name.insert(m.name().to_string(), v);
+                    }
+                    if is_net && m.initializer().is_some() {
+                        info.items.push(Item::NetInit(*m, v));
+                    }
+                }
+                YK::Parameter => {
+                    let Some(ty) = self.type_of(*m, "parameter") else {
+                        continue;
+                    };
+                    let Some(t) = m.declared_type().or_else(|| m.value_type()) else {
+                        continue;
+                    };
+                    let Some(value) = m.constant_value().and_then(|c| const_of(&c, &t)) else {
+                        continue;
+                    };
+                    let def = &mut self.out.defs[did];
+                    let v = def.vars.push(Var {
+                        name: Symbol::new(&name),
+                        ty,
+                        kind: VarKind::Param { value },
+                        init: None,
+                        attrs: VarAttrs::default(),
+                        loc: SrcLoc::NONE,
+                    });
+                    let info = &mut self.infos[di];
+                    info.var_of.insert(m.id(), v);
+                    info.var_ty.push(ty);
+                    info.var_syms.push(None);
+                }
+                YK::Subroutine => {
+                    let info = &mut self.infos[di];
+                    let f: FuncId = carc_ir::id(info.func_syms.len());
+                    info.funcs.insert(m.id(), f);
+                    info.func_syms.push(*m);
+                }
+                YK::ContinuousAssign => self.infos[di].items.push(Item::Cont(*m)),
+                YK::ProceduralBlock => self.infos[di].items.push(Item::Proc(*m)),
+                YK::Instance
+                | YK::Port
+                | YK::Genvar
+                | YK::TypeAlias
+                | YK::EmptyMember
+                | YK::Attribute
+                | YK::TransparentMember
+                | YK::TypeParameter
+                | YK::EnumValue
+                | YK::ExplicitImport
+                | YK::WildcardImport
+                | YK::ForwardingTypedef
+                // Named procedural blocks: their variables are allocated when a process uses them.
+                | YK::StatementBlock
+                | YK::ElabSystemTask => {}
+                k => self.note(format!(
+                    "Unsupported in carcilator: module item {k:?} '{}'",
+                    m.name()
+                )),
+            }
+        }
+        // Funcs need placeholders so FuncIds are valid before the bodies exist; the worker pushes
+        // the real ones in the same order.
+        let _ = port_order;
+    }
+}
+
+/// Elaborate the whole design.
+pub(crate) fn elaborate(design: &sv_lang::Design, opts: ElabOptions) -> (Design, Vec<Msg>) {
+    let mut p = P1 {
+        design,
+        out: Design::new(),
+        infos: Vec::new(),
+        buckets: HashMap::new(),
+        msgs: Vec::new(),
+        prec: 0,
+        inst_syms: Vec::new(),
+    };
+    let _ = p.design;
+    let tops: Vec<SSym<'_>> = design.top_instances().collect();
+    for t in tops {
+        let nm = t.name().to_string();
+        if let Some(i) = p.visit(t, nm, None) {
+            p.out.tops.push(i);
+        }
+    }
+    // Global precision: the finest of the definitions (default 1ps).
+    let prec = p
+        .out
+        .defs
+        .iter()
+        .map(|d| d.time_precision.0)
+        .min()
+        .unwrap_or(TimeUnit::PS.0);
+    let unit = p
+        .out
+        .defs
+        .iter()
+        .map(|d| d.time_unit.0)
+        .min()
+        .unwrap_or(TimeUnit::PS.0);
+    p.out.timescale.precision = TimeUnit(prec);
+    p.out.timescale.unit = TimeUnit(unit);
+    let _ = p.prec;
+
+    let seed_len = p.out.types.len();
+    let infos = std::mem::take(&mut p.infos);
+    let defs: Vec<Definition> = p.out.defs.iter().cloned().collect();
+    let seed_types = p.out.types.clone();
+    let work = |(i, def): (usize, Definition)| -> DefOut {
+        build_def(design, &infos, i, def, seed_types.clone())
+    };
+    let outs: Vec<DefOut> = if opts.parallel {
+        defs.into_iter()
+            .enumerate()
+            .collect::<Vec<_>>()
+            .into_par_iter()
+            .map(work)
+            .collect()
+    } else {
+        defs.into_iter().enumerate().map(work).collect()
+    };
+
+    // Phase 3: merge in definition order.
+    let mut msgs = p.msgs;
+    let mut names: BTreeMap<u32, String> = BTreeMap::new();
+    let mut conns: Vec<Vec<Vec<PortBinding>>> = Vec::new();
+    let mut newdefs = carc_ir::IndexVec::new();
+    for o in outs {
+        let map = merge_types(&mut p.out.types, &o.types, seed_len);
+        let mut def = o.def;
+        remap_def(&mut def, &map, seed_len);
+        newdefs.push(def);
+        msgs.extend(o.msgs);
+        names.extend(o.names);
+        conns.push(o.conns);
+    }
+    p.out.defs = newdefs;
+    let np = p.out.insts.len();
+    for pi in 0..np {
+        let pid: carc_ir::InstId = carc_ir::id(pi);
+        let pdef = p.out.insts[pid].def.index();
+        let kids = p.out.insts[pid].children.clone();
+        for (ci, c) in kids.into_iter().enumerate() {
+            if let Some(b) = conns[pdef].get(ci) {
+                p.out.insts[c].ports = b.clone();
+            }
+        }
+    }
+    for t in p.out.tops.clone() {
+        let di = p.out.insts[t].def.index();
+        p.out.insts[t].ports = infos[di]
+            .ports
+            .iter()
+            .map(|&v| PortBinding::Unconnected { port: v })
+            .collect();
+    }
+    let nfiles = names.keys().next_back().map_or(0, |k| *k as usize + 1);
+    let mut files = vec![String::new(); nfiles];
+    for (k, v) in names {
+        files[k as usize] = v;
+    }
+    p.out.files.files = files;
+    (p.out, msgs)
+}
+
+fn remap_def(def: &mut Definition, map: &[TypeId], seed: usize) {
+    let fix = |t: TypeId| -> TypeId {
+        if t.index() < seed {
+            t
+        } else {
+            map[t.index() - seed]
+        }
+    };
+    for f in def.funcs.iter_mut() {
+        f.ret = fix(f.ret);
+    }
+    for b in def.bodies.iter_mut() {
+        for v in b.values.iter_mut() {
+            v.ty = fix(v.ty);
+            if let Op::New { ty, .. } = &mut v.op {
+                *ty = fix(*ty);
+            }
+        }
+        for l in b.locals.iter_mut() {
+            l.ty = fix(l.ty);
+        }
+    }
+}
+
+/// Phase 2 for one definition.
+fn build_def<'d>(
+    design: &'d sv_lang::Design,
+    infos: &[DefInfo<'d>],
+    me: usize,
+    mut def: Definition,
+    mut types: TypeTable,
+) -> DefOut {
+    let info = &infos[me];
+    let mut cx = Cx {
+        design,
+        all: infos,
+        me,
+        msgs: Vec::new(),
+        locs: Locs::new(design),
+    };
+    // Functions first (ids were assigned in phase 1).
+    for &fs in &info.func_syms {
+        let (func, body) = lower_func(&mut cx, &mut types, fs);
+        let bid = def.bodies.push(body);
+        let mut func = func;
+        func.body = bid;
+        def.funcs.push(func);
+    }
+    // Declaration initializers.
+    for (vi, vs) in info.var_syms.iter().enumerate() {
+        let Some(vs) = vs else { continue };
+        if vs.kind() == YK::Net {
+            continue;
+        }
+        let Some(init) = vs.initializer() else {
+            continue;
+        };
+        let ty = info.var_ty[vi];
+        let b = BodyBuilder::new(&mut types);
+        let mut lw = Lower::new(&mut cx, b);
+        let v = lw.expr(init);
+        let v = lw.fit(v, ty);
+        lw.b.ret(Some(v));
+        let body = lw.b.finish();
+        let bid = def.bodies.push(body);
+        def.vars[carc_ir::id::<VarId>(vi)].init = Some(bid);
+    }
+    // Processes.
+    for it in &info.items {
+        let (kind, sens, body) = lower_item(&mut cx, &mut types, it);
+        let bid = def.bodies.push(body);
+        def.procs.push(Process {
+            kind,
+            sens,
+            body: bid,
+            loc: SrcLoc::NONE,
+        });
+    }
+    // Port connections for each child.
+    let mut conns = Vec::new();
+    for (ci, child) in info.children.iter().enumerate() {
+        conns.push(lower_conns(&mut cx, &mut types, &mut def, ci, child));
+    }
+    DefOut {
+        def,
+        types,
+        conns,
+        names: std::mem::take(&mut cx.locs.names),
+        msgs: cx.msgs,
+    }
+}
+
+fn lower_func<'d>(cx: &mut Cx<'_, 'd>, types: &mut TypeTable, sym: SSym<'d>) -> (Func, Body) {
+    let span_loc = SrcLoc::NONE;
+    let kind = match sym.subroutine_kind() {
+        Some(sv_lang::SubroutineKind::Task) => FuncKind::Task,
+        _ => FuncKind::Function,
+    };
+    let lifetime = match sym.subroutine_default_lifetime() {
+        Some(sv_lang::VariableLifetime::Automatic) => Lifetime::Automatic,
+        _ => Lifetime::Static,
+    };
+    let ret_t = sym.subroutine_return_type();
+    let ret_ty = match ret_t.as_ref().map(|t| lower_type(types, t)) {
+        Some(Ok(t)) => t,
+        Some(Err(m)) => {
+            cx.msgs.push(Msg {
+                file: String::new(),
+                line: 0,
+                col: 0,
+                text: format!(
+                    "Unsupported in carcilator: return type of '{}': {m}",
+                    sym.name()
+                ),
+            });
+            types.void()
+        }
+        None => types.void(),
+    };
+    let void_ty = types.void();
+    let b = BodyBuilder::new(types);
+    let mut lw = Lower::new(cx, b);
+    for a in sym.subroutine_arguments() {
+        let Some(t) = a.declared_type().or_else(|| a.value_type()) else {
+            continue;
+        };
+        let ty = match lw.lty(&t) {
+            Ok(t) => t,
+            Err(m) => {
+                lw.cx.msgs.push(Msg {
+                    file: String::new(),
+                    line: 0,
+                    col: 0,
+                    text: format!("Unsupported in carcilator: argument '{}': {m}", a.name()),
+                });
+                continue;
+            }
+        };
+        let dir = match a.formal_argument_direction() {
+            sv_lang::ArgumentDirection::In => ArgDir::Input,
+            sv_lang::ArgumentDirection::Out => ArgDir::Output,
+            sv_lang::ArgumentDirection::InOut => ArgDir::Inout,
+            sv_lang::ArgumentDirection::Ref => ArgDir::Ref,
+        };
+        let l = lw.b.param(a.name(), ty, dir);
+        lw.locals.insert(a.id(), (l, ty));
+    }
+    let has_ret = ret_ty != void_ty;
+    if has_ret {
+        let l = lw.b.local(sym.name(), ret_ty);
+        lw.ret = Some((l, ret_ty));
+        if let Some(rv) = sym.subroutine_return_val_var() {
+            lw.locals.insert(rv.id(), (l, ret_ty));
+        }
+    }
+    let exit = lw.b.new_block();
+    lw.exit_blk = Some(exit);
+    if let Some(st) = sym.body() {
+        lw.stmt(st);
+    }
+    if !lw.terminated {
+        lw.b.jump(exit);
+    }
+    lw.b.switch_to(exit);
+    if let Some((l, t)) = lw.ret {
+        let v = lw.b.read(Place::Local(l), t);
+        lw.b.ret(Some(v));
+    } else {
+        lw.b.ret(None);
+    }
+    let body = lw.b.finish();
+    (
+        Func {
+            name: Symbol::new(sym.name()),
+            kind,
+            ret: ret_ty,
+            lifetime,
+            body: carc_ir::id(0),
+            loc: span_loc,
+        },
+        body,
+    )
+}
+
+fn lower_item<'d>(
+    cx: &mut Cx<'_, 'd>,
+    types: &mut TypeTable,
+    it: &Item<'d>,
+) -> (ProcKind, Sensitivity, Body) {
+    match *it {
+        Item::Cont(s) => {
+            let b = BodyBuilder::new(types);
+            let mut lw = Lower::new(cx, b);
+            if let Some(a) = s.continuous_assign_assignment() {
+                lw.cont_assign(a);
+            }
+            lw.b.ret(None);
+            (ProcKind::ContAssign, Sensitivity::Implicit, lw.b.finish())
+        }
+        Item::NetInit(s, v) => {
+            let b = BodyBuilder::new(types);
+            let mut lw = Lower::new(cx, b);
+            if let Some(init) = s.initializer() {
+                let ty = lw.cx.info().var_ty[v.index()];
+                let val = lw.expr(init);
+                let val = lw.fit(val, ty);
+                lw.b.write(Place::Var(v), val, WriteKind::Blocking);
+            }
+            lw.b.ret(None);
+            (ProcKind::ContAssign, Sensitivity::Implicit, lw.b.finish())
+        }
+        Item::Proc(s) => lower_proc(cx, types, s),
+    }
+}
+
+fn lower_proc<'d>(
+    cx: &mut Cx<'_, 'd>,
+    types: &mut TypeTable,
+    s: SSym<'d>,
+) -> (ProcKind, Sensitivity, Body) {
+    use sv_lang::ProceduralBlockKind as P;
+    let pk = s.procedural_block_procedure_kind();
+    let kind = match pk {
+        P::Initial => ProcKind::Initial,
+        P::Final => ProcKind::Final,
+        P::Always => ProcKind::Always,
+        P::AlwaysComb => ProcKind::AlwaysComb,
+        P::AlwaysLatch => ProcKind::AlwaysLatch,
+        P::AlwaysFF => ProcKind::AlwaysFF,
+    };
+    let b = BodyBuilder::new(types);
+    let mut lw = Lower::new(cx, b);
+    let Some(mut st) = s.body() else {
+        lw.b.ret(None);
+        return (kind, Sensitivity::None, lw.b.finish());
+    };
+    let mut sens = match kind {
+        ProcKind::AlwaysComb | ProcKind::AlwaysLatch => Sensitivity::Implicit,
+        _ => Sensitivity::None,
+    };
+    if matches!(
+        kind,
+        ProcKind::Always | ProcKind::AlwaysFF | ProcKind::AlwaysLatch
+    ) && let Some((ev, inner)) = lw.leading_event(st)
+    {
+        sens = ev;
+        st = inner;
+    }
+    lw.stmt(st);
+    if !lw.terminated {
+        lw.b.ret(None);
+    }
+    (kind, sens, lw.b.finish())
+}
+
+fn lower_conns<'d>(
+    cx: &mut Cx<'_, 'd>,
+    types: &mut TypeTable,
+    def: &mut Definition,
+    ci: usize,
+    child: &ChildInfo<'d>,
+) -> Vec<PortBinding> {
+    let cinfo = &cx.all[child.def];
+    let mut out = Vec::new();
+    // Ports in the child's port order; connections are matched by port name.
+    let mut by_name: HashMap<String, Option<sv_lang::Expression<'d>>> = HashMap::new();
+    for pc in child.sym.instance_port_connections() {
+        by_name.insert(pc.port().name().to_string(), pc.expression());
+    }
+    let cdef_vars: Vec<(VarId, String)> = cinfo
+        .port_by_name
+        .iter()
+        .map(|(n, v)| (*v, n.clone()))
+        .collect();
+    let mut ordered = cdef_vars;
+    ordered.sort_by_key(|(v, _)| v.index());
+    for (port, name) in ordered {
+        let Some(Some(e)) = by_name.get(&name).copied() else {
+            out.push(PortBinding::Unconnected { port });
+            continue;
+        };
+        let pty = cinfo.var_ty[port.index()];
+        let dir = cx.all[child.def]
+            .body
+            .members()
+            .find(|m| m.kind() == YK::Port && m.name() == name)
+            .map(|m| m.port_direction());
+        let b = BodyBuilder::new(types);
+        let mut lw = Lower::new(cx, b);
+        let hp = Place::Hier(HierPath::child(ci as u32), port);
+        match dir {
+            Some(sv_lang::ArgumentDirection::In) => {
+                let v = lw.expr(e);
+                let v = lw.fit(v, pty);
+                lw.b.write(hp, v, WriteKind::Blocking);
+            }
+            Some(sv_lang::ArgumentDirection::Out) => {
+                let target = if e.kind() == sv_lang_kinds::ExpressionKind::Assignment {
+                    e.operands().first().copied().unwrap_or(e)
+                } else {
+                    e
+                };
+                if let Some((p, lty)) = lw.place(target) {
+                    let v = lw.b.read(hp, pty);
+                    let v = lw.fit(v, lty);
+                    lw.b.write(p, v, WriteKind::Blocking);
+                }
+            }
+            _ => {
+                lw.unsup(e.source_range(), "inout, ref or interface port connection");
+                out.push(PortBinding::Unconnected { port });
+                continue;
+            }
+        }
+        lw.b.ret(None);
+        let body = lw.b.finish();
+        let conn = def.bodies.push(body);
+        out.push(PortBinding::Connect { port, conn });
+    }
+    out
+}

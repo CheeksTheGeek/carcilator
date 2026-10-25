@@ -1,0 +1,20 @@
+t=35 vin=0 din=0 | vout=0 dout=0
+t=45 vin=1 din=5 | vout=0 dout=0
+t=55 vin=1 din=42 | vout=0 dout=17
+t=65 vin=1 din=79 | vout=0 dout=17
+t=75 vin=0 din=116 | vout=1 dout=42
+t=85 vin=1 din=153 | vout=1 dout=1781
+t=95 vin=1 din=190 | vout=1 dout=6258
+t=105 vin=1 din=227 | vout=0 dout=13473
+t=115 vin=0 din=264 | vout=1 dout=23426
+t=125 vin=1 din=301 | vout=1 dout=36117
+t=135 vin=1 din=338 | vout=1 dout=51546
+t=145 vin=1 din=375 | vout=0 dout=69713
+t=155 vin=0 din=412 | vout=1 dout=90618
+t=165 vin=0 din=412 | vout=1 dout=114261
+t=175 vin=0 din=412 | vout=1 dout=140642
+t=185 vin=0 din=412 | vout=0 dout=169761
+t=195 vin=0 din=412 | vout=0 dout=169761
+errors=0
+- pipeline3.sv:38: Verilog $finish
+t=205 vin=0 din=412 | vout=0 dout=169761

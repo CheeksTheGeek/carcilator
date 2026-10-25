@@ -55,3 +55,11 @@ T13): `Analysis::diagnostics()` returns an empty list if the C call fails rather
 - **Driver bit range:** already available. `Analysis::driver_handles(symbol)` yields `ValueDriver`
   with `bounds() -> (low, high)` and `is_unidirectional_port()`. `DriverInfo` is the flattened
   summary and intentionally has no range.
+
+## BR-elab-1: immediate assertion condition (lane v2-elab)
+
+- Needed by: carc-elab. `Statement::immediate_assertion_if_true/_if_false/_kind` exist but the
+  asserted expression (`ImmediateAssertionStatement::cond`) has no accessor (`condition()` and
+  `conditions()` return nothing for `ImmediateAssertion`), so `assert (c) ... else ...` cannot be
+  lowered and is reported `%Error-UNSUPPORTED`.
+- Request: `Statement::immediate_assertion_condition() -> Option<Expression>`.

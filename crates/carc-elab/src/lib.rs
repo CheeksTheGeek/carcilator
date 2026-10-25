@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Elaboration: slang design to CIR (`docs/cir-spec.md` section 7).
+//!
+//! # Phases
+//!
+//! 1. **Definitions (serial, cheap).** Walk the instance tree once. Instances whose bodies have the
+//!    same type (`instance_body_has_same_type`: same definition and parameter values) share one
+//!    [`carc_ir::Definition`]. For every definition record its variables, functions and children
+//!    ([`defs::DefInfo`]) so that phase 2 can name any variable or callee without looking at
+//!    another worker's output.
+//! 2. **Bodies (parallel).** Each definition's bodies (initialisers, processes, functions and the
+//!    port-connection bodies for its children) are lowered by a worker that owns a copy of the
+//!    type table and a private diagnostic list. The frozen slang design is shared read-only
+//!    (`Symbol`/`Expression` are `Send + Sync`).
+//! 3. **Merge (serial).** Worker type tables and diagnostics are merged in definition order, so
+//!    the result is byte-identical whether phase 2 ran on one thread or many. Instances and port
+//!    bindings are assembled and the design is verified.
+//!
+//! # Departures from Verilator
+//!
+//! Verilator elaborates by cloning and parameter-specialising modules (`V3Param.cpp`) and lowers
+//! expressions with its own width pass (`V3Width.cpp`). Here slang is authoritative for types,
+//! widths and constants (`docs/lane-rules.md` rule 2): expressions are lowered with the types slang
+//! already computed, implicit conversions slang inserted become explicit `ZExt`/`SExt`/`Trunc`/
+//! `Cast` ops, and packed selects are turned into zero-based bit offsets here instead of being
+//! interpreted by views at run time. Anything outside the supported subset is reported as
+//! `%Error-CARC-UNSUPPORTED` with the slang location; elaboration never panics on user input.
+#![forbid(unsafe_code)]
+
+mod defs;
+mod expr;
+mod loc;
+mod stmt;
+mod sys;
+mod timing;
+mod types;
+
+use carc_ir::Design;
+use carc_util::{Code, Diag, Severity};
+
+/// Elaboration options.
+#[derive(Clone, Copy, Debug)]
+pub struct ElabOptions {
+    /// Build the definitions on the rayon pool.
+    pub parallel: bool,
+}
+
+impl Default for ElabOptions {
+    fn default() -> Self {
+        ElabOptions { parallel: true }
+    }
+}
+
+/// A diagnostic raised by a worker, emitted into the [`Diag`] at merge time.
+#[derive(Clone, Debug)]
+pub(crate) struct Msg {
+    pub file: String,
+    pub line: u32,
+    pub col: u32,
+    pub text: String,
+}
+
+/// Elaborate `design` into CIR. Unsupported constructs are reported through `diag` as
+/// `%Error-CARC-UNSUPPORTED` (the returned design is then incomplete and must not be run).
+pub fn elaborate(design: &sv_lang::Design, diag: &mut Diag) -> Design {
+    elaborate_with(design, diag, ElabOptions::default())
+}
+
+/// [`elaborate`] with explicit options.
+pub fn elaborate_with(design: &sv_lang::Design, diag: &mut Diag, opts: ElabOptions) -> Design {
+    let (d, msgs) = defs::elaborate(design, opts);
+    for m in msgs {
+        let fl = if m.line == 0 {
+            carc_util::FileLineId::NONE
+        } else {
+            diag.files.intern(&m.file, m.line, m.col, m.line, m.col)
+        };
+        diag.emit(Severity::Error, Some(Code::Unsupported), fl, &m.text);
+    }
+    if diag.error_count() == 0
+        && let Err(errs) = carc_ir::verify(&d)
+    {
+        for e in errs {
+            diag.emit(
+                Severity::Error,
+                None,
+                carc_util::FileLineId::NONE,
+                &format!("internal: CIR verification failed: {e}"),
+            );
+        }
+    }
+    d
+}

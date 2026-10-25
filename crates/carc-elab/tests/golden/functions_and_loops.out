@@ -1,0 +1,3 @@
+s=10 fact=120 add3=6
+k=0 s=134
+- functions_and_loops.sv:34: Verilog $finish

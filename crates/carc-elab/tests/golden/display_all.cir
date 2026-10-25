@@ -1,0 +1,193 @@
+design timescale=1ps/1ps
+  t0 = bits<8,u,4s>
+  t1 = bits<16,u,4s>
+  t2 = bits<32,u,4s>
+  t3 = bits<64,u,4s>
+  t4 = bits<96,u,4s>
+  t5 = bits<8,s,4s>
+  t6 = bits<32,s,4s>
+  t7 = bits<64,s,4s>
+  t8 = bits<3,u,4s>
+  t9 = bits<1,u,4s>
+  t10 = real
+  t11 = string
+  t12 = bits<40,u,4s>
+  t13 = void
+  t14 = bits<8,u,2s>
+  t15 = bits<32,s,2s>
+  t16 = bits<64,u,2s>
+  t17 = bits<64,s,2s>
+def0 display_all module unit=1ps prec=1ps
+  v0 b8 : t0 var(static) init=body0
+  v1 b16 : t1 var(static) init=body1
+  v2 b32 : t2 var(static) init=body2
+  v3 b64 : t3 var(static) init=body3
+  v4 b96 : t4 var(static) init=body4
+  v5 s8 : t5 var(static) init=body5
+  v6 s32 : t6 var(static) init=body6
+  v7 s64 : t7 var(static) init=body7
+  v8 b3 : t8 var(static) init=body8
+  v9 b1 : t9 var(static) init=body9
+  v10 r : t10 var(static) init=body10
+  v11 big : t10 var(static) init=body11
+  v12 str : t11 var(static) init=body12
+  v13 vstr : t12 var(static) init=body13
+  p0 Initial sens=none body=body14
+  body0: entry=bb0
+    bb0:
+      %0 : t0 = const 8'ha5
+      return %0
+  body1: entry=bb0
+    bb0:
+      %0 : t1 = const 16'h1234
+      return %0
+  body2: entry=bb0
+    bb0:
+      %0 : t2 = const 32'hdeadbeef
+      return %0
+  body3: entry=bb0
+    bb0:
+      %0 : t3 = const 64'h0123456789abcdef
+      return %0
+  body4: entry=bb0
+    bb0:
+      %0 : t4 = const 96'h111122223333444455556666
+      return %0
+  body5: entry=bb0
+    bb0:
+      %0 : t5 = const 8'shfb
+      return %0
+  body6: entry=bb0
+    bb0:
+      %0 : t6 = const 32'shfffe1dc0
+      return %0
+  body7: entry=bb0
+    bb0:
+      %0 : t7 = const 64'shfffffffdb34fe916
+      return %0
+  body8: entry=bb0
+    bb0:
+      %0 : t8 = const 3'h5
+      return %0
+  body9: entry=bb0
+    bb0:
+      %0 : t9 = const 1'h1
+      return %0
+  body10: entry=bb0
+    bb0:
+      %0 : t10 = const real(3.14159265358979)
+      return %0
+  body11: entry=bb0
+    bb0:
+      %0 : t10 = const real(1234567890000.0)
+      return %0
+  body12: entry=bb0
+    bb0:
+      %0 : t11 = const "hello"
+      return %0
+  body13: entry=bb0
+    bb0:
+      %0 : t12 = const 40'h6162636465
+      return %0
+  body14: entry=bb0
+    bb0:
+      %0 : t13 = syscall display("plain text, no args")()
+      %1 : t0 = read v0
+      %2 : t0 = read v0
+      %3 : t0 = read v0
+      %4 : t0 = read v0
+      %5 : t0 = read v0
+      %6 : t13 = syscall display("d: %d|%0d|%5d|%-5d|%05d")(%1, %2, %3, %4, %5)
+      %7 : t5 = read v5
+      %8 : t5 = read v5
+      %9 : t6 = read v6
+      %10 : t7 = read v7
+      %11 : t13 = syscall display("sd: %d|%0d|%d|%0d")(%7, %8, %9, %10)
+      %12 : t1 = read v1
+      %13 : t1 = read v1
+      %14 : t2 = read v2
+      %15 : t2 = read v2
+      %16 : t3 = read v3
+      %17 : t13 = syscall display("h: %h|%0h|%x|%x|%h")(%12, %13, %14, %15, %16)
+      %18 : t4 = read v4
+      %19 : t4 = read v4
+      %20 : t13 = syscall display("h96: %h|%0h")(%18, %19)
+      %21 : t0 = read v0
+      %22 : t1 = read v1
+      %23 : t3 = read v3
+      %24 : t13 = syscall display("o: %o|%0o|%o")(%21, %22, %23)
+      %25 : t8 = read v8
+      %26 : t8 = read v8
+      %27 : t0 = read v0
+      %28 : t8 = read v8
+      %29 : t13 = syscall display("b: %b|%0b|%b|%8b")(%25, %26, %27, %28)
+      %30 : t14 = const 8'h48
+      %31 : t14 = const 8'h69
+      %32 : t14 = const 8'h21
+      %33 : t13 = syscall display("c: %c%c%c")(%30, %31, %32)
+      %34 : t11 = read v12
+      %35 : t11 = read v12
+      %36 : t11 = read v12
+      %37 : t11 = read v12
+      %38 : t13 = syscall display("s: %s|%0s|%10s|%-10s|")(%34, %35, %36, %37)
+      %39 : t12 = read v13
+      %40 : t12 = read v13
+      %41 : t12 = read v13
+      %42 : t15 = const 32'sh00000000
+      %43 : t0 = extract %41, %42, 8
+      %44 : t13 = syscall display("vs: %s|%0s|%0d")(%39, %40, %43)
+      %45 : t10 = read v10
+      %46 : t10 = read v10
+      %47 : t10 = read v10
+      %48 : t10 = read v10
+      %49 : t10 = read v10
+      %50 : t13 = syscall display("f: %f|%0f|%8.3f|%-12.2f|%.0f")(%45, %46, %47, %48, %49)
+      %51 : t10 = read v10
+      %52 : t10 = read v10
+      %53 : t10 = read v10
+      %54 : t10 = read v11
+      %55 : t13 = syscall display("e: %e|%0e|%.2e|%12.4e")(%51, %52, %53, %54)
+      %56 : t10 = read v10
+      %57 : t10 = read v10
+      %58 : t10 = read v10
+      %59 : t10 = read v11
+      %60 : t13 = syscall display("g: %g|%0g|%.3g|%g")(%56, %57, %58, %59)
+      %61 : t13 = syscall display("pct: 100%% done")()
+      %62 : t3 = syscall time()
+      %63 : t3 = syscall time()
+      %64 : t3 = syscall time()
+      %65 : t13 = syscall display("t: %t|%0t|%10t")(%62, %63, %64)
+      %66 : t13 = syscall display("m: %m")()
+      %67 : t0 = read v0
+      %68 : t0 = read v0
+      %69 : t0 = read v0
+      %70 : t0 = read v0
+      %71 : t11 = read v12
+      %72 : t10 = read v10
+      %73 : t13 = syscall display("mix: %0d %0h %0b %0o %s %0f")(%67, %68, %69, %70, %71, %72)
+      %74 : t0 = read v0
+      %75 : t1 = read v1
+      %76 : t0 = read v0
+      %77 : t13 = syscall display("zero pad: %03d %04h %08b")(%74, %75, %76)
+      %78 : t9 = read v9
+      %79 : t9 = read v9
+      %80 : t9 = read v9
+      %81 : t9 = read v9
+      %82 : t13 = syscall display("1bit: %b %d %h %o")(%78, %79, %80, %81)
+      %83 : t13 = syscall write("write no newline|")()
+      %84 : t15 = const 32'sh0000002a
+      %85 : t13 = syscall write("second|%0d\n")(%84)
+      %86 : t13 = syscall display("")()
+      %87 : t15 = const 32'sh00000007
+      %88 : t13 = syscall display("tail %0d")(%87)
+      %89 : t15 = const 32'sh00000007
+      %90 : t17 = sext %89
+      %91 : t16 = cast %90
+      delay %91 -> bb1
+    bb1:
+      %92 : t3 = syscall time()
+      %93 : t13 = syscall display("after delay: %0t")(%92)
+      %94 : t13 = syscall finish(1)()
+      return
+inst0 display_all : def0 parent=- children=[]
+tops [inst0]

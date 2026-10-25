@@ -178,7 +178,26 @@ impl<'d> Interp<'d> {
         if self.cells[c].value == old {
             return;
         }
-        let ids = self.cells[c].waiters.clone();
+        let mut ids = self.cells[c].waiters.clone();
+        if self.opts.wake_verilator_order {
+            // Resumed coroutines (an `initial` waiting mid-body) first, in creation order, then
+            // the statically triggered `always @(...)` blocks, last-defined first.
+            let key = |this: &Self, w: usize| match &this.waiters[w] {
+                Some(wt) => {
+                    let st = this.meta[wt.thread]
+                        .proc_info
+                        .as_ref()
+                        .is_some_and(|p| p.kind == ProcKindX::Always && p.sens.is_some());
+                    if st {
+                        (1u8, usize::MAX - wt.thread)
+                    } else {
+                        (0u8, wt.thread)
+                    }
+                }
+                None => (2, w),
+            };
+            ids.sort_by_key(|w| key(self, *w));
+        }
         for w in ids {
             self.check_waiter(w, c);
         }

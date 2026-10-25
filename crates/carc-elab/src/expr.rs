@@ -1,0 +1,1023 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Expression and place lowering.
+//!
+//! slang has already propagated contexts: every expression carries its final type and implicit
+//! conversions are explicit `Conversion` nodes. Lowering therefore mirrors slang's tree one to one
+//! and calls [`Lower::fit`] after each op so the CIR value has exactly the shape slang computed
+//! (the builder's shape inference only agrees with slang for well-formed operands).
+
+use crate::Msg;
+use crate::defs::DefInfo;
+use crate::loc::Locs;
+use crate::types::{const_of, lower_type, svint_bits, zero_const};
+use carc_ir::{
+    Arg, BinOp, BlockId, BodyBuilder, Callee, Const, Idx, InsideItem, LocalId, Op, Place,
+    RealBinOp, RealUnOp, SliceDir, SrcLoc, TypeId, UnOp, ValueId, VarId, WriteKind,
+};
+use std::collections::{HashMap, HashSet};
+use sv_lang::{BinaryOp, Expression, SourceSpan, Symbol, SymbolId, Type, UnaryOp};
+use sv_lang_kinds::{ExpressionKind as EK, SymbolKind as YK};
+
+/// Per-worker context: the frozen slang design, the phase-1 tables and the diagnostics.
+pub(crate) struct Cx<'a, 'd> {
+    pub design: &'d sv_lang::Design,
+    pub all: &'a [DefInfo<'d>],
+    pub me: usize,
+    pub msgs: Vec<Msg>,
+    pub locs: Locs<'d>,
+}
+
+impl<'a, 'd> Cx<'a, 'd> {
+    pub(crate) fn info(&self) -> &'a DefInfo<'d> {
+        &self.all[self.me]
+    }
+    pub(crate) fn loc(&mut self, span: SourceSpan) -> SrcLoc {
+        self.locs.of(span)
+    }
+    /// Record `%Error-UNSUPPORTED` at `span`.
+    pub(crate) fn unsup(&mut self, span: SourceSpan, what: &str) {
+        let (file, line, col) = match self.design.session().resolve_location(span.start) {
+            Some(l) => (
+                carc_front::compile::display_name(&l.file),
+                l.line as u32,
+                l.column as u32,
+            ),
+            None => (String::new(), 0, 0),
+        };
+        self.msgs.push(Msg {
+            file,
+            line,
+            col,
+            text: format!("Unsupported in carcilator: {what}"),
+        });
+    }
+}
+
+/// Lowers one body.
+pub(crate) struct Lower<'x, 'a, 'd, 't> {
+    pub b: BodyBuilder<'t>,
+    pub cx: &'x mut Cx<'a, 'd>,
+    pub locals: HashMap<SymbolId, (LocalId, TypeId)>,
+    pub inited: HashSet<SymbolId>,
+    /// Compound assignment: the current value of the left-hand side, for `LValueReference`.
+    pub lv_stack: Vec<(Place, TypeId, ValueId)>,
+    /// `(break target, continue target)` of the enclosing loops.
+    pub loops: Vec<(BlockId, BlockId)>,
+    /// Function result local and the block that returns it.
+    pub ret: Option<(LocalId, TypeId)>,
+    pub exit_blk: Option<BlockId>,
+    /// The current block already has its terminator.
+    pub terminated: bool,
+}
+
+impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
+    pub(crate) fn new(cx: &'x mut Cx<'a, 'd>, b: BodyBuilder<'t>) -> Self {
+        Lower {
+            b,
+            cx,
+            locals: HashMap::new(),
+            inited: HashSet::new(),
+            lv_stack: Vec::new(),
+            loops: Vec::new(),
+            ret: None,
+            exit_blk: None,
+            terminated: false,
+        }
+    }
+
+    pub(crate) fn unsup(&mut self, span: SourceSpan, what: &str) {
+        self.cx.unsup(span, what);
+    }
+
+    pub(crate) fn set_loc(&mut self, span: SourceSpan) {
+        let l = self.cx.loc(span);
+        self.b.set_loc(l);
+    }
+
+    pub(crate) fn lty(&mut self, t: &Type<'d>) -> Result<TypeId, String> {
+        lower_type(self.b.types(), t)
+    }
+
+    /// The CIR type of `e`, or report and return `None`.
+    pub(crate) fn expr_ty(&mut self, e: Expression<'d>) -> Option<TypeId> {
+        let Some(t) = e.expr_type() else {
+            self.unsup(e.source_range(), "expression without a type");
+            return None;
+        };
+        match self.lty(&t) {
+            Ok(x) => Some(x),
+            Err(m) => {
+                self.unsup(e.source_range(), &m);
+                None
+            }
+        }
+    }
+
+    pub(crate) fn bi(&mut self, v: ValueId) -> Option<carc_ir::BitsInfo> {
+        let t = self.b.ty(v);
+        self.b.types().bits_info(t)
+    }
+
+    pub(crate) fn poison(&mut self, ty: TypeId) -> ValueId {
+        let c = zero_const(self.b.types(), ty);
+        self.b.konst(ty, c)
+    }
+
+    pub(crate) fn poison_bit(&mut self) -> ValueId {
+        let ty = self.b.types().bits(1, false, false);
+        self.poison(ty)
+    }
+
+    pub(crate) fn is_bits(&mut self, ty: TypeId) -> bool {
+        self.b.types().bits_info(ty).is_some()
+    }
+
+    /// Make `v` exactly of type `ty` (bit-vectors only; other types are returned unchanged).
+    pub(crate) fn fit(&mut self, v: ValueId, ty: TypeId) -> ValueId {
+        if self.b.ty(v) == ty {
+            return v;
+        }
+        let vt = self.b.ty(v);
+        if self.is_bits(vt) && self.is_bits(ty) {
+            self.convert(v, ty)
+        } else {
+            v
+        }
+    }
+
+    /// Width change (extending by the source sign), then sign/four-state reinterpretation.
+    pub(crate) fn convert(&mut self, v: ValueId, ty: TypeId) -> ValueId {
+        let Some(t) = self.b.types().bits_info(ty) else {
+            return v;
+        };
+        let s = self.b.info(v);
+        let mut v = v;
+        if t.width > s.width {
+            v = if s.signed {
+                self.b.sext(v, t.width)
+            } else {
+                self.b.zext(v, t.width)
+            };
+        } else if t.width < s.width {
+            v = self.b.trunc(v, t.width);
+        }
+        let i = self.b.info(v);
+        if i.signed != t.signed || i.four_state != t.four_state {
+            v = self.b.cast(v, t.signed, t.four_state);
+        }
+        v
+    }
+
+    /// A one-bit truth value of `v`.
+    pub(crate) fn cond_bit(&mut self, v: ValueId) -> ValueId {
+        let t = self.b.ty(v);
+        if let carc_ir::Type::Real(_) = self.b.types().get(t).clone() {
+            let z = self.b.konst(t, Const::Real(0.0));
+            let bt = self.b.types().bits(1, false, false);
+            return self.b.emit(bt, Op::RealBin(RealBinOp::Ne, v, z));
+        }
+        match self.b.types().bits_info(t) {
+            Some(i) if i.width == 1 => v,
+            Some(_) => self.b.un(UnOp::RedOr, v),
+            None => v,
+        }
+    }
+
+    /// Index expression as a signed 32-bit value (keeps x).
+    pub(crate) fn idx32(&mut self, e: Expression<'d>) -> ValueId {
+        if let Some(cv) = e.constant_value()
+            && let Some(sv) = cv.as_integer()
+            && !sv.has_unknown()
+            && let Some(n) = sv.as_i64()
+        {
+            return self.b.sint(32, n);
+        }
+        let v = self.expr(e);
+        let Some(i) = self.bi(v) else {
+            self.unsup(e.source_range(), "non-integral index");
+            return self.b.sint(32, 0);
+        };
+        let ty = self.b.types().bits(32, true, i.four_state);
+        self.convert(v, ty)
+    }
+
+    fn const_i64(e: Expression<'d>) -> Option<i64> {
+        let cv = e.constant_value()?;
+        let sv = cv.as_integer()?;
+        if sv.has_unknown() {
+            return None;
+        }
+        sv.as_i64()
+    }
+
+    // ---- packed geometry --------------------------------------------------------------------
+
+    /// `(left, right, element width)` of the outermost packed dimension of `t`.
+    pub(crate) fn packed_dim(t: &Type<'d>) -> (i32, i32, u32) {
+        let t = t.canonical();
+        if t.is_packed_array() {
+            let r = t.packed_array_range();
+            let ew = t.element_type().map_or(1, |e| e.bit_width() as u32);
+            (r.left, r.right, ew)
+        } else {
+            (t.bit_width() as i32 - 1, 0, 1)
+        }
+    }
+
+    /// Zero-based bit offset of packed element `i` (a signed 32-bit value).
+    fn elem_offset(&mut self, i: ValueId, left: i32, right: i32, ew: u32) -> ValueId {
+        let r = self.b.sint(32, i64::from(right));
+        let pos = if left >= right {
+            self.b.bin(BinOp::Sub, i, r)
+        } else {
+            self.b.bin(BinOp::Sub, r, i)
+        };
+        if ew > 1 {
+            let k = self.b.sint(32, i64::from(ew));
+            self.b.bin(BinOp::Mul, pos, k)
+        } else {
+            pos
+        }
+    }
+
+    /// Bit offset (lsb) and width of a packed select of `base_ty`; `None` after reporting.
+    fn select_geometry(&mut self, e: Expression<'d>, base_ty: &Type<'d>) -> Option<(ValueId, u32)> {
+        let (l, r, ew) = Self::packed_dim(base_ty);
+        let desc = l >= r;
+        match e.kind() {
+            EK::ElementSelect => {
+                let sel = e.selector()?;
+                let i = self.idx32(sel);
+                Some((self.elem_offset(i, l, r, ew), ew))
+            }
+            EK::RangeSelect => {
+                let width = e.expr_type()?.bit_width() as u32;
+                let kind = e.range_selection_kind().unwrap_or(0);
+                let (lv, rv) = (e.range_left()?, e.range_right()?);
+                match kind {
+                    0 => {
+                        let (Some(a), Some(b)) = (Self::const_i64(lv), Self::const_i64(rv)) else {
+                            self.unsup(e.source_range(), "non-constant range select");
+                            return None;
+                        };
+                        let pos = |i: i64| -> i64 {
+                            (if desc {
+                                i - i64::from(r)
+                            } else {
+                                i64::from(r) - i
+                            }) * i64::from(ew)
+                        };
+                        let lsb = pos(a).min(pos(b));
+                        Some((self.b.sint(32, lsb), width))
+                    }
+                    k => {
+                        let Some(w) = Self::const_i64(rv) else {
+                            self.unsup(e.source_range(), "non-constant indexed part-select width");
+                            return None;
+                        };
+                        let base = self.idx32(lv);
+                        // Lowest selected index, as a value.
+                        let lo = match (k, desc) {
+                            (1, true) => base,
+                            (1, false) => {
+                                let c = self.b.sint(32, w - 1);
+                                self.b.bin(BinOp::Add, base, c)
+                            }
+                            (_, true) => {
+                                let c = self.b.sint(32, w - 1);
+                                self.b.bin(BinOp::Sub, base, c)
+                            }
+                            (_, false) => base,
+                        };
+                        // `lo` is the index whose position is the lowest bit: descending dims count
+                        // from `right` upwards; ascending ones from `right` downwards.
+                        let off = if desc {
+                            self.elem_offset(lo, l, r, ew)
+                        } else {
+                            // ascending: highest index has the lowest offset
+                            let hi = match k {
+                                1 => {
+                                    let c = self.b.sint(32, w - 1);
+                                    self.b.bin(BinOp::Add, base, c)
+                                }
+                                _ => base,
+                            };
+                            self.elem_offset(hi, l, r, ew)
+                        };
+                        Some((off, width))
+                    }
+                }
+            }
+            _ => None,
+        }
+    }
+
+    // ---- places -------------------------------------------------------------------------------
+
+    fn var_ty(&self, v: VarId) -> TypeId {
+        self.cx.info().var_ty[v.index()]
+    }
+
+    /// The place of a named symbol and its type.
+    pub(crate) fn sym_place(
+        &mut self,
+        sym: Symbol<'d>,
+        span: SourceSpan,
+    ) -> Option<(Place, TypeId)> {
+        let id = sym.id();
+        if let Some(&v) = self.cx.info().var_of.get(&id) {
+            return Some((Place::Var(v), self.var_ty(v)));
+        }
+        if let Some(&(l, t)) = self.locals.get(&id) {
+            return Some((Place::Local(l), t));
+        }
+        match sym.kind() {
+            YK::Variable | YK::FormalArgument | YK::Net | YK::Iterator => {
+                let Some(dt) = sym.declared_type().or_else(|| sym.value_type()) else {
+                    self.unsup(span, "symbol without a type");
+                    return None;
+                };
+                let ty = match self.lty(&dt) {
+                    Ok(t) => t,
+                    Err(m) => {
+                        self.unsup(span, &m);
+                        return None;
+                    }
+                };
+                let l = self.b.local(sym.name(), ty);
+                self.locals.insert(id, (l, ty));
+                Some((Place::Local(l), ty))
+            }
+            k => {
+                self.unsup(span, &format!("reference to {k:?} '{}'", sym.name()));
+                None
+            }
+        }
+    }
+
+    /// The storage place designated by an lvalue expression.
+    pub(crate) fn place(&mut self, e: Expression<'d>) -> Option<(Place, TypeId)> {
+        match e.kind() {
+            EK::NamedValue => {
+                let Some(sym) = e.referenced_symbol() else {
+                    self.unsup(e.source_range(), "unresolved name");
+                    return None;
+                };
+                self.sym_place(sym, e.source_range())
+            }
+            EK::Assignment => self.place(*e.operands().first()?),
+            EK::Conversion => self.place(e.conversion_operand()?),
+            EK::LValueReference => {
+                let (p, t, _) = self.lv_stack.last()?.clone();
+                Some((p, t))
+            }
+            EK::ElementSelect => {
+                let base = e.select_value()?;
+                let bt = base.expr_type()?;
+                if bt.canonical().is_unpacked_array() {
+                    let (bp, bty) = self.place(base)?;
+                    let carc_ir::Type::Unpacked { elem, .. } = self.b.types().get(bty).clone()
+                    else {
+                        self.unsup(e.source_range(), "select of a non-array");
+                        return None;
+                    };
+                    let sel = e.selector()?;
+                    let i = self.expr(sel);
+                    Some((BodyBuilder::index(bp, i), elem))
+                } else if bt.canonical().is_integral() {
+                    let (bp, bty) = self.place(base)?;
+                    let (lsb, w) = self.select_geometry(e, &bt)?;
+                    let fs = self.b.types().bits_info(bty).is_some_and(|i| i.four_state);
+                    let ty = self.b.types().bits(w, false, fs);
+                    Some((BodyBuilder::slice(bp, lsb, w, SliceDir::Fixed), ty))
+                } else {
+                    self.unsup(e.source_range(), "element select of this type");
+                    None
+                }
+            }
+            EK::RangeSelect => {
+                let base = e.select_value()?;
+                let bt = base.expr_type()?;
+                if !bt.canonical().is_integral() {
+                    self.unsup(e.source_range(), "range select of this type");
+                    return None;
+                }
+                let (bp, bty) = self.place(base)?;
+                let (lsb, w) = self.select_geometry(e, &bt)?;
+                let fs = self.b.types().bits_info(bty).is_some_and(|i| i.four_state);
+                let ty = self.b.types().bits(w, false, fs);
+                Some((BodyBuilder::slice(bp, lsb, w, SliceDir::Fixed), ty))
+            }
+            EK::MemberAccess => {
+                let base = e.operands().first().copied().or_else(|| e.operand())?;
+                let bt = base.expr_type()?;
+                let f = e.member_symbol()?;
+                if !(bt.canonical().is_struct() && bt.canonical().is_integral()) {
+                    self.unsup(e.source_range(), "member access of an unpacked aggregate");
+                    return None;
+                }
+                let (bp, bty) = self.place(base)?;
+                let w = e.expr_type()?.bit_width() as u32;
+                let lsb = self.b.sint(32, f.field_bit_offset() as i64);
+                let fs = self.b.types().bits_info(bty).is_some_and(|i| i.four_state);
+                let ty = self.b.types().bits(w, false, fs);
+                Some((BodyBuilder::slice(bp, lsb, w, SliceDir::Fixed), ty))
+            }
+            EK::Concatenation => {
+                let mut ps = Vec::new();
+                let mut total = 0u32;
+                let mut fs = false;
+                for o in e.operands() {
+                    let (p, t) = self.place(o)?;
+                    let i = self.b.types().bits_info(t)?;
+                    total += i.width;
+                    fs |= i.four_state;
+                    ps.push(p);
+                }
+                let ty = self.b.types().bits(total, false, fs);
+                Some((Place::Concat(ps), ty))
+            }
+            k => {
+                self.unsup(e.source_range(), &format!("{k:?} as an assignment target"));
+                None
+            }
+        }
+    }
+
+    // ---- expressions --------------------------------------------------------------------------
+
+    /// Lower `e`; the result has exactly the CIR type of `e.expr_type()`.
+    pub(crate) fn expr(&mut self, e: Expression<'d>) -> ValueId {
+        self.set_loc(e.source_range());
+        let Some(t) = e.expr_type() else {
+            self.unsup(e.source_range(), "expression without a type");
+            return self.poison_bit();
+        };
+        let ty = match self.lty(&t) {
+            Ok(x) => x,
+            Err(m) => {
+                self.unsup(e.source_range(), &m);
+                return self.poison_bit();
+            }
+        };
+        if let Some(cv) = e.constant_value()
+            && let Some(c) = const_of(&cv, &t)
+        {
+            return self.b.konst(ty, c);
+        }
+        let v = self.expr_inner(e, &t, ty);
+        self.fit(v, ty)
+    }
+
+    fn expr_inner(&mut self, e: Expression<'d>, t: &Type<'d>, ty: TypeId) -> ValueId {
+        let sp = e.source_range();
+        match e.kind() {
+            EK::StringLiteral => {
+                if t.canonical().is_string() {
+                    let s = e.string_literal_value().unwrap_or_default();
+                    return self.b.konst(ty, Const::Str(s));
+                }
+                if let Some(cv) = e.string_literal_int_value()
+                    && let Some(sv) = cv.as_integer()
+                {
+                    let c = svint_bits(sv);
+                    let w = c.width;
+                    let lt = self.b.types().bits(w, false, false);
+                    let v = self.b.konst(lt, Const::Bits(c));
+                    return self.convert(v, ty);
+                }
+                self.unsup(sp, "string literal");
+                self.poison(ty)
+            }
+            EK::NamedValue => {
+                let Some(sym) = e.referenced_symbol() else {
+                    self.unsup(sp, "unresolved name");
+                    return self.poison(ty);
+                };
+                match self.sym_place(sym, sp) {
+                    Some((p, pty)) => self.b.read(p, pty),
+                    None => self.poison(ty),
+                }
+            }
+            EK::LValueReference => match self.lv_stack.last() {
+                Some(&(_, _, v)) => v,
+                None => {
+                    self.unsup(sp, "stray lvalue reference");
+                    self.poison(ty)
+                }
+            },
+            EK::UnaryOp => self.unary(e, ty),
+            EK::BinaryOp => self.binary(e, ty),
+            EK::ConditionalOp => {
+                let conds = e.conditions();
+                if conds.len() != 1 {
+                    self.unsup(sp, "pattern or multi-condition ?:");
+                    return self.poison(ty);
+                }
+                let c = self.expr(conds[0].expr());
+                let c = self.cond_bit(c);
+                let (Some(a), Some(b)) = (e.true_value(), e.false_value()) else {
+                    return self.poison(ty);
+                };
+                let a = self.expr(a);
+                let b = self.expr(b);
+                self.set_loc(sp);
+                if self.bi(a).is_some() {
+                    let a = self.fit(a, ty);
+                    let b = self.fit(b, ty);
+                    self.b.mux(c, a, b)
+                } else {
+                    self.unsup(sp, "?: on non-integral operands");
+                    self.poison(ty)
+                }
+            }
+            EK::Inside => self.inside(e, ty),
+            EK::Assignment => self.assign_expr(e, ty),
+            EK::Concatenation => {
+                if t.canonical().is_string() {
+                    self.unsup(sp, "string concatenation");
+                    return self.poison(ty);
+                }
+                let ops = e.operands();
+                if ops.is_empty() {
+                    return self.poison(ty);
+                }
+                let vs: Vec<ValueId> = ops.iter().map(|o| self.expr(*o)).collect();
+                self.set_loc(sp);
+                if vs.iter().any(|v| self.bi(*v).is_none()) {
+                    self.unsup(sp, "concatenation of non-integral operands");
+                    return self.poison(ty);
+                }
+                self.b.concat(&vs)
+            }
+            EK::Replication => {
+                let (Some(cnt), Some(inner)) = (e.replication_count(), e.replication_concat())
+                else {
+                    return self.poison(ty);
+                };
+                let Some(n) = Self::const_i64(cnt) else {
+                    self.unsup(sp, "non-constant replication count");
+                    return self.poison(ty);
+                };
+                let v = self.expr(inner);
+                self.set_loc(sp);
+                if n <= 0 || self.bi(v).is_none() {
+                    self.unsup(sp, "replication with this count or operand");
+                    return self.poison(ty);
+                }
+                self.b.replicate(v, n as u32)
+            }
+            EK::ElementSelect => {
+                let Some(base) = e.select_value() else {
+                    return self.poison(ty);
+                };
+                let Some(bt) = base.expr_type() else {
+                    return self.poison(ty);
+                };
+                if bt.canonical().is_unpacked_array() {
+                    match self.place(e) {
+                        Some((p, pty)) => {
+                            self.set_loc(sp);
+                            self.b.read(p, pty)
+                        }
+                        None => self.poison(ty),
+                    }
+                } else if bt.canonical().is_integral() {
+                    self.packed_select(e, base, &bt, ty)
+                } else {
+                    self.unsup(sp, "element select of this type");
+                    self.poison(ty)
+                }
+            }
+            EK::RangeSelect => {
+                let Some(base) = e.select_value() else {
+                    return self.poison(ty);
+                };
+                let Some(bt) = base.expr_type() else {
+                    return self.poison(ty);
+                };
+                if !bt.canonical().is_integral() {
+                    self.unsup(sp, "range select of this type");
+                    return self.poison(ty);
+                }
+                self.packed_select(e, base, &bt, ty)
+            }
+            EK::MemberAccess => {
+                let base = e.operands().first().copied().or_else(|| e.operand());
+                let (Some(base), Some(f)) = (base, e.member_symbol()) else {
+                    return self.poison(ty);
+                };
+                let Some(bt) = base.expr_type() else {
+                    return self.poison(ty);
+                };
+                if !(bt.canonical().is_struct() && bt.canonical().is_integral()) {
+                    self.unsup(sp, "member access of an unpacked aggregate");
+                    return self.poison(ty);
+                }
+                let v = self.expr(base);
+                let lsb = self.b.sint(32, f.field_bit_offset() as i64);
+                let w = t.bit_width() as u32;
+                self.set_loc(sp);
+                self.b.extract(v, lsb, w)
+            }
+            EK::Conversion => self.conversion(e, t, ty),
+            EK::Call => self.call(e, ty),
+            k => {
+                self.unsup(sp, &format!("{k:?} expression"));
+                self.poison(ty)
+            }
+        }
+    }
+
+    fn packed_select(
+        &mut self,
+        e: Expression<'d>,
+        base: Expression<'d>,
+        bt: &Type<'d>,
+        ty: TypeId,
+    ) -> ValueId {
+        let v = self.expr(base);
+        let Some((lsb, w)) = self.select_geometry(e, bt) else {
+            return self.poison(ty);
+        };
+        self.set_loc(e.source_range());
+        self.b.extract(v, lsb, w)
+    }
+
+    fn conversion(&mut self, e: Expression<'d>, t: &Type<'d>, ty: TypeId) -> ValueId {
+        let sp = e.source_range();
+        let Some(op) = e.conversion_operand() else {
+            return self.poison(ty);
+        };
+        let Some(st) = op.expr_type() else {
+            return self.poison(ty);
+        };
+        let (st, tc) = (st.canonical(), t.canonical());
+        if tc.is_string() && op.kind() == EK::StringLiteral {
+            let s = op.string_literal_value().unwrap_or_default();
+            return self.b.konst(ty, Const::Str(s));
+        }
+        let v = self.expr(op);
+        self.set_loc(sp);
+        if st.is_integral() && tc.is_integral() {
+            self.convert(v, ty)
+        } else if st.is_floating() && tc.is_floating() {
+            v
+        } else if st.is_integral() && tc.is_floating() {
+            self.b.emit(ty, Op::IntToReal(v))
+        } else if st.is_floating() && tc.is_integral() {
+            let w = tc.bit_width() as u32;
+            let it = self.b.types().bits(w, tc.is_signed(), false);
+            let r = self.b.emit(it, Op::RealToInt(v));
+            self.convert(r, ty)
+        } else if st.is_string() && tc.is_string() {
+            v
+        } else {
+            self.unsup(
+                sp,
+                &format!(
+                    "conversion from '{}' to '{}'",
+                    st.to_sv_string(),
+                    tc.to_sv_string()
+                ),
+            );
+            self.poison(ty)
+        }
+    }
+
+    fn unary(&mut self, e: Expression<'d>, ty: TypeId) -> ValueId {
+        let sp = e.source_range();
+        let Some(op) = e.unary_op() else {
+            return self.poison(ty);
+        };
+        let Some(a) = e.operand() else {
+            return self.poison(ty);
+        };
+        if matches!(
+            op,
+            UnaryOp::Preincrement
+                | UnaryOp::Predecrement
+                | UnaryOp::Postincrement
+                | UnaryOp::Postdecrement
+        ) {
+            return self.incdec(e, op, a, ty);
+        }
+        let v = self.expr(a);
+        self.set_loc(sp);
+        let vt = self.b.ty(v);
+        if let carc_ir::Type::Real(_) = self.b.types().get(vt).clone() {
+            let rop = match op {
+                UnaryOp::Plus => return v,
+                UnaryOp::Minus => RealUnOp::Neg,
+                UnaryOp::LogicalNot => RealUnOp::LogNot,
+                _ => {
+                    self.unsup(sp, "this operator on a real operand");
+                    return self.poison(ty);
+                }
+            };
+            return self.b.emit(ty, Op::RealUn(rop, v));
+        }
+        if !self.is_bits(vt) {
+            self.unsup(sp, "unary operator on a non-integral operand");
+            return self.poison(ty);
+        }
+        let uop = match op {
+            UnaryOp::Plus => return v,
+            UnaryOp::Minus => UnOp::Neg,
+            UnaryOp::BitwiseNot => UnOp::Not,
+            UnaryOp::BitwiseAnd => UnOp::RedAnd,
+            UnaryOp::BitwiseOr => UnOp::RedOr,
+            UnaryOp::BitwiseXor => UnOp::RedXor,
+            UnaryOp::BitwiseNand => UnOp::RedNand,
+            UnaryOp::BitwiseNor => UnOp::RedNor,
+            UnaryOp::BitwiseXnor => UnOp::RedXnor,
+            UnaryOp::LogicalNot => UnOp::LogNot,
+            _ => unreachable!("handled above"),
+        };
+        self.b.un(uop, v)
+    }
+
+    fn incdec(&mut self, e: Expression<'d>, op: UnaryOp, a: Expression<'d>, ty: TypeId) -> ValueId {
+        let sp = e.source_range();
+        let Some((p, pty)) = self.place(a) else {
+            return self.poison(ty);
+        };
+        let Some(info) = self.b.types().bits_info(pty) else {
+            self.unsup(sp, "increment of a non-integral variable");
+            return self.poison(ty);
+        };
+        self.set_loc(sp);
+        let old = self.b.read(p.clone(), pty);
+        let one = self.b.konst(pty, Const::uint(info.width, 1));
+        let bop = if matches!(op, UnaryOp::Preincrement | UnaryOp::Postincrement) {
+            BinOp::Add
+        } else {
+            BinOp::Sub
+        };
+        let new = self.b.bin(bop, old, one);
+        let new = self.fit(new, pty);
+        self.b.assign(p, new);
+        if matches!(op, UnaryOp::Preincrement | UnaryOp::Predecrement) {
+            new
+        } else {
+            old
+        }
+    }
+
+    fn binary(&mut self, e: Expression<'d>, ty: TypeId) -> ValueId {
+        let sp = e.source_range();
+        let (Some(op), Some(l), Some(r)) = (e.binary_op(), e.left(), e.right()) else {
+            return self.poison(ty);
+        };
+        let a = self.expr(l);
+        let b = self.expr(r);
+        self.set_loc(sp);
+        let (at, bt) = (self.b.ty(a), self.b.ty(b));
+        let is_real =
+            |me: &mut Self, t: TypeId| matches!(me.b.types().get(t), carc_ir::Type::Real(_));
+        if is_real(self, at) || is_real(self, bt) {
+            use BinaryOp as B;
+            let rop = match op {
+                B::Add => RealBinOp::Add,
+                B::Subtract => RealBinOp::Sub,
+                B::Multiply => RealBinOp::Mul,
+                B::Divide => RealBinOp::Div,
+                B::Power => RealBinOp::Pow,
+                B::Equality | B::CaseEquality => RealBinOp::Eq,
+                B::Inequality | B::CaseInequality => RealBinOp::Ne,
+                B::LessThan => RealBinOp::Lt,
+                B::LessThanEqual => RealBinOp::Le,
+                B::GreaterThan => RealBinOp::Gt,
+                B::GreaterThanEqual => RealBinOp::Ge,
+                B::LogicalAnd => RealBinOp::LogAnd,
+                B::LogicalOr => RealBinOp::LogOr,
+                _ => {
+                    self.unsup(sp, "this operator on real operands");
+                    return self.poison(ty);
+                }
+            };
+            return self.b.emit(ty, Op::RealBin(rop, a, b));
+        }
+        if !self.is_bits(at) || !self.is_bits(bt) {
+            self.unsup(
+                sp,
+                "binary operator on non-integral operands (strings, aggregates)",
+            );
+            return self.poison(ty);
+        }
+        use BinaryOp as B;
+        let bop = match op {
+            B::Add => BinOp::Add,
+            B::Subtract => BinOp::Sub,
+            B::Multiply => BinOp::Mul,
+            B::Divide => BinOp::Div,
+            B::Mod => BinOp::Mod,
+            B::BinaryAnd => BinOp::And,
+            B::BinaryOr => BinOp::Or,
+            B::BinaryXor => BinOp::Xor,
+            B::BinaryXnor => BinOp::Xnor,
+            B::Equality => BinOp::Eq,
+            B::Inequality => BinOp::Ne,
+            B::CaseEquality => BinOp::CaseEq,
+            B::CaseInequality => BinOp::CaseNe,
+            B::GreaterThanEqual => BinOp::Ge,
+            B::GreaterThan => BinOp::Gt,
+            B::LessThanEqual => BinOp::Le,
+            B::LessThan => BinOp::Lt,
+            B::WildcardEquality => BinOp::WildEq,
+            B::WildcardInequality => BinOp::WildNe,
+            B::LogicalAnd => BinOp::LogAnd,
+            B::LogicalOr => BinOp::LogOr,
+            B::LogicalImplication => BinOp::LogImpl,
+            B::LogicalEquivalence => BinOp::LogEquiv,
+            B::LogicalShiftLeft | B::ArithmeticShiftLeft => BinOp::Shl,
+            B::LogicalShiftRight => BinOp::Shr,
+            B::ArithmeticShiftRight => BinOp::AShr,
+            B::Power => BinOp::Pow,
+        };
+        let (a, b) = if matches!(
+            bop,
+            BinOp::LogAnd | BinOp::LogOr | BinOp::LogImpl | BinOp::LogEquiv
+        ) {
+            (self.cond_bit(a), self.cond_bit(b))
+        } else if !matches!(bop, BinOp::Shl | BinOp::Shr | BinOp::AShr | BinOp::Pow) {
+            // slang converted both sides to the common type; keep the widths equal regardless.
+            let ai = self.b.info(a);
+            let bi = self.b.info(b);
+            if ai.width == bi.width {
+                (a, b)
+            } else {
+                let w = ai.width.max(bi.width);
+                let t =
+                    self.b
+                        .types()
+                        .bits(w, ai.signed && bi.signed, ai.four_state || bi.four_state);
+                (self.convert(a, t), self.convert(b, t))
+            }
+        } else {
+            (a, b)
+        };
+        self.b.bin(bop, a, b)
+    }
+
+    fn inside(&mut self, e: Expression<'d>, ty: TypeId) -> ValueId {
+        let sp = e.source_range();
+        let Some(l) = e.inside_left() else {
+            return self.poison(ty);
+        };
+        let lv = self.expr(l);
+        let li = self.bi(lv);
+        let Some(li) = li else {
+            self.unsup(sp, "inside on a non-integral value");
+            return self.poison(ty);
+        };
+        let mut items = Vec::new();
+        let mut w = li.width;
+        let mut signed = li.signed;
+        let mut fs = li.four_state;
+        enum Raw {
+            V(ValueId),
+            R(ValueId, ValueId),
+        }
+        let mut raw = Vec::new();
+        for it in e.inside_range_list() {
+            if it.kind() == EK::ValueRange {
+                let ops = it.operands();
+                if ops.len() != 2 {
+                    self.unsup(it.source_range(), "inside range form");
+                    return self.poison(ty);
+                }
+                let (a, b) = (self.expr(ops[0]), self.expr(ops[1]));
+                raw.push(Raw::R(a, b));
+            } else {
+                raw.push(Raw::V(self.expr(it)));
+            }
+        }
+        for r in &raw {
+            let vs: Vec<ValueId> = match r {
+                Raw::V(v) => vec![*v],
+                Raw::R(a, b) => vec![*a, *b],
+            };
+            for v in vs {
+                let Some(i) = self.bi(v) else {
+                    self.unsup(sp, "inside item of this type");
+                    return self.poison(ty);
+                };
+                w = w.max(i.width);
+                signed &= i.signed;
+                fs |= i.four_state;
+            }
+        }
+        let ct = self.b.types().bits(w, signed, fs);
+        let lv2 = self.convert(lv, ct);
+        for r in raw {
+            match r {
+                Raw::V(v) => items.push(InsideItem::Value(self.convert(v, ct))),
+                Raw::R(a, b) => {
+                    let (a, b) = (self.convert(a, ct), self.convert(b, ct));
+                    items.push(InsideItem::Range(a, b));
+                }
+            }
+        }
+        self.set_loc(sp);
+        let bt = self.b.types().bits(1, false, true);
+        let v = self.b.emit(bt, Op::Inside(lv2, items));
+        self.fit(v, ty)
+    }
+
+    /// `a = b` used as an expression (and the statement form, with the value dropped).
+    pub(crate) fn assign_expr(&mut self, e: Expression<'d>, ty: TypeId) -> ValueId {
+        let sp = e.source_range();
+        let ops = e.operands();
+        let (Some(&lhs), Some(&rhs)) = (ops.first(), ops.get(1)) else {
+            return self.poison(ty);
+        };
+        let Some((p, pty)) = self.place(lhs) else {
+            return self.poison(ty);
+        };
+        let compound = e.assignment_op().is_some();
+        if compound {
+            self.set_loc(sp);
+            let cur = self.b.read(p.clone(), pty);
+            self.lv_stack.push((p.clone(), pty, cur));
+        }
+        let mut val = self.expr(rhs);
+        if compound {
+            self.lv_stack.pop();
+        }
+        val = self.fit(val, pty);
+        self.set_loc(sp);
+        let nb = e.is_nonblocking() == Some(true);
+        let timing = e.assignment_timing();
+        let kind = if nb {
+            let delay = match timing {
+                None => None,
+                Some(n) => match self.delay_amount_of(n, sp) {
+                    Some(d) => Some(d),
+                    None => return val,
+                },
+            };
+            WriteKind::NonBlocking { delay }
+        } else {
+            if let Some(n) = timing {
+                // `a = #d b;`: evaluate, wait, then write.
+                if let Some(d) = self.delay_amount_of(n, sp) {
+                    let resume = self.b.new_block();
+                    self.b.delay(d, resume);
+                    self.b.switch_to(resume);
+                }
+            }
+            WriteKind::Blocking
+        };
+        self.b.write(p, val, kind);
+        val
+    }
+
+    // ---- calls ---------------------------------------------------------------------------------
+
+    fn call(&mut self, e: Expression<'d>, ty: TypeId) -> ValueId {
+        let sp = e.source_range();
+        if e.is_system_call() == Some(true) {
+            return self.system_call(e, ty);
+        }
+        let Some(sub) = e.call_subroutine() else {
+            self.unsup(sp, "call");
+            return self.poison(ty);
+        };
+        let Some(&fid) = self.cx.info().funcs.get(&sub.id()) else {
+            self.unsup(
+                sp,
+                &format!(
+                    "call of '{}' (package, class or hierarchical subroutine)",
+                    sub.name()
+                ),
+            );
+            return self.poison(ty);
+        };
+        let formals: Vec<Symbol<'d>> = sub.subroutine_arguments().collect();
+        let actuals = e.operands();
+        let mut args = Vec::new();
+        for (i, a) in actuals.iter().enumerate() {
+            let dir = formals.get(i).map_or(sv_lang::ArgumentDirection::In, |f| {
+                f.formal_argument_direction()
+            });
+            if dir == sv_lang::ArgumentDirection::In {
+                let v = self.expr(*a);
+                args.push(Arg::Val(v));
+            } else {
+                match self.place(*a) {
+                    Some((p, _)) => args.push(Arg::Place(p)),
+                    None => return self.poison(ty),
+                }
+            }
+        }
+        self.set_loc(sp);
+        self.b.emit(
+            ty,
+            Op::Call {
+                callee: Callee::Func(fid),
+                args,
+            },
+        )
+    }
+}

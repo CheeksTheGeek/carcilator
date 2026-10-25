@@ -1,0 +1,8 @@
+t=1 n=0
+t=5 n=0
+t=10 n=1
+t=13 ab=10
+t=17 ab=11
+t=20 n=2
+t=40 n=4
+- delays_and_events.sv:19: Verilog $finish

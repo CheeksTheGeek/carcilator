@@ -1,0 +1,374 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Statement lowering.
+//!
+//! Each statement appends to the builder's current block; control flow creates blocks. After a
+//! terminating statement (`return`, `break`, `continue`) lowering continues in a fresh block that
+//! nothing jumps to, so later statements never overwrite a terminator.
+
+use crate::expr::Lower;
+use carc_ir::{
+    BinOp, CaseItem, CaseLabel, CaseMode, Const, Place, Terminator, UniqPrio, ValueId, WriteKind,
+};
+use sv_lang::{CaseStatementCondition, Expression, Statement, UniquePriorityCheck};
+use sv_lang_kinds::{
+    ExpressionKind as EK, StatementKind as SK, SymbolKind as YK, TimingControlKind as TK,
+};
+
+impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
+    /// `assign lhs = rhs;`
+    pub(crate) fn cont_assign(&mut self, a: Expression<'d>) {
+        if let Some(ty) = self.expr_ty(a) {
+            self.assign_expr(a, ty);
+        }
+    }
+
+    fn dead_block(&mut self) {
+        let b = self.b.new_block();
+        self.b.switch_to(b);
+    }
+
+    fn cond_of(&mut self, e: Expression<'d>) -> ValueId {
+        let v = self.expr(e);
+        self.cond_bit(v)
+    }
+
+    /// Initialise the variables declared directly in a block.
+    fn block_inits(&mut self, blk: sv_lang::Symbol<'d>) {
+        for m in blk.members() {
+            if m.kind() != YK::Variable {
+                continue;
+            }
+            let Some(init) = m.initializer() else {
+                continue;
+            };
+            if !self.inited.insert(m.id()) {
+                continue;
+            }
+            let Some((p, ty)) = self.sym_place(m, init.source_range()) else {
+                continue;
+            };
+            let v = self.expr(init);
+            let v = self.fit(v, ty);
+            self.b.write(p, v, WriteKind::Blocking);
+        }
+    }
+
+    pub(crate) fn stmt(&mut self, s: Statement<'d>) {
+        self.set_loc(s.source_range());
+        match s.kind() {
+            SK::Empty | SK::VariableDeclaration => {}
+            SK::List => {
+                for c in s.statements() {
+                    self.stmt(c);
+                }
+            }
+            SK::Block => {
+                if let Some(k) = s.block_kind()
+                    && k != sv_lang::StatementBlockKind::Sequential
+                {
+                    self.unsup(s.source_range(), "fork/join");
+                    return;
+                }
+                if let Some(blk) = s.block_symbol() {
+                    self.block_inits(blk);
+                }
+                for c in s.statements() {
+                    self.stmt(c);
+                }
+            }
+            SK::ExpressionStatement => {
+                if let Some(e) = s.expr() {
+                    self.expr(e);
+                }
+            }
+            SK::Conditional => self.conditional(s),
+            SK::Case => self.case(s),
+            SK::ForLoop => self.for_loop(s),
+            SK::WhileLoop => {
+                let (Some(c), Some(body)) = (s.condition(), s.body()) else {
+                    return;
+                };
+                self.loop_shape(Some(c), None, body, false, None);
+            }
+            SK::DoWhileLoop => {
+                let (Some(c), Some(body)) = (s.condition(), s.body()) else {
+                    return;
+                };
+                self.loop_shape(Some(c), None, body, true, None);
+            }
+            SK::ForeverLoop => {
+                let Some(body) = s.body() else { return };
+                self.loop_shape(None, None, body, false, None);
+            }
+            SK::RepeatLoop => self.repeat(s),
+            SK::Return => {
+                if let (Some(e), Some((l, t))) = (s.expr(), self.ret) {
+                    let v = self.expr(e);
+                    let v = self.fit(v, t);
+                    self.b.write(Place::Local(l), v, WriteKind::Blocking);
+                } else if let Some(e) = s.expr() {
+                    self.expr(e);
+                }
+                if let Some(x) = self.exit_blk {
+                    self.b.jump(x);
+                } else {
+                    self.b.ret(None);
+                }
+                self.dead_block();
+            }
+            SK::Break => {
+                if let Some(&(brk, _)) = self.loops.last() {
+                    self.b.jump(brk);
+                } else {
+                    self.unsup(s.source_range(), "break outside a loop");
+                }
+                self.dead_block();
+            }
+            SK::Continue => {
+                if let Some(&(_, cont)) = self.loops.last() {
+                    self.b.jump(cont);
+                } else {
+                    self.unsup(s.source_range(), "continue outside a loop");
+                }
+                self.dead_block();
+            }
+            SK::Timed => self.timed(s),
+            k => self.unsup(s.source_range(), &format!("{k:?} statement")),
+        }
+    }
+
+    fn timed(&mut self, s: Statement<'d>) {
+        let sp = s.source_range();
+        let (Some(tc), Some(inner)) = (s.timing_control(), s.body()) else {
+            self.unsup(sp, "timing control");
+            return;
+        };
+        match tc.kind() {
+            TK::Delay => {
+                let ch = tc.children();
+                let Some(e) = ch.first().and_then(|c| c.as_expression()) else {
+                    self.unsup(sp, "delay without an amount");
+                    return;
+                };
+                let amt = self.delay_value(e);
+                let resume = self.b.new_block();
+                self.set_loc(sp);
+                self.b.delay(amt, resume);
+                self.b.switch_to(resume);
+            }
+            TK::SignalEvent | TK::EventList => {
+                let Some(ev) = self.event_expr(tc, sp) else {
+                    return;
+                };
+                let resume = self.b.new_block();
+                self.set_loc(sp);
+                self.b.wait(ev, resume);
+                self.b.switch_to(resume);
+            }
+            _ => {
+                self.unsup(sp, "this timing control");
+                return;
+            }
+        }
+        self.stmt(inner);
+    }
+
+    fn conditional(&mut self, s: Statement<'d>) {
+        let conds = s.conditions();
+        if conds.len() != 1 {
+            self.unsup(s.source_range(), "pattern-matching if");
+            return;
+        }
+        let c = self.cond_of(conds[0].expr());
+        let (tb, join) = (self.b.new_block(), self.b.new_block());
+        let eb = if s.else_branch().is_some() {
+            self.b.new_block()
+        } else {
+            join
+        };
+        self.set_loc(s.source_range());
+        self.b.branch(c, tb, eb);
+        self.b.switch_to(tb);
+        if let Some(t) = s.then_branch() {
+            self.stmt(t);
+        }
+        self.b.jump(join);
+        if let Some(e) = s.else_branch() {
+            self.b.switch_to(eb);
+            self.stmt(e);
+            self.b.jump(join);
+        }
+        self.b.switch_to(join);
+    }
+
+    fn case(&mut self, s: Statement<'d>) {
+        let sp = s.source_range();
+        let Some(subj) = s.expr() else { return };
+        let mode = match s.case_condition() {
+            Some(CaseStatementCondition::WildcardXOrZ) => CaseMode::CaseX,
+            Some(CaseStatementCondition::WildcardJustZ) => CaseMode::CaseZ,
+            Some(CaseStatementCondition::Inside) => CaseMode::Inside,
+            _ => CaseMode::Case,
+        };
+        let check = match s.check() {
+            Some(UniquePriorityCheck::Unique) => UniqPrio::Unique,
+            Some(UniquePriorityCheck::Unique0) => UniqPrio::Unique0,
+            Some(UniquePriorityCheck::Priority) => UniqPrio::Priority,
+            _ => UniqPrio::None,
+        };
+        let sv = self.expr(subj);
+        if self.bi(sv).is_none() {
+            self.unsup(sp, "case on a non-integral value");
+            return;
+        }
+        let join = self.b.new_block();
+        let mut cases = Vec::new();
+        let mut arms = Vec::new();
+        for it in s.case_items() {
+            let mut items = Vec::new();
+            for e in it.expressions() {
+                if e.kind() == EK::ValueRange {
+                    let ops = e.operands();
+                    if ops.len() == 2 {
+                        let (a, b) = (self.expr(ops[0]), self.expr(ops[1]));
+                        items.push(CaseItem::Range(a, b));
+                        continue;
+                    }
+                    self.unsup(e.source_range(), "case range form");
+                    return;
+                }
+                let v = self.expr(e);
+                items.push(CaseItem::Value(v));
+            }
+            let blk = self.b.new_block();
+            cases.push((CaseLabel { items }, blk));
+            arms.push((blk, it.stmt()));
+        }
+        let default = match s.default_case() {
+            Some(_) => self.b.new_block(),
+            None => join,
+        };
+        self.set_loc(sp);
+        self.b.terminate(Terminator::Switch {
+            value: sv,
+            cases,
+            default,
+            mode,
+            check,
+        });
+        for (blk, st) in arms {
+            self.b.switch_to(blk);
+            self.stmt(st);
+            self.b.jump(join);
+        }
+        if let Some(d) = s.default_case() {
+            self.b.switch_to(default);
+            self.stmt(d);
+            self.b.jump(join);
+        }
+        self.b.switch_to(join);
+    }
+
+    /// Shared while/do-while/for/forever shape.
+    fn loop_shape(
+        &mut self,
+        cond: Option<Expression<'d>>,
+        steps: Option<Vec<Expression<'d>>>,
+        body: Statement<'d>,
+        do_while: bool,
+        counter: Option<(carc_ir::LocalId, carc_ir::TypeId)>,
+    ) {
+        let cond_blk = self.b.new_block();
+        let body_blk = self.b.new_block();
+        let step_blk = self.b.new_block();
+        let exit = self.b.new_block();
+        self.b.jump(if do_while { body_blk } else { cond_blk });
+        self.b.switch_to(cond_blk);
+        if let Some((l, t)) = counter {
+            let cur = self.b.read(Place::Local(l), t);
+            let zero = self.b.konst(t, Const::sint(64, 0));
+            let c = self.b.bin(BinOp::Gt, cur, zero);
+            self.b.branch(c, body_blk, exit);
+        } else if let Some(c) = cond {
+            let cv = self.cond_of(c);
+            self.b.branch(cv, body_blk, exit);
+        } else {
+            self.b.jump(body_blk);
+        }
+        self.b.switch_to(body_blk);
+        self.loops.push((exit, step_blk));
+        self.stmt(body);
+        self.loops.pop();
+        self.b.jump(step_blk);
+        self.b.switch_to(step_blk);
+        if let Some(steps) = steps {
+            for e in steps {
+                self.expr(e);
+            }
+        }
+        if let Some((l, t)) = counter {
+            let cur = self.b.read(Place::Local(l), t);
+            let one = self.b.konst(t, Const::sint(64, 1));
+            let n = self.b.bin(BinOp::Sub, cur, one);
+            self.b.write(Place::Local(l), n, WriteKind::Blocking);
+        }
+        if do_while {
+            // do-while tests after the body.
+            if let Some(c) = cond {
+                let cv = self.cond_of(c);
+                self.b.branch(cv, body_blk, exit);
+            } else {
+                self.b.jump(exit);
+            }
+        } else {
+            self.b.jump(cond_blk);
+        }
+        self.b.switch_to(exit);
+    }
+
+    fn for_loop(&mut self, s: Statement<'d>) {
+        let vars = s.for_loop_vars();
+        if !vars.is_empty() {
+            for v in vars {
+                if let Some(init) = v.initializer()
+                    && let Some((p, ty)) = self.sym_place(v, init.source_range())
+                {
+                    self.inited.insert(v.id());
+                    let val = self.expr(init);
+                    let val = self.fit(val, ty);
+                    self.b.write(p, val, WriteKind::Blocking);
+                } else {
+                    let _ = self.sym_place(v, s.source_range());
+                }
+            }
+        } else {
+            for e in s.for_loop_initializers() {
+                self.expr(e);
+            }
+        }
+        let Some(body) = s.body() else { return };
+        self.loop_shape(s.condition(), Some(s.for_loop_steps()), body, false, None);
+    }
+
+    fn repeat(&mut self, s: Statement<'d>) {
+        let (Some(e), Some(body)) = (s.expr().or_else(|| s.condition()), s.body()) else {
+            return;
+        };
+        let t = self.b.types().bits(64, true, false);
+        let v = self.expr(e);
+        let Some(i) = self.bi(v) else {
+            self.unsup(s.source_range(), "repeat count of this type");
+            return;
+        };
+        let v = if i.four_state {
+            let two = self.b.types().bits(i.width, i.signed, false);
+            self.convert(v, two)
+        } else {
+            v
+        };
+        let v = self.convert(v, t);
+        let l = self.b.local("repeat", t);
+        self.b.write(Place::Local(l), v, WriteKind::Blocking);
+        self.loop_shape(None, None, body, false, Some((l, t)));
+    }
+}

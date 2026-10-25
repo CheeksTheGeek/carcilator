@@ -1,0 +1,24 @@
+plain text, no args
+d: 165|165|  165|165  |00165
+sd:   -5|-5|    -123456|-9876543210
+h: 1234|1234|deadbeef|deadbeef|0123456789abcdef
+h96: 111122223333444455556666|111122223333444455556666
+o: 245|11064|0004432126361152746757
+b: 101|101|10100101|00000101
+c: Hi!
+s: hello|hello|     hello|hello     |
+vs: abcde|abcde|101
+f: 3.141593|3.141593|   3.142|3.14        |3
+e: 3.141593e+00|3.141593e+00|3.14e+00|  1.2346e+12
+g: 3.14159|3.14159|3.14|1.23457e+12
+pct: 100% done
+t:                    0|0|         0
+m: display_all
+mix: 165 a5 10100101 245 hello 3.141593
+zero pad: 165 1234 10100101
+1bit: 1 1 1 1
+write no newline|second|42
+
+tail 7
+after delay: 7
+- display_all.sv:43: Verilog $finish

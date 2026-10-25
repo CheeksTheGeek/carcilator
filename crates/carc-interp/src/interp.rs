@@ -21,6 +21,10 @@ pub struct RtOptions {
     pub plusargs: Vec<String>,
     /// Abort a time step after this many thread activations (0 = default of 50 million).
     pub max_activations: u64,
+    /// Wake the processes waiting on one signal change newest-subscriber first. The LRM leaves
+    /// the order of simultaneously triggered processes open; this is the order the reference
+    /// (Verilator) produces on the eight acceptance designs, so races resolve the same way.
+    pub wake_verilator_order: bool,
 }
 
 /// How the run ended.

@@ -16,6 +16,11 @@ carc-ast.workspace = true
 carc-passes.workspace = true
 carc-sched.workspace = true
 carc-emit.workspace = true
+carc-elab.workspace = true
+carc-interp.workspace = true
+carc-ir.workspace = true
+carcilator-rt.workspace = true
+sv-lang.workspace = true
 
 [lib]
 name = "carcilator"

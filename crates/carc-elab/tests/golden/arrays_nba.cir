@@ -1,0 +1,234 @@
+design timescale=1ps/1ps
+  t0 = bits<1,u,4s>
+  t1 = bits<32,u,4s>
+  t2 = unpacked<t1,[0:7]>
+  t3 = bits<8,u,4s>
+  t4 = unpacked<t3,[0:15]>
+  t5 = unpacked<t3,[0:3]>
+  t6 = bits<4,u,4s>
+  t7 = bits<32,s,4s>
+  t8 = bits<32,s,2s>
+  t9 = bits<64,u,2s>
+  t10 = bits<64,s,2s>
+  t11 = void
+  t12 = bits<3,u,4s>
+  t13 = bits<4,u,2s>
+  t14 = bits<8,s,4s>
+  t15 = bits<1,u,2s>
+def0 arrays_nba module unit=1ps prec=1ps
+  v0 clk : t0 var(static) init=body0
+  v1 rf : t2 var(static)
+  v2 mem : t4 var(static)
+  v3 sh : t5 var(static)
+  v4 wp : t6 var(static)
+  v5 x : t3 var(static)
+  v6 y : t3 var(static)
+  v7 cyc : t7 var(static)
+  v8 k : t7 var(static)
+  p0 Always sens=none body=body1
+  p1 Always sens=explicit(posedge v0) body=body2
+  p2 Always sens=explicit(posedge v0) body=body3
+  p3 Initial sens=none body=body4
+  body0: entry=bb0
+    bb0:
+      %0 : t0 = const 1'h0
+      return %0
+  body1: entry=bb0
+    bb0:
+      %0 : t8 = const 32'sh00000005
+      %1 : t10 = sext %0
+      %2 : t9 = cast %1
+      delay %2 -> bb1
+    bb1:
+      %3 : t0 = read v0
+      %4 : t0 = not %3
+      write[blocking] v0, %4
+      return
+  body2: entry=bb0
+    bb0:
+      %0 : t6 = read v4
+      %1 : t8 = const 32'sh00000000
+      %2 : t12 = extract %0, %1, 3
+      %3 : t6 = read v4
+      %4 : t8 = const 32'sh00000000
+      %5 : t12 = extract %3, %4, 3
+      %6 : t12 = const 3'h1
+      %7 : t12 = sub %5, %6
+      %8 : t1 = read v1[%7]
+      %9 : t7 = read v7
+      %10 : t1 = cast %9
+      %11 : t1 = add %8, %10
+      write[nba] v1[%2], %11
+      %13 : t6 = read v4
+      %14 : t6 = read v4
+      %15 : t3 = read v2[%14]
+      %16 : t13 = const 4'h0
+      %17 : t6 = read v4
+      %18 : t3 = concat %16, %17
+      %19 : t3 = add %15, %18
+      %20 : t3 = const 8'h01
+      %21 : t3 = add %19, %20
+      write[nba] v2[%13], %21
+      %23 : t8 = const 32'sh00000000
+      %24 : t3 = read v5
+      write[nba] v3[%23], %24
+      %26 : t8 = const 32'sh00000001
+      %27 : t8 = const 32'sh00000000
+      %28 : t3 = read v3[%27]
+      write[nba] v3[%26], %28
+      %30 : t8 = const 32'sh00000002
+      %31 : t8 = const 32'sh00000001
+      %32 : t3 = read v3[%31]
+      write[nba] v3[%30], %32
+      %34 : t8 = const 32'sh00000003
+      %35 : t8 = const 32'sh00000002
+      %36 : t3 = read v3[%35]
+      write[nba] v3[%34], %36
+      %38 : t3 = read v5
+      %39 : t3 = const 8'h03
+      %40 : t3 = add %38, %39
+      write[nba] v5, %40
+      %42 : t6 = read v4
+      %43 : t6 = const 4'h1
+      %44 : t6 = add %42, %43
+      write[nba] v4, %44
+      %46 : t7 = read v7
+      %47 : t7 = const 32'sh00000001
+      %48 : t7 = add %46, %47
+      write[nba] v7, %48
+      return
+  body3: entry=bb0
+    bb0:
+      %0 : t3 = read v6
+      write[nba] v5, %0
+      %2 : t3 = read v5
+      write[nba] v6, %2
+      return
+  body4: entry=bb0
+    loc0 repeat : t10
+    bb0:
+      %0 : t7 = const 32'sh00000000
+      write[blocking] v8, %0
+      jump bb1
+    bb1:
+      %2 : t7 = read v8
+      %3 : t7 = const 32'sh00000008
+      %4 : t0 = lt %2, %3
+      br %4, bb2, bb4
+    bb2:
+      %5 : t7 = read v8
+      %6 : t7 = read v8
+      %7 : t7 = const 32'sh00000064
+      %8 : t7 = mul %6, %7
+      %9 : t1 = cast %8
+      write[blocking] v1[%5], %9
+      jump bb3
+    bb3:
+      %11 : t7 = read v8
+      %12 : t7 = const 32'sh00000001
+      %13 : t7 = add %11, %12
+      write[blocking] v8, %13
+      jump bb1
+    bb4:
+      %15 : t7 = const 32'sh00000000
+      write[blocking] v8, %15
+      jump bb5
+    bb5:
+      %17 : t7 = read v8
+      %18 : t7 = const 32'sh00000010
+      %19 : t0 = lt %17, %18
+      br %19, bb6, bb8
+    bb6:
+      %20 : t7 = read v8
+      %21 : t7 = read v8
+      %22 : t14 = trunc %21
+      %23 : t3 = cast %22
+      write[blocking] v2[%20], %23
+      jump bb7
+    bb7:
+      %25 : t7 = read v8
+      %26 : t7 = const 32'sh00000001
+      %27 : t7 = add %25, %26
+      write[blocking] v8, %27
+      jump bb5
+    bb8:
+      %29 : t7 = const 32'sh00000000
+      write[blocking] v8, %29
+      jump bb9
+    bb9:
+      %31 : t7 = read v8
+      %32 : t7 = const 32'sh00000004
+      %33 : t0 = lt %31, %32
+      br %33, bb10, bb12
+    bb10:
+      %34 : t7 = read v8
+      %35 : t3 = const 8'hff
+      write[blocking] v3[%34], %35
+      jump bb11
+    bb11:
+      %37 : t7 = read v8
+      %38 : t7 = const 32'sh00000001
+      %39 : t7 = add %37, %38
+      write[blocking] v8, %39
+      jump bb9
+    bb12:
+      %41 : t6 = const 4'h0
+      write[blocking] v4, %41
+      %43 : t3 = const 8'h01
+      write[blocking] v5, %43
+      %45 : t3 = const 8'h02
+      write[blocking] v6, %45
+      %47 : t7 = const 32'sh00000000
+      write[blocking] v7, %47
+      %49 : t8 = const 32'sh00000014
+      %50 : t10 = sext %49
+      write[blocking] loc0, %50
+      jump bb13
+    bb13:
+      %52 : t10 = read loc0
+      %53 : t10 = const 64'sh0000000000000000
+      %54 : t15 = gt %52, %53
+      br %54, bb14, bb16
+    bb14:
+      wait [posedge v0] -> bb17
+    bb15:
+      %81 : t10 = read loc0
+      %82 : t10 = const 64'sh0000000000000001
+      %83 : t10 = sub %81, %82
+      write[blocking] loc0, %83
+      jump bb13
+    bb16:
+      %85 : t11 = syscall finish(1)()
+      return
+    bb17:
+      %55 : t8 = const 32'sh00000001
+      %56 : t10 = sext %55
+      %57 : t9 = cast %56
+      delay %57 -> bb18
+    bb18:
+      %58 : t7 = read v7
+      %59 : t6 = read v4
+      %60 : t3 = read v5
+      %61 : t3 = read v6
+      %62 : t8 = const 32'sh00000000
+      %63 : t3 = read v3[%62]
+      %64 : t8 = const 32'sh00000001
+      %65 : t3 = read v3[%64]
+      %66 : t8 = const 32'sh00000002
+      %67 : t3 = read v3[%66]
+      %68 : t8 = const 32'sh00000003
+      %69 : t3 = read v3[%68]
+      %70 : t8 = const 32'sh00000000
+      %71 : t1 = read v1[%70]
+      %72 : t8 = const 32'sh00000001
+      %73 : t1 = read v1[%72]
+      %74 : t8 = const 32'sh00000007
+      %75 : t1 = read v1[%74]
+      %76 : t8 = const 32'sh00000000
+      %77 : t3 = read v2[%76]
+      %78 : t8 = const 32'sh0000000f
+      %79 : t3 = read v2[%78]
+      %80 : t11 = syscall display("cyc=%0d wp=%0d x=%0d y=%0d sh=%0d,%0d,%0d,%0d rf=%0d,%0d,%0d mem=%0d,%0d")(%58, %59, %60, %61, %63, %65, %67, %69, %71, %73, %75, %77, %79)
+      jump bb15
+inst0 arrays_nba : def0 parent=- children=[]
+tops [inst0]

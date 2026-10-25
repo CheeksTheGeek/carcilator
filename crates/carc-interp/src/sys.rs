@@ -42,10 +42,8 @@ impl<'d> Interp<'d> {
             cur = self.d.insts[i].parent;
         }
         parts.reverse();
-        (
-            self.d.defs[self.d.insts[inst].def].name.to_string(),
-            parts.join("."),
-        )
+        // `%m` prints the instance path alone (the reference prints no separate module name).
+        (String::new(), parts.join("."))
     }
 
     fn unit_of(&self, inst: InstId) -> i32 {

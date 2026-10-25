@@ -5,7 +5,7 @@
 //! Constructors that C++ spells `new AstX{fl, ...}` and that derive their `dtypep()`
 //! from the arguments take the [`DTypeTable`] explicitly (`v3Global.rootp()->typeTablep()`).
 
-use crate::{
+use crate::{VEdgeType,
     Ast, DTypeTable, NodeData, NodeId, NodeKind, VAccess, VBasicDTypeKwd, VNumRange, VSigning,
     Visitor,
 };
@@ -841,5 +841,254 @@ impl NodeData {
     /// Whether this payload is one of the data-type kinds.
     pub fn is_dtype(&self) -> bool {
         crate::dump::dtype_info(self).is_some()
+    }
+}
+
+// ---------------------------------------------------------------------------------
+// Tree comparison (V3Ast.cpp:1260 sameTreeIter, V3AstNodes.cpp similarDType)
+// ---------------------------------------------------------------------------------
+impl VBasicDTypeKwd {
+    /// `VBasicDTypeKwd::isSameish`.
+    pub fn is_sameish(self, other: VBasicDTypeKwd) -> bool {
+        let group = |k: VBasicDTypeKwd| -> u8 {
+            if k == VBasicDTypeKwd::LOGIC
+                || k == VBasicDTypeKwd::LOGIC2STATE
+                || k == VBasicDTypeKwd::LOGIC_IMPLICIT
+            {
+                1
+            } else if k == VBasicDTypeKwd::INTEGER || k == VBasicDTypeKwd::INTEGER2STATE {
+                2
+            } else if k == VBasicDTypeKwd::TIME || k == VBasicDTypeKwd::TIME2STATE {
+                3
+            } else {
+                0
+            }
+        };
+        match group(other) {
+            0 => self == other,
+            g => group(self) == g,
+        }
+    }
+}
+
+impl Ast {
+    /// `AstNodeDType::similarDType`. Implemented for the basic and array data types; any other
+    /// kind compares equal only when it is the same node (conservative).
+    pub fn similar_dtype(&self, a: NodeId, b: NodeId) -> bool {
+        let a = self.skip_ref_to_non_refp(a);
+        let b = self.skip_ref_to_non_refp(b);
+        if a == b {
+            return true;
+        }
+        if self.kind(a) != self.kind(b) {
+            return false;
+        }
+        match self.kind(a) {
+            NodeKind::BasicDType => {
+                let (x, y) = (self.basic_d_type_data(a), self.basic_d_type_data(b));
+                // AstBasicDType::sameNode (V3AstNodes.cpp:744)
+                if x.keyword == y.keyword && x.nrange == y.nrange && x.numeric == y.numeric {
+                    return self.same_basic_range(a, b);
+                }
+                // AstBasicDType::similarDTypeNode (V3AstNodes.cpp:751)
+                if !x.keyword.is_sameish(y.keyword) {
+                    return false;
+                }
+                if x.nrange.ranged != y.nrange.ranged {
+                    return false;
+                }
+                let elems = |r: &VNumRange| r.left.abs_diff(r.right) as i64 + 1;
+                if elems(&x.nrange) != elems(&y.nrange) {
+                    return false;
+                }
+                if x.numeric.is_signed() != y.numeric.is_signed() {
+                    return false;
+                }
+                self.same_basic_range(a, b)
+            }
+            NodeKind::PackArrayDType | NodeKind::UnpackArrayDType => {
+                self.elements_const(a) == self.elements_const(b)
+                    && match (self.sub_dtypep(a), self.sub_dtypep(b)) {
+                        (Some(s), Some(t)) => self.similar_dtype(s, t),
+                        _ => false,
+                    }
+            }
+            _ => false,
+        }
+    }
+
+    fn same_basic_range(&self, a: NodeId, b: NodeId) -> bool {
+        match (self.op1p(a), self.op1p(b)) {
+            (None, None) => true,
+            (Some(r), Some(s)) => self.same_tree(r, s),
+            _ => false,
+        }
+    }
+
+    /// `AstNode::sameNode` for the node kinds whose C++ override carries state; every other
+    /// kind uses the C++ default of `true`.
+    pub fn same_node(&self, a: NodeId, b: NodeId) -> bool {
+        match self.kind(a) {
+            NodeKind::SenItem => self.sen_item_data(a).edge_type == self.sen_item_data(b).edge_type,
+            NodeKind::VarRef => {
+                // AstVarRef::sameNode (V3AstInlines.h:199)
+                let (x, y) = (self.var_ref_data(a), self.var_ref_data(b));
+                if x.var_scopep.is_some() {
+                    x.var_scopep == y.var_scopep && x.access == y.access
+                } else {
+                    x.class_or_packagep == y.class_or_packagep
+                        && x.access == y.access
+                        && x.varp.is_some()
+                        && x.varp == y.varp
+                }
+            }
+            NodeKind::Const => self
+                .const_data(a)
+                .num
+                .is_case_eq(&self.const_data(b).num),
+            _ => true,
+        }
+    }
+
+    /// `AstNode::sameTree(node2p)` (V3Ast.cpp:1233): structural equality of the two trees
+    /// (and of their `next` lists).
+    pub fn same_tree(&self, a: NodeId, b: NodeId) -> bool {
+        self.same_tree_iter(Some(a), Some(b), false)
+    }
+
+    /// `AstNode::sameTreeIter`.
+    pub fn same_tree_iter(&self, mut n1: Option<NodeId>, mut n2: Option<NodeId>, ign_next: bool) -> bool {
+        loop {
+            let (a, b) = match (n1, n2) {
+                (None, None) => return true,
+                (Some(a), Some(b)) => (a, b),
+                _ => return false,
+            };
+            if self.kind(a) != self.kind(b) {
+                return false;
+            }
+            match (self.dtype(a), self.dtype(b)) {
+                (None, None) => {}
+                (Some(x), Some(y)) => {
+                    if !self.similar_dtype(x, y) {
+                        return false;
+                    }
+                }
+                _ => panic!("Comparison of a node with dtypep() with a node without dtypep()"),
+            }
+            if !self.same_node(a, b) {
+                return false;
+            }
+            for n in 1..=4 {
+                if !self.same_tree_iter(self.op(a, n), self.op(b, n), false) {
+                    return false;
+                }
+            }
+            if ign_next {
+                return true;
+            }
+            n1 = self.next(a);
+            n2 = self.next(b);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------
+// AstSenItem / AstSenTree / AstActive helpers (V3AstNodeOther.h, V3AstNodes.cpp:3872)
+// ---------------------------------------------------------------------------------
+impl VEdgeType {
+    /// `VEdgeType::clockedStmt`.
+    pub fn clocked_stmt(self) -> bool {
+        self.0 <= VEdgeType::INITIAL_NBA.0
+    }
+    /// `VEdgeType::anEdge`.
+    pub fn an_edge(self) -> bool {
+        self == VEdgeType::BOTHEDGE || self == VEdgeType::POSEDGE || self == VEdgeType::NEGEDGE
+    }
+}
+
+impl Ast {
+    /// `AstSenItem::isClocked()`.
+    pub fn sen_item_is_clocked(&self, id: NodeId) -> bool {
+        self.sen_item_data(id).edge_type.clocked_stmt()
+    }
+    /// `AstSenItem::isComboOrStar()`.
+    pub fn sen_item_is_combo_or_star(&self, id: NodeId) -> bool {
+        let e = self.sen_item_data(id).edge_type;
+        e == VEdgeType::COMBO || e == VEdgeType::COMBO_STAR
+    }
+    /// `AstSenItem::isInitial()`.
+    pub fn sen_item_is_initial(&self, id: NodeId) -> bool {
+        self.sen_item_data(id).edge_type == VEdgeType::INITIAL
+    }
+    /// `AstSenItem::isNever()`.
+    pub fn sen_item_is_never(&self, id: NodeId) -> bool {
+        self.sen_item_data(id).edge_type == VEdgeType::NEVER
+    }
+
+    fn sen_tree_any(&self, id: NodeId, f: impl Fn(&Ast, NodeId) -> bool) -> bool {
+        let mut p = Some(self.op1p(id).expect("SENTREE without any SENITEMs under it"));
+        while let Some(s) = p {
+            if f(self, s) {
+                return true;
+            }
+            p = self.next(s);
+        }
+        false
+    }
+    /// `AstSenTree::hasClocked`.
+    pub fn sen_tree_has_clocked(&self, id: NodeId) -> bool {
+        self.sen_tree_any(id, |a, s| a.sen_item_is_clocked(s))
+    }
+    /// `AstSenTree::hasCombo`.
+    pub fn sen_tree_has_combo(&self, id: NodeId) -> bool {
+        self.sen_tree_any(id, |a, s| a.sen_item_is_combo_or_star(s))
+    }
+    /// `AstSenTree::hasInitial`.
+    pub fn sen_tree_has_initial(&self, id: NodeId) -> bool {
+        self.sen_tree_any(id, |a, s| a.sen_item_is_initial(s))
+    }
+    /// `AstSenTree::hasEdge`.
+    pub fn sen_tree_has_edge(&self, id: NodeId) -> bool {
+        self.sen_tree_any(id, |a, s| a.sen_item_data(s).edge_type.an_edge())
+    }
+
+    /// `new AstSenItem{fl, edgeType}` for the `Combo`/`Initial`/... tag constructors.
+    pub fn new_sen_item_kind(&mut self, fl: FileLineId, edge_type: VEdgeType) -> NodeId {
+        let id = self.new_node(NodeKind::SenItem, fl);
+        self.sen_item_data_mut(id).edge_type = edge_type;
+        id
+    }
+
+    /// `new AstSenTree{fl, sensesp}`.
+    pub fn new_sen_tree(&mut self, fl: FileLineId, sensesp: NodeId) -> NodeId {
+        let id = self.new_node(NodeKind::SenTree, fl);
+        self.add_op1p(id, sensesp);
+        id
+    }
+
+    /// `new AstActive{fl, name, sentreep}`.
+    pub fn new_active(&mut self, fl: FileLineId, name: &str, sentreep: NodeId) -> NodeId {
+        let id = self.new_node(NodeKind::Active, fl);
+        self.active_data_mut(id).name = name.to_string();
+        self.active_data_mut(id).sentreep = Some(sentreep);
+        id
+    }
+
+    /// `AstNode::forall` over `VarRef` nodes of a subtree: true when `f` holds for all.
+    pub fn forall_var_refs(&self, nodep: NodeId, f: &mut dyn FnMut(&Ast, NodeId) -> bool) -> bool {
+        if self.kind(nodep) == NodeKind::VarRef && !f(self, nodep) {
+            return false;
+        }
+        for n in 1..=4 {
+            let mut c = self.op(nodep, n);
+            while let Some(x) = c {
+                if !self.forall_var_refs(x, f) {
+                    return false;
+                }
+                c = self.next(x);
+            }
+        }
+        true
     }
 }

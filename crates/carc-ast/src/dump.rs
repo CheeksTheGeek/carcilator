@@ -941,6 +941,12 @@ impl Ast {
                     s.push_str(" [fromProperty]");
                 }
             }
+            NodeData::Sampled(d) => {
+                // AstSampled::dump (V3AstNodes.cpp:3754)
+                if d.internal {
+                    s.push_str(" [INTERNAL]");
+                }
+            }
             NodeData::Loop(d) => {
                 if d.unroll == VOptionBool::TRUE {
                     s.push_str(" [unrollfull]");

@@ -221,7 +221,10 @@ impl Ast {
         match &self.data[id.index()] {
             NodeData::CoverOtherDecl(d) => d.per_instance,
             NodeData::CoverToggleDecl(d) => d.per_instance,
-            o => panic!("node_cover_decl_per_instance on non-AstNodeCoverDecl {:?}", o.kind()),
+            o => panic!(
+                "node_cover_decl_per_instance on non-AstNodeCoverDecl {:?}",
+                o.kind()
+            ),
         }
     }
     /// `AstNodeCoverDecl::hier()`
@@ -229,7 +232,10 @@ impl Ast {
         match &self.data[id.index()] {
             NodeData::CoverOtherDecl(d) => &d.hier,
             NodeData::CoverToggleDecl(d) => &d.hier,
-            o => panic!("node_cover_decl_hier on non-AstNodeCoverDecl {:?}", o.kind()),
+            o => panic!(
+                "node_cover_decl_hier on non-AstNodeCoverDecl {:?}",
+                o.kind()
+            ),
         }
     }
     /// `AstNodeCoverDecl::hier(const string&)`
@@ -237,7 +243,26 @@ impl Ast {
         match &mut self.data[id.index()] {
             NodeData::CoverOtherDecl(d) => d.hier = hier,
             NodeData::CoverToggleDecl(d) => d.hier = hier,
-            o => panic!("set_node_cover_decl_hier on non-AstNodeCoverDecl {:?}", o.kind()),
+            o => panic!(
+                "set_node_cover_decl_hier on non-AstNodeCoverDecl {:?}",
+                o.kind()
+            ),
+        }
+    }
+}
+
+impl Ast {
+    /// `AstNodeModule::origName()`
+    pub fn node_module_orig_name(&self, id: NodeId) -> &str {
+        match &self.data[id.index()] {
+            NodeData::Class(d) => &d.orig_name,
+            NodeData::ClassPackage(d) => &d.orig_name,
+            NodeData::Iface(d) => &d.orig_name,
+            NodeData::Module(d) => &d.orig_name,
+            NodeData::NotFoundModule(d) => &d.orig_name,
+            NodeData::Package(d) => &d.orig_name,
+            NodeData::Primitive(d) => &d.orig_name,
+            o => panic!("node_module_orig_name on non-AstNodeModule {:?}", o.kind()),
         }
     }
 }

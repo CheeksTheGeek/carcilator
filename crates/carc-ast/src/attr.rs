@@ -11,8 +11,7 @@
 use crate::data::{
     VAccess, VAlwaysKwd, VBaseOverride, VBoolOrUnknown, VBranchPred, VCStmtType, VCaseType,
     VDirection, VDisplayType, VEdgeType, VFwdType, VLifetime, VOptionBool, VPragmaType, VRandAttr,
-    VSigning,
-    VSystemCSectionType, VVarType,
+    VSigning, VSystemCSectionType, VVarType,
 };
 
 macro_rules! ordinals {

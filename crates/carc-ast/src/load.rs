@@ -894,6 +894,9 @@ impl<'a> Loader<'a> {
                 d.array_idx = idx;
                 d.modp = modp;
                 d.mod_name = mod_name;
+                // AstCell::m_trace is not dumped; the constructor default is true
+                // (V3AstNodeOther.h:756).
+                d.trace = true;
             }
             NodeKind::CExpr => {
                 let d = data_mut!(self.ast, id, CExpr);
@@ -1568,9 +1571,11 @@ impl<'a> Loader<'a> {
             d.direction = dir;
         }
         d.decl_direction = d.direction;
-        if cur.eat(" dd=") {
-            let w = cur.word();
-            let _ = w;
+        let dd_seen = cur.eat(" dd=");
+        if dd_seen {
+            cur.word();
+            // The dump prints only `direction()`, never the declared one; fixed up below once
+            // the variable type is known.
             d.decl_direction = if d.direction == VDirection::INPUT {
                 VDirection::OUTPUT
             } else {
@@ -1613,6 +1618,11 @@ impl<'a> Loader<'a> {
         cur.expect(" ")?;
         let w = cur.word();
         d.var_type = VVarType::from_ascii(w).ok_or_else(|| format!("bad var type `{w}`"))?;
+        // Compiler-made temporaries (V3Tristate `__out`/`__en`...) never set the declared
+        // direction, so it is NONE; a port declared INPUT/OUTPUT/INOUT is the other case.
+        if dd_seen && d.var_type == VVarType::MODULETEMP && d.direction != VDirection::NONE {
+            d.decl_direction = VDirection::NONE;
+        }
         Ok(())
     }
 }

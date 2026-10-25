@@ -1,0 +1,17 @@
+[package]
+name = "carc-codegen-rust"
+description = "CIR to Rust code generator: a cargo workspace of group crates plus a top crate per design"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+carc-ir = { workspace = true }
+
+[dev-dependencies]
+carc-interp = { workspace = true }
+carc-opt = { workspace = true }
+carcilator-rt = { workspace = true }

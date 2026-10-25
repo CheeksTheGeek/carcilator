@@ -30,6 +30,8 @@ carc-front = { path = "crates/carc-front" }
 carc-passes = { path = "crates/carc-passes" }
 carc-sched = { path = "crates/carc-sched" }
 carc-emit = { path = "crates/carc-emit" }
+carc-codegen-rust = { path = "crates/carc-codegen-rust" }
+carc-codegen-rt = { path = "crates/carc-codegen-rt" }
 carcilator-rt = { path = "crates/carcilator-rt" }
 carcilator-trace = { path = "crates/carcilator-trace" }
 carcilator-dpi = { path = "crates/carcilator-dpi" }

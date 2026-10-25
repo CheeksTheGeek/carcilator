@@ -31,6 +31,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "carc-codegen-rt"
+version = "0.1.0"
+dependencies = [
+ "carc-interp",
+ "carc-ir",
+ "carcilator-rt",
+]
+
+[[package]]
+name = "carc-codegen-rust"
+version = "0.1.0"
+dependencies = [
+ "carc-interp",
+ "carc-ir",
+ "carc-opt",
+ "carcilator-rt",
+]
+
+[[package]]
 name = "carc-dpi"
 version = "0.1.0"
 dependencies = [

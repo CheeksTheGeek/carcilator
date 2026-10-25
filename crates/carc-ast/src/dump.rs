@@ -298,6 +298,11 @@ impl Ast {
             NodeData::Const(d) => d.num.ascii(),
             NodeData::SFormatF(d) => d.text.clone(),
             NodeData::CMethodHard(d) => d.method.ascii().to_string(),
+            // V3AstInlines.h:197 AstVarRef::name(): the Var's name once linked
+            NodeData::VarRef(d) => match d.varp {
+                Some(v) => self.data_of(v).name().unwrap_or("").to_string(),
+                None => d.name.clone(),
+            },
             NodeData::VarScope(d) => match (d.scopep, d.varp) {
                 (Some(sc), Some(v)) => format!(
                     "{}->{}",
@@ -543,6 +548,7 @@ impl Ast {
             // AstNodeBlock::dump (:2467)
             let unnamed = match data {
                 NodeData::Begin(d) => d.unnamed,
+                NodeData::Fork(d) => d.unnamed,
                 _ => false,
             };
             if unnamed {
@@ -713,6 +719,20 @@ impl Ast {
                 if d.nrange.ranged && self.op1p(id).is_none() {
                     let _ = write!(s, " range=[{}:{}]", d.nrange.left, d.nrange.right);
                 }
+            }
+            // AstFork::dump (V3AstNodes.cpp:1866)
+            NodeData::Fork(d) => {
+                let _ = write!(s, " [{}]", d.join_type.ascii());
+                if d.immediate_start {
+                    s.push_str(" [IMMEDIATE]");
+                }
+            }
+            // AstCellInline::dump / AstCellInlineScope::dump (V3AstNodes.cpp:1016-1026)
+            NodeData::CellInline(d) => {
+                let _ = write!(s, " -> {}", d.orig_mod_name);
+            }
+            NodeData::CellInlineScope(d) => {
+                let _ = write!(s, " -> {}", d.orig_mod_name);
             }
             NodeData::Begin(d) => {
                 if d.implied {
@@ -1121,6 +1141,30 @@ impl Ast {
             }
             NodeData::SelBit(d) => {
                 let _ = write!(s, " {}", d.access.arrow());
+            }
+            // AstTime::dump / AstTimeD::dump (V3AstNodes.cpp:3983-3994)
+            NodeData::Time(d) => {
+                let _ = write!(s, " {}", d.timeunit.ascii());
+            }
+            NodeData::TimeD(d) => {
+                let _ = write!(s, " {}", d.timeunit.ascii());
+            }
+            // AstScopeName::dump (V3AstNodes.cpp:3806)
+            NodeData::ScopeName(d) => {
+                if d.dpi_export {
+                    s.push_str(" [DPIEX]");
+                }
+                if d.for_format {
+                    s.push_str(" [FMT]");
+                }
+                if d.self_relative {
+                    s.push_str(" [SELFREL]");
+                }
+                let _ = write!(
+                    s,
+                    " scopeAttr=\"{}\" scopeEntr=\"{}\"",
+                    d.scope_attr, d.scope_entr
+                );
             }
             NodeData::SenItem(d) => {
                 let _ = write!(s, " [{}]", d.edge_type.ascii());

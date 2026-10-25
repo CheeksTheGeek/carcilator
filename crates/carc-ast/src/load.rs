@@ -688,11 +688,12 @@ impl<'a> Loader<'a> {
                 _ => {}
             }
         }
-        if let (true, NodeData::Begin(d)) = (
-            kind.is_node_block() && cur.eat(" [UNNAMED]"),
-            &mut self.ast.data[id.index()],
-        ) {
-            d.unnamed = true;
+        if kind.is_node_block() && cur.eat(" [UNNAMED]") {
+            match &mut self.ast.data[id.index()] {
+                NodeData::Begin(d) => d.unnamed = true,
+                NodeData::Fork(d) => d.unnamed = true,
+                _ => {}
+            }
         }
         if kind.is_node_assign() && cur.eat(" [TIMING=") {
             let l = cur.until(']')?;
@@ -772,6 +773,25 @@ impl<'a> Loader<'a> {
                     let r = cur.int()? as i32;
                     cur.expect("]")?;
                     data_mut!(self.ast, id, BasicDType).nrange = VNumRange::new(l, r);
+                }
+            }
+            NodeKind::Fork => {
+                cur.expect(" [")?;
+                let w = cur.until(']')?;
+                let jt = VJoinType::from_ascii(w)
+                    .ok_or_else(|| format!("tree line {}: bad join type `{w}`", self.line))?;
+                let imm = cur.eat(" [IMMEDIATE]");
+                let d = data_mut!(self.ast, id, Fork);
+                d.join_type = jt;
+                d.immediate_start = imm;
+            }
+            NodeKind::CellInline | NodeKind::CellInlineScope => {
+                cur.expect(" -> ")?;
+                let o = cur.word().to_string();
+                if kind == NodeKind::CellInline {
+                    data_mut!(self.ast, id, CellInline).orig_mod_name = o;
+                } else {
+                    data_mut!(self.ast, id, CellInlineScope).orig_mod_name = o;
                 }
             }
             NodeKind::Begin => {
@@ -976,6 +996,32 @@ impl<'a> Loader<'a> {
                 let d = data_mut!(self.ast, id, Module);
                 flags!(cur, d; " [CHECKER]" => is_checker, " [PROGRAM]" => is_program,
                     " [HASGENERICIFACE]" => has_generic_iface);
+            }
+            NodeKind::Time | NodeKind::TimeD => {
+                cur.expect(" ")?;
+                let w = cur.word();
+                let tu = VTimescale::from_ascii(w)
+                    .ok_or_else(|| format!("tree line {}: bad timeunit `{w}`", self.line))?;
+                if kind == NodeKind::Time {
+                    data_mut!(self.ast, id, Time).timeunit = tu;
+                } else {
+                    data_mut!(self.ast, id, TimeD).timeunit = tu;
+                }
+            }
+            NodeKind::ScopeName => {
+                let dpi = cur.eat(" [DPIEX]");
+                let fmt = cur.eat(" [FMT]");
+                let selfrel = cur.eat(" [SELFREL]");
+                cur.expect(" scopeAttr=\"")?;
+                let attr = cur.until('"')?.to_string();
+                cur.expect(" scopeEntr=\"")?;
+                let entr = cur.until('"')?.to_string();
+                let d = data_mut!(self.ast, id, ScopeName);
+                d.dpi_export = dpi;
+                d.for_format = fmt;
+                d.self_relative = selfrel;
+                d.scope_attr = attr;
+                d.scope_entr = entr;
             }
             NodeKind::Netlist => {
                 let mut ts = false;

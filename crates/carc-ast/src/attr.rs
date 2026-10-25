@@ -10,7 +10,7 @@
 
 use crate::data::{
     VAccess, VAlwaysKwd, VBaseOverride, VBoolOrUnknown, VBranchPred, VCStmtType, VCaseType,
-    VDirection, VDisplayType, VEdgeType, VFwdType, VLifetime, VOptionBool, VRandAttr, VSigning,
+    VDirection, VDisplayType, VEdgeType, VFwdType, VJoinType, VLifetime, VOptionBool, VRandAttr, VSigning,
     VSystemCSectionType, VVarType,
 };
 
@@ -78,6 +78,8 @@ ordinals!(VEdgeType {
     COMBO = 7 => "COMBO", COMBO_STAR = 8 => "COMBO_STAR", HYBRID = 9 => "HYBRID",
     STATIC = 10 => "STATIC", INITIAL = 11 => "INITIAL", FINAL = 12 => "FINAL", NEVER = 13 => "NEVER"
 });
+// V3AstAttr.h:1862
+ordinals!(VJoinType { JOIN = 0 => "JOIN", JOIN_ANY = 1 => "JOIN_ANY", JOIN_NONE = 2 => "JOIN_NONE" });
 // V3AstAttr.h:1898
 ordinals!(VLifetime {
     NONE = 0 => "NONE", AUTOMATIC_EXPLICIT = 1 => "VAUTOM", AUTOMATIC_IMPLICIT = 2 => "VAUTOMI",

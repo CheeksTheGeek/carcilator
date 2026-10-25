@@ -195,6 +195,83 @@ pub(crate) fn dpi_header(prefix: &str, d: &Design) -> String {
     s
 }
 
+/// Signature element for [`carc_dpi::carc_dpi_export`] (see `carc-dpi/src/export.rs`).
+fn sig_elem(c: DpiC, width: u32) -> Option<String> {
+    Some(match c {
+        DpiC::Int { bits, unsigned } => format!("{}{bits}", if unsigned { 'u' } else { 'n' }),
+        DpiC::Bit => "T1".to_owned(),
+        DpiC::Logic => "G1".to_owned(),
+        DpiC::BitVec => format!("V{width}"),
+        DpiC::LogicVec => format!("L{width}"),
+        DpiC::Real => "r64".to_owned(),
+        DpiC::ShortReal => "f32".to_owned(),
+        DpiC::Str => "s0".to_owned(),
+        DpiC::Chandle => "c64".to_owned(),
+        DpiC::Void | DpiC::Other => return None,
+    })
+}
+
+/// C definitions of every `export "DPI-C"` function: each packs its arguments' addresses and calls
+/// `carc_dpi_export`, which runs the SystemVerilog subroutine in the interpreter.
+pub(crate) fn export_stubs(prefix: &str, d: &Design) -> String {
+    let mut s = format!(
+        "#include \"{prefix}__Dpi.h\"\nextern void carc_dpi_export(const char*, const char*, void* const*, void*);\n"
+    );
+    let mut done = std::collections::BTreeSet::new();
+    for e in &d.exports {
+        let name = e.c_name.as_str();
+        if !done.insert(name.to_owned()) {
+            continue;
+        }
+        let mut sig = Vec::new();
+        let mut params = Vec::new();
+        let mut addrs = Vec::new();
+        let mut ok = true;
+        for (i, c) in e.arg_c.iter().enumerate() {
+            let dir = e.dirs.get(i).copied().unwrap_or(ArgDir::Input);
+            let w = e.arg_w.get(i).copied().unwrap_or(0);
+            let Some(el) = sig_elem(*c, w) else {
+                ok = false;
+                break;
+            };
+            let d = match dir {
+                ArgDir::Input => 'i',
+                ArgDir::Output => 'o',
+                _ => 'x',
+            };
+            sig.push(format!("{el}{d}"));
+            let n = format!("x{i}");
+            let ptr = matches!(dir, ArgDir::Output | ArgDir::Inout)
+                || (matches!(c, DpiC::BitVec | DpiC::LogicVec));
+            addrs.push(if ptr { format!("(void*){n}") } else { format!("(void*)&{n}") });
+            params.push(format!("{} {n}", arg_c(*c, dir)));
+        }
+        if !ok {
+            continue;
+        }
+        let void = matches!(e.ret_c, DpiC::Void | DpiC::Other);
+        s.push_str(&format!(
+            "{} {name}({}) {{\n  void* a[] = {{{}0}};\n",
+            base_c(e.ret_c),
+            if params.is_empty() { "void".to_owned() } else { params.join(", ") },
+            addrs.iter().map(|a| format!("{a}, ")).collect::<String>(),
+        ));
+        if !void {
+            s.push_str(&format!("  {} r;\n", base_c(e.ret_c)));
+        }
+        s.push_str(&format!(
+            "  carc_dpi_export(\"{name}\", \"{}\", a, {});\n",
+            sig.join(","),
+            if void { "0" } else { "&r" }
+        ));
+        if !void {
+            s.push_str("  return r;\n");
+        }
+        s.push_str("}\n");
+    }
+    s
+}
+
 const SVDPI_H: &str = include_str!("../../carcilator-dpi/include/svdpi.h");
 
 fn run_cc(cmd: &mut Command, what: &str) -> Result<(), String> {
@@ -241,6 +318,12 @@ pub(crate) fn prepare(
     for f in &opts.cflags_passthrough {
         defs.extend(f.split_whitespace().map(str::to_owned));
     }
+    let inc = opts.string("compiler-include");
+    if !inc.is_empty() {
+        let p = resolve(opts, inc);
+        let p = std::fs::canonicalize(&p).map_or(p, |a| a.display().to_string());
+        defs.extend(["-include".to_owned(), p]);
+    }
     let mut objs = Vec::new();
     for (i, src) in libs.iter().enumerate() {
         let c_lang = Path::new(src).extension().is_some_and(|e| e == "c");
@@ -255,12 +338,27 @@ pub(crate) fn prepare(
         run_cc(&mut cc, src)?;
         objs.push(o);
     }
+    if !d.exports.is_empty() {
+        let c = mdir_abs.join(format!("{prefix}__dpi_exports.c"));
+        std::fs::write(&c, export_stubs(prefix, d))
+            .map_err(|e| format!("%Error: Can't write {}: {e}", c.display()))?;
+        let o = mdir_abs.join(format!("{prefix}__dpi_exports.o"));
+        let mut cc = Command::new("cc");
+        cc.args(["-c", "-fPIC", "-w", "-I"]).arg(&mdir_abs).arg(&c).arg("-o").arg(&o);
+        run_cc(&mut cc, "the DPI export stubs")?;
+        objs.push(o);
+    }
     let so = mdir_abs.join(format!("{prefix}__dpi.so"));
     let mut ld = Command::new("c++");
     ld.args(["-shared", "-fPIC", "-o"]).arg(&so).args(&objs);
+    // A library named on the command line is wanted even if no object here refers to it.
+    ld.arg("-Wl,--no-as-needed");
     for f in &opts.ld_lib_files {
         let p = resolve(opts, f);
         let p = std::fs::canonicalize(&p).map_or(p, |a| a.display().to_string());
+        if let Some(dir) = Path::new(&p).parent().filter(|_| p.ends_with(".so")) {
+            ld.arg(format!("-Wl,-rpath,{}", dir.display()));
+        }
         if p.ends_with(".a") {
             ld.args(["-Wl,--whole-archive", &p, "-Wl,--no-whole-archive"]);
         } else {

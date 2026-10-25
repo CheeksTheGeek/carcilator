@@ -12,6 +12,9 @@
 //! `DpiExports` is available to hosts written in Rust.
 #![allow(unsafe_code)]
 
+mod export;
+pub use export::carc_dpi_export;
+
 use carc_interp::{DpiArg, DpiExports, DpiHost, DpiSig};
 use carc_ir::ArgDir;
 use std::collections::HashMap;
@@ -232,9 +235,10 @@ impl DpiHost for CHost {
         name: &str,
         sig: &DpiSig,
         args: &mut [DpiArg],
-        _exports: &mut dyn DpiExports,
+        exports: &mut dyn DpiExports,
     ) -> Result<Option<DpiArg>, String> {
         let f = self.sym(name)?;
+        let _parked = export::Parked::new(exports);
         let mut ints: Vec<i64> = Vec::new();
         let mut fps: Vec<f64> = Vec::new();
         // by-pointer storage and CStrings must outlive the call
@@ -303,6 +307,9 @@ impl DpiHost for CHost {
                 );
                 raw_f = 0.0;
             }
+        }
+        if let Some(e) = export::take_error() {
+            return Err(e);
         }
         for (k, b) in &bufs {
             if sig.dirs.get(*k).copied().unwrap_or(ArgDir::Input) != ArgDir::Input {

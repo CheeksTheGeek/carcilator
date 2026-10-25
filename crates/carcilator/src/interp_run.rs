@@ -414,6 +414,7 @@ pub fn main_interp(
 pub fn main_run(args: &[String]) -> i32 {
     // Keep the svdpi.h C ABI linked and exported for dlopen'ed user DPI libraries.
     std::hint::black_box(carcilator_dpi::force_link());
+    std::hint::black_box(carc_dpi::carc_dpi_export as *const () as usize);
     let mut rest = &args[1..];
     let mut cwd = None;
     let mut driver = None;

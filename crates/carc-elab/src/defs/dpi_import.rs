@@ -314,23 +314,6 @@ impl<'d> P1<'d> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::parse_header;
-
-    #[test]
-    fn c_name_and_qualifiers() {
-        let h = parse_header("import \"DPI-C\" context c_f = function int f(input int a);");
-        assert_eq!(h.c_name.as_deref(), Some("c_f"));
-        assert!(!h.pure_fn);
-        let h = parse_header("import \"DPI-C\" pure function int f(input int a);");
-        assert_eq!(h.c_name, None);
-        assert!(h.pure_fn);
-        let h = parse_header("import \"DPI-C\" g=task t();");
-        assert_eq!(h.c_name.as_deref(), Some("g"));
-    }
-}
-
 /// The C name of `export "DPI-C" [c_name =] function|task <name>;` in `text`, if present.
 fn export_c_name(text: &str, name: &str) -> Option<String> {
     let spaced = text.replace('=', " = ").replace(';', " ; ");
@@ -352,4 +335,21 @@ fn export_c_name(text: &str, name: &str) -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_header;
+
+    #[test]
+    fn c_name_and_qualifiers() {
+        let h = parse_header("import \"DPI-C\" context c_f = function int f(input int a);");
+        assert_eq!(h.c_name.as_deref(), Some("c_f"));
+        assert!(!h.pure_fn);
+        let h = parse_header("import \"DPI-C\" pure function int f(input int a);");
+        assert_eq!(h.c_name, None);
+        assert!(h.pure_fn);
+        let h = parse_header("import \"DPI-C\" g=task t();");
+        assert_eq!(h.c_name.as_deref(), Some("g"));
+    }
 }

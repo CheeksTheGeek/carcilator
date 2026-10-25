@@ -15,6 +15,7 @@ pub mod hasher;
 pub mod late_util;
 pub mod v3_branch;
 pub mod v3_cast;
+pub mod v3_common;
 pub mod v3_cctors;
 pub mod v3_const;
 pub mod v3_depth;

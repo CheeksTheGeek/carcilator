@@ -13,9 +13,10 @@
 //!
 //! The unit of analysis is the [`units::Unit`]: a process, or the implicit continuous assignment
 //! of a child's port connection. All sets are interval sets over per-variable bit spaces
-//! ([`access::AccessSet`]). Hierarchical places are resolved against the first instance of a
-//! Definition; analysis never crosses a Definition boundary except for the input-port check in
-//! [`design::PortConflict`] (see `docs/divergences.md`).
+//! ([`access::AccessSet`]). The per-Definition analyses name hierarchical places by path;
+//! [`global::GlobalView`] resolves them per instance and puts every instance's units in one
+//! storage space (cells), so drivers, conflicts and combinational loops across instances are
+//! found by the same algorithms (see its module doc for why this is a view and not flattening).
 
 pub mod access;
 pub mod activity;
@@ -25,6 +26,7 @@ pub mod design;
 pub mod domains;
 pub mod drivers;
 pub mod footprint;
+pub mod global;
 pub mod graph;
 pub mod layout;
 pub mod slots;

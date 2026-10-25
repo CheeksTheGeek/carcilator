@@ -4,7 +4,7 @@
 
 use crate::interp::Interp;
 use crate::value::Value;
-use carc_ir::{DefId, Idx, InstId};
+use carc_ir::{BodyId, DefId, Idx, InstId};
 use carc_schedule::{Placement, Schedule};
 
 impl<'d> Interp<'d> {
@@ -14,6 +14,13 @@ impl<'d> Interp<'d> {
     pub fn with_schedule(mut self, schedule: Schedule) -> Self {
         self.schedule = Some(schedule);
         self
+    }
+
+    /// The interpreter's storage cell of every variable: `(per instance, per package)`, indexed
+    /// `[inst][var]` / `[pkg][var]`. The scheduler's cell numbering (`carc_analyze::global`) must
+    /// equal it; tests assert that.
+    pub fn cell_tables(&self) -> (&[Vec<usize>], &[Vec<usize>]) {
+        (&self.inst_cells, &self.pkg_cells)
     }
 
     /// Every variable of every instance and package as `(name, value)`, in design order. Used by
@@ -43,20 +50,29 @@ impl<'d> Interp<'d> {
         out
     }
 
-    /// Schedule position of a process, if it is statically scheduled as comb or clocked logic.
+    /// Schedule position of a process or port connection of an instance, if it is statically
+    /// scheduled as comb or clocked logic. `key.1` is a process index, or, past the
+    /// Definition's processes, the connection body's index after them (see `spawn_all`).
     pub(crate) fn static_key(
         &self,
         def: DefId,
         key: Option<(InstId, usize)>,
     ) -> Option<(u8, u32, u32, u32)> {
         let (inst, pi) = key?;
-        let ds = self.schedule.as_ref()?.defs.get(def)?;
-        let u = (*ds.proc_unit.get(pi)?)?;
+        let sched = self.schedule.as_ref()?;
+        let ds = sched.defs.get(def)?;
+        let u = match ds.proc_unit.get(pi) {
+            Some(u) => (*u)?,
+            None => {
+                let body = BodyId::new(pi - ds.proc_unit.len());
+                ds.conn_unit.iter().find(|(b, _)| *b == body)?.1
+            }
+        };
         let ui = u.index() as u32;
         let ii = inst.index() as u32;
-        match ds.placement[u] {
-            Placement::Ico | Placement::Comb => Some((0, ds.comb_rank[u], ui, ii)),
-            Placement::Clocked(g) => Some((1, g as u32, ui, ii)),
+        match sched.placement(inst, u) {
+            Placement::Ico | Placement::Comb => Some((0, sched.comb_rank(inst, u), ui, ii)),
+            Placement::Clocked(g) => Some((1, *g as u32, ui, ii)),
             _ => None,
         }
     }

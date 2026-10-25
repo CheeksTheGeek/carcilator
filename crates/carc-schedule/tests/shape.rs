@@ -2,10 +2,8 @@
 //! Schedule-shape tests: what the scheduler decides, on small Builder designs.
 mod common;
 use carc_analyze::UnitId;
-use carc_ir::Edge;
-use carc_schedule::{
-    CombStep, DefSchedule, DynReason, Placement, SchedOptions, Schedule, schedule,
-};
+use carc_ir::{Edge, Idx, InstId};
+use carc_schedule::{CombStep, DynReason, Placement, SchedOptions, Schedule, UnitRef, schedule};
 use common::*;
 
 struct Sh {
@@ -20,18 +18,24 @@ impl Sh {
         let (a, s) = sched_of(&b.d);
         Sh { b, a, s }
     }
-    fn ds(&self) -> &DefSchedule {
-        &self.s.defs[self.b.def]
+    fn ds(&self) -> &Schedule {
+        &self.s
+    }
+    fn r(&self, n: usize) -> UnitRef {
+        UnitRef {
+            inst: InstId::new(0),
+            unit: self.u(n),
+        }
     }
     fn u(&self, n: usize) -> UnitId {
         unit_of(&self.a, &self.b, n)
     }
     fn place(&self, n: usize) -> Placement {
-        self.ds().placement[self.u(n)].clone()
+        self.s.placement(InstId::new(0), self.u(n)).clone()
     }
     /// Position of process `n` in the flattened `ico` + `comb` order.
     fn pos(&self, n: usize) -> usize {
-        let u = self.u(n);
+        let u = self.r(n);
         self.ds()
             .ico
             .iter()
@@ -41,7 +45,7 @@ impl Sh {
     }
     fn reasons(&self, n: usize) -> Vec<DynReason> {
         self.ds()
-            .reasons(self.u(n))
+            .reasons(InstId::new(0), self.u(n))
             .map(<[_]>::to_vec)
             .unwrap_or_default()
     }
@@ -86,7 +90,7 @@ fn register_then_comb_runs_after_nba() {
     };
     assert_eq!(g1, g2);
     let g = &sh.ds().clocked[g1];
-    assert_eq!(g.units, vec![sh.u(ff), sh.u(ff2)]);
+    assert_eq!(g.units, vec![sh.r(ff), sh.r(ff2)]);
     assert_eq!(g.triggers.len(), 1);
     // q and r are the buffered (shadowed) storage
     assert_eq!(g.nba_slots.len(), 2);
@@ -208,8 +212,8 @@ fn comb_loop_becomes_settle_loop() {
     let CombStep::Loop(us) = steps[0] else {
         panic!("loop must come first: {steps:?}")
     };
-    assert!(us.contains(&sh.u(pp)) && us.contains(&sh.u(pq)) && us.len() == 2);
-    assert_eq!(steps[1], &CombStep::Unit(sh.u(py)));
+    assert!(us.contains(&sh.r(pp)) && us.contains(&sh.r(pq)) && us.len() == 2);
+    assert_eq!(steps[1], &CombStep::Unit(sh.r(py)));
 }
 
 #[test]
@@ -228,10 +232,9 @@ fn comb_loop_policy_dynamic_demotes_the_loop() {
     };
     let sc = schedule(&b.d, &an, &so);
     let u = unit_of(&an, &b, pp);
-    assert_eq!(sc.defs[b.def].placement[u], Placement::Dynamic);
+    assert_eq!(*sc.placement(InstId::new(0), u), Placement::Dynamic);
     assert!(
-        sc.defs[b.def]
-            .reasons(u)
+        sc.reasons(InstId::new(0), u)
             .unwrap()
             .contains(&DynReason::LoopPolicy)
     );
@@ -327,8 +330,8 @@ fn initial_and_final_are_listed_in_order() {
     let i2 = s.proc_(P::Initial(vec![St::Blk(y, k(2))]));
     let f1 = s.proc_(P::Final(vec![St::Show("f %0d", vec![x])]));
     let sh = Sh::new(&s);
-    assert_eq!(sh.ds().initial, vec![sh.u(i1), sh.u(i2)]);
-    assert_eq!(sh.ds().finals, vec![sh.u(f1)]);
+    assert_eq!(sh.ds().initial, vec![sh.r(i1), sh.r(i2)]);
+    assert_eq!(sh.ds().finals, vec![sh.r(f1)]);
 }
 
 #[test]
@@ -454,19 +457,19 @@ fn every_unit_has_exactly_one_home() {
     s.proc_(P::Comb(vec![St::Blk(a, v(t))]));
     let sh = Sh::new(&s);
     let ds = sh.ds();
-    let mut count = vec![0usize; ds.placement.len()];
+    let mut count = vec![0usize; ds.insts[InstId::new(0)].placement.len()];
     for st in ds.ico.iter().chain(ds.comb.iter()) {
         for u in st.units() {
-            count[u.0 as usize] += 1;
+            count[u.unit.0 as usize] += 1;
         }
     }
     for g in &ds.clocked {
         for u in &g.units {
-            count[u.0 as usize] += 1;
+            count[u.unit.0 as usize] += 1;
         }
     }
     for u in ds.initial.iter().chain(ds.finals.iter()) {
-        count[u.0 as usize] += 1;
+        count[u.unit.0 as usize] += 1;
     }
     for d in &ds.dynamic {
         count[d.unit.0 as usize] += 1;

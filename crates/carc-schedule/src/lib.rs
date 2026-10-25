@@ -27,9 +27,53 @@
 //!   `Dynamic` partition) instead of rejecting or approximating it.
 //! * Trigger sampling is by `Trigger` identity per Definition (shared when the place is free of
 //!   run-time values), not Verilator's per-`AstSenTree` global dedupe.
-//! * Hierarchical designs: a Definition that is instantiated under, or instantiates, another is
-//!   left entirely `Dynamic` (reason `Hierarchy`). The analysis is per Definition; data crossing
-//!   instances is ordered by subscription. Flatten first to gain from the schedule.
+//! * Hierarchical designs are scheduled over a *whole-design view* ([`carc_analyze::global`]), not
+//!   by flattening the IR. Verilator inlines a cell's module into its parent (`V3Inline.cpp:16-26`,
+//!   decided at `:691-738`, `INLINE_MODS_SMALLER = 100` at `:41-42`) and so orders one flat
+//!   netlist; here the Definition's bodies and units stay shared and only the access sets are
+//!   renamed into per-instance storage cells, so the ordering problem is the same without the code
+//!   duplication. There is no inlining decision: every instance is always visible, and the
+//!   schedule is per `(instance, unit)` (`Schedule::insts`, `UnitRef`).
+//!
+//! # Hierarchy
+//!
+//! * The comb graph, the driver graph, trigger sharing and the closure checks run over every
+//!   instance's units, so a combinational path through a child is levelized in dependency order,
+//!   a loop that exists only across instances becomes one settle loop whose members belong to
+//!   several instances, and one Definition's unit gets its own place in the order in each
+//!   instance (`InstSchedule::{placement, comb_rank}`).
+//! * Port connections are units like any other (`Unit::origin == Conn`): they are static when
+//!   their body is, and the interpreter finds them by `(parent instance, process count + body
+//!   index)` (`DefInfo::conn_unit`).
+//! * Hierarchical places resolve per instance (aliases, `Up(n)`, child paths). A reference that
+//!   does not resolve, or that reaches differently typed storage in different instances, is
+//!   `NonLocalStorage` for the units touching it, as is package storage.
+//! * A `program` Definition keeps its units dynamic
+//!   (`DynReason::Program`, at any depth): program processes run in the Reactive region, which the static
+//!   regions do not model.
+//! * Still opaque: callees of hierarchical calls and method calls (the unit is `Incomplete`),
+//!   port-to-port summaries (every instance contributes its full nodes), and trigger sharing is
+//!   per `(edge, place, instance)` even when two instances alias one clock.
+//!
+//!
+//! # Walking the schedule (for a code generator)
+//!
+//! [`Schedule`] is plain data; one evaluation of a time step walks it as follows. A unit is always
+//! a [`UnitRef`] `(inst, unit)`: its body is `design.defs[inst's def]` (shared by all instances;
+//! `DefInfo::proc_unit` / `conn_unit` map processes and port-connection bodies to units), its
+//! storage is that instance's.
+//!
+//! * `pkg_inits`, `DefInfo::var_inits`: initial values, before anything runs.
+//! * `initial`: static `initial` bodies, in order, once.
+//! * `ico`: input-combo steps (logic fed by top-level inputs), in order, at the start of each
+//!   evaluation and after external input changes.
+//! * `triggers` sample edge/level conditions; `clocked[g]` is the group of `units` that run when
+//!   its triggers fire, in order, followed by committing `nba_slots`.
+//! * `comb`: levelized settle after the NBA commit; each [`CombStep`] is one unit or a `Loop`
+//!   (members iterated until no change, at most `converge_limit` rounds, then `DIDNOTCONVERGE`).
+//!   `InstSchedule::{placement, comb_rank}` give each unit's place per instance.
+//! * `finals`: static `final` bodies at the end.
+//! * `dynamic`: everything else (`DynamicUnit` with reasons) stays event driven.
 //!
 //! # The equivalence rule (design-v2 section 6, "provably equivalent")
 //!
@@ -49,10 +93,10 @@
 //!    at time zero.
 //!
 //! *Per-unit checks* (every one must pass; otherwise `Dynamic`, "when unsure, Dynamic"):
-//! * **A intrinsic**: the unit is a plain process of its Definition (not a port-connection
-//!   unit), not `Timed`/`Hybrid`, does not suspend (except the single entry wait of a clocked
-//!   unit), fork, force, call DPI, or have an incomplete analysis; touches only plain variables
-//!   of its own Definition (no hierarchical/package/class/heap storage); a combinational unit
+//! * **A intrinsic**: the unit is a process or port connection, not `Timed`/`Hybrid`, does not suspend (except the single entry wait of a clocked
+//!   unit), fork, force, call DPI, or have an incomplete analysis; touches only storage that
+//!   resolves in its instance (plain variables, resolved hierarchical places; no package,
+//!   class or heap storage, no variant resolution); a combinational unit
 //!   has no non-blocking writes and no side effects (they would repeat on glitches).
 //! * **B drivers**: the unit is in no driver conflict other than resolved nets, and in no port
 //!   conflict.

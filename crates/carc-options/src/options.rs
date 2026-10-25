@@ -1370,6 +1370,9 @@ impl Options {
             "-interp" => {
                 self.flags.insert("interp".into(), true);
             }
+            "-sched" => {
+                self.flags.insert("sched".into(), true);
+            }
             "-reference-port" => {
                 self.flags.insert("reference-port".into(), true);
             }

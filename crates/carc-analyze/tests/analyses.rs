@@ -972,7 +972,7 @@ fn parallel_and_serial_agree() {
 }
 
 #[test]
-fn alias_port_reads_canonicalise_to_parent_storage() {
+fn alias_port_reads_are_path_keyed_per_definition() {
     let mut d = Design::new();
     let t8 = d.types.bits(8, false, true);
     let mk = |name: &str, kind| Var {
@@ -1036,5 +1036,7 @@ fn alias_port_reads_canonicalise_to_parent_storage() {
     verify(&d).expect("verifies");
     let da = analyze(&d, top_id);
     let u = &da.units[unit(&da, proc_)];
-    assert_eq!(names(&da, &d, &u.reads), vec![n("v", 0, 8)]);
+    // A Definition's analysis names the child's port by path; the design view
+    // (`carc_analyze::global`) maps it to the parent's storage per instance.
+    assert_eq!(names(&da, &d, &u.reads), vec![n("u.p", 0, 8)]);
 }

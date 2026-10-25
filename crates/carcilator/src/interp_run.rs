@@ -35,7 +35,7 @@ pub(crate) fn elaborate(design: &sv_lang::Design, diag: &mut Diag) -> Option<car
 }
 
 /// Run `d`; returns the process exit status.
-fn run(d: &carc_ir::Design, plusargs: &[String]) -> i32 {
+fn run(d: &carc_ir::Design, plusargs: &[String], sched: bool) -> i32 {
     let opts = RtOptions {
         x_initial: XInitial::Zero,
         plusargs: plusargs
@@ -54,6 +54,32 @@ fn run(d: &carc_ir::Design, plusargs: &[String]) -> i32 {
         .stack_size(1 << 30)
         .spawn(move || {
             let mut it = Interp::new(d, opts, ctx);
+            if sched {
+                let a = carc_analyze::analyze_design(d, Default::default());
+                let s = carc_schedule::schedule(d, &a, &carc_schedule::SchedOptions::default());
+                if let Some(v) = std::env::var_os("CARC_SCHED_STATS") {
+                    // a path: append there (so a test driver's logs stay clean); else stderr
+                    let (dynamic, total) = s.counts();
+                    let line = format!(
+                        "CARC_SCHED_STATS static={} total={total}\n",
+                        total - dynamic
+                    );
+                    match std::path::Path::new(&v).is_absolute() {
+                        true => {
+                            use std::io::Write;
+                            if let Ok(mut f) = std::fs::OpenOptions::new()
+                                .create(true)
+                                .append(true)
+                                .open(&v)
+                            {
+                                let _ = f.write_all(line.as_bytes());
+                            }
+                        }
+                        false => eprint!("{line}"),
+                    }
+                }
+                it = it.with_schedule(s);
+            }
             let st = it.run();
             it.ctx.stats_print_summary();
             it.ctx.flush();
@@ -109,6 +135,12 @@ fn launcher_args(args: &[String]) -> Vec<String> {
 
 fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// Scheduled interpreter mode (internal): `--sched`, or `CARC_SCHED=1` in the environment (so the
+/// regression driver, which passes only `--interp`, can run it).
+fn want_sched(opts: &Options) -> bool {
+    opts.flag("sched") || std::env::var_os("CARC_SCHED").is_some()
 }
 
 /// Entry for `--interp` on the normal command line. `design` is the compiled slang design.
@@ -173,7 +205,7 @@ pub fn main_interp(
         // `-cc`/`-sc` only verilate (the C++ model is for a separate harness); nothing to run.
         return 0;
     }
-    run(&d, &[])
+    run(&d, &[], want_sched(opts))
 }
 
 /// Entry for the launcher: `--interp-run [--interp-cwd D] runtime-args -- compile-args`.
@@ -217,5 +249,5 @@ pub fn main_run(args: &[String]) -> i32 {
     if let Some(r) = run_dir {
         let _ = std::env::set_current_dir(r);
     }
-    run(&d, runtime)
+    run(&d, runtime, want_sched(&opts))
 }

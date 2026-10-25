@@ -786,6 +786,30 @@ impl<'a> Loader<'a> {
                 d.scope_attr = a;
                 d.scope_entr = e;
             }
+            // AstPragma::dump (:3573)
+            NodeKind::Pragma => {
+                cur.expect(" ")?;
+                let w = cur.word();
+                let t = VPragmaType::from_ascii(w).ok_or_else(|| format!("bad pragma `{w}`"))?;
+                let mut ts = None;
+                if cur.eat(" timescale=") {
+                    let w = cur.word();
+                    ts = Some(
+                        VTimescale::from_ascii(w).ok_or_else(|| format!("bad timescale `{w}`"))?,
+                    );
+                }
+                let d = data_mut!(self.ast, id, Pragma);
+                d.prag_type = t;
+                if let Some(ts) = ts {
+                    d.timescale = ts;
+                }
+            }
+            // AstCellInlineScope::dump (:1024)
+            NodeKind::CellInlineScope => {
+                cur.expect(" -> ")?;
+                let w = cur.word().to_string();
+                data_mut!(self.ast, id, CellInlineScope).orig_mod_name = w;
+            }
             NodeKind::Time | NodeKind::TimeD => {
                 cur.expect(" ")?;
                 let w = cur.word();

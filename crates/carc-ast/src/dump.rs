@@ -751,6 +751,17 @@ impl Ast {
                     d.scope_attr, d.scope_entr
                 );
             }
+            // AstPragma::dump (:3573)
+            NodeData::Pragma(d) => {
+                let _ = write!(s, " {}", d.prag_type.ascii());
+                if d.prag_type == VPragmaType::TIMEUNIT_SET {
+                    let _ = write!(s, " timescale={}", d.timescale.ascii());
+                }
+            }
+            // AstCellInlineScope::dump (:1024)
+            NodeData::CellInlineScope(d) => {
+                let _ = write!(s, " -> {}", d.orig_mod_name);
+            }
             // AstTime::dump (:3983) / AstTimeD::dump
             NodeData::Time(d) => {
                 let _ = write!(s, " {}", d.timeunit.ascii());

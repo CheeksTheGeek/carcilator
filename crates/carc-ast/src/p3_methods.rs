@@ -214,3 +214,30 @@ impl Ast {
         )
     }
 }
+
+impl Ast {
+    /// `AstNodeCoverDecl::perInstance()`
+    pub fn node_cover_decl_per_instance(&self, id: NodeId) -> bool {
+        match &self.data[id.index()] {
+            NodeData::CoverOtherDecl(d) => d.per_instance,
+            NodeData::CoverToggleDecl(d) => d.per_instance,
+            o => panic!("node_cover_decl_per_instance on non-AstNodeCoverDecl {:?}", o.kind()),
+        }
+    }
+    /// `AstNodeCoverDecl::hier()`
+    pub fn node_cover_decl_hier(&self, id: NodeId) -> &str {
+        match &self.data[id.index()] {
+            NodeData::CoverOtherDecl(d) => &d.hier,
+            NodeData::CoverToggleDecl(d) => &d.hier,
+            o => panic!("node_cover_decl_hier on non-AstNodeCoverDecl {:?}", o.kind()),
+        }
+    }
+    /// `AstNodeCoverDecl::hier(const string&)`
+    pub fn set_node_cover_decl_hier(&mut self, id: NodeId, hier: String) {
+        match &mut self.data[id.index()] {
+            NodeData::CoverOtherDecl(d) => d.hier = hier,
+            NodeData::CoverToggleDecl(d) => d.hier = hier,
+            o => panic!("set_node_cover_decl_hier on non-AstNodeCoverDecl {:?}", o.kind()),
+        }
+    }
+}

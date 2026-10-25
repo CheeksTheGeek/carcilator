@@ -294,6 +294,22 @@ fn basic_kwd(ast: &Ast, id: NodeId) -> Option<VBasicDTypeKwd> {
     Some(ast.basic_d_type_data(b).keyword)
 }
 
+/// `AstNodeDType::isDouble()`.
+pub fn dtype_is_double(ast: &Ast, dt: NodeId) -> bool {
+    dtype_basicp(ast, dt).is_some_and(|b| ast.basic_d_type_data(b).keyword.is_double())
+}
+
+/// `AstNodeDType::isString()`.
+pub fn dtype_is_string(ast: &Ast, dt: NodeId) -> bool {
+    dtype_basicp(ast, dt).is_some_and(|b| ast.basic_d_type_data(b).keyword.is_string())
+}
+
+/// `AstNodeDType::widthSized()`.
+pub fn dtype_width_sized(ast: &Ast, dt: NodeId) -> bool {
+    let (w, wm, _) = dtype_meta(ast, dt);
+    wm == 0 || wm == w
+}
+
 /// `AstNode::isDouble()`.
 pub fn is_double(ast: &Ast, id: NodeId) -> bool {
     basic_kwd(ast, id).is_some_and(|k| k.is_double())

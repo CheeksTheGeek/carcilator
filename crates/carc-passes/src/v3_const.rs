@@ -8,6 +8,7 @@
 //! tests `#[ignore = "needs V3Const"]`.
 
 mod astx;
+mod mk;
 mod numop;
 mod purity;
 

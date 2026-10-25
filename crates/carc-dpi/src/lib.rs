@@ -241,8 +241,9 @@ impl DpiHost for CHost {
         let scope = exports
             .context_scope()
             .and_then(|i| export::scope_handle(&*exports, i));
+        let (file, line) = exports.caller_info().unwrap_or_default();
         match scope {
-            Some(h) => carcilator_dpi::scope::with_dpi_context(h, c"", 0, || {
+            Some(h) => carcilator_dpi::scope::with_dpi_context(h, export::intern(&file), line, || {
                 self.call_native(name, sig, args)
             }),
             None => self.call_native(name, sig, args),

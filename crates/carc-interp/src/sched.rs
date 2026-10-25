@@ -1293,11 +1293,11 @@ impl<'d> Interp<'d> {
             }
             Op::Dpi(i, vs) => {
                 let args: Vec<carc_ir::Arg> = vs.iter().map(|v| carc_ir::Arg::Val(*v)).collect();
-                let v = self.exec_dpi(&frames[top], *i, &args)?;
+                let v = self.exec_dpi(&frames[top], *i, &args, vd.loc)?;
                 frames[top].vals[vid.index()] = v;
             }
             Op::DpiCall { import, args } => {
-                let v = self.exec_dpi(&frames[top], *import, args)?;
+                let v = self.exec_dpi(&frames[top], *import, args, vd.loc)?;
                 frames[top].vals[vid.index()] = v;
             }
             _ => {

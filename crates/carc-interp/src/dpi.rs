@@ -57,6 +57,12 @@ pub trait DpiExports {
         None
     }
 
+    /// File and line of the SystemVerilog call of the `context` import being run
+    /// (`svGetCallerInfo`).
+    fn caller_info(&self) -> Option<(String, i32)> {
+        None
+    }
+
     /// [`Self::call_export`] with the scope chosen by `svSetScope` (an instance number).
     fn call_export_in(
         &mut self,
@@ -236,6 +242,8 @@ struct ExportCtx<'a, 'd> {
     scope: InstId,
     /// The import is declared `context`.
     context: bool,
+    /// Where the import was called.
+    loc: (String, i32),
 }
 
 impl DpiExports for ExportCtx<'_, '_> {
@@ -249,6 +257,10 @@ impl DpiExports for ExportCtx<'_, '_> {
 
     fn context_scope(&self) -> Option<usize> {
         self.context.then(|| self.scope.index())
+    }
+
+    fn caller_info(&self) -> Option<(String, i32)> {
+        Some(self.loc.clone())
     }
 
     fn call_export_in(
@@ -361,14 +373,16 @@ impl<'d> Interp<'d> {
         fr: &Frame<'d>,
         import: ImportId,
         args: &[Arg],
+        loc: SrcLoc,
     ) -> Res<Value> {
         let d = self.d;
         let imp = &d.imports[import];
+        let loc = self.fileline(loc);
         let mut host = self
             .dpi
             .take()
             .ok_or("unsupported: DPI import call (no DPI host installed or re-entrant call)")?;
-        let r = self.exec_dpi_with(&mut *host, fr, imp, args);
+        let r = self.exec_dpi_with(&mut *host, fr, imp, args, loc);
         self.dpi = Some(host);
         r
     }
@@ -379,6 +393,7 @@ impl<'d> Interp<'d> {
         fr: &Frame<'d>,
         imp: &'d DpiImport,
         args: &[Arg],
+        loc: (String, i32),
     ) -> Res<Value> {
         let d = self.d;
         let env = fr.env();
@@ -435,6 +450,7 @@ impl<'d> Interp<'d> {
                 it: self,
                 scope: fr.inst,
                 context: imp.context,
+                loc,
             },
         )?;
         for (k, loc, pty, ty) in outs {

@@ -48,6 +48,19 @@ impl Drop for Parked {
     }
 }
 
+/// A NUL-terminated copy of `s` that lives for the rest of the process (one per distinct text).
+pub(crate) fn intern(s: &str) -> &'static CStr {
+    thread_local! {
+        static NAMES: RefCell<std::collections::HashMap<String, &'static CStr>> =
+            RefCell::new(std::collections::HashMap::new());
+    }
+    NAMES.with(|n| {
+        *n.borrow_mut().entry(s.to_owned()).or_insert_with(|| {
+            Box::leak(CString::new(s.replace('\0', "")).unwrap_or_default().into_boxed_c_str())
+        })
+    })
+}
+
 /// Register the DPI scopes of the design once per thread; the scope handle of instance `i`.
 pub(crate) fn scope_handle(ex: &dyn DpiExports, i: usize) -> Option<carcilator_dpi::svScope> {
     HANDLES.with(|h| {

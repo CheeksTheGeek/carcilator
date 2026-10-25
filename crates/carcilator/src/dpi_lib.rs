@@ -276,6 +276,9 @@ pub(crate) fn export_stubs(prefix: &str, d: &Design) -> String {
     s
 }
 
+const VERILATED_H: &str = include_str!("../../carcilator-dpi/include/verilated.h");
+const VPI_USER_H: &str = include_str!("../../carcilator-vpi/include/vpi_user.h");
+const SV_VPI_USER_H: &str = include_str!("../../carcilator-vpi/include/sv_vpi_user.h");
 const SVDPI_H: &str = include_str!("../../carcilator-dpi/include/svdpi.h");
 
 fn run_cc(cmd: &mut Command, what: &str) -> Result<(), String> {
@@ -310,6 +313,9 @@ pub(crate) fn prepare(
     };
     w(format!("{prefix}__Dpi.h"), &dpi_header(prefix, d))?;
     w("svdpi.h".to_owned(), SVDPI_H)?;
+    w("verilated.h".to_owned(), VERILATED_H)?;
+    w("vpi_user.h".to_owned(), VPI_USER_H)?;
+    w("sv_vpi_user.h".to_owned(), SV_VPI_USER_H)?;
     if libs.is_empty() && opts.ld_lib_files.is_empty() {
         return Ok(None);
     }

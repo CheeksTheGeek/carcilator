@@ -119,7 +119,9 @@ fn define_and_incdir() {
     let design = design.expect("design");
     let top = design.top_instances().next().expect("top instance");
     let body = top.instance_body().expect("body");
-    let net = body.find("from_inc").expect("from_inc declared via include");
+    let net = body
+        .find("from_inc")
+        .expect("from_inc declared via include");
     assert_eq!(net.value_type().expect("type").bit_width(), 4);
 }
 
@@ -153,7 +155,12 @@ fn cwd_copy_wins_over_file_relative() {
     let (design, diag, out) = run("--lint-only sub/t.v");
     assert_eq!(diag.error_count(), 0, "output:\n{out}");
     let design = design.unwrap();
-    let body = design.top_instances().next().unwrap().instance_body().unwrap();
+    let body = design
+        .top_instances()
+        .next()
+        .unwrap()
+        .instance_body()
+        .unwrap();
     assert!(body.find("from_cwd").is_some());
     assert!(body.find("from_sub").is_none());
 }
@@ -166,7 +173,12 @@ fn relative_includes_uses_including_file_directory() {
     let (design, diag, out) = run("--lint-only --relative-includes sub/t.v");
     assert_eq!(diag.error_count(), 0, "output:\n{out}");
     let design = design.unwrap();
-    let body = design.top_instances().next().unwrap().instance_body().unwrap();
+    let body = design
+        .top_instances()
+        .next()
+        .unwrap()
+        .instance_body()
+        .unwrap();
     assert!(body.find("only_in_sub").is_some());
 }
 
@@ -209,7 +221,10 @@ fn missing_file_is_a_single_error() {
 #[test]
 fn clean_design_has_no_diagnostics() {
     let sb = Sandbox::new("clean");
-    sb.write("t.v", "module t(input logic a, output logic y); assign y = a; endmodule\n");
+    sb.write(
+        "t.v",
+        "module t(input logic a, output logic y); assign y = a; endmodule\n",
+    );
     let (design, diag, out) = run("--lint-only t.v");
     assert!(design.is_some());
     assert_eq!(diag.error_count() + diag.warn_count(), 0, "output:\n{out}");
@@ -219,9 +234,20 @@ fn clean_design_has_no_diagnostics() {
 #[test]
 fn unmapped_slang_error_keeps_slang_text() {
     let sb = Sandbox::new("unmapped");
-    sb.write("t.v", "module t; assign y = 1; endmodule\n");
+    sb.write("t.v", "module t; wire w; assign w = y; endmodule\n");
     let (_d, diag, out) = run("--lint-only t.v");
     assert_eq!(diag.error_count(), 1, "output:\n{out}");
     assert!(out.starts_with("%Error: t.v:1:"), "output:\n{out}");
     assert!(out.contains("'y'"), "output:\n{out}");
+}
+
+#[test]
+fn routing_table_rows_are_unique_and_complete() {
+    use carc_front::routing_table::{ROUTES, lookup};
+    let mut seen = std::collections::HashSet::new();
+    for r in ROUTES {
+        assert!(seen.insert(r.slang), "duplicate row for {}", r.slang.name());
+        assert_eq!(lookup(r.slang).map(|x| x.code), Some(r.code));
+    }
+    assert!(ROUTES.len() >= 90, "{}", ROUTES.len());
 }

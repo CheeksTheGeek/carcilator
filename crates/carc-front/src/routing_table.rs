@@ -1,2 +1,786 @@
 // SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
-//! slang diagnostic -> Verilator code routing table (recon/06 Part 2).
+//! slang diagnostic -> Verilator code routing table.
+//!
+//! One row per slang `DiagCode`, derived from `docs/recon/06-cli-warnings-features.md`
+//! Part 2 (the "MAP" and "SLANGERR" plan rows of table 2.2 and the mapping table 2.3).
+//! The slang side is written as `sv_lang::kinds::diag::<Name>` constants, so a name
+//! that does not exist in the pinned slang fails to compile; the option name used for
+//! `-W<option>` is read from `DiagCode::option_name()`, never typed by hand.
+//!
+//! A row is [`Status::Confirmed`] when recon names the slang diagnostic and the code
+//! semantics line up, and [`Status::Unconfirmed`] when recon flags it as approximate,
+//! "check", or partial, or when the slang name had to be inferred. Rows that recon
+//! lists as MAP/SLANGERR but for which no slang diagnostic could be found are in
+//! [`NO_SLANG_EQUIVALENT`]. Everything not in [`ROUTES`] keeps slang's own text and
+//! carries no Verilator code.
+
+use carc_util::{Code, Severity};
+use sv_lang::kinds::{DiagCode, diag};
+
+/// How sure the mapping is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    Confirmed,
+    Unconfirmed,
+}
+
+/// One slang -> Verilator mapping.
+#[derive(Clone, Copy, Debug)]
+pub struct Route {
+    /// The slang diagnostic.
+    pub slang: DiagCode,
+    /// Verilator's code (decides `%Warning-X` vs `%Error-X`).
+    pub code: Code,
+    /// Severity passed to `Diag::emit`.
+    pub severity: Severity,
+    pub status: Status,
+    /// Caveat from the recon table; empty when there is none.
+    pub note: &'static str,
+}
+
+const fn row(
+    slang: DiagCode,
+    code: Code,
+    severity: Severity,
+    status: Status,
+    note: &'static str,
+) -> Route {
+    Route {
+        slang,
+        code,
+        severity,
+        status,
+        note,
+    }
+}
+
+/// Verilator codes recon/06 plans as MAP/SLANGERR for which no slang diagnostic exists
+/// (or none could be identified in `scripts/diagnostics.txt`), so nothing is routed.
+pub const NO_SLANG_EQUIVALENT: &[(&str, &str)] = &[
+    (
+        "PORTSHORT",
+        "recon guesses ConstantOutPort; no such slang diagnostic",
+    ),
+    (
+        "HIERPARAM",
+        "recon names ConstEvalHierarchical; no such slang diagnostic",
+    ),
+    ("CONTASSREG", "Verilog-2001 only; no slang diagnostic"),
+    (
+        "CONTASSINIT",
+        "recon guesses PortInitializer; not identified",
+    ),
+    (
+        "PROCASSWIRE",
+        "only the nearest match AssignToNet is routed (unconfirmed)",
+    ),
+    (
+        "TIMESCALEMOD",
+        "slang's MismatchedTimeScales has a different rule",
+    ),
+    (
+        "NEWERSTD",
+        "slang WrongLanguageVersion is an error and stays one",
+    ),
+];
+
+/// The routing table: one row per slang `DiagCode`.
+pub static ROUTES: &[Route] = &[
+    row(
+        diag::WidthTruncate,
+        Code::WIDTHTRUNC,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::PortWidthTruncate,
+        Code::WIDTHTRUNC,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::WidthExpand,
+        Code::WIDTHEXPAND,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::PortWidthExpand,
+        Code::WIDTHEXPAND,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::ImplicitConvert,
+        Code::WIDTH,
+        Severity::Warning,
+        Status::Unconfirmed,
+        "recon 2.3 marks this an approximation (sign-conversion should also feed UNSIGNED)",
+    ),
+    row(
+        diag::ConstantConversion,
+        Code::WIDTH,
+        Severity::Warning,
+        Status::Unconfirmed,
+        "recon 2.3 marks this an approximation (sign-conversion should also feed UNSIGNED)",
+    ),
+    row(
+        diag::SignConversion,
+        Code::WIDTH,
+        Severity::Warning,
+        Status::Unconfirmed,
+        "recon 2.3 marks this an approximation (sign-conversion should also feed UNSIGNED)",
+    ),
+    row(
+        diag::FloatIntConv,
+        Code::REALCVT,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::UnusedNet,
+        Code::UNUSEDSIGNAL,
+        Severity::Warning,
+        Status::Confirmed,
+        "--unused-regexp and public/array-element suppression must be re-applied by a later stage",
+    ),
+    row(
+        diag::UnusedVariable,
+        Code::UNUSEDSIGNAL,
+        Severity::Warning,
+        Status::Confirmed,
+        "--unused-regexp and public/array-element suppression must be re-applied by a later stage",
+    ),
+    row(
+        diag::UnusedPort,
+        Code::UNUSEDSIGNAL,
+        Severity::Warning,
+        Status::Confirmed,
+        "--unused-regexp and public/array-element suppression must be re-applied by a later stage",
+    ),
+    row(
+        diag::UnusedButSetNet,
+        Code::UNUSEDSIGNAL,
+        Severity::Warning,
+        Status::Confirmed,
+        "--unused-regexp and public/array-element suppression must be re-applied by a later stage",
+    ),
+    row(
+        diag::UnusedButSetVariable,
+        Code::UNUSEDSIGNAL,
+        Severity::Warning,
+        Status::Confirmed,
+        "--unused-regexp and public/array-element suppression must be re-applied by a later stage",
+    ),
+    row(
+        diag::UnusedButSetPort,
+        Code::UNUSEDSIGNAL,
+        Severity::Warning,
+        Status::Confirmed,
+        "--unused-regexp and public/array-element suppression must be re-applied by a later stage",
+    ),
+    row(
+        diag::UnusedParameter,
+        Code::UNUSEDPARAM,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::UnusedTypeParameter,
+        Code::UNUSEDPARAM,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::UnusedGenvar,
+        Code::UNUSEDGENVAR,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::UndrivenNet,
+        Code::UNDRIVEN,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::UnassignedVariable,
+        Code::UNDRIVEN,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::UndrivenPort,
+        Code::UNDRIVEN,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::UnconnectedInputPort,
+        Code::PINMISSING,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::UnconnectedOutputPort,
+        Code::PINMISSING,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::UnconnectedInOutPort,
+        Code::PINMISSING,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::UnconnectedUnnamedPort,
+        Code::PINMISSING,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::EmptyInputPortConn,
+        Code::PINCONNECTEMPTY,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::EmptyOutputPortConn,
+        Code::PINCONNECTEMPTY,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::EmptyInOutPortConn,
+        Code::PINCONNECTEMPTY,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::ShadowValue,
+        Code::VARHIDDEN,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::ShadowHierarchy,
+        Code::VARHIDDEN,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::CaseIncomplete,
+        Code::CASEINCOMPLETE,
+        Severity::Warning,
+        Status::Unconfirmed,
+        "recon: needs --assert-case / full_case pragma interplay",
+    ),
+    row(
+        diag::CaseEnum,
+        Code::CASEINCOMPLETE,
+        Severity::Warning,
+        Status::Unconfirmed,
+        "recon: needs --assert-case / full_case pragma interplay",
+    ),
+    row(
+        diag::CaseOverlap,
+        Code::CASEOVERLAP,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::CaseDup,
+        Code::CASEOVERLAP,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::CaseUnreachable,
+        Code::CASEOVERLAP,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::CaseNotWildcard,
+        Code::CASEWITHX,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::CaseZWithX,
+        Code::CASEWITHX,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::InferredLatch,
+        Code::LATCH,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::InferredComb,
+        Code::NOLATCH,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::MissingReturn,
+        Code::NORETURN,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::IncompleteReturn,
+        Code::NORETURN,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::OutOfRangeCompare,
+        Code::CMPCONST,
+        Severity::Warning,
+        Status::Unconfirmed,
+        "recon: route to UNSIGNED instead when the constant is 0 and the operand unsigned; not yet split",
+    ),
+    row(
+        diag::LimitCompare,
+        Code::CMPCONST,
+        Severity::Warning,
+        Status::Unconfirmed,
+        "recon: route to UNSIGNED instead when the constant is 0 and the operand unsigned; not yet split",
+    ),
+    row(
+        diag::SelfCompare,
+        Code::CMPCONST,
+        Severity::Warning,
+        Status::Unconfirmed,
+        "recon: route to UNSIGNED instead when the constant is 0 and the operand unsigned; not yet split",
+    ),
+    row(
+        diag::BitwiseCompare,
+        Code::CMPCONST,
+        Severity::Warning,
+        Status::Unconfirmed,
+        "recon: route to UNSIGNED instead when the constant is 0 and the operand unsigned; not yet split",
+    ),
+    row(
+        diag::ColonPlusRange,
+        Code::COLONPLUS,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::MisleadingIndentation,
+        Code::MISINDENT,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::RedefiningMacro,
+        Code::REDEFMACRO,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::NullPort,
+        Code::NULLPORT,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::NonblockingInFinal,
+        Code::FINALDLY,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::UnusedResult,
+        Code::IGNOREDRETURN,
+        Severity::Warning,
+        Status::Unconfirmed,
+        "recon: check the void'() cast logic",
+    ),
+    row(
+        diag::SeqNoMatch,
+        Code::NEVERMATCH,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::UselessCast,
+        Code::CASTCONST,
+        Severity::Warning,
+        Status::Unconfirmed,
+        "recon: check semantic overlap",
+    ),
+    row(
+        diag::IndexOOB,
+        Code::SELRANGE,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::RangeOOB,
+        Code::SELRANGE,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::RangeWidthOOB,
+        Code::SELRANGE,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::ConstEvalIndexInvalid,
+        Code::SELRANGE,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::ConstEvalRangeInvalid,
+        Code::SELRANGE,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::MultipleContAssigns,
+        Code::MULTIDRIVEN,
+        Severity::Warning,
+        Status::Unconfirmed,
+        "recon: partial (clocking-block output variant is OWN)",
+    ),
+    row(
+        diag::MultipleAlwaysAssigns,
+        Code::MULTIDRIVEN,
+        Severity::Warning,
+        Status::Unconfirmed,
+        "recon: partial (clocking-block output variant is OWN)",
+    ),
+    row(
+        diag::MixedVarAssigns,
+        Code::MULTIDRIVEN,
+        Severity::Warning,
+        Status::Unconfirmed,
+        "recon: partial (clocking-block output variant is OWN)",
+    ),
+    row(
+        diag::UnknownPragma,
+        Code::BADSTDPRAGMA,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::ExtraPragmaArgs,
+        Code::BADSTDPRAGMA,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::ProtectedEnvelope,
+        Code::PROTECTED,
+        Severity::Warning,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::DuplicateDefinition,
+        Code::MODDUP,
+        Severity::Warning,
+        Status::Unconfirmed,
+        "slang's duplicate-definition is generic; Redefinition not routed",
+    ),
+    row(
+        diag::UnknownModule,
+        Code::MODMISSING,
+        Severity::Error,
+        Status::Confirmed,
+        "",
+    ),
+    row(
+        diag::PortDoesNotExist,
+        Code::PINNOTFOUND,
+        Severity::Error,
+        Status::Confirmed,
+        "Verilator also errors in non-instantiated generate branches; slang skips them (gap)",
+    ),
+    row(
+        diag::ParameterDoesNotExist,
+        Code::PINNOTFOUND,
+        Severity::Error,
+        Status::Confirmed,
+        "Verilator also errors in non-instantiated generate branches; slang skips them (gap)",
+    ),
+    row(
+        diag::NonstandardEscapeCode,
+        Code::NONSTD,
+        Severity::Warning,
+        Status::Unconfirmed,
+        "recon: choose the subset matching Verilator's NONSTD set",
+    ),
+    row(
+        diag::NonStandardGenBlock,
+        Code::NONSTD,
+        Severity::Warning,
+        Status::Unconfirmed,
+        "recon: choose the subset matching Verilator's NONSTD set",
+    ),
+    row(
+        diag::BareAssociativePattern,
+        Code::NONSTD,
+        Severity::Warning,
+        Status::Unconfirmed,
+        "recon: choose the subset matching Verilator's NONSTD set",
+    ),
+    row(
+        diag::NonstandardForeach,
+        Code::NONSTD,
+        Severity::Warning,
+        Status::Unconfirmed,
+        "recon: choose the subset matching Verilator's NONSTD set",
+    ),
+    row(
+        diag::NonstandardHierarchicalCross,
+        Code::NONSTD,
+        Severity::Warning,
+        Status::Unconfirmed,
+        "recon: choose the subset matching Verilator's NONSTD set",
+    ),
+    row(
+        diag::NonstandardDist,
+        Code::NONSTD,
+        Severity::Warning,
+        Status::Unconfirmed,
+        "recon: choose the subset matching Verilator's NONSTD set",
+    ),
+    row(
+        diag::NonstandardInside,
+        Code::NONSTD,
+        Severity::Warning,
+        Status::Unconfirmed,
+        "recon: choose the subset matching Verilator's NONSTD set",
+    ),
+    row(
+        diag::NonstandardConstraintBlock,
+        Code::NONSTD,
+        Severity::Warning,
+        Status::Unconfirmed,
+        "recon: choose the subset matching Verilator's NONSTD set",
+    ),
+    row(
+        diag::NonstandardStringConcat,
+        Code::NONSTD,
+        Severity::Warning,
+        Status::Unconfirmed,
+        "recon: choose the subset matching Verilator's NONSTD set",
+    ),
+    row(
+        diag::NonstandardScopeRandomize,
+        Code::NONSTD,
+        Severity::Warning,
+        Status::Unconfirmed,
+        "recon: choose the subset matching Verilator's NONSTD set",
+    ),
+    row(
+        diag::NonstandardSysFunc,
+        Code::NONSTD,
+        Severity::Warning,
+        Status::Unconfirmed,
+        "recon: choose the subset matching Verilator's NONSTD set",
+    ),
+    row(
+        diag::InvalidMacroName,
+        Code::DEFOVERRIDE,
+        Severity::Warning,
+        Status::Unconfirmed,
+        "slang reports this as an error; Verilator's DEFOVERRIDE is a warning",
+    ),
+    row(
+        diag::InputPortAssign,
+        Code::ASSIGNIN,
+        Severity::Error,
+        Status::Confirmed,
+        "SLANGERR rendered as the Verilator code",
+    ),
+    row(
+        diag::EndNameMismatch,
+        Code::ENDLABEL,
+        Severity::Error,
+        Status::Confirmed,
+        "SLANGERR rendered",
+    ),
+    row(
+        diag::EnumValueDuplicate,
+        Code::ENUMVALUE,
+        Severity::Error,
+        Status::Confirmed,
+        "SLANGERR rendered",
+    ),
+    row(
+        diag::EnumValueOutOfRange,
+        Code::ENUMVALUE,
+        Severity::Error,
+        Status::Confirmed,
+        "SLANGERR rendered",
+    ),
+    row(
+        diag::InvalidSuperNew,
+        Code::SUPERNFIRST,
+        Severity::Error,
+        Status::Confirmed,
+        "SLANGERR rendered",
+    ),
+    row(
+        diag::LocalMemberAccess,
+        Code::ENCAPSULATED,
+        Severity::Error,
+        Status::Confirmed,
+        "SLANGERR rendered",
+    ),
+    row(
+        diag::ProtectedMemberAccess,
+        Code::ENCAPSULATED,
+        Severity::Error,
+        Status::Confirmed,
+        "SLANGERR rendered",
+    ),
+    row(
+        diag::MethodReturnMismatch,
+        Code::PROTOTYPEMIS,
+        Severity::Error,
+        Status::Confirmed,
+        "SLANGERR rendered",
+    ),
+    row(
+        diag::VirtualReturnMismatch,
+        Code::PROTOTYPEMIS,
+        Severity::Error,
+        Status::Confirmed,
+        "SLANGERR rendered",
+    ),
+    row(
+        diag::BodyParamNoInitializer,
+        Code::PARAMNODEFAULT,
+        Severity::Error,
+        Status::Confirmed,
+        "SLANGERR rendered",
+    ),
+    row(
+        diag::ParamHasNoValue,
+        Code::PARAMNODEFAULT,
+        Severity::Error,
+        Status::Confirmed,
+        "SLANGERR rendered",
+    ),
+    row(
+        diag::TimingInFuncNotAllowed,
+        Code::FUNCTIMECTL,
+        Severity::Error,
+        Status::Unconfirmed,
+        "recon: SLANGERR/MAP; slang's rule is wider than Verilator's",
+    ),
+    row(
+        diag::ReplicationZeroOutsideConcat,
+        Code::ZEROREPL,
+        Severity::Error,
+        Status::Confirmed,
+        "SLANGERR rendered",
+    ),
+    row(
+        diag::AssignToNet,
+        Code::PROCASSWIRE,
+        Severity::Error,
+        Status::Unconfirmed,
+        "recon names AssignmentToNet, which does not exist; AssignToNet is the nearest match",
+    ),
+    row(
+        diag::AssignmentToConstVar,
+        Code::E_CONSTWRITTEN,
+        Severity::Error,
+        Status::Unconfirmed,
+        "recon: slang AssignToConst-family",
+    ),
+    row(
+        diag::ErrorTask,
+        Code::USERERROR,
+        Severity::Error,
+        Status::Confirmed,
+        "elaboration $error",
+    ),
+    row(
+        diag::FatalTask,
+        Code::USERFATAL,
+        Severity::Fatal,
+        Status::Confirmed,
+        "elaboration $fatal",
+    ),
+    row(
+        diag::WarningTask,
+        Code::USERWARN,
+        Severity::Warning,
+        Status::Confirmed,
+        "elaboration $warning",
+    ),
+    row(
+        diag::InfoTask,
+        Code::USERINFO,
+        Severity::Info,
+        Status::Confirmed,
+        "elaboration $info (a slang note)",
+    ),
+];
+
+/// Look up the route for a slang diagnostic code.
+pub fn lookup(code: DiagCode) -> Option<&'static Route> {
+    use std::collections::HashMap;
+    use std::sync::OnceLock;
+    static INDEX: OnceLock<HashMap<DiagCode, &'static Route>> = OnceLock::new();
+    INDEX
+        .get_or_init(|| ROUTES.iter().map(|r| (r.slang, r)).collect())
+        .get(&code)
+        .copied()
+}

@@ -23,6 +23,7 @@ pub mod clone;
 pub mod dtype;
 pub mod dump;
 pub mod edit;
+pub mod eval;
 pub mod load;
 pub mod node_methods;
 pub mod number;
@@ -34,6 +35,7 @@ pub use arena::{Ast, NodeHdr};
 pub use attr::*;
 pub use data::*;
 pub use dtype::DTypeTable;
+pub use eval::VEval;
 pub use dump::{DumpUser, PtrIds};
 pub use edit::{RelinkKind, Relinker};
 pub use kind::{

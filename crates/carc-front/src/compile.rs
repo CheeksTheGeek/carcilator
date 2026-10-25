@@ -113,6 +113,12 @@ pub fn driver_args(opts: &Options, diag: &Diag, allow_use_before_declare: bool) 
     push("--std");
     push(slang_std(&opts.default_language));
 
+    // Verilator feeds every source file (command-line, `-v`, `-y`) through one preprocessor, so
+    // `define`s persist from file to file (`V3PreShell.cpp` `s_preprocp`, created once in `boot`,
+    // never reset in `openFile`), and all files share one `$unit` package (`V3AstNodes.cpp:2257`
+    // `m_dollarUnitPkgp`). slang's default is one compilation unit per file.
+    push("--single-unit");
+    push("--libraries-inherit-macros");
     if !opts.relative_includes {
         push("--disable-local-includes");
     }

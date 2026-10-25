@@ -14,6 +14,7 @@ pub mod hasher;
 pub mod late_util;
 pub mod v3_branch;
 pub mod v3_const;
+pub mod v3_depth;
 
 /// Verilator's global state, threaded explicitly through every pass.
 pub struct Ctx {

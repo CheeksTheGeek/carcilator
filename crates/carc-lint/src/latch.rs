@@ -9,11 +9,10 @@
 //! assignment) are re-applied here.
 
 use carc_util::Code;
-use carc_util::error::WARN_MORE;
 use sv_lang::kinds::diag;
 use sv_lang::{Diagnostic, ProceduralBlockKind};
 
-use crate::ctx::Ctx;
+use crate::ctx::{Ctx, PH_ACTIVE};
 
 /// First `'quoted'` word of a slang message.
 fn quoted(msg: &str) -> Option<&str> {
@@ -47,18 +46,33 @@ pub fn run(cx: &mut Ctx<'_>, items: Vec<Diagnostic>) -> Vec<Diagnostic> {
         if is_latch {
             let msg = format!(
                 "Latch inferred for signal '{name}' (not all control paths of combinational \
-                 always assign a value)\n{WARN_MORE}... Suggest use of always_latch for \
-                 intentional latches"
+                 always assign a value)"
             );
-            cx.warn(Code::LATCH, &b.file, b.kw_line, b.kw_col, 6, &msg);
+            let inst = (!b.inst_is_top).then_some(b.inst.as_str());
+            cx.phase = PH_ACTIVE;
+            cx.group = b.index;
+            cx.warn(
+                Code::LATCH,
+                &b.file,
+                b.kw_line,
+                b.kw_col,
+                6,
+                inst,
+                &msg,
+                &["... Suggest use of always_latch for intentional latches"],
+            );
         } else if b.kind == ProceduralBlockKind::AlwaysLatch {
+            cx.phase = PH_ACTIVE;
+            cx.group = b.index;
             cx.warn(
                 Code::NOLATCH,
                 &b.file,
                 b.kw_line,
                 b.kw_col,
                 6,
+                (!b.inst_is_top).then_some(b.inst.as_str()),
                 "No latches detected in always_latch block",
+                &[],
             );
         }
     }

@@ -14,6 +14,8 @@
 
 mod ctx;
 mod latch;
+mod sem;
+mod seq;
 
 use carc_options::options::Options;
 use carc_util::Diag;
@@ -29,6 +31,8 @@ pub fn hook(
     diag: &mut Diag,
 ) -> Vec<Diagnostic> {
     let mut cx = Ctx::new(design, opts, diag);
-    let items = latch::run(&mut cx, items);
-    items
+    seq::run(&mut cx);
+    let rest = latch::run(&mut cx, items);
+    cx.flush();
+    rest
 }

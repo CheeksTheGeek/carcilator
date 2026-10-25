@@ -12,7 +12,12 @@ use sv_lang::{Design, ProceduralBlockKind, SourceLoc, Symbol};
 
 /// A procedural block with the source positions the messages need.
 #[derive(Clone)]
-pub struct ProcBlock {
+pub struct ProcBlock<'a> {
+    pub sym: Symbol<'a>,
+    /// Hierarchical path of the first instance of the enclosing module (Verilator
+    /// `someInstanceName`), and whether that instance is a top module.
+    pub inst: String,
+    pub inst_is_top: bool,
     pub kind: ProceduralBlockKind,
     pub file: String,
     /// Offset/line/column of the first token (`always_comb`, `always @`, ...).
@@ -22,6 +27,8 @@ pub struct ProcBlock {
     /// Byte range of the body statement in the same buffer.
     pub body_lo: usize,
     pub body_hi: usize,
+    /// Position in source order.
+    pub index: usize,
 }
 
 pub struct Ctx<'a> {
@@ -31,7 +38,30 @@ pub struct Ctx<'a> {
     srcs: HashMap<String, Option<Arc<str>>>,
     pragmas: HashMap<String, LintPragmas>,
     seen: HashSet<(String, usize, usize, String)>,
-    blocks: Option<Vec<ProcBlock>>,
+    blocks: Option<Vec<ProcBlock<'a>>>,
+    queue: Vec<Pending>,
+    /// Pass (`PH_*`) and in-pass group (e.g. block index) stamped on queued warnings.
+    pub phase: u8,
+    pub group: usize,
+}
+
+/// Verilator pass order for the passes that emit lints (Verilator.cpp:150-420).
+pub const PH_WIDTHCOMMIT: u8 = 10;
+pub const PH_UNDRIVEN: u8 = 20;
+pub const PH_CASE: u8 = 30;
+pub const PH_ACTIVE: u8 = 40;
+pub const PH_ORDER: u8 = 50;
+
+struct Pending {
+    key: (u8, usize, usize),
+    code: Code,
+    file: String,
+    line: usize,
+    col: usize,
+    len: usize,
+    inst: Option<String>,
+    first: String,
+    more: Vec<String>,
 }
 
 /// 1-based (line, column) of byte `off` in `src`.
@@ -56,6 +86,9 @@ impl<'a> Ctx<'a> {
             pragmas: HashMap::new(),
             seen: HashSet::new(),
             blocks: None,
+            queue: Vec::new(),
+            phase: 0,
+            group: 0,
         }
     }
 
@@ -75,37 +108,45 @@ impl<'a> Ctx<'a> {
 
     /// Every procedural block of every instance body, once per module definition (blocks of a
     /// second instance of the same module resolve to the same source position and are dropped).
-    pub fn blocks(&mut self) -> &[ProcBlock] {
+    pub fn blocks(&mut self) -> &[ProcBlock<'a>] {
         if self.blocks.is_none() {
             let mut out = Vec::new();
             let trees = self.design.syntax_trees();
             let mut seen = HashSet::new();
-            let mut stack: Vec<Symbol<'_>> = self.design.top_instances().collect();
-            let mut raw: Vec<(Symbol<'_>, Option<usize>)> = Vec::new();
-            // iterative walk over scopes
-            while let Some(s) = stack.pop() {
-                let scope = if s.kind() == SymbolKind::Instance {
+            let design: &'a Design = self.design;
+            // (scope, path of the enclosing instance, is that instance a top)
+            let mut stack: Vec<(Symbol<'a>, String, bool)> = design
+                .top_instances()
+                .map(|t| (t, t.hierarchical_path(), true))
+                .collect();
+            stack.reverse();
+            let mut raw: Vec<(Symbol<'a>, String, bool)> = Vec::new();
+            while let Some((s, path, top)) = stack.pop() {
+                let (scope, path, top) = if s.kind() == SymbolKind::Instance {
                     match s.instance_body() {
-                        Some(b) => b,
+                        Some(b) => (b, s.hierarchical_path(), top),
                         None => continue,
                     }
                 } else {
-                    s
+                    (s, path, top)
                 };
+                let mut kids = Vec::new();
                 for m in scope.members() {
                     match m.kind() {
-                        SymbolKind::Instance
-                        | SymbolKind::InstanceArray
-                        | SymbolKind::GenerateBlockArray => stack.push(m),
-                        SymbolKind::GenerateBlock if !m.generate_block_is_uninstantiated() => {
-                            stack.push(m)
+                        SymbolKind::Instance | SymbolKind::InstanceArray => {
+                            kids.push((m, path.clone(), false));
                         }
-                        SymbolKind::ProceduralBlock => raw.push((m, None)),
+                        SymbolKind::GenerateBlockArray => kids.push((m, path.clone(), top)),
+                        SymbolKind::GenerateBlock if !m.generate_block_is_uninstantiated() => {
+                            kids.push((m, path.clone(), top));
+                        }
+                        SymbolKind::ProceduralBlock => raw.push((m, path.clone(), top)),
                         _ => {}
                     }
                 }
+                stack.extend(kids.into_iter().rev());
             }
-            for (b, _) in raw {
+            for (b, inst, inst_is_top) in raw {
                 let Some(body) = b.body() else { continue };
                 let span = body.source_range();
                 let Some((file, _, _)) = self.resolve(span.start) else {
@@ -127,6 +168,9 @@ impl<'a> Ctx<'a> {
                     continue;
                 }
                 out.push(ProcBlock {
+                    sym: b,
+                    inst,
+                    inst_is_top,
                     kind: b.procedural_block_procedure_kind(),
                     file,
                     kw_off,
@@ -134,20 +178,38 @@ impl<'a> Ctx<'a> {
                     kw_col,
                     body_lo: span.start.offset as usize,
                     body_hi: span.end.offset as usize,
+                    index: 0,
                 });
             }
             out.sort_by(|a, b| (&a.file, a.kw_off).cmp(&(&b.file, b.kw_off)));
+            for (i, b) in out.iter_mut().enumerate() {
+                b.index = i;
+            }
             self.blocks = Some(out);
         }
         self.blocks.as_deref().unwrap_or(&[])
     }
 
-    /// Emit a warning unless waived by an in-source `lint_off` or already emitted.
-    /// `msg` may carry `WARN_MORE` continuation lines; `extra` is the `... note:` text.
-    pub fn warn(&mut self, code: Code, file: &str, line: usize, col: usize, len: usize, msg: &str) {
+    /// Queue a warning (unless waived by an in-source `lint_off` or already queued). `first` is
+    /// the message's first line, `more` its continuation lines (`FileLine::warnMore`), `inst`
+    /// adds the `... note: In instance` line (`AstNode::instanceStr`, V3Ast.cpp:1589). Queued
+    /// warnings are emitted by [`Ctx::flush`] in (phase, group, queue) order, which reproduces
+    /// the order of Verilator's passes.
+    #[allow(clippy::too_many_arguments)]
+    pub fn warn(
+        &mut self,
+        code: Code,
+        file: &str,
+        line: usize,
+        col: usize,
+        len: usize,
+        inst: Option<&str>,
+        first: &str,
+        more: &[&str],
+    ) {
         if !self
             .seen
-            .insert((file.to_string(), line, col, format!("{code:?}{msg}")))
+            .insert((file.to_string(), line, col, format!("{code:?}{first}")))
         {
             return;
         }
@@ -159,16 +221,49 @@ impl<'a> Ctx<'a> {
             if p.suppressed(line, code) {
                 return;
             }
-            self.diag.files.set_source(&display(file), &src);
         }
-        let fl = self.diag.files.intern(
-            &display(file),
-            line as u32,
-            col as u32,
-            line as u32,
-            (col + len.max(1)) as u32,
-        );
-        self.diag.emit(Severity::Warning, Some(code), fl, msg);
+        let seq = self.queue.len();
+        self.queue.push(Pending {
+            key: (self.phase, self.group, seq),
+            code,
+            file: file.to_string(),
+            line,
+            col,
+            len,
+            inst: inst.map(str::to_string),
+            first: first.to_string(),
+            more: more.iter().map(|m| m.to_string()).collect(),
+        });
+    }
+
+    /// Emit the queued warnings in pass order.
+    pub fn flush(&mut self) {
+        let mut q = std::mem::take(&mut self.queue);
+        q.sort_by_key(|p| p.key);
+        for p in q {
+            if let Some(src) = self.source(&p.file) {
+                self.diag.files.set_source(&display(&p.file), &src);
+            }
+            let fl = self.diag.files.intern(
+                &display(&p.file),
+                p.line as u32,
+                p.col as u32,
+                p.line as u32,
+                (p.col + p.len.max(1)) as u32,
+            );
+            let mut msg = p.first.clone();
+            for m in &p.more {
+                msg.push('\n');
+                msg += &self.diag.files.warn_more(fl);
+                msg += m;
+            }
+            let extra = p
+                .inst
+                .as_ref()
+                .map_or_else(String::new, |i| format!("... note: In instance '{i}'"));
+            self.diag
+                .emit_ex(Severity::Warning, Some(p.code), fl, &msg, &extra, false);
+        }
     }
 }
 

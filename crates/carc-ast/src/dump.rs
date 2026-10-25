@@ -31,6 +31,8 @@ pub struct PtrIds {
     orig_param_names: HashMap<NodeId, String>,
     /// `AstRefDType::dump`'s `s_recursing` guard.
     recursing: bool,
+    /// Fresh labels handed out so far (to skip them when a preset collision advanced `id`).
+    fresh: std::collections::HashSet<String>,
 }
 
 /// A `userN` value as `AstNode::dump` shows it (`VNUser::dumpStr`): `#<int>` or a pointer.
@@ -68,7 +70,10 @@ impl PtrIds {
                     }
                 }
                 s.push(')');
-                if self.preset.is_empty() || !self.preset.values().any(|l| *l == s) {
+                if (self.preset.is_empty() || !self.preset.values().any(|l| *l == s))
+                    && !self.fresh.contains(&s)
+                {
+                    self.fresh.insert(s.clone());
                     break s;
                 }
                 id += 1;

@@ -10,6 +10,7 @@
 pub use carc_options::options::Options;
 pub use carc_util::Diag;
 
+pub mod hasher;
 pub mod late_util;
 pub mod v3_branch;
 pub mod v3_const;

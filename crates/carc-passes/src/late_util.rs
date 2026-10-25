@@ -5,7 +5,10 @@
 //! generated `carc-ast` payloads do not expose as functions
 //! (`isUnlikely`, `isPure`, `width`, typed op accessors, ...).
 
-use carc_ast::{Ast, NODE_INFO, NodeId, NodeKind};
+use std::collections::BTreeMap;
+
+use carc_ast::{Ast, NODE_INFO, NodeId, NodeKind, VAccess, VVarType};
+use carc_util::FileLineId;
 
 /// Typed op accessor by C++ accessor name (`thensp`, `lhsp`, `stmtsp`, ...).
 /// Panics if `id`'s class has no such accessor (a port bug, as in C++ it would
@@ -54,4 +57,135 @@ pub fn is_unlikely(ast: &Ast, id: NodeId) -> bool {
                 | NodeKind::FRewind
                 | NodeKind::FTell
         )
+}
+
+// ---------------------------------------------------------------------------
+// Node constructors mirroring the C++ constructors the late passes call.
+
+/// `new AstVar{fl, type, name, dtp}` (V3AstNodeOther.h:2450): `init()` zeroes the
+/// flags (the payload default) and `combineType(type)` sets the derived ones.
+pub fn new_var(ast: &mut Ast, fl: FileLineId, var_type: VVarType, name: &str, dtypep: NodeId) -> NodeId {
+    let varp = ast.new_node(NodeKind::Var, fl);
+    {
+        let d = ast.var_data_mut(varp);
+        d.name = name.to_string();
+        d.orig_name = name.to_string();
+        d.var_type = var_type;
+    }
+    ast.set_dtype(varp, Some(dtypep));
+    varp
+}
+
+/// `new AstVarRef{fl, varp, access}` (V3AstInlines.h:179).
+pub fn new_var_ref(ast: &mut Ast, fl: FileLineId, varp: NodeId, access: VAccess) -> NodeId {
+    let refp = ast.new_node(NodeKind::VarRef, fl);
+    let name = ast.var_data(varp).name.clone();
+    let dt = ast.dtype(varp);
+    {
+        let d = ast.var_ref_data_mut(refp);
+        d.varp = Some(varp);
+        d.access = access;
+        d.name = name;
+    }
+    ast.set_dtype(refp, dt);
+    refp
+}
+
+/// `new AstAssign{fl, lhsp, rhsp}`; `dtypeFrom(lhsp)`.
+pub fn new_assign(ast: &mut Ast, fl: FileLineId, lhsp: NodeId, rhsp: NodeId) -> NodeId {
+    let assignp = ast.new_node(NodeKind::Assign, fl);
+    ast.set_op1p(assignp, rhsp);
+    ast.set_op2p(assignp, lhsp);
+    ast.dtype_from(assignp, lhsp);
+    assignp
+}
+
+/// `new AstIf{fl, condp, thensp, elsesp}`.
+pub fn new_if(
+    ast: &mut Ast,
+    fl: FileLineId,
+    condp: NodeId,
+    thensp: Option<NodeId>,
+    elsesp: Option<NodeId>,
+) -> NodeId {
+    let ifp = ast.new_node(NodeKind::If, fl);
+    ast.set_op1p(ifp, condp);
+    if let Some(t) = thensp {
+        ast.set_op2p(ifp, t);
+    }
+    if let Some(e) = elsesp {
+        ast.set_op3p(ifp, e);
+    }
+    ifp
+}
+
+// ---------------------------------------------------------------------------
+
+/// `V3UniqueNames` (V3UniqueNames.h).
+#[derive(Debug, Default, Clone)]
+pub struct UniqueNames {
+    prefix: String,
+    multiplicity: BTreeMap<String, u32>,
+    add_suffix: bool,
+}
+
+impl UniqueNames {
+    pub fn new(prefix: &str) -> UniqueNames {
+        Self::with_suffix(prefix, true)
+    }
+
+    pub fn with_suffix(prefix: &str, add_suffix: bool) -> UniqueNames {
+        assert!(
+            prefix.is_empty() || prefix.starts_with("__V"),
+            "Prefix must start with '__V'"
+        );
+        assert!(!prefix.ends_with('_'), "Prefix must not end with '_'");
+        UniqueNames {
+            prefix: prefix.to_string(),
+            multiplicity: BTreeMap::new(),
+            add_suffix,
+        }
+    }
+
+    /// `get(const string&)`.
+    pub fn get(&mut self, name: &str) -> String {
+        if !self.add_suffix {
+            if !self.multiplicity.contains_key(name) {
+                self.multiplicity.insert(name.to_string(), 0);
+                return name.to_string();
+            }
+            let m = self.multiplicity.get_mut(name).expect("present");
+            let n = *m;
+            *m += 1;
+            return self.get(&format!("{name}__{n}"));
+        }
+        let m = self.multiplicity.entry(name.to_string()).or_insert(0);
+        let num = *m;
+        *m += 1;
+        let mut result = String::new();
+        if !self.prefix.is_empty() {
+            result.push_str(&self.prefix);
+            result.push('_');
+        }
+        result.push_str(name);
+        result.push_str("__");
+        result.push_str(&num.to_string());
+        result
+    }
+
+    /// `get(const AstNode*)`: the name is the hash of the node.
+    pub fn get_node(&mut self, ast: &Ast, nodep: Option<NodeId>) -> String {
+        match nodep {
+            None => self.get(""),
+            Some(n) => {
+                let h = crate::hasher::uncached_hash(ast, n).to_string_hex();
+                self.get(&h)
+            }
+        }
+    }
+
+    /// `reset()`.
+    pub fn reset(&mut self) {
+        self.multiplicity.clear();
+    }
 }

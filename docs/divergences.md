@@ -156,6 +156,24 @@
   drive (`cb.x <= ##1 v`), non-constant `##N`, the initial clockvar value (a clockvar is 0/X until
   the first clocking event), clockvars of virtual interfaces and `$assert*` controls.
 
+### Built-in mailbox, semaphore and process (lane v2-regions)
+
+- Verilator implements `std::mailbox`, `std::semaphore` and `std::process` in SV
+  (`include/verilated_std.sv`) with `wait (cond)` loops and a native `VlProcess`. Carcilator
+  synthesises per-specialization fields (`crates/carc-elab/src/stdclass.rs`) and lowers every
+  method call inline as a loop that re-checks its condition and waits for a change of a version
+  counter field that each mutating method bumps. The interpreter supports `@(change obj.field)`
+  (and any frame local) through one pseudo cell that every local store notifies while a waiter is
+  subscribed to it; spurious wake-ups are harmless because every wait is a re-checking loop.
+- Semaphore `get` queues integer tickets, not `process` handles, so Verilator's dropping of
+  killed waiters is absent (`t_semaphore_killed_proc` differs). The fast-path condition
+  (`m_queue[0].reqKeys > keyCount`) is copied from Verilator.
+- Process: `self`, `status` (FINISHED/RUNNING/WAITING/KILLED; a running thread reports RUNNING
+  only for itself), `kill` (also kills the thread's children) and `await`. A process killing
+  itself continues to the end of the current activation. Not done: `suspend`, `resume`,
+  `srandom`, `get_randstate`, `set_randstate`, `killQueue`, `%p` of a process, untyped
+  (`mailbox m;`) mailboxes.
+
 ## Standalone native code generation (carc-codegen-native, lane v2-native)
 
 | Area | Verilator | Carcilator | Why |

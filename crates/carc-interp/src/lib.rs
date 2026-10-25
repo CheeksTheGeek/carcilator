@@ -5,10 +5,11 @@
 pub mod bitvec;
 mod display;
 mod interp;
+pub mod pure;
 mod sched;
 mod sys;
 mod value;
 
 pub use bitvec::{Bit, BitVec};
 pub use interp::{ExitStatus, Interp, RtOptions};
-pub use value::{Value, XInitial};
+pub use value::{Value, XInitial, coerce, from_const};

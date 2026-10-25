@@ -367,6 +367,8 @@ impl<'d> P1<'d> {
                 | YK::ExplicitImport
                 | YK::WildcardImport
                 | YK::ForwardingTypedef
+                // Named procedural blocks: their variables are allocated when a process uses them.
+                | YK::StatementBlock
                 | YK::ElabSystemTask => {}
                 k => self.note(format!(
                     "Unsupported in carcilator: module item {k:?} '{}'",

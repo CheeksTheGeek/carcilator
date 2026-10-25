@@ -177,12 +177,16 @@ impl InterpModel {
 
     fn pull_outputs(&mut self) {
         for i in 0..self.ports.len() {
-            if self.ports[i].input {
-                continue;
-            }
             let name = self.ports[i].name.clone();
             if let Some(b) = self.it.get_top(&name) {
-                self.ports[i].cur = limbs_of(&b, self.ports[i].width);
+                let limbs = limbs_of(&b, self.ports[i].width);
+                // A design may assign its own input (t_sched_ico_change_detect_input_assigned);
+                // the C++ model's member then shows the design's value, so read it back, and do
+                // not push that value again.
+                if self.ports[i].input {
+                    self.ports[i].pushed = limbs.clone();
+                }
+                self.ports[i].cur = limbs;
             }
         }
     }

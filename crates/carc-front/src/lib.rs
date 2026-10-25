@@ -3,9 +3,11 @@
 //! into Verilator-format messages.
 #![forbid(unsafe_op_in_unsafe_fn)]
 
+pub mod build;
 pub mod compile;
 pub mod diag_router;
 pub mod routing_table;
 
+pub use build::build_netlist;
 pub use compile::compile;
 pub use diag_router::DiagRouter;

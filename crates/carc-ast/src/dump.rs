@@ -176,22 +176,83 @@ impl Ast {
         }
     }
 
-    /// `AstNodeDType::dumpSmall` for a `BasicDType` (other data types print `(?)`).
+    /// `AstNodeDType::dumpSmall` (V3AstNodes.cpp:2771). Basic and array data types are
+    /// modelled; other data types print `(?)`.
     fn dump_small(&self, id: NodeId) -> String {
-        let NodeData::BasicDType(d) = self.data_of(id) else {
-            return "(?)".to_string();
+        match self.data_of(id) {
+            NodeData::BasicDType(d) => {
+                let kwd = d.keyword;
+                Self::dump_small_common(
+                    d.generic,
+                    d.numeric,
+                    d.width,
+                    d.width_min,
+                    kwd.is_double(),
+                    kwd.is_string(),
+                )
+            }
+            NodeData::PackArrayDType(d) => {
+                let mut s = Self::dump_small_common(
+                    d.generic,
+                    d.numeric,
+                    d.width,
+                    d.width_min,
+                    false,
+                    false,
+                );
+                s.push('p');
+                s.push_str(&self.array_decl_range(id));
+                s
+            }
+            NodeData::UnpackArrayDType(d) => {
+                let mut s = Self::dump_small_common(
+                    d.generic,
+                    d.numeric,
+                    d.width,
+                    d.width_min,
+                    false,
+                    false,
+                );
+                s.push_str(if d.is_compound { "uc" } else { "u" });
+                s.push_str(&self.array_decl_range(id));
+                s
+            }
+            _ => "(?)".to_string(),
+        }
+    }
+
+    /// `declRange()` of an array data type, from its `Range` child's constant bounds.
+    fn array_decl_range(&self, id: NodeId) -> String {
+        let Some(r) = self.op2p(id) else {
+            return "[norg]".to_string();
         };
-        let double = d.keyword.is_double();
-        let string = d.keyword.is_string();
-        let width_sized = d.width_min == 0 || d.width_min == d.width;
+        match (
+            self.const_value(self.op1p(r)),
+            self.const_value(self.op2p(r)),
+        ) {
+            (Some(l), Some(rt)) => format!("[{l}:{rt}]"),
+            _ => "[norg]".to_string(),
+        }
+    }
+
+    /// The `(G/sw8)` part shared by every `AstNodeDType::dumpSmall`.
+    fn dump_small_common(
+        generic: bool,
+        numeric: VSigning,
+        width: i32,
+        width_min: i32,
+        double: bool,
+        string: bool,
+    ) -> String {
+        let width_sized = width_min == 0 || width_min == width;
         let mut s = String::from("(");
-        if d.generic {
+        if generic {
             s.push_str("G/");
         }
-        if d.numeric.is_signed() && !double {
+        if numeric.is_signed() && !double {
             s.push('s');
         }
-        if d.numeric.is_nosign() {
+        if numeric.is_nosign() {
             s.push('n');
         }
         if double {
@@ -205,10 +266,10 @@ impl Ast {
             if !width_sized {
                 s.push('u');
             }
-            let _ = write!(s, "{}", d.width);
+            let _ = write!(s, "{width}");
         }
         if !width_sized {
-            let _ = write!(s, "/{}", d.width_min);
+            let _ = write!(s, "/{width_min}");
         }
         s.push(')');
         s

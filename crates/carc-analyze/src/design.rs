@@ -154,14 +154,14 @@ pub fn analyze_def(d: &Design, layout: &Layout, def: DefId, opts: AnalysisOption
     let order = discover_funcs(fenv, &roots);
     // Intern every slot before any scan.
     for b in df.bodies.iter() {
-        for_each_place(b, &mut |p| slots.intern_root(d, layout, def, Ctx::Def, p));
+        for_each_place(b, &mut |p| slots.intern_root(d, layout, Ctx::Def, p));
     }
     for k in &order {
         if let Ctx::Pkg(pk) = k.0 {
             let pkg = &d.packages[pk];
             if let Some(body) = pkg.funcs.get(k.1).and_then(|f| pkg.bodies.get(f.body)) {
                 for_each_place(body, &mut |p| {
-                    slots.intern_root(d, layout, def, Ctx::Pkg(pk), p)
+                    slots.intern_root(d, layout, Ctx::Pkg(pk), p)
                 });
             }
         }

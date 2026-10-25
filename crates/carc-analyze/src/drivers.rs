@@ -84,6 +84,18 @@ fn is_cont(u: &Unit) -> bool {
 impl Drivers {
     /// Build from the units.
     pub fn build(units: &IndexVec<UnitId, Unit>, slots: &SlotTable) -> Self {
+        Self::build_with(units, slots.len(), &|s| {
+            matches!(slots.slots[s].var_kind, Some(VarKind::Variable { .. }))
+        })
+    }
+
+    /// Build over `nslots` storage roots; `is_variable` says whether a root is a variable
+    /// (several continuous drivers of it are illegal) rather than a net or port.
+    pub fn build_with(
+        units: &IndexVec<UnitId, Unit>,
+        nslots: usize,
+        is_variable: &dyn Fn(SlotId) -> bool,
+    ) -> Self {
         let mut entries: Vec<DriverEntry> = Vec::new();
         for (id, u) in units.iter_enumerated() {
             for a in u.writes.iter() {
@@ -96,15 +108,15 @@ impl Drivers {
             }
         }
         entries.sort_unstable_by_key(|e| (e.acc.slot, e.acc.lo, e.acc.hi, e.unit));
-        let mut start = vec![0u32; slots.len() + 1];
+        let mut start = vec![0u32; nslots + 1];
         for e in &entries {
             start[e.acc.slot.index() + 1] += 1;
         }
-        for i in 0..slots.len() {
+        for i in 0..nslots {
             start[i + 1] += start[i];
         }
         let mut conflicts = Vec::new();
-        for s in 0..slots.len() {
+        for s in 0..nslots {
             let (a, b) = (start[s] as usize, start[s + 1] as usize);
             if b - a < 2 {
                 continue;
@@ -127,7 +139,7 @@ impl Drivers {
                     if us.len() >= 2 {
                         let lo = es.iter().map(|e| e.acc.lo).min().unwrap_or(0);
                         let precise = es.iter().all(|e| e.acc.exact);
-                        let kind = classify(units, slots, slot, &us);
+                        let kind = classify(units, is_variable, slot, &us);
                         conflicts.push(Conflict {
                             slot,
                             lo,
@@ -177,7 +189,7 @@ impl Drivers {
 
 fn classify(
     units: &IndexVec<UnitId, Unit>,
-    slots: &SlotTable,
+    is_variable: &dyn Fn(SlotId) -> bool,
     slot: SlotId,
     us: &[UnitId],
 ) -> ConflictKind {
@@ -187,9 +199,10 @@ fn classify(
         return ConflictKind::MixedContProcedural;
     }
     if cont >= 2 {
-        return match slots.slots[slot].var_kind {
-            Some(VarKind::Variable { .. }) => ConflictKind::ContAssignOnVariable,
-            _ => ConflictKind::NetResolved,
+        return if is_variable(slot) {
+            ConflictKind::ContAssignOnVariable
+        } else {
+            ConflictKind::NetResolved
         };
     }
     let single = |u: &Unit| {

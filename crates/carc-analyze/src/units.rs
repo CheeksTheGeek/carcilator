@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
 //! Analysis units: processes and port connections with their classified footprints.
 
-use crate::access::AccessSet;
+use crate::access::{AccessSet, SlotId};
 use crate::footprint::{
     Env, Flags, Footprint, Summaries, Watch, event_watches, scan_body, value_cone_reads,
 };
@@ -108,6 +108,36 @@ pub struct Unit {
     pub async_resets: Vec<EdgeRef>,
     /// Something in it could not be seen (opaque calls): sets above may be incomplete.
     pub incomplete: bool,
+}
+
+impl Unit {
+    /// The unit with every slot renamed by `f` (the design view moves a Definition's units into
+    /// the design-wide storage space with it).
+    pub fn remap(&self, f: &dyn Fn(SlotId) -> SlotId) -> Unit {
+        let edge = |e: &EdgeRef| EdgeRef {
+            acc: e.acc.map_slots(f),
+            ..e.clone()
+        };
+        Unit {
+            reads: self.reads.map_slots(f),
+            trigger: self.trigger.map_slots(f),
+            writes: self.writes.map_slots(f),
+            writes_nba: self.writes_nba.map_slots(f),
+            forced: self.forced.map_slots(f),
+            watches: self
+                .watches
+                .iter()
+                .map(|w| Watch {
+                    acc: w.acc.map_slots(f),
+                    iff_reads: w.iff_reads.map_slots(f),
+                    ..w.clone()
+                })
+                .collect(),
+            clocks: self.clocks.iter().map(edge).collect(),
+            async_resets: self.async_resets.iter().map(edge).collect(),
+            ..self.clone()
+        }
+    }
 }
 
 fn classify_event(ws: &[Watch]) -> UnitClass {

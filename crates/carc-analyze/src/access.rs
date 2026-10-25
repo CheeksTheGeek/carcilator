@@ -99,6 +99,11 @@ impl AccessSet {
         !self.for_slot(slot).is_empty()
     }
 
+    /// The same intervals on other slots (`f` renames a slot; two slots may become one).
+    pub fn map_slots(&self, f: impl Fn(SlotId) -> SlotId) -> AccessSet {
+        AccessSet::from_raw(self.v.iter().map(|a| Access { slot: f(a.slot), ..*a }).collect())
+    }
+
     /// Union of two sets.
     pub fn union(&self, o: &AccessSet) -> AccessSet {
         if o.is_empty() {

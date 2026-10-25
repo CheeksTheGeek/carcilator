@@ -23,7 +23,7 @@ use crate::fast::{ChildMap, FMode, Fast, nat_width, tbits, ty};
 use crate::ty::{Res, unsup};
 use carc_analyze::units::UnitOrigin;
 use carc_ir::{Design, Edge, HierRoot, Idx, InstId, Op, Place, PortBinding};
-use carc_schedule::{CombStep, Placement, Schedule, UnitRef};
+use carc_schedule::{CombStep, DynReason, Placement, Schedule, UnitRef};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 
@@ -937,18 +937,40 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
     // Variables referenced by the threads that stay dynamic.
     let mut dyn_refs: BTreeSet<usize> = BTreeSet::new();
     let mut dyn_writes: BTreeSet<usize> = BTreeSet::new();
+    // Writes that may overlap static writes of the same variable: those of a stimulus-like
+    // process (the schedule kept it out of any conflict: reasons only `Timed`/`Suspends`) and of
+    // variable initialisers run away from the static instants (precondition 1 of the equivalence
+    // rule in `carc-schedule`), so they are notified through the dynamic store path but do not
+    // reject the design.
+    let mut dyn_writes_excl: BTreeSet<usize> = BTreeSet::new();
     for (pid, p) in dd.procs.iter_enumerated() {
         if skip.contains(&pid.index()) {
             continue;
         }
+        let mut w = BTreeSet::new();
         scan_refs(
             d,
             top_def,
             &dd.bodies[p.body],
             &mut dyn_refs,
-            &mut dyn_writes,
+            &mut w,
             &mut BTreeSet::new(),
         );
+        let stimulus = sch.defs[top_def]
+            .proc_unit
+            .get(pid.index())
+            .copied()
+            .flatten()
+            .and_then(|u| sch.reasons(top, u))
+            .is_some_and(|r| {
+                !r.is_empty()
+                    && r.iter()
+                        .all(|x| matches!(x, DynReason::Timed | DynReason::Suspends))
+            });
+        if !stimulus {
+            dyn_writes_excl.extend(w.iter().copied());
+        }
+        dyn_writes.extend(w);
         if let carc_ir::Sensitivity::Explicit(ev) = &p.sens {
             for t in &ev.terms {
                 if let Some(c) = var_cell(&t.place) {
@@ -971,7 +993,7 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
         }
     }
     for w in &dyn_writes {
-        if written.contains(w) {
+        if written.contains(w) && dyn_writes_excl.contains(w) {
             return unsup("a variable written by both dynamic and static code");
         }
         if matches!(

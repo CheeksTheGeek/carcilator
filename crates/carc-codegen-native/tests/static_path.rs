@@ -38,7 +38,7 @@ fn emit_hierarchy_designs_run_static() {
     for (name, path, static_expected) in [
         ("hier_noarr", local.join("hier_noarr.sv"), true),
         ("counter", emit.join("counter.sv"), true),
-        ("fsm", emit.join("fsm.sv"), false),
+        ("fsm", emit.join("fsm.sv"), true),
         // Testbench-only (tasks, 128-bit, no clocked logic worth scheduling) or an unpacked array.
         ("alu", emit.join("alu.sv"), false),
         ("pipeline3", emit.join("pipeline3.sv"), false),

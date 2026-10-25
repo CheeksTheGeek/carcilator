@@ -493,8 +493,7 @@ impl<'a, 'b> Em<'a, 'b> {
                     let _ = writeln!(
                         s,
                         "if let Some(lb) = {l} {{ terms.push(term_bits({c}, {edge}, &{}, lb, {})); }}",
-                        pr.root,
-                        pr.width
+                        pr.root, pr.width
                     );
                 }
             }

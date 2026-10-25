@@ -20,7 +20,7 @@
 
 use crate::ty::{Res, unsup};
 use carc_ir::{
-    Block, Body, BlockId, CaseItem, CaseMode, Const, DefId, Design, HierRoot, Idx, Op, PackedView,
+    Block, BlockId, Body, CaseItem, CaseMode, Const, DefId, Design, HierRoot, Idx, Op, PackedView,
     Place, Terminator, Type, UniqPrio, ValueDef, ValueId, VarId, VarKind, WriteKind,
 };
 use std::collections::{BTreeSet, HashMap};
@@ -43,7 +43,10 @@ pub(crate) fn nat_width(d: &Design, def: DefId, v: VarId) -> Option<u32> {
 /// Value of a bit-typed parameter.
 pub(crate) fn param_value(d: &Design, def: DefId, v: VarId) -> Option<u128> {
     let var = &d.defs[def].vars[v];
-    let VarKind::Param { value: Const::Bits(b) } = &var.kind else {
+    let VarKind::Param {
+        value: Const::Bits(b),
+    } = &var.kind
+    else {
         return None;
     };
     let i = d.types.bits_info(var.ty)?;
@@ -121,7 +124,7 @@ fn sx(e: &str, w: u32, m: u32) -> String {
     if w == db {
         format!("(({e}) as {dom})")
     } else {
-        format!("((({e}) as {dom} << {}) >> {})", db - w, db - w)
+        format!("(((({e}) as {dom}) << {}) >> {})", db - w, db - w)
     }
 }
 
@@ -512,7 +515,11 @@ impl<'a> Fast<'a> {
                     ty(rw)
                 )
             }
-            Off::Const(o) => format!("{x} = setb({x} as u128, {rw}, {o}, {}, {nv} as u128) as {};\n", l.w, ty(rw)),
+            Off::Const(o) => format!(
+                "{x} = setb({x} as u128, {rw}, {o}, {}, {nv} as u128) as {};\n",
+                l.w,
+                ty(rw)
+            ),
             Off::Dyn(e) => format!(
                 "if let Some(lb) = {e} {{ {x} = setb({x} as u128, {rw}, lb, {}, {nv} as u128) as {}; }}\n",
                 l.w,
@@ -683,7 +690,12 @@ impl<'a> Fast<'a> {
         }
         match f {
             SysFn::Display { kind, fmt, fd } => {
-                if *fd || !matches!(kind, carc_ir::DisplayKind::Display | carc_ir::DisplayKind::Write) {
+                if *fd
+                    || !matches!(
+                        kind,
+                        carc_ir::DisplayKind::Display | carc_ir::DisplayKind::Write
+                    )
+                {
                     return unsup("$fdisplay, $strobe or $monitor");
                 }
                 let mut parts = Vec::new();
@@ -829,7 +841,10 @@ impl<'a> Fast<'a> {
                         m,
                     )
                 } else {
-                    (format!("(if {eb} == 0 {{ 0 }} else {{ {ea} {uop} {eb} }})"), m)
+                    (
+                        format!("(if {eb} == 0 {{ 0 }} else {{ {ea} {uop} {eb} }})"),
+                        m,
+                    )
                 }
             }
             B::And => (format!("({ea} & {eb})"), m),
@@ -846,7 +861,10 @@ impl<'a> Fast<'a> {
                     _ => ">=",
                 };
                 if both {
-                    (format!("(({} {c} {}) as u8)", sgn(&xa, wa), sgn(&xb, wb)), 1)
+                    (
+                        format!("(({} {c} {}) as u8)", sgn(&xa, wa), sgn(&xb, wb)),
+                        1,
+                    )
                 } else {
                     (format!("(({ea} {c} {eb}) as u8)"), 1)
                 }
@@ -1003,7 +1021,12 @@ impl<'a> Fast<'a> {
         name: &str,
         mode: FMode,
         ret_w: Option<u32>,
-    ) -> Res<(String, usize, Vec<(String, usize, DefId)>, Vec<(String, usize, DefId, bool)>)> {
+    ) -> Res<(
+        String,
+        usize,
+        Vec<(String, usize, DefId)>,
+        Vec<(String, usize, DefId, bool)>,
+    )> {
         let body = self.body;
         let mut ops = 0usize;
         // Entry: skip a pure leading wait (the single entry event control of a clocked unit).
@@ -1034,7 +1057,11 @@ impl<'a> Fast<'a> {
                 let (w, _) = w_of(self.d, vd.ty)?;
                 let _ = writeln!(text, "let mut v{}: {} = 0;", id.index(), ty(w));
             }
-            let _ = writeln!(text, "let mut blk: usize = {};\n'run: loop {{ match blk {{", entry.index());
+            let _ = writeln!(
+                text,
+                "let mut blk: usize = {};\n'run: loop {{ match blk {{",
+                entry.index()
+            );
             for (bid, blk) in body.blocks.iter_enumerated() {
                 let _ = writeln!(self.out, "{} => {{", bid.index());
                 for v in &blk.ops {
@@ -1079,7 +1106,11 @@ impl<'a> Fast<'a> {
             if *pre != self.st {
                 return unsup("event control on a child-instance variable");
             }
-            let cell = format!("bv({}, {} as u128)", l.root_w, self.root_expr(&l.root, false));
+            let cell = format!(
+                "bv({}, {} as u128)",
+                l.root_w,
+                self.root_expr(&l.root, false)
+            );
             match l.off {
                 Off::Const(0) if l.w == l.root_w => {
                     let _ = writeln!(s, "terms.push(term_cell({v}, {edge}, &{cell}));");
@@ -1144,7 +1175,9 @@ impl<'a> Fast<'a> {
             .map(|(n, _)| format!("w.f{pid}.{n} = {n}; "))
             .collect();
         self.proc = Some(cfg);
-        let mut text = format!("fn p{pid}(w: &mut World, k: &mut Kernel<World>, tc: Tc) {{\nlet mut blk: usize = w.f{pid}.blk;\n");
+        let mut text = format!(
+            "fn p{pid}(w: &mut World, k: &mut Kernel<World>, tc: Tc) {{\nlet mut blk: usize = w.f{pid}.blk;\n"
+        );
         for (n, _) in &fields {
             let _ = writeln!(text, "let mut {n} = w.f{pid}.{n};");
         }

@@ -407,7 +407,11 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
     let mut commit = String::new();
     let mut shadow_seen: BTreeSet<String> = BTreeSet::new();
     for (gi, g) in sch.clocked.iter().enumerate() {
-        let cond: Vec<String> = g.triggers.iter().map(|t| format!("t{}", t.index())).collect();
+        let cond: Vec<String> = g
+            .triggers
+            .iter()
+            .map(|t| format!("t{}", t.index()))
+            .collect();
         let _ = writeln!(
             gflags,
             "        let g{gi} = {};",
@@ -490,7 +494,14 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
         if skip.contains(&pid.index()) {
             continue;
         }
-        scan_refs(d, top_def, &dd.bodies[p.body], &mut dyn_refs, &mut dyn_writes, &mut BTreeSet::new());
+        scan_refs(
+            d,
+            top_def,
+            &dd.bodies[p.body],
+            &mut dyn_refs,
+            &mut dyn_writes,
+            &mut BTreeSet::new(),
+        );
         if let carc_ir::Sensitivity::Explicit(ev) = &p.sens {
             for t in &ev.terms {
                 if let Some(c) = var_cell(&t.place) {
@@ -501,7 +512,14 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
     }
     for (vid, var) in dd.vars.iter_enumerated() {
         if let Some(b) = var.init {
-            scan_refs(d, top_def, &dd.bodies[b], &mut dyn_refs, &mut dyn_writes, &mut BTreeSet::new());
+            scan_refs(
+                d,
+                top_def,
+                &dd.bodies[b],
+                &mut dyn_refs,
+                &mut dyn_writes,
+                &mut BTreeSet::new(),
+            );
             let _ = vid;
         }
     }
@@ -509,7 +527,10 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
         if written.contains(w) {
             return unsup("a variable written by both dynamic and static code");
         }
-        if matches!(dd.vars[carc_ir::VarId::new(*w)].kind, carc_ir::VarKind::Net { .. }) {
+        if matches!(
+            dd.vars[carc_ir::VarId::new(*w)].kind,
+            carc_ir::VarKind::Net { .. }
+        ) {
             return unsup("dynamic write to a net");
         }
     }

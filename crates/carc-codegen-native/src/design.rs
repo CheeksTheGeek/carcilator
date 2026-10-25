@@ -150,6 +150,7 @@ fn emit_with(design: &Design, plan: Option<crate::stat::Plan>) -> Res<Emitted> {
     // ---- processes ----------------------------------------------------------------------
     let mut funcs = String::new();
     let mut frames = String::new();
+    let mut fast_procs: BTreeSet<usize> = BTreeSet::new();
     let mut spawns = String::new();
     for (pid, p) in def.procs.iter_enumerated() {
         let n = pid.index();
@@ -158,85 +159,115 @@ fn emit_with(design: &Design, plan: Option<crate::stat::Plan>) -> Res<Emitted> {
         }
         let body = &def.bodies[p.body];
         let sk = spawn_kind(p);
-        let frame = body.may_suspend().then_some(n);
-        let mut em = Em::new(&mut cx, body, frame);
-        let slots = em.slots()?;
-        let mut f = format!("fn p{n}(w: &mut World, k: &mut Kernel<World>, tc: Tc) {{\n");
-        #[allow(clippy::needless_late_init)]
-        let start;
-        if frame.is_some() {
-            let mut fs = format!("pub struct F{n} {{\n    pub blk: usize,\n");
-            let mut fi = format!(
-                "impl F{n} {{\n    pub fn new() -> Self {{\n        F{n} {{\n            blk: {},\n",
-                body.entry.index()
-            );
-            for (name, t, init) in &slots {
-                let _ = writeln!(fs, "    pub {name}: {t},");
-                let _ = writeln!(fi, "            {name}: {init},");
+        let completion = {
+            let mut c = String::new();
+            match sk {
+                Spawn::Initial => c.push_str("k.end(tc.tid);\n"),
+                Spawn::Final => {}
+                Spawn::AlwaysSens => {
+                    let _ = writeln!(c, "a{n}(w, k, tc.tid);");
+                }
+                Spawn::AlwaysFree => c.push_str("k.wake(tc.tid);\n"),
+                Spawn::Comb => {
+                    let mut reads = BTreeSet::new();
+                    let mut writes = BTreeSet::new();
+                    let mut seen = BTreeSet::new();
+                    collect_rw(def, body, &mut reads, &mut writes, &mut seen)?;
+                    if p.kind == ProcKind::AlwaysComb {
+                        for c in &writes {
+                            reads.remove(c);
+                        }
+                    }
+                    let mut terms = String::new();
+                    for c in &reads {
+                        let vt = def.vars[carc_ir::VarId::new(*c)].ty;
+                        if ty.bits_info(vt).is_none() {
+                            return unsup(
+                                "combinational process reading an array or real variable",
+                            );
+                        }
+                        let cell = match plan.as_ref().and_then(|p| p.nat.get(c)) {
+                            Some(nw) => format!("bv({nw}, w.sd.v{c} as u128)"),
+                            None => format!("w.s{c}"),
+                        };
+                        let _ =
+                            writeln!(terms, "terms.push(term_cell({c}, KEdge::Change, &{cell}));");
+                    }
+                    if reads.is_empty() {
+                        c.push_str("k.end(tc.tid);\n");
+                    } else {
+                        let _ = writeln!(
+                            c,
+                            "let mut terms: Vec<Term> = Vec::new();\n{terms}k.subscribe(tc.tid, terms);"
+                        );
+                    }
+                }
             }
-            fs.push_str("}\n");
-            fi.push_str("        }\n    }\n}\n");
-            frames.push_str(&fs);
-            frames.push_str(&fi);
-            start = format!("let mut blk: usize = w.f{n}.blk;");
-        } else {
-            for (name, t, init) in &slots {
-                let _ = writeln!(f, "let mut {name}: {t} = {init};");
-            }
-            start = format!("let mut blk: usize = {};", body.entry.index());
-        }
-        em.emit_blocks(Mode::Process, &start)?;
-        f.push_str(&em.out);
-
-        // Completion of one iteration.
-        let reset = if frame.is_some() {
-            format!("w.f{n} = F{n}::new();\n")
-        } else {
-            String::new()
+            c
         };
-        f.push_str(&reset);
-        match sk {
-            Spawn::Initial => f.push_str("k.end(tc.tid);\n"),
-            Spawn::Final => {}
-            Spawn::AlwaysSens => {
-                let _ = writeln!(f, "a{n}(w, k, tc.tid);");
-            }
-            Spawn::AlwaysFree => f.push_str("k.wake(tc.tid);\n"),
-            Spawn::Comb => {
-                let mut reads = BTreeSet::new();
-                let mut writes = BTreeSet::new();
-                let mut seen = BTreeSet::new();
-                collect_rw(def, body, &mut reads, &mut writes, &mut seen)?;
-                if p.kind == ProcKind::AlwaysComb {
-                    for c in &writes {
-                        reads.remove(c);
-                    }
-                }
-                let mut terms = String::new();
-                for c in &reads {
-                    let vt = def.vars[carc_ir::VarId::new(*c)].ty;
-                    if ty.bits_info(vt).is_none() {
-                        return unsup("combinational process reading an array or real variable");
-                    }
-                    let cell = match plan.as_ref().and_then(|p| p.nat.get(c)) {
-                        Some(nw) => format!("bv({nw}, w.sd.v{c} as u128)"),
-                        None => format!("w.s{c}"),
-                    };
-                    let _ = writeln!(terms, "terms.push(term_cell({c}, KEdge::Change, &{cell}));");
-                }
-                if reads.is_empty() {
-                    f.push_str("k.end(tc.tid);\n");
-                } else {
-                    let _ = writeln!(
-                        f,
-                        "let mut terms: Vec<Term> = Vec::new();\n{terms}k.subscribe(tc.tid, terms);"
-                    );
-                }
+        let mut fast_done = false;
+        if let Some(pl) = &plan {
+            let kids = crate::fast::ChildMap::new();
+            let cfg = crate::fast::ProcCfg {
+                pid: n,
+                tf,
+                unit: i32::from(def.time_unit.0),
+                scope: cx.scope.clone(),
+                dirty: pl.inputs.clone(),
+                completion: completion.clone(),
+            };
+            let fa = crate::fast::Fast::new(design, design.insts[inst].def, &kids, body, "w.sd");
+            if let Ok((fs, text, _ops)) = fa.proc_function(cfg) {
+                frames.push_str(&fs);
+                funcs.push_str(&text);
+                fast_procs.insert(n);
+                cx.functions += 1;
+                fast_done = true;
             }
         }
-        f.push_str("}\n\n");
-        funcs.push_str(&f);
-        cx.functions += 1;
+        if !fast_done {
+            let frame = body.may_suspend().then_some(n);
+            let mut em = Em::new(&mut cx, body, frame);
+            let slots = em.slots()?;
+            let mut f = format!("fn p{n}(w: &mut World, k: &mut Kernel<World>, tc: Tc) {{\n");
+            #[allow(clippy::needless_late_init)]
+            let start;
+            if frame.is_some() {
+                let mut fs = format!("pub struct F{n} {{\n    pub blk: usize,\n");
+                let mut fi = format!(
+                    "impl F{n} {{\n    pub fn new() -> Self {{\n        F{n} {{\n            blk: {},\n",
+                    body.entry.index()
+                );
+                for (name, t, init) in &slots {
+                    let _ = writeln!(fs, "    pub {name}: {t},");
+                    let _ = writeln!(fi, "            {name}: {init},");
+                }
+                fs.push_str("}\n");
+                fi.push_str("        }\n    }\n}\n");
+                frames.push_str(&fs);
+                frames.push_str(&fi);
+                start = format!("let mut blk: usize = w.f{n}.blk;");
+            } else {
+                for (name, t, init) in &slots {
+                    let _ = writeln!(f, "let mut {name}: {t} = {init};");
+                }
+                start = format!("let mut blk: usize = {};", body.entry.index());
+            }
+            em.emit_blocks(Mode::Process, &start)?;
+            f.push_str(&em.out);
+
+            // Completion of one iteration.
+            let reset = if frame.is_some() {
+                format!("w.f{n} = F{n}::new();\n")
+            } else {
+                String::new()
+            };
+            f.push_str(&reset);
+            f.push_str(&completion);
+            f.push_str("}\n\n");
+            funcs.push_str(&f);
+            cx.functions += 1;
+        }
 
         // Arming function of an explicit sensitivity list.
         if let (Spawn::AlwaysSens, Sensitivity::Explicit(ev)) = (&sk, &p.sens) {
@@ -377,7 +408,7 @@ fn emit_with(design: &Design, plan: Option<crate::stat::Plan>) -> Res<Emitted> {
     let mut frame_fields = String::new();
     let mut frame_inits = String::new();
     for (pid, p) in def.procs.iter_enumerated() {
-        if def.bodies[p.body].may_suspend() {
+        if def.bodies[p.body].may_suspend() || fast_procs.contains(&pid.index()) {
             let n = pid.index();
             let _ = writeln!(frame_fields, "    pub f{n}: F{n},");
             let _ = writeln!(frame_inits, "            f{n}: F{n}::new(),");

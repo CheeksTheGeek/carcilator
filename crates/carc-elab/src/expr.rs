@@ -720,7 +720,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     let i = self.b.types().bits_info(t)?;
                     total += i.width;
                     fs |= i.four_state;
-                    ps.push(p);
+                    // A nested concatenation splices in (most significant part first).
+                    match p {
+                        Place::Concat(inner) => ps.extend(inner),
+                        p => ps.push(p),
+                    }
                 }
                 let ty = self.b.types().bits(total, false, fs);
                 Some((Place::Concat(ps), ty))

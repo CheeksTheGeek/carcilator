@@ -19,6 +19,10 @@ module concat_lvalue_forms;
     {a, b} = 4'b0101;
     {c, d} = {a, b} << 1;
     $display("%b %b %b %b", a, b, c, d);
+    {a, {b, c}} = 6'b110010;
+    $display("%b %b %b", a, b, c);
+    {{a, b}, c} = 6'b011100;
+    $display("%b %b %b", a, b, c);
     $finish;
   end
 endmodule

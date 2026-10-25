@@ -1,5 +1,1 @@
-%Error: Internal Error: /root/carcilator/.claude/worktrees/v2-elab5/tests/interp/unconnected_drive.sv:8:8: ../V3Inst.cpp:163: Width mismatch, should have been handled in pinReconnectSimple
-                                                                                                         : ... note: In instance 't'
-    8 |   subw sw (.o(o_w));
-      |        ^~
-                        ... See the manual at https://verilator.org/verilator_doc.html?v=5.053 for more assistance.
+0 1

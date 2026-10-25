@@ -107,6 +107,12 @@ mod native_run {
                 }
                 Err(e) => panic!("{name}: {e}"),
             };
+            if std::env::var_os("CARC_STATIC_LOG").is_some() {
+                eprintln!(
+                    "NATIVE-STATIC {name} units={} why={:?}",
+                    rep.static_units, rep.static_why
+                );
+            }
             LAST_STATIC.with(|c| c.set(rep.static_units));
             LAST_GROUPS.with(|c| c.set(rep.groups.len()));
             carc_codegen_native::build(&rep, &target).unwrap_or_else(|e| panic!("{name}: {e}"))

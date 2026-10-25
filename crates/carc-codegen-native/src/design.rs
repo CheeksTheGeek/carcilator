@@ -125,11 +125,15 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
     match planned {
         Ok(Some(p)) => emit_with(design, Some(p), testbench, lay),
         Ok(None) if design.insts.len() == 1 => emit_with(design, None, testbench, lay),
-        Err(e) if design.insts.len() == 1 => {
-            let mut em = emit_with(design, None, testbench, lay)?;
-            em.static_why = Some(e.to_string());
-            Ok(em)
-        }
+        Err(e) if design.insts.len() == 1 => match emit_with(design, None, testbench, lay) {
+            Ok(mut em) => {
+                em.static_why = Some(e.to_string());
+                Ok(em)
+            }
+            // Keep the planner's reason: it is the one that explains the fallback.
+            Err(GenError::Unsupported(m)) => unsup(format!("{e} (kernel: {m})")),
+            Err(other) => Err(other),
+        },
         Ok(None) => unsup("hierarchy without a static schedule"),
         Err(e) => Err(e),
     }
@@ -207,6 +211,23 @@ fn emit_with(
             continue;
         }
         let body = &def.bodies[p.body];
+        // `always @*` that reads nothing has an empty event list and never wakes (LRM 9.4.2.2;
+        // the interpreter's `reads_nothing` rule).
+        if p.kind == ProcKind::Always
+            && p.sens == Sensitivity::Implicit
+            && body.values.iter().all(|vd| {
+                !matches!(
+                    vd.op,
+                    Op::Read(_)
+                        | Op::Triggered(_)
+                        | Op::Call { .. }
+                        | Op::SysCall(..)
+                        | Op::DpiCall { .. }
+                )
+            })
+        {
+            continue;
+        }
         let sk = spawn_kind(p);
         let completion = {
             let mut c = String::new();

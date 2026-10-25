@@ -97,7 +97,7 @@ fn resolve_file(opts: &Options, f: &str) -> Option<String> {
         .map(|p| p.to_string_lossy().into_owned())
 }
 
-pub(crate) fn resolved_files(opts: &Options) -> Vec<String> {
+pub fn resolved_files(opts: &Options) -> Vec<String> {
     opts.files
         .iter()
         .map(|f| resolve_file(opts, f).unwrap_or_else(|| f.clone()))
@@ -247,6 +247,27 @@ pub fn apply_warning_options(opts: &Options, diag: &mut Diag) {
 /// A design with source errors still comes back as `Some`: callers check
 /// `diag.error_count()` / `diag.exit_if_errors()` (design: slang errors exit 1).
 pub fn compile(opts: &Options, diag: &mut Diag) -> Option<sv_lang::Design> {
+    compile_with(opts, diag, None)
+}
+
+/// A post-analysis lint hook: sees the frozen design and slang's analysis diagnostics, emits
+/// its own Verilator-format diagnostics into `diag`, and returns the analysis diagnostics it
+/// did not take over (those are routed as usual). Used by `carc-lint`, which sits above this
+/// crate.
+pub type AnalysisHook<'a> = &'a mut dyn FnMut(
+    &sv_lang::Design,
+    Option<&sv_lang::Analysis<'_>>,
+    Vec<Diagnostic>,
+    &Options,
+    &mut Diag,
+) -> Vec<Diagnostic>;
+
+/// [`compile`] with an optional [`AnalysisHook`].
+pub fn compile_with(
+    opts: &Options,
+    diag: &mut Diag,
+    hook: Option<AnalysisHook<'_>>,
+) -> Option<sv_lang::Design> {
     apply_warning_options(opts, diag);
     if opts.files.is_empty() {
         // Verilator: V3Options.cpp:1177
@@ -331,18 +352,34 @@ pub fn compile(opts: &Options, diag: &mut Diag) -> Option<sv_lang::Design> {
     // analysis on the frozen design and route its diagnostics too. Skipped
     // when the design already has errors, as slang's own driver does.
     if diag.error_count() == 0 {
-        match design.analyze(sv_lang::AnalysisFlags::CHECK_UNUSED, 0) {
-            Ok(analysis) => DiagRouter::route_items(analysis.diagnostics().items(), diag, policy),
+        let analysis = design.analyze(sv_lang::AnalysisFlags::CHECK_UNUSED, 0);
+        let items = match &analysis {
+            Ok(analysis) => Some(analysis.diagnostics().items().to_vec()),
             // slang's analysis pass only feeds lints; a crash inside it is not a design error
             // (Verilator has nothing like it), so it is shown only under -Wall.
-            Err(e) if opts.wall => diag.emit(
-                Severity::Info,
-                None,
-                FileLineId::NONE,
-                &format!("slang analysis failed: {e}"),
+            Err(e) => {
+                if opts.wall {
+                    diag.emit(
+                        Severity::Info,
+                        None,
+                        FileLineId::NONE,
+                        &format!("slang analysis failed: {e}"),
+                    );
+                }
+                None
+            }
+        };
+        let items = match hook {
+            Some(h) => h(
+                &design,
+                analysis.as_ref().ok(),
+                items.unwrap_or_default(),
+                opts,
+                diag,
             ),
-            Err(_) => {}
-        }
+            None => items.unwrap_or_default(),
+        };
+        DiagRouter::route_items(&items, diag, policy);
     }
     Some(design)
 }

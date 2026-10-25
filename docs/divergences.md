@@ -207,6 +207,23 @@
   reads is dropped (Verilator achieves the same by inlining modules).
 - `V<top>` exists only for tops whose ports are all two-state and at most 128 bits.
 
+### Static path, lane v2-fast4
+
+- Calls (V3Task.cpp inlines every callee at its call site; read `TaskVisitor` link/inline). Here
+  each callee becomes one Rust function per plan (`f{def}_{func}`). A static-lifetime function is
+  accepted only when every non-input local is assigned before being read in the entry block (so no
+  value survives between calls); otherwise the unit falls back. Callees with default or `ref`
+  arguments, recursion, NBAs, system tasks, or suspension are refused.
+- A non-suspending `initial` placed `Initial` by carc-schedule counts as stimulus, not as a second
+  writer, so `initial q = 5;` plus a clocked writer of `q` stays static (Verilator warns MULTIDRIVEN
+  but orders the same).
+- `always @*` that reads nothing never runs (LRM 9.4.2.2; V3Sched gives it an empty trigger). The
+  static planner refuses such a unit rather than running it once at time 0.
+- carc-opt dead-store elimination treats variables in explicit event terms of a process as used
+  (V3Dead keeps them as sensitivity references); t_math_cv_concat printed 0 instead of 3 before.
+- The native binary given a driver-generated `--exe` main runs that main on `V<top>` (the C++ is
+  not compiled) and names the top instance `top.<name>` so `%m` matches the reference.
+
 ## Diagnostics text lints and rerouting (lane v2-diag)
 
 - Several Verilator lints are text scans of the masked source rather than AST checks

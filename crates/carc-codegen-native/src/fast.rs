@@ -20,11 +20,14 @@
 
 use crate::ty::{Res, unsup};
 use carc_ir::{
-    Block, BlockId, Body, CaseItem, CaseMode, Const, DefId, Design, HierRoot, Idx, Op, PackedView,
-    Place, Terminator, Type, UniqPrio, ValueDef, ValueId, VarId, VarKind, WriteKind,
+    Arg, ArgDir, Block, BlockId, Body, Callee, CaseItem, CaseMode, Const, DefId, Design, HierRoot,
+    Idx, Lifetime, Op, PackedView, Place, Terminator, Type, UniqPrio, ValueDef, ValueId, VarId,
+    VarKind, WriteKind,
 };
-use std::collections::{BTreeSet, HashMap};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
+use std::rc::Rc;
 
 /// Children (Definition per child position) of every Definition that has instances.
 pub(crate) type ChildMap = HashMap<DefId, Vec<DefId>>;
@@ -188,9 +191,36 @@ struct Loc {
 /// Units of at most this many ops are `#[inline]`.
 const INLINE_OPS: usize = 40;
 
+/// The functions generated for calls in static code, shared by every emitter of one plan:
+/// (Definition, function) -> text, native variables read and written.
+#[derive(Default)]
+pub(crate) struct FuncSink {
+    pub done: BTreeMap<(usize, usize), FuncOut>,
+    active: BTreeSet<(usize, usize)>,
+}
+
+/// One generated function: its text and the native variables it reads and writes.
+#[derive(Clone)]
+pub(crate) struct FuncOut {
+    pub text: String,
+    pub rd: Vec<(String, usize, DefId)>,
+    pub wr: Vec<(String, usize, DefId, bool, bool)>,
+}
+
+pub(crate) type Funcs = Rc<RefCell<FuncSink>>;
+
+/// Parameters of a function being generated: (local index, direction, width) and the width of the
+/// returned value.
+struct FuncSig {
+    params: Vec<(usize, ArgDir, u32)>,
+    ret: Option<u32>,
+}
+
 /// What kind of function a body becomes.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FMode {
+    /// A user function or task called from static code (see [`FuncSink`]).
+    Func,
     /// A unit of a process: runs one iteration, returns nothing.
     Unit,
     /// A variable initialiser: returns its value.
@@ -253,6 +283,63 @@ pub(crate) struct Fast<'a> {
     /// A static (clocked) unit may print and finish: ticks per time unit, time unit exponent and
     /// the `%m` scope (`None` below the top: `%m` is refused). Such a unit takes `c: &mut Context`.
     sys: Option<(u64, i32, Option<String>)>,
+    /// Where the functions called by this body are generated (`None`: calls are refused).
+    funcs: Option<Funcs>,
+    /// This body is a called function: it may not write non-blockingly.
+    fsig: Option<FuncSig>,
+}
+
+/// Does every non-input local of a static function get assigned (whole) in the entry block before
+/// any read of it? Then keeping its value between calls is unobservable. Output parameters count
+/// as read (they are copied out). Reads through call arguments are treated as reads.
+fn static_locals_fresh(body: &Body) -> bool {
+    let local_of = |p: &Place| match p.root() {
+        Some(Place::Local(l)) => Some(*l),
+        _ => None,
+    };
+    let entry = &body.blocks[body.entry];
+    let mut inited = std::collections::HashSet::new();
+    for v in &entry.ops {
+        match &body.values[*v].op {
+            Op::Write {
+                place: Place::Local(l),
+                kind: WriteKind::Blocking,
+                ..
+            } => {
+                inited.insert(*l);
+            }
+            Op::Read(p) => {
+                if let Some(l) = local_of(p)
+                    && !inited.contains(&l)
+                    && body.locals[l].dir.is_none()
+                {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    for (id, l) in body.locals.iter_enumerated() {
+        let is_param = body.params.contains(&id);
+        match l.dir {
+            Some(ArgDir::Input | ArgDir::Inout) => continue,
+            Some(_) if !inited.contains(&id) => return false,
+            None if is_param => continue,
+            _ => {}
+        }
+        // a non-parameter local read anywhere must have been initialised up front
+        let read = body.values.iter().any(|vd| match &vd.op {
+            Op::Read(p) => local_of(p) == Some(id),
+            Op::Call { args, .. } => args
+                .iter()
+                .any(|a| matches!(a, Arg::Place(p) if local_of(p) == Some(id))),
+            _ => false,
+        });
+        if read && !inited.contains(&id) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Does the body call a system task or function?
@@ -302,7 +389,15 @@ impl<'a> Fast<'a> {
             sink_at: HashMap::new(),
             lazy: HashMap::new(),
             sys: None,
+            funcs: None,
+            fsig: None,
         }
+    }
+
+    /// Let the body call user functions; they are generated into `f`.
+    pub fn with_funcs(mut self, f: Funcs) -> Self {
+        self.funcs = Some(f);
+        self
     }
 
     /// Reads of these top variables by a dynamic process use the given source path instead.
@@ -315,7 +410,12 @@ impl<'a> Fast<'a> {
     /// place (see `sunk`). Reads of other variables are unaffected; a variable that is read after
     /// its write, written twice or partially keeps its local.
     fn plan_sink(&mut self, ops: &[ValueId]) {
-        if self.direct.is_empty() {
+        // A callee may read a variable after the sunk store: no sinking around calls.
+        if self.direct.is_empty()
+            || ops
+                .iter()
+                .any(|v| matches!(self.body.values[*v].op, Op::Call { .. }))
+        {
             return;
         }
         let mut write_at: HashMap<(String, usize), Option<usize>> = HashMap::new();
@@ -638,6 +738,9 @@ impl<'a> Fast<'a> {
         if nba && matches!(l.root, Root::Local(_)) {
             return unsup("non-blocking write to a local");
         }
+        if nba && self.fsig.is_some() {
+            return unsup("non-blocking write in a called function");
+        }
         let is_direct = nba
             && matches!(&l.root, Root::Field(pre, v, _)
                 if self.direct.iter().any(|(p, i, _)| p == pre && i == v));
@@ -875,8 +978,120 @@ impl<'a> Fast<'a> {
             Op::SysCall(f, args) if self.proc.is_some() || self.sys.is_some() => {
                 self.emit_sys(vid, vd, f, args)?
             }
+            Op::Call { callee, args } => self.emit_call(vid, vd, callee, args)?,
             other => return unsup(format!("op {other:?} in the static path")),
         }
+        Ok(())
+    }
+
+    /// A call of a function or task of the same Definition. The callee becomes one Rust function
+    /// `f<def>_<func>(s, inputs.., &mut outputs..) -> ret`, generated once per plan; `output` and
+    /// `inout` arguments are copied in before and out after the call, as the interpreter does
+    /// (`carc-interp` `do_call`). Departure from Verilator (V3Task.cpp inlines or makes a C
+    /// function with a frame struct): a static function's locals are not kept between calls, which
+    /// is only unobservable when each is assigned before it is read (checked; else refused).
+    fn emit_call(&mut self, vid: ValueId, vd: &ValueDef, callee: &Callee, args: &[Arg]) -> Res<()> {
+        let Callee::Func(fid) = callee else {
+            return unsup("call target other than a plain function");
+        };
+        let Some(sink) = self.funcs.clone() else {
+            return unsup("op Call in this emitter");
+        };
+        if self.proc.is_some() {
+            return unsup("function call in a dynamic process");
+        }
+        if self.st != "s" {
+            return unsup("function call outside a unit");
+        }
+        let d = self.d;
+        let def = &d.defs[self.def];
+        let func = &def.funcs[*fid];
+        let cbody = &def.bodies[func.body];
+        if cbody.params.len() != args.len() {
+            return unsup("call with default arguments");
+        }
+        let key = (self.def.index(), fid.index());
+        let name = format!("f{}_{}", key.0, key.1);
+        let ret_w = match d.types.bits_info(func.ret) {
+            Some(_) => Some(w_of(d, func.ret)?.0),
+            None if matches!(d.types.get(func.ret), Type::Void) => None,
+            None => return unsup("function returning a non-bit value"),
+        };
+        let mut params = Vec::new();
+        for p in cbody.params.iter() {
+            let l = &cbody.locals[*p];
+            let dir = l.dir.unwrap_or(ArgDir::Input);
+            if dir == ArgDir::Ref {
+                return unsup("ref argument in the static path");
+            }
+            params.push((p.index(), dir, w_of(d, l.ty)?.0));
+        }
+        if func.lifetime == Lifetime::Static && !static_locals_fresh(cbody) {
+            return unsup("static function keeps a local between calls");
+        }
+        let known = sink.borrow().done.contains_key(&key);
+        if !known {
+            if !sink.borrow_mut().active.insert(key) {
+                return unsup("recursive function in the static path");
+            }
+            let mut cf = Fast::new(d, self.def, self.kids, cbody, self.st.clone());
+            cf.funcs = Some(sink.clone());
+            cf.fsig = Some(FuncSig {
+                params: params.clone(),
+                ret: ret_w,
+            });
+            let (text, _, rd, wr) = cf.function_io(&name, FMode::Func, ret_w)?;
+            let mut s = sink.borrow_mut();
+            s.active.remove(&key);
+            s.done.insert(key, FuncOut { text, rd, wr });
+        }
+        let out = sink.borrow().done[&key].clone();
+        self.rd.extend(out.rd);
+        self.wr.extend(
+            out.wr
+                .into_iter()
+                .map(|(a, b, c, e, f)| (a, b, c, e, f || self.multi)),
+        );
+        let mut call_args = Vec::new();
+        let mut copy_out = Vec::new();
+        for (k, a) in args.iter().enumerate() {
+            let (_, dir, pw) = params[k];
+            match (a, dir) {
+                (Arg::Val(v), ArgDir::Input) => {
+                    let (wv, _) = self.vw(*v)?;
+                    call_args.push(conv(&Self::vn(*v), wv, pw));
+                }
+                (Arg::Place(p), ArgDir::Output | ArgDir::Inout) => {
+                    let t = format!("ct{}_{k}", vid.index());
+                    let init = if dir == ArgDir::Inout {
+                        self.read_place(p, pw)?
+                    } else {
+                        format!("0{}", ty(pw))
+                    };
+                    let _ = writeln!(self.out, "let mut {t}: {} = {init};", ty(pw));
+                    call_args.push(format!("&mut {t}"));
+                    copy_out.push((p.clone(), t, pw));
+                }
+                _ => return unsup("argument kind does not match the parameter direction"),
+            }
+        }
+        let r = format!("cr{}", vid.index());
+        let _ = writeln!(
+            self.out,
+            "let {r} = {name}({}{}{});",
+            self.st,
+            if call_args.is_empty() { "" } else { ", " },
+            call_args.join(", ")
+        );
+        for (p, t, pw) in copy_out {
+            let stmt = self.store(&p, &t, pw, false)?;
+            self.out.push_str(&stmt);
+        }
+        if let Some(rw) = ret_w {
+            let (vw, _) = self.vw(vid)?;
+            self.set(vid, &conv(&r, rw, vw));
+        }
+        let _ = vd;
         Ok(())
     }
 
@@ -1311,6 +1526,29 @@ impl<'a> Fast<'a> {
                 self.out.push_str(&s);
             }
             Terminator::Return(v) => match (mode, v) {
+                (FMode::Func, v) => {
+                    let sig = self.fsig.as_ref().expect("function signature");
+                    let outs: Vec<usize> = sig
+                        .params
+                        .iter()
+                        .filter(|p| p.1 != ArgDir::Input)
+                        .map(|p| p.0)
+                        .collect();
+                    let ret = sig.ret;
+                    for l in outs {
+                        let _ = writeln!(self.out, "*o{l} = l{l};");
+                    }
+                    match (ret, v) {
+                        (Some(rw), Some(v)) => {
+                            let (wv, _) = self.vw(*v)?;
+                            let _ = writeln!(self.out, "return {};", conv(&Self::vn(*v), wv, rw));
+                        }
+                        (Some(rw), None) => {
+                            let _ = writeln!(self.out, "return 0{};", ty(rw));
+                        }
+                        (None, _) => self.out.push_str("return;\n"),
+                    }
+                }
                 (FMode::Proc, _) => self.out.push_str("break 'run;\n"),
                 (FMode::Unit, _) => {
                     self.write_back();
@@ -1327,7 +1565,9 @@ impl<'a> Fast<'a> {
                     self.write_back();
                     self.out.push_str("return;\n");
                 }
-                FMode::Value => return unsup("event control in an initialiser"),
+                FMode::Value | FMode::Func => {
+                    return unsup("event control in an initialiser or function");
+                }
                 FMode::Proc => unreachable!("handled below"),
             },
             Terminator::Unreachable => self.out.push_str("unreachable!();\n"),
@@ -1368,9 +1608,19 @@ impl<'a> Fast<'a> {
         };
         let mut text = String::new();
         let rty = ret_w.map_or(String::new(), |w| format!(" -> {}", ty(w)));
+        let mut extra = String::new();
+        if let Some(sig) = &self.fsig {
+            for (l, dir, w) in &sig.params {
+                if *dir == ArgDir::Input {
+                    let _ = write!(extra, ", a{l}: {}", ty(*w));
+                } else {
+                    let _ = write!(extra, ", o{l}: &mut {}", ty(*w));
+                }
+            }
+        }
         let _ = writeln!(
             text,
-            "#[inline(never)]\npub fn {name}({}: &mut D{}{}){rty} {{",
+            "#[inline(never)]\npub fn {name}({}: &mut D{}{}{extra}){rty} {{",
             self.st,
             self.def.index(),
             if self.sys.is_some() && has_sys(body) {
@@ -1386,6 +1636,19 @@ impl<'a> Fast<'a> {
             let (w, _) = w_of(self.d, l.ty)?;
             let _ = writeln!(text, "let mut l{}: {} = 0;", id.index(), ty(w));
         }
+        if let Some(sig) = &self.fsig {
+            for (l, dir, _) in &sig.params {
+                match dir {
+                    ArgDir::Input => {
+                        let _ = writeln!(text, "l{l} = a{l};");
+                    }
+                    ArgDir::Inout => {
+                        let _ = writeln!(text, "l{l} = *o{l};");
+                    }
+                    _ => {}
+                }
+            }
+        }
         for (pre, v, w) in &self.direct {
             if self.sunk.contains(&(pre.clone(), *v)) {
                 continue;
@@ -1398,7 +1661,9 @@ impl<'a> Fast<'a> {
                     continue;
                 }
                 // System tasks have no value.
-                if self.d.types.bits_info(vd.ty).is_none() && matches!(vd.op, Op::SysCall(..)) {
+                if self.d.types.bits_info(vd.ty).is_none()
+                    && matches!(vd.op, Op::SysCall(..) | Op::Call { .. })
+                {
                     continue;
                 }
                 // Four-state typed values are declared by width; using one is judged at the use.

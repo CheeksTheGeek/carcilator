@@ -101,6 +101,30 @@ fn native_flow(
     if let Ok(root) = std::env::var("CARCILATOR_ROOT") {
         gopts.crates_root = PathBuf::from(root).join("crates");
     }
+    let mut renamed: Option<carc_ir::Design> = None;
+    // The driver's generated `--exe` main toggles `clk` and steps time; the C++ is never built,
+    // so the equivalent main (`carcilator_rt::driver_main`) runs on the generated model.
+    match crate::interp_run::recognise_driver_main(opts) {
+        Ok(Some((_, dm))) => {
+            // `%m` names the instance under the model's name (`top.t`), as the interpreter does.
+            let mut named = d.clone();
+            let top = named.tops[0];
+            let n = format!("{}.{}", dm.top_name, named.insts[top].name.as_str());
+            named.insts[top].name = carc_ir::Symbol::new(&n);
+            renamed = Some(named);
+            gopts.testbench = Some(format!(
+                "fn testbench<M: VerilatedModel + PortAccess>(top: &mut M) -> i32 {{\n    \
+                 let dm = carcilator_rt::driver_main::DriverMain::parse({:?}).expect(\"driver main\");\n    \
+                 let args: Vec<String> = std::env::args().skip(1).collect();\n    \
+                 let ctx = top.context().clone();\n    \
+                 carcilator_rt::driver_main::apply_context(&ctx, &dm, &args);\n    \
+                 carcilator_rt::driver_main::run_driver_main(top, &dm)\n}}\n",
+                dm.render()
+            ));
+        }
+        Ok(None) => {}
+        Err(why) => return Some(fail(&format!("%Error: carcilator: {why}"))),
+    }
     // Developer knob (build-time experiments): Definitions per generated group crate.
     if let Some(n) = std::env::var("CARCILATOR_DEFS_PER_GROUP")
         .ok()
@@ -108,7 +132,7 @@ fn native_flow(
     {
         gopts.defs_per_group = n;
     }
-    let report = match carc_codegen_native::generate(d, &gopts, &nws) {
+    let report = match carc_codegen_native::generate(renamed.as_ref().unwrap_or(d), &gopts, &nws) {
         Ok(r) => r,
         Err(carc_codegen_native::GenError::Unsupported(why)) => {
             eprintln!("%Warning: carcilator: native codegen unsupported ({why}); using the hybrid");

@@ -113,3 +113,111 @@ fn hand_written_cpp_stays_unsupported() {
     assert!(String::from_utf8_lossy(&r.stderr).contains("cannot run a C++ harness"));
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+/// `--binary --exe <driver main>` with the native generator: the generated binary runs the
+/// driver's main loop (toggling `clk`) on the static model instead of the kernel's own main.
+#[test]
+fn native_binary_runs_the_driver_main() {
+    let tmp = std::env::var_os("TMPDIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join(format!("carc-drvmain-native-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    std::fs::write(tmp.join("main.cpp"), main_text(true, false)).unwrap();
+    let sv = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sv/drv_top.sv");
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_carcilator"));
+    cmd.current_dir(&tmp)
+        .env("CARCILATOR_CODEGEN", "native")
+        .env("CARCILATOR_TARGET_DIR", tmp.join("target"))
+        .args([
+            "--binary",
+            "--exe",
+            "--prefix",
+            "Vt",
+            "-Mdir",
+            "obj",
+            "--top-module",
+            "t",
+        ])
+        .arg(&sv)
+        .arg("../main.cpp");
+    let b = cmd.output().unwrap();
+    assert!(
+        b.status.success(),
+        "build: {}",
+        String::from_utf8_lossy(&b.stderr)
+    );
+    let r = Command::new(tmp.join("obj/Vt"))
+        .current_dir(&tmp)
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&r.stdout).into_owned();
+    assert_eq!(
+        r.status.code(),
+        Some(0),
+        "{out}{}",
+        String::from_utf8_lossy(&r.stderr)
+    );
+    assert!(out.contains("[10] top.t n=0\n"), "{out}");
+    assert!(out.contains("final n=3"), "{out}");
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// Developer sweep (ignored): `CARC_SAMPLE_LIST=<file with one .v path per line>`. Each design is
+/// built with the native generator under the driver main and must print the regression
+/// convention's `*-* All Finished *-*` and exit 0. Designs the native generator refuses (falling
+/// back to the hybrid) are counted separately.
+#[test]
+#[ignore = "developer sweep; needs CARC_SAMPLE_LIST"]
+fn native_sample_sweep() {
+    let Some(list) = std::env::var_os("CARC_SAMPLE_LIST") else {
+        return;
+    };
+    let tmp = std::env::var_os("TMPDIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join(format!("carc-sweep-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let (mut ok, mut fallback, mut bad) = (0, 0, Vec::new());
+    for sv in std::fs::read_to_string(list).unwrap().lines() {
+        let src = std::fs::read_to_string(sv).unwrap_or_default();
+        let top_clk = src.contains("input clk") || src.contains("input wire clk");
+        let mut dm = DriverMain::parse(&main_text(top_clk, true)).unwrap();
+        dm.fastclk = src.contains("input fastclk");
+        std::fs::write(tmp.join("main.cpp"), dm.render()).unwrap();
+        let _ = std::fs::remove_dir_all(tmp.join("obj"));
+        let b = Command::new(env!("CARGO_BIN_EXE_carcilator"))
+            .current_dir(&tmp)
+            .env("CARCILATOR_CODEGEN", "native")
+            .env("CARCILATOR_TARGET_DIR", tmp.join("target"))
+            .args([
+                "--binary", "--timing", "--exe", "--prefix", "Vt", "-Mdir", "obj",
+            ])
+            .arg(sv)
+            .arg("main.cpp")
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&b.stderr).into_owned();
+        if !b.status.success() || err.contains("native codegen unsupported") {
+            fallback += 1;
+            println!("FALLBACK {sv}");
+            continue;
+        }
+        let r = Command::new(tmp.join("obj/Vt"))
+            .current_dir(&tmp)
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&r.stdout).into_owned();
+        if r.status.code() == Some(0) && out.contains("*-* All Finished *-*") {
+            ok += 1;
+            println!("PASS {sv}");
+        } else {
+            println!("FAIL {sv}\n{out}{}", String::from_utf8_lossy(&r.stderr));
+            bad.push(sv.to_owned());
+        }
+    }
+    println!("sweep: pass={ok} fallback={fallback} fail={}", bad.len());
+    assert!(bad.is_empty(), "{bad:?}");
+}

@@ -136,6 +136,15 @@ pub fn dead_vars(d: &Design, di: DefId, ext: &HashSet<(DefId, VarId)>, trace: bo
     let mark = |p: &Place, used: &mut Vec<bool>| {
         crate::util::place_vars(p, &mut |v| used[v.index()] = true)
     };
+    // A process's own sensitivity list watches its places: a variable only written and waited on
+    // (`always @(negedge clk)` with `clk` driven by an initial block) is live.
+    for pr in def.procs.iter() {
+        if let Sensitivity::Explicit(ev) = &pr.sens {
+            for t in &ev.terms {
+                mark(&t.place, &mut used);
+            }
+        }
+    }
     for b in def.bodies.iter() {
         for blk in b.blocks.iter() {
             for &v in &blk.ops {

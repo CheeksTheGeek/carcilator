@@ -94,6 +94,16 @@ fn new_graph() -> AcGraph {
 // ##############################################################################
 // Algorithm implementation
 
+/// `AstVarScope::name()` (V3AstNodeOther.h:2810): `scopep()->name() + "->" + varp()->name()`.
+fn vscp_name(ast: &Ast, vscp: NodeId) -> String {
+    let d = ast.var_scope_data(vscp);
+    format!(
+        "{}->{}",
+        ast.scope_data(d.scopep.expect("scopep")).name,
+        ast.name(d.varp.expect("varp"))
+    )
+}
+
 /// V3SchedAcyclic.cpp:117 `buildGraph`
 fn build_graph(ast: &Ast, ctx: &Ctx, lbs: &LogicByScope) -> AcGraph {
     let mut graphp = new_graph();
@@ -108,9 +118,9 @@ fn build_graph(ast: &Ast, ctx: &Ctx, lbs: &LogicByScope) -> AcGraph {
                 loop_text: format!(
                     "{}     Example path: {}\n",
                     ctx.diag.files.warn_other(fl),
-                    au::pretty_name(ast.name(vscp))
+                    au::pretty_name(&vscp_name(ast, vscp))
                 ),
-                name: ast.name(vscp).to_string(),
+                name: vscp_name(ast, vscp),
             })
         })
     };
@@ -445,7 +455,7 @@ fn report_cycles(ast: &Ast, ctx: &mut Ctx, graphp: &mut AcGraph, cut_vertices: &
         };
         let flp: FileLineId = ast.fileline(vscp);
         let flkey = ctx.diag.files.ascii(flp);
-        let pretty_name_q = format!("'{}'", au::pretty_name(ast.name(vscp)));
+        let pretty_name_q = format!("'{}'", au::pretty_name(&vscp_name(ast, vscp)));
 
         // First v3warn not inside warnIsOff so we can see the suppressions with --debug
         if ctx.diag.warn_is_off(Code::UNOPTFLAT) || warn_off_fls.contains(&flkey) {

@@ -119,6 +119,43 @@ fn instantiate(d: &mut Design, def: DefId) {
     d.tops.push(i);
 }
 
+/// A hierarchy: an empty root, `mids` empty middle instances, and `per_mid` leaf instances under
+/// each, cycling through `ndefs` Definitions of `nprocs` processes (10k instances of 100
+/// Definitions for 100 x 100).
+fn deep_hierarchy(ndefs: usize, nprocs: usize, mids: usize, per_mid: usize) -> Design {
+    let mut d = Design::new();
+    let leafs: Vec<DefId> = (0..ndefs)
+        .map(|k| build_def(&mut d, &format!("leaf{k}"), nprocs))
+        .collect();
+    let root_def = d.defs.push(Definition::new("root", DefKind::Module));
+    let mid_def = d.defs.push(Definition::new("mid", DefKind::Module));
+    let mk = |d: &mut Design, def, parent: Option<InstId>, name: &str| {
+        let i = d.insts.push(Instance {
+            name: Symbol::new(name),
+            def,
+            parent,
+            children: vec![],
+            ports: vec![],
+            loc: SrcLoc::NONE,
+        });
+        if let Some(p) = parent {
+            d.insts[p].children.push(i);
+        }
+        i
+    };
+    let root = mk(&mut d, root_def, None, "root");
+    d.tops.push(root);
+    let mut n = 0;
+    for m in 0..mids {
+        let mi = mk(&mut d, mid_def, Some(root), &format!("m{m}"));
+        for l in 0..per_mid {
+            mk(&mut d, leafs[n % ndefs], Some(mi), &format!("l{l}"));
+            n += 1;
+        }
+    }
+    d
+}
+
 fn sched_bench(label: &str, d: &Design) {
     let (ta, a) = median(|| {
         let t = Instant::now();
@@ -249,6 +286,14 @@ fn main() {
         instantiate(&mut d, def);
     }
     sched_bench("B 1000 defs x 100 procs", &d);
+    sched_bench(
+        "C hierarchy: 10k instances of 100 defs x 100 procs",
+        &deep_hierarchy(100, 100, 100, 100),
+    );
+    sched_bench(
+        "D hierarchy: 1k instances of 10 defs x 100 procs",
+        &deep_hierarchy(10, 100, 10, 100),
+    );
     interp_bench("pipeline 50 stages x 2000 cycles", &pipeline(50, 2000));
     interp_bench("pipeline 200 stages x 500 cycles", &pipeline(200, 500));
     interp_bench(

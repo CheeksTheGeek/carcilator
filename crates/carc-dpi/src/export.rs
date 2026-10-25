@@ -56,7 +56,11 @@ pub(crate) fn intern(s: &str) -> &'static CStr {
     }
     NAMES.with(|n| {
         *n.borrow_mut().entry(s.to_owned()).or_insert_with(|| {
-            Box::leak(CString::new(s.replace('\0', "")).unwrap_or_default().into_boxed_c_str())
+            Box::leak(
+                CString::new(s.replace('\0', ""))
+                    .unwrap_or_default()
+                    .into_boxed_c_str(),
+            )
         })
     })
 }
@@ -201,6 +205,22 @@ unsafe fn write(a: &DpiArg, p: *mut c_void) {
     }
 }
 
+/// `a` in the representation the C signature kind `kind` expects (the interpreter may hold a
+/// four-state SV vector as two-state, or the reverse).
+fn coerce(kind: u8, a: &DpiArg) -> DpiArg {
+    match (kind, a) {
+        (b'L', DpiArg::BitVec { width, words }) => DpiArg::LogicVec {
+            width: *width,
+            words: words.iter().map(|&w| [w, 0]).collect(),
+        },
+        (b'V', DpiArg::LogicVec { width, words }) => DpiArg::BitVec {
+            width: *width,
+            words: words.iter().map(|w| w[0] & !w[1]).collect(),
+        },
+        _ => a.clone(),
+    }
+}
+
 fn fail(msg: String) {
     ERROR.with(|e| {
         e.borrow_mut().get_or_insert(msg);
@@ -262,7 +282,7 @@ pub unsafe extern "C" fn carc_dpi_export(
             for (k, el) in elems.iter().enumerate() {
                 if el.dir != b'i' {
                     // SAFETY: `args[k]` addresses writable output storage.
-                    unsafe { write(&dargs[k], *args.add(k)) };
+                    unsafe { write(&coerce(el.kind, &dargs[k]), *args.add(k)) };
                 }
             }
             if let (Some(v), false) = (v, ret.is_null()) {

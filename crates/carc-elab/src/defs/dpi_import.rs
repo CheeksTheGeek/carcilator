@@ -130,6 +130,7 @@ impl<'d> P1<'d> {
 
     /// Record every `export "DPI-C"` directive in `Design::exports`.
     pub(super) fn collect_dpi_exports(&mut self) {
+        let mut done = std::collections::HashSet::new();
         for ex in self.design.dpi_exports() {
             let sub = ex.subroutine();
             let c_name = ex.c_identifier();
@@ -145,39 +146,99 @@ impl<'d> P1<'d> {
                 ));
                 continue;
             };
-            let mut arg_c = Vec::new();
-            let mut arg_names = Vec::new();
-            let mut dirs = Vec::new();
-            let mut arg_w = Vec::new();
-            for a in sub.subroutine_arguments() {
-                let Some(t) = a.declared_type().or_else(|| a.value_type()) else {
-                    continue;
-                };
-                arg_c.push(dpi_class(&t));
-                arg_names.push(carc_ir::Symbol::new(a.name()));
-                arg_w.push(t.bit_width() as u32);
-                dirs.push(match a.formal_argument_direction() {
-                    sv_lang::ArgumentDirection::In => ArgDir::Input,
-                    sv_lang::ArgumentDirection::Out => ArgDir::Output,
-                    sv_lang::ArgumentDirection::InOut => ArgDir::Inout,
-                    sv_lang::ArgumentDirection::Ref => ArgDir::Ref,
-                });
-            }
-            let ret_c = sub
-                .subroutine_return_type()
-                .map_or(DpiC::Void, |t| dpi_class(&t));
-            self.out.exports.push(DpiExport {
-                c_name: carc_ir::Symbol::new(&c_name),
-                pkg,
-                def,
-                func,
-                arg_c,
-                ret_c,
-                arg_names,
-                dirs,
-                arg_w,
+            let e = Self::export_entry(&c_name, &sub, pkg, def, func);
+            self.out.exports.push(e);
+            done.insert(sub.id());
+        }
+        self.collect_slang_dropped_exports(&done);
+    }
+
+    /// The `DpiExport` of `sub` under C name `c_name`.
+    fn export_entry(
+        c_name: &str,
+        sub: &SSym<'_>,
+        pkg: Option<carc_ir::PkgId>,
+        def: Option<carc_ir::DefId>,
+        func: carc_ir::FuncId,
+    ) -> DpiExport {
+        let mut arg_c = Vec::new();
+        let mut arg_names = Vec::new();
+        let mut dirs = Vec::new();
+        let mut arg_w = Vec::new();
+        for a in sub.subroutine_arguments() {
+            let Some(t) = a.declared_type().or_else(|| a.value_type()) else {
+                continue;
+            };
+            arg_c.push(dpi_class(&t));
+            arg_names.push(carc_ir::Symbol::new(a.name()));
+            arg_w.push(t.bit_width() as u32);
+            dirs.push(match a.formal_argument_direction() {
+                sv_lang::ArgumentDirection::In => ArgDir::Input,
+                sv_lang::ArgumentDirection::Out => ArgDir::Output,
+                sv_lang::ArgumentDirection::InOut => ArgDir::Inout,
+                sv_lang::ArgumentDirection::Ref => ArgDir::Ref,
             });
         }
+        let ret_c = sub
+            .subroutine_return_type()
+            .map_or(DpiC::Void, |t| dpi_class(&t));
+        DpiExport {
+            c_name: carc_ir::Symbol::new(c_name),
+            pkg,
+            def,
+            func,
+            arg_c,
+            ret_c,
+            arg_names,
+            dirs,
+            arg_w,
+        }
+    }
+
+    /// Slang drops an export whose return type is a packed vector (not valid per the LRM) from
+    /// `Design::dpi_exports`, but Verilator accepts it. Find those directives in the source text
+    /// of the module that declares the function.
+    fn collect_slang_dropped_exports(
+        &mut self,
+        done: &std::collections::HashSet<sv_lang::SymbolId>,
+    ) {
+        let mut found = Vec::new();
+        for (di, info) in self.infos.iter().enumerate() {
+            let mut text: Option<String> = None;
+            for (fi, m) in info.func_syms.iter().enumerate() {
+                if done.contains(&m.id()) || m.subroutine_flags().contains(MethodFlags::DPI_IMPORT)
+                {
+                    continue;
+                }
+                let txt = text.get_or_insert_with(|| self.module_text(m));
+                if let Some(c) = export_c_name(txt, m.name()) {
+                    found.push((di, fi, *m, c));
+                }
+            }
+        }
+        for (di, fi, m, c) in found {
+            let e = Self::export_entry(&c, &m, None, Some(carc_ir::id(di)), carc_ir::id(fi));
+            self.out.exports.push(e);
+        }
+    }
+
+    /// The text of the module/interface/program declaration enclosing subroutine `m`.
+    fn module_text(&self, m: &SSym<'d>) -> String {
+        for t in &self.trees {
+            let Some(mut n) = m.syntax(t) else { continue };
+            let mut last = n.text();
+            while let Some(p) = n.parent() {
+                n = p;
+                last = n.text();
+                if n.first_token().is_some_and(|t| {
+                    matches!(t.text(), "module" | "interface" | "program" | "macromodule")
+                }) {
+                    break;
+                }
+            }
+            return last;
+        }
+        String::new()
     }
 
     /// Register `m` when it is a DPI import; its calls then lower to `Op::DpiCall`.
@@ -247,10 +308,7 @@ impl<'d> P1<'d> {
         imp.ret_c = ret_c;
         imp.pure_fn = hdr.pure_fn;
         imp.context = m.subroutine_flags().contains(MethodFlags::DPI_CONTEXT);
-        imp.is_task = matches!(
-            m.subroutine_kind(),
-            Some(sv_lang::SubroutineKind::Task)
-        );
+        imp.is_task = matches!(m.subroutine_kind(), Some(sv_lang::SubroutineKind::Task));
         let id: ImportId = self.out.imports.push(imp);
         self.pkgs.dpi.insert(m.id(), id);
     }
@@ -271,4 +329,27 @@ mod tests {
         let h = parse_header("import \"DPI-C\" g=task t();");
         assert_eq!(h.c_name.as_deref(), Some("g"));
     }
+}
+
+/// The C name of `export "DPI-C" [c_name =] function|task <name>;` in `text`, if present.
+fn export_c_name(text: &str, name: &str) -> Option<String> {
+    let spaced = text.replace('=', " = ").replace(';', " ; ");
+    let toks: Vec<&str> = spaced.split_whitespace().collect();
+    for (i, t) in toks.iter().enumerate() {
+        if *t != "export" || toks.get(i + 1).map(|s| s.trim_matches('"')) != Some("DPI-C") {
+            continue;
+        }
+        let mut j = i + 2;
+        let mut c = None;
+        if toks.get(j + 1) == Some(&"=") {
+            c = Some(toks[j].trim_start_matches('\\').to_string());
+            j += 2;
+        }
+        if matches!(toks.get(j), Some(&"function") | Some(&"task"))
+            && toks.get(j + 1) == Some(&name)
+        {
+            return Some(c.unwrap_or_else(|| name.to_string()));
+        }
+    }
+    None
 }

@@ -243,9 +243,11 @@ impl DpiHost for CHost {
             .and_then(|i| export::scope_handle(&*exports, i));
         let (file, line) = exports.caller_info().unwrap_or_default();
         match scope {
-            Some(h) => carcilator_dpi::scope::with_dpi_context(h, export::intern(&file), line, || {
-                self.call_native(name, sig, args)
-            }),
+            Some(h) => {
+                carcilator_dpi::scope::with_dpi_context(h, export::intern(&file), line, || {
+                    self.call_native(name, sig, args)
+                })
+            }
             None => self.call_native(name, sig, args),
         }
     }
@@ -380,12 +382,10 @@ impl CHost {
                     words: [lo, (raw_i >> 32) as u32][..words.len()].to_vec(),
                 })
             }
-            Some(DpiArg::LogicVec { width, words }) if words.len() == 1 => {
-                Some(DpiArg::LogicVec {
-                    width: *width,
-                    words: vec![[raw_i as u32, (raw_i >> 32) as u32]],
-                })
-            }
+            Some(DpiArg::LogicVec { width, words }) if words.len() == 1 => Some(DpiArg::LogicVec {
+                width: *width,
+                words: vec![[raw_i as u32, (raw_i >> 32) as u32]],
+            }),
             Some(other) => return Err(format!("{name}: unsupported return class {other:?}")),
         })
     }

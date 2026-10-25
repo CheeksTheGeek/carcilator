@@ -1158,10 +1158,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     return self.poison(ty);
                 };
                 // An arm that calls a subroutine runs only when taken (LRM 11.4.11).
-                if !self.is_bits(ty)
-                    || crate::stmt::has_call(a)
-                    || crate::stmt::has_call(b)
-                {
+                if !self.is_bits(ty) || crate::stmt::has_call(a) || crate::stmt::has_call(b) {
                     return self.cond_aggregate(c, a, b, ty, sp);
                 }
                 // The arms of a wildcard `?:` are wildcard operands themselves.
@@ -1699,7 +1696,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.b.jump(join);
         self.b.switch_to(skip);
         // The deciding constant: `&&` skipped is 0, `||` skipped is 1, `->` skipped is 1.
-        let k = self.b.konst(t, Const::uint(1, u64::from(op != BinaryOp::LogicalAnd)));
+        let k = self
+            .b
+            .konst(t, Const::uint(1, u64::from(op != BinaryOp::LogicalAnd)));
         self.b.write(Place::Local(res), k, WriteKind::Blocking);
         self.b.jump(join);
         self.b.switch_to(join);

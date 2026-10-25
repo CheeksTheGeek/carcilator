@@ -147,10 +147,10 @@ impl DTypeTable {
             let mut alt = key;
             alt.width_min = wm;
             let amb = if wm == 0 { key } else { alt };
-            if ast.ambiguous_dtype_keys.contains(&amb) {
-                if let Some(&e) = ast.type_table_data(self.typetable).detailed_map.get(&alt) {
-                    return e;
-                }
+            if ast.ambiguous_dtype_keys.contains(&amb)
+                && let Some(&e) = ast.type_table_data(self.typetable).detailed_map.get(&alt)
+            {
+                return e;
             }
         }
         let entry = ast.clone_tree(node, false);

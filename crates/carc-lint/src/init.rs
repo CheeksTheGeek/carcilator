@@ -15,7 +15,7 @@ use carc_util::Code;
 use sv_lang::DriverKind;
 use sv_lang::kinds::SymbolKind;
 
-use crate::ctx::{Ctx, Loc, PH_UNDRIVEN, Seg};
+use crate::ctx::{Ctx, PH_UNDRIVEN, Seg};
 
 pub fn run(cx: &mut Ctx<'_>) {
     let Some(analysis) = cx.analysis else { return };

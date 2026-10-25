@@ -743,6 +743,11 @@ impl Options {
         self.flags.get(name).copied().unwrap_or(false)
     }
 
+    /// OnOff option as given on the command line: `None` when neither `-x` nor `-no-x` was used.
+    pub fn flag_set(&self, name: &str) -> Option<bool> {
+        self.flags.get(name).copied()
+    }
+
     /// `-f<name>` optimisation switch; true unless disabled.
     pub fn fopt(&self, name: &str) -> bool {
         self.fopts.get(name).copied().unwrap_or(true)

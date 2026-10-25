@@ -24,3 +24,8 @@ pub fn walk<'d>(n: SemNode<'d>, f: &mut dyn FnMut(SemNode<'d>) -> bool) {
         }
     }
 }
+
+/// Identifier byte.
+pub fn is_ident(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'$'
+}

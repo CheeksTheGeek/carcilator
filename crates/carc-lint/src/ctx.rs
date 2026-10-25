@@ -54,6 +54,7 @@ pub struct Ctx<'a> {
     seen: HashSet<(String, usize, usize, String)>,
     blocks: Option<Vec<ProcBlock<'a>>>,
     scopes: Vec<ScopeInfo<'a>>,
+    trees: Option<Vec<(sv_lang::SyntaxTree, Option<String>)>>,
     queue: Vec<Pending>,
     /// Pass (`PH_*`) and in-pass group (e.g. block index) stamped on queued warnings.
     pub phase: u8,
@@ -61,6 +62,7 @@ pub struct Ctx<'a> {
 }
 
 /// Verilator pass order for the passes that emit lints (Verilator.cpp:150-420).
+pub const PH_LINKDOT: u8 = 5;
 pub const PH_BEGIN: u8 = 25;
 pub const PH_WIDTHCOMMIT: u8 = 10;
 pub const PH_CONST: u8 = 15;
@@ -68,6 +70,7 @@ pub const PH_UNDRIVEN: u8 = 20;
 pub const PH_CASE: u8 = 30;
 pub const PH_ACTIVE: u8 = 40;
 pub const PH_ORDER: u8 = 50;
+pub const PH_TIMING: u8 = 45;
 
 /// A continuation of a multi-location message, in output order.
 pub enum Seg {
@@ -129,6 +132,7 @@ impl<'a> Ctx<'a> {
             seen: HashSet::new(),
             blocks: None,
             scopes: Vec::new(),
+            trees: None,
             queue: Vec::new(),
             phase: 0,
             group: 0,
@@ -259,6 +263,74 @@ impl<'a> Ctx<'a> {
             self.blocks = Some(out);
         }
         self.blocks.as_deref().unwrap_or(&[])
+    }
+
+    /// Where `sym` is declared: the first whole-word occurrence of its name inside its syntax
+    /// node. `None` for compiler-made symbols or when the file cannot be identified (the syntax
+    /// trees carry no path, so each is matched to a source file by its text).
+    pub fn decl_loc(&mut self, sym: Symbol<'a>) -> Option<Loc> {
+        self.decl_loc_named(sym, sym.name())
+    }
+
+    /// [`Self::decl_loc`] searching `sym`'s syntax for `name`.
+    pub fn decl_loc_named(&mut self, sym: Symbol<'a>, name: &str) -> Option<Loc> {
+        if self.trees.is_none() {
+            let files = carc_front::compile::resolved_files(self.opts);
+            let texts: Vec<(String, Arc<str>)> = files
+                .into_iter()
+                .filter_map(|f| self.source(&f).map(|t| (f, t)))
+                .collect();
+            let v = self
+                .design
+                .syntax_trees()
+                .into_iter()
+                .map(|t| {
+                    let text = t.text();
+                    let file = texts
+                        .iter()
+                        .find(|(_, s)| **s == *text)
+                        .map(|(f, _)| f.clone());
+                    (t, file)
+                })
+                .collect();
+            self.trees = Some(v);
+        }
+        if name.is_empty() {
+            return None;
+        }
+        let trees = self.trees.as_ref()?;
+        for (t, file) in trees {
+            let Some(n) = sym.syntax(t) else { continue };
+            let file = file.clone()?;
+            let text = t.text();
+            let r = n.byte_range();
+            let hay = text.get(r.start..r.end.min(text.len()))?;
+            let b = hay.as_bytes();
+            let mut from = 0;
+            while let Some(i) = hay[from..].find(name) {
+                let at = from + i;
+                let end = at + name.len();
+                let ok_l = at == 0 || !crate::sem::is_ident(b[at - 1]);
+                let ok_r = end >= b.len() || !crate::sem::is_ident(b[end]);
+                if ok_l && ok_r {
+                    let (line, col) = line_col(&text, r.start + at);
+                    return Some(Loc {
+                        file,
+                        line,
+                        col,
+                        len: name.len(),
+                    });
+                }
+                from = at + 1;
+            }
+            return None;
+        }
+        None
+    }
+
+    /// Whether an in-source `lint_off` for `code` covers `loc`.
+    pub fn waived_at(&mut self, loc: &Loc, code: Code) -> bool {
+        self.waived(&loc.file, loc.line, code)
     }
 
     /// Every instance body and generate block of the design (walks the hierarchy on first use).

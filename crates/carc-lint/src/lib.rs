@@ -13,12 +13,14 @@
 //! and returns the rest for the generic router.
 
 mod case;
+mod hidden;
 mod init;
 mod ctx;
 mod latch;
 mod misc;
 mod sem;
 mod seq;
+mod timing;
 
 use carc_options::options::Options;
 use carc_util::Diag;
@@ -39,7 +41,9 @@ pub fn hook(
     seq::run(&mut cx);
     misc::run(&mut cx);
     case::run(&mut cx);
+    hidden::run(&mut cx);
     init::run(&mut cx);
+    timing::run(&mut cx);
     let mut rest = latch::run(&mut cx, items);
     // Re-expressed by case.rs.
     rest.retain(|d| ![diag::CaseIncomplete, diag::CaseEnum, diag::CaseEnumExplicit].contains(&d.code));

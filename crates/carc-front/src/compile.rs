@@ -97,7 +97,7 @@ fn resolve_file(opts: &Options, f: &str) -> Option<String> {
         .map(|p| p.to_string_lossy().into_owned())
 }
 
-pub(crate) fn resolved_files(opts: &Options) -> Vec<String> {
+pub fn resolved_files(opts: &Options) -> Vec<String> {
     opts.files
         .iter()
         .map(|f| resolve_file(opts, f).unwrap_or_else(|| f.clone()))

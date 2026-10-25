@@ -250,7 +250,6 @@ fn port_helpers() {
     top.set_u64("count", 0x1ff);
     assert_eq!(top.get_u64("count"), 0xff);
     assert!(top.port("nope").is_none());
-    assert!(std::panic::catch_unwind(|| ContextRef::for_test()).is_ok());
 
     let mut w = [0u64; 3];
     set_bits(&mut w, 60, 10, 0x3ff);

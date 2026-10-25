@@ -1674,7 +1674,8 @@ pub fn load_tree(text: &str, files: &mut FileLineTable) -> Result<(Ast, NodeId),
             for c in ld.ast.op_list(root, n) {
                 match ld.ast.kind(c) {
                     NodeKind::Module => {
-                        for m in ld.ast.op_list(c, 2) {
+                        // AstNodeModule::stmtsp is op1 (V3AstNodeOther.h:3382)
+                        for m in ld.ast.op_list(c, 1) {
                             if ld.ast.kind(m) == NodeKind::TopScope {
                                 top_scope = Some(m);
                             }

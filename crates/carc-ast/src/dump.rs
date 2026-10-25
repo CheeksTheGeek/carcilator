@@ -54,17 +54,24 @@ impl PtrIds {
         let s = if let Some(l) = p.and_then(|n| self.preset.get(&n)) {
             l.clone()
         } else if p.is_some() {
-            let mut id = self.map.len() + 1;
-            let mut s = String::from("(");
+            // Skip labels a loaded dump already owns, so fresh nodes never alias them.
+            let mut n = self.map.len() + 1;
             loop {
-                s.push((b'A' + (id % 26) as u8) as char);
-                id /= 26;
-                if id == 0 {
-                    break;
+                let mut id = n;
+                let mut s = String::from("(");
+                loop {
+                    s.push((b'A' + (id % 26) as u8) as char);
+                    id /= 26;
+                    if id == 0 {
+                        break;
+                    }
                 }
+                s.push(')');
+                if !self.preset.values().any(|l| *l == s) {
+                    break s;
+                }
+                n += 1;
             }
-            s.push(')');
-            s
         } else {
             "0".to_string()
         };
@@ -715,6 +722,27 @@ impl Ast {
                     s.push_str(" [NPRC]");
                 }
             }
+            NodeData::GenBlock(d) => {
+                // AstGenBlock::dump (V3AstNodes.cpp:1883)
+                if d.implied {
+                    s.push_str(" [IMPLIED]");
+                }
+                if d.unnamed {
+                    s.push_str(" [UNNAMED]");
+                }
+            }
+            NodeData::Iface(d) => {
+                // AstIface::dump (V3AstNodes.cpp:1915)
+                if d.has_virtual_ref {
+                    s.push_str(" [VIRTREF]");
+                }
+                if !d.dtype_name_full.is_empty() {
+                    let _ = write!(s, " dtypeName={}", d.dtype_name_full);
+                }
+                if !d.dtype_name_short.is_empty() {
+                    let _ = write!(s, " dtypeNameShort={}", d.dtype_name_short);
+                }
+            }
             NodeData::Case(d) => {
                 let _ = write!(s, " [{}]", d.case_type.ascii());
                 for (on, txt) in [
@@ -1162,6 +1190,43 @@ impl Ast {
                 (None, Some(v)) => s.push_str(&self.sub_dump(v, fls, ids)),
                 _ => s.push_str("UNLINKED"),
             },
+            NodeData::IfaceRefDType(d) => {
+                // AstIfaceRefDType::dump (V3AstNodes.cpp:1931)
+                if d.virtual_ {
+                    s.push_str(" [VIRT]");
+                }
+                if !d.cell_name.is_empty() {
+                    let _ = write!(s, " cell={}", d.cell_name);
+                }
+                if !d.iface_name.is_empty() {
+                    let _ = write!(s, " if={}", d.iface_name);
+                }
+                if !d.modport_name.is_empty() {
+                    let _ = write!(s, " mp={}", d.modport_name);
+                }
+                if let Some(c) = d.cellp {
+                    s.push_str(" c-> ");
+                    s.push_str(&self.sub_dump(c, fls, ids));
+                } else if let Some(i) = d.ifacep {
+                    s.push_str(" i-> ");
+                    s.push_str(&self.sub_dump(i, fls, ids));
+                } else {
+                    s.push_str(" -> UNLINKED");
+                }
+            }
+            NodeData::ModportVarRef(d) => {
+                // AstModportVarRef::dump (V3AstNodes.cpp:2202)
+                if d.direction.is_any() {
+                    let _ = write!(s, " {}", d.direction.ascii());
+                }
+                match d.varp {
+                    Some(v) => {
+                        s.push_str(" -> ");
+                        s.push_str(&self.sub_dump(v, fls, ids));
+                    }
+                    None => s.push_str(" -> UNLINKED"),
+                }
+            }
             NodeData::VarScope(d) => {
                 if d.trace {
                     s.push_str(" [T]");

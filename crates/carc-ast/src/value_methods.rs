@@ -11,7 +11,10 @@ impl VDirection {
     }
     /// V3AstAttr.h:1491 `isInoutOrRef()`.
     pub fn is_inout_or_ref(self) -> bool {
-        matches!(self, VDirection::INOUT | VDirection::REF | VDirection::CONSTREF)
+        matches!(
+            self,
+            VDirection::INOUT | VDirection::REF | VDirection::CONSTREF
+        )
     }
     /// V3AstAttr.h:1492 `isInput()`.
     pub fn is_input(self) -> bool {
@@ -34,7 +37,10 @@ impl VDirection {
     }
     /// V3AstAttr.h:1498 `isWritable()`.
     pub fn is_writable(self) -> bool {
-        matches!(self, VDirection::OUTPUT | VDirection::INOUT | VDirection::REF)
+        matches!(
+            self,
+            VDirection::OUTPUT | VDirection::INOUT | VDirection::REF
+        )
     }
     /// V3AstAttr.h:1499 `isRef()`.
     pub fn is_ref(self) -> bool {

@@ -153,6 +153,29 @@ impl<'d> ClassSet<'d> {
         }
     }
 
+    /// Declare every class named by a variable, argument or return type inside `scope`
+    /// (a subroutine or statement block, recursively): a specialization such as `Bar#(Baz)`
+    /// is not a member of any scope, so only its uses introduce it.
+    pub(crate) fn declare_scope(&mut self, out: &mut Design, scope: SSym<'d>) {
+        for m in scope.members() {
+            match m.kind() {
+                YK::Variable | YK::FormalArgument | YK::ClassProperty => {
+                    if let Some(t) = m.declared_type().or_else(|| m.value_type()) {
+                        self.declare_type(out, &t);
+                    }
+                }
+                YK::Subroutine => {
+                    if let Some(t) = m.declared_type() {
+                        self.declare_type(out, &t);
+                    }
+                    self.declare_scope(out, m);
+                }
+                YK::StatementBlock | YK::GenerateBlock => self.declare_scope(out, m),
+                _ => {}
+            }
+        }
+    }
+
     /// Lay out every declared class: fields, statics, methods and virtual tables.
     pub(crate) fn define(&mut self, out: &mut Design, four: bool) {
         while !self.pending.is_empty() {
@@ -206,6 +229,7 @@ impl<'d> ClassSet<'d> {
         let mut fields = Vec::new();
         let mut stats = Vec::new();
         let mut next_field = first_field;
+        self.declare_scope(out, sym);
         for m in sym.members() {
             match m.kind() {
                 YK::ClassProperty => {

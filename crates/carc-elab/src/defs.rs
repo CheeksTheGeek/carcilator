@@ -599,6 +599,14 @@ impl<'d> P1<'d> {
         let did: DefId = carc_ir::id(di);
         for (m, prefix) in members {
             let name = format!("{prefix}{}", m.name());
+            if matches!(m.kind(), YK::Subroutine | YK::StatementBlock) {
+                if m.kind() == YK::Subroutine
+                    && let Some(t) = m.declared_type()
+                {
+                    self.classes.declare_type(&mut self.out, &t);
+                }
+                self.classes.declare_scope(&mut self.out, *m);
+            }
             match m.kind() {
                 YK::Variable | YK::Net => {
                     let is_net = m.kind() == YK::Net;
@@ -907,6 +915,10 @@ impl<'d> P1<'d> {
                         info.vars.push((v, m));
                     }
                     YK::Subroutine => {
+                        if let Some(t) = m.declared_type() {
+                            self.classes.declare_type(&mut self.out, &t);
+                        }
+                        self.classes.declare_scope(&mut self.out, m);
                         let f: FuncId = carc_ir::id(info.funcs.len());
                         self.pkgs.funcs.insert(m.id(), (pid, f));
                         info.funcs.push(m);

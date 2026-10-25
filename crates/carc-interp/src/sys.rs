@@ -613,16 +613,13 @@ impl<'d> Interp<'d> {
         let end_u = finish.map_or(u64::MAX, |v| v as u64);
         let mut scan = MemScan::new(&text, hex, start_u, end_u);
         let mut fatal = None;
-        loop {
-            let Some((addr_u, tok, line)) = (match scan.get() {
-                Ok(v) => v,
-                Err(msg) => {
-                    fatal = Some((scan.line, msg));
-                    None
-                }
-            }) else {
-                break;
-            };
+        while let Some((addr_u, tok, line)) = match scan.get() {
+            Ok(v) => v,
+            Err(msg) => {
+                fatal = Some((scan.line, msg));
+                None
+            }
+        } {
             let addr = addr_u as i64;
             let (pos, w) = match &assoc {
                 Some((_, _, _, ew)) => (0, *ew),

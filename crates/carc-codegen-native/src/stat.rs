@@ -7,7 +7,7 @@
 //! strongly connected component).
 //!
 //! Verilator code read and departures. Read: `V3Sched.cpp` (`schedule`, the `ico`/`act`/`nba`
-//! regions and the trigger vector), `V3SchedTiming`-free paths only, `V3EmitCModel.cpp`
+//! regions and the trigger vector), `V3SchedTiming`-free paths only,
 //! `createEvalRegion` (113) and `createEval` (582-660) (the act/nba iteration loop and trigger
 //! computation by comparing each trigger's previous expression with its current value),
 //! `V3Delayed.cpp` (shadow `__Vdly__` variables, written by the delayed
@@ -201,9 +201,8 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
             && !wr[0].3
             && !wr[0].4
         {
-            let wd = |t: &(String, usize, carc_ir::DefId)| {
-                nat_width(d, t.2, carc_ir::VarId::new(t.1))
-            };
+            let wd =
+                |t: &(String, usize, carc_ir::DefId)| nat_width(d, t.2, carc_ir::VarId::new(t.1));
             let w0 = nat_width(d, wr[0].2, carc_ir::VarId::new(wr[0].1));
             if w0.is_some() && wd(&rd[0]) == w0 {
                 alias_ok.insert((di, ui));
@@ -260,8 +259,13 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
             && e.rsplit_once(".v")
                 .is_some_and(|(_, n)| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
             && e.split('.').all(|p| {
-                p == "s" || p.starts_with('c') && p[1..].bytes().all(|c| c.is_ascii_digit()) && p.len() > 1
-                    || p.starts_with('v') && p[1..].bytes().all(|c| c.is_ascii_digit()) && p.len() > 1
+                p == "s"
+                    || p.starts_with('c')
+                        && p[1..].bytes().all(|c| c.is_ascii_digit())
+                        && p.len() > 1
+                    || p.starts_with('v')
+                        && p[1..].bytes().all(|c| c.is_ascii_digit())
+                        && p.len() > 1
             })
     };
     // Trigger sources, canonicalised through the aliases.
@@ -271,7 +275,7 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
         if is_plain(&raw) {
             trig_cur.push(canon(&raw));
         } else {
-            for (k, _) in &alias {
+            for k in alias.keys() {
                 if mentions(&raw, k) {
                     reads_all.insert(k.clone());
                 }
@@ -286,9 +290,7 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
             dead.insert(*u);
         }
     }
-    let live = |st: &&CombStep| {
-        !matches!(st, CombStep::Unit(u) if dead.contains(&(u.inst.index(), u.unit.index())))
-    };
+    let live = |st: &&CombStep| !matches!(st, CombStep::Unit(u) if dead.contains(&(u.inst.index(), u.unit.index())));
     ico_steps.retain(live);
     comb_steps.retain(live);
 
@@ -347,7 +349,9 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
     // Top variables that are trigger sources and that no static unit writes: dynamic code moves them.
     let mut trig_top: BTreeSet<usize> = BTreeSet::new();
     for cur in &trig_cur {
-        if let Some(c) = cur.strip_prefix("s.v").and_then(|n| n.parse::<usize>().ok())
+        if let Some(c) = cur
+            .strip_prefix("s.v")
+            .and_then(|n| n.parse::<usize>().ok())
             && is_plain(cur)
             && !top_written.contains(&c)
         {
@@ -441,7 +445,7 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
             let _ = writeln!(
                 init_calls,
                 "    {{ let v = {name}(&mut {}); {}.v{} = v; }}",
-                inst.path.replace('s', "w.sd").replacen("w.sd", "w.sd", 1),
+                inst.path.replace('s', "w.sd"),
                 inst.path.replace('s', "w.sd"),
                 vid.index()
             );
@@ -463,7 +467,7 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
         format!("u{}_{}({arg});", i.def.index(), u.unit.index())
     };
     let tdi = top_def.index();
-    let mut steps = |list: &[&CombStep], tag: &str, code: &mut String, fns: &mut usize| -> String {
+    let steps = |list: &[&CombStep], tag: &str, code: &mut String, fns: &mut usize| -> String {
         let mut stmts: Vec<String> = Vec::new();
         for (si, st) in list.iter().enumerate() {
             match st {
@@ -630,7 +634,7 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
             if t.edge == Edge::Change {
                 "c".to_string()
             } else {
-                format!("(c & 1) as u8")
+                "(c & 1) as u8".to_string()
             }
         });
         let _ = tw;
@@ -760,7 +764,9 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
         }
     }
     for cur in &trig_cur {
-        if let Some(c) = cur.strip_prefix("s.v").and_then(|n| n.parse::<usize>().ok())
+        if let Some(c) = cur
+            .strip_prefix("s.v")
+            .and_then(|n| n.parse::<usize>().ok())
             && is_plain(cur)
         {
             inputs.insert(c);

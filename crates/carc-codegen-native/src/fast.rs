@@ -113,11 +113,6 @@ fn conv(e: &str, from: u32, to: u32) -> String {
     if to < from { masked(&c, to) } else { c }
 }
 
-/// Signed domain (`i64` or `i128`) wide enough for width `m`.
-fn sdom(m: u32) -> &'static str {
-    if m <= 64 { "i64" } else { "i128" }
-}
-
 /// `e` (width `w`, canonical) sign-extended into the signed domain of width `m`.
 fn sx(e: &str, w: u32, m: u32) -> String {
     let (dom, db) = if m <= 64 { ("i64", 64) } else { ("i128", 128) };
@@ -167,7 +162,7 @@ impl Off {
 #[derive(Clone, Copy)]
 enum Pty {
     T(carc_ir::TypeId),
-    Raw(u32),
+    Raw,
 }
 
 struct Loc {
@@ -219,7 +214,6 @@ pub(crate) struct Fast<'a> {
     pub out: String,
     consts: HashMap<ValueId, (u128, u32)>,
     multi: bool,
-    lbl: usize,
     /// Native variables read: (instance path prefix, variable, owner Definition).
     pub rd: Vec<(String, usize, DefId)>,
     /// Native variables written: (prefix, variable, owner, non-blocking).
@@ -254,7 +248,6 @@ impl<'a> Fast<'a> {
             out: String::new(),
             consts: HashMap::new(),
             multi: body.blocks.len() > 1,
-            lbl: 0,
             rd: Vec::new(),
             wr: Vec::new(),
             proc: None,
@@ -305,10 +298,10 @@ impl<'a> Fast<'a> {
                 let mut l = self.resolve(b)?;
                 let idx = self.index_of(*i)?;
                 match l.pty {
-                    Pty::Raw(_) => {
+                    Pty::Raw => {
                         l.off = l.off.add(idx);
                         l.w = 1;
-                        l.pty = Pty::Raw(1);
+                        l.pty = Pty::Raw;
                     }
                     Pty::T(t) => match types.get(t) {
                         Type::Bits {
@@ -324,12 +317,12 @@ impl<'a> Fast<'a> {
                         Type::Bits { .. } => {
                             l.off = l.off.add(idx);
                             l.w = 1;
-                            l.pty = Pty::Raw(1);
+                            l.pty = Pty::Raw;
                         }
                         Type::Enum { .. } => {
                             l.off = l.off.add(idx);
                             l.w = 1;
-                            l.pty = Pty::Raw(1);
+                            l.pty = Pty::Raw;
                         }
                         other => return unsup(format!("index into {other:?}")),
                     },
@@ -341,7 +334,7 @@ impl<'a> Fast<'a> {
                 let idx = self.index_of(*i)?;
                 l.off = l.off.add(idx);
                 l.w = *w;
-                l.pty = Pty::Raw(*w);
+                l.pty = Pty::Raw;
                 l
             }
             Place::Field(b, k) => {
@@ -487,7 +480,8 @@ impl<'a> Fast<'a> {
             return unsup("non-blocking write to a local");
         }
         if let Root::Field(pre, v, o) = &l.root {
-            self.wr.push((pre.clone(), *v, *o, nba, self.multi || l.w != l.root_w));
+            self.wr
+                .push((pre.clone(), *v, *o, nba, self.multi || l.w != l.root_w));
         }
         let x = self.root_expr(&l.root, nba);
         let rw = l.root_w;
@@ -1137,14 +1131,6 @@ impl<'a> Fast<'a> {
         Ok(s)
     }
 
-    /// The arming function of a statically sensitive `always`: subscribe to `ev`.
-    pub fn arm_function(&mut self, name: &str, ev: &carc_ir::EventExpr) -> Res<String> {
-        let terms = self.proc_terms(ev)?;
-        Ok(format!(
-            "fn {name}(w: &mut World, k: &mut Kernel<World>, tid: u32) {{\n{terms}k.subscribe(tid, terms);\n}}\n\n"
-        ))
-    }
-
     /// A dynamic process: `(frame struct and impl, function text, ops)`.
     pub fn proc_function(mut self, cfg: ProcCfg) -> Res<(String, String, usize)> {
         let body = self.body;
@@ -1240,14 +1226,6 @@ impl<'a> Fast<'a> {
             r => self.root_expr(r, false),
         };
         Ok((self.sel_expr(&base, l.root_w, &l.off, l.w), l.w))
-    }
-
-    /// The native variables (def-relative path prefix, variable) a place reads or writes.
-    pub fn place_root(&mut self, p: &Place) -> Res<Option<(String, usize)>> {
-        match self.resolve(p)?.root {
-            Root::Field(p, v, _) => Ok(Some((p, v))),
-            _ => Ok(None),
-        }
     }
 }
 

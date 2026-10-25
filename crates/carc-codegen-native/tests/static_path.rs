@@ -161,10 +161,7 @@ fn family(r: &mut Rng, tag: usize, out: &mut String) -> (String, u32, u32) {
             let e = expr(r, &sigs, rw, 2);
             if r.below(4) == 0 {
                 let c = expr(r, &sigs, 1, 1);
-                let _ = writeln!(
-                    body,
-                    "  always_ff @(posedge clk) if ({c}) r{i} <= {e};"
-                );
+                let _ = writeln!(body, "  always_ff @(posedge clk) if ({c}) r{i} <= {e};");
             } else {
                 let _ = writeln!(body, "  always_ff @(posedge clk) r{i} <= {e};");
             }
@@ -179,7 +176,11 @@ fn family(r: &mut Rng, tag: usize, out: &mut String) -> (String, u32, u32) {
             w - 1
         );
     }
-    (format!("m{tag}_{}", depth - 1), ow[depth - 1], iws[depth - 1])
+    (
+        format!("m{tag}_{}", depth - 1),
+        ow[depth - 1],
+        iws[depth - 1],
+    )
 }
 
 fn random_design(seed: u64, families: usize) -> String {
@@ -190,7 +191,11 @@ fn random_design(seed: u64, families: usize) -> String {
     for t in 0..families {
         let (m, w, iw) = family(&mut r, t, &mut src);
         let _ = writeln!(top, "  logic [{}:0] y{t};", w - 1);
-        let _ = writeln!(top, "  {m} i{t}(.clk(clk), .a({iw}'(x)), .b({w}'(x >> {})), .y(y{t}));", r.below(7));
+        let _ = writeln!(
+            top,
+            "  {m} i{t}(.clk(clk), .a({iw}'(x)), .b({w}'(x >> {})), .y(y{t}));",
+            r.below(7)
+        );
         let _ = write!(shows, " $display(\"{t}: %h\", y{t});");
     }
     let cycles = 12;
@@ -220,7 +225,8 @@ fn random_hierarchical_designs_run_static() {
         let want = interp(&d);
         let got = run_generated(&d, &format!("rnd{seed}"));
         assert_eq!(
-            want, got,
+            want,
+            got,
             "seed {seed}: native differs from the interpreter ({})",
             path.display()
         );

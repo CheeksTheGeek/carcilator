@@ -28,7 +28,13 @@ struct Port {
 fn ident(n: &str) -> String {
     let mut s: String = n
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
     if s.starts_with(|c: char| c.is_ascii_digit()) {
         s.insert(0, '_');
@@ -73,8 +79,14 @@ pub(crate) fn model_code(design: &Design, plan: &Plan, model: &str) -> Option<St
     for p in &ports {
         let (n, t, i) = (ident(&p.name), ty(p.width), p.var);
         let nl = p.width.div_ceil(64);
-        let _ = writeln!(fields, "    pub {n}: {t},\n    l_{n}: [u64; {nl}],\n    s_{n}: [u64; {nl}],");
-        let _ = writeln!(inits, "            {n}: 0,\n            l_{n}: [0; {nl}],\n            s_{n}: [0; {nl}],");
+        let _ = writeln!(
+            fields,
+            "    pub {n}: {t},\n    l_{n}: [u64; {nl}],\n    s_{n}: [u64; {nl}],"
+        );
+        let _ = writeln!(
+            inits,
+            "            {n}: 0,\n            l_{n}: [0; {nl}],\n            s_{n}: [0; {nl}],"
+        );
         let _ = writeln!(
             pinfo,
             "    PortInfo {{ name: {:?}, width: {}, dir: PortDir::{}, signed: {} }},",

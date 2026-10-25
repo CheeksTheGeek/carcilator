@@ -507,7 +507,9 @@ fn main() {{
                     );
                 }
             }
-            (None, Some(_)) => return unsup("a testbench needs a top with only natively typed ports"),
+            (None, Some(_)) => {
+                return unsup("a testbench needs a top with only natively typed ports");
+            }
             (None, None) => {}
         }
     } else if testbench.is_some() {

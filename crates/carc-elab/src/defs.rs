@@ -1843,6 +1843,37 @@ fn lower_conns<'d>(
             .copied()
             .and_then(|e| e.or_else(open_default))
         else {
+            // `unconnected_drive pull0/pull1 (in force where the child was declared) drives an
+            // unconnected input to 0 / all ones (IEEE 1800-2023 22.8; slang records it on the
+            // definition).
+            let pull = child
+                .sym
+                .instance_definition()
+                .and_then(|d| d.definition_unconnected_drive())
+                .filter(|d| *d != sv_lang::UnconnectedDrive::None);
+            let is_input = cinfo.body.members().any(|m| {
+                m.kind() == YK::Port
+                    && m.name() == name
+                    && m.port_direction() == sv_lang::ArgumentDirection::In
+            });
+            if let (Some(pull), true) = (pull, is_input) {
+                let pty = cinfo.var_ty[port.index()];
+                let b = BodyBuilder::new(types);
+                let mut lw = Lower::new(cx, b);
+                let ones = pull == sv_lang::UnconnectedDrive::Pull1;
+                let c = lw.b.uint(64, if ones { u64::MAX } else { 0 });
+                let v = lw.fit(c, pty);
+                lw.b.write(
+                    Place::Hier(HierPath::child(ci as u32), port),
+                    v,
+                    WriteKind::Blocking,
+                );
+                lw.b.ret(None);
+                let body = lw.b.finish();
+                let conn = def.bodies.push(body);
+                out.push(PortBinding::Connect { port, conn });
+                continue;
+            }
             out.push(PortBinding::Unconnected { port });
             continue;
         };

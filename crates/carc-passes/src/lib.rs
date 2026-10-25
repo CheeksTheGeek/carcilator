@@ -22,6 +22,7 @@ pub mod v3_link_level;
 pub mod v3_name;
 pub mod v3_scope;
 pub mod v3_shared_tmps;
+pub mod v3_slice;
 pub mod v3_unknown;
 
 /// Verilator's global state, threaded explicitly through every pass.

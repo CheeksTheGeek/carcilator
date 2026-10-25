@@ -149,7 +149,7 @@ fn new_var_like(
 }
 
 /// `AstUnpackArrayDType::isReverseOf` (V3AstNodes.cpp:4272).
-fn is_reverse_of(ast: &Ast, this: NodeId, otherp: NodeId) -> bool {
+pub(crate) fn is_reverse_of(ast: &Ast, this: NodeId, otherp: NodeId) -> bool {
     let sub = |ast: &Ast, d: NodeId| -> Option<NodeId> {
         let s = ast.dtype(d).or_else(|| child(ast, d, "childDTypep"))?;
         let s = ast.skip_refp(s);

@@ -491,6 +491,23 @@ fn constant_conversion(d: &Diagnostic) -> Option<Routed> {
     let (from, rest) = rest.split_once("' to '")?;
     let (to, _) = rest.split_once('\'')?;
     let (fw, tw) = (type_name_width(from)?, type_name_width(to)?);
+    // Verilator checks these widths per assignment, not in assignment patterns, parameter
+    // overrides or bin ranges, and an all-ones `-1`/`~0` is not a width error either.
+    if let Some(src) = d.source.as_deref() {
+        let off = d.byte_offset.min(src.len());
+        let ls = src[..off].rfind('\n').map_or(0, |i| i + 1);
+        let le = src[off..].find('\n').map_or(src.len(), |i| off + i);
+        let line = &src[ls..le];
+        if line.contains("'{") || line.contains("#(") || line.contains("bins") {
+            return None;
+        }
+    }
+    let changed_from = rest
+        .split_once("changes value from ")
+        .and_then(|(_, r)| r.split_whitespace().next());
+    if changed_from.is_some_and(|v| v.starts_with('-')) {
+        return None;
+    }
     // Verilator does not warn on an unsized 32-bit literal whose value fits the target
     // (V3Width.cpp widthCheckSized: "!underp->isSized() && value fits").
     if fw == 32

@@ -28,11 +28,13 @@ pub fn run(opts: &Options, design: &sv_lang::Design, files: &[String], diag: &mu
     }
     let mut seen: HashSet<String> = HashSet::new();
     let mut order: Vec<(String, usize, String)> = Vec::new();
+    let mut masked: Vec<String> = Vec::new();
     for path in files {
         let Ok(src) = std::fs::read_to_string(path) else {
             continue;
         };
         let m = mask_comments(&src);
+        masked.push(m.clone());
         let mut headers: Vec<(usize, String)> = Vec::new();
         for kw in ["module", "macromodule", "program"] {
             for p in crate::compile::word_positions(&m, kw) {
@@ -62,6 +64,9 @@ pub fn run(opts: &Options, design: &sv_lang::Design, files: &[String], diag: &mu
             }
         }
     }
+    // slang drops an instance it cannot parse (`m1 #PAR m1();`, a Verilator extension), which
+    // leaves the module looking uninstantiated; a textual instantiation also counts as use.
+    order.retain(|(_, _, name)| !masked.iter().any(|m| instantiated_in(m, name)));
     if order.len() < 2 {
         return;
     }
@@ -94,6 +99,31 @@ pub fn run(opts: &Options, design: &sv_lang::Design, files: &[String], diag: &mu
         fl,
         "Multiple top level modules",
     );
+}
+
+/// `name #...` or `name ident (` outside a module/program/interface header.
+fn instantiated_in(m: &str, name: &str) -> bool {
+    crate::compile::word_positions(m, name).any(|p| {
+        let before = m[..p].trim_end();
+        let prev_word = before
+            .rsplit(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .next()
+            .unwrap_or("");
+        if matches!(
+            prev_word,
+            "module" | "macromodule" | "program" | "interface" | "extern" | "endmodule" | "package"
+        ) {
+            return false;
+        }
+        let rest = m[p + name.len()..].trim_start();
+        if rest.starts_with('#') {
+            return true;
+        }
+        take_ident(rest).is_some_and(|(_, r)| {
+            let r = r.trim_start();
+            r.starts_with('(') || r.starts_with('[')
+        })
+    })
 }
 
 fn is_ident_start(s: &str) -> bool {

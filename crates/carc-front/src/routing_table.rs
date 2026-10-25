@@ -598,6 +598,13 @@ pub static ROUTES: &[Route] = &[
         "Verilator rejects the construct as Unsupported; every corpus occurrence agrees",
     ),
     row(
+        diag::InputPortAssign,
+        Code::ASSIGNIN,
+        Severity::Error,
+        Status::Confirmed,
+        "SLANGERR rendered as the Verilator code (a few tests give a plain error; the code is disableable, which t_sched_ico_change_detect_input_assigned relies on)",
+    ),
+    row(
         diag::ModportMemberParent,
         Code::E_UNSUPPORTED,
         Severity::Error,

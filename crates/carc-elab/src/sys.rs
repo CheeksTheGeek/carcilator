@@ -371,6 +371,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 if let Some(v) = self.container_method(&name, e, ty) {
                     return v;
                 }
+                if let Some(v) = self.string_method(&name, e, ty) {
+                    return v;
+                }
                 self.unsup(sp, &format!("system call {name}"));
                 self.poison(ty)
             }

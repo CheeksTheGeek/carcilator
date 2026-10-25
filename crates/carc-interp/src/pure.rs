@@ -306,18 +306,11 @@ impl Env<'_> {
             StrOp::Le => bit(s(0) <= s(1)),
             StrOp::Gt => bit(s(0) > s(1)),
             StrOp::Ge => bit(s(0) >= s(1)),
-            StrOp::Compare => num(match s(0).cmp(&s(1)) {
-                std::cmp::Ordering::Less => -1,
-                std::cmp::Ordering::Equal => 0,
-                std::cmp::Ordering::Greater => 1,
-            }),
-            StrOp::ICompare => num(
-                match s(0).to_ascii_lowercase().cmp(&s(1).to_ascii_lowercase()) {
-                    std::cmp::Ordering::Less => -1,
-                    std::cmp::Ordering::Equal => 0,
-                    std::cmp::Ordering::Greater => 1,
-                },
-            ),
+            StrOp::Compare => num(str_diff(&s(0), &s(1))),
+            StrOp::ICompare => num(str_diff(
+                &s(0).to_ascii_lowercase(),
+                &s(1).to_ascii_lowercase(),
+            )),
             StrOp::ToUpper => Value::Str(s(0).to_ascii_uppercase()),
             StrOp::ToLower => Value::Str(s(0).to_ascii_lowercase()),
             StrOp::Atoi | StrOp::Atohex | StrOp::Atooct | StrOp::Atobin => {
@@ -408,4 +401,15 @@ impl Env<'_> {
             }
         })
     }
+}
+
+/// `std::string::compare`, which Verilator's `compare` returns: the difference of the first
+/// differing bytes, else the length difference (the LRM only requires the sign).
+fn str_diff(a: &[u8], b: &[u8]) -> i64 {
+    for (x, y) in a.iter().zip(b) {
+        if x != y {
+            return i64::from(*x) - i64::from(*y);
+        }
+    }
+    a.len() as i64 - b.len() as i64
 }

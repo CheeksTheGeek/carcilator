@@ -1,0 +1,24 @@
+eq 0 1 ne 1 0
+lt 1 0 le 1 ge 1 gt 1
+concat [hello world] len 11
+repl [hellohellohello] 15
+from bits [ABC]
+upper [HELLO WORLD] lower [hello world]
+substr [llo ]
+getc 101 e
+putc [Jello World]
+compare -15 15 0
+icompare 0
+atoi 124
+atohex 255
+atooct 15
+atobin 5
+atoreal 3.500000
+itoa [42]
+hextoa [ff]
+octtoa [10]
+bintoa [101]
+realtoa [1.5]
+tern [big]
+case big
+empty len 0

@@ -556,6 +556,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         };
         let subj = self.peel_widening(subj);
         let sv = self.expr(subj);
+        let svt = self.b.ty(sv);
+        if matches!(self.b.types().get(svt), carc_ir::Type::String) {
+            self.case_string(s, sv);
+            return;
+        }
         if self.bi(sv).is_none() {
             self.unsup(sp, "case on a non-integral value");
             return;
@@ -659,6 +664,37 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.stmt(d);
             self.b.jump(join);
         }
+        self.b.switch_to(join);
+    }
+
+    /// `case` on a string: byte-wise equality against each item in order (LRM 12.5.1).
+    fn case_string(&mut self, s: Statement<'d>, sv: ValueId) {
+        let sp = s.source_range();
+        let join = self.b.new_block();
+        let bit = self.b.types().bits(1, false, false);
+        for it in s.case_items() {
+            let arm = self.b.new_block();
+            for e in it.expressions() {
+                let v = self.expr(e);
+                let v = self.to_string_value(v);
+                self.set_loc(sp);
+                let eq = self.b.emit(bit, carc_ir::Op::Str(carc_ir::StrOp::Eq, vec![sv, v]));
+                let next = self.b.new_block();
+                self.b.branch(eq, arm, next);
+                self.b.switch_to(next);
+            }
+            let after = self.b.new_block();
+            // Control that matched no item of this group continues here; `arm` runs its body.
+            self.b.jump(after);
+            self.b.switch_to(arm);
+            self.stmt(it.stmt());
+            self.b.jump(join);
+            self.b.switch_to(after);
+        }
+        if let Some(d) = s.default_case() {
+            self.stmt(d);
+        }
+        self.b.jump(join);
         self.b.switch_to(join);
     }
 

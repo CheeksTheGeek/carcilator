@@ -38,6 +38,7 @@ mod prim;
 mod sampled;
 mod stdclass;
 mod stmt;
+mod strops;
 mod sys;
 mod timing;
 mod types;

@@ -12,7 +12,7 @@ use crate::loc::Locs;
 use crate::types::{Mode, const_of, lower_type, resolve_unknown, svint_bits, zero_const};
 use carc_ir::{
     Arg, BinOp, BlockId, BodyBuilder, Callee, Const, Idx, InsideItem, LocalId, Op, Place,
-    RealBinOp, RealUnOp, SliceDir, SrcLoc, TypeId, UnOp, ValueId, VarId, WriteKind,
+    RealBinOp, RealUnOp, SliceDir, SrcLoc, StrOp, TypeId, UnOp, ValueId, VarId, WriteKind,
 };
 use std::collections::{HashMap, HashSet};
 use sv_lang::{BinaryOp, Expression, SourceSpan, Symbol, SymbolId, Type, UnaryOp};
@@ -1190,11 +1190,18 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             EK::Inside => self.inside(e, ty),
             EK::Assignment => self.assign_expr(e, ty),
             EK::Concatenation => {
-                if t.canonical().is_string() {
-                    self.unsup(sp, "string concatenation");
-                    return self.poison(ty);
-                }
                 let ops = e.operands();
+                if t.canonical().is_string() {
+                    let vs: Vec<ValueId> = ops
+                        .iter()
+                        .map(|o| {
+                            let v = self.expr(*o);
+                            self.to_string_value(v)
+                        })
+                        .collect();
+                    self.set_loc(sp);
+                    return self.b.emit(ty, Op::Str(StrOp::Concat, vs));
+                }
                 if t.canonical().is_unpacked_array() {
                     return self.array_concat(&ops, ty);
                 }
@@ -1215,6 +1222,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 else {
                     return self.poison(ty);
                 };
+                if t.canonical().is_string() {
+                    let (n, v) = (self.expr(cnt), self.expr(inner));
+                    let v = self.to_string_value(v);
+                    self.set_loc(sp);
+                    return self.b.emit(ty, Op::Str(StrOp::Replicate, vec![v, n]));
+                }
                 let Some(n) = Self::const_i64(cnt) else {
                     self.unsup(sp, "non-constant replication count");
                     return self.poison(ty);
@@ -1583,6 +1596,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.convert(r, ty)
         } else if st.is_string() && tc.is_string() {
             v
+        } else if st.is_integral() && tc.is_string() {
+            self.to_string_value(v)
+        } else if st.is_string() && tc.is_integral() {
+            self.b.emit(ty, Op::Str(StrOp::ToBits, vec![v]))
         } else if st.is_unpacked_array() && tc.is_unpacked_array() {
             if self.b.ty(v) == ty {
                 return v;
@@ -1760,6 +1777,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 }
             };
             return self.b.emit(ty, Op::RealBin(rop, a, b));
+        }
+        if let Some(v) = self.string_binary(op, a, b, ty) {
+            return v;
         }
         if !self.is_bits(at) || !self.is_bits(bt) {
             self.unsup(

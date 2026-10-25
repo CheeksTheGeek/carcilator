@@ -350,6 +350,76 @@ pub fn new_const_widthed(
     c
 }
 
+/// `new AstConst{fl, const V3Number&}` (V3AstNodeExpr.h:1034): `initWithNumber()`.
+pub fn new_const_number(
+    ast: &mut Ast,
+    dtt: &mut carc_ast::DTypeTable,
+    fl: FileLineId,
+    num: carc_ast::V3Number,
+) -> NodeId {
+    let c = ast.new_node(NodeKind::Const, fl);
+    let (width, width_min, signed, any_xz) = (
+        num.width(),
+        if num.sized() { 0 } else { num.width_to_fit() },
+        num.is_signed(),
+        num.is_any_xz(),
+    );
+    ast.const_data_mut(c).num = num;
+    let numeric = if signed {
+        carc_ast::VSigning::SIGNED
+    } else {
+        carc_ast::VSigning::UNSIGNED
+    };
+    let fl = ast.fileline(c);
+    let dt = if any_xz {
+        dtt.find_logic(ast, fl, width, width_min, numeric)
+    } else {
+        dtt.find_bit(ast, fl, width, width_min, numeric)
+    };
+    ast.set_dtype(c, Some(dt));
+    c
+}
+
+/// `AstNode::dtypeChgWidth(width, widthMin)` (V3Ast.cpp:1644-1662).
+pub fn dtype_chg_width(
+    ast: &mut Ast,
+    dtt: &mut carc_ast::DTypeTable,
+    id: NodeId,
+    width: i32,
+    width_min: i32,
+) {
+    let dt = ast.dtype(id).expect("No dtype when changing width");
+    let numeric = ast.dtype_info_of(dt).expect("dtype info").2;
+    // skipRefToEnump(): skipRefIterp(skipConst=true, skipEnum=false)
+    let mut enum_dt = dt;
+    while matches!(
+        ast.kind(enum_dt),
+        NodeKind::MemberDType
+            | NodeKind::ParamTypeDType
+            | NodeKind::RefDType
+            | NodeKind::RequireDType
+            | NodeKind::ConstDType
+    ) {
+        enum_dt = ast.sub_dtypep(enum_dt).expect("dtype not linked to type");
+    }
+    if width == ast.width(dt)
+        && width_min == ast.width_min(dt)
+        && numeric == ast.dtype_info_of(dt).unwrap().2
+        && ast.kind(enum_dt) != NodeKind::EnumDType
+    {
+        return; // Correct already
+    }
+    let skipped = ast.skip_refp(enum_dt).expect("dtype not linked to type");
+    let four = ast.is_fourstate_dtype(skipped);
+    let fl = ast.fileline(id);
+    let ndt = if four {
+        dtt.find_logic(ast, fl, width, width_min, numeric)
+    } else {
+        dtt.find_bit(ast, fl, width, width_min, numeric)
+    };
+    ast.set_dtype(id, Some(ndt));
+}
+
 /// `new AstConst{fl, uint32_t num}` (V3AstNodeExpr.h:1064).
 pub fn new_const_u32(
     ast: &mut Ast,

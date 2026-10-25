@@ -16,6 +16,7 @@ pub mod late_util;
 pub mod v3_branch;
 pub mod v3_cast;
 pub mod v3_cctors;
+pub mod v3_clean;
 pub mod v3_combine;
 pub mod v3_common;
 pub mod v3_const;

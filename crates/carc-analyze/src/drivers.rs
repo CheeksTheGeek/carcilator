@@ -39,14 +39,15 @@ pub enum ConflictKind {
     SingleWriterVsInitial,
 }
 
-/// Overlapping drivers of one stretch of one slot.
+/// A cluster of transitively overlapping drivers of one slot: a chain `[0,4) [3,7)` is one
+/// conflict covering `[0,7)`.
 #[derive(Clone, Debug)]
 pub struct Conflict {
     /// The storage root.
     pub slot: SlotId,
-    /// First bit of the contested stretch.
+    /// First bit of the cluster of transitively overlapping drivers.
     pub lo: u64,
-    /// One past its last bit.
+    /// One past the last bit of that cluster.
     pub hi: u64,
     /// What it is.
     pub kind: ConflictKind,

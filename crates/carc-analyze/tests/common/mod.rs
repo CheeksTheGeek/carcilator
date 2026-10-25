@@ -101,13 +101,15 @@ impl Mod {
             loc: SrcLoc::NONE,
         })
     }
-    /// `assign lhs = f()`.
-    pub fn assign(&mut self, lhs: Place, f: impl FnOnce(&mut BodyBuilder) -> ValueId) -> ProcId {
-        let body = self.body(|b| {
-            let v = f(b);
-            b.assign(lhs, v);
-        });
+    /// A continuous assignment whose body is built by `f`.
+    pub fn cont(&mut self, f: impl FnOnce(&mut BodyBuilder)) -> ProcId {
+        let body = self.body(f);
         self.proc_(ProcKind::ContAssign, Sensitivity::None, body)
+    }
+    /// A process of the given kind with implicit sensitivity.
+    pub fn implicit(&mut self, kind: ProcKind, f: impl FnOnce(&mut BodyBuilder)) -> ProcId {
+        let body = self.body(f);
+        self.proc_(kind, Sensitivity::Implicit, body)
     }
     /// `always_comb`.
     pub fn comb(&mut self, f: impl FnOnce(&mut BodyBuilder)) -> ProcId {

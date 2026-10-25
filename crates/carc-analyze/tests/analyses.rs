@@ -1,0 +1,993 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! End-to-end analyses on designs built with `carc_ir::BodyBuilder` (no front end).
+mod common;
+use carc_analyze::comb::CycleStep;
+use carc_analyze::drivers::ConflictKind;
+use carc_analyze::*;
+use carc_ir::*;
+use common::*;
+
+fn kinds(da: &DefAnalysis) -> Vec<ConflictKind> {
+    da.drivers.conflicts.iter().map(|c| c.kind).collect()
+}
+
+// ---- read/write sets -------------------------------------------------------------------------
+
+#[test]
+fn rw_sets_are_place_granular() {
+    let mut m = module("t");
+    let (a, _) = m.var("a", 16);
+    let (b, _) = m.var("b", 16);
+    let t1 = m.ty(1);
+    let t4 = m.ty(4);
+    let p = m.comb(|bb| {
+        let i = bb.uint(32, 4);
+        let x = bb.read(BodyBuilder::index(Place::Var(a), i), t1);
+        let j = bb.uint(32, 8);
+        let w = bb.read(BodyBuilder::slice(Place::Var(a), j, 4, SliceDir::Up), t4);
+        let s = bb.zext(x, 4);
+        let s2 = bb.bin(BinOp::Or, s, w);
+        let k = bb.uint(32, 0);
+        bb.assign(BodyBuilder::slice(Place::Var(b), k, 4, SliceDir::Up), s2);
+    });
+    let (d, def) = m.finish();
+    let da = analyze(&d, def);
+    let u = &da.units[unit(&da, p)];
+    assert_eq!(names(&da, &d, &u.reads), vec![n("a", 4, 5), n("a", 8, 12)]);
+    assert_eq!(names(&da, &d, &u.writes), vec![n("b", 0, 4)]);
+    assert!(u.writes_nba.is_empty());
+    assert!(u.reads.iter().all(|a| a.exact));
+}
+
+#[test]
+fn dynamic_select_widens_to_hull_and_is_inexact() {
+    let mut m = module("t");
+    let (a, ta) = m.var("a", 16);
+    let (i, ti) = m.var("i", 4);
+    let (q, tq) = m.var("q", 1);
+    let _ = ta;
+    let p = m.comb(|bb| {
+        let iv = rd(bb, i, ti);
+        let x = bb.read(BodyBuilder::index(Place::Var(a), iv), tq);
+        bb.assign(Place::Var(q), x);
+    });
+    let (d, def) = m.finish();
+    let da = analyze(&d, def);
+    let u = &da.units[unit(&da, p)];
+    assert_eq!(
+        names(&da, &d, &u.reads),
+        vec![n("a", 0, 16), n("i", 0, 4)]
+    );
+    assert!(u.reads.iter().any(|a| !a.exact));
+}
+
+#[test]
+fn nba_is_recorded_separately() {
+    let mut m = module("t");
+    let (clk, _) = m.var("clk", 1);
+    let (q, tq) = m.var("q", 8);
+    let (d_, _) = m.var("d", 8);
+    let p = m.ff(&[(Edge::Pos, clk)], |bb| {
+        let v = rd(bb, d_, tq);
+        bb.nba(Place::Var(q), v);
+    });
+    let (d, def) = m.finish();
+    let da = analyze(&d, def);
+    let u = &da.units[unit(&da, p)];
+    assert_eq!(names(&da, &d, &u.writes_nba), vec![n("q", 0, 8)]);
+    assert_eq!(names(&da, &d, &u.writes), vec![n("q", 0, 8)]);
+}
+
+// ---- function calls --------------------------------------------------------------------------
+
+/// `function f(x); return x ^ g; endfunction`, plus `h(output o); o = g2; endfunction`.
+fn with_funcs(m: &mut Mod, g: VarId, tg: TypeId) -> FuncId {
+    let mut b = BodyBuilder::new(&mut m.d.types);
+    let x = b.param("x", tg, ArgDir::Input);
+    let xv = b.read(Place::Local(x), tg);
+    let gv = b.read(Place::Var(g), tg);
+    let r = b.bin(BinOp::Xor, xv, gv);
+    b.ret(Some(r));
+    let body = m.def.bodies.push(b.finish());
+    m.def.funcs.push(Func {
+        name: Symbol::new("f"),
+        kind: FuncKind::Function,
+        ret: tg,
+        lifetime: Lifetime::Static,
+        body,
+        loc: SrcLoc::NONE,
+    })
+}
+
+fn call(bb: &mut BodyBuilder, f: FuncId, ty: TypeId, args: Vec<Arg>) -> ValueId {
+    bb.emit(
+        ty,
+        Op::Call {
+            callee: Callee::Func(f),
+            args,
+        },
+    )
+}
+
+#[test]
+fn function_call_reads_are_followed() {
+    let mut m = module("t");
+    let (a, ta) = m.var("a", 8);
+    let (g, _) = m.var("g", 8);
+    let (y, _) = m.var("y", 8);
+    let f = with_funcs(&mut m, g, ta);
+    let p = m.comb(|bb| {
+        let av = rd(bb, a, ta);
+        let r = call(bb, f, ta, vec![Arg::Val(av)]);
+        bb.assign(Place::Var(y), r);
+    });
+    let (d, def) = m.finish();
+    let da = analyze(&d, def);
+    let u = &da.units[unit(&da, p)];
+    assert_eq!(names(&da, &d, &u.reads), vec![n("a", 0, 8), n("g", 0, 8)]);
+    // LRM 9.2.2.2.1: always_comb is sensitive to the function's reads too.
+    assert_eq!(names(&da, &d, &u.trigger), vec![n("a", 0, 8), n("g", 0, 8)]);
+    assert_eq!(names(&da, &d, &u.writes), vec![n("y", 0, 8)]);
+}
+
+#[test]
+fn at_star_excludes_function_internals() {
+    let mut m = module("t");
+    let (a, ta) = m.var("a", 8);
+    let (g, _) = m.var("g", 8);
+    let (y, _) = m.var("y", 8);
+    let f = with_funcs(&mut m, g, ta);
+    let p = m.at_star(|bb| {
+        let av = rd(bb, a, ta);
+        let r = call(bb, f, ta, vec![Arg::Val(av)]);
+        bb.assign(Place::Var(y), r);
+    });
+    let (d, def) = m.finish();
+    let da = analyze(&d, def);
+    let u = &da.units[unit(&da, p)];
+    // LRM 9.4.2.2: `@*` adds only identifiers of the statement, not those inside the function.
+    assert_eq!(names(&da, &d, &u.trigger), vec![n("a", 0, 8)]);
+    assert_eq!(names(&da, &d, &u.reads), vec![n("a", 0, 8), n("g", 0, 8)]);
+}
+
+#[test]
+fn function_output_argument_is_a_write() {
+    let mut m = module("t");
+    let (a, ta) = m.var("a", 8);
+    let (o, _) = m.var("o", 8);
+    let mut b = BodyBuilder::new(&mut m.d.types);
+    let pi = b.param("i", ta, ArgDir::Input);
+    let po = b.param("o", ta, ArgDir::Output);
+    let v = b.read(Place::Local(pi), ta);
+    b.assign(Place::Local(po), v);
+    b.ret(None);
+    let body = m.def.bodies.push(b.finish());
+    let void = m.d.types.void();
+    let f = m.def.funcs.push(Func {
+        name: Symbol::new("h"),
+        kind: FuncKind::Function,
+        ret: void,
+        lifetime: Lifetime::Static,
+        body,
+        loc: SrcLoc::NONE,
+    });
+    let p = m.comb(|bb| {
+        let av = rd(bb, a, ta);
+        call(bb, f, void, vec![Arg::Val(av), Arg::Place(Place::Var(o))]);
+    });
+    let (d, def) = m.finish();
+    let da = analyze(&d, def);
+    let u = &da.units[unit(&da, p)];
+    assert_eq!(names(&da, &d, &u.writes), vec![n("o", 0, 8)]);
+    assert_eq!(names(&da, &d, &u.reads), vec![n("a", 0, 8)]);
+}
+
+// ---- always_comb vs @* -----------------------------------------------------------------------
+
+#[test]
+fn always_comb_vs_at_star_written_and_read_variable() {
+    // tmp = a; b = tmp;   (tmp is written then read in the same block)
+    let build = |star: bool| {
+        let mut m = module("t");
+        let (a, ta) = m.var("a", 8);
+        let (tmp, _) = m.var("tmp", 8);
+        let (b, _) = m.var("b", 8);
+        let f = |bb: &mut BodyBuilder| {
+            let x = rd(bb, a, ta);
+            bb.assign(Place::Var(tmp), x);
+            let t = rd(bb, tmp, ta);
+            bb.assign(Place::Var(b), t);
+        };
+        let p = if star { m.at_star(f) } else { m.comb(f) };
+        let (d, def) = m.finish();
+        let da = analyze(&d, def);
+        (d, da, p)
+    };
+    let (d, da, p) = build(false);
+    let u = &da.units[unit(&da, p)];
+    assert_eq!(names(&da, &d, &u.trigger), vec![n("a", 0, 8)]);
+    assert!(da.comb.cycles.is_empty());
+    let (d, da, p) = build(true);
+    let u = &da.units[unit(&da, p)];
+    assert_eq!(names(&da, &d, &u.trigger), vec![n("a", 0, 8), n("tmp", 0, 8)]);
+    assert!(da.comb.cycles.is_empty(), "own writes never form a loop");
+    assert_eq!(u.class, UnitClass::Comb);
+}
+
+// ---- drivers ---------------------------------------------------------------------------------
+
+fn slice_assign(
+    m: &mut Mod,
+    target: VarId,
+    lsb: u64,
+    width: u32,
+    src: VarId,
+    ty: TypeId,
+) -> ProcId {
+    m.cont(|bb| {
+        let k = bb.uint(32, lsb);
+        let x = rd(bb, src, ty);
+        bb.assign(BodyBuilder::slice(Place::Var(target), k, width, SliceDir::Up), x);
+    })
+}
+
+#[test]
+fn disjoint_bit_ranges_are_not_multi_driven() {
+    let mut m = module("t");
+    let (a, _) = m.var("a", 8);
+    let (x, tx) = m.var("x", 4);
+    let (y, _) = m.var("y", 4);
+    slice_assign(&mut m, a, 0, 4, x, tx);
+    slice_assign(&mut m, a, 4, 4, y, tx);
+    let (d, def) = m.finish();
+    let da = analyze(&d, def);
+    assert!(da.drivers.conflicts.is_empty(), "{:?}", da.drivers.conflicts);
+    assert_eq!(da.drivers.illegal().count(), 0);
+}
+
+#[test]
+fn overlapping_bit_ranges_conflict() {
+    let mut m = module("t");
+    let (a, _) = m.var("a", 8);
+    let (x, tx) = m.var("x", 4);
+    let (y, _) = m.var("y", 4);
+    slice_assign(&mut m, a, 0, 4, x, tx);
+    slice_assign(&mut m, a, 3, 4, y, tx);
+    let (d, def) = m.finish();
+    let da = analyze(&d, def);
+    assert_eq!(da.drivers.conflicts.len(), 1);
+    let c = &da.drivers.conflicts[0];
+    // the conflict covers the hull of the transitively overlapping drivers
+    assert_eq!((c.lo, c.hi), (0, 7));
+    assert_eq!(c.kind, ConflictKind::ContAssignOnVariable);
+    assert!(c.precise && c.is_illegal());
+    assert_eq!(c.units.len(), 2);
+}
+
+#[test]
+fn dynamic_index_driver_overlaps_but_is_imprecise() {
+    let mut m = module("t");
+    let (a, _) = m.var("a", 8);
+    let (i, ti) = m.var("i", 3);
+    let (x, tx) = m.var("x", 1);
+    m.cont(|bb| {
+        let iv = rd(bb, i, ti);
+        let v = rd(bb, x, tx);
+        bb.assign(BodyBuilder::index(Place::Var(a), iv), v);
+    });
+    m.cont(|bb| {
+        let k = bb.uint(32, 0);
+        let v = rd(bb, x, tx);
+        bb.assign(BodyBuilder::index(Place::Var(a), k), v);
+    });
+    let (d, def) = m.finish();
+    let da = analyze(&d, def);
+    assert_eq!(da.drivers.conflicts.len(), 1);
+    assert!(!da.drivers.conflicts[0].precise);
+}
+
+#[test]
+fn net_multi_driver_is_legal_variable_is_not() {
+    let mut m = module("t");
+    let (w, tw) = m.net("w", 4);
+    let (v, _) = m.var("v", 4);
+    let (x, _) = m.var("x", 4);
+    for t in [w, v] {
+        for _ in 0..2 {
+            m.cont(|bb| {
+                let r = rd(bb, x, tw);
+                bb.assign(Place::Var(t), r);
+            });
+        }
+    }
+    let (d, def) = m.finish();
+    let da = analyze(&d, def);
+    let mut k = kinds(&da);
+    k.sort_by_key(|k| format!("{k:?}"));
+    assert_eq!(
+        k,
+        vec![ConflictKind::ContAssignOnVariable, ConflictKind::NetResolved]
+    );
+    assert_eq!(da.drivers.illegal().count(), 1);
+}
+
+#[test]
+fn mixed_continuous_and_procedural_and_single_writer() {
+    let mut m = module("t");
+    let (x, tx) = m.var("x", 4);
+    let (v1, _) = m.var("v1", 4);
+    let (v2, _) = m.var("v2", 4);
+    let (v3, _) = m.var("v3", 4);
+    let (clk, _) = m.var("clk", 1);
+    // v1: assign + always (mixed)
+    m.cont(|bb| {
+        let r = rd(bb, x, tx);
+        bb.assign(Place::Var(v1), r);
+    });
+    m.implicit(ProcKind::Always, |bb| {
+        let r = rd(bb, x, tx);
+        bb.assign(Place::Var(v1), r);
+    });
+    // v2: always_ff + always (single-writer violation)
+    m.ff(&[(Edge::Pos, clk)], |bb| {
+        let r = rd(bb, x, tx);
+        bb.nba(Place::Var(v2), r);
+    });
+    m.implicit(ProcKind::Always, |bb| {
+        let r = rd(bb, x, tx);
+        bb.assign(Place::Var(v2), r);
+    });
+    // v3: always_comb + initial (tolerated class)
+    m.comb(|bb| {
+        let r = rd(bb, x, tx);
+        bb.assign(Place::Var(v3), r);
+    });
+    m.initial(|bb| {
+        let r = bb.uint(4, 0);
+        bb.assign(Place::Var(v3), r);
+    });
+    let (d, def) = m.finish();
+    let da = analyze(&d, def);
+    let mut k = kinds(&da);
+    k.sort_by_key(|k| format!("{k:?}"));
+    let mut want = vec![
+        ConflictKind::MixedContProcedural,
+        ConflictKind::SingleWriterViolation,
+        ConflictKind::SingleWriterVsInitial,
+    ];
+    want.sort_by_key(|k| format!("{k:?}"));
+    assert_eq!(k, want);
+}
+
+#[test]
+fn two_always_blocks_sharing_a_variable_is_not_illegal() {
+    let mut m = module("t");
+    let (x, tx) = m.var("x", 4);
+    let (v, _) = m.var("v", 4);
+    for _ in 0..2 {
+        m.implicit(ProcKind::Always, |bb| {
+            let r = rd(bb, x, tx);
+            bb.assign(Place::Var(v), r);
+        });
+    }
+    let (d, def) = m.finish();
+    let da = analyze(&d, def);
+    assert_eq!(kinds(&da), vec![ConflictKind::ProceduralShared]);
+    assert_eq!(da.drivers.illegal().count(), 0);
+}
+
+// ---- clock domains ---------------------------------------------------------------------------
+
+#[test]
+fn multiple_clocks_make_multiple_domains() {
+    let mut m = module("t");
+    let (c1, _) = m.var("c1", 1);
+    let (c2, _) = m.var("c2", 1);
+    let (d_, td) = m.var("d", 8);
+    let (q1, _) = m.var("q1", 8);
+    let (q2, _) = m.var("q2", 8);
+    let (q3, _) = m.var("q3", 8);
+    let mut ps = Vec::new();
+    for (c, q) in [(c1, q1), (c2, q2), (c1, q3)] {
+        ps.push(m.ff(&[(Edge::Pos, c)], |bb| {
+            let r = rd(bb, d_, td);
+            bb.nba(Place::Var(q), r);
+        }));
+    }
+    let (d, def) = m.finish();
+    let da = analyze(&d, def);
+    assert_eq!(da.domains.domains.len(), 2);
+    let dom = |i: usize| da.domains.unit_domain[&unit(&da, ps[i])];
+    assert_eq!(dom(0), dom(2));
+    assert_ne!(dom(0), dom(1));
+    assert_eq!(da.domains.signals.len(), 2);
+    assert!(da.domains.signals.iter().all(|s| s.driven_by.is_empty()));
+    for u in &ps {
+        assert_eq!(da.units[unit(&da, *u)].class, UnitClass::Clocked);
+    }
+    assert!(da.domains.timed.is_empty() && da.domains.ambiguous.is_empty());
+}
+
+#[test]
+fn async_reset_is_not_a_clock() {
+    let mut m = module("t");
+    let (clk, _) = m.var("clk", 1);
+    let (rst, tr) = m.var("rst_n", 1);
+    let (d_, td) = m.var("d", 8);
+    let (q, _) = m.var("q", 8);
+    let p = m.ff(&[(Edge::Pos, clk), (Edge::Neg, rst)], |bb| {
+        let r = rd(bb, rst, tr);
+        let then_ = bb.new_block();
+        let else_ = bb.new_block();
+        let join = bb.new_block();
+        bb.branch(r, then_, else_);
+        bb.switch_to(then_);
+        let v = rd(bb, d_, td);
+        bb.nba(Place::Var(q), v);
+        bb.jump(join);
+        bb.switch_to(else_);
+        let z = bb.uint(8, 0);
+        bb.nba(Place::Var(q), z);
+        bb.jump(join);
+        bb.switch_to(join);
+    });
+    let (d, def) = m.finish();
+    let da = analyze(&d, def);
+    let u = &da.units[unit(&da, p)];
+    assert_eq!(u.clocks.len(), 1);
+    assert_eq!(u.async_resets.len(), 1);
+    assert_eq!(u.async_resets[0].edge, Edge::Neg);
+    assert_eq!(da.domains.domains.len(), 1);
+    assert_eq!(da.domains.domains[0].clocks.len(), 1);
+    assert_eq!(da.domains.domains[0].resets.len(), 1);
+    assert_eq!(names(&da, &d, &da.domains.domains[0].clocks[0].1), vec![n("clk", 0, 1)]);
+    assert_eq!(names(&da, &d, &da.domains.domains[0].resets[0].1), vec![n("rst_n", 0, 1)]);
+}
+
+#[test]
+fn generated_clock_is_reported_with_its_driver() {
+    let mut m = module("t");
+    let (c, _) = m.var("clk", 1);
+    let (g, tg) = m.var("gclk", 1);
+    let (d_, td) = m.var("d", 8);
+    let (q, _) = m.var("q", 8);
+    let drv = m.cont(|bb| {
+        let r = rd(bb, c, tg);
+        bb.assign(Place::Var(g), r);
+    });
+    m.ff(&[(Edge::Pos, g)], |bb| {
+        let r = rd(bb, d_, td);
+        bb.nba(Place::Var(q), r);
+    });
+    let (d, def) = m.finish();
+    let da = analyze(&d, def);
+    let sig = &da.domains.signals[0];
+    assert_eq!(sig.driven_by, vec![unit(&da, drv)]);
+}
+
+#[test]
+fn sensitivity_none_with_entry_wait_is_clocked() {
+    let mut m = module("t");
+    let (clk, _) = m.var("clk", 1);
+    let (d_, td) = m.var("d", 8);
+    let (q, _) = m.var("q", 8);
+    let body = m.body(|bb| {
+        let entry = bb.cur();
+        let next = bb.new_block();
+        bb.wait(ev(&[(Edge::Pos, clk)]), next);
+        bb.switch_to(next);
+        let r = rd(bb, d_, td);
+        bb.nba(Place::Var(q), r);
+        bb.jump(entry);
+    });
+    let p = m.proc_(ProcKind::Always, Sensitivity::None, body);
+    // and a genuinely timed process
+    let tb = m.body(|bb| {
+        let entry = bb.cur();
+        let next = bb.new_block();
+        let amt = bb.uint(32, 5);
+        bb.delay(amt, next);
+        bb.switch_to(next);
+        let z = bb.uint(8, 1);
+        bb.assign(Place::Var(q), z);
+        bb.jump(entry);
+    });
+    let t = m.proc_(ProcKind::Always, Sensitivity::None, tb);
+    let (d, def) = m.finish();
+    let da = analyze(&d, def);
+    assert_eq!(da.units[unit(&da, p)].class, UnitClass::Clocked);
+    assert_eq!(da.units[unit(&da, t)].class, UnitClass::Timed);
+    assert_eq!(da.domains.domains.len(), 1);
+}
+
+// ---- combinational graph ---------------------------------------------------------------------
+
+fn chain(m: &mut Mod, vars: &[VarId], ty: TypeId) -> Vec<ProcId> {
+    vars.windows(2)
+        .map(|w| {
+            let (s, t) = (w[0], w[1]);
+            m.cont(|bb| {
+                let r = rd(bb, s, ty);
+                bb.assign(Place::Var(t), r);
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn comb_chain_levels_and_topo() {
+    let mut m = module("t");
+    let mut vs = Vec::new();
+    let mut ty = None;
+    for i in 0..5 {
+        let (v, t) = m.var(&format!("v{i}"), 8);
+        vs.push(v);
+        ty = Some(t);
+    }
+    // declare the processes in reverse so declaration order is not topological
+    let mut ps = chain(&mut m, &vs, ty.unwrap());
+    ps.reverse();
+    let (d, def) = m.finish();
+    let da = analyze(&d, def);
+    assert!(da.comb.cycles.is_empty());
+    let lv: Vec<u32> = ps.iter().map(|p| da.comb.level[unit(&da, *p).index()]).collect();
+    assert_eq!(lv, vec![3, 2, 1, 0]);
+    let pos = |p: ProcId| da.comb.topo.iter().position(|u| *u == unit(&da, p)).unwrap();
+    assert!(pos(ps[3]) < pos(ps[2]) && pos(ps[2]) < pos(ps[1]) && pos(ps[1]) < pos(ps[0]));
+    assert_eq!(da.comb.topo.len(), 4);
+}
+
+#[test]
+fn comb_loop_reports_cycle_path_and_candidates() {
+    let mut m = module("t");
+    let (a, ta) = m.var("a", 8);
+    let (b, tb) = m.var("b", 4);
+    let (c, _) = m.var("c", 8);
+    let (s, _) = m.var("sink", 8);
+    // a -> b -> a  (b is narrower), plus a -> c outside the loop
+    let p1 = m.cont(|bb| {
+        let r = rd(bb, a, ta);
+        let t = bb.trunc(r, 4);
+        bb.assign(Place::Var(b), t);
+    });
+    let p2 = m.cont(|bb| {
+        let r = rd(bb, b, tb);
+        let z = bb.zext(r, 8);
+        bb.assign(Place::Var(a), z);
+    });
+    let p3 = m.cont(|bb| {
+        let r = rd(bb, a, ta);
+        bb.assign(Place::Var(c), r);
+    });
+    let _ = (s, p3);
+    let (d, def) = m.finish();
+    let da = analyze(&d, def);
+    assert_eq!(da.comb.cycles.len(), 1);
+    let cy = &da.comb.cycles[0];
+    let (u1, u2) = (unit(&da, p1), unit(&da, p2));
+    assert_eq!(cy.units, {
+        let mut v = vec![u1, u2];
+        v.sort();
+        v
+    });
+    assert!(!cy.through_latch);
+    // path alternates unit, signal, unit, signal and closes
+    assert_eq!(cy.path.len(), 4);
+    assert!(matches!(cy.path[0], CycleStep::Unit(_)));
+    assert!(matches!(cy.path[1], CycleStep::Signal(_)));
+    assert!(matches!(cy.path[2], CycleStep::Unit(_)));
+    assert!(matches!(cy.path[3], CycleStep::Signal(_)));
+    // narrowest signal first
+    let first = cy.candidates[0];
+    assert_eq!(da.slots.name(&d, da.def, first.slot), "b");
+    assert_eq!(first.bits, 4);
+    assert_eq!(cy.candidates.len(), 2);
+    // the downstream reader is not in the loop
+    assert!(!cy.units.contains(&unit(&da, p3)));
+}
+
+#[test]
+fn latch_in_loop_is_flagged() {
+    let mut m = module("t");
+    let (a, ta) = m.var("a", 8);
+    let (b, _) = m.var("b", 8);
+    m.cont(|bb| {
+        let r = rd(bb, a, ta);
+        bb.assign(Place::Var(b), r);
+    });
+    m.implicit(ProcKind::AlwaysLatch, |bb| {
+        let r = rd(bb, b, ta);
+        bb.assign(Place::Var(a), r);
+    });
+    let (d, def) = m.finish();
+    let da = analyze(&d, def);
+    assert_eq!(da.comb.cycles.len(), 1);
+    assert!(da.comb.cycles[0].through_latch);
+}
+
+#[test]
+fn bitwise_independent_vector_is_not_a_loop() {
+    // v[3:0] = v[7:4] is acyclic at bit granularity (Verilator would report UNOPTFLAT).
+    let mut m = module("t");
+    let (v, _) = m.var("v", 8);
+    let t4 = m.ty(4);
+    m.cont(|bb| {
+        let k = bb.uint(32, 4);
+        let r = bb.read(BodyBuilder::slice(Place::Var(v), k, 4, SliceDir::Up), t4);
+        let k0 = bb.uint(32, 0);
+        bb.assign(BodyBuilder::slice(Place::Var(v), k0, 4, SliceDir::Up), r);
+    });
+    let (d, def) = m.finish();
+    let da = analyze(&d, def);
+    assert!(da.comb.cycles.is_empty());
+}
+
+#[test]
+fn self_loop_through_overlapping_bits_is_a_loop() {
+    let mut m = module("t");
+    let (a, ta) = m.var("a", 8);
+    m.cont(|bb| {
+        let r = rd(bb, a, ta);
+        let n = bb.un(UnOp::Not, r);
+        bb.assign(Place::Var(a), n);
+    });
+    let (d, def) = m.finish();
+    let da = analyze(&d, def);
+    assert_eq!(da.comb.cycles.len(), 1);
+    assert_eq!(da.comb.cycles[0].units.len(), 1);
+}
+
+// ---- hierarchy -------------------------------------------------------------------------------
+
+/// Parent `top` with child `leaf` (input `i`, output `o`); the parent connects `x -> leaf.i` and
+/// `leaf.o -> y`. The leaf defines `o = i`.
+fn hier(child_writes_input: bool) -> (Design, DefId, DefId) {
+    let mut d = Design::new();
+    let t8 = d.types.bits(8, false, true);
+    // leaf
+    let mut leaf = Definition::new("leaf", DefKind::Module);
+    let port = |name: &str, dir| Var {
+        name: Symbol::new(name),
+        ty: t8,
+        kind: VarKind::Port { dir },
+        init: None,
+        attrs: VarAttrs::default(),
+        loc: SrcLoc::NONE,
+    };
+    let li = leaf.vars.push(port("i", PortDir::Input));
+    let lo = leaf.vars.push(port("o", PortDir::Output));
+    let mut b = BodyBuilder::new(&mut d.types);
+    let r = b.read(Place::Var(li), t8);
+    b.assign(Place::Var(lo), r);
+    b.ret(None);
+    let body = leaf.bodies.push(b.finish());
+    leaf.procs.push(Process {
+        kind: ProcKind::ContAssign,
+        sens: Sensitivity::None,
+        body,
+        loc: SrcLoc::NONE,
+    });
+    if child_writes_input {
+        let mut b = BodyBuilder::new(&mut d.types);
+        let z = b.uint(8, 0);
+        b.assign(Place::Var(li), z);
+        b.ret(None);
+        let body = leaf.bodies.push(b.finish());
+        leaf.procs.push(Process {
+            kind: ProcKind::ContAssign,
+            sens: Sensitivity::None,
+            body,
+            loc: SrcLoc::NONE,
+        });
+    }
+    let leaf_id = d.defs.push(leaf);
+    // top
+    let mut top = Definition::new("top", DefKind::Module);
+    let plain = |name: &str| Var {
+        name: Symbol::new(name),
+        ty: t8,
+        kind: VarKind::Variable {
+            lifetime: Lifetime::Static,
+        },
+        init: None,
+        attrs: VarAttrs::default(),
+        loc: SrcLoc::NONE,
+    };
+    let x = top.vars.push(plain("x"));
+    let y = top.vars.push(plain("y"));
+    let mut b = BodyBuilder::new(&mut d.types);
+    let r = b.read(Place::Var(x), t8);
+    b.assign(Place::Hier(HierPath::child(0), li), r);
+    b.ret(None);
+    let c_in = top.bodies.push(b.finish());
+    let mut b = BodyBuilder::new(&mut d.types);
+    let r = b.read(Place::Hier(HierPath::child(0), lo), t8);
+    b.assign(Place::Var(y), r);
+    b.ret(None);
+    let c_out = top.bodies.push(b.finish());
+    let top_id = d.defs.push(top);
+    let ti = d.insts.push(Instance {
+        name: Symbol::new("top"),
+        def: top_id,
+        parent: None,
+        children: vec![],
+        ports: vec![],
+        loc: SrcLoc::NONE,
+    });
+    let ci = d.insts.push(Instance {
+        name: Symbol::new("u"),
+        def: leaf_id,
+        parent: Some(ti),
+        children: vec![],
+        ports: vec![
+            PortBinding::Connect { port: li, conn: c_in },
+            PortBinding::Connect { port: lo, conn: c_out },
+        ],
+        loc: SrcLoc::NONE,
+    });
+    d.insts[ti].children.push(ci);
+    d.tops.push(ti);
+    verify(&d).expect("verifies");
+    (d, top_id, leaf_id)
+}
+
+#[test]
+fn port_connections_are_units_of_the_parent() {
+    let (d, top, leaf) = hier(false);
+    let a = analyze_design(&d, AnalysisOptions::default());
+    let t = &a.defs[top];
+    assert_eq!(t.units.len(), 2);
+    assert!(t.units.iter().all(|u| matches!(u.origin, UnitOrigin::Conn { .. })));
+    assert!(t.units.iter().all(|u| u.class == UnitClass::Comb || u.class.is_comb_like()));
+    let writes: Vec<_> = t
+        .units
+        .iter()
+        .flat_map(|u| names(t, &d, &u.writes))
+        .map(|x| x.0)
+        .collect();
+    assert!(writes.iter().any(|w| w == "y"), "{writes:?}");
+    assert!(writes.iter().any(|w| w.contains('i')), "{writes:?}");
+    // x -> leaf.i -> (inside leaf) -> leaf.o -> y: the parent sees two independent units, no loop
+    assert!(t.comb.cycles.is_empty());
+    assert_eq!(a.defs[leaf].units.len(), 1);
+    assert!(a.port_conflicts.is_empty());
+}
+
+#[test]
+fn input_port_driven_inside_child_is_reported() {
+    let (d, _top, leaf) = hier(true);
+    let a = analyze_design(&d, AnalysisOptions::default());
+    assert_eq!(a.port_conflicts.len(), 1);
+    assert_eq!(a.port_conflicts[0].units.len(), 1);
+    assert_eq!(a.defs[leaf].units.len(), 2);
+}
+
+// ---- arcs and activity -----------------------------------------------------------------------
+
+#[test]
+fn arc_cone_contains_exactly_the_feeding_comb_logic() {
+    let mut m = module("t");
+    let (clk, _) = m.var("clk", 1);
+    let (a, ta) = m.var("a", 8);
+    let (b, _) = m.var("b", 8);
+    let (c, _) = m.var("c", 8);
+    let (other, _) = m.var("other", 8);
+    let (junk, _) = m.var("junk", 8);
+    let (q, _) = m.var("q", 8);
+    let p_ab = m.cont(|bb| {
+        let r = rd(bb, a, ta);
+        bb.assign(Place::Var(b), r);
+    });
+    let p_bc = m.cont(|bb| {
+        let r = rd(bb, b, ta);
+        bb.assign(Place::Var(c), r);
+    });
+    let p_junk = m.cont(|bb| {
+        let r = rd(bb, other, ta);
+        bb.assign(Place::Var(junk), r);
+    });
+    let ff = m.ff(&[(Edge::Pos, clk)], |bb| {
+        let r = rd(bb, c, ta);
+        bb.nba(Place::Var(q), r);
+    });
+    let (d, def) = m.finish();
+    let da = analyze(&d, def);
+    assert_eq!(da.arcs.arcs.len(), 1);
+    let arc = da.arcs.of(unit(&da, ff)).unwrap();
+    let mut want = vec![unit(&da, p_ab), unit(&da, p_bc)];
+    want.sort();
+    assert_eq!(arc.cone, want);
+    assert_eq!(arc.fanin, vec![unit(&da, p_bc)]);
+    assert!(!arc.cone.contains(&unit(&da, p_junk)));
+    assert_eq!(names(&da, &d, &arc.state), vec![n("q", 0, 8)]);
+    // leaves: the primary input `a` (clk is a trigger, not data)
+    let leaves = names(&da, &d, &arc.leaves);
+    assert!(leaves.contains(&n("a", 0, 8)), "{leaves:?}");
+    assert!(!leaves.contains(&n("b", 0, 8)) && !leaves.contains(&n("c", 0, 8)));
+}
+
+#[test]
+fn activity_partitions_are_acyclic_and_complete() {
+    let mut m = module("t");
+    let (clk, _) = m.var("clk", 1);
+    let mut ty = None;
+    let mut ps = Vec::new();
+    // two independent chains of 20, fan-in node joining them, and a register
+    let mut all: Vec<Vec<VarId>> = Vec::new();
+    for k in 0..2 {
+        let mut vs = Vec::new();
+        for i in 0..21 {
+            let (v, t) = m.var(&format!("c{k}_{i}"), 8);
+            vs.push(v);
+            ty = Some(t);
+        }
+        ps.extend(chain(&mut m, &vs, ty.unwrap()));
+        all.push(vs);
+    }
+    let (j, _) = m.var("join", 8);
+    let (q, _) = m.var("q", 8);
+    let (l0, l1) = (*all[0].last().unwrap(), *all[1].last().unwrap());
+    ps.push(m.cont(|bb| {
+        let x = rd(bb, l0, ty.unwrap());
+        let y = rd(bb, l1, ty.unwrap());
+        let s = bb.bin(BinOp::Add, x, y);
+        bb.assign(Place::Var(j), s);
+    }));
+    let ff = m.ff(&[(Edge::Pos, clk)], |bb| {
+        let r = rd(bb, j, ty.unwrap());
+        bb.nba(Place::Var(q), r);
+    });
+    let (d, def) = m.finish();
+    let opts = AnalysisOptions {
+        activity: activity::ActivityOptions {
+            max_cost: 1 << 20,
+            min_cost: 0,
+        },
+        ..Default::default()
+    };
+    let a = analyze_design(&d, opts);
+    let da = &a.defs[def];
+    let plan = &da.activity;
+    assert!(!plan.fell_back);
+    for p in &ps {
+        assert!(plan.unit_part.contains_key(&unit(da, *p)));
+    }
+    // predecessors always precede (acyclic + topological numbering)
+    for (i, p) in plan.partitions.iter().enumerate() {
+        for &q in &p.preds {
+            assert!(q < i, "partition {i} depends on later {q}");
+        }
+    }
+    // the clocked unit is in its own clocked partition
+    let cp = plan.unit_part[&unit(da, ff)];
+    assert!(matches!(plan.partitions[cp].kind, activity::PartKind::Clocked(_)));
+    // with an unlimited cap, each chain collapses (single-parent) so far fewer partitions than units
+    let comb_parts = plan
+        .partitions
+        .iter()
+        .filter(|p| p.kind == activity::PartKind::Comb)
+        .count();
+    assert!(comb_parts <= 3, "{comb_parts}");
+    // with a tiny cap every unit stays alone
+    let tiny = analyze_design(
+        &d,
+        AnalysisOptions {
+            activity: activity::ActivityOptions {
+                max_cost: 1,
+                min_cost: 0,
+            },
+            ..Default::default()
+        },
+    );
+    let n_comb = tiny.defs[def]
+        .activity
+        .partitions
+        .iter()
+        .filter(|p| p.kind == activity::PartKind::Comb)
+        .count();
+    assert_eq!(n_comb, ps.len());
+}
+
+#[test]
+fn parallel_and_serial_agree() {
+    let mut m = module("t");
+    let (clk, _) = m.var("clk", 1);
+    let mut vs = Vec::new();
+    let mut ty = None;
+    for i in 0..400 {
+        let (v, t) = m.var(&format!("v{i}"), 8);
+        vs.push(v);
+        ty = Some(t);
+    }
+    chain(&mut m, &vs, ty.unwrap());
+    for w in vs.windows(2).take(300) {
+        let (s, t) = (w[0], w[1]);
+        m.ff(&[(Edge::Pos, clk)], |bb| {
+            let r = rd(bb, s, ty.unwrap());
+            bb.nba(Place::Var(t), r);
+        });
+    }
+    let (d, def) = m.finish();
+    let p = analyze_design(&d, AnalysisOptions::default());
+    let s = analyze_design(
+        &d,
+        AnalysisOptions {
+            parallel: false,
+            ..Default::default()
+        },
+    );
+    let (p, s) = (&p.defs[def], &s.defs[def]);
+    assert_eq!(p.units.len(), s.units.len());
+    for (a, b) in p.units.iter().zip(s.units.iter()) {
+        assert_eq!(a.reads, b.reads);
+        assert_eq!(a.writes, b.writes);
+    }
+    assert_eq!(p.comb.topo, s.comb.topo);
+    assert_eq!(p.arcs.arcs.len(), s.arcs.arcs.len());
+    for (a, b) in p.arcs.arcs.iter().zip(s.arcs.arcs.iter()) {
+        assert_eq!(a.cone, b.cone);
+    }
+}
+
+#[test]
+fn alias_port_reads_canonicalise_to_parent_storage() {
+    let mut d = Design::new();
+    let t8 = d.types.bits(8, false, true);
+    let mk = |name: &str, kind| Var {
+        name: Symbol::new(name),
+        ty: t8,
+        kind,
+        init: None,
+        attrs: VarAttrs::default(),
+        loc: SrcLoc::NONE,
+    };
+    let mut leaf = Definition::new("leaf", DefKind::Module);
+    let lp = leaf.vars.push(mk("p", VarKind::Port { dir: PortDir::Inout }));
+    let leaf_id = d.defs.push(leaf);
+    let mut top = Definition::new("top", DefKind::Module);
+    let st = VarKind::Variable {
+        lifetime: Lifetime::Static,
+    };
+    let v = top.vars.push(mk("v", st.clone()));
+    let y = top.vars.push(mk("y", st));
+    let mut b = BodyBuilder::new(&mut d.types);
+    let r = b.read(Place::Hier(HierPath::child(0), lp), t8);
+    b.assign(Place::Var(y), r);
+    b.ret(None);
+    let body = top.bodies.push(b.finish());
+    let proc_ = top.procs.push(Process {
+        kind: ProcKind::ContAssign,
+        sens: Sensitivity::None,
+        body,
+        loc: SrcLoc::NONE,
+    });
+    let top_id = d.defs.push(top);
+    let ti = d.insts.push(Instance {
+        name: Symbol::new("top"),
+        def: top_id,
+        parent: None,
+        children: vec![],
+        ports: vec![],
+        loc: SrcLoc::NONE,
+    });
+    let ci = d.insts.push(Instance {
+        name: Symbol::new("u"),
+        def: leaf_id,
+        parent: Some(ti),
+        children: vec![],
+        ports: vec![PortBinding::Alias {
+            port: lp,
+            target: HierPlace {
+                path: HierPath::here(),
+                var: v,
+            },
+        }],
+        loc: SrcLoc::NONE,
+    });
+    d.insts[ti].children.push(ci);
+    d.tops.push(ti);
+    verify(&d).expect("verifies");
+    let da = analyze(&d, top_id);
+    let u = &da.units[unit(&da, proc_)];
+    assert_eq!(names(&da, &d, &u.reads), vec![n("v", 0, 8)]);
+}

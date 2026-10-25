@@ -129,6 +129,17 @@ fn golden_case_item_unknown() {
 }
 
 #[test]
+fn golden_hier_per_instance() {
+    let d = elab_ok("hier_per_instance");
+    let (st, out) = run("hier_per_instance", &d);
+    assert!(
+        matches!(st, ExitStatus::Finish | ExitStatus::Quiescent),
+        "{st:?}"
+    );
+    assert_eq!(out, read_golden("hier_per_instance.out"));
+}
+
+#[test]
 fn tristate_single_driver() {
     let d = elab_ok("tristate_single_driver");
     let (st, out) = run("tristate_single_driver", &d);

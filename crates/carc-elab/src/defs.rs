@@ -259,6 +259,91 @@ fn same_body<'d>(a: SSym<'d>, b: SSym<'d>) -> bool {
             })
 }
 
+/// The instance (not an interface) that owns `sym`, when it is not `body` itself.
+fn foreign_owner<'d>(sym: SSym<'d>, body: SSym<'d>) -> Option<SSym<'d>> {
+    let mut cur = sym.parent();
+    while let Some(s) = cur {
+        if s.kind() == YK::InstanceBody {
+            if s.id() == body.id() {
+                return None;
+            }
+            let inst = s.instance_body_parent_instance()?;
+            return (!inst.instance_is_interface()).then_some(inst);
+        }
+        cur = s.parent();
+    }
+    None
+}
+
+/// The hierarchical references of one instance, each as the path from this instance to the
+/// target instance (`^n/name/name`: up `n` levels, then down by name).
+///
+/// A definition is shared by instances whose bodies have the same type, but a hierarchical name
+/// resolves per instance (`$root.t.x` from different depths, `wrap.v` into different parents), so
+/// the shared body would bake in the first instance's route. Instances only share a definition
+/// when this signature agrees (departure from the one-definition-per-body-type rule of slang).
+fn hier_sig<'d>(inst: SSym<'d>, body: SSym<'d>) -> Vec<String> {
+    let mut members = Vec::new();
+    flatten(body, "", &mut members);
+    let here = inst.hierarchical_path();
+    let here: Vec<&str> = here.split('.').collect();
+    let mut sig = Vec::new();
+    let mut seen: HashSet<SymbolId> = HashSet::new();
+    let mut visit = |n: sv_lang::SemNode<'d>| {
+        let mut stack = vec![n];
+        while let Some(n) = stack.pop() {
+            if let Some(e) = n.as_expression() {
+                let target = match e.kind() {
+                    sv_lang_kinds::ExpressionKind::Call => e.call_subroutine(),
+                    sv_lang_kinds::ExpressionKind::NamedValue
+                    | sv_lang_kinds::ExpressionKind::HierarchicalValue => e.referenced_symbol(),
+                    _ => None,
+                };
+                if let Some(t) = target
+                    && let Some(owner) = foreign_owner(t, body)
+                    && seen.insert(t.id())
+                {
+                    let there = owner.hierarchical_path();
+                    let there: Vec<&str> = there.split('.').collect();
+                    let common = here
+                        .iter()
+                        .zip(&there)
+                        .take_while(|(a, b)| a == b)
+                        .count();
+                    sig.push(format!(
+                        "{}^{}/{}",
+                        t.name(),
+                        here.len() - common,
+                        there[common..].join("/")
+                    ));
+                }
+            }
+            stack.extend(n.children());
+        }
+    };
+    for (m, _) in &members {
+        match m.kind() {
+            YK::Variable | YK::Net => {
+                if let Some(i) = m.initializer() {
+                    visit(i.as_sem_node());
+                }
+            }
+            YK::ContinuousAssign => {
+                if let Some(a) = m.continuous_assign_assignment() {
+                    visit(a.as_sem_node());
+                }
+            }
+            YK::ProceduralBlock | YK::Subroutine => {
+                if let Some(b) = m.body() {
+                    visit(b.as_sem_node());
+                }
+            }
+            _ => {}
+        }
+    }
+    sig
+}
+
 fn flatten_array<'d>(arr: SSym<'d>, prefix: &str, out: &mut Vec<(SSym<'d>, String)>) {
     for (i, e) in arr.instance_array_elements().enumerate() {
         if e.kind() == YK::InstanceArray {
@@ -283,7 +368,7 @@ struct P1<'d> {
     out: Design,
     infos: Vec<DefInfo<'d>>,
     /// Definition name to `(representative body, def index)`.
-    buckets: HashMap<String, Vec<(SSym<'d>, usize)>>,
+    buckets: HashMap<String, Vec<(SSym<'d>, usize, Vec<String>)>>,
     msgs: Vec<Msg>,
     prec: i8,
     inst_syms: Vec<SSym<'d>>,
@@ -339,11 +424,15 @@ impl<'d> P1<'d> {
             .instance_definition()
             .map(|d| d.name().to_string())
             .unwrap_or_else(|| sym.name().to_string());
+        let sig = hier_sig(sym, body);
         let found = self
             .buckets
             .get(&defname)
-            .and_then(|v| v.iter().find(|(b, _)| same_body(body, *b)))
-            .map(|(_, i)| *i);
+            .and_then(|v| {
+                v.iter()
+                    .find(|(b, _, bs)| *bs == sig && same_body(body, *b))
+            })
+            .map(|(_, i, _)| *i);
         let (di, is_new) = match found {
             Some(i) => (i, false),
             None => {
@@ -356,7 +445,7 @@ impl<'d> P1<'d> {
                 self.buckets
                     .entry(defname.clone())
                     .or_default()
-                    .push((body, i));
+                    .push((body, i, sig));
                 let mut def = Definition::new(&defname, kind);
                 def.four_state = self.mode.four_state;
                 self.out.defs.push(def);

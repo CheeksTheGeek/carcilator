@@ -1303,15 +1303,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.b.extract(v, lsb, w)
             }
             EK::Conversion => self.conversion(e, t, ty),
-            EK::NullLiteral => {
-                let c = zero_const(self.b.types(), ty);
-                let c = if matches!(c, Const::Bits(_)) {
-                    c
-                } else {
-                    Const::Null
-                };
-                self.b.konst(ty, c)
-            }
+            EK::NullLiteral => self.null_literal(ty),
             EK::RealLiteral if e.real_literal_value().is_some() => self
                 .b
                 .konst(ty, Const::Real(e.real_literal_value().unwrap_or(0.0))),
@@ -1597,7 +1589,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         } else if st.is_string() && tc.is_string() {
             v
         } else if st.is_integral() && tc.is_string() {
-            self.to_string_value(v)
+            self.as_string_value(v)
         } else if st.is_string() && tc.is_integral() {
             self.b.emit(ty, Op::Str(StrOp::ToBits, vec![v]))
         } else if st.is_unpacked_array() && tc.is_unpacked_array() {

@@ -676,9 +676,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             let arm = self.b.new_block();
             for e in it.expressions() {
                 let v = self.expr(e);
-                let v = self.to_string_value(v);
+                let v = self.as_string_value(v);
                 self.set_loc(sp);
-                let eq = self.b.emit(bit, carc_ir::Op::Str(carc_ir::StrOp::Eq, vec![sv, v]));
+                let eq = self
+                    .b
+                    .emit(bit, carc_ir::Op::Str(carc_ir::StrOp::Eq, vec![sv, v]));
                 let next = self.b.new_block();
                 self.b.branch(eq, arm, next);
                 self.b.switch_to(next);

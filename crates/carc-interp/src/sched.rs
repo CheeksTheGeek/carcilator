@@ -276,7 +276,11 @@ impl<'d> Interp<'d> {
             self.regions.observed.push_back(Item::Run(tid, m.run_gen));
         } else if m.program {
             self.regions.reactive.push_back(Item::Run(tid, m.run_gen));
-        } else if m.proc_info.as_ref().is_some_and(|p| p.kind == ProcKindX::Comb) {
+        } else if m
+            .proc_info
+            .as_ref()
+            .is_some_and(|p| p.kind == ProcKindX::Comb)
+        {
             self.regions.comb.push_back(Item::Run(tid, m.run_gen));
         } else {
             self.regions.active.push_back(Item::Run(tid, m.run_gen));

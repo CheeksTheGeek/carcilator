@@ -227,7 +227,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let conns: Vec<Expression<'d>> = inst.primitive_instance_port_connections().collect();
         let span = conns
             .first()
-            .map_or_else(|| sv_lang::SourceSpan::default(), |c| c.source_range());
+            .map_or_else(sv_lang::SourceSpan::default, |c| c.source_range());
         let ds = inst.primitive_instance_drive_strength();
         let delay = self.pgate_delay(inst, span);
         let mut cur = if pair_is_default(&ds) {

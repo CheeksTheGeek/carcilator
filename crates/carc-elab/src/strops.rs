@@ -12,7 +12,7 @@ use sv_lang::Expression;
 impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     /// An integral value as a string (each non-zero byte, most significant first, LRM 6.16);
     /// strings are returned unchanged.
-    pub(crate) fn to_string_value(&mut self, v: ValueId) -> ValueId {
+    pub(crate) fn as_string_value(&mut self, v: ValueId) -> ValueId {
         let ty = self.b.ty(v);
         if self.b.types().bits_info(ty).is_none() {
             return v;
@@ -28,7 +28,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             .iter()
             .map(|o| {
                 let v = self.expr(*o);
-                self.to_string_value(v)
+                self.as_string_value(v)
             })
             .collect();
         self.set_loc(e.source_range());
@@ -43,7 +43,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         ty: TypeId,
     ) -> ValueId {
         let (n, v) = (self.expr(cnt), self.expr(inner));
-        let v = self.to_string_value(v);
+        let v = self.as_string_value(v);
         self.set_loc(cnt.source_range());
         self.b.emit(ty, Op::Str(StrOp::Replicate, vec![v, n]))
     }
@@ -74,8 +74,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             B::GreaterThanEqual => StrOp::Ge,
             _ => return None,
         };
-        let a = self.to_string_value(a);
-        let b = self.to_string_value(b);
+        let a = self.as_string_value(a);
+        let b = self.as_string_value(b);
         let bit = self.b.types().bits(1, false, false);
         let v = self.b.emit(bit, Op::Str(sop, vec![a, b]));
         Some(self.convert(v, ty))

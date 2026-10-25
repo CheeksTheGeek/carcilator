@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
-//! Developer tasks: `cargo xtask ci`, `ref-verilator`, `dump-ref`, `tree-diff`.
+//! Developer tasks: `cargo xtask ci`, `ref-verilator`, `dump-ref`, `tree-diff`, `regress`.
 
 use std::process::{Command, ExitCode};
-use xtask::{refv, treediff};
+use xtask::{refv, regress, treediff};
 
 fn run(args: &[&str]) -> bool {
     eprintln!("+ cargo {}", args.join(" "));
@@ -41,8 +41,11 @@ fn main() -> ExitCode {
         Some("ref-verilator") => refv::ref_verilator(),
         Some("dump-ref") => refv::dump_ref(&std::env::args().skip(2).collect::<Vec<_>>()),
         Some("tree-diff") => treediff::main(&std::env::args().skip(2).collect::<Vec<_>>()),
+        Some("regress") => regress::main(&std::env::args().skip(2).collect::<Vec<_>>()),
         other => {
-            eprintln!("unknown xtask {other:?}; available: ci, ref-verilator, dump-ref, tree-diff");
+            eprintln!(
+                "unknown xtask {other:?}; available: ci, ref-verilator, dump-ref, tree-diff, regress"
+            );
             ExitCode::FAILURE
         }
     }

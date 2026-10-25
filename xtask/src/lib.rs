@@ -3,4 +3,5 @@
 //! `.tree` structural comparator.
 
 pub mod refv;
+pub mod regress;
 pub mod treediff;

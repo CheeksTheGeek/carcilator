@@ -1161,7 +1161,10 @@ fn build_def<'d>(
         waits: Vec::new(),
         scope_ids: std::collections::HashMap::new(),
         vif_pts: std::collections::HashMap::new(),
+        samp: Default::default(),
     };
+    cx.samp.enabled = true;
+    cx.samp.base = def.vars.len();
     // Functions first (ids were assigned in phase 1).
     for &fs in &info.func_syms {
         let (func, body) = lower_func(&mut cx, &mut types, fs, None);
@@ -1206,6 +1209,7 @@ fn build_def<'d>(
     for (ci, child) in info.children.iter().enumerate() {
         conns.push(lower_conns(&mut cx, &mut types, &mut def, ci, child));
     }
+    crate::sampled::finish_samples(&mut cx, &mut types, &mut def);
     finish_waits(&mut cx, &mut types, &mut def.bodies);
     DefOut {
         def,
@@ -1315,6 +1319,7 @@ fn build_pkg<'d>(
         scope_ids: std::collections::HashMap::new(),
         vif_pts: std::collections::HashMap::new(),
         waits: Vec::new(),
+        samp: Default::default(),
     };
     let mut func_msgs = Vec::new();
     for &fs in &pi.funcs {
@@ -1541,6 +1546,9 @@ fn lower_proc<'d>(
         ProcKind::Always | ProcKind::AlwaysFF | ProcKind::AlwaysLatch
     ) && let Some((ev, inner)) = lw.leading_event(st)
     {
+        if let Sensitivity::Explicit(e) = &ev {
+            lw.clock = Some(e.clone());
+        }
         sens = ev;
         st = inner;
     }

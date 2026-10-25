@@ -318,6 +318,7 @@ pub(crate) fn build_class<'d>(
         scope_ids: std::collections::HashMap::new(),
         vif_pts: std::collections::HashMap::new(),
         waits: Vec::new(),
+        samp: Default::default(),
     };
     for (fi, ms) in ci.methods.iter().enumerate() {
         let mcx = MethodCx {

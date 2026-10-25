@@ -42,6 +42,8 @@ pub(crate) struct Cx<'a, 'd> {
     /// Virtual interface variables resolved to the one instance they can designate
     /// (`Cx::vif_target`); `None` when they can designate several or the analysis gives up.
     pub vif_pts: HashMap<SymbolId, Option<usize>>,
+    /// Sampled-value helpers of the definition being lowered (`crate::sampled`).
+    pub samp: crate::sampled::Sampling<'d>,
 }
 
 /// First placeholder body id of a pending `wait` condition.
@@ -130,6 +132,12 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     /// Delay of the continuous assignment being lowered (`assign #d x = y;`): the write
     /// becomes a delayed (transport) update, as Verilator's timing lowering does.
     pub cont_delay: Option<ValueId>,
+    /// Variables read through their sampled shadow (`$sampled`, the value side of `$past`).
+    pub sampled: bool,
+    /// Variables read as their declaration initializer (initial value of a `$past` chain).
+    pub default_mode: bool,
+    /// The clocking event of the enclosing `always @(...)`, for inferred clocks.
+    pub clock: Option<carc_ir::EventExpr>,
 }
 
 impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
@@ -156,6 +164,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             cur_class: None,
             pending_inits: None,
             cont_delay: None,
+            sampled: false,
+            default_mode: false,
+            clock: None,
         }
     }
 
@@ -297,7 +308,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.convert(v, ty)
     }
 
-    fn const_i64(e: Expression<'d>) -> Option<i64> {
+    pub(crate) fn const_i64(e: Expression<'d>) -> Option<i64> {
         let cv = e.constant_value()?;
         let sv = cv.as_integer()?;
         if sv.has_unknown() {
@@ -517,7 +528,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     ) -> Option<(Place, TypeId)> {
         let id = sym.id();
         if let Some(&v) = self.cx.info().var_of.get(&id) {
-            return Some((Place::Var(v), self.var_ty(v)));
+            let ty = self.var_ty(v);
+            if self.sampled {
+                return Some((Place::Var(self.cx.shadow_of(v)), ty));
+            }
+            return Some((Place::Var(v), ty));
         }
         if let Some(&(l, t)) = self.locals.get(&id) {
             return Some((Place::Local(l), t));
@@ -1017,6 +1032,18 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     self.unsup(sp, "unresolved name");
                     return self.poison(ty);
                 };
+                if self.default_mode
+                    && self.cx.info().var_of.contains_key(&sym.id())
+                    && sym.kind() != YK::Net
+                {
+                    return match sym.initializer() {
+                        Some(init) => {
+                            let v = self.expr(init);
+                            self.fit(v, ty)
+                        }
+                        None => self.poison(ty),
+                    };
+                }
                 match self.sym_place(sym, sp) {
                     Some((p, pty)) => self.b.read(p, pty),
                     None => self.poison(ty),

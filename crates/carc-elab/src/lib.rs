@@ -32,6 +32,7 @@ mod class;
 mod defs;
 mod expr;
 mod loc;
+mod sampled;
 mod stmt;
 mod sys;
 mod timing;

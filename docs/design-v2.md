@@ -233,7 +233,10 @@ facade. The user's direction: "the compatible interface like verilator.cpp or Vt
 - Dynamic scheduler fallback: when exactly static scheduling is provably equivalent (the
   read-before-write and multi-driver rules). **Settled in `crates/carc-schedule/src/lib.rs`
   (module doc, "The equivalence rule")**: three whole-design preconditions plus per-unit checks
-  A-F; anything not proven goes to the `Dynamic` partition. Hierarchical Definitions stay fully
-  dynamic until flattened.
+  A-F; anything not proven goes to the `Dynamic` partition. Hierarchical designs are scheduled over
+  a whole-design view (`carc_analyze::global`: per-instance storage cells and units, shared
+  bodies), not by flattening the IR; the schedule is per `(instance, unit)`. Only `program`
+  instances under a parent, package/class/heap storage and unresolved or retyped hierarchical
+  references stay dynamic.
 - Arc extraction vs ESSENT partitioning: benchmark both on RTLMeter designs before committing.
 - JIT backend timing: after the Rust backend beats Verilator, not before.

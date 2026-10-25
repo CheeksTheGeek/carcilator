@@ -1,0 +1,2 @@
+cd /mnt/bulk/carc-bench/src/opentitan; V=/mnt/bulk/carc-ref/install/bin/verilator; export LC_ALL=C
+rm -rf /dev/shm/carc-tmp-s1/ot; mkdir -p /dev/shm/carc-tmp-s1/ot; $V --cc --exe -Wno-fatal -Wno-lint -Wno-style -Wno-WIDTH --no-timing --top-module top_earlgrey -Mdir /dev/shm/carc-tmp-s1/ot -f /mnt/bulk/carc-bench/ot_pkgs.f -f /mnt/bulk/carc-bench/ot.f hw/top_earlgrey/rtl/autogen/top_earlgrey.sv -CFLAGS -DVTOP_H=\"Vtop_earlgrey.h\" ../../tb/tb.cpp 2>&1 | grep -v "^perl" | grep -i "%error" -A3| head -30

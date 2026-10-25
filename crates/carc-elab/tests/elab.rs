@@ -484,3 +484,12 @@ fn ports_ref_inout() {
     assert_eq!(st, ExitStatus::Finish);
     assert_eq!(out, read_golden("ports_ref_inout.out"));
 }
+
+/// `assign #d` and `wire #d w = ...` delay the update (transport) like Verilator's `--timing`.
+#[test]
+fn net_delay() {
+    let d = elab_ok("net_delay");
+    let (st, out) = run("net_delay", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("net_delay.out"));
+}

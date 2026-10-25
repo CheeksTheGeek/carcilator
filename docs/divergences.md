@@ -20,6 +20,7 @@
 | User-defined nettypes | not supported | resolved as `wire` | strengths and resolution functions are out of the M0 interpreter |
 | Associative array key order (`VlAssocArray`, `std::map<T_Key,...>` over the unsigned `T_Key`) | `int a[int]` with key `-3` iterates after `100` (0, 5, 100, -3); `prev` from there misbehaves (observed with 5.053) | numeric and signed for signed key types: -3, 0, 5, 100 | LRM 7.8 orders by the index data type; Verilator compares the two's-complement bits as unsigned |
 | `shuffle()` (`VlQueue::shuffle`, `std::shuffle(..., VlURNG{})`) | permutation from the C++ library's algorithm | Fisher-Yates driven by the design's `$urandom` stream | LRM 7.12.2 allows any permutation; matching `std::shuffle` is not portable |
+| Net delay (`assign #d`, `wire #d w = e`) when a reader wakes in the same time step as the update | the delayed value is visible to a process resuming at that very time (race resolved in the active region) | delayed update is a non-blocking write: visible after the NBA region, so a process that wakes at the same time sees the old value; only the first (rise) delay of a 3-value delay is used | transport semantics via `NonBlocking{delay}`; the same-time order is a race in the LRM |
 
 ## Front end: warning policy and slang compatibility (lane fc-compat)
 

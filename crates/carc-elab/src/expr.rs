@@ -93,6 +93,8 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     /// Lowering the right-hand side of a net driver in a design with tri-state nets
     /// (`Mode::nets4`): expression types stay four-state so a `z` reaches the net resolution.
     pub expr4: bool,
+    /// Net delay of the continuous assignment being lowered: its write is a delayed update.
+    pub net_delay: Option<ValueId>,
 }
 
 impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
@@ -111,6 +113,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             terminated: false,
             wild: false,
             expr4: false,
+            net_delay: None,
         }
     }
 
@@ -1403,7 +1406,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     self.b.switch_to(resume);
                 }
             }
-            WriteKind::Blocking
+            match self.net_delay {
+                Some(delay) => WriteKind::NonBlocking { delay: Some(delay) },
+                None => WriteKind::Blocking,
+            }
         };
         self.b.write(p, val, kind);
         val

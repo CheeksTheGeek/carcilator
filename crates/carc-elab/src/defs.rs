@@ -1272,6 +1272,9 @@ fn lower_item<'d>(
             let b = BodyBuilder::new(types);
             let mut lw = Lower::new(cx, b);
             if let Some(a) = s.continuous_assign_assignment() {
+                if let Some(d) = s.continuous_assign_delay() {
+                    lw.net_delay = lw.delay_amount_of(d, a.source_range());
+                }
                 lw.cont_assign(a);
             }
             lw.b.ret(None);
@@ -1281,12 +1284,19 @@ fn lower_item<'d>(
             let b = BodyBuilder::new(types);
             let mut lw = Lower::new(cx, b);
             if let Some(init) = s.initializer() {
+                if let Some(d) = s.net_delay() {
+                    lw.net_delay = lw.delay_amount_of(d, init.source_range());
+                }
                 let ty = lw.cx.info().var_ty[v.index()];
                 lw.expr4 = lw.cx.mode.nets4;
                 let val = lw.expr(init);
                 lw.expr4 = false;
                 let val = lw.fit(val, ty);
-                lw.b.write(Place::Var(v), val, WriteKind::Blocking);
+                let kind = match lw.net_delay {
+                    Some(delay) => WriteKind::NonBlocking { delay: Some(delay) },
+                    None => WriteKind::Blocking,
+                };
+                lw.b.write(Place::Var(v), val, kind);
             }
             lw.b.ret(None);
             (ProcKind::ContAssign, Sensitivity::Implicit, lw.b.finish())

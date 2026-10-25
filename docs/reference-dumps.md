@@ -32,7 +32,7 @@ runs
 - Files are `<dir>/V<top>_<NN>_<stage>.tree`; `<dir>/PASSES.txt` lists each
   file with the `V3Global::dumpCheckGlobalTree` call site that wrote it. The
   same table is `xtask::refv::STAGES`. The default `<dir>` is
-  `$TMPDIR/carc-dump-ref/<file stem>`.
+  `$CARGO_TARGET_DIR/carc-dump-ref/<file stem>` (default `target/`).
 
 ## Stage to pass
 

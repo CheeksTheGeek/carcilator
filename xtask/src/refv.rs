@@ -263,7 +263,14 @@ pub fn dump_ref(args: &[String]) -> ExitCode {
         .file_stem()
         .map_or_else(|| "design".into(), |s| s.to_string_lossy().to_string());
     let dir = out.map_or_else(
-        || std::env::temp_dir().join("carc-dump-ref").join(&stem),
+        // Default under the cargo target dir (user-owned), not a shared,
+        // predictable /tmp path another user could pre-create as a symlink.
+        || {
+            std::env::var_os("CARGO_TARGET_DIR")
+                .map_or_else(|| PathBuf::from("target"), PathBuf::from)
+                .join("carc-dump-ref")
+                .join(&stem)
+        },
         PathBuf::from,
     );
     if dir.exists() {

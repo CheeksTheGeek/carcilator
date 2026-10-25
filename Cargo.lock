@@ -45,9 +45,13 @@ name = "carc-codegen-rust"
 version = "0.1.0"
 dependencies = [
  "carc-codegen-rt",
+ "carc-elab",
+ "carc-front",
  "carc-interp",
  "carc-ir",
  "carc-opt",
+ "carc-options",
+ "carc-util",
  "carcilator-rt",
 ]
 

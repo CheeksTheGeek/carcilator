@@ -16,3 +16,7 @@ carc-codegen-rt = { workspace = true }
 carc-interp = { workspace = true }
 carc-opt = { workspace = true }
 carcilator-rt = { workspace = true }
+carc-elab = { workspace = true }
+carc-options = { workspace = true }
+carc-front = { workspace = true }
+carc-util = { workspace = true }

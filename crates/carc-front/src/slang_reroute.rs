@@ -42,6 +42,107 @@ pub fn route(d: &Diagnostic) -> Option<Option<Routed>> {
         }
         return None;
     }
+    if d.code == diag::AssignmentToConstVar {
+        // V3Width.cpp: a write to an `input` argument is ASSIGNIN, to a `const` variable
+        // CONSTWRITTEN; any other read-only target (embedded covergroup handles) is a plain error.
+        let name = crate::compile::quoted_name(&d.message)?;
+        let m = mask_comments(src);
+        if declared_with(&m, "const", name) {
+            return None;
+        }
+        if declared_with(&m, "input", name) {
+            return coded(
+                Severity::Error,
+                Code::ASSIGNIN,
+                &format!("Assigning to input/const variable: '{name}'"),
+            );
+        }
+        return Some(Some(Routed {
+            severity: Severity::Error,
+            code: None,
+            message: d.message.clone(),
+        }));
+    }
+    if d.code == diag::TimingInFuncNotAllowed {
+        let m = mask_comments(src);
+        let off = d.byte_offset.min(m.len());
+        let before = &m[..off];
+        const SCOPES: [&str; 7] = [
+            "function",
+            "task",
+            "always_comb",
+            "always_latch",
+            "endfunction",
+            "endtask",
+            "always_ff",
+        ];
+        let (pos, kw) = SCOPES
+            .iter()
+            .filter_map(|k| {
+                crate::compile::word_positions(before, k)
+                    .last()
+                    .map(|p| (p, *k))
+            })
+            .max_by_key(|&(p, _)| p)?;
+        return match kw {
+            // V3Width.cpp:2568,7051,8461: controls inside a value-returning function.
+            "function" => {
+                let mut rest = &before[pos + 8..];
+                while let Some((w, r)) = crate::src_text::take_ident(rest) {
+                    if w == "automatic" || w == "static" {
+                        rest = r;
+                    } else {
+                        break;
+                    }
+                }
+                let void = crate::src_text::take_ident(rest).is_some_and(|(w, _)| w == "void");
+                if !void {
+                    Some(Some(Routed {
+                        severity: Severity::Error,
+                        code: None,
+                        message: "Timing controls are not legal in functions. Suggest use a task \
+                                  (IEEE 1800-2023 13.4.4)"
+                            .into(),
+                    }))
+                } else if m[off..].trim_start().starts_with("fork") {
+                    Some(None)
+                } else {
+                    // V3WidthCommit.cpp:78-87: a void function is a task with `verilogFunction`.
+                    coded(
+                        Severity::Error,
+                        Code::FUNCTIMECTL,
+                        "Functions cannot contain time-controlling statements (IEEE 1800-2023 13.4)",
+                    )
+                }
+            }
+            "always_comb" | "always_latch" => Some(Some(Routed {
+                severity: Severity::Error,
+                code: None,
+                message: "Event control statements not legal under always_comb".into(),
+            })),
+            // V3Width.cpp:903: delays in a final block.
+            _ => Some(Some(Routed {
+                severity: Severity::Error,
+                code: None,
+                message: "Delays are not legal in final blocks (IEEE 1800-2023 9.2.3)".into(),
+            })),
+        };
+    }
+    if d.code == diag::UnknownModule {
+        // V3LinkDot.cpp:645,4772: a missing module whose cell is used as an interface (a dotted
+        // reference or a connection `.p(cell)`) is reported at link-dot as a plain error; only a
+        // cell never referenced reaches V3Width's MODMISSING (V3Width.cpp:7756).
+        let name = crate::compile::quoted_name(&d.message)?;
+        let m = mask_comments(src);
+        if cell_used_as_interface(&m, name) {
+            return Some(Some(Routed {
+                severity: Severity::Error,
+                code: None,
+                message: format!("Cannot find file containing interface: '{name}'"),
+            }));
+        }
+        return None;
+    }
     if d.code == diag::GenericClassScopeResolution {
         let m = mask_comments(src);
         let off = d.byte_offset.min(m.len());
@@ -136,7 +237,10 @@ fn typedef_is_enum(m: &str, name: &str) -> bool {
             continue;
         }
         // The declared name is the last identifier of the statement (before any dims).
-        let head = stmt[..stmt.rfind('[').filter(|&i| i > stmt.rfind('}').unwrap_or(0)).unwrap_or(stmt.len())]
+        let head = stmt[..stmt
+            .rfind('[')
+            .filter(|&i| i > stmt.rfind('}').unwrap_or(0))
+            .unwrap_or(stmt.len())]
             .trim_end();
         if head.ends_with(name)
             && head[..head.len() - name.len()]
@@ -145,6 +249,34 @@ fn typedef_is_enum(m: &str, name: &str) -> bool {
                 .is_none_or(|c| !is_ident_byte(c))
         {
             return true;
+        }
+    }
+    false
+}
+
+/// An instance of module `name` is referenced as `inst.` or as a bare connection `(inst)`.
+fn cell_used_as_interface(m: &str, name: &str) -> bool {
+    for p in crate::compile::word_positions(m, name) {
+        let Some((inst, after)) = crate::src_text::take_ident(&m[p + name.len()..]) else {
+            continue;
+        };
+        let decl_end = m.len() - after.len();
+        if !matches!(
+            after.trim_start().bytes().next(),
+            Some(b'(' | b'[' | b';' | b'#')
+        ) {
+            continue;
+        }
+        for q in crate::compile::word_positions(m, inst) {
+            if q + inst.len() == decl_end {
+                continue;
+            }
+            let next = m[q + inst.len()..].trim_start().bytes().next();
+            let prev = m[..q].trim_end().bytes().next_back();
+            let arg = matches!(prev, Some(b'(' | b',')) && matches!(next, Some(b')' | b','));
+            if next == Some(b'.') && prev != Some(b'.') || arg {
+                return true;
+            }
         }
     }
     false
@@ -177,6 +309,16 @@ fn preceded_by_named_port(before: &str) -> bool {
     let t = t.trim_end();
     let n = t.bytes().rev().take_while(|&c| is_ident_byte(c)).count();
     n > 0 && t[..t.len() - n].trim_end().ends_with('.')
+}
+
+/// A declaration starting at keyword `kw` (up to `,` `;` `)`) mentions `name` before any `=`.
+fn declared_with(m: &str, kw: &str, name: &str) -> bool {
+    crate::compile::word_positions(m, kw).any(|p| {
+        let seg = &m[p..];
+        let end = seg.find([',', ';', ')']).unwrap_or(seg.len());
+        let decl = seg[..end].split('=').next().unwrap_or("");
+        crate::compile::word_positions(decl, name).next().is_some()
+    })
 }
 
 /// `name` is declared `input` in the module enclosing `off`.

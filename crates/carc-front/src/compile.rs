@@ -312,7 +312,10 @@ pub fn compile(opts: &Options, diag: &mut Diag) -> Option<sv_lang::Design> {
         .into_iter()
         .partition(|d| d.code == diag::DuplicateDefinition);
     DiagRouter::route_items(&dups, diag, policy);
-    if !items.iter().any(|d| d.is_error() && d.code.subsystem <= sv_lang::kinds::DiagSubsystem::Parser) {
+    if !items
+        .iter()
+        .any(|d| d.is_error() && d.code.subsystem <= sv_lang::kinds::DiagSubsystem::Parser)
+    {
         crate::multitop::run(opts, &design, &resolved_files(opts), diag);
     }
     DiagRouter::route_items(&items, diag, policy);

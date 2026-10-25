@@ -10,8 +10,8 @@
 
 use crate::lint_pragmas::LintPragmas;
 use crate::src_text::{is_ident_byte, mask_comments, take_ident};
-use carc_util::{Code, Diag, FileLineId, Severity};
 use carc_options::options::Options;
+use carc_util::{Code, Diag, FileLineId, Severity};
 use std::collections::HashSet;
 
 /// Report MULTITOP for `design` into `diag`.
@@ -19,7 +19,10 @@ pub fn run(opts: &Options, design: &sv_lang::Design, files: &[String], diag: &mu
     if !opts.top_module.is_empty() {
         return;
     }
-    let tops: HashSet<String> = design.top_instances().map(|s| s.name().to_string()).collect();
+    let tops: HashSet<String> = design
+        .top_instances()
+        .map(|s| s.name().to_string())
+        .collect();
     if tops.len() < 2 {
         return;
     }
@@ -70,9 +73,9 @@ pub fn run(opts: &Options, design: &sv_lang::Design, files: &[String], diag: &mu
     let col = off - src[..*off].rfind('\n').map_or(0, |i| i + 1) + 1;
     let name = crate::compile::display_name(path.strip_prefix("./").unwrap_or(path));
     diag.files.set_source(&name, &src);
-    let fl: FileLineId = diag
-        .files
-        .intern(&name, line as u32, col as u32, line as u32, col as u32 + 1);
+    let fl: FileLineId =
+        diag.files
+            .intern(&name, line as u32, col as u32, line as u32, col as u32 + 1);
     if !opts.lib_create.is_empty() {
         diag.emit(
             Severity::Error,
@@ -94,5 +97,7 @@ pub fn run(opts: &Options, design: &sv_lang::Design, files: &[String], diag: &mu
 }
 
 fn is_ident_start(s: &str) -> bool {
-    s.bytes().next().is_some_and(|c| is_ident_byte(c) && !c.is_ascii_digit())
+    s.bytes()
+        .next()
+        .is_some_and(|c| is_ident_byte(c) && !c.is_ascii_digit())
 }

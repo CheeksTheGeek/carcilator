@@ -458,6 +458,18 @@ pub enum SysFn {
     Fopen,
     /// `$fclose(fd)`.
     Fclose,
+    /// `$feof(fd)` -> int (1 once a read has hit the end of file).
+    Feof,
+    /// `$fgetc(fd)` -> int (the byte, or -1 at end of file).
+    Fgetc,
+    /// `$ungetc(c, fd)` -> int (0, or -1 on failure).
+    Ungetc,
+    /// `$ftell(fd)` -> int.
+    Ftell,
+    /// `$fseek(fd, offset, origin)` -> int (0 on success).
+    Fseek,
+    /// `$rewind(fd)` -> int (0 on success).
+    Rewind,
     /// `$fflush([fd])`.
     Fflush,
     /// `$readmemh`/`$readmemb(file, mem[, start[, finish]])`: args = (file value, mem place,

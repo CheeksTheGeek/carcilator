@@ -264,8 +264,68 @@ impl<'d> Interp<'d> {
             SysFn::Fclose => {
                 if let Some(n) = int_arg(0) {
                     self.files.remove(&(n as u32));
+                    self.eof.remove(&(n as u32));
                 }
                 Value::Void
+            }
+            SysFn::Feof => {
+                let fd = int_arg(0).unwrap_or(0) as u32;
+                Value::Bits(BitVec::from_i64(out_w.max(1), i64::from(self.eof.contains(&fd))))
+            }
+            SysFn::Fgetc => {
+                let fd = int_arg(0).unwrap_or(0) as u32;
+                let mut byte = [0u8];
+                let got = self
+                    .files
+                    .get_mut(&fd)
+                    .is_some_and(|fh| fh.read(&mut byte).unwrap_or(0) == 1);
+                if got {
+                    Value::Bits(BitVec::from_i64(out_w.max(1), i64::from(byte[0])))
+                } else {
+                    self.eof.insert(fd);
+                    Value::Bits(BitVec::from_i64(out_w.max(1), -1))
+                }
+            }
+            SysFn::Ungetc => {
+                // `$ungetc(c, fd)`: only pushing back the byte just read is supported.
+                let fd = int_arg(1).unwrap_or(0) as u32;
+                let ok = self.files.get_mut(&fd).is_some_and(|fh| {
+                    fh.seek(std::io::SeekFrom::Current(-1)).is_ok()
+                });
+                self.eof.remove(&fd);
+                Value::Bits(BitVec::from_i64(out_w.max(1), if ok { 0 } else { -1 }))
+            }
+            SysFn::Ftell => {
+                let fd = int_arg(0).unwrap_or(0) as u32;
+                let pos = self
+                    .files
+                    .get_mut(&fd)
+                    .and_then(|fh| fh.stream_position().ok())
+                    .map_or(-1, |p| p as i64);
+                Value::Bits(BitVec::from_i64(out_w.max(1), pos))
+            }
+            SysFn::Fseek | SysFn::Rewind => {
+                let fd = int_arg(0).unwrap_or(0) as u32;
+                let to = if matches!(f, SysFn::Rewind) {
+                    Some(std::io::SeekFrom::Start(0))
+                } else {
+                    let off = ids
+                        .get(1)
+                        .and_then(|v| fr.vals[v.index()].bits().ok())
+                        .and_then(|b| b.to_i64(true))
+                        .unwrap_or(0);
+                    match int_arg(2) {
+                        Some(0) => Some(std::io::SeekFrom::Start(off as u64)),
+                        Some(1) => Some(std::io::SeekFrom::Current(off)),
+                        Some(2) => Some(std::io::SeekFrom::End(off)),
+                        _ => None,
+                    }
+                };
+                self.eof.remove(&fd);
+                let ok = to.is_some_and(|to| {
+                    self.files.get_mut(&fd).is_some_and(|fh| fh.seek(to).is_ok())
+                });
+                Value::Bits(BitVec::from_i64(out_w.max(1), if ok { 0 } else { -1 }))
             }
             SysFn::Fflush => {
                 if let Some(n) = int_arg(0)
@@ -313,7 +373,11 @@ impl<'d> Interp<'d> {
                 let mut line = Vec::new();
                 if let Some(fh) = self.files.get_mut(&fd) {
                     let mut byte = [0u8];
-                    while fh.read(&mut byte).unwrap_or(0) == 1 {
+                    loop {
+                        if fh.read(&mut byte).unwrap_or(0) != 1 {
+                            self.eof.insert(fd);
+                            break;
+                        }
                         line.push(byte[0]);
                         if byte[0] == b'\n' {
                             break;
@@ -348,6 +412,9 @@ impl<'d> Interp<'d> {
                 let (items, used) = scan(fmt.as_bytes(), &input);
                 if from_file && let Some(fh) = self.files.get_mut(&fd) {
                     let _ = fh.seek(std::io::SeekFrom::Start(origin + used as u64));
+                    if used >= input.len() {
+                        self.eof.insert(fd);
+                    }
                 }
                 let places: Vec<&Place> = args
                     .iter()
@@ -390,23 +457,11 @@ impl<'d> Interp<'d> {
                 match (found, args.first()) {
                     (Some(text), Some(Arg::Place(p))) => {
                         if let Some((loc, pty)) = self.resolve(&fr.env(), p)? {
-                            let w = self.pty_width(pty);
-                            let v = match conv {
-                                'h' | 'x' => u64::from_str_radix(&text, 16).ok(),
-                                'b' => u64::from_str_radix(&text, 2).ok(),
-                                'o' => u64::from_str_radix(&text, 8).ok(),
-                                's' => None,
-                                _ => text.parse::<i64>().ok().map(|x| x as u64),
+                            let conv = match conv {
+                                'x' => b'h',
+                                c => c as u8,
                             };
-                            let val = if conv == 's' {
-                                let mut b = BitVec::zero(w);
-                                for (i, c) in text.bytes().rev().enumerate() {
-                                    b.set_slice(i as i64 * 8, &BitVec::from_u64(8, u64::from(c)));
-                                }
-                                Value::Bits(b)
-                            } else {
-                                Value::Bits(BitVec::from_u64(w.max(1), v.unwrap_or(0)))
-                            };
+                            let val = self.scan_value(pty, conv, text.as_bytes());
                             self.store(&loc, pty, val, None);
                         }
                         Value::bit(Bit::One)

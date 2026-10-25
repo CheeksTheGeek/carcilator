@@ -151,6 +151,10 @@ pub(crate) struct ScopeEntry {
 pub(crate) struct Meta<'d> {
     /// Bumped when queued run items of the thread become stale (a `disable` redirected it).
     pub run_gen: u64,
+    /// Event-term values at the moment an `always @(...)` block woke. A body that runs to its
+    /// end without suspending re-arms against these, so a change it made itself to a signal in
+    /// its own event list wakes it again (Verilator evaluates triggers by value comparison).
+    pub snap: Option<Vec<Value>>,
     /// Named blocks the thread is currently inside, outermost first.
     pub scopes: Vec<ScopeEntry>,
     /// Named blocks (scope, activation) that were active in the ancestors when this thread was

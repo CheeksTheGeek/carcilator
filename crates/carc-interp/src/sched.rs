@@ -246,6 +246,7 @@ impl<'d> Interp<'d> {
             fire |= hit;
         }
         if fire {
+            self.meta[w.thread].snap = Some(w.terms.iter().map(|t| t.last.clone()).collect());
             self.meta[w.thread].epoch += 1;
             self.wake(w.thread);
         } else {
@@ -529,7 +530,10 @@ impl<'d> Interp<'d> {
         let out = self.exec(tid, &mut frames);
         self.meta[tid].running = false;
         match out? {
-            Outcome::Suspended => self.frames[tid] = frames,
+            Outcome::Suspended => {
+                self.meta[tid].snap = None;
+                self.frames[tid] = frames;
+            }
             Outcome::Done(_) => self.thread_done(tid)?,
         }
         Ok(())
@@ -571,8 +575,26 @@ impl<'d> Interp<'d> {
     ) -> Res<()> {
         let mut fr = self.fresh_frame(Owner::Def(pi.def), pi.inst, pi.body);
         self.prefill_consts(&mut fr);
-        let terms = self.event_terms(&fr.env(), ev, Owner::Def(pi.def))?;
+        let mut terms = self.event_terms(&fr.env(), ev, Owner::Def(pi.def))?;
+        let snap = self.meta[tid].snap.take();
+        let mut cells = Vec::new();
+        if let Some(snap) = snap
+            && snap.len() == terms.len()
+        {
+            for (t, v) in terms.iter_mut().zip(snap) {
+                t.last = v;
+                cells.push(t.cell);
+            }
+        }
         self.subscribe(tid, terms);
+        if !cells.is_empty() {
+            let wid = self.waiters.len() - 1;
+            cells.sort_unstable();
+            cells.dedup();
+            for c in cells {
+                self.check_waiter(wid, c);
+            }
+        }
         Ok(())
     }
 
@@ -1647,6 +1669,14 @@ impl<'d> Interp<'d> {
                         _ => (ProcKindX::Comb, None),
                     };
                     let body = &def.bodies[p.body];
+                    if p.kind == ProcKind::Always
+                        && p.sens == Sensitivity::Implicit
+                        && reads_nothing(body)
+                    {
+                        // `always @*` that reads nothing has an empty event list: it never
+                        // wakes (LRM 9.4.2.2).
+                        continue;
+                    }
                     let excl = p.kind == ProcKind::AlwaysComb;
                     let driver = (p.kind == ProcKind::ContAssign).then(|| self.fresh_driver());
                     if let (Some(dr), Some((_, ds))) =

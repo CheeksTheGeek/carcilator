@@ -227,6 +227,16 @@ fn case_impure() {
     assert!(out.contains("10 1\n20 3\n30 3"), "{out}");
 }
 
+/// Case operands are extended by the common type's signedness.
+#[test]
+fn case_signed_width() {
+    let d = elab_ok("case_signed_width");
+    let (st, out) = run("case_signed_width", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("case_signed_width.out"));
+    assert!(out.starts_with("B1\nA2\nB3\nA4"), "{out}");
+}
+
 #[test]
 fn xstate_four_state_follows_lrm() {
     let mut diag = Diag::new_buffered();

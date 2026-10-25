@@ -258,6 +258,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             Some(UniquePriorityCheck::Priority) => UniqPrio::Priority,
             _ => UniqPrio::None,
         };
+        let subj = self.peel_widening(subj);
         let sv = self.expr(subj);
         if self.bi(sv).is_none() {
             self.unsup(sp, "case on a non-integral value");
@@ -277,6 +278,33 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let join = self.b.new_block();
         let mut cases = Vec::new();
         let mut arms = Vec::new();
+        // Subject and items are compared at their common width, signed only if all are signed.
+        let mut sv = sv;
+        let mut common = None;
+        if mode != CaseMode::Inside {
+            let mut w = self.b.info(sv).width;
+            let mut sg = self.b.info(sv).signed;
+            let mut fs = self.b.info(sv).four_state;
+            let mut any = false;
+            for it in s.case_items() {
+                for e in it.expressions() {
+                    let e = self.peel_widening(e);
+                    if let Some(t) = self.expr_ty(e) {
+                        if let Some(i) = self.b.types().bits_info(t) {
+                            w = w.max(i.width);
+                            sg &= i.signed;
+                            fs |= i.four_state;
+                            any = true;
+                        }
+                    }
+                }
+            }
+            if any {
+                let t = self.b.types().bits(w, sg, fs);
+                sv = self.convert_as(sv, t);
+                common = Some(t);
+            }
+        }
         for it in s.case_items() {
             let mut items = Vec::new();
             for e in it.expressions() {
@@ -290,7 +318,17 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     self.unsup(e.source_range(), "case range form");
                     return;
                 }
-                let v = self.expr_wild(e);
+                let mut v = if common.is_some() {
+                    let e = self.peel_widening(e);
+                    self.expr_wild(e)
+                } else {
+                    self.expr_wild(e)
+                };
+                if let Some(t) = common {
+                    if self.is_bits(self.b.ty(v)) {
+                        v = self.convert_as(v, t);
+                    }
+                }
                 items.push(CaseItem::Value(v));
             }
             let blk = self.b.new_block();
@@ -320,6 +358,39 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.b.jump(join);
         }
         self.b.switch_to(join);
+    }
+
+    /// slang widens case subjects and items to a common type, sign-extending signed operands even
+    /// when that type is unsigned; the LRM extends by the propagated type's signedness. Look
+    /// through such a widening so the case can be sized by its own rule.
+    fn peel_widening(&mut self, e: Expression<'d>) -> Expression<'d> {
+        if e.kind() != EK::Conversion {
+            return e;
+        }
+        let ops = e.operands();
+        let [inner] = ops.as_slice() else { return e };
+        let (Some(to), Some(from)) = (self.expr_ty(e), self.expr_ty(*inner)) else {
+            return e;
+        };
+        match (
+            self.b.types().bits_info(to),
+            self.b.types().bits_info(from),
+        ) {
+            (Some(t), Some(f)) if f.signed && !t.signed && f.width < t.width => *inner,
+            _ => e,
+        }
+    }
+
+    /// Extend `v` to `t` using the signedness of `t` (not of `v`) to pick sign/zero extension.
+    fn convert_as(&mut self, v: ValueId, t: carc_ir::TypeId) -> ValueId {
+        let (vi, ti) = (self.b.info(v), self.b.types().bits_info(t));
+        let v = match ti {
+            Some(ti) if vi.signed != ti.signed && ti.width > vi.width => {
+                self.b.cast(v, ti.signed, vi.four_state)
+            }
+            _ => v,
+        };
+        self.convert(v, t)
     }
 
     /// A plain `case` whose items have side effects: a chain of equality tests.

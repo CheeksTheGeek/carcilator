@@ -269,7 +269,8 @@ impl BitVec {
             return r;
         }
         for i in 0..width {
-            let src = lsb + i as i64;
+            // Saturating: a dynamic offset taken from a wide value can be near i64::MAX.
+            let src = lsb.saturating_add(i as i64);
             let b = if src < 0 {
                 Bit::X
             } else {
@@ -282,7 +283,7 @@ impl BitVec {
     /// Overwrite bits `[lsb +: src.width()]` with `src`; out-of-range bits are dropped.
     pub fn set_slice(&mut self, lsb: i64, src: &BitVec) {
         for i in 0..src.w {
-            let d = lsb + i as i64;
+            let d = lsb.saturating_add(i as i64);
             if d >= 0 && d < self.w as i64 {
                 self.set_bit(d as u32, src.bit(i));
             }

@@ -79,6 +79,10 @@ pub struct Opts {
     /// Run the frozen v1 pipeline (`carcilator --reference-port`). Results go to
     /// `docs/regress-status-reference-port.tsv`; `--check` still compares with the baseline.
     pub reference_port: bool,
+    /// Front-end acceptance mode: every verilate command is run with `--lint-only` against both
+    /// the reference Verilator and Carcilator; a test passes when their exit status agrees.
+    /// Results go to `docs/regress-status-frontend.tsv`.
+    pub frontend_only: bool,
 }
 
 fn default_tag() -> String {
@@ -107,6 +111,7 @@ pub fn parse_args(args: &[String]) -> Result<Opts, String> {
         tag: default_tag(),
         carcilator_bin: None,
         reference_port: false,
+        frontend_only: false,
     };
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -134,6 +139,7 @@ pub fn parse_args(args: &[String]) -> Result<Opts, String> {
             }
             "--check" => o.check = true,
             "--reference-port" => o.reference_port = true,
+            "--frontend-only" => o.frontend_only = true,
             "--tier" => {
                 let v = val("--tier")?;
                 o.tier = Tier::parse(&v).ok_or_else(|| format!("unknown tier {v}"))?;
@@ -556,14 +562,24 @@ fn carcilator_bin() -> Result<PathBuf, String> {
 }
 
 /// Create `<work>/root` (fake VERILATOR_ROOT) for the carcilator mode.
-fn make_shim_root(work: &Path, bin: &Path, reference_port: bool) -> Result<PathBuf, String> {
+fn make_shim_root(
+    work: &Path,
+    bin: &Path,
+    reference_port: bool,
+    frontend_only: bool,
+) -> Result<PathBuf, String> {
     let ref_root = Path::new(refv::REF_ROOT).join("install/share/verilator");
     let root = work.join("root");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("bin")).map_err(|e| e.to_string())?;
     let shim = root.join("bin/verilator");
-    fs::write(
-        &shim,
+    let text = if frontend_only {
+        frontend_shim(
+            bin,
+            &Path::new(refv::REF_ROOT).join("install/share/verilator/bin/verilator"),
+            &work.join("fe_rec"),
+        )
+    } else {
         format!(
             "#!/bin/sh\nexec '{}'{} \"$@\"\n",
             bin.display(),
@@ -572,9 +588,9 @@ fn make_shim_root(work: &Path, bin: &Path, reference_port: bool) -> Result<PathB
             } else {
                 ""
             }
-        ),
-    )
-    .map_err(|e| e.to_string())?;
+        )
+    };
+    fs::write(&shim, text).map_err(|e| e.to_string())?;
     use std::os::unix::fs::{PermissionsExt, symlink};
     fs::set_permissions(&shim, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
     for e in fs::read_dir(ref_root.join("bin")).map_err(|e| e.to_string())? {
@@ -589,6 +605,45 @@ fn make_shim_root(work: &Path, bin: &Path, reference_port: bool) -> Result<PathB
         }
     }
     Ok(root)
+}
+
+/// Shim for `--frontend-only`: runs the reference Verilator and Carcilator on the same
+/// command line with `--lint-only` and records both exit statuses (plus Carcilator's first
+/// error line) under `rec`, keyed by the test's `-Mdir` basename. The shim exits like the
+/// reference; the driver's own verdict is ignored in this mode.
+pub fn frontend_shim(carc: &Path, reference: &Path, rec: &Path) -> String {
+    format!(
+        r#"#!/bin/bash
+REF='{reference}'
+CARC='{carc}'
+REC='{rec}'
+for a in "$@"; do
+  case "$a" in -get-supported|--get-supported|--version|-V|--getenv|-getenv) exec "$REF" "$@";; esac
+done
+args=("$@")
+lo=0; key=""; prev=""
+for a in "$@"; do
+  [ "$a" = "--lint-only" ] && lo=1
+  if [ "$prev" = "-Mdir" ]; then key="${{a#*obj_vlt/}}"; key="${{key%%/*}}"; fi
+  prev="$a"
+done
+[ $lo = 0 ] && args+=("--lint-only")
+[ -z "$key" ] && key=$(basename "$PWD")
+mkdir -p "$REC"
+t=$(mktemp -d)
+env -u VERILATOR_ROOT timeout 120 "$REF" "${{args[@]}}" >"$t/ref" 2>&1; rr=$?
+timeout 120 "$CARC" "${{args[@]}}" >"$t/carc" 2>&1; cr=$?
+first=$(grep -m1 -E '^%(Error|Warning|Fatal)' "$t/carc" | tr '\t' ' ')
+rfirst=$(grep -m1 -E '^%(Error|Warning|Fatal)' "$t/ref" | tr '\t' ' ')
+printf '%s\t%s\t%s\t%s\n' "$rr" "$cr" "$first" "$rfirst" >> "$REC/$key.tsv"
+cat "$t/ref"
+rm -rf "$t"
+exit $rr
+"#,
+        reference = reference.display(),
+        carc = carc.display(),
+        rec = rec.display()
+    )
 }
 
 fn copy_test_regress(work: &Path) -> Result<PathBuf, String> {
@@ -636,7 +691,19 @@ pub fn run(opts: &Opts) -> Result<ExitCode, String> {
         Simulator::Carcilator => "carcilator",
         Simulator::Verilator => "verilator",
     };
-    let work = Path::new(REGRESS_ROOT).join(&opts.tag).join(sim_name);
+    let work = Path::new(REGRESS_ROOT)
+        .join(&opts.tag)
+        .join(if opts.frontend_only {
+            "carcilator-fe"
+        } else {
+            sim_name
+        });
+    if opts.frontend_only {
+        if opts.simulator != Simulator::Carcilator {
+            return Err("--frontend-only needs --simulator carcilator".into());
+        }
+        let _ = fs::remove_dir_all(work.join("fe_rec"));
+    }
     fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
     let glue = work.join("glue.py");
     fs::write(&glue, GLUE_PY).map_err(|e| e.to_string())?;
@@ -675,7 +742,7 @@ pub fn run(opts: &Opts) -> Result<ExitCode, String> {
                 Some(p) => p.clone(),
                 None => carcilator_bin()?,
             };
-            make_shim_root(&work, &bin, opts.reference_port)?
+            make_shim_root(&work, &bin, opts.reference_port, opts.frontend_only)?
         }
     };
     let tr = copy_test_regress(&work)?;
@@ -728,6 +795,10 @@ pub fn run(opts: &Opts) -> Result<ExitCode, String> {
         "regress[{sim_name}]: driver exit {st} after {}s",
         started.elapsed().as_secs()
     );
+
+    if opts.frontend_only {
+        return frontend_report(opts, &repo, &work, &tests);
+    }
 
     // Collect.
     let objdir = tr.join("obj_vlt");
@@ -800,6 +871,176 @@ pub fn run(opts: &Opts) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// One recorded `--lint-only` pair for a test.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FeRec {
+    pub ref_rc: i32,
+    pub carc_rc: i32,
+    pub carc_first: String,
+    pub ref_first: String,
+}
+
+pub fn parse_fe_rec(text: &str) -> Vec<FeRec> {
+    text.lines()
+        .filter_map(|l| {
+            let f: Vec<&str> = l.splitn(4, '\t').collect();
+            if f.len() < 2 {
+                return None;
+            }
+            Some(FeRec {
+                ref_rc: f[0].parse().ok()?,
+                carc_rc: f[1].parse().ok()?,
+                carc_first: f.get(2).unwrap_or(&"").to_string(),
+                ref_first: f.get(3).unwrap_or(&"").to_string(),
+            })
+        })
+        .collect()
+}
+
+/// Front-end verdict: `pass` when every recorded invocation agrees on accept/reject,
+/// `unsupported` when Carcilator hit its CARC-UNSUPPORTED marker, `norun` when the
+/// test never invoked verilator, else `fail:false-reject` / `fail:false-accept`.
+pub fn fe_verdict(recs: &[FeRec]) -> String {
+    if recs.is_empty() {
+        return "norun".into();
+    }
+    let mut v = "pass".to_string();
+    for r in recs {
+        let (ra, ca) = (r.ref_rc == 0, r.carc_rc == 0);
+        if r.carc_first.contains("CARC-UNSUPPORTED") {
+            return "unsupported".into();
+        }
+        if ra && !ca {
+            return "false-reject".into();
+        }
+        if !ra && ca {
+            v = "false-accept".into();
+        }
+    }
+    v
+}
+
+/// Reduce an error line to a cause key: severity-code plus the message with the
+/// `file:line:col:` prefix and quoted identifiers/numbers removed.
+pub fn cause_key(first: &str) -> String {
+    let (head, rest) = match first.split_once(": ") {
+        Some(x) => x,
+        None => return first.to_string(),
+    };
+    let mut msg = rest;
+    // Drop `file:line:col: ` prefix.
+    if let Some((loc, m)) = msg.split_once(": ")
+        && loc.contains(':')
+        && !loc.contains(' ')
+    {
+        msg = m;
+    }
+    let mut out = String::new();
+    let mut in_q = false;
+    for c in msg.chars() {
+        match c {
+            '\'' | '"' => {
+                in_q = !in_q;
+                if !in_q {
+                    out.push('?');
+                }
+            }
+            c if in_q => {
+                let _ = c;
+            }
+            c if c.is_ascii_digit() => {
+                if !out.ends_with('#') {
+                    out.push('#');
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    format!("{head}: {}", out.chars().take(90).collect::<String>())
+}
+
+fn frontend_report(
+    opts: &Opts,
+    repo: &Path,
+    work: &Path,
+    tests: &[TestInfo],
+) -> Result<ExitCode, String> {
+    let mut rows: BTreeMap<String, Row> = BTreeMap::new();
+    let mut detail = String::from("test\tclass\tverdict\tref_rc\tcarc_rc\tcarc_first\tref_first\n");
+    let mut causes: BTreeMap<String, usize> = BTreeMap::new();
+    for t in tests {
+        let recs = fs::read_to_string(work.join("fe_rec").join(format!("{}.tsv", t.name)))
+            .map(|x| parse_fe_rec(&x))
+            .unwrap_or_default();
+        let verdict = fe_verdict(&recs);
+        if let Some(r) = recs.iter().find(|r| (r.ref_rc == 0) != (r.carc_rc == 0)) {
+            detail.push_str(&format!(
+                "{}\t{}\t{verdict}\t{}\t{}\t{}\t{}\n",
+                t.name, t.class, r.ref_rc, r.carc_rc, r.carc_first, r.ref_first
+            ));
+            if verdict == "false-reject" {
+                *causes.entry(cause_key(&r.carc_first)).or_default() += 1;
+            }
+        }
+        let status = match verdict.as_str() {
+            "pass" => "pass",
+            "unsupported" => "unsupported",
+            "norun" => "skip",
+            _ => "fail",
+        };
+        rows.insert(
+            t.name.clone(),
+            Row {
+                test: t.name.clone(),
+                class: t.class.clone(),
+                status: status.into(),
+                tier: if verdict == "pass" {
+                    "FE".into()
+                } else {
+                    verdict
+                },
+            },
+        );
+    }
+    print!("{}", summarize(&rows));
+    let mut by: BTreeMap<&str, usize> = BTreeMap::new();
+    for r in rows.values().filter(|r| r.status == "fail") {
+        *by.entry(&r.tier).or_default() += 1;
+    }
+    println!("failures by kind: {by:?}");
+    let mut top: Vec<_> = causes.into_iter().collect();
+    top.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    println!("top false-reject causes:");
+    for (k, n) in top.iter().take(40) {
+        println!("{n:6}  {k}");
+    }
+    let out = opts
+        .out
+        .clone()
+        .unwrap_or_else(|| repo.join("docs/regress-status-frontend.tsv"));
+    let old = fs::read_to_string(&out)
+        .map(|t| parse_tsv(&t))
+        .unwrap_or_default();
+    if opts.check {
+        let bad = regressions(&old, &rows);
+        for b in &bad {
+            eprintln!("REGRESSION {b}");
+        }
+        return Ok(if bad.is_empty() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        });
+    }
+    let mut merged = old;
+    merged.extend(rows);
+    fs::write(&out, render_tsv(&merged)).map_err(|e| format!("{}: {e}", out.display()))?;
+    let dpath = work.join("frontend_detail.tsv");
+    fs::write(&dpath, detail).map_err(|e| e.to_string())?;
+    println!("wrote {} and {}", out.display(), dpath.display());
+    Ok(ExitCode::SUCCESS)
+}
+
 /// Map driver state + recorded compares to (status, tier).
 fn judge(class: &str, state: &str, od: &Path, required: Tier) -> (&'static str, &'static str) {
     match state {
@@ -853,5 +1094,34 @@ pub fn main(args: &[String]) -> ExitCode {
             eprintln!("regress: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod fe_tests {
+    use super::*;
+
+    #[test]
+    fn verdicts() {
+        let recs = parse_fe_rec("0\t1\t%Error: x\t\n");
+        assert_eq!(fe_verdict(&recs), "false-reject");
+        assert_eq!(
+            fe_verdict(&parse_fe_rec("1\t0\t\t%Error: y\n")),
+            "false-accept"
+        );
+        assert_eq!(fe_verdict(&parse_fe_rec("1\t1\ta\tb\n0\t0\t\t\n")), "pass");
+        assert_eq!(fe_verdict(&[]), "norun");
+        assert_eq!(
+            fe_verdict(&parse_fe_rec("0\t1\tCARC-UNSUPPORTED foo\t\n")),
+            "unsupported"
+        );
+    }
+
+    #[test]
+    fn cause_key_strips_location_names_and_numbers() {
+        assert_eq!(
+            cause_key("%Error: t/a.v:12:3: identifier 'foo' used 3 times"),
+            "%Error: identifier ? used # times"
+        );
     }
 }

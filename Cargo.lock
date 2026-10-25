@@ -74,6 +74,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "carc-opt"
+version = "0.1.0"
+dependencies = [
+ "carc-interp",
+ "carc-ir",
+ "carcilator-rt",
+ "rayon",
+]
+
+[[package]]
 name = "carc-options"
 version = "0.1.0"
 

@@ -17,6 +17,7 @@ sv-lang-kinds = { git = "file:///root/lab/slang", rev = "0252eefe1" }
 carc-ir = { path = "crates/carc-ir" }
 carc-analyze = { path = "crates/carc-analyze" }
 carc-interp = { path = "crates/carc-interp" }
+carc-opt = { path = "crates/carc-opt" }
 carc-number = { path = "crates/carc-number" }
 carc-passtest = { path = "crates/carc-passtest" }
 carc-ast = { path = "crates/carc-ast" }

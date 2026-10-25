@@ -565,6 +565,81 @@ impl Op {
     }
 }
 
+impl Op {
+    /// Mutable form of [`Op::operands`]: visits the same operands in the same order.
+    pub fn operands_mut(&mut self, f: &mut impl FnMut(&mut ValueId)) {
+        match self {
+            Op::Read(p) | Op::Trigger(p) | Op::NbTrigger(p) | Op::Triggered(p) => p.values_mut(f),
+            Op::Write { place, value, kind } => {
+                place.values_mut(f);
+                f(value);
+                if let WriteKind::NonBlocking { delay: Some(d) } = kind {
+                    f(d);
+                }
+            }
+            Op::Const(_) => {}
+            Op::Un(_, a)
+            | Op::Replicate(a, _)
+            | Op::ZExt(a)
+            | Op::SExt(a)
+            | Op::Trunc(a)
+            | Op::Cast(a)
+            | Op::RealUn(_, a)
+            | Op::IntToReal(a)
+            | Op::RealToInt(a)
+            | Op::BitsToReal(a)
+            | Op::RealToBits(a) => f(a),
+            Op::Bin(_, a, b) | Op::RealBin(_, a, b) => {
+                f(a);
+                f(b);
+            }
+            Op::Inside(v, items) => {
+                f(v);
+                for it in items {
+                    match it {
+                        InsideItem::Value(x) => f(x),
+                        InsideItem::Range(a, b) => {
+                            f(a);
+                            f(b);
+                        }
+                    }
+                }
+            }
+            Op::Concat(vs) | Op::Str(_, vs) | Op::Dpi(_, vs) => vs.iter_mut().for_each(f),
+            Op::Extract { value, lsb, .. } => {
+                f(value);
+                f(lsb);
+            }
+            Op::Mux(c, a, b) => {
+                f(c);
+                f(a);
+                f(b);
+            }
+            Op::Agg { target, args, .. } => {
+                target.values_mut(f);
+                args.iter_mut().for_each(f);
+            }
+            Op::New { args, .. } => args.iter_mut().for_each(f),
+            Op::Call { callee, args } => {
+                if let Callee::Method(v, _) = callee {
+                    f(v);
+                }
+                visit_args_mut(args, f);
+            }
+            Op::SysCall(_, args) => visit_args_mut(args, f),
+        }
+    }
+}
+
+fn visit_args_mut(args: &mut [Arg], f: &mut impl FnMut(&mut ValueId)) {
+    for a in args {
+        match a {
+            Arg::Val(v) => f(v),
+            Arg::Place(p) => p.values_mut(f),
+        }
+    }
+}
+
 fn visit_args(args: &[Arg], f: &mut impl FnMut(ValueId)) {
     for a in args {
         match a {

@@ -598,7 +598,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             && self.cx.classes.std.contains_key(&c)
         {
             self.set_loc(e.source_range());
-            let obj = self.b.emit(ty, Op::New { ty, args: Vec::new() });
+            let obj = self.b.emit(
+                ty,
+                Op::New {
+                    ty,
+                    args: Vec::new(),
+                },
+            );
             self.std_ctor(obj, ty, &args);
             return obj;
         }

@@ -14,8 +14,8 @@
 
 use crate::expr::{Cx, Lower};
 use carc_ir::{
-    Body, BodyBuilder, Edge, EventExpr, EventTerm, Idx, Op, Place, ProcKind, Sensitivity, TypeTable,
-    ValueId, WriteKind,
+    Body, BodyBuilder, Edge, EventExpr, EventTerm, Idx, Op, Place, ProcKind, Sensitivity,
+    TypeTable, ValueId, WriteKind,
 };
 use sv_lang::{ClockingSkew, SourceSpan};
 use sv_lang_kinds::TimingControlKind as TK;
@@ -30,7 +30,11 @@ enum Skew<'d> {
 }
 
 /// Classify a skew; `None` after reporting.
-fn classify<'d>(lw: &mut Lower<'_, '_, 'd, '_>, sk: ClockingSkew<'d>, sp: SourceSpan) -> Option<Skew<'d>> {
+fn classify<'d>(
+    lw: &mut Lower<'_, '_, 'd, '_>,
+    sk: ClockingSkew<'d>,
+    sp: SourceSpan,
+) -> Option<Skew<'d>> {
     let Some(d) = sk.delay else {
         return Some(Skew::Zero);
     };
@@ -60,7 +64,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
     pub(crate) fn clocking_event(&mut self, ci: usize) -> Option<EventExpr> {
         let cb = self.cx.info().clocking[ci].sym;
         let sp = SourceSpan::default();
-        let Some(tc) = cb.clocking_block_event().and_then(|n| n.as_timing_control()) else {
+        let Some(tc) = cb
+            .clocking_block_event()
+            .and_then(|n| n.as_timing_control())
+        else {
             self.unsup(sp, "clocking block without an event");
             return None;
         };
@@ -162,7 +169,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let (var, driven, dir) = (it.out_var.unwrap_or(it.var), it.driven, it.dir);
         let sp = lhs.source_range();
         let Some(driven) = driven else {
-            self.unsup(sp, &format!("drive of the {dir:?} clockvar '{}'", sym.name()));
+            self.unsup(
+                sp,
+                &format!("drive of the {dir:?} clockvar '{}'", sym.name()),
+            );
             return Some(self.b.uint(1, 0));
         };
         if timed {
@@ -258,8 +268,16 @@ pub(crate) fn lower_clock_drive<'d>(
     let bit = lw.b.types().bits(1, false, false);
     let sens = Sensitivity::Explicit(EventExpr {
         terms: vec![
-            EventTerm { edge: Edge::Event, place: Place::Var(event), iff: None },
-            EventTerm { edge: Edge::Change, place: Place::Var(driven), iff: None },
+            EventTerm {
+                edge: Edge::Event,
+                place: Place::Var(event),
+                iff: None,
+            },
+            EventTerm {
+                edge: Edge::Change,
+                place: Place::Var(driven),
+                iff: None,
+            },
         ],
     });
     // if (driven && triggered(cb)) begin driven = 0; target <= clockvar; end
@@ -282,13 +300,20 @@ pub(crate) fn lower_clock_drive<'d>(
         }
         Skew::Delay(e) => {
             let amt = lw.delay_value(e);
-            (ProcKind::Postponed, WriteKind::NonBlocking { delay: Some(amt) })
+            (
+                ProcKind::Postponed,
+                WriteKind::NonBlocking { delay: Some(amt) },
+            )
         }
     };
     lw.b.write(tp, cur, kind.1);
     lw.b.jump(done);
     lw.b.switch_to(done);
     lw.b.ret(None);
-    let sens = if kind.0 == ProcKind::Postponed { Sensitivity::None } else { sens };
+    let sens = if kind.0 == ProcKind::Postponed {
+        Sensitivity::None
+    } else {
+        sens
+    };
     (kind.0, sens, lw.b.finish())
 }

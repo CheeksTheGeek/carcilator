@@ -134,7 +134,9 @@ pub(crate) fn emit(design: &Design) -> Res<Emitted> {
             p.kind,
             ProcKind::Preponed | ProcKind::Observed | ProcKind::Reactive | ProcKind::Postponed
         ) {
-            return unsup("preponed/observed/reactive/postponed process ($sampled, $past, clocking block)");
+            return unsup(
+                "preponed/observed/reactive/postponed process ($sampled, $past, clocking block)",
+            );
         }
         let body = &def.bodies[p.body];
         let sk = spawn_kind(p);

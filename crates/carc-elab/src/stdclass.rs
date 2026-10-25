@@ -152,8 +152,17 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let cty = self.b.types().intern(Type::Class(cid));
         if name == "self" {
             self.set_loc(sp);
-            let cand = self.b.emit(cty, Op::New { ty: cty, args: Vec::new() });
-            return Some(self.b.emit(cty, Op::SysCall(SysFn::ProcSelf, vec![Arg::Val(cand)])));
+            let cand = self.b.emit(
+                cty,
+                Op::New {
+                    ty: cty,
+                    args: Vec::new(),
+                },
+            );
+            return Some(
+                self.b
+                    .emit(cty, Op::SysCall(SysFn::ProcSelf, vec![Arg::Val(cand)])),
+            );
         }
         let recv = e.call_this_class()?;
         let hv = self.expr(recv);
@@ -171,7 +180,8 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             }
             "kill" => Some(sys(self, SysFn::ProcKill, void)),
             "await" => {
-                let (check, wait, done) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
+                let (check, wait, done) =
+                    (self.b.new_block(), self.b.new_block(), self.b.new_block());
                 self.b.jump(check);
                 self.b.switch_to(check);
                 let st = sys(self, SysFn::ProcStatus, int);
@@ -207,7 +217,9 @@ impl<'d> Lower<'_, '_, 'd, '_> {
 
     fn add_int(&mut self, hl: carc_ir::LocalId, cty: TypeId, f: usize, d: ValueId, sub: bool) {
         let cur = self.rd_int(hl, cty, f);
-        let n = self.b.bin(if sub { BinOp::Sub } else { BinOp::Add }, cur, d);
+        let n = self
+            .b
+            .bin(if sub { BinOp::Sub } else { BinOp::Add }, cur, d);
         let int = self.int();
         let n = self.fit(n, int);
         let p = self.fld(hl, cty, f);

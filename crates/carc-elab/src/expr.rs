@@ -609,10 +609,19 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 };
                 self.hier_place(sym, e.source_range())
             }
-            EK::ArbitrarySymbol if e.referenced_symbol().is_some_and(|s| s.kind() == YK::ClockingBlock) => {
+            EK::ArbitrarySymbol
+                if e.referenced_symbol()
+                    .is_some_and(|s| s.kind() == YK::ClockingBlock) =>
+            {
                 // `@(cb)`: the block's event variable.
                 let id = e.referenced_symbol()?.id();
-                let v = self.cx.info().clocking.iter().find(|c| c.sym.id() == id)?.event;
+                let v = self
+                    .cx
+                    .info()
+                    .clocking
+                    .iter()
+                    .find(|c| c.sym.id() == id)?
+                    .event;
                 let ty = self.cx.info().var_ty[v.index()];
                 Some((Place::Var(v), ty))
             }

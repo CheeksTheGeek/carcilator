@@ -572,7 +572,12 @@ impl<'d> Interp<'d> {
             root: Root::Local(o.fields.clone(), 1),
             steps: vec![],
         };
-        self.store(&loc, PTy::Raw(32, true), Value::Bits(BitVec::from_i64(32, cur + 1)), None);
+        self.store(
+            &loc,
+            PTy::Raw(32, true),
+            Value::Bits(BitVec::from_i64(32, cur + 1)),
+            None,
+        );
     }
 
     fn thread_done(&mut self, tid: usize) -> Res<()> {

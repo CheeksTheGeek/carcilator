@@ -150,7 +150,10 @@ impl<'d> Interp<'d> {
                     }
                     self.meta[_tid].proc_obj = cand;
                 }
-                self.meta[_tid].proc_obj.clone().unwrap_or(Value::Handle(None))
+                self.meta[_tid]
+                    .proc_obj
+                    .clone()
+                    .unwrap_or(Value::Handle(None))
             }
             SysFn::ProcStatus | SysFn::ProcKill => {
                 let Some(Value::Handle(Some(o))) = ids.first().map(|v| &fr.vals[v.index()]) else {

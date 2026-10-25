@@ -6,6 +6,7 @@ use crate::arcs::Arcs;
 use crate::comb::CombGraph;
 use crate::domains::Domains;
 use crate::drivers::Drivers;
+use crate::global::GlobalView;
 use crate::footprint::{Env, Summaries, discover_funcs, for_each_place, solve_summaries};
 use crate::layout::Layout;
 use crate::slots::{Ctx, SlotTable};
@@ -83,6 +84,9 @@ pub struct Analysis {
     pub defs: IndexVec<DefId, DefAnalysis>,
     /// Cross-instance driver conflicts.
     pub port_conflicts: Vec<PortConflict>,
+    /// Every instance's units in one storage space (cells), with design-wide drivers and
+    /// combinational graph.
+    pub global: GlobalView,
 }
 
 /// Analyse every Definition of the design.
@@ -133,9 +137,11 @@ pub fn analyze_design(d: &Design, opts: AnalysisOptions) -> Analysis {
             }
         }
     }
+    let global = GlobalView::build(d, &defs, opts.parallel);
     Analysis {
         defs,
         port_conflicts,
+        global,
     }
 }
 

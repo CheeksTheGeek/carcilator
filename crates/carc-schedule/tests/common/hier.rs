@@ -96,7 +96,9 @@ pub fn build_h(hd: &[HDef], top: usize) -> HBuilt {
         for k in &h.kids {
             match parent_of[k.def] {
                 None => parent_of[k.def] = Some(pi),
-                Some(p) => assert_eq!(p, pi, "E::Up needs one parent Definition"),
+                // `E::Up` is typed after the first parent; a second parent with different
+                // variables makes the reference "variant" (see carc_analyze::global).
+                Some(_) => {}
             }
         }
     }

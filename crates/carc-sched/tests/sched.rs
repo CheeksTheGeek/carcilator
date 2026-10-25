@@ -86,3 +86,63 @@ fn clock_strict_all() {
     }
     assert!(failed.is_empty(), "strict clock diffs: {failed:?}");
 }
+
+/// Strict dump diffs of the sched pass. Every fixture currently differs (62-70 diffs each), but
+/// only in the `refdt=` identity of the trigger vectors' UNPACKARRAYDTYPE (which dtype node
+/// it points at; created by V3SchedTrigger, not by ordering). Anything else is a failure.
+#[test]
+fn sched_strict_all() {
+    let mut bad = Vec::new();
+    for n in ["counter", "ico", "multiclk", "loop", "blocknba"] {
+        if let Err(e) = run_sched(n, true) {
+            for l in e.lines().skip(1).filter(|l| !l.trim().is_empty()) {
+                if !l.contains("dtype detail") || !l.contains("refdt=") {
+                    bad.push(format!("{n}: {l}"));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "non-refdt strict sched diffs: {bad:#?}");
+}
+
+/// V3SchedAcyclic's UNOPTFLAT warning text must match the reference Verilator log.
+#[test]
+fn sched_unoptflat_message() {
+    let d = dir("loop");
+    let before = stage(&d, "activetop", 0);
+    let after = stage(&d, "sched", 0);
+    let mut ctx = Ctx::for_test();
+    let mut out = String::new();
+    check_pass(&before, &after, &DiffOptions::default(), &mut ctx, |ast, root, ctx| {
+        carc_sched::v3_sched::schedule(ast, root, ctx);
+        out = ctx.diag.take_output();
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+    let log_path = d.parent().unwrap().join("loop.verilator.log");
+    let log = std::fs::read_to_string(log_path).unwrap();
+    let want: Vec<&str> = log
+        .lines()
+        .skip_while(|l| !l.starts_with("%Warning-UNOPTFLAT"))
+        .take_while(|l| !l.starts_with("- V e r i l a t i o n"))
+        .collect();
+    assert!(!want.is_empty(), "no UNOPTFLAT in reference log");
+    // A tree loaded from a dump has no source file: its filelines print as `tree#N` and there
+    // are no source-context lines. Normalise those two differences, nothing else.
+    let want: Vec<String> = want
+        .into_iter()
+        .filter(|l| !l.starts_with("    1 | ") && !l.starts_with("      | "))
+        .map(|l| l.replace("loop.sv:", "FILE:"))
+        .collect();
+    let got: Vec<String> = out
+        .lines()
+        .map(|l| {
+            let mut l = l.to_string();
+            while let Some(i) = l.find("tree#") {
+                let j = l[i..].find(':').map_or(l.len(), |k| i + k);
+                l.replace_range(i..j, "FILE");
+            }
+            l
+        })
+        .collect();
+    assert_eq!(got, want, "UNOPTFLAT output differs");
+}

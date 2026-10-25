@@ -303,8 +303,16 @@ pub enum Callee {
     Pkg(PkgId, FuncId),
     /// Function/task of another instance, by hierarchical path.
     Hier(HierPath, FuncId),
-    /// Class method (dynamic dispatch on the handle).
-    Method(ValueId, FuncId),
+    /// Non-virtual method of a class: `this` handle, the class that declares the method, method.
+    /// Used for `super.f()`, constructors and non-virtual methods. The handle is passed as the
+    /// callee's `params[0]`; `args` bind to the remaining parameters. A null handle is a runtime
+    /// error.
+    Method(ValueId, crate::types::ClassId, FuncId),
+    /// Virtual method: `this` handle and a vtable slot, resolved through the object's runtime
+    /// class (`Class::vtable`).
+    Virtual(ValueId, u32),
+    /// Static method of a class (no `this`).
+    Static(crate::types::ClassId, FuncId),
 }
 
 /// A call argument: input by value, output/inout/ref by place (copy-in, copy-out).
@@ -467,8 +475,17 @@ pub enum Op {
         target: Place,
         args: Vec<ValueId>,
     },
-    /// `new` of a class (`ty` is a class type) or `new[n]` of a dynamic array.
+    /// `new` of a class (`ty` is a class type; `args` go to the constructor) or `new[n]` of a
+    /// dynamic array (`args` = size, then optionally the array to copy).
     New { ty: TypeId, args: Vec<ValueId> },
+    /// Handle comparison `a == b` (or `!=` when `ne`) for class handles, chandles and `null`:
+    /// true when both refer to the same object. Result is one two-state bit.
+    HandleEq { a: ValueId, b: ValueId, ne: bool },
+    /// True if the handle is non-null and its object's class is `class` or derives from it.
+    InstanceOf(ValueId, crate::types::ClassId),
+    /// `$cast` core: the same handle retyped to `class` if the object is an instance of it, else
+    /// `null` (also for a null source). The result type is `Class(class)`.
+    DownCast(ValueId, crate::types::ClassId),
     /// Function/task call (task calls may suspend).
     Call { callee: Callee, args: Vec<Arg> },
     /// System function/task.
@@ -539,8 +556,13 @@ impl Op {
                 args.iter().for_each(|v| f(*v));
             }
             Op::New { args, .. } => args.iter().for_each(|v| f(*v)),
+            Op::HandleEq { a, b, .. } => {
+                f(*a);
+                f(*b);
+            }
+            Op::InstanceOf(a, _) | Op::DownCast(a, _) => f(*a),
             Op::Call { callee, args } => {
-                if let Callee::Method(v, _) = callee {
+                if let Callee::Method(v, ..) | Callee::Virtual(v, _) = callee {
                     f(*v);
                 }
                 visit_args(args, f);

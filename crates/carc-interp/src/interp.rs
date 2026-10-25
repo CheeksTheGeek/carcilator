@@ -55,6 +55,7 @@ pub(crate) struct Cell {
 pub(crate) enum Owner {
     Def(DefId),
     Pkg(PkgId),
+    Class(ClassId),
 }
 
 /// Static type of a resolved place.
@@ -100,7 +101,7 @@ impl<'d> Frame<'d> {
             inst: self.inst,
             pkg: match self.owner {
                 Owner::Pkg(p) => Some(p),
-                Owner::Def(_) => None,
+                Owner::Def(_) | Owner::Class(_) => None,
             },
             locals: &self.locals,
         }
@@ -210,6 +211,8 @@ pub struct Interp<'d> {
     pub(crate) files: HashMap<u32, std::fs::File>,
     pub(crate) next_fd: u32,
     pub(crate) statics: HashMap<(usize, usize, usize), Locals>,
+    /// Static properties of each class.
+    pub(crate) class_statics: Vec<Locals>,
     pub(crate) next_driver: usize,
     pub(crate) finish: Option<ExitStatus>,
     pub(crate) activations: u64,
@@ -239,6 +242,7 @@ impl<'d> Interp<'d> {
             files: HashMap::new(),
             next_fd: 3,
             statics: HashMap::new(),
+            class_statics: Vec::new(),
             next_driver: 0,
             finish: None,
             activations: 0,
@@ -295,6 +299,14 @@ impl<'d> Interp<'d> {
 
     fn build_cells(&mut self) {
         let d = self.d;
+        for c in d.classes.iter() {
+            let vals = c
+                .statics
+                .iter()
+                .map(|(_, t)| default_value(&d.types, *t, self.opts.x_initial))
+                .collect();
+            self.class_statics.push(Rc::new(RefCell::new(vals)));
+        }
         for p in d.packages.iter() {
             let ids: Vec<usize> = p.vars.iter().map(|v| self.new_cell(v)).collect();
             self.pkg_cells.push(ids);
@@ -406,7 +418,43 @@ impl<'d> Interp<'d> {
                 let c = self.pkg_cells[pk.index()][v.index()];
                 Some((root_cell(c), PTy::T(self.d.packages[*pk].vars[*v].ty)))
             }
-            Place::ClassField(..) => return Err("unsupported: class fields".into()),
+            Place::ClassField(h, f) => {
+                let Value::Handle(o) = &env.vals[h.index()] else {
+                    return Err(format!(
+                        "class field of a non-handle {:?}",
+                        env.vals[h.index()]
+                    ));
+                };
+                let Some(o) = o else {
+                    return Err("null object dereference".into());
+                };
+                let Type::Class(c) = types.get(env.body.values[*h].ty) else {
+                    return Err("class field of a non-class value".into());
+                };
+                let ty = self
+                    .d
+                    .class_fields(*c)
+                    .get(f.index())
+                    .map(|x| x.1)
+                    .ok_or_else(|| format!("class {c} has no field {f}"))?;
+                Some((
+                    Loc {
+                        root: Root::Local(o.fields.clone(), f.index()),
+                        steps: vec![],
+                    },
+                    PTy::T(ty),
+                ))
+            }
+            Place::ClassStatic(c, i) => {
+                let ty = self.d.classes[*c].statics[*i as usize].1;
+                Some((
+                    Loc {
+                        root: Root::Local(self.class_statics[c.index()].clone(), *i as usize),
+                        steps: vec![],
+                    },
+                    PTy::T(ty),
+                ))
+            }
             Place::Concat(_) => return Err("concatenation place used as a single location".into()),
             Place::Index(b, i) => {
                 let Some((mut loc, pty)) = self.resolve(env, b)? else {
@@ -768,6 +816,23 @@ impl<'d> Interp<'d> {
             Op::BitsToReal(a) => Value::Real(f64::from_bits(self.vbits(env, *a)?.low_u64())),
             Op::RealToBits(a) => Value::u(64, env.vals[a.index()].real()?.to_bits()),
             Op::Str(op, args) => self.eval_str(env, ty, *op, args)?,
+            Op::HandleEq { a, b, ne } => {
+                let same = env.vals[a.index()] == env.vals[b.index()];
+                Value::Bits(BitVec::from_u64(1, u64::from(same != *ne)))
+            }
+            Op::InstanceOf(a, c) => {
+                let hit = match &env.vals[a.index()] {
+                    Value::Handle(Some(o)) => self.d.class_derives(o.class, *c),
+                    _ => false,
+                };
+                Value::Bits(BitVec::from_u64(1, u64::from(hit)))
+            }
+            Op::DownCast(a, c) => match &env.vals[a.index()] {
+                Value::Handle(Some(o)) if self.d.class_derives(o.class, *c) => {
+                    env.vals[a.index()].clone()
+                }
+                _ => Value::Handle(None),
+            },
             Op::Triggered(p) => match self.resolve(env, p)? {
                 Some((loc, _)) => match self.get_loc(&loc) {
                     Value::Event { count, time } => {

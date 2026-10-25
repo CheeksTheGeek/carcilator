@@ -169,6 +169,9 @@ impl Printer<'_> {
                 self.body(b, body);
             }
         }
+        for (i, c) in d.classes.iter_enumerated() {
+            self.class(i, c);
+        }
         for (i, df) in d.defs.iter_enumerated() {
             self.def(i, df);
         }
@@ -237,6 +240,30 @@ impl Printer<'_> {
         }
     }
 
+    fn class(&mut self, id: ClassId, c: &Class) {
+        let base = c.base.map_or(String::new(), |b| format!(" extends {b}"));
+        let _ = writeln!(self.out, "{id} {} class{base}", c.name);
+        for (i, (n, t)) in c.fields.iter().enumerate() {
+            let _ = writeln!(self.out, "  field#{i} {n} : {t}");
+        }
+        for (i, (n, t)) in c.statics.iter().enumerate() {
+            let _ = writeln!(self.out, "  static#{i} {n} : {t}");
+        }
+        for (i, b) in &c.static_inits {
+            let _ = writeln!(self.out, "  static#{i} init={b}");
+        }
+        if let Some(k) = c.ctor {
+            let _ = writeln!(self.out, "  ctor {k}");
+        }
+        for (i, (k, f)) in c.vtable.iter().enumerate() {
+            let _ = writeln!(self.out, "  vslot#{i} = {k}::{f}");
+        }
+        self.funcs(&c.funcs);
+        for (b, body) in c.bodies.iter_enumerated() {
+            self.body(b, body);
+        }
+    }
+
     fn def(&mut self, id: DefId, df: &Definition) {
         let k = match df.kind {
             DefKind::Module => "module",
@@ -290,6 +317,7 @@ impl Printer<'_> {
             Place::Hier(h, v) => format!("{}.{v}", hier(h)),
             Place::Pkg(pk, v) => format!("{pk}.{v}"),
             Place::ClassField(h, f) => format!("{h}->{f}"),
+            Place::ClassStatic(c, i) => format!("{c}::static{i}"),
             Place::Index(b, i) => format!("{}[{i}]", self.place(b)),
             Place::Slice(b, i, w, dir) => {
                 let d = match dir {
@@ -383,12 +411,19 @@ impl Printer<'_> {
                 format!("agg.{op:?} {}, [{}]", self.place(target), self.vals(args)).to_lowercase()
             }
             Op::New { ty, args } => format!("new {ty}, [{}]", self.vals(args)),
+            Op::HandleEq { a, b, ne } => {
+                format!("handle.{} {a}, {b}", if *ne { "ne" } else { "eq" })
+            }
+            Op::InstanceOf(a, c) => format!("instanceof {a}, {c}"),
+            Op::DownCast(a, c) => format!("downcast {a}, {c}"),
             Op::Call { callee, args } => {
                 let c = match callee {
                     Callee::Func(f) => format!("{f}"),
                     Callee::Pkg(p, f) => format!("{p}.{f}"),
                     Callee::Hier(h, f) => format!("{}.{f}", hier(h)),
-                    Callee::Method(v, f) => format!("{v}.{f}"),
+                    Callee::Method(v, c, f) => format!("{v}.{c}::{f}"),
+                    Callee::Virtual(v, s) => format!("{v}.virtual#{s}"),
+                    Callee::Static(c, f) => format!("{c}::{f}"),
                 };
                 format!("call {c}({})", self.args(args))
             }

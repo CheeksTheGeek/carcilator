@@ -80,6 +80,8 @@ pub enum Place {
     Pkg(PkgId, VarId),
     /// Field of a class object.
     ClassField(ValueId, FieldId),
+    /// Static property of a class: `(class, index into Class::statics)`.
+    ClassStatic(crate::types::ClassId, u32),
     /// Unpacked element, or packed dimension / bit select.
     Index(Box<Place>, ValueId),
     /// Part-select with a variable LSB offset and constant width.
@@ -94,7 +96,11 @@ impl Place {
     /// Values this place computes its address from.
     pub fn values(&self, f: &mut impl FnMut(ValueId)) {
         match self {
-            Place::Var(_) | Place::Local(_) | Place::Hier(..) | Place::Pkg(..) => {}
+            Place::Var(_)
+            | Place::Local(_)
+            | Place::Hier(..)
+            | Place::Pkg(..)
+            | Place::ClassStatic(..) => {}
             Place::ClassField(v, _) => f(*v),
             Place::Index(b, v) => {
                 b.values(f);

@@ -103,19 +103,88 @@ pub struct DpiImport {
     pub ret: TypeId,
 }
 
-/// A class (minimal: fields and methods; semantics are not implemented by the interpreter yet).
+/// A class (spec section 9, "Classes"). Parameterized classes are elaborated specializations: each
+/// specialization is its own `Class`.
 #[derive(Clone, Debug)]
 pub struct Class {
     /// Name.
     pub name: Symbol,
     /// Base class.
     pub base: Option<ClassId>,
-    /// Fields.
+    /// Own instance fields. A field's `FieldId` is its index in the flattened layout: the base
+    /// class's fields first (recursively), then these.
     pub fields: Vec<(Symbol, TypeId)>,
-    /// Methods.
+    /// Static properties, addressed by `Place::ClassStatic(class, index)`.
+    pub statics: Vec<(Symbol, TypeId)>,
+    /// Static property initialisers `(index into statics, body returning the value)`, run once
+    /// before time 0 in this order.
+    pub static_inits: Vec<(u32, BodyId)>,
+    /// Constructor (`new`). Called by `Op::New` with `this` followed by the arguments. Elaboration
+    /// synthesises one for every class, including the implicit `super.new()` call and the property
+    /// initialisers. A hand-built class without one gets all-default fields, and inherits the
+    /// nearest base constructor that takes no arguments.
+    pub ctor: Option<FuncId>,
+    /// Virtual table: slot number to implementing `(class, function)`. A derived class's table
+    /// starts with its base's slots (same numbers); an override replaces the entry, a new virtual
+    /// method appends a slot.
+    pub vtable: Vec<(ClassId, FuncId)>,
+    /// Methods. A non-static method's body has `this` as `params[0]` (type `Class(self)`); the
+    /// remaining parameters are the declared arguments.
     pub funcs: IndexVec<FuncId, Func>,
     /// Method bodies.
     pub bodies: IndexVec<BodyId, Body>,
+}
+
+impl Class {
+    /// A class with no members.
+    pub fn new(name: &str, base: Option<ClassId>) -> Self {
+        Class {
+            name: Symbol::new(name),
+            base,
+            fields: Vec::new(),
+            statics: Vec::new(),
+            static_inits: Vec::new(),
+            ctor: None,
+            vtable: Vec::new(),
+            funcs: IndexVec::new(),
+            bodies: IndexVec::new(),
+        }
+    }
+}
+
+impl Design {
+    /// The flattened instance-field layout of `c`: base-class fields first.
+    pub fn class_fields(&self, c: ClassId) -> Vec<(Symbol, TypeId)> {
+        let mut chain = vec![c];
+        while let Some(b) = self.classes[*chain.last().expect("non-empty")].base {
+            if chain.contains(&b) {
+                break;
+            }
+            chain.push(b);
+        }
+        chain
+            .iter()
+            .rev()
+            .flat_map(|k| self.classes[*k].fields.iter().cloned())
+            .collect()
+    }
+
+    /// True if `c` is `base` or derives from it.
+    pub fn class_derives(&self, c: ClassId, base: ClassId) -> bool {
+        let mut cur = Some(c);
+        let mut steps = 0;
+        while let Some(k) = cur {
+            if k == base {
+                return true;
+            }
+            steps += 1;
+            if steps > self.classes.len() {
+                return false;
+            }
+            cur = self.classes[k].base;
+        }
+        false
+    }
 }
 
 /// A package: variables and subroutines.

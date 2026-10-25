@@ -265,8 +265,7 @@ The binding traps (bindings guide T1–T13) apply. In particular:
   The lowering affects non-blocking-assignment atomicity.
 - How interfaces and modports map: keep them as Definitions with alias bindings (current proposal), or
   flatten them into the parent.
-- Classes: dynamic dispatch representation (vtables in the runtime, or match on class id) and the
-  garbage-collection or reference-counting policy (Verilator uses reference counting).
+- Classes: dispatch representation and memory policy are **decided**, see section 9, "Classes".
 - Constraint and randomize representation: a separate `Constraint` IR attached to classes.
 
 ## 9. Implementation notes: where `carc-ir` differs from the draft above (2026-10-25)
@@ -303,6 +302,40 @@ above, with reasons.
   `Const` ops evaluated. An event place whose index depends on a non-constant value is an error.
 - **`Alias` target paths** are relative to the *binding instance's parent*, like `Connect`.
 - **`Var.init` bodies** return the initial value (`Return(Some(v))`) and run once before time 0.
-- **Interpreter limits.** Unsupported (reported as `ExitStatus::Error`): classes, queues, dynamic and
-  associative arrays (`Agg`, `New`), DPI calls, user-defined nettypes (resolved like `wire`), drive
-  strengths, class methods. Observed-region assertion evaluation is inline, not deferred.
+- **Classes (decision, 2026-10-25).** The §8 questions are settled as follows.
+  - *Representation.* A parameterized class is an elaborated specialization: one `Class` per
+    specialization, with no generics in CIR. `Class::fields` are the class's own instance fields; a
+    `FieldId` indexes the flattened layout (base fields first, `Design::class_fields`). Statics live
+    in `Class::statics` and are addressed by `Place::ClassStatic(class, index)`; their initialisers
+    are `Class::static_inits`, run once before time 0. `Class::ctor` is called by `Op::New` with
+    `this` as `params[0]` followed by the `new` arguments. Elaboration emits, in every constructor,
+    the explicit `super.new(...)` call (`Callee::Method(this, base, base_ctor)`, implicit
+    `super.new()` when the source has none, LRM 8.15) and then the property initialisers in
+    declaration order, then the user body. A non-static method's `params[0]` is `this`
+    (`Type::Class(self)`).
+  - *Dispatch: a vtable by slot, not a match on class id.* `Class::vtable` maps a slot number to the
+    implementing `(class, function)`. A derived class's table begins with its base's, so a slot
+    number is valid for every subclass; an override replaces the entry and a new virtual method
+    appends a slot. `Callee::Virtual(this, slot)` reads the object's runtime class and calls
+    `vtable[slot]`, which is O(1) per call. A match on class id would be O(depth) in the interpreter
+    and would have to be regenerated whenever a class is added, whereas the table is a plain
+    data structure that `carc-emit` can lay out as a static array and that survives separate
+    compilation of packages. `super.f()` and calls to non-virtual methods use `Callee::Method`
+    (statically bound); static methods use `Callee::Static`. `Op::InstanceOf`, `Op::DownCast` and
+    `Op::HandleEq` cover `$cast`, up/down casts and handle comparison.
+  - *Memory policy: reference counting* (as Verilator's `VlClassRef`). A handle is a counted
+    reference, an object dies the moment its last handle is dropped, and `null` is the empty handle.
+    SystemVerilog has no destructors, so the policy is unobservable except through memory; a
+    deterministic count needs no collector thread, no stop-the-world pause and no
+    scheduler/GC interaction, which matters for `carc-emit` output that must be a plain library.
+    The cost is that reference cycles leak, exactly as in Verilator; no cycle collector is
+    planned. The interpreter uses `Rc`.
+  - *Errors.* Dereferencing a null handle (field access, method call) is a runtime error:
+    the interpreter returns `ExitStatus::Error("null object dereference")`.
+  - *Analysis note.* Reads and writes through a handle are dynamic: `carc-interp`'s read/write set
+    discovery (`collect_rw`, used for `wait (cond)` sensitivity) does not follow handles, so a
+    `wait` on a condition that reads class fields re-evaluates only on changes to the cells the
+    condition reads directly. Constraints/`randomize` remain open (section 8).
+- **Interpreter limits.** Unsupported (reported as `ExitStatus::Error`): queues, dynamic and
+  associative arrays (`Agg`), DPI calls, user-defined nettypes (resolved like `wire`), drive
+  strengths. Observed-region assertion evaluation is inline, not deferred.

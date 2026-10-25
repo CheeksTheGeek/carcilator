@@ -40,6 +40,15 @@ impl<'d> Interp<'d> {
         match owner {
             Owner::Def(d) => &self.d.defs[d].bodies[id],
             Owner::Pkg(p) => &self.d.packages[p].bodies[id],
+            Owner::Class(c) => &self.d.classes[c].bodies[id],
+        }
+    }
+
+    pub(crate) fn func_of(&self, owner: Owner, id: FuncId) -> &'d Func {
+        match owner {
+            Owner::Def(d) => &self.d.defs[d].funcs[id],
+            Owner::Pkg(p) => &self.d.packages[p].funcs[id],
+            Owner::Class(c) => &self.d.classes[c].funcs[id],
         }
     }
 
@@ -305,7 +314,7 @@ impl<'d> Interp<'d> {
         }
         let pkg = match owner {
             Owner::Pkg(p) => Some(p),
-            Owner::Def(_) => None,
+            Owner::Def(_) | Owner::Class(_) => None,
         };
         for (_, vd) in body.values.iter_enumerated() {
             let mut roots = Vec::new();
@@ -333,13 +342,14 @@ impl<'d> Interp<'d> {
                         Callee::Hier(path, f) => self
                             .walk(inst, path)
                             .map(|i| (Owner::Def(self.d.insts[i].def), i, *f)),
-                        Callee::Method(..) => None,
+                        Callee::Method(_, c, f) | Callee::Static(c, f) => {
+                            Some((Owner::Class(*c), inst, *f))
+                        }
+                        // Dispatch target unknown statically: reads through handles are not tracked.
+                        Callee::Virtual(..) => None,
                     };
                     if let Some((o, i, f)) = target {
-                        let func = match o {
-                            Owner::Def(d) => &self.d.defs[d].funcs[f],
-                            Owner::Pkg(p) => &self.d.packages[p].funcs[f],
-                        };
+                        let func = self.func_of(o, f);
                         let b = self.body_of(o, func.body);
                         self.collect_rw(o, i, b, reads, writes, seen);
                     }
@@ -886,7 +896,14 @@ impl<'d> Interp<'d> {
             Op::Agg { .. } => {
                 return Err("unsupported: queue / dynamic array / associative array".into());
             }
-            Op::New { .. } => return Err("unsupported: new (classes, dynamic arrays)".into()),
+            Op::New { ty, args } => {
+                if let Type::Class(c) = self.d.types.get(*ty) {
+                    self.new_object(tid, frames, vid, *c, args)?;
+                    return Ok(OpRes::Pushed);
+                }
+                let v = self.new_dynamic(&frames[top], *ty, args)?;
+                frames[top].vals[vid.index()] = v;
+            }
             Op::Dpi(..) => return Err("unsupported: DPI import call".into()),
             _ => {
                 let v = self.eval_pure(&frames[top].env(), vd)?;
@@ -986,6 +1003,7 @@ impl<'d> Interp<'d> {
         args: &[carc_ir::Arg],
     ) -> Res<()> {
         let top = frames.len() - 1;
+        let mut this: Option<Value> = None;
         let (owner, inst, fid) = match callee {
             Callee::Func(f) => (frames[top].owner, frames[top].inst, *f),
             Callee::Pkg(p, f) => (Owner::Pkg(*p), frames[top].inst, *f),
@@ -995,19 +1013,33 @@ impl<'d> Interp<'d> {
                     .ok_or("unresolvable hierarchical call")?;
                 (Owner::Def(self.d.insts[i].def), i, *f)
             }
-            Callee::Method(..) => return Err("unsupported: class method call".into()),
+            Callee::Method(h, c, f) => {
+                let hv = frames[top].vals[h.index()].clone();
+                Self::live_object(&hv)?;
+                this = Some(hv);
+                (Owner::Class(*c), frames[top].inst, *f)
+            }
+            Callee::Virtual(h, slot) => {
+                let hv = frames[top].vals[h.index()].clone();
+                let class = Self::live_object(&hv)?;
+                let (c, f) = *self.d.classes[class]
+                    .vtable
+                    .get(*slot as usize)
+                    .ok_or_else(|| format!("class {class} has no virtual slot {slot}"))?;
+                this = Some(hv);
+                (Owner::Class(c), frames[top].inst, f)
+            }
+            Callee::Static(c, f) => (Owner::Class(*c), frames[top].inst, *f),
         };
-        let func: &'d Func = match owner {
-            Owner::Def(d) => &self.d.defs[d].funcs[fid],
-            Owner::Pkg(p) => &self.d.packages[p].funcs[fid],
-        };
+        let func: &'d Func = self.func_of(owner, fid);
         let body = self.body_of(owner, func.body);
         let locals = match func.lifetime {
             Lifetime::Automatic => Rc::new(RefCell::new(self.local_defaults(body))),
             Lifetime::Static => {
                 let code = match owner {
-                    Owner::Def(d) => d.index() * 2,
-                    Owner::Pkg(p) => p.index() * 2 + 1,
+                    Owner::Def(d) => d.index() * 3,
+                    Owner::Pkg(p) => p.index() * 3 + 1,
+                    Owner::Class(c) => c.index() * 3 + 2,
                 };
                 let key = (inst.index(), code, fid.index());
                 if !self.statics.contains_key(&key) {
@@ -1017,11 +1049,19 @@ impl<'d> Interp<'d> {
                 self.statics[&key].clone()
             }
         };
+        let mut off = 0;
+        if let Some(h) = this {
+            let Some(&p0) = body.params.first() else {
+                return Err(format!("method {} has no `this` parameter", func.name));
+            };
+            locals.borrow_mut()[p0.index()] = h;
+            off = 1;
+        }
         let mut copyout = Vec::new();
         {
             let env = frames[top].env();
             for (k, a) in args.iter().enumerate() {
-                let Some(&param) = body.params.get(k) else {
+                let Some(&param) = body.params.get(k + off) else {
                     return Err(format!("call to {} passes too many arguments", func.name));
                 };
                 let pty = body.locals[param].ty;
@@ -1054,6 +1094,100 @@ impl<'d> Interp<'d> {
         let _ = tid;
         frames.push(f);
         Ok(())
+    }
+
+    /// The class of a non-null handle, or the null-dereference error.
+    pub(crate) fn live_object(v: &Value) -> Res<ClassId> {
+        match v {
+            Value::Handle(Some(o)) => Ok(o.class),
+            Value::Handle(None) => Err("null object dereference".into()),
+            other => Err(format!("expected a class handle, found {other:?}")),
+        }
+    }
+
+    /// `new` of a class: allocate, then run the constructor (pushed as a frame) with `this`.
+    fn new_object(
+        &mut self,
+        _tid: usize,
+        frames: &mut Vec<Frame<'d>>,
+        vid: ValueId,
+        c: ClassId,
+        args: &[ValueId],
+    ) -> Res<()> {
+        let top = frames.len() - 1;
+        let fields: Vec<Value> = self
+            .d
+            .class_fields(c)
+            .iter()
+            .map(|(_, t)| default_value(&self.d.types, *t, self.opts.x_initial))
+            .collect();
+        let obj = Value::Handle(Some(Rc::new(Object {
+            class: c,
+            fields: Rc::new(RefCell::new(fields)),
+        })));
+        frames[top].vals[vid.index()] = obj.clone();
+        // The constructor: this class's, else the nearest base class's that takes no arguments.
+        let mut k = Some(c);
+        let mut found = None;
+        while let Some(cc) = k {
+            if let Some(f) = self.d.classes[cc].ctor {
+                found = Some((cc, f));
+                break;
+            }
+            k = self.d.classes[cc].base;
+        }
+        let Some((cc, f)) = found else {
+            return if args.is_empty() {
+                Ok(())
+            } else {
+                Err(format!("class {c} has no constructor taking arguments"))
+            };
+        };
+        let owner = Owner::Class(cc);
+        let func = self.func_of(owner, f);
+        let body = self.body_of(owner, func.body);
+        if body.params.len() != args.len() + 1 {
+            return Err(format!(
+                "constructor of {c} takes {} arguments, {} given",
+                body.params.len().saturating_sub(1),
+                args.len()
+            ));
+        }
+        let locals = Rc::new(RefCell::new(self.local_defaults(body)));
+        {
+            let mut l = locals.borrow_mut();
+            l[body.params[0].index()] = obj;
+            for (k, a) in args.iter().enumerate() {
+                let p = body.params[k + 1];
+                l[p.index()] = coerce(
+                    &self.d.types,
+                    body.locals[p].ty,
+                    frames[top].vals[a.index()].clone(),
+                );
+            }
+        }
+        let mut fr = self.fresh_frame_with(owner, frames[top].inst, body, locals);
+        fr.func = Some((owner, f));
+        frames.push(fr);
+        Ok(())
+    }
+
+    /// `new[n]` / `new[n](src)` of a dynamic array.
+    fn new_dynamic(&self, fr: &Frame<'d>, ty: TypeId, args: &[ValueId]) -> Res<Value> {
+        let Type::Dynamic { elem } = self.d.types.get(ty) else {
+            return Err(format!("`new` of a non-class, non-dynamic-array type {ty}"));
+        };
+        let n = match args.first() {
+            Some(a) => fr.vals[a.index()].bits()?.to_i64(true).unwrap_or(0).max(0) as usize,
+            None => 0,
+        };
+        let mut v = vec![default_value(&self.d.types, *elem, self.opts.x_initial); n];
+        if let Some(Value::Array(src)) = args.get(1).map(|a| &fr.vals[a.index()]) {
+            for (d, s) in v.iter_mut().zip(src) {
+                *d = s.clone();
+            }
+        }
+        Ok(Value::Array(v))
     }
 
     fn fresh_frame_with(
@@ -1092,6 +1226,7 @@ impl<'d> Interp<'d> {
 
     fn run_inner(&mut self) -> Res<()> {
         self.init_vars()?;
+        self.init_class_statics()?;
         self.spawn_all()?;
         loop {
             self.settle()?;
@@ -1119,6 +1254,20 @@ impl<'d> Interp<'d> {
             }
         }
         self.run_finals()
+    }
+
+    fn init_class_statics(&mut self) -> Res<()> {
+        let d = self.d;
+        for (cid, c) in d.classes.iter_enumerated() {
+            for (i, b) in &c.static_inits {
+                let inst = d.tops.first().copied().ok_or("design has no top")?;
+                let val = self.run_sync(Owner::Class(cid), inst, &c.bodies[*b])?;
+                let ty = c.statics[*i as usize].1;
+                self.class_statics[cid.index()].borrow_mut()[*i as usize] =
+                    coerce(&d.types, ty, val);
+            }
+        }
+        Ok(())
     }
 
     fn init_vars(&mut self) -> Res<()> {

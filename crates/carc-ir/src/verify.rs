@@ -51,6 +51,38 @@ pub fn verify(d: &Design) -> Result<(), Vec<String>> {
         };
         sc.verify(&mut errs);
     }
+    let no_vars = IndexVec::new();
+    for (id, c) in d.classes.iter_enumerated() {
+        if let Some(b) = c.base
+            && (!d.classes.contains(b) || d.class_derives(b, id))
+        {
+            errs.push(format!("{id}: base class {b} is missing or cyclic"));
+        }
+        for (i, (k, f)) in c.vtable.iter().enumerate() {
+            if d.classes.get(*k).is_none_or(|k| !k.funcs.contains(*f)) {
+                errs.push(format!("{id}: vtable slot {i} names a missing method"));
+            }
+        }
+        if let Some(k) = c.ctor
+            && !c.funcs.contains(k)
+        {
+            errs.push(format!("{id}: constructor {k} does not exist"));
+        }
+        for (i, b) in &c.static_inits {
+            if *i as usize >= c.statics.len() || !c.bodies.contains(*b) {
+                errs.push(format!("{id}: bad static initialiser for static#{i}"));
+            }
+        }
+        let sc = Scope {
+            d,
+            name: format!("{id} ({})", c.name),
+            vars: &no_vars,
+            funcs: &c.funcs,
+            bodies: &c.bodies,
+            def: None,
+        };
+        sc.verify(&mut errs);
+    }
     for (id, inst) in d.insts.iter_enumerated() {
         if !d.defs.contains(inst.def) {
             errs.push(format!("{id}: definition {} does not exist", inst.def));
@@ -183,7 +215,26 @@ impl Scope<'_> {
                     None => Err("hierarchical path does not resolve".to_string()),
                 }
             }
-            Place::ClassField(..) => Ok(PTy::Unknown),
+            Place::ClassField(h, f) => {
+                let ty = body.and_then(|b| b.values.get(*h)).map(|v| v.ty);
+                match ty.map(|t| types.get(t)) {
+                    Some(Type::Class(c)) if self.d.classes.contains(*c) => self
+                        .d
+                        .class_fields(*c)
+                        .get(f.index())
+                        .map(|(_, t)| PTy::Ty(*t))
+                        .ok_or_else(|| format!("class {c} has no field {f}")),
+                    Some(other) => Err(format!("class field of a non-class handle ({other:?})")),
+                    None => Ok(PTy::Unknown),
+                }
+            }
+            Place::ClassStatic(c, i) => self
+                .d
+                .classes
+                .get(*c)
+                .and_then(|c| c.statics.get(*i as usize))
+                .map(|(_, t)| PTy::Ty(*t))
+                .ok_or_else(|| format!("class {c} has no static #{i}")),
             Place::Index(b, i) => {
                 let _ = i;
                 let bt = self.place_ty(body, b)?;
@@ -769,6 +820,46 @@ impl Scope<'_> {
                 }
             }
             Op::Call { callee, args } => {
+                let class_target = match callee {
+                    Callee::Method(_, c, f) | Callee::Static(c, f) => Some((*c, *f)),
+                    Callee::Virtual(h, slot) => {
+                        match body.values.get(*h).map(|v| types.get(v.ty)) {
+                            Some(Type::Class(c)) => self
+                                .d
+                                .classes
+                                .get(*c)
+                                .and_then(|k| k.vtable.get(*slot as usize))
+                                .copied(),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
+                if matches!(callee, Callee::Virtual(..)) && class_target.is_none() {
+                    e("virtual call: receiver is not a class handle with that vtable slot".into());
+                }
+                if let Some((c, f)) = class_target {
+                    match self
+                        .d
+                        .classes
+                        .get(c)
+                        .and_then(|k| k.funcs.get(f).map(|ff| (k, ff)))
+                    {
+                        None => e("callee does not exist".into()),
+                        Some((k, ff)) => {
+                            let this = usize::from(!matches!(callee, Callee::Static(..)));
+                            if let Some(fb) = k.bodies.get(ff.body)
+                                && fb.params.len() != args.len() + this
+                            {
+                                e(format!(
+                                    "call passes {} arguments (plus this), callee takes {}",
+                                    args.len(),
+                                    fb.params.len()
+                                ));
+                            }
+                        }
+                    }
+                }
                 let f = match callee {
                     Callee::Func(f) => self.funcs.get(*f),
                     Callee::Pkg(p, f) => self.d.packages.get(*p).and_then(|p| p.funcs.get(*f)),

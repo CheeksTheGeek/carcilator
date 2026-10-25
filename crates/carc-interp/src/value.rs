@@ -2,7 +2,7 @@
 //! Runtime values and storage locations.
 
 use crate::bitvec::{Bit, BitVec};
-use carc_ir::{Const, Type, TypeId, TypeTable};
+use carc_ir::{ClassId, Const, Type, TypeId, TypeTable};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -21,6 +21,27 @@ pub enum Value {
     Event { count: u64, time: u64 },
     /// Unpacked array or unpacked struct members.
     Array(Vec<Value>),
+    /// A class handle (`None` is `null`). Reference counted: the object lives while any handle does.
+    Handle(Option<Rc<Object>>),
+}
+
+/// A class instance. The field storage is shared with `Loc` roots so that places inside the object
+/// resolve like any local storage.
+pub struct Object {
+    pub class: ClassId,
+    pub fields: Rc<RefCell<Vec<Value>>>,
+}
+
+impl PartialEq for Object {
+    fn eq(&self, o: &Object) -> bool {
+        Rc::ptr_eq(&self.fields, &o.fields)
+    }
+}
+
+impl std::fmt::Debug for Object {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "object({})", self.class)
+    }
 }
 
 impl Value {
@@ -105,6 +126,7 @@ pub fn default_value(types: &TypeTable, ty: TypeId, xi: XInitial) -> Value {
                 .collect(),
         ),
         Type::Dynamic { .. } | Type::Queue { .. } | Type::Assoc { .. } => Value::Array(Vec::new()),
+        Type::Class(_) | Type::Null => Value::Handle(None),
         _ => Value::Void,
     }
 }
@@ -120,7 +142,7 @@ pub fn from_const(c: &Const) -> Value {
         Const::Bits(b) => Value::Bits(BitVec::from_const(b)),
         Const::Real(r) => Value::Real(*r),
         Const::Str(s) => Value::Str(s.as_bytes().to_vec()),
-        Const::Null => Value::Void,
+        Const::Null => Value::Handle(None),
         Const::Aggregate(v) => Value::Array(v.iter().map(from_const).collect()),
     }
 }
@@ -177,6 +199,7 @@ pub fn get_steps(v: &Value, steps: &[Step]) -> Option<Value> {
         return Some(v.clone());
     };
     match (s, v) {
+        (Step::Elem(i), Value::Handle(Some(o))) => get_steps(o.fields.borrow().get(*i)?, rest),
         (Step::Elem(i), Value::Array(a)) => get_steps(a.get(*i)?, rest),
         (Step::Bits(l, w), Value::Bits(b)) => {
             let sel = Value::Bits(b.sel(*l, *w));
@@ -193,6 +216,11 @@ pub fn set_steps(v: &mut Value, steps: &[Step], new: Value) {
         return;
     };
     match (s, v) {
+        (Step::Elem(i), Value::Handle(Some(o))) => {
+            if let Some(e) = o.fields.borrow_mut().get_mut(*i) {
+                set_steps(e, rest, new);
+            }
+        }
         (Step::Elem(i), Value::Array(a)) => {
             if let Some(e) = a.get_mut(*i) {
                 set_steps(e, rest, new);

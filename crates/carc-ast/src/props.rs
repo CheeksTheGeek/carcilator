@@ -71,6 +71,22 @@ impl Ast {
         None
     }
 
+    /// `AstNode::hasDType()`.
+    pub fn has_dtype(&self, id: NodeId) -> bool {
+        crate::dump::has_dtype(self.kind(id))
+    }
+
+    /// `AstNodeDType::isFourstate()` (V3AstNodes.cpp:2796; the struct/union override).
+    pub fn is_fourstate_dtype(&self, dtypep: NodeId) -> bool {
+        match self.kind(dtypep) {
+            NodeKind::StructDType => self.struct_d_type_data(dtypep).is_fourstate,
+            NodeKind::UnionDType => self.union_d_type_data(dtypep).is_fourstate,
+            _ => self
+                .basicp(dtypep)
+                .is_some_and(|b| self.basic_d_type_data(b).keyword.is_fourstate()),
+        }
+    }
+
     /// `AstNode::width()`: own width for a data type, else `dtypep()->width()`.
     pub fn width(&self, id: NodeId) -> i32 {
         if let Some((w, ..)) = self.dtype_info_of(id) {

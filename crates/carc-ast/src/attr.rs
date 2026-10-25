@@ -9,8 +9,9 @@
 #![allow(missing_docs)]
 
 use crate::data::{
-    VAccess, VAlwaysKwd, VBranchPred, VCaseType, VDirection, VEdgeType, VLifetime, VRandAttr,
-    VSigning, VVarType,
+    VAccess, VAlwaysKwd, VBaseOverride, VBoolOrUnknown, VBranchPred, VCStmtType, VCaseType,
+    VDirection, VDisplayType, VEdgeType, VFwdType, VLifetime, VOptionBool, VRandAttr, VSigning,
+    VSystemCSectionType, VVarType,
 };
 
 macro_rules! ordinals {
@@ -23,6 +24,11 @@ macro_rules! ordinals {
                     $($v => $ascii,)+
                     _ => "%E-bad",
                 }
+            }
+            /// Inverse of `ascii()` (first enumerator with that text).
+            pub fn from_ascii(s: &str) -> Option<$ty> {
+                $(if s == $ascii { return Some($ty($v)); })+
+                None
             }
         }
     };
@@ -96,6 +102,75 @@ impl VSigning {
         }
     }
 }
+// V3AstAttr.h:792 (default is UNKNOWN)
+ordinals!(VBoolOrUnknown { FALSE = 0 => "FALSE", TRUE = 1 => "TRUE", UNKNOWN = 2 => "UNK" });
+impl VBoolOrUnknown {
+    pub fn is_known(self) -> bool {
+        self.0 != 2
+    }
+    pub fn true_known(self) -> bool {
+        self.0 == 1
+    }
+}
+// V3Options.h:37
+ordinals!(VOptionBool {
+    DEFAULT_FALSE = 0 => "DEFAULT_FALSE", DEFAULT_TRUE = 1 => "DEFAULT_TRUE",
+    TRUE = 2 => "OPT_TRUE", FALSE = 3 => "OPT_FALSE"
+});
+// V3AstAttr.h:1538
+ordinals!(VDisplayType {
+    DISPLAY = 0 => "display", WRITE = 1 => "write", MONITOR = 2 => "monitor", STROBE = 3 => "strobe",
+    INFO = 4 => "info", ERROR = 5 => "error", WARNING = 6 => "warning", FATAL = 7 => "fatal"
+});
+// V3AstAttr.h:1801
+ordinals!(VFwdType {
+    NONE = 0 => "none", ENUM = 1 => "enum", STRUCT = 2 => "struct", UNION = 3 => "union",
+    CLASS = 4 => "class", INTERFACE_CLASS = 5 => "interface class",
+    GENERIC_INTERFACE = 6 => "generic interface"
+});
+// V3AstAttr.h:2237
+ordinals!(VSystemCSectionType {
+    CTOR = 0 => "`systemc_ctor", DTOR = 1 => "`systemc_dtor", HDR = 2 => "`systemc_header",
+    HDR_POST = 3 => "`systemc_header_post", IMP = 4 => "`systemc_implementation",
+    IMP_HDR = 5 => "`systemc_imp_header", INT = 6 => "`systemc_interface"
+});
+// V3AstAttr.h:1212
+ordinals!(VCStmtType { NONE = 0 => "none", CTOR_VAR_RESET_CALL = 1 => "ctor_var_reset_call" });
+// V3AstAttr.h:445: bit set, 1 = extends, 2 = final, 4 = initial
+impl VBaseOverride {
+    pub const EXTENDS: u32 = 1;
+    pub const FINAL: u32 = 2;
+    pub const INITIAL: u32 = 4;
+    pub fn is_any(self) -> bool {
+        self.0 != 0
+    }
+    /// `ascii()`: space-joined, `initial extends final` order.
+    pub fn ascii(self) -> String {
+        let mut v = Vec::new();
+        if self.0 & Self::INITIAL != 0 {
+            v.push("initial");
+        }
+        if self.0 & Self::EXTENDS != 0 {
+            v.push("extends");
+        }
+        if self.0 & Self::FINAL != 0 {
+            v.push("final");
+        }
+        v.join(" ")
+    }
+    pub fn from_ascii(s: &str) -> Option<VBaseOverride> {
+        let mut b = 0;
+        for w in s.split(' ') {
+            b |= match w {
+                "initial" => Self::INITIAL,
+                "extends" => Self::EXTENDS,
+                "final" => Self::FINAL,
+                _ => return None,
+            };
+        }
+        Some(VBaseOverride(b))
+    }
+}
 // V3AstAttr.h:2379
 ordinals!(VVarType {
     UNKNOWN = 0 => "?", GPARAM = 1 => "GPARAM", LPARAM = 2 => "LPARAM", SPECPARAM = 3 => "SPECPARAM",
@@ -129,6 +204,17 @@ impl VTimescale {
     }
     pub fn is_none(self) -> bool {
         self == VTimescale::NONE
+    }
+    /// Inverse of `ascii()`.
+    pub fn from_ascii(s: &str) -> Option<VTimescale> {
+        const NAMES: [&str; 19] = [
+            "100s", "10s", "1s", "100ms", "10ms", "1ms", "100us", "10us", "1us", "100ns", "10ns",
+            "1ns", "100ps", "10ps", "1ps", "100fs", "10fs", "1fs", "NONE",
+        ];
+        NAMES
+            .iter()
+            .position(|n| *n == s)
+            .map(|i| VTimescale(i as u32))
     }
 }
 
@@ -202,6 +288,11 @@ macro_rules! kwds {
             $(pub const $name: VBasicDTypeKwd = VBasicDTypeKwd($v);)+
             /// Number of enumerators (`_ENUM_MAX`).
             pub const ENUM_MAX: usize = 32;
+            /// Inverse of `ascii()`.
+            pub fn from_ascii(s: &str) -> Option<VBasicDTypeKwd> {
+                $(if s == $ascii { return Some(VBasicDTypeKwd($v)); })+
+                None
+            }
             /// V3AstAttr.h:550 `ascii()`.
             pub fn ascii(self) -> &'static str {
                 match self.0 {
@@ -312,4 +403,198 @@ pub struct VBasicTypeKey {
     pub numeric: VSigning,
     pub keyword: VBasicDTypeKwd,
     pub nrange: VNumRange,
+}
+// V3AstAttr.h FOR_EACH_CMETHOD (ordinal order); ascii() is the method name, not unique
+const CMETHOD_NAMES: &[&str] = &[
+    "_none",
+    "at",
+    "atBack",
+    "atWrite",
+    "find",
+    "find_first",
+    "find_first_index",
+    "find_index",
+    "find_last",
+    "find_last_index",
+    "first",
+    "inside",
+    "last",
+    "map",
+    "max",
+    "min",
+    "next",
+    "pop_back",
+    "pop_front",
+    "prev",
+    "push_back",
+    "push_front",
+    "reverse",
+    "rsort",
+    "r_and",
+    "r_or",
+    "r_product",
+    "r_sum",
+    "r_xor",
+    "shuffle",
+    "slice",
+    "sort",
+    "unique",
+    "unique_index",
+    "clear",
+    "erase",
+    "exists",
+    "first",
+    "next",
+    "size",
+    "set_randmode",
+    "addArrayNamer",
+    "addBin",
+    "addCoverpoint",
+    "addCross",
+    "addCrossDyn",
+    "addNumberedNamer",
+    "addSingleNamer",
+    "attach",
+    "clearHitList",
+    "coverage",
+    "withBegin",
+    "withEnd",
+    "withTest",
+    "withValue",
+    "withValueW",
+    "finalizeBins",
+    "incrementBin",
+    "init",
+    "p",
+    "lendWeight",
+    "recordHit",
+    "registerBins",
+    "sample",
+    "sample",
+    "selectAll",
+    "selectAnd",
+    "selectBin",
+    "selectDim",
+    "selectDimEnd",
+    "selectOr",
+    "selectRange",
+    "selectRangeW",
+    "sizedEnd",
+    "sizedFinish",
+    "sizedFirst",
+    "sizedRange",
+    "sizedRangeW",
+    "sizedSample",
+    "sizedSampleW",
+    "typeCoverage",
+    "typeWeight",
+    "valueExcluded",
+    "valueExcludedW",
+    "valueFinalize",
+    "valuePatterns",
+    "valueRanges",
+    "valueRelease",
+    "valueRuns",
+    "valueTransitions",
+    "valueType",
+    "weight",
+    "withBegin",
+    "withFinish",
+    "withHi",
+    "withHiW",
+    "withLo",
+    "withLoW",
+    "withNext",
+    "withRun",
+    "withRunW",
+    "atWriteAppend",
+    "atWriteAppendBack",
+    "clear",
+    "erase",
+    "insert",
+    "pop",
+    "pop_front",
+    "push",
+    "push_front",
+    "renew",
+    "renew_copy",
+    "resize",
+    "size",
+    "slice",
+    "sliceAssign",
+    "sliceAssignBackBack",
+    "sliceAssignFrontBack",
+    "sliceBackBack",
+    "sliceFrontBack",
+    "clearFired",
+    "clearTriggered",
+    "fire",
+    "isFired",
+    "isTriggered",
+    "addForce",
+    "read",
+    "readIndex",
+    "readSel",
+    "release",
+    "touch",
+    "done",
+    "init",
+    "join",
+    "onKill",
+    "commit",
+    "enqueue",
+    "basicStdRandomization",
+    "clearConstraints",
+    "clearAll",
+    "disable_soft",
+    "hard",
+    "soft",
+    "rand_unique",
+    "markRandc",
+    "solveBefore",
+    "pin_var",
+    "update_var",
+    "write_var",
+    "set_var_disabled",
+    "clear_var_disabled",
+    "mark_var_static",
+    "set_static_randmode",
+    "__Vm_rng.get_randstate",
+    "__Vm_rng.set_randstate",
+    "anyTriggered",
+    "awaitingCurrentTime",
+    "awaitingZeroDelay",
+    "ready",
+    "moveToResumeQueue",
+    "delay",
+    "doPostUpdates",
+    "evaluate",
+    "evaluation",
+    "postUpdate",
+    "resume",
+    "resumeZeroDelay",
+    "resumption",
+    "trigger",
+    "waitForever",
+    "assign",
+    "fill",
+    "neq",
+];
+
+impl crate::data::VCMethod {
+    /// V3AstAttr.h `VCMethod::ascii()`.
+    pub fn ascii(self) -> &'static str {
+        CMETHOD_NAMES
+            .get(self.0 as usize)
+            .copied()
+            .unwrap_or("_ENUM_MAX")
+    }
+    /// First enumerator whose `ascii()` is `s` (several enumerators share a name; which of
+    /// them a dump meant is not recoverable).
+    pub fn from_ascii(s: &str) -> Option<crate::data::VCMethod> {
+        CMETHOD_NAMES
+            .iter()
+            .position(|n| *n == s)
+            .map(|i| crate::data::VCMethod(i as u32))
+    }
 }

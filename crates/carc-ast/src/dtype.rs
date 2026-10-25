@@ -5,13 +5,11 @@
 use crate::{Ast, NodeId, NodeKind, VBasicDTypeKwd, VBasicTypeKey, VNumRange, VSigning};
 use carc_util::FileLineId;
 
-/// Handle to the `TypeTable` node plus the `m_basicps[]` cache that Verilator keeps
-/// inside the C++ class (not part of the node payload here).
+/// Handle to the `TypeTable` node (the `m_basicps[]` cache lives in its payload).
 #[derive(Clone, Debug)]
 pub struct DTypeTable {
     /// The `TypeTable` node.
     pub typetable: NodeId,
-    basicps: [Option<NodeId>; VBasicDTypeKwd::ENUM_MAX],
 }
 
 impl Ast {
@@ -115,10 +113,7 @@ impl Ast {
 impl DTypeTable {
     /// Wrap an existing `TypeTable` node (empty cache).
     pub fn new(typetable: NodeId) -> DTypeTable {
-        DTypeTable {
-            typetable,
-            basicps: [None; VBasicDTypeKwd::ENUM_MAX],
-        }
+        DTypeTable { typetable }
     }
 
     /// `addTypesp`
@@ -158,13 +153,15 @@ impl DTypeTable {
 
     /// `findBasicDType(fl, kwd)` (V3AstNodes.cpp:4128).
     pub fn find_basic(&mut self, ast: &mut Ast, fl: FileLineId, kwd: VBasicDTypeKwd) -> NodeId {
-        if let Some(p) = self.basicps[kwd.0 as usize] {
+        if let Some(&p) = ast.type_table_data(self.typetable).basicps.get(&kwd) {
             return p;
         }
         let tmp = ast.new_basic_dtype(fl, kwd, VSigning::NOSIGN, 0, -1);
         let found = self.find_create_same(ast, tmp);
         ast.delete_tree(tmp);
-        self.basicps[kwd.0 as usize] = Some(found);
+        ast.type_table_data_mut(self.typetable)
+            .basicps
+            .insert(kwd, found);
         found
     }
 
@@ -226,7 +223,7 @@ impl DTypeTable {
 
     /// `clearCache` (V3AstNodes.cpp:4098): forget the maps and clear `generic` flags.
     pub fn clear_cache(&mut self, ast: &mut Ast) {
-        self.basicps = [None; VBasicDTypeKwd::ENUM_MAX];
+        ast.type_table_data_mut(self.typetable).basicps.clear();
         ast.type_table_data_mut(self.typetable).detailed_map.clear();
         let mut cur = ast.op1p(self.typetable);
         while let Some(n) = cur {

@@ -1,0 +1,182 @@
+Verilator Tree Dump (format 0x3900) from <e1933> to <e1933>
+     NETLIST (B) {a0aa}  $root [1ps/1ps]
+    1: MODULE (RM) {e1ai}  alu  L1 D2 [1ps]
+    1:1: VAR (TM) {e1ay} @dt=0@  clk INPUT [VSTATICI]  PORT
+    1:1:1: BASICDTYPE (UM) {e1as} @dt=this@(w1)  logic kwd=logic
+    1:1: VAR (WM) {e1bv} @dt=0@  op INPUT [VSTATICI]  PORT
+    1:1:1: BASICDTYPE (XM) {e1bj} @dt=this@(w1)  logic kwd=logic
+    1:1:1:1: RANGE (YM) {e1bp}
+    1:1:1:1:1: CONST (ZM) {e1bq} @dt=(IE)@(G/swu32/2)  ?32?sh2
+    1:1:1:1:2: CONST (AN) {e1bs} @dt=(V)@(G/swu32/1)  ?32?sh0
+    1:1: VAR (CN) {e1ct} @dt=0@  a INPUT [VSTATICI]  PORT
+    1:1:1: BASICDTYPE (DN) {e1cf} @dt=this@(w1)  logic kwd=logic
+    1:1:1:1: RANGE (EN) {e1cl}
+    1:1:1:1:1: CONST (FN) {e1cm} @dt=(GN)@(G/swu32/7)  ?32?sh7f
+    1:1:1:1:2: CONST (HN) {e1cq} @dt=(V)@(G/swu32/1)  ?32?sh0
+    1:1: VAR (JN) {e1dq} @dt=0@  b INPUT [VSTATICI]  PORT
+    1:1:1: BASICDTYPE (KN) {e1dc} @dt=this@(w1)  logic kwd=logic
+    1:1:1:1: RANGE (LN) {e1di}
+    1:1:1:1:1: CONST (MN) {e1dj} @dt=(GN)@(G/swu32/7)  ?32?sh7f
+    1:1:1:1:2: CONST (NN) {e1dn} @dt=(V)@(G/swu32/1)  ?32?sh0
+    1:1: VAR (PN) {e2bm} @dt=0@  sa INPUT [VSTATICI]  PORT
+    1:1:1: BASICDTYPE (QN) {e2as} @dt=this@(sw1)  logic kwd=logic
+    1:1:1:1: RANGE (RN) {e2bf}
+    1:1:1:1:1: CONST (SN) {e2bg} @dt=(GN)@(G/swu32/7)  ?32?sh45
+    1:1:1:1:2: CONST (TN) {e2bj} @dt=(V)@(G/swu32/1)  ?32?sh0
+    1:1: VAR (VN) {e2cq} @dt=0@  sb INPUT [VSTATICI]  PORT
+    1:1:1: BASICDTYPE (WN) {e2bw} @dt=this@(sw1)  logic kwd=logic
+    1:1:1:1: RANGE (XN) {e2cj}
+    1:1:1:1:1: CONST (YN) {e2ck} @dt=(GN)@(G/swu32/7)  ?32?sh45
+    1:1:1:1:2: CONST (ZN) {e2cn} @dt=(V)@(G/swu32/1)  ?32?sh0
+    1:1: VAR (BO) {e3bh} @dt=0@  y OUTPUT [VSTATICI]  PORT
+    1:1:1: BASICDTYPE (CO) {e3at} @dt=this@(w1)  logic kwd=logic
+    1:1:1:1: RANGE (DO) {e3az}
+    1:1:1:1:1: CONST (EO) {e3ba} @dt=(GN)@(G/swu32/7)  ?32?sh7f
+    1:1:1:1:2: CONST (FO) {e3be} @dt=(V)@(G/swu32/1)  ?32?sh0
+    1:1: VAR (HO) {e3cl} @dt=0@  sy OUTPUT [VSTATICI]  PORT
+    1:1:1: BASICDTYPE (IO) {e3br} @dt=this@(sw1)  logic kwd=logic
+    1:1:1:1: RANGE (JO) {e3ce}
+    1:1:1:1:1: CONST (KO) {e3cf} @dt=(GN)@(G/swu32/7)  ?32?sh45
+    1:1:1:1:2: CONST (LO) {e3ci} @dt=(V)@(G/swu32/1)  ?32?sh0
+    1:1: VAR (NO) {e3dc} @dt=0@  z OUTPUT [VSTATICI]  PORT
+    1:1:1: BASICDTYPE (OO) {e3cw} @dt=this@(w1)  logic kwd=logic
+    1:1: VAR (PO) {e4ar} @dt=0@  r [VSTATICI]  VAR
+    1:1:1: BASICDTYPE (QO) {e4ad} @dt=this@(w1)  logic kwd=logic
+    1:1:1:1: RANGE (RO) {e4aj}
+    1:1:1:1:1: CONST (SO) {e4ak} @dt=(GN)@(G/swu32/7)  ?32?sh7f
+    1:1:1:1:2: CONST (TO) {e4ao} @dt=(V)@(G/swu32/1)  ?32?sh0
+    1:1: VAR (UO) {e5ax} @dt=0@  sr [VSTATICI]  VAR
+    1:1:1: BASICDTYPE (VO) {e5ad} @dt=this@(sw1)  logic kwd=logic
+    1:1:1:1: RANGE (WO) {e5aq}
+    1:1:1:1:1: CONST (XO) {e5ar} @dt=(GN)@(G/swu32/7)  ?32?sh45
+    1:1:1:1:2: CONST (YO) {e5au} @dt=(V)@(G/swu32/1)  ?32?sh0
+    1:1: ALWAYS (ZO) {e6ad} [always_comb]
+    1:1:2: BEGIN (AP) {e6ap} [UNNAMED]
+    1:1:2:2: CASE (BP) {e7af} [CASE]
+    1:1:2:2:1: VARREF (NC) {e7al} @dt=0@  op [RV] <- VAR (WM) {e1bv} @dt=0@  op INPUT [VSTATICI]  PORT
+    1:1:2:2:2: CASEITEM (DP) {e8al}
+    1:1:2:2:2:1: CONST (EP) {e8ah} @dt=(FP)@(G/w3)  3'h0
+    1:1:2:2:2:2: ASSIGN (GP) {e8ap} @dt=0@
+    1:1:2:2:2:2:1: ADD (HP) {e8at} @dt=0@
+    1:1:2:2:2:2:1:1: VARREF (JC) {e8ar} @dt=0@  a [RV] <- VAR (CN) {e1ct} @dt=0@  a INPUT [VSTATICI]  PORT
+    1:1:2:2:2:2:1:2: VARREF (LB) {e8av} @dt=0@  b [RV] <- VAR (JN) {e1dq} @dt=0@  b INPUT [VSTATICI]  PORT
+    1:1:2:2:2:2:2: VARREF (HB) {e8an} @dt=0@  r [RV] <- VAR (PO) {e4ar} @dt=0@  r [VSTATICI]  VAR
+    1:1:2:2:2: CASEITEM (LP) {e9al}
+    1:1:2:2:2:1: CONST (MP) {e9ah} @dt=(FP)@(G/w3)  3'h1
+    1:1:2:2:2:2: ASSIGN (NP) {e9ap} @dt=0@
+    1:1:2:2:2:2:1: SUB (OP) {e9at} @dt=0@
+    1:1:2:2:2:2:1:1: VARREF (O) {e9ar} @dt=0@  a [RV] <- VAR (CN) {e1ct} @dt=0@  a INPUT [VSTATICI]  PORT
+    1:1:2:2:2:2:1:2: VARREF (CT) {e9av} @dt=0@  b [RV] <- VAR (JN) {e1dq} @dt=0@  b INPUT [VSTATICI]  PORT
+    1:1:2:2:2:2:2: VARREF (YD) {e9an} @dt=0@  r [RV] <- VAR (PO) {e4ar} @dt=0@  r [VSTATICI]  VAR
+    1:1:2:2:2: CASEITEM (SP) {e10al}
+    1:1:2:2:2:1: CONST (TP) {e10ah} @dt=(FP)@(G/w3)  3'h2
+    1:1:2:2:2:2: ASSIGN (UP) {e10ap} @dt=0@
+    1:1:2:2:2:2:1: AND (VP) {e10at} @dt=0@
+    1:1:2:2:2:2:1:1: VARREF (ZI) {e10ar} @dt=0@  a [RV] <- VAR (CN) {e1ct} @dt=0@  a INPUT [VSTATICI]  PORT
+    1:1:2:2:2:2:1:2: VARREF (ZJ) {e10av} @dt=0@  b [RV] <- VAR (JN) {e1dq} @dt=0@  b INPUT [VSTATICI]  PORT
+    1:1:2:2:2:2:2: VARREF (PK) {e10an} @dt=0@  r [RV] <- VAR (PO) {e4ar} @dt=0@  r [VSTATICI]  VAR
+    1:1:2:2:2: CASEITEM (ZP) {e11al}
+    1:1:2:2:2:1: CONST (AQ) {e11ah} @dt=(FP)@(G/w3)  3'h3
+    1:1:2:2:2:2: ASSIGN (BQ) {e11ap} @dt=0@
+    1:1:2:2:2:2:1: XOR (CQ) {e11at} @dt=0@
+    1:1:2:2:2:2:1:1: VARREF (FL) {e11ar} @dt=0@  a [RV] <- VAR (CN) {e1ct} @dt=0@  a INPUT [VSTATICI]  PORT
+    1:1:2:2:2:2:1:2: REPLICATE (EQ) {e11av} @dt=(FQ)@(G/w0)
+    1:1:2:2:2:2:1:2:1: CONCAT (GQ) {e11bd} @dt=0@
+    1:1:2:2:2:2:1:2:1:1: SELEXTRACT (HQ) {e11ax} @dt=0@
+    1:1:2:2:2:2:1:2:1:1:1: VARREF (XL) {e11aw} @dt=0@  b [RV] <- VAR (JN) {e1dq} @dt=0@  b INPUT [VSTATICI]  PORT
+    1:1:2:2:2:2:1:2:1:1:2: CONST (JQ) {e11ay} @dt=(KQ)@(G/swu32/6)  ?32?sh3f
+    1:1:2:2:2:2:1:2:1:1:3: CONST (LQ) {e11bb} @dt=(V)@(G/swu32/1)  ?32?sh0
+    1:1:2:2:2:2:1:2:1:2: SELEXTRACT (MQ) {e11bg} @dt=0@
+    1:1:2:2:2:2:1:2:1:2:1: VARREF (JM) {e11bf} @dt=0@  b [RV] <- VAR (JN) {e1dq} @dt=0@  b INPUT [VSTATICI]  PORT
+    1:1:2:2:2:2:1:2:1:2:2: CONST (OQ) {e11bh} @dt=(GN)@(G/swu32/7)  ?32?sh7f
+    1:1:2:2:2:2:1:2:1:2:3: CONST (PQ) {e11bl} @dt=(GN)@(G/swu32/7)  ?32?sh40
+    1:1:2:2:2:2:1:2:2: CONST (QQ) {e11av} @dt=(RQ)@(G/w32)  32'h1
+    1:1:2:2:2:2:2: VARREF (MC) {e11an} @dt=0@  r [RV] <- VAR (PO) {e4ar} @dt=0@  r [VSTATICI]  VAR
+    1:1:2:2:2: CASEITEM (TQ) {e12al}
+    1:1:2:2:2:1: CONST (UQ) {e12ah} @dt=(FP)@(G/w3)  3'h4
+    1:1:2:2:2:2: ASSIGN (VQ) {e12ap} @dt=0@
+    1:1:2:2:2:2:1: SHIFTL (WQ) {e12at} @dt=0@
+    1:1:2:2:2:2:1:1: VARREF (DT) {e12ar} @dt=0@  a [RV] <- VAR (CN) {e1ct} @dt=0@  a INPUT [VSTATICI]  PORT
+    1:1:2:2:2:2:1:2: SELEXTRACT (YQ) {e12ax} @dt=0@
+    1:1:2:2:2:2:1:2:1: VARREF (CF) {e12aw} @dt=0@  b [RV] <- VAR (JN) {e1dq} @dt=0@  b INPUT [VSTATICI]  PORT
+    1:1:2:2:2:2:1:2:2: CONST (AR) {e12ay} @dt=(NE)@(G/swu32/3)  ?32?sh6
+    1:1:2:2:2:2:1:2:3: CONST (BR) {e12ba} @dt=(V)@(G/swu32/1)  ?32?sh0
+    1:1:2:2:2:2:2: VARREF (GF) {e12an} @dt=0@  r [RV] <- VAR (PO) {e4ar} @dt=0@  r [VSTATICI]  VAR
+    1:1:2:2:2: CASEITEM (DR) {e13al}
+    1:1:2:2:2:1: CONST (ER) {e13ah} @dt=(FP)@(G/w3)  3'h5
+    1:1:2:2:2:2: ASSIGN (FR) {e13ap} @dt=0@
+    1:1:2:2:2:2:1: OR (GR) {e13bd} @dt=(FQ)@(G/w0)
+    1:1:2:2:2:2:1:1: REPLICATE (HR) {e13av} @dt=(FQ)@(G/w0)
+    1:1:2:2:2:2:1:1:1: SELBIT (IR) {e13ax} @dt=0@ [RV] <-
+    1:1:2:2:2:2:1:1:1:1: VARREF (HF) {e13aw} @dt=0@  a [RV] <- VAR (CN) {e1ct} @dt=0@  a INPUT [VSTATICI]  PORT
+    1:1:2:2:2:2:1:1:1:2: CONST (KR) {e13ay} @dt=(V)@(G/swu32/1)  ?32?sh0
+    1:1:2:2:2:2:1:1:2: CONST (LR) {e13as} @dt=(MR)@(G/swu32/8)  ?32?sh80
+    1:1:2:2:2:2:1:2: VARREF (OF) {e13bf} @dt=0@  b [RV] <- VAR (JN) {e1dq} @dt=0@  b INPUT [VSTATICI]  PORT
+    1:1:2:2:2:2:2: VARREF (TF) {e13an} @dt=0@  r [RV] <- VAR (PO) {e4ar} @dt=0@  r [VSTATICI]  VAR
+    1:1:2:2:2: CASEITEM (PR) {e14ah}
+    1:1:2:2:2:2: ASSIGN (QR) {e14as} @dt=0@
+    1:1:2:2:2:2:1: NOT (RR) {e14au} @dt=0@
+    1:1:2:2:2:2:1:1: VARREF (UF) {e14av} @dt=0@  a [RV] <- VAR (CN) {e1ct} @dt=0@  a INPUT [VSTATICI]  PORT
+    1:1:2:2:2:2:2: VARREF (ZF) {e14aq} @dt=0@  r [RV] <- VAR (PO) {e4ar} @dt=0@  r [VSTATICI]  VAR
+    1:1:2:2: ASSIGN (UR) {e16ai} @dt=0@
+    1:1:2:2:1: SHIFTRS (VR) {e16au} @dt=0@
+    1:1:2:2:1:1: MUL (WR) {e16ao} @dt=0@
+    1:1:2:2:1:1:1: VARREF (NG) {e16al} @dt=0@  sa [RV] <- VAR (PN) {e2bm} @dt=0@  sa INPUT [VSTATICI]  PORT
+    1:1:2:2:1:1:2: VARREF (JH) {e16aq} @dt=0@  sb [RV] <- VAR (VN) {e2cq} @dt=0@  sb INPUT [VSTATICI]  PORT
+    1:1:2:2:1:2: CONST (ZR) {e16ay} @dt=(IE)@(G/swu32/2)  ?32?sh3
+    1:1:2:2:2: VARREF (KH) {e16af} @dt=0@  sr [RV] <- VAR (UO) {e5ax} @dt=0@  sr [VSTATICI]  VAR
+    1:1: ALWAYS (BS) {e18ad} [always_ff]
+    1:1:1: SENTREE (DS) {e18an}
+    1:1:1:1: SENITEM (ES) {e18ap} [POS]
+    1:1:1:1:1: VARREF (SI) {e18ax} @dt=0@  clk [RV] <- VAR (TM) {e1ay} @dt=0@  clk INPUT [VSTATICI]  PORT
+    1:1:2: BEGIN (GS) {e18bc} [UNNAMED]
+    1:1:2:2: ASSIGNDLY (HS) {e19ah} @dt=0@
+    1:1:2:2:1: VARREF (E) {e19ak} @dt=0@  r [RV] <- VAR (PO) {e4ar} @dt=0@  r [VSTATICI]  VAR
+    1:1:2:2:2: VARREF (KI) {e19af} @dt=0@  y [RV] <- VAR (BO) {e3bh} @dt=0@  y OUTPUT [VSTATICI]  PORT
+    1:1:2:2: ASSIGNDLY (KS) {e20ai} @dt=0@
+    1:1:2:2:1: VARREF (HI) {e20al} @dt=0@  sr [RV] <- VAR (UO) {e5ax} @dt=0@  sr [VSTATICI]  VAR
+    1:1:2:2:2: VARREF (OI) {e20af} @dt=0@  sy [RV] <- VAR (HO) {e3cl} @dt=0@  sy OUTPUT [VSTATICI]  PORT
+    1:1:2:2: ASSIGNDLY (NS) {e21ah} @dt=0@
+    1:1:2:2:1: LOGAND (OS) {e21ay} @dt=(OB)@(G/w1)
+    1:1:2:2:1:1: EQ (PS) {e21an} @dt=(OB)@(G/w1)
+    1:1:2:2:1:1:1: VARREF (CC) {e21al} @dt=0@  r [RV] <- VAR (PO) {e4ar} @dt=0@  r [VSTATICI]  VAR
+    1:1:2:2:1:1:2: CONST (RS) {e21aq} @dt=(SS)@(G/w128)  128'h0
+    1:1:2:2:1:2: LT (TS) {e21bf} @dt=(OB)@(G/w1)
+    1:1:2:2:1:2:1: VARREF (ZC) {e21bc} @dt=0@  sa [RV] <- VAR (PN) {e2bm} @dt=0@  sa INPUT [VSTATICI]  PORT
+    1:1:2:2:1:2:2: VARREF (SF) {e21bh} @dt=0@  sb [RV] <- VAR (VN) {e2cq} @dt=0@  sb INPUT [VSTATICI]  PORT
+    1:1:2:2:2: VARREF (WI) {e21af} @dt=0@  z [RV] <- VAR (NO) {e3dc} @dt=0@  z OUTPUT [VSTATICI]  PORT
+    1: PACKAGE (C) {a0aa}  __024unit  L2 D3 [LIB] [1ps]
+    1: PACKAGE (D) {a0aa}  __Vconstpool  L2 D3 [LIB] [1ps]
+    3: TYPETABLE (XS) {a0aa}
+		     int  -> BASICDTYPE (Q) {d41az} @dt=this@(G/sw32)  int [GENERIC] kwd=int range=[31:0]
+		   logic  -> BASICDTYPE (OB) {d60at} @dt=this@(G/w1)  logic [GENERIC] kwd=logic
+		  string  -> BASICDTYPE (KF) {d153ah} @dt=this@(G/str)  string [GENERIC] kwd=string
+		detailed  ->  BASICDTYPE (FQ) {e11av} @dt=this@(G/w0)  logic [GENERIC] kwd=logic
+		detailed  ->  BASICDTYPE (OB) {d60at} @dt=this@(G/w1)  logic [GENERIC] kwd=logic
+		detailed  ->  BASICDTYPE (FP) {e8ah} @dt=this@(G/w3)  bit [GENERIC] kwd=bit range=[2:0]
+		detailed  ->  BASICDTYPE (V) {d43be} @dt=this@(G/swu32/1)  bit [GENERIC] kwd=bit range=[31:0]
+		detailed  ->  BASICDTYPE (IE) {d107ar} @dt=this@(G/swu32/2)  bit [GENERIC] kwd=bit range=[31:0]
+		detailed  ->  BASICDTYPE (NE) {d109aq} @dt=this@(G/swu32/3)  bit [GENERIC] kwd=bit range=[31:0]
+		detailed  ->  BASICDTYPE (KQ) {e11ay} @dt=this@(G/swu32/6)  bit [GENERIC] kwd=bit range=[31:0]
+		detailed  ->  BASICDTYPE (GN) {e1cm} @dt=this@(G/swu32/7)  bit [GENERIC] kwd=bit range=[31:0]
+		detailed  ->  BASICDTYPE (MR) {e13as} @dt=this@(G/swu32/8)  bit [GENERIC] kwd=bit range=[31:0]
+		detailed  ->  BASICDTYPE (RQ) {e11av} @dt=this@(G/w32)  bit [GENERIC] kwd=bit range=[31:0]
+		detailed  ->  BASICDTYPE (Q) {d41az} @dt=this@(G/sw32)  int [GENERIC] kwd=int range=[31:0]
+		detailed  ->  BASICDTYPE (KF) {d153ah} @dt=this@(G/str)  string [GENERIC] kwd=string
+		detailed  ->  BASICDTYPE (SS) {e21aq} @dt=this@(G/w128)  bit [GENERIC] kwd=bit range=[127:0]
+		detailed  ->  BASICDTYPE (MF) {d153ao} @dt=this@(G/w296)  bit [GENERIC] kwd=bit range=[295:0]
+    3:1: BASICDTYPE (Q) {d41az} @dt=this@(G/sw32)  int [GENERIC] kwd=int range=[31:0]
+    3:1: BASICDTYPE (V) {d43be} @dt=this@(G/swu32/1)  bit [GENERIC] kwd=bit range=[31:0]
+    3:1: BASICDTYPE (OB) {d60at} @dt=this@(G/w1)  logic [GENERIC] kwd=logic
+    3:1: VOIDDTYPE (AC) {d61ar} @dt=this@(w0)void
+    3:1: BASICDTYPE (IE) {d107ar} @dt=this@(G/swu32/2)  bit [GENERIC] kwd=bit range=[31:0]
+    3:1: BASICDTYPE (NE) {d109aq} @dt=this@(G/swu32/3)  bit [GENERIC] kwd=bit range=[31:0]
+    3:1: BASICDTYPE (MF) {d153ao} @dt=this@(G/w296)  bit [GENERIC] kwd=bit range=[295:0]
+    3:1: BASICDTYPE (KF) {d153ah} @dt=this@(G/str)  string [GENERIC] kwd=string
+    3:1: BASICDTYPE (GN) {e1cm} @dt=this@(G/swu32/7)  bit [GENERIC] kwd=bit range=[31:0]
+    3:1: BASICDTYPE (FP) {e8ah} @dt=this@(G/w3)  bit [GENERIC] kwd=bit range=[2:0]
+    3:1: BASICDTYPE (KQ) {e11ay} @dt=this@(G/swu32/6)  bit [GENERIC] kwd=bit range=[31:0]
+    3:1: BASICDTYPE (RQ) {e11av} @dt=this@(G/w32)  bit [GENERIC] kwd=bit range=[31:0]
+    3:1: BASICDTYPE (FQ) {e11av} @dt=this@(G/w0)  logic [GENERIC] kwd=logic
+    3:1: BASICDTYPE (MR) {e13as} @dt=this@(G/swu32/8)  bit [GENERIC] kwd=bit range=[31:0]
+    3:1: BASICDTYPE (SS) {e21aq} @dt=this@(G/w128)  bit [GENERIC] kwd=bit range=[127:0]

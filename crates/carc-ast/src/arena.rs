@@ -53,6 +53,12 @@ pub struct Ast {
     pub(crate) user: [Arc<UserSlot>; 4],
     /// `V3Global::pushDeletep` queue.
     pub(crate) deletes: Vec<NodeId>,
+    /// `userN` values as `AstNode::dump` prints them (`u1=..u4=`), see [`crate::DumpUser`].
+    pub(crate) dump_users: std::collections::HashMap<NodeId, [Option<crate::DumpUser>; 4]>,
+    /// Pointer labels (`(ABC)`) a loaded tree dump gave its nodes. `V3Global::m_ptrToId`
+    /// is process-wide in Verilator, so the labels of one stage file depend on every
+    /// earlier dump; [`Ast::dump_tree_file`] reuses these instead of numbering afresh.
+    pub(crate) dump_labels: std::collections::HashMap<NodeId, String>,
 }
 
 impl Ast {

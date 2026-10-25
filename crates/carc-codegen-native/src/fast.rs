@@ -951,7 +951,7 @@ impl<'a> Fast<'a> {
                 };
                 let _ = writeln!(
                     self.out,
-                    "{{ let mut s = render(&*{cx}, {fmt:?}, &[{}], {unit}, \"\", {scope}); {nl} {cx}.print(&s); }}",
+                    "{{ let mut s = render(&{cx}, {fmt:?}, &[{}], {unit}, \"\", {scope}); {nl} {cx}.print(&s); }}",
                     parts.join(", ")
                 );
             }

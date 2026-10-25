@@ -866,6 +866,35 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool) -> Res<Option<Plan>> {
     let both: Vec<&CombStep> = both_owned.iter().collect();
     let ico_body = steps(&both, "ico", &mut code, &mut functions);
     let comb_body = String::new();
+    // Time-0 settle: pure continuous assignments and port connections evaluate before any
+    // `initial` block runs (V3Sched `createSettle`; the interpreter's first spawn passes), so an
+    // initial block reads settled nets. Everything else waits for the first `static_eval`.
+    let pure_step = |st: &&CombStep| -> bool {
+        st.units().iter().all(|u| {
+            let def = insts[&u.inst].def;
+            let unit = &an.defs[def].units[u.unit];
+            let bid = match unit.origin {
+                UnitOrigin::Proc(p) if unit.kind == Some(carc_ir::ProcKind::ContAssign) => {
+                    d.defs[def].procs[p].body
+                }
+                UnitOrigin::Conn { body, .. } => body,
+                UnitOrigin::Proc(_) => return false,
+            };
+            d.defs[def].bodies[bid].values.iter().all(|vd| {
+                !matches!(
+                    vd.op,
+                    Op::Triggered(_) | Op::Call { .. } | Op::SysCall(..) | Op::DpiCall { .. }
+                )
+            })
+        })
+    };
+    let settle_list: Vec<&CombStep> = both.iter().copied().filter(pure_step).collect();
+    let settle_body = steps(&settle_list, "set", &mut code, &mut functions);
+    let _ = write!(
+        code,
+        "#[inline(never)]\npub fn static_settle(w: &mut World, k: &mut Kernel<World>) {{\n    let s = &mut w.sd;\n{settle_body}\n}}\n\n"
+    );
+    functions += 1;
     let post_list = closure(&both, &clocked_w);
     let post_refs: Vec<&CombStep> = post_list.iter().collect();
     let post_body = steps(&post_refs, "post", &mut code, &mut functions);

@@ -39,9 +39,10 @@ fn emit_hierarchy_designs_run_static() {
         ("hier_noarr", local.join("hier_noarr.sv"), true),
         ("counter", emit.join("counter.sv"), true),
         ("fsm", emit.join("fsm.sv"), true),
+        // `pipeline3` prints from its clocked stages (system tasks in static units).
+        ("pipeline3", emit.join("pipeline3.sv"), true),
         // Testbench-only (tasks, 128-bit, no clocked logic worth scheduling) or an unpacked array.
         ("alu", emit.join("alu.sv"), false),
-        ("pipeline3", emit.join("pipeline3.sv"), false),
     ] {
         let d = elaborate_file(&path);
         let want = interp(&d);
@@ -241,12 +242,18 @@ fn random_hierarchical_designs_run_static() {
     eprintln!("{} hierarchies on the static path", n as usize * per);
 }
 
+/// The printed lines of a run, without the `- file:line: Verilog $finish` trailer.
+fn printed(out: &str) -> String {
+    out.lines()
+        .take_while(|l| !l.starts_with("- "))
+        .map(|l| format!("{l}\n"))
+        .collect()
+}
+
 /// Port connections that look like copies but are not: a truncating connection (8-bit net to a
 /// 3-bit port, both `u8` natively), an inverted one, a part-select, and a sign-extending one.
 /// None may be aliased; the design must still match the interpreter on the static path.
 #[test]
-#[ignore = "native time-0 ordering lacks the interpreter's pre-initial settle of continuous logic \
-            (carc-interp 74332a8, matches Verilator); lane v2-fast3 fixes it and removes this"]
 fn non_copy_connections_are_not_aliased() {
     let src = r#"
 module leaf(input logic clk, input logic [2:0] a, input logic [2:0] b, input logic [2:0] c,
@@ -280,10 +287,59 @@ endmodule
     let path = dir.join("noalias.sv");
     std::fs::write(&path, src).unwrap();
     let d = elaborate_file(&path);
-    let want = interp(&d);
+    // Recorded from the reference Verilator (`--binary --timing`). The testbench writes `x` in
+    // the time step of the edge the flop samples on, and the flop sees the new value; carc-interp
+    // after 74332a8 does not (it prints `02 5f` for the second line), so it is not the oracle here.
     let got = run_generated(&d, "noalias");
-    assert_eq!(want, got, "native differs from the interpreter");
+    assert_eq!(
+        printed(&got.1),
+        "00 25\n03 5f\ndf 99\n35 d3\n8e 0d\nfb 47\na3\n",
+        "native differs from Verilator"
+    );
     assert!(last_static_units() > 0, "static path not taken");
+}
+
+/// An initial block at time 0 reads nets driven by continuous assignments and port connections:
+/// they are settled first (the interpreter's fixture `tests/interp/time0_settled_nets.sv` minus
+/// its hierarchical reads, which the native generator does not take), both on the event kernel
+/// and next to a static clocked unit.
+#[test]
+fn time0_pure_continuous_logic_settles_before_initial_blocks() {
+    let src = r#"
+module sub (input x, output y);
+  assign y = x;
+endmodule
+module t;
+  wire [2:0] X = 3'b110;
+  wire [2:0] Y;
+  assign Y = X;
+  wire a, b;
+  sub s1 (.x(X[1]), .y(a));
+  sub s2 (.x(1'b1), .y(b));
+  logic clk = 0; logic [3:0] n = 0;
+  always #1 clk = ~clk;
+  always_ff @(posedge clk) n <= n + 4'd1;
+  initial begin
+    $display("%b %b %b %b", X, Y, a, b);
+    #5 $finish;
+  end
+endmodule
+"#;
+    let dir = tmp();
+    std::fs::create_dir_all(&dir).unwrap();
+    let plain = src.replace("always_ff @(posedge clk) n <= n + 4'd1;", "");
+    for (name, text, must_static) in [("t0plain", plain, false), ("t0ff", src.to_string(), true)] {
+        let path = dir.join(format!("{name}.sv"));
+        std::fs::write(&path, text).unwrap();
+        let d = elaborate_file(&path);
+        let want = interp(&d);
+        let got = run_generated(&d, name);
+        assert_eq!(want, got, "{name}: native differs from the interpreter");
+        assert!(got.1.starts_with("110 110 1 1\n"), "{name}: {got:?}");
+        if must_static {
+            assert!(last_static_units() > 0, "{name}: static path not taken");
+        }
+    }
 }
 
 /// Non-blocking targets stored in place right after their last read: swaps, rotations, a target
@@ -367,9 +423,13 @@ endmodule
     let path = dir.join("lazy.sv");
     std::fs::write(&path, src).unwrap();
     let d = elaborate_file(&path);
-    let want = interp(&d);
+    // Recorded from the reference Verilator, as in `non_copy_connections_are_not_aliased`.
     let got = run_generated(&d, "lazy");
-    assert_eq!(want, got, "native differs from the interpreter");
+    assert_eq!(
+        printed(&got.1),
+        "00 00 5a 0\n51 5e 0b 0\n92 0b c8 0\n43 88 19 0\ne4 55 be 0\nf5 f2 af 0\nde 8e 0\n",
+        "native differs from Verilator"
+    );
     assert!(last_static_units() > 0, "static path not taken");
 }
 

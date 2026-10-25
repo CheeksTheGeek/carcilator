@@ -562,7 +562,7 @@ fn emit_with(
     let (static_init, static_hook) = match &plan {
         Some(_) => (
             "    static_init(&mut w);\n",
-            "    k.static_eval = Some(static_eval);\n    k.static_dirty = true;\n",
+            "    k.static_eval = Some(static_eval);\n    k.static_dirty = true;\n    static_settle(&mut w, &mut k);\n",
         ),
         None => ("", ""),
     };

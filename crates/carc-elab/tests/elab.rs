@@ -173,6 +173,13 @@ fn golden_vif_single() {
 }
 
 #[test]
+fn golden_let_decl() {
+    let d = elab_ok("let_decl");
+    let (_, out) = run("let_decl", &d);
+    assert_eq!(out, read_golden("let_decl.out"));
+}
+
+#[test]
 fn tristate_single_driver() {
     let d = elab_ok("tristate_single_driver");
     let (st, out) = run("tristate_single_driver", &d);

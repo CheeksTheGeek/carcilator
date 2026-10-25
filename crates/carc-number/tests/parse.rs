@@ -44,3 +44,23 @@ fn parse_wide_decimal() {
     assert!(n.is_eq_all_ones(0));
     assert_eq!(n.to_decimal_u(), "340282366920938463463374607431768211455");
 }
+
+#[test]
+fn unsized_literal_width_bound_is_clamped_to_max_num_width() {
+    use carc_number::diag;
+    diag::clear();
+    // 40000 hex digits = 160000 bits > default max_num_width (65536).
+    let src = format!("'h{}", "f".repeat(40000));
+    let n = Number::create(&src).unwrap();
+    assert!(n.width() <= 65536, "width {}", n.width());
+    let d = diag::take();
+    assert!(
+        d.iter()
+            .any(|x| x.code == diag::Code::WidthDigits && x.message.contains("Too many digits")),
+        "{d:?}"
+    );
+    // Within the limit nothing changes.
+    let n = Number::create(&format!("'h{}", "f".repeat(100))).unwrap();
+    assert_eq!(n.width(), 400);
+    assert!(diag::take().is_empty());
+}

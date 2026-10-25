@@ -111,9 +111,19 @@ fn convert(
     }
 }
 
+/// `MAX_SPRINTF_DOUBLE_SIZE` (V3Number.cpp:30): the reference formats %e/%f/%g into a
+/// `char[1100]` with `snprintf`, so at most 1099 characters survive.
+const MAX_SPRINTF_DOUBLE_SIZE: usize = 1100;
+
 /// `snprintf(buf, n, spec, v)` for a spec made of `%[flags][width][.prec]{e,f,g,E,F,G}`.
 /// Anything else is returned verbatim.
 pub(crate) fn snprintf_double(spec: &str, v: f64) -> String {
+    let mut out = snprintf_double_unbounded(spec, v);
+    out.truncate(MAX_SPRINTF_DOUBLE_SIZE - 1);
+    out
+}
+
+fn snprintf_double_unbounded(spec: &str, v: f64) -> String {
     let b = spec.as_bytes();
     let mut i = 0;
     if b.first() != Some(&b'%') {
@@ -149,8 +159,11 @@ pub(crate) fn snprintf_double(spec: &str, v: f64) -> String {
                 .saturating_add(usize::from(b[i] - b'0'));
             i += 1;
         }
-        prec = Some(p);
+        // Clamping keeps the surviving 1099-char prefix identical (and %g's e/f choice,
+        // since the decimal exponent is at most 308) while bounding allocation.
+        prec = Some(p.min(MAX_SPRINTF_DOUBLE_SIZE));
     }
+    let width = width.min(MAX_SPRINTF_DOUBLE_SIZE);
     match b.get(i) {
         Some(&c) if matches!(c, b'e' | b'f' | b'g' | b'E' | b'F' | b'G') => {
             convert(v, c, prec, left, zero, plus, space, alt, width)

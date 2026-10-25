@@ -60,3 +60,23 @@ fn signed_compare_and_shift() {
     r.op_shift_rs(&n("8'sh80"), &n("32'd2"), 8);
     assert_eq!(r.to_uint(), 0xe0);
 }
+
+#[test]
+fn atof_hex_float_huge_exponents_do_not_overflow() {
+    // exp starts at -4 (one fractional hex digit); adding -2147483647 overflowed i32.
+    let ato = |s: &str| {
+        let mut src = Number::new(0);
+        src.set_string(s.as_bytes());
+        let mut r = Number::new(64);
+        r.op_ato_n(&src, Number::ATOREAL);
+        r.to_double()
+    };
+    assert_eq!(ato("0x.1p-2147483647"), 0.0);
+    assert_eq!(ato("0x.1p-99999999999999999999"), 0.0);
+    assert_eq!(ato("0x.1p2147483647"), f64::INFINITY);
+    assert_eq!(ato("0x1p99999999999999999999"), f64::INFINITY);
+    assert_eq!(ato("-0x1p-99999999999999999999"), 0.0);
+    assert_eq!(ato("0x1.8p1"), 3.0);
+    assert_eq!(ato("0x.1p-1074"), 0.0);
+    assert_eq!(ato("0x1p-1074"), f64::from_bits(1));
+}

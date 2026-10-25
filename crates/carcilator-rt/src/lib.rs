@@ -13,6 +13,7 @@
 #![forbid(unsafe_op_in_unsafe_fn)]
 
 pub mod context;
+pub mod driver_main;
 pub mod eval_loop;
 pub mod fileio;
 pub mod fmt;

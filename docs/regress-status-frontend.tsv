@@ -759,8 +759,8 @@ t_constraint_mode_bad	diag_text	pass	FE
 t_constraint_mode_ctor	semantic_sim	skip	norun
 t_constraint_mode_static	semantic_sim	skip	norun
 t_constraint_nested_class	semantic_sim	skip	norun
-t_constraint_non_base2_pow_unsup	diag_text	fail	false-accept
-t_constraint_non_const_exp_pow_unsup	diag_text	fail	false-accept
+t_constraint_non_base2_pow_unsup	diag_text	pass	FE
+t_constraint_non_const_exp_pow_unsup	diag_text	pass	FE
 t_constraint_nosolver_bad	semantic_sim	pass	FE
 t_constraint_operators	semantic_sim	skip	norun
 t_constraint_pure	semantic_sim	skip	norun
@@ -948,9 +948,9 @@ t_covergroup_incdec	semantic_sim	pass	FE
 t_covergroup_inst_churn	semantic_sim	pass	FE
 t_covergroup_inst_handle	semantic_sim	pass	FE
 t_covergroup_inst_lifetime	semantic_sim	pass	FE
-t_covergroup_inst_retain	semantic_sim	pass	FE
-t_covergroup_inst_retire	semantic_sim	pass	FE
-t_covergroup_inst_retire_asan	semantic_sim	pass	FE
+t_covergroup_inst_retain	semantic_sim	fail	false-reject
+t_covergroup_inst_retire	semantic_sim	fail	false-reject
+t_covergroup_inst_retire_asan	semantic_sim	fail	false-reject
 t_covergroup_limits	semantic_sim	skip	norun
 t_covergroup_limits_depth	semantic_sim	skip	norun
 t_covergroup_limits_query	semantic_sim	skip	norun
@@ -1159,7 +1159,7 @@ t_display_time	semantic_sim	pass	FE
 t_display_type_bad	diag_text	pass	FE
 t_display_wide	semantic_sim	pass	FE
 t_do_while	semantic_sim	pass	FE
-t_do_while_continue_bad	diag_text	fail	false-accept
+t_do_while_continue_bad	diag_text	pass	FE
 t_do_while_jumps	semantic_sim	pass	FE
 t_dos	semantic_sim	pass	FE
 t_dpi_2exp_bad	diag_text	pass	FE
@@ -1220,10 +1220,10 @@ t_dpi_sys	semantic_sim	pass	FE
 t_dpi_type_bad	diag_text	pass	FE
 t_dpi_unpack_bad	diag_text	pass	FE
 t_dpi_vams	semantic_sim	fail	false-reject
-t_dpi_var	internal_inspect	pass	FE
-t_dpi_var_vlt	internal_inspect	pass	FE
+t_dpi_var	internal_inspect	fail	false-reject
+t_dpi_var_vlt	internal_inspect	fail	false-reject
 t_dump_dfg	internal_inspect	pass	FE
-t_dump_inputs_rerun	internal_inspect	fail	false-reject
+t_dump_inputs_rerun	internal_inspect	pass	FE
 t_dump_json	internal_inspect	pass	FE
 t_dump_tree_dot	internal_inspect	pass	FE
 t_dyn_assoc_anon	semantic_sim	pass	FE
@@ -1246,10 +1246,10 @@ t_emit_accessors	semantic_sim	pass	FE
 t_emit_constw	semantic_sim	fail	false-reject
 t_emit_memb_limit	internal_inspect	pass	FE
 t_enum	semantic_sim	fail	false-reject
-t_enum_bad_cell	diag_text	fail	false-accept
+t_enum_bad_cell	diag_text	pass	FE
 t_enum_bad_circdecl	diag_text	pass	FE
 t_enum_bad_dup	diag_text	pass	FE
-t_enum_bad_hide	diag_text	fail	false-accept
+t_enum_bad_hide	diag_text	pass	FE
 t_enum_bad_value	diag_text	pass	FE
 t_enum_bad_wrap	diag_text	pass	FE
 t_enum_base	semantic_sim	pass	FE
@@ -1317,9 +1317,9 @@ t_expr_shortcircuit	semantic_sim	pass	FE
 t_expr_types	semantic_sim	fail	false-reject
 t_exprstmt_on_lhs_of_nba	semantic_sim	pass	FE
 t_ext_param_func	semantic_sim	pass	FE
-t_extend	semantic_sim	pass	FE
-t_extend_c_class	semantic_sim	pass	FE
-t_extend_class	semantic_sim	pass	FE
+t_extend	semantic_sim	fail	false-reject
+t_extend_c_class	semantic_sim	fail	false-reject
+t_extend_class	semantic_sim	fail	false-reject
 t_extract_static_const	internal_inspect	pass	FE
 t_extract_static_const_multimodule	internal_inspect	pass	FE
 t_fallback_bad	diag_text	pass	FE
@@ -1347,7 +1347,7 @@ t_flag_compiler_msvc	semantic_sim	pass	FE
 t_flag_context_bad	diag_text	pass	FE
 t_flag_coverage_max_bins_bad	diag_text	skip	norun
 t_flag_csplit	internal_inspect	pass	FE
-t_flag_csplit_eval	semantic_sim	pass	FE
+t_flag_csplit_eval	semantic_sim	fail	false-reject
 t_flag_csplit_groups	internal_inspect	pass	FE
 t_flag_csplit_off	internal_inspect	pass	FE
 t_flag_csplit_pch	internal_inspect	pass	FE
@@ -1489,7 +1489,7 @@ t_force_assign	semantic_sim	skip	norun
 t_force_assign_comb	semantic_sim	skip	norun
 t_force_bad_rw	diag_text	fail	false-accept
 t_force_chained	semantic_sim	skip	norun
-t_force_complex_sel_unsup	diag_text	fail	false-accept
+t_force_complex_sel_unsup	diag_text	pass	FE
 t_force_cond	semantic_sim	skip	norun
 t_force_forceable_readwrite_unsup	diag_text	fail	false-accept
 t_force_forceable_rhs_ref	semantic_sim	pass	FE
@@ -1653,7 +1653,7 @@ t_func_flip	semantic_sim	pass	FE
 t_func_gen	semantic_sim	pass	FE
 t_func_gen_xref	semantic_sim	skip	norun
 t_func_grey	semantic_sim	pass	FE
-t_func_impure_bad	diag_text	fail	false-accept
+t_func_impure_bad	diag_text	pass	FE
 t_func_inconly	semantic_sim	pass	FE
 t_func_inline_combine	internal_inspect	pass	FE
 t_func_inout_bit_sel	semantic_sim	pass	FE
@@ -1680,7 +1680,7 @@ t_func_plog	semantic_sim	pass	FE
 t_func_public	semantic_sim	pass	FE
 t_func_public_trace	semantic_sim	pass	FE
 t_func_purification	semantic_sim	pass	FE
-t_func_rand	semantic_sim	pass	FE
+t_func_rand	semantic_sim	fail	false-reject
 t_func_range	semantic_sim	pass	FE
 t_func_real_abs	semantic_sim	pass	FE
 t_func_real_exprstmt	internal_inspect	pass	FE
@@ -1819,7 +1819,7 @@ t_hier_block_binary	internal_inspect	skip	norun
 t_hier_block_chained	internal_inspect	fail	false-accept
 t_hier_block_cmake	internal_inspect	skip	norun
 t_hier_block_cmake_symlink	other	skip	norun
-t_hier_block_import	internal_inspect	pass	FE
+t_hier_block_import	internal_inspect	fail	false-accept
 t_hier_block_import_cmake	internal_inspect	skip	norun
 t_hier_block_int	internal_inspect	fail	false-accept
 t_hier_block_libdir_pkg	internal_inspect	fail	false-accept
@@ -1941,7 +1941,7 @@ t_inst_array_inl1	semantic_sim	pass	FE
 t_inst_array_partial	semantic_sim	pass	FE
 t_inst_array_slice	semantic_sim	pass	FE
 t_inst_array_struct	semantic_sim	pass	FE
-t_inst_ccall	semantic_sim	pass	FE
+t_inst_ccall	semantic_sim	fail	false-reject
 t_inst_comma_inl0	semantic_sim	pass	FE
 t_inst_comma_inl1	semantic_sim	pass	FE
 t_inst_darray	semantic_sim	pass	FE
@@ -2056,7 +2056,7 @@ t_interface_down_inld	semantic_sim	pass	FE
 t_interface_down_noinl	semantic_sim	pass	FE
 t_interface_dups	semantic_sim	pass	FE
 t_interface_find	semantic_sim	pass	FE
-t_interface_func_impure_bad	diag_text	fail	false-accept
+t_interface_func_impure_bad	diag_text	pass	FE
 t_interface_func_no_paren	semantic_sim	fail	false-reject
 t_interface_gen	semantic_sim	pass	FE
 t_interface_gen10	semantic_sim	pass	FE
@@ -2305,12 +2305,12 @@ t_lint_always_ff_multidriven_genif	lint_accept	pass	FE
 t_lint_assigneqexpr	semantic_sim	skip	norun
 t_lint_assigneqexpr_bad	diag_text	pass	FE
 t_lint_badvltpragma_bad	diag_text	pass	FE
-t_lint_blkseq_bad	diag_text	fail	false-accept
+t_lint_blkseq_bad	diag_text	pass	FE
 t_lint_blkseq_loop	lint_accept	pass	FE
 t_lint_blkseq_noedge	lint_accept	pass	FE
 t_lint_block_redecl_bad	diag_text	pass	FE
 t_lint_bsspace_bad	diag_text	pass	FE
-t_lint_caseincomplete_bad	diag_text	fail	false-accept
+t_lint_caseincomplete_bad	diag_text	pass	FE
 t_lint_class_only	lint_accept	pass	FE
 t_lint_class_only_used	lint_accept	pass	FE
 t_lint_cmpconst_bad	diag_text	pass	FE
@@ -2319,7 +2319,7 @@ t_lint_comb_bad	diag_text	pass	FE
 t_lint_comb_use	lint_accept	pass	FE
 t_lint_const_func_dpi_bad	diag_text	pass	FE
 t_lint_const_func_gen_bad	diag_text	pass	FE
-t_lint_contassinit_bad	diag_text	fail	false-accept
+t_lint_contassinit_bad	diag_text	pass	FE
 t_lint_contassreg_bad	diag_text	fail	false-accept
 t_lint_declfilename	lint_accept	pass	FE
 t_lint_declfilename_bad	diag_text	pass	FE
@@ -2347,7 +2347,7 @@ t_lint_iface_topmodule1	lint_accept	pass	FE
 t_lint_iface_topmodule2	lint_accept	pass	FE
 t_lint_iface_topmodule3	lint_accept	pass	FE
 t_lint_iface_topmodule_bad	diag_text	pass	FE
-t_lint_ifdepth_bad	diag_text	fail	false-accept
+t_lint_ifdepth_bad	diag_text	pass	FE
 t_lint_implicit	semantic_sim	pass	FE
 t_lint_implicit_bad	diag_text	pass	FE
 t_lint_implicit_def_bad	diag_text	pass	FE
@@ -2362,7 +2362,7 @@ t_lint_in_inc_bad	diag_text	pass	FE
 t_lint_incabspath	lint_accept	pass	FE
 t_lint_incabspath_bad	diag_text	pass	FE
 t_lint_infinite	semantic_sim	skip	norun
-t_lint_infinite_bad	diag_text	fail	false-accept
+t_lint_infinite_bad	diag_text	pass	FE
 t_lint_inherit	semantic_sim	pass	FE
 t_lint_input_eq_good	lint_accept	pass	FE
 t_lint_latch_1	lint_accept	pass	FE
@@ -2716,7 +2716,7 @@ t_nba_commit_queue	internal_inspect	pass	FE
 t_nba_commit_queue_suspenable	internal_inspect	skip	norun
 t_nba_hier	internal_inspect	skip	norun
 t_nba_mixed_update_clocked	internal_inspect	pass	FE
-t_nba_mixed_update_comb	internal_inspect	pass	FE
+t_nba_mixed_update_comb	internal_inspect	fail	false-reject
 t_nba_noninlined_await	internal_inspect	skip	norun
 t_nba_noninlined_await_virtual	internal_inspect	skip	norun
 t_nba_partial_late	internal_inspect	pass	FE
@@ -3085,7 +3085,7 @@ t_pp_display	semantic_sim	fail	false-reject
 t_pp_dupdef	semantic_sim	pass	FE
 t_pp_dupdef_bad	diag_text	pass	FE
 t_pp_dupdef_pragma_bad	diag_text	pass	FE
-t_pp_lib	semantic_sim	fail	false-reject
+t_pp_lib	semantic_sim	pass	FE
 t_pp_line	diag_text	pass	FE
 t_pp_line_bad	diag_text	pass	FE
 t_pp_misdef_bad	diag_text	pass	FE
@@ -3125,7 +3125,7 @@ t_preproc_kwd_bad	diag_text	pass	FE
 t_preproc_nodef_bad	diag_text	pass	FE
 t_preproc_noline	semantic_sim	pass	FE
 t_preproc_persist	semantic_sim	pass	FE
-t_preproc_preproczero_bad	diag_text	fail	false-accept
+t_preproc_preproczero_bad	diag_text	pass	FE
 t_preproc_resolve	semantic_sim	skip	norun
 t_preproc_str_undef	semantic_sim	pass	FE
 t_preproc_strify_join	semantic_sim	pass	FE
@@ -3286,7 +3286,7 @@ t_queue_pushpop	semantic_sim	pass	FE
 t_queue_slice	semantic_sim	pass	FE
 t_queue_slice_assign	semantic_sim	pass	FE
 t_queue_struct	semantic_sim	pass	FE
-t_queue_unknown_sel	semantic_sim	fail	false-reject
+t_queue_unknown_sel	semantic_sim	pass	FE
 t_queue_unpacked	semantic_sim	pass	FE
 t_queue_var_slice	semantic_sim	pass	FE
 t_queue_void_ops	semantic_sim	pass	FE
@@ -4287,9 +4287,9 @@ t_vams_kwd_bad	diag_text	pass	FE
 t_vams_wreal	semantic_sim	fail	false-reject
 t_var_assign_landr	semantic_sim	pass	FE
 t_var_assign_landr_noexpand	semantic_sim	pass	FE
-t_var_bad_hide	diag_text	fail	false-accept
-t_var_bad_hide2	diag_text	fail	false-accept
-t_var_bad_hide_docs	diag_text	fail	false-accept
+t_var_bad_hide	diag_text	pass	FE
+t_var_bad_hide2	diag_text	pass	FE
+t_var_bad_hide_docs	diag_text	pass	FE
 t_var_bad_sameas	diag_text	pass	FE
 t_var_bad_sv	diag_text	pass	FE
 t_var_const	semantic_sim	pass	FE
@@ -4347,7 +4347,7 @@ t_var_ref_port	semantic_sim	skip	norun
 t_var_ref_port_noinline	semantic_sim	skip	norun
 t_var_ref_static	diag_text	fail	false-accept
 t_var_rsvd	semantic_sim	fail	false-reject
-t_var_rsvd_bad	diag_text	fail	false-accept
+t_var_rsvd_bad	diag_text	pass	FE
 t_var_rsvd_port	semantic_sim	pass	FE
 t_var_sc_bv	semantic_sim	skip	norun
 t_var_sc_double	semantic_sim	skip	norun
@@ -4367,7 +4367,7 @@ t_variable_order_mtask	internal_inspect	pass	FE
 t_variable_shadow_type	semantic_sim	pass	FE
 t_varref_scope_in_interface	lint_accept	fail	false-reject
 t_verilated_all_newest	semantic_sim	pass	FE
-t_verilated_debug	semantic_sim	pass	FE
+t_verilated_debug	semantic_sim	fail	false-reject
 t_verilated_finish_pending	semantic_sim	pass	FE
 t_verilated_header	semantic_sim	fail	false-reject
 t_verilated_user_hooks	semantic_sim	pass	FE

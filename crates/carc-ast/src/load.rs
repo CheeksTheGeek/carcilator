@@ -1690,7 +1690,7 @@ pub fn load_tree(text: &str, files: &mut FileLineTable) -> Result<(Ast, NodeId),
             for c in ld.ast.op_list(root, n) {
                 match ld.ast.kind(c) {
                     NodeKind::Module => {
-                        for m in ld.ast.op_list(c, 2) {
+                        for m in ld.ast.op_list(c, 1) {
                             if ld.ast.kind(m) == NodeKind::TopScope {
                                 top_scope = Some(m);
                             }
@@ -1702,6 +1702,27 @@ pub fn load_tree(text: &str, files: &mut FileLineTable) -> Result<(Ast, NodeId),
                         _ => {}
                     },
                     _ => {}
+                }
+            }
+        }
+        // `AstCFunc::m_scopep` is not printed; a function in a scope's blocks belongs to it.
+        let mut scopes = Vec::new();
+        for c in ld.ast.op_list(root, 1) {
+            if ld.ast.kind(c) != NodeKind::Module {
+                continue;
+            }
+            for m in ld.ast.op_list(c, 1) {
+                match ld.ast.kind(m) {
+                    NodeKind::Scope => scopes.push(m),
+                    NodeKind::TopScope => scopes.extend(ld.ast.op2p(m)),
+                    _ => {}
+                }
+            }
+        }
+        for sc in scopes {
+            for f in ld.ast.op_list(sc, 2) {
+                if ld.ast.kind(f) == NodeKind::CFunc && ld.ast.c_func_data(f).scopep.is_none() {
+                    data_mut!(ld.ast, f, CFunc).scopep = Some(sc);
                 }
             }
         }

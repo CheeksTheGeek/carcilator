@@ -114,6 +114,7 @@ fn emit_with(design: &Design, plan: Option<crate::stat::Plan>) -> Res<Emitted> {
     let mut cx = Cx::new(design, scope, i32::from(def.time_unit.0), tf);
     if let Some(p) = &plan {
         cx.dirty = p.inputs.clone();
+        cx.native = p.nat.clone();
     }
     let native = |i: usize| plan.as_ref().is_some_and(|p| p.nat.contains_key(&i));
     let ty = &design.types;
@@ -217,7 +218,11 @@ fn emit_with(design: &Design, plan: Option<crate::stat::Plan>) -> Res<Emitted> {
                     if ty.bits_info(vt).is_none() {
                         return unsup("combinational process reading an array or real variable");
                     }
-                    let _ = writeln!(terms, "terms.push(term_cell({c}, KEdge::Change, &w.s{c}));");
+                    let cell = match plan.as_ref().and_then(|p| p.nat.get(c)) {
+                        Some(nw) => format!("bv({nw}, w.sd.v{c} as u128)"),
+                        None => format!("w.s{c}"),
+                    };
+                    let _ = writeln!(terms, "terms.push(term_cell({c}, KEdge::Change, &{cell}));");
                 }
                 if reads.is_empty() {
                     f.push_str("k.end(tc.tid);\n");
@@ -302,10 +307,18 @@ fn emit_with(design: &Design, plan: Option<crate::stat::Plan>) -> Res<Emitted> {
         cx.functions += 1;
         match r {
             Rt::Bits { w, four, .. } => {
-                let _ = writeln!(
-                    init_calls,
-                    "    {{ let v = init{i}(&mut w, &mut k); w.s{i} = ops::fit(v, {w}, {four}); }}"
-                );
+                if native(i) {
+                    let _ = writeln!(
+                        init_calls,
+                        "    {{ let v = init{i}(&mut w, &mut k); w.sd.v{i} = ub(&ops::fit(v, {w}, {four})) as {}; }}",
+                        crate::fast::ty(w)
+                    );
+                } else {
+                    let _ = writeln!(
+                        init_calls,
+                        "    {{ let v = init{i}(&mut w, &mut k); w.s{i} = ops::fit(v, {w}, {four}); }}"
+                    );
+                }
             }
             _ => {
                 let _ = writeln!(

@@ -513,18 +513,14 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
             return unsup("dynamic write to a net");
         }
     }
-    // Mirror synchronisation: dynamic code owns `w.s{i}` (BitVec); the static part owns `w.sd`.
-    let mut sync_in = String::new();
-    for v in inputs.difference(&written) {
-        let Some(w) = nat_top.get(v) else { continue };
-        let _ = writeln!(sync_in, "    w.sd.v{v} = ub(&w.s{v}) as {};", ty(*w));
-    }
+    // Dynamic code reads and writes the native fields directly; waiters on a static result are
+    // told after the evaluation (an unchanged value does not wake edge or change terms).
     let mut sync_out = String::new();
     for v in written.intersection(&dyn_refs) {
         let Some(w) = nat_top.get(v) else { continue };
         let _ = writeln!(
             sync_out,
-            "    {{ let c = w.sd.v{v} as u128; if ub(&w.s{v}) != c {{ w.s{v} = bv({w}, c); if k.watched({v}) {{ k.notify({v}, &w.s{v}); }} }} }}"
+            "    if k.watched({v}) {{ k.notify({v}, &bv({w}, w.sd.v{v} as u128)); }}"
         );
     }
     let notify = sync_out;
@@ -532,7 +528,7 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
     let _ = write!(
         code,
         r#"pub fn static_eval(w: &mut World, k: &mut Kernel<World>) {{
-{sync_in}    let s = &mut w.sd;
+    let s = &mut w.sd;
     if !s.init_done {{
         s.init_done = true;
 {first}    }}

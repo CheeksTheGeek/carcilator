@@ -23,7 +23,7 @@ use carc_ir::{
     Block, Body, BlockId, CaseItem, CaseMode, Const, DefId, Design, HierRoot, Idx, Op, PackedView,
     Place, Terminator, Type, UniqPrio, ValueDef, ValueId, VarId, VarKind, WriteKind,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 
 /// Children (Definition per child position) of every Definition that has instances.
@@ -183,6 +183,24 @@ pub(crate) enum FMode {
     Unit,
     /// A variable initialiser: returns its value.
     Value,
+    /// A dynamic process: a coroutine over a frame, suspending at delays and event controls.
+    Proc,
+}
+
+/// Configuration of a dynamic process body.
+pub(crate) struct ProcCfg {
+    /// Process index (frame `w.f<pid>`, function `p<pid>`).
+    pub pid: usize,
+    /// Ticks per time unit of the Definition.
+    pub tf: u64,
+    /// Time unit exponent (`%t`).
+    pub unit: i32,
+    /// `%m` scope.
+    pub scope: String,
+    /// Variables the static partition reads: a store sets `k.static_dirty`.
+    pub dirty: BTreeSet<usize>,
+    /// Statements run when an iteration completes (after the frame reset).
+    pub completion: String,
 }
 
 pub(crate) struct Fast<'a> {
@@ -200,6 +218,8 @@ pub(crate) struct Fast<'a> {
     pub rd: Vec<(String, usize, DefId)>,
     /// Native variables written: (prefix, variable, owner, non-blocking).
     pub wr: Vec<(String, usize, DefId, bool)>,
+    proc: Option<ProcCfg>,
+    spill: String,
 }
 
 fn w_of(d: &Design, t: carc_ir::TypeId) -> Res<(u32, bool)> {
@@ -231,6 +251,8 @@ impl<'a> Fast<'a> {
             lbl: 0,
             rd: Vec::new(),
             wr: Vec::new(),
+            proc: None,
+            spill: String::new(),
         }
     }
 
@@ -464,7 +486,22 @@ impl<'a> Fast<'a> {
         let x = self.root_expr(&l.root, nba);
         let rw = l.root_w;
         let nv = conv(val, vw, l.w);
-        Ok(match &l.off {
+        let mut after = String::new();
+        if let Some(cfg) = &self.proc
+            && let Root::Field(pre, v, _) = &l.root
+        {
+            if nba || *pre != self.st {
+                return unsup("non-blocking or child-instance write by a dynamic process");
+            }
+            let _ = writeln!(
+                after,
+                "if k.watched({v}) {{ k.notify({v}, &bv({rw}, {x} as u128)); }}"
+            );
+            if cfg.dirty.contains(v) {
+                after.push_str("k.static_dirty = true;\n");
+            }
+        }
+        let stmt = match &l.off {
             Off::Never => String::new(),
             Off::Const(o) if *o == 0 && l.w == rw => format!("{x} = {nv};\n"),
             Off::Const(o) if *o >= 0 && (*o as u64) + u64::from(l.w) <= u64::from(rw) => {
@@ -481,7 +518,8 @@ impl<'a> Fast<'a> {
                 l.w,
                 ty(rw)
             ),
-        })
+        };
+        Ok(format!("{stmt}{after}"))
     }
 
     fn set(&mut self, v: ValueId, e: &str) {
@@ -615,7 +653,75 @@ impl<'a> Fast<'a> {
                     ),
                 );
             }
+            Op::SysCall(f, args) if self.proc.is_some() => self.emit_sys(vid, vd, f, args)?,
             other => return unsup(format!("op {other:?} in the static path")),
+        }
+        Ok(())
+    }
+
+    /// System tasks and functions of a dynamic process (the subset with native arguments).
+    fn emit_sys(
+        &mut self,
+        vid: ValueId,
+        vd: &ValueDef,
+        f: &carc_ir::SysFn,
+        args: &[carc_ir::Arg],
+    ) -> Res<()> {
+        use carc_ir::SysFn;
+        let Some(cfg) = &self.proc else {
+            return unsup("system task in the static path");
+        };
+        let (tf, unit, scope) = (cfg.tf.max(1), cfg.unit, format!("{:?}", cfg.scope));
+        let file = self.d.files.file_name(vd.loc).to_string();
+        let line = vd.loc.line as i32;
+        let mut vals = Vec::new();
+        for a in args {
+            match a {
+                carc_ir::Arg::Val(v) => vals.push(*v),
+                carc_ir::Arg::Place(_) => return unsup("place argument of a system task"),
+            }
+        }
+        match f {
+            SysFn::Display { kind, fmt, fd } => {
+                if *fd || !matches!(kind, carc_ir::DisplayKind::Display | carc_ir::DisplayKind::Write) {
+                    return unsup("$fdisplay, $strobe or $monitor");
+                }
+                let mut parts = Vec::new();
+                for v in &vals {
+                    let (w, signed) = self.vw(*v)?;
+                    parts.push(format!(
+                        "FmtArg {{ value: FmtVal::Bits(&bv({w}, {} as u128)), signed: {signed} }}",
+                        Self::vn(*v)
+                    ));
+                }
+                let nl = if *kind == carc_ir::DisplayKind::Display {
+                    "s.push(b'\\n');"
+                } else {
+                    ""
+                };
+                let _ = writeln!(
+                    self.out,
+                    "{{ let mut s = render(&k.ctx, {fmt:?}, &[{}], {unit}, \"\", {scope}); {nl} k.ctx.print(&s); }}",
+                    parts.join(", ")
+                );
+            }
+            SysFn::Finish { .. } => {
+                let _ = writeln!(self.out, "k.finish({file:?}, {line}, false);");
+            }
+            SysFn::Stop { .. } => {
+                let _ = writeln!(self.out, "k.finish({file:?}, {line}, true);");
+            }
+            SysFn::Time | SysFn::STime => {
+                let (w, _) = w_of(self.d, vd.ty)?;
+                let e = format!("((k.ctx.time + {tf}u64 / 2) / {tf}u64)");
+                self.set(vid, &conv(&e, 64, w));
+            }
+            SysFn::Random | SysFn::Urandom => {
+                let (w, _) = w_of(self.d, vd.ty)?;
+                self.set(vid, &conv("u64::from(k.ctx.random_i())", 64, w));
+            }
+            SysFn::Ignored(_) => {}
+            other => return unsup(format!("system task {other:?} in a native process")),
         }
         Ok(())
     }
@@ -756,6 +862,60 @@ impl<'a> Fast<'a> {
     }
 
     fn emit_term(&mut self, blk: &Block, mode: FMode) -> Res<()> {
+        if mode == FMode::Proc {
+            let Some(cfg) = &self.proc else {
+                return unsup("process mode without a configuration");
+            };
+            let (pid, tf) = (cfg.pid, cfg.tf);
+            match &blk.term {
+                Terminator::Delay { amount, resume } => {
+                    let (w, _) = self.vw(*amount)?;
+                    let n = Self::vn(*amount);
+                    let t = if w <= 64 {
+                        format!("({n} as u64).saturating_mul({tf}u64)")
+                    } else {
+                        format!("u64::try_from({n}).unwrap_or(0).saturating_mul({tf}u64)")
+                    };
+                    let sp = self.spill.clone();
+                    let _ = writeln!(
+                        self.out,
+                        "{sp}w.f{pid}.blk = {}; k.delay(tc.tid, {t}); return;",
+                        resume.index()
+                    );
+                    return Ok(());
+                }
+                Terminator::Wait { event, resume } => {
+                    let terms = self.proc_terms(event)?;
+                    let sp = self.spill.clone();
+                    let _ = writeln!(
+                        self.out,
+                        "{{ {terms} {sp}w.f{pid}.blk = {}; k.subscribe(tc.tid, terms); return; }}",
+                        resume.index()
+                    );
+                    return Ok(());
+                }
+                Terminator::Finish(kind) => {
+                    let stop = matches!(kind, carc_ir::FinishKind::Stop(_));
+                    let file = self.d.files.file_name(blk.term_loc).to_string();
+                    let line = blk.term_loc.line as i32;
+                    let _ = writeln!(
+                        self.out,
+                        "k.finish({file:?}, {line}, {stop});\nk.end(tc.tid); return;"
+                    );
+                    return Ok(());
+                }
+                Terminator::Unreachable => {
+                    let file = self.d.files.file_name(blk.term_loc).to_string();
+                    let line = blk.term_loc.line;
+                    let _ = writeln!(
+                        self.out,
+                        "k.fail(format!(\"reached an unreachable terminator at {{}}:{line}\", {file:?})); return;"
+                    );
+                    return Ok(());
+                }
+                _ => {}
+            }
+        }
         match &blk.term {
             Terminator::Jump(t) => {
                 let _ = writeln!(self.out, "{}", Self::goto(*t));
@@ -811,6 +971,7 @@ impl<'a> Fast<'a> {
                 self.out.push_str(&s);
             }
             Terminator::Return(v) => match (mode, v) {
+                (FMode::Proc, _) => self.out.push_str("break 'run;\n"),
                 (FMode::Unit, _) => self.out.push_str("return;\n"),
                 (FMode::Value, Some(v)) => {
                     let _ = writeln!(self.out, "return {};", Self::vn(*v));
@@ -821,6 +982,7 @@ impl<'a> Fast<'a> {
             Terminator::Wait { .. } => match mode {
                 FMode::Unit => self.out.push_str("return;\n"),
                 FMode::Value => return unsup("event control in an initialiser"),
+                FMode::Proc => unreachable!("handled below"),
             },
             Terminator::Unreachable => self.out.push_str("unreachable!();\n"),
             other => return unsup(format!("terminator {other:?} in the static path")),
@@ -894,6 +1056,138 @@ impl<'a> Fast<'a> {
         text.push_str(&self.out);
         text.push_str("}\n\n");
         Ok((text, ops, self.rd, self.wr))
+    }
+
+    /// `let mut terms` for an event expression over top-level native variables.
+    fn proc_terms(&mut self, ev: &carc_ir::EventExpr) -> Res<String> {
+        use carc_ir::Edge;
+        let mut s = String::from("let mut terms: Vec<Term> = Vec::new();\n");
+        for t in &ev.terms {
+            if t.iff.is_some() {
+                return unsup("event control with an iff guard");
+            }
+            let edge = match t.edge {
+                Edge::Change => "KEdge::Change",
+                Edge::Pos => "KEdge::Pos",
+                Edge::Neg => "KEdge::Neg",
+                Edge::Event => return unsup("named event control"),
+            };
+            let l = self.resolve(&t.place)?;
+            let Root::Field(pre, v, _) = &l.root else {
+                return unsup("event control on a non-variable");
+            };
+            if *pre != self.st {
+                return unsup("event control on a child-instance variable");
+            }
+            let cell = format!("bv({}, {} as u128)", l.root_w, self.root_expr(&l.root, false));
+            match l.off {
+                Off::Const(0) if l.w == l.root_w => {
+                    let _ = writeln!(s, "terms.push(term_cell({v}, {edge}, &{cell}));");
+                }
+                Off::Const(o) => {
+                    let _ = writeln!(
+                        s,
+                        "terms.push(term_bits({v}, {edge}, &{cell}, {o}, {}));",
+                        l.w
+                    );
+                }
+                _ => return unsup("event control on a dynamic bit select"),
+            }
+        }
+        Ok(s)
+    }
+
+    /// The arming function of a statically sensitive `always`: subscribe to `ev`.
+    pub fn arm_function(&mut self, name: &str, ev: &carc_ir::EventExpr) -> Res<String> {
+        let terms = self.proc_terms(ev)?;
+        Ok(format!(
+            "fn {name}(w: &mut World, k: &mut Kernel<World>, tid: u32) {{\n{terms}k.subscribe(tid, terms);\n}}\n\n"
+        ))
+    }
+
+    /// A dynamic process: `(frame struct and impl, function text, ops)`.
+    pub fn proc_function(mut self, cfg: ProcCfg) -> Res<(String, String, usize)> {
+        let body = self.body;
+        let pid = cfg.pid;
+        self.multi = true;
+        // Values used outside their defining block, and all locals, live in the frame.
+        let mut def_blk: HashMap<ValueId, BlockId> = HashMap::new();
+        for (bid, b) in body.blocks.iter_enumerated() {
+            for v in &b.ops {
+                def_blk.insert(*v, bid);
+            }
+        }
+        let mut spilled: BTreeSet<usize> = BTreeSet::new();
+        for (bid, b) in body.blocks.iter_enumerated() {
+            let mut visit = |u: ValueId| {
+                if def_blk.get(&u).is_some_and(|d| *d != bid) {
+                    spilled.insert(u.index());
+                }
+            };
+            for v in &b.ops {
+                body.values[*v].op.operands(&mut visit);
+            }
+            b.term.operands(&mut visit);
+        }
+        let mut fields: Vec<(String, &'static str)> = Vec::new();
+        for (id, l) in body.locals.iter_enumerated() {
+            let (w, _) = w_of(self.d, l.ty)?;
+            fields.push((format!("l{}", id.index()), ty(w)));
+        }
+        for i in &spilled {
+            let vd = &body.values[ValueId::new(*i)];
+            let (w, _) = w_of(self.d, vd.ty)?;
+            fields.push((format!("v{i}"), ty(w)));
+        }
+        self.spill = fields
+            .iter()
+            .map(|(n, _)| format!("w.f{pid}.{n} = {n}; "))
+            .collect();
+        self.proc = Some(cfg);
+        let mut text = format!("fn p{pid}(w: &mut World, k: &mut Kernel<World>, tc: Tc) {{\nlet mut blk: usize = w.f{pid}.blk;\n");
+        for (n, _) in &fields {
+            let _ = writeln!(text, "let mut {n} = w.f{pid}.{n};");
+        }
+        for (id, vd) in body.values.iter_enumerated() {
+            if matches!(vd.op, Op::Write { .. }) || spilled.contains(&id.index()) {
+                continue;
+            }
+            let Ok((w, _)) = w_of(self.d, vd.ty) else {
+                // Void-typed (system tasks): no storage.
+                if self.d.types.bits_info(vd.ty).is_none() && matches!(vd.op, Op::SysCall(..)) {
+                    continue;
+                }
+                return unsup("non-native value in a dynamic process");
+            };
+            let _ = writeln!(text, "let mut v{}: {} = 0;", id.index(), ty(w));
+        }
+        text.push_str("'run: loop { match blk {\n");
+        let mut ops = 0usize;
+        for (bid, blk) in body.blocks.iter_enumerated() {
+            let _ = writeln!(self.out, "{} => {{", bid.index());
+            for v in &blk.ops {
+                self.emit_op(*v, &body.values[*v])?;
+                ops += 1;
+            }
+            self.emit_term(blk, FMode::Proc)?;
+            self.out.push_str("}\n");
+        }
+        self.out.push_str("_ => unreachable!(),\n} }\n");
+        text.push_str(&self.out);
+        let cfg = self.proc.take().unwrap_or_else(|| unreachable!());
+        let _ = writeln!(text, "w.f{pid} = F{pid}::new();\n{}\n}}\n", cfg.completion);
+        let mut fr = format!("pub struct F{pid} {{\n    pub blk: usize,\n");
+        let mut fi = format!(
+            "impl F{pid} {{\n    pub fn new() -> Self {{\n        F{pid} {{\n            blk: {},\n",
+            body.entry.index()
+        );
+        for (n, t) in &fields {
+            let _ = writeln!(fr, "    pub {n}: {t},");
+            let _ = writeln!(fi, "            {n}: 0,");
+        }
+        fr.push_str("}\n");
+        fi.push_str("        }\n    }\n}\n");
+        Ok((format!("{fr}{fi}"), text, ops))
     }
 
     /// Expression reading a trigger place (width of the place's selection) and that width.

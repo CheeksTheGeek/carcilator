@@ -200,6 +200,7 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
             other_units.insert((insts[&u.inst].def.index(), u.unit.index()));
         }
     }
+    let mut unit_text: BTreeMap<(usize, usize), (String, usize)> = BTreeMap::new();
     for &(di, ui) in &uniq {
         let def = carc_ir::DefId::new(di);
         let uid = carc_analyze::UnitId::new(ui);
@@ -213,10 +214,7 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
         let f = Fast::new(d, def, &kids, body, "s").with_warn(warn_ok);
         let name = format!("u{di}_{ui}");
         let (text, n, rd, wr) = f.function_io(&name, FMode::Unit, None)?;
-        ops_total += n;
-        max_fn_ops = max_fn_ops.max(n);
-        def_code.entry(di).or_default().push_str(&text);
-        functions += 1;
+        unit_text.insert((di, ui), (text, n));
         // A port connection that only copies one variable to an equally wide one is an alias.
         if matches!(unit.origin, UnitOrigin::Conn { .. })
             && n == 2
@@ -233,6 +231,111 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
             }
         }
         fn_io.insert((di, ui), (rd, wr));
+    }
+
+    // ---- non-blocking targets without a shadow --------------------------------------------------
+    // A variable with one writer, a clocked unit that stores to it non-blockingly, and no other
+    // clocked reader in the design needs no `n` field and no commit pass: the unit computes the
+    // new value in a local and stores it when it returns (every reader that remains runs after the
+    // clocked groups, and trigger sampling runs before them). Decided per variable. Departure:
+    // Verilator keeps a `__Vdly` shadow and a commit in the nba region; this uses the whole-design
+    // reader sets the schedule already has.
+    {
+        let fp = |i: &Inst, pre: &str, v: usize| format!("{}{}.v{v}", i.path, &pre[1..]);
+        let mut clocked_count: HashMap<(usize, usize), usize> = HashMap::new();
+        for g in &sch.clocked {
+            for u in &g.units {
+                *clocked_count
+                    .entry((u.inst.index(), u.unit.index()))
+                    .or_default() += 1;
+            }
+        }
+        // full variable path -> writer units with "all its writes are non-blocking"
+        let mut writers: HashMap<String, Vec<((usize, usize), bool)>> = HashMap::new();
+        let mut readers: HashMap<String, Vec<(usize, usize)>> = HashMap::new();
+        for u in &statics {
+            let i = &insts[&u.inst];
+            let key = (u.inst.index(), u.unit.index());
+            let Some((rd, wr)) = fn_io.get(&(i.def.index(), u.unit.index())) else {
+                continue;
+            };
+            let mut mine: HashMap<String, bool> = HashMap::new();
+            for (pre, v, _, nba, _) in wr {
+                let e = mine.entry(fp(i, pre, *v)).or_insert(true);
+                *e &= *nba;
+            }
+            for (f, all_nba) in mine {
+                writers.entry(f).or_default().push((key, all_nba));
+            }
+            if clocked_count.contains_key(&key) {
+                for (pre, v, _) in rd {
+                    readers.entry(fp(i, pre, *v)).or_default().push(key);
+                }
+            }
+        }
+        // (def, unit) -> (prefix, var) -> eligible in every instance running the unit
+        let mut elig: BTreeMap<(usize, usize), BTreeMap<(String, usize), bool>> = BTreeMap::new();
+        for u in &statics {
+            let i = &insts[&u.inst];
+            let key = (u.inst.index(), u.unit.index());
+            let Some((_, wr)) = fn_io.get(&(i.def.index(), u.unit.index())) else {
+                continue;
+            };
+            for (pre, v, _, nba, _) in wr {
+                if !*nba {
+                    continue;
+                }
+                let f = fp(i, pre, *v);
+                let ok = clocked_count.get(&key) == Some(&1)
+                    && writers[&f].len() == 1
+                    && writers[&f][0].1
+                    && readers.get(&f).is_none_or(|r| r.iter().all(|k| *k == key));
+                let e = elig
+                    .entry((i.def.index(), u.unit.index()))
+                    .or_default()
+                    .entry((pre.clone(), *v))
+                    .or_insert(true);
+                *e &= ok;
+            }
+        }
+        for ((di, ui), vars) in elig {
+            let direct: Vec<(String, usize, u32)> = vars
+                .into_iter()
+                .filter(|(_, ok)| *ok)
+                .filter_map(|((pre, v), _)| {
+                    let owner = fn_io[&(di, ui)]
+                        .1
+                        .iter()
+                        .find(|w| w.0 == pre && w.1 == v)
+                        .map(|w| w.2)?;
+                    nat_width(d, owner, carc_ir::VarId::new(v)).map(|w| (pre, v, w))
+                })
+                .collect();
+            if direct.is_empty() {
+                continue;
+            }
+            let def = carc_ir::DefId::new(di);
+            let uid = carc_analyze::UnitId::new(ui);
+            let unit = &an.defs[def].units[uid];
+            let bid = match unit.origin {
+                UnitOrigin::Proc(p) => d.defs[def].procs[p].body,
+                UnitOrigin::Conn { body, .. } => body,
+            };
+            let body = &d.defs[def].bodies[bid];
+            let warn_ok = clocked_units.contains(&(di, ui)) && !other_units.contains(&(di, ui));
+            let f = Fast::new(d, def, &kids, body, "s")
+                .with_warn(warn_ok)
+                .with_direct(direct);
+            let (text, n, rd, wr) = f.function_io(&format!("u{di}_{ui}"), FMode::Unit, None)?;
+            unit_text.insert((di, ui), (text, n));
+            fn_io.insert((di, ui), (rd, wr));
+        }
+    }
+    for ((di, _), (text, n)) in &unit_text {
+        ops_total += n;
+        max_fn_ops = max_fn_ops.max(*n);
+        def_code.entry(*di).or_default().push_str(text);
+        functions += 1;
     }
 
     // ---- aliases: `child.port = parent.var` copies ----------------------------------------------

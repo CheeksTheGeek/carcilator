@@ -238,6 +238,14 @@ pub(crate) struct Fast<'a> {
     k4: std::collections::HashSet<ValueId>,
     /// A unique/priority case with no match may record a warning (a clocked unit or a process).
     warn_ok: bool,
+    /// Non-blocking targets stored straight into a local and written back when the unit returns
+    /// (instance prefix, variable, width): no shadow field, no commit pass. Valid only when no
+    /// other clocked unit reads the variable in the same evaluation (decided by the caller).
+    direct: Vec<(String, usize, u32)>,
+}
+
+fn dname(pre: &str, v: usize) -> String {
+    format!("nb{}_{v}", pre.replace('.', "_"))
 }
 
 fn w_of(d: &Design, t: carc_ir::TypeId) -> Res<(u32, bool)> {
@@ -273,13 +281,27 @@ impl<'a> Fast<'a> {
             wild: HashMap::new(),
             k4: std::collections::HashSet::new(),
             warn_ok: false,
+            direct: Vec::new(),
         }
+    }
+
+    /// Non-blocking targets handled through a local (see the `direct` field).
+    pub fn with_direct(mut self, d: Vec<(String, usize, u32)>) -> Self {
+        self.direct = d;
+        self
     }
 
     /// Allow `unique`/`priority` case statements (their no-match warning is queued).
     pub fn with_warn(mut self, ok: bool) -> Self {
         self.warn_ok = ok;
         self
+    }
+
+    /// Store the direct non-blocking locals back (before every return of a unit).
+    fn write_back(&mut self) {
+        for (pre, v, _) in &self.direct {
+            let _ = writeln!(self.out, "{pre}.v{v} = {};", dname(pre, *v));
+        }
     }
 
     fn vw(&self, v: ValueId) -> Res<(u32, bool)> {
@@ -527,11 +549,22 @@ impl<'a> Fast<'a> {
         if nba && matches!(l.root, Root::Local(_)) {
             return unsup("non-blocking write to a local");
         }
+        let is_direct = nba
+            && matches!(&l.root, Root::Field(pre, v, _)
+                if self.direct.iter().any(|(p, i, _)| p == pre && i == v));
         if let Root::Field(pre, v, o) = &l.root {
-            self.wr
-                .push((pre.clone(), *v, *o, nba, self.multi || l.w != l.root_w));
+            self.wr.push((
+                pre.clone(),
+                *v,
+                *o,
+                nba && !is_direct,
+                self.multi || l.w != l.root_w,
+            ));
         }
-        let x = self.root_expr(&l.root, nba);
+        let x = match &l.root {
+            Root::Field(pre, v, _) if is_direct => dname(pre, *v),
+            r => self.root_expr(r, nba),
+        };
         let rw = l.root_w;
         let nv = conv(val, vw, l.w);
         let mut after = String::new();
@@ -1147,7 +1180,10 @@ impl<'a> Fast<'a> {
             }
             Terminator::Return(v) => match (mode, v) {
                 (FMode::Proc, _) => self.out.push_str("break 'run;\n"),
-                (FMode::Unit, _) => self.out.push_str("return;\n"),
+                (FMode::Unit, _) => {
+                    self.write_back();
+                    self.out.push_str("return;\n");
+                }
                 (FMode::Value, Some(v)) => {
                     let _ = writeln!(self.out, "return {};", Self::vn(*v));
                 }
@@ -1155,7 +1191,10 @@ impl<'a> Fast<'a> {
             },
             // A wait reached after the entry means the unit's iteration is over.
             Terminator::Wait { .. } => match mode {
-                FMode::Unit => self.out.push_str("return;\n"),
+                FMode::Unit => {
+                    self.write_back();
+                    self.out.push_str("return;\n");
+                }
                 FMode::Value => return unsup("event control in an initialiser"),
                 FMode::Proc => unreachable!("handled below"),
             },
@@ -1206,6 +1245,9 @@ impl<'a> Fast<'a> {
         for (id, l) in body.locals.iter_enumerated() {
             let (w, _) = w_of(self.d, l.ty)?;
             let _ = writeln!(text, "let mut l{}: {} = 0;", id.index(), ty(w));
+        }
+        for (pre, v, w) in &self.direct {
+            let _ = writeln!(text, "let mut {}: {} = {pre}.v{v};", dname(pre, *v), ty(*w));
         }
         if self.multi {
             for (id, vd) in body.values.iter_enumerated() {

@@ -170,11 +170,13 @@ pub fn from_dpi(types: &TypeTable, ty: TypeId, a: &DpiArg) -> Result<Value, Stri
 
 struct ExportCtx<'a, 'd> {
     it: &'a mut Interp<'d>,
+    /// The instance containing the import call (LRM 35.5.3: the scope a context import runs in).
+    scope: InstId,
 }
 
 impl DpiExports for ExportCtx<'_, '_> {
     fn call_export(&mut self, name: &str, args: &mut [DpiArg]) -> Result<Option<DpiArg>, String> {
-        self.it.call_export(name, args)
+        self.it.call_export(self.scope, name, args)
     }
 }
 
@@ -187,6 +189,7 @@ impl<'d> Interp<'d> {
     /// Call the exported SV function `name` from C.
     pub(crate) fn call_export(
         &mut self,
+        scope: InstId,
         name: &str,
         args: &mut [DpiArg],
     ) -> Result<Option<DpiArg>, String> {
@@ -197,11 +200,24 @@ impl<'d> Interp<'d> {
             .find(|e| e.c_name.as_str() == name)
             .ok_or_else(|| format!("DPI: no export named {name}"))?;
         let inst = match ex.def {
-            Some(def) => d
-                .insts
-                .iter_enumerated()
-                .find(|(_, i)| i.def == def)
-                .map(|(id, _)| id),
+            // The nearest enclosing instance of the defining module, else the first one.
+            Some(def) => {
+                let mut up = Some(scope);
+                let mut found = None;
+                while let Some(i) = up {
+                    if d.insts[i].def == def {
+                        found = Some(i);
+                        break;
+                    }
+                    up = d.insts[i].parent;
+                }
+                found.or_else(|| {
+                    d.insts
+                        .iter_enumerated()
+                        .find(|(_, i)| i.def == def)
+                        .map(|(id, _)| id)
+                })
+            }
             None => d.tops.first().copied(),
         }
         .ok_or("DPI: export has no instance")?;
@@ -312,7 +328,10 @@ impl<'d> Interp<'d> {
             imp.name.as_str(),
             &sig,
             &mut dargs,
-            &mut ExportCtx { it: self },
+            &mut ExportCtx {
+                it: self,
+                scope: fr.inst,
+            },
         )?;
         for (k, loc, pty, ty) in outs {
             let v = from_dpi(&d.types, ty, &dargs[k])?;

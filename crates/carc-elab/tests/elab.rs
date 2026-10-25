@@ -417,3 +417,98 @@ fn dump() {
         println!("{}", carc_ir::print(&d));
     }
 }
+
+/// Package variables, functions and tasks, imports, package-to-package calls and `$unit` items.
+#[test]
+fn package_basic() {
+    let d = elab_ok("package_basic");
+    let (st, out) = run("package_basic", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("package_basic.out"));
+    assert!(out.contains("combo 14"), "{out}");
+}
+
+/// Unpacked structs and unions, dynamic arrays, queues, associative arrays, `foreach`,
+/// assignment patterns and the container methods.
+#[test]
+fn aggregates() {
+    let d = elab_ok("aggregates");
+    let (st, out) = run("aggregates", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("aggregates.out"));
+    assert!(out.contains("total 300"), "{out}");
+}
+
+/// Multi-dimensional `foreach` with `break`/`continue`, descending ranges, queue
+/// concatenation, reduction and ordering methods, aggregate `?:`, aggregate-valued calls.
+#[test]
+fn aggregates2() {
+    let d = elab_ok("aggregates2");
+    let (st, out) = run("aggregates2", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("aggregates2.out"));
+}
+
+/// `$displayb/h/o`, `$writeb/h`, and the `.triggered` event property.
+#[test]
+fn radix_event() {
+    let d = elab_ok("radix_event");
+    let (st, out) = run("radix_event", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("radix_event.out"));
+}
+
+/// Streaming concatenation of integral operands (`>>` and `<<` with slice sizes).
+#[test]
+fn streaming() {
+    let d = elab_ok("streaming");
+    let (st, out) = run("streaming", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("streaming.out"));
+}
+
+/// `force`/`release` on a variable and a net, and procedural `assign`/`deassign`.
+#[test]
+fn force_release() {
+    let d = elab_ok("force_release");
+    let (st, out) = run("force_release", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("force_release.out"));
+}
+
+/// `ref` and `inout` ports connected to whole variables alias the parent's storage.
+#[test]
+fn ports_ref_inout() {
+    let d = elab_ok("ports_ref_inout");
+    let (st, out) = run("ports_ref_inout", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("ports_ref_inout.out"));
+}
+
+/// `assign #d` and `wire #d w = ...` delay the update (transport) like Verilator's `--timing`.
+#[test]
+fn net_delay() {
+    let d = elab_ok("net_delay");
+    let (st, out) = run("net_delay", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("net_delay.out"));
+}
+
+/// Classes: fields, constructors (implicit and explicit `super.new`), property initialisers,
+/// virtual dispatch, `super.f()`, static properties and methods, package classes, handle compares.
+#[test]
+fn classes() {
+    let d = elab_ok("classes");
+    let (st, out) = run("classes", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("classes.out"));
+}
+
+/// Abstract classes (`pure virtual`), `$cast` downcasts, handles as conditions, parameterised classes.
+#[test]
+fn classes2() {
+    let d = elab_ok("classes2");
+    let (st, out) = run("classes2", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("classes2.out"));
+}

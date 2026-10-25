@@ -20,6 +20,7 @@
 | User-defined nettypes | not supported | resolved as `wire` | strengths and resolution functions are out of the M0 interpreter |
 | Associative array key order (`VlAssocArray`, `std::map<T_Key,...>` over the unsigned `T_Key`) | `int a[int]` with key `-3` iterates after `100` (0, 5, 100, -3); `prev` from there misbehaves (observed with 5.053) | numeric and signed for signed key types: -3, 0, 5, 100 | LRM 7.8 orders by the index data type; Verilator compares the two's-complement bits as unsigned |
 | `shuffle()` (`VlQueue::shuffle`, `std::shuffle(..., VlURNG{})`) | permutation from the C++ library's algorithm | Fisher-Yates driven by the design's `$urandom` stream | LRM 7.12.2 allows any permutation; matching `std::shuffle` is not portable |
+| Net delay (`assign #d`, `wire #d w = e`) when a reader wakes in the same time step as the update | the delayed value is visible to a process resuming at that very time (race resolved in the active region) | delayed update is a non-blocking write: visible after the NBA region, so a process that wakes at the same time sees the old value; only the first (rise) delay of a 3-value delay is used | transport semantics via `NonBlocking{delay}`; the same-time order is a race in the LRM |
 
 ## Front end: warning policy and slang compatibility (lane fc-compat)
 
@@ -60,7 +61,7 @@
 | Tri-state nets | a net with `tri`/`tri0`/`tri1`/`trireg` keyword, an inout port, or a `z` literal keeps four-state storage through resolution (V3Tristate); conflicting drivers resolve oddly (two enabled drivers `0011` and `1100` read `1111`: bitwise OR) | design re-elaborated with four-state nets and four-state driver expressions; resolution per LRM 28.12 (conflict is X, which reads 0 in two-state); `tri1`/`tri0` pull values and `z` on an undriven net match. `inout`/`ref` port connections are still unsupported | Verilator's conflict result is an implementation artifact of its tristate-to-mux pass |
 | Parameter with X/Z | `parameter P = 4'bx01z` displays `x01z` when read directly, but a variable initialised from it reads 0 where X/Z were | parameters are stored two-state (X/Z bits 0) in the default mode | rare; value model above |
 | All-constant `$display` arguments | constant-folded in four-state (`$display("%b", 4'bx01z+4'd1)` prints `xxxx`, `~4'bx01x` prints `x10x`), while the same expression on a variable prints the two-state value | two-state value always | a Verilator constant-folding artifact, not a model |
-| Variable assigned a Z literal and read elsewhere | V3Tristate turns it into an enable/out pair whose out is never driven procedurally, so it reads 0 (`u = 4'bx01z; v = u` gives `u=0000`, but 0010 if u is only displayed) | the literal with Z bits becomes 0 (`0010`) | tristate-conversion quirk |
+| Variable assigned a Z literal and read elsewhere | V3Tristate turns it into an enable/out pair whose out is never driven procedurally, so it reads 0 (`u = 4'bx01z; v = u` gives `u=0000`, but 0010 if u is only displayed) | the literal with Z bits becomes 0 (`0010`; X/Z-const to 0 or 1 matches V3Unknown.cpp:329-386) | tristate-conversion quirk (V3Tristate.cpp:1468): the value read depends on the read count and the time step (stale 0 in the same step, `en & out` after `#1`, plain constant when u has exactly one read), so it is not emulated |
 | Out-of-range non-constant index (`m[5]` on 4 entries, `sel[i]`) | power-of-two sizes wrap the index (`m[5]` reads `m[1]`, a write hits `m[1]`) | LRM: read 0 (two-state), write ignored | out-of-range is undefined behaviour in the reference |
 | Multiple Z drivers on one net | resolved | not yet resolved: the last writer wins (net resolution is unimplemented in elaboration) | not yet lowered |
 | `--interp` with a hand-written C++ harness (`--exe` without `--binary`/`--main`) | builds and links | `%Error-UNSUPPORTED` | the interpreter has no generated C++ model class |
@@ -109,3 +110,7 @@
   (t_case_cond_item regressed; Verilator expands conditional case items).
 - `disable` of a named block that forks, or of another thread's block/task, is unsupported
   (the interpreter's `Disable(ForkChildren)` has no successor block and hangs).
+- Classes: `super.f()` is recognised by heuristic (no explicit receiver, called from a class other
+  than the method's owner that itself overrides a method of that name) because the slang binding
+  does not flag it; such calls dispatch statically. Mailbox, semaphore and `process` (std package)
+  and virtual interfaces are unsupported.

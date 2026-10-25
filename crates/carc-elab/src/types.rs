@@ -39,8 +39,15 @@ pub(crate) fn lower_type(
     types: &mut TypeTable,
     t: &Type<'_>,
     four: bool,
+    cl: &crate::class::ClassTable,
 ) -> Result<TypeId, String> {
     let t = t.canonical();
+    if t.is_null() {
+        return Ok(types.intern(carc_ir::Type::Null));
+    }
+    if t.is_class() {
+        return cl.type_of(&t);
+    }
     if t.is_floating() {
         return Ok(types.real());
     }
@@ -61,13 +68,31 @@ pub(crate) fn lower_type(
         return Ok(types.bits(w as u32, t.is_signed(), four && t.is_four_state()));
     }
     if t.is_unpacked_array() {
-        if t.is_dynamically_sized_array() || t.is_queue() || t.is_associative_array() {
-            return Err("dynamic array, queue or associative array".into());
+        if t.is_queue() || t.is_dynamically_sized_array() || t.is_associative_array() {
+            let Some(el) = t.element_type() else {
+                return Err("container without element type".into());
+            };
+            let elem = lower_type(types, &el, four, cl)?;
+            if t.is_queue() {
+                let b = t.queue_max_bound();
+                return Ok(types.intern(carc_ir::Type::Queue {
+                    elem,
+                    bound: (b != 0).then_some(b),
+                }));
+            }
+            if t.is_associative_array() {
+                let key = match t.associative_index_type() {
+                    Some(k) => Some(lower_type(types, &k, four, cl)?),
+                    None => None,
+                };
+                return Ok(types.intern(carc_ir::Type::Assoc { elem, key }));
+            }
+            return Ok(types.intern(carc_ir::Type::Dynamic { elem }));
         }
         let Some(el) = t.element_type() else {
             return Err("unpacked array without element type".into());
         };
-        let elem = lower_type(types, &el, four)?;
+        let elem = lower_type(types, &el, four, cl)?;
         let r = t.fixed_unpacked_array_range();
         return Ok(types.unpacked(
             elem,
@@ -76,6 +101,23 @@ pub(crate) fn lower_type(
                 right: r.right,
             },
         ));
+    }
+    if t.is_unpacked_struct() || t.is_unpacked_union() {
+        let mut fields = Vec::new();
+        for f in t.fields() {
+            let Some(ft) = f.declared_type().or_else(|| f.value_type()) else {
+                return Err("member without a type".into());
+            };
+            fields.push((
+                carc_ir::Symbol::new(f.name()),
+                lower_type(types, &ft, four, cl)?,
+            ));
+        }
+        return Ok(types.intern(if t.is_unpacked_struct() {
+            carc_ir::Type::Struct { fields }
+        } else {
+            carc_ir::Type::Union { fields }
+        }));
     }
     Err(format!("type '{}'", t.to_sv_string()))
 }
@@ -100,6 +142,7 @@ pub(crate) fn zero_const(types: &TypeTable, ty: TypeId) -> Const {
         T::Bits { width, .. } => Const::Bits(ConstBits::zero(*width)),
         T::Real(_) => Const::Real(0.0),
         T::String => Const::Str(String::new()),
+        T::Class(_) | T::Null | T::Chandle => Const::Null,
         _ => Const::Bits(ConstBits::zero(1)),
     }
 }
@@ -189,6 +232,16 @@ pub(crate) fn merge_types(main: &mut TypeTable, worker: &TypeTable, seed: usize)
             T::Queue { elem, bound } => T::Queue {
                 elem: fix(elem, &map),
                 bound,
+            },
+            T::Assoc { elem, key } => T::Assoc {
+                elem: fix(elem, &map),
+                key: key.map(|k| fix(k, &map)),
+            },
+            T::Struct { fields } => T::Struct {
+                fields: fields.into_iter().map(|(n, t)| (n, fix(t, &map))).collect(),
+            },
+            T::Union { fields } => T::Union {
+                fields: fields.into_iter().map(|(n, t)| (n, fix(t, &map))).collect(),
             },
             other => other,
         };

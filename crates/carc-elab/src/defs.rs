@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
 //! Definitions, instances and the per-definition worker (phases 1 to 3 of the crate docs).
 
+use crate::class::{ClassSet, ClassTable, MethodCx, build_class, starts_with_super_new};
 use crate::expr::{Cx, Lower};
 use crate::loc::Locs;
 use crate::types::{Mode, const_of, lower_type, merge_types};
 use crate::{ElabOptions, Msg};
 use carc_ir::{
     ArgDir, Body, BodyBuilder, DefId, DefKind, Definition, Design, Func, FuncId, FuncKind,
-    HierPath, Idx, Instance, Lifetime, NetKind, Op, Place, PortBinding, PortDir, ProcKind, Process,
-    Resolution, Sensitivity, SrcLoc, Symbol, TimeUnit, TypeId, TypeTable, Var, VarAttrs, VarId,
-    VarKind, WriteKind,
+    HierPath, Idx, Instance, Lifetime, NetKind, Op, Package, PkgId, Place, PortBinding, PortDir,
+    ProcKind, Process, Resolution, Sensitivity, SrcLoc, Symbol, TimeUnit, TypeId, TypeTable, Var,
+    VarAttrs, VarId, VarKind, WriteKind,
 };
 use rayon::prelude::*;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use sv_lang::{Symbol as SSym, SymbolId};
 use sv_lang_kinds::SymbolKind as YK;
 
@@ -98,6 +99,36 @@ pub(crate) struct DefInfo<'d> {
     pub var_by_name: HashMap<String, VarId>,
 }
 
+/// Package-scope variables and subroutines (packages and `$unit`), by slang symbol.
+#[derive(Default)]
+pub(crate) struct PkgTable {
+    pub vars: HashMap<SymbolId, (PkgId, VarId, TypeId)>,
+    /// Package variables whose type is not supported (a reference reports instead of silently
+    /// becoming a local).
+    pub bad: HashSet<SymbolId>,
+    pub funcs: HashMap<SymbolId, (PkgId, FuncId)>,
+}
+
+/// What phase 2 needs to lower one package.
+struct PkgInfo<'d> {
+    id: PkgId,
+    /// Variables with their declaration (for the initialiser).
+    vars: Vec<(VarId, SSym<'d>)>,
+    funcs: Vec<SSym<'d>>,
+}
+
+/// Result of lowering one package.
+struct PkgOut {
+    pkg: Package,
+    types: TypeTable,
+    /// Per function: diagnostics and the package functions it calls. Reported only when the
+    /// function is reachable from a definition (an unused package must not fail the run).
+    func_msgs: Vec<FuncMsgs>,
+    msgs: Vec<Msg>,
+    names: BTreeMap<u32, String>,
+    saw_z: bool,
+}
+
 /// Result of one worker.
 struct DefOut {
     def: Definition,
@@ -106,6 +137,7 @@ struct DefOut {
     msgs: Vec<Msg>,
     names: BTreeMap<u32, String>,
     saw_z: bool,
+    pkg_calls: Vec<(PkgId, FuncId)>,
 }
 
 fn time_exp(u: sv_lang::TimeUnit, magnitude: u8) -> i8 {
@@ -258,6 +290,9 @@ struct P1<'d> {
     mode: Mode,
     /// A `tri*` net or an `inout` port exists.
     tristate: bool,
+    pkgs: PkgTable,
+    pkg_infos: Vec<PkgInfo<'d>>,
+    classes: ClassSet<'d>,
 }
 
 impl<'d> P1<'d> {
@@ -273,7 +308,8 @@ impl<'d> P1<'d> {
     fn type_of(&mut self, sym: SSym<'d>, what: &str, keep4: bool) -> Option<TypeId> {
         let t = sym.declared_type().or_else(|| sym.value_type())?;
         let four = self.mode.keep4(keep4);
-        match lower_type(&mut self.out.types, &t, four) {
+        self.classes.declare_type(&mut self.out, &t);
+        match lower_type(&mut self.out.types, &t, four, &self.classes.table) {
             Ok(id) => Some(id),
             Err(m) => {
                 self.note(format!(
@@ -488,6 +524,9 @@ impl<'d> P1<'d> {
                     info.funcs.insert(m.id(), f);
                     info.func_syms.push(*m);
                 }
+                YK::ClassType => {
+                    self.classes.declare(&mut self.out, *m);
+                }
                 YK::InterfacePort => self.add_iface_port(di, *m),
                 YK::ContinuousAssign => self.infos[di].items.push(Item::Cont(*m)),
                 YK::ProceduralBlock => self.infos[di].items.push(Item::Proc(*m)),
@@ -505,6 +544,7 @@ impl<'d> P1<'d> {
                 | YK::ExplicitImport
                 | YK::WildcardImport
                 | YK::ForwardingTypedef
+                | YK::GenericClassDef
                 // Named procedural blocks: their variables are allocated when a process uses them.
                 | YK::StatementBlock
                 | YK::ElabSystemTask => {}
@@ -521,6 +561,87 @@ impl<'d> P1<'d> {
 }
 
 impl<'d> P1<'d> {
+    /// Package and `$unit` variables and subroutines get their ids now so that every worker can
+    /// refer to them (`Place::Pkg`, `Callee::Pkg`).
+    fn collect_packages(&mut self) {
+        // The built-in `std` package (randomize, mailbox, semaphore, process) is not lowered.
+        let mut scopes: Vec<SSym<'d>> = self
+            .design
+            .packages()
+            .filter(|p| p.name() != "std")
+            .collect();
+        scopes.extend(self.design.compilation_units());
+        for sc in &scopes {
+            for m in sc.members() {
+                if m.kind() == YK::ClassType {
+                    self.classes.declare(&mut self.out, m);
+                }
+            }
+        }
+        for sc in scopes {
+            let pid: PkgId = carc_ir::id(self.out.packages.len());
+            let mut pkg = Package {
+                name: Symbol::new(if sc.name().is_empty() {
+                    "$unit"
+                } else {
+                    sc.name()
+                }),
+                vars: carc_ir::IndexVec::new(),
+                funcs: carc_ir::IndexVec::new(),
+                bodies: carc_ir::IndexVec::new(),
+                loc: SrcLoc::NONE,
+            };
+            let mut info = PkgInfo {
+                id: pid,
+                vars: Vec::new(),
+                funcs: Vec::new(),
+            };
+            for m in sc.members() {
+                match m.kind() {
+                    YK::Variable => {
+                        let ty = m.declared_type().or_else(|| m.value_type()).and_then(|t| {
+                            self.classes.declare_type(&mut self.out, &t);
+                            lower_type(
+                                &mut self.out.types,
+                                &t,
+                                self.mode.four_state,
+                                &self.classes.table,
+                            )
+                            .ok()
+                        });
+                        let Some(ty) = ty else {
+                            self.pkgs.bad.insert(m.id());
+                            continue;
+                        };
+                        let v = pkg.vars.push(Var {
+                            name: Symbol::new(m.name()),
+                            ty,
+                            kind: VarKind::Variable {
+                                lifetime: Lifetime::Static,
+                            },
+                            init: None,
+                            attrs: VarAttrs::default(),
+                            loc: SrcLoc::NONE,
+                        });
+                        self.pkgs.vars.insert(m.id(), (pid, v, ty));
+                        info.vars.push((v, m));
+                    }
+                    YK::Subroutine => {
+                        let f: FuncId = carc_ir::id(info.funcs.len());
+                        self.pkgs.funcs.insert(m.id(), (pid, f));
+                        info.funcs.push(m);
+                    }
+                    _ => {}
+                }
+            }
+            if info.vars.is_empty() && info.funcs.is_empty() {
+                continue;
+            }
+            self.out.packages.push(pkg);
+            self.pkg_infos.push(info);
+        }
+    }
+
     /// An interface port becomes one alias variable per variable of the interface instance it is
     /// connected to (`isub.value`); `PortBinding::Alias` ties each to the real storage.
     fn add_iface_port(&mut self, di: usize, port: SSym<'d>) {
@@ -640,6 +761,9 @@ fn elaborate_in(
     let mut p = P1 {
         mode,
         tristate: false,
+        pkgs: PkgTable::default(),
+        pkg_infos: Vec::new(),
+        classes: ClassSet::default(),
         design,
         out: Design::new(),
         infos: Vec::new(),
@@ -650,6 +774,7 @@ fn elaborate_in(
         inst_syms: Vec::new(),
     };
     let _ = p.design;
+    p.collect_packages();
     let tops: Vec<SSym<'_>> = design.top_instances().collect();
     for t in tops {
         let nm = t.name().to_string();
@@ -697,12 +822,38 @@ fn elaborate_in(
             .map(|(i, s)| (s.id(), i))
             .collect(),
     };
+    {
+        let used = p
+            .classes
+            .table
+            .used
+            .load(std::sync::atomic::Ordering::Relaxed);
+        let four = mode.four_state;
+        p.classes.define(&mut p.out, four);
+        p.classes
+            .table
+            .used
+            .store(used, std::sync::atomic::Ordering::Relaxed);
+    }
     let seed_len = p.out.types.len();
     let infos = std::mem::take(&mut p.infos);
     let defs: Vec<Definition> = p.out.defs.iter().cloned().collect();
     let seed_types = p.out.types.clone();
+    let pkgs = std::mem::take(&mut p.pkgs);
+    let pkg_infos = std::mem::take(&mut p.pkg_infos);
+    let classes = std::mem::take(&mut p.classes);
     let work = |(i, def): (usize, Definition)| -> DefOut {
-        build_def(design, &infos, &tree, i, def, seed_types.clone(), mode)
+        build_def(
+            design,
+            &infos,
+            &tree,
+            &pkgs,
+            &classes.table,
+            i,
+            def,
+            seed_types.clone(),
+            mode,
+        )
     };
     let outs: Vec<DefOut> = if opts.parallel {
         defs.into_iter()
@@ -720,6 +871,7 @@ fn elaborate_in(
     let mut saw_z = p.tristate;
     let mut names: BTreeMap<u32, String> = BTreeMap::new();
     let mut conns: Vec<Vec<Vec<PortBinding>>> = Vec::new();
+    let mut pkg_calls: Vec<(PkgId, FuncId)> = Vec::new();
     let mut newdefs = carc_ir::IndexVec::new();
     for o in outs {
         let map = merge_types(&mut p.out.types, &o.types, seed_len);
@@ -730,8 +882,84 @@ fn elaborate_in(
         msgs.extend(o.msgs);
         names.extend(o.names);
         conns.push(o.conns);
+        pkg_calls.extend(o.pkg_calls);
     }
     p.out.defs = newdefs;
+    // Packages (small, so serial); a package function's diagnostics count only when a
+    // definition reaches it.
+    if !infos.is_empty() {
+        let mut outs: Vec<PkgOut> = Vec::new();
+        for pi in &pkg_infos {
+            outs.push(build_pkg(
+                design,
+                &infos,
+                &tree,
+                &pkgs,
+                &classes.table,
+                pi,
+                p.out.packages[pi.id].clone(),
+                seed_types.clone(),
+                mode,
+            ));
+        }
+        let mut used: HashSet<(PkgId, FuncId)> = HashSet::new();
+        let mut work: Vec<(PkgId, FuncId)> = pkg_calls;
+        while let Some(k) = work.pop() {
+            if used.insert(k)
+                && let Some(pos) = pkg_infos.iter().position(|x| x.id == k.0)
+            {
+                work.extend(outs[pos].func_msgs[k.1.index()].1.iter().copied());
+            }
+        }
+        for (pi, mut o) in pkg_infos.iter().zip(outs) {
+            let map = merge_types(&mut p.out.types, &o.types, seed_len);
+            remap_pkg(&mut o.pkg, &map, seed_len);
+            p.out.packages[pi.id] = o.pkg;
+            saw_z |= o.saw_z;
+            msgs.extend(o.msgs);
+            names.extend(o.names);
+            for (fi, (m, _)) in o.func_msgs.into_iter().enumerate() {
+                if used.contains(&(pi.id, carc_ir::id(fi))) {
+                    msgs.extend(m);
+                }
+            }
+        }
+    }
+    // Classes (serial, like packages). Their diagnostics count only when non-class code uses a
+    // class type.
+    if !infos.is_empty() {
+        let class_used = classes
+            .table
+            .used
+            .load(std::sync::atomic::Ordering::Relaxed);
+        msgs.extend(classes.msgs.iter().filter(|_| class_used).map(|m| Msg {
+            file: m.file.clone(),
+            line: m.line,
+            col: m.col,
+            text: m.text.clone(),
+        }));
+        for ci in &classes.infos {
+            let mut o = build_class(
+                design,
+                &infos,
+                &tree,
+                &pkgs,
+                &classes.table,
+                ci,
+                p.out.classes[ci.id].clone(),
+                seed_types.clone(),
+                mode,
+            );
+            let map = merge_types(&mut p.out.types, &o.types, seed_len);
+            remap_bodies(&mut o.class.funcs, &mut o.class.bodies, &map, seed_len);
+            p.out.classes[ci.id] = o.class;
+            saw_z |= o.saw_z;
+            names.extend(o.names);
+            if class_used {
+                msgs.extend(o.msgs);
+            }
+        }
+    }
     let np = p.out.insts.len();
     for pi in 0..np {
         let pid: carc_ir::InstId = carc_ir::id(pi);
@@ -761,6 +989,19 @@ fn elaborate_in(
 }
 
 fn remap_def(def: &mut Definition, map: &[TypeId], seed: usize) {
+    remap_bodies(&mut def.funcs, &mut def.bodies, map, seed);
+}
+
+fn remap_pkg(pkg: &mut Package, map: &[TypeId], seed: usize) {
+    remap_bodies(&mut pkg.funcs, &mut pkg.bodies, map, seed);
+}
+
+fn remap_bodies(
+    funcs: &mut carc_ir::IndexVec<FuncId, Func>,
+    bodies: &mut carc_ir::IndexVec<carc_ir::BodyId, Body>,
+    map: &[TypeId],
+    seed: usize,
+) {
     let fix = |t: TypeId| -> TypeId {
         if t.index() < seed {
             t
@@ -768,10 +1009,10 @@ fn remap_def(def: &mut Definition, map: &[TypeId], seed: usize) {
             map[t.index() - seed]
         }
     };
-    for f in def.funcs.iter_mut() {
+    for f in funcs.iter_mut() {
         f.ret = fix(f.ret);
     }
-    for b in def.bodies.iter_mut() {
+    for b in bodies.iter_mut() {
         for v in b.values.iter_mut() {
             v.ty = fix(v.ty);
             if let Op::New { ty, .. } = &mut v.op {
@@ -784,11 +1025,17 @@ fn remap_def(def: &mut Definition, map: &[TypeId], seed: usize) {
     }
 }
 
+/// A function's diagnostics plus the package functions it calls.
+type FuncMsgs = (Vec<Msg>, Vec<(PkgId, FuncId)>);
+
 /// Phase 2 for one definition.
+#[allow(clippy::too_many_arguments)]
 fn build_def<'d>(
     design: &'d sv_lang::Design,
     infos: &[DefInfo<'d>],
     tree: &InstTree,
+    pkgs: &PkgTable,
+    classes: &ClassTable,
     me: usize,
     mut def: Definition,
     mut types: TypeTable,
@@ -799,35 +1046,25 @@ fn build_def<'d>(
         design,
         all: infos,
         tree,
+        pkgs,
+        classes,
         me,
         msgs: Vec::new(),
         locs: Locs::new(design),
         mode,
         saw_z: false,
+        pkg_calls: Vec::new(),
+        waits: Vec::new(),
     };
     // Functions first (ids were assigned in phase 1).
     for &fs in &info.func_syms {
-        let (func, body) = lower_func(&mut cx, &mut types, fs);
+        let (func, body) = lower_func(&mut cx, &mut types, fs, None);
         let bid = def.bodies.push(body);
         let mut func = func;
         func.body = bid;
         def.funcs.push(func);
     }
-    // Verilator gives the arguments of a recursive subroutine that cannot suspend one copy per
-    // call (the LRM's static storage would share them between the recursion levels).
-    for fi in 0..def.funcs.len() {
-        let f = &def.funcs[carc_ir::id::<FuncId>(fi)];
-        if f.lifetime != Lifetime::Static {
-            continue;
-        }
-        let body = &def.bodies[f.body];
-        let recursive = body.values.iter().any(|v| {
-            matches!(&v.op, Op::Call { callee: carc_ir::Callee::Func(g), .. } if g.index() == fi)
-        });
-        if recursive && !body.may_suspend() {
-            def.funcs[carc_ir::id::<FuncId>(fi)].lifetime = Lifetime::Automatic;
-        }
-    }
+    fix_recursive(&mut def.funcs, &def.bodies, None);
     // Declaration initializers.
     for (vi, vs) in info.var_syms.iter().enumerate() {
         let Some(vs) = vs else { continue };
@@ -863,17 +1100,159 @@ fn build_def<'d>(
     for (ci, child) in info.children.iter().enumerate() {
         conns.push(lower_conns(&mut cx, &mut types, &mut def, ci, child));
     }
+    finish_waits(&mut cx, &mut types, &mut def.bodies);
     DefOut {
         def,
         types,
         conns,
         names: std::mem::take(&mut cx.locs.names),
         saw_z: cx.saw_z,
+        pkg_calls: std::mem::take(&mut cx.pkg_calls),
         msgs: cx.msgs,
     }
 }
 
-fn lower_func<'d>(cx: &mut Cx<'_, 'd>, types: &mut TypeTable, sym: SSym<'d>) -> (Func, Body) {
+/// Build the condition bodies of the `wait (cond)` statements lowered into `bodies` and point
+/// their terminators at them. A condition body has no access to the waiting thread's locals, so
+/// a condition naming one is reported.
+pub(crate) fn finish_waits<'d>(
+    cx: &mut Cx<'_, 'd>,
+    types: &mut TypeTable,
+    bodies: &mut carc_ir::IndexVec<carc_ir::BodyId, carc_ir::Body>,
+) {
+    use crate::expr::WAIT_BODY_BASE;
+    let pending = std::mem::take(&mut cx.waits);
+    if pending.is_empty() {
+        return;
+    }
+    let mut ids = Vec::new();
+    for cond in pending {
+        let b = BodyBuilder::new(types);
+        let mut lw = Lower::new(cx, b);
+        let v = lw.expr(cond);
+        let v = lw.cond_bit(v);
+        lw.b.ret(Some(v));
+        let body = lw.b.finish();
+        if !body.locals.is_empty() {
+            cx.unsup(cond.source_range(), "wait on a local variable");
+        }
+        ids.push(bodies.push(body));
+    }
+    for body in bodies.iter_mut() {
+        for blk in body.blocks.iter_mut() {
+            if let carc_ir::Terminator::WaitCond { cond_body, .. } = &mut blk.term {
+                let k = cond_body.index();
+                if k >= WAIT_BODY_BASE {
+                    *cond_body = ids[k - WAIT_BODY_BASE];
+                }
+            }
+        }
+    }
+}
+
+/// Verilator gives the arguments of a recursive subroutine that cannot suspend one copy per
+/// call (the LRM's static storage would share them between the recursion levels).
+fn fix_recursive(
+    funcs: &mut carc_ir::IndexVec<FuncId, Func>,
+    bodies: &carc_ir::IndexVec<carc_ir::BodyId, Body>,
+    pkg: Option<PkgId>,
+) {
+    for fi in 0..funcs.len() {
+        let f = &funcs[carc_ir::id::<FuncId>(fi)];
+        if f.lifetime != Lifetime::Static {
+            continue;
+        }
+        let body = &bodies[f.body];
+        let recursive = body.values.iter().any(|v| match &v.op {
+            Op::Call {
+                callee: carc_ir::Callee::Func(g),
+                ..
+            } => pkg.is_none() && g.index() == fi,
+            Op::Call {
+                callee: carc_ir::Callee::Pkg(p, g),
+                ..
+            } => Some(*p) == pkg && g.index() == fi,
+            _ => false,
+        });
+        if recursive && !body.may_suspend() {
+            funcs[carc_ir::id::<FuncId>(fi)].lifetime = Lifetime::Automatic;
+        }
+    }
+}
+
+/// Phase 2 for one package: functions, tasks and variable initialisers.
+#[allow(clippy::too_many_arguments)]
+fn build_pkg<'d>(
+    design: &'d sv_lang::Design,
+    infos: &[DefInfo<'d>],
+    tree: &InstTree,
+    pkgs: &PkgTable,
+    classes: &ClassTable,
+    pi: &PkgInfo<'d>,
+    mut pkg: Package,
+    mut types: TypeTable,
+    mode: Mode,
+) -> PkgOut {
+    let mut cx = Cx {
+        design,
+        all: infos,
+        tree,
+        pkgs,
+        classes,
+        // Only used for definition-scope lookups, which never match a package symbol.
+        me: 0,
+        msgs: Vec::new(),
+        locs: Locs::new(design),
+        mode,
+        saw_z: false,
+        pkg_calls: Vec::new(),
+        waits: Vec::new(),
+    };
+    let mut func_msgs = Vec::new();
+    for &fs in &pi.funcs {
+        let (m0, c0) = (
+            std::mem::take(&mut cx.msgs),
+            std::mem::take(&mut cx.pkg_calls),
+        );
+        let (mut func, body) = lower_func(&mut cx, &mut types, fs, None);
+        func.body = pkg.bodies.push(body);
+        pkg.funcs.push(func);
+        func_msgs.push((
+            std::mem::replace(&mut cx.msgs, m0),
+            std::mem::replace(&mut cx.pkg_calls, c0),
+        ));
+    }
+    fix_recursive(&mut pkg.funcs, &pkg.bodies, Some(pi.id));
+    for &(v, vs) in &pi.vars {
+        let Some(init) = vs.initializer() else {
+            continue;
+        };
+        let ty = pkg.vars[v].ty;
+        let b = BodyBuilder::new(&mut types);
+        let mut lw = Lower::new(&mut cx, b);
+        let val = lw.expr(init);
+        let val = lw.fit(val, ty);
+        lw.b.ret(Some(val));
+        let body = lw.b.finish();
+        pkg.vars[v].init = Some(pkg.bodies.push(body));
+    }
+    finish_waits(&mut cx, &mut types, &mut pkg.bodies);
+    PkgOut {
+        pkg,
+        types,
+        func_msgs,
+        names: std::mem::take(&mut cx.locs.names),
+        saw_z: cx.saw_z,
+        msgs: cx.msgs,
+    }
+}
+
+pub(crate) fn lower_func<'d>(
+    cx: &mut Cx<'_, 'd>,
+    types: &mut TypeTable,
+    sym: SSym<'d>,
+    mcx: Option<&MethodCx<'_, 'd>>,
+) -> (Func, Body) {
     let span_loc = SrcLoc::NONE;
     let kind = match sym.subroutine_kind() {
         Some(sv_lang::SubroutineKind::Task) => FuncKind::Task,
@@ -886,7 +1265,7 @@ fn lower_func<'d>(cx: &mut Cx<'_, 'd>, types: &mut TypeTable, sym: SSym<'d>) -> 
     let ret_t = sym.subroutine_return_type();
     let ret_ty = match ret_t
         .as_ref()
-        .map(|t| lower_type(types, t, cx.mode.four_state))
+        .map(|t| lower_type(types, t, cx.mode.four_state, cx.classes))
     {
         Some(Ok(t)) => t,
         Some(Err(m)) => {
@@ -907,6 +1286,14 @@ fn lower_func<'d>(cx: &mut Cx<'_, 'd>, types: &mut TypeTable, sym: SSym<'d>) -> 
     let b = BodyBuilder::new(types);
     let mut lw = Lower::new(cx, b);
     lw.func_sym = Some(sym.id());
+    if let Some(m) = mcx {
+        lw.cur_class = Some(m.info.id);
+        if let Some(tv) = sym.subroutine_this_var() {
+            let l = lw.b.param("this", m.info.ty, ArgDir::Input);
+            lw.this = Some((l, m.info.ty));
+            lw.locals.insert(tv.id(), (l, m.info.ty));
+        }
+    }
     for a in sym.subroutine_arguments() {
         let Some(t) = a.declared_type().or_else(|| a.value_type()) else {
             continue;
@@ -942,6 +1329,13 @@ fn lower_func<'d>(cx: &mut Cx<'_, 'd>, types: &mut TypeTable, sym: SSym<'d>) -> 
     }
     let exit = lw.b.new_block();
     lw.exit_blk = Some(exit);
+    if let Some(m) = mcx.filter(|m| m.is_ctor) {
+        if sym.body().is_some_and(starts_with_super_new) {
+            lw.pending_inits = Some(m.info.props.clone());
+        } else {
+            lw.ctor_prologue(m.info);
+        }
+    }
     if let Some(st) = sym.body() {
         lw.stmt(st);
     }
@@ -979,6 +1373,9 @@ fn lower_item<'d>(
             let b = BodyBuilder::new(types);
             let mut lw = Lower::new(cx, b);
             if let Some(a) = s.continuous_assign_assignment() {
+                if let Some(d) = s.continuous_assign_delay() {
+                    lw.net_delay = lw.delay_amount_of(d, a.source_range());
+                }
                 lw.cont_assign(a);
             }
             lw.b.ret(None);
@@ -988,12 +1385,19 @@ fn lower_item<'d>(
             let b = BodyBuilder::new(types);
             let mut lw = Lower::new(cx, b);
             if let Some(init) = s.initializer() {
+                if let Some(d) = s.net_delay() {
+                    lw.net_delay = lw.delay_amount_of(d, init.source_range());
+                }
                 let ty = lw.cx.info().var_ty[v.index()];
                 lw.expr4 = lw.cx.mode.nets4;
                 let val = lw.expr(init);
                 lw.expr4 = false;
                 let val = lw.fit(val, ty);
-                lw.b.write(Place::Var(v), val, WriteKind::Blocking);
+                let kind = match lw.net_delay {
+                    Some(delay) => WriteKind::NonBlocking { delay: Some(delay) },
+                    None => WriteKind::Blocking,
+                };
+                lw.b.write(Place::Var(v), val, kind);
             }
             lw.b.ret(None);
             (ProcKind::ContAssign, Sensitivity::Implicit, lw.b.finish())
@@ -1094,6 +1498,14 @@ fn lower_conns<'d>(
                     let v = lw.fit(v, lty);
                     lw.b.write(p, v, WriteKind::Blocking);
                 }
+            }
+            Some(sv_lang::ArgumentDirection::InOut | sv_lang::ArgumentDirection::Ref)
+                if lw.alias_target(e, pty).is_some() =>
+            {
+                // The child's port shares the parent's storage.
+                let target = lw.alias_target(e, pty).unwrap_or_else(|| unreachable!());
+                out.push(PortBinding::Alias { port, target });
+                continue;
             }
             _ => {
                 lw.unsup(e.source_range(), "inout, ref or interface port connection");

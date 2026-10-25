@@ -23,13 +23,24 @@ pub(crate) struct Cx<'a, 'd> {
     pub design: &'d sv_lang::Design,
     pub all: &'a [DefInfo<'d>],
     pub tree: &'a crate::defs::InstTree,
+    pub pkgs: &'a crate::defs::PkgTable,
+    pub classes: &'a crate::class::ClassTable,
     pub me: usize,
     pub msgs: Vec<Msg>,
     pub locs: Locs<'d>,
     pub mode: Mode,
     /// A literal with a Z bit was lowered (the design needs four-state nets in two-state mode).
     pub saw_z: bool,
+    /// Package subroutines called by the code lowered so far (reachability of package code).
+    pub pkg_calls: Vec<(carc_ir::PkgId, carc_ir::FuncId)>,
+    /// Conditions of `wait (cond)` statements lowered so far. The terminator names the body of
+    /// condition `k` as `BodyId(WAIT_BODY_BASE + k)`; `defs::finish_waits` builds these bodies
+    /// once the enclosing body has released the type table, and patches the ids.
+    pub waits: Vec<Expression<'d>>,
 }
+
+/// First placeholder body id of a pending `wait` condition.
+pub(crate) const WAIT_BODY_BASE: usize = 0x4000_0000;
 
 impl<'a, 'd> Cx<'a, 'd> {
     pub(crate) fn info(&self) -> &'a DefInfo<'d> {
@@ -83,6 +94,14 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     /// Lowering the right-hand side of a net driver in a design with tri-state nets
     /// (`Mode::nets4`): expression types stay four-state so a `z` reaches the net resolution.
     pub expr4: bool,
+    /// Net delay of the continuous assignment being lowered: its write is a delayed update.
+    pub net_delay: Option<ValueId>,
+    /// Inside a class method: the `this` handle local.
+    pub this: Option<(LocalId, TypeId)>,
+    /// The class whose method or initialiser is being lowered.
+    pub cur_class: Option<carc_ir::ClassId>,
+    /// A constructor starting with `super.new`: the property initialisers to run after it.
+    pub pending_inits: Option<Vec<Symbol<'d>>>,
 }
 
 impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
@@ -101,6 +120,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             terminated: false,
             wild: false,
             expr4: false,
+            net_delay: None,
+            this: None,
+            cur_class: None,
+            pending_inits: None,
         }
     }
 
@@ -123,7 +146,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
 
     pub(crate) fn lty(&mut self, t: &Type<'d>) -> Result<TypeId, String> {
         let four = self.cx.mode.four_state;
-        lower_type(self.b.types(), t, four)
+        lower_type(self.b.types(), t, four, self.cx.classes)
     }
 
     /// The CIR type of `e`, or report and return `None`.
@@ -203,6 +226,19 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             let z = self.b.konst(t, Const::Real(0.0));
             let bt = self.b.types().bits(1, false, false);
             return self.b.emit(bt, Op::RealBin(RealBinOp::Ne, v, z));
+        }
+        if matches!(self.b.types().get(t), carc_ir::Type::Class(_)) {
+            // A handle is true when it is not null.
+            let null = self.b.konst(t, Const::Null);
+            let bt = self.b.types().bits(1, false, false);
+            return self.b.emit(
+                bt,
+                Op::HandleEq {
+                    a: v,
+                    b: null,
+                    ne: true,
+                },
+            );
         }
         match self.b.types().bits_info(t) {
             Some(i) if i.width == 1 => v,
@@ -406,6 +442,28 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         Some((Place::Hier(path, v), ty))
     }
 
+    /// A whole variable of this instance (or of a child, through a hierarchical name) of exactly
+    /// type `ty`, for an inout/ref port alias.
+    pub(crate) fn alias_target(
+        &mut self,
+        e: Expression<'d>,
+        ty: TypeId,
+    ) -> Option<carc_ir::HierPlace> {
+        let e = if e.kind() == EK::Assignment {
+            *e.operands().first()?
+        } else {
+            e
+        };
+        if e.kind() != EK::NamedValue {
+            return None;
+        }
+        let v = *self.cx.info().var_of.get(&e.referenced_symbol()?.id())?;
+        (self.var_ty(v) == ty).then(|| carc_ir::HierPlace {
+            path: carc_ir::HierPath::here(),
+            var: v,
+        })
+    }
+
     /// The place of a named symbol and its type.
     pub(crate) fn sym_place(
         &mut self,
@@ -418,6 +476,31 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
         if let Some(&(l, t)) = self.locals.get(&id) {
             return Some((Place::Local(l), t));
+        }
+        if let Some(&(p, v, t)) = self.cx.pkgs.vars.get(&id) {
+            return Some((Place::Pkg(p, v), t));
+        }
+        if self.cx.pkgs.bad.contains(&id) {
+            self.unsup(
+                span,
+                &format!("package variable '{}' of this type", sym.name()),
+            );
+            return None;
+        }
+        if sym.kind() == YK::ClassProperty {
+            let this = if self.cx.classes.stat.contains_key(&id) {
+                None
+            } else {
+                Some(self.this_value(span)?)
+            };
+            let r = self.property_place(this, id);
+            if r.is_none() {
+                self.unsup(
+                    span,
+                    &format!("class property '{}' of this type", sym.name()),
+                );
+            }
+            return r;
         }
         match sym.kind() {
             YK::Variable | YK::FormalArgument | YK::Net | YK::Iterator => {
@@ -471,7 +554,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let bt = base.expr_type()?;
                 if bt.canonical().is_unpacked_array() {
                     let (bp, bty) = self.place(base)?;
-                    let carc_ir::Type::Unpacked { elem, .. } = self.b.types().get(bty).clone()
+                    let (carc_ir::Type::Unpacked { elem, .. }
+                    | carc_ir::Type::Dynamic { elem }
+                    | carc_ir::Type::Queue { elem, .. }
+                    | carc_ir::Type::Assoc { elem, .. }) = self.b.types().get(bty).clone()
                     else {
                         self.unsup(e.source_range(), "select of a non-array");
                         return None;
@@ -507,9 +593,24 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let base = e.operands().first().copied().or_else(|| e.operand())?;
                 let bt = base.expr_type()?;
                 let f = e.member_symbol()?;
+                if bt.canonical().is_class() {
+                    let h = if self.cx.classes.stat.contains_key(&f.id()) {
+                        None
+                    } else {
+                        Some(self.expr(base))
+                    };
+                    let r = self.property_place(h, f.id());
+                    if r.is_none() {
+                        self.unsup(
+                            e.source_range(),
+                            &format!("class member '{}' of this kind", f.name()),
+                        );
+                    }
+                    return r;
+                }
                 if !(bt.canonical().is_struct() && bt.canonical().is_integral()) {
-                    self.unsup(e.source_range(), "member access of an unpacked aggregate");
-                    return None;
+                    let (bp, bty) = self.place(base)?;
+                    return self.field_place(bp, bty, f.name(), e.source_range());
                 }
                 let (bp, bty) = self.place(base)?;
                 let w = e.expr_type()?.bit_width() as u32;
@@ -532,11 +633,47 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let ty = self.b.types().bits(total, false, fs);
                 Some((Place::Concat(ps), ty))
             }
+            _ if e.expr_type().is_some_and(|t| !t.canonical().is_integral()) => {
+                // A value without storage (call result, pattern, `?:`): spill it to a temporary
+                // so selects and member accesses can address into it.
+                let ty = self.expr_ty(e)?;
+                let v = self.expr(e);
+                Some((self.spill(v, ty), ty))
+            }
             k => {
                 self.unsup(e.source_range(), &format!("{k:?} as an assignment target"));
                 None
             }
         }
+    }
+
+    /// Store `v` in a fresh local and return its place.
+    pub(crate) fn spill(&mut self, v: ValueId, ty: TypeId) -> Place {
+        let l = self.b.local("$tmp", ty);
+        let p = Place::Local(l);
+        self.b.write(p.clone(), v, WriteKind::Blocking);
+        p
+    }
+
+    /// Member `name` of the unpacked struct or union at `bp` (of CIR type `bty`).
+    fn field_place(
+        &mut self,
+        bp: Place,
+        bty: TypeId,
+        name: &str,
+        span: SourceSpan,
+    ) -> Option<(Place, TypeId)> {
+        let (carc_ir::Type::Struct { fields } | carc_ir::Type::Union { fields }) =
+            self.b.types().get(bty).clone()
+        else {
+            self.unsup(span, "member access of this type");
+            return None;
+        };
+        let Some(i) = fields.iter().position(|(n, _)| n.as_str() == name) else {
+            self.unsup(span, &format!("unknown member '{name}'"));
+            return None;
+        };
+        Some((Place::Field(Box::new(bp), i as u32), fields[i].1))
     }
 
     // ---- expressions --------------------------------------------------------------------------
@@ -549,7 +686,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return self.poison_bit();
         };
         let lowered = if self.expr4 {
-            lower_type(self.b.types(), &t, true)
+            lower_type(self.b.types(), &t, true, self.cx.classes)
         } else {
             self.lty(&t)
         };
@@ -653,17 +790,29 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let (Some(a), Some(b)) = (e.true_value(), e.false_value()) else {
                     return self.poison(ty);
                 };
+                if !self.is_bits(ty) {
+                    return self.cond_aggregate(c, a, b, ty, sp);
+                }
                 let a = self.expr(a);
                 let b = self.expr(b);
                 self.set_loc(sp);
-                if self.bi(a).is_some() {
-                    let a = self.fit(a, ty);
-                    let b = self.fit(b, ty);
-                    self.b.mux(c, a, b)
-                } else {
-                    self.unsup(sp, "?: on non-integral operands");
-                    self.poison(ty)
+                let a = self.fit(a, ty);
+                let b = self.fit(b, ty);
+                self.b.mux(c, a, b)
+            }
+            EK::SimpleAssignmentPattern
+            | EK::StructuredAssignmentPattern
+            | EK::ReplicatedAssignmentPattern => self.pattern(e, ty),
+            EK::NewArray => {
+                let Some(size) = e.new_array_size() else {
+                    return self.poison(ty);
+                };
+                let mut args = vec![self.expr(size)];
+                if let Some(init) = e.new_array_init() {
+                    args.push(self.expr(init));
                 }
+                self.set_loc(sp);
+                self.b.emit(ty, Op::New { ty, args })
             }
             EK::Inside => self.inside(e, ty),
             EK::Assignment => self.assign_expr(e, ty),
@@ -673,6 +822,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     return self.poison(ty);
                 }
                 let ops = e.operands();
+                if t.canonical().is_unpacked_array() {
+                    return self.array_concat(&ops, ty);
+                }
                 if ops.is_empty() {
                     return self.poison(ty);
                 }
@@ -684,6 +836,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 }
                 self.b.concat(&vs)
             }
+            EK::Streaming => self.streaming(e, ty),
             EK::Replication => {
                 let (Some(cnt), Some(inner)) = (e.replication_count(), e.replication_concat())
                 else {
@@ -745,8 +898,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     return self.poison(ty);
                 };
                 if !(bt.canonical().is_struct() && bt.canonical().is_integral()) {
-                    self.unsup(sp, "member access of an unpacked aggregate");
-                    return self.poison(ty);
+                    return match self.place(e) {
+                        Some((p, pty)) => {
+                            self.set_loc(sp);
+                            self.b.read(p, pty)
+                        }
+                        None => self.poison(ty),
+                    };
                 }
                 let v = self.expr(base);
                 let lsb = self.b.sint(32, f.field_bit_offset() as i64);
@@ -755,12 +913,182 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.b.extract(v, lsb, w)
             }
             EK::Conversion => self.conversion(e, t, ty),
+            EK::NullLiteral => self.b.konst(ty, Const::Null),
+            EK::NewClass => {
+                if e.new_class_is_super_class() == Some(true) {
+                    self.super_new(e)
+                } else {
+                    self.new_object(e, ty)
+                }
+            }
             EK::Call => self.call(e, ty),
             k => {
                 self.unsup(sp, &format!("{k:?} expression"));
                 self.poison(ty)
             }
         }
+    }
+
+    /// `{>>{a, b}}` / `{<< n {a, b}}` on integral operands. The operands concatenate left to
+    /// right; a right-to-left stream then reverses the order of its `n`-bit blocks counted from
+    /// the least significant end (the leftover block, if any, is the most significant and
+    /// smaller, LRM 11.4.14.4).
+    fn streaming(&mut self, e: Expression<'d>, ty: TypeId) -> ValueId {
+        let sp = e.source_range();
+        let (Some(slice), Some(true)) = (e.streaming_slice_size(), e.streaming_is_fixed_size())
+        else {
+            self.unsup(sp, "streaming of dynamically sized operands");
+            return self.poison(ty);
+        };
+        let mut vs = Vec::new();
+        for st in e.streams() {
+            if st.with_expr().is_some() {
+                self.unsup(sp, "streaming with an array slice");
+                return self.poison(ty);
+            }
+            let v = self.expr(st.operand());
+            if self.bi(v).is_none() {
+                self.unsup(sp, "streaming of non-integral operands");
+                return self.poison(ty);
+            }
+            vs.push(v);
+        }
+        if vs.is_empty() {
+            return self.poison(ty);
+        }
+        self.set_loc(sp);
+        let all = if vs.len() == 1 {
+            vs[0]
+        } else {
+            self.b.concat(&vs)
+        };
+        let w = self.bi(all).map_or(0, |i| i.width as u64);
+        if slice == 0 || slice >= w {
+            return all;
+        }
+        let mut blocks = Vec::new();
+        let mut lsb = 0;
+        while lsb < w {
+            let bw = slice.min(w - lsb);
+            let l = self.b.sint(32, lsb as i64);
+            blocks.push(self.b.extract(all, l, bw as u32));
+            lsb += bw;
+        }
+        self.b.concat(&blocks)
+    }
+
+    /// `c ? a : b` on a value that is not a bit-vector: each arm writes a temporary.
+    fn cond_aggregate(
+        &mut self,
+        c: ValueId,
+        a: Expression<'d>,
+        b: Expression<'d>,
+        ty: TypeId,
+        sp: SourceSpan,
+    ) -> ValueId {
+        let l = self.b.local("$cond", ty);
+        let (tb, eb, join) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
+        self.set_loc(sp);
+        self.b.branch(c, tb, eb);
+        for (blk, arm) in [(tb, a), (eb, b)] {
+            self.b.switch_to(blk);
+            let v = self.expr(arm);
+            let v = self.fit(v, ty);
+            self.b.write(Place::Local(l), v, WriteKind::Blocking);
+            self.b.jump(join);
+        }
+        self.b.switch_to(join);
+        self.set_loc(sp);
+        self.b.read(Place::Local(l), ty)
+    }
+
+    /// `'{...}` for an unpacked struct, array, queue or dynamic array. `elements()` holds one
+    /// converted expression per member or element in storage order, also for the keyed
+    /// (`'{a: 1, default: 0}`) and replicated forms.
+    fn pattern(&mut self, e: Expression<'d>, ty: TypeId) -> ValueId {
+        let sp = e.source_range();
+        let mut elems = e.pattern_elements();
+        if e.kind() == EK::ReplicatedAssignmentPattern {
+            let Some(n) = e.replicated_pattern_count().and_then(Self::const_i64) else {
+                self.unsup(sp, "non-constant replication count");
+                return self.poison(ty);
+            };
+            let one = elems.clone();
+            elems = (0..n.max(0)).flat_map(|_| one.iter().copied()).collect();
+        }
+        let cty = self.b.types().get(ty).clone();
+        let mut writes: Vec<(Place, ValueId)> = Vec::new();
+        let l = self.b.local("$pat", ty);
+        match cty {
+            carc_ir::Type::Struct { fields } | carc_ir::Type::Union { fields } => {
+                if elems.len() != fields.len() && elems.len() != 1 {
+                    self.unsup(sp, "assignment pattern with this member list");
+                    return self.poison(ty);
+                }
+                for (i, el) in elems.iter().enumerate() {
+                    let v = self.expr(*el);
+                    let v = self.fit(v, fields[i].1);
+                    writes.push((Place::Field(Box::new(Place::Local(l)), i as u32), v));
+                }
+            }
+            carc_ir::Type::Unpacked { range, .. } => {
+                let dir = if range.left >= range.right { -1 } else { 1 };
+                for (i, el) in elems.iter().enumerate() {
+                    let v = self.expr(*el);
+                    let idx = self.b.sint(32, range.left as i64 + dir * i as i64);
+                    writes.push((BodyBuilder::index(Place::Local(l), idx), v));
+                }
+            }
+            carc_ir::Type::Queue { elem, .. } | carc_ir::Type::Dynamic { elem } => {
+                let items: Vec<(ValueId, bool)> = elems
+                    .iter()
+                    .map(|el| {
+                        let v = self.expr(*el);
+                        (self.fit(v, elem), false)
+                    })
+                    .collect();
+                self.set_loc(sp);
+                return self.b.emit(ty, Op::Build(items));
+            }
+            _ => {
+                self.unsup(sp, "assignment pattern for this type");
+                return self.poison(ty);
+            }
+        }
+        self.set_loc(sp);
+        for (p, v) in writes {
+            self.b.write(p, v, WriteKind::Blocking);
+        }
+        self.b.read(Place::Local(l), ty)
+    }
+
+    /// `{a, b, c}` building a queue or dynamic array; an operand that is itself an array is
+    /// spread into its elements.
+    fn array_concat(&mut self, ops: &[Expression<'d>], ty: TypeId) -> ValueId {
+        let elem = match self.b.types().get(ty).clone() {
+            carc_ir::Type::Queue { elem, .. } | carc_ir::Type::Dynamic { elem } => Some(elem),
+            _ => None,
+        };
+        let Some(elem) = elem else {
+            self.unsup(
+                ops.first()
+                    .map_or_else(Default::default, |o| o.source_range()),
+                "concatenation building a fixed-size array",
+            );
+            return self.poison(ty);
+        };
+        let items: Vec<(ValueId, bool)> = ops
+            .iter()
+            .map(|o| {
+                let v = self.expr(*o);
+                if self.b.ty(v) == elem || self.bi(v).is_some() {
+                    (self.fit(v, elem), false)
+                } else {
+                    (v, true)
+                }
+            })
+            .collect();
+        self.b.emit(ty, Op::Build(items))
     }
 
     fn packed_select(
@@ -791,8 +1119,32 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             let s = op.string_literal_value().unwrap_or_default();
             return self.b.konst(ty, Const::Str(s));
         }
+        if op.kind() == EK::Streaming && tc.is_integral() {
+            // The stream is left-aligned in a wider target (LRM 11.4.14.3).
+            let v = self.streaming(op, ty);
+            let (sw, tw) = (self.bi(v).map_or(0, |i| i.width), tc.bit_width() as u32);
+            self.set_loc(sp);
+            let v = if sw < tw {
+                let zt = self.b.types().bits(tw - sw, false, false);
+                let z = self.b.konst(zt, Const::uint(tw - sw, 0));
+                self.b.concat(&[v, z])
+            } else {
+                v
+            };
+            return self.convert(v, ty);
+        }
+        if st.is_null() && tc.is_class() {
+            return self.b.konst(ty, Const::Null);
+        }
         let v = self.expr(op);
         self.set_loc(sp);
+        if st.is_class() && tc.is_class() {
+            // Upcast (slang only inserts conversions that always succeed).
+            return match self.cx.classes.class_of(&tc) {
+                Some(c) if self.b.ty(v) != ty => self.b.emit(ty, Op::DownCast(v, c)),
+                _ => v,
+            };
+        }
         if st.is_integral() && tc.is_integral() {
             self.convert(v, ty)
         } else if st.is_floating() && tc.is_floating() {
@@ -806,6 +1158,20 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.convert(r, ty)
         } else if st.is_string() && tc.is_string() {
             v
+        } else if st.is_unpacked_array() && tc.is_unpacked_array() {
+            if self.b.ty(v) == ty {
+                return v;
+            }
+            let dynamic = matches!(
+                self.b.types().get(ty),
+                carc_ir::Type::Queue { .. } | carc_ir::Type::Dynamic { .. }
+            );
+            if dynamic {
+                self.b.emit(ty, Op::Build(vec![(v, true)]))
+            } else {
+                self.unsup(sp, "conversion between unpacked array types");
+                self.poison(ty)
+            }
         } else {
             self.unsup(
                 sp,
@@ -916,6 +1282,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             (self.expr(l), self.expr(r))
         };
         self.set_loc(sp);
+        if l.expr_type()
+            .is_some_and(|t| t.canonical().is_class() || t.canonical().is_null())
+        {
+            let ne = matches!(op, BinaryOp::Inequality | BinaryOp::CaseInequality);
+            return self.handle_compare(a, b, ne, ty);
+        }
         let (at, bt) = (self.b.ty(a), self.b.ty(b));
         let is_real =
             |me: &mut Self, t: TypeId| matches!(me.b.types().get(t), carc_ir::Type::Real(_));
@@ -1111,7 +1483,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     self.b.switch_to(resume);
                 }
             }
-            WriteKind::Blocking
+            match self.net_delay {
+                Some(delay) => WriteKind::NonBlocking { delay: Some(delay) },
+                None => WriteKind::Blocking,
+            }
         };
         self.b.write(p, val, kind);
         val
@@ -1128,18 +1503,60 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.unsup(sp, "call");
             return self.poison(ty);
         };
-        let Some(&fid) = self.cx.info().funcs.get(&sub.id()) else {
+        let formals: Vec<Symbol<'d>> = sub.subroutine_arguments().collect();
+        let mut actuals = e.operands();
+        let mut recv = None;
+        let callee = if let Some(&fid) = self.cx.info().funcs.get(&sub.id()) {
+            Callee::Func(fid)
+        } else if let Some(&(p, f)) = self.cx.pkgs.funcs.get(&sub.id()) {
+            self.cx.pkg_calls.push((p, f));
+            Callee::Pkg(p, f)
+        } else if let Some(&m) = self.cx.classes.method.get(&sub.id()) {
+            if m.is_static {
+                Callee::Static(m.class, m.func)
+            } else {
+                let explicit = e.call_this_class();
+                let h = match explicit {
+                    Some(te) => {
+                        // The receiver is the first operand when the call names one.
+                        if actuals.len() > formals.len() {
+                            actuals.remove(0);
+                        }
+                        self.expr(te)
+                    }
+                    None => match self.this_value(sp) {
+                        Some(h) => h,
+                        None => return self.poison(ty),
+                    },
+                };
+                recv = Some(h);
+                // `super.f()`: the name resolved to a base method while this class overrides it.
+                let is_super = explicit.is_none()
+                    && self.cur_class.is_some_and(|c| {
+                        c != m.class
+                            && self
+                                .cx
+                                .classes
+                                .own
+                                .contains_key(&(c, sub.name().to_string()))
+                    });
+                match m.slot {
+                    Some(slot) if !is_super => Callee::Virtual(h, slot),
+                    _ => Callee::Method(h, m.class, m.func),
+                }
+            }
+        } else {
             self.unsup(
                 sp,
                 &format!(
-                    "call of '{}' (package, class or hierarchical subroutine)",
-                    sub.name()
+                    "call of '{}' [{:?}] (package, class or hierarchical subroutine)",
+                    sub.name(),
+                    sub.kind()
                 ),
             );
             return self.poison(ty);
         };
-        let formals: Vec<Symbol<'d>> = sub.subroutine_arguments().collect();
-        let actuals = e.operands();
+        let _ = recv;
         let mut args = Vec::new();
         for (i, a) in actuals.iter().enumerate() {
             let dir = formals.get(i).map_or(sv_lang::ArgumentDirection::In, |f| {
@@ -1156,12 +1573,6 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
         }
         self.set_loc(sp);
-        self.b.emit(
-            ty,
-            Op::Call {
-                callee: Callee::Func(fid),
-                args,
-            },
-        )
+        self.b.emit(ty, Op::Call { callee, args })
     }
 }

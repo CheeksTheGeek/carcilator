@@ -1,0 +1,648 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Classes (LRM clause 8).
+//!
+//! Every non-generic class, and every specialization a variable, field or base clause names, becomes
+//! one CIR [`Class`]. Phase 1 (serial) declares the classes and lays out their fields, static
+//! properties and virtual tables; phase 2 lowers the methods, constructors and static initialisers
+//! serially (like packages) and merges the result.
+//!
+//! Layout: `FieldId` is the index in the flattened field list, base-class fields first. Function 0
+//! of every class is its constructor (a synthesised one when the source has none), so a derived
+//! constructor can always call `Callee::Method(this, base, FuncId 0)`. A method gets a virtual
+//! slot when it is `virtual` or overrides a virtual method of a base class (slang's
+//! `subroutine_override`); a call through a handle then dispatches with `Callee::Virtual`.
+//!
+//! Departure from the LRM/Verilator: a `super.f()` call is recognised by slang resolving the name to
+//! a base-class method while the current class has its own method of that name (slang gives no
+//! flag). `super.f()` without an override in the current class dispatches virtually.
+
+use crate::Msg;
+use crate::defs::{DefInfo, InstTree, PkgTable};
+use crate::expr::{Cx, Lower};
+use crate::loc::Locs;
+use crate::types::{Mode, lower_type};
+use carc_ir::{
+    ArgDir, BodyBuilder, Callee, Class, ClassId, Const, Design, FieldId, Func, FuncId, FuncKind,
+    Idx, Lifetime, Op, Place, SrcLoc, Symbol, TypeId, TypeTable, WriteKind,
+};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicBool, Ordering};
+use sv_lang::{Expression, MethodFlags, Statement, Symbol as SSym, SymbolId, Type};
+use sv_lang_kinds::{ExpressionKind as EK, StatementKind as SK, SymbolKind as YK};
+
+/// How a method symbol is called.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Method {
+    pub class: ClassId,
+    pub func: FuncId,
+    /// Virtual table slot.
+    pub slot: Option<u32>,
+    pub is_static: bool,
+}
+
+/// Class tables shared (read-only) with the workers.
+#[derive(Default)]
+pub(crate) struct ClassTable {
+    /// Class symbol to its `Type::Class` id.
+    pub ty: HashMap<SymbolId, TypeId>,
+    pub id: HashMap<SymbolId, ClassId>,
+    /// Base class by `ClassId`.
+    pub base: Vec<Option<ClassId>>,
+    /// Instance property to `(class, field, type)`.
+    pub field: HashMap<SymbolId, (ClassId, FieldId, TypeId)>,
+    /// Static property to `(class, index, type)`.
+    pub stat: HashMap<SymbolId, (ClassId, u32, TypeId)>,
+    pub method: HashMap<SymbolId, Method>,
+    /// Own methods by name (to recognise `super.f()`).
+    pub own: HashMap<(ClassId, String), SymbolId>,
+    /// A class type was lowered for non-class code (class diagnostics count only then).
+    pub used: AtomicBool,
+}
+
+impl ClassTable {
+    /// The CIR type of the class `t`.
+    pub(crate) fn type_of(&self, t: &Type<'_>) -> Result<TypeId, String> {
+        match self.ty.get(&t.as_symbol().id()) {
+            Some(&ty) => {
+                self.used.store(true, Ordering::Relaxed);
+                Ok(ty)
+            }
+            None => Err(format!("class type '{}'", t.to_sv_string())),
+        }
+    }
+
+    pub(crate) fn class_of(&self, t: &Type<'_>) -> Option<ClassId> {
+        self.id.get(&t.canonical().as_symbol().id()).copied()
+    }
+}
+
+/// What phase 2 needs to lower one class.
+pub(crate) struct ClassInfo<'d> {
+    pub id: ClassId,
+    pub sym: SSym<'d>,
+    pub ty: TypeId,
+    /// Own instance properties.
+    pub props: Vec<SSym<'d>>,
+    /// Own static properties with their index.
+    pub statics: Vec<(u32, SSym<'d>)>,
+    /// Methods by `FuncId`; entry 0 is the constructor (`None`: synthesise one).
+    pub methods: Vec<Option<SSym<'d>>>,
+}
+
+/// Phase-1 state: the table and the per-class info.
+#[derive(Default)]
+pub(crate) struct ClassSet<'d> {
+    pub table: ClassTable,
+    pub infos: Vec<ClassInfo<'d>>,
+    pending: Vec<(ClassId, SSym<'d>)>,
+    /// Total flattened field count by class.
+    nfields: Vec<u32>,
+    pub msgs: Vec<Msg>,
+}
+
+fn msg(text: String) -> Msg {
+    Msg {
+        file: String::new(),
+        line: 0,
+        col: 0,
+        text,
+    }
+}
+
+impl<'d> ClassSet<'d> {
+    /// Declare the class `sym` (and its base chain); `None` when it is not a class.
+    pub(crate) fn declare(&mut self, out: &mut Design, sym: SSym<'d>) -> Option<ClassId> {
+        if let Some(&c) = self.table.id.get(&sym.id()) {
+            return Some(c);
+        }
+        let t = sym.as_type()?;
+        if !t.is_class() {
+            return None;
+        }
+        let base = t
+            .class_base()
+            .and_then(|bt| self.declare(out, bt.canonical().as_symbol()));
+        // A recursive declaration of this very class (through its base) cannot happen.
+        let cid = out.classes.push(Class::new(sym.name(), base));
+        let ty = out.types.intern(carc_ir::Type::Class(cid));
+        self.table.ty.insert(sym.id(), ty);
+        self.table.id.insert(sym.id(), cid);
+        self.table.base.push(base);
+        self.nfields.push(0);
+        self.pending.push((cid, sym));
+        Some(cid)
+    }
+
+    /// Declare every class a type names (a variable's type, an element type, a struct member).
+    pub(crate) fn declare_type(&mut self, out: &mut Design, t: &Type<'d>) {
+        let t = t.canonical();
+        if t.is_class() {
+            self.declare(out, t.as_symbol());
+        } else if t.is_unpacked_array()
+            && let Some(el) = t.element_type()
+        {
+            self.declare_type(out, &el);
+        } else if t.is_unpacked_struct() || t.is_unpacked_union() {
+            for f in t.fields() {
+                if let Some(ft) = f.declared_type().or_else(|| f.value_type()) {
+                    self.declare_type(out, &ft);
+                }
+            }
+        }
+    }
+
+    /// Lay out every declared class: fields, statics, methods and virtual tables.
+    pub(crate) fn define(&mut self, out: &mut Design, four: bool) {
+        while !self.pending.is_empty() {
+            let batch = std::mem::take(&mut self.pending);
+            for (cid, sym) in batch {
+                self.define_one(out, four, cid, sym);
+            }
+        }
+    }
+
+    fn define_one(&mut self, out: &mut Design, four: bool, cid: ClassId, sym: SSym<'d>) {
+        let base = self.table.base[cid.index()];
+        let first_field = base.map_or(0, |b| self.nfields[b.index()]);
+        let mut props = Vec::new();
+        let mut statics = Vec::new();
+        let mut methods: Vec<Option<SSym<'d>>> = vec![None];
+        let mut fields = Vec::new();
+        let mut stats = Vec::new();
+        let mut next_field = first_field;
+        for m in sym.members() {
+            match m.kind() {
+                YK::ClassProperty => {
+                    let Some(pt) = m.declared_type().or_else(|| m.value_type()) else {
+                        continue;
+                    };
+                    self.declare_type(out, &pt);
+                    let ty = match lower_type(&mut out.types, &pt, four, &self.table) {
+                        Ok(t) => t,
+                        Err(e) => {
+                            self.msgs.push(msg(format!(
+                                "Unsupported in carcilator: class property '{}': {e}",
+                                m.name()
+                            )));
+                            continue;
+                        }
+                    };
+                    if m.variable_lifetime() == sv_lang::VariableLifetime::Static {
+                        let idx = stats.len() as u32;
+                        stats.push((Symbol::new(m.name()), ty));
+                        self.table.stat.insert(m.id(), (cid, idx, ty));
+                        statics.push((idx, m));
+                    } else {
+                        let f = FieldId::new(next_field as usize);
+                        next_field += 1;
+                        fields.push((Symbol::new(m.name()), ty));
+                        self.table.field.insert(m.id(), (cid, f, ty));
+                        props.push(m);
+                    }
+                }
+                YK::MethodPrototype if m.method_prototype_flags().contains(MethodFlags::PURE) => {
+                    methods.push(Some(m));
+                }
+                YK::Subroutine => {
+                    let flags = m.subroutine_flags();
+                    if flags.contains(MethodFlags::BUILT_IN) {
+                        continue;
+                    }
+                    if flags.contains(MethodFlags::CONSTRUCTOR) {
+                        methods[0] = Some(m);
+                    } else {
+                        methods.push(Some(m));
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.nfields[cid.index()] = next_field;
+        let mut vtable = base.map_or_else(Vec::new, |b| out.classes[b].vtable.clone());
+        for (i, ms) in methods.iter().enumerate() {
+            let Some(m) = *ms else { continue };
+            let func: FuncId = carc_ir::id(i);
+            let is_ctor = i == 0;
+            let proto = m.kind() == YK::MethodPrototype;
+            let is_static = !is_ctor
+                && if proto {
+                    m.method_prototype_flags().contains(MethodFlags::STATIC)
+                } else {
+                    m.subroutine_this_var().is_none()
+                };
+            let mut slot = None;
+            if !is_ctor && !is_static {
+                let ov = if proto {
+                    m.method_prototype_override()
+                } else {
+                    m.subroutine_override()
+                }
+                .and_then(|o| self.table.method.get(&o.id()).and_then(|x| x.slot));
+                if let Some(s) = ov {
+                    vtable[s as usize] = (cid, func);
+                    slot = Some(s);
+                } else if proto || m.subroutine_is_virtual() {
+                    slot = Some(vtable.len() as u32);
+                    vtable.push((cid, func));
+                }
+            }
+            let meth = Method {
+                class: cid,
+                func,
+                slot,
+                is_static,
+            };
+            if proto && let Some(alias) = m.method_prototype_subroutine() {
+                self.table.method.insert(alias.id(), meth);
+            }
+            self.table.method.insert(m.id(), meth);
+            self.table.own.insert((cid, m.name().to_string()), m.id());
+        }
+        let c = &mut out.classes[cid];
+        c.fields = fields;
+        c.statics = stats;
+        c.vtable = vtable;
+        c.ctor = Some(carc_ir::id(0));
+        let ty = self.table.ty[&sym.id()];
+        self.infos.push(ClassInfo {
+            id: cid,
+            sym,
+            ty,
+            props,
+            statics,
+            methods,
+        });
+    }
+}
+
+/// The class a method belongs to, while it is lowered.
+pub(crate) struct MethodCx<'a, 'd> {
+    pub info: &'a ClassInfo<'d>,
+    pub is_ctor: bool,
+}
+
+/// Result of lowering one class.
+pub(crate) struct ClassOut {
+    pub class: Class,
+    pub types: TypeTable,
+    pub msgs: Vec<Msg>,
+    pub names: BTreeMap<u32, String>,
+    pub saw_z: bool,
+}
+
+/// Phase 2 for one class: methods, constructor and static initialisers.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_class<'d>(
+    design: &'d sv_lang::Design,
+    infos: &[DefInfo<'d>],
+    tree: &InstTree,
+    pkgs: &PkgTable,
+    classes: &ClassTable,
+    ci: &ClassInfo<'d>,
+    mut class: Class,
+    mut types: TypeTable,
+    mode: Mode,
+) -> ClassOut {
+    let mut cx = Cx {
+        design,
+        all: infos,
+        tree,
+        pkgs,
+        classes,
+        me: 0,
+        msgs: Vec::new(),
+        locs: Locs::new(design),
+        mode,
+        saw_z: false,
+        pkg_calls: Vec::new(),
+        waits: Vec::new(),
+    };
+    for (fi, ms) in ci.methods.iter().enumerate() {
+        let mcx = MethodCx {
+            info: ci,
+            is_ctor: fi == 0,
+        };
+        let (mut func, body) = match *ms {
+            Some(sym) if sym.kind() == YK::MethodPrototype => {
+                abstract_method(&mut cx, &mut types, ci, sym)
+            }
+            Some(sym) => crate::defs::lower_func(&mut cx, &mut types, sym, Some(&mcx)),
+            None => default_ctor(&mut cx, &mut types, ci),
+        };
+        func.body = class.bodies.push(body);
+        class.funcs.push(func);
+    }
+    for &(idx, ps) in &ci.statics {
+        let Some(init) = ps.initializer() else {
+            continue;
+        };
+        let ty = class.statics[idx as usize].1;
+        let b = BodyBuilder::new(&mut types);
+        let mut lw = Lower::new(&mut cx, b);
+        lw.cur_class = Some(ci.id);
+        let v = lw.expr(init);
+        let v = lw.fit(v, ty);
+        lw.b.ret(Some(v));
+        let body = lw.b.finish();
+        class.static_inits.push((idx, class.bodies.push(body)));
+    }
+    crate::defs::finish_waits(&mut cx, &mut types, &mut class.bodies);
+    ClassOut {
+        class,
+        types,
+        names: std::mem::take(&mut cx.locs.names),
+        saw_z: cx.saw_z,
+        msgs: cx.msgs,
+    }
+}
+
+/// A `pure virtual` method: a stub that returns a zero value (it is always overridden).
+fn abstract_method<'d>(
+    cx: &mut Cx<'_, 'd>,
+    types: &mut TypeTable,
+    ci: &ClassInfo<'d>,
+    sym: SSym<'d>,
+) -> (Func, carc_ir::Body) {
+    let void = types.void();
+    let ret_ty = match sym
+        .method_prototype_return_type()
+        .map(|t| lower_type(types, &t, cx.mode.four_state, cx.classes))
+    {
+        Some(Ok(t)) => t,
+        _ => void,
+    };
+    let b = BodyBuilder::new(types);
+    let mut lw = Lower::new(cx, b);
+    if !sym.method_prototype_flags().contains(MethodFlags::STATIC) {
+        lw.b.param("this", ci.ty, ArgDir::Input);
+    }
+    for i in 0..sym.method_prototype_argument_count() {
+        let Some(a) = sym.method_prototype_argument(i) else {
+            continue;
+        };
+        let Some(t) = a.declared_type().or_else(|| a.value_type()) else {
+            continue;
+        };
+        if let Ok(ty) = lw.lty(&t) {
+            lw.b.param(a.name(), ty, ArgDir::Input);
+        }
+    }
+    if ret_ty == void {
+        lw.b.ret(None);
+    } else {
+        let z = lw.poison(ret_ty);
+        lw.b.ret(Some(z));
+    }
+    let body = lw.b.finish();
+    (
+        Func {
+            name: Symbol::new(sym.name()),
+            kind: FuncKind::Function,
+            ret: ret_ty,
+            lifetime: Lifetime::Automatic,
+            body: carc_ir::id(0),
+            loc: SrcLoc::NONE,
+        },
+        body,
+    )
+}
+
+/// The constructor of a class that declares none: call the base constructor, run the property
+/// initialisers.
+fn default_ctor<'d>(
+    cx: &mut Cx<'_, 'd>,
+    types: &mut TypeTable,
+    ci: &ClassInfo<'d>,
+) -> (Func, carc_ir::Body) {
+    let void = types.void();
+    let b = BodyBuilder::new(types);
+    let mut lw = Lower::new(cx, b);
+    let this = lw.b.param("this", ci.ty, ArgDir::Input);
+    lw.this = Some((this, ci.ty));
+    lw.cur_class = Some(ci.id);
+    lw.ctor_prologue(ci);
+    lw.b.ret(None);
+    let body = lw.b.finish();
+    (
+        Func {
+            name: Symbol::new("new"),
+            kind: FuncKind::Function,
+            ret: void,
+            lifetime: Lifetime::Automatic,
+            body: carc_ir::id(0),
+            loc: SrcLoc::NONE,
+        },
+        body,
+    )
+}
+
+/// Does the constructor body start with `super.new(...)`?
+pub(crate) fn starts_with_super_new(st: Statement<'_>) -> bool {
+    match st.kind() {
+        SK::List | SK::Block => st
+            .statements()
+            .into_iter()
+            .find(|c| !matches!(c.kind(), SK::Empty | SK::VariableDeclaration))
+            .is_some_and(starts_with_super_new),
+        SK::ExpressionStatement => st.expr().is_some_and(|e| {
+            e.kind() == EK::NewClass && e.new_class_is_super_class() == Some(true)
+        }),
+        _ => false,
+    }
+}
+
+impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
+    /// The current `this` handle.
+    pub(crate) fn this_value(&mut self, span: sv_lang::SourceSpan) -> Option<carc_ir::ValueId> {
+        let Some((l, t)) = self.this else {
+            self.unsup(span, "class member outside a method");
+            return None;
+        };
+        Some(self.b.read(Place::Local(l), t))
+    }
+
+    /// Implicit `super.new(...)` (or the base constructor's defaults) and the property
+    /// initialisers, at the start of a constructor without an explicit `super.new`.
+    pub(crate) fn ctor_prologue(&mut self, ci: &ClassInfo<'d>) {
+        let args = ci
+            .sym
+            .as_type()
+            .and_then(|t| t.class_base_constructor_call())
+            .and_then(|e| e.new_class_constructor_call())
+            .map(|c| c.operands())
+            .unwrap_or_default();
+        let _ = self.base_ctor_call(ci.id, &args, sv_lang::SourceSpan::default());
+        self.emit_inits(&ci.props);
+    }
+
+    /// Call the base class constructor on `this`.
+    pub(crate) fn base_ctor_call(
+        &mut self,
+        cid: ClassId,
+        args: &[Expression<'d>],
+        span: sv_lang::SourceSpan,
+    ) -> Option<carc_ir::ValueId> {
+        let base = self.cx.classes.base[cid.index()]?;
+        let this = self.this_value(span)?;
+        let mut vals = Vec::new();
+        for a in args {
+            let v = self.expr(*a);
+            vals.push(carc_ir::Arg::Val(v));
+        }
+        self.set_loc(span);
+        let void = self.b.types().void();
+        Some(self.b.emit(
+            void,
+            Op::Call {
+                callee: Callee::Method(this, base, carc_ir::id(0)),
+                args: vals,
+            },
+        ))
+    }
+
+    /// Run the declaration initialisers of `props` on `this`.
+    pub(crate) fn emit_inits(&mut self, props: &[SSym<'d>]) {
+        for p in props {
+            let Some(init) = p.initializer() else {
+                continue;
+            };
+            let Some(&(_, f, ty)) = self.cx.classes.field.get(&p.id()) else {
+                continue;
+            };
+            let v = self.expr(init);
+            let v = self.fit(v, ty);
+            let Some(this) = self.this_value(init.source_range()) else {
+                continue;
+            };
+            self.b
+                .write(Place::ClassField(this, f), v, WriteKind::Blocking);
+        }
+    }
+
+    /// `super.new(args)` inside a constructor: the base constructor call, then the property
+    /// initialisers of this class.
+    pub(crate) fn super_new(&mut self, e: Expression<'d>) -> carc_ir::ValueId {
+        let sp = e.source_range();
+        let void = self.b.types().void();
+        let Some(cid) = self.cur_class else {
+            self.unsup(sp, "super.new outside a class");
+            return self.poison(void);
+        };
+        let args = e
+            .new_class_constructor_call()
+            .map(|c| c.operands())
+            .unwrap_or_default();
+        let call = self.base_ctor_call(cid, &args, sp);
+        if let Some(props) = self.pending_inits.take() {
+            self.emit_inits(&props);
+        }
+        match call {
+            Some(v) => v,
+            None => self.poison(void),
+        }
+    }
+
+    /// `new(args)`: construct an object.
+    pub(crate) fn new_object(&mut self, e: Expression<'d>, ty: TypeId) -> carc_ir::ValueId {
+        let args = e
+            .new_class_constructor_call()
+            .map(|c| c.operands())
+            .unwrap_or_default();
+        let mut vals = Vec::new();
+        for a in args {
+            vals.push(self.expr(a));
+        }
+        self.set_loc(e.source_range());
+        self.b.emit(ty, Op::New { ty, args: vals })
+    }
+
+    /// The place of the class property `f` of the object `h` (`None`: not a property).
+    pub(crate) fn property_place(
+        &mut self,
+        h: Option<carc_ir::ValueId>,
+        f: SymbolId,
+    ) -> Option<(Place, TypeId)> {
+        if let Some(&(_, fid, ty)) = self.cx.classes.field.get(&f) {
+            return Some((Place::ClassField(h?, fid), ty));
+        }
+        if let Some(&(c, idx, ty)) = self.cx.classes.stat.get(&f) {
+            return Some((Place::ClassStatic(c, idx), ty));
+        }
+        None
+    }
+
+    /// `$cast(dst, src)` between class handles: assigns on success and returns 1, else 0.
+    pub(crate) fn dollar_cast(&mut self, e: Expression<'d>, ty: TypeId) -> carc_ir::ValueId {
+        let sp = e.source_range();
+        let args = e.operands();
+        let (Some(&dst_e), Some(&src_e)) = (args.first(), args.get(1)) else {
+            self.unsup(sp, "$cast arguments");
+            return self.poison(ty);
+        };
+        let is_class = |x: Expression<'d>| x.expr_type().is_some_and(|t| t.canonical().is_class());
+        if !is_class(dst_e) || !is_class(src_e) {
+            self.unsup(sp, "$cast between non-class types");
+            return self.poison(ty);
+        }
+        let Some(cid) = dst_e.expr_type().and_then(|t| self.cx.classes.class_of(&t)) else {
+            self.unsup(sp, "$cast to this class");
+            return self.poison(ty);
+        };
+        let Some((place, pty)) = self.place(dst_e) else {
+            return self.poison(ty);
+        };
+        let s = self.expr(src_e);
+        self.set_loc(sp);
+        let r = self.b.emit(pty, Op::DownCast(s, cid));
+        let bit = self.b.types().bits(1, false, false);
+        let null_r = self.b.konst(pty, Const::Null);
+        let r_ok = self.b.emit(
+            bit,
+            Op::HandleEq {
+                a: r,
+                b: null_r,
+                ne: true,
+            },
+        );
+        let st = self.b.ty(s);
+        let null_s = self.b.konst(st, Const::Null);
+        let s_null = self.b.emit(
+            bit,
+            Op::HandleEq {
+                a: s,
+                b: null_s,
+                ne: false,
+            },
+        );
+        let ok = self.b.bin(carc_ir::BinOp::Or, r_ok, s_null);
+        let wr = self.b.new_block();
+        let join = self.b.new_block();
+        self.b.branch(ok, wr, join);
+        self.b.switch_to(wr);
+        self.b.write(place, r, WriteKind::Blocking);
+        self.b.jump(join);
+        self.b.switch_to(join);
+        self.convert(ok, ty)
+    }
+
+    /// `a == b` / `a != b` on class handles (`null` is a handle).
+    pub(crate) fn handle_compare(
+        &mut self,
+        a: carc_ir::ValueId,
+        b: carc_ir::ValueId,
+        ne: bool,
+        ty: TypeId,
+    ) -> carc_ir::ValueId {
+        // A `null` literal takes the type of the other operand.
+        let (ta, tb) = (self.b.ty(a), self.b.ty(b));
+        let null = self.b.types().intern(carc_ir::Type::Null);
+        let (a, b) = if ta == null && tb != null {
+            (self.b.konst(tb, Const::Null), b)
+        } else if tb == null && ta != null {
+            (a, self.b.konst(ta, Const::Null))
+        } else {
+            (a, b)
+        };
+        self.b.emit(ty, Op::HandleEq { a, b, ne })
+    }
+}

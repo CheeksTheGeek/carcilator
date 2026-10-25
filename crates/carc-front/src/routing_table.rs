@@ -84,6 +84,29 @@ pub const NO_SLANG_EQUIVALENT: &[(&str, &str)] = &[
     ),
 ];
 
+/// slang warnings deliberately NOT routed although they sound like a Verilator code.
+/// They fall to the unmapped path (silent unless `-Wall`, never fatal).
+pub const DELIBERATELY_UNMAPPED: &[(&str, &str)] = &[
+    (
+        "ImplicitConvert / SignConversion / ConstantConversion",
+        "Verilator's WIDTH family (V3Width.cpp widthCheckSized/widthCheckSimple) only compares bit widths: \
+         it never warns on signedness changes or value-changing constants of equal width (goldens: \
+         t_alias_simple, t_case_write1, t_class_param all compile clean). Width mismatches are \
+         already routed through WidthTruncate/WidthExpand.",
+    ),
+    (
+        "SeqNoMatch",
+        "Verilator's NEVERMATCH comes only from V3AssertNfa.cpp:1288 (`intersect` of sequences that \
+         cannot overlap); slang's generic 'sequence can never be matched' fired on 10 plain \
+         assertion tests Verilator accepts (t_assert_iff, t_assert_disable_iff).",
+    ),
+    (
+        "NonStandardGenBlock",
+        "Verilator accepts a standalone generate block without loop or condition with no NONSTD \
+         warning (verilog.y generateBlock; 18 tests e.g. t_gen_genblk, t_interface_gen5).",
+    ),
+];
+
 /// The routing table: one row per slang `DiagCode`.
 pub static ROUTES: &[Route] = &[
     row(
@@ -113,27 +136,6 @@ pub static ROUTES: &[Route] = &[
         Severity::Warning,
         Status::Confirmed,
         "",
-    ),
-    row(
-        diag::ImplicitConvert,
-        Code::WIDTH,
-        Severity::Warning,
-        Status::Unconfirmed,
-        "recon 2.3 marks this an approximation (sign-conversion should also feed UNSIGNED)",
-    ),
-    row(
-        diag::ConstantConversion,
-        Code::WIDTH,
-        Severity::Warning,
-        Status::Unconfirmed,
-        "recon 2.3 marks this an approximation (sign-conversion should also feed UNSIGNED)",
-    ),
-    row(
-        diag::SignConversion,
-        Code::WIDTH,
-        Severity::Warning,
-        Status::Unconfirmed,
-        "recon 2.3 marks this an approximation (sign-conversion should also feed UNSIGNED)",
     ),
     row(
         diag::FloatIntConv,
@@ -436,19 +438,15 @@ pub static ROUTES: &[Route] = &[
         Status::Unconfirmed,
         "recon: check the void'() cast logic",
     ),
+    // Verilator V3Width.cpp:3173/3185 `$cast will always return one/zero`; the slang
+    // diagnostic is DynamicCastConst (scripts/diagnostics.txt "dynamic-cast-const"). slang's
+    // UselessCast (`(int)(int_expr)`) has no Verilator equivalent and stays unmapped.
     row(
-        diag::SeqNoMatch,
-        Code::NEVERMATCH,
+        diag::DynamicCastConst,
+        Code::CASTCONST,
         Severity::Warning,
         Status::Confirmed,
         "",
-    ),
-    row(
-        diag::UselessCast,
-        Code::CASTCONST,
-        Severity::Warning,
-        Status::Unconfirmed,
-        "recon: check semantic overlap",
     ),
     row(
         diag::IndexOOB,
@@ -557,13 +555,6 @@ pub static ROUTES: &[Route] = &[
     ),
     row(
         diag::NonstandardEscapeCode,
-        Code::NONSTD,
-        Severity::Warning,
-        Status::Unconfirmed,
-        "recon: choose the subset matching Verilator's NONSTD set",
-    ),
-    row(
-        diag::NonStandardGenBlock,
         Code::NONSTD,
         Severity::Warning,
         Status::Unconfirmed,
@@ -773,6 +764,27 @@ pub static ROUTES: &[Route] = &[
         "elaboration $info (a slang note)",
     ),
 ];
+
+/// slang errors that Verilator accepts: the diagnostic is dropped (design still compiles).
+/// Each entry cites the Verilator behaviour that makes the construct legal.
+pub static ACCEPTED_ERRORS: &[(DiagCode, &str)] = &[
+    (
+        diag::TypeHierarchical,
+        "Verilator resolves `inst.typedef` / `pkg_like.type` references (V3LinkDot dotted type lookup)",
+    ),
+    (
+        diag::MixingOrderedAndNamedParams,
+        "Verilator's grammar (verilog.y pinOrderedParamList/pinNamedParamList) takes either list per instance",
+    ),
+];
+
+/// The reason `code` is accepted although slang rejects it, if it is in [`ACCEPTED_ERRORS`].
+pub fn accepted_error(code: DiagCode) -> Option<&'static str> {
+    ACCEPTED_ERRORS
+        .iter()
+        .find(|(c, _)| *c == code)
+        .map(|(_, why)| *why)
+}
 
 /// Look up the route for a slang diagnostic code.
 pub fn lookup(code: DiagCode) -> Option<&'static Route> {

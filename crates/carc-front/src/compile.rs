@@ -11,9 +11,10 @@ use std::path::Path;
 
 use carc_options::options::Options;
 use carc_util::{Code, Diag, FileLineId, Severity};
-use sv_lang::Driver;
+use sv_lang::kinds::diag;
+use sv_lang::{Diagnostic, Driver};
 
-use crate::diag_router::DiagRouter;
+use crate::diag_router::{DiagRouter, RoutePolicy};
 use crate::routing_table;
 
 /// slang `--std` value for a Verilator `--language` name.
@@ -25,8 +26,87 @@ fn slang_std(language: &str) -> &'static str {
     }
 }
 
+/// Macros Verilator predefines (V3PreShell.cpp:44-80 `V3PreShellImp::boot`), before user `-D`s.
+fn builtin_defines(opts: &Options) -> Vec<(String, String)> {
+    let mut v: Vec<(&str, &str)> = vec![
+        ("VERILATOR", "1"),
+        ("verilator", "1"),
+        ("verilator3", "1"),
+        ("coverage_block_off", ""),
+    ];
+    if !opts.default_language.starts_with("1364") {
+        v.extend([
+            ("SYSTEMVERILOG", "1"),
+            ("SV_COV_START", "0"),
+            ("SV_COV_STOP", "1"),
+            ("SV_COV_RESET", "2"),
+            ("SV_COV_CHECK", "3"),
+            ("SV_COV_MODULE", "10"),
+            ("SV_COV_HIER", "11"),
+            ("SV_COV_ASSERTION", "20"),
+            ("SV_COV_FSM_STATE", "21"),
+            ("SV_COV_STATEMENT", "22"),
+            ("SV_COV_TOGGLE", "23"),
+            ("SV_COV_OVERFLOW", "-2"),
+            ("SV_COV_ERROR", "-1"),
+            ("SV_COV_NOCOV", "0"),
+            ("SV_COV_OK", "1"),
+            ("SV_COV_PARTIAL", "2"),
+        ]);
+    }
+    // V3Options.cpp:1091
+    if opts.timing == Some(true) {
+        v.push(("VERILATOR_TIMING", "1"));
+    }
+    v.into_iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect()
+}
+
+/// slang compatibility switches that make slang accept what Verilator accepts. Each was
+/// checked against the Verilator goldens that expect the matching error (see docs/divergences.md).
+pub const COMPAT_FLAGS: &[&str] = &[
+    "--allow-hierarchical-const",
+    "--relax-string-conversions",
+    "--allow-toplevel-iface-ports",
+    "--allow-recursive-implicit-call",
+    "--allow-bare-value-param-assigment",
+    "--allow-merging-ansi-ports",
+    "--allow-genblk-reference",
+    "--allow-virtual-iface-with-override",
+];
+
+/// Verilog-XL compatibility directives Verilator's lexer swallows and slang does not know
+/// (verilog.l:1136-1183 `FL_FWD; FL_BRK;` rules, plus `` `verilog`` which t_pp_pragmas uses).
+const IGNORED_DIRECTIVES: &str = "verilog,uselib,suppress_faults,nosuppress_faults,\
+enable_portfaults,disable_portfaults,expand_vectornets,noexpand_vectornets,remove_netnames,\
+noremove_netnames,remove_gatenames,noremove_gatenames,accelerate,noaccelerate,portcoerce,\
+autoexpand_vectornets,delay_mode_distributed,delay_mode_unit,delay_mode_zero,default_decay_time";
+
+/// A command-line source file, found as given or, like Verilator's `V3Options::filePath`, in the
+/// `-y` / `+incdir` search directories.
+fn resolve_file(opts: &Options, f: &str) -> Option<String> {
+    if Path::new(f).is_file() {
+        return Some(f.to_string());
+    }
+    opts.incdirs
+        .iter()
+        .chain(&opts.incdir_fallbacks)
+        .map(|d| Path::new(d).join(f))
+        .find(|p| p.is_file())
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
+fn resolved_files(opts: &Options) -> Vec<String> {
+    opts.files
+        .iter()
+        .map(|f| resolve_file(opts, f).unwrap_or_else(|| f.clone()))
+        .collect()
+}
+
 /// The slang argument vector (without a program name) for `opts`.
-pub fn driver_args(opts: &Options, diag: &Diag) -> Vec<String> {
+/// `allow_use_before_declare` adds slang's `--allow-use-before-declare`.
+pub fn driver_args(opts: &Options, diag: &Diag, allow_use_before_declare: bool) -> Vec<String> {
     let mut a: Vec<String> = Vec::new();
     let mut push = |s: &str| a.push(s.to_string());
 
@@ -58,6 +138,14 @@ pub fn driver_args(opts: &Options, diag: &Diag) -> Vec<String> {
         push("-v");
         push(f);
     }
+    for (name, value) in builtin_defines(opts) {
+        push("-D");
+        if value.is_empty() {
+            push(&name);
+        } else {
+            push(&format!("{name}={value}"));
+        }
+    }
     for (name, value) in &opts.defines {
         push("-D");
         if value.is_empty() {
@@ -79,8 +167,21 @@ pub fn driver_args(opts: &Options, diag: &Diag) -> Vec<String> {
         push(&format!("{name}={value}"));
     }
 
-    // slang only issues most lint diagnostics when asked; ask for each one whose
-    // Verilator code is enabled, and let `Diag` decide what prints.
+    for f in COMPAT_FLAGS {
+        push(f);
+    }
+    push("--ignore-directive");
+    push(IGNORED_DIRECTIVES);
+    if allow_use_before_declare {
+        push("--allow-use-before-declare");
+    }
+
+    // Verilator has no counterpart for most slang warnings, and they must not affect its
+    // behaviour: start from `-Wnone` (unless `-Wall` asks for them) and then ask for each
+    // diagnostic that has a Verilator row whose code is enabled; `Diag` decides what prints.
+    if !opts.wall {
+        push("-Wnone");
+    }
     let mut seen = std::collections::BTreeSet::new();
     for r in routing_table::ROUTES {
         if let Some(opt) = r.slang.option_name()
@@ -91,7 +192,7 @@ pub fn driver_args(opts: &Options, diag: &Diag) -> Vec<String> {
         }
     }
 
-    for f in &opts.files {
+    for f in &resolved_files(opts) {
         push(f);
     }
     a
@@ -140,7 +241,7 @@ pub fn compile(opts: &Options, diag: &mut Diag) -> Option<sv_lang::Design> {
     }
     let mut missing = false;
     for f in &opts.files {
-        if !Path::new(f).is_file() {
+        if resolve_file(opts, f).is_none() {
             // Verilator: V3PreProc.cpp:865 `V3PreProcImp::openFile`
             diag.emit(
                 Severity::Error,
@@ -155,8 +256,53 @@ pub fn compile(opts: &Options, diag: &mut Diag) -> Option<sv_lang::Design> {
         return None;
     }
 
-    register_input_names(&opts.files);
-    let args = driver_args(opts, diag);
+    register_input_names(&resolved_files(opts));
+    let policy = RoutePolicy {
+        show_slang_only: opts.wall,
+    };
+    let (mut design, mut items) = build(opts, diag, false)?;
+    // Verilator accepts a value (variable, parameter, function) used before its declaration
+    // but rejects a type or struct member used before its declaration (V3LinkDot.cpp:3841
+    // `checkDeclOrder`, goldens t_typedef_fwd_bad, t_struct_type_bad). slang has one switch for
+    // both, so recompile leniently and keep only the type-like errors from the strict pass.
+    if items.iter().any(|d| d.code == diag::UsedBeforeDeclared) {
+        let strict = items;
+        (design, items) = build(opts, diag, true)?;
+        items.extend(
+            strict
+                .into_iter()
+                .filter(|d| d.code == diag::UsedBeforeDeclared && is_type_like_use(d)),
+        );
+    }
+    DiagRouter::route_items(&items, diag, policy);
+    // Lints that come from slang's analysis pass (unused/undriven nets, latches,
+    // multi-driven variables) are not in `Design::diagnostics()`; run the
+    // analysis on the frozen design and route its diagnostics too. Skipped
+    // when the design already has errors, as slang's own driver does.
+    if diag.error_count() == 0 {
+        match design.analyze(sv_lang::AnalysisFlags::CHECK_UNUSED, 0) {
+            Ok(analysis) => DiagRouter::route_items(analysis.diagnostics().items(), diag, policy),
+            // slang's analysis pass only feeds lints; a crash inside it is not a design error
+            // (Verilator has nothing like it), so it is shown only under -Wall.
+            Err(e) if opts.wall => diag.emit(
+                Severity::Info,
+                None,
+                FileLineId::NONE,
+                &format!("slang analysis failed: {e}"),
+            ),
+            Err(_) => {}
+        }
+    }
+    Some(design)
+}
+
+/// One slang compilation; `None` when it could not run (the reason is already in `diag`).
+fn build(
+    opts: &Options,
+    diag: &mut Diag,
+    allow_use_before_declare: bool,
+) -> Option<(sv_lang::Design, Vec<Diagnostic>)> {
+    let args = driver_args(opts, diag, allow_use_before_declare);
     let mut driver = match Driver::from_args(args) {
         Ok(d) => d,
         Err(e) => {
@@ -169,8 +315,11 @@ pub fn compile(opts: &Options, diag: &mut Diag) -> Option<sv_lang::Design> {
             return None;
         }
     };
-    let design = match driver.compile() {
-        Ok(d) => d,
+    match driver.compile() {
+        Ok(d) => {
+            let items = d.diagnostics().items().to_vec();
+            Some((d, items))
+        }
         Err(e) => {
             diag.emit(
                 Severity::Error,
@@ -178,26 +327,130 @@ pub fn compile(opts: &Options, diag: &mut Diag) -> Option<sv_lang::Design> {
                 FileLineId::NONE,
                 &format!("slang elaboration failed: {e}"),
             );
-            return None;
-        }
-    };
-    DiagRouter::route(&design, diag);
-    // Lints that come from slang's analysis pass (unused/undriven nets, latches,
-    // multi-driven variables) are not in `Design::diagnostics()`; run the
-    // analysis on the frozen design and route its diagnostics too. Skipped
-    // when the design already has errors, as slang's own driver does.
-    if diag.error_count() == 0 {
-        match design.analyze(sv_lang::AnalysisFlags::CHECK_UNUSED, 0) {
-            Ok(analysis) => DiagRouter::route_items(analysis.diagnostics().items(), diag),
-            Err(e) => diag.emit(
-                Severity::Error,
-                None,
-                FileLineId::NONE,
-                &format!("slang analysis failed: {e}"),
-            ),
+            None
         }
     }
-    Some(design)
+}
+
+/// The identifier of an "identifier 'X' used before its declaration" message.
+pub(crate) fn quoted_name(msg: &str) -> Option<&str> {
+    let a = msg.find('\'')? + 1;
+    let b = a + msg[a..].find('\'')?;
+    Some(&msg[a..b])
+}
+
+/// True when the name reported by a use-before-declare diagnostic is declared in the same
+/// buffer as a type (`typedef ... NAME;`, `class NAME`) or as a member of a struct/union.
+fn is_type_like_use(d: &Diagnostic) -> bool {
+    let (Some(name), Some(src)) = (quoted_name(&d.message), d.source.as_deref()) else {
+        return false;
+    };
+    declares_type(src, name) || used_in_aggregate_before_member(src, name, d.byte_offset)
+}
+
+fn is_ident_char(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'$'
+}
+
+/// Byte offsets of whole-word occurrences of `word` in `src`.
+pub(crate) fn word_positions<'a>(src: &'a str, word: &'a str) -> impl Iterator<Item = usize> + 'a {
+    let bytes = src.as_bytes();
+    src.match_indices(word).filter_map(move |(i, _)| {
+        let before_ok = i == 0 || !is_ident_char(bytes[i - 1]);
+        let after = i + word.len();
+        let after_ok = after >= bytes.len() || !is_ident_char(bytes[after]);
+        (before_ok && after_ok).then_some(i)
+    })
+}
+
+/// `typedef <anything, braces balanced> NAME [dims] ;`, or `class NAME` / `interface class NAME`.
+fn declares_type(src: &str, name: &str) -> bool {
+    let bytes = src.as_bytes();
+    for t in word_positions(src, "typedef") {
+        let mut depth = 0i32;
+        let mut end = None;
+        for (k, &c) in bytes[t..].iter().enumerate() {
+            match c {
+                b'{' => depth += 1,
+                b'}' => depth -= 1,
+                b';' if depth <= 0 => {
+                    end = Some(t + k);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        let Some(end) = end else { continue };
+        // Strip trailing dimensions then take the last identifier.
+        let mut stmt = src[t..end].trim_end();
+        while stmt.ends_with(']') {
+            match stmt.rfind('[') {
+                Some(i) => stmt = stmt[..i].trim_end(),
+                None => break,
+            }
+        }
+        let last = stmt
+            .rsplit(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '$'))
+            .next()
+            .unwrap_or("");
+        if last == name {
+            return true;
+        }
+    }
+    word_positions(src, "class").any(|c| {
+        src[c + 5..]
+            .trim_start()
+            .strip_prefix(name)
+            .is_some_and(|r| r.as_bytes().first().is_none_or(|&b| !is_ident_char(b)))
+    })
+}
+
+/// The use at `use_off` lies inside a `struct`/`union` body that declares `name` later as a
+/// member (`T name;` before the closing brace).
+fn used_in_aggregate_before_member(src: &str, name: &str, use_off: usize) -> bool {
+    let bytes = src.as_bytes();
+    let use_off = use_off.min(bytes.len());
+    // Find the innermost enclosing `{` of the use.
+    let mut depth = 0i32;
+    let mut open = None;
+    for i in (0..use_off).rev() {
+        match bytes[i] {
+            b'}' => depth += 1,
+            b'{' if depth == 0 => {
+                open = Some(i);
+                break;
+            }
+            b'{' => depth -= 1,
+            _ => {}
+        }
+    }
+    let Some(open) = open else { return false };
+    let head = src[..open].trim_end();
+    let kw_ok = head.ends_with("struct")
+        || head.ends_with("union")
+        || head.ends_with("packed")
+        || head.ends_with("tagged")
+        || head.ends_with("signed");
+    if !kw_ok || !(head.contains("struct") || head.contains("union")) {
+        return false;
+    }
+    // Closing brace of that body.
+    let mut d = 0i32;
+    let mut close = bytes.len();
+    for (k, &c) in bytes[open..].iter().enumerate() {
+        match c {
+            b'{' => d += 1,
+            b'}' => {
+                d -= 1;
+                if d == 0 {
+                    close = open + k;
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    word_positions(&src[use_off..close], name).next().is_some()
 }
 
 /// Absolute input file names, keyed by the cwd-relative spelling slang reports for them.

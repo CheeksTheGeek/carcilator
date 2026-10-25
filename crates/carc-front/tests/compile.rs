@@ -263,3 +263,158 @@ fn analysis_lints_are_routed() {
     assert_eq!(diag.error_count(), 0, "output:\n{out}");
     assert!(out.contains("%Warning-UNUSED"), "output:\n{out}");
 }
+
+// ---- warning policy: slang-only diagnostics, compat options, lint pragmas ----
+
+/// Slang's `unnamed generate block` / `extra ;` style warnings have no Verilator equivalent and
+/// must not change the exit status or the output by default.
+#[test]
+fn slang_only_warning_is_silent_and_not_fatal() {
+    let sb = Sandbox::new("slangonly");
+    sb.write(
+        "t.v",
+        "module t(input logic a, output logic y);\n  assign y = a;;\n  generate begin end endgenerate\nendmodule\n",
+    );
+    let (design, diag, out) = run("--lint-only t.v");
+    assert!(design.is_some());
+    assert_eq!(diag.error_count() + diag.warn_count(), 0, "output:\n{out}");
+    assert_eq!(out, "");
+}
+
+/// `-Wall` shows them as non-fatal `-Info:` lines, never as `%Warning` or `%Error`.
+#[test]
+fn slang_only_warning_under_wall_is_info() {
+    let sb = Sandbox::new("slangonly-wall");
+    sb.write(
+        "t.v",
+        "module t(input logic a, output logic y);\n  assign y = a;;\nendmodule\n",
+    );
+    let (_d, diag, out) = run("--lint-only -Wall t.v");
+    assert_eq!(diag.error_count(), 0, "output:\n{out}");
+    assert!(!out.contains("%Warning-USERWARN"), "output:\n{out}");
+    assert!(!out.contains("%Error"), "output:\n{out}");
+}
+
+/// Verilator's predefined macros (V3PreShell.cpp:44-80).
+#[test]
+fn verilator_predefined_macros() {
+    let sb = Sandbox::new("predef");
+    sb.write(
+        "t.v",
+        "`ifndef VERILATOR\n`error \"no VERILATOR\"\n`endif\n`ifndef SYSTEMVERILOG\n`error \"no SYSTEMVERILOG\"\n`endif\nmodule t; endmodule\n",
+    );
+    let (_d, diag, out) = run("--lint-only t.v");
+    assert_eq!(diag.error_count(), 0, "output:\n{out}");
+}
+
+/// Verilator accepts a variable used before its declaration (V3LinkDot.cpp:3841)...
+#[test]
+fn use_before_declare_of_variable_is_accepted() {
+    let sb = Sandbox::new("ubd-var");
+    sb.write("t.v", "module t; assign y = 1'b1; wire y; endmodule\n");
+    let (_d, diag, out) = run("--lint-only t.v");
+    assert_eq!(diag.error_count(), 0, "output:\n{out}");
+}
+
+/// ...but rejects a type used before its declaration (t_typedef_fwd_bad).
+#[test]
+fn use_before_declare_of_type_is_rejected() {
+    let sb = Sandbox::new("ubd-type");
+    sb.write(
+        "t.v",
+        "module t; later_t x; typedef logic [3:0] later_t; endmodule\n",
+    );
+    let (_d, diag, out) = run("--lint-only t.v");
+    assert!(diag.error_count() >= 1, "output:\n{out}");
+}
+
+/// Mixing ordered and named parameter assignments is accepted by Verilator's grammar.
+#[test]
+fn mixed_ordered_and_named_params_accepted() {
+    let sb = Sandbox::new("mixparam");
+    sb.write(
+        "t.v",
+        "module s #(parameter A=1, parameter B=2)(); endmodule\nmodule t; s #(3, .B(4)) u(); endmodule\n",
+    );
+    let (_d, diag, out) = run("--lint-only t.v");
+    assert_eq!(diag.error_count(), 0, "output:\n{out}");
+}
+
+/// `int` -> enum is rejected by Verilator (ENUMVALUE); no `--relax-enum-conversions`.
+#[test]
+fn int_to_enum_assignment_still_rejected() {
+    let sb = Sandbox::new("enumconv");
+    sb.write(
+        "t.v",
+        "module t; typedef enum {A, B} e_t; e_t e; int i; initial e = i; endmodule\n",
+    );
+    let (_d, diag, out) = run("--lint-only t.v");
+    assert!(diag.error_count() >= 1, "output:\n{out}");
+}
+
+#[test]
+fn lint_off_pragma_suppresses_width_family() {
+    let sb = Sandbox::new("lintoff");
+    sb.write(
+        "t.v",
+        "module t; logic [7:0] a; logic [3:0] b;\n  /* verilator lint_off WIDTH */\n  assign b = a;\n  /* verilator lint_on WIDTH */\nendmodule\n",
+    );
+    let (_d, diag, out) = run("--lint-only t.v");
+    assert_eq!(diag.warn_count(), 0, "output:\n{out}");
+    sb.write(
+        "u.v",
+        "module u; logic [7:0] a; logic [3:0] b;\n  assign b = a;\nendmodule\n",
+    );
+    let (_d, diag, out) = run("--lint-only u.v");
+    assert_eq!(diag.warn_count(), 1, "output:\n{out}");
+}
+
+/// A signedness-only or value-only conversion is not a WIDTH warning in Verilator.
+#[test]
+fn sign_only_conversion_is_not_a_width_warning() {
+    let sb = Sandbox::new("signconv");
+    sb.write(
+        "t.v",
+        "module t; integer i; logic [31:0] u; initial u = i; endmodule\n",
+    );
+    let (_d, diag, out) = run("--lint-only t.v");
+    assert_eq!(diag.warn_count(), 0, "output:\n{out}");
+}
+
+#[test]
+fn ignored_return_only_for_user_function() {
+    let sb = Sandbox::new("ignret");
+    sb.write(
+        "t.v",
+        "module t; int q[$]; function int f(); return 1; endfunction\n  initial begin q.push_back(1); q.pop_front(); end\nendmodule\n",
+    );
+    let (_d, _diag, out) = run("--lint-only -Wwarn-IGNOREDRETURN t.v");
+    assert!(!out.contains("pop_front"), "output:\n{out}");
+    sb.write(
+        "u.v",
+        "module u; function int f(); return 1; endfunction\n  initial begin f(); end\nendmodule\n",
+    );
+    let (_d, diag, out) = run("--lint-only -Wwarn-IGNOREDRETURN u.v");
+    assert_eq!(diag.warn_count(), 1, "output:\n{out}");
+    assert!(out.contains("IGNOREDRETURN"), "output:\n{out}");
+}
+
+#[test]
+fn misindent_matches_verilator_rule() {
+    let sb = Sandbox::new("misindent");
+    sb.write(
+        "t.v",
+        "module t; logic [3:0] r[2]; int i;\n  initial begin\n    for (i = 0; i < 2; i = i + 1)\n    r[i] = 0;\n\n    i = 0;\n  end\nendmodule\n",
+    );
+    let (_d, diag, out) = run("--lint-only t.v");
+    assert_eq!(diag.warn_count(), 0, "output:\n{out}");
+}
+
+#[test]
+fn command_line_file_found_via_incdir() {
+    let sb = Sandbox::new("ydir");
+    sb.write("lib/top.v", "module t; endmodule\n");
+    let (design, diag, out) = run("--lint-only -y lib top.v");
+    assert!(design.is_some());
+    assert_eq!(diag.error_count(), 0, "output:\n{out}");
+}

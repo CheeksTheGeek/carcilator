@@ -275,8 +275,8 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
 name = "sv-lang"
-version = "0.1.18+slang.12.0"
-source = "git+file:///root/lab/slang?rev=286e2458b#286e2458b23f5be5146ad198077c22c2502295db"
+version = "0.1.19+slang.12.0"
+source = "git+file:///root/lab/slang?rev=0252eefe1#0252eefe16a37322501689fce3dadc4eb42945db"
 dependencies = [
  "sv-lang-kinds",
  "sv-lang-syntax",
@@ -286,12 +286,12 @@ dependencies = [
 [[package]]
 name = "sv-lang-kinds"
 version = "0.1.2+slang.12.0"
-source = "git+file:///root/lab/slang?rev=286e2458b#286e2458b23f5be5146ad198077c22c2502295db"
+source = "git+file:///root/lab/slang?rev=0252eefe1#0252eefe16a37322501689fce3dadc4eb42945db"
 
 [[package]]
 name = "sv-lang-syntax"
 version = "0.1.0+slang.11.0"
-source = "git+file:///root/lab/slang?rev=286e2458b#286e2458b23f5be5146ad198077c22c2502295db"
+source = "git+file:///root/lab/slang?rev=0252eefe1#0252eefe16a37322501689fce3dadc4eb42945db"
 dependencies = [
  "cstree",
  "sv-lang-kinds",
@@ -299,8 +299,8 @@ dependencies = [
 
 [[package]]
 name = "sv-lang-sys"
-version = "0.1.13+slang.12.0"
-source = "git+file:///root/lab/slang?rev=286e2458b#286e2458b23f5be5146ad198077c22c2502295db"
+version = "0.1.14+slang.12.0"
+source = "git+file:///root/lab/slang?rev=0252eefe1#0252eefe16a37322501689fce3dadc4eb42945db"
 dependencies = [
  "cc",
  "pkg-config",

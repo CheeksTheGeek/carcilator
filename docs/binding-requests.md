@@ -45,3 +45,13 @@ T13): `Analysis::diagnostics()` returns an empty list if the C call fails rather
   because only expressions and statements expose `source_range()`. This does not affect the
   tree diff (locations are ignored) but would for diagnostics anchored at declarations.
 - Request: see BR-2 (`Symbol::location()`).
+
+## Resolved 2026-10-24 (slang rev 0252eefe1, pinned)
+
+- **Dataflow return/disable states:** `EvalSession::run_dataflow_including_returns::<L>(procedure)`
+  (C `slang_dfa_run_ex` + `SLANG_DFA_RUN_INCLUDE_RETURNS`, C ABI 1.12) joins the fall-through exit
+  state with every state parked at a `return` or task-level `disable`. `break` and inner-block
+  `disable` were never lost. Contract: `Lattice::bottom()` must be a join identity.
+- **Driver bit range:** already available. `Analysis::driver_handles(symbol)` yields `ValueDriver`
+  with `bounds() -> (low, high)` and `is_unidirectional_port()`. `DriverInfo` is the flattened
+  summary and intentionally has no range.

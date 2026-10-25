@@ -129,3 +129,19 @@ impl Ast {
         self.basic_kwd(id) == Some(VBasicDTypeKwd::STRING)
     }
 }
+
+impl Ast {
+    /// `AstBasicDType::widthAlignBytes()` (V3AstNodes.cpp:763).
+    pub fn basic_width_align_bytes(&self, basicp: NodeId) -> i32 {
+        let w = self.width(basicp);
+        if w <= 8 {
+            1
+        } else if w <= 16 {
+            2
+        } else if self.is_quad(basicp) {
+            8
+        } else {
+            4
+        }
+    }
+}

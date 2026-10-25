@@ -129,6 +129,15 @@ impl DTypeTable {
         if let Some(&e) = ast.type_table_data(self.typetable).detailed_map.get(&key) {
             return e;
         }
+        // A tree dump prints `widthMin` 0 and `widthMin == width` identically (`widthSized()`),
+        // so a loaded table cannot tell the two keys apart; accept the other spelling.
+        if key.width_min == 0 || key.width_min == key.width {
+            let mut alt = key;
+            alt.width_min = if key.width_min == 0 { key.width } else { 0 };
+            if let Some(&e) = ast.type_table_data(self.typetable).detailed_map.get(&alt) {
+                return e;
+            }
+        }
         let entry = ast.clone_tree(node, false);
         ast.basic_d_type_data_mut(entry).generic = true;
         ast.type_table_data_mut(self.typetable)

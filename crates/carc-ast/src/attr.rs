@@ -70,6 +70,13 @@ impl VDirection {
     pub fn is_any(self) -> bool {
         self.0 != 0
     }
+    /// `isNonOutput()` (V3AstAttr.h:1493).
+    pub fn is_non_output(self) -> bool {
+        self == VDirection::INPUT
+            || self == VDirection::INOUT
+            || self == VDirection::REF
+            || self == VDirection::CONSTREF
+    }
 }
 // V3AstAttr.h:1602
 ordinals!(VEdgeType {
@@ -180,6 +187,12 @@ ordinals!(VVarType {
     BLOCKTEMP = 16 => "BLOCKTEMP", MODULETEMP = 17 => "MODULETEMP", STMTTEMP = 18 => "STMTTEMP",
     XTEMP = 19 => "XTEMP", IFACEREF = 20 => "IFACEREF", MEMBER = 21 => "MEMBER"
 });
+impl VVarType {
+    /// `isParam()` (V3AstAttr.h:2420).
+    pub fn is_param(self) -> bool {
+        self == VVarType::GPARAM || self == VVarType::LPARAM
+    }
+}
 
 /// V3Options.h:96 `VTimescale`. The default is `NONE`, not the first enumerator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

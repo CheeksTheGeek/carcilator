@@ -1367,6 +1367,9 @@ impl Options {
                 }
             }
             "-build" => self.build = true,
+            "-interp" => {
+                self.flags.insert("interp".into(), true);
+            }
             "-reference-port" => {
                 self.flags.insert("reference-port".into(), true);
             }

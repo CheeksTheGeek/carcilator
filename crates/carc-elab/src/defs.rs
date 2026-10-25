@@ -613,6 +613,24 @@ impl<'d> P1<'d> {
         let did: DefId = carc_ir::id(di);
         for (m, prefix) in members {
             let name = format!("{prefix}{}", m.name());
+            match m.kind() {
+                YK::Variable | YK::Net => {
+                    if let Some(i) = m.initializer() {
+                        self.classes.declare_calls(&mut self.out, i.as_sem_node());
+                    }
+                }
+                YK::ContinuousAssign => {
+                    if let Some(a) = m.continuous_assign_assignment() {
+                        self.classes.declare_calls(&mut self.out, a.as_sem_node());
+                    }
+                }
+                YK::ProceduralBlock | YK::Subroutine => {
+                    if let Some(b) = m.body() {
+                        self.classes.declare_calls(&mut self.out, b.as_sem_node());
+                    }
+                }
+                _ => {}
+            }
             if matches!(m.kind(), YK::Subroutine | YK::StatementBlock) {
                 if m.kind() == YK::Subroutine
                     && let Some(t) = m.declared_type()

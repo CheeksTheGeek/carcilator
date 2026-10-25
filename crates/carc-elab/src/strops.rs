@@ -21,7 +21,35 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.b.emit(st, Op::Str(StrOp::FromBits, vec![v]))
     }
 
+    #[inline(never)]
+    pub(crate) fn string_concat(&mut self, e: Expression<'d>, ty: TypeId) -> ValueId {
+        let vs: Vec<ValueId> = e
+            .operands()
+            .iter()
+            .map(|o| {
+                let v = self.expr(*o);
+                self.to_string_value(v)
+            })
+            .collect();
+        self.set_loc(e.source_range());
+        self.b.emit(ty, Op::Str(StrOp::Concat, vs))
+    }
+
+    #[inline(never)]
+    pub(crate) fn string_replicate(
+        &mut self,
+        cnt: Expression<'d>,
+        inner: Expression<'d>,
+        ty: TypeId,
+    ) -> ValueId {
+        let (n, v) = (self.expr(cnt), self.expr(inner));
+        let v = self.to_string_value(v);
+        self.set_loc(cnt.source_range());
+        self.b.emit(ty, Op::Str(StrOp::Replicate, vec![v, n]))
+    }
+
     /// `a OP b` where an operand is a string; `None` if neither is.
+    #[inline(never)]
     pub(crate) fn string_binary(
         &mut self,
         op: sv_lang::BinaryOp,

@@ -153,6 +153,23 @@ impl<'d> ClassSet<'d> {
         }
     }
 
+    /// Declare the class of every subroutine called below `n`: `Bar#(3)::f()` in a module-level
+    /// expression names a specialization no scope member does.
+    pub(crate) fn declare_calls(&mut self, out: &mut Design, n: sv_lang::SemNode<'d>) {
+        if let Some(e) = n.as_expression()
+            && e.kind() == EK::Call
+            && e.is_system_call() != Some(true)
+            && let Some(sub) = e.call_subroutine()
+            && let Some(p) = sub.parent()
+            && p.kind() == YK::ClassType
+        {
+            self.declare(out, p);
+        }
+        for c in n.children() {
+            self.declare_calls(out, c);
+        }
+    }
+
     /// Declare every class named by a variable, argument or return type inside `scope`
     /// (a subroutine or statement block, recursively): a specialization such as `Bar#(Baz)`
     /// is not a member of any scope, so only its uses introduce it.

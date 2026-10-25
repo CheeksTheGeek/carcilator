@@ -1087,6 +1087,17 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         (ty, Const::Bits(b))
     }
 
+    #[inline(never)]
+    fn null_literal(&mut self, ty: TypeId) -> ValueId {
+        let c = zero_const(self.b.types(), ty);
+        let c = if matches!(c, Const::Bits(_)) {
+            c
+        } else {
+            Const::Null
+        };
+        self.b.konst(ty, c)
+    }
+
     fn expr_inner(&mut self, e: Expression<'d>, t: &Type<'d>, ty: TypeId) -> ValueId {
         let sp = e.source_range();
         match e.kind() {
@@ -1190,18 +1201,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             EK::Inside => self.inside(e, ty),
             EK::Assignment => self.assign_expr(e, ty),
             EK::Concatenation => {
-                let ops = e.operands();
                 if t.canonical().is_string() {
-                    let vs: Vec<ValueId> = ops
-                        .iter()
-                        .map(|o| {
-                            let v = self.expr(*o);
-                            self.to_string_value(v)
-                        })
-                        .collect();
-                    self.set_loc(sp);
-                    return self.b.emit(ty, Op::Str(StrOp::Concat, vs));
+                    return self.string_concat(e, ty);
                 }
+                let ops = e.operands();
                 if t.canonical().is_unpacked_array() {
                     return self.array_concat(&ops, ty);
                 }
@@ -1223,10 +1226,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     return self.poison(ty);
                 };
                 if t.canonical().is_string() {
-                    let (n, v) = (self.expr(cnt), self.expr(inner));
-                    let v = self.to_string_value(v);
-                    self.set_loc(sp);
-                    return self.b.emit(ty, Op::Str(StrOp::Replicate, vec![v, n]));
+                    return self.string_replicate(cnt, inner, ty);
                 }
                 let Some(n) = Self::const_i64(cnt) else {
                     self.unsup(sp, "non-constant replication count");

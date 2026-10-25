@@ -315,6 +315,8 @@ struct Loader<'a> {
     fls: &'a mut FileLineTable,
     labels: HashMap<String, NodeId>,
     stubs: HashSet<NodeId>,
+    /// dtype descriptions seen at a use site before the dtype node's own line
+    stub_small: HashMap<NodeId, (i32, i32, VSigning, bool)>,
     kinds: HashMap<String, NodeKind>,
     /// Highest file number already interned in `fls`.
     files: u32,
@@ -354,6 +356,9 @@ impl<'a> Loader<'a> {
             if self.stubs.remove(&id) {
                 self.ast.hdr[id.index()].kind = kind;
                 self.ast.data[id.index()] = NodeData::new(kind);
+                if let Some(v) = self.stub_small.remove(&id) {
+                    set_dtype_info(&mut self.ast.data[id.index()], v);
+                }
             } else if self.ast.kind(id) != kind {
                 return cur.err(&format!(
                     "label {label} redefined as {} (was {})",
@@ -489,6 +494,9 @@ impl<'a> Loader<'a> {
 
     fn apply_small(&mut self, node: NodeId, small: Small) {
         if let Some(v) = small {
+            if self.stubs.contains(&node) {
+                self.stub_small.insert(node, v);
+            }
             set_dtype_info(&mut self.ast.data[node.index()], v);
         }
     }
@@ -1703,6 +1711,7 @@ pub fn load_tree(text: &str, files: &mut FileLineTable) -> Result<(Ast, NodeId),
         fls: files,
         labels: HashMap::new(),
         stubs: HashSet::new(),
+        stub_small: HashMap::new(),
         kinds: NodeKind::ALL
             .iter()
             .map(|k| (k.name().to_uppercase(), *k))

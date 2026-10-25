@@ -6,7 +6,11 @@ module bitblast_auto(input logic clk, input logic [7:0] a, input logic [7:0] b,
   logic [7:0] q /* verilator split_var */;
   logic [7:0] z;
   always_comb begin
-    x = a + b;
+    x[3:0] = a[3:0];
+    x[7:4] = b[7:4];
+    x = x ^ b;
+    w[3:0] = a[3:0];
+    w[7:4] = b[3:0];
     w = 8'h5a;
     z[3:0] = a[3:0];
     z[7:4] = b[7:4];

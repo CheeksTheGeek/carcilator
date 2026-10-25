@@ -1,4 +1,4 @@
-Verilator Tree Dump (format 0x3900) from <e3568> to <e3616>
+Verilator Tree Dump (format 0x3900) from <e4155> to <e4412>
      NETLIST (B) {a0aa}  $root [1ps/1ps] top=bitblast_auto l2Name=bitblast_auto
     1: MODULE (KC) {e1ai}  __024root  L1 D1 [P] [1ps]
     1:1: VAR (IC) {e1bi} @dt=(UM)@(G/w1)  clk INPUT [PI] [P] [VSTATICI]  PORT
@@ -10,122 +10,158 @@ Verilator Tree Dump (format 0x3900) from <e3568> to <e3616>
     1:1: VAR (G) {e3bp} @dt=(XM)@(G/w8)  s OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
     1:1: CELL (LD) {a0aa}  __PVT____024unit -> PACKAGE (C) {a0aa}  __024unit  L3 D3 [LIB] [1ps]
     1:1: CELL (WC) {a0aa}  __PVT____Vconstpool -> PACKAGE (D) {a0aa}  __Vconstpool  L3 D3 [LIB] [1ps]
-    1:1: TOPSCOPE (RQ) {e1ai}
-    1:1:2: SCOPE (U) {e1ai}  TOP [abovep=0] [cellp=0] [modp=(KC)]
-    1:1:2:1: VARSCOPE (TT) {e1bi} @dt=(UM)@(G/w1)  TOP->clk [T] [scopep=(U)] -> VAR (IC) {e1bi} @dt=(UM)@(G/w1)  clk INPUT [PI] [P] [VSTATICI]  PORT
-    1:1:2:1: VARSCOPE (GS) {e1cf} @dt=(XM)@(G/w8)  TOP->a [T] [scopep=(U)] -> VAR (KB) {e1cf} @dt=(XM)@(G/w8)  a INPUT [PI] [P] [VSTATICI]  PORT
-    1:1:2:1: VARSCOPE (MS) {e1da} @dt=(XM)@(G/w8)  TOP->b [T] [scopep=(U)] -> VAR (GB) {e1da} @dt=(XM)@(G/w8)  b INPUT [PI] [P] [VSTATICI]  PORT
-    1:1:2:1: VARSCOPE (KT) {e2bp} @dt=(XM)@(G/w8)  TOP->o [T] [scopep=(U)] -> VAR (S) {e2bp} @dt=(XM)@(G/w8)  o OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
-    1:1:2:1: VARSCOPE (NQ) {e2cl} @dt=(XM)@(G/w8)  TOP->p [T] [scopep=(U)] -> VAR (M) {e2cl} @dt=(XM)@(G/w8)  p OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
-    1:1:2:1: VARSCOPE (GP) {e2dh} @dt=(XM)@(G/w8)  TOP->r [T] [scopep=(U)] -> VAR (K) {e2dh} @dt=(XM)@(G/w8)  r OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
-    1:1:2:1: VARSCOPE (YO) {e3bp} @dt=(XM)@(G/w8)  TOP->s [T] [scopep=(U)] -> VAR (G) {e3bp} @dt=(XM)@(G/w8)  s OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
-    1:1:2:1: VARSCOPE (V) {e1bi} @dt=(UM)@(G/w1)  TOP->bitblast_auto__DOT__clk [T] [scopep=(U)] -> VAR (TM) {e1bi} @dt=(UM)@(G/w1)  bitblast_auto__DOT__clk dd=NONE [VSTATICI]  PORT
-    1:1:2:1: VARSCOPE (Q) {e1cf} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__a [T] [scopep=(U)] -> VAR (WM) {e1cf} @dt=(XM)@(G/w8)  bitblast_auto__DOT__a dd=NONE [VSTATICI]  PORT
-    1:1:2:1: VARSCOPE (HP) {e1da} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__b [T] [scopep=(U)] -> VAR (CN) {e1da} @dt=(XM)@(G/w8)  bitblast_auto__DOT__b dd=NONE [VSTATICI]  PORT
-    1:1:2:1: VARSCOPE (Y) {e2bp} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__o [T] [scopep=(U)] -> VAR (IN) {e2bp} @dt=(XM)@(G/w8)  bitblast_auto__DOT__o dd=NONE [ICOMAYBEWRITTEN] [VSTATICI]  PORT
-    1:1:2:1: VARSCOPE (XC) {e2cl} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__p [T] [scopep=(U)] -> VAR (ON) {e2cl} @dt=(XM)@(G/w8)  bitblast_auto__DOT__p dd=NONE [ICOMAYBEWRITTEN] [VSTATICI]  PORT
-    1:1:2:1: VARSCOPE (LE) {e2dh} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__r [T] [scopep=(U)] -> VAR (UN) {e2dh} @dt=(XM)@(G/w8)  bitblast_auto__DOT__r dd=NONE [ICOMAYBEWRITTEN] [VSTATICI]  PORT
-    1:1:2:1: VARSCOPE (AR) {e3bp} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__s [T] [scopep=(U)] -> VAR (AO) {e3bp} @dt=(XM)@(G/w8)  bitblast_auto__DOT__s dd=NONE [ICOMAYBEWRITTEN] [VSTATICI]  PORT
-    1:1:2:1: VARSCOPE (AB) {e4ap} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__x [T] [scopep=(U)] -> VAR (FO) {e4ap} @dt=(XM)@(G/w8)  bitblast_auto__DOT__x [ICOMAYBEWRITTEN] [VSTATICI]  VAR
-    1:1:2:1: VARSCOPE (WQ) {e5ap} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__w [T] [scopep=(U)] -> VAR (LO) {e5ap} @dt=(XM)@(G/w8)  bitblast_auto__DOT__w [ICOMAYBEWRITTEN] [VSTATICI]  VAR
-    1:1:2:1: VARSCOPE (JR) {e6ap} @dt=(CS)@(G/w4)  TOP->bitblast_auto__DOT__q__BRA__3__03a0__KET__ [T] [scopep=(U)] -> VAR (YJ) {e6ap} @dt=(CS)@(G/w4)  bitblast_auto__DOT__q__BRA__3__03a0__KET__ [VSTATICI]  VAR
-    1:1:2:1: VARSCOPE (BJ) {e6ap} @dt=(CS)@(G/w4)  TOP->bitblast_auto__DOT__q__BRA__7__03a4__KET__ [T] [scopep=(U)] -> VAR (OK) {e6ap} @dt=(CS)@(G/w4)  bitblast_auto__DOT__q__BRA__7__03a4__KET__ [VSTATICI]  VAR
-    1:1:2:1: VARSCOPE (PP) {e6ap} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__q [T] [scopep=(U)] -> VAR (RO) {e6ap} @dt=(XM)@(G/w8)  bitblast_auto__DOT__q [ICOMAYBEWRITTEN] [VSTATICI]  VAR
-    1:1:2:1: VARSCOPE (CH) {e7ap} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__z [T] [scopep=(U)] -> VAR (XO) {e7ap} @dt=(XM)@(G/w8)  bitblast_auto__DOT__z [ICOMAYBEWRITTEN] [VSTATICI]  VAR
-    1:1:2:2: ACTIVE (QO) {e8ad} => SENTREE (ZT) {e8ad}
-    1:1:2:2:1: SENTREE (ZT) {e8ad}
-    1:1:2:2:1:1: SENITEM (AM) {e8ad} [COMBO]
+    1:1: TOPSCOPE (BJ) {e1ai}
+    1:1:2: SCOPE (FV) {e1ai}  TOP [abovep=0] [cellp=0] [modp=(KC)]
+    1:1:2:1: VARSCOPE (DR) {e1bi} @dt=(UM)@(G/w1)  TOP->clk [T] [scopep=(FV)] -> VAR (IC) {e1bi} @dt=(UM)@(G/w1)  clk INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (ZP) {e1cf} @dt=(XM)@(G/w8)  TOP->a [T] [scopep=(FV)] -> VAR (KB) {e1cf} @dt=(XM)@(G/w8)  a INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (SU) {e1da} @dt=(XM)@(G/w8)  TOP->b [T] [scopep=(FV)] -> VAR (GB) {e1da} @dt=(XM)@(G/w8)  b INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (YB) {e2bp} @dt=(XM)@(G/w8)  TOP->o [T] [scopep=(FV)] -> VAR (S) {e2bp} @dt=(XM)@(G/w8)  o OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (TI) {e2cl} @dt=(XM)@(G/w8)  TOP->p [T] [scopep=(FV)] -> VAR (M) {e2cl} @dt=(XM)@(G/w8)  p OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (CE) {e2dh} @dt=(XM)@(G/w8)  TOP->r [T] [scopep=(FV)] -> VAR (K) {e2dh} @dt=(XM)@(G/w8)  r OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (EE) {e3bp} @dt=(XM)@(G/w8)  TOP->s [T] [scopep=(FV)] -> VAR (G) {e3bp} @dt=(XM)@(G/w8)  s OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (V) {e1bi} @dt=(UM)@(G/w1)  TOP->bitblast_auto__DOT__clk [T] [scopep=(FV)] -> VAR (TM) {e1bi} @dt=(UM)@(G/w1)  bitblast_auto__DOT__clk dd=NONE [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (Q) {e1cf} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__a [T] [scopep=(FV)] -> VAR (WM) {e1cf} @dt=(XM)@(G/w8)  bitblast_auto__DOT__a dd=NONE [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (QT) {e1da} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__b [T] [scopep=(FV)] -> VAR (CN) {e1da} @dt=(XM)@(G/w8)  bitblast_auto__DOT__b dd=NONE [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (DQ) {e2bp} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__o [T] [scopep=(FV)] -> VAR (IN) {e2bp} @dt=(XM)@(G/w8)  bitblast_auto__DOT__o dd=NONE [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (HQ) {e2cl} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__p [T] [scopep=(FV)] -> VAR (ON) {e2cl} @dt=(XM)@(G/w8)  bitblast_auto__DOT__p dd=NONE [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (MQ) {e2dh} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__r [T] [scopep=(FV)] -> VAR (UN) {e2dh} @dt=(XM)@(G/w8)  bitblast_auto__DOT__r dd=NONE [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (QQ) {e3bp} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__s [T] [scopep=(FV)] -> VAR (AO) {e3bp} @dt=(XM)@(G/w8)  bitblast_auto__DOT__s dd=NONE [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (UB) {e4ap} @dt=(KP)@(G/w4)  TOP->bitblast_auto__DOT__x__BRA__3__03a0__KET__ [T] [scopep=(FV)] -> VAR (YJ) {e4ap} @dt=(KP)@(G/w4)  bitblast_auto__DOT__x__BRA__3__03a0__KET__ [VSTATICI]  VAR
+    1:1:2:1: VARSCOPE (MF) {e4ap} @dt=(KP)@(G/w4)  TOP->bitblast_auto__DOT__x__BRA__7__03a4__KET__ [T] [scopep=(FV)] -> VAR (OK) {e4ap} @dt=(KP)@(G/w4)  bitblast_auto__DOT__x__BRA__7__03a4__KET__ [VSTATICI]  VAR
+    1:1:2:1: VARSCOPE (AB) {e4ap} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__x [T] [scopep=(FV)] -> VAR (FO) {e4ap} @dt=(XM)@(G/w8)  bitblast_auto__DOT__x [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:1: VARSCOPE (PH) {e5ap} @dt=(KP)@(G/w4)  TOP->bitblast_auto__DOT__w__BRA__3__03a0__KET__ [T] [scopep=(FV)] -> VAR (EL) {e5ap} @dt=(KP)@(G/w4)  bitblast_auto__DOT__w__BRA__3__03a0__KET__ [VSTATICI]  VAR
+    1:1:2:1: VARSCOPE (WE) {e5ap} @dt=(KP)@(G/w4)  TOP->bitblast_auto__DOT__w__BRA__7__03a4__KET__ [T] [scopep=(FV)] -> VAR (WL) {e5ap} @dt=(KP)@(G/w4)  bitblast_auto__DOT__w__BRA__7__03a4__KET__ [VSTATICI]  VAR
+    1:1:2:1: VARSCOPE (PP) {e5ap} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__w [T] [scopep=(FV)] -> VAR (LO) {e5ap} @dt=(XM)@(G/w8)  bitblast_auto__DOT__w [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:1: VARSCOPE (CH) {e6ap} @dt=(KP)@(G/w4)  TOP->bitblast_auto__DOT__q__BRA__3__03a0__KET__ [T] [scopep=(FV)] -> VAR (IM) {e6ap} @dt=(KP)@(G/w4)  bitblast_auto__DOT__q__BRA__3__03a0__KET__ [VSTATICI]  VAR
+    1:1:2:1: VARSCOPE (TP) {e6ap} @dt=(KP)@(G/w4)  TOP->bitblast_auto__DOT__q__BRA__7__03a4__KET__ [T] [scopep=(FV)] -> VAR (AH) {e6ap} @dt=(KP)@(G/w4)  bitblast_auto__DOT__q__BRA__7__03a4__KET__ [VSTATICI]  VAR
+    1:1:2:1: VARSCOPE (WQ) {e6ap} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__q [T] [scopep=(FV)] -> VAR (RO) {e6ap} @dt=(XM)@(G/w8)  bitblast_auto__DOT__q [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:1: VARSCOPE (KS) {e7ap} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__z [T] [scopep=(FV)] -> VAR (XO) {e7ap} @dt=(XM)@(G/w8)  bitblast_auto__DOT__z [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:1: VARSCOPE (ZQ) {e11af} @dt=(XM)@(G/w8)  TOP->__VbitblastTmp_0 [T] [scopep=(FV)] -> VAR (TH) {e11af} @dt=(XM)@(G/w8)  __VbitblastTmp_0 MODULETEMP
+    1:1:2:2: ACTIVE (QO) {e8ad} => SENTREE (SO) {e8ad}
+    1:1:2:2:1: SENTREE (SO) {e8ad}
+    1:1:2:2:1:1: SENITEM (GC) {e8ad} [COMBO]
     1:1:2:2:2: ALWAYS (CP) {e8ad} [always_comb]
-    1:1:2:2:2:2: ASSIGN (EP) {e9ah} @dt=(XM)@(G/w8)
-    1:1:2:2:2:2:1: ADD (FP) {e9al} @dt=(XM)@(G/w8)
-    1:1:2:2:2:2:1:1: VARREF (NC) {e9aj} @dt=(XM)@(G/w8)  a [RV] <- VARSCOPE (GS) {e1cf} @dt=(XM)@(G/w8)  TOP->a [T] [scopep=(U)] -> VAR (KB) {e1cf} @dt=(XM)@(G/w8)  a INPUT [PI] [P] [VSTATICI]  PORT
-    1:1:2:2:2:2:1:2: VARREF (JC) {e9an} @dt=(XM)@(G/w8)  b [RV] <- VARSCOPE (MS) {e1da} @dt=(XM)@(G/w8)  TOP->b [T] [scopep=(U)] -> VAR (GB) {e1da} @dt=(XM)@(G/w8)  b INPUT [PI] [P] [VSTATICI]  PORT
-    1:1:2:2:2:2:2: VARREF (LB) {e9af} @dt=(XM)@(G/w8)  bitblast_auto__DOT__x [LV] => VARSCOPE (AB) {e4ap} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__x [T] [scopep=(U)] -> VAR (FO) {e4ap} @dt=(XM)@(G/w8)  bitblast_auto__DOT__x [ICOMAYBEWRITTEN] [VSTATICI]  VAR
-    1:1:2:2:2:2: ASSIGN (JP) {e10ah} @dt=(XM)@(G/w8)
-    1:1:2:2:2:2:1: CONST (KP) {e10aj} @dt=(LP)@(G/w8)  8'h5a
-    1:1:2:2:2:2:2: VARREF (HB) {e10af} @dt=(XM)@(G/w8)  bitblast_auto__DOT__w [LV] => VARSCOPE (WQ) {e5ap} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__w [T] [scopep=(U)] -> VAR (LO) {e5ap} @dt=(XM)@(G/w8)  bitblast_auto__DOT__w [ICOMAYBEWRITTEN] [VSTATICI]  VAR
-    1:1:2:2:2:2: ASSIGN (FC) {e11am} @dt=(XM)@(G/w8)
-    1:1:2:2:2:2:1: CONCAT (NB) {e11ap} @dt=(XM)@(G/w8)
-    1:1:2:2:2:2:1:1: SEL (T) {e12ap} @dt=(CS)@(G/w4) widthConst=4 decl[7:0]]
-    1:1:2:2:2:2:1:1:1: VARREF (YD) {e12ao} @dt=(XM)@(G/w8)  b [RV] <- VARSCOPE (MS) {e1da} @dt=(XM)@(G/w8)  TOP->b [T] [scopep=(U)] -> VAR (GB) {e1da} @dt=(XM)@(G/w8)  b INPUT [PI] [P] [VSTATICI]  PORT
-    1:1:2:2:2:2:1:1:2: CONST (ZP) {e12as} @dt=(YR)@(G/sw3)  3'h4
-    1:1:2:2:2:2:1:2: SEL (NR) {e11ap} @dt=(CS)@(G/w4) widthConst=4 decl[7:0]]
-    1:1:2:2:2:2:1:2:1: VARREF (O) {e11ao} @dt=(XM)@(G/w8)  a [RV] <- VARSCOPE (GS) {e1cf} @dt=(XM)@(G/w8)  TOP->a [T] [scopep=(U)] -> VAR (KB) {e1cf} @dt=(XM)@(G/w8)  a INPUT [PI] [P] [VSTATICI]  PORT
-    1:1:2:2:2:2:1:2:2: CONST (QP) {e11as} @dt=(YR)@(G/sw3)  3'h0
-    1:1:2:2:2:2:2: VARREF (OT) {e11af} @dt=(XM)@(G/w8)  bitblast_auto__DOT__z [LV] => VARSCOPE (CH) {e7ap} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__z [T] [scopep=(U)] -> VAR (XO) {e7ap} @dt=(XM)@(G/w8)  bitblast_auto__DOT__z [ICOMAYBEWRITTEN] [VSTATICI]  VAR
-    1:1:2:2:2: ALWAYS (DR) {e18am} [cont_assign]
-    1:1:2:2:2:2: ASSIGNW (ER) {e18am} @dt=(XM)@(G/w8)
-    1:1:2:2:2:2:1: CONCAT (HR) {e18av} @dt=(XM)@(G/w8)
-    1:1:2:2:2:2:1:1: SEL (VC) {e18aq} @dt=(CS)@(G/w4) widthConst=4 decl[7:0]]
-    1:1:2:2:2:2:1:1:1: VARREF (MC) {e18ap} @dt=(XM)@(G/w8)  bitblast_auto__DOT__x [RV] <- VARSCOPE (AB) {e4ap} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__x [T] [scopep=(U)] -> VAR (FO) {e4ap} @dt=(XM)@(G/w8)  bitblast_auto__DOT__x [ICOMAYBEWRITTEN] [VSTATICI]  VAR
-    1:1:2:2:2:2:1:1:2: CONST (KR) {e18at} @dt=(YR)@(G/sw3)  3'h0
-    1:1:2:2:2:2:1:2: SEL (X) {e18ay} @dt=(CS)@(G/w4) widthConst=4 decl[7:0]]
-    1:1:2:2:2:2:1:2:1: VARREF (PT) {e18ax} @dt=(XM)@(G/w8)  bitblast_auto__DOT__x [RV] <- VARSCOPE (AB) {e4ap} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__x [T] [scopep=(U)] -> VAR (FO) {e4ap} @dt=(XM)@(G/w8)  bitblast_auto__DOT__x [ICOMAYBEWRITTEN] [VSTATICI]  VAR
-    1:1:2:2:2:2:1:2:2: CONST (OR) {e18bb} @dt=(YR)@(G/sw3)  3'h4
-    1:1:2:2:2:2:2: VARREF (CF) {e18ak} @dt=(XM)@(G/w8)  o [LV] => VARSCOPE (KT) {e2bp} @dt=(XM)@(G/w8)  TOP->o [T] [scopep=(U)] -> VAR (S) {e2bp} @dt=(XM)@(G/w8)  o OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
-    1:1:2:2:2: ALWAYS (TR) {e19am} [cont_assign]
-    1:1:2:2:2:2: ASSIGNW (UR) {e19am} @dt=(XM)@(G/w8)
-    1:1:2:2:2:2:1: VARREF (HF) {e19ax} @dt=(XM)@(G/w8)  bitblast_auto__DOT__z [RV] <- VARSCOPE (CH) {e7ap} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__z [T] [scopep=(U)] -> VAR (XO) {e7ap} @dt=(XM)@(G/w8)  bitblast_auto__DOT__z [ICOMAYBEWRITTEN] [VSTATICI]  VAR
-    1:1:2:2:2:2:2: VARREF (OF) {e19ak} @dt=(XM)@(G/w8)  p [LV] => VARSCOPE (NQ) {e2cl} @dt=(XM)@(G/w8)  TOP->p [T] [scopep=(U)] -> VAR (M) {e2cl} @dt=(XM)@(G/w8)  p OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
-    1:1:2:2:2: ALWAYS (HS) {e20am} [cont_assign]
-    1:1:2:2:2:2: ASSIGNW (IS) {e20am} @dt=(XM)@(G/w8)
-    1:1:2:2:2:2:1: CONCAT (KS) {e20av} @dt=(XM)@(G/w8)
-    1:1:2:2:2:2:1:1: SEL (CE) {e20aq} @dt=(CS)@(G/w4) widthConst=4 decl[7:0]]
-    1:1:2:2:2:2:1:1:1: VARREF (TF) {e20ap} @dt=(XM)@(G/w8)  bitblast_auto__DOT__w [RV] <- VARSCOPE (WQ) {e5ap} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__w [T] [scopep=(U)] -> VAR (LO) {e5ap} @dt=(XM)@(G/w8)  bitblast_auto__DOT__w [ICOMAYBEWRITTEN] [VSTATICI]  VAR
-    1:1:2:2:2:2:1:1:2: CONST (NS) {e20at} @dt=(YR)@(G/sw3)  3'h0
-    1:1:2:2:2:2:1:2: SEL (EE) {e20ay} @dt=(CS)@(G/w4) widthConst=4 decl[7:0]]
-    1:1:2:2:2:2:1:2:1: VARREF (UF) {e20ax} @dt=(XM)@(G/w8)  bitblast_auto__DOT__w [RV] <- VARSCOPE (WQ) {e5ap} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__w [T] [scopep=(U)] -> VAR (LO) {e5ap} @dt=(XM)@(G/w8)  bitblast_auto__DOT__w [ICOMAYBEWRITTEN] [VSTATICI]  VAR
-    1:1:2:2:2:2:1:2:2: CONST (RS) {e20bb} @dt=(YR)@(G/sw3)  3'h4
-    1:1:2:2:2:2:2: VARREF (ZF) {e20ak} @dt=(XM)@(G/w8)  r [LV] => VARSCOPE (GP) {e2dh} @dt=(XM)@(G/w8)  TOP->r [T] [scopep=(U)] -> VAR (K) {e2dh} @dt=(XM)@(G/w8)  r OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
-    1:1:2:2:2: ALWAYS (VS) {e21am} [cont_assign]
-    1:1:2:2:2:2: ASSIGNW (WS) {e21am} @dt=(XM)@(G/w8)
-    1:1:2:2:2:2:1: CONCAT (YS) {e21av} @dt=(XM)@(G/w8)
-    1:1:2:2:2:2:1:1: VARREF (ZJ) {e21aq} @dt=(CS)@(G/w4)  bitblast_auto__DOT__q__BRA__3__03a0__KET__ [RV] <- VARSCOPE (JR) {e6ap} @dt=(CS)@(G/w4)  TOP->bitblast_auto__DOT__q__BRA__3__03a0__KET__ [T] [scopep=(U)] -> VAR (YJ) {e6ap} @dt=(CS)@(G/w4)  bitblast_auto__DOT__q__BRA__3__03a0__KET__ [VSTATICI]  VAR
-    1:1:2:2:2:2:1:2: VARREF (EL) {e21ay} @dt=(CS)@(G/w4)  bitblast_auto__DOT__q__BRA__7__03a4__KET__ [RV] <- VARSCOPE (BJ) {e6ap} @dt=(CS)@(G/w4)  TOP->bitblast_auto__DOT__q__BRA__7__03a4__KET__ [T] [scopep=(U)] -> VAR (OK) {e6ap} @dt=(CS)@(G/w4)  bitblast_auto__DOT__q__BRA__7__03a4__KET__ [VSTATICI]  VAR
-    1:1:2:2:2:2:2: VARREF (KH) {e21ak} @dt=(XM)@(G/w8)  s [LV] => VARSCOPE (YO) {e3bp} @dt=(XM)@(G/w8)  TOP->s [T] [scopep=(U)] -> VAR (G) {e3bp} @dt=(XM)@(G/w8)  s OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
-    1:1:2:2:2: ALWAYS (FR) {e1bi} [cont_assign]
-    1:1:2:2:2:2: ASSIGNW (NP) {e1bi} @dt=(UM)@(G/w1)
-    1:1:2:2:2:2:1: VARREF (SI) {e1bi} @dt=(UM)@(G/w1)  clk [RV] <- VARSCOPE (TT) {e1bi} @dt=(UM)@(G/w1)  TOP->clk [T] [scopep=(U)] -> VAR (IC) {e1bi} @dt=(UM)@(G/w1)  clk INPUT [PI] [P] [VSTATICI]  PORT
-    1:1:2:2:2:2:2: VARREF (ED) {e1bi} @dt=(UM)@(G/w1)  bitblast_auto__DOT__clk [LV] => VARSCOPE (V) {e1bi} @dt=(UM)@(G/w1)  TOP->bitblast_auto__DOT__clk [T] [scopep=(U)] -> VAR (TM) {e1bi} @dt=(UM)@(G/w1)  bitblast_auto__DOT__clk dd=NONE [VSTATICI]  PORT
+    1:1:2:2:2:2: ASSIGN (EP) {e9am} @dt=(KP)@(G/w4)
+    1:1:2:2:2:2:1: SEL (TR) {e9ap} @dt=(KP)@(G/w4) widthConst=4 decl[7:0]]
+    1:1:2:2:2:2:1:1: VARREF (NC) {e9ao} @dt=(XM)@(G/w8)  a [RV] <- VARSCOPE (ZP) {e1cf} @dt=(XM)@(G/w8)  TOP->a [T] [scopep=(FV)] -> VAR (KB) {e1cf} @dt=(XM)@(G/w8)  a INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:2:2:2:1:2: CONST (HP) {e9as} @dt=(BS)@(G/sw3)  3'h0
+    1:1:2:2:2:2:2: VARREF (JV) {e9ag} @dt=(KP)@(G/w4)  bitblast_auto__DOT__x__BRA__3__03a0__KET__ [LV] => VARSCOPE (UB) {e4ap} @dt=(KP)@(G/w4)  TOP->bitblast_auto__DOT__x__BRA__3__03a0__KET__ [T] [scopep=(FV)] -> VAR (YJ) {e4ap} @dt=(KP)@(G/w4)  bitblast_auto__DOT__x__BRA__3__03a0__KET__ [VSTATICI]  VAR
+    1:1:2:2:2:2: ASSIGN (NP) {e10am} @dt=(KP)@(G/w4)
+    1:1:2:2:2:2:1: SEL (IR) {e10ap} @dt=(KP)@(G/w4) widthConst=4 decl[7:0]]
+    1:1:2:2:2:2:1:1: VARREF (LB) {e10ao} @dt=(XM)@(G/w8)  b [RV] <- VARSCOPE (SU) {e1da} @dt=(XM)@(G/w8)  TOP->b [T] [scopep=(FV)] -> VAR (GB) {e1da} @dt=(XM)@(G/w8)  b INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:2:2:2:1:2: CONST (QP) {e10as} @dt=(BS)@(G/sw3)  3'h4
+    1:1:2:2:2:2:2: VARREF (MH) {e10ag} @dt=(KP)@(G/w4)  bitblast_auto__DOT__x__BRA__7__03a4__KET__ [LV] => VARSCOPE (MF) {e4ap} @dt=(KP)@(G/w4)  TOP->bitblast_auto__DOT__x__BRA__7__03a4__KET__ [T] [scopep=(FV)] -> VAR (OK) {e4ap} @dt=(KP)@(G/w4)  bitblast_auto__DOT__x__BRA__7__03a4__KET__ [VSTATICI]  VAR
+    1:1:2:2:2:2: ASSIGN (RR) {e11af} @dt=(XM)@(G/w8)
+    1:1:2:2:2:2:1: XOR (XP) {e11al} @dt=(XM)@(G/w8)
+    1:1:2:2:2:2:1:1: CONCAT (SR) {e11aj} @dt=(XM)@(G/w8)
+    1:1:2:2:2:2:1:1:1: VARREF (PE) {e11aj} @dt=(KP)@(G/w4)  bitblast_auto__DOT__x__BRA__7__03a4__KET__ [RV] <- VARSCOPE (MF) {e4ap} @dt=(KP)@(G/w4)  TOP->bitblast_auto__DOT__x__BRA__7__03a4__KET__ [T] [scopep=(FV)] -> VAR (OK) {e4ap} @dt=(KP)@(G/w4)  bitblast_auto__DOT__x__BRA__7__03a4__KET__ [VSTATICI]  VAR
+    1:1:2:2:2:2:1:1:2: VARREF (GF) {e11aj} @dt=(KP)@(G/w4)  bitblast_auto__DOT__x__BRA__3__03a0__KET__ [RV] <- VARSCOPE (UB) {e4ap} @dt=(KP)@(G/w4)  TOP->bitblast_auto__DOT__x__BRA__3__03a0__KET__ [T] [scopep=(FV)] -> VAR (YJ) {e4ap} @dt=(KP)@(G/w4)  bitblast_auto__DOT__x__BRA__3__03a0__KET__ [VSTATICI]  VAR
+    1:1:2:2:2:2:1:2: VARREF (YU) {e11an} @dt=(XM)@(G/w8)  b [RV] <- VARSCOPE (SU) {e1da} @dt=(XM)@(G/w8)  TOP->b [T] [scopep=(FV)] -> VAR (GB) {e1da} @dt=(XM)@(G/w8)  b INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:2:2:2:2: VARREF (KV) {e11af} @dt=(XM)@(G/w8)  __VbitblastTmp_0 [LV] => VARSCOPE (ZQ) {e11af} @dt=(XM)@(G/w8)  TOP->__VbitblastTmp_0 [T] [scopep=(FV)] -> VAR (TH) {e11af} @dt=(XM)@(G/w8)  __VbitblastTmp_0 MODULETEMP
+    1:1:2:2:2:2: ASSIGN (CT) {e11ah} @dt=(KP)@(G/w4)
+    1:1:2:2:2:2:1: SEL (LV) {e11af} @dt=(KP)@(G/w4) widthConst=4
+    1:1:2:2:2:2:1:1: VARREF (MV) {e11af} @dt=(XM)@(G/w8)  __VbitblastTmp_0 [RV] <- VARSCOPE (ZQ) {e11af} @dt=(XM)@(G/w8)  TOP->__VbitblastTmp_0 [T] [scopep=(FV)] -> VAR (TH) {e11af} @dt=(XM)@(G/w8)  __VbitblastTmp_0 MODULETEMP
+    1:1:2:2:2:2:1:2: CONST (RB) {e11af} @dt=(RI)@(G/w32)  32'h0
+    1:1:2:2:2:2:2: VARREF (AI) {e11af} @dt=(KP)@(G/w4)  bitblast_auto__DOT__x__BRA__3__03a0__KET__ [LV] => VARSCOPE (UB) {e4ap} @dt=(KP)@(G/w4)  TOP->bitblast_auto__DOT__x__BRA__3__03a0__KET__ [T] [scopep=(FV)] -> VAR (YJ) {e4ap} @dt=(KP)@(G/w4)  bitblast_auto__DOT__x__BRA__3__03a0__KET__ [VSTATICI]  VAR
+    1:1:2:2:2:2: ASSIGN (XR) {e11ah} @dt=(KP)@(G/w4)
+    1:1:2:2:2:2:1: SEL (NV) {e11af} @dt=(KP)@(G/w4) widthConst=4
+    1:1:2:2:2:2:1:1: VARREF (VK) {e11af} @dt=(XM)@(G/w8)  __VbitblastTmp_0 [RV] <- VARSCOPE (ZQ) {e11af} @dt=(XM)@(G/w8)  TOP->__VbitblastTmp_0 [T] [scopep=(FV)] -> VAR (TH) {e11af} @dt=(XM)@(G/w8)  __VbitblastTmp_0 MODULETEMP
+    1:1:2:2:2:2:1:2: CONST (U) {e11af} @dt=(RI)@(G/w32)  32'h4
+    1:1:2:2:2:2:2: VARREF (FI) {e11af} @dt=(KP)@(G/w4)  bitblast_auto__DOT__x__BRA__7__03a4__KET__ [LV] => VARSCOPE (MF) {e4ap} @dt=(KP)@(G/w4)  TOP->bitblast_auto__DOT__x__BRA__7__03a4__KET__ [T] [scopep=(FV)] -> VAR (OK) {e4ap} @dt=(KP)@(G/w4)  bitblast_auto__DOT__x__BRA__7__03a4__KET__ [VSTATICI]  VAR
+    1:1:2:2:2:2: ASSIGN (BQ) {e12am} @dt=(KP)@(G/w4)
+    1:1:2:2:2:2:1: SEL (EU) {e12ap} @dt=(KP)@(G/w4) widthConst=4 decl[7:0]]
+    1:1:2:2:2:2:1:1: VARREF (ZI) {e12ao} @dt=(XM)@(G/w8)  a [RV] <- VARSCOPE (ZP) {e1cf} @dt=(XM)@(G/w8)  TOP->a [T] [scopep=(FV)] -> VAR (KB) {e1cf} @dt=(XM)@(G/w8)  a INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:2:2:2:1:2: CONST (EQ) {e12as} @dt=(BS)@(G/sw3)  3'h0
+    1:1:2:2:2:2:2: VARREF (OV) {e12ag} @dt=(KP)@(G/w4)  bitblast_auto__DOT__w__BRA__3__03a0__KET__ [LV] => VARSCOPE (PH) {e5ap} @dt=(KP)@(G/w4)  TOP->bitblast_auto__DOT__w__BRA__3__03a0__KET__ [T] [scopep=(FV)] -> VAR (EL) {e5ap} @dt=(KP)@(G/w4)  bitblast_auto__DOT__w__BRA__3__03a0__KET__ [VSTATICI]  VAR
+    1:1:2:2:2:2: ASSIGN (KQ) {e13am} @dt=(KP)@(G/w4)
+    1:1:2:2:2:2:1: SEL (WT) {e13ap} @dt=(KP)@(G/w4) widthConst=4 decl[7:0]]
+    1:1:2:2:2:2:1:1: VARREF (PK) {e13ao} @dt=(XM)@(G/w8)  b [RV] <- VARSCOPE (SU) {e1da} @dt=(XM)@(G/w8)  TOP->b [T] [scopep=(FV)] -> VAR (GB) {e1da} @dt=(XM)@(G/w8)  b INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:2:2:2:1:2: CONST (NQ) {e13as} @dt=(BS)@(G/sw3)  3'h0
+    1:1:2:2:2:2:2: VARREF (RH) {e13ag} @dt=(KP)@(G/w4)  bitblast_auto__DOT__w__BRA__7__03a4__KET__ [LV] => VARSCOPE (WE) {e5ap} @dt=(KP)@(G/w4)  TOP->bitblast_auto__DOT__w__BRA__7__03a4__KET__ [T] [scopep=(FV)] -> VAR (WL) {e5ap} @dt=(KP)@(G/w4)  bitblast_auto__DOT__w__BRA__7__03a4__KET__ [VSTATICI]  VAR
+    1:1:2:2:2:2: ASSIGN (PV) {e14ah} @dt=(KP)@(G/w4)
+    1:1:2:2:2:2:1: SEL (BI) {e14af} @dt=(UH)@(G/w4) widthConst=4
+    1:1:2:2:2:2:1:1: CONST (ER) {e14aj} @dt=(VQ)@(G/w8)  8'h5a
+    1:1:2:2:2:2:1:2: CONST (NR) {e14af} @dt=(RI)@(G/w32)  32'h0
+    1:1:2:2:2:2:2: VARREF (QV) {e14af} @dt=(KP)@(G/w4)  bitblast_auto__DOT__w__BRA__3__03a0__KET__ [LV] => VARSCOPE (PH) {e5ap} @dt=(KP)@(G/w4)  TOP->bitblast_auto__DOT__w__BRA__3__03a0__KET__ [T] [scopep=(FV)] -> VAR (EL) {e5ap} @dt=(KP)@(G/w4)  bitblast_auto__DOT__w__BRA__3__03a0__KET__ [VSTATICI]  VAR
+    1:1:2:2:2:2: ASSIGN (RV) {e14ah} @dt=(KP)@(G/w4)
+    1:1:2:2:2:2:1: SEL (SV) {e14af} @dt=(UH)@(G/w4) widthConst=4
+    1:1:2:2:2:2:1:1: CONST (TV) {e14aj} @dt=(VQ)@(G/w8)  8'h5a
+    1:1:2:2:2:2:1:2: CONST (AP) {e14af} @dt=(RI)@(G/w32)  32'h4
+    1:1:2:2:2:2:2: VARREF (YH) {e14af} @dt=(KP)@(G/w4)  bitblast_auto__DOT__w__BRA__7__03a4__KET__ [LV] => VARSCOPE (WE) {e5ap} @dt=(KP)@(G/w4)  TOP->bitblast_auto__DOT__w__BRA__7__03a4__KET__ [T] [scopep=(FV)] -> VAR (WL) {e5ap} @dt=(KP)@(G/w4)  bitblast_auto__DOT__w__BRA__7__03a4__KET__ [VSTATICI]  VAR
+    1:1:2:2:2:2: ASSIGN (FC) {e15am} @dt=(XM)@(G/w8)
+    1:1:2:2:2:2:1: CONCAT (NB) {e15ap} @dt=(XM)@(G/w8)
+    1:1:2:2:2:2:1:1: SEL (OU) {e16ap} @dt=(KP)@(G/w4) widthConst=4 decl[7:0]]
+    1:1:2:2:2:2:1:1:1: VARREF (ZU) {e16ao} @dt=(XM)@(G/w8)  b [RV] <- VARSCOPE (SU) {e1da} @dt=(XM)@(G/w8)  TOP->b [T] [scopep=(FV)] -> VAR (GB) {e1da} @dt=(XM)@(G/w8)  b INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:2:2:2:1:1:2: CONST (JR) {e16as} @dt=(BS)@(G/sw3)  3'h4
+    1:1:2:2:2:2:1:2: SEL (MT) {e15ap} @dt=(KP)@(G/w4) widthConst=4 decl[7:0]]
+    1:1:2:2:2:2:1:2:1: VARREF (JM) {e15ao} @dt=(XM)@(G/w8)  a [RV] <- VARSCOPE (ZP) {e1cf} @dt=(XM)@(G/w8)  TOP->a [T] [scopep=(FV)] -> VAR (KB) {e1cf} @dt=(XM)@(G/w8)  a INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:2:2:2:1:2:2: CONST (AR) {e15as} @dt=(BS)@(G/sw3)  3'h0
+    1:1:2:2:2:2:2: VARREF (MC) {e15af} @dt=(XM)@(G/w8)  bitblast_auto__DOT__z [LV] => VARSCOPE (KS) {e7ap} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__z [T] [scopep=(FV)] -> VAR (XO) {e7ap} @dt=(XM)@(G/w8)  bitblast_auto__DOT__z [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:2:2: ALWAYS (NS) {e22am} [cont_assign]
+    1:1:2:2:2:2: ASSIGNW (OS) {e22am} @dt=(XM)@(G/w8)
+    1:1:2:2:2:2:1: CONCAT (RS) {e22av} @dt=(XM)@(G/w8)
+    1:1:2:2:2:2:1:1: VARREF (UV) {e22aq} @dt=(KP)@(G/w4)  bitblast_auto__DOT__x__BRA__3__03a0__KET__ [RV] <- VARSCOPE (UB) {e4ap} @dt=(KP)@(G/w4)  TOP->bitblast_auto__DOT__x__BRA__3__03a0__KET__ [T] [scopep=(FV)] -> VAR (YJ) {e4ap} @dt=(KP)@(G/w4)  bitblast_auto__DOT__x__BRA__3__03a0__KET__ [VSTATICI]  VAR
+    1:1:2:2:2:2:1:2: VARREF (CG) {e22ay} @dt=(KP)@(G/w4)  bitblast_auto__DOT__x__BRA__7__03a4__KET__ [RV] <- VARSCOPE (MF) {e4ap} @dt=(KP)@(G/w4)  TOP->bitblast_auto__DOT__x__BRA__7__03a4__KET__ [T] [scopep=(FV)] -> VAR (OK) {e4ap} @dt=(KP)@(G/w4)  bitblast_auto__DOT__x__BRA__7__03a4__KET__ [VSTATICI]  VAR
+    1:1:2:2:2:2:2: VARREF (JH) {e22ak} @dt=(XM)@(G/w8)  o [LV] => VARSCOPE (YB) {e2bp} @dt=(XM)@(G/w8)  TOP->o [T] [scopep=(FV)] -> VAR (S) {e2bp} @dt=(XM)@(G/w8)  o OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:2:2: ALWAYS (DT) {e23am} [cont_assign]
+    1:1:2:2:2:2: ASSIGNW (ET) {e23am} @dt=(XM)@(G/w8)
+    1:1:2:2:2:2:1: VARREF (SI) {e23ax} @dt=(XM)@(G/w8)  bitblast_auto__DOT__z [RV] <- VARSCOPE (KS) {e7ap} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__z [T] [scopep=(FV)] -> VAR (XO) {e7ap} @dt=(XM)@(G/w8)  bitblast_auto__DOT__z [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:2:2:2:2: VARREF (E) {e23ak} @dt=(XM)@(G/w8)  p [LV] => VARSCOPE (TI) {e2cl} @dt=(XM)@(G/w8)  TOP->p [T] [scopep=(FV)] -> VAR (M) {e2cl} @dt=(XM)@(G/w8)  p OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:2:2: ALWAYS (RT) {e24am} [cont_assign]
+    1:1:2:2:2:2: ASSIGNW (ST) {e24am} @dt=(XM)@(G/w8)
+    1:1:2:2:2:2:1: CONCAT (UT) {e24av} @dt=(XM)@(G/w8)
+    1:1:2:2:2:2:1:1: VARREF (VV) {e24aq} @dt=(KP)@(G/w4)  bitblast_auto__DOT__w__BRA__3__03a0__KET__ [RV] <- VARSCOPE (PH) {e5ap} @dt=(KP)@(G/w4)  TOP->bitblast_auto__DOT__w__BRA__3__03a0__KET__ [T] [scopep=(FV)] -> VAR (EL) {e5ap} @dt=(KP)@(G/w4)  bitblast_auto__DOT__w__BRA__3__03a0__KET__ [VSTATICI]  VAR
+    1:1:2:2:2:2:1:2: VARREF (PG) {e24ay} @dt=(KP)@(G/w4)  bitblast_auto__DOT__w__BRA__7__03a4__KET__ [RV] <- VARSCOPE (WE) {e5ap} @dt=(KP)@(G/w4)  TOP->bitblast_auto__DOT__w__BRA__7__03a4__KET__ [T] [scopep=(FV)] -> VAR (WL) {e5ap} @dt=(KP)@(G/w4)  bitblast_auto__DOT__w__BRA__7__03a4__KET__ [VSTATICI]  VAR
+    1:1:2:2:2:2:2: VARREF (CC) {e24ak} @dt=(XM)@(G/w8)  r [LV] => VARSCOPE (CE) {e2dh} @dt=(XM)@(G/w8)  TOP->r [T] [scopep=(FV)] -> VAR (K) {e2dh} @dt=(XM)@(G/w8)  r OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:2:2: ALWAYS (FU) {e25am} [cont_assign]
+    1:1:2:2:2:2: ASSIGNW (GU) {e25am} @dt=(XM)@(G/w8)
+    1:1:2:2:2:2:1: CONCAT (IU) {e25av} @dt=(XM)@(G/w8)
+    1:1:2:2:2:2:1:1: VARREF (WV) {e25aq} @dt=(KP)@(G/w4)  bitblast_auto__DOT__q__BRA__3__03a0__KET__ [RV] <- VARSCOPE (CH) {e6ap} @dt=(KP)@(G/w4)  TOP->bitblast_auto__DOT__q__BRA__3__03a0__KET__ [T] [scopep=(FV)] -> VAR (IM) {e6ap} @dt=(KP)@(G/w4)  bitblast_auto__DOT__q__BRA__3__03a0__KET__ [VSTATICI]  VAR
+    1:1:2:2:2:2:1:2: VARREF (IH) {e25ay} @dt=(KP)@(G/w4)  bitblast_auto__DOT__q__BRA__7__03a4__KET__ [RV] <- VARSCOPE (TP) {e6ap} @dt=(KP)@(G/w4)  TOP->bitblast_auto__DOT__q__BRA__7__03a4__KET__ [T] [scopep=(FV)] -> VAR (AH) {e6ap} @dt=(KP)@(G/w4)  bitblast_auto__DOT__q__BRA__7__03a4__KET__ [VSTATICI]  VAR
+    1:1:2:2:2:2:2: VARREF (WI) {e25ak} @dt=(XM)@(G/w8)  s [LV] => VARSCOPE (EE) {e3bp} @dt=(XM)@(G/w8)  TOP->s [T] [scopep=(FV)] -> VAR (G) {e3bp} @dt=(XM)@(G/w8)  s OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:2:2: ALWAYS (PS) {e1bi} [cont_assign]
+    1:1:2:2:2:2: ASSIGNW (XQ) {e1bi} @dt=(UM)@(G/w1)
+    1:1:2:2:2:2:1: VARREF (ZD) {e1bi} @dt=(UM)@(G/w1)  clk [RV] <- VARSCOPE (DR) {e1bi} @dt=(UM)@(G/w1)  TOP->clk [T] [scopep=(FV)] -> VAR (IC) {e1bi} @dt=(UM)@(G/w1)  clk INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:2:2:2:2: VARREF (BV) {e1bi} @dt=(UM)@(G/w1)  bitblast_auto__DOT__clk [LV] => VARSCOPE (V) {e1bi} @dt=(UM)@(G/w1)  TOP->bitblast_auto__DOT__clk [T] [scopep=(FV)] -> VAR (TM) {e1bi} @dt=(UM)@(G/w1)  bitblast_auto__DOT__clk dd=NONE [VSTATICI]  PORT
     1:1:2:2:2: ALWAYS (SB) {e1cf} [cont_assign]
     1:1:2:2:2:2: ASSIGNW (DC) {e1cf} @dt=(XM)@(G/w8)
-    1:1:2:2:2:2:1: VARREF (ZD) {e1cf} @dt=(XM)@(G/w8)  a [RV] <- VARSCOPE (GS) {e1cf} @dt=(XM)@(G/w8)  TOP->a [T] [scopep=(U)] -> VAR (KB) {e1cf} @dt=(XM)@(G/w8)  a INPUT [PI] [P] [VSTATICI]  PORT
-    1:1:2:2:2:2:2: VARREF (E) {e1cf} @dt=(XM)@(G/w8)  bitblast_auto__DOT__a [LV] => VARSCOPE (Q) {e1cf} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__a [T] [scopep=(U)] -> VAR (WM) {e1cf} @dt=(XM)@(G/w8)  bitblast_auto__DOT__a dd=NONE [VSTATICI]  PORT
+    1:1:2:2:2:2:1: VARREF (JQ) {e1cf} @dt=(XM)@(G/w8)  a [RV] <- VARSCOPE (ZP) {e1cf} @dt=(XM)@(G/w8)  TOP->a [T] [scopep=(FV)] -> VAR (KB) {e1cf} @dt=(XM)@(G/w8)  a INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:2:2:2:2: VARREF (RP) {e1cf} @dt=(XM)@(G/w8)  bitblast_auto__DOT__a [LV] => VARSCOPE (Q) {e1cf} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__a [T] [scopep=(FV)] -> VAR (WM) {e1cf} @dt=(XM)@(G/w8)  bitblast_auto__DOT__a dd=NONE [VSTATICI]  PORT
     1:1:2:2:2: ALWAYS (PB) {e1da} [cont_assign]
     1:1:2:2:2:2: ASSIGNW (WB) {e1da} @dt=(XM)@(G/w8)
-    1:1:2:2:2:2:1: VARREF (TQ) {e1da} @dt=(XM)@(G/w8)  b [RV] <- VARSCOPE (MS) {e1da} @dt=(XM)@(G/w8)  TOP->b [T] [scopep=(U)] -> VAR (GB) {e1da} @dt=(XM)@(G/w8)  b INPUT [PI] [P] [VSTATICI]  PORT
-    1:1:2:2:2:2:2: VARREF (AQ) {e1da} @dt=(XM)@(G/w8)  bitblast_auto__DOT__b [LV] => VARSCOPE (HP) {e1da} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__b [T] [scopep=(U)] -> VAR (CN) {e1da} @dt=(XM)@(G/w8)  bitblast_auto__DOT__b dd=NONE [VSTATICI]  PORT
+    1:1:2:2:2:2:1: VARREF (SQ) {e1da} @dt=(XM)@(G/w8)  b [RV] <- VARSCOPE (SU) {e1da} @dt=(XM)@(G/w8)  TOP->b [T] [scopep=(FV)] -> VAR (GB) {e1da} @dt=(XM)@(G/w8)  b INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:2:2:2:2: VARREF (FQ) {e1da} @dt=(XM)@(G/w8)  bitblast_auto__DOT__b [LV] => VARSCOPE (QT) {e1da} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__b [T] [scopep=(FV)] -> VAR (CN) {e1da} @dt=(XM)@(G/w8)  bitblast_auto__DOT__b dd=NONE [VSTATICI]  PORT
     1:1:2:2:2: ALWAYS (CB) {e2bp} [cont_assign]
     1:1:2:2:2:2: ASSIGNW (BB) {e2bp} @dt=(XM)@(G/w8)
-    1:1:2:2:2:2:1: VARREF (JK) {e2bp} @dt=(XM)@(G/w8)  o [RV] <- VARSCOPE (KT) {e2bp} @dt=(XM)@(G/w8)  TOP->o [T] [scopep=(U)] -> VAR (S) {e2bp} @dt=(XM)@(G/w8)  o OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
-    1:1:2:2:2:2:2: VARREF (PQ) {e2bp} @dt=(XM)@(G/w8)  bitblast_auto__DOT__o [LV] => VARSCOPE (Y) {e2bp} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__o [T] [scopep=(U)] -> VAR (IN) {e2bp} @dt=(XM)@(G/w8)  bitblast_auto__DOT__o dd=NONE [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:2:2:2:1: VARREF (KH) {e2bp} @dt=(XM)@(G/w8)  o [RV] <- VARSCOPE (YB) {e2bp} @dt=(XM)@(G/w8)  TOP->o [T] [scopep=(FV)] -> VAR (S) {e2bp} @dt=(XM)@(G/w8)  o OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:2:2:2:2: VARREF (CF) {e2bp} @dt=(XM)@(G/w8)  bitblast_auto__DOT__o [LV] => VARSCOPE (DQ) {e2bp} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__o [T] [scopep=(FV)] -> VAR (IN) {e2bp} @dt=(XM)@(G/w8)  bitblast_auto__DOT__o dd=NONE [ICOMAYBEWRITTEN] [VSTATICI]  PORT
     1:1:2:2:2: ALWAYS (N) {e2cl} [cont_assign]
     1:1:2:2:2:2: ASSIGNW (W) {e2cl} @dt=(XM)@(G/w8)
-    1:1:2:2:2:2:1: VARREF (QK) {e2cl} @dt=(XM)@(G/w8)  p [RV] <- VARSCOPE (NQ) {e2cl} @dt=(XM)@(G/w8)  TOP->p [T] [scopep=(U)] -> VAR (M) {e2cl} @dt=(XM)@(G/w8)  p OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
-    1:1:2:2:2:2:2: VARREF (LK) {e2cl} @dt=(XM)@(G/w8)  bitblast_auto__DOT__p [LV] => VARSCOPE (XC) {e2cl} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__p [T] [scopep=(U)] -> VAR (ON) {e2cl} @dt=(XM)@(G/w8)  bitblast_auto__DOT__p dd=NONE [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:2:2:2:1: VARREF (VS) {e2cl} @dt=(XM)@(G/w8)  p [RV] <- VARSCOPE (TI) {e2cl} @dt=(XM)@(G/w8)  TOP->p [T] [scopep=(FV)] -> VAR (M) {e2cl} @dt=(XM)@(G/w8)  p OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:2:2:2:2: VARREF (QU) {e2cl} @dt=(XM)@(G/w8)  bitblast_auto__DOT__p [LV] => VARSCOPE (HQ) {e2cl} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__p [T] [scopep=(FV)] -> VAR (ON) {e2cl} @dt=(XM)@(G/w8)  bitblast_auto__DOT__p dd=NONE [ICOMAYBEWRITTEN] [VSTATICI]  PORT
     1:1:2:2:2: ALWAYS (I) {e2dh} [cont_assign]
     1:1:2:2:2:2: ASSIGNW (P) {e2dh} @dt=(XM)@(G/w8)
-    1:1:2:2:2:2:1: VARREF (XK) {e2dh} @dt=(XM)@(G/w8)  r [RV] <- VARSCOPE (GP) {e2dh} @dt=(XM)@(G/w8)  TOP->r [T] [scopep=(U)] -> VAR (K) {e2dh} @dt=(XM)@(G/w8)  r OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
-    1:1:2:2:2:2:2: VARREF (TK) {e2dh} @dt=(XM)@(G/w8)  bitblast_auto__DOT__r [LV] => VARSCOPE (LE) {e2dh} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__r [T] [scopep=(U)] -> VAR (UN) {e2dh} @dt=(XM)@(G/w8)  bitblast_auto__DOT__r dd=NONE [ICOMAYBEWRITTEN] [VSTATICI]  PORT
-    1:1:2:2:2: ALWAYS (VT) {e3bp} [cont_assign]
-    1:1:2:2:2:2: ASSIGNW (RT) {e3bp} @dt=(XM)@(G/w8)
-    1:1:2:2:2:2:1: VARREF (BL) {e3bp} @dt=(XM)@(G/w8)  s [RV] <- VARSCOPE (YO) {e3bp} @dt=(XM)@(G/w8)  TOP->s [T] [scopep=(U)] -> VAR (G) {e3bp} @dt=(XM)@(G/w8)  s OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
-    1:1:2:2:2:2:2: VARREF (ZK) {e3bp} @dt=(XM)@(G/w8)  bitblast_auto__DOT__s [LV] => VARSCOPE (AR) {e3bp} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__s [T] [scopep=(U)] -> VAR (AO) {e3bp} @dt=(XM)@(G/w8)  bitblast_auto__DOT__s dd=NONE [ICOMAYBEWRITTEN] [VSTATICI]  PORT
-    1:1:2:2: ACTIVE (KO) {e14ad}  sequent => SENTREE (YT) {e14an}
-    1:1:2:2:1: SENTREE (YT) {e14an}
-    1:1:2:2:1:1: SENITEM (CK) {e14ap} [POS]
-    1:1:2:2:1:1:1: VARREF (QT) {e14ax} @dt=(UM)@(G/w1)  clk [RV] <- VARSCOPE (TT) {e1bi} @dt=(UM)@(G/w1)  TOP->clk [T] [scopep=(U)] -> VAR (IC) {e1bi} @dt=(UM)@(G/w1)  clk INPUT [PI] [P] [VSTATICI]  PORT
-    1:1:2:2:2: ALWAYS (FQ) {e14ad} [always_ff]
-    1:1:2:2:2:2: ASSIGNDLY (LQ) {e15am} @dt=(CS)@(G/w4)
-    1:1:2:2:2:2:1: SEL (UB) {e15aq} @dt=(CS)@(G/w4) widthConst=4 decl[7:0]]
-    1:1:2:2:2:2:1:1: VARREF (PK) {e15ap} @dt=(XM)@(G/w8)  a [RV] <- VARSCOPE (GS) {e1cf} @dt=(XM)@(G/w8)  TOP->a [T] [scopep=(U)] -> VAR (KB) {e1cf} @dt=(XM)@(G/w8)  a INPUT [PI] [P] [VSTATICI]  PORT
-    1:1:2:2:2:2:1:2: CONST (OQ) {e15at} @dt=(YR)@(G/sw3)  3'h0
-    1:1:2:2:2:2:2: VARREF (WL) {e15ag} @dt=(CS)@(G/w4)  bitblast_auto__DOT__q__BRA__3__03a0__KET__ [LV] => VARSCOPE (JR) {e6ap} @dt=(CS)@(G/w4)  TOP->bitblast_auto__DOT__q__BRA__3__03a0__KET__ [T] [scopep=(U)] -> VAR (YJ) {e6ap} @dt=(CS)@(G/w4)  bitblast_auto__DOT__q__BRA__3__03a0__KET__ [VSTATICI]  VAR
-    1:1:2:2:2:2: ASSIGNDLY (UQ) {e16am} @dt=(CS)@(G/w4)
-    1:1:2:2:2:2:1: SEL (LC) {e16aq} @dt=(CS)@(G/w4) widthConst=4 decl[7:0]]
-    1:1:2:2:2:2:1:1: VARREF (XL) {e16ap} @dt=(XM)@(G/w8)  b [RV] <- VARSCOPE (MS) {e1da} @dt=(XM)@(G/w8)  TOP->b [T] [scopep=(U)] -> VAR (GB) {e1da} @dt=(XM)@(G/w8)  b INPUT [PI] [P] [VSTATICI]  PORT
-    1:1:2:2:2:2:1:2: CONST (XQ) {e16at} @dt=(YR)@(G/sw3)  3'h4
-    1:1:2:2:2:2:2: VARREF (IM) {e16ag} @dt=(CS)@(G/w4)  bitblast_auto__DOT__q__BRA__7__03a4__KET__ [LV] => VARSCOPE (BJ) {e6ap} @dt=(CS)@(G/w4)  TOP->bitblast_auto__DOT__q__BRA__7__03a4__KET__ [T] [scopep=(U)] -> VAR (OK) {e6ap} @dt=(CS)@(G/w4)  bitblast_auto__DOT__q__BRA__7__03a4__KET__ [VSTATICI]  VAR
+    1:1:2:2:2:2:1: VARREF (BL) {e2dh} @dt=(XM)@(G/w8)  r [RV] <- VARSCOPE (CE) {e2dh} @dt=(XM)@(G/w8)  TOP->r [T] [scopep=(FV)] -> VAR (K) {e2dh} @dt=(XM)@(G/w8)  r OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:2:2:2:2: VARREF (ZK) {e2dh} @dt=(XM)@(G/w8)  bitblast_auto__DOT__r [LV] => VARSCOPE (MQ) {e2dh} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__r [T] [scopep=(FV)] -> VAR (UN) {e2dh} @dt=(XM)@(G/w8)  bitblast_auto__DOT__r dd=NONE [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:2:2: ALWAYS (HV) {e3bp} [cont_assign]
+    1:1:2:2:2:2: ASSIGNW (DV) {e3bp} @dt=(XM)@(G/w8)
+    1:1:2:2:2:2:1: VARREF (JL) {e3bp} @dt=(XM)@(G/w8)  s [RV] <- VARSCOPE (EE) {e3bp} @dt=(XM)@(G/w8)  TOP->s [T] [scopep=(FV)] -> VAR (G) {e3bp} @dt=(XM)@(G/w8)  s OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:2:2:2:2: VARREF (GL) {e3bp} @dt=(XM)@(G/w8)  bitblast_auto__DOT__s [LV] => VARSCOPE (QQ) {e3bp} @dt=(XM)@(G/w8)  TOP->bitblast_auto__DOT__s [T] [scopep=(FV)] -> VAR (AO) {e3bp} @dt=(XM)@(G/w8)  bitblast_auto__DOT__s dd=NONE [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:2: ACTIVE (KO) {e18ad}  sequent => SENTREE (YO) {e18an}
+    1:1:2:2:1: SENTREE (YO) {e18an}
+    1:1:2:2:1:1: SENITEM (UO) {e18ap} [POS]
+    1:1:2:2:1:1:1: VARREF (NM) {e18ax} @dt=(UM)@(G/w1)  clk [RV] <- VARSCOPE (DR) {e1bi} @dt=(UM)@(G/w1)  TOP->clk [T] [scopep=(FV)] -> VAR (IC) {e1bi} @dt=(UM)@(G/w1)  clk INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:2:2: ALWAYS (PR) {e18ad} [always_ff]
+    1:1:2:2:2:2: ASSIGNDLY (VR) {e19am} @dt=(KP)@(G/w4)
+    1:1:2:2:2:2:1: SEL (VC) {e19aq} @dt=(KP)@(G/w4) widthConst=4 decl[7:0]]
+    1:1:2:2:2:2:1:1: VARREF (HF) {e19ap} @dt=(XM)@(G/w8)  a [RV] <- VARSCOPE (ZP) {e1cf} @dt=(XM)@(G/w8)  TOP->a [T] [scopep=(FV)] -> VAR (KB) {e1cf} @dt=(XM)@(G/w8)  a INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:2:2:2:1:2: CONST (YR) {e19at} @dt=(BS)@(G/sw3)  3'h0
+    1:1:2:2:2:2:2: VARREF (CI) {e19ag} @dt=(KP)@(G/w4)  bitblast_auto__DOT__q__BRA__3__03a0__KET__ [LV] => VARSCOPE (CH) {e6ap} @dt=(KP)@(G/w4)  TOP->bitblast_auto__DOT__q__BRA__3__03a0__KET__ [T] [scopep=(FV)] -> VAR (IM) {e6ap} @dt=(KP)@(G/w4)  bitblast_auto__DOT__q__BRA__3__03a0__KET__ [VSTATICI]  VAR
+    1:1:2:2:2:2: ASSIGNDLY (ES) {e20am} @dt=(KP)@(G/w4)
+    1:1:2:2:2:2:1: SEL (UU) {e20aq} @dt=(KP)@(G/w4) widthConst=4 decl[7:0]]
+    1:1:2:2:2:2:1:1: VARREF (TF) {e20ap} @dt=(XM)@(G/w8)  b [RV] <- VARSCOPE (SU) {e1da} @dt=(XM)@(G/w8)  TOP->b [T] [scopep=(FV)] -> VAR (GB) {e1da} @dt=(XM)@(G/w8)  b INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:2:2:2:1:2: CONST (HS) {e20at} @dt=(BS)@(G/sw3)  3'h4
+    1:1:2:2:2:2:2: VARREF (XV) {e20ag} @dt=(KP)@(G/w4)  bitblast_auto__DOT__q__BRA__7__03a4__KET__ [LV] => VARSCOPE (TP) {e6ap} @dt=(KP)@(G/w4)  TOP->bitblast_auto__DOT__q__BRA__7__03a4__KET__ [T] [scopep=(FV)] -> VAR (AH) {e6ap} @dt=(KP)@(G/w4)  bitblast_auto__DOT__q__BRA__7__03a4__KET__ [VSTATICI]  VAR
     1:1: VAR (TM) {e1bi} @dt=(UM)@(G/w1)  bitblast_auto__DOT__clk dd=NONE [VSTATICI]  PORT
     1:1: VAR (WM) {e1cf} @dt=(XM)@(G/w8)  bitblast_auto__DOT__a dd=NONE [VSTATICI]  PORT
     1:1: VAR (CN) {e1da} @dt=(XM)@(G/w8)  bitblast_auto__DOT__b dd=NONE [VSTATICI]  PORT
@@ -133,24 +169,33 @@ Verilator Tree Dump (format 0x3900) from <e3568> to <e3616>
     1:1: VAR (ON) {e2cl} @dt=(XM)@(G/w8)  bitblast_auto__DOT__p dd=NONE [ICOMAYBEWRITTEN] [VSTATICI]  PORT
     1:1: VAR (UN) {e2dh} @dt=(XM)@(G/w8)  bitblast_auto__DOT__r dd=NONE [ICOMAYBEWRITTEN] [VSTATICI]  PORT
     1:1: VAR (AO) {e3bp} @dt=(XM)@(G/w8)  bitblast_auto__DOT__s dd=NONE [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: VAR (YJ) {e4ap} @dt=(KP)@(G/w4)  bitblast_auto__DOT__x__BRA__3__03a0__KET__ [VSTATICI]  VAR
+    1:1: VAR (OK) {e4ap} @dt=(KP)@(G/w4)  bitblast_auto__DOT__x__BRA__7__03a4__KET__ [VSTATICI]  VAR
     1:1: VAR (FO) {e4ap} @dt=(XM)@(G/w8)  bitblast_auto__DOT__x [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1: VAR (EL) {e5ap} @dt=(KP)@(G/w4)  bitblast_auto__DOT__w__BRA__3__03a0__KET__ [VSTATICI]  VAR
+    1:1: VAR (WL) {e5ap} @dt=(KP)@(G/w4)  bitblast_auto__DOT__w__BRA__7__03a4__KET__ [VSTATICI]  VAR
     1:1: VAR (LO) {e5ap} @dt=(XM)@(G/w8)  bitblast_auto__DOT__w [ICOMAYBEWRITTEN] [VSTATICI]  VAR
-    1:1: VAR (YJ) {e6ap} @dt=(CS)@(G/w4)  bitblast_auto__DOT__q__BRA__3__03a0__KET__ [VSTATICI]  VAR
-    1:1: VAR (OK) {e6ap} @dt=(CS)@(G/w4)  bitblast_auto__DOT__q__BRA__7__03a4__KET__ [VSTATICI]  VAR
+    1:1: VAR (IM) {e6ap} @dt=(KP)@(G/w4)  bitblast_auto__DOT__q__BRA__3__03a0__KET__ [VSTATICI]  VAR
+    1:1: VAR (AH) {e6ap} @dt=(KP)@(G/w4)  bitblast_auto__DOT__q__BRA__7__03a4__KET__ [VSTATICI]  VAR
     1:1: VAR (RO) {e6ap} @dt=(XM)@(G/w8)  bitblast_auto__DOT__q [ICOMAYBEWRITTEN] [VSTATICI]  VAR
     1:1: VAR (XO) {e7ap} @dt=(XM)@(G/w8)  bitblast_auto__DOT__z [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1: VAR (TH) {e11af} @dt=(XM)@(G/w8)  __VbitblastTmp_0 MODULETEMP
     1: PACKAGE (C) {a0aa}  __024unit  L3 D3 [LIB] [1ps]
     1: PACKAGE (D) {a0aa}  __Vconstpool  L3 D3 [LIB] [1ps]
-    1:1: SCOPE (DQ) {a0aa}  TOP.__PVT____Vconstpool [abovep=(U)] [cellp=(WC)] [modp=(D)]
-    3: TYPETABLE (JT) {a0aa}
+    1:1: SCOPE (EC) {a0aa}  TOP.__PVT____Vconstpool [abovep=(FV)] [cellp=(WC)] [modp=(D)]
+    3: TYPETABLE (TU) {a0aa}
 		detailed  ->  BASICDTYPE (UM) {e1bc} @dt=this@(G/w1)  logic [GENERIC] kwd=logic
-		detailed  ->  BASICDTYPE (YR) {e11ag} @dt=this@(G/sw3)  bit [GENERIC] kwd=bit range=[2:0]
-		detailed  ->  BASICDTYPE (CS) {e11ag} @dt=this@(G/w4)  logic [GENERIC] kwd=logic range=[3:0]
-		detailed  ->  BASICDTYPE (LP) {e10aj} @dt=this@(G/w8)  bit [GENERIC] kwd=bit range=[7:0]
+		detailed  ->  BASICDTYPE (BS) {e9ag} @dt=this@(G/sw3)  bit [GENERIC] kwd=bit range=[2:0]
+		detailed  ->  BASICDTYPE (UH) {e14af} @dt=this@(G/w4)  bit [GENERIC] kwd=bit range=[3:0]
+		detailed  ->  BASICDTYPE (KP) {e9ag} @dt=this@(G/w4)  logic [GENERIC] kwd=logic range=[3:0]
+		detailed  ->  BASICDTYPE (VQ) {e14aj} @dt=this@(G/w8)  bit [GENERIC] kwd=bit range=[7:0]
 		detailed  ->  BASICDTYPE (XM) {e1bt} @dt=this@(G/w8)  logic [GENERIC] kwd=logic range=[7:0]
+		detailed  ->  BASICDTYPE (RI) {e11af} @dt=this@(G/w32)  bit [GENERIC] kwd=bit range=[31:0]
     3:1: VOIDDTYPE (AC) {d61ar} @dt=this@(w0)void
-    3:1: BASICDTYPE (LP) {e10aj} @dt=this@(G/w8)  bit [GENERIC] kwd=bit range=[7:0]
+    3:1: BASICDTYPE (VQ) {e14aj} @dt=this@(G/w8)  bit [GENERIC] kwd=bit range=[7:0]
     3:1: BASICDTYPE (UM) {e1bc} @dt=this@(G/w1)  logic [GENERIC] kwd=logic
     3:1: BASICDTYPE (XM) {e1bt} @dt=this@(G/w8)  logic [GENERIC] kwd=logic range=[7:0]
-    3:1: BASICDTYPE (CS) {e11ag} @dt=this@(G/w4)  logic [GENERIC] kwd=logic range=[3:0]
-    3:1: BASICDTYPE (YR) {e11ag} @dt=this@(G/sw3)  bit [GENERIC] kwd=bit range=[2:0]
+    3:1: BASICDTYPE (KP) {e9ag} @dt=this@(G/w4)  logic [GENERIC] kwd=logic range=[3:0]
+    3:1: BASICDTYPE (BS) {e9ag} @dt=this@(G/sw3)  bit [GENERIC] kwd=bit range=[2:0]
+    3:1: BASICDTYPE (RI) {e11af} @dt=this@(G/w32)  bit [GENERIC] kwd=bit range=[31:0]
+    3:1: BASICDTYPE (UH) {e14af} @dt=this@(G/w4)  bit [GENERIC] kwd=bit range=[3:0]

@@ -57,9 +57,26 @@ fn run(d: &carc_ir::Design, plusargs: &[String], sched: bool) -> i32 {
             if sched {
                 let a = carc_analyze::analyze_design(d, Default::default());
                 let s = carc_schedule::schedule(d, &a, &carc_schedule::SchedOptions::default());
-                if std::env::var_os("CARC_SCHED_STATS").is_some() {
+                if let Some(v) = std::env::var_os("CARC_SCHED_STATS") {
+                    // a path: append there (so a test driver's logs stay clean); else stderr
                     let (dynamic, total) = s.counts();
-                    eprintln!("CARC_SCHED_STATS static={} total={total}", total - dynamic);
+                    let line = format!(
+                        "CARC_SCHED_STATS static={} total={total}\n",
+                        total - dynamic
+                    );
+                    match std::path::Path::new(&v).is_absolute() {
+                        true => {
+                            use std::io::Write;
+                            if let Ok(mut f) = std::fs::OpenOptions::new()
+                                .create(true)
+                                .append(true)
+                                .open(&v)
+                            {
+                                let _ = f.write_all(line.as_bytes());
+                            }
+                        }
+                        false => eprint!("{line}"),
+                    }
                 }
                 it = it.with_schedule(s);
             }

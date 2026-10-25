@@ -13,7 +13,7 @@ fn counter_display() {
         b.assign(Place::Var(vars[0]), s);
         let a2 = b.read(Place::Var(vars[0]), tys[0]);
         show(b, a2);
-        b.sys_finish();
+        fin(b);
     });
     rust_equals_interp(&d, "counter_display");
 }

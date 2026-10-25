@@ -10,6 +10,7 @@ authors.workspace = true
 
 [dependencies]
 carc-ir = { workspace = true }
+carc-codegen-rt = { workspace = true }
 
 [dev-dependencies]
 carc-interp = { workspace = true }

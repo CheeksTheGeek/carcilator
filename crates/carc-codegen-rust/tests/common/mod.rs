@@ -60,6 +60,16 @@ pub fn one_initial(
     })
 }
 
+/// End the current block with `$finish`.
+pub fn fin(b: &mut BodyBuilder) {
+    b.terminate(Terminator::Finish(FinishKind::Finish(1)));
+}
+
+/// End the current block with `$stop`.
+pub fn stop(b: &mut BodyBuilder) {
+    b.terminate(Terminator::Finish(FinishKind::Stop(1)));
+}
+
 pub fn show(b: &mut BodyBuilder, v: ValueId) {
     b.display(DisplayKind::Display, "%b", &[v]);
 }
@@ -81,17 +91,52 @@ pub fn interp(d: &Design) -> (i32, String) {
 }
 
 pub fn rust_equals_interp(d: &Design, name: &str) {
-    let _ = (d, name);
     let want = interp(d);
     let got = run_generated(d, name);
     assert_eq!(want, got, "{name}: generated Rust differs from interpreter");
 }
 
+/// Generate, build and run `d`; (exit code, stdout). All designs of one test binary share one
+/// cargo workspace and target directory; cargo invocations are serialised.
 pub fn run_generated(d: &Design, name: &str) -> (i32, String) {
-    let dir = std::env::temp_dir().join(format!("carc-cg-{name}"));
-    let _ = std::fs::remove_dir_all(&dir);
-    let rep = carc_codegen_rust::generate(d, &carc_codegen_rust::GenOptions::default(), &dir)
-        .unwrap_or_else(|e| panic!("{name}: generate failed: {e}"));
-    let _ = rep;
-    (0, String::new())
+    use std::sync::Mutex;
+    static CARGO: Mutex<()> = Mutex::new(());
+    let bin = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()))
+        .unwrap_or_default();
+    let tmp = std::env::var_os("TMPDIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let dir = tmp.join(format!("carc-cg-{bin}"));
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map(|p| std::path::PathBuf::from(p).join("codegen-tests"))
+        .unwrap_or_else(|| tmp.join("carc-cg-target"));
+    let prefix: String = format!("t_{name}")
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let opts = carc_codegen_rust::GenOptions {
+        crate_prefix: prefix,
+        ..Default::default()
+    };
+    let exe = {
+        let _g = CARGO.lock().unwrap_or_else(|e| e.into_inner());
+        let rep = carc_codegen_rust::generate(d, &opts, &dir)
+            .unwrap_or_else(|e| panic!("{name}: generate failed: {e}"));
+        carc_codegen_rust::build(&rep, &target).unwrap_or_else(|e| panic!("{name}: {e}"))
+    };
+    let out = std::process::Command::new(&exe)
+        .output()
+        .unwrap_or_else(|e| panic!("{name}: run {}: {e}", exe.display()));
+    // The end-of-run summary has wall-clock figures; the interpreter helper does not print it.
+    let text: String = String::from_utf8_lossy(&out.stdout)
+        .split_inclusive('\n')
+        .filter(|l| {
+            !(l.starts_with("- S i m u l a t i o n")
+                || l.starts_with("- Verilator: $finish at")
+                || l.starts_with("- Verilator: cpu"))
+        })
+        .collect();
+    (out.status.code().unwrap_or(-1), text)
 }

@@ -35,6 +35,11 @@ pub(crate) struct Cx<'a> {
     pub seen: std::collections::BTreeSet<usize>,
     /// Static-lifetime functions (their locals live in the world).
     pub statics: std::collections::BTreeSet<usize>,
+    /// Variables the static partition reads: a dynamic store to one sets `k.static_dirty`.
+    pub dirty: std::collections::BTreeSet<usize>,
+    /// Top variables stored as native fields of `w.sd` (index to width): reached through
+    /// `bv`/`ub` conversions by this BitVec emitter.
+    pub native: HashMap<usize, u32>,
 }
 
 impl<'a> Cx<'a> {
@@ -50,6 +55,8 @@ impl<'a> Cx<'a> {
             need: Vec::new(),
             seen: std::collections::BTreeSet::new(),
             statics: std::collections::BTreeSet::new(),
+            dirty: std::collections::BTreeSet::new(),
+            native: HashMap::new(),
         }
     }
 
@@ -90,6 +97,8 @@ struct PRes {
     root: String,
     /// Variable cell for change notification (only for bit-typed variables).
     notify: Option<u32>,
+    /// Native top variable (index, width): the root is a `bv(..)` temporary.
+    native: Option<(usize, u32)>,
     /// Is the root a local of a body that is not a frame?
     plain_local: bool,
     /// `Option<usize>` expressions, outermost array first.
@@ -274,8 +283,13 @@ impl<'a, 'b> Em<'a, 'b> {
                 let def = self.def_vars();
                 let var = &def[v.index()];
                 let bits = types.bits_info(var.ty).is_some();
+                let native = self.cx.native.get(&v.index()).map(|w| (v.index(), *w));
                 PRes {
-                    root: format!("w.s{}", v.index()),
+                    root: match native {
+                        Some((i, w)) => format!("bv({w}, w.sd.v{i} as u128)"),
+                        None => format!("w.s{}", v.index()),
+                    },
+                    native,
                     notify: bits.then_some(v.index() as u32),
                     plain_local: false,
                     elems: vec![],
@@ -285,6 +299,7 @@ impl<'a, 'b> Em<'a, 'b> {
                 }
             }
             Place::Local(l) => PRes {
+                native: None,
                 root: self.ln(l.index()),
                 notify: None,
                 plain_local: true,
@@ -408,14 +423,31 @@ impl<'a, 'b> Em<'a, 'b> {
     }
 
     fn store_core(&self, pr: &PRes, nv: &str) -> String {
-        let base = pr.base();
-        let mut s = if pr.lsb.is_some() {
+        let base = if pr.native.is_some() {
+            "cur".to_string()
+        } else {
+            pr.base()
+        };
+        let mut s = String::new();
+        if let Some((i, w)) = pr.native {
+            let _ = writeln!(s, "let mut cur = bv({w}, w.sd.v{i} as u128);");
+        }
+        s.push_str(&if pr.lsb.is_some() {
             format!("{base}.set_slice(lb, &{nv});\n")
         } else {
             format!("{base} = {nv};\n")
+        });
+        let cell = if let Some((i, w)) = pr.native {
+            let _ = writeln!(s, "w.sd.v{i} = ub(&cur) as {};", crate::fast::ty(w));
+            "cur".to_string()
+        } else {
+            pr.root.clone()
         };
         if let Some(c) = pr.notify {
-            let _ = writeln!(s, "if k.watched({c}) {{ k.notify({c}, &w.s{c}); }}");
+            let _ = writeln!(s, "if k.watched({c}) {{ k.notify({c}, &{cell}); }}");
+            if self.cx.dirty.contains(&(c as usize)) {
+                s.push_str("k.static_dirty = true;\n");
+            }
         }
         s
     }
@@ -455,13 +487,13 @@ impl<'a, 'b> Em<'a, 'b> {
             };
             match &pr.lsb {
                 None => {
-                    let _ = writeln!(s, "terms.push(term_cell({c}, {edge}, &w.s{c}));");
+                    let _ = writeln!(s, "terms.push(term_cell({c}, {edge}, &{}));", pr.root);
                 }
                 Some(l) => {
                     let _ = writeln!(
                         s,
-                        "if let Some(lb) = {l} {{ terms.push(term_bits({c}, {edge}, &w.s{c}, lb, {})); }}",
-                        pr.width
+                        "if let Some(lb) = {l} {{ terms.push(term_bits({c}, {edge}, &{}, lb, {})); }}",
+                        pr.root, pr.width
                     );
                 }
             }

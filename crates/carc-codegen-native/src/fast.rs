@@ -1,0 +1,1302 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! The typed fast emitter: a CIR body of two-state values of at most 128 bits becomes straight
+//! Rust over native integers (`u8`..`u128`), reading and writing the fields of a per-Definition
+//! state struct (`struct D<def>`, fields `v<var>`, NBA shadows `n<var>`, children `c<k>`).
+//!
+//! Every value is kept canonical (bits above its width are zero), so a mask is emitted only
+//! where an operation can set bits above the width (add, sub, mul, shifts left, not, neg) and
+//! the width is smaller than the Rust type. The operation semantics are those of
+//! `carcilator_rt::native::ops` (which mirror `carc-interp`) specialised to two-state values:
+//! operands of a binary operation are extended to the wider width (signed only if both are),
+//! the operation is computed at that width and the result is fitted (truncated or zero
+//! extended) to the result type; division and modulus by zero give 0 (X dropped to 0); shifts
+//! take the unsigned amount, an amount at or beyond the operand width gives 0 (or the sign for
+//! `>>>` of a signed operand).
+//!
+//! Verilator code read: `V3Number.cpp` `opAdd`/`opShiftL` style helpers are not used; the
+//! emitted shape follows `V3EmitCFunc.h` `visit(AstNodeBiop)` (operate on the C word types, mask
+//! the result with `VL_MASK_*` only when the width is not the word width, lines ~395-470 and
+//! `V3EmitCFunc.cpp` `emitVarDecl`).
+
+use crate::ty::{Res, unsup};
+use carc_ir::{
+    Block, BlockId, Body, CaseItem, CaseMode, Const, DefId, Design, HierRoot, Idx, Op, PackedView,
+    Place, Terminator, Type, UniqPrio, ValueDef, ValueId, VarId, VarKind, WriteKind,
+};
+use std::collections::{BTreeSet, HashMap};
+use std::fmt::Write as _;
+
+/// Children (Definition per child position) of every Definition that has instances.
+pub(crate) type ChildMap = HashMap<DefId, Vec<DefId>>;
+
+/// Width of a variable stored as a native field, or `None` when it is not (parameters are
+/// inlined; arrays, reals, strings, four-state and wide variables are not native).
+pub(crate) fn nat_width(d: &Design, def: DefId, v: VarId) -> Option<u32> {
+    let var = &d.defs[def].vars[v];
+    if matches!(var.kind, VarKind::Param { .. }) {
+        return None;
+    }
+    let i = d.types.bits_info(var.ty)?;
+    (!i.four_state && (1..=128).contains(&i.width)).then_some(i.width)
+}
+
+/// Value of a bit-typed parameter.
+pub(crate) fn param_value(d: &Design, def: DefId, v: VarId) -> Option<u128> {
+    let var = &d.defs[def].vars[v];
+    let VarKind::Param {
+        value: Const::Bits(b),
+    } = &var.kind
+    else {
+        return None;
+    };
+    let i = d.types.bits_info(var.ty)?;
+    if i.four_state || !(1..=128).contains(&i.width) || b.unknown.iter().any(|u| *u != 0) {
+        return None;
+    }
+    Some(mask_u128(const_u128(&b.value), i.width))
+}
+
+fn const_u128(words: &[u64]) -> u128 {
+    let lo = u128::from(words.first().copied().unwrap_or(0));
+    let hi = u128::from(words.get(1).copied().unwrap_or(0));
+    lo | (hi << 64)
+}
+
+fn mask_u128(v: u128, w: u32) -> u128 {
+    if w >= 128 { v } else { v & ((1u128 << w) - 1) }
+}
+
+/// Rust unsigned type holding a `w`-bit value.
+pub(crate) fn ty(w: u32) -> &'static str {
+    match w {
+        0..=8 => "u8",
+        9..=16 => "u16",
+        17..=32 => "u32",
+        33..=64 => "u64",
+        _ => "u128",
+    }
+}
+
+/// Bits of the Rust type for `w`.
+pub(crate) fn tbits(w: u32) -> u32 {
+    match w {
+        0..=8 => 8,
+        9..=16 => 16,
+        17..=32 => 32,
+        33..=64 => 64,
+        _ => 128,
+    }
+}
+
+/// Literal of `v` in the type for `w`.
+pub(crate) fn lit(v: u128, w: u32) -> String {
+    format!("{v:#x}{}", ty(w))
+}
+
+/// Mask `e` (an expression of the type for `w`) to `w` bits when `w` is not the type's width.
+fn masked(e: &str, w: u32) -> String {
+    if w == tbits(w) {
+        e.to_string()
+    } else {
+        format!("(({e}) & {})", lit(mask_u128(!0, w), w))
+    }
+}
+
+/// Fit an expression of width `from` to width `to` (zero extension or truncation).
+fn conv(e: &str, from: u32, to: u32) -> String {
+    let (tf, tt) = (tbits(from), tbits(to));
+    let c = if tf == tt {
+        e.to_string()
+    } else {
+        format!("(({e}) as {})", ty(to))
+    };
+    if to < from { masked(&c, to) } else { c }
+}
+
+/// `e` (width `w`, canonical) sign-extended into the signed domain of width `m`.
+fn sx(e: &str, w: u32, m: u32) -> String {
+    let (dom, db) = if m <= 64 { ("i64", 64) } else { ("i128", 128) };
+    if w == db {
+        format!("(({e}) as {dom})")
+    } else {
+        format!("(((({e}) as {dom}) << {}) >> {})", db - w, db - w)
+    }
+}
+
+/// Where a place's storage is.
+#[derive(Clone)]
+enum Root {
+    /// `<prefix>.v<var>` (shadow `<prefix>.n<var>`), of width `w`.
+    Field(String, usize, DefId),
+    /// A local of the body.
+    Local(String),
+    /// A parameter.
+    Const(u128),
+}
+
+/// A bit offset.
+#[derive(Clone)]
+enum Off {
+    Const(i64),
+    /// Statically out of range.
+    Never,
+    /// An expression of type `Option<i64>`.
+    Dyn(String),
+}
+
+impl Off {
+    fn add(self, o: Off) -> Off {
+        match (self, o) {
+            (Off::Never, _) | (_, Off::Never) => Off::Never,
+            (Off::Const(a), Off::Const(b)) => Off::Const(a + b),
+            (Off::Const(0), x) | (x, Off::Const(0)) => x,
+            (Off::Dyn(a), Off::Const(b)) | (Off::Const(b), Off::Dyn(a)) => {
+                Off::Dyn(format!("ops::addo({a}, Some({b}))"))
+            }
+            (Off::Dyn(a), Off::Dyn(b)) => Off::Dyn(format!("ops::addo({a}, {b})")),
+        }
+    }
+}
+
+/// The type of the current location while resolving.
+#[derive(Clone, Copy)]
+enum Pty {
+    T(carc_ir::TypeId),
+    Raw,
+}
+
+struct Loc {
+    root: Root,
+    root_w: u32,
+    off: Off,
+    /// Width of the selected bits.
+    w: u32,
+    pty: Pty,
+}
+
+/// Units of at most this many ops are `#[inline]`.
+const INLINE_OPS: usize = 40;
+
+/// What kind of function a body becomes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FMode {
+    /// A unit of a process: runs one iteration, returns nothing.
+    Unit,
+    /// A variable initialiser: returns its value.
+    Value,
+    /// A dynamic process: a coroutine over a frame, suspending at delays and event controls.
+    Proc,
+}
+
+/// Configuration of a dynamic process body.
+pub(crate) struct ProcCfg {
+    /// Process index (frame `w.f<pid>`, function `p<pid>`).
+    pub pid: usize,
+    /// Ticks per time unit of the Definition.
+    pub tf: u64,
+    /// Time unit exponent (`%t`).
+    pub unit: i32,
+    /// `%m` scope.
+    pub scope: String,
+    /// Variables the static partition reads: a store sets `k.static_dirty`.
+    pub dirty: BTreeSet<usize>,
+    /// Statements run when an iteration completes (after the frame reset).
+    pub completion: String,
+}
+
+pub(crate) struct Fast<'a> {
+    d: &'a Design,
+    def: DefId,
+    kids: &'a ChildMap,
+    body: &'a Body,
+    /// Rust path of the instance state (`s`).
+    st: String,
+    pub out: String,
+    consts: HashMap<ValueId, (u128, u32)>,
+    multi: bool,
+    /// Native variables read: (instance path prefix, variable, owner Definition).
+    pub rd: Vec<(String, usize, DefId)>,
+    /// Native variables written: (prefix, variable, owner, non-blocking).
+    pub wr: Vec<(String, usize, DefId, bool, bool)>,
+    proc: Option<ProcCfg>,
+    spill: String,
+}
+
+fn w_of(d: &Design, t: carc_ir::TypeId) -> Res<(u32, bool)> {
+    match d.types.bits_info(t) {
+        Some(i) if !i.four_state && (1..=128).contains(&i.width) => Ok((i.width, i.signed)),
+        Some(i) if i.four_state => unsup("four-state value in the static path"),
+        Some(i) => unsup(format!("value of width {} in the static path", i.width)),
+        None => unsup("non-bit value in the static path"),
+    }
+}
+
+impl<'a> Fast<'a> {
+    pub fn new(
+        d: &'a Design,
+        def: DefId,
+        kids: &'a ChildMap,
+        body: &'a Body,
+        st: impl Into<String>,
+    ) -> Self {
+        Fast {
+            d,
+            def,
+            kids,
+            body,
+            st: st.into(),
+            out: String::new(),
+            consts: HashMap::new(),
+            multi: body.blocks.len() > 1,
+            rd: Vec::new(),
+            wr: Vec::new(),
+            proc: None,
+            spill: String::new(),
+        }
+    }
+
+    fn vw(&self, v: ValueId) -> Res<(u32, bool)> {
+        w_of(self.d, self.body.values[v].ty)
+    }
+
+    fn vn(v: ValueId) -> String {
+        format!("v{}", v.index())
+    }
+
+    /// Resolve a place to its storage, offset and width.
+    fn resolve(&mut self, p: &Place) -> Res<Loc> {
+        let types = &self.d.types;
+        Ok(match p {
+            Place::Var(v) => self.var_loc(self.def, &self.st.clone(), *v)?,
+            Place::Hier(h, v) => {
+                if !matches!(h.root, HierRoot::Up(0)) {
+                    return unsup("hierarchical reference upwards or from the top");
+                }
+                let mut def = self.def;
+                let mut st = self.st.clone();
+                for &k in &h.steps {
+                    let Some(kd) = self.kids.get(&def).and_then(|c| c.get(k as usize)) else {
+                        return unsup("hierarchical step to a missing child");
+                    };
+                    def = *kd;
+                    let _ = write!(st, ".c{k}");
+                }
+                self.var_loc(def, &st, *v)?
+            }
+            Place::Local(l) => {
+                let t = self.body.locals[*l].ty;
+                let (w, _) = w_of(self.d, t)?;
+                Loc {
+                    root: Root::Local(format!("l{}", l.index())),
+                    root_w: w,
+                    off: Off::Const(0),
+                    w,
+                    pty: Pty::T(t),
+                }
+            }
+            Place::Index(b, i) => {
+                let mut l = self.resolve(b)?;
+                let idx = self.index_of(*i)?;
+                match l.pty {
+                    Pty::Raw => {
+                        l.off = l.off.add(idx);
+                        l.w = 1;
+                        l.pty = Pty::Raw;
+                    }
+                    Pty::T(t) => match types.get(t) {
+                        Type::Bits {
+                            view: Some(PackedView::Array { range, elem }),
+                            ..
+                        } => {
+                            let ew = types.bits_info(*elem).map_or(1, |i| i.width);
+                            let o = poff(idx, range.left, range.right, i64::from(ew));
+                            l.off = l.off.add(o);
+                            l.w = ew;
+                            l.pty = Pty::T(*elem);
+                        }
+                        Type::Bits { .. } => {
+                            l.off = l.off.add(idx);
+                            l.w = 1;
+                            l.pty = Pty::Raw;
+                        }
+                        Type::Enum { .. } => {
+                            l.off = l.off.add(idx);
+                            l.w = 1;
+                            l.pty = Pty::Raw;
+                        }
+                        other => return unsup(format!("index into {other:?}")),
+                    },
+                }
+                l
+            }
+            Place::Slice(b, i, w, _) => {
+                let mut l = self.resolve(b)?;
+                let idx = self.index_of(*i)?;
+                l.off = l.off.add(idx);
+                l.w = *w;
+                l.pty = Pty::Raw;
+                l
+            }
+            Place::Field(b, k) => {
+                let mut l = self.resolve(b)?;
+                let Pty::T(t) = l.pty else {
+                    return unsup("field of an untyped place");
+                };
+                match types.get(t) {
+                    Type::Bits {
+                        view: Some(PackedView::Struct(fs) | PackedView::Union(fs)),
+                        ..
+                    } => {
+                        let f = &fs[*k as usize];
+                        let w = types.bits_info(f.ty).map_or(1, |i| i.width);
+                        l.off = l.off.add(Off::Const(i64::from(f.lsb)));
+                        l.w = w;
+                        l.pty = Pty::T(f.ty);
+                    }
+                    other => return unsup(format!("field of {other:?}")),
+                }
+                l
+            }
+            other => return unsup(format!("place {other:?} in the static path")),
+        })
+    }
+
+    fn var_loc(&self, def: DefId, st: &str, v: VarId) -> Res<Loc> {
+        let var = &self.d.defs[def].vars[v];
+        if let Some(c) = param_value(self.d, def, v) {
+            let (w, _) = w_of(self.d, var.ty)?;
+            return Ok(Loc {
+                root: Root::Const(c),
+                root_w: w,
+                off: Off::Const(0),
+                w,
+                pty: Pty::T(var.ty),
+            });
+        }
+        let Some(w) = nat_width(self.d, def, v) else {
+            return unsup(format!(
+                "variable `{}` is not a native field",
+                var.name.as_str()
+            ));
+        };
+        Ok(Loc {
+            root: Root::Field(st.to_string(), v.index(), def),
+            root_w: w,
+            off: Off::Const(0),
+            w,
+            pty: Pty::T(var.ty),
+        })
+    }
+
+    /// Index operand as an offset (a constant when known).
+    fn index_of(&mut self, v: ValueId) -> Res<Off> {
+        let (w, signed) = self.vw(v)?;
+        if let Some((c, _)) = self.consts.get(&v) {
+            let x = if signed {
+                let s = 128 - w;
+                (((*c << s) as i128) >> s) as i64
+            } else {
+                match i64::try_from(*c) {
+                    Ok(x) => x,
+                    Err(_) => return Ok(Off::Never),
+                }
+            };
+            return Ok(Off::Const(x));
+        }
+        let n = Self::vn(v);
+        Ok(Off::Dyn(if signed {
+            if w <= 64 {
+                format!("Some({} as i64)", sx(&n, w, 64))
+            } else {
+                format!("i64::try_from({}).ok()", sx(&n, w, 128))
+            }
+        } else if w <= 63 {
+            format!("Some({n} as i64)")
+        } else {
+            format!("i64::try_from({n}).ok()")
+        }))
+    }
+
+    /// Expression (type for `l.w`) reading the selected bits; out-of-range bits read 0.
+    fn sel_expr(&self, base: &str, root_w: u32, off: &Off, w: u32) -> String {
+        match off {
+            Off::Never => format!("0{}", ty(w)),
+            Off::Const(l) => {
+                if *l >= 0 && (*l as u64) + u64::from(w) <= u64::from(root_w) {
+                    if *l == 0 && w == root_w {
+                        return base.to_string();
+                    }
+                    let sh = if *l == 0 {
+                        base.to_string()
+                    } else {
+                        format!("(({base}) >> {l})")
+                    };
+                    conv(&sh, root_w, w)
+                } else {
+                    format!("(selb({base} as u128, {root_w}, {l}, {w}) as {})", ty(w))
+                }
+            }
+            Off::Dyn(e) => format!(
+                "(match {e} {{ Some(lb) => selb({base} as u128, {root_w}, lb, {w}) as {}, None => 0 }})",
+                ty(w)
+            ),
+        }
+    }
+
+    fn root_expr(&self, r: &Root, shadow: bool) -> String {
+        match r {
+            Root::Field(p, v, _) => {
+                if shadow {
+                    format!("{p}.n{v}")
+                } else {
+                    format!("{p}.v{v}")
+                }
+            }
+            Root::Local(n) => n.clone(),
+            Root::Const(c) => lit(*c, 128),
+        }
+    }
+
+    fn read_place(&mut self, p: &Place, vw: u32) -> Res<String> {
+        let l = self.resolve(p)?;
+        if let Root::Field(pre, v, o) = &l.root {
+            self.rd.push((pre.clone(), *v, *o));
+        }
+        let base = match &l.root {
+            Root::Const(c) => lit(*c, l.root_w),
+            r => self.root_expr(r, false),
+        };
+        let e = self.sel_expr(&base, l.root_w, &l.off, l.w);
+        Ok(conv(&e, l.w, vw))
+    }
+
+    /// Statement storing `val` (an expression of width `vw`) into the place.
+    fn store(&mut self, p: &Place, val: &str, vw: u32, nba: bool) -> Res<String> {
+        let l = self.resolve(p)?;
+        if matches!(l.root, Root::Const(_)) {
+            return unsup("write to a parameter");
+        }
+        if nba && matches!(l.root, Root::Local(_)) {
+            return unsup("non-blocking write to a local");
+        }
+        if let Root::Field(pre, v, o) = &l.root {
+            self.wr
+                .push((pre.clone(), *v, *o, nba, self.multi || l.w != l.root_w));
+        }
+        let x = self.root_expr(&l.root, nba);
+        let rw = l.root_w;
+        let nv = conv(val, vw, l.w);
+        let mut after = String::new();
+        if let Some(cfg) = &self.proc
+            && let Root::Field(pre, v, _) = &l.root
+        {
+            if nba || *pre != self.st {
+                return unsup("non-blocking or child-instance write by a dynamic process");
+            }
+            let _ = writeln!(
+                after,
+                "if k.watched({v}) {{ k.notify({v}, &bv({rw}, {x} as u128)); }}"
+            );
+            if cfg.dirty.contains(v) {
+                after.push_str("k.static_dirty = true;\n");
+            }
+        }
+        let stmt = match &l.off {
+            Off::Never => String::new(),
+            Off::Const(o) if *o == 0 && l.w == rw => format!("{x} = {nv};\n"),
+            Off::Const(o) if *o >= 0 && (*o as u64) + u64::from(l.w) <= u64::from(rw) => {
+                let m = mask_u128(!0, l.w) << o;
+                format!(
+                    "{x} = ({x} & !{}) | (({nv} as {}) << {o});\n",
+                    lit(m, rw),
+                    ty(rw)
+                )
+            }
+            Off::Const(o) => format!(
+                "{x} = setb({x} as u128, {rw}, {o}, {}, {nv} as u128) as {};\n",
+                l.w,
+                ty(rw)
+            ),
+            Off::Dyn(e) => format!(
+                "if let Some(lb) = {e} {{ {x} = setb({x} as u128, {rw}, lb, {}, {nv} as u128) as {}; }}\n",
+                l.w,
+                ty(rw)
+            ),
+        };
+        Ok(format!("{stmt}{after}"))
+    }
+
+    fn set(&mut self, v: ValueId, e: &str) {
+        let t = ty(self.vw(v).map_or(64, |x| x.0));
+        if self.multi {
+            let _ = writeln!(self.out, "{} = {e};", Self::vn(v));
+        } else {
+            let _ = writeln!(self.out, "let {}: {t} = {e};", Self::vn(v));
+        }
+    }
+
+    fn emit_op(&mut self, vid: ValueId, vd: &ValueDef) -> Res<()> {
+        match &vd.op {
+            Op::Const(Const::Bits(b)) => {
+                let (w, _) = w_of(self.d, vd.ty)?;
+                if b.unknown.iter().any(|u| *u != 0) {
+                    return unsup("constant with unknown bits");
+                }
+                let c = mask_u128(const_u128(&b.value), w);
+                self.consts.insert(vid, (c, w));
+                self.set(vid, &lit(c, w));
+            }
+            Op::Read(p) => {
+                let (w, _) = w_of(self.d, vd.ty)?;
+                let e = self.read_place(p, w)?;
+                self.set(vid, &e);
+            }
+            Op::Write { place, value, kind } => {
+                let nba = match kind {
+                    WriteKind::Blocking | WriteKind::ProcAssign => false,
+                    WriteKind::NonBlocking { delay: None } => true,
+                    _ => return unsup("delayed non-blocking write, force or deassign"),
+                };
+                let (vw, _) = self.vw(*value)?;
+                let s = self.store(place, &Self::vn(*value), vw, nba)?;
+                self.out.push_str(&s);
+            }
+            Op::Un(op, a) => {
+                use carc_ir::UnOp as U;
+                let (w, _) = w_of(self.d, vd.ty)?;
+                let (wa, _) = self.vw(*a)?;
+                let x = Self::vn(*a);
+                let full = mask_u128(!0, wa);
+                let (e, ew) = match op {
+                    U::Neg => (masked(&format!("{x}.wrapping_neg()"), wa), wa),
+                    U::Not => (masked(&format!("!{x}"), wa), wa),
+                    U::RedAnd => (format!("(({x} == {}) as u8)", lit(full, wa)), 1),
+                    U::RedOr => (format!("(({x} != 0) as u8)"), 1),
+                    U::RedXor => (format!("((({x}).count_ones() & 1) as u8)"), 1),
+                    U::RedNand => (format!("(({x} != {}) as u8)", lit(full, wa)), 1),
+                    U::RedNor => (format!("(({x} == 0) as u8)"), 1),
+                    U::RedXnor => (format!("((({x}).count_ones() & 1 == 0) as u8)"), 1),
+                    U::LogNot => (format!("(({x} == 0) as u8)"), 1),
+                };
+                self.set(vid, &conv(&e, ew, w));
+            }
+            Op::Bin(op, a, b) => self.emit_bin(vid, vd, *op, *a, *b)?,
+            Op::Concat(vs) => {
+                let (w, _) = w_of(self.d, vd.ty)?;
+                let mut tot = 0u32;
+                let mut ws = Vec::new();
+                for v in vs {
+                    let (x, _) = self.vw(*v)?;
+                    ws.push(x);
+                    tot += x;
+                }
+                if tot == 0 || tot > 128 {
+                    return unsup("concatenation wider than 128 bits");
+                }
+                let mut parts = Vec::new();
+                let mut sh = tot;
+                for (v, x) in vs.iter().zip(&ws) {
+                    sh -= x;
+                    parts.push(format!("(({} as {}) << {sh})", Self::vn(*v), ty(tot)));
+                }
+                let e = if parts.is_empty() {
+                    "0".to_string()
+                } else {
+                    parts.join(" | ")
+                };
+                self.set(vid, &conv(&format!("({e})"), tot, w));
+            }
+            Op::Replicate(a, n) => {
+                let (w, _) = w_of(self.d, vd.ty)?;
+                let (wa, _) = self.vw(*a)?;
+                let tot = wa * *n;
+                if tot == 0 || tot > 128 {
+                    return unsup("replication wider than 128 bits");
+                }
+                let parts: Vec<String> = (0..*n)
+                    .map(|i| format!("(({} as {}) << {})", Self::vn(*a), ty(tot), i * wa))
+                    .collect();
+                self.set(vid, &conv(&format!("({})", parts.join(" | ")), tot, w));
+            }
+            Op::Extract { value, lsb, width } => {
+                let (w, _) = w_of(self.d, vd.ty)?;
+                let (wv, _) = self.vw(*value)?;
+                let off = self.index_of(*lsb)?;
+                let e = self.sel_expr(&Self::vn(*value), wv, &off, *width);
+                self.set(vid, &conv(&e, *width, w));
+            }
+            Op::ZExt(a) | Op::Trunc(a) | Op::Cast(a) => {
+                let (w, _) = w_of(self.d, vd.ty)?;
+                let (wa, _) = self.vw(*a)?;
+                self.set(vid, &conv(&Self::vn(*a), wa, w));
+            }
+            Op::SExt(a) => {
+                let (w, _) = w_of(self.d, vd.ty)?;
+                let (wa, _) = self.vw(*a)?;
+                if w <= wa {
+                    self.set(vid, &conv(&Self::vn(*a), wa, w));
+                } else {
+                    let m = w.max(wa);
+                    let s = sx(&Self::vn(*a), wa, m);
+                    self.set(vid, &masked(&format!("({s} as {})", ty(w)), w));
+                }
+            }
+            Op::Mux(c, a, b) => {
+                let (w, _) = w_of(self.d, vd.ty)?;
+                let (wc, _) = self.vw(*c)?;
+                let (wa, _) = self.vw(*a)?;
+                let (wb, _) = self.vw(*b)?;
+                let _ = wc;
+                self.set(
+                    vid,
+                    &format!(
+                        "(if {} != 0 {{ {} }} else {{ {} }})",
+                        Self::vn(*c),
+                        conv(&Self::vn(*a), wa, w),
+                        conv(&Self::vn(*b), wb, w)
+                    ),
+                );
+            }
+            Op::SysCall(f, args) if self.proc.is_some() => self.emit_sys(vid, vd, f, args)?,
+            other => return unsup(format!("op {other:?} in the static path")),
+        }
+        Ok(())
+    }
+
+    /// System tasks and functions of a dynamic process (the subset with native arguments).
+    fn emit_sys(
+        &mut self,
+        vid: ValueId,
+        vd: &ValueDef,
+        f: &carc_ir::SysFn,
+        args: &[carc_ir::Arg],
+    ) -> Res<()> {
+        use carc_ir::SysFn;
+        let Some(cfg) = &self.proc else {
+            return unsup("system task in the static path");
+        };
+        let (tf, unit, scope) = (cfg.tf.max(1), cfg.unit, format!("{:?}", cfg.scope));
+        let file = self.d.files.file_name(vd.loc).to_string();
+        let line = vd.loc.line as i32;
+        let mut vals = Vec::new();
+        for a in args {
+            match a {
+                carc_ir::Arg::Val(v) => vals.push(*v),
+                carc_ir::Arg::Place(_) => return unsup("place argument of a system task"),
+            }
+        }
+        match f {
+            SysFn::Display { kind, fmt, fd } => {
+                if *fd
+                    || !matches!(
+                        kind,
+                        carc_ir::DisplayKind::Display | carc_ir::DisplayKind::Write
+                    )
+                {
+                    return unsup("$fdisplay, $strobe or $monitor");
+                }
+                let mut parts = Vec::new();
+                for v in &vals {
+                    let (w, signed) = self.vw(*v)?;
+                    parts.push(format!(
+                        "FmtArg {{ value: FmtVal::Bits(&bv({w}, {} as u128)), signed: {signed} }}",
+                        Self::vn(*v)
+                    ));
+                }
+                let nl = if *kind == carc_ir::DisplayKind::Display {
+                    "s.push(b'\\n');"
+                } else {
+                    ""
+                };
+                let _ = writeln!(
+                    self.out,
+                    "{{ let mut s = render(&k.ctx, {fmt:?}, &[{}], {unit}, \"\", {scope}); {nl} k.ctx.print(&s); }}",
+                    parts.join(", ")
+                );
+            }
+            SysFn::Finish { .. } => {
+                let _ = writeln!(self.out, "k.finish({file:?}, {line}, false);");
+            }
+            SysFn::Stop { .. } => {
+                let _ = writeln!(self.out, "k.finish({file:?}, {line}, true);");
+            }
+            SysFn::Time | SysFn::STime => {
+                let (w, _) = w_of(self.d, vd.ty)?;
+                let e = format!("((k.ctx.time + {tf}u64 / 2) / {tf}u64)");
+                self.set(vid, &conv(&e, 64, w));
+            }
+            SysFn::Random | SysFn::Urandom => {
+                let (w, _) = w_of(self.d, vd.ty)?;
+                self.set(vid, &conv("u64::from(k.ctx.random_i())", 64, w));
+            }
+            SysFn::Ignored(_) => {}
+            other => return unsup(format!("system task {other:?} in a native process")),
+        }
+        Ok(())
+    }
+
+    fn emit_bin(
+        &mut self,
+        vid: ValueId,
+        vd: &ValueDef,
+        op: carc_ir::BinOp,
+        a: ValueId,
+        b: ValueId,
+    ) -> Res<()> {
+        use carc_ir::BinOp as B;
+        let (w, _) = w_of(self.d, vd.ty)?;
+        let (wa, sa) = self.vw(a)?;
+        let (wb, sb) = self.vw(b)?;
+        let (xa, xb) = (Self::vn(a), Self::vn(b));
+        let both = sa && sb;
+        let shift = matches!(op, B::Shl | B::Shr | B::AShr);
+        let logical = matches!(op, B::LogAnd | B::LogOr | B::LogImpl | B::LogEquiv);
+        if matches!(op, B::Pow) {
+            return unsup("power operator in the static path");
+        }
+        if shift {
+            let amount_ok = format!("{xb} < {}", lit(u128::from(wa), wb));
+            let (e, ew) = match op {
+                B::Shl => (
+                    format!(
+                        "(if {amount_ok} {{ {} }} else {{ 0 }})",
+                        masked(&format!("({xa} << ({xb} as u32))"), wa)
+                    ),
+                    wa,
+                ),
+                B::Shr => (
+                    format!("(if {amount_ok} {{ {xa} >> ({xb} as u32) }} else {{ 0 }})"),
+                    wa,
+                ),
+                _ => {
+                    if sa {
+                        let dom = if wa <= 64 { 64 } else { 128 };
+                        let s = sx(&xa, wa, wa);
+                        let amt = format!(
+                            "(if {xb} < {} {{ {xb} as u32 }} else {{ {} }})",
+                            lit(u128::from(wa - 1), wb),
+                            wa - 1
+                        );
+                        let _ = dom;
+                        (masked(&format!("(({s} >> {amt}) as {})", ty(wa)), wa), wa)
+                    } else {
+                        (
+                            format!("(if {amount_ok} {{ {xa} >> ({xb} as u32) }} else {{ 0 }})"),
+                            wa,
+                        )
+                    }
+                }
+            };
+            self.set(vid, &conv(&e, ew, w));
+            return Ok(());
+        }
+        if logical {
+            let (ta, tb) = (format!("({xa} != 0)"), format!("({xb} != 0)"));
+            let e = match op {
+                B::LogAnd => format!("({ta} && {tb})"),
+                B::LogOr => format!("({ta} || {tb})"),
+                B::LogImpl => format!("(!{ta} || {tb})"),
+                _ => format!("({ta} == {tb})"),
+            };
+            self.set(vid, &conv(&format!("({e} as u8)"), 1, w));
+            return Ok(());
+        }
+        // Extend both operands to m.
+        let m = wa.max(wb);
+        let ext = |x: &str, wx: u32, sgn: bool| -> String {
+            if wx == m {
+                x.to_string()
+            } else if sgn && both {
+                masked(&format!("({} as {})", sx(x, wx, m), ty(m)), m)
+            } else {
+                conv(x, wx, m)
+            }
+        };
+        let (ea, eb) = (ext(&xa, wa, sa), ext(&xb, wb, sb));
+        let sgn = |x: &str, wx: u32| sx(&ext(x, wx, true), m, m);
+        let (e, ew) = match op {
+            B::Add => (masked(&format!("{ea}.wrapping_add({eb})"), m), m),
+            B::Sub => (masked(&format!("{ea}.wrapping_sub({eb})"), m), m),
+            B::Mul => (masked(&format!("{ea}.wrapping_mul({eb})"), m), m),
+            B::Div | B::Mod => {
+                let (uop, sop) = if matches!(op, B::Div) {
+                    ("/", "wrapping_div")
+                } else {
+                    ("%", "wrapping_rem")
+                };
+                if both {
+                    (
+                        masked(
+                            &format!(
+                                "(if {eb} == 0 {{ 0 }} else {{ ({}.{sop}({}) as {}) }})",
+                                sgn(&xa, wa),
+                                sgn(&xb, wb),
+                                ty(m)
+                            ),
+                            m,
+                        ),
+                        m,
+                    )
+                } else {
+                    (
+                        format!("(if {eb} == 0 {{ 0 }} else {{ {ea} {uop} {eb} }})"),
+                        m,
+                    )
+                }
+            }
+            B::And => (format!("({ea} & {eb})"), m),
+            B::Or => (format!("({ea} | {eb})"), m),
+            B::Xor => (format!("({ea} ^ {eb})"), m),
+            B::Xnor => (masked(&format!("!({ea} ^ {eb})"), m), m),
+            B::Eq | B::CaseEq | B::WildEq => (format!("(({ea} == {eb}) as u8)"), 1),
+            B::Ne | B::CaseNe | B::WildNe => (format!("(({ea} != {eb}) as u8)"), 1),
+            B::Lt | B::Le | B::Gt | B::Ge => {
+                let c = match op {
+                    B::Lt => "<",
+                    B::Le => "<=",
+                    B::Gt => ">",
+                    _ => ">=",
+                };
+                if both {
+                    (
+                        format!("(({} {c} {}) as u8)", sgn(&xa, wa), sgn(&xb, wb)),
+                        1,
+                    )
+                } else {
+                    (format!("(({ea} {c} {eb}) as u8)"), 1)
+                }
+            }
+            _ => return unsup(format!("binary op {op:?} in the static path")),
+        };
+        self.set(vid, &conv(&e, ew, w));
+        Ok(())
+    }
+
+    fn goto(b: BlockId) -> String {
+        format!("blk = {}; continue 'run;", b.index())
+    }
+
+    fn emit_term(&mut self, blk: &Block, mode: FMode) -> Res<()> {
+        if mode == FMode::Proc {
+            let Some(cfg) = &self.proc else {
+                return unsup("process mode without a configuration");
+            };
+            let (pid, tf) = (cfg.pid, cfg.tf);
+            match &blk.term {
+                Terminator::Delay { amount, resume } => {
+                    let (w, _) = self.vw(*amount)?;
+                    let n = Self::vn(*amount);
+                    let t = if w <= 64 {
+                        format!("({n} as u64).saturating_mul({tf}u64)")
+                    } else {
+                        format!("u64::try_from({n}).unwrap_or(0).saturating_mul({tf}u64)")
+                    };
+                    let sp = self.spill.clone();
+                    let _ = writeln!(
+                        self.out,
+                        "{sp}w.f{pid}.blk = {}; k.delay(tc.tid, {t}); return;",
+                        resume.index()
+                    );
+                    return Ok(());
+                }
+                Terminator::Wait { event, resume } => {
+                    let terms = self.proc_terms(event)?;
+                    let sp = self.spill.clone();
+                    let _ = writeln!(
+                        self.out,
+                        "{{ {terms} {sp}w.f{pid}.blk = {}; k.subscribe(tc.tid, terms); return; }}",
+                        resume.index()
+                    );
+                    return Ok(());
+                }
+                Terminator::Finish(kind) => {
+                    let stop = matches!(kind, carc_ir::FinishKind::Stop(_));
+                    let file = self.d.files.file_name(blk.term_loc).to_string();
+                    let line = blk.term_loc.line as i32;
+                    let _ = writeln!(
+                        self.out,
+                        "k.finish({file:?}, {line}, {stop});\nk.end(tc.tid); return;"
+                    );
+                    return Ok(());
+                }
+                Terminator::Unreachable => {
+                    let file = self.d.files.file_name(blk.term_loc).to_string();
+                    let line = blk.term_loc.line;
+                    let _ = writeln!(
+                        self.out,
+                        "k.fail(format!(\"reached an unreachable terminator at {{}}:{line}\", {file:?})); return;"
+                    );
+                    return Ok(());
+                }
+                _ => {}
+            }
+        }
+        match &blk.term {
+            Terminator::Jump(t) => {
+                let _ = writeln!(self.out, "{}", Self::goto(*t));
+            }
+            Terminator::Branch {
+                cond, then_, else_, ..
+            } => {
+                let _ = writeln!(
+                    self.out,
+                    "blk = if {} != 0 {{ {} }} else {{ {} }}; continue 'run;",
+                    Self::vn(*cond),
+                    then_.index(),
+                    else_.index()
+                );
+            }
+            Terminator::Switch {
+                value,
+                cases,
+                default,
+                mode: cm,
+                check,
+            } => {
+                if *cm != CaseMode::Case {
+                    return unsup("casez/casex/inside in the static path");
+                }
+                if matches!(check, UniqPrio::Unique | UniqPrio::Priority) {
+                    return unsup("unique/priority case in the static path");
+                }
+                let (wv, _) = self.vw(*value)?;
+                let mut s = String::from("blk = ");
+                for (label, target) in cases {
+                    let mut conds = Vec::new();
+                    for it in &label.items {
+                        let CaseItem::Value(i) = it else {
+                            return unsup("range case item");
+                        };
+                        let (wi, _) = self.vw(*i)?;
+                        let m = wv.max(wi);
+                        conds.push(format!(
+                            "{} == {}",
+                            conv(&Self::vn(*value), wv, m),
+                            conv(&Self::vn(*i), wi, m)
+                        ));
+                    }
+                    let cond = if conds.is_empty() {
+                        "false".to_string()
+                    } else {
+                        conds.join(" || ")
+                    };
+                    let _ = write!(s, "if {cond} {{ {} }} else ", target.index());
+                }
+                let _ = writeln!(s, "{{ {} }}; continue 'run;", default.index());
+                self.out.push_str(&s);
+            }
+            Terminator::Return(v) => match (mode, v) {
+                (FMode::Proc, _) => self.out.push_str("break 'run;\n"),
+                (FMode::Unit, _) => self.out.push_str("return;\n"),
+                (FMode::Value, Some(v)) => {
+                    let _ = writeln!(self.out, "return {};", Self::vn(*v));
+                }
+                (FMode::Value, None) => return unsup("initialiser without a value"),
+            },
+            // A wait reached after the entry means the unit's iteration is over.
+            Terminator::Wait { .. } => match mode {
+                FMode::Unit => self.out.push_str("return;\n"),
+                FMode::Value => return unsup("event control in an initialiser"),
+                FMode::Proc => unreachable!("handled below"),
+            },
+            Terminator::Unreachable => self.out.push_str("unreachable!();\n"),
+            other => return unsup(format!("terminator {other:?} in the static path")),
+        }
+        Ok(())
+    }
+
+    /// The whole function text for `name`; `ret` is the Rust return type of a value function.
+    pub fn function(self, name: &str, mode: FMode, ret_w: Option<u32>) -> Res<(String, usize)> {
+        let (t, n, _, _) = self.function_io(name, mode, ret_w)?;
+        Ok((t, n))
+    }
+
+    /// As [`Fast::function`], also returning the native variables read and written.
+    #[allow(clippy::type_complexity)]
+    pub fn function_io(
+        mut self,
+        name: &str,
+        mode: FMode,
+        ret_w: Option<u32>,
+    ) -> Res<(
+        String,
+        usize,
+        Vec<(String, usize, DefId)>,
+        Vec<(String, usize, DefId, bool, bool)>,
+    )> {
+        let body = self.body;
+        let multi = self.multi;
+        let mut ops = 0usize;
+        // Entry: skip a pure leading wait (the single entry event control of a clocked unit).
+        let entry = {
+            let b = &body.blocks[body.entry];
+            match (&b.term, b.ops.is_empty(), mode) {
+                (Terminator::Wait { resume, .. }, true, FMode::Unit) => *resume,
+                _ => body.entry,
+            }
+        };
+        let mut text = String::new();
+        let rty = ret_w.map_or(String::new(), |w| format!(" -> {}", ty(w)));
+        let _ = writeln!(
+            text,
+            "#[inline(never)]\nfn {name}({}: &mut D{}){rty} {{",
+            self.st,
+            self.def.index()
+        );
+        for (id, l) in body.locals.iter_enumerated() {
+            let (w, _) = w_of(self.d, l.ty)?;
+            let _ = writeln!(text, "let mut l{}: {} = 0;", id.index(), ty(w));
+        }
+        if self.multi {
+            for (id, vd) in body.values.iter_enumerated() {
+                if matches!(vd.op, Op::Write { .. }) {
+                    continue;
+                }
+                let (w, _) = w_of(self.d, vd.ty)?;
+                let _ = writeln!(text, "let mut v{}: {} = 0;", id.index(), ty(w));
+            }
+            let _ = writeln!(
+                text,
+                "let mut blk: usize = {};\n'run: loop {{ match blk {{",
+                entry.index()
+            );
+            for (bid, blk) in body.blocks.iter_enumerated() {
+                let _ = writeln!(self.out, "{} => {{", bid.index());
+                for v in &blk.ops {
+                    self.emit_op(*v, &body.values[*v])?;
+                    ops += 1;
+                }
+                self.emit_term(blk, mode)?;
+                self.out.push_str("}\n");
+            }
+            self.out.push_str("_ => unreachable!(),\n} }\n");
+        } else {
+            let blk = &body.blocks[entry];
+            for v in &blk.ops {
+                self.emit_op(*v, &body.values[*v])?;
+                ops += 1;
+            }
+            self.emit_term(blk, mode)?;
+        }
+        text.push_str(&self.out);
+        text.push_str("}\n\n");
+        // Small units are inlined into their callers (the per-call overhead dominates them);
+        // large ones stay separate functions so no single function grows past a few thousand ops.
+        if ops <= INLINE_OPS && !multi {
+            text = text.replacen("#[inline(never)]", "#[inline]", 1);
+        }
+        Ok((text, ops, self.rd, self.wr))
+    }
+
+    /// `let mut terms` for an event expression over top-level native variables.
+    fn proc_terms(&mut self, ev: &carc_ir::EventExpr) -> Res<String> {
+        use carc_ir::Edge;
+        let mut s = String::from("let mut terms: Vec<Term> = Vec::new();\n");
+        for t in &ev.terms {
+            if t.iff.is_some() {
+                return unsup("event control with an iff guard");
+            }
+            let edge = match t.edge {
+                Edge::Change => "KEdge::Change",
+                Edge::Pos => "KEdge::Pos",
+                Edge::Neg => "KEdge::Neg",
+                Edge::Event => return unsup("named event control"),
+            };
+            let l = self.resolve(&t.place)?;
+            let Root::Field(pre, v, _) = &l.root else {
+                return unsup("event control on a non-variable");
+            };
+            if *pre != self.st {
+                return unsup("event control on a child-instance variable");
+            }
+            let cell = format!(
+                "bv({}, {} as u128)",
+                l.root_w,
+                self.root_expr(&l.root, false)
+            );
+            match l.off {
+                Off::Const(0) if l.w == l.root_w => {
+                    let _ = writeln!(s, "terms.push(term_cell({v}, {edge}, &{cell}));");
+                }
+                Off::Const(o) => {
+                    let _ = writeln!(
+                        s,
+                        "terms.push(term_bits({v}, {edge}, &{cell}, {o}, {}));",
+                        l.w
+                    );
+                }
+                _ => return unsup("event control on a dynamic bit select"),
+            }
+        }
+        Ok(s)
+    }
+
+    /// A dynamic process: `(frame struct and impl, function text, ops)`.
+    pub fn proc_function(mut self, cfg: ProcCfg) -> Res<(String, String, usize)> {
+        let body = self.body;
+        let pid = cfg.pid;
+        self.multi = true;
+        // Values used outside their defining block, and all locals, live in the frame.
+        let mut def_blk: HashMap<ValueId, BlockId> = HashMap::new();
+        for (bid, b) in body.blocks.iter_enumerated() {
+            for v in &b.ops {
+                def_blk.insert(*v, bid);
+            }
+        }
+        let mut spilled: BTreeSet<usize> = BTreeSet::new();
+        for (bid, b) in body.blocks.iter_enumerated() {
+            let mut visit = |u: ValueId| {
+                if def_blk.get(&u).is_some_and(|d| *d != bid) {
+                    spilled.insert(u.index());
+                }
+            };
+            for v in &b.ops {
+                body.values[*v].op.operands(&mut visit);
+            }
+            b.term.operands(&mut visit);
+        }
+        let mut fields: Vec<(String, &'static str)> = Vec::new();
+        for (id, l) in body.locals.iter_enumerated() {
+            let (w, _) = w_of(self.d, l.ty)?;
+            fields.push((format!("l{}", id.index()), ty(w)));
+        }
+        for i in &spilled {
+            let vd = &body.values[ValueId::new(*i)];
+            let (w, _) = w_of(self.d, vd.ty)?;
+            fields.push((format!("v{i}"), ty(w)));
+        }
+        self.spill = fields
+            .iter()
+            .map(|(n, _)| format!("w.f{pid}.{n} = {n}; "))
+            .collect();
+        self.proc = Some(cfg);
+        let mut text = format!(
+            "fn p{pid}(w: &mut World, k: &mut Kernel<World>, tc: Tc) {{\nlet mut blk: usize = w.f{pid}.blk;\n"
+        );
+        for (n, _) in &fields {
+            let _ = writeln!(text, "let mut {n} = w.f{pid}.{n};");
+        }
+        for (id, vd) in body.values.iter_enumerated() {
+            if matches!(vd.op, Op::Write { .. }) || spilled.contains(&id.index()) {
+                continue;
+            }
+            let Ok((w, _)) = w_of(self.d, vd.ty) else {
+                // Void-typed (system tasks): no storage.
+                if self.d.types.bits_info(vd.ty).is_none() && matches!(vd.op, Op::SysCall(..)) {
+                    continue;
+                }
+                return unsup("non-native value in a dynamic process");
+            };
+            let _ = writeln!(text, "let mut v{}: {} = 0;", id.index(), ty(w));
+        }
+        text.push_str("'run: loop { match blk {\n");
+        let mut ops = 0usize;
+        for (bid, blk) in body.blocks.iter_enumerated() {
+            let _ = writeln!(self.out, "{} => {{", bid.index());
+            for v in &blk.ops {
+                self.emit_op(*v, &body.values[*v])?;
+                ops += 1;
+            }
+            self.emit_term(blk, FMode::Proc)?;
+            self.out.push_str("}\n");
+        }
+        self.out.push_str("_ => unreachable!(),\n} }\n");
+        text.push_str(&self.out);
+        let cfg = self.proc.take().unwrap_or_else(|| unreachable!());
+        let _ = writeln!(text, "w.f{pid} = F{pid}::new();\n{}\n}}\n", cfg.completion);
+        let mut fr = format!("pub struct F{pid} {{\n    pub blk: usize,\n");
+        let mut fi = format!(
+            "impl F{pid} {{\n    pub fn new() -> Self {{\n        F{pid} {{\n            blk: {},\n",
+            body.entry.index()
+        );
+        for (n, t) in &fields {
+            let _ = writeln!(fr, "    pub {n}: {t},");
+            let _ = writeln!(fi, "            {n}: 0,");
+        }
+        fr.push_str("}\n");
+        fi.push_str("        }\n    }\n}\n");
+        Ok((format!("{fr}{fi}"), text, ops))
+    }
+
+    /// Expression reading a trigger place (width of the place's selection) and that width.
+    pub fn trigger_read(&mut self, p: &Place) -> Res<(String, u32)> {
+        let l = self.resolve(p)?;
+        let base = match &l.root {
+            Root::Const(_) => return unsup("trigger on a parameter"),
+            r => self.root_expr(r, false),
+        };
+        Ok((self.sel_expr(&base, l.root_w, &l.off, l.w), l.w))
+    }
+}
+
+/// `poff` with a possibly constant index.
+fn poff(idx: Off, left: i32, right: i32, ew: i64) -> Off {
+    match idx {
+        Off::Never => Off::Never,
+        Off::Const(i) => {
+            let (lo, hi, desc) = if left >= right {
+                (i64::from(right), i64::from(left), true)
+            } else {
+                (i64::from(left), i64::from(right), false)
+            };
+            if i < lo || i > hi {
+                return Off::Never;
+            }
+            Off::Const((if desc { i - lo } else { hi - i }) * ew)
+        }
+        Off::Dyn(e) => Off::Dyn(format!("ops::poff({e}, {left}, {right}, {ew})")),
+    }
+}
+
+/// Helpers every generated crate includes.
+pub(crate) const PRELUDE: &str = r#"
+#[inline(always)]
+fn selb(v: u128, wv: u32, l: i64, w: u32) -> u128 {
+    // Bits [l +: w] of a wv-bit canonical value; bits outside read 0.
+    if l >= 0 {
+        if l >= i64::from(wv) || l >= 128 {
+            return 0;
+        }
+        let m = if w >= 128 { !0u128 } else { (1u128 << w) - 1 };
+        return (v >> l) & m;
+    }
+    let mut r = 0u128;
+    for i in 0..w.min(128) {
+        let p = l + i64::from(i);
+        if p >= 0 && p < i64::from(wv) {
+            r |= ((v >> p) & 1) << i;
+        }
+    }
+    r
+}
+#[inline(always)]
+fn setb(v: u128, wv: u32, l: i64, w: u32, val: u128) -> u128 {
+    // v with bits [l +: w] replaced by val; bits outside the vector are ignored.
+    let mut r = v;
+    for i in 0..w {
+        let p = l + i64::from(i);
+        if p >= 0 && p < i64::from(wv) {
+            let b = (val >> i) & 1;
+            r = (r & !(1u128 << p)) | (b << p);
+        }
+    }
+    r
+}
+#[inline(always)]
+fn bv(w: u32, v: u128) -> BitVec {
+    if w <= 64 {
+        BitVec::from_u64(w, v as u64)
+    } else {
+        BitVec::from_planes(w, &[v as u64, (v >> 64) as u64], &[0, 0])
+    }
+}
+#[inline(always)]
+fn ub(b: &BitVec) -> u128 {
+    let p = b.val_plane();
+    let mut r = u128::from(p[0]);
+    if p.len() > 1 {
+        r |= u128::from(p[1]) << 64;
+    }
+    r
+}
+"#;

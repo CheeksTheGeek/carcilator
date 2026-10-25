@@ -18,15 +18,34 @@ pub fn run_generated(d: &Design, name: &str) -> (i32, String) {
     native_run::run(d, name)
 }
 
+/// Units the static `eval` of the most recent `run_generated` on this thread ran (0: the whole
+/// design went through the event kernel).
+pub fn last_static_units() -> usize {
+    native_run::LAST_STATIC.with(|c| c.get())
+}
+
+/// Like [`run_generated`], with a Rust testbench (`fn testbench(top: &mut V<top>) -> i32`).
+pub fn run_generated_tb(d: &Design, name: &str, testbench: &str) -> (i32, String) {
+    native_run::run_tb(d, name, Some(testbench))
+}
+
 mod native_run {
     use carc_ir::Design;
     use std::sync::Mutex;
+
+    thread_local! {
+        pub static LAST_STATIC: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
 
     /// Designs the native generator rejects on purpose (milestone 1), each run by the hybrid
     /// instead: `hier`/`pipeline3` need hierarchy (stage 3), `fork_join` needs fork.
     const EXPECTED_FALLBACK: &[&str] = &["hier", "pipeline3", "fork_join"];
 
     pub fn run(d: &Design, name: &str) -> (i32, String) {
+        run_tb(d, name, None)
+    }
+
+    pub fn run_tb(d: &Design, name: &str, testbench: Option<&str>) -> (i32, String) {
         static CARGO: Mutex<()> = Mutex::new(());
         let bin = std::env::current_exe()
             .ok()
@@ -51,6 +70,7 @@ mod native_run {
             .collect();
         let opts = carc_codegen_native::GenOptions {
             crate_prefix: prefix,
+            testbench: testbench.map(str::to_string),
             ..Default::default()
         };
         let exe = {
@@ -65,6 +85,7 @@ mod native_run {
                 }
                 Err(e) => panic!("{name}: {e}"),
             };
+            LAST_STATIC.with(|c| c.set(rep.static_units));
             carc_codegen_native::build(&rep, &target).unwrap_or_else(|e| panic!("{name}: {e}"))
         };
         let out = std::process::Command::new(&exe)

@@ -189,3 +189,20 @@
 | One crate per design | n/a (one C++ unit per module) | milestone 1: one generated crate for the single Definition; group crates and per-Definition incremental builds are not done | see the lane report |
 | Static-lifetime functions | per-function static storage | locals of a static function live in the world and are moved out for the call | a recursive static function would see fresh locals (not detected; automatic functions are exact) |
 | Place arguments to calls (`ref`/`output`/`inout`) | by reference | copy-in and copy-out like the interpreter, but an unresolvable (out-of-range) place argument reads as unknown instead of leaving the parameter at its default | out-of-range place arguments only |
+
+## Static partition (carc-codegen-native `stat.rs`/`fast.rs`/`model.rs`, lane v2-fast)
+
+- Within-timestep input pulses are not seen by the static part (inputs are sampled when the
+  dynamic part drains), as in Verilator.
+- Shadow fields for NBAs are copied from the live field only for partial NBA writes; whole-variable
+  NBAs just overwrite (results equal; fewer copies than Verilator's `__Vdly__`).
+- The settle/iteration limit is the schedule's `converge_limit` (10000); Verilator defaults to 100.
+- Combinational entry steps run only when an input they read changed (incremental, Verilator
+  recomputes the `ico` region on any input change).
+- The scheduler's input-combo (`ico`) list can precede a comb output it reads (a unit reading a top
+  input and a clocked/comb-derived value is classed `ico`); the generator merges `ico` and `comb`
+  steps again by write-to-read dependency so they run as one topological order.
+- Copy-only port connections of equal width are aliased: triggers sample the source, identical
+  triggers share one flag, clocked groups with equal trigger sets are merged, and a copy nothing
+  reads is dropped (Verilator achieves the same by inlining modules).
+- `V<top>` exists only for tops whose ports are all two-state and at most 128 bits.

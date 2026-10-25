@@ -1,0 +1,285 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! The static (typed, scheduled) path against the interpreter, with the path asserted taken:
+//! the carc-emit designs with hierarchy, and randomly generated hierarchical clocked/comb designs.
+mod common;
+use common::*;
+use std::fmt::Write as _;
+use std::path::PathBuf;
+
+fn elaborate_file(path: &std::path::Path) -> carc_ir::Design {
+    let opts = carc_options::options::Options::parse(&[
+        "--binary".to_string(),
+        path.display().to_string(),
+    ])
+    .expect("options");
+    let mut diag = carc_util::Diag::new_buffered();
+    let sd = carc_front::compile(&opts, &mut diag).expect("slang design");
+    assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
+    let mut d = carc_elab::elaborate(&sd, &mut diag);
+    assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
+    carc_opt::optimize(&mut d, &carc_opt::Options::default());
+    carc_ir::verify(&d).expect("optimised design verifies");
+    d
+}
+
+fn tmp() -> PathBuf {
+    std::env::var_os("TMPDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("carc-cn-static")
+}
+
+#[test]
+fn emit_hierarchy_designs_run_static() {
+    // `hier.sv` itself has an unpacked array (not emitted statically yet); `hier_noarr.sv` is the
+    // same hierarchy without it.
+    let emit = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../carc-emit/tests/designs");
+    let local = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv");
+    for (name, path, static_expected) in [
+        ("hier_noarr", local.join("hier_noarr.sv"), true),
+        ("counter", emit.join("counter.sv"), true),
+        ("fsm", emit.join("fsm.sv"), false),
+        // Testbench-only (tasks, 128-bit, no clocked logic worth scheduling) or an unpacked array.
+        ("alu", emit.join("alu.sv"), false),
+        ("pipeline3", emit.join("pipeline3.sv"), false),
+    ] {
+        let d = elaborate_file(&path);
+        let want = interp(&d);
+        let got = run_generated(&d, name);
+        assert_eq!(want, got, "{name}: native differs from the interpreter");
+        assert_eq!(
+            last_static_units() > 0,
+            static_expected,
+            "{name}: static path taken = {}",
+            last_static_units() > 0
+        );
+    }
+}
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+}
+
+const WIDTHS: [u32; 9] = [1, 3, 8, 13, 16, 32, 33, 64, 100];
+
+/// A random expression of width `w` over `sigs` (name, width).
+fn expr(r: &mut Rng, sigs: &[(String, u32)], w: u32, depth: u32) -> String {
+    let leaf = |r: &mut Rng| {
+        if r.below(5) == 0 {
+            format!("{w}'d{}", r.next() % 1000)
+        } else {
+            let (n, _) = &sigs[r.below(sigs.len())];
+            format!("{w}'({n})")
+        }
+    };
+    if depth == 0 {
+        return leaf(r);
+    }
+    let a = expr(r, sigs, w, depth - 1);
+    let b = expr(r, sigs, w, depth - 1);
+    match r.below(14) {
+        0 => format!("({a} + {b})"),
+        1 => format!("({a} - {b})"),
+        2 => format!("({a} * {b})"),
+        3 => format!("({a} & {b})"),
+        4 => format!("({a} | {b})"),
+        5 => format!("({a} ^ {b})"),
+        6 => format!("(~{a})"),
+        7 => format!("({a} << {})", r.below(5)),
+        8 => format!("({a} >> {})", r.below(5)),
+        9 => {
+            let c = expr(r, sigs, w, depth - 1);
+            format!("(({a} < {b}) ? {c} : {a})")
+        }
+        10 => format!("{w}'(({a} == {b}))"),
+        11 => format!("{w}'(^{a})"),
+        12 => {
+            let (n, nw) = &sigs[r.below(sigs.len())];
+            let hi = r.below(*nw as usize);
+            let lo = r.below(hi + 1);
+            format!("{w}'({n}[{hi}:{lo}])")
+        }
+        _ => leaf(r),
+    }
+}
+
+/// One random module family `m<tag>_<k>`; returns its source and the top-level instance text.
+fn family(r: &mut Rng, tag: usize, out: &mut String) -> (String, u32, u32) {
+    let depth = 1 + r.below(3);
+    let mut ow: Vec<u32> = vec![];
+    let mut iws: Vec<u32> = vec![];
+    for k in 0..depth {
+        let w = WIDTHS[r.below(WIDTHS.len())];
+        ow.push(w);
+        let name = format!("m{tag}_{k}");
+        let iw = WIDTHS[r.below(WIDTHS.len())];
+        iws.push(iw);
+        let mut sigs: Vec<(String, u32)> = vec![("a".into(), iw), ("b".into(), w)];
+        let mut body = String::new();
+        let nreg = 1 + r.below(3);
+        for i in 0..nreg {
+            let rw = WIDTHS[r.below(WIDTHS.len())];
+            let _ = writeln!(body, "  logic [{}:0] r{i} = {rw}'d{};", rw - 1, i + 1);
+            sigs.push((format!("r{i}"), rw));
+        }
+        let ncomb = r.below(3);
+        let mut comb = vec![];
+        for i in 0..ncomb {
+            let cw = WIDTHS[r.below(WIDTHS.len())];
+            let _ = writeln!(body, "  logic [{}:0] c{i};", cw - 1);
+            comb.push((format!("c{i}"), cw, sigs.clone()));
+            sigs.push((format!("c{i}"), cw));
+        }
+        // comb assigns may read only earlier signals (no loops)
+        for (n, cw, vis) in &comb {
+            let e = expr(r, vis, *cw, 2);
+            let _ = writeln!(body, "  assign {n} = {e};");
+        }
+        if k > 0 {
+            let cw = ow[k - 1];
+            let _ = writeln!(body, "  logic [{}:0] cy;", cw - 1);
+            let ce = expr(r, &sigs, iws[k - 1], 1);
+            let _ = writeln!(
+                body,
+                "  m{tag}_{} u(.clk(clk), .a({ce}), .b({cw}'({})), .y(cy));",
+                k - 1,
+                sigs[r.below(sigs.len())].0
+            );
+            sigs.push(("cy".into(), cw));
+        }
+        for i in 0..nreg {
+            let rw = sigs.iter().find(|(n, _)| *n == format!("r{i}")).unwrap().1;
+            let e = expr(r, &sigs, rw, 2);
+            if r.below(4) == 0 {
+                let c = expr(r, &sigs, 1, 1);
+                let _ = writeln!(body, "  always_ff @(posedge clk) if ({c}) r{i} <= {e};");
+            } else {
+                let _ = writeln!(body, "  always_ff @(posedge clk) r{i} <= {e};");
+            }
+        }
+        let ye = expr(r, &sigs, w, 2);
+        let _ = writeln!(body, "  assign y = {ye};");
+        let _ = writeln!(
+            out,
+            "module {name}(input logic clk, input logic [{}:0] a, input logic [{}:0] b, output logic [{}:0] y);\n{body}endmodule",
+            iw - 1,
+            w - 1,
+            w - 1
+        );
+    }
+    (
+        format!("m{tag}_{}", depth - 1),
+        ow[depth - 1],
+        iws[depth - 1],
+    )
+}
+
+fn random_design(seed: u64, families: usize) -> String {
+    let mut r = Rng(seed.wrapping_mul(0x9E3779B97F4A7C15) | 1);
+    let mut src = String::new();
+    let mut top = String::from("module top;\n  logic clk = 0;\n  logic [63:0] x = 64'h1234;\n");
+    let mut shows = String::new();
+    for t in 0..families {
+        let (m, w, iw) = family(&mut r, t, &mut src);
+        let _ = writeln!(top, "  logic [{}:0] y{t};", w - 1);
+        let _ = writeln!(
+            top,
+            "  {m} i{t}(.clk(clk), .a({iw}'(x)), .b({w}'(x >> {})), .y(y{t}));",
+            r.below(7)
+        );
+        let _ = write!(shows, " $display(\"{t}: %h\", y{t});");
+    }
+    let cycles = 12;
+    let _ = write!(
+        top,
+        "  initial begin\n    repeat ({cycles}) begin\n      #1 clk = 1; #1 clk = 0;\n      x = x * 64'd6364136223846793005 + 64'd1442695040888963407;\n     {shows}\n    end\n    $finish;\n  end\nendmodule\n"
+    );
+    src.push_str(&top);
+    src
+}
+
+#[test]
+fn random_hierarchical_designs_run_static() {
+    let n: u64 = std::env::var("CARC_STATIC_RANDOM")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(30);
+    let per = 10usize; // families per design: n * per hierarchies in all
+    let dir = tmp();
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut static_taken = 0;
+    for seed in 0..n {
+        let src = random_design(seed, per);
+        let path = dir.join(format!("rnd{seed}.sv"));
+        std::fs::write(&path, &src).unwrap();
+        let d = elaborate_file(&path);
+        let want = interp(&d);
+        let got = run_generated(&d, &format!("rnd{seed}"));
+        assert_eq!(
+            want,
+            got,
+            "seed {seed}: native differs from the interpreter ({})",
+            path.display()
+        );
+        assert!(
+            last_static_units() > 0,
+            "seed {seed}: the static path was not taken ({})",
+            path.display()
+        );
+        static_taken += 1;
+    }
+    assert_eq!(static_taken, n);
+    eprintln!("{} hierarchies on the static path", n as usize * per);
+}
+
+/// Port connections that look like copies but are not: a truncating connection (8-bit net to a
+/// 3-bit port, both `u8` natively), an inverted one, a part-select, and a sign-extending one.
+/// None may be aliased; the design must still match the interpreter on the static path.
+#[test]
+fn non_copy_connections_are_not_aliased() {
+    let src = r#"
+module leaf(input logic clk, input logic [2:0] a, input logic [2:0] b, input logic [2:0] c,
+            input logic signed [3:0] d, output logic [7:0] q);
+  logic [7:0] r;
+  always_ff @(posedge clk) r <= r * 8'd5 + {a, b[1:0], c[0], c[1], c[2]} + {{4{d[3]}}, d};
+  assign q = r;
+endmodule
+module top;
+  logic clk = 0;
+  logic [7:0] x = 0;
+  logic signed [2:0] sd = 0;
+  logic [7:0] q;
+  leaf u(.clk(clk), .a(x), .b(~x[2:0]), .c(x[5:3]), .d(sd), .q(q));
+  integer i;
+  always #1 clk = ~clk;
+  initial begin
+    for (i = 0; i < 300; i++) begin
+      @(posedge clk);
+      x = x + 8'd37;
+      sd = sd + 3'sd1;
+      if (i % 50 == 0) $display("%h %h", q, x);
+    end
+    $display("%h", q);
+    $finish;
+  end
+endmodule
+"#;
+    let dir = tmp();
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("noalias.sv");
+    std::fs::write(&path, src).unwrap();
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "noalias");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(last_static_units() > 0, "static path not taken");
+}

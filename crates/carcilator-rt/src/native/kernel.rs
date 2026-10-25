@@ -134,6 +134,8 @@ pub struct Kernel<W> {
     /// Threads.
     pub th: Vec<Thread<W>>,
     waiters: Vec<Option<Waiter>>,
+    /// Vacated `waiters` slots, reused by `subscribe`.
+    free_waiters: Vec<u32>,
     cell_waiters: Vec<Vec<u32>>,
     active: VecDeque<Item<W>>,
     inactive: VecDeque<Item<W>>,
@@ -146,6 +148,12 @@ pub struct Kernel<W> {
     pub max_activations: u64,
     /// Threads of `final` blocks.
     pub finals: Vec<u32>,
+    /// The statically scheduled part of the design (one evaluation of the generated schedule),
+    /// run when the active and inactive regions have drained, before the NBA region (the order
+    /// of `carc-interp`'s scheduled mode, `sched.rs` `pending_static`).
+    pub static_eval: Option<fn(&mut W, &mut Kernel<W>)>,
+    /// Set by dynamic code when it writes something the static part reads.
+    pub static_dirty: bool,
 }
 
 impl<W> Kernel<W> {
@@ -155,6 +163,7 @@ impl<W> Kernel<W> {
             ctx,
             th: Vec::new(),
             waiters: Vec::new(),
+            free_waiters: Vec::new(),
             cell_waiters: (0..ncells).map(|_| Vec::new()).collect(),
             active: VecDeque::new(),
             inactive: VecDeque::new(),
@@ -164,6 +173,8 @@ impl<W> Kernel<W> {
             activations: 0,
             max_activations: 200_000,
             finals: Vec::new(),
+            static_eval: None,
+            static_dirty: false,
         }
     }
 
@@ -207,18 +218,23 @@ impl<W> Kernel<W> {
         let m = &mut self.th[tid as usize];
         m.epoch += 1;
         let epoch = m.epoch;
-        let wid = self.waiters.len() as u32;
+        let wid = self.free_waiters.pop().unwrap_or(self.waiters.len() as u32);
         for t in &terms {
             let l = &mut self.cell_waiters[t.cell as usize];
             if !l.contains(&wid) {
                 l.push(wid);
             }
         }
-        self.waiters.push(Some(Waiter {
+        let wt = Waiter {
             thread: tid,
             epoch,
             terms,
-        }));
+        };
+        if (wid as usize) < self.waiters.len() {
+            self.waiters[wid as usize] = Some(wt);
+        } else {
+            self.waiters.push(Some(wt));
+        }
     }
 
     /// Does anything wait on this cell? (Generated stores skip `notify` when not.)
@@ -229,6 +245,12 @@ impl<W> Kernel<W> {
 
     /// A store changed `cell` (now `now`): wake the threads whose terms fire.
     pub fn notify(&mut self, cell: u32, now: &BitVec) {
+        if self.cell_waiters[cell as usize].len() == 1 {
+            let w = self.cell_waiters[cell as usize][0];
+            self.check_waiter(w, cell, now);
+            self.sweep(cell);
+            return;
+        }
         let mut ids = self.cell_waiters[cell as usize].clone();
         // Resumed coroutines first, in creation order, then the statically triggered
         // `always @(...)` blocks, last-defined first.
@@ -247,6 +269,11 @@ impl<W> Kernel<W> {
         for w in ids {
             self.check_waiter(w, cell, now);
         }
+        self.sweep(cell);
+    }
+
+    /// Drop the ids of vacated waiters from a cell's list and recycle their slots.
+    fn sweep(&mut self, cell: u32) {
         let ws = &self.waiters;
         self.cell_waiters[cell as usize].retain(|w| ws[*w as usize].is_some());
     }
@@ -257,6 +284,7 @@ impl<W> Kernel<W> {
         };
         let m = &self.th[w.thread as usize];
         if !m.alive || m.epoch != w.epoch {
+            self.free_waiters.push(wid);
             return;
         }
         let mut fire = false;
@@ -280,6 +308,7 @@ impl<W> Kernel<W> {
         }
         if fire {
             self.th[w.thread as usize].epoch += 1;
+            self.free_waiters.push(wid);
             self.wake(w.thread);
         } else {
             self.waiters[wid as usize] = Some(w);
@@ -390,6 +419,11 @@ impl<W> Kernel<W> {
             } else if !self.inactive.is_empty() {
                 let q = std::mem::take(&mut self.inactive);
                 self.active.extend(q);
+            } else if self.static_dirty && self.static_eval.is_some() {
+                self.static_dirty = false;
+                if let Some(f) = self.static_eval {
+                    f(w, self);
+                }
             } else if !self.nba.is_empty() {
                 let q = std::mem::take(&mut self.nba);
                 for it in q {
@@ -399,6 +433,13 @@ impl<W> Kernel<W> {
                 return;
             }
         }
+    }
+
+    /// Run the static `eval` (and whatever it wakes) to quiescence once, as a model's `eval()`
+    /// does: the entry point for a design that is entirely static, driven from outside.
+    pub fn eval_static(&mut self, w: &mut W) {
+        self.static_dirty = true;
+        self.settle(w);
     }
 
     /// Run the model to completion (after the generated init code created and woke the threads).

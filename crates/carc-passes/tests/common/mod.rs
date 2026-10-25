@@ -36,6 +36,15 @@ pub fn equiv(
     };
     let mut sctx = Ctx::for_test();
     setup(&mut sctx);
+    let dump_dir = std::env::var("CARC_DUMP_OUT").ok();
+    let run = |ast: &mut Ast, root: NodeId, ctx: &mut Ctx| {
+        run(ast, root, ctx);
+        if let Some(d) = &dump_dir {
+            let _ = std::fs::create_dir_all(d);
+            let txt = ast.dump_tree_file(root, &ctx.diag.files);
+            std::fs::write(format!("{d}/{pass}-{}.tree", case.replace('/', "_")), txt).unwrap();
+        }
+    };
     let sres = check_pass(&before, &after, &strict, &mut sctx, &run);
     let n = match &sres {
         Ok(()) => 0,

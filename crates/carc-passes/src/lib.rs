@@ -14,6 +14,7 @@ pub mod astutil;
 pub mod v3_begin;
 pub mod v3_const;
 pub mod v3_link_level;
+pub mod v3_unknown;
 
 /// Verilator's global state, threaded explicitly through every pass.
 pub struct Ctx {

@@ -15,8 +15,8 @@ use carc_util::{Code, FileLineId, Severity};
 
 use crate::Ctx;
 use crate::astutil::{
-    add_child, child, ftask_ref_inlined_dots, ftask_ref_taskp, new_assign,
-    new_var_ref, prepend_child, set_ftask_ref_inlined_dots, vstring_dot,
+    add_child, child, ftask_ref_inlined_dots, ftask_ref_taskp, new_assign, new_var_ref,
+    prepend_child, set_ftask_ref_inlined_dots, vstring_dot,
 };
 
 /// `BeginState` (V3Begin.cpp:41). `user1` marks changed ftasks/vars.
@@ -622,4 +622,3 @@ pub fn debegin_all(ast: &mut Ast, netlist: NodeId, ctx: &mut Ctx) {
     drop(state);
     ast.do_deletes();
 }
-

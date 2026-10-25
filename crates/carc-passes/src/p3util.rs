@@ -227,3 +227,86 @@ pub fn is_timing_control(ast: &Ast, id: NodeId) -> bool {
         _ => false,
     }
 }
+
+/// `VVarType::isSignal` (V3AstAttr.h:2421).
+pub fn var_type_is_signal(t: carc_ast::VVarType) -> bool {
+    use carc_ast::VVarType as T;
+    [
+        T::WIRE,
+        T::WREAL,
+        T::TRIWIRE,
+        T::TRI0,
+        T::TRI1,
+        T::PORT,
+        T::SUPPLY0,
+        T::SUPPLY1,
+        T::VAR,
+        T::TRIOR,
+        T::TRIAND,
+    ]
+    .contains(&t)
+}
+
+/// `VLifetime::isAutomatic` (V3AstAttr.h:1922).
+pub fn lifetime_is_automatic(l: VLifetime) -> bool {
+    l == VLifetime::AUTOMATIC_EXPLICIT || l == VLifetime::AUTOMATIC_IMPLICIT
+}
+
+/// `AstNode::prettyName(const string&)` (V3Ast.cpp:227).
+pub fn pretty_name(namein: &str) -> String {
+    let b = namein.as_bytes();
+    let mut pretty: Vec<u8> = Vec::with_capacity(b.len());
+    let mut pos = 0;
+    let starts = |p: usize, s: &str| b[p..].starts_with(s.as_bytes());
+    while pos < b.len() {
+        if b[pos] == b'-' && b.get(pos + 1) == Some(&b'>') {
+            pretty.push(b'.');
+            pos += 2;
+            continue;
+        }
+        if b[pos] == b'_' && b.get(pos + 1) == Some(&b'_') {
+            let simple: [(&str, Option<u8>); 4] = [
+                ("__BRA__", Some(b'[')),
+                ("__KET__", Some(b']')),
+                ("__DOT__", Some(b'.')),
+                ("__PVT__", None),
+            ];
+            if let Some((s, c)) = simple.iter().find(|(s, _)| starts(pos, s)) {
+                pretty.extend(c);
+                pos += s.len();
+                continue;
+            }
+            if starts(pos, "__LIB__") {
+                pretty.clear(); // Trim library name before module name
+                pos += 7;
+                continue;
+            }
+            if starts(pos, "__Viftop") {
+                pos += 8;
+                continue;
+            }
+            if starts(pos, "__Vpkg") {
+                pos += 6;
+                continue;
+            }
+            if b.get(pos + 2) == Some(&b'0')
+                && b.get(pos + 3).is_some_and(|c| c.is_ascii_hexdigit())
+                && b.get(pos + 4).is_some_and(|c| c.is_ascii_hexdigit())
+            {
+                let hex = |c: u8| (c as char).to_digit(16).unwrap() as u8;
+                pretty.push(16 * hex(b[pos + 3]) + hex(b[pos + 4]));
+                pos += 5;
+                continue;
+            }
+        }
+        pretty.push(b[pos]);
+        pos += 1;
+    }
+    let mut s = String::from_utf8_lossy(&pretty).into_owned();
+    if let Some(r) = s.strip_prefix("TOP.") {
+        s = r.to_string();
+    } else if let Some(r) = s.strip_prefix("TOP->") {
+        s = r.to_string();
+    }
+    s
+}

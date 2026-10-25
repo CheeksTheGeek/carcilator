@@ -11,6 +11,7 @@ pub use carc_options::options::Options;
 pub use carc_util::Diag;
 
 pub mod p3util;
+pub mod v3_active;
 pub mod v3_const;
 pub mod v3_dead;
 pub mod v3_life;

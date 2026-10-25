@@ -311,7 +311,7 @@ impl Ast {
     }
 
     /// `VNumRange{left(), right()}` of an array data type (its `rangep` constants).
-    fn array_decl_range(&self, id: NodeId) -> VNumRange {
+    pub fn array_decl_range(&self, id: NodeId) -> VNumRange {
         match self.op2p(id) {
             Some(r) => VNumRange::new(
                 self.const_value(self.op1p(r)).unwrap_or(0) as i32,

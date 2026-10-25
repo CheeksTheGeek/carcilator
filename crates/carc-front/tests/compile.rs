@@ -418,3 +418,115 @@ fn command_line_file_found_via_incdir() {
     assert!(design.is_some());
     assert_eq!(diag.error_count(), 0, "output:\n{out}");
 }
+
+/// Compile `src` as t.v and return the diagnostic text.
+fn lint(name: &str, src: &str) -> String {
+    let sb = Sandbox::new(name);
+    sb.write("t.v", src);
+    run("--lint-only t.v").2
+}
+
+/// V3Undriven.cpp:548-566: a constant-LSB select never visits the VarRef, so PROCASSWIRE
+/// does not fire; the whole variable, a variable index and an unpacked element still do
+/// (all measured against the reference binary).
+#[test]
+fn procasswire_matches_verilator_select_rule() {
+    for (n, src, warns) in [
+        (
+            "pw_whole",
+            "module t; wire [1:0] w; initial w = 1; endmodule\n",
+            true,
+        ),
+        (
+            "pw_bit",
+            "module t; wire [1:0] w; initial w[0] = 1; endmodule\n",
+            false,
+        ),
+        (
+            "pw_part",
+            "module t; wire [1:0] w; initial w[1:0] = 1; endmodule\n",
+            false,
+        ),
+        (
+            "pw_var_idx",
+            "module t; wire [1:0] w; int i; initial w[i] = 1; endmodule\n",
+            true,
+        ),
+        (
+            "pw_param_idx",
+            "module t; parameter P=1; wire [1:0] w; initial w[P] = 1; endmodule\n",
+            true,
+        ),
+        (
+            "pw_unpacked",
+            "module t; wire w [1:0]; initial w[0] = 1; endmodule\n",
+            true,
+        ),
+        (
+            "pw_genvar",
+            "module t(input c); wire [3:0] w; genvar g;\n\
+             for (g=0;g<2;g++) always @(posedge c) w[g*2 +: 2] <= 1; endmodule\n",
+            false,
+        ),
+    ] {
+        let out = lint(n, src);
+        assert_eq!(out.contains("PROCASSWIRE"), warns, "{n}:\n{out}");
+    }
+}
+
+/// verilog.y:107-110 and 1482: `m_varDeclTyped` set by an earlier typed ANSI port stays set,
+/// so a later untyped output (a net per IEEE 23.2.2.3) is assignable procedurally.
+#[test]
+fn procasswire_ansi_port_inherits_decl_typed() {
+    for (n, src, warns) in [
+        (
+            "pa_first",
+            "module t(output o); initial o = 1; endmodule\n",
+            true,
+        ),
+        (
+            "pa_after_typed",
+            "module t(output logic x, input a, output o); initial o = 1; endmodule\n",
+            false,
+        ),
+        (
+            "pa_after_wire",
+            "module t(output wire x, output o); initial o = 1; endmodule\n",
+            true,
+        ),
+        (
+            "pa_nonansi",
+            "module t(o, p); output [1:0] o; output reg p; initial o = 1; endmodule\n",
+            true,
+        ),
+    ] {
+        let out = lint(n, src);
+        assert_eq!(out.contains("PROCASSWIRE"), warns, "{n}:\n{out}");
+    }
+}
+
+/// V3Width.cpp:7878-7883: NORETURN needs the return variable to be unreferenced; no
+/// control-flow analysis.
+#[test]
+fn noreturn_only_when_return_var_unreferenced() {
+    for (n, src, warns) in [
+        (
+            "nr_none",
+            "module t; function int f(); endfunction initial void'(f()); endmodule\n",
+            true,
+        ),
+        (
+            "nr_partial",
+            "module t; function int f(input a); if (a) f = 1; endfunction initial void'(f(1)); endmodule\n",
+            false,
+        ),
+        (
+            "nr_elem",
+            "module t; typedef int q_t[2]; function q_t f(); f[0] = 1; endfunction initial void'(f()); endmodule\n",
+            false,
+        ),
+    ] {
+        let out = lint(n, src);
+        assert_eq!(out.contains("NORETURN"), warns, "{n}:\n{out}");
+    }
+}

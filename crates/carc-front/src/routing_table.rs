@@ -101,6 +101,12 @@ pub const DELIBERATELY_UNMAPPED: &[(&str, &str)] = &[
          assertion tests Verilator accepts (t_assert_iff, t_assert_disable_iff).",
     ),
     (
+        "IncompleteReturn",
+        "Verilator's NORETURN (V3Width.cpp:7878-7883) fires only when the function body never \
+         references the return variable at all; it does no control-flow analysis, so a path that \
+         misses the assignment is accepted (t_func_const, t_func_sel, t_opt_ifjumpgo, t_queue_struct).",
+    ),
+    (
         "NonStandardGenBlock",
         "Verilator accepts a standalone generate block without loop or condition with no NONSTD \
          warning (verilog.y generateBlock; 18 tests e.g. t_gen_genblk, t_interface_gen5).",
@@ -356,13 +362,6 @@ pub static ROUTES: &[Route] = &[
     ),
     row(
         diag::MissingReturn,
-        Code::NORETURN,
-        Severity::Warning,
-        Status::Confirmed,
-        "",
-    ),
-    row(
-        diag::IncompleteReturn,
         Code::NORETURN,
         Severity::Warning,
         Status::Confirmed,

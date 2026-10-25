@@ -110,6 +110,14 @@ impl<'a> St<'a> {
         None
     }
 
+    /// A constant used as an index (`Extract` lsb): read with the signedness of its type exactly
+    /// like `carc_interp::pure` does (`index_value`); negative or unknown indices are `None`.
+    fn cidx(&self, v: ValueId, body: &Body) -> Option<u64> {
+        let signed = self.types.bits_info(body.values[v].ty)?.signed;
+        let n = self.cbits(v)?.to_i64(signed)?;
+        u64::try_from(n).ok()
+    }
+
     fn cu64(&self, v: ValueId) -> Option<u64> {
         self.cbits(v).and_then(|b| b.to_u64())
     }
@@ -143,6 +151,39 @@ impl<'a> St<'a> {
             return None;
         }
         Some(self.new_value(body, out, ty, Op::Const(Const::uint(i.width, v))))
+    }
+
+    /// Does `new` still have the result shape `ty`? The verifier recomputes the type of every
+    /// bit-vector op from its operands, so a rewrite that swaps an operand for one with a
+    /// different four-stateness (or width) must be rejected.
+    fn shape_ok(&self, body: &Body, new: &Op, ty: TypeId) -> bool {
+        let Some(want) = self.types.bits_info(ty) else {
+            return false;
+        };
+        let bi = |v: ValueId| self.types.bits_info(body.values[v].ty);
+        let got = match new {
+            Op::Extract { value, width, .. } => bi(*value).map(|i| BitsInfo {
+                width: *width,
+                signed: false,
+                four_state: i.four_state,
+            }),
+            Op::Concat(ps) => {
+                let infos: Option<Vec<BitsInfo>> = ps.iter().map(|p| bi(*p)).collect();
+                infos.map(|i| carc_ir::infer::concat_shape(&i))
+            }
+            Op::Replicate(x, n) => bi(*x).map(|i| BitsInfo {
+                width: i.width * n,
+                signed: false,
+                four_state: i.four_state,
+            }),
+            Op::Trunc(x) => bi(*x).map(|i| BitsInfo {
+                width: want.width,
+                signed: i.signed,
+                four_state: i.four_state,
+            }),
+            _ => return true,
+        };
+        got == Some(want)
     }
 
     /// May a value of type `src` travel through an intermediate of type `via` and end up as `res`
@@ -283,7 +324,7 @@ impl<'a> St<'a> {
                     dflt.clone()
                 }
             }
-            Op::Extract { value, lsb, width } if *width == w => match self.cu64(*lsb) {
+            Op::Extract { value, lsb, width } if *width == w => match self.cidx(*lsb, body) {
                 Some(l) if l < u64::from(u32::MAX) => k(*value).slice(l as u32, w, !ri.four_state),
                 _ => dflt.clone(),
             },
@@ -529,7 +570,7 @@ impl<'a> St<'a> {
             }
             Op::Extract { value, lsb, width } => {
                 let (value, lsb, width) = (*value, *lsb, *width);
-                if let Some(l) = self.cu64(lsb)
+                if let Some(l) = self.cidx(lsb, body)
                     && l < u64::from(u32::MAX)
                 {
                     let l = l as u32;
@@ -596,7 +637,7 @@ impl<'a> St<'a> {
                             lsb: l2,
                             width: w2,
                         } => {
-                            if let Some(l2c) = self.cu64(*l2)
+                            if let Some(l2c) = self.cidx(*l2, body)
                                 && l + width <= *w2
                                 && l2c + u64::from(*w2) <= u64::from(u32::MAX)
                                 && self.lossless(body.values[*y].ty, vty, ty)
@@ -653,7 +694,7 @@ impl<'a> St<'a> {
         if v1 != v2 {
             return None;
         }
-        let (a, b) = (self.cu64(l1)?, self.cu64(l2)?);
+        let (a, b) = (self.cidx(l1, body)?, self.cidx(l2, body)?);
         if a != b + u64::from(w2) {
             return None;
         }
@@ -770,13 +811,14 @@ fn visit(st: &mut St, body: &mut Body, out: &mut Vec<ValueId>, v: ValueId) -> bo
                     return true;
                 }
             }
-            Simp::Rewrite(new) => {
+            Simp::Rewrite(new) if st.shape_ok(body, &new, ty) => {
                 body.values[v].op = new;
                 st.stats.simplified += 1;
                 // Re-run on the rewritten op: chains of identities collapse in one visit.
                 visit(st, body, out, v);
                 return true;
             }
+            Simp::Rewrite(_) => {}
         }
     }
     // Known bits; a fully known result of a pure op becomes a constant.

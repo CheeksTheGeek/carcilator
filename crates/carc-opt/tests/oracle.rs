@@ -461,3 +461,20 @@ fn unreachable_and_thread_cfg() {
     assert!(s.blocks_removed + s.blocks_merged >= 3, "{s:?}");
     assert_eq!(o.defs[DefId::new(0)].bodies[BodyId::new(0)].blocks.len(), 1);
 }
+
+/// Regression from the fuzzer: a signed constant `lsb` with the top bit set is a negative index
+/// (reads X), not a large positive one.
+#[test]
+fn extract_with_negative_signed_lsb() {
+    let d = one_initial(&[("v", 16)], |b, vars, tys| {
+        let v = b.read(Place::Var(vars[0]), tys[0]);
+        let neg = b.sint(15, -1);
+        let e = b.extract(v, neg, 4);
+        show(b, e);
+        let c = b.concat(&[e, v]);
+        let t = b.trunc(c, 3);
+        show(b, t);
+        b.ret(None);
+    });
+    check(&d, "extract_negative_lsb");
+}

@@ -417,3 +417,13 @@ fn dump() {
         println!("{}", carc_ir::print(&d));
     }
 }
+
+/// Package variables, functions and tasks, imports, package-to-package calls and `$unit` items.
+#[test]
+fn package_basic() {
+    let d = elab_ok("package_basic");
+    let (st, out) = run("package_basic", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("package_basic.out"));
+    assert!(out.contains("combo 14"), "{out}");
+}

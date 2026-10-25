@@ -7,12 +7,12 @@ use crate::types::{Mode, const_of, lower_type, merge_types};
 use crate::{ElabOptions, Msg};
 use carc_ir::{
     ArgDir, Body, BodyBuilder, DefId, DefKind, Definition, Design, Func, FuncId, FuncKind,
-    HierPath, Idx, Instance, Lifetime, NetKind, Op, Place, PortBinding, PortDir, ProcKind, Process,
-    Resolution, Sensitivity, SrcLoc, Symbol, TimeUnit, TypeId, TypeTable, Var, VarAttrs, VarId,
-    VarKind, WriteKind,
+    HierPath, Idx, Instance, Lifetime, NetKind, Op, Package, PkgId, Place, PortBinding, PortDir,
+    ProcKind, Process, Resolution, Sensitivity, SrcLoc, Symbol, TimeUnit, TypeId, TypeTable, Var,
+    VarAttrs, VarId, VarKind, WriteKind,
 };
 use rayon::prelude::*;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use sv_lang::{Symbol as SSym, SymbolId};
 use sv_lang_kinds::SymbolKind as YK;
 
@@ -98,6 +98,36 @@ pub(crate) struct DefInfo<'d> {
     pub var_by_name: HashMap<String, VarId>,
 }
 
+/// Package-scope variables and subroutines (packages and `$unit`), by slang symbol.
+#[derive(Default)]
+pub(crate) struct PkgTable {
+    pub vars: HashMap<SymbolId, (PkgId, VarId, TypeId)>,
+    /// Package variables whose type is not supported (a reference reports instead of silently
+    /// becoming a local).
+    pub bad: HashSet<SymbolId>,
+    pub funcs: HashMap<SymbolId, (PkgId, FuncId)>,
+}
+
+/// What phase 2 needs to lower one package.
+struct PkgInfo<'d> {
+    id: PkgId,
+    /// Variables with their declaration (for the initialiser).
+    vars: Vec<(VarId, SSym<'d>)>,
+    funcs: Vec<SSym<'d>>,
+}
+
+/// Result of lowering one package.
+struct PkgOut {
+    pkg: Package,
+    types: TypeTable,
+    /// Per function: diagnostics and the package functions it calls. Reported only when the
+    /// function is reachable from a definition (an unused package must not fail the run).
+    func_msgs: Vec<(Vec<Msg>, Vec<(PkgId, FuncId)>)>,
+    msgs: Vec<Msg>,
+    names: BTreeMap<u32, String>,
+    saw_z: bool,
+}
+
 /// Result of one worker.
 struct DefOut {
     def: Definition,
@@ -106,6 +136,7 @@ struct DefOut {
     msgs: Vec<Msg>,
     names: BTreeMap<u32, String>,
     saw_z: bool,
+    pkg_calls: Vec<(PkgId, FuncId)>,
 }
 
 fn time_exp(u: sv_lang::TimeUnit, magnitude: u8) -> i8 {
@@ -258,6 +289,8 @@ struct P1<'d> {
     mode: Mode,
     /// A `tri*` net or an `inout` port exists.
     tristate: bool,
+    pkgs: PkgTable,
+    pkg_infos: Vec<PkgInfo<'d>>,
 }
 
 impl<'d> P1<'d> {
@@ -521,6 +554,68 @@ impl<'d> P1<'d> {
 }
 
 impl<'d> P1<'d> {
+    /// Package and `$unit` variables and subroutines get their ids now so that every worker can
+    /// refer to them (`Place::Pkg`, `Callee::Pkg`).
+    fn collect_packages(&mut self) {
+        let mut scopes: Vec<SSym<'d>> = self.design.packages().collect();
+        scopes.extend(self.design.compilation_units());
+        for sc in scopes {
+            let pid: PkgId = carc_ir::id(self.out.packages.len());
+            let mut pkg = Package {
+                name: Symbol::new(if sc.name().is_empty() {
+                    "$unit"
+                } else {
+                    sc.name()
+                }),
+                vars: carc_ir::IndexVec::new(),
+                funcs: carc_ir::IndexVec::new(),
+                bodies: carc_ir::IndexVec::new(),
+                loc: SrcLoc::NONE,
+            };
+            let mut info = PkgInfo {
+                id: pid,
+                vars: Vec::new(),
+                funcs: Vec::new(),
+            };
+            for m in sc.members() {
+                match m.kind() {
+                    YK::Variable => {
+                        let ty = m.declared_type().or_else(|| m.value_type()).and_then(|t| {
+                            lower_type(&mut self.out.types, &t, self.mode.four_state).ok()
+                        });
+                        let Some(ty) = ty else {
+                            self.pkgs.bad.insert(m.id());
+                            continue;
+                        };
+                        let v = pkg.vars.push(Var {
+                            name: Symbol::new(m.name()),
+                            ty,
+                            kind: VarKind::Variable {
+                                lifetime: Lifetime::Static,
+                            },
+                            init: None,
+                            attrs: VarAttrs::default(),
+                            loc: SrcLoc::NONE,
+                        });
+                        self.pkgs.vars.insert(m.id(), (pid, v, ty));
+                        info.vars.push((v, m));
+                    }
+                    YK::Subroutine => {
+                        let f: FuncId = carc_ir::id(info.funcs.len());
+                        self.pkgs.funcs.insert(m.id(), (pid, f));
+                        info.funcs.push(m);
+                    }
+                    _ => {}
+                }
+            }
+            if info.vars.is_empty() && info.funcs.is_empty() {
+                continue;
+            }
+            self.out.packages.push(pkg);
+            self.pkg_infos.push(info);
+        }
+    }
+
     /// An interface port becomes one alias variable per variable of the interface instance it is
     /// connected to (`isub.value`); `PortBinding::Alias` ties each to the real storage.
     fn add_iface_port(&mut self, di: usize, port: SSym<'d>) {
@@ -640,6 +735,8 @@ fn elaborate_in(
     let mut p = P1 {
         mode,
         tristate: false,
+        pkgs: PkgTable::default(),
+        pkg_infos: Vec::new(),
         design,
         out: Design::new(),
         infos: Vec::new(),
@@ -650,6 +747,7 @@ fn elaborate_in(
         inst_syms: Vec::new(),
     };
     let _ = p.design;
+    p.collect_packages();
     let tops: Vec<SSym<'_>> = design.top_instances().collect();
     for t in tops {
         let nm = t.name().to_string();
@@ -701,8 +799,19 @@ fn elaborate_in(
     let infos = std::mem::take(&mut p.infos);
     let defs: Vec<Definition> = p.out.defs.iter().cloned().collect();
     let seed_types = p.out.types.clone();
+    let pkgs = std::mem::take(&mut p.pkgs);
+    let pkg_infos = std::mem::take(&mut p.pkg_infos);
     let work = |(i, def): (usize, Definition)| -> DefOut {
-        build_def(design, &infos, &tree, i, def, seed_types.clone(), mode)
+        build_def(
+            design,
+            &infos,
+            &tree,
+            &pkgs,
+            i,
+            def,
+            seed_types.clone(),
+            mode,
+        )
     };
     let outs: Vec<DefOut> = if opts.parallel {
         defs.into_iter()
@@ -720,6 +829,7 @@ fn elaborate_in(
     let mut saw_z = p.tristate;
     let mut names: BTreeMap<u32, String> = BTreeMap::new();
     let mut conns: Vec<Vec<Vec<PortBinding>>> = Vec::new();
+    let mut pkg_calls: Vec<(PkgId, FuncId)> = Vec::new();
     let mut newdefs = carc_ir::IndexVec::new();
     for o in outs {
         let map = merge_types(&mut p.out.types, &o.types, seed_len);
@@ -730,8 +840,48 @@ fn elaborate_in(
         msgs.extend(o.msgs);
         names.extend(o.names);
         conns.push(o.conns);
+        pkg_calls.extend(o.pkg_calls);
     }
     p.out.defs = newdefs;
+    // Packages (small, so serial); a package function's diagnostics count only when a
+    // definition reaches it.
+    if !infos.is_empty() {
+        let mut outs: Vec<PkgOut> = Vec::new();
+        for pi in &pkg_infos {
+            outs.push(build_pkg(
+                design,
+                &infos,
+                &tree,
+                &pkgs,
+                pi,
+                p.out.packages[pi.id].clone(),
+                seed_types.clone(),
+                mode,
+            ));
+        }
+        let mut used: HashSet<(PkgId, FuncId)> = HashSet::new();
+        let mut work: Vec<(PkgId, FuncId)> = pkg_calls;
+        while let Some(k) = work.pop() {
+            if used.insert(k) {
+                if let Some(pos) = pkg_infos.iter().position(|x| x.id == k.0) {
+                    work.extend(outs[pos].func_msgs[k.1.index()].1.iter().copied());
+                }
+            }
+        }
+        for (pi, mut o) in pkg_infos.iter().zip(outs) {
+            let map = merge_types(&mut p.out.types, &o.types, seed_len);
+            remap_pkg(&mut o.pkg, &map, seed_len);
+            p.out.packages[pi.id] = o.pkg;
+            saw_z |= o.saw_z;
+            msgs.extend(o.msgs);
+            names.extend(o.names);
+            for (fi, (m, _)) in o.func_msgs.into_iter().enumerate() {
+                if used.contains(&(pi.id, carc_ir::id(fi))) {
+                    msgs.extend(m);
+                }
+            }
+        }
+    }
     let np = p.out.insts.len();
     for pi in 0..np {
         let pid: carc_ir::InstId = carc_ir::id(pi);
@@ -761,6 +911,19 @@ fn elaborate_in(
 }
 
 fn remap_def(def: &mut Definition, map: &[TypeId], seed: usize) {
+    remap_bodies(&mut def.funcs, &mut def.bodies, map, seed);
+}
+
+fn remap_pkg(pkg: &mut Package, map: &[TypeId], seed: usize) {
+    remap_bodies(&mut pkg.funcs, &mut pkg.bodies, map, seed);
+}
+
+fn remap_bodies(
+    funcs: &mut carc_ir::IndexVec<FuncId, Func>,
+    bodies: &mut carc_ir::IndexVec<carc_ir::BodyId, Body>,
+    map: &[TypeId],
+    seed: usize,
+) {
     let fix = |t: TypeId| -> TypeId {
         if t.index() < seed {
             t
@@ -768,10 +931,10 @@ fn remap_def(def: &mut Definition, map: &[TypeId], seed: usize) {
             map[t.index() - seed]
         }
     };
-    for f in def.funcs.iter_mut() {
+    for f in funcs.iter_mut() {
         f.ret = fix(f.ret);
     }
-    for b in def.bodies.iter_mut() {
+    for b in bodies.iter_mut() {
         for v in b.values.iter_mut() {
             v.ty = fix(v.ty);
             if let Op::New { ty, .. } = &mut v.op {
@@ -789,6 +952,7 @@ fn build_def<'d>(
     design: &'d sv_lang::Design,
     infos: &[DefInfo<'d>],
     tree: &InstTree,
+    pkgs: &PkgTable,
     me: usize,
     mut def: Definition,
     mut types: TypeTable,
@@ -799,11 +963,13 @@ fn build_def<'d>(
         design,
         all: infos,
         tree,
+        pkgs,
         me,
         msgs: Vec::new(),
         locs: Locs::new(design),
         mode,
         saw_z: false,
+        pkg_calls: Vec::new(),
     };
     // Functions first (ids were assigned in phase 1).
     for &fs in &info.func_syms {
@@ -813,21 +979,7 @@ fn build_def<'d>(
         func.body = bid;
         def.funcs.push(func);
     }
-    // Verilator gives the arguments of a recursive subroutine that cannot suspend one copy per
-    // call (the LRM's static storage would share them between the recursion levels).
-    for fi in 0..def.funcs.len() {
-        let f = &def.funcs[carc_ir::id::<FuncId>(fi)];
-        if f.lifetime != Lifetime::Static {
-            continue;
-        }
-        let body = &def.bodies[f.body];
-        let recursive = body.values.iter().any(|v| {
-            matches!(&v.op, Op::Call { callee: carc_ir::Callee::Func(g), .. } if g.index() == fi)
-        });
-        if recursive && !body.may_suspend() {
-            def.funcs[carc_ir::id::<FuncId>(fi)].lifetime = Lifetime::Automatic;
-        }
-    }
+    fix_recursive(&mut def.funcs, &def.bodies, None);
     // Declaration initializers.
     for (vi, vs) in info.var_syms.iter().enumerate() {
         let Some(vs) = vs else { continue };
@@ -867,6 +1019,100 @@ fn build_def<'d>(
         def,
         types,
         conns,
+        names: std::mem::take(&mut cx.locs.names),
+        saw_z: cx.saw_z,
+        pkg_calls: std::mem::take(&mut cx.pkg_calls),
+        msgs: cx.msgs,
+    }
+}
+
+/// Verilator gives the arguments of a recursive subroutine that cannot suspend one copy per
+/// call (the LRM's static storage would share them between the recursion levels).
+fn fix_recursive(
+    funcs: &mut carc_ir::IndexVec<FuncId, Func>,
+    bodies: &carc_ir::IndexVec<carc_ir::BodyId, Body>,
+    pkg: Option<PkgId>,
+) {
+    for fi in 0..funcs.len() {
+        let f = &funcs[carc_ir::id::<FuncId>(fi)];
+        if f.lifetime != Lifetime::Static {
+            continue;
+        }
+        let body = &bodies[f.body];
+        let recursive = body.values.iter().any(|v| match &v.op {
+            Op::Call {
+                callee: carc_ir::Callee::Func(g),
+                ..
+            } => pkg.is_none() && g.index() == fi,
+            Op::Call {
+                callee: carc_ir::Callee::Pkg(p, g),
+                ..
+            } => Some(*p) == pkg && g.index() == fi,
+            _ => false,
+        });
+        if recursive && !body.may_suspend() {
+            funcs[carc_ir::id::<FuncId>(fi)].lifetime = Lifetime::Automatic;
+        }
+    }
+}
+
+/// Phase 2 for one package: functions, tasks and variable initialisers.
+#[allow(clippy::too_many_arguments)]
+fn build_pkg<'d>(
+    design: &'d sv_lang::Design,
+    infos: &[DefInfo<'d>],
+    tree: &InstTree,
+    pkgs: &PkgTable,
+    pi: &PkgInfo<'d>,
+    mut pkg: Package,
+    mut types: TypeTable,
+    mode: Mode,
+) -> PkgOut {
+    let mut cx = Cx {
+        design,
+        all: infos,
+        tree,
+        pkgs,
+        // Only used for definition-scope lookups, which never match a package symbol.
+        me: 0,
+        msgs: Vec::new(),
+        locs: Locs::new(design),
+        mode,
+        saw_z: false,
+        pkg_calls: Vec::new(),
+    };
+    let mut func_msgs = Vec::new();
+    for &fs in &pi.funcs {
+        let (m0, c0) = (
+            std::mem::take(&mut cx.msgs),
+            std::mem::take(&mut cx.pkg_calls),
+        );
+        let (mut func, body) = lower_func(&mut cx, &mut types, fs);
+        func.body = pkg.bodies.push(body);
+        pkg.funcs.push(func);
+        func_msgs.push((
+            std::mem::replace(&mut cx.msgs, m0),
+            std::mem::replace(&mut cx.pkg_calls, c0),
+        ));
+    }
+    fix_recursive(&mut pkg.funcs, &pkg.bodies, Some(pi.id));
+    for &(v, vs) in &pi.vars {
+        let Some(init) = vs.initializer() else {
+            continue;
+        };
+        let ty = pkg.vars[v].ty;
+        let b = BodyBuilder::new(&mut types);
+        let mut lw = Lower::new(&mut cx, b);
+        let val = lw.expr(init);
+        let val = lw.fit(val, ty);
+        lw.b.ret(Some(val));
+        let body = lw.b.finish();
+        pkg.vars[v].init = Some(pkg.bodies.push(body));
+    }
+    PkgOut {
+        pkg,
+        types,
+        func_msgs,
         names: std::mem::take(&mut cx.locs.names),
         saw_z: cx.saw_z,
         msgs: cx.msgs,

@@ -23,12 +23,15 @@ pub(crate) struct Cx<'a, 'd> {
     pub design: &'d sv_lang::Design,
     pub all: &'a [DefInfo<'d>],
     pub tree: &'a crate::defs::InstTree,
+    pub pkgs: &'a crate::defs::PkgTable,
     pub me: usize,
     pub msgs: Vec<Msg>,
     pub locs: Locs<'d>,
     pub mode: Mode,
     /// A literal with a Z bit was lowered (the design needs four-state nets in two-state mode).
     pub saw_z: bool,
+    /// Package subroutines called by the code lowered so far (reachability of package code).
+    pub pkg_calls: Vec<(carc_ir::PkgId, carc_ir::FuncId)>,
 }
 
 impl<'a, 'd> Cx<'a, 'd> {
@@ -418,6 +421,16 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
         if let Some(&(l, t)) = self.locals.get(&id) {
             return Some((Place::Local(l), t));
+        }
+        if let Some(&(p, v, t)) = self.cx.pkgs.vars.get(&id) {
+            return Some((Place::Pkg(p, v), t));
+        }
+        if self.cx.pkgs.bad.contains(&id) {
+            self.unsup(
+                span,
+                &format!("package variable '{}' of this type", sym.name()),
+            );
+            return None;
         }
         match sym.kind() {
             YK::Variable | YK::FormalArgument | YK::Net | YK::Iterator => {
@@ -1128,7 +1141,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.unsup(sp, "call");
             return self.poison(ty);
         };
-        let Some(&fid) = self.cx.info().funcs.get(&sub.id()) else {
+        let callee = if let Some(&fid) = self.cx.info().funcs.get(&sub.id()) {
+            Callee::Func(fid)
+        } else if let Some(&(p, f)) = self.cx.pkgs.funcs.get(&sub.id()) {
+            self.cx.pkg_calls.push((p, f));
+            Callee::Pkg(p, f)
+        } else {
             self.unsup(
                 sp,
                 &format!(
@@ -1156,12 +1174,6 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
         }
         self.set_loc(sp);
-        self.b.emit(
-            ty,
-            Op::Call {
-                callee: Callee::Func(fid),
-                args,
-            },
-        )
+        self.b.emit(ty, Op::Call { callee, args })
     }
 }

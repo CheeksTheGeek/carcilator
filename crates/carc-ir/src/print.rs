@@ -476,6 +476,7 @@ impl Printer<'_> {
             SysFn::MonitorOn => "monitoron".into(),
             SysFn::MonitorOff => "monitoroff".into(),
             SysFn::Fgets => "fgets".into(),
+            SysFn::Fread => "fread".into(),
             SysFn::Fscanf { fmt } => format!("fscanf {fmt:?}"),
             SysFn::Sscanf { fmt } => format!("sscanf {fmt:?}"),
             SysFn::ReadMem { hex } => format!("readmem{}", if *hex { "h" } else { "b" }),

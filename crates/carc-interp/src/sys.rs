@@ -397,6 +397,14 @@ impl<'d> Interp<'d> {
                 }
                 Value::u(out_w, line.len() as u64)
             }
+            SysFn::Fread => {
+                let Some(Arg::Place(p)) = args.first() else {
+                    return Err("$fread needs a destination".into());
+                };
+                let fd = int_arg(0).unwrap_or(0) as u32;
+                let n = self.fread(fr, p, fd, int_arg(1).map(|v| v as i64), int_arg(2))?;
+                Value::u(out_w, n)
+            }
             SysFn::Fscanf { fmt } | SysFn::Sscanf { fmt } => {
                 let from_file = matches!(f, SysFn::Fscanf { .. });
                 let src = fr.vals[ids[0].index()].string_bytes();
@@ -737,6 +745,86 @@ impl<'d> Interp<'d> {
             addr += step;
         }
         std::fs::write(name, out).map_err(|e| format!("$writemem: {name}: {e}"))
+    }
+
+    /// `$fread` (VL_FREAD_I): raw bytes, most significant byte of each element first; an unpacked
+    /// array is filled from its lowest address (or `start`) for at most `count` elements.
+    /// Returns the number of bytes read.
+    fn fread(
+        &mut self,
+        fr: &Frame<'d>,
+        p: &Place,
+        fd: u32,
+        start: Option<i64>,
+        count: Option<u64>,
+    ) -> Res<u64> {
+        let Some((loc, pty)) = self.resolve(&fr.env(), p)? else {
+            return Ok(0);
+        };
+        let (range, widths) = match self.get_loc(&loc) {
+            Value::Array(items) => {
+                let (_, range, items) = self
+                    .mem_target(fr, p)?
+                    .ok_or_else(|| "$fread: no destination".to_string())?;
+                let ws: Vec<u32> = items
+                    .iter()
+                    .map(|v| v.bits().map_or(1, BitVec::width))
+                    .collect();
+                (Some(range), ws)
+            }
+            _ => (None, vec![self.pty_width(pty).max(1)]),
+        };
+        // Elements fill upward from the lowest declared address, whichever way the range runs.
+        let lowest = range.map_or(0, |r| i64::from(r.left.min(r.right)));
+        let first = start.map_or(0, |s| (s - lowest).max(0) as usize);
+        let limit =
+            (widths.len() - first.min(widths.len())).min(count.map_or(usize::MAX, |c| c as usize));
+        let slot = |k: usize| -> usize {
+            range.map_or(0, |r| {
+                r.position(lowest + (first + k) as i64).unwrap_or(0) as usize
+            })
+        };
+        let mut total = 0u64;
+        let mut byte = [0u8];
+        'elems: for k in 0..limit {
+            let w = widths[slot(k)];
+            let top = ((w - 1) & !7) as i32;
+            let mut b = BitVec::zero(w);
+            let mut shift = top;
+            let mut got = false;
+            while shift >= 0 {
+                let ok = self
+                    .files
+                    .get_mut(&fd)
+                    .is_some_and(|fh| fh.read(&mut byte).unwrap_or(0) == 1);
+                if !ok {
+                    self.eof.insert(fd);
+                    if got {
+                        self.fread_store(&loc, range.is_some(), slot(k), w, b);
+                    }
+                    break 'elems;
+                }
+                got = true;
+                total += 1;
+                for bit in 0..8 {
+                    let at = shift as u32 + bit;
+                    if at < w {
+                        b.set_bit(at, bit_of((byte[0] >> bit) & 1 == 1));
+                    }
+                }
+                shift -= 8;
+            }
+            self.fread_store(&loc, range.is_some(), slot(k), w, b);
+        }
+        Ok(total)
+    }
+
+    fn fread_store(&mut self, loc: &Loc, array: bool, pos: usize, w: u32, b: BitVec) {
+        let mut sub = loc.clone();
+        if array {
+            sub.steps.push(Step::Elem(pos));
+        }
+        self.store(&sub, PTy::Raw(w, true), Value::Bits(b), None);
     }
 
     /// One memory word as hex or binary digits (X and Z kept), most significant first.

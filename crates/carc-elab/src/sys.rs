@@ -366,6 +366,22 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.set_loc(sp);
                 self.sys_emit(ty, SysFn::Fgets, vec![Arg::Place(p), Arg::Val(fd)])
             }
+            "$fread" => {
+                let (Some(dst), Some(fd)) = (args.first(), args.get(1)) else {
+                    return self.poison(ty);
+                };
+                let Some((p, _)) = self.place(*dst) else {
+                    self.unsup(sp, "$fread destination");
+                    return self.poison(ty);
+                };
+                let mut ops = vec![Arg::Place(p)];
+                for a in args.iter().skip(1).take(3) {
+                    let v = self.expr(*a);
+                    ops.push(Arg::Val(v));
+                }
+                self.set_loc(sp);
+                self.sys_emit(ty, SysFn::Fread, ops)
+            }
             "$fscanf" | "$sscanf" => {
                 let (Some(src), Some(fmt)) =
                     (args.first(), args.get(1).and_then(|a| const_text(*a)))

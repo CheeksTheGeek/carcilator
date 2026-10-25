@@ -487,6 +487,9 @@ pub enum SysFn {
     MonitorOff,
     /// `$fgets(str_place, fd)` -> int, characters read (0 at end of file).
     Fgets,
+    /// `$fread(place, fd[, start[, count]])` -> int, bytes read. Operands: the place, the fd, then
+    /// the optional start and count values (a missing start is passed as no operand).
+    Fread,
     /// `$fscanf(fd, fmt, places...)` -> int, the number of assignments (-1 at end of file).
     /// `fmt` is the constant format.
     Fscanf {

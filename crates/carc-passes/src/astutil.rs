@@ -123,3 +123,64 @@ pub fn new_module(ast: &mut Ast, fl: FileLineId, name: &str, libname: &str) -> N
 pub fn modules(ast: &Ast, netlist: NodeId) -> Vec<NodeId> {
     children(ast, netlist, "modulesp")
 }
+
+/// `VString::dot(a, sep, b)` (V3String.cpp:73).
+pub fn vstring_dot(a: &str, sep: &str, b: &str) -> String {
+    if b.is_empty() {
+        return a.to_string();
+    }
+    if a.is_empty() {
+        return b.to_string();
+    }
+    format!("{a}{sep}{b}")
+}
+
+/// The generated `prependNAMEp(newp)` (insert at the front of the named operand list).
+pub fn prepend_child(ast: &mut Ast, id: NodeId, name: &str, newp: NodeId) {
+    let n = Ast::op_index(ast.kind(id), name)
+        .unwrap_or_else(|| panic!("{:?} has no operand `{name}`", ast.kind(id)));
+    ast.prepend_op(id, n, newp);
+}
+
+/// `AstNodeFTaskRef::taskp()` (V3AstNodeExpr.h `AstNodeFTaskRef`).
+pub fn ftask_ref_taskp(ast: &Ast, id: NodeId) -> Option<NodeId> {
+    match ast.kind(id) {
+        NodeKind::FuncRef => ast.func_ref_data(id).taskp,
+        NodeKind::TaskRef => ast.task_ref_data(id).taskp,
+        NodeKind::MethodCall => ast.method_call_data(id).taskp,
+        NodeKind::New => ast.new_data(id).taskp,
+        k => panic!("ftask_ref_taskp on {k:?}"),
+    }
+}
+
+/// `AstNodeFTaskRef::inlinedDots()`.
+pub fn ftask_ref_inlined_dots(ast: &Ast, id: NodeId) -> &str {
+    match ast.kind(id) {
+        NodeKind::FuncRef => &ast.func_ref_data(id).inlined_dots,
+        NodeKind::TaskRef => &ast.task_ref_data(id).inlined_dots,
+        NodeKind::MethodCall => &ast.method_call_data(id).inlined_dots,
+        NodeKind::New => &ast.new_data(id).inlined_dots,
+        k => panic!("ftask_ref_inlined_dots on {k:?}"),
+    }
+}
+
+/// `AstNodeFTaskRef::inlinedDots(const string&)`.
+pub fn set_ftask_ref_inlined_dots(ast: &mut Ast, id: NodeId, v: &str) {
+    let v = v.to_string();
+    match ast.kind(id) {
+        NodeKind::FuncRef => ast.func_ref_data_mut(id).inlined_dots = v,
+        NodeKind::TaskRef => ast.task_ref_data_mut(id).inlined_dots = v,
+        NodeKind::MethodCall => ast.method_call_data_mut(id).inlined_dots = v,
+        NodeKind::New => ast.new_data_mut(id).inlined_dots = v,
+        k => panic!("set_ftask_ref_inlined_dots on {k:?}"),
+    }
+}
+
+/// `new AstAssign{fl, lhsp, rhsp}` (AstNodeAssign ctor: `dtypeFrom(lhsp)`).
+pub fn new_assign(ast: &mut Ast, fl: FileLineId, lhsp: NodeId, rhsp: NodeId) -> NodeId {
+    let id = ast.new_node(NodeKind::Assign, fl);
+    set_child(ast, id, "rhsp", rhsp);
+    set_child(ast, id, "lhsp", lhsp);
+    ast.dtype_from(id, lhsp);
+    id
+}

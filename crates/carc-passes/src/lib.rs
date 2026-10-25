@@ -11,6 +11,7 @@ pub use carc_options::options::Options;
 pub use carc_util::Diag;
 
 pub mod astutil;
+pub mod v3_begin;
 pub mod v3_const;
 pub mod v3_link_level;
 

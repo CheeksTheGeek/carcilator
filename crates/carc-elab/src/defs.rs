@@ -1207,6 +1207,7 @@ fn build_pkg<'d>(
         mode,
         saw_z: false,
         pkg_calls: Vec::new(),
+        scope_ids: std::collections::HashMap::new(),
         waits: Vec::new(),
     };
     let mut func_msgs = Vec::new();

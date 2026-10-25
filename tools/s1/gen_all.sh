@@ -27,3 +27,10 @@ if [ -z "$ONLY" ] || [ "$ONLY" = dense ]; then
     gen ot3-$n --ops 2007000 --cold-ops 1401000 --sigs-per-op 0.078 --groups 64 --leaf-ops 600 --layout $l $r
   done
 fi
+# function-size sweep (ONLY=sweep): 9 large definitions, K = ops per generated function
+if [ "$ONLY" = sweep ]; then
+  for k in 200 1000 5000 20000; do
+    gen veer-K${k}U --ops 56800 --cold-ops 32700 --sigs-per-op 0.081 --groups 4 --leaf-ops 14000 --sub-ops 500 --chunk $k --layout hier-1crate
+    gen veer-K${k}UC --ops 56800 --cold-ops 32700 --sigs-per-op 0.081 --groups 4 --leaf-ops 14000 --sub-ops 500 --chunk $k --layout hier-crates
+  done
+fi

@@ -4,14 +4,16 @@ Spike S1 of Carcilator design v2. Question: for large designs, can generated Rus
 or faster than Verilator's generated C++ with g++, which crate layout wins, and where rustc loses,
 by how much and why.
 
-Short answer: **yes, with the right layout.** One crate per group of module definitions plus a top
-crate (layout b) builds the OpenTitan-scale bytes-matched model in about 16 s wall / 460 CPU-s,
-against Verilator's 74 s verilate + 40 s / 389-462 CPU-s g++ build (about 114 s wall total). A
-single crate (layout a) loses badly at that scale (223 s wall) because the rustc front end is
-serial and takes about 90% of the wall time; LLVM opt level, codegen-unit count and optimisation
-backend barely matter. The CPU cost is at parity with g++, not better. Incremental rebuilds after
-a one-definition change are 1-3 s with layout (b), against a full rebuild (about 104 s at OpenTitan
-scale) for Verilator.
+Short answer: **yes, with the right layout.** Build against build, at the OpenTitan-scale
+bytes-matched size: one crate per group of module definitions plus a top crate (layout b) cleans in
+about 16 s wall (default -j32), against 40 s wall for Verilator's `make -j16`. Like for like at -j16
+the CPU cost is 332 CPU-s vs 389-463, i.e. 70-85% of g++ (veer3 27.7 vs 37.1; ibex3 3.7 vs 12.4).
+A single crate (layout a) loses badly (223 s wall; contended, about 150-220 s) because the rustc front end is serial and
+takes about 90% of the wall time; LLVM opt level, codegen-unit count and optimisation backend
+barely matter. After a one-definition change, layout (b) rebuilds in 1-3 s / 5 CPU-s against 35 s
+wall / 396 CPU-s for Verilator's make step. Verilator additionally pays a verilate step (74 s
+clean, 70 s again after any edit) which is a front-end cost Carcilator pays in its own form (not
+measured here); with it Verilator is 114 s clean and 104 s per edit.
 
 All raw data: `docs/spikes/s1-matrix.jsonl` (one JSON line per run), rendered in full in
 `docs/spikes/s1-tables.md`. Tool sources: `tools/s1/`.
@@ -129,19 +131,21 @@ a different form (parse/elaborate/lower, not measured here).
 | scale | variant | clean wall s | clean CPU s | incr wall / CPU (one def) | note |
 |---|---|---:|---:|---:|---|
 | ibex | Verilator -O2 | 0.55 + 3.5 | 12.4 | 5.4 / 13 | |
-| ibex3 | UC (b) | 0.9 | 4.3 | 0.6 / 1.1 | |
+| ibex3 | UC (b), -j16 | 0.8 | 3.7 | 0.5 / 1.0 | |
+| ibex3 | UC (b), -j32 | 0.9 | 4.3 | 0.6 / 1.1 | |
 | ibex3 | U (a) | 1.9 | 3.8 | 2.0 / 3.7 | |
 | ibex3 | F | 2.0 | 3.9 | 1.9 / 3.7 | |
 | VeeR | Verilator -O2 | 4.7 + 8.0 | 37.1 | 15.8 / 38 | |
-| veer3 | UC (b) | 1.8 | 32.8 | 0.9 / 1.9 | |
+| veer3 | UC (b), -j32 | 1.8 | 32.8 | 0.9 / 1.9 | |
+| veer3 | UC (b), -j16 | 1.9 | 27.7 | 0.9 / 1.9 | |
 | veer3 | U (a) | 14.4 | 31.2 | 14.2 / 31.2 | |
 | veer3 | F | 24.3 | 41.0 | 21.9 / 35.1 | |
 | veer3 | R8C | 0.6 | 7.2 | 0.4 / 0.6 | shared definitions |
 | OpenTitan | Verilator -O2 | 74.0 + 40.5 | 463 | 104 / 465 | |
-| ot3 | UC (b) | 15.7 | 461 | 2.6-3.0 / 5.4 | two reruns 15.9 and 15.6 s; first run 69.8 s was contended (load 15-30) |
-| ot3 | UC -j16 | 21.0 | 332 | 2.7 / 5.4 | |
+| ot3 | UC (b), -j32 default | 15.7 | 461 | 2.6-3.0 / 5.4 | two reruns 15.9 and 15.6 s; first run 69.8 s was contended (load 15-30) |
+| ot3 | UC -j16 (like for like with `make -j16`) | 21.0 | 332 | 2.7 / 5.4 | |
 | ot3 | UC -j8 | 36.9 | 295 | 2.7 / 5.3 | |
-| ot3 | U (a) | 222.7 | 324 | 155.8 / 322 | single crate |
+| ot3 | U (a) | 222.7 (contended, load 27.5) | 324 | 155.8 / 322 | single crate; ot-U at op-matched size on a quiet machine: 51 s |
 | ot3 | R8C | 10.1 (3.8 at -j16) | 66 (56) | 1.1 / 1.3 | shared definitions |
 
 OpenTitan flat (F) was not run at the bytes-matched scale. At the op-matched scale it already takes
@@ -149,8 +153,8 @@ OpenTitan flat (F) was not run at the bytes-matched scale. At the op-matched sca
 
 ### 3. Layout and flag results (op-matched VeeR scale, 56.7k ops; stable, clean wall s / CPU s)
 
-Run-to-run spread, three repeats each: veer-UC 0.7-0.9 s / 11.4-11.6 CPU, veer-U 4.1 s / 8.0 CPU,
-ot-UC 5.5-6.3 s / 151-157 CPU, ot3-UC 15.6-15.9 s / 461-462 CPU (quiet machine).
+Run-to-run spread, three repeats each (start loads 4-13, i.e. not an idle machine, but the results agree): veer-UC 0.7-0.9 s / 11.4-11.6 CPU, veer-U 4.1 s / 8.0 CPU,
+ot-UC 5.5-6.3 s / 151-157 CPU, ot3-UC 15.6-15.9 s / 461-462 CPU (two repeats, load 8-18).
 
 | config | U (a) | UC (b) | UC thin = (c) | F |
 |---|---|---|---|---|
@@ -219,7 +223,9 @@ Bytes-matched scale of the same dimensions (ibex3 / veer3 / ot3):
 For veer-U (56.7k ops), total 5.6 s: expand 1.5, typeck 1.2; LLVM is about 4 CPU-s of 8.3. At every
 scale the pipeline up to codegen is serial inside one crate (peak RSS 5 GB for ot-U, 15 GB for
 ot3-U), while LLVM is the parallel part and is a small fraction of the wall time. Hence the wall
-time of layout (a) ignores `-C codegen-units`, opt level and backend. The F layout adds a quadratic
+time of layout (a) ignores `-C codegen-units`, opt level and backend. The nightly parallel front end narrows
+but does not close the gap: ot-U with `-Zthreads=8` builds in 31 s wall / 151 CPU-s (vs 50 s /
+105 CPU-s serial), still 5x slower than layout (b) (5.7 s) at the same op count. The F layout adds a quadratic
 typeck cost on its 62k-field struct (133 s of 195 s), which per-Definition state structs avoid.
 
 ### 6. Eval-loop run time
@@ -262,12 +268,14 @@ K of 1,000-5,000 is the sweet spot. Verilator's own p90 is 3.5-5k ops, which is 
    expand/resolve/typeck/borrowck/metadata. Opt level 2 vs 3, CGU 16/32/256 and rustc's backend
    (LLVM stable vs nightly) change nothing measurable.
 2. **Layout (b) wins wall time** because 64 crates are front-ended in parallel (cargo pipelines
-   them): OpenTitan scale 15.7 s vs 222.7 s for (a), and also beats Verilator's total (114 s).
-   It costs about 1.5x the CPU of (a) at op-matched sizes (157 vs 105 CPU-s; bytes-matched 461 vs
-   324), the price of per-crate fixed overhead and duplicated metadata.
-3. **CPU parity with g++, not better.** ot3-UC 461 CPU-s vs Verilator 389-463; veer3-UC 33 vs 33-37;
-   ibex3 4.3 vs 12.4. A small machine does not win on wall time at OpenTitan scale: at `-j8`
-   ot3-UC is 37 s, still faster than Verilator's 114 s.
+   them): OpenTitan scale 15.7 s vs 222.7 s (contended; 51 s op-matched) for (a), and beats
+   Verilator's 40 s g++ build step. It costs about 1.5x the CPU of (a) with small crates
+   (op-matched ot 157 vs 105 CPU-s), and near parity once crates are dense (veer3 32.8 vs 31.2,
+   ibex3 4.3 vs 3.8; ot3's 461 vs 324 is mostly -j32 SMT inflation, 332 at -j16).
+3. **CPU is 70-85% of g++'s when compared at the same -j.** At -j16 vs `make -j16`: ot3-UC 332 vs
+   389-463 CPU-s; veer3-UC 27.7 vs 33-37; ibex3 3.7 vs 12.4. CPU-seconds inflate with -j on this
+   SMT box (ot3-UC: 295 at -j8, 332 at -j16, 461 at -j32), so always compare at equal -j. On a
+   smaller machine wall time still holds: at `-j8` ot3-UC is 37 s, about Verilator's 40 s at -j16.
 4. **Incremental is the large win**: 1-3 s for one definition changed (layout b, no LTO) against a
    full 104 s Verilator rebuild at OpenTitan scale. Layout (a) can use rustc `-C incremental`
    (ot3-U 70 s, ot-U 23 s) but still loses badly.
@@ -327,8 +335,8 @@ K of 1,000-5,000 is the sweet spot. Verilator's own p90 is 3.5-5k ops, which is 
 - **Compile opt level for Verilator** was `-Os`/`-O2` via OPT_FAST, no PGO, no `--x-initial`
   tuning, and only 1 run each. g++ at -O1/-O3 and clang were not tried.
 - **Stable vs nightly toolchains**: measured at 1.97.1 and 1.100.0; rustc front-end speed changes
-  between versions (parallel front end, `-Zthreads`, was not enabled and might close part of the
-  gap for layout (a)).
+  between versions (the parallel front end, `-Zthreads=8`, was tried once on ot-U: 50 s to 31 s wall; it is
+  nightly-only and not used elsewhere).
 - **Run times are not compared with Verilator**, and ns/cycle has 10-20% run-to-run noise.
 - **Disk and memory**: the ot3-U single-crate builds peak at 15 GB RSS; the sweep variants are
   small (9 definitions) and do not represent a realistic hierarchy.
@@ -341,7 +349,7 @@ K of 1,000-5,000 is the sweet spot. Verilator's own p90 is 3.5-5k ops, which is 
 
 ```
 cd tools/s1
-./gen_all.sh                       # writes /mnt/bulk/carc-target/s1/<variant>
+./gen_all.sh                       # writes /mnt/bulk/carc-target/s1/<variant>; ONLY=dense|sweep for those sets
 python3 run_cfg.py <dir> <tag> --opt 2 --cgu 16 --lto off   # one config
 python3 run_matrix.py core|extra|ot|dense|sweep <scale>
 python3 report.py <jsonl> [scale-prefix...]

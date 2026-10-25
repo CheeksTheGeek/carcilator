@@ -549,6 +549,27 @@ pub static ROUTES: &[Route] = &[
         "",
     ),
     row(
+        diag::TooManyParamAssignments,
+        Code::PINNOTFOUND,
+        Severity::Error,
+        Status::Unconfirmed,
+        "V3LinkDot.cpp pin-not-found for #() overrides",
+    ),
+    row(
+        diag::NotAGenericClass,
+        Code::PINNOTFOUND,
+        Severity::Error,
+        Status::Unconfirmed,
+        "V3LinkDot.cpp: #() on a class without parameters",
+    ),
+    row(
+        diag::GenericClassScopeResolution,
+        Code::NONSTD,
+        Severity::Warning,
+        Status::Unconfirmed,
+        "Reference to parameterized class without #() (IEEE 1800-2023 8.25.1)",
+    ),
+    row(
         diag::PortDoesNotExist,
         Code::PINNOTFOUND,
         Severity::Error,
@@ -662,7 +683,7 @@ pub static ROUTES: &[Route] = &[
     ),
     row(
         diag::EnumValueOutOfRange,
-        Code::ENUMVALUE,
+        Code::ENUMITEMWIDTH,
         Severity::Error,
         Status::Confirmed,
         "SLANGERR rendered",

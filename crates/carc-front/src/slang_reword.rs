@@ -37,6 +37,9 @@ pub fn route(d: &Diagnostic) -> Option<Option<Routed>> {
     if d.code == diag::ConstantConversion {
         return Some(constant_conversion(d));
     }
+    if let Some(r) = crate::slang_reroute::route(d) {
+        return Some(r);
+    }
     // Masking the whole file per diagnostic is quadratic on a file with thousands of
     // diagnostics (t_const_number_unsized_parse has 50000), so look at handled codes only.
     const HANDLED: [sv_lang::kinds::DiagCode; 8] = [

@@ -4,16 +4,21 @@
 //! Mirrors the option handling at the top of `Verilator.cpp`'s `main`:
 //! early-exit text (`--version`, `--getenv`) goes to stdout with status 0,
 //! option errors go to stderr with status 1. Then the design is compiled with
-//! slang (parse, elaborate, lint). Code generation is not wired up yet, so any
-//! mode other than `--lint-only` stops with `%Error-CARC-UNSUPPORTED` and status 1
-//! rather than pretending to succeed.
+//! slang (parse, elaborate, lint). `--lint-only` stops there. `--binary` continues with the
+//! conversion pipeline (see [`carcilator::pipeline`]), emits a Rust crate under `--Mdir`, builds it
+//! with cargo and installs the executable as `<Mdir>/<prefix>`. Any other mode stops with
+//! `%Error-CARC-UNSUPPORTED` and status 1 rather than pretending to succeed.
 
+use carc_ast::Ast;
+use carc_passes::{Ctx, Globals};
 use carc_util::Diag;
 use carcilator::options::Options;
+use carcilator::pipeline::Pipeline;
+use carcilator::{binary, default_prefix};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let opts = match Options::parse(&args) {
+    let mut opts = match Options::parse(&args) {
         Ok(opts) => opts,
         Err(text) => {
             eprintln!("{text}");
@@ -28,15 +33,60 @@ fn main() {
         return;
     }
 
+    // Verilator creates the output directory while parsing options.
+    let mdir = std::path::PathBuf::from(&opts.mdir);
+    if opts.binary
+        && let Err(e) = std::fs::create_dir_all(&mdir)
+    {
+        eprintln!("%Error: Can't create directory {}: {e}", mdir.display());
+        std::process::exit(1);
+    }
+
     let mut diag = Diag::new();
-    let _design = carc_front::compile(&opts, &mut diag);
+    let design = carc_front::compile(&opts, &mut diag);
     // Verilator.cpp: V3Error::abortIfWarnings() after the front end (exits 1).
     diag.abort_if_warnings();
 
-    if !opts.lint_only {
+    if opts.lint_only {
+        return;
+    }
+    if !opts.binary {
         eprintln!(
-            "%Error-CARC-UNSUPPORTED: carcilator: code generation is not implemented yet; only --lint-only runs"
+            "%Error-CARC-UNSUPPORTED: carcilator: only --binary and --lint-only are implemented"
         );
         std::process::exit(1);
     }
+    if !opts.flag("reference-port") && std::env::var_os("CARCILATOR_REFERENCE_PORT").is_none() {
+        eprintln!(
+            "%Error-CARC-UNSUPPORTED: carcilator: only the frozen pipeline is implemented; pass --reference-port"
+        );
+        std::process::exit(1);
+    }
+    diag.exit_if_errors();
+    let Some(design) = design else {
+        std::process::exit(1);
+    };
+
+    if opts.prefix.is_empty() {
+        opts.prefix = default_prefix(&opts);
+    }
+    if opts.mod_prefix.is_empty() {
+        opts.mod_prefix = opts.prefix.clone();
+    }
+
+    let mut ast = Ast::new();
+    let netlist = carc_front::build_netlist(&design, &mut ast, &mut diag);
+    diag.exit_if_errors();
+
+    let ctx = Ctx {
+        globals: Globals::default(),
+        opts: opts.clone(),
+        diag,
+    };
+    let mut pipe = Pipeline::new(ast, netlist, ctx, &mdir, &opts.prefix);
+    pipe.process();
+    pipe.dump_final();
+    pipe.ctx.diag.exit_if_errors();
+
+    binary::emit_and_build(&pipe.ast, pipe.netlist, &pipe.ctx);
 }

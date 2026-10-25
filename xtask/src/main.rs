@@ -2,7 +2,7 @@
 //! Developer tasks: `cargo xtask ci`, `ref-verilator`, `dump-ref`, `tree-diff`, `regress`.
 
 use std::process::{Command, ExitCode};
-use xtask::{emit_check, refv, regress, treediff};
+use xtask::{diff, emit_check, pipeline_diff, refv, regress, treediff};
 
 fn run(args: &[&str]) -> bool {
     eprintln!("+ cargo {}", args.join(" "));
@@ -42,10 +42,12 @@ fn main() -> ExitCode {
         Some("dump-ref") => refv::dump_ref(&std::env::args().skip(2).collect::<Vec<_>>()),
         Some("tree-diff") => treediff::main(&std::env::args().skip(2).collect::<Vec<_>>()),
         Some("emit-check") => emit_check::main(&std::env::args().skip(2).collect::<Vec<_>>()),
+        Some("diff") => diff::main(&std::env::args().skip(2).collect::<Vec<_>>()),
+        Some("pipeline-diff") => pipeline_diff::main(&std::env::args().skip(2).collect::<Vec<_>>()),
         Some("regress") => regress::main(&std::env::args().skip(2).collect::<Vec<_>>()),
         other => {
             eprintln!(
-                "unknown xtask {other:?}; available: ci, ref-verilator, dump-ref, tree-diff, regress, emit-check"
+                "unknown xtask {other:?}; available: ci, ref-verilator, dump-ref, tree-diff, regress, emit-check, diff, pipeline-diff"
             );
             ExitCode::FAILURE
         }

@@ -76,6 +76,9 @@ pub struct Opts {
     pub tag: String,
     /// Use this binary behind the shim instead of building `carcilator`.
     pub carcilator_bin: Option<PathBuf>,
+    /// Run the frozen v1 pipeline (`carcilator --reference-port`). Results go to
+    /// `docs/regress-status-reference-port.tsv`; `--check` still compares with the baseline.
+    pub reference_port: bool,
 }
 
 fn default_tag() -> String {
@@ -103,6 +106,7 @@ pub fn parse_args(args: &[String]) -> Result<Opts, String> {
         out: None,
         tag: default_tag(),
         carcilator_bin: None,
+        reference_port: false,
     };
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -129,6 +133,7 @@ pub fn parse_args(args: &[String]) -> Result<Opts, String> {
                 }
             }
             "--check" => o.check = true,
+            "--reference-port" => o.reference_port = true,
             "--tier" => {
                 let v = val("--tier")?;
                 o.tier = Tier::parse(&v).ok_or_else(|| format!("unknown tier {v}"))?;
@@ -551,7 +556,7 @@ fn carcilator_bin() -> Result<PathBuf, String> {
 }
 
 /// Create `<work>/root` (fake VERILATOR_ROOT) for the carcilator mode.
-fn make_shim_root(work: &Path, bin: &Path) -> Result<PathBuf, String> {
+fn make_shim_root(work: &Path, bin: &Path, reference_port: bool) -> Result<PathBuf, String> {
     let ref_root = Path::new(refv::REF_ROOT).join("install/share/verilator");
     let root = work.join("root");
     let _ = fs::remove_dir_all(&root);
@@ -559,7 +564,15 @@ fn make_shim_root(work: &Path, bin: &Path) -> Result<PathBuf, String> {
     let shim = root.join("bin/verilator");
     fs::write(
         &shim,
-        format!("#!/bin/sh\nexec '{}' \"$@\"\n", bin.display()),
+        format!(
+            "#!/bin/sh\nexec '{}'{} \"$@\"\n",
+            bin.display(),
+            if reference_port {
+                " --reference-port"
+            } else {
+                ""
+            }
+        ),
     )
     .map_err(|e| e.to_string())?;
     use std::os::unix::fs::{PermissionsExt, symlink};
@@ -662,7 +675,7 @@ pub fn run(opts: &Opts) -> Result<ExitCode, String> {
                 Some(p) => p.clone(),
                 None => carcilator_bin()?,
             };
-            make_shim_root(&work, &bin)?
+            make_shim_root(&work, &bin, opts.reference_port)?
         }
     };
     let tr = copy_test_regress(&work)?;
@@ -758,6 +771,9 @@ pub fn run(opts: &Opts) -> Result<ExitCode, String> {
 
     let out = opts.out.clone().unwrap_or_else(|| {
         repo.join(match opts.simulator {
+            Simulator::Carcilator if opts.reference_port && !opts.check => {
+                "docs/regress-status-reference-port.tsv"
+            }
             Simulator::Carcilator => "docs/regress-status.tsv",
             Simulator::Verilator => "docs/regress-status-verilator.tsv",
         })

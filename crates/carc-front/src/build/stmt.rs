@@ -40,7 +40,7 @@ impl<'a, 'd> Builder<'a, 'd> {
         if kind == ProceduralBlockKind::Initial {
             let n = self.ast.new_node(NodeKind::Initial, fl);
             for s in self.stmts(body) {
-                self.ast.add_op1p(n, s);
+                self.ast.add_op2p(n, s); // NodeProcedure::stmtsp
             }
             return Some(n);
         }
@@ -193,13 +193,26 @@ impl<'a, 'd> Builder<'a, 'd> {
                         rest = &args[1..];
                     }
                 }
-                if name == "$display" {
-                    text.push('\n');
-                }
+                // `$display` newline is carried by the DISPLAY type (V3Const addNewline), not the
+                // format text.
                 let fmt = self.ast.new_node(NodeKind::SFormatF, fl);
+                let sdt = self
+                    .dtt
+                    .find_basic(self.ast, fl, carc_ast::VBasicDTypeKwd::STRING);
+                self.ast.set_dtype(fmt, Some(sdt));
                 self.ast.s_format_f_data_mut(fmt).text = text;
+                self.ast.s_format_f_data_mut(fmt).hidden = true; // $display's format is [HID]
                 for a in rest {
-                    let x = self.expr(*a, false)?;
+                    let mut x = self.expr(*a, false)?;
+                    if self.ast.is_signed(x) {
+                        // V3Width visit(SFormatF): record the signedness at elaboration time.
+                        let arg = self.ast.new_node(NodeKind::SFormatArg, fl);
+                        self.ast.s_format_arg_data_mut(arg).format_attr =
+                            carc_ast::VFormatAttr(u32::from(b'~'));
+                        self.ast.dtype_from(arg, x);
+                        self.ast.add_op1p(arg, x);
+                        x = arg;
+                    }
                     self.ast.add_op1p(fmt, x);
                 }
                 let d = self.ast.new_node(NodeKind::Display, fl);

@@ -52,7 +52,9 @@ impl<'a, 'd> Builder<'a, 'd> {
         match self.design.session().resolve_location(span.start) {
             Some(loc) => {
                 let (l, c) = (loc.line as u32, loc.column as u32);
-                self.diag.files.intern(&loc.file, l, c, l, c)
+                self.diag
+                    .files
+                    .intern(&crate::compile::display_name(&loc.file), l, c, l, c)
             }
             None => FileLineId::NONE,
         }

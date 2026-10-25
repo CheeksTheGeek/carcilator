@@ -99,5 +99,5 @@ impl DiagRouter {
 
 /// Verilator prints include-search hits without the `./` that slang's `-I .` adds.
 fn display_file(file: &str) -> String {
-    file.strip_prefix("./").unwrap_or(file).to_string()
+    crate::compile::display_name(file.strip_prefix("./").unwrap_or(file))
 }

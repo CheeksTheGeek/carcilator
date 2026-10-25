@@ -12,3 +12,7 @@ authors.workspace = true
 carc-ast.workspace = true
 carc-util.workspace = true
 carc-options.workspace = true
+
+[dev-dependencies]
+carc-passtest.workspace = true
+carc-treediff.workspace = true

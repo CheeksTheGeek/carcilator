@@ -557,7 +557,12 @@ impl<'d> P1<'d> {
     /// Package and `$unit` variables and subroutines get their ids now so that every worker can
     /// refer to them (`Place::Pkg`, `Callee::Pkg`).
     fn collect_packages(&mut self) {
-        let mut scopes: Vec<SSym<'d>> = self.design.packages().collect();
+        // The built-in `std` package (randomize, mailbox, semaphore, process) is not lowered.
+        let mut scopes: Vec<SSym<'d>> = self
+            .design
+            .packages()
+            .filter(|p| p.name() != "std")
+            .collect();
         scopes.extend(self.design.compilation_units());
         for sc in scopes {
             let pid: PkgId = carc_ir::id(self.out.packages.len());

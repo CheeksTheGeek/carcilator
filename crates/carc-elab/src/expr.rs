@@ -75,6 +75,9 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     /// `==?`, `inside` item; `V3Unknown.cpp:191-199` skips these constants) instead of being
     /// resolved to a two-state value.
     pub wild: bool,
+    /// Lowering the right-hand side of a net driver in a design with tri-state nets
+    /// (`Mode::nets4`): expression types stay four-state so a `z` reaches the net resolution.
+    pub expr4: bool,
 }
 
 impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
@@ -90,6 +93,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             exit_blk: None,
             terminated: false,
             wild: false,
+            expr4: false,
         }
     }
 
@@ -470,7 +474,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.unsup(e.source_range(), "expression without a type");
             return self.poison_bit();
         };
-        let ty = match self.lty(&t) {
+        let lowered = if self.expr4 {
+            lower_type(self.b.types(), &t, true)
+        } else {
+            self.lty(&t)
+        };
+        let ty = match lowered {
             Ok(x) => x,
             Err(m) => {
                 self.unsup(e.source_range(), &m);

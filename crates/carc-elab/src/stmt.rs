@@ -18,7 +18,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     /// `assign lhs = rhs;`
     pub(crate) fn cont_assign(&mut self, a: Expression<'d>) {
         if let Some(ty) = self.expr_ty(a) {
+            self.expr4 = self.cx.mode.nets4;
             self.assign_expr(a, ty);
+            self.expr4 = false;
         }
     }
 

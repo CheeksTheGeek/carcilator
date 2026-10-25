@@ -63,3 +63,12 @@ T13): `Analysis::diagnostics()` returns an empty list if the C call fails rather
   `conditions()` return nothing for `ImmediateAssertion`), so `assert (c) ... else ...` cannot be
   lowered and is reported `%Error-UNSUPPORTED`.
 - Request: `Statement::immediate_assertion_condition() -> Option<Expression>`.
+
+## BR-elab-2: net type of a Net symbol (lane v2-elab2)
+
+- Needed by: carc-elab. `Symbol::net_kind()` is only meaningful on a NetType symbol; on a `Net`
+  it returns `Unknown`, so `tri1`/`wand`/`supply0` could not be told apart from `wire`.
+- Request: `Symbol::net_net_type() -> Option<Symbol>` (slang `Net::netType`).
+- Workaround: read the keyword token of the enclosing `NetDeclaration` through
+  `Symbol::syntax(tree).parent().first_token()` (carc-elab `net_keyword`). Implicit nets and nets
+  from port declarations fall back to `wire`.

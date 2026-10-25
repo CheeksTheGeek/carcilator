@@ -142,6 +142,8 @@ fn inst_name(sym: SSym<'_>, prefix: &str) -> String {
 
 struct P1<'d> {
     design: &'d sv_lang::Design,
+    /// Syntax trees, to read a net's keyword (BR-elab-2: no `Net::netType` accessor).
+    trees: Vec<sv_lang::SyntaxTree>,
     out: Design,
     infos: Vec<DefInfo<'d>>,
     /// Definition name to `(representative body, def index)`.
@@ -297,15 +299,19 @@ impl<'d> P1<'d> {
                         None
                     };
                     let inout = port == Some(PortDir::Inout);
+                    let nk = if is_net {
+                        self.net_keyword(m)
+                    } else {
+                        sv_lang::NetKind::Unknown
+                    };
                     if inout
-                        || (is_net
-                            && matches!(
-                                m.net_kind(),
-                                sv_lang::NetKind::Tri
-                                    | sv_lang::NetKind::Tri0
-                                    | sv_lang::NetKind::Tri1
-                                    | sv_lang::NetKind::TriReg
-                            ))
+                        || matches!(
+                            nk,
+                            sv_lang::NetKind::Tri
+                                | sv_lang::NetKind::Tri0
+                                | sv_lang::NetKind::Tri1
+                                | sv_lang::NetKind::TriReg
+                        )
                     {
                         self.tristate = true;
                     }
@@ -315,7 +321,7 @@ impl<'d> P1<'d> {
                     let kind = match (port, is_net) {
                         (Some(dir), _) => VarKind::Port { dir },
                         (None, true) => {
-                            let (kind, resolution) = net_kinds(m.net_kind());
+                            let (kind, resolution) = net_kinds(nk);
                             VarKind::Net { kind, resolution }
                         }
                         (None, false) => VarKind::Variable {
@@ -402,6 +408,38 @@ impl<'d> P1<'d> {
     }
 }
 
+impl P1<'_> {
+    /// The net-type keyword of a net declaration (`wire` when it is implicit or not found).
+    /// slang's `Net::netType` has no safe accessor yet, so read the declaration's keyword.
+    fn net_keyword(&self, m: &SSym<'_>) -> sv_lang::NetKind {
+        use sv_lang::NetKind as N;
+        for t in &self.trees {
+            let Some(n) = m.syntax(t) else { continue };
+            let Some(decl) = n.parent() else {
+                continue;
+            };
+            let Some(first) = decl.first_token() else {
+                continue;
+            };
+            return match first.text() {
+                "tri" => N::Tri,
+                "tri0" => N::Tri0,
+                "tri1" => N::Tri1,
+                "trireg" => N::TriReg,
+                "wand" => N::WAnd,
+                "triand" => N::TriAnd,
+                "wor" => N::WOr,
+                "trior" => N::TriOr,
+                "supply0" => N::Supply0,
+                "supply1" => N::Supply1,
+                "uwire" => N::UWire,
+                _ => N::Wire,
+            };
+        }
+        N::Wire
+    }
+}
+
 /// Elaborate the whole design.
 pub(crate) fn elaborate(design: &sv_lang::Design, opts: ElabOptions) -> (Design, Vec<Msg>) {
     let mode = Mode {
@@ -437,6 +475,7 @@ fn elaborate_in(
         buckets: HashMap::new(),
         msgs: Vec::new(),
         prec: 0,
+        trees: design.syntax_trees(),
         inst_syms: Vec::new(),
     };
     let _ = p.design;
@@ -740,7 +779,9 @@ fn lower_item<'d>(
             let mut lw = Lower::new(cx, b);
             if let Some(init) = s.initializer() {
                 let ty = lw.cx.info().var_ty[v.index()];
+                lw.expr4 = lw.cx.mode.nets4;
                 let val = lw.expr(init);
+                lw.expr4 = false;
                 let val = lw.fit(val, ty);
                 lw.b.write(Place::Var(v), val, WriteKind::Blocking);
             }

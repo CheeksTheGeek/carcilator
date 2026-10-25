@@ -130,6 +130,21 @@ fn tristate_single_driver() {
 
 /// `--four-state`: the same design gives the LRM's four-state answers (Verilator cannot produce
 /// these, so the expected text is derived from IEEE 1800-2023 clauses 11.4.5, 11.4.6, 12.5, 12.6).
+/// Net resolution needs four-state nets even in the two-state default: a `tri1` net driven with
+/// Z shows its pull-up, and a bus with two enable-gated drivers shows the enabled one.
+#[test]
+fn tristate_pull_and_bus() {
+    for n in ["tristate_pull", "tristate_bus"] {
+        let d = elab_ok(n);
+        let (st, out) = run(n, &d);
+        assert!(
+            matches!(st, ExitStatus::Finish | ExitStatus::Quiescent),
+            "{st:?}"
+        );
+        assert_eq!(out, read_golden(&format!("{n}.out")), "{n}");
+    }
+}
+
 #[test]
 fn xstate_four_state_follows_lrm() {
     let mut diag = Diag::new_buffered();

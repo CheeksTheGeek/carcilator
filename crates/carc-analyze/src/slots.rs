@@ -2,12 +2,12 @@
 //! Storage roots ("slots") of one Definition and the walk that discovers them.
 //!
 //! A slot is the unit the access model addresses: each variable of the Definition (slot id equals
-//! the `VarId`), each distinct hierarchical variable reached through `Place::Hier`, each package
-//! variable and one slot for the class heap. Hierarchical places are resolved against the first
-//! instance of the Definition (all instances of a Definition share their IR, so they share
-//! structure). A hierarchical place that lands on the instance itself maps to its own variable,
-//! and a child port that is an `Alias` is canonicalised to the aliased storage, so the two names
-//! of one cell are one slot.
+//! the `VarId`), each distinct hierarchical variable reached through `Place::Hier` (keyed by the
+//! path as written, so the table does not depend on which instance is looked at), each package
+//! variable and one slot for the class heap. A hierarchical place that is the executing instance
+//! itself (`Up(0)`, no steps) maps to its own variable. Which storage a hierarchical slot names
+//! depends on the instance (`Up(n)` paths, port aliases); [`crate::global::GlobalView`] resolves
+//! that per instance. Here a representative instance is used only to learn the variable's type.
 
 use crate::access::SlotId;
 use crate::layout::Layout;
@@ -63,7 +63,6 @@ pub struct SlotTable {
     pub slots: IndexVec<SlotId, SlotInfo>,
     nvars: usize,
     hier: HashMap<HierPath, Vec<(VarId, SlotId)>>,
-    keyed: HashMap<(InstId, VarId), SlotId>,
     pkg: HashMap<(PkgId, VarId), SlotId>,
     heap: Option<SlotId>,
     rep: Option<InstId>,
@@ -90,7 +89,6 @@ impl SlotTable {
             nvars: slots.len(),
             slots,
             hier: HashMap::new(),
-            keyed: HashMap::new(),
             pkg: HashMap::new(),
             heap: None,
             rep,
@@ -157,7 +155,7 @@ impl SlotTable {
     }
 
     /// Intern the slot for the root of `p` (no-op for locals and own variables).
-    pub fn intern_root(&mut self, d: &Design, layout: &Layout, def: DefId, ctx: Ctx, p: &Place) {
+    pub fn intern_root(&mut self, d: &Design, layout: &Layout, ctx: Ctx, p: &Place) {
         let Some(root) = p.root() else { return };
         match root {
             Place::Var(v) => {
@@ -176,13 +174,13 @@ impl SlotTable {
                     }));
                 }
             }
-            Place::Hier(path, v) => self.intern_hier(d, layout, def, path, *v),
+            Place::Hier(path, v) => self.intern_hier(d, layout, path, *v),
             _ => {}
         }
         // Concat parts
         if let Place::Concat(parts) = p {
             for q in parts {
-                self.intern_root(d, layout, def, ctx, q);
+                self.intern_root(d, layout, ctx, q);
             }
         }
     }
@@ -201,65 +199,34 @@ impl SlotTable {
         self.pkg.insert((pk, v), s);
     }
 
-    fn intern_hier(&mut self, d: &Design, layout: &Layout, def: DefId, path: &HierPath, v: VarId) {
+    fn intern_hier(&mut self, d: &Design, layout: &Layout, path: &HierPath, v: VarId) {
         if self.hier_slot(path, v).is_some() {
             return;
         }
-        let slot = self.canon_hier(d, layout, def, path, v, 0);
+        let slot = if *path == HierPath::here() {
+            // the executing instance itself: the same for every instance
+            self.var(v)
+        } else {
+            self.push_hier(d, layout, path, v)
+        };
         self.hier.entry(path.clone()).or_default().push((v, slot));
     }
 
-    fn canon_hier(
-        &mut self,
-        d: &Design,
-        layout: &Layout,
-        _def: DefId,
-        path: &HierPath,
-        v: VarId,
-        depth: u32,
-    ) -> SlotId {
+    /// A slot for the variable `v` at `path`. The path is resolved against the representative
+    /// instance only to learn the variable's type; the design view
+    /// ([`crate::global::GlobalView`]) resolves it again for every instance.
+    fn push_hier(&mut self, d: &Design, layout: &Layout, path: &HierPath, v: VarId) -> SlotId {
         let target = self.rep.and_then(|r| resolve_path(d, r, path));
-        if let Some(t) = target {
-            if Some(t) == self.rep {
-                return self.var(v);
-            }
-            if depth < 8 {
-                let ti = &d.insts[t];
-                for pb in &ti.ports {
-                    if let PortBinding::Alias { port, target: tgt } = pb
-                        && *port == v
-                        && ti.parent == self.rep
-                    {
-                        return self.canon_hier(d, layout, _def, &tgt.path, tgt.var, depth + 1);
-                    }
-                }
-            }
-            if let Some(&s) = self.keyed.get(&(t, v)) {
-                return s;
-            }
-            let var = d.defs[d.insts[t].def].vars.get(v);
-            let s = self.slots.push(SlotInfo {
-                kind: SlotKind::Hier {
-                    inst: Some(t),
-                    path: path.clone(),
-                    var: v,
-                },
-                bits: var.map_or(1, |x| layout.bits(x.ty)),
-                constant: var.is_some_and(|x| matches!(x.kind, VarKind::Param { .. })),
-                var_kind: var.map(|x| x.kind.clone()),
-            });
-            self.keyed.insert((t, v), s);
-            return s;
-        }
+        let var = target.and_then(|t| d.defs[d.insts[t].def].vars.get(v));
         self.slots.push(SlotInfo {
             kind: SlotKind::Hier {
-                inst: None,
+                inst: target,
                 path: path.clone(),
                 var: v,
             },
-            bits: 1,
-            constant: false,
-            var_kind: None,
+            bits: var.map_or(1, |x| layout.bits(x.ty)),
+            constant: var.is_some_and(|x| matches!(x.kind, VarKind::Param { .. })),
+            var_kind: var.map(|x| x.kind.clone()),
         })
     }
 

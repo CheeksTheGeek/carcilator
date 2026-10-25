@@ -696,7 +696,7 @@ fn equiv_designs_are_not_all_dynamic() {
         }
         let b = build(&spec);
         let (_, s) = sched_of(&b.d);
-        let ds = &s.defs[b.def];
+        let ds = &s;
         // the only dynamic processes are clock generators and the testbench
         assert!(
             ds.dynamic.iter().all(|d| d.reasons.iter().all(|r| matches!(
@@ -732,7 +732,7 @@ fn didnotconverge_true_oscillating_loop() {
         ..SchedOptions::default()
     };
     let s = schedule(&b.d, &a, &so);
-    let ds = &s.defs[b.def];
+    let ds = &s;
     assert!(
         ds.comb
             .iter()

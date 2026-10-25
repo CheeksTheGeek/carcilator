@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
 //! The schedule as plain data. Nothing here refers to the interpreter or to a code generator.
 
+use carc_analyze::UnitId;
 use carc_analyze::drivers::ConflictKind;
-use carc_analyze::{SlotId, UnitId};
+use carc_analyze::global::CellId;
+pub use carc_analyze::global::UnitRef;
 use carc_ir::*;
 
 define_id!(
-    /// A trigger expression of one Definition's schedule.
+    /// A trigger expression of the design's schedule.
     TrigId,
     "t"
 );
@@ -43,35 +45,35 @@ impl Default for SchedOptions {
 /// One edge/level term whose value is sampled once per evaluation.
 ///
 /// `place` may index through values of `unit`'s body (for example `clk[i]`), so it is only
-/// meaningful together with `unit`; a place made of plain variable/field steps is shared by every
-/// unit waiting on it.
+/// meaningful together with `unit`; a place made of plain variable/field steps is shared by the
+/// units of one instance waiting on it.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Trigger {
     /// Edge kind (`Change` for a level term).
     pub edge: Edge,
     /// The watched place.
     pub place: Place,
-    /// `iff` guard body, in the body table of the Definition.
+    /// `iff` guard body, in the body table of the Definition of `unit`.
     pub iff: Option<BodyId>,
     /// A unit that uses this trigger (the one whose body resolves `place`).
-    pub unit: UnitId,
-    /// Slots the place and its guard read.
-    pub slots: Vec<SlotId>,
+    pub unit: UnitRef,
+    /// Cells the place and its guard read.
+    pub slots: Vec<CellId>,
 }
 
 /// One step of a levelized combinational schedule.
 #[derive(Clone, PartialEq, Debug)]
 pub enum CombStep {
     /// An acyclic unit: evaluated once, after everything it reads is final.
-    Unit(UnitId),
+    Unit(UnitRef),
     /// A combinational loop: re-evaluate the members in order until nothing changes, at most
     /// `SchedOptions::converge_limit` times, then report `DIDNOTCONVERGE`.
-    Loop(Vec<UnitId>),
+    Loop(Vec<UnitRef>),
 }
 
 impl CombStep {
     /// The units of the step.
-    pub fn units(&self) -> &[UnitId] {
+    pub fn units(&self) -> &[UnitRef] {
         match self {
             CombStep::Unit(u) => std::slice::from_ref(u),
             CombStep::Loop(us) => us,
@@ -86,9 +88,9 @@ pub struct ClockedGroup {
     pub triggers: Vec<TrigId>,
     /// The bodies, in execution order. Their non-blocking writes are buffered in this order and
     /// committed together after the whole round (NBA region).
-    pub units: Vec<UnitId>,
-    /// Slots written non-blocking by the group (the storage that needs a shadow copy).
-    pub nba_slots: Vec<SlotId>,
+    pub units: Vec<UnitRef>,
+    /// Cells written non-blocking by the group (the storage that needs a shadow copy).
+    pub nba_slots: Vec<CellId>,
 }
 
 /// Why a unit is not statically scheduled.
@@ -115,10 +117,12 @@ pub enum DynReason {
     OrderedEffects,
     /// Several procedural writers of one variable, or an illegal driver mix.
     Conflict(ConflictKind),
-    /// An input port also written inside its own Definition.
+    /// An input port also written inside its own Definition (the conflict is found by the
+    /// design-wide driver graph; kept for reports).
     PortConflict,
-    /// Touches hierarchical, package or class storage: ordering against other Definitions is not
-    /// analysed.
+    /// Touches package or class storage, a hierarchical place that does not resolve in this
+    /// instance, or one whose target has a different type than the Definition's analysis assumed
+    /// (`Up(n)` paths reaching differently typed variables).
     NonLocalStorage,
     /// A clocked body writes a variable blocking that another unit reads or writes.
     BlockingRace,
@@ -128,10 +132,9 @@ pub enum DynReason {
     LatchGlitch,
     /// Part of a combinational loop and `LoopPolicy::Dynamic` was requested.
     LoopPolicy,
-    /// The Definition is part of a hierarchy (port connections, hierarchical references): data
-    /// crossing instances is ordered by event subscription, which the per-Definition analysis
-    /// cannot see.
-    Hierarchy,
+    /// An instance of a program block below the top: program processes run in the reactive
+    /// region, which the schedule does not model for nested instances.
+    Program,
     /// A non-blocking write in code that is meant to be combinational.
     NbaInComb,
     /// Reads what an event-driven (dynamic) reactive unit writes: the order between them is the
@@ -145,7 +148,9 @@ pub enum DynReason {
 /// A unit left to the event-driven partition.
 #[derive(Clone, PartialEq, Debug)]
 pub struct DynamicUnit {
-    /// The unit.
+    /// The instance.
+    pub inst: InstId,
+    /// The unit in its Definition's analysis.
     pub unit: UnitId,
     /// The first reason it was classified, then the others that also applied.
     pub reasons: Vec<DynReason>,
@@ -154,69 +159,49 @@ pub struct DynamicUnit {
 /// Where a unit ended up.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Placement {
-    /// In `DefSchedule::initial`.
+    /// In `Schedule::initial`.
     Initial,
-    /// In `DefSchedule::finals`.
+    /// In `Schedule::finals`.
     Final,
-    /// In `DefSchedule::ico`.
+    /// In `Schedule::ico`.
     Ico,
-    /// In `DefSchedule::comb`.
+    /// In `Schedule::comb`.
     Comb,
-    /// In `DefSchedule::clocked[group]`.
+    /// In `Schedule::clocked[group]`.
     Clocked(usize),
-    /// In `DefSchedule::dynamic`.
+    /// In `Schedule::dynamic`.
     Dynamic,
 }
 
-/// The schedule of one Definition (shared by all its instances).
+/// What is per Definition in the schedule: the unit tables of its bodies.
 #[derive(Clone, Debug)]
-pub struct DefSchedule {
+pub struct DefInfo {
     /// The Definition.
     pub def: DefId,
     /// Variables with an initialiser, in declaration order (static-init ordering).
     pub var_inits: Vec<VarId>,
-    /// Trigger expressions computed once per evaluation.
-    pub triggers: Vec<Trigger>,
-    /// One-shot `initial` bodies that never suspend, in process order.
-    pub initial: Vec<UnitId>,
-    /// `final` bodies, in process order.
-    pub finals: Vec<UnitId>,
-    /// Input-combinational stage: units whose cone contains a port that this Definition does not
-    /// drive. Levelized.
-    pub ico: Vec<CombStep>,
-    /// All other combinational units, levelized. They settle at time zero and again after every
-    /// commit of non-blocking writes.
-    pub comb: Vec<CombStep>,
-    /// Clocked bodies by trigger combination, in first-appearance order.
-    pub clocked: Vec<ClockedGroup>,
-    /// What stays event-driven.
-    pub dynamic: Vec<DynamicUnit>,
-    /// Placement of every unit of the Definition's analysis.
-    pub placement: IndexVec<UnitId, Placement>,
-    /// Position of a combinational unit in `ico` then `comb` (the same for loop members);
-    /// `u32::MAX` for other units.
-    pub comb_rank: IndexVec<UnitId, u32>,
     /// The unit of each process of the Definition, by process index (`None` when the analysis has
     /// no unit for it).
     pub proc_unit: Vec<Option<UnitId>>,
+    /// The unit of each port-connection body of the Definition.
+    pub conn_unit: Vec<(BodyId, UnitId)>,
 }
 
-impl DefSchedule {
-    /// Is the unit statically scheduled?
-    pub fn is_static(&self, u: UnitId) -> bool {
-        self.placement[u] != Placement::Dynamic
-    }
-
-    /// The reasons a unit is dynamic.
-    pub fn reasons(&self, u: UnitId) -> Option<&[DynReason]> {
-        self.dynamic
-            .iter()
-            .find(|d| d.unit == u)
-            .map(|d| d.reasons.as_slice())
-    }
+/// What is per instance: where each of the Definition's units ended up in this instance.
+#[derive(Clone, Debug)]
+pub struct InstSchedule {
+    /// Placement of every unit of the Definition's analysis.
+    pub placement: IndexVec<UnitId, Placement>,
+    /// Position of a combinational unit in `ico` then `comb` (design wide, the same for loop
+    /// members); `u32::MAX` for other units.
+    pub comb_rank: IndexVec<UnitId, u32>,
 }
 
 /// The schedule of a design.
+///
+/// Bodies stay per Definition; ordering is per `(instance, unit)` ([`UnitRef`]), because the same
+/// body sits at different places in the design-wide order in different instances (see
+/// `carc_analyze::global`).
 ///
 /// An evaluation of one time step is (Verilator's `VerilatedEvalLoop::evalImpl`,
 /// `include/verilated.cpp:4175-4245`, flattened to what this IR needs):
@@ -238,14 +223,54 @@ pub struct Schedule {
     /// Package variable initialisers, in package then declaration order.
     pub pkg_inits: Vec<(PkgId, VarId)>,
     /// Per Definition.
-    pub defs: IndexVec<DefId, DefSchedule>,
+    pub defs: IndexVec<DefId, DefInfo>,
+    /// Per instance.
+    pub insts: IndexVec<InstId, InstSchedule>,
+    /// Trigger expressions computed once per evaluation.
+    pub triggers: Vec<Trigger>,
+    /// One-shot `initial` bodies that never suspend, in instance then process order.
+    pub initial: Vec<UnitRef>,
+    /// `final` bodies, in instance then process order.
+    pub finals: Vec<UnitRef>,
+    /// Input-combinational stage: units whose cone contains a port that nothing in the design
+    /// drives. Levelized.
+    pub ico: Vec<CombStep>,
+    /// All other combinational units, levelized. They settle at time zero and again after every
+    /// commit of non-blocking writes.
+    pub comb: Vec<CombStep>,
+    /// Clocked bodies by trigger combination, in first-appearance order.
+    pub clocked: Vec<ClockedGroup>,
+    /// What stays event-driven.
+    pub dynamic: Vec<DynamicUnit>,
 }
 
 impl Schedule {
-    /// Number of units left dynamic and in total, over all Definitions.
+    /// Where the unit of an instance ended up.
+    pub fn placement(&self, inst: InstId, u: UnitId) -> &Placement {
+        &self.insts[inst].placement[u]
+    }
+
+    /// Design-wide position of a combinational unit (`u32::MAX` for other units).
+    pub fn comb_rank(&self, inst: InstId, u: UnitId) -> u32 {
+        self.insts[inst].comb_rank[u]
+    }
+
+    /// Is the unit statically scheduled?
+    pub fn is_static(&self, inst: InstId, u: UnitId) -> bool {
+        *self.placement(inst, u) != Placement::Dynamic
+    }
+
+    /// The reasons a unit is dynamic.
+    pub fn reasons(&self, inst: InstId, u: UnitId) -> Option<&[DynReason]> {
+        self.dynamic
+            .iter()
+            .find(|d| d.inst == inst && d.unit == u)
+            .map(|d| d.reasons.as_slice())
+    }
+
+    /// Number of units left dynamic and in total, over all instances.
     pub fn counts(&self) -> (usize, usize) {
-        let dynamic = self.defs.iter().map(|d| d.dynamic.len()).sum();
-        let total = self.defs.iter().map(|d| d.placement.len()).sum();
-        (dynamic, total)
+        let total = self.insts.iter().map(|i| i.placement.len()).sum();
+        (self.dynamic.len(), total)
     }
 }

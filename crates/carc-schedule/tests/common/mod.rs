@@ -21,6 +21,10 @@ pub enum E {
     Cmp(BinOp, Box<E>, Box<E>),
     /// `c != 0 ? a : b`
     Mux(Box<E>, Box<E>, Box<E>),
+    /// Variable `.1` of child instance `.0` (hierarchical read `kid.var`).
+    H(usize, usize),
+    /// Variable of the parent instance (`Up(1)` hierarchical read).
+    Up(usize),
 }
 
 pub fn v(i: usize) -> E {
@@ -65,6 +69,8 @@ pub enum St {
     If(E, Vec<St>, Vec<St>),
     /// `$display(fmt, vars...)` of 8-bit-widened variables.
     Show(&'static str, Vec<usize>),
+    /// Blocking write of variable `.1` of child `.0` (hierarchical write).
+    HBlk(usize, usize, E),
 }
 
 // ---------------------------------------------------------------- module specification
@@ -154,10 +160,14 @@ impl Spec {
     }
 }
 
-struct Ctx<'a> {
-    ids: &'a [VarId],
-    tys: &'a [TypeId],
-    widths: &'a [u32],
+pub struct Ctx<'a> {
+    pub ids: &'a [VarId],
+    pub tys: &'a [TypeId],
+    pub widths: &'a [u32],
+    /// Per child instance: type and width of each of its variables.
+    pub kids: &'a [Vec<(TypeId, u32)>],
+    /// Type and width of each variable of the parent Definition.
+    pub up: &'a [(TypeId, u32)],
 }
 
 fn fit(b: &mut BodyBuilder, val: ValueId, w: u32) -> ValueId {
@@ -193,6 +203,21 @@ fn emit(b: &mut BodyBuilder, c: &Ctx, e: &E) -> ValueId {
             let r = b.bin(*op, x, y);
             b.zext(r, 8)
         }
+        E::H(kid, var) => {
+            let r = b.read(
+                Place::Hier(HierPath::child(*kid as u32), VarId::new(*var)),
+                c.kids[*kid][*var].0,
+            );
+            fit(b, r, 8)
+        }
+        E::Up(var) => {
+            let path = HierPath {
+                root: HierRoot::Up(1),
+                steps: vec![],
+            };
+            let r = b.read(Place::Hier(path, VarId::new(*var)), c.up[*var].0);
+            fit(b, r, 8)
+        }
         E::Mux(cn, x, y) => {
             let cn = emit(b, c, cn);
             let z = b.uint(8, 0);
@@ -214,6 +239,14 @@ fn emit_st(b: &mut BodyBuilder, c: &Ctx, s: &St) {
             } else {
                 b.nba(Place::Var(c.ids[*d]), val);
             }
+        }
+        St::HBlk(kid, var, e) => {
+            let val = emit(b, c, e);
+            let val = fit(b, val, c.kids[*kid][*var].1);
+            b.assign(
+                Place::Hier(HierPath::child(*kid as u32), VarId::new(*var)),
+                val,
+            );
         }
         St::If(cond, t, e) => {
             let cv = emit(b, c, cond);
@@ -278,10 +311,13 @@ fn event(c: &Ctx, edges: &[(Edge, usize)]) -> EventExpr {
     }
 }
 
-/// Lower a spec to a design with one top instance `top`.
-pub fn build(spec: &Spec) -> Built {
-    let mut d = Design::new();
-    let mut def = Definition::new("top", DefKind::Module);
+/// Declare the variables of `spec` in a fresh Definition.
+fn declare(
+    d: &mut Design,
+    name: &str,
+    spec: &Spec,
+) -> (Definition, Vec<VarId>, Vec<TypeId>, Vec<u32>) {
+    let mut def = Definition::new(name, DefKind::Module);
     let mut ids = Vec::new();
     let mut tys = Vec::new();
     let mut widths = Vec::new();
@@ -303,11 +339,11 @@ pub fn build(spec: &Spec) -> Built {
         tys.push(ty);
         widths.push(*w);
     }
-    let c = Ctx {
-        ids: &ids,
-        tys: &tys,
-        widths: &widths,
-    };
+    (def, ids, tys, widths)
+}
+
+/// Lower the processes (and the stimulus) of `spec` into `def`.
+fn lower_procs(d: &mut Design, def: &mut Definition, spec: &Spec, c: &Ctx) -> Vec<ProcId> {
     let mut procs = Vec::new();
     let add = |def: &mut Definition,
                d: &mut Design,
@@ -329,17 +365,11 @@ pub fn build(spec: &Spec) -> Built {
     };
     for p in &spec.procs {
         let id = match p {
-            P::Cont(dst, e) => add(
-                &mut def,
-                &mut d,
-                ProcKind::ContAssign,
-                Sensitivity::None,
-                &|b| {
-                    let val = emit(b, &c, e);
-                    let val = fit(b, val, c.widths[*dst]);
-                    b.assign(Place::Var(c.ids[*dst]), val);
-                },
-            ),
+            P::Cont(dst, e) => add(def, d, ProcKind::ContAssign, Sensitivity::None, &|b| {
+                let val = emit(b, c, e);
+                let val = fit(b, val, c.widths[*dst]);
+                b.assign(Place::Var(c.ids[*dst]), val);
+            }),
             P::Comb(ss) | P::Star(ss) | P::Latch(ss) | P::Initial(ss) | P::Final(ss) => {
                 let kind = match p {
                     P::Comb(_) => ProcKind::AlwaysComb,
@@ -353,9 +383,9 @@ pub fn build(spec: &Spec) -> Built {
                 } else {
                     Sensitivity::Implicit
                 };
-                add(&mut def, &mut d, kind, sens, &|b| {
+                add(def, d, kind, sens, &|b| {
                     for s in ss {
-                        emit_st(b, &c, s);
+                        emit_st(b, c, s);
                     }
                 })
             }
@@ -365,87 +395,84 @@ pub fn build(spec: &Spec) -> Built {
                 } else {
                     ProcKind::Always
                 };
-                add(
-                    &mut def,
-                    &mut d,
-                    kind,
-                    Sensitivity::Explicit(event(&c, es)),
-                    &|b| {
-                        for s in ss {
-                            emit_st(b, &c, s);
-                        }
-                    },
-                )
+                add(def, d, kind, Sensitivity::Explicit(event(c, es)), &|b| {
+                    for s in ss {
+                        emit_st(b, c, s);
+                    }
+                })
             }
-            P::ClockGen(i, half) => add(
-                &mut def,
-                &mut d,
-                ProcKind::Always,
-                Sensitivity::None,
-                &|b| {
-                    let amt = b.uint(32, *half);
-                    let next = b.new_block();
-                    b.delay(amt, next);
-                    b.switch_to(next);
-                    let r = b.read(Place::Var(c.ids[*i]), c.tys[*i]);
-                    let n = b.un(UnOp::Not, r);
-                    b.assign(Place::Var(c.ids[*i]), n);
-                },
-            ),
+            P::ClockGen(i, half) => add(def, d, ProcKind::Always, Sensitivity::None, &|b| {
+                let amt = b.uint(32, *half);
+                let next = b.new_block();
+                b.delay(amt, next);
+                b.switch_to(next);
+                let r = b.read(Place::Var(c.ids[*i]), c.tys[*i]);
+                let n = b.un(UnOp::Not, r);
+                b.assign(Place::Var(c.ids[*i]), n);
+            }),
         };
         procs.push(id);
     }
     // stimulus
     if !spec.stim.is_empty() {
-        let id = add(
-            &mut def,
-            &mut d,
-            ProcKind::Initial,
-            Sensitivity::None,
-            &|b| {
-                let mut now = 0u64;
-                for s in &spec.stim {
-                    match s {
-                        S::At(t) => {
-                            assert!(*t >= now, "stimulus time goes backwards");
-                            if *t > now {
-                                let amt = b.uint(32, *t - now);
-                                let next = b.new_block();
-                                b.delay(amt, next);
-                                b.switch_to(next);
-                                now = *t;
-                            }
-                        }
-                        S::Set(i, x) => {
-                            let val = b.uint(8, u64::from(*x));
-                            let val = fit(b, val, c.widths[*i]);
-                            b.assign(Place::Var(c.ids[*i]), val);
-                        }
-                        S::Show(label) => {
-                            let fmt = format!(
-                                "{label} {}",
-                                spec.watch
-                                    .iter()
-                                    .map(|i| format!("{}=%0d", spec.vars[*i].0))
-                                    .collect::<Vec<_>>()
-                                    .join(" ")
-                            );
-                            let mut args = Vec::new();
-                            for i in &spec.watch {
-                                let r = b.read(Place::Var(c.ids[*i]), c.tys[*i]);
-                                args.push(fit(b, r, 8));
-                            }
-                            b.display(DisplayKind::Display, &fmt, &args);
-                        }
-                        S::Finish => {
-                            b.sys_finish();
+        let id = add(def, d, ProcKind::Initial, Sensitivity::None, &|b| {
+            let mut now = 0u64;
+            for s in &spec.stim {
+                match s {
+                    S::At(t) => {
+                        assert!(*t >= now, "stimulus time goes backwards");
+                        if *t > now {
+                            let amt = b.uint(32, *t - now);
+                            let next = b.new_block();
+                            b.delay(amt, next);
+                            b.switch_to(next);
+                            now = *t;
                         }
                     }
+                    S::Set(i, x) => {
+                        let val = b.uint(8, u64::from(*x));
+                        let val = fit(b, val, c.widths[*i]);
+                        b.assign(Place::Var(c.ids[*i]), val);
+                    }
+                    S::Show(label) => {
+                        let fmt = format!(
+                            "{label} {}",
+                            spec.watch
+                                .iter()
+                                .map(|i| format!("{}=%0d", spec.vars[*i].0))
+                                .collect::<Vec<_>>()
+                                .join(" ")
+                        );
+                        let mut args = Vec::new();
+                        for i in &spec.watch {
+                            let r = b.read(Place::Var(c.ids[*i]), c.tys[*i]);
+                            args.push(fit(b, r, 8));
+                        }
+                        b.display(DisplayKind::Display, &fmt, &args);
+                    }
+                    S::Finish => {
+                        b.sys_finish();
+                    }
                 }
-            },
-        );
+            }
+        });
         procs.push(id);
     }
+    procs
+}
+
+/// Lower a spec to a design with one top instance `top`.
+pub fn build(spec: &Spec) -> Built {
+    let mut d = Design::new();
+    let (mut def, ids, tys, widths) = declare(&mut d, "top", spec);
+    let c = Ctx {
+        ids: &ids,
+        tys: &tys,
+        widths: &widths,
+        kids: &[],
+        up: &[],
+    };
+    let procs = lower_procs(&mut d, &mut def, spec, &c);
     let did = d.defs.push(def);
     let inst = d.insts.push(Instance {
         name: Symbol::new("top"),
@@ -464,6 +491,8 @@ pub fn build(spec: &Spec) -> Built {
         vars: ids,
     }
 }
+
+pub mod hier;
 
 // ---------------------------------------------------------------- running
 

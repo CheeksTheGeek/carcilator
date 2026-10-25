@@ -1,3 +1,4 @@
+one-statement fork
 t=3 b
 t=5 a
 t=5 join a=1 b=2

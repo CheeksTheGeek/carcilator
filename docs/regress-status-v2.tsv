@@ -1,27 +1,27 @@
 # carcilator --interp regression (slang -> CIR -> interpreter)
 # diag_fail_nogold     n=   26  pass=7  fail=12  unsupported=7  skip=0
 # diag_text            n=  988  pass=275  fail=706  unsupported=2  skip=5
-# internal_inspect     n=  380  pass=13  fail=121  unsupported=229  skip=17
+# internal_inspect     n=  380  pass=14  fail=125  unsupported=224  skip=17
 # lint_accept          n=  145  pass=119  fail=26  unsupported=0  skip=0
 # other                n=   15  pass=7  fail=7  unsupported=1  skip=0
-# semantic_sim         n= 2970  pass=136  fail=363  unsupported=2239  skip=232
-# TOTAL                n= 4524  pass=557  fail=1235  unsupported=2478  skip=254
+# semantic_sim         n= 2970  pass=169  fail=365  unsupported=2204  skip=232
+# TOTAL                n= 4524  pass=591  fail=1241  unsupported=2438  skip=254
 # top 15 failure causes (count, cause)
 #   2077  %Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 #    248  driver: Exec of verilator ok, but expected to fail
-#    125  %Error-UNSUPPORTED: Unsupported in carcilator: variable ?: type ?
-#     49  %Error-UNSUPPORTED: Unsupported in carcilator: fork/join
-#     37  %Error-UNSUPPORTED: Unsupported in carcilator: Invalid statement
-#     32  %Error-UNSUPPORTED: Unsupported in carcilator: type ?
+#    126  %Error-UNSUPPORTED: Unsupported in carcilator: variable ?: type ?
+#     40  %Error-UNSUPPORTED: Unsupported in carcilator: Invalid statement
+#     34  %Error-UNSUPPORTED: Unsupported in carcilator: type ?
 #     29  driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v2-elab2/carcilator-
 #     27  %Error: use of undeclared identifier ?
 #     26  %Error-PROCASSWIRE: cannot assign to a net within a procedural context
 #     26  %Warning-MULTIDRIVEN: cannot mix continuous and procedural assignments to variable ?
+#     23  %Error-UNSUPPORTED: Unsupported in carcilator: call of ? (package, class or hierarchical subroutine)
 #     22  %Error-UNSUPPORTED: Unsupported in carcilator: module item ClassType ?
 #     22  %Error-UNSUPPORTED: Unsupported in carcilator: module item ClockingBlock ?
 #     22  %Error: reference to non-constant variable ? is not allowed in a constant expression
-#     19  %Error-UNSUPPORTED: Unsupported in carcilator: call of ? (package, class or hierarchical subroutine)
 #     19  %Error: expected ?
+#     14  %Error-UNSUPPORTED: Unsupported in carcilator: EventTrigger statement
 test	class	status	tier	cause
 t_EXAMPLE	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_a1_first_cc	internal_inspect	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
@@ -706,7 +706,7 @@ t_const_number_unsized_parse	lint_accept	pass	E
 t_const_number_v_bad	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
 t_const_op_red_scope	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_const_overflow_bad	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
-t_const_pool	internal_inspect	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: SimpleAssignmentPattern expression
+t_const_pool	internal_inspect	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: system call name
 t_const_sel_sel_extend	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_const_slicesel	lint_accept	pass	E	
 t_const_slicesel_bad	diag_text	fail	S	%Error: value of type ? cannot be assigned to type ?
@@ -836,7 +836,7 @@ t_cover_expr	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run 
 t_cover_expr_array_class	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_cover_expr_associative_array_class	semantic_sim	fail	-	%Error: assignment pattern for associative array must specify key:value pairs
 t_cover_expr_dyn_array_class	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_cover_expr_fork	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
+t_cover_expr_fork	semantic_sim	pass	E	
 t_cover_expr_max	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_cover_expr_queue_class	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_cover_expr_trace	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
@@ -1102,30 +1102,30 @@ t_dfg_regularize_clk	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp can
 t_dfg_regularize_driver_of_sc_var	semantic_sim	skip	-	
 t_dfg_result_var_ext_write	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: ProceduralAssign statement
 t_dfg_synth_multi_driver	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_dfg_synth_multi_driver/obj_4000/Vt_dfg_synth_multi
-t_dfg_synthesis	internal_inspect	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: StructuredAssignmentPattern expression
+t_dfg_synthesis	internal_inspect	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: call of ? (package, class or hierarchical subroutine)
 t_dfg_temp_sharing	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_dfg_temp_sharing/Vt_dfg_temp_sharing__stats.txt
 t_dfg_true_cycle_bad	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
 t_disable	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_disable_bad	diag_text	pass	T	
-t_disable_begin_instances	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
-t_disable_begin_self_fork	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
+t_disable_begin_instances	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: Disable statement
+t_disable_begin_self_fork	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: Disable statement
 t_disable_begin_shadow_bad	diag_text	pass	T	
 t_disable_empty	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: Disable statement
 t_disable_empty_outside	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_disable_fork1	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: variable ?: type ?
 t_disable_fork2	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: variable ?: type ?
 t_disable_fork2_split	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_disable_fork3	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
+t_disable_fork3	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: DisableFork statement
 t_disable_fork_deep	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: variable ?: dynamic array, queue or associative array
 t_disable_fork_hier_inst	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: Disable statement
-t_disable_fork_in_task	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
+t_disable_fork_in_task	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: Disable statement
 t_disable_fork_instances	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: variable ?: type ?
-t_disable_fork_join	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
+t_disable_fork_join	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: Disable statement
 t_disable_fork_nba	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: variable ?: type ?
-t_disable_fork_nested	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
+t_disable_fork_nested	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: Disable statement
 t_disable_fork_noop	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_disable_fork_notiming	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
-t_disable_fork_reentrant	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
+t_disable_fork_reentrant	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: Disable statement
 t_disable_func_bad	diag_text	fail	S	%Warning-IGNOREDRETURN: ignoring return value of ?, cast to void to suppress
 t_disable_genfor2	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: Disable statement
 t_disable_genfor_unsup	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
@@ -1140,7 +1140,7 @@ t_disable_outside3	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp canno
 t_disable_outside4	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_disable_task_arg	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_disable_task_by_name	semantic_sim	fail	-	%Error: cannot reference program item from outside of a program
-t_disable_task_instances	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
+t_disable_task_instances	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: Disable statement
 t_disable_task_join	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_disable_task_scope_bad	diag_text	fail	S	%Error: could not resolve hierarchical path name ?
 t_disable_task_simple	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
@@ -1166,7 +1166,7 @@ t_display_m_combine_lib	internal_inspect	fail	-	driver: Exec of make failed: mak
 t_display_mcd	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_display_merge	internal_inspect	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_display_noopt	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_display_p_elab	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: reference to Parameter ?
+t_display_p_elab	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: Invalid statement
 t_display_pattern_expr	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_display_pattern_format	semantic_sim	fail	-	%Warning-WIDTHEXPAND: implicit conversion expands from # to # bits
 t_display_qqq	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
@@ -1312,12 +1312,12 @@ t_enum_x_bad	diag_text	pass	T
 t_eq_wild	semantic_sim	fail	-	%Error: invalid operands to binary expression (? and ?)
 t_eq_wild_unsup	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
 t_event	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_event_array_fire	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
+t_event_array_fire	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: EventTrigger statement
 t_event_assoc	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: variable ?: dynamic array, queue or associative array
 t_event_class_fire	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: type ?
 t_event_control	diag_text	fail	S	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_event_control_assign	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: module item ClassType ?
-t_event_control_double_excessive	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
+t_event_control_double_excessive	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: EventTrigger statement
 t_event_control_double_lost	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: EventTrigger statement
 t_event_control_expr	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_event_control_expr_noinl	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
@@ -1350,7 +1350,7 @@ t_fallback_bad	diag_text	pass	T
 t_final	semantic_sim	fail	-	%Error: expected statement
 t_final_assert	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_finaldly_bad	diag_text	pass	T	
-t_finish_stops_nonfinal	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
+t_finish_stops_nonfinal	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: system call $sampled
 t_finish_stops_nonfinal2	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: system call triggered
 t_flag_aslr	lint_accept	pass	E	
 t_flag_aslr_no	lint_accept	pass	E	
@@ -1563,7 +1563,7 @@ t_forceable_net_cmt_trace	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --inter
 t_forceable_net_vlt	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_forceable_net_vlt_trace	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_forceable_public_flat	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_forceable_sampled	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: SimpleAssignmentPattern expression
+t_forceable_sampled	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: Invalid statement
 t_forceable_string_bad	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
 t_forceable_unpacked_assign	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: ForeachLoop statement
 t_forceable_unpacked_bad	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
@@ -1592,38 +1592,38 @@ t_foreach_sideeff_uvm	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp ca
 t_foreach_type_bad	diag_text	fail	S	%Error: expression has type ? which is not an iterable array
 t_fork	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
 t_fork_bbox	lint_accept	pass	E	
-t_fork_block_item_declaration	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: ReplicatedAssignmentPattern expression
+t_fork_block_item_declaration	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: call of ? (package, class or hierarchical subroutine)
 t_fork_cfunc_finish	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_fork_delay	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_fork_delay_finish	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_fork_dynscope	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: type ?
 t_fork_dynscope_concurrent	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: variable ?: type ?
 t_fork_dynscope_interface	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: call of ? (package, class or hierarchical subroutine)
-t_fork_dynscope_out	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
+t_fork_dynscope_out	semantic_sim	pass	E	
 t_fork_finish	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_fork_func2_bad	diag_text	fail	S	%Error-FUNCTIMECTL: statements that pass time are not allowed in this context
 t_fork_func_bad	diag_text	pass	T	
-t_fork_initial	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
+t_fork_initial	semantic_sim	pass	E	
 t_fork_join_none_any_nested	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: type ?
 t_fork_join_none_capture	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: variable ?: type ?
 t_fork_join_none_class_cap	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: type ?
-t_fork_join_none_inactive	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
+t_fork_join_none_inactive	semantic_sim	pass	E	
 t_fork_join_none_nested_triggered	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: variable ?: type ?
-t_fork_join_none_stmt	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
+t_fork_join_none_stmt	semantic_sim	pass	E	
 t_fork_join_none_virtual	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: type ?
 t_fork_join_none_wait_ev	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_fork_join_none_waiters	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: variable ?: dynamic array, queue or associative array
 t_fork_jumpblock	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: variable ?: type ?
-t_fork_label	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
-t_fork_label_timing	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
-t_fork_none_var	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
+t_fork_label	semantic_sim	fail	-	%Error: internal: CIR verification failed: def# (t) body# bb# terminator: fork without branches
+t_fork_label_timing	semantic_sim	fail	-	%Error: internal: CIR verification failed: def# (t) body# bb# terminator: fork without branches
+t_fork_none_var	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: Wait statement
 t_fork_output_arg	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: call of ? (package, class or hierarchical subroutine)
-t_fork_port	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
-t_fork_repeat	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
-t_fork_repeat_reset	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
+t_fork_port	semantic_sim	pass	E	
+t_fork_repeat	semantic_sim	pass	E	
+t_fork_repeat_reset	semantic_sim	pass	E	
 t_fork_split	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_fork_timing	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
-t_fork_write_after_timing	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
+t_fork_timing	semantic_sim	pass	E	
+t_fork_write_after_timing	semantic_sim	pass	E	
 t_fork_write_after_timing_bad	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
 t_fourstate_assign	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_fourstate_assign_bad	diag_text	fail	S	%Error: no implicit conversion from ? to ?; explicit conversion exists, are you missing a cast?
@@ -1718,8 +1718,8 @@ t_func_recurse_param_bad	diag_text	fail	S	%Error: constant evaluation exceeded m
 t_func_redef	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_func_ref	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_func_ref_arg	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_func_ref_arg_default	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
-t_func_ref_arg_default_noinl	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
+t_func_ref_arg_default	semantic_sim	fail	-	%Error: default ? did not observe update
+t_func_ref_arg_default_noinl	semantic_sim	fail	-	%Error: default ? did not observe update
 t_func_ref_bad	diag_text	pass	T	
 t_func_ref_noinline	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_func_ref_noparen	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
@@ -1878,15 +1878,15 @@ t_if_same_bad	diag_fail_nogold	pass	E
 t_if_swap	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_iface_array_multidim	semantic_sim	pass	E	
 t_iface_array_multidim_3d	semantic_sim	pass	E	
-t_iface_array_multidim_3d_port	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: interface port ? connected to an array of interfaces
-t_iface_array_multidim_hier	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: interface port ? connected to an array of interfaces
-t_iface_array_multidim_modport	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: interface port ? connected to an array of interfaces
-t_iface_array_multidim_multi_inst	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: interface port ? connected to an array of interfaces
+t_iface_array_multidim_3d_port	semantic_sim	pass	E	
+t_iface_array_multidim_hier	semantic_sim	pass	E	
+t_iface_array_multidim_modport	semantic_sim	pass	E	
+t_iface_array_multidim_multi_inst	semantic_sim	pass	E	
 t_iface_array_multidim_nested	semantic_sim	pass	E	
-t_iface_array_multidim_nested_port	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: interface port ? connected to an array of interfaces
-t_iface_array_multidim_port	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: interface port ? connected to an array of interfaces
-t_iface_array_multidim_port_write	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: interface port ? connected to an array of interfaces
-t_iface_array_multidim_ranges	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: interface port ? connected to an array of interfaces
+t_iface_array_multidim_nested_port	semantic_sim	pass	E	
+t_iface_array_multidim_port	semantic_sim	pass	E	
+t_iface_array_multidim_port_write	semantic_sim	pass	E	
+t_iface_array_multidim_ranges	semantic_sim	pass	E	
 t_iface_array_multidim_xref	semantic_sim	pass	E	
 t_iface_capture_cast_uaf	lint_accept	pass	E	
 t_iface_capture_debug	internal_inspect	fail	-	driver: File_grep: obj_vlt/t_iface_capture_debug/vlt_compile.log: Regexp not found: iface capture 
@@ -2044,7 +2044,7 @@ t_interface_array	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot
 t_interface_array2	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_interface_array2_coverage	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_interface_array2_noinl	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_interface_array3	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: interface port ? connected to an array of interfaces
+t_interface_array3	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: call of ? (package, class or hierarchical subroutine)
 t_interface_array4	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: type ?
 t_interface_array_bad	diag_text	fail	S	%Error: reference to non-constant variable ? is not allowed in a constant expression
 t_interface_array_class_new	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: type ?d#)
@@ -2113,7 +2113,7 @@ t_interface_gen_noinl	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp ca
 t_interface_generic	semantic_sim	pass	E	
 t_interface_generic2	semantic_sim	fail	-	%Error: expression is not assignable
 t_interface_generic_array	semantic_sim	pass	E	
-t_interface_generic_array2	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: interface port ? connected to an array of interfaces
+t_interface_generic_array2	semantic_sim	pass	E	
 t_interface_generic_bad	diag_text	fail	S	%Error: interface port ? not connected
 t_interface_generic_bad2	diag_text	fail	S	%Error: use of undeclared identifier ?
 t_interface_generic_bad3	diag_text	fail	S	%Error: use of undeclared identifier ?
@@ -2166,14 +2166,14 @@ t_interface_modport_bad	diag_text	pass	T
 t_interface_modport_coverage	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_interface_modport_dir_bad	diag_text	pass	T	
 t_interface_modport_export	diag_text	fail	S	%Error: expected data type (implicit type name not allowed)
-t_interface_modport_expr	semantic_sim	fail	-	%Error:  got=# exp=# (myIf.sig_b !== #
+t_interface_modport_expr	semantic_sim	pass	E	
 t_interface_modport_expr_array	diag_text	fail	S	%Error: ? cannot be used in this modport because it is not a member of the containing interface
 t_interface_modport_expr_bad	diag_text	fail	S	%Error: use of undeclared identifier ?
 t_interface_modport_expr_hier	semantic_sim	fail	-	%Error: ? cannot be used in this modport because it is not a member of the containing interface
 t_interface_modport_expr_hier_noinl	semantic_sim	fail	-	%Error: ? cannot be used in this modport because it is not a member of the containing interface
 t_interface_modport_expr_nested	semantic_sim	fail	-	%Error: ? cannot be used in this modport because it is not a member of the containing interface
 t_interface_modport_expr_nested_noinl	semantic_sim	fail	-	%Error: ? cannot be used in this modport because it is not a member of the containing interface
-t_interface_modport_expr_noinl	semantic_sim	fail	-	%Error:  got=# exp=# (myIf.sig_b !== #
+t_interface_modport_expr_noinl	semantic_sim	pass	E	
 t_interface_modport_expr_partsel	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
 t_interface_modport_hier	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_interface_modport_hier_noinl	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
@@ -2488,7 +2488,7 @@ t_lint_widthexpand_docs_bad	diag_text	fail	-	driver: Exec of verilator ok, but e
 t_lint_wireloop	semantic_sim	pass	E	
 t_lint_wireloop_bad	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
 t_lparam_assign_iface_array_typedef	semantic_sim	pass	E	
-t_lparam_assign_iface_array_typedef2	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: interface port ? connected to an array of interfaces
+t_lparam_assign_iface_array_typedef2	semantic_sim	pass	E	
 t_lparam_assign_iface_const	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: parameter ?: type ?
 t_lparam_assign_iface_typedef	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: variable ?: type ?
 t_lparam_assign_iface_typedef2	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: Invalid statement
@@ -2758,7 +2758,7 @@ t_no_trace_top	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot ru
 t_noninl_port_type	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: SimpleAssignmentPattern expression
 t_notiming	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
 t_notiming_off	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
-t_oob_2state_array	semantic_sim	fail	-	%Error:  got=# exp=# (a[idx] !== idx <= # ? # : #)
+t_oob_2state_array	semantic_sim	pass	E	
 t_opt_0	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_opt_assemble_cellarray	internal_inspect	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_opt_assemble_cellarray_off	internal_inspect	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
@@ -2799,7 +2799,7 @@ t_opt_dedupe_clk_gate	internal_inspect	fail	-	%Error-FUNCTIMECTL: statements tha
 t_opt_dedupe_clk_gate_off	internal_inspect	fail	-	%Error-FUNCTIMECTL: statements that pass time are not allowed in this context
 t_opt_dedupe_seq_logic	internal_inspect	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_opt_expand_keep_widths	semantic_sim	fail	-	driver: Line 1 miscompares; obj_vlt/t_opt_expand_keep_widths/vlt_sim.log != t/t_opt_expand_keep_wi
-t_opt_expand_sel_wide_nested	internal_inspect	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: StructuredAssignmentPattern expression
+t_opt_expand_sel_wide_nested	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_opt_expand_sel_wide_nested/Vt_opt_expand_sel_wide_
 t_opt_gate_blow_up	internal_inspect	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_opt_if_array	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_opt_ifjumpgo	internal_inspect	fail	-	%Warning-NORETURN: non-void function ? does not return a value on all control paths
@@ -2809,9 +2809,9 @@ t_opt_inline_cfuncs_dup	internal_inspect	fail	-	driver: File_contents file not f
 t_opt_inline_cfuncs_off	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_opt_inline_cfuncs_off/Vt_opt_inline_cfuncs_off__st
 t_opt_inline_cfuncs_threshold	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_opt_inline_cfuncs_threshold/Vt_opt_inline_cfuncs_t
 t_opt_inline_cfuncs_trace	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_opt_inline_cfuncs_trace/Vt_opt_inline_cfuncs_trace
-t_opt_inline_funcs	internal_inspect	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: reference to Parameter ?
-t_opt_inline_funcs_no	internal_inspect	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: reference to Parameter ?
-t_opt_inline_funcs_no_eager	internal_inspect	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: reference to Parameter ?
+t_opt_inline_funcs	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_opt_inline_funcs/Vt_opt_inline_funcs__stats.txt
+t_opt_inline_funcs_no	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_opt_inline_funcs_no/Vt_opt_inline_funcs_no__stats.
+t_opt_inline_funcs_no_eager	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_opt_inline_funcs_no_eager/Vt_opt_inline_funcs_no_e
 t_opt_inline_varxref_inlineddots	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_opt_life	internal_inspect	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_opt_life_dpi_read	internal_inspect	fail	-	%Error: got=?h#d
@@ -2929,7 +2929,7 @@ t_param_array8	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot ru
 t_param_array9	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_param_array_2d	semantic_sim	fail	-	%Warning-SELRANGE: invalid index # for ? (aka ?); the read yields the default value and a write is ignored
 t_param_array_order	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: parameter ?: type ?
-t_param_array_sparse	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: reference to Parameter ?
+t_param_array_sparse	semantic_sim	pass	E	
 t_param_avec	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_param_bit_sel	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_param_bracket	lint_accept	pass	E	
@@ -3024,7 +3024,7 @@ t_param_type_dep_recompute	semantic_sim	pass	E
 t_param_type_dep_struct	semantic_sim	pass	E	
 t_param_type_dot	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_param_type_dot_bad	diag_text	fail	S	%Error: cannot use dot operator on a type name
-t_param_type_from_iface_struct	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: interface port ? connected to an array of interfaces
+t_param_type_from_iface_struct	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: variable ?: type ?
 t_param_type_fwd	lint_accept	fail	-	%Error-PARAMNODEFAULT: parameter declaration is missing an initializer
 t_param_type_fwd_bad	diag_text	fail	S	%Error-PARAMNODEFAULT: parameter declaration is missing an initializer
 t_param_type_id_bad	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
@@ -3047,7 +3047,7 @@ t_paramgraph_bits_iface_typedef	semantic_sim	pass	E
 t_paramgraph_cloned_refdtype	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: type ?<unknown>?
 t_paramgraph_comined_iface	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: variable ?: type ?
 t_paramgraph_comined_iface_stats	internal_inspect	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: variable ?: type ?
-t_paramgraph_iface_array_ports	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: interface port ? connected to an array of interfaces
+t_paramgraph_iface_array_ports	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: Invalid statement
 t_paramgraph_iface_cfg_zero	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: Invalid statement
 t_paramgraph_iface_deadmod	semantic_sim	pass	E	
 t_paramgraph_iface_dependency1	semantic_sim	pass	E	
@@ -3055,7 +3055,7 @@ t_paramgraph_iface_dependency2	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Un
 t_paramgraph_iface_dependency3	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: reference to Parameter ?
 t_paramgraph_iface_param_from_port	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: type ?
 t_paramgraph_iface_pin	semantic_sim	pass	E	
-t_paramgraph_iface_port_typedef	semantic_sim	fail	-	%Error:  got=# exp=# (width# !== #)
+t_paramgraph_iface_port_typedef	semantic_sim	pass	E	
 t_paramgraph_iface_template_mismatch	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: Invalid statement
 t_paramgraph_iface_template_mismatch2	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: Invalid statement
 t_paramgraph_iface_template_mismatch3	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: Invalid statement
@@ -3077,7 +3077,7 @@ t_paramgraph_refdtype_iface	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsup
 t_paramgraph_refdtype_unlinked	semantic_sim	pass	E	
 t_paramgraph_selbit_dtype	semantic_sim	pass	E	
 t_paramgraph_simple_cache_localparam_cfg	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: type ?
-t_paramgraph_simple_cache_types_if	semantic_sim	fail	-	%Error:  got=# exp=# (tag_bits# !== #)
+t_paramgraph_simple_cache_types_if	semantic_sim	pass	E	
 t_parse_delay	semantic_sim	pass	E	
 t_parse_delay_timing	semantic_sim	pass	E	
 t_parse_eof_attr_bad	diag_text	pass	T	
@@ -3176,13 +3176,13 @@ t_process_kill	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot ru
 t_process_kill_descendant	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: variable ?: type ?
 t_process_kill_finished	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: variable ?: type ?
 t_process_notiming	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
-t_process_propagation	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
+t_process_propagation	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: type ?
 t_process_rand	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: variable ?: type ?
 t_process_rand_state	semantic_sim	skip	-	
 t_process_rand_state_fork	semantic_sim	skip	-	
 t_process_rand_state_public	semantic_sim	skip	-	
 t_process_redecl	lint_accept	pass	E	
-t_process_self_memusage	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
+t_process_self_memusage	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: type ?
 t_process_self_srand	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: return type of ?: type ?
 t_process_std	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: variable ?: type ?
 t_process_task	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: variable ?: type ?
@@ -3327,7 +3327,7 @@ t_randc_oversize_bad	diag_text	fail	-	driver: Exec of verilator ok, but expected
 t_randc_wide_constraint	semantic_sim	skip	-	
 t_randcase	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_randcase_bad	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_randcase_fork	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
+t_randcase_fork	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: RandCase statement
 t_randomize	semantic_sim	skip	-	
 t_randomize_array	semantic_sim	skip	-	
 t_randomize_array_elem_with	semantic_sim	skip	-	
@@ -3511,7 +3511,7 @@ t_scheduling_5	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot ru
 t_scheduling_7	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: type ?
 t_scheduling_beforeTrig_life_opt	semantic_sim	pass	E	
 t_scheduling_different_edges	semantic_sim	pass	E	
-t_scheduling_initial_event	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: SimpleAssignmentPattern expression
+t_scheduling_initial_event	semantic_sim	pass	E	
 t_scheduling_many_clocks	internal_inspect	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_scheduling_virt_iface_array	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: variable ?: type ?
 t_scheduling_virt_iface_class	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: variable ?: type ?
@@ -3608,7 +3608,7 @@ t_static_function_in_class	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --inte
 t_static_function_in_class_noparen	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_static_in_loop	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_static_init_pkg_order	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_static_task_args	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
+t_static_task_args	semantic_sim	fail	-	%Error:  got=# exp=#
 t_static_task_args_bad	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
 t_static_var_xref	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_std_identifier	lint_accept	pass	E	
@@ -3646,7 +3646,7 @@ t_stream_queue_interface	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp
 t_stream_string_array	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_stream_struct	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_stream_trace	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_stream_type	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: SimpleAssignmentPattern expression
+t_stream_type	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: Streaming expression
 t_stream_unpack	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_stream_unpack_lhs	semantic_sim	fail	-	%Error: streaming operator target size # does not fit source size #
 t_stream_unpack_narrower	diag_text	fail	S	%Error: streaming operator target size # does not fit source size #
@@ -3830,27 +3830,27 @@ t_timing_cmake	semantic_sim	fail	-	driver: Exec of cd "obj_vlt/t_timing_cmake" &
 t_timing_debug1	semantic_sim	fail	-	%Error: Verilog $stop
 t_timing_debug2	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: module item ClassType ?
 t_timing_delay_callstack	semantic_sim	pass	E	
-t_timing_dlyassign	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
+t_timing_dlyassign	semantic_sim	pass	E	
 t_timing_dpi_unsup	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
-t_timing_dynscope	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: ReplicatedAssignmentPattern expression
+t_timing_dynscope	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: call of ? (package, class or hierarchical subroutine)
 t_timing_eval_act	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: type ?
 t_timing_events	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: EventTrigger statement
 t_timing_finish	semantic_sim	pass	E	
 t_timing_finish2	semantic_sim	fail	-	%Error:  got=# exp=#
-t_timing_finish3	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
-t_timing_fork_comb	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
+t_timing_finish3	semantic_sim	pass	E	
+t_timing_fork_comb	semantic_sim	fail	-	%Error: Verilog $stop
 t_timing_fork_comb_bad	diag_fail_nogold	fail	-	driver: Exec of verilator ok, but expected to fail
-t_timing_fork_join	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
-t_timing_fork_join_forkproc	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
-t_timing_fork_many	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
+t_timing_fork_join	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: EventTrigger statement
+t_timing_fork_join_forkproc	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: EventTrigger statement
+t_timing_fork_many	semantic_sim	pass	E	
 t_timing_fork_nba	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_timing_fork_no_timing_ctrl	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
+t_timing_fork_no_timing_ctrl	semantic_sim	pass	E	
 t_timing_fork_rec_method	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: type ?
-t_timing_fork_taskcall	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
+t_timing_fork_taskcall	semantic_sim	pass	E	
 t_timing_func_bad	diag_text	fail	S	%Error-FUNCTIMECTL: statements that pass time are not allowed in this context
-t_timing_func_fork	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
+t_timing_func_fork	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: event control in an assignment
 t_timing_func_fork_bad	diag_text	fail	S	%Warning-NORETURN: non-void function ? does not return a value on all control paths
-t_timing_func_join	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
+t_timing_func_join	semantic_sim	pass	E	
 t_timing_initial_always	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inout, ref or interface port connection
 t_timing_initial_edge	semantic_sim	pass	E	
 t_timing_intra_assign	semantic_sim	fail	-	%Error: invalid type ? for event expression
@@ -3858,13 +3858,13 @@ t_timing_intra_assign_func	semantic_sim	fail	-	%Error: Verilog $stop
 t_timing_intra_assign_nolocalize	semantic_sim	fail	-	%Error: invalid type ? for event expression
 t_timing_localevent	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: module item ClassType ?
 t_timing_long	semantic_sim	pass	E	
-t_timing_nba_1	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: SimpleAssignmentPattern expression
+t_timing_nba_1	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: ForeachLoop statement
 t_timing_nba_2	semantic_sim	fail	-	%Error: Verilog $stop
 t_timing_nested_assignment_on_lhs	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_timing_off	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
+t_timing_off	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: Wait statement
 t_timing_osc	semantic_sim	fail	-	%Error: time scale declaration must come before all other items in scope
 t_timing_pong	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: EventTrigger statement
-t_timing_protect	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
+t_timing_protect	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: EventTrigger statement
 t_timing_reentry	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: EventTrigger statement
 t_timing_sc_clk_while_delay	semantic_sim	skip	-	
 t_timing_sc_dpi_event	semantic_sim	skip	-	
@@ -3882,7 +3882,7 @@ t_timing_unset3	diag_text	fail	S	%Error-UNSUPPORTED: --interp cannot run a C++ h
 t_timing_wait1	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: variable ?: dynamic array, queue or associative array
 t_timing_wait2	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: Wait statement
 t_timing_wait3	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: variable ?: type ?
-t_timing_wait_fork_split	internal_inspect	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
+t_timing_wait_fork_split	internal_inspect	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: WaitFork statement
 t_timing_wait_long	semantic_sim	pass	E	
 t_timing_write_expr	semantic_sim	fail	-	driver: Exec of obj_vlt/t_timing_write_expr/Vt_timing_write_expr failed:
 t_timing_zerodly	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: call of ? (package, class or hierarchical subroutine)
@@ -4068,9 +4068,9 @@ t_trace_struct_array_multi_inst_sc_fst	semantic_sim	skip	-
 t_trace_struct_array_multi_inst_sc_vcd	semantic_sim	skip	-	
 t_trace_timescale	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_trace_timing1	internal_inspect	fail	-	driver: VCD miscompares obj_vlt/t_trace_timing1/simx.vcd t/t_trace_timing1.out
-t_trace_timing_fst	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
-t_trace_timing_saif	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
-t_trace_timing_vcd	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
+t_trace_timing_fst	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: EventTrigger statement
+t_trace_timing_saif	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: EventTrigger statement
+t_trace_timing_vcd	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: EventTrigger statement
 t_trace_two_dump_cc_fst	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v2-elab2/carcilator-
 t_trace_two_dump_cc_saif	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v2-elab2/carcilator-
 t_trace_two_dump_cc_vcd	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v2-elab2/carcilator-
@@ -4277,7 +4277,7 @@ t_unpacked_struct_sel	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp ca
 t_unpacked_to_packed_param	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_unpacked_to_queue	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_unpacked_wide_unknown	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: variable ?: type ?
-t_unroll_automatic_task_fork	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
+t_unroll_automatic_task_fork	semantic_sim	fail	-	driver: Line 31 miscompares; obj_vlt/t_unroll_automatic_task_fork/vlt_sim.log != t/t_unroll_automa
 t_unroll_complexcond	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_unroll_delay	semantic_sim	pass	E	
 t_unroll_forfor	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
@@ -4414,7 +4414,7 @@ t_vlcov_covergroup_report	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --inter
 t_vlcov_flag_invalid_bad	other	pass	E	
 t_vlcov_fsm_report	internal_inspect	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_vlcov_hier_report_runtime	semantic_sim	fail	-	driver: Exec of /mnt/bulk/carc-regress/v2-elab2/carcilator-interp/root/bin/verilator_coverage fail
-t_vlprocess_missing	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
+t_vlprocess_missing	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: Wait statement
 t_vlt_legacy	lint_accept	pass	E	
 t_vlt_match_contents	diag_text	fail	S	%Warning-UNUSEDSIGNAL: unused variable ?
 t_vlt_match_error_1	diag_text	pass	T	
@@ -4422,7 +4422,7 @@ t_vlt_match_error_2	diag_text	pass	T
 t_vlt_match_error_3	diag_text	fail	S	%Warning-UNUSEDSIGNAL: variable ? is assigned but its value is never used
 t_vlt_public_spec	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: Invalid statement
 t_vlt_syntax_bad	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
-t_vlt_timing	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: fork/join
+t_vlt_timing	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: Wait statement
 t_vlt_var_sc_biguint_bad	diag_text	fail	S	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_vlt_var_spec_bad	diag_text	fail	S	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_vlt_warn	lint_accept	fail	-	%Error: unknown macro or compiler directive ?
@@ -4455,7 +4455,7 @@ t_vpi_get_public_rw_switch	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --inte
 t_vpi_get_value_array	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_vpi_hierarchy_clear	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_vpi_interface_ref	semantic_sim	fail	-	%Error: some_intf_var = #
-t_vpi_interface_ref_array	internal_inspect	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: interface port ? connected to an array of interfaces
+t_vpi_interface_ref_array	internal_inspect	pass	E	
 t_vpi_interface_ref_hier	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: Invalid statement
 t_vpi_interface_ref_lifecycle	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_vpi_interface_ref_name	semantic_sim	fail	-	%Error: some_intf_var = #

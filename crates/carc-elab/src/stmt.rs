@@ -161,6 +161,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
         }
         kids.retain(|c| !matches!(c.kind(), SK::Empty | SK::VariableDeclaration));
+        if kids.is_empty() {
+            return;
+        }
         let resume = self.b.new_block();
         let branches: Vec<_> = kids.iter().map(|_| self.b.new_block()).collect();
         self.b.terminate(Terminator::Fork {

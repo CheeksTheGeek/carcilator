@@ -22,3 +22,19 @@ module t;
     $finish;
   end
 endmodule
+
+// Empty forks are no-ops; a one-statement fork runs it.
+module t2;
+  initial begin
+    #1;
+    fork : f1
+    join : f1
+    fork
+    join_any
+    fork
+    join_none
+    fork : one
+      $display("one-statement fork");
+    join : one
+  end
+endmodule

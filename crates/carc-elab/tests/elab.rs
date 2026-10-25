@@ -438,3 +438,13 @@ fn aggregates() {
     assert_eq!(out, read_golden("aggregates.out"));
     assert!(out.contains("total 300"), "{out}");
 }
+
+/// Multi-dimensional `foreach` with `break`/`continue`, descending ranges, queue
+/// concatenation, reduction and ordering methods, aggregate `?:`, aggregate-valued calls.
+#[test]
+fn aggregates2() {
+    let d = elab_ok("aggregates2");
+    let (st, out) = run("aggregates2", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("aggregates2.out"));
+}

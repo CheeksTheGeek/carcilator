@@ -41,6 +41,43 @@ pub enum Severity {
     Fatal,
 }
 
+/// One `lint_off`/`lint_on -rule R -file F -lines a-b` entry. Verilator: V3Control.cpp
+/// `V3ControlIgnoresLine`; `min == max == 0` means every line.
+#[derive(Debug, Clone)]
+struct VltIgnore {
+    code: Code,
+    on: bool,
+    file: String,
+    min: u32,
+    max: u32,
+}
+
+/// One `lint_off -rule R -file F -match M` waiver. Verilator: V3Control.cpp `WaiverSetting`.
+#[derive(Debug, Clone)]
+struct VltWaiver {
+    code: Code,
+    file: String,
+    contents: String,
+    msg: String,
+}
+
+/// Verilator: V3String.cpp `VString::wildmatch` (`*` and `?`).
+pub fn wildmatch(s: &str, p: &str) -> bool {
+    fn go(s: &[u8], p: &[u8]) -> bool {
+        match p.first() {
+            None => s.is_empty(),
+            Some(b'*') => (0..=s.len()).any(|i| go(&s[i..], &p[1..])),
+            Some(b'?') => !s.is_empty() && go(&s[1..], &p[1..]),
+            Some(&c) => s.first() == Some(&c) && go(&s[1..], &p[1..]),
+        }
+    }
+    go(s.as_bytes(), p.as_bytes())
+}
+
+fn vlt_file_matches(pat: &str, file: &str) -> bool {
+    wildmatch(file, pat)
+}
+
 #[derive(Debug)]
 enum Sink {
     Stderr,
@@ -73,6 +110,8 @@ pub struct Diag {
     fired_too_many: bool,
     exit_on_fatal: bool,
     fatal_exited: bool,
+    vlt_ignores: Vec<VltIgnore>,
+    vlt_waivers: Vec<VltWaiver>,
 }
 
 impl Diag {
@@ -113,6 +152,8 @@ impl Diag {
             fired_too_many: false,
             exit_on_fatal,
             fatal_exited: false,
+            vlt_ignores: Vec::new(),
+            vlt_waivers: Vec::new(),
         };
         for &c in Code::all() {
             d.pretend_error[c as usize] = c.pretend_error();
@@ -193,6 +234,66 @@ impl Diag {
         }
     }
 
+    // ---- .vlt waivers ---------------------------------------------------------------
+
+    /// `lint_off`/`lint_on` from a `.vlt`. Verilator: V3Control.cpp:925 `addIgnore`.
+    /// `file == "*"` with no line range is the global form (`FileLine::globalWarnOff`).
+    pub fn add_vlt_ignore(&mut self, code: Code, on: bool, file: &str, min: u32, max: u32) {
+        if file == "*" {
+            self.set_warn_enabled(code, on);
+        } else {
+            self.vlt_ignores.push(VltIgnore {
+                code,
+                on,
+                file: file.to_owned(),
+                min,
+                max,
+            });
+        }
+    }
+
+    /// `lint_off -match`. Verilator: V3Control.cpp:933 `addIgnoreMatch` (a trailing `*` is
+    /// implied on the message pattern).
+    pub fn add_vlt_waiver(&mut self, code: Code, file: &str, contents: &str, msg: &str) {
+        let mut m = msg.to_owned();
+        if !m.ends_with('*') {
+            m.push('*');
+        }
+        self.vlt_waivers.push(VltWaiver {
+            code,
+            file: file.to_owned(),
+            contents: contents.to_owned(),
+            msg: m,
+        });
+    }
+
+    /// Verilator: V3Control.cpp `applyIgnores` + `waive` (:679). Hard errors never waive.
+    fn vlt_waived(&self, code: Code, fl: FileLineId, msg: &str) -> bool {
+        if code.hard_error() || fl == FileLineId::NONE {
+            return false;
+        }
+        let file = self.files.filename(fl);
+        let line = self.files.first_lineno(fl);
+        let mut state: Option<bool> = None;
+        for ig in &self.vlt_ignores {
+            if code.is_under(ig.code)
+                && vlt_file_matches(&ig.file, file)
+                && (ig.min == 0 && ig.max == 0 || (ig.min <= line && line <= ig.max))
+            {
+                state = Some(ig.on);
+            }
+        }
+        if state == Some(false) {
+            return true;
+        }
+        self.vlt_waivers.iter().any(|w| {
+            code.is_under(w.code)
+                && vlt_file_matches(&w.file, file)
+                && wildmatch(msg, &w.msg)
+                && (w.contents.is_empty() || msg.contains(&w.contents))
+        })
+    }
+
     // ---- emission -------------------------------------------------------------------
 
     /// Report one diagnostic. Prints Verilator's format, e.g. `%Error: t.v:3:5: boom` or
@@ -241,6 +342,10 @@ impl Diag {
         let mut suppressed = false;
         if self.warn_is_off(code) {
             // Verilator: V3Error.cpp:suppressThisWarning
+            self.stats
+                .add_sum(format!("Warnings, Suppressed {}", code.ascii()), 1.0);
+            suppressed = true;
+        } else if self.vlt_waived(code, fl, msg) {
             self.stats
                 .add_sum(format!("Warnings, Suppressed {}", code.ascii()), 1.0);
             suppressed = true;

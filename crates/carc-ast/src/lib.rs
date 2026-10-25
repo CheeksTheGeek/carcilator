@@ -24,6 +24,7 @@ pub mod dtype;
 pub mod dump;
 pub mod edit;
 pub mod load;
+pub mod node_methods;
 pub mod number;
 pub mod user;
 

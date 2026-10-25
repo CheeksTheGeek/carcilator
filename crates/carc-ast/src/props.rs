@@ -145,3 +145,106 @@ impl Ast {
         }
     }
 }
+
+impl Ast {
+    /// `AstNodeDType::widthAlignBytes()` (V3AstNodeDType.h per-class overrides,
+    /// V3AstNodes.cpp:763 and :3408). `sizeof(void*)` is taken as 8.
+    pub fn width_align_bytes(&self, dtypep: NodeId) -> i32 {
+        let sub = |s: &Ast| s.sub_dtypep(dtypep).map_or(0, |d| s.width_align_bytes(d));
+        match self.kind(dtypep) {
+            NodeKind::BasicDType => self.basic_width_align_bytes(dtypep),
+            NodeKind::StructDType | NodeKind::UnionDType => {
+                let w = self.width(dtypep);
+                if w <= 8 {
+                    1
+                } else if w <= 16 {
+                    2
+                } else if w <= 32 {
+                    4
+                } else {
+                    8
+                }
+            }
+            NodeKind::PackArrayDType
+            | NodeKind::UnpackArrayDType
+            | NodeKind::AssocArrayDType
+            | NodeKind::ConstDType
+            | NodeKind::DynArrayDType
+            | NodeKind::EnumDType
+            | NodeKind::MemberDType
+            | NodeKind::QueueDType
+            | NodeKind::UnsizedArrayDType => sub(self),
+            NodeKind::RefDType => self
+                .skip_refp(dtypep)
+                .map_or(0, |d| self.width_align_bytes(d)),
+            NodeKind::CDType => 8,
+            NodeKind::ClassRefDType | NodeKind::IfaceRefDType | NodeKind::ParseTypeDType => 0,
+            NodeKind::ConstraintRefDType
+            | NodeKind::EmptyQueueDType
+            | NodeKind::IfaceGenericDType
+            | NodeKind::NBACommitQueueDType
+            | NodeKind::StreamDType
+            | NodeKind::VoidDType => 1,
+            NodeKind::CoverCrossDType | NodeKind::CoverpointDType => 8,
+            NodeKind::DefImplicitDType | NodeKind::ParamTypeDType => sub(self),
+            // sizeof(std::map<std::string, std::string>)
+            NodeKind::SampleQueueDType | NodeKind::WildcardArrayDType => 48,
+            k => panic!("widthAlignBytes: unexpected data type {k:?}"),
+        }
+    }
+
+    /// `AstNodeDType::isTriviallyConstructible()` (V3AstNodes.cpp:2831).
+    pub fn is_trivially_constructible(&self, dtypep: NodeId) -> bool {
+        use crate::VBasicDTypeKwd as K;
+        let Some(d) = self.skip_refp(dtypep) else {
+            panic!("Unknown data type");
+        };
+        match self.kind(d) {
+            // Containers
+            NodeKind::AssocArrayDType
+            | NodeKind::CDType
+            | NodeKind::WildcardArrayDType
+            | NodeKind::DynArrayDType
+            | NodeKind::QueueDType
+            | NodeKind::SampleQueueDType
+            | NodeKind::NBACommitQueueDType => return false,
+            // Pointers
+            NodeKind::CoverCrossDType | NodeKind::CoverpointDType | NodeKind::IfaceRefDType => {
+                return true;
+            }
+            NodeKind::ClassRefDType => return self.class_ref_d_type_data(d).raw_pointer,
+            NodeKind::UnpackArrayDType => {
+                return self
+                    .sub_dtypep(d)
+                    .is_some_and(|s| self.is_trivially_constructible(s));
+            }
+            NodeKind::StructDType | NodeKind::UnionDType => {
+                let packed = if self.kind(d) == NodeKind::StructDType {
+                    self.struct_d_type_data(d).packed
+                } else {
+                    self.union_d_type_data(d).packed
+                };
+                if packed {
+                    return true;
+                }
+                let mut cur = self.op(d, 1);
+                while let Some(m) = cur {
+                    if !self
+                        .dtype(m)
+                        .is_some_and(|t| self.is_trivially_constructible(t))
+                    {
+                        return false;
+                    }
+                    cur = self.next(m);
+                }
+                return true;
+            }
+            _ => {}
+        }
+        if let Some(b) = self.basicp(d) {
+            let kwd = self.basic_d_type_data(b).keyword;
+            return !kwd.is_opaque() || kwd.is_double() || kwd == K::CHARPTR || kwd == K::SCOPEPTR;
+        }
+        panic!("Unknown data type: {:?}", self.kind(d));
+    }
+}

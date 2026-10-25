@@ -50,6 +50,8 @@ version = "0.1.0"
 dependencies = [
  "carc-ast",
  "carc-options",
+ "carc-passtest",
+ "carc-treediff",
  "carc-util",
 ]
 

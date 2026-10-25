@@ -6,6 +6,7 @@ pub mod bitvec;
 mod display;
 mod interp;
 mod sched;
+mod scheduled;
 mod sys;
 mod value;
 

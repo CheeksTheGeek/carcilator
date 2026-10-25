@@ -214,6 +214,8 @@ pub struct Interp<'d> {
     pub(crate) finish: Option<ExitStatus>,
     pub(crate) activations: u64,
     pub(crate) finals: Vec<usize>,
+    /// Static schedule to run in scheduled mode (see `crate::scheduled`).
+    pub(crate) schedule: Option<carc_schedule::Schedule>,
 }
 
 impl<'d> Interp<'d> {
@@ -243,6 +245,7 @@ impl<'d> Interp<'d> {
             finish: None,
             activations: 0,
             finals: Vec::new(),
+            schedule: None,
         };
         it.build_cells();
         it

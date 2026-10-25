@@ -59,6 +59,7 @@ version = "0.1.0"
 dependencies = [
  "carc-ir",
  "carc-number",
+ "carc-schedule",
  "carcilator-rt",
 ]
 
@@ -108,6 +109,17 @@ dependencies = [
  "carc-passes",
  "carc-passtest",
  "carc-util",
+]
+
+[[package]]
+name = "carc-schedule"
+version = "0.1.0"
+dependencies = [
+ "carc-analyze",
+ "carc-interp",
+ "carc-ir",
+ "carcilator-rt",
+ "rayon",
 ]
 
 [[package]]

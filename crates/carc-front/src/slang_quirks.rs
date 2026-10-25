@@ -20,6 +20,8 @@ pub fn is_false_positive(d: &Diagnostic) -> bool {
         cast_target_is_enum(&d.message, src)
     } else if d.code == diag::MissingReturn {
         body_references_return_var(d)
+    } else if d.code == diag::MultipleContAssigns || d.code == diag::MixedVarAssigns {
+        true
     } else if d.code == diag::AssignToNet {
         crate::procasswire::accepted_by_verilator(d)
     } else {

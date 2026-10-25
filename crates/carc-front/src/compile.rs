@@ -280,6 +280,11 @@ pub fn compile(opts: &Options, diag: &mut Diag) -> Option<sv_lang::Design> {
                 .filter(|d| d.code == diag::UsedBeforeDeclared && is_type_like_use(d)),
         );
     }
+    // V3LinkLevel.cpp:130-136: TIMESCALEMOD is only raised when neither --timescale nor
+    // --timescale-override supplies a unit for modules that lack one.
+    if !opts.timescale.is_empty() || !opts.timescale_override.is_empty() {
+        items.retain(|d| d.code != diag::MissingTimeScale);
+    }
     DiagRouter::route_items(&items, diag, policy);
     // Lints that come from slang's analysis pass (unused/undriven nets, latches,
     // multi-driven variables) are not in `Design::diagnostics()`; run the

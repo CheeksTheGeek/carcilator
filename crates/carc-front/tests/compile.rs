@@ -594,3 +594,29 @@ fn unbounded_inside_and_missing_timescale_are_warnings() {
     );
     assert!(out.contains("%Warning-TIMESCALEMOD"), "{out}");
 }
+
+/// V3LinkLevel.cpp:130-136: `--timescale` supplies the unit, so TIMESCALEMOD is not raised.
+#[test]
+fn timescale_option_suppresses_timescalemod() {
+    let sb = Sandbox::new("tsopt");
+    sb.write(
+        "t.v",
+        "module a; endmodule\n`timescale 1ns/1ps\nmodule t; endmodule\n",
+    );
+    let out = run("--lint-only --timescale 1ns/1ns t.v").2;
+    assert!(!out.contains("TIMESCALEMOD"), "{out}");
+    let out = run("--lint-only t.v").2;
+    assert!(out.contains("TIMESCALEMOD"), "{out}");
+}
+
+/// Verilator's MULTIDRIVEN (V3Undriven/V3DfgSynthesize) never fires on a struct member or bit
+/// driven by one `assign` plus a procedural write (t_cover_toggle `strl.a`); slang's
+/// MultipleContAssigns/MixedVarAssigns are dropped until an own order-sensitive check exists.
+#[test]
+fn slang_mixed_driver_errors_are_not_multidriven() {
+    let out = lint(
+        "mixdrv",
+        "module t(input clk); typedef struct packed {logic a; logic b;} s_t; s_t s;\n  initial s = '0;\n  assign s.a = clk;\nendmodule\n",
+    );
+    assert!(!out.contains("MULTIDRIVEN") && !out.contains("%Error"), "{out}");
+}

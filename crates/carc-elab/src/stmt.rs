@@ -18,7 +18,11 @@ use sv_lang_kinds::{
 impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     /// `assign lhs = rhs;`
     pub(crate) fn cont_assign(&mut self, a: Expression<'d>, delay: Option<sv_lang::SemNode<'d>>) {
-        if let Some(n) = delay {
+        // Only plain and rise/fall delays are modelled; other forms are left undelayed.
+        if let Some(n) = delay
+            && n.as_timing_control()
+                .is_some_and(|t| matches!(t.kind(), TK::Delay | TK::Delay3))
+        {
             self.cont_delay = self.delay_amount_of(n, a.source_range());
         }
         if let Some(ty) = self.expr_ty(a) {

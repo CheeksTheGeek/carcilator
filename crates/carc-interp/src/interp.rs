@@ -155,6 +155,9 @@ pub(crate) struct Meta<'d> {
     /// end without suspending re-arms against these, so a change it made itself to a signal in
     /// its own event list wakes it again (Verilator evaluates triggers by value comparison).
     pub snap: Option<Vec<Value>>,
+    /// The event terms' locations, to sample `snap` when the woken thread actually starts
+    /// (writes between the wake and the run belong to the same trigger evaluation).
+    pub snap_locs: Option<Vec<Loc>>,
     /// Named blocks the thread is currently inside, outermost first.
     pub scopes: Vec<ScopeEntry>,
     /// Named blocks (scope, activation) that were active in the ancestors when this thread was

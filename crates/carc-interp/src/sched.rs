@@ -247,6 +247,7 @@ impl<'d> Interp<'d> {
         }
         if fire {
             self.meta[w.thread].snap = Some(w.terms.iter().map(|t| t.last.clone()).collect());
+            self.meta[w.thread].snap_locs = Some(w.terms.iter().map(|t| t.loc.clone()).collect());
             self.meta[w.thread].epoch += 1;
             self.wake(w.thread);
         } else {
@@ -505,6 +506,9 @@ impl<'d> Interp<'d> {
         if !self.meta[tid].alive {
             return Ok(());
         }
+        if let Some(locs) = self.meta[tid].snap_locs.take() {
+            self.meta[tid].snap = Some(locs.iter().map(|l| self.get_loc(l)).collect());
+        }
         self.activations += 1;
         let limit = if self.opts.max_activations == 0 {
             50_000_000
@@ -532,6 +536,7 @@ impl<'d> Interp<'d> {
         match out? {
             Outcome::Suspended => {
                 self.meta[tid].snap = None;
+                self.meta[tid].snap_locs = None;
                 self.frames[tid] = frames;
             }
             Outcome::Done(_) => self.thread_done(tid)?,

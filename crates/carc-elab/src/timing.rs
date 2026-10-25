@@ -36,7 +36,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.unsup(span, "assignment timing control");
             return None;
         };
-        if t.kind() != TK::Delay {
+        // `Delay3` is a gate/continuous-assignment delay list; the first (rise) amount is used.
+        if !matches!(t.kind(), TK::Delay | TK::Delay3) {
             self.unsup(span, "event control in an assignment");
             return None;
         }

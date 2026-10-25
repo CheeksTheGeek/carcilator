@@ -4,8 +4,8 @@
 # internal_inspect     n=  380  pass=14  fail=111  unsupported=238  skip=17
 # lint_accept          n=  145  pass=124  fail=21  unsupported=0  skip=0
 # other                n=   15  pass=7  fail=7  unsupported=1  skip=0
-# semantic_sim         n= 2970  pass=199  fail=303  unsupported=2236  skip=232
-# TOTAL                n= 4524  pass=656  fail=1129  unsupported=2485  skip=254
+# semantic_sim         n= 2970  pass=200  fail=302  unsupported=2236  skip=232
+# TOTAL                n= 4524  pass=657  fail=1128  unsupported=2485  skip=254
 # top 15 failure causes (count, cause)
 #   2141  %Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 #    226  driver: Exec of verilator ok, but expected to fail
@@ -1081,7 +1081,7 @@ t_dfg_4943	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a 
 t_dfg_astrefs	semantic_sim	pass	E	
 t_dfg_bin_to_one_hot	internal_inspect	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_dfg_break_cycles	internal_inspect	fail	-	%Warning-CASEOVERLAP: ? statement item overlaps previous item
-t_dfg_break_cycles_deep	semantic_sim	fail	-	driver: Exec of obj_vlt/t_dfg_break_cycles_deep/Vt_dfg_break_cycles_deep failed:
+t_dfg_break_cycles_deep	semantic_sim	pass	E	
 t_dfg_circular	internal_inspect	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_dfg_circular_merged_scc	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_dfg_constpool_unused	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_dfg_constpool_unused/Vt_dfg_constpool_unused__stat
@@ -3884,7 +3884,7 @@ t_timing_wait2	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in car
 t_timing_wait3	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: variable ?: type ?
 t_timing_wait_fork_split	internal_inspect	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: WaitFork statement
 t_timing_wait_long	semantic_sim	pass	E	
-t_timing_write_expr	semantic_sim	fail	-	%Error-CARC-INTERP: time step at # executed more than # statements without advancing time (zero-delay loop?)
+t_timing_write_expr	semantic_sim	fail	-	driver: Exec of obj_vlt/t_timing_write_expr/Vt_timing_write_expr failed:
 t_timing_zerodly	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: call of ? (package, class or hierarchical subroutine)
 t_timing_zerodly_2	semantic_sim	fail	-	driver: Exec of make failed: /mnt/bulk/carc-regress/v2-interp3/carcilator-interp/test_regress/Make
 t_timing_zerodly_consecutive	semantic_sim	pass	E	

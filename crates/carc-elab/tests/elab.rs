@@ -140,6 +140,17 @@ fn golden_hier_per_instance() {
 }
 
 #[test]
+fn golden_hier_call() {
+    let d = elab_ok("hier_call");
+    let (st, out) = run("hier_call", &d);
+    assert!(
+        matches!(st, ExitStatus::Finish | ExitStatus::Quiescent),
+        "{st:?}"
+    );
+    assert_eq!(out, read_golden("hier_call.out"));
+}
+
+#[test]
 fn tristate_single_driver() {
     let d = elab_ok("tristate_single_driver");
     let (st, out) = run("tristate_single_driver", &d);

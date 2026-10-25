@@ -1517,6 +1517,40 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
 
     // ---- calls ---------------------------------------------------------------------------------
 
+    /// A subroutine of another instance, named through a hierarchical path (`u.f(x)`).
+    fn hier_callee(&mut self, sub: Symbol<'d>) -> Option<Callee> {
+        if sub.kind() != YK::Subroutine {
+            return None;
+        }
+        let mut cur = sub.parent();
+        let body = loop {
+            match cur {
+                Some(s) if s.kind() == YK::InstanceBody => break s,
+                Some(s) => cur = s.parent(),
+                None => return None,
+            }
+        };
+        let t = self
+            .cx
+            .tree
+            .by_sym
+            .get(&body.instance_body_parent_instance()?.id())
+            .copied()?;
+        // Subroutines are numbered in flattened member order (`defs::collect_def`).
+        let mut ms = Vec::new();
+        crate::defs::flatten(body, "", &mut ms);
+        let fid = ms
+            .iter()
+            .filter(|(m, _)| m.kind() == YK::Subroutine)
+            .position(|(m, _)| m.id() == sub.id())?;
+        let fid: carc_ir::FuncId = carc_ir::id(fid);
+        let from = self.cx.info().rep_inst;
+        if t == from {
+            return Some(Callee::Func(fid));
+        }
+        Some(Callee::Hier(self.cx.tree.rel_path(from, t)?, fid))
+    }
+
     fn call(&mut self, e: Expression<'d>, ty: TypeId) -> ValueId {
         let sp = e.source_range();
         if e.is_system_call() == Some(true) {
@@ -1568,6 +1602,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     _ => Callee::Method(h, m.class, m.func),
                 }
             }
+        } else if let Some(c) = self.hier_callee(sub) {
+            c
         } else {
             self.unsup(
                 sp,

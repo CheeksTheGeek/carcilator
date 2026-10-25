@@ -662,11 +662,7 @@ impl<'d> Interp<'d> {
 
     pub(crate) fn exec(&mut self, tid: usize, frames: &mut Vec<Frame<'d>>) -> Res<Outcome> {
         loop {
-            if tid != 0
-                && (!self.meta[tid].alive || (!self.finish_at_entry && self.finish.is_some()))
-            {
-                // A thread that executed `$finish`/`$stop` does not run another statement
-                // (Verilator: the always loop tests `gotFinish`; t_while_finish, t_timing_finish2).
+            if tid != 0 && !self.meta[tid].alive {
                 return Ok(Outcome::Done(Value::Void));
             }
             self.steps += 1;
@@ -693,8 +689,20 @@ impl<'d> Interp<'d> {
             if frames[top].pc < blk.ops.len() {
                 let vid = blk.ops[frames[top].pc];
                 frames[top].pc += 1;
+                let had_finish = self.finish.is_some();
                 match self.exec_op(tid, frames, vid)? {
                     OpRes::Next | OpRes::Pushed => {}
+                }
+                // `$finish` outside a loop lets the rest of the straight-line code run, but in a
+                // loop Verilator leaves it (the loop tests `gotFinish`; t_while_finish,
+                // t_timing_finish2), so a thread that finishes inside a cycle ends at once.
+                if !had_finish
+                    && tid != 0
+                    && !self.finish_at_entry
+                    && self.finish.is_some()
+                    && frames.iter().any(|f| on_cycle(f.body, f.block))
+                {
+                    return Ok(Outcome::Done(Value::Void));
                 }
                 continue;
             }
@@ -1990,6 +1998,21 @@ fn branch_writes_locals(body: &carc_ir::Body, start: BlockId, resume: BlockId) -
             }
         }
         stack.extend(body.successors(b));
+    }
+    false
+}
+
+/// True when `start` can reach itself through the control-flow graph of `body`.
+fn on_cycle(body: &carc_ir::Body, start: BlockId) -> bool {
+    let mut seen = vec![false; body.blocks.len()];
+    let mut stack = body.successors(start);
+    while let Some(b) = stack.pop() {
+        if b == start {
+            return true;
+        }
+        if !std::mem::replace(&mut seen[b.index()], true) {
+            stack.extend(body.successors(b));
+        }
     }
     false
 }

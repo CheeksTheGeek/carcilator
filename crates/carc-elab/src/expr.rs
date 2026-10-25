@@ -74,6 +74,13 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     pub named_blocks: Vec<(SymbolId, BlockId, bool)>,
     /// The subroutine being lowered (`disable task_name`).
     pub func_sym: Option<SymbolId>,
+    /// Named blocks that `disable` must reach through the interpreter (see `Lower::scope_of`):
+    /// targets of a disable inside a fork branch, and targeted blocks that fork.
+    pub disable_scan: Option<(HashSet<SymbolId>, HashSet<SymbolId>)>,
+    /// Scope numbers of named blocks (`Target::Scope`).
+    pub scope_ids: HashMap<SymbolId, u32>,
+    /// Nesting depth of fork branches being lowered.
+    pub fork_depth: usize,
     /// The current block already has its terminator.
     pub terminated: bool,
     /// The next constant lowered keeps its X/Z bits (a wildcard operand: case item, `===`,
@@ -98,6 +105,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             exit_blk: None,
             named_blocks: Vec::new(),
             func_sym: None,
+            disable_scan: None,
+            scope_ids: HashMap::new(),
+            fork_depth: 0,
             terminated: false,
             wild: false,
             expr4: false,

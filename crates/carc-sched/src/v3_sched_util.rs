@@ -312,3 +312,84 @@ pub fn split_check(
         split_check_finish_sub_func(ast, netlist, ofuncp, sf, &arg_vscps, &user3);
     }
 }
+
+// ---------------------------------------------------------------------------------------
+// V3Sched.h `namespace util` (V3Sched.h:35-80)
+
+/// `V3Sched::util::VarScopeSet`.
+pub type VarScopeSet = std::collections::HashSet<NodeId>;
+
+/// V3Sched.h:38 `isVlForceVec`.
+fn is_vl_force_vec(ast: &Ast, vscp: NodeId) -> bool {
+    let Some(dtp) = ast.dtype(vscp) else {
+        return false;
+    };
+    let dtp = au::skip_refp(ast, dtp);
+    ast.kind(dtp) == NodeKind::CDType && ast.name(dtp) == "VlForceVec"
+}
+
+/// V3Sched.h:43 `isForceReadMethod` (`VCMethod::FORCE_READ` / `FORCE_READ_INDEX`, whose
+/// `ascii()` names are "read" / "readIndex").
+fn is_force_read_method(method: carc_ast::VCMethod) -> bool {
+    matches!(method.ascii(), "read" | "readIndex")
+}
+
+/// V3Sched.h:47 `collectForceReadEdgeIgnores`.
+pub fn collect_force_read_edge_ignores(ast: &Ast, nodep: NodeId, out: &mut VarScopeSet) {
+    let mut written_force_vecs = VarScopeSet::new();
+    let mut written_vars = VarScopeSet::new();
+
+    au::foreach(ast, nodep, &mut |n| {
+        if ast.kind(n) != NodeKind::VarRef {
+            return;
+        }
+        let d = ast.var_ref_data(n);
+        let vscp = d.var_scopep.expect("varScopep");
+        if !d.access.is_write_or_rw() {
+            return;
+        }
+        let varp = d.varp.expect("varp");
+        if !ast.var_data(varp).ignore_sched_write {
+            written_vars.insert(vscp);
+        }
+        if !is_vl_force_vec(ast, vscp) {
+            return;
+        }
+        written_force_vecs.insert(vscp);
+        if !ast.var_data(varp).ignore_sched_write {
+            out.insert(vscp);
+        }
+    });
+
+    if written_force_vecs.is_empty() || written_vars.is_empty() {
+        return;
+    }
+
+    au::foreach(ast, nodep, &mut |n| {
+        if ast.kind(n) != NodeKind::CMethodHard {
+            return;
+        }
+        if !is_force_read_method(ast.c_method_hard_data(n).method) {
+            return;
+        }
+        let Some(fromp) = ast.op(n, 1) else { return };
+        if ast.kind(fromp) != NodeKind::VarRef {
+            return;
+        }
+        let from_vscp = ast.var_ref_data(fromp).var_scopep;
+        if !from_vscp.is_some_and(|v| written_force_vecs.contains(&v)) {
+            return;
+        }
+        let Some(origp) = ast.op(n, 2) else { return };
+        au::foreach(ast, origp, &mut |r| {
+            if ast.kind(r) != NodeKind::VarRef {
+                return;
+            }
+            let d = ast.var_ref_data(r);
+            let vscp = d.var_scopep.expect("varScopep");
+            if d.access.is_read_or_rw() && written_vars.contains(&vscp) {
+                out.insert(vscp);
+            }
+        });
+    });
+}

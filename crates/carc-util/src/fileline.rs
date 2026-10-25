@@ -169,6 +169,31 @@ impl FileLineTable {
             .collect()
     }
 
+    /// `FileLine::warnContextPrimary()` (V3FileLine.h:444) for a message that embeds its own
+    /// context (the context is then not auto-appended by the emitter). Include parents are
+    /// not tracked, so `warnContextParent()` is empty.
+    pub fn warn_context_primary(&self, id: FileLineId) -> String {
+        self.warn_context(
+            id,
+            crate::error::WARN_CONTEXT_BEGIN,
+            crate::error::WARN_CONTEXT_END,
+        )
+    }
+
+    /// `FileLine::warnOther()` (V3FileLine.cpp:441): prefix for secondary information
+    /// located at a different FileLine.
+    pub fn warn_other(&self, id: FileLineId) -> String {
+        use crate::error::{WARN_CONTEXT_BEGIN, WARN_CONTEXT_END, WARN_MORE};
+        if self.last_lineno(id) != 0 {
+            format!(
+                "{WARN_CONTEXT_BEGIN}{WARN_MORE}{}: {WARN_CONTEXT_END}",
+                self.ascii(id)
+            )
+        } else {
+            WARN_MORE.to_string()
+        }
+    }
+
     /// Source line plus caret line, wrapped in the `__WARNBEGIN__`/`__WARNEND__` markers.
     /// Empty (but still bracketed) when no context can be shown.
     /// Verilator: V3FileLine.cpp:469 `warnContext()` (assumes `opt.context()` is on).

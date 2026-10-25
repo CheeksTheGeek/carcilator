@@ -588,11 +588,11 @@ fn create_settle(
         true,
         &provider,
     );
-    util::split_check(ast, netlist, ctx, split, Some(stl_funcp));
+    util::split_check(ast, netlist, ctx, split, stl_funcp);
 
     // Create the region evaluation function
     let prep = comp_and_dump(ast, netlist, ctx, &mut trig_kit);
-    let work = util::call_void_func(ast, netlist, Some(stl_funcp));
+    let work = util::call_void_func(ast, netlist, stl_funcp);
     create_eval_region(
         ast,
         netlist,
@@ -782,11 +782,11 @@ fn create_ico_region(
             &provider,
         )
     };
-    util::split_check(ast, netlist, ctx, split, Some(ico_funcp));
+    util::split_check(ast, netlist, ctx, split, ico_funcp);
 
     // Create the region evaluation function
     let prep = comp_and_dump(ast, netlist, ctx, &mut trig_kit);
-    let work = util::call_void_func(ast, netlist, Some(ico_funcp));
+    let work = util::call_void_func(ast, netlist, ico_funcp);
     create_eval_region(
         ast,
         netlist,
@@ -1323,11 +1323,11 @@ pub fn schedule(ast: &mut Ast, netlist: NodeId, ctx: &mut Ctx) {
         false,
         external_triggers,
     );
-    util::split_check(ast, netlist, ctx, &mut split, Some(act_funcp));
+    util::split_check(ast, netlist, ctx, &mut split, act_funcp);
 
     let act_kit = EvalKit {
         vscp: trig_vscp,
-        funcp: Some(act_funcp),
+        funcp: act_funcp,
     };
 
     // Orders a region's logic and creates the region eval function
@@ -1358,7 +1358,7 @@ pub fn schedule(ast: &mut Ast, netlist: NodeId, ctx: &mut Ctx) {
         );
         EvalKit {
             vscp: trig_vscp,
-            funcp: Some(funcp),
+            funcp,
         }
     };
 

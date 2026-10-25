@@ -155,6 +155,29 @@ decided by measurement (see §6, spike S1), not assumed:
 - CIR construction and optimisation run in parallel per Definition. Results are cached by a content
   hash of (slang syntax tree, parameters, options). `sv-lang-db` can drive incremental re-elaboration.
 
+## 3.6 The model API is Rust (user requirement, 2026-10-25)
+
+The equivalent of Verilator's `Vtop.h` / `verilated.h` / `VerilatedContext` is a **Rust** API, not a C++
+facade. The user's direction: "the compatible interface like verilator.cpp or Vtop.h has to be in RUST".
+
+- **The generated crate exports a `V<top>` struct.** Its public port fields have native types
+  (`clk: u8`, `data: u64`, `wide: [u64; N]`). Its methods are `new(&Context)`, `eval()`, `eval_step()`,
+  `final_()`, `events_pending()`, `next_time_slot()`, `trace(&mut Tracer, depth)` and `model_name()`.
+  It works alongside `carcilator_rt::Context`, which provides time, finish, command arguments and
+  seed. Names follow Verilator's API so it feels familiar, but they are Rust-idiomatic: `Result`
+  errors and `&mut self`.
+- **Testbenches are Rust.**
+  - `--exe tb.rs` adds a Rust testbench file to the generated crate.
+  - `--main` / `--binary` generate a Rust `main`.
+  - Public signals (`/*verilator public*/`) are exposed as typed accessors.
+- **Verilator's `test_regress`.**
+  - When the driver generates a C++ `main`, Carcilator generates the equivalent Rust `main`.
+  - Tests that ship their own C++ testbench (`t_*.cpp`, about 357) are ported to Rust testbenches
+    under `tests/regress-tb/` and selected by the harness. This is a mechanical translation of each
+    file's `main` against the Rust API.
+- **The only C ABIs are the ones the IEEE standard defines:** DPI (`svdpi.h`, so existing C DPI code
+  links) and VPI (`vpi_user.h`). Both are implemented in Rust behind `extern "C"`.
+
 ## 4. What is kept from the current tree
 
 - **Kept as is:**

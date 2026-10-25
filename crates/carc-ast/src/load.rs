@@ -1047,6 +1047,16 @@ impl<'a> Loader<'a> {
                 };
                 data_mut!(self.ast, id, SenItem).edge_type = t;
             }
+            NodeKind::SFormatArg => {
+                // AstSFormatArg::dump: ` [<VFormatAttr ascii>]`
+                if cur.starts(" [") && cur.s.len() >= 4 && &cur.s[3..4] == "]" {
+                    let c = cur.s.as_bytes()[2];
+                    data_mut!(self.ast, id, SFormatArg).format_attr = VFormatAttr(u32::from(c));
+                    cur.s = &cur.s[4..];
+                } else {
+                    return cur.err("expected format attr");
+                }
+            }
             NodeKind::SFormatF => {
                 let mut mac = b'd';
                 if cur.starts(" [") && cur.s.len() >= 4 && &cur.s[3..4] == "]" {

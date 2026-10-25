@@ -1110,6 +1110,9 @@ impl Ast {
             NodeData::SenItem(d) => {
                 let _ = write!(s, " [{}]", d.edge_type.ascii());
             }
+            NodeData::SFormatArg(d) => {
+                let _ = write!(s, " [{}]", char::from_u32(d.format_attr.0).unwrap_or('#'));
+            }
             NodeData::SFormatF(d) => {
                 if d.missing_arg_char != b'd' {
                     let _ = write!(s, " [{}]", d.missing_arg_char as char);

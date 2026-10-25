@@ -269,6 +269,8 @@ pub struct Interp<'d> {
     pub(crate) schedule: Option<carc_schedule::Schedule>,
     /// Woken statically scheduled units, in schedule order (scheduled mode).
     pub(crate) pending_static: BTreeMap<(u8, u32, u32, u32), usize>,
+    /// `always @(x)` threads that fire once at time 0 instead of arming (see `spawn`).
+    pub(crate) time0_fire: Vec<usize>,
     /// Runs of each comb unit since the last clocked run / commit (`--converge-limit`).
     pub(crate) comb_runs: HashMap<usize, u32>,
     /// Compiled code by body address (see [`crate::native`]).
@@ -310,6 +312,7 @@ impl<'d> Interp<'d> {
             finals: Vec::new(),
             schedule: None,
             pending_static: BTreeMap::new(),
+            time0_fire: Vec::new(),
             comb_runs: HashMap::new(),
             code: std::collections::HashMap::new(),
         };

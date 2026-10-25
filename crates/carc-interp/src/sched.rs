@@ -1750,7 +1750,31 @@ impl<'d> Interp<'d> {
                 self.run_static_one()?;
             }
         }
+        // After every other process was queued, so they see what the `initial` blocks wrote.
+        for tid in std::mem::take(&mut self.time0_fire) {
+            self.wake(tid);
+        }
         Ok(())
+    }
+
+    /// Whether `always @(ev) body` runs once at time 0 (divergences.md, "Value-change event
+    /// controls at time 0"): the event list has a plain value-change term and the body never
+    /// suspends. `V3SenExprBuilder.h:createTerm` reports `ET_CHANGED`/`ET_HYBRID` terms as firing at
+    /// initialization (`V3SchedTrigger.cpp:693-705` sets the trigger bit once); a body with
+    /// timing is a coroutine whose entry wait is not that trigger.
+    fn fires_at_time0(&self, def: DefId, body: &Body, ev: &EventExpr) -> bool {
+        if !ev.terms.iter().any(|t| t.edge == Edge::Change) || body.may_suspend() {
+            return false;
+        }
+        let d = self.d;
+        !body.values.iter().any(|vd| match &vd.op {
+            Op::Call { callee, .. } => match callee {
+                Callee::Func(f) => d.defs[def].funcs[*f].kind == FuncKind::Task,
+                Callee::Pkg(p, f) => d.packages[*p].funcs[*f].kind == FuncKind::Task,
+                _ => true,
+            },
+            _ => false,
+        })
     }
 
     fn fresh_driver(&mut self) -> usize {
@@ -1804,6 +1828,9 @@ impl<'d> Interp<'d> {
                 self.meta[tid].alive = false;
                 self.finals.push(tid);
                 self.meta[tid].proc_info = Some(pi);
+            }
+            (ProcKindX::Always, Some(ev)) if self.fires_at_time0(def, body, ev) => {
+                self.time0_fire.push(tid);
             }
             (ProcKindX::Always, Some(ev)) => self.arm_explicit(tid, &pi, ev)?,
             _ => self.wake(tid),

@@ -165,6 +165,11 @@ fn dpi_calls_exports_and_layouts() {
         pkg: None,
         def: Some(did),
         func: fid,
+        arg_c: vec![],
+        ret_c: Default::default(),
+        arg_names: vec![],
+        dirs: vec![],
+        arg_w: vec![],
     });
     let inst = d.insts.push(Instance {
         name: Symbol::new("t"),

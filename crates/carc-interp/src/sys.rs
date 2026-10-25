@@ -35,7 +35,7 @@ impl<'d> Interp<'d> {
         self.finish = Some(ExitStatus::Stop);
     }
 
-    fn scope_names(&self, inst: InstId) -> (String, String) {
+    pub(crate) fn scope_names(&self, inst: InstId) -> (String, String) {
         let mut parts = Vec::new();
         let mut cur = Some(inst);
         while let Some(i) = cur {
@@ -43,7 +43,7 @@ impl<'d> Interp<'d> {
             cur = self.d.insts[i].parent;
         }
         parts.reverse();
-        if let Some(n) = &self.opts.top_name {
+        if let Some(n) = self.opts.top_name.as_ref().filter(|n| !n.is_empty()) {
             parts.insert(0, n.clone());
         }
         // `%m` prints the instance path alone (the reference prints no separate module name).
@@ -452,6 +452,7 @@ impl<'d> Interp<'d> {
                 Value::Bits(BitVec::from_i64(out_w.max(1), n))
             }
             SysFn::TestPlusargs => {
+                self.ctx.arg_plus_match("\u{1}"); // the one-time "commandArgs missing" fatal
                 let s =
                     String::from_utf8_lossy(&fr.vals[ids[0].index()].string_bytes()).into_owned();
                 let hit = self
@@ -462,6 +463,7 @@ impl<'d> Interp<'d> {
                 Value::bit(bit_of(hit))
             }
             SysFn::ValuePlusargs { fmt } => {
+                self.ctx.arg_plus_match("\u{1}");
                 let (name, conv) = fmt.split_once('%').unwrap_or((fmt.as_str(), "d"));
                 let conv = conv.chars().next().unwrap_or('d');
                 let found = self.opts.plusargs.iter().find_map(|a| {

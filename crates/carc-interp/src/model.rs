@@ -26,8 +26,12 @@ use std::cell::{Cell, RefCell};
 
 type Installed = (&'static Design, RtOptions, Option<carc_schedule::Schedule>);
 
+/// Builds the C side of DPI for each model created on this thread.
+type DpiFactory = Box<dyn Fn(&ContextRef) -> Box<dyn crate::dpi::DpiHost>>;
+
 thread_local! {
     static INSTALLED: RefCell<Option<Installed>> = const { RefCell::new(None) };
+    static DPI_FACTORY: RefCell<Option<DpiFactory>> = const { RefCell::new(None) };
     static LAST_PORTS: Cell<&'static [PortInfo]> = const { Cell::new(&[]) };
 }
 
@@ -73,6 +77,12 @@ impl InterpModel {
         INSTALLED.with(|i| *i.borrow_mut() = Some((d, opts, s)));
     }
 
+    /// Give every model built on this thread a DPI host made by `f` (called with the model's
+    /// context, so the host can bind it for `svdpi.h` time and scope queries).
+    pub fn install_dpi(f: impl Fn(&ContextRef) -> Box<dyn crate::dpi::DpiHost> + 'static) {
+        DPI_FACTORY.with(|d| *d.borrow_mut() = Some(Box::new(f)));
+    }
+
     /// Build a model of `d` under `ctx`, named `name` (the `%m` prefix, e.g. `"top"`).
     pub fn create(
         ctx: &ContextRef,
@@ -80,8 +90,12 @@ impl InterpModel {
         d: &'static Design,
         mut opts: RtOptions,
     ) -> InterpModel {
+        ctx.check_new_model(name);
         opts.top_name = Some(name.to_owned());
-        let it = Interp::new(d, opts, Context::new());
+        let mut it = Interp::new(d, opts, Context::new());
+        if let Some(h) = DPI_FACTORY.with(|f| f.borrow().as_ref().map(|f| f(ctx))) {
+            it.set_dpi_host(h);
+        }
         ctx.with(|c| {
             c.set_time_precision(i32::from(d.timescale.precision.0));
             c.set_time_unit(i32::from(d.timescale.unit.0));

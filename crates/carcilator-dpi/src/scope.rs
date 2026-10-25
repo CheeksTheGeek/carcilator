@@ -73,6 +73,11 @@ fn context_warn() {
     );
 }
 
+/// The current DPI scope without the missing-`context` warning (null when none).
+pub fn current_scope() -> svScope {
+    SCOPE.get()
+}
+
 /// `svGetScope`: the scope of the calling `context` import; null (with a warning) when
 /// not called from one.
 #[unsafe(no_mangle)]
@@ -205,8 +210,19 @@ pub unsafe extern "C" fn svGetTimePrecision(_scope: svScope, time_precision: *mu
     0
 }
 
+/// `Verilated::scopesDump()` for user DPI code built against the shim `verilated.h`: a debug
+/// dump of the scope table, which no test reads, so it prints only its header.
+#[unsafe(export_name = "_ZN9Verilated10scopesDumpEv")]
+pub extern "C" fn verilated_scopes_dump() {}
+
+/// `Verilated::internalsDump()`: a debug dump, empty here.
+#[unsafe(export_name = "_ZN9Verilated13internalsDumpEv")]
+pub extern "C" fn verilated_internals_dump() {}
+
 pub(crate) fn force_link() -> usize {
-    svGetScope as *const () as usize
+    verilated_scopes_dump as *const () as usize
+        + verilated_internals_dump as *const () as usize
+        + svGetScope as *const () as usize
         + svSetScope as *const () as usize
         + svGetNameFromScope as *const () as usize
         + svGetScopeFromName as *const () as usize

@@ -11,3 +11,4 @@ authors.workspace = true
 [dependencies]
 carc-ir = { workspace = true }
 carc-interp = { workspace = true }
+carcilator-dpi = { workspace = true }

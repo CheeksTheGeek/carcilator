@@ -1,4 +1,5 @@
 [package]
+build = "build.rs"
 name = "carcilator"
 description = "Carcilator: Verilator-compatible SystemVerilog to Rust simulator"
 version.workspace = true
@@ -27,6 +28,8 @@ carc-codegen-native.workspace = true
 carc-ir.workspace = true
 carcilator-rt.workspace = true
 test-regress-rs.workspace = true
+carcilator-dpi.workspace = true
+carc-dpi.workspace = true
 sv-lang.workspace = true
 
 [lib]

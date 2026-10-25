@@ -45,6 +45,34 @@ pub enum DpiArg {
 pub trait DpiExports {
     /// Call the exported function `name`. `Output`/`Inout` arguments are updated in place.
     fn call_export(&mut self, name: &str, args: &mut [DpiArg]) -> Result<Option<DpiArg>, String>;
+
+    /// Hierarchical name and time unit (power of ten) of every instance, indexed by instance
+    /// number: the DPI scopes (`svGetScopeFromName`).
+    fn scopes(&self) -> Vec<(String, i8)> {
+        Vec::new()
+    }
+
+    /// The instance number of the `context` import being called (`svGetScope`), if it is one.
+    fn context_scope(&self) -> Option<usize> {
+        None
+    }
+
+    /// File and line of the SystemVerilog call of the `context` import being run
+    /// (`svGetCallerInfo`).
+    fn caller_info(&self) -> Option<(String, i32)> {
+        None
+    }
+
+    /// [`Self::call_export`] with the scope chosen by `svSetScope` (an instance number).
+    fn call_export_in(
+        &mut self,
+        scope: Option<usize>,
+        name: &str,
+        args: &mut [DpiArg],
+    ) -> Result<Option<DpiArg>, String> {
+        let _ = scope;
+        self.call_export(name, args)
+    }
 }
 
 /// What a host needs to know about the import being called besides its arguments.
@@ -121,6 +149,46 @@ pub fn to_dpi(types: &TypeTable, ty: TypeId, v: &Value) -> Result<DpiArg, String
     })
 }
 
+/// Like [`to_dpi`], but with the C class the SystemVerilog declaration gave (`int unsigned` and
+/// `bit [31:0]` are one CIR type; `logic` may be two-state in the CIR). [`DpiC::Other`] and
+/// [`DpiC::Void`] defer to the CIR type.
+pub fn to_dpi_c(types: &TypeTable, ty: TypeId, class: DpiC, v: &Value) -> Result<DpiArg, String> {
+    let (Type::Bits { .. }, Value::Bits(b)) = (types.get(ty), v) else {
+        return to_dpi(types, ty, v);
+    };
+    let w = b.width();
+    let (val, unk) = (b.val_plane(), b.unk_plane());
+    Ok(match class {
+        DpiC::Int { bits, unsigned } => DpiArg::Int {
+            width: u32::from(bits),
+            signed: !unsigned,
+            value: if unsigned {
+                b.to_u64().unwrap_or(0) as i64
+            } else {
+                b.to_i64(true).unwrap_or(0)
+            },
+        },
+        DpiC::Bit => DpiArg::Bit(u8::from(val[0] & 1 == 1 && unk[0] & 1 == 0)),
+        DpiC::Logic => {
+            let (a, bv) = (val[0] ^ unk[0], unk[0]);
+            DpiArg::Logic((a & 1) as u8 | (((bv & 1) as u8) << 1))
+        }
+        DpiC::BitVec => DpiArg::BitVec {
+            width: w,
+            words: words32(b, |i| val[i] & !unk[i]),
+        },
+        DpiC::LogicVec => {
+            let a = words32(b, |i| val[i] ^ unk[i]);
+            let bv = words32(b, |i| unk[i]);
+            DpiArg::LogicVec {
+                width: w,
+                words: a.into_iter().zip(bv).map(|(a, b)| [a, b]).collect(),
+            }
+        }
+        _ => return to_dpi(types, ty, v),
+    })
+}
+
 fn from_words(width: u32, a: impl Fn(usize) -> u32, b: impl Fn(usize) -> u32) -> BitVec {
     let n = width.div_ceil(64) as usize;
     let limb =
@@ -172,11 +240,39 @@ struct ExportCtx<'a, 'd> {
     it: &'a mut Interp<'d>,
     /// The instance containing the import call (LRM 35.5.3: the scope a context import runs in).
     scope: InstId,
+    /// The import is declared `context`.
+    context: bool,
+    /// Where the import was called.
+    loc: (String, i32),
 }
 
 impl DpiExports for ExportCtx<'_, '_> {
     fn call_export(&mut self, name: &str, args: &mut [DpiArg]) -> Result<Option<DpiArg>, String> {
         self.it.call_export(self.scope, name, args)
+    }
+
+    fn scopes(&self) -> Vec<(String, i8)> {
+        self.it.dpi_scopes()
+    }
+
+    fn context_scope(&self) -> Option<usize> {
+        self.context.then(|| self.scope.index())
+    }
+
+    fn caller_info(&self) -> Option<(String, i32)> {
+        Some(self.loc.clone())
+    }
+
+    fn call_export_in(
+        &mut self,
+        scope: Option<usize>,
+        name: &str,
+        args: &mut [DpiArg],
+    ) -> Result<Option<DpiArg>, String> {
+        let at = scope
+            .filter(|&i| i < self.it.d.insts.len())
+            .map_or(self.scope, InstId::new);
+        self.it.call_export(at, name, args)
     }
 }
 
@@ -184,6 +280,45 @@ impl<'d> Interp<'d> {
     /// Install the C side. Without one, any DPI import call ends the run with an error.
     pub fn set_dpi_host(&mut self, host: Box<dyn DpiHost + 'd>) {
         self.dpi = Some(host);
+    }
+
+    /// The DPI scopes: every instance's hierarchical name (under the model name, `top` by
+    /// default) and time unit, by instance number.
+    pub(crate) fn dpi_scopes(&self) -> Vec<(String, i8)> {
+        self.d
+            .insts
+            .iter_enumerated()
+            .map(|(id, _)| {
+                let (_, mut name) = self.scope_names(id);
+                if self.opts.top_name.is_none() {
+                    name.insert_str(0, "top.");
+                }
+                (name, self.d.defs[self.d.insts[id].def].time_unit.0)
+            })
+            .collect()
+    }
+
+    /// Run the combinational processes (continuous assignments, `always_comb`) that a store made
+    /// by an export woke, so the C caller and the SV code that continues after the import see
+    /// the settled values, as in Verilator where such connections are the same variable.
+    fn settle_comb(&mut self) -> Result<(), String> {
+        loop {
+            let pos = self.regions.active.iter().position(|it| match it {
+                Item::Run(tid, g) => {
+                    self.meta[*tid].run_gen == *g
+                        && !self.meta[*tid].running
+                        && self.meta[*tid]
+                            .proc_info
+                            .as_ref()
+                            .is_some_and(|p| p.kind == ProcKindX::Comb)
+                }
+                _ => false,
+            });
+            let Some(pos) = pos else { return Ok(()) };
+            if let Some(Item::Run(tid, _)) = self.regions.active.remove(pos) {
+                self.run_thread(tid)?;
+            }
+        }
     }
 
     /// Call the exported SV function `name` from C.
@@ -211,12 +346,22 @@ impl<'d> Interp<'d> {
                     }
                     up = d.insts[i].parent;
                 }
-                found.or_else(|| {
-                    d.insts
-                        .iter_enumerated()
-                        .find(|(_, i)| i.def == def)
-                        .map(|(id, _)| id)
-                })
+                if found.is_none() {
+                    // Verilator calls an export defined in a single scope directly (flat).
+                    let mut all = d.insts.iter_enumerated().filter(|(_, i)| i.def == def);
+                    let dup = d.exports.iter().filter(|e| e.c_name == ex.c_name).count() > 1;
+                    match (all.next(), all.next()) {
+                        (Some((id, _)), None) if !dup => Some(id),
+                        _ => {
+                            let (_, n) = self.scope_names(scope);
+                            return Err(format!(
+                                "Testbench C called '{name}' but this DPI export function exists only in other scopes, not scope '{n}'"
+                            ));
+                        }
+                    }
+                } else {
+                    found
+                }
             }
             None => d.tops.first().copied(),
         }
@@ -242,6 +387,7 @@ impl<'d> Interp<'d> {
             Outcome::Done(v) => v,
             Outcome::Suspended => return Err("DPI: exported task blocked".into()),
         };
+        self.settle_comb()?;
         for (k, &p) in body.params.iter().enumerate() {
             let l = &body.locals[p];
             if matches!(l.dir, Some(ArgDir::Output | ArgDir::Inout)) && k < args.len() {
@@ -261,14 +407,16 @@ impl<'d> Interp<'d> {
         fr: &Frame<'d>,
         import: ImportId,
         args: &[Arg],
+        loc: SrcLoc,
     ) -> Res<Value> {
         let d = self.d;
         let imp = &d.imports[import];
+        let loc = self.fileline(loc);
         let mut host = self
             .dpi
             .take()
             .ok_or("unsupported: DPI import call (no DPI host installed or re-entrant call)")?;
-        let r = self.exec_dpi_with(&mut *host, fr, imp, args);
+        let r = self.exec_dpi_with(&mut *host, fr, imp, args, loc);
         self.dpi = Some(host);
         r
     }
@@ -279,9 +427,11 @@ impl<'d> Interp<'d> {
         fr: &Frame<'d>,
         imp: &'d DpiImport,
         args: &[Arg],
+        loc: (String, i32),
     ) -> Res<Value> {
         let d = self.d;
         let env = fr.env();
+        let class = |k: usize| imp.arg_c.get(k).copied().unwrap_or_default();
         let mut dargs = Vec::new();
         let mut outs = Vec::new();
         for (k, a) in args.iter().enumerate() {
@@ -290,12 +440,13 @@ impl<'d> Interp<'d> {
                 .get(k)
                 .ok_or_else(|| format!("DPI call to {} passes too many arguments", imp.name))?;
             match a {
-                Arg::Val(v) => dargs.push(to_dpi(&d.types, ty, &env.vals[v.index()])?),
+                Arg::Val(v) => dargs.push(to_dpi_c(&d.types, ty, class(k), &env.vals[v.index()])?),
                 Arg::Place(p) => {
                     let Some((loc, pty)) = self.resolve(&env, p)? else {
-                        dargs.push(to_dpi(
+                        dargs.push(to_dpi_c(
                             &d.types,
                             ty,
+                            class(k),
                             &default_value(&d.types, ty, XInitial::X),
                         )?);
                         continue;
@@ -306,7 +457,7 @@ impl<'d> Interp<'d> {
                     } else {
                         self.get_loc(&loc)
                     };
-                    dargs.push(to_dpi(&d.types, ty, &cur)?);
+                    dargs.push(to_dpi_c(&d.types, ty, class(k), &cur)?);
                     outs.push((k, loc, pty, ty));
                 }
             }
@@ -317,9 +468,10 @@ impl<'d> Interp<'d> {
                 .collect(),
             ret: match d.types.get(imp.ret) {
                 Type::Void => None,
-                _ => Some(to_dpi(
+                _ => Some(to_dpi_c(
                     &d.types,
                     imp.ret,
+                    imp.ret_c,
                     &default_value(&d.types, imp.ret, XInitial::Zero),
                 )?),
             },
@@ -331,6 +483,8 @@ impl<'d> Interp<'d> {
             &mut ExportCtx {
                 it: self,
                 scope: fr.inst,
+                context: imp.context,
+                loc,
             },
         )?;
         for (k, loc, pty, ty) in outs {

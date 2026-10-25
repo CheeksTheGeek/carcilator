@@ -118,34 +118,62 @@ impl Interp<'_> {
 
     /// The top-level ports of the first top module, in declaration order.
     pub fn top_ports(&self) -> Vec<TopPort> {
-        let Some(&top) = self.d.tops.first() else {
-            return Vec::new();
-        };
-        let def = &self.d.defs[self.d.insts[top].def];
-        def.vars
-            .iter()
-            .filter_map(|v| {
-                let VarKind::Port { dir } = &v.kind else {
-                    return None;
-                };
-                let bi = self.d.types.bits_info(v.ty)?;
-                Some(TopPort {
-                    name: v.name.as_str().to_string(),
-                    width: bi.width,
-                    signed: bi.signed,
-                    dir: *dir,
-                })
-            })
+        self.top_port_list()
+            .into_iter()
+            .map(|(_, _, tp)| tp)
             .collect()
     }
 
+    /// Every port of every top module with the instance and variable it is. With several top
+    /// modules a port name that more than one of them has is prefixed `<top>.` (Verilator names
+    /// it `<top>__02E<port>`); names that are unique stay plain.
+    fn top_port_list(&self) -> Vec<(carc_ir::InstId, carc_ir::VarId, TopPort)> {
+        let multi = self.d.tops.len() > 1;
+        let mut count: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+        if multi {
+            for &top in &self.d.tops {
+                for v in &self.d.defs[self.d.insts[top].def].vars {
+                    if matches!(v.kind, VarKind::Port { .. }) {
+                        *count.entry(v.name.as_str()).or_default() += 1;
+                    }
+                }
+            }
+        }
+        let mut out = Vec::new();
+        for &top in &self.d.tops {
+            let def = &self.d.defs[self.d.insts[top].def];
+            for (vid, v) in def.vars.iter_enumerated() {
+                let VarKind::Port { dir } = &v.kind else {
+                    continue;
+                };
+                let Some(bi) = self.d.types.bits_info(v.ty) else {
+                    continue;
+                };
+                let name = if multi && count.get(v.name.as_str()).copied().unwrap_or(0) > 1 {
+                    format!("{}.{}", self.d.insts[top].name.as_str(), v.name.as_str())
+                } else {
+                    v.name.as_str().to_string()
+                };
+                out.push((
+                    top,
+                    vid,
+                    TopPort {
+                        name,
+                        width: bi.width,
+                        signed: bi.signed,
+                        dir: *dir,
+                    },
+                ));
+            }
+        }
+        out
+    }
+
     fn top_port_cell(&self, name: &str) -> Option<usize> {
-        let top = *self.d.tops.first()?;
-        let def = &self.d.defs[self.d.insts[top].def];
-        let (vid, _) = def
-            .vars
-            .iter_enumerated()
-            .find(|(_, v)| matches!(v.kind, VarKind::Port { .. }) && v.name.as_str() == name)?;
+        let (top, vid, _) = self
+            .top_port_list()
+            .into_iter()
+            .find(|(_, _, tp)| tp.name == name)?;
         Some(self.inst_cells[top.index()][vid.index()])
     }
 

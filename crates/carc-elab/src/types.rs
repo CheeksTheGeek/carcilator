@@ -67,6 +67,9 @@ pub(crate) fn lower_type(
     if t.is_event() {
         return Ok(types.event());
     }
+    if t.is_chandle() {
+        return Ok(types.intern(carc_ir::Type::Chandle));
+    }
     if t.is_void() {
         return Ok(types.void());
     }

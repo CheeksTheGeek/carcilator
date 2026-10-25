@@ -12,6 +12,9 @@
 //! `DpiExports` is available to hosts written in Rust.
 #![allow(unsafe_code)]
 
+mod export;
+pub use export::carc_dpi_export;
+
 use carc_interp::{DpiArg, DpiExports, DpiHost, DpiSig};
 use carc_ir::ArgDir;
 use std::collections::HashMap;
@@ -232,7 +235,30 @@ impl DpiHost for CHost {
         name: &str,
         sig: &DpiSig,
         args: &mut [DpiArg],
-        _exports: &mut dyn DpiExports,
+        exports: &mut dyn DpiExports,
+    ) -> Result<Option<DpiArg>, String> {
+        let _parked = export::Parked::new(exports);
+        let scope = exports
+            .context_scope()
+            .and_then(|i| export::scope_handle(&*exports, i));
+        let (file, line) = exports.caller_info().unwrap_or_default();
+        match scope {
+            Some(h) => {
+                carcilator_dpi::scope::with_dpi_context(h, export::intern(&file), line, || {
+                    self.call_native(name, sig, args)
+                })
+            }
+            None => self.call_native(name, sig, args),
+        }
+    }
+}
+
+impl CHost {
+    fn call_native(
+        &mut self,
+        name: &str,
+        sig: &DpiSig,
+        args: &mut [DpiArg],
     ) -> Result<Option<DpiArg>, String> {
         let f = self.sym(name)?;
         let mut ints: Vec<i64> = Vec::new();
@@ -304,6 +330,9 @@ impl DpiHost for CHost {
                 raw_f = 0.0;
             }
         }
+        if let Some(e) = export::take_error() {
+            return Err(e);
+        }
         for (k, b) in &bufs {
             if sig.dirs.get(*k).copied().unwrap_or(ArgDir::Input) != ArgDir::Input {
                 args[*k] = decode(&args[*k], b);
@@ -344,6 +373,19 @@ impl DpiHost for CHost {
                     unsafe { CStr::from_ptr(p) }.to_bytes().to_vec()
                 }))
             }
+            // A narrow vector is returned by value: `svBitVecVal` is a `uint32_t`, and
+            // `svLogicVecVal` is the `{aval, bval}` pair packed into one 64-bit register.
+            Some(DpiArg::BitVec { width, words }) if words.len() <= 2 => {
+                let lo = raw_i as u32;
+                Some(DpiArg::BitVec {
+                    width: *width,
+                    words: [lo, (raw_i >> 32) as u32][..words.len()].to_vec(),
+                })
+            }
+            Some(DpiArg::LogicVec { width, words }) if words.len() == 1 => Some(DpiArg::LogicVec {
+                width: *width,
+                words: vec![[raw_i as u32, (raw_i >> 32) as u32]],
+            }),
             Some(other) => return Err(format!("{name}: unsupported return class {other:?}")),
         })
     }

@@ -78,6 +78,7 @@ version = "0.1.0"
 dependencies = [
  "carc-interp",
  "carc-ir",
+ "carcilator-dpi",
 ]
 
 [[package]]
@@ -227,6 +228,7 @@ dependencies = [
  "carc-ast",
  "carc-codegen-native",
  "carc-codegen-rust",
+ "carc-dpi",
  "carc-elab",
  "carc-emit",
  "carc-front",
@@ -239,6 +241,7 @@ dependencies = [
  "carc-sched",
  "carc-schedule",
  "carc-util",
+ "carcilator-dpi",
  "carcilator-rt",
  "sv-lang",
  "test-regress-rs",
@@ -268,6 +271,10 @@ dependencies = [
  "flate2",
  "lz4_flex",
 ]
+
+[[package]]
+name = "carcilator-vpi"
+version = "0.1.0"
 
 [[package]]
 name = "cc"

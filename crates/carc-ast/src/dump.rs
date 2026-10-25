@@ -1147,6 +1147,18 @@ impl Ast {
                 let _ = write!(s, " {}", d.access.arrow());
             }
             // AstTime::dump / AstTimeD::dump (V3AstNodes.cpp:3983-3994)
+            // AstIntfRef::dump (V3AstNodes.cpp:2026)
+            NodeData::IntfRef(d) => {
+                if !d.parent_name.is_empty() {
+                    let _ = write!(s, " parent={}", d.parent_name);
+                }
+                if !d.base_name.is_empty() {
+                    let _ = write!(s, " base={}", d.base_name);
+                }
+                if !d.modport_name.is_empty() {
+                    let _ = write!(s, " mp={}", d.modport_name);
+                }
+            }
             NodeData::Time(d) => {
                 let _ = write!(s, " {}", d.timeunit.ascii());
             }

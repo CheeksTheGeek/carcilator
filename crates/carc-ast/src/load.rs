@@ -997,6 +997,19 @@ impl<'a> Loader<'a> {
                 flags!(cur, d; " [CHECKER]" => is_checker, " [PROGRAM]" => is_program,
                     " [HASGENERICIFACE]" => has_generic_iface);
             }
+            NodeKind::IntfRef => {
+                // AstIntfRef::dump (V3AstNodes.cpp:2026)
+                let d = data_mut!(self.ast, id, IntfRef);
+                if cur.eat(" parent=") {
+                    d.parent_name = cur.word().to_string();
+                }
+                if cur.eat(" base=") {
+                    d.base_name = cur.word().to_string();
+                }
+                if cur.eat(" mp=") {
+                    d.modport_name = cur.word().to_string();
+                }
+            }
             NodeKind::Time | NodeKind::TimeD => {
                 cur.expect(" ")?;
                 let w = cur.word();

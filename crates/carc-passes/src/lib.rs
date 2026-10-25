@@ -16,6 +16,7 @@ pub mod v3_const;
 pub mod v3_inst;
 pub mod v3_interface;
 pub mod v3_link_level;
+pub mod v3_scope;
 pub mod v3_unknown;
 
 /// Verilator's global state, threaded explicitly through every pass.

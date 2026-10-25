@@ -3,5 +3,7 @@
 #![forbid(unsafe_op_in_unsafe_fn)]
 
 pub mod astutil;
+pub mod netlist_ext;
+pub mod v3_sched_trigger;
 pub mod v3_sched_util;
 pub mod v3_sen_expr_builder;

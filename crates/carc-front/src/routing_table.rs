@@ -770,11 +770,55 @@ pub static ROUTES: &[Route] = &[
 pub static ACCEPTED_ERRORS: &[(DiagCode, &str)] = &[
     (
         diag::TypeHierarchical,
-        "Verilator resolves `inst.typedef` / `pkg_like.type` references (V3LinkDot dotted type lookup)",
+        "empirical: reference Verilator accepts dotted type references that slang rejects; no matching rule in V3LinkDot.cpp or verilog.y",
     ),
     (
         diag::MixingOrderedAndNamedParams,
-        "Verilator's grammar (verilog.y pinOrderedParamList/pinNamedParamList) takes either list per instance",
+        "empirical: reference Verilator accepts mixed ordered/named parameter lists; verilog.y has no such check",
+    ),
+    (
+        diag::AlwaysWithoutTimingControl,
+        "Verilator has no 'procedure does not advance time' check (t_strength_*, t_tri_*eqcase*)",
+    ),
+    (
+        diag::DPIRefArg,
+        "Verilator accepts 'ref' DPI arguments (t_compiler_include_dpi)",
+    ),
+    (
+        diag::DPIPureReturn,
+        "Verilator accepts 'pure' void DPI imports (t_flag_ldflags)",
+    ),
+    (
+        diag::InOutVarPortConn,
+        "Verilator accepts a variable on an inout port (t_opt_const)",
+    ),
+    (
+        diag::FormatSpecifierWidthNotAllowed,
+        "Verilator's $display ignores a width on %C/%p (t_display)",
+    ),
+    (
+        diag::FormatUnspecifiedType,
+        "Verilator formats unpacked arrays without a specifier (t_sys_sformat, t_mem)",
+    ),
+    (
+        diag::EmptyArgNotAllowed,
+        "Verilator accepts empty $display arguments (t_display_time, t_past)",
+    ),
+    (
+        diag::SampledValueFuncClock,
+        "Verilator infers no clocking event for $past outside assertions (t_flag_csplit)",
+    ),
+    (
+        diag::MacroOpsOutsideDefinition,
+        "Verilator passes backtick macro operators through outside a definition (t_pp_display)",
+    ),
+    (
+        diag::DisallowedPortDefault,
+        "Verilator accepts an initializer on a non-variable output port (t_math_pow6)",
+    ),
+    (
+        diag::ConstEvalFunctionIdentifiersMustBeLocal,
+        "Verilator's constant-function evaluator allows non-local names (t_foreach_const)",
     ),
 ];
 

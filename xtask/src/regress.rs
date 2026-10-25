@@ -1096,3 +1096,32 @@ pub fn main(args: &[String]) -> ExitCode {
         }
     }
 }
+
+#[cfg(test)]
+mod fe_tests {
+    use super::*;
+
+    #[test]
+    fn verdicts() {
+        let recs = parse_fe_rec("0\t1\t%Error: x\t\n");
+        assert_eq!(fe_verdict(&recs), "false-reject");
+        assert_eq!(
+            fe_verdict(&parse_fe_rec("1\t0\t\t%Error: y\n")),
+            "false-accept"
+        );
+        assert_eq!(fe_verdict(&parse_fe_rec("1\t1\ta\tb\n0\t0\t\t\n")), "pass");
+        assert_eq!(fe_verdict(&[]), "norun");
+        assert_eq!(
+            fe_verdict(&parse_fe_rec("0\t1\tCARC-UNSUPPORTED foo\t\n")),
+            "unsupported"
+        );
+    }
+
+    #[test]
+    fn cause_key_strips_location_names_and_numbers() {
+        assert_eq!(
+            cause_key("%Error: t/a.v:12:3: identifier 'foo' used 3 times"),
+            "%Error: identifier ? used # times"
+        );
+    }
+}

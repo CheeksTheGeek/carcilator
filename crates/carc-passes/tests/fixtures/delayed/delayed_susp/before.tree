@@ -1,0 +1,107 @@
+Verilator Tree Dump (format 0x3900) from <e2880> to <e3013>
+     NETLIST (B) {a0aa}  $root [1ps/1ps] top=delayed_susp l2Name=delayed_susp
+    1: MODULE (AE) {e1ai}  __024root  L1 D1 [P] [1ps]
+    1:1: VAR (FD) {e1bh} @dt=(KV)@(G/w1)  clk INPUT [PI] [P] [VSTATICI]  PORT
+    1:1: VAR (JC) {e1ce} @dt=(NV)@(G/w8)  d INPUT [PI] [P] [VSTATICI]  PORT
+    1:1: VAR (GB) {e1da} @dt=(NV)@(G/w8)  q OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: VAR (S) {e1dw} @dt=(NV)@(G/w8)  r OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: CELL (RC) {a0aa}  __PVT____Vconstpool -> PACKAGE (D) {a0aa}  __Vconstpool  L3 D3 [LIB] [1ps]
+    1:1: TOPSCOPE (W) {e1ai}
+    1:1:1: SENTREE (UC) {e1ai}
+    1:1:1:1: SENITEM (UD) {e1ai} [TRUE]
+    1:1:1:1:1: CMETHODHARD (JX) {e1ai} @dt=(PL)@(G/w1)  awaitingCurrentTime
+    1:1:1:1:1:1: VARREF (HG) {e1ai} @dt=(T)@(w0)  __VdlySched [RV] <- VARSCOPE (ZB) {e1ai} @dt=(T)@(w0)  TOP->__VdlySched [T] [scopep=(PC)] -> VAR (YV) {e1ai} @dt=(T)@(w0)  __VdlySched [P] MODULETEMP
+    1:1:1: SENTREE (BB) {e3ak}
+    1:1:1:1: SENITEM (CB) {e3am} [POS]
+    1:1:1:1:1: VARREF (UE) {e3au} @dt=(KV)@(G/w1)  clk [RV] <- VARSCOPE (PG) {e1bh} @dt=(KV)@(G/w1)  TOP->clk [T] [scopep=(PC)] -> VAR (FD) {e1bh} @dt=(KV)@(G/w1)  clk INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2: SCOPE (PC) {e1ai}  TOP [abovep=0] [cellp=0] [modp=(AE)]
+    1:1:2:1: VARSCOPE (PG) {e1bh} @dt=(KV)@(G/w1)  TOP->clk [T] [scopep=(PC)] -> VAR (FD) {e1bh} @dt=(KV)@(G/w1)  clk INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (PH) {e1ce} @dt=(NV)@(G/w8)  TOP->d [T] [scopep=(PC)] -> VAR (JC) {e1ce} @dt=(NV)@(G/w8)  d INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (HL) {e1da} @dt=(NV)@(G/w8)  TOP->q [T] [scopep=(PC)] -> VAR (GB) {e1da} @dt=(NV)@(G/w8)  q OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (PO) {e1dw} @dt=(NV)@(G/w8)  TOP->r [T] [scopep=(PC)] -> VAR (S) {e1dw} @dt=(NV)@(G/w8)  r OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:1: VARSCOPE (NG) {e2ap} @dt=(EW)@(w8)u[0:1]  TOP->delayed_susp__DOT__a [T] [scopep=(PC)] -> VAR (DW) {e2ap} @dt=(EW)@(w8)u[0:1]  delayed_susp__DOT__a [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:1: VARSCOPE (ZB) {e1ai} @dt=(T)@(w0)  TOP->__VdlySched [T] [scopep=(PC)] -> VAR (YV) {e1ai} @dt=(T)@(w0)  __VdlySched [P] MODULETEMP
+    1:1:2:1: VARSCOPE (SM) {e1ai} @dt=(YW)@(w0)  TOP->__VtrigSched_hdfeb390d__0 [T] [scopep=(PC)] -> VAR (SV) {e1ai} @dt=(YW)@(w0)  __VtrigSched_hdfeb390d__0 MODULETEMP
+    1:1:2:2: ACTIVE (RW) {e3ad}  sequent => SENTREE (LG) {e3ak}
+    1:1:2:2:1: SENTREE (LG) {e3ak}
+    1:1:2:2:1:1: SENITEM (N) {e3am} [POS]
+    1:1:2:2:1:1:1: VARREF (LL) {e3au} @dt=(KV)@(G/w1)  clk [RV] <- VARSCOPE (PG) {e1bh} @dt=(KV)@(G/w1)  TOP->clk [T] [scopep=(PC)] -> VAR (FD) {e1bh} @dt=(KV)@(G/w1)  clk INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:2: ACTIVE (IE) {e3ad} => SENTREE (AC) {e3ad}
+    1:1:2:2:1: SENTREE (AC) {e3ad}
+    1:1:2:2:1:1: SENITEM (HR) {e3ad} [INITIAL]
+    1:1:2:2:2: ALWAYS (MW) {e3ad} [SUSP]
+    1:1:2:2:2:2: CAWAIT (IT) {e3ad} => SENTREE (BB) {e3ak}
+    1:1:2:2:2:2:1: CMETHODHARD (YH) {e3ad} @dt=(EC)@(w0)void  trigger
+    1:1:2:2:2:2:1:1: VARREF (WH) {e3ad} @dt=(YW)@(w0)  __VtrigSched_hdfeb390d__0 [LV] => VARSCOPE (SM) {e1ai} @dt=(YW)@(w0)  TOP->__VtrigSched_hdfeb390d__0 [T] [scopep=(PC)] -> VAR (SV) {e1ai} @dt=(YW)@(w0)  __VtrigSched_hdfeb390d__0 MODULETEMP
+    1:1:2:2:2:2:1:2: CONST (KW) {e3ad} @dt=(PL)@(G/w1)  1'h0
+    1:1:2:2:2:2:1:2: CEXPR (SW) {e3ad} @dt=(EC)@(w0)void
+    1:1:2:2:2:2:1:2:1: TEXT (WM) {e3ad} "nullptr"
+    1:1:2:2:2:2:1:2: CEXPR (HE) {e3ak} @dt=(XB)@(G/str)
+    1:1:2:2:2:2:1:2:1: TEXT (CM) {e3ak} "\"@(posedge clk)\""
+    1:1:2:2:2:2:1:2: CEXPR (VX) {e3ad} @dt=(XB)@(G/str)
+    1:1:2:2:2:2:1:2:1: TEXT (FI) {e3ad} "\"crates/carc-passes/tests/fixtures/src/delayed_susp.sv\""
+    1:1:2:2:2:2:1:2: CEXPR (TQ) {e3ad} @dt=(XB)@(G/str)
+    1:1:2:2:2:2:1:2:1: TEXT (WX) {e3ad} "3"
+    1:1:2:2:2:2: CAWAIT (MB) {e4af} => SENTREE (UC) {e1ai}
+    1:1:2:2:2:2:1: CMETHODHARD (WN) {e4af} @dt=(EC)@(w0)void  delay
+    1:1:2:2:2:2:1:1: VARREF (TX) {e4af} @dt=(T)@(w0)  __VdlySched [LV] => VARSCOPE (ZB) {e1ai} @dt=(T)@(w0)  TOP->__VdlySched [T] [scopep=(PC)] -> VAR (YV) {e1ai} @dt=(T)@(w0)  __VdlySched [P] MODULETEMP
+    1:1:2:2:2:2:1:2: CONST (LW) {e4ag} @dt=(XD)@(G/w64)  64'h1
+    1:1:2:2:2:2:1:2: CEXPR (LV) {e4af} @dt=(EC)@(w0)void
+    1:1:2:2:2:2:1:2:1: TEXT (OC) {e4af} "nullptr"
+    1:1:2:2:2:2:1:2: CEXPR (QB) {e4af} @dt=(XB)@(G/str)
+    1:1:2:2:2:2:1:2:1: TEXT (GI) {e4af} "\"crates/carc-passes/tests/fixtures/src/delayed_susp.sv\""
+    1:1:2:2:2:2:1:2: CEXPR (FX) {e4af} @dt=(XB)@(G/str)
+    1:1:2:2:2:2:1:2:1: TEXT (NB) {e4af} "4"
+    1:1:2:2:2:2: ASSIGNDLY (UW) {e4ak} @dt=(NV)@(G/w8)
+    1:1:2:2:2:2:1: VARREF (DE) {e4an} @dt=(NV)@(G/w8)  d [RV] <- VARSCOPE (PH) {e1ce} @dt=(NV)@(G/w8)  TOP->d [T] [scopep=(PC)] -> VAR (JC) {e1ce} @dt=(NV)@(G/w8)  d INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:2:2:2:2: VARREF (GD) {e4ai} @dt=(NV)@(G/w8)  q [LV] => VARSCOPE (HL) {e1da} @dt=(NV)@(G/w8)  TOP->q [T] [scopep=(PC)] -> VAR (GB) {e1da} @dt=(NV)@(G/w8)  q OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:2:2:2: ASSIGNDLY (XW) {e5an} @dt=(NV)@(G/w8)
+    1:1:2:2:2:2:1: VARREF (KC) {e5aq} @dt=(NV)@(G/w8)  d [RV] <- VARSCOPE (PH) {e1ce} @dt=(NV)@(G/w8)  TOP->d [T] [scopep=(PC)] -> VAR (JC) {e1ce} @dt=(NV)@(G/w8)  d INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:2:2:2:2: ARRAYSEL (PB) {e5ag} @dt=(NV)@(G/w8)
+    1:1:2:2:2:2:2:1: VARREF (HB) {e5af} @dt=(EW)@(w8)u[0:1]  delayed_susp__DOT__a [LV] => VARSCOPE (NG) {e2ap} @dt=(EW)@(w8)u[0:1]  TOP->delayed_susp__DOT__a [T] [scopep=(PC)] -> VAR (DW) {e2ap} @dt=(EW)@(w8)u[0:1]  delayed_susp__DOT__a [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1:2:2:2:2:2:2: SEL (KG) {e5ai} @dt=(KV)@(G/w1) widthConst=1 decl[7:0]]
+    1:1:2:2:2:2:2:2:1: VARREF (O) {e5ah} @dt=(NV)@(G/w8)  d [RV] <- VARSCOPE (PH) {e1ce} @dt=(NV)@(G/w8)  TOP->d [T] [scopep=(PC)] -> VAR (JC) {e1ce} @dt=(NV)@(G/w8)  d INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:2:2:2:2:2:2:2: CONST (BD) {e5aj} @dt=(LE)@(G/sw3)  3'h0
+    1:1:2:2: ACTIVE (WF) {e7ad} => SENTREE (OW) {e7ad}
+    1:1:2:2:1: SENTREE (OW) {e7ad}
+    1:1:2:2:1:1: SENITEM (PW) {e7ad} [INITIAL]
+    1:1:2:2:2: INITIAL (EX) {e7ad}
+    1:1:2:2:2:2: ASSIGNDLY (GX) {e8ah} @dt=(NV)@(G/w8)
+    1:1:2:2:2:2:1: CONST (HX) {e8ak} @dt=(IX)@(G/w8)  8'h3
+    1:1:2:2:2:2:2: VARREF (QX) {e8af} @dt=(NV)@(G/w8)  r [LV] => VARSCOPE (PO) {e1dw} @dt=(NV)@(G/w8)  TOP->r [T] [scopep=(PC)] -> VAR (S) {e1dw} @dt=(NV)@(G/w8)  r OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:2:2: ACTIVE (CF) {e1bh} => SENTREE (CC) {e1bh}
+    1:1:2:2:1: SENTREE (CC) {e1bh}
+    1:1:2:2:1:1: SENITEM (I) {e1bh} [COMBO]
+    1:1: VAR (DW) {e2ap} @dt=(EW)@(w8)u[0:1]  delayed_susp__DOT__a [ICOMAYBEWRITTEN] [VSTATICI]  VAR
+    1:1: VAR (YV) {e1ai} @dt=(T)@(w0)  __VdlySched [P] MODULETEMP
+    1:1: VAR (SV) {e1ai} @dt=(YW)@(w0)  __VtrigSched_hdfeb390d__0 MODULETEMP
+    1: PACKAGE (D) {a0aa}  __Vconstpool  L3 D3 [LIB] [1ps]
+    1:1: SCOPE (OB) {a0aa}  TOP.__PVT____Vconstpool [abovep=(PC)] [cellp=(RC)] [modp=(D)]
+    3: TYPETABLE (KX) {a0aa}
+		     bit  -> BASICDTYPE (PL) {e1ai} @dt=this@(G/w1)  bit [GENERIC] kwd=bit
+		  string  -> BASICDTYPE (XB) {e4af} @dt=this@(G/str)  string [GENERIC] kwd=string
+		detailed  ->  BASICDTYPE (PL) {e1ai} @dt=this@(G/w1)  bit [GENERIC] kwd=bit
+		detailed  ->  BASICDTYPE (KV) {e1bb} @dt=this@(G/w1)  logic [GENERIC] kwd=logic
+		detailed  ->  BASICDTYPE (LE) {e5ai} @dt=this@(G/sw3)  bit [GENERIC] kwd=bit range=[2:0]
+		detailed  ->  BASICDTYPE (IX) {e8ak} @dt=this@(G/w8)  bit [GENERIC] kwd=bit range=[7:0]
+		detailed  ->  BASICDTYPE (NV) {e1bs} @dt=this@(G/w8)  logic [GENERIC] kwd=logic range=[7:0]
+		detailed  ->  BASICDTYPE (RB) {e8ak} @dt=this@(G/w32)  bit [GENERIC] kwd=bit range=[31:0]
+		detailed  ->  BASICDTYPE (SG) {e2as} @dt=this@(G/sw32)  bit [GENERIC] kwd=bit range=[31:0]
+		detailed  ->  BASICDTYPE (XD) {e4af} @dt=this@(G/w64)  bit [GENERIC] kwd=bit range=[63:0]
+		detailed  ->  BASICDTYPE (XB) {e4af} @dt=this@(G/str)  string [GENERIC] kwd=string
+    3:1: VOIDDTYPE (EC) {d55ap} @dt=this@(w0)void
+    3:1: BASICDTYPE (IX) {e8ak} @dt=this@(G/w8)  bit [GENERIC] kwd=bit range=[7:0]
+    3:1: BASICDTYPE (KV) {e1bb} @dt=this@(G/w1)  logic [GENERIC] kwd=logic
+    3:1: BASICDTYPE (NV) {e1bs} @dt=this@(G/w8)  logic [GENERIC] kwd=logic range=[7:0]
+    3:1: UNPACKARRAYDTYPE (EW) {e2ar} @dt=this@(w8)u[0:1] refdt=(NV)(G/w8) [0:1] [0:1]
+    3:1:2: RANGE (JW) {e2ar} [ASCENDING]
+    3:1:2:1: CONST (DX) {e2as} @dt=(SG)@(G/sw32)  32'sh0
+    3:1:2:2: CONST (TW) {e2au} @dt=(SG)@(G/sw32)  32'sh1
+    3:1: BASICDTYPE (XD) {e4af} @dt=this@(G/w64)  bit [GENERIC] kwd=bit range=[63:0]
+    3:1: BASICDTYPE (LE) {e5ai} @dt=this@(G/sw3)  bit [GENERIC] kwd=bit range=[2:0]
+    3:1: BASICDTYPE (SG) {e2as} @dt=this@(G/sw32)  bit [GENERIC] kwd=bit range=[31:0]
+    3:1: BASICDTYPE (RB) {e8ak} @dt=this@(G/w32)  bit [GENERIC] kwd=bit range=[31:0]
+    3:1: BASICDTYPE (T) {e1ai} @dt=this@(w0)  VlDelayScheduler kwd=VlDelayScheduler
+    3:1: BASICDTYPE (XB) {e4af} @dt=this@(G/str)  string [GENERIC] kwd=string
+    3:1: BASICDTYPE (PL) {e1ai} @dt=this@(G/w1)  bit [GENERIC] kwd=bit
+    3:1: BASICDTYPE (YW) {e1ai} @dt=this@(w0)  VlTriggerScheduler kwd=VlTriggerScheduler

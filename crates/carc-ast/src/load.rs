@@ -1196,6 +1196,36 @@ impl<'a> Loader<'a> {
                 }
                 data_mut!(self.ast, id, SelBit).access = access.ok_or("bad SelBit access")?;
             }
+            NodeKind::FireEvent => {
+                let d = data_mut!(self.ast, id, FireEvent);
+                flags!(cur, d; " [DLY]" => delayed);
+            }
+            NodeKind::NBACommitQueueDType => {
+                let d = data_mut!(self.ast, id, NBACommitQueueDType);
+                flags!(cur, d; " [PARTIAL]" => partial);
+            }
+            NodeKind::ConsArray => {
+                let d = data_mut!(self.ast, id, ConsArray);
+                flags!(cur, d; " [CONSTTREE]" => known_constant_tree);
+            }
+            NodeKind::ConsArrayItem => {
+                let known = cur.eat(" [CONSTTREE]");
+                if !cur.eat(" [") {
+                    return cur.err("expected ConsArrayItem index");
+                }
+                let index = cur.int()? as u64;
+                if !cur.eat("]") {
+                    return cur.err("expected ']'");
+                }
+                let d = data_mut!(self.ast, id, ConsArrayItem);
+                d.known_constant_tree = known;
+                d.index = index;
+            }
+            NodeKind::Sampled => {
+                // AstSampled::dump (V3AstNodes.cpp:3754)
+                let d = data_mut!(self.ast, id, Sampled);
+                flags!(cur, d; " [INTERNAL]" => internal);
+            }
             NodeKind::SenItem => {
                 let Some(t) = cur.eat_enum(VEdgeType::from_ascii) else {
                     return cur.err("expected edge type");
@@ -1942,6 +1972,27 @@ pub fn load_tree(text: &str, files: &mut FileLineTable) -> Result<(Ast, NodeId),
                 }
             }
         }
+        // `AstCFunc::m_scopep` is not printed; a function in a scope's blocks belongs to it.
+        let mut scopes = Vec::new();
+        for c in ld.ast.op_list(root, 1) {
+            if ld.ast.kind(c) != NodeKind::Module {
+                continue;
+            }
+            for m in ld.ast.op_list(c, 1) {
+                match ld.ast.kind(m) {
+                    NodeKind::Scope => scopes.push(m),
+                    NodeKind::TopScope => scopes.extend(ld.ast.op2p(m)),
+                    _ => {}
+                }
+            }
+        }
+        for sc in scopes {
+            for f in ld.ast.op_list(sc, 2) {
+                if ld.ast.kind(f) == NodeKind::CFunc && ld.ast.c_func_data(f).scopep.is_none() {
+                    data_mut!(ld.ast, f, CFunc).scopep = Some(sc);
+                }
+            }
+        }
         let origs = std::mem::take(&mut ld.orig_params);
         let d = data_mut!(ld.ast, root, Netlist);
         d.type_tablep = typetable;
@@ -1951,6 +2002,17 @@ pub fn load_tree(text: &str, files: &mut FileLineTable) -> Result<(Ast, NodeId),
         d.const_pool_pkgp = const_pool;
         d.dollar_unit_pkgp = unit;
         d.const_orig_param_names = origs;
+        // `TypeTable::m_voidp` is not printed; recover it from the first VoidDType.
+        if let Some(tt) = typetable {
+            let mut c = ld.ast.op1p(tt);
+            while let Some(n) = c {
+                if ld.ast.kind(n) == NodeKind::VoidDType {
+                    data_mut!(ld.ast, tt, TypeTable).voidp = Some(n);
+                    break;
+                }
+                c = ld.ast.next(n);
+            }
+        }
     }
     ld.ast.edit_count = global;
     ld.ast.edit_count_last = last;

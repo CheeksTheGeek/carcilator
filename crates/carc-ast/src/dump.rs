@@ -320,7 +320,7 @@ impl Ast {
     }
 
     /// `VNumRange{left(), right()}` of an array data type (its `rangep` constants).
-    fn array_decl_range(&self, id: NodeId) -> VNumRange {
+    pub fn array_decl_range(&self, id: NodeId) -> VNumRange {
         match self.op2p(id) {
             Some(r) => VNumRange::new(
                 self.const_value(self.op1p(r)).unwrap_or(0) as i32,
@@ -1005,6 +1005,37 @@ impl Ast {
             NodeData::LogNot(d) => {
                 if d.from_property {
                     s.push_str(" [fromProperty]");
+                }
+            }
+            NodeData::FireEvent(d) => {
+                // AstFireEvent::dump (V3AstNodes.cpp:1858)
+                if d.delayed {
+                    s.push_str(" [DLY]");
+                }
+            }
+            NodeData::NBACommitQueueDType(d) => {
+                // AstNBACommitQueueDType::dump (V3AstNodes.cpp:2235)
+                if d.partial {
+                    s.push_str(" [PARTIAL]");
+                }
+            }
+            NodeData::ConsArray(d) => {
+                // AstNodeCons::dump (V3AstNodes.cpp:2492)
+                if d.known_constant_tree {
+                    s.push_str(" [CONSTTREE]");
+                }
+            }
+            NodeData::ConsArrayItem(d) => {
+                // AstNodeConsItem::dump (V3AstNodes.cpp:2500), AstConsArrayItem::dump (:1389)
+                if d.known_constant_tree {
+                    s.push_str(" [CONSTTREE]");
+                }
+                let _ = write!(s, " [{}]", d.index);
+            }
+            NodeData::Sampled(d) => {
+                // AstSampled::dump (V3AstNodes.cpp:3754)
+                if d.internal {
+                    s.push_str(" [INTERNAL]");
                 }
             }
             NodeData::Loop(d) => {

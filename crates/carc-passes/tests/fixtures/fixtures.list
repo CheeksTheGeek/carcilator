@@ -1,0 +1,35 @@
+# pass design before after [-- extra args]
+fx clock nba_basic sched clock
+fx clock mixed sched clock -- -Wno-MULTIDRIVEN -Wno-BLKANDNBLK
+fx clock sampled sched clock
+fx clock localize sched clock
+fx activetop nba_basic delayed activetop
+fx activetop mixed delayed activetop -- -Wno-MULTIDRIVEN -Wno-BLKANDNBLK
+fx activetop sampled delayed activetop
+fx activetop localize delayed activetop
+fx clock nba_basic sched clock -- --coverage-toggle
+fx activetop comb_init delayed activetop
+fx clock comb_init sched clock
+fx delayed nba_basic reorder delayed
+fx delayed mixed reorder delayed -- -Wno-MULTIDRIVEN -Wno-BLKANDNBLK
+fx delayed sampled reorder delayed
+fx delayed comb_init reorder delayed
+fx delayed delayed_loop reorder delayed -- -Wno-BLKLOOPINIT
+fx delayed delayed_susp timing delayed -- --timing
+fx delayed delayed_event timing delayed -- --timing
+fx delayed delayed_whole reorder delayed
+fx sampled sampled activetop sampled
+fx localize localize deadAllScoped#1 localize
+fx localize localize deadAllScoped#1 deadAllScoped#1 -- -O0   # pass not run at -O0 (fLocalize off): identity
+fx bitblast bitblast decompose bitblast
+fx bitblast bitblast_auto decompose bitblast
+fx bitblast bitblast active active -- -O0   # pass not run at -O0 (fBitblast off): identity
+fx table table_case life#0 table
+fx table table_case active active -- -O0   # pass not run at -O0 (fTable off): identity
+fx table table_mix life#0 table
+fx table table_mix active active -- -O0
+fx decompose decompose_arr active decompose
+fx decompose decompose_struct active decompose
+fx decompose decompose_ustruct active decompose
+fx decompose decompose_ustruct active active -- -O0
+fx decompose decompose_mix active decompose

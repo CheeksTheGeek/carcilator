@@ -69,6 +69,8 @@ sched_test!(sched_ico, "ico");
 sched_test!(sched_multiclk, "multiclk");
 sched_test!(sched_comb_loop, "loop");
 sched_test!(sched_blocknba, "blocknba");
+sched_test!(sched_replicate, "repl");
+sched_test!(sched_comb_reads_nba, "combnba");
 
 clock_test!(clock_counter, "counter");
 clock_test!(clock_ico, "ico");
@@ -79,7 +81,9 @@ clock_test!(clock_blocknba, "blocknba");
 #[test]
 fn clock_strict_all() {
     let mut failed = Vec::new();
-    for n in ["counter", "ico", "multiclk", "loop", "blocknba"] {
+    for n in [
+        "counter", "ico", "multiclk", "loop", "blocknba", "repl", "combnba",
+    ] {
         if let Err(e) = run_clock(n, true) {
             failed.push(format!("{n}: {}", e.lines().next().unwrap_or("")));
         }
@@ -93,7 +97,9 @@ fn clock_strict_all() {
 #[test]
 fn sched_strict_all() {
     let mut bad = Vec::new();
-    for n in ["counter", "ico", "multiclk", "loop", "blocknba"] {
+    for n in [
+        "counter", "ico", "multiclk", "loop", "blocknba", "repl", "combnba",
+    ] {
         if let Err(e) = run_sched(n, true) {
             for l in e.lines().skip(1).filter(|l| !l.trim().is_empty()) {
                 if !l.contains("dtype detail") || !l.contains("refdt=") {
@@ -113,10 +119,16 @@ fn sched_unoptflat_message() {
     let after = stage(&d, "sched", 0);
     let mut ctx = Ctx::for_test();
     let mut out = String::new();
-    check_pass(&before, &after, &DiffOptions::default(), &mut ctx, |ast, root, ctx| {
-        carc_sched::v3_sched::schedule(ast, root, ctx);
-        out = ctx.diag.take_output();
-    })
+    check_pass(
+        &before,
+        &after,
+        &DiffOptions::default(),
+        &mut ctx,
+        |ast, root, ctx| {
+            carc_sched::v3_sched::schedule(ast, root, ctx);
+            out = ctx.diag.take_output();
+        },
+    )
     .unwrap_or_else(|e| panic!("{e}"));
     let log_path = d.parent().unwrap().join("loop.verilator.log");
     let log = std::fs::read_to_string(log_path).unwrap();

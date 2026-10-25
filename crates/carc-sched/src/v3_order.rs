@@ -338,7 +338,9 @@ impl<'a, 'b> OrderGraphBuilder<'a, 'b> {
         assert!(self.scopep.is_some(), "AstVarRef not under scope");
         assert!(self.logic_vxp.is_some(), "AstVarRef not under logic");
         let d = self.ast.var_ref_data(nodep);
-        let varscp = d.var_scopep.expect("Var didn't get varscoped in V3Scope.cpp");
+        let varscp = d
+            .var_scopep
+            .expect("Var didn't get varscoped in V3Scope.cpp");
         let access = d.access;
         let varp = d.varp.expect("varp");
         // Reading a covergroup 'ref' formal reads whatever it was bound to at construction.
@@ -450,7 +452,8 @@ impl<'a, 'b> OrderGraphBuilder<'a, 'b> {
         if con {
             *self.user2.entry(varscp).or_insert(0) |= VU_CON;
             if self.in_post {
-                if !self.ast.var_data(varp).ignore_post_read && self.read_triggers_comb_logic(varscp)
+                if !self.ast.var_data(varp).ignore_post_read
+                    && self.read_triggers_comb_logic(varscp)
                 {
                     // Ignore explicit sensitivities
                     let var_vxp = self.get_var_vertex(varscp, VarVertexType::Std);
@@ -537,7 +540,9 @@ fn order_order_graph(graph: &mut OrderGraph<'_>, ctx: &mut Ctx) {
     let mut errors: Vec<String> = Vec::new();
     graph
         .g
-        .acyclic(Graph::follow_always_true, f_acyc_simp, &mut |m| errors.push(m));
+        .acyclic(Graph::follow_always_true, f_acyc_simp, &mut |m| {
+            errors.push(m)
+        });
     for m in errors {
         ctx.diag.emit(
             carc_util::error::Severity::Error,
@@ -728,11 +733,16 @@ impl OrderMoveGraphBuilder<'_, '_, '_> {
         if from_triggers.len() != 1 || to_triggers.len() != 1 {
             return false;
         }
-        let Some(from_sen) = self.order_graph.trig_sen_itemp(*from_triggers.first().unwrap())
+        let Some(from_sen) = self
+            .order_graph
+            .trig_sen_itemp(*from_triggers.first().unwrap())
         else {
             return false;
         };
-        let Some(to_sen) = self.order_graph.trig_sen_itemp(*to_triggers.first().unwrap()) else {
+        let Some(to_sen) = self
+            .order_graph
+            .trig_sen_itemp(*to_triggers.first().unwrap())
+        else {
             return false;
         };
         let varref_scope = |sen: NodeId| -> Option<Option<NodeId>> {
@@ -1091,12 +1101,7 @@ impl OrderCFuncEmitter {
     }
 
     /// Retrieve list of statements which when executed will call the constructed functions
-    fn get_stmts(
-        &mut self,
-        ast: &mut Ast,
-        netlist: NodeId,
-        domains: &Domains,
-    ) -> Option<NodeId> {
+    fn get_stmts(&mut self, ast: &mut Ast, netlist: NodeId, domains: &Domains) -> Option<NodeId> {
         // The resulting list of statements we are constructing here
         let mut stmtsp: Option<NodeId> = None;
         // Current AstIf doing the trigger condition check
@@ -1354,7 +1359,14 @@ pub fn order(
     // Create the result function
     let flp = ast.fileline(netlist);
     let scope_topp = top_scope_scopep(ast, netlist);
-    let funcp = au::new_cfunc(ast, &ctx.opts, flp, &format!("_eval_body__{tag}"), scope_topp, "");
+    let funcp = au::new_cfunc(
+        ast,
+        &ctx.opts,
+        flp,
+        &format!("_eval_body__{tag}"),
+        scope_topp,
+        "",
+    );
     let d = ast.c_func_data_mut(funcp);
     d.dont_combine = true;
     d.is_static = false;

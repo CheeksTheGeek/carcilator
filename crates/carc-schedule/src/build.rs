@@ -192,6 +192,16 @@ impl<'a> Builder<'a> {
         false
     }
 
+    /// Stimulus-like: waits on time or events and is not itself reactive logic.
+    fn timed_only(&self, i: usize) -> bool {
+        let u = &self.da.units[UnitId::new(i)];
+        !u.class.is_comb_like()
+            && !u.class.is_edge()
+            && self.why[i]
+                .iter()
+                .all(|r| matches!(r, DynReason::Timed | DynReason::Suspends | DynReason::Forks))
+    }
+
     /// Storage a dynamic unit's correctness depends on being up to date when it runs.
     fn needs(&self, i: usize) -> Vec<Access> {
         let u = &self.da.units[UnitId::new(i)];
@@ -362,6 +372,11 @@ fn schedule_def(
     if !cand.is_empty() {
         let mut hits = Vec::new();
         for (vid, v) in units.iter_enumerated() {
+            // stimulus-like code samples and drives away from the static instants
+            // (precondition 1 of the equivalence rule)
+            if b.timed_only(vid.index()) {
+                continue;
+            }
             for a in all_accesses(v).chain(v.watches.iter().flat_map(|w| w.acc.iter())) {
                 if let Some(list) = cand.get(&a.slot) {
                     for (i, w) in list {
@@ -438,9 +453,34 @@ fn schedule_def(
                 b.add(u.index(), DynReason::LoopPolicy);
             }
         }
+        // A loop can hold state (a monotone ring keeps bits it once set), so like a latch it
+        // must not be fed by values that glitch on the way to their settled value.
+        let glitchy = c.units.iter().any(|m| {
+            units[*m].reads.iter().any(|a| {
+                da.drivers
+                    .writers(a)
+                    .any(|e| units[e.unit].class.is_comb_like() && !c.units.contains(&e.unit))
+            })
+        });
+        if glitchy {
+            for u in &c.units {
+                b.add(u.index(), DynReason::LatchGlitch);
+            }
+        }
     }
 
     // ---- closure: what feeds a dynamic unit is dynamic ---------------------------------
+    let mut readers: HashMap<SlotId, Vec<(usize, Access)>> = HashMap::new();
+    for (uid, u) in units.iter_enumerated() {
+        for a in u
+            .reads
+            .iter()
+            .chain(u.trigger.iter())
+            .chain(u.watches.iter().flat_map(|w| w.acc.iter().chain(w.iff_reads.iter())))
+        {
+            readers.entry(a.slot).or_default().push((uid.index(), *a));
+        }
+    }
     let mut queue: Vec<usize> = (0..n).filter(|i| !b.why[*i].is_empty()).collect();
     while let Some(i) = queue.pop() {
         if let Some(ci) = cycle_of[i] {
@@ -451,10 +491,35 @@ fn schedule_def(
                 }
             }
         }
+        // Event-driven writers (everything but stimulus-like timed code) order their writes
+        // against static readers by subscription; a static reader would instead see the final
+        // value of its round.
+        if !b.timed_only(i) {
+            let u = &units[UnitId::new(i)];
+            for a in u.writes.iter().chain(u.forced.iter()) {
+                for (r, ra) in readers.get(&a.slot).into_iter().flatten() {
+                    if *r != i
+                        && b.why[*r].is_empty()
+                        && !matches!(units[UnitId::new(*r)].class, UnitClass::Initial | UnitClass::Final)
+                        && overlaps(a, ra)
+                    {
+                        b.add(*r, DynReason::ReadsDynamic);
+                        queue.push(*r);
+                    }
+                }
+            }
+        }
+        let timed = b.timed_only(i);
         for acc in b.needs(i) {
             for e in da.drivers.writers(&acc) {
                 let w = e.unit.index();
-                if w != i && units[e.unit].class.is_comb_like() && b.why[w].is_empty() {
+                let wc = units[e.unit].class;
+                // an event-driven consumer also orders the commits of clocked writers by
+                // subscription, which the schedule cannot reproduce
+                if w != i
+                    && (wc.is_comb_like() || (wc == UnitClass::Clocked && !timed))
+                    && b.why[w].is_empty()
+                {
                     b.add(w, DynReason::FeedsDynamic);
                     queue.push(w);
                 }

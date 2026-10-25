@@ -57,7 +57,8 @@
 //! * **B drivers**: the unit is in no driver conflict other than resolved nets, and in no port
 //!   conflict.
 //! * **C blocking race**: a clocked unit's blocking write to bits that any other unit reads or
-//!   writes makes both units dynamic (the order between them is the event order).
+//!   writes makes both units dynamic (the order between them is the event order). Stimulus-like
+//!   code (delays/waits only, no reactive logic) is exempt by precondition 1.
 //! * **D clocks and latches**: a clocked unit on a clock that is itself driven by clocked logic
 //!   must not read combinationally computed values (their settle time relative to the generated
 //!   edge differs); a combinational unit that may retain state (not every written variable is
@@ -68,6 +69,10 @@
 //!   timed code only what it waits on, otherwise everything it reads) and every member of a loop
 //!   containing a dynamic unit are dynamic, so that dynamic code never sees a value the
 //!   event-driven run would not produce.
+//! * **F' reads of dynamic**: a static comb or clocked unit that reads (or is triggered by)
+//!   something an event-driven reactive dynamic unit writes is dynamic (`ReadsDynamic`): a
+//!   static unit runs when the active region has drained, the event-driven order is subscription
+//!   order. Writes by stimulus-like code are exempt (precondition 1).
 //! * **Ordered effects**: a side-effecting clocked unit is static only if it is the only
 //!   side-effecting unit in the design (apart from non-suspending `initial`/`final`).
 //!

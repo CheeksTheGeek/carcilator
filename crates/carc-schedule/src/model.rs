@@ -134,6 +134,9 @@ pub enum DynReason {
     Hierarchy,
     /// A non-blocking write in code that is meant to be combinational.
     NbaInComb,
+    /// Reads what an event-driven (dynamic) reactive unit writes: the order between them is the
+    /// event order.
+    ReadsDynamic,
     /// Another dynamic unit waits on, or evaluates in step with, what this combinational unit
     /// computes.
     FeedsDynamic,

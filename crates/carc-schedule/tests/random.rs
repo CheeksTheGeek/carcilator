@@ -285,7 +285,39 @@ fn random_differential() {
          {with_clocked} cases with clocked groups, {dyn_cases} with extra dynamic units"
     );
     // vacuity guards: the generator must exercise both partitions
-    assert!(static_units * 2 > total_units, "{static_units}/{total_units}");
+    // every case has a clock generator and a testbench (inherently dynamic, ~25% of units) and the
+    // generator plants racy shapes whose cascades are also dynamic; ~49% static at 20000 cases
+    assert!(static_units * 5 > total_units * 2, "{static_units}/{total_units}");
     assert!(with_clocked > CASES as usize / 2);
     assert!(dyn_cases > 20, "{dyn_cases} cases kept racy shapes dynamic");
+}
+
+/// Debug aid: `SEED=376 cargo test -p carc-schedule --test random dump_seed -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn dump_seed() {
+    let seed: u64 = std::env::var("SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(1);
+    let spec = gen_spec(seed);
+    println!("{spec:#?}");
+    let b = build(&spec);
+    let (_, s) = sched_of(&b.d);
+    println!("{:#?}", s.defs[b.def]);
+}
+
+#[test]
+#[ignore]
+fn reason_histogram() {
+    let mut h: std::collections::BTreeMap<String, usize> = Default::default();
+    for seed in 1..=CASES {
+        let b = build(&gen_spec(seed));
+        let (_, s) = sched_of(&b.d);
+        for d in &s.defs[b.def].dynamic {
+            *h.entry(format!("{:?}", d.reasons)).or_default() += 1;
+        }
+    }
+    let mut v: Vec<_> = h.into_iter().collect();
+    v.sort_by_key(|x| std::cmp::Reverse(x.1));
+    for (k, n) in v.iter().take(25) {
+        println!("{n:6} {k}");
+    }
 }

@@ -1,3 +1,7 @@
+// A clocked unit samples port connections that the testbench changes in the same time step:
+// combinational logic settles before the NBA region, so it sees the new values.
+/* verilator lint_off WIDTHTRUNC */
+/* verilator lint_off WIDTHEXPAND */
 module leaf(input logic clk, input logic [2:0] a, input logic [2:0] b, input logic [2:0] c, input logic signed [3:0] d, output logic [7:0] q);
   logic [7:0] r;
   always_ff @(posedge clk) r <= r * 8'd5 + {a, b[1:0], c[0], c[1], c[2]} + {{4{d[3]}}, d};

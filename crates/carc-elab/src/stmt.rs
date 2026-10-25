@@ -44,7 +44,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     }
 
     /// Initialise the variables declared directly in a block.
-    fn block_inits(&mut self, blk: sv_lang::Symbol<'d>) {
+    pub(crate) fn block_inits(&mut self, blk: sv_lang::Symbol<'d>) {
         for m in blk.members() {
             if m.kind() != YK::Variable {
                 continue;

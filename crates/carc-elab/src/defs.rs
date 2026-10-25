@@ -1574,6 +1574,10 @@ pub(crate) fn lower_func<'d>(
             lw.ctor_prologue(m.info);
         }
     }
+    if lifetime == Lifetime::Automatic {
+        // Automatic locals declared directly in the subroutine run their initialisers on entry.
+        lw.block_inits(sym);
+    }
     if let Some(st) = sym.body() {
         lw.stmt(st);
     }

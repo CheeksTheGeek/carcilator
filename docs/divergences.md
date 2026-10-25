@@ -173,6 +173,12 @@
   itself continues to the end of the current activation. Not done: `suspend`, `resume`,
   `srandom`, `get_randstate`, `set_randstate`, `killQueue`, `%p` of a process, untyped
   (`mailbox m;`) mailboxes.
+- Virtual interface handles that can designate several instances (`vif.member` where
+  `vif_target` cannot narrow it): a read is a mux over the handle across the member of every
+  instance of the interface's definition, a write is a chain of `if (h == k + 1)` writes, and an
+  event on the member waits on every candidate (a change of a non-designated instance wakes the
+  waiter spuriously; Verilator watches the one the pointer designates). Assigning a whole interface
+  array to an array of virtual interfaces (`w = asc;`, `t_interface_array_virtual`) is not done.
 
 ## Standalone native code generation (carc-codegen-native, lane v2-native)
 

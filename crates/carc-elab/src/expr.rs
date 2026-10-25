@@ -19,6 +19,12 @@ use sv_lang::{BinaryOp, Expression, SourceSpan, Symbol, SymbolId, Type, UnaryOp}
 use sv_lang_kinds::{ExpressionKind as EK, SymbolKind as YK};
 
 /// Per-worker context: the frozen slang design, the phase-1 tables and the diagnostics.
+/// A virtual interface member whose handle can designate several instances.
+pub(crate) struct VifMulti {
+    pub handle: ValueId,
+    pub places: Vec<(Place, TypeId)>,
+}
+
 pub(crate) struct Cx<'a, 'd> {
     pub design: &'d sv_lang::Design,
     pub all: &'a [DefInfo<'d>],
@@ -739,6 +745,61 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         Vec::new()
     }
 
+    /// `vif.member` of a handle that can designate several instances (and that `vif_target`
+    /// cannot narrow): the handle value and, for every instance of the interface's definition,
+    /// the member's place there. Handle `k + 1` designates candidate `k`.
+    pub(crate) fn vif_multi(&mut self, e: Expression<'d>) -> Option<VifMulti> {
+        if e.kind() != EK::MemberAccess {
+            return None;
+        }
+        let base = e.operands().first().copied().or_else(|| e.operand())?;
+        if !base.expr_type()?.canonical().is_virtual_interface() {
+            return None;
+        }
+        let f = e.member_symbol()?;
+        if self.vif_target(base).is_some() {
+            return None;
+        }
+        let cands = self.vif_candidates(f);
+        if cands.len() < 2 {
+            return None;
+        }
+        let sp = e.source_range();
+        let mut places = Vec::new();
+        for t in cands {
+            places.push(self.hier_place_in(f, sp, Some(t))?);
+        }
+        let h = self.expr(base);
+        Some(VifMulti { handle: h, places })
+    }
+
+    /// Read of a multi-candidate virtual interface member: a mux chain over the handle.
+    fn vif_multi_read(&mut self, m: &VifMulti) -> ValueId {
+        let (_, pty) = m.places[0].clone();
+        let mut acc = self.poison(pty);
+        for (k, (p, _)) in m.places.iter().enumerate().rev() {
+            let r = self.b.read(p.clone(), pty);
+            let id = self.b.uint(32, k as u64 + 1);
+            let eq = self.b.bin(BinOp::Eq, m.handle, id);
+            acc = self.b.mux(eq, r, acc);
+        }
+        acc
+    }
+
+    /// Write of a multi-candidate virtual interface member: `if (h == k + 1) place_k = v`.
+    fn vif_multi_write(&mut self, m: &VifMulti, val: ValueId, kind: WriteKind) {
+        for (k, (p, _)) in m.places.iter().enumerate() {
+            let (go, next) = (self.b.new_block(), self.b.new_block());
+            let id = self.b.uint(32, k as u64 + 1);
+            let eq = self.b.bin(BinOp::Eq, m.handle, id);
+            self.b.branch(eq, go, next);
+            self.b.switch_to(go);
+            self.b.write(p.clone(), val, kind.clone());
+            self.b.jump(next);
+            self.b.switch_to(next);
+        }
+    }
+
     /// `vif.member`. Departure from Verilator (a pointer to the interface instance): the handle
     /// is an index, and only an interface with a single instance is resolved, statically. A
     /// handle that can designate several instances needs a dynamic place (CIR has none).
@@ -1198,6 +1259,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     return self.poison(ty);
                 };
                 if !(bt.canonical().is_struct() && bt.canonical().is_integral()) {
+                    if let Some(m) = self.vif_multi(e) {
+                        let v = self.vif_multi_read(&m);
+                        return self.fit(v, ty);
+                    }
                     return match self.place(e) {
                         Some((p, pty)) => {
                             self.set_loc(sp);
@@ -1792,7 +1857,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         {
             return v;
         }
-        let Some((p, pty)) = self.place(lhs) else {
+        let multi = self.vif_multi(lhs);
+        let Some((p, pty)) = (match &multi {
+            Some(m) => Some(m.places[0].clone()),
+            None => self.place(lhs),
+        }) else {
             return self.poison(ty);
         };
         let compound = e.assignment_op().is_some();
@@ -1832,7 +1901,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 None => WriteKind::Blocking,
             }
         };
-        self.b.write(p, val, kind);
+        if let Some(m) = multi {
+            self.vif_multi_write(&m, val, kind);
+        } else {
+            self.b.write(p, val, kind);
+        }
         val
     }
 

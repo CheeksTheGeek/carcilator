@@ -24,7 +24,10 @@ version = "0.1.0"
 name = "carc-front"
 version = "0.1.0"
 dependencies = [
+ "carc-ast",
+ "carc-number",
  "carc-options",
+ "carc-treediff",
  "carc-util",
  "sv-lang",
  "sv-lang-kinds",
@@ -47,6 +50,10 @@ version = "0.1.0"
 
 [[package]]
 name = "carc-sched"
+version = "0.1.0"
+
+[[package]]
+name = "carc-treediff"
 version = "0.1.0"
 
 [[package]]
@@ -291,3 +298,6 @@ checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
 [[package]]
 name = "xtask"
 version = "0.1.0"
+dependencies = [
+ "carc-treediff",
+]

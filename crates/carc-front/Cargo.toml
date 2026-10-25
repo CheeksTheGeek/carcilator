@@ -13,3 +13,8 @@ sv-lang.workspace = true
 sv-lang-kinds.workspace = true
 carc-util.workspace = true
 carc-options.workspace = true
+carc-ast.workspace = true
+carc-number.workspace = true
+
+[dev-dependencies]
+carc-treediff.workspace = true

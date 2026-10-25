@@ -80,6 +80,8 @@ pub enum Place {
     Pkg(PkgId, VarId),
     /// Field of a class object.
     ClassField(ValueId, FieldId),
+    /// Static property of a class: `(class, index into Class::statics)`.
+    ClassStatic(crate::types::ClassId, u32),
     /// Unpacked element, or packed dimension / bit select.
     Index(Box<Place>, ValueId),
     /// Part-select with a variable LSB offset and constant width.
@@ -94,7 +96,11 @@ impl Place {
     /// Values this place computes its address from.
     pub fn values(&self, f: &mut impl FnMut(ValueId)) {
         match self {
-            Place::Var(_) | Place::Local(_) | Place::Hier(..) | Place::Pkg(..) => {}
+            Place::Var(_)
+            | Place::Local(_)
+            | Place::Hier(..)
+            | Place::Pkg(..)
+            | Place::ClassStatic(..) => {}
             Place::ClassField(v, _) => f(*v),
             Place::Index(b, v) => {
                 b.values(f);
@@ -106,6 +112,27 @@ impl Place {
             }
             Place::Field(b, _) => b.values(f),
             Place::Concat(ps) => ps.iter().for_each(|p| p.values(f)),
+        }
+    }
+    /// Mutable visitor over the values this place computes its address from.
+    pub fn values_mut(&mut self, f: &mut impl FnMut(&mut ValueId)) {
+        match self {
+            Place::Var(_)
+            | Place::Local(_)
+            | Place::Hier(..)
+            | Place::Pkg(..)
+            | Place::ClassStatic(..) => {}
+            Place::ClassField(v, _) => f(v),
+            Place::Index(b, v) => {
+                b.values_mut(f);
+                f(v);
+            }
+            Place::Slice(b, v, _, _) => {
+                b.values_mut(f);
+                f(v);
+            }
+            Place::Field(b, _) => b.values_mut(f),
+            Place::Concat(ps) => ps.iter_mut().for_each(|p| p.values_mut(f)),
         }
     }
     /// The innermost base place (through `Index`/`Slice`/`Field`); `None` for `Concat`.

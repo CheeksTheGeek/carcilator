@@ -2,7 +2,7 @@
 //! Runtime values and storage locations.
 
 use crate::bitvec::{Bit, BitVec};
-use carc_ir::{Const, Type, TypeId, TypeTable};
+use carc_ir::{ClassId, Const, Type, TypeId, TypeTable};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -21,6 +21,31 @@ pub enum Value {
     Event { count: u64, time: u64 },
     /// Unpacked array or unpacked struct members.
     Array(Vec<Value>),
+    /// Associative array: entries sorted by key (LRM 7.8: ordered by the index type; numeric for
+    /// integral keys, lexicographic for strings). The comparison needs the key signedness, which
+    /// comes from the static key type (see `cmp_keys`).
+    Map(Vec<(Value, Value)>),
+    /// A class handle (`None` is `null`). Reference counted: the object lives while any handle does.
+    Handle(Option<Rc<Object>>),
+}
+
+/// A class instance. The field storage is shared with `Loc` roots so that places inside the object
+/// resolve like any local storage.
+pub struct Object {
+    pub class: ClassId,
+    pub fields: Rc<RefCell<Vec<Value>>>,
+}
+
+impl PartialEq for Object {
+    fn eq(&self, o: &Object) -> bool {
+        Rc::ptr_eq(&self.fields, &o.fields)
+    }
+}
+
+impl std::fmt::Debug for Object {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "object({})", self.class)
+    }
 }
 
 impl Value {
@@ -104,7 +129,10 @@ pub fn default_value(types: &TypeTable, ty: TypeId, xi: XInitial) -> Value {
                 .map(|f| default_value(types, f.1, xi))
                 .collect(),
         ),
-        Type::Dynamic { .. } | Type::Queue { .. } | Type::Assoc { .. } => Value::Array(Vec::new()),
+        Type::Dynamic { .. } | Type::Queue { .. } => Value::Array(Vec::new()),
+        Type::Assoc { .. } => Value::Map(Vec::new()),
+        Type::Chandle => Value::Bits(BitVec::zero(64)),
+        Type::Class(_) | Type::Null => Value::Handle(None),
         _ => Value::Void,
     }
 }
@@ -120,7 +148,7 @@ pub fn from_const(c: &Const) -> Value {
         Const::Bits(b) => Value::Bits(BitVec::from_const(b)),
         Const::Real(r) => Value::Real(*r),
         Const::Str(s) => Value::Str(s.as_bytes().to_vec()),
-        Const::Null => Value::Void,
+        Const::Null => Value::Handle(None),
         Const::Aggregate(v) => Value::Array(v.iter().map(from_const).collect()),
     }
 }
@@ -142,8 +170,37 @@ pub fn coerce_bits(mut b: BitVec, width: u32, four_state: bool) -> BitVec {
 pub fn coerce(types: &TypeTable, ty: TypeId, v: Value) -> Value {
     match (types.bits_info(ty), v) {
         (Some(i), Value::Bits(b)) => Value::Bits(coerce_bits(b, i.width, i.four_state)),
+        // LRM 7.10.5: elements beyond a bounded queue's upper bound are discarded.
+        (None, Value::Array(mut a)) => {
+            if let Type::Queue { bound: Some(n), .. } = types.get(ty) {
+                a.truncate(*n as usize + 1);
+            }
+            Value::Array(a)
+        }
         (_, v) => v,
     }
+}
+
+/// Order two associative-array keys: strings lexicographically, integral keys numerically
+/// regardless of width (`signed` from the key type; wildcard keys are unsigned, LRM 7.8.1).
+pub fn cmp_keys(a: &Value, b: &Value, signed: bool) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    match (a, b) {
+        (Value::Bits(x), Value::Bits(y)) => {
+            let w = x.width().max(y.width());
+            x.extend(w, signed)
+                .cmp_known(&y.extend(w, signed), signed)
+                .unwrap_or(Ordering::Equal)
+        }
+        (Value::Str(x), Value::Str(y)) => x.cmp(y),
+        (Value::Real(x), Value::Real(y)) => x.partial_cmp(y).unwrap_or(Ordering::Equal),
+        _ => Ordering::Equal,
+    }
+}
+
+/// Position of `key` in a sorted map: `Ok(index)` if present, else `Err(insertion point)`.
+pub fn map_find(m: &[(Value, Value)], key: &Value, signed: bool) -> Result<usize, usize> {
+    m.binary_search_by(|(k, _)| cmp_keys(k, key, signed))
 }
 
 /// Where a location lives.
@@ -156,10 +213,18 @@ pub enum Root {
 }
 
 /// One step into a composite.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Step {
     /// Array element / struct member.
     Elem(usize),
+    /// Queue element: like `Elem`, but a write at index `len` appends (LRM 7.10.1, `Q[$+1]`).
+    QElem(usize),
+    /// Associative-array entry. `default` is what a write creates the entry from.
+    Key {
+        key: Rc<Value>,
+        signed: bool,
+        default: Rc<Value>,
+    },
     /// Bit range `[lsb +: width]` of a packed value.
     Bits(i64, u32),
 }
@@ -177,7 +242,11 @@ pub fn get_steps(v: &Value, steps: &[Step]) -> Option<Value> {
         return Some(v.clone());
     };
     match (s, v) {
-        (Step::Elem(i), Value::Array(a)) => get_steps(a.get(*i)?, rest),
+        (Step::Elem(i), Value::Handle(Some(o))) => get_steps(o.fields.borrow().get(*i)?, rest),
+        (Step::Elem(i) | Step::QElem(i), Value::Array(a)) => get_steps(a.get(*i)?, rest),
+        (Step::Key { key, signed, .. }, Value::Map(m)) => {
+            get_steps(&m[map_find(m, key, *signed).ok()?].1, rest)
+        }
         (Step::Bits(l, w), Value::Bits(b)) => {
             let sel = Value::Bits(b.sel(*l, *w));
             get_steps(&sel, rest)
@@ -193,10 +262,39 @@ pub fn set_steps(v: &mut Value, steps: &[Step], new: Value) {
         return;
     };
     match (s, v) {
+        (Step::Elem(i), Value::Handle(Some(o))) => {
+            if let Some(e) = o.fields.borrow_mut().get_mut(*i) {
+                set_steps(e, rest, new);
+            }
+        }
         (Step::Elem(i), Value::Array(a)) => {
             if let Some(e) = a.get_mut(*i) {
                 set_steps(e, rest, new);
             }
+        }
+        (Step::QElem(i), Value::Array(a)) => {
+            if *i == a.len() && rest.is_empty() {
+                a.push(new);
+            } else if let Some(e) = a.get_mut(*i) {
+                set_steps(e, rest, new);
+            }
+        }
+        (
+            Step::Key {
+                key,
+                signed,
+                default,
+            },
+            Value::Map(m),
+        ) => {
+            let at = match map_find(m, key, *signed) {
+                Ok(at) => at,
+                Err(at) => {
+                    m.insert(at, ((**key).clone(), (**default).clone()));
+                    at
+                }
+            };
+            set_steps(&mut m[at].1, rest, new);
         }
         (Step::Bits(l, w), Value::Bits(b)) => {
             if rest.is_empty() {

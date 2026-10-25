@@ -18,6 +18,8 @@
 | Statements after `$finish` in the same time step | still executed, other processes of the step still run, later steps never run (observed with 5.053) | identical (the step completes, `final` blocks then run) | recorded because the LRM says `$finish` ends simulation immediately |
 | Procedural `assign`/`deassign` | not supported | `assign` acts as a blocking write, `deassign` is a no-op | LRM 10.6.1 deprecated; snapshot semantics only |
 | User-defined nettypes | not supported | resolved as `wire` | strengths and resolution functions are out of the M0 interpreter |
+| Associative array key order (`VlAssocArray`, `std::map<T_Key,...>` over the unsigned `T_Key`) | `int a[int]` with key `-3` iterates after `100` (0, 5, 100, -3); `prev` from there misbehaves (observed with 5.053) | numeric and signed for signed key types: -3, 0, 5, 100 | LRM 7.8 orders by the index data type; Verilator compares the two's-complement bits as unsigned |
+| `shuffle()` (`VlQueue::shuffle`, `std::shuffle(..., VlURNG{})`) | permutation from the C++ library's algorithm | Fisher-Yates driven by the design's `$urandom` stream | LRM 7.12.2 allows any permutation; matching `std::shuffle` is not portable |
 
 ## Front end: warning policy and slang compatibility (lane fc-compat)
 
@@ -35,6 +37,10 @@
 | `ACCEPTED_ERRORS` (routing_table.rs) | accepts the construct | slang error dropped | reference accepts, found by --frontend-only false-reject triage; DPI return type, DPI signature and UDP port order are NOT dropped because Verilator rejects them |
 | slang analysis crash | n/a | silent (Info under `-Wall`), not fatal | a slang defect must not fail a design Verilator accepts |
 | `lint_off -file/-lines/-match` | scoped | ignored (warning stays on) | scope forms not modelled |
+| string `compare` result | libstdc++ `std::string::compare` raw difference (32 for "Hello World" vs "Hello") | -1/0/1 | LRM 6.16.8 only specifies the sign; the raw value is an implementation leak |
+| `$printtimescale` text | `Time scale of t is 1ns / 1ps` (verilated.cpp:3144) | `Time scale of (t) is 1ns / 1ps` | LRM 20.4.1 example output parenthesises the scope |
+| `$writemem*` address lines | never writes `@addr` | same (the LRM makes them optional); addresses count from the lowest declared address upward (21.4) | matches Verilator for ascending memories |
+| drive-strength resolution of continuous assignments | strengths ignored: two `strong` drivers `1'b1`/`1'b0` on a `wire` read 1 (Verilator 5.053, empirically) | `x` (LRM 28.12: equal strength, opposite values) | LRM wins. Strong-over-weak, pullup-over-Z and pulldown results agree with Verilator |
 
 ## Design analyses (carc-analyze)
 

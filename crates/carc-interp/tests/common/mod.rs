@@ -23,7 +23,15 @@ pub fn one_initial(
     vars: &[(&str, u32)],
     f: impl FnOnce(&mut BodyBuilder, &[VarId], &[TypeId]),
 ) -> Design {
-    let mut d = Design::new();
+    initial_in(Design::new(), vars, f)
+}
+
+/// Like [`one_initial`] on a design that already has types, classes or packages.
+pub fn initial_in(
+    mut d: Design,
+    vars: &[(&str, u32)],
+    f: impl FnOnce(&mut BodyBuilder, &[VarId], &[TypeId]),
+) -> Design {
     let mut def = Definition::new("t", DefKind::Module);
     let mut ids = Vec::new();
     let mut tys = Vec::new();

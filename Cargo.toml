@@ -18,6 +18,8 @@ carc-ir = { path = "crates/carc-ir" }
 carc-analyze = { path = "crates/carc-analyze" }
 carc-schedule = { path = "crates/carc-schedule" }
 carc-interp = { path = "crates/carc-interp" }
+carc-dpi = { path = "crates/carc-dpi" }
+carc-opt = { path = "crates/carc-opt" }
 carc-number = { path = "crates/carc-number" }
 carc-passtest = { path = "crates/carc-passtest" }
 carc-ast = { path = "crates/carc-ast" }

@@ -230,6 +230,19 @@ pub enum StrOp {
     Atoreal,
     /// `(s, i) -> byte`
     Getc,
+    /// `(s, i, c) -> string`: `s.putc(i, c)` as a value; elaboration assigns the result back to
+    /// the string. No change when `i` is out of range or `c` is 0 (LRM 6.16.3).
+    Putc,
+    /// `(v) -> string`: `s.itoa(v)`, signed decimal, as a value to assign back (LRM 6.16.9).
+    Itoa,
+    /// `(v) -> string`: `s.hextoa(v)`, lower-case hex of the unsigned value, no leading zeros.
+    Hextoa,
+    /// `(v) -> string`: `s.octtoa(v)`
+    Octtoa,
+    /// `(v) -> string`: `s.bintoa(v)`
+    Bintoa,
+    /// `(r) -> string`: `s.realtoa(r)`, `%g` formatting.
+    Realtoa,
     /// `(bits) -> string`, assignment of an integral to a string.
     FromBits,
     /// `(string) -> bits`, assignment of a string to an integral (width from the result type).
@@ -257,12 +270,62 @@ pub enum AggOp {
     Delete,
     /// `exists(k)` -> bit
     Exists,
-    /// `first(ref k)`: args none; returns the key, or the result type's X/0 when empty (see interp)
+    /// `first(k)`: `args = [k]`, the current value of the key variable. Returns the smallest key,
+    /// or `k` unchanged when the array is empty. The LRM status result (1 found / 0 empty) is
+    /// `size() != 0` and is built by elaboration; so is the `-1` truncation case of 7.9.8.
     FirstKey,
+    /// `last(k)`, like `FirstKey` with the largest key.
     LastKey,
-    /// `next(k)` / `prev(k)`: returns the following/preceding key, or X/0 if none.
+    /// `next(k)`: `args = [k]`. Returns the smallest key greater than `k`, or `k` unchanged when
+    /// there is none (so the LRM status is `result != k`).
     NextKey,
+    /// `prev(k)`, like `NextKey` with the largest key smaller than `k`.
     PrevKey,
+    /// `q[lo:hi]` of a queue or dynamic array; `args = [lo, hi]`; indices are clamped to the array
+    /// (LRM 7.10.1). The result type is the queue type.
+    Slice,
+    // Array manipulation methods (LRM 7.12). Each takes the optional `with` clause of the
+    // enclosing `Op::Agg`; `args` are then the values captured by that body (see `Op::Agg`).
+    /// `find` -> queue of elements whose `with` is true.
+    Find,
+    /// `find_index` -> queue of indices (`int`, or the key type for associative arrays).
+    FindIndex,
+    /// `find_first` -> queue of 0 or 1 elements.
+    FindFirst,
+    /// `find_first_index`
+    FindFirstIndex,
+    /// `find_last`
+    FindLast,
+    /// `find_last_index`
+    FindLastIndex,
+    /// `min` -> queue of 0 or 1 elements (the first minimum).
+    Min,
+    /// `max` -> queue of 0 or 1 elements (the first maximum).
+    Max,
+    /// `unique` -> first element of each distinct `with` value, in array order.
+    Unique,
+    /// `unique_index`
+    UniqueIndex,
+    /// `sum` -> scalar of the `with` expression's width (the element width without `with`).
+    Sum,
+    /// `product`
+    Product,
+    /// `and` (bitwise)
+    And,
+    /// `or` (bitwise)
+    Or,
+    /// `xor` (bitwise)
+    Xor,
+    /// `sort`, ascending by the `with` expression (the element without `with`). Stable.
+    Sort,
+    /// `rsort`
+    Rsort,
+    /// `reverse`
+    Reverse,
+    /// `shuffle` (uses the design's `$urandom` stream)
+    Shuffle,
+    /// `map` (LRM 7.12.5): same shape as the source, each element replaced by the `with` value.
+    Map,
 }
 
 /// How a `Write` is scheduled (spec section 4.2).
@@ -303,8 +366,16 @@ pub enum Callee {
     Pkg(PkgId, FuncId),
     /// Function/task of another instance, by hierarchical path.
     Hier(HierPath, FuncId),
-    /// Class method (dynamic dispatch on the handle).
-    Method(ValueId, FuncId),
+    /// Non-virtual method of a class: `this` handle, the class that declares the method, method.
+    /// Used for `super.f()`, constructors and non-virtual methods. The handle is passed as the
+    /// callee's `params[0]`; `args` bind to the remaining parameters. A null handle is a runtime
+    /// error.
+    Method(ValueId, crate::types::ClassId, FuncId),
+    /// Virtual method: `this` handle and a vtable slot, resolved through the object's runtime
+    /// class (`Class::vtable`).
+    Virtual(ValueId, u32),
+    /// Static method of a class (no `this`).
+    Static(crate::types::ClassId, FuncId),
 }
 
 /// A call argument: input by value, output/inout/ref by place (copy-in, copy-out).
@@ -389,9 +460,29 @@ pub enum SysFn {
     Fclose,
     /// `$fflush([fd])`.
     Fflush,
-    /// `$readmemh`/`$readmemb(file, mem)`: args = (file value, mem place).
+    /// `$readmemh`/`$readmemb(file, mem[, start[, finish]])`: args = (file value, mem place,
+    /// optional start and finish address values).
     ReadMem {
         hex: bool,
+    },
+    /// `$writememh`/`$writememb(file, mem[, start[, finish]])`, same operands as `ReadMem`.
+    WriteMem {
+        hex: bool,
+    },
+    /// `$monitoron` / `$monitoroff` (LRM 21.2.3). Turning it on prints once at the end of the
+    /// current time step.
+    MonitorOn,
+    MonitorOff,
+    /// `$fgets(str_place, fd)` -> int, characters read (0 at end of file).
+    Fgets,
+    /// `$fscanf(fd, fmt, places...)` -> int, the number of assignments (-1 at end of file).
+    /// `fmt` is the constant format.
+    Fscanf {
+        fmt: String,
+    },
+    /// `$sscanf(str, fmt, places...)`, same result as `Fscanf`.
+    Sscanf {
+        fmt: String,
     },
     /// `$test$plusargs(str)` -> bit.
     TestPlusargs,
@@ -462,19 +553,41 @@ pub enum Op {
     /// String operation.
     Str(StrOp, Vec<ValueId>),
     /// Aggregate intrinsic on the container at `target`.
+    ///
+    /// `with` is the body of a `with` clause. Its parameters are `item`, `index`, then one per
+    /// element of `args` (values the clause captures from the enclosing body; a `with` body cannot
+    /// see its caller's locals otherwise). It returns the clause's value. Only the array
+    /// manipulation operations (`Find` .. `Map`) take a `with`; for them `args` holds only the
+    /// captures.
     Agg {
         op: AggOp,
         target: Place,
         args: Vec<ValueId>,
+        with: Option<BodyId>,
     },
-    /// `new` of a class (`ty` is a class type) or `new[n]` of a dynamic array.
+    /// Queue or dynamic-array literal/concatenation `{a, b, c}`: each item is a value, or (flag
+    /// set) an array whose elements are spread. The result type is the queue/dynamic type.
+    Build(Vec<(ValueId, bool)>),
+    /// `new` of a class (`ty` is a class type; `args` go to the constructor) or `new[n]` of a
+    /// dynamic array (`args` = size, then optionally the array to copy).
     New { ty: TypeId, args: Vec<ValueId> },
+    /// Handle comparison `a == b` (or `!=` when `ne`) for class handles, chandles and `null`:
+    /// true when both refer to the same object. Result is one two-state bit.
+    HandleEq { a: ValueId, b: ValueId, ne: bool },
+    /// True if the handle is non-null and its object's class is `class` or derives from it.
+    InstanceOf(ValueId, crate::types::ClassId),
+    /// `$cast` core: the same handle retyped to `class` if the object is an instance of it, else
+    /// `null` (also for a null source). The result type is `Class(class)`.
+    DownCast(ValueId, crate::types::ClassId),
     /// Function/task call (task calls may suspend).
     Call { callee: Callee, args: Vec<Arg> },
     /// System function/task.
     SysCall(SysFn, Vec<Arg>),
     /// DPI-C import call.
     Dpi(ImportId, Vec<ValueId>),
+    /// DPI import call with `output`/`inout` arguments: like `Call`, `Arg::Val` is an input and
+    /// `Arg::Place` is copied in and back out. The value is the C return value (void: none).
+    DpiCall { import: ImportId, args: Vec<Arg> },
     /// `-> ev`
     Trigger(Place),
     /// `->> ev`
@@ -539,13 +652,19 @@ impl Op {
                 args.iter().for_each(|v| f(*v));
             }
             Op::New { args, .. } => args.iter().for_each(|v| f(*v)),
+            Op::Build(items) => items.iter().for_each(|(v, _)| f(*v)),
+            Op::HandleEq { a, b, .. } => {
+                f(*a);
+                f(*b);
+            }
+            Op::InstanceOf(a, _) | Op::DownCast(a, _) => f(*a),
             Op::Call { callee, args } => {
-                if let Callee::Method(v, _) = callee {
+                if let Callee::Method(v, ..) | Callee::Virtual(v, _) = callee {
                     f(*v);
                 }
                 visit_args(args, f);
             }
-            Op::SysCall(_, args) => visit_args(args, f),
+            Op::SysCall(_, args) | Op::DpiCall { args, .. } => visit_args(args, f),
         }
     }
 
@@ -558,10 +677,92 @@ impl Op {
                 | Op::Call { .. }
                 | Op::SysCall(..)
                 | Op::Dpi(..)
+                | Op::DpiCall { .. }
                 | Op::Trigger(_)
                 | Op::NbTrigger(_)
                 | Op::New { .. }
         )
+    }
+}
+
+impl Op {
+    /// Mutable form of [`Op::operands`]: visits the same operands in the same order.
+    pub fn operands_mut(&mut self, f: &mut impl FnMut(&mut ValueId)) {
+        match self {
+            Op::Read(p) | Op::Trigger(p) | Op::NbTrigger(p) | Op::Triggered(p) => p.values_mut(f),
+            Op::Write { place, value, kind } => {
+                place.values_mut(f);
+                f(value);
+                if let WriteKind::NonBlocking { delay: Some(d) } = kind {
+                    f(d);
+                }
+            }
+            Op::Const(_) => {}
+            Op::Un(_, a)
+            | Op::Replicate(a, _)
+            | Op::ZExt(a)
+            | Op::SExt(a)
+            | Op::Trunc(a)
+            | Op::Cast(a)
+            | Op::RealUn(_, a)
+            | Op::IntToReal(a)
+            | Op::RealToInt(a)
+            | Op::BitsToReal(a)
+            | Op::RealToBits(a) => f(a),
+            Op::Bin(_, a, b) | Op::RealBin(_, a, b) => {
+                f(a);
+                f(b);
+            }
+            Op::Inside(v, items) => {
+                f(v);
+                for it in items {
+                    match it {
+                        InsideItem::Value(x) => f(x),
+                        InsideItem::Range(a, b) => {
+                            f(a);
+                            f(b);
+                        }
+                    }
+                }
+            }
+            Op::Concat(vs) | Op::Str(_, vs) | Op::Dpi(_, vs) => vs.iter_mut().for_each(f),
+            Op::Extract { value, lsb, .. } => {
+                f(value);
+                f(lsb);
+            }
+            Op::Mux(c, a, b) => {
+                f(c);
+                f(a);
+                f(b);
+            }
+            Op::Agg { target, args, .. } => {
+                target.values_mut(f);
+                args.iter_mut().for_each(f);
+            }
+            Op::New { args, .. } => args.iter_mut().for_each(f),
+            Op::Call { callee, args } => {
+                if let Callee::Method(v, ..) = callee {
+                    f(v);
+                }
+                visit_args_mut(args, f);
+            }
+            Op::SysCall(_, args) | Op::DpiCall { args, .. } => visit_args_mut(args, f),
+            Op::Build(items) => items.iter_mut().for_each(|(v, _)| f(v)),
+            Op::HandleEq { a, b, .. } => {
+                f(a);
+                f(b);
+            }
+            Op::InstanceOf(a, _) | Op::DownCast(a, _) => f(a),
+        }
+    }
+}
+
+fn visit_args_mut(args: &mut [Arg], f: &mut impl FnMut(&mut ValueId)) {
+    for a in args {
+        match a {
+            Arg::Val(v) => f(v),
+            Arg::Place(p) => p.values_mut(f),
+        }
     }
 }
 

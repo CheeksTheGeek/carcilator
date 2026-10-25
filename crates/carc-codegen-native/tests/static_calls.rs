@@ -213,3 +213,27 @@ endmodule
     assert!(want.1.starts_with("a 3\nb 3\n"), "interp: {want:?}");
     assert_eq!(want, got);
 }
+
+/// t_event_control_star_never: `always @* a = 100;` reads nothing, so it never runs (Verilator
+/// and the LRM's wait-for-an-event). The static comb evaluation must not run it at time 0.
+#[test]
+fn always_star_without_reads_never_runs() {
+    let d = elaborate_src(
+        "star_never",
+        r#"
+module t;
+  int a;
+  always @* a = 100;
+  initial begin
+    #1;
+    $display("a=%0d", a);
+    $finish;
+  end
+endmodule
+"#,
+    );
+    let want = interp(&d);
+    let got = run_generated(&d, "star_never");
+    assert!(want.1.starts_with("a=0\n"), "interp: {want:?}");
+    assert_eq!(want, got);
+}

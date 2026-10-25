@@ -211,6 +211,23 @@ fn emit_with(
             continue;
         }
         let body = &def.bodies[p.body];
+        // `always @*` that reads nothing has an empty event list and never wakes (LRM 9.4.2.2;
+        // the interpreter's `reads_nothing` rule).
+        if p.kind == ProcKind::Always
+            && p.sens == Sensitivity::Implicit
+            && body.values.iter().all(|vd| {
+                !matches!(
+                    vd.op,
+                    Op::Read(_)
+                        | Op::Triggered(_)
+                        | Op::Call { .. }
+                        | Op::SysCall(..)
+                        | Op::DpiCall { .. }
+                )
+            })
+        {
+            continue;
+        }
         let sk = spawn_kind(p);
         let completion = {
             let mut c = String::new();

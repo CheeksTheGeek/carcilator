@@ -191,6 +191,14 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool) -> Res<Option<Plan>> {
                     if ds.units[uid].class == carc_analyze::UnitClass::Level {
                         return unsup("level-sensitive process in the static path");
                     }
+                    // `always @*` that reads nothing waits on an empty event list and never
+                    // runs (LRM 9.4.2.2; unlike `always_comb` there is no time-0 run), but a
+                    // static comb evaluation runs every unit once.
+                    if ds.units[uid].kind == Some(carc_ir::ProcKind::Always)
+                        && ds.units[uid].trigger.is_empty()
+                    {
+                        return unsup("always @* that reads nothing in the static path");
+                    }
                 }
                 Placement::Initial | Placement::Final | Placement::Dynamic if is_top => {
                     if matches!(ds.units[uid].origin, UnitOrigin::Conn { .. }) {

@@ -948,6 +948,18 @@ impl Ast {
                     s.push_str(" [fromProperty]");
                 }
             }
+            NodeData::FireEvent(d) => {
+                // AstFireEvent::dump (V3AstNodes.cpp:1858)
+                if d.delayed {
+                    s.push_str(" [DLY]");
+                }
+            }
+            NodeData::NBACommitQueueDType(d) => {
+                // AstNBACommitQueueDType::dump (V3AstNodes.cpp:2235)
+                if d.partial {
+                    s.push_str(" [PARTIAL]");
+                }
+            }
             NodeData::Sampled(d) => {
                 // AstSampled::dump (V3AstNodes.cpp:3754)
                 if d.internal {

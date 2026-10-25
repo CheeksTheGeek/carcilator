@@ -1041,6 +1041,14 @@ impl<'a> Loader<'a> {
                 }
                 data_mut!(self.ast, id, SelBit).access = access.ok_or("bad SelBit access")?;
             }
+            NodeKind::FireEvent => {
+                let d = data_mut!(self.ast, id, FireEvent);
+                flags!(cur, d; " [DLY]" => delayed);
+            }
+            NodeKind::NBACommitQueueDType => {
+                let d = data_mut!(self.ast, id, NBACommitQueueDType);
+                flags!(cur, d; " [PARTIAL]" => partial);
+            }
             NodeKind::Sampled => {
                 // AstSampled::dump (V3AstNodes.cpp:3754)
                 let d = data_mut!(self.ast, id, Sampled);
@@ -1647,11 +1655,18 @@ pub fn load_tree(text: &str, files: &mut FileLineTable) -> Result<(Ast, NodeId),
                     }
                     let mut key = ld.ast.basic_type_key(n);
                     // The dump prints `widthMin() = m_widthMin ? m_widthMin : m_width`, so a
-                    // sized type (`m_widthMin == 0`, by far the common case for the generic
-                    // types in `detailed`) is indistinguishable from `m_widthMin == m_width`;
-                    // key it as sized.
+                    // sized type is ambiguous between raw `m_widthMin == 0` (from constants)
+                    // and `m_widthMin == m_width` (from `findLogicDType(w, w)`), which are
+                    // separate map keys. `detailed` is printed in key order (raw 0 first):
+                    // the first of such a pair is the raw-0 key, a second the raw-width key,
+                    // and a lone entry is assumed raw 0.
                     if key.width_min == key.width {
-                        key.width_min = 0;
+                        let mut k0 = key;
+                        k0.width_min = 0;
+                        let tt = data_mut!(ld.ast, id, TypeTable);
+                        if !tt.detailed_map.contains_key(&k0) {
+                            key = k0;
+                        }
                     }
                     data_mut!(ld.ast, id, TypeTable).detailed_map.insert(key, n);
                 } else {
@@ -1710,6 +1725,17 @@ pub fn load_tree(text: &str, files: &mut FileLineTable) -> Result<(Ast, NodeId),
         d.const_pool_pkgp = const_pool;
         d.dollar_unit_pkgp = unit;
         d.const_orig_param_names = origs;
+        // `TypeTable::m_voidp` is not printed; recover it from the first VoidDType.
+        if let Some(tt) = typetable {
+            let mut c = ld.ast.op1p(tt);
+            while let Some(n) = c {
+                if ld.ast.kind(n) == NodeKind::VoidDType {
+                    data_mut!(ld.ast, tt, TypeTable).voidp = Some(n);
+                    break;
+                }
+                c = ld.ast.next(n);
+            }
+        }
     }
     ld.ast.edit_count = global;
     ld.ast.edit_count_last = last;

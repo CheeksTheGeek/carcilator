@@ -101,6 +101,13 @@ fn native_flow(
     if let Ok(root) = std::env::var("CARCILATOR_ROOT") {
         gopts.crates_root = PathBuf::from(root).join("crates");
     }
+    // Developer knob (build-time experiments): Definitions per generated group crate.
+    if let Some(n) = std::env::var("CARCILATOR_DEFS_PER_GROUP")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
+        gopts.defs_per_group = n;
+    }
     let report = match carc_codegen_native::generate(d, &gopts, &nws) {
         Ok(r) => r,
         Err(carc_codegen_native::GenError::Unsupported(why)) => {

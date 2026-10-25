@@ -1,0 +1,295 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Bodies: SSA control-flow graphs (spec section 4).
+
+use crate::define_id;
+use crate::design::{FuncId, ProcId};
+use crate::index::IndexVec;
+use crate::ops::{EventExpr, Op};
+use crate::types::{SrcLoc, Symbol, TypeId};
+
+define_id!(
+    /// Body in `Definition::bodies`.
+    BodyId,
+    "body"
+);
+define_id!(
+    /// Basic block in a body.
+    BlockId,
+    "bb"
+);
+define_id!(
+    /// SSA value in a body.
+    ValueId,
+    "%"
+);
+define_id!(
+    /// Local (automatic variable or temporary) in a body.
+    LocalId,
+    "loc"
+);
+
+/// A defining op with its type.
+#[derive(Clone, PartialEq, Debug)]
+pub struct ValueDef {
+    /// Result type (`Void` for effect-only ops).
+    pub ty: TypeId,
+    /// The op.
+    pub op: Op,
+    /// Source location.
+    pub loc: SrcLoc,
+}
+
+/// Direction of a function/task argument local.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum ArgDir {
+    Input,
+    Output,
+    Inout,
+    Ref,
+}
+
+/// A body-local place.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Local {
+    /// Name (for printing).
+    pub name: Symbol,
+    /// Type.
+    pub ty: TypeId,
+    /// Direction if this local is an argument of the function/task.
+    pub dir: Option<ArgDir>,
+}
+
+/// A basic block: ops in order, then a terminator.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Block {
+    /// Op results in execution order.
+    pub ops: Vec<ValueId>,
+    /// How control leaves the block.
+    pub term: Terminator,
+    /// Location of the terminator.
+    pub term_loc: SrcLoc,
+}
+
+/// A CFG.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Body {
+    /// Blocks.
+    pub blocks: IndexVec<BlockId, Block>,
+    /// Values.
+    pub values: IndexVec<ValueId, ValueDef>,
+    /// Locals.
+    pub locals: IndexVec<LocalId, Local>,
+    /// Entry block.
+    pub entry: BlockId,
+    /// Function/task arguments, by position.
+    pub params: Vec<LocalId>,
+}
+
+impl Body {
+    /// Successor blocks of `b` in terminator order.
+    pub fn successors(&self, b: BlockId) -> Vec<BlockId> {
+        self.blocks[b].term.successors()
+    }
+    /// True if any terminator can suspend the body (so it is a coroutine).
+    pub fn may_suspend(&self) -> bool {
+        self.blocks.iter().any(|b| b.term.is_suspending())
+    }
+}
+
+/// How `x`/`z` conditions branch.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum XBranch {
+    /// LRM: an unknown condition takes the else branch.
+    Else,
+    /// Unknown condition takes the then branch.
+    Then,
+}
+
+/// `case` flavours.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum CaseMode {
+    /// `case`: `===`.
+    Case,
+    /// `casez`: Z (and `?`) are wildcards in either operand.
+    CaseZ,
+    /// `casex`: X and Z are wildcards in either operand.
+    CaseX,
+    /// `case inside`: `==?`, item wildcards only, ranges allowed.
+    Inside,
+}
+
+/// unique/priority qualifiers.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum UniqPrio {
+    None,
+    Unique,
+    Unique0,
+    Priority,
+}
+
+/// One item of a case label.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum CaseItem {
+    /// Match against a value.
+    Value(ValueId),
+    /// Inclusive range (only with `CaseMode::Inside`).
+    Range(ValueId, ValueId),
+}
+
+/// All items of one `case` arm (`a, b, c:`).
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct CaseLabel {
+    /// Items; the arm matches if any item matches.
+    pub items: Vec<CaseItem>,
+}
+
+/// `fork ... join` flavours.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum JoinKind {
+    Join,
+    JoinAny,
+    JoinNone,
+}
+
+/// What `disable` kills.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Target {
+    /// All forked children of the current thread (`disable fork`).
+    ForkChildren,
+    /// All threads of a process of this definition (`disable <named block>` at process level).
+    Process(ProcId),
+    /// The current activation of a task/function.
+    Func(FuncId),
+}
+
+/// `$finish`/`$stop` as terminators.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum FinishKind {
+    Finish(u8),
+    Stop(u8),
+}
+
+/// Immediate assertion flavours.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum AssertKind {
+    Assert,
+    Assume,
+    Cover,
+}
+
+/// Block terminators.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Terminator {
+    /// Unconditional.
+    Jump(BlockId),
+    /// Two-way.
+    Branch {
+        cond: ValueId,
+        then_: BlockId,
+        else_: BlockId,
+        x_is: XBranch,
+    },
+    /// Multi-way.
+    Switch {
+        value: ValueId,
+        cases: Vec<(CaseLabel, BlockId)>,
+        default: BlockId,
+        mode: CaseMode,
+        check: UniqPrio,
+    },
+    /// Leave the function, end one process iteration, or end a fork child.
+    Return(Option<ValueId>),
+    /// `#amount`; `amount` is in the definition's time unit.
+    Delay { amount: ValueId, resume: BlockId },
+    /// `@(...)`
+    Wait { event: EventExpr, resume: BlockId },
+    /// `wait (cond)`: `cond_body` returns a bit; resumes once it is true.
+    WaitCond { cond_body: BodyId, resume: BlockId },
+    /// `fork`: each branch block starts a child thread; the parent continues at `resume` per `join`.
+    Fork {
+        branches: Vec<BlockId>,
+        join: JoinKind,
+        resume: BlockId,
+    },
+    /// `disable`
+    Disable(Target),
+    /// End of simulation request; ends the thread.
+    Finish(FinishKind),
+    /// Immediate assertion: evaluate `cond`, continue at `pass` or `fail`.
+    Assert {
+        kind: AssertKind,
+        cond: ValueId,
+        pass: BlockId,
+        fail: BlockId,
+    },
+    /// Never reached.
+    Unreachable,
+}
+
+impl Terminator {
+    /// Successor blocks (resume and branch targets; fork branches included).
+    pub fn successors(&self) -> Vec<BlockId> {
+        match self {
+            Terminator::Jump(b) => vec![*b],
+            Terminator::Branch { then_, else_, .. } => vec![*then_, *else_],
+            Terminator::Switch { cases, default, .. } => {
+                let mut v: Vec<BlockId> = cases.iter().map(|(_, b)| *b).collect();
+                v.push(*default);
+                v
+            }
+            Terminator::Delay { resume, .. }
+            | Terminator::Wait { resume, .. }
+            | Terminator::WaitCond { resume, .. } => vec![*resume],
+            Terminator::Fork {
+                branches, resume, ..
+            } => {
+                let mut v = branches.clone();
+                v.push(*resume);
+                v
+            }
+            Terminator::Assert { pass, fail, .. } => vec![*pass, *fail],
+            Terminator::Return(_)
+            | Terminator::Disable(_)
+            | Terminator::Finish(_)
+            | Terminator::Unreachable => vec![],
+        }
+    }
+    /// Visit value operands.
+    pub fn operands(&self, f: &mut impl FnMut(ValueId)) {
+        match self {
+            Terminator::Branch { cond, .. } | Terminator::Assert { cond, .. } => f(*cond),
+            Terminator::Switch { value, cases, .. } => {
+                f(*value);
+                for (l, _) in cases {
+                    for it in &l.items {
+                        match it {
+                            CaseItem::Value(v) => f(*v),
+                            CaseItem::Range(a, b) => {
+                                f(*a);
+                                f(*b);
+                            }
+                        }
+                    }
+                }
+            }
+            Terminator::Return(Some(v)) => f(*v),
+            Terminator::Delay { amount, .. } => f(*amount),
+            Terminator::Wait { event, .. } => {
+                for t in &event.terms {
+                    t.place.values(f);
+                }
+            }
+            _ => {}
+        }
+    }
+    /// True for `Delay`, `Wait`, `WaitCond` and blocking `Fork`s.
+    pub fn is_suspending(&self) -> bool {
+        match self {
+            Terminator::Delay { .. } | Terminator::Wait { .. } | Terminator::WaitCond { .. } => {
+                true
+            }
+            Terminator::Fork { join, .. } => *join != JoinKind::JoinNone,
+            _ => false,
+        }
+    }
+}

@@ -268,3 +268,30 @@ The binding traps (bindings guide T1–T13) apply. In particular:
 - Classes: dynamic dispatch representation (vtables in the runtime, or match on class id) and the
   garbage-collection or reference-counting policy (Verilator uses reference counting).
 - Constraint and randomize representation: a separate `Constraint` IR attached to classes.
+
+## 9. Implementation notes: where `carc-ir` differs from the draft above (2026-10-25)
+
+The Rust types in `crates/carc-ir` are the source of truth; these are the departures from the prose
+above, with reasons.
+
+- **Grouped ops.** Unary and binary operators are `Op::Un(UnOp, a)` and `Op::Bin(BinOp, a, b)` (with
+  `RealBin`/`RealUn`/`Str`/`Agg` likewise) instead of one `Op` variant per operator. Result shapes
+  come from `carc_ir::infer`, shared by the builder and the verifier. Reason: one place defines each
+  operator's width/sign/four-state rule.
+- **`Type::Unpacked` has one `range`**, nested for multi-dimensional arrays, instead of a `dims` list.
+- **`Assert` is a terminator** (`Terminator::Assert{kind,cond,pass,fail}`), not an op, because the
+  pass/fail actions are control flow.
+- **Constants** are `Const::Bits(ConstBits)` with explicit value and unknown planes on `u64` limbs, not
+  backed by `carc-number`, so `carc-ir` has no dependencies.
+- **Index conventions.** `Place::Index` on unpacked arrays, queues, dynamic and associative arrays and
+  on packed array views uses the declared SV index; on a plain bit-vector it is a zero-based LSB
+  offset (elaboration normalises). `Place::Slice` always takes a zero-based LSB offset.
+- **Sensitivity.** `EventExpr` has no `*`; `@*` / `always_comb` / `always @(*)` are
+  `Sensitivity::Implicit`. `Sensitivity::None` is for `initial`/`final` and processes whose body
+  starts with its own `Wait`.
+- **Port bindings.** `PortBinding::Connect{port, conn}`: `conn` is a body of the parent's definition,
+  run as an implicit continuous-assign process in the parent instance, reaching the child's port
+  through `Place::Hier(HierPath::child(i), port)`. `Alias` shares storage between the two cells.
+- **Calls.** `Op::Call` and `Op::SysCall` take `Vec<Arg>` where `Arg::Val(v)` is by value and
+  `Arg::Place(p)` is by reference (output/inout/ref arguments).
+- **Hierarchical places** are `HierPath{root: Up(n)|Top(n), steps}` with child indices, not names.

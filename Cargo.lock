@@ -40,6 +40,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "carc-ir"
+version = "0.1.0"
+
+[[package]]
 name = "carc-number"
 version = "0.1.0"
 dependencies = [

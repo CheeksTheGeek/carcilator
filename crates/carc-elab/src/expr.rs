@@ -1466,6 +1466,17 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.set_loc(sp);
                 return self.b.emit(ty, Op::Build(items));
             }
+            carc_ir::Type::Bits { .. } => {
+                // A packed struct or array: the elements, most significant first, side by side.
+                let vs: Vec<ValueId> = elems.iter().map(|el| self.expr(*el)).collect();
+                if vs.is_empty() || vs.iter().any(|v| self.bi(*v).is_none()) {
+                    self.unsup(sp, "assignment pattern with these elements");
+                    return self.poison(ty);
+                }
+                self.set_loc(sp);
+                let v = self.b.concat(&vs);
+                return self.fit(v, ty);
+            }
             _ => {
                 self.unsup(sp, "assignment pattern for this type");
                 return self.poison(ty);

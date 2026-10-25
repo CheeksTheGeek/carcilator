@@ -81,6 +81,9 @@ impl DiagRouter {
         if d.severity == DiagSeverity::Ignored {
             return None;
         }
+        if let Some(routed) = crate::slang_reword::route(d) {
+            return routed;
+        }
         if let Some(row) = routing_table::lookup(d.code) {
             if crate::slang_quirks::is_false_positive(d) {
                 return None;

@@ -618,5 +618,69 @@ fn slang_mixed_driver_errors_are_not_multidriven() {
         "mixdrv",
         "module t(input clk); typedef struct packed {logic a; logic b;} s_t; s_t s;\n  initial s = '0;\n  assign s.a = clk;\nendmodule\n",
     );
-    assert!(!out.contains("MULTIDRIVEN") && !out.contains("%Error"), "{out}");
+    assert!(
+        !out.contains("MULTIDRIVEN") && !out.contains("%Error"),
+        "{out}"
+    );
+}
+
+/// Duplicate declarations are plain errors with Verilator's per-kind wording (V3LinkDot
+/// reportDuplicate); slang reports them as warnings only.
+#[test]
+fn duplicate_declaration_is_an_error() {
+    let out = lint("dupdecl", "module t;\n  int a;\n  int a;\nendmodule\n");
+    assert!(
+        out.contains("%Error: ") && out.contains("Duplicate declaration of signal: 'a'"),
+        "{out}"
+    );
+}
+
+/// A function's body may redeclare its own name (the return variable); Verilator accepts.
+#[test]
+fn function_name_local_is_not_a_duplicate() {
+    let out = lint(
+        "fnlocal",
+        "module t;\n  function string f(input int x);\n    string f = \"a\";\n    return f;\n  endfunction\nendmodule\n",
+    );
+    assert!(!out.contains("Duplicate declaration"), "{out}");
+}
+
+/// `ref` on a static subroutine is only an error when the body has timing control
+/// (V3LinkParse.cpp:407-413 makes the port static only then).
+#[test]
+fn ref_arg_static_needs_timing_control() {
+    let ok = lint(
+        "refok",
+        "module t;\n  function void f(ref int x);\n    x = 1;\n  endfunction\nendmodule\n",
+    );
+    assert!(!ok.contains("%Error"), "{ok}");
+    let bad = lint(
+        "refbad",
+        "module t;\n  task f(ref int x);\n    x = #1 1;\n  endtask\nendmodule\n",
+    );
+    assert!(
+        bad.contains("argument passing by reference for subroutines with a lifetime of static"),
+        "{bad}"
+    );
+}
+
+/// WIDTHDIGITS vs WIDTHTRUNC for oversize literals (V3Number.cpp:259-263, 2587-2591).
+#[test]
+fn oversize_literal_codes() {
+    let out = lint(
+        "lits",
+        "module t;\n  localparam A = 8'd256;\n  localparam B = 8'habc;\n  localparam C = 4'sd8;\n  localparam D = 21'h91040C;\nendmodule\n",
+    );
+    assert!(
+        out.contains("WIDTHTRUNC") && out.contains("Value too large for 8 bit number: 256"),
+        "{out}"
+    );
+    assert!(
+        out.contains("WIDTHDIGITS") && out.contains("'8'habc'"),
+        "{out}"
+    );
+    assert!(
+        !out.contains("4 bit number") && !out.contains("21 bit number"),
+        "{out}"
+    );
 }

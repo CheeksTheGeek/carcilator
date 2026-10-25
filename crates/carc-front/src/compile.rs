@@ -198,6 +198,14 @@ pub fn driver_args(opts: &Options, diag: &Diag, allow_use_before_declare: bool) 
         }
     }
 
+    for c in crate::slang_reword::needed_slang_warnings() {
+        if let Some(opt) = c.option_name()
+            && seen.insert(opt)
+        {
+            push(&format!("-W{opt}"));
+        }
+    }
+
     for f in &resolved_files(opts) {
         push(f);
     }
@@ -284,6 +292,18 @@ pub fn compile(opts: &Options, diag: &mut Diag) -> Option<sv_lang::Design> {
     // --timescale-override supplies a unit for modules that lack one.
     if !opts.timescale.is_empty() || !opts.timescale_override.is_empty() {
         items.retain(|d| d.code != diag::MissingTimeScale);
+    }
+    if std::env::var_os("CARC_SLANG_DUMP").is_some() {
+        for d in &items {
+            eprintln!(
+                "SLANG {:?} {} {}:{} {}",
+                d.severity,
+                d.code.name(),
+                d.file,
+                d.line,
+                d.message
+            );
+        }
     }
     DiagRouter::route_items(&items, diag, policy);
     // Lints that come from slang's analysis pass (unused/undriven nets, latches,

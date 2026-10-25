@@ -125,6 +125,18 @@ fn dpi_bit_vector_fits(msg: &str) -> bool {
     }
 }
 
+/// `off` lies in text Verilator never parses as Verilog (`systemc_*` blocks, inline
+/// `verilator_config`).
+pub(crate) fn in_non_verilog_region(m: &str, off: usize) -> bool {
+    region_contains(
+        m,
+        off,
+        &["`systemc_", "`verilator_config"],
+        &["`verilog"],
+        false,
+    )
+}
+
 /// Source regions Verilator never feeds to its parser (`` `systemc_* `` blocks up to `` `verilog ``,
 /// verilog.l `<SYSCHDR>`/`<SYSCINT>` states; an inline `` `verilator_config `` block, read as
 /// `.vlt` text) or parses and ignores (covergroups are COVERIGN, VAMS keyword versions are

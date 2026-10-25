@@ -49,6 +49,15 @@ name = "carc-passes"
 version = "0.1.0"
 
 [[package]]
+name = "carc-passtest"
+version = "0.1.0"
+dependencies = [
+ "carc-ast",
+ "carc-treediff",
+ "carc-util",
+]
+
+[[package]]
 name = "carc-sched"
 version = "0.1.0"
 

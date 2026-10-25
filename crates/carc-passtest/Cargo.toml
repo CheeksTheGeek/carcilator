@@ -1,0 +1,15 @@
+[package]
+name = "carc-passtest"
+description = "Test helper: run a ported pass on a Verilator .tree dump and diff against Verilator's next dump"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+carc-ast.workspace = true
+carc-util.workspace = true
+carc-treediff.workspace = true

@@ -96,7 +96,8 @@ fn two_clock_domains_have_two_groups() {
     let b = s.var("b");
     let p1 = s.proc_(P::Ff(vec![(Edge::Pos, ca)], vec![St::Nba(a, inc(v(a)))]));
     let p2 = s.proc_(P::Ff(vec![(Edge::Pos, cb)], vec![St::Nba(b, inc(v(b)))]));
-    let p3 = s.proc_(P::Ff(vec![(Edge::Neg, ca)], vec![St::Nba(a, inc(v(a)))]));
+    let c = s.var("c");
+    let p3 = s.proc_(P::Ff(vec![(Edge::Neg, ca)], vec![St::Nba(c, inc(v(c)))]));
     let _ = p3;
     let sh = Sh::new(&s);
     let (Placement::Clocked(g1), Placement::Clocked(g2)) = (sh.place(p1), sh.place(p2)) else {
@@ -293,8 +294,10 @@ fn blocking_write_seen_by_another_unit_is_dynamic() {
     let sh = Sh::new(&s);
     assert_eq!(sh.place(p1), Placement::Dynamic);
     assert!(sh.reasons(p1).contains(&DynReason::BlockingRace), "{:?}", sh.reasons(p1));
-    // the reader is not itself racy: it only reads
-    assert!(matches!(sh.place(p2), Placement::Clocked(_)));
+    // the reader is dynamic too: a static reader would run after the dynamic writer whatever the
+    // process order, while the event-driven order depends on it
+    assert_eq!(sh.place(p2), Placement::Dynamic);
+    assert!(sh.reasons(p2).contains(&DynReason::BlockingRace), "{:?}", sh.reasons(p2));
 }
 
 #[test]

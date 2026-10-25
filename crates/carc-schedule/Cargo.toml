@@ -11,10 +11,10 @@ authors.workspace = true
 [dependencies]
 carc-ir = { workspace = true }
 carc-analyze = { workspace = true }
+rayon = "1.12"
 
 [dev-dependencies]
 # Dev-dependency cycle on purpose: carc-interp depends on this crate for the `Schedule` type and
 # the equivalence tests (integration tests, so one instance of this library) run both.
 carc-interp = { workspace = true }
 carcilator-rt = { workspace = true }
-rayon = "1.12"

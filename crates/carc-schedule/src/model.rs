@@ -128,6 +128,12 @@ pub enum DynReason {
     LatchGlitch,
     /// Part of a combinational loop and `LoopPolicy::Dynamic` was requested.
     LoopPolicy,
+    /// The Definition is part of a hierarchy (port connections, hierarchical references): data
+    /// crossing instances is ordered by event subscription, which the per-Definition analysis
+    /// cannot see.
+    Hierarchy,
+    /// A non-blocking write in code that is meant to be combinational.
+    NbaInComb,
     /// Another dynamic unit waits on, or evaluates in step with, what this combinational unit
     /// computes.
     FeedsDynamic,

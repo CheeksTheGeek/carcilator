@@ -1,0 +1,11 @@
+[package]
+name = "carc-ast"
+description = "Carcilator AST: Verilator-equivalent node arena generated from nodes.spec"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]

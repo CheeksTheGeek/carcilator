@@ -1,0 +1,12 @@
+[package]
+name = "carc-front"
+description = "sv-lang (slang) front end: builds the post-width Carcilator AST"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+sv-lang.workspace = true

@@ -1,0 +1,8 @@
+[build]
+target-dir = "/mnt/bulk/carc-target/main"
+
+[env]
+PYTHONDONTWRITEBYTECODE = "1"
+
+[alias]
+xtask = "run -q -p xtask --"

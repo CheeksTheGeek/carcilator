@@ -1,0 +1,27 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "xtask"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "LGPL-3.0-only OR Artistic-2.0"
+repository = "https://github.com/CheeksTheGeek/carcilator"
+authors = ["Chaitanya Sharma"]
+
+[workspace.dependencies]
+sv-lang = { git = "file:///root/lab/slang", rev = "286e2458b" }
+sv-lang-sys = { git = "file:///root/lab/slang", rev = "286e2458b" }
+sv-lang-kinds = { git = "file:///root/lab/slang", rev = "286e2458b" }
+carc-number = { path = "crates/carc-number" }
+carc-ast = { path = "crates/carc-ast" }
+carc-util = { path = "crates/carc-util" }
+carc-front = { path = "crates/carc-front" }
+carc-passes = { path = "crates/carc-passes" }
+carc-sched = { path = "crates/carc-sched" }
+carc-emit = { path = "crates/carc-emit" }
+carcilator-rt = { path = "crates/carcilator-rt" }
+
+[profile.release]
+debug = "line-tables-only"

@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Developer tasks: `cargo xtask ci`.
+
+use std::process::{Command, ExitCode};
+
+fn run(args: &[&str]) -> bool {
+    eprintln!("+ cargo {}", args.join(" "));
+    Command::new(env!("CARGO"))
+        .args(args)
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+fn ci() -> ExitCode {
+    let steps: [&[&str]; 3] = [
+        &["fmt", "--all", "--check"],
+        &[
+            "clippy",
+            "--workspace",
+            "--all-targets",
+            "--",
+            "-D",
+            "warnings",
+        ],
+        &["test", "--workspace", "-q"],
+    ];
+    for step in steps {
+        if !run(step) {
+            eprintln!("CI_FAIL: cargo {}", step.join(" "));
+            return ExitCode::FAILURE;
+        }
+    }
+    println!("CI_OK");
+    ExitCode::SUCCESS
+}
+
+fn main() -> ExitCode {
+    match std::env::args().nth(1).as_deref() {
+        Some("ci") => ci(),
+        other => {
+            eprintln!("unknown xtask {other:?}; available: ci");
+            ExitCode::FAILURE
+        }
+    }
+}

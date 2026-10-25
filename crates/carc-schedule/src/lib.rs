@@ -48,13 +48,32 @@
 //! * Hierarchical places resolve per instance (aliases, `Up(n)`, child paths). A reference that
 //!   does not resolve, or that reaches differently typed storage in different instances, is
 //!   `NonLocalStorage` for the units touching it, as is package storage.
-//! * A Definition that is a `program` instantiated under a parent keeps its units dynamic
-//!   (`DynReason::Program`): program processes run in the Reactive region, which the static
+//! * A `program` Definition keeps its units dynamic
+//!   (`DynReason::Program`, at any depth): program processes run in the Reactive region, which the static
 //!   regions do not model.
 //! * Still opaque: callees of hierarchical calls and method calls (the unit is `Incomplete`),
 //!   port-to-port summaries (every instance contributes its full nodes), and trigger sharing is
 //!   per `(edge, place, instance)` even when two instances alias one clock.
 //!
+//!
+//! # Walking the schedule (for a code generator)
+//!
+//! [`Schedule`] is plain data; one evaluation of a time step walks it as follows. A unit is always
+//! a [`UnitRef`] `(inst, unit)`: its body is `design.defs[inst's def]` (shared by all instances;
+//! `DefInfo::proc_unit` / `conn_unit` map processes and port-connection bodies to units), its
+//! storage is that instance's.
+//!
+//! * `pkg_inits`, `DefInfo::var_inits`: initial values, before anything runs.
+//! * `initial`: static `initial` bodies, in order, once.
+//! * `ico`: input-combo steps (logic fed by top-level inputs), in order, at the start of each
+//!   evaluation and after external input changes.
+//! * `triggers` sample edge/level conditions; `clocked[g]` is the group of `units` that run when
+//!   its triggers fire, in order, followed by committing `nba_slots`.
+//! * `comb`: levelized settle after the NBA commit; each [`CombStep`] is one unit or a `Loop`
+//!   (members iterated until no change, at most `converge_limit` rounds, then `DIDNOTCONVERGE`).
+//!   `InstSchedule::{placement, comb_rank}` give each unit's place per instance.
+//! * `finals`: static `final` bodies at the end.
+//! * `dynamic`: everything else (`DynamicUnit` with reasons) stays event driven.
 //!
 //! # The equivalence rule (design-v2 section 6, "provably equivalent")
 //!

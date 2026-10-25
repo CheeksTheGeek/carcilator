@@ -384,7 +384,7 @@ impl<'a> Sched<'a> {
             if g.is_nonlocal(uid) {
                 self.add(i, DynReason::NonLocalStorage);
             }
-            if d.defs[inst.def].kind == DefKind::Program && inst.parent.is_some() {
+            if d.defs[inst.def].kind == DefKind::Program {
                 self.add(i, DynReason::Program);
             }
             if u.class.is_comb_like() && !comb_topo.contains(&uid) {

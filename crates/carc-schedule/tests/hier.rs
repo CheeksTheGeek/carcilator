@@ -287,3 +287,26 @@ fn hierarchical_references_are_static() {
         );
     }
 }
+
+#[test]
+fn program_units_stay_dynamic_at_any_depth() {
+    // a top-level program reading a child through a connection: Reactive region, never static
+    let mut sp = Spec::new();
+    let x = sp.var("x");
+    let y = sp.net("y");
+    sp.watch_all();
+    sp.stim = vec![S::At(1), S::Set(x, 5), S::At(2), S::Show("a"), S::Finish];
+    let mut top = HDef::new("top", sp);
+    top.kid(1, "c", vec![Conn::In(0, v(x)), Conn::Out(1, y)]);
+    let mut b = build_h(&[top, child_inc()], 0);
+    b.d.defs[b.defs[0]].kind = DefKind::Program;
+    let (_, s) = sched_of(&b.d);
+    let top_i = b.inst_of(0, 0);
+    let a = analysis(&b.d);
+    let conn_out = cu(&a, &b, 0, 0, 1);
+    assert_eq!(placement(&s, &b, top_i, conn_out), Placement::Dynamic);
+    assert!(
+        s.reasons(top_i, conn_out)
+            .is_some_and(|r| r.contains(&DynReason::Program))
+    );
+}

@@ -50,11 +50,27 @@ pub fn route(d: &Diagnostic) -> Option<Option<Routed>> {
         // code (t_extend: `unknown module 'uint32_t'` inside `systemc_interface`), but only
         // files that contain such a region pay for the masking.
         let src = d.source.as_deref()?;
-        if !(src.contains("`systemc_") || src.contains("`verilator_config")) {
+        if !has_ignored_region(src) {
             return None;
         }
     }
     route_inner(d)
+}
+
+/// Whether `src` holds a region Verilator never parses. Cached per source buffer: a file with
+/// tens of thousands of diagnostics (t_const_number_unsized_parse) must not be rescanned for each.
+fn has_ignored_region(src: &str) -> bool {
+    thread_local! {
+        static LAST: std::cell::Cell<(usize, usize, bool)> = const { std::cell::Cell::new((0, 0, false)) };
+    }
+    let key = (src.as_ptr() as usize, src.len());
+    let (p, l, v) = LAST.get();
+    if (p, l) == key {
+        return v;
+    }
+    let v = src.contains("`systemc_") || src.contains("`verilator_config");
+    LAST.set((key.0, key.1, v));
+    v
 }
 
 fn route_inner(d: &Diagnostic) -> Option<Option<Routed>> {

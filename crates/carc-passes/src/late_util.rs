@@ -189,3 +189,64 @@ impl UniqueNames {
         self.multiplicity.clear();
     }
 }
+
+// ---------------------------------------------------------------------------
+
+/// `v3Global.rootp()->typeTablep()` wrapped for `find*DType` calls.
+pub fn dtype_table(ast: &Ast, netlist: NodeId) -> carc_ast::DTypeTable {
+    carc_ast::DTypeTable::new(
+        ast.netlist_data(netlist)
+            .type_tablep
+            .expect("netlist has no TypeTable"),
+    )
+}
+
+/// `AstNode::dtypeSetBitUnsized(width, widthMin, numeric)`.
+pub fn dtype_set_bit_unsized(
+    ast: &mut Ast,
+    dtt: &mut carc_ast::DTypeTable,
+    id: NodeId,
+    width: i32,
+    width_min: i32,
+    numeric: carc_ast::VSigning,
+) {
+    let fl = ast.fileline(id);
+    let dt = dtt.find_bit(ast, fl, width, width_min, numeric);
+    ast.set_dtype(id, Some(dt));
+}
+
+/// `AstNodeDType::isIntegralOrPacked()` (V3AstNodeDType.h:76, 555, 1605 and the
+/// array/class overrides).
+pub fn is_integral_or_packed(ast: &Ast, dtypep: NodeId) -> bool {
+    use carc_ast::VBasicDTypeKwd as K;
+    match ast.kind(dtypep) {
+        NodeKind::BasicDType => {
+            let k = ast.basic_d_type_data(dtypep).keyword;
+            matches!(
+                k,
+                K::BIT
+                    | K::BYTE
+                    | K::INT
+                    | K::INTEGER
+                    | K::INTEGER2STATE
+                    | K::LOGIC
+                    | K::LOGIC2STATE
+                    | K::LONGINT
+                    | K::SHORTINT
+                    | K::TIME
+                    | K::TIME2STATE
+                    | K::UINT32
+                    | K::UINT64
+                    | K::LOGIC_IMPLICIT
+            )
+        }
+        NodeKind::UnpackArrayDType
+        | NodeKind::DynArrayDType
+        | NodeKind::QueueDType
+        | NodeKind::AssocArrayDType
+        | NodeKind::WildcardArrayDType
+        | NodeKind::ClassRefDType
+        | NodeKind::UnsizedArrayDType => false,
+        _ => true,
+    }
+}

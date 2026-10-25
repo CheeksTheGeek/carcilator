@@ -10,3 +10,11 @@ fx activetop localize delayed activetop
 fx clock nba_basic sched clock -- --coverage-toggle
 fx activetop comb_init delayed activetop
 fx clock comb_init sched clock
+fx delayed nba_basic reorder delayed
+fx delayed mixed reorder delayed -- -Wno-MULTIDRIVEN -Wno-BLKANDNBLK
+fx delayed sampled reorder delayed
+fx delayed comb_init reorder delayed
+fx delayed delayed_loop reorder delayed -- -Wno-BLKLOOPINIT
+fx delayed delayed_susp timing delayed -- --timing
+fx delayed delayed_event timing delayed -- --timing
+fx delayed delayed_whole reorder delayed

@@ -13,7 +13,9 @@ pub use carc_util::Diag;
 pub mod v3_active_top;
 pub mod v3_clock;
 pub mod v3_const;
+pub mod v3_delayed;
 pub mod v3_sen_tree;
+pub mod v3_shared_tmps;
 
 /// Verilator's global state, threaded explicitly through every pass.
 pub struct Ctx {

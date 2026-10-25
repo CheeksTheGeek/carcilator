@@ -328,6 +328,93 @@ endmodule
     assert!(last_static_units() > 0, "static path not taken");
 }
 
+/// A child output that only the testbench reads (no copy is run; the read goes to the child's
+/// variable), and one a static unit reads (it keeps its copy).
+#[test]
+fn port_copies_read_lazily_match_interpreter() {
+    let src = r#"
+module leaf(input logic clk, input logic [7:0] a, output logic [7:0] q, output logic [7:0] w,
+            output logic [7:0] z);
+  logic [7:0] r;
+  always_ff @(posedge clk) r <= r * 8'd3 + a;
+  assign q = r;
+  assign w = r ^ 8'h5a;
+  assign z = r + 8'd1;
+endmodule
+module top;
+  logic clk = 0;
+  logic [7:0] x = 0;
+  logic [7:0] q, w, z, y;
+  leaf u(.clk(clk), .a(x), .q(q), .w(w), .z(z));
+  always_ff @(posedge clk) y <= z;
+  integer i, edges = 0;
+  always #1 clk = ~clk;
+  initial begin
+    for (i = 0; i < 300; i++) begin
+      @(posedge clk);
+      x = x + 8'd37;
+      if (i % 50 == 0) $display("%h %h %h %0d", q, y, w, edges);
+    end
+    $display("%h %h %0d", q, y, edges);
+    $finish;
+  end
+endmodule
+"#;
+    let dir = tmp();
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("lazy.sv");
+    std::fs::write(&path, src).unwrap();
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "lazy");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(last_static_units() > 0, "static path not taken");
+}
+
+/// `always @(w) n++` runs once per change of `w`; the read-driven static evaluation cannot tell a
+/// change from a re-run, so the generator refuses (it used to run the body only at time zero).
+#[test]
+fn level_sensitive_counter_is_not_taken_static() {
+    let src = r#"
+module leaf(input logic clk, output logic [7:0] w);
+  logic [7:0] r;
+  always_ff @(posedge clk) r <= r + 8'd1;
+  assign w = r;
+endmodule
+module top;
+  logic clk = 0;
+  logic [7:0] w;
+  integer i, edges = 0;
+  leaf u(.clk(clk), .w(w));
+  always #1 clk = ~clk;
+  always @(w) edges = edges + 1;
+  initial begin
+    for (i = 0; i < 40; i++) @(posedge clk);
+    $display("%0d", edges);
+    $finish;
+  end
+endmodule
+"#;
+    let dir = tmp();
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("level_ctr.sv");
+    std::fs::write(&path, src).unwrap();
+    let d = elaborate_file(&path);
+    let opts = carc_codegen_native::GenOptions {
+        crate_prefix: "level_ctr".into(),
+        ..Default::default()
+    };
+    match carc_codegen_native::generate(&d, &opts, &dir) {
+        Err(carc_codegen_native::GenError::Unsupported(why)) => {
+            assert!(why.contains("level-sensitive"), "{why}");
+        }
+        other => panic!(
+            "expected a refusal, got {:?}",
+            other.map(|r| r.static_units)
+        ),
+    }
+}
+
 /// Grouped crates (one per `defs_per_group` Definitions, children first, plus a shared helper
 /// crate) must build and behave exactly as the single-crate layout and the interpreter.
 #[test]

@@ -5,6 +5,7 @@
 //! step, so this emits what `carc-interp` would do at spawn time: variable cells, parameters,
 //! initialisers run synchronously, then one thread per process in declaration order.
 
+use crate::GenError;
 use crate::body::{Cx, Em, Mode};
 use crate::ty::{Res, Rt, bits_expr, rt, storage, unsup};
 use carc_ir::{Const, Design, Idx, Op, Place, ProcKind, Sensitivity, Type, VarKind};
@@ -105,13 +106,23 @@ fn collect_rw(
     Ok(())
 }
 
+/// Marker error: a dynamic process needs the copies the planner left out.
+const LAZY_RETRY: &str = "lazy port copies need the plain emitter";
+
 pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<Emitted> {
     if design.tops.len() != 1 {
         return unsup("more than one top");
     }
     // The static partition first; a single-instance design the planner cannot take runs entirely
     // on the event kernel as before.
-    match crate::stat::plan(design) {
+    let planned = match crate::stat::plan(design, true) {
+        Ok(Some(p)) if !p.lazy.is_empty() => match emit_with(design, Some(p), testbench, lay) {
+            Err(GenError::Unsupported(m)) if m == LAZY_RETRY => crate::stat::plan(design, false),
+            other => return other,
+        },
+        other => other,
+    };
+    match planned {
         Ok(Some(p)) => emit_with(design, Some(p), testbench, lay),
         Ok(None) if design.insts.len() == 1 => emit_with(design, None, testbench, lay),
         Err(e) if design.insts.len() == 1 => {
@@ -254,7 +265,8 @@ fn emit_with(
                 dirty: pl.inputs.clone(),
                 completion: completion.clone(),
             };
-            let fa = crate::fast::Fast::new(design, design.insts[inst].def, &kids, body, "w.sd");
+            let fa = crate::fast::Fast::new(design, design.insts[inst].def, &kids, body, "w.sd")
+                .with_lazy(pl.lazy.clone());
             if let Ok((fs, text, _ops)) = fa.proc_function(cfg) {
                 frames.push_str(&fs);
                 funcs.push_str(&text);
@@ -262,6 +274,10 @@ fn emit_with(
                 cx.functions += 1;
                 fast_done = true;
             }
+        }
+        if !fast_done && plan.as_ref().is_some_and(|pl| !pl.lazy.is_empty()) {
+            // The fallback emitter reads the fields themselves: plan again without lazy copies.
+            return unsup(LAZY_RETRY);
         }
         if !fast_done {
             let frame = body.may_suspend().then_some(n);

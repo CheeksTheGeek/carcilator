@@ -248,6 +248,8 @@ pub(crate) struct Fast<'a> {
     sunk: std::collections::HashSet<(String, usize)>,
     /// Operation index -> sunk targets stored after that operation.
     sink_at: HashMap<usize, Vec<(String, usize)>>,
+    /// Top variables a dynamic process reads from their canonical source path (see the plan).
+    lazy: HashMap<usize, String>,
 }
 
 fn dname(pre: &str, v: usize) -> String {
@@ -290,7 +292,14 @@ impl<'a> Fast<'a> {
             direct: Vec::new(),
             sunk: std::collections::HashSet::new(),
             sink_at: HashMap::new(),
+            lazy: HashMap::new(),
         }
+    }
+
+    /// Reads of these top variables by a dynamic process use the given source path instead.
+    pub fn with_lazy(mut self, l: HashMap<usize, String>) -> Self {
+        self.lazy = l;
+        self
     }
 
     /// Decide which direct targets of the straight-line operation list `ops` can be stored in
@@ -313,7 +322,9 @@ impl<'a> Fast<'a> {
                 }
                 Op::Write { place, kind, .. } => {
                     let Ok(l) = self.resolve(place) else { continue };
-                    let Root::Field(pre, x, _) = l.root else { continue };
+                    let Root::Field(pre, x, _) = l.root else {
+                        continue;
+                    };
                     let whole = matches!(l.off, Off::Const(0)) && l.w == l.root_w;
                     let nba = matches!(kind, WriteKind::NonBlocking { delay: None });
                     let e = write_at.entry((pre, x)).or_insert(None);
@@ -591,6 +602,12 @@ impl<'a> Fast<'a> {
         }
         let base = match &l.root {
             Root::Const(c) => lit(*c, l.root_w),
+            Root::Field(pre, v, _) if self.proc.is_some() && *pre == self.st => {
+                match self.lazy.get(v) {
+                    Some(src) => format!("{}{}", self.st, &src[1..]),
+                    None => self.root_expr(&l.root, false),
+                }
+            }
             r => self.root_expr(r, false),
         };
         let e = self.sel_expr(&base, l.root_w, &l.off, l.w);
@@ -639,7 +656,8 @@ impl<'a> Fast<'a> {
                 after.push_str("k.static_dirty = true;\n");
             }
         }
-        let sunk = matches!(&l.root, Root::Field(pre, v, _) if self.sunk.contains(&(pre.clone(), *v)));
+        let sunk =
+            matches!(&l.root, Root::Field(pre, v, _) if self.sunk.contains(&(pre.clone(), *v)));
         let stmt = match &l.off {
             Off::Never => String::new(),
             Off::Const(_) if sunk => format!("let {x} = {nv};\n"),

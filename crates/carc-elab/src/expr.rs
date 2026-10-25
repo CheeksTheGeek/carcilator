@@ -809,8 +809,16 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
         };
         if let Some(cv) = e.constant_value()
-            && let Some(c) = const_of(&cv, &t)
+            && let Some(mut c) = const_of(&cv, &t)
         {
+            // slang scales `5ns` to its own context unit, 1ns when the body declares none;
+            // Verilator's default is 1ps (V3Options.h:110), the unit the definition carries.
+            if let (EK::TimeLiteral, Const::Real(r), Some(sc)) =
+                (e.kind(), &mut c, e.time_literal_scale())
+            {
+                let from = crate::defs::time_exp(sc.base.unit, sc.base.magnitude);
+                *r *= 10f64.powi(i32::from(from) - i32::from(self.cx.info().time_exp));
+            }
             let (ty, c) = self.two_state_const(ty, c, wild);
             return self.b.konst(ty, c);
         }
@@ -1411,7 +1419,22 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 | BinaryOp::WildcardEquality
                 | BinaryOp::WildcardInequality
         );
-        let (a, b) = if wild {
+        let is_vif = |x: Expression<'d>| {
+            x.expr_type()
+                .is_some_and(|t| t.canonical().is_virtual_interface())
+        };
+        let (a, b) = if is_vif(l) || is_vif(r) {
+            // `vif == null`: the null side is the zero handle.
+            let h = |me: &mut Self, x: Expression<'d>| {
+                if x.expr_type().is_some_and(|t| t.canonical().is_null()) {
+                    let t = me.b.types().bits(32, false, false);
+                    me.b.konst(t, Const::uint(32, 0))
+                } else {
+                    me.expr(x)
+                }
+            };
+            (h(self, l), h(self, r))
+        } else if wild {
             (self.expr_wild(l), self.expr_wild(r))
         } else {
             (self.expr(l), self.expr(r))
@@ -1642,12 +1665,18 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 None => return None,
             }
         };
-        let t = self
-            .cx
-            .tree
-            .by_sym
-            .get(&body.instance_body_parent_instance()?.id())
-            .copied()?;
+        let via_inst = body
+            .instance_body_parent_instance()
+            .and_then(|i| self.cx.tree.by_sym.get(&i.id()).copied());
+        // A task of an interface called through a virtual interface handle: the only
+        // instance of the definition (see `vif_member`).
+        let t = match via_inst {
+            Some(t) => t,
+            None => match self.vif_candidates(sub)[..] {
+                [t] => t,
+                _ => return None,
+            },
+        };
         // Subroutines are numbered in flattened member order (`defs::collect_def`).
         let mut ms = Vec::new();
         crate::defs::flatten(body, "", &mut ms);
@@ -1715,6 +1744,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 }
             }
         } else if let Some(c) = self.hier_callee(sub) {
+            // `vif.f(x)` lists the handle as an extra leading operand.
+            if actuals.len() > formals.len() {
+                actuals.remove(0);
+            }
             c
         } else {
             self.unsup(

@@ -98,6 +98,9 @@ pub(crate) struct DefInfo<'d> {
     pub ifaces: Vec<IfacePortInfo>,
     /// Interface member symbol (in the representative's connected interface) to alias variable.
     pub iface_var_of: HashMap<SymbolId, VarId>,
+    /// The definition's time unit as a power of ten of seconds (the IR default, 1ps, when the
+    /// body has no `timescale`/`timeunit`).
+    pub time_exp: i8,
     /// Variable by its name with generate prefix.
     pub var_by_name: HashMap<String, VarId>,
 }
@@ -143,7 +146,7 @@ struct DefOut {
     pkg_calls: Vec<(PkgId, FuncId)>,
 }
 
-fn time_exp(u: sv_lang::TimeUnit, magnitude: u8) -> i8 {
+pub(crate) fn time_exp(u: sv_lang::TimeUnit, magnitude: u8) -> i8 {
     use sv_lang::TimeUnit as T;
     let base: i8 = match u {
         T::Seconds => 0,
@@ -462,6 +465,7 @@ impl<'d> P1<'d> {
                     rep_inst: self.out.insts.len(),
                     ifaces: Vec::new(),
                     iface_var_of: HashMap::new(),
+                    time_exp: TimeUnit::PS.0,
                     var_by_name: HashMap::new(),
                 });
                 (i, true)
@@ -517,6 +521,7 @@ impl<'d> P1<'d> {
         if let Some(ts) = body.time_scale() {
             let d = &mut self.out.defs[carc_ir::id::<DefId>(di)];
             d.time_unit = TimeUnit(time_exp(ts.base.unit, ts.base.magnitude));
+            self.infos[di].time_exp = d.time_unit.0;
             d.time_precision = TimeUnit(time_exp(ts.precision.unit, ts.precision.magnitude));
         }
         let did: DefId = carc_ir::id(di);

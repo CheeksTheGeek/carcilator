@@ -159,6 +159,20 @@ fn golden_assert_immediate() {
 }
 
 #[test]
+fn golden_time_literal_default() {
+    let d = elab_ok("time_literal_default");
+    let (_, out) = run("time_literal_default", &d);
+    assert_eq!(out, read_golden("time_literal_default.out"));
+}
+
+#[test]
+fn golden_vif_single() {
+    let d = elab_ok("vif_single");
+    let (_, out) = run("vif_single", &d);
+    assert_eq!(out, read_golden("vif_single.out"));
+}
+
+#[test]
 fn tristate_single_driver() {
     let d = elab_ok("tristate_single_driver");
     let (st, out) = run("tristate_single_driver", &d);

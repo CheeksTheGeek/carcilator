@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Analysis units: processes and port connections with their classified footprints.
+
+use crate::access::AccessSet;
+use crate::footprint::{
+    event_watches, scan_body, value_cone_reads, Env, Flags, Footprint, Summaries, Watch,
+};
+use crate::slots::Ctx;
+use carc_ir::*;
+
+define_id!(
+    /// A process or port connection of the Definition under analysis.
+    UnitId,
+    "u"
+);
+
+/// Where a unit comes from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum UnitOrigin {
+    /// A process of the Definition.
+    Proc(ProcId),
+    /// The implicit continuous assignment of a port connection of a child instance.
+    Conn {
+        /// The connection body (in this Definition).
+        body: BodyId,
+        /// The child instance whose port is connected.
+        child: InstId,
+        /// The port.
+        port: VarId,
+    },
+}
+
+/// How a unit is scheduled.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum UnitClass {
+    /// Runs once at time zero.
+    Initial,
+    /// Runs once at the end.
+    Final,
+    /// Combinational: re-evaluates when anything it reads changes (`assign`, `always_comb`,
+    /// `always @*`, port connections).
+    Comb,
+    /// `always_latch`: like `Comb`, but not writing on every path is intended.
+    Latch,
+    /// Waits on level (`change`) terms only: `always @(a or b)`.
+    Level,
+    /// Waits on edges and `change` terms together.
+    Hybrid,
+    /// Waits on edges only: a clocked process.
+    Clocked,
+    /// Anything else: delays, named events, several waits. Not analysable statically.
+    Timed,
+}
+
+impl UnitClass {
+    /// Evaluates in the combinational network (writes propagate to readers).
+    pub fn is_comb_like(self) -> bool {
+        matches!(self, UnitClass::Comb | UnitClass::Latch | UnitClass::Level)
+    }
+    /// Holds state that updates on an edge.
+    pub fn is_edge(self) -> bool {
+        matches!(self, UnitClass::Clocked | UnitClass::Hybrid)
+    }
+}
+
+/// One edge term attributed to a clock or reset role.
+#[derive(Clone, Debug)]
+pub struct EdgeRef {
+    /// Position in the unit's `watches`.
+    pub watch: usize,
+    /// Edge kind.
+    pub edge: Edge,
+    /// The signal bits.
+    pub acc: AccessSet,
+}
+
+/// A process or port connection, analysed.
+#[derive(Clone, Debug)]
+pub struct Unit {
+    /// Where it comes from.
+    pub origin: UnitOrigin,
+    /// Process kind, for process units.
+    pub kind: Option<ProcKind>,
+    /// Scheduling class.
+    pub class: UnitClass,
+    /// Source location.
+    pub loc: SrcLoc,
+    /// Everything it may read (including inside called functions and tasks).
+    pub reads: AccessSet,
+    /// The bits whose change triggers it: the LRM sensitivity (9.2.2.2.1 for `always_comb`,
+    /// 9.4.2.2 for `@*`, every read for continuous assignments, the event terms otherwise).
+    pub trigger: AccessSet,
+    /// Everything it writes procedurally or continuously (blocking and non-blocking).
+    pub writes: AccessSet,
+    /// The non-blocking subset.
+    pub writes_nba: AccessSet,
+    /// Targets of `force`/`release`/procedural `assign`; not counted as drivers.
+    pub forced: AccessSet,
+    /// Event terms awaiting (for `Level`/`Hybrid`/`Clocked`).
+    pub watches: Vec<Watch>,
+    /// Behavioural flags.
+    pub flags: Flags,
+    /// Cost proxy.
+    pub cost: u32,
+    /// Terms playing the clock role (edge-sensitive units).
+    pub clocks: Vec<EdgeRef>,
+    /// Edge terms playing the asynchronous-reset role.
+    pub async_resets: Vec<EdgeRef>,
+    /// Something in it could not be seen (opaque calls): sets above may be incomplete.
+    pub incomplete: bool,
+}
+
+fn classify_event(ws: &[Watch]) -> UnitClass {
+    if ws.is_empty() || ws.iter().any(|w| w.edge == Edge::Event) {
+        return UnitClass::Timed;
+    }
+    let edges = ws.iter().filter(|w| matches!(w.edge, Edge::Pos | Edge::Neg)).count();
+    if edges == ws.len() {
+        UnitClass::Clocked
+    } else if edges == 0 {
+        UnitClass::Level
+    } else {
+        UnitClass::Hybrid
+    }
+}
+
+/// The event control at the head of a body: an entry block that does nothing but evaluate pure
+/// values and then waits, with no other suspension anywhere.
+fn entry_wait(body: &Body) -> Option<(&EventExpr, BlockId)> {
+    let b = &body.blocks[body.entry];
+    if b.ops.iter().any(|v| body.values[*v].op.has_effect()) {
+        return None;
+    }
+    let Terminator::Wait { event, resume } = &b.term else {
+        return None;
+    };
+    let suspending = body.blocks.iter().filter(|x| x.term.is_suspending()).count();
+    (suspending == 1).then_some((event, *resume))
+}
+
+/// Analyse one process.
+pub fn analyze_proc(env: Env<'_>, sums: &Summaries, p: &Process, id: ProcId) -> Unit {
+    let body = &env.d.defs[env.def].bodies[p.body];
+    let fp = scan_body(env, Ctx::Def, body, sums);
+    let mut watches: Vec<Watch> = Vec::new();
+    let class = match p.kind {
+        ProcKind::ContAssign => UnitClass::Comb,
+        ProcKind::Initial => UnitClass::Initial,
+        ProcKind::Final => UnitClass::Final,
+        ProcKind::AlwaysComb => UnitClass::Comb,
+        ProcKind::AlwaysLatch => UnitClass::Latch,
+        ProcKind::Always | ProcKind::AlwaysFF => match &p.sens {
+            Sensitivity::Explicit(ev) => {
+                watches = event_watches(env, Ctx::Def, body, ev, sums);
+                classify_event(&watches)
+            }
+            Sensitivity::Implicit => {
+                if body.may_suspend() {
+                    UnitClass::Timed
+                } else {
+                    UnitClass::Comb
+                }
+            }
+            Sensitivity::None => match entry_wait(body) {
+                Some((ev, _)) => {
+                    watches = event_watches(env, Ctx::Def, body, ev, sums);
+                    classify_event(&watches)
+                }
+                None => UnitClass::Timed,
+            },
+        },
+    };
+    finish_unit(
+        env,
+        UnitOrigin::Proc(id),
+        Some(p.kind),
+        class,
+        p.loc,
+        fp,
+        watches,
+        Some(&p.sens),
+    )
+}
+
+/// Analyse a port-connection body of this Definition.
+pub fn analyze_conn(env: Env<'_>, sums: &Summaries, origin: UnitOrigin, body: &Body) -> Unit {
+    let fp = scan_body(env, Ctx::Def, body, sums);
+    finish_unit(env, origin, None, UnitClass::Comb, SrcLoc::NONE, fp, vec![], None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_unit(
+    _env: Env<'_>,
+    origin: UnitOrigin,
+    kind: Option<ProcKind>,
+    class: UnitClass,
+    loc: SrcLoc,
+    fp: Footprint,
+    watches: Vec<Watch>,
+    sens: Option<&Sensitivity>,
+) -> Unit {
+    let reads = fp.reads_all();
+    let writes = fp.writes_all();
+    let trigger = match class {
+        UnitClass::Comb | UnitClass::Latch => match (kind, sens) {
+            (Some(ProcKind::AlwaysComb | ProcKind::AlwaysLatch), _) => fp
+                .reads_trig
+                .union(&fp.reads_fn)
+                .subtract(&writes)
+                .subtract(&fp.forced),
+            // `@*`: direct reads only; written-and-read variables stay in (LRM 9.4.2.2).
+            (Some(ProcKind::Always | ProcKind::AlwaysFF), _) => fp.reads_trig.clone(),
+            _ => reads.clone(),
+        },
+        UnitClass::Level | UnitClass::Hybrid | UnitClass::Clocked => {
+            let mut b = crate::access::AccessBuf::default();
+            for w in &watches {
+                b.extend_set(&w.acc);
+            }
+            b.finish()
+        }
+        _ => AccessSet::new(),
+    };
+    let incomplete = fp.flags.opaque_calls;
+    Unit {
+        origin,
+        kind,
+        class,
+        loc,
+        reads,
+        trigger,
+        writes,
+        writes_nba: fp.writes_n.clone(),
+        forced: fp.forced.clone(),
+        watches,
+        flags: fp.flags,
+        cost: fp.cost,
+        clocks: Vec::new(),
+        async_resets: Vec::new(),
+        incomplete,
+    }
+}
+
+/// For an edge-sensitive process: the reads that decide its first branch after the wake-up,
+/// used to recognise asynchronous resets.
+pub fn first_branch_reads(env: Env<'_>, sums: &Summaries, body: &Body) -> AccessSet {
+    // Start after the entry wait if there is one.
+    let mut cur = match entry_wait(body) {
+        Some((_, resume)) => resume,
+        None => body.entry,
+    };
+    for _ in 0..16 {
+        let b = &body.blocks[cur];
+        match &b.term {
+            Terminator::Jump(n) => cur = *n,
+            Terminator::Branch { cond, .. } => {
+                return value_cone_reads(env, Ctx::Def, body, *cond, sums)
+            }
+            Terminator::Switch { value, .. } => {
+                return value_cone_reads(env, Ctx::Def, body, *value, sums)
+            }
+            _ => break,
+        }
+    }
+    AccessSet::new()
+}

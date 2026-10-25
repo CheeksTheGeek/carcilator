@@ -34,7 +34,7 @@ impl<'d> Interp<'d> {
         self.finish = Some(ExitStatus::Stop);
     }
 
-    fn scope_names(&self, inst: InstId) -> (String, String) {
+    pub(crate) fn scope_names(&self, inst: InstId) -> (String, String) {
         let mut parts = Vec::new();
         let mut cur = Some(inst);
         while let Some(i) = cur {

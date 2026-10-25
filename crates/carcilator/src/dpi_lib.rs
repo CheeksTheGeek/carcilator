@@ -171,7 +171,11 @@ pub(crate) fn dpi_header(prefix: &str, d: &Design) -> String {
                 (*c, dir, if n.is_empty() { format!("x{i}") } else { n })
             })
             .collect();
-        imports.insert(im.name.to_string(), prototype(im.name.as_str(), im.ret_c, &args));
+        imports.insert(im.name.to_string(), prototype(
+                im.name.as_str(),
+                if im.is_task { DpiC::Int { bits: 32, unsigned: false } } else { im.ret_c },
+                &args,
+            ));
     }
     let guard = format!("VERILATED_{}__DPI_H_", prefix.to_uppercase());
     let mut s = String::new();

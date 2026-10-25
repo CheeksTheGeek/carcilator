@@ -23,6 +23,8 @@ use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, CString, c_char, c_void};
 
 thread_local! {
+    /// Scope handle of each instance number, made by [`ensure_scopes`].
+    static HANDLES: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
     static CURRENT: Cell<Option<*mut (dyn DpiExports + 'static)>> = const { Cell::new(None) };
     static ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
 }
@@ -44,6 +46,25 @@ impl Drop for Parked {
     fn drop(&mut self) {
         CURRENT.with(|c| c.set(self.0));
     }
+}
+
+/// Register the DPI scopes of the design once per thread; the scope handle of instance `i`.
+pub(crate) fn scope_handle(ex: &dyn DpiExports, i: usize) -> Option<carcilator_dpi::svScope> {
+    HANDLES.with(|h| {
+        let mut h = h.borrow_mut();
+        if h.is_empty() {
+            for (name, unit) in ex.scopes() {
+                h.push(carcilator_dpi::scope::register_scope(&name, unit) as usize);
+            }
+        }
+        h.get(i).map(|&p| p as carcilator_dpi::svScope)
+    })
+}
+
+/// The instance number of the current DPI scope, if it is one of ours.
+fn current_instance() -> Option<usize> {
+    let cur = carcilator_dpi::scope::current_scope() as usize;
+    HANDLES.with(|h| h.borrow().iter().position(|&p| p == cur))
 }
 
 /// An error raised by an export called from C during the current import call, if any.
@@ -222,7 +243,7 @@ pub unsafe extern "C" fn carc_dpi_export(
         })
         .collect();
     // SAFETY: `Parked` keeps the pointer valid for the duration of the enclosing C call.
-    let r = unsafe { (*cur).call_export(&name, &mut dargs) };
+    let r = unsafe { (*cur).call_export_in(current_instance(), &name, &mut dargs) };
     match r {
         Ok(v) => {
             for (k, el) in elems.iter().enumerate() {

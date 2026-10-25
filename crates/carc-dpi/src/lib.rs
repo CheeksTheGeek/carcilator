@@ -237,8 +237,27 @@ impl DpiHost for CHost {
         args: &mut [DpiArg],
         exports: &mut dyn DpiExports,
     ) -> Result<Option<DpiArg>, String> {
-        let f = self.sym(name)?;
         let _parked = export::Parked::new(exports);
+        let scope = exports
+            .context_scope()
+            .and_then(|i| export::scope_handle(&*exports, i));
+        match scope {
+            Some(h) => carcilator_dpi::scope::with_dpi_context(h, c"", 0, || {
+                self.call_native(name, sig, args)
+            }),
+            None => self.call_native(name, sig, args),
+        }
+    }
+}
+
+impl CHost {
+    fn call_native(
+        &mut self,
+        name: &str,
+        sig: &DpiSig,
+        args: &mut [DpiArg],
+    ) -> Result<Option<DpiArg>, String> {
+        let f = self.sym(name)?;
         let mut ints: Vec<i64> = Vec::new();
         let mut fps: Vec<f64> = Vec::new();
         // by-pointer storage and CStrings must outlive the call

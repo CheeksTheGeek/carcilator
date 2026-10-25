@@ -73,6 +73,11 @@ fn context_warn() {
     );
 }
 
+/// The current DPI scope without the missing-`context` warning (null when none).
+pub fn current_scope() -> svScope {
+    SCOPE.get()
+}
+
 /// `svGetScope`: the scope of the calling `context` import; null (with a warning) when
 /// not called from one.
 #[unsafe(no_mangle)]

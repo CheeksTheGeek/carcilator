@@ -45,6 +45,28 @@ pub enum DpiArg {
 pub trait DpiExports {
     /// Call the exported function `name`. `Output`/`Inout` arguments are updated in place.
     fn call_export(&mut self, name: &str, args: &mut [DpiArg]) -> Result<Option<DpiArg>, String>;
+
+    /// Hierarchical name and time unit (power of ten) of every instance, indexed by instance
+    /// number: the DPI scopes (`svGetScopeFromName`).
+    fn scopes(&self) -> Vec<(String, i8)> {
+        Vec::new()
+    }
+
+    /// The instance number of the `context` import being called (`svGetScope`), if it is one.
+    fn context_scope(&self) -> Option<usize> {
+        None
+    }
+
+    /// [`Self::call_export`] with the scope chosen by `svSetScope` (an instance number).
+    fn call_export_in(
+        &mut self,
+        scope: Option<usize>,
+        name: &str,
+        args: &mut [DpiArg],
+    ) -> Result<Option<DpiArg>, String> {
+        let _ = scope;
+        self.call_export(name, args)
+    }
 }
 
 /// What a host needs to know about the import being called besides its arguments.
@@ -212,11 +234,33 @@ struct ExportCtx<'a, 'd> {
     it: &'a mut Interp<'d>,
     /// The instance containing the import call (LRM 35.5.3: the scope a context import runs in).
     scope: InstId,
+    /// The import is declared `context`.
+    context: bool,
 }
 
 impl DpiExports for ExportCtx<'_, '_> {
     fn call_export(&mut self, name: &str, args: &mut [DpiArg]) -> Result<Option<DpiArg>, String> {
         self.it.call_export(self.scope, name, args)
+    }
+
+    fn scopes(&self) -> Vec<(String, i8)> {
+        self.it.dpi_scopes()
+    }
+
+    fn context_scope(&self) -> Option<usize> {
+        self.context.then(|| self.scope.index())
+    }
+
+    fn call_export_in(
+        &mut self,
+        scope: Option<usize>,
+        name: &str,
+        args: &mut [DpiArg],
+    ) -> Result<Option<DpiArg>, String> {
+        let at = scope
+            .filter(|&i| i < self.it.d.insts.len())
+            .map_or(self.scope, InstId::new);
+        self.it.call_export(at, name, args)
     }
 }
 
@@ -224,6 +268,22 @@ impl<'d> Interp<'d> {
     /// Install the C side. Without one, any DPI import call ends the run with an error.
     pub fn set_dpi_host(&mut self, host: Box<dyn DpiHost + 'd>) {
         self.dpi = Some(host);
+    }
+
+    /// The DPI scopes: every instance's hierarchical name (under the model name, `top` by
+    /// default) and time unit, by instance number.
+    pub(crate) fn dpi_scopes(&self) -> Vec<(String, i8)> {
+        self.d
+            .insts
+            .iter_enumerated()
+            .map(|(id, _)| {
+                let (_, mut name) = self.scope_names(id);
+                if self.opts.top_name.is_none() {
+                    name.insert_str(0, "top.");
+                }
+                (name, self.d.defs[self.d.insts[id].def].time_unit.0)
+            })
+            .collect()
     }
 
     /// Call the exported SV function `name` from C.
@@ -374,6 +434,7 @@ impl<'d> Interp<'d> {
             &mut ExportCtx {
                 it: self,
                 scope: fr.inst,
+                context: imp.context,
             },
         )?;
         for (k, loc, pty, ty) in outs {

@@ -68,7 +68,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 if let Some(k) = s.block_kind()
                     && k != sv_lang::StatementBlockKind::Sequential
                 {
-                    self.unsup(s.source_range(), "fork/join");
+                    self.fork(s, k);
                     return;
                 }
                 if let Some(blk) = s.block_symbol() {
@@ -137,6 +137,43 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             SK::Timed => self.timed(s),
             k => self.unsup(s.source_range(), &format!("{k:?} statement")),
         }
+    }
+
+    /// `fork ... join*`: each statement of the block is a child thread starting in its own block
+    /// and ending by jumping to the resume block (the interpreter treats reaching it as the end
+    /// of the child). Variables declared in the block are initialised by the parent first.
+    fn fork(&mut self, s: Statement<'d>, kind: sv_lang::StatementBlockKind) {
+        use sv_lang::StatementBlockKind as K;
+        let join = match kind {
+            K::JoinAny => carc_ir::JoinKind::JoinAny,
+            K::JoinNone => carc_ir::JoinKind::JoinNone,
+            _ => carc_ir::JoinKind::Join,
+        };
+        if let Some(blk) = s.block_symbol() {
+            self.block_inits(blk);
+        }
+        let mut kids: Vec<Statement<'d>> = Vec::new();
+        for c in s.statements() {
+            if c.kind() == SK::List {
+                kids.extend(c.statements());
+            } else {
+                kids.push(c);
+            }
+        }
+        kids.retain(|c| !matches!(c.kind(), SK::Empty | SK::VariableDeclaration));
+        let resume = self.b.new_block();
+        let branches: Vec<_> = kids.iter().map(|_| self.b.new_block()).collect();
+        self.b.terminate(Terminator::Fork {
+            branches: branches.clone(),
+            join,
+            resume,
+        });
+        for (c, bb) in kids.into_iter().zip(branches) {
+            self.b.switch_to(bb);
+            self.stmt(c);
+            self.b.jump(resume);
+        }
+        self.b.switch_to(resume);
     }
 
     fn timed(&mut self, s: Statement<'d>) {

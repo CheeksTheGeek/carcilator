@@ -197,6 +197,16 @@ fn iface_array_port() {
     assert!(out.contains("All Finished"), "{out}");
 }
 
+/// `fork` with `join`, `join_any` and `join_none` resumes the parent at the right time.
+#[test]
+fn fork_join_kinds() {
+    let d = elab_ok("fork_join");
+    let (st, out) = run("fork_join", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("fork_join.out"));
+    assert!(out.contains("after join_any"), "{out}");
+}
+
 #[test]
 fn xstate_four_state_follows_lrm() {
     let mut diag = Diag::new_buffered();

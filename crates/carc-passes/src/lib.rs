@@ -15,6 +15,7 @@ pub mod v3_bitblast;
 pub mod v3_clock;
 pub mod v3_const;
 pub mod v3_const_pool;
+pub mod v3_decompose;
 pub mod v3_delayed;
 pub mod v3_localize;
 pub mod v3_sampled;

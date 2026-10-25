@@ -309,7 +309,7 @@ fn is_timing_control(ast: &Ast, id: NodeId) -> bool {
 
 /// `AstNode::isPure()` (V3AstNode*.h overrides). `AstCMethodHard`, task calls and
 /// `AstNodeCCall` of non-pure functions are conservatively impure.
-fn is_pure(ast: &Ast, id: NodeId) -> bool {
+pub(crate) fn is_pure(ast: &Ast, id: NodeId) -> bool {
     use NodeKind as K;
     match ast.kind(id) {
         K::ReadMem

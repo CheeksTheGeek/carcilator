@@ -28,3 +28,7 @@ fx table table_case life#0 table
 fx table table_case active active -- -O0   # pass not run at -O0 (fTable off): identity
 fx table table_mix life#0 table
 fx table table_mix active active -- -O0
+fx decompose decompose_arr active decompose
+fx decompose decompose_struct active decompose
+fx decompose decompose_ustruct active decompose
+fx decompose decompose_ustruct active active -- -O0

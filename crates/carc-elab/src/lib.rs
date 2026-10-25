@@ -28,10 +28,14 @@
 #![forbid(unsafe_code)]
 
 mod agg;
+mod assertion;
 mod class;
+mod clocking;
 mod defs;
 mod expr;
 mod loc;
+mod sampled;
+mod stdclass;
 mod stmt;
 mod sys;
 mod timing;

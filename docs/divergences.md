@@ -21,6 +21,7 @@
 | Associative array key order (`VlAssocArray`, `std::map<T_Key,...>` over the unsigned `T_Key`) | `int a[int]` with key `-3` iterates after `100` (0, 5, 100, -3); `prev` from there misbehaves (observed with 5.053) | numeric and signed for signed key types: -3, 0, 5, 100 | LRM 7.8 orders by the index data type; Verilator compares the two's-complement bits as unsigned |
 | `shuffle()` (`VlQueue::shuffle`, `std::shuffle(..., VlURNG{})`) | permutation from the C++ library's algorithm | Fisher-Yates driven by the design's `$urandom` stream | LRM 7.12.2 allows any permutation; matching `std::shuffle` is not portable |
 | Net delay (`assign #d`, `wire #d w = e`) when a reader wakes in the same time step as the update | the delayed value is visible to a process resuming at that very time (race resolved in the active region) | delayed update is a non-blocking write: visible after the NBA region, so a process that wakes at the same time sees the old value; only the first (rise) delay of a 3-value delay is used | transport semantics via `NonBlocking{delay}`; the same-time order is a race in the LRM |
+| Value-change event controls at time 0 (`always @(x) stmt`, `x` plain logic/int/wire) | the body runs once at time 0 (`V3SenExprBuilder.h` `createTerm`: `ET_CHANGED`/`ET_HYBRID` return `firedAtInitialization = true`; `V3SchedTrigger.cpp:693-705` sets the trigger bit on the first evaluation) unless the body suspends, edge controls, named events and `@(*)` | same: a non-suspending `always @(change terms)` is run once, after all other processes were queued, so it sees what `initial` blocks wrote | LRM 9.4.2 fires only on a value change (an X to 0 change of a four-state variable counts, a two-state `int` never changes at time 0); matching Verilator keeps its testbenches' output; fixture `tests/interp/change_event_time0` |
 
 ## Front end: warning policy and slang compatibility (lane fc-compat)
 
@@ -129,6 +130,55 @@
   region; `cover` immediates are dropped.
 - Verilator fires every `always @(x)` (value-change, no edge) once at time 0; the interpreter does
   not (about a dozen virtual-interface and event tests differ only by those lines).
+- Preponed sampling: `$sampled`/`$past`/`$rose`/`$fell`/`$stable`/`$changed` use shadow variables
+  and NBA past chains built at elaboration; the interpreter runs `ProcKind::Preponed` processes
+  before each time step. `carc-codegen-native` reports Unsupported for them.
+- Concurrent assertions run in Active with sampled values (no Observed region), as Verilator does.
+  Supported subset: `assert property` with fixed-length sequences, `|->`, `|=>`, `##N` (literal),
+  `disable iff`, action blocks. Everything else (ranges, repetition, and/or/intersect/until,
+  first_match, nested property operators, procedural `assert property`, assume/expect/restrict,
+  sequence/property declarations, `$assert*` controls) reports Unsupported. `cover property` is a
+  no-op like immediate `cover`.
+- Pass/fail action placement copies V3AssertNfa: a failing attempt suppresses every pass action
+  in that tick (including the vacuous one); without an implication the fail action runs once per
+  failing age.
+
+### Clocking blocks (lane v2-regions)
+
+- Structure follows `V3AssertPre.cpp` (event variable per block fired in the Observed region;
+  `#1step` inputs from the Preponed shadows; `#0` inputs in Observed; drives as a blocking write
+  of the clockvar plus a "driven" flag). `ProcKind::{Observed, Reactive, Postponed}` are new
+  interpreter-only process kinds (native codegen reports Unsupported).
+- A `#0` output is copied to its signal by a Reactive process, the flag being cleared when it
+  runs. A positive output skew is a Postponed-region process doing `signal <= #skew clockvar`
+  (Verilator forks an Active write instead); the visible order is the same on the fixtures.
+- Not done: input skew greater than zero (sample queue), `output #1step`, cycle delays inside a
+  drive (`cb.x <= ##1 v`), non-constant `##N`, the initial clockvar value (a clockvar is 0/X until
+  the first clocking event), clockvars of virtual interfaces and `$assert*` controls.
+
+### Built-in mailbox, semaphore and process (lane v2-regions)
+
+- Verilator implements `std::mailbox`, `std::semaphore` and `std::process` in SV
+  (`include/verilated_std.sv`) with `wait (cond)` loops and a native `VlProcess`. Carcilator
+  synthesises per-specialization fields (`crates/carc-elab/src/stdclass.rs`) and lowers every
+  method call inline as a loop that re-checks its condition and waits for a change of a version
+  counter field that each mutating method bumps. The interpreter supports `@(change obj.field)`
+  (and any frame local) through one pseudo cell that every local store notifies while a waiter is
+  subscribed to it; spurious wake-ups are harmless because every wait is a re-checking loop.
+- Semaphore `get` queues integer tickets, not `process` handles, so Verilator's dropping of
+  killed waiters is absent (`t_semaphore_killed_proc` differs). The fast-path condition
+  (`m_queue[0].reqKeys > keyCount`) is copied from Verilator.
+- Process: `self`, `status` (FINISHED/RUNNING/WAITING/KILLED; a running thread reports RUNNING
+  only for itself), `kill` (also kills the thread's children) and `await`. A process killing
+  itself continues to the end of the current activation. Not done: `suspend`, `resume`,
+  `srandom`, `get_randstate`, `set_randstate`, `killQueue`, `%p` of a process, untyped
+  (`mailbox m;`) mailboxes.
+- Virtual interface handles that can designate several instances (`vif.member` where
+  `vif_target` cannot narrow it): a read is a mux over the handle across the member of every
+  instance of the interface's definition, a write is a chain of `if (h == k + 1)` writes, and an
+  event on the member waits on every candidate (a change of a non-designated instance wakes the
+  waiter spuriously; Verilator watches the one the pointer designates). Assigning a whole interface
+  array to an array of virtual interfaces (`w = asc;`, `t_interface_array_virtual`) is not done.
 
 ## Standalone native code generation (carc-codegen-native, lane v2-native)
 

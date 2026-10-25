@@ -167,6 +167,8 @@ pub(crate) struct Meta<'d> {
     pub queued: bool,
     pub epoch: u64,
     pub program: bool,
+    /// Woken into the Observed region (`ProcKind::Observed`).
+    pub observed: bool,
     pub driver: Option<usize>,
     pub proc_info: Option<ProcInfo<'d>>,
     pub children: Vec<usize>,
@@ -175,6 +177,10 @@ pub(crate) struct Meta<'d> {
     pub proc_key: Option<(InstId, usize)>,
     /// Position in the static schedule (scheduled mode only): `(phase, rank, unit, instance)`.
     pub sched_key: Option<(u8, u32, u32, u32)>,
+    /// The `process` object of this thread (`process::self()`), if one was made.
+    pub proc_obj: Option<Value>,
+    /// Ended by `kill` / `disable fork` rather than by finishing.
+    pub killed: bool,
 }
 
 pub(crate) struct Group {
@@ -216,6 +222,7 @@ pub(crate) struct Regions {
     pub active: VecDeque<Item>,
     pub inactive: VecDeque<Item>,
     pub nba: VecDeque<Item>,
+    pub observed: VecDeque<Item>,
     pub reactive: VecDeque<Item>,
     pub re_inactive: VecDeque<Item>,
     pub re_nba: VecDeque<Item>,
@@ -269,6 +276,18 @@ pub struct Interp<'d> {
     pub(crate) schedule: Option<carc_schedule::Schedule>,
     /// Woken statically scheduled units, in schedule order (scheduled mode).
     pub(crate) pending_static: BTreeMap<(u8, u32, u32, u32), usize>,
+    /// `always @(x)` threads that fire once at time 0 instead of arming (see `spawn`).
+    pub(crate) time0_fire: Vec<usize>,
+    /// `ProcKind::Preponed` processes (instance, body), run before the first event of every time
+    /// step.
+    pub(crate) preponed: Vec<(InstId, DefId, &'d Body)>,
+    /// `ProcKind::Postponed` processes, run at the end of every time step.
+    pub(crate) next_observed: bool,
+    /// Pseudo cell that stands for every heap (object field / frame local) location: waiters on a
+    /// local root subscribe to it and `store` bumps it after every local store (see `store`).
+    pub(crate) heap_cell: usize,
+    pub(crate) heap_ctr: u64,
+    pub(crate) postponed_procs: Vec<(InstId, DefId, &'d Body)>,
     /// Runs of each comb unit since the last clocked run / commit (`--converge-limit`).
     pub(crate) comb_runs: HashMap<usize, u32>,
     /// Compiled code by body address (see [`crate::native`]).
@@ -310,10 +329,25 @@ impl<'d> Interp<'d> {
             finals: Vec::new(),
             schedule: None,
             pending_static: BTreeMap::new(),
+            time0_fire: Vec::new(),
+            preponed: Vec::new(),
+            next_observed: false,
+            heap_cell: 0,
+            heap_ctr: 0,
+            postponed_procs: Vec::new(),
             comb_runs: HashMap::new(),
             code: std::collections::HashMap::new(),
         };
         it.build_cells();
+        it.heap_cell = it.cells.len();
+        it.cells.push(Cell {
+            value: Value::Bits(BitVec::from_u64(64, 0)),
+            ty: carc_ir::id(0),
+            net: None,
+            waiters: Vec::new(),
+            forced: false,
+            shadow: None,
+        });
         it
     }
 

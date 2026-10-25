@@ -91,9 +91,17 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     self.unsup(span, "event 'iff' guard");
                     return false;
                 }
-                let Some((place, ty)) = self.place(e) else {
-                    return false;
+                // A virtual interface handle that can designate several instances: wait on
+                // the member of every candidate (a change of another one wakes spuriously).
+                let multi = self.vif_multi(e);
+                let places = match multi {
+                    Some(m) => m.places,
+                    None => match self.place(e) {
+                        Some(p) => vec![p],
+                        None => return false,
+                    },
                 };
+                let ty = places[0].1;
                 let is_event = matches!(self.b.types().get(ty), carc_ir::Type::Event);
                 let edges: &[Edge] = if is_event {
                     &[Edge::Event]
@@ -105,12 +113,14 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                         EdgeKind::BothEdges => &[Edge::Pos, Edge::Neg],
                     }
                 };
-                for &edge in edges {
-                    out.push(EventTerm {
-                        edge,
-                        place: place.clone(),
-                        iff: None,
-                    });
+                for (place, _) in &places {
+                    for &edge in edges {
+                        out.push(EventTerm {
+                            edge,
+                            place: place.clone(),
+                            iff: None,
+                        });
+                    }
                 }
                 true
             }

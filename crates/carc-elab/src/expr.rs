@@ -19,6 +19,12 @@ use sv_lang::{BinaryOp, Expression, SourceSpan, Symbol, SymbolId, Type, UnaryOp}
 use sv_lang_kinds::{ExpressionKind as EK, SymbolKind as YK};
 
 /// Per-worker context: the frozen slang design, the phase-1 tables and the diagnostics.
+/// A virtual interface member whose handle can designate several instances.
+pub(crate) struct VifMulti {
+    pub handle: ValueId,
+    pub places: Vec<(Place, TypeId)>,
+}
+
 pub(crate) struct Cx<'a, 'd> {
     pub design: &'d sv_lang::Design,
     pub all: &'a [DefInfo<'d>],
@@ -42,6 +48,8 @@ pub(crate) struct Cx<'a, 'd> {
     /// Virtual interface variables resolved to the one instance they can designate
     /// (`Cx::vif_target`); `None` when they can designate several or the analysis gives up.
     pub vif_pts: HashMap<SymbolId, Option<usize>>,
+    /// Sampled-value helpers of the definition being lowered (`crate::sampled`).
+    pub samp: crate::sampled::Sampling<'d>,
 }
 
 /// First placeholder body id of a pending `wait` condition.
@@ -130,6 +138,12 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     /// Delay of the continuous assignment being lowered (`assign #d x = y;`): the write
     /// becomes a delayed (transport) update, as Verilator's timing lowering does.
     pub cont_delay: Option<ValueId>,
+    /// Variables read through their sampled shadow (`$sampled`, the value side of `$past`).
+    pub sampled: bool,
+    /// Variables read as their declaration initializer (initial value of a `$past` chain).
+    pub default_mode: bool,
+    /// The clocking event of the enclosing `always @(...)`, for inferred clocks.
+    pub clock: Option<carc_ir::EventExpr>,
 }
 
 impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
@@ -156,6 +170,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             cur_class: None,
             pending_inits: None,
             cont_delay: None,
+            sampled: false,
+            default_mode: false,
+            clock: None,
         }
     }
 
@@ -297,7 +314,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.convert(v, ty)
     }
 
-    fn const_i64(e: Expression<'d>) -> Option<i64> {
+    pub(crate) fn const_i64(e: Expression<'d>) -> Option<i64> {
         let cv = e.constant_value()?;
         let sv = cv.as_integer()?;
         if sv.has_unknown() {
@@ -517,7 +534,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     ) -> Option<(Place, TypeId)> {
         let id = sym.id();
         if let Some(&v) = self.cx.info().var_of.get(&id) {
-            return Some((Place::Var(v), self.var_ty(v)));
+            let ty = self.var_ty(v);
+            if self.sampled {
+                return Some((Place::Var(self.cx.shadow_of(v)), ty));
+            }
+            return Some((Place::Var(v), ty));
         }
         if let Some(&(l, t)) = self.locals.get(&id) {
             return Some((Place::Local(l), t));
@@ -587,6 +608,22 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     return None;
                 };
                 self.hier_place(sym, e.source_range())
+            }
+            EK::ArbitrarySymbol
+                if e.referenced_symbol()
+                    .is_some_and(|s| s.kind() == YK::ClockingBlock) =>
+            {
+                // `@(cb)`: the block's event variable.
+                let id = e.referenced_symbol()?.id();
+                let v = self
+                    .cx
+                    .info()
+                    .clocking
+                    .iter()
+                    .find(|c| c.sym.id() == id)?
+                    .event;
+                let ty = self.cx.info().var_ty[v.index()];
+                Some((Place::Var(v), ty))
             }
             EK::Assignment => self.place(*e.operands().first()?),
             EK::Conversion => self.place(e.conversion_operand()?),
@@ -715,6 +752,61 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             cur = s.parent();
         }
         Vec::new()
+    }
+
+    /// `vif.member` of a handle that can designate several instances (and that `vif_target`
+    /// cannot narrow): the handle value and, for every instance of the interface's definition,
+    /// the member's place there. Handle `k + 1` designates candidate `k`.
+    pub(crate) fn vif_multi(&mut self, e: Expression<'d>) -> Option<VifMulti> {
+        if e.kind() != EK::MemberAccess {
+            return None;
+        }
+        let base = e.operands().first().copied().or_else(|| e.operand())?;
+        if !base.expr_type()?.canonical().is_virtual_interface() {
+            return None;
+        }
+        let f = e.member_symbol()?;
+        if self.vif_target(base).is_some() {
+            return None;
+        }
+        let cands = self.vif_candidates(f);
+        if cands.len() < 2 {
+            return None;
+        }
+        let sp = e.source_range();
+        let mut places = Vec::new();
+        for t in cands {
+            places.push(self.hier_place_in(f, sp, Some(t))?);
+        }
+        let h = self.expr(base);
+        Some(VifMulti { handle: h, places })
+    }
+
+    /// Read of a multi-candidate virtual interface member: a mux chain over the handle.
+    fn vif_multi_read(&mut self, m: &VifMulti) -> ValueId {
+        let (_, pty) = m.places[0].clone();
+        let mut acc = self.poison(pty);
+        for (k, (p, _)) in m.places.iter().enumerate().rev() {
+            let r = self.b.read(p.clone(), pty);
+            let id = self.b.uint(32, k as u64 + 1);
+            let eq = self.b.bin(BinOp::Eq, m.handle, id);
+            acc = self.b.mux(eq, r, acc);
+        }
+        acc
+    }
+
+    /// Write of a multi-candidate virtual interface member: `if (h == k + 1) place_k = v`.
+    fn vif_multi_write(&mut self, m: &VifMulti, val: ValueId, kind: WriteKind) {
+        for (k, (p, _)) in m.places.iter().enumerate() {
+            let (go, next) = (self.b.new_block(), self.b.new_block());
+            let id = self.b.uint(32, k as u64 + 1);
+            let eq = self.b.bin(BinOp::Eq, m.handle, id);
+            self.b.branch(eq, go, next);
+            self.b.switch_to(go);
+            self.b.write(p.clone(), val, kind);
+            self.b.jump(next);
+            self.b.switch_to(next);
+        }
     }
 
     /// `vif.member`. Departure from Verilator (a pointer to the interface instance): the handle
@@ -1017,6 +1109,18 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     self.unsup(sp, "unresolved name");
                     return self.poison(ty);
                 };
+                if self.default_mode
+                    && self.cx.info().var_of.contains_key(&sym.id())
+                    && sym.kind() != YK::Net
+                {
+                    return match sym.initializer() {
+                        Some(init) => {
+                            let v = self.expr(init);
+                            self.fit(v, ty)
+                        }
+                        None => self.poison(ty),
+                    };
+                }
                 match self.sym_place(sym, sp) {
                     Some((p, pty)) => self.b.read(p, pty),
                     None => self.poison(ty),
@@ -1164,6 +1268,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     return self.poison(ty);
                 };
                 if !(bt.canonical().is_struct() && bt.canonical().is_integral()) {
+                    if let Some(m) = self.vif_multi(e) {
+                        let v = self.vif_multi_read(&m);
+                        return self.fit(v, ty);
+                    }
                     return match self.place(e) {
                         Some((p, pty)) => {
                             self.set_loc(sp);
@@ -1750,7 +1858,19 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let (Some(&lhs), Some(&rhs)) = (ops.first(), ops.get(1)) else {
             return self.poison(ty);
         };
-        let Some((p, pty)) = self.place(lhs) else {
+        if e.assignment_op().is_none()
+            && let Some(v) = self.clockvar_drive(lhs, e.assignment_timing().is_some(), |s, t| {
+                let v = s.expr(rhs);
+                s.fit(v, t)
+            })
+        {
+            return v;
+        }
+        let multi = self.vif_multi(lhs);
+        let Some((p, pty)) = (match &multi {
+            Some(m) => Some(m.places[0].clone()),
+            None => self.place(lhs),
+        }) else {
             return self.poison(ty);
         };
         let compound = e.assignment_op().is_some();
@@ -1790,7 +1910,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 None => WriteKind::Blocking,
             }
         };
-        self.b.write(p, val, kind);
+        if let Some(m) = multi {
+            self.vif_multi_write(&m, val, kind);
+        } else {
+            self.b.write(p, val, kind);
+        }
         val
     }
 
@@ -1845,6 +1969,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.unsup(sp, "call");
             return self.poison(ty);
         };
+        if sub
+            .subroutine_flags()
+            .contains(sv_lang::MethodFlags::BUILT_IN)
+            && let Some(v) = self.std_call(e, sub, ty)
+        {
+            return v;
+        }
         let formals: Vec<Symbol<'d>> = sub.subroutine_arguments().collect();
         let mut actuals = e.operands();
         let mut recv = None;

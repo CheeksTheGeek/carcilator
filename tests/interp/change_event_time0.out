@@ -1,0 +1,9 @@
+[0] a=1
+[0] b or posedge clk2 b=0 clk2=0
+[2] i=6 start
+[3] i=6 end
+[3] a=0
+[4] posedge
+[5] b or posedge clk2 b=1 clk2=0
+[6] b or posedge clk2 b=1 clk2=1
+[7] ev

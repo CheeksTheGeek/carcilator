@@ -55,6 +55,8 @@ pub(crate) struct ClassTable {
     pub method: HashMap<SymbolId, Method>,
     /// Own methods by name (to recognise `super.f()`).
     pub own: HashMap<(ClassId, String), SymbolId>,
+    /// Built-in `std::mailbox` / `std::semaphore` specializations (see `stdclass.rs`).
+    pub std: HashMap<ClassId, crate::stdclass::StdInfo>,
     /// A class type was lowered for non-class code (class diagnostics count only then).
     pub used: AtomicBool,
 }
@@ -161,6 +163,40 @@ impl<'d> ClassSet<'d> {
         }
     }
 
+    /// Layout of a built-in `std::mailbox` / `std::semaphore` specialization.
+    fn std_layout(
+        &mut self,
+        out: &mut Design,
+        four: bool,
+        _cid: ClassId,
+        sym: SSym<'d>,
+    ) -> Option<crate::stdclass::StdInfo> {
+        use crate::stdclass::{StdInfo, StdKind};
+        let parent = sym.parent()?;
+        if parent.kind() != YK::Package || parent.name() != "std" {
+            return None;
+        }
+        let kind = match sym.name() {
+            "mailbox" => StdKind::Mailbox,
+            "semaphore" => StdKind::Semaphore,
+            "process" => StdKind::Process,
+            _ => return None,
+        };
+        let elem = if kind == StdKind::Mailbox {
+            let put = sym.members().find(|m| m.name() == "put")?;
+            let a = put.subroutine_arguments().next()?;
+            let t = a.declared_type().or_else(|| a.value_type())?;
+            self.declare_type(out, &t);
+            match lower_type(&mut out.types, &t, four, &self.table) {
+                Ok(t) => Some(t),
+                Err(_) => return None,
+            }
+        } else {
+            None
+        };
+        Some(StdInfo { kind, elem })
+    }
+
     fn define_one(&mut self, out: &mut Design, four: bool, cid: ClassId, sym: SSym<'d>) {
         let base = self.table.base[cid.index()];
         let first_field = base.map_or(0, |b| self.nfields[b.index()]);
@@ -216,6 +252,13 @@ impl<'d> ClassSet<'d> {
                 }
                 _ => {}
             }
+        }
+        if let Some(info) = self.std_layout(out, four, cid, sym) {
+            for (n, t) in info.fields(&mut out.types) {
+                fields.push((Symbol::new(n), t));
+                next_field += 1;
+            }
+            self.table.std.insert(cid, info);
         }
         self.nfields[cid.index()] = next_field;
         let mut vtable = base.map_or_else(Vec::new, |b| out.classes[b].vtable.clone());
@@ -318,6 +361,7 @@ pub(crate) fn build_class<'d>(
         scope_ids: std::collections::HashMap::new(),
         vif_pts: std::collections::HashMap::new(),
         waits: Vec::new(),
+        samp: Default::default(),
     };
     for (fi, ms) in ci.methods.iter().enumerate() {
         let mcx = MethodCx {
@@ -550,6 +594,20 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             .new_class_constructor_call()
             .map(|c| c.operands())
             .unwrap_or_default();
+        if let carc_ir::Type::Class(c) = self.b.types().get(ty).clone()
+            && self.cx.classes.std.contains_key(&c)
+        {
+            self.set_loc(e.source_range());
+            let obj = self.b.emit(
+                ty,
+                Op::New {
+                    ty,
+                    args: Vec::new(),
+                },
+            );
+            self.std_ctor(obj, ty, &args);
+            return obj;
+        }
         let mut vals = Vec::new();
         for a in args {
             vals.push(self.expr(a));

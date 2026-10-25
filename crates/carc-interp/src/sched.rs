@@ -116,7 +116,16 @@ impl<'d> Interp<'d> {
     pub(crate) fn store(&mut self, loc: &Loc, pty: PTy, v: Value, driver: Option<usize>) {
         let v = self.coerce_pty(pty, v);
         match &loc.root {
-            Root::Local(rc, i) => set_steps(&mut rc.borrow_mut()[*i], &loc.steps, v),
+            Root::Local(rc, i) => {
+                set_steps(&mut rc.borrow_mut()[*i], &loc.steps, v);
+                let h = self.heap_cell;
+                if !self.cells[h].waiters.is_empty() {
+                    let old = self.cells[h].value.clone();
+                    self.heap_ctr += 1;
+                    self.cells[h].value = Value::Bits(BitVec::from_u64(64, self.heap_ctr));
+                    self.notify(h, Some(old));
+                }
+            }
             Root::Cell(c) => self.store_cell(*c, &loc.steps, v, driver),
         }
     }
@@ -263,6 +272,8 @@ impl<'d> Interp<'d> {
         m.queued = true;
         if let Some(k) = m.sched_key {
             self.pending_static.insert(k, tid);
+        } else if m.observed {
+            self.regions.observed.push_back(Item::Run(tid, m.run_gen));
         } else if m.program {
             self.regions.reactive.push_back(Item::Run(tid, m.run_gen));
         } else {
@@ -309,8 +320,10 @@ impl<'d> Interp<'d> {
             let Some((loc, _)) = self.resolve(env, &t.place)? else {
                 continue;
             };
-            let Root::Cell(c) = loc.root else {
-                return Err("unsupported: event on a local variable".into());
+            let c = match loc.root {
+                Root::Cell(c) => c,
+                // A frame local or an object field: woken by any local store (`store`).
+                Root::Local(..) => self.heap_cell,
             };
             out.push(TermW {
                 cell: c,
@@ -477,11 +490,13 @@ impl<'d> Interp<'d> {
             return;
         }
         self.meta[tid].alive = false;
+        self.meta[tid].killed = true;
         self.meta[tid].epoch += 1;
         let kids = std::mem::take(&mut self.meta[tid].children);
         for k in kids {
             self.kill(k);
         }
+        self.proc_ended(tid);
         self.child_finished(tid);
     }
 
@@ -544,18 +559,44 @@ impl<'d> Interp<'d> {
         Ok(())
     }
 
+    /// A thread with a `process` object ended: bump the object's version so `await` re-checks.
+    fn proc_ended(&mut self, tid: usize) {
+        let Some(Value::Handle(Some(o))) = self.meta[tid].proc_obj.clone() else {
+            return;
+        };
+        let cur = match o.fields.borrow().get(1) {
+            Some(Value::Bits(b)) => b.to_i64(true).unwrap_or(0),
+            _ => return,
+        };
+        let loc = Loc {
+            root: Root::Local(o.fields.clone(), 1),
+            steps: vec![],
+        };
+        self.store(
+            &loc,
+            PTy::Raw(32, true),
+            Value::Bits(BitVec::from_i64(32, cur + 1)),
+            None,
+        );
+    }
+
     fn thread_done(&mut self, tid: usize) -> Res<()> {
         if self.meta[tid].group.is_some() {
             self.meta[tid].alive = false;
+            self.proc_ended(tid);
             self.child_finished(tid);
             return Ok(());
         }
         let Some(pi) = self.meta[tid].proc_info.clone() else {
             self.meta[tid].alive = false;
+            self.proc_ended(tid);
             return Ok(());
         };
         match pi.kind {
-            ProcKindX::Initial | ProcKindX::Final => self.meta[tid].alive = false,
+            ProcKindX::Initial | ProcKindX::Final => {
+                self.meta[tid].alive = false;
+                self.proc_ended(tid);
+            }
             ProcKindX::Always if self.finish.is_some() => self.meta[tid].alive = false,
             ProcKindX::Always => match pi.sens {
                 Some(ev) => self.arm_explicit(tid, &pi, ev)?,
@@ -1594,10 +1635,16 @@ impl<'d> Interp<'d> {
         self.init_vars()?;
         self.init_class_statics()?;
         self.init_user_nets()?;
+        self.collect_preponed();
+        self.run_preponed()?;
         self.spawn_all()?;
         loop {
             self.settle()?;
             self.postponed()?;
+            if !self.postponed_procs.is_empty() {
+                self.run_postponed_procs()?;
+                self.settle()?;
+            }
             if self.finish.is_some() {
                 break;
             }
@@ -1608,10 +1655,13 @@ impl<'d> Interp<'d> {
             self.ctx.time = t;
             self.activations = 0;
             self.steps = 0;
+            self.run_preponed()?;
             for it in items {
                 match it {
                     Item::Run(tid, g) => {
-                        if self.meta[tid].program {
+                        if self.meta[tid].observed {
+                            self.regions.observed.push_back(Item::Run(tid, g));
+                        } else if self.meta[tid].program {
                             self.regions.reactive.push_back(Item::Run(tid, g));
                         } else {
                             self.regions.active.push_back(Item::Run(tid, g));
@@ -1622,6 +1672,41 @@ impl<'d> Interp<'d> {
             }
         }
         self.run_finals()
+    }
+
+    /// Gather the `Preponed` processes of every instance; `spawn_all` skips them.
+    fn collect_preponed(&mut self) {
+        let d = self.d;
+        for (iid, inst) in d.insts.iter_enumerated() {
+            let def = &d.defs[inst.def];
+            for p in def.procs.iter() {
+                if p.kind == ProcKind::Preponed {
+                    self.preponed.push((iid, inst.def, &def.bodies[p.body]));
+                }
+                if p.kind == ProcKind::Postponed {
+                    self.postponed_procs
+                        .push((iid, inst.def, &def.bodies[p.body]));
+                }
+            }
+        }
+    }
+
+    /// The Postponed-region processes (clocking-block output skew), after `$strobe`/`$monitor`.
+    fn run_postponed_procs(&mut self) -> Res<()> {
+        for k in 0..self.postponed_procs.len() {
+            let (inst, def, body) = self.postponed_procs[k];
+            self.run_sync(Owner::Def(def), inst, body)?;
+        }
+        Ok(())
+    }
+
+    /// The Preponed region (LRM 4.4.2.1): sample before the time step's first event.
+    fn run_preponed(&mut self) -> Res<()> {
+        for k in 0..self.preponed.len() {
+            let (inst, def, body) = self.preponed[k];
+            self.run_sync(Owner::Def(def), inst, body)?;
+        }
+        Ok(())
     }
 
     fn init_class_statics(&mut self) -> Res<()> {
@@ -1673,6 +1758,9 @@ impl<'d> Interp<'d> {
                 let def = &d.defs[inst.def];
                 let program = def.kind == DefKind::Program;
                 for (pid, p) in def.procs.iter_enumerated() {
+                    if matches!(p.kind, ProcKind::Preponed | ProcKind::Postponed) {
+                        continue;
+                    }
                     if (pass == 0)
                         != (p.kind == ProcKind::ContAssign && reads_nothing(&def.bodies[p.body]))
                     {
@@ -1704,6 +1792,7 @@ impl<'d> Interp<'d> {
                     {
                         self.strengths.insert(dr, *ds);
                     }
+                    self.next_observed = p.kind == ProcKind::Observed;
                     self.spawn(
                         iid,
                         inst.def,
@@ -1711,7 +1800,7 @@ impl<'d> Interp<'d> {
                         kind,
                         sens,
                         excl,
-                        program,
+                        program || p.kind == ProcKind::Reactive,
                         driver,
                         Some((iid, pid.index())),
                     )?;
@@ -1750,7 +1839,31 @@ impl<'d> Interp<'d> {
                 self.run_static_one()?;
             }
         }
+        // After every other process was queued, so they see what the `initial` blocks wrote.
+        for tid in std::mem::take(&mut self.time0_fire) {
+            self.wake(tid);
+        }
         Ok(())
+    }
+
+    /// Whether `always @(ev) body` runs once at time 0 (divergences.md, "Value-change event
+    /// controls at time 0"): the event list has a plain value-change term and the body never
+    /// suspends. `V3SenExprBuilder.h:createTerm` reports `ET_CHANGED`/`ET_HYBRID` terms as firing at
+    /// initialization (`V3SchedTrigger.cpp:693-705` sets the trigger bit once); a body with
+    /// timing is a coroutine whose entry wait is not that trigger.
+    fn fires_at_time0(&self, def: DefId, body: &Body, ev: &EventExpr) -> bool {
+        if !ev.terms.iter().any(|t| t.edge == Edge::Change) || body.may_suspend() {
+            return false;
+        }
+        let d = self.d;
+        !body.values.iter().any(|vd| match &vd.op {
+            Op::Call { callee, .. } => match callee {
+                Callee::Func(f) => d.defs[def].funcs[*f].kind == FuncKind::Task,
+                Callee::Pkg(p, f) => d.packages[*p].funcs[*f].kind == FuncKind::Task,
+                _ => true,
+            },
+            _ => false,
+        })
     }
 
     fn fresh_driver(&mut self) -> usize {
@@ -1790,9 +1903,11 @@ impl<'d> Interp<'d> {
             implicit_cells,
         };
         let sched_key = self.static_key(def, key);
+        let observed = std::mem::take(&mut self.next_observed);
         let tid = self.new_thread(Meta {
             alive: true,
             program,
+            observed,
             driver,
             proc_info: Some(pi.clone()),
             proc_key: key,
@@ -1804,6 +1919,9 @@ impl<'d> Interp<'d> {
                 self.meta[tid].alive = false;
                 self.finals.push(tid);
                 self.meta[tid].proc_info = Some(pi);
+            }
+            (ProcKindX::Always, Some(ev)) if self.fires_at_time0(def, body, ev) => {
+                self.time0_fire.push(tid);
             }
             (ProcKindX::Always, Some(ev)) => self.arm_explicit(tid, &pi, ev)?,
             _ => self.wake(tid),
@@ -1840,6 +1958,8 @@ impl<'d> Interp<'d> {
                 for it in q {
                     self.exec_item(it)?;
                 }
+            } else if let Some(it) = self.regions.observed.pop_front() {
+                self.exec_item(it)?;
             } else if let Some(it) = self.regions.reactive.pop_front() {
                 self.exec_item(it)?;
             } else if !self.regions.re_inactive.is_empty() {

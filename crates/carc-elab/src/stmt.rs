@@ -217,6 +217,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             SK::ProceduralAssign => self.proc_assign(s),
             SK::ProceduralDeassign => self.proc_deassign(s),
             SK::ImmediateAssertion => self.immediate_assert(s),
+            SK::ConcurrentAssertion => self.concurrent_assert(s),
             k => self.unsup(s.source_range(), &format!("{k:?} statement")),
         }
     }
@@ -433,6 +434,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.set_loc(sp);
                 self.b.wait(ev, resume);
                 self.b.switch_to(resume);
+            }
+            TK::CycleDelay => {
+                if !self.cycle_delay(tc, sp) {
+                    return;
+                }
             }
             _ => {
                 self.unsup(sp, "this timing control");

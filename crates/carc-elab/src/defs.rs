@@ -19,11 +19,39 @@ use sv_lang_kinds::SymbolKind as YK;
 
 /// An ordered item of a definition body that becomes a process.
 #[derive(Clone, Copy)]
+#[allow(clippy::enum_variant_names)]
 pub(crate) enum Item<'d> {
     Cont(SSym<'d>),
     Proc(SSym<'d>),
     /// `wire w = expr;`
     NetInit(SSym<'d>, VarId),
+    /// The event variable of clocking block `.0`, fired in the Observed region.
+    ClockEvent(usize),
+    /// Item `.1` of clocking block `.0`: the input sampling or output drive process.
+    ClockItem(usize, usize),
+    /// The drive process of output or inout item `.1` of clocking block `.0`.
+    ClockDrive(usize, usize),
+}
+
+/// A clocking block of a definition (`clocking.rs`).
+pub(crate) struct ClockInfo<'d> {
+    pub sym: SSym<'d>,
+    /// `event` variable: `@(cb)` and the `triggered` test of output drives.
+    pub event: VarId,
+    pub items: Vec<ClockItemInfo<'d>>,
+    pub default: bool,
+}
+
+/// One clockvar of a clocking block.
+pub(crate) struct ClockItemInfo<'d> {
+    pub sym: SSym<'d>,
+    pub dir: sv_lang::ArgumentDirection,
+    /// Sampled value (input, inout) or the value being driven (output).
+    pub var: VarId,
+    /// Drive side of an `inout` clockvar (the sampled side is `var`).
+    pub out_var: Option<VarId>,
+    /// Flag set by a drive, cleared when the drive takes effect.
+    pub driven: Option<VarId>,
 }
 
 pub(crate) struct ChildInfo<'d> {
@@ -103,6 +131,9 @@ pub(crate) struct DefInfo<'d> {
     pub time_exp: i8,
     /// Variable by its name with generate prefix.
     pub var_by_name: HashMap<String, VarId>,
+    pub clocking: Vec<ClockInfo<'d>>,
+    /// Clockvar symbol to `(clocking block, item)`.
+    pub clk_item_of: HashMap<SymbolId, (usize, usize)>,
 }
 
 /// Package-scope variables and subroutines (packages and `$unit`), by slang symbol.
@@ -467,6 +498,8 @@ impl<'d> P1<'d> {
                     iface_var_of: HashMap::new(),
                     time_exp: TimeUnit::PS.0,
                     var_by_name: HashMap::new(),
+                    clocking: Vec::new(),
+                    clk_item_of: HashMap::new(),
                 });
                 (i, true)
             }
@@ -621,6 +654,7 @@ impl<'d> P1<'d> {
                     self.classes.declare(&mut self.out, *m);
                 }
                 YK::InterfacePort => self.add_iface_port(di, *m),
+                YK::ClockingBlock => self.add_clocking(di, *m, &name),
                 YK::ContinuousAssign => self.infos[di].items.push(Item::Cont(*m)),
                 YK::ProceduralBlock => self.infos[di].items.push(Item::Proc(*m)),
                 YK::Instance
@@ -652,6 +686,89 @@ impl<'d> P1<'d> {
         // Funcs need placeholders so FuncIds are valid before the bodies exist; the worker pushes
         // the real ones in the same order.
         let _ = port_order;
+    }
+}
+
+impl<'d> P1<'d> {
+    /// Variables and processes of clocking block `cb` (IEEE 1800-2023 14): the event, and per
+    /// clockvar its sampled or driven variable and a drive flag.
+    fn add_clocking(&mut self, di: usize, cb: SSym<'d>, name: &str) {
+        let did: DefId = carc_ir::id(di);
+        let ev_ty = self.out.types.event();
+        let new_var = |p: &mut Self, nm: String, ty: TypeId, sym: Option<SSym<'d>>| {
+            let v = p.out.defs[did].vars.push(Var {
+                name: Symbol::new(&nm),
+                ty,
+                kind: VarKind::Variable {
+                    lifetime: Lifetime::Static,
+                },
+                init: None,
+                attrs: VarAttrs::default(),
+                loc: SrcLoc::NONE,
+            });
+            let info = &mut p.infos[di];
+            info.var_ty.push(ty);
+            info.var_syms.push(sym);
+            info.var_by_name.insert(nm, v);
+            v
+        };
+        let event = new_var(self, name.to_string(), ev_ty, None);
+        let bit = self.out.types.bits(1, false, false);
+        let mut items = Vec::new();
+        for m in cb.members() {
+            if m.kind() != YK::ClockVar {
+                continue;
+            }
+            let Some(ty) = self.type_of(m, "clockvar", false) else {
+                continue;
+            };
+            let dir = m.clock_var_direction();
+            let nm = format!("{name}.{}", m.name());
+            let var = new_var(self, nm.clone(), ty, None);
+            let out = matches!(dir, sv_lang::ArgumentDirection::Out);
+            let inout = matches!(dir, sv_lang::ArgumentDirection::InOut);
+            let out_var = inout.then(|| new_var(self, format!("{nm}.drive"), ty, None));
+            let driven = (out || inout).then(|| new_var(self, format!("{nm}.driven"), bit, None));
+            self.infos[di].var_of.insert(m.id(), var);
+            items.push(ClockItemInfo {
+                sym: m,
+                dir,
+                var,
+                out_var,
+                driven,
+            });
+        }
+        let ci = self.infos[di].clocking.len();
+        for (k, it) in items.iter().enumerate() {
+            self.infos[di].clk_item_of.insert(it.sym.id(), (ci, k));
+        }
+        let n = items.len();
+        let default = self.is_default_clocking(cb);
+        self.infos[di].clocking.push(ClockInfo {
+            sym: cb,
+            event,
+            items,
+            default,
+        });
+        self.infos[di].items.push(Item::ClockEvent(ci));
+        for k in 0..n {
+            let dir = self.infos[di].clocking[ci].items[k].dir;
+            if !matches!(dir, sv_lang::ArgumentDirection::Out) {
+                self.infos[di].items.push(Item::ClockItem(ci, k));
+            }
+            if !matches!(dir, sv_lang::ArgumentDirection::In) {
+                self.infos[di].items.push(Item::ClockDrive(ci, k));
+            }
+        }
+    }
+
+    /// Whether the clocking block was declared `default clocking`.
+    fn is_default_clocking(&self, cb: SSym<'d>) -> bool {
+        for t in &self.trees {
+            let Some(n) = cb.syntax(t) else { continue };
+            return n.first_token().is_some_and(|f| f.text() == "default");
+        }
+        false
     }
 }
 
@@ -1161,7 +1278,10 @@ fn build_def<'d>(
         waits: Vec::new(),
         scope_ids: std::collections::HashMap::new(),
         vif_pts: std::collections::HashMap::new(),
+        samp: Default::default(),
     };
+    cx.samp.enabled = true;
+    cx.samp.base = def.vars.len();
     // Functions first (ids were assigned in phase 1).
     for &fs in &info.func_syms {
         let (func, body) = lower_func(&mut cx, &mut types, fs, None);
@@ -1206,6 +1326,7 @@ fn build_def<'d>(
     for (ci, child) in info.children.iter().enumerate() {
         conns.push(lower_conns(&mut cx, &mut types, &mut def, ci, child));
     }
+    crate::sampled::finish_samples(&mut cx, &mut types, &mut def);
     finish_waits(&mut cx, &mut types, &mut def.bodies);
     DefOut {
         def,
@@ -1315,6 +1436,7 @@ fn build_pkg<'d>(
         scope_ids: std::collections::HashMap::new(),
         vif_pts: std::collections::HashMap::new(),
         waits: Vec::new(),
+        samp: Default::default(),
     };
     let mut func_msgs = Vec::new();
     for &fs in &pi.funcs {
@@ -1508,6 +1630,9 @@ fn lower_item<'d>(
             (ProcKind::ContAssign, Sensitivity::Implicit, lw.b.finish())
         }
         Item::Proc(s) => lower_proc(cx, types, s),
+        Item::ClockEvent(ci) => crate::clocking::lower_clock_event(cx, types, ci),
+        Item::ClockItem(ci, k) => crate::clocking::lower_clock_input(cx, types, ci, k),
+        Item::ClockDrive(ci, k) => crate::clocking::lower_clock_drive(cx, types, ci, k),
     }
 }
 
@@ -1541,8 +1666,17 @@ fn lower_proc<'d>(
         ProcKind::Always | ProcKind::AlwaysFF | ProcKind::AlwaysLatch
     ) && let Some((ev, inner)) = lw.leading_event(st)
     {
+        if let Sensitivity::Explicit(e) = &ev {
+            lw.clock = Some(e.clone());
+        }
         sens = ev;
         st = inner;
+    }
+    if st.kind() == sv_lang_kinds::StatementKind::ConcurrentAssertion
+        && let Some(ev) = lw.assertion_clock(st)
+    {
+        lw.clock = Some(ev.clone());
+        sens = Sensitivity::Explicit(ev);
     }
     lw.stmt(st);
     if !lw.terminated {

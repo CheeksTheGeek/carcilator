@@ -354,6 +354,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 }
                 self.sys_emit(void, SysFn::Ignored(name.clone()), vec![])
             }
+            "$sampled" | "$past" | "$rose" | "$fell" | "$stable" | "$changed" => {
+                self.sampled_call(&name, e, ty)
+            }
             "triggered" => match args.first().and_then(|r| self.place(*r)) {
                 Some((p, _)) => self.b.emit(ty, Op::Triggered(p)),
                 None => self.poison(ty),

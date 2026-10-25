@@ -15,6 +15,7 @@
 pub mod context;
 pub mod eval_loop;
 pub mod fmt;
+pub mod model;
 pub mod ops;
 pub mod rand;
 pub mod timing;
@@ -23,5 +24,6 @@ pub mod trigger;
 pub use context::{Context, FatalAction, FileLine, Sink, TimeFormat};
 pub use eval_loop::{Model, Region, eval_step};
 pub use fmt::{Arg, FmtSpec};
+pub use model::{ContextRef, PortAccess, PortDir, PortInfo, VerilatedModel};
 pub use rand::VlRng;
 pub use trigger::TriggerVec;

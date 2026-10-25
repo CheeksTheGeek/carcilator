@@ -9,3 +9,5 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+carcilator-trace.workspace = true
+libc = "0.2"

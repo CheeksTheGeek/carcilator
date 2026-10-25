@@ -126,6 +126,10 @@ dependencies = [
 [[package]]
 name = "carcilator-rt"
 version = "0.1.0"
+dependencies = [
+ "carcilator-trace",
+ "libc",
+]
 
 [[package]]
 name = "carcilator-trace"

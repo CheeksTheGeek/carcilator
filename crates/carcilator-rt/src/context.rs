@@ -116,6 +116,10 @@ pub struct Context {
     pub fatal_action: FatalAction,
     /// Output sink.
     pub out: Sink,
+    /// `VerilatedContext::threads()` (number of eval threads, default 1).
+    pub threads: u32,
+    /// `traceEverOn`: a model may be traced.
+    pub trace_ever_on: bool,
     pub(crate) rand_seed: i32,
     pub(crate) rng: VlRng,
     pub(crate) rng_valid: bool,
@@ -150,6 +154,8 @@ impl Context {
             command_args: Vec::new(),
             fatal_action: FatalAction::Exit,
             out: Sink::Stdout,
+            threads: 1,
+            trace_ever_on: false,
             rand_seed: 1,
             rng: VlRng::new(0),
             rng_valid: false,

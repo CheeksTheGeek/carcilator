@@ -123,6 +123,7 @@ fn clobbers_storage(op: &Op) -> bool {
         | Op::Agg { .. }
         | Op::Call { .. }
         | Op::Dpi(..)
+        | Op::DpiCall { .. }
         | Op::New { .. }
         | Op::Trigger(_)
         | Op::NbTrigger(_) => true,

@@ -160,7 +160,7 @@ pub fn for_each_place(body: &Body, f: &mut impl FnMut(&Place)) {
             Op::Read(p) | Op::Trigger(p) | Op::NbTrigger(p) | Op::Triggered(p) => f(p),
             Op::Write { place, .. } => f(place),
             Op::Agg { target, .. } => f(target),
-            Op::Call { args, .. } | Op::SysCall(_, args) => {
+            Op::Call { args, .. } | Op::SysCall(_, args) | Op::DpiCall { args, .. } => {
                 for a in args {
                     if let Arg::Place(p) = a {
                         f(p);
@@ -665,6 +665,20 @@ pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footp
             Op::Dpi(..) => {
                 fp.flags.dpi = true;
                 fp.flags.side_effects = true;
+            }
+            Op::DpiCall { args, .. } => {
+                // C code may touch anything through exports: opaque. The by-pointer arguments
+                // are conservatively both read and written.
+                fp.flags.dpi = true;
+                fp.flags.side_effects = true;
+                fp.flags.opaque_calls = true;
+                for a in args {
+                    if let Arg::Place(p) = a {
+                        sc.place_into(p, &mut bufs.writes_b);
+                        sc.place_into(p, &mut bufs.reads_direct);
+                        sc.place_into(p, &mut bufs.reads_trig);
+                    }
+                }
             }
             Op::New { .. } => fp.flags.side_effects = true,
             Op::SysCall(f, args) => {

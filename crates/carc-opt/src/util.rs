@@ -34,7 +34,7 @@ pub fn op_places<'a>(op: &'a Op, f: &mut impl FnMut(&'a Place)) {
         Op::Read(p) | Op::Trigger(p) | Op::NbTrigger(p) | Op::Triggered(p) => f(p),
         Op::Write { place, .. } => f(place),
         Op::Agg { target, .. } => f(target),
-        Op::Call { args, .. } | Op::SysCall(_, args) => {
+        Op::Call { args, .. } | Op::SysCall(_, args) | Op::DpiCall { args, .. } => {
             for a in args {
                 if let Arg::Place(p) = a {
                     f(p)

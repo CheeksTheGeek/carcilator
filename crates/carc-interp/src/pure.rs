@@ -267,6 +267,10 @@ impl Env<'_> {
             Op::BitsToReal(a) => Value::Real(f64::from_bits(self.vbits(*a)?.low_u64())),
             Op::RealToBits(a) => Value::u(64, self.vals[a.index()].real()?.to_bits()),
             Op::Str(op, args) => self.eval_str(ty, *op, args)?,
+            Op::HandleEq { a, b, ne } => {
+                let same = self.vals[a.index()] == self.vals[b.index()];
+                Value::Bits(BitVec::from_u64(1, u64::from(same != *ne)))
+            }
             other => return Err(format!("not a pure op: {other:?}")),
         })
     }
@@ -347,6 +351,51 @@ impl Env<'_> {
                 } else {
                     0
                 })
+            }
+            StrOp::Putc => {
+                let mut x = s(0);
+                let (i, c) = (int(1), int(2) as u8);
+                if i >= 0 && (i as usize) < x.len() && c != 0 {
+                    x[i as usize] = c;
+                }
+                Value::Str(x)
+            }
+            StrOp::Itoa => {
+                let b = self.vbits(args[0])?;
+                let signed = self.vinfo(args[0]).signed;
+                Value::Str(match b.to_i64(signed) {
+                    Some(v) => v.to_string().into_bytes(),
+                    None => b"0".to_vec(),
+                })
+            }
+            StrOp::Hextoa | StrOp::Octtoa | StrOp::Bintoa => {
+                let b = self.vbits(args[0])?;
+                let k = match op {
+                    StrOp::Hextoa => 4,
+                    StrOp::Octtoa => 3,
+                    _ => 1,
+                };
+                let mut digits = Vec::new();
+                let mut lsb = 0;
+                while lsb < b.width() {
+                    let d = b.sel(i64::from(lsb), k).low_u64();
+                    digits.push(char::from_digit(d as u32, 16).unwrap_or('0') as u8);
+                    lsb += k;
+                }
+                while digits.len() > 1 && digits.last() == Some(&b'0') {
+                    digits.pop();
+                }
+                digits.reverse();
+                Value::Str(digits)
+            }
+            StrOp::Realtoa => {
+                // `%g` does not read any `$timeformat` state, so a fresh context is equivalent.
+                let r = self.vals[args[0].index()].real()?;
+                Value::Str(carcilator_rt::fmt::format(
+                    &carcilator_rt::context::Context::new(),
+                    &carcilator_rt::fmt::FmtSpec::new(b"%g"),
+                    &[carcilator_rt::fmt::Arg::Real(r)],
+                ))
             }
             StrOp::FromBits => Value::Str(bits_to_string(self.vbits(args[0])?)),
             StrOp::ToBits => {

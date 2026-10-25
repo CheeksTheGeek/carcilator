@@ -40,6 +40,10 @@ pub enum ExitStatus {
 pub(crate) struct NetInfo {
     pub resolution: Resolution,
     pub drivers: Vec<(usize, BitVec)>,
+    /// Drivers of a user-defined nettype, of any data type (`Resolution::User`).
+    pub user: Vec<(usize, Value)>,
+    /// Where a user resolution function is looked up and run (set once the instance is known).
+    pub home: Option<(Owner, InstId)>,
 }
 
 pub(crate) struct Cell {
@@ -55,6 +59,7 @@ pub(crate) struct Cell {
 pub(crate) enum Owner {
     Def(DefId),
     Pkg(PkgId),
+    Class(ClassId),
 }
 
 /// Static type of a resolved place.
@@ -100,7 +105,7 @@ impl<'d> Frame<'d> {
             inst: self.inst,
             pkg: match self.owner {
                 Owner::Pkg(p) => Some(p),
-                Owner::Def(_) => None,
+                Owner::Def(_) | Owner::Class(_) => None,
             },
             locals: &self.locals,
         }
@@ -207,10 +212,17 @@ pub struct Interp<'d> {
     pub(crate) timeq: BTreeMap<u64, Vec<Item>>,
     pub(crate) strobes: Vec<Postponed<'d>>,
     pub(crate) monitor: Option<Postponed<'d>>,
+    pub(crate) dpi: Option<Box<dyn crate::dpi::DpiHost + 'd>>,
+    /// `$monitoroff` in effect.
+    pub(crate) monitor_off: bool,
     pub(crate) files: HashMap<u32, std::fs::File>,
     pub(crate) next_fd: u32,
     pub(crate) statics: HashMap<(usize, usize, usize), Locals>,
+    /// Static properties of each class.
+    pub(crate) class_statics: Vec<Locals>,
     pub(crate) next_driver: usize,
+    /// Non-default drive strengths by driver id (LRM 28.11); empty in strength-free designs.
+    pub(crate) strengths: HashMap<usize, DriveStrength>,
     pub(crate) finish: Option<ExitStatus>,
     pub(crate) activations: u64,
     pub(crate) finals: Vec<usize>,
@@ -236,10 +248,14 @@ impl<'d> Interp<'d> {
             timeq: BTreeMap::new(),
             strobes: Vec::new(),
             monitor: None,
+            dpi: None,
+            monitor_off: false,
             files: HashMap::new(),
             next_fd: 3,
             statics: HashMap::new(),
+            class_statics: Vec::new(),
             next_driver: 0,
+            strengths: HashMap::new(),
             finish: None,
             activations: 0,
             finals: Vec::new(),
@@ -253,6 +269,18 @@ impl<'d> Interp<'d> {
         let t = &self.d.types;
         let (value, net) = match &v.kind {
             VarKind::Param { value } => (coerce(t, v.ty, from_const(value)), None),
+            VarKind::Net {
+                resolution: Resolution::User(f),
+                ..
+            } => (
+                default_value(t, v.ty, xi),
+                Some(NetInfo {
+                    resolution: Resolution::User(*f),
+                    drivers: Vec::new(),
+                    user: Vec::new(),
+                    home: None,
+                }),
+            ),
             VarKind::Net { resolution, .. } if t.is_bits(v.ty) => {
                 let w = t.bits_info(v.ty).map_or(1, |i| i.width);
                 let z = if t.bits_info(v.ty).is_some_and(|i| i.four_state) {
@@ -270,6 +298,8 @@ impl<'d> Interp<'d> {
                     Some(NetInfo {
                         resolution: *resolution,
                         drivers: Vec::new(),
+                        user: Vec::new(),
+                        home: None,
                     }),
                 )
             }
@@ -277,6 +307,8 @@ impl<'d> Interp<'d> {
                 let net = Some(NetInfo {
                     resolution: Resolution::Wire,
                     drivers: Vec::new(),
+                    user: Vec::new(),
+                    home: None,
                 });
                 (default_value(t, v.ty, xi), net)
             }
@@ -293,15 +325,35 @@ impl<'d> Interp<'d> {
         self.cells.len() - 1
     }
 
+    fn set_net_homes(&mut self, cells: &[usize], home: (Owner, Option<InstId>)) {
+        let Some(inst) = home.1 else { return };
+        for &c in cells {
+            if let Some(n) = self.cells[c].net.as_mut() {
+                n.home = Some((home.0, inst));
+            }
+        }
+    }
+
     fn build_cells(&mut self) {
         let d = self.d;
-        for p in d.packages.iter() {
+        for c in d.classes.iter() {
+            let vals = c
+                .statics
+                .iter()
+                .map(|(_, t)| default_value(&d.types, *t, self.opts.x_initial))
+                .collect();
+            self.class_statics.push(Rc::new(RefCell::new(vals)));
+        }
+        for (pid, p) in d.packages.iter_enumerated() {
             let ids: Vec<usize> = p.vars.iter().map(|v| self.new_cell(v)).collect();
+            let home = (Owner::Pkg(pid), d.tops.first().copied());
+            self.set_net_homes(&ids, home);
             self.pkg_cells.push(ids);
         }
-        for inst in d.insts.iter() {
+        for (iid, inst) in d.insts.iter_enumerated() {
             let def = &d.defs[inst.def];
             let ids: Vec<usize> = def.vars.iter().map(|v| self.new_cell(v)).collect();
+            self.set_net_homes(&ids, (Owner::Def(inst.def), Some(iid)));
             self.inst_cells.push(ids);
         }
         for (iid, inst) in d.insts.iter_enumerated() {
@@ -355,7 +407,7 @@ impl<'d> Interp<'d> {
     }
 
     fn push_bits(steps: &mut Vec<Step>, lsb: i64, w: u32) {
-        if let Some(Step::Bits(l0, _)) = steps.last().copied() {
+        if let Some(Step::Bits(l0, _)) = steps.last().cloned() {
             steps.pop();
             steps.push(Step::Bits(l0 + lsb, w));
         } else {
@@ -406,12 +458,70 @@ impl<'d> Interp<'d> {
                 let c = self.pkg_cells[pk.index()][v.index()];
                 Some((root_cell(c), PTy::T(self.d.packages[*pk].vars[*v].ty)))
             }
-            Place::ClassField(..) => return Err("unsupported: class fields".into()),
+            Place::ClassField(h, f) => {
+                let Value::Handle(o) = &env.vals[h.index()] else {
+                    return Err(format!(
+                        "class field of a non-handle {:?}",
+                        env.vals[h.index()]
+                    ));
+                };
+                let Some(o) = o else {
+                    return Err("null object dereference".into());
+                };
+                let Type::Class(c) = types.get(env.body.values[*h].ty) else {
+                    return Err("class field of a non-class value".into());
+                };
+                let ty = self
+                    .d
+                    .class_fields(*c)
+                    .get(f.index())
+                    .map(|x| x.1)
+                    .ok_or_else(|| format!("class {c} has no field {f}"))?;
+                Some((
+                    Loc {
+                        root: Root::Local(o.fields.clone(), f.index()),
+                        steps: vec![],
+                    },
+                    PTy::T(ty),
+                ))
+            }
+            Place::ClassStatic(c, i) => {
+                let ty = self.d.classes[*c].statics[*i as usize].1;
+                Some((
+                    Loc {
+                        root: Root::Local(self.class_statics[c.index()].clone(), *i as usize),
+                        steps: vec![],
+                    },
+                    PTy::T(ty),
+                ))
+            }
             Place::Concat(_) => return Err("concatenation place used as a single location".into()),
             Place::Index(b, i) => {
                 let Some((mut loc, pty)) = self.resolve(env, b)? else {
                     return Ok(None);
                 };
+                if let PTy::T(t) = pty {
+                    #[allow(clippy::collapsible_if)]
+                    if let Type::Assoc { elem, key } = types.get(t) {
+                        let kv = match (&env.vals[i.index()], key) {
+                            (Value::Bits(b), _) if b.has_unknown() => return Ok(None),
+                            (Value::Bits(b), Some(kt)) => {
+                                coerce(types, *kt, Value::Bits(b.clone()))
+                            }
+                            (v, _) => v.clone(),
+                        };
+                        let signed = key
+                            .and_then(|k| types.bits_info(k))
+                            .is_some_and(|i| i.signed);
+                        let default = default_value(types, *elem, self.opts.x_initial);
+                        loc.steps.push(Step::Key {
+                            key: Rc::new(kv),
+                            signed,
+                            default: Rc::new(default),
+                        });
+                        return Ok(Some((loc, PTy::T(*elem))));
+                    }
+                }
                 let Some(idx) = self.index_value(env, *i)? else {
                     return Ok(None);
                 };
@@ -421,6 +531,19 @@ impl<'d> Interp<'d> {
                         Some((loc, PTy::Raw(1, f)))
                     }
                     PTy::T(t) => match types.get(t) {
+                        Type::Queue { elem, .. } | Type::Dynamic { elem } => {
+                            if idx < 0 {
+                                None
+                            } else {
+                                let q = matches!(types.get(t), Type::Queue { .. });
+                                loc.steps.push(if q {
+                                    Step::QElem(idx as usize)
+                                } else {
+                                    Step::Elem(idx as usize)
+                                });
+                                Some((loc, PTy::T(*elem)))
+                            }
+                        }
                         Type::Unpacked { elem, range } => match range.position(idx) {
                             Some(pos) => {
                                 loc.steps.push(Step::Elem(pos as usize));
@@ -533,6 +656,19 @@ impl<'d> Interp<'d> {
         let ty = vd.ty;
         match &vd.op {
             Op::Read(p) => self.read_place(env, p, ty),
+            Op::InstanceOf(a, c) => {
+                let hit = match &env.vals[a.index()] {
+                    Value::Handle(Some(o)) => self.d.class_derives(o.class, *c),
+                    _ => false,
+                };
+                Ok(Value::Bits(BitVec::from_u64(1, u64::from(hit))))
+            }
+            Op::DownCast(a, c) => Ok(match &env.vals[a.index()] {
+                Value::Handle(Some(o)) if self.d.class_derives(o.class, *c) => {
+                    env.vals[a.index()].clone()
+                }
+                _ => Value::Handle(None),
+            }),
             Op::Triggered(p) => Ok(match self.resolve(env, p)? {
                 Some((loc, _)) => match self.get_loc(&loc) {
                     Value::Event { count, time } => {

@@ -164,14 +164,15 @@ Out-of-range index semantics (reads give X/0; writes are dropped) are part of `I
 - **Real and string:**
   - real arithmetic, comparisons and math functions;
   - conversions `IntToReal RealToInt BitsToReal RealToBits`;
-  - string ops (`len`, `substr`, compare, concat, `toupper`, `atoi`, ...).
-- **Aggregates:** element/size/method intrinsics for queues, dynamic arrays and associative arrays;
-  `New` (class or array).
+  - string ops (`len`, `substr`, compare, concat, `toupper`, `atoi`, `getc`, and the mutators `putc`, `itoa`, `hextoa`, `octtoa`, `bintoa`, `realtoa` which are value-returning: elaboration assigns the result back to the string).
+- **Aggregates:** `Agg{op, target, args, with}` for queues, dynamic arrays, associative arrays and
+  (for the array manipulation methods) fixed arrays; `Build` for queue/dynamic literals and
+  concatenations; `New` (class or array). Details in section 9, "Containers".
 - **Calls:**
   - `Call(FuncId | PkgFunc | Method, args)`;
   - `SysCall(SysFn, args)`. `SysFn` is a closed enum: `$display` family (with a pre-parsed format),
     `$time`, `$random`, `$urandom`, `$readmem*`, `$fopen`, `$fwrite`, `$finish`, `$stop`, `$clog2`, ...;
-  - `Dpi(ImportId, args)`.
+  - `Dpi(ImportId, args)` (input-only imports) and `DpiCall { import, args: Vec<Arg> }` (any import; `output`/`inout` arguments are `Arg::Place`).
 - **Events:** `Trigger(event place)` and `NbTrigger`.
 - **Assertions:** `AssertImmediate { kind, cond, pass: BlockId, fail: BlockId }`. Concurrent assertions
   are lowered by `carc-elab` into processes (sampled values plus a state machine), as their own phase.
@@ -265,8 +266,7 @@ The binding traps (bindings guide T1–T13) apply. In particular:
   The lowering affects non-blocking-assignment atomicity.
 - How interfaces and modports map: keep them as Definitions with alias bindings (current proposal), or
   flatten them into the parent.
-- Classes: dynamic dispatch representation (vtables in the runtime, or match on class id) and the
-  garbage-collection or reference-counting policy (Verilator uses reference counting).
+- Classes: dispatch representation and memory policy are **decided**, see section 9, "Classes".
 - Constraint and randomize representation: a separate `Constraint` IR attached to classes.
 
 ## 9. Implementation notes: where `carc-ir` differs from the draft above (2026-10-25)
@@ -303,6 +303,66 @@ above, with reasons.
   `Const` ops evaluated. An event place whose index depends on a non-constant value is an error.
 - **`Alias` target paths** are relative to the *binding instance's parent*, like `Connect`.
 - **`Var.init` bodies** return the initial value (`Return(Some(v))`) and run once before time 0.
-- **Interpreter limits.** Unsupported (reported as `ExitStatus::Error`): classes, queues, dynamic and
-  associative arrays (`Agg`, `New`), DPI calls, user-defined nettypes (resolved like `wire`), drive
-  strengths, class methods. Observed-region assertion evaluation is inline, not deferred.
+- **Classes (decision, 2026-10-25).** The §8 questions are settled as follows.
+  - *Representation.* A parameterized class is an elaborated specialization: one `Class` per
+    specialization, with no generics in CIR. `Class::fields` are the class's own instance fields; a
+    `FieldId` indexes the flattened layout (base fields first, `Design::class_fields`). Statics live
+    in `Class::statics` and are addressed by `Place::ClassStatic(class, index)`; their initialisers
+    are `Class::static_inits`, run once before time 0. `Class::ctor` is called by `Op::New` with
+    `this` as `params[0]` followed by the `new` arguments. Elaboration emits, in every constructor,
+    the explicit `super.new(...)` call (`Callee::Method(this, base, base_ctor)`, implicit
+    `super.new()` when the source has none, LRM 8.15) and then the property initialisers in
+    declaration order, then the user body. A non-static method's `params[0]` is `this`
+    (`Type::Class(self)`).
+  - *Dispatch: a vtable by slot, not a match on class id.* `Class::vtable` maps a slot number to the
+    implementing `(class, function)`. A derived class's table begins with its base's, so a slot
+    number is valid for every subclass; an override replaces the entry and a new virtual method
+    appends a slot. `Callee::Virtual(this, slot)` reads the object's runtime class and calls
+    `vtable[slot]`, which is O(1) per call. A match on class id would be O(depth) in the interpreter
+    and would have to be regenerated whenever a class is added, whereas the table is a plain
+    data structure that `carc-emit` can lay out as a static array and that survives separate
+    compilation of packages. `super.f()` and calls to non-virtual methods use `Callee::Method`
+    (statically bound); static methods use `Callee::Static`. `Op::InstanceOf`, `Op::DownCast` and
+    `Op::HandleEq` cover `$cast`, up/down casts and handle comparison.
+  - *Memory policy: reference counting* (as Verilator's `VlClassRef`). A handle is a counted
+    reference, an object dies the moment its last handle is dropped, and `null` is the empty handle.
+    SystemVerilog has no destructors, so the policy is unobservable except through memory; a
+    deterministic count needs no collector thread, no stop-the-world pause and no
+    scheduler/GC interaction, which matters for `carc-emit` output that must be a plain library.
+    The cost is that reference cycles leak, exactly as in Verilator; no cycle collector is
+    planned. The interpreter uses `Rc`.
+  - *Errors.* Dereferencing a null handle (field access, method call) is a runtime error:
+    the interpreter returns `ExitStatus::Error("null object dereference")`.
+  - *Analysis note.* Reads and writes through a handle are dynamic: `carc-interp`'s read/write set
+    discovery (`collect_rw`, used for `wait (cond)` sensitivity) does not follow handles, so a
+    `wait` on a condition that reads class fields re-evaluates only on changes to the cells the
+    condition reads directly. Constraints/`randomize` remain open (section 8).
+- **Containers (decision, 2026-10-25).**
+  - Interpreter values: queues and dynamic arrays are `Value::Array`, associative arrays are
+    `Value::Map`, kept sorted by key. Integral keys compare numerically and independent of width
+    (signed when the key type is signed; wildcard keys are unsigned, LRM 7.8.1), `string` keys
+    lexicographically. A read of a missing entry yields the nonexistent-element value of the element
+    type and creates nothing; a write creates it.
+  - Queue index rules (LRM 7.10.1): an out-of-range or x/z read is the nonexistent-element value,
+    a write at `len` appends (`Q[$+1]`), any other out-of-range write is ignored. Dynamic arrays
+    never grow by indexing.
+  - `Type::Queue{bound: Some(n)}`: `n` is the highest legal index (`[$:n]`), so the queue holds at
+    most `n + 1` elements; every store discards the excess (LRM 7.10.5). Verilator agrees.
+  - `AggOp::FirstKey/LastKey/NextKey/PrevKey` take the key variable's current value as `args[0]`
+    and return the new key, or that value unchanged when there is none. The LRM status result is
+    `size() != 0` for `first/last` and `result != k` for `next/prev`; elaboration builds it, and the
+    `-1` truncation case of 7.9.8.
+  - `with` clauses are bodies with parameters `(item, index, captures...)` returning the clause
+    value; `args` of an array manipulation `Agg` are the captures. The result of `sum/product/and/or/
+    xor` has the width of `Op::Agg`'s type (elaboration sets it to the `with` expression's width, or
+    the element's, LRM 7.12.3); reductions of an empty array are 0 (as Verilator). `find*`, `min`,
+    `max`, `unique*` return queues (`*_index` of `int`, or of the key type for associative arrays);
+    `min`/`max` return the first extreme element. `shuffle` draws from the design's `$urandom`
+    stream, so the permutation differs from Verilator's `std::shuffle`.
+  - `pop_front/pop_back` on an empty queue return the nonexistent-element value and leave the queue
+    unchanged (LRM 7.10.2.4).
+- **System tasks (decision, 2026-10-25).** `$sscanf`/`$fscanf` (`SysFn::Sscanf`/`Fscanf`, constant format, destinations are `Arg::Place`) return the number of assignments, or -1 when the input is exhausted before any conversion; `%d %h/%x %o %b %s %c %e/%f/%g %%`, a width and `*` are supported, and `x`/`z`/`?` digits give unknown bits. `$fgets(place, fd)` returns the characters read (0 at end of file). `$readmem*`/`$writemem*` take optional start and finish addresses, counted in the declared index range, lowest address first. `$monitoron` re-arms the monitor so it prints once at the end of the current time step; `$monitoroff` suppresses it.
+- **User-defined nettypes (decision, 2026-10-25).** `Resolution::User(f)` names a function in the net's defining definition (package nets: the package) taking the driver values as one dynamic array and returning the net value; the net may have any data type, not only vectors. It is evaluated once at time zero with an empty array, then after every driver write (LRM 6.6.7). Drivers are tracked per continuous-assignment/port driver, so the array order is driver creation order.
+- **DPI-C (decision, 2026-10-25).** `Design.imports` hold `DpiImport {name, args, ret, dirs, pure_fn, context, is_task}`; `Design.exports` hold `DpiExport {c_name, pkg|def, func}`. The interpreter converts values to `DpiArg` (svdpi.h layouts) and calls a `DpiHost`; it contains no `unsafe`. The `carc-dpi` crate provides the C-ABI host (`dlopen`, SysV x86-64 / AAPCS64 register calls). Type mapping (LRM H.7.2, H.9): two-state 1-bit `svBit`; two-state signed 8/16/32/64-bit `char`/`short`/`int`/`long long`; other two-state `svBitVecVal*`; four-state 1-bit `svLogic` (0, 1, 2 = z, 3 = x); other four-state `svLogicVecVal*` (`aval`, `bval` per 32-bit word, least significant word first; bits 0 = (0,0), 1 = (1,0), z = (0,1), x = (1,1)); `real` `double`; `shortreal` `float`; `string` `const char*`; `chandle` `void*`. Unsigned integer atoms are indistinguishable from `bit [N-1:0]` in CIR and take the `svBitVecVal*` form; elaboration casts. `output`/`inout` are passed by pointer and copied back after the call. A `context` import may call exports through `DpiExports` (Rust hosts only: C code calling an export needs a C-callable symbol per export, which `carc-dpi` does not generate). An export called from a `context` import runs in the nearest enclosing instance of its defining module (LRM 35.5.3). The interpreter ignores `pure_fn`, `context` and `is_task` (every call is executed, in program order); an exported task that blocks, and import-to-export-to-import re-entry, are `ExitStatus::Error`. Limits: 6 integer-class and 8 floating-point arguments per C call; no host installed is an `ExitStatus::Error`.
+- **Drive strengths (decision, 2026-10-25).** `Definition.drives` lists `(ProcId, DriveStrength{zero, one})` for `ContAssign` processes (`Strength` = highz < weak < pull < strong < supply; unlisted = strong). `pullup`/`pulldown` are a `ContAssign` of constant 1/0 with `pull` strength. On `wire`/`tri`/`tri0`/`tri1`/`trireg` nets the strongest contribution per bit wins, equal strengths that disagree (or an `x` at the top level) give `x`, and a `highz` side contributes nothing (LRM 28.12). Strengths are not observable except through the resolved value: there is no `%v`, no ambiguity ranges, `wand`/`wor` stay value-based, and port-connection drivers are always strong.
+- **Interpreter limits.** Unsupported (reported as `ExitStatus::Error` or ignored as stated): charge decay and `trireg` capacitor strengths (a `trireg` simply holds its last value, LRM 28.16 sizes and decay times are not modelled), `%v` strength display. Observed-region assertion evaluation is inline, not deferred.

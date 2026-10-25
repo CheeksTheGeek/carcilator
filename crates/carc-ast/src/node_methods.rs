@@ -1286,3 +1286,99 @@ impl Ast {
         id
     }
 }
+
+// ---------------------------------------------------------------------------------
+// V3BitBlast support
+// ---------------------------------------------------------------------------------
+impl crate::VVarType {
+    /// `VVarType::isSignal` (V3AstAttr.h:2421).
+    pub fn is_signal(self) -> bool {
+        use crate::VVarType as T;
+        [
+            T::WIRE,
+            T::WREAL,
+            T::TRIWIRE,
+            T::TRI0,
+            T::TRI1,
+            T::PORT,
+            T::SUPPLY0,
+            T::SUPPLY1,
+            T::VAR,
+            T::TRIOR,
+            T::TRIAND,
+        ]
+        .contains(&self)
+    }
+    /// `VVarType::isTemp` (V3AstAttr.h:2442).
+    pub fn is_temp(self) -> bool {
+        use crate::VVarType as T;
+        [T::BLOCKTEMP, T::MODULETEMP, T::STMTTEMP, T::XTEMP].contains(&self)
+    }
+}
+
+impl crate::VDirection {
+    /// `VDirection::isRef` (V3AstAttr.h:1499).
+    pub fn is_ref(self) -> bool {
+        self == crate::VDirection::REF
+    }
+}
+
+impl Ast {
+    /// `new AstConcat{fl, lhsp, rhsp}` (V3AstNodeExpr.h:3102).
+    pub fn new_concat(
+        &mut self,
+        dt: &mut DTypeTable,
+        fl: FileLineId,
+        lhsp: NodeId,
+        rhsp: NodeId,
+    ) -> NodeId {
+        let id = self.new_node(NodeKind::Concat, fl);
+        self.add_op1p(id, lhsp);
+        self.add_op2p(id, rhsp);
+        if self.dtype(lhsp).is_some() && self.dtype(rhsp).is_some() {
+            let w = self.width(lhsp) + self.width(rhsp);
+            let four = self.is_fourstate_or_no_dtype2(lhsp, rhsp);
+            let nd = dt.find_bit_or_logic(self, fl, w, w, VSigning::UNSIGNED, four);
+            self.set_dtype(id, Some(nd));
+        }
+        id
+    }
+
+    /// `new AstAlways{assignp}` (V3AstInlines.h:155): a continuous assignment as a process.
+    pub fn new_always_assignw(&mut self, assignp: NodeId) -> NodeId {
+        let fl = self.fileline(assignp);
+        let id = self.new_node(NodeKind::Always, fl);
+        self.add_op2p(id, assignp); // NodeProcedure::stmtsp
+        self.always_data_mut(id).keyword = crate::VAlwaysKwd::CONT_ASSIGN;
+        id
+    }
+
+    /// `AstScope::comboActivep` (V3AstNodes.cpp:3762).
+    pub fn scope_combo_activep(&mut self, scopep: NodeId, create: bool) -> Option<NodeId> {
+        // Use an existing one
+        let mut p = self.op2p(scopep);
+        while let Some(n) = p {
+            if self.kind(n) == NodeKind::Active {
+                let st = self
+                    .active_data(n)
+                    .sentreep
+                    .expect("Active without sentreep");
+                if self.sen_tree_has_combo(st) {
+                    return Some(n);
+                }
+            }
+            p = self.next(n);
+        }
+        if !create {
+            return None;
+        }
+        // Otherwise create a new one
+        let flp = self.fileline(scopep);
+        let senitemp = self.new_sen_item_kind(flp, crate::VEdgeType::COMBO);
+        let sentreep = self.new_sen_tree(flp, senitemp);
+        let activep = self.new_active(flp, "", sentreep);
+        self.set_op1p(activep, sentreep); // senTreeStorep(sentreep())
+        self.add_op2p(scopep, activep); // addBlocksp
+        Some(activep)
+    }
+}

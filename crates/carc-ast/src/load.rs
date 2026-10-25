@@ -1078,6 +1078,19 @@ impl<'a> Loader<'a> {
                 cur.s = "";
                 data_mut!(self.ast, id, Text).text = t;
             }
+            NodeKind::ScopeName => {
+                // AstScopeName::dump: [DPIEX] [FMT] [SELFREL] scopeAttr="..." scopeEntr="..."
+                let d = data_mut!(self.ast, id, ScopeName);
+                flags!(cur, d; " [DPIEX]" => dpi_export, " [FMT]" => for_format,
+                    " [SELFREL]" => self_relative);
+                cur.expect(" scopeAttr=\"")?;
+                let attr = cur.until('"')?.to_string();
+                cur.expect(" scopeEntr=\"")?;
+                let entr = cur.until('"')?.to_string();
+                let d = data_mut!(self.ast, id, ScopeName);
+                d.scope_attr = attr;
+                d.scope_entr = entr;
+            }
             NodeKind::SFormatArg => {
                 // AstSFormatArg::dump: ` [<VFormatAttr ascii>]` (one character)
                 cur.expect(" [")?;

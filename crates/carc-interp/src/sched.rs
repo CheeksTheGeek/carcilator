@@ -262,9 +262,9 @@ impl<'d> Interp<'d> {
         if let Some(k) = m.sched_key {
             self.pending_static.insert(k, tid);
         } else if m.program {
-            self.regions.reactive.push_back(Item::Run(tid));
+            self.regions.reactive.push_back(Item::Run(tid, m.run_gen));
         } else {
-            self.regions.active.push_back(Item::Run(tid));
+            self.regions.active.push_back(Item::Run(tid, m.run_gen));
         }
     }
 
@@ -515,6 +515,7 @@ impl<'d> Interp<'d> {
             let Some(pi) = self.meta[tid].proc_info.clone() else {
                 return Ok(());
             };
+            self.meta[tid].scopes.clear();
             frames.push(self.fresh_frame(Owner::Def(pi.def), pi.inst, pi.body));
         }
         self.meta[tid].running = true;
@@ -737,17 +738,17 @@ impl<'d> Interp<'d> {
                     frames[top].pc = 0;
                     let m = &mut self.meta[tid];
                     m.queued = true;
-                    let prog = m.program;
+                    let (prog, run_gen) = (m.program, m.run_gen);
                     if ticks == 0 {
                         let q = if prog {
                             &mut self.regions.re_inactive
                         } else {
                             &mut self.regions.inactive
                         };
-                        q.push_back(Item::Run(tid));
+                        q.push_back(Item::Run(tid, run_gen));
                     } else {
                         let t = self.ctx.time + ticks;
-                        self.timeq.entry(t).or_default().push(Item::Run(tid));
+                        self.timeq.entry(t).or_default().push(Item::Run(tid, run_gen));
                     }
                     return Ok(Outcome::Suspended);
                 }
@@ -790,6 +791,23 @@ impl<'d> Interp<'d> {
                 Terminator::Disable(t) => {
                     if let Some(out) = self.do_disable(tid, frames, *t)? {
                         return Ok(out);
+                    }
+                }
+                Terminator::ScopeEnter { scope, body, exit } => {
+                    let depth = frames.len() - 1;
+                    let locals = frames[depth].locals.clone();
+                    let sc = &mut self.meta[tid].scopes;
+                    sc.retain(|e| {
+                        !(e.scope == *scope && e.depth == depth && Rc::ptr_eq(&e.locals, &locals))
+                    });
+                    sc.push(ScopeEntry {
+                        scope: *scope,
+                        depth,
+                        exit: *exit,
+                        locals,
+                    });
+                    if self.enter(frames, *body) {
+                        return Ok(Outcome::Done(Value::Void));
                     }
                 }
                 Terminator::Finish(k) => {
@@ -868,6 +886,8 @@ impl<'d> Interp<'d> {
         val: Value,
     ) -> Res<Option<Outcome>> {
         let done = frames.pop().expect("frame");
+        let depth = frames.len();
+        self.meta[tid].scopes.retain(|e| e.depth < depth);
         if frames.is_empty() || done.func.is_none() {
             frames.clear();
             return Ok(Some(Outcome::Done(val)));
@@ -902,6 +922,13 @@ impl<'d> Interp<'d> {
             woke: false,
         });
         let (program, driver) = (self.meta[tid].program, self.meta[tid].driver);
+        let mut anc = self.meta[tid].anc.clone();
+        anc.extend(
+            self.meta[tid]
+                .scopes
+                .iter()
+                .map(|e| (e.scope, e.locals.clone())),
+        );
         for &b in branches {
             let mut f = Self::snapshot(&frames[top]);
             f.block = b;
@@ -912,6 +939,7 @@ impl<'d> Interp<'d> {
                 program,
                 driver,
                 group: Some(gid),
+                anc: anc.clone(),
                 ..Meta::default()
             });
             self.frames[cid] = vec![f];
@@ -951,6 +979,7 @@ impl<'d> Interp<'d> {
                     None => Ok(None),
                 }
             }
+            Target::Scope(_) => Err("a disable of a named block must be an op, not a terminator".into()),
             Target::Func(f) => {
                 if let Some(i) = frames
                     .iter()
@@ -962,6 +991,130 @@ impl<'d> Interp<'d> {
                 Ok(None)
             }
         }
+    }
+
+    /// `Op::Disable`: the executing thread continues after the op unless the disable ended or
+    /// redirected it (then `OpRes::Pushed` makes the execution loop re-read its state).
+    fn disable_op(&mut self, tid: usize, frames: &mut Vec<Frame<'d>>, t: Target) -> Res<OpRes> {
+        match t {
+            Target::ForkChildren => {
+                let kids = self.meta[tid].children.clone();
+                for k in kids {
+                    self.kill(k);
+                }
+                Ok(OpRes::Next)
+            }
+            Target::Process(_) => match self.do_disable(tid, frames, t)? {
+                Some(_) => {
+                    self.kill(tid);
+                    Ok(OpRes::Pushed)
+                }
+                None => Ok(OpRes::Next),
+            },
+            Target::Scope(s) => {
+                let locals = frames.last().expect("frame").locals.clone();
+                let n = self.meta.len();
+                // Threads forked from inside the block end.
+                let doomed: Vec<usize> = (1..n)
+                    .filter(|&t| {
+                        self.meta[t].alive
+                            && self.meta[t]
+                                .anc
+                                .iter()
+                                .any(|(sc, l)| *sc == s && Rc::ptr_eq(l, &locals))
+                    })
+                    .collect();
+                for t in doomed {
+                    self.kill(t);
+                }
+                // Threads inside the block continue at its exit.
+                let mut me = false;
+                for t in 1..n {
+                    if !self.meta[t].alive {
+                        continue;
+                    }
+                    let Some(p) = self.meta[t]
+                        .scopes
+                        .iter()
+                        .position(|e| e.scope == s && Rc::ptr_eq(&e.locals, &locals))
+                    else {
+                        continue;
+                    };
+                    let e = self.meta[t].scopes[p].clone();
+                    self.meta[t].scopes.truncate(p);
+                    if t == tid {
+                        redirect(frames, &e);
+                        me = true;
+                    } else {
+                        redirect(&mut self.frames[t], &e);
+                        self.cancel_and_wake(t);
+                    }
+                }
+                Ok(if me || !self.meta[tid].alive {
+                    OpRes::Pushed
+                } else {
+                    OpRes::Next
+                })
+            }
+            Target::Func(f) => {
+                let inst = frames.last().expect("frame").inst;
+                let mut me = false;
+                for t in 1..self.meta.len() {
+                    if !self.meta[t].alive {
+                        continue;
+                    }
+                    let is_me = t == tid;
+                    let fr: &Vec<Frame<'d>> = if is_me { frames } else { &self.frames[t] };
+                    let Some(i) = fr
+                        .iter()
+                        .position(|x| x.inst == inst && x.func.is_some_and(|(_, ff)| ff == f))
+                    else {
+                        continue;
+                    };
+                    if i == 0 {
+                        // A fork branch of the task body: it ends with the task.
+                        self.kill(t);
+                        me |= is_me;
+                        continue;
+                    }
+                    if is_me {
+                        frames.truncate(i + 1);
+                        if self.do_return(t, frames, Value::Void)?.is_some() {
+                            self.kill(t);
+                        }
+                        me = true;
+                    } else {
+                        let mut fr = std::mem::take(&mut self.frames[t]);
+                        fr.truncate(i + 1);
+                        if self.do_return(t, &mut fr, Value::Void)?.is_some() {
+                            self.kill(t);
+                        } else {
+                            self.frames[t] = fr;
+                            self.cancel_and_wake(t);
+                        }
+                    }
+                }
+                Ok(if me || !self.meta[tid].alive {
+                    OpRes::Pushed
+                } else {
+                    OpRes::Next
+                })
+            }
+        }
+    }
+
+    /// Drop everything a suspended thread is waiting for and run it from its (rewritten) state.
+    fn cancel_and_wake(&mut self, t: usize) {
+        let m = &mut self.meta[t];
+        m.queued = false;
+        m.run_gen += 1;
+        m.epoch += 1;
+        if let Some(k) = m.sched_key {
+            if self.pending_static.get(&k) == Some(&t) {
+                self.pending_static.remove(&k);
+            }
+        }
+        self.wake(t);
     }
 
     // ----------------------------------------------------------------------------------
@@ -989,6 +1142,17 @@ impl<'d> Interp<'d> {
             Op::Call { callee, args } => {
                 self.do_call(tid, frames, vid, callee, args)?;
                 return Ok(OpRes::Pushed);
+            }
+            Op::Disable(t) => return self.disable_op(tid, frames, *t),
+            Op::ScopeLeave(s) => {
+                let depth = frames.len() - 1;
+                let locals = &frames[depth].locals;
+                let sc = &mut self.meta[tid].scopes;
+                if let Some(p) = sc.iter().rposition(|e| {
+                    e.scope == *s && e.depth == depth && Rc::ptr_eq(&e.locals, locals)
+                }) {
+                    sc.truncate(p);
+                }
             }
             Op::SysCall(f, args) => {
                 let v = self.exec_sys(tid, &frames[top], vd, f, args)?;
@@ -1388,11 +1552,11 @@ impl<'d> Interp<'d> {
             self.steps = 0;
             for it in items {
                 match it {
-                    Item::Run(tid) => {
+                    Item::Run(tid, g) => {
                         if self.meta[tid].program {
-                            self.regions.reactive.push_back(Item::Run(tid));
+                            self.regions.reactive.push_back(Item::Run(tid, g));
                         } else {
-                            self.regions.active.push_back(Item::Run(tid));
+                            self.regions.active.push_back(Item::Run(tid, g));
                         }
                     }
                     Item::Write(w) => self.regions.nba.push_back(Item::Write(w)),
@@ -1610,7 +1774,11 @@ impl<'d> Interp<'d> {
 
     fn exec_item(&mut self, it: Item) -> Res<()> {
         match it {
-            Item::Run(tid) => self.run_thread(tid),
+            Item::Run(tid, g) if self.meta[tid].run_gen != g => {
+                let _ = tid;
+                Ok(())
+            }
+            Item::Run(tid, _) => self.run_thread(tid),
             Item::Write(w) => {
                 self.store(&w.loc, w.ty, w.value, w.driver);
                 Ok(())
@@ -1704,4 +1872,12 @@ pub(crate) fn resolve_net(
         out.set_bit(i, b);
     }
     out
+}
+
+/// Continue the frame that holds the disabled block at the block's exit.
+fn redirect(frames: &mut Vec<Frame<'_>>, e: &ScopeEntry) {
+    frames.truncate(e.depth + 1);
+    let f = frames.last_mut().expect("frame");
+    f.block = e.exit;
+    f.pc = 0;
 }

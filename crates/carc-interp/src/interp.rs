@@ -135,8 +135,27 @@ pub(crate) struct ProcInfo<'d> {
     pub implicit_cells: Vec<usize>,
 }
 
+/// An entered named block that a `disable` can leave (see `Terminator::ScopeEnter`).
+#[derive(Clone)]
+pub(crate) struct ScopeEntry {
+    pub scope: u32,
+    /// Index of the frame the block lives in.
+    pub depth: usize,
+    /// Where the owning thread continues when the block is disabled.
+    pub exit: BlockId,
+    /// Identifies the activation (processes and automatic tasks have their own locals).
+    pub locals: Rc<RefCell<Vec<Value>>>,
+}
+
 #[derive(Default)]
 pub(crate) struct Meta<'d> {
+    /// Bumped when queued run items of the thread become stale (a `disable` redirected it).
+    pub run_gen: u64,
+    /// Named blocks the thread is currently inside, outermost first.
+    pub scopes: Vec<ScopeEntry>,
+    /// Named blocks (scope, activation) that were active in the ancestors when this thread was
+    /// forked: `disable` of such a block ends the thread (LRM 9.6.2).
+    pub anc: Vec<(u32, Rc<RefCell<Vec<Value>>>)>,
     pub alive: bool,
     pub queued: bool,
     pub epoch: u64,
@@ -180,7 +199,8 @@ pub(crate) struct PendingWrite {
 }
 
 pub(crate) enum Item {
-    Run(usize),
+    /// Run a thread; ignored if the thread's `gen` has moved on.
+    Run(usize, u64),
     Write(PendingWrite),
 }
 

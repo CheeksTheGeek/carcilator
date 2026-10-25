@@ -113,6 +113,17 @@ fn conv(e: &str, from: u32, to: u32) -> String {
     if to < from { masked(&c, to) } else { c }
 }
 
+/// `e` of width `w` extended to width `m` (sign-extended when `signed`).
+fn extend_to(e: &str, w: u32, m: u32, signed: bool) -> String {
+    if w == m {
+        e.to_string()
+    } else if signed {
+        masked(&format!("({} as {})", sx(e, w, m), ty(m)), m)
+    } else {
+        conv(e, w, m)
+    }
+}
+
 /// `e` (width `w`, canonical) sign-extended into the signed domain of width `m`.
 fn sx(e: &str, w: u32, m: u32) -> String {
     let (dom, db) = if m <= 64 { ("i64", 64) } else { ("i128", 128) };
@@ -220,6 +231,21 @@ pub(crate) struct Fast<'a> {
     pub wr: Vec<(String, usize, DefId, bool, bool)>,
     proc: Option<ProcCfg>,
     spill: String,
+    /// Four-state constants (case-item wildcards): value plane, unknown plane, width.
+    wild: HashMap<ValueId, (u128, u128, u32)>,
+    /// Four-state-typed values known to hold no X/Z (constants without unknown bits and
+    /// conversions of known values): they are read as plain two-state integers.
+    k4: std::collections::HashSet<ValueId>,
+    /// A unique/priority case with no match may record a warning (a clocked unit or a process).
+    warn_ok: bool,
+    /// Non-blocking targets stored straight into a local and written back when the unit returns
+    /// (instance prefix, variable, width): no shadow field, no commit pass. Valid only when no
+    /// other clocked unit reads the variable in the same evaluation (decided by the caller).
+    direct: Vec<(String, usize, u32)>,
+}
+
+fn dname(pre: &str, v: usize) -> String {
+    format!("nb{}_{v}", pre.replace('.', "_"))
 }
 
 fn w_of(d: &Design, t: carc_ir::TypeId) -> Res<(u32, bool)> {
@@ -252,11 +278,55 @@ impl<'a> Fast<'a> {
             wr: Vec::new(),
             proc: None,
             spill: String::new(),
+            wild: HashMap::new(),
+            k4: std::collections::HashSet::new(),
+            warn_ok: false,
+            direct: Vec::new(),
+        }
+    }
+
+    /// Non-blocking targets handled through a local (see the `direct` field).
+    pub fn with_direct(mut self, d: Vec<(String, usize, u32)>) -> Self {
+        self.direct = d;
+        self
+    }
+
+    /// Allow `unique`/`priority` case statements (their no-match warning is queued).
+    pub fn with_warn(mut self, ok: bool) -> Self {
+        self.warn_ok = ok;
+        self
+    }
+
+    /// Store the direct non-blocking locals back (before every return of a unit).
+    fn write_back(&mut self) {
+        for (pre, v, _) in &self.direct {
+            let _ = writeln!(self.out, "{pre}.v{v} = {};", dname(pre, *v));
         }
     }
 
     fn vw(&self, v: ValueId) -> Res<(u32, bool)> {
-        w_of(self.d, self.body.values[v].ty)
+        let t = self.body.values[v].ty;
+        if self.k4.contains(&v)
+            && let Some(i) = self.d.types.bits_info(t)
+        {
+            return Ok((i.width, i.signed));
+        }
+        w_of(self.d, t)
+    }
+
+    /// Result width of a width/sign conversion `vid` of `ops`; a four-state result is admitted
+    /// only when every operand is known (no X/Z can have been created).
+    fn conv_w(&mut self, vid: ValueId, t: carc_ir::TypeId, ops: &[ValueId]) -> Res<(u32, bool)> {
+        match self.d.types.bits_info(t) {
+            Some(i) if i.four_state && (1..=128).contains(&i.width) => {
+                for o in ops {
+                    self.vw(*o)?;
+                }
+                self.k4.insert(vid);
+                Ok((i.width, i.signed))
+            }
+            _ => w_of(self.d, t),
+        }
     }
 
     fn vn(v: ValueId) -> String {
@@ -479,11 +549,22 @@ impl<'a> Fast<'a> {
         if nba && matches!(l.root, Root::Local(_)) {
             return unsup("non-blocking write to a local");
         }
+        let is_direct = nba
+            && matches!(&l.root, Root::Field(pre, v, _)
+                if self.direct.iter().any(|(p, i, _)| p == pre && i == v));
         if let Root::Field(pre, v, o) = &l.root {
-            self.wr
-                .push((pre.clone(), *v, *o, nba, self.multi || l.w != l.root_w));
+            self.wr.push((
+                pre.clone(),
+                *v,
+                *o,
+                nba && !is_direct,
+                self.multi || l.w != l.root_w,
+            ));
         }
-        let x = self.root_expr(&l.root, nba);
+        let x = match &l.root {
+            Root::Field(pre, v, _) if is_direct => dname(pre, *v),
+            r => self.root_expr(r, nba),
+        };
         let rw = l.root_w;
         let nv = conv(val, vw, l.w);
         let mut after = String::new();
@@ -495,7 +576,7 @@ impl<'a> Fast<'a> {
             }
             let _ = writeln!(
                 after,
-                "if k.watched({v}) {{ k.notify({v}, &bv({rw}, {x} as u128)); }}"
+                "if k.watched({v}) {{ k.notify_u({v}, {rw}, {x} as u128); }}"
             );
             if cfg.dirty.contains(v) {
                 after.push_str("k.static_dirty = true;\n");
@@ -527,7 +608,12 @@ impl<'a> Fast<'a> {
     }
 
     fn set(&mut self, v: ValueId, e: &str) {
-        let t = ty(self.vw(v).map_or(64, |x| x.0));
+        let t = ty(self
+            .wild
+            .get(&v)
+            .map(|x| x.2)
+            .or_else(|| self.vw(v).ok().map(|x| x.0))
+            .unwrap_or(64));
         if self.multi {
             let _ = writeln!(self.out, "{} = {e};", Self::vn(v));
         } else {
@@ -537,6 +623,26 @@ impl<'a> Fast<'a> {
 
     fn emit_op(&mut self, vid: ValueId, vd: &ValueDef) -> Res<()> {
         match &vd.op {
+            Op::Const(Const::Bits(b))
+                if self
+                    .d
+                    .types
+                    .bits_info(vd.ty)
+                    .is_some_and(|i| i.four_state && (1..=128).contains(&i.width)) =>
+            {
+                // A four-state constant: only a case label may use it as such (a wildcard
+                // pattern); anywhere else it is read as the two-state value (X/Z are 0).
+                let w = self.d.types.bits_info(vd.ty).map_or(1, |i| i.width);
+                let (val, unk) = (
+                    mask_u128(const_u128(&b.value), w),
+                    mask_u128(const_u128(&b.unknown), w),
+                );
+                self.wild.insert(vid, (val, unk, w));
+                if unk == 0 {
+                    self.k4.insert(vid);
+                }
+                self.set(vid, &lit(val & !unk, w));
+            }
             Op::Const(Const::Bits(b)) => {
                 let (w, _) = w_of(self.d, vd.ty)?;
                 if b.unknown.iter().any(|u| *u != 0) {
@@ -626,12 +732,12 @@ impl<'a> Fast<'a> {
                 self.set(vid, &conv(&e, *width, w));
             }
             Op::ZExt(a) | Op::Trunc(a) | Op::Cast(a) => {
-                let (w, _) = w_of(self.d, vd.ty)?;
+                let (w, _) = self.conv_w(vid, vd.ty, &[*a])?;
                 let (wa, _) = self.vw(*a)?;
                 self.set(vid, &conv(&Self::vn(*a), wa, w));
             }
             Op::SExt(a) => {
-                let (w, _) = w_of(self.d, vd.ty)?;
+                let (w, _) = self.conv_w(vid, vd.ty, &[*a])?;
                 let (wa, _) = self.vw(*a)?;
                 if w <= wa {
                     self.set(vid, &conv(&Self::vn(*a), wa, w));
@@ -656,6 +762,23 @@ impl<'a> Fast<'a> {
                         conv(&Self::vn(*b), wb, w)
                     ),
                 );
+            }
+            Op::Inside(v, items) => {
+                let (w, _) = w_of(self.d, vd.ty)?;
+                let mut conds = Vec::new();
+                for it in items {
+                    let ci = match it {
+                        carc_ir::InsideItem::Value(x) => CaseItem::Value(*x),
+                        carc_ir::InsideItem::Range(a, b) => CaseItem::Range(*a, *b),
+                    };
+                    conds.push(self.case_cond(*v, &ci, CaseMode::Inside)?);
+                }
+                let e = if conds.is_empty() {
+                    "false".to_string()
+                } else {
+                    conds.join(" || ")
+                };
+                self.set(vid, &conv(&format!("(({e}) as u8)"), 1, w));
             }
             Op::SysCall(f, args) if self.proc.is_some() => self.emit_sys(vid, vd, f, args)?,
             other => return unsup(format!("op {other:?} in the static path")),
@@ -752,7 +875,12 @@ impl<'a> Fast<'a> {
         let shift = matches!(op, B::Shl | B::Shr | B::AShr);
         let logical = matches!(op, B::LogAnd | B::LogOr | B::LogImpl | B::LogEquiv);
         if matches!(op, B::Pow) {
-            return unsup("power operator in the static path");
+            let e = format!(
+                "powu({xa} as u128, {wa}, {xb} as u128, {wb}, {sa}, {sb}) as {}",
+                ty(wa)
+            );
+            self.set(vid, &conv(&format!("({e})"), wa, w));
+            return Ok(());
         }
         if shift {
             let amount_ok = format!("{xb} < {}", lit(u128::from(wa), wb));
@@ -872,6 +1000,71 @@ impl<'a> Fast<'a> {
         Ok(())
     }
 
+    /// Rust `bool` expression: does the (two-state) case value match the item under `mode`?
+    /// Wildcard bits come from the unknown plane of a four-state constant item: `z` for `casez`,
+    /// `x` and `z` for `casex` and `inside`; against a known value an `x` bit of a `case`/`casez`
+    /// item matches nothing (`carcilator_rt::native::bitvec`: `case_eq`, `casez_match`,
+    /// `casex_match`, `wild_eq`).
+    fn case_cond(&self, value: ValueId, it: &CaseItem, mode: CaseMode) -> Res<String> {
+        let (wv, sv) = self.vw(value)?;
+        let xv = Self::vn(value);
+        match it {
+            CaseItem::Value(i) => {
+                let (val, unk, wi) = match self.wild.get(i) {
+                    Some(&(v, u, w)) => (v, u, w),
+                    None => {
+                        let (wi, _) = self.vw(*i)?;
+                        let _ = wi;
+                        return Ok(format!(
+                            "{} == {}",
+                            conv(&xv, wv, wv.max(wi)),
+                            conv(&Self::vn(*i), wi, wv.max(wi))
+                        ));
+                    }
+                };
+                let m = wv.max(wi);
+                let full = mask_u128(!0, m);
+                let zbits = val & unk;
+                let xbits = unk & !val;
+                let wildcard = match mode {
+                    CaseMode::Case => 0,
+                    CaseMode::CaseZ => zbits,
+                    CaseMode::CaseX | CaseMode::Inside => unk,
+                };
+                if unk & !wildcard != 0 {
+                    // An unknown item bit that is not a wildcard equals no known value.
+                    return Ok("false".to_string());
+                }
+                let _ = xbits;
+                let known = val & !unk;
+                Ok(format!(
+                    "(({} ^ {}) & {}) == 0",
+                    conv(&xv, wv, m),
+                    lit(known, m),
+                    lit(full & !wildcard, m)
+                ))
+            }
+            CaseItem::Range(lo, hi) => {
+                let (wl, _) = self.vw(*lo)?;
+                let (wh, _) = self.vw(*hi)?;
+                let m = wv.max(wl).max(wh);
+                let ext = |x: &str, wx: u32| -> String {
+                    if sv {
+                        sx(&extend_to(x, wx, m, true), m, m)
+                    } else {
+                        conv(x, wx, m)
+                    }
+                };
+                let (v, l, h) = (
+                    ext(&xv, wv),
+                    ext(&Self::vn(*lo), wl),
+                    ext(&Self::vn(*hi), wh),
+                );
+                Ok(format!("({v} >= {l} && {v} <= {h})"))
+            }
+        }
+    }
+
     fn goto(b: BlockId) -> String {
         format!("blk = {}; continue 'run;", b.index())
     }
@@ -953,27 +1146,11 @@ impl<'a> Fast<'a> {
                 mode: cm,
                 check,
             } => {
-                if *cm != CaseMode::Case {
-                    return unsup("casez/casex/inside in the static path");
-                }
-                if matches!(check, UniqPrio::Unique | UniqPrio::Priority) {
-                    return unsup("unique/priority case in the static path");
-                }
-                let (wv, _) = self.vw(*value)?;
                 let mut s = String::from("blk = ");
                 for (label, target) in cases {
                     let mut conds = Vec::new();
                     for it in &label.items {
-                        let CaseItem::Value(i) = it else {
-                            return unsup("range case item");
-                        };
-                        let (wi, _) = self.vw(*i)?;
-                        let m = wv.max(wi);
-                        conds.push(format!(
-                            "{} == {}",
-                            conv(&Self::vn(*value), wv, m),
-                            conv(&Self::vn(*i), wi, m)
-                        ));
+                        conds.push(self.case_cond(*value, it, *cm)?);
                     }
                     let cond = if conds.is_empty() {
                         "false".to_string()
@@ -982,12 +1159,31 @@ impl<'a> Fast<'a> {
                     };
                     let _ = write!(s, "if {cond} {{ {} }} else ", target.index());
                 }
-                let _ = writeln!(s, "{{ {} }}; continue 'run;", default.index());
+                let warn = if matches!(check, UniqPrio::Unique | UniqPrio::Priority) {
+                    let file = self.d.files.file_name(blk.term_loc).to_string();
+                    let line = blk.term_loc.line as i32;
+                    let msg = "case statement has no matching item and no default";
+                    if self.proc.is_some() {
+                        format!(
+                            "k.ctx.warn(carcilator_rt::context::FileLine::new({file:?}, {line}), {msg:?}); "
+                        )
+                    } else if self.warn_ok {
+                        format!("pend_warn({file:?}, {line}, {msg:?}); ")
+                    } else {
+                        return unsup("unique/priority case in a combinational unit");
+                    }
+                } else {
+                    String::new()
+                };
+                let _ = writeln!(s, "{{ {warn}{} }}; continue 'run;", default.index());
                 self.out.push_str(&s);
             }
             Terminator::Return(v) => match (mode, v) {
                 (FMode::Proc, _) => self.out.push_str("break 'run;\n"),
-                (FMode::Unit, _) => self.out.push_str("return;\n"),
+                (FMode::Unit, _) => {
+                    self.write_back();
+                    self.out.push_str("return;\n");
+                }
                 (FMode::Value, Some(v)) => {
                     let _ = writeln!(self.out, "return {};", Self::vn(*v));
                 }
@@ -995,7 +1191,10 @@ impl<'a> Fast<'a> {
             },
             // A wait reached after the entry means the unit's iteration is over.
             Terminator::Wait { .. } => match mode {
-                FMode::Unit => self.out.push_str("return;\n"),
+                FMode::Unit => {
+                    self.write_back();
+                    self.out.push_str("return;\n");
+                }
                 FMode::Value => return unsup("event control in an initialiser"),
                 FMode::Proc => unreachable!("handled below"),
             },
@@ -1039,7 +1238,7 @@ impl<'a> Fast<'a> {
         let rty = ret_w.map_or(String::new(), |w| format!(" -> {}", ty(w)));
         let _ = writeln!(
             text,
-            "#[inline(never)]\nfn {name}({}: &mut D{}){rty} {{",
+            "#[inline(never)]\npub fn {name}({}: &mut D{}){rty} {{",
             self.st,
             self.def.index()
         );
@@ -1047,12 +1246,19 @@ impl<'a> Fast<'a> {
             let (w, _) = w_of(self.d, l.ty)?;
             let _ = writeln!(text, "let mut l{}: {} = 0;", id.index(), ty(w));
         }
+        for (pre, v, w) in &self.direct {
+            let _ = writeln!(text, "let mut {}: {} = {pre}.v{v};", dname(pre, *v), ty(*w));
+        }
         if self.multi {
             for (id, vd) in body.values.iter_enumerated() {
                 if matches!(vd.op, Op::Write { .. }) {
                     continue;
                 }
-                let (w, _) = w_of(self.d, vd.ty)?;
+                // Four-state typed values are declared by width; using one is judged at the use.
+                let (w, _) = match self.d.types.bits_info(vd.ty) {
+                    Some(i) if i.four_state && (1..=128).contains(&i.width) => (i.width, i.signed),
+                    _ => w_of(self.d, vd.ty)?,
+                };
                 let _ = writeln!(text, "let mut v{}: {} = 0;", id.index(), ty(w));
             }
             let _ = writeln!(
@@ -1091,7 +1297,7 @@ impl<'a> Fast<'a> {
     /// `let mut terms` for an event expression over top-level native variables.
     fn proc_terms(&mut self, ev: &carc_ir::EventExpr) -> Res<String> {
         use carc_ir::Edge;
-        let mut s = String::from("let mut terms: Vec<Term> = Vec::new();\n");
+        let mut s = String::from("let mut terms = Terms::new();\n");
         for t in &ev.terms {
             if t.iff.is_some() {
                 return unsup("event control with an iff guard");
@@ -1116,7 +1322,11 @@ impl<'a> Fast<'a> {
             );
             match l.off {
                 Off::Const(0) if l.w == l.root_w => {
-                    let _ = writeln!(s, "terms.push(term_cell({v}, {edge}, &{cell}));");
+                    let _ = writeln!(
+                        s,
+                        "terms.push(term_u({v}, {edge}, {} as u128));",
+                        self.root_expr(&l.root, false)
+                    );
                 }
                 Off::Const(o) => {
                     let _ = writeln!(
@@ -1249,9 +1459,9 @@ fn poff(idx: Off, left: i32, right: i32, ew: i64) -> Off {
 }
 
 /// Helpers every generated crate includes.
-pub(crate) const PRELUDE: &str = r#"
+pub(crate) const PRELUDE_PURE: &str = r#"
 #[inline(always)]
-fn selb(v: u128, wv: u32, l: i64, w: u32) -> u128 {
+pub fn selb(v: u128, wv: u32, l: i64, w: u32) -> u128 {
     // Bits [l +: w] of a wv-bit canonical value; bits outside read 0.
     if l >= 0 {
         if l >= i64::from(wv) || l >= 128 {
@@ -1270,7 +1480,7 @@ fn selb(v: u128, wv: u32, l: i64, w: u32) -> u128 {
     r
 }
 #[inline(always)]
-fn setb(v: u128, wv: u32, l: i64, w: u32, val: u128) -> u128 {
+pub fn setb(v: u128, wv: u32, l: i64, w: u32, val: u128) -> u128 {
     // v with bits [l +: w] replaced by val; bits outside the vector are ignored.
     let mut r = v;
     for i in 0..w {
@@ -1281,6 +1491,54 @@ fn setb(v: u128, wv: u32, l: i64, w: u32, val: u128) -> u128 {
         }
     }
     r
+}
+#[inline(always)]
+pub fn powu(a: u128, wa: u32, b: u128, wb: u32, sa: bool, sb: bool) -> u128 {
+    // `a ** b` at the width of `a` (LRM 11.4.3, two-state: an X result is 0).
+    let m = if wa >= 128 { !0u128 } else { (1u128 << wa) - 1 };
+    if b == 0 {
+        return 1 & m;
+    }
+    let neg_b = sb && wb > 0 && (b >> (wb - 1)) & 1 == 1;
+    if neg_b {
+        if a == 0 {
+            return 0;
+        }
+        if a == 1 {
+            return 1;
+        }
+        if sa && a == m {
+            return if b & 1 == 1 { m } else { 1 };
+        }
+        return 0;
+    }
+    let (mut out, mut p, mut e) = (1u128, a, b);
+    while e != 0 {
+        if e & 1 == 1 {
+            out = out.wrapping_mul(p) & m;
+        }
+        p = p.wrapping_mul(p) & m;
+        e >>= 1;
+    }
+    out & m
+}
+thread_local! {
+    static WARNS: std::cell::RefCell<Vec<(&'static str, i32, &'static str)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+pub fn pend_warn(f: &'static str, l: i32, m: &'static str) {
+    WARNS.with(|w| w.borrow_mut().push((f, l, m)));
+}
+pub fn take_warns() -> Vec<(&'static str, i32, &'static str)> {
+    WARNS.with(|w| std::mem::take(&mut *w.borrow_mut()))
+}
+"#;
+
+/// Kernel-side helpers (always in the top crate).
+pub(crate) const PRELUDE_TOP: &str = r#"
+fn drain_warns(k: &mut Kernel<World>) {
+    for (f, l, m) in take_warns() {
+        k.ctx.warn(carcilator_rt::context::FileLine::new(f, l), m);
+    }
 }
 #[inline(always)]
 fn bv(w: u32, v: u128) -> BitVec {

@@ -30,7 +30,6 @@ fn run_sched(name: &str, strict: bool) -> Result<(), String> {
 macro_rules! sched_test {
     ($f:ident, $n:literal) => {
         #[test]
-        #[ignore = "needs V3Graph"]
         fn $f() {
             if let Err(e) = run_sched($n, false) {
                 panic!("{e}");

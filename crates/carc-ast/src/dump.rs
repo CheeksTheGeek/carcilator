@@ -54,17 +54,25 @@ impl PtrIds {
         let s = if let Some(l) = p.and_then(|n| self.preset.get(&n)) {
             l.clone()
         } else if p.is_some() {
+            // A fresh label must not collide with a label fixed by a loaded dump
+            // (nodes a pass creates are not in `preset`).
             let mut id = self.map.len() + 1;
-            let mut s = String::from("(");
             loop {
-                s.push((b'A' + (id % 26) as u8) as char);
-                id /= 26;
-                if id == 0 {
-                    break;
+                let mut n = id;
+                let mut s = String::from("(");
+                loop {
+                    s.push((b'A' + (n % 26) as u8) as char);
+                    n /= 26;
+                    if n == 0 {
+                        break;
+                    }
                 }
+                s.push(')');
+                if self.preset.is_empty() || !self.preset.values().any(|l| *l == s) {
+                    break s;
+                }
+                id += 1;
             }
-            s.push(')');
-            s
         } else {
             "0".to_string()
         };

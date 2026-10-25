@@ -1887,6 +1887,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.unsup(sp, "call");
             return self.poison(ty);
         };
+        if sub
+            .subroutine_flags()
+            .contains(sv_lang::MethodFlags::BUILT_IN)
+            && let Some(v) = self.std_call(e, sub, ty)
+        {
+            return v;
+        }
         let formals: Vec<Symbol<'d>> = sub.subroutine_arguments().collect();
         let mut actuals = e.operands();
         let mut recv = None;

@@ -248,8 +248,13 @@ pub fn compile(opts: &Options, diag: &mut Diag) -> Option<sv_lang::Design> {
 /// its own Verilator-format diagnostics into `diag`, and returns the analysis diagnostics it
 /// did not take over (those are routed as usual). Used by `carc-lint`, which sits above this
 /// crate.
-pub type AnalysisHook<'a> =
-    &'a mut dyn FnMut(&sv_lang::Design, Vec<Diagnostic>, &Options, &mut Diag) -> Vec<Diagnostic>;
+pub type AnalysisHook<'a> = &'a mut dyn FnMut(
+    &sv_lang::Design,
+    Option<&sv_lang::Analysis<'_>>,
+    Vec<Diagnostic>,
+    &Options,
+    &mut Diag,
+) -> Vec<Diagnostic>;
 
 /// [`compile`] with an optional [`AnalysisHook`].
 pub fn compile_with(
@@ -341,7 +346,8 @@ pub fn compile_with(
     // analysis on the frozen design and route its diagnostics too. Skipped
     // when the design already has errors, as slang's own driver does.
     if diag.error_count() == 0 {
-        let items = match design.analyze(sv_lang::AnalysisFlags::CHECK_UNUSED, 0) {
+        let analysis = design.analyze(sv_lang::AnalysisFlags::CHECK_UNUSED, 0);
+        let items = match &analysis {
             Ok(analysis) => Some(analysis.diagnostics().items().to_vec()),
             // slang's analysis pass only feeds lints; a crash inside it is not a design error
             // (Verilator has nothing like it), so it is shown only under -Wall.
@@ -358,7 +364,7 @@ pub fn compile_with(
             }
         };
         let items = match hook {
-            Some(h) => h(&design, items.unwrap_or_default(), opts, diag),
+            Some(h) => h(&design, analysis.as_ref().ok(), items.unwrap_or_default(), opts, diag),
             None => items.unwrap_or_default(),
         };
         DiagRouter::route_items(&items, diag, policy);

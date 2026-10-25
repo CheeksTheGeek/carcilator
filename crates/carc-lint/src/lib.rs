@@ -13,6 +13,7 @@
 //! and returns the rest for the generic router.
 
 mod case;
+mod init;
 mod ctx;
 mod latch;
 mod misc;
@@ -22,21 +23,23 @@ mod seq;
 use carc_options::options::Options;
 use carc_util::Diag;
 use sv_lang::kinds::diag;
-use sv_lang::{Design, Diagnostic};
+use sv_lang::{Analysis, Design, Diagnostic};
 
 pub use ctx::Ctx;
 
 /// The [`carc_front::AnalysisHook`] body.
 pub fn hook(
     design: &Design,
+    analysis: Option<&Analysis<'_>>,
     items: Vec<Diagnostic>,
     opts: &Options,
     diag: &mut Diag,
 ) -> Vec<Diagnostic> {
-    let mut cx = Ctx::new(design, opts, diag);
+    let mut cx = Ctx::new(design, analysis, opts, diag);
     seq::run(&mut cx);
     misc::run(&mut cx);
     case::run(&mut cx);
+    init::run(&mut cx);
     let mut rest = latch::run(&mut cx, items);
     // Re-expressed by case.rs.
     rest.retain(|d| ![diag::CaseIncomplete, diag::CaseEnum, diag::CaseEnumExplicit].contains(&d.code));

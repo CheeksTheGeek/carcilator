@@ -33,14 +33,27 @@ pub struct ProcBlock<'a> {
     pub index: usize,
 }
 
+/// An instance body or generate block reached by the hierarchy walk.
+#[derive(Clone)]
+pub struct ScopeInfo<'a> {
+    pub scope: Symbol<'a>,
+    /// Path of the enclosing instance (Verilator `someInstanceName`).
+    pub inst: String,
+    /// See [`ProcBlock::scope_note`].
+    pub scope_note: Option<String>,
+}
+
 pub struct Ctx<'a> {
     pub design: &'a Design,
+    /// The slang analysis the front end already ran (drivers, procedures).
+    pub analysis: Option<&'a sv_lang::Analysis<'a>>,
     pub opts: &'a Options,
     pub diag: &'a mut Diag,
     srcs: HashMap<String, Option<Arc<str>>>,
     pragmas: HashMap<String, LintPragmas>,
     seen: HashSet<(String, usize, usize, String)>,
     blocks: Option<Vec<ProcBlock<'a>>>,
+    scopes: Vec<ScopeInfo<'a>>,
     queue: Vec<Pending>,
     /// Pass (`PH_*`) and in-pass group (e.g. block index) stamped on queued warnings.
     pub phase: u8,
@@ -56,6 +69,25 @@ pub const PH_CASE: u8 = 30;
 pub const PH_ACTIVE: u8 = 40;
 pub const PH_ORDER: u8 = 50;
 
+/// A continuation of a multi-location message, in output order.
+pub enum Seg {
+    /// `warnMore()` prefix plus this text, on its own line.
+    More(String),
+    /// `warnContextPrimary()` of a location: its source line and caret line.
+    Context(Loc),
+    /// `warnOther()` of a location plus this text, on its own line.
+    Other(Loc, String),
+}
+
+/// A source position (1-based line/column) with the caret length.
+#[derive(Clone)]
+pub struct Loc {
+    pub file: String,
+    pub line: usize,
+    pub col: usize,
+    pub len: usize,
+}
+
 struct Pending {
     key: (u8, usize, usize),
     code: Code,
@@ -65,7 +97,9 @@ struct Pending {
     len: usize,
     inst: Option<String>,
     first: String,
-    more: Vec<String>,
+    more: Vec<Seg>,
+    /// The message embeds its own source contexts (`warnContextNone()`).
+    no_context: bool,
 }
 
 /// 1-based (line, column) of byte `off` in `src`.
@@ -81,15 +115,20 @@ pub fn line_col(src: &str, off: usize) -> (usize, usize) {
 }
 
 impl<'a> Ctx<'a> {
-    pub fn new(design: &'a Design, opts: &'a Options, diag: &'a mut Diag) -> Self {
+    pub fn new(
+        design: &'a Design,
+        analysis: Option<&'a sv_lang::Analysis<'a>>,
+        opts: &'a Options, diag: &'a mut Diag) -> Self {
         Ctx {
             design,
+            analysis,
             opts,
             diag,
             srcs: HashMap::new(),
             pragmas: HashMap::new(),
             seen: HashSet::new(),
             blocks: None,
+            scopes: Vec::new(),
             queue: Vec::new(),
             phase: 0,
             group: 0,
@@ -102,6 +141,14 @@ impl<'a> Ctx<'a> {
             .entry(file.to_string())
             .or_insert_with(|| std::fs::read_to_string(file).ok().map(Arc::from))
             .clone()
+    }
+
+    /// The [`Loc`] spanning `start..end` when both ends are on one line of one file.
+    pub fn loc_of(&self, start: SourceLoc, end: SourceLoc) -> Option<Loc> {
+        let (file, line, col) = self.resolve(start)?;
+        let (_, eline, ecol) = self.resolve(end)?;
+        let len = if eline == line { ecol.saturating_sub(col) } else { 1 };
+        Some(Loc { file, line, col, len })
     }
 
     /// Resolve a slang location to (file, line, column).
@@ -147,6 +194,11 @@ impl<'a> Ctx<'a> {
                 } else {
                     (s, path, note)
                 };
+                self.scopes.push(ScopeInfo {
+                    scope,
+                    inst: path.clone(),
+                    scope_note: note.clone(),
+                });
                 let mut kids = Vec::new();
                 for m in scope.members() {
                     match m.kind() {
@@ -209,6 +261,12 @@ impl<'a> Ctx<'a> {
         self.blocks.as_deref().unwrap_or(&[])
     }
 
+    /// Every instance body and generate block of the design (walks the hierarchy on first use).
+    pub fn scopes(&mut self) -> Vec<ScopeInfo<'a>> {
+        self.blocks();
+        self.scopes.clone()
+    }
+
     /// Queue a warning (unless waived by an in-source `lint_off` or already queued). `first` is
     /// the message's first line, `more` its continuation lines (`FileLine::warnMore`), `inst`
     /// adds the `... note: In instance` line (`AstNode::instanceStr`, V3Ast.cpp:1589). Queued
@@ -232,15 +290,63 @@ impl<'a> Ctx<'a> {
         {
             return;
         }
-        if let Some(src) = self.source(file) {
-            let p = self
-                .pragmas
-                .entry(file.to_string())
-                .or_insert_with(|| LintPragmas::scan(&src));
-            if p.suppressed(line, code) {
-                return;
-            }
+        if self.waived(file, line, code) {
+            return;
         }
+        let more = more.iter().map(|m| Seg::More(m.to_string())).collect();
+        self.push(code, file, line, col, len, inst, first, more, false);
+    }
+
+    /// [`Ctx::warn`] for messages that interleave notes with the source context of several
+    /// locations (the `warnContextPrimary()` / `warnOther()` layout of V3Undriven). The caller
+    /// has already applied any waiver check it needs.
+    #[allow(clippy::too_many_arguments)]
+    pub fn warn_segs(
+        &mut self,
+        code: Code,
+        file: &str,
+        line: usize,
+        col: usize,
+        len: usize,
+        inst: Option<&str>,
+        first: &str,
+        segs: Vec<Seg>,
+    ) {
+        if !self
+            .seen
+            .insert((file.to_string(), line, col, format!("{code:?}{first}")))
+        {
+            return;
+        }
+        if self.waived(file, line, code) {
+            return;
+        }
+        self.push(code, file, line, col, len, inst, first, segs, true);
+    }
+
+    fn waived(&mut self, file: &str, line: usize, code: Code) -> bool {
+        let Some(src) = self.source(file) else {
+            return false;
+        };
+        self.pragmas
+            .entry(file.to_string())
+            .or_insert_with(|| LintPragmas::scan(&src))
+            .suppressed(line, code)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push(
+        &mut self,
+        code: Code,
+        file: &str,
+        line: usize,
+        col: usize,
+        len: usize,
+        inst: Option<&str>,
+        first: &str,
+        more: Vec<Seg>,
+        no_context: bool,
+    ) {
         let seq = self.queue.len();
         self.queue.push(Pending {
             key: (self.phase, self.group, seq),
@@ -251,8 +357,22 @@ impl<'a> Ctx<'a> {
             len,
             inst: inst.map(str::to_string),
             first: first.to_string(),
-            more: more.iter().map(|m| m.to_string()).collect(),
+            more,
+            no_context,
         });
+    }
+
+    fn loc_id(&mut self, l: &Loc) -> carc_util::FileLineId {
+        if let Some(src) = self.source(&l.file) {
+            self.diag.files.set_source(&display(&l.file), &src);
+        }
+        self.diag.files.intern(
+            &display(&l.file),
+            l.line as u32,
+            l.col as u32,
+            l.line as u32,
+            (l.col + l.len.max(1)) as u32,
+        )
     }
 
     /// Emit the queued warnings in pass order.
@@ -272,16 +392,31 @@ impl<'a> Ctx<'a> {
             );
             let mut msg = p.first.clone();
             for m in &p.more {
-                msg.push('\n');
-                msg += &self.diag.files.warn_more(fl);
-                msg += m;
+                match m {
+                    Seg::More(t) => {
+                        msg.push('\n');
+                        msg += &self.diag.files.warn_more(fl);
+                        msg += t;
+                    }
+                    Seg::Context(l) => {
+                        let id = self.loc_id(l);
+                        msg.push('\n');
+                        msg += self.diag.files.warn_context_primary(id).trim_end_matches('\n');
+                    }
+                    Seg::Other(l, t) => {
+                        let id = self.loc_id(l);
+                        msg.push('\n');
+                        msg += &self.diag.files.warn_other(id);
+                        msg += t;
+                    }
+                }
             }
             let extra = p
                 .inst
                 .as_ref()
                 .map_or_else(String::new, |i| format!("... note: In instance '{i}'"));
             self.diag
-                .emit_ex(Severity::Warning, Some(p.code), fl, &msg, &extra, false);
+                .emit_ex(Severity::Warning, Some(p.code), fl, &msg, &extra, p.no_context);
         }
     }
 }

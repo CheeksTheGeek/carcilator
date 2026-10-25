@@ -12,6 +12,10 @@ authors.workspace = true
 carc-options.workspace = true
 carc-front.workspace = true
 carc-util.workspace = true
+carc-ast.workspace = true
+carc-passes.workspace = true
+carc-sched.workspace = true
+carc-emit.workspace = true
 
 [lib]
 name = "carcilator"

@@ -155,6 +155,7 @@ pub fn compile(opts: &Options, diag: &mut Diag) -> Option<sv_lang::Design> {
         return None;
     }
 
+    register_input_names(&opts.files);
     let args = driver_args(opts, diag);
     let mut driver = match Driver::from_args(args) {
         Ok(d) => d,
@@ -197,4 +198,57 @@ pub fn compile(opts: &Options, diag: &mut Diag) -> Option<sv_lang::Design> {
         }
     }
     Some(design)
+}
+
+/// Absolute input file names, keyed by the cwd-relative spelling slang reports for them.
+static INPUT_NAMES: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// Lexically normalise `p` (drops `.` and resolves `..`).
+fn normalize(p: &Path) -> std::path::PathBuf {
+    let mut out = std::path::PathBuf::new();
+    for c in p.components() {
+        match c {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// slang reports a file given by absolute path relative to the cwd (`../../x.sv`), while
+/// Verilator prints the name exactly as given: remember the absolute spellings.
+fn register_input_names(files: &[String]) {
+    let Ok(cwd) = std::env::current_dir() else {
+        return;
+    };
+    let mut names = INPUT_NAMES.lock().unwrap_or_else(|e| e.into_inner());
+    for f in files {
+        let p = Path::new(f);
+        if p.is_absolute() {
+            let mut rel = std::path::PathBuf::new();
+            let (a, b) = (normalize(p), normalize(&cwd));
+            let ac: Vec<_> = a.components().collect();
+            let bc: Vec<_> = b.components().collect();
+            let common = ac.iter().zip(&bc).take_while(|(x, y)| x == y).count();
+            for _ in common..bc.len() {
+                rel.push("..");
+            }
+            for c in &ac[common..] {
+                rel.push(c.as_os_str());
+            }
+            names.push((rel.to_string_lossy().into_owned(), f.clone()));
+        }
+    }
+}
+
+/// The spelling Verilator would print for slang's `file`.
+pub fn display_name(file: &str) -> String {
+    let names = INPUT_NAMES.lock().unwrap_or_else(|e| e.into_inner());
+    names
+        .iter()
+        .find(|(rel, _)| rel == file)
+        .map_or_else(|| file.to_string(), |(_, abs)| abs.clone())
 }

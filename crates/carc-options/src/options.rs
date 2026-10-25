@@ -329,6 +329,8 @@ pub struct Options {
     ints: BTreeMap<String, i64>,
     fopts: BTreeMap<String, bool>,
     strings: BTreeMap<String, String>,
+    /// `m_dumpLevel`: `--dump-<name>` (3), `--no-dump-<name>` (0), `--dumpi-<name> N`.
+    dump_levels: BTreeMap<String, i32>,
 
     // Diagnostics
     diag: Vec<String>,
@@ -418,6 +420,7 @@ impl Default for Options {
                 .collect(),
             fopts,
             strings: BTreeMap::new(),
+            dump_levels: BTreeMap::new(),
             diag: Vec::new(),
             error_count: 0,
             fatal: false,
@@ -740,6 +743,11 @@ impl Options {
     /// `-f<name>` optimisation switch; true unless disabled.
     pub fn fopt(&self, name: &str) -> bool {
         self.fopts.get(name).copied().unwrap_or(true)
+    }
+
+    /// `V3Options::dumpLevel(tag)`: 0 when never set.
+    pub fn dump_level(&self, tag: &str) -> i32 {
+        self.dump_levels.get(tag).copied().unwrap_or(0)
     }
 
     /// String option stored generically; empty if unset.
@@ -1229,9 +1237,14 @@ impl Options {
             Kind::PartVal | Kind::Val => {}
             Kind::Call => return self.apply_call(name),
         }
-        // PartVal options (-debugi-X N, -dumpi-X N) are accepted and ignored.
+        // PartVal options: -dumpi-X N is recorded, -debugi-X N is accepted and ignored.
         let Some(val) = value else { return };
         if found.spec.kind == Kind::PartVal {
+            if name == "-dumpi-" {
+                let tag = &optp[name.len()..];
+                let level = val.trim().parse::<i32>().unwrap_or(0);
+                self.dump_levels.insert(tag.to_string(), level);
+            }
             return;
         }
         self.apply_val(optdir, name, val);
@@ -1351,6 +1364,9 @@ impl Options {
                 }
             }
             "-build" => self.build = true,
+            "-reference-port" => {
+                self.flags.insert("reference-port".into(), true);
+            }
             "-cc" => {
                 self.cc = true;
                 self.sc = false;
@@ -1474,7 +1490,12 @@ impl Options {
             "-Wno-" => self.wno(rest),
             "-Wwarn-" => self.wwarn(rest),
             "-Werror-" => self.werror_opt(rest),
-            "-dump-" | "-no-dump-" => {}
+            "-dump-" => {
+                self.dump_levels.insert(rest.to_string(), 3);
+            }
+            "-no-dump-" => {
+                self.dump_levels.insert(rest.to_string(), 0);
+            }
             _ => {
                 // +<lang>ext+ family
                 if let Some(lang) = name

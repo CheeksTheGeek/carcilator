@@ -304,6 +304,12 @@ impl<'a, 'd> Builder<'a, 'd> {
         }
         // Netlist order: level, then (packages, plain modules, specialisations).
         let pkgs = self.make_packages();
+        {
+            // AstNetlist::dollarUnitPkgp / constPoolPkgp (not printed in the dump).
+            let d = self.ast.netlist_data_mut(netlist);
+            d.dollar_unit_pkgp = Some(pkgs[0]);
+            d.const_pool_pkgp = Some(pkgs[1]);
+        }
         let mut entries: Vec<(i32, u8, usize, NodeId)> = plans
             .list
             .iter()

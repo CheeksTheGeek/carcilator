@@ -41,8 +41,9 @@ fn emit_hierarchy_designs_run_static() {
         ("fsm", emit.join("fsm.sv"), true),
         // `pipeline3` prints from its clocked stages (system tasks in static units).
         ("pipeline3", emit.join("pipeline3.sv"), true),
-        // Testbench-only (tasks, 128-bit, no clocked logic worth scheduling) or an unpacked array.
-        ("alu", emit.join("alu.sv"), false),
+        // Tasks and functions called from static units (calls) and an `initial` write beside a
+        // clocked writer (initial_once).
+        ("alu", emit.join("alu.sv"), true),
     ] {
         let d = elaborate_file(&path);
         let want = interp(&d);

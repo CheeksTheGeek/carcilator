@@ -144,7 +144,9 @@ fn resolve_exe_cpp(opts: &Options, cpp: &str) -> String {
     cpp.to_owned()
 }
 
-fn recognise_driver_main(opts: &Options) -> Result<Option<(String, DriverMain)>, String> {
+pub(crate) fn recognise_driver_main(
+    opts: &Options,
+) -> Result<Option<(String, DriverMain)>, String> {
     let [cpp] = opts.cpp_files.as_slice() else {
         return Ok(None);
     };

@@ -4,10 +4,10 @@
 # internal_inspect     n=  380  pass=16  fail=120  unsupported=227  skip=17
 # lint_accept          n=  145  pass=124  fail=21  unsupported=0  skip=0
 # other                n=   15  pass=7  fail=8  unsupported=0  skip=0
-# semantic_sim         n= 2970  pass=316  fail=331  unsupported=2091  skip=232
-# TOTAL                n= 4524  pass=775  fail=1167  unsupported=2328  skip=254
+# semantic_sim         n= 2970  pass=318  fail=333  unsupported=2087  skip=232
+# TOTAL                n= 4524  pass=777  fail=1169  unsupported=2324  skip=254
 # top 15 failure causes (count, cause)
-#   2141  %Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
+#   2137  %Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 #    227  driver: Exec of verilator ok, but expected to fail
 #     53  %Error-UNSUPPORTED: Unsupported in carcilator: Invalid statement
 #     38  %Error-UNSUPPORTED: Unsupported in carcilator: variable ?: type ?
@@ -1081,7 +1081,7 @@ t_dfg_4943	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a 
 t_dfg_astrefs	semantic_sim	pass	E	
 t_dfg_bin_to_one_hot	internal_inspect	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_dfg_break_cycles	internal_inspect	fail	-	%Warning-CASEOVERLAP: ? statement item overlaps previous item
-t_dfg_break_cycles_deep	semantic_sim	pass	E	
+t_dfg_break_cycles_deep	semantic_sim	fail	-	driver: Exec of obj_vlt/t_dfg_break_cycles_deep/Vt_dfg_break_cycles_deep failed: *-* All Finished 
 t_dfg_circular	internal_inspect	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_dfg_circular_merged_scc	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_dfg_constpool_unused	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_dfg_constpool_unused/Vt_dfg_constpool_unused__stat
@@ -4537,10 +4537,10 @@ t_wrapper_legacy_time64	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp 
 t_wrapper_legacy_timed	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_wrapper_multicontext	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_wrapper_reuse_context_bad	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_x_assign_0	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_x_assign_1	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_x_assign_unique_0	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_x_assign_unique_1	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
+t_x_assign_0	semantic_sim	pass	E	
+t_x_assign_1	semantic_sim	fail	-	%Error: incorrect module output
+t_x_assign_unique_0	semantic_sim	pass	E	
+t_x_assign_unique_1	semantic_sim	pass	E	
 t_x_rand_scoped_is_random	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_x_rand_stability	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_x_rand_stability_add	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)

@@ -470,7 +470,7 @@ impl<'a, 'b> Em<'a, 'b> {
 
     /// Statements building `terms: Vec<Term>` for an event expression.
     pub fn terms_code(&mut self, ev: &EventExpr) -> Res<String> {
-        let mut s = String::from("let mut terms: Vec<Term> = Vec::new();\n");
+        let mut s = String::from("let mut terms = Terms::new();\n");
         for t in &ev.terms {
             if t.iff.is_some() {
                 return unsup("event control with an iff guard");

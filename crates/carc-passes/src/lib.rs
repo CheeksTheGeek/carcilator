@@ -13,6 +13,7 @@ pub use carc_util::Diag;
 pub mod p3util;
 pub mod v3_const;
 pub mod v3_dead;
+pub mod v3_life;
 pub mod v3_life_post;
 
 /// Verilator's global state, threaded explicitly through every pass.

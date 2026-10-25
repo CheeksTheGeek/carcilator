@@ -196,16 +196,14 @@ impl Visitor for NameVisitor<'_> {
             let is_class = self
                 .modp
                 .is_some_and(|m| matches!(ast.kind(m), NodeKind::Class | NodeKind::ClassPackage));
-            let name = if above_scopep.is_none() {
-                "TOP".to_string()
-            } else if is_class {
-                format!("TOP.{}", ast.name(self.modp.unwrap()))
-            } else {
-                format!(
+            let name = match above_scopep {
+                None => "TOP".to_string(),
+                Some(_) if is_class => format!("TOP.{}", ast.name(self.modp.unwrap())),
+                Some(asp) => format!(
                     "{}.{}",
-                    ast.name(above_scopep.unwrap()),
+                    ast.name(asp),
                     ast.name(above_cellp.expect("aboveCellp"))
-                )
+                ),
             };
             ast.set_name(nodep, name);
             ast.edit_count_inc(nodep);

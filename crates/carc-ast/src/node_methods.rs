@@ -1382,3 +1382,121 @@ impl Ast {
         Some(activep)
     }
 }
+
+// ---------------------------------------------------------------------------------
+// Unpacked array values (AstConsArray, AstUnpackArrayDType, AstArraySel)
+// ---------------------------------------------------------------------------------
+impl Ast {
+    /// `new AstRange{fl, left, right}` (two unsized-32 constants).
+    pub fn new_range_ints(
+        &mut self,
+        dt: &mut DTypeTable,
+        fl: FileLineId,
+        left: i32,
+        right: i32,
+    ) -> NodeId {
+        let id = self.new_node(NodeKind::Range, fl);
+        let l = self.new_const_u32(dt, fl, left as u32);
+        let r = self.new_const_u32(dt, fl, right as u32);
+        self.add_op1p(id, l);
+        self.add_op2p(id, r);
+        id
+    }
+
+    /// `new AstArraySel{fl, fromp, bitp}` (V3AstNodeExpr.h:4875): dtype is the array's sub dtype.
+    pub fn new_array_sel(&mut self, fl: FileLineId, fromp: NodeId, bitp: NodeId) -> NodeId {
+        let id = self.new_node(NodeKind::ArraySel, fl);
+        let fdt = self.dtype(fromp).map(|d| self.skip_refp(d));
+        self.add_op1p(id, fromp);
+        self.add_op2p(id, bitp);
+        if let Some(a) = fdt
+            && matches!(
+                self.kind(a),
+                NodeKind::PackArrayDType | NodeKind::UnpackArrayDType
+            )
+        {
+            let sub = self.sub_dtypep(a);
+            self.set_dtype(id, sub);
+        }
+        id
+    }
+
+    /// `new AstConsArray{fl, dtypep, defaultp}`.
+    pub fn new_cons_array(
+        &mut self,
+        fl: FileLineId,
+        dtypep: NodeId,
+        defaultp: Option<NodeId>,
+    ) -> NodeId {
+        let id = self.new_node(NodeKind::ConsArray, fl);
+        self.set_dtype(id, Some(dtypep));
+        if let Some(d) = defaultp {
+            self.add_op1p(id, d);
+        }
+        id
+    }
+
+    /// `AstConsArray::valuep(index)`: the value at the index, or the default if not given.
+    pub fn cons_array_valuep(&self, id: NodeId, index: u64) -> Option<NodeId> {
+        match self.cons_array_data(id).itemps.get(&index) {
+            Some(&item) => self.op2p(item),
+            None => self.op1p(id),
+        }
+    }
+
+    /// `AstConsArray::valuep(index, newp)` (V3AstNodes.cpp:1377): add the value of an element
+    /// that must not be given yet.
+    pub fn cons_array_set_value(&mut self, id: NodeId, index: u64, newp: NodeId) {
+        let fl = self.fileline(id);
+        let next = self
+            .cons_array_data(id)
+            .itemps
+            .range(index..)
+            .next()
+            .map(|(k, v)| (*k, *v));
+        assert!(
+            next.is_none_or(|(k, _)| k != index),
+            "Array value element already given {index}"
+        );
+        let item = self.new_node(NodeKind::ConsArrayItem, fl);
+        self.cons_array_item_data_mut(item).index = index;
+        self.add_op2p(item, newp);
+        match next {
+            None => self.add_op2p(id, item),
+            Some((_, nextp)) => self.add_here_this_as_next(nextp, item),
+        }
+        self.cons_array_data_mut(id).itemps.insert(index, item);
+    }
+}
+
+impl DTypeTable {
+    /// `new AstUnpackArrayDType{fl, subDTypep, rangep}` added to the type table
+    /// (`typeTablep()->addTypesp`). Width, widthMin and signing come from the sub type.
+    pub fn new_unpack_array_dtype(
+        &mut self,
+        ast: &mut Ast,
+        fl: FileLineId,
+        sub_dtypep: NodeId,
+        rangep: NodeId,
+    ) -> NodeId {
+        let id = ast.new_node(NodeKind::UnpackArrayDType, fl);
+        let (w, wm, nm) = {
+            let (w, wm) = (ast.width(sub_dtypep), {
+                // raw m_widthMin (widthFromSub copies the raw field)
+                crate::dump::dtype_info(&ast.data[sub_dtypep.index()]).map_or(0, |i| i.1)
+            });
+            (w, wm, ast.numeric(sub_dtypep))
+        };
+        ast.add_op2p(id, rangep);
+        {
+            let d = ast.unpack_array_d_type_data_mut(id);
+            d.ref_d_typep = Some(sub_dtypep);
+            d.width = w;
+            d.width_min = wm;
+            d.numeric = nm;
+        }
+        ast.set_dtype(id, Some(id));
+        ast.add_op1p(self.typetable, id);
+        id
+    }
+}

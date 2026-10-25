@@ -120,6 +120,18 @@ impl Ast {
                     *t = c;
                 }
             });
+            // AstConsArray::cloneRelink (V3AstNodes.cpp:1343): the copied map must point at the
+            // cloned items, which are in the same order
+            if self.kind(n) == crate::NodeKind::ConsArray {
+                let mut itemp = self.op2p(n);
+                let keys: Vec<u64> = self.cons_array_data(n).itemps.keys().copied().collect();
+                for k in keys {
+                    let it = itemp.expect("Cloned items out of order");
+                    assert_eq!(self.cons_array_item_data(it).index, k, "Cloned items out of order");
+                    self.cons_array_data_mut(n).itemps.insert(k, it);
+                    itemp = self.next(it);
+                }
+            }
             for i in 0..4 {
                 if let Some(c) = self.h(n).ops[i] {
                     self.clone_relink_tree(c);

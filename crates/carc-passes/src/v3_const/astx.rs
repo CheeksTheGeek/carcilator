@@ -23,8 +23,7 @@ pub fn op_slot(kind: NodeKind, name: &str) -> usize {
         "rhsp" => 2,
         "thsp" => 3,
         "fhsp" => 4,
-        _ => Ast::op_index(kind, name)
-            .map(|i| i + 1)
+        _ => Ast::op_index(kind, name) // already 1-based
             .unwrap_or_else(|| panic!("{} has no operand named {name}", kind.name())),
     }
 }

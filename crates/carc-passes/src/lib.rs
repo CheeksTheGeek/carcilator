@@ -35,6 +35,8 @@ pub struct Globals {
     pub statics_lifted: bool,
     /// `v3Global.constRemoveXs()`.
     pub const_remove_xs: bool,
+    /// `V3Global::s_globalPassNum` (V3Const.cpp:4701 concswap names).
+    pub global_pass_num: u32,
 }
 
 /// Verilator's global state, threaded explicitly through every pass.

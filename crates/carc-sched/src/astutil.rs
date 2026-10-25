@@ -7,8 +7,8 @@
 //! editing `carc-ast` do not conflict; each cites the C++ it follows.
 
 use carc_ast::{
-    Ast, DTypeTable, V3Number, VCMethod, NodeId, NodeKind, VAccess, VBasicDTypeKwd, VBoolOrUnknown, VDirection,
-    VSigning, VVarType,
+    Ast, DTypeTable, NodeId, NodeKind, V3Number, VAccess, VBasicDTypeKwd, VBoolOrUnknown, VCMethod,
+    VDirection, VSigning, VVarType,
 };
 use carc_options::options::Options;
 use carc_util::FileLineId;
@@ -22,6 +22,7 @@ pub mod cmethod {
     pub const DYN_AT_WRITE_APPEND: VCMethod = VCMethod(101);
     pub const DYN_AT_WRITE_APPEND_BACK: VCMethod = VCMethod(102);
     pub const EVENT_CLEAR_FIRED: VCMethod = VCMethod(120);
+    pub const EVENT_FIRE: VCMethod = VCMethod(122);
     pub const EVENT_IS_FIRED: VCMethod = VCMethod(123);
     pub const SCHED_TRIGGER: VCMethod = VCMethod(168);
     pub const UNPACKED_ASSIGN: VCMethod = VCMethod(170);
@@ -107,8 +108,11 @@ pub fn dtype_is_fourstate(ast: &Ast, d: NodeId) -> bool {
     let d = skip_refp(ast, d);
     match ast.kind(d) {
         NodeKind::BasicDType => ast.basic_d_type_data(d).keyword.is_fourstate(),
-        NodeKind::UnpackArrayDType | NodeKind::PackArrayDType | NodeKind::DynArrayDType
-        | NodeKind::QueueDType | NodeKind::AssocArrayDType => ast
+        NodeKind::UnpackArrayDType
+        | NodeKind::PackArrayDType
+        | NodeKind::DynArrayDType
+        | NodeKind::QueueDType
+        | NodeKind::AssocArrayDType => ast
             .op(d, 1)
             .and_then(|c| ast.dtype(c))
             .or(ast.op(d, 1))
@@ -194,7 +198,13 @@ pub fn new_var_ref(ast: &mut Ast, fl: FileLineId, vscp: NodeId, access: VAccess)
 }
 
 /// `new AstConst{fl, AstConst::DTyped{}, dtypep}` followed by `num().setLong(val)`.
-pub fn new_const_dtyped(ast: &mut Ast, netlist: NodeId, fl: FileLineId, dtypep: NodeId, val: u32) -> NodeId {
+pub fn new_const_dtyped(
+    ast: &mut Ast,
+    netlist: NodeId,
+    fl: FileLineId,
+    dtypep: NodeId,
+    val: u32,
+) -> NodeId {
     let id = ast.new_node(NodeKind::Const, fl);
     let width = dtype_width(ast, dtypep);
     let mut num = V3Number::new(width);
@@ -341,12 +351,16 @@ fn same_node(ast: &Ast, a: NodeId, b: NodeId) -> bool {
             if x.var_scopep.is_some() {
                 x.var_scopep == y.var_scopep && x.access == y.access
             } else {
-                x.class_or_packagep == y.class_or_packagep && x.access == y.access && x.varp == y.varp
+                x.class_or_packagep == y.class_or_packagep
+                    && x.access == y.access
+                    && x.varp == y.varp
             }
         }
         NodeKind::Const => ast.const_data(a).num == ast.const_data(b).num,
         NodeKind::Sel => ast.sel_data(a).width_const == ast.sel_data(b).width_const,
-        NodeKind::CMethodHard => ast.c_method_hard_data(a).method == ast.c_method_hard_data(b).method,
+        NodeKind::CMethodHard => {
+            ast.c_method_hard_data(a).method == ast.c_method_hard_data(b).method
+        }
         NodeKind::MemberSel => ast.member_sel_data(a).name == ast.member_sel_data(b).name,
         _ => true,
     }
@@ -358,7 +372,12 @@ pub fn same_tree(ast: &Ast, n1: Option<NodeId>, n2: Option<NodeId>) -> bool {
 }
 
 /// `AstNode::sameTreeIter` (V3Ast.cpp:1260).
-pub fn same_tree_iter(ast: &Ast, mut n1: Option<NodeId>, mut n2: Option<NodeId>, ign_next: bool) -> bool {
+pub fn same_tree_iter(
+    ast: &Ast,
+    mut n1: Option<NodeId>,
+    mut n2: Option<NodeId>,
+    ign_next: bool,
+) -> bool {
     loop {
         let (a, b) = match (n1, n2) {
             (None, None) => return true,
@@ -441,9 +460,15 @@ pub struct UniqueNames {
 
 impl UniqueNames {
     pub fn new(prefix: &str) -> UniqueNames {
-        assert!(prefix.is_empty() || prefix.starts_with("__V"), "Prefix must start with '__V'");
+        assert!(
+            prefix.is_empty() || prefix.starts_with("__V"),
+            "Prefix must start with '__V'"
+        );
         assert!(!prefix.ends_with('_'), "Prefix must not end with '_'");
-        UniqueNames { prefix: prefix.to_string(), multiplicity: Default::default() }
+        UniqueNames {
+            prefix: prefix.to_string(),
+            multiplicity: Default::default(),
+        }
     }
 
     /// `get(const std::string&)`.
@@ -485,7 +510,14 @@ pub fn is_fourstate_or_no_dtype(ast: &Ast, id: NodeId) -> bool {
 /// Binary-expression constructors: `new AstXxx{fl, lhsp, rhsp}`. `And`/`Or`/`Xor` take
 /// the dtype of `lhsp`; `Neq`/`LogAnd` are a bit, or a logic when either side is 4-state
 /// or untyped (V3AstNodeExpr.h:3490-4554).
-pub fn new_binary(ast: &mut Ast, netlist: NodeId, kind: NodeKind, fl: FileLineId, lhsp: NodeId, rhsp: NodeId) -> NodeId {
+pub fn new_binary(
+    ast: &mut Ast,
+    netlist: NodeId,
+    kind: NodeKind,
+    fl: FileLineId,
+    lhsp: NodeId,
+    rhsp: NodeId,
+) -> NodeId {
     let id = ast.new_node(kind, fl);
     ast.set_op(id, 1, lhsp);
     ast.set_op(id, 2, rhsp);
@@ -534,7 +566,14 @@ pub fn new_const_null(ast: &mut Ast, netlist: NodeId, fl: FileLineId) -> NodeId 
 }
 
 /// `new AstSel{fl, fromp, lsb, bitwidth}` (V3AstNodeExpr.h:4128, `bitwidthMin = 0`).
-pub fn new_sel(ast: &mut Ast, netlist: NodeId, fl: FileLineId, fromp: NodeId, lsb: u32, bitwidth: i32) -> NodeId {
+pub fn new_sel(
+    ast: &mut Ast,
+    netlist: NodeId,
+    fl: FileLineId,
+    fromp: NodeId,
+    lsb: u32,
+    bitwidth: i32,
+) -> NodeId {
     let lsbp = new_const_u32(ast, netlist, fl, lsb);
     let id = ast.new_node(NodeKind::Sel, fl);
     ast.set_op(id, 1, fromp);
@@ -542,12 +581,26 @@ pub fn new_sel(ast: &mut Ast, netlist: NodeId, fl: FileLineId, fromp: NodeId, ls
     ast.sel_data_mut(id).decl_el_width = 1;
     ast.sel_data_mut(id).width_const = bitwidth;
     let four = is_fourstate_or_no_dtype(ast, fromp);
-    dtype_set_bit_or_logic_unsized(ast, netlist, id, bitwidth, bitwidth, VSigning::UNSIGNED, four);
+    dtype_set_bit_or_logic_unsized(
+        ast,
+        netlist,
+        id,
+        bitwidth,
+        bitwidth,
+        VSigning::UNSIGNED,
+        four,
+    );
     id
 }
 
 /// `new AstCond{fl, condp, thenp, elsep}` (V3AstNodes.cpp:1289, non-class case).
-pub fn new_cond(ast: &mut Ast, fl: FileLineId, condp: NodeId, thenp: NodeId, elsep: NodeId) -> NodeId {
+pub fn new_cond(
+    ast: &mut Ast,
+    fl: FileLineId,
+    condp: NodeId,
+    thenp: NodeId,
+    elsep: NodeId,
+) -> NodeId {
     let id = ast.new_node(NodeKind::Cond, fl);
     ast.set_op(id, 1, condp);
     ast.set_op(id, 2, thenp);
@@ -557,7 +610,13 @@ pub fn new_cond(ast: &mut Ast, fl: FileLineId, condp: NodeId, thenp: NodeId, els
 }
 
 /// `new AstIf{fl, condp, thensp}`.
-pub fn new_if(ast: &mut Ast, fl: FileLineId, condp: NodeId, thensp: Option<NodeId>, elsesp: Option<NodeId>) -> NodeId {
+pub fn new_if(
+    ast: &mut Ast,
+    fl: FileLineId,
+    condp: NodeId,
+    thensp: Option<NodeId>,
+    elsesp: Option<NodeId>,
+) -> NodeId {
     let id = ast.new_node(NodeKind::If, fl);
     ast.set_op(id, 1, condp);
     if let Some(t) = thensp {
@@ -570,7 +629,13 @@ pub fn new_if(ast: &mut Ast, fl: FileLineId, condp: NodeId, thensp: Option<NodeI
 }
 
 /// `new AstCMethodHard{fl, fromp, method, pinsp}`.
-pub fn new_cmethod_hard(ast: &mut Ast, fl: FileLineId, fromp: NodeId, method: VCMethod, pinsp: Option<NodeId>) -> NodeId {
+pub fn new_cmethod_hard(
+    ast: &mut Ast,
+    fl: FileLineId,
+    fromp: NodeId,
+    method: VCMethod,
+    pinsp: Option<NodeId>,
+) -> NodeId {
     let id = ast.new_node(NodeKind::CMethodHard, fl);
     ast.set_op(id, 1, fromp);
     ast.c_method_hard_data_mut(id).method = method;
@@ -581,7 +646,13 @@ pub fn new_cmethod_hard(ast: &mut Ast, fl: FileLineId, fromp: NodeId, method: VC
 }
 
 /// `new AstCExpr{fl, text, setwidth}` (V3AstNodeExpr.h:735).
-pub fn new_cexpr(ast: &mut Ast, netlist: NodeId, fl: FileLineId, text: &str, setwidth: i32) -> NodeId {
+pub fn new_cexpr(
+    ast: &mut Ast,
+    netlist: NodeId,
+    fl: FileLineId,
+    text: &str,
+    setwidth: i32,
+) -> NodeId {
     let id = ast.new_node(NodeKind::CExpr, fl);
     if !text.is_empty() {
         let t = ast.new_node(NodeKind::Text, fl);
@@ -592,7 +663,14 @@ pub fn new_cexpr(ast: &mut Ast, netlist: NodeId, fl: FileLineId, text: &str, set
         // dtypeSetBitSized(width, UNSIGNED)
         let fl2 = ast.fileline(id);
         let mut tt = type_table(ast, netlist);
-        let d = tt.find_logic_bit(ast, fl2, VBasicDTypeKwd::BIT, setwidth, setwidth, VSigning::UNSIGNED);
+        let d = tt.find_logic_bit(
+            ast,
+            fl2,
+            VBasicDTypeKwd::BIT,
+            setwidth,
+            setwidth,
+            VSigning::UNSIGNED,
+        );
         ast.set_dtype(id, Some(d));
     } else {
         dtype_set_void(ast, netlist, id);
@@ -606,7 +684,12 @@ pub fn get_vaccess_target_recurse(ast: &Ast, id: NodeId) -> Option<NodeId> {
     if k.is_node_var_ref() || k == NodeKind::MemberSel || k == NodeKind::SelBit {
         return Some(id);
     }
-    if k.is_node_sel() || k == NodeKind::Sel || k == NodeKind::ArraySel || k == NodeKind::StructSel || k == NodeKind::Concat {
+    if k.is_node_sel()
+        || k == NodeKind::Sel
+        || k == NodeKind::ArraySel
+        || k == NodeKind::StructSel
+        || k == NodeKind::Concat
+    {
         return get_vaccess_target_recurse(ast, ast.op(id, 1)?);
     }
     if k == NodeKind::CMethodHard {
@@ -654,7 +737,10 @@ pub fn sub_dtype(ast: &Ast, d: NodeId) -> Option<NodeId> {
 /// `AstScope::nameDotless()` (V3AstNodes.cpp:3785): `shortName()` (`__PVT__` removed)
 /// with '.' replaced by "__".
 pub fn scope_name_dotless(ast: &Ast, scopep: NodeId) -> String {
-    ast.scope_data(scopep).name.replace("__PVT__", "").replace('.', "__")
+    ast.scope_data(scopep)
+        .name
+        .replace("__PVT__", "")
+        .replace('.', "__")
 }
 
 /// `prettyDTypeNameQ()` for the dtype kinds that reach the unsupported-type message.
@@ -670,7 +756,13 @@ pub fn pretty_dtype_name_q(ast: &Ast, d: NodeId) -> String {
 // Additional constructors used by the trigger kit and the region builders.
 
 /// `new AstConst{fl, AstConst::WidthedValue{}, width, value}` (V3AstNodeExpr.h:1043).
-pub fn new_const_widthed(ast: &mut Ast, netlist: NodeId, fl: FileLineId, width: i32, value: u32) -> NodeId {
+pub fn new_const_widthed(
+    ast: &mut Ast,
+    netlist: NodeId,
+    fl: FileLineId,
+    width: i32,
+    value: u32,
+) -> NodeId {
     let id = ast.new_node(NodeKind::Const, fl);
     ast.const_data_mut(id).num = V3Number::with_value(width, value, true);
     dtype_set_bit_or_logic_unsized(ast, netlist, id, width, 0, VSigning::UNSIGNED, false);
@@ -720,7 +812,10 @@ pub fn new_array_sel(ast: &mut Ast, fl: FileLineId, fromp: NodeId, bitp: NodeId)
     ast.set_op(id, 2, bitp);
     if let Some(fd) = ast.dtype(fromp) {
         let fd = skip_refp(ast, fd);
-        if matches!(ast.kind(fd), NodeKind::UnpackArrayDType | NodeKind::PackArrayDType) {
+        if matches!(
+            ast.kind(fd),
+            NodeKind::UnpackArrayDType | NodeKind::PackArrayDType
+        ) {
             if let Some(sub) = sub_dtype(ast, fd) {
                 ast.set_dtype(id, Some(sub));
             }
@@ -730,7 +825,13 @@ pub fn new_array_sel(ast: &mut Ast, fl: FileLineId, fromp: NodeId, bitp: NodeId)
 }
 
 /// `new AstArraySel{fl, fromp, int bit}`: the index is `new AstConst{fl, bit}`.
-pub fn new_array_sel_int(ast: &mut Ast, netlist: NodeId, fl: FileLineId, fromp: NodeId, bit: u32) -> NodeId {
+pub fn new_array_sel_int(
+    ast: &mut Ast,
+    netlist: NodeId,
+    fl: FileLineId,
+    fromp: NodeId,
+    bit: u32,
+) -> NodeId {
     let c = new_const_u32(ast, netlist, fl, bit);
     new_array_sel(ast, fl, fromp, c)
 }
@@ -761,7 +862,14 @@ pub fn new_creturn(ast: &mut Ast, fl: FileLineId, lhsp: NodeId) -> NodeId {
 }
 
 /// `new AstLt{}` / `new AstLte{}`: a bit, or a logic when either side is 4-state/untyped.
-pub fn new_cmp(ast: &mut Ast, netlist: NodeId, kind: NodeKind, fl: FileLineId, lhsp: NodeId, rhsp: NodeId) -> NodeId {
+pub fn new_cmp(
+    ast: &mut Ast,
+    netlist: NodeId,
+    kind: NodeKind,
+    fl: FileLineId,
+    lhsp: NodeId,
+    rhsp: NodeId,
+) -> NodeId {
     let id = ast.new_node(kind, fl);
     ast.set_op(id, 1, lhsp);
     ast.set_op(id, 2, rhsp);
@@ -771,7 +879,13 @@ pub fn new_cmp(ast: &mut Ast, netlist: NodeId, kind: NodeKind, fl: FileLineId, l
 }
 
 /// `new AstConcat{fl, lhsp, rhsp}` (V3AstNodeExpr.h:3102).
-pub fn new_concat(ast: &mut Ast, netlist: NodeId, fl: FileLineId, lhsp: NodeId, rhsp: NodeId) -> NodeId {
+pub fn new_concat(
+    ast: &mut Ast,
+    netlist: NodeId,
+    fl: FileLineId,
+    lhsp: NodeId,
+    rhsp: NodeId,
+) -> NodeId {
     let id = ast.new_node(NodeKind::Concat, fl);
     ast.set_op(id, 1, lhsp);
     ast.set_op(id, 2, rhsp);
@@ -784,7 +898,13 @@ pub fn new_concat(ast: &mut Ast, netlist: NodeId, fl: FileLineId, lhsp: NodeId, 
 }
 
 /// `new AstConcatN{fl, lhsp, rhsp}`: string concatenation.
-pub fn new_concat_n(ast: &mut Ast, netlist: NodeId, fl: FileLineId, lhsp: NodeId, rhsp: NodeId) -> NodeId {
+pub fn new_concat_n(
+    ast: &mut Ast,
+    netlist: NodeId,
+    fl: FileLineId,
+    lhsp: NodeId,
+    rhsp: NodeId,
+) -> NodeId {
     let id = ast.new_node(NodeKind::ConcatN, fl);
     ast.set_op(id, 1, lhsp);
     ast.set_op(id, 2, rhsp);
@@ -813,7 +933,13 @@ pub fn new_range(ast: &mut Ast, netlist: NodeId, fl: FileLineId, left: u32, righ
 
 /// `new AstUnpackArrayDType{fl, dtp, rangep}` (V3AstNodeDType.h:1579) added to the type
 /// table (`typeTablep()->addTypesp`).
-pub fn new_unpack_array_dtype(ast: &mut Ast, netlist: NodeId, fl: FileLineId, dtp: NodeId, rangep: NodeId) -> NodeId {
+pub fn new_unpack_array_dtype(
+    ast: &mut Ast,
+    netlist: NodeId,
+    fl: FileLineId,
+    dtp: NodeId,
+    rangep: NodeId,
+) -> NodeId {
     let id = ast.new_node(NodeKind::UnpackArrayDType, fl);
     ast.set_op(id, 2, rangep);
     ast.unpack_array_d_type_data_mut(id).ref_d_typep = Some(dtp);
@@ -873,7 +999,12 @@ pub fn cstmt_add_node(ast: &mut Ast, cstmtp: NodeId, nodep: NodeId) {
 }
 
 /// `AstNode::findBasicDType(kwd)` (type-table lookup).
-pub fn find_basic_dtype(ast: &mut Ast, netlist: NodeId, fl: FileLineId, kwd: VBasicDTypeKwd) -> NodeId {
+pub fn find_basic_dtype(
+    ast: &mut Ast,
+    netlist: NodeId,
+    fl: FileLineId,
+    kwd: VBasicDTypeKwd,
+) -> NodeId {
     let mut tt = type_table(ast, netlist);
     tt.find_basic(ast, fl, kwd)
 }
@@ -892,7 +1023,12 @@ pub fn pretty_name(namein: &str) -> String {
         }
         if b[i] == b'_' && i + 1 < b.len() && b[i + 1] == b'_' {
             let mut hit = false;
-            for (pat, rep) in [("__BRA__", "["), ("__KET__", "]"), ("__DOT__", "."), ("__PVT__", "")] {
+            for (pat, rep) in [
+                ("__BRA__", "["),
+                ("__KET__", "]"),
+                ("__DOT__", "."),
+                ("__PVT__", ""),
+            ] {
                 if starts(i, pat) {
                     pretty.push_str(rep);
                     i += pat.len();
@@ -916,7 +1052,11 @@ pub fn pretty_name(namein: &str) -> String {
                 i += 6;
                 continue;
             }
-            if i + 4 < b.len() && b[i + 2] == b'0' && b[i + 3].is_ascii_hexdigit() && b[i + 4].is_ascii_hexdigit() {
+            if i + 4 < b.len()
+                && b[i + 2] == b'0'
+                && b[i + 3].is_ascii_hexdigit()
+                && b[i + 4].is_ascii_hexdigit()
+            {
                 let v = u8::from_str_radix(&namein[i + 3..i + 5], 16).unwrap();
                 pretty.push(v as char);
                 i += 5;
@@ -942,7 +1082,11 @@ pub fn node_name(ast: &Ast, id: NodeId) -> String {
         NodeKind::VarScope => {
             let d = ast.var_scope_data(id);
             let s = d.scopep.expect("scopep");
-            format!("{}->{}", ast.scope_data(s).name, ast.var_data(d.varp.expect("varp")).name)
+            format!(
+                "{}->{}",
+                ast.scope_data(s).name,
+                ast.var_data(d.varp.expect("varp")).name
+            )
         }
         NodeKind::Var => ast.var_data(id).name.clone(),
         NodeKind::Scope => ast.scope_data(id).name.clone(),

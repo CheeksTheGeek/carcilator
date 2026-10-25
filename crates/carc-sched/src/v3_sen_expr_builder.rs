@@ -10,7 +10,7 @@ use carc_passes::Ctx;
 use carc_util::code::Code;
 use carc_util::error::Severity;
 
-use crate::astutil::{self as au, cmethod, UniqueNames};
+use crate::astutil::{self as au, UniqueNames, cmethod};
 
 /// V3SenExprBuilder.h:36 `SenExprBuilder::Results`.
 #[derive(Default, Debug)]
@@ -274,7 +274,8 @@ impl SenExprBuilder {
                     au::pretty_dtype_name_q(ast, expr_dtp),
                     "        : "
                 );
-                ctx.diag.emit(Severity::Error, Some(Code::E_UNSUPPORTED), flp, &msg);
+                ctx.diag
+                    .emit(Severity::Error, Some(Code::E_UNSUPPORTED), flp, &msg);
                 return prevp;
             }
             if ast.kind(expr_dtp) == NodeKind::UnpackArrayDType {
@@ -349,7 +350,8 @@ impl SenExprBuilder {
                     // type, see issue #5125
                     let pv = prevp!();
                     let cv = currp!();
-                    let resultp = au::new_cmethod_hard(ast, flp, pv, cmethod::UNPACKED_NEQ, Some(cv));
+                    let resultp =
+                        au::new_cmethod_hard(ast, flp, pv, cmethod::UNPACKED_NEQ, Some(cv));
                     au::dtype_set_basic(ast, netlist, resultp, carc_ast::VBasicDTypeKwd::BIT);
                     return (Some(wrap!(resultp)), true);
                 }
@@ -401,7 +403,8 @@ impl SenExprBuilder {
                         if m == cmethod::ARRAY_AT {
                             ast.c_method_hard_data_mut(selp).method = cmethod::ARRAY_AT_WRITE;
                         } else if m == cmethod::ARRAY_AT_BACK {
-                            ast.c_method_hard_data_mut(selp).method = cmethod::DYN_AT_WRITE_APPEND_BACK;
+                            ast.c_method_hard_data_mut(selp).method =
+                                cmethod::DYN_AT_WRITE_APPEND_BACK;
                         }
                         selp = ast.op(selp, 1).expect("fromp");
                     } else if ast.kind(selp).is_node_sel() {
@@ -410,10 +413,12 @@ impl SenExprBuilder {
                         break;
                     }
                 }
-                let clearp = au::new_cmethod_hard(ast, flp, clear_fromp, cmethod::EVENT_CLEAR_FIRED, None);
+                let clearp =
+                    au::new_cmethod_hard(ast, flp, clear_fromp, cmethod::EVENT_CLEAR_FIRED, None);
                 au::dtype_set_void(ast, netlist, clearp);
                 let cst = au::make_stmt(ast, clearp);
-                let clear_stmtp = Self::wrap_stmt_with_null_check(ast, netlist, flp, cst, base_refp);
+                let clear_stmtp =
+                    Self::wrap_stmt_with_null_check(ast, netlist, flp, cst, base_refp);
                 self.results.post_updates.push(clear_stmtp);
                 self.results.destructive_post_updates.push(clear_stmtp);
 

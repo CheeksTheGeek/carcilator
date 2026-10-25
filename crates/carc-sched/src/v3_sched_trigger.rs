@@ -9,10 +9,12 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use carc_ast::{Ast, NodeId, NodeKind, VAccess, VBasicDTypeKwd, VBranchPred, VDirection, VEdgeType, VVarType};
+use carc_ast::{
+    Ast, NodeId, NodeKind, VAccess, VBasicDTypeKwd, VBranchPred, VDirection, VEdgeType, VVarType,
+};
 use carc_passes::Ctx;
 
-use crate::astutil::{self as au, cmethod};
+use crate::astutil::{self as au};
 use crate::netlist_ext as nl;
 use crate::v3_sched_util::{self as util, SplitState};
 use crate::v3_sen_expr_builder::SenExprBuilder;
@@ -103,8 +105,20 @@ fn emit_v(ast: &Ast, id: NodeId, out: &mut String) {
             if et != VEdgeType::CHANGED {
                 out.push_str(
                     [
-                        "[changed]", "edge", "posedge", "negedge", "[event]", "[true]", "[initial_nba]",
-                        "*", "*", "[hybrid]", "[static]", "[initial]", "[final]", "[never]",
+                        "[changed]",
+                        "edge",
+                        "posedge",
+                        "negedge",
+                        "[event]",
+                        "[true]",
+                        "[initial_nba]",
+                        "*",
+                        "*",
+                        "[hybrid]",
+                        "[static]",
+                        "[initial]",
+                        "[final]",
+                        "[never]",
                     ][et.0 as usize],
                 );
             }
@@ -129,7 +143,9 @@ fn emit_v(ast: &Ast, id: NodeId, out: &mut String) {
             let fromp = ast.op(id, 1).expect("fromp");
             emit_v(ast, fromp, out);
             let offset = match ast.dtype(fromp) {
-                Some(d) if ast.kind(d) == NodeKind::BasicDType => ast.basic_d_type_data(d).nrange.lo(),
+                Some(d) if ast.kind(d) == NodeKind::BasicDType => {
+                    ast.basic_d_type_data(d).nrange.lo()
+                }
                 _ => 0,
             };
             let lsbp = ast.op(id, 2).expect("lsbp");
@@ -233,7 +249,13 @@ impl TriggerKit {
         ast.c_func_data_mut(funcp).is_static = true;
         ast.c_func_data_mut(funcp).ifdef = "VL_DEBUG".to_string();
 
-        let e_vscp = util::new_argument(ast, funcp, self.trig_ext_dtypep.unwrap(), "ext", VDirection::CONSTREF);
+        let e_vscp = util::new_argument(
+            ast,
+            funcp,
+            self.trig_ext_dtypep.unwrap(),
+            "ext",
+            VDirection::CONSTREF,
+        );
         let t_vscp = util::new_argument(ast, funcp, str_dtp, "tag", VDirection::CONSTREF);
 
         // Copy the vec part, dump it
@@ -325,7 +347,13 @@ impl TriggerKit {
     }
 
     // V3SchedTrigger.cpp:130
-    fn create_any_set_func(&mut self, ast: &mut Ast, netlist: NodeId, ctx: &Ctx, dtypep: NodeId) -> NodeId {
+    fn create_any_set_func(
+        &mut self,
+        ast: &mut Ast,
+        netlist: NodeId,
+        ctx: &Ctx,
+        dtypep: NodeId,
+    ) -> NodeId {
         let flp = ast.fileline(nl::top_scope(ast, netlist));
         let u32_dtp = au::find_basic_dtype(ast, netlist, flp, VBasicDTypeKwd::UINT32);
         let mut name = format!("_trigger_anySet__{}", self.name);
@@ -368,9 +396,21 @@ impl TriggerKit {
     fn create_clear_func(&mut self, ast: &mut Ast, netlist: NodeId, ctx: &Ctx) -> NodeId {
         let flp = ast.fileline(nl::top_scope(ast, netlist));
         let u32_dtp = au::find_basic_dtype(ast, netlist, flp, VBasicDTypeKwd::UINT32);
-        let funcp = util::make_sub_function(ast, netlist, ctx, &format!("_trigger_clear__{}", self.name), self.slow);
+        let funcp = util::make_sub_function(
+            ast,
+            netlist,
+            ctx,
+            &format!("_trigger_clear__{}", self.name),
+            self.slow,
+        );
         ast.c_func_data_mut(funcp).is_static = true;
-        let o_vscp = util::new_argument(ast, funcp, self.trig_vec_dtypep.unwrap(), "out", VDirection::OUTPUT);
+        let o_vscp = util::new_argument(
+            ast,
+            funcp,
+            self.trig_vec_dtypep.unwrap(),
+            "out",
+            VDirection::OUTPUT,
+        );
         let n_vscp = new_local(ast, funcp, u32_dtp, "n");
 
         let loopp = au::new_loop(ast, flp);
@@ -394,12 +434,27 @@ impl TriggerKit {
     }
 
     // V3SchedTrigger.cpp:200
-    fn create_or_into_func(&mut self, ast: &mut Ast, netlist: NodeId, ctx: &Ctx, o_dtypep: NodeId, i_dtypep: NodeId) -> NodeId {
+    fn create_or_into_func(
+        &mut self,
+        ast: &mut Ast,
+        netlist: NodeId,
+        ctx: &Ctx,
+        o_dtypep: NodeId,
+        i_dtypep: NodeId,
+    ) -> NodeId {
         let flp = ast.fileline(nl::top_scope(ast, netlist));
         let u32_dtp = au::find_basic_dtype(ast, netlist, flp, VBasicDTypeKwd::UINT32);
         let mut name = format!("_trigger_orInto__{}", self.name);
-        name.push_str(if Some(i_dtypep) == self.trig_vec_dtypep { "_vec" } else { "_ext" });
-        name.push_str(if Some(o_dtypep) == self.trig_vec_dtypep { "_vec" } else { "_ext" });
+        name.push_str(if Some(i_dtypep) == self.trig_vec_dtypep {
+            "_vec"
+        } else {
+            "_ext"
+        });
+        name.push_str(if Some(o_dtypep) == self.trig_vec_dtypep {
+            "_vec"
+        } else {
+            "_ext"
+        });
         let funcp = util::make_sub_function(ast, netlist, ctx, &name, self.slow);
         ast.c_func_data_mut(funcp).is_static = true;
         let o_vscp = util::new_argument(ast, funcp, o_dtypep, "out", VDirection::INOUT);
@@ -420,7 +475,11 @@ impl TriggerKit {
         let rhsp = au::new_binary(ast, netlist, NodeKind::Or, flp, o_wordp, i_wordp);
         let o_left = ast.op(ast.op(o_dtypep, 2).unwrap(), 1).unwrap();
         let i_left = ast.op(ast.op(i_dtypep, 2).unwrap(), 1).unwrap();
-        let lim_src = if au::const_sint(ast, o_left) < au::const_sint(ast, i_left) { o_left } else { i_left };
+        let lim_src = if au::const_sint(ast, o_left) < au::const_sint(ast, i_left) {
+            o_left
+        } else {
+            i_left
+        };
         let limp = ast.clone_tree(lim_src, false);
         let asn = au::new_assign(ast, flp, lhsp, rhsp);
         au::loop_add_stmtsp(ast, loopp, asn);
@@ -434,20 +493,37 @@ impl TriggerKit {
     }
 
     // V3SchedTrigger.cpp:250
-    pub fn new_any_set_call(&mut self, ast: &mut Ast, netlist: NodeId, ctx: &Ctx, vscp: NodeId) -> NodeId {
+    pub fn new_any_set_call(
+        &mut self,
+        ast: &mut Ast,
+        netlist: NodeId,
+        ctx: &Ctx,
+        vscp: Option<NodeId>,
+    ) -> NodeId {
         let flp = ast.fileline(nl::top_scope(ast, netlist));
         if self.n_vec_words == 0 {
             return au::new_const_bit_false(ast, netlist, flp);
         }
+        let vscp = vscp.expect("trigger vector");
         let vd = ast.dtype(vscp);
         let funcp = if vd == self.trig_vec_dtypep {
             if self.any_set_vecp.is_none() {
-                self.any_set_vecp = Some(self.create_any_set_func(ast, netlist, ctx, self.trig_vec_dtypep.unwrap()));
+                self.any_set_vecp = Some(self.create_any_set_func(
+                    ast,
+                    netlist,
+                    ctx,
+                    self.trig_vec_dtypep.unwrap(),
+                ));
             }
             self.any_set_vecp.unwrap()
         } else if vd == self.trig_ext_dtypep {
             if self.any_set_extp.is_none() {
-                self.any_set_extp = Some(self.create_any_set_func(ast, netlist, ctx, self.trig_ext_dtypep.unwrap()));
+                self.any_set_extp = Some(self.create_any_set_func(
+                    ast,
+                    netlist,
+                    ctx,
+                    self.trig_ext_dtypep.unwrap(),
+                ));
             }
             self.any_set_extp.unwrap()
         } else {
@@ -461,11 +537,21 @@ impl TriggerKit {
     }
 
     // V3SchedTrigger.cpp:271
-    pub fn new_clear_call(&mut self, ast: &mut Ast, netlist: NodeId, ctx: &Ctx, vscp: NodeId) -> Option<NodeId> {
+    pub fn new_clear_call(
+        &mut self,
+        ast: &mut Ast,
+        netlist: NodeId,
+        ctx: &Ctx,
+        vscp: Option<NodeId>,
+    ) -> Option<NodeId> {
         if self.n_vec_words == 0 {
             return None;
         }
-        assert!(ast.dtype(vscp) == self.trig_vec_dtypep, "Bad trigger vector type");
+        let vscp = vscp.expect("trigger vector");
+        assert!(
+            ast.dtype(vscp) == self.trig_vec_dtypep,
+            "Bad trigger vector type"
+        );
         if self.clearp.is_none() {
             self.clearp = Some(self.create_clear_func(ast, netlist, ctx));
         }
@@ -478,14 +564,32 @@ impl TriggerKit {
     }
 
     // V3SchedTrigger.cpp:281
-    pub fn new_or_into_call(&mut self, ast: &mut Ast, netlist: NodeId, ctx: &Ctx, o_vscp: NodeId, i_vscp: NodeId) -> Option<NodeId> {
+    pub fn new_or_into_call(
+        &mut self,
+        ast: &mut Ast,
+        netlist: NodeId,
+        ctx: &Ctx,
+        o_vscp: Option<NodeId>,
+        i_vscp: Option<NodeId>,
+    ) -> Option<NodeId> {
         if self.n_vec_words == 0 {
             return None;
         }
+        let (o_vscp, i_vscp) = (
+            o_vscp.expect("trigger vector"),
+            i_vscp.expect("trigger vector"),
+        );
         let (id, od) = (ast.dtype(i_vscp), ast.dtype(o_vscp));
-        assert!(id == self.trig_vec_dtypep || id == self.trig_ext_dtypep, "Bad input trigger vector type");
-        assert!(od == self.trig_vec_dtypep || od == self.trig_ext_dtypep, "Bad output trigger vector type");
-        let mask = (usize::from(od == self.trig_ext_dtypep) << 1) | usize::from(id == self.trig_ext_dtypep);
+        assert!(
+            id == self.trig_vec_dtypep || id == self.trig_ext_dtypep,
+            "Bad input trigger vector type"
+        );
+        assert!(
+            od == self.trig_vec_dtypep || od == self.trig_ext_dtypep,
+            "Bad output trigger vector type"
+        );
+        let mask = (usize::from(od == self.trig_ext_dtypep) << 1)
+            | usize::from(id == self.trig_ext_dtypep);
         if self.or_into_vecps[mask].is_none() {
             let f = self.create_or_into_func(ast, netlist, ctx, od.unwrap(), id.unwrap());
             self.or_into_vecps[mask] = Some(f);
@@ -512,10 +616,16 @@ impl TriggerKit {
     }
 
     // V3SchedTrigger.cpp:311
-    pub fn new_comp_ext_call(&self, ast: &mut Ast, netlist: NodeId, vscp: NodeId) -> Option<NodeId> {
+    pub fn new_comp_ext_call(
+        &self,
+        ast: &mut Ast,
+        netlist: NodeId,
+        vscp: Option<NodeId>,
+    ) -> Option<NodeId> {
         if self.n_pre_words == 0 {
             return None;
         }
+        let vscp = vscp.expect("trigger vector");
         let flp = ast.fileline(nl::top_scope(ast, netlist));
         let callp = au::new_ccall(ast, flp, self.comp_extp.unwrap());
         let a = rd(ast, flp, vscp);
@@ -525,10 +635,19 @@ impl TriggerKit {
     }
 
     // V3SchedTrigger.cpp:322
-    pub fn new_dump_call(&mut self, ast: &mut Ast, netlist: NodeId, ctx: &Ctx, vscp: NodeId, tag: &str, debug_only: bool) -> Option<NodeId> {
+    pub fn new_dump_call(
+        &mut self,
+        ast: &mut Ast,
+        netlist: NodeId,
+        ctx: &Ctx,
+        vscp: Option<NodeId>,
+        tag: &str,
+        debug_only: bool,
+    ) -> Option<NodeId> {
         if self.n_vec_words == 0 {
             return None;
         }
+        let vscp = vscp.expect("trigger vector");
         let vd = ast.dtype(vscp);
         let funcp = if vd == self.trig_vec_dtypep {
             self.dumpp.unwrap()
@@ -550,7 +669,11 @@ impl TriggerKit {
         let cstmtp = au::new_cstmt(ast, flp);
         au::cstmt_add_text(ast, cstmtp, "#ifdef VL_DEBUG\n");
         if debug_only {
-            au::cstmt_add_text(ast, cstmtp, "if (VL_UNLIKELY(vlSymsp->_vm_contextp__->debug())) {\n");
+            au::cstmt_add_text(
+                ast,
+                cstmtp,
+                "if (VL_UNLIKELY(vlSymsp->_vm_contextp__->debug())) {\n",
+            );
             let st = au::make_stmt(ast, callp);
             au::cstmt_add_node(ast, cstmtp, st);
             au::cstmt_add_text(ast, cstmtp, "}\n");
@@ -567,12 +690,20 @@ impl TriggerKit {
         if self.n_vec_words == 0 {
             return None;
         }
-        Some(nl::create_temp(ast, netlist, &format!("__V{name}Triggered"), self.trig_vec_dtypep.unwrap()))
+        Some(nl::create_temp(
+            ast,
+            netlist,
+            &format!("__V{name}Triggered"),
+            self.trig_vec_dtypep.unwrap(),
+        ))
     }
 
     // V3SchedTrigger.cpp:359
     pub fn extra_trigger_index(&self, index: u32) -> u32 {
-        assert!(index <= self.n_extra_words * WORD_SIZE, "Invalid external trigger index");
+        assert!(
+            index <= self.n_extra_words * WORD_SIZE,
+            "Invalid external trigger index"
+        );
         index + self.n_sense_words * WORD_SIZE
     }
 
@@ -593,7 +724,13 @@ impl TriggerKit {
     }
 
     // V3SchedTrigger.cpp:378
-    pub fn new_extra_trigger_assignment(&self, ast: &mut Ast, netlist: NodeId, vscp: NodeId, index: u32) -> NodeId {
+    pub fn new_extra_trigger_assignment(
+        &self,
+        ast: &mut Ast,
+        netlist: NodeId,
+        vscp: NodeId,
+        index: u32,
+    ) -> NodeId {
         let index = self.extra_trigger_index(index);
         let word_index = index / WORD_SIZE;
         let bit_index = index % WORD_SIZE;
@@ -606,7 +743,13 @@ impl TriggerKit {
     }
 
     // V3SchedTrigger.cpp:391
-    pub fn add_extra_trigger_assignment(&self, ast: &mut Ast, netlist: NodeId, vscp: NodeId, index: u32) {
+    pub fn add_extra_trigger_assignment(
+        &self,
+        ast: &mut Ast,
+        netlist: NodeId,
+        vscp: NodeId,
+        index: u32,
+    ) {
         let flp = ast.fileline(vscp);
         // Set the trigger bit, then clear the input variable
         let setp = self.new_extra_trigger_assignment(ast, netlist, vscp, index);
@@ -661,7 +804,8 @@ impl TriggerKit {
             return kit;
         }
         // Map from bit index to SenItem, including the 'pre' copies in the extended vector
-        kit.trig_idx2_sen_item.resize(((n_vec_words + n_pre_words) * WORD_SIZE) as usize, None);
+        kit.trig_idx2_sen_item
+            .resize(((n_vec_words + n_pre_words) * WORD_SIZE) as usize, None);
         let pre_len = (n_pre_words * WORD_SIZE) as usize;
         for k in 0..pre_len {
             kit.trig_idx2_sen_item[(n_vec_words * WORD_SIZE) as usize + k] = sen_itemps[k];
@@ -670,7 +814,13 @@ impl TriggerKit {
         let flp = ast.fileline(scopep);
         // Data type of a single trigger word
         let mut tt = au::type_table(ast, netlist);
-        let word = tt.find_bit(ast, flp, WORD_SIZE as i32, WORD_SIZE as i32, carc_ast::VSigning::UNSIGNED);
+        let word = tt.find_bit(
+            ast,
+            flp,
+            WORD_SIZE as i32,
+            WORD_SIZE as i32,
+            carc_ast::VSigning::UNSIGNED,
+        );
         kit.word_dtypep = Some(word);
         // Data type of trigger vector
         let rp = au::new_range(ast, netlist, flp, n_vec_words - 1, 0);
@@ -681,24 +831,47 @@ impl TriggerKit {
             let ep = au::new_range(ast, netlist, flp, n_vec_words + n_pre_words - 1, 0);
             let extdt = au::new_unpack_array_dtype(ast, netlist, flp, word, ep);
             kit.trig_ext_dtypep = Some(extdt);
-            kit.comp_extp = Some(util::make_sub_function(ast, netlist, ctx, &format!("_eval_triggers_ext__{name}"), slow));
+            kit.comp_extp = Some(util::make_sub_function(
+                ast,
+                netlist,
+                ctx,
+                &format!("_eval_triggers_ext__{name}"),
+                slow,
+            ));
         } else {
             kit.trig_ext_dtypep = kit.trig_vec_dtypep;
         }
         // The AstVarScope representing the extended trigger vector
-        let v = nl::create_temp(ast, netlist, &format!("__V{name}Triggered"), kit.trig_ext_dtypep.unwrap());
+        let v = nl::create_temp(
+            ast,
+            netlist,
+            &format!("__V{name}Triggered"),
+            kit.trig_ext_dtypep.unwrap(),
+        );
         let vp = ast.var_scope_data(v).varp.unwrap();
         ast.var_data_mut(vp).is_internal = true;
         kit.vscp = Some(v);
         // The trigger computation function
-        kit.comp_vecp = Some(util::make_sub_function(ast, netlist, ctx, &format!("_eval_triggers_vec__{name}"), slow));
+        kit.comp_vecp = Some(util::make_sub_function(
+            ast,
+            netlist,
+            ctx,
+            &format!("_eval_triggers_vec__{name}"),
+            slow,
+        ));
         // The debug dump function, always 'slow'
-        let d = util::make_sub_function(ast, netlist, ctx, &format!("_dump_triggers__{name}"), true);
+        let d =
+            util::make_sub_function(ast, netlist, ctx, &format!("_dump_triggers__{name}"), true);
         ast.c_func_data_mut(d).is_static = true;
         ast.c_func_data_mut(d).ifdef = "VL_DEBUG".to_string();
         kit.dumpp = Some(d);
         if use_acc {
-            let a = nl::create_temp(ast, netlist, &format!("__V{name}TriggeredAcc"), kit.trig_vec_dtypep.unwrap());
+            let a = nl::create_temp(
+                ast,
+                netlist,
+                &format!("__V{name}TriggeredAcc"),
+                kit.trig_vec_dtypep.unwrap(),
+            );
             let ap = ast.var_scope_data(a).varp.unwrap();
             ast.var_data_mut(ap).is_internal = true;
             kit.vsc_accp = Some(a);
@@ -707,7 +880,12 @@ impl TriggerKit {
     }
 
     // V3SchedTrigger.cpp:~595
-    pub fn create_sen_trig_vec_assignment(ast: &mut Ast, netlist: NodeId, target: NodeId, trigps: &mut [Option<NodeId>]) -> Option<NodeId> {
+    pub fn create_sen_trig_vec_assignment(
+        ast: &mut Ast,
+        netlist: NodeId,
+        target: NodeId,
+        trigps: &mut [Option<NodeId>],
+    ) -> Option<NodeId> {
         let flp = ast.fileline(target);
         let mut trig_stmtsp: Option<NodeId> = None;
         // Assign sense triggers vector one word at a time
@@ -773,7 +951,12 @@ impl TriggerKit {
             }
         }
         let n_pre_sen_items = sen_itemps.len() as u32;
-        ctx.diag.stats.add_stage("*", &format!("Scheduling, '{name}' pre triggers"), f64::from(n_pre_sen_items), 0);
+        ctx.diag.stats.add_stage(
+            "*",
+            &format!("Scheduling, '{name}' pre triggers"),
+            f64::from(n_pre_sen_items),
+            0,
+        );
         // Number of pre triggers, rounded up to a full word.
         let n_pre_triggers = n_pre_sen_items.div_ceil(WORD_SIZE) * WORD_SIZE;
         sen_itemps.resize(n_pre_triggers as usize, None);
@@ -795,20 +978,39 @@ impl TriggerKit {
             }
         }
         let n_sen_items = sen_itemps.len() as u32 - n_pre_triggers;
-        ctx.diag.stats.add_stage("*", &format!("Scheduling, '{name}' sense triggers"), f64::from(n_sen_items + n_pre_sen_items), 0);
+        ctx.diag.stats.add_stage(
+            "*",
+            &format!("Scheduling, '{name}' sense triggers"),
+            f64::from(n_sen_items + n_pre_sen_items),
+            0,
+        );
         let n_sense_triggers = (sen_itemps.len() as u32).div_ceil(WORD_SIZE) * WORD_SIZE;
         sen_itemps.resize(n_sense_triggers as usize, None);
         let n_sense_words = n_sense_triggers / WORD_SIZE;
 
         // Allocate space for the extra triggers
-        ctx.diag.stats.add_stage("*", &format!("Scheduling, '{name}' extra triggers"), f64::from(extra_triggers.size()), 0);
+        ctx.diag.stats.add_stage(
+            "*",
+            &format!("Scheduling, '{name}' extra triggers"),
+            f64::from(extra_triggers.size()),
+            0,
+        );
         let n_extra_triggers = extra_triggers.size().div_ceil(WORD_SIZE) * WORD_SIZE;
         let n_extra_words = n_extra_triggers / WORD_SIZE;
 
         // Construct the trigger kit
         let mut kit = TriggerKit::construct(
-            ast, netlist, ctx, name, slow, n_sense_words, n_extra_words, n_pre_words,
-            sen_item2_trig_idx, &sen_itemps, use_acc,
+            ast,
+            netlist,
+            ctx,
+            name,
+            slow,
+            n_sense_words,
+            n_extra_words,
+            n_pre_words,
+            sen_item2_trig_idx,
+            &sen_itemps,
+            use_acc,
         );
         // If there are no triggers we are done
         if kit.n_vec_words == 0 {
@@ -821,12 +1023,18 @@ impl TriggerKit {
         let str_dtp = au::find_basic_dtype(ast, netlist, flp, VBasicDTypeKwd::STRING);
 
         // Add arguments to the dump function
-        let dump_trgp = util::new_argument(ast, dumpp, kit.trig_vec_dtypep.unwrap(), "triggers", VDirection::CONSTREF);
+        let dump_trgp = util::new_argument(
+            ast,
+            dumpp,
+            kit.trig_vec_dtypep.unwrap(),
+            "triggers",
+            VDirection::CONSTREF,
+        );
         let dump_tagp = util::new_argument(ast, dumpp, str_dtp, "tag", VDirection::CONSTREF);
 
         // Add a print to the dumping function if there are no triggers pending
         {
-            let anyset = kit.new_any_set_call(ast, netlist, ctx, dump_trgp);
+            let anyset = kit.new_any_set_call(ast, netlist, ctx, Some(dump_trgp));
             let cond = au::new_log_not(ast, netlist, flp, anyset);
             let ifp = au::new_if(ast, flp, cond, None, None);
             au::cfunc_add_stmtsp(ast, dumpp, ifp);
@@ -852,7 +1060,11 @@ impl TriggerKit {
             au::cstmt_add_text(ast, cstmtp, "VL_DBG_MSGS(\"         '\" + ");
             let r = rd(ast, flp, dump_tagp);
             au::cstmt_add_node(ast, cstmtp, r);
-            au::cstmt_add_text(ast, cstmtp, &format!(" + \"' region trigger index {index} is active: {text}\\n\");"));
+            au::cstmt_add_text(
+                ast,
+                cstmtp,
+                &format!(" + \"' region trigger index {index} is active: {text}\\n\");"),
+            );
         };
 
         // Add sense trigger computation
@@ -891,12 +1103,19 @@ impl TriggerKit {
             emit_v(ast, sen_itemp, &mut ss);
             ss.push(')');
             // Names were hashed by V3Name; V3Name hashing is not ported so dehash is identity.
-            let desc = ss.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n");
+            let desc = ss
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"")
+                .replace('\n', "\\n");
             add_debug(ast, netlist, i as u32, &desc);
         }
-        assert!(trigps.len() == n_sense_triggers as usize, "Inconsistent number of trigger expressions");
+        assert!(
+            trigps.len() == n_sense_triggers as usize,
+            "Inconsistent number of trigger expressions"
+        );
 
-        let trig_stmtsp = TriggerKit::create_sen_trig_vec_assignment(ast, netlist, kit_vscp, &mut trigps);
+        let trig_stmtsp =
+            TriggerKit::create_sen_trig_vec_assignment(ast, netlist, kit_vscp, &mut trigps);
 
         // Add a print for each of the extra triggers
         for i in 0..extra_triggers.size() {
@@ -904,7 +1123,10 @@ impl TriggerKit {
                 ast,
                 netlist,
                 n_sense_triggers + i,
-                &format!("Internal '{}' trigger - {}", name, extra_triggers.descriptions[i as usize]),
+                &format!(
+                    "Internal '{}' trigger - {}",
+                    name, extra_triggers.descriptions[i as usize]
+                ),
             );
         }
 
@@ -930,7 +1152,8 @@ impl TriggerKit {
             }
             // Add the initialization time triggers
             if let Some(initial) = initial_trigsp {
-                let init_vscp = nl::create_temp_width(ast, netlist, &format!("__V{name}DidInit"), 1);
+                let init_vscp =
+                    nl::create_temp_width(ast, netlist, &format!("__V{name}DidInit"), 1);
                 let r = rd(ast, flp, init_vscp);
                 let cond = au::new_not(ast, flp, r);
                 let ifp = au::new_if(ast, flp, cond, None, None);
@@ -946,9 +1169,16 @@ impl TriggerKit {
         if kit.n_pre_words != 0 {
             let fp = kit.comp_extp.unwrap();
             // Add an argument to the function that takes the latched values
-            let latchedp = util::new_argument(ast, fp, kit.trig_vec_dtypep.unwrap(), "latched", VDirection::CONSTREF);
+            let latchedp = util::new_argument(
+                ast,
+                fp,
+                kit.trig_vec_dtypep.unwrap(),
+                "latched",
+                VDirection::CONSTREF,
+            );
             // Loop counter - can't be local because we call splitCheck
-            let n_vscp = nl::create_temp_width(ast, netlist, &format!("__V{name}TrigPreLoopCounter"), 32);
+            let n_vscp =
+                nl::create_temp_width(ast, netlist, &format!("__V{name}TrigPreLoopCounter"), 32);
             let nv = ast.var_scope_data(n_vscp).varp.unwrap();
             ast.var_data_mut(nv).no_reset = true;
             // Add a loop to compute the pre words
@@ -991,9 +1221,4 @@ impl TriggerKit {
 
         kit
     }
-}
-
-#[allow(dead_code)]
-fn _unused(_: u32) {
-    let _ = cmethod::SCHED_TRIGGER;
 }

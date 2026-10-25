@@ -75,10 +75,6 @@ pub const NO_SLANG_EQUIVALENT: &[(&str, &str)] = &[
         "only the nearest match AssignToNet is routed (unconfirmed)",
     ),
     (
-        "TIMESCALEMOD",
-        "slang's MismatchedTimeScales has a different rule",
-    ),
-    (
         "NEWERSTD",
         "slang WrongLanguageVersion is an error and stays one",
     ),
@@ -99,6 +95,12 @@ pub const DELIBERATELY_UNMAPPED: &[(&str, &str)] = &[
         "Verilator's NEVERMATCH comes only from V3AssertNfa.cpp:1288 (`intersect` of sequences that \
          cannot overlap); slang's generic 'sequence can never be matched' fired on 10 plain \
          assertion tests Verilator accepts (t_assert_iff, t_assert_disable_iff).",
+    ),
+    (
+        "IncompleteReturn",
+        "Verilator's NORETURN (V3Width.cpp:7878-7883) fires only when the function body never \
+         references the return variable at all; it does no control-flow analysis, so a path that \
+         misses the assignment is accepted (t_func_const, t_func_sel, t_opt_ifjumpgo, t_queue_struct).",
     ),
     (
         "NonStandardGenBlock",
@@ -362,13 +364,6 @@ pub static ROUTES: &[Route] = &[
         "",
     ),
     row(
-        diag::IncompleteReturn,
-        Code::NORETURN,
-        Severity::Warning,
-        Status::Confirmed,
-        "",
-    ),
-    row(
         diag::OutOfRangeCompare,
         Code::CMPCONST,
         Severity::Warning,
@@ -503,6 +498,20 @@ pub static ROUTES: &[Route] = &[
         Severity::Warning,
         Status::Unconfirmed,
         "recon: partial (clocking-block output variant is OWN)",
+    ),
+    row(
+        diag::MissingTimeScale,
+        Code::TIMESCALEMOD,
+        Severity::Warning,
+        Status::Unconfirmed,
+        "V3LinkLevel.cpp:127-143: warns on a module without a timescale after one that has one",
+    ),
+    row(
+        diag::ValueRangeUnbounded,
+        Code::INSIDETRUE,
+        Severity::Warning,
+        Status::Confirmed,
+        "V3AstNodes.cpp:1990 AstInsideRange::newAndFromInside",
     ),
     row(
         diag::UnknownPragma,
@@ -819,6 +828,18 @@ pub static ACCEPTED_ERRORS: &[(DiagCode, &str)] = &[
     (
         diag::ConstEvalFunctionIdentifiersMustBeLocal,
         "Verilator's constant-function evaluator allows non-local names (t_foreach_const)",
+    ),
+];
+
+/// Verilator's own wording for routed diagnostics whose slang text differs.
+pub static MESSAGE_OVERRIDES: &[(DiagCode, &str)] = &[
+    (
+        diag::MissingTimeScale,
+        "Timescale missing on this module as other modules have it (IEEE 1800-2023 3.14.2.3)",
+    ),
+    (
+        diag::ValueRangeUnbounded,
+        "Unbounded on both sides of inside range [$:$] is always true",
     ),
 ];
 

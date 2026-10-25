@@ -16,6 +16,7 @@ sv-lang-sys = { git = "file:///root/lab/slang", rev = "0252eefe1" }
 sv-lang-kinds = { git = "file:///root/lab/slang", rev = "0252eefe1" }
 carc-ir = { path = "crates/carc-ir" }
 carc-analyze = { path = "crates/carc-analyze" }
+carc-schedule = { path = "crates/carc-schedule" }
 carc-interp = { path = "crates/carc-interp" }
 carc-elab = { path = "crates/carc-elab" }
 carc-dpi = { path = "crates/carc-dpi" }
@@ -30,6 +31,8 @@ carc-front = { path = "crates/carc-front" }
 carc-passes = { path = "crates/carc-passes" }
 carc-sched = { path = "crates/carc-sched" }
 carc-emit = { path = "crates/carc-emit" }
+carc-codegen-rust = { path = "crates/carc-codegen-rust" }
+carc-codegen-rt = { path = "crates/carc-codegen-rt" }
 carcilator-rt = { path = "crates/carcilator-rt" }
 carcilator-trace = { path = "crates/carcilator-trace" }
 carcilator-dpi = { path = "crates/carcilator-dpi" }

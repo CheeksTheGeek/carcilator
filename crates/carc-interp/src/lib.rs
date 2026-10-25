@@ -7,8 +7,10 @@ pub mod bitvec;
 mod display;
 pub mod dpi;
 mod interp;
+pub mod native;
 pub mod pure;
 mod sched;
+mod scheduled;
 mod sys;
 mod value;
 

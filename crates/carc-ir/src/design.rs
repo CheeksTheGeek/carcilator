@@ -47,7 +47,7 @@ define_id!(
 );
 
 /// The whole elaborated design.
-#[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
 pub struct Design {
     /// Interned types.
     pub types: TypeTable,
@@ -96,7 +96,7 @@ impl Design {
 }
 
 /// A DPI-C import declaration.
-#[derive(Clone, PartialEq, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Debug)]
 pub struct DpiImport {
     /// C name.
     pub name: Symbol,
@@ -131,7 +131,7 @@ impl DpiImport {
 }
 
 /// A `DPI-C` export: SV function `func` is callable from C as `c_name`.
-#[derive(Clone, PartialEq, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Debug)]
 pub struct DpiExport {
     /// C name.
     pub c_name: Symbol,
@@ -145,7 +145,7 @@ pub struct DpiExport {
 
 /// A class (spec section 9, "Classes"). Parameterized classes are elaborated specializations: each
 /// specialization is its own `Class`.
-#[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
 pub struct Class {
     /// Name.
     pub name: Symbol,
@@ -228,7 +228,7 @@ impl Design {
 }
 
 /// A package: variables and subroutines.
-#[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
 pub struct Package {
     /// Name.
     pub name: Symbol,
@@ -243,7 +243,7 @@ pub struct Package {
 }
 
 /// Kinds of definition.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum DefKind {
     Module,
     Interface,
@@ -252,7 +252,7 @@ pub enum DefKind {
 }
 
 /// A unique elaborated body.
-#[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
 pub struct Definition {
     /// Name.
     pub name: Symbol,
@@ -288,7 +288,9 @@ pub struct Definition {
 }
 
 /// A drive strength level (LRM 28.11), weakest first. `trireg` capacitor strengths are not modelled.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+#[derive(
+    serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug,
+)]
 pub enum Strength {
     /// `highz`: the driver contributes nothing for that value.
     HighZ,
@@ -299,7 +301,7 @@ pub enum Strength {
 }
 
 /// `(strength0, strength1)` of a driver.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct DriveStrength {
     /// Strength when driving 0.
     pub zero: Strength,
@@ -336,7 +338,7 @@ impl Definition {
 }
 
 /// A modport: named subset of an interface's variables with directions.
-#[derive(Clone, PartialEq, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Debug)]
 pub struct Modport {
     /// Name.
     pub name: Symbol,
@@ -345,7 +347,7 @@ pub struct Modport {
 }
 
 /// Port direction.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum PortDir {
     Input,
     Output,
@@ -354,14 +356,14 @@ pub enum PortDir {
 }
 
 /// Variable lifetime.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Lifetime {
     Static,
     Automatic,
 }
 
 /// Net types.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum NetKind {
     Wire,
     Tri,
@@ -380,7 +382,7 @@ pub enum NetKind {
 }
 
 /// How multiple drivers of a net combine.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Resolution {
     /// `wire`/`tri`/`uwire`: conflicting drivers give X.
     Wire,
@@ -402,7 +404,7 @@ pub enum Resolution {
 }
 
 /// What kind of storage a `Var` is.
-#[derive(Clone, PartialEq, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Debug)]
 pub enum VarKind {
     /// A port (the storage is a variable; resolution happens on the net it connects to).
     Port { dir: PortDir },
@@ -418,7 +420,7 @@ pub enum VarKind {
 }
 
 /// Attributes from metacomments / `.vlt`.
-#[derive(Clone, Default, PartialEq, Eq, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Default, PartialEq, Eq, Debug)]
 pub struct VarAttrs {
     /// `public`.
     pub public: bool,
@@ -431,7 +433,7 @@ pub struct VarAttrs {
 }
 
 /// A variable.
-#[derive(Clone, PartialEq, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Debug)]
 pub struct Var {
     /// Name.
     pub name: Symbol,
@@ -448,7 +450,7 @@ pub struct Var {
 }
 
 /// Process kinds.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum ProcKind {
     ContAssign,
     Initial,
@@ -460,7 +462,7 @@ pub enum ProcKind {
 }
 
 /// When a process runs.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq, Debug)]
 pub enum Sensitivity {
     /// The body runs each time the explicit event expression fires (after first waiting for it).
     Explicit(EventExpr),
@@ -472,7 +474,7 @@ pub enum Sensitivity {
 }
 
 /// A process.
-#[derive(Clone, PartialEq, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Debug)]
 pub struct Process {
     /// Kind.
     pub kind: ProcKind,
@@ -485,7 +487,7 @@ pub struct Process {
 }
 
 /// Function or task.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum FuncKind {
     Function,
     /// May contain suspension terminators.
@@ -493,7 +495,7 @@ pub enum FuncKind {
 }
 
 /// Function or task.
-#[derive(Clone, PartialEq, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Debug)]
 pub struct Func {
     /// Name.
     pub name: Symbol,
@@ -510,7 +512,7 @@ pub struct Func {
 }
 
 /// An elaborated instance.
-#[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
 pub struct Instance {
     /// Instance name.
     pub name: Symbol,
@@ -527,7 +529,7 @@ pub struct Instance {
 }
 
 /// How a port connects.
-#[derive(Clone, PartialEq, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Debug)]
 pub enum PortBinding {
     /// Input or output: a continuous connection. `conn` is a body of the *parent's* definition,
     /// run as an implicitly-sensitive continuous-assign process in the parent instance; it reads

@@ -16,7 +16,11 @@ use std::path::Path;
 
 /// Elaborate `design`, converting a panic inside the elaborator to a located-free
 /// `%Error-CARC-INTERNAL` rather than a crash.
-fn elaborate(design: &sv_lang::Design, diag: &mut Diag, opts: &Options) -> Option<carc_ir::Design> {
+pub(crate) fn elaborate(
+    design: &sv_lang::Design,
+    diag: &mut Diag,
+    opts: &Options,
+) -> Option<carc_ir::Design> {
     let eo = carc_elab::ElabOptions {
         four_state: opts.flag("four-state"),
         x_assign_ones: opts.x_assign == "1",

@@ -7,6 +7,7 @@ pub use carc_options::{options, optparse};
 pub mod binary;
 pub mod interp_run;
 pub mod pipeline;
+pub mod rust_run;
 
 /// `V3Options::parseOptsList` tail: the default `--prefix` is `V<top-module>` or, without one,
 /// `V` plus the encoded name of the first source file without directory and extension.

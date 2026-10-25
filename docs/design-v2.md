@@ -142,6 +142,16 @@ decided by measurement (see §6, spike S1), not assumed:
 - `rustc_codegen_gcc`.
 - The generated Rust is readable and debuggable: names from the source, `#[track_caller]`-free hot paths.
 
+**Status (2026-10-25): the current `carc-codegen-rust` is an interim hybrid, not this design.** It
+embeds the optimised CIR in the binary, links `carc-interp`, compiles only two-state ≤64-bit op
+sequences natively and delegates everything else (and all scheduling) to the interpreter. It is
+correct by construction but about 2000× slower than Verilator on a 100-Definition design, and it has no
+`V<top>` model struct. It exists so `--binary` and the regression run end to end. The target remains:
+a standalone generated model (no `carc-interp` dependency, no embedded IR) that executes the static
+schedule from `carc-schedule` with native code for every op, four-state and wide included, and
+implements `VerilatedModel` (§3.6). New codegen work builds toward that and must not deepen the
+dependency on the interpreter.
+
 ### 3.4 Multithreading
 
 - Partitions come from the CIR dataflow and state graph. Verilator-style mtask contraction with a cost
@@ -231,6 +241,9 @@ facade. The user's direction: "the compatible interface like verilator.cpp or Vt
 - CIR node set and process SSA form: write the spec first, then review it against 20 representative
   `test_regress` designs.
 - Dynamic scheduler fallback: when exactly static scheduling is provably equivalent (the
-  read-before-write and multi-driver rules).
+  read-before-write and multi-driver rules). **Settled in `crates/carc-schedule/src/lib.rs`
+  (module doc, "The equivalence rule")**: three whole-design preconditions plus per-unit checks
+  A-F; anything not proven goes to the `Dynamic` partition. Hierarchical Definitions stay fully
+  dynamic until flattened.
 - Arc extraction vs ESSENT partitioning: benchmark both on RTLMeter designs before committing.
 - JIT backend timing: after the Rust backend beats Verilator, not before.

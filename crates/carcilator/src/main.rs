@@ -69,10 +69,12 @@ fn main() {
         std::process::exit(1);
     }
     if !opts.flag("reference-port") && std::env::var_os("CARCILATOR_REFERENCE_PORT").is_none() {
-        eprintln!(
-            "%Error-CARC-UNSUPPORTED: carcilator: only the frozen pipeline is implemented; pass --reference-port"
-        );
-        std::process::exit(1);
+        // The v2 path: slang -> CIR -> carc-opt -> generated Rust workspace -> cargo build.
+        let Some(design) = design else {
+            diag.exit_if_errors();
+            std::process::exit(1);
+        };
+        std::process::exit(carcilator::rust_run::main_rust(&opts, &design, &mut diag));
     }
     diag.exit_if_errors();
     let Some(design) = design else {

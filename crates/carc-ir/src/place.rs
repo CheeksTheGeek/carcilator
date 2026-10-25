@@ -9,7 +9,7 @@ use crate::types::FieldId;
 ///
 /// The `lsb` operand of `Slice` is already the zero-based bit offset from the LSB, whatever the
 /// written form; the direction is kept for printing and tracing.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum SliceDir {
     /// Constant bounds `[msb:lsb]`.
     Fixed,
@@ -20,7 +20,7 @@ pub enum SliceDir {
 }
 
 /// Where a hierarchical path starts.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum HierRoot {
     /// `up` instances above the instance that executes the body (0 = the instance itself).
     Up(u32),
@@ -29,7 +29,7 @@ pub enum HierRoot {
 }
 
 /// A resolved instance path: a root and then child indices (`Instance::children` positions).
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq, Hash, Debug)]
 pub struct HierPath {
     /// Starting point.
     pub root: HierRoot,
@@ -55,7 +55,7 @@ impl HierPath {
 }
 
 /// A variable of another instance: used by `PortBinding::Alias`.
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq, Hash, Debug)]
 pub struct HierPlace {
     /// Instance path (relative to the instance that owns the binding, i.e. the parent).
     pub path: HierPath,
@@ -68,7 +68,7 @@ pub struct HierPlace {
 /// Index conventions: `Index` on an `Unpacked`/`Queue`/`Dynamic`/`Assoc` base takes the declared SV
 /// index; on a packed array view it takes the declared index of the packed dimension; on a plain
 /// `Bits` base it is a zero-based bit offset from the LSB. `Slice` always takes a zero-based offset.
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Place {
     /// This definition's storage.
     Var(VarId),

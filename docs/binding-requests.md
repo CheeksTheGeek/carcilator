@@ -83,3 +83,11 @@ T13): `Analysis::diagnostics()` returns an empty list if the C call fails rather
   in a constant context, or the binding does not surface the folded value.
 - Request: confirm which; if it is a binding gap, expose the evaluated `Parameter` value after
   elaboration.
+- Same root cause, wider reach: a type named through an interface instance
+  (`localparam type T = if0.y_if0.rq2_t;`, `typedef io.types.a_t a_t;`) comes out of slang as the
+  error type, so every variable declared with it is reported `type '<error>'`
+  (`t_lparam_assign_iface_typedef_nested*`, `t_lparam_dep_iface*`, `t_paramgraph_iface_*`; about
+  40 tests). `EvalSession::lookup_name(scope, "if0.y_if0.rq2_t")` can find the typedef symbol, but it
+  needs `&mut Design` and so cannot run inside the parallel per-definition workers. Request: an
+  elaboration-time option that lets slang resolve hierarchical type names (what Verilator does), or a
+  `&Design` lookup that does not allocate.

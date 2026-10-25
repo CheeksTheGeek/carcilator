@@ -10,7 +10,7 @@
 //! C++ constructs that have no Rust counterpart here and what was done instead.
 
 mod env;
-pub use env::{Dut, Env, PortFn};
+pub use env::{Dut, Env, GlibcRandom, PortFn};
 pub use carcilator_rt::{ContextRef, PortAccess, VerilatedModel};
 
 include!(concat!(env!("OUT_DIR"), "/registry.rs"));

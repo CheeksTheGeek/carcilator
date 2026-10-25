@@ -83,9 +83,67 @@ impl Env {
         ctx.with(|c| c.print(s.as_bytes()));
     }
 
+    /// `printf`: text through the default context's output, in order with `$display`.
+    pub fn printf(&self, s: &str) {
+        self.print(&self.default_ctx(), s);
+    }
+
+    /// `vl_stop(file, line, hier)`.
+    pub fn stop(&self, ctx: &ContextRef, file: &str, line: i32) {
+        ctx.with(|c| c.stop(FileLine::new(file, line)));
+    }
+
     /// `vl_fatal(file, line, hier, msg)`: prints `%Error: ...` and exits.
     pub fn fatal(&self, ctx: &ContextRef, file: &str, line: i32, msg: &str) -> ! {
         ctx.with(|c| c.fatal(FileLine::new(file, line), msg));
         std::process::exit(1)
+    }
+}
+
+/// glibc `random()` (TYPE_3, seed 1), for the ports of tests that stimulate with it.
+pub struct GlibcRandom {
+    r: Vec<u32>,
+    k: usize,
+}
+
+impl Default for GlibcRandom {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl GlibcRandom {
+    /// `srandom(1)`, the state a process starts in.
+    pub fn new() -> Self {
+        let mut r = vec![0u32; 34];
+        r[0] = 1;
+        for i in 1..31 {
+            let prev = i64::from(r[i - 1] as i32);
+            let mut w = (16807 * prev) % 2_147_483_647;
+            if w < 0 {
+                w += 2_147_483_647;
+            }
+            r[i] = w as u32;
+        }
+        for i in 31..34 {
+            r[i] = r[i - 31];
+        }
+        let mut g = GlibcRandom { r, k: 34 };
+        for _ in 0..310 {
+            g.next();
+        }
+        g
+    }
+
+    /// `random()`.
+    pub fn next(&mut self) -> u32 {
+        let v = self.r[self.k - 31].wrapping_add(self.r[self.k - 3]);
+        self.r.push(v);
+        self.k += 1;
+        if self.r.len() > 4096 {
+            self.r.drain(..self.r.len() - 34);
+            self.k = self.r.len();
+        }
+        v >> 1
     }
 }

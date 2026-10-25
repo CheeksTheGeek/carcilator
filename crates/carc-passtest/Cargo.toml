@@ -13,3 +13,4 @@ publish = false
 carc-ast.workspace = true
 carc-util.workspace = true
 carc-treediff.workspace = true
+carc-passes.workspace = true

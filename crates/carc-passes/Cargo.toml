@@ -9,3 +9,6 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+carc-ast.workspace = true
+carc-util.workspace = true
+carc-options.workspace = true

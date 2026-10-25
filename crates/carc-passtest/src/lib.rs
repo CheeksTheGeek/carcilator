@@ -12,7 +12,7 @@
 use std::path::{Path, PathBuf};
 
 use carc_ast::{Ast, NodeId};
-use carc_util::FileLineTable;
+use carc_passes::Ctx;
 
 pub use carc_treediff::Options as DiffOptions;
 
@@ -60,25 +60,28 @@ pub fn next_stage(path: impl AsRef<Path>) -> PathBuf {
 }
 
 /// Load `before`, run `pass` on it, and diff the result against `after`.
-/// Returns the diff report text on mismatch.
+/// Returns the diff report text on mismatch. `ctx` supplies the options (set
+/// them to what the reference run used); its `diag.files` is replaced by the
+/// loaded dump's file table.
 pub fn check_pass(
     before: impl AsRef<Path>,
     after: impl AsRef<Path>,
     opts: &DiffOptions,
-    pass: impl FnOnce(&mut Ast, NodeId, &mut FileLineTable),
+    ctx: &mut Ctx,
+    pass: impl FnOnce(&mut Ast, NodeId, &mut Ctx),
 ) -> Result<(), String> {
     let read = |p: &Path| {
         std::fs::read_to_string(p).unwrap_or_else(|e| panic!("reading {}: {e}", p.display()))
     };
     let (before, after) = (before.as_ref(), after.as_ref());
-    let mut files = FileLineTable::default();
-    let (mut ast, root) = carc_ast::load::load_tree(&read(before), &mut files)
+    ctx.diag.files = carc_util::FileLineTable::default();
+    let (mut ast, root) = carc_ast::load::load_tree(&read(before), &mut ctx.diag.files)
         .map_err(|e| format!("loading {}: {e}", before.display()))?;
-    pass(&mut ast, root, &mut files);
+    pass(&mut ast, root, ctx);
     if let Err(e) = ast.broken_check() {
         return Err(format!("broken tree after pass: {e}"));
     }
-    let ours = ast.dump_tree_file(root, &files);
+    let ours = ast.dump_tree_file(root, &ctx.diag.files);
     let report = carc_treediff::diff_texts(&ours, &read(after), opts)?;
     if report.total == 0 {
         Ok(())

@@ -1143,6 +1143,12 @@ impl Ast {
                     }
                 }
             }
+            // AstSliceSel::dump (V3AstNodes.cpp)
+            NodeData::SliceSel(d) => {
+                if d.decl_range.ranged {
+                    let _ = write!(s, " decl{}", d.decl_range.ascii());
+                }
+            }
             NodeData::SelBit(d) => {
                 let _ = write!(s, " {}", d.access.arrow());
             }

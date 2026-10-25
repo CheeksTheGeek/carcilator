@@ -1114,6 +1114,15 @@ impl<'a> Loader<'a> {
                 d.above_cellp = cell;
                 d.modp = modp;
             }
+            NodeKind::SliceSel => {
+                if cur.eat(" decl[") {
+                    let l = cur.int()? as i32;
+                    cur.expect(":")?;
+                    let r = cur.int()? as i32;
+                    cur.expect("]")?;
+                    data_mut!(self.ast, id, SliceSel).decl_range = VNumRange::new(l, r);
+                }
+            }
             NodeKind::Sel => {
                 cur.expect(" widthConst=")?;
                 let wc = cur.int()? as _;

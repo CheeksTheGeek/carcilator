@@ -90,6 +90,9 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     /// Lowering the right-hand side of a net driver in a design with tri-state nets
     /// (`Mode::nets4`): expression types stay four-state so a `z` reaches the net resolution.
     pub expr4: bool,
+    /// Delay of the continuous assignment being lowered (`assign #d x = y;`): the write
+    /// becomes a delayed (transport) update, as Verilator's timing lowering does.
+    pub cont_delay: Option<ValueId>,
 }
 
 impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
@@ -110,6 +113,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             terminated: false,
             wild: false,
             expr4: false,
+            cont_delay: None,
         }
     }
 
@@ -1120,7 +1124,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     self.b.switch_to(resume);
                 }
             }
-            WriteKind::Blocking
+            match self.cont_delay.take() {
+                Some(d) => WriteKind::NonBlocking { delay: Some(d) },
+                None => WriteKind::Blocking,
+            }
         };
         self.b.write(p, val, kind);
         val

@@ -980,7 +980,7 @@ fn lower_item<'d>(
             let b = BodyBuilder::new(types);
             let mut lw = Lower::new(cx, b);
             if let Some(a) = s.continuous_assign_assignment() {
-                lw.cont_assign(a);
+                lw.cont_assign(a, s.continuous_assign_delay());
             }
             lw.b.ret(None);
             (ProcKind::ContAssign, Sensitivity::Implicit, lw.b.finish())

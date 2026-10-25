@@ -9,3 +9,11 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+
+[lib]
+name = "carcilator"
+path = "src/lib.rs"
+
+[[bin]]
+name = "carcilator"
+path = "src/main.rs"

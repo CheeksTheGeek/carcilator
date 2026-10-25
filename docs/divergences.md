@@ -253,3 +253,10 @@
   output keeps the state; an unmatched row also keeps it (the LRM would give `x`).
 - `inout` ports connected to a bit-select or part-select cannot alias storage; they stay
   Unsupported (`t_strength_buf_not`, `t_tri_array_*`, `t_tri_various`).
+
+## Time-0 settle ordering (interpreter)
+
+Combinational processes (continuous assignments, port connections, `always_comb`) run before the
+rest of the active region (`Regions::comb`), and in scheduled mode statically scheduled comb units
+run before time-0 `initial` blocks. This models `V3Sched.cpp` `createSettle`: nets are settled
+before initials and before clocked logic samples them (`noalias_ports`, `concat_casts_settle`).

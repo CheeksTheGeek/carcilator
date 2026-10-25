@@ -306,6 +306,15 @@ pub fn compile(opts: &Options, diag: &mut Diag) -> Option<sv_lang::Design> {
         }
     }
     crate::vlt_config::apply(opts, diag);
+    // Verilator order: MODDUP (V3LinkCells) comes before MULTITOP (V3LinkLevel), which comes
+    // before the link-dot and width diagnostics.
+    let (dups, items): (Vec<_>, Vec<_>) = items
+        .into_iter()
+        .partition(|d| d.code == diag::DuplicateDefinition);
+    DiagRouter::route_items(&dups, diag, policy);
+    if !items.iter().any(|d| d.is_error() && d.code.subsystem <= sv_lang::kinds::DiagSubsystem::Parser) {
+        crate::multitop::run(opts, &design, &resolved_files(opts), diag);
+    }
     DiagRouter::route_items(&items, diag, policy);
     crate::own_lints::run(opts, &resolved_files(opts), diag);
     // Lints that come from slang's analysis pass (unused/undriven nets, latches,

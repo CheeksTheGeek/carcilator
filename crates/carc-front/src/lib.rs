@@ -8,6 +8,7 @@ pub mod compile;
 pub mod diag_router;
 pub mod lint_pragmas;
 pub mod lint_text;
+pub mod multitop;
 pub mod notiming;
 pub mod own_lints;
 pub mod procasswire;

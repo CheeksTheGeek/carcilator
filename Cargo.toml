@@ -28,6 +28,7 @@ carc-treediff = { path = "crates/carc-treediff" }
 carc-util = { path = "crates/carc-util" }
 carc-options = { path = "crates/carc-options" }
 carc-front = { path = "crates/carc-front" }
+carc-lint = { path = "crates/carc-lint" }
 carc-passes = { path = "crates/carc-passes" }
 carc-sched = { path = "crates/carc-sched" }
 carc-emit = { path = "crates/carc-emit" }

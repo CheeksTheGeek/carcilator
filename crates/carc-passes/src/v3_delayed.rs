@@ -255,16 +255,15 @@ impl DelayedVisitor<'_> {
         for write_ref in self.write_refs.get(&vscp).map(Vec::as_slice).unwrap_or(&[]) {
             let mut lsb = 0;
             let mut msb = width - 1;
-            if let Some(selp) = ast.back(write_ref.refp) {
-                if ast.kind(selp) == NodeKind::Sel
-                    && ast.op1p(selp) == Some(write_ref.refp)
-                    && ast
-                        .op2p(selp)
-                        .is_some_and(|l| ast.kind(l) == NodeKind::Const)
-                {
-                    lsb = ast.const_i32(ast.op2p(selp).unwrap());
-                    msb = lsb + ast.sel_data(selp).width_const - 1;
-                }
+            if let Some(selp) = ast.back(write_ref.refp)
+                && ast.kind(selp) == NodeKind::Sel
+                && ast.op1p(selp) == Some(write_ref.refp)
+                && ast
+                    .op2p(selp)
+                    .is_some_and(|l| ast.kind(l) == NodeKind::Const)
+            {
+                lsb = ast.const_i32(ast.op2p(selp).unwrap());
+                msb = lsb + ast.sel_data(selp).width_const - 1;
             }
             let r = Ref {
                 refp: write_ref.refp,
@@ -322,8 +321,8 @@ impl DelayedVisitor<'_> {
             }
             a.msb < b.msb
         };
-        blk_refs.sort_by(|a, b| (a.lsb, a.msb).cmp(&(b.lsb, b.msb)));
-        nba_refs.sort_by(|a, b| (a.lsb, a.msb).cmp(&(b.lsb, b.msb)));
+        blk_refs.sort_by_key(|a| (a.lsb, a.msb));
+        nba_refs.sort_by_key(|a| (a.lsb, a.msb));
         // Iterate both vectors, checking for overlap
         let mut b_it = 0;
         let mut n_it = 0;
@@ -1772,10 +1771,10 @@ pub fn delayed_all(ast: &mut Ast, netlist: NodeId, ctx: &mut Ctx) {
     ast.accept(&mut v, netlist);
     // ~VarScopeInfo: the SenTree might not be linked if there was an error
     for info in v.vscp_info.values() {
-        if let Some(s) = info.sentreep {
-            if ast.back(s).is_none() {
-                ast.delete_tree(s);
-            }
+        if let Some(s) = info.sentreep
+            && ast.back(s).is_none()
+        {
+            ast.delete_tree(s);
         }
     }
     // ~DelayedVisitor

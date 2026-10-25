@@ -60,17 +60,17 @@ impl Visitor for ActiveTopVisitor<'_> {
             .active_data(nodep)
             .sentreep
             .expect("ACTIVE without sentreep");
-        if let Some(first) = ast.op1p(sentreep) {
-            if ast.sen_item_is_never(first) {
-                // Never executing.  Kill it.
-                assert!(
-                    ast.next(first).is_none(),
-                    "Never senitem should be alone, else the never should be eliminated."
-                );
-                let p = ast.unlink_fr_back_nolink(nodep);
-                ast.delete_tree(p);
-                return;
-            }
+        if let Some(first) = ast.op1p(sentreep)
+            && ast.sen_item_is_never(first)
+        {
+            // Never executing.  Kill it.
+            assert!(
+                ast.next(first).is_none(),
+                "Never senitem should be alone, else the never should be eliminated."
+            );
+            let p = ast.unlink_fr_back_nolink(nodep);
+            ast.delete_tree(p);
+            return;
         }
 
         // Delete empty procedures

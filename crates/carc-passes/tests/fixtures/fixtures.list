@@ -32,3 +32,4 @@ fx decompose decompose_arr active decompose
 fx decompose decompose_struct active decompose
 fx decompose decompose_ustruct active decompose
 fx decompose decompose_ustruct active active -- -O0
+fx decompose decompose_mix active decompose

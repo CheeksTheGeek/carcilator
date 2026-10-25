@@ -194,10 +194,10 @@ impl Decompose<'_> {
             "dtypeComponents of non-aggregate type"
         );
         // Cached via user4
-        if let Some(c) = self.dtype_components.get(&dtypep) {
-            if !c.is_empty() {
-                return c.clone();
-            }
+        if let Some(c) = self.dtype_components.get(&dtypep)
+            && !c.is_empty()
+        {
+            return c.clone();
         }
         let mut comps = Vec::new();
         if matches!(
@@ -584,14 +584,13 @@ impl Decompose<'_> {
     /// `nodep` references the Place `placep` whole
     fn referenced_whole(&mut self, ast: &Ast, nodep: NodeId, placep: PlaceId) {
         // If the reference is one of the sides of a splittable assignment, it can stay
-        if let Some(a) = self.assignp {
-            if (Some(nodep) == ast.op2p(a) || Some(nodep) == ast.op1p(a))
-                && self.is_splittable_type(ast, self.places[placep].dtypep)
-            {
-                // Mark it for visitAssignment
-                self.node_place.insert(nodep, placep);
-                return;
-            }
+        if let Some(a) = self.assignp
+            && (Some(nodep) == ast.op2p(a) || Some(nodep) == ast.op1p(a))
+            && self.is_splittable_type(ast, self.places[placep].dtypep)
+        {
+            // Mark it for visitAssignment
+            self.node_place.insert(nodep, placep);
+            return;
         }
         // Otherwise must block splitting of this Place
         self.block(ast, placep, nodep);
@@ -1452,17 +1451,17 @@ impl Decompose<'_> {
         );
         let flp = ast.fileline(origp);
         // A Place not split is referenced
-        if let Some(l) = l_placep {
-            if !self.places[l].split {
-                lhsp = Some(self.new_ref(ast, flp, l, VAccess::WRITE));
-                l_placep = None;
-            }
+        if let Some(l) = l_placep
+            && !self.places[l].split
+        {
+            lhsp = Some(self.new_ref(ast, flp, l, VAccess::WRITE));
+            l_placep = None;
         }
-        if let Some(r) = r_placep {
-            if !self.places[r].split {
-                rhsp = Some(self.new_ref(ast, flp, r, VAccess::READ));
-                r_placep = None;
-            }
+        if let Some(r) = r_placep
+            && !self.places[r].split
+        {
+            rhsp = Some(self.new_ref(ast, flp, r, VAccess::READ));
+            r_placep = None;
         }
         match (l_placep, r_placep) {
             (Some(l), Some(r)) => self.expand_ss(ast, origp, l, r),

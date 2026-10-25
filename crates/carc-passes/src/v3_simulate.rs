@@ -62,13 +62,8 @@ fn node_width(ast: &Ast, id: NodeId) -> i32 {
 fn width_instrs(ast: &Ast, id: NodeId) -> i32 {
     match ast.dtype(id) {
         None => 1,
-        Some(_) => {
-            if ast.is_wide(id) {
-                ast.width_words(id)
-            } else {
-                1
-            }
-        }
+        Some(_) if ast.is_wide(id) => ast.width_words(id),
+        Some(_) => 1,
     }
 }
 
@@ -731,9 +726,9 @@ impl SimulateVisitor {
                     None
                 };
                 // Propagate PARAM constants for constant function analysis
-                if var_is_const && valuep.is_some() {
+                if var_is_const && let Some(valuep) = &valuep {
                     if !self.check_only && self.optimizable() {
-                        self.new_value(ast, vscp, &valuep.unwrap());
+                        self.new_value(ast, vscp, valuep);
                     }
                 } else if self.check_only {
                     self.var_ref_events.push(nodep);

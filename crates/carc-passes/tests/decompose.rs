@@ -44,7 +44,18 @@ fn decompose_ustruct_o0() {
 
 #[test]
 fn strict_counts() {
-    for name in ["decompose_arr", "decompose_struct", "decompose_ustruct"] {
+    for name in [
+        "decompose_arr",
+        "decompose_struct",
+        "decompose_ustruct",
+        "decompose_mix",
+    ] {
         strict_count("decompose", name, &mut ctx(), pass);
     }
+}
+
+/// Packed 2D array, unpacked array copy, variable-indexed read keeping an array whole.
+#[test]
+fn decompose_mix() {
+    run("decompose_mix", true, &mut ctx()).unwrap();
 }

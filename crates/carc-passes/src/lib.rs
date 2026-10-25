@@ -19,6 +19,7 @@ pub mod v3_common;
 pub mod v3_cctors;
 pub mod v3_const;
 pub mod v3_depth;
+pub mod v3_reloop;
 pub mod v3_variableorder;
 
 /// Verilator's global state, threaded explicitly through every pass.

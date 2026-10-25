@@ -3,21 +3,12 @@
 Gaps hit while building Carcilator against `sv-lang`. `/root/lab/slang` is not modified
 from this repo; each entry is a request plus the workaround in use.
 
-## BR-1: Analysis diagnostics are unreachable from a compiled `Design`
+## BR-1: (resolved, not a gap) analysis diagnostics
 
-- Needed by: carc-front (`compile`), for UNUSEDSIGNAL / UNUSEDPARAM / UNUSEDGENVAR /
-  UNDRIVEN / LATCH / NOLATCH / MULTIDRIVEN-style lints (slang `UnusedNet`,
-  `UndrivenNet`, `InferredLatch`, ... are produced by slang's analysis pass).
-- Observed: `Driver::compile()` returns a `Design` whose `diagnostics()` holds parse and
-  semantic diagnostics only. A module with an unused net compiled with `-Wunused`
-  produces zero diagnostics.
-- `Driver::run_analysis(&mut Compilation)` exists but takes a separately built
-  `Compilation`, not the one `compile()` freezes into the `Design`.
-- Request: either run analysis inside `Driver::compile()` (merging its diagnostics into
-  `Design::diagnostics()`), or expose `Design`-level `run_analysis()`.
-- Workaround: none yet. Rebuilding a second `Compilation` from the file texts would lose
-  the driver's `-I`/`-D`/`-y`/`--top`/`-G` handling. Routing rows for these lints exist in
-  `crates/carc-front/src/routing_table.rs` and will fire once the diagnostics arrive.
+`Design::analyze(AnalysisFlags, threads)` runs slang's analysis on the frozen design and
+`Analysis::diagnostics()` returns its lints (UnusedNet, UndrivenNet, InferredLatch, ...).
+`carc_front::compile` now routes them after the semantic diagnostics. Note (bindings guide
+T13): `Analysis::diagnostics()` returns an empty list if the C call fails rather than an error.
 
 ## BR-2: No safe `Symbol::location()` / source-range accessor
 

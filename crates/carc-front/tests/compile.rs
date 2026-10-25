@@ -251,3 +251,15 @@ fn routing_table_rows_are_unique_and_complete() {
     }
     assert!(ROUTES.len() >= 90, "{}", ROUTES.len());
 }
+
+#[test]
+fn analysis_lints_are_routed() {
+    let sb = Sandbox::new("analysis");
+    sb.write(
+        "t.v",
+        "module t(input logic a, output logic y); logic unused_n; assign y = a; endmodule\n",
+    );
+    let (_design, diag, out) = run("--lint-only -Wall t.v");
+    assert_eq!(diag.error_count(), 0, "output:\n{out}");
+    assert!(out.contains("%Warning-UNUSED"), "output:\n{out}");
+}

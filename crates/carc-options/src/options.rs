@@ -263,10 +263,11 @@ pub struct Options {
     // Warning state
     pub warn_fatal: bool,
     pub context: bool,
-    /// `I_LINT` globally disabled (`-Wno-lint`).
-    pub lint_off: bool,
-    /// `I_STYLE` globally disabled (`-Wno-style`).
-    pub style_off: bool,
+    /// `I_LINT` globally: `Some(true)` after `-Wno-lint`, `Some(false)` after `-Wall`/`-Wwarn-lint`,
+    /// `None` if untouched (codes keep their default on/off state).
+    pub lint_off: Option<bool>,
+    /// `I_STYLE` globally, as for `lint_off`.
+    pub style_off: Option<bool>,
     pub warn_off: Vec<String>,
     pub warn_on: Vec<String>,
     pub werror: Vec<String>,
@@ -365,8 +366,8 @@ impl Default for Options {
             fico_change_detect: None,
             warn_fatal: true,
             context: true,
-            lint_off: false,
-            style_off: false,
+            lint_off: None,
+            style_off: None,
             warn_off: Vec::new(),
             warn_on: Vec::new(),
             werror: Vec::new(),
@@ -1418,17 +1419,17 @@ impl Options {
             }
             "-V" => self.early_exit = Some(version_text(true)),
             "-version" => self.early_exit = Some(version_text(false)),
-            "-Wall" => self.lint_off = false,
+            "-Wall" => self.lint_off = Some(false),
             "-Wno-context" => self.context = false,
             "-Wno-fatal" => self.warn_fatal = false,
-            "-Wno-lint" => self.lint_off = true,
-            "-Wno-style" => self.style_off = true,
+            "-Wno-lint" => self.lint_off = Some(true),
+            "-Wno-style" => self.style_off = Some(true),
             "-Wpedantic" => {
                 self.pedantic = true;
                 remove_item(&mut self.werror, "ASSIGNIN");
             }
-            "-Wwarn-lint" => self.lint_off = false,
-            "-Wwarn-style" => self.style_off = false,
+            "-Wwarn-lint" => self.lint_off = Some(false),
+            "-Wwarn-style" => self.style_off = Some(false),
             // -debug*, -gdb, -rr, -valgrind, -P, +librescan, ...: accepted, no effect yet.
             // -debug-abort/-fatalsrc/-sigsegv crash Verilator on purpose and are ignored.
             // -generate-key prints a random protect key; not ported.

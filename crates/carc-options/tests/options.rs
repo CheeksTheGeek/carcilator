@@ -318,8 +318,8 @@ fn wno_codes() {
     assert!(!o.warn_fatal);
     assert!(!o.context);
     // -Wall turns lint back on after -Wno-lint, -Wno-style leaves style off.
-    assert!(!o.lint_off);
-    assert!(o.style_off);
+    assert_eq!(o.lint_off, Some(false));
+    assert_eq!(o.style_off, Some(true));
 }
 
 #[test]

@@ -10,7 +10,7 @@
 use std::path::Path;
 
 use carc_options::options::Options;
-use carc_util::{Diag, FileLineId, Severity};
+use carc_util::{Code, Diag, FileLineId, Severity};
 use sv_lang::Driver;
 
 use crate::diag_router::DiagRouter;
@@ -97,6 +97,28 @@ pub fn driver_args(opts: &Options, diag: &Diag) -> Vec<String> {
     a
 }
 
+/// Apply the parsed `-W*` options to `diag`, in Verilator's order: the global
+/// lint/style switches, then per-code `-Wno-X`/`-Wwarn-X`, then `-Werror-X`.
+pub fn apply_warning_options(opts: &Options, diag: &mut Diag) {
+    diag.set_warn_fatal(opts.warn_fatal);
+    diag.set_context(opts.context);
+    if let Some(off) = opts.lint_off {
+        diag.set_warn_enabled(Code::I_LINT, !off);
+    }
+    if let Some(off) = opts.style_off {
+        diag.set_warn_enabled(Code::I_STYLE, !off);
+    }
+    for name in &opts.warn_off {
+        diag.set_warn_enabled(Code::from_name(name), false);
+    }
+    for name in &opts.warn_on {
+        diag.set_warn_enabled(Code::from_name(name), true);
+    }
+    for name in &opts.werror {
+        diag.set_pretend_error(Code::from_name(name), true);
+    }
+}
+
 /// Compile `opts.files` with slang and route every diagnostic into `diag`.
 ///
 /// Returns `None` when nothing could be compiled (no input files, a missing file,
@@ -104,6 +126,7 @@ pub fn driver_args(opts: &Options, diag: &Diag) -> Vec<String> {
 /// A design with source errors still comes back as `Some`: callers check
 /// `diag.error_count()` / `diag.exit_if_errors()` (design: slang errors exit 1).
 pub fn compile(opts: &Options, diag: &mut Diag) -> Option<sv_lang::Design> {
+    apply_warning_options(opts, diag);
     if opts.files.is_empty() {
         // Verilator: V3Options.cpp:1177
         diag.emit(
@@ -158,5 +181,20 @@ pub fn compile(opts: &Options, diag: &mut Diag) -> Option<sv_lang::Design> {
         }
     };
     DiagRouter::route(&design, diag);
+    // Lints that come from slang's analysis pass (unused/undriven nets, latches,
+    // multi-driven variables) are not in `Design::diagnostics()`; run the
+    // analysis on the frozen design and route its diagnostics too. Skipped
+    // when the design already has errors, as slang's own driver does.
+    if diag.error_count() == 0 {
+        match design.analyze(sv_lang::AnalysisFlags::CHECK_UNUSED, 0) {
+            Ok(analysis) => DiagRouter::route_items(analysis.diagnostics().items(), diag),
+            Err(e) => diag.emit(
+                Severity::Error,
+                None,
+                FileLineId::NONE,
+                &format!("slang analysis failed: {e}"),
+            ),
+        }
+    }
     Some(design)
 }

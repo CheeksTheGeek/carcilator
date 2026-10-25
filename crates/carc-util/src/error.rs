@@ -152,10 +152,9 @@ impl Diag {
         let enabled = &mut self.enabled;
         code.for_delegate_codes(|c| enabled[c as usize] = on);
     }
-    /// `-Wall`: enable all lint and style warnings.
+    /// `-Wall`: enable all lint warnings (`V3Options.cpp:1961` only turns on `I_LINT`).
     pub fn enable_wall(&mut self) {
         self.set_warn_enabled(Code::I_LINT, true);
-        self.set_warn_enabled(Code::I_STYLE, true);
     }
     pub fn warn_is_off(&self, code: Code) -> bool {
         !self.enabled[code as usize]

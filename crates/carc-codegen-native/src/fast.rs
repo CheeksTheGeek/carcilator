@@ -1189,7 +1189,7 @@ impl<'a> Fast<'a> {
         let rty = ret_w.map_or(String::new(), |w| format!(" -> {}", ty(w)));
         let _ = writeln!(
             text,
-            "#[inline(never)]\nfn {name}({}: &mut D{}){rty} {{",
+            "#[inline(never)]\npub fn {name}({}: &mut D{}){rty} {{",
             self.st,
             self.def.index()
         );
@@ -1409,9 +1409,9 @@ fn poff(idx: Off, left: i32, right: i32, ew: i64) -> Off {
 }
 
 /// Helpers every generated crate includes.
-pub(crate) const PRELUDE: &str = r#"
+pub(crate) const PRELUDE_PURE: &str = r#"
 #[inline(always)]
-fn selb(v: u128, wv: u32, l: i64, w: u32) -> u128 {
+pub fn selb(v: u128, wv: u32, l: i64, w: u32) -> u128 {
     // Bits [l +: w] of a wv-bit canonical value; bits outside read 0.
     if l >= 0 {
         if l >= i64::from(wv) || l >= 128 {
@@ -1430,7 +1430,7 @@ fn selb(v: u128, wv: u32, l: i64, w: u32) -> u128 {
     r
 }
 #[inline(always)]
-fn setb(v: u128, wv: u32, l: i64, w: u32, val: u128) -> u128 {
+pub fn setb(v: u128, wv: u32, l: i64, w: u32, val: u128) -> u128 {
     // v with bits [l +: w] replaced by val; bits outside the vector are ignored.
     let mut r = v;
     for i in 0..w {
@@ -1443,7 +1443,7 @@ fn setb(v: u128, wv: u32, l: i64, w: u32, val: u128) -> u128 {
     r
 }
 #[inline(always)]
-fn powu(a: u128, wa: u32, b: u128, wb: u32, sa: bool, sb: bool) -> u128 {
+pub fn powu(a: u128, wa: u32, b: u128, wb: u32, sa: bool, sb: bool) -> u128 {
     // `a ** b` at the width of `a` (LRM 11.4.3, two-state: an X result is 0).
     let m = if wa >= 128 { !0u128 } else { (1u128 << wa) - 1 };
     if b == 0 {
@@ -1475,12 +1475,18 @@ fn powu(a: u128, wa: u32, b: u128, wb: u32, sa: bool, sb: bool) -> u128 {
 thread_local! {
     static WARNS: std::cell::RefCell<Vec<(&'static str, i32, &'static str)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
-fn pend_warn(f: &'static str, l: i32, m: &'static str) {
+pub fn pend_warn(f: &'static str, l: i32, m: &'static str) {
     WARNS.with(|w| w.borrow_mut().push((f, l, m)));
 }
+pub fn take_warns() -> Vec<(&'static str, i32, &'static str)> {
+    WARNS.with(|w| std::mem::take(&mut *w.borrow_mut()))
+}
+"#;
+
+/// Kernel-side helpers (always in the top crate).
+pub(crate) const PRELUDE_TOP: &str = r#"
 fn drain_warns(k: &mut Kernel<World>) {
-    let v = WARNS.with(|w| std::mem::take(&mut *w.borrow_mut()));
-    for (f, l, m) in v {
+    for (f, l, m) in take_warns() {
         k.ctx.warn(carcilator_rt::context::FileLine::new(f, l), m);
     }
 }

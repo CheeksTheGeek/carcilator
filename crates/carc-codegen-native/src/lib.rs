@@ -26,6 +26,7 @@ mod stat;
 mod ty;
 
 use carc_ir::Design;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 /// Generation options.
@@ -112,7 +113,11 @@ impl From<std::io::Error> for GenError {
 /// # Errors
 /// [`GenError::Unsupported`] when the design needs a construct not emitted natively yet.
 pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<GenReport, GenError> {
-    let em = design::emit(design, opts.testbench.as_deref())?;
+    let lay = design::Layout {
+        prefix: &opts.crate_prefix,
+        defs_per_group: opts.defs_per_group,
+    };
+    let em = design::emit(design, opts.testbench.as_deref(), &lay)?;
     let name = format!("{}_top", opts.crate_prefix);
     let mut files = 0usize;
     write_if_changed(
@@ -125,17 +130,60 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
     {
         std::fs::write(out_dir.join("Cargo.lock"), lock)?;
     }
-    let dir = out_dir.join("c").join(&name);
-    let toml = format!(
-        "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\ncarcilator-rt = {{ path = {:?} }}\n",
+    let rt_dep = format!(
+        "carcilator-rt = {{ path = {:?} }}\n",
         opts.crates_root.join("carcilator-rt").display().to_string()
     );
+    let pkg = |n: &str| format!("[package]\nname = \"{n}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n");
+    let mut group_names: Vec<String> = Vec::new();
+    if let Some(pre) = &em.pre_rs {
+        let n = format!("{}_pre", opts.crate_prefix);
+        let d = out_dir.join("c").join(&n);
+        write_if_changed(
+            &d.join("Cargo.toml"),
+            format!("{}[dependencies]\n{rt_dep}", pkg(&n)).as_bytes(),
+            &mut files,
+        )?;
+        write_if_changed(&d.join("src/lib.rs"), pre.as_bytes(), &mut files)?;
+    }
+    for (gi, g) in em.groups.iter().enumerate() {
+        let n = format!("{}_g{gi}", opts.crate_prefix);
+        let d = out_dir.join("c").join(&n);
+        let mut t = format!("{}[dependencies]\n{rt_dep}", pkg(&n));
+        let _ = writeln!(
+            t,
+            "{}_pre = {{ path = \"../{}_pre\" }}",
+            opts.crate_prefix, opts.crate_prefix
+        );
+        for dep in &g.deps {
+            let _ = writeln!(
+                t,
+                "{0}_g{dep} = {{ path = \"../{0}_g{dep}\" }}",
+                opts.crate_prefix
+            );
+        }
+        write_if_changed(&d.join("Cargo.toml"), t.as_bytes(), &mut files)?;
+        write_if_changed(&d.join("src/lib.rs"), g.src.as_bytes(), &mut files)?;
+        group_names.push(n);
+    }
+    let dir = out_dir.join("c").join(&name);
+    let mut toml = format!("{}[dependencies]\n{rt_dep}", pkg(&name));
+    if em.pre_rs.is_some() {
+        let _ = writeln!(
+            toml,
+            "{0}_pre = {{ path = \"../{0}_pre\" }}",
+            opts.crate_prefix
+        );
+        for g in &group_names {
+            let _ = writeln!(toml, "{g} = {{ path = \"../{g}\" }}");
+        }
+    }
     write_if_changed(&dir.join("Cargo.toml"), toml.as_bytes(), &mut files)?;
     write_if_changed(&dir.join("src/main.rs"), em.main_rs.as_bytes(), &mut files)?;
     Ok(GenReport {
         workspace: out_dir.to_path_buf(),
         binary: name,
-        groups: Vec::new(),
+        groups: group_names,
         functions: em.functions,
         static_units: em.static_units,
         static_ops: em.static_ops,

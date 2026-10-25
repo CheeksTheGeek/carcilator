@@ -24,6 +24,13 @@ pub fn last_static_units() -> usize {
     native_run::LAST_STATIC.with(|c| c.get())
 }
 
+/// Like [`run_generated`], with `defs_per_group` Definitions per group crate; returns the output
+/// and the number of group crates generated.
+pub fn run_generated_grouped(d: &Design, name: &str, defs_per_group: usize) -> ((i32, String), usize) {
+    let out = native_run::run_opts(d, name, None, Some(defs_per_group));
+    (out, native_run::LAST_GROUPS.with(|c| c.get()))
+}
+
 /// Like [`run_generated`], with a Rust testbench (`fn testbench(top: &mut V<top>) -> i32`).
 pub fn run_generated_tb(d: &Design, name: &str, testbench: &str) -> (i32, String) {
     native_run::run_tb(d, name, Some(testbench))
@@ -35,6 +42,7 @@ mod native_run {
 
     thread_local! {
         pub static LAST_STATIC: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        pub static LAST_GROUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 
     /// Designs the native generator rejects on purpose (milestone 1), each run by the hybrid
@@ -46,6 +54,15 @@ mod native_run {
     }
 
     pub fn run_tb(d: &Design, name: &str, testbench: Option<&str>) -> (i32, String) {
+        run_opts(d, name, testbench, None)
+    }
+
+    pub fn run_opts(
+        d: &Design,
+        name: &str,
+        testbench: Option<&str>,
+        defs_per_group: Option<usize>,
+    ) -> (i32, String) {
         static CARGO: Mutex<()> = Mutex::new(());
         let bin = std::env::current_exe()
             .ok()
@@ -71,6 +88,7 @@ mod native_run {
         let opts = carc_codegen_native::GenOptions {
             crate_prefix: prefix,
             testbench: testbench.map(str::to_string),
+            defs_per_group: defs_per_group.unwrap_or(20),
             ..Default::default()
         };
         let exe = {
@@ -86,6 +104,7 @@ mod native_run {
                 Err(e) => panic!("{name}: {e}"),
             };
             LAST_STATIC.with(|c| c.set(rep.static_units));
+            LAST_GROUPS.with(|c| c.set(rep.groups.len()));
             carc_codegen_native::build(&rep, &target).unwrap_or_else(|e| panic!("{name}: {e}"))
         };
         let out = std::process::Command::new(&exe)

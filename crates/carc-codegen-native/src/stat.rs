@@ -31,6 +31,11 @@ use std::fmt::Write as _;
 pub(crate) struct Plan {
     /// Structs, unit functions, initialisers and `static_eval`.
     pub code: String,
+    /// Per-Definition source: its state struct `D<n>`, unit functions and child initialisers.
+    /// Self-contained (needs only `PRELUDE_PURE`), so it can live in a group crate.
+    pub def_code: BTreeMap<usize, String>,
+    /// Definition to the Definitions of its child instances.
+    pub deps: BTreeMap<usize, Vec<usize>>,
     /// Native variables of the top Definition: index to width.
     pub nat: HashMap<usize, u32>,
     /// Top variables the static part reads: a dynamic write sets `static_dirty`.
@@ -167,6 +172,7 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
 
     // ---- unit functions ------------------------------------------------------------------
     let mut code = String::new();
+    let mut def_code: BTreeMap<usize, String> = BTreeMap::new();
     let mut functions = 0usize;
     let mut ops_total = 0usize;
     // (def, unit) -> (reads, writes) with prefix relative to the instance.
@@ -205,7 +211,7 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
         let name = format!("u{di}_{ui}");
         let (text, n, rd, wr) = f.function_io(&name, FMode::Unit, None)?;
         ops_total += n;
-        code.push_str(&text);
+        def_code.entry(di).or_default().push_str(&text);
         functions += 1;
         // A port connection that only copies one variable to an equally wide one is an alias.
         if matches!(unit.origin, UnitOrigin::Conn { .. })
@@ -427,7 +433,7 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
             inits.push_str("            init_done: false,\n");
         }
         let _ = write!(
-            code,
+            def_code.entry(di).or_default(),
             "#[derive(Clone)]\npub struct D{di} {{\n{fields}}}\n\nimpl D{di} {{\n    pub fn new() -> Self {{\n        D{di} {{\n{inits}        }}\n    }}\n}}\n\n"
         );
     }
@@ -448,12 +454,15 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
                 return unsup("initialised non-native variable in a child instance");
             };
             let name = format!("vi{}_{}", def.index(), vid.index());
-            if !code.contains(&format!("fn {name}(")) {
+            if !def_code
+                .get(&def.index())
+                .is_some_and(|c| c.contains(&format!("fn {name}(")))
+            {
                 let body = &d.defs[def].bodies[b];
                 let f = Fast::new(d, def, &kids, body, "s");
                 let (t, n) = f.function(&name, FMode::Value, Some(w))?;
                 ops_total += n;
-                code.push_str(&t);
+                def_code.entry(def.index()).or_default().push_str(&t);
                 functions += 1;
             }
             let _ = writeln!(
@@ -908,8 +917,14 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
 "#
     );
     functions += 1;
+    let deps: BTreeMap<usize, Vec<usize>> = kids
+        .iter()
+        .map(|(k, v)| (k.index(), v.iter().map(|c| c.index()).collect()))
+        .collect();
     Ok(Some(Plan {
         code,
+        def_code,
+        deps,
         nat: nat_top,
         inputs,
         skip,

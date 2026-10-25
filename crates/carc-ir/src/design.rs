@@ -202,6 +202,9 @@ pub struct DpiExport {
     /// Direction of each argument.
     #[serde(default)]
     pub dirs: Vec<crate::body::ArgDir>,
+    /// Bit width of each argument (the vector length a C caller passes).
+    #[serde(default)]
+    pub arg_w: Vec<u32>,
 }
 
 /// A class (spec section 9, "Classes"). Parameterized classes are elaborated specializations: each

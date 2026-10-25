@@ -147,6 +147,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.dead_block();
             }
             SK::Timed => self.timed(s),
+            SK::EventTrigger => self.event_trigger(s),
             k => self.unsup(s.source_range(), &format!("{k:?} statement")),
         }
     }
@@ -176,6 +177,37 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         } else {
             self.unsup(sp, "disable of a block outside the current thread");
         }
+    }
+
+    /// `-> ev` / `->> ev`. `Statement::expr()` is empty for these (BR-elab-4); the target is the
+    /// expression child of the statement's semantic node.
+    fn event_trigger(&mut self, s: Statement<'d>) {
+        let sp = s.source_range();
+        if s.timing_control().is_some() {
+            self.unsup(sp, "event trigger with a delay");
+            return;
+        }
+        let Some(target) = s
+            .as_sem_node()
+            .children()
+            .into_iter()
+            .find_map(|n| n.as_expression())
+        else {
+            self.unsup(sp, "event trigger without a target");
+            return;
+        };
+        let Some((pl, _)) = self.place(target) else {
+            self.unsup(sp, "event trigger target");
+            return;
+        };
+        let vt = self.b.types().void();
+        self.set_loc(sp);
+        let op = if s.is_nonblocking_trigger() == Some(true) {
+            carc_ir::Op::NbTrigger(pl)
+        } else {
+            carc_ir::Op::Trigger(pl)
+        };
+        self.b.emit(vt, op);
     }
 
     /// `fork ... join*`: each statement of the block is a child thread starting in its own block
@@ -306,17 +338,6 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.unsup(sp, "case on a non-integral value");
             return;
         }
-        // Items that call subroutines must be evaluated in order, each at most once, until one
-        // matches (a `Switch` evaluates every item first).
-        if mode == CaseMode::Case
-            && check == UniqPrio::None
-            && s.case_items()
-                .iter()
-                .any(|it| it.expressions().iter().any(|e| has_call(*e)))
-        {
-            self.case_lazy(s, sv);
-            return;
-        }
         let join = self.b.new_block();
         let mut cases = Vec::new();
         let mut arms = Vec::new();
@@ -346,6 +367,17 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 sv = self.convert_as(sv, t);
                 common = Some(t);
             }
+        }
+        // Items that call subroutines must be evaluated in order, each at most once, until one
+        // matches (a `Switch` evaluates every item first).
+        if mode == CaseMode::Case
+            && check == UniqPrio::None
+            && s.case_items()
+                .iter()
+                .any(|it| it.expressions().iter().any(|e| has_call(*e)))
+        {
+            self.case_lazy(s, sv, common);
+            return;
         }
         for it in s.case_items() {
             let mut items = Vec::new();
@@ -439,7 +471,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     }
 
     /// A plain `case` whose items have side effects: a chain of equality tests.
-    fn case_lazy(&mut self, s: Statement<'d>, sv: ValueId) {
+    fn case_lazy(&mut self, s: Statement<'d>, sv: ValueId, common: Option<carc_ir::TypeId>) {
         let join = self.b.new_block();
         let mut arms = Vec::new();
         for it in s.case_items() {
@@ -449,14 +481,24 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     self.unsup(e.source_range(), "case range form");
                     return;
                 }
-                let v = self.expr_wild(e);
+                let e = self.peel_widening(e);
+                let mut v = self.expr_wild(e);
+                if let Some(t) = common
+                    && self.is_bits(self.b.ty(v))
+                {
+                    let vf = self.b.info(v).four_state;
+                    if let Some(ti) = self.b.types().bits_info(t) {
+                        let t = self.b.types().bits(ti.width, ti.signed, vf);
+                        v = self.convert_as(v, t);
+                    }
+                }
                 let (si, vi) = (self.b.info(sv), self.b.info(v));
-                let w = si.width.max(vi.width);
-                let t =
-                    self.b
-                        .types()
-                        .bits(w, si.signed && vi.signed, si.four_state || vi.four_state);
-                let (a, b) = (self.convert(sv, t), self.convert(v, t));
+                let t = self.b.types().bits(
+                    si.width.max(vi.width),
+                    si.signed && vi.signed,
+                    si.four_state || vi.four_state,
+                );
+                let (a, b) = (self.convert_as(sv, t), self.convert_as(v, t));
                 let eq = self.b.bin(BinOp::CaseEq, a, b);
                 let next = self.b.new_block();
                 self.b.branch(eq, arm, next);

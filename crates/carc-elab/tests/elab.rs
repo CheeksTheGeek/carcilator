@@ -250,6 +250,26 @@ fn disable_block() {
     );
 }
 
+/// `->` and `->>` trigger events.
+#[test]
+fn event_trigger() {
+    let d = elab_ok("event_trigger");
+    let (st, out) = run("event_trigger", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("event_trigger.out"));
+    assert!(out.contains("e at 3 n=2"), "{out}");
+}
+
+/// The lazy (impure item) case path sizes operands like the eager one.
+#[test]
+fn case_lazy_signed() {
+    let d = elab_ok("case_lazy_signed");
+    let (st, out) = run("case_lazy_signed", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("case_lazy_signed.out"));
+    assert!(out.starts_with("B\nA2"), "{out}");
+}
+
 #[test]
 fn xstate_four_state_follows_lrm() {
     let mut diag = Diag::new_buffered();

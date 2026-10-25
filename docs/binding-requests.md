@@ -100,3 +100,5 @@ T13): `Analysis::diagnostics()` returns an empty list if the C call fails rather
   missing. Blocks about 14 tests (`t_event_*`, `t_timing_*`, `t_wait_*`).
 - Request: return the event expression from `Statement::expr()` for `EventTrigger`, or add
   `Statement::event_trigger_target()`.
+- Workaround in use: the target is the expression child of `stmt.as_sem_node().children()`, so
+  this is no longer blocking; the accessor would only make it explicit.

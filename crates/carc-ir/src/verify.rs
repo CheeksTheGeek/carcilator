@@ -22,6 +22,14 @@ pub fn verify(d: &Design) -> Result<(), Vec<String>> {
             def: Some(id),
         };
         sc.verify(&mut errs);
+        for (pid, _) in &df.drives {
+            if !df.procs.contains(*pid) || df.procs[*pid].kind != ProcKind::ContAssign {
+                errs.push(format!(
+                    "{} {pid}: drive strength on a process that is not a continuous assignment",
+                    sc.name
+                ));
+            }
+        }
         for (pid, p) in df.procs.iter_enumerated() {
             if !df.bodies.contains(p.body) {
                 errs.push(format!("{} {pid}: body {} does not exist", sc.name, p.body));

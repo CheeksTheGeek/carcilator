@@ -272,8 +272,40 @@ pub struct Definition {
     pub bodies: IndexVec<BodyId, Body>,
     /// Modports (interfaces only).
     pub modports: Vec<Modport>,
+    /// Drive strengths of continuous assignments and gate outputs (LRM 28.11); a `ContAssign`
+    /// process not listed drives `strong0`/`strong1`. `pullup`/`pulldown` are a `ContAssign` of
+    /// a constant with `pull` strength.
+    pub drives: Vec<(ProcId, DriveStrength)>,
     /// Location.
     pub loc: SrcLoc,
+}
+
+/// A drive strength level (LRM 28.11), weakest first. `trireg` capacitor strengths are not modelled.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Strength {
+    /// `highz`: the driver contributes nothing for that value.
+    HighZ,
+    Weak,
+    Pull,
+    Strong,
+    Supply,
+}
+
+/// `(strength0, strength1)` of a driver.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct DriveStrength {
+    /// Strength when driving 0.
+    pub zero: Strength,
+    /// Strength when driving 1.
+    pub one: Strength,
+}
+
+impl DriveStrength {
+    /// The default, `(strong0, strong1)`.
+    pub const STRONG: DriveStrength = DriveStrength {
+        zero: Strength::Strong,
+        one: Strength::Strong,
+    };
 }
 
 impl Definition {
@@ -289,6 +321,7 @@ impl Definition {
             funcs: IndexVec::new(),
             bodies: IndexVec::new(),
             modports: Vec::new(),
+            drives: Vec::new(),
             loc: SrcLoc::NONE,
         }
     }

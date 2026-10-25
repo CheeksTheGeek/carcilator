@@ -543,7 +543,7 @@ impl<'a> Fast<'a> {
             }
             let _ = writeln!(
                 after,
-                "if k.watched({v}) {{ k.notify({v}, &bv({rw}, {x} as u128)); }}"
+                "if k.watched({v}) {{ k.notify_u({v}, {rw}, {x} as u128); }}"
             );
             if cfg.dirty.contains(v) {
                 after.push_str("k.static_dirty = true;\n");
@@ -1247,7 +1247,7 @@ impl<'a> Fast<'a> {
     /// `let mut terms` for an event expression over top-level native variables.
     fn proc_terms(&mut self, ev: &carc_ir::EventExpr) -> Res<String> {
         use carc_ir::Edge;
-        let mut s = String::from("let mut terms: Vec<Term> = Vec::new();\n");
+        let mut s = String::from("let mut terms = Terms::new();\n");
         for t in &ev.terms {
             if t.iff.is_some() {
                 return unsup("event control with an iff guard");
@@ -1272,7 +1272,11 @@ impl<'a> Fast<'a> {
             );
             match l.off {
                 Off::Const(0) if l.w == l.root_w => {
-                    let _ = writeln!(s, "terms.push(term_cell({v}, {edge}, &{cell}));");
+                    let _ = writeln!(
+                        s,
+                        "terms.push(term_u({v}, {edge}, {} as u128));",
+                        self.root_expr(&l.root, false)
+                    );
                 }
                 Off::Const(o) => {
                     let _ = writeln!(

@@ -852,7 +852,7 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
         let Some(w) = nat_top.get(v) else { continue };
         let _ = writeln!(
             sync_out,
-            "    if k.watched({v}) {{ k.notify({v}, &bv({w}, w.sd.v{v} as u128)); }}"
+            "    if k.watched({v}) {{ k.notify_u({v}, {w}, w.sd.v{v} as u128); }}"
         );
     }
     let notify = sync_out;

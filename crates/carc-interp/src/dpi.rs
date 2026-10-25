@@ -298,6 +298,29 @@ impl<'d> Interp<'d> {
             .collect()
     }
 
+    /// Run the combinational processes (continuous assignments, `always_comb`) that a store made
+    /// by an export woke, so the C caller and the SV code that continues after the import see
+    /// the settled values, as in Verilator where such connections are the same variable.
+    fn settle_comb(&mut self) -> Result<(), String> {
+        loop {
+            let pos = self.regions.active.iter().position(|it| match it {
+                Item::Run(tid, g) => {
+                    self.meta[*tid].run_gen == *g
+                        && !self.meta[*tid].running
+                        && self.meta[*tid]
+                            .proc_info
+                            .as_ref()
+                            .is_some_and(|p| p.kind == ProcKindX::Comb)
+                }
+                _ => false,
+            });
+            let Some(pos) = pos else { return Ok(()) };
+            if let Some(Item::Run(tid, _)) = self.regions.active.remove(pos) {
+                self.run_thread(tid)?;
+            }
+        }
+    }
+
     /// Call the exported SV function `name` from C.
     pub(crate) fn call_export(
         &mut self,
@@ -354,6 +377,7 @@ impl<'d> Interp<'d> {
             Outcome::Done(v) => v,
             Outcome::Suspended => return Err("DPI: exported task blocked".into()),
         };
+        self.settle_comb()?;
         for (k, &p) in body.params.iter().enumerate() {
             let l = &body.locals[p];
             if matches!(l.dir, Some(ArgDir::Output | ArgDir::Inout)) && k < args.len() {

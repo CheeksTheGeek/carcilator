@@ -1293,6 +1293,17 @@ impl<'d> Interp<'d> {
                     self.queue_nba(tid, w);
                 } else {
                     let t = self.ctx.time + ticks;
+                    if let (Some(d), Root::Cell(c)) = (drv, &w.loc.root) {
+                        // A delayed continuous assignment is inertial: a new evaluation
+                        // supersedes the update still pending from the same driver.
+                        for q in self.timeq.values_mut() {
+                            q.retain(|it| {
+                                !matches!(it, Item::Write(p) if p.driver == Some(d)
+                                    && matches!(&p.loc.root, Root::Cell(pc) if pc == c)
+                                    && p.loc.steps == w.loc.steps)
+                            });
+                        }
+                    }
                     self.timeq.entry(t).or_default().push(Item::Write(w));
                 }
             }

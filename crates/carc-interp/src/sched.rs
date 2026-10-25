@@ -1880,7 +1880,15 @@ impl<'d> Interp<'d> {
         // the combinational logic those writes drive (the settle region precedes the first
         // trigger evaluation, `V3Sched.cpp` `createSettle`).
         loop {
-            if let Some(it) = self
+            // Statically scheduled combinational units settle before the `initial` blocks run
+            // (`createSettle`); clocked units stay behind the active region.
+            if self
+                .pending_static
+                .first_key_value()
+                .is_some_and(|(k, _)| k.0 == 0)
+            {
+                self.run_static_one()?;
+            } else if let Some(it) = self
                 .regions
                 .comb
                 .pop_front()

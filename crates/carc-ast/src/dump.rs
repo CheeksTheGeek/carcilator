@@ -1132,6 +1132,23 @@ impl Ast {
             NodeData::SystemCSection(d) => {
                 let _ = write!(s, " sectionType={}", d.section_type.ascii());
             }
+            NodeData::ScopeName(d) => {
+                if d.dpi_export {
+                    s.push_str(" [DPIEX]");
+                }
+                if d.for_format {
+                    s.push_str(" [FMT]");
+                }
+                if d.self_relative {
+                    s.push_str(" [SELFREL]");
+                }
+                let _ = write!(
+                    s,
+                    " scopeAttr=\"{}\" scopeEntr=\"{}\"",
+                    text_escape(&d.scope_attr),
+                    text_escape(&d.scope_entr)
+                );
+            }
             NodeData::Text(d) => {
                 let _ = write!(s, " \"{}\"", text_escape(&d.text));
             }

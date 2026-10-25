@@ -359,3 +359,101 @@ pub fn new_const_u32(
 ) -> NodeId {
     new_const_widthed(ast, dtt, fl, 32, u64::from(num))
 }
+
+// ---------------------------------------------------------------------------
+
+/// `AstNode::isPure()` for expression trees (V3Ast.h:1038 default `true`; overrides in
+/// V3AstNodeExpr.h / V3AstNodes.cpp). Purity caches (`m_purity`) are not consulted, the value
+/// is recomputed, except for `CMethodHard`/`CFuncHard` whose method/function purity tables
+/// (`VCMethod::isPure`, `VCFunction::isPure`) are not in carc-ast: the dump-recorded cached
+/// bit (`[PURE]`) decides there.
+pub fn is_pure(ast: &Ast, id: NodeId) -> bool {
+    use NodeKind as K;
+    let k = ast.kind(id);
+    let children_pure = |ast: &Ast| {
+        (1..=4).all(|n| {
+            let mut cur = ast.op(id, n);
+            while let Some(c) = cur {
+                if ast.kind(c).is_node_expr() && !is_pure(ast, c) {
+                    return false;
+                }
+                cur = ast.next(c);
+            }
+            true
+        })
+    };
+    match k {
+        K::FError
+        | K::FOpen
+        | K::FOpenMcd
+        | K::FRead
+        | K::FRewind
+        | K::FScanF
+        | K::FSeek
+        | K::FTell
+        | K::SScanF
+        | K::StackTraceF
+        | K::SysIgnore
+        | K::SystemF
+        | K::CastDynamic
+        | K::FGetS
+        | K::FUngetC
+        | K::URandomRange
+        | K::New
+        | K::FEof
+        | K::FGetC => false,
+        K::CExpr => ast.c_expr_data(id).pure,
+        K::CExprUser => ast.c_expr_user_data(id).pure,
+        K::CMethodHard => ast.c_method_hard_data(id).purity.0 != 0 && children_pure(ast),
+        K::CFuncHard => ast.c_func_hard_data(id).purity.0 != 0 && children_pure(ast),
+        K::CCall | K::CMethodCall | K::CNew => {
+            let f = ccall_funcp(ast, id).expect("CCall funcp");
+            ast.c_func_data(f).dpi_pure
+        }
+        K::Rand => op_named(ast, id, "seedp").is_none(),
+        K::ValuePlusArgs => op_named(ast, id, "outp").is_none(),
+        _ if k.is_node_biop()
+            || k.is_node_uniop()
+            || k.is_node_triop()
+            || k.is_node_quadop()
+            || k.is_node_pre_sel() =>
+        {
+            children_pure(ast)
+        }
+        _ => true,
+    }
+}
+
+/// `new AstSel{fl, fromp, lsb, bitwidth}` (V3AstNodeExpr.h:4128).
+pub fn new_sel(
+    ast: &mut Ast,
+    dtt: &mut carc_ast::DTypeTable,
+    fl: FileLineId,
+    fromp: NodeId,
+    lsb: i32,
+    bitwidth: i32,
+) -> NodeId {
+    let four = match ast.dtype(fromp) {
+        None => true,
+        Some(dt) => ast
+            .basicp(dt)
+            .is_some_and(|b| ast.basic_d_type_data(b).keyword.is_fourstate()),
+    };
+    let selp = ast.new_node(NodeKind::Sel, fl);
+    let lsbp = new_const_u32(ast, dtt, fl, lsb as u32);
+    ast.set_op1p(selp, fromp);
+    ast.set_op2p(selp, lsbp);
+    {
+        let d = ast.sel_data_mut(selp);
+        d.decl_el_width = 1;
+        d.width_const = bitwidth;
+    }
+    // dtypeSetBitOrLogicUnsized(bitwidth, bitwidth, UNSIGNED, fourstate)
+    let dt = if four {
+        dtt.find_logic(ast, fl, bitwidth, bitwidth, carc_ast::VSigning::UNSIGNED)
+    } else {
+        dtt.find_bit(ast, fl, bitwidth, bitwidth, carc_ast::VSigning::UNSIGNED)
+    };
+    ast.set_dtype(selp, Some(dt));
+    selp
+}

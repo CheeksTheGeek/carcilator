@@ -41,6 +41,22 @@ impl VAccess {
     pub fn arrow(self) -> &'static str {
         ["[RV] <-", "[LV] =>", "[LRV] <=>", "--"][self.0 as usize]
     }
+    /// V3AstAttr.h:66 `VAccess::isReadOnly()`.
+    pub fn is_read_only(self) -> bool {
+        self == VAccess::READ
+    }
+    /// `isReadOrRW()`.
+    pub fn is_read_or_rw(self) -> bool {
+        self == VAccess::READ || self == VAccess::READWRITE
+    }
+    /// `isWriteOrRW()`.
+    pub fn is_write_or_rw(self) -> bool {
+        self == VAccess::WRITE || self == VAccess::READWRITE
+    }
+    /// `isRW()`.
+    pub fn is_rw(self) -> bool {
+        self == VAccess::READWRITE
+    }
 }
 // V3AstAttr.h:110
 ordinals!(VAlwaysKwd {

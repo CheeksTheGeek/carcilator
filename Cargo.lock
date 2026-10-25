@@ -20,7 +20,10 @@ version = "0.1.0"
 name = "carc-front"
 version = "0.1.0"
 dependencies = [
+ "carc-options",
+ "carc-util",
  "sv-lang",
+ "sv-lang-kinds",
 ]
 
 [[package]]

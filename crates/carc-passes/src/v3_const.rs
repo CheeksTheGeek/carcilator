@@ -7,6 +7,10 @@
 //! an embedded `V3Const::constifyEdit` call will show differences; mark such
 //! tests `#[ignore = "needs V3Const"]`.
 
+mod astx;
+mod numop;
+mod purity;
+
 use carc_ast::{Ast, NodeId};
 
 use crate::Ctx;

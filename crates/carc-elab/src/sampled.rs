@@ -39,7 +39,12 @@ pub(crate) struct Sampling<'d> {
 }
 
 impl<'d> Sampling<'d> {
-    fn alloc(&mut self, name: String, ty: TypeId, init: Option<Expression<'d>>) -> VarId {
+    pub(crate) fn alloc(
+        &mut self,
+        name: String,
+        ty: TypeId,
+        init: Option<Expression<'d>>,
+    ) -> VarId {
         self.vars.push((name, ty, init));
         carc_ir::id::<VarId>(self.base + self.vars.len() - 1)
     }

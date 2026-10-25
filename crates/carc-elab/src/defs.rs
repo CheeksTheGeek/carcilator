@@ -1552,6 +1552,12 @@ fn lower_proc<'d>(
         sens = ev;
         st = inner;
     }
+    if st.kind() == sv_lang_kinds::StatementKind::ConcurrentAssertion
+        && let Some(ev) = lw.assertion_clock(st)
+    {
+        lw.clock = Some(ev.clone());
+        sens = Sensitivity::Explicit(ev);
+    }
     lw.stmt(st);
     if !lw.terminated {
         lw.b.ret(None);

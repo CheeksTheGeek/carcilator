@@ -217,6 +217,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             SK::ProceduralAssign => self.proc_assign(s),
             SK::ProceduralDeassign => self.proc_deassign(s),
             SK::ImmediateAssertion => self.immediate_assert(s),
+            SK::ConcurrentAssertion => self.concurrent_assert(s),
             k => self.unsup(s.source_range(), &format!("{k:?} statement")),
         }
     }

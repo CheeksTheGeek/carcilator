@@ -28,6 +28,7 @@
 #![forbid(unsafe_code)]
 
 mod agg;
+mod assertion;
 mod class;
 mod defs;
 mod expr;

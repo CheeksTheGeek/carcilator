@@ -61,7 +61,12 @@ impl Value {
     pub fn bits(&self) -> Result<&BitVec, String> {
         match self {
             Value::Bits(b) => Ok(b),
-            o => Err(format!("expected a bit vector, found {o:?}")),
+            o => {
+                if std::env::var_os("CARC_PANIC_BITS").is_some() {
+                    panic!("expected a bit vector, found {o:?}");
+                }
+                Err(format!("expected a bit vector, found {o:?}"))
+            }
         }
     }
     /// The real, or an error.

@@ -8,6 +8,7 @@
 
 use crate::bitvec::{Bit, BitVec};
 use crate::interp::*;
+use crate::pure::eval_pure_op;
 use crate::value::*;
 use carc_ir::*;
 use std::cell::RefCell;
@@ -76,8 +77,28 @@ impl<'d> Interp<'d> {
     /// Evaluate the constants of a body so event expressions with constant indices resolve.
     fn prefill_consts(&self, fr: &mut Frame<'d>) {
         for (id, vd) in fr.body.values.iter_enumerated() {
-            if let Op::Const(c) = &vd.op {
-                fr.vals[id.index()] = coerce(&self.d.types, vd.ty, from_const(c));
+            match &vd.op {
+                Op::Const(c) => {
+                    fr.vals[id.index()] = coerce(&self.d.types, vd.ty, from_const(c));
+                }
+                // Arithmetic on constants (a part-select bound such as `msb - lsb`) is not
+                // folded by the elaborator; compute it when every operand is already known.
+                Op::Un(_, a) | Op::ZExt(a) | Op::SExt(a) | Op::Trunc(a) | Op::Cast(a)
+                    if !matches!(fr.vals[a.index()], Value::Void) =>
+                {
+                    if let Ok(v) = eval_pure_op(&self.d.types, fr.body, &fr.vals, vd) {
+                        fr.vals[id.index()] = v;
+                    }
+                }
+                Op::Bin(_, a, b)
+                    if !matches!(fr.vals[a.index()], Value::Void)
+                        && !matches!(fr.vals[b.index()], Value::Void) =>
+                {
+                    if let Ok(v) = eval_pure_op(&self.d.types, fr.body, &fr.vals, vd) {
+                        fr.vals[id.index()] = v;
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -552,7 +573,21 @@ impl<'d> Interp<'d> {
         }
         self.meta[tid].running = true;
         self.finish_at_entry = self.finish.is_some();
-        let out = self.exec(tid, &mut frames);
+        let out = self.exec(tid, &mut frames).map_err(|e| {
+            // Name the process the error came from (the last op it ran).
+            let Some(f) = frames.last() else { return e };
+            let blk = &f.body.blocks[f.block];
+            let vid = blk.ops[f.pc.saturating_sub(1).min(blk.ops.len().saturating_sub(1))..]
+                .first()
+                .copied();
+            match vid {
+                Some(v) if !e.contains("(at ") => {
+                    let (file, line) = self.fileline(f.body.values[v].loc);
+                    format!("{e} (near {file}:{line})")
+                }
+                _ => e,
+            }
+        });
         self.meta[tid].running = false;
         match out? {
             Outcome::Suspended => {
@@ -742,7 +777,11 @@ impl<'d> Interp<'d> {
                 let vid = blk.ops[frames[top].pc];
                 frames[top].pc += 1;
                 let had_finish = self.finish.is_some();
-                match self.exec_op(tid, frames, vid)? {
+                let r = self.exec_op(tid, frames, vid).map_err(|e| {
+                    let (f, l) = self.fileline(body.values[vid].loc);
+                    format!("{e} (at {f}:{l})")
+                })?;
+                match r {
                     OpRes::Next | OpRes::Pushed => {}
                 }
                 // `$finish` outside a loop lets the rest of the straight-line code run, but in a
@@ -1638,12 +1677,12 @@ impl<'d> Interp<'d> {
     }
 
     fn run_inner(&mut self) -> Res<()> {
-        self.init_vars()?;
+        self.init_vars().map_err(|e| format!("{e} (initialising variables)"))?;
         self.init_class_statics()?;
-        self.init_user_nets()?;
+        self.init_user_nets().map_err(|e| format!("{e} (initialising nets)"))?;
         self.collect_preponed();
         self.run_preponed()?;
-        self.spawn_all()?;
+        self.spawn_all().map_err(|e| format!("{e} (starting processes)"))?;
         loop {
             self.settle()?;
             self.postponed()?;

@@ -50,7 +50,7 @@ t_covergroup_wildcard_bins	semantic_sim	pass	E
 t_covergroup_with_unsup	diag_text	pass	E
 t_detectarray_1	semantic_sim	pass	E
 t_dfg_bin_to_one_hot	internal_inspect	pass	E
-t_dfg_peephole_off_all	other	skip	-
+t_dfg_peephole_off_all	other	pass	E
 t_disable_empty	semantic_sim	pass	E
 t_disable_task_arg	semantic_sim	pass	E
 t_display_real	semantic_sim	pass	E
@@ -110,8 +110,8 @@ t_lint_eofnewline_vlt	lint_accept	pass	E
 t_lint_import_name2_bad	diag_text	pass	E
 t_lint_infinite	semantic_sim	pass	E
 t_lint_multidriven_ftask_def	lint_accept	pass	E
-t_lint_noreturn_bad	diag_text	skip	-
-t_lint_similarname_bad	diag_text	skip	-
+t_lint_noreturn_bad	diag_text	pass	E
+t_lint_similarname_bad	diag_text	pass	E
 t_lparam_assign_iface_typedef_bad	diag_text	pass	E
 t_lparam_assign_iface_typedef_nested_mod2	semantic_sim	pass	E
 t_lparam_dep_iface6	semantic_sim	pass	E
@@ -177,9 +177,9 @@ t_timing_split	semantic_sim	pass	E
 t_to_string_emitted_class_hierarchy1	internal_inspect	pass	E
 t_trace_array_sc_fst_portable	semantic_sim	fail	-
 t_trace_binary_flag_off	diag_text	pass	E
-t_trace_cat_reopen_saif	semantic_sim	fail	-
-t_trace_complex_structs_cc_saif_noinl	semantic_sim	fail	-
-t_trace_hier_block_default_cc_saif	semantic_sim	fail	-
+t_trace_cat_reopen_saif	semantic_sim	pass	E
+t_trace_complex_structs_cc_saif_noinl	semantic_sim	pass	E
+t_trace_hier_block_default_cc_saif	semantic_sim	pass	E
 t_trace_interface_ref_cc_vcd_inlb	semantic_sim	fail	-
 t_trace_noflag_bad	semantic_sim	pass	E
 t_trace_split_cfuncs	semantic_sim	pass	E

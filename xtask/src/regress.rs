@@ -591,6 +591,18 @@ fn copy_test_regress(work: &Path) -> Result<PathBuf, String> {
     if !st.success() {
         return Err("cp -a test_regress failed".into());
     }
+    // Tests reach into the repo layout above test_regress (`../nodist/...`,
+    // `../docs`, `../.git`); mirror it with symlinks to the read-only original.
+    for e in fs::read_dir(refv::ORIGINAL).map_err(|e| e.to_string())? {
+        let e = e.map_err(|e| e.to_string())?;
+        let n = e.file_name();
+        if n == "test_regress" || n == "bin" {
+            continue;
+        }
+        let link = work.join(&n);
+        let _ = fs::remove_file(&link);
+        std::os::unix::fs::symlink(e.path(), &link).map_err(|e| e.to_string())?;
+    }
     let drv = dst.join("driver.py");
     let src = fs::read_to_string(&drv).map_err(|e| e.to_string())?;
     fs::write(&drv, patch_driver(&src)?).map_err(|e| e.to_string())?;

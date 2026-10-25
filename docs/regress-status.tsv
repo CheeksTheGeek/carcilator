@@ -1056,7 +1056,7 @@ t_dfg_3872	semantic_sim	fail	-
 t_dfg_4943	semantic_sim	fail	-
 t_dfg_astrefs	semantic_sim	fail	-
 t_dfg_bin_to_one_hot	internal_inspect	fail	-
-t_dfg_break_cycles	internal_inspect	skip	-
+t_dfg_break_cycles	internal_inspect	fail	-
 t_dfg_break_cycles_deep	semantic_sim	fail	-
 t_dfg_circular	internal_inspect	fail	-
 t_dfg_circular_merged_scc	semantic_sim	fail	-
@@ -1068,9 +1068,9 @@ t_dfg_multidriver_dfg_bad	diag_text	fail	-
 t_dfg_multidriver_non_dfg	semantic_sim	fail	-
 t_dfg_oob_array_access	semantic_sim	fail	-
 t_dfg_oob_sel_rvalue	internal_inspect	fail	-
-t_dfg_peephole	internal_inspect	skip	-
-t_dfg_peephole_off_all	other	skip	-
-t_dfg_peephole_off_each	other	skip	-
+t_dfg_peephole	internal_inspect	fail	-
+t_dfg_peephole_off_all	other	fail	-
+t_dfg_peephole_off_each	other	fail	-
 t_dfg_push_sel	internal_inspect	fail	-
 t_dfg_push_sel_off	internal_inspect	fail	-
 t_dfg_regularize_circular	semantic_sim	fail	-
@@ -1078,7 +1078,7 @@ t_dfg_regularize_clk	semantic_sim	fail	-
 t_dfg_regularize_driver_of_sc_var	semantic_sim	skip	-
 t_dfg_result_var_ext_write	semantic_sim	fail	-
 t_dfg_synth_multi_driver	internal_inspect	fail	-
-t_dfg_synthesis	internal_inspect	skip	-
+t_dfg_synthesis	internal_inspect	fail	-
 t_dfg_temp_sharing	internal_inspect	fail	-
 t_dfg_true_cycle_bad	diag_text	fail	-
 t_disable	semantic_sim	fail	-
@@ -2327,8 +2327,8 @@ t_lint_declfilename_bbox	lint_accept	pass	E
 t_lint_declfilename_mismatch	lint_accept	pass	E
 t_lint_defparam	lint_accept	pass	E
 t_lint_defparam_bad	diag_text	fail	-
-t_lint_didnotconverge_bad	internal_inspect	skip	-
-t_lint_didnotconverge_nodbg_bad	internal_inspect	skip	-
+t_lint_didnotconverge_bad	internal_inspect	fail	-
+t_lint_didnotconverge_nodbg_bad	internal_inspect	fail	-
 t_lint_dtype_compare	semantic_sim	fail	-
 t_lint_dtype_compare_bad	diag_text	fail	-
 t_lint_edge_real_bad	diag_text	fail	-

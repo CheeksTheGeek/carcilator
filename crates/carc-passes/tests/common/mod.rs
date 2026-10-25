@@ -67,11 +67,10 @@ pub fn strict_count(
             if std::env::var("CARC_STRICT_VERBOSE").is_ok() {
                 eprintln!("{}", e.lines().take(6).collect::<Vec<_>>().join("\n"));
             }
-            e
-            .split_whitespace()
-            .next()
-            .and_then(|w| w.parse().ok())
-            .unwrap_or_else(|| panic!("strict check failed to run: {e}"))
+            e.split_whitespace()
+                .next()
+                .and_then(|w| w.parse().ok())
+                .unwrap_or_else(|| panic!("strict check failed to run: {e}"))
         }
     };
     eprintln!("STRICT {pass}/{name}: {n} difference(s)");

@@ -258,7 +258,9 @@ impl DelayedVisitor<'_> {
             if let Some(selp) = ast.back(write_ref.refp) {
                 if ast.kind(selp) == NodeKind::Sel
                     && ast.op1p(selp) == Some(write_ref.refp)
-                    && ast.op2p(selp).is_some_and(|l| ast.kind(l) == NodeKind::Const)
+                    && ast
+                        .op2p(selp)
+                        .is_some_and(|l| ast.kind(l) == NodeKind::Const)
                 {
                     lsb = ast.const_i32(ast.op2p(selp).unwrap());
                     msb = lsb + ast.sel_data(selp).width_const - 1;
@@ -368,7 +370,10 @@ impl DelayedVisitor<'_> {
     /// Choose the NBA scheme used for the given variable (V3Delayed.cpp:443).
     fn choose_scheme(&mut self, ast: &Ast, vscp: NodeId) -> Scheme {
         let info = &self.vscp_info[&vscp];
-        assert!(info.scheme == Scheme::Undecided, "NBA scheme already decided");
+        assert!(
+            info.scheme == Scheme::Undecided,
+            "NBA scheme already decided"
+        );
         let (whole, partial, in_loop, in_susp_or_fork) =
             (info.whole, info.partial, info.in_loop, info.in_susp_or_fork);
 
@@ -527,8 +532,12 @@ impl DelayedVisitor<'_> {
                 if ast.kind(handlep) == NodeKind::VarRef {
                     ast.var_ref_data_mut(handlep).access = VAccess::READ;
                 }
-                let r = self.capture_val(ast, scopep, insertp, handlep, &format!("Handle{base_name}"));
-                assert!(ast.kind(r) == NodeKind::VarRef, "Handle capture is not a VarRef");
+                let r =
+                    self.capture_val(ast, scopep, insertp, handlep, &format!("Handle{base_name}"));
+                assert!(
+                    ast.kind(r) == NodeKind::VarRef,
+                    "Handle capture is not a VarRef"
+                );
                 let varp = ast.var_ref_data(r).varp.expect("VarRef without Var");
                 ast.var_data_mut(varp).ignore_post_write = true;
                 // Like the handle it replaces, mark it written, as is the member it selects
@@ -617,7 +626,10 @@ impl DelayedVisitor<'_> {
     // Scheme::ShadowVar
     fn prepare_scheme_shadow_var(&mut self, ast: &mut Ast, vscp: NodeId) {
         let flp = ast.fileline(vscp);
-        let scopep = ast.var_scope_data(vscp).scopep.expect("VarScope without scope");
+        let scopep = ast
+            .var_scope_data(vscp)
+            .scopep
+            .expect("VarScope without scope");
         // Create the shadow variable
         let varp = ast.var_scope_data(vscp).varp.unwrap();
         let name = format!("_{}", ast.var_short_name(varp));
@@ -628,7 +640,9 @@ impl DelayedVisitor<'_> {
         ast.var_scope_data_mut(vscp).optimize_life_post = true;
         ast.var_scope_data_mut(shadow_vscp).optimize_life_post = true;
         // Create the AstActive for the Pre/Post logic
-        let sentreep = self.vscp_info[&vscp].sentreep.expect("NBA target without SenTree");
+        let sentreep = self.vscp_info[&vscp]
+            .sentreep
+            .expect("NBA target without SenTree");
         let activep = self.new_active_for(ast, flp, scopep, "nba-shadow-variable", sentreep);
         // Add 'Pre' scheduled 'shadowVariable = originalVariable' assignment
         let prep = ast.new_node(NodeKind::AlwaysPre, flp);
@@ -681,7 +695,10 @@ impl DelayedVisitor<'_> {
     // Scheme::ShadowVarMasked
     fn prepare_scheme_shadow_var_masked(&mut self, ast: &mut Ast, vscp: NodeId) {
         let flp = ast.fileline(vscp);
-        let scopep = ast.var_scope_data(vscp).scopep.expect("VarScope without scope");
+        let scopep = ast
+            .var_scope_data(vscp)
+            .scopep
+            .expect("VarScope without scope");
         let varp = ast.var_scope_data(vscp).varp.unwrap();
         let short = ast.var_short_name(varp);
         let dtypep = ast.dtype(vscp).unwrap();
@@ -699,7 +716,9 @@ impl DelayedVisitor<'_> {
             info.mask_vscp = Some(mask_vscp);
         }
         // Create the AstActive for the Post logic
-        let sentreep = self.vscp_info[&vscp].sentreep.expect("NBA target without SenTree");
+        let sentreep = self.vscp_info[&vscp]
+            .sentreep
+            .expect("NBA target without SenTree");
         let activep = self.new_active_for(ast, flp, scopep, "nba-shadow-var-masked", sentreep);
         // Add 'Post' scheduled process for the commit and mask clear
         let postp = ast.new_node(NodeKind::AlwaysPost, flp);
@@ -747,9 +766,14 @@ impl DelayedVisitor<'_> {
     // Scheme::FlagShared
     fn prepare_scheme_flag_shared(&mut self, ast: &mut Ast, vscp: NodeId) {
         let flp = ast.fileline(vscp);
-        let scopep = ast.var_scope_data(vscp).scopep.expect("VarScope without scope");
+        let scopep = ast
+            .var_scope_data(vscp)
+            .scopep
+            .expect("VarScope without scope");
         // Create the AstActive for the Pre/Post logic
-        let sentreep = self.vscp_info[&vscp].sentreep.expect("NBA target without SenTree");
+        let sentreep = self.vscp_info[&vscp]
+            .sentreep
+            .expect("NBA target without SenTree");
         let activep = self.new_active_for(ast, flp, scopep, "nba-flag-shared", sentreep);
         // Add 'Post' scheduled process to be populated later
         let postp = ast.new_node(NodeKind::AlwaysPost, flp);
@@ -779,7 +803,9 @@ impl DelayedVisitor<'_> {
 
         // Is this NBA adjacent after the previously processed NBA?
         let consecutive = Some(nodep) == self.next_dlyp;
-        self.next_dlyp = ast.next(nodep).filter(|n| ast.kind(*n) == NodeKind::AssignDly);
+        self.next_dlyp = ast
+            .next(nodep)
+            .filter(|n| ast.kind(*n) == NodeKind::AssignDly);
 
         let prev_vscp = if consecutive { self.prev_vscp } else { None };
 
@@ -861,9 +887,14 @@ impl DelayedVisitor<'_> {
     // Scheme::FlagUnique
     fn prepare_scheme_flag_unique(&mut self, ast: &mut Ast, vscp: NodeId) {
         let flp = ast.fileline(vscp);
-        let scopep = ast.var_scope_data(vscp).scopep.expect("VarScope without scope");
+        let scopep = ast
+            .var_scope_data(vscp)
+            .scopep
+            .expect("VarScope without scope");
         // Create the AstActive for the Pre/Post logic
-        let sentreep = self.vscp_info[&vscp].sentreep.expect("NBA target without SenTree");
+        let sentreep = self.vscp_info[&vscp]
+            .sentreep
+            .expect("NBA target without SenTree");
         let activep = self.new_active_for(ast, flp, scopep, "nba-flag-unique", sentreep);
         // Add 'Post' scheduled process to be populated later
         let postp = ast.new_node(NodeKind::AlwaysPost, flp);
@@ -921,20 +952,26 @@ impl DelayedVisitor<'_> {
         width: i32,
         name: &str,
     ) -> NodeId {
-        self.dly_tmps.make_bits(ast, &mut self.dt, flp, scopep, width, name)
+        self.dly_tmps
+            .make_bits(ast, &mut self.dt, flp, scopep, width, name)
     }
 
     // Scheme::ValueQueuePartial/Scheme::ValueQueueWhole
     fn prepare_scheme_value_queue(&mut self, ast: &mut Ast, vscp: NodeId, partial: bool) {
         let flp = ast.fileline(vscp);
-        let scopep = ast.var_scope_data(vscp).scopep.expect("VarScope without scope");
+        let scopep = ast
+            .var_scope_data(vscp)
+            .scopep
+            .expect("VarScope without scope");
 
         // Create the commit queue variable
         let elem_dtypep = ast.skip_refp(ast.dtype(vscp).unwrap());
         let cq_dtypep = match self.cq_dtypeps.get(&(elem_dtypep, partial)) {
             Some(d) => *d,
             None => {
-                let d = self.dt.new_nba_commit_queue_dtype(ast, flp, elem_dtypep, partial);
+                let d = self
+                    .dt
+                    .new_nba_commit_queue_dtype(ast, flp, elem_dtypep, partial);
                 self.cq_dtypeps.insert((elem_dtypep, partial), d);
                 d
             }
@@ -947,7 +984,9 @@ impl DelayedVisitor<'_> {
         ast.var_data_mut(qvarp).ignore_post_write = true;
         self.vscp_info.get_mut(&vscp).unwrap().queue_vscp = Some(queue_vscp);
         // Create the AstActive for the Post logic
-        let sentreep = self.vscp_info[&vscp].sentreep.expect("NBA target without SenTree");
+        let sentreep = self.vscp_info[&vscp]
+            .sentreep
+            .expect("NBA target without SenTree");
         // (the name is "nba-value-queue-whole" for Partial too, V3Delayed.cpp:880)
         let activep = self.new_active_for(ast, flp, scopep, "nba-value-queue-whole", sentreep);
         // Add 'Post' scheduled process for the commit
@@ -1029,32 +1068,31 @@ impl DelayedVisitor<'_> {
                 });
 
                 // Adjust value to element size
-                valuep = if ast.kind(valuep) == NodeKind::Const
-                    && ast.kind(s_lsbp) == NodeKind::Const
-                {
-                    // Constant value with constant select we can compute here
-                    let cp = ast.new_const_dtyped(&mut self.dt, flp, edtypep);
-                    let lsb = ast.const_i32(s_lsbp);
-                    let src = ast.const_data(valuep).num.clone();
-                    let n = &mut ast.const_data_mut(cp).num;
-                    n.set_all_bits0();
-                    n.op_sel_into(&src, lsb, s_width);
-                    ast.delete_tree(valuep);
-                    cp
-                } else {
-                    // A non-constant value we must adjust.
-                    self.create_widened(
-                        ast,
-                        flp,
-                        scopep,
-                        edtypep,
-                        s_lsbp,
-                        s_width,
-                        &format!("Elem{base_name}"),
-                        valuep,
-                        nodep,
-                    )
-                };
+                valuep =
+                    if ast.kind(valuep) == NodeKind::Const && ast.kind(s_lsbp) == NodeKind::Const {
+                        // Constant value with constant select we can compute here
+                        let cp = ast.new_const_dtyped(&mut self.dt, flp, edtypep);
+                        let lsb = ast.const_i32(s_lsbp);
+                        let src = ast.const_data(valuep).num.clone();
+                        let n = &mut ast.const_data_mut(cp).num;
+                        n.set_all_bits0();
+                        n.op_sel_into(&src, lsb, s_width);
+                        ast.delete_tree(valuep);
+                        cp
+                    } else {
+                        // A non-constant value we must adjust.
+                        self.create_widened(
+                            ast,
+                            flp,
+                            scopep,
+                            edtypep,
+                            s_lsbp,
+                            s_width,
+                            &format!("Elem{base_name}"),
+                            valuep,
+                            nodep,
+                        )
+                    };
             } else {
                 // If this assignment is not partial, set mask to ones and we are done
                 let ones = ast.new_const_dtyped(&mut self.dt, flp, edtypep);
@@ -1066,13 +1104,19 @@ impl DelayedVisitor<'_> {
         // Extract array indices
         let mut idxps: Vec<NodeId> = Vec::new();
         {
-            assert!(ast.kind(lhs_nodep) == NodeKind::ArraySel, "Unexpected LHS form");
+            assert!(
+                ast.kind(lhs_nodep) == NodeKind::ArraySel,
+                "Unexpected LHS form"
+            );
             while ast.kind(lhs_nodep) == NodeKind::ArraySel {
                 let a_selp = lhs_nodep;
                 idxps.push(ast.unlink_fr_back_nolink(ast.op2p(a_selp).unwrap()));
                 lhs_nodep = ast.op1p(a_selp).unwrap();
             }
-            assert!(ast.kind(lhs_nodep) == NodeKind::VarRef, "Unexpected LHS form");
+            assert!(
+                ast.kind(lhs_nodep) == NodeKind::VarRef,
+                "Unexpected LHS form"
+            );
             idxps.reverse();
         }
 
@@ -1107,16 +1151,22 @@ impl DelayedVisitor<'_> {
             return;
         }
         // Ignore if it's an array
-        let vscp = ast.var_ref_data(nodep).var_scopep.expect("VarRef without VarScope");
+        let vscp = ast
+            .var_ref_data(nodep)
+            .var_scopep
+            .expect("VarRef without VarScope");
         let dt = ast.skip_refp(ast.dtype(vscp).unwrap());
         if ast.kind(dt) == NodeKind::UnpackArrayDType {
             return;
         }
-        self.write_refs.entry(vscp).or_default().push(WriteReference {
-            refp: nodep,
-            is_nba: non_blocking,
-            in_non_comb: self.in_non_comb_logic,
-        });
+        self.write_refs
+            .entry(vscp)
+            .or_default()
+            .push(WriteReference {
+                refp: nodep,
+                is_nba: non_blocking,
+                in_non_comb: self.in_non_comb_logic,
+            });
     }
 
     fn is_procedure_with_sentreep(ast: &Ast, nodep: NodeId, kind: NodeKind) -> bool {
@@ -1274,10 +1324,16 @@ impl Visitor for DelayedVisitor<'_> {
 
     fn visit_active(&mut self, ast: &mut Ast, nodep: NodeId) {
         assert!(self.activep.is_none(), "Should not nest");
-        let (s_active, s_ignore, s_noncomb) =
-            (self.activep, self.ignore_blk_and_nblk, self.in_non_comb_logic);
+        let (s_active, s_ignore, s_noncomb) = (
+            self.activep,
+            self.ignore_blk_and_nblk,
+            self.in_non_comb_logic,
+        );
         self.activep = Some(nodep);
-        let sentreep = ast.active_data(nodep).sentreep.expect("Active without sentreep");
+        let sentreep = ast
+            .active_data(nodep)
+            .sentreep
+            .expect("Active without sentreep");
         self.ignore_blk_and_nblk =
             Self::tree_has_static(ast, sentreep) || ast.sen_tree_has_initial(sentreep);
         self.in_non_comb_logic = ast.sen_tree_has_clocked(sentreep);
@@ -1329,7 +1385,8 @@ impl Visitor for DelayedVisitor<'_> {
                 || Self::is_procedure_with_sentreep(ast, nodep, NodeKind::AlwaysObserved)
                 || Self::is_procedure_with_sentreep(ast, nodep, NodeKind::AlwaysReactive))
             && !contains_clocked(ast, ast.op1p(active_sentreep));
-        let nba_event_sentreeps = std::mem::replace(&mut self.nba_event_sentreeps, s_nba_event_sentreeps);
+        let nba_event_sentreeps =
+            std::mem::replace(&mut self.nba_event_sentreeps, s_nba_event_sentreeps);
         self.needs_initial_trigger = s_needs_initial;
         // (restorers run at function exit; the early-outs below are therefore after the
         // restore, like VL_RESTORER's destructor order)
@@ -1487,7 +1544,11 @@ impl Visitor for DelayedVisitor<'_> {
         }
 
         if self.cfuncp.is_some() {
-            if ast.netlist_data(self.netlistp.unwrap()).nba_eventp.is_none() {
+            if ast
+                .netlist_data(self.netlistp.unwrap())
+                .nba_eventp
+                .is_none()
+            {
                 let fl = ast.fileline(nodep);
                 self.ctx.diag.emit(
                     Severity::Error,
@@ -1719,13 +1780,22 @@ pub fn delayed_all(ast: &mut Ast, netlist: NodeId, ctx: &mut Ctx) {
     }
     // ~DelayedVisitor
     let st = &mut v.ctx.diag.stats;
-    st.add("NBA, variables using ShadowVar scheme", v.n_scheme_shadow_var);
+    st.add(
+        "NBA, variables using ShadowVar scheme",
+        v.n_scheme_shadow_var,
+    );
     st.add(
         "NBA, variables using ShadowVarMasked scheme",
         v.n_scheme_shadow_var_masked,
     );
-    st.add("NBA, variables using FlagShared scheme", v.n_scheme_flag_shared);
-    st.add("NBA, variables using FlagUnique scheme", v.n_scheme_flag_unique);
+    st.add(
+        "NBA, variables using FlagShared scheme",
+        v.n_scheme_flag_shared,
+    );
+    st.add(
+        "NBA, variables using FlagUnique scheme",
+        v.n_scheme_flag_unique,
+    );
     st.add(
         "NBA, variables using ValueQueueWhole scheme",
         v.n_scheme_value_queues_whole,

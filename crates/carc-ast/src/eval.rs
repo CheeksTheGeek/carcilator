@@ -124,6 +124,26 @@ impl Ast {
         id
     }
 
+    /// `AstNetlist::topScopep()`: a cached pointer set by V3Scope; trees loaded from a dump
+    /// do not carry it, so look the singleton up under the modules.
+    pub fn netlist_top_scopep(&self, netlist: NodeId) -> NodeId {
+        if let Some(t) = self.netlist_data(netlist).top_scopep {
+            return t;
+        }
+        let mut m = self.op1p(netlist);
+        while let Some(modp) = m {
+            let mut s = self.op1p(modp);
+            while let Some(stmt) = s {
+                if self.kind(stmt) == NodeKind::TopScope {
+                    return stmt;
+                }
+                s = self.next(stmt);
+            }
+            m = self.next(modp);
+        }
+        panic!("Netlist without TopScope");
+    }
+
     /// `AstNetlist::evalFuncp` (V3AstNodes.cpp:2367): lazily creates every entry point
     /// (and the trigger dump functions) at once, in order.
     pub fn netlist_eval_funcp(&mut self, netlist: NodeId, eval: VEval, cost: i32) -> NodeId {
@@ -131,10 +151,7 @@ impl Ast {
             return *p;
         }
         let fl = self.fileline(netlist);
-        let top = self
-            .netlist_data(netlist)
-            .top_scopep
-            .expect("Netlist without TopScope");
+        let top = self.netlist_top_scopep(netlist);
         let scope_top = self.op2p(top).expect("TopScope without Scope");
         let mut evals = vec![None; VEval::ENUM_END];
         let mut dumps = vec![None; VEval::ENUM_END];

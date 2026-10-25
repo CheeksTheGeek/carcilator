@@ -133,9 +133,7 @@ pub fn run_generated(d: &Design, name: &str) -> (i32, String) {
     let text: String = String::from_utf8_lossy(&out.stdout)
         .split_inclusive('\n')
         .filter(|l| {
-            !(l.starts_with("- S i m u l a t i o n")
-                || l.starts_with("- Verilator: $finish at")
-                || l.starts_with("- Verilator: cpu"))
+            !(l.starts_with("- S i m u l a t i o n") || l.starts_with("- Verilator: "))
         })
         .collect();
     (out.status.code().unwrap_or(-1), text)

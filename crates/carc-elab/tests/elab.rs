@@ -166,6 +166,17 @@ fn iface_modport_expr() {
     assert!(out.contains("All Finished"), "{out}");
 }
 
+/// One module definition instantiated with interfaces of different parameters must not share a
+/// CIR definition (the interface member widths differ).
+#[test]
+fn iface_port_generic_width() {
+    let d = elab_ok("iface_port_generic_width");
+    let (st, out) = run("iface_port_generic_width", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("iface_port_generic_width.out"));
+    assert!(out.contains("All Finished"), "{out}");
+}
+
 #[test]
 fn xstate_four_state_follows_lrm() {
     let mut diag = Diag::new_buffered();

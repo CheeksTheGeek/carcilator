@@ -175,6 +175,34 @@ pub(crate) fn flatten<'d>(scope: SSym<'d>, prefix: &str, out: &mut Vec<(SSym<'d>
     }
 }
 
+/// The bodies of the interface instances connected to `body`'s interface ports, in port order.
+fn iface_conn_bodies<'d>(body: SSym<'d>) -> Vec<Option<SSym<'d>>> {
+    body.members()
+        .filter(|m| m.kind() == YK::InterfacePort)
+        .map(|m| {
+            m.interface_port_connection()
+                .0
+                .filter(|i| i.kind() == YK::Instance)
+                .and_then(|i| i.instance_body())
+        })
+        .collect()
+}
+
+/// Two instances share a definition when slang says their bodies have the same type and their
+/// interface ports are connected to interfaces of the same type (the port members, and so the
+/// variable widths, come from the connected interface).
+fn same_body<'d>(a: SSym<'d>, b: SSym<'d>) -> bool {
+    a.instance_body_has_same_type(&b)
+        && iface_conn_bodies(a)
+            .into_iter()
+            .zip(iface_conn_bodies(b))
+            .all(|(x, y)| match (x, y) {
+                (Some(x), Some(y)) => x.instance_body_has_same_type(&y),
+                (None, None) => true,
+                _ => false,
+            })
+}
+
 fn flatten_array<'d>(arr: SSym<'d>, prefix: &str, out: &mut Vec<(SSym<'d>, String)>) {
     for (i, e) in arr.instance_array_elements().enumerate() {
         if e.kind() == YK::InstanceArray {
@@ -254,7 +282,7 @@ impl<'d> P1<'d> {
         let found = self
             .buckets
             .get(&defname)
-            .and_then(|v| v.iter().find(|(b, _)| body.instance_body_has_same_type(b)))
+            .and_then(|v| v.iter().find(|(b, _)| same_body(body, *b)))
             .map(|(_, i)| *i);
         let (di, is_new) = match found {
             Some(i) => (i, false),

@@ -665,3 +665,288 @@ pub fn pretty_dtype_name_q(ast: &Ast, d: NodeId) -> String {
     };
     format!("'{name}'")
 }
+
+// ---------------------------------------------------------------------------------------
+// Additional constructors used by the trigger kit and the region builders.
+
+/// `new AstConst{fl, AstConst::WidthedValue{}, width, value}` (V3AstNodeExpr.h:1043).
+pub fn new_const_widthed(ast: &mut Ast, netlist: NodeId, fl: FileLineId, width: i32, value: u32) -> NodeId {
+    let id = ast.new_node(NodeKind::Const, fl);
+    ast.const_data_mut(id).num = V3Number::with_value(width, value, true);
+    dtype_set_bit_or_logic_unsized(ast, netlist, id, width, 0, VSigning::UNSIGNED, false);
+    id
+}
+
+/// `new AstConst{fl, AstConst::Unsized64{}, value}` (V3AstNodeExpr.h:1086).
+pub fn new_const_unsized64(ast: &mut Ast, netlist: NodeId, fl: FileLineId, value: u64) -> NodeId {
+    let id = ast.new_node(NodeKind::Const, fl);
+    ast.const_data_mut(id).num = V3Number::from_u64(64, value);
+    let mut tt = type_table(ast, netlist);
+    let d = tt.find_logic_bit(ast, fl, VBasicDTypeKwd::BIT, 64, 64, VSigning::UNSIGNED);
+    ast.set_dtype(id, Some(d));
+    id
+}
+
+/// `new AstConst{fl, AstConst::String{}, str}` (V3AstNodeExpr.h:1100).
+pub fn new_const_string(ast: &mut Ast, netlist: NodeId, fl: FileLineId, s: &str) -> NodeId {
+    let id = ast.new_node(NodeKind::Const, fl);
+    ast.const_data_mut(id).num = V3Number::from_str(s);
+    dtype_set_basic(ast, netlist, id, VBasicDTypeKwd::STRING);
+    id
+}
+
+/// `new AstConst{fl, AstConst::BitTrue{}}` (V3AstNodeExpr.h:1119).
+pub fn new_const_bit_true(ast: &mut Ast, netlist: NodeId, fl: FileLineId) -> NodeId {
+    let id = ast.new_node(NodeKind::Const, fl);
+    ast.const_data_mut(id).num = V3Number::with_value(1, 1, true);
+    dtype_set_basic(ast, netlist, id, VBasicDTypeKwd::BIT);
+    id
+}
+
+/// `new AstConst{fl, AstConst::DTyped{}, dtypep}` for a non-numeric payload (all zero), as
+/// used for the trigger word: `V3Number(this, dtypep->width())` zero, dtype = `dtypep`.
+pub fn new_const_dtyped_zero(ast: &mut Ast, fl: FileLineId, dtypep: NodeId) -> NodeId {
+    let id = ast.new_node(NodeKind::Const, fl);
+    let width = dtype_width(ast, dtypep);
+    ast.const_data_mut(id).num = V3Number::new(width);
+    ast.set_dtype(id, Some(dtypep));
+    id
+}
+
+/// `new AstArraySel{fl, fromp, bitp}` (V3AstNodeExpr.h:4875).
+pub fn new_array_sel(ast: &mut Ast, fl: FileLineId, fromp: NodeId, bitp: NodeId) -> NodeId {
+    let id = ast.new_node(NodeKind::ArraySel, fl);
+    ast.set_op(id, 1, fromp);
+    ast.set_op(id, 2, bitp);
+    if let Some(fd) = ast.dtype(fromp) {
+        let fd = skip_refp(ast, fd);
+        if matches!(ast.kind(fd), NodeKind::UnpackArrayDType | NodeKind::PackArrayDType) {
+            if let Some(sub) = sub_dtype(ast, fd) {
+                ast.set_dtype(id, Some(sub));
+            }
+        }
+    }
+    id
+}
+
+/// `new AstArraySel{fl, fromp, int bit}`: the index is `new AstConst{fl, bit}`.
+pub fn new_array_sel_int(ast: &mut Ast, netlist: NodeId, fl: FileLineId, fromp: NodeId, bit: u32) -> NodeId {
+    let c = new_const_u32(ast, netlist, fl, bit);
+    new_array_sel(ast, fl, fromp, c)
+}
+
+/// `new AstLoop{fl}`.
+pub fn new_loop(ast: &mut Ast, fl: FileLineId) -> NodeId {
+    ast.new_node(NodeKind::Loop, fl)
+}
+
+/// `AstLoop::addStmtsp` (op1 list).
+pub fn loop_add_stmtsp(ast: &mut Ast, loopp: NodeId, stmtp: NodeId) {
+    ast.add_op(loopp, 1, stmtp);
+}
+
+/// `new AstLoopTest{fl, loopp, condp}`.
+pub fn new_loop_test(ast: &mut Ast, fl: FileLineId, loopp: NodeId, condp: NodeId) -> NodeId {
+    let id = ast.new_node(NodeKind::LoopTest, fl);
+    ast.loop_test_data_mut(id).loopp = Some(loopp);
+    ast.set_op(id, 1, condp);
+    id
+}
+
+/// `new AstCReturn{fl, lhsp}`.
+pub fn new_creturn(ast: &mut Ast, fl: FileLineId, lhsp: NodeId) -> NodeId {
+    let id = ast.new_node(NodeKind::CReturn, fl);
+    ast.set_op(id, 1, lhsp);
+    id
+}
+
+/// `new AstLt{}` / `new AstLte{}`: a bit, or a logic when either side is 4-state/untyped.
+pub fn new_cmp(ast: &mut Ast, netlist: NodeId, kind: NodeKind, fl: FileLineId, lhsp: NodeId, rhsp: NodeId) -> NodeId {
+    let id = ast.new_node(kind, fl);
+    ast.set_op(id, 1, lhsp);
+    ast.set_op(id, 2, rhsp);
+    let four = is_fourstate_or_no_dtype(ast, lhsp) || is_fourstate_or_no_dtype(ast, rhsp);
+    dtype_set_bit_or_logic(ast, netlist, id, four);
+    id
+}
+
+/// `new AstConcat{fl, lhsp, rhsp}` (V3AstNodeExpr.h:3102).
+pub fn new_concat(ast: &mut Ast, netlist: NodeId, fl: FileLineId, lhsp: NodeId, rhsp: NodeId) -> NodeId {
+    let id = ast.new_node(NodeKind::Concat, fl);
+    ast.set_op(id, 1, lhsp);
+    ast.set_op(id, 2, rhsp);
+    if let (Some(l), Some(r)) = (ast.dtype(lhsp), ast.dtype(rhsp)) {
+        let w = dtype_width(ast, l) + dtype_width(ast, r);
+        let four = is_fourstate_or_no_dtype(ast, lhsp) || is_fourstate_or_no_dtype(ast, rhsp);
+        dtype_set_bit_or_logic_unsized(ast, netlist, id, w, w, VSigning::UNSIGNED, four);
+    }
+    id
+}
+
+/// `new AstConcatN{fl, lhsp, rhsp}`: string concatenation.
+pub fn new_concat_n(ast: &mut Ast, netlist: NodeId, fl: FileLineId, lhsp: NodeId, rhsp: NodeId) -> NodeId {
+    let id = ast.new_node(NodeKind::ConcatN, fl);
+    ast.set_op(id, 1, lhsp);
+    ast.set_op(id, 2, rhsp);
+    dtype_set_basic(ast, netlist, id, VBasicDTypeKwd::STRING);
+    id
+}
+
+/// `new AstLogNot{fl, lhsp}`.
+pub fn new_log_not(ast: &mut Ast, netlist: NodeId, fl: FileLineId, lhsp: NodeId) -> NodeId {
+    let id = ast.new_node(NodeKind::LogNot, fl);
+    ast.set_op(id, 1, lhsp);
+    let four = is_fourstate_or_no_dtype(ast, lhsp);
+    dtype_set_bit_or_logic(ast, netlist, id, four);
+    id
+}
+
+/// `new AstRange{fl, left, right}` with `AstConst` bounds.
+pub fn new_range(ast: &mut Ast, netlist: NodeId, fl: FileLineId, left: u32, right: u32) -> NodeId {
+    let id = ast.new_node(NodeKind::Range, fl);
+    let l = new_const_u32(ast, netlist, fl, left);
+    let r = new_const_u32(ast, netlist, fl, right);
+    ast.set_op(id, 1, l);
+    ast.set_op(id, 2, r);
+    id
+}
+
+/// `new AstUnpackArrayDType{fl, dtp, rangep}` (V3AstNodeDType.h:1579) added to the type
+/// table (`typeTablep()->addTypesp`).
+pub fn new_unpack_array_dtype(ast: &mut Ast, netlist: NodeId, fl: FileLineId, dtp: NodeId, rangep: NodeId) -> NodeId {
+    let id = ast.new_node(NodeKind::UnpackArrayDType, fl);
+    ast.set_op(id, 2, rangep);
+    ast.unpack_array_d_type_data_mut(id).ref_d_typep = Some(dtp);
+    ast.set_dtype(id, Some(id));
+    let (w, wm, num) = match ast.kind(dtp) {
+        NodeKind::BasicDType => {
+            let d = ast.basic_d_type_data(dtp);
+            (d.width, d.width_min, d.numeric)
+        }
+        k => panic!("new_unpack_array_dtype: unsupported sub dtype {k:?}"),
+    };
+    let d = ast.unpack_array_d_type_data_mut(id);
+    d.width = w;
+    d.width_min = wm;
+    d.numeric = num;
+    let tt = ast.netlist_data(netlist).type_tablep.expect("typeTablep");
+    ast.add_op(tt, 1, id);
+    id
+}
+
+/// `AstNodeArrayDType::elementsConst()`: `hi() - lo() + 1` of the (constant) range.
+pub fn array_elements_const(ast: &Ast, d: NodeId) -> u32 {
+    let r = ast.op(d, 2).expect("rangep");
+    let l = const_sint(ast, ast.op(r, 1).expect("left"));
+    let rr = const_sint(ast, ast.op(r, 2).expect("right"));
+    (l - rr).unsigned_abs() + 1
+}
+
+/// `VN_AS(nodep, Const)->num().toSInt()`.
+pub fn const_sint(ast: &Ast, id: NodeId) -> i32 {
+    assert!(ast.kind(id) == NodeKind::Const, "constant expected");
+    ast.const_data(id).num.to_sint()
+}
+
+/// `new AstText{fl, text}`.
+pub fn new_text(ast: &mut Ast, fl: FileLineId, text: &str) -> NodeId {
+    let id = ast.new_node(NodeKind::Text, fl);
+    ast.text_data_mut(id).text = text.to_string();
+    id
+}
+
+/// `new AstCStmt{fl}`.
+pub fn new_cstmt(ast: &mut Ast, fl: FileLineId) -> NodeId {
+    ast.new_node(NodeKind::CStmt, fl)
+}
+
+/// `AstCStmt::add(const std::string&)`.
+pub fn cstmt_add_text(ast: &mut Ast, cstmtp: NodeId, text: &str) {
+    let fl = ast.fileline(cstmtp);
+    let t = new_text(ast, fl, text);
+    ast.add_op(cstmtp, 1, t);
+}
+
+/// `AstCStmt::add(AstNode*)`.
+pub fn cstmt_add_node(ast: &mut Ast, cstmtp: NodeId, nodep: NodeId) {
+    ast.add_op(cstmtp, 1, nodep);
+}
+
+/// `AstNode::findBasicDType(kwd)` (type-table lookup).
+pub fn find_basic_dtype(ast: &mut Ast, netlist: NodeId, fl: FileLineId, kwd: VBasicDTypeKwd) -> NodeId {
+    let mut tt = type_table(ast, netlist);
+    tt.find_basic(ast, fl, kwd)
+}
+
+/// `AstNode::prettyName()` (V3Ast.cpp:227).
+pub fn pretty_name(namein: &str) -> String {
+    let b = namein.as_bytes();
+    let mut pretty = String::new();
+    let mut i = 0;
+    let starts = |i: usize, s: &str| namein[i..].starts_with(s);
+    while i < b.len() {
+        if starts(i, "->") {
+            pretty.push('.');
+            i += 2;
+            continue;
+        }
+        if b[i] == b'_' && i + 1 < b.len() && b[i + 1] == b'_' {
+            let mut hit = false;
+            for (pat, rep) in [("__BRA__", "["), ("__KET__", "]"), ("__DOT__", "."), ("__PVT__", "")] {
+                if starts(i, pat) {
+                    pretty.push_str(rep);
+                    i += pat.len();
+                    hit = true;
+                    break;
+                }
+            }
+            if hit {
+                continue;
+            }
+            if starts(i, "__LIB__") {
+                pretty.clear();
+                i += 7;
+                continue;
+            }
+            if starts(i, "__Viftop") {
+                i += 8;
+                continue;
+            }
+            if starts(i, "__Vpkg") {
+                i += 6;
+                continue;
+            }
+            if i + 4 < b.len() && b[i + 2] == b'0' && b[i + 3].is_ascii_hexdigit() && b[i + 4].is_ascii_hexdigit() {
+                let v = u8::from_str_radix(&namein[i + 3..i + 5], 16).unwrap();
+                pretty.push(v as char);
+                i += 5;
+                continue;
+            }
+        }
+        let ch = namein[i..].chars().next().unwrap();
+        pretty.push(ch);
+        i += ch.len_utf8();
+    }
+    if let Some(r) = pretty.strip_prefix("TOP.") {
+        pretty = r.to_string();
+    } else if let Some(r) = pretty.strip_prefix("TOP->") {
+        pretty = r.to_string();
+    }
+    pretty
+}
+
+/// Node name as `AstNode::name()` for the kinds the scheduler prints: `VarScope::name()`
+/// is `scopep()->name() + "->" + varp()->name()`.
+pub fn node_name(ast: &Ast, id: NodeId) -> String {
+    match ast.kind(id) {
+        NodeKind::VarScope => {
+            let d = ast.var_scope_data(id);
+            let s = d.scopep.expect("scopep");
+            format!("{}->{}", ast.scope_data(s).name, ast.var_data(d.varp.expect("varp")).name)
+        }
+        NodeKind::Var => ast.var_data(id).name.clone(),
+        NodeKind::Scope => ast.scope_data(id).name.clone(),
+        NodeKind::CFunc => ast.c_func_data(id).name.clone(),
+        k => panic!("node_name: unsupported kind {k:?}"),
+    }
+}

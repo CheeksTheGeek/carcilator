@@ -1677,12 +1677,15 @@ impl<'d> Interp<'d> {
     }
 
     fn run_inner(&mut self) -> Res<()> {
-        self.init_vars().map_err(|e| format!("{e} (initialising variables)"))?;
+        self.init_vars()
+            .map_err(|e| format!("{e} (initialising variables)"))?;
         self.init_class_statics()?;
-        self.init_user_nets().map_err(|e| format!("{e} (initialising nets)"))?;
+        self.init_user_nets()
+            .map_err(|e| format!("{e} (initialising nets)"))?;
         self.collect_preponed();
         self.run_preponed()?;
-        self.spawn_all().map_err(|e| format!("{e} (starting processes)"))?;
+        self.spawn_all()
+            .map_err(|e| format!("{e} (starting processes)"))?;
         loop {
             self.settle()?;
             self.postponed()?;

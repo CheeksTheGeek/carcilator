@@ -308,7 +308,15 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 };
                 let a: Vec<Arg> = args.iter().map(|x| Arg::Val(self.expr(*x))).collect();
                 self.set_loc(sp);
-                self.sys_emit(if f == SysFn::Fclose || f == SysFn::Fflush { void } else { ty }, f, a)
+                self.sys_emit(
+                    if f == SysFn::Fclose || f == SysFn::Fflush {
+                        void
+                    } else {
+                        ty
+                    },
+                    f,
+                    a,
+                )
             }
             "$readmemh" | "$readmemb" | "$writememh" | "$writememb" => {
                 if args.len() < 2 {
@@ -333,7 +341,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.sys_emit(void, f, a)
             }
             "$value$plusargs" => {
-                let (Some(fmt), Some(dst)) = (args.first().and_then(|a| const_text(*a)), args.get(1))
+                let (Some(fmt), Some(dst)) =
+                    (args.first().and_then(|a| const_text(*a)), args.get(1))
                 else {
                     self.unsup(sp, "$value$plusargs with a non-constant format");
                     return self.poison(ty);
@@ -358,7 +367,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.sys_emit(ty, SysFn::Fgets, vec![Arg::Place(p), Arg::Val(fd)])
             }
             "$fscanf" | "$sscanf" => {
-                let (Some(src), Some(fmt)) = (args.first(), args.get(1).and_then(|a| const_text(*a)))
+                let (Some(src), Some(fmt)) =
+                    (args.first(), args.get(1).and_then(|a| const_text(*a)))
                 else {
                     self.unsup(sp, &format!("{name} with a non-constant format"));
                     return self.poison(ty);

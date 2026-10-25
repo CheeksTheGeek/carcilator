@@ -8,6 +8,7 @@ use crate::value::*;
 use carc_ir::*;
 use carcilator_rt::context::FileLine;
 use std::io::{Read, Seek, Write};
+use std::rc::Rc;
 
 impl<'d> Interp<'d> {
     pub(crate) fn fileline(&self, loc: SrcLoc) -> (String, i32) {
@@ -270,7 +271,10 @@ impl<'d> Interp<'d> {
             }
             SysFn::Feof => {
                 let fd = int_arg(0).unwrap_or(0) as u32;
-                Value::Bits(BitVec::from_i64(out_w.max(1), i64::from(self.eof.contains(&fd))))
+                Value::Bits(BitVec::from_i64(
+                    out_w.max(1),
+                    i64::from(self.eof.contains(&fd)),
+                ))
             }
             SysFn::Fgetc => {
                 let fd = int_arg(0).unwrap_or(0) as u32;
@@ -289,9 +293,10 @@ impl<'d> Interp<'d> {
             SysFn::Ungetc => {
                 // `$ungetc(c, fd)`: only pushing back the byte just read is supported.
                 let fd = int_arg(1).unwrap_or(0) as u32;
-                let ok = self.files.get_mut(&fd).is_some_and(|fh| {
-                    fh.seek(std::io::SeekFrom::Current(-1)).is_ok()
-                });
+                let ok = self
+                    .files
+                    .get_mut(&fd)
+                    .is_some_and(|fh| fh.seek(std::io::SeekFrom::Current(-1)).is_ok());
                 self.eof.remove(&fd);
                 Value::Bits(BitVec::from_i64(out_w.max(1), if ok { 0 } else { -1 }))
             }
@@ -323,7 +328,9 @@ impl<'d> Interp<'d> {
                 };
                 self.eof.remove(&fd);
                 let ok = to.is_some_and(|to| {
-                    self.files.get_mut(&fd).is_some_and(|fh| fh.seek(to).is_ok())
+                    self.files
+                        .get_mut(&fd)
+                        .is_some_and(|fh| fh.seek(to).is_ok())
                 });
                 Value::Bits(BitVec::from_i64(out_w.max(1), if ok { 0 } else { -1 }))
             }
@@ -496,6 +503,34 @@ impl<'d> Interp<'d> {
         })
     }
 
+    /// The associative array behind `p`: its location, key type, element type and element width.
+    #[allow(clippy::type_complexity)]
+    fn assoc_target(
+        &mut self,
+        fr: &Frame<'d>,
+        p: &Place,
+    ) -> Res<Option<(Loc, Option<TypeId>, TypeId, u32)>> {
+        let Some((loc, PTy::T(t))) = self.resolve(&fr.env(), p)? else {
+            return Ok(None);
+        };
+        let Type::Assoc { elem, key } = self.d.types.get(t) else {
+            return Ok(None);
+        };
+        let (elem, key) = (*elem, *key);
+        let w = self.d.types.bits_info(elem).map_or(1, |i| i.width);
+        Ok(Some((loc, key, elem, w)))
+    }
+
+    /// An address as a key of the array's index type.
+    fn assoc_key(&self, key: Option<TypeId>, addr: i64) -> (Value, bool) {
+        let info = key.and_then(|k| self.d.types.bits_info(k));
+        let w = info.map_or(32, |i| i.width);
+        (
+            Value::Bits(BitVec::from_i64(w, addr)),
+            info.is_some_and(|i| i.signed),
+        )
+    }
+
     /// The unpacked memory behind `p`: its location, declared index range and element count.
     fn mem_target(&mut self, fr: &Frame<'d>, p: &Place) -> Res<Option<(Loc, Range, Vec<Value>)>> {
         let Some((loc, pty)) = self.resolve(&fr.env(), p)? else {
@@ -542,10 +577,27 @@ impl<'d> Interp<'d> {
         finish: Option<i64>,
     ) -> Res<()> {
         let text = std::fs::read_to_string(name).map_err(|e| format!("$readmem: {name}: {e}"))?;
-        let Some((loc, range, items)) = self.mem_target(fr, p)? else {
-            return Ok(());
+        // An associative array takes entries at the file's addresses (VL_READMEM_N for
+        // VlAssocArray); there is no declared range to bound them.
+        let assoc = self.assoc_target(fr, p)?;
+        let (loc, range, items) = match &assoc {
+            Some((loc, ..)) => (loc.clone(), Range { left: 0, right: -1 }, Vec::new()),
+            None => match self.mem_target(fr, p)? {
+                Some(t) => t,
+                None => return Ok(()),
+            },
         };
-        let (mut addr, step) = Self::mem_walk(range, start, finish);
+        let (mut addr, step) = match &assoc {
+            Some(_) => (
+                start.unwrap_or(0),
+                if finish.is_some_and(|f| f < start.unwrap_or(0)) {
+                    -1
+                } else {
+                    1
+                },
+            ),
+            None => Self::mem_walk(range, start, finish),
+        };
         let mut clean = String::new();
         for l in text.lines() {
             clean.push_str(l.split("//").next().unwrap_or(""));
@@ -566,13 +618,18 @@ impl<'d> Interp<'d> {
             if finish.is_some_and(|f| (addr - f) * step > 0) {
                 break;
             }
-            let Some(pos) = range.position(addr) else {
-                break;
+            let (pos, w) = match &assoc {
+                Some((_, _, _, ew)) => (0, *ew),
+                None => {
+                    let Some(pos) = range.position(addr) else {
+                        break;
+                    };
+                    let Some(Value::Bits(cur)) = items.get(pos as usize) else {
+                        break;
+                    };
+                    (pos, cur.width())
+                }
             };
-            let Some(Value::Bits(cur)) = items.get(pos as usize) else {
-                break;
-            };
-            let w = cur.width();
             let mut b = BitVec::zero(w);
             let bpd = if hex { 4 } else { 1 };
             for (i, c) in tok.chars().rev().filter(|c| *c != '_').enumerate() {
@@ -596,7 +653,18 @@ impl<'d> Interp<'d> {
                 }
             }
             let mut sub = loc.clone();
-            sub.steps.push(Step::Elem(pos as usize));
+            match &assoc {
+                Some((_, key, elem, _)) => {
+                    let (kv, signed) = self.assoc_key(*key, addr);
+                    let default = default_value(&self.d.types, *elem, self.opts.x_initial);
+                    sub.steps.push(Step::Key {
+                        key: Rc::new(kv),
+                        signed,
+                        default: Rc::new(default),
+                    });
+                }
+                None => sub.steps.push(Step::Elem(pos as usize)),
+            }
             self.store(&sub, PTy::Raw(w, true), Value::Bits(b), None);
             addr += step;
         }
@@ -614,12 +682,49 @@ impl<'d> Interp<'d> {
         start: Option<i64>,
         finish: Option<i64>,
     ) -> Res<()> {
+        let mut out = String::new();
+        if let Some((loc, ..)) = self.assoc_target(fr, p)? {
+            // VL_WRITEMEM_N for VlAssocArray: the entries inside [lo, hi] in key order (reverse
+            // when start > finish), an `@addr` line wherever the address is not the next one.
+            let (s0, e0) = (
+                start.unwrap_or(0) as u64,
+                finish.map_or(u64::MAX, |f| f as u64),
+            );
+            let (lo, hi) = (s0.min(e0), s0.max(e0));
+            let Value::Map(m) = self.get_loc(&loc) else {
+                return Err("$writemem: not an associative array".into());
+            };
+            let mut ents: Vec<(u64, &Value)> = m
+                .iter()
+                .filter_map(|(k, v)| match k {
+                    Value::Bits(b) => Some((b.low_u64(), v)),
+                    _ => None,
+                })
+                .filter(|(a, _)| *a >= lo && *a <= hi)
+                .collect();
+            let desc = s0 > e0;
+            if desc {
+                ents.reverse();
+            }
+            let mut next = 0u64;
+            for (a, v) in ents {
+                let Value::Bits(b) = v else {
+                    return Err("$writemem: element is not a vector".into());
+                };
+                if a != next {
+                    out.push_str(&format!("@{a:x}\n"));
+                }
+                next = if desc { a.wrapping_sub(1) } else { a + 1 };
+                out.push_str(&Self::mem_word_text(b, hex));
+                out.push('\n');
+            }
+            return std::fs::write(name, out).map_err(|e| format!("$writemem: {name}: {e}"));
+        }
         let Some((_, range, items)) = self.mem_target(fr, p)? else {
             return Ok(());
         };
         let (mut addr, step) = Self::mem_walk(range, start, finish);
         let last = finish.unwrap_or(i64::from(range.left.max(range.right)));
-        let mut out = String::new();
         while (last - addr) * step >= 0 {
             let Some(pos) = range.position(addr) else {
                 break;
@@ -627,29 +732,36 @@ impl<'d> Interp<'d> {
             let Some(Value::Bits(b)) = items.get(pos as usize) else {
                 return Err("$writemem: element is not a vector".into());
             };
-            let bpd = if hex { 4 } else { 1 };
-            for d in (0..b.width().div_ceil(bpd)).rev() {
-                let digit = b.sel(i64::from(d * bpd), bpd.min(b.width() - d * bpd));
-                out.push(if digit.has_unknown() {
-                    // A digit that mixes X and Z prints X; all-Z prints z.
-                    if digit
-                        .unk_plane()
-                        .iter()
-                        .zip(digit.val_plane())
-                        .all(|(u, v)| u & v == *u)
-                    {
-                        'z'
-                    } else {
-                        'x'
-                    }
-                } else {
-                    char::from_digit(digit.low_u64() as u32, 16).unwrap_or('0')
-                });
-            }
+            out.push_str(&Self::mem_word_text(b, hex));
             out.push('\n');
             addr += step;
         }
         std::fs::write(name, out).map_err(|e| format!("$writemem: {name}: {e}"))
+    }
+
+    /// One memory word as hex or binary digits (X and Z kept), most significant first.
+    fn mem_word_text(b: &BitVec, hex: bool) -> String {
+        let mut out = String::new();
+        let bpd = if hex { 4 } else { 1 };
+        for d in (0..b.width().div_ceil(bpd)).rev() {
+            let digit = b.sel(i64::from(d * bpd), bpd.min(b.width() - d * bpd));
+            out.push(if digit.has_unknown() {
+                // A digit that mixes X and Z prints X; all-Z prints z.
+                if digit
+                    .unk_plane()
+                    .iter()
+                    .zip(digit.val_plane())
+                    .all(|(u, v)| u & v == *u)
+                {
+                    'z'
+                } else {
+                    'x'
+                }
+            } else {
+                char::from_digit(digit.low_u64() as u32, 16).unwrap_or('0')
+            });
+        }
+        out
     }
 
     /// A scanned token as the value of a destination of type `pty`.

@@ -1453,7 +1453,9 @@ impl<'d> Interp<'d> {
                         false,
                         pprog,
                         driver,
-                        None,
+                        // After the Definition's processes, so no `disable` matches it; the
+                        // schedule finds the unit of the connection by its body.
+                        Some((parent, d.defs[pdef].procs.len() + conn.index())),
                     )?;
                 }
             }

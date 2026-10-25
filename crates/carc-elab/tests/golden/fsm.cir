@@ -1,0 +1,353 @@
+design timescale=1ps/1ps
+  t0 = bits<3,u,4s>
+  t1 = bits<1,u,4s>
+  t2 = bits<2,u,4s>
+  t3 = bits<8,u,4s>
+  t4 = bits<16,u,4s>
+  t5 = bits<32,s,4s>
+  t6 = bits<32,s,2s>
+  t7 = bits<64,u,2s>
+  t8 = bits<64,s,2s>
+  t9 = void
+  t10 = bits<32,u,4s>
+  t11 = bits<15,u,4s>
+  t12 = bits<1,u,2s>
+def0 fsm module unit=1ps prec=1ps
+  v0 state : t0 var(static)
+  v1 nstate : t0 var(static)
+  v2 clk : t1 var(static) init=body0
+  v3 rst : t1 var(static) init=body1
+  v4 coin : t2 var(static)
+  v5 dispense : t1 var(static)
+  v6 refund : t1 var(static)
+  v7 timer : t3 var(static)
+  v8 lfsr : t4 var(static) init=body2
+  v9 cycles : t5 var(static)
+  v10 sold : t5 var(static)
+  v11 refunded : t5 var(static)
+  p0 Always sens=none body=body3
+  p1 AlwaysComb sens=implicit body=body4
+  p2 AlwaysFF sens=explicit(posedge v2) body=body5
+  p3 Always sens=explicit(posedge v2) body=body6
+  p4 Initial sens=none body=body7
+  body0: entry=bb0
+    bb0:
+      %0 : t1 = const 1'h0
+      return %0
+  body1: entry=bb0
+    bb0:
+      %0 : t1 = const 1'h1
+      return %0
+  body2: entry=bb0
+    bb0:
+      %0 : t4 = const 16'hace1
+      return %0
+  body3: entry=bb0
+    bb0:
+      %0 : t6 = const 32'sh00000005
+      %1 : t8 = sext %0
+      %2 : t7 = cast %1
+      delay %2 -> bb1
+    bb1:
+      %3 : t1 = read v2
+      %4 : t1 = not %3
+      write[blocking] v2, %4
+      return
+  body4: entry=bb0
+    bb0:
+      %0 : t0 = read v0
+      write[blocking] v1, %0
+      %2 : t1 = const 1'h0
+      write[blocking] v5, %2
+      %4 : t1 = const 1'h0
+      write[blocking] v6, %4
+      %6 : t0 = read v0
+      %7 : t0 = const 3'h0
+      %8 : t0 = const 3'h1
+      %9 : t0 = const 3'h2
+      %10 : t0 = const 3'h3
+      %11 : t0 = const 3'h4
+      %12 : t0 = const 3'h5
+      %13 : t0 = const 3'h6
+      switch[Case,None] %6 {%7 => bb2; %8 => bb3; %9 => bb4; %10 => bb5; %11 => bb6; %12 => bb7; %13 => bb8; default => bb9}
+    bb1:
+      return
+    bb2:
+      %14 : t2 = read v4
+      %15 : t10 = zext %14
+      %16 : t10 = const 32'h00000001
+      %17 : t10 = const 32'h00000002
+      %18 : t10 = const 32'h00000003
+      switch[Case,None] %15 {%16 => bb11; %17 => bb12; %18 => bb13; default => bb14}
+    bb3:
+      %25 : t2 = read v4
+      %26 : t10 = zext %25
+      %27 : t10 = const 32'h00000001
+      %28 : t10 = const 32'h00000002
+      %29 : t10 = const 32'h00000003
+      switch[Case,None] %26 {%27 => bb16; %28 => bb17; %29 => bb18; default => bb19}
+    bb4:
+      %41 : t2 = read v4
+      %42 : t10 = zext %41
+      %43 : t10 = const 32'h00000001
+      %44 : t10 = const 32'h00000002
+      %45 : t10 = const 32'h00000003
+      switch[Case,None] %42 {%43 => bb23; %44 => bb24; %45 => bb25; default => bb26}
+    bb5:
+      %57 : t2 = read v4
+      %58 : t10 = zext %57
+      %59 : t10 = const 32'h00000000
+      switch[Case,None] %58 {%59 => bb30; default => bb31}
+    bb6:
+      %67 : t1 = const 1'h1
+      write[blocking] v5, %67
+      %69 : t0 = const 3'h6
+      write[blocking] v1, %69
+      jump bb1
+    bb7:
+      %71 : t1 = const 1'h1
+      write[blocking] v6, %71
+      %73 : t0 = const 3'h6
+      write[blocking] v1, %73
+      jump bb1
+    bb8:
+      %75 : t0 = const 3'h0
+      write[blocking] v1, %75
+      jump bb1
+    bb9:
+      %77 : t0 = const 3'h0
+      write[blocking] v1, %77
+      jump bb1
+    bb10:
+      jump bb1
+    bb11:
+      %19 : t0 = const 3'h1
+      write[blocking] v1, %19
+      jump bb10
+    bb12:
+      %21 : t0 = const 3'h2
+      write[blocking] v1, %21
+      jump bb10
+    bb13:
+      %23 : t0 = const 3'h5
+      write[blocking] v1, %23
+      jump bb10
+    bb14:
+      jump bb10
+    bb15:
+      jump bb1
+    bb16:
+      %30 : t0 = const 3'h2
+      write[blocking] v1, %30
+      jump bb15
+    bb17:
+      %32 : t0 = const 3'h3
+      write[blocking] v1, %32
+      jump bb15
+    bb18:
+      %34 : t0 = const 3'h5
+      write[blocking] v1, %34
+      jump bb15
+    bb19:
+      %36 : t3 = read v7
+      %37 : t3 = const 8'h06
+      %38 : t1 = eq %36, %37
+      br %38, bb20, bb21
+    bb20:
+      %39 : t0 = const 3'h5
+      write[blocking] v1, %39
+      jump bb21
+    bb21:
+      jump bb15
+    bb22:
+      jump bb1
+    bb23:
+      %46 : t0 = const 3'h3
+      write[blocking] v1, %46
+      jump bb22
+    bb24:
+      %48 : t0 = const 3'h4
+      write[blocking] v1, %48
+      jump bb22
+    bb25:
+      %50 : t0 = const 3'h5
+      write[blocking] v1, %50
+      jump bb22
+    bb26:
+      %52 : t3 = read v7
+      %53 : t3 = const 8'h06
+      %54 : t1 = eq %52, %53
+      br %54, bb27, bb28
+    bb27:
+      %55 : t0 = const 3'h5
+      write[blocking] v1, %55
+      jump bb28
+    bb28:
+      jump bb22
+    bb29:
+      jump bb1
+    bb30:
+      %60 : t3 = read v7
+      %61 : t3 = const 8'h06
+      %62 : t1 = eq %60, %61
+      br %62, bb32, bb33
+    bb31:
+      %65 : t0 = const 3'h4
+      write[blocking] v1, %65
+      jump bb29
+    bb32:
+      %63 : t0 = const 3'h5
+      write[blocking] v1, %63
+      jump bb33
+    bb33:
+      jump bb29
+  body5: entry=bb0
+    bb0:
+      %0 : t1 = read v3
+      br %0, bb1, bb3
+    bb1:
+      %1 : t0 = const 3'h0
+      write[nba] v0, %1
+      %3 : t3 = const 8'h00
+      write[nba] v7, %3
+      jump bb2
+    bb2:
+      %16 : t4 = read v8
+      %17 : t6 = const 32'sh00000000
+      %18 : t11 = extract %16, %17, 15
+      %19 : t4 = read v8
+      %20 : t6 = const 32'sh0000000f
+      %21 : t6 = const 32'sh00000000
+      %22 : t6 = sub %20, %21
+      %23 : t1 = extract %19, %22, 1
+      %24 : t4 = read v8
+      %25 : t6 = const 32'sh0000000d
+      %26 : t6 = const 32'sh00000000
+      %27 : t6 = sub %25, %26
+      %28 : t1 = extract %24, %27, 1
+      %29 : t1 = xor %23, %28
+      %30 : t4 = read v8
+      %31 : t6 = const 32'sh0000000c
+      %32 : t6 = const 32'sh00000000
+      %33 : t6 = sub %31, %32
+      %34 : t1 = extract %30, %33, 1
+      %35 : t1 = xor %29, %34
+      %36 : t4 = read v8
+      %37 : t6 = const 32'sh0000000a
+      %38 : t6 = const 32'sh00000000
+      %39 : t6 = sub %37, %38
+      %40 : t1 = extract %36, %39, 1
+      %41 : t1 = xor %35, %40
+      %42 : t4 = concat %18, %41
+      write[nba] v8, %42
+      %44 : t4 = read v8
+      %45 : t6 = const 32'sh00000002
+      %46 : t2 = extract %44, %45, 2
+      %47 : t2 = const 2'h3
+      %48 : t1 = eq %46, %47
+      %49 : t4 = read v8
+      %50 : t6 = const 32'sh00000000
+      %51 : t6 = const 32'sh00000000
+      %52 : t6 = sub %50, %51
+      %53 : t1 = extract %49, %52, 1
+      %54 : t1 = logand %48, %53
+      %55 : t2 = const 2'h0
+      %56 : t4 = read v8
+      %57 : t6 = const 32'sh00000000
+      %58 : t2 = extract %56, %57, 2
+      %59 : t2 = mux %54, %55, %58
+      write[nba] v4, %59
+      return
+    bb3:
+      %5 : t0 = read v1
+      write[nba] v0, %5
+      %7 : t0 = read v0
+      %8 : t0 = read v1
+      %9 : t1 = eq %7, %8
+      %10 : t3 = read v7
+      %11 : t3 = const 8'h01
+      %12 : t3 = add %10, %11
+      %13 : t3 = const 8'h00
+      %14 : t3 = mux %9, %12, %13
+      write[nba] v7, %14
+      jump bb2
+  body6: entry=bb0
+    bb0:
+      %0 : t1 = read v5
+      br %0, bb1, bb2
+    bb1:
+      %1 : t5 = read v10
+      %2 : t5 = const 32'sh00000001
+      %3 : t5 = add %1, %2
+      write[nba] v10, %3
+      jump bb2
+    bb2:
+      %5 : t1 = read v6
+      br %5, bb3, bb4
+    bb3:
+      %6 : t5 = read v11
+      %7 : t5 = const 32'sh00000001
+      %8 : t5 = add %6, %7
+      write[nba] v11, %8
+      jump bb4
+    bb4:
+      %10 : t5 = read v9
+      %11 : t5 = const 32'sh00000001
+      %12 : t5 = add %10, %11
+      write[nba] v9, %12
+      return
+  body7: entry=bb0
+    loc0 repeat : t8
+    bb0:
+      %0 : t5 = const 32'sh00000000
+      write[blocking] v10, %0
+      %2 : t5 = const 32'sh00000000
+      write[blocking] v11, %2
+      %4 : t5 = const 32'sh00000000
+      write[blocking] v9, %4
+      %6 : t6 = const 32'sh00000016
+      %7 : t8 = sext %6
+      %8 : t7 = cast %7
+      delay %8 -> bb1
+    bb1:
+      %9 : t1 = const 1'h0
+      write[blocking] v3, %9
+      %11 : t6 = const 32'sh00000050
+      %12 : t8 = sext %11
+      write[blocking] loc0, %12
+      jump bb2
+    bb2:
+      %14 : t8 = read loc0
+      %15 : t8 = const 64'sh0000000000000000
+      %16 : t12 = gt %14, %15
+      br %16, bb3, bb5
+    bb3:
+      wait [posedge v2] -> bb6
+    bb4:
+      %27 : t8 = read loc0
+      %28 : t8 = const 64'sh0000000000000001
+      %29 : t8 = sub %27, %28
+      write[blocking] loc0, %29
+      jump bb2
+    bb5:
+      %31 : t5 = read v10
+      %32 : t5 = read v11
+      %33 : t9 = syscall display("sold=%0d refunded=%0d")(%31, %32)
+      %34 : t9 = syscall finish(1)()
+      return
+    bb6:
+      %17 : t6 = const 32'sh00000001
+      %18 : t8 = sext %17
+      %19 : t7 = cast %18
+      delay %19 -> bb7
+    bb7:
+      %20 : t5 = read v9
+      %21 : t0 = read v0
+      %22 : t2 = read v4
+      %23 : t3 = read v7
+      %24 : t1 = read v5
+      %25 : t1 = read v6
+      %26 : t9 = syscall display("c=%0d state=%0d coin=%0d timer=%0d d=%b r=%b")(%20, %21, %22, %23, %24, %25)
+      jump bb4
+inst0 fsm : def0 parent=- children=[]
+tops [inst0]

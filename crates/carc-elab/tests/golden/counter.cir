@@ -1,0 +1,82 @@
+design timescale=1ps/1ps
+  t0 = bits<1,u,4s>
+  t1 = bits<8,u,4s>
+  t2 = void
+  t3 = bits<32,u,4s>
+  t4 = bits<32,s,2s>
+  t5 = bits<64,u,2s>
+  t6 = bits<64,s,2s>
+def0 tb module unit=1ps prec=1ps
+  v0 clk : t0 var(static) init=body0
+  v1 rst_n : t0 var(static) init=body1
+  v2 q : t1 var(static)
+  v3 cnt : t1 var(static)
+  p0 Always sens=explicit(posedge v0) body=body2
+  p1 Initial sens=none body=body3
+  p2 Initial sens=none body=body4
+  body0: entry=bb0
+    bb0:
+      %0 : t0 = const 1'h0
+      return %0
+  body1: entry=bb0
+    bb0:
+      %0 : t0 = const 1'h0
+      return %0
+  body2: entry=bb0
+    bb0:
+      %0 : t0 = read v1
+      %1 : t0 = lognot %0
+      br %1, bb1, bb3
+    bb1:
+      %2 : t1 = const 8'h00
+      write[nba] v3, %2
+      jump bb2
+    bb2:
+      return
+    bb3:
+      %4 : t1 = read v3
+      %5 : t3 = zext %4
+      %6 : t3 = const 32'h00000001
+      %7 : t3 = add %5, %6
+      %8 : t1 = trunc %7
+      write[nba] v3, %8
+      jump bb2
+  body3: entry=bb0
+    bb0:
+      jump bb1
+    bb1:
+      jump bb2
+    bb2:
+      %0 : t4 = const 32'sh00000005
+      %1 : t6 = sext %0
+      %2 : t5 = cast %1
+      delay %2 -> bb5
+    bb3:
+      jump bb1
+    bb4:
+      return
+    bb5:
+      %3 : t0 = read v0
+      %4 : t0 = not %3
+      write[blocking] v0, %4
+      jump bb3
+  body4: entry=bb0
+    bb0:
+      %0 : t4 = const 32'sh0000000c
+      %1 : t6 = sext %0
+      %2 : t5 = cast %1
+      delay %2 -> bb1
+    bb1:
+      %3 : t0 = const 1'h1
+      write[blocking] v1, %3
+      %5 : t4 = const 32'sh00000064
+      %6 : t6 = sext %5
+      %7 : t5 = cast %6
+      delay %7 -> bb2
+    bb2:
+      %8 : t1 = read v3
+      %9 : t2 = syscall display("cnt=%0d")(%8)
+      %10 : t2 = syscall finish(1)()
+      return
+inst0 tb : def0 parent=- children=[]
+tops [inst0]

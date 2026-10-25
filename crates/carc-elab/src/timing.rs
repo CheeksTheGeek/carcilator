@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Delays and event controls.
+
+use crate::expr::Lower;
+use carc_ir::{Edge, EventExpr, EventTerm, Sensitivity, ValueId};
+use sv_lang::{EdgeKind, Expression, SourceSpan, Statement, TimingControl};
+use sv_lang_kinds::{StatementKind as SK, TimingControlKind as TK};
+
+impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
+    /// A delay amount as a 64-bit unsigned value in the definition's time unit.
+    pub(crate) fn delay_value(&mut self, e: Expression<'d>) -> ValueId {
+        let v = self.expr(e);
+        let t = self.b.ty(v);
+        let u64t = self.b.types().bits(64, false, false);
+        if let carc_ir::Type::Real(_) = self.b.types().get(t).clone() {
+            let r = self.b.emit(u64t, carc_ir::Op::RealToInt(v));
+            return r;
+        }
+        if self.b.types().bits_info(t).is_some() {
+            let i = self.b.info(v);
+            let two = self.b.types().bits(i.width, i.signed, false);
+            let v = self.convert(v, two);
+            return self.convert(v, u64t);
+        }
+        self.unsup(e.source_range(), "delay amount of this type");
+        self.b.uint(64, 0)
+    }
+
+    /// The amount of an intra-assignment delay control, as a value.
+    pub(crate) fn delay_amount_of(
+        &mut self,
+        tc: sv_lang::SemNode<'d>,
+        span: SourceSpan,
+    ) -> Option<ValueId> {
+        let Some(t) = tc.as_timing_control() else {
+            self.unsup(span, "assignment timing control");
+            return None;
+        };
+        if t.kind() != TK::Delay {
+            self.unsup(span, "event control in an assignment");
+            return None;
+        }
+        let ch = t.children();
+        let Some(e) = ch.first().and_then(|c| c.as_expression()) else {
+            self.unsup(span, "delay without an amount");
+            return None;
+        };
+        Some(self.delay_value(e))
+    }
+
+    /// Event terms of a `SignalEvent` / `EventList`; `None` after reporting.
+    pub(crate) fn event_expr(
+        &mut self,
+        tc: TimingControl<'d>,
+        span: SourceSpan,
+    ) -> Option<EventExpr> {
+        let mut terms = Vec::new();
+        if !self.event_terms(tc, span, &mut terms) {
+            return None;
+        }
+        Some(EventExpr { terms })
+    }
+
+    fn event_terms(
+        &mut self,
+        tc: TimingControl<'d>,
+        span: SourceSpan,
+        out: &mut Vec<EventTerm>,
+    ) -> bool {
+        match tc.kind() {
+            TK::EventList => {
+                for c in tc.children() {
+                    let Some(t) = c.as_timing_control() else {
+                        self.unsup(span, "event list item");
+                        return false;
+                    };
+                    if !self.event_terms(t, span, out) {
+                        return false;
+                    }
+                }
+                true
+            }
+            TK::SignalEvent => {
+                let ch = tc.children();
+                let Some(e) = ch.first().and_then(|c| c.as_expression()) else {
+                    self.unsup(span, "event without a signal");
+                    return false;
+                };
+                if ch.len() > 1 {
+                    self.unsup(span, "event 'iff' guard");
+                    return false;
+                }
+                let Some((place, ty)) = self.place(e) else {
+                    return false;
+                };
+                let is_event = matches!(self.b.types().get(ty), carc_ir::Type::Event);
+                let edges: &[Edge] = if is_event {
+                    &[Edge::Event]
+                } else {
+                    match tc.edge() {
+                        EdgeKind::None => &[Edge::Change],
+                        EdgeKind::PosEdge => &[Edge::Pos],
+                        EdgeKind::NegEdge => &[Edge::Neg],
+                        EdgeKind::BothEdges => &[Edge::Pos, Edge::Neg],
+                    }
+                };
+                for &edge in edges {
+                    out.push(EventTerm {
+                        edge,
+                        place: place.clone(),
+                        iff: None,
+                    });
+                }
+                true
+            }
+            _ => {
+                self.unsup(span, "this event control");
+                false
+            }
+        }
+    }
+
+    /// `always @(...) stmt` / `always @* stmt`: the event control and the statement under it.
+    pub(crate) fn leading_event(
+        &mut self,
+        st: Statement<'d>,
+    ) -> Option<(Sensitivity, Statement<'d>)> {
+        if st.kind() != SK::Timed {
+            return None;
+        }
+        let tc = st.timing_control()?;
+        let inner = st.body()?;
+        match tc.kind() {
+            TK::ImplicitEvent => Some((Sensitivity::Implicit, inner)),
+            TK::SignalEvent | TK::EventList => {
+                let ev = self.event_expr(tc, st.source_range())?;
+                Some((Sensitivity::Explicit(ev), inner))
+            }
+            _ => None,
+        }
+    }
+}

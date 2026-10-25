@@ -1,0 +1,437 @@
+design timescale=1ps/1ps
+  t0 = bits<1,u,4s>
+  t1 = bits<8,u,4s>
+  t2 = bits<16,u,4s>
+  t3 = bits<40,u,4s>
+  t4 = bits<4,u,4s>
+  t5 = unpacked<t4,[0:3]>
+  t6 = bits<32,s,4s>
+  t7 = bits<17,u,4s>
+  t8 = bits<9,u,4s>
+  t9 = bits<41,u,4s>
+  t10 = bits<32,s,2s>
+  t11 = void
+  t12 = bits<64,u,2s>
+  t13 = bits<64,s,2s>
+  t14 = bits<1,u,2s>
+  t15 = bits<64,u,4s>
+  t16 = bits<8,u,2s>
+  t17 = bits<32,u,2s>
+def0 hier module unit=1ps prec=1ps
+  v0 clk : t0 var(static) init=body0
+  v1 rst : t0 var(static) init=body1
+  v2 d8 : t1 var(static)
+  v3 q16 : t2 var(static)
+  v4 q8 : t1 var(static)
+  v5 q40 : t3 var(static)
+  v6 gv : t5 var(static)
+  v7 gen[0].g : t6 param(32'sh00000000)
+  v8 gen[0].t : t4 var(static)
+  v9 gen[1].g : t6 param(32'sh00000001)
+  v10 gen[1].t : t4 var(static)
+  v11 gen[2].g : t6 param(32'sh00000002)
+  v12 gen[2].t : t4 var(static)
+  v13 gen[3].g : t6 param(32'sh00000003)
+  v14 gen[3].t : t4 var(static)
+  p0 Always sens=explicit(posedge v0) body=body2
+  p1 ContAssign sens=implicit body=body3
+  p2 Always sens=explicit(posedge v0) body=body4
+  p3 ContAssign sens=implicit body=body5
+  p4 Always sens=explicit(posedge v0) body=body6
+  p5 ContAssign sens=implicit body=body7
+  p6 Always sens=explicit(posedge v0) body=body8
+  p7 ContAssign sens=implicit body=body9
+  p8 Always sens=none body=body10
+  p9 Initial sens=none body=body11
+  body0: entry=bb0
+    bb0:
+      %0 : t0 = const 1'h0
+      return %0
+  body1: entry=bb0
+    bb0:
+      %0 : t0 = const 1'h1
+      return %0
+  body2: entry=bb0
+    bb0:
+      %0 : t1 = read v2
+      %1 : t10 = const 32'sh00000000
+      %2 : t4 = extract %0, %1, 4
+      %3 : t4 = const 4'h0
+      %4 : t4 = add %2, %3
+      write[nba] v8, %4
+      return
+  body3: entry=bb0
+    bb0:
+      %0 : t6 = const 32'sh00000000
+      %1 : t4 = read v8
+      write[blocking] v6[%0], %1
+      return
+  body4: entry=bb0
+    bb0:
+      %0 : t1 = read v2
+      %1 : t10 = const 32'sh00000000
+      %2 : t4 = extract %0, %1, 4
+      %3 : t4 = const 4'h1
+      %4 : t4 = add %2, %3
+      write[nba] v10, %4
+      return
+  body5: entry=bb0
+    bb0:
+      %0 : t6 = const 32'sh00000001
+      %1 : t4 = read v10
+      write[blocking] v6[%0], %1
+      return
+  body6: entry=bb0
+    bb0:
+      %0 : t1 = read v2
+      %1 : t10 = const 32'sh00000000
+      %2 : t4 = extract %0, %1, 4
+      %3 : t4 = const 4'h2
+      %4 : t4 = add %2, %3
+      write[nba] v12, %4
+      return
+  body7: entry=bb0
+    bb0:
+      %0 : t6 = const 32'sh00000002
+      %1 : t4 = read v12
+      write[blocking] v6[%0], %1
+      return
+  body8: entry=bb0
+    bb0:
+      %0 : t1 = read v2
+      %1 : t10 = const 32'sh00000000
+      %2 : t4 = extract %0, %1, 4
+      %3 : t4 = const 4'h3
+      %4 : t4 = add %2, %3
+      write[nba] v14, %4
+      return
+  body9: entry=bb0
+    bb0:
+      %0 : t6 = const 32'sh00000003
+      %1 : t4 = read v14
+      write[blocking] v6[%0], %1
+      return
+  body10: entry=bb0
+    bb0:
+      %0 : t10 = const 32'sh00000005
+      %1 : t13 = sext %0
+      %2 : t12 = cast %1
+      delay %2 -> bb1
+    bb1:
+      %3 : t0 = read v0
+      %4 : t0 = not %3
+      write[blocking] v0, %4
+      return
+  body11: entry=bb0
+    loc0 repeat : t13
+    bb0:
+      %0 : t1 = const 8'h07
+      write[blocking] v2, %0
+      %2 : t10 = const 32'sh0000000c
+      %3 : t13 = sext %2
+      %4 : t12 = cast %3
+      delay %4 -> bb1
+    bb1:
+      %5 : t0 = const 1'h0
+      write[blocking] v1, %5
+      %7 : t10 = const 32'sh0000000a
+      %8 : t13 = sext %7
+      write[blocking] loc0, %8
+      jump bb2
+    bb2:
+      %10 : t13 = read loc0
+      %11 : t13 = const 64'sh0000000000000000
+      %12 : t14 = gt %10, %11
+      br %12, bb3, bb5
+    bb3:
+      wait [posedge v0] -> bb6
+    bb4:
+      %33 : t13 = read loc0
+      %34 : t13 = const 64'sh0000000000000001
+      %35 : t13 = sub %33, %34
+      write[blocking] loc0, %35
+      jump bb2
+    bb5:
+      %37 : t11 = syscall finish(1)()
+      return
+    bb6:
+      %13 : t10 = const 32'sh00000001
+      %14 : t13 = sext %13
+      %15 : t12 = cast %14
+      delay %15 -> bb7
+    bb7:
+      %16 : t15 = syscall time()
+      %17 : t2 = read v3
+      %18 : t1 = read v4
+      %19 : t3 = read v5
+      %20 : t10 = const 32'sh00000000
+      %21 : t4 = read v6[%20]
+      %22 : t10 = const 32'sh00000001
+      %23 : t4 = read v6[%22]
+      %24 : t10 = const 32'sh00000002
+      %25 : t4 = read v6[%24]
+      %26 : t10 = const 32'sh00000003
+      %27 : t4 = read v6[%26]
+      %28 : t11 = syscall display("t=%0t q16=%0d q8=%0d q40=%0d gv=%h%h%h%h")(%16, %17, %18, %19, %21, %23, %25, %27)
+      %29 : t1 = read v2
+      %30 : t1 = const 8'h1d
+      %31 : t1 = add %29, %30
+      write[blocking] v2, %31
+      jump bb4
+  body12: entry=bb0
+    bb0:
+      %0 : t0 = read v0
+      write[blocking] up0.c0.v1, %0
+      return
+  body13: entry=bb0
+    bb0:
+      %0 : t0 = read v1
+      write[blocking] up0.c0.v2, %0
+      return
+  body14: entry=bb0
+    bb0:
+      %0 : t2 = const 16'h0003
+      %1 : t16 = const 8'h00
+      %2 : t1 = read v2
+      %3 : t2 = concat %1, %2
+      %4 : t2 = mul %0, %3
+      write[blocking] up0.c0.v3, %4
+      return
+  body15: entry=bb0
+    bb0:
+      %0 : t2 = read up0.c0.v4
+      write[blocking] v3, %0
+      return
+  body16: entry=bb0
+    bb0:
+      %0 : t0 = read v0
+      write[blocking] up0.c1.v1, %0
+      return
+  body17: entry=bb0
+    bb0:
+      %0 : t0 = read v1
+      write[blocking] up0.c1.v2, %0
+      return
+  body18: entry=bb0
+    bb0:
+      %0 : t1 = read v2
+      write[blocking] up0.c1.v3, %0
+      return
+  body19: entry=bb0
+    bb0:
+      %0 : t1 = read up0.c1.v4
+      write[blocking] v4, %0
+      return
+  body20: entry=bb0
+    bb0:
+      %0 : t0 = read v0
+      write[blocking] up0.c2.v1, %0
+      return
+  body21: entry=bb0
+    bb0:
+      %0 : t0 = read v1
+      write[blocking] up0.c2.v2, %0
+      return
+  body22: entry=bb0
+    bb0:
+      %0 : t17 = const 32'h00000000
+      %1 : t1 = read v2
+      %2 : t3 = concat %0, %1
+      write[blocking] up0.c2.v3, %2
+      return
+  body23: entry=bb0
+    bb0:
+      %0 : t3 = read up0.c2.v4
+      write[blocking] v5, %0
+      return
+def1 acc module unit=1ps prec=1ps
+  v0 W : t6 param(32'sh00000010)
+  v1 clk : t0 port(input)
+  v2 rst : t0 port(input)
+  v3 d : t2 port(input)
+  v4 q : t2 port(output)
+  v5 s : t7 var(static)
+  p0 Always sens=explicit(posedge v1) body=body0
+  body0: entry=bb0
+    bb0:
+      %0 : t0 = read v2
+      br %0, bb1, bb3
+    bb1:
+      %1 : t2 = const 16'h0000
+      write[nba] v4, %1
+      jump bb2
+    bb2:
+      return
+    bb3:
+      %3 : t7 = read v5
+      %4 : t10 = const 32'sh00000000
+      %5 : t2 = extract %3, %4, 16
+      write[nba] v4, %5
+      jump bb2
+  body1: entry=bb0
+    bb0:
+      %0 : t2 = read v4
+      write[blocking] up0.c0.v1, %0
+      return
+  body2: entry=bb0
+    bb0:
+      %0 : t2 = read v3
+      write[blocking] up0.c0.v2, %0
+      return
+  body3: entry=bb0
+    bb0:
+      %0 : t7 = read up0.c0.v3
+      write[blocking] v5, %0
+      return
+def2 adder module unit=1ps prec=1ps
+  v0 W : t6 param(32'sh00000010)
+  v1 a : t2 port(input)
+  v2 b : t2 port(input)
+  v3 sum : t7 port(output)
+  p0 ContAssign sens=implicit body=body0
+  body0: entry=bb0
+    bb0:
+      %0 : t2 = read v1
+      %1 : t7 = zext %0
+      %2 : t2 = read v2
+      %3 : t7 = zext %2
+      %4 : t7 = add %1, %3
+      write[blocking] v3, %4
+      return
+def3 acc module unit=1ps prec=1ps
+  v0 W : t6 param(32'sh00000008)
+  v1 clk : t0 port(input)
+  v2 rst : t0 port(input)
+  v3 d : t1 port(input)
+  v4 q : t1 port(output)
+  v5 s : t8 var(static)
+  p0 Always sens=explicit(posedge v1) body=body0
+  body0: entry=bb0
+    bb0:
+      %0 : t0 = read v2
+      br %0, bb1, bb3
+    bb1:
+      %1 : t1 = const 8'h00
+      write[nba] v4, %1
+      jump bb2
+    bb2:
+      return
+    bb3:
+      %3 : t8 = read v5
+      %4 : t10 = const 32'sh00000000
+      %5 : t1 = extract %3, %4, 8
+      write[nba] v4, %5
+      jump bb2
+  body1: entry=bb0
+    bb0:
+      %0 : t1 = read v4
+      write[blocking] up0.c0.v1, %0
+      return
+  body2: entry=bb0
+    bb0:
+      %0 : t1 = read v3
+      write[blocking] up0.c0.v2, %0
+      return
+  body3: entry=bb0
+    bb0:
+      %0 : t8 = read up0.c0.v3
+      write[blocking] v5, %0
+      return
+def4 adder module unit=1ps prec=1ps
+  v0 W : t6 param(32'sh00000008)
+  v1 a : t1 port(input)
+  v2 b : t1 port(input)
+  v3 sum : t8 port(output)
+  p0 ContAssign sens=implicit body=body0
+  body0: entry=bb0
+    bb0:
+      %0 : t1 = read v1
+      %1 : t8 = zext %0
+      %2 : t1 = read v2
+      %3 : t8 = zext %2
+      %4 : t8 = add %1, %3
+      write[blocking] v3, %4
+      return
+def5 acc module unit=1ps prec=1ps
+  v0 W : t6 param(32'sh00000028)
+  v1 clk : t0 port(input)
+  v2 rst : t0 port(input)
+  v3 d : t3 port(input)
+  v4 q : t3 port(output)
+  v5 s : t9 var(static)
+  p0 Always sens=explicit(posedge v1) body=body0
+  body0: entry=bb0
+    bb0:
+      %0 : t0 = read v2
+      br %0, bb1, bb3
+    bb1:
+      %1 : t3 = const 40'h0000000000
+      write[nba] v4, %1
+      jump bb2
+    bb2:
+      return
+    bb3:
+      %3 : t9 = read v5
+      %4 : t10 = const 32'sh00000000
+      %5 : t3 = extract %3, %4, 40
+      write[nba] v4, %5
+      jump bb2
+  body1: entry=bb0
+    bb0:
+      %0 : t3 = read v4
+      write[blocking] up0.c0.v1, %0
+      return
+  body2: entry=bb0
+    bb0:
+      %0 : t3 = read v3
+      write[blocking] up0.c0.v2, %0
+      return
+  body3: entry=bb0
+    bb0:
+      %0 : t9 = read up0.c0.v3
+      write[blocking] v5, %0
+      return
+def6 adder module unit=1ps prec=1ps
+  v0 W : t6 param(32'sh00000028)
+  v1 a : t3 port(input)
+  v2 b : t3 port(input)
+  v3 sum : t9 port(output)
+  p0 ContAssign sens=implicit body=body0
+  body0: entry=bb0
+    bb0:
+      %0 : t3 = read v1
+      %1 : t9 = zext %0
+      %2 : t3 = read v2
+      %3 : t9 = zext %2
+      %4 : t9 = add %1, %3
+      write[blocking] v3, %4
+      return
+inst0 hier : def0 parent=- children=[inst1,inst3,inst5]
+inst1 u16 : def1 parent=inst0 children=[inst2]
+  port v1 connect body12
+  port v2 connect body13
+  port v3 connect body14
+  port v4 connect body15
+inst2 u_add : def2 parent=inst1 children=[]
+  port v1 connect body1
+  port v2 connect body2
+  port v3 connect body3
+inst3 u8 : def3 parent=inst0 children=[inst4]
+  port v1 connect body16
+  port v2 connect body17
+  port v3 connect body18
+  port v4 connect body19
+inst4 u_add : def4 parent=inst3 children=[]
+  port v1 connect body1
+  port v2 connect body2
+  port v3 connect body3
+inst5 u40 : def5 parent=inst0 children=[inst6]
+  port v1 connect body20
+  port v2 connect body21
+  port v3 connect body22
+  port v4 connect body23
+inst6 u_add : def6 parent=inst5 children=[]
+  port v1 connect body1
+  port v2 connect body2
+  port v3 connect body3
+tops [inst0]

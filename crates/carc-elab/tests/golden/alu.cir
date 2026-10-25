@@ -1,0 +1,783 @@
+design timescale=1ps/1ps
+  t0 = bits<8,u,4s>
+  t1 = bits<32,u,4s>
+  t2 = bits<64,u,4s>
+  t3 = bits<65,u,4s>
+  t4 = bits<128,u,4s>
+  t5 = bits<8,s,4s>
+  t6 = bits<32,s,4s>
+  t7 = bits<64,s,4s>
+  t8 = bits<65,s,4s>
+  t9 = bits<128,s,4s>
+  t10 = bits<1,u,4s>
+  t11 = void
+  t12 = bits<63,u,4s>
+  t13 = bits<32,s,2s>
+  t14 = bits<64,u,2s>
+  t15 = bits<64,s,2s>
+  t16 = bits<3,u,4s>
+  t17 = bits<5,u,4s>
+  t18 = bits<16,u,4s>
+  t19 = bits<6,u,4s>
+  t20 = bits<7,u,4s>
+  t21 = bits<24,u,4s>
+  t22 = bits<1,u,2s>
+def0 alu module unit=1ps prec=1ps
+  v0 a8 : t0 var(static)
+  v1 b8 : t0 var(static)
+  v2 a32 : t1 var(static)
+  v3 b32 : t1 var(static)
+  v4 a64 : t2 var(static)
+  v5 b64 : t2 var(static)
+  v6 a65 : t3 var(static)
+  v7 b65 : t3 var(static)
+  v8 a128 : t4 var(static)
+  v9 b128 : t4 var(static)
+  v10 sa8 : t5 var(static)
+  v11 sb8 : t5 var(static)
+  v12 sa32 : t6 var(static)
+  v13 sb32 : t6 var(static)
+  v14 sa64 : t7 var(static)
+  v15 sb64 : t7 var(static)
+  v16 sa65 : t8 var(static)
+  v17 sb65 : t8 var(static)
+  v18 sa128 : t9 var(static)
+  v19 sb128 : t9 var(static)
+  v20 r8 : t0 var(static)
+  v21 r32 : t1 var(static)
+  v22 r64 : t2 var(static)
+  v23 r65 : t3 var(static)
+  v24 r128 : t4 var(static)
+  v25 sr128 : t9 var(static)
+  v26 sr64 : t7 var(static)
+  v27 sr32 : t6 var(static)
+  v28 lt8 : t10 var(static)
+  v29 lt32 : t10 var(static)
+  v30 lt64 : t10 var(static)
+  v31 lt65 : t10 var(static)
+  v32 lt128 : t10 var(static)
+  v33 slt8 : t10 var(static)
+  v34 slt32 : t10 var(static)
+  v35 slt64 : t10 var(static)
+  v36 slt65 : t10 var(static)
+  v37 slt128 : t10 var(static)
+  v38 eq65 : t10 var(static)
+  v39 eq128 : t10 var(static)
+  v40 lfsr : t2 var(static)
+  v41 i : t6 var(static)
+  v42 errors : t6 var(static)
+  v43 clk : t10 var(static) init=body1
+  p0 Always sens=none body=body2
+  p1 Initial sens=none body=body3
+  p2 Always sens=explicit(posedge v43) body=body4
+  f0 task step_lfsr -> t11 body=body0
+  body0: entry=bb0
+    bb0:
+      %0 : t2 = read v40
+      %1 : t13 = const 32'sh00000000
+      %2 : t12 = extract %0, %1, 63
+      %3 : t2 = read v40
+      %4 : t13 = const 32'sh0000003f
+      %5 : t13 = const 32'sh00000000
+      %6 : t13 = sub %4, %5
+      %7 : t10 = extract %3, %6, 1
+      %8 : t2 = read v40
+      %9 : t13 = const 32'sh0000003e
+      %10 : t13 = const 32'sh00000000
+      %11 : t13 = sub %9, %10
+      %12 : t10 = extract %8, %11, 1
+      %13 : t10 = xor %7, %12
+      %14 : t2 = read v40
+      %15 : t13 = const 32'sh0000003c
+      %16 : t13 = const 32'sh00000000
+      %17 : t13 = sub %15, %16
+      %18 : t10 = extract %14, %17, 1
+      %19 : t10 = xor %13, %18
+      %20 : t2 = read v40
+      %21 : t13 = const 32'sh0000003b
+      %22 : t13 = const 32'sh00000000
+      %23 : t13 = sub %21, %22
+      %24 : t10 = extract %20, %23, 1
+      %25 : t10 = xor %19, %24
+      %26 : t2 = concat %2, %25
+      write[blocking] v40, %26
+      jump bb1
+    bb1:
+      return
+  body1: entry=bb0
+    bb0:
+      %0 : t10 = const 1'h0
+      return %0
+  body2: entry=bb0
+    bb0:
+      %0 : t13 = const 32'sh00000005
+      %1 : t15 = sext %0
+      %2 : t14 = cast %1
+      delay %2 -> bb1
+    bb1:
+      %3 : t10 = read v43
+      %4 : t10 = not %3
+      write[blocking] v43, %4
+      return
+  body3: entry=bb0
+    bb0:
+      %0 : t6 = const 32'sh00000000
+      write[blocking] v42, %0
+      %2 : t6 = const 32'sh00000000
+      write[blocking] v41, %2
+      %4 : t2 = const 64'h1badc0decafe1234
+      write[blocking] v40, %4
+      return
+  body4: entry=bb0
+    bb0:
+      %0 : t11 = call f0()
+      %1 : t2 = read v40
+      write[blocking] v4, %1
+      %3 : t11 = call f0()
+      %4 : t2 = read v40
+      write[blocking] v5, %4
+      %6 : t11 = call f0()
+      %7 : t2 = read v4
+      %8 : t2 = read v40
+      %9 : t4 = concat %7, %8
+      write[blocking] v8, %9
+      %11 : t11 = call f0()
+      %12 : t2 = read v40
+      %13 : t2 = read v5
+      %14 : t4 = concat %12, %13
+      write[blocking] v9, %14
+      %16 : t6 = read v41
+      %17 : t6 = const 32'sh00000003
+      %18 : t6 = mod %16, %17
+      %19 : t6 = const 32'sh00000001
+      %20 : t10 = eq %18, %19
+      br %20, bb1, bb2
+    bb1:
+      %21 : t2 = read v4
+      %22 : t2 = const 64'h0000000000000001
+      %23 : t2 = add %21, %22
+      write[blocking] v5, %23
+      jump bb2
+    bb2:
+      %25 : t6 = read v41
+      %26 : t6 = const 32'sh00000005
+      %27 : t6 = mod %25, %26
+      %28 : t6 = const 32'sh00000002
+      %29 : t10 = eq %27, %28
+      br %29, bb3, bb4
+    bb3:
+      %30 : t4 = read v8
+      write[blocking] v9, %30
+      jump bb4
+    bb4:
+      %32 : t2 = read v4
+      %33 : t13 = const 32'sh00000000
+      %34 : t0 = extract %32, %33, 8
+      write[blocking] v0, %34
+      %36 : t2 = read v5
+      %37 : t13 = const 32'sh00000008
+      %38 : t0 = extract %36, %37, 8
+      write[blocking] v1, %38
+      %40 : t2 = read v4
+      %41 : t13 = const 32'sh00000000
+      %42 : t1 = extract %40, %41, 32
+      write[blocking] v2, %42
+      %44 : t2 = read v5
+      %45 : t13 = const 32'sh00000020
+      %46 : t1 = extract %44, %45, 32
+      write[blocking] v3, %46
+      %48 : t4 = read v8
+      %49 : t13 = const 32'sh00000000
+      %50 : t3 = extract %48, %49, 65
+      write[blocking] v6, %50
+      %52 : t4 = read v9
+      %53 : t13 = const 32'sh0000003f
+      %54 : t3 = extract %52, %53, 65
+      write[blocking] v7, %54
+      %56 : t0 = read v0
+      %57 : t5 = cast %56
+      write[blocking] v10, %57
+      %59 : t0 = read v1
+      %60 : t5 = cast %59
+      write[blocking] v11, %60
+      %62 : t1 = read v2
+      %63 : t6 = cast %62
+      write[blocking] v12, %63
+      %65 : t1 = read v3
+      %66 : t6 = cast %65
+      write[blocking] v13, %66
+      %68 : t2 = read v4
+      %69 : t7 = cast %68
+      write[blocking] v14, %69
+      %71 : t2 = read v5
+      %72 : t7 = cast %71
+      write[blocking] v15, %72
+      %74 : t3 = read v6
+      %75 : t8 = cast %74
+      write[blocking] v16, %75
+      %77 : t3 = read v7
+      %78 : t8 = cast %77
+      write[blocking] v17, %78
+      %80 : t4 = read v8
+      %81 : t9 = cast %80
+      write[blocking] v18, %81
+      %83 : t4 = read v9
+      %84 : t9 = cast %83
+      write[blocking] v19, %84
+      %86 : t0 = read v0
+      %87 : t0 = read v1
+      %88 : t0 = add %86, %87
+      write[blocking] v20, %88
+      %90 : t0 = read v0
+      %91 : t0 = read v1
+      %92 : t0 = read v20
+      %93 : t11 = syscall display("add8  %h %h -> %h")(%90, %91, %92)
+      %94 : t0 = read v0
+      %95 : t0 = read v1
+      %96 : t0 = sub %94, %95
+      write[blocking] v20, %96
+      %98 : t0 = read v0
+      %99 : t0 = read v1
+      %100 : t0 = read v20
+      %101 : t11 = syscall display("sub8  %h %h -> %h")(%98, %99, %100)
+      %102 : t0 = read v0
+      %103 : t0 = read v1
+      %104 : t0 = mul %102, %103
+      write[blocking] v20, %104
+      %106 : t0 = read v0
+      %107 : t0 = read v1
+      %108 : t0 = read v20
+      %109 : t11 = syscall display("mul8  %h %h -> %h")(%106, %107, %108)
+      %110 : t0 = read v1
+      %111 : t1 = zext %110
+      %112 : t1 = const 32'h00000000
+      %113 : t10 = eq %111, %112
+      %114 : t0 = const 8'hff
+      %115 : t0 = read v0
+      %116 : t0 = read v1
+      %117 : t0 = div %115, %116
+      %118 : t0 = mux %113, %114, %117
+      write[blocking] v20, %118
+      %120 : t0 = read v0
+      %121 : t0 = read v1
+      %122 : t0 = read v20
+      %123 : t11 = syscall display("div8  %h %h -> %h")(%120, %121, %122)
+      %124 : t0 = read v1
+      %125 : t1 = zext %124
+      %126 : t1 = const 32'h00000000
+      %127 : t10 = eq %125, %126
+      %128 : t0 = const 8'hee
+      %129 : t0 = read v0
+      %130 : t0 = read v1
+      %131 : t0 = mod %129, %130
+      %132 : t0 = mux %127, %128, %131
+      write[blocking] v20, %132
+      %134 : t0 = read v0
+      %135 : t0 = read v1
+      %136 : t0 = read v20
+      %137 : t11 = syscall display("mod8  %h %h -> %h")(%134, %135, %136)
+      %138 : t0 = read v0
+      %139 : t0 = read v1
+      %140 : t0 = and %138, %139
+      %141 : t0 = read v0
+      %142 : t0 = read v1
+      %143 : t0 = not %142
+      %144 : t0 = xor %141, %143
+      %145 : t0 = or %140, %144
+      write[blocking] v20, %145
+      %147 : t0 = read v20
+      %148 : t11 = syscall display("logic8 %h")(%147)
+      %149 : t0 = read v0
+      %150 : t0 = read v1
+      %151 : t13 = const 32'sh00000000
+      %152 : t16 = extract %150, %151, 3
+      %153 : t0 = shl %149, %152
+      write[blocking] v20, %153
+      %155 : t0 = read v20
+      %156 : t11 = syscall display("shl8  %h")(%155)
+      %157 : t0 = read v0
+      %158 : t0 = read v1
+      %159 : t13 = const 32'sh00000000
+      %160 : t16 = extract %158, %159, 3
+      %161 : t0 = shr %157, %160
+      write[blocking] v20, %161
+      %163 : t0 = read v20
+      %164 : t11 = syscall display("shr8  %h")(%163)
+      %165 : t5 = read v10
+      %166 : t0 = read v1
+      %167 : t13 = const 32'sh00000000
+      %168 : t16 = extract %166, %167, 3
+      %169 : t5 = ashr %165, %168
+      %170 : t0 = cast %169
+      write[blocking] v20, %170
+      %172 : t0 = read v20
+      %173 : t11 = syscall display("sra8  %h")(%172)
+      %174 : t0 = read v0
+      %175 : t0 = neg %174
+      write[blocking] v20, %175
+      %177 : t0 = read v20
+      %178 : t11 = syscall display("neg8  %h")(%177)
+      %179 : t1 = read v2
+      %180 : t1 = read v3
+      %181 : t1 = add %179, %180
+      write[blocking] v21, %181
+      %183 : t1 = read v2
+      %184 : t1 = read v3
+      %185 : t1 = read v21
+      %186 : t11 = syscall display("add32 %h %h -> %h")(%183, %184, %185)
+      %187 : t1 = read v2
+      %188 : t1 = read v3
+      %189 : t1 = sub %187, %188
+      write[blocking] v21, %189
+      %191 : t1 = read v21
+      %192 : t11 = syscall display("sub32 %h")(%191)
+      %193 : t1 = read v2
+      %194 : t1 = read v3
+      %195 : t1 = mul %193, %194
+      write[blocking] v21, %195
+      %197 : t1 = read v21
+      %198 : t11 = syscall display("mul32 %h")(%197)
+      %199 : t1 = read v3
+      %200 : t1 = const 32'h00000000
+      %201 : t10 = eq %199, %200
+      %202 : t1 = const 32'hffffffff
+      %203 : t1 = read v2
+      %204 : t1 = read v3
+      %205 : t1 = div %203, %204
+      %206 : t1 = mux %201, %202, %205
+      write[blocking] v21, %206
+      %208 : t1 = read v21
+      %209 : t11 = syscall display("div32 %h")(%208)
+      %210 : t1 = read v3
+      %211 : t1 = const 32'h00000000
+      %212 : t10 = eq %210, %211
+      %213 : t1 = const 32'h00000000
+      %214 : t1 = read v2
+      %215 : t1 = read v3
+      %216 : t1 = mod %214, %215
+      %217 : t1 = mux %212, %213, %216
+      write[blocking] v21, %217
+      %219 : t1 = read v21
+      %220 : t11 = syscall display("mod32 %h")(%219)
+      %221 : t6 = read v13
+      %222 : t6 = const 32'sh00000000
+      %223 : t10 = eq %221, %222
+      %224 : t6 = const 32'sh00000000
+      %225 : t6 = read v12
+      %226 : t6 = read v13
+      %227 : t6 = div %225, %226
+      %228 : t6 = mux %223, %224, %227
+      write[blocking] v27, %228
+      %230 : t6 = read v27
+      %231 : t11 = syscall display("sdiv32 %0d")(%230)
+      %232 : t6 = read v13
+      %233 : t6 = const 32'sh00000000
+      %234 : t10 = eq %232, %233
+      %235 : t6 = const 32'sh00000000
+      %236 : t6 = read v12
+      %237 : t6 = read v13
+      %238 : t6 = mod %236, %237
+      %239 : t6 = mux %234, %235, %238
+      write[blocking] v27, %239
+      %241 : t6 = read v27
+      %242 : t11 = syscall display("smod32 %0d")(%241)
+      %243 : t6 = read v12
+      %244 : t1 = read v3
+      %245 : t13 = const 32'sh00000000
+      %246 : t17 = extract %244, %245, 5
+      %247 : t6 = ashr %243, %246
+      %248 : t1 = cast %247
+      write[blocking] v21, %248
+      %250 : t1 = read v21
+      %251 : t11 = syscall display("sra32 %h")(%250)
+      %252 : t1 = read v2
+      %253 : t1 = read v3
+      %254 : t13 = const 32'sh00000000
+      %255 : t17 = extract %253, %254, 5
+      %256 : t1 = shl %252, %255
+      write[blocking] v21, %256
+      %258 : t1 = read v21
+      %259 : t11 = syscall display("shl32 %h")(%258)
+      %260 : t1 = read v2
+      %261 : t13 = const 32'sh00000000
+      %262 : t18 = extract %260, %261, 16
+      %263 : t1 = read v3
+      %264 : t13 = const 32'sh00000010
+      %265 : t18 = extract %263, %264, 16
+      %266 : t1 = concat %262, %265
+      %267 : t1 = read v2
+      %268 : t13 = const 32'sh00000003
+      %269 : t1 = shr %267, %268
+      %270 : t1 = xor %266, %269
+      write[blocking] v21, %270
+      %272 : t1 = read v21
+      %273 : t11 = syscall display("mix32 %h")(%272)
+      %274 : t2 = read v4
+      %275 : t2 = read v5
+      %276 : t2 = add %274, %275
+      write[blocking] v22, %276
+      %278 : t2 = read v22
+      %279 : t11 = syscall display("add64 %h")(%278)
+      %280 : t2 = read v4
+      %281 : t2 = read v5
+      %282 : t2 = sub %280, %281
+      write[blocking] v22, %282
+      %284 : t2 = read v22
+      %285 : t11 = syscall display("sub64 %h")(%284)
+      %286 : t2 = read v4
+      %287 : t2 = read v5
+      %288 : t2 = mul %286, %287
+      write[blocking] v22, %288
+      %290 : t2 = read v22
+      %291 : t11 = syscall display("mul64 %h")(%290)
+      %292 : t2 = read v5
+      %293 : t2 = const 64'h0000000000000000
+      %294 : t10 = eq %292, %293
+      %295 : t2 = const 64'h0000000000000000
+      %296 : t2 = read v4
+      %297 : t2 = read v5
+      %298 : t2 = div %296, %297
+      %299 : t2 = mux %294, %295, %298
+      write[blocking] v22, %299
+      %301 : t2 = read v22
+      %302 : t11 = syscall display("div64 %h")(%301)
+      %303 : t2 = read v5
+      %304 : t2 = const 64'h0000000000000000
+      %305 : t10 = eq %303, %304
+      %306 : t2 = const 64'h0000000000000000
+      %307 : t2 = read v4
+      %308 : t2 = read v5
+      %309 : t2 = mod %307, %308
+      %310 : t2 = mux %305, %306, %309
+      write[blocking] v22, %310
+      %312 : t2 = read v22
+      %313 : t11 = syscall display("mod64 %h")(%312)
+      %314 : t7 = read v15
+      %315 : t7 = const 64'sh0000000000000000
+      %316 : t10 = eq %314, %315
+      %317 : t7 = const 64'sh0000000000000000
+      %318 : t7 = read v14
+      %319 : t7 = read v15
+      %320 : t7 = div %318, %319
+      %321 : t7 = mux %316, %317, %320
+      write[blocking] v26, %321
+      %323 : t7 = read v26
+      %324 : t11 = syscall display("sdiv64 %0d")(%323)
+      %325 : t7 = read v14
+      %326 : t2 = read v5
+      %327 : t13 = const 32'sh00000000
+      %328 : t19 = extract %326, %327, 6
+      %329 : t7 = ashr %325, %328
+      write[blocking] v26, %329
+      %331 : t7 = read v26
+      %332 : t11 = syscall display("sra64 %h")(%331)
+      %333 : t7 = read v14
+      %334 : t7 = neg %333
+      write[blocking] v26, %334
+      %336 : t7 = read v26
+      %337 : t11 = syscall display("neg64 %0d")(%336)
+      %338 : t3 = read v6
+      %339 : t3 = read v7
+      %340 : t3 = add %338, %339
+      write[blocking] v23, %340
+      %342 : t3 = read v23
+      %343 : t11 = syscall display("add65 %h")(%342)
+      %344 : t3 = read v6
+      %345 : t3 = read v7
+      %346 : t3 = sub %344, %345
+      write[blocking] v23, %346
+      %348 : t3 = read v23
+      %349 : t11 = syscall display("sub65 %h")(%348)
+      %350 : t3 = read v6
+      %351 : t3 = read v7
+      %352 : t3 = mul %350, %351
+      write[blocking] v23, %352
+      %354 : t3 = read v23
+      %355 : t11 = syscall display("mul65 %h")(%354)
+      %356 : t3 = read v6
+      %357 : t3 = read v7
+      %358 : t3 = and %356, %357
+      write[blocking] v23, %358
+      %360 : t3 = read v23
+      %361 : t11 = syscall display("and65 %h")(%360)
+      %362 : t3 = read v6
+      %363 : t3 = read v7
+      %364 : t3 = or %362, %363
+      write[blocking] v23, %364
+      %366 : t3 = read v23
+      %367 : t11 = syscall display("or65  %h")(%366)
+      %368 : t3 = read v6
+      %369 : t3 = read v7
+      %370 : t3 = xor %368, %369
+      write[blocking] v23, %370
+      %372 : t3 = read v23
+      %373 : t11 = syscall display("xor65 %h")(%372)
+      %374 : t3 = read v6
+      %375 : t3 = not %374
+      write[blocking] v23, %375
+      %377 : t3 = read v23
+      %378 : t11 = syscall display("not65 %h")(%377)
+      %379 : t3 = read v6
+      %380 : t3 = read v7
+      %381 : t13 = const 32'sh00000000
+      %382 : t20 = extract %380, %381, 7
+      %383 : t3 = shl %379, %382
+      write[blocking] v23, %383
+      %385 : t3 = read v23
+      %386 : t11 = syscall display("shl65 %h")(%385)
+      %387 : t3 = read v6
+      %388 : t3 = read v7
+      %389 : t13 = const 32'sh00000000
+      %390 : t20 = extract %388, %389, 7
+      %391 : t3 = shr %387, %390
+      write[blocking] v23, %391
+      %393 : t3 = read v23
+      %394 : t11 = syscall display("shr65 %h")(%393)
+      %395 : t8 = read v16
+      %396 : t3 = read v7
+      %397 : t13 = const 32'sh00000000
+      %398 : t20 = extract %396, %397, 7
+      %399 : t8 = ashr %395, %398
+      %400 : t3 = cast %399
+      write[blocking] v23, %400
+      %402 : t3 = read v23
+      %403 : t11 = syscall display("sra65 %h")(%402)
+      %404 : t4 = read v8
+      %405 : t4 = read v9
+      %406 : t4 = add %404, %405
+      write[blocking] v24, %406
+      %408 : t4 = read v24
+      %409 : t11 = syscall display("add128 %h")(%408)
+      %410 : t4 = read v8
+      %411 : t4 = read v9
+      %412 : t4 = sub %410, %411
+      write[blocking] v24, %412
+      %414 : t4 = read v24
+      %415 : t11 = syscall display("sub128 %h")(%414)
+      %416 : t4 = read v8
+      %417 : t4 = read v9
+      %418 : t4 = mul %416, %417
+      write[blocking] v24, %418
+      %420 : t4 = read v24
+      %421 : t11 = syscall display("mul128 %h")(%420)
+      %422 : t4 = read v9
+      %423 : t4 = const 128'h00000000000000000000000000000000
+      %424 : t10 = eq %422, %423
+      %425 : t4 = const 128'h00000000000000000000000000000000
+      %426 : t4 = read v8
+      %427 : t4 = read v9
+      %428 : t4 = div %426, %427
+      %429 : t4 = mux %424, %425, %428
+      write[blocking] v24, %429
+      %431 : t4 = read v24
+      %432 : t11 = syscall display("div128 %h")(%431)
+      %433 : t4 = read v9
+      %434 : t4 = const 128'h00000000000000000000000000000000
+      %435 : t10 = eq %433, %434
+      %436 : t4 = const 128'h00000000000000000000000000000000
+      %437 : t4 = read v8
+      %438 : t4 = read v9
+      %439 : t4 = mod %437, %438
+      %440 : t4 = mux %435, %436, %439
+      write[blocking] v24, %440
+      %442 : t4 = read v24
+      %443 : t11 = syscall display("mod128 %h")(%442)
+      %444 : t4 = read v8
+      %445 : t4 = read v9
+      %446 : t4 = and %444, %445
+      write[blocking] v24, %446
+      %448 : t4 = read v24
+      %449 : t11 = syscall display("and128 %h")(%448)
+      %450 : t4 = read v8
+      %451 : t4 = read v9
+      %452 : t4 = or %450, %451
+      write[blocking] v24, %452
+      %454 : t4 = read v24
+      %455 : t11 = syscall display("or128  %h")(%454)
+      %456 : t4 = read v8
+      %457 : t4 = read v9
+      %458 : t4 = xor %456, %457
+      write[blocking] v24, %458
+      %460 : t4 = read v24
+      %461 : t11 = syscall display("xor128 %h")(%460)
+      %462 : t4 = read v8
+      %463 : t4 = not %462
+      write[blocking] v24, %463
+      %465 : t4 = read v24
+      %466 : t11 = syscall display("not128 %h")(%465)
+      %467 : t9 = read v18
+      %468 : t9 = neg %467
+      write[blocking] v25, %468
+      %470 : t9 = read v25
+      %471 : t11 = syscall display("neg128 %h")(%470)
+      %472 : t9 = read v18
+      %473 : t4 = read v9
+      %474 : t13 = const 32'sh00000000
+      %475 : t20 = extract %473, %474, 7
+      %476 : t9 = ashr %472, %475
+      write[blocking] v25, %476
+      %478 : t9 = read v25
+      %479 : t11 = syscall display("sra128 %h")(%478)
+      %480 : t3 = read v6
+      %481 : t3 = read v7
+      %482 : t13 = const 32'sh00000000
+      %483 : t12 = extract %481, %482, 63
+      %484 : t4 = concat %480, %483
+      %485 : t0 = read v1
+      %486 : t1 = read v2
+      %487 : t2 = read v4
+      %488 : t13 = const 32'sh00000000
+      %489 : t21 = extract %487, %488, 24
+      %490 : t2 = concat %485, %486, %489
+      %491 : t4 = zext %490
+      %492 : t4 = add %484, %491
+      write[blocking] v24, %492
+      %494 : t4 = read v24
+      %495 : t11 = syscall display("cat128 %h")(%494)
+      %496 : t0 = read v0
+      %497 : t0 = read v1
+      %498 : t10 = lt %496, %497
+      write[blocking] v28, %498
+      %500 : t1 = read v2
+      %501 : t1 = read v3
+      %502 : t10 = lt %500, %501
+      write[blocking] v29, %502
+      %504 : t2 = read v4
+      %505 : t2 = read v5
+      %506 : t10 = lt %504, %505
+      write[blocking] v30, %506
+      %508 : t3 = read v6
+      %509 : t3 = read v7
+      %510 : t10 = lt %508, %509
+      write[blocking] v31, %510
+      %512 : t4 = read v8
+      %513 : t4 = read v9
+      %514 : t10 = lt %512, %513
+      write[blocking] v32, %514
+      %516 : t5 = read v10
+      %517 : t5 = read v11
+      %518 : t10 = lt %516, %517
+      write[blocking] v33, %518
+      %520 : t6 = read v12
+      %521 : t6 = read v13
+      %522 : t10 = lt %520, %521
+      write[blocking] v34, %522
+      %524 : t7 = read v14
+      %525 : t7 = read v15
+      %526 : t10 = lt %524, %525
+      write[blocking] v35, %526
+      %528 : t8 = read v16
+      %529 : t8 = read v17
+      %530 : t10 = lt %528, %529
+      write[blocking] v36, %530
+      %532 : t9 = read v18
+      %533 : t9 = read v19
+      %534 : t10 = lt %532, %533
+      write[blocking] v37, %534
+      %536 : t3 = read v6
+      %537 : t3 = read v7
+      %538 : t10 = eq %536, %537
+      write[blocking] v38, %538
+      %540 : t4 = read v8
+      %541 : t4 = read v9
+      %542 : t10 = eq %540, %541
+      write[blocking] v39, %542
+      %544 : t10 = read v28
+      %545 : t10 = read v29
+      %546 : t10 = read v30
+      %547 : t10 = read v31
+      %548 : t10 = read v32
+      %549 : t10 = read v33
+      %550 : t10 = read v34
+      %551 : t10 = read v35
+      %552 : t10 = read v36
+      %553 : t10 = read v37
+      %554 : t10 = read v38
+      %555 : t10 = read v39
+      %556 : t11 = syscall display("cmp %b%b%b%b%b %b%b%b%b%b %b%b")(%544, %545, %546, %547, %548, %549, %550, %551, %552, %553, %554, %555)
+      %557 : t0 = read v0
+      %558 : t10 = redand %557
+      %559 : t3 = read v6
+      %560 : t10 = redor %559
+      %561 : t4 = read v8
+      %562 : t10 = redxor %561
+      %563 : t1 = read v3
+      %564 : t10 = redand %563
+      %565 : t2 = read v5
+      %566 : t10 = redor %565
+      %567 : t3 = read v7
+      %568 : t10 = redxor %567
+      %569 : t11 = syscall display("red %b%b%b %b%b%b")(%558, %560, %562, %564, %566, %568)
+      %570 : t4 = read v24
+      %571 : t3 = read v6
+      %572 : t3 = read v7
+      %573 : t13 = const 32'sh00000000
+      %574 : t12 = extract %572, %573, 63
+      %575 : t4 = concat %571, %574
+      %576 : t0 = read v1
+      %577 : t1 = read v2
+      %578 : t2 = read v4
+      %579 : t13 = const 32'sh00000000
+      %580 : t21 = extract %578, %579, 24
+      %581 : t2 = concat %576, %577, %580
+      %582 : t4 = zext %581
+      %583 : t4 = add %575, %582
+      %584 : t10 = casene %570, %583
+      %585 : t22 = cast %584
+      br %585, bb5, bb6
+    bb5:
+      %586 : t6 = read v42
+      %587 : t6 = const 32'sh00000001
+      %588 : t6 = add %586, %587
+      write[blocking] v42, %588
+      jump bb6
+    bb6:
+      %590 : t4 = read v8
+      %591 : t4 = read v9
+      %592 : t4 = add %590, %591
+      %593 : t4 = read v9
+      %594 : t4 = sub %592, %593
+      %595 : t4 = read v8
+      %596 : t10 = casene %594, %595
+      %597 : t22 = cast %596
+      br %597, bb7, bb8
+    bb7:
+      %598 : t6 = read v42
+      %599 : t6 = const 32'sh00000001
+      %600 : t6 = add %598, %599
+      write[blocking] v42, %600
+      jump bb8
+    bb8:
+      %602 : t3 = read v6
+      %603 : t3 = read v7
+      %604 : t3 = add %602, %603
+      %605 : t3 = read v7
+      %606 : t3 = sub %604, %605
+      %607 : t3 = read v6
+      %608 : t10 = casene %606, %607
+      %609 : t22 = cast %608
+      br %609, bb9, bb10
+    bb9:
+      %610 : t6 = read v42
+      %611 : t6 = const 32'sh00000001
+      %612 : t6 = add %610, %611
+      write[blocking] v42, %612
+      jump bb10
+    bb10:
+      %614 : t6 = read v41
+      %615 : t6 = const 32'sh00000001
+      %616 : t6 = add %614, %615
+      write[blocking] v41, %616
+      %618 : t6 = read v41
+      %619 : t6 = const 32'sh00000018
+      %620 : t10 = eq %618, %619
+      br %620, bb11, bb12
+    bb11:
+      %621 : t6 = read v42
+      %622 : t11 = syscall display("errors=%0d")(%621)
+      %623 : t11 = syscall finish(1)()
+      jump bb12
+    bb12:
+      return
+inst0 alu : def0 parent=- children=[]
+tops [inst0]

@@ -24,7 +24,8 @@ fn design_path(name: &str) -> PathBuf {
     if p.exists() {
         p
     } else {
-        m.join("../carc-emit/tests/designs").join(format!("{name}.sv"))
+        m.join("../carc-emit/tests/designs")
+            .join(format!("{name}.sv"))
     }
 }
 
@@ -57,6 +58,7 @@ fn elab_ok(name: &str) -> carc_ir::Design {
 fn run(name: &str, d: &carc_ir::Design) -> (ExitStatus, String) {
     let opts = RtOptions {
         x_initial: XInitial::Zero,
+        wake_verilator_order: true,
         ..RtOptions::default()
     };
     let mut i = Interp::new(d, opts, Context::for_test());
@@ -82,7 +84,11 @@ fn check_golden(name: &str) {
     if std::env::var_os("UPDATE_GOLDENS").is_some() {
         std::fs::write(&gold, &printed).unwrap();
     } else {
-        assert_eq!(printed, read_golden(&format!("{name}.cir")), "{name}.cir differs");
+        assert_eq!(
+            printed,
+            read_golden(&format!("{name}.cir")),
+            "{name}.cir differs"
+        );
     }
     let (st, out) = run(name, &d);
     assert!(
@@ -129,7 +135,12 @@ fn golden_display_all() {
 #[test]
 fn param_instances_two_defs() {
     let d = elab_ok("param_instances_two_defs");
-    assert_eq!(d.defs.len(), 3, "top + reg_w#8 + reg_w#16:\n{}", carc_ir::print(&d));
+    assert_eq!(
+        d.defs.len(),
+        3,
+        "top + reg_w#8 + reg_w#16:\n{}",
+        carc_ir::print(&d)
+    );
     assert_eq!(d.insts.len(), 4);
     assert_eq!(d.tops.len(), 1);
     let (st, out) = run("param_instances_two_defs", &d);
@@ -142,7 +153,10 @@ fn param_instances_two_defs() {
 #[test]
 fn functions_and_loops() {
     let d = elab_ok("functions_and_loops");
-    assert!(d.defs.iter().any(|def| def.funcs.len() >= 3), "fact, add3, bump");
+    assert!(
+        d.defs.iter().any(|def| def.funcs.len() >= 3),
+        "fact, add3, bump"
+    );
     let (st, out) = run("functions_and_loops", &d);
     assert_eq!(st, ExitStatus::Finish);
     assert_eq!(out, read_golden("functions_and_loops.out"));
@@ -157,13 +171,13 @@ fn delays_and_events() {
     assert_eq!(out, read_golden("delays_and_events.out"));
 }
 
-/// A construct we do not handle gives `%Error-CARC-UNSUPPORTED` at its real line, never a panic.
+/// A construct we do not handle gives `%Error-UNSUPPORTED` at its real line, never a panic.
 #[test]
 fn unsupported_has_location() {
     let (d, mut diag) = elab("unsupported");
     assert!(diag.error_count() >= 1, "expected an error");
     let text = diag.take_output();
-    assert!(text.contains("%Error-CARC-UNSUPPORTED"), "{text}");
+    assert!(text.contains("%Error-UNSUPPORTED"), "{text}");
     assert!(text.contains("unsupported.sv:4:"), "{text}");
     drop(d);
 }
@@ -171,7 +185,12 @@ fn unsupported_has_location() {
 /// Serial and parallel elaboration are byte-identical, and so are two parallel runs.
 #[test]
 fn parallel_is_deterministic() {
-    for name in ["hier", "pipeline3", "param_instances_two_defs", "functions_and_loops"] {
+    for name in [
+        "hier",
+        "pipeline3",
+        "param_instances_two_defs",
+        "functions_and_loops",
+    ] {
         let sd = slang(&design_path(name));
         let go = |parallel| {
             let mut diag = Diag::new_buffered();
@@ -182,5 +201,16 @@ fn parallel_is_deterministic() {
         let s = go(false);
         assert_eq!(s, go(true), "{name}: serial vs parallel");
         assert_eq!(go(true), go(true), "{name}: parallel twice");
+    }
+}
+
+/// Debug aid: `DUMP=name cargo test -p carc-elab dump -- --ignored --nocapture` prints the CIR.
+#[test]
+#[ignore]
+fn dump() {
+    if let Some(n) = std::env::var_os("DUMP") {
+        let (d, mut diag) = elab(n.to_str().unwrap());
+        println!("{}", diag.take_output());
+        println!("{}", carc_ir::print(&d));
     }
 }

@@ -305,6 +305,7 @@ pub fn compile(opts: &Options, diag: &mut Diag) -> Option<sv_lang::Design> {
             );
         }
     }
+    crate::vlt_config::apply(opts, diag);
     DiagRouter::route_items(&items, diag, policy);
     crate::own_lints::run(opts, &resolved_files(opts), diag);
     // Lints that come from slang's analysis pass (unused/undriven nets, latches,

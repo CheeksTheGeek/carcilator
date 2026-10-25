@@ -42,7 +42,13 @@ pub fn run(opts: &Options, files: &[String], diag: &mut Diag) {
         let Ok(src) = std::fs::read_to_string(path) else {
             continue;
         };
-        let findings = scan(&src, no_timing);
+        let stem = std::path::Path::new(path)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
+        let mut findings = scan(&src, no_timing);
+        findings.extend(crate::lint_text::scan(&src, stem));
+        findings.sort_by_key(|f| f.offset);
         if findings.is_empty() {
             continue;
         }

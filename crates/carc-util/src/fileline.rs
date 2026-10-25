@@ -111,6 +111,11 @@ impl FileLineTable {
         &self.entries[id.0 as usize]
     }
 
+    /// Index of the file name of `id` in intern order (Verilator `FileLine::filenameno()`,
+    /// V3FileLine.h), used by `filenameLetters()` in tree dumps.
+    pub fn file_number(&self, id: FileLineId) -> u32 {
+        self.entry(id).file
+    }
     pub fn filename(&self, id: FileLineId) -> &str {
         &self.names[self.entry(id).file as usize]
     }

@@ -4,7 +4,9 @@
 //! are opaque newtypes until the owning tasks supply real definitions.
 #![allow(clippy::all, missing_docs)]
 
-use crate::NodeId;
+use crate::{Ast, NodeId, NodeKind};
+pub use crate::attr::{VBasicDTypeKwd, VBasicTypeKey, VNumRange, VTimescale};
+pub use crate::number::V3Number;
 use std::collections::{BTreeMap, BTreeSet};
 
 include!(concat!(env!("OUT_DIR"), "/data_gen.rs"));

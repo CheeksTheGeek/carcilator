@@ -4,6 +4,16 @@
 //! `carcilator_rt::VerilatedModel`. Unlike `carc-codegen-rust` (the interim hybrid) the output
 //! has no `carc-interp` dependency and embeds no IR.
 //!
+//! # Verilator code read, and departures
+//!
+//! Read: `V3EmitCModel.cpp` (the `eval`/`eval_step`/`m_evalLoop` model class, lines ~200-475),
+//! `V3EmitCFunc.h` (`visit(AstNodeAssign)` at 581, `AstCReturn`, `AstDisplay` at 1018-1025) and
+//! the `V3EmitCFunc.cpp` statement emitters. Departures (also in `docs/divergences.md`): Verilator
+//! emits statically ordered functions over C words and runs them from `eval()`; this generator
+//! emits one function per process over `BitVec` values and a runtime kernel that reproduces the
+//! interpreter's scheduler, because milestone 1 is gated on equality with `carc-interp`. The
+//! static schedule (`carc-schedule`), word-sized values and the `V<top>` model class come later.
+//!
 //! Every construct the generator cannot yet emit makes [`generate`] return
 //! [`GenError::Unsupported`] with the reason, so callers can fall back to the hybrid instead of
 //! silently producing something different.

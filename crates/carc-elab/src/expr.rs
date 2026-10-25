@@ -351,7 +351,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             sym = match sym.modport_port_internal_symbol() {
                 Some(s) => s,
                 // `modport m(input .a(sig_a))`: the port is named by an explicit expression.
-                None => sym.modport_port_explicit_connection()?.referenced_symbol()?,
+                None => sym
+                    .modport_port_explicit_connection()?
+                    .referenced_symbol()?,
             };
         }
         if let Some(&v) = self.cx.info().iface_var_of.get(&sym.id()) {

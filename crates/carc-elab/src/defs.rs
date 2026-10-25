@@ -34,8 +34,9 @@ pub(crate) struct ChildInfo<'d> {
 pub(crate) struct IfacePortInfo {
     /// Port name.
     pub name: String,
-    /// `(alias variable, member name in the interface definition)`.
-    pub members: Vec<(VarId, String)>,
+    /// `(alias variable, element key, member name in the interface definition)`; the element key
+    /// is empty for a single interface and `[i][j]` for an element of an interface array.
+    pub members: Vec<(VarId, String, String)>,
 }
 
 /// The elaborated instance tree, read-only for the workers.
@@ -176,16 +177,38 @@ pub(crate) fn flatten<'d>(scope: SSym<'d>, prefix: &str, out: &mut Vec<(SSym<'d>
 }
 
 /// The bodies of the interface instances connected to `body`'s interface ports, in port order.
-fn iface_conn_bodies<'d>(body: SSym<'d>) -> Vec<Option<SSym<'d>>> {
+fn iface_conn_bodies<'d>(body: SSym<'d>) -> Vec<Vec<SSym<'d>>> {
     body.members()
         .filter(|m| m.kind() == YK::InterfacePort)
         .map(|m| {
             m.interface_port_connection()
                 .0
-                .filter(|i| i.kind() == YK::Instance)
-                .and_then(|i| i.instance_body())
+                .map(iface_targets)
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|(_, i)| i.instance_body())
+                .collect()
         })
         .collect()
+}
+
+/// The interface instances behind a connection: the instance itself (key `""`) or the elements of
+/// an array of instances (key `[i][j]`).
+pub(crate) fn iface_targets<'d>(conn: SSym<'d>) -> Vec<(String, SSym<'d>)> {
+    match conn.kind() {
+        YK::Instance => vec![(String::new(), conn)],
+        YK::InstanceArray => {
+            let mut tmp = Vec::new();
+            flatten_array(conn, "", &mut tmp);
+            tmp.into_iter()
+                .map(|(e, p)| {
+                    let k = p.strip_prefix(conn.name()).unwrap_or(&p);
+                    (k.strip_suffix('#').unwrap_or(k).to_string(), e)
+                })
+                .collect()
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// Two instances share a definition when slang says their bodies have the same type and their
@@ -196,10 +219,11 @@ fn same_body<'d>(a: SSym<'d>, b: SSym<'d>) -> bool {
         && iface_conn_bodies(a)
             .into_iter()
             .zip(iface_conn_bodies(b))
-            .all(|(x, y)| match (x, y) {
-                (Some(x), Some(y)) => x.instance_body_has_same_type(&y),
-                (None, None) => true,
-                _ => false,
+            .all(|(x, y)| {
+                x.len() == y.len()
+                    && x.iter()
+                        .zip(&y)
+                        .all(|(x, y)| x.instance_body_has_same_type(y))
             })
 }
 
@@ -508,47 +532,50 @@ impl<'d> P1<'d> {
             ));
             return;
         };
-        let Some(ibody) = (inst.kind() == YK::Instance)
-            .then(|| inst.instance_body())
-            .flatten()
-        else {
+        let targets = iface_targets(inst);
+        if targets.is_empty() {
             self.note(format!(
-                "Unsupported in carcilator: interface port '{}' connected to an array of interfaces",
+                "Unsupported in carcilator: interface port '{}' connected to an unsupported interface array",
                 port.name()
             ));
             return;
-        };
+        }
         let did: DefId = carc_ir::id(di);
-        let mut members = Vec::new();
-        flatten(ibody, "", &mut members);
         let mut info = IfacePortInfo {
             name: port.name().to_string(),
             members: Vec::new(),
         };
-        for (m, prefix) in members {
-            if !matches!(m.kind(), YK::Variable | YK::Net) {
-                continue;
-            }
-            let Some(ty) = self.type_of(m, "interface variable", m.kind() == YK::Net) else {
+        for (key, el) in targets {
+            let Some(ibody) = el.instance_body() else {
                 continue;
             };
-            let mname = format!("{prefix}{}", m.name());
-            let def = &mut self.out.defs[did];
-            let v = def.vars.push(Var {
-                name: Symbol::new(&format!("{}.{mname}", port.name())),
-                ty,
-                kind: VarKind::Port {
-                    dir: PortDir::Inout,
-                },
-                init: None,
-                attrs: VarAttrs::default(),
-                loc: SrcLoc::NONE,
-            });
-            let i = &mut self.infos[di];
-            i.iface_var_of.insert(m.id(), v);
-            i.var_ty.push(ty);
-            i.var_syms.push(None);
-            info.members.push((v, mname));
+            let mut members = Vec::new();
+            flatten(ibody, "", &mut members);
+            for (m, prefix) in members {
+                if !matches!(m.kind(), YK::Variable | YK::Net) {
+                    continue;
+                }
+                let Some(ty) = self.type_of(m, "interface variable", m.kind() == YK::Net) else {
+                    continue;
+                };
+                let mname = format!("{prefix}{}", m.name());
+                let def = &mut self.out.defs[did];
+                let v = def.vars.push(Var {
+                    name: Symbol::new(&format!("{}{key}.{mname}", port.name())),
+                    ty,
+                    kind: VarKind::Port {
+                        dir: PortDir::Inout,
+                    },
+                    init: None,
+                    attrs: VarAttrs::default(),
+                    loc: SrcLoc::NONE,
+                });
+                let i = &mut self.infos[di];
+                i.iface_var_of.insert(m.id(), v);
+                i.var_ty.push(ty);
+                i.var_syms.push(None);
+                info.members.push((v, key.clone(), mname));
+            }
         }
         self.infos[di].ifaces.push(info);
     }
@@ -1065,14 +1092,18 @@ fn lower_conns<'d>(
     }
     // Interface ports: each alias variable aliases the connected interface's variable.
     for ifc in &cinfo.ifaces {
-        let target_inst = child
+        let targets: HashMap<String, usize> = child
             .sym
             .instance_port_connections()
             .find(|pc| pc.port().name() == ifc.name)
             .and_then(|pc| pc.iface_conn().0)
-            .and_then(|x| cx.tree.by_sym.get(&x.id()).copied());
-        for (port, member) in &ifc.members {
-            let target = target_inst.and_then(|t| {
+            .map(iface_targets)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(k, x)| Some((k, cx.tree.by_sym.get(&x.id()).copied()?)))
+            .collect();
+        for (port, key, member) in &ifc.members {
+            let target = targets.get(key).and_then(|&t| {
                 let v = *cx.all[cx.tree.def[t]].var_by_name.get(member)?;
                 let path = cx.tree.rel_path(cx.info().rep_inst, t)?;
                 Some(carc_ir::HierPlace { path, var: v })

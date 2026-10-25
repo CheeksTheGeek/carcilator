@@ -187,6 +187,16 @@ fn param_array_const() {
     assert!(out.contains("up=10 20 30"), "{out}");
 }
 
+/// A two-dimensional array of interfaces connected to an array interface port.
+#[test]
+fn iface_array_port() {
+    let d = elab_ok("iface_array_port");
+    let (st, out) = run("iface_array_port", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("iface_array_port.out"));
+    assert!(out.contains("All Finished"), "{out}");
+}
+
 #[test]
 fn xstate_four_state_follows_lrm() {
     let mut diag = Diag::new_buffered();

@@ -955,6 +955,13 @@ impl<'d> Interp<'d> {
         anc.extend(self.meta[tid].scopes.iter().map(|e| (e.scope, e.inst)));
         for &b in branches {
             let mut f = Self::snapshot(&frames[top]);
+            if join != JoinKind::Join && !branch_writes_locals(frames[top].body, b, resume) {
+                // Verilator passes the enclosing function's locals to the branches of a
+                // `join_any`/`join_none` fork by value (V3SchedTiming remapLocals), so a
+                // branch outliving the parent's loop iteration sees the values of the fork.
+                let copy = f.locals.borrow().clone();
+                f.locals = Rc::new(RefCell::new(copy));
+            }
             f.block = b;
             f.pc = 0;
             f.fork_resume = Some(resume);
@@ -1949,4 +1956,40 @@ fn reads_nothing(b: &Body) -> bool {
             Op::Read(_) | Op::Triggered(_) | Op::Call { .. } | Op::SysCall(..) | Op::DpiCall { .. }
         )
     })
+}
+
+/// True if any block reachable from `start` writes a body-local place (directly or through a
+/// by-reference call argument).
+fn branch_writes_locals(body: &carc_ir::Body, start: BlockId, resume: BlockId) -> bool {
+    fn has_local(p: &Place) -> bool {
+        match p {
+            Place::Local(_) => true,
+            Place::Index(b, _) | Place::Slice(b, ..) | Place::Field(b, _) => has_local(b),
+            Place::Concat(v) => v.iter().any(has_local),
+            _ => false,
+        }
+    }
+    let mut seen = vec![false; body.blocks.len()];
+    seen[resume.index()] = true;
+    let mut stack = vec![start];
+    while let Some(b) = stack.pop() {
+        if std::mem::replace(&mut seen[b.index()], true) {
+            continue;
+        }
+        for &v in &body.blocks[b].ops {
+            let w = match &body.values[v].op {
+                Op::Write { place, .. } => has_local(place),
+                Op::Agg { target, .. } => has_local(target),
+                Op::Call { args, .. } | Op::SysCall(_, args) | Op::DpiCall { args, .. } => args
+                    .iter()
+                    .any(|a| matches!(a, carc_ir::Arg::Place(p) if has_local(p))),
+                _ => false,
+            };
+            if w {
+                return true;
+            }
+        }
+        stack.extend(body.successors(b));
+    }
+    false
 }

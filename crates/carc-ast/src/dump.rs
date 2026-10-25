@@ -6,10 +6,11 @@
 //! `FileLine::filenameLetters/firstColumnLetters` (V3FileLine.cpp) and the per-class
 //! `dump()` overrides for the kinds listed in [`Ast::dump_node`].
 //!
-//! Coverage is partial by design: the kinds without a dedicated arm print only the base
-//! line, and `TypeTable` / non-`BasicDType` data types do not print their detail. Everything
-//! the committed `cellsort` fixture exercises is exact. `V3Number::ascii()` goes through the
-//! `V3Number` placeholder (see `number.rs`).
+//! Every kind observed in the reference dumps (counter, ALU, hierarchy, function/task and
+//! `--timing` designs at all ~100 stages, see `tests/load.rs`) is exact; kinds without a
+//! dedicated arm print only the base line. [`crate::load`] is the inverse of this module and
+//! the two are kept in lock step by the round-trip tests. `V3Number::ascii()` goes through
+//! the `V3Number` placeholder (see `number.rs`).
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -23,6 +24,20 @@ use crate::{Ast, NodeId, NodeKind};
 #[derive(Debug, Default)]
 pub struct PtrIds {
     map: HashMap<Option<NodeId>, String>,
+    /// Labels fixed by a loaded dump ([`Ast::dump_tree_file`] fills it).
+    preset: HashMap<NodeId, String>,
+    /// `AstNetlist::m_constOrigParamNames` copy used for `AstConst::dump`'s
+    /// ` origParamName=`; filled by [`Ast::dump_tree_file`].
+    orig_param_names: HashMap<NodeId, String>,
+    /// `AstRefDType::dump`'s `s_recursing` guard.
+    recursing: bool,
+}
+
+/// A `userN` value as `AstNode::dump` shows it (`VNUser::dumpStr`): `#<int>` or a pointer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DumpUser {
+    Ptr(NodeId),
+    Int(u64),
 }
 
 impl PtrIds {
@@ -36,7 +51,9 @@ impl PtrIds {
         if let Some(s) = self.map.get(&p) {
             return s.clone();
         }
-        let s = if p.is_some() {
+        let s = if let Some(l) = p.and_then(|n| self.preset.get(&n)) {
+            l.clone()
+        } else if p.is_some() {
             let mut id = self.map.len() + 1;
             let mut s = String::from("(");
             loop {
@@ -57,7 +74,7 @@ impl PtrIds {
 }
 
 /// `V3OutFormatter::quoteNameControls` (V3File.cpp:928), C-style language.
-fn quote_name_controls(name: &str) -> String {
+pub(crate) fn quote_name_controls(name: &str) -> String {
     let mut out = String::new();
     for c in name.bytes() {
         match c {
@@ -99,7 +116,7 @@ fn column_letters(col: u32) -> String {
 }
 
 /// `AstNode::hasDType()` overrides.
-fn has_dtype(k: NodeKind) -> bool {
+pub(crate) fn has_dtype(k: NodeKind) -> bool {
     k.is_node_d_type()
         || k.is_node_expr()
         || k.is_node_assign()
@@ -136,6 +153,7 @@ struct ModInfo {
     lifetime: VLifetime,
     timeunit: VTimescale,
     libname: String,
+    unconnected_drive: VOptionBool,
 }
 
 macro_rules! mod_info {
@@ -155,15 +173,114 @@ macro_rules! mod_info {
                 lifetime: d.lifetime,
                 timeunit: d.timeunit,
                 libname: d.libname.clone(),
+                unconnected_drive: d.unconnected_drive,
             }),)+
             _ => None,
         }
     };
 }
 
+/// `(width, widthMin, numeric, generic)` of any data-type payload.
+pub(crate) fn dtype_info(d: &NodeData) -> Option<(i32, i32, VSigning, bool)> {
+    macro_rules! m {
+        ($($v:ident),+ $(,)?) => {
+            match d {
+                $(NodeData::$v(x) => Some((x.width, x.width_min, x.numeric, x.generic)),)+
+                _ => None,
+            }
+        };
+    }
+    m!(
+        AssocArrayDType,
+        BasicDType,
+        BracketArrayDType,
+        CDType,
+        ClassRefDType,
+        ConstDType,
+        ConstraintRefDType,
+        CoverCrossDType,
+        CoverpointDType,
+        DefImplicitDType,
+        DynArrayDType,
+        EmptyQueueDType,
+        EnumDType,
+        IfaceGenericDType,
+        IfaceRefDType,
+        MemberDType,
+        NBACommitQueueDType,
+        ParamTypeDType,
+        ParseTypeDType,
+        QueueDType,
+        RefDType,
+        RequireDType,
+        SampleQueueDType,
+        StreamDType,
+        UnsizedArrayDType,
+        VoidDType,
+        WildcardArrayDType,
+        PackArrayDType,
+        UnpackArrayDType,
+        StructDType,
+        UnionDType
+    )
+}
+
+/// `AstNodeDType::virtRefDTypep()` (the kinds that carry a `m_refDTypep`).
+pub(crate) fn virt_ref_dtype(d: &NodeData) -> Option<NodeId> {
+    macro_rules! m {
+        ($($v:ident),+ $(,)?) => {
+            match d {
+                $(NodeData::$v(x) => x.ref_d_typep,)+
+                _ => None,
+            }
+        };
+    }
+    m!(
+        AssocArrayDType,
+        ConstDType,
+        DynArrayDType,
+        EnumDType,
+        MemberDType,
+        QueueDType,
+        RefDType,
+        SampleQueueDType,
+        UnsizedArrayDType,
+        WildcardArrayDType,
+        PackArrayDType,
+        UnpackArrayDType
+    )
+}
+
+/// `AstText::dump` escaping (and the 120 character cut).
+fn text_escape(text: &str) -> String {
+    let mut t = text.to_string();
+    if t.len() > 120 {
+        let mut n = 120;
+        while !t.is_char_boundary(n) {
+            n -= 1;
+        }
+        t.truncate(n);
+        t.push_str(" ... omitted ...");
+    }
+    t.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+        .replace('\t', "\\t")
+}
+
 impl Ast {
     fn data_of(&self, id: NodeId) -> &NodeData {
         &self.data[id.index()]
+    }
+
+    /// The `userN` value shown by `dump()` as `uN=`; `n` is 1..=4.
+    pub fn dump_user(&self, id: NodeId, n: usize) -> Option<DumpUser> {
+        self.dump_users.get(&id).and_then(|u| u[n - 1])
+    }
+
+    /// Set the `userN` value `dump()` shows (`VNUser::dumpStr`); `None` clears it.
+    pub fn set_dump_user(&mut self, id: NodeId, n: usize, v: Option<DumpUser>) {
+        self.dump_users.entry(id).or_default()[n - 1] = v;
     }
 
     /// `AstNode::name()` for the kinds whose name is not a plain `name` member.
@@ -172,26 +289,50 @@ impl Ast {
             NodeData::BasicDType(d) => d.keyword.ascii().to_string(),
             NodeData::Netlist(_) => "$root".to_string(),
             NodeData::Const(d) => d.num.ascii(),
+            NodeData::SFormatF(d) => d.text.clone(),
+            NodeData::CMethodHard(d) => d.method.ascii().to_string(),
+            NodeData::VarScope(d) => match (d.scopep, d.varp) {
+                (Some(sc), Some(v)) => format!(
+                    "{}->{}",
+                    self.data_of(sc).name().unwrap_or(""),
+                    self.data_of(v).name().unwrap_or("")
+                ),
+                _ => String::new(),
+            },
             other => other.name().unwrap_or("").to_string(),
         }
     }
 
-    /// `AstNodeDType::dumpSmall` for a `BasicDType` (other data types print `(?)`).
-    fn dump_small(&self, id: NodeId) -> String {
-        let NodeData::BasicDType(d) = self.data_of(id) else {
+    /// `VNumRange{left(), right()}` of an array data type (its `rangep` constants).
+    fn array_decl_range(&self, id: NodeId) -> VNumRange {
+        match self.op2p(id) {
+            Some(r) => VNumRange::new(
+                self.const_value(self.op1p(r)).unwrap_or(0) as i32,
+                self.const_value(self.op2p(r)).unwrap_or(0) as i32,
+            ),
+            None => VNumRange::default(),
+        }
+    }
+
+    /// `AstNodeDType::dumpSmall` and the per-class overrides.
+    fn dump_small(&self, id: NodeId, ids: &mut PtrIds) -> String {
+        let data = self.data_of(id);
+        let Some((width, width_min, numeric, generic)) = dtype_info(data) else {
             return "(?)".to_string();
         };
-        let double = d.keyword.is_double();
-        let string = d.keyword.is_string();
-        let width_sized = d.width_min == 0 || d.width_min == d.width;
+        let (double, string) = match data {
+            NodeData::BasicDType(d) => (d.keyword.is_double(), d.keyword.is_string()),
+            _ => (false, false),
+        };
+        let width_sized = width_min == 0 || width_min == width;
         let mut s = String::from("(");
-        if d.generic {
+        if generic {
             s.push_str("G/");
         }
-        if d.numeric.is_signed() && !double {
+        if numeric.is_signed() && !double {
             s.push('s');
         }
-        if d.numeric.is_nosign() {
+        if numeric.is_nosign() {
             s.push('n');
         }
         if double {
@@ -205,12 +346,41 @@ impl Ast {
             if !width_sized {
                 s.push('u');
             }
-            let _ = write!(s, "{}", d.width);
+            let _ = write!(s, "{width}");
         }
         if !width_sized {
-            let _ = write!(s, "/{}", d.width_min);
+            let _ = write!(s, "/{width_min}");
         }
         s.push(')');
+        match data {
+            NodeData::UnpackArrayDType(d) => {
+                s.push_str(if d.is_compound { "uc" } else { "u" });
+                s.push_str(&self.array_decl_range(id).ascii());
+            }
+            NodeData::PackArrayDType(_) => {
+                s.push('p');
+                s.push_str(&self.array_decl_range(id).ascii());
+            }
+            NodeData::RefDType(_) => s.push_str("ref"),
+            NodeData::EnumDType(_) => s.push_str("enum"),
+            NodeData::MemberDType(_) => s.push_str("member"),
+            NodeData::VoidDType(_) => s.push_str("void"),
+            NodeData::StreamDType(_) => s.push_str("stream"),
+            NodeData::WildcardArrayDType(_) => s.push_str("[*]"),
+            NodeData::AssocArrayDType(_) => {
+                let _ = write!(s, "[assoc-{}]", ids.id(None));
+            }
+            NodeData::QueueDType(_) => s.push_str("[queue]"),
+            NodeData::DynArrayDType(_) => s.push_str("$[]"),
+            NodeData::ClassRefDType(d) => {
+                let n = d
+                    .classp
+                    .map_or("<unlinked>", |c| self.data_of(c).name().unwrap_or(""));
+                let _ = write!(s, "class:{n}");
+            }
+            NodeData::IfaceRefDType(_) => s.push_str("iface"),
+            _ => {}
+        }
         s
     }
 
@@ -236,6 +406,19 @@ impl Ast {
             fls.last_lineno(fl),
             column_letters(fls.first_column(fl))
         );
+        if let Some(users) = self.dump_users.get(&id) {
+            for (i, u) in users.iter().enumerate() {
+                match u {
+                    Some(DumpUser::Ptr(p)) => {
+                        let _ = write!(s, " u{}={}", i + 1, ids.id(Some(*p)));
+                    }
+                    Some(DumpUser::Int(v)) => {
+                        let _ = write!(s, " u{}=#{v}", i + 1);
+                    }
+                    None => {}
+                }
+            }
+        }
         if has_dtype(kind) {
             match self.dtype(id) {
                 Some(dt) if dt == id => s.push_str(" @dt=this@"),
@@ -244,7 +427,7 @@ impl Ast {
                 }
             }
             if let Some(dt) = self.dtype(id) {
-                s.push_str(&self.dump_small(dt));
+                s.push_str(&self.dump_small(dt, ids));
             }
         }
         let name = self.dump_name(id);
@@ -259,18 +442,81 @@ impl Ast {
         s
     }
 
+    /// ` -> ` style helper: the full `dump()` of `t`.
+    fn sub_dump(&self, t: NodeId, fls: &FileLineTable, ids: &mut PtrIds) -> String {
+        self.dump_node(t, fls, ids)
+    }
+
     /// Per-class `dump()` additions, base class first (derived appended after super).
     fn dump_extra(&self, id: NodeId, fls: &FileLineTable, ids: &mut PtrIds, s: &mut String) {
         let kind = self.kind(id);
         let data = self.data_of(id);
         // Super classes
         if kind.is_node_d_type() {
-            // AstNodeDType::dump (V3AstNodes.cpp:2758); virtRefDTypep not modelled.
-            if let NodeData::BasicDType(d) = data
-                && d.generic
-            {
+            // AstNodeDType::dump (V3AstNodes.cpp:2758)
+            if let Some((_, _, _, true)) = dtype_info(data) {
                 s.push_str(" [GENERIC]");
             }
+            if let Some(r) = virt_ref_dtype(data) {
+                let _ = write!(s, " refdt={}", ids.id(Some(r)));
+                s.push_str(&self.dump_small(r, ids));
+            }
+        }
+        match data {
+            // AstNodeArrayDType::dump (:2435)
+            NodeData::UnpackArrayDType(d) => {
+                let r = self.array_decl_range(id).ascii();
+                // AstNodeArrayDType::dump then AstUnpackArrayDType::dump: both print.
+                for _ in 0..2 {
+                    if d.is_compound {
+                        s.push_str(" [COMPOUND]");
+                    }
+                    let _ = write!(s, " {r}");
+                }
+            }
+            NodeData::PackArrayDType(_) => {
+                let r = self.array_decl_range(id).ascii();
+                let _ = write!(s, " {r}");
+            }
+            NodeData::StructDType(_) | NodeData::UnionDType(_) => {
+                // AstNodeUOrStructDType::dump
+                let (packed, four, csrand, emit, pkg, tdn) = match data {
+                    NodeData::StructDType(d) => (
+                        d.packed,
+                        d.is_fourstate,
+                        d.constrained_rand,
+                        d.emit_to_string,
+                        d.class_or_packagep,
+                        d.typedef_name.as_str(),
+                    ),
+                    NodeData::UnionDType(d) => (
+                        d.packed,
+                        d.is_fourstate,
+                        d.constrained_rand,
+                        d.emit_to_string,
+                        d.class_or_packagep,
+                        d.typedef_name.as_str(),
+                    ),
+                    _ => unreachable!(),
+                };
+                for (on, txt) in [
+                    (packed, " [PACKED]"),
+                    (four, " [4STATE]"),
+                    (csrand, " [CSRAND]"),
+                    (emit, " [EMITSTR]"),
+                ] {
+                    if on {
+                        s.push_str(txt);
+                    }
+                }
+                if let Some(p) = pkg {
+                    let _ = write!(s, " pkg={}", ids.id(Some(p)));
+                }
+                if !tdn.is_empty() {
+                    let _ = write!(s, " typedefName={tdn}");
+                }
+            }
+            _ => {}
         }
         if kind.is_node_procedure() {
             // AstNodeProcedure::dump (:3321)
@@ -314,6 +560,65 @@ impl Ast {
             }
             let _ = write!(s, " {} ", access.arrow());
         }
+        if kind.is_node_f_task() {
+            self.dump_ftask(data, s);
+        }
+        if let NodeData::FuncRef(_) | NodeData::TaskRef(_) | NodeData::New(_) = data {
+            // AstNodeFTaskRef::dump
+            let (pkg, taskp, dotted, inl, gen_blk, pli, sup) = match data {
+                NodeData::FuncRef(d) => (
+                    d.class_or_packagep,
+                    d.taskp,
+                    &d.dotted,
+                    &d.inlined_dots,
+                    d.contains_gen_block,
+                    d.pli,
+                    d.super_reference,
+                ),
+                NodeData::TaskRef(d) => (
+                    d.class_or_packagep,
+                    d.taskp,
+                    &d.dotted,
+                    &d.inlined_dots,
+                    d.contains_gen_block,
+                    d.pli,
+                    d.super_reference,
+                ),
+                NodeData::New(d) => (
+                    d.class_or_packagep,
+                    d.taskp,
+                    &d.dotted,
+                    &d.inlined_dots,
+                    d.contains_gen_block,
+                    d.pli,
+                    d.super_reference,
+                ),
+                _ => unreachable!(),
+            };
+            if let Some(p) = pkg {
+                let _ = write!(s, " pkg={}", ids.id(Some(p)));
+            }
+            if gen_blk {
+                s.push_str(" [GENBLK]");
+            }
+            if pli {
+                s.push_str(" [PLI]");
+            }
+            if sup {
+                s.push_str(" [SUPERREF]");
+            }
+            s.push_str(" -> ");
+            if !dotted.is_empty() {
+                let _ = write!(s, ".={dotted} ");
+            }
+            if !inl.is_empty() {
+                let _ = write!(s, " inline.={inl} - ");
+            }
+            match taskp {
+                Some(t) => s.push_str(&self.sub_dump(t, fls, ids)),
+                None => s.push_str("UNLINKED"),
+            }
+        }
         if kind.is_node_module()
             && let Some(m) = mod_info!(
                 data,
@@ -349,6 +654,12 @@ impl Ast {
             if m.verilator_lib {
                 s.push_str(" [VERILATOR-LIB]");
             }
+            if matches!(
+                m.unconnected_drive,
+                VOptionBool::TRUE | VOptionBool::DEFAULT_TRUE
+            ) {
+                s.push_str(" [UCDRV]");
+            }
             if m.lifetime != VLifetime::NONE {
                 let _ = write!(s, " [{}] ", m.lifetime.ascii());
             }
@@ -381,7 +692,7 @@ impl Ast {
             NodeData::Active(d) => {
                 s.push_str(" => ");
                 match d.sentreep {
-                    Some(t) => s.push_str(&self.dump_node(t, fls, ids)),
+                    Some(t) => s.push_str(&self.sub_dump(t, fls, ids)),
                     None => s.push_str("UNLINKED"),
                 }
             }
@@ -418,6 +729,27 @@ impl Ast {
                     }
                 }
             }
+            NodeData::CAwait(d) => {
+                if let Some(t) = d.sentreep {
+                    s.push_str(" => ");
+                    s.push_str(&self.sub_dump(t, fls, ids));
+                }
+            }
+            NodeData::CCall(d) => {
+                if d.super_reference {
+                    s.push_str(" [SUPERREF]");
+                }
+                match d.funcp {
+                    Some(f) => {
+                        let _ = write!(s, " {} => ", self.data_of(f).name().unwrap_or(""));
+                        s.push_str(&self.sub_dump(f, fls, ids));
+                    }
+                    None => s.push(' '),
+                }
+            }
+            NodeData::CCast(d) => {
+                let _ = write!(s, " sz{}", d.size);
+            }
             NodeData::Cell(d) => {
                 if d.recursive {
                     s.push_str(" [RECURSIVE]");
@@ -428,10 +760,225 @@ impl Ast {
                 match d.modp {
                     Some(m) => {
                         s.push_str(" -> ");
-                        s.push_str(&self.dump_node(m, fls, ids));
+                        s.push_str(&self.sub_dump(m, fls, ids));
                     }
                     None => {
                         let _ = write!(s, " ->UNLINKED:{}", d.mod_name);
+                    }
+                }
+            }
+            NodeData::CExpr(d) => {
+                if d.pure {
+                    s.push_str(" [PURE]");
+                }
+            }
+            NodeData::CExprUser(d) => {
+                if d.pure {
+                    s.push_str(" [PURE]");
+                }
+            }
+            NodeData::CFile(d) => {
+                if d.source {
+                    s.push_str(" [SRC]");
+                }
+                if d.slow {
+                    s.push_str(" [SLOW]");
+                }
+            }
+            NodeData::CFunc(d) => {
+                for (on, txt) in [
+                    (d.slow, " [SLOW]"),
+                    (d.is_static, " [STATIC]"),
+                    (d.dpi_context, " [DPICTX]"),
+                    (d.dpi_export_dispatcher, " [DPIED]"),
+                    (d.dpi_export_impl, " [DPIEI]"),
+                    (d.dpi_import_prototype, " [DPIIP]"),
+                    (d.dpi_import_wrapper, " [DPIIW]"),
+                    (d.dpi_pure, " [DPIPURE]"),
+                    (d.is_constructor, " [CTOR]"),
+                    (d.is_destructor, " [DTOR]"),
+                    (d.is_method, " [METHOD]"),
+                    (d.is_loose, " [LOOSE]"),
+                    (d.unlikely, " [UNL]"),
+                    (d.is_virtual, " [VIRT]"),
+                    (d.rtn_type == "VlCoroutine", " [CORO]"),
+                    (d.need_process, " [NPRC]"),
+                    (d.entry_point, " [ENTRY]"),
+                    (d.no_life, " [NOLIFE]"),
+                    (d.void_self, " [VOIDSELF]"),
+                ] {
+                    if on {
+                        s.push_str(txt);
+                    }
+                }
+                if d.is_const.is_known() {
+                    s.push_str(if d.is_const.true_known() {
+                        " [CONST]"
+                    } else {
+                        " [!CONST]"
+                    });
+                }
+                if d.cost != 0 {
+                    let _ = write!(s, " cost={}", d.cost);
+                }
+                if !d.rtn_type.is_empty() {
+                    let _ = write!(s, " rt={}", d.rtn_type);
+                }
+                if !d.arg_types.is_empty() {
+                    let _ = write!(s, " ({})", d.arg_types);
+                }
+                if !d.ifdef.is_empty() {
+                    let _ = write!(s, " ifdef={}", d.ifdef);
+                }
+                if !d.cname.is_empty() && d.cname != d.name {
+                    let _ = write!(s, " c={}", d.cname);
+                }
+                if !d.dpi_c_decl.is_empty() {
+                    let _ = write!(s, " cdecl={}", d.dpi_c_decl);
+                }
+            }
+            NodeData::Class(d) => {
+                for (on, txt) in [
+                    (d.covergroup, " [CG]"),
+                    (d.extended, " [EXT]"),
+                    (d.interface_class, " [IFCCLS]"),
+                    (d.printed_from, " [PRINTED]"),
+                    (d.virtual_, " [VIRT]"),
+                    (d.need_rng, " [NRNG]"),
+                    (d.has_rand_vars_update, "[RANDVARUPD]"),
+                    (d.use_virtual_public, " [VIRPUB]"),
+                ] {
+                    if on {
+                        s.push_str(txt);
+                    }
+                }
+                if d.base_override.is_any() {
+                    let _ = write!(s, " [{}]", d.base_override.ascii());
+                }
+                if d.cg_auto_bin_max != 0 {
+                    let _ = write!(s, " cost={}", d.cg_auto_bin_max);
+                }
+                if !d.dtype_name_full.is_empty() {
+                    let _ = write!(s, " dtypeName={}", d.dtype_name_full);
+                }
+                if !d.dtype_name_short.is_empty() {
+                    let _ = write!(s, " dtypeNameShort={}", d.dtype_name_short);
+                }
+            }
+            NodeData::ClassOrPackageRef(d) => {
+                if let Some(p) = d.class_or_package_nodep {
+                    let _ = write!(s, " cpkg={}", ids.id(Some(p)));
+                }
+                s.push_str(" -> ");
+                match d.class_or_package_nodep {
+                    Some(p) => s.push_str(&self.sub_dump(p, fls, ids)),
+                    None => s.push_str("UNLINKED"),
+                }
+            }
+            NodeData::CMethodHard(d) => {
+                if d.purity.0 & 1 != 0 {
+                    s.push_str(" [PURE]");
+                }
+                if d.use_ptr {
+                    s.push_str(" [USEPTR]");
+                }
+            }
+            NodeData::Comment(d) => {
+                if d.show_at {
+                    s.push_str(" [SHOWAT]");
+                }
+            }
+            NodeData::Const(_) => {
+                if let Some(n) = ids.orig_param_names.get(&id)
+                    && !n.is_empty()
+                {
+                    let _ = write!(s, " origParamName={n}");
+                }
+            }
+            NodeData::CReset(d) => {
+                if d.constructing {
+                    s.push_str(" [CONS]");
+                }
+            }
+            NodeData::CStmt(d) => {
+                if d.stmt_type != VCStmtType::NONE {
+                    let _ = write!(s, " [{}]", d.stmt_type.ascii());
+                }
+            }
+            NodeData::CStmtUser(d) => {
+                if !d.from_dollar_c {
+                    s.push_str(" [$C]");
+                }
+            }
+            NodeData::Delay(d) => {
+                if d.is_cycle_delay {
+                    s.push_str(" [CYCLE]");
+                }
+            }
+            NodeData::Display(d) => {
+                let _ = write!(s, " [{}]", d.display_type.ascii());
+            }
+            NodeData::Dot(d) => {
+                if d.colon {
+                    s.push_str(" [::]");
+                }
+            }
+            NodeData::EnumDType(d) => {
+                s.push_str(" enum");
+                if !d.typedef_name.is_empty() {
+                    let _ = write!(s, " typedefName={}", d.typedef_name);
+                }
+            }
+            NodeData::JumpGo(d) => {
+                s.push_str(" -> ");
+                match d.blockp {
+                    Some(b) => s.push_str(&self.sub_dump(b, fls, ids)),
+                    None => s.push_str("%E:UNLINKED"),
+                }
+            }
+            NodeData::LogNot(d) => {
+                if d.from_property {
+                    s.push_str(" [fromProperty]");
+                }
+            }
+            NodeData::Loop(d) => {
+                if d.unroll == VOptionBool::TRUE {
+                    s.push_str(" [unrollfull]");
+                } else if d.unroll == VOptionBool::FALSE {
+                    s.push_str(" [unrollnone]");
+                }
+            }
+            NodeData::LoopTest(d) => {
+                s.push_str(" -> ");
+                if let Some(l) = d.loopp {
+                    s.push_str(&self.sub_dump(l, fls, ids));
+                }
+            }
+            NodeData::MemberDType(d) => {
+                if d.constrained_rand {
+                    s.push_str(" [CSRAND]");
+                }
+                if d.rand != VRandAttr::NONE {
+                    let _ = write!(s, " [{}]", d.rand.ascii());
+                }
+                if d.lsb != 0 {
+                    let _ = write!(s, " lsb={}", d.lsb);
+                }
+                if !d.name.is_empty() {
+                    let _ = write!(s, " name={}", d.name);
+                }
+                if !d.tag.is_empty() {
+                    let _ = write!(s, " tag={}", d.tag);
+                }
+            }
+            NodeData::Module(d) => {
+                for (on, txt) in [
+                    (d.is_checker, " [CHECKER]"),
+                    (d.is_program, " [PROGRAM]"),
+                    (d.has_generic_iface, " [HASGENERICIFACE]"),
+                ] {
+                    if on {
+                        s.push_str(txt);
                     }
                 }
             }
@@ -447,11 +994,32 @@ impl Ast {
                     let _ = write!(s, " l2Name={n}");
                 }
             }
+            NodeData::New(d) => {
+                if d.is_implicit {
+                    s.push_str(" [IMPLICIT]");
+                }
+                if d.is_scoped {
+                    s.push_str(" [SCOPED]");
+                }
+            }
+            NodeData::ParseTypeDType(d) => {
+                if d.fwd_type != VFwdType::NONE {
+                    let _ = write!(s, " [{}]", d.fwd_type.ascii());
+                }
+            }
+            NodeData::PatMember(d) => {
+                if d.is_concat {
+                    s.push_str(" [CONCAT]");
+                }
+                if d.is_default {
+                    s.push_str(" [DEFAULT]");
+                }
+            }
             NodeData::Pin(d) => {
                 match d.mod_varp {
                     Some(v) => {
                         s.push_str(" -> ");
-                        s.push_str(&self.dump_node(v, fls, ids));
+                        s.push_str(&self.sub_dump(v, fls, ids));
                     }
                     None => s.push_str(" ->UNLINKED"),
                 }
@@ -480,6 +1048,35 @@ impl Ast {
                     s.push_str(" [ASCENDING]");
                 }
             }
+            NodeData::RefDType(d) => {
+                if d.typedefp.is_some() || d.ref_d_typep.is_some() {
+                    if !ids.recursing {
+                        ids.recursing = true;
+                        if let Some(p) = d.class_or_packagep {
+                            let _ = write!(s, " cpkg={}", ids.id(Some(p)));
+                        }
+                        if let Some(p) = d.ref_d_typep {
+                            let _ = write!(s, " refDTypep={}", ids.id(Some(p)));
+                        }
+                        if let Some(p) = d.typedefp {
+                            let _ = write!(s, " typedefp={}", ids.id(Some(p)));
+                        }
+                        s.push_str(" -> ");
+                        let sub = match d.typedefp {
+                            Some(t) => self.typedef_sub_dtype(t),
+                            None => d.ref_d_typep,
+                        };
+                        if let Some(sub) = sub {
+                            s.push_str(&self.sub_dump(sub, fls, ids));
+                        } else if let Some(t) = d.typedefp {
+                            s.push_str(&self.sub_dump(t, fls, ids));
+                        }
+                        ids.recursing = false;
+                    }
+                } else {
+                    s.push_str(" -> UNLINKED");
+                }
+            }
             NodeData::Scope(d) => {
                 let _ = write!(s, " [abovep={}]", ids.id(d.above_scopep));
                 let _ = write!(s, " [cellp={}]", ids.id(d.above_cellp));
@@ -500,10 +1097,69 @@ impl Ast {
             NodeData::SenItem(d) => {
                 let _ = write!(s, " [{}]", d.edge_type.ascii());
             }
+            NodeData::SFormatF(d) => {
+                if d.missing_arg_char != b'd' {
+                    let _ = write!(s, " [{}]", d.missing_arg_char as char);
+                }
+                if d.expr_format {
+                    s.push_str(" [EXPRFMT]");
+                }
+                if d.hidden {
+                    s.push_str(" [HID]");
+                }
+                if d.optional_format {
+                    s.push_str(" [OPTFMT]");
+                }
+            }
+            NodeData::Stop(d) => {
+                if d.is_fatal {
+                    s.push_str(" [FATAL]");
+                }
+            }
+            NodeData::SystemCSection(d) => {
+                let _ = write!(s, " sectionType={}", d.section_type.ascii());
+            }
+            NodeData::Text(d) => {
+                let _ = write!(s, " \"{}\"", text_escape(&d.text));
+            }
+            NodeData::Triggered(d) => {
+                s.push_str(" indices=");
+                for (i, v) in d.indices.iter().enumerate() {
+                    if i > 0 {
+                        s.push(',');
+                    }
+                    let _ = write!(s, "{v}");
+                }
+            }
+            NodeData::Typedef(d) => {
+                if d.attr_public {
+                    s.push_str(" [PUBLIC]");
+                }
+                if d.is_under_class {
+                    s.push_str(" [UNDCLS]");
+                }
+                if let Some(sub) = self.typedef_sub_dtype(id) {
+                    s.push_str(" -> ");
+                    s.push_str(&self.sub_dump(sub, fls, ids));
+                }
+            }
+            NodeData::TypedefFwd(d) => {
+                let _ = write!(s, " [{}]", d.fwd_type.ascii());
+            }
+            NodeData::TypeTable(d) => {
+                for (kwd, p) in &d.basicps {
+                    let _ = write!(s, "\n\t\t{:>8}  -> ", kwd.ascii());
+                    s.push_str(&self.sub_dump(*p, fls, ids));
+                }
+                for p in d.detailed_map.values() {
+                    s.push_str("\n\t\tdetailed  ->  ");
+                    s.push_str(&self.sub_dump(*p, fls, ids));
+                }
+            }
             NodeData::Var(d) => self.dump_var(d, s),
             NodeData::VarRef(d) => match (d.var_scopep, d.varp) {
-                (Some(vs), _) => s.push_str(&self.dump_node(vs, fls, ids)),
-                (None, Some(v)) => s.push_str(&self.dump_node(v, fls, ids)),
+                (Some(vs), _) => s.push_str(&self.sub_dump(vs, fls, ids)),
+                (None, Some(v)) => s.push_str(&self.sub_dump(v, fls, ids)),
                 _ => s.push_str("UNLINKED"),
             },
             NodeData::VarScope(d) => {
@@ -516,16 +1172,87 @@ impl Ast {
                 match d.varp {
                     Some(v) => {
                         s.push_str(" -> ");
-                        s.push_str(&self.dump_node(v, fls, ids));
+                        s.push_str(&self.sub_dump(v, fls, ids));
                     }
                     None => s.push_str(" ->UNLINKED"),
+                }
+            }
+            NodeData::VarXRef(d) => {
+                if d.contains_gen_block {
+                    s.push_str(" [GENBLK]");
+                }
+                if d.read_only_modport {
+                    s.push_str(" [ROMODPORT]");
+                }
+                let _ = write!(s, ".={} ", d.dotted);
+                if !d.inlined_dots.is_empty() {
+                    let _ = write!(s, " inline.={} - ", d.inlined_dots);
+                }
+                match (d.var_scopep, d.varp) {
+                    (Some(vs), _) => s.push_str(&self.sub_dump(vs, fls, ids)),
+                    (None, Some(v)) => s.push_str(&self.sub_dump(v, fls, ids)),
+                    _ => s.push_str("UNLINKED"),
                 }
             }
             _ => {}
         }
     }
 
-    /// `AstVar::dump` (V3AstNodes.cpp:4493); the flags this payload models.
+    /// `AstTypedef::subDTypep()`: its `dtypep()` if set, else `childDTypep()` (op1).
+    fn typedef_sub_dtype(&self, id: NodeId) -> Option<NodeId> {
+        self.dtype(id).or_else(|| self.op1p(id))
+    }
+
+    /// `AstNodeFTask::dump` (V3AstNodes.cpp:3140).
+    fn dump_ftask(&self, data: &NodeData, s: &mut String) {
+        macro_rules! body {
+            ($d:expr) => {{
+                let d = $d;
+                for (on, txt) in [
+                    (d.class_method, " [METHOD]"),
+                    (d.dpi_export, " [DPIX]"),
+                    (d.dpi_import, " [DPII]"),
+                    (d.dpi_open_child, " [DPIOPENCHILD]"),
+                    (d.dpi_open_parent != 0, " [DPIOPENPARENT]"),
+                    (d.is_extern_def, " [EXTDEF]"),
+                    (d.is_extern_proto, " [EXTPROTO]"),
+                    (d.virtual_, " [VIRT]"),
+                    (d.keep_alive, " [KALIVE]"),
+                    (d.prototype, " [PROTOTYPE]"),
+                    (d.pure_virtual, " [PUREVIRTUAL]"),
+                    (d.recursive, " [RECURSIVE]"),
+                    (d.task_public, " [PUBLIC]"),
+                    (d.static_, " [STATIC]"),
+                    (d.verilog_task, " [VTASK]"),
+                    (d.verilog_function, " [VFUNC]"),
+                    (d.need_process, " [NPRC]"),
+                ] {
+                    if on {
+                        s.push_str(txt);
+                    }
+                }
+                if !d.iface_port_name.is_empty() {
+                    let _ = write!(s, " ifp={}", d.iface_port_name);
+                }
+                if d.lifetime != VLifetime::NONE {
+                    let _ = write!(s, " [{}] ", d.lifetime.ascii());
+                }
+                if (d.dpi_import || d.dpi_export) && d.cname != d.name {
+                    let _ = write!(s, " [c={}]", d.cname);
+                }
+                if d.base_override.is_any() {
+                    let _ = write!(s, " [{}]", d.base_override.ascii());
+                }
+            }};
+        }
+        match data {
+            NodeData::Func(d) => body!(d),
+            NodeData::Task(d) => body!(d),
+            _ => {}
+        }
+    }
+
+    /// `AstVar::dump` (V3AstNodes.cpp:4493).
     fn dump_var(&self, d: &VarData, s: &mut String) {
         if d.lib_inout_id != 0 {
             let _ = write!(s, " libInoutId={}", d.lib_inout_id);
@@ -562,7 +1289,10 @@ impl Ast {
             (d.sig_public, " [P]"),
             (d.sig_user_rd_public, " [PRD]"),
             (d.sig_user_rw_public, " [PWR]"),
+            (d.is_read_by_dpi, " [DPIRD]"),
+            (d.is_written_by_dpi, " [DPIWR]"),
             (d.is_internal, " [INTERNAL]"),
+            (d.is_latched, " [LATCHED]"),
             (d.used_loop_idx, " [LOOPIDX]"),
         ] {
             if on {
@@ -572,13 +1302,36 @@ impl Ast {
         if d.rand != VRandAttr::NONE {
             let _ = write!(s, " [{}]", d.rand.ascii());
         }
+        for (on, txt) in [
+            (d.no_c_reset, " [!CRST]"),
+            (d.no_reset, " [!RST]"),
+            (d.process_queue, " [PROCQ]"),
+            (d.sampled, " [SAMPLED]"),
+            (d.attr_fsm_state, " [aFSMSTATE]"),
+            (d.attr_fsm_arc_incl_cond, " [aFSMARCCOND]"),
+            (d.attr_file_descr, " [aFD]"),
+        ] {
+            if on {
+                s.push_str(txt);
+            }
+        }
         if d.func_return {
             s.push_str(" [FUNCRTN]");
         } else if d.func_local {
             s.push_str(" [FUNC]");
         }
-        if d.has_user_init {
-            s.push_str(" [UINIT]");
+        for (on, txt) in [
+            (d.has_user_init, " [UINIT]"),
+            (d.ico_maybe_written, " [ICOMAYBEWRITTEN]"),
+            (d.is_clocking_driven, " [CLOCKINGDRIVEN]"),
+            (d.is_dpi_open_array, " [DPIOPENA]"),
+            (d.ignore_post_write, " [IGNPWR]"),
+            (d.ignore_sched_write, " [IGNWR]"),
+            (d.is_std_randomize_arg, " [STDRANDARG]"),
+        ] {
+            if on {
+                s.push_str(txt);
+            }
         }
         if d.lifetime != VLifetime::NONE {
             let _ = write!(s, " [{}] ", d.lifetime.ascii());
@@ -629,7 +1382,91 @@ impl Ast {
             self.edit_count_global()
         );
         let mut ids = PtrIds::new();
+        ids.preset = self.dump_labels.clone();
+        if let NodeData::Netlist(d) = self.data_of(root) {
+            ids.orig_param_names = d
+                .const_orig_param_names
+                .iter()
+                .map(|(k, v)| (*k, v.clone()))
+                .collect();
+        }
         self.dump_tree(root, fls, &mut ids, "    ", &mut out);
         out
     }
+}
+
+/// Inverse of [`virt_ref_dtype`]: set the `m_refDTypep` of a data-type payload.
+pub(crate) fn set_virt_ref_dtype(d: &mut NodeData, r: Option<NodeId>) {
+    macro_rules! m {
+        ($($v:ident),+ $(,)?) => {
+            match d {
+                $(NodeData::$v(x) => x.ref_d_typep = r,)+
+                _ => {}
+            }
+        };
+    }
+    m!(
+        AssocArrayDType,
+        ConstDType,
+        DynArrayDType,
+        EnumDType,
+        MemberDType,
+        QueueDType,
+        RefDType,
+        SampleQueueDType,
+        UnsizedArrayDType,
+        WildcardArrayDType,
+        PackArrayDType,
+        UnpackArrayDType
+    )
+}
+
+/// Inverse of [`dtype_info`]: set `(width, widthMin, numeric, generic)`.
+pub(crate) fn set_dtype_info(d: &mut NodeData, v: (i32, i32, VSigning, bool)) {
+    macro_rules! m {
+        ($($k:ident),+ $(,)?) => {
+            match d {
+                $(NodeData::$k(x) => {
+                    x.width = v.0;
+                    x.width_min = v.1;
+                    x.numeric = v.2;
+                    x.generic = v.3;
+                })+
+                _ => {}
+            }
+        };
+    }
+    m!(
+        AssocArrayDType,
+        BasicDType,
+        BracketArrayDType,
+        CDType,
+        ClassRefDType,
+        ConstDType,
+        ConstraintRefDType,
+        CoverCrossDType,
+        CoverpointDType,
+        DefImplicitDType,
+        DynArrayDType,
+        EmptyQueueDType,
+        EnumDType,
+        IfaceGenericDType,
+        IfaceRefDType,
+        MemberDType,
+        NBACommitQueueDType,
+        ParamTypeDType,
+        ParseTypeDType,
+        QueueDType,
+        RefDType,
+        RequireDType,
+        SampleQueueDType,
+        StreamDType,
+        UnsizedArrayDType,
+        VoidDType,
+        WildcardArrayDType,
+        PackArrayDType,
+        UnpackArrayDType,
+        StructDType,
+        UnionDType
+    )
 }

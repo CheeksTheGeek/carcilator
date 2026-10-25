@@ -366,6 +366,11 @@ const REAL_TYPES: &[&str] = &[
 const EXTRA_FIELDS: &[(&str, &str, &str)] = &[
     ("BasicDType", "keyword", "VBasicDTypeKwd"),
     ("BasicDType", "nrange", "VNumRange"),
+    // `AstSFormatF::m_exprFormat` / `m_optionalFormat` (multi-line members the spec scan misses)
+    ("SFormatF", "expr_format", "bool"),
+    ("SFormatF", "optional_format", "bool"),
+    // `AstTypeTable::m_basicps[]`
+    ("TypeTable", "basicps", "BTreeMap<VBasicDTypeKwd, NodeId>"),
 ];
 
 /// `NodeData` enum, its constructors/visitors and the per-kind `Ast::<kind>_data` accessors.
@@ -434,6 +439,20 @@ fn gen_node_data(out: &mut String, classes: &[Class], leaves: &[usize]) {
         });
         if has {
             let _ = writeln!(out, "            NodeData::{n}(d) => Some(&d.name),");
+        }
+    }
+    out.push_str("            _ => None,\n        }\n    }\n\n");
+    out.push_str("    /// Mutable `name: String` member, for kinds that have one.\n    pub fn name_mut(&mut self) -> Option<&mut String> {\n        match self {\n");
+    for &l in leaves {
+        let n = &classes[l].name;
+        let has = chain(classes, l).iter().any(|&a| {
+            classes[a]
+                .fields
+                .iter()
+                .any(|f| f.name == "name" && f.rust == "String")
+        });
+        if has {
+            let _ = writeln!(out, "            NodeData::{n}(d) => Some(&mut d.name),");
         }
     }
     out.push_str("            _ => None,\n        }\n    }\n}\n\n");

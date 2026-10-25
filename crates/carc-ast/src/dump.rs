@@ -407,6 +407,37 @@ impl Ast {
         }
     }
 
+    /// `AstNodeCoverDecl::dump` (V3AstNodes.cpp:2508). `fields` is
+    /// `(localBinNum, perInstance, page, hier, binNum)`.
+    fn dump_cover_decl(
+        &self,
+        s: &mut String,
+        fields: (i32, bool, &str, &str, i32),
+        data_declp: Option<NodeId>,
+        fls: &FileLineTable,
+        ids: &mut PtrIds,
+    ) {
+        let (lbin, per_inst, page, hier, bin) = fields;
+        if lbin != 0 {
+            let _ = write!(s, " lbin={lbin}");
+        }
+        if per_inst {
+            s.push_str(" [PERINST]");
+        }
+        if !page.is_empty() {
+            let _ = write!(s, " page={page}");
+        }
+        if !hier.is_empty() {
+            let _ = write!(s, " hier={hier}");
+        }
+        if let Some(d) = data_declp {
+            s.push_str(" -> ");
+            s.push_str(&self.sub_dump(d, fls, ids));
+        } else if bin != 0 {
+            let _ = write!(s, " bin{bin}");
+        }
+    }
+
     /// One node's `dump()` line, without indent or the `N:` prefixes. Pointer ids are
     /// handed out in the same order as the C++ stream evaluation.
     pub fn dump_node(&self, id: NodeId, fls: &FileLineTable, ids: &mut PtrIds) -> String {
@@ -1206,6 +1237,54 @@ impl Ast {
                 match d.itemp {
                     Some(i) => s.push_str(&self.sub_dump(i, fls, ids)),
                     None => s.push_str("UNLINKED"),
+                }
+            }
+            NodeData::CoverInc(d) => {
+                // AstCoverInc::dump (V3AstNodes.cpp:1606)
+                s.push_str(" -> ");
+                match d.declp {
+                    Some(p) => s.push_str(&self.sub_dump(p, fls, ids)),
+                    None => s.push_str("%E:UNLINKED"),
+                }
+                if d.is_duplicate {
+                    s.push_str(" [DUPLICATE]");
+                }
+            }
+            NodeData::CoverToggleDecl(d) => {
+                // AstNodeCoverDecl::dump + AstCoverToggleDecl::dump (V3AstNodes.cpp:2508, 1648)
+                self.dump_cover_decl(
+                    s,
+                    (d.local_bin_num, d.per_instance, &d.page, &d.hier, d.bin_num),
+                    d.data_declp,
+                    fls,
+                    ids,
+                );
+                if d.range.ranged {
+                    let _ = write!(s, " range=[{}:{}]", d.range.left, d.range.right);
+                }
+            }
+            NodeData::CoverOtherDecl(d) => {
+                // AstNodeCoverDecl::dump + AstCoverOtherDecl::dump (V3AstNodes.cpp:1630)
+                self.dump_cover_decl(
+                    s,
+                    (d.local_bin_num, d.per_instance, &d.page, &d.hier, d.bin_num),
+                    d.data_declp,
+                    fls,
+                    ids,
+                );
+                for (tag, v) in [
+                    (" lc=", &d.linescov),
+                    (" fv=", &d.fsm_var),
+                    (" ff=", &d.fsm_from),
+                    (" ft=", &d.fsm_to),
+                    (" fg=", &d.fsm_tag),
+                ] {
+                    if !v.is_empty() {
+                        let _ = write!(s, "{tag}{v}");
+                    }
+                }
+                if d.offset != 0 {
+                    let _ = write!(s, " offset={}", d.offset);
                 }
             }
             NodeData::MemberSel(d) => {

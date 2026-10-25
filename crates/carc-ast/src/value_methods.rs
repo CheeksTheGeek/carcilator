@@ -64,11 +64,17 @@ impl VDirection {
 impl VLifetime {
     /// V3AstAttr.h:1922 `isAutomatic()`.
     pub fn is_automatic(self) -> bool {
-        matches!(self, VLifetime::AUTOMATIC_EXPLICIT | VLifetime::AUTOMATIC_IMPLICIT)
+        matches!(
+            self,
+            VLifetime::AUTOMATIC_EXPLICIT | VLifetime::AUTOMATIC_IMPLICIT
+        )
     }
     /// V3AstAttr.h:1923 `isStatic()`.
     pub fn is_static(self) -> bool {
-        matches!(self, VLifetime::STATIC_EXPLICIT | VLifetime::STATIC_IMPLICIT)
+        matches!(
+            self,
+            VLifetime::STATIC_EXPLICIT | VLifetime::STATIC_IMPLICIT
+        )
     }
     /// V3AstAttr.h:1924 `isStaticExplicit()`.
     pub fn is_static_explicit(self) -> bool {

@@ -31,6 +31,9 @@ pub struct PtrIds {
     orig_param_names: HashMap<NodeId, String>,
     /// `AstRefDType::dump`'s `s_recursing` guard.
     recursing: bool,
+    /// Next candidate number for a fresh label (labels skipped because a loaded dump owns
+    /// them must not be handed out twice).
+    next_fresh: usize,
 }
 
 /// A `userN` value as `AstNode::dump` shows it (`VNUser::dumpStr`): `#<int>` or a pointer.
@@ -55,7 +58,7 @@ impl PtrIds {
             l.clone()
         } else if p.is_some() {
             // Skip labels a loaded dump already owns, so fresh nodes never alias them.
-            let mut n = self.map.len() + 1;
+            let mut n = self.next_fresh.max(self.map.len() + 1);
             loop {
                 let mut id = n;
                 let mut s = String::from("(");
@@ -67,10 +70,11 @@ impl PtrIds {
                     }
                 }
                 s.push(')');
+                n += 1;
                 if !self.preset.values().any(|l| *l == s) {
+                    self.next_fresh = n;
                     break s;
                 }
-                n += 1;
             }
         } else {
             "0".to_string()

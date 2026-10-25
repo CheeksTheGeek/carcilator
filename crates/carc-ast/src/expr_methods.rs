@@ -292,9 +292,7 @@ impl Ast {
                     8
                 }
             }
-            _ => self
-                .sub_dtypep(dt)
-                .map_or(1, |s| self.width_align_bytes(s)),
+            _ => self.sub_dtypep(dt).map_or(1, |s| self.width_align_bytes(s)),
         }
     }
 
@@ -316,9 +314,7 @@ impl Ast {
             NodeKind::UnpackArrayDType | NodeKind::PackArrayDType => {
                 self.elements_const(dt) * self.width_total_bytes(self.sub_dtypep(dt).unwrap())
             }
-            _ => self
-                .sub_dtypep(dt)
-                .map_or(1, |s| self.width_total_bytes(s)),
+            _ => self.sub_dtypep(dt).map_or(1, |s| self.width_total_bytes(s)),
         }
     }
 
@@ -434,7 +430,10 @@ impl Ast {
     /// `new AstVarRef{fl, varscp, access}` (V3AstInlines.h:192): `varp()` from the VarScope,
     /// dtype from the Var.
     pub fn new_var_ref_vscp(&mut self, fl: FileLineId, vscp: NodeId, access: VAccess) -> NodeId {
-        let varp = self.var_scope_data(vscp).varp.expect("VarScope without Var");
+        let varp = self
+            .var_scope_data(vscp)
+            .varp
+            .expect("VarScope without Var");
         let id = self.new_node(NodeKind::VarRef, fl);
         {
             let d = self.var_ref_data_mut(id);
@@ -509,11 +508,7 @@ impl Ast {
         } else if self.is_string_dtype(nodedtypep) {
             Number::from_str("")
         } else {
-            Number::with_value(
-                self.width(nodedtypep),
-                0,
-                self.width_sized(nodedtypep),
-            )
+            Number::with_value(self.width(nodedtypep), 0, self.width_sized(nodedtypep))
         };
         self.new_const_num(dt, fl, num)
     }
@@ -602,12 +597,7 @@ impl Ast {
     }
 
     /// `new AstConst{fl, String{}, text}`.
-    pub fn new_const_string(
-        &mut self,
-        dt: &mut DTypeTable,
-        fl: FileLineId,
-        text: &str,
-    ) -> NodeId {
+    pub fn new_const_string(&mut self, dt: &mut DTypeTable, fl: FileLineId, text: &str) -> NodeId {
         let id = self.new_node(NodeKind::Const, fl);
         self.const_data_mut(id).num = Number::from_str(text);
         let nd = dt.find_basic(self, fl, VBasicDTypeKwd::STRING);
@@ -658,7 +648,11 @@ impl Ast {
             d.decl_el_width = 1;
             d.width_const = bitwidth;
         }
-        let wm = if bitwidth_min != 0 { bitwidth_min } else { bitwidth };
+        let wm = if bitwidth_min != 0 {
+            bitwidth_min
+        } else {
+            bitwidth
+        };
         let nd = dt.find_bit_or_logic(self, fl, bitwidth, wm, VSigning::UNSIGNED, four);
         self.set_dtype(id, Some(nd));
         id

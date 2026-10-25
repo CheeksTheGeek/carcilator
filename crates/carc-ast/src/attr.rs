@@ -10,8 +10,8 @@
 
 use crate::data::{
     VAccess, VAlwaysKwd, VBaseOverride, VBoolOrUnknown, VBranchPred, VCStmtType, VCaseType,
-    VDirection, VDisplayType, VEdgeType, VFwdType, VJoinType, VLifetime, VOptionBool, VRandAttr, VSigning,
-    VSystemCSectionType, VVarType,
+    VDirection, VDisplayType, VEdgeType, VFwdType, VJoinType, VLifetime, VOptionBool, VRandAttr,
+    VSigning, VSystemCSectionType, VVarType,
 };
 
 macro_rules! ordinals {

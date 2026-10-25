@@ -1,0 +1,15 @@
+time:   4.332; rss:   41MB -> 2032MB (+1991MB)	expand_crate
+time:   4.332; rss:   41MB -> 2032MB (+1991MB)	macro_expand_crate
+time:   2.494; rss: 2039MB -> 2679MB ( +639MB)	late_resolve_crate
+time:   2.730; rss: 2033MB -> 2680MB ( +647MB)	resolve_crate
+time:   1.420; rss: 2978MB -> 2840MB ( -138MB)	coherence_checking
+time:  14.471; rss: 2978MB -> 2915MB (  -63MB)	type_check_crate
+time:   9.642; rss: 2915MB -> 4906MB (+1991MB)	MIR_borrow_checking
+time:   1.838; rss: 4906MB -> 4917MB (  +10MB)	misc_checking_3
+time:   5.203; rss: 4917MB -> 5059MB ( +142MB)	generate_crate_metadata
+time:   1.570; rss: 5059MB -> 5694MB ( +635MB)	codegen_to_LLVM_IR
+time:   1.573; rss: 5059MB -> 5694MB ( +636MB)	codegen_crate
+time:   3.269; rss: 5087MB -> 2973MB (-2115MB)	LLVM_passes
+time:   2.284; rss: 2972MB -> 2991MB (  +19MB)	LLVM_thinlto
+time:   3.643; rss: 4398MB -> 2822MB (-1575MB)	finish_ongoing_codegen
+time:  50.064; rss:   25MB ->  147MB ( +122MB)	total

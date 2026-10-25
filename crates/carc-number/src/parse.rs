@@ -144,7 +144,14 @@ impl Number {
             self.auto_extend = true;
         } else if !self.sized() {
             // Conservative upper bound: never more than 4 bits per digit.
-            let width_bound = 32.max(((s.len() - value_start.min(s.len())) * 4) as i32);
+            // The reference computes `max(32, strlen*4)` in `int` with no clamp (it is a
+            // C++ overflow/huge-allocation hazard on untrusted text); clamp to
+            // `max_num_width`, so excess digits take the ordinary "Too many digits" path.
+            let digits = s.len() - value_start.min(s.len());
+            let max_w = opts::get().max_num_width.max(32);
+            let width_bound = i32::try_from(digits.saturating_mul(4))
+                .unwrap_or(i32::MAX)
+                .clamp(32, max_w);
             self.set_width(width_bound, false);
             if unbased {
                 self.signed = true;

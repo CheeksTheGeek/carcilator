@@ -99,6 +99,19 @@ fn c_strtol(s: &[u8], base: u32) -> (i64, bool) {
     (v as i64, false)
 }
 
+/// `mant * 2^exp` without overflowing the exponent arithmetic: any exponent beyond the
+/// double range saturates to 0 / inf exactly as `atof` would round it.
+fn ldexp(mut mant: f64, exp: i64) -> f64 {
+    // 2^-1074 * 2^-53 and 2^1024 bound every finite result; beyond this nothing changes.
+    let mut e = exp.clamp(-4400, 4400) as i32;
+    while e != 0 && mant != 0.0 && mant.is_finite() {
+        let step = e.clamp(-1000, 1000);
+        mant *= 2f64.powi(step);
+        e -= step;
+    }
+    mant
+}
+
 /// C `atof`.
 fn c_atof(s: &[u8]) -> f64 {
     let s = c_trim(s);
@@ -125,7 +138,7 @@ fn c_atof(s: &[u8]) -> f64 {
         let mut j = 2;
         let mut mant = 0f64;
         let mut any = false;
-        let mut exp = 0i32;
+        let mut exp = 0i64;
         while j < lower.len() && lower[j].is_ascii_hexdigit() {
             mant = mant * 16.0 + f64::from((lower[j] as char).to_digit(16).unwrap());
             any = true;
@@ -135,7 +148,7 @@ fn c_atof(s: &[u8]) -> f64 {
             j += 1;
             while j < lower.len() && lower[j].is_ascii_hexdigit() {
                 mant = mant * 16.0 + f64::from((lower[j] as char).to_digit(16).unwrap());
-                exp -= 4;
+                exp = exp.saturating_sub(4);
                 any = true;
                 j += 1;
             }
@@ -151,18 +164,18 @@ fn c_atof(s: &[u8]) -> f64 {
                 k += 1;
             }
             let st = k;
-            let mut e = 0i32;
+            let mut e = 0i64;
             while k < lower.len() && lower[k].is_ascii_digit() {
                 e = e
                     .saturating_mul(10)
-                    .saturating_add(i32::from(lower[k] - b'0'));
+                    .saturating_add(i64::from(lower[k] - b'0'));
                 k += 1;
             }
             if k > st {
-                exp += if eneg { -e } else { e };
+                exp = exp.saturating_add(if eneg { -e } else { e });
             }
         }
-        return sign(mant * 2f64.powi(exp));
+        return sign(ldexp(mant, exp));
     }
     // Decimal: longest valid prefix.
     let mut j = 0;

@@ -54,6 +54,24 @@ fn quote_name_controls(namein: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Largest `$display` field width honoured (padding is allocated eagerly).
+const MAX_DISPLAY_PAD: usize = 1 << 20;
+
+/// `static_cast<size_t>(std::atoi(fmtsize))`, made safe for untrusted widths.  The
+/// reference turns a negative `atoi` into a ~2^64 `std::string(n, pad)` (throws
+/// `length_error`) and honours any positive width; here out-of-range widths are
+/// reported through [`diag`] and capped at [`MAX_DISPLAY_PAD`].
+fn fmt_size(fmtsize: &str) -> usize {
+    let n = c_atoi(fmtsize);
+    if n < 0 || n as usize > MAX_DISPLAY_PAD {
+        diag::error(format!(
+            "$display-like field width out of range (max {MAX_DISPLAY_PAD}): {fmtsize}"
+        ));
+        return if n < 0 { 0 } else { MAX_DISPLAY_PAD };
+    }
+    n as usize
+}
+
 impl Number {
     /// `ascii()` with default arguments.
     pub fn ascii(&self) -> String {
@@ -269,7 +287,7 @@ impl Number {
                         bit -= 8;
                     }
                 }
-                let fmtsizen = c_atoi(&fmtsize) as usize;
+                let fmtsizen = fmt_size(&fmtsize);
                 Number::display_pad(fmtsizen, b' ', left, &str_)
             }
             b'p' => {
@@ -355,7 +373,7 @@ impl Number {
                         }
                     }
                 }
-                let fmtsizen = c_atoi(&fmtsize) as usize;
+                let fmtsizen = fmt_size(&fmtsize);
                 Number::display_pad(fmtsizen, if left { b' ' } else { b'0' }, left, &str_)
             }
             b't' | b'd' => {
@@ -397,7 +415,7 @@ impl Number {
                     .into_bytes();
                 }
                 let zeropad = fmtsize.starts_with('0') && !left;
-                let fmtsizen = c_atoi(&fmtsize) as usize;
+                let fmtsizen = fmt_size(&fmtsize);
                 Number::display_pad(fmtsizen, if zeropad { b'0' } else { b' ' }, left, &str_)
             }
             b'u' => {

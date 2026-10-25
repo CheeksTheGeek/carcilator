@@ -91,21 +91,41 @@ fn clock_strict_all() {
     assert!(failed.is_empty(), "strict clock diffs: {failed:?}");
 }
 
-/// Strict dump diffs of the sched pass. Every fixture currently differs (62-70 diffs each), but
-/// only in the `refdt=` identity of the trigger vectors' UNPACKARRAYDTYPE (which dtype node
-/// it points at; created by V3SchedTrigger, not by ordering). Anything else is a failure.
+/// Strict dump diffs of the sched pass. Every fixture currently differs, but only in the
+/// `refdt=(XX)` identity of the trigger vectors' UNPACKARRAYDTYPE (which dtype node it points
+/// at; created by trigger-vector creation in v3_sched, not by ordering). A diff line is accepted
+/// only if both `Some("...")` details are equal once `refdt=(..)` is masked.
 #[test]
 fn sched_strict_all() {
+    fn mask(s: &str) -> String {
+        let mut out = String::new();
+        let mut rest = s;
+        while let Some(i) = rest.find("refdt=(") {
+            let j = rest[i..].find(')').map_or(rest.len(), |k| i + k + 1);
+            out.push_str(&rest[..i]);
+            out.push_str("refdt=(_)");
+            rest = &rest[j..];
+        }
+        out.push_str(rest);
+        out
+    }
     let mut bad = Vec::new();
     for n in [
         "counter", "ico", "multiclk", "loop", "blocknba", "repl", "combnba",
     ] {
         if let Err(e) = run_sched(n, true) {
+            eprintln!("strict {n}: {}", e.lines().next().unwrap_or(""));
             for l in e.lines().skip(1).filter(|l| !l.trim().is_empty()) {
-                if !l.contains("dtype detail") || !l.contains("refdt=") {
+                let ok = l.split_once("dtype detail Some(\"").is_some_and(|(_, r)| {
+                    r.split_once("\") vs Some(\"")
+                        .is_some_and(|(x, y)| mask(x) == mask(y.trim_end_matches("\")")))
+                });
+                if !ok {
                     bad.push(format!("{n}: {l}"));
                 }
             }
+        } else {
+            eprintln!("strict {n}: 0 differences");
         }
     }
     assert!(bad.is_empty(), "non-refdt strict sched diffs: {bad:#?}");

@@ -678,6 +678,127 @@ impl Ast {
     }
 }
 
+impl Ast {
+    /// `AstNode::isString()` (`dtypep()->isString()`).
+    pub fn is_string(&self, id: NodeId) -> bool {
+        self.dtype(id).is_some_and(|d| self.is_string_dtype(d))
+    }
+    /// `AstNode::isDouble()`.
+    pub fn is_double(&self, id: NodeId) -> bool {
+        self.dtype(id).is_some_and(|d| self.is_double_dtype(d))
+    }
+    /// `AstNode::isEvent()`.
+    pub fn is_event(&self, id: NodeId) -> bool {
+        self.dtype(id).is_some_and(|d| self.is_event_dtype(d))
+    }
+
+    /// `new AstIf{fl, condp, thensp, elsesp}` (V3AstNodeStmt.h:1722).
+    pub fn new_if(
+        &mut self,
+        fl: FileLineId,
+        condp: NodeId,
+        thensp: Option<NodeId>,
+        elsesp: Option<NodeId>,
+    ) -> NodeId {
+        let id = self.new_node(NodeKind::If, fl);
+        self.add_op1p(id, condp);
+        if let Some(t) = thensp {
+            self.add_op2p(id, t);
+        }
+        if let Some(e) = elsesp {
+            self.add_op3p(id, e);
+        }
+        id
+    }
+
+    /// `new AstNeq{fl, lhsp, rhsp}` (V3AstNodeExpr.h:4549: `dtypeSetBitOrLogic(isFourstateOrNoDtype)`).
+    pub fn new_neq(&mut self, dt: &mut DTypeTable, fl: FileLineId, l: NodeId, r: NodeId) -> NodeId {
+        self.new_cmp(dt, NodeKind::Neq, fl, l, r)
+    }
+
+    /// `new AstEq{fl, lhsp, rhsp}`.
+    pub fn new_eq(&mut self, dt: &mut DTypeTable, fl: FileLineId, l: NodeId, r: NodeId) -> NodeId {
+        self.new_cmp(dt, NodeKind::Eq, fl, l, r)
+    }
+
+    fn new_cmp(
+        &mut self,
+        dt: &mut DTypeTable,
+        kind: NodeKind,
+        fl: FileLineId,
+        l: NodeId,
+        r: NodeId,
+    ) -> NodeId {
+        let four = self.is_fourstate_or_no_dtype2(l, r);
+        let id = self.new_node(kind, fl);
+        self.add_op1p(id, l);
+        self.add_op2p(id, r);
+        let nd = if four {
+            dt.find_logic_default(self, fl)
+        } else {
+            dt.find_bit_default(self, fl)
+        };
+        self.set_dtype(id, Some(nd));
+        id
+    }
+
+    /// `AstNeq::newTyped` (V3AstNodes.cpp:2244).
+    pub fn new_neq_typed(
+        &mut self,
+        dt: &mut DTypeTable,
+        fl: FileLineId,
+        l: NodeId,
+        r: NodeId,
+    ) -> NodeId {
+        let kind = if self.is_string(l) && self.is_string(r) {
+            NodeKind::NeqN
+        } else if self.is_double(l) && self.is_double(r) {
+            NodeKind::NeqD
+        } else {
+            NodeKind::Neq
+        };
+        if kind == NodeKind::Neq {
+            self.new_neq(dt, fl, l, r)
+        } else {
+            self.new_cmp(dt, kind, fl, l, r)
+        }
+    }
+
+    /// `AstEq::newTyped` (V3AstNodes.cpp:1815).
+    pub fn new_eq_typed(
+        &mut self,
+        dt: &mut DTypeTable,
+        fl: FileLineId,
+        l: NodeId,
+        r: NodeId,
+    ) -> NodeId {
+        let kind = if self.is_string(l) && self.is_string(r) {
+            NodeKind::EqN
+        } else if self.is_double(l) && self.is_double(r) {
+            NodeKind::EqD
+        } else {
+            NodeKind::Eq
+        };
+        self.new_cmp(dt, kind, fl, l, r)
+    }
+
+    /// A binary node whose dtype is copied from `lhsp` (`AstXor`, `AstAnd`, `AstOr`, ...:
+    /// `dtypeFrom(lhsp)`).
+    pub fn new_biop_from_lhs(
+        &mut self,
+        kind: NodeKind,
+        fl: FileLineId,
+        l: NodeId,
+        r: NodeId,
+    ) -> NodeId {
+        let id = self.new_node(kind, fl);
+        self.add_op1p(id, l);
+        self.add_op2p(id, r);
+        self.dtype_from(id, l);
+        id
+    }
+}
+
 // ---------------------------------------------------------------------------------
 // Visitor helpers
 // ---------------------------------------------------------------------------------

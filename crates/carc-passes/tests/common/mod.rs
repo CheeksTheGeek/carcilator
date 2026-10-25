@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Shared helpers of the p2-lower pass-equivalence tests.
+#![allow(dead_code)]
+
+use carc_ast::{Ast, NodeId};
+use carc_passes::Ctx;
+use carc_passtest::{DiffOptions, check_pass};
+use std::path::PathBuf;
+
+/// `fixtures/<pass>/<name>/{before,after}.tree` (regenerate with `fixtures/regen.sh`).
+pub fn fixture(pass: &str, name: &str) -> (PathBuf, PathBuf) {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(pass)
+        .join(name);
+    (dir.join("before.tree"), dir.join("after.tree"))
+}
+
+/// A context with the options of a default `verilator --cc` run (`-O1`-style defaults).
+pub fn ctx() -> Ctx {
+    Ctx::for_test()
+}
+
+/// A context whose options were parsed from `args` (e.g. `["-O0"]`).
+pub fn ctx_with(args: &[&str]) -> Ctx {
+    let mut c = Ctx::for_test();
+    let mut full: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+    full.push("--cc".into());
+    c.opts = carc_options::options::Options::parse(&full).expect("options parse");
+    c
+}
+
+/// Run `pass` on the fixture and compare with the reference (`strict` also compares
+/// attributes, link targets and full dtype descriptions).
+pub fn check(
+    pass: &str,
+    name: &str,
+    strict: bool,
+    ctx: &mut Ctx,
+    run: impl FnOnce(&mut Ast, NodeId, &mut Ctx),
+) -> Result<(), String> {
+    let (before, after) = fixture(pass, name);
+    let opts = DiffOptions {
+        strict,
+        ..DiffOptions::default()
+    };
+    check_pass(before, after, &opts, ctx, run)
+}
+
+/// Number of differences in a strict comparison (0 when equal), printed for the report.
+pub fn strict_count(
+    pass: &str,
+    name: &str,
+    ctx: &mut Ctx,
+    run: impl FnOnce(&mut Ast, NodeId, &mut Ctx),
+) -> usize {
+    let n = match check(pass, name, true, ctx, run) {
+        Ok(()) => 0,
+        Err(e) => e
+            .split_whitespace()
+            .next()
+            .and_then(|w| w.parse().ok())
+            .unwrap_or_else(|| panic!("strict check failed to run: {e}")),
+    };
+    eprintln!("STRICT {pass}/{name}: {n} difference(s)");
+    n
+}

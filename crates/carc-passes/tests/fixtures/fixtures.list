@@ -1,0 +1,10 @@
+# pass design before after [-- extra args]
+fx clock nba_basic sched clock
+fx clock mixed sched clock -- -Wno-MULTIDRIVEN -Wno-BLKANDNBLK
+fx clock sampled sched clock
+fx clock localize sched clock
+fx activetop nba_basic delayed activetop
+fx activetop mixed delayed activetop -- -Wno-MULTIDRIVEN -Wno-BLKANDNBLK
+fx activetop sampled delayed activetop
+fx activetop localize delayed activetop
+fx clock nba_basic sched clock -- --coverage-toggle

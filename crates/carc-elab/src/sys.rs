@@ -361,11 +361,53 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 Some((p, _)) => self.b.emit(ty, Op::Triggered(p)),
                 None => self.poison(ty),
             },
+            n if n == "$c"
+                || n.strip_prefix("$c")
+                    .is_some_and(|r| r.bytes().all(|b| b.is_ascii_digit())) =>
+            {
+                self.inline_c(sp, e, ty)
+            }
             _ => {
                 if let Some(v) = self.container_method(&name, e, ty) {
                     return v;
                 }
                 self.unsup(sp, &format!("system call {name}"));
+                self.poison(ty)
+            }
+        }
+    }
+}
+
+impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
+    /// Verilator's inline C (`$c("...")`, `$cN("...")`; `verilog.y` `yD_C`, `V3Width.cpp` visit
+    /// `AstCExpr`). The C++ text cannot run here, but the common test idiom of an
+    /// optimisation barrier is a bare integer literal (`$c32("1")`, `$c(1)`): that is the
+    /// value, truncated or zero-extended to the call's width. An empty string is a no-op.
+    /// Anything else is reported as unsupported.
+    fn inline_c(&mut self, sp: SourceSpan, e: Expression<'d>, ty: TypeId) -> ValueId {
+        let args = e.operands();
+        let text = match args.as_slice() {
+            [] => Some(String::new()),
+            [a] => literal_text(*a).or_else(|| {
+                let mut a = *a;
+                while a.kind() == EK::Conversion {
+                    a = a.conversion_operand()?;
+                }
+                a.constant_value()?.as_i64().map(|v| v.to_string())
+            }),
+            _ => None,
+        };
+        let t = text.as_deref().map(str::trim).unwrap_or("");
+        if t.is_empty() && text.is_some() {
+            return self.poison(ty);
+        }
+        match t.parse::<u64>() {
+            Ok(v) if text.is_some() => {
+                let c = self.b.uint(64, v);
+                self.fit(c, ty)
+            }
+            _ => {
+                self.unsup(sp, "inline C code ($c)");
                 self.poison(ty)
             }
         }

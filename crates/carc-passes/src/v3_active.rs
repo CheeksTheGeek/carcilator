@@ -554,19 +554,18 @@ impl ActiveVisitor<'_> {
         kwd: VAlwaysKwd,
     ) {
         // Move always to appropriate ACTIVE based on its sense list
-        if let Some(old) = oldsentreep {
-            if let Some(first) = child(ast, old, "sensesp") {
-                if ast.sen_item_data(first).edge_type == VEdgeType::NEVER {
-                    // Never executing.  Kill it.
-                    assert!(
-                        ast.next(first).is_none(),
-                        "Never senitem should be alone, else the never should be eliminated."
-                    );
-                    ast.unlink_fr_back_nolink(nodep);
-                    ast.delete_tree(nodep);
-                    return;
-                }
-            }
+        if let Some(old) = oldsentreep
+            && let Some(first) = child(ast, old, "sensesp")
+            && ast.sen_item_data(first).edge_type == VEdgeType::NEVER
+        {
+            // Never executing.  Kill it.
+            assert!(
+                ast.next(first).is_none(),
+                "Never senitem should be alone, else the never should be eliminated."
+            );
+            ast.unlink_fr_back_nolink(nodep);
+            ast.delete_tree(nodep);
+            return;
         }
 
         {

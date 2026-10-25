@@ -1,3 +1,25 @@
 // SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
 //! Runtime library linked by Carcilator-generated models.
+//!
+//! This crate is the Rust counterpart of Verilator's `include/` runtime. The skeleton
+//! (design.md section 1.8) contains:
+//!
+//! * `context`: `VerilatedContext` (time, `$finish`/`$stop`/fatal state, random seed,
+//!   `$timeformat`, `+verilator+` arguments).
+//! * `eval_loop`: the generic scheduler loop (`VerilatedEvalLoop::eval`) over a [`Model`].
+//! * `trigger`: `VlTriggerVec`.
+//! * `fmt`: `_vl_vsformat` (the `$display` formatter).
+//! * `rand`: `VlRNG` and the `VL_RANDOM*` / `VL_RAND_RESET*` helpers.
 #![forbid(unsafe_op_in_unsafe_fn)]
+
+pub mod context;
+pub mod eval_loop;
+pub mod fmt;
+pub mod rand;
+pub mod trigger;
+
+pub use context::{Context, FatalAction, FileLine, Sink, TimeFormat};
+pub use eval_loop::{Model, Region, eval_step};
+pub use fmt::{Arg, FmtSpec};
+pub use rand::VlRng;
+pub use trigger::TriggerVec;

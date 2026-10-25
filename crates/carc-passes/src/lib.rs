@@ -14,6 +14,7 @@ pub mod p3util;
 pub mod v3_active;
 pub mod v3_const;
 pub mod v3_dead;
+pub mod v3_inline;
 pub mod v3_life;
 pub mod v3_life_post;
 pub mod v3_reorder;

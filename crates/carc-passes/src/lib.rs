@@ -15,6 +15,7 @@ pub mod v3_const;
 pub mod v3_dead;
 pub mod v3_life;
 pub mod v3_life_post;
+pub mod v3_reorder;
 pub mod v3_split;
 
 /// Verilator's global state, threaded explicitly through every pass.

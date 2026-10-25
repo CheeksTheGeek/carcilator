@@ -1,0 +1,4 @@
+lut=7 2 0
+up=10 20 30
+o=6
+- param_array_const.sv:23: Verilog $finish

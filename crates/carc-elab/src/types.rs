@@ -153,6 +153,12 @@ pub(crate) fn const_of(cv: &ConstantValue, t: &Type<'_>) -> Option<Const> {
         c.signed = t.is_signed();
         return Some(Const::Bits(c));
     }
+    if t.is_unpacked_array() {
+        let et = t.element_type()?;
+        let elems = cv.as_array()?;
+        let items: Option<Vec<Const>> = elems.iter().map(|e| const_of(e, &et)).collect();
+        return items.map(Const::Aggregate);
+    }
     None
 }
 

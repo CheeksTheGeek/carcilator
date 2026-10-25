@@ -72,3 +72,14 @@ T13): `Analysis::diagnostics()` returns an empty list if the C call fails rather
 - Workaround: read the keyword token of the enclosing `NetDeclaration` through
   `Symbol::syntax(tree).parent().first_token()` (carc-elab `net_keyword`). Implicit nets and nets
   from port declarations fall back to `wire`.
+
+## BR-elab-3: constant value of a parameter built from an interface-instance typedef (lane v2-elab2)
+
+- Needed by: carc-elab. `localparam int W = $bits(data_t)` where `typedef ifc.tdata_t data_t` names a
+  typedef inside an interface *instance* (`t_paramgraph_ascrange_prelim_cfg`,
+  `t_paramgraph_iface_dependency2`, `t_iface_typedef_param_bits`): both `Symbol::constant_value()`
+  and the use's `Expression::constant_value()` are `None`, so a read of the parameter is reported
+  unsupported. Verilator evaluates these. Either slang cannot fold a hierarchical type reference
+  in a constant context, or the binding does not surface the folded value.
+- Request: confirm which; if it is a binding gap, expose the evaluated `Parameter` value after
+  elaboration.

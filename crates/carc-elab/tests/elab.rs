@@ -177,6 +177,16 @@ fn iface_port_generic_width() {
     assert!(out.contains("All Finished"), "{out}");
 }
 
+/// Unpacked-array parameters become aggregate constants (storage order from the left bound).
+#[test]
+fn param_array_const() {
+    let d = elab_ok("param_array_const");
+    let (st, out) = run("param_array_const", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("param_array_const.out"));
+    assert!(out.contains("up=10 20 30"), "{out}");
+}
+
 #[test]
 fn xstate_four_state_follows_lrm() {
     let mut diag = Diag::new_buffered();

@@ -1,31 +1,28 @@
-# Rules for pass-port lanes
+# Rules for Carcilator lanes (design v2)
 
-You port Verilator passes into Carcilator faithfully. Read `docs/design.md`, the Global Constraints in
-`docs/superpowers/plans/2026-10-24-carcilator-m0-m1.md`, `docs/reference-dumps.md` (dump stages) and
-`docs/recon/01-pipeline.md` (your passes' entries).
+You build Carcilator's own architecture (`docs/design-v2.md`), not a port of Verilator. Read
+`docs/design-v2.md` first, then the parts of `docs/recon/` that cover your area.
 
-## Method (per pass)
-1. Read the whole C++ file(s) in `/root/verilator-og-reference/src` (read-only). Port function by function
-   into `crates/<crate>/src/v3_<name>.rs`, keeping Verilator's names in snake_case, the same visitor
-   structure, statistics names (`ctx.diag.stats`), warnings (`ctx.diag.emit`) and option gating
-   (`ctx.opts`). Header comment: `//! Port of V3X.cpp (Verilator 5.053 rev 1838b6ed0)`. Cite `V3X.cpp:line`
-   on non-obvious logic.
-2. Entry point: `pub fn <name>_all(ast: &mut Ast, netlist: NodeId, ctx: &mut Ctx)` (or the C++ static
-   names in snake_case when the pass has several entry points).
-3. Test with `carc_passtest::check_pass(before, after, &DiffOptions::default(), &mut ctx, |ast, root, ctx| ...)`:
-   `before` = the reference dump immediately before your pass, `after` = the one your pass writes
-   (`carc_passtest::stage` / `next_stage`). Generate dumps with `cargo xtask dump-ref <file.sv> -o <dir>`
-   (reference Verilator at `/mnt/bulk/carc-ref/install/bin/verilator`, `LC_ALL=C`). Use several small
-   designs that exercise the pass (write them under `crates/<crate>/tests/fixtures/<pass>/`), commit the
-   two dumps per test (keep fixtures small). Also run the default `-O` level and `-O0` if the pass is
-   option-gated. Try `strict: true` diffs too and report how many still differ.
-4. TDD: write the failing equivalence test first, run it red, then port.
-5. If a reference difference stems only from an embedded `V3Const::constify*` call (the placeholder in
-   `carc_passes::v3_const` is the identity until lane p4 lands), mark that test
-   `#[ignore = "needs V3Const"]` and say so in your hand-back. Never fake equivalence.
-6. If the AST crate lacks something (an enum value table, a payload field the spec missed, a helper that
-   mirrors an `AstNode` method), add it to `crates/carc-ast` in a separate small commit. Mirror C++
-   method names. Keep such commits minimal; other lanes edit carc-ast in parallel.
+## Method
+1. **Verilator is a reference, not a template.** Read the relevant Verilator C++
+   (`/root/verilator-og-reference`, read-only) to learn the semantics, the edge cases it handles, and the
+   algorithm. Then design the Carcilator version for CIR, slang input and Rust output. Do not mirror its
+   node kinds, pass structure, C++-emission workarounds (masking, temporaries, word splitting, casts) or
+   g++-driven heuristics. Cite what you read (`V3X.cpp:lines`) where it informed a decision, and record
+   deliberate departures in the module doc.
+2. **slang is authoritative** for elaboration, types, widths, signedness and constants. Never re-derive them.
+3. **Tests**:
+   - unit tests;
+   - `opt(N) ≡ interp`: the output of the optimised CIR, or of generated code, must equal the CIR
+     interpreter's output (`carc-interp`) on the fixtures and the regression corpus;
+   - differential end-to-end tests against the reference Verilator (`/mnt/bulk/carc-ref/install/bin/verilator`,
+     `LC_ALL=C`) and, for four-state/LRM questions, vj (`/root/sv-sim`, read-only) and the LRM
+     (`~/systemverilog-std-1800-2023.pdf`).
+   Write the failing test first, run it red, then implement.
+4. **Performance is a requirement.** Hot-path data layout, no needless allocation, parallel where it is
+   safe. Report numbers for anything performance-relevant.
+5. If a reference difference is a deliberate LRM-over-Verilator choice, add it to `docs/divergences.md`.
+6. Keep shared-crate edits minimal and in separate commits (other lanes work in parallel).
 7. **Search before adding any helper.** Parallel lanes once wrote ~90 duplicate helpers between them, and
    merging them cost hours. Before writing `fn <name>` in carc-ast or a shared carc-passes module, run
    `git -C /root/carcilator grep -n "fn <name>" main -- crates/`. Canonical homes on main:
@@ -36,18 +33,20 @@ You port Verilator passes into Carcilator faithfully. Read `docs/design.md`, the
    - `node_methods.rs`: name/node_data/constructors
    - `same_tree.rs`
    If the helper exists, use it. If it is missing, add it in the canonical file, never under the same name in
-   a new file. Private helpers inside your own pass module are fine but must not duplicate a public one.
+   a new file. Private helpers inside your own module are fine but must not duplicate a public one.
+   (The canonical-homes list above is for the frozen v1 crates; for v2 crates, grep the same way.)
 
 ## Workspace (strict)
 - Work only in your worktree (`/root/carcilator/.claude/worktrees/<lane>`). Use absolute paths, never `cd` elsewhere.
 - `export CARGO_TARGET_DIR=/mnt/bulk/carc-target/<lane> TMPDIR=/dev/shm/carc-tmp-<lane>`; `mkdir -p` the latter.
   Never delete or modify any other `/mnt/bulk` directory.
 - Never modify `/root/verilator-og-reference`, `/root/lab/slang`, `~/.cargo/registry` or `/root/sv-sim`.
-- Commit after each pass: `git -c user.name="Chaitanya Sharma" -c user.email="39400946+CheeksTheGeek@users.noreply.github.com" commit`.
+- Commit after each coherent step: `git -c user.name="Chaitanya Sharma" -c user.email="39400946+CheeksTheGeek@users.noreply.github.com" commit`.
   No AI attribution, never push, no `git stash`.
 - Before finishing: `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test`
   for the crates you touched. Clean your TMPDIR.
 
 ## Hand back
-Commits; per pass: test list with pass/ignored and strict-diff counts; C++ line ranges ported; anything
-not ported and why; carc-ast additions.
+Commits; tests (pass/ignored) with what each proves; measured numbers where performance matters; the
+Verilator code you read and where you deliberately departed from it; what is not done and why; any
+shared-crate additions.

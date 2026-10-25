@@ -1,0 +1,213 @@
+# Carcilator design v2: a native design
+
+Supersedes `docs/design.md` (v1, a faithful pass-by-pass port of Verilator). The user's direction on 2026-10-25:
+
+> maybe we should do it best for what a simulator borrowing some methodological ways from verilator but
+> instead of blatantly copying, read it but take inspiration and then implement it the way which would be
+> best for carcilator's needs, which is slang is the parser, rust is the transpile in transpile and
+> compile and it supports all rustc and other backends instead of details meant for gcc
+
+**From Verilator we keep:**
+- the method: transpile, then compile, with static scheduling;
+- its regression suite and benchmarks, as the bar to beat;
+- its knowledge, read for semantics and algorithms.
+
+**What changes:**
+- no 496-kind AST mirror;
+- no ~100-pass pipeline shaped around a C++ emitter;
+- no g++-driven decisions.
+
+Everything below is designed for three facts: slang is the front end, Rust is both the implementation and
+the generated language, and the generated code must compile well with every rustc backend.
+
+## 1. Why the v1 port is the wrong shape
+
+Verilator's pipeline exists to turn a Verilog parse tree into C++ that g++ compiles well:
+
+- **slang already does about a third of it.** Parsing, linking, parameters, generate blocks, widths and
+  constant evaluation (`V3Link*`, `V3Param`, `V3Width`) are what slang computes, more correctly.
+- **About a quarter exists only because the target is C++.** `V3Clean` (masking narrow values),
+  `V3Premit` (temporaries), `V3Expand` (splitting into 32-bit words), `V3Cast`, `V3Depth`, `V3CCtors`,
+  `V3Descope`, `V3Common`, and raw C++ text nodes in the final tree.
+- **The design is built around g++'s cost model.** Everything is flattened into one class; output is
+  split by instruction count; `-Os` is the default.
+- **One mutable 496-kind tree with global per-node scratch slots makes the compiler serial and
+  non-incremental.**
+
+## 2. What we take from where
+
+| Source | Taken |
+|---|---|
+| Verilator | Static scheduling of combinational logic and triggers; IEEE region semantics and the convergence rules; multithreaded partitioning (mtasks, cost model); `--x-assign`/`--x-initial` options; CLI, warnings and `test_regress`; RTLMeter as the performance bar |
+| slang | All semantics: elaboration, types, widths, constant values, drivers, sensitivity (`Analysis`) |
+| CIRCT Arcilator | The state + "arc" model: registers and memories are state; everything between them is a pure transfer function. Simple, fast, and parallel-friendly |
+| ESSENT | Activity-based conditional evaluation: skip partitions whose inputs did not change. This is the major single-thread win over Verilator on large designs |
+| LLHD / MLIR | Typed SSA IR for processes; a dialect-like split between structural, dataflow and behavioural code |
+| rustc | Parallel codegen units, incremental compilation, LTO/PGO, and the LLVM, Cranelift and GCC backends |
+
+## 3. Architecture
+
+```
+sv-lang (slang) Design  ──frozen, Send+Sync; parallel traversal──▶  carc-elab
+   carc-elab: instance tree → CIR (one Definition per unique body + Instances w/ params)
+CIR  (Carcilator IR, three layers, all in one arena per Definition)
+   Structure: definitions, instances, ports, nets, variables, memories, typed storage
+   Dataflow:  pure combinational graph (continuous assigns, always_comb, inlined functions)
+   Process:   SSA CFG per behavioural process (initial/always/tasks), suspension points for timing
+          │
+   carc-analyze: whole-design driver/reader graph, clock domains, sensitivity, comb SCCs
+   carc-opt:     const-prop, CSE, DCE, bit-level simplification, width narrowing, memory
+                 inference, arc extraction, partitioning (activity groups, thread partitions)
+   carc-sched:   static schedule (levelized comb, triggers, NBA commit, settle only where cyclic),
+                 dynamic event-driven fallback for what cannot be statically scheduled
+          │
+   carc-codegen-rust : readable Rust crate ──▶ rustc (LLVM release/PGO, Cranelift dev, GCC)
+   carc-codegen-jit  : (later) Cranelift JIT straight from CIR, for zero build time on test iteration
+          │
+   carcilator-rt (eval loop, async timing executor, fmt, files, rand, DPI/VPI C ABI, threads)
+   carcilator-trace (VCD/FST/SAIF)
+```
+
+### 3.1 CIR: the one internal representation
+
+- **Per Definition, not per instance.** Each elaborated body type is compiled once.
+  - Instances become state structs plus calls into shared code.
+  - Verilator flattens everything, and code size grows with the instance count. That is a major cause
+    of its long C++ builds.
+  - Flattening is an optimisation decision made by carc-opt when it pays off: small or hot instances
+    are inlined. It is never forced by the representation.
+- **Values:** arbitrary-width bitvectors with an explicit domain, either two-state or four-state, plus
+  real, string, and aggregate types (packed and unpacked structs, arrays, queues, associative arrays,
+  class handles). Every type comes from slang, never re-derived.
+- **Typed ops on bitvectors of any width.** There are no word-splitting nodes; widths become native
+  `u8..u128` or `[u64; N]` only at code generation.
+- **Storage:**
+  - Each instance has a state struct of plain fields.
+  - Memories are separate arrays.
+  - A layout pass orders fields by access affinity for the cache.
+- **Implementation:**
+  - Arena plus typed ids, with plain Rust enums for nodes: a few dozen kinds, not 496.
+  - Per-pass data lives in pass-local maps.
+  - The arena is not shared and mutated globally, so analyses run in parallel across Definitions
+    (rayon), and results are cacheable per Definition (incremental).
+
+### 3.2 Semantics
+
+- **slang is authoritative** for elaboration, types, widths, signedness, constants and drivers.
+- **Process semantics follow IEEE 1800 regions:** active, inactive, NBA, observed, reactive and postponed.
+- **Verilator's static-scheduling approximations are used only where they are provably equivalent;**
+  everything else falls back to the dynamic scheduler. Where Verilator diverges from the LRM, Carcilator
+  follows the LRM and documents the difference.
+- **Four-state:**
+  - Two-state is the fast default, matching Verilator's model, with `--x-assign`/`--x-initial`.
+  - `--four-state` is LRM-exact: value plus unknown planes.
+  - The choice is made per Definition.
+- **Timing:**
+  - Processes with delays or event waits compile to Rust `async` state machines on a single-threaded
+    executor.
+  - Purely clocked RTL never pays for the timing machinery.
+  - **Aliasing rule, carried over from v1 §1.7:** a suspended process cannot hold `&mut` state across an
+    `.await`. A process future captures a state pointer (`StatePtr`, i.e. `*mut State`). Its body is
+    emitted as segments that each create a short-lived `&mut` between await points.
+  - The executor is single-threaded per model, so segments never overlap. `noalias` benefits apply to
+    synchronous evaluation code and within a segment.
+  - This rule is checked by Miri on generated timing tests.
+
+### 3.3 Code generation, designed for rustc
+
+**Layout of the generated crate.** Crate granularity is the central build-time decision, and it is
+decided by measurement (see §6, spike S1), not assumed:
+- sccache and cargo cache whole *crates*. rustc's per-module codegen units only stay separate in
+  incremental/debug mode; release merges them to `codegen-units=N`.
+- So per-Definition incremental rebuilds need per-Definition (or per-group) *crates*. That costs
+  cross-crate inlining unless hot paths are `#[inline]` or LTO is used.
+- The candidates measured by S1:
+  - (a) one crate with N codegen units;
+  - (b) one crate per Definition group plus a top crate;
+  - (c) (b) with thin-LTO.
+- Verilator recompiles everything it touches; whichever option wins must beat that on RTLMeter-sized
+  designs.
+- The runtime is a prebuilt rlib. It is never rebuilt per design, unlike Verilator's `libverilated`.
+
+**Generated code:**
+- No generics, except that the runtime's `Model` trait is implemented once per design.
+- Functions are sized for rustc's optimiser: split at natural partition boundaries, not by
+  instruction counts tuned for g++.
+- Wide values use `u64` limbs (Verilator uses 32-bit words) and `u128` where available, with carry chains.
+- Aliasing: `&mut` to disjoint state, so LLVM gets `noalias` for free.
+
+**Backends and builds:**
+- LLVM release builds, with optional LTO and PGO.
+- Cranelift (`-Zcodegen-backend`) for fast debug builds.
+- `rustc_codegen_gcc`.
+- The generated Rust is readable and debuggable: names from the source, `#[track_caller]`-free hot paths.
+
+### 3.4 Multithreading
+
+- Partitions come from the CIR dataflow and state graph. Verilator-style mtask contraction with a cost
+  model is the algorithm to beat.
+- Each thread gets disjoint `&mut` slices of state, proven at codegen, plus a static schedule and
+  barrier-free handoff where possible.
+
+### 3.5 Compiler performance (the verilate step)
+
+- Parse and elaborate with slang, a frozen `Design`, and parallel traversal.
+- CIR construction and optimisation run in parallel per Definition. Results are cached by a content
+  hash of (slang syntax tree, parameters, options). `sv-lang-db` can drive incremental re-elaboration.
+
+## 4. What is kept from the current tree
+
+- **Kept as is:**
+  - `carc-util` (diagnostics, file lines, graph library);
+  - `carc-options` (Verilator-compatible CLI);
+  - `carc-front::compile` and `DiagRouter`;
+  - `carc-number` (a 4-state constant engine, useful for constant folding and as an oracle);
+  - `carcilator-rt` (eval loop, `$display` formatting, Verilator-exact RNG, timing executor);
+  - `carcilator-trace` (lane p14);
+  - the regression harness (`xtask regress`), `dump-ref`, and the reference Verilator build.
+- **Frozen as the "reference port":** (lane w1 makes it reachable as `carcilator --reference-port`,
+  while v2 is the default pipeline once it exists)
+  - `carc-ast`, `carc-passes`, `carc-sched`, `carc-emit` and the front end's Verilator-AST builder.
+  - Lane w1 finishes wiring them end to end, which gives a working baseline and regression numbers to
+    beat. They receive no further development.
+  - They are deleted once v2 passes more of `test_regress` than they do. Their branches stay archived.
+
+## 5. Gates
+
+- **Reference semantics: the CIR interpreter.** v1 had a per-pass oracle (Verilator's tree dumps); CIR
+  has no counterpart in Verilator, so v2 brings its own.
+  - `carc-interp` executes unoptimised CIR directly, slowly and obviously correctly, with full IEEE
+    region semantics.
+  - Every optimisation level and every backend must produce identical output to the interpreter on the
+    whole regression corpus (`opt(N) ≡ interp`, `rust(N) ≡ interp`). That makes optimiser bugs local
+    instead of end-to-end debugging sessions.
+  - The interpreter is also the dynamic-scheduler fallback's model and the starting point for the
+    Cranelift JIT.
+- **Correctness:**
+  - Verilator's `test_regress` (tiers S/T/E);
+  - sv-tests;
+  - vj's LRM probe corpus;
+  - differential testing against Verilator, vj (four-state, LRM-exact) and iverilog.
+- **Performance:** RTLMeter, unmodified, per case and per metric:
+  - verilate CPU/memory;
+  - build CPU/elapsed;
+  - execute speed/memory;
+  - clocks must be identical.
+- **Every gate prints match counts and is tested in both directions** (`gates-that-cannot-fail`).
+
+## 6. Open questions to settle in the plan
+
+- **S1 (first task, before building CIR): compile-time spike.**
+  - Generate synthetic Rust of the size and shape of a real large design (OpenTitan/VeeR scale: tens of
+    thousands of signals, hundreds of thousands of operations).
+  - Measure with LLVM `-O2/-O3`, Cranelift, and the reference Verilator's g++ build of a comparable
+    real design, for each crate-granularity option in §3.3. Measure clean and incremental builds.
+  - If rustc loses badly at that size, the backend strategy changes (JIT-first, or C-level emission)
+    before anything else is built.
+
+- CIR node set and process SSA form: write the spec first, then review it against 20 representative
+  `test_regress` designs.
+- Dynamic scheduler fallback: when exactly static scheduling is provably equivalent (the
+  read-before-write and multi-driver rules).
+- Arc extraction vs ESSENT partitioning: benchmark both on RTLMeter designs before committing.
+- JIT backend timing: after the Rust backend beats Verilator, not before.

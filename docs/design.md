@@ -1,3 +1,5 @@
+> **SUPERSEDED (2026-10-25)** by [`design-v2.md`](design-v2.md). v1 was a faithful pass-by-pass Verilator port; the user redirected to a Carcilator-native architecture. Kept for history; the v1 code is frozen as the reference port.
+
 # Carcilator — design
 
 Carcilator is a Verilator-style transpile-then-compile SystemVerilog simulator, written in Rust:

@@ -91,3 +91,12 @@ T13): `Analysis::diagnostics()` returns an empty list if the C call fails rather
   needs `&mut Design` and so cannot run inside the parallel per-definition workers. Request: an
   elaboration-time option that lets slang resolve hierarchical type names (what Verilator does), or a
   `&Design` lookup that does not allocate.
+
+## BR-elab-4: target of an EventTrigger statement (lane v2-elab2)
+
+- `Statement::expr()` is `None` for `StatementKind::EventTrigger` (`-> e;`, `->> e;`), and there is
+  no other accessor for the triggered event (only `is_nonblocking_trigger` and the delay's
+  `timing_control`). CIR has `Op::Trigger`/`Op::NbTrigger`/`Op::Triggered`, so only the target is
+  missing. Blocks about 14 tests (`t_event_*`, `t_timing_*`, `t_wait_*`).
+- Request: return the event expression from `Statement::expr()` for `EventTrigger`, or add
+  `Statement::event_trigger_target()`.

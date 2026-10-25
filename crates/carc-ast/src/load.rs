@@ -775,7 +775,13 @@ impl<'a> Loader<'a> {
             }
             NodeKind::BasicDType => {
                 cur.expect(" kwd=")?;
-                cur.word();
+                // The name word is `typeName()` (integer2state prints as integer);
+                // `kwd=` is the exact keyword.
+                let w = cur.word();
+                match VBasicDTypeKwd::from_ascii(w) {
+                    Some(k) => data_mut!(self.ast, id, BasicDType).keyword = k,
+                    None => return cur.err(&format!("unknown basic type `{w}`")),
+                }
                 if cur.eat(" range=[") {
                     let l = cur.int()? as i32;
                     cur.expect(":")?;
@@ -783,6 +789,22 @@ impl<'a> Loader<'a> {
                     cur.expect("]")?;
                     data_mut!(self.ast, id, BasicDType).nrange = VNumRange::new(l, r);
                 }
+            }
+            NodeKind::CoverInc => {
+                // `-> COVERTOGGLEDECL ...` or `-> %E:UNLINKED` (AstCoverInc::dump)
+                cur.expect(" -> ")?;
+                let declp = if cur.eat("%E:UNLINKED") {
+                    None
+                } else {
+                    Some(self.inline(cur)?)
+                };
+                let dup = cur.eat(" [DUPLICATE]");
+                let d = data_mut!(self.ast, id, CoverInc);
+                d.declp = declp;
+                d.is_duplicate = dup;
+            }
+            NodeKind::CoverToggleDecl | NodeKind::CoverOtherDecl => {
+                self.cover_decl(id, kind, cur)?
             }
             NodeKind::Fork => {
                 cur.expect(" [")?;
@@ -1376,6 +1398,80 @@ impl<'a> Loader<'a> {
                 d.varp = varp;
             }
             _ => {}
+        }
+        Ok(())
+    }
+
+    /// `AstNodeCoverDecl::dump` and its `CoverToggleDecl`/`CoverOtherDecl` tails.
+    fn cover_decl(&mut self, id: NodeId, kind: NodeKind, cur: &mut Cur) -> R<()> {
+        let mut lbin = 0;
+        if cur.eat(" lbin=") {
+            lbin = cur.int()? as i32;
+        }
+        let per_inst = cur.eat(" [PERINST]");
+        let mut page = String::new();
+        if cur.eat(" page=") {
+            page = cur.word().to_string();
+        }
+        let mut hier = String::new();
+        if cur.eat(" hier=") {
+            hier = cur.word().to_string();
+        }
+        let (mut data_declp, mut bin) = (None, 0);
+        if cur.eat(" -> ") {
+            data_declp = Some(self.inline(cur)?);
+        } else if cur.eat(" bin") {
+            bin = cur.int()? as i32;
+        }
+        macro_rules! common {
+            ($d:expr) => {{
+                $d.local_bin_num = lbin;
+                $d.per_instance = per_inst;
+                $d.page = page;
+                $d.hier = hier;
+                $d.data_declp = data_declp;
+                $d.bin_num = bin;
+            }};
+        }
+        if kind == NodeKind::CoverToggleDecl {
+            let range = if cur.eat(" range=[") {
+                let l = cur.int()? as i32;
+                cur.expect(":")?;
+                let r = cur.int()? as i32;
+                cur.expect("]")?;
+                Some(VNumRange::new(l, r))
+            } else {
+                None
+            };
+            let d = data_mut!(self.ast, id, CoverToggleDecl);
+            common!(d);
+            if let Some(r) = range {
+                d.range = r;
+            }
+        } else {
+            let mut strs: [String; 5] = Default::default();
+            for (i, tag) in [" lc=", " fv=", " ff=", " ft=", " fg="]
+                .into_iter()
+                .enumerate()
+            {
+                if cur.eat(tag) {
+                    strs[i] = cur.word().to_string();
+                }
+            }
+            let offset = if cur.eat(" offset=") {
+                cur.int()? as i32
+            } else {
+                0
+            };
+            let [linescov, fsm_var, fsm_from, fsm_to, fsm_tag] = strs;
+            let d = data_mut!(self.ast, id, CoverOtherDecl);
+            common!(d);
+            d.linescov = linescov;
+            d.fsm_var = fsm_var;
+            d.fsm_from = fsm_from;
+            d.fsm_to = fsm_to;
+            d.fsm_tag = fsm_tag;
+            d.offset = offset;
         }
         Ok(())
     }

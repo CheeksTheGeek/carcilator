@@ -13,8 +13,8 @@ pub struct Mk {
 }
 
 impl Mk {
-    /// Find the type table of the netlist `start` is under; without one (detached test
-    /// trees) a private `TypeTable` is created on first use.
+    /// Find the type table of the netlist `start` is under (or, for a detached subtree, of the
+    /// netlist in the arena); without one (detached test trees) a private `TypeTable` is created on first use.
     pub fn new(ast: &Ast, start: NodeId) -> Mk {
         let mut cur = start;
         loop {
@@ -26,7 +26,18 @@ impl Mk {
             }
             match ast.back(cur) {
                 Some(b) => cur = b,
-                None => return Mk { tt: None },
+                // Detached subtree (`constifyEditCpp` on a node not yet linked): C++ uses
+                // `v3Global.rootp()->typeTablep()`, so look the netlist up globally. It is
+                // allocated first, so the scan ends at once.
+                None => {
+                    let tt = ast
+                        .live_nodes()
+                        .find(|&n| ast.kind(n) == NodeKind::Netlist)
+                        .and_then(|n| ast.netlist_data(n).type_tablep);
+                    return Mk {
+                        tt: tt.map(DTypeTable::new),
+                    };
+                }
             }
         }
     }

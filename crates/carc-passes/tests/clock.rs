@@ -45,11 +45,10 @@ fn strict_counts() {
 }
 
 #[test]
-#[ignore = "tree loader (carc-ast load.rs) cannot parse COVERINC -> COVERTOGGLEDECL links"]
 fn cover_toggle() {
     run("nba_basic_cov", false).unwrap();
     let n = strict_count("clock", "nba_basic_cov", &mut ctx(), |ast, root, ctx| {
         carc_passes::v3_clock::clock_all(ast, root, ctx)
     });
-    let _ = n;
+    eprintln!("strict diffs clock/nba_basic_cov: {n}");
 }

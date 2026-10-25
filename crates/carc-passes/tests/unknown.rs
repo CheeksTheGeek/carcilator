@@ -1,7 +1,4 @@
 //! V3Unknown equivalence against reference Verilator 5.053 dumps (`lift_expr` -> `unknown`).
-//! `V3Const::constifyEdit` is embedded in the Sel/ArraySel bounds guards and in `===`/`==?`; the
-//! placeholder V3Const is the identity, so designs whose reference output depends on a folded
-//! condition are `#[ignore = "needs V3Const"]`.
 mod common;
 
 use carc_passes::v3_unknown::unknown_all;

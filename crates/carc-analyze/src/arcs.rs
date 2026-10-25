@@ -7,7 +7,7 @@
 //! in parallel, each with an epoch-stamped visited array so the cost is the cone size, not the
 //! graph size.
 
-use crate::access::AccessSet;
+use crate::access::{AccessBuf, AccessSet};
 use crate::comb::CombGraph;
 use crate::units::{Unit, UnitClass, UnitId};
 use carc_ir::*;
@@ -62,12 +62,15 @@ impl Arcs {
                 }
             }
             cone.sort_unstable();
-            let mut reads = units[uid].reads.union(&units[uid].trigger);
-            let mut produced = AccessSet::new();
+            let mut reads = AccessBuf::default();
+            let mut produced = AccessBuf::default();
+            reads.extend_set(&units[uid].reads);
+            reads.extend_set(&units[uid].trigger);
             for c in &cone {
-                reads = reads.union(&units[*c].reads);
-                produced = produced.union(&units[*c].writes);
+                reads.extend_set(&units[*c].reads);
+                produced.extend_set(&units[*c].writes);
             }
+            let (reads, produced) = (reads.finish(), produced.finish());
             Arc {
                 unit: uid,
                 state: units[uid].writes.clone(),
@@ -77,9 +80,17 @@ impl Arcs {
             }
         };
         let arcs = if parallel && state_units.len() > 64 {
+            // One visited array per chunk, not per rayon split: the array is graph-sized.
+            let chunk = state_units
+                .len()
+                .div_ceil(rayon::current_num_threads() * 4)
+                .max(16);
             state_units
-                .par_iter()
-                .map_init(|| (vec![0u32; total], 0u32), |st, &u| one(st, u))
+                .par_chunks(chunk)
+                .flat_map_iter(|us| {
+                    let mut st = (vec![0u32; total], 0u32);
+                    us.iter().map(|&u| one(&mut st, u)).collect::<Vec<_>>()
+                })
                 .collect()
         } else {
             let mut st = (vec![0u32; total], 0u32);

@@ -124,11 +124,7 @@ impl Mod {
     /// `always_ff @(terms)` with an explicit event expression.
     pub fn ff(&mut self, terms: &[(Edge, VarId)], f: impl FnOnce(&mut BodyBuilder)) -> ProcId {
         let body = self.body(f);
-        self.proc_(
-            ProcKind::AlwaysFF,
-            Sensitivity::Explicit(ev(terms)),
-            body,
-        )
+        self.proc_(ProcKind::AlwaysFF, Sensitivity::Explicit(ev(terms)), body)
     }
     pub fn initial(&mut self, f: impl FnOnce(&mut BodyBuilder)) -> ProcId {
         let body = self.body(f);

@@ -81,7 +81,11 @@ impl SlotTable {
                 var_kind: Some(v.kind.clone()),
             });
         }
-        let rep = d.insts.iter_enumerated().find(|(_, i)| i.def == def).map(|(i, _)| i);
+        let rep = d
+            .insts
+            .iter_enumerated()
+            .find(|(_, i)| i.def == def)
+            .map(|(i, _)| i);
         SlotTable {
             nvars: slots.len(),
             slots,
@@ -209,7 +213,7 @@ impl SlotTable {
         &mut self,
         d: &Design,
         layout: &Layout,
-        def: DefId,
+        _def: DefId,
         path: &HierPath,
         v: VarId,
         depth: u32,
@@ -222,10 +226,11 @@ impl SlotTable {
             if depth < 8 {
                 let ti = &d.insts[t];
                 for pb in &ti.ports {
-                    if let PortBinding::Alias { port, target: tgt } = pb {
-                        if *port == v && ti.parent == self.rep {
-                            return self.canon_hier(d, layout, def, &tgt.path, tgt.var, depth + 1);
-                        }
+                    if let PortBinding::Alias { port, target: tgt } = pb
+                        && *port == v
+                        && ti.parent == self.rep
+                    {
+                        return self.canon_hier(d, layout, _def, &tgt.path, tgt.var, depth + 1);
                     }
                 }
             }
@@ -262,12 +267,16 @@ impl SlotTable {
     pub fn name(&self, d: &Design, def: DefId, s: SlotId) -> String {
         match &self.slots[s].kind {
             SlotKind::Var(v) => d.defs[def].vars[*v].name.to_string(),
-            SlotKind::Hier { inst: Some(i), var, .. } => {
+            SlotKind::Hier {
+                inst: Some(i), var, ..
+            } => {
                 let inst = &d.insts[*i];
                 format!("{}.{}", inst.name, d.defs[inst.def].vars[*var].name)
             }
             SlotKind::Hier { path, var, .. } => format!("{path:?}.{var}"),
-            SlotKind::Pkg(p, v) => format!("{}::{}", d.packages[*p].name, d.packages[*p].vars[*v].name),
+            SlotKind::Pkg(p, v) => {
+                format!("{}::{}", d.packages[*p].name, d.packages[*p].vars[*v].name)
+            }
             SlotKind::Heap => "<heap>".to_string(),
         }
     }

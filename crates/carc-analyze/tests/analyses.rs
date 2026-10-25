@@ -54,10 +54,7 @@ fn dynamic_select_widens_to_hull_and_is_inexact() {
     let (d, def) = m.finish();
     let da = analyze(&d, def);
     let u = &da.units[unit(&da, p)];
-    assert_eq!(
-        names(&da, &d, &u.reads),
-        vec![n("a", 0, 16), n("i", 0, 4)]
-    );
+    assert_eq!(names(&da, &d, &u.reads), vec![n("a", 0, 16), n("i", 0, 4)]);
     assert!(u.reads.iter().any(|a| !a.exact));
 }
 
@@ -209,7 +206,10 @@ fn always_comb_vs_at_star_written_and_read_variable() {
     assert!(da.comb.cycles.is_empty());
     let (d, da, p) = build(true);
     let u = &da.units[unit(&da, p)];
-    assert_eq!(names(&da, &d, &u.trigger), vec![n("a", 0, 8), n("tmp", 0, 8)]);
+    assert_eq!(
+        names(&da, &d, &u.trigger),
+        vec![n("a", 0, 8), n("tmp", 0, 8)]
+    );
     assert!(da.comb.cycles.is_empty(), "own writes never form a loop");
     assert_eq!(u.class, UnitClass::Comb);
 }
@@ -227,7 +227,10 @@ fn slice_assign(
     m.cont(|bb| {
         let k = bb.uint(32, lsb);
         let x = rd(bb, src, ty);
-        bb.assign(BodyBuilder::slice(Place::Var(target), k, width, SliceDir::Up), x);
+        bb.assign(
+            BodyBuilder::slice(Place::Var(target), k, width, SliceDir::Up),
+            x,
+        );
     })
 }
 
@@ -241,7 +244,11 @@ fn disjoint_bit_ranges_are_not_multi_driven() {
     slice_assign(&mut m, a, 4, 4, y, tx);
     let (d, def) = m.finish();
     let da = analyze(&d, def);
-    assert!(da.drivers.conflicts.is_empty(), "{:?}", da.drivers.conflicts);
+    assert!(
+        da.drivers.conflicts.is_empty(),
+        "{:?}",
+        da.drivers.conflicts
+    );
     assert_eq!(da.drivers.illegal().count(), 0);
 }
 
@@ -306,7 +313,10 @@ fn net_multi_driver_is_legal_variable_is_not() {
     k.sort_by_key(|k| format!("{k:?}"));
     assert_eq!(
         k,
-        vec![ConflictKind::ContAssignOnVariable, ConflictKind::NetResolved]
+        vec![
+            ConflictKind::ContAssignOnVariable,
+            ConflictKind::NetResolved
+        ]
     );
     assert_eq!(da.drivers.illegal().count(), 1);
 }
@@ -440,8 +450,14 @@ fn async_reset_is_not_a_clock() {
     assert_eq!(da.domains.domains.len(), 1);
     assert_eq!(da.domains.domains[0].clocks.len(), 1);
     assert_eq!(da.domains.domains[0].resets.len(), 1);
-    assert_eq!(names(&da, &d, &da.domains.domains[0].clocks[0].1), vec![n("clk", 0, 1)]);
-    assert_eq!(names(&da, &d, &da.domains.domains[0].resets[0].1), vec![n("rst_n", 0, 1)]);
+    assert_eq!(
+        names(&da, &d, &da.domains.domains[0].clocks[0].1),
+        vec![n("clk", 0, 1)]
+    );
+    assert_eq!(
+        names(&da, &d, &da.domains.domains[0].resets[0].1),
+        vec![n("rst_n", 0, 1)]
+    );
 }
 
 #[test]
@@ -530,9 +546,18 @@ fn comb_chain_levels_and_topo() {
     let (d, def) = m.finish();
     let da = analyze(&d, def);
     assert!(da.comb.cycles.is_empty());
-    let lv: Vec<u32> = ps.iter().map(|p| da.comb.level[unit(&da, *p).index()]).collect();
+    let lv: Vec<u32> = ps
+        .iter()
+        .map(|p| da.comb.level[unit(&da, *p).index()])
+        .collect();
     assert_eq!(lv, vec![3, 2, 1, 0]);
-    let pos = |p: ProcId| da.comb.topo.iter().position(|u| *u == unit(&da, p)).unwrap();
+    let pos = |p: ProcId| {
+        da.comb
+            .topo
+            .iter()
+            .position(|u| *u == unit(&da, p))
+            .unwrap()
+    };
     assert!(pos(ps[3]) < pos(ps[2]) && pos(ps[2]) < pos(ps[1]) && pos(ps[1]) < pos(ps[0]));
     assert_eq!(da.comb.topo.len(), 4);
 }
@@ -720,8 +745,14 @@ fn hier(child_writes_input: bool) -> (Design, DefId, DefId) {
         parent: Some(ti),
         children: vec![],
         ports: vec![
-            PortBinding::Connect { port: li, conn: c_in },
-            PortBinding::Connect { port: lo, conn: c_out },
+            PortBinding::Connect {
+                port: li,
+                conn: c_in,
+            },
+            PortBinding::Connect {
+                port: lo,
+                conn: c_out,
+            },
         ],
         loc: SrcLoc::NONE,
     });
@@ -737,8 +768,16 @@ fn port_connections_are_units_of_the_parent() {
     let a = analyze_design(&d, AnalysisOptions::default());
     let t = &a.defs[top];
     assert_eq!(t.units.len(), 2);
-    assert!(t.units.iter().all(|u| matches!(u.origin, UnitOrigin::Conn { .. })));
-    assert!(t.units.iter().all(|u| u.class == UnitClass::Comb || u.class.is_comb_like()));
+    assert!(
+        t.units
+            .iter()
+            .all(|u| matches!(u.origin, UnitOrigin::Conn { .. }))
+    );
+    assert!(
+        t.units
+            .iter()
+            .all(|u| u.class == UnitClass::Comb || u.class.is_comb_like())
+    );
     let writes: Vec<_> = t
         .units
         .iter()
@@ -860,7 +899,10 @@ fn activity_partitions_are_acyclic_and_complete() {
     }
     // the clocked unit is in its own clocked partition
     let cp = plan.unit_part[&unit(da, ff)];
-    assert!(matches!(plan.partitions[cp].kind, activity::PartKind::Clocked(_)));
+    assert!(matches!(
+        plan.partitions[cp].kind,
+        activity::PartKind::Clocked(_)
+    ));
     // with an unlimited cap, each chain collapses (single-parent) so far fewer partitions than units
     let comb_parts = plan
         .partitions
@@ -942,7 +984,12 @@ fn alias_port_reads_canonicalise_to_parent_storage() {
         loc: SrcLoc::NONE,
     };
     let mut leaf = Definition::new("leaf", DefKind::Module);
-    let lp = leaf.vars.push(mk("p", VarKind::Port { dir: PortDir::Inout }));
+    let lp = leaf.vars.push(mk(
+        "p",
+        VarKind::Port {
+            dir: PortDir::Inout,
+        },
+    ));
     let leaf_id = d.defs.push(leaf);
     let mut top = Definition::new("top", DefKind::Module);
     let st = VarKind::Variable {

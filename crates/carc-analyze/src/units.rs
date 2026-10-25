@@ -3,7 +3,7 @@
 
 use crate::access::AccessSet;
 use crate::footprint::{
-    event_watches, scan_body, value_cone_reads, Env, Flags, Footprint, Summaries, Watch,
+    Env, Flags, Footprint, Summaries, Watch, event_watches, scan_body, value_cone_reads,
 };
 use crate::slots::Ctx;
 use carc_ir::*;
@@ -114,7 +114,10 @@ fn classify_event(ws: &[Watch]) -> UnitClass {
     if ws.is_empty() || ws.iter().any(|w| w.edge == Edge::Event) {
         return UnitClass::Timed;
     }
-    let edges = ws.iter().filter(|w| matches!(w.edge, Edge::Pos | Edge::Neg)).count();
+    let edges = ws
+        .iter()
+        .filter(|w| matches!(w.edge, Edge::Pos | Edge::Neg))
+        .count();
     if edges == ws.len() {
         UnitClass::Clocked
     } else if edges == 0 {
@@ -134,7 +137,11 @@ fn entry_wait(body: &Body) -> Option<(&EventExpr, BlockId)> {
     let Terminator::Wait { event, resume } = &b.term else {
         return None;
     };
-    let suspending = body.blocks.iter().filter(|x| x.term.is_suspending()).count();
+    let suspending = body
+        .blocks
+        .iter()
+        .filter(|x| x.term.is_suspending())
+        .count();
     (suspending == 1).then_some((event, *resume))
 }
 
@@ -185,7 +192,16 @@ pub fn analyze_proc(env: Env<'_>, sums: &Summaries, p: &Process, id: ProcId) -> 
 /// Analyse a port-connection body of this Definition.
 pub fn analyze_conn(env: Env<'_>, sums: &Summaries, origin: UnitOrigin, body: &Body) -> Unit {
     let fp = scan_body(env, Ctx::Def, body, sums);
-    finish_unit(env, origin, None, UnitClass::Comb, SrcLoc::NONE, fp, vec![], None)
+    finish_unit(
+        env,
+        origin,
+        None,
+        UnitClass::Comb,
+        SrcLoc::NONE,
+        fp,
+        vec![],
+        None,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -254,10 +270,10 @@ pub fn first_branch_reads(env: Env<'_>, sums: &Summaries, body: &Body) -> Access
         match &b.term {
             Terminator::Jump(n) => cur = *n,
             Terminator::Branch { cond, .. } => {
-                return value_cone_reads(env, Ctx::Def, body, *cond, sums)
+                return value_cone_reads(env, Ctx::Def, body, *cond, sums);
             }
             Terminator::Switch { value, .. } => {
-                return value_cone_reads(env, Ctx::Def, body, *value, sums)
+                return value_cone_reads(env, Ctx::Def, body, *value, sums);
             }
             _ => break,
         }

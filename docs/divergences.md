@@ -35,3 +35,15 @@
 | `ACCEPTED_ERRORS` (routing_table.rs) | accepts the construct | slang error dropped | reference accepts, found by --frontend-only false-reject triage; DPI return type, DPI signature and UDP port order are NOT dropped because Verilator rejects them |
 | slang analysis crash | n/a | silent (Info under `-Wall`), not fatal | a slang defect must not fail a design Verilator accepts |
 | `lint_off -file/-lines/-match` | scoped | ignored (warning stays on) | scope forms not modelled |
+
+## Design analyses (carc-analyze)
+
+| Area | Verilator | Carcilator | Why |
+|---|---|---|---|
+| Combinational loops (V3SchedAcyclic.cpp:100-330) | splits the offending variable into per-element pieces (`removeNonCyclic`, `gatherSCCCandidates`) and reports UNOPTFLAT for what remains | keeps the strongly connected component and reports it with one shortest cycle path and split candidates (narrowest signal first); the scheduler settles it by iteration | no variable splitting in CIR; the loop report and its candidates carry the same information |
+| Granularity | whole variable (UNOPTFLAT on `v[3:0] = v[7:4]`) | constant bit ranges and elements; dynamic selects use the longest static prefix (LRM 11.5.3) and are marked inexact | fewer false loops and false multi-driver reports |
+| Own writes (V3SchedAcyclic.cpp:130-150) | reads of a variable written by the same logic are ignored | ignored only for procedural comb logic (`always_comb`, `always_latch`, `@*`); a continuous assignment reading its own target is a loop | a continuous assignment has no ordering inside it |
+| `@*` (LRM 9.4.2.2) | unverified whether treated like `always_comb` | classified Comb; trigger set = identifiers read in the statement including ones it writes, without function internals; `always_comb` uses the 9.2.2.2.1 set (function reads included, own writes excluded) | LRM text; Verilator behaviour for the difference not checked against the reference binary |
+| Multi-driver legality | MULTIDRIVEN heuristics per variable | per bit range: nets resolve (legal), several continuous drivers of a variable, continuous plus procedural, and `always_ff`/`always_comb`/`always_latch` sharing (LRM 6.5, 9.2.2) are illegal; `initial`-only extra writers are separate (`SingleWriterVsInitial`) | LRM; a conflict reports the hull of transitively overlapping drivers |
+| Hierarchy | whole design flattened before ordering | analysed per Definition; hierarchical places resolve against the first instance of the Definition; cross-Definition combinational loops, `Callee::Hier` and `Callee::Method` calls are not followed (flagged `incomplete`/opaque) | per-Definition compilation is the design goal; the cross-instance checks belong to a later whole-design pass |
+| Clock/reset roles | by sensitivity list order and AstSenTree equality | an edge term that overlaps what the first branch tests after wake-up is an asynchronous reset; domain = set of the remaining terms | CIR has no AstSenItem order |

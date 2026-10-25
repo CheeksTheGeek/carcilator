@@ -10,7 +10,7 @@
 use crate::access::AccessSet;
 use crate::drivers::Drivers;
 use crate::footprint::{Env, Summaries};
-use crate::units::{first_branch_reads, EdgeRef, Unit, UnitClass, UnitId, UnitOrigin};
+use crate::units::{EdgeRef, Unit, UnitClass, UnitId, UnitOrigin, first_branch_reads};
 use carc_ir::*;
 use std::collections::HashMap;
 
@@ -66,7 +66,12 @@ fn edge_code(e: Edge) -> u8 {
 
 impl Domains {
     /// Fill the role fields of the units and group them.
-    pub fn build(env: Env<'_>, sums: &Summaries, units: &mut IndexVec<UnitId, Unit>, drivers: &Drivers) -> Self {
+    pub fn build(
+        env: Env<'_>,
+        sums: &Summaries,
+        units: &mut IndexVec<UnitId, Unit>,
+        drivers: &Drivers,
+    ) -> Self {
         let mut out = Domains::default();
         let mut by_key: HashMap<Vec<TermKey>, usize> = HashMap::new();
         let mut sigs: HashMap<AccessSet, usize> = HashMap::new();
@@ -126,7 +131,10 @@ impl Domains {
             key.dedup();
             let di = *by_key.entry(key.clone()).or_insert_with(|| {
                 out.domains.push(ClockDomain {
-                    clocks: key.iter().map(|(e, a)| (code_edge(*e), a.clone())).collect(),
+                    clocks: key
+                        .iter()
+                        .map(|(e, a)| (code_edge(*e), a.clone()))
+                        .collect(),
                     units: vec![],
                     resets: vec![],
                 });

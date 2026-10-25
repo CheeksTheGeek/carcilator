@@ -14,7 +14,7 @@
 //! bit ranges instead of whole variables.
 
 use crate::access::{Access, AccessBuf, AccessSet, SlotId};
-use crate::graph::{tarjan, Csr, Scc};
+use crate::graph::{Csr, Scc, tarjan};
 use crate::units::{Unit, UnitClass, UnitId};
 use carc_ir::*;
 use std::collections::VecDeque;

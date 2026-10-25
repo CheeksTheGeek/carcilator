@@ -175,7 +175,12 @@ impl Drivers {
     }
 }
 
-fn classify(units: &IndexVec<UnitId, Unit>, slots: &SlotTable, slot: SlotId, us: &[UnitId]) -> ConflictKind {
+fn classify(
+    units: &IndexVec<UnitId, Unit>,
+    slots: &SlotTable,
+    slot: SlotId,
+    us: &[UnitId],
+) -> ConflictKind {
     let cont = us.iter().filter(|u| is_cont(&units[**u])).count();
     let proc_ = us.len() - cont;
     if cont >= 1 && proc_ >= 1 {

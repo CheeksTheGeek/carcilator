@@ -119,7 +119,9 @@ pub struct Footprint {
 impl Footprint {
     /// All reads including callee internals.
     pub fn reads_all(&self) -> AccessSet {
-        self.reads_direct.union(&self.reads_fn).union(&self.reads_task)
+        self.reads_direct
+            .union(&self.reads_fn)
+            .union(&self.reads_task)
     }
     /// All procedural writes (blocking and non-blocking, not force).
     pub fn writes_all(&self) -> AccessSet {
@@ -418,13 +420,11 @@ impl<'a> Scan<'a> {
         let lay = self.env.layout;
         let LTy::Ty(t) = l.ty else {
             return match (l.ty, c) {
-                (LTy::Raw, Some(i)) if l.exact => {
-                    (i >= 0 && (i as u64) < l.size).then(|| Loc {
-                        lo: l.lo + i as u64,
-                        size: 1,
-                        ..l
-                    })
-                }
+                (LTy::Raw, Some(i)) if l.exact => (i >= 0 && (i as u64) < l.size).then(|| Loc {
+                    lo: l.lo + i as u64,
+                    size: 1,
+                    ..l
+                }),
                 (LTy::Raw, None) => Some(Self::hull(l)),
                 _ => Some(Self::hull(l)),
             };
@@ -585,7 +585,9 @@ fn timing_needed(body: &Body) -> Vec<bool> {
         }
     }
     while let Some(v) = work.pop() {
-        body.values[v].op.operands(&mut |o| mark(o, &mut need, &mut work));
+        body.values[v]
+            .op
+            .operands(&mut |o| mark(o, &mut need, &mut work));
     }
     need
 }
@@ -593,11 +595,7 @@ fn timing_needed(body: &Body) -> Vec<bool> {
 /// Scan `body` and accumulate its footprint. `sums` resolves callee summaries (pass an empty one
 /// while computing the summaries themselves).
 pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footprint {
-    let sc = Scan {
-        env,
-        ctx,
-        body,
-    };
+    let sc = Scan { env, ctx, body };
     let mut bufs = Bufs::default();
     let mut fp = Footprint {
         cost: body.values.len() as u32,
@@ -608,7 +606,11 @@ pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footp
         .blocks
         .iter()
         .any(|b| matches!(b.term, Terminator::Delay { .. } | Terminator::Wait { .. }));
-    let need = if timing { timing_needed(body) } else { Vec::new() };
+    let need = if timing {
+        timing_needed(body)
+    } else {
+        Vec::new()
+    };
 
     for (id, vd) in body.values.iter_enumerated() {
         match &vd.op {
@@ -632,7 +634,12 @@ pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footp
             Op::Agg { op, target, .. } => {
                 let mutator = !matches!(
                     op,
-                    AggOp::Size | AggOp::Exists | AggOp::FirstKey | AggOp::LastKey | AggOp::NextKey | AggOp::PrevKey
+                    AggOp::Size
+                        | AggOp::Exists
+                        | AggOp::FirstKey
+                        | AggOp::LastKey
+                        | AggOp::NextKey
+                        | AggOp::PrevKey
                 );
                 sc.place_into(target, &mut bufs.reads_direct);
                 sc.place_into(target, &mut bufs.reads_trig);
@@ -642,7 +649,14 @@ pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footp
             }
             Op::Trigger(p) | Op::NbTrigger(p) => {
                 let nb = matches!(vd.op, Op::NbTrigger(_));
-                sc.place_into(p, if nb { &mut bufs.writes_n } else { &mut bufs.writes_b });
+                sc.place_into(
+                    p,
+                    if nb {
+                        &mut bufs.writes_n
+                    } else {
+                        &mut bufs.writes_b
+                    },
+                );
             }
             Op::Triggered(p) => {
                 sc.place_into(p, &mut bufs.reads_direct);
@@ -659,7 +673,12 @@ pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footp
                 }
                 if matches!(
                     f,
-                    SysFn::Finish { .. } | SysFn::Stop { .. } | SysFn::Severity { sev: Severity::Fatal, .. }
+                    SysFn::Finish { .. }
+                        | SysFn::Stop { .. }
+                        | SysFn::Severity {
+                            sev: Severity::Fatal,
+                            ..
+                        }
                 ) {
                     fp.flags.finishes = true;
                 }
@@ -695,7 +714,10 @@ pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footp
                 }
                 if let Some(k) = key {
                     let is_fn = sum.map_or_else(
-                        || env.func(k).is_some_and(|(f, _)| f.kind == FuncKind::Function),
+                        || {
+                            env.func(k)
+                                .is_some_and(|(f, _)| f.kind == FuncKind::Function)
+                        },
                         |s| s.is_function,
                     );
                     fp.calls.push((k, is_fn));
@@ -716,7 +738,11 @@ pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footp
                     if let Arg::Place(p) = a {
                         let dir = sum
                             .and_then(|s| s.dirs.get(i).copied())
-                            .or(if key.is_some() { None } else { Some(ArgDir::Inout) })
+                            .or(if key.is_some() {
+                                None
+                            } else {
+                                Some(ArgDir::Inout)
+                            })
                             .unwrap_or(ArgDir::Input);
                         let rd = !matches!(dir, ArgDir::Output);
                         let wr = !matches!(dir, ArgDir::Input);
@@ -738,9 +764,9 @@ pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footp
             Terminator::Wait { event, .. } => {
                 for t in &event.terms {
                     let acc = sc.place_set(&t.place);
-                    let iff_reads = t.iff.map_or_else(AccessSet::new, |ib| {
-                        scan_aux(env, ctx, ib, sums)
-                    });
+                    let iff_reads = t
+                        .iff
+                        .map_or_else(AccessSet::new, |ib| scan_aux(env, ctx, ib, sums));
                     fp.watches.push(Watch {
                         edge: t.edge,
                         acc,
@@ -797,7 +823,9 @@ pub fn discover_funcs(env: Env<'_>, roots: &[(&Body, Ctx)]) -> Vec<FKey> {
         if seen.insert(k, ()).is_some() {
             continue;
         }
-        let Some((_, body)) = env.func(k) else { continue };
+        let Some((_, body)) = env.func(k) else {
+            continue;
+        };
         order.push(k);
         callees(env, body, k.0, &mut work);
     }
@@ -810,7 +838,9 @@ pub fn solve_summaries(env: Env<'_>, order: &[FKey]) -> Summaries {
     let mut direct: Vec<(FKey, Footprint, Vec<ArgDir>, bool)> = Vec::new();
     let empty = Summaries::default();
     for &k in order {
-        let Some((f, body)) = env.func(k) else { continue };
+        let Some((f, body)) = env.func(k) else {
+            continue;
+        };
         let fp = scan_body(env, k.0, body, &empty);
         let dirs: Vec<ArgDir> = body
             .params
@@ -873,12 +903,14 @@ pub fn solve_summaries(env: Env<'_>, order: &[FKey]) -> Summaries {
 
 /// Resolve the terms of an explicit event control (`Sensitivity::Explicit`, or the `Wait` at the
 /// head of an `always`) to storage. Constants of `body` are used to fold index values.
-pub fn event_watches(env: Env<'_>, ctx: Ctx, body: &Body, ev: &EventExpr, sums: &Summaries) -> Vec<Watch> {
-    let sc = Scan {
-        env,
-        ctx,
-        body,
-    };
+pub fn event_watches(
+    env: Env<'_>,
+    ctx: Ctx,
+    body: &Body,
+    ev: &EventExpr,
+    sums: &Summaries,
+) -> Vec<Watch> {
+    let sc = Scan { env, ctx, body };
     ev.terms
         .iter()
         .map(|t| Watch {
@@ -892,12 +924,14 @@ pub fn event_watches(env: Env<'_>, ctx: Ctx, body: &Body, ev: &EventExpr, sums: 
 }
 
 /// Footprint of the reads of the value `v` (its operand cone): which storage decides it.
-pub fn value_cone_reads(env: Env<'_>, ctx: Ctx, body: &Body, v: ValueId, _sums: &Summaries) -> AccessSet {
-    let sc = Scan {
-        env,
-        ctx,
-        body,
-    };
+pub fn value_cone_reads(
+    env: Env<'_>,
+    ctx: Ctx,
+    body: &Body,
+    v: ValueId,
+    _sums: &Summaries,
+) -> AccessSet {
+    let sc = Scan { env, ctx, body };
     let mut seen = vec![false; body.values.len()];
     let mut work = vec![v];
     let mut buf = AccessBuf::default();

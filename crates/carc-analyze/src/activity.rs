@@ -12,10 +12,10 @@
 //! All merges respect a cost cap. Clocked units are grouped per clock domain. The result is
 //! verified acyclic; on failure the grouping falls back to one partition per component.
 
-use crate::access::AccessSet;
-use crate::comb::{consumed, CombGraph};
+use crate::access::{AccessBuf, AccessSet};
+use crate::comb::{CombGraph, consumed};
 use crate::domains::Domains;
-use crate::graph::{tarjan, Csr};
+use crate::graph::{Csr, tarjan};
 use crate::units::{Unit, UnitClass, UnitId};
 use carc_ir::*;
 use std::collections::HashMap;
@@ -207,7 +207,7 @@ impl ActivityPlan {
             }
             let mut rep_of_part: Vec<u32> = vec![0; nparts];
             for &c in &order {
-                rep_of_part[part_of[&uf.find(c as u32)] as usize] = uf.find(c as u32);
+                rep_of_part[part_of[uf.find(c as u32) as usize] as usize] = uf.find(c as u32);
             }
             for p in 0..nparts {
                 if used[p] || pcost[rep_of_part[p] as usize] >= opts.min_cost {
@@ -249,17 +249,21 @@ impl ActivityPlan {
             plan.fell_back = true;
             let mut uf2 = Uf((0..ncomp as u32).collect());
             let _ = &mut uf2;
-            let mut m = HashMap::new();
-            let mut k = 0u32;
-            for &c in &order {
-                m.insert(c as u32, k);
-                k += 1;
+            let mut m = vec![u32::MAX; ncomp];
+            for (k, &c) in order.iter().enumerate() {
+                m[c] = k as u32;
             }
             let pp: Vec<Vec<u32>> = order
                 .iter()
-                .map(|&c| preds[c].iter().filter_map(|p| m.get(p).copied()).collect())
+                .map(|&c| {
+                    preds[c]
+                        .iter()
+                        .filter(|&&p| m[p as usize] != u32::MAX)
+                        .map(|&p| m[p as usize])
+                        .collect()
+                })
                 .collect();
-            (m, k as usize, pp)
+            (m, order.len(), pp)
         };
         // Topological order of partitions by level, then index.
         let lvl = Self::levels(nparts, &ppreds);
@@ -281,7 +285,7 @@ impl ActivityPlan {
             .collect();
         let rep_to_part = |uf: &mut Uf, c: u32| -> usize {
             let key = if plan.fell_back { c } else { uf.find(c) };
-            newid[part_of[&key] as usize]
+            newid[part_of[key as usize] as usize]
         };
         for &u in &g.topo {
             let c = g.scc.comp[u.index()];
@@ -311,16 +315,21 @@ impl ActivityPlan {
         }
         // `parts` was filtered in index order, which matches `keep` order.
         for p in &mut parts {
-            p.preds = p.preds.iter().filter_map(|x| remap.get(x).copied()).collect();
+            p.preds = p
+                .preds
+                .iter()
+                .filter_map(|x| remap.get(x).copied())
+                .collect();
         }
         for p in &mut parts {
-            let mut ins = AccessSet::new();
-            let mut outs = AccessSet::new();
+            let mut ins = AccessBuf::default();
+            let mut outs = AccessBuf::default();
             for &u in &p.units {
-                ins = ins.union(&consumed(&units[u]));
-                outs = outs.union(&units[u].writes);
+                ins.extend_set(&consumed(&units[u]));
+                outs.extend_set(&units[u].writes);
             }
-            p.inputs = ins.subtract(&outs);
+            let outs = outs.finish();
+            p.inputs = ins.finish().subtract(&outs);
             p.outputs = outs;
         }
         // Clocked groups, one per domain.
@@ -333,11 +342,14 @@ impl ActivityPlan {
                 outputs: AccessSet::new(),
                 preds: Vec::new(),
             };
+            let (mut ins, mut outs) = (AccessBuf::default(), AccessBuf::default());
             for &u in &p.units {
                 p.cost += u64::from(units[u].cost);
-                p.inputs = p.inputs.union(&units[u].reads);
-                p.outputs = p.outputs.union(&units[u].writes);
+                ins.extend_set(&units[u].reads);
+                outs.extend_set(&units[u].writes);
             }
+            p.inputs = ins.finish();
+            p.outputs = outs.finish();
             let id = parts.len();
             for &u in &p.units {
                 if units[u].class == UnitClass::Hybrid || units[u].class.is_edge() {
@@ -356,18 +368,21 @@ impl ActivityPlan {
         uf: &mut Uf,
         order: &[usize],
         preds: &[Vec<u32>],
-    ) -> (HashMap<u32, u32>, usize, Vec<Vec<u32>>) {
-        let mut part_of: HashMap<u32, u32> = HashMap::new();
+    ) -> (Vec<u32>, usize, Vec<Vec<u32>>) {
+        let mut part_of: Vec<u32> = vec![u32::MAX; preds.len()];
+        let mut count = 0u32;
         for &c in order {
-            let r = uf.find(c as u32);
-            let k = part_of.len() as u32;
-            part_of.entry(r).or_insert(k);
+            let r = uf.find(c as u32) as usize;
+            if part_of[r] == u32::MAX {
+                part_of[r] = count;
+                count += 1;
+            }
         }
-        let mut pp: Vec<Vec<u32>> = vec![Vec::new(); part_of.len()];
+        let mut pp: Vec<Vec<u32>> = vec![Vec::new(); count as usize];
         for &c in order {
-            let me = part_of[&uf.find(c as u32)];
+            let me = part_of[uf.find(c as u32) as usize];
             for &p in &preds[c] {
-                let pr = part_of[&uf.find(p)];
+                let pr = part_of[uf.find(p) as usize];
                 if pr != me {
                     pp[me as usize].push(pr);
                 }

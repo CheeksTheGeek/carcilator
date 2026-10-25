@@ -6,10 +6,10 @@ use crate::arcs::Arcs;
 use crate::comb::CombGraph;
 use crate::domains::Domains;
 use crate::drivers::Drivers;
-use crate::footprint::{discover_funcs, for_each_place, solve_summaries, Env, Summaries};
+use crate::footprint::{Env, Summaries, discover_funcs, for_each_place, solve_summaries};
 use crate::layout::Layout;
 use crate::slots::{Ctx, SlotTable};
-use crate::units::{analyze_conn, analyze_proc, Unit, UnitId, UnitOrigin};
+use crate::units::{Unit, UnitId, UnitOrigin, analyze_conn, analyze_proc};
 use carc_ir::*;
 use rayon::prelude::*;
 use std::collections::HashSet;
@@ -90,9 +90,13 @@ pub fn analyze_design(d: &Design, opts: AnalysisOptions) -> Analysis {
     let layout = Layout::new(&d.types);
     let ids: Vec<DefId> = d.defs.indices().collect();
     let results: Vec<DefAnalysis> = if opts.parallel {
-        ids.par_iter().map(|&id| analyze_def(d, &layout, id, opts)).collect()
+        ids.par_iter()
+            .map(|&id| analyze_def(d, &layout, id, opts))
+            .collect()
     } else {
-        ids.iter().map(|&id| analyze_def(d, &layout, id, opts)).collect()
+        ids.iter()
+            .map(|&id| analyze_def(d, &layout, id, opts))
+            .collect()
     };
     let mut defs = IndexVec::new();
     for r in results {
@@ -156,7 +160,9 @@ pub fn analyze_def(d: &Design, layout: &Layout, def: DefId, opts: AnalysisOption
         if let Ctx::Pkg(pk) = k.0 {
             let pkg = &d.packages[pk];
             if let Some(body) = pkg.funcs.get(k.1).and_then(|f| pkg.bodies.get(f.body)) {
-                for_each_place(body, &mut |p| slots.intern_root(d, layout, def, Ctx::Pkg(pk), p));
+                for_each_place(body, &mut |p| {
+                    slots.intern_root(d, layout, def, Ctx::Pkg(pk), p)
+                });
             }
         }
     }
@@ -174,10 +180,10 @@ pub fn analyze_def(d: &Design, layout: &Layout, def: DefId, opts: AnalysisOption
     for inst in d.insts.iter().filter(|i| i.def == def) {
         for &c in &inst.children {
             for pb in &d.insts[c].ports {
-                if let PortBinding::Connect { port, conn } = pb {
-                    if seen_conn.insert(*conn) {
-                        conns.push((*conn, c, *port));
-                    }
+                if let PortBinding::Connect { port, conn } = pb
+                    && seen_conn.insert(*conn)
+                {
+                    conns.push((*conn, c, *port));
                 }
             }
         }

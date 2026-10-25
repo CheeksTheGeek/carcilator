@@ -1,0 +1,50 @@
+# Enum tables, struct/union/packed-array scopes, parameters, supply/tri kinds, odd literals (FST attributes).
+timeunit 1ns
+timeres 1ps
+codes 13
+enum 1 state_t 2 3 IDLE 00 RUN 01 DONE 10
+enum 2 esc_t 0 2 a\tb 1 q"? 0
+push top module 0 0
+decl 1 st bus 1 0 -1 var none logic 1
+decl 2 e2 bus 0 0 -1 var none logic 2
+decl 3 p bus 7 0 -1 parameter none int 0
+decl 4 s0 bit 0 0 -1 supply0 none logic 0
+decl 5 s1 bit 0 0 -1 supply1 none logic 0
+decl 6 t bit 0 0 -1 tri none logic 0
+decl 7 tr bit 0 0 -1 trireg none logic 0
+push un union_packed 7 0
+decl 8 x bus 7 0 -1 var none logic 0
+decl 9 y bus 3 0 -1 var none logic 0
+pop
+push pk array_packed 3 0
+decl 10 - bus 3 0 3 var none logic 0
+decl 11 - bus 3 0 2 var none logic 0
+pop
+push ifc interface 0 0
+decl 12 d double 63 0 -1 parameter none double 0
+pop
+pop
+dump 0
+v 1 1
+v 2 5
+v 3 2a
+v 4 1
+v 5 1
+v 6 0
+v 7 1
+v 8 f0
+v 9 a
+v 10 3
+v 11 c
+d 12 3ff0000000000000
+dump 100
+v 1 2
+v 8 0f
+flush
+dump 200
+v 2 7
+v 10 9
+d 12 7ff8000000000001
+dump 300
+v 1 0
+close

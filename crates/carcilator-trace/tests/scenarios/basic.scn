@@ -1,0 +1,65 @@
+# Hand-written scenario: every declaration form, shared by the C++ oracle driver and the Rust tests.
+timeunit 1ns
+timeres 1ps
+codes 22
+push top module 0 0
+decl 1 clk bit 0 0 -1 wire input logic 0
+decl 2 rst bit 0 0 -1 var input bit 0
+decl 3 b8 bus 7 0 -1 wire output logic 0
+decl 4 s16 bus 15 0 -1 var none shortint 0
+decl 5 i32 bus 31 0 -1 var none int 0
+decl 6 one bus 0 0 -1 var none logic 0
+decl 7 q quad 63 0 -1 var none longint 0
+decl 9 w65 wide 64 0 -1 var none logic 0
+decl 12 w128 wide 127 0 -1 wire inout logic 0
+decl 16 r double 63 0 -1 var none double 0
+decl 18 ev event 0 0 -1 var none event 0
+push mem array_unpacked 0 1
+decl 19 - bus 7 0 0 var none byte 0
+decl 20 - bus 7 0 1 var none byte 0
+pop
+push st struct_packed 3 0
+decl 21 a bus 2 0 -1 var none logic 0
+decl 22 b bit 0 0 -1 var none logic 0
+pop
+push sub module 0 0
+decl 3 alias8 bus 7 0 -1 wire output logic 0
+pop
+pop
+dump 0
+v 1 0
+v 2 1
+v 3 a5
+v 4 beef
+v 5 12345678
+v 6 1
+v 7 123456789abcdef0
+v 9 1ffffffffffffffff
+v 12 0123456789abcdef0011223344556677
+d 16 4009000000000000
+e 18
+v 19 01
+v 20 ff
+v 21 5
+v 22 0
+dump 5
+v 1 1
+v 3 a5
+v 4 beee
+v 7 123456789abcdef0
+e 18
+dump 10
+v 1 0
+dump 20
+v 1 1
+v 6 0
+v 5 87654321
+v 9 0aaaaaaaaaaaaaaaa
+v 12 ffffffffffffffffffffffffffffffff
+d 16 c000000000000000
+dump 25
+dump 30
+v 21 2
+v 22 1
+v 19 7f
+close

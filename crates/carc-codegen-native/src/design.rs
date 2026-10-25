@@ -21,6 +21,8 @@ pub(crate) struct Emitted {
     pub static_units: usize,
     /// Operations emitted into static unit functions.
     pub static_ops: usize,
+    /// Why the static partition was not taken (None: taken, or nothing static to run).
+    pub static_why: Option<String>,
 }
 
 /// Kinds of thread a process becomes (mirrors `carc-interp`'s spawn).
@@ -93,7 +95,11 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>) -> Res<Emitted> {
     match crate::stat::plan(design) {
         Ok(Some(p)) => emit_with(design, Some(p), testbench),
         Ok(None) if design.insts.len() == 1 => emit_with(design, None, testbench),
-        Err(_) if design.insts.len() == 1 => emit_with(design, None, testbench),
+        Err(e) if design.insts.len() == 1 => {
+            let mut em = emit_with(design, None, testbench)?;
+            em.static_why = Some(e.to_string());
+            Ok(em)
+        }
         Ok(None) => unsup("hierarchy without a static schedule"),
         Err(e) => Err(e),
     }
@@ -528,5 +534,6 @@ fn main() {{
         functions: cx.functions + plan.as_ref().map_or(0, |p| p.functions),
         static_units: plan.as_ref().map_or(0, |p| p.units),
         static_ops: plan.as_ref().map_or(0, |p| p.ops),
+        static_why: None,
     })
 }

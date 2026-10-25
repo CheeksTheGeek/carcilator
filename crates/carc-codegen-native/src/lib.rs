@@ -76,6 +76,9 @@ pub struct GenReport {
     pub static_ops: usize,
     /// Files whose content changed on disk.
     pub files_written: usize,
+    /// Why the static partition was not taken for a single-instance design that fell back to the
+    /// event kernel (`None`: it was taken, or there was nothing static to run).
+    pub static_why: Option<String>,
 }
 
 /// Why generation failed.
@@ -137,6 +140,7 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         static_units: em.static_units,
         static_ops: em.static_ops,
         files_written: files,
+        static_why: em.static_why,
     })
 }
 

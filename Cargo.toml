@@ -33,6 +33,7 @@ carc-sched = { path = "crates/carc-sched" }
 carc-emit = { path = "crates/carc-emit" }
 carc-codegen-rust = { path = "crates/carc-codegen-rust" }
 carc-codegen-rt = { path = "crates/carc-codegen-rt" }
+carc-codegen-native = { path = "crates/carc-codegen-native" }
 carcilator-rt = { path = "crates/carcilator-rt" }
 carcilator-trace = { path = "crates/carcilator-trace" }
 carcilator-dpi = { path = "crates/carcilator-dpi" }

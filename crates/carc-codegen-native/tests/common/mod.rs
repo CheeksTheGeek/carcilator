@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! The hybrid backend's helpers, with `run_generated` replaced by the native generator, so the
+//! hybrid's `ops.rs` / `designs.rs` / `random.rs` run unchanged against the native backend.
+#![allow(dead_code, unused_imports)]
+#[path = "../../../carc-codegen-rust/tests/common/mod.rs"]
+mod hybrid;
+use carc_ir::Design;
+pub use hybrid::{fin, interp, module, one_initial, show, stop, var};
+
+pub fn rust_equals_interp(d: &Design, name: &str) {
+    let want = interp(d);
+    let got = run_generated(d, name);
+    assert_eq!(want, got, "{name}: native Rust differs from interpreter");
+}
+
+/// Generate with the native generator (no fallback), build and run `d`.
+pub fn run_generated(d: &Design, name: &str) -> (i32, String) {
+    native_run::run(d, name)
+}
+
+mod native_run {
+    use carc_ir::Design;
+    use std::sync::Mutex;
+
+    pub fn run(d: &Design, name: &str) -> (i32, String) {
+        static CARGO: Mutex<()> = Mutex::new(());
+        let bin = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()))
+            .unwrap_or_default();
+        let tmp = std::env::var_os("TMPDIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let dir = tmp.join(format!("carc-cn-{bin}"));
+        let target = std::env::var_os("CARGO_TARGET_DIR")
+            .map(|p| std::path::PathBuf::from(p).join("native-tests"))
+            .unwrap_or_else(|| tmp.join("carc-cn-target"));
+        let prefix: String = format!("n_{name}")
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        let opts = carc_codegen_native::GenOptions {
+            crate_prefix: prefix,
+            ..Default::default()
+        };
+        let exe = {
+            let _g = CARGO.lock().unwrap_or_else(|e| e.into_inner());
+            let rep = carc_codegen_native::generate(d, &opts, &dir)
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            carc_codegen_native::build(&rep, &target).unwrap_or_else(|e| panic!("{name}: {e}"))
+        };
+        let out = std::process::Command::new(&exe)
+            .output()
+            .unwrap_or_else(|e| panic!("{name}: run {}: {e}", exe.display()));
+        let text: String = String::from_utf8_lossy(&out.stdout)
+            .split_inclusive('\n')
+            .filter(|l| !(l.starts_with("- S i m u l a t i o n") || l.starts_with("- Verilator: ")))
+            .collect();
+        (out.status.code().unwrap_or(-1), text)
+    }
+}

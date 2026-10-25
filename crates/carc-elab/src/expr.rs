@@ -1204,10 +1204,16 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 if t.canonical().is_string() {
                     return self.string_concat(e, ty);
                 }
-                let ops = e.operands();
+                let mut ops = e.operands();
                 if t.canonical().is_unpacked_array() {
                     return self.array_concat(&ops, ty);
                 }
+                // `{a, {0{b}}}`: a zero-count replication is void and contributes nothing
+                // (LRM 11.4.12.1); slang keeps it as an operand.
+                ops.retain(|o| {
+                    !(o.kind() == EK::Replication
+                        && o.replication_count().and_then(Self::const_i64) == Some(0))
+                });
                 if ops.is_empty() {
                     return self.poison(ty);
                 }

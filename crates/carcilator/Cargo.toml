@@ -10,6 +10,8 @@ authors.workspace = true
 
 [dependencies]
 carc-options.workspace = true
+carc-front.workspace = true
+carc-util.workspace = true
 
 [lib]
 name = "carcilator"

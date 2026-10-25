@@ -435,6 +435,13 @@ impl<W> Kernel<W> {
         }
     }
 
+    /// Run the static `eval` (and whatever it wakes) to quiescence once, as a model's `eval()`
+    /// does: the entry point for a design that is entirely static, driven from outside.
+    pub fn eval_static(&mut self, w: &mut W) {
+        self.static_dirty = true;
+        self.settle(w);
+    }
+
     /// Run the model to completion (after the generated init code created and woke the threads).
     pub fn run(&mut self, w: &mut W) -> Exit {
         loop {

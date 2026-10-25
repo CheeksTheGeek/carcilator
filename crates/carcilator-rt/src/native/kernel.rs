@@ -18,7 +18,8 @@
 
 use super::bitvec::{Bit, BitVec};
 use crate::context::Context;
-use std::collections::{BTreeMap, VecDeque};
+use std::cmp::Ordering;
+use std::collections::{BinaryHeap, VecDeque};
 
 /// Event-control edge.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -42,9 +43,17 @@ pub struct Term {
     pub width: u32,
     /// The edge.
     pub edge: Edge,
-    /// Value at the last check.
+    /// Value at the last check (unused when `fast`).
     pub last: BitVec,
+    /// A whole two-state variable of at most 128 bits, tracked as a plain integer in `lv`
+    /// (no `BitVec` is built for it).
+    pub fast: bool,
+    /// Value at the last check of a `fast` term.
+    pub lv: u128,
 }
+
+/// The terms of one wait; one or two is the common case and needs no allocation.
+pub type Terms = smallvec::SmallVec<[Term; 2]>;
 
 /// A watched whole variable, `last` taken from its current value.
 pub fn term_cell(cell: u32, edge: Edge, now: &BitVec) -> Term {
@@ -54,6 +63,21 @@ pub fn term_cell(cell: u32, edge: Edge, now: &BitVec) -> Term {
         width: 0,
         edge,
         last: now.clone(),
+        fast: false,
+        lv: 0,
+    }
+}
+
+/// A watched whole two-state variable of at most 128 bits, currently `now`.
+pub fn term_u(cell: u32, edge: Edge, now: u128) -> Term {
+    Term {
+        cell,
+        lsb: 0,
+        width: 0,
+        edge,
+        last: BitVec::placeholder(),
+        fast: true,
+        lv: now,
     }
 }
 
@@ -65,6 +89,8 @@ pub fn term_bits(cell: u32, edge: Edge, now: &BitVec, lsb: i64, width: u32) -> T
         width,
         edge,
         last: now.sel(lsb, width),
+        fast: false,
+        lv: 0,
     }
 }
 
@@ -111,7 +137,55 @@ pub struct Thread<W> {
 struct Waiter {
     thread: u32,
     epoch: u64,
-    terms: Vec<Term>,
+    terms: Terms,
+}
+
+/// A timed queue entry: ordered by time, then by insertion.
+struct Timed<W> {
+    t: u64,
+    seq: u64,
+    item: Item<W>,
+}
+
+impl<W> PartialEq for Timed<W> {
+    fn eq(&self, o: &Self) -> bool {
+        (self.t, self.seq) == (o.t, o.seq)
+    }
+}
+impl<W> Eq for Timed<W> {}
+impl<W> PartialOrd for Timed<W> {
+    fn partial_cmp(&self, o: &Self) -> Option<Ordering> {
+        Some(self.cmp(o))
+    }
+}
+impl<W> Ord for Timed<W> {
+    // Reversed: `BinaryHeap` is a max-heap and the earliest entry must come out first.
+    fn cmp(&self, o: &Self) -> Ordering {
+        (o.t, o.seq).cmp(&(self.t, self.seq))
+    }
+}
+
+/// The new value of a notified cell.
+#[derive(Clone, Copy)]
+enum Now<'a> {
+    Big(&'a BitVec),
+    /// A two-state value of this width.
+    Small(u32, u128),
+}
+
+impl Now<'_> {
+    fn big(&self) -> std::borrow::Cow<'_, BitVec> {
+        match *self {
+            Now::Big(b) => std::borrow::Cow::Borrowed(b),
+            Now::Small(w, v) => {
+                std::borrow::Cow::Owned(if w <= 64 {
+                    BitVec::from_u64(w, v as u64)
+                } else {
+                    BitVec::from_planes(w, &[v as u64, (v >> 64) as u64], &[0, 0])
+                })
+            }
+        }
+    }
 }
 
 /// How the run ended.
@@ -140,7 +214,8 @@ pub struct Kernel<W> {
     active: VecDeque<Item<W>>,
     inactive: VecDeque<Item<W>>,
     nba: VecDeque<Item<W>>,
-    timeq: BTreeMap<u64, Vec<Item<W>>>,
+    timeq: BinaryHeap<Timed<W>>,
+    timeq_seq: u64,
     /// Set once the run must end.
     pub status: Option<Exit>,
     activations: u64,
@@ -168,7 +243,8 @@ impl<W> Kernel<W> {
             active: VecDeque::new(),
             inactive: VecDeque::new(),
             nba: VecDeque::new(),
-            timeq: BTreeMap::new(),
+            timeq: BinaryHeap::new(),
+            timeq_seq: 0,
             status: None,
             activations: 0,
             max_activations: 200_000,
@@ -214,7 +290,7 @@ impl<W> Kernel<W> {
     }
 
     /// `subscribe`: the thread waits for any of `terms`.
-    pub fn subscribe(&mut self, tid: u32, terms: Vec<Term>) {
+    pub fn subscribe(&mut self, tid: u32, terms: Terms) {
         let m = &mut self.th[tid as usize];
         m.epoch += 1;
         let epoch = m.epoch;
@@ -245,6 +321,17 @@ impl<W> Kernel<W> {
 
     /// A store changed `cell` (now `now`): wake the threads whose terms fire.
     pub fn notify(&mut self, cell: u32, now: &BitVec) {
+        self.notify_now(cell, Now::Big(now));
+    }
+
+    /// [`Kernel::notify`] for a two-state variable of `width` (at most 128) bits: no `BitVec`
+    /// is built unless a waiter needs one.
+    #[inline]
+    pub fn notify_u(&mut self, cell: u32, width: u32, now: u128) {
+        self.notify_now(cell, Now::Small(width, now));
+    }
+
+    fn notify_now(&mut self, cell: u32, now: Now<'_>) {
         if self.cell_waiters[cell as usize].len() == 1 {
             let w = self.cell_waiters[cell as usize][0];
             self.check_waiter(w, cell, now);
@@ -278,7 +365,7 @@ impl<W> Kernel<W> {
         self.cell_waiters[cell as usize].retain(|w| ws[*w as usize].is_some());
     }
 
-    fn check_waiter(&mut self, wid: u32, cell: u32, now: &BitVec) {
+    fn check_waiter(&mut self, wid: u32, cell: u32, now: Now<'_>) {
         let Some(mut w) = self.waiters[wid as usize].take() else {
             return;
         };
@@ -292,6 +379,24 @@ impl<W> Kernel<W> {
             if t.cell != cell {
                 continue;
             }
+            if t.fast {
+                let n = match now {
+                    Now::Small(_, v) => v,
+                    Now::Big(b) => {
+                        let p = b.val_plane();
+                        u128::from(p[0]) | p.get(1).map_or(0, |h| u128::from(*h) << 64)
+                    }
+                };
+                let o = std::mem::replace(&mut t.lv, n);
+                fire |= match t.edge {
+                    Edge::Change => n != o,
+                    Edge::Pos => (o & 1) == 0 && (n & 1) == 1,
+                    Edge::Neg => (o & 1) == 1 && (n & 1) == 0,
+                };
+                continue;
+            }
+            let bigv = now.big();
+            let now: &BitVec = &bigv;
             let cur = if t.width == 0 {
                 now.clone()
             } else {
@@ -322,7 +427,7 @@ impl<W> Kernel<W> {
             self.inactive.push_back(Item::Run(tid));
         } else {
             let t = self.ctx.time + ticks;
-            self.timeq.entry(t).or_default().push(Item::Run(tid));
+            self.push_timed(t, Item::Run(tid));
         }
     }
 
@@ -337,8 +442,17 @@ impl<W> Kernel<W> {
             self.nba(f);
         } else {
             let t = self.ctx.time + ticks;
-            self.timeq.entry(t).or_default().push(Item::Write(f));
+            self.push_timed(t, Item::Write(f));
         }
+    }
+
+    fn push_timed(&mut self, t: u64, item: Item<W>) {
+        self.timeq_seq += 1;
+        self.timeq.push(Timed {
+            t,
+            seq: self.timeq_seq,
+            item,
+        });
     }
 
     /// `$finish` / `$stop` executed.
@@ -449,14 +563,14 @@ impl<W> Kernel<W> {
             if self.status.is_some() {
                 break;
             }
-            let Some(t) = self.timeq.keys().next().copied() else {
+            let Some(t) = self.timeq.peek().map(|e| e.t) else {
                 break;
             };
-            let items = self.timeq.remove(&t).unwrap_or_default();
             self.ctx.time = t;
             self.activations = 0;
-            for it in items {
-                match it {
+            while self.timeq.peek().is_some_and(|e| e.t == t) {
+                let Some(e) = self.timeq.pop() else { break };
+                match e.item {
                     Item::Run(tid) => self.active.push_back(Item::Run(tid)),
                     Item::Write(f) => self.nba.push_back(Item::Write(f)),
                 }

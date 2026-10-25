@@ -448,6 +448,7 @@ pub fn main_run(args: &[String]) -> i32 {
             return 1;
         }
     };
+    carc_front::own_lints::set_replay(true);
     // The build step already reported warnings; only errors matter when re-running.
     let mut diag = Diag::new_buffered();
     let design = carc_front::compile(&opts, &mut diag);

@@ -31,18 +31,50 @@ pub fn scan(src: &str, no_timing: bool) -> Vec<Finding> {
     let mut out = Vec::new();
     scan_delays(&m, no_timing, &mut out);
     scan_ascending_ranges(&m, &mut out);
+    // `/*verilator timing_off*/` regions are not timing-checked (`fileline()->timingOn()`).
+    let off = crate::notiming::timing_off_ranges(src);
+    out.retain(|f| {
+        f.code != Code::STMTDLY || !off.iter().any(|&(a, b)| f.offset >= a && f.offset < b)
+    });
     out.sort_by_key(|f| f.offset);
     out
 }
 
+static REPLAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Mark this process as a re-run of an already-compiled design (`--interp-run`): the build
+/// step reported the text lints, and the launcher drops build-only options such as `--timing`
+/// that some of them depend on, so they must not be evaluated again.
+pub fn set_replay(on: bool) {
+    REPLAY.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Emit the findings for the user files of `opts` into `diag`.
 pub fn run(opts: &Options, files: &[String], diag: &mut Diag) {
+    if REPLAY.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
     let no_timing = opts.timing == Some(false);
     for path in files {
         let Ok(src) = std::fs::read_to_string(path) else {
             continue;
         };
-        let findings = scan(&src, no_timing);
+        let stem = std::path::Path::new(path)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
+        let mut findings = scan(&src, no_timing);
+        findings.extend(crate::lint_text::scan(&src, stem));
+        // The reference accepts the disable-by-name case under --lint-only (frontend harness),
+        // so it is only reported for a real compile.
+        findings.extend(
+            crate::notiming::scan(&src, opts.timing)
+                .into_iter()
+                .filter(|f| {
+                    !(opts.lint_only && f.message.starts_with("Support for disable by name"))
+                }),
+        );
+        findings.sort_by_key(|f| f.offset);
         if findings.is_empty() {
             continue;
         }
@@ -58,7 +90,12 @@ pub fn run(opts: &Options, files: &[String], diag: &mut Diag) {
             let fl: FileLineId =
                 diag.files
                     .intern(&name, line as u32, col as u32, line as u32, col as u32 + 1);
-            diag.emit(Severity::Warning, Some(f.code), fl, &f.message);
+            let sev = if f.code == Code::E_NOTIMING {
+                Severity::Error
+            } else {
+                Severity::Warning
+            };
+            diag.emit(sev, Some(f.code), fl, &f.message);
         }
     }
 }

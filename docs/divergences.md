@@ -206,3 +206,24 @@
   triggers share one flag, clocked groups with equal trigger sets are merged, and a copy nothing
   reads is dropped (Verilator achieves the same by inlining modules).
 - `V<top>` exists only for tops whose ports are all two-state and at most 128 bits.
+
+## Diagnostics text lints and rerouting (lane v2-diag)
+
+- Several Verilator lints are text scans of the masked source rather than AST checks
+  (`lint_text.rs`, `notiming.rs`, `multitop.rs`, parts of `slang_reroute.rs`): EOFNEWLINE, DEFPARAM,
+  INCABSPATH, DEPRECATED, BADVLTPRAGMA, CASEX, DECLFILENAME, the NOTIMING family, MULTITOP. They
+  have no "In instance" note and can miss constructs hidden behind macros or generate scopes.
+- NOTIMING does not report NEEDTIMINGOPT (no `--timing`/`--no-timing` given) and does not hoist
+  `always begin @...` the way V3Timing does (V3Width.cpp:940-977, 2567-2590, 8460-8470;
+  V3LinkJump.cpp:240-247). Disable-by-name is not reported under `--lint-only`, because the reference
+  accepts it there.
+- MULTITOP takes the set of tops from slang and the order from a text scan of module headers in
+  command-line order (V3LinkLevel.cpp:55-85); a module instantiated textually (`m #PAR i();`, which
+  slang cannot parse) is not a top.
+- slang `ConstantConversion` becomes WIDTHTRUNC/WIDTHEXPAND only on plain assignment lines: not in
+  assignment patterns, parameter overrides, bin ranges, all-ones negatives or macro locations.
+- `slang_reroute.rs` maps slang codes to Verilator codes by local source context (ENUMVALUE for enum
+  targets, PORTSHORT for constant output pins, NONSTD/PINNOTFOUND for generic class references,
+  ASSIGNIN/CONSTWRITTEN vs plain errors, FUNCTIMECTL vs "not legal in functions", the missing
+  interface error of V3LinkDot.cpp:645,4772 vs MODMISSING). These are heuristics; the corpus decides.
+- `.vlt` `lint_off`/`lint_on` line ranges and `-match` waivers are applied in `carc_util::Diag`.

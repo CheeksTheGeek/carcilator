@@ -7,13 +7,18 @@ pub mod build;
 pub mod compile;
 pub mod diag_router;
 pub mod lint_pragmas;
+pub mod lint_text;
+pub mod multitop;
+pub mod notiming;
 pub mod own_lints;
 pub mod procasswire;
 pub mod routing_table;
 pub mod slang_accepts;
 pub mod slang_quirks;
+pub mod slang_reroute;
 pub mod slang_reword;
 pub mod src_text;
+pub mod vlt_config;
 
 pub use build::build_netlist;
 pub use compile::compile;

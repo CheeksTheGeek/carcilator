@@ -475,7 +475,7 @@ t_class_param_nested_bad	diag_text	pass	FE
 t_class_param_nested_typedef	semantic_sim	skip	norun
 t_class_param_noinit	semantic_sim	pass	FE
 t_class_param_noinit_bad	diag_text	pass	FE
-t_class_param_noparen	semantic_sim	fail	false-reject
+t_class_param_noparen	semantic_sim	pass	FE
 t_class_param_noparen_bad	diag_text	pass	FE
 t_class_param_override_local_bad	diag_text	pass	FE
 t_class_param_pin_order	semantic_sim	pass	FE
@@ -569,7 +569,7 @@ t_clk_condflop	semantic_sim	pass	FE
 t_clk_dpulse	semantic_sim	pass	FE
 t_clk_dsp	semantic_sim	pass	FE
 t_clk_first	semantic_sim	pass	FE
-t_clk_first_bad	diag_text	fail	false-accept
+t_clk_first_bad	diag_text	pass	FE
 t_clk_first_deprecated	lint_accept	pass	FE
 t_clk_gate_ext	semantic_sim	pass	FE
 t_clk_gated_1	semantic_sim	pass	FE
@@ -608,7 +608,7 @@ t_clocking_iff_class	semantic_sim	skip	norun
 t_clocking_inout	semantic_sim	skip	norun
 t_clocking_input_0_delay	semantic_sim	skip	norun
 t_clocking_input_default	semantic_sim	skip	norun
-t_clocking_notiming	diag_text	fail	false-accept
+t_clocking_notiming	diag_text	pass	FE
 t_clocking_out_on_change	semantic_sim	skip	norun
 t_clocking_output_iface	semantic_sim	skip	norun
 t_clocking_output_nba	semantic_sim	skip	norun
@@ -678,7 +678,7 @@ t_const_handle_bad	diag_text	pass	FE
 t_const_hi	semantic_sim	pass	FE
 t_const_number_bad	diag_text	pass	FE
 t_const_number_unsized	semantic_sim	pass	FE
-t_const_number_unsized_parse	lint_accept	fail	false-reject
+t_const_number_unsized_parse	lint_accept	pass	FE
 t_const_number_v_bad	diag_text	fail	false-accept
 t_const_op_red_scope	semantic_sim	pass	FE
 t_const_overflow_bad	diag_text	pass	FE
@@ -1100,7 +1100,7 @@ t_disable_fork_join	semantic_sim	skip	norun
 t_disable_fork_nba	semantic_sim	skip	norun
 t_disable_fork_nested	semantic_sim	skip	norun
 t_disable_fork_noop	semantic_sim	skip	norun
-t_disable_fork_notiming	diag_text	fail	false-accept
+t_disable_fork_notiming	diag_text	pass	FE
 t_disable_fork_reentrant	semantic_sim	skip	norun
 t_disable_func_bad	diag_text	pass	FE
 t_disable_genfor2	semantic_sim	skip	norun
@@ -1291,7 +1291,7 @@ t_event	semantic_sim	pass	FE
 t_event_array_fire	semantic_sim	skip	norun
 t_event_assoc	semantic_sim	skip	norun
 t_event_class_fire	semantic_sim	skip	norun
-t_event_control	diag_text	fail	false-accept
+t_event_control	diag_text	pass	FE
 t_event_control_assign	semantic_sim	skip	norun
 t_event_control_double_excessive	semantic_sim	skip	norun
 t_event_control_double_lost	semantic_sim	skip	norun
@@ -1310,7 +1310,7 @@ t_event_dynamic_wait	semantic_sim	skip	norun
 t_event_method_bad	diag_text	pass	FE
 t_event_nba_notiming_bad	diag_text	fail	false-accept
 t_event_nba_timing	semantic_sim	skip	norun
-t_expect	diag_text	fail	false-accept
+t_expect	diag_text	pass	FE
 t_export_packed_struct	semantic_sim	pass	FE
 t_export_packed_struct2	semantic_sim	pass	FE
 t_expr_shortcircuit	semantic_sim	pass	FE
@@ -1451,7 +1451,7 @@ t_flag_timescale_override	semantic_sim	pass	FE
 t_flag_timescale_override2	semantic_sim	pass	FE
 t_flag_top_module_encode	other	skip	norun
 t_flag_topmodule	semantic_sim	pass	FE
-t_flag_topmodule_bad	diag_text	fail	false-accept
+t_flag_topmodule_bad	diag_text	pass	FE
 t_flag_topmodule_bad2	diag_text	pass	FE
 t_flag_topmodule_bad3	diag_text	pass	FE
 t_flag_topmodule_inline	semantic_sim	pass	FE
@@ -1462,7 +1462,7 @@ t_flag_values_bad	diag_text	pass	FE
 t_flag_values_deprecated	diag_text	pass	FE
 t_flag_verilate	internal_inspect	pass	FE
 t_flag_verilate_threads_bad	diag_text	skip	norun
-t_flag_werror_bad1	diag_text	fail	false-accept
+t_flag_werror_bad1	diag_text	pass	FE
 t_flag_werror_bad2	diag_text	skip	norun
 t_flag_werror_bad3	diag_text	skip	norun
 t_flag_wfatal	diag_text	pass	FE
@@ -1566,7 +1566,7 @@ t_foreach_noivar	semantic_sim	pass	FE
 t_foreach_noivar_bad	diag_text	fail	false-accept
 t_foreach_sideeff_uvm	semantic_sim	pass	FE
 t_foreach_type_bad	diag_text	pass	FE
-t_fork	diag_text	fail	false-accept
+t_fork	diag_text	pass	FE
 t_fork_bbox	lint_accept	pass	FE
 t_fork_block_item_declaration	semantic_sim	skip	norun
 t_fork_cfunc_finish	semantic_sim	skip	norun
@@ -1612,7 +1612,7 @@ t_fsm_register_wrapper	semantic_sim	fail	false-reject
 t_fsm_register_wrapper_noinline	semantic_sim	fail	false-reject
 t_fsm_register_wrapper_vlt_bad	diag_text	fail	false-accept
 t_fsm_register_wrapper_warn_bad	diag_text	pass	FE
-t_fsm_reset_arc_bad	diag_text	fail	false-accept
+t_fsm_reset_arc_bad	diag_text	pass	FE
 t_fsmmulti_combo_multi_warn_bad	diag_text	fail	false-accept
 t_fsmmulti_same_bad	diag_text	fail	false-accept
 t_fsmmulti_warn_bad	diag_text	fail	false-accept
@@ -2280,7 +2280,7 @@ t_lib_inst_name_l2name_both	semantic_sim	pass	FE
 t_lib_inst_name_l2name_lib	semantic_sim	pass	FE
 t_lib_inst_name_l2name_top	semantic_sim	pass	FE
 t_lib_inst_name_noinl	semantic_sim	pass	FE
-t_lib_multitop_bad	diag_text	fail	false-accept
+t_lib_multitop_bad	diag_text	pass	FE
 t_lib_nolib	semantic_sim	fail	false-reject
 t_lib_port_order	semantic_sim	pass	FE
 t_lib_prof_exec	semantic_sim	pass	FE
@@ -2304,7 +2304,7 @@ t_lint_always_ff_multidriven_bad	diag_text	pass	FE
 t_lint_always_ff_multidriven_genif	lint_accept	pass	FE
 t_lint_assigneqexpr	semantic_sim	skip	norun
 t_lint_assigneqexpr_bad	diag_text	pass	FE
-t_lint_badvltpragma_bad	diag_text	fail	false-accept
+t_lint_badvltpragma_bad	diag_text	pass	FE
 t_lint_blkseq_bad	diag_text	fail	false-accept
 t_lint_blkseq_loop	lint_accept	pass	FE
 t_lint_blkseq_noedge	lint_accept	pass	FE
@@ -2322,18 +2322,18 @@ t_lint_const_func_gen_bad	diag_text	pass	FE
 t_lint_contassinit_bad	diag_text	fail	false-accept
 t_lint_contassreg_bad	diag_text	fail	false-accept
 t_lint_declfilename	lint_accept	pass	FE
-t_lint_declfilename_bad	diag_text	fail	false-accept
+t_lint_declfilename_bad	diag_text	pass	FE
 t_lint_declfilename_bbox	lint_accept	pass	FE
 t_lint_declfilename_mismatch	lint_accept	pass	FE
 t_lint_defparam	lint_accept	pass	FE
-t_lint_defparam_bad	diag_text	fail	false-accept
+t_lint_defparam_bad	diag_text	pass	FE
 t_lint_didnotconverge_bad	internal_inspect	pass	FE
 t_lint_didnotconverge_nodbg_bad	internal_inspect	pass	FE
 t_lint_dtype_compare	semantic_sim	pass	FE
 t_lint_dtype_compare_bad	diag_text	pass	FE
 t_lint_edge_real_bad	diag_text	pass	FE
 t_lint_eofnewline	diag_text	skip	norun
-t_lint_eofnewline_bad	diag_text	fail	false-accept
+t_lint_eofnewline_bad	diag_text	pass	FE
 t_lint_eofnewline_vlt	lint_accept	pass	FE
 t_lint_ftask_output_assign_bad	diag_text	pass	FE
 t_lint_functimectl_bad	diag_text	pass	FE
@@ -2360,7 +2360,7 @@ t_lint_import_name_bad	diag_text	pass	FE
 t_lint_importstar_bad	diag_text	fail	false-accept
 t_lint_in_inc_bad	diag_text	pass	FE
 t_lint_incabspath	lint_accept	pass	FE
-t_lint_incabspath_bad	diag_text	fail	false-accept
+t_lint_incabspath_bad	diag_text	pass	FE
 t_lint_infinite	semantic_sim	skip	norun
 t_lint_infinite_bad	diag_text	fail	false-accept
 t_lint_inherit	semantic_sim	pass	FE
@@ -2444,7 +2444,7 @@ t_lint_unused_func_bad	diag_text	pass	FE
 t_lint_unused_iface	lint_accept	pass	FE
 t_lint_unused_iface_bad	diag_text	pass	FE
 t_lint_unused_tri	lint_accept	fail	false-reject
-t_lint_unused_vlt	lint_accept	fail	false-reject
+t_lint_unused_vlt	lint_accept	pass	FE
 t_lint_unused_werror_bad	diag_fail_nogold	pass	FE
 t_lint_unusedloop_removed_bad	diag_text	pass	FE
 t_lint_vcmarker_bad	diag_text	pass	FE
@@ -2648,7 +2648,7 @@ t_mem_slice_dtype_bad	diag_text	pass	FE
 t_mem_slot	semantic_sim	pass	FE
 t_mem_trace_split	internal_inspect	pass	FE
 t_mem_twoedge	semantic_sim	pass	FE
-t_metacmt_fargs	internal_inspect	fail	false-accept
+t_metacmt_fargs	internal_inspect	pass	FE
 t_metacmt_fargs_bad	diag_text	pass	FE
 t_metacmt_onoff	diag_text	pass	FE
 t_mod_automatic	semantic_sim	pass	FE
@@ -2708,7 +2708,7 @@ t_multitop1	semantic_sim	pass	FE
 t_multitop_inst_name_flat	semantic_sim	pass	FE
 t_multitop_inst_name_noinl	semantic_sim	pass	FE
 t_multitop_sig	semantic_sim	pass	FE
-t_multitop_sig_bad	diag_text	fail	false-accept
+t_multitop_sig_bad	diag_text	pass	FE
 t_multitop_xref	semantic_sim	pass	FE
 t_name_collision	semantic_sim	pass	FE
 t_nba_assign_on_rhs	internal_inspect	pass	FE
@@ -3151,7 +3151,7 @@ t_process_join_any_finished	semantic_sim	skip	norun
 t_process_kill	semantic_sim	skip	norun
 t_process_kill_descendant	semantic_sim	skip	norun
 t_process_kill_finished	semantic_sim	skip	norun
-t_process_notiming	diag_text	fail	false-accept
+t_process_notiming	diag_text	pass	FE
 t_process_propagation	semantic_sim	skip	norun
 t_process_rand	semantic_sim	skip	norun
 t_process_rand_state	semantic_sim	skip	norun
@@ -3852,7 +3852,7 @@ t_timing_strobe	semantic_sim	skip	norun
 t_timing_suspend_two_retrigger	semantic_sim	skip	norun
 t_timing_suspendable_deep	semantic_sim	skip	norun
 t_timing_timescale	semantic_sim	skip	norun
-t_timing_unset1	diag_text	fail	false-accept
+t_timing_unset1	diag_text	pass	FE
 t_timing_unset2	diag_text	pass	FE
 t_timing_unset3	diag_text	pass	FE
 t_timing_wait1	semantic_sim	skip	norun
@@ -4395,7 +4395,7 @@ t_vlt_legacy	lint_accept	pass	FE
 t_vlt_match_contents	diag_text	pass	FE
 t_vlt_match_error_1	diag_text	pass	FE
 t_vlt_match_error_2	diag_text	pass	FE
-t_vlt_match_error_3	diag_text	fail	false-reject
+t_vlt_match_error_3	diag_text	pass	FE
 t_vlt_public_spec	semantic_sim	skip	norun
 t_vlt_syntax_bad	diag_text	fail	false-accept
 t_vlt_timing	semantic_sim	skip	norun

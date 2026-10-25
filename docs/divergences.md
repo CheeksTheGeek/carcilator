@@ -143,6 +143,19 @@
   in that tick (including the vacuous one); without an implication the fail action runs once per
   failing age.
 
+### Clocking blocks (lane v2-regions)
+
+- Structure follows `V3AssertPre.cpp` (event variable per block fired in the Observed region;
+  `#1step` inputs from the Preponed shadows; `#0` inputs in Observed; drives as a blocking write
+  of the clockvar plus a "driven" flag). `ProcKind::{Observed, Reactive, Postponed}` are new
+  interpreter-only process kinds (native codegen reports Unsupported).
+- A `#0` output is copied to its signal by a Reactive process, the flag being cleared when it
+  runs. A positive output skew is a Postponed-region process doing `signal <= #skew clockvar`
+  (Verilator forks an Active write instead); the visible order is the same on the fixtures.
+- Not done: input skew greater than zero (sample queue), `output #1step`, cycle delays inside a
+  drive (`cb.x <= ##1 v`), non-constant `##N`, the initial clockvar value (a clockvar is 0/X until
+  the first clocking event), clockvars of virtual interfaces and `$assert*` controls.
+
 ## Standalone native code generation (carc-codegen-native, lane v2-native)
 
 | Area | Verilator | Carcilator | Why |

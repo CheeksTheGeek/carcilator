@@ -47,10 +47,15 @@ pub(crate) fn schedule_design(d: &Design, a: &Analysis, o: &SchedOptions) -> Sch
     }
 }
 
-/// Side effects whose order against other side effects is not fixed by the schedule.
+/// Side effects whose order against other side effects is not fixed by the schedule. Initial,
+/// final and timed code is excluded: the equivalence rule requires it to print at instants that
+/// no static unit prints at (precondition 1).
 fn effectful(u: &Unit) -> bool {
     u.flags.side_effects
-        && !(matches!(u.class, UnitClass::Initial | UnitClass::Final) && !u.flags.suspends)
+        && !matches!(
+            u.class,
+            UnitClass::Initial | UnitClass::Final | UnitClass::Timed
+        )
 }
 
 fn roots<'p>(p: &'p Place, out: &mut Vec<&'p Place>) {
@@ -623,7 +628,14 @@ fn schedule_def(
         .filter(|(_, v)| v.init.is_some())
         .map(|(id, _)| id)
         .collect();
+    let mut proc_unit = vec![None; d.defs[da.def].procs.len()];
+    for (uid, u) in units.iter_enumerated() {
+        if let UnitOrigin::Proc(p) = u.origin {
+            proc_unit[p.index()] = Some(uid);
+        }
+    }
     DefSchedule {
+        proc_unit,
         def: da.def,
         var_inits,
         triggers,

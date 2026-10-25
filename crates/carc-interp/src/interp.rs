@@ -142,6 +142,8 @@ pub(crate) struct Meta<'d> {
     pub group: Option<usize>,
     pub running: bool,
     pub proc_key: Option<(InstId, usize)>,
+    /// Position in the static schedule (scheduled mode only): `(phase, rank, unit, instance)`.
+    pub sched_key: Option<(u8, u32, u32, u32)>,
 }
 
 pub(crate) struct Group {
@@ -228,6 +230,10 @@ pub struct Interp<'d> {
     pub(crate) finals: Vec<usize>,
     /// Static schedule to run in scheduled mode (see `crate::scheduled`).
     pub(crate) schedule: Option<carc_schedule::Schedule>,
+    /// Woken statically scheduled units, in schedule order (scheduled mode).
+    pub(crate) pending_static: BTreeMap<(u8, u32, u32, u32), usize>,
+    /// Runs of each comb unit since the last clocked run / commit (`--converge-limit`).
+    pub(crate) comb_runs: HashMap<usize, u32>,
 }
 
 impl<'d> Interp<'d> {
@@ -262,6 +268,8 @@ impl<'d> Interp<'d> {
             activations: 0,
             finals: Vec::new(),
             schedule: None,
+            pending_static: BTreeMap::new(),
+            comb_runs: HashMap::new(),
         };
         it.build_cells();
         it

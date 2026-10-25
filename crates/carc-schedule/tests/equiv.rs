@@ -9,7 +9,7 @@
 mod common;
 use carc_interp::{ExitStatus, RtOptions};
 use carc_ir::{BinOp, Edge};
-use carc_schedule::{Placement, SchedOptions, schedule};
+use carc_schedule::{SchedOptions, schedule};
 use common::*;
 
 /// Clock `clk` (half period 5), `sets` as `(time, var, value)`, state printed every 10 units from
@@ -454,6 +454,60 @@ fn designs() -> Vec<(&'static str, Spec)> {
         out.push(("initial_then_stimulus", s));
     }
 
+    // two-stage pipeline with combinational logic between and after the registers
+    {
+        let mut s = Spec::new();
+        let clk = s.bit("clk");
+        let i = s.var("i");
+        let a = s.net("a");
+        let r1 = s.var("r1");
+        let b = s.net("b");
+        let r2 = s.var("r2");
+        let o = s.net("o");
+        s.proc_(P::Cont(a, xor(v(i), k(0x5a))));
+        s.proc_(P::Ff(vec![(Edge::Pos, clk)], vec![St::Nba(r1, v(a))]));
+        s.proc_(P::Cont(b, add(v(r1), v(r1))));
+        s.proc_(P::Ff(vec![(Edge::Pos, clk)], vec![St::Nba(r2, v(b))]));
+        s.proc_(P::Cont(o, and(v(r2), k(0x7f))));
+        tb(&mut s, Some(clk), &[(1, i, 3), (12, i, 9), (24, i, 200)], 53);
+        out.push(("comb_between_registers", s));
+    }
+
+    // a mux-selected accumulator with a comb flag
+    {
+        let mut s = Spec::new();
+        let clk = s.bit("clk");
+        let sel = s.var("sel");
+        let acc = s.var("acc");
+        let f = s.net("f");
+        s.proc_(P::Cont(f, cmp(BinOp::Eq, v(acc), k(0))));
+        s.proc_(P::Ff(
+            vec![(Edge::Pos, clk)],
+            vec![St::If(
+                v(sel),
+                vec![St::Nba(acc, add(v(acc), k(3)))],
+                vec![St::Nba(acc, xor(v(acc), v(f)))],
+            )],
+        ));
+        tb(&mut s, Some(clk), &[(1, sel, 1), (22, sel, 0), (42, sel, 1)], 63);
+        out.push(("mux_accumulator", s));
+    }
+
+    // two registers in different domains feeding one comb sum
+    {
+        let mut s = Spec::new();
+        let ca = s.bit("ca");
+        let cb = s.bit("cb");
+        let a = s.var("a");
+        let b = s.var("b");
+        let y = s.net("y");
+        s.proc_(P::Ff(vec![(Edge::Pos, ca)], vec![St::Nba(a, inc(v(a)))]));
+        s.proc_(P::Ff(vec![(Edge::Neg, cb)], vec![St::Nba(b, add(v(b), k(2)))]));
+        s.proc_(P::Cont(y, add(v(a), v(b))));
+        tb(&mut s, Some(ca), &[], 53);
+        out.push(("sum_of_two_domains", s));
+    }
+
     out
 }
 
@@ -496,14 +550,16 @@ fn equiv_designs_are_not_all_dynamic() {
         let b = build(&spec);
         let (_, s) = sched_of(&b.d);
         let ds = &s.defs[b.def];
-        let nstatic = ds.placement.iter().filter(|p| **p != Placement::Dynamic).count();
-        // every process but the clock generator and the testbench is static
+        // the only dynamic processes are clock generators and the testbench
         assert!(
-            nstatic >= b.procs.len() - 2,
-            "{name}: {nstatic} static of {} (dynamic: {:?})",
-            b.procs.len(),
+            ds.dynamic.iter().all(|d| d
+                .reasons
+                .iter()
+                .all(|r| matches!(r, carc_schedule::DynReason::Timed | carc_schedule::DynReason::Suspends))),
+            "{name}: dynamic: {:?}",
             ds.dynamic
         );
+        assert!(ds.dynamic.len() < b.procs.len(), "{name}: nothing static");
     }
 }
 

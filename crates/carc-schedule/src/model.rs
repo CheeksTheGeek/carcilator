@@ -193,6 +193,9 @@ pub struct DefSchedule {
     /// Position of a combinational unit in `ico` then `comb` (the same for loop members);
     /// `u32::MAX` for other units.
     pub comb_rank: IndexVec<UnitId, u32>,
+    /// The unit of each process of the Definition, by process index (`None` when the analysis has
+    /// no unit for it).
+    pub proc_unit: Vec<Option<UnitId>>,
 }
 
 impl DefSchedule {

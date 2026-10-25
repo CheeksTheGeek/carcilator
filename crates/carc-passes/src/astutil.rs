@@ -386,10 +386,12 @@ pub fn is_timing_control(ast: &Ast, id: NodeId) -> bool {
 }
 
 /// `V3UniqueNames` (V3UniqueNames.h).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct UniqueNames {
     prefix: String,
     multiplicity: std::collections::BTreeMap<String, u32>,
+    /// `m_addSuffix`: false = names are unique, only a clash gets a suffix
+    add_suffix: bool,
 }
 
 impl UniqueNames {
@@ -402,11 +404,30 @@ impl UniqueNames {
         UniqueNames {
             prefix: prefix.to_string(),
             multiplicity: Default::default(),
+            add_suffix: true,
+        }
+    }
+
+    /// `V3UniqueNames{prefix, addSuffix}`.
+    pub fn with_add_suffix(prefix: &str, add_suffix: bool) -> UniqueNames {
+        UniqueNames {
+            add_suffix,
+            ..UniqueNames::new(prefix)
         }
     }
 
     /// `get(const string&)`.
     pub fn get(&mut self, name: &str) -> String {
+        if !self.add_suffix {
+            if !self.multiplicity.contains_key(name) {
+                self.multiplicity.insert(name.to_string(), 0);
+                return name.to_string();
+            }
+            let m = self.multiplicity.get_mut(name).unwrap();
+            let num = *m;
+            *m += 1;
+            return self.get(&format!("{name}__{num}"));
+        }
         let m = self.multiplicity.entry(name.to_string()).or_insert(0);
         let num = *m;
         *m += 1;

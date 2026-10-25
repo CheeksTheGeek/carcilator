@@ -698,7 +698,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     }
                     return r;
                 }
-                if !(bt.canonical().is_struct() && bt.canonical().is_integral()) {
+                if !((bt.canonical().is_struct() || bt.canonical().is_union())
+                    && bt.canonical().is_integral())
+                {
                     let (bp, bty) = self.place(base)?;
                     return self.field_place(bp, bty, f.name(), e.source_range());
                 }
@@ -1289,7 +1291,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let Some(bt) = base.expr_type() else {
                     return self.poison(ty);
                 };
-                if !(bt.canonical().is_struct() && bt.canonical().is_integral()) {
+                if !((bt.canonical().is_struct() || bt.canonical().is_union())
+                    && bt.canonical().is_integral())
+                {
                     if let Some(m) = self.vif_multi(e) {
                         let v = self.vif_multi_read(&m);
                         return self.fit(v, ty);

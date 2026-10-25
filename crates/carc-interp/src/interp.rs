@@ -91,6 +91,7 @@ pub(crate) struct Frame<'d> {
     pub ret_to: Option<ValueId>,
     pub copyout: Vec<CopyOut>,
     pub fork_resume: Option<BlockId>,
+    pub code: Option<&'static crate::native::CodeBody>,
 }
 
 pub(crate) struct Env<'a> {
@@ -238,6 +239,8 @@ pub struct Interp<'d> {
     pub(crate) pending_static: BTreeMap<(u8, u32, u32, u32), usize>,
     /// Runs of each comb unit since the last clocked run / commit (`--converge-limit`).
     pub(crate) comb_runs: HashMap<usize, u32>,
+    /// Compiled code by body address (see [`crate::native`]).
+    pub(crate) code: std::collections::HashMap<*const Body, &'static crate::native::CodeBody>,
 }
 
 impl<'d> Interp<'d> {
@@ -274,6 +277,7 @@ impl<'d> Interp<'d> {
             schedule: None,
             pending_static: BTreeMap::new(),
             comb_runs: HashMap::new(),
+            code: std::collections::HashMap::new(),
         };
         it.build_cells();
         it

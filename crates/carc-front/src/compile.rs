@@ -97,7 +97,7 @@ fn resolve_file(opts: &Options, f: &str) -> Option<String> {
         .map(|p| p.to_string_lossy().into_owned())
 }
 
-fn resolved_files(opts: &Options) -> Vec<String> {
+pub(crate) fn resolved_files(opts: &Options) -> Vec<String> {
     opts.files
         .iter()
         .map(|f| resolve_file(opts, f).unwrap_or_else(|| f.clone()))
@@ -119,14 +119,20 @@ pub fn driver_args(opts: &Options, diag: &Diag, allow_use_before_declare: bool) 
     // Verilator searches the current directory before any -I directory.
     push("-I");
     push(".");
-    for d in &opts.incdirs {
+    // Verilator silently skips a search directory that does not exist (V3Options.cpp
+    // `filePathCheckOneDir`); slang rejects the whole command line, so drop them here.
+    for d in opts.incdirs.iter().filter(|d| Path::new(d).is_dir()) {
         push("-I");
         push(d);
         // Verilator also looks for `module x` in files `x.<ext>` of every include directory.
         push("-y");
         push(d);
     }
-    for d in &opts.incdir_fallbacks {
+    for d in opts
+        .incdir_fallbacks
+        .iter()
+        .filter(|d| Path::new(d).is_dir())
+    {
         push("-I");
         push(d);
     }
@@ -186,6 +192,14 @@ pub fn driver_args(opts: &Options, diag: &Diag, allow_use_before_declare: bool) 
     for r in routing_table::ROUTES {
         if let Some(opt) = r.slang.option_name()
             && !diag.warn_is_off(r.code)
+            && seen.insert(opt)
+        {
+            push(&format!("-W{opt}"));
+        }
+    }
+
+    for c in crate::slang_reword::needed_slang_warnings() {
+        if let Some(opt) = c.option_name()
             && seen.insert(opt)
         {
             push(&format!("-W{opt}"));
@@ -274,7 +288,25 @@ pub fn compile(opts: &Options, diag: &mut Diag) -> Option<sv_lang::Design> {
                 .filter(|d| d.code == diag::UsedBeforeDeclared && is_type_like_use(d)),
         );
     }
+    // V3LinkLevel.cpp:130-136: TIMESCALEMOD is only raised when neither --timescale nor
+    // --timescale-override supplies a unit for modules that lack one.
+    if !opts.timescale.is_empty() || !opts.timescale_override.is_empty() {
+        items.retain(|d| d.code != diag::MissingTimeScale);
+    }
+    if std::env::var_os("CARC_SLANG_DUMP").is_some() {
+        for d in &items {
+            eprintln!(
+                "SLANG {:?} {} {}:{} {}",
+                d.severity,
+                d.code.name(),
+                d.file,
+                d.line,
+                d.message
+            );
+        }
+    }
     DiagRouter::route_items(&items, diag, policy);
+    crate::own_lints::run(opts, &resolved_files(opts), diag);
     // Lints that come from slang's analysis pass (unused/undriven nets, latches,
     // multi-driven variables) are not in `Design::diagnostics()`; run the
     // analysis on the frozen design and route its diagnostics too. Skipped

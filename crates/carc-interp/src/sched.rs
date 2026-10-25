@@ -65,6 +65,7 @@ impl<'d> Interp<'d> {
             ret_to: None,
             copyout: Vec::new(),
             fork_resume: None,
+            code: self.code_for(body),
         }
     }
 
@@ -90,6 +91,7 @@ impl<'d> Interp<'d> {
             ret_to: None,
             copyout: Vec::new(),
             fork_resume: None,
+            code: fr.code,
         }
     }
 
@@ -629,6 +631,16 @@ impl<'d> Interp<'d> {
                 return Ok(Outcome::Done(Value::Void));
             }
             let top = frames.len() - 1;
+            if let Some(seg) = frames[top]
+                .code
+                .and_then(|c| c.seg(frames[top].block, frames[top].pc))
+            {
+                match seg(&mut crate::native::Exec::new(self, tid, frames))? {
+                    crate::native::SegExit::Next => {}
+                    crate::native::SegExit::ThreadDone => return Ok(Outcome::Done(Value::Void)),
+                }
+                continue;
+            }
             let body: &'d Body = frames[top].body;
             let blk = &body.blocks[frames[top].block];
             if frames[top].pc < blk.ops.len() {
@@ -786,7 +798,7 @@ impl<'d> Interp<'d> {
     }
 
     /// Jump to a block. Returns true if this thread is a fork child that reached its join block.
-    fn enter(&mut self, frames: &mut [Frame<'d>], b: BlockId) -> bool {
+    pub(crate) fn enter(&mut self, frames: &mut [Frame<'d>], b: BlockId) -> bool {
         let fr = frames.last_mut().expect("frame");
         fr.block = b;
         fr.pc = 0;
@@ -937,6 +949,16 @@ impl<'d> Interp<'d> {
     // ----------------------------------------------------------------------------------
     // Ops with effects
     // ----------------------------------------------------------------------------------
+
+    /// Run one op for compiled code; true if the op pushed a frame or otherwise changed the stack.
+    pub(crate) fn exec_op_native(
+        &mut self,
+        tid: usize,
+        frames: &mut Vec<Frame<'d>>,
+        vid: ValueId,
+    ) -> Res<bool> {
+        Ok(matches!(self.exec_op(tid, frames, vid)?, OpRes::Pushed))
+    }
 
     fn exec_op(&mut self, tid: usize, frames: &mut Vec<Frame<'d>>, vid: ValueId) -> Res<OpRes> {
         let top = frames.len() - 1;
@@ -1312,6 +1334,7 @@ impl<'d> Interp<'d> {
             ret_to: None,
             copyout: Vec::new(),
             fork_resume: None,
+            code: self.code_for(body),
         }
     }
 

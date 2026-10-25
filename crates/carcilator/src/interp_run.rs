@@ -16,7 +16,7 @@ use std::path::Path;
 
 /// Elaborate `design`, converting a panic inside the elaborator to a located-free
 /// `%Error-CARC-INTERNAL` rather than a crash.
-fn elaborate(design: &sv_lang::Design, diag: &mut Diag) -> Option<carc_ir::Design> {
+pub(crate) fn elaborate(design: &sv_lang::Design, diag: &mut Diag) -> Option<carc_ir::Design> {
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         carc_elab::elaborate(design, diag)
     }));

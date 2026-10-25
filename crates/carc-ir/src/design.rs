@@ -313,7 +313,10 @@ pub enum Resolution {
     Tri1,
     /// Undriven nets keep their last value.
     Trireg,
-    /// A user resolution function.
+    /// A user resolution function (LRM 6.6.7): a function of the net's defining definition (or
+    /// package) whose one parameter is the dynamic array of driver values and whose result is the
+    /// net value. The net may have any data type. It runs once at time zero on an empty array and
+    /// again whenever a driver changes.
     User(FuncId),
 }
 

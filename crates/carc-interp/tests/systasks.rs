@@ -210,3 +210,90 @@ fn monitoron_monitoroff() {
     // k=3 turns it off before x=3; k=4 is silent; k=5 turns it on and x=5 prints once.
     assert_eq!(out, "x=x\nx=1\nx=2\nx=5\n");
 }
+
+/// LRM 6.6.7: `nettype int sumnet with Tsum;` where `Tsum` adds the driver values. Two continuous
+/// assignments drive `n` (3 and 4), `m` has no drivers (the function runs once on an empty array).
+#[test]
+fn user_nettype_resolution() {
+    let mut d = Design::new();
+    let int = d.types.bits(32, true, false);
+    let dyn_int = d.types.intern(Type::Dynamic { elem: int });
+    let mut def = Definition::new("t", DefKind::Module);
+    // function int Tsum(int drivers[]); return drivers.sum(); endfunction
+    let mut b = BodyBuilder::new(&mut d.types);
+    let p = b.param("drivers", dyn_int, ArgDir::Input);
+    let sum = b.emit(
+        int,
+        Op::Agg {
+            op: AggOp::Sum,
+            target: Place::Local(p),
+            args: vec![],
+            with: None,
+        },
+    );
+    b.ret(Some(sum));
+    let body = def.bodies.push(b.finish());
+    let fid = def.funcs.push(Func {
+        name: Symbol::new("Tsum"),
+        kind: FuncKind::Function,
+        ret: int,
+        lifetime: Lifetime::Automatic,
+        body,
+        loc: SrcLoc::NONE,
+    });
+    let net = |name: &str| Var {
+        name: Symbol::new(name),
+        ty: int,
+        kind: VarKind::Net {
+            kind: NetKind::User,
+            resolution: Resolution::User(fid),
+        },
+        init: None,
+        attrs: VarAttrs::default(),
+        loc: SrcLoc::NONE,
+    };
+    let n = def.vars.push(net("n"));
+    let m = def.vars.push(net("m"));
+    for k in [3, 4] {
+        let mut b = BodyBuilder::new(&mut d.types);
+        let v = b.sint(32, k);
+        b.assign(Place::Var(n), v);
+        b.ret(None);
+        let body = def.bodies.push(b.finish());
+        def.procs.push(Process {
+            kind: ProcKind::ContAssign,
+            sens: Sensitivity::None,
+            body,
+            loc: SrcLoc::NONE,
+        });
+    }
+    let mut b = BodyBuilder::new(&mut d.types);
+    let one = b.uint(32, 1);
+    let next = b.new_block();
+    b.delay(one, next);
+    b.switch_to(next);
+    let (rn, rm) = (b.read(Place::Var(n), int), b.read(Place::Var(m), int));
+    b.display(DisplayKind::Display, "n=%0d m=%0d", &[rn, rm]);
+    b.ret(None);
+    let body = def.bodies.push(b.finish());
+    def.procs.push(Process {
+        kind: ProcKind::Initial,
+        sens: Sensitivity::None,
+        body,
+        loc: SrcLoc::NONE,
+    });
+    let did = d.defs.push(def);
+    let inst = d.insts.push(Instance {
+        name: Symbol::new("t"),
+        def: did,
+        parent: None,
+        children: vec![],
+        ports: vec![],
+        loc: SrcLoc::NONE,
+    });
+    d.tops.push(inst);
+    verify(&d).expect("verifies");
+    let (st, out) = run(&d, RtOptions::default());
+    assert_eq!(st, ExitStatus::Quiescent);
+    assert_eq!(out, "n=7 m=0\n");
+}

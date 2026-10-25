@@ -123,6 +123,31 @@ impl<'d> Interp<'d> {
             set_steps(cell.shadow.get_or_insert(cur), steps, v);
             return;
         }
+        if let (Some(drv), Some(net)) = (driver, cell.net.as_mut())
+            && let Resolution::User(f) = net.resolution
+            && let Some(home) = net.home
+        {
+            // LRM 6.6.7: the resolution function sees every driver's value.
+            let pos = match net.user.iter().position(|d| d.0 == drv) {
+                Some(p) => p,
+                None => {
+                    net.user
+                        .push((drv, default_value(&self.d.types, cell.ty, XInitial::X)));
+                    net.user.len() - 1
+                }
+            };
+            set_steps(&mut net.user[pos].1, steps, v);
+            let all: Vec<Value> = net.user.iter().map(|d| d.1.clone()).collect();
+            let ty = cell.ty;
+            match self.call_user_res(home, f, all) {
+                Ok(r) => self.cells[c].value = coerce(&self.d.types, ty, r),
+                Err(e) => {
+                    self.finish.get_or_insert(ExitStatus::Error(e));
+                }
+            }
+            self.notify(c, old);
+            return;
+        }
         let only_bits = steps.iter().all(|s| matches!(s, Step::Bits(..)));
         match (driver, cell.net.as_mut(), &cell.value) {
             (Some(drv), Some(net), Value::Bits(cur)) if only_bits => {
@@ -517,6 +542,45 @@ impl<'d> Interp<'d> {
 
     /// Run a body to completion in the calling context (initialisers, `iff` guards, `wait`
     /// conditions). Blocking constructs are an error.
+    /// Run a user nettype resolution function on the driver values (LRM 6.6.7).
+    pub(crate) fn call_user_res(
+        &mut self,
+        (owner, inst): (Owner, InstId),
+        f: FuncId,
+        drivers: Vec<Value>,
+    ) -> Res<Value> {
+        let func = self.func_of(owner, f);
+        let body = self.body_of(owner, func.body);
+        let fr = self.fresh_frame(owner, inst, body);
+        if let Some(p) = body.params.first() {
+            fr.locals.borrow_mut()[p.index()] = Value::Array(drivers);
+        }
+        let mut frames = vec![fr];
+        match self.exec(0, &mut frames)? {
+            Outcome::Done(v) => Ok(v),
+            Outcome::Suspended => Err("blocking construct in a resolution function".into()),
+        }
+    }
+
+    /// Time-zero activation of every user nettype resolution function (an empty driver array
+    /// for undriven nets, LRM 6.6.7).
+    fn init_user_nets(&mut self) -> Res<()> {
+        for c in 0..self.cells.len() {
+            let Some(NetInfo {
+                resolution: Resolution::User(f),
+                home: Some(home),
+                ..
+            }) = self.cells[c].net
+            else {
+                continue;
+            };
+            let r = self.call_user_res(home, f, Vec::new())?;
+            let ty = self.cells[c].ty;
+            self.cells[c].value = coerce(&self.d.types, ty, r);
+        }
+        Ok(())
+    }
+
     pub(crate) fn run_sync(&mut self, owner: Owner, inst: InstId, body: &'d Body) -> Res<Value> {
         let mut frames = vec![self.fresh_frame(owner, inst, body)];
         match self.exec(0, &mut frames)? {
@@ -1237,6 +1301,7 @@ impl<'d> Interp<'d> {
     fn run_inner(&mut self) -> Res<()> {
         self.init_vars()?;
         self.init_class_statics()?;
+        self.init_user_nets()?;
         self.spawn_all()?;
         loop {
             self.settle()?;

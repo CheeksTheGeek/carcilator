@@ -40,6 +40,10 @@ pub enum ExitStatus {
 pub(crate) struct NetInfo {
     pub resolution: Resolution,
     pub drivers: Vec<(usize, BitVec)>,
+    /// Drivers of a user-defined nettype, of any data type (`Resolution::User`).
+    pub user: Vec<(usize, Value)>,
+    /// Where a user resolution function is looked up and run (set once the instance is known).
+    pub home: Option<(Owner, InstId)>,
 }
 
 pub(crate) struct Cell {
@@ -260,6 +264,18 @@ impl<'d> Interp<'d> {
         let t = &self.d.types;
         let (value, net) = match &v.kind {
             VarKind::Param { value } => (coerce(t, v.ty, from_const(value)), None),
+            VarKind::Net {
+                resolution: Resolution::User(f),
+                ..
+            } => (
+                default_value(t, v.ty, xi),
+                Some(NetInfo {
+                    resolution: Resolution::User(*f),
+                    drivers: Vec::new(),
+                    user: Vec::new(),
+                    home: None,
+                }),
+            ),
             VarKind::Net { resolution, .. } if t.is_bits(v.ty) => {
                 let w = t.bits_info(v.ty).map_or(1, |i| i.width);
                 let z = if t.bits_info(v.ty).is_some_and(|i| i.four_state) {
@@ -277,6 +293,8 @@ impl<'d> Interp<'d> {
                     Some(NetInfo {
                         resolution: *resolution,
                         drivers: Vec::new(),
+                        user: Vec::new(),
+                        home: None,
                     }),
                 )
             }
@@ -284,6 +302,8 @@ impl<'d> Interp<'d> {
                 let net = Some(NetInfo {
                     resolution: Resolution::Wire,
                     drivers: Vec::new(),
+                    user: Vec::new(),
+                    home: None,
                 });
                 (default_value(t, v.ty, xi), net)
             }
@@ -300,6 +320,15 @@ impl<'d> Interp<'d> {
         self.cells.len() - 1
     }
 
+    fn set_net_homes(&mut self, cells: &[usize], home: (Owner, Option<InstId>)) {
+        let Some(inst) = home.1 else { return };
+        for &c in cells {
+            if let Some(n) = self.cells[c].net.as_mut() {
+                n.home = Some((home.0, inst));
+            }
+        }
+    }
+
     fn build_cells(&mut self) {
         let d = self.d;
         for c in d.classes.iter() {
@@ -310,13 +339,16 @@ impl<'d> Interp<'d> {
                 .collect();
             self.class_statics.push(Rc::new(RefCell::new(vals)));
         }
-        for p in d.packages.iter() {
+        for (pid, p) in d.packages.iter_enumerated() {
             let ids: Vec<usize> = p.vars.iter().map(|v| self.new_cell(v)).collect();
+            let home = (Owner::Pkg(pid), d.tops.first().copied());
+            self.set_net_homes(&ids, home);
             self.pkg_cells.push(ids);
         }
-        for inst in d.insts.iter() {
+        for (iid, inst) in d.insts.iter_enumerated() {
             let def = &d.defs[inst.def];
             let ids: Vec<usize> = def.vars.iter().map(|v| self.new_cell(v)).collect();
+            self.set_net_homes(&ids, (Owner::Def(inst.def), Some(iid)));
             self.inst_cells.push(ids);
         }
         for (iid, inst) in d.insts.iter_enumerated() {

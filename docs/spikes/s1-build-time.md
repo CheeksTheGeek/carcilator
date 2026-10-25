@@ -327,7 +327,8 @@ K of 1,000-5,000 is the sweet spot. Verilator's own p90 is 3.5-5k ops, which is 
 - **Op-count definition.** Ops are counted from Verilator's C++ with `cppstats.py` heuristics
   (statement-level assignments); op counts are comparable only roughly.
 - **VeeR wrapper patches and pruned logic.** The VeeR top uses a patched memory model and wrapper
-  (`el2_mem_patched.sv`, `el2_veer_wrapper_patched.sv`) to verilate; some logic is pruned. The
+  (`tools/s1/verilator/el2_mem.patch` and `el2_veer_wrapper.patch`, against chipsalliance/Cores-VeeR-EL2
+  45c9b42; apply them into `/mnt/bulk/carc-bench/work/*_patched.sv`) to verilate; some logic is pruned. The
   OpenTitan top uses `--no-timing` and does not simulate (oscillators), so no Verilator run-time
   baseline exists for it.
 - **Verilate time is not the same as Carcilator's front end.** It is quoted separately; the Rust

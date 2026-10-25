@@ -11,7 +11,7 @@ use crate::interp::*;
 use crate::value::*;
 use carc_ir::*;
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 pub(crate) enum Outcome {
@@ -164,7 +164,7 @@ impl<'d> Interp<'d> {
                 if let Value::Bits(b) = sv {
                     net.drivers[pos].1 = b;
                 }
-                let r = resolve_net(net.resolution, &net.drivers, cur);
+                let r = resolve_net(net.resolution, &net.drivers, &self.strengths, cur);
                 let ty = cell.ty;
                 cell.value = coerce(&self.d.types, ty, Value::Bits(r));
             }
@@ -417,7 +417,7 @@ impl<'d> Interp<'d> {
         if let (Some(net), Value::Bits(cur)) = (&cell.net, &cell.value)
             && !net.drivers.is_empty()
         {
-            let r = resolve_net(net.resolution, &net.drivers, cur);
+            let r = resolve_net(net.resolution, &net.drivers, &self.strengths, cur);
             cell.value = Value::Bits(r);
         } else if let Some(s) = shadow {
             // A variable keeps the forced value until the next procedural write (LRM 10.6.2);
@@ -1397,6 +1397,11 @@ impl<'d> Interp<'d> {
                 let body = &def.bodies[p.body];
                 let excl = p.kind == ProcKind::AlwaysComb;
                 let driver = (p.kind == ProcKind::ContAssign).then(|| self.fresh_driver());
+                if let (Some(dr), Some((_, ds))) =
+                    (driver, def.drives.iter().find(|(q, _)| *q == pid))
+                {
+                    self.strengths.insert(dr, *ds);
+                }
                 self.spawn(
                     iid,
                     inst.def,
@@ -1545,7 +1550,15 @@ impl<'d> Interp<'d> {
 
 /// Resolve the drivers of a net bit by bit (IEEE 1800-2023 section 28.12 for the strength-free
 /// subset: `wire`/`tri`, `wand`, `wor`, `tri0`, `tri1`, `trireg`).
-pub(crate) fn resolve_net(res: Resolution, drivers: &[(usize, BitVec)], prev: &BitVec) -> BitVec {
+pub(crate) fn resolve_net(
+    res: Resolution,
+    drivers: &[(usize, BitVec)],
+    strengths: &HashMap<usize, DriveStrength>,
+    prev: &BitVec,
+) -> BitVec {
+    let graded = !strengths.is_empty()
+        && !matches!(res, Resolution::Wand | Resolution::Wor)
+        && drivers.iter().any(|d| strengths.contains_key(&d.0));
     let w = prev.width();
     let mut out = BitVec::zero(w);
     for i in 0..w {
@@ -1574,6 +1587,31 @@ pub(crate) fn resolve_net(res: Resolution, drivers: &[(usize, BitVec)], prev: &B
                 } else {
                     Bit::Z
                 }
+            }
+            _ if graded => {
+                // LRM 28.12: the strongest contribution wins; equal strengths that disagree (or
+                // an unknown at the top level) give X. A `highz` side contributes nothing.
+                let mut best: Option<(Strength, Bit)> = None;
+                for (id, v) in drivers {
+                    let ds = strengths.get(id).copied().unwrap_or(DriveStrength::STRONG);
+                    let (st, val) = match v.bit(i) {
+                        Bit::Zero => (ds.zero, Bit::Zero),
+                        Bit::One => (ds.one, Bit::One),
+                        Bit::X => (ds.zero.max(ds.one), Bit::X),
+                        Bit::Z => continue,
+                    };
+                    if st == Strength::HighZ {
+                        continue;
+                    }
+                    best = match best {
+                        Some((bs, _)) if bs > st => best,
+                        Some((bs, bv)) if bs == st => {
+                            Some((bs, if bv == val { bv } else { Bit::X }))
+                        }
+                        _ => Some((st, val)),
+                    };
+                }
+                best.map_or(Bit::Z, |b| b.1)
             }
             _ => {
                 let known: Vec<Bit> = bits.iter().copied().filter(|b| *b != Bit::Z).collect();

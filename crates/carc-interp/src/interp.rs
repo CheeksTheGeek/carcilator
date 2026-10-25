@@ -221,6 +221,8 @@ pub struct Interp<'d> {
     /// Static properties of each class.
     pub(crate) class_statics: Vec<Locals>,
     pub(crate) next_driver: usize,
+    /// Non-default drive strengths by driver id (LRM 28.11); empty in strength-free designs.
+    pub(crate) strengths: HashMap<usize, DriveStrength>,
     pub(crate) finish: Option<ExitStatus>,
     pub(crate) activations: u64,
     pub(crate) finals: Vec<usize>,
@@ -253,6 +255,7 @@ impl<'d> Interp<'d> {
             statics: HashMap::new(),
             class_statics: Vec::new(),
             next_driver: 0,
+            strengths: HashMap::new(),
             finish: None,
             activations: 0,
             finals: Vec::new(),

@@ -1152,6 +1152,7 @@ fn build_def<'d>(
         saw_z: false,
         pkg_calls: Vec::new(),
         waits: Vec::new(),
+        scope_ids: std::collections::HashMap::new(),
     };
     // Functions first (ids were assigned in phase 1).
     for &fs in &info.func_syms {
@@ -1303,6 +1304,7 @@ fn build_pkg<'d>(
         mode,
         saw_z: false,
         pkg_calls: Vec::new(),
+        scope_ids: std::collections::HashMap::new(),
         waits: Vec::new(),
     };
     let mut func_msgs = Vec::new();
@@ -1470,10 +1472,7 @@ fn lower_item<'d>(
             let b = BodyBuilder::new(types);
             let mut lw = Lower::new(cx, b);
             if let Some(a) = s.continuous_assign_assignment() {
-                if let Some(d) = s.continuous_assign_delay() {
-                    lw.net_delay = lw.delay_amount_of(d, a.source_range());
-                }
-                lw.cont_assign(a);
+                lw.cont_assign(a, s.continuous_assign_delay());
             }
             lw.b.ret(None);
             (ProcKind::ContAssign, Sensitivity::Implicit, lw.b.finish())

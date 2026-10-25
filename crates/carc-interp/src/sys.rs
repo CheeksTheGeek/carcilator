@@ -611,6 +611,8 @@ impl<'d> Interp<'d> {
                     | Op::DpiCall { .. }
                     | Op::Trigger(_)
                     | Op::NbTrigger(_)
+                    | Op::Disable(_)
+                    | Op::ScopeLeave(_)
             ) {
                 continue;
             }

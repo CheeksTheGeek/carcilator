@@ -126,7 +126,8 @@ fn clobbers_storage(op: &Op) -> bool {
         | Op::DpiCall { .. }
         | Op::New { .. }
         | Op::Trigger(_)
-        | Op::NbTrigger(_) => true,
+        | Op::NbTrigger(_)
+        | Op::Disable(_) => true,
         Op::SysCall(f, args) => {
             args.iter().any(|a| matches!(a, Arg::Place(_)))
                 || matches!(f, SysFn::ReadMem { .. } | SysFn::ValuePlusargs { .. })

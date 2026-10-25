@@ -315,6 +315,7 @@ pub(crate) fn build_class<'d>(
         mode,
         saw_z: false,
         pkg_calls: Vec::new(),
+        scope_ids: std::collections::HashMap::new(),
         waits: Vec::new(),
     };
     for (fi, ms) in ci.methods.iter().enumerate() {

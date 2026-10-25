@@ -10,14 +10,22 @@ use carc_ir::BodyBuilder;
 use carc_ir::{
     BinOp, CaseItem, CaseLabel, CaseMode, Const, Place, Terminator, UniqPrio, ValueId, WriteKind,
 };
-use sv_lang::{CaseStatementCondition, Expression, Statement, UniquePriorityCheck};
+use std::collections::HashSet;
+use sv_lang::{CaseStatementCondition, Expression, Statement, SymbolId, UniquePriorityCheck};
 use sv_lang_kinds::{
     ExpressionKind as EK, StatementKind as SK, SymbolKind as YK, TimingControlKind as TK,
 };
 
 impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     /// `assign lhs = rhs;`
-    pub(crate) fn cont_assign(&mut self, a: Expression<'d>) {
+    pub(crate) fn cont_assign(&mut self, a: Expression<'d>, delay: Option<sv_lang::SemNode<'d>>) {
+        // Only plain and rise/fall delays are modelled; other forms are left undelayed.
+        if let Some(n) = delay
+            && n.as_timing_control()
+                .is_some_and(|t| matches!(t.kind(), TK::Delay | TK::Delay3))
+        {
+            self.cont_delay = self.delay_amount_of(n, a.source_range());
+        }
         if let Some(ty) = self.expr_ty(a) {
             self.expr4 = self.cx.mode.nets4;
             self.assign_expr(a, ty);
@@ -56,7 +64,28 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
     }
 
+    /// The scope number of the named block `blk` (statement `s`) if `disable` needs the
+    /// interpreter's help to leave it: a disable that runs in a fork branch, or a block that
+    /// forks threads which the disable must end (LRM 9.6.2).
+    fn scope_of(&mut self, blk: SymbolId, s: Statement<'d>) -> Option<u32> {
+        let (all, in_fork) = self.disable_scan.as_ref()?;
+        if !(in_fork.contains(&blk) || (all.contains(&blk) && has_fork(s))) {
+            return None;
+        }
+        Some(self.scope_id(blk))
+    }
+
+    fn scope_id(&mut self, blk: SymbolId) -> u32 {
+        let n = self.cx.scope_ids.len() as u32;
+        *self.cx.scope_ids.entry(blk).or_insert(n)
+    }
+
     pub(crate) fn stmt(&mut self, s: Statement<'d>) {
+        if self.disable_scan.is_none() {
+            let (mut all, mut in_fork) = (HashSet::new(), HashSet::new());
+            scan_disables(s, false, &mut all, &mut in_fork);
+            self.disable_scan = Some((all, in_fork));
+        }
         self.set_loc(s.source_range());
         match s.kind() {
             SK::Empty | SK::VariableDeclaration => {}
@@ -66,21 +95,45 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 }
             }
             SK::Block => {
-                if let Some(k) = s.block_kind()
-                    && k != sv_lang::StatementBlockKind::Sequential
-                {
+                let named = s.block_symbol().filter(|b| !b.name().is_empty());
+                let scope = named.and_then(|b| self.scope_of(b.id(), s));
+                let is_fork = s
+                    .block_kind()
+                    .is_some_and(|k| k != sv_lang::StatementBlockKind::Sequential);
+                // A block the interpreter must be able to leave: enter it as a scope.
+                let scoped = scope.map(|id| {
+                    let (body, x) = (self.b.new_block(), self.b.new_block());
+                    self.b.terminate(Terminator::ScopeEnter {
+                        scope: id,
+                        body,
+                        exit: x,
+                    });
+                    self.b.switch_to(body);
+                    x
+                });
+                if is_fork {
+                    let k = s.block_kind().expect("fork kind");
                     self.fork(s, k);
+                    if let Some(x) = scoped {
+                        self.b.jump(x);
+                        self.b.switch_to(x);
+                        let vt = self.b.types().void();
+                        self.b
+                            .emit(vt, carc_ir::Op::ScopeLeave(scope.expect("scope")));
+                    }
                     return;
                 }
-                let named = s.block_symbol().filter(|b| !b.name().is_empty());
                 if let Some(blk) = s.block_symbol() {
                     self.block_inits(blk);
                 }
-                let exit = named.map(|b| {
-                    let x = self.b.new_block();
-                    self.named_blocks.push((b.id(), x, has_fork(s)));
-                    x
-                });
+                let exit = match (named, scoped) {
+                    (_, Some(x)) => Some(x),
+                    (Some(_), None) => Some(self.b.new_block()),
+                    _ => None,
+                };
+                if let (Some(b), Some(x)) = (named, exit) {
+                    self.named_blocks.push((b.id(), x, scope.is_some()));
+                }
                 for c in s.statements() {
                     self.stmt(c);
                 }
@@ -88,7 +141,17 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     self.named_blocks.pop();
                     self.b.jump(x);
                     self.b.switch_to(x);
+                    if let Some(id) = scope {
+                        let vt = self.b.types().void();
+                        self.b.emit(vt, carc_ir::Op::ScopeLeave(id));
+                    }
                 }
+            }
+            SK::DisableFork => {
+                self.set_loc(s.source_range());
+                let vt = self.b.types().void();
+                self.b
+                    .emit(vt, carc_ir::Op::Disable(carc_ir::Target::ForkChildren));
             }
             SK::Disable => self.disable(s),
             SK::ExpressionStatement => {
@@ -166,20 +229,45 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return;
         };
         let id = sym.id();
-        if let Some(&(_, x, forks)) = self.named_blocks.iter().rev().find(|(b, ..)| *b == id) {
-            if forks {
-                // The interpreter's `Disable(ForkChildren)` does not advance to a successor
-                // block, so killing the processes the block forked cannot be expressed yet.
-                self.unsup(sp, "disable of a block that forks");
-                return;
-            }
+        let vt = self.b.types().void();
+        let enclosing = self
+            .named_blocks
+            .iter()
+            .rev()
+            .find(|(b, ..)| *b == id)
+            .map(|&(_, x, scoped)| (x, scoped));
+        let scoped_in_fork = self
+            .disable_scan
+            .as_ref()
+            .is_some_and(|(_, in_fork)| in_fork.contains(&id));
+        if let Some((x, true)) = enclosing {
+            // A scoped block: the interpreter ends the threads it forked and moves this thread
+            // to the exit.
+            let sid = self.scope_id(id);
+            self.b
+                .emit(vt, carc_ir::Op::Disable(carc_ir::Target::Scope(sid)));
             self.b.jump(x);
             self.dead_block();
-        } else if self.func_sym == Some(id)
+        } else if let Some((x, false)) = enclosing {
+            self.b.jump(x);
+            self.dead_block();
+        } else if self.func_sym.as_ref() == Some(&id)
+            && self.fork_depth == 0
             && let Some(x) = self.exit_blk
         {
             self.b.jump(x);
             self.dead_block();
+        } else if let Some(&fid) = self.cx.info().funcs.get(&id) {
+            // A task or function activation, possibly running in another thread; from inside
+            // a fork branch of that very task the branch ends too.
+            self.b
+                .emit(vt, carc_ir::Op::Disable(carc_ir::Target::Func(fid)));
+        } else if scoped_in_fork || self.cx.scope_ids.contains_key(&id) {
+            // A block of this or another fork branch, or one that was left (its forked
+            // threads may still run), entered as a scope.
+            let sid = self.scope_id(id);
+            self.b
+                .emit(vt, carc_ir::Op::Disable(carc_ir::Target::Scope(sid)));
         } else {
             self.unsup(sp, "disable of a block outside the current thread");
         }
@@ -307,11 +395,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         });
         // A child thread cannot jump out to a block of its parent.
         let outer = std::mem::take(&mut self.named_blocks);
+        self.fork_depth += 1;
         for (c, bb) in kids.into_iter().zip(branches) {
             self.b.switch_to(bb);
             self.stmt(c);
             self.b.jump(resume);
         }
+        self.fork_depth -= 1;
         self.named_blocks = outer;
         self.b.switch_to(resume);
     }
@@ -957,4 +1047,30 @@ fn has_fork(s: Statement<'_>) -> bool {
         .children()
         .into_iter()
         .any(|n| n.as_statement().is_some_and(has_fork))
+}
+
+/// Collect the symbols named by `disable` statements below `s`: all of them, and those that sit
+/// inside a fork branch.
+fn scan_disables(
+    s: Statement<'_>,
+    in_fork: bool,
+    all: &mut HashSet<SymbolId>,
+    forked: &mut HashSet<SymbolId>,
+) {
+    if s.kind() == SK::Disable
+        && let Some(sym) = s.disable_target().and_then(|t| t.referenced_symbol())
+    {
+        all.insert(sym.id());
+        if in_fork {
+            forked.insert(sym.id());
+        }
+    }
+    let in_fork = in_fork
+        || (s.kind() == SK::Block
+            && s.block_kind() != Some(sv_lang::StatementBlockKind::Sequential));
+    for n in s.as_sem_node().children() {
+        if let Some(c) = n.as_statement() {
+            scan_disables(c, in_fork, all, forked);
+        }
+    }
 }

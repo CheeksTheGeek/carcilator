@@ -603,6 +603,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 };
                 self.hier_place(sym, e.source_range())
             }
+            EK::ArbitrarySymbol if e.referenced_symbol().is_some_and(|s| s.kind() == YK::ClockingBlock) => {
+                // `@(cb)`: the block's event variable.
+                let id = e.referenced_symbol()?.id();
+                let v = self.cx.info().clocking.iter().find(|c| c.sym.id() == id)?.event;
+                let ty = self.cx.info().var_ty[v.index()];
+                Some((Place::Var(v), ty))
+            }
             EK::Assignment => self.place(*e.operands().first()?),
             EK::Conversion => self.place(e.conversion_operand()?),
             EK::LValueReference => {
@@ -1777,6 +1784,14 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let (Some(&lhs), Some(&rhs)) = (ops.first(), ops.get(1)) else {
             return self.poison(ty);
         };
+        if e.assignment_op().is_none()
+            && let Some(v) = self.clockvar_drive(lhs, e.assignment_timing().is_some(), |s, t| {
+                let v = s.expr(rhs);
+                s.fit(v, t)
+            })
+        {
+            return v;
+        }
         let Some((p, pty)) = self.place(lhs) else {
             return self.poison(ty);
         };

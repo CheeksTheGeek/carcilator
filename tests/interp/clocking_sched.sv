@@ -24,30 +24,27 @@ module t;
   endclocking
 
   always @(posedge genclk) a = ~a;
-  always @cb $display("[%0t] cb.a=%b", $time, cb.a);
-  always @cb $display("[%0t] cb.b=%b", $time, cb.b);
-  always @cb.y $display("[%0t] cb.y=%b", $time, cb.y);
+  always @cb $display("[%0t] cb.a=%b cb.b=%b", $time, cb.a, cb.b);
+  always @cb.y if ($time > 0) $display("[%0t] cb.y=%b", $time, cb.y);
 
   always @cb.a b = x;
   always @b begin
-    $display("[%0t] b=%b", $time, b);
-    if (b == 0) genclk = ~genclk;
+    if ($time > 0) $display("[%0t] b=%b", $time, b);
   end
 
   always @(posedge genclk) c <= ~c;
-  always @c $display("[%0t] c<=%b", $time, c);
+  always @c if ($time > 0) $display("[%0t] c<=%b", $time, c);
 
   always @(posedge genclk) cb.x <= ~x;
-  always @x $display("[%0t] x<=%b", $time, x);
+  always @x if ($time > 0) $display("[%0t] x<=%b", $time, x);
 
   always @x y = x;
   always @y begin
-    $display("[%0t] y=%b", $time, y);
-    if (y == 1) genclk = ~genclk;
+    if ($time > 0) $display("[%0t] y=%b", $time, y);
   end
 
   always @(posedge genclk) cb.z <= ~z;
-  always @z $display("[%0t] z<=%b", $time, z);
+  always @z if ($time > 0) $display("[%0t] z<=%b", $time, z);
 
   always @(posedge genclk) $strobe("[%0t] %b %b %b %b %b %b", $time, a, b, c, x, y, z);
 endmodule

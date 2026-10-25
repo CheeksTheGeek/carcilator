@@ -66,7 +66,7 @@ impl<'d> Cx<'_, 'd> {
 }
 
 impl<'d> Lower<'_, '_, 'd, '_> {
-    fn sampled_expr(&mut self, x: Expression<'d>) -> ValueId {
+    pub(crate) fn sampled_expr(&mut self, x: Expression<'d>) -> ValueId {
         let old = std::mem::replace(&mut self.sampled, true);
         let v = self.expr(x);
         self.sampled = old;

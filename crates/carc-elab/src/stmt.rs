@@ -435,6 +435,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.b.wait(ev, resume);
                 self.b.switch_to(resume);
             }
+            TK::CycleDelay => {
+                if !self.cycle_delay(tc, sp) {
+                    return;
+                }
+            }
             _ => {
                 self.unsup(sp, "this timing control");
                 return;

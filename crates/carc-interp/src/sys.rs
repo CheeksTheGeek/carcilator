@@ -559,7 +559,7 @@ impl<'d> Interp<'d> {
         }
         for tok in clean.split_whitespace() {
             if let Some(a) = tok.strip_prefix('@') {
-                addr = i64::from_str_radix(a, 16)
+                addr = i64::from_str_radix(&a.replace('_', ""), 16)
                     .map_err(|_| format!("$readmem: bad address {tok}"))?;
                 continue;
             }

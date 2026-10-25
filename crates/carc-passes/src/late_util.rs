@@ -250,3 +250,106 @@ pub fn is_integral_or_packed(ast: &Ast, dtypep: NodeId) -> bool {
         _ => true,
     }
 }
+
+// ---------------------------------------------------------------------------
+// More constructors (V3AstNodeOther.h / V3AstNodeExpr.h / V3AstNodeStmt.h).
+
+/// `new AstCFunc{fl, name, scopep, rtnType}` (V3AstNodeOther.h:587): `isMethod` starts true
+/// and `m_cost = opt.instrCountDpi()`.
+pub fn new_cfunc(
+    ast: &mut Ast,
+    ctx: &crate::Ctx,
+    fl: FileLineId,
+    name: &str,
+    scopep: Option<NodeId>,
+    rtn_type: &str,
+) -> NodeId {
+    let funcp = ast.new_node(NodeKind::CFunc, fl);
+    let d = ast.c_func_data_mut(funcp);
+    d.name = name.to_string();
+    d.scopep = scopep;
+    d.rtn_type = rtn_type.to_string();
+    d.is_method = true;
+    d.is_const = carc_ast::VBoolOrUnknown::UNKNOWN; // Unknown until analyzed
+    d.cost = ctx.opts.int("instr-count-dpi") as i32;
+    funcp
+}
+
+/// `new AstText{fl, text}`.
+pub fn new_text(ast: &mut Ast, fl: FileLineId, text: &str) -> NodeId {
+    let t = ast.new_node(NodeKind::Text, fl);
+    ast.text_data_mut(t).text = text.to_string();
+    t
+}
+
+/// `new AstCStmt{fl, text}` (V3AstNodeStmt.h:331): `add(text)` appends an `AstText`.
+pub fn new_cstmt(ast: &mut Ast, fl: FileLineId, text: &str) -> NodeId {
+    let s = ast.new_node(NodeKind::CStmt, fl);
+    let t = new_text(ast, fl, text);
+    ast.add_op(s, 1, t);
+    s
+}
+
+/// `new AstCCall{fl, funcp}` (V3AstNodeExpr.h:5046).
+pub fn new_ccall(ast: &mut Ast, fl: FileLineId, funcp: NodeId) -> NodeId {
+    let c = ast.new_node(NodeKind::CCall, fl);
+    ast.c_call_data_mut(c).funcp = Some(funcp);
+    c
+}
+
+/// `AstNodeExpr::makeStmt()` (V3AstInlines.h): wrap in an `AstStmtExpr`.
+pub fn make_stmt(ast: &mut Ast, exprp: NodeId) -> NodeId {
+    let fl = ast.fileline(exprp);
+    let s = ast.new_node(NodeKind::StmtExpr, fl);
+    ast.set_op1p(s, exprp);
+    s
+}
+
+/// `AstNode::dtypeSetVoid()`: `findVoidDType()` (V3AstNodes.cpp), created on first use.
+pub fn dtype_set_void(ast: &mut Ast, netlist: NodeId, id: NodeId) {
+    let tt = ast
+        .netlist_data(netlist)
+        .type_tablep
+        .expect("netlist has no TypeTable");
+    let mut found = None;
+    let mut cur = ast.op(tt, 1);
+    while let Some(n) = cur {
+        if ast.kind(n) == NodeKind::VoidDType {
+            found = Some(n);
+            break;
+        }
+        cur = ast.next(n);
+    }
+    let voidp = found.unwrap_or_else(|| {
+        let fl = ast.fileline(tt);
+        let n = ast.new_node(NodeKind::VoidDType, fl);
+        ast.add_op(tt, 1, n);
+        n
+    });
+    ast.set_dtype(id, Some(voidp));
+}
+
+/// `new AstConst{fl, WidthedValue{}, width, value}` (V3AstNodeExpr.h:1040): sized value,
+/// `initWithNumber()` -> `dtypeSetBitOrLogicUnsized`.
+pub fn new_const_widthed(
+    ast: &mut Ast,
+    dtt: &mut carc_ast::DTypeTable,
+    fl: FileLineId,
+    width: i32,
+    value: u64,
+) -> NodeId {
+    let c = ast.new_node(NodeKind::Const, fl);
+    ast.const_data_mut(c).num = carc_ast::V3Number::from_u64(width, value);
+    dtype_set_bit_unsized(ast, dtt, c, width, 0, carc_ast::VSigning::UNSIGNED);
+    c
+}
+
+/// `new AstConst{fl, uint32_t num}` (V3AstNodeExpr.h:1064).
+pub fn new_const_u32(
+    ast: &mut Ast,
+    dtt: &mut carc_ast::DTypeTable,
+    fl: FileLineId,
+    num: u32,
+) -> NodeId {
+    new_const_widthed(ast, dtt, fl, 32, u64::from(num))
+}

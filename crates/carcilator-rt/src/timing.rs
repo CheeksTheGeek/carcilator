@@ -123,7 +123,13 @@ impl DelayScheduler {
 
     /// File a coroutine that just returned `Pending` according to its request.
     fn file(&mut self, task: Task) {
-        match self.request.take() {
+        // SAFETY: see `poll_task`.
+        let req = unsafe {
+            let r = std::ptr::read_volatile(&raw const self.request);
+            std::ptr::write_volatile(&raw mut self.request, None);
+            r
+        };
+        match req {
             Some(Request::At(t)) => {
                 self.seq += 1;
                 self.queue.insert((t, self.seq), task);
@@ -137,7 +143,11 @@ impl DelayScheduler {
 
     /// Poll `task` once and file it again if it did not finish.
     fn poll_task(&mut self, mut task: Task) {
-        self.request = None;
+        // The request cell is written through a raw pointer by `Delay::poll` while this
+        // `&mut self` is live and not passed to the callee, so the accesses must be
+        // volatile: otherwise `noalias` lets the optimiser forward the `None` store.
+        // SAFETY: `request` is a valid, aligned field of `self`.
+        unsafe { std::ptr::write_volatile(&raw mut self.request, None) };
         let waker = noop_waker();
         let mut cx = TaskContext::from_waker(&waker);
         if task.as_mut().poll(&mut cx).is_pending() {
@@ -210,7 +220,7 @@ impl Future for Delay {
         self.polled = true;
         // SAFETY: the scheduler outlives every coroutine it owns and is only touched on
         // this thread; `poll_task` is not holding a reference into it while polling.
-        unsafe { (*self.sched).request = Some(self.req) };
+        unsafe { std::ptr::write_volatile(&raw mut (*self.sched).request, Some(self.req)) };
         Poll::Pending
     }
 }

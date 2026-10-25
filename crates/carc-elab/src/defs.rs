@@ -1160,6 +1160,7 @@ fn build_def<'d>(
         pkg_calls: Vec::new(),
         waits: Vec::new(),
         scope_ids: std::collections::HashMap::new(),
+        vif_pts: std::collections::HashMap::new(),
     };
     // Functions first (ids were assigned in phase 1).
     for &fs in &info.func_syms {
@@ -1312,6 +1313,7 @@ fn build_pkg<'d>(
         saw_z: false,
         pkg_calls: Vec::new(),
         scope_ids: std::collections::HashMap::new(),
+        vif_pts: std::collections::HashMap::new(),
         waits: Vec::new(),
     };
     let mut func_msgs = Vec::new();

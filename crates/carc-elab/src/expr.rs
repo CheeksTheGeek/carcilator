@@ -39,6 +39,9 @@ pub(crate) struct Cx<'a, 'd> {
     pub waits: Vec<Expression<'d>>,
     /// Scope numbers of the named blocks of this definition (`Target::Scope`).
     pub scope_ids: HashMap<SymbolId, u32>,
+    /// Virtual interface variables resolved to the one instance they can designate
+    /// (`Cx::vif_target`); `None` when they can designate several or the analysis gives up.
+    pub vif_pts: HashMap<SymbolId, Option<usize>>,
 }
 
 /// First placeholder body id of a pending `wait` condition.
@@ -636,6 +639,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let bt = base.expr_type()?;
                 let f = e.member_symbol()?;
                 if bt.canonical().is_virtual_interface() {
+                    if let Some(t) = self.vif_target(base) {
+                        return self.hier_place_in(f, e.source_range(), Some(t));
+                    }
                     return self.vif_member(f, e.source_range());
                 }
                 if bt.canonical().is_class() {
@@ -730,22 +736,153 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.hier_place_in(f, span, Some(cands[0]))
     }
 
+    /// The position (in `InstTree`) of the interface instance that `e` names, and its position
+    /// among the instances of its definition.
+    fn vif_instance_of(&self, e: Expression<'d>) -> Option<(usize, usize)> {
+        let sym = e.arbitrary_symbol().or_else(|| e.referenced_symbol())?;
+        let t = self.cx.tree.by_sym.get(&sym.id()).copied()?;
+        let v = self.cx.tree.by_defname.get(sym.instance_definition()?.name())?;
+        Some((t, v.iter().position(|&x| x == t)?))
+    }
+
     /// The handle of the interface instance named by `e`: its position among the instances of
     /// its definition, plus one (0 is null).
     fn vif_handle(&mut self, e: Expression<'d>, ty: TypeId) -> ValueId {
         let sp = e.source_range();
-        let sym = e.arbitrary_symbol().or_else(|| e.referenced_symbol());
-        let t = sym.and_then(|s| self.cx.tree.by_sym.get(&s.id()).copied());
-        let idx = sym
-            .and_then(|s| s.instance_definition())
-            .and_then(|d| self.cx.tree.by_defname.get(d.name()))
-            .zip(t)
-            .and_then(|(v, t)| v.iter().position(|&x| x == t));
-        let Some(i) = idx else {
+        let Some((_, i)) = self.vif_instance_of(e) else {
             self.unsup(sp, "virtual interface assigned from this interface reference");
             return self.poison(ty);
         };
         self.b.konst(ty, Const::uint(32, i as u64 + 1))
+    }
+
+    /// The only interface instance the virtual interface variable named by `base` can hold, found
+    /// by reading every use of the variable in its declaring body: its initializer and the
+    /// right-hand sides of its assignments must all name one instance (or be `null`), and every
+    /// other use must be a member access or a comparison. Anything else (passed to a
+    /// subroutine, copied from another handle, class fields) gives `None`.
+    /// Departure from Verilator, which keeps a pointer at run time.
+    fn vif_target(&mut self, base: Expression<'d>) -> Option<usize> {
+        if base.kind() != EK::NamedValue {
+            return None;
+        }
+        let v = base.referenced_symbol()?;
+        if let Some(r) = self.cx.vif_pts.get(&v.id()) {
+            return *r;
+        }
+        let mut body = v.parent();
+        while let Some(b) = body {
+            if b.kind() == YK::InstanceBody {
+                break;
+            }
+            body = b.parent();
+        }
+        let mut targets = std::collections::BTreeSet::new();
+        let mut bad = body.is_none();
+        if let Some(body) = body {
+            let mut members = Vec::new();
+            crate::defs::flatten(body, "", &mut members);
+            for (m, _) in &members {
+                let mut roots = Vec::new();
+                match m.kind() {
+                    YK::Variable | YK::Net => {
+                        if let Some(i) = m.initializer() {
+                            if m.id() == v.id() {
+                                self.vif_record(i, &mut targets, &mut bad);
+                            }
+                            roots.push(i.as_sem_node());
+                        }
+                    }
+                    YK::ContinuousAssign => {
+                        roots.extend(m.continuous_assign_assignment().map(|a| a.as_sem_node()))
+                    }
+                    YK::ProceduralBlock | YK::Subroutine => {
+                        roots.extend(m.body().map(|b| b.as_sem_node()))
+                    }
+                    _ => {}
+                }
+                for r in roots {
+                    self.vif_scan(r, &v.id(), false, &mut targets, &mut bad);
+                }
+            }
+        }
+        let r = match (bad, targets.len()) {
+            (false, 1) => targets.into_iter().next(),
+            _ => None,
+        };
+        self.cx.vif_pts.insert(v.id(), r);
+        r
+    }
+
+    fn vif_record(
+        &self,
+        mut r: Expression<'d>,
+        targets: &mut std::collections::BTreeSet<usize>,
+        bad: &mut bool,
+    ) {
+        while r.kind() == EK::Conversion {
+            match r.operands().first().copied().or_else(|| r.operand()) {
+                Some(x) => r = x,
+                None => break,
+            }
+        }
+        if r.kind() == EK::NullLiteral {
+            return;
+        }
+        match self.vif_instance_of(r) {
+            Some((t, _)) => {
+                targets.insert(t);
+            }
+            None => *bad = true,
+        }
+    }
+
+    fn vif_scan(
+        &self,
+        n: sv_lang::SemNode<'d>,
+        v: &SymbolId,
+        ok: bool,
+        targets: &mut std::collections::BTreeSet<usize>,
+        bad: &mut bool,
+    ) {
+        let mut child_ok = false;
+        if let Some(e) = n.as_expression() {
+            let is_v = |x: Expression<'d>| {
+                x.kind() == EK::NamedValue && x.referenced_symbol().is_some_and(|s| s.id() == *v)
+            };
+            match e.kind() {
+                EK::NamedValue | EK::HierarchicalValue
+                    if e.referenced_symbol().is_some_and(|s| s.id() == *v) =>
+                {
+                    if !ok {
+                        *bad = true;
+                    }
+                    return;
+                }
+                EK::Assignment => {
+                    if let (Some(l), Some(r)) = (e.left(), e.right()) {
+                        if is_v(l) {
+                            self.vif_record(r, targets, bad);
+                        } else {
+                            self.vif_scan(l.as_sem_node(), v, false, targets, bad);
+                        }
+                        self.vif_scan(r.as_sem_node(), v, false, targets, bad);
+                        return;
+                    }
+                }
+                EK::MemberAccess => child_ok = true,
+                EK::BinaryOp => {
+                    child_ok = matches!(
+                        e.binary_op(),
+                        Some(BinaryOp::Equality | BinaryOp::Inequality)
+                    )
+                }
+                _ => {}
+            }
+        }
+        for c in n.children() {
+            self.vif_scan(c, v, child_ok, targets, bad);
+        }
     }
 
     /// Store `v` in a fresh local and return its place.

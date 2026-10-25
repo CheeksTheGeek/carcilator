@@ -13,7 +13,9 @@
 //! the interpreter can always take over mid-block. Anything a segment does not implement itself it
 //! delegates to [`Exec::op`], which runs the interpreter's own implementation of that op.
 
+use crate::bitvec::BitVec;
 use crate::interp::{Frame, Interp};
+use crate::value::Value;
 use carc_ir::{BlockId, Body, Idx, ValueId};
 
 /// What a segment did.
@@ -36,7 +38,9 @@ pub struct CodeBody {
 impl CodeBody {
     pub(crate) fn seg(&self, block: BlockId, pc: usize) -> Option<SegFn> {
         let segs = self.blocks.get(block.index())?;
-        segs.iter().find(|(s, _)| *s as usize == pc).map(|(_, f)| *f)
+        segs.iter()
+            .find(|(s, _)| *s as usize == pc)
+            .map(|(_, f)| *f)
     }
 }
 
@@ -71,6 +75,29 @@ impl<'a, 'd> Exec<'a, 'd> {
         let vid: ValueId = fr.body.blocks[fr.block].ops[pc];
         fr.pc = pc + 1;
         self.it.exec_op_native(self.tid, self.frames, vid)
+    }
+
+    /// The two-state value of `v` (low 64 bits; unknown bits read as 0). Generated code calls this
+    /// only for values whose CIR type is a two-state vector of at most 64 bits.
+    pub fn get_u64(&self, v: u32) -> Result<u64, String> {
+        let top = self.frames.len() - 1;
+        match &self.frames[top].vals[v as usize] {
+            Value::Bits(b) => Ok(b.low_u64()),
+            o => Err(format!("expected a bit vector, found {o:?}")),
+        }
+    }
+
+    /// Store a `w`-bit two-state value as the value of `v` (what the interpreter would have
+    /// computed for the same op).
+    pub fn set_u64(&mut self, v: u32, w: u32, x: u64) {
+        let top = self.frames.len() - 1;
+        self.frames[top].vals[v as usize] = Value::Bits(BitVec::from_u64(w, x));
+    }
+
+    /// Declare that ops up to (not including) `pc` are done.
+    pub fn set_pc(&mut self, pc: usize) {
+        let top = self.frames.len() - 1;
+        self.frames[top].pc = pc;
     }
 
     /// All ops of the block are done; the terminator is next.

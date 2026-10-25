@@ -146,6 +146,12 @@ pub struct Kernel<W> {
     pub max_activations: u64,
     /// Threads of `final` blocks.
     pub finals: Vec<u32>,
+    /// The statically scheduled part of the design (one evaluation of the generated schedule),
+    /// run when the active and inactive regions have drained, before the NBA region (the order
+    /// of `carc-interp`'s scheduled mode, `sched.rs` `pending_static`).
+    pub static_eval: Option<fn(&mut W, &mut Kernel<W>)>,
+    /// Set by dynamic code when it writes something the static part reads.
+    pub static_dirty: bool,
 }
 
 impl<W> Kernel<W> {
@@ -164,6 +170,8 @@ impl<W> Kernel<W> {
             activations: 0,
             max_activations: 200_000,
             finals: Vec::new(),
+            static_eval: None,
+            static_dirty: false,
         }
     }
 
@@ -390,6 +398,11 @@ impl<W> Kernel<W> {
             } else if !self.inactive.is_empty() {
                 let q = std::mem::take(&mut self.inactive);
                 self.active.extend(q);
+            } else if self.static_dirty && self.static_eval.is_some() {
+                self.static_dirty = false;
+                if let Some(f) = self.static_eval {
+                    f(w, self);
+                }
             } else if !self.nba.is_empty() {
                 let q = std::mem::take(&mut self.nba);
                 for it in q {

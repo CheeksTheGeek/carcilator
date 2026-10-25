@@ -174,6 +174,7 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
     type Wr = Vec<(String, usize, carc_ir::DefId, bool, bool)>;
     let mut fn_io: BTreeMap<(usize, usize), (Rd, Wr)> = BTreeMap::new();
     let mut uniq: BTreeSet<(usize, usize)> = BTreeSet::new();
+    let mut alias_ok: BTreeSet<(usize, usize)> = BTreeSet::new();
     for u in &statics {
         uniq.insert((insts[&u.inst].def.index(), u.unit.index()));
     }
@@ -192,8 +193,104 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
         ops_total += n;
         code.push_str(&text);
         functions += 1;
+        // A port connection that only copies one variable to an equally wide one is an alias.
+        if matches!(unit.origin, UnitOrigin::Conn { .. })
+            && n == 2
+            && rd.len() == 1
+            && wr.len() == 1
+            && !wr[0].3
+            && !wr[0].4
+        {
+            let wd = |t: &(String, usize, carc_ir::DefId)| {
+                nat_width(d, t.2, carc_ir::VarId::new(t.1))
+            };
+            let w0 = nat_width(d, wr[0].2, carc_ir::VarId::new(wr[0].1));
+            if w0.is_some() && wd(&rd[0]) == w0 {
+                alias_ok.insert((di, ui));
+            }
+        }
         fn_io.insert((di, ui), (rd, wr));
     }
+
+    // ---- aliases: `child.port = parent.var` copies ----------------------------------------------
+    // Verilator inlines modules, so a port connection costs nothing. Here a copy-only connection
+    // whose target nothing else writes lets triggers on the target sample the source instead,
+    // and the copy itself is dropped when nothing reads the target.
+    let fullp = |i: &Inst, pre: &str, v: usize| format!("{}{}.v{v}", i.path, &pre[1..]);
+    let mut nwriters: HashMap<String, usize> = HashMap::new();
+    let mut reads_all: BTreeSet<String> = BTreeSet::new();
+    for u in &statics {
+        let i = &insts[&u.inst];
+        if let Some((rd, wr)) = fn_io.get(&(i.def.index(), u.unit.index())) {
+            for (pre, v, _, _, _) in wr {
+                *nwriters.entry(fullp(i, pre, *v)).or_default() += 1;
+            }
+            for (pre, v, _) in rd {
+                reads_all.insert(fullp(i, pre, *v));
+            }
+        }
+    }
+    let mut alias: HashMap<String, String> = HashMap::new();
+    let mut alias_unit: HashMap<String, (usize, usize)> = HashMap::new();
+    for u in &statics {
+        let i = &insts[&u.inst];
+        let key = (i.def.index(), u.unit.index());
+        if !alias_ok.contains(&key) {
+            continue;
+        }
+        let (rd, wr) = &fn_io[&key];
+        let (wp, rp) = (fullp(i, &wr[0].0, wr[0].1), fullp(i, &rd[0].0, rd[0].1));
+        if wp != rp && nwriters.get(&wp) == Some(&1) {
+            alias.insert(wp.clone(), rp);
+            alias_unit.insert(wp, (u.inst.index(), u.unit.index()));
+        }
+    }
+    let canon = |x: &str| -> String {
+        let mut x = x.to_string();
+        for _ in 0..64 {
+            match alias.get(&x) {
+                Some(y) => x = y.clone(),
+                None => break,
+            }
+        }
+        x
+    };
+    let is_plain = |e: &str| {
+        e.starts_with('s')
+            && e.rsplit_once(".v")
+                .is_some_and(|(_, n)| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
+            && e.split('.').all(|p| {
+                p == "s" || p.starts_with('c') && p[1..].bytes().all(|c| c.is_ascii_digit()) && p.len() > 1
+                    || p.starts_with('v') && p[1..].bytes().all(|c| c.is_ascii_digit()) && p.len() > 1
+            })
+    };
+    // Trigger sources, canonicalised through the aliases.
+    let mut trig_cur: Vec<String> = Vec::new();
+    for t in &sch.triggers {
+        let (raw, _) = trigger_expr(d, &insts, &kids, t)?;
+        if is_plain(&raw) {
+            trig_cur.push(canon(&raw));
+        } else {
+            for (k, _) in &alias {
+                if mentions(&raw, k) {
+                    reads_all.insert(k.clone());
+                }
+            }
+            trig_cur.push(raw);
+        }
+    }
+    let mut dead: BTreeSet<(usize, usize)> = BTreeSet::new();
+    for (w, u) in &alias_unit {
+        // Top variables may be read by dynamic code, so only child variables can die.
+        if !reads_all.contains(w) && w.contains(".c") {
+            dead.insert(*u);
+        }
+    }
+    let live = |st: &&CombStep| {
+        !matches!(st, CombStep::Unit(u) if dead.contains(&(u.inst.index(), u.unit.index())))
+    };
+    ico_steps.retain(live);
+    comb_steps.retain(live);
 
     // ---- shadow and blocking write sets, per owner Definition ------------------------------------
     let mut nba_vars: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
@@ -249,9 +346,9 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
     }
     // Top variables that are trigger sources and that no static unit writes: dynamic code moves them.
     let mut trig_top: BTreeSet<usize> = BTreeSet::new();
-    for t in &sch.triggers {
-        if t.unit.inst == top
-            && let Some(c) = var_cell(&t.place)
+    for cur in &trig_cur {
+        if let Some(c) = cur.strip_prefix("s.v").and_then(|n| n.parse::<usize>().ok())
+            && is_plain(cur)
             && !top_written.contains(&c)
         {
             trig_top.insert(c);
@@ -400,8 +497,6 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
         }
         chunked(&format!("{tag}chunk"), tdi, &stmts, code, fns)
     };
-    let ico_body = steps(&ico_steps, "ico", &mut code, &mut functions);
-    let comb_body = steps(&comb_steps, "comb", &mut code, &mut functions);
     // Incremental comb evaluation: only the steps downstream of what changed need to run.
     let step_io = |st: &CombStep| -> (BTreeSet<String>, BTreeSet<String>) {
         let us: Vec<&UnitRef> = match st {
@@ -445,8 +540,44 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
             }
         }
     }
-    let both: Vec<&CombStep> = ico_steps.iter().chain(comb_steps.iter()).copied().collect();
-    let post_list = closure(&comb_steps, &clocked_w);
+    // `ico` and `comb` are two subsequences of one topological order, but a step that reads an input
+    // and a comb output is `ico` although it must run after that output: merge them again by
+    // write-to-read dependencies (stable, `ico` first) so one list is valid everywhere.
+    let both_owned: Vec<CombStep> = {
+        let all: Vec<&CombStep> = ico_steps.iter().chain(comb_steps.iter()).copied().collect();
+        let io: Vec<_> = all.iter().map(|st| step_io(st)).collect();
+        let n = all.len();
+        let mut indeg = vec![0usize; n];
+        let mut succ: Vec<Vec<usize>> = vec![vec![]; n];
+        for a in 0..n {
+            for b in 0..n {
+                if a != b && io[a].1.intersection(&io[b].0).next().is_some() {
+                    succ[a].push(b);
+                    indeg[b] += 1;
+                }
+            }
+        }
+        let mut ready: std::collections::BTreeSet<usize> =
+            (0..n).filter(|i| indeg[*i] == 0).collect();
+        let mut order = Vec::with_capacity(n);
+        while let Some(i) = ready.pop_first() {
+            order.push(i);
+            for &b in &succ[i] {
+                indeg[b] -= 1;
+                if indeg[b] == 0 {
+                    ready.insert(b);
+                }
+            }
+        }
+        if order.len() != n {
+            order = (0..n).collect(); // a cycle through two steps: keep the scheduler's order
+        }
+        order.into_iter().map(|i| all[i].clone()).collect()
+    };
+    let both: Vec<&CombStep> = both_owned.iter().collect();
+    let ico_body = steps(&both, "ico", &mut code, &mut functions);
+    let comb_body = String::new();
+    let post_list = closure(&both, &clocked_w);
     let post_refs: Vec<&CombStep> = post_list.iter().collect();
     let post_body = steps(&post_refs, "post", &mut code, &mut functions);
     let mut in_fns = String::new();
@@ -482,11 +613,19 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
     // Triggers and groups.
     let mut sample = String::new();
     let mut first = String::new();
+    let mut leader: HashMap<(Edge, String), usize> = HashMap::new();
     for (ti, t) in sch.triggers.iter().enumerate() {
         if t.iff.is_some() {
             return unsup("trigger with an iff guard");
         }
-        let (cur, tw) = trigger_expr(d, &insts, &kids, t)?;
+        let cur = trig_cur[ti].clone();
+        let key = (t.edge, cur.clone());
+        if let Some(&lead) = leader.get(&key) {
+            let _ = writeln!(sample, "        let t{ti} = t{lead};");
+            continue;
+        }
+        leader.insert(key, ti);
+        let tw = 0;
         let _ = writeln!(first, "    {{ let c = {cur}; s.tp{ti} = {}; }}", {
             if t.edge == Edge::Change {
                 "c".to_string()
@@ -522,12 +661,27 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
     let mut copyin = String::new();
     let mut run = String::new();
     let mut commit = String::new();
-    for (gi, g) in sch.clocked.iter().enumerate() {
-        let cond: Vec<String> = g
+    // Groups whose triggers are the same after aliasing run under one flag.
+    let mut gmap: HashMap<Vec<usize>, usize> = HashMap::new();
+    let mut mgroups: Vec<(Vec<usize>, Vec<UnitRef>)> = Vec::new();
+    for g in &sch.clocked {
+        let mut lead: Vec<usize> = g
             .triggers
             .iter()
-            .map(|t| format!("t{}", t.index()))
+            .map(|t| leader[&(sch.triggers[t.index()].edge, trig_cur[t.index()].clone())])
             .collect();
+        lead.sort_unstable();
+        lead.dedup();
+        match gmap.get(&lead) {
+            Some(&i) => mgroups[i].1.extend(g.units.iter().cloned()),
+            None => {
+                gmap.insert(lead.clone(), mgroups.len());
+                mgroups.push((lead, g.units.clone()));
+            }
+        }
+    }
+    for (gi, (gtrigs, gunits)) in mgroups.iter().enumerate() {
+        let cond: Vec<String> = gtrigs.iter().map(|t| format!("t{t}")).collect();
         let _ = writeln!(
             gflags,
             "        let g{gi} = {};",
@@ -542,7 +696,7 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
         let mut shadow_seen: BTreeSet<String> = BTreeSet::new();
         let mut partial_seen: BTreeSet<String> = BTreeSet::new();
         let (mut gcopy, mut gcommit) = (String::new(), String::new());
-        for u in &g.units {
+        for u in gunits {
             ucalls.push(call(u));
             let i = &insts[&u.inst];
             if let Some((_, wr)) = fn_io.get(&(i.def.index(), u.unit.index())) {
@@ -601,6 +755,13 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
     for t in &sch.triggers {
         if t.unit.inst == top
             && let Some(c) = var_cell(&t.place)
+        {
+            inputs.insert(c);
+        }
+    }
+    for cur in &trig_cur {
+        if let Some(c) = cur.strip_prefix("s.v").and_then(|n| n.parse::<usize>().ok())
+            && is_plain(cur)
         {
             inputs.insert(c);
         }
@@ -696,10 +857,8 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
         moved_by_static.extend(step_io(st).1);
     }
     let mut retrig = false;
-    for (ti, t) in sch.triggers.iter().enumerate() {
-        let (cur, _) = trigger_expr(d, &insts, &kids, t)?;
-        let _ = ti;
-        retrig |= moved_by_static.iter().any(|k| mentions(&cur, k));
+    for cur in &trig_cur {
+        retrig |= moved_by_static.iter().any(|k| mentions(cur, k));
     }
     let pre = "    let first = !s.init_done;\n    let mut moved = first;\n".to_string();
     let entry = format!(

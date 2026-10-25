@@ -84,22 +84,26 @@ fn collect_rw(
     Ok(())
 }
 
-pub(crate) fn emit(design: &Design) -> Res<Emitted> {
+pub(crate) fn emit(design: &Design, testbench: Option<&str>) -> Res<Emitted> {
     if design.tops.len() != 1 {
         return unsup("more than one top");
     }
     // The static partition first; a single-instance design the planner cannot take runs entirely
     // on the event kernel as before.
     match crate::stat::plan(design) {
-        Ok(Some(p)) => emit_with(design, Some(p)),
-        Ok(None) if design.insts.len() == 1 => emit_with(design, None),
-        Err(_) if design.insts.len() == 1 => emit_with(design, None),
+        Ok(Some(p)) => emit_with(design, Some(p), testbench),
+        Ok(None) if design.insts.len() == 1 => emit_with(design, None, testbench),
+        Err(_) if design.insts.len() == 1 => emit_with(design, None, testbench),
         Ok(None) => unsup("hierarchy without a static schedule"),
         Err(e) => Err(e),
     }
 }
 
-fn emit_with(design: &Design, plan: Option<crate::stat::Plan>) -> Res<Emitted> {
+fn emit_with(
+    design: &Design,
+    plan: Option<crate::stat::Plan>,
+    testbench: Option<&str>,
+) -> Res<Emitted> {
     let inst = design.tops[0];
     let def = &design.defs[design.insts[inst].def];
     let tf = {
@@ -449,14 +453,19 @@ fn emit_with(design: &Design, plan: Option<crate::stat::Plan>) -> Res<Emitted> {
     };
     let _ = write!(
         s,
-        r#"fn real_main() -> i32 {{
-    let mut ctx = Context::new();
-    ctx.command_args(&std::env::args().skip(1).collect::<Vec<_>>());
+        r#"fn make(mut ctx: Context) -> (Kernel<World>, World) {{
     ctx.set_time_precision({tp});
     ctx.set_time_unit({tu});
     let mut k: Kernel<World> = Kernel::new(ctx, {ncells});
     let mut w = World::new();
-{init_calls}{static_init}{static_hook}{spawns}    let exit = k.run(&mut w);
+{init_calls}{static_init}{static_hook}{spawns}    (k, w)
+}}
+
+fn real_main() -> i32 {{
+    let mut ctx = Context::new();
+    ctx.command_args(&std::env::args().skip(1).collect::<Vec<_>>());
+    let (mut k, mut w) = make(ctx);
+    let exit = k.run(&mut w);
     k.ctx.stats_print_summary();
     k.ctx.flush();
     match exit {{
@@ -485,6 +494,25 @@ fn main() {{
 "#
     );
     let _ = Type::Void;
+    if let Some(pl) = &plan {
+        let mname = crate::model::model_name(design);
+        match (crate::model::model_code(design, pl, &mname), testbench) {
+            (Some(m), tb) => {
+                s.push_str(&m);
+                if let Some(tb) = tb {
+                    s = s.replace("fn real_main() -> i32 {", "fn sim_main() -> i32 {");
+                    let _ = write!(
+                        s,
+                        "\n{tb}\n\nfn real_main() -> i32 {{\n    let ctx = ContextRef::new();\n    let mut top = {mname}::new(&ctx);\n    let code = testbench(&mut top);\n    top.final_();\n    ctx.flush();\n    code\n}}\n"
+                    );
+                }
+            }
+            (None, Some(_)) => return unsup("a testbench needs a top with only natively typed ports"),
+            (None, None) => {}
+        }
+    } else if testbench.is_some() {
+        return unsup("a testbench needs the static partition");
+    }
     Ok(Emitted {
         main_rs: s,
         functions: cx.functions + plan.as_ref().map_or(0, |p| p.functions),

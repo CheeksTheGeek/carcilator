@@ -24,6 +24,11 @@ pub fn last_static_units() -> usize {
     native_run::LAST_STATIC.with(|c| c.get())
 }
 
+/// Like [`run_generated`], with a Rust testbench (`fn testbench(top: &mut V<top>) -> i32`).
+pub fn run_generated_tb(d: &Design, name: &str, testbench: &str) -> (i32, String) {
+    native_run::run_tb(d, name, Some(testbench))
+}
+
 mod native_run {
     use carc_ir::Design;
     use std::sync::Mutex;
@@ -37,6 +42,10 @@ mod native_run {
     const EXPECTED_FALLBACK: &[&str] = &["hier", "pipeline3", "fork_join"];
 
     pub fn run(d: &Design, name: &str) -> (i32, String) {
+        run_tb(d, name, None)
+    }
+
+    pub fn run_tb(d: &Design, name: &str, testbench: Option<&str>) -> (i32, String) {
         static CARGO: Mutex<()> = Mutex::new(());
         let bin = std::env::current_exe()
             .ok()
@@ -55,6 +64,7 @@ mod native_run {
             .collect();
         let opts = carc_codegen_native::GenOptions {
             crate_prefix: prefix,
+            testbench: testbench.map(str::to_string),
             ..Default::default()
         };
         let exe = {

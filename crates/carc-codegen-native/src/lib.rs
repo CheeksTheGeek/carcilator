@@ -21,6 +21,7 @@
 mod body;
 mod design;
 mod fast;
+mod model;
 mod stat;
 mod ty;
 
@@ -38,6 +39,9 @@ pub struct GenOptions {
     pub max_ops_per_fn: usize,
     /// Directory holding the `carc-*`/`carcilator-*` workspace crates.
     pub crates_root: PathBuf,
+    /// Rust source defining `fn testbench(top: &mut V<top>) -> i32` (the exit code). The binary
+    /// then runs it against the generated `V<top>` model instead of the event kernel's main.
+    pub testbench: Option<String>,
 }
 
 impl Default for GenOptions {
@@ -50,6 +54,7 @@ impl Default for GenOptions {
                 .parent()
                 .map(Path::to_path_buf)
                 .unwrap_or_default(),
+            testbench: None,
         }
     }
 }
@@ -104,7 +109,7 @@ impl From<std::io::Error> for GenError {
 /// # Errors
 /// [`GenError::Unsupported`] when the design needs a construct not emitted natively yet.
 pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<GenReport, GenError> {
-    let em = design::emit(design)?;
+    let em = design::emit(design, opts.testbench.as_deref())?;
     let name = format!("{}_top", opts.crate_prefix);
     let mut files = 0usize;
     write_if_changed(

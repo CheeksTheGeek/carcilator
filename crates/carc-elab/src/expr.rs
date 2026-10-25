@@ -29,6 +29,8 @@ pub(crate) struct Cx<'a, 'd> {
     pub mode: Mode,
     /// A literal with a Z bit was lowered (the design needs four-state nets in two-state mode).
     pub saw_z: bool,
+    /// Scope numbers of the named blocks of this definition (`Target::Scope`).
+    pub scope_ids: HashMap<SymbolId, u32>,
 }
 
 impl<'a, 'd> Cx<'a, 'd> {
@@ -77,8 +79,6 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     /// Named blocks that `disable` must reach through the interpreter (see `Lower::scope_of`):
     /// targets of a disable inside a fork branch, and targeted blocks that fork.
     pub disable_scan: Option<(HashSet<SymbolId>, HashSet<SymbolId>)>,
-    /// Scope numbers of named blocks (`Target::Scope`).
-    pub scope_ids: HashMap<SymbolId, u32>,
     /// Nesting depth of fork branches being lowered.
     pub fork_depth: usize,
     /// The current block already has its terminator.
@@ -106,7 +106,6 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             named_blocks: Vec::new(),
             func_sym: None,
             disable_scan: None,
-            scope_ids: HashMap::new(),
             fork_depth: 0,
             terminated: false,
             wild: false,

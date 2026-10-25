@@ -804,6 +804,7 @@ fn build_def<'d>(
         locs: Locs::new(design),
         mode,
         saw_z: false,
+        scope_ids: std::collections::HashMap::new(),
     };
     // Functions first (ids were assigned in phase 1).
     for &fs in &info.func_syms {

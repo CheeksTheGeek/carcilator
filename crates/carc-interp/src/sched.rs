@@ -798,16 +798,14 @@ impl<'d> Interp<'d> {
                 }
                 Terminator::ScopeEnter { scope, body, exit } => {
                     let depth = frames.len() - 1;
-                    let locals = frames[depth].locals.clone();
+                    let inst = frames[depth].inst;
                     let sc = &mut self.meta[tid].scopes;
-                    sc.retain(|e| {
-                        !(e.scope == *scope && e.depth == depth && Rc::ptr_eq(&e.locals, &locals))
-                    });
+                    sc.retain(|e| !(e.scope == *scope && e.depth == depth && e.inst == inst));
                     sc.push(ScopeEntry {
                         scope: *scope,
                         depth,
                         exit: *exit,
-                        locals,
+                        inst,
                     });
                     if self.enter(frames, *body) {
                         return Ok(Outcome::Done(Value::Void));
@@ -926,12 +924,7 @@ impl<'d> Interp<'d> {
         });
         let (program, driver) = (self.meta[tid].program, self.meta[tid].driver);
         let mut anc = self.meta[tid].anc.clone();
-        anc.extend(
-            self.meta[tid]
-                .scopes
-                .iter()
-                .map(|e| (e.scope, e.locals.clone())),
-        );
+        anc.extend(self.meta[tid].scopes.iter().map(|e| (e.scope, e.inst)));
         for &b in branches {
             let mut f = Self::snapshot(&frames[top]);
             f.block = b;
@@ -1017,7 +1010,7 @@ impl<'d> Interp<'d> {
                 None => Ok(OpRes::Next),
             },
             Target::Scope(s) => {
-                let locals = frames.last().expect("frame").locals.clone();
+                let inst = frames.last().expect("frame").inst;
                 let n = self.meta.len();
                 // Threads forked from inside the block end.
                 let doomed: Vec<usize> = (1..n)
@@ -1026,7 +1019,7 @@ impl<'d> Interp<'d> {
                             && self.meta[t]
                                 .anc
                                 .iter()
-                                .any(|(sc, l)| *sc == s && Rc::ptr_eq(l, &locals))
+                                .any(|(sc, i)| *sc == s && *i == inst)
                     })
                     .collect();
                 for t in doomed {
@@ -1041,7 +1034,7 @@ impl<'d> Interp<'d> {
                     let Some(p) = self.meta[t]
                         .scopes
                         .iter()
-                        .position(|e| e.scope == s && Rc::ptr_eq(&e.locals, &locals))
+                        .position(|e| e.scope == s && e.inst == inst)
                     else {
                         continue;
                     };
@@ -1151,11 +1144,12 @@ impl<'d> Interp<'d> {
             Op::Disable(t) => return self.disable_op(tid, frames, *t),
             Op::ScopeLeave(s) => {
                 let depth = frames.len() - 1;
-                let locals = &frames[depth].locals;
+                let inst = frames[depth].inst;
                 let sc = &mut self.meta[tid].scopes;
-                if let Some(p) = sc.iter().rposition(|e| {
-                    e.scope == *s && e.depth == depth && Rc::ptr_eq(&e.locals, locals)
-                }) {
+                if let Some(p) = sc
+                    .iter()
+                    .rposition(|e| e.scope == *s && e.depth == depth && e.inst == inst)
+                {
                     sc.truncate(p);
                 }
             }

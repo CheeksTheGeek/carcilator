@@ -68,8 +68,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     }
 
     fn scope_id(&mut self, blk: SymbolId) -> u32 {
-        let n = self.scope_ids.len() as u32;
-        *self.scope_ids.entry(blk).or_insert(n)
+        let n = self.cx.scope_ids.len() as u32;
+        *self.cx.scope_ids.entry(blk).or_insert(n)
     }
 
     pub(crate) fn stmt(&mut self, s: Statement<'d>) {
@@ -249,7 +249,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             // a fork branch of that very task the branch ends too.
             self.b
                 .emit(vt, carc_ir::Op::Disable(carc_ir::Target::Func(fid)));
-        } else if scoped_in_fork || self.scope_ids.contains_key(&id) {
+        } else if scoped_in_fork || self.cx.scope_ids.contains_key(&id) {
             // A block of this or another fork branch, or one that was left (its forked
             // threads may still run), entered as a scope.
             let sid = self.scope_id(id);

@@ -255,6 +255,34 @@ impl Ast {
         let b = self.skip_refp(dt);
         self.kind(b) == NodeKind::BasicDType && self.basic_d_type_data(b).keyword.is_string()
     }
+    /// `AstNodeDType::isCompound()` (V3AstNodeDType.h per-class overrides) on a non-Ref dtype.
+    pub fn is_compound_dtype(&self, dt: NodeId) -> bool {
+        match self.kind(dt) {
+            NodeKind::StructDType => !self.struct_d_type_data(dt).packed,
+            NodeKind::UnionDType => !self.union_d_type_data(dt).packed,
+            NodeKind::BasicDType => self.basic_d_type_data(dt).keyword.is_string(),
+            NodeKind::UnpackArrayDType => self.unpack_array_d_type_data(dt).is_compound,
+            NodeKind::ConstDType => self
+                .sub_dtypep(dt)
+                .is_some_and(|s| self.is_compound_dtype(self.skip_refp(s))),
+            NodeKind::ConstraintRefDType
+            | NodeKind::DefImplicitDType
+            | NodeKind::EmptyQueueDType
+            | NodeKind::EnumDType
+            | NodeKind::StreamDType
+            | NodeKind::VoidDType
+            | NodeKind::PackArrayDType => false,
+            _ => true,
+        }
+    }
+    /// `AstNodeDType::isIntegralOrPacked()`.
+    pub fn is_integral_or_packed_dtype(&self, dt: NodeId) -> bool {
+        match self.kind(dt) {
+            NodeKind::BasicDType => self.basic_d_type_data(dt).keyword.is_int_numeric(),
+            NodeKind::UnpackArrayDType => false,
+            _ => !self.is_compound_dtype(dt),
+        }
+    }
     /// `AstNodeDType::isEvent()`.
     pub fn is_event_dtype(&self, dt: NodeId) -> bool {
         let b = self.skip_refp(dt);

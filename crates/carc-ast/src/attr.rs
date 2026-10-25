@@ -361,6 +361,25 @@ impl VBasicDTypeKwd {
                 | Self::TIME2STATE
         )
     }
+    /// `VBasicDTypeKwd::isIntNumeric()`.
+    pub fn is_int_numeric(self) -> bool {
+        matches!(
+            self,
+            Self::BIT
+                | Self::BYTE
+                | Self::INT
+                | Self::INTEGER
+                | Self::INTEGER2STATE
+                | Self::LOGIC
+                | Self::LOGIC2STATE
+                | Self::LONGINT
+                | Self::SHORTINT
+                | Self::UINT32
+                | Self::UINT64
+                | Self::TIME
+                | Self::TIME2STATE
+        )
+    }
     pub fn is_fourstate(self) -> bool {
         matches!(
             self,

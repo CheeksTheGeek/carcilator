@@ -330,7 +330,7 @@ pub fn scan(src: &str, timing: Option<bool>) -> Vec<Finding> {
                 if t.get(i + 1).is_some_and(|n| n.s == "#")
                     && let Some(n) = t.get(i + 2)
                     && n.s.as_bytes().first().is_some_and(u8::is_ascii_digit)
-                    && n.s.trim_start_matches('0') != ""
+                    && !n.s.trim_start_matches('0').is_empty()
                 {
                     other.push(finding(
                         at,

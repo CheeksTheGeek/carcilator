@@ -252,10 +252,10 @@ fn scan_casex(m: &str, out: &mut Vec<Finding>) {
         let after = m[at + 5..].trim_start();
         if after.starts_with('(') {
             let open = m.len() - after.len();
-            if let Some(end) = matching_close(m, open) {
-                if m[end..].trim_start().starts_with("inside") {
-                    continue;
-                }
+            if let Some(end) = matching_close(m, open)
+                && m[end..].trim_start().starts_with("inside")
+            {
+                continue;
             }
         }
         out.push(Finding {
@@ -295,7 +295,7 @@ fn scan_declfilename(m: &str, stem: &str, out: &mut Vec<Finding>) {
         let prev = before
             .bytes()
             .rposition(|c| !is_ident_byte(c))
-            .map_or(&before[..], |i| &before[i + 1..]);
+            .map_or(before, |i| &before[i + 1..]);
         let rest = &m[at + kw.len()..];
         let Some((mut name, mut tail)) = take_ident(rest) else {
             continue;

@@ -465,6 +465,17 @@ pub enum ProcKind {
     /// skews read. The sensitivity is `Sensitivity::None`. Carried by the interpreter only; the
     /// code generators report it as unsupported.
     Preponed,
+    /// Runs when its event expression fires, in the Observed region (after Active and NBA are
+    /// empty, before Reactive): `#0` clocking-block input samples and the clocking event.
+    /// Carried by the interpreter only.
+    Observed,
+    /// Runs when its event expression fires, in the Reactive region: clocking-block output
+    /// drives. Carried by the interpreter only.
+    Reactive,
+    /// Runs once at the end of every time step (Postponed region), after `$strobe`; its body is
+    /// non-suspending and may schedule delayed writes. The sensitivity is `Sensitivity::None`.
+    /// Carried by the interpreter only.
+    Postponed,
 }
 
 /// When a process runs.

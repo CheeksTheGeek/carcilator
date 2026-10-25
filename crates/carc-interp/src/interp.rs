@@ -167,6 +167,8 @@ pub(crate) struct Meta<'d> {
     pub queued: bool,
     pub epoch: u64,
     pub program: bool,
+    /// Woken into the Observed region (`ProcKind::Observed`).
+    pub observed: bool,
     pub driver: Option<usize>,
     pub proc_info: Option<ProcInfo<'d>>,
     pub children: Vec<usize>,
@@ -216,6 +218,7 @@ pub(crate) struct Regions {
     pub active: VecDeque<Item>,
     pub inactive: VecDeque<Item>,
     pub nba: VecDeque<Item>,
+    pub observed: VecDeque<Item>,
     pub reactive: VecDeque<Item>,
     pub re_inactive: VecDeque<Item>,
     pub re_nba: VecDeque<Item>,
@@ -274,6 +277,9 @@ pub struct Interp<'d> {
     /// `ProcKind::Preponed` processes (instance, body), run before the first event of every time
     /// step.
     pub(crate) preponed: Vec<(InstId, DefId, &'d Body)>,
+    /// `ProcKind::Postponed` processes, run at the end of every time step.
+    pub(crate) next_observed: bool,
+    pub(crate) postponed_procs: Vec<(InstId, DefId, &'d Body)>,
     /// Runs of each comb unit since the last clocked run / commit (`--converge-limit`).
     pub(crate) comb_runs: HashMap<usize, u32>,
     /// Compiled code by body address (see [`crate::native`]).
@@ -317,6 +323,8 @@ impl<'d> Interp<'d> {
             pending_static: BTreeMap::new(),
             time0_fire: Vec::new(),
             preponed: Vec::new(),
+            next_observed: false,
+            postponed_procs: Vec::new(),
             comb_runs: HashMap::new(),
             code: std::collections::HashMap::new(),
         };

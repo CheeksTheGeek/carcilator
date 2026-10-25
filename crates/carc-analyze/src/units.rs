@@ -187,7 +187,9 @@ pub fn analyze_proc(env: Env<'_>, sums: &Summaries, p: &Process, id: ProcId) -> 
         ProcKind::AlwaysComb => UnitClass::Comb,
         ProcKind::AlwaysLatch => UnitClass::Latch,
         // Runs in the Preponed region, outside any static schedule.
-        ProcKind::Preponed => UnitClass::Timed,
+        ProcKind::Preponed | ProcKind::Observed | ProcKind::Reactive | ProcKind::Postponed => {
+            UnitClass::Timed
+        }
         ProcKind::Always | ProcKind::AlwaysFF => match &p.sens {
             Sensitivity::Explicit(ev) => {
                 watches = event_watches(env, Ctx::Def, body, ev, sums);

@@ -263,6 +263,8 @@ impl<'d> Interp<'d> {
         m.queued = true;
         if let Some(k) = m.sched_key {
             self.pending_static.insert(k, tid);
+        } else if m.observed {
+            self.regions.observed.push_back(Item::Run(tid, m.run_gen));
         } else if m.program {
             self.regions.reactive.push_back(Item::Run(tid, m.run_gen));
         } else {
@@ -1600,6 +1602,10 @@ impl<'d> Interp<'d> {
         loop {
             self.settle()?;
             self.postponed()?;
+            if !self.postponed_procs.is_empty() {
+                self.run_postponed_procs()?;
+                self.settle()?;
+            }
             if self.finish.is_some() {
                 break;
             }
@@ -1614,7 +1620,9 @@ impl<'d> Interp<'d> {
             for it in items {
                 match it {
                     Item::Run(tid, g) => {
-                        if self.meta[tid].program {
+                        if self.meta[tid].observed {
+                            self.regions.observed.push_back(Item::Run(tid, g));
+                        } else if self.meta[tid].program {
                             self.regions.reactive.push_back(Item::Run(tid, g));
                         } else {
                             self.regions.active.push_back(Item::Run(tid, g));
@@ -1636,8 +1644,21 @@ impl<'d> Interp<'d> {
                 if p.kind == ProcKind::Preponed {
                     self.preponed.push((iid, inst.def, &def.bodies[p.body]));
                 }
+                if p.kind == ProcKind::Postponed {
+                    self.postponed_procs
+                        .push((iid, inst.def, &def.bodies[p.body]));
+                }
             }
         }
+    }
+
+    /// The Postponed-region processes (clocking-block output skew), after `$strobe`/`$monitor`.
+    fn run_postponed_procs(&mut self) -> Res<()> {
+        for k in 0..self.postponed_procs.len() {
+            let (inst, def, body) = self.postponed_procs[k];
+            self.run_sync(Owner::Def(def), inst, body)?;
+        }
+        Ok(())
     }
 
     /// The Preponed region (LRM 4.4.2.1): sample before the time step's first event.
@@ -1698,7 +1719,7 @@ impl<'d> Interp<'d> {
                 let def = &d.defs[inst.def];
                 let program = def.kind == DefKind::Program;
                 for (pid, p) in def.procs.iter_enumerated() {
-                    if p.kind == ProcKind::Preponed {
+                    if matches!(p.kind, ProcKind::Preponed | ProcKind::Postponed) {
                         continue;
                     }
                     if (pass == 0)
@@ -1732,6 +1753,7 @@ impl<'d> Interp<'d> {
                     {
                         self.strengths.insert(dr, *ds);
                     }
+                    self.next_observed = p.kind == ProcKind::Observed;
                     self.spawn(
                         iid,
                         inst.def,
@@ -1739,7 +1761,7 @@ impl<'d> Interp<'d> {
                         kind,
                         sens,
                         excl,
-                        program,
+                        program || p.kind == ProcKind::Reactive,
                         driver,
                         Some((iid, pid.index())),
                     )?;
@@ -1842,9 +1864,11 @@ impl<'d> Interp<'d> {
             implicit_cells,
         };
         let sched_key = self.static_key(def, key);
+        let observed = std::mem::take(&mut self.next_observed);
         let tid = self.new_thread(Meta {
             alive: true,
             program,
+            observed,
             driver,
             proc_info: Some(pi.clone()),
             proc_key: key,
@@ -1895,6 +1919,8 @@ impl<'d> Interp<'d> {
                 for it in q {
                     self.exec_item(it)?;
                 }
+            } else if let Some(it) = self.regions.observed.pop_front() {
+                self.exec_item(it)?;
             } else if let Some(it) = self.regions.reactive.pop_front() {
                 self.exec_item(it)?;
             } else if !self.regions.re_inactive.is_empty() {

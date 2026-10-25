@@ -13,10 +13,6 @@
 //! numbers are rejected as unsupported).
 //!
 //! Not ported / approximated:
-//! * `V3Const::constifyEditCpp` is the identity placeholder in `v3_const.rs` until lane
-//!   p4-const lands. Every call site below uses it exactly where V3Expand.cpp does, so the
-//!   folds the reference performs (`newWordGrabShift`, `tryFold`, the whole-`CFunc` eager fold)
-//!   are missing; tests whose reference needs them are `#[ignore = "needs V3Const"]`.
 //! * `v3warn(E_UNSUPPORTED, "4-state numbers in this context")` is a panic (it is marked
 //!   `LCOV_EXCL_LINE // impossible?` upstream).
 //! * `AstNode::user1()` is copied by `clone()` in Verilator (the default copy constructor

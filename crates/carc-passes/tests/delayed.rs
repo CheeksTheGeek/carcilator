@@ -22,12 +22,10 @@ fn run(name: &str, strict: bool) -> Result<(), String> {
 }
 
 #[test]
-#[ignore = "needs V3Const"] // sole diff: SenTree duplicate-SenItem removal by V3Const::constifyExpensiveEdit (V3Delayed.cpp:228)
 fn nba_basic() {
     run("nba_basic", false).unwrap();
 }
 #[test]
-#[ignore = "needs V3Const"] // sole diff: SenTree duplicate-SenItem removal by V3Const::constifyExpensiveEdit (V3Delayed.cpp:228)
 fn mixed() {
     run("mixed", false).unwrap();
 }
@@ -40,7 +38,6 @@ fn comb_init() {
     run("comb_init", false).unwrap();
 }
 #[test]
-#[ignore = "needs V3Const"] // sole diff: SenTree duplicate-SenItem removal by V3Const::constifyExpensiveEdit (V3Delayed.cpp:228)
 fn delayed_loop() {
     run("delayed_loop", false).unwrap();
 }
@@ -53,7 +50,6 @@ fn delayed_event() {
     run("delayed_event", false).unwrap();
 }
 #[test]
-#[ignore = "needs V3Const"] // sole diff: SenTree duplicate-SenItem removal by V3Const::constifyExpensiveEdit (V3Delayed.cpp:228)
 fn delayed_whole() {
     run("delayed_whole", false).unwrap();
 }

@@ -13,8 +13,6 @@
 //! likewise a C++ typing artifact.
 //!
 //! Notes:
-//! * `V3Const::constifyEditCpp` is the identity placeholder in `v3_const.rs` (lane p4-const):
-//!   the `simplify()` folds and the CFunc-level `fConstEager` fold are missing.
 //! * `Var::noSubst` / `Var::substConstOnly` are not printed by Verilator's tree dump, so a
 //!   tree loaded from a dump never carries them: every dump-based test runs with both false and
 //!   the `isSubstitutable` `noSubst` gate and the `substConstOnly` gate are NOT exercised (the

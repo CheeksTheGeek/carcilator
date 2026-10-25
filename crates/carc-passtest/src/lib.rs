@@ -82,6 +82,10 @@ pub fn check_pass(
         return Err(format!("broken tree after pass: {e}"));
     }
     let ours = ast.dump_tree_file(root, &ctx.diag.files);
+    if let Ok(p) = std::env::var("CARC_DUMP_OURS") {
+        // Debug aid: write our post-pass tree for manual inspection.
+        let _ = std::fs::write(p, &ours);
+    }
     let report = carc_treediff::diff_texts(&ours, &read(after), opts)?;
     if report.total == 0 {
         Ok(())

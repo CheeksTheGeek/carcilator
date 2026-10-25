@@ -13,8 +13,6 @@
 //! * `VIsCached::clearCacheTree` (V3Life.cpp:524) is not ported; this port keeps no purity
 //!   cache.
 //! * `UINFO`/`lifeDump` debug output is not ported.
-//! * `V3Const::constifyEdit` (V3Life.cpp:300) is the identity until the V3Const port
-//!   lands, so constant propagation results that need folding differ from the reference.
 
 use std::collections::HashMap;
 

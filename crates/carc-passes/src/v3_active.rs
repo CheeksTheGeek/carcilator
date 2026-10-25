@@ -10,7 +10,6 @@
 //!   `CovergroupInjectVisitor`, V3Active.cpp:661-817) are not ported: they need the class and
 //!   covergroup AST, which the loader does not yet produce, and run only when
 //!   `v3Global.useCovergroup()`.
-//! * `V3Const::constifyExpensiveEdit` is the identity placeholder of `v3_const` (lane p4).
 //! * `m_activeMap` (an `unordered_map` keyed by `VNRef<AstSenTree>`, i.e. `sameTree`) is a
 //!   vector searched linearly with `Ast::same_tree`.
 //! * The latch-detect graph's `dotColor`, and the `dumpGraphLevel() >= 9` dot dump, are not

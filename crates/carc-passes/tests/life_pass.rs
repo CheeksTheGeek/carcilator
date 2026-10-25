@@ -64,7 +64,6 @@ fn life_second() {
 
 /// The propagated constant feeds `u + 1`, which the reference folds with V3Const.
 #[test]
-#[ignore = "needs V3Const"]
 fn life_first_constprop_fold() {
     ok("life", 0);
 }

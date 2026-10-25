@@ -2,9 +2,6 @@
 //!
 //! Remove X/Z from the design (two-state conversion) and add bounds guards to selects.
 //! Ported: `UnknownVisitor` and `V3Unknown::unknownAll` (V3Unknown.cpp:43-565).
-//!
-//! `V3Const::constifyEdit` is the placeholder identity until lane p4 lands, so the guard
-//! conditions built for selects are not folded.
 
 use carc_ast::V3Number as Number;
 use carc_ast::{

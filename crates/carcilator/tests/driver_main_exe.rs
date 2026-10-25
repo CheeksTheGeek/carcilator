@@ -40,7 +40,7 @@ fn run(tag: &str, text: &str, sv: &str) -> (i32, String, String) {
         .current_dir(&tmp)
         .args(["--interp", "--exe", "--prefix", "Vt", "-Mdir", "obj", "--top-module", "t"])
         .arg(&sv)
-        .arg("main.cpp")
+        .arg("../main.cpp")
         .output()
         .unwrap();
     assert!(b.status.success(), "build: {}", String::from_utf8_lossy(&b.stderr));

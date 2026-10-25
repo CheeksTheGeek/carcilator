@@ -4,14 +4,14 @@
 # internal_inspect     n=  380  pass=16  fail=120  unsupported=227  skip=17
 # lint_accept          n=  145  pass=124  fail=21  unsupported=0  skip=0
 # other                n=   15  pass=7  fail=8  unsupported=0  skip=0
-# semantic_sim         n= 2970  pass=315  fail=332  unsupported=2091  skip=232
-# TOTAL                n= 4524  pass=774  fail=1168  unsupported=2328  skip=254
+# semantic_sim         n= 2970  pass=316  fail=331  unsupported=2091  skip=232
+# TOTAL                n= 4524  pass=775  fail=1167  unsupported=2328  skip=254
 # top 15 failure causes (count, cause)
 #   2141  %Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 #    227  driver: Exec of verilator ok, but expected to fail
 #     53  %Error-UNSUPPORTED: Unsupported in carcilator: Invalid statement
 #     38  %Error-UNSUPPORTED: Unsupported in carcilator: variable ?: type ?
-#     29  driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/f1/carcilator-interp
+#     29  driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v2-tb/carcilator-int
 #     27  %Error: use of undeclared identifier ?
 #     14  %Error-UNSUPPORTED: Unsupported in carcilator: call of ? [Subroutine] (package, class or hierarchical subrouti
 #     14  %Error: expected ?
@@ -846,15 +846,15 @@ t_cover_fsm_case_next_ok_multi	semantic_sim	fail	-	%Warning-MULTIDRIVEN: variabl
 t_cover_fsm_combo_same_warn_bad	diag_text	fail	S	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_cover_fsm_datapath_cmp	lint_accept	pass	E	
 t_cover_fsm_empty_reset	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_cover_fsm_expand_auto	semantic_sim	fail	-	driver: Exec of /mnt/bulk/carc-regress/f1/carcilator-interp/root/bin/verilator_coverage failed:
-t_cover_fsm_expand_auto_expand	semantic_sim	fail	-	driver: Exec of /mnt/bulk/carc-regress/f1/carcilator-interp/root/bin/verilator_coverage failed:
+t_cover_fsm_expand_auto	semantic_sim	fail	-	driver: Exec of /mnt/bulk/carc-regress/v2-tb/carcilator-interp/root/bin/verilator_coverage failed:
+t_cover_fsm_expand_auto_expand	semantic_sim	fail	-	driver: Exec of /mnt/bulk/carc-regress/v2-tb/carcilator-interp/root/bin/verilator_coverage failed:
 t_cover_fsm_expand_bad	diag_text	pass	E	
 t_cover_fsm_expand_exceeded_bad	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
-t_cover_fsm_expand_full	semantic_sim	fail	-	driver: Exec of /mnt/bulk/carc-regress/f1/carcilator-interp/root/bin/verilator_coverage failed:
-t_cover_fsm_expand_pragma	semantic_sim	fail	-	driver: Exec of /mnt/bulk/carc-regress/f1/carcilator-interp/root/bin/verilator_coverage failed:
+t_cover_fsm_expand_full	semantic_sim	fail	-	driver: Exec of /mnt/bulk/carc-regress/v2-tb/carcilator-interp/root/bin/verilator_coverage failed:
+t_cover_fsm_expand_pragma	semantic_sim	fail	-	driver: Exec of /mnt/bulk/carc-regress/v2-tb/carcilator-interp/root/bin/verilator_coverage failed:
 t_cover_fsm_flag_off	internal_inspect	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_cover_fsm_if_unknown_enum_multi_bad	diag_text	fail	S	%Error: no implicit conversion from ? to ?; explicit conversion exists, are you missing a cast?
-t_cover_fsm_multi_inst	semantic_sim	fail	-	driver: Exec of /mnt/bulk/carc-regress/f1/carcilator-interp/root/bin/verilator_coverage failed: %E
+t_cover_fsm_multi_inst	semantic_sim	fail	-	driver: Exec of /mnt/bulk/carc-regress/v2-tb/carcilator-interp/root/bin/verilator_coverage failed:
 t_cover_fsm_negative_extract	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_cover_fsm_nextstate_overwrite_warn	diag_text	fail	S	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_cover_fsm_nonenum_literal	internal_inspect	fail	-	driver: glob_one: pattern 'obj_vlt/t_cover_fsm_nonenum_literal/*.tree' does not match any files
@@ -1081,7 +1081,7 @@ t_dfg_4943	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a 
 t_dfg_astrefs	semantic_sim	pass	E	
 t_dfg_bin_to_one_hot	internal_inspect	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_dfg_break_cycles	internal_inspect	fail	-	%Warning-CASEOVERLAP: ? statement item overlaps previous item
-t_dfg_break_cycles_deep	semantic_sim	fail	-	driver: Exec of obj_vlt/t_dfg_break_cycles_deep/Vt_dfg_break_cycles_deep failed:
+t_dfg_break_cycles_deep	semantic_sim	pass	E	
 t_dfg_circular	internal_inspect	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_dfg_circular_merged_scc	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_dfg_constpool_unused	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_dfg_constpool_unused/Vt_dfg_constpool_unused__stat
@@ -1162,7 +1162,7 @@ t_display_impure	semantic_sim	fail	-	driver: Line 1 miscompares; obj_vlt/t_displ
 t_display_io	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_display_l	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_display_m_combine	internal_inspect	fail	-	%Error: cannot invoke a task from within a final block
-t_display_m_combine_lib	internal_inspect	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/f1/carcilator-interp
+t_display_m_combine_lib	internal_inspect	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v2-tb/carcilator-int
 t_display_mcd	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_display_merge	internal_inspect	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_display_noopt	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
@@ -1408,7 +1408,7 @@ t_flag_language_bad	diag_text	pass	E
 t_flag_language_default	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_flag_ldflags	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_flag_lib	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_flag_lib_dpi	other	fail	-	driver: Exec of cd obj_vlt/t_flag_lib_dpi && cp /mnt/bulk/carc-regress/f1/carcilator-interp/test_r
+t_flag_lib_dpi	other	fail	-	driver: Exec of cd obj_vlt/t_flag_lib_dpi && cp /mnt/bulk/carc-regress/v2-tb/carcilator-interp/tes
 t_flag_libcreate_bad	diag_text	pass	E	
 t_flag_main	internal_inspect	fail	-	driver: Exec of obj_vlt/t_flag_main/Vt_flag_main failed: /bin/bash: line 1: obj_vlt/t_flag_main/Vt
 t_flag_main_sc_bad	diag_text	skip	-	
@@ -1460,7 +1460,7 @@ t_flag_runtime_debug	internal_inspect	fail	-	driver: File_contents file not foun
 t_flag_runtime_timeout_bad	internal_inspect	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: system call $system
 t_flag_sched_zero_delay_none_bad	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
 t_flag_sched_zero_delay_off_bad	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
-t_flag_sched_zero_delay_off_run	diag_text	fail	-	driver: Exec of make failed: /mnt/bulk/carc-regress/f1/carcilator-interp/test_regress/Makefile_obj
+t_flag_sched_zero_delay_off_run	diag_text	fail	-	driver: Exec of make failed: /mnt/bulk/carc-regress/v2-tb/carcilator-interp/test_regress/Makefile_
 t_flag_sched_zero_delay_off_run_bad	semantic_sim	fail	-	driver: Exec of obj_vlt/t_flag_sched_zero_delay_off_run_bad/Vt_flag_sched_zero_delay_off_run_bad o
 t_flag_sched_zero_delay_on	semantic_sim	pass	E	
 t_flag_skipidentical	internal_inspect	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
@@ -1841,8 +1841,8 @@ t_hier_block0_bad	diag_text	fail	S	%Error-MODMISSING: unknown module ?
 t_hier_block1_bad	diag_text	fail	S	%Warning-WIDTHTRUNC: implicit conversion of port connection truncates from # to # bits
 t_hier_block_binary	internal_inspect	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: Invalid statement
 t_hier_block_chained	internal_inspect	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_hier_block_cmake	internal_inspect	fail	-	driver: Exec of cd "obj_vlt/t_hier_block_cmake" && cmake /mnt/bulk/carc-regress/f1/carcilator-inte
-t_hier_block_cmake_symlink	other	fail	-	driver: Exec of cd "obj_vlt/t_hier_block_cmake_symlink/link" && cmake /mnt/bulk/carc-regress/f1/ca
+t_hier_block_cmake	internal_inspect	fail	-	driver: Exec of cd "obj_vlt/t_hier_block_cmake" && cmake /mnt/bulk/carc-regress/v2-tb/carcilator-i
+t_hier_block_cmake_symlink	other	fail	-	driver: Exec of cd "obj_vlt/t_hier_block_cmake_symlink/link" && cmake /mnt/bulk/carc-regress/v2-tb
 t_hier_block_import	internal_inspect	fail	-	%Error: unknown macro or compiler directive ?
 t_hier_block_import_cmake	internal_inspect	fail	-	driver: Exec of cd "obj_vlt/t_hier_block_import_cmake" && cmake failed: CMake Warning (dev) at CMa
 t_hier_block_int	internal_inspect	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
@@ -1868,7 +1868,7 @@ t_hier_block_vlt	internal_inspect	unsupported	-	%Error-UNSUPPORTED: --interp can
 t_hier_bynum	semantic_sim	pass	E	
 t_hier_inout_unpacked_bad	diag_text	fail	S	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_hier_parm_under	internal_inspect	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_hier_scope_name	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/f1/carcilator-interp
+t_hier_scope_name	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v2-tb/carcilator-int
 t_hier_task	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_hierarchy_identifier	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_hierarchy_identifier_bad	diag_text	pass	T	
@@ -2297,20 +2297,20 @@ t_let_recurse_bad	diag_text	pass	T
 t_let_stmt_bad	diag_text	fail	S	%Error: expression is not allowed as a statement
 t_let_unsup	diag_text	fail	S	%Error: expected assertion item construct port declaration
 t_lib	semantic_sim	fail	-	driver: Exec of perl failed: %Error: internal: CIR verification failed: def0 (secret) body7 bb0 %4
-t_lib_clk_vec	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/f1/carcilator-interp
-t_lib_inst_name	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/f1/carcilator-interp
-t_lib_inst_name_flat	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/f1/carcilator-interp
-t_lib_inst_name_l2name_both	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/f1/carcilator-interp
-t_lib_inst_name_l2name_lib	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/f1/carcilator-interp
-t_lib_inst_name_l2name_top	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/f1/carcilator-interp
-t_lib_inst_name_noinl	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/f1/carcilator-interp
+t_lib_clk_vec	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v2-tb/carcilator-int
+t_lib_inst_name	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v2-tb/carcilator-int
+t_lib_inst_name_flat	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v2-tb/carcilator-int
+t_lib_inst_name_l2name_both	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v2-tb/carcilator-int
+t_lib_inst_name_l2name_lib	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v2-tb/carcilator-int
+t_lib_inst_name_l2name_top	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v2-tb/carcilator-int
+t_lib_inst_name_noinl	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v2-tb/carcilator-int
 t_lib_multitop_bad	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
 t_lib_nolib	semantic_sim	fail	-	%Warning-WIDTHTRUNC: implicit conversion truncates from # to # bits
-t_lib_port_order	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/f1/carcilator-interp
+t_lib_port_order	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v2-tb/carcilator-int
 t_lib_prof_exec	semantic_sim	fail	-	driver: Exec of perl failed: %Error: internal: CIR verification failed: def0 (secret) body7 bb0 %4
 t_lib_prot	internal_inspect	fail	-	driver: Exec of perl failed: %Error: internal: CIR verification failed: def0 (secret) body7 bb0 %4
 t_lib_prot_clk_gated	semantic_sim	fail	-	driver: Exec of perl failed: %Error: internal: CIR verification failed: def0 (secret) body8 bb0 %4
-t_lib_prot_comb	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/f1/carcilator-interp
+t_lib_prot_comb	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v2-tb/carcilator-int
 t_lib_prot_delay_bad	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
 t_lib_prot_exe_bad	diag_text	pass	T	
 t_lib_prot_inout_en	internal_inspect	fail	-	%Error: internal: CIR verification failed: def# (secret) body# bb# %#: writes t# into a place of t
@@ -2539,7 +2539,7 @@ t_mailbox_array	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot r
 t_mailbox_bad	diag_text	pass	T	
 t_mailbox_class	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: class member outside a method
 t_mailbox_concurrent	semantic_sim	pass	E	
-t_mailbox_notiming	semantic_sim	fail	-	driver: Exec of make failed: /mnt/bulk/carc-regress/f1/carcilator-interp/test_regress/Makefile_obj
+t_mailbox_notiming	semantic_sim	fail	-	driver: Exec of make failed: /mnt/bulk/carc-regress/v2-tb/carcilator-interp/test_regress/Makefile_
 t_mailbox_std	semantic_sim	pass	E	
 t_mailbox_struct_param	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: class type ?
 t_mailbox_unbounded	semantic_sim	pass	E	
@@ -2672,7 +2672,7 @@ t_mem_slice_dtype_bad	diag_text	pass	T
 t_mem_slot	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_mem_trace_split	internal_inspect	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_mem_twoedge	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_metacmt_fargs	internal_inspect	fail	-	driver: Exec of make failed: /mnt/bulk/carc-regress/f1/carcilator-interp/test_regress/Makefile_obj
+t_metacmt_fargs	internal_inspect	fail	-	driver: Exec of make failed: /mnt/bulk/carc-regress/v2-tb/carcilator-interp/test_regress/Makefile_
 t_metacmt_fargs_bad	diag_text	pass	E	
 t_metacmt_onoff	diag_text	fail	S	%Warning-ASCRANGE: Ascending bit range vector: left < right of bit range: [#:#]
 t_mod_automatic	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
@@ -2729,8 +2729,8 @@ t_multidriven_funcret0	semantic_sim	pass	E
 t_multidriven_iface	semantic_sim	pass	E	
 t_multidriven_simple	semantic_sim	fail	-	%Error:  got=# exp=# (v# !== #)
 t_multitop1	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_multitop_inst_name_flat	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/f1/carcilator-interp
-t_multitop_inst_name_noinl	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/f1/carcilator-interp
+t_multitop_inst_name_flat	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v2-tb/carcilator-int
+t_multitop_inst_name_noinl	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v2-tb/carcilator-int
 t_multitop_sig	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_multitop_sig_bad	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
 t_multitop_xref	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
@@ -3886,7 +3886,7 @@ t_timing_wait_fork_split	internal_inspect	unsupported	-	%Error-UNSUPPORTED: Unsu
 t_timing_wait_long	semantic_sim	pass	E	
 t_timing_write_expr	semantic_sim	fail	-	%Error-CARC-INTERP: time step at # executed more than # statements without advancing time (zero-delay loop?)
 t_timing_zerodly	semantic_sim	pass	E	
-t_timing_zerodly_2	semantic_sim	fail	-	driver: Exec of make failed: /mnt/bulk/carc-regress/f1/carcilator-interp/test_regress/Makefile_obj
+t_timing_zerodly_2	semantic_sim	fail	-	driver: Exec of make failed: /mnt/bulk/carc-regress/v2-tb/carcilator-interp/test_regress/Makefile_
 t_timing_zerodly_consecutive	semantic_sim	pass	E	
 t_to_string_emitted	internal_inspect	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_to_string_emitted_class_hierarchy1	internal_inspect	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
@@ -4011,12 +4011,12 @@ t_trace_lib_as_top_fst	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp c
 t_trace_lib_as_top_saif	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_trace_lib_as_top_vcd	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_trace_lib_as_top_vcd_l2name	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_trace_lib_default_fst	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/f1/carcilator-interp
-t_trace_lib_default_saif	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/f1/carcilator-interp
-t_trace_lib_default_vcd	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/f1/carcilator-interp
-t_trace_lib_notop_fst	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/f1/carcilator-interp
-t_trace_lib_notop_saif	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/f1/carcilator-interp
-t_trace_lib_notop_vcd	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/f1/carcilator-interp
+t_trace_lib_default_fst	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v2-tb/carcilator-int
+t_trace_lib_default_saif	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v2-tb/carcilator-int
+t_trace_lib_default_vcd	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v2-tb/carcilator-int
+t_trace_lib_notop_fst	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v2-tb/carcilator-int
+t_trace_lib_notop_saif	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v2-tb/carcilator-int
+t_trace_lib_notop_vcd	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v2-tb/carcilator-int
 t_trace_max	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_trace_max_default	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_trace_multi_bad	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
@@ -4035,7 +4035,7 @@ t_trace_packed_struct_cc_saif	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --i
 t_trace_packed_struct_cc_vcd	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_trace_packed_struct_sc_fst	semantic_sim	skip	-	
 t_trace_param_fst	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_trace_param_override	semantic_sim	fail	-	driver: Exec of make failed: /mnt/bulk/carc-regress/f1/carcilator-interp/test_regress/Makefile_obj
+t_trace_param_override	semantic_sim	fail	-	driver: Exec of make failed: /mnt/bulk/carc-regress/v2-tb/carcilator-interp/test_regress/Makefile_
 t_trace_param_saif	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_trace_param_vcd	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_trace_primitive_cc_fst	semantic_sim	fail	-	%Error: the first port in a primitive must be an output port
@@ -4071,17 +4071,17 @@ t_trace_timing1	internal_inspect	fail	-	driver: VCD miscompares obj_vlt/t_trace_
 t_trace_timing_fst	semantic_sim	fail	-	driver: VCD miscompares obj_vlt/t_trace_timing_fst/simx.fst t/t_trace_timing_fst.out
 t_trace_timing_saif	semantic_sim	fail	-	driver: SAIF files miscompare
 t_trace_timing_vcd	semantic_sim	fail	-	driver: VCD miscompares obj_vlt/t_trace_timing_vcd/simx.vcd t/t_trace_timing_vcd.out
-t_trace_two_dump_cc_fst	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/f1/carcilator-interp
-t_trace_two_dump_cc_saif	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/f1/carcilator-interp
-t_trace_two_dump_cc_vcd	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/f1/carcilator-interp
+t_trace_two_dump_cc_fst	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v2-tb/carcilator-int
+t_trace_two_dump_cc_saif	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v2-tb/carcilator-int
+t_trace_two_dump_cc_vcd	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v2-tb/carcilator-int
 t_trace_two_dump_sc_vcd	semantic_sim	skip	-	
-t_trace_two_hdr_cc_fst	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/f1/carcilator-interp
-t_trace_two_hdr_cc_saif	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/f1/carcilator-interp
-t_trace_two_hdr_cc_vcd	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/f1/carcilator-interp
+t_trace_two_hdr_cc_fst	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v2-tb/carcilator-int
+t_trace_two_hdr_cc_saif	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v2-tb/carcilator-int
+t_trace_two_hdr_cc_vcd	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v2-tb/carcilator-int
 t_trace_two_hdr_sc_vcd	semantic_sim	skip	-	
-t_trace_two_port_cc_fst	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/f1/carcilator-interp
-t_trace_two_port_cc_saif	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/f1/carcilator-interp
-t_trace_two_port_cc_vcd	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/f1/carcilator-interp
+t_trace_two_port_cc_fst	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v2-tb/carcilator-int
+t_trace_two_port_cc_saif	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v2-tb/carcilator-int
+t_trace_two_port_cc_vcd	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v2-tb/carcilator-int
 t_trace_two_port_sc_vcd	semantic_sim	skip	-	
 t_trace_type_alias	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_trace_type_dupes_default_fst	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
@@ -4413,7 +4413,7 @@ t_vlcov_covergroup	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp canno
 t_vlcov_covergroup_report	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_vlcov_flag_invalid_bad	other	pass	E	
 t_vlcov_fsm_report	internal_inspect	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_vlcov_hier_report_runtime	semantic_sim	fail	-	driver: Exec of /mnt/bulk/carc-regress/f1/carcilator-interp/root/bin/verilator_coverage failed: %E
+t_vlcov_hier_report_runtime	semantic_sim	fail	-	driver: Exec of /mnt/bulk/carc-regress/v2-tb/carcilator-interp/root/bin/verilator_coverage failed:
 t_vlprocess_missing	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: wait on a local variable
 t_vlt_legacy	lint_accept	pass	E	
 t_vlt_match_contents	diag_text	fail	S	%Warning-UNUSEDSIGNAL: unused variable ?
@@ -4462,7 +4462,7 @@ t_vpi_interface_ref_name	semantic_sim	fail	-	%Error: some_intf_var = #
 t_vpi_interface_ref_nopublic	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: Invalid statement
 t_vpi_interface_ref_scopes	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: Invalid statement
 t_vpi_interface_ref_trace	semantic_sim	fail	-	%Error: some_intf_var = #
-t_vpi_lib_name	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/f1/carcilator-interp
+t_vpi_lib_name	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v2-tb/carcilator-int
 t_vpi_memory	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_vpi_module	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_vpi_module_dpi	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)

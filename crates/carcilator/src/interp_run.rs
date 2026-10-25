@@ -125,6 +125,14 @@ fn recognise_driver_main(opts: &Options) -> Result<Option<(String, DriverMain)>,
     let [cpp] = opts.cpp_files.as_slice() else {
         return Ok(None);
     };
+    // The generated Makefile runs in `-Mdir`, so a relative path is relative to it.
+    let in_mdir = Path::new(&opts.mdir).join(cpp);
+    let cpp = if Path::new(cpp).exists() || !in_mdir.exists() {
+        cpp.clone()
+    } else {
+        in_mdir.display().to_string()
+    };
+    let cpp = &cpp;
     let Ok(text) = std::fs::read_to_string(cpp) else {
         return Ok(None);
     };

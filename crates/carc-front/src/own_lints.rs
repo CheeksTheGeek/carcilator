@@ -40,8 +40,20 @@ pub fn scan(src: &str, no_timing: bool) -> Vec<Finding> {
     out
 }
 
+static REPLAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Mark this process as a re-run of an already-compiled design (`--interp-run`): the build
+/// step reported the text lints, and the launcher drops build-only options such as `--timing`
+/// that some of them depend on, so they must not be evaluated again.
+pub fn set_replay(on: bool) {
+    REPLAY.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Emit the findings for the user files of `opts` into `diag`.
 pub fn run(opts: &Options, files: &[String], diag: &mut Diag) {
+    if REPLAY.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
     let no_timing = opts.timing == Some(false);
     for path in files {
         let Ok(src) = std::fs::read_to_string(path) else {

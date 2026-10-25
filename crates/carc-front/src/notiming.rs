@@ -165,10 +165,18 @@ pub fn scan(src: &str, timing: Option<bool>) -> Vec<Finding> {
     let mut procs: HashSet<&str> = HashSet::new();
     let mut mailboxes: HashSet<&str> = HashSet::new();
     let mut semas: HashSet<&str> = HashSet::new();
+    // Variables of a built-in type; `disable foo` of one is a link error, not a task disable.
+    let mut vars: HashSet<&str> = HashSet::new();
     for (i, k) in t.iter().enumerate() {
         let next = t.get(i + 1).map(|x| x.s);
         let after = |n: usize| t.get(i + n).map(|x| x.s);
         match k.s {
+            "int" | "integer" | "logic" | "bit" | "byte" | "reg" | "string" | "shortint"
+            | "longint" | "time" | "real"
+                if after(2).is_some_and(|x| matches!(x, ";" | "=" | "," | "[")) =>
+            {
+                vars.insert(t[i + 1].s);
+            }
             "task" => {
                 let mut j = i + 1;
                 while t
@@ -274,6 +282,7 @@ pub fn scan(src: &str, timing: Option<bool>) -> Vec<Finding> {
                         ));
                     }
                 } else if let Some(n) = t.get(i + 1)
+                    && !vars.contains(n.s)
                     && (tasks.contains(n.s) || fork_blocks.contains(n.s))
                 {
                     link.push(finding(

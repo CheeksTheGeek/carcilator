@@ -28,6 +28,10 @@ name = "carc-number"
 version = "0.1.0"
 
 [[package]]
+name = "carc-options"
+version = "0.1.0"
+
+[[package]]
 name = "carc-passes"
 version = "0.1.0"
 
@@ -42,6 +46,9 @@ version = "0.1.0"
 [[package]]
 name = "carcilator"
 version = "0.1.0"
+dependencies = [
+ "carc-options",
+]
 
 [[package]]
 name = "carcilator-rt"

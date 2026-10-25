@@ -1,0 +1,11 @@
+[package]
+name = "carc-options"
+description = "Verilator-compatible command-line option parser"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]

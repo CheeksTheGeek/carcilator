@@ -86,6 +86,18 @@ impl VDirection {
     pub fn is_any(self) -> bool {
         self.0 != 0
     }
+    /// `pinAccess()` (V3AstAttr.h:1511).
+    pub fn pin_access(self) -> VAccess {
+        if self == VDirection::NONE {
+            VAccess::NOCHANGE
+        } else if self == VDirection::INPUT || self == VDirection::CONSTREF {
+            VAccess::READ
+        } else if self == VDirection::OUTPUT {
+            VAccess::WRITE
+        } else {
+            VAccess::READWRITE
+        }
+    }
     /// `isNonOutput()` (V3AstAttr.h:1493).
     pub fn is_non_output(self) -> bool {
         self == VDirection::INPUT

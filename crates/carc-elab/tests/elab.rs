@@ -156,6 +156,16 @@ fn iface_basic() {
     assert!(out.contains("link1=4 link2=9"), "{out}");
 }
 
+/// Modport ports named by an expression (`input .a(sig_a)`) read and write the interface member.
+#[test]
+fn iface_modport_expr() {
+    let d = elab_ok("iface_modport_expr");
+    let (st, out) = run("iface_modport_expr", &d);
+    assert_eq!(st, ExitStatus::Finish);
+    assert_eq!(out, read_golden("iface_modport_expr.out"));
+    assert!(out.contains("All Finished"), "{out}");
+}
+
 #[test]
 fn xstate_four_state_follows_lrm() {
     let mut diag = Diag::new_buffered();

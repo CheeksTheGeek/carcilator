@@ -348,7 +348,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     ) -> Option<(Place, TypeId)> {
         let mut sym = sym;
         if sym.kind() == YK::ModportPort {
-            sym = sym.modport_port_internal_symbol()?;
+            sym = match sym.modport_port_internal_symbol() {
+                Some(s) => s,
+                // `modport m(input .a(sig_a))`: the port is named by an explicit expression.
+                None => sym.modport_port_explicit_connection()?.referenced_symbol()?,
+            };
         }
         if let Some(&v) = self.cx.info().iface_var_of.get(&sym.id()) {
             return Some((Place::Var(v), self.var_ty(v)));

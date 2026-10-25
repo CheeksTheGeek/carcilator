@@ -12,7 +12,8 @@ use crate::options::Options;
 use carc_interp::{ExitStatus, Interp, RtOptions, XInitial};
 use carc_util::Diag;
 use carcilator_rt::context::Context;
-use std::path::Path;
+use carcilator_rt::driver_main::{DriverMain, apply_context, run_driver_main};
+use std::path::{Path, PathBuf};
 
 /// Elaborate `design`, converting a panic inside the elaborator to a located-free
 /// `%Error-CARC-INTERNAL` rather than a crash.
@@ -118,6 +119,164 @@ fn run(d: &carc_ir::Design, plusargs: &[String], copts: &Options) -> i32 {
     }
 }
 
+/// The single `.cpp` named by `--exe`, if it is exactly the driver's generated main. `Ok(None)`:
+/// not one (a hand-written harness); `Err`: it is one, but needs something not implemented.
+/// Where an `--exe` file is: as given, else relative to `-Mdir` (where the generated Makefile
+/// runs), else relative to the directory of the first source file (the regression driver passes
+/// `../obj_vlt/<t>/V<t>__main.cpp`, which only exists from the test's `t/` directory).
+fn resolve_exe_cpp(opts: &Options, cpp: &str) -> String {
+    if Path::new(cpp).exists() {
+        return cpp.to_owned();
+    }
+    let mut bases = vec![PathBuf::from(&opts.mdir)];
+    bases.extend(
+        opts.files
+            .iter()
+            .filter_map(|f| Path::new(f).parent().map(Path::to_path_buf)),
+    );
+    for b in bases {
+        let p = b.join(cpp);
+        if p.exists() {
+            return p.display().to_string();
+        }
+    }
+    cpp.to_owned()
+}
+
+fn recognise_driver_main(opts: &Options) -> Result<Option<(String, DriverMain)>, String> {
+    let [cpp] = opts.cpp_files.as_slice() else {
+        return Ok(None);
+    };
+    let cpp = resolve_exe_cpp(opts, cpp);
+    let cpp = &cpp;
+    let Ok(text) = std::fs::read_to_string(cpp) else {
+        return Ok(None);
+    };
+    let Some(dm) = DriverMain::parse(&text) else {
+        return Ok(None);
+    };
+    if let Some(why) = dm.unsupported() {
+        return Err(why.to_string());
+    }
+    let abs = std::fs::canonicalize(cpp)
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| cpp.clone());
+    Ok(Some((abs, dm)))
+}
+
+/// Run `d` under the driver's generated main (`dm`) through [`carc_interp::model::InterpModel`].
+fn run_driver(d: &carc_ir::Design, plusargs: &[String], copts: &Options, dm: DriverMain) -> i32 {
+    let d: &'static carc_ir::Design = Box::leak(Box::new(d.clone()));
+    let sched = want_sched(copts);
+    let x_initial = if copts.flag("four-state") && !matches!(copts.x_initial.as_str(), "0" | "fast")
+    {
+        XInitial::X
+    } else {
+        XInitial::Zero
+    };
+    let opts = RtOptions {
+        x_initial,
+        plusargs: plusargs
+            .iter()
+            .filter(|a| a.starts_with('+'))
+            .cloned()
+            .collect(),
+        wake_verilator_order: true,
+        ..RtOptions::default()
+    };
+    let plusargs = plusargs.to_vec();
+    let h = std::thread::Builder::new()
+        .stack_size(1 << 30)
+        .spawn(move || {
+            let ctx = carcilator_rt::ContextRef::new();
+            apply_context(&ctx, &dm, &plusargs);
+            let mut top = carc_interp::model::InterpModel::create(&ctx, &dm.top_name, d, opts);
+            if sched {
+                let a = carc_analyze::analyze_design(d, Default::default());
+                top = top.with_schedule(carc_schedule::schedule(
+                    d,
+                    &a,
+                    &carc_schedule::SchedOptions::default(),
+                ));
+            }
+            let rc = run_driver_main(&mut top, &dm);
+            ctx.flush();
+            rc
+        })
+        .expect("spawn interpreter thread");
+    h.join().unwrap_or_else(|_| {
+        eprintln!("%Error-CARC-INTERNAL: the interpreter panicked");
+        1
+    })
+}
+
+/// The stem of the single `--exe` `.cpp` when `test_regress_rs` has a Rust port of it.
+fn ported_tb(opts: &Options) -> Option<String> {
+    let [cpp] = opts.cpp_files.as_slice() else {
+        return None;
+    };
+    let stem = Path::new(cpp).file_stem()?.to_str()?;
+    test_regress_rs::PORTED
+        .contains(&stem)
+        .then(|| stem.to_owned())
+}
+
+/// Run the Rust port `stem` of a hand-written C++ testbench against `d`.
+fn run_tb(d: &carc_ir::Design, plusargs: &[String], copts: &Options, stem: &str) -> i32 {
+    let d: &'static carc_ir::Design = Box::leak(Box::new(d.clone()));
+    let sched = want_sched(copts);
+    let rt = RtOptions {
+        x_initial: XInitial::Zero,
+        plusargs: plusargs
+            .iter()
+            .filter(|a| a.starts_with('+'))
+            .cloned()
+            .collect(),
+        wake_verilator_order: true,
+        ..RtOptions::default()
+    };
+    // `Makefile_obj` compiles the C++ with -D<TEST_NAME> and the test's `-CFLAGS -D...`.
+    let mut defines = std::collections::BTreeMap::new();
+    let prefix = if copts.prefix.is_empty() {
+        crate::default_prefix(copts)
+    } else {
+        copts.prefix.clone()
+    };
+    defines.insert(prefix.trim_start_matches('V').to_uppercase(), String::new());
+    for f in &copts.cflags_passthrough {
+        for w in f.split_whitespace() {
+            if let Some(m) = w.strip_prefix("-D") {
+                let (k, v) = m.split_once('=').unwrap_or((m, ""));
+                defines.insert(k.to_owned(), v.to_owned());
+            }
+        }
+    }
+    let (args, obj_dir, stem) = (plusargs.to_vec(), copts.mdir.clone(), stem.to_owned());
+    let h = std::thread::Builder::new()
+        .stack_size(1 << 30)
+        .spawn(move || {
+            let s = sched.then(|| {
+                let a = carc_analyze::analyze_design(d, Default::default());
+                carc_schedule::schedule(d, &a, &carc_schedule::SchedOptions::default())
+            });
+            carc_interp::model::InterpModel::install_scheduled(d, rt, s);
+            let env = test_regress_rs::Env::new(args, defines, &obj_dir);
+            let Some(port) = test_regress_rs::lookup::<carc_interp::model::InterpModel>(&stem)
+            else {
+                eprintln!("%Error: no Rust port of {stem}.cpp");
+                return 1;
+            };
+            let rc = port(&env);
+            env.flush_all();
+            rc
+        })
+        .expect("spawn interpreter thread");
+    h.join().unwrap_or_else(|_| {
+        eprintln!("%Error-CARC-INTERNAL: the interpreter panicked");
+        1
+    })
+}
+
 /// Compile arguments for the launcher: the original ones without the build-only options.
 fn launcher_args(args: &[String]) -> Vec<String> {
     let with_value = [
@@ -169,18 +328,33 @@ pub fn main_interp(
     diag: &mut Diag,
 ) -> i32 {
     diag.exit_if_errors();
+    let mut driver: Option<(String, DriverMain)> = None;
+    let mut tb: Option<String> = None;
     if opts.exe && !opts.binary && !opts.main {
-        // A hand-written C++ harness drives the model through the generated C++ class.
-        eprintln!(
-            "%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)\n%Error: Exiting due to 1 error(s)"
-        );
-        return 1;
+        // The regression driver's generated `<prefix>__main.cpp` is emulated; any other C++
+        // harness drives the model through the generated C++ class and cannot run here.
+        match recognise_driver_main(opts) {
+            Ok(Some(dm)) => driver = Some(dm),
+            Ok(None) if ported_tb(opts).is_some() => tb = ported_tb(opts),
+            Ok(None) => {
+                eprintln!(
+                    "%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)\n%Error: Exiting due to 1 error(s)"
+                );
+                return 1;
+            }
+            Err(why) => {
+                eprintln!(
+                    "%Error-UNSUPPORTED: --interp cannot run the generated main: {why}\n%Error: Exiting due to 1 error(s)"
+                );
+                return 1;
+            }
+        }
     }
     let Some(d) = elaborate(design, diag, opts) else {
         return 1;
     };
     diag.exit_if_errors();
-    if opts.binary {
+    if opts.binary || driver.is_some() || tb.is_some() {
         let prefix = if opts.prefix.is_empty() {
             crate::default_prefix(opts)
         } else {
@@ -193,9 +367,14 @@ pub fn main_interp(
             .map(|p| p.display().to_string())
             .unwrap_or_default();
         let mut script = format!(
-            "#!/bin/sh\nexec ${{CARC_INTERP_TIMEOUT:+timeout $CARC_INTERP_TIMEOUT}} {} --interp-run --interp-cwd {} \"$@\" --",
+            "#!/bin/sh\nexec ${{CARC_INTERP_TIMEOUT:+timeout $CARC_INTERP_TIMEOUT}} {} --interp-run --interp-cwd {}{} \"$@\" --",
             sh_quote(&exe),
-            sh_quote(&cwd)
+            sh_quote(&cwd),
+            driver
+                .as_ref()
+                .map(|(p, _)| format!(" --interp-driver {}", sh_quote(p)))
+                .or_else(|| tb.as_ref().map(|t| format!(" --interp-tb {}", sh_quote(t))))
+                .unwrap_or_default()
         );
         for a in launcher_args(args) {
             script.push(' ');
@@ -203,11 +382,20 @@ pub fn main_interp(
         }
         script.push('\n');
         let exe_name = if opts.exe_name.is_empty() {
-            prefix
+            prefix.clone()
         } else {
             opts.exe_name.clone()
         };
         let path = Path::new(&opts.mdir).join(&exe_name);
+        if driver.is_some() || tb.is_some() {
+            // The driver then runs `make -f Makefile_obj ... <prefix>`, which includes
+            // `<prefix>.mk`; the launcher is already the finished program.
+            let mk = Path::new(&opts.mdir).join(format!("{prefix}.mk"));
+            if let Err(e) = std::fs::write(&mk, format!("{prefix}:\n\t@true\n")) {
+                eprintln!("%Error: Can't write {}: {e}", mk.display());
+                return 1;
+            }
+        }
         if let Err(e) = std::fs::write(&path, script) {
             eprintln!("%Error: Can't write {}: {e}", path.display());
             return 1;
@@ -230,8 +418,18 @@ pub fn main_interp(
 pub fn main_run(args: &[String]) -> i32 {
     let mut rest = &args[1..];
     let mut cwd = None;
+    let mut driver = None;
+    let mut tb = None;
     if rest.first().map(String::as_str) == Some("--interp-cwd") && rest.len() >= 2 {
         cwd = Some(rest[1].clone());
+        rest = &rest[2..];
+    }
+    if rest.first().map(String::as_str) == Some("--interp-driver") && rest.len() >= 2 {
+        driver = Some(rest[1].clone());
+        rest = &rest[2..];
+    }
+    if rest.first().map(String::as_str) == Some("--interp-tb") && rest.len() >= 2 {
+        tb = Some(rest[1].clone());
         rest = &rest[2..];
     }
     let Some(split) = rest.iter().position(|a| a == "--") else {
@@ -266,6 +464,19 @@ pub fn main_run(args: &[String]) -> i32 {
     };
     if let Some(r) = run_dir {
         let _ = std::env::set_current_dir(r);
+    }
+    if let Some(p) = driver {
+        let dm = std::fs::read_to_string(&p)
+            .ok()
+            .and_then(|t| DriverMain::parse(&t));
+        let Some(dm) = dm else {
+            eprintln!("%Error: --interp-driver {p}: not a driver-generated main");
+            return 1;
+        };
+        return run_driver(&d, runtime, &opts, dm);
+    }
+    if let Some(stem) = tb {
+        return run_tb(&d, runtime, &opts, &stem);
     }
     run(&d, runtime, &opts)
 }

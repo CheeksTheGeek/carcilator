@@ -229,6 +229,7 @@ dependencies = [
  "carc-util",
  "carcilator-rt",
  "sv-lang",
+ "test-regress-rs",
 ]
 
 [[package]]
@@ -645,6 +646,13 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "test-regress-rs"
+version = "0.1.0"
+dependencies = [
+ "carcilator-rt",
 ]
 
 [[package]]

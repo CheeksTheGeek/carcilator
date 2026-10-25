@@ -668,7 +668,7 @@ impl<'d> Interp<'d> {
 
     /// Time-zero activation of every user nettype resolution function (an empty driver array
     /// for undriven nets, LRM 6.6.7).
-    fn init_user_nets(&mut self) -> Res<()> {
+    pub(crate) fn init_user_nets(&mut self) -> Res<()> {
         for c in 0..self.cells.len() {
             let Some(NetInfo {
                 resolution: Resolution::User(f),
@@ -1656,26 +1656,31 @@ impl<'d> Interp<'d> {
             self.activations = 0;
             self.steps = 0;
             self.run_preponed()?;
-            for it in items {
-                match it {
-                    Item::Run(tid, g) => {
-                        if self.meta[tid].observed {
-                            self.regions.observed.push_back(Item::Run(tid, g));
-                        } else if self.meta[tid].program {
-                            self.regions.reactive.push_back(Item::Run(tid, g));
-                        } else {
-                            self.regions.active.push_back(Item::Run(tid, g));
-                        }
-                    }
-                    Item::Write(w) => self.regions.nba.push_back(Item::Write(w)),
-                }
-            }
+            self.release_items(items);
         }
         self.run_finals()
     }
 
+    /// Move the items of a time slot into the regions they run in.
+    pub(crate) fn release_items(&mut self, items: Vec<Item>) {
+        for it in items {
+            match it {
+                Item::Run(tid, g) => {
+                    if self.meta[tid].observed {
+                        self.regions.observed.push_back(Item::Run(tid, g));
+                    } else if self.meta[tid].program {
+                        self.regions.reactive.push_back(Item::Run(tid, g));
+                    } else {
+                        self.regions.active.push_back(Item::Run(tid, g));
+                    }
+                }
+                Item::Write(w) => self.regions.nba.push_back(Item::Write(w)),
+            }
+        }
+    }
+
     /// Gather the `Preponed` processes of every instance; `spawn_all` skips them.
-    fn collect_preponed(&mut self) {
+    pub(crate) fn collect_preponed(&mut self) {
         let d = self.d;
         for (iid, inst) in d.insts.iter_enumerated() {
             let def = &d.defs[inst.def];
@@ -1692,7 +1697,7 @@ impl<'d> Interp<'d> {
     }
 
     /// The Postponed-region processes (clocking-block output skew), after `$strobe`/`$monitor`.
-    fn run_postponed_procs(&mut self) -> Res<()> {
+    pub(crate) fn run_postponed_procs(&mut self) -> Res<()> {
         for k in 0..self.postponed_procs.len() {
             let (inst, def, body) = self.postponed_procs[k];
             self.run_sync(Owner::Def(def), inst, body)?;
@@ -1701,7 +1706,7 @@ impl<'d> Interp<'d> {
     }
 
     /// The Preponed region (LRM 4.4.2.1): sample before the time step's first event.
-    fn run_preponed(&mut self) -> Res<()> {
+    pub(crate) fn run_preponed(&mut self) -> Res<()> {
         for k in 0..self.preponed.len() {
             let (inst, def, body) = self.preponed[k];
             self.run_sync(Owner::Def(def), inst, body)?;
@@ -1709,7 +1714,7 @@ impl<'d> Interp<'d> {
         Ok(())
     }
 
-    fn init_class_statics(&mut self) -> Res<()> {
+    pub(crate) fn init_class_statics(&mut self) -> Res<()> {
         let d = self.d;
         for (cid, c) in d.classes.iter_enumerated() {
             for (i, b) in &c.static_inits {
@@ -1723,7 +1728,7 @@ impl<'d> Interp<'d> {
         Ok(())
     }
 
-    fn init_vars(&mut self) -> Res<()> {
+    pub(crate) fn init_vars(&mut self) -> Res<()> {
         let d = self.d;
         for (pid, p) in d.packages.iter_enumerated() {
             for (vid, v) in p.vars.iter_enumerated() {
@@ -1748,7 +1753,7 @@ impl<'d> Interp<'d> {
         Ok(())
     }
 
-    fn spawn_all(&mut self) -> Res<()> {
+    pub(crate) fn spawn_all(&mut self) -> Res<()> {
         let d = self.d;
         // Continuous assignments and port connections of constants are spawned (and so run at
         // time 0) before everything else: Verilator folds them into the design, so an `initial`
@@ -1866,7 +1871,7 @@ impl<'d> Interp<'d> {
         })
     }
 
-    fn fresh_driver(&mut self) -> usize {
+    pub(crate) fn fresh_driver(&mut self) -> usize {
         self.next_driver += 1;
         self.next_driver
     }
@@ -1929,7 +1934,7 @@ impl<'d> Interp<'d> {
         Ok(())
     }
 
-    fn run_finals(&mut self) -> Res<()> {
+    pub(crate) fn run_finals(&mut self) -> Res<()> {
         self.ctx.executing_final = true;
         self.finish_at_entry = true;
         for tid in std::mem::take(&mut self.finals) {
@@ -1943,7 +1948,7 @@ impl<'d> Interp<'d> {
         Ok(())
     }
 
-    fn settle(&mut self) -> Res<()> {
+    pub(crate) fn settle(&mut self) -> Res<()> {
         loop {
             if let Some(it) = self.regions.active.pop_front() {
                 self.exec_item(it)?;

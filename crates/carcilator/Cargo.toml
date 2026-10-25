@@ -25,6 +25,7 @@ carc-codegen-rust.workspace = true
 carc-codegen-native.workspace = true
 carc-ir.workspace = true
 carcilator-rt.workspace = true
+test-regress-rs.workspace = true
 sv-lang.workspace = true
 
 [lib]

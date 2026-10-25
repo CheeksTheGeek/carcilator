@@ -1,0 +1,17 @@
+[package]
+name = "test-regress-rs"
+description = "Rust ports of the hand-written C++ testbenches of Verilator's test_regress/t/*.cpp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+build = "build.rs"
+
+[lib]
+name = "test_regress_rs"
+path = "src/lib.rs"
+
+[dependencies]
+carcilator-rt.workspace = true

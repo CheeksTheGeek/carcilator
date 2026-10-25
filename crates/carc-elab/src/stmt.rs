@@ -782,7 +782,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             Err(Some(_)) => {
                 // Keep going while the array is non-empty and the key still exists (after
                 // `next` runs off the end the key is unchanged, which the step block detects).
-                let ex = self.b.emit(
+                self.b.emit(
                     bit,
                     Op::Agg {
                         op: AggOp::Exists,
@@ -790,8 +790,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                         args: vec![cur],
                         with: None,
                     },
-                );
-                ex
+                )
             }
         };
         self.set_loc(sp);

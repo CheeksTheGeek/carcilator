@@ -123,7 +123,7 @@ struct PkgOut {
     types: TypeTable,
     /// Per function: diagnostics and the package functions it calls. Reported only when the
     /// function is reachable from a definition (an unused package must not fail the run).
-    func_msgs: Vec<(Vec<Msg>, Vec<(PkgId, FuncId)>)>,
+    func_msgs: Vec<FuncMsgs>,
     msgs: Vec<Msg>,
     names: BTreeMap<u32, String>,
     saw_z: bool,
@@ -905,10 +905,10 @@ fn elaborate_in(
         let mut used: HashSet<(PkgId, FuncId)> = HashSet::new();
         let mut work: Vec<(PkgId, FuncId)> = pkg_calls;
         while let Some(k) = work.pop() {
-            if used.insert(k) {
-                if let Some(pos) = pkg_infos.iter().position(|x| x.id == k.0) {
-                    work.extend(outs[pos].func_msgs[k.1.index()].1.iter().copied());
-                }
+            if used.insert(k)
+                && let Some(pos) = pkg_infos.iter().position(|x| x.id == k.0)
+            {
+                work.extend(outs[pos].func_msgs[k.1.index()].1.iter().copied());
             }
         }
         for (pi, mut o) in pkg_infos.iter().zip(outs) {
@@ -1025,7 +1025,11 @@ fn remap_bodies(
     }
 }
 
+/// A function's diagnostics plus the package functions it calls.
+type FuncMsgs = (Vec<Msg>, Vec<(PkgId, FuncId)>);
+
 /// Phase 2 for one definition.
+#[allow(clippy::too_many_arguments)]
 fn build_def<'d>(
     design: &'d sv_lang::Design,
     infos: &[DefInfo<'d>],

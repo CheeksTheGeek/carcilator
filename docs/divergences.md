@@ -110,3 +110,7 @@
   (t_case_cond_item regressed; Verilator expands conditional case items).
 - `disable` of a named block that forks, or of another thread's block/task, is unsupported
   (the interpreter's `Disable(ForkChildren)` has no successor block and hangs).
+- Classes: `super.f()` is recognised by heuristic (no explicit receiver, called from a class other
+  than the method's owner that itself overrides a method of that name) because the slang binding
+  does not flag it; such calls dispatch statically. Mailbox, semaphore and `process` (std package)
+  and virtual interfaces are unsupported.

@@ -71,6 +71,7 @@ pub const PH_CASE: u8 = 30;
 pub const PH_ACTIVE: u8 = 40;
 pub const PH_ORDER: u8 = 50;
 pub const PH_LATE: u8 = 60;
+pub const PH_RANDOMIZE: u8 = 55;
 pub const PH_TIMING: u8 = 45;
 
 /// A continuation of a multi-location message, in output order.

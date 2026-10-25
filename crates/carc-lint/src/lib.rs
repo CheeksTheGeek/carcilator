@@ -15,6 +15,7 @@
 mod case;
 mod hidden;
 mod impure;
+mod constraint;
 mod init;
 mod ctx;
 mod latch;
@@ -46,6 +47,7 @@ pub fn hook(
     case::run(&mut cx);
     hidden::run(&mut cx);
     init::run(&mut cx);
+    constraint::run(&mut cx);
     symrsvd::run(&mut cx);
     impure::run(&mut cx);
     timing::run(&mut cx);

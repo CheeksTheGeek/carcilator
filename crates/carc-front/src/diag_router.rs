@@ -88,10 +88,16 @@ impl DiagRouter {
             return Some(Routed {
                 severity: row.severity,
                 code: Some(row.code),
-                message: d.message.clone(),
+                message: routing_table::MESSAGE_OVERRIDES
+                    .iter()
+                    .find(|(c, _)| *c == d.code)
+                    .map_or_else(|| d.message.clone(), |(_, m)| (*m).to_string()),
             });
         }
         if routing_table::accepted_error(d.code).is_some() {
+            return None;
+        }
+        if d.is_error() && crate::slang_accepts::accepted(d).is_some() {
             return None;
         }
         let (severity, code) = match d.severity {

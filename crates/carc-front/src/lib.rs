@@ -9,6 +9,7 @@ pub mod diag_router;
 pub mod lint_pragmas;
 pub mod procasswire;
 pub mod routing_table;
+pub mod slang_accepts;
 pub mod slang_quirks;
 pub mod src_text;
 

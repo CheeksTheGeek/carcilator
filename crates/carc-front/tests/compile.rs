@@ -530,3 +530,67 @@ fn noreturn_only_when_return_var_unreferenced() {
         assert_eq!(out.contains("NORETURN"), warns, "{n}:\n{out}");
     }
 }
+
+/// Context-dependent slang errors Verilator accepts (slang_accepts.rs); each source was run
+/// through the reference binary: the first group exits 0, the `kept` group still errors.
+#[test]
+fn slang_errors_verilator_accepts_are_dropped_but_siblings_kept() {
+    for (n, src) in [
+        (
+            "acc_assign_index",
+            "module t(input clk); logic [1:0] tab; assign tab[clk ? 1 : 0] = 1; endmodule\n",
+        ),
+        (
+            "acc_enum_range",
+            "module t; typedef enum [2:0] {A=1} e_t; endmodule\n",
+        ),
+        (
+            "acc_dpi_bit8",
+            "module t; import \"DPI-C\" function bit [7:0] f(); endmodule\n",
+        ),
+        ("acc_final_null", "module t; final ; endmodule\n"),
+        (
+            "acc_port_default",
+            "module t(input wire i, input wire j = i); endmodule\n",
+        ),
+        (
+            "acc_chandle",
+            "module t; chandle c; bit [63:0] b; initial b = c; endmodule\n",
+        ),
+    ] {
+        let out = lint(n, src);
+        assert!(!out.contains("%Error"), "{n}:\n{out}");
+    }
+    for (n, src) in [
+        (
+            "kept_dpi_bit33",
+            "module t; import \"DPI-C\" function bit [32:0] g(); endmodule\n",
+        ),
+        (
+            "kept_iface_array_index",
+            "interface i; logic a; endinterface module t(input [1:0] b); i foos[2](); assign foos[b].a = 1; endmodule\n",
+        ),
+    ] {
+        let out = lint(n, src);
+        assert!(out.contains("%Error"), "{n}:\n{out}");
+    }
+}
+
+/// V3AstNodes.cpp:1990 and V3LinkLevel.cpp:127-143 give these two slang errors Verilator codes.
+#[test]
+fn unbounded_inside_and_missing_timescale_are_warnings() {
+    let out = lint(
+        "insidetrue",
+        "module t; logic x; initial if (!(x inside {[$:$]})) $stop; endmodule\n",
+    );
+    assert!(out.contains("%Warning-INSIDETRUE"), "{out}");
+    assert!(
+        out.contains("Unbounded on both sides of inside range [$:$] is always true"),
+        "{out}"
+    );
+    let out = lint(
+        "tsmod",
+        "module a; endmodule\n`timescale 1ns/1ps\nmodule t; endmodule\n",
+    );
+    assert!(out.contains("%Warning-TIMESCALEMOD"), "{out}");
+}

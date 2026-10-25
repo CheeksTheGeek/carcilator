@@ -37,7 +37,38 @@ pub fn accepted_by_verilator(d: &Diagnostic) -> bool {
     if select_has_constant_lsb(after, &m) && !has_unpacked_dims(&m, name) {
         return true;
     }
-    header_has_earlier_typed_port(&m, name_start, name)
+    // `isDeclTyped` exempts only a procedural assignment; a net passed to an output/inout
+    // subroutine argument warns regardless (V3Undriven.cpp:592-597, t_lint_ftask_output_assign_bad).
+    !is_call_argument(&m, name_start) && header_has_earlier_typed_port(&m, name_start, name)
+}
+
+/// `at` sits inside an unclosed `(` of a call (`f(x, name)`), looking back to the statement start.
+fn is_call_argument(masked: &str, at: usize) -> bool {
+    let b = masked.as_bytes();
+    let mut depth = 0i32;
+    let mut i = at.min(b.len());
+    while i > 0 {
+        i -= 1;
+        match b[i] {
+            b')' => depth += 1,
+            b'(' if depth == 0 => {
+                let head = masked[..i].trim_end();
+                let w = head
+                    .bytes()
+                    .rposition(|c| !is_ident_byte(c))
+                    .map_or(0, |k| k + 1);
+                return w < head.len()
+                    && !matches!(
+                        &head[w..],
+                        "if" | "while" | "for" | "foreach" | "case" | "repeat"
+                    );
+            }
+            b'(' => depth -= 1,
+            b';' => return false,
+            _ => {}
+        }
+    }
+    false
 }
 
 /// The text after a base name is exactly one bracket select and its LSB is constant for
@@ -215,6 +246,13 @@ fn item_is_typed(item: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn call_arguments() {
+        assert!(is_call_argument("set_f(a, wire_out);", 9));
+        assert!(!is_call_argument("if (c) wire_out = 1;", 8));
+        assert!(!is_call_argument("x = 1; wire_out = 1;", 7));
+    }
 
     #[test]
     fn typed_items() {

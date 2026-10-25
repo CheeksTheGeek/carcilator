@@ -119,14 +119,20 @@ pub fn driver_args(opts: &Options, diag: &Diag, allow_use_before_declare: bool) 
     // Verilator searches the current directory before any -I directory.
     push("-I");
     push(".");
-    for d in &opts.incdirs {
+    // Verilator silently skips a search directory that does not exist (V3Options.cpp
+    // `filePathCheckOneDir`); slang rejects the whole command line, so drop them here.
+    for d in opts.incdirs.iter().filter(|d| Path::new(d).is_dir()) {
         push("-I");
         push(d);
         // Verilator also looks for `module x` in files `x.<ext>` of every include directory.
         push("-y");
         push(d);
     }
-    for d in &opts.incdir_fallbacks {
+    for d in opts
+        .incdir_fallbacks
+        .iter()
+        .filter(|d| Path::new(d).is_dir())
+    {
         push("-I");
         push(d);
     }

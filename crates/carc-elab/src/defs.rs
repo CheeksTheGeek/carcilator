@@ -305,11 +305,7 @@ fn hier_sig<'d>(inst: SSym<'d>, body: SSym<'d>) -> Vec<String> {
                 {
                     let there = owner.hierarchical_path();
                     let there: Vec<&str> = there.split('.').collect();
-                    let common = here
-                        .iter()
-                        .zip(&there)
-                        .take_while(|(a, b)| a == b)
-                        .count();
+                    let common = here.iter().zip(&there).take_while(|(a, b)| a == b).count();
                     sig.push(format!(
                         "{}^{}/{}",
                         t.name(),

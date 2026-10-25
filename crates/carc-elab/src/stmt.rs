@@ -153,6 +153,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             SK::EventTrigger => self.event_trigger(s),
             SK::ProceduralAssign => self.proc_assign(s),
             SK::ProceduralDeassign => self.proc_deassign(s),
+            SK::ImmediateAssertion => self.immediate_assert(s),
             k => self.unsup(s.source_range(), &format!("{k:?} statement")),
         }
     }
@@ -376,6 +377,54 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.stmt(e);
             self.b.jump(join);
         }
+        self.b.switch_to(join);
+    }
+
+    /// `assert`/`assume`/`cover` statements (`V3Assert.cpp:760-880`): the pass action runs when
+    /// the condition is true, the fail action otherwise; with neither, a failure prints
+    /// `'assert' failed.` and stops. `cover` has no effect without coverage. Deferred (`#0`,
+    /// `final`) assertions run in place instead of in the Observed/Reactive regions.
+    fn immediate_assert(&mut self, s: Statement<'d>) {
+        let sp = s.source_range();
+        let kind = s.immediate_assertion_kind();
+        if kind == Some(sv_lang::AssertionKind::CoverProperty)
+            || kind == Some(sv_lang::AssertionKind::CoverSequence)
+        {
+            return;
+        }
+        let Some(cond) = s
+            .as_sem_node()
+            .children()
+            .first()
+            .and_then(|n| n.as_expression())
+        else {
+            self.unsup(sp, "immediate assertion condition");
+            return;
+        };
+        // An absent action block reads as an empty statement.
+        let action = |a: Option<Statement<'d>>| a.filter(|a| a.kind() != SK::Empty);
+        let (pass, fail) = (
+            action(s.immediate_assertion_if_true()),
+            action(s.immediate_assertion_if_false()),
+        );
+        let c = self.cond_of(cond);
+        let (tb, fb, join) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
+        self.set_loc(sp);
+        self.b.branch(c, tb, fb);
+        self.b.switch_to(tb);
+        if let Some(p) = pass {
+            self.stmt(p);
+        }
+        self.b.jump(join);
+        self.b.switch_to(fb);
+        match (pass, fail) {
+            (_, Some(f)) => self.stmt(f),
+            (None, None) => {
+                self.fire_message(sp, carc_ir::Severity::Error, "'assert' failed.", Vec::new());
+            }
+            _ => {}
+        }
+        self.b.jump(join);
         self.b.switch_to(join);
     }
 

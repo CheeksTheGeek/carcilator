@@ -151,6 +151,14 @@ fn golden_hier_call() {
 }
 
 #[test]
+fn golden_assert_immediate() {
+    let d = elab_ok("assert_immediate");
+    let (st, out) = run("assert_immediate", &d);
+    assert!(matches!(st, ExitStatus::Stop), "{st:?}");
+    assert_eq!(out, read_golden("assert_immediate.out"));
+}
+
+#[test]
 fn tristate_single_driver() {
     let d = elab_ok("tristate_single_driver");
     let (st, out) = run("tristate_single_driver", &d);

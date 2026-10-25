@@ -49,6 +49,18 @@ impl<'a, 'd> Cx<'a, 'd> {
     pub(crate) fn loc(&mut self, span: SourceSpan) -> SrcLoc {
         self.locs.of(span)
     }
+    /// Base name and line of `span`, as Verilator prints them in assertion messages.
+    pub(crate) fn base_line(&self, span: SourceSpan) -> (String, u32) {
+        match self.design.session().resolve_location(span.start) {
+            Some(l) => (
+                std::path::Path::new(&l.file)
+                    .file_name()
+                    .map_or_else(String::new, |f| f.to_string_lossy().into_owned()),
+                l.line as u32,
+            ),
+            None => (String::new(), 0),
+        }
+    }
     /// Record `%Error-UNSUPPORTED` at `span`.
     pub(crate) fn unsup(&mut self, span: SourceSpan, what: &str) {
         let (file, line, col) = match self.design.session().resolve_location(span.start) {
@@ -694,7 +706,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         // A wildcard operand that can produce X on its own (an arm of `?:` holding an X/Z
         // literal, an out-of-range select) stays four-state (V3Unknown.cpp:190-196 keeps X in
         // case items; the X of an out-of-range select is V3Unknown.cpp:417-435).
-        let keep4 = wild && matches!(e.kind(), EK::ConditionalOp | EK::ElementSelect | EK::RangeSelect);
+        let keep4 = wild
+            && matches!(
+                e.kind(),
+                EK::ConditionalOp | EK::ElementSelect | EK::RangeSelect
+            );
         let lowered = if self.expr4 || keep4 {
             lower_type(self.b.types(), &t, true, self.cx.classes)
         } else {

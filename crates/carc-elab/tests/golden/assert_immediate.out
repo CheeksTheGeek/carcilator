@@ -1,0 +1,11 @@
+pass1
+fail2
+assume failed
+deferred fail
+[2] %Warning: assert_immediate.sv:6: t.s: from t.s
+[2] -Info: assert_immediate.sv:7: t.s
+[5] %Warning: assert_immediate.sv:21: t: w 1
+[5] -Info: assert_immediate.sv:22: t: i
+[5] %Error: assert_immediate.sv:23: Assertion failed in t: 'assert' failed.
+%Error: assert_immediate.sv:23: Verilog $stop
+Aborting...

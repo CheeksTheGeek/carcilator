@@ -6,8 +6,10 @@
 pub mod build;
 pub mod compile;
 pub mod diag_router;
+pub mod lint_pragmas;
 pub mod routing_table;
+pub mod slang_quirks;
 
 pub use build::build_netlist;
 pub use compile::compile;
-pub use diag_router::DiagRouter;
+pub use diag_router::{DiagRouter, RoutePolicy};

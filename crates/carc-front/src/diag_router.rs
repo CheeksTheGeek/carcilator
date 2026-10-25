@@ -11,12 +11,13 @@
 //! (binding-guide T11 concerns CST nodes and symbols, not diagnostics), so no
 //! `SourceLoc` resolution is needed here.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use carc_util::{Code, Diag, FileLineId, Severity};
 use sv_lang::kinds::DiagSeverity;
 use sv_lang::{Design, Diagnostic};
 
+use crate::lint_pragmas::LintPragmas;
 use crate::routing_table;
 
 /// The result of routing one slang diagnostic.
@@ -27,22 +28,41 @@ pub struct Routed {
     pub message: String,
 }
 
+/// What to do with slang diagnostics that have no Verilator row.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RoutePolicy {
+    /// Print unmapped slang warnings as non-fatal `-Info:` lines (`-Wall`). Default: drop them,
+    /// because Verilator has no such warning and must not fail or change its output.
+    pub show_slang_only: bool,
+}
+
 pub struct DiagRouter;
 
 impl DiagRouter {
     /// Emit every diagnostic of `design` (parse, preprocess and semantic) through `diag`.
-    pub fn route(design: &Design, diag: &mut Diag) {
+    pub fn route(design: &Design, diag: &mut Diag, policy: RoutePolicy) {
         let diags = design.diagnostics();
-        Self::route_items(diags.items(), diag);
+        Self::route_items(diags.items(), diag, policy);
     }
 
     /// [`DiagRouter::route`] over an explicit list.
-    pub fn route_items(items: &[Diagnostic], diag: &mut Diag) {
+    pub fn route_items(items: &[Diagnostic], diag: &mut Diag, policy: RoutePolicy) {
         let mut registered: HashSet<String> = HashSet::new();
+        let mut pragmas: HashMap<String, LintPragmas> = HashMap::new();
         for d in items {
-            let Some(routed) = Self::classify(d) else {
+            let Some(routed) = Self::classify(d, policy) else {
                 continue;
             };
+            if let (Some(code), Severity::Warning, Some(src)) =
+                (routed.code, routed.severity, &d.source)
+            {
+                let p = pragmas
+                    .entry(d.file.clone())
+                    .or_insert_with(|| LintPragmas::scan(src));
+                if p.suppressed(d.line, code) {
+                    continue;
+                }
+            }
             let file = display_file(&d.file);
             if let Some(src) = &d.source
                 && registered.insert(file.clone())
@@ -54,24 +74,37 @@ impl DiagRouter {
         }
     }
 
-    /// Map one slang diagnostic; `None` for notes and ignored diagnostics that no row routes.
-    pub fn classify(d: &Diagnostic) -> Option<Routed> {
+    /// Map one slang diagnostic; `None` for notes and ignored diagnostics that no row routes,
+    /// for errors Verilator accepts ([`routing_table::ACCEPTED_ERRORS`]) and, by default, for
+    /// slang warnings with no Verilator equivalent (see [`RoutePolicy`]).
+    pub fn classify(d: &Diagnostic, policy: RoutePolicy) -> Option<Routed> {
+        if d.severity == DiagSeverity::Ignored {
+            return None;
+        }
         if let Some(row) = routing_table::lookup(d.code) {
+            if crate::slang_quirks::is_false_positive(d) {
+                return None;
+            }
             return Some(Routed {
                 severity: row.severity,
                 code: Some(row.code),
                 message: d.message.clone(),
             });
         }
-        let severity = match d.severity {
-            DiagSeverity::Fatal => Severity::Fatal,
-            DiagSeverity::Error => Severity::Error,
-            DiagSeverity::Warning => Severity::Warning,
+        if routing_table::accepted_error(d.code).is_some() {
+            return None;
+        }
+        let (severity, code) = match d.severity {
+            DiagSeverity::Fatal => (Severity::Fatal, None),
+            DiagSeverity::Error => (Severity::Error, None),
+            // No Verilator equivalent: never affects the exit status or the default output.
+            DiagSeverity::Warning if policy.show_slang_only => (Severity::Info, None),
+            DiagSeverity::Warning => return None,
             DiagSeverity::Note | DiagSeverity::Ignored => return None,
         };
         Some(Routed {
             severity,
-            code: None,
+            code,
             message: d.message.clone(),
         })
     }

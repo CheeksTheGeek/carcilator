@@ -268,6 +268,8 @@ pub struct Options {
     pub lint_off: Option<bool>,
     /// `I_STYLE` globally, as for `lint_off`.
     pub style_off: Option<bool>,
+    /// `-Wall` was given (also asks for slang-only diagnostics, printed as non-fatal info).
+    pub wall: bool,
     pub warn_off: Vec<String>,
     pub warn_on: Vec<String>,
     pub werror: Vec<String>,
@@ -370,6 +372,7 @@ impl Default for Options {
             context: true,
             lint_off: None,
             style_off: None,
+            wall: false,
             warn_off: Vec::new(),
             warn_on: Vec::new(),
             werror: Vec::new(),
@@ -1435,7 +1438,10 @@ impl Options {
             }
             "-V" => self.early_exit = Some(version_text(true)),
             "-version" => self.early_exit = Some(version_text(false)),
-            "-Wall" => self.lint_off = Some(false),
+            "-Wall" => {
+                self.lint_off = Some(false);
+                self.wall = true;
+            }
             "-Wno-context" => self.context = false,
             "-Wno-fatal" => self.warn_fatal = false,
             "-Wno-lint" => self.lint_off = Some(true),

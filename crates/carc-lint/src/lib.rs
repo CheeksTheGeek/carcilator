@@ -14,6 +14,7 @@
 
 mod ctx;
 mod latch;
+mod misc;
 mod sem;
 mod seq;
 
@@ -32,6 +33,7 @@ pub fn hook(
 ) -> Vec<Diagnostic> {
     let mut cx = Ctx::new(design, opts, diag);
     seq::run(&mut cx);
+    misc::run(&mut cx);
     let rest = latch::run(&mut cx, items);
     cx.flush();
     rest

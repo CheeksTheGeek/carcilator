@@ -46,7 +46,9 @@ pub struct Ctx<'a> {
 }
 
 /// Verilator pass order for the passes that emit lints (Verilator.cpp:150-420).
+pub const PH_BEGIN: u8 = 5;
 pub const PH_WIDTHCOMMIT: u8 = 10;
+pub const PH_CONST: u8 = 15;
 pub const PH_UNDRIVEN: u8 = 20;
 pub const PH_CASE: u8 = 30;
 pub const PH_ACTIVE: u8 = 40;

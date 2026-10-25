@@ -1828,7 +1828,21 @@ fn lower_conns<'d>(
     let mut ordered = cdef_vars;
     ordered.sort_by_key(|(v, _)| v.index());
     for (port, name) in ordered {
-        let Some(Some(e)) = by_name.get(&name).copied() else {
+        // An explicitly open input (`.i()`) takes the port's default value (IEEE 1800-2023
+        // 23.3.3.2), as an omitted one does.
+        let open_default = || {
+            cinfo
+                .body
+                .members()
+                .find(|m| m.kind() == YK::Port && m.name() == name)
+                .filter(|m| m.port_direction() == sv_lang::ArgumentDirection::In)
+                .and_then(|m| m.port_initializer())
+        };
+        let Some(e) = by_name
+            .get(&name)
+            .copied()
+            .and_then(|e| e.or_else(open_default))
+        else {
             out.push(PortBinding::Unconnected { port });
             continue;
         };

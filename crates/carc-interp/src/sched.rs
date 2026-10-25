@@ -276,6 +276,12 @@ impl<'d> Interp<'d> {
             self.regions.observed.push_back(Item::Run(tid, m.run_gen));
         } else if m.program {
             self.regions.reactive.push_back(Item::Run(tid, m.run_gen));
+        } else if m
+            .proc_info
+            .as_ref()
+            .is_some_and(|p| p.kind == ProcKindX::Comb)
+        {
+            self.regions.comb.push_back(Item::Run(tid, m.run_gen));
         } else {
             self.regions.active.push_back(Item::Run(tid, m.run_gen));
         }
@@ -1670,6 +1676,12 @@ impl<'d> Interp<'d> {
                         self.regions.observed.push_back(Item::Run(tid, g));
                     } else if self.meta[tid].program {
                         self.regions.reactive.push_back(Item::Run(tid, g));
+                    } else if self.meta[tid]
+                        .proc_info
+                        .as_ref()
+                        .is_some_and(|p| p.kind == ProcKindX::Comb)
+                    {
+                        self.regions.comb.push_back(Item::Run(tid, g));
                     } else {
                         self.regions.active.push_back(Item::Run(tid, g));
                     }
@@ -1868,7 +1880,20 @@ impl<'d> Interp<'d> {
         // the combinational logic those writes drive (the settle region precedes the first
         // trigger evaluation, `V3Sched.cpp` `createSettle`).
         loop {
-            if let Some(it) = self.regions.active.pop_front() {
+            // Statically scheduled combinational units settle before the `initial` blocks run
+            // (`createSettle`); clocked units stay behind the active region.
+            if self
+                .pending_static
+                .first_key_value()
+                .is_some_and(|(k, _)| k.0 == 0)
+            {
+                self.run_static_one()?;
+            } else if let Some(it) = self
+                .regions
+                .comb
+                .pop_front()
+                .or_else(|| self.regions.active.pop_front())
+            {
                 self.exec_item(it)?;
             } else if !self.regions.inactive.is_empty() {
                 let q = std::mem::take(&mut self.regions.inactive);
@@ -1984,7 +2009,12 @@ impl<'d> Interp<'d> {
 
     pub(crate) fn settle(&mut self) -> Res<()> {
         loop {
-            if let Some(it) = self.regions.active.pop_front() {
+            if let Some(it) = self
+                .regions
+                .comb
+                .pop_front()
+                .or_else(|| self.regions.active.pop_front())
+            {
                 self.exec_item(it)?;
             } else if !self.regions.inactive.is_empty() {
                 let q = std::mem::take(&mut self.regions.inactive);

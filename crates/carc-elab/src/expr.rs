@@ -12,7 +12,7 @@ use crate::loc::Locs;
 use crate::types::{Mode, const_of, lower_type, resolve_unknown, svint_bits, zero_const};
 use carc_ir::{
     Arg, BinOp, BlockId, BodyBuilder, Callee, Const, Idx, InsideItem, LocalId, Op, Place,
-    RealBinOp, RealUnOp, SliceDir, SrcLoc, TypeId, UnOp, ValueId, VarId, WriteKind,
+    RealBinOp, RealUnOp, SliceDir, SrcLoc, StrOp, TypeId, UnOp, ValueId, VarId, WriteKind,
 };
 use std::collections::{HashMap, HashSet};
 use sv_lang::{BinaryOp, Expression, SourceSpan, Symbol, SymbolId, Type, UnaryOp};
@@ -50,6 +50,8 @@ pub(crate) struct Cx<'a, 'd> {
     pub vif_pts: HashMap<SymbolId, Option<usize>>,
     /// Sampled-value helpers of the definition being lowered (`crate::sampled`).
     pub samp: crate::sampled::Sampling<'d>,
+    /// Drive strength of the process just lowered (`prim.rs`, `assign (strong0, weak1)`).
+    pub drive: Option<carc_ir::DriveStrength>,
 }
 
 /// First placeholder body id of a pending `wait` condition.
@@ -1085,6 +1087,17 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         (ty, Const::Bits(b))
     }
 
+    #[inline(never)]
+    fn null_literal(&mut self, ty: TypeId) -> ValueId {
+        let c = zero_const(self.b.types(), ty);
+        let c = if matches!(c, Const::Bits(_)) {
+            c
+        } else {
+            Const::Null
+        };
+        self.b.konst(ty, c)
+    }
+
     fn expr_inner(&mut self, e: Expression<'d>, t: &Type<'d>, ty: TypeId) -> ValueId {
         let sp = e.source_range();
         match e.kind() {
@@ -1189,8 +1202,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             EK::Assignment => self.assign_expr(e, ty),
             EK::Concatenation => {
                 if t.canonical().is_string() {
-                    self.unsup(sp, "string concatenation");
-                    return self.poison(ty);
+                    return self.string_concat(e, ty);
                 }
                 let ops = e.operands();
                 if t.canonical().is_unpacked_array() {
@@ -1213,6 +1225,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 else {
                     return self.poison(ty);
                 };
+                if t.canonical().is_string() {
+                    return self.string_replicate(cnt, inner, ty);
+                }
                 let Some(n) = Self::const_i64(cnt) else {
                     self.unsup(sp, "non-constant replication count");
                     return self.poison(ty);
@@ -1288,7 +1303,22 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.b.extract(v, lsb, w)
             }
             EK::Conversion => self.conversion(e, t, ty),
-            EK::NullLiteral => self.b.konst(ty, Const::Null),
+            EK::NullLiteral => self.null_literal(ty),
+            EK::RealLiteral if e.real_literal_value().is_some() => self
+                .b
+                .konst(ty, Const::Real(e.real_literal_value().unwrap_or(0.0))),
+            // A literal slang gave no constant value (a gate delay `#3`).
+            EK::IntegerLiteral
+                if e.integer_literal_value()
+                    .and_then(|c| c.as_integer().map(svint_bits))
+                    .is_some() =>
+            {
+                let c = e
+                    .integer_literal_value()
+                    .and_then(|c| c.as_integer().map(svint_bits))
+                    .unwrap_or_else(|| unreachable!());
+                self.b.konst(ty, Const::Bits(c))
+            }
             EK::ArbitrarySymbol if t.canonical().is_virtual_interface() => self.vif_handle(e, ty),
             EK::NewClass => {
                 if e.new_class_is_super_class() == Some(true) {
@@ -1522,6 +1552,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         if st.is_null() && tc.is_class() {
             return self.b.konst(ty, Const::Null);
         }
+        if st.is_null() && tc.is_chandle() {
+            self.set_loc(sp);
+            return self.b.konst(ty, Const::uint(64, 0));
+        }
         if tc.is_virtual_interface() {
             self.set_loc(sp);
             return if st.is_null() {
@@ -1554,6 +1588,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.convert(r, ty)
         } else if st.is_string() && tc.is_string() {
             v
+        } else if st.is_integral() && tc.is_string() {
+            self.as_string_value(v)
+        } else if st.is_string() && tc.is_integral() {
+            self.b.emit(ty, Op::Str(StrOp::ToBits, vec![v]))
         } else if st.is_unpacked_array() && tc.is_unpacked_array() {
             if self.b.ty(v) == ty {
                 return v;
@@ -1674,14 +1712,21 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         );
         let is_vif = |x: Expression<'d>| {
             x.expr_type()
-                .is_some_and(|t| t.canonical().is_virtual_interface())
+                .is_some_and(|t| t.canonical().is_virtual_interface() || t.canonical().is_chandle())
         };
+        let is_chandle =
+            |x: Expression<'d>| x.expr_type().is_some_and(|t| t.canonical().is_chandle());
         let (a, b) = if is_vif(l) || is_vif(r) {
             // `vif == null`: the null side is the zero handle.
             let h = |me: &mut Self, x: Expression<'d>| {
                 if x.expr_type().is_some_and(|t| t.canonical().is_null()) {
-                    let t = me.b.types().bits(32, false, false);
-                    me.b.konst(t, Const::uint(32, 0))
+                    let w = if is_chandle(l) || is_chandle(r) {
+                        64
+                    } else {
+                        32
+                    };
+                    let t = me.b.types().bits(w, false, false);
+                    me.b.konst(t, Const::uint(w, 0))
                 } else {
                     me.expr(x)
                 }
@@ -1724,6 +1769,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 }
             };
             return self.b.emit(ty, Op::RealBin(rop, a, b));
+        }
+        if let Some(v) = self.string_binary(op, a, b, ty) {
+            return v;
         }
         if !self.is_bits(at) || !self.is_bits(bt) {
             self.unsup(

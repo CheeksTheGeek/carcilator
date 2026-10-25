@@ -221,6 +221,10 @@ pub(crate) enum Item {
 
 #[derive(Default)]
 pub(crate) struct Regions {
+    /// Combinational processes (continuous assignments, port connections, `always_comb`): run
+    /// before the rest of the active region so sequential logic sees settled nets, as Verilator's
+    /// ordered `act`/`nba` evaluation does.
+    pub comb: VecDeque<Item>,
     pub active: VecDeque<Item>,
     pub inactive: VecDeque<Item>,
     pub nba: VecDeque<Item>,

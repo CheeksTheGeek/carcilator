@@ -50,6 +50,10 @@ pub(crate) fn lower_type(
     if t.is_class() {
         return cl.type_of(&t);
     }
+    if t.is_chandle() {
+        // An opaque handle: 64 bits, 0 is `null` (DPI pointers fit; Verilator's `void*`).
+        return Ok(types.bits(64, false, false));
+    }
     if t.is_virtual_interface() {
         // A handle: 0 is null, `i + 1` the i-th instance of the interface (see `Cx::vif_*`).
         return Ok(types.bits(32, false, false));

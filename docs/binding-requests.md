@@ -111,6 +111,11 @@ T13): `Analysis::diagnostics()` returns an empty list if the C call fails rather
   Blocks `t_force_release`, `t_pull_bitsel`, `t_strength_buf_not`, `t_altera_lpm_counter`.
 - Request: `Symbol::primitive_instance_primitive() -> Option<Symbol>` (slang
   `PrimitiveInstanceSymbol::primitiveType`).
+- Workaround (lane v2-elab6, `crates/carc-elab/src/prim.rs`): the first token of the syntax node
+  enclosing the `HierarchicalInstance` is the gate keyword or the UDP name; UDPs are then looked
+  up by name among the compilation-unit members. An attribute before the keyword would defeat it.
+  Also: a gate delay expression has no `constant_value()`, so `EK::IntegerLiteral` /
+  `RealLiteral` are lowered from `integer_literal_value()` / `real_literal_value()`.
 
 ## BR-elab-6: hierarchical type references (lane v2-elab4)
 

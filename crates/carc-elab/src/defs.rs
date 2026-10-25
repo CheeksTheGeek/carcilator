@@ -4,8 +4,10 @@
 use crate::class::{ClassSet, ClassTable, MethodCx, build_class, starts_with_super_new};
 use crate::expr::{Cx, Lower};
 use crate::loc::Locs;
+use crate::types::svint_bits;
 use crate::types::{Mode, const_of, lower_type, merge_types};
 use crate::{ElabOptions, Msg};
+use carc_ir::ConstBits;
 use carc_ir::{
     ArgDir, Body, BodyBuilder, DefId, DefKind, Definition, Design, Func, FuncId, FuncKind,
     HierPath, Idx, Instance, Lifetime, NetKind, Op, Package, PkgId, Place, PortBinding, PortDir,
@@ -31,6 +33,15 @@ pub(crate) enum Item<'d> {
     ClockItem(usize, usize),
     /// The drive process of output or inout item `.1` of clocking block `.0`.
     ClockDrive(usize, usize),
+    /// A built-in gate instance (`prim.rs`).
+    Gate(SSym<'d>, &'static str),
+    /// A combinational UDP instance: instance, primitive.
+    Udp(SSym<'d>, SSym<'d>),
+    /// State process of a sequential UDP: instance, primitive, state variable, first of the
+    /// consecutive previous-input variables.
+    UdpState(SSym<'d>, SSym<'d>, VarId, VarId),
+    /// Output driver of a sequential UDP from its state variable.
+    UdpOut(SSym<'d>, VarId),
 }
 
 /// A clocking block of a definition (`clocking.rs`).
@@ -136,6 +147,8 @@ pub(crate) struct DefInfo<'d> {
     pub clk_item_of: HashMap<SymbolId, (usize, usize)>,
     /// Output port variable to its port-declaration initialiser (`output integer o = 5`).
     pub port_inits: HashMap<VarId, Expression<'d>>,
+    /// Declared initial state of sequential UDPs (hidden state variable, value).
+    pub udp_init: Vec<(VarId, ConstBits)>,
 }
 
 /// Package-scope variables and subroutines (packages and `$unit`), by slang symbol.
@@ -533,6 +546,7 @@ impl<'d> P1<'d> {
                     clocking: Vec::new(),
                     clk_item_of: HashMap::new(),
                     port_inits: HashMap::new(),
+                    udp_init: Vec::new(),
                 });
                 (i, true)
             }
@@ -601,6 +615,32 @@ impl<'d> P1<'d> {
             let name = format!("{prefix}{}", m.name());
             match m.kind() {
                 YK::Variable | YK::Net => {
+                    if let Some(i) = m.initializer() {
+                        self.classes.declare_calls(&mut self.out, i.as_sem_node());
+                    }
+                }
+                YK::ContinuousAssign => {
+                    if let Some(a) = m.continuous_assign_assignment() {
+                        self.classes.declare_calls(&mut self.out, a.as_sem_node());
+                    }
+                }
+                YK::ProceduralBlock | YK::Subroutine => {
+                    if let Some(b) = m.body() {
+                        self.classes.declare_calls(&mut self.out, b.as_sem_node());
+                    }
+                }
+                _ => {}
+            }
+            if matches!(m.kind(), YK::Subroutine | YK::StatementBlock) {
+                if m.kind() == YK::Subroutine
+                    && let Some(t) = m.declared_type()
+                {
+                    self.classes.declare_type(&mut self.out, &t);
+                }
+                self.classes.declare_scope(&mut self.out, *m);
+            }
+            match m.kind() {
+                YK::Variable | YK::Net => {
                     let is_net = m.kind() == YK::Net;
                     let port = if prefix.is_empty() {
                         dirs.get(m.name()).copied()
@@ -662,6 +702,9 @@ impl<'d> P1<'d> {
                     }
                     if is_net && (m.initializer().is_some() || info.port_inits.contains_key(&v)) {
                         info.items.push(Item::NetInit(*m, v));
+                        if !crate::prim::pair_is_default(&m.net_drive_strength()) {
+                            self.tristate = true;
+                        }
                     }
                 }
                 YK::Parameter => {
@@ -723,7 +766,13 @@ impl<'d> P1<'d> {
                 }
                 YK::InterfacePort => self.add_iface_port(di, *m),
                 YK::ClockingBlock => self.add_clocking(di, *m, &name),
-                YK::ContinuousAssign => self.infos[di].items.push(Item::Cont(*m)),
+                YK::ContinuousAssign => {
+                    if !crate::prim::pair_is_default(&m.continuous_assign_drive_strength()) {
+                        self.tristate = true;
+                    }
+                    self.infos[di].items.push(Item::Cont(*m));
+                }
+                YK::PrimitiveInstance => self.add_primitive(di, *m),
                 YK::ProceduralBlock => self.infos[di].items.push(Item::Proc(*m)),
                 YK::Instance
                 | YK::Port
@@ -758,6 +807,76 @@ impl<'d> P1<'d> {
 }
 
 impl<'d> P1<'d> {
+    /// Items (and hidden state) of a gate or UDP instance.
+    fn add_primitive(&mut self, di: usize, inst: SSym<'d>) {
+        let Some(kw) = crate::prim::keyword(&self.trees, inst) else {
+            self.note("Unsupported in carcilator: primitive instance without syntax".into());
+            return;
+        };
+        if !crate::prim::pair_is_default(&inst.primitive_instance_drive_strength()) {
+            self.tristate = true;
+        }
+        if let Some(g) = crate::prim::gate_of(&kw) {
+            if crate::prim::gate_has_z(g) || g == "pullup" || g == "pulldown" {
+                self.tristate = true;
+            }
+            self.infos[di].items.push(Item::Gate(inst, g));
+            return;
+        }
+        let Some(prim) = crate::prim::find_udp(self.design, &kw) else {
+            self.note(format!("Unsupported in carcilator: primitive '{kw}'"));
+            return;
+        };
+        if !prim.primitive_is_sequential() {
+            self.infos[di].items.push(Item::Udp(inst, prim));
+            return;
+        }
+        let did: DefId = carc_ir::id(di);
+        let n_in = inst
+            .primitive_instance_port_connections()
+            .count()
+            .saturating_sub(1);
+        let uid = self.infos[di].items.len();
+        let ty = self.out.types.bits(1, false, self.mode.keep4(false));
+        let init = prim.primitive_init_val();
+        let new_var = |p: &mut Self, nm: String| {
+            let v = p.out.defs[did].vars.push(Var {
+                name: Symbol::new(&nm),
+                ty,
+                kind: VarKind::Variable {
+                    lifetime: Lifetime::Static,
+                },
+                init: None,
+                attrs: VarAttrs::default(),
+                loc: SrcLoc::NONE,
+            });
+            let info = &mut p.infos[di];
+            info.var_ty.push(ty);
+            info.var_syms.push(None);
+            info.var_by_name.insert(nm, v);
+            v
+        };
+        let q = new_var(self, format!("__Vudp{uid}_q"));
+        let prev0 = carc_ir::id::<VarId>(q.index() + 1);
+        for i in 0..n_in {
+            new_var(self, format!("__Vudp{uid}_prev{i}"));
+        }
+        if let Some(cv) = init
+            && let Some(sv) = cv.as_integer()
+        {
+            let mut c = svint_bits(sv);
+            c.width = 1;
+            c.value.truncate(1);
+            c.unknown.truncate(1);
+            c.normalize();
+            self.infos[di].udp_init.push((q, c));
+        }
+        self.infos[di]
+            .items
+            .push(Item::UdpState(inst, prim, q, prev0));
+        self.infos[di].items.push(Item::UdpOut(inst, q));
+    }
+
     /// Variables and processes of clocking block `cb` (IEEE 1800-2023 14): the event, and per
     /// clockvar its sampled or driven variable and a drive flag.
     fn add_clocking(&mut self, di: usize, cb: SSym<'d>, name: &str) {
@@ -907,6 +1026,10 @@ impl<'d> P1<'d> {
                         info.vars.push((v, m));
                     }
                     YK::Subroutine => {
+                        if let Some(t) = m.declared_type() {
+                            self.classes.declare_type(&mut self.out, &t);
+                        }
+                        self.classes.declare_scope(&mut self.out, m);
                         let f: FuncId = carc_ir::id(info.funcs.len());
                         self.pkgs.funcs.insert(m.id(), (pid, f));
                         info.funcs.push(m);
@@ -1372,6 +1495,7 @@ fn build_def<'d>(
         scope_ids: std::collections::HashMap::new(),
         vif_pts: std::collections::HashMap::new(),
         samp: Default::default(),
+        drive: None,
     };
     cx.samp.enabled = true;
     cx.samp.base = def.vars.len();
@@ -1410,12 +1534,26 @@ fn build_def<'d>(
     for it in &info.items {
         let (kind, sens, body) = lower_item(&mut cx, &mut types, it);
         let bid = def.bodies.push(body);
+        if let Some(d) = cx.drive.take() {
+            def.drives.push((carc_ir::id(def.procs.len()), d));
+        }
         def.procs.push(Process {
             kind,
             sens,
             body: bid,
             loc: SrcLoc::NONE,
         });
+    }
+    // Initial value of the state of sequential UDPs.
+    for (v, c) in &info.udp_init {
+        let ty = info.var_ty[v.index()];
+        let b = BodyBuilder::new(&mut types);
+        let mut lw = Lower::new(&mut cx, b);
+        let k = lw.b.konst(ty, carc_ir::Const::Bits(c.clone()));
+        lw.b.ret(Some(k));
+        let body = lw.b.finish();
+        let bid = def.bodies.push(body);
+        def.vars[*v].init = Some(bid);
     }
     // Port connections for each child.
     let mut conns = Vec::new();
@@ -1533,6 +1671,7 @@ fn build_pkg<'d>(
         vif_pts: std::collections::HashMap::new(),
         waits: Vec::new(),
         samp: Default::default(),
+        drive: None,
     };
     let mut func_msgs = Vec::new();
     for &fs in &pi.funcs {
@@ -1700,6 +1839,10 @@ fn lower_item<'d>(
         Item::Cont(s) => {
             let b = BodyBuilder::new(types);
             let mut lw = Lower::new(cx, b);
+            let ds = s.continuous_assign_drive_strength();
+            if !crate::prim::pair_is_default(&ds) {
+                lw.cx.drive = Some(crate::prim::drive_of(&ds));
+            }
             if let Some(a) = s.continuous_assign_assignment() {
                 lw.cont_assign(a, s.continuous_assign_delay());
             }
@@ -1709,6 +1852,10 @@ fn lower_item<'d>(
         Item::NetInit(s, v) => {
             let b = BodyBuilder::new(types);
             let mut lw = Lower::new(cx, b);
+            let ds = s.net_drive_strength();
+            if !crate::prim::pair_is_default(&ds) {
+                lw.cx.drive = Some(crate::prim::drive_of(&ds));
+            }
             let port_init = lw.cx.info().port_inits.get(&v).copied();
             if let Some(init) = s.initializer().or(port_init) {
                 if let Some(d) = s.net_delay() {
@@ -1732,6 +1879,30 @@ fn lower_item<'d>(
         Item::ClockEvent(ci) => crate::clocking::lower_clock_event(cx, types, ci),
         Item::ClockItem(ci, k) => crate::clocking::lower_clock_input(cx, types, ci, k),
         Item::ClockDrive(ci, k) => crate::clocking::lower_clock_drive(cx, types, ci, k),
+        Item::Gate(i, g) => {
+            let mut lw = Lower::new(cx, BodyBuilder::new(types));
+            lw.lower_gate(i, g);
+            lw.b.ret(None);
+            (ProcKind::ContAssign, Sensitivity::Implicit, lw.b.finish())
+        }
+        Item::Udp(i, p) => {
+            let mut lw = Lower::new(cx, BodyBuilder::new(types));
+            lw.lower_udp_comb(i, p);
+            lw.b.ret(None);
+            (ProcKind::ContAssign, Sensitivity::Implicit, lw.b.finish())
+        }
+        Item::UdpState(i, p, q, prev0) => {
+            let mut lw = Lower::new(cx, BodyBuilder::new(types));
+            lw.lower_udp_state(i, p, q, prev0);
+            lw.b.ret(None);
+            (ProcKind::AlwaysComb, Sensitivity::Implicit, lw.b.finish())
+        }
+        Item::UdpOut(i, q) => {
+            let mut lw = Lower::new(cx, BodyBuilder::new(types));
+            lw.lower_udp_out(i, q);
+            lw.b.ret(None);
+            (ProcKind::ContAssign, Sensitivity::Implicit, lw.b.finish())
+        }
     }
 }
 

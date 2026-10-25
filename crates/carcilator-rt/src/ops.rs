@@ -607,6 +607,14 @@ pub fn redand_w(lbits: u32, l: &[u32]) -> bool {
     l[..n - 1].iter().all(|&w| w == u32::MAX) && l[n - 1] == mask_e(lbits)
 }
 
+/// Pack 32-bit limbs into 64-bit words (`Arg::Int` words of a wide `$display` argument).
+#[inline]
+pub fn limbs64(w: &[u32]) -> Vec<u64> {
+    w.chunks(2)
+        .map(|c| c[0] as u64 | ((c.get(1).copied().unwrap_or(0) as u64) << 32))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

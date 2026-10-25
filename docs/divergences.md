@@ -38,3 +38,5 @@
 | slang analysis crash | n/a | silent (Info under `-Wall`), not fatal | a slang defect must not fail a design Verilator accepts |
 | `lint_off -file/-lines/-match` | scoped | ignored (warning stays on) | scope forms not modelled |
 | string `compare` result | libstdc++ `std::string::compare` raw difference (32 for "Hello World" vs "Hello") | -1/0/1 | LRM 6.16.8 only specifies the sign; the raw value is an implementation leak |
+| `$printtimescale` text | `Time scale of t is 1ns / 1ps` (verilated.cpp:3144) | `Time scale of (t) is 1ns / 1ps` | LRM 20.4.1 example output parenthesises the scope |
+| `$writemem*` address lines | never writes `@addr` | same (the LRM makes them optional); addresses count from the lowest declared address upward (21.4) | matches Verilator for ascending memories |

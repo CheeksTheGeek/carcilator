@@ -7,7 +7,7 @@ use crate::interp::*;
 use crate::value::*;
 use carc_ir::*;
 use carcilator_rt::context::FileLine;
-use std::io::Write;
+use std::io::{Read, Seek, Write};
 
 impl<'d> Interp<'d> {
     pub(crate) fn fileline(&self, loc: SrcLoc) -> (String, i32) {
@@ -234,14 +234,99 @@ impl<'d> Interp<'d> {
                 }
                 Value::Void
             }
-            SysFn::ReadMem { hex } => {
+            SysFn::ReadMem { hex } | SysFn::WriteMem { hex } => {
                 let name =
                     String::from_utf8_lossy(&fr.vals[ids[0].index()].string_bytes()).into_owned();
                 let Some(Arg::Place(p)) = args.get(1) else {
-                    return Err("$readmem needs a memory place".into());
+                    return Err("$readmem/$writemem needs a memory place".into());
                 };
-                self.read_mem(fr, &name, p, *hex)?;
+                let addr = |k: usize| {
+                    ids.get(k)
+                        .and_then(|v| fr.vals[v.index()].bits().ok())
+                        .and_then(|b| b.to_i64(true))
+                };
+                let (start, finish) = (addr(1), addr(2));
+                if matches!(f, SysFn::ReadMem { .. }) {
+                    self.read_mem(fr, &name, p, *hex, start, finish)?;
+                } else {
+                    self.write_mem(fr, &name, p, *hex, start, finish)?;
+                }
                 Value::Void
+            }
+            SysFn::MonitorOn => {
+                self.monitor_off = false;
+                if let Some(m) = self.monitor.as_mut() {
+                    m.last = None;
+                }
+                Value::Void
+            }
+            SysFn::MonitorOff => {
+                self.monitor_off = true;
+                Value::Void
+            }
+            SysFn::Fgets => {
+                let Some(Arg::Place(p)) = args.first() else {
+                    return Err("$fgets needs a destination".into());
+                };
+                let fd = int_arg(0).unwrap_or(0) as u32;
+                let mut line = Vec::new();
+                if let Some(fh) = self.files.get_mut(&fd) {
+                    let mut byte = [0u8];
+                    while fh.read(&mut byte).unwrap_or(0) == 1 {
+                        line.push(byte[0]);
+                        if byte[0] == b'\n' {
+                            break;
+                        }
+                    }
+                }
+                if let Some((loc, pty)) = self.resolve(&fr.env(), p)? {
+                    let v = self.scan_value(pty, b's', &line);
+                    self.store(&loc, pty, v, None);
+                }
+                Value::u(out_w, line.len() as u64)
+            }
+            SysFn::Fscanf { fmt } | SysFn::Sscanf { fmt } => {
+                let from_file = matches!(f, SysFn::Fscanf { .. });
+                let src = fr.vals[ids[0].index()].string_bytes();
+                let fd = if from_file {
+                    int_arg(0).unwrap_or(0) as u32
+                } else {
+                    0
+                };
+                let (input, origin) = if from_file {
+                    let mut rest = Vec::new();
+                    let mut at = 0;
+                    if let Some(fh) = self.files.get_mut(&fd) {
+                        at = fh.stream_position().unwrap_or(0);
+                        let _ = fh.read_to_end(&mut rest);
+                    }
+                    (rest, at)
+                } else {
+                    (src, 0)
+                };
+                let (items, used) = scan(fmt.as_bytes(), &input);
+                if from_file && let Some(fh) = self.files.get_mut(&fd) {
+                    let _ = fh.seek(std::io::SeekFrom::Start(origin + used as u64));
+                }
+                let places: Vec<&Place> = args
+                    .iter()
+                    .filter_map(|a| match a {
+                        Arg::Place(p) => Some(p),
+                        Arg::Val(_) => None,
+                    })
+                    .collect();
+                let mut n = 0i64;
+                for (it, p) in items.iter().zip(places) {
+                    if let Some((loc, pty)) = self.resolve(&fr.env(), p)? {
+                        let v = self.scan_value(pty, it.conv, &it.text);
+                        self.store(&loc, pty, v, None);
+                    }
+                    n += 1;
+                }
+                if n == 0 && input[used..].iter().all(u8::is_ascii_whitespace) {
+                    n = -1;
+                }
+                Value::Bits(BitVec::from_i64(out_w.max(1), n))
             }
             SysFn::TestPlusargs => {
                 let s =
@@ -315,20 +400,61 @@ impl<'d> Interp<'d> {
         })
     }
 
-    fn read_mem(&mut self, fr: &Frame<'d>, name: &str, p: &Place, hex: bool) -> Res<()> {
-        let text = std::fs::read_to_string(name).map_err(|e| format!("$readmem: {name}: {e}"))?;
+    /// The unpacked memory behind `p`: its location, declared index range and element count.
+    fn mem_target(&mut self, fr: &Frame<'d>, p: &Place) -> Res<Option<(Loc, Range, Vec<Value>)>> {
         let Some((loc, pty)) = self.resolve(&fr.env(), p)? else {
+            return Ok(None);
+        };
+        let Value::Array(items) = self.get_loc(&loc) else {
+            return Err("$readmem/$writemem target is not an unpacked array".into());
+        };
+        let range = match pty {
+            PTy::T(t) => match self.d.types.get(t) {
+                Type::Unpacked { range, .. } => *range,
+                _ => Range {
+                    left: 0,
+                    right: items.len() as i32 - 1,
+                },
+            },
+            PTy::Raw(..) => Range {
+                left: 0,
+                right: items.len() as i32 - 1,
+            },
+        };
+        Ok(Some((loc, range, items)))
+    }
+
+    /// LRM 21.4: addresses count from the lowest declared address upward unless `start`/`finish`
+    /// say otherwise (`start > finish` walks downward).
+    fn mem_walk(range: Range, start: Option<i64>, finish: Option<i64>) -> (i64, i64) {
+        let lowest = i64::from(range.left.min(range.right));
+        let start = start.unwrap_or(lowest);
+        let step = match finish {
+            Some(f) if f < start => -1,
+            _ => 1,
+        };
+        (start, step)
+    }
+
+    fn read_mem(
+        &mut self,
+        fr: &Frame<'d>,
+        name: &str,
+        p: &Place,
+        hex: bool,
+        start: Option<i64>,
+        finish: Option<i64>,
+    ) -> Res<()> {
+        let text = std::fs::read_to_string(name).map_err(|e| format!("$readmem: {name}: {e}"))?;
+        let Some((loc, range, items)) = self.mem_target(fr, p)? else {
             return Ok(());
         };
-        let _ = pty;
-        let mut addr = 0usize;
+        let (mut addr, step) = Self::mem_walk(range, start, finish);
         let mut clean = String::new();
         for l in text.lines() {
-            let l = l.split("//").next().unwrap_or("");
-            clean.push_str(l);
+            clean.push_str(l.split("//").next().unwrap_or(""));
             clean.push('\n');
         }
-        // Remove /* */ comments.
         while let (Some(a), Some(b)) = (clean.find("/*"), clean.find("*/")) {
             if b < a {
                 break;
@@ -337,14 +463,17 @@ impl<'d> Interp<'d> {
         }
         for tok in clean.split_whitespace() {
             if let Some(a) = tok.strip_prefix('@') {
-                addr = usize::from_str_radix(a, 16)
+                addr = i64::from_str_radix(a, 16)
                     .map_err(|_| format!("$readmem: bad address {tok}"))?;
                 continue;
             }
-            let Value::Array(items) = self.get_loc(&loc) else {
-                return Err("$readmem target is not an unpacked array".into());
+            if finish.is_some_and(|f| (addr - f) * step > 0) {
+                break;
+            }
+            let Some(pos) = range.position(addr) else {
+                break;
             };
-            let Some(Value::Bits(cur)) = items.get(addr) else {
+            let Some(Value::Bits(cur)) = items.get(pos as usize) else {
                 break;
             };
             let w = cur.width();
@@ -364,24 +493,102 @@ impl<'d> Interp<'d> {
                     b.set_bit(
                         pos,
                         match digit {
-                            Ok(v) => {
-                                if (v >> k) & 1 == 1 {
-                                    Bit::One
-                                } else {
-                                    Bit::Zero
-                                }
-                            }
+                            Ok(v) => bit_of((v >> k) & 1 == 1),
                             Err(u) => u,
                         },
                     );
                 }
             }
             let mut sub = loc.clone();
-            sub.steps.push(Step::Elem(addr));
+            sub.steps.push(Step::Elem(pos as usize));
             self.store(&sub, PTy::Raw(w, true), Value::Bits(b), None);
-            addr += 1;
+            addr += step;
         }
         Ok(())
+    }
+
+    /// `$writememh`/`$writememb`: one word per line, lower-case digits, no address lines
+    /// (the layout Verilator writes; LRM 21.4.3 makes the `@` lines optional).
+    fn write_mem(
+        &mut self,
+        fr: &Frame<'d>,
+        name: &str,
+        p: &Place,
+        hex: bool,
+        start: Option<i64>,
+        finish: Option<i64>,
+    ) -> Res<()> {
+        let Some((_, range, items)) = self.mem_target(fr, p)? else {
+            return Ok(());
+        };
+        let (mut addr, step) = Self::mem_walk(range, start, finish);
+        let last = finish.unwrap_or(i64::from(range.left.max(range.right)));
+        let mut out = String::new();
+        while (last - addr) * step >= 0 {
+            let Some(pos) = range.position(addr) else {
+                break;
+            };
+            let Some(Value::Bits(b)) = items.get(pos as usize) else {
+                return Err("$writemem: element is not a vector".into());
+            };
+            let bpd = if hex { 4 } else { 1 };
+            for d in (0..b.width().div_ceil(bpd)).rev() {
+                let digit = b.sel(i64::from(d * bpd), bpd.min(b.width() - d * bpd));
+                out.push(if digit.has_unknown() {
+                    // A digit that mixes X and Z prints X; all-Z prints z.
+                    if digit
+                        .unk_plane()
+                        .iter()
+                        .zip(digit.val_plane())
+                        .all(|(u, v)| u & v == *u)
+                    {
+                        'z'
+                    } else {
+                        'x'
+                    }
+                } else {
+                    char::from_digit(digit.low_u64() as u32, 16).unwrap_or('0')
+                });
+            }
+            out.push('\n');
+            addr += step;
+        }
+        std::fs::write(name, out).map_err(|e| format!("$writemem: {name}: {e}"))
+    }
+
+    /// A scanned token as the value of a destination of type `pty`.
+    fn scan_value(&self, pty: PTy, conv: u8, text: &[u8]) -> Value {
+        let kind = match pty {
+            PTy::T(t) => match self.d.types.get(t) {
+                Type::String => 's',
+                Type::Real(_) => 'r',
+                _ => 'b',
+            },
+            PTy::Raw(..) => 'b',
+        };
+        let s = String::from_utf8_lossy(text);
+        match (kind, conv) {
+            ('s', _) => Value::Str(text.to_vec()),
+            ('r', b'f') => Value::Real(s.trim().parse().unwrap_or(0.0)),
+            ('r', b's' | b'c') => Value::Real(0.0),
+            ('r', c) => Value::Real(digits_to_bits(64, c, text).to_i64(true).unwrap_or(0) as f64),
+            (_, b'f') => {
+                let r: f64 = s.trim().parse().unwrap_or(0.0);
+                Value::Bits(BitVec::from_i64(
+                    self.pty_width(pty).max(1),
+                    r.round() as i64,
+                ))
+            }
+            (_, b's' | b'c') => {
+                let w = self.pty_width(pty).max(1);
+                let mut b = BitVec::zero(w);
+                for (i, c) in text.iter().rev().enumerate() {
+                    b.set_slice(i as i64 * 8, &BitVec::from_u64(8, u64::from(*c)));
+                }
+                Value::Bits(b)
+            }
+            (_, c) => Value::Bits(digits_to_bits(self.pty_width(pty).max(1), c, text)),
+        }
     }
 
     // ------------------------------------------------------------------------------------
@@ -419,6 +626,9 @@ impl<'d> Interp<'d> {
         for mut p in strobes {
             self.refresh(&mut p);
             self.print_postponed(&p);
+        }
+        if self.monitor_off {
+            return Ok(());
         }
         if let Some(mut m) = self.monitor.take() {
             self.refresh(&mut m);
@@ -461,4 +671,158 @@ fn scale_str(e: i32) -> String {
         _ => (1, "s"),
     };
     format!("{n}{u}")
+}
+
+/// One conversion of a `$sscanf`/`$fscanf` format: the conversion letter and the matched text.
+struct Scanned {
+    conv: u8,
+    text: Vec<u8>,
+}
+
+/// Digits of a scanned integer (conversion `d`, `h`/`x`, `o`, `b`) as a vector of `w` bits.
+/// `x`/`z`/`?` digits give unknown bits (LRM 21.3.4.3).
+fn digits_to_bits(w: u32, conv: u8, text: &[u8]) -> BitVec {
+    let (neg, text) = match text.first() {
+        Some(b'-') => (true, &text[1..]),
+        Some(b'+') => (false, &text[1..]),
+        _ => (false, text),
+    };
+    let digits: Vec<u8> = text.iter().copied().filter(|c| *c != b'_').collect();
+    let unk = |c: &u8| matches!(c.to_ascii_lowercase(), b'x' | b'z' | b'?');
+    if conv == b'd' || conv == b't' {
+        if !digits.is_empty() && digits.iter().all(unk) {
+            let z = !digits[0].eq_ignore_ascii_case(&b'x');
+            return BitVec::splat(w, if z { Bit::Z } else { Bit::X });
+        }
+        let v = digits.iter().fold(0u64, |a, c| {
+            a.wrapping_mul(10).wrapping_add(u64::from(c - b'0'))
+        });
+        let v = if neg { v.wrapping_neg() } else { v };
+        let b = BitVec::from_u64(64, v);
+        return if w >= 64 {
+            b.extend(w, neg)
+        } else {
+            b.resize(w)
+        };
+    }
+    let bpd = match conv {
+        b'h' | b'x' => 4,
+        b'o' => 3,
+        _ => 1,
+    };
+    let mut b = BitVec::zero(w);
+    for (i, c) in digits.iter().rev().enumerate() {
+        for k in 0..bpd {
+            let pos = i as u32 * bpd + k;
+            if pos >= w {
+                break;
+            }
+            b.set_bit(
+                pos,
+                if unk(c) {
+                    if c.eq_ignore_ascii_case(&b'x') {
+                        Bit::X
+                    } else {
+                        Bit::Z
+                    }
+                } else {
+                    bit_of((char::from(*c).to_digit(16).unwrap_or(0) >> k) & 1 == 1)
+                },
+            );
+        }
+    }
+    b
+}
+
+/// `$sscanf` core (LRM 21.3.4.3): returns the converted items and the bytes consumed. Matching
+/// stops at the first mismatch or when the input runs out.
+fn scan(fmt: &[u8], inp: &[u8]) -> (Vec<Scanned>, usize) {
+    let mut out = Vec::new();
+    let (mut f, mut i) = (0usize, 0usize);
+    let skip_ws = |i: &mut usize| {
+        while *i < inp.len() && inp[*i].is_ascii_whitespace() {
+            *i += 1;
+        }
+    };
+    while f < fmt.len() {
+        let c = fmt[f];
+        f += 1;
+        if c.is_ascii_whitespace() {
+            skip_ws(&mut i);
+            continue;
+        }
+        if c != b'%' {
+            if inp.get(i) != Some(&c) {
+                break;
+            }
+            i += 1;
+            continue;
+        }
+        let suppress = fmt.get(f) == Some(&b'*');
+        if suppress {
+            f += 1;
+        }
+        let mut width = 0usize;
+        while let Some(d) = fmt.get(f).filter(|d| d.is_ascii_digit()) {
+            width = width * 10 + usize::from(d - b'0');
+            f += 1;
+        }
+        let Some(&conv) = fmt.get(f) else { break };
+        f += 1;
+        let conv = conv.to_ascii_lowercase();
+        if conv == b'%' {
+            if inp.get(i) != Some(&b'%') {
+                break;
+            }
+            i += 1;
+            continue;
+        }
+        if conv != b'c' {
+            skip_ws(&mut i);
+        }
+        let limit = if width == 0 { usize::MAX } else { width };
+        let ok: &dyn Fn(usize, u8) -> bool = match conv {
+            b'c' => &|k, _| k < 1,
+            b's' => &|_, ch| !ch.is_ascii_whitespace(),
+            b'd' | b't' => &|k, ch| {
+                ch.is_ascii_digit()
+                    || matches!(ch.to_ascii_lowercase(), b'_' | b'x' | b'z' | b'?')
+                    || (k == 0 && matches!(ch, b'-' | b'+'))
+            },
+            b'h' | b'x' => &|_, ch| {
+                ch.is_ascii_hexdigit()
+                    || matches!(ch.to_ascii_lowercase(), b'_' | b'x' | b'z' | b'?')
+            },
+            b'o' => &|_, ch| {
+                matches!(ch, b'0'..=b'7')
+                    || matches!(ch.to_ascii_lowercase(), b'_' | b'x' | b'z' | b'?')
+            },
+            b'b' => &|_, ch| {
+                matches!(ch, b'0' | b'1')
+                    || matches!(ch.to_ascii_lowercase(), b'_' | b'x' | b'z' | b'?')
+            },
+            b'e' | b'f' | b'g' => {
+                &|_, ch| ch.is_ascii_digit() || matches!(ch, b'.' | b'-' | b'+' | b'e' | b'E')
+            }
+            _ => break,
+        };
+        let mut n = 0;
+        while i + n < inp.len() && n < limit && ok(n, inp[i + n]) {
+            n += 1;
+        }
+        if n == 0 {
+            break;
+        }
+        let text = inp[i..i + n].to_vec();
+        i += n;
+        if !suppress {
+            let conv = if matches!(conv, b'e' | b'g') {
+                b'f'
+            } else {
+                conv
+            };
+            out.push(Scanned { conv, text });
+        }
+    }
+    (out, i)
 }

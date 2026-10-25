@@ -361,5 +361,6 @@ above, with reasons.
     stream, so the permutation differs from Verilator's `std::shuffle`.
   - `pop_front/pop_back` on an empty queue return the nonexistent-element value and leave the queue
     unchanged (LRM 7.10.2.4).
+- **System tasks (decision, 2026-10-25).** `$sscanf`/`$fscanf` (`SysFn::Sscanf`/`Fscanf`, constant format, destinations are `Arg::Place`) return the number of assignments, or -1 when the input is exhausted before any conversion; `%d %h/%x %o %b %s %c %e/%f/%g %%`, a width and `*` are supported, and `x`/`z`/`?` digits give unknown bits. `$fgets(place, fd)` returns the characters read (0 at end of file). `$readmem*`/`$writemem*` take optional start and finish addresses, counted in the declared index range, lowest address first. `$monitoron` re-arms the monitor so it prints once at the end of the current time step; `$monitoroff` suppresses it.
 - **Interpreter limits.** Unsupported (reported as `ExitStatus::Error`): DPI calls, user-defined nettypes (resolved like `wire`), drive
   strengths. Observed-region assertion evaluation is inline, not deferred.

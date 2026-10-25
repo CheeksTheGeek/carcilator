@@ -460,9 +460,29 @@ pub enum SysFn {
     Fclose,
     /// `$fflush([fd])`.
     Fflush,
-    /// `$readmemh`/`$readmemb(file, mem)`: args = (file value, mem place).
+    /// `$readmemh`/`$readmemb(file, mem[, start[, finish]])`: args = (file value, mem place,
+    /// optional start and finish address values).
     ReadMem {
         hex: bool,
+    },
+    /// `$writememh`/`$writememb(file, mem[, start[, finish]])`, same operands as `ReadMem`.
+    WriteMem {
+        hex: bool,
+    },
+    /// `$monitoron` / `$monitoroff` (LRM 21.2.3). Turning it on prints once at the end of the
+    /// current time step.
+    MonitorOn,
+    MonitorOff,
+    /// `$fgets(str_place, fd)` -> int, characters read (0 at end of file).
+    Fgets,
+    /// `$fscanf(fd, fmt, places...)` -> int, the number of assignments (-1 at end of file).
+    /// `fmt` is the constant format.
+    Fscanf {
+        fmt: String,
+    },
+    /// `$sscanf(str, fmt, places...)`, same result as `Fscanf`.
+    Sscanf {
+        fmt: String,
     },
     /// `$test$plusargs(str)` -> bit.
     TestPlusargs,

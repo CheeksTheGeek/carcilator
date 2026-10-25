@@ -130,6 +130,18 @@
   region; `cover` immediates are dropped.
 - Verilator fires every `always @(x)` (value-change, no edge) once at time 0; the interpreter does
   not (about a dozen virtual-interface and event tests differ only by those lines).
+- Preponed sampling: `$sampled`/`$past`/`$rose`/`$fell`/`$stable`/`$changed` use shadow variables
+  and NBA past chains built at elaboration; the interpreter runs `ProcKind::Preponed` processes
+  before each time step. `carc-codegen-native` reports Unsupported for them.
+- Concurrent assertions run in Active with sampled values (no Observed region), as Verilator does.
+  Supported subset: `assert property` with fixed-length sequences, `|->`, `|=>`, `##N` (literal),
+  `disable iff`, action blocks. Everything else (ranges, repetition, and/or/intersect/until,
+  first_match, nested property operators, procedural `assert property`, assume/expect/restrict,
+  sequence/property declarations, `$assert*` controls) reports Unsupported. `cover property` is a
+  no-op like immediate `cover`.
+- Pass/fail action placement copies V3AssertNfa: a failing attempt suppresses every pass action
+  in that tick (including the vacuous one); without an implication the fail action runs once per
+  failing age.
 
 ## Standalone native code generation (carc-codegen-native, lane v2-native)
 

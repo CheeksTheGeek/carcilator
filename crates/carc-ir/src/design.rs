@@ -95,6 +95,43 @@ impl Design {
     }
 }
 
+/// How a value crosses the DPI-C boundary (`svdpi.h`, LRM H.7), decided by the SystemVerilog type
+/// as written (`int unsigned` and `bit [31:0]` are the same CIR type but different C types).
+#[derive(
+    serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default, Hash,
+)]
+pub enum DpiC {
+    /// Not classified (hand-built imports, or a type that cannot cross yet): inferred from the CIR
+    /// type.
+    #[default]
+    Other,
+    /// `void` return.
+    Void,
+    /// `byte`, `shortint`, `int`, `longint` ([`DpiC::Int::bits`] 8, 16, 32 or 64) and unsigned forms.
+    Int {
+        /// 8, 16, 32 or 64.
+        bits: u8,
+        /// Declared `unsigned`.
+        unsigned: bool,
+    },
+    /// Scalar `bit` (`svBit`).
+    Bit,
+    /// Scalar `logic`/`reg` (`svLogic`).
+    Logic,
+    /// Packed two-state vector (`svBitVecVal[]`).
+    BitVec,
+    /// Packed four-state vector, `integer`, `time` (`svLogicVecVal[]`).
+    LogicVec,
+    /// `real`.
+    Real,
+    /// `shortreal`.
+    ShortReal,
+    /// `string`.
+    Str,
+    /// `chandle`.
+    Chandle,
+}
+
 /// A DPI-C import declaration.
 #[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Debug)]
 pub struct DpiImport {
@@ -113,6 +150,12 @@ pub struct DpiImport {
     pub context: bool,
     /// Declared as a `task` (it may call exported tasks and consume time).
     pub is_task: bool,
+    /// C class of each argument (empty: infer from `args`).
+    #[serde(default)]
+    pub arg_c: Vec<DpiC>,
+    /// C class of the return value.
+    #[serde(default)]
+    pub ret_c: DpiC,
 }
 
 impl DpiImport {
@@ -126,6 +169,8 @@ impl DpiImport {
             pure_fn: false,
             context: false,
             is_task: false,
+            arg_c: Vec::new(),
+            ret_c: DpiC::Other,
         }
     }
 }

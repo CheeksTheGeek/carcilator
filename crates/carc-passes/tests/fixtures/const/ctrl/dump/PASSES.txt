@@ -1,0 +1,101 @@
+# dump file -> Verilator call that wrote it (V3Global::dumpCheckGlobalTree)
+Vctrl_001_cells.tree	V3Global.cpp:154 (readFiles; level 9 only)
+Vctrl_002_cellsort.tree	V3LinkLevel.cpp:91 (modSortByLevel)
+Vctrl_003_linkparse.tree	V3LinkParse.cpp:1673
+Vctrl_004_prelinkdot.tree	V3LinkDot.cpp:6792 (linkDotPrimary pre-pass)
+Vctrl_005_prelinkdot-find.tree	V3LinkDot.cpp:6792
+Vctrl_006_prelinkdot-findiface.tree	V3LinkDot.cpp:6792
+Vctrl_007_prelinkdot-param.tree	V3LinkDot.cpp:6792
+Vctrl_008_linkdot.tree	V3LinkDot.cpp:6832/6844 (linkDotPrimary, linkDotScope)
+Vctrl_009_linkresolve.tree	V3LinkResolve.cpp:512
+Vctrl_010_linklvalue.tree	V3LinkLValue.cpp:392
+Vctrl_011_linkjump.tree	V3LinkJump.cpp:665
+Vctrl_012_linkinc.tree	V3LinkInc.cpp:317
+Vctrl_013_param.tree	V3Param.cpp:3988
+Vctrl_014_prelinkdot.tree	V3LinkDot.cpp:6792 (linkDotPrimary pre-pass)
+Vctrl_015_prelinkdot-find.tree	V3LinkDot.cpp:6792
+Vctrl_016_prelinkdot-findiface.tree	V3LinkDot.cpp:6792
+Vctrl_017_prelinkdot-param.tree	V3LinkDot.cpp:6792
+Vctrl_018_linkdotparam.tree	V3LinkDot.cpp:6838
+Vctrl_019_linklvalue.tree	V3LinkLValue.cpp:392
+Vctrl_020_linkwith.tree	V3LinkWith.cpp:148
+Vctrl_021_deadModules.tree	V3Dead.cpp:872 (deadifyModules)
+Vctrl_022_width.tree	V3Width.cpp:11399 (V3Width::width)
+Vctrl_023_widthcommit.tree	V3WidthCommit.cpp:646 (V3WidthCommit::widthCommit)
+Vctrl_024_wraptop.tree	V3LinkLevel.cpp:210 (wrapTop/nonWrapTop)
+Vctrl_025_const.tree	V3Const.cpp:4829/4862/4872 (constifyAll/Live/Lint; many)
+Vctrl_026_assertseqevent.tree	V3Assert.cpp:155 (lowerSequenceEvents)
+Vctrl_027_assertnfa.tree	V3AssertNfa.cpp:3625
+Vctrl_028_assertpre.tree	V3AssertPre.cpp:1920
+Vctrl_029_assert.tree	V3Assert.cpp:1504
+Vctrl_030_const.tree	V3Const.cpp:4829/4862/4872 (constifyAll/Live/Lint; many)
+Vctrl_031_begin.tree	V3Begin.cpp:497 (debeginAll)
+Vctrl_032_tristate.tree	V3Tristate.cpp:2590
+Vctrl_033_lift_expr.tree	V3LiftExpr.cpp:541
+Vctrl_034_unknown.tree	V3Unknown.cpp:564
+Vctrl_035_const.tree	V3Const.cpp:4829/4862/4872 (constifyAll/Live/Lint; many)
+Vctrl_036_deadDtypes.tree	V3Dead.cpp:878
+Vctrl_037_inst.tree	V3Inst.cpp:401
+Vctrl_038_const.tree	V3Const.cpp:4829/4862/4872 (constifyAll/Live/Lint; many)
+Vctrl_039_scope.tree	V3Scope.cpp:433
+Vctrl_040_prelinkdot.tree	V3LinkDot.cpp:6792 (linkDotPrimary pre-pass)
+Vctrl_041_prelinkdot-find.tree	V3LinkDot.cpp:6792
+Vctrl_042_prelinkdot-findiface.tree	V3LinkDot.cpp:6792
+Vctrl_043_prelinkdot-scoped.tree	V3LinkDot.cpp:6792 (after V3Scope)
+Vctrl_044_linkdot.tree	V3LinkDot.cpp:6832/6844 (linkDotPrimary, linkDotScope)
+Vctrl_045_inline.tree	V3Inline.cpp:754
+Vctrl_046_class.tree	V3Class.cpp:291
+Vctrl_047_const.tree	V3Const.cpp:4829/4862/4872 (constifyAll/Live/Lint; many)
+Vctrl_048_deadDtypesScoped.tree	V3Dead.cpp:884
+Vctrl_049_case.tree	V3Case.cpp:1293
+Vctrl_050_task.tree	V3Task.cpp:2580
+Vctrl_051_name.tree	V3Name.cpp:179
+Vctrl_052_unroll.tree	V3Unroll.cpp:641
+Vctrl_053_slice.tree	V3Slice.cpp:322
+Vctrl_054_const.tree	V3Const.cpp:4829/4862/4872 (constifyAll/Live/Lint; many)
+Vctrl_055_active.tree	V3Active.cpp:833
+Vctrl_056_decompose.tree	V3Decompose.cpp:1406
+Vctrl_057_bitblast.tree	V3BitBlast.cpp:498
+Vctrl_058_life.tree	V3Life.cpp:526 (twice: pre-sched and post-clock)
+Vctrl_059_table.tree	V3Table.cpp:425
+Vctrl_060_const.tree	V3Const.cpp:4829/4862/4872 (constifyAll/Live/Lint; many)
+Vctrl_061_deadDtypesScoped.tree	V3Dead.cpp:884
+Vctrl_062_split.tree	V3Split.cpp:466
+Vctrl_063_dfg-optimize.tree	V3DfgOptimizer.cpp:215
+Vctrl_064_gate.tree	V3Gate.cpp:1344
+Vctrl_065_const.tree	V3Const.cpp:4829/4862/4872 (constifyAll/Live/Lint; many)
+Vctrl_066_deadAllScoped.tree	V3Dead.cpp:896
+Vctrl_067_reorder.tree	V3Reorder.cpp:551
+Vctrl_068_delayed.tree	V3Delayed.cpp:1477
+Vctrl_069_activetop.tree	V3ActiveTop.cpp:153
+Vctrl_070_sched.tree	V3Sched.cpp:1048
+Vctrl_071_clock.tree	V3Clock.cpp:112
+Vctrl_072_const.tree	V3Const.cpp:4829/4862/4872 (constifyAll/Live/Lint; many)
+Vctrl_073_life.tree	V3Life.cpp:526 (twice: pre-sched and post-clock)
+Vctrl_074_life_post.tree	V3LifePost.cpp:363
+Vctrl_075_const.tree	V3Const.cpp:4829/4862/4872 (constifyAll/Live/Lint; many)
+Vctrl_076_deadAllScoped.tree	V3Dead.cpp:896
+Vctrl_077_localize.tree	V3Localize.cpp:244
+Vctrl_078_descope.tree	V3Descope.cpp:317
+Vctrl_079_combine.tree	V3Combine.cpp:239
+Vctrl_080_funcopt.tree	V3FuncOpt.cpp:396
+Vctrl_081_const.tree	V3Const.cpp:4829/4862/4872 (constifyAll/Live/Lint; many)
+Vctrl_082_deadAll.tree	V3Dead.cpp:890
+Vctrl_083_clean.tree	V3Clean.cpp:360
+Vctrl_084_premit.tree	V3Premit.cpp:542
+Vctrl_085_expand.tree	V3Expand.cpp:1305
+Vctrl_086_const_cpp.tree	V3Const.cpp:4838 (constifyCpp)
+Vctrl_087_subst.tree	V3Subst.cpp:467
+Vctrl_088_const_cpp.tree	V3Const.cpp:4838 (constifyCpp)
+Vctrl_089_deadAll.tree	V3Dead.cpp:890
+Vctrl_090_merge_cond.tree	V3MergeCond.cpp:958
+Vctrl_091_reloop.tree	V3Reloop.cpp:265
+Vctrl_092_inlinecfuncs.tree	V3InlineCFuncs.cpp:501
+Vctrl_093_depth.tree	V3Depth.cpp:152
+Vctrl_094_branch.tree	V3Branch.cpp:79
+Vctrl_095_cast.tree	V3Cast.cpp:279
+Vctrl_096_cctors.tree	V3CCtors.cpp:290
+Vctrl_097_common.tree	V3Common.cpp:348
+Vctrl_098_variableorder.tree	V3VariableOrder.cpp:267
+Vctrl_099_cuse.tree	V3CUse.cpp:124
+Vctrl_990_final.tree	Verilator.cpp:758 (always file number 990)

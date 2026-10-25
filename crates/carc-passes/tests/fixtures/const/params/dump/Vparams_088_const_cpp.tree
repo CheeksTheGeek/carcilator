@@ -1,0 +1,331 @@
+Verilator Tree Dump (format 0x3900) from <e6247> to <e6247>
+     NETLIST (B) {a0aa}  $root [1ps/1ps] top=t l2Name=t
+    1: MODULE (HC) {e1ai}  __024root  L1 D1 [P] [1ps]
+    1:1: VAR (IC) {e1dg} @dt=(DN)@(G/w4)  a INPUT [PI] [P] [VSTATICI]  PORT
+    1:1: VAR (KB) {e1el} @dt=(DN)@(G/w4)  y OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: VAR (GB) {e2be} @dt=(DN)@(G/w4)  x OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: VAR (S) {e2ca} @dt=(DN)@(G/w4)  z OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: VAR (M) {e2cq} @dt=(GO)@(G/w1)  o OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: CELL (WC) {a0aa}  __PVT____Vconstpool -> PACKAGE (D) {a0aa}  __Vconstpool  L3 D3 [LIB] [1ps]
+    1:1: TOPSCOPE (T) {e1ai}
+    1:1:2: SCOPE (MQ) {e1ai}  TOP [abovep=0] [cellp=0] [modp=(HC)]
+    1:1: VAR (CN) {e1ai} @dt=(CS)@(w64)u[0:0]  __VstlTriggered [INTERNAL] MODULETEMP
+    1:1: VAR (K) {e1ai} @dt=(IS)@(w64)u[1:0]  __VicoTriggered [INTERNAL] MODULETEMP
+    1:1: VAR (OS) {e1ai} @dt=(DN)@(G/w4)  __Vtrigprevexpr___TOP__a__0 [INTERNAL] MODULETEMP
+    1:1: VAR (QS) {e1ai} @dt=(BQ)@(G/w1)  __VicoDidInit MODULETEMP
+    1:1: CFUNC (IO) {a0aa}  _eval_static [SLOW] [METHOD] [LOOSE] [ENTRY] [!CONST] cost=200
+    1:1:3: ASSIGN (FT) {a0aa} @dt=(BT)@(G/wu32/4)
+    1:1:3:1: VARREF (GT) {a0aa} @dt=(BT)@(G/wu32/4)  a [RV] <- VAR (IC) {e1dg} @dt=(DN)@(G/w4)  a INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:3:2: VARREF (HT) {a0aa} @dt=(BT)@(G/wu32/4)  __Vtrigprevexpr___TOP__a__0 [LV] => VAR (OS) {e1ai} @dt=(DN)@(G/w4)  __Vtrigprevexpr___TOP__a__0 [INTERNAL] MODULETEMP
+    1:1: CFUNC (GR) {a0aa}  _eval_initial [SLOW] [METHOD] [LOOSE] [ENTRY] [!CONST] cost=200
+    1:1:3: STMTEXPR (AR) {e1ai}
+    1:1:3:1: CCALL (WP) {e1ai} @dt=(AC)@(w0)void _eval_initial__TOP => CFUNC (IT) {e1ai}  _eval_initial__TOP [SLOW] [METHOD] [LOOSE] [!CONST] cost=200
+    1:1: CFUNC (NC) {a0aa}  _eval_stl [SLOW] [METHOD] [LOOSE] [ENTRY] [!CONST] cost=200 rt=bool
+    1:1:1: VAR (YL) {a0aa} @dt=(BQ)@(G/w1)  firstIteration INPUT dd=INPUT [FUNC] BLOCKTEMP
+    1:1:2: VAR (ET) {e1ai} @dt=(BQ)@(G/w1)  __VstlExecute [!RST] [FUNC] MODULETEMP
+    1:1:3: ASSIGN (XP) {a0aa} @dt=(DE)@(G/w64)
+    1:1:3:1: OR (NQ) {a0aa} @dt=(DE)@(G/w64)
+    1:1:3:1:1: AND (RS) {a0aa} @dt=(DE)@(G/w64)
+    1:1:3:1:1:1: CONST (U) {a0aa} @dt=(DE)@(G/w64)  64'hfffffffffffffffe
+    1:1:3:1:1:2: ARRAYSEL (PS) {a0aa} @dt=(DE)@(G/w64)
+    1:1:3:1:1:2:1: VARREF (DF) {a0aa} @dt=(CS)@(w64)u[0:0]  __VstlTriggered [RV] <- VAR (CN) {e1ai} @dt=(CS)@(w64)u[0:0]  __VstlTriggered [INTERNAL] MODULETEMP
+    1:1:3:1:1:2:2: CONST (CK) {a0aa} @dt=(LT)@(G/w32)  32'h0
+    1:1:3:1:2: CCAST (MEB) {a0aa} @dt=(DE)@(G/w64) sz32
+    1:1:3:1:2:1: VARREF (JH) {a0aa} @dt=(ZS)@(G/wu32/1)  firstIteration [RV] <- VAR (YL) {a0aa} @dt=(BQ)@(G/w1)  firstIteration INPUT dd=INPUT [FUNC] BLOCKTEMP
+    1:1:3:2: ARRAYSEL (KT) {a0aa} @dt=(DE)@(G/w64)
+    1:1:3:2:1: VARREF (TF) {a0aa} @dt=(CS)@(w64)u[0:0]  __VstlTriggered [LV] => VAR (CN) {e1ai} @dt=(CS)@(w64)u[0:0]  __VstlTriggered [INTERNAL] MODULETEMP
+    1:1:3:2:2: CONST (LQ) {a0aa} @dt=(LT)@(G/w32)  32'h0
+    1:1:3: CSTMT (JP) {e1ai}
+    1:1:3:1: TEXT (VC) {e1ai} "#ifdef VL_DEBUG\n"
+    1:1:3:1: TEXT (RN) {e1ai} "if (VL_UNLIKELY(vlSymsp->_vm_contextp__->debug())) {\n"
+    1:1:3:1: STMTEXPR (WB) {e1ai}
+    1:1:3:1:1: CCALL (RI) {e1ai} @dt=(AC)@(w0)void _dump_triggers__stl => CFUNC (RT) {a0aa}  _dump_triggers__stl [SLOW] [STATIC] [METHOD] [LOOSE] [!CONST] cost=200 ifdef=VL_DEBUG
+    1:1:3:1:1:2: VARREF (JC) {e1ai} @dt=(CS)@(w64)u[0:0]  __VstlTriggered [RV] <- VAR (CN) {e1ai} @dt=(CS)@(w64)u[0:0]  __VstlTriggered [INTERNAL] MODULETEMP
+    1:1:3:1:1:2: CONST (GC) {e1ai} @dt=(EQ)@(G/str)  "stl"
+    1:1:3:1: TEXT (UN) {e1ai} "}\n"
+    1:1:3:1: TEXT (ST) {e1ai} "#endif"
+    1:1:3: ASSIGN (TT) {a0aa} @dt=(ZS)@(G/wu32/1)
+    1:1:3:1: CCALL (UT) {e1ai} @dt=(ZS)@(G/wu32/1) _trigger_anySet__stl => CFUNC (VT) {a0aa}  _trigger_anySet__stl [SLOW] [STATIC] [METHOD] [LOOSE] [!CONST] cost=200 rt=bool
+    1:1:3:1:2: VARREF (WT) {e1ai} @dt=(CS)@(w64)u[0:0]  __VstlTriggered [LV] => VAR (CN) {e1ai} @dt=(CS)@(w64)u[0:0]  __VstlTriggered [INTERNAL] MODULETEMP
+    1:1:3:2: VARREF (XT) {a0aa} @dt=(ZS)@(G/wu32/1)  __VstlExecute [LV] => VAR (ET) {e1ai} @dt=(BQ)@(G/w1)  __VstlExecute [!RST] [FUNC] MODULETEMP
+    1:1:3: IF (YT) {a0aa} 
+    1:1:3:1: VARREF (ZT) {a0aa} @dt=(ZS)@(G/wu32/1)  __VstlExecute [RV] <- VAR (ET) {e1ai} @dt=(BQ)@(G/w1)  __VstlExecute [!RST] [FUNC] MODULETEMP
+    1:1:3:2: STMTEXPR (W) {a0aa}
+    1:1:3:2:1: CCALL (ZD) {a0aa} @dt=(AC)@(w0)void _eval_body__stl => CFUNC (AU) {a0aa}  _eval_body__stl [SLOW] [METHOD] [LOOSE] [!CONST] cost=200
+    1:1:3: CRETURN (BU) {a0aa}
+    1:1:3:1: VARREF (CU) {a0aa} @dt=(ZS)@(G/wu32/1)  __VstlExecute [RV] <- VAR (ET) {e1ai} @dt=(BQ)@(G/w1)  __VstlExecute [!RST] [FUNC] MODULETEMP
+    1:1: CFUNC (DU) {a0aa}  _eval_dump_triggers__stl [SLOW] [METHOD] [LOOSE] [ENTRY] [!CONST] cost=200
+    1:1:3: CSTMT (EU) {e1ai}
+    1:1:3:1: TEXT (FU) {e1ai} "#ifdef VL_DEBUG\n"
+    1:1:3:1: STMTEXPR (RP) {e1ai}
+    1:1:3:1:1: CCALL (UQ) {e1ai} @dt=(AC)@(w0)void _dump_triggers__stl => CFUNC (RT) {a0aa}  _dump_triggers__stl [SLOW] [STATIC] [METHOD] [LOOSE] [!CONST] cost=200 ifdef=VL_DEBUG
+    1:1:3:1:1:2: VARREF (YJ) {e1ai} @dt=(CS)@(w64)u[0:0]  __VstlTriggered [RV] <- VAR (CN) {e1ai} @dt=(CS)@(w64)u[0:0]  __VstlTriggered [INTERNAL] MODULETEMP
+    1:1:3:1:1:2: CONST (RC) {e1ai} @dt=(EQ)@(G/str)  "stl"
+    1:1:3:1: TEXT (GU) {e1ai} "#endif"
+    1:1: CFUNC (HU) {a0aa}  _eval_sample [METHOD] [LOOSE] [ENTRY] [!CONST] cost=200
+    1:1: CFUNC (IU) {a0aa}  _eval_ico [METHOD] [LOOSE] [ENTRY] [!CONST] cost=200 rt=bool
+    1:1:1: VAR (SS) {a0aa} @dt=(BQ)@(G/w1)  firstIteration INPUT dd=INPUT [FUNC] BLOCKTEMP
+    1:1:2: VAR (CT) {e1ai} @dt=(BQ)@(G/w1)  __VicoExecute [!RST] [FUNC] MODULETEMP
+    1:1:3: ASSIGN (DC) {a0aa} @dt=(DE)@(G/w64)
+    1:1:3:1: OR (HFB) {a0aa} @dt=(DE)@(G/w64)
+    1:1:3:1:1: AND (TO) {a0aa} @dt=(DE)@(G/w64)
+    1:1:3:1:1:1: CONST (CF) {a0aa} @dt=(DE)@(G/w64)  64'hfffffffffffffffe
+    1:1:3:1:1:2: ARRAYSEL (SN) {a0aa} @dt=(DE)@(G/w64)
+    1:1:3:1:1:2:1: VARREF (NL) {a0aa} @dt=(IS)@(w64)u[1:0]  __VicoTriggered [RV] <- VAR (K) {e1ai} @dt=(IS)@(w64)u[1:0]  __VicoTriggered [INTERNAL] MODULETEMP
+    1:1:3:1:1:2:2: CONST (MT) {a0aa} @dt=(LT)@(G/w32)  32'h1
+    1:1:3:1:2: CCAST (EO) {a0aa} @dt=(DE)@(G/w64) sz32
+    1:1:3:1:2:1: VARREF (KU) {a0aa} @dt=(ZS)@(G/wu32/1)  firstIteration [RV] <- VAR (SS) {a0aa} @dt=(BQ)@(G/w1)  firstIteration INPUT dd=INPUT [FUNC] BLOCKTEMP
+    1:1:3:2: ARRAYSEL (MU) {a0aa} @dt=(DE)@(G/w64)
+    1:1:3:2:1: VARREF (NU) {a0aa} @dt=(IS)@(w64)u[1:0]  __VicoTriggered [LV] => VAR (K) {e1ai} @dt=(IS)@(w64)u[1:0]  __VicoTriggered [INTERNAL] MODULETEMP
+    1:1:3:2:2: CONST (OU) {a0aa} @dt=(LT)@(G/w32)  32'h1
+    1:1:3: STMTEXPR (QU) {e1ai}
+    1:1:3:1: CCALL (RU) {e1ai} @dt=(AC)@(w0)void _eval_triggers_vec__ico => CFUNC (SU) {a0aa}  _eval_triggers_vec__ico [METHOD] [LOOSE] [!CONST] cost=200
+    1:1:3: CSTMT (TU) {e1ai}
+    1:1:3:1: TEXT (UU) {e1ai} "#ifdef VL_DEBUG\n"
+    1:1:3:1: TEXT (VU) {e1ai} "if (VL_UNLIKELY(vlSymsp->_vm_contextp__->debug())) {\n"
+    1:1:3:1: STMTEXPR (WU) {e1ai}
+    1:1:3:1:1: CCALL (XU) {e1ai} @dt=(AC)@(w0)void _dump_triggers__ico => CFUNC (YU) {a0aa}  _dump_triggers__ico [SLOW] [STATIC] [METHOD] [LOOSE] [!CONST] cost=200 ifdef=VL_DEBUG
+    1:1:3:1:1:2: VARREF (ZU) {e1ai} @dt=(IS)@(w64)u[1:0]  __VicoTriggered [RV] <- VAR (K) {e1ai} @dt=(IS)@(w64)u[1:0]  __VicoTriggered [INTERNAL] MODULETEMP
+    1:1:3:1:1:2: CONST (AV) {e1ai} @dt=(EQ)@(G/str)  "ico"
+    1:1:3:1: TEXT (BV) {e1ai} "}\n"
+    1:1:3:1: TEXT (CV) {e1ai} "#endif"
+    1:1:3: ASSIGN (DV) {a0aa} @dt=(ZS)@(G/wu32/1)
+    1:1:3:1: CCALL (EV) {e1ai} @dt=(ZS)@(G/wu32/1) _trigger_anySet__ico => CFUNC (FV) {a0aa}  _trigger_anySet__ico [STATIC] [METHOD] [LOOSE] [!CONST] cost=200 rt=bool
+    1:1:3:1:2: VARREF (GV) {e1ai} @dt=(IS)@(w64)u[1:0]  __VicoTriggered [LV] => VAR (K) {e1ai} @dt=(IS)@(w64)u[1:0]  __VicoTriggered [INTERNAL] MODULETEMP
+    1:1:3:2: VARREF (HV) {a0aa} @dt=(ZS)@(G/wu32/1)  __VicoExecute [LV] => VAR (CT) {e1ai} @dt=(BQ)@(G/w1)  __VicoExecute [!RST] [FUNC] MODULETEMP
+    1:1:3: IF (IV) {a0aa} 
+    1:1:3:1: VARREF (JV) {a0aa} @dt=(ZS)@(G/wu32/1)  __VicoExecute [RV] <- VAR (CT) {e1ai} @dt=(BQ)@(G/w1)  __VicoExecute [!RST] [FUNC] MODULETEMP
+    1:1:3:2: STMTEXPR (KV) {a0aa}
+    1:1:3:2:1: CCALL (LV) {a0aa} @dt=(AC)@(w0)void _eval_body__ico => CFUNC (MV) {a0aa}  _eval_body__ico [METHOD] [LOOSE] [!CONST] cost=200
+    1:1:3: CRETURN (NV) {a0aa}
+    1:1:3:1: VARREF (OV) {a0aa} @dt=(ZS)@(G/wu32/1)  __VicoExecute [RV] <- VAR (CT) {e1ai} @dt=(BQ)@(G/w1)  __VicoExecute [!RST] [FUNC] MODULETEMP
+    1:1: CFUNC (PV) {a0aa}  _eval_dump_triggers__ico [SLOW] [METHOD] [LOOSE] [ENTRY] [!CONST] cost=200
+    1:1:3: CSTMT (QV) {e1ai}
+    1:1:3:1: TEXT (RV) {e1ai} "#ifdef VL_DEBUG\n"
+    1:1:3:1: STMTEXPR (SV) {e1ai}
+    1:1:3:1:1: CCALL (TV) {e1ai} @dt=(AC)@(w0)void _dump_triggers__ico => CFUNC (YU) {a0aa}  _dump_triggers__ico [SLOW] [STATIC] [METHOD] [LOOSE] [!CONST] cost=200 ifdef=VL_DEBUG
+    1:1:3:1:1:2: VARREF (UV) {e1ai} @dt=(IS)@(w64)u[1:0]  __VicoTriggered [RV] <- VAR (K) {e1ai} @dt=(IS)@(w64)u[1:0]  __VicoTriggered [INTERNAL] MODULETEMP
+    1:1:3:1:1:2: CONST (VV) {e1ai} @dt=(EQ)@(G/str)  "ico"
+    1:1:3:1: TEXT (WV) {e1ai} "#endif"
+    1:1: CFUNC (XV) {a0aa}  _eval_act [METHOD] [LOOSE] [ENTRY] [!CONST] cost=200 rt=bool
+    1:1:3: CRETURN (YV) {a0aa}
+    1:1:3:1: CONST (ZV) {a0aa} @dt=(ZS)@(G/wu32/1)  1'h0
+    1:1: CFUNC (AW) {a0aa}  _eval_dump_triggers__act [SLOW] [METHOD] [LOOSE] [ENTRY] [!CONST] cost=200
+    1:1: CFUNC (BW) {a0aa}  _eval_inact [METHOD] [LOOSE] [ENTRY] [!CONST] cost=200 rt=bool
+    1:1:3: CRETURN (P) {a0aa}
+    1:1:3:1: CONST (CW) {a0aa} @dt=(ZS)@(G/wu32/1)  1'h0
+    1:1: CFUNC (DW) {a0aa}  _eval_nba [METHOD] [LOOSE] [ENTRY] [!CONST] cost=200 rt=bool
+    1:1:3: CRETURN (EW) {a0aa}
+    1:1:3:1: CONST (FW) {a0aa} @dt=(ZS)@(G/wu32/1)  1'h0
+    1:1: CFUNC (GW) {a0aa}  _eval_dump_triggers__nba [SLOW] [METHOD] [LOOSE] [ENTRY] [!CONST] cost=200
+    1:1: CFUNC (HW) {a0aa}  _eval_obs [METHOD] [LOOSE] [ENTRY] [!CONST] cost=200 rt=bool
+    1:1:3: CRETURN (IW) {a0aa}
+    1:1:3:1: CONST (JW) {a0aa} @dt=(ZS)@(G/wu32/1)  1'h0
+    1:1: CFUNC (KW) {a0aa}  _eval_dump_triggers__obs [SLOW] [METHOD] [LOOSE] [ENTRY] [!CONST] cost=200
+    1:1: CFUNC (LW) {a0aa}  _eval_react [METHOD] [LOOSE] [ENTRY] [!CONST] cost=200 rt=bool
+    1:1:3: CRETURN (MW) {a0aa}
+    1:1:3:1: CONST (NW) {a0aa} @dt=(ZS)@(G/wu32/1)  1'h0
+    1:1: CFUNC (OW) {a0aa}  _eval_dump_triggers__react [SLOW] [METHOD] [LOOSE] [ENTRY] [!CONST] cost=200
+    1:1: CFUNC (PW) {a0aa}  _eval_postponed [METHOD] [LOOSE] [ENTRY] [!CONST] cost=200
+    1:1: CFUNC (QW) {a0aa}  _eval_final [SLOW] [METHOD] [LOOSE] [ENTRY] [!CONST] cost=200
+    1:1: CFUNC (IT) {e1ai}  _eval_initial__TOP [SLOW] [METHOD] [LOOSE] [!CONST] cost=200
+    1:1:3: ASSIGNW (XQ) {e2ca} @dt=(BT)@(G/wu32/4)
+    1:1:3:1: CONST (EJ) {e2ca} @dt=(XS)@(G/wu32/4)  4'h0
+    1:1:3:2: VARREF (PM) {e2ca} @dt=(BT)@(G/wu32/4)  z [LV] => VAR (S) {e2ca} @dt=(DN)@(G/w4)  z OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:3: ASSIGN (VP) {e6am} @dt=(BT)@(G/wu32/4)
+    1:1:3:1: CONST (FQ) {e6ar} @dt=(XS)@(G/wu32/4)  4'h3
+    1:1:3:2: VARREF (YD) {e6ak} @dt=(BT)@(G/wu32/4)  x [LV] => VAR (GB) {e2be} @dt=(DN)@(G/w4)  x OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1:3: ASSIGN (FC) {e8am} @dt=(VS)@(G/wu32/1)
+    1:1:3:1: CONST (IQ) {e8bt} @dt=(ZS)@(G/wu32/1)  1'h1
+    1:1:3:2: VARREF (XL) {e8ak} @dt=(VS)@(G/wu32/1)  o [LV] => VAR (M) {e2cq} @dt=(GO)@(G/w1)  o OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: CFUNC (QT) {a0aa}  _eval_triggers_vec__stl [SLOW] [METHOD] [LOOSE] [!CONST] cost=200
+    1:1: CFUNC (RT) {a0aa}  _dump_triggers__stl [SLOW] [STATIC] [METHOD] [LOOSE] [!CONST] cost=200 ifdef=VL_DEBUG
+    1:1:1: VAR (WM) {a0aa} @dt=(CS)@(w64)u[0:0]  triggers CONSTREF dd=CONSTREF [FUNC] BLOCKTEMP
+    1:1:1: VAR (SM) {a0aa} @dt=(EQ)@(G/str)  tag CONSTREF dd=CONSTREF [FUNC] BLOCKTEMP
+    1:1:3: IF (CQ) {e1ai} 
+    1:1:3:1: AND (RX) {e1ai} @dt=(ZS)@(G/wu32/1)
+    1:1:3:1:1: CONST (FFB) {e1ai} @dt=(LT)@(G/w32)  32'h1
+    1:1:3:1:2: NOT (AS) {e1ai} @dt=(ZS)@(G/wu32/1)
+    1:1:3:1:2:1: CCALL (IN) {e1ai} @dt=(ZS)@(G/wu32/1) _trigger_anySet__stl => CFUNC (VT) {a0aa}  _trigger_anySet__stl [SLOW] [STATIC] [METHOD] [LOOSE] [!CONST] cost=200 rt=bool
+    1:1:3:1:2:1:2: VARREF (NG) {e1ai} @dt=(CS)@(w64)u[0:0]  triggers [LV] => VAR (WM) {a0aa} @dt=(CS)@(w64)u[0:0]  triggers CONSTREF dd=CONSTREF [FUNC] BLOCKTEMP
+    1:1:3:2: CSTMT (ZR) {e1ai}
+    1:1:3:2:1: TEXT (HP) {e1ai} "VL_DBG_MSGS(\"         No '\" + "
+    1:1:3:2:1: VARREF (TQ) {e1ai} @dt=(EQ)@(G/str)  tag [RV] <- VAR (SM) {a0aa} @dt=(EQ)@(G/str)  tag CONSTREF dd=CONSTREF [FUNC] BLOCKTEMP
+    1:1:3:2:1: TEXT (PH) {e1ai} " + \"' region triggers active\\n\");"
+    1:1:3: IF (RW) {e1ai} 
+    1:1:3:1: AND (VX) {e1ai} @dt=(ZS)@(G/wu32/1)
+    1:1:3:1:1: CONST (GFB) {e1ai} @dt=(LT)@(G/w32)  32'h1
+    1:1:3:1:2: CCAST (IFB) {e1ai} @dt=(ZS)@(G/wu32/1) sz32
+    1:1:3:1:2:1: ARRAYSEL (SW) {e1ai} @dt=(DE)@(G/w64)
+    1:1:3:1:2:1:1: VARREF (HF) {e1ai} @dt=(CS)@(w64)u[0:0]  triggers [RV] <- VAR (WM) {a0aa} @dt=(CS)@(w64)u[0:0]  triggers CONSTREF dd=CONSTREF [FUNC] BLOCKTEMP
+    1:1:3:1:2:1:2: CONST (MI) {e1ai} @dt=(LT)@(G/w32)  32'h0
+    1:1:3:2: CSTMT (TW) {e1ai}
+    1:1:3:2:1: TEXT (V) {e1ai} "VL_DBG_MSGS(\"         '\" + "
+    1:1:3:2:1: VARREF (FM) {e1ai} @dt=(EQ)@(G/str)  tag [RV] <- VAR (SM) {a0aa} @dt=(EQ)@(G/str)  tag CONSTREF dd=CONSTREF [FUNC] BLOCKTEMP
+    1:1:3:2:1: TEXT (MD) {e1ai} " + \"' region trigger index 0 is active: Internal 'stl' trigger - first iteration\\n\");"
+    1:1: CFUNC (VT) {a0aa}  _trigger_anySet__stl [SLOW] [STATIC] [METHOD] [LOOSE] [!CONST] cost=200 rt=bool
+    1:1:1: VAR (TL) {a0aa} @dt=(CS)@(w64)u[0:0]  in CONSTREF dd=CONSTREF [FUNC] BLOCKTEMP
+    1:1:2: VAR (BM) {a0aa} @dt=(DS)@(G/w32)  n [!RST] [FUNC] BLOCKTEMP
+    1:1:3: ASSIGN (EE) {a0aa} @dt=(DS)@(G/w32)
+    1:1:3:1: CONST (YI) {a0aa} @dt=(LT)@(G/w32)  32'h0
+    1:1:3:2: VARREF (NM) {a0aa} @dt=(DS)@(G/w32)  n [LV] => VAR (BM) {a0aa} @dt=(DS)@(G/w32)  n [!RST] [FUNC] BLOCKTEMP
+    1:1:3: LOOP (UW) {e1ai}
+    1:1:3:1: IF (VW) {e1ai} 
+    1:1:3:1:1: ARRAYSEL (SP) {e1ai} @dt=(DE)@(G/w64)
+    1:1:3:1:1:1: VARREF (KM) {e1ai} @dt=(CS)@(w64)u[0:0]  in [RV] <- VAR (TL) {a0aa} @dt=(CS)@(w64)u[0:0]  in CONSTREF dd=CONSTREF [FUNC] BLOCKTEMP
+    1:1:3:1:1:2: VARREF (HB) {e1ai} @dt=(DS)@(G/w32)  n [RV] <- VAR (BM) {a0aa} @dt=(DS)@(G/w32)  n [!RST] [FUNC] BLOCKTEMP
+    1:1:3:1:2: CRETURN (WR) {e1ai}
+    1:1:3:1:2:1: CONST (PO) {e1ai} @dt=(ZS)@(G/wu32/1)  1'h1
+    1:1:3:1: ASSIGN (WW) {a0aa} @dt=(DS)@(G/w32)
+    1:1:3:1:1: ADD (SB) {a0aa} @dt=(DS)@(G/w32)
+    1:1:3:1:1:1: CONST (XW) {a0aa} @dt=(LT)@(G/w32)  32'h1
+    1:1:3:1:1:2: VARREF (KH) {a0aa} @dt=(DS)@(G/w32)  n [RV] <- VAR (BM) {a0aa} @dt=(DS)@(G/w32)  n [!RST] [FUNC] BLOCKTEMP
+    1:1:3:1:2: VARREF (LB) {a0aa} @dt=(DS)@(G/w32)  n [LV] => VAR (BM) {a0aa} @dt=(DS)@(G/w32)  n [!RST] [FUNC] BLOCKTEMP
+    1:1:3:1: LOOPTEST (KQ) {e1ai} -> LOOP (UW) {e1ai}
+    1:1:3:1:1: GT (QP) {e1ai} @dt=(ZS)@(G/wu32/1)
+    1:1:3:1:1:1: CONST (BI) {e1ai} @dt=(LT)@(G/w32)  32'h1
+    1:1:3:1:1:2: VARREF (SI) {e1ai} @dt=(DS)@(G/w32)  n [RV] <- VAR (BM) {a0aa} @dt=(DS)@(G/w32)  n [!RST] [FUNC] BLOCKTEMP
+    1:1:3: CRETURN (FL) {e1ai}
+    1:1:3:1: CONST (GI) {e1ai} @dt=(ZS)@(G/wu32/1)  1'h0
+    1:1: CFUNC (AU) {a0aa}  _eval_body__stl [SLOW] [METHOD] [LOOSE] [!CONST] cost=200
+    1:1:3: IF (ZW) {e1ai} 
+    1:1:3:1: TRIGGERED (AG) {e1ai} @dt=(ZS)@(G/wu32/1) indices=0
+    1:1:3:1:1: VARREF (PL) {e1ai} @dt=(CS)@(w64)u[0:0]  __VstlTriggered [RV] <- VAR (CN) {e1ai} @dt=(CS)@(w64)u[0:0]  __VstlTriggered [INTERNAL] MODULETEMP
+    1:1:3:2: STMTEXPR (AX) {e5am}
+    1:1:3:2:1: CCALL (SK) {e5am} @dt=(AC)@(w0)void _ico_comb__TOP__0 => CFUNC (REB) {e5am}  _ico_comb__TOP__0 [METHOD] [LOOSE] cost=200
+    1:1: CFUNC (SU) {a0aa}  _eval_triggers_vec__ico [METHOD] [LOOSE] [!CONST] cost=200
+    1:1:3: ASSIGN (BX) {e1ai} @dt=(DE)@(G/w64)
+    1:1:3:1: CCAST (JFB) {a0aa} @dt=(DX)@(G/w64) sz64
+    1:1:3:1:1: NEQ (YBB) {a0aa} @dt=(VS)@(G/wu32/1)
+    1:1:3:1:1:1: VARREF (ZBB) {a0aa} @dt=(BT)@(G/wu32/4)  a [RV] <- VAR (IC) {e1dg} @dt=(DN)@(G/w4)  a INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:3:1:1:2: VARREF (ACB) {a0aa} @dt=(BT)@(G/wu32/4)  __Vtrigprevexpr___TOP__a__0 [RV] <- VAR (OS) {e1ai} @dt=(DN)@(G/w4)  __Vtrigprevexpr___TOP__a__0 [INTERNAL] MODULETEMP
+    1:1:3:2: ARRAYSEL (BCB) {e1ai} @dt=(DE)@(G/w64)
+    1:1:3:2:1: VARREF (CCB) {e1ai} @dt=(IS)@(w64)u[1:0]  __VicoTriggered [LV] => VAR (K) {e1ai} @dt=(IS)@(w64)u[1:0]  __VicoTriggered [INTERNAL] MODULETEMP
+    1:1:3:2:2: CONST (DCB) {e1ai} @dt=(LT)@(G/w32)  32'h0
+    1:1:3: ASSIGN (ECB) {a0aa} @dt=(BT)@(G/wu32/4)
+    1:1:3:1: VARREF (FCB) {a0aa} @dt=(BT)@(G/wu32/4)  a [RV] <- VAR (IC) {e1dg} @dt=(DN)@(G/w4)  a INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:3:2: VARREF (GCB) {a0aa} @dt=(BT)@(G/wu32/4)  __Vtrigprevexpr___TOP__a__0 [LV] => VAR (OS) {e1ai} @dt=(DN)@(G/w4)  __Vtrigprevexpr___TOP__a__0 [INTERNAL] MODULETEMP
+    1:1:3: IF (HCB) {e1ai} [!L] 
+    1:1:3:1: AND (SX) {e1ai} @dt=(ZS)@(G/wu32/1)
+    1:1:3:1:1: CONST (QX) {e1ai} @dt=(LT)@(G/w32)  32'h1
+    1:1:3:1:2: NOT (ICB) {e1ai} @dt=(ZS)@(G/wu32/1)
+    1:1:3:1:2:1: VARREF (JCB) {e1ai} @dt=(ZS)@(G/wu32/1)  __VicoDidInit [RV] <- VAR (QS) {e1ai} @dt=(BQ)@(G/w1)  __VicoDidInit MODULETEMP
+    1:1:3:2: ASSIGN (KCB) {e1ai} @dt=(ZS)@(G/wu32/1)
+    1:1:3:2:1: CONST (LCB) {e1ai} @dt=(ZS)@(G/wu32/1)  1'h1
+    1:1:3:2:2: VARREF (MCB) {e1ai} @dt=(ZS)@(G/wu32/1)  __VicoDidInit [LV] => VAR (QS) {e1ai} @dt=(BQ)@(G/w1)  __VicoDidInit MODULETEMP
+    1:1:3:2: ASSIGN (JU) {e1ai} @dt=(DE)@(G/w64)
+    1:1:3:2:1: OR (KFB) {e1ai} @dt=(DE)@(G/w64)
+    1:1:3:2:1:1: CONST (LFB) {e1ai} @dt=(DE)@(G/w64)  64'h1
+    1:1:3:2:1:2: ARRAYSEL (MFB) {e1ai} @dt=(DE)@(G/w64)
+    1:1:3:2:1:2:1: VARREF (NJ) {e1ai} @dt=(IS)@(w64)u[1:0]  __VicoTriggered [RV] <- VAR (K) {e1ai} @dt=(IS)@(w64)u[1:0]  __VicoTriggered [INTERNAL] MODULETEMP
+    1:1:3:2:1:2:2: CONST (PU) {e1ai} @dt=(LT)@(G/w32)  32'h0
+    1:1:3:2:2: ARRAYSEL (QCB) {e1ai} @dt=(DE)@(G/w64)
+    1:1:3:2:2:1: VARREF (RCB) {e1ai} @dt=(IS)@(w64)u[1:0]  __VicoTriggered [LV] => VAR (K) {e1ai} @dt=(IS)@(w64)u[1:0]  __VicoTriggered [INTERNAL] MODULETEMP
+    1:1:3:2:2:2: CONST (SCB) {e1ai} @dt=(LT)@(G/w32)  32'h0
+    1:1: CFUNC (YU) {a0aa}  _dump_triggers__ico [SLOW] [STATIC] [METHOD] [LOOSE] [!CONST] cost=200 ifdef=VL_DEBUG
+    1:1:1: VAR (DM) {a0aa} @dt=(IS)@(w64)u[1:0]  triggers CONSTREF dd=CONSTREF [FUNC] BLOCKTEMP
+    1:1:1: VAR (G) {a0aa} @dt=(EQ)@(G/str)  tag CONSTREF dd=CONSTREF [FUNC] BLOCKTEMP
+    1:1:3: IF (UCB) {e1ai} 
+    1:1:3:1: AND (JX) {e1ai} @dt=(ZS)@(G/wu32/1)
+    1:1:3:1:1: CONST (PX) {e1ai} @dt=(LT)@(G/w32)  32'h1
+    1:1:3:1:2: NOT (EFB) {e1ai} @dt=(ZS)@(G/wu32/1)
+    1:1:3:1:2:1: CCALL (WCB) {e1ai} @dt=(ZS)@(G/wu32/1) _trigger_anySet__ico => CFUNC (FV) {a0aa}  _trigger_anySet__ico [STATIC] [METHOD] [LOOSE] [!CONST] cost=200 rt=bool
+    1:1:3:1:2:1:2: VARREF (XCB) {e1ai} @dt=(IS)@(w64)u[1:0]  triggers [LV] => VAR (DM) {a0aa} @dt=(IS)@(w64)u[1:0]  triggers CONSTREF dd=CONSTREF [FUNC] BLOCKTEMP
+    1:1:3:2: CSTMT (YCB) {e1ai}
+    1:1:3:2:1: TEXT (ZCB) {e1ai} "VL_DBG_MSGS(\"         No '\" + "
+    1:1:3:2:1: VARREF (ADB) {e1ai} @dt=(EQ)@(G/str)  tag [RV] <- VAR (G) {a0aa} @dt=(EQ)@(G/str)  tag CONSTREF dd=CONSTREF [FUNC] BLOCKTEMP
+    1:1:3:2:1: TEXT (BDB) {e1ai} " + \"' region triggers active\\n\");"
+    1:1:3: IF (CDB) {e1ai} 
+    1:1:3:1: AND (OX) {e1ai} @dt=(ZS)@(G/wu32/1)
+    1:1:3:1:1: CONST (NX) {e1ai} @dt=(LT)@(G/w32)  32'h1
+    1:1:3:1:2: CCAST (NFB) {e1ai} @dt=(ZS)@(G/wu32/1) sz32
+    1:1:3:1:2:1: ARRAYSEL (EDB) {e1ai} @dt=(DE)@(G/w64)
+    1:1:3:1:2:1:1: VARREF (FDB) {e1ai} @dt=(IS)@(w64)u[1:0]  triggers [RV] <- VAR (DM) {a0aa} @dt=(IS)@(w64)u[1:0]  triggers CONSTREF dd=CONSTREF [FUNC] BLOCKTEMP
+    1:1:3:1:2:1:2: CONST (GDB) {e1ai} @dt=(LT)@(G/w32)  32'h0
+    1:1:3:2: CSTMT (IDB) {e1ai}
+    1:1:3:2:1: TEXT (JDB) {e1ai} "VL_DBG_MSGS(\"         '\" + "
+    1:1:3:2:1: VARREF (KDB) {e1ai} @dt=(EQ)@(G/str)  tag [RV] <- VAR (G) {a0aa} @dt=(EQ)@(G/str)  tag CONSTREF dd=CONSTREF [FUNC] BLOCKTEMP
+    1:1:3:2:1: TEXT (LDB) {e1ai} " + \"' region trigger index 0 is active: @( a)\\n\");"
+    1:1:3: IF (MDB) {e1ai} 
+    1:1:3:1: AND (KX) {e1ai} @dt=(ZS)@(G/wu32/1)
+    1:1:3:1:1: CONST (MX) {e1ai} @dt=(LT)@(G/w32)  32'h1
+    1:1:3:1:2: CCAST (PFB) {e1ai} @dt=(ZS)@(G/wu32/1) sz32
+    1:1:3:1:2:1: ARRAYSEL (ODB) {e1ai} @dt=(DE)@(G/w64)
+    1:1:3:1:2:1:1: VARREF (PDB) {e1ai} @dt=(IS)@(w64)u[1:0]  triggers [RV] <- VAR (DM) {a0aa} @dt=(IS)@(w64)u[1:0]  triggers CONSTREF dd=CONSTREF [FUNC] BLOCKTEMP
+    1:1:3:1:2:1:2: CONST (QDB) {e1ai} @dt=(LT)@(G/w32)  32'h1
+    1:1:3:2: CSTMT (SDB) {e1ai}
+    1:1:3:2:1: TEXT (TDB) {e1ai} "VL_DBG_MSGS(\"         '\" + "
+    1:1:3:2:1: VARREF (UDB) {e1ai} @dt=(EQ)@(G/str)  tag [RV] <- VAR (G) {a0aa} @dt=(EQ)@(G/str)  tag CONSTREF dd=CONSTREF [FUNC] BLOCKTEMP
+    1:1:3:2:1: TEXT (VDB) {e1ai} " + \"' region trigger index 64 is active: Internal 'ico' trigger - first iteration\\n\");"
+    1:1: CFUNC (FV) {a0aa}  _trigger_anySet__ico [STATIC] [METHOD] [LOOSE] [!CONST] cost=200 rt=bool
+    1:1:1: VAR (YO) {a0aa} @dt=(IS)@(w64)u[1:0]  in CONSTREF dd=CONSTREF [FUNC] BLOCKTEMP
+    1:1:2: VAR (FO) {a0aa} @dt=(DS)@(G/w32)  n [!RST] [FUNC] BLOCKTEMP
+    1:1:3: ASSIGN (WDB) {a0aa} @dt=(DS)@(G/w32)
+    1:1:3:1: CONST (XDB) {a0aa} @dt=(LT)@(G/w32)  32'h0
+    1:1:3:2: VARREF (YDB) {a0aa} @dt=(DS)@(G/w32)  n [LV] => VAR (FO) {a0aa} @dt=(DS)@(G/w32)  n [!RST] [FUNC] BLOCKTEMP
+    1:1:3: LOOP (ZDB) {e1ai}
+    1:1:3:1: IF (AEB) {e1ai} 
+    1:1:3:1:1: ARRAYSEL (BEB) {e1ai} @dt=(DE)@(G/w64)
+    1:1:3:1:1:1: VARREF (CEB) {e1ai} @dt=(IS)@(w64)u[1:0]  in [RV] <- VAR (YO) {a0aa} @dt=(IS)@(w64)u[1:0]  in CONSTREF dd=CONSTREF [FUNC] BLOCKTEMP
+    1:1:3:1:1:2: VARREF (DEB) {e1ai} @dt=(DS)@(G/w32)  n [RV] <- VAR (FO) {a0aa} @dt=(DS)@(G/w32)  n [!RST] [FUNC] BLOCKTEMP
+    1:1:3:1:2: CRETURN (EEB) {e1ai}
+    1:1:3:1:2:1: CONST (FEB) {e1ai} @dt=(ZS)@(G/wu32/1)  1'h1
+    1:1:3:1: ASSIGN (GEB) {a0aa} @dt=(DS)@(G/w32)
+    1:1:3:1:1: ADD (HEB) {a0aa} @dt=(DS)@(G/w32)
+    1:1:3:1:1:1: CONST (JEB) {a0aa} @dt=(LT)@(G/w32)  32'h1
+    1:1:3:1:1:2: VARREF (IEB) {a0aa} @dt=(DS)@(G/w32)  n [RV] <- VAR (FO) {a0aa} @dt=(DS)@(G/w32)  n [!RST] [FUNC] BLOCKTEMP
+    1:1:3:1:2: VARREF (KEB) {a0aa} @dt=(DS)@(G/w32)  n [LV] => VAR (FO) {a0aa} @dt=(DS)@(G/w32)  n [!RST] [FUNC] BLOCKTEMP
+    1:1:3:1: LOOPTEST (LEB) {e1ai} -> LOOP (ZDB) {e1ai}
+    1:1:3:1:1: GT (VCB) {e1ai} @dt=(ZS)@(G/wu32/1)
+    1:1:3:1:1:1: CONST (OEB) {e1ai} @dt=(LT)@(G/w32)  32'h2
+    1:1:3:1:1:2: VARREF (NEB) {e1ai} @dt=(DS)@(G/w32)  n [RV] <- VAR (FO) {a0aa} @dt=(DS)@(G/w32)  n [!RST] [FUNC] BLOCKTEMP
+    1:1:3: CRETURN (PEB) {e1ai}
+    1:1:3:1: CONST (QEB) {e1ai} @dt=(ZS)@(G/wu32/1)  1'h0
+    1:1: CFUNC (REB) {e5am}  _ico_comb__TOP__0 [METHOD] [LOOSE] cost=200
+    1:1:3: ASSIGNW (SEB) {e5am} @dt=(BT)@(G/wu32/4)
+    1:1:3:1: VARREF (TEB) {e1dg} @dt=(BT)@(G/wu32/4)  a [RV] <- VAR (IC) {e1dg} @dt=(DN)@(G/w4)  a INPUT [PI] [P] [VSTATICI]  PORT
+    1:1:3:2: VARREF (UEB) {e5am} @dt=(BT)@(G/wu32/4)  y [LV] => VAR (KB) {e1el} @dt=(DN)@(G/w4)  y OUTPUT [PO] [P] [ICOMAYBEWRITTEN] [VSTATICI]  PORT
+    1:1: CFUNC (MV) {a0aa}  _eval_body__ico [METHOD] [LOOSE] [!CONST] cost=200
+    1:1:3: IF (VEB) {e1ai} 
+    1:1:3:1: TRIGGERED (WEB) {e1ai} @dt=(ZS)@(G/wu32/1) indices=0
+    1:1:3:1:1: VARREF (XEB) {e1ai} @dt=(IS)@(w64)u[1:0]  __VicoTriggered [RV] <- VAR (K) {e1ai} @dt=(IS)@(w64)u[1:0]  __VicoTriggered [INTERNAL] MODULETEMP
+    1:1:3:2: STMTEXPR (YEB) {e5am}
+    1:1:3:2:1: CCALL (ZEB) {e5am} @dt=(AC)@(w0)void _ico_comb__TOP__0 => CFUNC (REB) {e5am}  _ico_comb__TOP__0 [METHOD] [LOOSE] cost=200
+    1: PACKAGE (D) {a0aa}  __Vconstpool  L3 D3 [LIB] [1ps]
+    1:1: SCOPE (NP) {a0aa}  TOP.__PVT____Vconstpool [abovep=(MQ)] [cellp=(WC)] [modp=(D)]
+    3: TYPETABLE (OQ) {a0aa}
+		detailed  ->  BASICDTYPE (BQ) {e8ar} @dt=this@(G/w1)  bit [GENERIC] kwd=bit
+		detailed  ->  BASICDTYPE (GO) {e2ck} @dt=this@(G/w1)  logic [GENERIC] kwd=logic
+		detailed  ->  BASICDTYPE (OP) {e6at} @dt=this@(G/w4)  bit [GENERIC] kwd=bit range=[3:0]
+		detailed  ->  BASICDTYPE (DN) {e1cs} @dt=this@(G/w4)  logic [GENERIC] kwd=logic range=[3:0]
+		detailed  ->  BASICDTYPE (ZS) {a0aa} @dt=this@(G/wu32/1)  bit [GENERIC] kwd=bit range=[31:0]
+		detailed  ->  BASICDTYPE (VS) {e8ak} @dt=this@(G/wu32/1)  logic [GENERIC] kwd=logic range=[31:0]
+		detailed  ->  BASICDTYPE (XS) {e2ca} @dt=this@(G/wu32/4)  bit [GENERIC] kwd=bit range=[31:0]
+		detailed  ->  BASICDTYPE (BT) {a0aa} @dt=this@(G/wu32/4)  logic [GENERIC] kwd=logic range=[31:0]
+		detailed  ->  BASICDTYPE (LT) {e1ai} @dt=this@(G/w32)  bit [GENERIC] kwd=bit range=[31:0]
+		detailed  ->  BASICDTYPE (DS) {a0aa} @dt=this@(G/w32)  IData [GENERIC] kwd=IData range=[31:0]
+		detailed  ->  BASICDTYPE (DE) {a0aa} @dt=this@(G/w64)  bit [GENERIC] kwd=bit range=[63:0]
+		detailed  ->  BASICDTYPE (DX) {a0aa} @dt=this@(G/w64)  logic [GENERIC] kwd=logic range=[63:0]
+		detailed  ->  BASICDTYPE (EQ) {a0aa} @dt=this@(G/str)  string [GENERIC] kwd=string
+    3:1: VOIDDTYPE (AC) {d61ar} @dt=this@(w0)void
+    3:1: BASICDTYPE (OP) {e6at} @dt=this@(G/w4)  bit [GENERIC] kwd=bit range=[3:0]
+    3:1: BASICDTYPE (BQ) {e8ar} @dt=this@(G/w1)  bit [GENERIC] kwd=bit
+    3:1: BASICDTYPE (DN) {e1cs} @dt=this@(G/w4)  logic [GENERIC] kwd=logic range=[3:0]
+    3:1: BASICDTYPE (GO) {e2ck} @dt=this@(G/w1)  logic [GENERIC] kwd=logic
+    3:1: BASICDTYPE (DE) {a0aa} @dt=this@(G/w64)  bit [GENERIC] kwd=bit range=[63:0]
+    3:1: BASICDTYPE (LT) {e1ai} @dt=this@(G/w32)  bit [GENERIC] kwd=bit range=[31:0]
+    3:1: UNPACKARRAYDTYPE (CS) {e1ai} @dt=this@(w64)u[0:0] refdt=(DE)(G/w64) [0:0] [0:0]
+    3:1:2: RANGE (YQ) {e1ai}
+    3:1:2:1: CONST (XG) {e1ai} @dt=(LT)@(G/w32)  32'h0
+    3:1:2:2: CONST (UH) {e1ai} @dt=(LT)@(G/w32)  32'h0
+    3:1: BASICDTYPE (EQ) {a0aa} @dt=this@(G/str)  string [GENERIC] kwd=string
+    3:1: BASICDTYPE (DS) {a0aa} @dt=this@(G/w32)  IData [GENERIC] kwd=IData range=[31:0]
+    3:1: UNPACKARRAYDTYPE (IS) {e1ai} @dt=this@(w64)u[1:0] refdt=(DE)(G/w64) [1:0] [1:0]
+    3:1:2: RANGE (AFB) {e1ai}
+    3:1:2:1: CONST (BFB) {e1ai} @dt=(LT)@(G/w32)  32'h1
+    3:1:2:2: CONST (CFB) {e1ai} @dt=(LT)@(G/w32)  32'h0
+    3:1: BASICDTYPE (DX) {a0aa} @dt=this@(G/w64)  logic [GENERIC] kwd=logic range=[63:0]
+    3:1: BASICDTYPE (BT) {a0aa} @dt=this@(G/wu32/4)  logic [GENERIC] kwd=logic range=[31:0]
+    3:1: BASICDTYPE (ZS) {a0aa} @dt=this@(G/wu32/1)  bit [GENERIC] kwd=bit range=[31:0]
+    3:1: BASICDTYPE (XS) {e2ca} @dt=this@(G/wu32/4)  bit [GENERIC] kwd=bit range=[31:0]
+    3:1: BASICDTYPE (VS) {e8ak} @dt=this@(G/wu32/1)  logic [GENERIC] kwd=logic range=[31:0]

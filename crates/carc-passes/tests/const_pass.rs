@@ -76,13 +76,73 @@ fn entry_of(n: usize) -> Entry {
     }
 }
 
-#[test]
-fn arith_const_stages() {
+/// Number of `<kind>` stage dumps in a fixture.
+fn count_stages(fix: &str, kind: &str) -> usize {
+    let suffix = format!("_{kind}.tree");
+    std::fs::read_dir(fixture(fix))
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().ends_with(&suffix))
+        .count()
+}
+
+/// Run every `const` and `const_cpp` occurrence of a fixture; collect failures.
+fn run_all(fix: &str, strict: bool) -> Vec<String> {
     let mut fails = Vec::new();
-    for n in 0..11 {
-        if let Err(e) = run("arith", entry_of(n), n, false) {
-            fails.push(format!("const #{n}: {e}"));
+    for n in 0..count_stages(fix, "const") {
+        if let Err(e) = run(fix, entry_of(n), n, strict) {
+            fails.push(format!("{fix} const #{n}: {e}"));
         }
     }
-    assert!(fails.is_empty(), "{}", fails.join("\n"));
+    for n in 0..count_stages(fix, "const_cpp") {
+        if let Err(e) = run(fix, Entry::Cpp, n, strict) {
+            fails.push(format!("{fix} const_cpp #{n}: {e}"));
+        }
+    }
+    fails
+}
+
+macro_rules! fixture_tests {
+    ($($name:ident => $fix:literal),* $(,)?) => {$(
+        #[test]
+        fn $name() {
+            let fails = run_all($fix, false);
+            assert!(fails.is_empty(), "{}", fails.join("\n"));
+        }
+    )*};
+}
+
+fixture_tests! {
+    arith_const_stages => "arith",
+    width_const_stages => "width",
+    width_o0_const_stages => "width_O0",
+    bitop_const_stages => "bitop",
+    bitop_o0_const_stages => "bitop_O0",
+    ctrl_const_stages => "ctrl",
+    ctrl_o0_const_stages => "ctrl_O0",
+    concat_const_stages => "concat",
+    params_const_stages => "params",
+}
+
+macro_rules! strict_tests {
+    ($($name:ident => $fix:literal $(, $ign:literal)?),* $(,)?) => {$(
+        #[test]
+        $(#[ignore = $ign])?
+        fn $name() {
+            let fails = run_all($fix, true);
+            assert!(fails.is_empty(), "{}", fails.join("\n"));
+        }
+    )*};
+}
+
+strict_tests! {
+    arith_const_stages_strict => "arith",
+    width_const_stages_strict => "width",
+    width_o0_const_stages_strict => "width_O0",
+    bitop_const_stages_strict => "bitop",
+    bitop_o0_const_stages_strict => "bitop_O0",
+    ctrl_const_stages_strict => "ctrl",
+    ctrl_o0_const_stages_strict => "ctrl_O0",
+    concat_const_stages_strict => "concat",
+    params_const_stages_strict => "params", "carc-ast loader/dumper: BASICDTYPE integer2state prints as kwd=integer (not V3Const; 3 stages)",
 }

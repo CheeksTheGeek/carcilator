@@ -1,0 +1,79 @@
+# dump file -> Verilator call that wrote it (V3Global::dumpCheckGlobalTree)
+Vbitop_001_cells.tree	V3Global.cpp:154 (readFiles; level 9 only)
+Vbitop_002_cellsort.tree	V3LinkLevel.cpp:91 (modSortByLevel)
+Vbitop_003_linkparse.tree	V3LinkParse.cpp:1673
+Vbitop_004_prelinkdot.tree	V3LinkDot.cpp:6792 (linkDotPrimary pre-pass)
+Vbitop_005_prelinkdot-find.tree	V3LinkDot.cpp:6792
+Vbitop_006_prelinkdot-findiface.tree	V3LinkDot.cpp:6792
+Vbitop_007_prelinkdot-param.tree	V3LinkDot.cpp:6792
+Vbitop_008_linkdot.tree	V3LinkDot.cpp:6832/6844 (linkDotPrimary, linkDotScope)
+Vbitop_009_linkresolve.tree	V3LinkResolve.cpp:512
+Vbitop_010_linklvalue.tree	V3LinkLValue.cpp:392
+Vbitop_011_linkjump.tree	V3LinkJump.cpp:665
+Vbitop_012_linkinc.tree	V3LinkInc.cpp:317
+Vbitop_013_param.tree	V3Param.cpp:3988
+Vbitop_014_prelinkdot.tree	V3LinkDot.cpp:6792 (linkDotPrimary pre-pass)
+Vbitop_015_prelinkdot-find.tree	V3LinkDot.cpp:6792
+Vbitop_016_prelinkdot-findiface.tree	V3LinkDot.cpp:6792
+Vbitop_017_prelinkdot-param.tree	V3LinkDot.cpp:6792
+Vbitop_018_linkdotparam.tree	V3LinkDot.cpp:6838
+Vbitop_019_linklvalue.tree	V3LinkLValue.cpp:392
+Vbitop_020_linkwith.tree	V3LinkWith.cpp:148
+Vbitop_021_deadModules.tree	V3Dead.cpp:872 (deadifyModules)
+Vbitop_022_width.tree	V3Width.cpp:11399 (V3Width::width)
+Vbitop_023_widthcommit.tree	V3WidthCommit.cpp:646 (V3WidthCommit::widthCommit)
+Vbitop_024_wraptop.tree	V3LinkLevel.cpp:210 (wrapTop/nonWrapTop)
+Vbitop_025_const.tree	V3Const.cpp:4829/4862/4872 (constifyAll/Live/Lint; many)
+Vbitop_026_assertseqevent.tree	V3Assert.cpp:155 (lowerSequenceEvents)
+Vbitop_027_assertnfa.tree	V3AssertNfa.cpp:3625
+Vbitop_028_assertpre.tree	V3AssertPre.cpp:1920
+Vbitop_029_assert.tree	V3Assert.cpp:1504
+Vbitop_030_const.tree	V3Const.cpp:4829/4862/4872 (constifyAll/Live/Lint; many)
+Vbitop_031_begin.tree	V3Begin.cpp:497 (debeginAll)
+Vbitop_032_tristate.tree	V3Tristate.cpp:2590
+Vbitop_033_lift_expr.tree	V3LiftExpr.cpp:541
+Vbitop_034_unknown.tree	V3Unknown.cpp:564
+Vbitop_035_const.tree	V3Const.cpp:4829/4862/4872 (constifyAll/Live/Lint; many)
+Vbitop_036_deadDtypes.tree	V3Dead.cpp:878
+Vbitop_037_inst.tree	V3Inst.cpp:401
+Vbitop_038_const.tree	V3Const.cpp:4829/4862/4872 (constifyAll/Live/Lint; many)
+Vbitop_039_scope.tree	V3Scope.cpp:433
+Vbitop_040_prelinkdot.tree	V3LinkDot.cpp:6792 (linkDotPrimary pre-pass)
+Vbitop_041_prelinkdot-find.tree	V3LinkDot.cpp:6792
+Vbitop_042_prelinkdot-findiface.tree	V3LinkDot.cpp:6792
+Vbitop_043_prelinkdot-scoped.tree	V3LinkDot.cpp:6792 (after V3Scope)
+Vbitop_044_linkdot.tree	V3LinkDot.cpp:6832/6844 (linkDotPrimary, linkDotScope)
+Vbitop_045_class.tree	V3Class.cpp:291
+Vbitop_046_const.tree	V3Const.cpp:4829/4862/4872 (constifyAll/Live/Lint; many)
+Vbitop_047_deadDtypesScoped.tree	V3Dead.cpp:884
+Vbitop_048_case.tree	V3Case.cpp:1293
+Vbitop_049_task.tree	V3Task.cpp:2580
+Vbitop_050_name.tree	V3Name.cpp:179
+Vbitop_051_unroll.tree	V3Unroll.cpp:641
+Vbitop_052_slice.tree	V3Slice.cpp:322
+Vbitop_053_const.tree	V3Const.cpp:4829/4862/4872 (constifyAll/Live/Lint; many)
+Vbitop_054_active.tree	V3Active.cpp:833
+Vbitop_055_const.tree	V3Const.cpp:4829/4862/4872 (constifyAll/Live/Lint; many)
+Vbitop_056_deadDtypesScoped.tree	V3Dead.cpp:884
+Vbitop_057_const.tree	V3Const.cpp:4829/4862/4872 (constifyAll/Live/Lint; many)
+Vbitop_058_deadAllScoped.tree	V3Dead.cpp:896
+Vbitop_059_delayed.tree	V3Delayed.cpp:1477
+Vbitop_060_activetop.tree	V3ActiveTop.cpp:153
+Vbitop_061_sched.tree	V3Sched.cpp:1048
+Vbitop_062_clock.tree	V3Clock.cpp:112
+Vbitop_063_const.tree	V3Const.cpp:4829/4862/4872 (constifyAll/Live/Lint; many)
+Vbitop_064_deadAllScoped.tree	V3Dead.cpp:896
+Vbitop_065_descope.tree	V3Descope.cpp:317
+Vbitop_066_funcopt.tree	V3FuncOpt.cpp:396
+Vbitop_067_const.tree	V3Const.cpp:4829/4862/4872 (constifyAll/Live/Lint; many)
+Vbitop_068_deadAll.tree	V3Dead.cpp:890
+Vbitop_069_clean.tree	V3Clean.cpp:360
+Vbitop_070_premit.tree	V3Premit.cpp:542
+Vbitop_071_depth.tree	V3Depth.cpp:152
+Vbitop_072_branch.tree	V3Branch.cpp:79
+Vbitop_073_cast.tree	V3Cast.cpp:279
+Vbitop_074_cctors.tree	V3CCtors.cpp:290
+Vbitop_075_common.tree	V3Common.cpp:348
+Vbitop_076_variableorder.tree	V3VariableOrder.cpp:267
+Vbitop_077_cuse.tree	V3CUse.cpp:124
+Vbitop_990_final.tree	Verilator.cpp:758 (always file number 990)

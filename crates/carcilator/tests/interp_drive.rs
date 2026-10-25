@@ -4,7 +4,9 @@ use carc_interp::{BitVec, ExitStatus, Interp, RtOptions};
 use carcilator_rt::context::Context;
 
 fn design(file: &str) -> &'static carc_ir::Design {
-    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv").join(file);
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/sv")
+        .join(file);
     let opts = carc_options::options::Options::parse(&[
         "--interp".to_string(),
         path.display().to_string(),
@@ -28,7 +30,10 @@ fn driver_toggles_clock_and_reads_outputs() {
     let mut it = Interp::new(d, RtOptions::default(), Context::for_test());
     let ports = it.top_ports();
     assert_eq!(
-        ports.iter().map(|p| (p.name.as_str(), p.width)).collect::<Vec<_>>(),
+        ports
+            .iter()
+            .map(|p| (p.name.as_str(), p.width))
+            .collect::<Vec<_>>(),
         [("clk", 1), ("inc", 4), ("count", 8)]
     );
     it.eval().unwrap();

@@ -19,9 +19,9 @@
 use crate::bitvec::BitVec;
 use crate::interp::{Interp, RtOptions};
 use carc_ir::{Design, PortDir as IrDir};
+use carcilator_rt::ContextRef;
 use carcilator_rt::context::Context;
 use carcilator_rt::model::{PortAccess, PortDir, PortInfo, VerilatedModel, mask_to_width};
-use carcilator_rt::ContextRef;
 use std::cell::{Cell, RefCell};
 
 type Installed = (&'static Design, RtOptions, Option<carc_schedule::Schedule>);

@@ -122,9 +122,13 @@ impl DriverMain {
         let step = if timing_loop {
             1
         } else {
-            let init = between(text, "        contextp->timeInc(", " * MAIN_TIME_MULTIPLIER);")?
-                .parse::<u64>()
-                .ok()?;
+            let init = between(
+                text,
+                "        contextp->timeInc(",
+                " * MAIN_TIME_MULTIPLIER);",
+            )?
+            .parse::<u64>()
+            .ok()?;
             init / 10
         };
         let dm = DriverMain {
@@ -248,7 +252,10 @@ impl DriverMain {
                     );
                 }
             }
-            let _ = writeln!(s, "        contextp->timeInc({inc} * MAIN_TIME_MULTIPLIER);");
+            let _ = writeln!(
+                s,
+                "        contextp->timeInc({inc} * MAIN_TIME_MULTIPLIER);"
+            );
         };
         let tr = self.trace.is_some();
         if !self.timing_loop {

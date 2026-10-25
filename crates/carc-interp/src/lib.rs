@@ -5,8 +5,8 @@
 mod agg;
 pub mod bitvec;
 mod display;
-mod drive;
 pub mod dpi;
+mod drive;
 mod interp;
 pub mod model;
 pub mod native;
@@ -17,7 +17,7 @@ mod sys;
 mod value;
 
 pub use bitvec::{Bit, BitVec};
-pub use drive::TopPort;
 pub use dpi::{DpiArg, DpiExports, DpiHost, DpiSig};
+pub use drive::TopPort;
 pub use interp::{ExitStatus, Interp, RtOptions};
 pub use value::{Value, XInitial, coerce, from_const};

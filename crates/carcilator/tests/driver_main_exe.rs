@@ -34,18 +34,39 @@ fn run(tag: &str, text: &str, sv: &str) -> (i32, String, String) {
     let obj = tmp.join("obj");
     std::fs::create_dir_all(&obj).unwrap();
     std::fs::write(tmp.join("main.cpp"), text).unwrap();
-    let sv = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sv").join(sv);
+    let sv = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/sv")
+        .join(sv);
     let bin = env!("CARGO_BIN_EXE_carcilator");
     let b = Command::new(bin)
         .current_dir(&tmp)
-        .args(["--interp", "--exe", "--prefix", "Vt", "-Mdir", "obj", "--top-module", "t"])
+        .args([
+            "--interp",
+            "--exe",
+            "--prefix",
+            "Vt",
+            "-Mdir",
+            "obj",
+            "--top-module",
+            "t",
+        ])
         .arg(&sv)
         .arg("../main.cpp")
         .output()
         .unwrap();
-    assert!(b.status.success(), "build: {}", String::from_utf8_lossy(&b.stderr));
-    assert!(obj.join("Vt.mk").exists(), "stub makefile for the driver's make step");
-    let r = Command::new(obj.join("Vt")).current_dir(&tmp).output().unwrap();
+    assert!(
+        b.status.success(),
+        "build: {}",
+        String::from_utf8_lossy(&b.stderr)
+    );
+    assert!(
+        obj.join("Vt.mk").exists(),
+        "stub makefile for the driver's make step"
+    );
+    let r = Command::new(obj.join("Vt"))
+        .current_dir(&tmp)
+        .output()
+        .unwrap();
     let out = (
         r.status.code().unwrap_or(-1),
         String::from_utf8_lossy(&r.stdout).into_owned(),

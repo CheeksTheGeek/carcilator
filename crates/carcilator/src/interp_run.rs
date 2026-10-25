@@ -216,7 +216,9 @@ fn ported_tb(opts: &Options) -> Option<String> {
         return None;
     };
     let stem = Path::new(cpp).file_stem()?.to_str()?;
-    test_regress_rs::PORTED.contains(&stem).then(|| stem.to_owned())
+    test_regress_rs::PORTED
+        .contains(&stem)
+        .then(|| stem.to_owned())
 }
 
 /// Run the Rust port `stem` of a hand-written C++ testbench against `d`.
@@ -225,7 +227,11 @@ fn run_tb(d: &carc_ir::Design, plusargs: &[String], copts: &Options, stem: &str)
     let sched = want_sched(copts);
     let rt = RtOptions {
         x_initial: XInitial::Zero,
-        plusargs: plusargs.iter().filter(|a| a.starts_with('+')).cloned().collect(),
+        plusargs: plusargs
+            .iter()
+            .filter(|a| a.starts_with('+'))
+            .cloned()
+            .collect(),
         wake_verilator_order: true,
         ..RtOptions::default()
     };

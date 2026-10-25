@@ -130,13 +130,13 @@ impl GlibcRandom {
         }
         let mut g = GlibcRandom { r, k: 34 };
         for _ in 0..310 {
-            g.next();
+            g.random();
         }
         g
     }
 
     /// `random()`.
-    pub fn next(&mut self) -> u32 {
+    pub fn random(&mut self) -> u32 {
         let v = self.r[self.k - 31].wrapping_add(self.r[self.k - 3]);
         self.r.push(v);
         self.k += 1;

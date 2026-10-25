@@ -8,8 +8,11 @@ use carcilator_rt::{ContextRef, PortAccess, VerilatedModel};
 include!("shared/dut_tb.rs");
 
 fn compile(path: std::path::PathBuf) -> &'static carc_ir::Design {
-    let opts = carc_options::options::Options::parse(&["--interp".to_string(), path.display().to_string()])
-        .expect("options");
+    let opts = carc_options::options::Options::parse(&[
+        "--interp".to_string(),
+        path.display().to_string(),
+    ])
+    .expect("options");
     let mut diag = carc_util::Diag::new_buffered();
     let sd = carc_front::compile(&opts, &mut diag).expect("slang design");
     assert_eq!(diag.error_count(), 0, "{}", diag.take_output());

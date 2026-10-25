@@ -40,10 +40,10 @@ pub fn run<M: Dut>(env: &Env) -> i32 {
     let mut rnd = GlibcRandom::new();
     for _ in 0..100 {
         // C++ argument evaluation order is unspecified; GCC evaluates right to left.
-        let rslot = (rnd.next() % 3) as usize;
-        let val = rnd.next() % 2;
-        let bit = rnd.next() % 2;
-        let slot = (rnd.next() % 3) as usize;
+        let rslot = (rnd.random() % 3) as usize;
+        let val = rnd.random() % 2;
+        let bit = rnd.random() % 2;
+        let slot = (rnd.random() % 3) as usize;
         if let Err(rc) = step(&mut sim, slot, bit, val, rslot) {
             return rc;
         }

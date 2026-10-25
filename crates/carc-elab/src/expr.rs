@@ -91,6 +91,9 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     /// `==?`, `inside` item; `V3Unknown.cpp:191-199` skips these constants) instead of being
     /// resolved to a two-state value.
     pub wild: bool,
+    /// The `wild` request that the expression being lowered was entered with, for the arms of
+    /// `?:` and the selects below it.
+    cur_wild: bool,
     /// Lowering the right-hand side of a net driver in a design with tri-state nets
     /// (`Mode::nets4`): expression types stay four-state so a `z` reaches the net resolution.
     pub expr4: bool,
@@ -119,6 +122,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             func_sym: None,
             terminated: false,
             wild: false,
+            cur_wild: false,
             expr4: false,
             net_delay: None,
             this: None,
@@ -685,7 +689,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.unsup(e.source_range(), "expression without a type");
             return self.poison_bit();
         };
-        let lowered = if self.expr4 {
+        let wild = std::mem::take(&mut self.wild);
+        self.cur_wild = wild;
+        // A wildcard operand that can produce X on its own (an arm of `?:` holding an X/Z
+        // literal, an out-of-range select) stays four-state (V3Unknown.cpp:190-196 keeps X in
+        // case items; the X of an out-of-range select is V3Unknown.cpp:417-435).
+        let keep4 = wild && matches!(e.kind(), EK::ConditionalOp | EK::ElementSelect | EK::RangeSelect);
+        let lowered = if self.expr4 || keep4 {
             lower_type(self.b.types(), &t, true, self.cx.classes)
         } else {
             self.lty(&t)
@@ -697,7 +707,6 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 return self.poison_bit();
             }
         };
-        let wild = std::mem::take(&mut self.wild);
         if let Some(cv) = e.constant_value()
             && let Some(c) = const_of(&cv, &t)
         {
@@ -785,6 +794,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     self.unsup(sp, "pattern or multi-condition ?:");
                     return self.poison(ty);
                 }
+                let wild = self.cur_wild;
                 let c = self.expr(conds[0].expr());
                 let c = self.cond_bit(c);
                 let (Some(a), Some(b)) = (e.true_value(), e.false_value()) else {
@@ -793,7 +803,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 if !self.is_bits(ty) {
                     return self.cond_aggregate(c, a, b, ty, sp);
                 }
+                // The arms of a wildcard `?:` are wildcard operands themselves.
+                self.wild = wild;
                 let a = self.expr(a);
+                self.wild = wild;
                 let b = self.expr(b);
                 self.set_loc(sp);
                 let a = self.fit(a, ty);
@@ -1098,11 +1111,21 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         bt: &Type<'d>,
         ty: TypeId,
     ) -> ValueId {
-        let v = self.expr(base);
+        let wild = self.cur_wild;
+        let mut v = self.expr(base);
         let Some((lsb, w)) = self.select_geometry(e, bt) else {
             return self.poison(ty);
         };
         self.set_loc(e.source_range());
+        if wild
+            && !self.cx.mode.four_state
+            && let Some(i) = self.bi(v)
+            && !i.four_state
+        {
+            // A case item reads an out-of-range select as X, not as the `--x-assign` value
+            // (V3Unknown.cpp:417-435 builds the X after the item is exempt from conversion).
+            v = self.b.cast(v, i.signed, true);
+        }
         self.b.extract(v, lsb, w)
     }
 

@@ -394,6 +394,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             Some(UniquePriorityCheck::Priority) => UniqPrio::Priority,
             _ => UniqPrio::None,
         };
+        // LRM 12.5.3: a `default` item makes "no item matched" legal, so nothing is reported.
+        let check = if s.default_case().is_some() {
+            UniqPrio::None
+        } else {
+            check
+        };
         let subj = self.peel_widening(subj);
         let sv = self.expr(subj);
         if self.bi(sv).is_none() {

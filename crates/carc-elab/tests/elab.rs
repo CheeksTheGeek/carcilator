@@ -118,6 +118,17 @@ fn golden_xstate_two_state() {
 }
 
 #[test]
+fn golden_case_item_unknown() {
+    let d = elab_ok("case_item_unknown");
+    let (st, out) = run("case_item_unknown", &d);
+    assert!(
+        matches!(st, ExitStatus::Finish | ExitStatus::Quiescent),
+        "{st:?}"
+    );
+    assert_eq!(out, read_golden("case_item_unknown.out"));
+}
+
+#[test]
 fn tristate_single_driver() {
     let d = elab_ok("tristate_single_driver");
     let (st, out) = run("tristate_single_driver", &d);

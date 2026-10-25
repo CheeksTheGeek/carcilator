@@ -106,8 +106,10 @@
 
 - Recursive static subroutines that cannot suspend get per-call argument storage (Verilator
   behaviour; the LRM's static storage would share arguments between recursion levels).
-- Two-state default: a conditional (`?:`) case item containing `x`/`z` bits loses them
-  (t_case_cond_item regressed; Verilator expands conditional case items).
+- Two-state default: case items keep X/Z through `?:` arms and out-of-range selects
+  (fixed, t_case_cond_item; fixture `case_item_unknown`). Still not emulated: Verilator turns
+  a procedural variable assigned a Z literal into a lagging tristate (`u = en & out` one settle
+  later); we assign the resolved constant at once.
 - `disable` of a named block that forks, or of another thread's block/task, is unsupported
   (the interpreter's `Disable(ForkChildren)` has no successor block and hangs).
 - Classes: `super.f()` is recognised by heuristic (no explicit receiver, called from a class other

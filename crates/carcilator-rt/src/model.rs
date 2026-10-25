@@ -165,7 +165,20 @@ impl ContextRef {
     pub fn stats_print_summary(&self) {
         self.0.borrow_mut().stats_print_summary();
     }
-    /// `Verilated::runFlushCallbacks()`.
+    /// `selfTestClearMagic()`: the context then looks deleted to new models.
+    pub fn self_test_clear_magic(&self) {
+        self.with(Context::self_test_clear_magic);
+    }
+
+    /// `VerilatedContext::checkMagic` then the add-model time check, as a model constructor does.
+    pub fn check_new_model(&self, hier_name: &str) {
+        self.with(|c| {
+            c.check_magic();
+            c.check_add_model(hier_name);
+        });
+    }
+
+    /// Flush the output.
     pub fn flush(&self) {
         self.0.borrow_mut().flush();
     }

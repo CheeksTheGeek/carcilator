@@ -123,6 +123,7 @@ pub struct Context {
     pub trace_ever_on: bool,
     pub(crate) files: crate::fileio::FileTable,
     pub(crate) args_loaded: bool,
+    pub(crate) magic_cleared: bool,
     pub(crate) rand_seed: i32,
     pub(crate) rng: VlRng,
     pub(crate) rng_valid: bool,
@@ -161,6 +162,7 @@ impl Context {
             trace_ever_on: false,
             files: crate::fileio::FileTable::new(),
             args_loaded: false,
+            magic_cleared: false,
             rand_seed: 1,
             rng: VlRng::new(0),
             rng_valid: false,
@@ -402,6 +404,36 @@ impl Context {
             FatalAction::Exit => std::process::exit(1),
             FatalAction::Panic => panic!("{printed}"),
         }
+    }
+
+    /// `selfTestClearMagic`: make this context look deleted to [`Self::check_magic`].
+    pub fn self_test_clear_magic(&mut self) {
+        self.magic_cleared = true;
+    }
+
+    /// `VerilatedContext::checkMagic`: a model may not be created in a deleted context.
+    pub fn check_magic(&mut self) {
+        if self.magic_cleared {
+            self.fatal(
+                FileLine::new("", 0),
+                "Attempt to create model using a bad/deleted VerilatedContext pointer",
+            );
+        }
+    }
+
+    /// `VerilatedContext::addModel`'s time check: models are added at time zero only.
+    pub fn check_add_model(&mut self, hier_name: &str) {
+        if self.time != 0 {
+            let msg = format!(
+                "Adding model '{hier_name}' when time is non-zero. ... Suggest check time(), or for restarting model use a new VerilatedContext"
+            );
+            self.fatal(FileLine::new("", 0), &msg);
+        }
+    }
+
+    /// Whether [`Self::command_args`] has been called.
+    pub fn args_loaded(&self) -> bool {
+        self.args_loaded
     }
 
     // ----- +verilator+ runtime arguments ------------------------------------------------

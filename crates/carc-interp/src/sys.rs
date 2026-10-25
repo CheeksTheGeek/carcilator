@@ -370,6 +370,7 @@ impl<'d> Interp<'d> {
                 Value::Bits(BitVec::from_i64(out_w.max(1), n))
             }
             SysFn::TestPlusargs => {
+                self.ctx.arg_plus_match("\u{1}"); // the one-time "commandArgs missing" fatal
                 let s =
                     String::from_utf8_lossy(&fr.vals[ids[0].index()].string_bytes()).into_owned();
                 let hit = self
@@ -380,6 +381,7 @@ impl<'d> Interp<'d> {
                 Value::bit(bit_of(hit))
             }
             SysFn::ValuePlusargs { fmt } => {
+                self.ctx.arg_plus_match("\u{1}");
                 let (name, conv) = fmt.split_once('%').unwrap_or((fmt.as_str(), "d"));
                 let conv = conv.chars().next().unwrap_or('d');
                 let found = self.opts.plusargs.iter().find_map(|a| {

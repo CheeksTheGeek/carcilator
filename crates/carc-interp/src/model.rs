@@ -90,6 +90,7 @@ impl InterpModel {
         d: &'static Design,
         mut opts: RtOptions,
     ) -> InterpModel {
+        ctx.check_new_model(name);
         opts.top_name = Some(name.to_owned());
         let mut it = Interp::new(d, opts, Context::new());
         if let Some(h) = DPI_FACTORY.with(|f| f.borrow().as_ref().map(|f| f(ctx))) {

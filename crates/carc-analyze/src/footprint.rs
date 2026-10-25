@@ -1,0 +1,963 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! What a body touches: place footprints, function summaries and per-body read/write sets.
+//!
+//! A place is mapped to bit intervals of its root slot (the longest static prefix, LRM 11.5.3):
+//! constant selects narrow the interval exactly; a non-constant select keeps the interval of the
+//! prefix before it and marks the access inexact.
+
+use crate::access::{Access, AccessBuf, AccessSet, SlotId};
+use crate::layout::Layout;
+use crate::slots::{Ctx, SlotTable};
+use carc_ir::*;
+use std::collections::HashMap;
+
+/// Everything a scan needs to know about the surrounding design.
+#[derive(Clone, Copy)]
+pub struct Env<'a> {
+    /// The design.
+    pub d: &'a Design,
+    /// The Definition under analysis.
+    pub def: DefId,
+    /// Type sizes.
+    pub layout: &'a Layout,
+    /// The Definition's slots.
+    pub slots: &'a SlotTable,
+}
+
+/// Key of a function or task body: where it lives and which one.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct FKey(pub Ctx, pub FuncId);
+
+impl<'a> Env<'a> {
+    pub(crate) fn func(&self, k: FKey) -> Option<(&'a Func, &'a Body)> {
+        match k.0 {
+            Ctx::Def => {
+                let def = &self.d.defs[self.def];
+                let f = def.funcs.get(k.1)?;
+                Some((f, def.bodies.get(f.body)?))
+            }
+            Ctx::Pkg(p) => {
+                let pk = self.d.packages.get(p)?;
+                let f = pk.funcs.get(k.1)?;
+                Some((f, pk.bodies.get(f.body)?))
+            }
+        }
+    }
+}
+
+/// Behavioural facts about a body.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct Flags {
+    /// Can suspend (`#`, `@`, `wait`, blocking fork).
+    pub suspends: bool,
+    /// Does something other than update storage (`$display`, `$finish`, files, DPI, `new`).
+    pub side_effects: bool,
+    /// Calls code the analysis cannot see into (hierarchical or class-method calls).
+    pub opaque_calls: bool,
+    /// Calls a DPI import.
+    pub dpi: bool,
+    /// Uses `force`, `release` or procedural continuous assignment.
+    pub forces: bool,
+    /// Contains `fork`.
+    pub forks: bool,
+    /// Calls `$finish`/`$stop` or fatal severity.
+    pub finishes: bool,
+}
+
+impl Flags {
+    fn merge(&mut self, o: Flags) {
+        self.suspends |= o.suspends;
+        self.side_effects |= o.side_effects;
+        self.opaque_calls |= o.opaque_calls;
+        self.dpi |= o.dpi;
+        self.forces |= o.forces;
+        self.forks |= o.forks;
+        self.finishes |= o.finishes;
+    }
+}
+
+/// One edge/level term of an event control, resolved to storage.
+#[derive(Clone, Debug)]
+pub struct Watch {
+    /// Edge kind.
+    pub edge: Edge,
+    /// The watched bits (the place's footprint).
+    pub acc: AccessSet,
+    /// Reads of the `iff` guard.
+    pub iff_reads: AccessSet,
+}
+
+/// Accumulated result of scanning a body.
+#[derive(Clone, Default, Debug)]
+pub struct Footprint {
+    /// Direct reads, including by-reference call arguments (not callee internals).
+    pub reads_direct: AccessSet,
+    /// Direct reads excluding those that only feed timing controls.
+    pub reads_trig: AccessSet,
+    /// Reads inside called functions (transitively).
+    pub reads_fn: AccessSet,
+    /// Reads inside called tasks (transitively).
+    pub reads_task: AccessSet,
+    /// Blocking writes (direct and in callees).
+    pub writes_b: AccessSet,
+    /// Non-blocking writes (direct and in callees).
+    pub writes_n: AccessSet,
+    /// Writes by `force`, `release`, `assign`, `deassign`.
+    pub forced: AccessSet,
+    /// Writes performed inside called functions and tasks.
+    pub writes_callee: AccessSet,
+    /// Event controls met while scanning, in program order.
+    pub watches: Vec<Watch>,
+    /// Behavioural facts.
+    pub flags: Flags,
+    /// Number of IR values, a cost proxy.
+    pub cost: u32,
+    /// Resolved callees (key, is a function rather than a task).
+    pub calls: Vec<(FKey, bool)>,
+}
+
+impl Footprint {
+    /// All reads including callee internals.
+    pub fn reads_all(&self) -> AccessSet {
+        self.reads_direct
+            .union(&self.reads_fn)
+            .union(&self.reads_task)
+    }
+    /// All procedural writes (blocking and non-blocking, not force).
+    pub fn writes_all(&self) -> AccessSet {
+        self.writes_b.union(&self.writes_n)
+    }
+}
+
+/// Transitive footprint of a function or task.
+#[derive(Clone, Debug, Default)]
+pub struct FuncSummary {
+    /// Is a function (as opposed to a task).
+    pub is_function: bool,
+    /// Everything read, transitively.
+    pub reads: AccessSet,
+    /// Blocking writes, transitively.
+    pub writes_b: AccessSet,
+    /// Non-blocking writes, transitively.
+    pub writes_n: AccessSet,
+    /// Flags, transitively.
+    pub flags: Flags,
+    /// Direction of each parameter.
+    pub dirs: Vec<ArgDir>,
+}
+
+/// Summaries of every function reachable from the Definition's bodies.
+#[derive(Clone, Debug, Default)]
+pub struct Summaries {
+    /// By key.
+    pub map: HashMap<FKey, FuncSummary>,
+}
+
+/// Visit every place mentioned by a body (ops and event terms).
+pub fn for_each_place(body: &Body, f: &mut impl FnMut(&Place)) {
+    for v in body.values.iter() {
+        match &v.op {
+            Op::Read(p) | Op::Trigger(p) | Op::NbTrigger(p) | Op::Triggered(p) => f(p),
+            Op::Write { place, .. } => f(place),
+            Op::Agg { target, .. } => f(target),
+            Op::Call { args, .. } | Op::SysCall(_, args) | Op::DpiCall { args, .. } => {
+                for a in args {
+                    if let Arg::Place(p) = a {
+                        f(p);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    for b in body.blocks.iter() {
+        if let Terminator::Wait { event, .. } = &b.term {
+            for t in &event.terms {
+                f(&t.place);
+            }
+        }
+    }
+}
+
+/// Callees of a body that the analysis can follow (`ctx` says where `Callee::Func` lives).
+pub fn callees(env: Env<'_>, body: &Body, ctx: Ctx, out: &mut Vec<(FKey, bool)>) {
+    for v in body.values.iter() {
+        if let Op::Call { callee, .. } = &v.op {
+            let key = match callee {
+                Callee::Func(f) => FKey(ctx, *f),
+                Callee::Pkg(p, f) => FKey(Ctx::Pkg(*p), *f),
+                _ => continue,
+            };
+            let is_fn = env
+                .func(key)
+                .is_some_and(|(f, _)| f.kind == FuncKind::Function);
+            out.push((key, is_fn));
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Loc {
+    slot: SlotId,
+    lo: u64,
+    size: u64,
+    ty: LTy,
+    exact: bool,
+}
+
+#[derive(Clone, Copy)]
+enum LTy {
+    /// A typed object.
+    Ty(TypeId),
+    /// A raw run of bits (a slice or a bit of a packed vector).
+    Raw,
+    /// Selects cannot narrow further.
+    Opaque,
+}
+
+struct Scan<'a> {
+    env: Env<'a>,
+    ctx: Ctx,
+    body: &'a Body,
+}
+
+impl<'a> Scan<'a> {
+    fn cval(&self, v: ValueId, depth: u8) -> Option<i64> {
+        if depth > 12 {
+            return None;
+        }
+        let vd = self.body.values.get(v)?;
+        let fit = |x: i64, w: u32, signed: bool| -> i64 {
+            if w >= 64 {
+                x
+            } else if signed {
+                let sh = 64 - w;
+                (x << sh) >> sh
+            } else {
+                x & ((1i64 << w) - 1)
+            }
+        };
+        let width_of = |v: ValueId| {
+            self.body
+                .values
+                .get(v)
+                .and_then(|x| self.env.d.types.bits_info(x.ty))
+        };
+        match &vd.op {
+            Op::Const(Const::Bits(c)) => {
+                if c.has_unknown() || c.width > 64 {
+                    return None;
+                }
+                Some(fit(c.low_u64() as i64, c.width, c.signed))
+            }
+            Op::Read(Place::Var(p)) if self.ctx == Ctx::Def => {
+                match &self.env.d.defs[self.env.def].vars.get(*p)?.kind {
+                    VarKind::Param {
+                        value: Const::Bits(c),
+                    } if !c.has_unknown() && c.width <= 64 => {
+                        Some(fit(c.low_u64() as i64, c.width, c.signed))
+                    }
+                    _ => None,
+                }
+            }
+            Op::ZExt(a) => {
+                let x = self.cval(*a, depth + 1)?;
+                let w = width_of(*a)?.width;
+                Some(fit(x, w, false))
+            }
+            Op::SExt(a) => {
+                let x = self.cval(*a, depth + 1)?;
+                let w = width_of(*a)?.width;
+                Some(fit(x, w, true))
+            }
+            Op::Trunc(a) => {
+                let x = self.cval(*a, depth + 1)?;
+                let t = width_of(v)?;
+                Some(fit(x, t.width, t.signed))
+            }
+            Op::Cast(a) => {
+                let x = self.cval(*a, depth + 1)?;
+                let t = width_of(v)?;
+                Some(fit(x, t.width, t.signed))
+            }
+            Op::Bin(op, a, b) => {
+                let (x, y) = (self.cval(*a, depth + 1)?, self.cval(*b, depth + 1)?);
+                let r = match op {
+                    BinOp::Add => x.checked_add(y)?,
+                    BinOp::Sub => x.checked_sub(y)?,
+                    BinOp::Mul => x.checked_mul(y)?,
+                    _ => return None,
+                };
+                let t = width_of(v)?;
+                Some(fit(r, t.width, t.signed))
+            }
+            _ => None,
+        }
+    }
+
+    fn base_locs(&self, p: &Place, out: &mut Vec<Loc>) {
+        match p {
+            Place::Local(_) => {}
+            Place::Concat(parts) => {
+                for q in parts {
+                    self.locs(q, out);
+                }
+            }
+            root => {
+                let Some(slot) = self.env.slots.root_slot(self.ctx, root) else {
+                    return;
+                };
+                let info = &self.env.slots.slots[slot];
+                if info.constant {
+                    return;
+                }
+                let ty = match root {
+                    Place::Var(v) => match self.ctx {
+                        Ctx::Def => self.env.d.defs[self.env.def].vars.get(*v).map(|x| x.ty),
+                        Ctx::Pkg(pk) => self
+                            .env
+                            .d
+                            .packages
+                            .get(pk)
+                            .and_then(|x| x.vars.get(*v))
+                            .map(|x| x.ty),
+                    },
+                    Place::Pkg(pk, v) => self
+                        .env
+                        .d
+                        .packages
+                        .get(*pk)
+                        .and_then(|x| x.vars.get(*v))
+                        .map(|x| x.ty),
+                    Place::Hier(..) => match &info.kind {
+                        crate::slots::SlotKind::Hier {
+                            inst: Some(i), var, ..
+                        } => self
+                            .env
+                            .d
+                            .defs
+                            .get(self.env.d.insts[*i].def)
+                            .and_then(|df| df.vars.get(*var))
+                            .map(|x| x.ty),
+                        crate::slots::SlotKind::Var(v) => {
+                            self.env.d.defs[self.env.def].vars.get(*v).map(|x| x.ty)
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                out.push(Loc {
+                    slot,
+                    lo: 0,
+                    size: info.bits,
+                    ty: ty.map_or(LTy::Opaque, LTy::Ty),
+                    exact: !matches!(root, Place::ClassField(..)),
+                });
+            }
+        }
+    }
+
+    fn hull(l: Loc) -> Loc {
+        Loc {
+            ty: LTy::Opaque,
+            exact: false,
+            ..l
+        }
+    }
+
+    fn locs(&self, p: &Place, out: &mut Vec<Loc>) {
+        match p {
+            Place::Index(b, i) => {
+                let mut base = Vec::new();
+                self.locs(b, &mut base);
+                let c = self.cval(*i, 0);
+                for l in base {
+                    if let Some(n) = self.index(l, c) {
+                        out.push(n);
+                    }
+                }
+            }
+            Place::Slice(b, lsb, w, _) => {
+                let mut base = Vec::new();
+                self.locs(b, &mut base);
+                let c = self.cval(*lsb, 0);
+                for l in base {
+                    if !l.exact || !matches!(l.ty, LTy::Ty(_) | LTy::Raw) {
+                        out.push(l);
+                        continue;
+                    }
+                    match c {
+                        Some(c) if c >= 0 => {
+                            let lo = l.lo + c as u64;
+                            let hi = (lo + u64::from(*w)).min(l.lo + l.size);
+                            if lo < hi {
+                                out.push(Loc {
+                                    lo,
+                                    size: hi - lo,
+                                    ty: LTy::Raw,
+                                    ..l
+                                });
+                            }
+                        }
+                        Some(_) => {}
+                        None => out.push(Self::hull(l)),
+                    }
+                }
+            }
+            Place::Field(b, idx) => {
+                let mut base = Vec::new();
+                self.locs(b, &mut base);
+                for l in base {
+                    out.push(self.field(l, *idx));
+                }
+            }
+            other => self.base_locs(other, out),
+        }
+    }
+
+    fn index(&self, l: Loc, c: Option<i64>) -> Option<Loc> {
+        let types = &self.env.d.types;
+        let lay = self.env.layout;
+        let LTy::Ty(t) = l.ty else {
+            return match (l.ty, c) {
+                (LTy::Raw, Some(i)) if l.exact => (i >= 0 && (i as u64) < l.size).then(|| Loc {
+                    lo: l.lo + i as u64,
+                    size: 1,
+                    ..l
+                }),
+                (LTy::Raw, None) => Some(Self::hull(l)),
+                _ => Some(Self::hull(l)),
+            };
+        };
+        if !l.exact {
+            return Some(l);
+        }
+        match types.get(t) {
+            Type::Unpacked { elem, range } => {
+                let es = lay.bits(*elem);
+                match c {
+                    Some(i) => {
+                        let pos = range.position(i)?;
+                        Some(Loc {
+                            lo: l.lo + u64::from(pos) * es,
+                            size: es,
+                            ty: LTy::Ty(*elem),
+                            ..l
+                        })
+                    }
+                    None => Some(Self::hull(l)),
+                }
+            }
+            Type::Bits {
+                view: Some(PackedView::Array { range, elem }),
+                ..
+            } => {
+                let es = lay.bits(*elem);
+                match c {
+                    Some(i) => {
+                        let off = range.offset(i)?;
+                        Some(Loc {
+                            lo: l.lo + u64::from(off) * es,
+                            size: es,
+                            ty: LTy::Ty(*elem),
+                            ..l
+                        })
+                    }
+                    None => Some(Self::hull(l)),
+                }
+            }
+            Type::Bits { .. } | Type::Enum { .. } => match c {
+                Some(i) => (i >= 0 && (i as u64) < l.size).then(|| Loc {
+                    lo: l.lo + i as u64,
+                    size: 1,
+                    ty: LTy::Raw,
+                    ..l
+                }),
+                None => Some(Self::hull(l)),
+            },
+            _ => Some(Self::hull(l)),
+        }
+    }
+
+    fn field(&self, l: Loc, idx: u32) -> Loc {
+        let types = &self.env.d.types;
+        let LTy::Ty(t) = l.ty else {
+            return Self::hull(l);
+        };
+        if !l.exact {
+            return l;
+        }
+        match types.get(t) {
+            Type::Struct { .. } | Type::Union { .. } => {
+                match self.env.layout.field_offset(types, t, idx) {
+                    Some((off, ft)) => Loc {
+                        lo: l.lo + off,
+                        size: self.env.layout.bits(ft),
+                        ty: LTy::Ty(ft),
+                        ..l
+                    },
+                    None => Self::hull(l),
+                }
+            }
+            Type::Bits {
+                view: Some(PackedView::Struct(fs) | PackedView::Union(fs)),
+                ..
+            } => match fs.get(idx as usize) {
+                Some(f) => Loc {
+                    lo: l.lo + u64::from(f.lsb),
+                    size: self.env.layout.bits(f.ty),
+                    ty: LTy::Ty(f.ty),
+                    ..l
+                },
+                None => Self::hull(l),
+            },
+            _ => Self::hull(l),
+        }
+    }
+
+    fn place_into(&self, p: &Place, buf: &mut AccessBuf) {
+        let mut v = Vec::new();
+        self.locs(p, &mut v);
+        for l in v {
+            buf.push(Access {
+                slot: l.slot,
+                lo: l.lo,
+                hi: l.lo + l.size,
+                exact: l.exact,
+            });
+        }
+    }
+
+    fn place_set(&self, p: &Place) -> AccessSet {
+        let mut b = AccessBuf::default();
+        self.place_into(p, &mut b);
+        b.finish()
+    }
+}
+
+#[derive(Default)]
+struct Bufs {
+    reads_direct: AccessBuf,
+    reads_trig: AccessBuf,
+    reads_fn: AccessBuf,
+    reads_task: AccessBuf,
+    writes_b: AccessBuf,
+    writes_n: AccessBuf,
+    forced: AccessBuf,
+    writes_callee: AccessBuf,
+}
+
+fn pure_sysfn(f: &SysFn) -> bool {
+    matches!(
+        f,
+        SysFn::SFormatF { .. }
+            | SysFn::Time
+            | SysFn::STime
+            | SysFn::RealTime
+            | SysFn::Clog2
+            | SysFn::CountOnes
+            | SysFn::OneHot
+            | SysFn::OneHot0
+            | SysFn::IsUnknown
+            | SysFn::TestPlusargs
+    )
+}
+
+fn timing_needed(body: &Body) -> Vec<bool> {
+    let n = body.values.len();
+    let mut need = vec![false; n];
+    let mut work: Vec<ValueId> = Vec::new();
+    let mark = |v: ValueId, need: &mut Vec<bool>, work: &mut Vec<ValueId>| {
+        if !need[v.index()] {
+            need[v.index()] = true;
+            work.push(v);
+        }
+    };
+    for (id, vd) in body.values.iter_enumerated() {
+        if vd.op.has_effect() {
+            mark(id, &mut need, &mut work);
+        }
+    }
+    for b in body.blocks.iter() {
+        match &b.term {
+            Terminator::Delay { .. } | Terminator::Wait { .. } => {}
+            t => t.operands(&mut |v| mark(v, &mut need, &mut work)),
+        }
+    }
+    while let Some(v) = work.pop() {
+        body.values[v]
+            .op
+            .operands(&mut |o| mark(o, &mut need, &mut work));
+    }
+    need
+}
+
+/// Scan `body` and accumulate its footprint. `sums` resolves callee summaries (pass an empty one
+/// while computing the summaries themselves).
+pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footprint {
+    let sc = Scan { env, ctx, body };
+    let mut bufs = Bufs::default();
+    let mut fp = Footprint {
+        cost: body.values.len() as u32,
+        ..Default::default()
+    };
+    fp.flags.suspends = body.may_suspend();
+    let timing = body
+        .blocks
+        .iter()
+        .any(|b| matches!(b.term, Terminator::Delay { .. } | Terminator::Wait { .. }));
+    let need = if timing {
+        timing_needed(body)
+    } else {
+        Vec::new()
+    };
+
+    for (id, vd) in body.values.iter_enumerated() {
+        match &vd.op {
+            Op::Read(p) => {
+                let mut tmp = AccessBuf::default();
+                sc.place_into(p, &mut tmp);
+                let set = tmp.finish();
+                bufs.reads_direct.extend_set(&set);
+                if !timing || need[id.index()] {
+                    bufs.reads_trig.extend_set(&set);
+                }
+            }
+            Op::Write { place, kind, .. } => match kind {
+                WriteKind::Blocking => sc.place_into(place, &mut bufs.writes_b),
+                WriteKind::NonBlocking { .. } => sc.place_into(place, &mut bufs.writes_n),
+                _ => {
+                    fp.flags.forces = true;
+                    sc.place_into(place, &mut bufs.forced);
+                }
+            },
+            Op::Agg { op, target, .. } => {
+                let mutator = !matches!(
+                    op,
+                    AggOp::Size
+                        | AggOp::Exists
+                        | AggOp::FirstKey
+                        | AggOp::LastKey
+                        | AggOp::NextKey
+                        | AggOp::PrevKey
+                );
+                sc.place_into(target, &mut bufs.reads_direct);
+                sc.place_into(target, &mut bufs.reads_trig);
+                if mutator {
+                    sc.place_into(target, &mut bufs.writes_b);
+                }
+            }
+            Op::Trigger(p) | Op::NbTrigger(p) => {
+                let nb = matches!(vd.op, Op::NbTrigger(_));
+                sc.place_into(
+                    p,
+                    if nb {
+                        &mut bufs.writes_n
+                    } else {
+                        &mut bufs.writes_b
+                    },
+                );
+            }
+            Op::Triggered(p) => {
+                sc.place_into(p, &mut bufs.reads_direct);
+                sc.place_into(p, &mut bufs.reads_trig);
+            }
+            Op::Dpi(..) => {
+                fp.flags.dpi = true;
+                fp.flags.side_effects = true;
+            }
+            Op::DpiCall { args, .. } => {
+                // C code may touch anything through exports: opaque. The by-pointer arguments
+                // are conservatively both read and written.
+                fp.flags.dpi = true;
+                fp.flags.side_effects = true;
+                fp.flags.opaque_calls = true;
+                for a in args {
+                    if let Arg::Place(p) = a {
+                        sc.place_into(p, &mut bufs.writes_b);
+                        sc.place_into(p, &mut bufs.reads_direct);
+                        sc.place_into(p, &mut bufs.reads_trig);
+                    }
+                }
+            }
+            Op::New { .. } => fp.flags.side_effects = true,
+            Op::SysCall(f, args) => {
+                if !pure_sysfn(f) {
+                    fp.flags.side_effects = true;
+                }
+                if matches!(
+                    f,
+                    SysFn::Finish { .. }
+                        | SysFn::Stop { .. }
+                        | SysFn::Severity {
+                            sev: Severity::Fatal,
+                            ..
+                        }
+                ) {
+                    fp.flags.finishes = true;
+                }
+                for a in args {
+                    if let Arg::Place(p) = a {
+                        match f {
+                            SysFn::ReadMem { .. } | SysFn::ValuePlusargs { .. } => {
+                                sc.place_into(p, &mut bufs.writes_b)
+                            }
+                            SysFn::Random | SysFn::Urandom => {
+                                sc.place_into(p, &mut bufs.writes_b);
+                                sc.place_into(p, &mut bufs.reads_direct);
+                                sc.place_into(p, &mut bufs.reads_trig);
+                            }
+                            _ => {
+                                sc.place_into(p, &mut bufs.reads_direct);
+                                sc.place_into(p, &mut bufs.reads_trig);
+                            }
+                        }
+                    }
+                }
+            }
+            Op::Call { callee, args } => {
+                let key = match callee {
+                    Callee::Func(f) => Some(FKey(ctx, *f)),
+                    Callee::Pkg(p, f) => Some(FKey(Ctx::Pkg(*p), *f)),
+                    _ => None,
+                };
+                let sum = key.and_then(|k| sums.map.get(&k));
+                if key.is_none() {
+                    fp.flags.opaque_calls = true;
+                    fp.flags.side_effects = true;
+                }
+                if let Some(k) = key {
+                    let is_fn = sum.map_or_else(
+                        || {
+                            env.func(k)
+                                .is_some_and(|(f, _)| f.kind == FuncKind::Function)
+                        },
+                        |s| s.is_function,
+                    );
+                    fp.calls.push((k, is_fn));
+                    if let Some(s) = sum {
+                        if is_fn {
+                            bufs.reads_fn.extend_set(&s.reads);
+                        } else {
+                            bufs.reads_task.extend_set(&s.reads);
+                        }
+                        bufs.writes_b.extend_set(&s.writes_b);
+                        bufs.writes_n.extend_set(&s.writes_n);
+                        bufs.writes_callee.extend_set(&s.writes_b);
+                        bufs.writes_callee.extend_set(&s.writes_n);
+                        fp.flags.merge(s.flags);
+                    }
+                }
+                for (i, a) in args.iter().enumerate() {
+                    if let Arg::Place(p) = a {
+                        let dir = sum
+                            .and_then(|s| s.dirs.get(i).copied())
+                            .or(if key.is_some() {
+                                None
+                            } else {
+                                Some(ArgDir::Inout)
+                            })
+                            .unwrap_or(ArgDir::Input);
+                        let rd = !matches!(dir, ArgDir::Output);
+                        let wr = !matches!(dir, ArgDir::Input);
+                        if rd {
+                            sc.place_into(p, &mut bufs.reads_direct);
+                            sc.place_into(p, &mut bufs.reads_trig);
+                        }
+                        if wr {
+                            sc.place_into(p, &mut bufs.writes_b);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    for b in body.blocks.iter() {
+        match &b.term {
+            Terminator::Wait { event, .. } => {
+                for t in &event.terms {
+                    let acc = sc.place_set(&t.place);
+                    let iff_reads = t
+                        .iff
+                        .map_or_else(AccessSet::new, |ib| scan_aux(env, ctx, ib, sums));
+                    fp.watches.push(Watch {
+                        edge: t.edge,
+                        acc,
+                        iff_reads,
+                    });
+                }
+            }
+            Terminator::WaitCond { cond_body, .. } => {
+                let acc = scan_aux(env, ctx, *cond_body, sums);
+                fp.watches.push(Watch {
+                    edge: Edge::Change,
+                    acc,
+                    iff_reads: AccessSet::new(),
+                });
+            }
+            Terminator::Fork { .. } => fp.flags.forks = true,
+            Terminator::Finish(_) => fp.flags.finishes = true,
+            _ => {}
+        }
+    }
+    fp.reads_direct = bufs.reads_direct.finish();
+    fp.reads_trig = bufs.reads_trig.finish();
+    fp.reads_fn = bufs.reads_fn.finish();
+    fp.reads_task = bufs.reads_task.finish();
+    fp.writes_b = bufs.writes_b.finish();
+    fp.writes_n = bufs.writes_n.finish();
+    fp.forced = bufs.forced.finish();
+    fp.writes_callee = bufs.writes_callee.finish();
+    fp
+}
+
+/// Reads of an auxiliary body (an `iff` guard or a `wait (cond)` body) of the same context.
+fn scan_aux(env: Env<'_>, ctx: Ctx, id: BodyId, sums: &Summaries) -> AccessSet {
+    let bodies = match ctx {
+        Ctx::Def => &env.d.defs[env.def].bodies,
+        Ctx::Pkg(p) => &env.d.packages[p].bodies,
+    };
+    let Some(b) = bodies.get(id) else {
+        return AccessSet::new();
+    };
+    let fp = scan_body(env, ctx, b, sums);
+    fp.reads_all()
+}
+
+/// Discover every function reachable from `roots` (bodies and the context they live in).
+pub fn discover_funcs(env: Env<'_>, roots: &[(&Body, Ctx)]) -> Vec<FKey> {
+    let mut order: Vec<FKey> = Vec::new();
+    let mut seen: HashMap<FKey, ()> = HashMap::new();
+    let mut work: Vec<(FKey, bool)> = Vec::new();
+    for (b, c) in roots {
+        callees(env, b, *c, &mut work);
+    }
+    while let Some((k, _)) = work.pop() {
+        if seen.insert(k, ()).is_some() {
+            continue;
+        }
+        let Some((_, body)) = env.func(k) else {
+            continue;
+        };
+        order.push(k);
+        callees(env, body, k.0, &mut work);
+    }
+    order
+}
+
+/// Scan every discovered function and iterate the summaries to a fixpoint.
+pub fn solve_summaries(env: Env<'_>, order: &[FKey]) -> Summaries {
+    let mut sums = Summaries::default();
+    let mut direct: Vec<(FKey, Footprint, Vec<ArgDir>, bool)> = Vec::new();
+    let empty = Summaries::default();
+    for &k in order {
+        let Some((f, body)) = env.func(k) else {
+            continue;
+        };
+        let fp = scan_body(env, k.0, body, &empty);
+        let dirs: Vec<ArgDir> = body
+            .params
+            .iter()
+            .map(|l| body.locals[*l].dir.unwrap_or(ArgDir::Input))
+            .collect();
+        sums.map.insert(
+            k,
+            FuncSummary {
+                is_function: f.kind == FuncKind::Function,
+                dirs: dirs.clone(),
+                ..Default::default()
+            },
+        );
+        direct.push((k, fp, dirs, f.kind == FuncKind::Function));
+    }
+    // Fixpoint.
+    let mut changed = true;
+    let mut rounds = 0;
+    while changed && rounds <= direct.len() + 1 {
+        changed = false;
+        rounds += 1;
+        for (k, fp, dirs, isf) in &direct {
+            let mut reads = AccessBuf::default();
+            let mut wb = AccessBuf::default();
+            let mut wn = AccessBuf::default();
+            reads.extend_set(&fp.reads_direct);
+            wb.extend_set(&fp.writes_b);
+            wn.extend_set(&fp.writes_n);
+            let mut flags = fp.flags;
+            for (ck, _) in &fp.calls {
+                if let Some(s) = sums.map.get(ck) {
+                    reads.extend_set(&s.reads);
+                    wb.extend_set(&s.writes_b);
+                    wn.extend_set(&s.writes_n);
+                    flags.merge(s.flags);
+                }
+            }
+            let ns = FuncSummary {
+                is_function: *isf,
+                reads: reads.finish(),
+                writes_b: wb.finish(),
+                writes_n: wn.finish(),
+                flags,
+                dirs: dirs.clone(),
+            };
+            let old = &sums.map[k];
+            if old.reads != ns.reads
+                || old.writes_b != ns.writes_b
+                || old.writes_n != ns.writes_n
+                || old.flags != ns.flags
+            {
+                changed = true;
+            }
+            sums.map.insert(*k, ns);
+        }
+    }
+    sums
+}
+
+/// Resolve the terms of an explicit event control (`Sensitivity::Explicit`, or the `Wait` at the
+/// head of an `always`) to storage. Constants of `body` are used to fold index values.
+pub fn event_watches(
+    env: Env<'_>,
+    ctx: Ctx,
+    body: &Body,
+    ev: &EventExpr,
+    sums: &Summaries,
+) -> Vec<Watch> {
+    let sc = Scan { env, ctx, body };
+    ev.terms
+        .iter()
+        .map(|t| Watch {
+            edge: t.edge,
+            acc: sc.place_set(&t.place),
+            iff_reads: t
+                .iff
+                .map_or_else(AccessSet::new, |ib| scan_aux(env, ctx, ib, sums)),
+        })
+        .collect()
+}
+
+/// Footprint of the reads of the value `v` (its operand cone): which storage decides it.
+pub fn value_cone_reads(
+    env: Env<'_>,
+    ctx: Ctx,
+    body: &Body,
+    v: ValueId,
+    _sums: &Summaries,
+) -> AccessSet {
+    let sc = Scan { env, ctx, body };
+    let mut seen = vec![false; body.values.len()];
+    let mut work = vec![v];
+    let mut buf = AccessBuf::default();
+    while let Some(x) = work.pop() {
+        if std::mem::replace(&mut seen[x.index()], true) {
+            continue;
+        }
+        let op = &body.values[x].op;
+        if let Op::Read(p) = op {
+            sc.place_into(p, &mut buf);
+        }
+        op.operands(&mut |o| work.push(o));
+    }
+    buf.finish()
+}

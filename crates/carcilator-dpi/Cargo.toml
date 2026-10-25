@@ -1,0 +1,16 @@
+[package]
+name = "carcilator-dpi"
+description = "svdpi.h-compatible C ABI (DPI-C) for Carcilator models"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+build = "build.rs"
+
+[dependencies]
+carcilator-rt.workspace = true
+
+[build-dependencies]
+cc = "1"

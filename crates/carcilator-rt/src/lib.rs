@@ -14,14 +14,21 @@
 
 pub mod context;
 pub mod eval_loop;
+pub mod fileio;
 pub mod fmt;
+pub mod main_support;
+pub mod model;
 pub mod ops;
+pub mod plusargs;
 pub mod rand;
+pub mod readmem;
+pub mod scanf;
 pub mod timing;
 pub mod trigger;
 
 pub use context::{Context, FatalAction, FileLine, Sink, TimeFormat};
 pub use eval_loop::{Model, Region, eval_step};
 pub use fmt::{Arg, FmtSpec};
+pub use model::{ContextRef, PortAccess, PortDir, PortInfo, VerilatedModel};
 pub use rand::VlRng;
 pub use trigger::TriggerVec;

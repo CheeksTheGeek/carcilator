@@ -1,0 +1,5 @@
+sys.sv is run with the reference Verilator (5.053 devel, `--binary --timing -Wno-fatal -Wno-WIDTH`) as
+  ./vsys +FOO +BAR=1 +NUM=1_234 +HEX=dEaD_beef +BIN=1x1 +STR=hello +REAL=2.5 +NEG=-9
+from a directory containing mem.hex, mem.bin and memw.hex. sys.out is its stdout+stderr (with
+stdbuf -o0); golden/ holds the files the program wrote. tests/sysfuncs.rs replays the same calls
+through carcilator-rt and compares every line.

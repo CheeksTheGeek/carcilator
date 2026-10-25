@@ -1,0 +1,422 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! The model-facing API: the Rust counterpart of what a C++ testbench sees of Verilator,
+//! i.e. `VerilatedContext` (as [`ContextRef`]), `VerilatedModel` (as [`VerilatedModel`]),
+//! and the typed port access that generated `Vtop` classes expose as public members.
+//!
+//! References: `include/verilated.h:378-406` (`VerilatedModel`: `name`, `eval`,
+//! `eventsPending`, `nextTimeSlot`, `contextp`, `finalize`, `trace`),
+//! `include/verilated.h:505-700` (`VerilatedContext` accessors),
+//! `examples/make_tracing_c/sim_main.cpp` (the canonical testbench shape), and the
+//! generated-model entry points of `V3EmitCModel.cpp` (`Vtop::eval`, `eval_step`,
+//! `eval_end_step`, `final`, `eventsPending`, `nextTimeSlot`).
+//!
+//! Deliberate departures from the C++:
+//! * `VerilatedContext` is shared by `Rc<RefCell<..>>` ([`ContextRef`]) instead of a raw
+//!   pointer plus global "current context"; `ContextRef::with` borrows it mutably for the
+//!   duration of a closure (re-entrant borrows panic, they would be a data race in C++).
+//! * The trait is named `VerilatedModel` so it coexists with the frozen region-hook trait
+//!   [`crate::Model`] that `carc-emit` generates against. [`run_eval_step`] bridges a
+//!   region-hook model to [`VerilatedModel::eval_step`].
+//! * `trace` is generic over the waveform backend instead of taking a `VerilatedVcdC*`.
+//! * Port values are little-endian `u64` limbs (`&[u64]`), not `CData/SData/IData/QData/VlWide`.
+
+use crate::context::{Context, FileLine};
+use crate::eval_loop;
+use carcilator_trace::{Backend, Tracer};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+/// Shared handle to a [`Context`] (`VerilatedContext*`). Cloning shares the context, which
+/// is how several models, a testbench, and DPI code see the same time and `$finish` state.
+#[derive(Clone, Debug)]
+pub struct ContextRef(Rc<RefCell<Context>>);
+
+impl Default for ContextRef {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ContextRef {
+    /// `std::make_unique<VerilatedContext>()`.
+    pub fn new() -> Self {
+        Self(Rc::new(RefCell::new(Context::new())))
+    }
+
+    /// Wrap an existing context.
+    pub fn from_context(ctx: Context) -> Self {
+        Self(Rc::new(RefCell::new(ctx)))
+    }
+
+    /// A context whose output is captured and whose fatal errors panic (tests).
+    pub fn for_test() -> Self {
+        Self::from_context(Context::for_test())
+    }
+
+    /// Run `f` with exclusive access to the context.
+    ///
+    /// # Panics
+    /// If the context is already borrowed (a nested `with`).
+    #[inline]
+    pub fn with<R>(&self, f: impl FnOnce(&mut Context) -> R) -> R {
+        f(&mut self.0.borrow_mut())
+    }
+
+    /// Both handles refer to the same context.
+    pub fn ptr_eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// `time()`.
+    pub fn time(&self) -> u64 {
+        self.0.borrow().time
+    }
+    /// `time(value)`.
+    pub fn set_time(&self, t: u64) {
+        self.0.borrow_mut().time = t;
+    }
+    /// `timeInc(add)`.
+    pub fn time_inc(&self, add: u64) {
+        self.0.borrow_mut().time_inc(add);
+    }
+    /// `timeunit()` as a power of ten (e.g. -9).
+    pub fn timeunit(&self) -> i32 {
+        self.0.borrow().time_unit
+    }
+    /// `timeprecision()` as a power of ten.
+    pub fn timeprecision(&self) -> i32 {
+        self.0.borrow().time_precision
+    }
+    /// `timeunit(value)`.
+    pub fn set_timeunit(&self, v: i32) {
+        self.0.borrow_mut().set_time_unit(v);
+    }
+    /// `timeprecision(value)`.
+    pub fn set_timeprecision(&self, v: i32) {
+        self.0.borrow_mut().set_time_precision(v);
+    }
+    /// `timeunitString()`, e.g. `"1ns"`.
+    pub fn timeunit_string(&self) -> String {
+        pow10_string(self.timeunit())
+    }
+    /// `timeprecisionString()`.
+    pub fn timeprecision_string(&self) -> String {
+        pow10_string(self.timeprecision())
+    }
+    /// `gotFinish()`.
+    pub fn got_finish(&self) -> bool {
+        self.0.borrow().got_finish
+    }
+    /// `gotFinish(flag)`.
+    pub fn set_got_finish(&self, v: bool) {
+        self.0.borrow_mut().got_finish = v;
+    }
+    /// `gotError()`.
+    pub fn got_error(&self) -> bool {
+        self.0.borrow().got_error
+    }
+    /// `gotError(flag)`.
+    pub fn set_got_error(&self, v: bool) {
+        self.0.borrow_mut().got_error = v;
+    }
+    /// `fatalOnError(flag)`.
+    pub fn set_fatal_on_error(&self, v: bool) {
+        self.0.borrow_mut().fatal_on_error = v;
+    }
+    /// `errorLimit(n)`.
+    pub fn set_error_limit(&self, n: i32) {
+        self.0.borrow_mut().error_limit = n;
+    }
+    /// `randReset(n)`: 0 zeros, 1 ones, 2 random.
+    pub fn set_rand_reset(&self, n: i32) {
+        self.0.borrow_mut().rand_reset = n;
+    }
+    /// `randSeed()`.
+    pub fn rand_seed(&self) -> i32 {
+        self.0.borrow().rand_seed()
+    }
+    /// `randSeed(n)`.
+    pub fn set_rand_seed(&self, n: i32) {
+        self.0.borrow_mut().set_rand_seed(n);
+    }
+    /// `threads()`.
+    pub fn threads(&self) -> u32 {
+        self.0.borrow().threads
+    }
+    /// `threads(n)`.
+    ///
+    /// Zero is fatal ("Simulation threads must be >= 1", `verilated.cpp:3453`).
+    pub fn set_threads(&self, n: u32) {
+        let mut c = self.0.borrow_mut();
+        if n == 0 {
+            c.fatal(FileLine::new("", 0), "Simulation threads must be >= 1");
+        }
+        c.threads = n;
+    }
+    /// `traceEverOn(flag)`.
+    pub fn trace_ever_on(&self, on: bool) {
+        self.0.borrow_mut().trace_ever_on = on;
+    }
+    /// `commandArgs(argc, argv)`; `args` excludes the program name.
+    pub fn command_args<S: AsRef<str>>(&self, args: &[S]) {
+        self.0.borrow_mut().command_args(args);
+    }
+    /// `statsPrintSummary()`.
+    pub fn stats_print_summary(&self) {
+        self.0.borrow_mut().stats_print_summary();
+    }
+    /// `Verilated::runFlushCallbacks()`.
+    pub fn flush(&self) {
+        self.0.borrow_mut().flush();
+    }
+    /// Captured output so far (see [`Context::for_test`]).
+    pub fn captured(&self) -> Vec<u8> {
+        self.0.borrow().captured().to_vec()
+    }
+    /// Take and clear captured output.
+    pub fn take_captured(&self) -> Vec<u8> {
+        self.0.borrow_mut().take_captured()
+    }
+}
+
+/// `vl_time_str` (`verilated.cpp:3048`): `"1ns"`, `"10ps"`, `"100s"`; out of range is `"1s"`.
+fn pow10_string(exp: i32) -> String {
+    const NAMES: [&str; 18] = [
+        "100s", "10s", "1s", "100ms", "10ms", "1ms", "100us", "10us", "1us", "100ns", "10ns",
+        "1ns", "100ps", "10ps", "1ps", "100fs", "10fs", "1fs",
+    ];
+    let e = if !(-15..=2).contains(&exp) { 0 } else { exp };
+    NAMES[(2 - e) as usize].to_owned()
+}
+
+/// A generated (or hand-written) model, as seen by a testbench or generated main.
+///
+/// Mirrors `VerilatedModel` plus the public methods `V3EmitCModel.cpp` puts on `Vtop`.
+pub trait VerilatedModel: Sized {
+    /// `Vtop(contextp, name)`: construct under `ctx` with the default instance name.
+    fn new(ctx: &ContextRef) -> Self {
+        Self::with_name(ctx, Self::MODEL_NAME)
+    }
+    /// `Vtop(contextp, name)`: construct with an explicit hierarchical instance name.
+    fn with_name(ctx: &ContextRef, name: &str) -> Self;
+
+    /// Default instance name, e.g. `"TOP"`.
+    const MODEL_NAME: &'static str = "TOP";
+
+    /// `name()`: the hierarchical instance name given at construction (e.g. `"TOP"`).
+    fn name(&self) -> &str;
+    /// `modelName()`: the name of the Verilog top module, e.g. `"Vtop"`.
+    fn model_name(&self) -> &str;
+    /// `contextp()`.
+    fn context(&self) -> &ContextRef;
+
+    /// `eval_step()`: run the scheduler to quiescence at the current time.
+    fn eval_step(&mut self);
+    /// `eval_end_step()`: post-eval hook (trace flushing, profiling). Default: nothing.
+    fn eval_end_step(&mut self) {}
+    /// `eval()`: `eval_step()` then `eval_end_step()`.
+    fn eval(&mut self) {
+        self.eval_step();
+        self.eval_end_step();
+    }
+    /// `final()`: run `final` blocks and release resources.
+    fn final_(&mut self);
+    /// `eventsPending()`: delayed events are scheduled (only meaningful with `--timing`).
+    fn events_pending(&self) -> bool {
+        false
+    }
+    /// `nextTimeSlot()`: absolute time of the next scheduled event.
+    ///
+    /// # Panics
+    /// Models without a delay scheduler panic; check [`Self::events_pending`] first.
+    fn next_time_slot(&self) -> u64 {
+        panic!("{}: nextTimeSlot() without --timing", self.model_name())
+    }
+    /// `trace(tfp, levels)`: declare this model's signals on `tracer`. Default: no signals.
+    fn trace<B: Backend>(&mut self, _tracer: &mut Tracer<B>, _levels: u32) {}
+    /// Dump the current values to `tracer` (the `Vtop___024root__trace_*` full/chg path).
+    fn trace_dump<B: Backend>(&mut self, _tracer: &mut Tracer<B>) {}
+    /// Whether the design uses delays/timing controls (selects the generated-main loop).
+    const TIMING: bool = false;
+}
+
+/// Evaluate a region-hook [`eval_loop::Model`] under a shared context: the body of a
+/// generated `Vtop::eval_step`.
+pub fn run_eval_step<M: eval_loop::Model>(m: &mut M, ctx: &ContextRef) {
+    ctx.with(|c| eval_loop::eval_step(m, c));
+}
+
+/// Run `$final` blocks of a region-hook model (`Vtop::final`), guarding `executing_final`.
+pub fn run_final<M: eval_loop::Model>(m: &mut M, ctx: &ContextRef) {
+    ctx.with(|c| {
+        c.executing_final = true;
+        m.eval_final(c);
+        c.executing_final = false;
+    });
+}
+
+/// Report a `$finish` from model code (`VL_FINISH_MT`).
+pub fn vl_finish(ctx: &ContextRef, file: &str, line: i32) {
+    ctx.with(|c| c.finish(FileLine::new(file, line)));
+}
+
+// ---------------------------------------------------------------------------------------
+// Typed port access
+// ---------------------------------------------------------------------------------------
+
+/// Port direction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PortDir {
+    /// `input`.
+    Input,
+    /// `output`.
+    Output,
+    /// `inout`.
+    Inout,
+}
+
+/// Static description of a top-level port.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PortInfo {
+    /// Port name.
+    pub name: &'static str,
+    /// Width in bits.
+    pub width: u32,
+    /// Direction.
+    pub dir: PortDir,
+    /// Declared signed.
+    pub signed: bool,
+}
+
+/// Number of 64-bit limbs holding `bits` bits.
+#[inline]
+pub const fn limbs(bits: u32) -> usize {
+    (bits as usize).div_ceil(64)
+}
+
+/// Clear the bits of `w` above `bits` (Verilator's "clean" invariant).
+pub fn mask_to_width(w: &mut [u64], bits: u32) {
+    let n = limbs(bits);
+    for x in w.iter_mut().skip(n) {
+        *x = 0;
+    }
+    if !bits.is_multiple_of(64)
+        && let Some(top) = w.get_mut(n - 1)
+    {
+        *top &= (1u64 << (bits % 64)) - 1;
+    }
+}
+
+/// Read `width` (1..=64) bits starting at bit `lsb`; bits beyond the slice read as 0.
+pub fn get_bits(w: &[u64], lsb: u32, width: u32) -> u64 {
+    debug_assert!((1..=64).contains(&width));
+    let (li, sh) = ((lsb / 64) as usize, lsb % 64);
+    let lo = w.get(li).copied().unwrap_or(0) >> sh;
+    let hi = if sh != 0 {
+        w.get(li + 1).copied().unwrap_or(0) << (64 - sh)
+    } else {
+        0
+    };
+    let v = lo | hi;
+    if width == 64 {
+        v
+    } else {
+        v & ((1u64 << width) - 1)
+    }
+}
+
+/// Write `width` (1..=64) bits of `val` starting at bit `lsb`; bits beyond the slice are dropped.
+pub fn set_bits(w: &mut [u64], lsb: u32, width: u32, val: u64) {
+    debug_assert!((1..=64).contains(&width));
+    let mask = if width == 64 { !0 } else { (1u64 << width) - 1 };
+    let val = val & mask;
+    let (li, sh) = ((lsb / 64) as usize, lsb % 64);
+    if let Some(x) = w.get_mut(li) {
+        *x = (*x & !(mask << sh)) | (val << sh);
+    }
+    if sh != 0
+        && sh + width > 64
+        && let Some(x) = w.get_mut(li + 1)
+    {
+        let m = mask >> (64 - sh);
+        *x = (*x & !m) | (val >> (64 - sh));
+    }
+}
+
+/// Lower-case hex of a `bits`-wide value, as `%h` without leading zero stripping.
+pub fn to_hex(w: &[u64], bits: u32) -> String {
+    let digits = (bits as usize).div_ceil(4).max(1);
+    (0..digits)
+        .rev()
+        .map(|d| {
+            let nib = get_bits(w, (d * 4) as u32, 4) as u32;
+            char::from_digit(nib, 16).unwrap_or('?')
+        })
+        .collect()
+}
+
+/// Named access to a model's top-level ports. Generated models implement this over their
+/// fields; the typed accessors below are provided on top.
+pub trait PortAccess {
+    /// All top-level ports, in declaration order.
+    fn ports() -> &'static [PortInfo]
+    where
+        Self: Sized;
+    /// Value of port `name` as limbs, or `None` if there is no such port.
+    fn port(&self, name: &str) -> Option<&[u64]>;
+    /// Mutable value of port `name`.
+    fn port_mut(&mut self, name: &str) -> Option<&mut [u64]>;
+    /// Width of port `name`.
+    fn port_width(&self, name: &str) -> Option<u32>;
+
+    /// Port value as `u64` (low 64 bits).
+    ///
+    /// # Panics
+    /// If the port does not exist.
+    fn get_u64(&self, name: &str) -> u64 {
+        self.port(name)
+            .unwrap_or_else(|| panic!("no port '{name}'"))
+            .first()
+            .copied()
+            .unwrap_or(0)
+    }
+    /// Port value as `u128` (low 128 bits).
+    fn get_u128(&self, name: &str) -> u128 {
+        let w = self
+            .port(name)
+            .unwrap_or_else(|| panic!("no port '{name}'"));
+        let lo = w.first().copied().unwrap_or(0) as u128;
+        let hi = w.get(1).copied().unwrap_or(0) as u128;
+        lo | (hi << 64)
+    }
+    /// Set a port from `u64`, masking to its width and clearing higher limbs.
+    ///
+    /// # Panics
+    /// If the port does not exist.
+    fn set_u64(&mut self, name: &str, v: u64) {
+        self.set_u128(name, v as u128);
+    }
+    /// Set a port from `u128`, masking to its width.
+    fn set_u128(&mut self, name: &str, v: u128) {
+        let bits = self
+            .port_width(name)
+            .unwrap_or_else(|| panic!("no port '{name}'"));
+        let w = self.port_mut(name).expect("port exists");
+        for (i, x) in w.iter_mut().enumerate() {
+            *x = match i {
+                0 => v as u64,
+                1 => (v >> 64) as u64,
+                _ => 0,
+            };
+        }
+        mask_to_width(w, bits);
+    }
+    /// A one-bit port as `bool`.
+    fn get_bool(&self, name: &str) -> bool {
+        self.get_u64(name) & 1 != 0
+    }
+    /// Set a one-bit port.
+    fn set_bool(&mut self, name: &str, v: bool) {
+        self.set_u64(name, v as u64);
+    }
+}

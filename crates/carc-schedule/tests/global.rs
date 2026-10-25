@@ -128,3 +128,39 @@ fn up_references_resolve_per_instance_and_a_retyped_target_is_variant() {
     assert!(!g.is_nonlocal(gu(la)));
     assert!(g.is_nonlocal(gu(lb)));
 }
+
+#[test]
+fn global_cells_equal_the_interpreters_storage_cells() {
+    // aliased ports share the target's cell in both numberings, in every instance
+    let mut sp = Spec::new();
+    let x = sp.var("x");
+    let y = sp.net("y");
+    let z = sp.net("z");
+    let mut top = HDef::new("top", sp);
+    top.kid(1, "a", vec![Conn::Alias(0, x), Conn::Out(1, y)]);
+    let m = top.kid(1, "b", vec![Conn::In(0, v(x)), Conn::Out(1, z)]);
+    let _ = m;
+    let b = build_h(&[top, child_inc()], 0);
+    let a = analysis(&b.d);
+    let it = carc_interp::Interp::new(
+        &b.d,
+        carc_interp::RtOptions::default(),
+        carcilator_rt::context::Context::new(),
+    );
+    let (inst_cells, pkg_cells) = it.cell_tables();
+    assert_eq!(inst_cells.len(), b.d.insts.len());
+    for (iid, inst) in b.d.insts.iter_enumerated() {
+        for vi in 0..b.d.defs[inst.def].vars.len() {
+            assert_eq!(
+                a.global.var_cell(iid, VarId::new(vi)).index(),
+                inst_cells[iid.index()][vi],
+                "{iid:?} var {vi}"
+            );
+        }
+    }
+    for (pi, cells) in pkg_cells.iter().enumerate() {
+        for (vi, c) in cells.iter().enumerate() {
+            assert_eq!(a.global.pkg_cells[pi][vi].index(), *c);
+        }
+    }
+}

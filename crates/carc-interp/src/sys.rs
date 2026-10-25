@@ -42,7 +42,7 @@ impl<'d> Interp<'d> {
             cur = self.d.insts[i].parent;
         }
         parts.reverse();
-        if let Some(n) = &self.opts.top_name {
+        if let Some(n) = self.opts.top_name.as_ref().filter(|n| !n.is_empty()) {
             parts.insert(0, n.clone());
         }
         // `%m` prints the instance path alone (the reference prints no separate module name).

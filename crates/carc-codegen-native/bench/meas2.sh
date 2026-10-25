@@ -1,9 +1,9 @@
 #!/bin/bash
 # usage: meas2.sh name file top   (native-static vs Verilator -O3, 3-run median)
-export RUSTC_WRAPPER= LC_ALL=C CARGO_TARGET_DIR=/mnt/bulk/carc-target/v2-fast
-C=/mnt/bulk/carc-target/v2-fast/release/carcilator
+export RUSTC_WRAPPER= LC_ALL=C CARGO_TARGET_DIR=/mnt/bulk/carc-target/v2-fast2
+C=/mnt/bulk/carc-target/v2-fast2/release/carcilator
 V=/mnt/bulk/carc-ref/install/bin/verilator
-S=/dev/shm/carc-tmp-v2-fast/m
+S=/dev/shm/carc-tmp-v2-fast2/m
 mkdir -p $S; n=$1; f=$2; top=$3
 now(){ date +%s.%N; }
 med(){ sort -n | sed -n 2p; }

@@ -178,6 +178,19 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
     for u in &statics {
         uniq.insert((insts[&u.inst].def.index(), u.unit.index()));
     }
+    // Units that run only on a clock edge: a `unique` violation warning there is not a glitch.
+    let mut clocked_units: BTreeSet<(usize, usize)> = BTreeSet::new();
+    let mut other_units: BTreeSet<(usize, usize)> = BTreeSet::new();
+    for g in &sch.clocked {
+        for u in &g.units {
+            clocked_units.insert((insts[&u.inst].def.index(), u.unit.index()));
+        }
+    }
+    for s in sch.ico.iter().chain(sch.comb.iter()) {
+        for u in s.units() {
+            other_units.insert((insts[&u.inst].def.index(), u.unit.index()));
+        }
+    }
     for &(di, ui) in &uniq {
         let def = carc_ir::DefId::new(di);
         let uid = carc_analyze::UnitId::new(ui);
@@ -187,7 +200,8 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
             UnitOrigin::Conn { body, .. } => body,
         };
         let body = &d.defs[def].bodies[bid];
-        let f = Fast::new(d, def, &kids, body, "s");
+        let warn_ok = clocked_units.contains(&(di, ui)) && !other_units.contains(&(di, ui));
+        let f = Fast::new(d, def, &kids, body, "s").with_warn(warn_ok);
         let name = format!("u{di}_{ui}");
         let (text, n, rd, wr) = f.function_io(&name, FMode::Unit, None)?;
         ops_total += n;
@@ -888,7 +902,8 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
             break;
         }}
     }}
-{notify}}}
+{notify}    drain_warns(k);
+}}
 
 "#
     );

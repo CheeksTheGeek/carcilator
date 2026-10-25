@@ -134,6 +134,8 @@ pub struct Kernel<W> {
     /// Threads.
     pub th: Vec<Thread<W>>,
     waiters: Vec<Option<Waiter>>,
+    /// Vacated `waiters` slots, reused by `subscribe`.
+    free_waiters: Vec<u32>,
     cell_waiters: Vec<Vec<u32>>,
     active: VecDeque<Item<W>>,
     inactive: VecDeque<Item<W>>,
@@ -161,6 +163,7 @@ impl<W> Kernel<W> {
             ctx,
             th: Vec::new(),
             waiters: Vec::new(),
+            free_waiters: Vec::new(),
             cell_waiters: (0..ncells).map(|_| Vec::new()).collect(),
             active: VecDeque::new(),
             inactive: VecDeque::new(),
@@ -215,18 +218,23 @@ impl<W> Kernel<W> {
         let m = &mut self.th[tid as usize];
         m.epoch += 1;
         let epoch = m.epoch;
-        let wid = self.waiters.len() as u32;
+        let wid = self.free_waiters.pop().unwrap_or(self.waiters.len() as u32);
         for t in &terms {
             let l = &mut self.cell_waiters[t.cell as usize];
             if !l.contains(&wid) {
                 l.push(wid);
             }
         }
-        self.waiters.push(Some(Waiter {
+        let wt = Waiter {
             thread: tid,
             epoch,
             terms,
-        }));
+        };
+        if (wid as usize) < self.waiters.len() {
+            self.waiters[wid as usize] = Some(wt);
+        } else {
+            self.waiters.push(Some(wt));
+        }
     }
 
     /// Does anything wait on this cell? (Generated stores skip `notify` when not.)
@@ -237,6 +245,12 @@ impl<W> Kernel<W> {
 
     /// A store changed `cell` (now `now`): wake the threads whose terms fire.
     pub fn notify(&mut self, cell: u32, now: &BitVec) {
+        if self.cell_waiters[cell as usize].len() == 1 {
+            let w = self.cell_waiters[cell as usize][0];
+            self.check_waiter(w, cell, now);
+            self.sweep(cell);
+            return;
+        }
         let mut ids = self.cell_waiters[cell as usize].clone();
         // Resumed coroutines first, in creation order, then the statically triggered
         // `always @(...)` blocks, last-defined first.
@@ -255,6 +269,11 @@ impl<W> Kernel<W> {
         for w in ids {
             self.check_waiter(w, cell, now);
         }
+        self.sweep(cell);
+    }
+
+    /// Drop the ids of vacated waiters from a cell's list and recycle their slots.
+    fn sweep(&mut self, cell: u32) {
         let ws = &self.waiters;
         self.cell_waiters[cell as usize].retain(|w| ws[*w as usize].is_some());
     }
@@ -265,6 +284,7 @@ impl<W> Kernel<W> {
         };
         let m = &self.th[w.thread as usize];
         if !m.alive || m.epoch != w.epoch {
+            self.free_waiters.push(wid);
             return;
         }
         let mut fire = false;
@@ -288,6 +308,7 @@ impl<W> Kernel<W> {
         }
         if fire {
             self.th[w.thread as usize].epoch += 1;
+            self.free_waiters.push(wid);
             self.wake(w.thread);
         } else {
             self.waiters[wid as usize] = Some(w);

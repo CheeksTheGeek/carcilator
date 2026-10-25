@@ -58,6 +58,15 @@ fn limbs(w: u32) -> usize {
 }
 
 impl BitVec {
+    /// A width-0 value with no storage: the initial content of a generated SSA local that is
+    /// always assigned before it is read. It allocates nothing and must never be read.
+    pub const fn placeholder() -> Self {
+        BitVec {
+            w: 0,
+            val: Vec::new(),
+            unk: Vec::new(),
+        }
+    }
     /// All zeros.
     pub fn zero(w: u32) -> Self {
         BitVec {

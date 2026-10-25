@@ -220,6 +220,37 @@ pub fn index(a: &BitVec, signed: bool) -> Option<i64> {
     a.to_i64(signed)
 }
 
+/// Unpacked storage position of a declared index (`carc_ir::Range::position`).
+#[inline]
+pub fn upos(idx: Option<i64>, left: i32, right: i32) -> Option<usize> {
+    let i = idx?;
+    let len = i64::from((left - right).unsigned_abs()) + 1;
+    let d = (i - i64::from(left)) * if left >= right { -1 } else { 1 };
+    (0..len).contains(&d).then_some(d as usize)
+}
+
+/// Bit offset of a packed-array element: `Range::offset(idx) * elem_width`, `None` when out of
+/// range (`carc_ir::Range::offset`).
+#[inline]
+pub fn poff(idx: Option<i64>, left: i32, right: i32, elem_width: i64) -> Option<i64> {
+    let i = idx?;
+    let (lo, hi, desc) = if left >= right {
+        (i64::from(right), i64::from(left), true)
+    } else {
+        (i64::from(left), i64::from(right), false)
+    };
+    if i < lo || i > hi {
+        return None;
+    }
+    Some((if desc { i - lo } else { hi - i }) * elem_width)
+}
+
+/// Sum of two optional bit offsets (merged consecutive part-selects).
+#[inline]
+pub fn addo(a: Option<i64>, b: Option<i64>) -> Option<i64> {
+    Some(a? + b?)
+}
+
 /// `Op::SExt`.
 pub fn sext(a: &BitVec, w: u32, four: bool) -> BitVec {
     fit(a.sext(w), w, four)

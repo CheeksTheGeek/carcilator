@@ -31,6 +31,11 @@ pub fn scan(src: &str, no_timing: bool) -> Vec<Finding> {
     let mut out = Vec::new();
     scan_delays(&m, no_timing, &mut out);
     scan_ascending_ranges(&m, &mut out);
+    // `/*verilator timing_off*/` regions are not timing-checked (`fileline()->timingOn()`).
+    let off = crate::notiming::timing_off_ranges(src);
+    out.retain(|f| {
+        f.code != Code::STMTDLY || !off.iter().any(|&(a, b)| f.offset >= a && f.offset < b)
+    });
     out.sort_by_key(|f| f.offset);
     out
 }
@@ -48,6 +53,7 @@ pub fn run(opts: &Options, files: &[String], diag: &mut Diag) {
             .unwrap_or("");
         let mut findings = scan(&src, no_timing);
         findings.extend(crate::lint_text::scan(&src, stem));
+        findings.extend(crate::notiming::scan(&src, opts.timing));
         findings.sort_by_key(|f| f.offset);
         if findings.is_empty() {
             continue;
@@ -64,7 +70,12 @@ pub fn run(opts: &Options, files: &[String], diag: &mut Diag) {
             let fl: FileLineId =
                 diag.files
                     .intern(&name, line as u32, col as u32, line as u32, col as u32 + 1);
-            diag.emit(Severity::Warning, Some(f.code), fl, &f.message);
+            let sev = if f.code == Code::E_NOTIMING {
+                Severity::Error
+            } else {
+                Severity::Warning
+            };
+            diag.emit(sev, Some(f.code), fl, &f.message);
         }
     }
 }

@@ -1,0 +1,14 @@
+[5] cyc=0 d=0 past=0 past2=0 rose=0 fell=0 stab=1 chg=0 samp=0
+   e=5 past(e)=5 stable(e)=1
+[15] cyc=1 d=1 past=0 past2=0 rose=1 fell=0 stab=0 chg=1 samp=1
+   e=5 past(e)=5 stable(e)=1
+[25] cyc=2 d=2 past=1 past2=0 rose=0 fell=1 stab=0 chg=1 samp=2
+   e=5 past(e)=5 stable(e)=1
+[35] cyc=3 d=3 past=2 past2=1 rose=1 fell=0 stab=0 chg=1 samp=3
+   e=5 past(e)=5 stable(e)=1
+[45] cyc=4 d=4 past=3 past2=2 rose=0 fell=1 stab=0 chg=1 samp=4
+   e=9 past(e)=5 stable(e)=0
+[55] cyc=5 d=5 past=4 past2=3 rose=1 fell=0 stab=0 chg=1 samp=5
+   e=9 past(e)=9 stable(e)=1
+[65] cyc=6 d=6 past=5 past2=4 rose=0 fell=1 stab=0 chg=1 samp=6
+   e=9 past(e)=9 stable(e)=1

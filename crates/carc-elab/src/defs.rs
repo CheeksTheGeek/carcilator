@@ -19,6 +19,7 @@ use sv_lang_kinds::SymbolKind as YK;
 
 /// An ordered item of a definition body that becomes a process.
 #[derive(Clone, Copy)]
+#[allow(clippy::enum_variant_names)]
 pub(crate) enum Item<'d> {
     Cont(SSym<'d>),
     Proc(SSym<'d>),

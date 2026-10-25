@@ -250,8 +250,6 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             .terms
             .iter()
             .copied()
-            .collect::<Vec<_>>()
-            .into_iter()
             .map(|(o, e)| (o + start, self.sampled_bit(e)))
             .collect();
         let dis = plan.disable.map(|d| self.sampled_bit(d));

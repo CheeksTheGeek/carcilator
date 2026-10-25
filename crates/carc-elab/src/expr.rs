@@ -803,7 +803,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             let eq = self.b.bin(BinOp::Eq, m.handle, id);
             self.b.branch(eq, go, next);
             self.b.switch_to(go);
-            self.b.write(p.clone(), val, kind.clone());
+            self.b.write(p.clone(), val, kind);
             self.b.jump(next);
             self.b.switch_to(next);
         }

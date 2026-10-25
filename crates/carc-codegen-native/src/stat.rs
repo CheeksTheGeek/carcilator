@@ -57,6 +57,9 @@ struct Inst {
     def: carc_ir::DefId,
 }
 
+/// A writer unit key `(inst, unit)` and whether all its writes to the variable are non-blocking.
+type UnitFlag = ((usize, usize), bool);
+
 fn walk(
     d: &Design,
     inst: InstId,
@@ -251,7 +254,7 @@ pub(crate) fn plan(design: &Design) -> Res<Option<Plan>> {
             }
         }
         // full variable path -> writer units with "all its writes are non-blocking"
-        let mut writers: HashMap<String, Vec<((usize, usize), bool)>> = HashMap::new();
+        let mut writers: HashMap<String, Vec<UnitFlag>> = HashMap::new();
         let mut readers: HashMap<String, Vec<(usize, usize)>> = HashMap::new();
         for u in &statics {
             let i = &insts[&u.inst];

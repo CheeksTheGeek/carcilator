@@ -19,3 +19,5 @@ fx delayed delayed_susp timing delayed -- --timing
 fx delayed delayed_event timing delayed -- --timing
 fx delayed delayed_whole reorder delayed
 fx sampled sampled activetop sampled
+fx localize localize deadAllScoped#1 localize
+fx localize localize deadAllScoped#1 deadAllScoped#1 -- -O0   # pass not run at -O0 (fLocalize off): identity

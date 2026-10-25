@@ -68,6 +68,7 @@ const TABLE: &[(&str, Kind, bool)] = &[
     ("-build", Kind::Call, false),  // V3Options.cpp:1326
     ("-interp", Kind::Call, false),  // carcilator-only: elaborate to CIR and run the interpreter
     ("-reference-port", Kind::Call, false),  // carcilator-only: select the frozen v1 pipeline
+    ("-sched", Kind::Call, false),            // carcilator-only: scheduled interpreter mode
     ("-build-dep-bin", Kind::Val, false),  // V3Options.cpp:1327
     ("-build-jobs", Kind::Val, false),  // V3Options.cpp:1328
     ("-CFLAGS", Kind::Val, false),  // V3Options.cpp:1340

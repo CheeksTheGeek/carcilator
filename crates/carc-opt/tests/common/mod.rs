@@ -87,12 +87,27 @@ pub fn count_ops(d: &Design) -> usize {
 /// the optimiser is idempotent in behaviour. Returns the stats and the optimised design.
 pub fn check_opts(d: &Design, name: &str, opts: &Options) -> (Stats, Design) {
     let mut par = d.clone();
-    let stats = optimize(&mut par, &Options { parallel: true, ..opts.clone() });
+    let stats = optimize(
+        &mut par,
+        &Options {
+            parallel: true,
+            ..opts.clone()
+        },
+    );
     verify(&par).unwrap_or_else(|e| panic!("{name}: optimised design fails verify: {e:?}"));
     let mut ser = d.clone();
-    optimize(&mut ser, &Options { parallel: false, ..opts.clone() });
+    optimize(
+        &mut ser,
+        &Options {
+            parallel: false,
+            ..opts.clone()
+        },
+    );
     assert!(
-        par.defs.iter().zip(ser.defs.iter()).all(|(a, b)| a.bodies == b.bodies),
+        par.defs
+            .iter()
+            .zip(ser.defs.iter())
+            .all(|(a, b)| a.bodies == b.bodies),
         "{name}: parallel and serial runs differ"
     );
     let mut ver = d.clone();
@@ -105,7 +120,10 @@ pub fn check_opts(d: &Design, name: &str, opts: &Options) -> (Stats, Design) {
         },
     );
     assert!(
-        par.defs.iter().zip(ver.defs.iter()).all(|(a, b)| a.bodies == b.bodies),
+        par.defs
+            .iter()
+            .zip(ver.defs.iter())
+            .all(|(a, b)| a.bodies == b.bodies),
         "{name}: verify_each run differs"
     );
     for x in [XInitial::X, XInitial::Zero] {

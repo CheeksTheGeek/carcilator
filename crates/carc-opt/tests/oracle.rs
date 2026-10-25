@@ -10,7 +10,17 @@ fn fold_constant_arithmetic() {
     let d = one_initial(&[], |b, _, _| {
         let a = b.uint(8, 200);
         let c = b.uint(8, 100);
-        for op in [BinOp::Add, BinOp::Sub, BinOp::Mul, BinOp::Div, BinOp::Mod, BinOp::Shl, BinOp::Shr, BinOp::Lt, BinOp::Eq] {
+        for op in [
+            BinOp::Add,
+            BinOp::Sub,
+            BinOp::Mul,
+            BinOp::Div,
+            BinOp::Mod,
+            BinOp::Shl,
+            BinOp::Shr,
+            BinOp::Lt,
+            BinOp::Eq,
+        ] {
             let r = b.bin(op, a, c);
             show(b, r);
         }
@@ -80,7 +90,11 @@ fn four_state_identities_are_x_exact() {
         b.ret(None);
     });
     let (s, o) = check(&d, "four_state_identities");
-    eprintln!("four_state: {} -> {} ops, {s:?}", count_ops(&d), count_ops(&o));
+    eprintln!(
+        "four_state: {} -> {} ops, {s:?}",
+        count_ops(&d),
+        count_ops(&o)
+    );
     assert!(count_ops(&o) < count_ops(&d));
 }
 
@@ -91,7 +105,12 @@ fn const_branch_with_x_condition() {
             let c = b.lit("1'bx");
             let t = b.new_block();
             let e = b.new_block();
-            b.terminate(Terminator::Branch { cond: c, then_: t, else_: e, x_is: then_x });
+            b.terminate(Terminator::Branch {
+                cond: c,
+                then_: t,
+                else_: e,
+                x_is: then_x,
+            });
             b.switch_to(t);
             b.display(DisplayKind::Display, "then", &[]);
             b.ret(None);
@@ -106,7 +125,12 @@ fn const_branch_with_x_condition() {
 
 #[test]
 fn const_switch_casez_casex() {
-    for mode in [CaseMode::Case, CaseMode::CaseZ, CaseMode::CaseX, CaseMode::Inside] {
+    for mode in [
+        CaseMode::Case,
+        CaseMode::CaseZ,
+        CaseMode::CaseX,
+        CaseMode::Inside,
+    ] {
         for sel in ["4'b1z0x", "4'b1000", "4'bxxxx", "4'b0000"] {
             let d = one_initial(&[], |b, _, _| {
                 let v = b.lit(sel);
@@ -117,9 +141,24 @@ fn const_switch_casez_casex() {
                 b.terminate(Terminator::Switch {
                     value: v,
                     cases: vec![
-                        (CaseLabel { items: vec![CaseItem::Value(l1)] }, bs[0]),
-                        (CaseLabel { items: vec![CaseItem::Value(l2), CaseItem::Value(l3)] }, bs[1]),
-                        (CaseLabel { items: vec![CaseItem::Value(v)] }, bs[2]),
+                        (
+                            CaseLabel {
+                                items: vec![CaseItem::Value(l1)],
+                            },
+                            bs[0],
+                        ),
+                        (
+                            CaseLabel {
+                                items: vec![CaseItem::Value(l2), CaseItem::Value(l3)],
+                            },
+                            bs[1],
+                        ),
+                        (
+                            CaseLabel {
+                                items: vec![CaseItem::Value(v)],
+                            },
+                            bs[2],
+                        ),
                     ],
                     default: bs[3],
                     mode,
@@ -299,16 +338,28 @@ fn implicit_sensitivity_read_is_kept() {
         b.assign(Place::Var(a), six);
         b.ret(None);
         let init = def.bodies.push(b.finish());
-        def.procs.push(Process { kind: ProcKind::Initial, sens: Sensitivity::None, body: init, loc: SrcLoc::NONE });
+        def.procs.push(Process {
+            kind: ProcKind::Initial,
+            sens: Sensitivity::None,
+            body: init,
+            loc: SrcLoc::NONE,
+        });
         let mut b = BodyBuilder::new(&mut d.types);
         let _dead = b.read(Place::Var(a), t8);
         b.display(DisplayKind::Display, "run", &[]);
         b.ret(None);
         let comb = def.bodies.push(b.finish());
-        def.procs.push(Process { kind: ProcKind::AlwaysComb, sens: Sensitivity::Implicit, body: comb, loc: SrcLoc::NONE });
+        def.procs.push(Process {
+            kind: ProcKind::AlwaysComb,
+            sens: Sensitivity::Implicit,
+            body: comb,
+            loc: SrcLoc::NONE,
+        });
     });
     let (_, o) = check(&d, "implicit_sensitivity");
-    let n = o.defs[DefId::new(0)].bodies[BodyId::new(1)].blocks[BlockId::new(0)].ops.len();
+    let n = o.defs[DefId::new(0)].bodies[BodyId::new(1)].blocks[BlockId::new(0)]
+        .ops
+        .len();
     assert_eq!(n, 2, "the dead read must survive in an implicit process");
     let (st, out) = run(&o, carc_interp::XInitial::Zero);
     assert_eq!(st, carc_interp::ExitStatus::Quiescent);
@@ -336,12 +387,23 @@ fn func_design(lifetime: Lifetime) -> Design {
         });
         let mut b = BodyBuilder::new(&mut d.types);
         for _ in 0..3 {
-            let r = b.emit(t8, Op::Call { callee: Callee::Func(fid), args: vec![] });
+            let r = b.emit(
+                t8,
+                Op::Call {
+                    callee: Callee::Func(fid),
+                    args: vec![],
+                },
+            );
             show(&mut b, r);
         }
         b.ret(None);
         let body = def.bodies.push(b.finish());
-        def.procs.push(Process { kind: ProcKind::Initial, sens: Sensitivity::None, body, loc: SrcLoc::NONE });
+        def.procs.push(Process {
+            kind: ProcKind::Initial,
+            sens: Sensitivity::None,
+            body,
+            loc: SrcLoc::NONE,
+        });
     })
 }
 
@@ -382,12 +444,23 @@ fn output_argument_store_is_not_dead() {
         });
         let mut b = BodyBuilder::new(&mut d.types);
         let tmp = b.local("tmp", t8);
-        b.emit(void, Op::Call { callee: Callee::Func(fid), args: vec![Arg::Place(Place::Local(tmp))] });
+        b.emit(
+            void,
+            Op::Call {
+                callee: Callee::Func(fid),
+                args: vec![Arg::Place(Place::Local(tmp))],
+            },
+        );
         let r = b.read(Place::Local(tmp), t8);
         show(&mut b, r);
         b.ret(None);
         let body = def.bodies.push(b.finish());
-        def.procs.push(Process { kind: ProcKind::Initial, sens: Sensitivity::None, body, loc: SrcLoc::NONE });
+        def.procs.push(Process {
+            kind: ProcKind::Initial,
+            sens: Sensitivity::None,
+            body,
+            loc: SrcLoc::NONE,
+        });
     });
     check(&d, "output_arg");
     let (_, out) = run(&d, carc_interp::XInitial::Zero);

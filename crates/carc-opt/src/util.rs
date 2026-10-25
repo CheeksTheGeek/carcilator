@@ -22,9 +22,7 @@ pub fn replace_uses(body: &mut Body, repl: &[Option<ValueId>]) {
     let Body { blocks, values, .. } = body;
     for b in blocks.iter_mut() {
         for &v in &b.ops {
-            values[v]
-                .op
-                .operands_mut(&mut |o| *o = resolve(repl, *o));
+            values[v].op.operands_mut(&mut |o| *o = resolve(repl, *o));
         }
         b.term.operands_mut(&mut |o| *o = resolve(repl, *o));
     }

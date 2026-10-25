@@ -14,6 +14,38 @@
 //! * [`gvn`]: dominator-scoped value numbering (`V3DfgCse`-style, `V3Combine`).
 //! * [`deadstore`] + [`dce`]: dead storage and dead code (`V3Dead`).
 //!
+//! # Verilator code read (`/root/verilator-og-reference/src`) and deliberate departures
+//!
+//! * `V3Const.cpp` (identity table `TREEOP` lines ~4354-4401 and ~4515-4540, `AstCond` with equal
+//!   arms at ~4423, `ifAdjacentSel`/`replaceConcatSel` at ~4585): the shape of our fold rules.
+//!   **Departure:** `V3Const` is 2-state (comment at ~4520: "We let X==X -> 1, although in a true
+//!   4-state sim it's X"), because `V3Unknown.cpp` (`visit(AstConst)`, ~329) has already
+//!   replaced every X/Z constant by a concrete value according to `--x-assign`. CIR is 4-state
+//!   and the oracle is the 4-state interpreter, so each identity is guarded by known-bits
+//!   ("operand is binary") where it does not hold for X/Z (see [`fold`]).
+//! * `V3DfgPeephole.cpp` (Sel-from-Concat ~1337, Extend converted to Concat with zeros ~1525,
+//!   Sel-from-ShiftL ~1748): bit-level canonicalisation. We implement Extract-of-Concat/Extend/
+//!   Extract and Concat-of-adjacent-Extracts; **not done:** Sel-from-Shift and pushing selects
+//!   through bitwise ops.
+//! * `V3DfgCse.cpp`, `V3Combine.cpp`: hash-consing / combining duplicate pure logic ->
+//!   [`gvn`], using dominator scopes instead of a graph-wide table because CIR is a CFG.
+//! * `V3Life.cpp` (`LifeVarEntry::simpleAssign` ~92 / `complexAssign` ~104, `lifeToAbove` ~220):
+//!   a tree-structured "variable still holds assignment X" walk with conservative joins ->
+//!   [`mem2reg`], solved as a CFG data-flow so it also survives joins and loops.
+//! * `V3Gate.cpp` (`GateVarVertex` single-driver/single-user temporaries): replaced by SSA use
+//!   forwarding + [`dce`]; no separate inlining pass is needed.
+//! * `V3Dead.cpp` (`isSigPublic` / `isTrace` guards ~697-699, `deadCheckVar` ~748): [`deadstore`].
+//!   **Departure:** declarations are kept (VarIds are positional across hierarchical references),
+//!   only the writes are removed.
+//! * `V3Table`, `V3Subst`: not ported (table lookup / aggregate scalarisation are code-generator
+//!   concerns, no CIR need yet).
+//!
+//! # Not done
+//! if-conversion of diamonds into `Mux`; phi-based promotion of locals written on several paths
+//! with *different* values (needs block parameters CIR does not have); reading through aggregate
+//! (`Agg`) targets; optimisation of class bodies and of bodies containing `Fork` (mem2reg skips
+//! them); known-bits through arithmetic carries beyond low-zero tracking; shift peepholes.
+//!
 //! # Soundness contract
 //! The oracle is `carc-interp`: for every design, `interp(optimise(d)) == interp(d)` (exit status
 //! and every captured output byte) under both `XInitial::X` and `XInitial::Zero`. Constant

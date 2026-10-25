@@ -133,7 +133,9 @@ pub fn dead_vars(d: &Design, di: DefId, ext: &HashSet<(DefId, VarId)>, trace: bo
     let def = &d.defs[di];
     let nv = def.vars.len();
     let mut used = vec![false; nv];
-    let mark = |p: &Place, used: &mut Vec<bool>| crate::util::place_vars(p, &mut |v| used[v.index()] = true);
+    let mark = |p: &Place, used: &mut Vec<bool>| {
+        crate::util::place_vars(p, &mut |v| used[v.index()] = true)
+    };
     for b in def.bodies.iter() {
         for blk in b.blocks.iter() {
             for &v in &blk.ops {
@@ -150,10 +152,11 @@ pub fn dead_vars(d: &Design, di: DefId, ext: &HashSet<(DefId, VarId)>, trace: bo
     for (vi, var) in def.vars.iter_enumerated() {
         let init_ok = match var.init {
             None => true,
-            Some(b) => def.bodies[b]
-                .blocks
-                .iter()
-                .all(|blk| blk.ops.iter().all(|&v| !def.bodies[b].values[v].op.has_effect())),
+            Some(b) => def.bodies[b].blocks.iter().all(|blk| {
+                blk.ops
+                    .iter()
+                    .all(|&v| !def.bodies[b].values[v].op.has_effect())
+            }),
         };
         dead[vi.index()] = matches!(var.kind, VarKind::Variable { .. })
             && !var.attrs.public

@@ -33,8 +33,7 @@ impl Pass for Dce {
                 let root = op.has_effect()
                     || match op {
                         Op::Read(p) => {
-                            matches!(p, Place::ClassField(..))
-                                || (anchored && !is_local_rooted(p))
+                            matches!(p, Place::ClassField(..)) || (anchored && !is_local_rooted(p))
                         }
                         _ => false,
                     };

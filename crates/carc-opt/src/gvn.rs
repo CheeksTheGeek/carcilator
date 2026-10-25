@@ -61,7 +61,17 @@ fn key_of(op: &Op, ty: TypeId) -> Option<Key> {
             let (mut a, mut b) = (v(*a), v(*b));
             if matches!(
                 o,
-                Add | Mul | And | Or | Xor | Xnor | Eq | Ne | CaseEq | CaseNe | LogAnd | LogOr
+                Add | Mul
+                    | And
+                    | Or
+                    | Xor
+                    | Xnor
+                    | Eq
+                    | Ne
+                    | CaseEq
+                    | CaseNe
+                    | LogAnd
+                    | LogOr
                     | LogEquiv
             ) && a > b
             {
@@ -91,8 +101,13 @@ fn key_of(op: &Op, ty: TypeId) -> Option<Key> {
                 }
             }
         }
-        Op::RealBin(..) | Op::RealUn(..) | Op::IntToReal(_) | Op::RealToInt(_)
-        | Op::BitsToReal(_) | Op::RealToBits(_) | Op::Str(..) => {
+        Op::RealBin(..)
+        | Op::RealUn(..)
+        | Op::IntToReal(_)
+        | Op::RealToInt(_)
+        | Op::BitsToReal(_)
+        | Op::RealToBits(_)
+        | Op::Str(..) => {
             k.extend([14, t]);
             push_str(&mut k, &format!("{op:?}"));
         }

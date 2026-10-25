@@ -76,8 +76,12 @@ impl Kb {
         let m = mask(w);
         let (v, u) = (b.val_plane(), b.unk_plane());
         let mut k = Kb::unknown(w);
+        #[allow(clippy::needless_range_loop)]
         for i in 0..nl(w) {
-            let (vi, ui) = (v.get(i).copied().unwrap_or(0), u.get(i).copied().unwrap_or(0));
+            let (vi, ui) = (
+                v.get(i).copied().unwrap_or(0),
+                u.get(i).copied().unwrap_or(0),
+            );
             k.zero[i] = !vi & !ui & m[i];
             k.one[i] = vi & !ui & m[i];
             k.bin[i] = !ui & m[i];
@@ -117,6 +121,7 @@ impl Kb {
     /// Re-establish invariants: `bin` covers known bits, nothing above `w`.
     pub fn normalize(mut self) -> Kb {
         let m = mask(self.w);
+        #[allow(clippy::needless_range_loop)]
         for i in 0..m.len() {
             self.zero[i] &= m[i];
             self.one[i] &= m[i];

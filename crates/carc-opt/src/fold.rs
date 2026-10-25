@@ -102,12 +102,10 @@ impl<'a> St<'a> {
     }
 
     fn cbits(&self, v: ValueId) -> Option<&BitVec> {
-        if self.isc[v.index()] {
-            if let Value::Bits(b) = &self.vals[v.index()] {
-                return Some(b);
-            }
+        match &self.vals[v.index()] {
+            Value::Bits(b) if self.isc[v.index()] => Some(b),
+            _ => None,
         }
-        None
     }
 
     /// A constant used as an index (`Extract` lsb): read with the signedness of its type exactly
@@ -132,8 +130,19 @@ impl<'a> St<'a> {
     }
 
     /// Append a new value before the current op.
-    fn new_value(&mut self, body: &mut Body, out: &mut Vec<ValueId>, ty: TypeId, op: Op) -> ValueId {
-        let loc = body.values.as_slice().last().map(|v| v.loc).unwrap_or_default();
+    fn new_value(
+        &mut self,
+        body: &mut Body,
+        out: &mut Vec<ValueId>,
+        ty: TypeId,
+        op: Op,
+    ) -> ValueId {
+        let loc = body
+            .values
+            .as_slice()
+            .last()
+            .map(|v| v.loc)
+            .unwrap_or_default();
         let id = body.values.push(ValueDef { ty, op, loc });
         self.ensure(id.index() + 1);
         if let Op::Const(c) = &body.values[id].op {
@@ -144,7 +153,13 @@ impl<'a> St<'a> {
         id
     }
 
-    fn mk_const_u(&mut self, body: &mut Body, out: &mut Vec<ValueId>, like: ValueId, v: u64) -> Option<ValueId> {
+    fn mk_const_u(
+        &mut self,
+        body: &mut Body,
+        out: &mut Vec<ValueId>,
+        like: ValueId,
+        v: u64,
+    ) -> Option<ValueId> {
         let ty = body.values[like].ty;
         let i = self.types.bits_info(ty)?;
         if i.width < 64 && v >> i.width != 0 {
@@ -278,9 +293,9 @@ impl<'a> St<'a> {
                         Kb::binary(w)
                     }
                     BinOp::CaseEq | BinOp::CaseNe | BinOp::WildEq | BinOp::WildNe => {
-                        if matches!(op, BinOp::CaseEq | BinOp::CaseNe) {
-                            Kb::binary(w)
-                        } else if ka.all_bin() && kb.all_bin() {
+                        if matches!(op, BinOp::CaseEq | BinOp::CaseNe)
+                            || (ka.all_bin() && kb.all_bin())
+                        {
                             Kb::binary(w)
                         } else {
                             dflt.clone()
@@ -495,7 +510,9 @@ impl<'a> St<'a> {
                     return Simp::Replace(a);
                 }
                 match (&vd.op, &body.values[a].op) {
-                    (Op::ZExt(_), Op::ZExt(x)) | (Op::SExt(_), Op::SExt(x)) | (Op::Trunc(_), Op::Trunc(x))
+                    (Op::ZExt(_), Op::ZExt(x))
+                    | (Op::SExt(_), Op::SExt(x))
+                    | (Op::Trunc(_), Op::Trunc(x))
                         if self.lossless(body.values[*x].ty, body.values[a].ty, ty) =>
                     {
                         let rebuilt = match &vd.op {
@@ -641,8 +658,7 @@ impl<'a> St<'a> {
                                 && l + width <= *w2
                                 && l2c + u64::from(*w2) <= u64::from(u32::MAX)
                                 && self.lossless(body.values[*y].ty, vty, ty)
-                                && let Some(c) =
-                                    self.mk_const_u(body, out, lsb, l2c + u64::from(l))
+                                && let Some(c) = self.mk_const_u(body, out, lsb, l2c + u64::from(l))
                             {
                                 return Simp::Rewrite(Op::Extract {
                                     value: *y,

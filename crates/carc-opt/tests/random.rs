@@ -173,7 +173,9 @@ impl Gen<'_, '_> {
         } else if k < 50 {
             let a = self.pick();
             use UnOp::*;
-            let ops = [Neg, Not, RedAnd, RedOr, RedXor, RedNand, RedNor, RedXnor, LogNot];
+            let ops = [
+                Neg, Not, RedAnd, RedOr, RedXor, RedNand, RedNor, RedXnor, LogNot,
+            ];
             let op = ops[self.r.below(ops.len() as u64) as usize];
             self.b.un(op, a)
         } else if k < 58 {
@@ -341,8 +343,17 @@ impl Gen<'_, '_> {
     fn diamond(&mut self, depth: u32) {
         let c = self.pick();
         let (th, el, join) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
-        let x_is = if self.r.chance(50) { XBranch::Else } else { XBranch::Then };
-        self.b.terminate(Terminator::Branch { cond: c, then_: th, else_: el, x_is });
+        let x_is = if self.r.chance(50) {
+            XBranch::Else
+        } else {
+            XBranch::Then
+        };
+        self.b.terminate(Terminator::Branch {
+            cond: c,
+            then_: th,
+            else_: el,
+            x_is,
+        });
         let mark = self.pool.len();
         for blk in [th, el] {
             self.b.switch_to(blk);
@@ -357,8 +368,12 @@ impl Gen<'_, '_> {
     fn switch(&mut self, depth: u32) {
         let v = self.pick();
         let w = self.info(v).width;
-        let mode = [CaseMode::Case, CaseMode::CaseZ, CaseMode::CaseX, CaseMode::Inside]
-            [self.r.below(4) as usize];
+        let mode = [
+            CaseMode::Case,
+            CaseMode::CaseZ,
+            CaseMode::CaseX,
+            CaseMode::Inside,
+        ][self.r.below(4) as usize];
         let narms = self.r.range(1, 3);
         let mut cases = Vec::new();
         let join = self.b.new_block();
@@ -566,12 +581,21 @@ fn random_differential_long() {
 #[test]
 #[ignore = "debug helper: CARC_OPT_REPRO=structure,inputs"]
 fn repro() {
-    let Ok(s) = std::env::var("CARC_OPT_REPRO") else { return };
+    let Ok(s) = std::env::var("CARC_OPT_REPRO") else {
+        return;
+    };
     let (a, b) = s.split_once(',').expect("a,b");
     let d = build(a.parse().expect("seed"), b.parse().expect("seed"));
     eprintln!("{}", carc_ir::print(&d));
     let mut o = d.clone();
-    carc_opt::optimize(&mut o, &carc_opt::Options { parallel: false, verify_each: true, ..Default::default() });
+    carc_opt::optimize(
+        &mut o,
+        &carc_opt::Options {
+            parallel: false,
+            verify_each: true,
+            ..Default::default()
+        },
+    );
     eprintln!("=== OPTIMISED ===\n{}", carc_ir::print(&o));
     for x in [carc_interp::XInitial::X, carc_interp::XInitial::Zero] {
         let (a, b) = (run(&d, x), run(&o, x));
@@ -582,6 +606,12 @@ fn repro() {
                 eprintln!("{x:?} line {i}:\n  before {p}\n  after  {q}");
             }
         }
-        eprintln!("{x:?}: {:?} {} lines vs {:?} {} lines", a.0, la.len(), b.0, lb.len());
+        eprintln!(
+            "{x:?}: {:?} {} lines vs {:?} {} lines",
+            a.0,
+            la.len(),
+            b.0,
+            lb.len()
+        );
     }
 }

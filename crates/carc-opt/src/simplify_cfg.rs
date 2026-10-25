@@ -42,7 +42,9 @@ fn pick_case(
     mode: CaseMode,
 ) -> Option<Option<BlockId>> {
     let v = const_bits(body, types, value)?;
-    let vs = types.bits_info(body.values[value].ty).is_some_and(|i| i.signed);
+    let vs = types
+        .bits_info(body.values[value].ty)
+        .is_some_and(|i| i.signed);
     for (label, target) in cases {
         for it in &label.items {
             let hit = match it {
@@ -56,10 +58,7 @@ fn pick_case(
                     }
                 }
                 CaseItem::Range(lo, hi) => {
-                    let (lo, hi) = (
-                        const_bits(body, types, *lo)?,
-                        const_bits(body, types, *hi)?,
-                    );
+                    let (lo, hi) = (const_bits(body, types, *lo)?, const_bits(body, types, *hi)?);
                     v.ge(&lo, vs).and(&v.le(&hi, vs)).bit(0) == Bit::One
                 }
             };
@@ -176,10 +175,7 @@ impl Pass for SimplifyCfg {
             let pinned = pinned_blocks(body);
             let mut merged = false;
             for &a in &cfg.rpo {
-                loop {
-                    let Terminator::Jump(b) = body.blocks[a].term else {
-                        break;
-                    };
+                while let Terminator::Jump(b) = body.blocks[a].term {
                     if b == a
                         || b == body.entry
                         || pinned[b.index()]

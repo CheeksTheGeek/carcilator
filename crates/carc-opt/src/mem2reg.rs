@@ -41,7 +41,9 @@ fn enc(v: ValueId) -> u32 {
 }
 
 fn kill_places(op: &Op, state: &mut [u32]) {
-    op_places(op, &mut |p| place_locals(p, &mut |l| state[l.index()] = BOT));
+    op_places(op, &mut |p| {
+        place_locals(p, &mut |l| state[l.index()] = BOT)
+    });
 }
 
 struct Fwd<'a> {

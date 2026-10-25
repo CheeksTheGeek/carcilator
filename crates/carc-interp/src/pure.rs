@@ -52,7 +52,6 @@ impl Env<'_> {
         }
     }
 
-
     fn eval(&self, vd: &ValueDef) -> Res<Value> {
         let ty = vd.ty;
         Ok(match &vd.op {
@@ -146,8 +145,7 @@ impl Env<'_> {
                 })
             }
             Op::Concat(vs) => {
-                let parts: Vec<&BitVec> =
-                    vs.iter().map(|v| self.vbits(*v)).collect::<Res<_>>()?;
+                let parts: Vec<&BitVec> = vs.iter().map(|v| self.vbits(*v)).collect::<Res<_>>()?;
                 self.fit(ty, BitVec::concat(&parts))
             }
             Op::Replicate(v, n) => self.fit(ty, self.vbits(*v)?.repl(*n)),

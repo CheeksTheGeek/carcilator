@@ -260,10 +260,78 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
         let vt = self.b.ty(v);
         if self.is_bits(vt) && self.is_bits(ty) {
-            self.convert(v, ty)
-        } else {
-            v
+            return self.convert(v, ty);
         }
+        match (
+            self.b.types().get(vt).clone(),
+            self.b.types().get(ty).clone(),
+        ) {
+            (
+                carc_ir::Type::Unpacked {
+                    elem: se,
+                    range: sr,
+                },
+                carc_ir::Type::Unpacked {
+                    elem: de,
+                    range: dr,
+                },
+            ) if sr.len() == dr.len()
+                && (se != de || !carc_ir::verify::unpacked_equiv(self.b.types(), vt, ty)) =>
+            {
+                self.unpacked_convert(v, se, sr, ty, de, dr)
+            }
+            _ => v,
+        }
+    }
+
+    /// An unpacked array value converted element by element, left to right, into another of the
+    /// same length (LRM 7.6: `bit [9:0] a [5]` connected to a `logic [9:0] p [0:4]` port, X to 0
+    /// the other way): a loop over a copy of `v`.
+    fn unpacked_convert(
+        &mut self,
+        v: ValueId,
+        se: TypeId,
+        sr: carc_ir::Range,
+        ty: TypeId,
+        de: TypeId,
+        dr: carc_ir::Range,
+    ) -> ValueId {
+        let vt = self.b.ty(v);
+        let int = self.b.types().bits(32, true, false);
+        let src = self.b.local("$conv_src", vt);
+        self.b.assign(Place::Local(src), v);
+        let dst = self.b.local("$conv_dst", ty);
+        let k = self.b.local("$conv_k", int);
+        let zero = self.b.sint(32, 0);
+        self.b.assign(Place::Local(k), zero);
+        let (cond, body, done) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
+        self.b.jump(cond);
+        self.b.switch_to(cond);
+        let kv = self.b.read(Place::Local(k), int);
+        let n = self.b.sint(32, i64::from(sr.len()));
+        let more = self.b.bin(BinOp::Lt, kv, n);
+        self.b.branch(more, body, done);
+        self.b.switch_to(body);
+        // index = left + k * (left >= right ? -1 : 1)
+        let at = |me: &mut Self, r: carc_ir::Range, kv: ValueId| {
+            let l = me.b.sint(32, i64::from(r.left));
+            if r.left >= r.right {
+                me.b.bin(BinOp::Sub, l, kv)
+            } else {
+                me.b.bin(BinOp::Add, l, kv)
+            }
+        };
+        let si = at(self, sr, kv);
+        let di = at(self, dr, kv);
+        let e = self.b.read(BodyBuilder::index(Place::Local(src), si), se);
+        let e = self.fit(e, de);
+        self.b.assign(BodyBuilder::index(Place::Local(dst), di), e);
+        let one = self.b.sint(32, 1);
+        let k1 = self.b.bin(BinOp::Add, kv, one);
+        self.b.assign(Place::Local(k), k1);
+        self.b.jump(cond);
+        self.b.switch_to(done);
+        self.b.read(Place::Local(dst), ty)
     }
 
     /// Width change (extending by the source sign), then sign/four-state reinterpretation.

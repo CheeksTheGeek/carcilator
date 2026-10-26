@@ -103,6 +103,10 @@ pub fn elaborate_with(design: &sv_lang::Design, diag: &mut Diag, opts: ElabOptio
     if diag.error_count() == 0
         && let Err(errs) = carc_ir::verify(&d)
     {
+        // `CARC_DUMP_CIR=<file>`: the design as printed CIR, to find the body the error names.
+        if let Some(p) = std::env::var_os("CARC_DUMP_CIR") {
+            let _ = std::fs::write(p, carc_ir::print(&d));
+        }
         for e in errs {
             diag.emit(
                 Severity::Error,

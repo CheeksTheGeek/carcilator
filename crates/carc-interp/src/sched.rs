@@ -2209,11 +2209,12 @@ fn calls_nothing(b: &Body) -> bool {
 
 /// True if no op of the body reads state or calls anything (a constant driver).
 fn reads_nothing(b: &Body) -> bool {
-    b.values.iter().all(|vd| {
-        !matches!(
-            vd.op,
-            Op::Read(_) | Op::Triggered(_) | Op::Call { .. } | Op::SysCall(..) | Op::DpiCall { .. }
-        )
+    // A system task reads a variable only through a value operand (its own `Read`) or a place
+    // argument; `$display("%m")` alone leaves the event list empty (Verilator ALWNEVER).
+    b.values.iter().all(|vd| match &vd.op {
+        Op::Read(_) | Op::Triggered(_) | Op::Call { .. } | Op::DpiCall { .. } => false,
+        Op::SysCall(_, args) => !args.iter().any(|a| matches!(a, carc_ir::Arg::Place(_))),
+        _ => true,
     })
 }
 

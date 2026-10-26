@@ -209,3 +209,16 @@ fn sampled_functions_under_a_hierarchical_clock() {
     assert!(!build.contains("%Error"), "{build}");
     assert_eq!(out, "FAILP1 45\nFAILP0 85\n");
 }
+
+#[test]
+fn always_star_reading_nothing_never_runs() {
+    // LRM 9.4.2.2: the implicit event list of a body that reads no variable is empty, so the
+    // process never wakes (Verilator ALWNEVER). A system task alone reads nothing.
+    let (build, out, _) = run(
+        "alwnever",
+        "module top;\n  reg [3:0] q = 4;\n  always @* begin : C $display(\"c %m\"); end\n  \
+         always @* begin : D $display(\"d %0d\", q); end\nendmodule\n",
+    );
+    assert!(!build.contains("%Error"), "{build}");
+    assert_eq!(out, "d 4\n");
+}

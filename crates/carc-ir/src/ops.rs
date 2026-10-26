@@ -772,7 +772,7 @@ impl Op {
             }
             Op::New { args, .. } => args.iter_mut().for_each(f),
             Op::Call { callee, args } => {
-                if let Callee::Method(v, ..) = callee {
+                if let Callee::Method(v, ..) | Callee::Virtual(v, _) = callee {
                     f(v);
                 }
                 visit_args_mut(args, f);

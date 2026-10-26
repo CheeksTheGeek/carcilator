@@ -245,7 +245,7 @@ fn random_dpi_native_equals_interp() {
                     let res = (|| {
                         let ic = build_run(&work, "ic", true, &src, &work.join("dpi.c"))?;
                         let nc = build_run(&work, "nc", false, &src, &work.join("dpi.c"))?;
-                        let nr = if seed % RUST_EVERY == 0 {
+                        let nr = if seed.is_multiple_of(RUST_EVERY) {
                             Some(build_run(&work, "nr", false, &src, &work.join("dpi.rs"))?)
                         } else {
                             None

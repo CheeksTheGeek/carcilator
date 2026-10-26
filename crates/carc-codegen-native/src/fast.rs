@@ -158,6 +158,9 @@ enum Off {
     Dyn(String),
 }
 
+/// Name, parameters (variable, direction, width) and result width of a generated function.
+type EnsuredFn = (String, Vec<(usize, ArgDir, u32)>, Option<u32>);
+
 impl Off {
     fn add(self, o: Off) -> Off {
         match (self, o) {
@@ -951,7 +954,7 @@ impl<'a> Fast<'a> {
         sink: &Funcs,
         fid: carc_ir::FuncId,
         nargs: Option<usize>,
-    ) -> Res<(String, Vec<(usize, ArgDir, u32)>, Option<u32>)> {
+    ) -> Res<EnsuredFn> {
         let d = self.d;
         let def = &d.defs[self.def];
         let func = &def.funcs[fid];

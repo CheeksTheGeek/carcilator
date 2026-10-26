@@ -197,7 +197,7 @@ const CASES: u64 = 600;
 
 #[test]
 fn flattened_equals_hierarchy() {
-    let (mut inlined, mut shared, mut with_m) = (0usize, 0usize, 0usize);
+    let (mut inlined, mut shared, mut with_m, mut copies) = (0usize, 0usize, 0usize, 0usize);
     for seed in 1..=CASES {
         let defs = gen_h(seed);
         let b = build_h(&defs, 0);
@@ -211,13 +211,15 @@ fn flattened_equals_hierarchy() {
         assert_eq!(a.out, c.out, "seed {seed}: output");
         inlined += f.inlined;
         shared += f.shared_vars;
+        copies += f.merged_copies;
         with_m += usize::from(a.out.contains("init top.u"));
     }
     println!(
-        "flatten: {CASES} cases, {inlined} instances inlined, {shared} shared vars, {with_m} with %m"
+        "flatten: {CASES} cases, {inlined} instances inlined, {shared} shared vars ({copies} folded copies), {with_m} with %m"
     );
     assert!(inlined > CASES as usize);
     assert!(shared > 0);
+    assert!(copies > CASES as usize, "copy-only connections are folded");
     assert!(with_m > CASES as usize / 2);
 }
 
@@ -247,4 +249,34 @@ fn bails_are_reported() {
     let one = build(&Spec::new());
     assert!(flatten(&one.d).is_err());
     assert!(flatten(&b.d).is_ok());
+}
+
+/// A connection whose destination has another driver is not a plain copy and must stay a process;
+/// without the second driver it is folded.
+#[test]
+fn second_driver_keeps_the_connection() {
+    let build_top = |second: bool| {
+        let mut r = Rng(7);
+        let mut s = Spec::new();
+        let clk = s.bit("clk");
+        s.proc_(P::ClockGen(clk, 5));
+        let a = s.var("a");
+        let o = s.net("o");
+        if second {
+            s.proc_(P::Ff(vec![(Edge::Pos, clk)], vec![St::Nba(o, k(1))]));
+        }
+        let up = s.net("up");
+        let mut top = HDef::new("top", s);
+        top.kid(4, "u1", vec![Conn::In(0, k(0)), Conn::Out(1, up)]);
+        top.kid(
+            1,
+            "u0",
+            vec![Conn::In(0, v(a)), Conn::In(1, k(3)), Conn::Out(2, o)],
+        );
+        vec![top, comb2(&mut r), aliasy(&mut r), wrap2(), upper()]
+    };
+    let plain = flatten(&build_h(&build_top(false), 0).d).expect("flatten");
+    let driven = flatten(&build_h(&build_top(true), 0).d).expect("flatten");
+    assert_eq!(plain.merged_copies, 3);
+    assert_eq!(driven.merged_copies, 2, "the output connection stays");
 }

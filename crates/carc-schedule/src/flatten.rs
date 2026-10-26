@@ -43,6 +43,8 @@ pub struct Flat {
     /// Variables that share storage with another variable (aliased ports and copy-only
     /// connections), i.e. variables that did not get a copy of their own.
     pub shared_vars: usize,
+    /// Copy-only port connections folded into a shared variable (a subset of `shared_vars`).
+    pub merged_copies: usize,
 }
 
 type Res<T> = Result<T, String>;
@@ -239,6 +241,9 @@ impl<'a> Flattener<'a> {
                 }
             }
         }
+        // ---- copy-only connections ----------------------------------------------------------
+        let merged = self.merge_copies()?;
+        let merged_copies = merged.len();
         // ---- flat variables ---------------------------------------------------------------
         let mut inits: HashMap<usize, usize> = HashMap::new();
         for &i in &self.order.clone() {
@@ -320,6 +325,9 @@ impl<'a> Flattener<'a> {
             for &c in &d.insts[i].children {
                 for pb in &d.insts[c].ports {
                     if let PortBinding::Connect { conn, .. } = pb {
+                        if merged.contains(&(i, *conn)) {
+                            continue;
+                        }
                         let id = self.fd.procs.push(Process {
                             kind: ProcKind::ContAssign,
                             sens: Sensitivity::Implicit,
@@ -390,7 +398,107 @@ impl<'a> Flattener<'a> {
             design: out,
             inlined: self.order.len() - 1,
             shared_vars: shared,
+            merged_copies,
         })
+    }
+
+    /// Whole-variable `(instance, variable)` named by `p`, if it is one.
+    fn whole(&self, at: InstId, p: &Place) -> Option<(InstId, VarId)> {
+        match p {
+            Place::Var(v) => Some((at, *v)),
+            Place::Hier(path, v) => Some((self.resolve(at, path).ok()?, *v)),
+            _ => None,
+        }
+    }
+
+    /// Fold port connections that only copy one whole variable to another (`dst = src`, equal
+    /// types, `dst` written by nothing else and without an initialiser) into one shared variable,
+    /// as `V3Inline` does for a pin whose connection is a plain variable. Returns the folded
+    /// connections as (parent instance, body).
+    fn merge_copies(&mut self) -> Res<std::collections::HashSet<(InstId, BodyId)>> {
+        let d = self.d;
+        // Everything that may write a variable, by node: procedural and continuous writes,
+        // aggregate targets and by-reference arguments.
+        let mut writes: HashMap<usize, u32> = HashMap::new();
+        for &i in &self.order {
+            let mut bump = |me: &Self, p: &Place, at: InstId| {
+                let mut stack = vec![p];
+                while let Some(p) = stack.pop() {
+                    match p {
+                        Place::Var(_) | Place::Hier(..) => {
+                            let r = match p {
+                                Place::Var(v) => Some((at, *v)),
+                                Place::Hier(path, v) => me.resolve(at, path).ok().map(|t| (t, *v)),
+                                _ => None,
+                            };
+                            match r {
+                                Some((t, v)) => *writes.entry(me.node(t, v)).or_default() += 1,
+                                None => return false,
+                            }
+                        }
+                        Place::Index(b, _) | Place::Slice(b, ..) | Place::Field(b, _) => stack.push(b),
+                        Place::Concat(ps) => stack.extend(ps.iter()),
+                        _ => {}
+                    }
+                }
+                true
+            };
+            for b in self.def(i).bodies.iter() {
+                for vd in b.values.iter() {
+                    let ok = match &vd.op {
+                        Op::Write { place, .. } => bump(self, place, i),
+                        Op::Agg { target, .. } => bump(self, target, i),
+                        Op::Call { args, .. } | Op::SysCall(_, args) | Op::DpiCall { args, .. } => {
+                            args.iter().all(|a| match a {
+                                Arg::Place(p) => bump(self, p, i),
+                                _ => true,
+                            })
+                        }
+                        _ => true,
+                    };
+                    if !ok {
+                        return Ok(Default::default());
+                    }
+                }
+            }
+        }
+        let mut out = std::collections::HashSet::new();
+        for &c in &self.order.clone() {
+            let Some(p) = d.insts[c].parent else { continue };
+            for pb in &d.insts[c].ports {
+                let PortBinding::Connect { conn, .. } = pb else {
+                    continue;
+                };
+                let body = &self.def(p).bodies[*conn];
+                let [v0, v1] = body.values.as_slice() else {
+                    continue;
+                };
+                let (Op::Read(sp), Op::Write { place: dp, value, kind: WriteKind::Blocking }) =
+                    (&v0.op, &v1.op)
+                else {
+                    continue;
+                };
+                if body.values.iter_enumerated().next().map(|(id, _)| id) != Some(*value) {
+                    continue;
+                }
+                let (Some((si, sv)), Some((di, dv))) = (self.whole(p, sp), self.whole(p, dp))
+                else {
+                    continue;
+                };
+                let (sn, dn) = (self.node(si, sv), self.node(di, dv));
+                let dvar = &self.def(di).vars[dv];
+                if self.find(sn) == self.find(dn)
+                    || writes.get(&dn) != Some(&1)
+                    || dvar.init.is_some()
+                    || self.def(si).vars[sv].ty != dvar.ty
+                {
+                    continue;
+                }
+                self.union(sn, dn);
+                out.insert((p, *conn));
+            }
+        }
+        Ok(out)
     }
 
     /// The flat body for body `b` of the instance `i`, cloned and queued on first use.

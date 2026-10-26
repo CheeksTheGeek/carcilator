@@ -342,3 +342,22 @@ before initials and before clocked logic samples them (`noalias_ports`, `concat_
   `n_top`/`g_top`; Verilator has no analogue (its binary is `V<top>` in `--Mdir`).
 * Port names that are Rust keywords (`in`, `type`, `ref`, ...) get a trailing `_` in the `V<top>`
   model struct field names.
+* A static `always @(list)` that writes one of its own sensitivity variables re-triggers itself
+  (`carc-interp` `sched.rs` `arm_explicit`): the re-arm compares against the term values taken at
+  the start of the activation (`Kernel::rearm`). The static fast path (`fast.rs`) has no such
+  snapshot, so those processes use the general emitter (design.rs `self_retrigger`).
+* `$finish`/`$stop` inside a loop of a process body ends that process at once (Verilator's loops
+  test `gotFinish`; `sched.rs` `on_cycle`, t_while_finish). Only the process's own block cycle is
+  checked, not callee frames. After `$finish` an `always` process ends instead of restarting
+  (`sched.rs`, `ProcKindX::Always if self.finish.is_some()`; t_timing_finish2).
+* Combinational processes run in the kernel's comb region ahead of `initial` blocks, and the first
+  `run`/`eval_timed` evaluates the static units before them (`V3Sched.cpp` `createSettle`).
+* Known gaps in the native generator (tests the interpreter passes but native does not):
+  - `always_comb` whose implicit read set shrinks when the optimizer folds a dead branch
+    (t_unopt_array, _csplit, _typedef): the interpreter takes the read set from the unoptimised
+    body, so the other generate-loop blocks wake on `in`; native takes it after folding.
+  - `supply0`/`supply1` nets of a module that has instances in the static partition read as 0
+    (t_inst_sv) and `assign #d` through a function in the static partition (t_timing_intra_assign_func):
+    both in `stat.rs`/`fast.rs`, owned by lane v2-static-hier.
+  - Estimated size limits: generated functions are not split, so XuanTie-E902 and VeeR-EL2 compile
+    only with more than 150 GB of rustc memory.

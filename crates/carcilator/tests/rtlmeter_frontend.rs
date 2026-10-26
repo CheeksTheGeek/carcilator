@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Front-end constructs that stopped RTLMeter designs (HummingbirdV2, BlackParrot, Caliptra,
+//! OpenTitan), each run through `--interp --binary`. The expected outputs are the reference
+//! Verilator's on the same source.
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn workdir(name: &str) -> PathBuf {
+    let d = std::env::var_os("TMPDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join(format!("carc-rtlm-fe-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// Build `src` (top module `top`) and return (build output, simulation stdout without the `- `
+/// statistics lines, simulation exit status).
+fn run(name: &str, src: &str) -> (String, String, Option<i32>) {
+    let dir = workdir(name);
+    std::fs::write(dir.join("t.sv"), src).unwrap();
+    let b = Command::new(env!("CARGO_BIN_EXE_carcilator"))
+        .current_dir(&dir)
+        .args([
+            "--interp",
+            "--binary",
+            "-Wno-fatal",
+            "--Mdir",
+            "o",
+            "--top-module",
+            "top",
+            "t.sv",
+        ])
+        .output()
+        .unwrap();
+    let build =
+        String::from_utf8_lossy(&b.stderr).into_owned() + &String::from_utf8_lossy(&b.stdout);
+    let exe = dir.join("o/Vtop");
+    if !Path::new(&exe).exists() {
+        let _ = std::fs::remove_dir_all(&dir);
+        return (build, String::new(), None);
+    }
+    let r = Command::new(&exe).current_dir(&dir).output().unwrap();
+    let out: String = String::from_utf8_lossy(&r.stdout)
+        .lines()
+        .filter(|l| !l.starts_with("- "))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let _ = std::fs::remove_dir_all(&dir);
+    (build, out, r.status.code())
+}
+
+#[test]
+fn labelled_concurrent_assertion() {
+    // HummingbirdV2-E203: `LABEL: assert property (...) else $fatal(...)` at module level.
+    let (build, out, _) = run(
+        "lbl",
+        "module sub(input clk);\n  reg [3:0] c = 0;\n  \
+         always @(posedge clk) begin c <= c + 1; if (c == 8) $finish; end\n\
+         LBL: assert property (@(posedge clk) c < 4) else $error(\"too big %0d\", c);\n\
+         endmodule\nmodule top;\n  reg clk = 0; always #5 clk = ~clk;\n  sub u(.clk(clk));\nendmodule\n",
+    );
+    assert!(!build.contains("%Error"), "{build}");
+    assert_eq!(
+        out,
+        "[45] %Error: t.sv:4: Assertion failed in top.u.LBL: too big 4\n\
+         %Error: t.sv:4: Verilog $stop\nAborting...\n"
+    );
+}
+
+#[test]
+fn percent_m_names_blocks_and_subroutines() {
+    let (build, out, _) = run(
+        "m",
+        "package p; function void pf; $display(\"pf %m\"); endfunction endpackage\n\
+         class K; function void km; $display(\"km %m\"); endfunction endclass\n\
+         module sub; task st; begin : SB $display(\"st %m\"); end endtask initial st; endmodule\n\
+         module top;\n  sub u();\n  task tk; $display(\"tk %m\"); endtask\n  \
+         function void fn1; $display(\"fn %m\"); endfunction\n  \
+         initial begin : B\n    K k = new;\n    $display(\"%m %%m\");\n    \
+         begin : C $display(\"%m\"); $display(\"%s\", $sformatf(\"s %m\")); end\n    \
+         fork begin : D $display(\"%m\"); end join\n    tk; fn1(); p::pf(); k.km();\n  end\nendmodule\n",
+    );
+    assert!(!build.contains("%Error"), "{build}");
+    let mut lines: Vec<&str> = out.lines().collect();
+    lines.sort_unstable();
+    let mut want = vec![
+        "top.B %m",
+        "top.B.C",
+        "s top.B.C",
+        "top.B.D",
+        "tk top.tk",
+        "fn top.fn1",
+        "pf p.pf",
+        "km $unit.K.km",
+        "st top.u.st.SB",
+    ];
+    want.sort_unstable();
+    assert_eq!(lines, want);
+}
+
+#[test]
+fn pattern_default_unbased_unsized() {
+    // BlackParrot: `'{field: x, default: '0}` in a continuous assignment.
+    let (build, out, _) = run(
+        "pat",
+        "module top;\n  typedef struct packed { logic [3:0] a; logic [7:0] b; logic c; } s_t;\n  \
+         s_t x, z, w; logic [3:0] r = 4'h5;\n  assign x = '{a: r, default: '0};\n  \
+         assign z = '{a: r, default: '1};\n  always_comb w = '{b: {r, r}, default: 'x};\n  \
+         s_t y = '{default: '1};\n  initial #1 $display(\"%h %h %h %b\", x, y, z, w);\nendmodule\n",
+    );
+    assert!(!build.contains("%Error"), "{build}");
+    assert_eq!(out, "0a00 1fff 0bff 0000010101010\n");
+}
+
+#[test]
+fn unpacked_slices_and_equivalent_arrays() {
+    // Caliptra: `.r0(r0_c0_delayed[WIDTH-1:0])`, a slice of an unpacked array on a port; and
+    // assignments between unpacked arrays with different index ranges (LRM 7.6).
+    let (build, out, _) = run(
+        "slice",
+        "module sub #(parameter W=3) (input logic [1:0] a [W-1:0], output logic [7:0] o);\n  \
+         always_comb begin o = 0; for (int i = 0; i < W; i++) o = o * 4 + a[i]; end\nendmodule\n\
+         module top;\n  localparam W = 3;\n  logic [1:0] d [W:0];\n  logic [1:0] e [0:W];\n  \
+         logic [1:0] q [0:2];\n  logic [1:0] s [2:0];\n  logic [7:0] o1, o2, o3;\n  \
+         sub #(.W(W)) u1(.a(d[W-1:0]), .o(o1));\n  sub #(.W(W)) u2(.a(d[W:1]), .o(o2));\n  \
+         sub #(.W(W)) u3(.a(e[1:3]), .o(o3));\n  initial begin\n    \
+         for (int i = 0; i <= W; i++) begin d[i] = 2'(i); e[i] = 2'(3 - i); end\n    \
+         q = d[3:1]; s = q;\n    \
+         #1 $display(\"%h %h %h | %h %h %h | %h %h %h\", o1, o2, o3, q[0], q[1], q[2], s[2], s[1], s[0]);\n  \
+         end\nendmodule\n",
+    );
+    assert!(!build.contains("%Error"), "{build}");
+    assert_eq!(out, "06 1b 06 | 3 2 1 | 3 2 1\n");
+}
+
+#[test]
+fn enum_port_accepts_integral_but_assignment_does_not() {
+    // OpenTitan: a `logic [3:0]` connected to a `mubi4_t` (enum) input port.
+    let decl = "typedef enum logic [3:0] {A = 4'h6, B = 4'h9} e_t;\n\
+                module sub(input e_t i, output logic [3:0] o); assign o = i; endmodule\n";
+    let (build, out, _) = run(
+        "enum-pin",
+        &format!(
+            "{decl}module top;\n  logic [3:0] j = 4'h9; logic [3:0] o;\n  sub u(.i(j), .o(o));\n  \
+             initial #1 $display(\"%h\", o);\nendmodule\n"
+        ),
+    );
+    assert!(!build.contains("%Error"), "{build}");
+    assert_eq!(out, "9\n");
+    let (build, _, _) = run(
+        "enum-assign",
+        &format!(
+            "{decl}module top;\n  logic [3:0] j = 4'h9; logic [3:0] o; e_t q;\n  \
+             sub u(.i(j), .o(o));\n  initial begin q = j; #1 $display(\"%h\", o); end\nendmodule\n"
+        ),
+    );
+    assert!(build.contains("%Error-ENUMVALUE: t.sv:6:"), "{build}");
+    assert_eq!(build.matches("%Error-ENUMVALUE").count(), 1, "{build}");
+}

@@ -295,14 +295,27 @@ pub fn compile_with(
     let policy = RoutePolicy {
         show_slang_only: opts.wall,
     };
-    let (mut design, mut items) = build(opts, diag, false)?;
+    let (mut design, mut items) = build(opts, diag, false, false)?;
+    // Verilator accepts an integral value connected to an enum-typed port (no `checkEnum` on
+    // pins) but rejects it in assignments. slang's `--relax-enum-conversions` relaxes both, so
+    // it is used only when every conversion error is on a port connection; the strict pass has
+    // then already reported every assignment that Verilator rejects (there are none).
+    let conv: Vec<_> = items
+        .iter()
+        .filter(|d| crate::slang_reroute::is_conversion_error(d))
+        .collect();
+    let relax_enum =
+        !conv.is_empty() && conv.iter().all(|d| crate::slang_reroute::at_named_port(d));
+    if relax_enum {
+        (design, items) = build(opts, diag, false, true)?;
+    }
     // Verilator accepts a value (variable, parameter, function) used before its declaration
     // but rejects a type or struct member used before its declaration (V3LinkDot.cpp:3841
     // `checkDeclOrder`, goldens t_typedef_fwd_bad, t_struct_type_bad). slang has one switch for
     // both, so recompile leniently and keep only the type-like errors from the strict pass.
     if items.iter().any(|d| d.code == diag::UsedBeforeDeclared) {
         let strict = items;
-        (design, items) = build(opts, diag, true)?;
+        (design, items) = build(opts, diag, true, relax_enum)?;
         items.extend(
             strict
                 .into_iter()
@@ -383,8 +396,12 @@ fn build(
     opts: &Options,
     diag: &mut Diag,
     allow_use_before_declare: bool,
+    relax_enum: bool,
 ) -> Option<(sv_lang::Design, Vec<Diagnostic>)> {
-    let args = driver_args(opts, diag, allow_use_before_declare);
+    let mut args = driver_args(opts, diag, allow_use_before_declare);
+    if relax_enum {
+        args.insert(0, "--relax-enum-conversions".to_string());
+    }
     let mut driver = match Driver::from_args(args) {
         Ok(d) => d,
         Err(e) => {

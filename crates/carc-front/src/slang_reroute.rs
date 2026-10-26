@@ -24,10 +24,13 @@ pub fn route(d: &Diagnostic) -> Option<Option<Routed>> {
             message: message.to_string(),
         }))
     };
-    if d.code == diag::NoImplicitConversion
-        || d.code == diag::BadAssignment
-        || d.code == diag::RefTypeMismatch
-    {
+    if is_conversion_error(d) {
+        if at_named_port(d) {
+            // Verilator checks enum assignments, not pins (V3Width.cpp `checkEnum` runs from
+            // `iterateCheck` for assignments, arguments and patterns; `visit(AstPin)` widths a
+            // pin without it), so a `logic` connected to an enum port is accepted.
+            return Some(None);
+        }
         let target = target_type_name(&d.message)?;
         let m = mask_comments(src);
         if typedef_is_enum(&m, target) {
@@ -283,6 +286,23 @@ fn cell_used_as_interface(m: &str, name: &str) -> bool {
 }
 
 /// `before` ends with `.name(` (an instance named-port connection), whitespace allowed.
+/// A slang type-conversion error that Verilator reports as ENUMVALUE when the target is an enum.
+pub fn is_conversion_error(d: &Diagnostic) -> bool {
+    d.code == diag::NoImplicitConversion
+        || d.code == diag::BadAssignment
+        || d.code == diag::RefTypeMismatch
+}
+
+/// `d` is located at the expression of a named port connection `.p(expr)`.
+pub fn at_named_port(d: &Diagnostic) -> bool {
+    let Some(src) = d.source.as_deref() else {
+        return false;
+    };
+    let m = mask_comments(src);
+    let off = d.byte_offset.min(m.len());
+    m.get(..off).is_some_and(preceded_by_named_port)
+}
+
 fn preceded_by_named_port(before: &str) -> bool {
     // Step out of enclosing `{..}` concatenations to the connection's own `(`.
     let b = before.as_bytes();

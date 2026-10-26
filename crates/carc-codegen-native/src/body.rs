@@ -15,6 +15,10 @@ use carc_ir::{
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
+/// Function ids of different instances share the `need`/`seen`/`statics` sets as
+/// `instance * FUNC_STRIDE + function`.
+pub(crate) const FUNC_STRIDE: usize = 1 << 24;
+
 /// State shared by every function of the generated crate.
 pub(crate) struct Cx<'a> {
     pub d: &'a Design,
@@ -42,6 +46,35 @@ pub(crate) struct Cx<'a> {
     pub native: HashMap<usize, u32>,
     /// DPI imports the emitted code calls (wrappers `dpiw<i>` are generated for them).
     pub imports: std::collections::BTreeSet<usize>,
+    /// Instance being emitted (`InstId` index). Always the top in the planned emitter.
+    pub cur: usize,
+    /// Per-instance storage (the hierarchical emitter); `None` for the single-instance emitters.
+    pub hier: Option<Hier>,
+}
+
+/// Where a variable lives in the hierarchical emitter, after following port aliases.
+pub(crate) struct VarLoc {
+    /// Instance owning the storage.
+    pub inst: usize,
+    /// Variable of that instance's Definition.
+    pub var: usize,
+    /// Field of `World`.
+    pub field: String,
+    /// Kernel cell id.
+    pub cell: u32,
+    /// The storage is bit-typed.
+    pub bits: bool,
+    /// Net resolution kind (`carcilator_rt::native::net`) when the storage is driven by drivers.
+    pub net: Option<u8>,
+}
+
+/// Per-instance state of the hierarchical emitter.
+pub(crate) struct Hier {
+    /// First kernel cell id of each instance.
+    pub cellbase: Vec<usize>,
+    /// Port aliases, resolved eagerly in instance order exactly as the interpreter builds
+    /// `inst_cells` (`interp.rs` `build_cells`): (instance, port) to its storage.
+    pub alias: HashMap<(usize, usize), (usize, usize)>,
 }
 
 impl<'a> Cx<'a> {
@@ -60,18 +93,108 @@ impl<'a> Cx<'a> {
             dirty: std::collections::BTreeSet::new(),
             native: HashMap::new(),
             imports: std::collections::BTreeSet::new(),
+            cur: d.tops[0].index(),
+            hier: None,
         }
     }
 
     pub fn def(&self) -> &'a carc_ir::Definition {
-        let inst = self.d.tops[0];
-        &self.d.defs[self.d.insts[inst].def]
+        &self.d.defs[self.d.insts[carc_ir::InstId::new(self.cur)].def]
     }
 
-    /// Request that function `f` be emitted.
+    /// Identifier infix of the current instance's generated items (empty in single-instance
+    /// emission, where the names are the plain ones).
+    pub fn tag(&self) -> String {
+        if self.hier.is_some() {
+            format!("i{}_", self.cur)
+        } else {
+            String::new()
+        }
+    }
+
+    /// Emit for instance `i` from now on: its `%m` name, time unit and tick factor.
+    pub fn enter(&mut self, i: usize) {
+        self.cur = i;
+        let inst = carc_ir::InstId::new(i);
+        let def = &self.d.defs[self.d.insts[inst].def];
+        self.unit = i32::from(def.time_unit.0);
+        let e = self.unit - i32::from(self.d.timescale.precision.0);
+        self.tf = if e > 0 { 10u64.saturating_pow(e as u32) } else { 1 };
+        if self.hier.is_some() {
+            let mut parts = Vec::new();
+            let mut c = Some(inst);
+            while let Some(x) = c {
+                parts.push(self.d.insts[x].name.as_str().to_string());
+                c = self.d.insts[x].parent;
+            }
+            parts.reverse();
+            self.scope = parts.join(".");
+        }
+    }
+
+    /// Follow a hierarchical path from instance `from` (`carc-interp` `walk`).
+    pub fn walk(&self, from: usize, path: &carc_ir::HierPath) -> Option<usize> {
+        let mut cur = match path.root {
+            carc_ir::HierRoot::Up(n) => {
+                let mut c = carc_ir::InstId::new(from);
+                for _ in 0..n {
+                    c = self.d.insts[c].parent?;
+                }
+                c
+            }
+            carc_ir::HierRoot::Top(n) => *self.d.tops.get(n as usize)?,
+        };
+        for s in &path.steps {
+            cur = *self.d.insts[cur].children.get(*s as usize)?;
+        }
+        Some(cur.index())
+    }
+
+    /// Request that function `f` of the current instance be emitted.
     pub fn need_func(&mut self, f: usize) {
-        if self.seen.insert(f) {
-            self.need.push(f);
+        let key = self.cur * FUNC_STRIDE + f;
+        if self.seen.insert(key) {
+            self.need.push(key);
+        }
+    }
+
+    /// The storage of variable `v` of instance `inst`.
+    pub fn var_loc(&self, inst: usize, v: usize) -> VarLoc {
+        let (ti, tv) = match &self.hier {
+            Some(h) => h.alias.get(&(inst, v)).copied().unwrap_or((inst, v)),
+            None => (inst, v),
+        };
+        let def = &self.d.defs[self.d.insts[carc_ir::InstId::new(ti)].def];
+        let var = &def.vars[carc_ir::VarId::new(tv)];
+        let bits = self.d.types.bits_info(var.ty).is_some();
+        let net = match &var.kind {
+            carc_ir::VarKind::Net {
+                resolution: carc_ir::Resolution::User(_),
+                ..
+            } => None,
+            _ if !bits || self.hier.is_none() => None,
+            carc_ir::VarKind::Net { resolution, .. } => Some(match resolution {
+                carc_ir::Resolution::Wand => 1,
+                carc_ir::Resolution::Wor => 2,
+                carc_ir::Resolution::Tri0 => 3,
+                carc_ir::Resolution::Tri1 => 4,
+                carc_ir::Resolution::Trireg => 5,
+                _ => 0,
+            }),
+            carc_ir::VarKind::Port { .. } => Some(0),
+            _ => None,
+        };
+        let (field, cell) = match &self.hier {
+            Some(h) => (format!("i{ti}s{tv}"), (h.cellbase[ti] + tv) as u32),
+            None => (format!("s{tv}"), tv as u32),
+        };
+        VarLoc {
+            inst: ti,
+            var: tv,
+            field,
+            cell,
+            bits,
+            net,
         }
     }
 
@@ -102,6 +225,8 @@ struct PRes {
     notify: Option<u32>,
     /// Native top variable (index, width): the root is a `bv(..)` temporary.
     native: Option<(usize, u32)>,
+    /// Net storage: (driver-list field, resolution kind, width, four-state).
+    net: Option<(String, u8, u32, bool)>,
     /// Is the root a local of a body that is not a frame?
     plain_local: bool,
     /// `Option<usize>` expressions, outermost array first.
@@ -173,11 +298,12 @@ fn sys_name_unsup(f: &SysFn) -> String {
 
 impl<'a, 'b> Em<'a, 'b> {
     pub fn new(cx: &'b mut Cx<'a>, body: &'a Body, frame: Option<usize>) -> Self {
+        let lpre = frame.map(|p| format!("w.f{}{p}.", cx.tag()));
         Em {
             cx,
             body,
             frame,
-            lpre: frame.map(|p| format!("w.f{p}.")),
+            lpre,
             out: String::new(),
             label: 0,
         }
@@ -196,7 +322,7 @@ impl<'a, 'b> Em<'a, 'b> {
 
     pub fn vn(&self, v: ValueId) -> String {
         match self.frame {
-            Some(p) => format!("w.f{p}.v{}", v.index()),
+            Some(p) => format!("w.f{}{p}.v{}", self.cx.tag(), v.index()),
             None => format!("v{}", v.index()),
         }
     }
@@ -282,27 +408,19 @@ impl<'a, 'b> Em<'a, 'b> {
     fn resolve(&mut self, p: &Place) -> Res<PRes> {
         let types = self.types();
         Ok(match p {
-            Place::Var(v) => {
-                let def = self.def_vars();
-                let var = &def[v.index()];
-                let bits = types.bits_info(var.ty).is_some();
-                let native = self.cx.native.get(&v.index()).map(|w| (v.index(), *w));
-                PRes {
-                    root: match native {
-                        Some((i, w)) => format!("bv({w}, w.sd.v{i} as u128)"),
-                        None => format!("w.s{}", v.index()),
-                    },
-                    native,
-                    notify: bits.then_some(v.index() as u32),
-                    plain_local: false,
-                    elems: vec![],
-                    lsb: None,
-                    width: 0,
-                    pty: Pty::T(var.ty),
+            Place::Var(v) => self.var_res(self.cx.cur, v.index()),
+            Place::Hier(path, v) => {
+                let Some(i) = self.cx.walk(self.cx.cur, path) else {
+                    return unsup(format!("unresolvable hierarchical path {path:?}"));
+                };
+                if self.cx.hier.is_none() && i != self.cx.cur {
+                    return unsup("place Hier");
                 }
+                self.var_res(i, v.index())
             }
             Place::Local(l) => PRes {
                 native: None,
+                net: None,
                 root: self.ln(l.index()),
                 notify: None,
                 plain_local: true,
@@ -382,9 +500,40 @@ impl<'a, 'b> Em<'a, 'b> {
         })
     }
 
-    fn def_vars(&self) -> &'a [carc_ir::Var] {
-        // The single top instance's Definition (checked by the caller of `generate`).
-        self.cx.def().vars.as_slice()
+    /// The place of variable `v` of instance `inst` (the declared type of `inst`'s own
+    /// variable; the storage of whatever its port aliases).
+    fn var_res(&self, inst: usize, v: usize) -> PRes {
+        let types = self.types();
+        let decl = &self.cx.d.defs[self.cx.d.insts[carc_ir::InstId::new(inst)].def].vars[carc_ir::VarId::new(v)];
+        let bits = types.bits_info(decl.ty).is_some();
+        let native = if inst == self.cx.cur {
+            self.cx.native.get(&v).map(|w| (v, *w))
+        } else {
+            None
+        };
+        let loc = self.cx.var_loc(inst, v);
+        let net = loc.net.map(|r| {
+            let i = types.bits_info(decl.ty).unwrap_or(BitsInfo {
+                width: 1,
+                signed: false,
+                four_state: true,
+            });
+            (format!("i{}d{}", loc.inst, loc.var), r, i.width, i.four_state)
+        });
+        PRes {
+            root: match native {
+                Some((i, w)) => format!("bv({w}, w.sd.v{i} as u128)"),
+                None => format!("w.{}", loc.field),
+            },
+            native,
+            net,
+            notify: bits.then_some(loc.cell),
+            plain_local: false,
+            elems: vec![],
+            lsb: None,
+            width: 0,
+            pty: Pty::T(decl.ty),
+        }
     }
 
     fn read_expr(&mut self, p: &Place, ty: carc_ir::TypeId) -> Res<String> {
@@ -435,11 +584,27 @@ impl<'a, 'b> Em<'a, 'b> {
         if let Some((i, w)) = pr.native {
             let _ = writeln!(s, "let mut cur = bv({w}, w.sd.v{i} as u128);");
         }
-        s.push_str(&if pr.lsb.is_some() {
+        let direct = if pr.lsb.is_some() {
             format!("{base}.set_slice(lb, &{nv});\n")
         } else {
             format!("{base} = {nv};\n")
-        });
+        };
+        match &pr.net {
+            // A driver's store: keep its per-driver value and re-resolve the net
+            // (`carc-interp` `store_cell`; `dr` is the process's driver, 0 for a plain process).
+            Some((df, res, wd, four)) => {
+                let upd = if pr.lsb.is_some() {
+                    format!("w.{df}[pos].1.set_slice(lb, &{nv});")
+                } else {
+                    format!("w.{df}[pos].1 = {nv};")
+                };
+                let _ = writeln!(
+                    s,
+                    "if dr != 0 {{ let pos = match w.{df}.iter().position(|d| d.0 == dr) {{ Some(p) => p, None => {{ w.{df}.push((dr, BitVec::all_z({wd}))); w.{df}.len() - 1 }} }}; {upd} let r = net::resolve_net({res}, &w.{df}, &{base}); {base} = ops::fit(r, {wd}, {four}); }} else {{ {direct} }}"
+                );
+            }
+            None => s.push_str(&direct),
+        }
         let cell = if let Some((i, w)) = pr.native {
             let _ = writeln!(s, "w.sd.v{i} = ub(&cur) as {};", crate::fast::ty(w));
             "cur".to_string()
@@ -758,38 +923,57 @@ impl<'a, 'b> Em<'a, 'b> {
                         self.ticks_expr(d)?
                     ),
                 };
-                let _ = writeln!(self.out, "'{l}: {{ {lines} let nv = {nv}; {queue} }}");
+                let dr = if pr.net.is_some() { "let dr = w.drv; " } else { "" };
+                let _ = writeln!(self.out, "'{l}: {{ {lines} let nv = {nv}; {dr}{queue} }}");
             }
             _ => {
                 let core = self.store_core(&pr, "nv");
-                let _ = writeln!(self.out, "'{l}: {{ {lines} let nv = {nv}; {core} }}");
+                let dr = if pr.net.is_some() { "let dr = w.drv; " } else { "" };
+                let _ = writeln!(self.out, "'{l}: {{ {lines} let nv = {nv}; {dr}{core} }}");
             }
         }
         Ok(())
     }
 
     fn emit_call(&mut self, vid: ValueId, vd: &ValueDef, callee: &Callee, args: &[Arg]) -> Res<()> {
-        let Callee::Func(fid) = callee else {
-            return unsup(format!("call target {callee:?}"));
+        // The instance whose Definition holds the function (`Callee::Hier` reaches another one).
+        let (fid, target) = match callee {
+            Callee::Func(f) => (f, self.cx.cur),
+            Callee::Hier(path, f) if self.cx.hier.is_some() => {
+                let Some(t) = self.cx.walk(self.cx.cur, path) else {
+                    return unsup(format!("unresolvable hierarchical call {path:?}"));
+                };
+                (f, t)
+            }
+            _ => return unsup(format!("call target {callee:?}")),
         };
-        let def = self.cx.def();
+        let def = &self.cx.d.defs[self.cx.d.insts[carc_ir::InstId::new(target)].def];
         let func = &def.funcs[*fid];
         let fb = &def.bodies[func.body];
         if fb.may_suspend() {
             return unsup(format!("task `{}` that suspends", func.name.as_str()));
         }
         let fi = fid.index();
-        self.cx.need_func(fi);
+        let key = target * FUNC_STRIDE + fi;
+        if self.cx.seen.insert(key) {
+            self.cx.need.push(key);
+        }
+        let tg = if self.cx.hier.is_some() {
+            format!("i{target}_")
+        } else {
+            String::new()
+        };
+        let fi_s = format!("{tg}{fi}");
         let st = func.lifetime == Lifetime::Static;
         let mut s = String::from("{ ");
         if st {
-            self.cx.statics.insert(fi);
+            self.cx.statics.insert(key);
             let _ = write!(
                 s,
-                "let mut clc = std::mem::replace(&mut w.st{fi}, L{fi}::new()); "
+                "let mut clc = std::mem::replace(&mut w.st{fi_s}, L{fi_s}::new()); "
             );
         } else {
-            let _ = write!(s, "let mut clc = L{fi}::new(); ");
+            let _ = write!(s, "let mut clc = L{fi_s}::new(); ");
         }
         let mut copyout: Vec<(&Place, usize)> = Vec::new();
         for (k, a) in args.iter().enumerate() {
@@ -819,7 +1003,7 @@ impl<'a, 'b> Em<'a, 'b> {
                 }
             }
         }
-        let _ = write!(s, "let r = f{fi}(w, k, &mut clc);");
+        let _ = write!(s, "let r = f{fi_s}(w, k, &mut clc);");
         self.out.push_str(&s);
         self.out.push('\n');
         for (p, li) in copyout {
@@ -827,7 +1011,7 @@ impl<'a, 'b> Em<'a, 'b> {
             self.emit_store(p, &e, WriteKind::Blocking)?;
         }
         if st {
-            let _ = writeln!(self.out, "w.st{fi} = clc;");
+            let _ = writeln!(self.out, "w.st{fi_s} = clc;");
         }
         match (self.rtv(vd.ty)?, self.rtv(func.ret)?) {
             (Rt::Bits { w, four, .. }, Rt::Bits { .. }) => {
@@ -1148,9 +1332,10 @@ impl<'a, 'b> Em<'a, 'b> {
                 }
                 let p = self.frame_pid()?;
                 let t = self.ticks_expr(*amount)?;
+                let tg = self.cx.tag();
                 let _ = writeln!(
                     self.out,
-                    "w.f{p}.blk = {}; k.delay(tc.tid, {t}); return;",
+                    "w.f{tg}{p}.blk = {}; k.delay(tc.tid, {t}); return;",
                     resume.index()
                 );
             }
@@ -1160,9 +1345,10 @@ impl<'a, 'b> Em<'a, 'b> {
                 }
                 let p = self.frame_pid()?;
                 let terms = self.terms_code(event)?;
+                let tg = self.cx.tag();
                 let _ = writeln!(
                     self.out,
-                    "{{ {terms} w.f{p}.blk = {}; k.subscribe(tc.tid, terms); return; }}",
+                    "{{ {terms} w.f{tg}{p}.blk = {}; k.subscribe(tc.tid, terms); return; }}",
                     resume.index()
                 );
             }

@@ -1,0 +1,705 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Hierarchical emission on the event kernel: any number of instances, each with its own
+//! processes, functions, variables and port connections, and no static schedule.
+//!
+//! This is the native counterpart of `carc-interp`'s `start` (`drive.rs`), step for step:
+//!
+//! - `init_vars` (`sched.rs`): variable initialisers, instance by instance in `insts` order;
+//! - `spawn_all` (`sched.rs`): three passes over the instances in order. A pass spawns each
+//!   instance's processes of that class and then its `PortBinding::Connect` bodies (combinational
+//!   threads of the *parent* instance). The class is 0 for a continuous assignment that reads
+//!   nothing, 1 for one that calls nothing, 2 for the rest (every non-continuous process).
+//!   `settle()` runs after pass 1 so an `initial` block at time 0 reads settled nets;
+//! - a drain of the comb, active and inactive regions (no NBA), then the `always @(...)` blocks
+//!   that fire at time 0 (`fires_at_time0`, `divergences.md` "Value-change event controls at time 0").
+//!
+//! Storage follows the interpreter's cells: one World field per (instance, variable), a port that
+//! aliases parent storage shares the target's field and kernel cell (`build_cells`, eagerly in
+//! instance order, so an alias of an alias resolves like the interpreter's). `Net` variables and
+//! bit-typed ports are nets: a store from a continuous assignment or a port connection (a
+//! *driver*, `w.drv != 0`) is kept per driver and the net is re-resolved
+//! (`carcilator_rt::native::net::resolve_net`, the strength-free subset of `sched.rs`
+//! `resolve_net`); any other store sets the value.
+//!
+//! Verilator read: `V3Inst.cpp` (a port connection is an assignment between the pin and the
+//! parent's expression; Verilator inlines it, here it stays a combinational thread as in the
+//! interpreter), `V3Scope.cpp` (one scope per instance: functions and statics are per
+//! instance), `V3EmitCModel.cpp` (the top model class, `model.rs`). Departures: Verilator flattens
+//! the hierarchy and orders by its trigger graph; this emitter keeps the interpreter's regions
+//! (a comb region drained before the active one), which is the oracle's order.
+//! Not supported (reported as `Unsupported`): drive strengths, user resolution functions, program
+//! blocks, DPI, preponed/postponed/observed/reactive processes.
+
+use crate::body::{Cx, Em, FUNC_STRIDE, Hier, Mode};
+use crate::design::{Emitted, HEADER, Layout};
+use crate::ty::{Res, Rt, bits_expr, rt, storage, unsup};
+use carc_ir::{
+    Body, Const, DefKind, Design, FuncKind, Idx, InstId, Op, Place, PortBinding, PortDir, ProcKind,
+    Resolution, Sensitivity, VarKind,
+};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt::Write as _;
+
+/// Driver id of the model's external input driver (`drive.rs` `set_input`).
+pub(crate) const EXT_DRIVER: usize = 1 << 40;
+
+/// What a body becomes (mirrors `carc-interp`'s `ProcKindX` plus the first-pass classes).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Spawn {
+    Initial,
+    Final,
+    Comb,
+    AlwaysSens,
+    AlwaysFree,
+}
+
+fn spawn_kind(p: &carc_ir::Process) -> Spawn {
+    match (&p.kind, &p.sens) {
+        (ProcKind::Initial, _) => Spawn::Initial,
+        (ProcKind::Final, _) => Spawn::Final,
+        (ProcKind::ContAssign, _) => Spawn::Comb,
+        (_, Sensitivity::Explicit(_)) => Spawn::AlwaysSens,
+        (ProcKind::Always | ProcKind::AlwaysFF, Sensitivity::None) => Spawn::AlwaysFree,
+        _ => Spawn::Comb,
+    }
+}
+
+/// `sched.rs` `reads_nothing`.
+fn reads_nothing(b: &Body) -> bool {
+    b.values.iter().all(|vd| {
+        !matches!(
+            vd.op,
+            Op::Read(_) | Op::Triggered(_) | Op::Call { .. } | Op::SysCall(..) | Op::DpiCall { .. }
+        )
+    })
+}
+
+/// `sched.rs` `calls_nothing`.
+fn calls_nothing(b: &Body) -> bool {
+    b.values.iter().all(|vd| {
+        !matches!(
+            vd.op,
+            Op::Triggered(_) | Op::Call { .. } | Op::SysCall(..) | Op::DpiCall { .. }
+        )
+    })
+}
+
+/// `sched.rs` `fires_at_time0`.
+fn fires_at_time0(def: &carc_ir::Definition, body: &Body, ev: &carc_ir::EventExpr) -> bool {
+    if !ev.terms.iter().any(|t| t.edge == carc_ir::Edge::Change) || body.may_suspend() {
+        return false;
+    }
+    !body.values.iter().any(|vd| match &vd.op {
+        Op::Call { callee, .. } => match callee {
+            carc_ir::Callee::Func(f) => def.funcs[*f].kind == FuncKind::Task,
+            _ => true,
+        },
+        _ => false,
+    })
+}
+
+/// Cells a body (and the functions it calls) reads and writes, as kernel cell ids.
+struct Rw {
+    /// Cell id -> World field, for the readable (bit-typed) cells.
+    reads: BTreeMap<u32, String>,
+    reads_other: bool,
+    writes: BTreeSet<u32>,
+    seen: BTreeSet<(usize, usize)>,
+}
+
+fn place_cell(cx: &Cx, inst: usize, pl: &Place) -> Option<(u32, String, bool)> {
+    let (i, v) = match pl.root()? {
+        Place::Var(v) => (inst, v.index()),
+        Place::Hier(path, v) => (cx.walk(inst, path)?, v.index()),
+        _ => return None,
+    };
+    let loc = cx.var_loc(i, v);
+    Some((loc.cell, loc.field, loc.bits))
+}
+
+fn collect_rw(cx: &Cx, inst: usize, body: &Body, rw: &mut Rw) -> Res<()> {
+    let d = cx.d;
+    for vd in body.values.iter() {
+        match &vd.op {
+            Op::Read(pl) | Op::Triggered(pl) => {
+                if let Some((c, f, bits)) = place_cell(cx, inst, pl) {
+                    if bits {
+                        rw.reads.insert(c, f);
+                    } else {
+                        rw.reads_other = true;
+                    }
+                }
+            }
+            Op::Write { place, .. } => {
+                if let Some((c, _, _)) = place_cell(cx, inst, place) {
+                    rw.writes.insert(c);
+                }
+            }
+            Op::Call { callee, .. } => {
+                let (t, f) = match callee {
+                    carc_ir::Callee::Func(f) => (inst, *f),
+                    carc_ir::Callee::Hier(path, f) => match cx.walk(inst, path) {
+                        Some(t) => (t, *f),
+                        None => return unsup("unresolvable hierarchical call"),
+                    },
+                    other => return unsup(format!("call target {other:?}")),
+                };
+                if rw.seen.insert((t, f.index())) {
+                    let def = &d.defs[d.insts[InstId::new(t)].def];
+                    collect_rw(cx, t, &def.bodies[def.funcs[f].body], rw)?;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// One spawn statement with the interpreter's ordering key.
+struct SpawnStmt {
+    pass: u8,
+    inst: usize,
+    /// 0: the instance's processes, 1: its port connections.
+    group: u8,
+    seq: usize,
+    code: String,
+}
+
+/// Everything accumulated while emitting.
+#[derive(Default)]
+struct Out {
+    funcs: String,
+    frames: String,
+    spawns: Vec<SpawnStmt>,
+    frame_names: Vec<String>,
+}
+
+/// Emit one process-like body of instance `inst` (`n` is its function index, unique within the
+/// instance): its thread function, frame and arming function; returns the spawn statement.
+#[allow(clippy::too_many_arguments)]
+fn emit_proc<'a>(
+    cx: &mut Cx<'a>,
+    out: &mut Out,
+    inst: usize,
+    n: usize,
+    body: &'a Body,
+    sk: Spawn,
+    sens: &Sensitivity,
+    exclude_writes: bool,
+    driver: usize,
+) -> Res<String> {
+    let tag = cx.tag();
+    let d = cx.d;
+    let ty = &d.types;
+    let def = &d.defs[d.insts[InstId::new(inst)].def];
+    let completion = match sk {
+        Spawn::Initial => "k.end(tc.tid);\n".to_string(),
+        Spawn::Final => String::new(),
+        Spawn::AlwaysSens => format!("a{tag}{n}(w, k, tc.tid);\n"),
+        Spawn::AlwaysFree => "k.wake(tc.tid);\n".to_string(),
+        Spawn::Comb => {
+            let mut rw = Rw {
+                reads: BTreeMap::new(),
+                reads_other: false,
+                writes: BTreeSet::new(),
+                seen: BTreeSet::new(),
+            };
+            collect_rw(cx, inst, body, &mut rw)?;
+            if rw.reads_other {
+                return unsup("combinational process reading an array or real variable");
+            }
+            if exclude_writes {
+                for c in &rw.writes {
+                    rw.reads.remove(c);
+                }
+            }
+            if rw.reads.is_empty() {
+                "k.end(tc.tid);\n".to_string()
+            } else {
+                let mut terms = String::new();
+                for (c, f) in &rw.reads {
+                    let _ = writeln!(terms, "terms.push(term_cell({c}, KEdge::Change, &w.{f}));");
+                }
+                format!("let mut terms = Terms::new();\n{terms}k.subscribe(tc.tid, terms);\n")
+            }
+        }
+    };
+    let frame = body.may_suspend().then_some(n);
+    let mut em = Em::new(cx, body, frame);
+    let slots = em.slots()?;
+    let mut f = format!("fn p{tag}{n}(w: &mut World, k: &mut Kernel<World>, tc: Tc) {{\nw.drv = {driver};\n");
+    let start;
+    if frame.is_some() {
+        let mut fs = format!("pub struct F{tag}{n} {{\n    pub blk: usize,\n");
+        let mut fi = format!(
+            "impl F{tag}{n} {{\n    pub fn new() -> Self {{\n        F{tag}{n} {{\n            blk: {},\n",
+            body.entry.index()
+        );
+        for (name, t, init) in &slots {
+            let _ = writeln!(fs, "    pub {name}: {t},");
+            let _ = writeln!(fi, "            {name}: {init},");
+        }
+        fs.push_str("}\n");
+        fi.push_str("        }\n    }\n}\n");
+        out.frames.push_str(&fs);
+        out.frames.push_str(&fi);
+        out.frame_names.push(format!("{tag}{n}"));
+        start = format!("let mut blk: usize = w.f{tag}{n}.blk;");
+    } else {
+        for (name, t, init) in &slots {
+            let _ = writeln!(f, "let mut {name}: {t} = {init};");
+        }
+        start = format!("let mut blk: usize = {};", body.entry.index());
+    }
+    em.emit_blocks(Mode::Process, &start)?;
+    f.push_str(&em.out);
+    if frame.is_some() {
+        let _ = writeln!(f, "w.f{tag}{n} = F{tag}{n}::new();");
+    }
+    f.push_str(&completion);
+    f.push_str("}\n\n");
+    out.funcs.push_str(&f);
+    cx.functions += 1;
+
+    let mut time0 = false;
+    if let (Spawn::AlwaysSens, Sensitivity::Explicit(ev)) = (sk, sens) {
+        time0 = fires_at_time0(def, body, ev);
+        let mut em = Em::new(cx, body, None);
+        let mut a = format!("fn a{tag}{n}(w: &mut World, k: &mut Kernel<World>, tid: u32) {{\n");
+        for (name, t, init) in em.slots()? {
+            let _ = writeln!(a, "let mut {name}: {t} = {init};");
+        }
+        let consts = em.const_defs()?;
+        a.push_str(&consts);
+        a.push_str(&em.terms_code(ev)?);
+        a.push_str("k.subscribe(tid, terms);\n}\n\n");
+        out.funcs.push_str(&a);
+    }
+    let _ = ty;
+    let i = inst;
+    Ok(match sk {
+        Spawn::Final => format!("    k.new_final(p{tag}{n}, {i});\n"),
+        Spawn::AlwaysSens if time0 => format!(
+            "    {{ let t = k.new_thread(p{tag}{n}, {i}, true); w.time0.push(t); }}\n"
+        ),
+        Spawn::AlwaysSens => format!(
+            "    {{ let t = k.new_thread(p{tag}{n}, {i}, true); a{tag}{n}(w, k, t); }}\n"
+        ),
+        Spawn::Comb => format!("    {{ let t = k.new_comb_thread(p{tag}{n}, {i}); k.wake(t); }}\n"),
+        _ => format!("    {{ let t = k.new_thread(p{tag}{n}, {i}, false); k.wake(t); }}\n"),
+    })
+}
+
+pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<Emitted> {
+    let _ = lay;
+    if design.tops.len() != 1 {
+        return unsup("more than one top");
+    }
+    if !design.imports.is_empty() || !design.exports.is_empty() {
+        return unsup("DPI in a hierarchy");
+    }
+    let top = design.tops[0];
+    let tdef = &design.defs[design.insts[top].def];
+    let tf = {
+        let e = i32::from(tdef.time_unit.0) - i32::from(design.timescale.precision.0);
+        if e > 0 { 10u64.saturating_pow(e as u32) } else { 1 }
+    };
+    let scope = design.insts[top].name.as_str().to_string();
+    let mut cx = Cx::new(design, scope, i32::from(tdef.time_unit.0), tf);
+    let ty = &design.types;
+
+    // ---- cells and port aliases (`interp.rs` build_cells) --------------------------------------
+    let mut cellbase = Vec::new();
+    let mut n_cells = 0usize;
+    for (_, inst) in design.insts.iter_enumerated() {
+        cellbase.push(n_cells);
+        n_cells += design.defs[inst.def].vars.len();
+    }
+    let mut alias: HashMap<(usize, usize), (usize, usize)> = HashMap::new();
+    for (iid, inst) in design.insts.iter_enumerated() {
+        for pb in &inst.ports {
+            if let PortBinding::Alias { port, target } = pb {
+                let parent = inst.parent.unwrap_or(iid);
+                if let Some(ti) = cx.walk(parent.index(), &target.path) {
+                    let t = alias
+                        .get(&(ti, target.var.index()))
+                        .copied()
+                        .unwrap_or((ti, target.var.index()));
+                    alias.insert((iid.index(), port.index()), t);
+                }
+            }
+        }
+    }
+    cx.hier = Some(Hier { cellbase, alias });
+
+    // ---- world fields ----------------------------------------------------------------------
+    let mut fields = String::new();
+    let mut inits = String::new();
+    for (iid, inst) in design.insts.iter_enumerated() {
+        let def = &design.defs[inst.def];
+        if def.kind == DefKind::Program {
+            return unsup("program block");
+        }
+        if !def.drives.is_empty() {
+            return unsup("drive strengths");
+        }
+        let i = iid.index();
+        for (vid, var) in def.vars.iter_enumerated() {
+            let v = vid.index();
+            if cx.hier.as_ref().is_some_and(|h| h.alias.contains_key(&(i, v))) {
+                continue;
+            }
+            let loc = cx.var_loc(i, v);
+            match &var.kind {
+                VarKind::Net {
+                    resolution: Resolution::User(_),
+                    ..
+                } => return unsup("user-defined net resolution"),
+                VarKind::Net { .. } | VarKind::Port { .. } if ty.bits_info(var.ty).is_none() => {
+                    return unsup(format!("non-bit net or port `{}`", var.name.as_str()));
+                }
+                _ => {}
+            }
+            let (sty, sdef) = storage(ty, var.ty)?;
+            let _ = writeln!(fields, "    pub {}: {sty},", loc.field);
+            let init = match &var.kind {
+                VarKind::Param { value } => match (value, rt(ty, var.ty)?) {
+                    (Const::Bits(b), Rt::Bits { w, four, .. }) => {
+                        format!("ops::fit({}, {w}, {four})", bits_expr(b))
+                    }
+                    (Const::Real(r), Rt::Real) => format!("f64::from_bits({:#x}u64)", r.to_bits()),
+                    (Const::Str(t), Rt::Str) => format!("{t:?}.as_bytes().to_vec()"),
+                    (c, r) => return unsup(format!("parameter value {c:?} for {r:?}")),
+                },
+                VarKind::Net { resolution, .. } => {
+                    let bi = ty.bits_info(var.ty).map_or((1, false), |b| (b.width, b.four_state));
+                    match resolution {
+                        Resolution::Tri0 => format!("BitVec::zero({})", bi.0),
+                        Resolution::Tri1 => format!("BitVec::ones({})", bi.0),
+                        _ if bi.1 => format!("BitVec::all_z({})", bi.0),
+                        _ => format!("BitVec::zero({})", bi.0),
+                    }
+                }
+                _ => sdef,
+            };
+            let _ = writeln!(inits, "            {}: {init},", loc.field);
+            if loc.net.is_some() {
+                let df = format!("i{}d{}", loc.inst, loc.var);
+                let _ = writeln!(fields, "    pub {df}: Vec<(usize, BitVec)>,");
+                let _ = writeln!(inits, "            {df}: Vec::new(),");
+            }
+        }
+    }
+
+    // ---- processes and port connections ------------------------------------------------------
+    let mut out = Out::default();
+    let mut next_driver = 0usize;
+    for (iid, inst) in design.insts.iter_enumerated() {
+        let i = iid.index();
+        let def = &design.defs[inst.def];
+        cx.enter(i);
+        for (pid, p) in def.procs.iter_enumerated() {
+            if matches!(
+                p.kind,
+                ProcKind::Preponed | ProcKind::Observed | ProcKind::Reactive | ProcKind::Postponed
+            ) {
+                return unsup(
+                    "preponed/observed/reactive/postponed process ($sampled, $past, clocking block)",
+                );
+            }
+            let body = &def.bodies[p.body];
+            let pass = if p.kind != ProcKind::ContAssign {
+                2
+            } else if reads_nothing(body) {
+                0
+            } else if calls_nothing(body) {
+                1
+            } else {
+                2
+            };
+            if p.kind == ProcKind::Always && p.sens == Sensitivity::Implicit && reads_nothing(body) {
+                continue;
+            }
+            let driver = if p.kind == ProcKind::ContAssign {
+                next_driver += 1;
+                next_driver
+            } else {
+                0
+            };
+            let code = emit_proc(
+                &mut cx,
+                &mut out,
+                i,
+                pid.index(),
+                body,
+                spawn_kind(p),
+                &p.sens,
+                p.kind == ProcKind::AlwaysComb,
+                driver,
+            )?;
+            out.spawns.push(SpawnStmt {
+                pass,
+                inst: i,
+                group: 0,
+                seq: pid.index(),
+                code,
+            });
+        }
+        for pb in &inst.ports {
+            let PortBinding::Connect { conn, .. } = pb else {
+                continue;
+            };
+            let Some(parent) = inst.parent else {
+                return unsup("port connection on an instance without a parent");
+            };
+            let pdef = &design.defs[design.insts[parent].def];
+            if pdef.kind == DefKind::Program {
+                return unsup("program block");
+            }
+            let body = &pdef.bodies[*conn];
+            let pass = if reads_nothing(body) {
+                0
+            } else if calls_nothing(body) {
+                1
+            } else {
+                2
+            };
+            next_driver += 1;
+            // As the interpreter: a combinational thread of the parent, keyed after the
+            // Definition's own processes.
+            let n = pdef.procs.len() + conn.index();
+            cx.enter(parent.index());
+            let code = emit_proc(
+                &mut cx,
+                &mut out,
+                parent.index(),
+                n,
+                body,
+                Spawn::Comb,
+                &Sensitivity::None,
+                false,
+                next_driver,
+            )?;
+            cx.enter(i);
+            out.spawns.push(SpawnStmt {
+                pass,
+                inst: i,
+                group: 1,
+                seq: conn.index(),
+                code,
+            });
+        }
+    }
+
+    // ---- variable initialisers ----------------------------------------------------------------
+    let mut init_calls = String::new();
+    for (iid, inst) in design.insts.iter_enumerated() {
+        let i = iid.index();
+        let def = &design.defs[inst.def];
+        cx.enter(i);
+        let tag = cx.tag();
+        for (vid, var) in def.vars.iter_enumerated() {
+            let Some(b) = var.init else { continue };
+            if matches!(var.kind, VarKind::Param { .. }) {
+                continue;
+            }
+            let body = &def.bodies[b];
+            if body.may_suspend() {
+                return unsup("variable initialiser that suspends");
+            }
+            let r = rt(ty, var.ty)?;
+            let ret = match r {
+                Rt::Bits { .. } => "BitVec",
+                Rt::Real => "f64",
+                Rt::Str => "Vec<u8>",
+                Rt::Void => return unsup("void variable"),
+            };
+            let v = vid.index();
+            let mut em = Em::new(&mut cx, body, None);
+            let mut f = format!("fn init{tag}{v}(w: &mut World, k: &mut Kernel<World>) -> {ret} {{\n");
+            for (name, t, init) in em.slots()? {
+                let _ = writeln!(f, "let mut {name}: {t} = {init};");
+            }
+            let start = format!("let mut blk: usize = {};", body.entry.index());
+            em.emit_blocks(Mode::Value, &start)?;
+            f.push_str(&em.out);
+            f.push_str("}\n\n");
+            out.funcs.push_str(&f);
+            cx.functions += 1;
+            let field = cx.var_loc(i, v).field;
+            match r {
+                Rt::Bits { w, four, .. } => {
+                    let _ = writeln!(
+                        init_calls,
+                        "    {{ let v = init{tag}{v}(w, k); w.{field} = ops::fit(v, {w}, {four}); }}"
+                    );
+                }
+                _ => {
+                    let _ = writeln!(
+                        init_calls,
+                        "    {{ let v = init{tag}{v}(w, k); w.{field} = v; }}"
+                    );
+                }
+            }
+        }
+    }
+
+    // ---- functions (worklist: calls request their callees) --------------------------------------
+    let mut fn_structs = String::new();
+    let mut st_fields = String::new();
+    let mut st_inits = String::new();
+    while let Some(key) = cx.need.pop() {
+        let (ii, fi) = (key / FUNC_STRIDE, key % FUNC_STRIDE);
+        cx.enter(ii);
+        let def = &design.defs[design.insts[InstId::new(ii)].def];
+        let func = &def.funcs[carc_ir::FuncId::new(fi)];
+        let body = &def.bodies[func.body];
+        let r = rt(ty, func.ret)?;
+        let ret = match r {
+            Rt::Bits { .. } => "BitVec",
+            Rt::Real => "f64",
+            Rt::Str => "Vec<u8>",
+            Rt::Void => "()",
+        };
+        let tg = format!("i{ii}_{fi}");
+        let mut em = Em::for_func(&mut cx, body);
+        let mut st = format!("pub struct L{tg} {{\n");
+        let mut sn = format!("impl L{tg} {{\n    pub fn new() -> Self {{\n        L{tg} {{\n");
+        for (id, l) in body.locals.iter_enumerated() {
+            let (t, init) = storage(ty, l.ty)?;
+            let _ = writeln!(st, "    pub l{}: {t},", id.index());
+            let _ = writeln!(sn, "            l{}: {init},", id.index());
+        }
+        st.push_str("}\n");
+        sn.push_str("        }\n    }\n}\n");
+        fn_structs.push_str(&st);
+        fn_structs.push_str(&sn);
+        let mut f = format!(
+            "fn f{tg}(w: &mut World, k: &mut Kernel<World>, lc: &mut L{tg}) -> {ret} {{\n"
+        );
+        for (name, t, init) in em.slots()? {
+            let _ = writeln!(f, "let mut {name}: {t} = {init};");
+        }
+        let start = format!("let mut blk: usize = {};", body.entry.index());
+        em.emit_blocks(Mode::Value, &start)?;
+        f.push_str(&em.out);
+        f.push_str("}\n\n");
+        out.funcs.push_str(&f);
+        cx.functions += 1;
+    }
+    for key in &cx.statics {
+        let tg = format!("i{}_{}", key / FUNC_STRIDE, key % FUNC_STRIDE);
+        let _ = writeln!(st_fields, "    pub st{tg}: L{tg},");
+        let _ = writeln!(st_inits, "            st{tg}: L{tg}::new(),");
+    }
+    let mut frame_fields = String::new();
+    let mut frame_inits = String::new();
+    for n in &out.frame_names {
+        let _ = writeln!(frame_fields, "    pub f{n}: F{n},");
+        let _ = writeln!(frame_inits, "            f{n}: F{n}::new(),");
+    }
+
+    // ---- spawn order (spawn_all) ---------------------------------------------------------------
+    out.spawns
+        .sort_by_key(|s| (s.pass, s.inst, s.group, s.seq));
+    let pass_code = |p: u8| -> String {
+        out.spawns
+            .iter()
+            .filter(|s| s.pass == p)
+            .map(|s| s.code.as_str())
+            .collect()
+    };
+    let (p0, p1, p2) = (pass_code(0), pass_code(1), pass_code(2));
+
+    // ---- assemble ------------------------------------------------------------------------------
+    let tp = i32::from(design.timescale.precision.0);
+    let tu = i32::from(tdef.time_unit.0);
+    let consts = cx
+        .consts
+        .iter()
+        .map(|c| format!("            {c},\n"))
+        .collect::<String>();
+    let mut s = String::from(HEADER);
+    let _ = write!(
+        s,
+        "pub struct World {{\n{fields}    pub k: Vec<BitVec>,\n    pub drv: usize,\n    pub time0: Vec<u32>,\n{frame_fields}{st_fields}}}\n\nimpl World {{\n    fn new() -> Self {{\n        World {{\n{inits}            k: vec![\n{consts}            ],\n            drv: 0,\n            time0: Vec::new(),\n{frame_inits}{st_inits}        }}\n    }}\n}}\n\n{}\n{fn_structs}\n{}",
+        out.frames, out.funcs
+    );
+    let _ = write!(
+        s,
+        r#"fn make(mut ctx: Context) -> (Kernel<World>, World) {{
+    ctx.set_time_precision({tp});
+    ctx.set_time_unit({tu});
+    let k: Kernel<World> = Kernel::new(ctx, {n_cells});
+    let w = World::new();
+    (k, w)
+}}
+
+/// Time-0 start-up, in `carc-interp`'s order (`drive.rs` `start`).
+fn start(w: &mut World, k: &mut Kernel<World>) {{
+{init_calls}{p0}{p1}    k.settle(w);
+{p2}    k.drain(w);
+    for t in std::mem::take(&mut w.time0) {{
+        k.wake(t);
+    }}
+}}
+
+fn real_main() -> i32 {{
+    let mut ctx = Context::new();
+    ctx.command_args(&std::env::args().skip(1).collect::<Vec<_>>());
+    let (mut k, mut w) = make(ctx);
+    start(&mut w, &mut k);
+    let exit = k.run(&mut w);
+    k.ctx.stats_print_summary();
+    k.ctx.flush();
+    match exit {{
+        Exit::Finish | Exit::Quiescent => 0,
+        Exit::Stop => 1,
+        Exit::Error(e) => {{
+            eprintln!("%Error-CARC-INTERP: {{e}}");
+            1
+        }}
+    }}
+}}
+
+fn main() {{
+    let h = std::thread::Builder::new()
+        .stack_size(1 << 30)
+        .spawn(real_main)
+        .expect("spawn");
+    match h.join() {{
+        Ok(c) => std::process::exit(c),
+        Err(_) => {{
+            eprintln!("%Error-CARC-INTERNAL: the simulation thread panicked");
+            std::process::exit(1);
+        }}
+    }}
+}}
+"#
+    );
+    s.push_str(&crate::model::hier_model_code(&cx, top.index()));
+    if let Some(tb) = testbench {
+        let mname = crate::model::model_name(design);
+        s = s.replace("fn real_main() -> i32 {", "fn sim_main() -> i32 {");
+        let _ = write!(
+            s,
+            "\n{tb}\n\nfn real_main() -> i32 {{\n    let ctx = ContextRef::new();\n    let mut top = {mname}::new(&ctx);\n    let code = testbench(&mut top);\n    top.final_();\n    ctx.flush();\n    code\n}}\n"
+        );
+    }
+    Ok(Emitted {
+        main_rs: s,
+        groups: Vec::new(),
+        pre_rs: None,
+        functions: cx.functions,
+        static_units: 0,
+        static_ops: 0,
+        static_why: Some("hierarchy on the event kernel".into()),
+        max_fn_ops: 0,
+        uses_dpi: false,
+    })
+}
+
+/// `PortDir` of a top port as the model reports it; `Inout` is an input as in `InterpModel`.
+pub(crate) fn is_input(d: &PortDir) -> bool {
+    matches!(d, PortDir::Input | PortDir::Inout)
+}

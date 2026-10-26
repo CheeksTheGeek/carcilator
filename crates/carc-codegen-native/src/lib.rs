@@ -22,6 +22,7 @@ mod body;
 mod design;
 mod dpi;
 mod fast;
+mod hier;
 mod model;
 mod stat;
 mod ty;

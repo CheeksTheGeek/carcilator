@@ -403,3 +403,32 @@ endmodule
     let want = interp(&d);
     assert_eq!(want, run_generated(&d, "concat_target"));
 }
+
+#[test]
+fn comb_process_reading_real_and_array() {
+    same(
+        "comb_nonbit",
+        r#"
+module top;
+  real r = 1.5;
+  logic [7:0] m [0:3];
+  string s = "a";
+  logic [7:0] y;
+  integer cnt = 0;
+  always_comb y = m[1] + (r > 2.0 ? 8'd10 : 8'd1);
+  always_comb begin
+    cnt = cnt + 1;
+    $display("s=%s", s);
+  end
+  initial begin
+    m[1] = 5; m[0] = 3;
+    #1 $display("y=%0d", y);
+    r = 3.0; #1 $display("y=%0d", y);
+    m[2] = 9; #1 $display("y=%0d", y);
+    m[1] = 6; #1 $display("y=%0d", y);
+    s = "bb"; #1 $display("cnt=%0d", cnt);
+  end
+endmodule
+"#,
+    );
+}

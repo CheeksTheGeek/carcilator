@@ -100,8 +100,8 @@ fn fires_at_time0(def: &carc_ir::Definition, body: &Body, ev: &carc_ir::EventExp
 
 /// Cells a body (and the functions it calls) reads and writes, as kernel cell ids.
 struct Rw {
-    /// Cell id -> World field, for the readable (bit-typed) cells.
-    reads: BTreeMap<u32, String>,
+    /// Cell id -> (World field, is a bit vector).
+    reads: BTreeMap<u32, (String, bool)>,
     reads_other: bool,
     writes: BTreeSet<u32>,
     seen: BTreeSet<(usize, usize)>,
@@ -123,11 +123,7 @@ fn collect_rw(cx: &Cx, inst: usize, body: &Body, rw: &mut Rw) -> Res<()> {
         match &vd.op {
             Op::Read(pl) | Op::Triggered(pl) => {
                 if let Some((c, f, bits)) = place_cell(cx, inst, pl) {
-                    if bits {
-                        rw.reads.insert(c, f);
-                    } else {
-                        rw.reads_other = true;
-                    }
+                    rw.reads.insert(c, (f, bits));
                 }
             }
             Op::Write { place, .. } => {
@@ -210,7 +206,7 @@ fn emit_proc<'a>(
             };
             collect_rw(cx, inst, body, &mut rw)?;
             if rw.reads_other {
-                return unsup("combinational process reading an array or real variable");
+                return unsup("combinational process reading a package or class member");
             }
             if exclude_writes {
                 for c in &rw.writes {
@@ -221,8 +217,15 @@ fn emit_proc<'a>(
                 "k.end(tc.tid);\n".to_string()
             } else {
                 let mut terms = String::new();
-                for (c, f) in &rw.reads {
-                    let _ = writeln!(terms, "terms.push(term_cell({c}, KEdge::Change, &w.{f}));");
+                for (c, (f, bits)) in &rw.reads {
+                    if *bits {
+                        let _ = writeln!(terms, "terms.push(term_cell({c}, KEdge::Change, &w.{f}));");
+                    } else {
+                        let _ = writeln!(
+                            terms,
+                            "terms.push(term_val({c}, dynv::ToVal::to_val(&w.{f})));"
+                        );
+                    }
                 }
                 format!("let mut terms = Terms::new();\n{terms}k.subscribe(tc.tid, terms);\n")
             }

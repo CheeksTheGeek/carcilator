@@ -278,6 +278,8 @@ struct PRes {
     root: String,
     /// Variable cell for change notification (only for bit-typed variables).
     notify: Option<u32>,
+    /// The notified variable is not a bit vector: waiters compare its whole [`Value`].
+    nonbit: bool,
     /// Native top variable (index, width): the root is a `bv(..)` temporary.
     native: Option<(usize, u32)>,
     /// Net storage: (driver-list field, resolution kind, width, four-state).
@@ -522,6 +524,7 @@ impl<'a, 'b> Em<'a, 'b> {
             net: None,
             root,
             notify: None,
+            nonbit: false,
             plain_local,
             elems: vec![],
             lsb: None,
@@ -735,7 +738,8 @@ impl<'a, 'b> Em<'a, 'b> {
             },
             native,
             net,
-            notify: bits.then_some(loc.cell),
+            notify: Some(loc.cell),
+            nonbit: !bits,
             plain_local: false,
             elems: vec![],
             lsb: None,
@@ -867,7 +871,14 @@ impl<'a, 'b> Em<'a, 'b> {
             pr.root.clone()
         };
         if let Some(c) = pr.notify {
-            let _ = writeln!(s, "if k.watched({c}) {{ k.notify({c}, &{cell}); }}");
+            if pr.nonbit {
+                let _ = writeln!(
+                    s,
+                    "if k.watched({c}) {{ k.notify_val({c}, &dynv::ToVal::to_val(&{cell})); }}"
+                );
+            } else {
+                let _ = writeln!(s, "if k.watched({c}) {{ k.notify({c}, &{cell}); }}");
+            }
             if self.cx.dirty.contains(&(c as usize)) {
                 s.push_str("k.static_dirty = true;\n");
             }
@@ -908,6 +919,17 @@ impl<'a, 'b> Em<'a, 'b> {
             let (Some(c), true) = (pr.notify, pr.elems.is_empty()) else {
                 return unsup("event control on a non-bit variable, array element or local");
             };
+            if pr.nonbit {
+                if t.edge != Edge::Change || pr.lsb.is_some() || !pr.dsteps.is_empty() {
+                    return unsup("edge or part select on a non-bit variable");
+                }
+                let _ = writeln!(
+                    s,
+                    "terms.push(term_val({c}, dynv::ToVal::to_val(&{})));",
+                    pr.root
+                );
+                continue;
+            }
             match &pr.lsb {
                 None => {
                     let _ = writeln!(s, "terms.push(term_cell({c}, {edge}, &{}));", pr.root);

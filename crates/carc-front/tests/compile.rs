@@ -468,6 +468,12 @@ fn procasswire_matches_verilator_select_rule() {
              for (g=0;g<2;g++) always @(posedge c) w[g*2 +: 2] <= 1; endmodule\n",
             false,
         ),
+        (
+            "pw_inline_genvar",
+            "module t(input c); wire [7:0] w;\n\
+             for (genvar i = 0; i < 2; ++i) always @(posedge c) w[4 * i +: 4] <= 1; endmodule\n",
+            false,
+        ),
     ] {
         let out = lint(n, src);
         assert_eq!(out.contains("PROCASSWIRE"), warns, "{n}:\n{out}");

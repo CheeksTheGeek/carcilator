@@ -62,7 +62,7 @@ fn main() {
             &opts, &args, &design, &mut diag,
         ));
     }
-    if !opts.binary {
+    if !opts.binary && !carcilator::rust_run::native_driver(&opts) {
         eprintln!(
             "%Error-CARC-UNSUPPORTED: carcilator: only --binary and --lint-only are implemented"
         );

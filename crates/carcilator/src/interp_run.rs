@@ -140,24 +140,7 @@ fn dpi_host(so: &str) -> Result<Box<dyn carc_interp::DpiHost>, String> {
 pub(crate) fn recognise_driver_main(
     opts: &Options,
 ) -> Result<Option<(String, DriverMain)>, String> {
-    let [cpp] = opts.cpp_files.as_slice() else {
-        return Ok(None);
-    };
-    let cpp = crate::dpi_lib::resolve(opts, cpp);
-    let cpp = &cpp;
-    let Ok(text) = std::fs::read_to_string(cpp) else {
-        return Ok(None);
-    };
-    let Some(dm) = DriverMain::parse(&text) else {
-        return Ok(None);
-    };
-    if let Some(why) = dm.unsupported() {
-        return Err(why.to_string());
-    }
-    let abs = std::fs::canonicalize(cpp)
-        .map(|p| p.display().to_string())
-        .unwrap_or_else(|_| cpp.clone());
-    Ok(Some((abs, dm)))
+    Ok(crate::dpi_lib::classify(opts)?.driver)
 }
 
 /// Make models built on this thread load the DPI library `so` and bind `svdpi.h` to their context.

@@ -15,8 +15,37 @@ fn fail(msg: &str) -> i32 {
     1
 }
 
+/// True when the native generator is selected and the command line is the regression driver's
+/// `-cc --exe <prefix>__main.cpp` form: the generated model is then built into the executable
+/// the driver's `make` step would have produced (as `--interp` does).
+pub fn native_driver(opts: &Options) -> bool {
+    std::env::var("CARCILATOR_CODEGEN").is_ok_and(|v| v == "native")
+        && opts.exe
+        && matches!(crate::interp_run::recognise_driver_main(opts), Ok(Some(_)))
+}
+
 /// Run the `--binary` flow for `design`; returns the process exit status.
 pub fn main_rust(opts: &Options, design: &sv_lang::Design, diag: &mut Diag) -> i32 {
+    if !opts.binary && native_driver(opts) {
+        let prefix = if opts.prefix.is_empty() {
+            crate::default_prefix(opts)
+        } else {
+            opts.prefix.clone()
+        };
+        // The driver then runs `make -f Makefile_obj ... <prefix>`, which includes
+        // `<prefix>.mk`; the executable is already the finished program.
+        let mk = Path::new(&opts.mdir).join(format!("{prefix}.mk"));
+        if let Err(e) = std::fs::write(&mk, format!("{prefix}:\n\t@true\n")) {
+            return fail(&format!("%Error: Can't write {}: {e}", mk.display()));
+        }
+        let mut o = opts.clone();
+        o.build = true;
+        return main_rust_inner(&o, design, diag);
+    }
+    main_rust_inner(opts, design, diag)
+}
+
+fn main_rust_inner(opts: &Options, design: &sv_lang::Design, diag: &mut Diag) -> i32 {
     diag.exit_if_errors();
     let Some(mut d) = crate::interp_run::elaborate(design, diag, opts) else {
         return 1;

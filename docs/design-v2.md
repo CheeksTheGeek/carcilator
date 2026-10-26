@@ -172,6 +172,23 @@ does the hierarchy go to the event-kernel hierarchy emitter (`hier.rs`).
   top, differing time units or value domains, unresolved hierarchical references, aliases of
   different types or with two initialisers.
 
+* Copy-only connections (`child.port = parent.var`, whole variable, equal type, the target has no
+  other writer and no initialiser) are folded into one shared variable before allocation
+  (`Flat.merged_copies`), as V3Inline relinks pins.
+* The hook flattens only when the flat design is accepted by the static plan or its source is small
+  (`FLAT_KERNEL_MAX_SRC`, 4 MiB). A big flat kernel design is one Definition = one crate = serial
+  rustc (XuanTie-E902 never finished one), which is worse than `hier.rs`'s grouped crates.
+* Related changes that the RTLMeter designs needed:
+  * `carc-elab`: a casez/casex `?` wildcard no longer sets `saw_z` (it forced every net four-state).
+  * `carc-schedule`: two edges of one clock (`posedge`/`negedge`) cannot race each other.
+  * `stat.rs`: a level-sensitive process (`always @(a or b)`) runs on the static path, gated on its
+    event terms (first evaluation, then on change). Verilator 5.032 on the fixture prints
+    `40 109 39`, equal to the interpreter (`__VactDidInit`/`__Vtrigprevexpr` in the trigger code).
+
+Not done: unpacked arrays (memories) and `string` values in the static path (`nat_width` accepts
+two-state packed variables of 1..=128 bits only), and four-state/tri-state designs. Servant,
+Example:kind and VeeR therefore run the flat or grouped kernel path.
+
 Verilator: `V3Inline.cpp:16-26, 41-42, 691-738` (`InlineMarkVisitor`, `INLINE_MODS_SMALLER`) and
 `InlineRelinkVisitor` (pins become the parent's variables). Departure: Verilator decides per
 module with a size heuristic; Carcilator inlines the whole design, and only as a fallback.

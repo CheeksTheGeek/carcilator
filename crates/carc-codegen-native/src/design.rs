@@ -146,13 +146,12 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
             // crate builds quickly; a big flat kernel design (one Definition: one crate, serial
             // rustc) is worse than the per-Definition emission, which groups crates.
             Ok(f) => match emit(&f.design, testbench, lay) {
-                Ok(em) if em.static_units > 0 || em.main_rs.len() <= FLAT_KERNEL_MAX_SRC => {
-                    Ok(em)
-                }
+                Ok(em) if em.static_units > 0 || em.main_rs.len() <= FLAT_KERNEL_MAX_SRC => Ok(em),
                 flat => match other {
                     Ok(_) => unsup(format!(
                         "hierarchy without a static schedule ({})",
-                        flat.err().map_or("flat design too large".into(), |e| e.to_string())
+                        flat.err()
+                            .map_or("flat design too large".into(), |e| e.to_string())
                     )),
                     Err(e) => Err(e),
                 },

@@ -311,3 +311,6 @@ before initials and before clocked logic samples them (`noalias_ports`, `concat_
   cannot be emitted. Behaviour is the interpreter's (`flatten` is tested equal to it on random
   hierarchies), so no LRM difference.
 * `%m` of an inlined instance prints `<top>.<instance path>` exactly as the interpreter does.
+* Flattening is skipped when the flat design is neither static nor small; those hierarchies use the
+  grouped per-Definition kernel emitter. A level-sensitive process runs once at the first
+  evaluation and then on a change of its event terms, as Verilator does (5.032 checked).

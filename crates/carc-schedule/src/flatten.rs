@@ -436,7 +436,9 @@ impl<'a> Flattener<'a> {
                                 None => return false,
                             }
                         }
-                        Place::Index(b, _) | Place::Slice(b, ..) | Place::Field(b, _) => stack.push(b),
+                        Place::Index(b, _) | Place::Slice(b, ..) | Place::Field(b, _) => {
+                            stack.push(b)
+                        }
                         Place::Concat(ps) => stack.extend(ps.iter()),
                         _ => {}
                     }
@@ -473,8 +475,14 @@ impl<'a> Flattener<'a> {
                 let [v0, v1] = body.values.as_slice() else {
                     continue;
                 };
-                let (Op::Read(sp), Op::Write { place: dp, value, kind: WriteKind::Blocking }) =
-                    (&v0.op, &v1.op)
+                let (
+                    Op::Read(sp),
+                    Op::Write {
+                        place: dp,
+                        value,
+                        kind: WriteKind::Blocking,
+                    },
+                ) = (&v0.op, &v1.op)
                 else {
                     continue;
                 };
@@ -615,10 +623,10 @@ impl<'a> Flattener<'a> {
                     match f {
                         SysFn::Display { fmt, .. }
                         | SysFn::SFormatF { fmt }
-                        | SysFn::Severity { fmt, .. } => {
-                            if !suffix.is_empty() {
-                                *fmt = rewrite_m(fmt, &suffix);
-                            }
+                        | SysFn::Severity { fmt, .. }
+                            if !suffix.is_empty() =>
+                        {
+                            *fmt = rewrite_m(fmt, &suffix);
                         }
                         _ => {}
                     }

@@ -480,6 +480,30 @@ fn procasswire_matches_verilator_select_rule() {
     }
 }
 
+/// Constructs slang rejects and the reference Verilator accepts (each measured against the
+/// reference binary): the codes are listed in `routing_table::ACCEPTED_ERRORS`.
+#[test]
+fn slang_only_errors_are_accepted() {
+    for (n, src) in [
+        (
+            "ac_kw",
+            "`begin_keywords \"VAMS-2.3\"\nmodule t; endmodule\n",
+        ),
+        ("ac_const", "module t; const int c; endmodule\n"),
+        (
+            "ac_enum",
+            "module t; typedef enum logic [2:0] { A = 1'b1 } e_t; endmodule\n",
+        ),
+        (
+            "ac_final_task",
+            "module t; task k; $display(\"x\"); #1; endtask final k(); endmodule\n",
+        ),
+    ] {
+        let out = lint(n, src);
+        assert!(!out.contains("%Error"), "{n}:\n{out}");
+    }
+}
+
 /// V3Undriven.cpp:620-640: MULTIDRIVEN needs two whole-variable writes of a non-hierarchical
 /// reference, and is gated on the lint_off state at the variable's declaration.
 #[test]

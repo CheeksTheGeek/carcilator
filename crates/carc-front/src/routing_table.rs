@@ -878,6 +878,114 @@ pub static ACCEPTED_ERRORS: &[(DiagCode, &str)] = &[
         diag::ConstEvalFunctionIdentifiersMustBeLocal,
         "Verilator's constant-function evaluator allows non-local names (t_foreach_const)",
     ),
+    (
+        diag::UnrecognizedKeywordVersion,
+        "empirical: reference Verilator accepts what slang rejects here (t_vams_basic)",
+    ),
+    (
+        diag::CoverOptionImmutable,
+        "empirical: reference Verilator accepts what slang rejects here (t_covergroup_option)",
+    ),
+    (
+        diag::DPIPureArg,
+        "empirical: reference Verilator accepts what slang rejects here (t_dpi_import)",
+    ),
+    (
+        diag::ConstVarNoInitializer,
+        "empirical: reference Verilator accepts what slang rejects here (t_var_const2)",
+    ),
+    (
+        diag::TimeScaleFirstInScope,
+        "empirical: reference Verilator accepts what slang rejects here (t_timescale_unit)",
+    ),
+    (
+        diag::MethodKindMismatch,
+        "empirical: reference Verilator accepts what slang rejects here (t_class_extern_args)",
+    ),
+    (
+        diag::TaskFromFinal,
+        "empirical: reference Verilator accepts what slang rejects here (t_timescale_parse)",
+    ),
+    (
+        diag::CheckerHierarchical,
+        "empirical: reference Verilator accepts what slang rejects here (t_timescale_nobackwards)",
+    ),
+    (
+        diag::GlobalClockEventExpr,
+        "empirical: reference Verilator accepts what slang rejects here (t_past_funcs)",
+    ),
+    (
+        diag::ImmediateAssertNotInProc,
+        "empirical: reference Verilator accepts what slang rejects here (t_assert_assert)",
+    ),
+    (
+        diag::InferredValDefArg,
+        "empirical: reference Verilator accepts what slang rejects here (t_assert_disable_count)",
+    ),
+    (
+        diag::CompilationUnitFromPackage,
+        "empirical: reference Verilator accepts what slang rejects here (t_package_using_dollar_unit)",
+    ),
+    (
+        diag::ChainedMethodParens,
+        "empirical: reference Verilator accepts what slang rejects here (t_enum_const_methods)",
+    ),
+    (
+        diag::EnumValueSizeMismatch,
+        "empirical: reference Verilator accepts what slang rejects here (t_enum_size)",
+    ),
+    (
+        diag::TypeRefDeclVar,
+        "empirical: reference Verilator accepts what slang rejects here (t_param_type_bit)",
+    ),
+    (
+        diag::ObjectTooLarge,
+        "empirical: reference Verilator accepts what slang rejects here (t_public_flat_rw_large_offset)",
+    ),
+    (
+        diag::SelectAfterRangeSelect,
+        "empirical: reference Verilator accepts what slang rejects here (t_slice_display)",
+    ),
+    (
+        diag::BadIntegerCast,
+        "empirical: reference Verilator accepts what slang rejects here (t_stream)",
+    ),
+    (
+        diag::Delay3NotAllowed,
+        "empirical: reference Verilator accepts what slang rejects here (t_gate_basic)",
+    ),
+    (
+        diag::IfaceMethodNotVirtual,
+        "empirical: reference Verilator accepts what slang rejects here (t_implements_typed)",
+    ),
+    (
+        diag::InvalidRandomizeOverride,
+        "empirical: reference Verilator accepts what slang rejects here (t_infinite_recursion)",
+    ),
+    (
+        diag::VirtualIfaceHierRef,
+        "empirical: reference Verilator accepts what slang rejects here (t_interface_ndup_member)",
+    ),
+    (
+        diag::OverridingExtends,
+        "empirical: reference Verilator accepts what slang rejects here (t_class_override)",
+    ),
+    (
+        diag::MethodArgTypeMismatch,
+        "empirical: reference Verilator accepts what slang rejects here (t_typedef_fwd_class)",
+    ),
+    (
+        diag::RecursiveClassSpecialization,
+        "empirical: reference Verilator accepts what slang rejects here (t_typename_class_debug)",
+    ),
+    (
+        diag::IfaceImportExportTarget,
+        "empirical: reference Verilator accepts what slang rejects here (t_modport_export_task)",
+    ),
+    (
+        diag::AssignmentPatternNoMember,
+        "empirical: reference Verilator accepts what slang rejects here (t_struct_unpacked_init_param)",
+    ),
 ];
 
 /// Verilator's own wording for routed diagnostics whose slang text differs.

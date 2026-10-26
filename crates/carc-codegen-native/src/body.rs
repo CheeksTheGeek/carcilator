@@ -2641,8 +2641,20 @@ impl<'a, 'b> Em<'a, 'b> {
     pub fn const_defs(&mut self) -> Res<String> {
         let body = self.body;
         let saved = std::mem::take(&mut self.out);
+        // As `prefill_consts` in the interpreter: constants, and the pure operations whose
+        // operands are all already known (a part-select bound such as `msb - lsb`).
+        let mut known = vec![false; body.values.len()];
         for (id, vd) in body.values.iter_enumerated() {
-            if matches!(vd.op, Op::Const(_)) {
+            let ok = match &vd.op {
+                Op::Const(_) => true,
+                Op::Un(_, a) | Op::ZExt(a) | Op::SExt(a) | Op::Trunc(a) | Op::Cast(a) => {
+                    known[a.index()]
+                }
+                Op::Bin(_, a, c) => known[a.index()] && known[c.index()],
+                _ => false,
+            };
+            if ok {
+                known[id.index()] = true;
                 self.emit_op(id, vd)?;
             }
         }

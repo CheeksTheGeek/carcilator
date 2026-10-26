@@ -558,6 +558,35 @@ endmodule
 }
 
 #[test]
+fn event_list_with_computed_constant_indices() {
+    // The index values live in the body, outside the event list: the optimiser must keep them
+    // and the arming function must evaluate constant arithmetic (`prefill_consts`).
+    let src = r#"
+module top;
+  localparam int LO = 1;
+  logic [7:0] a = 0;
+  int n = 0;
+  always @(a[LO+1], a[7-LO]) begin
+    n = n + 1;
+    $display("woke n=%0d a=%b", n, a);
+  end
+  initial begin
+    #1 a[0] = 1;
+    #1 a[2] = 1;
+    #1 a[6] = 1;
+    #1 a[3] = 1;
+    #1 $finish;
+  end
+endmodule
+"#;
+    let mut d = elaborate_src("evidx", src);
+    let _ = carc_opt::optimize(&mut d, &carc_opt::Options::default());
+    let want = interp(&d);
+    assert!(want.1.contains("woke n=2"), "{want:?}");
+    assert_eq!(want, run_generated(&d, "evidx"));
+}
+
+#[test]
 fn wait_condition() {
     let src = r#"
 module top;

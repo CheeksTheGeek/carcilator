@@ -252,6 +252,9 @@ pub struct Kernel<W> {
     pub max_activations: u64,
     /// Threads of `final` blocks.
     pub finals: Vec<u32>,
+    /// Threads of `always @(change)` blocks that run once after the first settle (`sched.rs`
+    /// `time0_fire`); `run` wakes them.
+    pub time0: Vec<u32>,
     /// The statically scheduled part of the design (one evaluation of the generated schedule),
     /// run when the active and inactive regions have drained, before the NBA region (the order
     /// of `carc-interp`'s scheduled mode, `sched.rs` `pending_static`).
@@ -280,6 +283,7 @@ impl<W> Kernel<W> {
             activations: 0,
             max_activations: 200_000,
             finals: Vec::new(),
+            time0: Vec::new(),
             static_eval: None,
             static_dirty: false,
         }
@@ -693,6 +697,12 @@ impl<W> Kernel<W> {
 
     /// Run the model to completion (after the generated init code created and woke the threads).
     pub fn run(&mut self, w: &mut W) -> Exit {
+        if !self.time0.is_empty() {
+            self.settle(w);
+            for t in std::mem::take(&mut self.time0) {
+                self.wake(t);
+            }
+        }
         loop {
             self.settle(w);
             if self.status.is_some() {

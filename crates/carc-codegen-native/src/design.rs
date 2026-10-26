@@ -385,6 +385,15 @@ fn emit_with(
             Spawn::Final => {
                 let _ = writeln!(spawns, "    k.new_final(p{n}, 0);");
             }
+            Spawn::AlwaysSens
+                if matches!(&p.sens, Sensitivity::Explicit(ev)
+                    if crate::hier::fires_at_time0(def, body, ev)) =>
+            {
+                let _ = writeln!(
+                    spawns,
+                    "    {{ let t = k.new_thread(p{n}, 0, {st}); k.time0.push(t); }}"
+                );
+            }
             Spawn::AlwaysSens => {
                 let _ = writeln!(
                     spawns,

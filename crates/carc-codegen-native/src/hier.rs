@@ -85,7 +85,11 @@ fn calls_nothing(b: &Body) -> bool {
 }
 
 /// `sched.rs` `fires_at_time0`.
-fn fires_at_time0(def: &carc_ir::Definition, body: &Body, ev: &carc_ir::EventExpr) -> bool {
+pub(crate) fn fires_at_time0(
+    def: &carc_ir::Definition,
+    body: &Body,
+    ev: &carc_ir::EventExpr,
+) -> bool {
     if !ev.terms.iter().any(|t| t.edge == carc_ir::Edge::Change) || body.may_suspend() {
         return false;
     }

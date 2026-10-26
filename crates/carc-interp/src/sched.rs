@@ -154,11 +154,17 @@ impl<'d> Interp<'d> {
     fn store_cell(&mut self, c: usize, steps: &[Step], v: Value, driver: Option<usize>) {
         let old = (!self.cells[c].waiters.is_empty()).then(|| self.cells[c].value.clone());
         let cell = &mut self.cells[c];
-        if cell.forced {
+        if cell.forced && cell.force_mask.is_none() {
             let cur = cell.value.clone();
             set_steps(cell.shadow.get_or_insert(cur), steps, v);
             return;
         }
+        // Partly forced: the write lands, then the forced bits are put back.
+        let held = cell
+            .force_mask
+            .clone()
+            .filter(|_| cell.forced)
+            .map(|m| (m, cell.value.clone()));
         if let (Some(drv), Some(net)) = (driver, cell.net.as_mut())
             && let Resolution::User(f) = net.resolution
             && let Some(home) = net.home
@@ -181,6 +187,7 @@ impl<'d> Interp<'d> {
                     self.finish.get_or_insert(ExitStatus::Error(e));
                 }
             }
+            self.restore_forced(c, held);
             self.notify(c, old);
             return;
         }
@@ -206,7 +213,34 @@ impl<'d> Interp<'d> {
             }
             _ => set_steps(&mut cell.value, steps, v),
         }
+        self.restore_forced(c, held);
         self.notify(c, old);
+    }
+
+    /// Put the forced bits of a partly forced cell back after a write.
+    fn restore_forced(&mut self, c: usize, held: Option<(BitVec, Value)>) {
+        if let Some((mask, Value::Bits(h))) = held
+            && let Value::Bits(nv) = &self.cells[c].value
+        {
+            self.cells[c].value = Value::Bits(nv.merge_masked(&h, &mask));
+        }
+    }
+
+    /// The bits of cell `c` that `steps` selects, as a mask of the cell's width (`None` when the
+    /// cell is not a bit vector or the steps do not select bits of it).
+    fn step_mask(&self, c: usize, steps: &[Step], sel_w: u32) -> Option<BitVec> {
+        let Value::Bits(cur) = &self.cells[c].value else {
+            return None;
+        };
+        if steps.is_empty() || !steps.iter().all(|s| matches!(s, Step::Bits(..))) {
+            return None;
+        }
+        let mut m = Value::Bits(BitVec::zero(cur.width()));
+        set_steps(&mut m, steps, Value::Bits(BitVec::ones(sel_w)));
+        match m {
+            Value::Bits(b) => Some(b),
+            _ => None,
+        }
     }
 
     fn notify(&mut self, c: usize, old: Option<Value>) {
@@ -464,8 +498,19 @@ impl<'d> Interp<'d> {
             Root::Cell(c) => {
                 let old =
                     (!self.cells[*c].waiters.is_empty()).then(|| self.cells[*c].value.clone());
+                let sel_w = match &v {
+                    Value::Bits(b) => Some(b.width()),
+                    _ => None,
+                };
+                let region = sel_w.and_then(|w| self.step_mask(*c, &loc.steps, w));
                 let cell = &mut self.cells[*c];
-                cell.forced = false;
+                // A select of a bit vector forces only those bits; anything else the whole cell.
+                cell.force_mask = match (region, cell.forced, cell.force_mask.take()) {
+                    (Some(r), true, Some(m)) => Some(m.or_mask(&r)),
+                    (Some(_), true, None) => None,
+                    (Some(r), false, _) => Some(r),
+                    (None, _, _) => None,
+                };
                 set_steps(&mut cell.value, &loc.steps, v);
                 cell.forced = true;
                 cell.shadow = None;
@@ -477,10 +522,37 @@ impl<'d> Interp<'d> {
     fn release_loc(&mut self, loc: &Loc) {
         let Root::Cell(c) = loc.root else { return };
         let old = (!self.cells[c].waiters.is_empty()).then(|| self.cells[c].value.clone());
-        let cell = &mut self.cells[c];
-        if !cell.forced {
+        if !self.cells[c].forced {
             return;
         }
+        // Releasing a select of a bit vector frees only those bits.
+        let w = match &self.cells[c].value {
+            Value::Bits(b) => b.width(),
+            _ => 0,
+        };
+        let sel_w = loc_width(&loc.steps).unwrap_or(w);
+        if let Some(region) = self.step_mask(c, &loc.steps, sel_w) {
+            let cell = &mut self.cells[c];
+            let all = BitVec::ones(w);
+            let rest = cell.force_mask.take().unwrap_or(all).and_not_mask(&region);
+            if !rest.is_zero() {
+                // Still partly forced: a net re-resolves its released bits; a variable keeps its
+                // value until the next write (LRM 10.6.2).
+                let held = cell.value.clone();
+                cell.force_mask = Some(rest.clone());
+                if let (Some(net), Value::Bits(cur)) = (&cell.net, &cell.value)
+                    && !net.drivers.is_empty()
+                {
+                    let r = resolve_net(net.resolution, &net.drivers, &self.strengths, cur);
+                    cell.value = Value::Bits(r);
+                    self.restore_forced(c, Some((rest, held)));
+                }
+                self.notify(c, old);
+                return;
+            }
+        }
+        let cell = &mut self.cells[c];
+        cell.force_mask = None;
         cell.forced = false;
         let shadow = cell.shadow.take();
         if let (Some(net), Value::Bits(cur)) = (&cell.net, &cell.value)
@@ -2209,11 +2281,12 @@ fn calls_nothing(b: &Body) -> bool {
 
 /// True if no op of the body reads state or calls anything (a constant driver).
 fn reads_nothing(b: &Body) -> bool {
-    b.values.iter().all(|vd| {
-        !matches!(
-            vd.op,
-            Op::Read(_) | Op::Triggered(_) | Op::Call { .. } | Op::SysCall(..) | Op::DpiCall { .. }
-        )
+    // A system task reads a variable only through a value operand (its own `Read`) or a place
+    // argument; `$display("%m")` alone leaves the event list empty (Verilator ALWNEVER).
+    b.values.iter().all(|vd| match &vd.op {
+        Op::Read(_) | Op::Triggered(_) | Op::Call { .. } | Op::DpiCall { .. } => false,
+        Op::SysCall(_, args) => !args.iter().any(|a| matches!(a, carc_ir::Arg::Place(_))),
+        _ => true,
     })
 }
 
@@ -2266,4 +2339,12 @@ fn on_cycle(body: &carc_ir::Body, start: BlockId) -> bool {
         }
     }
     false
+}
+
+/// The width of the bits the last step of `steps` selects.
+fn loc_width(steps: &[Step]) -> Option<u32> {
+    match steps.last()? {
+        Step::Bits(_, w) => Some(*w),
+        _ => None,
+    }
 }

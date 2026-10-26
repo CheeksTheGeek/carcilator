@@ -1761,6 +1761,23 @@ pub(crate) fn lower_func<'d>(
     let b = BodyBuilder::new(types);
     let mut lw = Lower::new(cx, b);
     lw.func_sym = Some(sym.id());
+    // `%m` in a subroutine names it: `top.u.f` in a module, the declaration path for a package
+    // function or class method (`p.f`, `$unit.C.m`), which no instance prefixes.
+    match sym.parent().map(|p| p.kind()) {
+        Some(YK::Package | YK::ClassType) => {
+            let path = sym.hierarchical_path().replace("::", ".");
+            // A class declared in the compilation unit is `$unit.C` (a package is never in it).
+            let in_unit = sym.parent().is_some_and(|c| c.kind() == YK::ClassType)
+                && sym.parent().and_then(|c| c.parent()).map(|u| u.kind())
+                    == Some(YK::CompilationUnit);
+            lw.m_base = Some(if in_unit {
+                format!("$unit.{path}")
+            } else {
+                path
+            });
+        }
+        _ => lw.m_path.push(sym.name().to_string()),
+    }
     if let Some(m) = mcx {
         lw.cur_class = Some(m.info.id);
         if let Some(tv) = sym.subroutine_this_var() {
@@ -1952,8 +1969,24 @@ fn lower_proc<'d>(
         sens = ev;
         st = inner;
     }
-    if st.kind() == sv_lang_kinds::StatementKind::ConcurrentAssertion
-        && let Some(ev) = lw.assertion_clock(st)
+    // A labelled `L: assert property` arrives as a named sequential block around the assertion.
+    let mut asrt = st;
+    loop {
+        let wrapper = match asrt.kind() {
+            sv_lang_kinds::StatementKind::Block => {
+                asrt.block_kind() == Some(sv_lang::StatementBlockKind::Sequential)
+            }
+            sv_lang_kinds::StatementKind::List => true,
+            _ => false,
+        };
+        let inner = asrt.statements();
+        match (wrapper, inner.as_slice()) {
+            (true, [one]) => asrt = *one,
+            _ => break,
+        }
+    }
+    if asrt.kind() == sv_lang_kinds::StatementKind::ConcurrentAssertion
+        && let Some(ev) = lw.assertion_clock(asrt)
     {
         lw.clock = Some(ev.clone());
         sens = Sensitivity::Explicit(ev);

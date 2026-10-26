@@ -388,6 +388,14 @@ pub fn main_interp(
             script.push(' ');
             script.push_str(&sh_quote(&a));
         }
+        // The run elaborates again: keep the build's timing mode (`--binary` implies `--timing`,
+        // V3Options.cpp:1324), which defines VERILATOR_TIMING and so can select other code
+        // (BlackParrot bsg_nonsynth_clock_gen).
+        match opts.timing {
+            Some(true) => script.push_str(" --timing"),
+            Some(false) => script.push_str(" --no-timing"),
+            None => {}
+        }
         script.push('\n');
         let exe_name = if opts.exe_name.is_empty() {
             prefix.clone()

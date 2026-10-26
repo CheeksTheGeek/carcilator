@@ -28,8 +28,30 @@ fn const_text(e: Expression<'_>) -> Option<String> {
         while e.kind() == EK::Conversion {
             e = e.conversion_operand()?;
         }
-        e.constant_value()?.as_str().map(str::to_string)
+        let cv = e.constant_value()?;
+        cv.as_str()
+            .map(str::to_string)
+            .or_else(|| cv.as_integer().and_then(int_text))
     })
+}
+
+/// The text of an integral constant holding a string (`{name_p, "=%s"}` with an untyped string
+/// parameter): its bytes from the most significant, leading NULs dropped (LRM 5.9).
+fn int_text(v: &sv_lang::SVInt) -> Option<String> {
+    let bits = v.bits();
+    if bits.iter().any(|b| b.is_unknown()) {
+        return None;
+    }
+    let mut out = Vec::new();
+    for byte in bits.chunks(8).rev() {
+        let c = byte.iter().enumerate().fold(0u8, |a, (i, b)| {
+            a | (u8::from(*b == sv_lang::Bit::One) << i)
+        });
+        if c != 0 || !out.is_empty() {
+            out.push(c);
+        }
+    }
+    String::from_utf8(out).ok()
 }
 
 /// Number of arguments a format string consumes (`%%`, `%m` and `%l` take none).
@@ -48,6 +70,44 @@ fn consumed_args(fmt: &str) -> usize {
         }
     }
     n
+}
+
+/// Byte offset of the conversion letter of the `k`-th argument-consuming specifier of `fmt`.
+fn spec_pos(fmt: &str, k: usize) -> Option<usize> {
+    let b = fmt.as_bytes();
+    let (mut i, mut n) = (0, 0);
+    while i < b.len() {
+        if b[i] != b'%' {
+            i += 1;
+            continue;
+        }
+        let mut j = i + 1;
+        while j < b.len() && (b[j].is_ascii_digit() || matches!(b[j], b'.' | b'-' | b'+')) {
+            j += 1;
+        }
+        let c = *b.get(j)?;
+        if !matches!(c, b'%' | b'm' | b'M' | b'l' | b'L') {
+            if n == k {
+                return Some(j);
+            }
+            n += 1;
+        }
+        i = j + 1;
+    }
+    None
+}
+
+/// The conversion letter of the `k`-th argument-consuming specifier of `fmt`, lower-cased.
+fn spec_of(fmt: &str, k: usize) -> Option<char> {
+    spec_pos(fmt, k).map(|p| char::from(fmt.as_bytes()[p]).to_ascii_lowercase())
+}
+
+/// `fmt` with the conversion letter of its `k`-th argument specifier replaced by `c`.
+fn respec(fmt: &str, k: usize, c: char) -> String {
+    match spec_pos(fmt, k) {
+        Some(p) => format!("{}{c}{}", &fmt[..p], &fmt[p + 1..]),
+        None => fmt.to_string(),
+    }
 }
 
 /// `("$displayb") -> ("$display", 'b')`: the base task name and its default radix.
@@ -116,7 +176,31 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     }
                 });
             }
-            let v = self.expr(*a);
+            // `%p` (and, non-standard like most simulators, `%s`) of an enum prints its member
+            // name, or the value in decimal when it is none (t_enum_type_methods,
+            // t_enum_large_methods). slang converts a constant member under `%s` to a string.
+            let mut a = *a;
+            while a.kind() == EK::Conversion
+                && let Some(op) = a.conversion_operand()
+                && op.expr_type().is_some_and(|t| t.canonical().is_enum())
+            {
+                a = op;
+            }
+            let v = self.expr(a);
+            let v = match (k < needed, a.expr_type()) {
+                (true, Some(t))
+                    if t.canonical().is_enum() && matches!(spec_of(&fmt, k), Some('p' | 's')) =>
+                {
+                    match self.enum_members(&t) {
+                        Some((ety, m)) if !m.is_empty() => {
+                            fmt = respec(&fmt, k, 's');
+                            self.enum_name_value(v, ety, &m, true)
+                        }
+                        _ => v,
+                    }
+                }
+                _ => v,
+            };
             vals.push(Arg::Val(v));
         }
         (fmt, vals)
@@ -165,7 +249,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         shown
     }
 
-    fn sys_emit(&mut self, ty: TypeId, f: SysFn, args: Vec<Arg>) -> ValueId {
+    fn sys_emit(&mut self, ty: TypeId, mut f: SysFn, args: Vec<Arg>) -> ValueId {
+        if let SysFn::Display { fmt, .. } | SysFn::SFormatF { fmt } = &mut f
+            && (!self.m_path.is_empty() || self.m_base.is_some())
+        {
+            *fmt = with_block_path(fmt, self.m_base.as_deref(), &self.m_path);
+        }
         self.b.emit(ty, Op::SysCall(f, args))
     }
 
@@ -407,6 +496,18 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 };
                 self.sys_emit(ty, f, a)
             }
+            "$system" => {
+                let a: Vec<Arg> = args
+                    .first()
+                    .map(|x| {
+                        let v = self.expr(*x);
+                        Arg::Val(self.as_string_value(v))
+                    })
+                    .into_iter()
+                    .collect();
+                self.set_loc(sp);
+                self.sys_emit(ty, SysFn::System, a)
+            }
             "$test$plusargs" => {
                 let a: Vec<Arg> = args.iter().map(|x| Arg::Val(self.expr(*x))).collect();
                 self.sys_emit(ty, SysFn::TestPlusargs, a)
@@ -499,6 +600,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 if let Some(v) = self.string_method(&name, e, ty) {
                     return v;
                 }
+                if let Some(v) = self.enum_method(&name, e, ty) {
+                    return v;
+                }
                 self.unsup(sp, &format!("system call {name}"));
                 self.poison(ty)
             }
@@ -540,4 +644,34 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
         }
     }
+}
+
+/// `fmt` with every `%m` followed by `.B.C` for the enclosing named blocks `path` (the runtime
+/// expands `%m` to the instance path only), or replaced by `base` and `path` when the scope has
+/// no instance (`%` in `base` doubled).
+fn with_block_path(fmt: &str, base: Option<&str>, path: &[String]) -> String {
+    let suffix: String = path.iter().map(|n| format!(".{n}")).collect();
+    let mut out = String::with_capacity(fmt.len() + suffix.len());
+    let mut it = fmt.chars().peekable();
+    while let Some(c) = it.next() {
+        if c != '%' {
+            out.push(c);
+            continue;
+        }
+        match it.next() {
+            Some('m') => {
+                match base {
+                    Some(b) => out.push_str(&b.replace('%', "%%")),
+                    None => out.push_str("%m"),
+                }
+                out.push_str(&suffix);
+            }
+            Some(n) => {
+                out.push('%');
+                out.push(n);
+            }
+            None => out.push('%'),
+        }
+    }
+    out
 }

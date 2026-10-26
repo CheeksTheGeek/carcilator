@@ -24,10 +24,7 @@ pub fn route(d: &Diagnostic) -> Option<Option<Routed>> {
             message: message.to_string(),
         }))
     };
-    if d.code == diag::NoImplicitConversion
-        || d.code == diag::BadAssignment
-        || d.code == diag::RefTypeMismatch
-    {
+    if is_conversion_error(d) {
         let target = target_type_name(&d.message)?;
         let m = mask_comments(src);
         if typedef_is_enum(&m, target) {
@@ -283,7 +280,87 @@ fn cell_used_as_interface(m: &str, name: &str) -> bool {
 }
 
 /// `before` ends with `.name(` (an instance named-port connection), whitespace allowed.
+/// A slang type-conversion error that Verilator reports as ENUMVALUE when the target is an enum.
+pub fn is_conversion_error(d: &Diagnostic) -> bool {
+    d.code == diag::NoImplicitConversion
+        || d.code == diag::BadAssignment
+        || d.code == diag::RefTypeMismatch
+}
+
+/// `d` is located at the expression of a named port connection `.p(expr)` of an instance whose
+/// name is in `instances` (not a named argument of a call `t(.a(expr))`).
+pub fn at_named_port(d: &Diagnostic, instances: &std::collections::HashSet<String>) -> bool {
+    let Some(src) = d.source.as_deref() else {
+        return false;
+    };
+    let m = mask_comments(src);
+    let off = d.byte_offset.min(m.len());
+    let Some(before) = m.get(..off) else {
+        return false;
+    };
+    named_port_dot(before)
+        .and_then(|dot| instance_of_list(&before[..dot]))
+        .is_some_and(|name| instances.contains(name))
+}
+
+/// For text ending just before the `.` of a named connection: the instance name of the list,
+/// when the text has the shape `type [#(..)] name [dims] ( ...,` of an instantiation.
+fn instance_of_list(before_dot: &str) -> Option<&str> {
+    let b = before_dot.as_bytes();
+    let mut depth = 0i32;
+    let mut open = None;
+    for i in (0..b.len()).rev() {
+        match b[i] {
+            b')' | b'}' | b']' => depth += 1,
+            b'(' | b'{' | b'[' if depth > 0 => depth -= 1,
+            b'(' => {
+                open = Some(i);
+                break;
+            }
+            b';' => return None,
+            _ => {}
+        }
+    }
+    let mut t = before_dot[..open?].trim_end();
+    while let Some(r) = t.strip_suffix(']') {
+        t = r[..r.rfind('[')?].trim_end();
+    }
+    let n = t.bytes().rev().take_while(|&c| is_ident_byte(c)).count();
+    let name = &t[t.len() - n..];
+    let t = t[..t.len() - n].trim_end();
+    if name.is_empty() {
+        return None;
+    }
+    if let Some(r) = t.strip_suffix(')') {
+        // `type #( .. ) name`: the `(` matching this `)` follows `#`.
+        let rb = r.as_bytes();
+        let mut depth = 0i32;
+        for i in (0..rb.len()).rev() {
+            match rb[i] {
+                b')' => depth += 1,
+                b'(' if depth > 0 => depth -= 1,
+                b'(' => return r[..i].trim_end().ends_with('#').then_some(name),
+                _ => {}
+            }
+        }
+        return None;
+    }
+    let k = t.bytes().rev().take_while(|&c| is_ident_byte(c)).count();
+    let ty = &t[t.len() - k..];
+    const NOT_TYPES: [&str; 12] = [
+        "begin", "else", "do", "fork", "initial", "final", "always", "return", "assign", "end",
+        "join", "default",
+    ];
+    (k > 0 && !NOT_TYPES.contains(&ty)).then_some(name)
+}
+
 fn preceded_by_named_port(before: &str) -> bool {
+    named_port_dot(before).is_some()
+}
+
+/// Byte offset of the `.` of the named port connection `.p(` whose expression `before` ends
+/// inside, if any.
+fn named_port_dot(before: &str) -> Option<usize> {
     // Step out of enclosing `{..}` concatenations to the connection's own `(`.
     let b = before.as_bytes();
     let mut depth = 0i32;
@@ -303,12 +380,10 @@ fn preceded_by_named_port(before: &str) -> bool {
         }
     }
     let t = before[..end].trim_end();
-    let Some(t) = t.strip_suffix('(') else {
-        return false;
-    };
-    let t = t.trim_end();
+    let t = t.strip_suffix('(')?.trim_end();
     let n = t.bytes().rev().take_while(|&c| is_ident_byte(c)).count();
-    n > 0 && t[..t.len() - n].trim_end().ends_with('.')
+    let d = t[..t.len() - n].trim_end();
+    (n > 0 && d.ends_with('.')).then(|| d.len() - 1)
 }
 
 /// A declaration starting at keyword `kw` (up to `,` `;` `)`) mentions `name` before any `=`.

@@ -44,6 +44,16 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> io::Resul
     let mut report = GenReport {
         workspace: out_dir.to_path_buf(),
         binary: format!("{}_top", opts.crate_prefix),
+        exe: {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            out_dir.hash(&mut h);
+            format!(
+                "{}_top_{:012x}",
+                opts.crate_prefix,
+                h.finish() & 0xffff_ffff_ffff
+            )
+        },
         ..GenReport::default()
     };
     // Owners with their group-assignment keys.
@@ -126,8 +136,9 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> io::Resul
     // Top crate.
     let top = root.join(&report.binary);
     let mut toml = format!(
-        "[package]\nname = \"{}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\ncarc-codegen-rt = {{ path = {:?} }}\n",
+        "[package]\nname = \"{}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[[bin]]\nname = \"{}\"\npath = \"src/main.rs\"\n\n[dependencies]\ncarc-codegen-rt = {{ path = {:?} }}\n",
         report.binary,
+        report.exe,
         rt.display().to_string()
     );
     for g in &report.groups {

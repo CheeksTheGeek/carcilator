@@ -83,6 +83,9 @@ pub struct GenReport {
     pub workspace: PathBuf,
     /// Package (and binary) name of the top crate.
     pub binary: String,
+    /// File name of the executable: unique per workspace, so builds that share a cargo target
+    /// directory (the regression harness) do not overwrite each other's `target/release/<bin>`.
+    pub exe: String,
     /// Group crate package names.
     pub groups: Vec<String>,
     /// Number of generated functions.
@@ -204,7 +207,16 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         group_names.push(n);
     }
     let dir = out_dir.join("c").join(&name);
-    let mut toml = format!("{}[dependencies]\n{rt_dep}", pkg(&name));
+    let exe = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        out_dir.hash(&mut h);
+        format!("{name}_{:012x}", h.finish() & 0xffff_ffff_ffff)
+    };
+    let mut toml = format!(
+        "{}[[bin]]\nname = \"{exe}\"\npath = \"src/main.rs\"\n\n[dependencies]\n{rt_dep}",
+        pkg(&name)
+    );
     if em.pre_rs.is_some() {
         let _ = writeln!(
             toml,
@@ -267,6 +279,7 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
     Ok(GenReport {
         workspace: out_dir.to_path_buf(),
         binary: name,
+        exe,
         groups: group_names,
         functions: em.functions,
         static_units: em.static_units,
@@ -313,5 +326,5 @@ pub fn build(report: &GenReport, target_dir: &Path) -> std::io::Result<PathBuf> 
             String::from_utf8_lossy(&out.stderr)
         )));
     }
-    Ok(target_dir.join(PROFILE).join(&report.binary))
+    Ok(target_dir.join(PROFILE).join(&report.exe))
 }

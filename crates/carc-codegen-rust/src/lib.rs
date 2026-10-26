@@ -74,6 +74,9 @@ pub struct GenReport {
     pub workspace: PathBuf,
     /// Package (and binary) name of the top crate.
     pub binary: String,
+    /// File name of the executable: unique per workspace, so builds sharing a cargo target
+    /// directory do not overwrite each other's `target/release/<bin>`.
+    pub exe: String,
     /// Group crate package names.
     pub groups: Vec<String>,
     /// Number of generated functions.
@@ -115,5 +118,5 @@ pub fn build(report: &GenReport, target_dir: &Path) -> std::io::Result<PathBuf> 
             String::from_utf8_lossy(&out.stderr)
         )));
     }
-    Ok(target_dir.join(PROFILE).join(&report.binary))
+    Ok(target_dir.join(PROFILE).join(&report.exe))
 }

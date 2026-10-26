@@ -11,5 +11,6 @@ pub mod dynv;
 pub mod kernel;
 pub mod net;
 pub mod ops;
+pub mod strops;
 
 pub use bitvec::{Bit, BitVec};

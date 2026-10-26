@@ -70,6 +70,24 @@ fn defines_main(text: &str) -> bool {
     false
 }
 
+/// The Rust DPI module among `opts.rs_files`: the first `.rs` file that does not define
+/// `fn main` (docs/dpi.md). A file with `main` is an `--exe` testbench.
+pub(crate) fn rust_module(opts: &Options) -> Option<String> {
+    opts.rs_files.iter().find_map(|f| {
+        let path = resolve(opts, f);
+        let text = std::fs::read_to_string(path).ok()?;
+        (!rs_defines_main(&text)).then_some(text)
+    })
+}
+
+/// True when Rust `text` has a `fn main(` (a textual check, as documented).
+fn rs_defines_main(text: &str) -> bool {
+    text.match_indices("fn main").any(|(i, _)| {
+        let before_ok = i == 0 || !(text.as_bytes()[i - 1].is_ascii_alphanumeric() || text.as_bytes()[i - 1] == b'_');
+        before_ok && text[i + 7..].trim_start().starts_with('(')
+    })
+}
+
 /// Partition `opts.cpp_files`. `Err` is a driver-main feature that is not implemented.
 pub(crate) fn classify(opts: &Options) -> Result<Parts, String> {
     let mut parts = Parts::default();
@@ -329,6 +347,114 @@ fn run_cc(cmd: &mut Command, what: &str) -> Result<(), String> {
     }
 }
 
+/// Compile the user DPI sources to objects in `mdir_abs` (position-independent, with the
+/// defines Verilator's `verilated.mk.in:88-110` gives user code).
+fn compile_libs(
+    opts: &Options,
+    mdir_abs: &Path,
+    prefix: &str,
+    libs: &[String],
+) -> Result<Vec<PathBuf>, String> {
+    let mut defs = vec![
+        "-DVERILATOR=1".to_owned(),
+        format!("-DVM_PREFIX_INCLUDE_DPI=<{prefix}__Dpi.h>"),
+        format!("-D{}", prefix.trim_start_matches('V').to_uppercase()),
+    ];
+    for f in &opts.cflags_passthrough {
+        defs.extend(f.split_whitespace().map(str::to_owned));
+    }
+    let inc = opts.string("compiler-include");
+    if !inc.is_empty() {
+        let p = resolve(opts, inc);
+        let p = std::fs::canonicalize(&p).map_or(p, |a| a.display().to_string());
+        defs.extend(["-include".to_owned(), p]);
+    }
+    let mut objs = Vec::new();
+    for (i, src) in libs.iter().enumerate() {
+        let c_lang = Path::new(src).extension().is_some_and(|e| e == "c");
+        let o = mdir_abs.join(format!("{prefix}__dpi{i}.o"));
+        let mut cc = Command::new(if c_lang { "cc" } else { "c++" });
+        cc.args(["-c", "-fPIC", "-w", "-O1", "-I"])
+            .arg(mdir_abs)
+            .args(&defs)
+            .arg(src)
+            .arg("-o")
+            .arg(&o);
+        run_cc(&mut cc, src)?;
+        objs.push(o);
+    }
+    Ok(objs)
+}
+
+/// What the native flow links for the C compatibility layer.
+pub(crate) struct NativeLink {
+    /// Static archive of the compiled user code (`None`: only prebuilt libraries).
+    pub archive: Option<PathBuf>,
+    /// Extra linker arguments (prebuilt `.a`/`.so`/`.o` files, `-l`, flags).
+    pub link: Vec<String>,
+    /// Any user source is C++.
+    pub cxx: bool,
+}
+
+/// The native flow's counterpart of [`prepare`]: write the same headers, compile the user code,
+/// and archive it (`ar`) for the generated crate's `build.rs` to link, instead of a shared
+/// object for `dlopen`. Exports are not stubbed here: the generated crate defines them itself.
+pub(crate) fn prepare_native(
+    opts: &Options,
+    d: &Design,
+    prefix: &str,
+    libs: &[String],
+) -> Result<Option<NativeLink>, String> {
+    let mdir = Path::new(&opts.mdir);
+    if d.imports.is_empty() && d.exports.is_empty() && libs.is_empty() {
+        return Ok(None);
+    }
+    std::fs::create_dir_all(mdir).map_err(|e| format!("%Error: {}: {e}", mdir.display()))?;
+    let w = |name: String, text: &str| {
+        std::fs::write(mdir.join(&name), text)
+            .map_err(|e| format!("%Error: Can't write {name} in {}: {e}", mdir.display()))
+    };
+    w(format!("{prefix}__Dpi.h"), &dpi_header(prefix, d))?;
+    w("svdpi.h".to_owned(), SVDPI_H)?;
+    w("verilated.h".to_owned(), VERILATED_H)?;
+    w("vpi_user.h".to_owned(), VPI_USER_H)?;
+    w("sv_vpi_user.h".to_owned(), SV_VPI_USER_H)?;
+    let mut link = Vec::new();
+    for f in &opts.ld_lib_files {
+        let p = resolve(opts, f);
+        let p = std::fs::canonicalize(&p).map_or(p, |a| a.display().to_string());
+        if let Some(dir) = Path::new(&p).parent().filter(|_| p.ends_with(".so")) {
+            link.push(format!("-Wl,-rpath,{}", dir.display()));
+        }
+        link.push(p);
+    }
+    for f in &opts.ldflags {
+        link.extend(f.split_whitespace().map(str::to_owned));
+    }
+    if libs.is_empty() {
+        return Ok(Some(NativeLink {
+            archive: None,
+            link,
+            cxx: false,
+        }));
+    }
+    let mdir_abs = std::fs::canonicalize(mdir).map_err(|e| e.to_string())?;
+    let objs = compile_libs(opts, &mdir_abs, prefix, libs)?;
+    let ar = mdir_abs.join(format!("lib{prefix}__dpi.a"));
+    let _ = std::fs::remove_file(&ar);
+    let mut cmd = Command::new("ar");
+    cmd.arg("crs").arg(&ar).args(&objs);
+    run_cc(&mut cmd, "the DPI archive")?;
+    let cxx = libs
+        .iter()
+        .any(|l| !Path::new(l).extension().is_some_and(|e| e == "c"));
+    Ok(Some(NativeLink {
+        archive: Some(ar),
+        link,
+        cxx,
+    }))
+}
+
 /// Write the DPI headers into `-Mdir` and compile the user DPI code. Returns the shared object.
 pub(crate) fn prepare(
     opts: &Options,
@@ -357,34 +483,7 @@ pub(crate) fn prepare(
         return Ok(None);
     }
     let mdir_abs = std::fs::canonicalize(mdir).map_err(|e| e.to_string())?;
-    let mut defs = vec![
-        "-DVERILATOR=1".to_owned(),
-        format!("-DVM_PREFIX_INCLUDE_DPI=<{prefix}__Dpi.h>"),
-        format!("-D{}", prefix.trim_start_matches('V').to_uppercase()),
-    ];
-    for f in &opts.cflags_passthrough {
-        defs.extend(f.split_whitespace().map(str::to_owned));
-    }
-    let inc = opts.string("compiler-include");
-    if !inc.is_empty() {
-        let p = resolve(opts, inc);
-        let p = std::fs::canonicalize(&p).map_or(p, |a| a.display().to_string());
-        defs.extend(["-include".to_owned(), p]);
-    }
-    let mut objs = Vec::new();
-    for (i, src) in libs.iter().enumerate() {
-        let c_lang = Path::new(src).extension().is_some_and(|e| e == "c");
-        let o = mdir_abs.join(format!("{prefix}__dpi{i}.o"));
-        let mut cc = Command::new(if c_lang { "cc" } else { "c++" });
-        cc.args(["-c", "-fPIC", "-w", "-O1", "-I"])
-            .arg(&mdir_abs)
-            .args(&defs)
-            .arg(src)
-            .arg("-o")
-            .arg(&o);
-        run_cc(&mut cc, src)?;
-        objs.push(o);
-    }
+    let mut objs = compile_libs(opts, &mdir_abs, prefix, libs)?;
     if !d.exports.is_empty() {
         let c = mdir_abs.join(format!("{prefix}__dpi_exports.c"));
         std::fs::write(&c, export_stubs(prefix, d))

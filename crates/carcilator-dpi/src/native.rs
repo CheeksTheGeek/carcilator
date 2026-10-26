@@ -10,7 +10,7 @@
 //! DPI C type directly); the four-state vector layout is `svdpi.h:svLogicVecVal`.
 
 use crate::svLogicVecVal;
-use carcilator_rt::native::bitvec::BitVec;
+use carcilator_rt::native::bitvec::{Bit, BitVec};
 
 /// A SystemVerilog `chandle` as seen by a Rust DPI function: an opaque pointer-sized handle.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -132,5 +132,25 @@ pub unsafe fn from_cstr(p: *const std::ffi::c_char) -> Vec<u8> {
     } else {
         // SAFETY: by the contract above.
         unsafe { std::ffi::CStr::from_ptr(p) }.to_bytes().to_vec()
+    }
+}
+
+/// An `svLogic` (0, 1, 2 = Z, 3 = X) as the runtime's four-state [`Bit`].
+pub fn u8_to_logic(x: u8) -> Bit {
+    match x & 3 {
+        0 => Bit::Zero,
+        1 => Bit::One,
+        2 => Bit::Z,
+        _ => Bit::X,
+    }
+}
+
+/// A runtime [`Bit`] as an `svLogic` (0, 1, 2 = Z, 3 = X).
+pub fn logic_to_u8(b: Bit) -> u8 {
+    match b {
+        Bit::Zero => 0,
+        Bit::One => 1,
+        Bit::Z => 2,
+        Bit::X => 3,
     }
 }

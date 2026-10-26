@@ -154,6 +154,27 @@ fn native_flow(
         Ok(None) => {}
         Err(why) => return Some(fail(&format!("%Error: carcilator: {why}"))),
     }
+    // DPI: a Rust module (`docs/dpi.md`) is compiled into the model; otherwise the user's C/C++
+    // is archived and linked, with the header files written to -Mdir as for the interpreter.
+    if !d.imports.is_empty() || !d.exports.is_empty() {
+        if let Some(src) = crate::dpi_lib::rust_module(opts) {
+            gopts.dpi_rust = Some(src);
+        } else {
+            let libs = match crate::dpi_lib::classify(opts) {
+                Ok(p) => p.libs,
+                Err(why) => return Some(fail(&format!("%Error: carcilator: {why}"))),
+            };
+            match crate::dpi_lib::prepare_native(opts, d, prefix, &libs) {
+                Ok(Some(nl)) => {
+                    gopts.dpi_archive = nl.archive;
+                    gopts.dpi_link = nl.link;
+                    gopts.dpi_cxx = nl.cxx;
+                }
+                Ok(None) => {}
+                Err(e) => return Some(fail(&format!("{e}\n%Error: Exiting due to 1 error(s)"))),
+            }
+        }
+    }
     // Developer knob (build-time experiments): Definitions per generated group crate.
     if let Some(n) = std::env::var("CARCILATOR_DEFS_PER_GROUP")
         .ok()

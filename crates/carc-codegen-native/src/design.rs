@@ -29,6 +29,8 @@ pub(crate) struct Emitted {
     /// Why the static partition was not taken (None: taken, or nothing static to run).
     pub static_why: Option<String>,
     pub max_fn_ops: usize,
+    /// The generated code calls DPI imports (needs the `carcilator-dpi` dependency).
+    pub uses_dpi: bool,
 }
 
 /// One group crate: the state structs and unit functions of a set of Definitions.
@@ -43,6 +45,8 @@ pub(crate) struct GroupSrc {
 pub(crate) struct Layout<'a> {
     pub prefix: &'a str,
     pub defs_per_group: usize,
+    /// DPI imports are Rust functions of the user's module (`crate::dpi_user`), not C ones.
+    pub dpi_rust: bool,
 }
 
 /// Kinds of thread a process becomes (mirrors `carc-interp`'s spawn).
@@ -511,6 +515,15 @@ fn emit_with(
         s,
         "pub struct World {{\n{fields}    pub k: Vec<BitVec>,\n{frame_fields}{st_fields}{sd_field}}}\n\nimpl World {{\n    fn new() -> Self {{\n        World {{\n{inits}            k: vec![\n{consts}            ],\n{frame_inits}{st_inits}{sd_init}        }}\n    }}\n}}\n\n{frames}\n{fn_structs}\n{funcs}"
     );
+    let uses_dpi = !cx.imports.is_empty();
+    if uses_dpi {
+        if !lay.dpi_rust {
+            s.push_str(&crate::dpi::c_decls(design, &cx.imports)?);
+        }
+        for &i in &cx.imports {
+            s.push_str(&crate::dpi::wrapper(design, i, lay.dpi_rust)?);
+        }
+    }
     let mut groups: Vec<GroupSrc> = Vec::new();
     let mut pre_rs = None;
     if let Some(p) = &plan {
@@ -587,12 +600,17 @@ fn emit_with(
         ),
         None => ("", ""),
     };
+    let dpi_init = if uses_dpi && !lay.dpi_rust {
+        "    std::hint::black_box(carcilator_dpi::force_link());\n"
+    } else {
+        ""
+    };
     let _ = write!(
         s,
         r#"fn make(mut ctx: Context) -> (Kernel<World>, World) {{
     ctx.set_time_precision({tp});
     ctx.set_time_unit({tu});
-    let mut k: Kernel<World> = Kernel::new(ctx, {ncells});
+{dpi_init}    let mut k: Kernel<World> = Kernel::new(ctx, {ncells});
     let mut w = World::new();
 {init_calls}{static_init}{static_hook}{spawns}    (k, w)
 }}
@@ -660,6 +678,7 @@ fn main() {{
         static_ops: plan.as_ref().map_or(0, |p| p.ops),
         static_why: None,
         max_fn_ops: plan.as_ref().map_or(0, |p| p.max_fn_ops),
+        uses_dpi,
     })
 }
 

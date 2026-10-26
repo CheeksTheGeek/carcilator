@@ -1,0 +1,521 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! DPI-C imports in the native generator.
+//!
+//! Every import the design calls becomes one wrapper `fn dpiw<i>(w, k, file, line, args..)` in the
+//! generated crate. The call site (`body.rs`, `Op::DpiCall`) passes the CIR values (`&BitVec`,
+//! `f64`, `&[u8]` for inputs, `&mut` of the same for outputs and inouts) and the wrapper converts
+//! them to the callee's representation and back. Two callee kinds exist:
+//!
+//! * a **C** function: the wrapper calls the `extern "C"` declaration of the import (in the
+//!   generated `mod dpi_c`) with the `svdpi.h` types of `V<prefix>__Dpi.h`;
+//! * a **Rust** function: the wrapper calls `crate::dpi_user::<name>` with the Rust types of
+//!   `docs/dpi.md`. No C ABI is involved.
+//!
+//! The value conversions are those of `carc-interp/src/dpi.rs` (`to_dpi_c`, `from_dpi`) and live
+//! in `carcilator_dpi::native`.
+//!
+//! Verilator code read: `V3Task.cpp` `makeDpiImportWrapper` (the wrapper that declares the C
+//! function, converts arguments, calls it and converts the result back; `context` imports set
+//! `Verilated::dpiContext(scope, file, line)` before the call) and `V3EmitCSyms.cpp` `emitDpiHdr`
+//! (the C prototypes); `V3AstNodes.cpp` `dpiArgType` (argument C types).
+
+use crate::ty::{Res, Rt, rt, unsup};
+use carc_ir::{ArgDir, Design, DpiC, DpiImport, Type, TypeId, TypeTable};
+use carc_ir::Idx as _;
+use std::fmt::Write as _;
+
+/// The C class of an argument or result of type `ty` declared as `c` (`carc-interp`'s
+/// `to_dpi_c` falling back to `to_dpi`).
+pub(crate) fn class_of(t: &TypeTable, ty: TypeId, c: DpiC) -> DpiC {
+    if matches!(t.get(ty), Type::Bits { .. })
+        && matches!(
+            c,
+            DpiC::Int { .. } | DpiC::Bit | DpiC::Logic | DpiC::BitVec | DpiC::LogicVec
+        )
+    {
+        return c;
+    }
+    match t.get(ty) {
+        Type::Real(carc_ir::RealKind::ShortReal) => DpiC::ShortReal,
+        Type::Real(_) => DpiC::Real,
+        Type::String => DpiC::Str,
+        Type::Chandle => DpiC::Chandle,
+        Type::Enum { base, .. } => class_of(t, *base, DpiC::Other),
+        Type::Bits { .. } => {
+            let i = t.bits_info(ty).expect("bits type");
+            match (i.four_state, i.width) {
+                (false, 1) => DpiC::Bit,
+                (true, 1) => DpiC::Logic,
+                (false, 8 | 16 | 32 | 64) if i.signed => DpiC::Int {
+                    bits: i.width as u8,
+                    unsigned: false,
+                },
+                (false, _) => DpiC::BitVec,
+                (true, _) => DpiC::LogicVec,
+            }
+        }
+        _ => DpiC::Other,
+    }
+}
+
+fn int_ty(bits: u8, unsigned: bool) -> &'static str {
+    match (bits, unsigned) {
+        (8, false) => "i8",
+        (8, true) => "u8",
+        (16, false) => "i16",
+        (16, true) => "u16",
+        (64, false) => "i64",
+        (64, true) => "u64",
+        (_, false) => "i32",
+        (_, true) => "u32",
+    }
+}
+
+/// The C type of an argument in the `extern "C"` declaration (`dpiArgType`).
+fn c_decl_ty(c: DpiC, dir: ArgDir) -> String {
+    let input = matches!(dir, ArgDir::Input);
+    let (base, vec_ptr) = match c {
+        DpiC::Int { bits, unsigned } => (int_ty(bits, unsigned).to_string(), false),
+        DpiC::Bit | DpiC::Logic => ("u8".into(), false),
+        DpiC::BitVec => ("u32".into(), true),
+        DpiC::LogicVec => ("carcilator_dpi::svLogicVecVal".into(), true),
+        DpiC::Real => ("f64".into(), false),
+        DpiC::ShortReal => ("f32".into(), false),
+        DpiC::Str => ("*const std::ffi::c_char".into(), false),
+        DpiC::Chandle => ("*mut std::ffi::c_void".into(), false),
+        DpiC::Void | DpiC::Other => ("()".into(), false),
+    };
+    if vec_ptr {
+        format!("*{} {base}", if input { "const" } else { "mut" })
+    } else if input {
+        base
+    } else {
+        format!("*mut {base}")
+    }
+}
+
+/// Is the import's result void (a function returning `void`, or a task)?
+fn void_ret(d: &Design, imp: &DpiImport) -> bool {
+    matches!(d.types.get(imp.ret), Type::Void)
+}
+
+/// The `extern "C"` declarations of the given imports (one per C name).
+pub(crate) fn c_decls(d: &Design, ids: &std::collections::BTreeSet<usize>) -> Res<String> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut s = String::from("pub(crate) mod dpi_c {\n    use super::*;\n    unsafe extern \"C\" {\n");
+    for &i in ids {
+        let imp = &d.imports[carc_ir::ImportId::new(i)];
+        if !seen.insert(imp.name.as_str().to_string()) {
+            continue;
+        }
+        let mut params = Vec::new();
+        for (k, ty) in imp.args.iter().enumerate() {
+            let dir = imp.dirs.get(k).copied().unwrap_or(ArgDir::Input);
+            let c = class_of(
+                &d.types,
+                *ty,
+                imp.arg_c.get(k).copied().unwrap_or_default(),
+            );
+            if matches!(c, DpiC::Other | DpiC::Void) {
+                return unsup(format!(
+                    "DPI import `{}` argument {k} of type {:?}",
+                    imp.name.as_str(),
+                    d.types.get(*ty)
+                ));
+            }
+            params.push(format!("a{k}: {}", c_decl_ty(c, dir)));
+        }
+        let ret = if void_ret(d, imp) {
+            String::new()
+        } else {
+            let c = class_of(&d.types, imp.ret, imp.ret_c);
+            format!(" -> {}", c_decl_ty(c, ArgDir::Input))
+        };
+        let _ = writeln!(
+            s,
+            "        pub fn {}({}){ret};",
+            imp.name.as_str(),
+            params.join(", ")
+        );
+    }
+    s.push_str("    }\n}\n\n");
+    Ok(s)
+}
+
+/// Rust types of the user-module function (`docs/dpi.md`, "Type mapping").
+fn rust_ty(c: DpiC) -> String {
+    match c {
+        DpiC::Int { bits, unsigned } => int_ty(bits, unsigned).into(),
+        DpiC::Bit => "bool".into(),
+        DpiC::Logic => "Bit".into(),
+        DpiC::BitVec | DpiC::LogicVec => "BitVec".into(),
+        DpiC::Real => "f64".into(),
+        DpiC::ShortReal => "f32".into(),
+        DpiC::Str => "str".into(),
+        DpiC::Chandle => "carcilator_dpi::native::Chandle".into(),
+        DpiC::Void | DpiC::Other => "()".into(),
+    }
+}
+
+/// The wrapper of import `id`; `rust` selects a Rust callee (`crate::dpi_user::<name>`) over the
+/// C one (`dpi_c::<name>`).
+pub(crate) fn wrapper(d: &Design, id: usize, rust: bool) -> Res<String> {
+    let imp = &d.imports[carc_ir::ImportId::new(id)];
+    let name = imp.name.as_str();
+    let n = &d.types;
+    let mut params = String::new();
+    let mut pre = String::new();
+    let mut call: Vec<String> = Vec::new();
+    let mut post = String::new();
+    let mut sig_doc = Vec::new();
+    for (k, ty) in imp.args.iter().enumerate() {
+        let dir = imp.dirs.get(k).copied().unwrap_or(ArgDir::Input);
+        let c = class_of(n, *ty, imp.arg_c.get(k).copied().unwrap_or_default());
+        let r = rt(n, *ty)?;
+        let input = matches!(dir, ArgDir::Input);
+        let inout = matches!(dir, ArgDir::Inout);
+        let (w, four) = match r {
+            Rt::Bits { w, four, .. } => (w, four),
+            _ => (0, false),
+        };
+        // wrapper parameter (the CIR value)
+        let pty = match (r, input) {
+            (Rt::Bits { .. }, true) => "&BitVec",
+            (Rt::Bits { .. }, false) => "&mut BitVec",
+            (Rt::Real, true) => "f64",
+            (Rt::Real, false) => "&mut f64",
+            (Rt::Str, true) => "&[u8]",
+            (Rt::Str, false) => "&mut Vec<u8>",
+            (Rt::Void, _) => return unsup("void DPI argument"),
+        };
+        let _ = write!(params, ", a{k}: {pty}");
+        // the value read from the CIR side: `src` (input / inout), the place to write `dst`
+        let deref = if input { "" } else { "*" };
+        let src = format!("{deref}a{k}");
+        let fit = |e: String| format!("ops::fit({e}, {w}, {four})");
+        let from_c = |e: String| match r {
+            Rt::Bits { .. } => fit(e),
+            _ => e,
+        };
+        if rust {
+            // ---- Rust callee ----------------------------------------------------------
+            let rty = rust_ty(c);
+            sig_doc.push(match (c, input) {
+                (DpiC::Str, true) => "&str".to_string(),
+                (_, true) if matches!(c, DpiC::BitVec | DpiC::LogicVec) => "&BitVec".to_string(),
+                (_, true) => rty.clone(),
+                (DpiC::Str, false) => "&mut String".to_string(),
+                (_, false) => format!("&mut {rty}"),
+            });
+            if input {
+                call.push(match c {
+                    DpiC::Int { bits, unsigned } => format!(
+                        "carcilator_dpi::native::to_int(a{k}, {unsigned}) as {}",
+                        int_ty(bits, unsigned)
+                    ),
+                    DpiC::Bit => format!("carcilator_dpi::native::to_bit(a{k}) != 0"),
+                    DpiC::Logic => format!(
+                        "carcilator_dpi::native::u8_to_logic(carcilator_dpi::native::to_logic(a{k}))"
+                    ),
+                    DpiC::BitVec | DpiC::LogicVec => format!("a{k}"),
+                    DpiC::Real => format!("a{k}"),
+                    DpiC::ShortReal => format!("a{k} as f32"),
+                    DpiC::Str => format!("&*String::from_utf8_lossy(a{k})"),
+                    DpiC::Chandle => format!(
+                        "carcilator_dpi::native::Chandle(carcilator_dpi::native::to_int(a{k}, true) as u64)"
+                    ),
+                    _ => return unsup(format!("DPI argument class {c:?}")),
+                });
+            } else {
+                let init = |cur: String, zero: String| {
+                    if inout { cur } else { zero }
+                };
+                let (decl, back) = match c {
+                    DpiC::Int { bits, unsigned } => {
+                        let t = int_ty(bits, unsigned);
+                        (
+                            format!(
+                                "let mut c{k}: {t} = {};",
+                                init(
+                                    format!("carcilator_dpi::native::to_int({src}, {unsigned}) as {t}"),
+                                    "0".into()
+                                )
+                            ),
+                            format!(
+                                "*a{k} = {};",
+                                from_c(format!("carcilator_dpi::native::from_int({w}, c{k} as i64)"))
+                            ),
+                        )
+                    }
+                    DpiC::Bit => (
+                        format!(
+                            "let mut c{k}: bool = {};",
+                            init(format!("carcilator_dpi::native::to_bit({src}) != 0"), "false".into())
+                        ),
+                        format!(
+                            "*a{k} = {};",
+                            from_c(format!("carcilator_dpi::native::from_bit({w}, u8::from(c{k}))"))
+                        ),
+                    ),
+                    DpiC::Logic => (
+                        format!(
+                            "let mut c{k}: Bit = {};",
+                            init(
+                                format!(
+                                    "carcilator_dpi::native::u8_to_logic(carcilator_dpi::native::to_logic({src}))"
+                                ),
+                                "Bit::Zero".into()
+                            )
+                        ),
+                        format!(
+                            "*a{k} = {};",
+                            from_c(format!(
+                                "carcilator_dpi::native::from_logic({w}, carcilator_dpi::native::logic_to_u8(c{k}))"
+                            ))
+                        ),
+                    ),
+                    DpiC::BitVec | DpiC::LogicVec => (
+                        format!(
+                            "let mut c{k}: BitVec = {};",
+                            init(format!("ops::fit({src}.clone(), {w}, {four})"), format!("BitVec::zero({w})"))
+                        ),
+                        format!("*a{k} = ops::fit(c{k}, {w}, {four});"),
+                    ),
+                    DpiC::Real => (
+                        format!("let mut c{k}: f64 = {};", init(src.clone(), "0.0".into())),
+                        format!("*a{k} = c{k};"),
+                    ),
+                    DpiC::ShortReal => (
+                        format!("let mut c{k}: f32 = {};", init(format!("{src} as f32"), "0.0".into())),
+                        format!("*a{k} = f64::from(c{k});"),
+                    ),
+                    DpiC::Str => (
+                        format!(
+                            "let mut c{k}: String = {};",
+                            init(format!("String::from_utf8_lossy(&{src}).into_owned()"), "String::new()".into())
+                        ),
+                        format!("*a{k} = c{k}.into_bytes();"),
+                    ),
+                    _ => return unsup(format!("DPI output argument class {c:?}")),
+                };
+                pre.push_str(&decl);
+                pre.push(' ');
+                post.push_str(&back);
+                post.push(' ');
+                call.push(format!("&mut c{k}"));
+            }
+        } else {
+            // ---- C callee -------------------------------------------------------------
+            if input {
+                match c {
+                    DpiC::Int { bits, unsigned } => {
+                        call.push(format!(
+                            "carcilator_dpi::native::to_int(a{k}, {unsigned}) as {}",
+                            int_ty(bits, unsigned)
+                        ));
+                    }
+                    DpiC::Bit => call.push(format!("carcilator_dpi::native::to_bit(a{k})")),
+                    DpiC::Logic => call.push(format!("carcilator_dpi::native::to_logic(a{k})")),
+                    DpiC::BitVec => {
+                        let _ = write!(pre, "let c{k} = carcilator_dpi::native::to_words(a{k}); ");
+                        call.push(format!("c{k}.as_ptr()"));
+                    }
+                    DpiC::LogicVec => {
+                        let _ = write!(pre, "let c{k} = carcilator_dpi::native::to_lwords(a{k}); ");
+                        call.push(format!("c{k}.as_ptr()"));
+                    }
+                    DpiC::Real => call.push(format!("a{k}")),
+                    DpiC::ShortReal => call.push(format!("a{k} as f32")),
+                    DpiC::Str => {
+                        let _ = write!(pre, "let c{k} = carcilator_dpi::native::to_cstring(a{k}); ");
+                        call.push(format!("c{k}.as_ptr()"));
+                    }
+                    DpiC::Chandle => call.push(format!(
+                        "carcilator_dpi::native::to_int(a{k}, true) as usize as *mut std::ffi::c_void"
+                    )),
+                    _ => return unsup(format!("DPI argument class {c:?}")),
+                }
+            } else {
+                let init = |cur: String, zero: String| {
+                    if inout { cur } else { zero }
+                };
+                match c {
+                    DpiC::Int { bits, unsigned } => {
+                        let t = int_ty(bits, unsigned);
+                        let _ = write!(
+                            pre,
+                            "let mut c{k}: {t} = {}; ",
+                            init(
+                                format!("carcilator_dpi::native::to_int({src}, {unsigned}) as {t}"),
+                                "0".into()
+                            )
+                        );
+                        let _ = write!(
+                            post,
+                            "*a{k} = {}; ",
+                            from_c(format!("carcilator_dpi::native::from_int({w}, c{k} as i64)"))
+                        );
+                        call.push(format!("&mut c{k}"));
+                    }
+                    DpiC::Bit | DpiC::Logic => {
+                        let (to, from) = if c == DpiC::Bit {
+                            ("to_bit", "from_bit")
+                        } else {
+                            ("to_logic", "from_logic")
+                        };
+                        let _ = write!(
+                            pre,
+                            "let mut c{k}: u8 = {}; ",
+                            init(format!("carcilator_dpi::native::{to}({src})"), "0".into())
+                        );
+                        let _ = write!(
+                            post,
+                            "*a{k} = {}; ",
+                            from_c(format!("carcilator_dpi::native::{from}({w}, c{k})"))
+                        );
+                        call.push(format!("&mut c{k}"));
+                    }
+                    DpiC::BitVec => {
+                        let nw = w.div_ceil(32).max(1);
+                        let _ = write!(
+                            pre,
+                            "let mut c{k}: Vec<u32> = {}; ",
+                            init(format!("carcilator_dpi::native::to_words({src})"), format!("vec![0u32; {nw}]"))
+                        );
+                        let _ = write!(
+                            post,
+                            "*a{k} = {}; ",
+                            from_c(format!("carcilator_dpi::native::from_words({w}, &c{k})"))
+                        );
+                        call.push(format!("c{k}.as_mut_ptr()"));
+                    }
+                    DpiC::LogicVec => {
+                        let nw = w.div_ceil(32).max(1);
+                        let _ = write!(
+                            pre,
+                            "let mut c{k}: Vec<carcilator_dpi::svLogicVecVal> = {}; ",
+                            init(
+                                format!("carcilator_dpi::native::to_lwords({src})"),
+                                format!("vec![carcilator_dpi::svLogicVecVal::default(); {nw}]")
+                            )
+                        );
+                        let _ = write!(
+                            post,
+                            "*a{k} = {}; ",
+                            from_c(format!("carcilator_dpi::native::from_lwords({w}, &c{k})"))
+                        );
+                        call.push(format!("c{k}.as_mut_ptr()"));
+                    }
+                    DpiC::Real => {
+                        let _ = write!(pre, "let mut c{k}: f64 = {}; ", init(src.clone(), "0.0".into()));
+                        let _ = write!(post, "*a{k} = c{k}; ");
+                        call.push(format!("&mut c{k}"));
+                    }
+                    DpiC::ShortReal => {
+                        let _ = write!(
+                            pre,
+                            "let mut c{k}: f32 = {}; ",
+                            init(format!("{src} as f32"), "0.0".into())
+                        );
+                        let _ = write!(post, "*a{k} = f64::from(c{k}); ");
+                        call.push(format!("&mut c{k}"));
+                    }
+                    DpiC::Str => {
+                        let _ = write!(
+                            pre,
+                            "let s{k} = carcilator_dpi::native::to_cstring(&{src}); let mut c{k}: *const std::ffi::c_char = {}; ",
+                            init(format!("s{k}.as_ptr()"), "std::ptr::null()".into())
+                        );
+                        let _ = write!(
+                            post,
+                            "*a{k} = unsafe {{ carcilator_dpi::native::from_cstr(c{k}) }}; "
+                        );
+                        call.push(format!("&mut c{k}"));
+                    }
+                    _ => return unsup(format!("DPI output argument class {c:?}")),
+                }
+            }
+        }
+    }
+
+    // result
+    let void = void_ret(d, imp);
+    let rr = rt(n, imp.ret)?;
+    let rc = class_of(n, imp.ret, imp.ret_c);
+    let (retty, conv) = match (rr, void) {
+        (_, true) | (Rt::Void, _) => ("()".to_string(), String::new()),
+        (Rt::Bits { w, four, .. }, _) => {
+            let e = if rust {
+                match rc {
+                    DpiC::Int { .. } => format!("carcilator_dpi::native::from_int({w}, r as i64)"),
+                    DpiC::Bit => format!("carcilator_dpi::native::from_bit({w}, u8::from(r))"),
+                    DpiC::Logic => format!(
+                        "carcilator_dpi::native::from_logic({w}, carcilator_dpi::native::logic_to_u8(r))"
+                    ),
+                    _ => return unsup(format!("DPI result class {rc:?}")),
+                }
+            } else {
+                match rc {
+                    DpiC::Int { .. } => format!("carcilator_dpi::native::from_int({w}, r as i64)"),
+                    DpiC::Bit => format!("carcilator_dpi::native::from_bit({w}, r)"),
+                    DpiC::Logic => format!("carcilator_dpi::native::from_logic({w}, r)"),
+                    _ => return unsup(format!("DPI result class {rc:?}")),
+                }
+            };
+            ("BitVec".to_string(), format!("ops::fit({e}, {w}, {four})"))
+        }
+        (Rt::Real, _) => (
+            "f64".to_string(),
+            if matches!(rc, DpiC::ShortReal) {
+                "f64::from(r)".into()
+            } else {
+                "r".into()
+            },
+        ),
+        (Rt::Str, _) => (
+            "Vec<u8>".to_string(),
+            if rust {
+                "r.into_bytes()".into()
+            } else {
+                "unsafe { carcilator_dpi::native::from_cstr(r) }".into()
+            },
+        ),
+    };
+    let path = if rust {
+        format!("crate::dpi_user::{name}")
+    } else {
+        format!("dpi_c::{name}")
+    };
+    let args = call.join(", ");
+    let callexpr = if rust {
+        format!("{path}({args})")
+    } else {
+        format!("unsafe {{ {path}({args}) }}")
+    };
+    let mut s = String::new();
+    if rust {
+        let ret = if void { String::new() } else { format!(" -> {}", rust_ty(rc)) };
+        let _ = writeln!(
+            s,
+            "/// DPI import `{name}`: calls `pub fn {name}({}){ret}` of the Rust DPI module.",
+            sig_doc.join(", ")
+        );
+    } else {
+        let _ = writeln!(s, "/// DPI import `{name}`: calls the C function `{name}`.");
+    }
+    let _ = write!(
+        s,
+        "fn dpiw{id}(w: &mut World, k: &mut Kernel<World>, file: &'static std::ffi::CStr, line: i32{params}) -> {retty} {{\n    {pre}\n"
+    );
+    if void {
+        let _ = writeln!(s, "    {callexpr};");
+    } else {
+        let _ = writeln!(s, "    let r = {callexpr};");
+    }
+    let _ = write!(s, "    {post}\n");
+    if !void {
+        let _ = writeln!(s, "    {conv}");
+    }
+    s.push_str("}\n\n");
+    Ok(s)
+}

@@ -40,6 +40,8 @@ pub(crate) struct Cx<'a> {
     /// Top variables stored as native fields of `w.sd` (index to width): reached through
     /// `bv`/`ub` conversions by this BitVec emitter.
     pub native: HashMap<usize, u32>,
+    /// DPI imports the emitted code calls (wrappers `dpiw<i>` are generated for them).
+    pub imports: std::collections::BTreeSet<usize>,
 }
 
 impl<'a> Cx<'a> {
@@ -57,6 +59,7 @@ impl<'a> Cx<'a> {
             statics: std::collections::BTreeSet::new(),
             dirty: std::collections::BTreeSet::new(),
             native: HashMap::new(),
+            imports: std::collections::BTreeSet::new(),
         }
     }
 
@@ -716,6 +719,7 @@ impl<'a, 'b> Em<'a, 'b> {
             }
             Op::SysCall(f, args) => self.emit_sys(vid, vd, f, args)?,
             Op::Call { callee, args } => self.emit_call(vid, vd, callee, args)?,
+            Op::DpiCall { import, args } => self.emit_dpi(vid, vd, import.index(), args)?,
             other => return unsup(format!("op {other:?}")),
         }
         Ok(())
@@ -836,6 +840,94 @@ impl<'a, 'b> Em<'a, 'b> {
             }
             (Rt::Void, _) => {}
             (a, b) => return unsup(format!("call result {b:?} used as {a:?}")),
+        }
+        self.out.push_str("}\n");
+        Ok(())
+    }
+
+    /// A DPI import call: the argument values go to the generated wrapper `dpiw<i>`
+    /// (`dpi.rs`) as references; output and inout arguments come back through `&mut` temporaries
+    /// that are then stored to their places (V3Task.cpp `makeDpiImportWrapper`).
+    fn emit_dpi(&mut self, vid: ValueId, vd: &ValueDef, ix: usize, args: &[Arg]) -> Res<()> {
+        let d = self.cx.d;
+        let imp = &d.imports[carc_ir::ImportId::new(ix)];
+        self.cx.imports.insert(ix);
+        let (file, line) = self.fileline(vd.loc);
+        let mut s = String::from("{ ");
+        let mut call = Vec::new();
+        let mut back: Vec<(&Place, usize)> = Vec::new();
+        for (k, a) in args.iter().enumerate() {
+            let Some(&aty) = imp.args.get(k) else {
+                return unsup("DPI call passes too many arguments");
+            };
+            let dir = imp.dirs.get(k).copied().unwrap_or(ArgDir::Input);
+            let art = self.rtv(aty)?;
+            let coerce = |e: String| match art {
+                Rt::Bits { w, four, .. } => format!("ops::fit({e}, {w}, {four})"),
+                _ => e,
+            };
+            match (dir, a) {
+                (ArgDir::Input, Arg::Val(v)) => {
+                    let n = self.vn(*v);
+                    call.push(match art {
+                        Rt::Bits { .. } => format!("&{}", coerce(format!("{n}.clone()"))),
+                        Rt::Real => n,
+                        Rt::Str => format!("&{n}"),
+                        Rt::Void => return unsup("void DPI argument"),
+                    });
+                }
+                (ArgDir::Input, Arg::Place(p)) => {
+                    let r = self.read_expr(p, aty)?;
+                    let e = coerce(r);
+                    call.push(match art {
+                        Rt::Real => e,
+                        _ => format!("&{e}"),
+                    });
+                }
+                (ArgDir::Output | ArgDir::Inout, Arg::Place(p)) => {
+                    let init = if dir == ArgDir::Inout {
+                        coerce(self.read_expr(p, aty)?)
+                    } else {
+                        match art {
+                            Rt::Bits { w, four, .. } => format!("ops::unknown({w}, {four})"),
+                            Rt::Real => "0.0f64".into(),
+                            _ => "Vec::new()".into(),
+                        }
+                    };
+                    let _ = write!(s, "let mut t{k} = {init}; ");
+                    call.push(format!("&mut t{k}"));
+                    back.push((p, k));
+                }
+                _ => return unsup(format!("DPI argument {k} direction {dir:?}")),
+            }
+        }
+        let rret = self.rtv(imp.ret)?;
+        let callexpr = format!(
+            "dpiw{ix}(w, k, c{file:?}, {line}{}{})",
+            if call.is_empty() { "" } else { ", " },
+            call.join(", ")
+        );
+        if matches!(rret, Rt::Void) {
+            let _ = write!(s, "{callexpr}; ");
+        } else {
+            let _ = write!(s, "let r = {callexpr}; ");
+        }
+        self.out.push_str(&s);
+        self.out.push('\n');
+        for (p, k) in back {
+            self.emit_store(p, &format!("t{k}.clone()"), WriteKind::Blocking)?;
+        }
+        match (self.rtv(vd.ty)?, rret) {
+            (Rt::Bits { w, four, .. }, Rt::Bits { .. }) => {
+                let n = self.vn(vid);
+                let _ = writeln!(self.out, "{n} = ops::fit(r, {w}, {four});");
+            }
+            (Rt::Real, Rt::Real) | (Rt::Str, Rt::Str) => {
+                let n = self.vn(vid);
+                let _ = writeln!(self.out, "{n} = r;");
+            }
+            (_, Rt::Void) => {}
+            (a, b) => return unsup(format!("DPI result {b:?} used as {a:?}")),
         }
         self.out.push_str("}\n");
         Ok(())

@@ -20,6 +20,7 @@
 
 mod body;
 mod design;
+mod dpi;
 mod fast;
 mod model;
 mod stat;
@@ -43,6 +44,15 @@ pub struct GenOptions {
     /// Rust source defining `fn testbench(top: &mut V<top>) -> i32` (the exit code). The binary
     /// then runs it against the generated `V<top>` model instead of the event kernel's main.
     pub testbench: Option<String>,
+    /// Source of the Rust DPI module (`docs/dpi.md`). When set, every DPI import is a call to
+    /// `pub fn <name>` of this module (copied to `src/dpi_user.rs`), with no C ABI involved.
+    pub dpi_rust: Option<String>,
+    /// Static archive holding the user's compiled C/C++ DPI code (C compatibility layer).
+    pub dpi_archive: Option<PathBuf>,
+    /// Further link inputs for the C layer: absolute paths of `.a`/`.so` files or `-l` names.
+    pub dpi_link: Vec<String>,
+    /// The C layer includes C++ code (links `libstdc++`).
+    pub dpi_cxx: bool,
 }
 
 impl Default for GenOptions {
@@ -56,6 +66,10 @@ impl Default for GenOptions {
                 .map(Path::to_path_buf)
                 .unwrap_or_default(),
             testbench: None,
+            dpi_rust: None,
+            dpi_archive: None,
+            dpi_link: Vec::new(),
+            dpi_cxx: false,
         }
     }
 }
@@ -120,6 +134,7 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
     let lay = design::Layout {
         prefix: &opts.crate_prefix,
         defs_per_group: opts.defs_per_group,
+        dpi_rust: opts.dpi_rust.is_some(),
     };
     let em = design::emit(design, opts.testbench.as_deref(), &lay)?;
     let name = format!("{}_top", opts.crate_prefix);
@@ -183,8 +198,48 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
             let _ = writeln!(toml, "{g} = {{ path = \"../{g}\" }}");
         }
     }
+    let mut main_rs = em.main_rs.clone();
+    if em.uses_dpi {
+        let dpi_dep = format!(
+            "carcilator-dpi = {{ path = {:?} }}\n",
+            opts.crates_root.join("carcilator-dpi").display().to_string()
+        );
+        toml.push_str(&dpi_dep);
+        if let Some(user) = &opts.dpi_rust {
+            write_if_changed(&dir.join("src/dpi_user.rs"), user.as_bytes(), &mut files)?;
+            main_rs = format!("mod dpi_user;\n{main_rs}");
+        } else {
+            // The C layer: link the user's archive and make the linker keep the `svdpi.h`
+            // symbols of carcilator-dpi that the C code calls (`force_link`, called from `make`).
+            let mut build = String::from("fn main() {\n");
+            if let Some(a) = &opts.dpi_archive {
+                let dirp = a.parent().map(Path::to_path_buf).unwrap_or_default();
+                let stem = a.file_stem().and_then(|x| x.to_str()).unwrap_or_default();
+                let stem = stem.strip_prefix("lib").unwrap_or(stem);
+                let _ = writeln!(
+                    build,
+                    "    println!(\"cargo:rustc-link-search=native={}\");\n    println!(\"cargo:rustc-link-lib=static:+whole-archive={stem}\");",
+                    dirp.display()
+                );
+                let _ = writeln!(
+                    build,
+                    "    println!(\"cargo:rerun-if-changed={}\");",
+                    a.display()
+                );
+            }
+            for l in &opts.dpi_link {
+                let _ = writeln!(build, "    println!(\"cargo:rustc-link-arg={l}\");");
+            }
+            if opts.dpi_cxx {
+                build.push_str("    println!(\"cargo:rustc-link-lib=stdc++\");\n");
+            }
+            build.push_str("}\n");
+            write_if_changed(&dir.join("build.rs"), build.as_bytes(), &mut files)?;
+            toml = toml.replacen("edition = \"2024\"\n", "edition = \"2024\"\nbuild = \"build.rs\"\n", 1);
+        }
+    }
     write_if_changed(&dir.join("Cargo.toml"), toml.as_bytes(), &mut files)?;
-    write_if_changed(&dir.join("src/main.rs"), em.main_rs.as_bytes(), &mut files)?;
+    write_if_changed(&dir.join("src/main.rs"), main_rs.as_bytes(), &mut files)?;
     Ok(GenReport {
         workspace: out_dir.to_path_buf(),
         binary: name,

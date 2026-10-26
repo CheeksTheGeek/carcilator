@@ -148,7 +148,9 @@ fn chunked_c(
 }
 
 /// Plan the static partition of `design`. `Ok(None)` when there is nothing static to run.
-pub(crate) fn plan(design: &Design, lazy_ok: bool) -> Res<Option<Plan>> {
+/// `keep_empty`: a design whose units are all dynamic still gets a (static-free) plan, for the
+/// typed model a testbench drives.
+pub(crate) fn plan(design: &Design, lazy_ok: bool, keep_empty: bool) -> Res<Option<Plan>> {
     let d = design;
     if d.tops.len() != 1 {
         return unsup("more than one top");
@@ -176,7 +178,7 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool) -> Res<Option<Plan>> {
     for g in &sch.clocked {
         statics.extend_from_slice(&g.units);
     }
-    if statics.is_empty() {
+    if statics.is_empty() && !keep_empty {
         return Ok(None);
     }
     for (iid, inst) in &insts {

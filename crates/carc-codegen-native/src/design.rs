@@ -119,9 +119,9 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
     }
     // The static partition first; a single-instance design the planner cannot take runs entirely
     // on the event kernel as before.
-    let planned = match crate::stat::plan(design, true) {
+    let planned = match crate::stat::plan(design, true, testbench.is_some()) {
         Ok(Some(p)) if !p.lazy.is_empty() => match emit_with(design, Some(p), testbench, lay) {
-            Err(GenError::Unsupported(m)) if m == LAZY_RETRY => crate::stat::plan(design, false),
+            Err(GenError::Unsupported(m)) if m == LAZY_RETRY => crate::stat::plan(design, false, testbench.is_some()),
             other => return other,
         },
         other => other,

@@ -65,9 +65,39 @@ pub fn call_back(cx: &mut crate::DpiCx<'_>, x: i32) -> i32 {
 method per export, named by the export's C name, with the export's argument types (outputs and
 inouts are `&mut`). An export called from a context import runs the SystemVerilog function with
 the model's state, exactly as in the interpreter: its stores wake the processes that wait on them
-and re-run the continuous assignments that read them. A unit that calls an import runs on the dynamic kernel (`DynReason::Dpi`). In the one test with
-an export and a continuous assignment (`t_rs_clocked_export`) every process, including the
-assignment, is a kernel thread, so the interaction of an export's stores with a statically scheduled group is not exercised by any test.
+and re-run the continuous assignments that read them. Whether the call runs on the static schedule is described in the next section.
+
+### DPI calls on the static schedule (lane v2-dpifast)
+
+A DPI call is an ordinary call in a static unit when `carc-analyze` can see everything it
+touches. Verilator does the same (V3Task.cpp `makeDpiImportWrapper` produces a plain C call; a
+`context` import only sets `svScope`/`dpiContext` first).
+
+* **Non-`context` import** (LRM 35.5.3: it cannot read or write SystemVerilog state). The call
+  touches no model state and is a side-effecting call like `$display`: it keeps its order against
+  other effects, and a combinational unit that calls one is dynamic (`SideEffectsInComb`, the
+  call would repeat on glitches). A `pure` import (LRM 35.5.2, no side effects) is an expression
+  and can sit in continuous assignments and `always_comb`.
+* **`context` import.** Any export may run inside it, so its footprint is the union of the
+  reads and writes of every export of the design (and what they call). The call is then a function
+  call of the unit. The export runs as a static function (`f<def>_<n>(s, ...)`): the import wrapper
+  sets a thread-local state pointer (C) or `DpiCx.sp` (Rust), and the export's `extern "C"` body or
+  `DpiCx` method dispatches to the static function when that pointer is set, otherwise to the
+  dynamic kernel path. Stores of an export are inline stores of the unit that called the import, so
+  they wake comb logic and clocked processes exactly like inline stores. An export that writes a
+  variable read by another unit gets the same treatment as an inline blocking write in a clocked
+  process: the schedule makes both sides dynamic (`BlockingRace`). Tests with that shape
+  (`t_rs_static_comb`, `t_rs_static_comb3`, `t_rs_static_clocked`) check output equality only.
+* **Marshalling** is the dynamic path's, on native integers: `dpi_stat.rs` generates one
+  `dpis<n>` wrapper per import, calling `dpi_c::<name>` (`extern "C"`) or `crate::dpi_user::<name>`
+  (direct Rust call, inlinable) with no kernel, `Context` or `World`.
+* **Still dynamic** (`DynReason::Dpi`): tasks (imports or exports; they can suspend); imports or
+  exports with `real`, `shortreal`, `string`, `chandle`, 4-state or wider than 128 bit values or
+  `ref` arguments; exports that contain system calls or DPI calls, or non-fresh static locals;
+  `context` imports when an export is not in the top definition (packages, child instances) or the
+  call is in another definition. A static plan with DPI is not split into group crates.
+
+Measured numbers are in the lane report and in `docs/divergences.md`.
 
 Imports that are not `context` take no `cx`. In C mode, calling an export from one aborts.
 
@@ -105,7 +135,7 @@ generator, which links the interpreter; these designs do not count as native):
 ## Cases and tests
 
 `test_regress_rs/dpi/<case>/` has a `design.v`, a C implementation `dpi.c`, and the same
-implementation as a Rust DPI module `dpi.rs`. A case with a `driver` file has a design with
+implementation as a Rust DPI module `dpi.rs`. A case with a `static` file lists a string the DPI schedule report (`CARC_SCHED_DPI_REPORT`) must contain (for example `dynamic=0`). A case with a `driver` file has a design with
 an `input clk` and is built with the `--cc --exe` form and `driver_clk_main.cpp`; a case with a
 `top` file names the top module. `crates/carcilator/tests/dpi_rust_ports.rs` builds each case
 three ways (native C, native Rust, `--interp` C), requires identical output, requires that the

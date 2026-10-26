@@ -291,3 +291,14 @@ before initials and before clocked logic samples them (`noalias_ports`, `concat_
 | `shortreal` import arguments | `float` | `float`, selected by the declared class; the CIR type of `shortreal` is `real` (the elaborator does not keep the kind), so `carc-interp` was fixed to pass `float` too | oracle bug found while porting; fixed in `carc-interp/src/dpi.rs` `to_dpi_c` |
 | DPI scope name | `TOP.<inst>` style names from `V3EmitCSyms` | `top.<inst>`, the interpreter's naming | the interpreter is the oracle |
 | Test designs that need a harness clock | `input clk` driven by the generated C++ main | the `driver` cases keep this; `t_dpi_if_cond`, `t_dpi_imp_gen` and `t_order_dpi_export_8` use the original design with `driver_clk_main.cpp` | same designs, no adaptation |
+
+## DPI on the static schedule (lane v2-dpifast, `docs/dpi.md`)
+
+* A non-`context` import is treated as a side-effecting call (ordered like `$display`), so a
+  combinational unit that calls one stays dynamic (`SideEffectsInComb`) rather than being
+  inlined as Verilator does; `pure` imports are expressions and are not affected.
+* `context` imports are static only when every export is a plain two-state function of the top
+  definition (<= 128 bit, no `ref`, no system call); otherwise the units that call them stay
+  dynamic (`DynReason::Dpi`).
+* An export that blocks-writes a variable another unit reads makes both units dynamic
+  (`BlockingRace`), as an inline blocking write in a clocked process does.

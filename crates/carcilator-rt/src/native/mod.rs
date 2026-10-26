@@ -7,6 +7,7 @@
 
 pub mod bitvec;
 pub mod display;
+pub mod dynv;
 pub mod kernel;
 pub mod net;
 pub mod ops;

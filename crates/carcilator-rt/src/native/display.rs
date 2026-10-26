@@ -17,6 +17,8 @@ pub enum FmtVal<'a> {
     Real(f64),
     /// A string.
     Str(&'a [u8]),
+    /// A composite (queue, class handle, struct, ...): printed as `<complex>` like the interpreter.
+    Complex,
 }
 
 /// One formatting argument: the value and its signedness.
@@ -193,6 +195,7 @@ pub fn render(
             },
             FmtVal::Real(r) => Arg::Real(*r),
             FmtVal::Str(s) => Arg::Str(s),
+            FmtVal::Complex => Arg::Complex(b"<complex>"),
         }
     };
     let mut out = Vec::new();

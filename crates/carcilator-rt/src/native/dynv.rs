@@ -366,7 +366,10 @@ pub fn class_of(v: &Value) -> Option<usize> {
 
 /// `Op::InstanceOf`: is the handle live and of one of `classes` (the subclasses of the target)?
 pub fn instance_of(v: &Value, classes: &[usize]) -> BitVec {
-    BitVec::from_u64(1, u64::from(class_of(v).is_some_and(|c| classes.contains(&c))))
+    BitVec::from_u64(
+        1,
+        u64::from(class_of(v).is_some_and(|c| classes.contains(&c))),
+    )
 }
 
 /// `Op::DownCast`: the same handle when it is an instance of one of `classes`, else `null`.
@@ -531,7 +534,8 @@ pub fn agg_delete(cur: Value, arg: &Value, signed: bool, key_signed: bool) -> Op
 pub fn agg_exists(cur: &Value, arg: &Value, signed: bool, key_signed: bool) -> BitVec {
     let hit = match cur {
         Value::Map(m) => {
-            !matches!(arg, Value::Bits(b) if b.has_unknown()) && map_find(m, arg, key_signed).is_ok()
+            !matches!(arg, Value::Bits(b) if b.has_unknown())
+                && map_find(m, arg, key_signed).is_ok()
         }
         Value::Array(a) => match arg {
             Value::Bits(b) => idx_of(b, signed).is_some_and(|i| i >= 0 && (i as usize) < a.len()),
@@ -831,4 +835,77 @@ pub fn new_dynamic(n: Option<&BitVec>, src: Option<&Value>, dflt: Value) -> Valu
         }
     }
     Value::Array(v)
+}
+
+/// A throw-away value of a type, returned after a runtime error has ended the run (the generated
+/// function must still produce something; the kernel stops before it is used).
+pub trait Ph {
+    /// The value.
+    fn ph() -> Self;
+}
+
+impl Ph for BitVec {
+    fn ph() -> Self {
+        BitVec::placeholder()
+    }
+}
+
+impl Ph for f64 {
+    fn ph() -> Self {
+        0.0
+    }
+}
+
+impl Ph for Vec<u8> {
+    fn ph() -> Self {
+        Vec::new()
+    }
+}
+
+impl Ph for Value {
+    fn ph() -> Self {
+        Value::Void
+    }
+}
+
+impl Ph for () {
+    fn ph() -> Self {}
+}
+
+/// Step into element `idx` of a queue (`queue`: a write at `len` appends) or dynamic array;
+/// a negative or unknown index selects nothing.
+pub fn elem_step(idx: Option<i64>, queue: bool) -> Option<Step> {
+    let i = idx?;
+    if i < 0 {
+        return None;
+    }
+    Some(if queue {
+        Step::QElem(i as usize)
+    } else {
+        Step::Elem(i as usize)
+    })
+}
+
+/// Step into the entry `key` of an associative array: the key is coerced to the key type
+/// `kw = (width, four-state)` (`None` for a string or wildcard key); an unknown key selects
+/// nothing (`carc-interp` `resolve`).
+pub fn key_step(key: Value, kw: Option<(u32, bool)>, signed: bool, default: Value) -> Option<Step> {
+    let k = match (&key, kw) {
+        (Value::Bits(b), _) if b.has_unknown() => return None,
+        (Value::Bits(b), Some((w, f))) => Value::Bits(super::ops::fit(b.clone(), w, f)),
+        _ => key,
+    };
+    Some(Step::Key {
+        key: Rc::new(k),
+        signed,
+        default: Rc::new(default),
+    })
+}
+
+/// `carc-interp` `coerce` of a value to a bit-vector type: only `Value::Bits` is fitted.
+pub fn fit_val(v: Value, w: u32, four: bool) -> Value {
+    match v {
+        Value::Bits(b) => Value::Bits(super::ops::fit(b, w, four)),
+        o => o,
+    }
 }

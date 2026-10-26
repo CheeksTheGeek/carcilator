@@ -504,6 +504,12 @@ impl<W> Kernel<W> {
         self.status = Some(Exit::Stop);
     }
 
+    /// Has a runtime error ended the run? (Generated code stops the running process then, as the
+    /// interpreter's `Err` return does.)
+    pub fn errored(&self) -> bool {
+        matches!(self.status, Some(Exit::Error(_)))
+    }
+
     /// Record an error and end the run.
     pub fn fail(&mut self, msg: String) {
         self.status.get_or_insert(Exit::Error(msg));

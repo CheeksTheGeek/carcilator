@@ -183,7 +183,8 @@ def do_config(cfg, fp):
         tests.append((el, t))
     tests.sort()
 
-    nat_exe, nat_state = None, None  # None = not built yet
+    nat_exe, nat_state, nat_hybrid = None, None, False  # None = not built yet
+    int_exe, int_state = None, None
     mode_dead = {}  # mode -> reason, once a mode fails for config-wide reasons
     for el, t in tests:
         cdir = f"{od}/{t}"
@@ -212,14 +213,30 @@ def do_config(cfg, fp):
             if post:
                 p = subprocess.run(["sh", "-c", post], cwd=cdir, capture_output=True, text=True)
                 ok = p.returncode == 0
-            same = [l for l in res["out"].splitlines()] == ref_out
+            # `- ` lines are the simulator's own statistics and $finish location (path differs).
+            same = [l for l in res["out"].splitlines() if not l.startswith("- ")] == [
+                l for l in ref_out if not l.startswith("- ")
+            ]
             if ok is False:
                 return "output-mismatch", "post-hook failed" + ("" if not same else " (stdout identical?)")
+            if ok is None and not same:
+                return "output-mismatch", "no post-hook; stdout differs from Verilator"
             return "pass", f"post-hook {'ok' if ok else 'n/a'}; stdout {'identical' if same else 'differs'} from Verilator"
 
         # interpreter
+        # interpreter: build the --interp --binary wrapper once, then run it with the test's plusargs
+        if int_state is None:
+            b = sh([CARC, "--interp", "--binary", "--Mdir", f"{od}/int"] + args, od, T_BUILD,
+                   outfile=f"{od}/interp.build.log")
+            f = classify(b)
+            int_exe = f"{od}/int/Vsim"
+            int_state = "ok" if (not f and os.path.exists(int_exe)) else (f or "no executable")
+            rec(fp, cfg=cfg, stage="interp-build", status="pass" if int_state == "ok" else int_state.split(":")[0],
+                detail=int_state, wall=b["wall"], mem_mb=b["mem_mb"], unsup=unsupported_set(b["out"]))
+            if int_state != "ok":
+                mode_dead["interp"] = int_state
         if "interp" not in mode_dead:
-            r = sh([CARC, "--interp"] + args + plus, cdir, T_INTERP, outfile=f"{cdir}/interp.log")
+            r = sh([int_exe] + plus, cdir, T_INTERP, outfile=f"{cdir}/interp.log")
             st, det = check(r, "interp")
             rec(
                 fp, cfg=cfg, test=t, stage="interp", status=st, detail=det, wall=r["wall"],
@@ -241,11 +258,14 @@ def do_config(cfg, fp):
             f = classify(b)
             exe = f"{od}/nat/Vsim"
             hybrid = "native codegen unsupported" in b["out"]
+            nat_hybrid = hybrid
             nat_state = "ok" if (not f and os.path.exists(exe)) else (f or "no executable")
             nat_exe = exe
             rec(
                 fp, cfg=cfg, stage="native-build", status="pass" if nat_state == "ok" else f.split(":")[0] if f else "fail",
-                detail=nat_state + ("; fell back to hybrid" if hybrid else ""), wall=b["wall"], mem_mb=b["mem_mb"],
+                detail=nat_state + ("; fell back to hybrid: " + next(
+                    (l.split("(", 1)[-1].rsplit(")", 1)[0] for l in b["out"].splitlines() if "native codegen unsupported" in l), "")
+                    if hybrid else ""), wall=b["wall"], mem_mb=b["mem_mb"],
             )
         if nat_state != "ok":
             rec(fp, cfg=cfg, test=t, stage="native", status="skipped", detail="build: " + nat_state)
@@ -259,7 +279,7 @@ def do_config(cfg, fp):
         if ver_cycles and r["wall"] and st == "pass":
             kc = ver_cycles / 1e3 / r["wall"]
         rec(fp, cfg=cfg, test=t, stage="native", status=st, detail=det, wall=r["wall"], mem_mb=r["mem_mb"],
-            ver_exec=el, ver_cycles=ver_cycles, kcycles_s=kc)
+            ver_exec=el, ver_cycles=ver_cycles, kcycles_s=kc, hybrid=nat_hybrid)
         if st == "timeout":
             mode_dead["native"] = det
 

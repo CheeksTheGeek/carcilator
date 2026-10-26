@@ -18,6 +18,9 @@ from collections import defaultdict
 
 def norm(reason):
     r = reason.strip()
+    # The hierarchy emitter is the last resort: its reason is the one that remains.
+    if "(hier: " in r:
+        r = r.rsplit("(hier: ", 1)[1].rstrip(")")
     r = r.replace("UNSUPPORTED: ", "").replace("unsupported by the native generator: ", "")
     r = re.sub(r"`[^`]*`", "`?`", r)
     # Debug dumps of CIR values: keep the leading type/variant name only.

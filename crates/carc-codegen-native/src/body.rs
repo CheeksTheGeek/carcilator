@@ -377,6 +377,8 @@ pub(crate) struct Em<'a, 'b> {
     mode: Mode,
     /// Index of the block whose terminator is being emitted.
     cur_block: usize,
+    /// The block being emitted can reach itself (a `$finish` there ends a process at once).
+    on_cycle: bool,
 }
 
 fn rust_str(s: &str) -> String {
@@ -412,6 +414,7 @@ impl<'a, 'b> Em<'a, 'b> {
             label: 0,
             mode: Mode::Process,
             cur_block: 0,
+            on_cycle: false,
         }
     }
 
@@ -2271,11 +2274,19 @@ impl<'a, 'b> Em<'a, 'b> {
                 );
                 self.assign(vid, &e);
             }
-            SysFn::Finish { .. } => {
-                let _ = writeln!(self.out, "k.finish({}, {line}, false);", rust_str(&file));
-            }
-            SysFn::Stop { .. } => {
-                let _ = writeln!(self.out, "k.finish({}, {line}, true);", rust_str(&file));
+            SysFn::Finish { .. } | SysFn::Stop { .. } => {
+                let stop = matches!(f, SysFn::Stop { .. });
+                // In a loop Verilator leaves the loop (it tests `gotFinish`), so the process
+                // ends at once; elsewhere the straight-line code after `$finish` still runs.
+                if self.on_cycle && matches!(self.mode, Mode::Process) {
+                    let _ = writeln!(
+                        self.out,
+                        "if k.finish({}, {line}, {stop}) {{ k.end(tc.tid); return; }}",
+                        rust_str(&file)
+                    );
+                } else {
+                    let _ = writeln!(self.out, "k.finish({}, {line}, {stop});", rust_str(&file));
+                }
             }
             SysFn::Severity { sev, fmt } => {
                 let a = self.fmt_args(&vals)?;
@@ -2689,6 +2700,7 @@ impl<'a, 'b> Em<'a, 'b> {
         self.out.push_str("\n'run: loop { match blk {\n");
         for (bid, blk) in body.blocks.iter_enumerated() {
             let _ = writeln!(self.out, "{} => {{", bid.index());
+            self.on_cycle = block_on_cycle(body, bid);
             for v in &blk.ops {
                 let vd = &body.values[*v];
                 self.emit_op(*v, vd)?;
@@ -2744,4 +2756,20 @@ fn elem_of(t: &carc_ir::TypeTable, ty: carc_ir::TypeId) -> Option<carc_ir::TypeI
         Type::Queue { elem, .. } | Type::Dynamic { elem } => Some(*elem),
         _ => None,
     }
+}
+
+/// True when `start` can reach itself through the control-flow graph of `body`
+/// (`carc-interp` `sched.rs` `on_cycle`).
+fn block_on_cycle(body: &carc_ir::Body, start: carc_ir::BlockId) -> bool {
+    let mut seen = vec![false; body.blocks.len()];
+    let mut stack = body.successors(start);
+    while let Some(b) = stack.pop() {
+        if b == start {
+            return true;
+        }
+        if !std::mem::replace(&mut seen[b.index()], true) {
+            stack.extend(body.successors(b));
+        }
+    }
+    false
 }

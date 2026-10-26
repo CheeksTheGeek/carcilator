@@ -758,3 +758,23 @@ endmodule
 "#,
     );
 }
+
+#[test]
+fn finish_inside_a_loop_ends_the_process() {
+    same(
+        "finish_in_loop",
+        r#"
+module t;
+  int loops;
+  initial begin
+    #1;
+    while (1'b1) begin
+      $write("*-* All Finished *-*\n");
+      $finish;
+      if (++loops > 100) $stop;
+    end
+  end
+endmodule
+"#,
+    );
+}

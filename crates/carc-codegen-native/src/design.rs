@@ -117,7 +117,7 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
     match emit_planned(design, testbench, lay) {
         // The hierarchy emitter also handles one instance (classes, packages): whatever the
         // static partition or the single-instance kernel emitter could not take runs there.
-        Err(GenError::Unsupported(m)) if design.tops.len() == 1 && !m.contains("(hier: ") => {
+        Err(GenError::Unsupported(m)) if !m.contains("(hier: ") => {
             match crate::hier::emit(design, testbench, lay) {
                 Ok(em) => Ok(em),
                 Err(GenError::Unsupported(h)) => unsup(format!("{m} (hier: {h})")),

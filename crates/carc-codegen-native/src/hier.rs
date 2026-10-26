@@ -300,8 +300,8 @@ fn emit_proc<'a>(
 
 pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<Emitted> {
     let _ = lay;
-    if design.tops.len() != 1 {
-        return unsup("more than one top");
+    if design.tops.is_empty() {
+        return unsup("no top");
     }
     if !design.imports.is_empty() || !design.exports.is_empty() {
         return unsup("DPI in a hierarchy");

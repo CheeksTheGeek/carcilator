@@ -28,8 +28,30 @@ fn const_text(e: Expression<'_>) -> Option<String> {
         while e.kind() == EK::Conversion {
             e = e.conversion_operand()?;
         }
-        e.constant_value()?.as_str().map(str::to_string)
+        let cv = e.constant_value()?;
+        cv.as_str()
+            .map(str::to_string)
+            .or_else(|| cv.as_integer().and_then(int_text))
     })
+}
+
+/// The text of an integral constant holding a string (`{name_p, "=%s"}` with an untyped string
+/// parameter): its bytes from the most significant, leading NULs dropped (LRM 5.9).
+fn int_text(v: &sv_lang::SVInt) -> Option<String> {
+    let bits = v.bits();
+    if bits.iter().any(|b| b.is_unknown()) {
+        return None;
+    }
+    let mut out = Vec::new();
+    for byte in bits.chunks(8).rev() {
+        let c = byte.iter().enumerate().fold(0u8, |a, (i, b)| {
+            a | (u8::from(*b == sv_lang::Bit::One) << i)
+        });
+        if c != 0 || !out.is_empty() {
+            out.push(c);
+        }
+    }
+    String::from_utf8(out).ok()
 }
 
 /// Number of arguments a format string consumes (`%%`, `%m` and `%l` take none).
@@ -411,6 +433,18 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     SysFn::Sscanf { fmt }
                 };
                 self.sys_emit(ty, f, a)
+            }
+            "$system" => {
+                let a: Vec<Arg> = args
+                    .first()
+                    .map(|x| {
+                        let v = self.expr(*x);
+                        Arg::Val(self.as_string_value(v))
+                    })
+                    .into_iter()
+                    .collect();
+                self.set_loc(sp);
+                self.sys_emit(ty, SysFn::System, a)
             }
             "$test$plusargs" => {
                 let a: Vec<Arg> = args.iter().map(|x| Arg::Val(self.expr(*x))).collect();

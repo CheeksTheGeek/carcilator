@@ -159,3 +159,53 @@ fn enum_port_accepts_integral_but_assignment_does_not() {
     assert!(build.contains("%Error-ENUMVALUE: t.sv:6:"), "{build}");
     assert_eq!(build.matches("%Error-ENUMVALUE").count(), 1, "{build}");
 }
+
+#[test]
+fn aggregate_parameter_and_concatenated_plusargs_format() {
+    // OpenTitan `PartInfo[k].offset` (package localparam array of structs, run-time index);
+    // BlackParrot `$value$plusargs({mem_str_p, "=%s"}, f)` with an untyped string parameter.
+    let src = "package pk;\n  typedef struct packed { logic [7:0] offset; logic [3:0] size; logic flag; } info_t;\n  \
+               localparam int N = 3;\n  localparam info_t Info [N] = '{\n    \
+               '{offset: 8'h10, size: 4'h2, flag: 1'b0},\n    '{offset: 8'h20, size: 4'h4, flag: 1'b1},\n    \
+               '{offset: 8'h40, size: 4'h8, flag: 1'b1}\n  };\n  \
+               localparam logic [31:0] Tab [4] = '{32'h11, 32'h22, 32'h33, 32'h44};\nendpackage\n\
+               module top #(parameter mem_str_p = \"mem\");\n  string f; int s;\n  initial begin\n    s = 0;\n    \
+               for (int k = 0; k < pk::N; k++) if (pk::Info[k].flag) s += pk::Info[k].offset + pk::Info[k].size;\n    \
+               for (int k = 0; k < 4; k++) s += pk::Tab[k];\n    \
+               if ($value$plusargs({mem_str_p, \"=%s\"}, f)) $display(\"file %s\", f); else $display(\"none\");\n    \
+               $display(\"s=%0d\", s);\n  end\nendmodule\n";
+    let (build, out, _) = run("param", src);
+    assert!(!build.contains("%Error"), "{build}");
+    assert_eq!(out, "none\ns=278\n");
+}
+
+#[test]
+fn packed_foreach_and_system() {
+    // Caliptra: `foreach (hw2reg.data_out[idx])` over a packed array of packed structs, and
+    // `$system(cmd)` returning the exit status.
+    let (build, out, _) = run(
+        "foreach-system",
+        "module top;\n  typedef struct packed { logic [3:0] a; logic b; } e_t;\n  e_t [3:0] arr;\n  \
+         logic [1:0][2:0] m;\n  int r, n;\n  initial begin\n    \
+         foreach (arr[i]) arr[i] = '{a: 4'(i), b: i[0]};\n    n = 0; foreach (m[i, j]) n += i * 10 + j;\n    \
+         r = $system(\"exit 3\");\n    $display(\"r=%0d arr=%h n=%0d\", r, arr, n);\n  end\nendmodule\n",
+    );
+    assert!(!build.contains("%Error"), "{build}");
+    assert_eq!(out, "r=3 arr=39060 n=36\n");
+}
+
+#[test]
+fn sampled_functions_under_a_hierarchical_clock() {
+    // Caliptra caliptra_top_sva.sv: `@(posedge `SVA_RDC_CLK)` names a clock in another module.
+    let (build, out, _) = run(
+        "hier-clock",
+        "module dut(input clk);\n  reg [3:0] c = 0; reg done = 0;\n  \
+         always @(posedge clk) begin c <= c + 1; done <= (c == 3); end\nendmodule\n\
+         module sva;\n  P0: assert property (@(posedge top.u.clk) top.u.c != 8) else $display(\"FAILP0 %0t\", $time);\n  \
+         P1: assert property (@(posedge top.u.clk) $rose(top.u.done) |-> top.u.c == 9) else $display(\"FAILP1 %0t\", $time);\n\
+         endmodule\nmodule top;\n  reg clk = 0; always #5 clk = ~clk;\n  dut u(.clk(clk));\n  sva s();\n  \
+         initial #200 $finish;\nendmodule\n",
+    );
+    assert!(!build.contains("%Error"), "{build}");
+    assert_eq!(out, "FAILP1 45\nFAILP0 85\n");
+}

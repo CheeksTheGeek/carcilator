@@ -631,6 +631,23 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.locals.insert(id, (l, ty));
                 Some((Place::Local(l), ty))
             }
+            // A parameter of an unpacked or aggregate type selected at run time
+            // (`PartInfo[k].offset` with a loop `k`, OpenTitan): a temporary holding its value.
+            YK::Parameter => {
+                let (Some(t), Some(cv)) = (sym.value_type(), sym.constant_value()) else {
+                    self.unsup(span, &format!("reference to parameter '{}'", sym.name()));
+                    return None;
+                };
+                let (Ok(ty), Some(c)) = (self.lty(&t), const_of(&cv, &t)) else {
+                    self.unsup(span, &format!("parameter '{}' of this type", sym.name()));
+                    return None;
+                };
+                self.set_loc(span);
+                let l = self.b.local(sym.name(), ty);
+                let v = self.b.konst(ty, c);
+                self.b.assign(Place::Local(l), v);
+                Some((Place::Local(l), ty))
+            }
             k => {
                 self.unsup(span, &format!("reference to {k:?} '{}'", sym.name()));
                 None

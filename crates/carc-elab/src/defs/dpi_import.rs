@@ -117,11 +117,19 @@ impl<'d> P1<'d> {
             return Some((carc_ir::id(di), f));
         }
         let path = sub.hierarchical_path();
-        let (ipath, name) = path.rsplit_once('.')?;
-        let k = self
-            .inst_syms
-            .iter()
-            .position(|s| s.hierarchical_path() == ipath)?;
+        let (mut ipath, name) = path.rsplit_once('.')?;
+        // The subroutine may sit in generate blocks of the instance (`top.u.gen_x.f`, OpenTitan
+        // ibex_if_stage): the instance is the nearest enclosing path that names one.
+        let k = loop {
+            if let Some(k) = self
+                .inst_syms
+                .iter()
+                .position(|s| s.hierarchical_path() == ipath)
+            {
+                break k;
+            }
+            ipath = ipath.rsplit_once('.')?.0;
+        };
         let di = self.out.insts[carc_ir::id::<carc_ir::InstId>(k)].def;
         let info = &self.infos[di.index()];
         let f = info.func_syms.iter().position(|s| s.name() == name)?;

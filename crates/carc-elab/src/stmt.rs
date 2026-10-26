@@ -902,10 +902,23 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return;
         };
         let cty = self.b.types().get(bty).clone();
+        // A packed dimension (`foreach (s.data_out[i])` over a packed array of packed structs,
+        // Caliptra aes.sv): the loop only counts over slang's range; the body selects by index.
+        let packed = self.b.types().bits_info(bty).is_some();
         let (elem, kind) = match &cty {
             Type::Unpacked { elem, range } => (*elem, Ok(*range)),
             Type::Dynamic { elem } | Type::Queue { elem, .. } => (*elem, Err(None)),
             Type::Assoc { elem, key } => (*elem, Err(Some(*key))),
+            _ if packed && dim.range().is_some() => {
+                let r = dim.range().unwrap_or_else(|| unreachable!());
+                (
+                    bty,
+                    Ok(carc_ir::Range {
+                        left: r.left,
+                        right: r.right,
+                    }),
+                )
+            }
             _ => {
                 self.unsup(sp, "foreach over this type");
                 return;
@@ -1000,7 +1013,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.set_loc(sp);
         self.b.branch(c, body_blk, exit);
         self.b.switch_to(body_blk);
-        let ep = BodyBuilder::index(base.clone(), self.b.read(var.clone(), vty));
+        let ep = if packed {
+            base.clone()
+        } else {
+            BodyBuilder::index(base.clone(), self.b.read(var.clone(), vty))
+        };
         self.foreach_dim(rest, ep, elem, body, sp, brk, step_blk);
         self.b.jump(step_blk);
         self.b.switch_to(step_blk);

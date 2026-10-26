@@ -435,9 +435,10 @@ endmodule
 }
 
 /// `always @(w) n++` runs once per change of `w`; the read-driven static evaluation cannot tell a
-/// change from a re-run, so the generator refuses (it used to run the body only at time zero).
+/// change from a re-run, so the unit is gated on the previous value of its event terms (captured
+/// at the first evaluation, after the `initial` blocks, as Verilator's `__Vtrigprevexpr`).
 #[test]
-fn level_sensitive_counter_is_not_taken_static() {
+fn level_sensitive_counter_runs_static_and_matches_interpreter() {
     let src = r#"
 module leaf(input logic clk, output logic [7:0] w);
   logic [7:0] r;
@@ -447,13 +448,17 @@ endmodule
 module top;
   logic clk = 0;
   logic [7:0] w;
+  logic [7:0] sl, slow;
   integer i, edges = 0;
   leaf u(.clk(clk), .w(w));
   always #1 clk = ~clk;
   always @(w) edges = edges + 1;
+  // a pure level unit whose output at the initial value differs from the initial output
+  assign sl = w >> 2;
+  always @(sl) slow = sl + 8'd100;
   initial begin
     for (i = 0; i < 40; i++) @(posedge clk);
-    $display("%0d", edges);
+    $display("%0d %0d %0d", edges, slow, w);
     $finish;
   end
 endmodule
@@ -463,19 +468,10 @@ endmodule
     let path = dir.join("level_ctr.sv");
     std::fs::write(&path, src).unwrap();
     let d = elaborate_file(&path);
-    let opts = carc_codegen_native::GenOptions {
-        crate_prefix: "level_ctr".into(),
-        ..Default::default()
-    };
-    match carc_codegen_native::generate(&d, &opts, &dir) {
-        Err(carc_codegen_native::GenError::Unsupported(why)) => {
-            assert!(why.contains("level-sensitive"), "{why}");
-        }
-        other => panic!(
-            "expected a refusal, got {:?}",
-            other.map(|r| r.static_units)
-        ),
-    }
+    let want = interp(&d);
+    let got = run_generated(&d, "level_ctr");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(last_static_units() > 0, "static path not taken");
 }
 
 /// `$display`/`$write` and conditional `$finish` in static clocked units (the schedule keeps two

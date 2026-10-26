@@ -234,11 +234,6 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool, keep_empty: bool) -> Res<Opti
             let is_top = *iid == top;
             match pl {
                 Placement::Ico | Placement::Comb | Placement::Clocked(_) => {
-                    // A level-sensitive process runs once per change of its event terms, which the
-                    // read-driven static evaluation cannot tell from a re-run on unchanged input.
-                    if ds.units[uid].class == carc_analyze::UnitClass::Level {
-                        return unsup("level-sensitive process in the static path");
-                    }
                     // `always @*` that reads nothing waits on an empty event list and never
                     // runs (LRM 9.4.2.2; unlike `always_comb` there is no time-0 run), but a
                     // static comb evaluation runs every unit once.
@@ -300,6 +295,7 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool, keep_empty: bool) -> Res<Opti
         }
     }
     let mut unit_text: BTreeMap<(usize, usize), (String, usize)> = BTreeMap::new();
+    let mut level_fields: BTreeMap<usize, (String, String)> = BTreeMap::new();
     // functions called by the units, generated once each
     let fsink: Funcs = Funcs::default();
     for &(di, ui) in &uniq {
@@ -324,7 +320,52 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool, keep_empty: bool) -> Res<Opti
             sys_units.insert((di, ui));
         }
         let name = format!("u{di}_{ui}");
-        let (text, n, rd, wr) = f.function_io(&name, FMode::Unit, None)?;
+        let (mut text, n, mut rd, wr) = f.function_io(&name, FMode::Unit, None)?;
+        if unit.class == carc_analyze::UnitClass::Level {
+            // `always @(a or b)` runs once at the first evaluation and then once per change of
+            // its event terms; the static evaluation calls every unit whose reads moved, so the
+            // body is gated on the previous value of the terms (per instance: the fields live in
+            // the Definition's struct). Verilator: V3Sched turns the terms into change triggers
+            // on `__Vtrigprevexpr_*`, which fire on the first act iteration (`__VactDidInit`).
+            if sys_units.contains(&(di, ui)) {
+                return unsup("a system task in a level-sensitive process");
+            }
+            let sens = match unit.origin {
+                UnitOrigin::Proc(p) => Some(&d.defs[def].procs[p].sens),
+                UnitOrigin::Conn { .. } => None,
+            };
+            let terms = level_terms(d, def, &kids, body, sens)?;
+            // The terms are reads for the incremental evaluation: a change of a watched variable
+            // that the body never reads must still run the unit.
+            for (_, _, v) in &terms {
+                let r = ("s".to_string(), *v, def);
+                if !rd.contains(&r) {
+                    rd.push(r);
+                }
+            }
+            let inner = format!("{name}_b");
+            text = text.replacen(&format!("pub fn {name}("), &format!("fn {inner}("), 1);
+            let (fl, il) = level_fields.entry(di).or_default();
+            let _ = writeln!(fl, "    pub lvi{ui}: bool,");
+            let _ = writeln!(il, "            lvi{ui}: false,");
+            let (mut cur, mut diff, mut upd) = (String::new(), Vec::new(), String::new());
+            for (k, (e, w, _)) in terms.iter().enumerate() {
+                let _ = writeln!(fl, "    pub lp{ui}_{k}: {},", ty(*w));
+                let _ = writeln!(il, "            lp{ui}_{k}: 0,");
+                let _ = writeln!(cur, "    let c{k} = {e};");
+                diff.push(format!("c{k} != s.lp{ui}_{k}"));
+                let _ = write!(upd, " s.lp{ui}_{k} = c{k};");
+            }
+            let cond = if diff.is_empty() {
+                "!s.lvi".to_string() + &ui.to_string()
+            } else {
+                format!("!s.lvi{ui} || {}", diff.join(" || "))
+            };
+            let _ = write!(
+                text,
+                "#[inline(never)]\npub fn {name}(s: &mut D{di}) {{\n{cur}    if {cond} {{\n        s.lvi{ui} = true;{upd}\n        {inner}(s);\n    }}\n}}\n"
+            );
+        }
         unit_text.insert((di, ui), (text, n));
         // A port connection that only copies one variable to an equally wide one is an alias.
         if matches!(unit.origin, UnitOrigin::Conn { .. })
@@ -782,6 +823,10 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool, keep_empty: bool) -> Res<Opti
                     nat_top.insert(i, w);
                 }
             }
+        }
+        if let Some((fl, il)) = level_fields.get(&di) {
+            fields.push_str(fl);
+            inits.push_str(il);
         }
         for (k, cd) in kids.get(&def).into_iter().flatten().enumerate() {
             let _ = writeln!(fields, "    pub c{k}: D{},", cd.index());
@@ -1484,6 +1529,45 @@ fn scan_refs(
             }
         }
     }
+}
+
+/// The event terms of a level-sensitive unit's leading `@(a or b)`: the expression sampling each
+/// (in the unit function's own state `s`) and its width.
+fn level_terms(
+    d: &Design,
+    def: carc_ir::DefId,
+    kids: &ChildMap,
+    body: &carc_ir::Body,
+    sens: Option<&carc_ir::Sensitivity>,
+) -> Res<Vec<(String, u32, usize)>> {
+    let b = &body.blocks[body.entry];
+    let event = match (sens, &b.term) {
+        (Some(carc_ir::Sensitivity::Explicit(ev)), _) => ev,
+        (_, carc_ir::Terminator::Wait { event, .. }) => event,
+        _ => return unsup("level-sensitive process without a leading event control"),
+    };
+    let empty = carc_ir::Body {
+        blocks: carc_ir::IndexVec::new(),
+        values: carc_ir::IndexVec::new(),
+        locals: carc_ir::IndexVec::new(),
+        entry: carc_ir::BlockId::new(0),
+        params: vec![],
+    };
+    let mut out = Vec::new();
+    for t in &event.terms {
+        if t.edge != Edge::Change || t.iff.is_some() {
+            return unsup("level-sensitive process with an edge or `iff` term");
+        }
+        let v = match &t.place {
+            Place::Var(v) => v.index(),
+            Place::Hier(h, v) if matches!(h.root, HierRoot::Up(0)) => v.index(),
+            _ => return unsup("level term on something other than a variable"),
+        };
+        let mut f = Fast::new(d, def, kids, &empty, "s");
+        let (e, w) = f.trigger_read(&t.place)?;
+        out.push((e, w, v));
+    }
+    Ok(out)
 }
 
 /// Width of the value a trigger samples.

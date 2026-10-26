@@ -2446,7 +2446,11 @@ impl<'a, 'b> Em<'a, 'b> {
                 let _ = writeln!(self.out, "k.finish({}, {l}, {stop});", rust_str(&f));
                 match mode {
                     Mode::Process => self.out.push_str("k.end(tc.tid); return;\n"),
-                    Mode::Value => return unsup("$finish ends an initialiser"),
+                    // `sched.rs` ends the initialiser at once with no value; the kernel is
+                    // already finishing, so the placeholder is never observed.
+                    Mode::Value => {
+                        let _ = writeln!(self.out, "{}", self.bail());
+                    }
                 }
             }
             Terminator::Assert {

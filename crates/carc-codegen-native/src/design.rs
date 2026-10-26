@@ -297,7 +297,22 @@ fn emit_with(
             c
         };
         let mut fast_done = false;
-        if let Some(pl) = &plan {
+        // The static fast path has no re-arm snapshot: a process that writes its own explicit
+        // sensitivity variable (`sched.rs` `arm_explicit`) takes the general emitter.
+        let self_retrigger = match (&sk, &p.sens) {
+            (Spawn::AlwaysSens, Sensitivity::Explicit(ev)) => {
+                let mut reads = BTreeSet::new();
+                let mut writes = BTreeSet::new();
+                let mut seen = BTreeSet::new();
+                collect_rw(def, body, &mut reads, &mut writes, &mut seen).is_ok()
+                    && ev
+                        .terms
+                        .iter()
+                        .any(|t| var_cell(&t.place).is_some_and(|c| writes.contains(&c)))
+            }
+            _ => false,
+        };
+        if let Some(pl) = plan.as_ref().filter(|_| !self_retrigger) {
             let kids = crate::fast::ChildMap::new();
             let cfg = crate::fast::ProcCfg {
                 pid: n,

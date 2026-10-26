@@ -36,7 +36,8 @@ T_RUN = int(os.environ.get("T_RUN", "300"))
 ENV = dict(
     os.environ,
     LC_ALL="C",
-    CARCILATOR_TARGET_DIR="/mnt/bulk/carc-target/v2-bench/gen",
+    # one target dir per run: concurrent runs sharing one wait on cargo's lock and hit T_BUILD
+    CARCILATOR_TARGET_DIR="/mnt/bulk/carc-target/bench-gen/" + os.path.basename(os.path.normpath(OD_ROOT)),
     CARGO_BUILD_JOBS="4",
 )
 TS = re.compile(r"^\s*\d+\.\d\d \| ")

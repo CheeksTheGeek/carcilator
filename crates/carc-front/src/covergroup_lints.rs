@@ -172,7 +172,31 @@ fn scan_body(m: &str, from: usize, to: usize, is_cross: bool, out: &mut Vec<Find
             } else {
                 &["at_least", "auto_bin_max", "weight", "cross_auto_bin_max"]
             };
-            if !supported.contains(&name) {
+            // Names outside IEEE 1800-2023 Table 19-1 are an error (not this warning).
+            let known: &[&str] = if stmt.starts_with("option.") {
+                &[
+                    "name",
+                    "weight",
+                    "goal",
+                    "comment",
+                    "at_least",
+                    "auto_bin_max",
+                    "cross_num_print_missing",
+                    "detect_overlap",
+                    "per_instance",
+                    "get_inst_coverage",
+                ]
+            } else {
+                &[
+                    "weight",
+                    "goal",
+                    "comment",
+                    "strobe",
+                    "merge_instances",
+                    "distribute_first",
+                ]
+            };
+            if known.contains(&name) && !supported.contains(&name) {
                 let what = if is_cross {
                     "coverage cross option"
                 } else {

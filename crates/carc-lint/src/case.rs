@@ -188,12 +188,8 @@ pub(crate) fn cover(c: Statement<'_>, sel_width: u32) -> Option<Cover> {
     let mut pats: Vec<(Vec<bool>, Vec<bool>)> = Vec::new(); // (care, one) per bit
     for item in c.case_items() {
         for e in item.expressions() {
-            let Some(cv) = e.constant_value() else {
-                return None;
-            };
-            let Some(v) = cv.as_integer() else {
-                return None;
-            };
+            let cv = e.constant_value()?;
+            let v = cv.as_integer()?;
             let bits = v.bits();
             let iw = if e.is_declared_unsized().unwrap_or(false) {
                 let used = bits

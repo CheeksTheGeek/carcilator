@@ -38,14 +38,7 @@ fn definitely_assigns(n: SemNode<'_>, name: &str) -> bool {
         match s.kind() {
             StatementKind::Conditional => {
                 let unique = s.check() == Some(UniquePriorityCheck::Unique);
-                let then_ok = s
-                    .then_branch()
-                    .is_some_and(|t| definitely_assigns(t.as_sem_node(), name));
-                let else_ok = match s.else_branch() {
-                    Some(e) => definitely_assigns(e.as_sem_node(), name),
-                    None => unique,
-                };
-                return then_ok && else_ok;
+                return chain_assigns(s, name, unique);
             }
             StatementKind::Case => {
                 let check = s.check().unwrap_or(UniquePriorityCheck::None);
@@ -73,14 +66,28 @@ fn definitely_assigns(n: SemNode<'_>, name: &str) -> bool {
     kids(n).into_iter().any(|k| definitely_assigns(k, name))
 }
 
+/// An `if` / `else if` chain: every branch assigns, and a missing final `else` counts as
+/// assigning only when the chain's head was `unique` (the whole chain inherits it).
+fn chain_assigns(s: Statement<'_>, name: &str, unique: bool) -> bool {
+    let then_ok = s
+        .then_branch()
+        .is_some_and(|t| definitely_assigns(t.as_sem_node(), name));
+    let else_ok = match s.else_branch() {
+        Some(e) if e.kind() == StatementKind::Conditional => chain_assigns(e, name, unique),
+        Some(e) => definitely_assigns(e.as_sem_node(), name),
+        None => unique,
+    };
+    then_ok && else_ok
+}
+
 /// Whether Verilator never reports LATCH for the block holding `body`.
 ///
 /// V3Case.cpp:1215-1220: a `case` lowered through the generic if/else tree turns LATCH off for
 /// the whole enclosing `always` when the case is proven exhaustive (default present, `priority`/
 /// `full_case` default, or every value covered) or its details are not analysable (selector
 /// wider than 16 bits, non-constant items). The bit-tree path (V3Case.cpp:1198-1211) keeps real
-/// if/else branches and does not suppress. V3Active.cpp:359-366: a `unique if` without a final
-/// `else` treats the missing `else` as unreachable. Departure: slang decides which variable
+/// if/else branches and does not suppress. The `unique if` rule (V3Active.cpp:359-366) is per variable, in
+/// `definitely_assigns`. Departure: slang decides which variable
 /// latches, so this drops the block's diagnostic wholesale rather than judging per variable; the
 /// lookup-table and decoder lowerings (V3Case.cpp:1171-1195) are treated like the generic one.
 fn verilator_never_latches(body: Statement<'_>) -> bool {
@@ -106,19 +113,6 @@ fn verilator_never_latches(body: Statement<'_>) -> bool {
                             let fast_tree = n > 3 && !(cv.width >= 8 && n <= cv.width as usize + 1);
                             suppress |= !fast_tree;
                         }
-                    }
-                }
-            }
-            StatementKind::Conditional if s.check() == Some(UniquePriorityCheck::Unique) => {
-                let mut cur = s;
-                loop {
-                    match cur.else_branch() {
-                        None => {
-                            suppress = true;
-                            break;
-                        }
-                        Some(e) if e.kind() == StatementKind::Conditional => cur = e,
-                        Some(_) => break,
                     }
                 }
             }

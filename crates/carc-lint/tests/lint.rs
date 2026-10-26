@@ -72,6 +72,9 @@ fn unique_if_without_else_is_exhaustive() {
     // V3Active.cpp:359-366
     assert!(!latch("y=0; unique if (s) ta = d; else if (!s) ta = 1;"));
     assert!(latch("y=0; if (s) ta = d; else if (!s) ta = 1;"));
+    // A nested plain `if` inside a unique branch does not inherit the exhaustive chain
+    // (t_lint_latch_unique_bad `o3`).
+    assert!(latch("y=0; unique if (s) begin if (d) ta = 1; end"));
 }
 
 #[test]

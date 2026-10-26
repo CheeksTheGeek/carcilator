@@ -578,6 +578,12 @@ impl<W> Kernel<W> {
         first
     }
 
+    /// Has `$finish`/`$stop` run? An `always` process then ends instead of restarting
+    /// (`carc-interp` `sched.rs`: `ProcKindX::Always if self.finish.is_some()`).
+    pub fn finishing(&self) -> bool {
+        self.status.is_some()
+    }
+
     /// `$fatal`-style end of the run after the message was printed.
     pub fn stop_run(&mut self, file: &str, line: i32, msg: &str) {
         use crate::context::FileLine;

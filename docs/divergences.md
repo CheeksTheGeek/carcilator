@@ -277,3 +277,17 @@ Combinational processes (continuous assignments, port connections, `always_comb`
 rest of the active region (`Regions::comb`), and in scheduled mode statically scheduled comb units
 run before time-0 `initial` blocks. This models `V3Sched.cpp` `createSettle`: nets are settled
 before initials and before clocked logic samples them (`noalias_ports`, `concat_casts_settle`).
+
+## DPI in the native generator (lane v2-dpi, `docs/dpi.md`)
+
+| Area | Verilator | Carcilator | Why |
+|---|---|---|---|
+| Language of DPI imports | C or C++ only (`V<prefix>__Dpi.h`) | a Rust module (`.rs` without `fn main(`) is the primary way; C/C++ is linked through a generated `build.rs` | Rust-first design; the C path exists for existing DPI code |
+| Context access from Rust | `svGetScope`, `svGetNameFromScope` and the `sv*` functions | first parameter `cx: &mut crate::DpiCx<'_>` with `scope()` and one method per export | typed access without the C ABI; the `sv*` functions remain for C |
+| Export scopes | exports of any module, `svSetScope` selects the instance | exports of the top definition only; designs with several instances stay on the hybrid generator | native dynamic code is single-definition |
+| Export and `chandle`/`string` types | supported | unsupported in native code (hybrid fallback) | not mapped in the native storage yet |
+| Net driven by one dynamic process (`wire y = f(x)` in an all-dynamic design) | resolved net, starts at Z | stored as a variable, starts as the variable default | one writer needs no resolution; the first evaluation at time 0 writes it |
+| Standard output with C `printf` | libc only, both streams go through it | stdout is made line buffered when a design uses DPI | the simulator prints through Rust's stdout; line buffering keeps the call order |
+| `shortreal` import arguments | `float` | `float`, selected by the declared class; the CIR type of `shortreal` is `real` (the elaborator does not keep the kind), so `carc-interp` was fixed to pass `float` too | oracle bug found while porting; fixed in `carc-interp/src/dpi.rs` `to_dpi_c` |
+| DPI scope name | `TOP.<inst>` style names from `V3EmitCSyms` | `top.<inst>`, the interpreter's naming | the interpreter is the oracle |
+| Test designs that need a harness clock | `input clk` driven by the generated C++ main | the `driver` cases keep this; `t_dpi_if_cond`, `t_dpi_imp_gen` and `t_order_dpi_export_8` use the original design with `driver_clk_main.cpp` | same designs, no adaptation |

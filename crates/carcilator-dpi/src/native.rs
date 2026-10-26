@@ -109,11 +109,9 @@ pub fn from_words(w: u32, words: &[u32]) -> BitVec {
 
 /// A `w`-bit value from `svLogicVecVal` words.
 pub fn from_lwords(w: u32, words: &[svLogicVecVal]) -> BitVec {
-    from_pairs(
-        w,
-        &|i| words.get(i).map_or(0, |p| p.aval),
-        &|i| words.get(i).map_or(0, |p| p.bval),
-    )
+    from_pairs(w, &|i| words.get(i).map_or(0, |p| p.aval), &|i| {
+        words.get(i).map_or(0, |p| p.bval)
+    })
 }
 
 /// The bytes of a SystemVerilog string up to its first NUL, as a C string.

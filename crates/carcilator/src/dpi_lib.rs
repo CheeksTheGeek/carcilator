@@ -83,7 +83,8 @@ pub(crate) fn rust_module(opts: &Options) -> Option<String> {
 /// True when Rust `text` has a `fn main(` (a textual check, as documented).
 fn rs_defines_main(text: &str) -> bool {
     text.match_indices("fn main").any(|(i, _)| {
-        let before_ok = i == 0 || !(text.as_bytes()[i - 1].is_ascii_alphanumeric() || text.as_bytes()[i - 1] == b'_');
+        let before_ok = i == 0
+            || !(text.as_bytes()[i - 1].is_ascii_alphanumeric() || text.as_bytes()[i - 1] == b'_');
         before_ok && text[i + 7..].trim_start().starts_with('(')
     })
 }

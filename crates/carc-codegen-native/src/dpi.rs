@@ -36,6 +36,8 @@ pub(crate) fn class_of(t: &TypeTable, ty: TypeId, c: DpiC) -> DpiC {
         return c;
     }
     match t.get(ty) {
+        // The elaborator lowers `shortreal` to the `real` CIR type; the declared class says float.
+        Type::Real(_) if c == DpiC::ShortReal => DpiC::ShortReal,
         Type::Real(carc_ir::RealKind::ShortReal) => DpiC::ShortReal,
         Type::Real(_) => DpiC::Real,
         Type::String => DpiC::Str,
@@ -577,7 +579,7 @@ pub(crate) fn wrapper(d: &Design, id: usize, rust: bool) -> Res<String> {
     } else {
         let _ = writeln!(s, "    let r = {callexpr};");
     }
-    let _ = write!(s, "    {ctx_post}{post}\n");
+    let _ = writeln!(s, "    {ctx_post}{post}");
     if !void {
         let _ = writeln!(s, "    {conv}");
     }

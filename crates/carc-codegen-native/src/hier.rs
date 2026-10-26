@@ -397,12 +397,12 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
                 continue;
             }
             let loc = cx.var_loc(i, v);
-            match &var.kind {
-                VarKind::Net {
-                    resolution: Resolution::User(_),
-                    ..
-                } => return unsup("user-defined net resolution"),
-                _ => {}
+            if let VarKind::Net {
+                resolution: Resolution::User(_),
+                ..
+            } = &var.kind
+            {
+                return unsup("user-defined net resolution");
             }
             let (sty, sdef) = storage(ty, var.ty)?;
             let _ = writeln!(fields, "    pub {}: {sty},", loc.field);
@@ -682,9 +682,8 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
     let mut s = String::from(HEADER);
     let _ = write!(
         s,
-        "pub struct World {{\n{fields}    pub k: Vec<BitVec>,\n    pub drv: usize,\n    pub time0: Vec<u32>,\n{frame_fields}{st_fields}}}\n\nimpl World {{\n    fn new() -> Self {{\n        World {{\n{inits}            k: vec![\n{consts}            ],\n            drv: 0,\n            time0: Vec::new(),\n{frame_inits}{st_inits}        }}\n    }}\n}}\n\n{}\n{fn_structs}\n{}",
-        out.frames,
-        format!("{}{}", out.funcs, cx.extra_funcs)
+        "pub struct World {{\n{fields}    pub k: Vec<BitVec>,\n    pub drv: usize,\n    pub time0: Vec<u32>,\n{frame_fields}{st_fields}}}\n\nimpl World {{\n    fn new() -> Self {{\n        World {{\n{inits}            k: vec![\n{consts}            ],\n            drv: 0,\n            time0: Vec::new(),\n{frame_inits}{st_inits}        }}\n    }}\n}}\n\n{}\n{fn_structs}\n{}{}",
+        out.frames, out.funcs, cx.extra_funcs
     );
     let _ = write!(
         s,

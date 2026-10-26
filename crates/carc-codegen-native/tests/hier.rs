@@ -512,6 +512,52 @@ endmodule
 }
 
 #[test]
+fn readmem_into_unpacked_arrays() {
+    let dir = std::env::var("TMPDIR").unwrap_or_else(|_| "/tmp".into());
+    std::fs::write(
+        format!("{dir}/carc_rm.hex"),
+        "// comment\n@2\nAB cd\n/* c */ 0_1\n@0\nff\n",
+    )
+    .unwrap();
+    std::fs::write(format!("{dir}/carc_rm.bin"), "1010 x1z0\n0101\n").unwrap();
+    std::fs::write(format!("{dir}/carc_rm_bad.hex"), "@a\n11\n").unwrap();
+    let src = format!(
+        r#"
+module ram(input logic clk);
+  logic [7:0] mem [0:7];
+  logic [3:0] up [3:0];
+  logic [7:0] seen;
+  initial begin
+    foreach (mem[i]) mem[i] = 8'h11 * i;
+    $readmemh("{dir}/carc_rm.hex", mem);
+    up[0] = 4'bx1z0; $display("direct %b", up[0]);
+    $readmemb("{dir}/carc_rm.bin", up);
+    $readmemh("{dir}/carc_rm.hex", mem, 5, 6);
+    $readmemh("{dir}/carc_rm_missing.hex", mem);
+    for (int i = 0; i < 8; i++) $write("%h ", mem[i]);
+    $display("");
+    for (int i = 0; i < 4; i++) $write("%b ", up[i]);
+    $display("");
+  end
+endmodule
+module top;
+  logic clk = 0;
+  ram r(.clk(clk));
+  logic [7:0] big [9:0];
+  initial begin
+    #1 $readmemh("{dir}/carc_rm_bad.hex", big);
+    $display("not reached");
+  end
+endmodule
+"#
+    );
+    let d = elaborate_src("readmem", &src);
+    let want = interp(&d);
+    assert!(want.1.contains("ab"), "{want:?}");
+    assert_eq!(want, run_generated(&d, "readmem"));
+}
+
+#[test]
 fn wait_condition() {
     let src = r#"
 module top;

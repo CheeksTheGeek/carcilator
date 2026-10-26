@@ -2096,9 +2096,65 @@ impl<'a, 'b> Em<'a, 'b> {
         Ok(())
     }
 
+    /// `$readmemh`/`$readmemb(file, mem[, start[, finish]])` into an unpacked array of vectors:
+    /// the runtime scans the file (`memio::readmem`, the interpreter's `read_mem`), then each
+    /// element is stored through the array place with the generated model's ordinary store.
+    fn emit_readmem(&mut self, hex: bool, args: &[Arg]) -> Res<()> {
+        let (Some(Arg::Val(file)), Some(Arg::Place(p))) = (args.first(), args.get(1)) else {
+            return unsup("$readmem without a file and a memory");
+        };
+        let addr = |i: usize| match args.get(i) {
+            Some(Arg::Val(v)) => format!("{}.to_i64(true)", self.vn(*v)),
+            _ => "None".to_string(),
+        };
+        let (start, finish) = (addr(2), addr(3));
+        let mut pr = self.resolve(p)?;
+        let types = self.types();
+        let (Pty::T(t), false) = (pr.pty, pr.val) else {
+            return unsup("$readmem target that is not an unpacked array of vectors");
+        };
+        let Type::Unpacked { elem, range } = types.get(t) else {
+            return unsup("$readmem target that is not an unpacked array of vectors");
+        };
+        let Some(ei) = types.bits_info(*elem) else {
+            return unsup("$readmem target that is not an unpacked array of vectors");
+        };
+        let (left, right) = (range.left, range.right);
+        let name = self.str_bytes(*file)?;
+        let n = self.next_label();
+        let _ = writeln!(
+            self.out,
+            "for (ma{n}, mv{n}) in carcilator_rt::native::memio::readmem(k, &{name}, {hex}, {start}, {finish}, {left}, {right}, {}) {{",
+            ei.width
+        );
+        pr.elems
+            .push(format!("ops::upos(Some(ma{n}), {left}, {right})"));
+        pr.pty = Pty::T(*elem);
+        pr.val = false;
+        let l = format!("p{}", self.next_label());
+        let lines = pr.resolve_lines(&l);
+        // Stored as scanned, not `fit` to the element's state count: the interpreter stores the
+        // file's `x`/`z` digits even into a two-state element (`read_mem`).
+        let nv = format!("mv{n}");
+        let core = self.store_core(&pr, "nv");
+        let dr = if pr.net.is_some() {
+            "let dr = w.drv; "
+        } else {
+            ""
+        };
+        let _ = writeln!(
+            self.out,
+            "'{l}: {{ {lines} let nv = {nv}; {dr}{core} }}\n}}"
+        );
+        Ok(())
+    }
+
     fn emit_sys(&mut self, vid: ValueId, vd: &ValueDef, f: &SysFn, args: &[Arg]) -> Res<()> {
         let (file, line) = self.fileline(vd.loc);
         let out_w = self.types().bits_info(vd.ty).map_or(32, |i| i.width);
+        if let SysFn::ReadMem { hex } = f {
+            return self.emit_readmem(*hex, args);
+        }
         let vals = Self::val_args(args)?;
         let unit = self.cx.unit;
         let scope = rust_str(&self.cx.scope);

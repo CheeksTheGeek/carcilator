@@ -351,7 +351,9 @@ pub(crate) fn prepare(
     w("verilated.h".to_owned(), VERILATED_H)?;
     w("vpi_user.h".to_owned(), VPI_USER_H)?;
     w("sv_vpi_user.h".to_owned(), SV_VPI_USER_H)?;
-    if libs.is_empty() && opts.ld_lib_files.is_empty() {
+    // Without imports or exports nothing calls into the C code; a `--vpi` PLI file stays unloaded
+    // (there is no VPI yet to resolve its `vpi_*` references).
+    if !has_dpi || (libs.is_empty() && opts.ld_lib_files.is_empty()) {
         return Ok(None);
     }
     let mdir_abs = std::fs::canonicalize(mdir).map_err(|e| e.to_string())?;

@@ -43,6 +43,9 @@ pub struct ScopeInfo<'a> {
     pub scope_note: Option<String>,
 }
 
+/// A syntax tree, its source file (when identified) and its printed text.
+type TreeText = (sv_lang::SyntaxTree, Option<String>, Arc<str>);
+
 pub struct Ctx<'a> {
     pub design: &'a Design,
     /// The slang analysis the front end already ran (drivers, procedures).
@@ -54,7 +57,11 @@ pub struct Ctx<'a> {
     seen: HashSet<(String, usize, usize, String)>,
     blocks: Option<Vec<ProcBlock<'a>>>,
     scopes: Vec<ScopeInfo<'a>>,
-    trees: Option<Vec<(sv_lang::SyntaxTree, Option<String>)>>,
+    /// Each syntax tree with its source file (when identified) and its printed text, printed
+    /// once: `SyntaxTree::text` re-prints the whole tree on every call.
+    trees: Option<Vec<TreeText>>,
+    /// Byte offsets of line starts per file, for [`Self::line_col_of`].
+    line_starts: HashMap<String, Arc<Vec<usize>>>,
     queue: Vec<Pending>,
     /// Pass (`PH_*`) and in-pass group (e.g. block index) stamped on queued warnings.
     pub phase: u8,
@@ -107,6 +114,20 @@ struct Pending {
     no_context: bool,
 }
 
+/// Inverse of [`line_col`]: the byte offset of 1-based `line`/`col` in `src`.
+pub fn offset_of(src: &str, line: usize, col: usize) -> usize {
+    let start = if line <= 1 {
+        0
+    } else {
+        src.bytes()
+            .enumerate()
+            .filter(|&(_, b)| b == b'\n')
+            .nth(line - 2)
+            .map_or(src.len(), |(i, _)| i + 1)
+    };
+    (start + col.saturating_sub(1)).min(src.len())
+}
+
 /// 1-based (line, column) of byte `off` in `src`.
 pub fn line_col(src: &str, off: usize) -> (usize, usize) {
     let off = off.min(src.len());
@@ -137,6 +158,7 @@ impl<'a> Ctx<'a> {
             blocks: None,
             scopes: Vec::new(),
             trees: None,
+            line_starts: HashMap::new(),
             queue: Vec::new(),
             phase: 0,
             group: 0,
@@ -172,6 +194,28 @@ impl<'a> Ctx<'a> {
     pub fn resolve(&self, loc: SourceLoc) -> Option<(String, usize, usize)> {
         let r = self.design.session().resolve_location(loc)?;
         Some((r.file, r.line, r.column))
+    }
+
+    /// [`line_col`] of `off` in `file` (whose text is `src`), through a cached line index:
+    /// a large file with thousands of blocks made the linear scan quadratic.
+    pub fn line_col_of(&mut self, file: &str, src: &str, off: usize) -> (usize, usize) {
+        let starts = self
+            .line_starts
+            .entry(file.to_string())
+            .or_insert_with(|| {
+                let mut v = vec![0];
+                v.extend(
+                    src.bytes()
+                        .enumerate()
+                        .filter(|&(_, b)| b == b'\n')
+                        .map(|(i, _)| i + 1),
+                );
+                Arc::new(v)
+            })
+            .clone();
+        let off = off.min(src.len());
+        let line = starts.partition_point(|&s| s <= off);
+        (line, off - starts[line - 1] + 1)
     }
 
     /// Every procedural block of every instance body, once per module definition (blocks of a
@@ -251,10 +295,10 @@ impl<'a> Ctx<'a> {
                 let Some(src) = self.source(&file) else {
                     continue;
                 };
-                let (kw_line, kw_col) = line_col(&src, kw_off);
                 if !seen.insert((file.clone(), kw_off)) {
                     continue;
                 }
+                let (kw_line, kw_col) = self.line_col_of(&file, &src, kw_off);
                 out.push(ProcBlock {
                     sym: b,
                     inst,
@@ -290,12 +334,12 @@ impl<'a> Ctx<'a> {
                 .syntax_trees()
                 .into_iter()
                 .map(|t| {
-                    let text = t.text();
+                    let text: Arc<str> = Arc::from(t.text());
                     let file = texts
                         .iter()
                         .find(|(_, s)| **s == *text)
                         .map(|(f, _)| f.clone());
-                    (t, file)
+                    (t, file, text)
                 })
                 .collect();
             self.trees = Some(v);
@@ -305,9 +349,8 @@ impl<'a> Ctx<'a> {
     /// The source text of `sym`'s declaration syntax.
     pub fn syntax_text(&mut self, sym: Symbol<'a>) -> Option<String> {
         self.ensure_trees();
-        for (t, _) in self.trees.as_ref()? {
+        for (t, _, text) in self.trees.as_ref()? {
             let Some(n) = sym.syntax(t) else { continue };
-            let text = t.text();
             let r = n.byte_range();
             return text.get(r.start..r.end.min(text.len())).map(str::to_string);
         }
@@ -328,10 +371,9 @@ impl<'a> Ctx<'a> {
             return None;
         }
         let trees = self.trees.as_ref()?;
-        for (t, file) in trees {
+        for (t, file, text) in trees {
             let Some(n) = sym.syntax(t) else { continue };
             let file = file.clone()?;
-            let text = t.text();
             let r = n.byte_range();
             let hay = text.get(r.start..r.end.min(text.len()))?;
             let b = hay.as_bytes();
@@ -342,7 +384,7 @@ impl<'a> Ctx<'a> {
                 let ok_l = at == 0 || !crate::sem::is_ident(b[at - 1]);
                 let ok_r = end >= b.len() || !crate::sem::is_ident(b[end]);
                 if ok_l && ok_r {
-                    let (line, col) = line_col(&text, r.start + at);
+                    let (line, col) = line_col(text, r.start + at);
                     return Some(Loc {
                         file,
                         line,

@@ -17,7 +17,7 @@ use carc_util::Code;
 use sv_lang::kinds::{ExpressionKind, SymbolKind, TimingControlKind};
 use sv_lang::{EdgeKind, Expression, ProceduralBlockKind, SemNode, TimingControl};
 
-use crate::ctx::{Ctx, PH_ACTIVE, PH_WIDTHCOMMIT, line_col};
+use crate::ctx::{Ctx, PH_ACTIVE, PH_WIDTHCOMMIT, line_col, offset_of};
 use crate::sem::walk;
 
 fn has_edge(tc: TimingControl<'_>) -> bool {
@@ -107,8 +107,16 @@ pub fn run(cx: &mut Ctx<'_>) {
         });
         for (e, nb) in found {
             let Some(lhs) = e.left() else { continue };
+            // The raw offset of a left-hand side from a macro is into the expansion buffer, not
+            // into `src`; go through the resolved line/column, and skip other files.
+            let Some((file, l, c)) = cx.resolve(lhs.source_range().end) else {
+                continue;
+            };
+            if file != b.file {
+                continue;
+            }
             let pos = {
-                let mut p = lhs.source_range().end.offset as usize;
+                let mut p = offset_of(&src, l, c);
                 let bytes = src.as_bytes();
                 while p < bytes.len() && (bytes[p].is_ascii_whitespace() || bytes[p] == b')') {
                     p += 1;
@@ -116,7 +124,9 @@ pub fn run(cx: &mut Ctx<'_>) {
                 p
             };
             let (line, col) = line_col(&src, pos);
-            let len = src[pos.min(src.len())..]
+            let len = src
+                .get(pos.min(src.len())..)
+                .unwrap_or("")
                 .bytes()
                 .take_while(|c| b"<>=+-*/%&|^!".contains(c))
                 .count();

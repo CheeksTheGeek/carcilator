@@ -152,19 +152,13 @@ pub fn driver_args(opts: &Options, diag: &Diag, allow_use_before_declare: bool) 
     }
     for (name, value) in builtin_defines(opts) {
         push("-D");
-        if value.is_empty() {
-            push(&name);
-        } else {
-            push(&format!("{name}={value}"));
-        }
+        push(&format!("{name}={value}"));
     }
+    // Always `NAME=value`: slang's bare `-D NAME` means `NAME` = 1, Verilator's `+define+NAME`
+    // (and `+define+NAME=`) is an empty macro.
     for (name, value) in &opts.defines {
         push("-D");
-        if value.is_empty() {
-            push(name);
-        } else {
-            push(&format!("{name}={value}"));
-        }
+        push(&format!("{name}={value}"));
     }
     for name in &opts.undefines {
         push("-U");

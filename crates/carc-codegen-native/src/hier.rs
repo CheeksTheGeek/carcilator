@@ -264,8 +264,13 @@ fn emit_proc<'a>(
     let completion = match sk {
         Spawn::Initial => "k.end(tc.tid);\n".to_string(),
         Spawn::Final => String::new(),
-        Spawn::AlwaysSens => format!("a{tag}{n}(w, k, tc.tid, {});\n", snap.0),
-        Spawn::AlwaysFree => "k.wake(tc.tid);\n".to_string(),
+        Spawn::AlwaysSens => format!(
+            "if k.finishing() {{ k.end(tc.tid); }} else {{ a{tag}{n}(w, k, tc.tid, {}); }}\n",
+            snap.0
+        ),
+        Spawn::AlwaysFree => {
+            "if k.finishing() { k.end(tc.tid); } else { k.wake(tc.tid); }\n".to_string()
+        }
         Spawn::Comb => {
             let mut rw = Rw {
                 reads: BTreeMap::new(),

@@ -135,3 +135,30 @@ endmodule
 "#,
     );
 }
+
+#[test]
+fn always_does_not_restart_after_finish() {
+    // t_timing_finish2: the static local is re-initialised on a restart, so a restarted
+    // always block would print the loop again after `$finish`.
+    finishes(
+        "timing_finish2",
+        r#"
+module t (input clk);
+  reg c2 = 1'b0;
+  int messages;
+  always #1 c2 = ~c2;
+  always begin
+    static int counter = 0;
+    while (counter < 3) begin
+      counter += 1;
+      messages += 1;
+      @(posedge c2);
+    end
+    $write("*-* All Finished *-*\n");
+    $finish;
+  end
+  final if (messages != 3) begin $write("bad %0d\n", messages); $stop; end
+endmodule
+"#,
+    );
+}

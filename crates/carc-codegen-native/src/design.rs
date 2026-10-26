@@ -256,9 +256,14 @@ fn emit_with(
                 Spawn::Initial => c.push_str("k.end(tc.tid);\n"),
                 Spawn::Final => {}
                 Spawn::AlwaysSens => {
-                    let _ = writeln!(c, "a{n}(w, k, tc.tid, None);");
+                    let _ = writeln!(
+                        c,
+                        "if k.finishing() {{ k.end(tc.tid); }} else {{ a{n}(w, k, tc.tid, None); }}"
+                    );
                 }
-                Spawn::AlwaysFree => c.push_str("k.wake(tc.tid);\n"),
+                Spawn::AlwaysFree => {
+                    c.push_str("if k.finishing() { k.end(tc.tid); } else { k.wake(tc.tid); }\n")
+                }
                 Spawn::Comb => {
                     let mut reads = BTreeSet::new();
                     let mut writes = BTreeSet::new();

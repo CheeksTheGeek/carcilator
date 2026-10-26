@@ -1715,9 +1715,6 @@ impl<'a, 'b> Em<'a, 'b> {
                 return unsup("nested concatenation as an assignment target");
             }
             let pr = self.resolve(p)?;
-            if pr.val {
-                return unsup("concatenation target of a composite value");
-            }
             let Some(bi) = self.pty_bits(pr.pty) else {
                 return unsup("concatenation target of a non-bit value");
             };

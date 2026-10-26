@@ -679,3 +679,28 @@ module t2; initial #1 $display("t2 %m"); endmodule
     assert!(want.1.contains("t2 t2"), "{want:?}");
     assert_eq!(want, run_generated(&d, "twotops"));
 }
+
+#[test]
+fn concatenation_targets_in_composite_storage() {
+    let src = r#"
+module top;
+  logic [7:0] m [4];
+  logic [3:0] q [$];
+  logic [3:0] a [int];
+  logic [3:0] x;
+  int i = 2;
+  initial begin
+    q.push_back(0);
+    q.push_back(0);
+    {m[1], x} = 12'hABC;
+    {m[i], m[3]} = 16'h1234;
+    {q[1], a[7], x} = 12'h567;
+    $display("%h %h %h %h %h %h %h", m[1], m[2], m[3], q[1], a[7], x, a.num());
+  end
+endmodule
+"#;
+    let d = elaborate_src("concat_composite", src);
+    let want = interp(&d);
+    assert!(want.1.contains("ab 12 34"), "{want:?}");
+    assert_eq!(want, run_generated(&d, "concat_composite"));
+}

@@ -44,6 +44,7 @@
 #![allow(clippy::missing_safety_doc)]
 
 pub mod bits;
+pub mod native;
 pub mod open_array;
 pub mod scope;
 

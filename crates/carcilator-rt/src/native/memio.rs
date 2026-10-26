@@ -132,6 +132,7 @@ pub fn readmem<W>(
     left: i32,
     right: i32,
     w: u32,
+    assoc: bool,
 ) -> Vec<(i64, BitVec)> {
     let name = String::from_utf8_lossy(name).into_owned();
     let mut out = Vec::new();
@@ -145,7 +146,9 @@ pub fn readmem<W>(
         return out;
     };
     let text: String = bytes.iter().map(|&c| c as char).collect();
-    let lsb = i64::from(left.min(right));
+    // An associative array takes entries at the file's addresses, with no declared range
+    // (`VL_READMEM_N` for `VlAssocArray`).
+    let lsb = if assoc { 0 } else { i64::from(left.min(right)) };
     let len = i64::from((left - right).unsigned_abs()) + 1;
     // VL_READMEM_N: `start` below the first row is the first row; `end` defaults to ~0.
     let start_u = start.map_or(lsb, |v| v.max(lsb)) as u64;
@@ -161,7 +164,7 @@ pub fn readmem<W>(
     } {
         let addr = addr_u as i64;
         let d = (addr - i64::from(left)) * if left >= right { -1 } else { 1 };
-        if d < 0 || d >= len {
+        if !assoc && (d < 0 || d >= len) {
             // VL_READMEM_N: an address outside the array is fatal.
             fatal = Some((line, "$readmem file address beyond bounds of array"));
             break;

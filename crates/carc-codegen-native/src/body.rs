@@ -2145,32 +2145,53 @@ impl<'a, 'b> Em<'a, 'b> {
         let (start, finish) = (addr(2), addr(3));
         let mut pr = self.resolve(p)?;
         let types = self.types();
-        let (Pty::T(t), false) = (pr.pty, pr.val) else {
-            return unsup("$readmem target that is not an unpacked array of vectors");
+        let Pty::T(t) = pr.pty else {
+            return unsup("$readmem target that is not an unpacked or associative array");
         };
-        let Type::Unpacked { elem, range } = types.get(t) else {
-            return unsup("$readmem target that is not an unpacked array of vectors");
+        let (elem, assoc, (left, right)) = match types.get(t) {
+            Type::Unpacked { elem, range } if !pr.val => (*elem, None, (range.left, range.right)),
+            Type::Assoc { elem, key } => (*elem, Some(*key), (0, -1)),
+            _ => return unsup("$readmem target that is not an unpacked or associative array"),
         };
-        let Some(ei) = types.bits_info(*elem) else {
-            return unsup("$readmem target that is not an unpacked array of vectors");
+        let Some(ei) = types.bits_info(elem) else {
+            return unsup("$readmem target that is not an array of vectors");
         };
-        let (left, right) = (range.left, range.right);
         let name = self.str_bytes(*file)?;
         let n = self.next_label();
         let _ = writeln!(
             self.out,
-            "for (ma{n}, mv{n}) in carcilator_rt::native::memio::readmem(k, &{name}, {hex}, {start}, {finish}, {left}, {right}, {}) {{",
-            ei.width
+            "for (ma{n}, mv{n}) in carcilator_rt::native::memio::readmem(k, &{name}, {hex}, {start}, {finish}, {left}, {right}, {}, {}) {{",
+            ei.width,
+            assoc.is_some()
         );
-        pr.elems
-            .push(format!("ops::upos(Some(ma{n}), {left}, {right})"));
-        pr.pty = Pty::T(*elem);
-        pr.val = false;
+        match assoc {
+            None => pr
+                .elems
+                .push(format!("ops::upos(Some(ma{n}), {left}, {right})")),
+            Some(key) => {
+                let ki = key.and_then(|k| types.bits_info(k));
+                let kw = match ki {
+                    Some(i) => format!("Some(({}, {}))", i.width, i.four_state),
+                    None => "None".to_string(),
+                };
+                let signed = ki.is_some_and(|i| i.signed);
+                let kbits = ki.map_or(32, |i| i.width);
+                let default = dflt(types, elem, false);
+                pr.dsteps.push(format!(
+                    "dynv::key_step(Value::Bits(BitVec::from_i64({kbits}, ma{n})), {kw}, {signed}, {default})"
+                ));
+            }
+        }
+        pr.pty = Pty::T(elem);
         let l = format!("p{}", self.next_label());
         let lines = pr.resolve_lines(&l);
         // Stored as scanned, not `fit` to the element's state count: the interpreter stores the
         // file's `x`/`z` digits even into a two-state element (`read_mem`).
-        let nv = format!("mv{n}");
+        let nv = if pr.val {
+            format!("Value::Bits(mv{n})")
+        } else {
+            format!("mv{n}")
+        };
         let core = self.store_core(&pr, "nv");
         let dr = if pr.net.is_some() {
             "let dr = w.drv; "

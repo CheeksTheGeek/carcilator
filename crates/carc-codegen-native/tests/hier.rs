@@ -558,6 +558,33 @@ endmodule
 }
 
 #[test]
+fn readmem_into_associative_arrays() {
+    let dir = std::env::var("TMPDIR").unwrap_or_else(|_| "/tmp".into());
+    std::fs::write(format!("{dir}/carc_ra.hex"), "@10\nAB cd\n@ffff0000\n01\n").unwrap();
+    let src = format!(
+        r#"
+module mem;
+  bit [7:0] m [bit [31:0]];
+  logic [3:0] n [int];
+  initial begin
+    $readmemh("{dir}/carc_ra.hex", m);
+    $readmemh("{dir}/carc_ra.hex", n, 16, 16);
+    $display("%0d %h %h %h %h", m.num(), m[32'h10], m[32'h11], m[32'hffff0000], n[16]);
+  end
+endmodule
+module top;
+  mem a();
+  mem b();
+endmodule
+"#
+    );
+    let d = elaborate_src("readmem_assoc", &src);
+    let want = interp(&d);
+    assert!(want.1.contains("ab"), "{want:?}");
+    assert_eq!(want, run_generated(&d, "readmem_assoc"));
+}
+
+#[test]
 fn event_list_with_computed_constant_indices() {
     // The index values live in the body, outside the event list: the optimiser must keep them
     // and the arming function must evaluate constant arithmetic (`prefill_consts`).

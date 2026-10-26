@@ -248,9 +248,10 @@ def do_config(cfg, fp):
         else:
             rec(fp, cfg=cfg, test=t, stage="interp", status="skipped", detail="same as earlier test: " + mode_dead["interp"])
 
-        # native codegen: only if elaboration works (interp got past the front end)
-        if "interp" in mode_dead and mode_dead["interp"].split(":")[0] in ("unsupported", "diagnostic", "crash"):
-            rec(fp, cfg=cfg, test=t, stage="native", status="skipped", detail="front end/elaboration fails: " + mode_dead["interp"])
+        # native codegen: only if elaboration works (the interp build got past the front end); a run-time
+        # failure of the interpreter says nothing about the native model
+        if int_state != "ok" and int_state.split(":")[0] in ("unsupported", "diagnostic", "crash"):
+            rec(fp, cfg=cfg, test=t, stage="native", status="skipped", detail="front end/elaboration fails: " + int_state)
             continue
         if nat_state is None:
             env = dict(ENV, CARCILATOR_CODEGEN="native")

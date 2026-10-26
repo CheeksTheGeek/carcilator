@@ -524,9 +524,18 @@ fn emit_with(
         "pub struct World {{\n{fields}    pub k: Vec<BitVec>,\n{frame_fields}{st_fields}{sd_field}}}\n\nimpl World {{\n    fn new() -> Self {{\n        World {{\n{inits}            k: vec![\n{consts}            ],\n{frame_inits}{st_inits}{sd_init}        }}\n    }}\n}}\n\n{frames}\n{fn_structs}\n{funcs}"
     );
     let uses_dpi = !cx.imports.is_empty();
+    // The scope name is the model name `top` and the instance path (the elaborator already put
+    // the model name in front when the run named one).
+    let dpi_scope = {
+        let n = design.insts[inst].name.as_str();
+        if n.starts_with("top.") {
+            n.to_string()
+        } else {
+            format!("top.{n}")
+        }
+    };
     if uses_dpi {
-        let scope = format!("top.{}", design.insts[inst].name.as_str());
-        s.push_str(&crate::dpi::prelude(lay.dpi_rust, &scope));
+        s.push_str(&crate::dpi::prelude(lay.dpi_rust, &dpi_scope));
         s.push_str(&dpi_exports);
         if !lay.dpi_rust {
             s.push_str(&crate::dpi::c_decls(design, &cx.imports)?);
@@ -613,9 +622,11 @@ fn emit_with(
     };
     let dpi_init = if uses_dpi && !lay.dpi_rust {
         format!(
-            "    std::hint::black_box(carcilator_dpi::force_link());\n    DPI_SCOPE.set(carcilator_dpi::scope::register_scope({:?}, {tu}) as usize);\n",
-            format!("top.{}", design.insts[inst].name.as_str())
+            "    carcilator_dpi::native::line_buffer_stdout();\n    std::hint::black_box(carcilator_dpi::force_link());\n    DPI_SCOPE.set(carcilator_dpi::scope::register_scope({:?}, {tu}) as usize);\n",
+            dpi_scope
         )
+    } else if uses_dpi {
+        "    carcilator_dpi::native::line_buffer_stdout();\n".to_string()
     } else {
         String::new()
     };

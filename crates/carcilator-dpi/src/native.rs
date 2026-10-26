@@ -154,3 +154,28 @@ pub fn logic_to_u8(b: Bit) -> u8 {
         Bit::X => 3,
     }
 }
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" {
+    static stdout: *mut core::ffi::c_void;
+    fn setvbuf(
+        f: *mut core::ffi::c_void,
+        buf: *mut core::ffi::c_char,
+        mode: core::ffi::c_int,
+        size: usize,
+    ) -> core::ffi::c_int;
+}
+
+/// Make C's `stdout` line buffered. The simulator prints through Rust's line-buffered stdout;
+/// a DPI library's `printf` goes through libc's, which is fully buffered when stdout is a file or
+/// pipe, so without this the two streams reach the output in a different order than the calls
+/// (Verilator prints both through libc, so its order is the call order).
+pub fn line_buffer_stdout() {
+    #[cfg(target_os = "linux")]
+    // SAFETY: `stdout` is libc's standard stream and `setvbuf` with a null buffer only changes
+    // its mode; it is called before the first output of the process.
+    unsafe {
+        const IOLBF: core::ffi::c_int = 1;
+        setvbuf(stdout, core::ptr::null_mut(), IOLBF, 0);
+    }
+}

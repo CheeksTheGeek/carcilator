@@ -207,7 +207,7 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         toml.push_str(&dpi_dep);
         if let Some(user) = &opts.dpi_rust {
             write_if_changed(&dir.join("src/dpi_user.rs"), user.as_bytes(), &mut files)?;
-            main_rs = format!("mod dpi_user;\n{main_rs}");
+            main_rs.push_str("\nmod dpi_user;\n");
         } else {
             // The C layer: link the user's archive and make the linker keep the `svdpi.h`
             // symbols of carcilator-dpi that the C code calls (`force_link`, called from `make`).

@@ -181,6 +181,11 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool, keep_empty: bool) -> Res<Opti
     if statics.is_empty() && !keep_empty {
         return Ok(None);
     }
+    // A DPI export stores to design variables from inside an import call, outside the schedule
+    // the planner proved against; the event kernel (which notifies readers) runs such a design.
+    if !statics.is_empty() && !d.exports.is_empty() {
+        return unsup("DPI exports in a design with a static schedule");
+    }
     for (iid, inst) in &insts {
         let ds = &an.defs[inst.def];
         for (uid, _) in ds.units.iter_enumerated() {

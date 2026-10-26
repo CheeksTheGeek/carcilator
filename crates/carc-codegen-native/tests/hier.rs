@@ -820,3 +820,34 @@ endmodule
 "#,
     );
 }
+
+#[test]
+fn explicit_list_loop_settles_at_time_zero() {
+    same(
+        "combo_loop_settle",
+        r#"
+module t;
+  logic clk = 0;
+  integer cyc = 1;
+  reg [31:0] runner = 5;
+  reg [31:0] runnerm1;
+  always #5 clk = ~clk;
+  always @(posedge clk) begin
+    if (cyc != 0) begin
+      cyc <= cyc + 1;
+      if (cyc == 1) $display("r1=%0d", runner);
+      if (cyc == 2) runner = 20;
+      if (cyc == 3) begin $display("r3=%0d", runner); $finish; end
+    end
+  end
+  always @(runner) runnerm1 = runner - 32'd1;
+  always @(runnerm1) begin
+    if (runner > 0) begin
+      runner = runnerm1;
+      $display("[%0t] runner=%0d", $time, runner);
+    end
+  end
+endmodule
+"#,
+    );
+}

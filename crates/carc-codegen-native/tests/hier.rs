@@ -704,3 +704,25 @@ endmodule
     assert!(want.1.contains("ab 12 34"), "{want:?}");
     assert_eq!(want, run_generated(&d, "concat_composite"));
 }
+
+/// A queue living in a composite (here an unpacked array of queues) is reached through path steps
+/// that are used twice (read the aggregate, store it back): the step values must be cloned.
+#[test]
+fn queue_in_composite_storage_and_keyword_port_names() {
+    same(
+        "hier_qelem",
+        r#"
+module top;
+  int qa[2][$];
+  logic in, type_;
+  initial begin
+    qa[0].push_back(5); qa[0].push_back(6); qa[1].push_front(1);
+    $display("%0d %0d %0d %p", qa[0].size(), qa[0].pop_front(), qa[1].size(), qa[0]);
+    in = 1; type_ = ~in;
+    $display("%b %b", in, type_);
+    $finish;
+  end
+endmodule
+"#,
+    );
+}

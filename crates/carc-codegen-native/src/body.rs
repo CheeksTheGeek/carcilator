@@ -342,7 +342,9 @@ impl PRes {
 
     /// `[Step, ..]` slice expression of the composite steps and the bit selection (`val` only).
     fn steps(&self) -> String {
-        let mut v: Vec<String> = (0..self.dsteps.len()).map(|i| format!("d{i}")).collect();
+        let mut v: Vec<String> = (0..self.dsteps.len())
+            .map(|i| format!("d{i}.clone()"))
+            .collect();
         if self.lsb.is_some() {
             v.push(format!("Step::Bits(lb, {})", self.width));
         }

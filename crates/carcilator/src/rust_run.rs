@@ -164,9 +164,11 @@ fn native_flow(
         Ok(Some((_, dm))) => {
             // `%m` names the instance under the model's name (`top.t`), as the interpreter does.
             let mut named = d.clone();
-            let top = named.tops[0];
-            let n = format!("{}.{}", dm.top_name, named.insts[top].name.as_str());
-            named.insts[top].name = carc_ir::Symbol::new(&n);
+            // A design with no top (only packages and classes) has no instance to rename.
+            if let Some(&top) = named.tops.first() {
+                let n = format!("{}.{}", dm.top_name, named.insts[top].name.as_str());
+                named.insts[top].name = carc_ir::Symbol::new(&n);
+            }
             renamed = Some(named);
             gopts.testbench = Some(format!(
                 "fn testbench<M: VerilatedModel + PortAccess>(top: &mut M) -> i32 {{\n    \

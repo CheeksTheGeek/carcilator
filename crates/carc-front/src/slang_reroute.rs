@@ -293,17 +293,32 @@ pub fn is_conversion_error(d: &Diagnostic) -> bool {
         || d.code == diag::RefTypeMismatch
 }
 
-/// `d` is located at the expression of a named port connection `.p(expr)`.
+/// `d` is located at the expression of a named port connection `.p(expr)` (not the argument of
+/// a method call `obj.m(expr)`: a connection's `.` follows `(`, `,` or nothing).
 pub fn at_named_port(d: &Diagnostic) -> bool {
     let Some(src) = d.source.as_deref() else {
         return false;
     };
     let m = mask_comments(src);
     let off = d.byte_offset.min(m.len());
-    m.get(..off).is_some_and(preceded_by_named_port)
+    let Some(before) = m.get(..off) else {
+        return false;
+    };
+    named_port_dot(before).is_some_and(|dot| {
+        matches!(
+            before[..dot].trim_end().bytes().last(),
+            None | Some(b'(' | b',')
+        )
+    })
 }
 
 fn preceded_by_named_port(before: &str) -> bool {
+    named_port_dot(before).is_some()
+}
+
+/// Byte offset of the `.` of the named port connection `.p(` whose expression `before` ends
+/// inside, if any.
+fn named_port_dot(before: &str) -> Option<usize> {
     // Step out of enclosing `{..}` concatenations to the connection's own `(`.
     let b = before.as_bytes();
     let mut depth = 0i32;
@@ -323,12 +338,10 @@ fn preceded_by_named_port(before: &str) -> bool {
         }
     }
     let t = before[..end].trim_end();
-    let Some(t) = t.strip_suffix('(') else {
-        return false;
-    };
-    let t = t.trim_end();
+    let t = t.strip_suffix('(')?.trim_end();
     let n = t.bytes().rev().take_while(|&c| is_ident_byte(c)).count();
-    n > 0 && t[..t.len() - n].trim_end().ends_with('.')
+    let d = t[..t.len() - n].trim_end();
+    (n > 0 && d.ends_with('.')).then(|| d.len() - 1)
 }
 
 /// A declaration starting at keyword `kw` (up to `,` `;` `)`) mentions `name` before any `=`.

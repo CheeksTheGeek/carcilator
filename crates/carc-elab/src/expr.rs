@@ -1115,6 +1115,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         };
         if let Some(cv) = e.constant_value()
             && !calls_stateful(e)
+            && !formats_enum(e)
             && let Some(mut c) = const_of(&cv, &t)
         {
             // slang scales `5ns` to its own context unit, 1ns when the body declares none;
@@ -2347,4 +2348,21 @@ fn calls_stateful(e: Expression<'_>) -> bool {
         return true;
     }
     e.operands().iter().any(|o| calls_stateful(*o))
+}
+
+/// A `$sformatf`-like call with an enum argument: slang's constant evaluation prints the value
+/// where Verilator prints the member name (`$sformatf("%s", E03)`), so it is lowered instead.
+fn formats_enum(e: Expression<'_>) -> bool {
+    e.kind() == EK::Call
+        && e.call_subroutine_name()
+            .is_some_and(|n| matches!(n.as_str(), "$sformatf" | "$psprintf" | "$sformat"))
+        && e.operands().iter().any(|a| {
+            let mut a = *a;
+            while a.kind() == EK::Conversion
+                && let Some(op) = a.conversion_operand()
+            {
+                a = op;
+            }
+            a.expr_type().is_some_and(|t| t.canonical().is_enum())
+        })
 }

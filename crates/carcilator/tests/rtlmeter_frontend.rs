@@ -222,3 +222,45 @@ fn always_star_reading_nothing_never_runs() {
     assert!(!build.contains("%Error"), "{build}");
     assert_eq!(out, "d 4\n");
 }
+
+#[test]
+fn enum_methods_and_enum_formatting() {
+    // OpenTitan sw_test_status_if.sv `sw_test_status.name()`; Verilator's tables: a value that
+    // is no member names "" and steps to 0, `%p`/`%s` print the name (or the decimal value).
+    let (build, out, _) = run(
+        "enum-methods",
+        "module top;\n  typedef enum {E01 = 1, E03 = 3, E04 = 4} e_t;\n  e_t e = E04; e_t u; string s;\n  \
+         initial begin\n    u = e_t'(17);\n    \
+         $display(\"%s %s [%s] %0d %0d %0d %0d\", e.name(), e.next().name(), u.name(), e.next(2), e.prev(), u.next(), e.num());\n    \
+         $display(\"%0d %0d\", e.first(), e.last());\n    \
+         s = $sformatf(\"%s\", E03); $display(\"[%s] %p %p %s\", s, e, u, E01);\n  end\nendmodule\n",
+    );
+    assert!(!build.contains("%Error"), "{build}");
+    assert_eq!(out, "E04 E01 [] 3 3 3 3\n1 4\n[E03] E04 17 E01\n");
+}
+
+#[test]
+fn export_in_uninstantiated_generate_branch_is_ignored() {
+    // OpenTitan ibex_if_stage: the DPI exports of `gen_prefetch_buffer` with ICache=1.
+    let (build, out, _) = run(
+        "export-uninst",
+        "module sub #(parameter bit ICache = 1);\n  if (ICache) begin : gen_icache\n  \
+         end else begin : gen_prefetch_buffer\n    export \"DPI-C\" function get_key;\n    \
+         function automatic int get_key(output bit [127:0] val); val = 0; return 0; endfunction\n  \
+         end\nendmodule\nmodule top;\n  sub u();\n  initial $display(\"ok\");\nendmodule\n",
+    );
+    assert!(!build.contains("%Error"), "{build}");
+    assert_eq!(out, "ok\n");
+}
+
+#[test]
+fn enum_method_argument_is_still_enumvalue() {
+    // `obj.m(0)` looks like a port connection `.m(0)` in text but is a call: still ENUMVALUE
+    // (t_class_param_enum_bad).
+    let (build, _, _) = run(
+        "enum-call",
+        "typedef enum bit {A = 0, B = 1} enum_t;\nclass C;\n  function int toInt(enum_t t); return int'(t); endfunction\n\
+         endclass\nmodule top;\n  initial begin\n    automatic C c = new;\n    void'(c.toInt(0));\n  end\nendmodule\n",
+    );
+    assert!(build.contains("%Error-ENUMVALUE"), "{build}");
+}

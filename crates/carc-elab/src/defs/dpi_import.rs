@@ -141,6 +141,11 @@ impl<'d> P1<'d> {
         let mut done = std::collections::HashSet::new();
         for ex in self.design.dpi_exports() {
             let sub = ex.subroutine();
+            // slang also lists exports of generate branches that are not instantiated (OpenTitan
+            // ibex_if_stage `gen_prefetch_buffer` with ICache=1); they do not exist in the design.
+            if in_uninstantiated_block(sub) {
+                continue;
+            }
             let c_name = ex.c_identifier();
             let home = if let Some(&(pid, f)) = self.pkgs.funcs.get(&sub.id()) {
                 Some((Some(pid), None, f))
@@ -343,6 +348,20 @@ fn export_c_name(text: &str, name: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// `sym` is declared inside a generate block that was not instantiated.
+fn in_uninstantiated_block(sym: SSym<'_>) -> bool {
+    let mut p = sym.parent();
+    while let Some(s) = p {
+        if s.kind() == sv_lang_kinds::SymbolKind::GenerateBlock
+            && s.generate_block_is_uninstantiated()
+        {
+            return true;
+        }
+        p = s.parent();
+    }
+    false
 }
 
 #[cfg(test)]

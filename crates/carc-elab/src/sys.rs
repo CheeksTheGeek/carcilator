@@ -72,6 +72,44 @@ fn consumed_args(fmt: &str) -> usize {
     n
 }
 
+/// Byte offset of the conversion letter of the `k`-th argument-consuming specifier of `fmt`.
+fn spec_pos(fmt: &str, k: usize) -> Option<usize> {
+    let b = fmt.as_bytes();
+    let (mut i, mut n) = (0, 0);
+    while i < b.len() {
+        if b[i] != b'%' {
+            i += 1;
+            continue;
+        }
+        let mut j = i + 1;
+        while j < b.len() && (b[j].is_ascii_digit() || matches!(b[j], b'.' | b'-' | b'+')) {
+            j += 1;
+        }
+        let c = *b.get(j)?;
+        if !matches!(c, b'%' | b'm' | b'M' | b'l' | b'L') {
+            if n == k {
+                return Some(j);
+            }
+            n += 1;
+        }
+        i = j + 1;
+    }
+    None
+}
+
+/// The conversion letter of the `k`-th argument-consuming specifier of `fmt`, lower-cased.
+fn spec_of(fmt: &str, k: usize) -> Option<char> {
+    spec_pos(fmt, k).map(|p| char::from(fmt.as_bytes()[p]).to_ascii_lowercase())
+}
+
+/// `fmt` with the conversion letter of its `k`-th argument specifier replaced by `c`.
+fn respec(fmt: &str, k: usize, c: char) -> String {
+    match spec_pos(fmt, k) {
+        Some(p) => format!("{}{c}{}", &fmt[..p], &fmt[p + 1..]),
+        None => fmt.to_string(),
+    }
+}
+
 /// `("$displayb") -> ("$display", 'b')`: the base task name and its default radix.
 fn split_radix(name: &str) -> (&str, char) {
     match name.strip_suffix(['b', 'h', 'o']) {
@@ -138,7 +176,31 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     }
                 });
             }
-            let v = self.expr(*a);
+            // `%p` (and, non-standard like most simulators, `%s`) of an enum prints its member
+            // name, or the value in decimal when it is none (t_enum_type_methods,
+            // t_enum_large_methods). slang converts a constant member under `%s` to a string.
+            let mut a = *a;
+            while a.kind() == EK::Conversion
+                && let Some(op) = a.conversion_operand()
+                && op.expr_type().is_some_and(|t| t.canonical().is_enum())
+            {
+                a = op;
+            }
+            let v = self.expr(a);
+            let v = match (k < needed, a.expr_type()) {
+                (true, Some(t))
+                    if t.canonical().is_enum() && matches!(spec_of(&fmt, k), Some('p' | 's')) =>
+                {
+                    match self.enum_members(&t) {
+                        Some((ety, m)) if !m.is_empty() => {
+                            fmt = respec(&fmt, k, 's');
+                            self.enum_name_value(v, ety, &m, true)
+                        }
+                        _ => v,
+                    }
+                }
+                _ => v,
+            };
             vals.push(Arg::Val(v));
         }
         (fmt, vals)
@@ -536,6 +598,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     return v;
                 }
                 if let Some(v) = self.string_method(&name, e, ty) {
+                    return v;
+                }
+                if let Some(v) = self.enum_method(&name, e, ty) {
                     return v;
                 }
                 self.unsup(sp, &format!("system call {name}"));

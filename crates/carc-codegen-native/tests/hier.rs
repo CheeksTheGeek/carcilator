@@ -796,3 +796,27 @@ endmodule
 "#,
     );
 }
+
+#[test]
+fn array_ref_arguments() {
+    same(
+        "array_ref_args",
+        r#"
+module t;
+  task automatic fun_array(ref int af[2], const ref int cf[2]);
+    af[0] = cf[1] + 1;
+    af[1] = cf[0] + 2;
+  endtask
+  initial begin
+    int ca[2];
+    int ra[2];
+    ca[0] = 32'h1234;
+    ca[1] = 32'h2345;
+    fun_array(ra, ca);
+    $display("%h %h", ra[0], ra[1]);
+    $finish;
+  end
+endmodule
+"#,
+    );
+}

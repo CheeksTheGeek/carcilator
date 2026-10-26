@@ -1964,13 +1964,30 @@ impl<'a, 'b> Em<'a, 'b> {
                         return unsup("argument of a different representation than its parameter");
                     }
                     let e = self.coerce_to(pty, format!("{}.clone()", self.vn(*v)));
-                    let _ = write!(s, "clc.l{} = {e}; ", param.index());
+                    if prt == Rt::Dyn && !is_val(self.types(), pty) {
+                        // A whole unpacked array of typed storage (`Vec<BitVec>`...).
+                        let _ = write!(
+                            s,
+                            "{{ let nv = {e}; dynv::SetVal::set_val(&mut clc.l{}, &nv); }} ",
+                            param.index()
+                        );
+                    } else {
+                        let _ = write!(s, "clc.l{} = {e}; ", param.index());
+                    }
                 }
                 Arg::Place(p) => {
                     if fb.locals[param].dir != Some(ArgDir::Output) {
                         let r = self.read_expr(p, pty)?;
                         let e = self.coerce_to(pty, r);
-                        let _ = write!(s, "clc.l{} = {e}; ", param.index());
+                        if prt == Rt::Dyn && !is_val(self.types(), pty) {
+                            let _ = write!(
+                                s,
+                                "{{ let nv = {e}; dynv::SetVal::set_val(&mut clc.l{}, &nv); }} ",
+                                param.index()
+                            );
+                        } else {
+                            let _ = write!(s, "clc.l{} = {e}; ", param.index());
+                        }
                     }
                     copyout.push((p, param.index()));
                 }
@@ -1980,7 +1997,12 @@ impl<'a, 'b> Em<'a, 'b> {
         self.out.push_str(&s);
         self.out.push('\n');
         for (p, li) in copyout {
-            let e = format!("clc.l{li}.clone()");
+            let lty = fb.locals[carc_ir::LocalId::new(li)].ty;
+            let e = if rt(self.types(), lty)? == Rt::Dyn && !is_val(self.types(), lty) {
+                format!("dynv::ToVal::to_val(&clc.l{li})")
+            } else {
+                format!("clc.l{li}.clone()")
+            };
             self.emit_store(p, &e, WriteKind::Blocking)?;
         }
         if st {

@@ -264,3 +264,22 @@ fn enum_method_argument_is_still_enumvalue() {
     );
     assert!(build.contains("%Error-ENUMVALUE"), "{build}");
 }
+
+#[test]
+fn partial_force_and_release() {
+    // Caliptra tb services: `force a.b[g].c = 1` of a member select of a variable (slang demotes
+    // it to an invalid statement with BadProceduralForce; Verilator forces just those bits).
+    let (build, out, _) = run(
+        "force-partial",
+        "module top;\n  typedef struct packed { logic we; logic [3:0] next; } f_t;\n  f_t [3:0] ctl;\n  \
+         logic [7:0] v; wire [7:0] w; reg [7:0] d = 8'h00; assign w = d;\n  \
+         for (genvar g = 1; g < 3; g++) begin : gl\n    initial begin\n      #(g*2) force ctl[g].we = 1'b1;\n      \
+         force ctl[g].next = 4'h8 + g;\n    end\n  end\n  initial begin\n    ctl = '0; v = 0;\n    \
+         force v[3:2] = 2'b11; force w[1] = 1'b1;\n    #5 $display(\"%h %h %h\", ctl, v, w);\n    \
+         ctl = '1; v = 8'hf0; d = 8'h40;\n    #1 $display(\"%h %h %h\", ctl, v, w);\n    \
+         release ctl[1].next; release v[2]; release w[1];\n    ctl = '0;\n    #1 $display(\"%h %h %h\", ctl, v, w);\n    \
+         v = 8'h00; d = 8'h00;\n    #1 $display(\"%h %h\", v, w);\n  end\nendmodule\n",
+    );
+    assert!(!build.contains("%Error"), "{build}");
+    assert_eq!(out, "06b20 0c 02\nfeb3f fc 42\n06a00 fc 40\n08 00\n");
+}

@@ -309,6 +309,40 @@ impl BitVec {
         r
     }
 
+    /// Bit by bit (all four states kept): `held` where `mask` (known 0/1) is 1, `self` elsewhere.
+    pub fn merge_masked(&self, held: &BitVec, mask: &BitVec) -> BitVec {
+        let mut r = self.clone();
+        for i in 0..r.val.len() {
+            let m = mask.val.get(i).copied().unwrap_or(0);
+            let (hv, hu) = (
+                held.val.get(i).copied().unwrap_or(0),
+                held.unk.get(i).copied().unwrap_or(0),
+            );
+            r.val[i] = (r.val[i] & !m) | (hv & m);
+            r.unk[i] = (r.unk[i] & !m) | (hu & m);
+        }
+        r.mask();
+        r
+    }
+    /// `self & !other` on the value plane (masks).
+    pub fn and_not_mask(&self, other: &BitVec) -> BitVec {
+        let mut r = self.clone();
+        for i in 0..r.val.len() {
+            r.val[i] &= !other.val.get(i).copied().unwrap_or(0);
+            r.unk[i] = 0;
+        }
+        r
+    }
+    /// `self | other` on the value plane (masks).
+    pub fn or_mask(&self, other: &BitVec) -> BitVec {
+        let mut r = self.clone();
+        for i in 0..r.val.len() {
+            r.val[i] |= other.val.get(i).copied().unwrap_or(0);
+            r.unk[i] = 0;
+        }
+        r
+    }
+
     // ---- bitwise ------------------------------------------------------------------------
 
     /// `~a`: Z reads as X.

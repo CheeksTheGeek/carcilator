@@ -97,7 +97,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         match s.kind() {
             SK::Empty | SK::VariableDeclaration => {}
             SK::List => {
-                for c in s.statements() {
+                for c in statements_all(s) {
                     self.stmt(c);
                 }
             }
@@ -144,7 +144,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 if let Some(b) = named {
                     self.m_path.push(b.name().to_string());
                 }
-                for c in s.statements() {
+                for c in statements_all(s) {
                     self.stmt(c);
                 }
                 if named.is_some() {
@@ -231,6 +231,15 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             SK::ProceduralDeassign => self.proc_deassign(s),
             SK::ImmediateAssertion => self.immediate_assert(s),
             SK::ConcurrentAssertion => self.concurrent_assert(s),
+            // slang demotes a statement it binds with only a warning to an invalid one, and every
+            // enclosing block with it: `force a.b[g].c = 1` of a variable select (Caliptra tb
+            // services, BadProceduralForce) is accepted by Verilator. Elaboration runs only when
+            // slang reported no error, so the original statement is lowered.
+            SK::Invalid if s.invalid_child().is_some() => {
+                if let Some(c) = s.invalid_child() {
+                    self.stmt(c);
+                }
+            }
             k => self.unsup(s.source_range(), &format!("{k:?} statement")),
         }
     }
@@ -389,7 +398,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.block_inits(blk);
         }
         let mut kids: Vec<Statement<'d>> = Vec::new();
-        for c in s.statements() {
+        for c in statements_all(s) {
             if c.kind() == SK::List {
                 kids.extend(c.statements());
             } else {
@@ -1158,4 +1167,14 @@ fn scan_disables(
             scan_disables(c, in_fork, all, forked);
         }
     }
+}
+
+/// The statements of a list or block, including the `Invalid` ones (`statements()` skips them):
+/// see the `SK::Invalid` arm of `Lower::stmt`.
+fn statements_all(s: Statement<'_>) -> Vec<Statement<'_>> {
+    s.as_sem_node()
+        .children_with_invalid()
+        .into_iter()
+        .filter_map(|n| n.as_statement())
+        .collect()
 }

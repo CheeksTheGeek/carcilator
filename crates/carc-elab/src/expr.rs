@@ -114,6 +114,8 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     pub m_path: Vec<String>,
     /// `%m` of a scope no instance prefixes (package function, class method), without `m_path`.
     pub m_base: Option<String>,
+    /// The last source range `set_loc` saw (location of last resort for diagnostics).
+    pub last_span: Option<SourceSpan>,
     /// The subroutine being lowered (`disable task_name`).
     pub func_sym: Option<SymbolId>,
     /// Named blocks that `disable` must reach through the interpreter (see `Lower::scope_of`):
@@ -166,6 +168,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             named_blocks: Vec::new(),
             m_path: Vec::new(),
             m_base: None,
+            last_span: None,
             func_sym: None,
             disable_scan: None,
             fork_depth: 0,
@@ -193,12 +196,22 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     }
 
     pub(crate) fn unsup(&mut self, span: SourceSpan, what: &str) {
+        // A statement slang could not bind (`Invalid`) has no range: report the last place the
+        // body reached instead of no location at all.
+        let span = match self.last_span {
+            Some(l) if span.start.buffer == 0 => l,
+            _ => span,
+        };
         self.cx.unsup(span, what);
     }
 
     pub(crate) fn set_loc(&mut self, span: SourceSpan) {
         let l = self.cx.loc(span);
         self.b.set_loc(l);
+        // Buffer 0 is slang's "no location" (an `Invalid` statement or expression).
+        if span.start.buffer != 0 {
+            self.last_span = Some(span);
+        }
     }
 
     pub(crate) fn lty(&mut self, t: &Type<'d>) -> Result<TypeId, String> {

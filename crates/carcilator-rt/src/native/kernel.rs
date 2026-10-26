@@ -231,6 +231,8 @@ pub enum Exit {
 pub struct Kernel<W> {
     /// Simulation context: time, output, `$finish` state, random.
     pub ctx: Context,
+    /// Open files (`$fopen`).
+    pub files: super::fileio::Files,
     /// Threads.
     pub th: Vec<Thread<W>>,
     waiters: Vec<Option<Waiter>>,
@@ -263,6 +265,7 @@ impl<W> Kernel<W> {
     pub fn new(ctx: Context, ncells: usize) -> Self {
         Kernel {
             ctx,
+            files: super::fileio::Files::new(),
             th: Vec::new(),
             waiters: Vec::new(),
             free_waiters: Vec::new(),

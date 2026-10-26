@@ -8,6 +8,7 @@
 pub mod bitvec;
 pub mod display;
 pub mod dynv;
+pub mod fileio;
 pub mod kernel;
 pub mod net;
 pub mod ops;

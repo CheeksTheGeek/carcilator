@@ -302,3 +302,12 @@ before initials and before clocked logic samples them (`noalias_ports`, `concat_
   dynamic (`DynReason::Dpi`).
 * An export that blocks-writes a variable another unit reads makes both units dynamic
   (`BlockingRace`), as an inline blocking write in a clocked process does.
+
+## Static hierarchy by inlining (lane v2-static-hier)
+
+* Verilator inlines a module when it is small or used once (`V3Inline.cpp` `INLINE_MODS_SMALLER = 100`,
+  `InlineMarkVisitor`); Carcilator inlines every instance, but only when the per-Definition static
+  plan refuses the hierarchy, and falls back to the kernel hierarchy emitter if the inlined design
+  cannot be emitted. Behaviour is the interpreter's (`flatten` is tested equal to it on random
+  hierarchies), so no LRM difference.
+* `%m` of an inlined instance prints `<top>.<instance path>` exactly as the interpreter does.

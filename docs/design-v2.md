@@ -152,6 +152,30 @@ schedule from `carc-schedule` with native code for every op, four-state and wide
 implements `VerilatedModel` (§3.6). New codegen work builds toward that and must not deepen the
 dependency on the interpreter.
 
+#### Static hierarchy by inlining (lane v2-static-hier)
+
+The per-Definition static plan (`carc-codegen-native` `stat::plan`) refuses three things in a
+hierarchy: aliased ports (`PortBinding::Alias`), a dynamic unit of a child instance (an `initial`,
+`final`, `$display`-ing or timed process) and `%m` below the top. When it does, `emit()` now calls
+`carc_schedule::flatten::flatten`, which merges every instance into the top Definition and returns
+a single-instance design; that design then takes the ordinary static path (the single-instance
+walk already allows dynamic units at the top). Only if flattening or emitting the flat design fails
+does the hierarchy go to the event-kernel hierarchy emitter (`hier.rs`).
+
+* Aliased ports become one flat variable (union-find over (instance, variable); same type, at most
+  one initialiser, the topmost instance's variable represents). Top variables keep their `VarId`s.
+* Every other instance's variables, processes, functions and bodies are cloned once per instance
+  with hierarchical places resolved to flat variables; `Connect` bodies become continuous-assign
+  processes. Named-block scope ids are offset per instance.
+* `%m` in a hoisted `$display`/`$sformatf`/severity text becomes `%m.<path below the top>`.
+* Unsupported (original error kept): program instances, `context` DPI imports, exports outside the
+  top, differing time units or value domains, unresolved hierarchical references, aliases of
+  different types or with two initialisers.
+
+Verilator: `V3Inline.cpp:16-26, 41-42, 691-738` (`InlineMarkVisitor`, `INLINE_MODS_SMALLER`) and
+`InlineRelinkVisitor` (pins become the parent's variables). Departure: Verilator decides per
+module with a size heuristic; Carcilator inlines the whole design, and only as a fallback.
+
 ### 3.4 Multithreading
 
 - Partitions come from the CIR dataflow and state graph. Verilator-style mtask contraction with a cost

@@ -25,6 +25,10 @@ fn run(
     cmd.current_dir(work);
     if !interp {
         cmd.env("CARCILATOR_CODEGEN", "native");
+        cmd.env(
+            "CARC_SCHED_DPI_REPORT",
+            work.join(format!("sched_{tag}.txt")),
+        );
     }
     if case.join("driver").exists() {
         cmd.args(["--cc", "--exe", "--build"]);
@@ -87,7 +91,7 @@ fn rust_dpi_ports_match_c_native_and_interp() {
         .filter(|p| p.join("dpi.rs").exists())
         .collect();
     cases.sort();
-    assert!(cases.len() >= 12, "expected at least 12 ports");
+    assert!(cases.len() >= 18, "expected at least 18 ports");
     let tmp = std::env::temp_dir().join(format!("carc-dpi-ports-{}", std::process::id()));
     let mut bad = Vec::new();
     for case in &cases {
@@ -119,6 +123,19 @@ fn rust_dpi_ports_match_c_native_and_interp() {
                 bad.push(format!(
                     "{name}: native-{t} fell back to the hybrid generator:\n{l}"
                 ));
+            }
+        }
+        // A case with a `static` file lists what the schedule report must contain.
+        if let Ok(want) = std::fs::read_to_string(case.join("static")) {
+            for t in ["nc", "nr"] {
+                let rep = std::fs::read_to_string(work.join(format!("sched_{t}.txt")))
+                    .unwrap_or_default();
+                if !rep.contains(want.trim()) || !rep.contains("calling=") {
+                    bad.push(format!(
+                        "{name}: {t} schedule report lacks `{}`: {rep}",
+                        want.trim()
+                    ));
+                }
             }
         }
         for t in ["nc", "nr"] {

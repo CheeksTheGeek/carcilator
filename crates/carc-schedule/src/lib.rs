@@ -94,7 +94,8 @@
 //!
 //! *Per-unit checks* (every one must pass; otherwise `Dynamic`, "when unsure, Dynamic"):
 //! * **A intrinsic**: the unit is a process or port connection, not `Timed`/`Hybrid`, does not suspend (except the single entry wait of a clocked
-//!   unit), fork, force, call DPI, or have an incomplete analysis; touches only storage that
+//!   unit), fork, force, call a DPI import the analysis cannot see through
+//!   (task, unsupported types, exports with effects), or have an incomplete analysis; touches only storage that
 //!   resolves in its instance (plain variables, resolved hierarchical places; no package,
 //!   class or heap storage, no variant resolution); a combinational unit
 //!   has no non-blocking writes and no side effects (they would repeat on glitches).

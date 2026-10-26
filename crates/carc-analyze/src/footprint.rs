@@ -54,8 +54,11 @@ pub struct Flags {
     pub side_effects: bool,
     /// Calls code the analysis cannot see into (hierarchical or class-method calls).
     pub opaque_calls: bool,
-    /// Calls a DPI import.
+    /// Calls a DPI import whose reach the analysis cannot bound (a `context` import while an
+    /// export lives outside this Definition, an import task): the unit stays on the kernel.
     pub dpi: bool,
+    /// Calls any DPI import (reports only).
+    pub dpi_call: bool,
     /// Uses `force`, `release` or procedural continuous assignment.
     pub forces: bool,
     /// Contains `fork`.
@@ -70,6 +73,7 @@ impl Flags {
         self.side_effects |= o.side_effects;
         self.opaque_calls |= o.opaque_calls;
         self.dpi |= o.dpi;
+        self.dpi_call |= o.dpi_call;
         self.forces |= o.forces;
         self.forks |= o.forks;
         self.finishes |= o.finishes;
@@ -182,6 +186,15 @@ pub fn for_each_place(body: &Body, f: &mut impl FnMut(&Place)) {
 /// Callees of a body that the analysis can follow (`ctx` says where `Callee::Func` lives).
 pub fn callees(env: Env<'_>, body: &Body, ctx: Ctx, out: &mut Vec<(FKey, bool)>) {
     for v in body.values.iter() {
+        if let Op::DpiCall { import, .. } = &v.op
+            && let Some(i) = env.d.imports.get(*import)
+            && let Some(keys) = import_exports(env, i)
+        {
+            if i.context || i.is_task {
+                out.extend(keys.into_iter().map(|k| (k, false)));
+            }
+            continue;
+        }
         if let Op::Call { callee, .. } = &v.op {
             let key = match callee {
                 Callee::Func(f) => FKey(ctx, *f),
@@ -194,6 +207,156 @@ pub fn callees(env: Env<'_>, body: &Body, ctx: Ctx, out: &mut Vec<(FKey, bool)>)
             out.push((key, is_fn));
         }
     }
+}
+
+/// Can the static code paths carry every argument and the result of `imp`? Two-state vectors of
+/// at most 128 bits with the `int`/`bit`/vector C classes, and a void result. Anything else (reals,
+/// strings, `chandle`, four-state `logic`) keeps the calling unit on the kernel, where the generic
+/// marshalling lives (`Flags::dpi`).
+pub fn dpi_static_ok(types: &TypeTable, imp: &DpiImport) -> bool {
+    // The C class the marshalling will use (the interpreter's `to_dpi_c`, as `class_of` in the
+    // native generator): the declared one for vectors, else inferred from the type.
+    let class = |t: TypeId, c: DpiC| -> Option<(DpiC, u32)> {
+        let i = types.bits_info(t)?;
+        if i.four_state || !(1..=128).contains(&i.width) {
+            return None;
+        }
+        let eff = match c {
+            DpiC::Int { .. } | DpiC::Bit | DpiC::BitVec => c,
+            DpiC::Logic | DpiC::LogicVec => return None,
+            _ => match (i.width, i.signed) {
+                (1, _) => DpiC::Bit,
+                (8 | 16 | 32 | 64, true) => DpiC::Int {
+                    bits: i.width as u8,
+                    unsigned: false,
+                },
+                _ => DpiC::BitVec,
+            },
+        };
+        match eff {
+            DpiC::Int { .. } if i.width > 64 => None,
+            _ => Some((eff, i.width)),
+        }
+    };
+    let args_ok = imp
+        .args
+        .iter()
+        .enumerate()
+        .all(|(k, &t)| class(t, imp.arg_c.get(k).copied().unwrap_or_default()).is_some());
+    let ret_ok = matches!(types.get(imp.ret), Type::Void)
+        || class(imp.ret, imp.ret_c)
+            .is_some_and(|(c, _)| matches!(c, DpiC::Int { .. } | DpiC::Bit));
+    args_ok && ret_ok
+}
+
+/// Does every non-input local of a static function get assigned (whole) in the entry block before
+/// any read of it? Then keeping its value between calls is unobservable. Output parameters count
+/// as read (they are copied out). Reads through call arguments are treated as reads.
+pub fn static_locals_fresh(body: &Body) -> bool {
+    let local_of = |p: &Place| match p.root() {
+        Some(Place::Local(l)) => Some(*l),
+        _ => None,
+    };
+    let entry = &body.blocks[body.entry];
+    let mut inited = std::collections::HashSet::new();
+    for v in &entry.ops {
+        match &body.values[*v].op {
+            Op::Write {
+                place: Place::Local(l),
+                kind: WriteKind::Blocking,
+                ..
+            } => {
+                inited.insert(*l);
+            }
+            Op::Read(p) => {
+                if let Some(l) = local_of(p)
+                    && !inited.contains(&l)
+                    && body.locals[l].dir.is_none()
+                {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    for (id, l) in body.locals.iter_enumerated() {
+        let is_param = body.params.contains(&id);
+        match l.dir {
+            Some(ArgDir::Input | ArgDir::Inout) => continue,
+            Some(_) if !inited.contains(&id) => return false,
+            None if is_param => continue,
+            _ => {}
+        }
+        // a non-parameter local read anywhere must have been initialised up front
+        let read = body.values.iter().any(|vd| match &vd.op {
+            Op::Read(p) => local_of(p) == Some(id),
+            Op::Call { args, .. } | Op::DpiCall { args, .. } => args
+                .iter()
+                .any(|a| matches!(a, Arg::Place(p) if local_of(p) == Some(id))),
+            _ => false,
+        });
+        if read && !inited.contains(&id) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Can the static code carry the exports a `context` import may call? Each must be a function
+/// (not a task) with no `ref` argument, two-state vector arguments and result of at most 128 bits
+/// (the native types), no system call or other effect of its own (static code has no `Context`
+/// to print to), and locals that are fresh at every call.
+pub fn exports_static_ok(env: Env<'_>, keys: &[FKey]) -> bool {
+    keys.iter().all(|k| {
+        let Some((f, body)) = env.func(*k) else {
+            return false;
+        };
+        let bits = |t: TypeId| {
+            env.d
+                .types
+                .bits_info(t)
+                .is_some_and(|i| !i.four_state && (1..=128).contains(&i.width))
+        };
+        f.kind == FuncKind::Function
+            && (matches!(env.d.types.get(f.ret), Type::Void) || bits(f.ret))
+            && body.params.iter().all(|p| {
+                let l = &body.locals[*p];
+                l.dir != Some(ArgDir::Ref) && bits(l.ty)
+            })
+            && !body
+                .values
+                .iter()
+                .any(|v| matches!(v.op, Op::SysCall(..) | Op::DpiCall { .. }))
+            && (f.lifetime != Lifetime::Static || static_locals_fresh(body))
+    })
+}
+
+/// The exports a `context` (or task) import can reach, as functions of the Definition under
+/// analysis, or `None` if some export lives elsewhere. The C side picks the export instance from
+/// the calling scope (`svSetScope` can move it, and a lone instance elsewhere is found flat,
+/// see the interpreter's `call_export`), so only exports homed in this very Definition (or in
+/// the top instance's Definition when the export has no home) have a footprint known here.
+pub fn import_exports(env: Env<'_>, imp: &DpiImport) -> Option<Vec<FKey>> {
+    let top = env.d.tops.first().map(|t| env.d.insts[*t].def);
+    // The native generator has one instance of the top Definition and one DPI scope; a unit of
+    // any other Definition may run in several instances, so the callee's scope is not fixed.
+    if top != Some(env.def) {
+        return None;
+    }
+    let mut out = Vec::new();
+    for e in &env.d.exports {
+        let home = match (e.pkg, e.def) {
+            (Some(_), _) => None,
+            (None, Some(d)) => Some(d),
+            (None, None) => top,
+        };
+        if home != Some(env.def) {
+            return None;
+        }
+        out.push(FKey(Ctx::Def, e.func));
+    }
+    let _ = imp;
+    Some(out)
 }
 
 #[derive(Clone, Copy)]
@@ -664,14 +827,57 @@ pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footp
             }
             Op::Dpi(..) => {
                 fp.flags.dpi = true;
+                fp.flags.dpi_call = true;
                 fp.flags.side_effects = true;
             }
-            Op::DpiCall { args, .. } => {
-                // C code may touch anything through exports: opaque. The by-pointer arguments
-                // are conservatively both read and written.
-                fp.flags.dpi = true;
-                fp.flags.side_effects = true;
-                fp.flags.opaque_calls = true;
+            Op::DpiCall { import, args } => {
+                // LRM 35.5.3: only a `context` import may reach SystemVerilog state (through
+                // exports), so any other import is a plain call with a side effect (`pure`,
+                // LRM 35.5.2: none). A `context` import is the union of every export it can
+                // call, which must all be homed in this Definition (`import_exports`); anything
+                // else is opaque and keeps the unit on the kernel (`Flags::dpi`).
+                fp.flags.dpi_call = true;
+                let imp = env.d.imports.get(*import);
+                let pure = imp.is_some_and(|i| i.pure_fn && !i.context);
+                fp.flags.side_effects |= !pure;
+                if !imp.is_some_and(|i| dpi_static_ok(&env.d.types, i) && !i.is_task) {
+                    fp.flags.dpi = true;
+                }
+                match imp {
+                    Some(i) if i.context || i.is_task => match import_exports(env, i) {
+                        Some(keys) => {
+                            if !exports_static_ok(env, &keys) {
+                                fp.flags.dpi = true;
+                            }
+                            for k in keys {
+                                fp.calls.push((k, false));
+                                if let Some(s) = sums.map.get(&k) {
+                                    bufs.reads_task.extend_set(&s.reads);
+                                    bufs.writes_b.extend_set(&s.writes_b);
+                                    bufs.writes_n.extend_set(&s.writes_n);
+                                    bufs.writes_callee.extend_set(&s.writes_b);
+                                    bufs.writes_callee.extend_set(&s.writes_n);
+                                    fp.flags.merge(s.flags);
+                                    // Static code has no `Context`: an export that prints or
+                                    // finishes (directly or by calls) stays on the kernel.
+                                    if s.flags.side_effects {
+                                        fp.flags.dpi = true;
+                                    }
+                                }
+                            }
+                        }
+                        None => {
+                            fp.flags.dpi = true;
+                            fp.flags.opaque_calls = true;
+                        }
+                    },
+                    Some(_) => {}
+                    None => {
+                        fp.flags.dpi = true;
+                        fp.flags.opaque_calls = true;
+                    }
+                }
+                // The by-pointer arguments are conservatively both read and written.
                 for a in args {
                     if let Arg::Place(p) = a {
                         sc.place_into(p, &mut bufs.writes_b);

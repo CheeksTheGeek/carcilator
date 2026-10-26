@@ -106,7 +106,9 @@ pub enum DynReason {
     Forks,
     /// `force`, `release`, procedural continuous assignment.
     Forces,
-    /// A DPI import call.
+    /// A DPI import call the static code cannot carry: a task, a type outside two-state vectors of
+    /// at most 128 bits, an export with effects, or an export outside the top definition. Other
+    /// calls are plain calls (see `docs/dpi.md`).
     Dpi,
     /// The analysis could not see everything the unit touches.
     Incomplete,

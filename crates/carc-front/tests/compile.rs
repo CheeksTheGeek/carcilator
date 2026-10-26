@@ -504,6 +504,31 @@ fn slang_only_errors_are_accepted() {
     }
 }
 
+/// V3LinkParse.cpp:1488-1503, V3Width.cpp:2273, verilog.y:7237-7324: covergroup constructs that
+/// Verilator parses and ignores warn COVERIGN; the supported neighbours do not (each pair
+/// measured against the reference binary).
+#[test]
+fn covergroup_unsupported_constructs_warn_coverign() {
+    let wrap = |body: &str, group: &str| {
+        format!(
+            "module t; int value; bit enabled;\n covergroup cg;\n coverpoint value {{\n{body}\n}}\n\
+             {group}\n endgroup\n cg inst = new;\n endmodule\n"
+        )
+    };
+    for (n, body, group, warns) in [
+        ("cg_opt_bad", "option.detect_overlap = 1;", "", true),
+        ("cg_opt_ok", "option.at_least = 2;", "", false),
+        ("cg_dist1", "", "type_option.distribute_first = 1;", true),
+        ("cg_dist0", "", "type_option.distribute_first = 0;", false),
+        ("cg_iff_tr", "bins n = (0 => 1) iff (enabled);", "", true),
+        ("cg_iff_def", "bins d = default iff (!enabled);", "", true),
+        ("cg_plain_tr", "bins n = (0 => 1);", "", false),
+    ] {
+        let out = lint(n, &wrap(body, group));
+        assert_eq!(out.contains("COVERIGN"), warns, "{n}:\n{out}");
+    }
+}
+
 /// V3Undriven.cpp:620-640: MULTIDRIVEN needs two whole-variable writes of a non-hierarchical
 /// reference, and is gated on the lint_off state at the variable's declaration.
 #[test]

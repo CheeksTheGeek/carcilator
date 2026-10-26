@@ -703,6 +703,13 @@ impl<W> Kernel<W> {
     /// due. Unlike [`Self::run`] it never moves time itself.
     pub fn eval_timed(&mut self, w: &mut W) {
         self.static_dirty = true;
+        // `always @(change)` blocks run once after the first settle, as in [`Self::run`].
+        if !self.time0.is_empty() {
+            self.settle(w);
+            for t in std::mem::take(&mut self.time0) {
+                self.wake(t);
+            }
+        }
         loop {
             self.settle(w);
             if self.status.is_some() {

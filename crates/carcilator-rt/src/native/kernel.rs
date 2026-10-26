@@ -132,6 +132,10 @@ pub struct Thread<W> {
     /// An `always @(...)` with an explicit sensitivity list: statically triggered, woken last
     /// (the `wake_verilator_order` rule).
     pub static_always: bool,
+    /// A combinational process (continuous assignment, port connection, `always @*`): woken into
+    /// the comb region, which `settle` drains before the active region (`carc-interp`'s
+    /// `regions.comb`). Only the hierarchical emitter sets it.
+    pub comb: bool,
 }
 
 struct Waiter {
@@ -210,6 +214,7 @@ pub struct Kernel<W> {
     free_waiters: Vec<u32>,
     cell_waiters: Vec<Vec<u32>>,
     active: VecDeque<Item<W>>,
+    comb: VecDeque<Item<W>>,
     inactive: VecDeque<Item<W>>,
     nba: VecDeque<Item<W>>,
     timeq: BinaryHeap<Timed<W>>,
@@ -239,6 +244,7 @@ impl<W> Kernel<W> {
             free_waiters: Vec::new(),
             cell_waiters: (0..ncells).map(|_| Vec::new()).collect(),
             active: VecDeque::new(),
+            comb: VecDeque::new(),
             inactive: VecDeque::new(),
             nba: VecDeque::new(),
             timeq: BinaryHeap::new(),
@@ -261,8 +267,25 @@ impl<W> Kernel<W> {
             queued: false,
             epoch: 0,
             static_always,
+            comb: false,
         });
         (self.th.len() - 1) as u32
+    }
+
+    /// Create a combinational thread (see [`Thread::comb`]).
+    pub fn new_comb_thread(&mut self, run: ThreadFn<W>, inst: u32) -> u32 {
+        let t = self.new_thread(run, inst, false);
+        self.th[t as usize].comb = true;
+        t
+    }
+
+    /// Queue a runnable thread in the region its kind runs in.
+    fn push_run(&mut self, tid: u32) {
+        if self.th[tid as usize].comb {
+            self.comb.push_back(Item::Run(tid));
+        } else {
+            self.active.push_back(Item::Run(tid));
+        }
     }
 
     /// Register a `final` block.
@@ -279,7 +302,7 @@ impl<W> Kernel<W> {
             return;
         }
         m.queued = true;
-        self.active.push_back(Item::Run(tid));
+        self.push_run(tid);
     }
 
     /// A thread finished for good (`initial`, `final`).
@@ -518,7 +541,9 @@ impl<W> Kernel<W> {
         }
     }
 
-    fn settle(&mut self, w: &mut W) {
+    /// Run the active, comb and inactive regions to exhaustion without touching the NBA region
+    /// or the static `eval` (the drain loop of `carc-interp`'s `spawn_all`).
+    pub fn drain(&mut self, w: &mut W) {
         loop {
             if self
                 .status
@@ -527,7 +552,28 @@ impl<W> Kernel<W> {
             {
                 return;
             }
-            if let Some(it) = self.active.pop_front() {
+            if let Some(it) = self.comb.pop_front().or_else(|| self.active.pop_front()) {
+                self.exec_item(w, it);
+            } else if !self.inactive.is_empty() {
+                let q = std::mem::take(&mut self.inactive);
+                self.active.extend(q);
+            } else {
+                return;
+            }
+        }
+    }
+
+    /// Run every region to quiescence (`carc-interp`'s `settle`).
+    pub fn settle(&mut self, w: &mut W) {
+        loop {
+            if self
+                .status
+                .as_ref()
+                .is_some_and(|s| matches!(s, Exit::Error(_)))
+            {
+                return;
+            }
+            if let Some(it) = self.comb.pop_front().or_else(|| self.active.pop_front()) {
                 self.exec_item(w, it);
             } else if !self.inactive.is_empty() {
                 let q = std::mem::take(&mut self.inactive);
@@ -578,7 +624,7 @@ impl<W> Kernel<W> {
             while self.timeq.peek().is_some_and(|e| e.t <= now) {
                 let Some(e) = self.timeq.pop() else { break };
                 match e.item {
-                    Item::Run(tid) => self.active.push_back(Item::Run(tid)),
+                    Item::Run(tid) => self.push_run(tid),
                     Item::Write(f) => self.nba.push_back(Item::Write(f)),
                 }
             }
@@ -616,7 +662,7 @@ impl<W> Kernel<W> {
             while self.timeq.peek().is_some_and(|e| e.t == t) {
                 let Some(e) = self.timeq.pop() else { break };
                 match e.item {
-                    Item::Run(tid) => self.active.push_back(Item::Run(tid)),
+                    Item::Run(tid) => self.push_run(tid),
                     Item::Write(f) => self.nba.push_back(Item::Write(f)),
                 }
             }

@@ -147,6 +147,43 @@ fn chunked_c(
     call
 }
 
+/// `CARC_SCHED_DPI_REPORT=<abs path>`: append one line saying how many units call a DPI import
+/// and how many of those the schedule left on the kernel (before the static DPI path every one
+/// of them was dynamic), with the reasons.
+fn report_dpi(d: &Design, an: &carc_analyze::Analysis, sch: &Schedule, path: &std::ffi::OsStr) {
+    use std::io::Write;
+    let mut calling = 0usize;
+    let mut dynamic = 0usize;
+    let mut reasons: BTreeMap<String, usize> = BTreeMap::new();
+    for (iid, inst) in d.insts.iter_enumerated() {
+        for (uid, u) in an.defs[inst.def].units.iter_enumerated() {
+            if !u.flags.dpi_call {
+                continue;
+            }
+            calling += 1;
+            if !sch.is_static(iid, uid) {
+                dynamic += 1;
+            }
+        }
+    }
+    for du in &sch.dynamic {
+        let def = d.insts[du.inst].def;
+        if an.defs[def].units[du.unit].flags.dpi_call {
+            for r in &du.reasons {
+                *reasons.entry(format!("{r:?}")).or_default() += 1;
+            }
+        }
+    }
+    let line = format!("CARC_SCHED_DPI calling={calling} dynamic={dynamic} reasons={reasons:?}\n");
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = f.write_all(line.as_bytes());
+    }
+}
+
 /// Plan the static partition of `design`. `Ok(None)` when there is nothing static to run.
 /// `keep_empty`: a design whose units are all dynamic still gets a (static-free) plan, for the
 /// typed model a testbench drives.
@@ -158,6 +195,9 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool, keep_empty: bool) -> Res<Opti
     let top = d.tops[0];
     let an = carc_analyze::analyze_design(d, Default::default());
     let sch: Schedule = carc_schedule::schedule(d, &an, &Default::default());
+    if let Some(path) = std::env::var_os("CARC_SCHED_DPI_REPORT") {
+        report_dpi(d, &an, &sch, &path);
+    }
     let mut insts: HashMap<InstId, Inst> = HashMap::new();
     let mut kids: ChildMap = HashMap::new();
     walk(d, top, "s".into(), &mut insts, &mut kids)?;

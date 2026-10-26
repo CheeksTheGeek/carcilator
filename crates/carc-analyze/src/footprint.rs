@@ -54,8 +54,11 @@ pub struct Flags {
     pub side_effects: bool,
     /// Calls code the analysis cannot see into (hierarchical or class-method calls).
     pub opaque_calls: bool,
-    /// Calls a DPI import.
+    /// Calls a DPI import whose reach the analysis cannot bound (a `context` import while an
+    /// export lives outside this Definition, an import task): the unit stays on the kernel.
     pub dpi: bool,
+    /// Calls any DPI import (reports only).
+    pub dpi_call: bool,
     /// Uses `force`, `release` or procedural continuous assignment.
     pub forces: bool,
     /// Contains `fork`.
@@ -70,6 +73,7 @@ impl Flags {
         self.side_effects |= o.side_effects;
         self.opaque_calls |= o.opaque_calls;
         self.dpi |= o.dpi;
+        self.dpi_call |= o.dpi_call;
         self.forces |= o.forces;
         self.forks |= o.forks;
         self.finishes |= o.finishes;
@@ -182,6 +186,15 @@ pub fn for_each_place(body: &Body, f: &mut impl FnMut(&Place)) {
 /// Callees of a body that the analysis can follow (`ctx` says where `Callee::Func` lives).
 pub fn callees(env: Env<'_>, body: &Body, ctx: Ctx, out: &mut Vec<(FKey, bool)>) {
     for v in body.values.iter() {
+        if let Op::DpiCall { import, .. } = &v.op
+            && let Some(i) = env.d.imports.get(*import)
+            && let Some(keys) = import_exports(env, i)
+        {
+            if i.context || i.is_task {
+                out.extend(keys.into_iter().map(|k| (k, false)));
+            }
+            continue;
+        }
         if let Op::Call { callee, .. } = &v.op {
             let key = match callee {
                 Callee::Func(f) => FKey(ctx, *f),
@@ -194,6 +207,29 @@ pub fn callees(env: Env<'_>, body: &Body, ctx: Ctx, out: &mut Vec<(FKey, bool)>)
             out.push((key, is_fn));
         }
     }
+}
+
+/// The exports a `context` (or task) import can reach, as functions of the Definition under
+/// analysis, or `None` if some export lives elsewhere. The C side picks the export instance from
+/// the calling scope (`svSetScope` can move it, and a lone instance elsewhere is found flat,
+/// see the interpreter's `call_export`), so only exports homed in this very Definition (or in
+/// the top instance's Definition when the export has no home) have a footprint known here.
+pub fn import_exports(env: Env<'_>, imp: &DpiImport) -> Option<Vec<FKey>> {
+    let top = env.d.tops.first().map(|t| env.d.insts[*t].def);
+    let mut out = Vec::new();
+    for e in &env.d.exports {
+        let home = match (e.pkg, e.def) {
+            (Some(_), _) => None,
+            (None, Some(d)) => Some(d),
+            (None, None) => top,
+        };
+        if home != Some(env.def) {
+            return None;
+        }
+        out.push(FKey(Ctx::Def, e.func));
+    }
+    let _ = imp;
+    Some(out)
 }
 
 #[derive(Clone, Copy)]
@@ -664,14 +700,46 @@ pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footp
             }
             Op::Dpi(..) => {
                 fp.flags.dpi = true;
+                fp.flags.dpi_call = true;
                 fp.flags.side_effects = true;
             }
-            Op::DpiCall { args, .. } => {
-                // C code may touch anything through exports: opaque. The by-pointer arguments
-                // are conservatively both read and written.
-                fp.flags.dpi = true;
-                fp.flags.side_effects = true;
-                fp.flags.opaque_calls = true;
+            Op::DpiCall { import, args } => {
+                // LRM 35.5.3: only a `context` import may reach SystemVerilog state (through
+                // exports), so any other import is a plain call with a side effect (`pure`,
+                // LRM 35.5.2: none). A `context` import is the union of every export it can
+                // call, which must all be homed in this Definition (`import_exports`); anything
+                // else is opaque and keeps the unit on the kernel (`Flags::dpi`).
+                fp.flags.dpi_call = true;
+                let imp = env.d.imports.get(*import);
+                let pure = imp.is_some_and(|i| i.pure_fn && !i.context);
+                fp.flags.side_effects |= !pure;
+                match imp {
+                    Some(i) if i.context || i.is_task => match import_exports(env, i) {
+                        Some(keys) => {
+                            for k in keys {
+                                fp.calls.push((k, false));
+                                if let Some(s) = sums.map.get(&k) {
+                                    bufs.reads_task.extend_set(&s.reads);
+                                    bufs.writes_b.extend_set(&s.writes_b);
+                                    bufs.writes_n.extend_set(&s.writes_n);
+                                    bufs.writes_callee.extend_set(&s.writes_b);
+                                    bufs.writes_callee.extend_set(&s.writes_n);
+                                    fp.flags.merge(s.flags);
+                                }
+                            }
+                        }
+                        None => {
+                            fp.flags.dpi = true;
+                            fp.flags.opaque_calls = true;
+                        }
+                    },
+                    Some(_) => {}
+                    None => {
+                        fp.flags.dpi = true;
+                        fp.flags.opaque_calls = true;
+                    }
+                }
+                // The by-pointer arguments are conservatively both read and written.
                 for a in args {
                     if let Arg::Place(p) = a {
                         sc.place_into(p, &mut bufs.writes_b);

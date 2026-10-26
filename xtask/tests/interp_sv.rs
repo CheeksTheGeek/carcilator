@@ -34,7 +34,10 @@ fn run_mode(bin: &Path, sv: &Path, work: &Path, sched: bool) -> Result<String, S
         return Err(format!("build failed:\n{}", r.out));
     }
     let mut c = Command::new("timeout");
-    c.arg("120").arg(mdir.join(format!("V{stem}")));
+    // Run in the scratch dir: fixtures such as readmem_syntax.sv write files relative to cwd.
+    c.arg("120")
+        .arg(mdir.join(format!("V{stem}")))
+        .current_dir(work);
     if sched {
         c.env("CARC_SCHED", "1");
     }

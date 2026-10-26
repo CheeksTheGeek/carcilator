@@ -432,3 +432,41 @@ endmodule
 "#,
     );
 }
+
+#[test]
+fn string_operations() {
+    let src = r#"
+module top;
+  string a = "Hello", b = "hello", c;
+  int n;
+  real r;
+  logic [31:0] bits;
+  initial begin
+    n = a.len(); $display("%0d", n);
+    c = {a, " ", b}; $display("%s %0d", c, c.len());
+    $display("%0d %0d %0d", a == b, a != b, a < b);
+    $display("%0d %0d %0d", a <= b, a > b, a >= b);
+    $display("%0d %0d", a.compare(b), a.icompare(b));
+    $display("%s %s", a.toupper(), a.tolower());
+    c = "123"; $display("%0d", c.atoi());
+    c = "ff"; $display("%0d", c.atohex());
+    c = "17"; $display("%0d", c.atooct());
+    c = "101"; $display("%0d", c.atobin());
+    c = "2.5"; r = c.atoreal(); $display("%f", r);
+    $display("%s %0d", a.substr(1, 3), a.getc(0));
+    c = a; c.putc(0, "J"); $display("%s", c);
+    c.itoa(-42); $display("%s", c);
+    c.hextoa(255); $display("%s", c);
+    c.octtoa(8); $display("%s", c);
+    c.bintoa(5); $display("%s", c);
+    c.realtoa(1.25); $display("%s", c);
+    bits = "ABCD"; c = string'(bits); $display("%s", c);
+    $display("%s", {3{a}});
+  end
+endmodule
+"#;
+    let d = elaborate_src("str_ops", src);
+    let want = interp(&d);
+    assert_eq!(want, run_generated(&d, "str_ops"));
+    assert!(want.1.contains("HELLO"), "{want:?}");
+}

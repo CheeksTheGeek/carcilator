@@ -1263,9 +1263,90 @@ impl<'a, 'b> Em<'a, 'b> {
                 args,
                 with,
             } => self.emit_agg(vid, vd, *op, target, args, *with)?,
+            Op::Str(sop, args) => {
+                let e = self.str_expr(vd.ty, *sop, args)?;
+                self.assign(vid, &e);
+            }
             other => return unsup(format!("op {other:?}")),
         }
         Ok(())
+    }
+
+    /// A string operation (`carc-interp` `eval_str`; the helpers are `carcilator_rt::native::strops`).
+    fn str_expr(&self, ty: carc_ir::TypeId, op: carc_ir::StrOp, args: &[ValueId]) -> Res<String> {
+        use carc_ir::StrOp as S;
+        const H: &str = "carcilator_rt::native::strops";
+        let sarg = |i: usize| -> Res<String> {
+            let a = *args.get(i).ok_or_else(|| {
+                GenError::Unsupported("string operation with a missing argument".into())
+            })?;
+            let n = self.vn(a);
+            match self.rtv(self.body.values[a].ty)? {
+                Rt::Str => Ok(format!("{n}.clone()")),
+                Rt::Bits { .. } => Ok(format!("{H}::bits_to_string(&{n})")),
+                _ => unsup("string operation on a non-string argument"),
+            }
+        };
+        let iarg = |i: usize| -> Res<String> {
+            let a = *args.get(i).ok_or_else(|| {
+                GenError::Unsupported("string operation with a missing argument".into())
+            })?;
+            let n = self.vn(a);
+            Ok(match self.rtv(self.body.values[a].ty)? {
+                Rt::Bits { .. } => format!("{n}.to_i64(true).unwrap_or(0)"),
+                _ => "0i64".to_string(),
+            })
+        };
+        let barg = |i: usize| -> String {
+            args.get(i)
+                .map_or_else(|| "BitVec::zero(1)".to_string(), |a| self.vn(*a))
+        };
+        let (w, four) = match self.rtv(ty)? {
+            Rt::Bits { w, four, .. } => (w, four),
+            _ => (32, false),
+        };
+        let num = |x: String| format!("ops::fit(BitVec::from_i64({}, {x}), {w}, {four})", w.max(1));
+        let flag = |x: String| format!("ops::fit(BitVec::from_u64(1, u64::from({x})), {w}, {four})");
+        Ok(match op {
+            S::Len => num(format!("({}).len() as i64", sarg(0)?)),
+            S::Concat => {
+                let mut v = String::from("{ let mut r: Vec<u8> = Vec::new(); ");
+                for i in 0..args.len() {
+                    let _ = write!(v, "r.extend_from_slice(&{}); ", sarg(i)?);
+                }
+                v.push_str("r }");
+                v
+            }
+            S::Replicate => format!("{H}::replicate(&{}, {})", sarg(0)?, iarg(1)?),
+            S::Substr => format!("{H}::substr(&{}, {}, {})", sarg(0)?, iarg(1)?, iarg(2)?),
+            S::Eq => flag(format!("{} == {}", sarg(0)?, sarg(1)?)),
+            S::Ne => flag(format!("{} != {}", sarg(0)?, sarg(1)?)),
+            S::Lt => flag(format!("{} < {}", sarg(0)?, sarg(1)?)),
+            S::Le => flag(format!("{} <= {}", sarg(0)?, sarg(1)?)),
+            S::Gt => flag(format!("{} > {}", sarg(0)?, sarg(1)?)),
+            S::Ge => flag(format!("{} >= {}", sarg(0)?, sarg(1)?)),
+            S::Compare => num(format!("{H}::str_diff(&{}, &{})", sarg(0)?, sarg(1)?)),
+            S::ICompare => num(format!("{H}::icompare(&{}, &{})", sarg(0)?, sarg(1)?)),
+            S::ToUpper => format!("{}.to_ascii_uppercase()", sarg(0)?),
+            S::ToLower => format!("{}.to_ascii_lowercase()", sarg(0)?),
+            S::Atoi => num(format!("{H}::atoi(&{}, 10)", sarg(0)?)),
+            S::Atohex => num(format!("{H}::atoi(&{}, 16)", sarg(0)?)),
+            S::Atooct => num(format!("{H}::atoi(&{}, 8)", sarg(0)?)),
+            S::Atobin => num(format!("{H}::atoi(&{}, 2)", sarg(0)?)),
+            S::Atoreal => format!("{H}::atoreal(&{})", sarg(0)?),
+            S::Getc => num(format!("{H}::getc(&{}, {})", sarg(0)?, iarg(1)?)),
+            S::Putc => format!("{H}::putc({}, {}, {})", sarg(0)?, iarg(1)?, iarg(2)?),
+            S::Itoa => {
+                let signed = self.vinfo(args[0]).signed;
+                format!("{H}::itoa(&{}, {signed})", barg(0))
+            }
+            S::Hextoa => format!("{H}::radix_a(&{}, 4)", barg(0)),
+            S::Octtoa => format!("{H}::radix_a(&{}, 3)", barg(0)),
+            S::Bintoa => format!("{H}::radix_a(&{}, 1)", barg(0)),
+            S::Realtoa => format!("{H}::realtoa({})", barg(0)),
+            S::FromBits => format!("{H}::bits_to_string(&{})", barg(0)),
+            S::ToBits => format!("{H}::to_bits(&{}, {w})", sarg(0)?),
+        })
     }
 
     /// `[c0, c1, ..]`: the class ids that are `c` or derive from it.

@@ -377,3 +377,29 @@ endmodule
 "#,
     );
 }
+
+#[test]
+fn concatenation_assignment_targets() {
+    let src = r#"
+module top;
+  logic [7:0] a, b;
+  logic [3:0] c;
+  logic [15:0] m [0:3];
+  logic [15:0] v = 16'hbeef;
+  int i = 2;
+  initial begin
+    {a, b} = v;
+    $display("%h %h", a, b);
+    {c, a[3:0], m[i][7:4]} = 12'h5a3;
+    $display("%h %h %h", c, a, m[2]);
+    {m[7][3:0], c} <= 8'h6c;
+    #1 $display("%h %h", m[1], c);
+    {b[7:4], b[3:0]} = 8'h12;
+    $display("%h", b);
+  end
+endmodule
+"#;
+    let d = elaborate_src("concat_target", src);
+    let want = interp(&d);
+    assert_eq!(want, run_generated(&d, "concat_target"));
+}

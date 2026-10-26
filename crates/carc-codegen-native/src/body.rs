@@ -1559,14 +1559,58 @@ impl<'a, 'b> Em<'a, 'b> {
         self.emit_store(place, &v, kind)
     }
 
+    /// `{a, b} = v`: the value is split with the first part most significant
+    /// (`carc-interp` `exec_write`). A part whose address cannot be resolved takes no bits and
+    /// does not shift the others, like the interpreter.
+    fn emit_concat_store(
+        &mut self,
+        parts: &[Place],
+        valexpr: &str,
+        kind: WriteKind,
+    ) -> Res<()> {
+        let n = self.next_label();
+        let mut info = Vec::new();
+        for p in parts {
+            if matches!(p, Place::Concat(_)) {
+                return unsup("nested concatenation as an assignment target");
+            }
+            let pr = self.resolve(p)?;
+            if pr.val {
+                return unsup("concatenation target of a composite value");
+            }
+            let Some(bi) = self.pty_bits(pr.pty) else {
+                return unsup("concatenation target of a non-bit value");
+            };
+            info.push((pr, bi.width));
+        }
+        let mut s = format!("{{ let cat{n}: BitVec = {valexpr}.clone(); let mut at{n}: i64 = 0;\n");
+        for (i, (pr, w)) in info.iter().enumerate() {
+            let l = format!("c{n}_{i}");
+            let lines = pr.resolve_lines(&l);
+            let _ = writeln!(
+                s,
+                "let mut ok{n}_{i} = false; '{l}: {{ {lines} ok{n}_{i} = true; }} if ok{n}_{i} {{ at{n} += {w}; }}"
+            );
+        }
+        self.out.push_str(&s);
+        for (i, (_, w)) in info.iter().enumerate() {
+            let _ = writeln!(self.out, "if ok{n}_{i} {{ at{n} -= {w};");
+            let expr = format!("cat{n}.sel(at{n}, {w})");
+            self.emit_store(&parts[i], &expr, kind)?;
+            self.out.push_str("}\n");
+        }
+        self.out.push_str("}\n");
+        Ok(())
+    }
+
     fn emit_store(&mut self, place: &Place, valexpr: &str, kind: WriteKind) -> Res<()> {
         match kind {
             WriteKind::Blocking | WriteKind::ProcAssign | WriteKind::NonBlocking { .. } => {}
             WriteKind::Force | WriteKind::Release => return unsup("force/release"),
             WriteKind::ProcDeassign => return unsup("procedural deassign"),
         }
-        if matches!(place, Place::Concat(_)) {
-            return unsup("concatenation as an assignment target");
+        if let Place::Concat(parts) = place {
+            return self.emit_concat_store(parts, valexpr, kind);
         }
         let pr = self.resolve(place)?;
         let l = format!("p{}", self.next_label());

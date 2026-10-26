@@ -296,3 +296,23 @@ fn run_keeps_the_build_timing_mode() {
     assert!(!build.contains("%Error"), "{build}");
     assert_eq!(out, "timing\n");
 }
+
+#[test]
+fn readmem_and_writemem_of_multi_dimensional_memories() {
+    // Caliptra: `$readmemh("program.hex", ram, 0, BYTES-1)` into `logic [7:0] ram [DEPTH][N-1:0]`.
+    // Verilator flattens every unpacked dimension (each walked from its lowest index, the
+    // rightmost fastest) and counts addresses from the outer dimension's lowest index.
+    let (build, out, _) = run(
+        "rm2d",
+        "module top;\n  logic [7:0] lin [16]; logic [7:0] ram [4][3:0]; logic [7:0] r2 [1:2][0:2];\n  \
+         logic [7:0] back [3];\n  initial begin\n    \
+         foreach (lin[k]) lin[k] = 8'(k);\n    $writememh(\"m.hex\", lin);\n    \
+         $readmemh(\"m.hex\", ram, 0, 15);\n    \
+         $display(\"%h %h %h %h\", ram[0][0], ram[0][3], ram[1][0], ram[3][2]);\n    \
+         foreach (r2[i,j]) r2[i][j] = 8'(i*16+j);\n    $writememh(\"r.hex\", r2, 2, 4);\n    \
+         $readmemh(\"r.hex\", back);\n    $display(\"%h %h %h\", back[0], back[1], back[2]);\n    \
+         $finish;\n  end\nendmodule\n",
+    );
+    assert!(!build.contains("%Error"), "{build}");
+    assert_eq!(out, "00 03 04 0e\n11 12 20\n", "{build}");
+}

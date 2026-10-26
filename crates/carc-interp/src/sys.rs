@@ -580,6 +580,40 @@ impl<'d> Interp<'d> {
         Ok(Some((loc, range, items)))
     }
 
+    /// The element paths of a multi-dimensional unpacked memory in Verilator's `$readmem`
+    /// order (`VL_READMEM_N` over the flattened storage, `arrayUnpackedElements`): every
+    /// dimension walks from its lowest index up, the rightmost fastest. `None` for one
+    /// dimension.
+    fn mem_leaves(&mut self, fr: &Frame<'d>, p: &Place) -> Res<Option<Vec<Vec<usize>>>> {
+        let Some((_, PTy::T(t))) = self.resolve(&fr.env(), p)? else {
+            return Ok(None);
+        };
+        let mut dims = Vec::new();
+        let mut ty = t;
+        while let Type::Unpacked { elem, range } = self.d.types.get(ty) {
+            dims.push(*range);
+            ty = *elem;
+        }
+        if dims.len() < 2 {
+            return Ok(None);
+        }
+        let mut paths = vec![Vec::new()];
+        for r in dims {
+            let lo = i64::from(r.left.min(r.right));
+            paths = paths
+                .into_iter()
+                .flat_map(|pre| {
+                    (0..i64::from(r.len())).map(move |k| {
+                        let mut v = pre.clone();
+                        v.push(r.position(lo + k).unwrap_or(0) as usize);
+                        v
+                    })
+                })
+                .collect();
+        }
+        Ok(Some(paths))
+    }
+
     /// LRM 21.4: addresses count from the lowest declared address upward unless `start`/`finish`
     /// say otherwise (`start > finish` walks downward).
     fn mem_walk(range: Range, start: Option<i64>, finish: Option<i64>) -> (i64, i64) {
@@ -625,6 +659,10 @@ impl<'d> Interp<'d> {
             Some(_) => 0,
             None => i64::from(range.left.min(range.right)),
         };
+        let leaves = match &assoc {
+            Some(_) => None,
+            None => self.mem_leaves(fr, p)?,
+        };
         // VL_READMEM_N: `start` below the first row is the first row; `end` defaults to ~0.
         let start_u = start.map_or(lsb, |v| v.max(lsb)) as u64;
         let end_u = finish.map_or(u64::MAX, |v| v as u64);
@@ -642,12 +680,25 @@ impl<'d> Interp<'d> {
                 Some((_, _, _, ew)) => (0, *ew),
                 None => {
                     // VL_READMEM_N: an address outside the array is fatal.
-                    let cur = range
-                        .position(addr)
-                        .and_then(|pos| match items.get(pos as usize) {
-                            Some(Value::Bits(cur)) => Some((pos, cur.width())),
-                            _ => None,
-                        });
+                    let cur = match &leaves {
+                        Some(ls) => usize::try_from(addr - lsb).ok().and_then(|k| {
+                            let path = ls.get(k)?;
+                            let mut v = items.get(path[0])?;
+                            for &i in &path[1..] {
+                                let Value::Array(sub) = v else { return None };
+                                v = sub.get(i)?;
+                            }
+                            v.bits().ok().map(|b| (k as u32, b.width()))
+                        }),
+                        None => {
+                            range
+                                .position(addr)
+                                .and_then(|pos| match items.get(pos as usize) {
+                                    Some(Value::Bits(cur)) => Some((pos, cur.width())),
+                                    _ => None,
+                                })
+                        }
+                    };
                     let Some(pw) = cur else {
                         fatal = Some((line, "$readmem file address beyond bounds of array"));
                         break;
@@ -688,7 +739,12 @@ impl<'d> Interp<'d> {
                         default: Rc::new(default),
                     });
                 }
-                None => sub.steps.push(Step::Elem(pos as usize)),
+                None => match &leaves {
+                    Some(ls) => sub
+                        .steps
+                        .extend(ls[pos as usize].iter().map(|&i| Step::Elem(i))),
+                    None => sub.steps.push(Step::Elem(pos as usize)),
+                },
             }
             self.store(&sub, PTy::Raw(w, true), Value::Bits(b), None);
         }
@@ -754,6 +810,32 @@ impl<'d> Interp<'d> {
         let Some((_, range, items)) = self.mem_target(fr, p)? else {
             return Ok(());
         };
+        if let Some(leaves) = self.mem_leaves(fr, p)? {
+            // VL_WRITEMEM_N over the flattened storage, addresses from the outer lowest index.
+            let lsb = i64::from(range.left.min(range.right));
+            let (mut addr, step) = Self::mem_walk(range, start, finish);
+            let last = finish.unwrap_or(lsb + leaves.len() as i64 - 1);
+            while (last - addr) * step >= 0 {
+                let Some(path) = usize::try_from(addr - lsb).ok().and_then(|k| leaves.get(k))
+                else {
+                    break;
+                };
+                let mut v = items.get(path[0]);
+                for &i in &path[1..] {
+                    v = match v {
+                        Some(Value::Array(sub)) => sub.get(i),
+                        _ => None,
+                    };
+                }
+                let Some(Value::Bits(b)) = v else {
+                    return Err("$writemem: element is not a vector".into());
+                };
+                out.push_str(&Self::mem_word_text(b, hex));
+                out.push('\n');
+                addr += step;
+            }
+            return std::fs::write(name, out).map_err(|e| format!("$writemem: {name}: {e}"));
+        }
         let (mut addr, step) = Self::mem_walk(range, start, finish);
         let last = finish.unwrap_or(i64::from(range.left.max(range.right)));
         while (last - addr) * step >= 0 {

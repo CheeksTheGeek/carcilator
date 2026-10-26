@@ -332,3 +332,13 @@ before initials and before clocked logic samples them (`noalias_ports`, `concat_
   dynamic (`DynReason::Dpi`).
 * An export that blocks-writes a variable another unit reads makes both units dynamic
   (`BlockingRace`), as an inline blocking write in a clocked process does.
+
+## Native generator build details (lane v2-native)
+
+* Concatenation assignment targets may be array, queue or associative-array elements: the native
+  generator stores each part through the same place machinery as a plain assignment (no Verilator
+  equivalent needed; semantics follow the oracle, LRM 10.10).
+* The generated top binary has a per-workspace unique name (hash of the output directory) instead of
+  `n_top`/`g_top`; Verilator has no analogue (its binary is `V<top>` in `--Mdir`).
+* Port names that are Rust keywords (`in`, `type`, `ref`, ...) get a trailing `_` in the `V<top>`
+  model struct field names.

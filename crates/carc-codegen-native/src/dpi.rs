@@ -534,7 +534,7 @@ pub(crate) fn wrapper(d: &Design, id: usize, rust: bool) -> Res<String> {
     let (ctx_pre, callexpr, ctx_post) = if rust {
         if imp.context {
             (
-                "let mut cx = DpiCx { w: &mut *w, k: &mut *k }; ".to_string(),
+                "let mut cx = DpiCx { w: &raw mut *w, k: &raw mut *k, sp: std::ptr::null_mut(), _p: std::marker::PhantomData }; ".to_string(),
                 callexpr,
                 String::new(),
             )
@@ -611,11 +611,25 @@ fn export_in_top(d: &Design, e: &carc_ir::DpiExport) -> bool {
 ///
 /// Returns the text and requests the SV functions from `cx`. Exports in a package or in another
 /// definition are not supported yet (the caller falls back).
-pub(crate) fn exports(d: &Design, cx: &mut crate::body::Cx, rust: bool) -> Res<String> {
+pub(crate) fn exports(
+    d: &Design,
+    cx: &mut crate::body::Cx,
+    rust: bool,
+    st_exports: &std::collections::BTreeSet<usize>,
+) -> Res<String> {
     let n = &d.types;
     let mut out = String::new();
     let mut methods = String::new();
+    let top_def = d.insts[d.tops[0]].def.index();
     for (j, e) in d.exports.iter().enumerate() {
+        // Entry for calls from a `context` import running in static code (`dpi_stat.rs`).
+        let static_entry = if !st_exports.contains(&j) {
+            String::new()
+        } else if rust {
+            crate::dpi_stat::export_rust(d, j, top_def)
+        } else {
+            crate::dpi_stat::export_c(d, j, top_def)
+        };
         if !export_in_top(d, e) {
             return unsup(format!(
                 "DPI export `{}` outside the top definition",
@@ -626,8 +640,8 @@ pub(crate) fn exports(d: &Design, cx: &mut crate::body::Cx, rust: bool) -> Res<S
         let func = &def.funcs[e.func];
         let fb = &def.bodies[func.body];
         let fi = e.func.index();
-        cx.need_func(fi);
         let st = func.lifetime == carc_ir::Lifetime::Static;
+        cx.need_func(fi);
         if st {
             cx.statics.insert(fi);
         }
@@ -863,7 +877,7 @@ pub(crate) fn exports(d: &Design, cx: &mut crate::body::Cx, rust: bool) -> Res<S
             };
             let _ = write!(
                 out,
-                "#[unsafe(no_mangle)]\npub extern \"C\" fn {name}({}){cret} {{\n    let (pw, pk) = DPI_PTRS.get();\n    if pw.is_null() {{\n        eprintln!(\"%Error: DPI export `{name}` called outside a DPI import\");\n        std::process::abort();\n    }}\n    // SAFETY: `DPI_PTRS` is set by the import wrapper that is running; it does not touch the\n    // model while the callee runs, so this is the only live reference.\n    let (w, k) = unsafe {{ (&mut *pw, &mut *pk) }};\n    {c_pre}let r = dpix{j}({});\n    {c_post}{}\n}}\n\n",
+                "#[unsafe(no_mangle)]\npub extern \"C\" fn {name}({}){cret} {{\n    {static_entry}let (pw, pk) = DPI_PTRS.get();\n    if pw.is_null() {{\n        eprintln!(\"%Error: DPI export `{name}` called outside a DPI import\");\n        std::process::abort();\n    }}\n    // SAFETY: `DPI_PTRS` is set by the import wrapper that is running; it does not touch the\n    // model while the callee runs, so this is the only live reference.\n    let (w, k) = unsafe {{ (&mut *pw, &mut *pk) }};\n    {c_pre}let r = dpix{j}({});\n    {c_post}{}\n}}\n\n",
                 c_params.join(", "),
                 call_core(&c_call),
                 if void { String::new() } else { cconv }
@@ -886,7 +900,7 @@ pub(crate) fn exports(d: &Design, cx: &mut crate::body::Cx, rust: bool) -> Res<S
             };
             let _ = write!(
                 methods,
-                "    /// Call the SV function exported as `{name}`.\n    pub fn {name}(&mut self{}{}){rret} {{\n        let (w, k) = (&mut *self.w, &mut *self.k);\n        {r_pre}let r = dpix{j}({});\n        {r_post}{}\n    }}\n\n",
+                "    /// Call the SV function exported as `{name}`.\n    pub fn {name}(&mut self{}{}){rret} {{\n        {static_entry}// SAFETY: `w` and `k` are the model the running import wrapper left to this call.\n        let (w, k) = unsafe {{ (&mut *self.w, &mut *self.k) }};\n        {r_pre}let r = dpix{j}({});\n        {r_post}{}\n    }}\n\n",
                 if r_params.is_empty() { "" } else { ", " },
                 r_params.join(", "),
                 call_core(&r_call),
@@ -904,7 +918,7 @@ pub(crate) fn exports(d: &Design, cx: &mut crate::body::Cx, rust: bool) -> Res<S
 pub(crate) fn prelude(rust: bool, scope: &str) -> String {
     if rust {
         format!(
-            "const DPI_SCOPE_NAME: &str = {scope:?};\n\n/// What a `context` DPI import can do: the model at the call site. Methods call the\n/// design's DPI exports.\npub struct DpiCx<'a> {{\n    pub(crate) w: &'a mut World,\n    pub(crate) k: &'a mut Kernel<World>,\n}}\n\nimpl DpiCx<'_> {{\n    /// Hierarchical name of the calling scope.\n    pub fn scope(&self) -> &'static str {{\n        DPI_SCOPE_NAME\n    }}\n}}\n\n"
+            "const DPI_SCOPE_NAME: &str = {scope:?};\n\n/// What a `context` DPI import can do: the model at the call site. Methods call the\n/// design's DPI exports.\npub struct DpiCx<'a> {{\n    pub(crate) w: *mut World,\n    pub(crate) k: *mut Kernel<World>,\n    /// The top state when called from static code (then `w` and `k` are null).\n    pub(crate) sp: *mut u8,\n    pub(crate) _p: std::marker::PhantomData<&'a mut World>,\n}}\n\nimpl DpiCx<'_> {{\n    /// Hierarchical name of the calling scope.\n    pub fn scope(&self) -> &'static str {{\n        DPI_SCOPE_NAME\n    }}\n}}\n\n"
         )
     } else {
         "thread_local! {\n    /// The model an import wrapper is running for (`exports`).\n    static DPI_PTRS: std::cell::Cell<(*mut World, *mut Kernel<World>)> = const { std::cell::Cell::new((std::ptr::null_mut(), std::ptr::null_mut())) };\n    /// The registered DPI scope of the top instance (`svScope`).\n    static DPI_SCOPE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };\n}\n\n".to_string()

@@ -321,3 +321,13 @@ before initials and before clocked logic samples them (`noalias_ports`, `concat_
 | `always @(change)` blocks in a single-definition design | fire once at time 0 | `Kernel.time0` wakes them after the first settle (`Kernel::run`) | the interpreter has the same time-0 fire; the design.rs path lacked it |
 | Processes with index values in their explicit event list (carc-opt) | n/a | `sens_pinned` leaves the body unoptimised: the `EventExpr` index `ValueId`s live outside the body and DCE renumbered them | avoids `cannot find value vN` in the arming function (XuanTie-E902) |
 | Computed constant event-list indices | n/a | the arming function evaluates only constant arithmetic (as `prefill_consts`); non-constant indices fail like the interpreter ("expected a bit vector, found Void") | oracle equality |
+## DPI on the static schedule (lane v2-dpifast, `docs/dpi.md`)
+
+* A non-`context` import is treated as a side-effecting call (ordered like `$display`), so a
+  combinational unit that calls one stays dynamic (`SideEffectsInComb`) rather than being
+  inlined as Verilator does; `pure` imports are expressions and are not affected.
+* `context` imports are static only when every export is a plain two-state function of the top
+  definition (<= 128 bit, no `ref`, no system call); otherwise the units that call them stay
+  dynamic (`DynReason::Dpi`).
+* An export that blocks-writes a variable another unit reads makes both units dynamic
+  (`BlockingRace`), as an inline blocking write in a clocked process does.

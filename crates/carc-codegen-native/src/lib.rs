@@ -21,6 +21,7 @@
 mod body;
 mod design;
 mod dpi;
+mod dpi_stat;
 mod fast;
 mod hier;
 mod model;

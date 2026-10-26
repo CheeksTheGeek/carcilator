@@ -54,6 +54,12 @@ pub(crate) struct Plan {
     /// the copy is not run; dynamic reads go to the canonical source path (`s.cK.vN`, rooted at
     /// the top state) instead.
     pub lazy: HashMap<usize, String>,
+    /// DPI imports the static units call directly (`dpis<i>` wrappers, `dpi_stat.rs`). Their
+    /// text refers to the top crate (`dpi_c`, `dpi_user`), so a plan with any is not grouped.
+    pub dpi_imports: BTreeSet<usize>,
+    /// Exports with a static entry (`dpi_stat::export_*`): non-empty when a `context` import is
+    /// called from static code.
+    pub dpi_exports: BTreeSet<usize>,
 }
 
 struct Inst {
@@ -147,6 +153,43 @@ fn chunked_c(
     call
 }
 
+/// `CARC_SCHED_DPI_REPORT=<abs path>`: append one line saying how many units call a DPI import
+/// and how many of those the schedule left on the kernel (before the static DPI path every one
+/// of them was dynamic), with the reasons.
+fn report_dpi(d: &Design, an: &carc_analyze::Analysis, sch: &Schedule, path: &std::ffi::OsStr) {
+    use std::io::Write;
+    let mut calling = 0usize;
+    let mut dynamic = 0usize;
+    let mut reasons: BTreeMap<String, usize> = BTreeMap::new();
+    for (iid, inst) in d.insts.iter_enumerated() {
+        for (uid, u) in an.defs[inst.def].units.iter_enumerated() {
+            if !u.flags.dpi_call {
+                continue;
+            }
+            calling += 1;
+            if !sch.is_static(iid, uid) {
+                dynamic += 1;
+            }
+        }
+    }
+    for du in &sch.dynamic {
+        let def = d.insts[du.inst].def;
+        if an.defs[def].units[du.unit].flags.dpi_call {
+            for r in &du.reasons {
+                *reasons.entry(format!("{r:?}")).or_default() += 1;
+            }
+        }
+    }
+    let line = format!("CARC_SCHED_DPI calling={calling} dynamic={dynamic} reasons={reasons:?}\n");
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = f.write_all(line.as_bytes());
+    }
+}
+
 /// Plan the static partition of `design`. `Ok(None)` when there is nothing static to run.
 /// `keep_empty`: a design whose units are all dynamic still gets a (static-free) plan, for the
 /// typed model a testbench drives.
@@ -158,6 +201,9 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool, keep_empty: bool) -> Res<Opti
     let top = d.tops[0];
     let an = carc_analyze::analyze_design(d, Default::default());
     let sch: Schedule = carc_schedule::schedule(d, &an, &Default::default());
+    if let Some(path) = std::env::var_os("CARC_SCHED_DPI_REPORT") {
+        report_dpi(d, &an, &sch, &path);
+    }
     let mut insts: HashMap<InstId, Inst> = HashMap::new();
     let mut kids: ChildMap = HashMap::new();
     walk(d, top, "s".into(), &mut insts, &mut kids)?;
@@ -502,12 +548,20 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool, keep_empty: bool) -> Res<Opti
             let _ = vid;
         }
     }
-    // A DPI export runs inside an import call, as dynamic code: what it reads and writes counts
-    // like the references of the threads that stay dynamic. It may run at any instant, so its
-    // writes can overlap static writes of the same variable and are not excluded.
+    // A DPI export runs inside an import call. When a `context` import is called from code that
+    // stays dynamic, the export runs as dynamic code: what it reads and writes counts like the
+    // references of the threads that stay dynamic, it may run at any instant, so its writes can
+    // overlap static writes of the same variable and are not excluded. When every such call is in
+    // a static unit, the export runs as a static function inside that unit instead (its footprint
+    // is part of the unit's) and the dynamic export code is not generated at all.
+    let dyn_ctx = ctx_dpi_dynamic(d, top_def, &skip);
+    let static_exports = !fsink.borrow().exports.is_empty() && !dyn_ctx;
     for e in &d.exports {
         if e.pkg.is_some() || e.def.is_some_and(|x| x != top_def) {
             return unsup("DPI export outside the top definition");
+        }
+        if static_exports {
+            continue;
         }
         let fb = dd.funcs[e.func].body;
         let mut w = BTreeSet::new();
@@ -1278,7 +1332,89 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool, keep_empty: bool) -> Res<Opti
         functions,
         max_fn_ops,
         lazy,
+        dpi_imports: fsink.borrow().dpi.clone(),
+        dpi_exports: fsink.borrow().exports.clone(),
     }))
+}
+
+/// Does any code outside the static units of the top Definition call a `context` (or task)
+/// import? Checked syntactically over the dynamic processes and variable initialisers of the top
+/// Definition (following function calls) and over every body of the other Definitions and the
+/// packages.
+fn ctx_dpi_dynamic(d: &Design, top_def: carc_ir::DefId, skip: &BTreeSet<usize>) -> bool {
+    fn body_calls(
+        d: &Design,
+        funcs: &carc_ir::IndexVec<carc_ir::FuncId, carc_ir::Func>,
+        bodies: &carc_ir::IndexVec<carc_ir::BodyId, carc_ir::Body>,
+        body: &carc_ir::Body,
+        seen: &mut BTreeSet<usize>,
+    ) -> bool {
+        body.values.iter().any(|vd| match &vd.op {
+            Op::DpiCall { import, .. } => d
+                .imports
+                .get(*import)
+                .is_none_or(|i| i.context || i.is_task),
+            Op::Dpi(import, _) => d
+                .imports
+                .get(*import)
+                .is_none_or(|i| i.context || i.is_task),
+            Op::Call {
+                callee: carc_ir::Callee::Func(f),
+                ..
+            } => {
+                seen.insert(f.index())
+                    && body_calls(d, funcs, bodies, &bodies[funcs[*f].body], seen)
+            }
+            Op::Call { .. } => true,
+            _ => false,
+        })
+    }
+    let dd = &d.defs[top_def];
+    for (pid, p) in dd.procs.iter_enumerated() {
+        if !skip.contains(&pid.index())
+            && body_calls(
+                d,
+                &dd.funcs,
+                &dd.bodies,
+                &dd.bodies[p.body],
+                &mut BTreeSet::new(),
+            )
+        {
+            return true;
+        }
+    }
+    for var in dd.vars.iter() {
+        if let Some(b) = var.init
+            && body_calls(
+                d,
+                &dd.funcs,
+                &dd.bodies,
+                &dd.bodies[b],
+                &mut BTreeSet::new(),
+            )
+        {
+            return true;
+        }
+    }
+    // Any import call in another Definition: conservatively dynamic.
+    for (di, def) in d.defs.iter_enumerated() {
+        if di != top_def
+            && def.bodies.iter().any(|b| {
+                b.values
+                    .iter()
+                    .any(|vd| matches!(vd.op, Op::DpiCall { .. } | Op::Dpi(..)))
+            })
+        {
+            return true;
+        }
+    }
+    d.packages.iter().any(|p| {
+        p.bodies.iter().any(|b| {
+            b.values
+                .iter()
+                .any(|vd| matches!(vd.op, Op::DpiCall { .. } | Op::Dpi(..)))
+        })
+    })
 }
 
 fn scan_refs(

@@ -469,10 +469,16 @@ fn emit_with(
     let mut st_fields = String::new();
     let mut st_inits = String::new();
     // DPI exports first: they request the SV functions they call.
+    if let Some(p) = &plan {
+        // Imports static units call directly need the declarations / scope set-up too.
+        cx.imports.extend(p.dpi_imports.iter().copied());
+    }
+    let no_st_exports = BTreeSet::new();
     let dpi_exports = if design.exports.is_empty() || cx.imports.is_empty() {
         String::new()
     } else {
-        crate::dpi::exports(design, &mut cx, lay.dpi_rust)?
+        let st = plan.as_ref().map_or(&no_st_exports, |p| &p.dpi_exports);
+        crate::dpi::exports(design, &mut cx, lay.dpi_rust, st)?
     };
     while let Some(fi) = cx.need.pop() {
         let func = &def.funcs[carc_ir::FuncId::new(fi)];
@@ -564,7 +570,7 @@ fn emit_with(
     let mut groups: Vec<GroupSrc> = Vec::new();
     let mut pre_rs = None;
     if let Some(p) = &plan {
-        if p.def_code.len() > lay.defs_per_group.max(1) {
+        if p.def_code.len() > lay.defs_per_group.max(1) && p.dpi_imports.is_empty() {
             // Group the Definitions children first: a Definition only uses the ones below it, so
             // a group only uses lower groups. The order depends on the hierarchy and Definition
             // ids, not on the text of any Definition, so an edit dirties its own group only.
@@ -628,6 +634,21 @@ fn emit_with(
             }
         }
         s.push_str(crate::fast::PRELUDE_TOP);
+        if !lay.dpi_rust
+            && p.dpi_imports
+                .iter()
+                .any(|i| design.imports[carc_ir::ImportId::new(*i)].context)
+        {
+            s.push_str(crate::dpi_stat::SPTR_DECL);
+        }
+        for &i in &p.dpi_imports {
+            s.push_str(&crate::dpi_stat::fast_wrapper(
+                design,
+                i,
+                lay.dpi_rust,
+                p.top_def,
+            )?);
+        }
         s.push_str(&p.code);
     }
     let (static_init, static_hook) = match &plan {

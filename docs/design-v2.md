@@ -158,6 +158,11 @@ linked.** `crates/carc-codegen-native/src/hier.rs` emits one `World` for all ins
 kernel in the interpreter's order; `carcilator-rt/src/native/dynv.rs` is the runtime `Value` layer for
 composite storage. `docs/native-gaps.tsv` ranks what it still rejects; `rust_run.rs` keeps the hybrid
 fallback for those designs until the table is empty.
+Measured with `--native-check` (emission-level acceptance, not a pass count): of the 1997
+interp-passing tests, 1428 reach the generator and 1239 are accepted; the 189 rejected are ranked in
+`docs/native-gaps.tsv` (fork 55, suspending tasks 33, preponed/observed/reactive regions 22, drive
+strengths 11, DPI in a hierarchy 10, place arguments of `$fgets`/`$fscanf`/`$writemem` 9, and a tail).
+Event control on array elements is still unsupported natively.
 
 ### 3.4 Multithreading
 

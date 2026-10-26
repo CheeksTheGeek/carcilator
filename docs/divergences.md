@@ -315,3 +315,9 @@ before initials and before clocked logic samples them (`noalias_ports`, `concat_
 | `with`-clause array methods | supported | Unsupported (hybrid fallback) | not ported yet |
 | Remaining unsupported shapes | n/a | listed and ranked in `docs/native-gaps.tsv`; those designs fall back to the hybrid generator in `rust_run.rs` | see the lane report |
 | Compile time | n/a | `t_clang_constructor_limit` makes rustc run for more than 26 minutes at 13.7 GB (one huge generated function); killed by hand in the baseline regress | generated functions are not split |
+| `$readmem` into an associative array | `VL_READMEM_N` for `VlAssocArray` | `memio::readmem(.., assoc = true)`: lsb 0, no bounds check, elements stored through `dynv::key_step` | oracle equality |
+| `$readmem` x/z digits | four-state cells keep them | stored as scanned into two-state elements | same as the interpreter |
+| `$test$plusargs` / `$value$plusargs` | `VL_VALUEPLUSARGS_IN*` | read `ctx.command_args` (`native/scanio.rs`) | oracle equality |
+| `always @(change)` blocks in a single-definition design | fire once at time 0 | `Kernel.time0` wakes them after the first settle (`Kernel::run`) | the interpreter has the same time-0 fire; the design.rs path lacked it |
+| Processes with index values in their explicit event list (carc-opt) | n/a | `sens_pinned` leaves the body unoptimised: the `EventExpr` index `ValueId`s live outside the body and DCE renumbered them | avoids `cannot find value vN` in the arming function (XuanTie-E902) |
+| Computed constant event-list indices | n/a | the arming function evaluates only constant arithmetic (as `prefill_consts`); non-constant indices fail like the interpreter ("expected a bit vector, found Void") | oracle equality |

@@ -470,3 +470,43 @@ endmodule
     assert_eq!(want, run_generated(&d, "str_ops"));
     assert!(want.1.contains("HELLO"), "{want:?}");
 }
+
+#[test]
+fn files_sformatf_and_timeformat() {
+    let dir = std::env::var("TMPDIR").unwrap_or_else(|_| "/tmp".into());
+    let src = format!(
+        r#"
+module top;
+  integer fd, c, n;
+  string s;
+  initial begin
+    $timeformat(-9, 2, " ns", 10);
+    s = $sformatf("%0d-%s-%h", 42, "x", 8'hab);
+    $display("%s", s);
+    fd = $fopen("{dir}/carc_fio.txt", "w");
+    $fdisplay(fd, "line %0d", 1);
+    $fwrite(fd, "tail");
+    $fclose(fd);
+    fd = $fopen("{dir}/carc_fio.txt", "r");
+    n = 0;
+    c = $fgetc(fd);
+    while (c != -1) begin $write("%c", c[7:0]); c = $fgetc(fd); n++; end
+    $display("|%0d eof=%0d", n, $feof(fd));
+    $display("%0d", $ftell(fd));
+    $display("%0d", $fseek(fd, 2, 0));
+    c = $fgetc(fd); $display("%0d", c);
+    $display("%0d", $rewind(fd));
+    c = $fgetc(fd); $display("%0d", c);
+    $fclose(fd);
+    $display("missing=%0d", $fopen("{dir}/no/such/dir/x", "r"));
+    #5 $display("%t", $time);
+    $printtimescale;
+  end
+endmodule
+"#
+    );
+    let d = elaborate_src("fio", &src);
+    let want = interp(&d);
+    assert!(want.1.contains("line 1"), "{want:?}");
+    assert_eq!(want, run_generated(&d, "fio"));
+}

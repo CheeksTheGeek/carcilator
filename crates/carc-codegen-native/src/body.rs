@@ -369,6 +369,19 @@ fn rust_str(s: &str) -> String {
     format!("{s:?}")
 }
 
+/// `1ns` style text of a time exponent (`carc-interp` `scale_str`).
+fn scale_str(e: i32) -> String {
+    let u = match e {
+        -3 => "ms",
+        -6 => "us",
+        -9 => "ns",
+        -12 => "ps",
+        -15 => "fs",
+        _ => "s",
+    };
+    format!("1{u}")
+}
+
 fn sys_name_unsup(f: &SysFn) -> String {
     format!("system task {f:?}")
 }
@@ -971,6 +984,18 @@ impl<'a, 'b> Em<'a, 'b> {
             });
         }
         Ok(format!("[{}]", parts.join(", ")))
+    }
+
+    /// The bytes of a string-or-integral argument as an owned `Vec<u8>` expression.
+    fn str_bytes(&self, a: ValueId) -> Res<String> {
+        let n = self.vn(a);
+        match self.rtv(self.body.values[a].ty)? {
+            Rt::Str => Ok(format!("{n}.clone()")),
+            Rt::Bits { .. } => Ok(format!(
+                "carcilator_rt::native::strops::bits_to_string(&{n})"
+            )),
+            _ => unsup("string argument of a non-string value"),
+        }
     }
 
     fn val_args(args: &[Arg]) -> Res<Vec<ValueId>> {
@@ -2089,7 +2114,7 @@ impl<'a, 'b> Em<'a, 'b> {
                 };
                 let _ = writeln!(
                     self.out,
-                    "{{ let mut s = render(&k.ctx, {}, &{a}, {unit}, \"\", {scope}); {nl} match {fdx} {{ None | Some(1) => k.ctx.print(&s), Some(2) => {{ let _ = std::io::Write::write_all(&mut std::io::stderr(), &s); }} _ => {{}} }} }}",
+                    "{{ let mut s = render(&k.ctx, {}, &{a}, {unit}, \"\", {scope}); {nl} match {fdx} {{ None | Some(1) => k.ctx.print(&s), Some(2) => {{ let _ = std::io::Write::write_all(&mut std::io::stderr(), &s); }} Some(n) => k.files.write(n as u32, &s) }} }}",
                     rust_str(fmt)
                 );
             }
@@ -2164,6 +2189,93 @@ impl<'a, 'b> Em<'a, 'b> {
                     _ => format!("ops::flag({a}.has_unknown())"),
                 };
                 self.assign(vid, &e);
+            }
+            SysFn::SFormatF { fmt } => {
+                let a = self.fmt_args(&vals)?;
+                let e = format!("render(&k.ctx, {}, &{a}, {unit}, \"\", {scope})", rust_str(fmt));
+                self.assign(vid, &e);
+            }
+            SysFn::Fopen => {
+                let Some(name) = vals.first() else {
+                    return unsup("$fopen without a name");
+                };
+                let name = self.str_bytes(*name)?;
+                let mode = match vals.get(1) {
+                    Some(m) => format!("String::from_utf8_lossy(&{}).into_owned()", self.str_bytes(*m)?),
+                    None => "String::from(\"w\")".to_string(),
+                };
+                let e = format!(
+                    "ops::fit(BitVec::from_u64({w}, u64::from(k.files.open(&String::from_utf8_lossy(&{name}), &{mode}))), {w}, {four})",
+                    w = out_w.max(1),
+                    four = self.rtv(vd.ty).is_ok_and(|r| matches!(r, Rt::Bits { four: true, .. })),
+                );
+                self.assign(vid, &e);
+            }
+            SysFn::Fclose | SysFn::Fflush => {
+                if let Some(fd) = vals.first() {
+                    let m = if matches!(f, SysFn::Fclose) { "close" } else { "fflush" };
+                    let a = self.vn(*fd);
+                    let _ = writeln!(self.out, "if let Some(n) = {a}.to_u64() {{ k.files.{m}(n as u32); }}");
+                }
+            }
+            SysFn::Feof | SysFn::Fgetc | SysFn::Ftell | SysFn::Ungetc | SysFn::Fseek | SysFn::Rewind => {
+                let ia = |i: usize| {
+                    vals.get(i).map_or("0u32".to_string(), |v| {
+                        format!("({}.to_u64().unwrap_or(0) as u32)", self.vn(*v))
+                    })
+                };
+                let x = match f {
+                    SysFn::Feof => format!("i64::from(k.files.feof({}))", ia(0)),
+                    SysFn::Fgetc => format!("k.files.fgetc({})", ia(0)),
+                    SysFn::Ftell => format!("k.files.ftell({})", ia(0)),
+                    SysFn::Ungetc => format!("k.files.ungetc({})", ia(1)),
+                    SysFn::Rewind => format!("k.files.fseek({}, 0, Some(0))", ia(0)),
+                    _ => {
+                        let off = vals.get(1).map_or("0i64".to_string(), |v| {
+                            format!("{}.to_i64(true).unwrap_or(0)", self.vn(*v))
+                        });
+                        let org = vals.get(2).map_or("None".to_string(), |v| {
+                            format!("{}.to_u64()", self.vn(*v))
+                        });
+                        format!("k.files.fseek({}, {off}, {org})", ia(0))
+                    }
+                };
+                let four = self.rtv(vd.ty).is_ok_and(|r| matches!(r, Rt::Bits { four: true, .. }));
+                let w = out_w.max(1);
+                let e = format!("ops::fit(BitVec::from_i64({w}, {x}), {w}, {four})");
+                self.assign(vid, &e);
+            }
+            SysFn::Timeformat => {
+                let n = |i: usize| {
+                    vals.get(i).map_or("None".to_string(), |v| {
+                        format!("{}.to_u64().map(|x| x as i32)", self.vn(*v))
+                    })
+                };
+                let units = vals.first().map_or("None".to_string(), |v| {
+                    format!("{}.to_i64(true).map(|x| x as i32)", self.vn(*v))
+                });
+                let suffix = match vals.get(2) {
+                    Some(v) => format!(
+                        "Some(String::from_utf8_lossy(&{}).into_owned())",
+                        self.str_bytes(*v)?
+                    ),
+                    None => "None".to_string(),
+                };
+                let _ = writeln!(
+                    self.out,
+                    "k.ctx.timeformat({units}, {}, {suffix}.as_deref(), {});",
+                    n(1),
+                    n(3)
+                );
+            }
+            SysFn::PrintTimescale => {
+                let text = format!(
+                    "Time scale of ({}) is {} / {}\n",
+                    self.cx.scope,
+                    scale_str(unit),
+                    scale_str(i32::from(self.cx.d.timescale.precision.0)),
+                );
+                let _ = writeln!(self.out, "k.ctx.print({}.as_bytes());", rust_str(&text));
             }
             SysFn::Ignored(_) => {}
             other => return unsup(sys_name_unsup(other)),

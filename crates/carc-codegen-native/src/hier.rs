@@ -30,7 +30,7 @@
 //! Not supported (reported as `Unsupported`): drive strengths, user resolution functions, program
 //! blocks, DPI, preponed/postponed/observed/reactive processes.
 
-use crate::body::{Cx, Em, FUNC_STRIDE, Hier, Mode};
+use crate::body::{Cx, Em, Hier, Mode, Own, funref, key_tag};
 use crate::design::{Emitted, HEADER, Layout};
 use crate::ty::{Res, Rt, bits_expr, rt, storage, unsup};
 use carc_ir::{
@@ -142,7 +142,11 @@ fn collect_rw(cx: &Cx, inst: usize, body: &Body, rw: &mut Rw) -> Res<()> {
                         Some(t) => (t, *f),
                         None => return unsup("unresolvable hierarchical call"),
                     },
-                    other => return unsup(format!("call target {other:?}")),
+                    _ => {
+                        // Package, class and method calls: conservatively unknown reads.
+                        rw.reads_other = true;
+                        continue;
+                    }
                 };
                 if rw.seen.insert((t, f.index())) {
                     let def = &d.defs[d.insts[InstId::new(t)].def];
@@ -227,9 +231,10 @@ fn emit_proc<'a>(
     let frame = body.may_suspend().then_some(n);
     let mut em = Em::new(cx, body, frame);
     let slots = em.slots()?;
-    let mut f = format!("fn p{tag}{n}(w: &mut World, k: &mut Kernel<World>, tc: Tc) {{\nw.drv = {driver};\n");
-    let start;
-    if frame.is_some() {
+    let mut f = format!(
+        "fn p{tag}{n}(w: &mut World, k: &mut Kernel<World>, tc: Tc) {{\nw.drv = {driver};\n"
+    );
+    let start = if frame.is_some() {
         let mut fs = format!("pub struct F{tag}{n} {{\n    pub blk: usize,\n");
         let mut fi = format!(
             "impl F{tag}{n} {{\n    pub fn new() -> Self {{\n        F{tag}{n} {{\n            blk: {},\n",
@@ -244,13 +249,13 @@ fn emit_proc<'a>(
         out.frames.push_str(&fs);
         out.frames.push_str(&fi);
         out.frame_names.push(format!("{tag}{n}"));
-        start = format!("let mut blk: usize = w.f{tag}{n}.blk;");
+        format!("let mut blk: usize = w.f{tag}{n}.blk;")
     } else {
         for (name, t, init) in &slots {
             let _ = writeln!(f, "let mut {name}: {t} = {init};");
         }
-        start = format!("let mut blk: usize = {};", body.entry.index());
-    }
+        format!("let mut blk: usize = {};", body.entry.index())
+    };
     em.emit_blocks(Mode::Process, &start)?;
     f.push_str(&em.out);
     if frame.is_some() {
@@ -279,12 +284,12 @@ fn emit_proc<'a>(
     let i = inst;
     Ok(match sk {
         Spawn::Final => format!("    k.new_final(p{tag}{n}, {i});\n"),
-        Spawn::AlwaysSens if time0 => format!(
-            "    {{ let t = k.new_thread(p{tag}{n}, {i}, true); w.time0.push(t); }}\n"
-        ),
-        Spawn::AlwaysSens => format!(
-            "    {{ let t = k.new_thread(p{tag}{n}, {i}, true); a{tag}{n}(w, k, t); }}\n"
-        ),
+        Spawn::AlwaysSens if time0 => {
+            format!("    {{ let t = k.new_thread(p{tag}{n}, {i}, true); w.time0.push(t); }}\n")
+        }
+        Spawn::AlwaysSens => {
+            format!("    {{ let t = k.new_thread(p{tag}{n}, {i}, true); a{tag}{n}(w, k, t); }}\n")
+        }
         Spawn::Comb => format!("    {{ let t = k.new_comb_thread(p{tag}{n}, {i}); k.wake(t); }}\n"),
         _ => format!("    {{ let t = k.new_thread(p{tag}{n}, {i}, false); k.wake(t); }}\n"),
     })
@@ -302,7 +307,11 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
     let tdef = &design.defs[design.insts[top].def];
     let tf = {
         let e = i32::from(tdef.time_unit.0) - i32::from(design.timescale.precision.0);
-        if e > 0 { 10u64.saturating_pow(e as u32) } else { 1 }
+        if e > 0 {
+            10u64.saturating_pow(e as u32)
+        } else {
+            1
+        }
     };
     let scope = design.insts[top].name.as_str().to_string();
     let mut cx = Cx::new(design, scope, i32::from(tdef.time_unit.0), tf);
@@ -346,7 +355,11 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
         let i = iid.index();
         for (vid, var) in def.vars.iter_enumerated() {
             let v = vid.index();
-            if cx.hier.as_ref().is_some_and(|h| h.alias.contains_key(&(i, v))) {
+            if cx
+                .hier
+                .as_ref()
+                .is_some_and(|h| h.alias.contains_key(&(i, v)))
+            {
                 continue;
             }
             let loc = cx.var_loc(i, v);
@@ -372,7 +385,9 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
                     (c, r) => return unsup(format!("parameter value {c:?} for {r:?}")),
                 },
                 VarKind::Net { resolution, .. } => {
-                    let bi = ty.bits_info(var.ty).map_or((1, false), |b| (b.width, b.four_state));
+                    let bi = ty
+                        .bits_info(var.ty)
+                        .map_or((1, false), |b| (b.width, b.four_state));
                     match resolution {
                         Resolution::Tri0 => format!("BitVec::zero({})", bi.0),
                         Resolution::Tri1 => format!("BitVec::ones({})", bi.0),
@@ -388,6 +403,35 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
                 let _ = writeln!(fields, "    pub {df}: Vec<(usize, BitVec)>,");
                 let _ = writeln!(inits, "            {df}: Vec::new(),");
             }
+        }
+    }
+
+    // Package variables and class static properties (`Place::Var` in a package, `ClassStatic`).
+    for (pid, pk) in design.packages.iter_enumerated() {
+        for (vid, var) in pk.vars.iter_enumerated() {
+            let (sty, sdef) = storage(ty, var.ty)?;
+            let init = match &var.kind {
+                VarKind::Param { value } => match (value, rt(ty, var.ty)?) {
+                    (Const::Bits(b), Rt::Bits { w, four, .. }) => {
+                        format!("ops::fit({}, {w}, {four})", bits_expr(b))
+                    }
+                    (Const::Real(r), Rt::Real) => format!("f64::from_bits({:#x}u64)", r.to_bits()),
+                    (Const::Str(t), Rt::Str) => format!("{t:?}.as_bytes().to_vec()"),
+                    (c, r) => return unsup(format!("parameter value {c:?} for {r:?}")),
+                },
+                _ => sdef,
+            };
+            let f = format!("pk{}v{}", pid.index(), vid.index());
+            let _ = writeln!(fields, "    pub {f}: {sty},");
+            let _ = writeln!(inits, "            {f}: {init},");
+        }
+    }
+    for (cid, c) in design.classes.iter_enumerated() {
+        for (i, (_, t)) in c.statics.iter().enumerate() {
+            let (sty, sdef) = storage(ty, *t)?;
+            let f = format!("cs{}_{i}", cid.index());
+            let _ = writeln!(fields, "    pub {f}: {sty},");
+            let _ = writeln!(inits, "            {f}: {sdef},");
         }
     }
 
@@ -417,7 +461,8 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
             } else {
                 2
             };
-            if p.kind == ProcKind::Always && p.sens == Sensitivity::Implicit && reads_nothing(body) {
+            if p.kind == ProcKind::Always && p.sens == Sensitivity::Implicit && reads_nothing(body)
+            {
                 continue;
             }
             let driver = if p.kind == ProcKind::ContAssign {
@@ -492,55 +537,61 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
     }
 
     // ---- variable initialisers ----------------------------------------------------------------
+    // Package variables, instance variables, then class statics (`init_vars`,
+    // `init_class_statics`); package and class bodies run with the first top as the instance.
     let mut init_calls = String::new();
+    let t0 = design.tops[0].index();
+    for (pid, pk) in design.packages.iter_enumerated() {
+        for (vid, var) in pk.vars.iter_enumerated() {
+            let Some(b) = var.init else { continue };
+            if matches!(var.kind, VarKind::Param { .. }) {
+                continue;
+            }
+            let field = format!("pk{}v{}", pid.index(), vid.index());
+            let name = format!("initpk{}v{}", pid.index(), vid.index());
+            let e = InitJob {
+                body: &pk.bodies[b],
+                own: Own::Pkg(pid.index()),
+                inst: t0,
+                name,
+                field,
+                ty: var.ty,
+            };
+            emit_init(&mut cx, &mut out, &mut init_calls, e)?;
+        }
+    }
     for (iid, inst) in design.insts.iter_enumerated() {
         let i = iid.index();
         let def = &design.defs[inst.def];
-        cx.enter(i);
-        let tag = cx.tag();
         for (vid, var) in def.vars.iter_enumerated() {
             let Some(b) = var.init else { continue };
             if matches!(var.kind, VarKind::Param { .. }) {
                 continue;
             }
-            let body = &def.bodies[b];
-            if body.may_suspend() {
-                return unsup("variable initialiser that suspends");
-            }
-            let r = rt(ty, var.ty)?;
-            let ret = match r {
-                Rt::Bits { .. } => "BitVec",
-                Rt::Real => "f64",
-                Rt::Str => "Vec<u8>",
-                Rt::Void => return unsup("void variable"),
-            };
+            cx.enter(i);
             let v = vid.index();
-            let mut em = Em::new(&mut cx, body, None);
-            let mut f = format!("fn init{tag}{v}(w: &mut World, k: &mut Kernel<World>) -> {ret} {{\n");
-            for (name, t, init) in em.slots()? {
-                let _ = writeln!(f, "let mut {name}: {t} = {init};");
-            }
-            let start = format!("let mut blk: usize = {};", body.entry.index());
-            em.emit_blocks(Mode::Value, &start)?;
-            f.push_str(&em.out);
-            f.push_str("}\n\n");
-            out.funcs.push_str(&f);
-            cx.functions += 1;
-            let field = cx.var_loc(i, v).field;
-            match r {
-                Rt::Bits { w, four, .. } => {
-                    let _ = writeln!(
-                        init_calls,
-                        "    {{ let v = init{tag}{v}(w, k); w.{field} = ops::fit(v, {w}, {four}); }}"
-                    );
-                }
-                _ => {
-                    let _ = writeln!(
-                        init_calls,
-                        "    {{ let v = init{tag}{v}(w, k); w.{field} = v; }}"
-                    );
-                }
-            }
+            let e = InitJob {
+                body: &def.bodies[b],
+                own: Own::Def,
+                inst: i,
+                name: format!("init{}{v}", cx.tag()),
+                field: cx.var_loc(i, v).field,
+                ty: var.ty,
+            };
+            emit_init(&mut cx, &mut out, &mut init_calls, e)?;
+        }
+    }
+    for (cid, c) in design.classes.iter_enumerated() {
+        for (i, b) in &c.static_inits {
+            let e = InitJob {
+                body: &c.bodies[*b],
+                own: Own::Class(cid.index()),
+                inst: t0,
+                name: format!("initcs{}_{i}", cid.index()),
+                field: format!("cs{}_{i}", cid.index()),
+                ty: c.statics[*i as usize].1,
+            };
+            emit_init(&mut cx, &mut out, &mut init_calls, e)?;
         }
     }
 
@@ -549,19 +600,13 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
     let mut st_fields = String::new();
     let mut st_inits = String::new();
     while let Some(key) = cx.need.pop() {
-        let (ii, fi) = (key / FUNC_STRIDE, key % FUNC_STRIDE);
+        let (ii, own, fi) = funref(key);
         cx.enter(ii);
-        let def = &design.defs[design.insts[InstId::new(ii)].def];
-        let func = &def.funcs[carc_ir::FuncId::new(fi)];
-        let body = &def.bodies[func.body];
+        cx.own = own;
+        let (func, body) = cx_owner_func(design, ii, own, fi)?;
         let r = rt(ty, func.ret)?;
-        let ret = match r {
-            Rt::Bits { .. } => "BitVec",
-            Rt::Real => "f64",
-            Rt::Str => "Vec<u8>",
-            Rt::Void => "()",
-        };
-        let tg = format!("i{ii}_{fi}");
+        let ret = r.rust();
+        let tg = key_tag(key);
         let mut em = Em::for_func(&mut cx, body);
         let mut st = format!("pub struct L{tg} {{\n");
         let mut sn = format!("impl L{tg} {{\n    pub fn new() -> Self {{\n        L{tg} {{\n");
@@ -574,9 +619,8 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
         sn.push_str("        }\n    }\n}\n");
         fn_structs.push_str(&st);
         fn_structs.push_str(&sn);
-        let mut f = format!(
-            "fn f{tg}(w: &mut World, k: &mut Kernel<World>, lc: &mut L{tg}) -> {ret} {{\n"
-        );
+        let mut f =
+            format!("fn f{tg}(w: &mut World, k: &mut Kernel<World>, lc: &mut L{tg}) -> {ret} {{\n");
         for (name, t, init) in em.slots()? {
             let _ = writeln!(f, "let mut {name}: {t} = {init};");
         }
@@ -588,7 +632,7 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
         cx.functions += 1;
     }
     for key in &cx.statics {
-        let tg = format!("i{}_{}", key / FUNC_STRIDE, key % FUNC_STRIDE);
+        let tg = key_tag(*key);
         let _ = writeln!(st_fields, "    pub st{tg}: L{tg},");
         let _ = writeln!(st_inits, "            st{tg}: L{tg}::new(),");
     }
@@ -600,8 +644,7 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
     }
 
     // ---- spawn order (spawn_all) ---------------------------------------------------------------
-    out.spawns
-        .sort_by_key(|s| (s.pass, s.inst, s.group, s.seq));
+    out.spawns.sort_by_key(|s| (s.pass, s.inst, s.group, s.seq));
     let pass_code = |p: u8| -> String {
         out.spawns
             .iter()
@@ -702,4 +745,97 @@ fn main() {{
 /// `PortDir` of a top port as the model reports it; `Inout` is an input as in `InterpModel`.
 pub(crate) fn is_input(d: &PortDir) -> bool {
     matches!(d, PortDir::Input | PortDir::Inout)
+}
+
+/// Function `fi` of `own`, with its body (`inst` holds a Definition's functions).
+fn cx_owner_func(
+    d: &Design,
+    inst: usize,
+    own: Own,
+    fi: usize,
+) -> Res<(&carc_ir::Func, &carc_ir::Body)> {
+    let fid = carc_ir::FuncId::new(fi);
+    let (funcs, bodies) = match own {
+        Own::Def => {
+            let def = &d.defs[d.insts[InstId::new(inst)].def];
+            (&def.funcs, &def.bodies)
+        }
+        Own::Pkg(p) => {
+            let pk = &d.packages[carc_ir::PkgId::new(p)];
+            (&pk.funcs, &pk.bodies)
+        }
+        Own::Class(c) => {
+            let cl = &d.classes[carc_ir::ClassId::new(c)];
+            (&cl.funcs, &cl.bodies)
+        }
+    };
+    let Some(func) = funcs.get(fid) else {
+        return unsup("function that does not exist");
+    };
+    Ok((func, &bodies[func.body]))
+}
+
+/// One variable initialiser to emit.
+struct InitJob<'a> {
+    body: &'a Body,
+    own: Own,
+    inst: usize,
+    name: String,
+    field: String,
+    ty: carc_ir::TypeId,
+}
+
+/// Emit the function evaluating an initialiser and the start-up call storing its result.
+fn emit_init<'a>(
+    cx: &mut Cx<'a>,
+    out: &mut Out,
+    init_calls: &mut String,
+    j: InitJob<'a>,
+) -> Res<()> {
+    let ty = &cx.d.types;
+    if j.body.may_suspend() {
+        return unsup("variable initialiser that suspends");
+    }
+    let r = rt(ty, j.ty)?;
+    if r == Rt::Void {
+        return unsup("void variable");
+    }
+    let ret = r.rust();
+    cx.enter(j.inst);
+    cx.own = j.own;
+    let mut em = Em::new(cx, j.body, None);
+    let mut f = format!(
+        "fn {}(w: &mut World, k: &mut Kernel<World>) -> {ret} {{\n",
+        j.name
+    );
+    for (name, t, init) in em.slots()? {
+        let _ = writeln!(f, "let mut {name}: {t} = {init};");
+    }
+    let start = format!("let mut blk: usize = {};", j.body.entry.index());
+    em.emit_blocks(Mode::Value, &start)?;
+    f.push_str(&em.out);
+    f.push_str("}\n\n");
+    let dyn_c = em.coerce_to(j.ty, "v".into());
+    out.funcs.push_str(&f);
+    cx.functions += 1;
+    cx.own = Own::Def;
+    let (name, field) = (&j.name, &j.field);
+    match r {
+        Rt::Bits { w, four, .. } => {
+            let _ = writeln!(
+                init_calls,
+                "    {{ let v = {name}(w, k); w.{field} = ops::fit(v, {w}, {four}); }}"
+            );
+        }
+        Rt::Dyn => {
+            let _ = writeln!(
+                init_calls,
+                "    {{ let v = {name}(w, k); w.{field} = {dyn_c}; }}"
+            );
+        }
+        _ => {
+            let _ = writeln!(init_calls, "    {{ let v = {name}(w, k); w.{field} = v; }}");
+        }
+    }
+    Ok(())
 }

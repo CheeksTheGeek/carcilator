@@ -33,7 +33,11 @@ fn same(name: &str, src: &str) {
     let want = interp(&d);
     let got = run_generated(&d, name);
     assert_eq!(want, got, "{name}: native differs from the interpreter");
-    assert_eq!(last_static_units(), 0, "{name}: expected the event-kernel hierarchy path");
+    assert_eq!(
+        last_static_units(),
+        0,
+        "{name}: expected the event-kernel hierarchy path"
+    );
 }
 
 #[test]
@@ -186,7 +190,12 @@ fn expr(r: &mut Rng, sigs: &[(String, u32)], w: u32, depth: u32) -> String {
 
 /// A random module `m<k>` with a parameter, its own processes (clocked, combinational, initial,
 /// final), a task, a nested child, and ports.
-fn module_text(r: &mut Rng, k: usize, child: Option<(usize, u32, u32)>, out: &mut String) -> (u32, u32) {
+fn module_text(
+    r: &mut Rng,
+    k: usize,
+    child: Option<(usize, u32, u32)>,
+    out: &mut String,
+) -> (u32, u32) {
     let iw = WIDTHS[r.below(WIDTHS.len())];
     let ow = WIDTHS[r.below(WIDTHS.len())];
     let mut sigs: Vec<(String, u32)> = vec![("a".into(), iw), ("b".into(), ow)];
@@ -291,10 +300,58 @@ fn random_hierarchies_native_equals_interp() {
         let d = elaborate_src(&format!("rh{seed}"), &random_hier(seed));
         let want = interp(&d);
         let got = run_generated(&d, &format!("rh{seed}"));
-        assert_eq!(want, got, "seed {seed}: native differs from the interpreter");
+        assert_eq!(
+            want, got,
+            "seed {seed}: native differs from the interpreter"
+        );
         if last_static_units() == 0 {
             on_kernel += 1;
         }
     }
     eprintln!("{n} random hierarchies checked, {on_kernel} on the event-kernel path");
+}
+
+#[test]
+fn classes_queues_and_assoc_arrays() {
+    same(
+        "hier_dyn",
+        r#"
+package p;
+  int total = 5;
+  function automatic int twice(int x); return 2 * x; endfunction
+endpackage
+class Base;
+  int a;
+  static int count = 0;
+  function new(int v); a = v; count++; endfunction
+  virtual function int get(); return a; endfunction
+endclass
+class Der extends Base;
+  function new(int v); super.new(v + 1); endfunction
+  virtual function int get(); return a * 10; endfunction
+endclass
+module top;
+  int q[$];
+  int aa[string];
+  int dyn[];
+  Base b;
+  Der d;
+  initial begin
+    d = new(4);
+    b = d;
+    $display("%0d %0d %0d", b.get(), Base::count, p::twice(p::total));
+    q.push_back(3); q.push_front(9); q.push_back(b.get());
+    $display("%0d %0d %p", q.size(), q.pop_front(), q);
+    aa["x"] = 1; aa["y"] = 2;
+    $display("%0d %0d %p", aa.size(), aa["y"], aa.exists("z"));
+    dyn = new[3];
+    dyn[1] = 7;
+    $display("%p %0d", dyn, dyn.sum());
+    b = null;
+    if (b == null) $display("null");
+    $finish;
+  end
+endmodule
+"#,
+    );
 }

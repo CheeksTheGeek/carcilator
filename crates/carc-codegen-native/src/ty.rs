@@ -20,8 +20,24 @@ pub(crate) enum Rt {
     Real,
     /// A `Vec<u8>` string.
     Str,
+    /// A `Value` (`carcilator_rt::native::dynv`): class handles, queues, dynamic and
+    /// associative arrays, unpacked structs, named events, whole unpacked arrays.
+    Dyn,
     /// No value.
     Void,
+}
+
+impl Rt {
+    /// The Rust type of a value of this representation.
+    pub(crate) fn rust(self) -> &'static str {
+        match self {
+            Rt::Bits { .. } => "BitVec",
+            Rt::Real => "f64",
+            Rt::Str => "Vec<u8>",
+            Rt::Dyn => "Value",
+            Rt::Void => "()",
+        }
+    }
 }
 
 pub(crate) fn rt(t: &TypeTable, ty: TypeId) -> Res<Rt> {
@@ -36,7 +52,7 @@ pub(crate) fn rt(t: &TypeTable, ty: TypeId) -> Res<Rt> {
         Type::Real(_) => Ok(Rt::Real),
         Type::String => Ok(Rt::Str),
         Type::Void => Ok(Rt::Void),
-        other => unsup(format!("value of type {other:?}")),
+        _ => Ok(Rt::Dyn),
     }
 }
 
@@ -71,6 +87,67 @@ pub(crate) fn storage(t: &TypeTable, ty: TypeId) -> Res<(String, String)> {
                 format!("vec![{edef}; {}]", range.len()),
             ))
         }
+        Type::Struct { .. }
+        | Type::Union { .. }
+        | Type::Dynamic { .. }
+        | Type::Queue { .. }
+        | Type::Assoc { .. }
+        | Type::Event
+        | Type::Chandle
+        | Type::Class(_)
+        | Type::Null => Ok(("Value".into(), dflt(t, ty, false))),
         other => unsup(format!("storage of type {other:?}")),
+    }
+}
+
+/// Is a variable of this type stored as a `Value` (rather than a `BitVec`, `f64`, `Vec<u8>` or
+/// a `Vec` of those)?
+pub(crate) fn is_val(t: &TypeTable, ty: TypeId) -> bool {
+    t.bits_info(ty).is_none()
+        && matches!(
+            t.get(ty),
+            Type::Struct { .. }
+                | Type::Union { .. }
+                | Type::Dynamic { .. }
+                | Type::Queue { .. }
+                | Type::Assoc { .. }
+                | Type::Event
+                | Type::Chandle
+                | Type::Class(_)
+                | Type::Null
+        )
+}
+
+/// Rust expression of `carc-interp`'s `default_value` for a type. `x` selects the all-X value of
+/// four-state vectors (`unknown_value`: what an out-of-range read yields); otherwise zero, the
+/// initial value of generated storage.
+pub(crate) fn dflt(t: &TypeTable, ty: TypeId, x: bool) -> String {
+    if let Some(i) = t.bits_info(ty) {
+        return if i.four_state && x {
+            format!("Value::Bits(BitVec::all_x({}))", i.width)
+        } else {
+            format!("Value::Bits(BitVec::zero({}))", i.width)
+        };
+    }
+    match t.get(ty) {
+        Type::Real(_) => "Value::Real(0.0)".into(),
+        Type::String => "Value::Str(Vec::new())".into(),
+        Type::Event => "Value::Event { count: 0, time: 0 }".into(),
+        Type::Unpacked { elem, range } => {
+            format!("Value::Array(vec![{}; {}])", dflt(t, *elem, x), range.len())
+        }
+        Type::Struct { fields } | Type::Union { fields } => format!(
+            "Value::Array(vec![{}])",
+            fields
+                .iter()
+                .map(|f| dflt(t, f.1, x))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        Type::Dynamic { .. } | Type::Queue { .. } => "Value::Array(Vec::new())".into(),
+        Type::Assoc { .. } => "Value::Map(Vec::new())".into(),
+        Type::Chandle => "Value::Bits(BitVec::zero(64))".into(),
+        Type::Class(_) | Type::Null => "Value::Handle(None)".into(),
+        _ => "Value::Void".into(),
     }
 }

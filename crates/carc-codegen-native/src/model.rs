@@ -256,7 +256,10 @@ pub(crate) fn hier_model_code(cx: &crate::body::Cx, top: usize) -> String {
             bi.signed
         );
         let _ = writeln!(fields, "    l{k}: Vec<u64>,\n    p{k}: Vec<u64>,");
-        let _ = writeln!(inits, "            l{k}: vec![0; {nl}],\n            p{k}: vec![0; {nl}],");
+        let _ = writeln!(
+            inits,
+            "            l{k}: vec![0; {nl}],\n            p{k}: vec![0; {nl}],"
+        );
         let _ = writeln!(pget, "            {name:?} => &self.l{k},");
         let _ = writeln!(pget_mut, "            {name:?} => &mut self.l{k},");
         let _ = writeln!(pw, "            {name:?} => {w},");
@@ -286,7 +289,11 @@ pub(crate) fn hier_model_code(cx: &crate::body::Cx, top: usize) -> String {
         let _ = writeln!(
             pull_out,
             "        {{\n            let l = m_limbs(&self.w.{f}, {w});\n            {}self.l{k} = l;\n        }}",
-            if input { format!("self.p{k} = l.clone();\n            ") } else { String::new() }
+            if input {
+                format!("self.p{k} = l.clone();\n            ")
+            } else {
+                String::new()
+            }
         );
     }
     format!(

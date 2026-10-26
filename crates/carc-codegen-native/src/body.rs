@@ -6,11 +6,11 @@
 //! `Unsupported` instead of approximating it.
 
 use crate::GenError;
-use crate::ty::{Res, Rt, bits_expr, rt, storage, unsup};
+use crate::ty::{Res, Rt, bits_expr, dflt, is_val, rt, storage, unsup};
 use carc_ir::{
-    Arg, ArgDir, BitsInfo, Block, Body, Callee, CaseItem, CaseMode, Const, Design, Edge, EventExpr,
-    FinishKind, Idx, InsideItem, Lifetime, Op, PackedView, Place, RealBinOp, RealUnOp, Severity,
-    SysFn, Terminator, Type, UniqPrio, ValueDef, ValueId, WriteKind, XBranch,
+    AggOp, Arg, ArgDir, BitsInfo, Block, Body, Callee, CaseItem, CaseMode, Const, Design, Edge,
+    EventExpr, FinishKind, Idx, InsideItem, Lifetime, Op, PackedView, Place, RealBinOp, RealUnOp,
+    Severity, SysFn, Terminator, Type, UniqPrio, ValueDef, ValueId, WriteKind, XBranch,
 };
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -18,6 +18,54 @@ use std::fmt::Write as _;
 /// Function ids of different instances share the `need`/`seen`/`statics` sets as
 /// `instance * FUNC_STRIDE + function`.
 pub(crate) const FUNC_STRIDE: usize = 1 << 24;
+
+/// Who owns a function: a Definition (an instance), a package or a class
+/// (`carc-interp`'s `Owner`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Own {
+    /// The Definition of an instance.
+    Def,
+    /// A package.
+    Pkg(usize),
+    /// A class.
+    Class(usize),
+}
+
+const EXT: usize = 1 << 62;
+
+/// Key of function `fi` of `own` called from instance `inst`: `inst * FUNC_STRIDE + fi` for a
+/// Definition's own function (`inst` is the instance holding it), a tagged bit field for package
+/// and class functions (`inst` is the caller: statics and `%m` are per calling instance, as
+/// `do_call` keys them `(inst, owner, fid)`).
+pub(crate) fn fkey(inst: usize, own: Own, fi: usize) -> usize {
+    match own {
+        Own::Def => inst * FUNC_STRIDE + fi,
+        Own::Pkg(p) => EXT | inst << 41 | p << 21 | fi,
+        Own::Class(c) => EXT | 1 << 61 | inst << 41 | c << 21 | fi,
+    }
+}
+
+/// Inverse of [`fkey`].
+pub(crate) fn funref(key: usize) -> (usize, Own, usize) {
+    if key & EXT == 0 {
+        return (key / FUNC_STRIDE, Own::Def, key % FUNC_STRIDE);
+    }
+    let class = key & (1 << 61) != 0;
+    let inst = (key >> 41) & 0xf_ffff;
+    let o = (key >> 21) & 0xf_ffff;
+    let fi = key & 0x1f_ffff;
+    (inst, if class { Own::Class(o) } else { Own::Pkg(o) }, fi)
+}
+
+/// Identifier infix of a function key in the hierarchical emitter (`f<tag>`, `L<tag>`, `st<tag>`).
+pub(crate) fn key_tag(key: usize) -> String {
+    let (i, own, fi) = funref(key);
+    match own {
+        Own::Def => format!("i{i}_{fi}"),
+        Own::Pkg(p) => format!("i{i}p{p}_{fi}"),
+        Own::Class(c) => format!("i{i}c{c}_{fi}"),
+    }
+}
 
 /// State shared by every function of the generated crate.
 pub(crate) struct Cx<'a> {
@@ -50,6 +98,8 @@ pub(crate) struct Cx<'a> {
     pub cur: usize,
     /// Per-instance storage (the hierarchical emitter); `None` for the single-instance emitters.
     pub hier: Option<Hier>,
+    /// Owner of the function being emitted (`Own::Def` for process bodies and initialisers).
+    pub own: Own,
 }
 
 /// Where a variable lives in the hierarchical emitter, after following port aliases.
@@ -95,6 +145,7 @@ impl<'a> Cx<'a> {
             imports: std::collections::BTreeSet::new(),
             cur: d.tops[0].index(),
             hier: None,
+            own: Own::Def,
         }
     }
 
@@ -119,7 +170,11 @@ impl<'a> Cx<'a> {
         let def = &self.d.defs[self.d.insts[inst].def];
         self.unit = i32::from(def.time_unit.0);
         let e = self.unit - i32::from(self.d.timescale.precision.0);
-        self.tf = if e > 0 { 10u64.saturating_pow(e as u32) } else { 1 };
+        self.tf = if e > 0 {
+            10u64.saturating_pow(e as u32)
+        } else {
+            1
+        };
         if self.hier.is_some() {
             let mut parts = Vec::new();
             let mut c = Some(inst);
@@ -152,7 +207,7 @@ impl<'a> Cx<'a> {
 
     /// Request that function `f` of the current instance be emitted.
     pub fn need_func(&mut self, f: usize) {
-        let key = self.cur * FUNC_STRIDE + f;
+        let key = fkey(self.cur, self.own, f);
         if self.seen.insert(key) {
             self.need.push(key);
         }
@@ -236,6 +291,12 @@ struct PRes {
     /// Width of the bit selection.
     width: u32,
     pty: Pty,
+    /// The root (with `elems`) is a `Value`: composite steps go through `dsteps`.
+    val: bool,
+    /// `Option<Step>` expressions of the composite steps, outermost first (`val` only).
+    dsteps: Vec<String>,
+    /// Statements run before the address is computed; `@L` is the block label (`break '@L }`).
+    pre: String,
 }
 
 impl PRes {
@@ -257,14 +318,26 @@ impl PRes {
 
     /// `let Some(..) = .. else { break 'label };` for every dynamic part.
     fn resolve_lines(&self, label: &str) -> String {
-        let mut s = String::new();
+        let mut s = self.pre.replace("@L", label);
         for (i, e) in self.elems.iter().enumerate() {
             let _ = writeln!(s, "let Some(e{i}) = {e} else {{ break '{label} }};");
+        }
+        for (i, e) in self.dsteps.iter().enumerate() {
+            let _ = writeln!(s, "let Some(d{i}) = {e} else {{ break '{label} }};");
         }
         if let Some(l) = &self.lsb {
             let _ = writeln!(s, "let Some(lb) = {l} else {{ break '{label} }};");
         }
         s
+    }
+
+    /// `[Step, ..]` slice expression of the composite steps and the bit selection (`val` only).
+    fn steps(&self) -> String {
+        let mut v: Vec<String> = (0..self.dsteps.len()).map(|i| format!("d{i}")).collect();
+        if self.lsb.is_some() {
+            v.push(format!("Step::Bits(lb, {})", self.width));
+        }
+        format!("&[{}]", v.join(", "))
     }
 }
 
@@ -286,6 +359,8 @@ pub(crate) struct Em<'a, 'b> {
     lpre: Option<String>,
     pub out: String,
     label: usize,
+    /// The kind of function being emitted (set by `emit_blocks`).
+    mode: Mode,
 }
 
 fn rust_str(s: &str) -> String {
@@ -306,6 +381,7 @@ impl<'a, 'b> Em<'a, 'b> {
             lpre,
             out: String::new(),
             label: 0,
+            mode: Mode::Process,
         }
     }
 
@@ -357,6 +433,40 @@ impl<'a, 'b> Em<'a, 'b> {
         self.label
     }
 
+    /// Statement ending the running function after a runtime error (`k.fail`): a process stops,
+    /// a value function returns a placeholder (the kernel stops before it is used). The
+    /// interpreter's `Err` return unwinds the same way.
+    fn bail(&self) -> &'static str {
+        match self.mode {
+            Mode::Process => "break 'run;",
+            Mode::Value => "return dynv::Ph::ph();",
+        }
+    }
+
+    /// `e` (an owned value of type `ty`) fitted to the declared type, as `coerce` does.
+    pub(crate) fn coerce_to(&self, ty: carc_ir::TypeId, e: String) -> String {
+        match self.types().bits_info(ty) {
+            Some(i) => match self.rtv(ty) {
+                Ok(Rt::Dyn) => format!("dynv::fit_val({e}, {}, {})", i.width, i.four_state),
+                _ => format!("ops::fit({e}, {}, {})", i.width, i.four_state),
+            },
+            None => match self.types().get(ty) {
+                Type::Queue { bound: Some(b), .. } => format!("dynv::bound_queue({e}, {b})"),
+                _ => e,
+            },
+        }
+    }
+
+    /// Expression of type `rt` from the `Value` expression `e`.
+    fn from_value(rt: Rt, e: &str) -> String {
+        match rt {
+            Rt::Bits { w, four, .. } => format!("{e}.to_bits({w}, {four})"),
+            Rt::Real => format!("{e}.to_real()"),
+            Rt::Str => format!("{e}.to_str()"),
+            _ => e.to_string(),
+        }
+    }
+
     fn fileline(&self, loc: carc_ir::SrcLoc) -> (String, i32) {
         (self.cx.d.files.file_name(loc).to_string(), loc.line as i32)
     }
@@ -372,6 +482,7 @@ impl<'a, 'b> Em<'a, 'b> {
                 Ok(Rt::Bits { .. }) => ("BitVec", "BitVec::placeholder()"),
                 Ok(Rt::Real) => ("f64", "0.0f64"),
                 Ok(Rt::Str) => ("Vec<u8>", "Vec::new()"),
+                Ok(Rt::Dyn) => ("Value", "Value::Void"),
                 _ => continue,
             };
             v.push((format!("v{}", id.index()), ty.into(), init.into()));
@@ -405,10 +516,70 @@ impl<'a, 'b> Em<'a, 'b> {
         }
     }
 
+    fn blank(&self, root: String, ty: carc_ir::TypeId, plain_local: bool) -> PRes {
+        PRes {
+            native: None,
+            net: None,
+            root,
+            notify: None,
+            plain_local,
+            elems: vec![],
+            lsb: None,
+            width: 0,
+            pty: Pty::T(ty),
+            val: is_val(self.types(), ty),
+            dsteps: vec![],
+            pre: String::new(),
+        }
+    }
+
+    /// Expression of the `Value` form of SSA value `v` (`Value::Bits(..)`, `Value::Real(..)`, ..).
+    pub(crate) fn val_of(&self, v: ValueId) -> Res<String> {
+        let n = self.vn(v);
+        Ok(match self.rtv(self.body.values[v].ty)? {
+            Rt::Bits { .. } | Rt::Str => format!("{}({n}.clone())", self.wrap(v)?),
+            Rt::Real => format!("Value::Real({n})"),
+            Rt::Dyn => format!("{n}.clone()"),
+            Rt::Void => return unsup("void value used as an operand"),
+        })
+    }
+
+    fn wrap(&self, v: ValueId) -> Res<&'static str> {
+        Ok(match self.rtv(self.body.values[v].ty)? {
+            Rt::Str => "Value::Str",
+            _ => "Value::Bits",
+        })
+    }
+
     fn resolve(&mut self, p: &Place) -> Res<PRes> {
         let types = self.types();
         Ok(match p {
-            Place::Var(v) => self.var_res(self.cx.cur, v.index()),
+            Place::Var(v) => match self.cx.own {
+                Own::Pkg(pk) => self.pkg_res(pk, v.index()),
+                _ => self.var_res(self.cx.cur, v.index()),
+            },
+            Place::Pkg(pk, v) => self.pkg_res(pk.index(), v.index()),
+            Place::ClassStatic(c, i) => {
+                let ty = self.cx.d.classes[*c].statics[*i as usize].1;
+                self.blank(format!("w.cs{}_{}", c.index(), i), ty, false)
+            }
+            Place::ClassField(h, f) => {
+                let Type::Class(c) = types.get(self.body.values[*h].ty) else {
+                    return unsup("class field of a non-class value");
+                };
+                let Some(&(_, ty)) = self.cx.d.class_fields(*c).get(f.index()) else {
+                    return unsup("class field out of range");
+                };
+                let mut r = self.blank("hroot".into(), ty, false);
+                r.val = true;
+                r.dsteps.push(format!("Some(Step::Elem({}))", f.index()));
+                r.pre = format!(
+                    "let mut hroot = {}.clone(); if matches!(hroot, Value::Handle(None)) {{ k.fail(\"null object dereference\".to_string()); {} }}\n",
+                    self.vn(*h),
+                    self.bail()
+                );
+                r
+            }
             Place::Hier(path, v) => {
                 let Some(i) = self.cx.walk(self.cx.cur, path) else {
                     return unsup(format!("unresolvable hierarchical path {path:?}"));
@@ -418,19 +589,26 @@ impl<'a, 'b> Em<'a, 'b> {
                 }
                 self.var_res(i, v.index())
             }
-            Place::Local(l) => PRes {
-                native: None,
-                net: None,
-                root: self.ln(l.index()),
-                notify: None,
-                plain_local: true,
-                elems: vec![],
-                lsb: None,
-                width: 0,
-                pty: Pty::T(self.body.locals[*l].ty),
-            },
+            Place::Local(l) => self.blank(self.ln(l.index()), self.body.locals[*l].ty, true),
             Place::Index(b, i) => {
                 let mut r = self.resolve(b)?;
+                if let Pty::T(t) = r.pty
+                    && let Type::Assoc { elem, key } = types.get(t)
+                {
+                    let kv = self.val_of(*i)?;
+                    let kw = match key.and_then(|k| types.bits_info(k)) {
+                        Some(i) => format!("Some(({}, {}))", i.width, i.four_state),
+                        None => "None".to_string(),
+                    };
+                    let signed = key
+                        .and_then(|k| types.bits_info(k))
+                        .is_some_and(|i| i.signed);
+                    let default = dflt(types, *elem, false);
+                    r.dsteps
+                        .push(format!("dynv::key_step({kv}, {kw}, {signed}, {default})"));
+                    r.pty = Pty::T(*elem);
+                    return Ok(r);
+                }
                 let idx = self.idx_expr(*i);
                 match r.pty {
                     Pty::Raw(_, f) => {
@@ -438,9 +616,19 @@ impl<'a, 'b> Em<'a, 'b> {
                         r.pty = Pty::Raw(1, f);
                     }
                     Pty::T(t) => match types.get(t) {
+                        Type::Queue { elem, .. } | Type::Dynamic { elem } => {
+                            let q = matches!(types.get(t), Type::Queue { .. });
+                            r.dsteps.push(format!("dynv::elem_step({idx}, {q})"));
+                            r.pty = Pty::T(*elem);
+                        }
                         Type::Unpacked { elem, range } => {
-                            r.elems
-                                .push(format!("ops::upos({idx}, {}, {})", range.left, range.right));
+                            let pos = format!("ops::upos({idx}, {}, {})", range.left, range.right);
+                            if r.val {
+                                r.dsteps.push(format!("{pos}.map(Step::Elem)"));
+                            } else {
+                                r.elems.push(pos);
+                                r.val = is_val(types, *elem);
+                            }
                             r.pty = Pty::T(*elem);
                         }
                         Type::Bits {
@@ -482,6 +670,10 @@ impl<'a, 'b> Em<'a, 'b> {
                     return unsup("field of an untyped place");
                 };
                 match types.get(t) {
+                    Type::Struct { fields } => {
+                        r.dsteps.push(format!("Some(Step::Elem({k}))"));
+                        r.pty = Pty::T(fields[*k as usize].1);
+                    }
                     Type::Bits {
                         view: Some(PackedView::Struct(fs) | PackedView::Union(fs)),
                         ..
@@ -496,15 +688,21 @@ impl<'a, 'b> Em<'a, 'b> {
                 r
             }
             Place::Concat(_) => return unsup("concatenation place used as one location"),
-            other => return unsup(format!("place {other:?}")),
         })
+    }
+
+    /// Package variable `v` of package `pk`.
+    fn pkg_res(&self, pk: usize, v: usize) -> PRes {
+        let ty = self.cx.d.packages[carc_ir::PkgId::new(pk)].vars[carc_ir::VarId::new(v)].ty;
+        self.blank(format!("w.pk{pk}v{v}"), ty, false)
     }
 
     /// The place of variable `v` of instance `inst` (the declared type of `inst`'s own
     /// variable; the storage of whatever its port aliases).
     fn var_res(&self, inst: usize, v: usize) -> PRes {
         let types = self.types();
-        let decl = &self.cx.d.defs[self.cx.d.insts[carc_ir::InstId::new(inst)].def].vars[carc_ir::VarId::new(v)];
+        let decl = &self.cx.d.defs[self.cx.d.insts[carc_ir::InstId::new(inst)].def].vars
+            [carc_ir::VarId::new(v)];
         let bits = types.bits_info(decl.ty).is_some();
         let native = if inst == self.cx.cur {
             self.cx.native.get(&v).map(|w| (v, *w))
@@ -518,7 +716,12 @@ impl<'a, 'b> Em<'a, 'b> {
                 signed: false,
                 four_state: true,
             });
-            (format!("i{}d{}", loc.inst, loc.var), r, i.width, i.four_state)
+            (
+                format!("i{}d{}", loc.inst, loc.var),
+                r,
+                i.width,
+                i.four_state,
+            )
         });
         PRes {
             root: match native {
@@ -533,6 +736,9 @@ impl<'a, 'b> Em<'a, 'b> {
             lsb: None,
             width: 0,
             pty: Pty::T(decl.ty),
+            val: is_val(types, decl.ty),
+            dsteps: vec![],
+            pre: String::new(),
         }
     }
 
@@ -543,8 +749,34 @@ impl<'a, 'b> Em<'a, 'b> {
             Rt::Bits { w, four, .. } => (format!("ops::unknown({w}, {four})"), false),
             Rt::Real => ("0.0f64".to_string(), true),
             Rt::Str => ("Vec::new()".to_string(), false),
+            Rt::Dyn => (dflt(self.types(), ty, true), false),
             Rt::Void => return unsup("read of a void place"),
         };
+        if pr.val {
+            let l = format!("p{}", self.next_label());
+            let lines = pr.resolve_lines(&l);
+            let lines = lines.replace(&format!("break '{l} }}"), &format!("break '{l} {unk} }}"));
+            let got = format!("dynv::get_steps(&{}, {})", pr.base(), pr.steps());
+            let conv = match r {
+                Rt::Bits { w, four, .. } => {
+                    format!("{got}.map_or({unk}, |v| v.to_bits({w}, {four}))")
+                }
+                Rt::Real => format!("{got}.map_or({unk}, |v| v.to_real())"),
+                Rt::Str => format!("{got}.map_or({unk}, |v| v.to_str())"),
+                _ => format!("match {got} {{ Some(v) if !v.is_void() => v, _ => {unk} }}"),
+            };
+            return Ok(format!("'{l}: {{ {lines} {conv} }}"));
+        }
+        if r == Rt::Dyn {
+            // A whole unpacked array of typed storage.
+            let l = format!("p{}", self.next_label());
+            let lines = pr.resolve_lines(&l);
+            let lines = lines.replace(&format!("break '{l} }}"), &format!("break '{l} {unk} }}"));
+            return Ok(format!(
+                "'{l}: {{ {lines} dynv::ToVal::to_val(&{}) }}",
+                pr.base()
+            ));
+        }
         if pr.elems.is_empty() && pr.lsb.is_none() {
             return Ok(if copy {
                 pr.root
@@ -568,6 +800,19 @@ impl<'a, 'b> Em<'a, 'b> {
     }
 
     fn coerce_expr(&self, pr: &PRes, val: &str) -> String {
+        if pr.val {
+            return match pr.pty {
+                Pty::Raw(w, f) => format!("Value::Bits(ops::fit({val}.clone(), {w}, {f}))"),
+                Pty::T(t) => match self.rtv(t) {
+                    Ok(Rt::Bits { w, four, .. }) => {
+                        format!("Value::Bits(ops::fit({val}.clone(), {w}, {four}))")
+                    }
+                    Ok(Rt::Real) => format!("Value::Real({val})"),
+                    Ok(Rt::Str) => format!("Value::Str({val}.clone())"),
+                    _ => self.coerce_to(t, format!("{val}.clone()")),
+                },
+            };
+        }
         match self.pty_bits(pr.pty) {
             Some(i) => format!("ops::fit({val}.clone(), {}, {})", i.width, i.four_state),
             None => format!("{val}.clone()"),
@@ -584,7 +829,12 @@ impl<'a, 'b> Em<'a, 'b> {
         if let Some((i, w)) = pr.native {
             let _ = writeln!(s, "let mut cur = bv({w}, w.sd.v{i} as u128);");
         }
-        let direct = if pr.lsb.is_some() {
+        let flat_dyn = !pr.val && matches!(pr.pty, Pty::T(t) if matches!(self.rtv(t), Ok(Rt::Dyn)));
+        let direct = if pr.val {
+            format!("dynv::set_steps(&mut {base}, {}, {nv});\n", pr.steps())
+        } else if flat_dyn {
+            format!("dynv::SetVal::set_val(&mut {base}, &{nv});\n")
+        } else if pr.lsb.is_some() {
             format!("{base}.set_slice(lb, &{nv});\n")
         } else {
             format!("{base} = {nv};\n")
@@ -689,6 +939,7 @@ impl<'a, 'b> Em<'a, 'b> {
                 }
                 Rt::Real => format!("FmtArg {{ value: FmtVal::Real({n}), signed: false }}"),
                 Rt::Str => format!("FmtArg {{ value: FmtVal::Str(&{n}), signed: false }}"),
+                Rt::Dyn => "FmtArg { value: FmtVal::Complex, signed: false }".to_string(),
                 Rt::Void => return unsup("format argument without a value"),
             });
         }
@@ -722,6 +973,7 @@ impl<'a, 'b> Em<'a, 'b> {
                     }
                     (Const::Real(r), Rt::Real) => format!("f64::from_bits({:#x}u64)", r.to_bits()),
                     (Const::Str(t), Rt::Str) => format!("{t:?}.as_bytes().to_vec()"),
+                    (c, Rt::Dyn) => const_val(c),
                     (c, r) => return unsup(format!("constant {c:?} of type {r:?}")),
                 };
                 self.assign(vid, &e);
@@ -818,7 +1070,19 @@ impl<'a, 'b> Em<'a, 'b> {
                         self.vn(*b),
                         self.vn(*a)
                     ),
-                    _ => return unsup("mux of a non-numeric value"),
+                    Rt::Dyn => format!(
+                        "dynv::mux(&{}, &{}, &{})",
+                        self.vn(*c),
+                        self.vn(*a),
+                        self.vn(*b)
+                    ),
+                    Rt::Str => format!(
+                        "if {}.truth() == Bit::Zero {{ {}.clone() }} else {{ {}.clone() }}",
+                        self.vn(*c),
+                        self.vn(*b),
+                        self.vn(*a)
+                    ),
+                    Rt::Void => return unsup("mux of void"),
                 };
                 self.assign(vid, &e);
             }
@@ -885,7 +1149,402 @@ impl<'a, 'b> Em<'a, 'b> {
             Op::SysCall(f, args) => self.emit_sys(vid, vd, f, args)?,
             Op::Call { callee, args } => self.emit_call(vid, vd, callee, args)?,
             Op::DpiCall { import, args } => self.emit_dpi(vid, vd, import.index(), args)?,
+            Op::Build(items) => {
+                let Some(ety) = elem_of(self.types(), ty) else {
+                    return unsup("queue literal of a non-queue type");
+                };
+                let mut parts = Vec::new();
+                for (v, spread) in items {
+                    parts.push(format!("({}, {spread})", self.val_of(*v)?));
+                }
+                let ce = self.coerce_to_val(ety, "v".into());
+                let arr = format!(
+                    "Value::Array(dynv::build(vec![{}]).into_iter().map(|v| {ce}).collect())",
+                    parts.join(", ")
+                );
+                let e = self.coerce_to(ty, arr);
+                self.assign(vid, &e);
+            }
+            Op::New { ty: nty, args } => match self.types().get(*nty) {
+                Type::Class(c) => self.emit_new_object(vid, c.index(), args)?,
+                Type::Dynamic { elem } => {
+                    let n = args
+                        .first()
+                        .map_or("None".to_string(), |a| format!("Some(&{})", self.vn(*a)));
+                    let src = match args.get(1) {
+                        Some(a) => format!("Some(&{})", self.val_of(*a)?),
+                        None => "None".to_string(),
+                    };
+                    let e = format!(
+                        "dynv::new_dynamic({n}, {src}, {})",
+                        dflt(self.types(), *elem, false)
+                    );
+                    self.assign(vid, &e);
+                }
+                other => return unsup(format!("`new` of {other:?}")),
+            },
+            Op::HandleEq { a, b, ne } => {
+                let e = format!(
+                    "dynv::handle_eq(&{}, &{}, {ne})",
+                    self.val_of(*a)?,
+                    self.val_of(*b)?
+                );
+                self.assign(vid, &e);
+            }
+            Op::InstanceOf(a, c) => {
+                let e = format!(
+                    "dynv::instance_of(&{}, &{})",
+                    self.val_of(*a)?,
+                    self.subclasses(*c)
+                );
+                self.assign(vid, &e);
+            }
+            Op::DownCast(a, c) => {
+                let e = format!(
+                    "dynv::down_cast(&{}, &{})",
+                    self.val_of(*a)?,
+                    self.subclasses(*c)
+                );
+                self.assign(vid, &e);
+            }
+            Op::Trigger(p) | Op::NbTrigger(p) => {
+                let pr = self.resolve(p)?;
+                let Pty::T(pt) = pr.pty else {
+                    return unsup("trigger of an untyped place");
+                };
+                let cur = self.read_expr(p, pt)?;
+                let e = format!("dynv::trigger(&{cur}, k.ctx.time)");
+                let kind = if matches!(vd.op, Op::Trigger(_)) {
+                    WriteKind::Blocking
+                } else {
+                    WriteKind::NonBlocking { delay: None }
+                };
+                self.emit_store(p, &e, kind)?;
+            }
+            Op::Triggered(p) => {
+                let pr = self.resolve(p)?;
+                let Pty::T(pt) = pr.pty else {
+                    return unsup("triggered of an untyped place");
+                };
+                let cur = self.read_expr(p, pt)?;
+                let e = format!("dynv::triggered(&{cur}, k.ctx.time)");
+                self.assign(vid, &e);
+            }
+            Op::Agg {
+                op,
+                target,
+                args,
+                with,
+            } => self.emit_agg(vid, vd, *op, target, args, *with)?,
             other => return unsup(format!("op {other:?}")),
+        }
+        Ok(())
+    }
+
+    /// `[c0, c1, ..]`: the class ids that are `c` or derive from it.
+    fn subclasses(&self, c: carc_ir::ClassId) -> String {
+        let v: Vec<String> = self
+            .cx
+            .d
+            .classes
+            .iter_enumerated()
+            .filter(|(k, _)| self.cx.d.class_derives(*k, c))
+            .map(|(k, _)| k.index().to_string())
+            .collect();
+        format!("[{}]", v.join(", "))
+    }
+
+    /// Like [`Self::coerce_to`] for a `Value` expression `e`.
+    fn coerce_to_val(&self, ty: carc_ir::TypeId, e: String) -> String {
+        match self.types().bits_info(ty) {
+            Some(i) => format!("dynv::fit_val({e}, {}, {})", i.width, i.four_state),
+            None => self.coerce_to(ty, e),
+        }
+    }
+
+    /// `Op::New` of a class: allocate, then run the nearest constructor (`new_object`).
+    fn emit_new_object(&mut self, vid: ValueId, c: usize, args: &[ValueId]) -> Res<()> {
+        if self.cx.hier.is_none() {
+            return unsup("class object in a single-instance design");
+        }
+        let d = self.cx.d;
+        let cid = carc_ir::ClassId::new(c);
+        let fields: Vec<String> = d
+            .class_fields(cid)
+            .iter()
+            .map(|(_, t)| dflt(&d.types, *t, false))
+            .collect();
+        let n = self.vn(vid);
+        let _ = writeln!(
+            self.out,
+            "{n} = dynv::new_object({c}, vec![{}]);",
+            fields.join(", ")
+        );
+        let mut k = Some(cid);
+        let mut found = None;
+        while let Some(cc) = k {
+            if let Some(f) = d.classes[cc].ctor {
+                found = Some((cc, f));
+                break;
+            }
+            k = d.classes[cc].base;
+        }
+        let Some((cc, f)) = found else {
+            return if args.is_empty() {
+                Ok(())
+            } else {
+                unsup("constructor arguments for a class without a constructor")
+            };
+        };
+        let (_, fb, _) = self.owner_func(self.cx.cur, Own::Class(cc.index()), f.index())?;
+        if fb.params.len() != args.len() + 1 {
+            return unsup("constructor argument count mismatch");
+        }
+        let cargs: Vec<Arg> = args.iter().map(|a| Arg::Val(*a)).collect();
+        // The constructor has no result: call it for its effects.
+        self.call_one(
+            vid,
+            None,
+            self.cx.cur,
+            Own::Class(cc.index()),
+            f.index(),
+            Some(&n),
+            &cargs,
+        )?;
+        self.after_call()
+    }
+
+    /// `Op::Agg` without a `with` clause (`carc-interp` `exec_agg`, via the `dynv` helpers).
+    fn emit_agg(
+        &mut self,
+        vid: ValueId,
+        vd: &ValueDef,
+        op: AggOp,
+        target: &Place,
+        args: &[ValueId],
+        with: Option<carc_ir::BodyId>,
+    ) -> Res<()> {
+        if with.is_some() {
+            return unsup("array method with clause");
+        }
+        let types = self.types();
+        let pr = self.resolve(target)?;
+        let Pty::T(cty) = pr.pty else {
+            return unsup("aggregate method on an untyped place");
+        };
+        let (ety, is_assoc, ckey, range) = match types.get(cty) {
+            Type::Queue { elem, .. } | Type::Dynamic { elem } => (*elem, false, None, None),
+            Type::Assoc { elem, key } => (*elem, true, *key, None),
+            Type::Unpacked { elem, range } => (*elem, false, None, Some((range.left, range.right))),
+            _ => return unsup("aggregate method on a non-array place"),
+        };
+        let key_signed = ckey
+            .and_then(|k| types.bits_info(k))
+            .is_some_and(|i| i.signed);
+        let rrt = self.rtv(vd.ty)?;
+        let unk = match rrt {
+            Rt::Bits { w, four, .. } => format!("ops::unknown({w}, {four})"),
+            Rt::Real => "0.0f64".into(),
+            Rt::Str => "Vec::new()".into(),
+            Rt::Dyn => dflt(types, vd.ty, true),
+            Rt::Void => "()".into(),
+        };
+        let l = format!("p{}", self.next_label());
+        let lines = pr.resolve_lines(&l);
+        let lines = lines.replace(&format!("break '{l} }}"), &format!("break '{l} {unk} }}"));
+        let get = if pr.val {
+            format!(
+                "match dynv::get_steps(&{}, {}) {{ Some(v) if !v.is_void() => v, _ => {} }}",
+                pr.base(),
+                pr.steps(),
+                dflt(types, cty, true)
+            )
+        } else {
+            format!("dynv::ToVal::to_val(&{})", pr.base())
+        };
+        let store = |this: &Self, e: &str| -> String {
+            format!(
+                "{{ let nv = {}; {} }}",
+                this.coerce_to(cty, e.to_string()),
+                this.store_core(&pr, "nv")
+            )
+        };
+        let arg = |this: &Self, k: usize| -> Res<String> { this.val_of(args[k]) };
+        let signed = |this: &Self, k: usize| this.vinfo(args[k]).signed;
+        let key_arg = |this: &Self, k: usize| -> Res<String> {
+            let v = this.val_of(args[k])?;
+            Ok(
+                match (
+                    ckey.and_then(|c| types.bits_info(c)),
+                    this.rtv(this.body.values[args[k]].ty)?,
+                ) {
+                    (Some(i), Rt::Bits { .. }) => {
+                        format!("dynv::fit_val({v}, {}, {})", i.width, i.four_state)
+                    }
+                    _ => v,
+                },
+            )
+        };
+        let conv_bits = |e: String| -> Res<String> {
+            match rrt {
+                Rt::Bits { w, four, .. } => Ok(format!("ops::fit({e}, {w}, {four})")),
+                _ => unsup("aggregate method result representation"),
+            }
+        };
+        let mut body = String::new();
+        let res: Option<String> = match op {
+            AggOp::Size => Some(conv_bits("dynv::agg_size(&cur)".into())?),
+            AggOp::PushBack | AggOp::PushFront => {
+                let e = self.coerce_to_val(ety, arg(self, 0)?);
+                let _ = write!(
+                    body,
+                    "let nc = dynv::agg_push(cur, {e}, {}); {}",
+                    op == AggOp::PushBack,
+                    store(self, "nc")
+                );
+                None
+            }
+            AggOp::PopBack | AggOp::PopFront => {
+                let _ = write!(
+                    body,
+                    "let (chg, e) = dynv::agg_pop(cur, {}, {}); if let Some(nc) = chg {} ",
+                    op == AggOp::PopBack,
+                    dflt(types, ety, true),
+                    store(self, "nc")
+                );
+                Some(Self::from_value(rrt, "e"))
+            }
+            AggOp::Insert => {
+                let e = self.coerce_to_val(ety, arg(self, 1)?);
+                let _ = write!(
+                    body,
+                    "if let Some(nc) = dynv::agg_insert(cur, &{}, {}, {e}) {} ",
+                    self.vn(args[0]),
+                    signed(self, 0),
+                    store(self, "nc")
+                );
+                None
+            }
+            AggOp::DeleteAll => {
+                let _ = write!(
+                    body,
+                    "{}",
+                    store(self, &format!("dynv::agg_delete_all({is_assoc})"))
+                );
+                None
+            }
+            AggOp::Delete => {
+                let a = if is_assoc {
+                    key_arg(self, 0)?
+                } else {
+                    arg(self, 0)?
+                };
+                let _ = write!(
+                    body,
+                    "if let Some(nc) = dynv::agg_delete(cur, &{a}, {}, {key_signed}) {} ",
+                    signed(self, 0),
+                    store(self, "nc")
+                );
+                None
+            }
+            AggOp::Exists => {
+                let a = if is_assoc {
+                    key_arg(self, 0)?
+                } else {
+                    arg(self, 0)?
+                };
+                Some(conv_bits(format!(
+                    "dynv::agg_exists(&cur, &{a}, {}, {key_signed})",
+                    signed(self, 0)
+                ))?)
+            }
+            AggOp::FirstKey | AggOp::LastKey | AggOp::NextKey | AggOp::PrevKey => {
+                if !is_assoc {
+                    return unsup("key traversal of a non-associative array");
+                }
+                let ko = match op {
+                    AggOp::FirstKey => "First",
+                    AggOp::LastKey => "Last",
+                    AggOp::NextKey => "Next",
+                    _ => "Prev",
+                };
+                let a = key_arg(self, 0)?;
+                Some(Self::from_value(
+                    rrt,
+                    &format!("dynv::agg_key(&cur, KeyOp::{ko}, &{a}, {key_signed})"),
+                ))
+            }
+            AggOp::Slice => {
+                let e = format!(
+                    "dynv::agg_slice(&cur, &{}, {}, &{}, {})",
+                    self.vn(args[0]),
+                    signed(self, 0),
+                    self.vn(args[1]),
+                    signed(self, 1)
+                );
+                Some(self.coerce_to(vd.ty, e))
+            }
+            AggOp::Reverse => {
+                let _ = write!(body, "{}", store(self, "dynv::agg_reverse(cur)"));
+                None
+            }
+            AggOp::Shuffle => {
+                let _ = write!(
+                    body,
+                    "{}",
+                    store(
+                        self,
+                        "dynv::agg_shuffle(cur, &mut |hi, lo| k.ctx.urandom_range_i(hi, lo))"
+                    )
+                );
+                None
+            }
+            other => {
+                let wop = match other {
+                    AggOp::Find => "Find",
+                    AggOp::FindIndex => "FindIndex",
+                    AggOp::FindFirst => "FindFirst",
+                    AggOp::FindFirstIndex => "FindFirstIndex",
+                    AggOp::FindLast => "FindLast",
+                    AggOp::FindLastIndex => "FindLastIndex",
+                    AggOp::Min => "Min",
+                    AggOp::Max => "Max",
+                    AggOp::Unique => "Unique",
+                    AggOp::UniqueIndex => "UniqueIndex",
+                    AggOp::Sum => "Sum",
+                    AggOp::Product => "Product",
+                    AggOp::And => "And",
+                    AggOp::Or => "Or",
+                    AggOp::Xor => "Xor",
+                    AggOp::Sort => "Sort",
+                    AggOp::Rsort => "Rsort",
+                    AggOp::Map => "Map",
+                    _ => return unsup(format!("aggregate method {other:?}")),
+                };
+                let es = types.bits_info(ety).is_some_and(|i| i.signed);
+                let w = types.bits_info(vd.ty).map_or(32, |i| i.width);
+                let rng = range.map_or("None".to_string(), |(a, b)| format!("Some(({a}, {b}))"));
+                let _ = write!(
+                    body,
+                    "let items = dynv::agg_items(&cur, {rng}); let keys: Vec<Value> = items.iter().map(|(_, e)| e.clone()).collect(); let (chg, res) = dynv::agg_with(WOp::{wop}, &cur, {is_assoc}, &items, keys, {es}, {w}); if let Some(nc) = chg {} ",
+                    store(self, "nc")
+                );
+                if rrt == Rt::Void {
+                    None
+                } else {
+                    Some(Self::from_value(
+                        rrt,
+                        &self.coerce_to_val(vd.ty, "res".into()),
+                    ))
+                }
+            }
+        };
+        let tail = res.clone().unwrap_or_else(|| "()".into());
+        let code = format!("'{l}: {{ {lines} let cur: Value = {get}; {body} {tail} }}");
+        if rrt == Rt::Void {
+            let _ = writeln!(self.out, "{code};");
+        } else {
+            self.assign(vid, &code);
         }
         Ok(())
     }
@@ -923,47 +1582,165 @@ impl<'a, 'b> Em<'a, 'b> {
                         self.ticks_expr(d)?
                     ),
                 };
-                let dr = if pr.net.is_some() { "let dr = w.drv; " } else { "" };
+                let dr = if pr.net.is_some() {
+                    "let dr = w.drv; "
+                } else {
+                    ""
+                };
                 let _ = writeln!(self.out, "'{l}: {{ {lines} let nv = {nv}; {dr}{queue} }}");
             }
             _ => {
                 let core = self.store_core(&pr, "nv");
-                let dr = if pr.net.is_some() { "let dr = w.drv; " } else { "" };
+                let dr = if pr.net.is_some() {
+                    "let dr = w.drv; "
+                } else {
+                    ""
+                };
                 let _ = writeln!(self.out, "'{l}: {{ {lines} let nv = {nv}; {dr}{core} }}");
             }
         }
         Ok(())
     }
 
+    /// The function `fi` of `own` for the instance `inst`: its definition and body table.
+    fn owner_func(
+        &self,
+        inst: usize,
+        own: Own,
+        fi: usize,
+    ) -> Res<(
+        &'a carc_ir::Func,
+        &'a carc_ir::Body,
+        &'a carc_ir::IndexVec<carc_ir::BodyId, carc_ir::Body>,
+    )> {
+        let d = self.cx.d;
+        let fid = carc_ir::FuncId::new(fi);
+        let (funcs, bodies) = match own {
+            Own::Def => {
+                let def = &d.defs[d.insts[carc_ir::InstId::new(inst)].def];
+                (&def.funcs, &def.bodies)
+            }
+            Own::Pkg(p) => {
+                let pk = &d.packages[carc_ir::PkgId::new(p)];
+                (&pk.funcs, &pk.bodies)
+            }
+            Own::Class(c) => {
+                let cl = &d.classes[carc_ir::ClassId::new(c)];
+                (&cl.funcs, &cl.bodies)
+            }
+        };
+        let Some(func) = funcs.get(fid) else {
+            return unsup("call of a function that does not exist");
+        };
+        Ok((func, &bodies[func.body], bodies))
+    }
+
     fn emit_call(&mut self, vid: ValueId, vd: &ValueDef, callee: &Callee, args: &[Arg]) -> Res<()> {
-        // The instance whose Definition holds the function (`Callee::Hier` reaches another one).
-        let (fid, target) = match callee {
-            Callee::Func(f) => (f, self.cx.cur),
-            Callee::Hier(path, f) if self.cx.hier.is_some() => {
-                let Some(t) = self.cx.walk(self.cx.cur, path) else {
+        let hier = self.cx.hier.is_some();
+        let cur = self.cx.cur;
+        let types = self.types();
+        // Targets as (class id guard, holder instance, owner, function); `this` for methods.
+        let mut targets: Vec<(Option<usize>, usize, Own, usize)> = Vec::new();
+        let mut this: Option<ValueId> = None;
+        let mut virt = false;
+        match callee {
+            Callee::Func(f) => targets.push((None, cur, self.cx.own, f.index())),
+            _ if !hier => return unsup(format!("call target {callee:?}")),
+            Callee::Pkg(p, f) => targets.push((None, cur, Own::Pkg(p.index()), f.index())),
+            Callee::Hier(path, f) => {
+                let Some(t) = self.cx.walk(cur, path) else {
                     return unsup(format!("unresolvable hierarchical call {path:?}"));
                 };
-                (f, t)
+                targets.push((None, t, Own::Def, f.index()));
             }
-            _ => return unsup(format!("call target {callee:?}")),
-        };
-        let def = &self.cx.d.defs[self.cx.d.insts[carc_ir::InstId::new(target)].def];
-        let func = &def.funcs[*fid];
-        let fb = &def.bodies[func.body];
+            Callee::Static(c, f) => targets.push((None, cur, Own::Class(c.index()), f.index())),
+            Callee::Method(h, c, f) => {
+                this = Some(*h);
+                targets.push((None, cur, Own::Class(c.index()), f.index()));
+            }
+            Callee::Virtual(h, slot) => {
+                let Type::Class(c0) = types.get(self.body.values[*h].ty) else {
+                    return unsup("virtual call on a non-class value");
+                };
+                this = Some(*h);
+                virt = true;
+                for (cc, _) in self.cx.d.classes.iter_enumerated() {
+                    if !self.cx.d.class_derives(cc, *c0) {
+                        continue;
+                    }
+                    let Some(&(oc, of)) = self.cx.d.classes[cc].vtable.get(*slot as usize) else {
+                        return unsup("virtual slot out of range");
+                    };
+                    targets.push((Some(cc.index()), cur, Own::Class(oc.index()), of.index()));
+                }
+            }
+        }
+        if let Some(h) = this {
+            let hv = self.vn(h);
+            let fail = format!(
+                "k.fail(\"null object dereference\".to_string()); {}",
+                self.bail()
+            );
+            if virt {
+                let mut s = format!("match dynv::class_of(&{hv}) {{\n");
+                self.out.push_str(&s);
+                for (g, inst, own, fi) in targets.clone() {
+                    let _ = writeln!(self.out, "Some({}) => {{", g.unwrap_or(0));
+                    self.call_one(vid, Some(vd), inst, own, fi, Some(&hv), args)?;
+                    self.out.push_str("}\n");
+                }
+                s = format!("_ => {{ {fail} }}\n}}\n");
+                self.out.push_str(&s);
+                return self.after_call();
+            }
+            let _ = writeln!(self.out, "if dynv::class_of(&{hv}).is_none() {{ {fail} }}");
+        }
+        let (_, inst, own, fi) = targets[0];
+        self.call_one(
+            vid,
+            Some(vd),
+            inst,
+            own,
+            fi,
+            this.map(|h| self.vn(h)).as_deref(),
+            args,
+        )?;
+        self.after_call()
+    }
+
+    /// After a call: stop the running function when the callee ended the run with an error
+    /// (the interpreter propagates the `Err`).
+    fn after_call(&mut self) -> Res<()> {
+        if !self.cx.d.classes.is_empty() {
+            let b = self.bail();
+            let _ = writeln!(self.out, "if k.errored() {{ {b} }}");
+        }
+        Ok(())
+    }
+
+    /// One call of function `fi` of `own` (`inst` holds a Definition's function; the caller
+    /// otherwise): arguments in, the call, copy-out, the result into `vid`.
+    #[allow(clippy::too_many_arguments)]
+    fn call_one(
+        &mut self,
+        vid: ValueId,
+        vd: Option<&ValueDef>,
+        inst: usize,
+        own: Own,
+        fi: usize,
+        this: Option<&str>,
+        args: &[Arg],
+    ) -> Res<()> {
+        let hier = self.cx.hier.is_some();
+        let (func, fb, _) = self.owner_func(inst, own, fi)?;
         if fb.may_suspend() {
             return unsup(format!("task `{}` that suspends", func.name.as_str()));
         }
-        let fi = fid.index();
-        let key = target * FUNC_STRIDE + fi;
+        let key = fkey(inst, own, fi);
         if self.cx.seen.insert(key) {
             self.cx.need.push(key);
         }
-        let tg = if self.cx.hier.is_some() {
-            format!("i{target}_")
-        } else {
-            String::new()
-        };
-        let fi_s = format!("{tg}{fi}");
+        let fi_s = if hier { key_tag(key) } else { fi.to_string() };
         let st = func.lifetime == Lifetime::Static;
         let mut s = String::from("{ ");
         if st {
@@ -975,28 +1752,33 @@ impl<'a, 'b> Em<'a, 'b> {
         } else {
             let _ = write!(s, "let mut clc = L{fi_s}::new(); ");
         }
+        let mut off = 0;
+        if let Some(h) = this {
+            let Some(&p0) = fb.params.first() else {
+                return unsup("method without a `this` parameter");
+            };
+            let _ = write!(s, "clc.l{} = {h}.clone(); ", p0.index());
+            off = 1;
+        }
         let mut copyout: Vec<(&Place, usize)> = Vec::new();
         for (k, a) in args.iter().enumerate() {
-            let Some(&param) = fb.params.get(k) else {
+            let Some(&param) = fb.params.get(k + off) else {
                 return unsup("call passes too many arguments");
             };
             let pty = fb.locals[param].ty;
             let prt = rt(self.types(), pty)?;
-            let coerce = |e: String| -> Res<String> {
-                Ok(match prt {
-                    Rt::Bits { w, four, .. } => format!("ops::fit({e}, {w}, {four})"),
-                    _ => e,
-                })
-            };
             match a {
                 Arg::Val(v) => {
-                    let e = coerce(format!("{}.clone()", self.vn(*v)))?;
+                    if !same_kind(prt, self.rtv(self.body.values[*v].ty)?) {
+                        return unsup("argument of a different representation than its parameter");
+                    }
+                    let e = self.coerce_to(pty, format!("{}.clone()", self.vn(*v)));
                     let _ = write!(s, "clc.l{} = {e}; ", param.index());
                 }
                 Arg::Place(p) => {
                     if fb.locals[param].dir != Some(ArgDir::Output) {
                         let r = self.read_expr(p, pty)?;
-                        let e = coerce(r)?;
+                        let e = self.coerce_to(pty, r);
                         let _ = write!(s, "clc.l{} = {e}; ", param.index());
                     }
                     copyout.push((p, param.index()));
@@ -1013,17 +1795,24 @@ impl<'a, 'b> Em<'a, 'b> {
         if st {
             let _ = writeln!(self.out, "w.st{fi_s} = clc;");
         }
-        match (self.rtv(vd.ty)?, self.rtv(func.ret)?) {
-            (Rt::Bits { w, four, .. }, Rt::Bits { .. }) => {
-                let n = self.vn(vid);
-                let _ = writeln!(self.out, "{n} = ops::fit(r, {w}, {four});");
+        if let Some(vd) = vd {
+            match (self.rtv(vd.ty)?, self.rtv(func.ret)?) {
+                (Rt::Bits { w, four, .. }, Rt::Bits { .. }) => {
+                    let n = self.vn(vid);
+                    let _ = writeln!(self.out, "{n} = ops::fit(r, {w}, {four});");
+                }
+                (Rt::Real, Rt::Real) | (Rt::Dyn, Rt::Dyn) | (Rt::Str, Rt::Str) => {
+                    let n = self.vn(vid);
+                    let e = if self.rtv(vd.ty)? == Rt::Dyn {
+                        self.coerce_to(vd.ty, "r".into())
+                    } else {
+                        "r".to_string()
+                    };
+                    let _ = writeln!(self.out, "{n} = {e};");
+                }
+                (Rt::Void, _) => {}
+                (a, b) => return unsup(format!("call result {b:?} used as {a:?}")),
             }
-            (Rt::Real, Rt::Real) => {
-                let n = self.vn(vid);
-                let _ = writeln!(self.out, "{n} = r;");
-            }
-            (Rt::Void, _) => {}
-            (a, b) => return unsup(format!("call result {b:?} used as {a:?}")),
         }
         self.out.push_str("}\n");
         Ok(())
@@ -1057,6 +1846,7 @@ impl<'a, 'b> Em<'a, 'b> {
                         Rt::Bits { .. } => format!("&{}", coerce(format!("{n}.clone()"))),
                         Rt::Real => n,
                         Rt::Str => format!("&{n}"),
+                        Rt::Dyn => return unsup("DPI argument of a composite type"),
                         Rt::Void => return unsup("void DPI argument"),
                     });
                 }
@@ -1412,6 +2202,7 @@ impl<'a, 'b> Em<'a, 'b> {
 
     /// The `loop { match blk { .. } }` of the body. `start` is the statement initialising `blk`.
     pub fn emit_blocks(&mut self, mode: Mode, start: &str) -> Res<()> {
+        self.mode = mode;
         let body = self.body;
         self.out.push_str(start);
         self.out.push_str("\n'run: loop { match blk {\n");
@@ -1427,5 +2218,38 @@ impl<'a, 'b> Em<'a, 'b> {
         self.out
             .push_str("_ => unreachable!(\"bad block\"),\n} }\n");
         Ok(())
+    }
+}
+
+/// Do two values share a Rust representation (so one can be passed for the other)?
+fn same_kind(a: Rt, b: Rt) -> bool {
+    matches!(
+        (a, b),
+        (Rt::Bits { .. }, Rt::Bits { .. })
+            | (Rt::Real, Rt::Real)
+            | (Rt::Str, Rt::Str)
+            | (Rt::Dyn, Rt::Dyn)
+    )
+}
+
+/// Rust expression of the `Value` of a constant (`carc-interp` `from_const`).
+fn const_val(c: &Const) -> String {
+    match c {
+        Const::Bits(b) => format!("Value::Bits({})", bits_expr(b)),
+        Const::Real(r) => format!("Value::Real(f64::from_bits({:#x}u64))", r.to_bits()),
+        Const::Str(t) => format!("Value::Str({t:?}.as_bytes().to_vec())"),
+        Const::Null => "Value::Handle(None)".into(),
+        Const::Aggregate(v) => format!(
+            "Value::Array(vec![{}])",
+            v.iter().map(const_val).collect::<Vec<_>>().join(", ")
+        ),
+    }
+}
+
+/// Element type of a queue or dynamic array.
+fn elem_of(t: &carc_ir::TypeTable, ty: carc_ir::TypeId) -> Option<carc_ir::TypeId> {
+    match t.get(ty) {
+        Type::Queue { elem, .. } | Type::Dynamic { elem } => Some(*elem),
+        _ => None,
     }
 }

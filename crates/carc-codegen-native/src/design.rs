@@ -140,8 +140,14 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
             Err(GenError::Unsupported(m)) => unsup(format!("{e} (kernel: {m})")),
             Err(other) => Err(other),
         },
-        Ok(None) => unsup("hierarchy without a static schedule"),
-        Err(e) => Err(e),
+        // A hierarchy the per-Definition plan cannot take is inlined into one instance.
+        other => match carc_schedule::flatten::flatten(design) {
+            Ok(f) => emit(&f.design, testbench, lay),
+            Err(why) => match other {
+                Ok(_) => unsup(format!("hierarchy without a static schedule ({why})")),
+                Err(e) => Err(e),
+            },
+        },
     }
 }
 

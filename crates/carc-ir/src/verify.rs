@@ -10,6 +10,31 @@ use crate::place::*;
 use crate::types::*;
 
 /// Check a whole design. Returns every problem found.
+/// Fixed-size unpacked arrays of the same length whose elements are equivalent (LRM 6.22.2):
+/// assignable to each other position by position whatever their index ranges (`[3:1]` to
+/// `[0:2]`); slang inserts no conversion between them.
+pub fn unpacked_equiv(types: &TypeTable, a: TypeId, b: TypeId) -> bool {
+    if a == b {
+        return true;
+    }
+    match (types.get(a), types.get(b)) {
+        (
+            Type::Unpacked {
+                elem: ea,
+                range: ra,
+            },
+            Type::Unpacked {
+                elem: eb,
+                range: rb,
+            },
+        ) => ra.len() == rb.len() && unpacked_equiv(types, *ea, *eb),
+        _ => match (types.bits_info(a), types.bits_info(b)) {
+            (Some(x), Some(y)) => x.width == y.width && x.four_state == y.four_state,
+            _ => false,
+        },
+    }
+}
+
 pub fn verify(d: &Design) -> Result<(), Vec<String>> {
     let mut errs = Vec::new();
     for (id, df) in d.defs.iter_enumerated() {
@@ -708,6 +733,7 @@ impl Scope<'_> {
                                                 e("write width differs from place width"
                                                     .to_string())
                                             }
+                                            _ if unpacked_equiv(types, t, vt) => {}
                                             _ => e(format!("writes {vt} into a place of type {t}")),
                                         }
                                     }

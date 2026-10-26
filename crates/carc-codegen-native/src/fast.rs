@@ -196,6 +196,8 @@ const INLINE_OPS: usize = 40;
 #[derive(Default)]
 pub(crate) struct FuncSink {
     pub done: BTreeMap<(usize, usize), FuncOut>,
+    /// DPI imports called from static code (each needs its `dpis<i>` wrapper, `dpi_stat.rs`).
+    pub dpi: BTreeSet<usize>,
     active: BTreeSet<(usize, usize)>,
 }
 
@@ -330,7 +332,7 @@ fn static_locals_fresh(body: &Body) -> bool {
         // a non-parameter local read anywhere must have been initialised up front
         let read = body.values.iter().any(|vd| match &vd.op {
             Op::Read(p) => local_of(p) == Some(id),
-            Op::Call { args, .. } => args
+            Op::Call { args, .. } | Op::DpiCall { args, .. } => args
                 .iter()
                 .any(|a| matches!(a, Arg::Place(p) if local_of(p) == Some(id))),
             _ => false,
@@ -414,7 +416,7 @@ impl<'a> Fast<'a> {
         if self.direct.is_empty()
             || ops
                 .iter()
-                .any(|v| matches!(self.body.values[*v].op, Op::Call { .. }))
+                .any(|v| matches!(self.body.values[*v].op, Op::Call { .. } | Op::DpiCall { .. }))
         {
             return;
         }
@@ -979,6 +981,7 @@ impl<'a> Fast<'a> {
                 self.emit_sys(vid, vd, f, args)?
             }
             Op::Call { callee, args } => self.emit_call(vid, vd, callee, args)?,
+            Op::DpiCall { import, args } => self.emit_dpi(vid, vd, *import, args)?,
             other => return unsup(format!("op {other:?} in the static path")),
         }
         Ok(())
@@ -1090,6 +1093,74 @@ impl<'a> Fast<'a> {
         if let Some(rw) = ret_w {
             let (vw, _) = self.vw(vid)?;
             self.set(vid, &conv(&r, rw, vw));
+        }
+        let _ = vd;
+        Ok(())
+    }
+
+    /// A DPI import called from static code: one `dpis<i>` call (`dpi_stat.rs`) on native values,
+    /// in program order. Output arguments are written back through `store`, like a function call.
+    fn emit_dpi(
+        &mut self,
+        vid: ValueId,
+        vd: &ValueDef,
+        import: carc_ir::ImportId,
+        args: &[Arg],
+    ) -> Res<()> {
+        let Some(sink) = self.funcs.clone() else {
+            return unsup("op DpiCall in this emitter");
+        };
+        if self.proc.is_some() || self.st != "s" {
+            return unsup("DPI call outside a static unit");
+        }
+        let d = self.d;
+        let Some(imp) = d.imports.get(import) else {
+            return unsup("unknown DPI import");
+        };
+        if imp.context || imp.is_task {
+            return unsup("context DPI import in the static path");
+        }
+        if imp.args.len() != args.len() {
+            return unsup("DPI call with default arguments");
+        }
+        sink.borrow_mut().dpi.insert(import.index());
+        let mut call_args = Vec::new();
+        let mut copy_out = Vec::new();
+        for (k, a) in args.iter().enumerate() {
+            let pw = w_of(d, imp.args[k])?.0;
+            let dir = imp.dirs.get(k).copied().unwrap_or(ArgDir::Input);
+            match (a, dir) {
+                (Arg::Val(v), ArgDir::Input) => {
+                    let (wv, _) = self.vw(*v)?;
+                    call_args.push(conv(&Self::vn(*v), wv, pw));
+                }
+                (Arg::Place(p), ArgDir::Output | ArgDir::Inout) => {
+                    let t = format!("ct{}_{k}", vid.index());
+                    let init = if dir == ArgDir::Inout {
+                        self.read_place(p, pw)?
+                    } else {
+                        format!("0{}", ty(pw))
+                    };
+                    let _ = writeln!(self.out, "let mut {t}: {} = {init};", ty(pw));
+                    call_args.push(format!("&mut {t}"));
+                    copy_out.push((p.clone(), t, pw));
+                }
+                _ => return unsup("DPI argument kind does not match the direction"),
+            }
+        }
+        let call = format!("dpis{}({})", import.index(), call_args.join(", "));
+        if matches!(d.types.get(imp.ret), Type::Void) {
+            let _ = writeln!(self.out, "{call};");
+        } else {
+            let rw = w_of(d, imp.ret)?.0;
+            let r = format!("cr{}", vid.index());
+            let _ = writeln!(self.out, "let {r} = {call};");
+            let (vw, _) = self.vw(vid)?;
+            self.set(vid, &conv(&r, rw, vw));
+        }
+        for (p, t, pw) in copy_out {
+            let stmt = self.store(&p, &t, pw, false)?;
+            self.out.push_str(&stmt);
         }
         let _ = vd;
         Ok(())

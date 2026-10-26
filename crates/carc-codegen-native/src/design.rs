@@ -523,6 +523,10 @@ fn emit_with(
         s,
         "pub struct World {{\n{fields}    pub k: Vec<BitVec>,\n{frame_fields}{st_fields}{sd_field}}}\n\nimpl World {{\n    fn new() -> Self {{\n        World {{\n{inits}            k: vec![\n{consts}            ],\n{frame_inits}{st_inits}{sd_init}        }}\n    }}\n}}\n\n{frames}\n{fn_structs}\n{funcs}"
     );
+    if let Some(p) = &plan {
+        // Imports static units call directly need the declarations / scope set-up too.
+        cx.imports.extend(p.dpi_imports.iter().copied());
+    }
     let uses_dpi = !cx.imports.is_empty();
     // The scope name is the model name `top` and the instance path (the elaborator already put
     // the model name in front when the run named one).
@@ -547,7 +551,7 @@ fn emit_with(
     let mut groups: Vec<GroupSrc> = Vec::new();
     let mut pre_rs = None;
     if let Some(p) = &plan {
-        if p.def_code.len() > lay.defs_per_group.max(1) {
+        if p.def_code.len() > lay.defs_per_group.max(1) && p.dpi_imports.is_empty() {
             // Group the Definitions children first: a Definition only uses the ones below it, so
             // a group only uses lower groups. The order depends on the hierarchy and Definition
             // ids, not on the text of any Definition, so an edit dirties its own group only.
@@ -611,6 +615,9 @@ fn emit_with(
             }
         }
         s.push_str(crate::fast::PRELUDE_TOP);
+        for &i in &p.dpi_imports {
+            s.push_str(&crate::dpi_stat::fast_wrapper(design, i, lay.dpi_rust)?);
+        }
         s.push_str(&p.code);
     }
     let (static_init, static_hook) = match &plan {

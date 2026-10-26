@@ -54,6 +54,9 @@ pub(crate) struct Plan {
     /// the copy is not run; dynamic reads go to the canonical source path (`s.cK.vN`, rooted at
     /// the top state) instead.
     pub lazy: HashMap<usize, String>,
+    /// DPI imports the static units call directly (`dpis<i>` wrappers, `dpi_stat.rs`). Their
+    /// text refers to the top crate (`dpi_c`, `dpi_user`), so a plan with any is not grouped.
+    pub dpi_imports: BTreeSet<usize>,
 }
 
 struct Inst {
@@ -1318,6 +1321,7 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool, keep_empty: bool) -> Res<Opti
         functions,
         max_fn_ops,
         lazy,
+        dpi_imports: fsink.borrow().dpi.clone(),
     }))
 }
 

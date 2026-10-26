@@ -209,6 +209,46 @@ pub fn callees(env: Env<'_>, body: &Body, ctx: Ctx, out: &mut Vec<(FKey, bool)>)
     }
 }
 
+/// Can the static code paths carry every argument and the result of `imp`? Two-state vectors of
+/// at most 128 bits with the `int`/`bit`/vector C classes, and a void result. Anything else (reals,
+/// strings, `chandle`, four-state `logic`) keeps the calling unit on the kernel, where the generic
+/// marshalling lives (`Flags::dpi`).
+pub fn dpi_static_ok(types: &TypeTable, imp: &DpiImport) -> bool {
+    // The C class the marshalling will use (the interpreter's `to_dpi_c`, as `class_of` in the
+    // native generator): the declared one for vectors, else inferred from the type.
+    let class = |t: TypeId, c: DpiC| -> Option<(DpiC, u32)> {
+        let i = types.bits_info(t)?;
+        if i.four_state || !(1..=128).contains(&i.width) {
+            return None;
+        }
+        let eff = match c {
+            DpiC::Int { .. } | DpiC::Bit | DpiC::BitVec => c,
+            DpiC::Logic | DpiC::LogicVec => return None,
+            _ => match (i.width, i.signed) {
+                (1, _) => DpiC::Bit,
+                (8 | 16 | 32 | 64, true) => DpiC::Int {
+                    bits: i.width as u8,
+                    unsigned: false,
+                },
+                _ => DpiC::BitVec,
+            },
+        };
+        match eff {
+            DpiC::Int { .. } if i.width > 64 => None,
+            _ => Some((eff, i.width)),
+        }
+    };
+    let args_ok = imp
+        .args
+        .iter()
+        .enumerate()
+        .all(|(k, &t)| class(t, imp.arg_c.get(k).copied().unwrap_or_default()).is_some());
+    let ret_ok = matches!(types.get(imp.ret), Type::Void)
+        || class(imp.ret, imp.ret_c)
+            .is_some_and(|(c, _)| matches!(c, DpiC::Int { .. } | DpiC::Bit));
+    args_ok && ret_ok
+}
+
 /// The exports a `context` (or task) import can reach, as functions of the Definition under
 /// analysis, or `None` if some export lives elsewhere. The C side picks the export instance from
 /// the calling scope (`svSetScope` can move it, and a lone instance elsewhere is found flat,
@@ -713,6 +753,10 @@ pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footp
                 let imp = env.d.imports.get(*import);
                 let pure = imp.is_some_and(|i| i.pure_fn && !i.context);
                 fp.flags.side_effects |= !pure;
+                // (A `context` import from a static unit: see the next commit; until then it stays on the kernel.)
+                if !imp.is_some_and(|i| dpi_static_ok(&env.d.types, i) && !i.context && !i.is_task) {
+                    fp.flags.dpi = true;
+                }
                 match imp {
                     Some(i) if i.context || i.is_task => match import_exports(env, i) {
                         Some(keys) => {

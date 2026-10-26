@@ -501,6 +501,9 @@ pub enum SysFn {
     },
     /// `$test$plusargs(str)` -> bit.
     TestPlusargs,
+    /// `$system(cmd)` -> int: runs `cmd` with the shell and returns its exit status
+    /// (`verilated.cpp` `VL_SYSTEM_IN`, `std::system(..) >> 8`); no argument runs nothing.
+    System,
     /// `$value$plusargs(fmt, place)` -> bit.
     ValuePlusargs {
         fmt: String,

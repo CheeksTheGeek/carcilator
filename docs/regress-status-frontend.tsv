@@ -1608,10 +1608,10 @@ t_fourstate_fourstate_unsup	diag_text	fail	false-accept
 t_fourstate_no_fourstate	semantic_sim	skip	norun
 t_fsm_duplicate	semantic_sim	pass	FE
 t_fsm_metacmt_dump	internal_inspect	pass	FE
-t_fsm_register_wrapper	semantic_sim	fail	false-reject
-t_fsm_register_wrapper_noinline	semantic_sim	fail	false-reject
+t_fsm_register_wrapper	semantic_sim	pass	FE
+t_fsm_register_wrapper_noinline	semantic_sim	pass	FE
 t_fsm_register_wrapper_vlt_bad	diag_text	fail	false-accept
-t_fsm_register_wrapper_warn_bad	diag_text	pass	FE
+t_fsm_register_wrapper_warn_bad	diag_text	fail	false-accept
 t_fsm_reset_arc_bad	diag_text	pass	FE
 t_fsmmulti_combo_multi_warn_bad	diag_text	fail	false-accept
 t_fsmmulti_same_bad	diag_text	fail	false-accept

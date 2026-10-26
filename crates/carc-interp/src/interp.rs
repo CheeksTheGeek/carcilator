@@ -58,6 +58,9 @@ pub(crate) struct Cell {
     pub net: Option<NetInfo>,
     pub waiters: Vec<usize>,
     pub forced: bool,
+    /// The forced bits of a bit-vector cell forced through a select (`force v[2] = 1`); `None`
+    /// with `forced` is the whole cell. Writes keep these bits (Verilator `__VforceEn`).
+    pub force_mask: Option<BitVec>,
     pub shadow: Option<Value>,
 }
 
@@ -358,6 +361,7 @@ impl<'d> Interp<'d> {
             net: None,
             waiters: Vec::new(),
             forced: false,
+            force_mask: None,
             shadow: None,
         });
         it
@@ -419,6 +423,7 @@ impl<'d> Interp<'d> {
             net,
             waiters: Vec::new(),
             forced: false,
+            force_mask: None,
             shadow: None,
         });
         self.cells.len() - 1

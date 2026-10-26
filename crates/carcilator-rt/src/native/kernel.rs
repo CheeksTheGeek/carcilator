@@ -708,6 +708,13 @@ impl<W> Kernel<W> {
     /// `ctx.time` and run to quiescence (the static `eval` included), repeating until nothing is
     /// due. Unlike [`Self::run`] it never moves time itself.
     pub fn eval_timed(&mut self, w: &mut W) {
+        // The first call: the static units settle before the `initial` blocks, as in `run`.
+        if self.static_dirty
+            && let Some(f) = self.static_eval
+        {
+            self.static_dirty = false;
+            f(w, self);
+        }
         self.static_dirty = true;
         // `always @(change)` blocks run once after the first settle, as in [`Self::run`].
         if !self.time0.is_empty() {
@@ -755,6 +762,14 @@ impl<W> Kernel<W> {
 
     /// Run the model to completion (after the generated init code created and woke the threads).
     pub fn run(&mut self, w: &mut W) -> Exit {
+        // Statically scheduled combinational units settle before the `initial` blocks run
+        // (`V3Sched.cpp` `createSettle`; `carc-interp` runs the level-0 static units first).
+        if self.static_dirty
+            && let Some(f) = self.static_eval
+        {
+            self.static_dirty = false;
+            f(w, self);
+        }
         if !self.time0.is_empty() {
             self.settle(w);
             for t in std::mem::take(&mut self.time0) {

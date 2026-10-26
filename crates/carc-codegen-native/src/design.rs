@@ -478,6 +478,14 @@ fn emit_with(
                     );
                 }
             }
+            // A whole unpacked array of bits/reals/strings is stored as a `Vec`, the initialiser
+            // returns a `Value`.
+            _ if !crate::ty::is_val(ty, var.ty) && matches!(r, Rt::Dyn) => {
+                let _ = writeln!(
+                    init_calls,
+                    "    {{ let v = init{i}(&mut w, &mut k); dynv::SetVal::set_val(&mut w.s{i}, &v); }}"
+                );
+            }
             _ => {
                 let _ = writeln!(
                     init_calls,

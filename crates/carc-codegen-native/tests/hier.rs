@@ -778,3 +778,21 @@ endmodule
 "#,
     );
 }
+
+#[test]
+fn unpacked_array_variable_initialiser() {
+    same(
+        "unpacked_var_init",
+        r#"
+module t;
+  function automatic int g(int a); return a * 3; endfunction
+  int a [3] = '{g(1), g(2), 7};
+  logic [7:0] b [2][2] = '{'{8'h1, 8'h2}, '{8'h3, 8'h4}};
+  initial begin
+    $display("%0d %0d %0d %h %h", a[0], a[1], a[2], b[0][1], b[1][0]);
+    $finish;
+  end
+endmodule
+"#,
+    );
+}

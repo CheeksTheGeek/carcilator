@@ -453,6 +453,11 @@ fn compile_with_c_functions(driver: &Driver) -> Option<(sv_lang::Design, Vec<Dia
     // (`V3Width.cpp` visit `AstCExpr`), and a bare `$c("...");` statement is not an ignored
     // return. Drop those slang diagnostics; `$cN` keeps its real width diagnostics.
     items.retain(|i| {
+        // `$c` is variadic (verilog.y `yD_C '(' cStrList ')'`): the one-string signature
+        // registered above must not reject the extra arguments (t_extend, t_dpi_var).
+        if i.code == diag::TooManyArguments {
+            return !i.message.contains("for '$c");
+        }
         if i.code == diag::UnusedResult {
             return !i.message.contains("'$c'");
         }

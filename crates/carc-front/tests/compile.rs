@@ -712,3 +712,16 @@ fn own_lints_stmtdly_and_ascrange() {
     let off = run("--lint-only --no-timing u.v").2;
     assert!(!off.contains("STMTDLY"), "{off}");
 }
+
+/// `$c` takes any number of string/expression arguments (verilog.y `yD_C '(' cStrList ')'`).
+#[test]
+fn dollar_c_is_variadic() {
+    let sb = Sandbox::new("dollar_c");
+    sb.write(
+        "t.v",
+        "module t; int x; initial begin x = $c(\"1\", \"+\", \"2\"); $c(\"f(\", x, \")\"); end endmodule\n",
+    );
+    let (design, diag, out) = run("--lint-only t.v");
+    assert!(design.is_some());
+    assert_eq!(diag.error_count(), 0, "output:\n{out}");
+}

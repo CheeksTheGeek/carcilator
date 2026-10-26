@@ -102,6 +102,20 @@ pub(crate) fn fires_at_time0(
     })
 }
 
+/// Kernel cell ids of the `term_*` constructors in generated terms code.
+pub(crate) fn term_cells(code: &str) -> Vec<u32> {
+    let mut v = Vec::new();
+    for pat in ["term_cell(", "term_val(", "term_bits("] {
+        for part in code.split(pat).skip(1) {
+            let n: String = part.chars().take_while(char::is_ascii_digit).collect();
+            if let Ok(c) = n.parse() {
+                v.push(c);
+            }
+        }
+    }
+    v
+}
+
 /// Cells a body (and the functions it calls) reads and writes, as kernel cell ids.
 struct Rw {
     /// Cell id -> (World field, is a bit vector).
@@ -222,10 +236,35 @@ fn emit_proc<'a>(
     let d = cx.d;
     let ty = &d.types;
     let def = &d.defs[d.insts[InstId::new(inst)].def];
+    // A static `always @(list)` that runs to completion and writes one of its own sensitivity
+    // variables re-triggers itself (`sched.rs` `arm_explicit`: the re-arm compares against the
+    // values the terms had when the activation began). `snap` is (the argument passed to the
+    // arming function, the statement taking the snapshot).
+    let mut snap = ("None".to_string(), String::new());
+    if let (Spawn::AlwaysSens, Sensitivity::Explicit(ev)) = (sk, sens)
+        && !body.may_suspend()
+    {
+        let mut rw = Rw {
+            reads: BTreeMap::new(),
+            reads_other: false,
+            writes: BTreeSet::new(),
+            seen: BTreeSet::new(),
+        };
+        collect_rw(cx, inst, body, &mut rw)?;
+        let mut em = Em::new(cx, body, None);
+        let code = em.terms_code(ev)?;
+        let hits = term_cells(&code).iter().any(|c| rw.writes.contains(c));
+        if hits {
+            snap = (
+                "Some(snap)".to_string(),
+                format!("let snap = t{tag}{n}(w);\n"),
+            );
+        }
+    }
     let completion = match sk {
         Spawn::Initial => "k.end(tc.tid);\n".to_string(),
         Spawn::Final => String::new(),
-        Spawn::AlwaysSens => format!("a{tag}{n}(w, k, tc.tid);\n"),
+        Spawn::AlwaysSens => format!("a{tag}{n}(w, k, tc.tid, {});\n", snap.0),
         Spawn::AlwaysFree => "k.wake(tc.tid);\n".to_string(),
         Spawn::Comb => {
             let mut rw = Rw {
@@ -266,7 +305,8 @@ fn emit_proc<'a>(
     let mut em = Em::new(cx, body, frame);
     let slots = em.slots()?;
     let mut f = format!(
-        "fn p{tag}{n}(w: &mut World, k: &mut Kernel<World>, tc: Tc) {{\nw.drv = {driver};\n"
+        "fn p{tag}{n}(w: &mut World, k: &mut Kernel<World>, tc: Tc) {{\nw.drv = {driver};\n{}",
+        snap.1
     );
     let start = if frame.is_some() {
         let mut fs = format!("pub struct F{tag}{n} {{\n    pub blk: usize,\n");
@@ -304,14 +344,18 @@ fn emit_proc<'a>(
     if let (Spawn::AlwaysSens, Sensitivity::Explicit(ev)) = (sk, sens) {
         time0 = fires_at_time0(def, body, ev);
         let mut em = Em::new(cx, body, None);
-        let mut a = format!("fn a{tag}{n}(w: &mut World, k: &mut Kernel<World>, tid: u32) {{\n");
+        let mut a = format!("fn t{tag}{n}(w: &mut World) -> Terms {{\n");
         for (name, t, init) in em.slots()? {
             let _ = writeln!(a, "let mut {name}: {t} = {init};");
         }
         let consts = em.const_defs()?;
         a.push_str(&consts);
         a.push_str(&em.terms_code(ev)?);
-        a.push_str("k.subscribe(tid, terms);\n}\n\n");
+        a.push_str("terms\n}\n\n");
+        let _ = write!(
+            a,
+            "fn a{tag}{n}(w: &mut World, k: &mut Kernel<World>, tid: u32, snap: Option<Terms>) {{\n    let terms = t{tag}{n}(w);\n    match snap {{\n        Some(s) => k.rearm(tid, terms, s),\n        None => k.subscribe(tid, terms),\n    }}\n}}\n\n"
+        );
         out.funcs.push_str(&a);
     }
     let _ = ty;
@@ -322,7 +366,9 @@ fn emit_proc<'a>(
             format!("    {{ let t = k.new_thread(p{tag}{n}, {i}, true); w.time0.push(t); }}\n")
         }
         Spawn::AlwaysSens => {
-            format!("    {{ let t = k.new_thread(p{tag}{n}, {i}, true); a{tag}{n}(w, k, t); }}\n")
+            format!(
+                "    {{ let t = k.new_thread(p{tag}{n}, {i}, true); a{tag}{n}(w, k, t, None); }}\n"
+            )
         }
         Spawn::Comb => format!("    {{ let t = k.new_comb_thread(p{tag}{n}, {i}); k.wake(t); }}\n"),
         _ => format!("    {{ let t = k.new_thread(p{tag}{n}, {i}, false); k.wake(t); }}\n"),

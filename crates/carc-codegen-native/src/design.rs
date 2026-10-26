@@ -256,7 +256,7 @@ fn emit_with(
                 Spawn::Initial => c.push_str("k.end(tc.tid);\n"),
                 Spawn::Final => {}
                 Spawn::AlwaysSens => {
-                    let _ = writeln!(c, "a{n}(w, k, tc.tid);");
+                    let _ = writeln!(c, "a{n}(w, k, tc.tid, None);");
                 }
                 Spawn::AlwaysFree => c.push_str("k.wake(tc.tid);\n"),
                 Spawn::Comb => {
@@ -326,6 +326,26 @@ fn emit_with(
             let mut em = Em::new(&mut cx, body, frame);
             let slots = em.slots()?;
             let mut f = format!("fn p{n}(w: &mut World, k: &mut Kernel<World>, tc: Tc) {{\n");
+            // A static `always @(list)` that runs to completion and writes one of its own
+            // sensitivity variables re-triggers itself (`sched.rs` `arm_explicit`): the re-arm
+            // compares against the terms' values at the start of the activation.
+            let mut completion = completion.clone();
+            if let (Spawn::AlwaysSens, Sensitivity::Explicit(ev)) = (&sk, &p.sens)
+                && frame.is_none()
+            {
+                let mut reads = BTreeSet::new();
+                let mut writes = BTreeSet::new();
+                let mut seen = BTreeSet::new();
+                collect_rw(def, body, &mut reads, &mut writes, &mut seen)?;
+                let code = em.terms_code(ev)?;
+                if crate::hier::term_cells(&code)
+                    .iter()
+                    .any(|c| writes.contains(&(*c as usize)))
+                {
+                    f.push_str(&format!("let snap = t{n}(w);\n"));
+                    completion = completion.replace(", None);", ", Some(snap));");
+                }
+            }
             #[allow(clippy::needless_late_init)]
             let start;
             if frame.is_some() {
@@ -368,7 +388,7 @@ fn emit_with(
         // Arming function of an explicit sensitivity list.
         if let (Spawn::AlwaysSens, Sensitivity::Explicit(ev)) = (&sk, &p.sens) {
             let mut em = Em::new(&mut cx, body, None);
-            let mut a = format!("fn a{n}(w: &mut World, k: &mut Kernel<World>, tid: u32) {{\n");
+            let mut a = format!("fn t{n}(w: &mut World) -> Terms {{\n");
             // Only constants are available when arming (as in the interpreter).
             for (name, t, init) in em.slots()? {
                 let _ = writeln!(a, "let mut {name}: {t} = {init};");
@@ -376,7 +396,11 @@ fn emit_with(
             let consts = em.const_defs()?;
             a.push_str(&consts);
             a.push_str(&em.terms_code(ev)?);
-            a.push_str("k.subscribe(tid, terms);\n}\n\n");
+            a.push_str("terms\n}\n\n");
+            let _ = write!(
+                a,
+                "fn a{n}(w: &mut World, k: &mut Kernel<World>, tid: u32, snap: Option<Terms>) {{\n    let terms = t{n}(w);\n    match snap {{\n        Some(s) => k.rearm(tid, terms, s),\n        None => k.subscribe(tid, terms),\n    }}\n}}\n\n"
+            );
             funcs.push_str(&a);
         }
 
@@ -397,7 +421,7 @@ fn emit_with(
             Spawn::AlwaysSens => {
                 let _ = writeln!(
                     spawns,
-                    "    {{ let t = k.new_thread(p{n}, 0, {st}); a{n}(&mut w, &mut k, t); }}"
+                    "    {{ let t = k.new_thread(p{n}, 0, {st}); a{n}(&mut w, &mut k, t, None); }}"
                 );
             }
             _ => {

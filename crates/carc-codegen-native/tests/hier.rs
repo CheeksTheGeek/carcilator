@@ -726,3 +726,35 @@ endmodule
 "#,
     );
 }
+
+/// t_order_multialways: combinational blocks that read a variable before the same block assigns
+/// it, ordered only by sensitivity (an `always @(f2, g2)` that writes g2 after reading it).
+#[test]
+fn comb_blocks_with_read_before_write_order() {
+    same(
+        "hier_order_multi",
+        r#"
+module top;
+  reg clk = 0;
+  reg [31:0] in_a, e2, f2, g2, h2;
+  always @(f2, g2) begin
+    h2 = {g2[15:0], g2[31:16]};
+    g2 = {f2[15:0], f2[31:16]};
+  end
+  always @(in_a, e2) begin
+    f2 = {e2[15:0], e2[31:16]};
+    e2 = in_a;
+  end
+  integer cyc = 1;
+  always #5 clk = ~clk;
+  always @(posedge clk) begin
+    cyc <= cyc + 1;
+    $display("%0d %h %h %h", cyc, in_a, g2, h2);
+    if (cyc == 1) in_a <= 32'h89a14fab;
+    if (cyc == 2) in_a <= 32'hf4c11a42;
+    if (cyc == 5) $finish;
+  end
+endmodule
+"#,
+    );
+}

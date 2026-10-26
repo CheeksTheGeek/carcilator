@@ -115,6 +115,28 @@ pub fn term_bits(cell: u32, edge: Edge, now: &BitVec, lsb: i64, width: u32) -> T
     }
 }
 
+/// Would `cur` fire a waiter whose term last saw `old` (the same test `check_waiter` applies)?
+fn term_hit(old: &Term, cur: &Term) -> bool {
+    if let (Some(o), Some(n)) = (&old.lval, &cur.lval) {
+        return o != n;
+    }
+    if old.fast && cur.fast {
+        let (o, n) = (old.lv, cur.lv);
+        return match cur.edge {
+            Edge::Change => n != o,
+            Edge::Pos => (o & 1) == 0 && (n & 1) == 1,
+            Edge::Neg => (o & 1) == 1 && (n & 1) == 0,
+        };
+    }
+    let bit0 = |v: &BitVec| if v.width() > 0 { v.bit(0) } else { Bit::X };
+    let (o, n) = (bit0(&old.last), bit0(&cur.last));
+    match cur.edge {
+        Edge::Change => cur.last != old.last,
+        Edge::Pos => (o == Bit::Zero && n != Bit::Zero) || (n == Bit::One && o != Bit::One),
+        Edge::Neg => (o == Bit::One && n != Bit::One) || (n == Bit::Zero && o != Bit::Zero),
+    }
+}
+
 /// Identity of the running thread, passed to its function.
 #[derive(Clone, Copy, Debug)]
 pub struct Tc {
@@ -362,6 +384,19 @@ impl<W> Kernel<W> {
             self.waiters[wid as usize] = Some(wt);
         } else {
             self.waiters.push(Some(wt));
+        }
+    }
+
+    /// Re-arm a static `always @(list)` that ran to completion. `snap` holds the terms' values at
+    /// the start of the activation: if the body itself changed what a term watches, the thread
+    /// fires again at once (`carc-interp` `arm_explicit`, which checks the new waiter against the
+    /// snapshot), instead of subscribing.
+    pub fn rearm(&mut self, tid: u32, terms: Terms, snap: Terms) {
+        if terms.len() == snap.len() && terms.iter().zip(snap.iter()).any(|(c, s)| term_hit(s, c)) {
+            self.th[tid as usize].epoch += 1;
+            self.wake(tid);
+        } else {
+            self.subscribe(tid, terms);
         }
     }
 

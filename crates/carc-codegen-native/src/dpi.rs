@@ -191,7 +191,11 @@ pub(crate) fn wrapper(d: &Design, id: usize, rust: bool) -> Res<String> {
         let _ = write!(params, ", a{k}: {pty}");
         // the value read from the CIR side: `src` (input / inout), the place to write `dst`
         let deref = if input { "" } else { "*" };
-        let src = format!("{deref}a{k}");
+        let src = if matches!(r, Rt::Bits { .. }) && !input {
+            format!("&*a{k}")
+        } else {
+            format!("{deref}a{k}")
+        };
         let fit = |e: String| format!("ops::fit({e}, {w}, {four})");
         let from_c = |e: String| match r {
             Rt::Bits { .. } => fit(e),
@@ -277,7 +281,7 @@ pub(crate) fn wrapper(d: &Design, id: usize, rust: bool) -> Res<String> {
                     DpiC::BitVec | DpiC::LogicVec => (
                         format!(
                             "let mut c{k}: BitVec = {};",
-                            init(format!("ops::fit({src}.clone(), {w}, {four})"), format!("BitVec::zero({w})"))
+                            init(format!("ops::fit(({src}).clone(), {w}, {four})"), format!("BitVec::zero({w})"))
                         ),
                         format!("*a{k} = ops::fit(c{k}, {w}, {four});"),
                     ),

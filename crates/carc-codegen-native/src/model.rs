@@ -115,7 +115,12 @@ pub(crate) fn model_code(design: &Design, plan: &Plan, model: &str) -> Option<St
                 from_limbs,
                 "        if self.l_{n} != self.s_{n} {{ self.{n} = ({lim}){mask}; }}"
             );
-            let _ = writeln!(push_in, "        self.w.sd.v{i} = self.{n};");
+            // Dynamic code waiting on the input (an edge or change term) is told of the change.
+            let _ = writeln!(
+                push_in,
+                "        if self.w.sd.v{i} != self.{n} {{\n            self.w.sd.v{i} = self.{n};\n            if self.k.watched({i}) {{ self.k.notify_u({i}, {}, self.{n} as u128); }}\n        }}",
+                p.width
+            );
         }
         let _ = writeln!(
             pull_out,

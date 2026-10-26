@@ -40,6 +40,7 @@ ENV = dict(
     CARGO_BUILD_JOBS="4",
 )
 TS = re.compile(r"^\s*\d+\.\d\d \| ")
+HAS_MAIN = re.compile(r"\bint\s+main\s*\(")
 
 
 def sh(cmd, cwd, timeout, env=None, outfile=None):
@@ -142,8 +143,13 @@ def do_config(cfg, fp):
         t = toks[i]
         if t == "-f":
             lines = open(f"{comp}/{toks[i + 1]}").read().split()
-            keep = [f"{comp}/{l}" for l in lines if not l.endswith((".cpp", ".c", ".cc"))]
-            skipped_cpp = [os.path.basename(l) for l in lines if l.endswith((".cpp", ".c", ".cc"))]
+            # C/C++ without `main` are DPI implementations carcilator compiles and links (docs/dpi.md);
+            # a file with `main` is a Verilator C++ harness and has no carcilator equivalent
+            def harness(l):
+                return l.endswith((".cpp", ".c", ".cc")) and HAS_MAIN.search(
+                    open(f"{comp}/{l}", errors="replace").read()) is not None
+            keep = [f"{comp}/{l}" for l in lines if not harness(l)]
+            skipped_cpp = [os.path.basename(l) for l in lines if harness(l)]
             with open(f"{od}/filelist.abs", "w") as f:
                 f.write("\n".join(keep) + "\n")
             args += ["-f", f"{od}/filelist.abs"]

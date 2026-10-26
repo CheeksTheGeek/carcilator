@@ -165,7 +165,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         shown
     }
 
-    fn sys_emit(&mut self, ty: TypeId, f: SysFn, args: Vec<Arg>) -> ValueId {
+    fn sys_emit(&mut self, ty: TypeId, mut f: SysFn, args: Vec<Arg>) -> ValueId {
+        if let SysFn::Display { fmt, .. } | SysFn::SFormatF { fmt } = &mut f
+            && (!self.m_path.is_empty() || self.m_base.is_some())
+        {
+            *fmt = with_block_path(fmt, self.m_base.as_deref(), &self.m_path);
+        }
         self.b.emit(ty, Op::SysCall(f, args))
     }
 
@@ -540,4 +545,34 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
         }
     }
+}
+
+/// `fmt` with every `%m` followed by `.B.C` for the enclosing named blocks `path` (the runtime
+/// expands `%m` to the instance path only), or replaced by `base` and `path` when the scope has
+/// no instance (`%` in `base` doubled).
+fn with_block_path(fmt: &str, base: Option<&str>, path: &[String]) -> String {
+    let suffix: String = path.iter().map(|n| format!(".{n}")).collect();
+    let mut out = String::with_capacity(fmt.len() + suffix.len());
+    let mut it = fmt.chars().peekable();
+    while let Some(c) = it.next() {
+        if c != '%' {
+            out.push(c);
+            continue;
+        }
+        match it.next() {
+            Some('m') => {
+                match base {
+                    Some(b) => out.push_str(&b.replace('%', "%%")),
+                    None => out.push_str("%m"),
+                }
+                out.push_str(&suffix);
+            }
+            Some(n) => {
+                out.push('%');
+                out.push(n);
+            }
+            None => out.push('%'),
+        }
+    }
+    out
 }

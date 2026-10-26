@@ -110,6 +110,10 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     pub exit_blk: Option<BlockId>,
     /// Enclosing named sequential blocks of this thread and their exit blocks (`disable name`).
     pub named_blocks: Vec<(SymbolId, BlockId, bool)>,
+    /// Names of the enclosing named blocks, outermost first: `%m` ends with them (`top.u.B.C`).
+    pub m_path: Vec<String>,
+    /// `%m` of a scope no instance prefixes (package function, class method), without `m_path`.
+    pub m_base: Option<String>,
     /// The subroutine being lowered (`disable task_name`).
     pub func_sym: Option<SymbolId>,
     /// Named blocks that `disable` must reach through the interpreter (see `Lower::scope_of`):
@@ -160,6 +164,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             ret: None,
             exit_blk: None,
             named_blocks: Vec::new(),
+            m_path: Vec::new(),
+            m_base: None,
             func_sym: None,
             disable_scan: None,
             fork_depth: 0,
@@ -356,6 +362,44 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     }
 
     /// Bit offset (lsb) and width of a packed select of `base_ty`; `None` after reporting.
+    /// The value of `a[l:r]` of a fixed-size unpacked array with constant bounds: the selected
+    /// elements copied, left to right, into a temporary of the slice type `ty` (LRM 7.4.6).
+    fn unpacked_slice(
+        &mut self,
+        e: Expression<'d>,
+        base: Expression<'d>,
+        ty: TypeId,
+    ) -> Option<ValueId> {
+        if e.range_selection_kind().unwrap_or(0) != 0 {
+            return None;
+        }
+        let (a, b) = (
+            Self::const_i64(e.range_left()?)?,
+            Self::const_i64(e.range_right()?)?,
+        );
+        let carc_ir::Type::Unpacked { elem, range } = self.b.types().get(ty).clone() else {
+            return None;
+        };
+        if u64::from(range.len()) != a.abs_diff(b) + 1 {
+            return None;
+        }
+        let (bp, _) = self.place(base)?;
+        let sp = e.source_range();
+        self.set_loc(sp);
+        let tmp = self.b.local("slice", ty);
+        let (step, tstep) = (
+            if a >= b { -1 } else { 1 },
+            if range.left >= range.right { -1 } else { 1 },
+        );
+        for k in 0..i64::from(range.len()) {
+            let si = self.b.sint(32, a + k * step);
+            let v = self.b.read(BodyBuilder::index(bp.clone(), si), elem);
+            let ti = self.b.sint(32, i64::from(range.left) + k * tstep);
+            self.b.assign(BodyBuilder::index(Place::Local(tmp), ti), v);
+        }
+        Some(self.b.read(Place::Local(tmp), ty))
+    }
+
     fn select_geometry(&mut self, e: Expression<'d>, base_ty: &Type<'d>) -> Option<(ValueId, u32)> {
         let (l, r, ew) = Self::packed_dim(base_ty);
         let desc = l >= r;
@@ -1282,6 +1326,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let Some(bt) = base.expr_type() else {
                     return self.poison(ty);
                 };
+                if bt.canonical().is_unpacked_array()
+                    && let Some(v) = self.unpacked_slice(e, base, ty)
+                {
+                    return v;
+                }
                 if !bt.canonical().is_integral() {
                     self.unsup(sp, "range select of this type");
                     return self.poison(ty);
@@ -1330,6 +1379,19 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             {
                 let c = e
                     .integer_literal_value()
+                    .and_then(|c| c.as_integer().map(svint_bits))
+                    .unwrap_or_else(|| unreachable!());
+                self.b.konst(ty, Const::Bits(c))
+            }
+            // `'0`/`'1`/`'x`/`'z` slang did not fold into a constant (a `default:` of an assignment
+            // pattern in a non-constant context): its value is already sized to the context.
+            EK::UnbasedUnsizedIntegerLiteral
+                if e.unbased_unsized_literal_value()
+                    .and_then(|c| c.as_integer().map(svint_bits))
+                    .is_some() =>
+            {
+                let c = e
+                    .unbased_unsized_literal_value()
                     .and_then(|c| c.as_integer().map(svint_bits))
                     .unwrap_or_else(|| unreachable!());
                 self.b.konst(ty, Const::Bits(c))

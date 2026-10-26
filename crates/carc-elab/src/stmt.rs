@@ -141,8 +141,14 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 if let (Some(b), Some(x)) = (named, exit) {
                     self.named_blocks.push((b.id(), x, scope.is_some()));
                 }
+                if let Some(b) = named {
+                    self.m_path.push(b.name().to_string());
+                }
                 for c in s.statements() {
                     self.stmt(c);
+                }
+                if named.is_some() {
+                    self.m_path.pop();
                 }
                 if let Some(x) = exit {
                     self.named_blocks.pop();

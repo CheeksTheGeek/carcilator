@@ -2497,7 +2497,7 @@ fn same_kind(a: Rt, b: Rt) -> bool {
 }
 
 /// Rust expression of the `Value` of a constant (`carc-interp` `from_const`).
-fn const_val(c: &Const) -> String {
+pub(crate) fn const_val(c: &Const) -> String {
     match c {
         Const::Bits(b) => format!("Value::Bits({})", bits_expr(b)),
         Const::Real(r) => format!("Value::Real(f64::from_bits({:#x}u64))", r.to_bits()),

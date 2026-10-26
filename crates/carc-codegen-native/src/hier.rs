@@ -376,14 +376,7 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
             let (sty, sdef) = storage(ty, var.ty)?;
             let _ = writeln!(fields, "    pub {}: {sty},", loc.field);
             let init = match &var.kind {
-                VarKind::Param { value } => match (value, rt(ty, var.ty)?) {
-                    (Const::Bits(b), Rt::Bits { w, four, .. }) => {
-                        format!("ops::fit({}, {w}, {four})", bits_expr(b))
-                    }
-                    (Const::Real(r), Rt::Real) => format!("f64::from_bits({:#x}u64)", r.to_bits()),
-                    (Const::Str(t), Rt::Str) => format!("{t:?}.as_bytes().to_vec()"),
-                    (c, r) => return unsup(format!("parameter value {c:?} for {r:?}")),
-                },
+                VarKind::Param { value } => param_init(ty, var.ty, value)?,
                 VarKind::Net { resolution, .. } if ty.bits_info(var.ty).is_some() => {
                     let bi = ty
                         .bits_info(var.ty)
@@ -411,14 +404,7 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
         for (vid, var) in pk.vars.iter_enumerated() {
             let (sty, sdef) = storage(ty, var.ty)?;
             let init = match &var.kind {
-                VarKind::Param { value } => match (value, rt(ty, var.ty)?) {
-                    (Const::Bits(b), Rt::Bits { w, four, .. }) => {
-                        format!("ops::fit({}, {w}, {four})", bits_expr(b))
-                    }
-                    (Const::Real(r), Rt::Real) => format!("f64::from_bits({:#x}u64)", r.to_bits()),
-                    (Const::Str(t), Rt::Str) => format!("{t:?}.as_bytes().to_vec()"),
-                    (c, r) => return unsup(format!("parameter value {c:?} for {r:?}")),
-                },
+                VarKind::Param { value } => param_init(ty, var.ty, value)?,
                 _ => sdef,
             };
             let f = format!("pk{}v{}", pid.index(), vid.index());
@@ -797,6 +783,7 @@ fn emit_init<'a>(
         return unsup("variable initialiser that suspends");
     }
     let r = rt(ty, j.ty)?;
+    let stored_val = crate::ty::is_val(ty, j.ty);
     if r == Rt::Void {
         return unsup("void variable");
     }
@@ -827,6 +814,13 @@ fn emit_init<'a>(
                 "    {{ let v = {name}(w, k); w.{field} = ops::fit(v, {w}, {four}); }}"
             );
         }
+        Rt::Dyn if !stored_val => {
+            // An unpacked array is stored as a `Vec`: fill it from the initialiser's `Value`.
+            let _ = writeln!(
+                init_calls,
+                "    {{ let v = {name}(w, k); dynv::SetVal::set_val(&mut w.{field}, &{dyn_c}); }}"
+            );
+        }
         Rt::Dyn => {
             let _ = writeln!(
                 init_calls,
@@ -838,4 +832,27 @@ fn emit_init<'a>(
         }
     }
     Ok(())
+}
+
+/// Storage initialiser of a parameter of type `t` (`carc-interp` `from_const` + `coerce`): a
+/// bit-vector, real or string directly, an unpacked array as the `Vec` its storage is, and any
+/// other aggregate (struct, queue, ...) as the `Value` of the constant.
+fn param_init(ty: &carc_ir::TypeTable, t: carc_ir::TypeId, c: &Const) -> Res<String> {
+    use carc_ir::Type;
+    Ok(match (c, rt(ty, t)?) {
+        (Const::Bits(b), Rt::Bits { w, four, .. }) => {
+            format!("ops::fit({}, {w}, {four})", bits_expr(b))
+        }
+        (Const::Real(r), Rt::Real) => format!("f64::from_bits({:#x}u64)", r.to_bits()),
+        (Const::Str(s), Rt::Str) => format!("{s:?}.as_bytes().to_vec()"),
+        (Const::Aggregate(v), Rt::Dyn) if matches!(ty.get(t), Type::Unpacked { .. }) => {
+            let Type::Unpacked { elem, .. } = ty.get(t) else {
+                unreachable!()
+            };
+            let items: Res<Vec<String>> = v.iter().map(|e| param_init(ty, *elem, e)).collect();
+            format!("vec![{}]", items?.join(", "))
+        }
+        (c, Rt::Dyn) if crate::ty::is_val(ty, t) => crate::body::const_val(c),
+        (c, r) => return unsup(format!("parameter value {c:?} for {r:?}")),
+    })
 }

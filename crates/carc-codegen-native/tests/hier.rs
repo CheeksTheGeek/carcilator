@@ -2,6 +2,7 @@
 //! Hierarchies on the event kernel (no static schedule): native output equals the interpreter's.
 mod common;
 use common::*;
+use std::fmt::Write as _;
 use std::path::PathBuf;
 
 fn elaborate_src(name: &str, src: &str) -> carc_ir::Design {
@@ -138,4 +139,162 @@ module top;
 endmodule
 "#,
     );
+}
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+}
+
+const WIDTHS: [u32; 7] = [1, 3, 8, 13, 32, 33, 70];
+
+fn expr(r: &mut Rng, sigs: &[(String, u32)], w: u32, depth: u32) -> String {
+    let leaf = |r: &mut Rng| {
+        if r.below(5) == 0 {
+            format!("{w}'d{}", r.next() % 1000)
+        } else {
+            let (n, _) = &sigs[r.below(sigs.len())];
+            format!("{w}'({n})")
+        }
+    };
+    if depth == 0 {
+        return leaf(r);
+    }
+    let a = expr(r, sigs, w, depth - 1);
+    let b = expr(r, sigs, w, depth - 1);
+    match r.below(10) {
+        0 => format!("({a} + {b})"),
+        1 => format!("({a} - {b})"),
+        2 => format!("({a} * {b})"),
+        3 => format!("({a} & {b})"),
+        4 => format!("({a} | {b})"),
+        5 => format!("({a} ^ {b})"),
+        6 => format!("(~{a})"),
+        7 => format!("({a} << {})", r.below(5)),
+        8 => format!("(({a} < {b}) ? {b} : {a})"),
+        _ => leaf(r),
+    }
+}
+
+/// A random module `m<k>` with a parameter, its own processes (clocked, combinational, initial,
+/// final), a task, a nested child, and ports.
+fn module_text(r: &mut Rng, k: usize, child: Option<(usize, u32, u32)>, out: &mut String) -> (u32, u32) {
+    let iw = WIDTHS[r.below(WIDTHS.len())];
+    let ow = WIDTHS[r.below(WIDTHS.len())];
+    let mut sigs: Vec<(String, u32)> = vec![("a".into(), iw), ("b".into(), ow)];
+    let mut body = String::new();
+    let _ = writeln!(body, "  localparam int P = {};", 1 + r.below(9));
+    let nreg = 1 + r.below(3);
+    for i in 0..nreg {
+        let rw = WIDTHS[r.below(WIDTHS.len())];
+        let _ = writeln!(body, "  logic [{}:0] r{i} = {rw}'d{};", rw - 1, i + 1);
+        sigs.push((format!("r{i}"), rw));
+    }
+    let ncomb = r.below(3);
+    let mut combs = vec![];
+    for i in 0..ncomb {
+        let cw = WIDTHS[r.below(WIDTHS.len())];
+        let _ = writeln!(body, "  logic [{}:0] c{i};", cw - 1);
+        combs.push((format!("c{i}"), cw, sigs.clone()));
+        sigs.push((format!("c{i}"), cw));
+    }
+    for (n, cw, vis) in &combs {
+        let e = expr(r, vis, *cw, 2);
+        if r.below(2) == 0 {
+            let _ = writeln!(body, "  always @* {n} = {e} + {cw}'(P);");
+        } else {
+            let _ = writeln!(body, "  assign {n} = {e};");
+        }
+    }
+    if let Some((c, cow, ciw)) = child {
+        let _ = writeln!(body, "  logic [{}:0] cy;", cow - 1);
+        let ce = expr(r, &sigs, ciw, 1);
+        let _ = writeln!(
+            body,
+            "  m{c} #(.Q({})) u(.clk(clk), .a({ce}), .b({cow}'({})), .y(cy));",
+            r.below(5),
+            sigs[r.below(sigs.len())].0
+        );
+        sigs.push(("cy".into(), cow));
+    }
+    for i in 0..nreg {
+        let rw = sigs.iter().find(|(n, _)| *n == format!("r{i}")).unwrap().1;
+        let e = expr(r, &sigs, rw, 2);
+        match r.below(3) {
+            0 => {
+                let c = expr(r, &sigs, 1, 1);
+                let _ = writeln!(body, "  always @(posedge clk) if ({c}) r{i} <= {e};");
+            }
+            1 => {
+                let _ = writeln!(body, "  always @(posedge clk) r{i} = {e};");
+            }
+            _ => {
+                let _ = writeln!(body, "  always @(posedge clk) r{i} <= {e};");
+            }
+        }
+    }
+    let _ = writeln!(body, "  initial $display(\"init %m P=%0d Q=%0d\", P, Q);");
+    let _ = writeln!(body, "  final $display(\"fin %m %h\", r0);");
+    let ye = expr(r, &sigs, ow, 2);
+    let _ = writeln!(body, "  assign y = {ye};");
+    let _ = writeln!(
+        out,
+        "module m{k} #(parameter int Q = 0) (input logic clk, input logic [{}:0] a, input logic [{}:0] b, output logic [{}:0] y);\n{body}endmodule",
+        iw - 1,
+        ow - 1,
+        ow - 1
+    );
+    (ow, iw)
+}
+
+fn random_hier(seed: u64) -> String {
+    let mut r = Rng(seed.wrapping_mul(0x9E3779B97F4A7C15) | 1);
+    let mut src = String::new();
+    let depth = 1 + r.below(3);
+    let mut prev = None;
+    let mut ws = (1, 1);
+    for k in 0..depth {
+        ws = module_text(&mut r, k, prev, &mut src);
+        prev = Some((k, ws.0, ws.1));
+    }
+    let (ow, iw) = ws;
+    let top_m = depth - 1;
+    let _ = write!(
+        src,
+        "module top;\n  logic clk = 0;\n  logic [63:0] x = 64'h1234;\n  logic [{}:0] y0, y1;\n  m{top_m} #(.Q(1)) i0(.clk(clk), .a({iw}'(x)), .b({ow}'(x >> {})), .y(y0));\n  m{top_m} #(.Q(2)) i1(.clk(clk), .a({iw}'(y0)), .b({ow}'(x >> 3)), .y(y1));\n  initial begin\n    repeat (10) begin\n      #1 clk = 1; #1 clk = 0;\n      x = x * 64'd6364136223846793005 + 64'd1442695040888963407;\n      $display(\"%h %h %h\", y0, y1, i0.r0);\n    end\n    $finish;\n  end\nendmodule\n",
+        ow - 1,
+        r.below(7)
+    );
+    src
+}
+
+#[test]
+fn random_hierarchies_native_equals_interp() {
+    let n: u64 = std::env::var("CARC_HIER_RANDOM")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(20);
+    let base: u64 = std::env::var("CARC_HIER_SEED")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    let mut on_kernel = 0;
+    for seed in base..base + n {
+        let d = elaborate_src(&format!("rh{seed}"), &random_hier(seed));
+        let want = interp(&d);
+        let got = run_generated(&d, &format!("rh{seed}"));
+        assert_eq!(want, got, "seed {seed}: native differs from the interpreter");
+        if last_static_units() == 0 {
+            on_kernel += 1;
+        }
+    }
+    eprintln!("{n} random hierarchies checked, {on_kernel} on the event-kernel path");
 }

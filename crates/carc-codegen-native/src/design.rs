@@ -114,6 +114,21 @@ fn collect_rw(
 const LAZY_RETRY: &str = "lazy port copies need the plain emitter";
 
 pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<Emitted> {
+    match emit_planned(design, testbench, lay) {
+        // The hierarchy emitter also handles one instance (classes, packages): whatever the
+        // static partition or the single-instance kernel emitter could not take runs there.
+        Err(GenError::Unsupported(m)) if design.tops.len() == 1 && !m.contains("(hier: ") => {
+            match crate::hier::emit(design, testbench, lay) {
+                Ok(em) => Ok(em),
+                Err(GenError::Unsupported(h)) => unsup(format!("{m} (hier: {h})")),
+                Err(other) => Err(other),
+            }
+        }
+        other => other,
+    }
+}
+
+fn emit_planned(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<Emitted> {
     if design.tops.len() != 1 {
         return unsup("more than one top");
     }
@@ -130,26 +145,14 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
     };
     match planned {
         Ok(Some(p)) => emit_with(design, Some(p), testbench, lay),
-        Ok(None) if design.insts.len() == 1 => match emit_with(design, None, testbench, lay) {
-            Err(GenError::Unsupported(m)) => match crate::hier::emit(design, testbench, lay) {
-                Ok(em) => Ok(em),
-                Err(GenError::Unsupported(h)) => unsup(format!("{m} (hier: {h})")),
-                Err(other) => Err(other),
-            },
-            other => other,
-        },
+        Ok(None) if design.insts.len() == 1 => emit_with(design, None, testbench, lay),
         Err(e) if design.insts.len() == 1 => match emit_with(design, None, testbench, lay) {
             Ok(mut em) => {
                 em.static_why = Some(e.to_string());
                 Ok(em)
             }
             // Keep the planner's reason: it is the one that explains the fallback.
-            // The hierarchy emitter also handles one instance (classes, packages).
-            Err(GenError::Unsupported(m)) => match crate::hier::emit(design, testbench, lay) {
-                Ok(em) => Ok(em),
-                Err(GenError::Unsupported(h)) => unsup(format!("{e} (kernel: {m}) (hier: {h})")),
-                Err(other) => Err(other),
-            },
+            Err(GenError::Unsupported(m)) => unsup(format!("{e} (kernel: {m})")),
             Err(other) => Err(other),
         },
         // More than one instance and no static schedule: everything runs on the event kernel.

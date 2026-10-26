@@ -142,7 +142,21 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
         },
         // A hierarchy the per-Definition plan cannot take is inlined into one instance.
         other => match carc_schedule::flatten::flatten(design) {
-            Ok(f) => emit(&f.design, testbench, lay),
+            // The flat design runs on the static schedule, or is small enough that one serial
+            // crate builds quickly; a big flat kernel design (one Definition: one crate, serial
+            // rustc) is worse than the per-Definition emission, which groups crates.
+            Ok(f) => match emit(&f.design, testbench, lay) {
+                Ok(em) if em.static_units > 0 || em.main_rs.len() <= FLAT_KERNEL_MAX_SRC => {
+                    Ok(em)
+                }
+                flat => match other {
+                    Ok(_) => unsup(format!(
+                        "hierarchy without a static schedule ({})",
+                        flat.err().map_or("flat design too large".into(), |e| e.to_string())
+                    )),
+                    Err(e) => Err(e),
+                },
+            },
             Err(why) => match other {
                 Ok(_) => unsup(format!("hierarchy without a static schedule ({why})")),
                 Err(e) => Err(e),
@@ -150,6 +164,9 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
         },
     }
 }
+
+/// Largest generated source (bytes) of a flattened design that the event kernel runs.
+const FLAT_KERNEL_MAX_SRC: usize = 4 << 20;
 
 fn emit_with(
     design: &Design,

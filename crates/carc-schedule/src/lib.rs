@@ -136,6 +136,7 @@
 #![forbid(unsafe_code)]
 
 mod build;
+pub mod flatten;
 mod model;
 pub use model::*;
 

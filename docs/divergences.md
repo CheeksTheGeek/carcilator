@@ -303,5 +303,15 @@ before initials and before clocked logic samples them (`noalias_ports`, `concat_
 | Packages and class statics | `__Vpkg`/static members | World fields `pk<p>v<v>` and `cs<c>_<i>`, initialised in the interpreter's order (packages, instance variables, class statics) | same order as `init_vars`/`init_class_statics` |
 | Null handle dereference | undefined (segfault or `%Error`) | `k.fail("null object dereference")` then the calling function returns, like the interpreter's `Err` | the interpreter is the oracle |
 | `%p` and other composite format arguments | prints the aggregate | `<complex>` (the interpreter's text) | oracle behaviour |
+| `wait (cond)` in a hierarchy process (V3Timing `AstWait`) | `while (!cond) @(deps)` over the cond's read set | a Value-mode function `wc<tag><n>` plus `Change` subscriptions on the cond's read terms; the process parks in a `WAIT_TERM` pseudo-state that re-runs only the terminator, as `sched.rs` "stay on this terminator" does | without it the ops before the wait (e.g. a `$display`) ran again on every wake |
+| Non-bit nets and ports in a hierarchy | typed members | plain cells; change notification compares the whole `Value` | same as the interpreter's notify for non-bit values |
+| Aggregate parameters, unpacked-array initialisers | constants folded | `hier.rs` `param_init()` builds them with `dynv::SetVal::set_val` | one setter shared with the dynamic containers |
+| More than one top | `--top-module` or several `$root` instances | every top is a hierarchy root, spawned in declaration order; zero tops is still rejected | mirrors the interpreter |
+| File I/O (`$fopen` family, `$fdisplay`, `$sformatf`, `$timeformat`) | `VlFileIO` over C stdio | `native/fileio.rs` (`Kernel::files`); fd 1 and 2 print, other fds write to files, `$fopen` default mode is `w` | same routing as `carc-interp` `emit()` |
+| String methods and `Op::Str` | `VlString` | ported from the interpreter (`native/strops.rs`) | oracle equality |
+| Concatenation assignment targets | split by V3Width | stored most-significant first with the interpreter's truncation | oracle equality |
+| `$finish` inside an initialiser | halts at once | the function returns the placeholder after the kernel's finish request, never observed | the interpreter ends the initialiser with no value |
+| Package-variable event waits | n/a | not notified (same as the interpreter) | oracle behaviour |
+| `with`-clause array methods | supported | Unsupported (hybrid fallback) | not ported yet |
 | Remaining unsupported shapes | n/a | listed and ranked in `docs/native-gaps.tsv`; those designs fall back to the hybrid generator in `rust_run.rs` | see the lane report |
 | Compile time | n/a | `t_clang_constructor_limit` makes rustc run for more than 26 minutes at 13.7 GB (one huge generated function); killed by hand in the baseline regress | generated functions are not split |

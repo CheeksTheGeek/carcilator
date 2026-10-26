@@ -4369,7 +4369,7 @@ t_varref_scope_in_interface	lint_accept	fail	false-reject
 t_verilated_all_newest	semantic_sim	pass	FE
 t_verilated_debug	semantic_sim	fail	false-reject
 t_verilated_finish_pending	semantic_sim	pass	FE
-t_verilated_header	semantic_sim	fail	false-reject
+t_verilated_header	semantic_sim	pass	FE
 t_verilated_user_hooks	semantic_sim	pass	FE
 t_virtual_interface_delayed	semantic_sim	skip	norun
 t_virtual_interface_gen_for_ref	semantic_sim	pass	FE

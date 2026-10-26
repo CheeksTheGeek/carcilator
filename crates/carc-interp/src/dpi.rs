@@ -153,6 +153,10 @@ pub fn to_dpi(types: &TypeTable, ty: TypeId, v: &Value) -> Result<DpiArg, String
 /// `bit [31:0]` are one CIR type; `logic` may be two-state in the CIR). [`DpiC::Other`] and
 /// [`DpiC::Void`] defer to the CIR type.
 pub fn to_dpi_c(types: &TypeTable, ty: TypeId, class: DpiC, v: &Value) -> Result<DpiArg, String> {
+    // The elaborator lowers `shortreal` to the `real` CIR type; only the declared class says float.
+    if let (Type::Real(_), DpiC::ShortReal, Value::Real(r)) = (types.get(ty), class, v) {
+        return Ok(DpiArg::ShortReal(*r as f32));
+    }
     let (Type::Bits { .. }, Value::Bits(b)) = (types.get(ty), v) else {
         return to_dpi(types, ty, v);
     };

@@ -21,7 +21,11 @@ use carc_ir::{ArgDir, Design, DpiC, Idx as _, ImportId, Type};
 use std::fmt::Write as _;
 
 fn mask_lit(w: u32) -> String {
-    let m = if w >= 128 { u128::MAX } else { (1u128 << w) - 1 };
+    let m = if w >= 128 {
+        u128::MAX
+    } else {
+        (1u128 << w) - 1
+    };
     lit(m, w)
 }
 
@@ -67,7 +71,11 @@ fn from_c_int(x: &str, w: u32) -> String {
     if w >= 64 {
         format!("({e} as {})", ty(w))
     } else {
-        format!("(({e} & {}) as {})", mask_lit(w).replace(&format!("u{}", tbits(w)), "u64"), ty(w))
+        format!(
+            "(({e} & {}) as {})",
+            mask_lit(w).replace(&format!("u{}", tbits(w)), "u64"),
+            ty(w)
+        )
     }
 }
 
@@ -90,11 +98,16 @@ fn from_words(c: &str, w: u32) -> String {
 }
 
 /// The function `dpis<id>` for a non-`context` import; `rust` selects the Rust DPI module.
-pub(crate) fn fast_wrapper(d: &Design, id: usize, rust: bool) -> Res<String> {
+pub(crate) fn fast_wrapper(d: &Design, id: usize, rust: bool, top: usize) -> Res<String> {
     let imp = &d.imports[ImportId::new(id)];
     let name = imp.name.as_str();
     let n = &d.types;
-    let mut params = String::new();
+    let mut params = if imp.context {
+        // The top state (the callee's exports run on it), and the call site for `dpiContext`.
+        format!("s: &mut D{top}, file: &'static std::ffi::CStr, line: i32")
+    } else {
+        String::new()
+    };
     let mut pre = String::new();
     let mut post = String::new();
     let mut call: Vec<String> = Vec::new();
@@ -114,7 +127,11 @@ pub(crate) fn fast_wrapper(d: &Design, id: usize, rust: bool) -> Res<String> {
             let _ = write!(params, ", a{k}: &mut {cty}");
         }
         let cur = format!("a{k}");
-        let src = if input { cur.clone() } else { format!("(*a{k})") };
+        let src = if input {
+            cur.clone()
+        } else {
+            format!("(*a{k})")
+        };
         match c {
             DpiC::Int { bits, unsigned } => {
                 let ct = it(bits, unsigned);
@@ -213,11 +230,27 @@ pub(crate) fn fast_wrapper(d: &Design, id: usize, rust: bool) -> Res<String> {
         };
         (ty(w).to_string(), conv)
     };
-    let args = call.join(", ");
+    let mut cargs = call.clone();
     let callexpr = if rust {
-        format!("crate::dpi_user::{name}({args})")
+        if imp.context {
+            cargs.insert(0, "&mut cx".to_string());
+            pre.push_str("let _ = (file, line); ");
+            let _ = write!(
+                pre,
+                "let mut cx = DpiCx {{ w: std::ptr::null_mut(), k: std::ptr::null_mut(), sp: (&raw mut *s).cast::<u8>(), _p: std::marker::PhantomData }}; "
+            );
+        }
+        format!("crate::dpi_user::{name}({})", cargs.join(", "))
+    } else if imp.context {
+        // The callee may call an export: leave the top state where the export entry points find
+        // it (`export_c`), and publish the scope and call site (`Verilated::dpiContext`). Nothing
+        // touches `s` until the callee returns.
+        format!(
+            "{{ let saved = DPI_SPTR.replace((&raw mut *s).cast::<u8>()); let r = carcilator_dpi::scope::with_dpi_context(DPI_SCOPE.get() as carcilator_dpi::svScope, file, line, || unsafe {{ dpi_c::{name}({}) }}); DPI_SPTR.set(saved); r }}",
+            cargs.join(", ")
+        )
     } else {
-        format!("unsafe {{ dpi_c::{name}({args}) }}")
+        format!("unsafe {{ dpi_c::{name}({}) }}", cargs.join(", "))
     };
     let mut s = String::new();
     let _ = writeln!(
@@ -236,4 +269,155 @@ pub(crate) fn fast_wrapper(d: &Design, id: usize, rust: bool) -> Res<String> {
     }
     s.push_str("}\n\n");
     Ok(s)
+}
+
+/// Thread-local the C export entry points read when a `context` import was called from static
+/// code (`DPI_PTRS` is the same for the kernel's wrappers).
+pub(crate) const SPTR_DECL: &str = "thread_local! {\n    /// The top state a static `context` import wrapper is running for.\n    static DPI_SPTR: std::cell::Cell<*mut u8> = const { std::cell::Cell::new(std::ptr::null_mut()) };\n}\n\n";
+
+/// Native-typed pieces of one export argument/result for a static entry: shared by the C entry
+/// point (`rust == false`, the `svdpi.h` types) and the `DpiCx` method (`rust == true`).
+fn entry(d: &Design, j: usize, top: usize, rust: bool) -> Option<String> {
+    let e = &d.exports[j];
+    let n = &d.types;
+    let def = &d.defs[d.insts[d.tops[0]].def];
+    let func = &def.funcs[e.func];
+    let fb = &def.bodies[func.body];
+    let mut pre = String::new();
+    let mut post = String::new();
+    let mut call = vec!["s".to_string()];
+    for (k, &p) in fb.params.iter().enumerate() {
+        let local = &fb.locals[p];
+        let dir = e
+            .dirs
+            .get(k)
+            .copied()
+            .or(local.dir)
+            .unwrap_or(ArgDir::Input);
+        let input = matches!(dir, ArgDir::Input);
+        let inout = matches!(dir, ArgDir::Inout);
+        let w = n.bits_info(local.ty)?.width;
+        let c = class_of(n, local.ty, e.arg_c.get(k).copied().unwrap_or_default());
+        let cty = ty(w);
+        let nw = w.div_ceil(32).max(1);
+        // The native value from the caller's argument (input and inout).
+        let get = |deref: bool| -> Option<String> {
+            Some(match c {
+                DpiC::Int { .. } if rust => {
+                    let x = if deref {
+                        format!("(*a{k})")
+                    } else {
+                        format!("a{k}")
+                    };
+                    from_c_int(&x, w)
+                }
+                DpiC::Int { .. } => {
+                    let x = if deref {
+                        format!("(unsafe {{ *a{k} }})")
+                    } else {
+                        format!("a{k}")
+                    };
+                    from_c_int(&x, w)
+                }
+                DpiC::Bit if rust => {
+                    let x = if deref {
+                        format!("(*a{k})")
+                    } else {
+                        format!("a{k}")
+                    };
+                    format!("(u8::from({x}) as {cty})")
+                }
+                DpiC::Bit => {
+                    let x = if deref {
+                        format!("(unsafe {{ *a{k} }})")
+                    } else {
+                        format!("a{k}")
+                    };
+                    format!("(({x} & 1) as {cty})")
+                }
+                DpiC::BitVec if rust => {
+                    let x = if deref {
+                        format!("(&*a{k})")
+                    } else {
+                        format!("a{k}")
+                    };
+                    format!("(ub({x}) as {cty})")
+                }
+                DpiC::BitVec => {
+                    format!(
+                        "{{ let sl = unsafe {{ std::slice::from_raw_parts(a{k}, {nw}) }}; {} }}",
+                        from_words("sl", w)
+                    )
+                }
+                _ => return None,
+            })
+        };
+        if input {
+            call.push(get(false)?);
+        } else {
+            let init = if inout { get(true)? } else { format!("0{cty}") };
+            let _ = write!(pre, "let mut t{k}: {cty} = {init}; ");
+            call.push(format!("&mut t{k}"));
+            let back = match c {
+                DpiC::Int { bits, unsigned } if rust => {
+                    format!("*a{k} = {};", to_c_int(&format!("t{k}"), w, bits, unsigned))
+                }
+                DpiC::Int { bits, unsigned } => format!(
+                    "unsafe {{ *a{k} = {} }};",
+                    to_c_int(&format!("t{k}"), w, bits, unsigned)
+                ),
+                DpiC::Bit if rust => format!("*a{k} = (t{k} & 1) != 0;"),
+                DpiC::Bit => format!("unsafe {{ *a{k} = (t{k} & 1) as u8 }};"),
+                DpiC::BitVec if rust => format!("*a{k} = bv({w}, t{k} as u128);"),
+                DpiC::BitVec => format!(
+                    "{{ let ws = {}; unsafe {{ std::ptr::copy_nonoverlapping(ws.as_ptr(), a{k}, {nw}) }}; }}",
+                    words(&format!("t{k}"), w)
+                ),
+                _ => return None,
+            };
+            let _ = write!(post, "{back} ");
+        }
+    }
+    let fi = e.func.index();
+    let name = format!("f{top}_{fi}");
+    let callx = format!("{name}({})", call.join(", "));
+    let void = matches!(n.get(func.ret), Type::Void);
+    let ret = if void {
+        "return;".to_string()
+    } else {
+        let w = n.bits_info(func.ret)?.width;
+        let rc = class_of(n, func.ret, e.ret_c);
+        let conv = match rc {
+            DpiC::Int { bits, unsigned } => to_c_int("r", w, bits, unsigned),
+            DpiC::Bit if rust => "(r & 1) != 0".to_string(),
+            DpiC::Bit => "((r & 1) as u8)".to_string(),
+            _ => return None,
+        };
+        format!("return {conv};")
+    };
+    Some(format!("{pre}let r = {callx}; let _ = r; {post}{ret}"))
+}
+
+/// The statements a C export entry point runs when a static `context` import is in progress
+/// (it returns from the entry). Empty if the export has no static form.
+pub(crate) fn export_c(d: &Design, j: usize, top: usize) -> String {
+    let body = entry(d, j, top, false).unwrap_or_else(|| {
+        "eprintln!(\"%Error: DPI export has no static form\"); std::process::abort();".to_string()
+    });
+    {
+        format!(
+            "let sp = DPI_SPTR.get();\n    if !sp.is_null() {{\n        // SAFETY: `DPI_SPTR` was set by the static import wrapper that is running; it does not\n        // touch the state while the callee runs.\n        let s = unsafe {{ &mut *sp.cast::<D{top}>() }};\n        {body}\n    }}\n    "
+        )
+    }
+}
+
+/// As [`export_c`] for a `DpiCx` method.
+pub(crate) fn export_rust(d: &Design, j: usize, top: usize) -> String {
+    let body = entry(d, j, top, true)
+        .unwrap_or_else(|| "panic!(\"DPI export has no static form\");".to_string());
+    {
+        format!(
+            "if !self.sp.is_null() {{\n            // SAFETY: set by the static import wrapper that is running.\n            let s = unsafe {{ &mut *self.sp.cast::<D{top}>() }};\n            {body}\n        }}\n        "
+        )
+    }
 }

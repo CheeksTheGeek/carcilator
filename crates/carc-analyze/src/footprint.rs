@@ -249,6 +249,88 @@ pub fn dpi_static_ok(types: &TypeTable, imp: &DpiImport) -> bool {
     args_ok && ret_ok
 }
 
+/// Does every non-input local of a static function get assigned (whole) in the entry block before
+/// any read of it? Then keeping its value between calls is unobservable. Output parameters count
+/// as read (they are copied out). Reads through call arguments are treated as reads.
+pub fn static_locals_fresh(body: &Body) -> bool {
+    let local_of = |p: &Place| match p.root() {
+        Some(Place::Local(l)) => Some(*l),
+        _ => None,
+    };
+    let entry = &body.blocks[body.entry];
+    let mut inited = std::collections::HashSet::new();
+    for v in &entry.ops {
+        match &body.values[*v].op {
+            Op::Write {
+                place: Place::Local(l),
+                kind: WriteKind::Blocking,
+                ..
+            } => {
+                inited.insert(*l);
+            }
+            Op::Read(p) => {
+                if let Some(l) = local_of(p)
+                    && !inited.contains(&l)
+                    && body.locals[l].dir.is_none()
+                {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    for (id, l) in body.locals.iter_enumerated() {
+        let is_param = body.params.contains(&id);
+        match l.dir {
+            Some(ArgDir::Input | ArgDir::Inout) => continue,
+            Some(_) if !inited.contains(&id) => return false,
+            None if is_param => continue,
+            _ => {}
+        }
+        // a non-parameter local read anywhere must have been initialised up front
+        let read = body.values.iter().any(|vd| match &vd.op {
+            Op::Read(p) => local_of(p) == Some(id),
+            Op::Call { args, .. } | Op::DpiCall { args, .. } => args
+                .iter()
+                .any(|a| matches!(a, Arg::Place(p) if local_of(p) == Some(id))),
+            _ => false,
+        });
+        if read && !inited.contains(&id) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Can the static code carry the exports a `context` import may call? Each must be a function
+/// (not a task) with no `ref` argument, two-state vector arguments and result of at most 128 bits
+/// (the native types), no system call or other effect of its own (static code has no `Context`
+/// to print to), and locals that are fresh at every call.
+pub fn exports_static_ok(env: Env<'_>, keys: &[FKey]) -> bool {
+    keys.iter().all(|k| {
+        let Some((f, body)) = env.func(*k) else {
+            return false;
+        };
+        let bits = |t: TypeId| {
+            env.d
+                .types
+                .bits_info(t)
+                .is_some_and(|i| !i.four_state && (1..=128).contains(&i.width))
+        };
+        f.kind == FuncKind::Function
+            && (matches!(env.d.types.get(f.ret), Type::Void) || bits(f.ret))
+            && body.params.iter().all(|p| {
+                let l = &body.locals[*p];
+                l.dir != Some(ArgDir::Ref) && bits(l.ty)
+            })
+            && !body
+                .values
+                .iter()
+                .any(|v| matches!(v.op, Op::SysCall(..) | Op::DpiCall { .. }))
+            && (f.lifetime != Lifetime::Static || static_locals_fresh(body))
+    })
+}
+
 /// The exports a `context` (or task) import can reach, as functions of the Definition under
 /// analysis, or `None` if some export lives elsewhere. The C side picks the export instance from
 /// the calling scope (`svSetScope` can move it, and a lone instance elsewhere is found flat,
@@ -256,6 +338,11 @@ pub fn dpi_static_ok(types: &TypeTable, imp: &DpiImport) -> bool {
 /// the top instance's Definition when the export has no home) have a footprint known here.
 pub fn import_exports(env: Env<'_>, imp: &DpiImport) -> Option<Vec<FKey>> {
     let top = env.d.tops.first().map(|t| env.d.insts[*t].def);
+    // The native generator has one instance of the top Definition and one DPI scope; a unit of
+    // any other Definition may run in several instances, so the callee's scope is not fixed.
+    if top != Some(env.def) {
+        return None;
+    }
     let mut out = Vec::new();
     for e in &env.d.exports {
         let home = match (e.pkg, e.def) {
@@ -753,13 +840,15 @@ pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footp
                 let imp = env.d.imports.get(*import);
                 let pure = imp.is_some_and(|i| i.pure_fn && !i.context);
                 fp.flags.side_effects |= !pure;
-                // (A `context` import from a static unit: see the next commit; until then it stays on the kernel.)
-                if !imp.is_some_and(|i| dpi_static_ok(&env.d.types, i) && !i.context && !i.is_task) {
+                if !imp.is_some_and(|i| dpi_static_ok(&env.d.types, i) && !i.is_task) {
                     fp.flags.dpi = true;
                 }
                 match imp {
                     Some(i) if i.context || i.is_task => match import_exports(env, i) {
                         Some(keys) => {
+                            if !exports_static_ok(env, &keys) {
+                                fp.flags.dpi = true;
+                            }
                             for k in keys {
                                 fp.calls.push((k, false));
                                 if let Some(s) = sums.map.get(&k) {
@@ -769,6 +858,11 @@ pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footp
                                     bufs.writes_callee.extend_set(&s.writes_b);
                                     bufs.writes_callee.extend_set(&s.writes_n);
                                     fp.flags.merge(s.flags);
+                                    // Static code has no `Context`: an export that prints or
+                                    // finishes (directly or by calls) stays on the kernel.
+                                    if s.flags.side_effects {
+                                        fp.flags.dpi = true;
+                                    }
                                 }
                             }
                         }

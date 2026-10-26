@@ -198,6 +198,9 @@ pub(crate) struct FuncSink {
     pub done: BTreeMap<(usize, usize), FuncOut>,
     /// DPI imports called from static code (each needs its `dpis<i>` wrapper, `dpi_stat.rs`).
     pub dpi: BTreeSet<usize>,
+    /// Exports (indices into `Design::exports`) with a static function, for the entry points of
+    /// `context` imports called from static code.
+    pub exports: BTreeSet<usize>,
     active: BTreeSet<(usize, usize)>,
 }
 
@@ -291,58 +294,7 @@ pub(crate) struct Fast<'a> {
     fsig: Option<FuncSig>,
 }
 
-/// Does every non-input local of a static function get assigned (whole) in the entry block before
-/// any read of it? Then keeping its value between calls is unobservable. Output parameters count
-/// as read (they are copied out). Reads through call arguments are treated as reads.
-fn static_locals_fresh(body: &Body) -> bool {
-    let local_of = |p: &Place| match p.root() {
-        Some(Place::Local(l)) => Some(*l),
-        _ => None,
-    };
-    let entry = &body.blocks[body.entry];
-    let mut inited = std::collections::HashSet::new();
-    for v in &entry.ops {
-        match &body.values[*v].op {
-            Op::Write {
-                place: Place::Local(l),
-                kind: WriteKind::Blocking,
-                ..
-            } => {
-                inited.insert(*l);
-            }
-            Op::Read(p) => {
-                if let Some(l) = local_of(p)
-                    && !inited.contains(&l)
-                    && body.locals[l].dir.is_none()
-                {
-                    return false;
-                }
-            }
-            _ => {}
-        }
-    }
-    for (id, l) in body.locals.iter_enumerated() {
-        let is_param = body.params.contains(&id);
-        match l.dir {
-            Some(ArgDir::Input | ArgDir::Inout) => continue,
-            Some(_) if !inited.contains(&id) => return false,
-            None if is_param => continue,
-            _ => {}
-        }
-        // a non-parameter local read anywhere must have been initialised up front
-        let read = body.values.iter().any(|vd| match &vd.op {
-            Op::Read(p) => local_of(p) == Some(id),
-            Op::Call { args, .. } | Op::DpiCall { args, .. } => args
-                .iter()
-                .any(|a| matches!(a, Arg::Place(p) if local_of(p) == Some(id))),
-            _ => false,
-        });
-        if read && !inited.contains(&id) {
-            return false;
-        }
-    }
-    true
-}
+use carc_analyze::footprint::static_locals_fresh;
 
 /// Does the body call a system task or function?
 pub(crate) fn has_sys(body: &Body) -> bool {
@@ -414,9 +366,12 @@ impl<'a> Fast<'a> {
     fn plan_sink(&mut self, ops: &[ValueId]) {
         // A callee may read a variable after the sunk store: no sinking around calls.
         if self.direct.is_empty()
-            || ops
-                .iter()
-                .any(|v| matches!(self.body.values[*v].op, Op::Call { .. } | Op::DpiCall { .. }))
+            || ops.iter().any(|v| {
+                matches!(
+                    self.body.values[*v].op,
+                    Op::Call { .. } | Op::DpiCall { .. }
+                )
+            })
         {
             return;
         }
@@ -987,30 +942,21 @@ impl<'a> Fast<'a> {
         Ok(())
     }
 
-    /// A call of a function or task of the same Definition. The callee becomes one Rust function
-    /// `f<def>_<func>(s, inputs.., &mut outputs..) -> ret`, generated once per plan; `output` and
-    /// `inout` arguments are copied in before and out after the call, as the interpreter does
-    /// (`carc-interp` `do_call`). Departure from Verilator (V3Task.cpp inlines or makes a C
-    /// function with a frame struct): a static function's locals are not kept between calls, which
-    /// is only unobservable when each is assigned before it is read (checked; else refused).
-    fn emit_call(&mut self, vid: ValueId, vd: &ValueDef, callee: &Callee, args: &[Arg]) -> Res<()> {
-        let Callee::Func(fid) = callee else {
-            return unsup("call target other than a plain function");
-        };
-        let Some(sink) = self.funcs.clone() else {
-            return unsup("op Call in this emitter");
-        };
-        if self.proc.is_some() {
-            return unsup("function call in a dynamic process");
-        }
-        if self.st != "s" {
-            return unsup("function call outside a unit");
-        }
+    /// Generate (once per plan) the static function for SV function `fid` of this Definition and
+    /// merge the native variables it reads and writes into this emitter. Returns its Rust name,
+    /// parameters (local, direction, width) and result width. `nargs` is the call's argument
+    /// count when it must match the parameters (a call from SV; `None` for a DPI export entry).
+    fn ensure_func(
+        &mut self,
+        sink: &Funcs,
+        fid: carc_ir::FuncId,
+        nargs: Option<usize>,
+    ) -> Res<(String, Vec<(usize, ArgDir, u32)>, Option<u32>)> {
         let d = self.d;
         let def = &d.defs[self.def];
-        let func = &def.funcs[*fid];
+        let func = &def.funcs[fid];
         let cbody = &def.bodies[func.body];
-        if cbody.params.len() != args.len() {
+        if nargs.is_some_and(|n| cbody.params.len() != n) {
             return unsup("call with default arguments");
         }
         let key = (self.def.index(), fid.index());
@@ -1055,6 +1001,29 @@ impl<'a> Fast<'a> {
                 .into_iter()
                 .map(|(a, b, c, e, f)| (a, b, c, e, f || self.multi)),
         );
+        Ok((name, params, ret_w))
+    }
+
+    /// A call of a function or task of the same Definition. The callee becomes one Rust function
+    /// `f<def>_<func>(s, inputs.., &mut outputs..) -> ret`, generated once per plan; `output` and
+    /// `inout` arguments are copied in before and out after the call, as the interpreter does
+    /// (`carc-interp` `do_call`). Departure from Verilator (V3Task.cpp inlines or makes a C
+    /// function with a frame struct): a static function's locals are not kept between calls, which
+    /// is only unobservable when each is assigned before it is read (checked; else refused).
+    fn emit_call(&mut self, vid: ValueId, vd: &ValueDef, callee: &Callee, args: &[Arg]) -> Res<()> {
+        let Callee::Func(fid) = callee else {
+            return unsup("call target other than a plain function");
+        };
+        let Some(sink) = self.funcs.clone() else {
+            return unsup("op Call in this emitter");
+        };
+        if self.proc.is_some() {
+            return unsup("function call in a dynamic process");
+        }
+        if self.st != "s" {
+            return unsup("function call outside a unit");
+        }
+        let (name, params, ret_w) = self.ensure_func(&sink, *fid, Some(args.len()))?;
         let mut call_args = Vec::new();
         let mut copy_out = Vec::new();
         for (k, a) in args.iter().enumerate() {
@@ -1117,8 +1086,20 @@ impl<'a> Fast<'a> {
         let Some(imp) = d.imports.get(import) else {
             return unsup("unknown DPI import");
         };
-        if imp.context || imp.is_task {
-            return unsup("context DPI import in the static path");
+        if imp.is_task {
+            return unsup("DPI import task in the static path");
+        }
+        if imp.context {
+            // The callee may call any export (analysis merged all their footprints into this
+            // unit): generate each as a static function here so its reads and writes count as
+            // this unit's, and `dpi_stat` puts the entry points on top of them.
+            if !d.tops.first().is_some_and(|t| d.insts[*t].def == self.def) {
+                return unsup("context DPI import outside the top Definition");
+            }
+            for (j, e) in d.exports.iter().enumerate() {
+                self.ensure_func(&sink, e.func, None)?;
+                sink.borrow_mut().exports.insert(j);
+            }
         }
         if imp.args.len() != args.len() {
             return unsup("DPI call with default arguments");
@@ -1147,6 +1128,14 @@ impl<'a> Fast<'a> {
                 }
                 _ => return unsup("DPI argument kind does not match the direction"),
             }
+        }
+        if imp.context {
+            let (file, line) = (
+                self.d.files.file_name(vd.loc).to_string(),
+                vd.loc.line as i32,
+            );
+            call_args.insert(0, format!("c{file:?}, {line}"));
+            call_args.insert(0, self.st.clone());
         }
         let call = format!("dpis{}({})", import.index(), call_args.join(", "));
         if matches!(d.types.get(imp.ret), Type::Void) {

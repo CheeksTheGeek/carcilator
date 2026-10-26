@@ -447,10 +447,16 @@ fn emit_with(
     let mut st_fields = String::new();
     let mut st_inits = String::new();
     // DPI exports first: they request the SV functions they call.
+    if let Some(p) = &plan {
+        // Imports static units call directly need the declarations / scope set-up too.
+        cx.imports.extend(p.dpi_imports.iter().copied());
+    }
+    let no_st_exports = BTreeSet::new();
     let dpi_exports = if design.exports.is_empty() || cx.imports.is_empty() {
         String::new()
     } else {
-        crate::dpi::exports(design, &mut cx, lay.dpi_rust)?
+        let st = plan.as_ref().map_or(&no_st_exports, |p| &p.dpi_exports);
+        crate::dpi::exports(design, &mut cx, lay.dpi_rust, st)?
     };
     while let Some(fi) = cx.need.pop() {
         let func = &def.funcs[carc_ir::FuncId::new(fi)];
@@ -523,10 +529,6 @@ fn emit_with(
         s,
         "pub struct World {{\n{fields}    pub k: Vec<BitVec>,\n{frame_fields}{st_fields}{sd_field}}}\n\nimpl World {{\n    fn new() -> Self {{\n        World {{\n{inits}            k: vec![\n{consts}            ],\n{frame_inits}{st_inits}{sd_init}        }}\n    }}\n}}\n\n{frames}\n{fn_structs}\n{funcs}"
     );
-    if let Some(p) = &plan {
-        // Imports static units call directly need the declarations / scope set-up too.
-        cx.imports.extend(p.dpi_imports.iter().copied());
-    }
     let uses_dpi = !cx.imports.is_empty();
     // The scope name is the model name `top` and the instance path (the elaborator already put
     // the model name in front when the run named one).
@@ -615,8 +617,20 @@ fn emit_with(
             }
         }
         s.push_str(crate::fast::PRELUDE_TOP);
+        if !lay.dpi_rust
+            && p.dpi_imports
+                .iter()
+                .any(|i| design.imports[carc_ir::ImportId::new(*i)].context)
+        {
+            s.push_str(crate::dpi_stat::SPTR_DECL);
+        }
         for &i in &p.dpi_imports {
-            s.push_str(&crate::dpi_stat::fast_wrapper(design, i, lay.dpi_rust)?);
+            s.push_str(&crate::dpi_stat::fast_wrapper(
+                design,
+                i,
+                lay.dpi_rust,
+                p.top_def,
+            )?);
         }
         s.push_str(&p.code);
     }

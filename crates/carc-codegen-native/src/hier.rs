@@ -245,7 +245,8 @@ fn emit_proc<'a>(
                 let mut terms = String::new();
                 for (c, (f, bits)) in &rw.reads {
                     if *bits {
-                        let _ = writeln!(terms, "terms.push(term_cell({c}, KEdge::Change, &w.{f}));");
+                        let _ =
+                            writeln!(terms, "terms.push(term_cell({c}, KEdge::Change, &w.{f}));");
                     } else {
                         let _ = writeln!(
                             terms,

@@ -539,3 +539,41 @@ endmodule
     assert!(want.1.contains("a is 3 at 10"), "{want:?}");
     assert_eq!(want, run_generated(&d, "waitc"));
 }
+
+#[test]
+fn unpacked_array_port_and_aggregate_parameter() {
+    let src = r#"
+module sub #(parameter int P[3] = '{1, 2, 3}) (input logic [3:0] a [2], output logic [3:0] y [2]);
+  assign y[0] = a[1] + P[0];
+  assign y[1] = a[0] + P[2];
+endmodule
+module top;
+  logic [3:0] x [2];
+  logic [3:0] z [2];
+  sub #(.P('{4, 5, 6})) u (.a(x), .y(z));
+  initial begin
+    x[0] = 4'd1; x[1] = 4'd7;
+    #1 $display("%0d %0d", z[0], z[1]);
+    x[0] = 4'd2;
+    #1 $display("%0d %0d", z[0], z[1]);
+  end
+endmodule
+"#;
+    let d = elaborate_src("arrport", src);
+    let want = interp(&d);
+    assert!(want.1.contains("11 7"), "{want:?}");
+    assert_eq!(want, run_generated(&d, "arrport"));
+}
+
+#[test]
+fn two_tops() {
+    let src = r#"
+module t1; initial #2 $display("t1 %m"); endmodule
+module t2; initial #1 $display("t2 %m"); endmodule
+"#;
+    let d = elaborate_src("twotops", src);
+    assert_eq!(d.tops.len(), 2);
+    let want = interp(&d);
+    assert!(want.1.contains("t2 t2"), "{want:?}");
+    assert_eq!(want, run_generated(&d, "twotops"));
+}

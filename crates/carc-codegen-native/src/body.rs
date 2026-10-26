@@ -583,7 +583,10 @@ impl<'a, 'b> Em<'a, 'b> {
     fn resolve(&mut self, p: &Place) -> Res<PRes> {
         let types = self.types();
         if self.cx.hier.is_none()
-            && matches!(p, Place::Pkg(..) | Place::ClassStatic(..) | Place::ClassField(..))
+            && matches!(
+                p,
+                Place::Pkg(..) | Place::ClassStatic(..) | Place::ClassField(..)
+            )
         {
             return unsup("package or class place in a single-instance design");
         }
@@ -1344,7 +1347,8 @@ impl<'a, 'b> Em<'a, 'b> {
             _ => (32, false),
         };
         let num = |x: String| format!("ops::fit(BitVec::from_i64({}, {x}), {w}, {four})", w.max(1));
-        let flag = |x: String| format!("ops::fit(BitVec::from_u64(1, u64::from({x})), {w}, {four})");
+        let flag =
+            |x: String| format!("ops::fit(BitVec::from_u64(1, u64::from({x})), {w}, {four})");
         Ok(match op {
             S::Len => num(format!("({}).len() as i64", sarg(0)?)),
             S::Concat => {
@@ -1703,12 +1707,7 @@ impl<'a, 'b> Em<'a, 'b> {
     /// `{a, b} = v`: the value is split with the first part most significant
     /// (`carc-interp` `exec_write`). A part whose address cannot be resolved takes no bits and
     /// does not shift the others, like the interpreter.
-    fn emit_concat_store(
-        &mut self,
-        parts: &[Place],
-        valexpr: &str,
-        kind: WriteKind,
-    ) -> Res<()> {
+    fn emit_concat_store(&mut self, parts: &[Place], valexpr: &str, kind: WriteKind) -> Res<()> {
         let n = self.next_label();
         let mut info = Vec::new();
         for p in parts {
@@ -2205,7 +2204,10 @@ impl<'a, 'b> Em<'a, 'b> {
             }
             SysFn::SFormatF { fmt } => {
                 let a = self.fmt_args(&vals)?;
-                let e = format!("render(&k.ctx, {}, &{a}, {unit}, \"\", {scope})", rust_str(fmt));
+                let e = format!(
+                    "render(&k.ctx, {}, &{a}, {unit}, \"\", {scope})",
+                    rust_str(fmt)
+                );
                 self.assign(vid, &e);
             }
             SysFn::Fopen => {
@@ -2214,24 +2216,41 @@ impl<'a, 'b> Em<'a, 'b> {
                 };
                 let name = self.str_bytes(*name)?;
                 let mode = match vals.get(1) {
-                    Some(m) => format!("String::from_utf8_lossy(&{}).into_owned()", self.str_bytes(*m)?),
+                    Some(m) => format!(
+                        "String::from_utf8_lossy(&{}).into_owned()",
+                        self.str_bytes(*m)?
+                    ),
                     None => "String::from(\"w\")".to_string(),
                 };
                 let e = format!(
                     "ops::fit(BitVec::from_u64({w}, u64::from(k.files.open(&String::from_utf8_lossy(&{name}), &{mode}))), {w}, {four})",
                     w = out_w.max(1),
-                    four = self.rtv(vd.ty).is_ok_and(|r| matches!(r, Rt::Bits { four: true, .. })),
+                    four = self
+                        .rtv(vd.ty)
+                        .is_ok_and(|r| matches!(r, Rt::Bits { four: true, .. })),
                 );
                 self.assign(vid, &e);
             }
             SysFn::Fclose | SysFn::Fflush => {
                 if let Some(fd) = vals.first() {
-                    let m = if matches!(f, SysFn::Fclose) { "close" } else { "fflush" };
+                    let m = if matches!(f, SysFn::Fclose) {
+                        "close"
+                    } else {
+                        "fflush"
+                    };
                     let a = self.vn(*fd);
-                    let _ = writeln!(self.out, "if let Some(n) = {a}.to_u64() {{ k.files.{m}(n as u32); }}");
+                    let _ = writeln!(
+                        self.out,
+                        "if let Some(n) = {a}.to_u64() {{ k.files.{m}(n as u32); }}"
+                    );
                 }
             }
-            SysFn::Feof | SysFn::Fgetc | SysFn::Ftell | SysFn::Ungetc | SysFn::Fseek | SysFn::Rewind => {
+            SysFn::Feof
+            | SysFn::Fgetc
+            | SysFn::Ftell
+            | SysFn::Ungetc
+            | SysFn::Fseek
+            | SysFn::Rewind => {
                 let ia = |i: usize| {
                     vals.get(i).map_or("0u32".to_string(), |v| {
                         format!("({}.to_u64().unwrap_or(0) as u32)", self.vn(*v))
@@ -2247,13 +2266,15 @@ impl<'a, 'b> Em<'a, 'b> {
                         let off = vals.get(1).map_or("0i64".to_string(), |v| {
                             format!("{}.to_i64(true).unwrap_or(0)", self.vn(*v))
                         });
-                        let org = vals.get(2).map_or("None".to_string(), |v| {
-                            format!("{}.to_u64()", self.vn(*v))
-                        });
+                        let org = vals
+                            .get(2)
+                            .map_or("None".to_string(), |v| format!("{}.to_u64()", self.vn(*v)));
                         format!("k.files.fseek({}, {off}, {org})", ia(0))
                     }
                 };
-                let four = self.rtv(vd.ty).is_ok_and(|r| matches!(r, Rt::Bits { four: true, .. }));
+                let four = self
+                    .rtv(vd.ty)
+                    .is_ok_and(|r| matches!(r, Rt::Bits { four: true, .. }));
                 let w = out_w.max(1);
                 let e = format!("ops::fit(BitVec::from_i64({w}, {x}), {w}, {four})");
                 self.assign(vid, &e);
@@ -2465,7 +2486,12 @@ impl<'a, 'b> Em<'a, 'b> {
     /// `wait (cond)` (`sched.rs`): evaluate the condition body; true continues at `resume`,
     /// otherwise the thread stays on this terminator and subscribes (any change) to every cell the
     /// condition reads, re-evaluating when woken.
-    fn emit_wait_cond(&mut self, cond_body: carc_ir::BodyId, resume: carc_ir::BlockId, mode: Mode) -> Res<()> {
+    fn emit_wait_cond(
+        &mut self,
+        cond_body: carc_ir::BodyId,
+        resume: carc_ir::BlockId,
+        mode: Mode,
+    ) -> Res<()> {
         if mode == Mode::Value {
             return unsup("wait(condition) in an initialiser");
         }

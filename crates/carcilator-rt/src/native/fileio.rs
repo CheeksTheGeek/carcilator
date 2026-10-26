@@ -100,7 +100,11 @@ impl Files {
             _ => None,
         };
         self.eof.remove(&fd);
-        let ok = to.is_some_and(|to| self.files.get_mut(&fd).is_some_and(|fh| fh.seek(to).is_ok()));
+        let ok = to.is_some_and(|to| {
+            self.files
+                .get_mut(&fd)
+                .is_some_and(|fh| fh.seek(to).is_ok())
+        });
         if ok { 0 } else { -1 }
     }
 

@@ -63,7 +63,10 @@ pub fn atoi(x: &[u8], radix: u32) -> i64 {
 
 /// `atoreal`.
 pub fn atoreal(x: &[u8]) -> f64 {
-    String::from_utf8_lossy(x).trim().parse::<f64>().unwrap_or(0.0)
+    String::from_utf8_lossy(x)
+        .trim()
+        .parse::<f64>()
+        .unwrap_or(0.0)
 }
 
 /// `s.getc(i)`: 0 when out of range.

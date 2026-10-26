@@ -291,3 +291,17 @@ before initials and before clocked logic samples them (`noalias_ports`, `concat_
 | `shortreal` import arguments | `float` | `float`, selected by the declared class; the CIR type of `shortreal` is `real` (the elaborator does not keep the kind), so `carc-interp` was fixed to pass `float` too | oracle bug found while porting; fixed in `carc-interp/src/dpi.rs` `to_dpi_c` |
 | DPI scope name | `TOP.<inst>` style names from `V3EmitCSyms` | `top.<inst>`, the interpreter's naming | the interpreter is the oracle |
 | Test designs that need a harness clock | `input clk` driven by the generated C++ main | the `driver` cases keep this; `t_dpi_if_cond`, `t_dpi_imp_gen` and `t_order_dpi_export_8` use the original design with `driver_clk_main.cpp` | same designs, no adaptation |
+
+## Hierarchies, classes and dynamic values in the native generator (lane v2-native, `hier.rs`, `carcilator-rt/src/native/dynv.rs`)
+
+| Area | Verilator | Carcilator | Why |
+|---|---|---|---|
+| Hierarchy (V3Inline, V3Scope, V3Inst) | flattens instances into one scope with renamed variables, then orders statically | every instance keeps its own `World` fields (`i<inst>s<var>`) and processes on the event kernel; port aliases and the spawn order (`spawn_all` passes 0-2) mirror `carc-interp`; the static partition (`stat.rs`) still takes single-instance designs it can schedule | the interpreter is the oracle; equality with it is the gate |
+| Combinational region | NBA region then `act` loop | the kernel drains the combinational-thread queue before the active region (`Kernel::drain`/`settle`) | ports the interpreter's time-0 settle ordering |
+| Classes (V3Class, V3EmitCFunc `AstNew`, `AstCMethodHard`) | C++ classes with `VlClassRef` smart pointers, a vtable per class | an object is `Value::Handle(Rc<Object{class, fields}>)`; a virtual call matches `dynv::class_of` against every subclass of the static class and calls the vtable entry (`vtable[slot]`) | mirrors the interpreter's dynamic dispatch; typed C++-style classes would need a per-class struct emitter |
+| Queues, dynamic and associative arrays (V3Number/`VlQueue`, `VlAssocArray`) | typed `VlQueue<T>`, `VlAssocArray<K,V>`, `VlUnpacked` | one dynamic `dynv::Value` (Bits/Real/Str/Array/Map/Handle/Event) with the interpreter's `agg.rs` algorithms ported verbatim | every container op equals the oracle bit for bit; typed containers are a later speed step |
+| Packages and class statics | `__Vpkg`/static members | World fields `pk<p>v<v>` and `cs<c>_<i>`, initialised in the interpreter's order (packages, instance variables, class statics) | same order as `init_vars`/`init_class_statics` |
+| Null handle dereference | undefined (segfault or `%Error`) | `k.fail("null object dereference")` then the calling function returns, like the interpreter's `Err` | the interpreter is the oracle |
+| `%p` and other composite format arguments | prints the aggregate | `<complex>` (the interpreter's text) | oracle behaviour |
+| Remaining unsupported shapes | n/a | listed and ranked in `docs/native-gaps.tsv`; those designs fall back to the hybrid generator in `rust_run.rs` | see the lane report |
+| Compile time | n/a | `t_clang_constructor_limit` makes rustc run for more than 26 minutes at 13.7 GB (one huge generated function); killed by hand in the baseline regress | generated functions are not split |

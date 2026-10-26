@@ -152,6 +152,13 @@ schedule from `carc-schedule` with native code for every op, four-state and wide
 implements `VerilatedModel` (§3.6). New codegen work builds toward that and must not deepen the
 dependency on the interpreter.
 
+**Update (lane v2-native): the standalone generator now takes hierarchies, packages, classes
+(inheritance, virtual calls, statics), queues, dynamic and associative arrays, with no interpreter
+linked.** `crates/carc-codegen-native/src/hier.rs` emits one `World` for all instances on the event
+kernel in the interpreter's order; `carcilator-rt/src/native/dynv.rs` is the runtime `Value` layer for
+composite storage. `docs/native-gaps.tsv` ranks what it still rejects; `rust_run.rs` keeps the hybrid
+fallback for those designs until the table is empty.
+
 ### 3.4 Multithreading
 
 - Partitions come from the CIR dataflow and state graph. Verilator-style mtask contraction with a cost

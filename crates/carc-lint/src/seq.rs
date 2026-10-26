@@ -30,7 +30,7 @@ fn has_edge(tc: TimingControl<'_>) -> bool {
 }
 
 /// The variable a left-hand side writes, looking through selects.
-fn written_symbols<'d>(e: Expression<'d>, out: &mut Vec<sv_lang::Symbol<'d>>) {
+pub(crate) fn written_symbols<'d>(e: Expression<'d>, out: &mut Vec<sv_lang::Symbol<'d>>) {
     match e.kind() {
         ExpressionKind::ElementSelect
         | ExpressionKind::RangeSelect

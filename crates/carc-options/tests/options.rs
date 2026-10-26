@@ -746,7 +746,10 @@ fn notify_backend_modes_are_exclusive() {
     );
     assert!(e.ends_with("%Error: Exiting due to 1 error(s)"), "{e}");
     let e = parse_err("--lint-only --binary a.v");
-    assert!(e.contains("--binary, --lint-only. Suggest see manual"), "{e}");
+    assert!(
+        e.contains("--binary, --lint-only. Suggest see manual"),
+        "{e}"
+    );
     let e = parse_err("-E --lint-only a.v");
     assert!(e.contains("-E, --lint-only. Suggest see manual"), "{e}");
     parse("--lint-only a.v");

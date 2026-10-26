@@ -103,73 +103,10 @@ fn check_case(cx: &mut Ctx<'_>, b: &crate::ctx::ProcBlock<'_>, src: &str, c: Sta
     if src[kw_off..first_item.max(kw_off)].contains("full_case") {
         return;
     }
-    let kind = c.case_condition().unwrap_or(CaseStatementCondition::Normal);
-    // Patterns as (mask, bits) over the common width.
-    let mut width = sel_ty.bit_width() as u32;
-    let mut pats: Vec<(Vec<bool>, Vec<bool>)> = Vec::new(); // (care, one) per bit
-    for item in c.case_items() {
-        for e in item.expressions() {
-            let Some(cv) = e.constant_value() else {
-                return;
-            };
-            let Some(v) = cv.as_integer() else { return };
-            let bits = v.bits();
-            let iw = if e.is_declared_unsized().unwrap_or(false) {
-                let used = bits
-                    .iter()
-                    .rposition(|b| *b != Bit::Zero)
-                    .map_or(0, |p| p + 1);
-                used as u32
-            } else {
-                bits.len() as u32
-            };
-            width = width.max(iw);
-            pats.push((
-                bits.iter().map(|b| !b.is_unknown()).collect(),
-                bits.iter().map(|b| *b == Bit::One).collect(),
-            ));
-        }
-    }
-    if width > MAX_WIDTH {
+    let Some(cover) = cover(c, sel_ty.bit_width() as u32) else {
         return;
-    }
-    // Drop items that can never match under two-state simulation (V3Case.cpp:neverItem).
-    let mut kept: Vec<(u32, u32)> = Vec::new();
-    {
-        let mut idx = 0;
-        for item in c.case_items() {
-            for e in item.expressions() {
-                let (care, one) = &pats[idx];
-                idx += 1;
-                let unknown = care.iter().any(|c| !c);
-                let any_x = e
-                    .constant_value()
-                    .and_then(|v| v.as_integer().map(|i| i.bits().contains(&Bit::X)))
-                    .unwrap_or(false);
-                let never = match kind {
-                    CaseStatementCondition::Normal => unknown,
-                    CaseStatementCondition::WildcardJustZ => any_x,
-                    _ => false,
-                };
-                if never {
-                    continue;
-                }
-                let mut mask = 0u32;
-                let mut bits = 0u32;
-                for i in 0..width as usize {
-                    // Bits above the item's own width are zero-extended and must match 0.
-                    let (cr, on) = (care.get(i).copied().unwrap_or(true), one.get(i).copied());
-                    if cr {
-                        mask |= 1 << i;
-                        if on == Some(true) {
-                            bits |= 1 << i;
-                        }
-                    }
-                }
-                kept.push((mask, bits));
-            }
-        }
-    }
+    };
+    let (width, kept) = (cover.width, cover.kept);
     let n = 1u32 << width;
     let covered = |i: u32| kept.iter().any(|(m, b)| (i & m) == *b);
     let (line, col) = line_col(src, kw_off);
@@ -224,4 +161,95 @@ fn check_case(cx: &mut Ctx<'_>, b: &crate::ctx::ProcBlock<'_>, src: &str, c: Sta
             &[],
         );
     }
+}
+
+/// What the items of a constant-item `case` cover, over the common width (V3Case.cpp
+/// `analyzeCaseDetails`). `None` when the details are not valid there: an item is not constant
+/// or the width exceeds 16 bits.
+pub(crate) struct Cover {
+    pub width: u32,
+    /// `(mask, bits)` of every item that can match.
+    pub kept: Vec<(u32, u32)>,
+}
+
+impl Cover {
+    pub fn covered(&self, i: u32) -> bool {
+        self.kept.iter().any(|(m, b)| (i & m) == *b)
+    }
+    pub fn exhaustive(&self) -> bool {
+        (0..1u32 << self.width).all(|i| self.covered(i))
+    }
+}
+
+pub(crate) fn cover(c: Statement<'_>, sel_width: u32) -> Option<Cover> {
+    let kind = c.case_condition().unwrap_or(CaseStatementCondition::Normal);
+    // Patterns as (mask, bits) over the common width.
+    let mut width = sel_width;
+    let mut pats: Vec<(Vec<bool>, Vec<bool>)> = Vec::new(); // (care, one) per bit
+    for item in c.case_items() {
+        for e in item.expressions() {
+            let Some(cv) = e.constant_value() else {
+                return None;
+            };
+            let Some(v) = cv.as_integer() else {
+                return None;
+            };
+            let bits = v.bits();
+            let iw = if e.is_declared_unsized().unwrap_or(false) {
+                let used = bits
+                    .iter()
+                    .rposition(|b| *b != Bit::Zero)
+                    .map_or(0, |p| p + 1);
+                used as u32
+            } else {
+                bits.len() as u32
+            };
+            width = width.max(iw);
+            pats.push((
+                bits.iter().map(|b| !b.is_unknown()).collect(),
+                bits.iter().map(|b| *b == Bit::One).collect(),
+            ));
+        }
+    }
+    if width > MAX_WIDTH {
+        return None;
+    }
+    // Drop items that can never match under two-state simulation (V3Case.cpp:neverItem).
+    let mut kept: Vec<(u32, u32)> = Vec::new();
+    {
+        let mut idx = 0;
+        for item in c.case_items() {
+            for e in item.expressions() {
+                let (care, one) = &pats[idx];
+                idx += 1;
+                let unknown = care.iter().any(|c| !c);
+                let any_x = e
+                    .constant_value()
+                    .and_then(|v| v.as_integer().map(|i| i.bits().contains(&Bit::X)))
+                    .unwrap_or(false);
+                let never = match kind {
+                    CaseStatementCondition::Normal => unknown,
+                    CaseStatementCondition::WildcardJustZ => any_x,
+                    _ => false,
+                };
+                if never {
+                    continue;
+                }
+                let mut mask = 0u32;
+                let mut bits = 0u32;
+                for i in 0..width as usize {
+                    // Bits above the item's own width are zero-extended and must match 0.
+                    let (cr, on) = (care.get(i).copied().unwrap_or(true), one.get(i).copied());
+                    if cr {
+                        mask |= 1 << i;
+                        if on == Some(true) {
+                            bits |= 1 << i;
+                        }
+                    }
+                }
+                kept.push((mask, bits));
+            }
+        }
+    }
+    Some(Cover { width, kept })
 }

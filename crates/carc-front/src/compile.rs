@@ -298,17 +298,28 @@ pub fn compile_with(
     let (mut design, mut items) = build(opts, diag, false, false)?;
     // Verilator accepts an integral value connected to an enum-typed port (no `checkEnum` on
     // pins) but rejects it in assignments. slang's `--relax-enum-conversions` relaxes both, so
-    // it is used only when every conversion error is on a port connection; the strict pass has
-    // then already reported every assignment that Verilator rejects (there are none).
-    let conv: Vec<_> = items
+    // when a conversion error sits on a port connection the design is compiled again relaxed and
+    // the strict pass's conversion errors elsewhere are kept: the relaxed pass then reports only
+    // the non-enum pin errors and the strict one every assignment Verilator rejects.
+    let conv: Vec<Diagnostic> = items
         .iter()
         .filter(|d| crate::slang_reroute::is_conversion_error(d))
+        .cloned()
         .collect();
-    let relax_enum =
-        !conv.is_empty() && conv.iter().all(|d| crate::slang_reroute::at_named_port(d));
-    if relax_enum {
-        (design, items) = build(opts, diag, false, true)?;
-    }
+    let mut kept: Vec<Diagnostic> = Vec::new();
+    let relax_enum = !conv.is_empty() && {
+        let names = instance_names(&design);
+        let (pins, rest): (Vec<_>, Vec<_>) = conv
+            .into_iter()
+            .partition(|d| crate::slang_reroute::at_named_port(d, &names));
+        if pins.is_empty() {
+            false
+        } else {
+            (design, items) = build(opts, diag, false, true)?;
+            kept = rest;
+            true
+        }
+    };
     // Verilator accepts a value (variable, parameter, function) used before its declaration
     // but rejects a type or struct member used before its declaration (V3LinkDot.cpp:3841
     // `checkDeclOrder`, goldens t_typedef_fwd_bad, t_struct_type_bad). slang has one switch for
@@ -321,6 +332,11 @@ pub fn compile_with(
                 .into_iter()
                 .filter(|d| d.code == diag::UsedBeforeDeclared && is_type_like_use(d)),
         );
+    }
+    if !kept.is_empty() {
+        let key = |d: &Diagnostic| (d.file.clone(), d.line, d.column, d.message.clone());
+        let have: std::collections::HashSet<_> = items.iter().map(key).collect();
+        items.extend(kept.into_iter().filter(|d| !have.contains(&key(d))));
     }
     // V3LinkLevel.cpp:130-136: TIMESCALEMOD is only raised when neither --timescale nor
     // --timescale-override supplies a unit for modules that lack one.
@@ -389,6 +405,30 @@ pub fn compile_with(
         DiagRouter::route_items(&items, diag, policy);
     }
     Some(design)
+}
+
+/// The names of every instance (and instance array) in the design.
+fn instance_names(design: &sv_lang::Design) -> std::collections::HashSet<String> {
+    use sv_lang::kinds::SymbolKind;
+    let mut out = std::collections::HashSet::new();
+    let mut stack = vec![design.root()];
+    while let Some(s) = stack.pop() {
+        s.visit(|m| match m.kind() {
+            SymbolKind::Instance => {
+                out.insert(m.name().to_string());
+                if let Some(b) = m.instance_body() {
+                    stack.push(b);
+                }
+                sv_lang::Walk::Skip
+            }
+            SymbolKind::InstanceArray => {
+                out.insert(m.name().to_string());
+                sv_lang::Walk::Continue
+            }
+            _ => sv_lang::Walk::Continue,
+        });
+    }
+    out
 }
 
 /// One slang compilation; `None` when it could not run (the reason is already in `diag`).

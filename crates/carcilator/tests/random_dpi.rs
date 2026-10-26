@@ -141,25 +141,39 @@ fn design(seed: u64) -> String {
         "    if (cnt == {}) begin\n      $display(\"end a=%0d %0d %0d %0d seen=%0d k=%0d\", a0, a1, a2, a3, seen, k);\n      $finish;\n    end\n  end",
         20 + r.below(30)
     );
-    // negedge process
-    let _ = writeln!(s, "  always @(negedge clk) begin");
-    let e = expr(&mut r, &all, 2);
-    match r.below(3) {
-        0 => {
-            let _ = writeln!(s, "    a3 <= nctr({e});");
-        }
-        1 => {
-            let _ = writeln!(s, "    a3 <= bump({e});");
-        }
-        _ => {
+    // negedge process: mode 0 plain (pure calls only, so the posedge process is the only unit with
+    // effects and everything can stay static), mode 1 with effects (calls, `$display`; the
+    // schedule orders two effectful clocked units dynamically), mode 2 none. Half of the plain
+    // ones read what the exports wrote (a blocking-write race against the caller: dynamic).
+    let mode = r.below(3);
+    if mode != 2 {
+        let _ = writeln!(s, "  always @(negedge clk) begin");
+        let e = expr(&mut r, &all, 2);
+        if mode == 1 {
+            match r.below(3) {
+                0 => {
+                    let _ = writeln!(s, "    a3 <= nctr({e});");
+                }
+                1 => {
+                    let _ = writeln!(s, "    a3 <= bump({e});");
+                }
+                _ => {
+                    let _ = writeln!(s, "    a3 <= {e};");
+                }
+            }
+            let _ = writeln!(
+                s,
+                "    if (cnt % {} == 1) $display(\"n cnt=%0d a3=%0d seen=%0d k=%0d c0=%0d\", cnt, a3, seen, k, c0);",
+                2 + r.below(3)
+            );
+        } else if r.below(2) == 0 {
+            let _ = writeln!(s, "    a3 <= {e} + seen - k;");
+        } else {
             let _ = writeln!(s, "    a3 <= {e};");
         }
+        let _ = writeln!(s, "  end");
     }
-    let _ = writeln!(
-        s,
-        "    if (cnt % {} == 1) $display(\"n cnt=%0d a3=%0d seen=%0d k=%0d c0=%0d\", cnt, a3, seen, k, c0);\n  end\nendmodule",
-        2 + r.below(3)
-    );
+    s.push_str("endmodule\n");
     s
 }
 
@@ -179,10 +193,17 @@ fn build_run(
         cmd.env("CARCILATOR_CODEGEN", "native");
         cmd.env("CARC_SCHED_DPI_REPORT", work.join(format!("rep_{tag}.txt")));
     }
-    cmd.args(["--binary", "--build", "--prefix", "Vt", "-Mdir"])
-        .arg(&out)
-        .arg(src)
-        .arg(dpi);
+    cmd.args([
+        "--binary",
+        "--build",
+        "-Wno-fatal",
+        "--prefix",
+        "Vt",
+        "-Mdir",
+    ])
+    .arg(&out)
+    .arg(src)
+    .arg(dpi);
     let b = cmd.output().map_err(|e| e.to_string())?;
     let log = format!(
         "{}{}",
@@ -227,6 +248,7 @@ fn random_dpi_native_equals_interp() {
     let all_static = AtomicUsize::new(0);
     let compared = AtomicUsize::new(0);
     let bad = std::sync::Mutex::new(Vec::<String>::new());
+    let reasons = std::sync::Mutex::new(std::collections::BTreeMap::<String, usize>::new());
     std::thread::scope(|sc| {
         for _ in 0..jobs {
             sc.spawn(|| {
@@ -273,6 +295,11 @@ fn random_dpi_native_equals_interp() {
                             }
                             let rep = std::fs::read_to_string(work.join("rep_nc.txt"))
                                 .unwrap_or_default();
+                            *reasons
+                                .lock()
+                                .unwrap()
+                                .entry(rep.trim().to_string())
+                                .or_default() += 1;
                             if rep.contains("dynamic=0") {
                                 all_static.fetch_add(1, Ordering::SeqCst);
                             }
@@ -285,6 +312,9 @@ fn random_dpi_native_equals_interp() {
     });
     let _ = std::fs::remove_dir_all(&tmp);
     let bad = bad.into_inner().unwrap();
+    for (k, v) in reasons.into_inner().unwrap() {
+        eprintln!("  {v:5} x {k}");
+    }
     eprintln!(
         "random DPI differential: {} designs compared, {} with every DPI call static, {} mismatches/failures",
         compared.load(Ordering::SeqCst),

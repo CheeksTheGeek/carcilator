@@ -10,6 +10,7 @@ pub mod display;
 pub mod dynv;
 pub mod fileio;
 pub mod kernel;
+pub mod memio;
 pub mod net;
 pub mod ops;
 pub mod strops;

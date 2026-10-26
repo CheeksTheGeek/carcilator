@@ -444,6 +444,12 @@ fn emit_with(
     let mut fn_structs = String::new();
     let mut st_fields = String::new();
     let mut st_inits = String::new();
+    // DPI exports first: they request the SV functions they call.
+    let dpi_exports = if design.exports.is_empty() || cx.imports.is_empty() {
+        String::new()
+    } else {
+        crate::dpi::exports(design, &mut cx, lay.dpi_rust)?
+    };
     while let Some(fi) = cx.need.pop() {
         let func = &def.funcs[carc_ir::FuncId::new(fi)];
         let body = &def.bodies[func.body];
@@ -517,6 +523,9 @@ fn emit_with(
     );
     let uses_dpi = !cx.imports.is_empty();
     if uses_dpi {
+        let scope = format!("top.{}", design.insts[inst].name.as_str());
+        s.push_str(&crate::dpi::prelude(lay.dpi_rust, &scope));
+        s.push_str(&dpi_exports);
         if !lay.dpi_rust {
             s.push_str(&crate::dpi::c_decls(design, &cx.imports)?);
         }
@@ -601,9 +610,12 @@ fn emit_with(
         None => ("", ""),
     };
     let dpi_init = if uses_dpi && !lay.dpi_rust {
-        "    std::hint::black_box(carcilator_dpi::force_link());\n"
+        format!(
+            "    std::hint::black_box(carcilator_dpi::force_link());\n    DPI_SCOPE.set(carcilator_dpi::scope::register_scope({:?}, {tu}) as usize);\n",
+            format!("top.{}", design.insts[inst].name.as_str())
+        )
     } else {
-        ""
+        String::new()
     };
     let _ = write!(
         s,

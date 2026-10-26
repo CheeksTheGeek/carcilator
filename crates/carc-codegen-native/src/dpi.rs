@@ -490,11 +490,44 @@ pub(crate) fn wrapper(d: &Design, id: usize, rust: bool) -> Res<String> {
     } else {
         format!("dpi_c::{name}")
     };
-    let args = call.join(", ");
+    let mut cargs = call.clone();
+    if rust && imp.context {
+        cargs.insert(0, "&mut cx".to_string());
+    }
+    let args = cargs.join(", ");
     let callexpr = if rust {
         format!("{path}({args})")
     } else {
         format!("unsafe {{ {path}({args}) }}")
+    };
+    // `context` imports: the scope and call site are published for the callee (V3Task.cpp
+    // `makeDpiImportWrapper`: `Verilated::dpiContext(scope, file, line)` around the call), and the
+    // model is reachable from the export entry points for the duration of the call.
+    let (ctx_pre, callexpr, ctx_post) = if rust {
+        if imp.context {
+            (
+                "let mut cx = DpiCx { w: &mut *w, k: &mut *k }; ".to_string(),
+                callexpr,
+                String::new(),
+            )
+        } else {
+            (String::new(), callexpr, String::new())
+        }
+    } else {
+        // The callee may call an export: leave the model where `DPI_PTRS` finds it (see
+        // `exports`); the wrapper does not touch `w`/`k` until the callee returns.
+        let callexpr = if imp.context {
+            format!(
+                "carcilator_dpi::scope::with_dpi_context(DPI_SCOPE.get() as carcilator_dpi::svScope, file, line, || {callexpr})"
+            )
+        } else {
+            callexpr
+        };
+        (
+            "let saved_ptrs = DPI_PTRS.replace((&raw mut *w, &raw mut *k)); ".to_string(),
+            callexpr,
+            "DPI_PTRS.set(saved_ptrs); ".to_string(),
+        )
     };
     let mut s = String::new();
     if rust {
@@ -509,17 +542,319 @@ pub(crate) fn wrapper(d: &Design, id: usize, rust: bool) -> Res<String> {
     }
     let _ = write!(
         s,
-        "fn dpiw{id}(w: &mut World, k: &mut Kernel<World>, file: &'static std::ffi::CStr, line: i32{params}) -> {retty} {{\n    {pre}\n"
+        "fn dpiw{id}(w: &mut World, k: &mut Kernel<World>, file: &'static std::ffi::CStr, line: i32{params}) -> {retty} {{\n    {ctx_pre}{pre}\n"
     );
     if void {
         let _ = writeln!(s, "    {callexpr};");
     } else {
         let _ = writeln!(s, "    let r = {callexpr};");
     }
-    let _ = write!(s, "    {post}\n");
+    let _ = write!(s, "    {ctx_post}{post}\n");
     if !void {
         let _ = writeln!(s, "    {conv}");
     }
     s.push_str("}\n\n");
     Ok(s)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Exports
+// ---------------------------------------------------------------------------------------------
+
+/// Does export `e` live in the top definition (the only scope the native generator has)?
+fn export_in_top(d: &Design, e: &carc_ir::DpiExport) -> bool {
+    let top = d.insts[d.tops[0]].def;
+    e.pkg.is_none() && e.def.is_none_or(|x| x == top)
+}
+
+/// The generated code for the design's DPI exports. Each export `j` gets a core function
+/// `dpix<j>(w, k, args..)` taking CIR values, which calls the SV function the way a call in SV
+/// does; on top of it either
+///
+/// * (`rust == false`) a `#[no_mangle] extern "C"` function of the export's C name with the
+///   `svdpi.h` types, which finds the model through the pointers an import wrapper left in
+///   `DPI_PTRS` (V3Task.cpp `makeDpiExportWrapper` plus `Verilated::dpiScope` is how Verilator
+///   finds the scope; with one scope the model pointer is all that is needed), or
+/// * (`rust == true`) a method of `DpiCx` with the Rust types of `docs/dpi.md`.
+///
+/// Returns the text and requests the SV functions from `cx`. Exports in a package or in another
+/// definition are not supported yet (the caller falls back).
+pub(crate) fn exports(d: &Design, cx: &mut crate::body::Cx, rust: bool) -> Res<String> {
+    let n = &d.types;
+    let mut out = String::new();
+    let mut methods = String::new();
+    for (j, e) in d.exports.iter().enumerate() {
+        if !export_in_top(d, e) {
+            return unsup(format!(
+                "DPI export `{}` outside the top definition",
+                e.c_name.as_str()
+            ));
+        }
+        let def = cx.def();
+        let func = &def.funcs[e.func];
+        let fb = &def.bodies[func.body];
+        let fi = e.func.index();
+        cx.need_func(fi);
+        let st = func.lifetime == carc_ir::Lifetime::Static;
+        if st {
+            cx.statics.insert(fi);
+        }
+        let name = e.c_name.as_str();
+        let void = matches!(n.get(func.ret), Type::Void);
+        // core
+        let mut cparams = String::new();
+        let mut pre = String::new();
+        let mut post = String::new();
+        let mut cargs = Vec::new();
+        // adapters
+        let mut c_params = Vec::new();
+        let mut c_pre = String::new();
+        let mut c_call = Vec::new();
+        let mut c_post = String::new();
+        let mut r_params = Vec::new();
+        let mut r_pre = String::new();
+        let mut r_call = Vec::new();
+        let mut r_post = String::new();
+        for (k, &p) in fb.params.iter().enumerate() {
+            let local = &fb.locals[p];
+            let ty = local.ty;
+            let dir = e
+                .dirs
+                .get(k)
+                .copied()
+                .or(local.dir)
+                .unwrap_or(ArgDir::Input);
+            let input = matches!(dir, ArgDir::Input);
+            let inout = matches!(dir, ArgDir::Inout);
+            let r = rt(n, ty)?;
+            let c = class_of(n, ty, e.arg_c.get(k).copied().unwrap_or_default());
+            let (w, four) = match r {
+                Rt::Bits { w, four, .. } => (w, four),
+                _ => (0, false),
+            };
+            let li = p.index();
+            let cty = match (r, input) {
+                (Rt::Bits { .. }, true) => "BitVec",
+                (Rt::Bits { .. }, false) => "&mut BitVec",
+                (Rt::Real, true) => "f64",
+                (Rt::Real, false) => "&mut f64",
+                _ => return unsup(format!("DPI export `{name}` argument {k} of type {c:?}")),
+            };
+            let _ = write!(cparams, ", a{k}: {cty}");
+            if input || inout {
+                let v = if input { format!("a{k}") } else { format!("(*a{k}).clone()") };
+                let e2 = match r {
+                    Rt::Bits { .. } => format!("ops::fit({v}, {w}, {four})"),
+                    _ => v,
+                };
+                let _ = write!(pre, "clc.l{li} = {e2}; ");
+            }
+            if !input {
+                let _ = write!(post, "*a{k} = clc.l{li}.clone(); ");
+            }
+            cargs.push(format!("a{k}"));
+            // ---- C adapter: C value -> CIR value and back
+            let ctyp = c_decl_ty(c, dir);
+            if matches!(c, DpiC::Other | DpiC::Void | DpiC::Str | DpiC::Chandle) {
+                return unsup(format!("DPI export `{name}` argument {k} of class {c:?}"));
+            }
+            c_params.push(format!("a{k}: {ctyp}"));
+            let nw = w.div_ceil(32).max(1);
+            let nt = "carcilator_dpi::native";
+            // CIR value from the C one (input and inout)
+            let cin = match c {
+                DpiC::Int { bits, unsigned } if input => {
+                    let _ = unsigned;
+                    let _ = bits;
+                    format!("{nt}::from_int({w}, a{k} as i64)")
+                }
+                DpiC::Int { .. } => format!("{nt}::from_int({w}, unsafe {{ *a{k} }} as i64)"),
+                DpiC::Bit if input => format!("{nt}::from_bit({w}, a{k})"),
+                DpiC::Bit => format!("{nt}::from_bit({w}, unsafe {{ *a{k} }})"),
+                DpiC::Logic if input => format!("{nt}::from_logic({w}, a{k})"),
+                DpiC::Logic => format!("{nt}::from_logic({w}, unsafe {{ *a{k} }})"),
+                DpiC::BitVec => format!(
+                    "{nt}::from_words({w}, unsafe {{ std::slice::from_raw_parts(a{k}, {nw}) }})"
+                ),
+                DpiC::LogicVec => format!(
+                    "{nt}::from_lwords({w}, unsafe {{ std::slice::from_raw_parts(a{k}, {nw}) }})"
+                ),
+                DpiC::Real if input => format!("a{k}"),
+                DpiC::Real => format!("unsafe {{ *a{k} }}"),
+                DpiC::ShortReal if input => format!("f64::from(a{k})"),
+                DpiC::ShortReal => format!("f64::from(unsafe {{ *a{k} }})"),
+                _ => unreachable!(),
+            };
+            let cin = match r {
+                Rt::Bits { .. } => format!("ops::fit({cin}, {w}, {four})"),
+                _ => cin,
+            };
+            if input {
+                c_call.push(cin);
+            } else {
+                let _ = write!(c_pre, "let mut t{k} = {}; ", if inout { cin } else if matches!(r, Rt::Bits { .. }) { format!("BitVec::zero({w})") } else { "0.0".into() });
+                c_call.push(format!("&mut t{k}"));
+                let back = match c {
+                    DpiC::Int { bits, unsigned } => format!(
+                        "unsafe {{ *a{k} = {nt}::to_int(&t{k}, {unsigned}) as {} }};",
+                        int_ty(bits, unsigned)
+                    ),
+                    DpiC::Bit => format!("unsafe {{ *a{k} = {nt}::to_bit(&t{k}) }};"),
+                    DpiC::Logic => format!("unsafe {{ *a{k} = {nt}::to_logic(&t{k}) }};"),
+                    DpiC::BitVec => format!(
+                        "{{ let ws = {nt}::to_words(&t{k}); unsafe {{ std::ptr::copy_nonoverlapping(ws.as_ptr(), a{k}, ws.len().min({nw})) }}; }}"
+                    ),
+                    DpiC::LogicVec => format!(
+                        "{{ let ws = {nt}::to_lwords(&t{k}); unsafe {{ std::ptr::copy_nonoverlapping(ws.as_ptr(), a{k}, ws.len().min({nw})) }}; }}"
+                    ),
+                    DpiC::Real => format!("unsafe {{ *a{k} = t{k} }};"),
+                    DpiC::ShortReal => format!("unsafe {{ *a{k} = t{k} as f32 }};"),
+                    _ => unreachable!(),
+                };
+                let _ = write!(c_post, "{back} ");
+            }
+            // ---- Rust adapter (a DpiCx method)
+            let rty = rust_ty(c);
+            let rin = match c {
+                DpiC::Int { .. } => format!("{nt}::from_int({w}, X as i64)"),
+                DpiC::Bit => format!("{nt}::from_bit({w}, u8::from(X))"),
+                DpiC::Logic => format!("{nt}::from_logic({w}, {nt}::logic_to_u8(X))"),
+                DpiC::BitVec | DpiC::LogicVec => "(X).clone()".to_string(),
+                DpiC::Real => "X".to_string(),
+                DpiC::ShortReal => "f64::from(X)".to_string(),
+                _ => unreachable!(),
+            };
+            let rin = |x: &str| {
+                let e = rin.replace('X', x);
+                match r {
+                    Rt::Bits { .. } => format!("ops::fit({e}, {w}, {four})"),
+                    _ => e,
+                }
+            };
+            if input {
+                r_params.push(format!(
+                    "a{k}: {}",
+                    if matches!(c, DpiC::BitVec | DpiC::LogicVec) { "&BitVec".to_string() } else { rty.clone() }
+                ));
+                r_call.push(rin(&format!("a{k}")));
+            } else {
+                r_params.push(format!("a{k}: &mut {rty}"));
+                let init = if inout {
+                    rin(&format!("(*a{k})"))
+                } else if matches!(r, Rt::Bits { .. }) {
+                    format!("BitVec::zero({w})")
+                } else {
+                    "0.0".into()
+                };
+                let _ = write!(r_pre, "let mut t{k} = {init}; ");
+                r_call.push(format!("&mut t{k}"));
+                let back = match c {
+                    DpiC::Int { bits, unsigned } => format!(
+                        "*a{k} = {nt}::to_int(&t{k}, {unsigned}) as {};",
+                        int_ty(bits, unsigned)
+                    ),
+                    DpiC::Bit => format!("*a{k} = {nt}::to_bit(&t{k}) != 0;"),
+                    DpiC::Logic => format!("*a{k} = {nt}::u8_to_logic({nt}::to_logic(&t{k}));"),
+                    DpiC::BitVec | DpiC::LogicVec => format!("*a{k} = t{k};"),
+                    DpiC::Real => format!("*a{k} = t{k};"),
+                    DpiC::ShortReal => format!("*a{k} = t{k} as f32;"),
+                    _ => unreachable!(),
+                };
+                let _ = write!(r_post, "{back} ");
+            }
+        }
+        // result
+        let rr = rt(n, func.ret)?;
+        let (core_ret, rc) = match (rr, void) {
+            (_, true) | (Rt::Void, _) => ("()".to_string(), DpiC::Void),
+            (Rt::Bits { .. }, _) => ("BitVec".to_string(), class_of(n, func.ret, e.ret_c)),
+            (Rt::Real, _) => ("f64".to_string(), class_of(n, func.ret, e.ret_c)),
+            (Rt::Str, _) => return unsup(format!("DPI export `{name}` returning a string")),
+        };
+        // core text
+        let get = if st {
+            format!("let mut clc = std::mem::replace(&mut w.st{fi}, L{fi}::new()); ")
+        } else {
+            format!("let mut clc = L{fi}::new(); ")
+        };
+        let put = if st { format!("w.st{fi} = clc; ") } else { String::new() };
+        let _ = write!(
+            out,
+            "/// DPI export `{name}`: calls the SV function.\nfn dpix{j}(w: &mut World, k: &mut Kernel<World>{cparams}) -> {core_ret} {{\n    {get}{pre}\n    let r = f{fi}(w, k, &mut clc);\n    {post}{put}\n    r\n}}\n\n"
+        );
+        let nt = "carcilator_dpi::native";
+        let (rw, rfour) = match rr {
+            Rt::Bits { w, four, .. } => (w, four),
+            _ => (0, false),
+        };
+        let _ = (rw, rfour);
+        let call_core = |args: &[String]| {
+            let mut v = vec!["w".to_string(), "k".to_string()];
+            v.extend(args.iter().cloned());
+            v.join(", ")
+        };
+        if !rust {
+            let (cret, cconv) = match rc {
+                DpiC::Void => (String::new(), String::new()),
+                DpiC::Int { bits, unsigned } => (
+                    format!(" -> {}", int_ty(bits, unsigned)),
+                    format!("{nt}::to_int(&r, {unsigned}) as {}", int_ty(bits, unsigned)),
+                ),
+                DpiC::Bit => (" -> u8".into(), format!("{nt}::to_bit(&r)")),
+                DpiC::Logic => (" -> u8".into(), format!("{nt}::to_logic(&r)")),
+                DpiC::Real => (" -> f64".into(), "r".into()),
+                DpiC::ShortReal => (" -> f32".into(), "r as f32".into()),
+                _ => return unsup(format!("DPI export `{name}` result class {rc:?}")),
+            };
+            let _ = write!(
+                out,
+                "#[unsafe(no_mangle)]\npub extern \"C\" fn {name}({}){cret} {{\n    let (pw, pk) = DPI_PTRS.get();\n    if pw.is_null() {{\n        eprintln!(\"%Error: DPI export `{name}` called outside a DPI import\");\n        std::process::abort();\n    }}\n    // SAFETY: `DPI_PTRS` is set by the import wrapper that is running; it does not touch the\n    // model while the callee runs, so this is the only live reference.\n    let (w, k) = unsafe {{ (&mut *pw, &mut *pk) }};\n    {c_pre}let r = dpix{j}({});\n    {c_post}{}\n}}\n\n",
+                c_params.join(", "),
+                call_core(&c_call),
+                if void { String::new() } else { cconv }
+            );
+        } else {
+            let (rret, rconv) = match rc {
+                DpiC::Void => (String::new(), String::new()),
+                DpiC::Int { bits, unsigned } => (
+                    format!(" -> {}", int_ty(bits, unsigned)),
+                    format!("{nt}::to_int(&r, {unsigned}) as {}", int_ty(bits, unsigned)),
+                ),
+                DpiC::Bit => (" -> bool".into(), format!("{nt}::to_bit(&r) != 0")),
+                DpiC::Logic => (
+                    " -> Bit".into(),
+                    format!("{nt}::u8_to_logic({nt}::to_logic(&r))"),
+                ),
+                DpiC::Real => (" -> f64".into(), "r".into()),
+                DpiC::ShortReal => (" -> f32".into(), "r as f32".into()),
+                _ => return unsup(format!("DPI export `{name}` result class {rc:?}")),
+            };
+            let _ = write!(
+                methods,
+                "    /// Call the SV function exported as `{name}`.\n    pub fn {name}(&mut self{}{}){rret} {{\n        let (w, k) = (&mut *self.w, &mut *self.k);\n        {r_pre}let r = dpix{j}({});\n        {r_post}{}\n    }}\n\n",
+                if r_params.is_empty() { "" } else { ", " },
+                r_params.join(", "),
+                call_core(&r_call),
+                if void { String::new() } else { rconv }
+            );
+        }
+    }
+    if rust {
+        let _ = write!(
+            out,
+            "impl DpiCx<'_> {{\n    /// Hierarchical name of the calling scope.\n    pub fn scope(&self) -> &'static str {{\n        DPI_SCOPE_NAME\n    }}\n\n{methods}}}\n\n"
+        );
+    }
+    Ok(out)
+}
+
+/// Text shared by the wrappers and exports: how the model is found from a callee.
+pub(crate) fn prelude(rust: bool, scope: &str) -> String {
+    if rust {
+        format!(
+            "const DPI_SCOPE_NAME: &str = {scope:?};\n\n/// What a `context` DPI import can do: the model at the call site. Methods call the\n/// design's DPI exports.\npub struct DpiCx<'a> {{\n    pub(crate) w: &'a mut World,\n    pub(crate) k: &'a mut Kernel<World>,\n}}\n\n"
+        )
+    } else {
+        "thread_local! {\n    /// The model an import wrapper is running for (`exports`).\n    static DPI_PTRS: std::cell::Cell<(*mut World, *mut Kernel<World>)> = const { std::cell::Cell::new((std::ptr::null_mut(), std::ptr::null_mut())) };\n    /// The registered DPI scope of the top instance (`svScope`).\n    static DPI_SCOPE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };\n}\n\n".to_string()
+    }
 }

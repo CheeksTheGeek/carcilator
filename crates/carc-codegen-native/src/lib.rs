@@ -202,7 +202,10 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
     if em.uses_dpi {
         let dpi_dep = format!(
             "carcilator-dpi = {{ path = {:?} }}\n",
-            opts.crates_root.join("carcilator-dpi").display().to_string()
+            opts.crates_root
+                .join("carcilator-dpi")
+                .display()
+                .to_string()
         );
         toml.push_str(&dpi_dep);
         if let Some(user) = &opts.dpi_rust {
@@ -235,7 +238,11 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
             }
             build.push_str("}\n");
             write_if_changed(&dir.join("build.rs"), build.as_bytes(), &mut files)?;
-            toml = toml.replacen("edition = \"2024\"\n", "edition = \"2024\"\nbuild = \"build.rs\"\n", 1);
+            toml = toml.replacen(
+                "edition = \"2024\"\n",
+                "edition = \"2024\"\nbuild = \"build.rs\"\n",
+                1,
+            );
         }
     }
     write_if_changed(&dir.join("Cargo.toml"), toml.as_bytes(), &mut files)?;

@@ -20,8 +20,8 @@
 //! (the C prototypes); `V3AstNodes.cpp` `dpiArgType` (argument C types).
 
 use crate::ty::{Res, Rt, rt, unsup};
-use carc_ir::{ArgDir, Design, DpiC, DpiImport, Type, TypeId, TypeTable};
 use carc_ir::Idx as _;
+use carc_ir::{ArgDir, Design, DpiC, DpiImport, Type, TypeId, TypeTable};
 use std::fmt::Write as _;
 
 /// The C class of an argument or result of type `ty` declared as `c` (`carc-interp`'s
@@ -102,7 +102,8 @@ fn void_ret(d: &Design, imp: &DpiImport) -> bool {
 /// The `extern "C"` declarations of the given imports (one per C name).
 pub(crate) fn c_decls(d: &Design, ids: &std::collections::BTreeSet<usize>) -> Res<String> {
     let mut seen = std::collections::BTreeSet::new();
-    let mut s = String::from("pub(crate) mod dpi_c {\n    use super::*;\n    unsafe extern \"C\" {\n");
+    let mut s =
+        String::from("pub(crate) mod dpi_c {\n    use super::*;\n    unsafe extern \"C\" {\n");
     for &i in ids {
         let imp = &d.imports[carc_ir::ImportId::new(i)];
         if !seen.insert(imp.name.as_str().to_string()) {
@@ -111,11 +112,7 @@ pub(crate) fn c_decls(d: &Design, ids: &std::collections::BTreeSet<usize>) -> Re
         let mut params = Vec::new();
         for (k, ty) in imp.args.iter().enumerate() {
             let dir = imp.dirs.get(k).copied().unwrap_or(ArgDir::Input);
-            let c = class_of(
-                &d.types,
-                *ty,
-                imp.arg_c.get(k).copied().unwrap_or_default(),
-            );
+            let c = class_of(&d.types, *ty, imp.arg_c.get(k).copied().unwrap_or_default());
             if matches!(c, DpiC::Other | DpiC::Void) {
                 return unsup(format!(
                     "DPI import `{}` argument {k} of type {:?}",
@@ -241,24 +238,33 @@ pub(crate) fn wrapper(d: &Design, id: usize, rust: bool) -> Res<String> {
                             format!(
                                 "let mut c{k}: {t} = {};",
                                 init(
-                                    format!("carcilator_dpi::native::to_int({src}, {unsigned}) as {t}"),
+                                    format!(
+                                        "carcilator_dpi::native::to_int({src}, {unsigned}) as {t}"
+                                    ),
                                     "0".into()
                                 )
                             ),
                             format!(
                                 "*a{k} = {};",
-                                from_c(format!("carcilator_dpi::native::from_int({w}, c{k} as i64)"))
+                                from_c(format!(
+                                    "carcilator_dpi::native::from_int({w}, c{k} as i64)"
+                                ))
                             ),
                         )
                     }
                     DpiC::Bit => (
                         format!(
                             "let mut c{k}: bool = {};",
-                            init(format!("carcilator_dpi::native::to_bit({src}) != 0"), "false".into())
+                            init(
+                                format!("carcilator_dpi::native::to_bit({src}) != 0"),
+                                "false".into()
+                            )
                         ),
                         format!(
                             "*a{k} = {};",
-                            from_c(format!("carcilator_dpi::native::from_bit({w}, u8::from(c{k}))"))
+                            from_c(format!(
+                                "carcilator_dpi::native::from_bit({w}, u8::from(c{k}))"
+                            ))
                         ),
                     ),
                     DpiC::Logic => (
@@ -281,7 +287,10 @@ pub(crate) fn wrapper(d: &Design, id: usize, rust: bool) -> Res<String> {
                     DpiC::BitVec | DpiC::LogicVec => (
                         format!(
                             "let mut c{k}: BitVec = {};",
-                            init(format!("ops::fit(({src}).clone(), {w}, {four})"), format!("BitVec::zero({w})"))
+                            init(
+                                format!("ops::fit(({src}).clone(), {w}, {four})"),
+                                format!("BitVec::zero({w})")
+                            )
                         ),
                         format!("*a{k} = ops::fit(c{k}, {w}, {four});"),
                     ),
@@ -290,13 +299,19 @@ pub(crate) fn wrapper(d: &Design, id: usize, rust: bool) -> Res<String> {
                         format!("*a{k} = c{k};"),
                     ),
                     DpiC::ShortReal => (
-                        format!("let mut c{k}: f32 = {};", init(format!("{src} as f32"), "0.0".into())),
+                        format!(
+                            "let mut c{k}: f32 = {};",
+                            init(format!("{src} as f32"), "0.0".into())
+                        ),
                         format!("*a{k} = f64::from(c{k});"),
                     ),
                     DpiC::Str => (
                         format!(
                             "let mut c{k}: String = {};",
-                            init(format!("String::from_utf8_lossy(&{src}).into_owned()"), "String::new()".into())
+                            init(
+                                format!("String::from_utf8_lossy(&{src}).into_owned()"),
+                                "String::new()".into()
+                            )
                         ),
                         format!("*a{k} = c{k}.into_bytes();"),
                     ),
@@ -357,7 +372,9 @@ pub(crate) fn wrapper(d: &Design, id: usize, rust: bool) -> Res<String> {
                         let _ = write!(
                             post,
                             "*a{k} = {}; ",
-                            from_c(format!("carcilator_dpi::native::from_int({w}, c{k} as i64)"))
+                            from_c(format!(
+                                "carcilator_dpi::native::from_int({w}, c{k} as i64)"
+                            ))
                         );
                         call.push(format!("&mut c{k}"));
                     }
@@ -384,7 +401,10 @@ pub(crate) fn wrapper(d: &Design, id: usize, rust: bool) -> Res<String> {
                         let _ = write!(
                             pre,
                             "let mut c{k}: Vec<u32> = {}; ",
-                            init(format!("carcilator_dpi::native::to_words({src})"), format!("vec![0u32; {nw}]"))
+                            init(
+                                format!("carcilator_dpi::native::to_words({src})"),
+                                format!("vec![0u32; {nw}]")
+                            )
                         );
                         let _ = write!(
                             post,
@@ -411,7 +431,11 @@ pub(crate) fn wrapper(d: &Design, id: usize, rust: bool) -> Res<String> {
                         call.push(format!("c{k}.as_mut_ptr()"));
                     }
                     DpiC::Real => {
-                        let _ = write!(pre, "let mut c{k}: f64 = {}; ", init(src.clone(), "0.0".into()));
+                        let _ = write!(
+                            pre,
+                            "let mut c{k}: f64 = {}; ",
+                            init(src.clone(), "0.0".into())
+                        );
                         let _ = write!(post, "*a{k} = c{k}; ");
                         call.push(format!("&mut c{k}"));
                     }
@@ -531,7 +555,11 @@ pub(crate) fn wrapper(d: &Design, id: usize, rust: bool) -> Res<String> {
     };
     let mut s = String::new();
     if rust {
-        let ret = if void { String::new() } else { format!(" -> {}", rust_ty(rc)) };
+        let ret = if void {
+            String::new()
+        } else {
+            format!(" -> {}", rust_ty(rc))
+        };
         let _ = writeln!(
             s,
             "/// DPI import `{name}`: calls `pub fn {name}({}){ret}` of the Rust DPI module.",
@@ -642,7 +670,11 @@ pub(crate) fn exports(d: &Design, cx: &mut crate::body::Cx, rust: bool) -> Res<S
             };
             let _ = write!(cparams, ", a{k}: {cty}");
             if input || inout {
-                let v = if input { format!("a{k}") } else { format!("(*a{k}).clone()") };
+                let v = if input {
+                    format!("a{k}")
+                } else {
+                    format!("(*a{k}).clone()")
+                };
                 let e2 = match r {
                     Rt::Bits { .. } => format!("ops::fit({v}, {w}, {four})"),
                     _ => v,
@@ -692,7 +724,17 @@ pub(crate) fn exports(d: &Design, cx: &mut crate::body::Cx, rust: bool) -> Res<S
             if input {
                 c_call.push(cin);
             } else {
-                let _ = write!(c_pre, "let mut t{k} = {}; ", if inout { cin } else if matches!(r, Rt::Bits { .. }) { format!("BitVec::zero({w})") } else { "0.0".into() });
+                let _ = write!(
+                    c_pre,
+                    "let mut t{k} = {}; ",
+                    if inout {
+                        cin
+                    } else if matches!(r, Rt::Bits { .. }) {
+                        format!("BitVec::zero({w})")
+                    } else {
+                        "0.0".into()
+                    }
+                );
                 c_call.push(format!("&mut t{k}"));
                 let back = match c {
                     DpiC::Int { bits, unsigned } => format!(
@@ -734,7 +776,11 @@ pub(crate) fn exports(d: &Design, cx: &mut crate::body::Cx, rust: bool) -> Res<S
             if input {
                 r_params.push(format!(
                     "a{k}: {}",
-                    if matches!(c, DpiC::BitVec | DpiC::LogicVec) { "&BitVec".to_string() } else { rty.clone() }
+                    if matches!(c, DpiC::BitVec | DpiC::LogicVec) {
+                        "&BitVec".to_string()
+                    } else {
+                        rty.clone()
+                    }
                 ));
                 r_call.push(rin(&format!("a{k}")));
             } else {
@@ -777,7 +823,11 @@ pub(crate) fn exports(d: &Design, cx: &mut crate::body::Cx, rust: bool) -> Res<S
         } else {
             format!("let mut clc = L{fi}::new(); ")
         };
-        let put = if st { format!("w.st{fi} = clc; ") } else { String::new() };
+        let put = if st {
+            format!("w.st{fi} = clc; ")
+        } else {
+            String::new()
+        };
         let _ = write!(
             out,
             "/// DPI export `{name}`: calls the SV function.\nfn dpix{j}(w: &mut World, k: &mut Kernel<World>{cparams}) -> {core_ret} {{\n    {get}{pre}\n    let r = f{fi}(w, k, &mut clc);\n    {post}{put}\n    r\n}}\n\n"
@@ -840,10 +890,7 @@ pub(crate) fn exports(d: &Design, cx: &mut crate::body::Cx, rust: bool) -> Res<S
         }
     }
     if rust {
-        let _ = write!(
-            out,
-            "impl DpiCx<'_> {{\n    /// Hierarchical name of the calling scope.\n    pub fn scope(&self) -> &'static str {{\n        DPI_SCOPE_NAME\n    }}\n\n{methods}}}\n\n"
-        );
+        let _ = write!(out, "impl DpiCx<'_> {{\n{methods}}}\n\n");
     }
     Ok(out)
 }
@@ -852,7 +899,7 @@ pub(crate) fn exports(d: &Design, cx: &mut crate::body::Cx, rust: bool) -> Res<S
 pub(crate) fn prelude(rust: bool, scope: &str) -> String {
     if rust {
         format!(
-            "const DPI_SCOPE_NAME: &str = {scope:?};\n\n/// What a `context` DPI import can do: the model at the call site. Methods call the\n/// design's DPI exports.\npub struct DpiCx<'a> {{\n    pub(crate) w: &'a mut World,\n    pub(crate) k: &'a mut Kernel<World>,\n}}\n\n"
+            "const DPI_SCOPE_NAME: &str = {scope:?};\n\n/// What a `context` DPI import can do: the model at the call site. Methods call the\n/// design's DPI exports.\npub struct DpiCx<'a> {{\n    pub(crate) w: &'a mut World,\n    pub(crate) k: &'a mut Kernel<World>,\n}}\n\nimpl DpiCx<'_> {{\n    /// Hierarchical name of the calling scope.\n    pub fn scope(&self) -> &'static str {{\n        DPI_SCOPE_NAME\n    }}\n}}\n\n"
         )
     } else {
         "thread_local! {\n    /// The model an import wrapper is running for (`exports`).\n    static DPI_PTRS: std::cell::Cell<(*mut World, *mut Kernel<World>)> = const { std::cell::Cell::new((std::ptr::null_mut(), std::ptr::null_mut())) };\n    /// The registered DPI scope of the top instance (`svScope`).\n    static DPI_SCOPE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };\n}\n\n".to_string()

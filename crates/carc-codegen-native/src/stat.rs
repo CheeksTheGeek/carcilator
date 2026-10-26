@@ -181,11 +181,6 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool, keep_empty: bool) -> Res<Opti
     if statics.is_empty() && !keep_empty {
         return Ok(None);
     }
-    // A DPI export stores to design variables from inside an import call, outside the schedule
-    // the planner proved against; the event kernel (which notifies readers) runs such a design.
-    if !statics.is_empty() && !d.exports.is_empty() {
-        return unsup("DPI exports in a design with a static schedule");
-    }
     for (iid, inst) in &insts {
         let ds = &an.defs[inst.def];
         for (uid, _) in ds.units.iter_enumerated() {
@@ -435,6 +430,8 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool, keep_empty: bool) -> Res<Opti
     let mut dyn_evt: BTreeSet<usize> = BTreeSet::new();
     let mut init_refs: BTreeSet<usize> = BTreeSet::new();
     let mut dyn_writes: BTreeSet<usize> = BTreeSet::new();
+    // How many dynamic bodies write each variable (a net with one writer needs no resolution).
+    let mut dyn_writers: HashMap<usize, usize> = HashMap::new();
     // Writes that may overlap static writes of the same variable: those of a stimulus-like
     // process (the schedule kept it out of any conflict: reasons only `Timed`/`Suspends`) and of
     // variable initialisers run away from the static instants (precondition 1 of the equivalence
@@ -473,6 +470,9 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool, keep_empty: bool) -> Res<Opti
         if !stimulus {
             dyn_writes_excl.extend(w.iter().copied());
         }
+        for v in &w {
+            *dyn_writers.entry(*v).or_default() += 1;
+        }
         dyn_writes.extend(w);
         if let carc_ir::Sensitivity::Explicit(ev) = &p.sens {
             for t in &ev.terms {
@@ -485,17 +485,46 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool, keep_empty: bool) -> Res<Opti
     }
     for (vid, var) in dd.vars.iter_enumerated() {
         if let Some(b) = var.init {
+            let mut iw = BTreeSet::new();
             scan_refs(
                 d,
                 top_def,
                 &dd.bodies[b],
                 &mut init_refs,
-                &mut dyn_writes,
+                &mut iw,
                 &mut dyn_evt,
                 &mut BTreeSet::new(),
             );
+            for v in &iw {
+                *dyn_writers.entry(*v).or_default() += 1;
+            }
+            dyn_writes.extend(iw);
             let _ = vid;
         }
+    }
+    // A DPI export runs inside an import call, as dynamic code: what it reads and writes counts
+    // like the references of the threads that stay dynamic. It may run at any instant, so its
+    // writes can overlap static writes of the same variable and are not excluded.
+    for e in &d.exports {
+        if e.pkg.is_some() || e.def.is_some_and(|x| x != top_def) {
+            return unsup("DPI export outside the top definition");
+        }
+        let fb = dd.funcs[e.func].body;
+        let mut w = BTreeSet::new();
+        scan_refs(
+            d,
+            top_def,
+            &dd.bodies[fb],
+            &mut dyn_refs,
+            &mut w,
+            &mut dyn_evt,
+            &mut BTreeSet::new(),
+        );
+        for v in &w {
+            *dyn_writers.entry(*v).or_default() += 2;
+        }
+        dyn_writes_excl.extend(w.iter().copied());
+        dyn_writes.extend(w);
     }
     dyn_refs.extend(init_refs.iter().copied());
 
@@ -1148,11 +1177,17 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool, keep_empty: bool) -> Res<Opti
         if written.contains(w) && dyn_writes_excl.contains(w) {
             return unsup("a variable written by both dynamic and static code");
         }
+        // A net with one dynamic driver and no static one resolves to that driver's value.
+        let single = !written.contains(w) && dyn_writers.get(w).copied().unwrap_or(0) <= 1;
         if matches!(
             dd.vars[carc_ir::VarId::new(*w)].kind,
-            carc_ir::VarKind::Net { .. }
+            carc_ir::VarKind::Net { resolution, .. }
+                if !(single && resolution == carc_ir::Resolution::Wire)
         ) {
-            return unsup("dynamic write to a net");
+            return unsup(format!(
+                "dynamic write to net `{}`",
+                dd.vars[carc_ir::VarId::new(*w)].name.as_str()
+            ));
         }
     }
     // Dynamic code reads and writes the native fields directly; waiters on a static result are
@@ -1274,7 +1309,7 @@ fn scan_refs(
                     writes.insert(c);
                 }
             }
-            Op::SysCall(_, args) | Op::Call { args, .. } => {
+            Op::SysCall(_, args) | Op::Call { args, .. } | Op::DpiCall { args, .. } => {
                 for a in args {
                     if let carc_ir::Arg::Place(p) = a
                         && let Some(c) = var_cell(p)

@@ -371,9 +371,6 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
                     resolution: Resolution::User(_),
                     ..
                 } => return unsup("user-defined net resolution"),
-                VarKind::Net { .. } | VarKind::Port { .. } if ty.bits_info(var.ty).is_none() => {
-                    return unsup(format!("non-bit net or port `{}`", var.name.as_str()));
-                }
                 _ => {}
             }
             let (sty, sdef) = storage(ty, var.ty)?;
@@ -387,7 +384,7 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
                     (Const::Str(t), Rt::Str) => format!("{t:?}.as_bytes().to_vec()"),
                     (c, r) => return unsup(format!("parameter value {c:?} for {r:?}")),
                 },
-                VarKind::Net { resolution, .. } => {
+                VarKind::Net { resolution, .. } if ty.bits_info(var.ty).is_some() => {
                     let bi = ty
                         .bits_info(var.ty)
                         .map_or((1, false), |b| (b.width, b.four_state));

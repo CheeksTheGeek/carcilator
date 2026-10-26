@@ -480,6 +480,40 @@ fn procasswire_matches_verilator_select_rule() {
     }
 }
 
+/// V3Undriven.cpp:620-640: MULTIDRIVEN needs two whole-variable writes of a non-hierarchical
+/// reference, and is gated on the lint_off state at the variable's declaration.
+#[test]
+fn multidriven_matches_verilator_whole_write_rule() {
+    for (n, src, warns) in [
+        (
+            "md_whole",
+            "module t; logic [1:0] a;\n always_comb a = 1;\n always_comb a = 2; endmodule\n",
+            true,
+        ),
+        (
+            "md_select",
+            "module t; logic [1:0] a; initial a = 0;\n always_comb a[0] = 1; endmodule\n",
+            false,
+        ),
+        (
+            "md_decl_off",
+            "module t;\n // verilator lint_off MULTIDRIVEN\n logic [1:0] a;\n // verilator lint_on MULTIDRIVEN\n \
+             always_comb a = 1;\n always_comb a = 2; endmodule\n",
+            false,
+        ),
+        (
+            "md_xref",
+            "interface i; int v; endinterface\n\
+             module m(input clk, i c); always_ff @(posedge clk) c.v <= 1; endmodule\n\
+             module t(input clk); i x(); m a(clk, x); m b(clk, x); endmodule\n",
+            false,
+        ),
+    ] {
+        let out = lint(n, src);
+        assert_eq!(out.contains("MULTIDRIVEN"), warns, "{n}:\n{out}");
+    }
+}
+
 /// verilog.y:107-110 and 1482: `m_varDeclTyped` set by an earlier typed ANSI port stays set,
 /// so a later untyped output (a net per IEEE 23.2.2.3) is assignable procedurally.
 #[test]

@@ -2096,6 +2096,41 @@ impl<'a, 'b> Em<'a, 'b> {
         Ok(())
     }
 
+    /// `$value$plusargs(fmt, place)`: the matching argument's text is scanned into the place
+    /// (`carc-interp`: `scan_value`); the result is whether one matched.
+    fn emit_value_plusargs(&mut self, vid: ValueId, fmt: &str, args: &[Arg]) -> Res<()> {
+        let Some(Arg::Place(p)) = args.first() else {
+            return unsup("$value$plusargs without a destination");
+        };
+        if matches!(p, Place::Concat(_)) {
+            return unsup("$value$plusargs into a concatenation");
+        }
+        let pr = self.resolve(p)?;
+        let conv = match (pr.pty, pr.val) {
+            (Pty::T(t), _) if matches!(self.types().get(t), Type::String) => "text.clone()".into(),
+            (_, true) => return unsup("$value$plusargs into a composite value"),
+            (pty, false) => match self.pty_bits(pty) {
+                Some(i) => format!(
+                    "carcilator_rt::native::scanio::bits_from_text({}, conv, &text)",
+                    i.width
+                ),
+                None => return unsup("$value$plusargs into a non-vector"),
+            },
+        };
+        let n = self.vn(vid);
+        let _ = writeln!(
+            self.out,
+            "match carcilator_rt::native::scanio::value_plusargs(k, {}) {{ Some((text, conv)) => {{ let _ = conv; let sv = {conv};",
+            rust_str(fmt)
+        );
+        self.emit_store(p, "sv", WriteKind::Blocking)?;
+        let _ = writeln!(
+            self.out,
+            "{n} = ops::flag(true); }} None => {{ {n} = ops::flag(false); }} }}"
+        );
+        Ok(())
+    }
+
     /// `$readmemh`/`$readmemb(file, mem[, start[, finish]])` into an unpacked array of vectors:
     /// the runtime scans the file (`memio::readmem`, the interpreter's `read_mem`), then each
     /// element is stored through the array place with the generated model's ordinary store.
@@ -2154,6 +2189,9 @@ impl<'a, 'b> Em<'a, 'b> {
         let out_w = self.types().bits_info(vd.ty).map_or(32, |i| i.width);
         if let SysFn::ReadMem { hex } = f {
             return self.emit_readmem(*hex, args);
+        }
+        if let SysFn::ValuePlusargs { fmt } = f {
+            return self.emit_value_plusargs(vid, fmt, args);
         }
         let vals = Self::val_args(args)?;
         let unit = self.cx.unit;
@@ -2264,6 +2302,14 @@ impl<'a, 'b> Em<'a, 'b> {
                     "render(&k.ctx, {}, &{a}, {unit}, \"\", {scope})",
                     rust_str(fmt)
                 );
+                self.assign(vid, &e);
+            }
+            SysFn::TestPlusargs => {
+                let Some(s) = vals.first() else {
+                    return unsup("$test$plusargs without an argument");
+                };
+                let s = self.str_bytes(*s)?;
+                let e = format!("ops::flag(carcilator_rt::native::scanio::test_plusargs(k, &{s}))");
                 self.assign(vid, &e);
             }
             SysFn::Fopen => {

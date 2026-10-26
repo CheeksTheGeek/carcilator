@@ -311,6 +311,8 @@ pub struct Options {
     pub files: Vec<String>,
     pub cpp_files: Vec<String>,
     pub ld_lib_files: Vec<String>,
+    /// `.rs` files (Carcilator extension): a Rust DPI module or an `--exe` testbench.
+    pub rs_files: Vec<String>,
     pub vlt_files: Vec<String>,
     pub libraries: Vec<String>,
     pub libmap_files: Vec<String>,
@@ -405,6 +407,7 @@ impl Default for Options {
             files: Vec::new(),
             cpp_files: Vec::new(),
             ld_lib_files: Vec::new(),
+            rs_files: Vec::new(),
             vlt_files: Vec::new(),
             libraries: Vec::new(),
             libmap_files: Vec::new(),
@@ -901,6 +904,8 @@ impl Options {
                 self.cpp_files.push(filename);
             } else if ends(".a") || ends(".o") || ends(".so") {
                 self.ld_lib_files.push(filename);
+            } else if ends(".rs") {
+                self.rs_files.push(filename);
             } else if ends(".vlt") {
                 self.vlt_files.push(filename);
             } else {

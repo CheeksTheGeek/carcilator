@@ -162,3 +162,24 @@ endmodule
 "#,
     );
 }
+
+#[test]
+fn constant_always_comb_runs_before_initial() {
+    // t_concat_casts: an always_comb that reads nothing still runs ahead of the initial blocks.
+    finishes(
+        "comb_before_initial",
+        r#"
+module t (input clk);
+  logic [31:0] a;
+  logic [1:0][7:0] f;
+  always_comb begin a = 32'd7; f[0] = a[7:0]; end
+  initial begin
+    if (a != 7) $stop;
+    if (f[0] != 7) $stop;
+    $write("*-* All Finished *-*\n");
+    $finish;
+  end
+endmodule
+"#,
+    );
+}

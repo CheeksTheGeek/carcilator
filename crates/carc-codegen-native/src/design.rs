@@ -444,6 +444,14 @@ fn emit_with(
                     "    {{ let t = k.new_thread(p{n}, 0, {st}); a{n}(&mut w, &mut k, t, None); }}"
                 );
             }
+            Spawn::Comb => {
+                // Combinational processes run in the comb region, ahead of the `initial`
+                // blocks (hier.rs does the same; t_concat_casts).
+                let _ = writeln!(
+                    spawns,
+                    "    {{ let t = k.new_comb_thread(p{n}, 0); k.wake(t); }}"
+                );
+            }
             _ => {
                 let _ = writeln!(
                     spawns,

@@ -269,6 +269,9 @@ pub struct Kernel<W> {
     timeq_seq: u64,
     /// Set once the run must end.
     pub status: Option<Exit>,
+    /// The run was already finishing when the running process was entered (`sched.rs`
+    /// `finish_at_entry`).
+    fin_entry: bool,
     activations: u64,
     /// Zero-delay loop guard (0 = 50 million).
     pub max_activations: u64,
@@ -302,6 +305,7 @@ impl<W> Kernel<W> {
             timeq: BinaryHeap::new(),
             timeq_seq: 0,
             status: None,
+            fin_entry: false,
             activations: 0,
             max_activations: 200_000,
             finals: Vec::new(),
@@ -554,9 +558,12 @@ impl<W> Kernel<W> {
         });
     }
 
-    /// `$finish` / `$stop` executed.
-    pub fn finish(&mut self, file: &str, line: i32, stop: bool) {
+    /// `$finish` / `$stop` executed. Returns true when this call started the finish and the
+    /// process was not entered already finishing: a process inside a loop then ends at once
+    /// (Verilator's loops test `gotFinish`; `carc-interp` `sched.rs`, t_while_finish).
+    pub fn finish(&mut self, file: &str, line: i32, stop: bool) -> bool {
         use crate::context::FileLine;
+        let first = self.status.is_none() && !self.fin_entry;
         if stop {
             self.ctx
                 .print_warn_error("%Error", FileLine::new(file, line), "Verilog $stop");
@@ -568,6 +575,7 @@ impl<W> Kernel<W> {
             self.ctx.finish(FileLine::new(file, line));
             self.status.get_or_insert(Exit::Finish);
         }
+        first
     }
 
     /// `$fatal`-style end of the run after the message was printed.
@@ -614,6 +622,7 @@ impl<W> Kernel<W> {
             let m = &self.th[tid as usize];
             (m.run, m.inst)
         };
+        self.fin_entry = self.status.is_some();
         f(w, self, Tc { tid, inst });
     }
 
@@ -717,6 +726,7 @@ impl<W> Kernel<W> {
     /// Run the `final` blocks (once).
     pub fn run_finals(&mut self, w: &mut W) {
         self.ctx.executing_final = true;
+        self.fin_entry = true;
         for tid in std::mem::take(&mut self.finals) {
             self.th[tid as usize].alive = true;
             let (f, inst) = {

@@ -126,6 +126,21 @@ impl From<std::io::Error> for GenError {
     }
 }
 
+/// Run the generator's analysis and emission for `design` without writing anything: `Ok` when
+/// [`generate`] would accept it, else the first reason it would not. Used by `carcilator
+/// --native-check` to rank the remaining gaps without building.
+///
+/// # Errors
+/// [`GenError::Unsupported`] when the design needs a construct not emitted natively yet.
+pub fn check(design: &Design, opts: &GenOptions) -> Result<(), GenError> {
+    let lay = design::Layout {
+        prefix: &opts.crate_prefix,
+        defs_per_group: opts.defs_per_group,
+        dpi_rust: opts.dpi_rust.is_some(),
+    };
+    design::emit(design, opts.testbench.as_deref(), &lay).map(|_| ())
+}
+
 /// Generate a cargo workspace for `design` under `out_dir`.
 ///
 /// # Errors

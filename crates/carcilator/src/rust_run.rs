@@ -19,9 +19,36 @@ fn fail(msg: &str) -> i32 {
 /// `-cc --exe <prefix>__main.cpp` form: the generated model is then built into the executable
 /// the driver's `make` step would have produced (as `--interp` does).
 pub fn native_driver(opts: &Options) -> bool {
-    std::env::var("CARCILATOR_CODEGEN").is_ok_and(|v| v == "native")
+    (std::env::var("CARCILATOR_CODEGEN").is_ok_and(|v| v == "native") || check_file().is_some())
         && opts.exe
         && matches!(crate::interp_run::recognise_driver_main(opts), Ok(Some(_)))
+}
+
+/// `CARCILATOR_NATIVE_CHECK=<file>`: instead of building, run the native generator and append
+/// `<test>\t<verdict>` to the file (`OK`, or `UNSUPPORTED: <first reason>`). The test name is the
+/// `obj_vlt/<test>` component of `-Mdir`. Driven by `cargo xtask native-gaps`.
+fn check_file() -> Option<PathBuf> {
+    std::env::var_os("CARCILATOR_NATIVE_CHECK")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
+fn record_verdict(file: &Path, mdir: &str, verdict: &str) {
+    use std::io::Write as _;
+    let test = mdir
+        .split_once("obj_vlt/")
+        .map_or(mdir, |(_, r)| r)
+        .split('/')
+        .next()
+        .unwrap_or(mdir);
+    let line = format!("{test}\t{}\n", verdict.replace(['\n', '\t'], " "));
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(file)
+    {
+        let _ = f.write_all(line.as_bytes());
+    }
 }
 
 /// Run the `--binary` flow for `design`; returns the process exit status.
@@ -62,7 +89,7 @@ fn main_rust_inner(opts: &Options, design: &sv_lang::Design, diag: &mut Diag) ->
     let ws = mdir.join(format!("{prefix}_rs2"));
     // `CARCILATOR_CODEGEN=native` selects the standalone native generator; designs it does not
     // emit yet (`Unsupported`) fall back to the hybrid with a note on stderr.
-    if std::env::var("CARCILATOR_CODEGEN").is_ok_and(|v| v == "native")
+    if (std::env::var("CARCILATOR_CODEGEN").is_ok_and(|v| v == "native") || check_file().is_some())
         && let Some(code) = native_flow(opts, &d, mdir, &ws, &prefix)
     {
         return code;
@@ -181,6 +208,15 @@ fn native_flow(
         .and_then(|v| v.parse().ok())
     {
         gopts.defs_per_group = n;
+    }
+    if let Some(file) = check_file() {
+        let v = match carc_codegen_native::check(renamed.as_ref().unwrap_or(d), &gopts) {
+            Ok(()) => "OK".to_string(),
+            Err(carc_codegen_native::GenError::Unsupported(why)) => format!("UNSUPPORTED: {why}"),
+            Err(e) => format!("ERROR: {e}"),
+        };
+        record_verdict(&file, &opts.mdir, &v);
+        return Some(0);
     }
     let report = match carc_codegen_native::generate(renamed.as_ref().unwrap_or(d), &gopts, &nws) {
         Ok(r) => r,

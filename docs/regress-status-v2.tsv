@@ -4,8 +4,8 @@
 # internal_inspect     n=  380  pass=49  fail=268  unsupported=46  skip=17
 # lint_accept          n=  145  pass=125  fail=20  unsupported=0  skip=0
 # other                n=   15  pass=7  fail=8  unsupported=0  skip=0
-# semantic_sim         n= 2970  pass=1433  fail=618  unsupported=687  skip=232
-# TOTAL                n= 4524  pass=1999  fail=1530  unsupported=741  skip=254
+# semantic_sim         n= 2970  pass=1434  fail=617  unsupported=687  skip=232
+# TOTAL                n= 4524  pass=2000  fail=1529  unsupported=741  skip=254
 # top 15 failure causes (count, cause)
 #    188  driver: Exec of verilator ok, but expected to fail
 #    173  %Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)

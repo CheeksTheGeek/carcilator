@@ -155,6 +155,32 @@ fn collect_rw(cx: &Cx, inst: usize, body: &Body, rw: &mut Rw) -> Res<()> {
     Ok(())
 }
 
+/// Statements building `terms` (a change on every cell `body` reads, as `subscribe_cells`).
+pub(crate) fn read_terms(cx: &Cx, inst: usize, body: &Body) -> Res<String> {
+    let mut rw = Rw {
+        reads: BTreeMap::new(),
+        reads_other: false,
+        writes: BTreeSet::new(),
+        seen: BTreeSet::new(),
+    };
+    collect_rw(cx, inst, body, &mut rw)?;
+    if rw.reads_other {
+        return unsup("wait(condition) reading a package or class member");
+    }
+    let mut terms = String::from("let mut terms = Terms::new();\n");
+    for (c, (f, bits)) in &rw.reads {
+        if *bits {
+            let _ = writeln!(terms, "terms.push(term_cell({c}, KEdge::Change, &w.{f}));");
+        } else {
+            let _ = writeln!(
+                terms,
+                "terms.push(term_val({c}, dynv::ToVal::to_val(&w.{f})));"
+            );
+        }
+    }
+    Ok(terms)
+}
+
 /// One spawn statement with the interpreter's ordering key.
 struct SpawnStmt {
     pass: u8,
@@ -652,7 +678,8 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
     let _ = write!(
         s,
         "pub struct World {{\n{fields}    pub k: Vec<BitVec>,\n    pub drv: usize,\n    pub time0: Vec<u32>,\n{frame_fields}{st_fields}}}\n\nimpl World {{\n    fn new() -> Self {{\n        World {{\n{inits}            k: vec![\n{consts}            ],\n            drv: 0,\n            time0: Vec::new(),\n{frame_inits}{st_inits}        }}\n    }}\n}}\n\n{}\n{fn_structs}\n{}",
-        out.frames, out.funcs
+        out.frames,
+        format!("{}{}", out.funcs, cx.extra_funcs)
     );
     let _ = write!(
         s,

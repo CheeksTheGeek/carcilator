@@ -510,3 +510,32 @@ endmodule
     assert!(want.1.contains("line 1"), "{want:?}");
     assert_eq!(want, run_generated(&d, "fio"));
 }
+
+#[test]
+fn wait_condition() {
+    let src = r#"
+module top;
+  logic [3:0] a = 0;
+  int n = 0;
+  event e;
+  initial begin
+    wait (a == 4'd3);
+    $display("a is 3 at %0t n=%0d", $time, n);
+    wait (a == 4'd3) $display("immediate");
+    wait (n >= 2);
+    $display("n>=2 at %0t", $time);
+    $finish;
+  end
+  initial begin
+    #5 a = 1;
+    #5 a = 3;
+    #5 n = 1;
+    #5 n = 2;
+  end
+endmodule
+"#;
+    let d = elaborate_src("waitc", src);
+    let want = interp(&d);
+    assert!(want.1.contains("a is 3 at 10"), "{want:?}");
+    assert_eq!(want, run_generated(&d, "waitc"));
+}

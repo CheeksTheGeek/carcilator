@@ -100,6 +100,11 @@ pub(crate) struct Cx<'a> {
     pub hier: Option<Hier>,
     /// Owner of the function being emitted (`Own::Def` for process bodies and initialisers).
     pub own: Own,
+    /// Helper functions generated while emitting a body (`wait(cond)` condition functions); the
+    /// driver appends them to the crate.
+    pub extra_funcs: String,
+    /// Number of `wait(cond)` condition functions emitted.
+    pub wait_conds: usize,
 }
 
 /// Where a variable lives in the hierarchical emitter, after following port aliases.
@@ -146,6 +151,8 @@ impl<'a> Cx<'a> {
             cur: d.tops[0].index(),
             hier: None,
             own: Own::Def,
+            extra_funcs: String::new(),
+            wait_conds: 0,
         }
     }
 
@@ -343,6 +350,9 @@ impl PRes {
     }
 }
 
+/// Block-state offset of a `wait (cond)` terminator entered without its block's ops.
+const WAIT_TERM: usize = 1 << 24;
+
 /// What kind of function is being emitted.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode {
@@ -363,6 +373,8 @@ pub(crate) struct Em<'a, 'b> {
     label: usize,
     /// The kind of function being emitted (set by `emit_blocks`).
     mode: Mode,
+    /// Index of the block whose terminator is being emitted.
+    cur_block: usize,
 }
 
 fn rust_str(s: &str) -> String {
@@ -397,6 +409,7 @@ impl<'a, 'b> Em<'a, 'b> {
             out: String::new(),
             label: 0,
             mode: Mode::Process,
+            cur_block: 0,
         }
     }
 
@@ -2439,11 +2452,51 @@ impl<'a, 'b> Em<'a, 'b> {
                     Mode::Value => self.out.push_str("unreachable!();\n"),
                 }
             }
-            Terminator::WaitCond { .. } => return unsup("wait(condition)"),
+            Terminator::WaitCond { cond_body, resume } => {
+                self.emit_wait_cond(*cond_body, *resume, mode)?;
+            }
             Terminator::Fork { .. } => return unsup("fork"),
             Terminator::Disable(_) => return unsup("disable"),
             Terminator::ScopeEnter { .. } => return unsup("disable scope"),
         }
+        Ok(())
+    }
+
+    /// `wait (cond)` (`sched.rs`): evaluate the condition body; true continues at `resume`,
+    /// otherwise the thread stays on this terminator and subscribes (any change) to every cell the
+    /// condition reads, re-evaluating when woken.
+    fn emit_wait_cond(&mut self, cond_body: carc_ir::BodyId, resume: carc_ir::BlockId, mode: Mode) -> Res<()> {
+        if mode == Mode::Value {
+            return unsup("wait(condition) in an initialiser");
+        }
+        if self.cx.hier.is_none() || self.cx.own != Own::Def {
+            return unsup("wait(condition) outside a hierarchy process");
+        }
+        let p = self.frame_pid()?;
+        let cb = &self.cx.def().bodies[cond_body];
+        let inst = self.cx.cur;
+        let tg = self.cx.tag();
+        let n = self.cx.wait_conds;
+        self.cx.wait_conds += 1;
+        let name = format!("wc{tg}{n}");
+        let mut f = format!("fn {name}(w: &mut World, k: &mut Kernel<World>) -> BitVec {{\n");
+        let mut em = Em::new(&mut *self.cx, cb, None);
+        for (sn, t, init) in em.slots()? {
+            let _ = writeln!(f, "let mut {sn}: {t} = {init};");
+        }
+        let start = format!("let mut blk: usize = {};", cb.entry.index());
+        em.emit_blocks(Mode::Value, &start)?;
+        f.push_str(&em.out);
+        f.push_str("}\n\n");
+        self.cx.extra_funcs.push_str(&f);
+        self.cx.functions += 1;
+        let terms = crate::hier::read_terms(self.cx, inst, cb)?;
+        let _ = writeln!(
+            self.out,
+            "{{ if {name}(w, k).truth() == Bit::One {{ blk = {}; continue 'run; }} {terms} w.f{tg}{p}.blk = {}; k.subscribe(tc.tid, terms); return; }}",
+            resume.index(),
+            self.cur_block
+        );
         Ok(())
     }
 
@@ -2475,6 +2528,17 @@ impl<'a, 'b> Em<'a, 'b> {
             for v in &blk.ops {
                 let vd = &body.values[*v];
                 self.emit_op(*v, vd)?;
+            }
+            self.cur_block = bid.index();
+            if matches!(blk.term, Terminator::WaitCond { .. }) {
+                // A woken `wait (cond)` re-runs only the terminator (`sched.rs` stays on it with
+                // `pc` past the ops): state `WAIT_TERM + block` is that terminator alone.
+                self.cur_block = WAIT_TERM + bid.index();
+                let _ = writeln!(
+                    self.out,
+                    "blk = {}; continue 'run;\n}}\n{} => {{",
+                    self.cur_block, self.cur_block
+                );
             }
             self.emit_term(blk, mode)?;
             self.out.push_str("}\n");

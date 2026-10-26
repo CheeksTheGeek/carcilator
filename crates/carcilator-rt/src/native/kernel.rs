@@ -17,6 +17,7 @@
 //! `$strobe`/`$monitor`, `force`, `fork`, event `iff` guards.
 
 use super::bitvec::{Bit, BitVec};
+use super::dynv::Value;
 use crate::context::Context;
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, VecDeque};
@@ -50,6 +51,9 @@ pub struct Term {
     pub fast: bool,
     /// Value at the last check of a `fast` term.
     pub lv: u128,
+    /// Value at the last check of a whole non-bit variable (a real, string, array or
+    /// composite), compared as a [`Value`] like `carc-interp`'s `subscribe_cells`.
+    pub lval: Option<Value>,
 }
 
 /// The terms of one wait; one or two is the common case and needs no allocation.
@@ -65,6 +69,7 @@ pub fn term_cell(cell: u32, edge: Edge, now: &BitVec) -> Term {
         last: now.clone(),
         fast: false,
         lv: 0,
+        lval: None,
     }
 }
 
@@ -78,6 +83,21 @@ pub fn term_u(cell: u32, edge: Edge, now: u128) -> Term {
         last: BitVec::placeholder(),
         fast: true,
         lv: now,
+        lval: None,
+    }
+}
+
+/// A watched whole non-bit variable (change of the value only), currently `now`.
+pub fn term_val(cell: u32, now: Value) -> Term {
+    Term {
+        cell,
+        lsb: 0,
+        width: 0,
+        edge: Edge::Change,
+        last: BitVec::placeholder(),
+        fast: false,
+        lv: 0,
+        lval: Some(now),
     }
 }
 
@@ -91,6 +111,7 @@ pub fn term_bits(cell: u32, edge: Edge, now: &BitVec, lsb: i64, width: u32) -> T
         last: now.sel(lsb, width),
         fast: false,
         lv: 0,
+        lval: None,
     }
 }
 
@@ -173,6 +194,8 @@ impl<W> Ord for Timed<W> {
 #[derive(Clone, Copy)]
 enum Now<'a> {
     Big(&'a BitVec),
+    /// The whole value of a non-bit variable.
+    Val(&'a Value),
     /// A two-state value of this width.
     Small(u32, u128),
 }
@@ -181,6 +204,7 @@ impl Now<'_> {
     fn big(&self) -> std::borrow::Cow<'_, BitVec> {
         match *self {
             Now::Big(b) => std::borrow::Cow::Borrowed(b),
+            Now::Val(_) => unreachable!("a value notification reached a bit term"),
             Now::Small(w, v) => std::borrow::Cow::Owned(if w <= 64 {
                 BitVec::from_u64(w, v as u64)
             } else {
@@ -345,6 +369,11 @@ impl<W> Kernel<W> {
         self.notify_now(cell, Now::Big(now));
     }
 
+    /// [`Kernel::notify`] for a variable that is not a bit vector (the whole new value).
+    pub fn notify_val(&mut self, cell: u32, now: &Value) {
+        self.notify_now(cell, Now::Val(now));
+    }
+
     /// [`Kernel::notify`] for a two-state variable of `width` (at most 128) bits: no `BitVec`
     /// is built unless a waiter needs one.
     #[inline]
@@ -401,9 +430,15 @@ impl<W> Kernel<W> {
             if t.cell != cell {
                 continue;
             }
+            if let Now::Val(v) = now {
+                let last = t.lval.replace(v.clone());
+                fire |= last.as_ref() != Some(v);
+                continue;
+            }
             if t.fast {
                 let n = match now {
                     Now::Small(_, v) => v,
+                    Now::Val(_) => unreachable!(),
                     Now::Big(b) => {
                         let p = b.val_plane();
                         u128::from(p[0]) | p.get(1).map_or(0, |h| u128::from(*h) << 64)

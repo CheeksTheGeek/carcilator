@@ -283,3 +283,16 @@ fn partial_force_and_release() {
     assert!(!build.contains("%Error"), "{build}");
     assert_eq!(out, "06b20 0c 02\nfeb3f fc 42\n06a00 fc 40\n08 00\n");
 }
+
+#[test]
+fn run_keeps_the_build_timing_mode() {
+    // BlackParrot bsg_nonsynth_clock_gen picks its implementation with `ifdef VERILATOR_TIMING`,
+    // which `--binary` defines (it implies --timing); the interpreter run elaborates again.
+    let (build, out, _) = run(
+        "timing-define",
+        "module top;\n`ifdef VERILATOR_TIMING\n  initial $display(\"timing\");\n`else\n  missing_module m();\n`endif\n\
+         endmodule\n",
+    );
+    assert!(!build.contains("%Error"), "{build}");
+    assert_eq!(out, "timing\n");
+}

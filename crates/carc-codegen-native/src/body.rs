@@ -553,6 +553,11 @@ impl<'a, 'b> Em<'a, 'b> {
 
     fn resolve(&mut self, p: &Place) -> Res<PRes> {
         let types = self.types();
+        if self.cx.hier.is_none()
+            && matches!(p, Place::Pkg(..) | Place::ClassStatic(..) | Place::ClassField(..))
+        {
+            return unsup("package or class place in a single-instance design");
+        }
         Ok(match p {
             Place::Var(v) => match self.cx.own {
                 Own::Pkg(pk) => self.pkg_res(pk, v.index()),

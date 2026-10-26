@@ -355,3 +355,25 @@ endmodule
 "#,
     );
 }
+
+/// `Callee::Virtual`'s handle operand must be remapped by value compaction (carc-ir
+/// `operands_mut`); a dead local store made the optimiser leave it dangling.
+#[test]
+fn virtual_call_after_dead_store() {
+    same(
+        "hier_virt_dead",
+        r#"
+class A; virtual function int f(); return 1; endfunction endclass
+class B extends A; virtual function int f(); return 2; endfunction endclass
+module top;
+  initial begin
+    A x; int dead;
+    dead = 3; dead = 4;
+    x = B'(new);
+    $display("%0d", x.f());
+    $finish;
+  end
+endmodule
+"#,
+    );
+}

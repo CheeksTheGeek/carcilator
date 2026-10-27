@@ -3,12 +3,49 @@
 //! workspace (`carc-codegen-rust`) -> `cargo build --offline` -> `<Mdir>/<exeName>`.
 //!
 //! The generated workspace lives in `<Mdir>/<prefix>_rs2` (the frozen `--reference-port` pipeline
-//! uses `<prefix>_rs`). Its target directory is `$CARCILATOR_TARGET_DIR` when set (share it
-//! between runs to keep the runtime crates built), else `<workspace>/target`.
+//! uses `<prefix>_rs`). Its target directory is a free slot under `$CARCILATOR_TARGET_DIR` when set
+//! (share it between runs to keep the runtime crates built), else `<workspace>/target`.
 
 use crate::options::Options;
 use carc_util::Diag;
 use std::path::{Path, PathBuf};
+
+/// The cargo target directory for the generated workspace `ws`, and the lock file that reserves it
+/// (held until the built executable is copied out). `$CARCILATOR_TARGET_DIR` names a directory
+/// shared between runs to keep the runtime crates built; cargo serializes every build that uses
+/// one target directory, so concurrent runs (the regression driver's `-j N`) each take the first
+/// free `slot<k>` under it. Without it, `<ws>/target`.
+fn target_dir(ws: &Path) -> (PathBuf, Option<std::fs::File>) {
+    const SLOTS: u32 = 64;
+    let base = match std::env::var_os("CARCILATOR_TARGET_DIR") {
+        Some(t) if !t.is_empty() => PathBuf::from(t),
+        _ => return (ws.join("target"), None),
+    };
+    if std::fs::create_dir_all(&base).is_err() {
+        return (base, None);
+    }
+    let open = |k: u32| {
+        std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(base.join(format!("slot{k}.lock")))
+            .ok()
+    };
+    for k in 0..SLOTS {
+        if let Some(f) = open(k)
+            && f.try_lock().is_ok()
+        {
+            return (base.join(format!("slot{k}")), Some(f));
+        }
+    }
+    // Every slot is busy: wait for one.
+    let k = std::process::id() % SLOTS;
+    match open(k) {
+        Some(f) if f.lock().is_ok() => (base.join(format!("slot{k}")), Some(f)),
+        _ => (base, None),
+    }
+}
 
 fn fail(msg: &str) -> i32 {
     eprintln!("{msg}");
@@ -113,10 +150,7 @@ fn main_rust_inner(opts: &Options, design: &sv_lang::Design, diag: &mut Diag) ->
         workspace: ws_abs.clone(),
         ..report
     };
-    let target = match std::env::var_os("CARCILATOR_TARGET_DIR") {
-        Some(t) if !t.is_empty() => PathBuf::from(t),
-        _ => ws_abs.join("target"),
-    };
+    let (target, _slot) = target_dir(&ws_abs);
     let built = match carc_codegen_rust::build(&report, &target) {
         Ok(p) => p,
         Err(e) => {
@@ -241,10 +275,7 @@ fn native_flow(
         workspace: ws_abs.clone(),
         ..report
     };
-    let target = match std::env::var_os("CARCILATOR_TARGET_DIR") {
-        Some(t) if !t.is_empty() => PathBuf::from(t),
-        _ => ws_abs.join("target"),
-    };
+    let (target, _slot) = target_dir(&ws_abs);
     let built = match carc_codegen_native::build(&report, &target) {
         Ok(p) => p,
         Err(e) => {

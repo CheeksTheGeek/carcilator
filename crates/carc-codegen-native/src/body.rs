@@ -390,15 +390,11 @@ fn rust_str(s: &str) -> String {
 
 /// `1ns` style text of a time exponent (`carc-interp` `scale_str`).
 fn scale_str(e: i32) -> String {
-    let u = match e {
-        -3 => "ms",
-        -6 => "us",
-        -9 => "ns",
-        -12 => "ps",
-        -15 => "fs",
-        _ => "s",
-    };
-    format!("1{u}")
+    // 1, 10 or 100 of the engineering unit at or above 10^e (`VerilatedContext::timeprecisionString`).
+    let k = e.div_euclid(3).clamp(-5, 0);
+    let mag = 10i64.pow((e - 3 * k).clamp(0, 2) as u32);
+    let u = ["fs", "ps", "ns", "us", "ms", "s"][(k + 5) as usize];
+    format!("{mag}{u}")
 }
 
 fn sys_name_unsup(f: &SysFn) -> String {
@@ -2497,8 +2493,8 @@ impl<'a, 'b> Em<'a, 'b> {
             }
             SysFn::PrintTimescale => {
                 let text = format!(
-                    "Time scale of ({}) is {} / {}\n",
-                    self.cx.scope,
+                    "Time scale of {} is {} / {}\n",
+                    self.cx.scope.rsplit('.').next().unwrap_or_default(),
                     scale_str(unit),
                     scale_str(i32::from(self.cx.d.timescale.precision.0)),
                 );

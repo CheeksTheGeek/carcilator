@@ -708,12 +708,9 @@ impl<W> Kernel<W> {
     /// `ctx.time` and run to quiescence (the static `eval` included), repeating until nothing is
     /// due. Unlike [`Self::run`] it never moves time itself.
     pub fn eval_timed(&mut self, w: &mut W) {
-        if super::vpi::enabled() {
-            let acc = self.vpi_access(w);
-            super::vpi::with_access(acc, || self.eval_timed_inner(w));
-        } else {
-            self.eval_timed_inner(w);
-        }
+        // DPI and VPI code called from the model reach the running context through `access`.
+        let acc = self.vpi_access(w);
+        super::vpi::with_access(acc, || self.eval_timed_inner(w));
     }
 
     /// The raw pointers VPI code reaches the running model through.
@@ -763,12 +760,9 @@ impl<W> Kernel<W> {
 
     /// Run the `final` blocks (once).
     pub fn run_finals(&mut self, w: &mut W) {
-        if super::vpi::enabled() {
-            let acc = self.vpi_access(w);
-            super::vpi::with_access(acc, || self.run_finals_inner(w));
-        } else {
-            self.run_finals_inner(w);
-        }
+        // DPI and VPI code called from the model reach the running context through `access`.
+        let acc = self.vpi_access(w);
+        super::vpi::with_access(acc, || self.run_finals_inner(w));
     }
 
     fn run_finals_inner(&mut self, w: &mut W) {

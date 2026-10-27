@@ -2,7 +2,7 @@
 //! DPI scopes, the DPI call context, user data and time queries
 //! (`verilated_dpi.cpp:524-790`; `verilated.h:1302-1313`; `verilated_imp.h:481-495`).
 
-use crate::{svScope, svTimeVal, thread_context, warn_print};
+use crate::{svScope, svTimeVal, warn_print, with_ctx};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_void};
@@ -172,7 +172,7 @@ pub unsafe extern "C" fn svGetTime(_scope: svScope, time: *mut svTimeVal) -> i32
     if time.is_null() {
         return -1;
     }
-    let t = thread_context().map_or(0, |c| c.time());
+    let t = with_ctx(|c| c.time).unwrap_or(0);
     // SAFETY: non-null checked above.
     unsafe {
         (*time).low = t as u32;
@@ -188,7 +188,7 @@ pub unsafe extern "C" fn svGetTimeUnit(scope: svScope, time_unit: *mut i32) -> i
         return -1;
     }
     let u = if scope.is_null() {
-        thread_context().map_or(0, |c| c.timeunit())
+        with_ctx(|c| c.time_unit).unwrap_or(0)
     } else {
         // SAFETY: from `register_scope`.
         i32::from(unsafe { (*(scope as *const DpiScope)).timeunit })
@@ -204,7 +204,7 @@ pub unsafe extern "C" fn svGetTimePrecision(_scope: svScope, time_precision: *mu
     if time_precision.is_null() {
         return -1;
     }
-    let p = thread_context().map_or(0, |c| c.timeprecision());
+    let p = with_ctx(|c| c.time_precision).unwrap_or(0);
     // SAFETY: non-null checked above.
     unsafe { *time_precision = p };
     0

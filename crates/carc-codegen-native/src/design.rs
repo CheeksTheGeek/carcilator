@@ -160,13 +160,23 @@ fn emit_planned(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<E
             return Ok(em);
         }
     }
-    let planned = match crate::stat::plan(design, true, testbench.is_some()) {
+    let planned = match crate::stat::plan(design, true, testbench.is_some(), false) {
         Ok(Some(p)) if !p.lazy.is_empty() => match emit_with(design, Some(p), testbench, lay) {
             Err(GenError::Unsupported(m)) if m == LAZY_RETRY => {
-                crate::stat::plan(design, false, testbench.is_some())
+                crate::stat::plan(design, false, testbench.is_some(), false)
             }
             other => return other,
         },
+        other => other,
+    };
+    // A testbench needs the typed model the plan describes: when the static path cannot hold
+    // the design's values, plan with every unit on the event kernel.
+    let planned = match planned {
+        Err(GenError::Unsupported(m))
+            if testbench.is_some() && design.insts.len() == 1 && m.contains("in the static path") =>
+        {
+            crate::stat::plan(design, false, true, true)
+        }
         other => other,
     };
     match planned {

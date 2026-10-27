@@ -697,7 +697,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             );
             return None;
         }
-        if sym.kind() == YK::ClassProperty {
+        if sym.kind() == YK::ClassProperty || self.cx.classes.stat.contains_key(&id) {
             let this = if self.cx.classes.stat.contains_key(&id) {
                 None
             } else {

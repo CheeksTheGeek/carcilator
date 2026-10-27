@@ -59,6 +59,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             // once, at time 0.
             if self.cx.info().var_of.contains_key(&m.id())
                 || self.cx.pkgs.vars.contains_key(&m.id())
+                || self.cx.classes.stat.contains_key(&m.id())
             {
                 continue;
             }

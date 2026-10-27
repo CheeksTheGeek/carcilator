@@ -336,7 +336,7 @@ fn same_body<'d>(a: SSym<'d>, b: SSym<'d>) -> bool {
 /// The static local variables of a module- or package-level subroutine that must live outside
 /// its frame: those with a declaration initialiser (run once, not per call) and, in an
 /// `automatic` subroutine, every one declared `static` (the frame would not keep them).
-fn static_locals<'d>(sub: SSym<'d>) -> Vec<SSym<'d>> {
+pub(crate) fn static_locals<'d>(sub: SSym<'d>) -> Vec<SSym<'d>> {
     fn walk<'d>(scope: SSym<'d>, auto: bool, ret: &Option<SymbolId>, out: &mut Vec<SSym<'d>>) {
         for m in scope.members() {
             match m.kind() {

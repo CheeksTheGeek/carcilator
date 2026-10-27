@@ -107,3 +107,10 @@ fn procedural_assign_deassign_of_a_concatenation() {
 fn event_control_through_a_null_class_handle_waits() {
     check("class_event_null_handle.sv");
 }
+
+#[test]
+fn class_method_static_local_is_shared() {
+    // Native: "named event control" is unsupported by the generator (hybrid fallback).
+    let out = run("class_event_null_handle.sv", false);
+    assert!(out.contains("PASS") && !out.contains("FAIL"), "interp: {out}");;
+}

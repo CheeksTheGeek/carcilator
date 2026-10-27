@@ -95,11 +95,21 @@ fn record_verdict(file: &Path, mdir: &str, verdict: &str) {
 /// elaborate to CIR so the design's own errors are reported, then stop.
 pub fn verilate_only(opts: &Options, design: &sv_lang::Design, diag: &mut Diag) -> i32 {
     diag.exit_if_errors();
-    if crate::interp_run::elaborate(design, diag, opts).is_none() {
+    let Some(d) = crate::interp_run::elaborate(design, diag, opts) else {
         return 1;
-    }
+    };
     diag.exit_if_errors();
+    if let Some(e) = savable_error(opts, &d) {
+        return fail(e);
+    }
     0
+}
+
+/// V3Error: a savable model cannot hold class objects (V3EmitCModel / V3Class).
+fn savable_error(opts: &Options, d: &carc_ir::Design) -> Option<&'static str> {
+    (opts.flag("savable") && makes_class_object(d)).then_some(
+        "%Error-UNSUPPORTED: Unsupported: --savable with dynamic new\n                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest\n%Error: Exiting due to 1 error(s)",
+    )
 }
 
 /// Run the `--binary` flow for `design`; returns the process exit status.
@@ -123,12 +133,27 @@ pub fn main_rust(opts: &Options, design: &sv_lang::Design, diag: &mut Diag) -> i
     main_rust_inner(opts, design, diag)
 }
 
+/// Does any body of `d` construct a class object (`new`)?
+fn makes_class_object(d: &carc_ir::Design) -> bool {
+    let has_new = |b: &carc_ir::Body| {
+        b.values
+            .iter()
+            .any(|vd| matches!(vd.op, carc_ir::Op::New { .. }))
+    };
+    d.defs.iter().any(|def| def.bodies.iter().any(has_new))
+        || d.packages.iter().any(|p| p.bodies.iter().any(has_new))
+        || d.classes.iter().any(|c| c.bodies.iter().any(has_new))
+}
+
 fn main_rust_inner(opts: &Options, design: &sv_lang::Design, diag: &mut Diag) -> i32 {
     diag.exit_if_errors();
     let Some(mut d) = crate::interp_run::elaborate(design, diag, opts) else {
         return 1;
     };
     diag.exit_if_errors();
+    if let Some(e) = savable_error(opts, &d) {
+        return fail(e);
+    }
     let _ = carc_opt::optimize(&mut d, &carc_opt::Options::default());
 
     let prefix = if opts.prefix.is_empty() {

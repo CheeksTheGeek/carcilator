@@ -22,11 +22,52 @@ pub fn is_false_positive(d: &Diagnostic) -> bool {
         body_references_return_var(d)
     } else if d.code == diag::MultipleContAssigns || d.code == diag::MixedVarAssigns {
         true
+    } else if d.code == diag::MultipleAlwaysAssigns {
+        !multidriven_matches_verilator(d, src)
     } else if d.code == diag::AssignToNet {
         crate::procasswire::accepted_by_verilator(d)
     } else {
         false
     }
+}
+
+/// V3Undriven.cpp:620-640: MULTIDRIVEN needs two whole-variable writes (`!m_inSelLhs`, and the
+/// earlier one recorded by `drivenWhole`), never fires on a hierarchical reference
+/// (`!VN_IS(nodep, VarXRef)`), and is gated on the lint state at the variable's declaration
+/// (`nodep->varp()->fileline()->warnIsOff`). slang also names the select in its message
+/// (`'aux[0]'`) and reports through the interface port (`c.v`).
+fn multidriven_matches_verilator(d: &Diagnostic, src: &str) -> bool {
+    let Some(name) = crate::compile::quoted_name(&d.message) else {
+        return true;
+    };
+    let m = crate::src_text::mask_comments(src);
+    let at = d.byte_offset.min(m.len());
+    let stmt = m[at..].split(['=', '<', ';']).next().unwrap_or("");
+    if stmt.contains('.') {
+        return false;
+    }
+    let bare = name.split(['[', '.']).next().unwrap_or(name);
+    // A select of a variable that an `initial` also writes: the select is skipped by
+    // V3Undriven and `initial` is not a combinational driver for the DFG overlap check.
+    if name.contains('[')
+        && m.lines().any(|l| {
+            crate::compile::word_positions(l, "initial")
+                .next()
+                .is_some()
+                && crate::compile::word_positions(l, bare).next().is_some()
+        })
+    {
+        return false;
+    }
+    // The declaration is the first mention of the name inside the enclosing module.
+    let mod_start = crate::compile::word_positions(&m[..at], "module")
+        .last()
+        .unwrap_or(0);
+    let Some(decl) = crate::compile::word_positions(&m[mod_start..], bare).next() else {
+        return true;
+    };
+    let line = m[..mod_start + decl].matches('\n').count() + 1;
+    !crate::lint_pragmas::LintPragmas::scan(src).suppressed(line, carc_util::Code::MULTIDRIVEN)
 }
 
 fn indent(line: &str) -> usize {

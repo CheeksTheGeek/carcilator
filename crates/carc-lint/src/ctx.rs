@@ -114,30 +114,21 @@ struct Pending {
     no_context: bool,
 }
 
-/// Inverse of [`line_col`]: the byte offset of 1-based `line`/`col` in `src`.
-pub fn offset_of(src: &str, line: usize, col: usize) -> usize {
-    let start = if line <= 1 {
-        0
-    } else {
-        src.bytes()
-            .enumerate()
-            .filter(|&(_, b)| b == b'\n')
-            .nth(line - 2)
-            .map_or(src.len(), |(i, _)| i + 1)
-    };
-    (start + col.saturating_sub(1)).min(src.len())
-}
-
-/// 1-based (line, column) of byte `off` in `src`.
-pub fn line_col(src: &str, off: usize) -> (usize, usize) {
-    let off = off.min(src.len());
-    let before = &src.as_bytes()[..off];
-    let line = before.iter().filter(|&&b| b == b'\n').count() + 1;
-    let start = before
-        .iter()
-        .rposition(|&b| b == b'\n')
-        .map_or(0, |p| p + 1);
-    (line, off - start + 1)
+/// Line-start index of `file`, built on first use (a linear scan per query is quadratic on a
+/// million-line file).
+fn index_of(map: &mut HashMap<String, Arc<Vec<usize>>>, file: &str, src: &str) -> Arc<Vec<usize>> {
+    map.entry(file.to_string())
+        .or_insert_with(|| {
+            let mut v = vec![0];
+            v.extend(
+                src.bytes()
+                    .enumerate()
+                    .filter(|&(_, b)| b == b'\n')
+                    .map(|(i, _)| i + 1),
+            );
+            Arc::new(v)
+        })
+        .clone()
 }
 
 impl<'a> Ctx<'a> {
@@ -199,23 +190,22 @@ impl<'a> Ctx<'a> {
     /// [`line_col`] of `off` in `file` (whose text is `src`), through a cached line index:
     /// a large file with thousands of blocks made the linear scan quadratic.
     pub fn line_col_of(&mut self, file: &str, src: &str, off: usize) -> (usize, usize) {
-        let starts = self
-            .line_starts
-            .entry(file.to_string())
-            .or_insert_with(|| {
-                let mut v = vec![0];
-                v.extend(
-                    src.bytes()
-                        .enumerate()
-                        .filter(|&(_, b)| b == b'\n')
-                        .map(|(i, _)| i + 1),
-                );
-                Arc::new(v)
-            })
-            .clone();
+        let starts = self.line_index(file, src);
         let off = off.min(src.len());
         let line = starts.partition_point(|&s| s <= off);
         (line, off - starts[line - 1] + 1)
+    }
+
+    /// Byte offsets of every line start of `file` (text `src`), computed once per file.
+    fn line_index(&mut self, file: &str, src: &str) -> Arc<Vec<usize>> {
+        index_of(&mut self.line_starts, file, src)
+    }
+
+    /// Inverse of [`Ctx::line_col_of`]: the byte offset of 1-based `line`/`col`.
+    pub fn offset_of_in(&mut self, file: &str, src: &str, line: usize, col: usize) -> usize {
+        let starts = self.line_index(file, src);
+        let start = starts.get(line.max(1) - 1).copied().unwrap_or(src.len());
+        (start + col.saturating_sub(1)).min(src.len())
     }
 
     /// Every procedural block of every instance body, once per module definition (blocks of a
@@ -384,7 +374,10 @@ impl<'a> Ctx<'a> {
                 let ok_l = at == 0 || !crate::sem::is_ident(b[at - 1]);
                 let ok_r = end >= b.len() || !crate::sem::is_ident(b[end]);
                 if ok_l && ok_r {
-                    let (line, col) = line_col(text, r.start + at);
+                    let starts = index_of(&mut self.line_starts, &file, text);
+                    let off = r.start + at;
+                    let line = starts.partition_point(|&s| s <= off);
+                    let col = off - starts[line - 1] + 1;
                     return Some(Loc {
                         file,
                         line,

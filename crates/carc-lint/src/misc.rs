@@ -16,7 +16,7 @@ use carc_util::Code;
 use sv_lang::kinds::{ExpressionKind, StatementKind, SymbolKind};
 use sv_lang::{BinaryOp, Expression, SemNode, Statement, UniquePriorityCheck};
 
-use crate::ctx::{Ctx, PH_BEGIN, PH_CONST, ProcBlock, line_col};
+use crate::ctx::{Ctx, PH_BEGIN, PH_CONST, ProcBlock};
 use crate::sem::walk;
 
 fn is_const_true(e: Expression<'_>) -> bool {
@@ -164,7 +164,7 @@ fn infinite_loops(
             continue;
         }
         let off = l.source_range().start.offset as usize;
-        let (line, col) = line_col(src, off);
+        let (line, col) = cx.line_col_of(file, src, off);
         let len = src[off..]
             .bytes()
             .take_while(|c| c.is_ascii_alphabetic())
@@ -202,7 +202,7 @@ fn if_depth(
             if depth > limit {
                 // `if` keyword; a preceding `else` is not part of the node.
                 let off = s.source_range().start.offset as usize;
-                let (line, col) = line_col(src, off);
+                let (line, col) = cx.line_col_of(&b.file, src, off);
                 cx.phase = PH_BEGIN;
                 cx.group = b.index;
                 cx.warn(

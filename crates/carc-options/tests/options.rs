@@ -653,7 +653,7 @@ fn passthrough_flags() {
 fn port_later_options_are_accepted() {
     let o = parse(
         "--trace-fst --trace-depth 3 --coverage --coverage-line --hierarchical --protect-ids \
-         --savable --json-only --public --public-flat-rw -MMD -MP --x-initial-edge \
+         --json-only --public --public-flat-rw -MMD -MP --x-initial-edge \
          --debug --debugi 5 --dump-tree --dumpi-graph 3 --stats --vpi -debugi-V3Width 3 \
          --gdb --rr --valgrind +librescan +notimingchecks -FI inc.vh t.v",
     );
@@ -731,4 +731,43 @@ fn option_table_is_sorted_and_unique() {
         "table must be strictly sorted without duplicates"
     );
     assert!(names.len() >= 300);
+}
+
+// V3Options::notify (V3Options.cpp:947-1085): cross-option errors, checked against the
+// reference Verilator's text (reference output captured with `verilator --lint-only ...`).
+#[test]
+fn notify_backend_modes_are_exclusive() {
+    let e = parse_err("--lint-only --build --json-only a.v");
+    assert!(
+        e.contains(
+            "%Error: The following cannot be used together: --build, --lint-only, --json-only. Suggest see manual"
+        ),
+        "{e}"
+    );
+    assert!(e.ends_with("%Error: Exiting due to 1 error(s)"), "{e}");
+    let e = parse_err("--lint-only --binary a.v");
+    assert!(
+        e.contains("--binary, --lint-only. Suggest see manual"),
+        "{e}"
+    );
+    let e = parse_err("-E --lint-only a.v");
+    assert!(e.contains("-E, --lint-only. Suggest see manual"), "{e}");
+    parse("--lint-only a.v");
+    parse("--binary a.v");
+}
+
+#[test]
+fn notify_trace_and_savable() {
+    let e = parse_err("--lint-only --trace-vcd --trace-fst a.v");
+    assert!(
+        e.contains("%Error: Only one of --trace-fst, --trace-saif or --trace--vcd may be used"),
+        "{e}"
+    );
+    // --lint-only turns --timing on by default, which --savable rejects.
+    let e = parse_err("--lint-only --savable --coverage a.v");
+    assert!(e.contains("%Error: Unsupported: --coverage and --savable not supported together"));
+    assert!(e.contains("%Error: Unsupported: --timing and --savable not supported together"));
+    assert!(e.ends_with("Exiting due to 2 error(s)"), "{e}");
+    parse("--lint-only --no-timing --savable a.v");
+    parse("--cc --savable a.v");
 }

@@ -776,6 +776,9 @@ impl Options {
         if o.fatal {
             return Err(o.diag.join("\n"));
         }
+        if o.early_exit.is_none() {
+            o.notify();
+        }
         if o.error_count > 0 {
             let mut text = o.diag.join("\n");
             text.push_str(&format!(
@@ -788,6 +791,58 @@ impl Options {
             o.finish();
         }
         Ok(o)
+    }
+
+    /// Cross-option consistency errors (`V3Options::notify`, `V3Options.cpp:947-1085`), run once
+    /// all arguments are parsed. The "Need --binary, --cc, ..." check is not reproduced: the
+    /// driver reports an unimplemented mode itself.
+    fn notify(&mut self) {
+        // m_build, m_preprocOnly, m_dpiHdrOnly, m_lintOnly and m_jsonOnly are mutually exclusive
+        // (V3Options.cpp:968-985).
+        let mut backend: Vec<&str> = Vec::new();
+        if self.build {
+            backend.push(if self.binary { "--binary" } else { "--build" });
+        }
+        if self.flag("E") {
+            backend.push("-E");
+        }
+        if self.flag("dpi-hdr-only") {
+            backend.push("--dpi-hdr-only");
+        }
+        if self.lint_only {
+            backend.push("--lint-only");
+        }
+        if self.flag("json-only") {
+            backend.push("--json-only");
+        }
+        if backend.len() > 1 {
+            self.error(&format!(
+                "The following cannot be used together: {}. Suggest see manual",
+                backend.join(", ")
+            ));
+        }
+        // V3Options.cpp:1008-1015: `--trace` alone means VCD; two formats are an error.
+        let formats = [
+            self.trace_enabled_fst,
+            self.trace_enabled_saif,
+            self.trace_enabled_vcd,
+        ];
+        if formats.iter().filter(|&&f| f).count() > 1 {
+            self.error("Only one of --trace-fst, --trace-saif or --trace--vcd may be used");
+        }
+        // V3Options.cpp:1072-1077. `--lint-only` and `--json-only` default `--timing` on
+        // (V3Options.cpp:1043), which counts as set for this check.
+        let savable = self.flag("savable");
+        if self.flag("coverage") && savable {
+            self.error("Unsupported: --coverage and --savable not supported together");
+        }
+        let timing_on = match self.timing {
+            Some(t) => t,
+            None => self.lint_only || self.flag("json-only"),
+        };
+        if timing_on && savable {
+            self.error("Unsupported: --timing and --savable not supported together");
+        }
     }
 
     /// Post-parse defaults (`V3Options::parseOptsList` tail, `V3Options.cpp:1086`).

@@ -468,9 +468,104 @@ fn procasswire_matches_verilator_select_rule() {
              for (g=0;g<2;g++) always @(posedge c) w[g*2 +: 2] <= 1; endmodule\n",
             false,
         ),
+        (
+            "pw_inline_genvar",
+            "module t(input c); wire [7:0] w;\n\
+             for (genvar i = 0; i < 2; ++i) always @(posedge c) w[4 * i +: 4] <= 1; endmodule\n",
+            false,
+        ),
     ] {
         let out = lint(n, src);
         assert_eq!(out.contains("PROCASSWIRE"), warns, "{n}:\n{out}");
+    }
+}
+
+/// Constructs slang rejects and the reference Verilator accepts (each measured against the
+/// reference binary): the codes are listed in `routing_table::ACCEPTED_ERRORS`.
+#[test]
+fn slang_only_errors_are_accepted() {
+    for (n, src) in [
+        (
+            "ac_kw",
+            "`begin_keywords \"VAMS-2.3\"\nmodule t; endmodule\n",
+        ),
+        ("ac_const", "module t; const int c; endmodule\n"),
+        (
+            "ac_enum",
+            "module t; typedef enum logic [2:0] { A = 1'b1 } e_t; endmodule\n",
+        ),
+        (
+            "ac_final_task",
+            "module t; task k; $display(\"x\"); #1; endtask final k(); endmodule\n",
+        ),
+    ] {
+        let out = lint(n, src);
+        assert!(!out.contains("%Error"), "{n}:\n{out}");
+    }
+}
+
+/// V3LinkParse.cpp:1488-1503, V3Width.cpp:2273, verilog.y:7237-7324: covergroup constructs that
+/// Verilator parses and ignores warn COVERIGN; the supported neighbours do not (each pair
+/// measured against the reference binary).
+#[test]
+fn covergroup_unsupported_constructs_warn_coverign() {
+    let wrap = |body: &str, group: &str| {
+        format!(
+            "module t; int value; bit enabled;\n covergroup cg;\n coverpoint value {{\n{body}\n}}\n\
+             {group}\n endgroup\n cg inst = new;\n endmodule\n"
+        )
+    };
+    for (n, body, group, warns) in [
+        ("cg_opt_bad", "option.detect_overlap = 1;", "", true),
+        ("cg_opt_ok", "option.at_least = 2;", "", false),
+        ("cg_dist1", "", "type_option.distribute_first = 1;", true),
+        ("cg_dist0", "", "type_option.distribute_first = 0;", false),
+        ("cg_iff_tr", "bins n = (0 => 1) iff (enabled);", "", true),
+        ("cg_iff_def", "bins d = default iff (!enabled);", "", true),
+        ("cg_plain_tr", "bins n = (0 => 1);", "", false),
+        ("cg_goto", "bins n = (0 [-> 2]);", "", true),
+        ("cg_nonconsec", "bins n = (1 [= 2]);", "", true),
+        ("cg_wildcard", "wildcard bins n = (2 => 3);", "", true),
+        // Unknown names are an error in Verilator, never this warning (guard: the regress
+        // test t_covergroup_option_bad).
+        ("cg_opt_unknown", "option.at_lest = 2;", "", false),
+    ] {
+        let out = lint(n, &wrap(body, group));
+        assert_eq!(out.contains("COVERIGN"), warns, "{n}:\n{out}");
+    }
+}
+
+/// V3Undriven.cpp:620-640: MULTIDRIVEN needs two whole-variable writes of a non-hierarchical
+/// reference, and is gated on the lint_off state at the variable's declaration.
+#[test]
+fn multidriven_matches_verilator_whole_write_rule() {
+    for (n, src, warns) in [
+        (
+            "md_whole",
+            "module t; logic [1:0] a;\n always_comb a = 1;\n always_comb a = 2; endmodule\n",
+            true,
+        ),
+        (
+            "md_select",
+            "module t; logic [1:0] a; initial a = 0;\n always_comb a[0] = 1; endmodule\n",
+            false,
+        ),
+        (
+            "md_decl_off",
+            "module t;\n // verilator lint_off MULTIDRIVEN\n logic [1:0] a;\n // verilator lint_on MULTIDRIVEN\n \
+             always_comb a = 1;\n always_comb a = 2; endmodule\n",
+            false,
+        ),
+        (
+            "md_xref",
+            "interface i; int v; endinterface\n\
+             module m(input clk, i c); always_ff @(posedge clk) c.v <= 1; endmodule\n\
+             module t(input clk); i x(); m a(clk, x); m b(clk, x); endmodule\n",
+            false,
+        ),
+    ] {
+        let out = lint(n, src);
+        assert_eq!(out.contains("MULTIDRIVEN"), warns, "{n}:\n{out}");
     }
 }
 
@@ -711,4 +806,17 @@ fn own_lints_stmtdly_and_ascrange() {
     );
     let off = run("--lint-only --no-timing u.v").2;
     assert!(!off.contains("STMTDLY"), "{off}");
+}
+
+/// `$c` takes any number of string/expression arguments (verilog.y `yD_C '(' cStrList ')'`).
+#[test]
+fn dollar_c_is_variadic() {
+    let sb = Sandbox::new("dollar_c");
+    sb.write(
+        "t.v",
+        "module t; int x; initial begin x = $c(\"1\", \"+\", \"2\"); $c(\"f(\", x, \")\"); end endmodule\n",
+    );
+    let (design, diag, out) = run("--lint-only t.v");
+    assert!(design.is_some());
+    assert_eq!(diag.error_count(), 0, "output:\n{out}");
 }

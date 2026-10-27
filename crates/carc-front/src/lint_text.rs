@@ -99,6 +99,7 @@ pub fn scan(src: &str, file_stem: &str) -> Vec<Finding> {
     scan_casex(&m, &mut out);
     scan_declfilename(&m, file_stem, &mut out);
     scan_preproczero(&m, &mut out);
+    crate::covergroup_lints::scan(&m, &mut out);
     out
 }
 

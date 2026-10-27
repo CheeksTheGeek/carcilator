@@ -327,3 +327,18 @@ before initials and before clocked logic samples them (`noalias_ports`, `concat_
   dynamic (`DynReason::Dpi`).
 * An export that blocks-writes a variable another unit reads makes both units dynamic
   (`BlockingRace`), as an inline blocking write in a clocked process does.
+
+## Front-end lint parity (lane v2-lint)
+- **Slang-only errors accepted** (`ACCEPTED_ERRORS`, `crates/carc-front/src/routing_table.rs`): 26
+  slang errors that the reference accepts are dropped globally (e.g. `TimeScaleFirstInScope`,
+  `EnumValueSizeMismatch`, `ObjectTooLarge`, `BadIntegerCast`, `Delay3NotAllowed`). Carcilator is
+  therefore more lenient than the LRM here, on purpose, to accept the same inputs as Verilator.
+- **LATCH** (`crates/carc-lint/src/latch.rs`): Verilator's "never latches" exemption
+  (V3Case.cpp:1198-1220, V3Active.cpp:359-366) is approximated per block, not per variable (the `unique if` rule alone is per variable, `chain_assigns`);
+  `unique` case exhaustive over an enum and table/decoder lowerings are not modelled.
+- **MULTIDRIVEN** (`slang_quirks.rs`): slang's "multiple always" error is filtered with textual
+  heuristics for hierarchical-reference writes, `lint_off MULTIDRIVEN` at the declaration, and
+  `initial` writes of a select. Verilator's DFG-based "Bit [n] ... multiple combinational
+  drivers" is not implemented (slang text is passed through).
+- **COVERIGN** (`covergroup_lints.rs`): text based; only option / transition-bin / `iff` /
+  `distribute_first` forms; non-constant `auto_bin_max`, cover-sequence `or` and FSM coverage are not covered.

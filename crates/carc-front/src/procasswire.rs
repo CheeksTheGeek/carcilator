@@ -140,7 +140,7 @@ fn is_genvar(masked: &str, id: &str) -> bool {
         let end = masked[p..].find(';').map_or(masked.len(), |e| p + e);
         masked[p + "genvar".len()..end]
             .split(',')
-            .any(|n| n.trim() == id)
+            .any(|n| n.split('=').next().is_some_and(|n| n.trim() == id))
     })
 }
 

@@ -140,6 +140,17 @@ fn readmem_flattens_every_dimension() {
     }
 }
 
+#[test]
+fn file_display_runs_static() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/fd_static.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "fd_static");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(last_static_units() > 0, "static path not taken");
+    assert!(got.1.contains("w3 d=03"), "{}", got.1);
+}
+
 struct Rng(u64);
 impl Rng {
     fn next(&mut self) -> u64 {

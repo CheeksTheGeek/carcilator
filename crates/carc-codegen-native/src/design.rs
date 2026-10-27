@@ -153,6 +153,12 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
                         flat.err()
                             .map_or("flat design too large".into(), |e| e.to_string())
                     )),
+                    // Both emissions failed: keep the reason of each.
+                    Err(GenError::Unsupported(m)) => unsup(format!(
+                        "{m} (flat: {})",
+                        flat.err()
+                            .map_or("flat design too large".into(), |e| e.to_string())
+                    )),
                     Err(e) => Err(e),
                 },
             },

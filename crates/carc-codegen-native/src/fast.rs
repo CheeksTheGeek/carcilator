@@ -1443,14 +1443,21 @@ impl<'a> Fast<'a> {
         }
         match f {
             SysFn::Display { kind, fmt, fd } => {
-                if *fd
-                    || !matches!(
-                        kind,
-                        carc_ir::DisplayKind::Display | carc_ir::DisplayKind::Write
-                    )
-                {
-                    return unsup("$fdisplay, $strobe or $monitor");
+                if !matches!(
+                    kind,
+                    carc_ir::DisplayKind::Display | carc_ir::DisplayKind::Write
+                ) {
+                    return unsup("$strobe or $monitor");
                 }
+                // `$fdisplay(fd, ...)`: the first operand is the descriptor.
+                let (fdx, vals) = if *fd {
+                    let Some(first) = vals.first() else {
+                        return unsup("file display without a descriptor");
+                    };
+                    (Some(format!("{} as u32", Self::vn(*first))), &vals[1..])
+                } else {
+                    (None, &vals[..])
+                };
                 // `%m` names the instance; a Definition shared by instances cannot know it.
                 let scope = match scope {
                     Some(s) => s,
@@ -1460,7 +1467,7 @@ impl<'a> Fast<'a> {
                     None => "\"\"".to_string(),
                 };
                 let mut parts = Vec::new();
-                for v in &vals {
+                for v in vals {
                     let (w, signed) = self.vw(*v)?;
                     parts.push(format!(
                         "FmtArg {{ value: FmtVal::Bits(&bv({w}, {} as u128)), signed: {signed} }}",
@@ -1472,9 +1479,13 @@ impl<'a> Fast<'a> {
                 } else {
                     ""
                 };
+                let sink = match fdx {
+                    Some(fdx) => format!("{cx}.fwrite({fdx}, &s);"),
+                    None => format!("{cx}.print(&s);"),
+                };
                 let _ = writeln!(
                     self.out,
-                    "{{ let mut s = render(&{cx}, {fmt:?}, &[{}], {unit}, \"\", {scope}); {nl} {cx}.print(&s); }}",
+                    "{{ let mut s = render(&{cx}, {fmt:?}, &[{}], {unit}, \"\", {scope}); {nl} {sink} }}",
                     parts.join(", ")
                 );
             }

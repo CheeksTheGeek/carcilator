@@ -314,3 +314,10 @@ before initials and before clocked logic samples them (`noalias_ports`, `concat_
 * Flattening is skipped when the flat design is neither static nor small; those hierarchies use the
   grouped per-Definition kernel emitter. A level-sensitive process runs once at the first
   evaluation and then on a change of its event terms, as Verilator does (5.032 checked).
+* `$fdisplay(32'h8000_0001, ...)` (the file-descriptor spelling of stdout) writes to stdout in the
+  native static path (`Context::fwrite`, a port of `VL_FWRITEF`/`fdWrite`); the interpreter's `emit`
+  does not treat that value as stdout. The native behaviour is Verilator's; the test avoids the case.
+* Unpacked arrays of two-state elements up to 128 bits are `Vec` fields of the static world
+  (non-blocking element writes are queued and applied at the commit, an index outside the range
+  drops the write and reads 0). `$readmemh/b` fills such an array through `Context::readmem`
+  (a port of `VL_READMEM_N`) in Verilator's row order for multi-dimensional arrays.

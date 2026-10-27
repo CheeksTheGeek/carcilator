@@ -59,10 +59,13 @@ pub struct Term {
     pub get: Option<Getter>,
 }
 
+/// The read function of a location term.
+type GetFn = dyn Fn(Option<&Value>) -> Value;
+
 /// Reads the watched value of a [`Term`]: given the whole notified value of a variable cell, or
 /// `None` for a heap notification ([`Kernel::notify_heap`]).
 #[derive(Clone)]
-pub struct Getter(std::rc::Rc<dyn Fn(Option<&Value>) -> Value>);
+pub struct Getter(std::rc::Rc<GetFn>);
 
 impl Getter {
     pub fn new(f: impl Fn(Option<&Value>) -> Value + 'static) -> Self {

@@ -933,11 +933,7 @@ impl<'a, 'b> Em<'a, 'b> {
         } else {
             pr.root.clone()
         };
-        if pr.notify.is_none()
-            && pr.native.is_none()
-            && pr.net.is_none()
-            && self.cx.heap_terms
-        {
+        if pr.notify.is_none() && pr.native.is_none() && pr.net.is_none() && self.cx.heap_terms {
             s.push_str("k.notify_heap();\n");
         }
         if let Some(c) = pr.notify {
@@ -1027,10 +1023,17 @@ impl<'a, 'b> Em<'a, 'b> {
                 continue;
             }
             let (Some(c), true) = (pr.notify, pr.elems.is_empty()) else {
-                return unsup(format!("event control on a non-bit variable, array element or local {:?} elems={}", t.place, pr.elems.len()));
+                return unsup(format!(
+                    "event control on a non-bit variable, array element or local {:?} elems={}",
+                    t.place,
+                    pr.elems.len()
+                ));
             };
             if pr.nonbit {
-                if !matches!(t.edge, Edge::Change | Edge::Event) || pr.lsb.is_some() || !pr.dsteps.is_empty() {
+                if !matches!(t.edge, Edge::Change | Edge::Event)
+                    || pr.lsb.is_some()
+                    || !pr.dsteps.is_empty()
+                {
                     return unsup("edge or part select on a non-bit variable");
                 }
                 let _ = writeln!(
@@ -2888,8 +2891,8 @@ impl<'a, 'b> Em<'a, 'b> {
         for &b in branches {
             // As the interpreter: a `join_any`/`join_none` branch that writes no local works on a
             // copy of the locals made now; all others share the parent's.
-            let share = join == JoinKind::Join
-                || crate::asyn::branch_writes_locals(self.body, b, resume);
+            let share =
+                join == JoinKind::Join || crate::asyn::branch_writes_locals(self.body, b, resume);
             let lr = if share { "lcr.clone()" } else { "lcr.deep()" };
             let _ = writeln!(
                 s,

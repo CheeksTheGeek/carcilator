@@ -180,7 +180,10 @@ pub(crate) fn machine_src<'a>(
     for (name, t, _) in &slots {
         let _ = writeln!(s, "    pub {name}: {t},");
     }
-    let _ = writeln!(s, "}}\nimpl V{id} {{\n    pub fn new() -> Self {{\n        V{id} {{");
+    let _ = writeln!(
+        s,
+        "}}\nimpl V{id} {{\n    pub fn new() -> Self {{\n        V{id} {{"
+    );
     for (name, _, init) in &slots {
         let _ = writeln!(s, "            {name}: {init},");
     }

@@ -276,12 +276,18 @@ frame state machine (it is cheaper and already validated).
   queued in branch order, never run synchronously; the parent waits for all/first/none.
   `join_any`/`join_none` branches that do not write locals get a deep copy of the locals
   (`sched.rs` `branch_writes_locals`), the others share them.
-- **Disable** of a scope, task or process, `wait fork` and `process` handles are cooperative
-  (per-thread control state checked after every await/call that can be disabled); see the module doc
-  of `asyn.rs`.
+- **Process handles** (`process::self/status/kill`) are implemented in `coro.rs`: the kernel tracks
+  the running thread (`cur`), each thread's handle object (field 0 = thread id, field 1 = version
+  bumped by `proc_ended` on end/kill, which notifies the heap cell so `await` re-checks) and a
+  killed flag. `disable fork` is implemented. **Not implemented yet**: `disable <block>`/`<task>`
+  (needs a cooperative per-thread redirect checked after every await; `sched.rs` `disable_op`
+  redirects the frames of other threads, which a Rust future cannot allow), `wait fork`.
 - **Event controls** the plain emitter rejected (named events, non-bit variables, array elements and
-  class/local places) become waiter terms over a per-place cell or, for locals, a per-thread
-  "any store" cell, as `carc-interp` `event_terms` does.
+  class places and array elements) become waiter terms. Cell places use a `Getter` over the cell's
+  value; class fields and other heap places watch one kernel "heap cell" that every store to a
+  heap location notifies (only emitted when the design has such a term), as `carc-interp`
+  `event_terms` does. Package variables and locals are not covered (no kernel cell / aliasing risk
+  of `Lc::get`).
 - Departure from Verilator: no per-construct awaiter classes (`VlForkSync`, `VlDelayScheduler`,
   `VlTriggerScheduler`); the kernel queues stay the only scheduler, so ordering equals the
   interpreter's by construction.

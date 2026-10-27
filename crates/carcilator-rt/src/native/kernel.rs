@@ -64,6 +64,29 @@ pub struct Term {
     /// A bit-vector member of a non-bit variable (a struct field, an array element) watched
     /// through these steps; `last` holds its value at the last check.
     pub steps: Option<Vec<super::dynv::Step>>,
+    /// A watched part of a composite variable or of a heap object (a class field, an array
+    /// element): how to read the watched value out of the notified one.
+    pub get: Option<Getter>,
+}
+
+/// The read function of a location term.
+type GetFn = dyn Fn(Option<&Value>) -> Value;
+
+/// Reads the watched value of a [`Term`]: given the whole notified value of a variable cell, or
+/// `None` for a heap notification ([`Kernel::notify_heap`]).
+#[derive(Clone)]
+pub struct Getter(std::rc::Rc<GetFn>);
+
+impl Getter {
+    pub fn new(f: impl Fn(Option<&Value>) -> Value + 'static) -> Self {
+        Getter(std::rc::Rc::new(f))
+    }
+}
+
+impl std::fmt::Debug for Getter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Getter")
+    }
 }
 
 /// The terms of one wait; one or two is the common case and needs no allocation.
@@ -81,6 +104,7 @@ pub fn term_cell(cell: u32, edge: Edge, now: &BitVec) -> Term {
         lv: 0,
         lval: None,
         steps: None,
+        get: None,
     }
 }
 
@@ -96,6 +120,7 @@ pub fn term_u(cell: u32, edge: Edge, now: u128) -> Term {
         lv: now,
         lval: None,
         steps: None,
+        get: None,
     }
 }
 
@@ -111,6 +136,7 @@ pub fn term_val(cell: u32, now: Value) -> Term {
         lv: 0,
         lval: Some(now),
         steps: None,
+        get: None,
     }
 }
 
@@ -131,6 +157,7 @@ pub fn term_member(cell: u32, edge: Edge, now: &Value, steps: Vec<super::dynv::S
         lv: 0,
         lval: None,
         steps: Some(steps),
+        get: None,
     }
 }
 
@@ -146,6 +173,25 @@ pub fn term_bits(cell: u32, edge: Edge, now: &BitVec, lsb: i64, width: u32) -> T
         lv: 0,
         lval: None,
         steps: None,
+        get: None,
+    }
+}
+
+/// A watched location inside a composite variable (`get` reads it from the cell's value) or in
+/// the heap (cell [`Kernel::heap_cell`]), currently `now`; `carc-interp`'s `event_terms` with a
+/// `Loc` that has steps.
+pub fn term_loc(cell: u32, edge: Edge, now: Value, get: Getter) -> Term {
+    Term {
+        cell,
+        lsb: 0,
+        width: 0,
+        edge,
+        last: BitVec::placeholder(),
+        fast: false,
+        lv: 0,
+        lval: Some(now),
+        steps: None,
+        get: Some(get),
     }
 }
 
@@ -326,6 +372,9 @@ pub struct Kernel<W> {
     /// Vacated `waiters` slots, reused by `subscribe`.
     free_waiters: Vec<u32>,
     cell_waiters: Vec<Vec<u32>>,
+    heap: u32,
+    /// The thread being run (`process::self()`).
+    pub(crate) cur: u32,
     active: VecDeque<Item<W>>,
     comb: VecDeque<Item<W>>,
     inactive: VecDeque<Item<W>>,
@@ -371,6 +420,8 @@ pub struct Kernel<W> {
     forced: std::collections::HashMap<u32, Option<BitVec>>,
     /// Some cell is forced: generated stores test this first.
     pub any_forced: bool,
+    /// Coroutine threads (forks and waiting tasks), see `coro.rs`.
+    pub(crate) co: super::coro::Coro,
 }
 
 impl<W> Kernel<W> {
@@ -382,7 +433,9 @@ impl<W> Kernel<W> {
             th: Vec::new(),
             waiters: Vec::new(),
             free_waiters: Vec::new(),
-            cell_waiters: (0..ncells).map(|_| Vec::new()).collect(),
+            // One more cell than the model has: the heap cell (`Kernel::heap_cell`).
+            cell_waiters: (0..=ncells).map(|_| Vec::new()).collect(),
+            heap: ncells as u32,
             active: VecDeque::new(),
             comb: VecDeque::new(),
             inactive: VecDeque::new(),
@@ -400,6 +453,7 @@ impl<W> Kernel<W> {
             inertial: std::collections::HashMap::new(),
             status: None,
             fin_entry: false,
+            cur: 0,
             activations: 0,
             max_activations: 50_000_000,
             finals: Vec::new(),
@@ -408,6 +462,7 @@ impl<W> Kernel<W> {
             static_dirty: false,
             forced: std::collections::HashMap::new(),
             any_forced: false,
+            co: super::coro::Coro::default(),
         }
     }
 
@@ -624,6 +679,7 @@ impl<W> Kernel<W> {
     /// A thread finished for good (`initial`, `final`).
     pub fn end(&mut self, tid: u32) {
         self.th[tid as usize].alive = false;
+        self.proc_ended(tid);
     }
 
     /// `subscribe`: the thread waits for any of `terms`.
@@ -660,6 +716,19 @@ impl<W> Kernel<W> {
             self.wake(tid);
         } else {
             self.subscribe(tid, terms);
+        }
+    }
+
+    /// The cell that stands for every class field and other heap location (`carc-interp`'s
+    /// `heap_cell`): a store to the heap calls [`Kernel::notify_heap`].
+    pub fn heap_cell(&self) -> u32 {
+        self.heap
+    }
+
+    /// A heap location was stored to: re-read every watched heap term.
+    pub fn notify_heap(&mut self) {
+        if !self.cell_waiters[self.heap as usize].is_empty() {
+            self.notify_now(self.heap, Now::Val(&Value::Void));
         }
     }
 
@@ -744,8 +813,26 @@ impl<W> Kernel<W> {
                 continue;
             }
             if let Now::Val(v) = now {
-                let last = t.lval.replace(v.clone());
-                fire |= last.as_ref() != Some(v);
+                let cur = match &t.get {
+                    Some(g) => (g.0)(Some(v)),
+                    None => v.clone(),
+                };
+                let last = t.lval.replace(cur.clone());
+                fire |= match t.edge {
+                    Edge::Change => last.as_ref() != Some(&cur),
+                    e => {
+                        let bit0 = |v: &Value| match v {
+                            Value::Bits(b) if b.width() > 0 => b.bit(0),
+                            _ => Bit::X,
+                        };
+                        let (o, n) = (last.as_ref().map_or(Bit::X, bit0), bit0(&cur));
+                        if e == Edge::Pos {
+                            (o == Bit::Zero && n != Bit::Zero) || (n == Bit::One && o != Bit::One)
+                        } else {
+                            (o == Bit::One && n != Bit::One) || (n == Bit::Zero && o != Bit::Zero)
+                        }
+                    }
+                };
                 continue;
             }
             if t.fast {
@@ -913,6 +1000,7 @@ impl<W> Kernel<W> {
             (m.run, m.inst)
         };
         self.fin_entry = self.status.is_some();
+        self.cur = tid;
         f(w, self, Tc { tid, inst });
     }
 

@@ -863,3 +863,138 @@ endmodule
 "#,
     );
 }
+
+#[test]
+fn fork_join_any_and_tasks_that_wait() {
+    same(
+        "hier_fork_tasks",
+        r#"
+module t;
+  int x;
+  task automatic w(int d); #d; x += d; $display("w %0d at %0t", d, $time); endtask
+  task automatic nest(int d); w(d); w(d + 1); endtask
+  initial begin
+    fork
+      w(3);
+      begin w(1); w(5); end
+    join_any
+    $display("after any %0t x=%0d", $time, x);
+    fork w(2); nest(4); join
+    $display("done %0t x=%0d", $time, x);
+    fork w(1); w(2); join_none
+    $display("none %0t", $time);
+    #10 disable fork;
+    $display("end %0t", $time);
+    $finish;
+  end
+endmodule
+"#,
+    );
+}
+
+#[test]
+fn fork_branches_copy_locals() {
+    same(
+        "hier_fork_locals",
+        r#"
+module t;
+  initial begin
+    for (int i = 0; i < 3; i++) begin
+      automatic int j = i * 10;
+      fork
+        begin #(i + 1); $display("a i=%0d j=%0d at %0t", i, j, $time); end
+        begin #(i + 2); j = j + 1; $display("b j=%0d at %0t", j, $time); end
+      join_none
+    end
+    #20 $display("end");
+    $finish;
+  end
+endmodule
+"#,
+    );
+}
+
+#[test]
+fn always_on_event_retriggers_itself() {
+    same(
+        "hier_event_self",
+        r#"
+module t;
+  int cyc;
+  event e;
+  always @(e) begin
+    $display("e=%0d", e.triggered);
+    ->e;
+    cyc = cyc + 1;
+    if (cyc >= 5) begin $display("Fin"); $finish; end
+  end
+  initial begin #1; ->e; #1; end
+endmodule
+"#,
+    );
+}
+
+#[test]
+fn events_in_arrays_and_class_fields() {
+    same(
+        "hier_event_loc",
+        r#"
+class C;
+  event ev;
+  int n;
+  task waiter(string nm);
+    @(ev); $display("%s woke at %0t", nm, $time);
+  endtask
+  task wait_n(int v);
+    @(n); $display("n=%0d at %0t (want %0d)", n, $time, v);
+  endtask
+endclass
+module t;
+  event arr[3];
+  C c = new;
+  initial begin
+    fork
+      begin @(arr[1]); $display("arr1 %0t", $time); end
+      begin @(arr[2]); $display("arr2 %0t", $time); end
+      c.waiter("w1");
+      c.wait_n(7);
+    join_none
+    #1 ->arr[2];
+    #1 ->arr[1];
+    #1 ->c.ev;
+    #1 c.n = 7;
+    #1 $finish;
+  end
+endmodule
+"#,
+    );
+}
+
+#[test]
+fn process_self_status_kill() {
+    same(
+        "hier_process_self",
+        r#"
+module t;
+  process p1, p2;
+  initial begin
+    p1 = process::self();
+    $display("self status %0d", p1.status());
+    #5 $display("end");
+    $finish;
+  end
+  initial begin
+    p2 = process::self();
+    #100 $display("not reached");
+  end
+  initial begin
+    #1;
+    $display("p2 %0d", p2.status());
+    p2.kill();
+    $display("p2 %0d", p2.status());
+    #1 $display("p1 %0d", p1.status());
+  end
+endmodule
+"#,
+    );
+}

@@ -112,7 +112,13 @@ pub(crate) fn fires_at_time0(
 /// Kernel cell ids of the `term_*` constructors in generated terms code.
 pub(crate) fn term_cells(code: &str) -> Vec<u32> {
     let mut v = Vec::new();
-    for pat in ["term_cell(", "term_val(", "term_bits(", "term_member("] {
+    for pat in [
+        "term_cell(",
+        "term_val(",
+        "term_bits(",
+        "term_member(",
+        "term_loc(",
+    ] {
         for part in code.split(pat).skip(1) {
             let n: String = part.chars().take_while(char::is_ascii_digit).collect();
             if let Ok(c) = n.parse() {
@@ -151,7 +157,7 @@ fn collect_rw(cx: &Cx, inst: usize, body: &Body, rw: &mut Rw) -> Res<()> {
                     rw.reads.insert(c, (f, bits));
                 }
             }
-            Op::Write { place, .. } => {
+            Op::Write { place, .. } | Op::Trigger(place) | Op::NbTrigger(place) => {
                 if let Some((c, _, _)) = place_cell(cx, inst, place) {
                     rw.writes.insert(c);
                 }
@@ -323,14 +329,39 @@ fn emit_proc<'a>(
     if matches!(sk, Spawn::Preponed | Spawn::Postponed) && body.may_suspend() {
         return unsup("a suspending preponed/postponed process");
     }
-    let frame = body.may_suspend().then_some(n);
+    let asy = cx.body_async(inst, Own::Def, body, false);
+    if asy && sk == Spawn::Final {
+        return unsup("fork or task call that suspends in a final block");
+    }
+    let frame = (body.may_suspend() && !asy).then_some(n);
+    if asy {
+        // An async machine (`asyn.rs`) driven by a wrapper future that repeats the body and runs
+        // the completion code of the plain process after every pass.
+        let id = format!("p{tag}{n}");
+        let src = crate::asyn::machine_src(cx, body, &id, "()", Mode::Process)?;
+        out.funcs.push_str(&src);
+        let tail = if sk == Spawn::Initial {
+            "return;"
+        } else {
+            "suspend().await;"
+        };
+        let _ = write!(
+            out.funcs,
+            "fn q{tag}{n}(tc: Tc) -> Fut {{\n    Box::pin(async move {{\n        let (w, k) = wk::<World>();\n        loop {{\n            w.drv = {driver};\n            {}\n            m{id}(tc, V{id}::new(), Lc::new(L{id}::new()), {}, usize::MAX).await;\n            {completion}            {tail}\n        }}\n    }})\n}}\n\n",
+            snap.1,
+            body.entry.index()
+        );
+        cx.functions += 1;
+    }
     let mut em = Em::new(cx, body, frame);
     let slots = em.slots()?;
     let mut f = format!(
         "fn p{tag}{n}(w: &mut World, k: &mut Kernel<World>, tc: Tc) {{\nw.drv = {driver};\n{}",
         snap.1
     );
-    let start = if frame.is_some() {
+    let start = if asy {
+        String::new()
+    } else if frame.is_some() {
         let mut fs = format!("pub struct F{tag}{n} {{\n    pub blk: usize,\n");
         let mut fi = format!(
             "impl F{tag}{n} {{\n    pub fn new() -> Self {{\n        F{tag}{n} {{\n            blk: {},\n",
@@ -352,15 +383,17 @@ fn emit_proc<'a>(
         }
         format!("let mut blk: usize = {};", body.entry.index())
     };
-    em.emit_blocks(Mode::Process, &start)?;
-    f.push_str(&em.out);
-    if frame.is_some() {
-        let _ = writeln!(f, "w.f{tag}{n} = F{tag}{n}::new();");
+    if !asy {
+        em.emit_blocks(Mode::Process, &start)?;
+        f.push_str(&em.out);
+        if frame.is_some() {
+            let _ = writeln!(f, "w.f{tag}{n} = F{tag}{n}::new();");
+        }
+        f.push_str(&completion);
+        f.push_str("}\n\n");
+        out.funcs.push_str(&f);
+        cx.functions += 1;
     }
-    f.push_str(&completion);
-    f.push_str("}\n\n");
-    out.funcs.push_str(&f);
-    cx.functions += 1;
 
     let mut time0 = false;
     if let (Spawn::AlwaysSens, Sensitivity::Explicit(ev)) = (sk, sens) {
@@ -393,6 +426,23 @@ fn emit_proc<'a>(
         ),
         _ => String::new(),
     };
+    if asy {
+        let mk = |stat: bool, comb: bool| {
+            format!(
+                "let t = k.new_async_thread({i}, {stat}, {comb}); k.set_future(t, q{tag}{n}(Tc {{ tid: t, inst: {i} }}));"
+            )
+        };
+        return Ok(match sk {
+            Spawn::AlwaysSens if time0 => {
+                format!("    {{ {} w.time0.push(t); }}\n", mk(true, false))
+            }
+            Spawn::AlwaysSens => {
+                format!("    {{ {} a{tag}{n}(w, k, t, None); }}\n", mk(true, false))
+            }
+            Spawn::Comb => format!("    {{ {} k.wake(t); }}\n", mk(false, true)),
+            _ => format!("    {{ {} k.wake(t); }}\n", mk(false, false)),
+        });
+    }
     Ok(match sk {
         Spawn::Preponed => format!("    k.new_preponed(p{tag}{n}, {i});\n"),
         Spawn::Postponed => format!("    k.new_postponed(p{tag}{n}, {i});\n"),
@@ -745,6 +795,12 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
         let r = rt(ty, func.ret)?;
         let ret = r.rust();
         let tg = key_tag(key);
+        if cx.func_async(key) {
+            let src = crate::asyn::machine_src(&mut cx, body, &tg, ret, Mode::Value)?;
+            out.funcs.push_str(&src);
+            cx.functions += 1;
+            continue;
+        }
         let mut em = Em::for_func(&mut cx, body);
         let mut st = format!("pub struct L{tg} {{\n");
         let mut sn = format!("impl L{tg} {{\n    pub fn new() -> Self {{\n        L{tg} {{\n");
@@ -771,6 +827,11 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
     }
     for key in &cx.statics {
         let tg = key_tag(*key);
+        if cx.async_memo.get(key) == Some(&true) {
+            let _ = writeln!(st_fields, "    pub st{tg}: Lc<L{tg}>,");
+            let _ = writeln!(st_inits, "            st{tg}: Lc::new(L{tg}::new()),");
+            continue;
+        }
         let _ = writeln!(st_fields, "    pub st{tg}: L{tg},");
         let _ = writeln!(st_inits, "            st{tg}: L{tg}::new(),");
     }

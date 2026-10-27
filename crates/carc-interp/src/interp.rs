@@ -208,6 +208,9 @@ pub(crate) struct TermW {
 }
 
 pub(crate) struct Waiter {
+    /// The terms could not be resolved yet (a null handle on the path): when a cell on the path
+    /// changes, arm the thread's event control again instead of waking it.
+    pub rearm: bool,
     pub thread: usize,
     pub epoch: u64,
     pub terms: Vec<TermW>,

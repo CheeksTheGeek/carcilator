@@ -75,6 +75,18 @@ impl<'d> Interp<'d> {
     }
 
     /// Evaluate the constants of a body so event expressions with constant indices resolve.
+    /// Compute the plain reads of a body that an event term depends on, in order; reads whose
+    /// operands are not available yet are skipped.
+    fn prefill_reads(&self, fr: &mut Frame<'d>) {
+        for (id, vd) in fr.body.values.iter_enumerated() {
+            if let Op::Read(p) = &vd.op
+                && let Ok(Some((loc, _))) = self.resolve(&fr.env(), p)
+            {
+                fr.vals[id.index()] = self.get_loc(&loc);
+            }
+        }
+    }
+
     fn prefill_consts(&self, fr: &mut Frame<'d>) {
         for (id, vd) in fr.body.values.iter_enumerated() {
             match &vd.op {
@@ -327,7 +339,16 @@ impl<'d> Interp<'d> {
             }
             fire |= hit;
         }
-        if fire {
+        if fire && w.rearm {
+            self.meta[w.thread].epoch += 1;
+            let tid = w.thread;
+            if let Some(pi) = self.meta[tid].proc_info.clone()
+                && let Some(ev) = pi.sens
+                && let Err(e) = self.arm_explicit(tid, &pi, ev)
+            {
+                self.finish.get_or_insert(ExitStatus::Error(e));
+            }
+        } else if fire {
             self.meta[w.thread].snap = Some(w.terms.iter().map(|t| t.last.clone()).collect());
             self.meta[w.thread].snap_locs = Some(w.terms.iter().map(|t| t.loc.clone()).collect());
             self.meta[w.thread].epoch += 1;
@@ -376,6 +397,7 @@ impl<'d> Interp<'d> {
             }
         }
         self.waiters.push(Some(Waiter {
+            rearm: false,
             thread: tid,
             epoch,
             terms,
@@ -758,7 +780,37 @@ impl<'d> Interp<'d> {
     ) -> Res<()> {
         let mut fr = self.fresh_frame(Owner::Def(pi.def), pi.inst, pi.body);
         self.prefill_consts(&mut fr);
-        let mut terms = self.event_terms(&fr.env(), ev, Owner::Def(pi.def))?;
+        let mut terms = match self.event_terms(&fr.env(), ev, Owner::Def(pi.def)) {
+            Ok(t) => t,
+            Err(_) => {
+                // A term through a class handle (`always @ec.e`) needs the handle read first.
+                self.prefill_reads(&mut fr);
+                match self.event_terms(&fr.env(), ev, Owner::Def(pi.def)) {
+                    Ok(t) => t,
+                    Err(e) if e.contains("null object") => {
+                        // Wait for the handle to be set, then evaluate the terms (`always
+                        // @(h.ev)` before `h = new`).
+                        let mut cells: Vec<usize> = fr
+                            .body
+                            .values
+                            .iter()
+                            .filter_map(|vd| match &vd.op {
+                                Op::Read(p) => self.root_cell_of(pi.inst, None, p),
+                                _ => None,
+                            })
+                            .collect();
+                        cells.sort_unstable();
+                        cells.dedup();
+                        self.subscribe_cells(tid, &cells);
+                        if let Some(Some(w)) = self.waiters.last_mut() {
+                            w.rearm = true;
+                        }
+                        return Ok(());
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+        };
         let snap = self.meta[tid].snap.take();
         let mut cells = Vec::new();
         if let Some(snap) = snap

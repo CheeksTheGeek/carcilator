@@ -102,3 +102,8 @@ fn tri_port_pull_reaches_the_connected_net() {
 fn procedural_assign_deassign_of_a_concatenation() {
     check("assign_deassign_concat.sv");
 }
+
+#[test]
+fn event_control_through_a_null_class_handle_waits() {
+    check("class_event_null_handle.sv");
+}

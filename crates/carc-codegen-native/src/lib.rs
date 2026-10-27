@@ -27,6 +27,7 @@ mod hier;
 mod model;
 mod stat;
 mod ty;
+mod vpi;
 
 use carc_ir::Design;
 use std::fmt::Write as _;
@@ -58,6 +59,9 @@ pub struct GenOptions {
     /// A hierarchy without a per-Definition static schedule is inlined into one instance to try
     /// the static schedule (`carc_schedule::flatten`). Off: it goes straight to `hier.rs`.
     pub inline_hier: bool,
+    /// Build a `--vpi` model: register the scope/variable table and run the VPI main loop
+    /// (`docs/vpi.md`).
+    pub vpi: bool,
 }
 
 impl Default for GenOptions {
@@ -76,6 +80,7 @@ impl Default for GenOptions {
             dpi_link: Vec::new(),
             dpi_cxx: false,
             inline_hier: true,
+            vpi: false,
         }
     }
 }
@@ -147,6 +152,7 @@ pub fn check(design: &Design, opts: &GenOptions) -> Result<(), GenError> {
         defs_per_group: opts.defs_per_group,
         dpi_rust: opts.dpi_rust.is_some(),
         inline_hier: opts.inline_hier,
+        vpi: opts.vpi,
     };
     design::emit(design, opts.testbench.as_deref(), &lay).map(|_| ())
 }
@@ -161,6 +167,7 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         defs_per_group: opts.defs_per_group,
         dpi_rust: opts.dpi_rust.is_some(),
         inline_hier: opts.inline_hier,
+        vpi: opts.vpi,
     };
     let em = design::emit(design, opts.testbench.as_deref(), &lay)?;
     let name = format!("{}_top", opts.crate_prefix);
@@ -234,6 +241,7 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         }
     }
     let mut main_rs = em.main_rs.clone();
+    let mut build_body = String::new();
     if em.uses_dpi {
         let dpi_dep = format!(
             "carcilator-dpi = {{ path = {:?} }}\n",
@@ -249,7 +257,7 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         } else {
             // The C layer: link the user's archive and make the linker keep the `svdpi.h`
             // symbols of carcilator-dpi that the C code calls (`force_link`, called from `make`).
-            let mut build = String::from("fn main() {\n");
+            let build = &mut build_body;
             if let Some(a) = &opts.dpi_archive {
                 let dirp = a.parent().map(Path::to_path_buf).unwrap_or_default();
                 let stem = a.file_stem().and_then(|x| x.to_str()).unwrap_or_default();
@@ -271,14 +279,26 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
             if opts.dpi_cxx {
                 build.push_str("    println!(\"cargo:rustc-link-lib=stdc++\");\n");
             }
-            build.push_str("}\n");
-            write_if_changed(&dir.join("build.rs"), build.as_bytes(), &mut files)?;
-            toml = toml.replacen(
-                "edition = \"2024\"\n",
-                "edition = \"2024\"\nbuild = \"build.rs\"\n",
-                1,
-            );
         }
+    }
+    if opts.vpi {
+        let _ = writeln!(
+            toml,
+            "carcilator-vpi = {{ path = {:?} }}",
+            opts.crates_root.join("carcilator-vpi").display().to_string()
+        );
+        // The VPI library (`dlopen`ed `libvpi.so`, or linked PLI code) resolves `vpi_*` against
+        // the executable.
+        build_body.push_str("    println!(\"cargo:rustc-link-arg-bins=-Wl,--export-dynamic\");\n");
+    }
+    if !build_body.is_empty() {
+        let build = format!("fn main() {{\n{build_body}}}\n");
+        write_if_changed(&dir.join("build.rs"), build.as_bytes(), &mut files)?;
+        toml = toml.replacen(
+            "edition = \"2024\"\n",
+            "edition = \"2024\"\nbuild = \"build.rs\"\n",
+            1,
+        );
     }
     write_if_changed(&dir.join("Cargo.toml"), toml.as_bytes(), &mut files)?;
     write_if_changed(&dir.join("src/main.rs"), main_rs.as_bytes(), &mut files)?;

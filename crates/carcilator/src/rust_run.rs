@@ -217,6 +217,24 @@ fn native_flow(
         Ok(None) => {}
         Err(why) => return Some(fail(&format!("%Error: carcilator: {why}"))),
     }
+    // `--vpi` and `--public*` (`docs/vpi.md`): scopes register with `--vpi` alone; variables are
+    // reachable only when marked public.
+    gopts.vpi = opts.flag("vpi");
+    if gopts.vpi
+        && ["public", "public-flat", "public-flat-r", "public-flat-rw"]
+            .iter()
+            .any(|f| opts.flag(f))
+    {
+        let mut m = renamed.take().unwrap_or_else(|| d.clone());
+        for def in m.defs.iter_mut() {
+            for v in def.vars.iter_mut() {
+                if !matches!(v.kind, carc_ir::VarKind::Param { .. }) {
+                    v.attrs.public = true;
+                }
+            }
+        }
+        renamed = Some(m);
+    }
     // DPI: a Rust module (`docs/dpi.md`) is compiled into the model; otherwise the user's C/C++
     // is archived and linked, with the header files written to -Mdir as for the interpreter.
     if !d.imports.is_empty() || !d.exports.is_empty() {

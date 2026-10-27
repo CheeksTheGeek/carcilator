@@ -49,6 +49,8 @@ pub(crate) struct Layout<'a> {
     pub dpi_rust: bool,
     /// See `GenOptions::inline_hier`.
     pub inline_hier: bool,
+    /// See `GenOptions::vpi`.
+    pub vpi: bool,
 }
 
 /// Kinds of thread a process becomes (mirrors `carc-interp`'s spawn).
@@ -116,6 +118,20 @@ fn collect_rw(
 const LAZY_RETRY: &str = "lazy port copies need the plain emitter";
 
 pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<Emitted> {
+    let mut em = emit_inner(design, testbench, lay)?;
+    if lay.vpi {
+        let n = design.insts[design.tops[0]].name.as_str();
+        let scope = if testbench.is_some() && !n.starts_with("top.") {
+            format!("top.{n}")
+        } else {
+            n.to_string()
+        };
+        em.main_rs = crate::vpi::apply(design, std::mem::take(&mut em.main_rs), &scope);
+    }
+    Ok(em)
+}
+
+fn emit_inner(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<Emitted> {
     match emit_planned(design, testbench, lay) {
         // The hierarchy emitter also handles one instance (classes, packages): whatever the
         // static partition or the single-instance kernel emitter could not take runs there.
@@ -136,6 +152,14 @@ fn emit_planned(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<E
     }
     // The static partition first; a single-instance design the planner cannot take runs entirely
     // on the event kernel as before.
+    // `--vpi` with public variables: the plain kernel layout (`w.s{i}` fields) gives the VPI
+    // accessors uniform storage. A driver main needs the static partition and registers its
+    // scopes only.
+    if lay.vpi && testbench.is_none() && design.insts.len() == 1 && crate::vpi::has_public(design) {
+        if let Ok(em) = emit_with(design, None, testbench, lay) {
+            return Ok(em);
+        }
+    }
     let planned = match crate::stat::plan(design, true, testbench.is_some()) {
         Ok(Some(p)) if !p.lazy.is_empty() => match emit_with(design, Some(p), testbench, lay) {
             Err(GenError::Unsupported(m)) if m == LAZY_RETRY => {

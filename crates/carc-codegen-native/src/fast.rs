@@ -1315,6 +1315,48 @@ impl<'a> Fast<'a> {
         Ok(())
     }
 
+    /// `$value$plusargs(fmt, var)` in a dynamic process into a two-state vector.
+    fn emit_value_plusargs(
+        &mut self,
+        vid: ValueId,
+        fmt: &str,
+        args: &[carc_ir::Arg],
+        cx: &str,
+    ) -> Res<()> {
+        let Some(carc_ir::Arg::Place(p)) = args.first() else {
+            return unsup("$value$plusargs without a destination");
+        };
+        let w = self.resolve(p)?.w;
+        if w == 0 || w > 128 {
+            return unsup("$value$plusargs into a value wider than 128 bits");
+        }
+        let t = ty(w);
+        let store = self.store(p, "sv", w, false)?;
+        let n = vid.index();
+        let _ = writeln!(
+            self.out,
+            "let pa{n} = {{ let mut o = [0u64; 2]; if {cx}.value_plusargs({w}, {fmt:?}, &mut o) {{ let sv = ((u128::from(o[1]) << 64) | u128::from(o[0])) as {t}; {store} true }} else {{ false }} }};"
+        );
+        let (rw, _) = w_of(self.d, self.body.values[vid].ty)?;
+        self.set(vid, &conv(&format!("u128::from(pa{n})"), 128, rw));
+        Ok(())
+    }
+
+    /// The text of a string-literal operand: a wide constant decoded earlier, or a literal of at
+    /// most 128 bits, which is an ordinary constant vector (its characters, first one highest).
+    fn const_text(&self, v: ValueId) -> Option<String> {
+        self.strs.get(&v).cloned().or_else(|| {
+            self.consts.get(&v).map(|(c, w)| {
+                let bytes: Vec<u8> = (0..(*w as usize).div_ceil(8))
+                    .rev()
+                    .map(|i| (*c >> (8 * i)) as u8)
+                    .skip_while(|b| *b == 0)
+                    .collect();
+                String::from_utf8_lossy(&bytes).into_owned()
+            })
+        })
+    }
+
     /// `$readmemh`/`$readmemb(file, mem[, start[, finish]])` into a whole native array: the rows
     /// are copied out in Verilator's order (every dimension from its lowest index, rightmost
     /// fastest), `Context::readmem` (a port of `VL_READMEM_N`) fills them and they are copied
@@ -1324,16 +1366,7 @@ impl<'a> Fast<'a> {
         let (Some(Arg::Val(file)), Some(Arg::Place(mem))) = (args.first(), args.get(1)) else {
             return unsup("$readmem without a file and a memory");
         };
-        // A literal of at most 128 bits is an ordinary constant vector: decode its characters.
-        let from_const = self.consts.get(file).map(|(c, w)| {
-            let bytes: Vec<u8> = (0..(*w as usize).div_ceil(8))
-                .rev()
-                .map(|i| (*c >> (8 * i)) as u8)
-                .skip_while(|b| *b == 0)
-                .collect();
-            String::from_utf8_lossy(&bytes).into_owned()
-        });
-        let Some(file) = self.strs.get(file).cloned().or(from_const) else {
+        let Some(file) = self.const_text(*file) else {
             return unsup("$readmem with a non-constant file name");
         };
         if !matches!(mem, Place::Var(_)) {
@@ -1460,6 +1493,9 @@ impl<'a> Fast<'a> {
         if let SysFn::ReadMem { hex } = f {
             return self.emit_readmem(*hex, args, cx);
         }
+        if let SysFn::ValuePlusargs { fmt } = f {
+            return self.emit_value_plusargs(vid, fmt, args, cx);
+        }
         let file = self.d.files.file_name(vd.loc).to_string();
         let line = vd.loc.line as i32;
         let mut vals = Vec::new();
@@ -1545,6 +1581,16 @@ impl<'a> Fast<'a> {
             SysFn::Random | SysFn::Urandom => {
                 let (w, _) = w_of(self.d, vd.ty)?;
                 self.set(vid, &conv("u64::from(k.ctx.random_i())", 64, w));
+            }
+            SysFn::TestPlusargs => {
+                let Some(text) = vals.first().and_then(|v| self.const_text(*v)) else {
+                    return unsup("$test$plusargs with a non-constant pattern");
+                };
+                let (w, _) = w_of(self.d, vd.ty)?;
+                self.set(
+                    vid,
+                    &conv(&format!("u128::from({cx}.test_plusargs({text:?}))"), 128, w),
+                );
             }
             SysFn::Ignored(_) => {}
             SysFn::Fflush | SysFn::Fclose => {

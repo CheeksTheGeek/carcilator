@@ -666,3 +666,21 @@ fn grouped_crates_match_interpreter() {
     }
     eprintln!("{grouped} group crates built");
 }
+
+#[test]
+fn plusargs_in_initial_generate_static() {
+    // The test main does not call `commandArgs` (the runtime then refuses `$test$plusargs`), so
+    // only the generation and the build are checked; the RTLMeter Servant designs run it.
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/plusargs_static.sv");
+    let d = elaborate_file(&path);
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("plusargs_static");
+    std::fs::create_dir_all(&dir).unwrap();
+    let opts = carc_codegen_native::GenOptions {
+        crate_prefix: "plusargs_static".into(),
+        ..Default::default()
+    };
+    let rep = carc_codegen_native::generate(&d, &opts, &dir).expect("generate");
+    assert!(rep.static_units > 0, "static path not taken");
+    let target = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("plusargs_static_target");
+    carc_codegen_native::build(&rep, &target).expect("build");
+}

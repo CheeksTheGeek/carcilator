@@ -107,6 +107,8 @@ pub(crate) struct Cx<'a> {
     pub extra_funcs: String,
     /// Number of `wait(cond)` condition functions emitted.
     pub wait_conds: usize,
+    /// Memo of [`Cx::func_async`] (function key to "is generated as an async machine").
+    pub async_memo: HashMap<usize, bool>,
 }
 
 /// Where a variable lives in the hierarchical emitter, after following port aliases.
@@ -156,6 +158,7 @@ impl<'a> Cx<'a> {
             own: Own::Def,
             extra_funcs: String::new(),
             wait_conds: 0,
+            async_memo: HashMap::new(),
         }
     }
 
@@ -382,6 +385,11 @@ pub(crate) struct Em<'a, 'b> {
     cur_block: usize,
     /// The block being emitted can reach itself (a `$finish` there ends a process at once).
     on_cycle: bool,
+    /// The body is generated as an async machine (`asyn.rs`): SSA values live in `vs`, the
+    /// locals behind `lcr`, suspension is `await`.
+    pub asyn: bool,
+    /// Identifier of the machine being emitted (`m<mid>`, `V<mid>`, `L<mid>`).
+    pub mid: String,
 }
 
 fn rust_str(s: &str) -> String {
@@ -414,7 +422,18 @@ impl<'a, 'b> Em<'a, 'b> {
             mode: Mode::Process,
             cur_block: 0,
             on_cycle: false,
+            asyn: false,
+            mid: String::new(),
         }
+    }
+
+    /// An emitter for an async machine `id` (`asyn.rs`): locals in `lc`, values in `vs`.
+    pub fn for_async(cx: &'b mut Cx<'a>, body: &'a Body, id: &str) -> Self {
+        let mut e = Self::new(cx, body, None);
+        e.lpre = Some("lc.".into());
+        e.asyn = true;
+        e.mid = id.to_string();
+        e
     }
 
     /// An emitter for a function body: locals live in `lc: &mut L<f>`.
@@ -429,6 +448,9 @@ impl<'a, 'b> Em<'a, 'b> {
     // ---------------------------------------------------------------------------------
 
     pub fn vn(&self, v: ValueId) -> String {
+        if self.asyn {
+            return format!("vs.v{}", v.index());
+        }
         match self.frame {
             Some(p) => format!("w.f{}{p}.v{}", self.cx.tag(), v.index()),
             None => format!("v{}", v.index()),
@@ -1284,6 +1306,9 @@ impl<'a, 'b> Em<'a, 'b> {
                 );
                 self.assign(vid, &e);
             }
+            Op::Disable(carc_ir::Target::ForkChildren) if self.asyn => {
+                self.out.push_str("k.disable_children(tc.tid);\n");
+            }
             Op::Trigger(p) | Op::NbTrigger(p) => {
                 let pr = self.resolve(p)?;
                 let Pty::T(pt) = pr.pty else {
@@ -1936,17 +1961,28 @@ impl<'a, 'b> Em<'a, 'b> {
     ) -> Res<()> {
         let hier = self.cx.hier.is_some();
         let (func, fb, _) = self.owner_func(inst, own, fi)?;
-        if fb.may_suspend() {
+        let key = fkey(inst, own, fi);
+        let is_async = self.cx.func_async(key);
+        if is_async && !self.asyn {
             return unsup(format!("task `{}` that suspends", func.name.as_str()));
         }
-        let key = fkey(inst, own, fi);
         if self.cx.seen.insert(key) {
             self.cx.need.push(key);
         }
         let fi_s = if hier { key_tag(key) } else { fi.to_string() };
         let st = func.lifetime == Lifetime::Static;
         let mut s = String::from("{ ");
-        if st {
+        if is_async {
+            // The callee's locals are shared storage (`Lc`): a static task keeps one for the
+            // whole run, so concurrent activations see the same variables (LRM 13.3.1).
+            if st {
+                self.cx.statics.insert(key);
+                let _ = write!(s, "let lcr2 = w.st{fi_s}.clone(); ");
+            } else {
+                let _ = write!(s, "let lcr2 = Lc::new(L{fi_s}::new()); ");
+            }
+            s.push_str("let clc = lcr2.get(); ");
+        } else if st {
             self.cx.statics.insert(key);
             let _ = write!(
                 s,
@@ -2005,7 +2041,16 @@ impl<'a, 'b> Em<'a, 'b> {
                 }
             }
         }
-        let _ = write!(s, "let r = f{fi_s}(w, k, &mut clc);");
+        if is_async {
+            let entry = self.owner_func(inst, own, fi)?.1.entry.index();
+            let _ = write!(
+                s,
+                "let r = m{fi_s}(tc, V{fi_s}::new(), lcr2.clone(), {entry}, usize::MAX).await; if k.th[tc.tid as usize].alive == false {{ {} }} let clc = lcr2.get();",
+                self.bail()
+            );
+        } else {
+            let _ = write!(s, "let r = f{fi_s}(w, k, &mut clc);");
+        }
         self.out.push_str(&s);
         self.out.push('\n');
         for (p, li) in copyout {
@@ -2017,7 +2062,7 @@ impl<'a, 'b> Em<'a, 'b> {
             };
             self.emit_store(p, &e, WriteKind::Blocking)?;
         }
-        if st {
+        if st && !is_async {
             let _ = writeln!(self.out, "w.st{fi_s} = clc;");
         }
         if let Some(vd) = vd {
@@ -2648,6 +2693,22 @@ impl<'a, 'b> Em<'a, 'b> {
                     None => self.out.push_str("return ();\n"),
                 },
             },
+            Terminator::Delay { amount, resume } if self.asyn => {
+                let t = self.ticks_expr(*amount)?;
+                let _ = writeln!(
+                    self.out,
+                    "k.delay(tc.tid, {t}); blk = {}; suspend().await; continue 'run;",
+                    resume.index()
+                );
+            }
+            Terminator::Wait { event, resume } if self.asyn => {
+                let terms = self.terms_code(event)?;
+                let _ = writeln!(
+                    self.out,
+                    "{{ {terms} k.subscribe(tc.tid, terms); blk = {}; suspend().await; continue 'run; }}",
+                    resume.index()
+                );
+            }
             Terminator::Delay { amount, resume } => {
                 if mode == Mode::Value {
                     return unsup("delay in an initialiser");
@@ -2678,6 +2739,11 @@ impl<'a, 'b> Em<'a, 'b> {
                 let (f, l) = self.fileline(loc);
                 let stop = matches!(kind, FinishKind::Stop(_));
                 let _ = writeln!(self.out, "k.finish({}, {l}, {stop});", rust_str(&f));
+                if self.asyn {
+                    // The thread ends here, wherever in the call chain it is (callers test it).
+                    let _ = writeln!(self.out, "k.end(tc.tid); {}", self.bail());
+                    return Ok(());
+                }
                 match mode {
                     Mode::Process => self.out.push_str("k.end(tc.tid); return;\n"),
                     // `sched.rs` ends the initialiser at once with no value; the kernel is
@@ -2714,10 +2780,59 @@ impl<'a, 'b> Em<'a, 'b> {
             Terminator::WaitCond { cond_body, resume } => {
                 self.emit_wait_cond(*cond_body, *resume, mode)?;
             }
-            Terminator::Fork { .. } => return unsup("fork"),
+            Terminator::Fork {
+                branches,
+                join,
+                resume,
+            } => self.emit_fork(branches, *join, *resume)?,
             Terminator::Disable(_) => return unsup("disable"),
             Terminator::ScopeEnter { .. } => return unsup("disable scope"),
         }
+        Ok(())
+    }
+
+    /// `fork` (`sched.rs` `do_fork`): one thread per branch, queued in branch order; the parent
+    /// waits per `join`, then goes on at `resume`. Only async machines can fork (`asyn.rs`).
+    fn emit_fork(
+        &mut self,
+        branches: &[carc_ir::BlockId],
+        join: carc_ir::JoinKind,
+        resume: carc_ir::BlockId,
+    ) -> Res<()> {
+        use carc_ir::JoinKind;
+        if !self.asyn {
+            return unsup("fork");
+        }
+        let id = self.mid.clone();
+        let wait = join != JoinKind::JoinNone && !branches.is_empty();
+        let group = if wait {
+            format!(
+                "k.fork_group(tc.tid, {}, {})",
+                join == JoinKind::JoinAny,
+                branches.len()
+            )
+        } else {
+            "carcilator_rt::native::coro::NONE".to_string()
+        };
+        let mut s = format!("{{ let g = {group};\n");
+        for &b in branches {
+            // As the interpreter: a `join_any`/`join_none` branch that writes no local works on a
+            // copy of the locals made now; all others share the parent's.
+            let share = join == JoinKind::Join
+                || crate::asyn::branch_writes_locals(self.body, b, resume);
+            let lr = if share { "lcr.clone()" } else { "lcr.deep()" };
+            let _ = writeln!(
+                s,
+                "{{ let ctid = k.alloc_child(tc.tid, g, tc.inst); let ctc = Tc {{ tid: ctid, inst: tc.inst }}; let cvs = vs.clone(); let clr = {lr}; k.set_future(ctid, Box::pin(async move {{ let _ = m{id}(ctc, cvs, clr, {}, {}).await; }})); k.wake(ctid); }}",
+                b.index(),
+                resume.index()
+            );
+        }
+        if wait {
+            s.push_str("suspend().await;\n");
+        }
+        let _ = writeln!(s, "blk = {}; continue 'run; }}", resume.index());
+        self.out.push_str(&s);
         Ok(())
     }
 
@@ -2730,13 +2845,13 @@ impl<'a, 'b> Em<'a, 'b> {
         resume: carc_ir::BlockId,
         mode: Mode,
     ) -> Res<()> {
-        if mode == Mode::Value {
+        if mode == Mode::Value && !self.asyn {
             return unsup("wait(condition) in an initialiser");
         }
         if self.cx.hier.is_none() || self.cx.own != Own::Def {
             return unsup("wait(condition) outside a hierarchy process");
         }
-        let p = self.frame_pid()?;
+        let p = if self.asyn { 0 } else { self.frame_pid()? };
         let cb = &self.cx.def().bodies[cond_body];
         let inst = self.cx.cur;
         let tg = self.cx.tag();
@@ -2755,6 +2870,15 @@ impl<'a, 'b> Em<'a, 'b> {
         self.cx.extra_funcs.push_str(&f);
         self.cx.functions += 1;
         let terms = crate::hier::read_terms(self.cx, inst, cb)?;
+        if self.asyn {
+            let _ = writeln!(
+                self.out,
+                "{{ if {name}(w, k).truth() == Bit::One {{ blk = {}; continue 'run; }} {terms} k.subscribe(tc.tid, terms); blk = {}; suspend().await; continue 'run; }}",
+                resume.index(),
+                self.cur_block
+            );
+            return Ok(());
+        }
         let _ = writeln!(
             self.out,
             "{{ if {name}(w, k).truth() == Bit::One {{ blk = {}; continue 'run; }} {terms} w.f{tg}{p}.blk = {}; k.subscribe(tc.tid, terms); return; }}",
@@ -2798,7 +2922,15 @@ impl<'a, 'b> Em<'a, 'b> {
         self.mode = mode;
         let body = self.body;
         self.out.push_str(start);
-        self.out.push_str("\n'run: loop { match blk {\n");
+        if self.asyn {
+            let _ = write!(
+                self.out,
+                "\n'run: loop {{\nif blk == stop {{ {} }}\nlet lc = lcr.get();\nmatch blk {{\n",
+                self.bail()
+            );
+        } else {
+            self.out.push_str("\n'run: loop { match blk {\n");
+        }
         for (bid, blk) in body.blocks.iter_enumerated() {
             let _ = writeln!(self.out, "{} => {{", bid.index());
             self.on_cycle = block_on_cycle(body, bid);

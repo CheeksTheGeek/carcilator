@@ -18,6 +18,7 @@
 //! [`GenError::Unsupported`] with the reason, so callers can fall back to the hybrid instead of
 //! silently producing something different.
 
+mod asyn;
 mod body;
 mod design;
 mod dpi;

@@ -345,3 +345,25 @@ fn assertion_control_off_kill_and_actions() {
     assert!(!build.contains("%Error"), "{build}");
     assert_eq!(out, format!("{imm}{tail}fails=0 passes=7\n"));
 }
+
+#[test]
+fn class_in_a_module_uses_module_variables_and_functions() {
+    // A class declared in a module reads, writes and calls the module's members; with the
+    // module not the first definition, these used to resolve against the wrong definition and
+    // silently became method locals (t_assert_ctl_pass_actions). Expected output is
+    // Verilator's.
+    let (build, out, _) = run(
+        "cls-mod",
+        "module sub;\n  int hits = 0;\n  function int twice(int n); return 2*n; endfunction\n  \
+         function void add(int n); hits += n; endfunction\n  \
+         class K;\n    function void bump(int n); add(twice(n)); hits++; endfunction\n  endclass\n  \
+         K k;\n  initial begin k = new; k.bump(3); k.bump(4); end\n  \
+         final $display(\"%m hits=%0d\", hits);\nendmodule\n\
+         module top;\n  int fails = 0;\n  class C;\n    function void f(); fails++; endfunction\n  \
+         endclass\n  C c;\n  sub u();\n  \
+         initial begin c = new; c.f(); c.f(); #1 $display(\"fails=%0d\", fails); $finish; end\n\
+         endmodule\n",
+    );
+    assert!(!build.contains("%Error"), "{build}");
+    assert_eq!(out, "fails=2\ntop.u hits=16\n");
+}

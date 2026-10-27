@@ -404,6 +404,7 @@ pub(crate) fn build_class<'d>(
         waits: Vec::new(),
         samp: Default::default(),
         drive: None,
+        in_class: true,
     };
     for (fi, ms) in ci.methods.iter().enumerate() {
         let mcx = MethodCx {

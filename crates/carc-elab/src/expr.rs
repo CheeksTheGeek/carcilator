@@ -52,6 +52,9 @@ pub(crate) struct Cx<'a, 'd> {
     pub samp: crate::sampled::Sampling<'d>,
     /// Drive strength of the process just lowered (`prim.rs`, `assign (strong0, weak1)`).
     pub drive: Option<carc_ir::DriveStrength>,
+    /// Lowering class methods: `me` names no definition, so module variables are found by
+    /// searching every definition (`Lower::class_module_var`).
+    pub in_class: bool,
 }
 
 /// First placeholder body id of a pending `wait` condition.
@@ -660,7 +663,17 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         span: SourceSpan,
     ) -> Option<(Place, TypeId)> {
         let id = sym.id();
-        if let Some(&v) = self.cx.info().var_of.get(&id) {
+        if self.cx.in_class {
+            let hit = self
+                .cx
+                .all
+                .iter()
+                .enumerate()
+                .find_map(|(d, i)| i.var_of.get(&id).map(|v| (d, *v)));
+            if let Some((d, v)) = hit {
+                return self.class_module_var(d, v, sym.name(), span);
+            }
+        } else if let Some(&v) = self.cx.info().var_of.get(&id) {
             let ty = self.var_ty(v);
             if self.sampled {
                 return Some((Place::Var(self.cx.shadow_of(v)), ty));
@@ -734,6 +747,29 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 None
             }
         }
+    }
+
+    /// A variable of module definition `d` used by a class declared in that module: the one
+    /// instance of `d`, by its path from the top (a class object does not know which instance
+    /// made it, so a module with several instances is not supported).
+    fn class_module_var(
+        &mut self,
+        d: usize,
+        v: carc_ir::VarId,
+        name: &str,
+        span: SourceSpan,
+    ) -> Option<(Place, TypeId)> {
+        let tree = self.cx.tree;
+        let insts: Vec<usize> = (0..tree.def.len()).filter(|&i| tree.def[i] == d).collect();
+        let [inst] = insts[..] else {
+            self.unsup(
+                span,
+                &format!("class method using variable '{name}' of a module with several instances"),
+            );
+            return None;
+        };
+        let path = tree.abs_path(inst)?;
+        Some((Place::Hier(path, v), self.cx.all[d].var_ty[v.index()]))
     }
 
     /// The storage place designated by an lvalue expression.
@@ -2251,6 +2287,15 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             .filter(|(m, _)| m.kind() == YK::Subroutine)
             .position(|(m, _)| m.id() == sub.id())?;
         let fid: carc_ir::FuncId = carc_ir::id(fid);
+        if self.cx.in_class {
+            // A class method runs in no instance of its own (see `class_module_var`): only a
+            // module with one instance names the callee.
+            let tree = self.cx.tree;
+            if tree.def.iter().filter(|&&d| d == tree.def[t]).count() != 1 {
+                return None;
+            }
+            return Some(Callee::Hier(tree.abs_path(t)?, fid));
+        }
         let from = self.cx.info().rep_inst;
         if t == from {
             return Some(Callee::Func(fid));
@@ -2283,7 +2328,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let formals: Vec<Symbol<'d>> = sub.subroutine_arguments().collect();
         let mut actuals = e.operands();
         let mut recv = None;
-        let callee = if let Some(&fid) = self.cx.info().funcs.get(&sub.id()) {
+        let own = match self.cx.in_class {
+            true => None,
+            false => self.cx.info().funcs.get(&sub.id()).copied(),
+        };
+        let callee = if let Some(fid) = own {
             Callee::Func(fid)
         } else if let Some(&(p, f)) = self.cx.pkgs.funcs.get(&sub.id()) {
             self.cx.pkg_calls.push((p, f));

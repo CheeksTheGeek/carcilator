@@ -101,6 +101,21 @@ impl InstTree {
         v
     }
 
+    /// Path of instance `to` from its top (`HierRoot::Top`, tops numbered in order).
+    pub(crate) fn abs_path(&self, to: usize) -> Option<HierPath> {
+        let chain = self.chain(to);
+        let root = *chain.last()?;
+        let top = (0..root).filter(|&i| self.parent[i].is_none()).count() as u32;
+        let mut steps = Vec::new();
+        for w in chain.windows(2).rev() {
+            steps.push(self.children[w[1]].iter().position(|x| *x == w[0])? as u32);
+        }
+        Some(HierPath {
+            root: carc_ir::HierRoot::Top(top),
+            steps,
+        })
+    }
+
     /// Path from instance `from` to instance `to`: up to the nearest common ancestor, then down.
     pub(crate) fn rel_path(&self, from: usize, to: usize) -> Option<HierPath> {
         let up = self.chain(from);
@@ -1513,6 +1528,7 @@ fn build_def<'d>(
         vif_pts: std::collections::HashMap::new(),
         samp: Default::default(),
         drive: None,
+        in_class: false,
     };
     cx.samp.enabled = true;
     cx.samp.base = def.vars.len();
@@ -1689,6 +1705,7 @@ fn build_pkg<'d>(
         waits: Vec::new(),
         samp: Default::default(),
         drive: None,
+        in_class: false,
     };
     let mut func_msgs = Vec::new();
     for &fs in &pi.funcs {

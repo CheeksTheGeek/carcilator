@@ -78,11 +78,7 @@ pub struct Handle {
 
 /// Allocate a handle.
 pub fn new_handle(kind: Kind) -> vpiHandle {
-    Box::into_raw(Box::new(Handle {
-        magic: MAGIC,
-        kind,
-    }))
-    .cast()
+    Box::into_raw(Box::new(Handle { magic: MAGIC, kind })).cast()
 }
 
 /// The live handle behind `h`, if it is one of ours.
@@ -424,20 +420,14 @@ pub fn cb_current_add(id: u64, data: SCbData) {
 /// `cbFutureAdd`.
 pub fn cb_future_add(id: u64, data: SCbData, time: u64) {
     st(|s| {
-        s.future.insert(
-            (time, id),
-            CbEntry::new(id, data),
-        );
+        s.future.insert((time, id), CbEntry::new(id, data));
     });
 }
 
 /// `cbNextAdd`.
 pub fn cb_next_add(id: u64, data: SCbData, time: u64) {
     st(|s| {
-        s.next.insert(
-            (time, id),
-            CbEntry::new(id, data),
-        );
+        s.next.insert((time, id), CbEntry::new(id, data));
     });
 }
 

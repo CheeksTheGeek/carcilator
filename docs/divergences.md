@@ -443,3 +443,9 @@ before initials and before clocked logic samples them (`noalias_ports`, `concat_
   `Context::value_plusargs_str`) and the C marshalling of `const char*` in the static DPI calls.
   Not done in this lane; `CARC_DYN_LOG=1` shows the chain (`Dpi` on the initial, `ReadsDynamic` on
   the clocked block).
+
+## VPI (native `--vpi`)
+
+See `docs/vpi.md`. Departures: tests with their own C++ `main()` run through the generated
+driver main; variables are registered for single-instance kernel-path designs only; no
+force/release, struct members, native VCD tracing or `--protect-ids` name hashing.

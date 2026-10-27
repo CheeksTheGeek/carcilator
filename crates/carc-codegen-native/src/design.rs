@@ -155,10 +155,13 @@ fn emit_planned(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<E
     // `--vpi` with public variables: the plain kernel layout (`w.s{i}` fields) gives the VPI
     // accessors uniform storage. A driver main needs the static partition and registers its
     // scopes only.
-    if lay.vpi && testbench.is_none() && design.insts.len() == 1 && crate::vpi::has_public(design) {
-        if let Ok(em) = emit_with(design, None, testbench, lay) {
-            return Ok(em);
-        }
+    if lay.vpi
+        && testbench.is_none()
+        && design.insts.len() == 1
+        && crate::vpi::has_public(design)
+        && let Ok(em) = emit_with(design, None, testbench, lay)
+    {
+        return Ok(em);
     }
     let planned = match crate::stat::plan(design, true, testbench.is_some(), false) {
         Ok(Some(p)) if !p.lazy.is_empty() => match emit_with(design, Some(p), testbench, lay) {
@@ -173,7 +176,9 @@ fn emit_planned(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<E
     // the design's values, plan with every unit on the event kernel.
     let planned = match planned {
         Err(GenError::Unsupported(m))
-            if testbench.is_some() && design.insts.len() == 1 && m.contains("in the static path") =>
+            if testbench.is_some()
+                && design.insts.len() == 1
+                && m.contains("in the static path") =>
         {
             crate::stat::plan(design, false, true, true)
         }

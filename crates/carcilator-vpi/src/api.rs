@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
 //! The exported `vpi_*` C functions (`verilated_vpi.cpp:2545-4930`).
-#![allow(non_snake_case, non_upper_case_globals, clippy::not_unsafe_ptr_arg_deref)]
+#![allow(
+    non_snake_case,
+    non_upper_case_globals,
+    clippy::not_unsafe_ptr_arg_deref
+)]
 
 use crate::core::*;
 use crate::ffi::*;
+use carcilator_rt::FileLine;
 use carcilator_rt::native::bitvec::BitVec;
 use carcilator_rt::native::vpi::{self, Dir, VarKind};
-use carcilator_rt::FileLine;
 use std::cell::RefCell;
-use std::ffi::{c_char, c_void, CString};
+use std::ffi::{CString, c_char, c_void};
 
 thread_local! {
     static OUT_STR: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
@@ -197,11 +201,15 @@ fn var_fullname(vh: &VarH) -> String {
 // ----- name lookup -----
 
 /// `vl_vpi_parse_indices` (`verilated_vpi.cpp:2638-2701`).
-fn parse_indices(name: &mut String) -> Option<(Vec<i32>, Option<(i32, i32)>)> {
+type Indices = (Vec<i32>, Option<(i32, i32)>);
+
+fn parse_indices(name: &mut String) -> Option<Indices> {
     if !name.ends_with(']') {
         return None;
     }
-    let esc_space = name.rfind('\\').and_then(|b| name[b..].find(' ').map(|p| p + b));
+    let esc_space = name
+        .rfind('\\')
+        .and_then(|b| name[b..].find(' ').map(|p| p + b));
     let mut indices = Vec::new();
     let mut range = None;
     let mut end = name.len();
@@ -209,22 +217,20 @@ fn parse_indices(name: &mut String) -> Option<(Vec<i32>, Option<(i32, i32)>)> {
     while end > 0 && name.as_bytes()[end - 1] == b']' {
         let close = end - 1;
         let open = name[..close].rfind('[')?;
-        if let Some(e) = esc_space {
-            if open < e {
-                break;
-            }
+        if let Some(e) = esc_space
+            && open < e
+        {
+            break;
         }
         let content = &name[open + 1..close];
         if content.is_empty() {
             return None;
         }
-        if first {
-            if let Some((hi, lo)) = content.split_once(':') {
-                range = Some((hi.trim().parse().ok()?, lo.trim().parse().ok()?));
-                end = open;
-                first = false;
-                continue;
-            }
+        if first && let Some((hi, lo)) = content.split_once(':') {
+            range = Some((hi.trim().parse().ok()?, lo.trim().parse().ok()?));
+            end = open;
+            first = false;
+            continue;
         }
         first = false;
         indices.push(content.trim().parse().ok()?);
@@ -398,11 +404,7 @@ pub extern "C" fn vpi_handle_by_multi_index(
     // SAFETY: the caller supplies `num_index` integers.
     let idx = unsafe { std::slice::from_raw_parts(index_array, num_index as usize) };
     apply_indices(obj, idx).map_or(std::ptr::null_mut(), |h| {
-        if h == obj {
-            std::ptr::null_mut()
-        } else {
-            h
-        }
+        if h == obj { std::ptr::null_mut() } else { h }
     })
 }
 
@@ -427,7 +429,7 @@ pub extern "C" fn vpi_handle(ty: i32, object: vpiHandle) -> vpiHandle {
                         "vpiLeftRange"
                     } else {
                         "vpiRightRange"
-                    })
+                    });
                 }
             };
             match r {
@@ -443,8 +445,9 @@ pub extern "C" fn vpi_handle(ty: i32, object: vpiHandle) -> vpiHandle {
             _ => std::ptr::null_mut(),
         },
         vpiScope => match kind {
-            Some(Kind::Var(v)) => vpi::table()
-                .map_or(std::ptr::null_mut(), |t| scope_handle(t.vars[v.var].scope)),
+            Some(Kind::Var(v)) => {
+                vpi::table().map_or(std::ptr::null_mut(), |t| scope_handle(t.vars[v.var].scope))
+            }
             _ => std::ptr::null_mut(),
         },
         vpiParent => match kind {
@@ -488,8 +491,9 @@ pub extern "C" fn vpi_iterate(ty: i32, object: vpiHandle) -> vpiHandle {
         }
         vpiReg => match kind {
             Some(Kind::Scope(s)) => {
-                let mut items: Vec<usize> =
-                    (0..t.vars.len()).filter(|&i| t.vars[i].scope == *s).collect();
+                let mut items: Vec<usize> = (0..t.vars.len())
+                    .filter(|&i| t.vars[i].scope == *s)
+                    .collect();
                 items.sort_by(|&a, &b| t.vars[a].name.cmp(&t.vars[b].name));
                 new_handle(Kind::VarIter { items, pos: 0 })
             }
@@ -509,11 +513,10 @@ pub extern "C" fn vpi_iterate(ty: i32, object: vpiHandle) -> vpiHandle {
                 })
                 .filter(|&i| {
                     use vpi::ScopeKind::*;
-                    match (ty, t.scopes[i].kind) {
-                        (vpiModule, Module) | (vpiInterface, Interface) => true,
-                        (vpiInternalScope, _) => true,
-                        _ => false,
-                    }
+                    matches!(
+                        (ty, t.scopes[i].kind),
+                        (vpiModule, Module) | (vpiInterface, Interface) | (vpiInternalScope, _)
+                    )
                 })
                 .collect();
             if items.is_empty() && ty != vpiInternalScope {
@@ -592,14 +595,13 @@ pub extern "C" fn vpi_get(property: i32, object: vpiHandle) -> i32 {
     reset_error();
     // SAFETY: user handle.
     let kind = unsafe { cast(object) }.map(|h| &mut h.kind);
-    let un = |k: &Option<&mut Kind>| k.is_none();
     match property {
-        vpiTimePrecision => return with_ctx(|c| i32::from(c.time_precision)).unwrap_or(0),
+        vpiTimePrecision => return with_ctx(|c| c.time_precision).unwrap_or(0),
         vpiTimeUnit => {
             if let Some(Kind::Scope(s)) = &kind {
                 return vpi::table().map_or(0, |t| i32::from(t.scopes[*s].timeunit));
             }
-            return with_ctx(|c| i32::from(c.time_unit)).unwrap_or(0);
+            return with_ctx(|c| c.time_unit).unwrap_or(0);
         }
         vpiType => {
             return match &kind {
@@ -618,7 +620,7 @@ pub extern "C" fn vpi_get(property: i32, object: vpiHandle) -> i32 {
             return match &kind {
                 Some(Kind::Const(_)) => vpiDecConst,
                 _ => vpiUndefined,
-            }
+            };
         }
         vpiDirection | vpiScalar | vpiVector | vpiSize | vpiSigned => {
             let v = match &kind {
@@ -627,11 +629,7 @@ pub extern "C" fn vpi_get(property: i32, object: vpiHandle) -> i32 {
                     return (left - right).abs() + 1;
                 }
                 _ => {
-                    return if un(&kind) || property != vpiSize {
-                        vpiUndefined
-                    } else {
-                        vpiUndefined
-                    }
+                    return vpiUndefined;
                 }
             };
             let Some(t) = vpi::table() else {
@@ -677,12 +675,8 @@ pub extern "C" fn vpi_get_str(property: i32, object: vpiHandle) -> *mut c_char {
     };
     let t = vpi::table();
     let s: Option<String> = match (property, &h.kind) {
-        (vpiName, Kind::Scope(s)) => {
-            t.map(|t| last_component(&t.scopes[*s].name).to_owned())
-        }
-        (vpiFullName, Kind::Scope(s)) => {
-            t.map(|t| scope_fullname(&t.scopes[*s].name).to_owned())
-        }
+        (vpiName, Kind::Scope(s)) => t.map(|t| last_component(&t.scopes[*s].name).to_owned()),
+        (vpiFullName, Kind::Scope(s)) => t.map(|t| scope_fullname(&t.scopes[*s].name).to_owned()),
         (vpiDefName, Kind::Scope(s)) => t.map(|t| t.scopes[*s].defname.clone()),
         (vpiName, Kind::Var(v)) => t.map(|t| t.vars[v.var].name.clone()),
         (vpiFullName, Kind::Var(v)) => Some(var_fullname(v)),
@@ -723,7 +717,7 @@ pub extern "C" fn vpi_get_time(object: vpiHandle, time_p: *mut SVpiTime) {
     if tp.type_ == vpiScaledRealTime {
         let mut d = time_q() as f64;
         if let Some(si) = scope_of(object) {
-            let prec = with_ctx(|c| i32::from(c.time_precision)).unwrap_or(0);
+            let prec = with_ctx(|c| c.time_precision).unwrap_or(0);
             let unit = vpi::table().map_or(0, |t| i32::from(t.scopes[si].timeunit));
             d *= 10f64.powi(prec - unit);
         }
@@ -789,7 +783,7 @@ fn get_value_bits(vh: &VarH, bits: &BitVec, valuep: &mut SVpiValue) -> bool {
                 o.clear();
                 for i in 0..n {
                     let mut a = words.get(i).copied().unwrap_or(0);
-                    if i == n - 1 && w % 32 != 0 {
+                    if i == n - 1 && !w.is_multiple_of(32) {
                         a &= (1u32 << (w % 32)) - 1;
                     }
                     o.push(SVpiVecval { aval: a, bval: 0 });
@@ -806,7 +800,7 @@ fn get_value_bits(vh: &VarH, bits: &BitVec, valuep: &mut SVpiValue) -> bool {
             valuep.value.str_ = set_out_str(&s);
         }
         vpiOctStrVal => {
-            let n = (w + 2) / 3;
+            let n = w.div_ceil(3);
             let s: Vec<u8> = (0..n)
                 .rev()
                 .map(|d| {
@@ -853,16 +847,12 @@ fn get_value_bits(vh: &VarH, bits: &BitVec, valuep: &mut SVpiValue) -> bool {
                     .collect();
                 valuep.value.str_ = set_out_str(&bytes);
             } else {
-                let n = (w + 7) / 8;
+                let n = w.div_ceil(8);
                 let s: Vec<u8> = (0..n)
                     .rev()
                     .map(|i| {
                         let c = bits.sel(i64::from(i) * 8, 8.min(w - i * 8)).low_u64() as u8;
-                        if c == 0 {
-                            b' '
-                        } else {
-                            c
-                        }
+                        if c == 0 { b' ' } else { c }
                     })
                     .collect();
                 valuep.value.str_ = set_out_str(&s);
@@ -1134,20 +1124,24 @@ pub extern "C" fn vpi_register_cb(cb_data_p: *mut SCbData) -> vpiHandle {
             cb_next_add(id, data, time_q());
             h
         }
-        cbEndOfSimulation | cbEnterInteractive | cbExitInteractive | cbInteractiveScopeChange
-        | cbPLIError | cbStartOfSimulation | cbValueChange => {
+        cbEndOfSimulation
+        | cbEnterInteractive
+        | cbExitInteractive
+        | cbInteractiveScopeChange
+        | cbPLIError
+        | cbStartOfSimulation
+        | cbValueChange => {
             let id = next_id();
             let h = new_handle(Kind::Cb {
                 id,
                 time: 0,
                 reason,
             });
-            if reason == cbValueChange {
-                if let Some(v) = var_of(data.obj) {
-                    if v.prev.is_none() {
-                        v.prev = read_bits(v);
-                    }
-                }
+            if reason == cbValueChange
+                && let Some(v) = var_of(data.obj)
+                && v.prev.is_none()
+            {
+                v.prev = read_bits(v);
             }
             cb_current_add(id, data);
             h

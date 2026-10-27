@@ -219,10 +219,7 @@ pub(crate) fn plan(
         sch.clocked.clear();
         for i in sch.insts.iter_mut() {
             for p in i.placement.iter_mut() {
-                if matches!(
-                    p,
-                    Placement::Ico | Placement::Comb | Placement::Clocked(_)
-                ) {
+                if matches!(p, Placement::Ico | Placement::Comb | Placement::Clocked(_)) {
                     *p = Placement::Dynamic;
                 }
             }

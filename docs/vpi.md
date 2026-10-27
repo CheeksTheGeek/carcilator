@@ -1,0 +1,57 @@
+# VPI in natively generated code
+
+`--vpi` makes the generated Rust model a VPI host: a PLI library (`libvpi.so`, or PLI sources
+linked with the model) calls `vpi_*` functions that are served by `carcilator-vpi` against the
+running native kernel. No interpreter is linked. The interpreter (`--interp`) does not support
+`--vpi`.
+
+## Pieces
+
+* `carcilator-rt/src/native/vpi.rs`: the seam. A `Table` of scopes and public variables
+  (`VarInfo` with typed get/put function pointers), `Hooks` (callbacks the VPI layer installs),
+  and `with_access`, which publishes the running kernel, world and context to the VPI layer for
+  the duration of an evaluation. `Kernel::eval_timed`, `run_finals` and `run_vpi` always wrap
+  their work in it.
+* `crates/carcilator-vpi`: the `vpi_*` C ABI (`api.rs`), the handle/callback core (`core.rs`)
+  and the `vpi_user.h` constants (`ffi.rs`). It is the only place where the C ABI appears besides
+  `carcilator-dpi`.
+* `crates/carc-codegen-native/src/vpi.rs`: emits `vpi_register()` (scopes of every instance,
+  public variables of the top instance when the single-instance kernel emitter laid them out as
+  `World.s{i}`) and edits `main` into the `--vpi` main of `V3EmitCMain.cpp:106-157`
+  (`vlog_startup_routines`, start-of-simulation, the `run_vpi` loop, end-of-simulation).
+* `carcilator/src/rust_run.rs`: `--vpi` links the PLI sources (`prepare_native`) and exports
+  symbols (`-rdynamic`) so `dlopen`ed libraries resolve `vpi_*`.
+
+## Visibility
+
+`--vpi` registers scopes only. Variables become VPI-visible only under `--public`,
+`--public-flat-rw`, `--public-depth` or the pragmas (as in Verilator, `V3Options`). The
+`--protect-ids` conflicts are diagnosed in `carc-options` (`V3Options.cpp:1017-1034`).
+
+## Time
+
+Testbench (`--timing` driver main) designs with `--vpi` plan with `all_dynamic` when the static
+plan refuses them, so every unit runs in the kernel and the time/real/port variables are
+reachable. `$printtimescale` prints `Time scale of <scope> is <unit> / <prec>`
+(`verilated.cpp` `VL_PRINTTIMESCALE`).
+
+## Verilator code read
+
+`include/verilated_vpi.cpp` (handle classes, `vpi_get*`, `vpi_put_value`, callbacks, iterators,
+`vpi_control`), `V3EmitCMain.cpp:100-165`, `verilated.cpp:310-354` and `:3144`,
+`V3Options.cpp:1017-1034`.
+
+## Departures and open blockers
+
+* Accessors are typed Rust functions over `World`, not `void*` into the model
+  (`V3EmitCSyms.cpp` `varInsert`).
+* Variables of hierarchical / static-partition designs are not registered (only scopes). This is
+  the cause of most `t_vpi_*` tests still unsupported.
+* `force`/`release` are not implemented in the native emitter (`body.rs`: "force/release"), nor
+  in `vpi_put_value` with `vpiForceFlag`/`vpiReleaseFlag`.
+* Struct member handles (`vpiMember`, `vpiStructVar`) are not built.
+* `--trace-vcd` / `--trace` produce no file from native models.
+* `--protect-ids` name hashing and `__idmap.xml` are not implemented.
+* Source pragmas (`/*verilator public_flat_rw*/`) are not plumbed to `VarAttrs.public`.
+* Front-end blockers independent of VPI: `$c` inline C, `$dist_poisson`, forward typedef
+  resolution in UVM, and `-Info` text on the UVM hello tests.

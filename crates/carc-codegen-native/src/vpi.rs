@@ -93,7 +93,9 @@ fn elem_path(un: &[(i32, i32)]) -> String {
 /// The `vpi_register` function: scopes of every instance and the public variables of the top
 /// instance that the emitted `World` can reach.
 fn table_code(d: &Design, main_rs: &str, top_scope: &str) -> String {
-    let mut s = String::from("fn vpi_register() {\n    use carcilator_rt::native::vpi::{Dir, ScopeInfo, ScopeKind, Table, VarInfo, VarKind as VK};\n    let mut t = Table::default();\n");
+    let mut s = String::from(
+        "fn vpi_register() {\n    use carcilator_rt::native::vpi::{Dir, ScopeInfo, ScopeKind, Table, VarInfo, VarKind as VK};\n    let mut t = Table::default();\n",
+    );
     // Scopes: depth-first from the top; names are dotted paths.
     fn walk(
         d: &Design,

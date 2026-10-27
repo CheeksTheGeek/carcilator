@@ -285,7 +285,10 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         let _ = writeln!(
             toml,
             "carcilator-vpi = {{ path = {:?} }}",
-            opts.crates_root.join("carcilator-vpi").display().to_string()
+            opts.crates_root
+                .join("carcilator-vpi")
+                .display()
+                .to_string()
         );
         // The VPI library (`dlopen`ed `libvpi.so`, or linked PLI code) resolves `vpi_*` against
         // the executable.

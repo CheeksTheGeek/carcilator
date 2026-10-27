@@ -355,13 +355,13 @@ fn emit_with(
             VarKind::Net { .. } => return unsup(format!("net `{}`", var.name.as_str())),
         }
         let (sty, sdef) = storage(ty, var.ty)?;
-        if wg == 0 {
-            let _ = writeln!(fields, "    pub s{i}: {sty},");
-        } else {
-            let _ = writeln!(
-                group_fields.entry(i / wg).or_default(),
-                "    pub s{i}: {sty},"
-            );
+        match i.checked_div(wg) {
+            None => {
+                let _ = writeln!(fields, "    pub s{i}: {sty},");
+            }
+            Some(g) => {
+                let _ = writeln!(group_fields.entry(g).or_default(), "    pub s{i}: {sty},");
+            }
         }
         let init = match &var.kind {
             VarKind::Param { value } => match (value, rt(ty, var.ty)?) {

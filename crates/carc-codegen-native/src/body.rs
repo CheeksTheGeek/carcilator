@@ -133,10 +133,9 @@ pub(crate) struct VarLoc {
 /// with a call per field, and LLVM needs minutes on 140,000 of them in a single codegen unit
 /// (`t_clang_constructor_limit`); one glue function per group keeps each small.
 pub(crate) fn wfield(i: usize, group: usize) -> String {
-    if group == 0 {
-        format!("s{i}")
-    } else {
-        format!("g{}.s{i}", i / group)
+    match i.checked_div(group) {
+        None => format!("s{i}"),
+        Some(g) => format!("g{g}.s{i}"),
     }
 }
 

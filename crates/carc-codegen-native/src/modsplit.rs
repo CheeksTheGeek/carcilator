@@ -125,7 +125,7 @@ fn skip_raw(b: &[u8], i: usize) -> usize {
     while j < b.len() {
         if b[j] == b'"'
             && b[j + 1..].iter().take(hashes).all(|&c| c == b'#')
-            && b.len() - j - 1 >= hashes
+            && b.len() - j > hashes
         {
             return j + 1 + hashes;
         }

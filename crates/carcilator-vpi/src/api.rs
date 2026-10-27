@@ -1082,8 +1082,15 @@ pub extern "C" fn vpi_put_value(
                     false
                 };
                 if !ok {
+                    // `verilated_vpi.cpp:3793`; here also a variable that cannot be forced from
+                    // VPI (a net, port, array or real).
                     vpi_error(format!(
-                        "vpi_put_value: force/release is not supported for '{}'",
+                        "vpi_put_value used with {} on non-forceable signal '{}'",
+                        if release {
+                            "vpiReleaseFlag"
+                        } else {
+                            "vpiForceFlag"
+                        },
                         var_fullname(v)
                     ));
                 }

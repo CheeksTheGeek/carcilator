@@ -2184,7 +2184,10 @@ impl<'d> Interp<'d> {
             let (mut r, mut w, mut s) = (HashSet::new(), HashSet::new(), HashSet::new());
             self.collect_rw(Owner::Def(def), inst, body, &mut r, &mut w, &mut s);
             if exclude_writes {
-                r.retain(|c| !w.contains(c));
+                // LRM 9.2.2.2.1 excludes a written expression by longest static prefix: a
+                // written element of an unpacked aggregate does not exclude the other
+                // elements the block reads, so aggregates stay in the sensitivity list.
+                r.retain(|c| !w.contains(c) || matches!(self.cells[*c].value, Value::Array(_)));
             }
             implicit_cells = r.into_iter().collect();
             implicit_cells.sort_unstable();

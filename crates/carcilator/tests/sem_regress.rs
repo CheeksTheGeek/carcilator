@@ -126,3 +126,8 @@ fn join_any_parent_runs_before_sibling_branches() {
     let out = run("join_any_disable.sv", false);
     assert!(out.contains("PASS") && !out.contains("FAIL"), "interp: {out}");
 }
+
+#[test]
+fn comb_array_elems_stay_sensitive() {
+    check("comb_array_elems.sv");
+}

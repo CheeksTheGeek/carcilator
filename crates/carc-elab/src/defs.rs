@@ -475,6 +475,8 @@ struct P1<'d> {
     mode: Mode,
     /// A `tri*` net or an `inout` port exists.
     tristate: bool,
+    /// `inout` ports declared `tri0`/`tri1`: the pull their alias chain inherits.
+    pull_ports: Vec<(DefId, carc_ir::VarId, carc_ir::Resolution)>,
     pkgs: PkgTable,
     pkg_infos: Vec<PkgInfo<'d>>,
     classes: ClassSet<'d>,
@@ -708,6 +710,9 @@ impl<'d> P1<'d> {
                         attrs: VarAttrs::default(),
                         loc: SrcLoc::NONE,
                     });
+                    if inout && let (_, r @ (Resolution::Tri0 | Resolution::Tri1)) = net_kinds(nk) {
+                        self.pull_ports.push((did, v, r));
+                    }
                     let info = &mut self.infos[di];
                     info.var_of.insert(m.id(), v);
                     info.var_by_name.insert(name.clone(), v);
@@ -1166,7 +1171,23 @@ impl<'d> P1<'d> {
             let Some(first) = decl.first_token() else {
                 continue;
             };
-            return match first.text() {
+            // A port declaration starts with its direction; the net type follows it.
+            let mut word = first.text().to_string();
+            if matches!(word.as_str(), "input" | "output" | "inout") {
+                let mut seen = 0;
+                word.clear();
+                decl.visit_with_tokens(|c| {
+                    if let sv_lang::Child::Token(t) = c {
+                        seen += 1;
+                        if seen == 2 {
+                            word = t.text().to_string();
+                            return sv_lang::Walk::Break;
+                        }
+                    }
+                    sv_lang::Walk::Continue
+                });
+            }
+            return match word.as_str() {
                 "tri" => N::Tri,
                 "tri0" => N::Tri0,
                 "tri1" => N::Tri1,
@@ -1216,6 +1237,7 @@ fn elaborate_in(
     let mut p = P1 {
         mode,
         tristate: false,
+        pull_ports: Vec::new(),
         pkgs: PkgTable::default(),
         pkg_infos: Vec::new(),
         classes: ClassSet::default(),
@@ -1445,6 +1467,7 @@ fn elaborate_in(
             .map(|&v| PortBinding::Unconnected { port: v })
             .collect();
     }
+    pull_through_aliases(&mut p.out, &p.pull_ports);
     let nfiles = names.keys().next_back().map_or(0, |k| *k as usize + 1);
     let mut files = vec![String::new(); nfiles];
     for (k, v) in names {
@@ -1452,6 +1475,71 @@ fn elaborate_in(
     }
     p.out.files.files = files;
     (p.out, msgs, saw_z)
+}
+
+/// A `tri0`/`tri1` net declared on a child's `inout` port pulls the net the port shares storage
+/// with (IEEE 1800-2023 6.6.2 net collapse; Verilator merges the nets and keeps the pull type).
+/// The alias chain is followed up to the root variable, and every plain wire on it takes the pull.
+fn pull_through_aliases(
+    d: &mut Design,
+    pulls: &[(DefId, carc_ir::VarId, carc_ir::Resolution)],
+) {
+    use carc_ir::{HierRoot, Resolution, VarKind};
+    let walk = |d: &Design, from: carc_ir::InstId, path: &carc_ir::HierPath| {
+        let mut cur = match path.root {
+            HierRoot::Up(n) => {
+                let mut c = from;
+                for _ in 0..n {
+                    c = d.insts[c].parent?;
+                }
+                c
+            }
+            HierRoot::Top(n) => *d.tops.get(n as usize)?,
+        };
+        for s in &path.steps {
+            cur = *d.insts[cur].children.get(*s as usize)?;
+        }
+        Some(cur)
+    };
+    let mut set: Vec<(carc_ir::InstId, carc_ir::VarId, Resolution)> = Vec::new();
+    for (iid, inst) in d.insts.iter_enumerated() {
+        for pb in &inst.ports {
+            let PortBinding::Alias { port, .. } = pb else {
+                continue;
+            };
+            let Some(&(_, _, resolution)) = pulls
+                .iter()
+                .find(|(pd, pv, _)| *pd == inst.def && pv == port)
+            else {
+                continue;
+            };
+            let (mut ci, mut cv) = (iid, *port);
+            // Climb at most the hierarchy depth.
+            for _ in 0..64 {
+                let Some(PortBinding::Alias { target, .. }) = d.insts[ci]
+                    .ports
+                    .iter()
+                    .find(|b| matches!(b, PortBinding::Alias { port, .. } if *port == cv))
+                else {
+                    break;
+                };
+                let parent = d.insts[ci].parent.unwrap_or(ci);
+                let Some(ti) = walk(d, parent, &target.path) else {
+                    break;
+                };
+                (ci, cv) = (ti, target.var);
+                set.push((ci, cv, resolution));
+            }
+        }
+    }
+    for (i, v, r) in set {
+        let def = d.insts[i].def;
+        if let VarKind::Net { resolution, .. } = &mut d.defs[def].vars[v].kind
+            && *resolution == Resolution::Wire
+        {
+            *resolution = r;
+        }
+    }
 }
 
 fn remap_def(def: &mut Definition, map: &[TypeId], seed: usize) {

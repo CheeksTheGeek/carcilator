@@ -92,3 +92,8 @@ fn real_to_integer_wraps_instead_of_saturating() {
 fn nested_pattern_default_reaches_the_scalars() {
     check("pattern_default_nested.sv");
 }
+
+#[test]
+fn tri_port_pull_reaches_the_connected_net() {
+    check("tri_port_pull.sv");
+}

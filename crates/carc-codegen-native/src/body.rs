@@ -2641,6 +2641,26 @@ impl<'a, 'b> Em<'a, 'b> {
                 let _ = writeln!(self.out, "k.ctx.print({}.as_bytes());", rust_str(&text));
             }
             SysFn::Ignored(_) => {}
+            SysFn::ProcSelf => {
+                let Some(a) = vals.first() else {
+                    return unsup("process::self without an object");
+                };
+                let e = format!("k.proc_self(&{})", self.vn(*a));
+                self.assign(vid, &e);
+            }
+            SysFn::ProcStatus => {
+                let Some(a) = vals.first() else {
+                    return unsup("process status without an object");
+                };
+                let e = format!("BitVec::from_u64({out_w}, k.proc_status(&{}))", self.vn(*a));
+                self.assign(vid, &e);
+            }
+            SysFn::ProcKill => {
+                let Some(a) = vals.first() else {
+                    return unsup("process kill without an object");
+                };
+                let _ = writeln!(self.out, "k.proc_kill(&{});", self.vn(*a));
+            }
             other => return unsup(sys_name_unsup(other)),
         }
         Ok(())

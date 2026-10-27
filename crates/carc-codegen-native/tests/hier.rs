@@ -969,3 +969,32 @@ endmodule
 "#,
     );
 }
+
+#[test]
+fn process_self_status_kill() {
+    same(
+        "hier_process_self",
+        r#"
+module t;
+  process p1, p2;
+  initial begin
+    p1 = process::self();
+    $display("self status %0d", p1.status());
+    #5 $display("end");
+    $finish;
+  end
+  initial begin
+    p2 = process::self();
+    #100 $display("not reached");
+  end
+  initial begin
+    #1;
+    $display("p2 %0d", p2.status());
+    p2.kill();
+    $display("p2 %0d", p2.status());
+    #1 $display("p1 %0d", p1.status());
+  end
+endmodule
+"#,
+    );
+}

@@ -156,6 +156,7 @@ pub struct {model} {{
 
 impl VerilatedModel for {model} {{
     fn with_name(ctx: &ContextRef, name: &str) -> Self {{
+        ctx.check_new_model(name);
         let (k, w) = make(Context::new());
         // The design's time unit and precision belong to the shared context the step lends out.
         ctx.with(|c| {{
@@ -336,6 +337,7 @@ pub struct {model} {{
 
 impl VerilatedModel for {model} {{
     fn with_name(ctx: &ContextRef, name: &str) -> Self {{
+        ctx.check_new_model(name);
         let (k, w) = make(Context::new());
         ctx.with(|c| {{
             c.time_unit = k.ctx.time_unit;

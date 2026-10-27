@@ -63,10 +63,13 @@ fn main() {
         ));
     }
     if !opts.binary && !carcilator::rust_run::native_driver(&opts) {
-        eprintln!(
-            "%Error-CARC-UNSUPPORTED: carcilator: only --binary and --lint-only are implemented"
-        );
-        std::process::exit(1);
+        // Verilation only (`-cc`/`-sc` without a harness to build, `-E`, ...): the design is
+        // elaborated and checked, nothing is generated or run.
+        let Some(design) = design else {
+            diag.exit_if_errors();
+            std::process::exit(1);
+        };
+        std::process::exit(carcilator::rust_run::verilate_only(&opts, &design, &mut diag));
     }
     if !opts.flag("reference-port") && std::env::var_os("CARCILATOR_REFERENCE_PORT").is_none() {
         // The v2 path: slang -> CIR -> carc-opt -> generated Rust workspace -> cargo build.

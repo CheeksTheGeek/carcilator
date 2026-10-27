@@ -91,6 +91,17 @@ fn record_verdict(file: &Path, mdir: &str, verdict: &str) {
     }
 }
 
+/// Verilate without building (`-cc` with no harness, `-E`, a generated main that is never built):
+/// elaborate to CIR so the design's own errors are reported, then stop.
+pub fn verilate_only(opts: &Options, design: &sv_lang::Design, diag: &mut Diag) -> i32 {
+    diag.exit_if_errors();
+    if crate::interp_run::elaborate(design, diag, opts).is_none() {
+        return 1;
+    }
+    diag.exit_if_errors();
+    0
+}
+
 /// Run the `--binary` flow for `design`; returns the process exit status.
 pub fn main_rust(opts: &Options, design: &sv_lang::Design, diag: &mut Diag) -> i32 {
     if !opts.binary && native_driver(opts) {

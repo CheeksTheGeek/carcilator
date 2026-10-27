@@ -1393,7 +1393,7 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool, keep_empty: bool) -> Res<Opti
     // A watched variable the static units write too: its own commits are not input changes.
     let mut resync = String::new();
     for v in comb_in.iter().filter(|v| top_written.contains(v)) {
-        let _ = write!(resync, "    s.ip{v} = s.v{v};\n");
+        let _ = writeln!(resync, "    s.ip{v} = s.v{v};");
     }
     let fin = if any_sys {
         "        if k.ctx.got_finish { k.status.get_or_insert(if k.ctx.got_error { Exit::Stop } else { Exit::Finish }); }\n"

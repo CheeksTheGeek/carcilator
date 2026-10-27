@@ -458,7 +458,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     return self.poison(ty);
                 };
                 self.set_loc(sp);
-                self.sys_emit(ty, SysFn::ValuePlusargs { fmt }, vec![Arg::Place(p)])
+                // The runtime yields a 1-bit flag; the call's type is `int`.
+                let flag = self.b.types().bits(1, false, false);
+                let v = self.sys_emit(flag, SysFn::ValuePlusargs { fmt }, vec![Arg::Place(p)]);
+                self.convert(v, ty)
             }
             "$fgets" => {
                 let (Some(dst), Some(fd)) = (args.first(), args.get(1)) else {
@@ -537,7 +540,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
             "$test$plusargs" => {
                 let a: Vec<Arg> = args.iter().map(|x| Arg::Val(self.expr(*x))).collect();
-                self.sys_emit(ty, SysFn::TestPlusargs, a)
+                let flag = self.b.types().bits(1, false, false);
+                let v = self.sys_emit(flag, SysFn::TestPlusargs, a);
+                self.convert(v, ty)
             }
             "$signed" | "$unsigned" => match args.first() {
                 Some(x) => {

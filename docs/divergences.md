@@ -321,3 +321,13 @@ before initials and before clocked logic samples them (`noalias_ports`, `concat_
   (non-blocking element writes are queued and applied at the commit, an index outside the range
   drops the write and reads 0). `$readmemh/b` fills such an array through `Context::readmem`
   (a port of `VL_READMEM_N`) in Verilator's row order for multi-dimensional arrays.
+* VeeR-EH1:default does not reach a native static schedule in this lane. `CARC_DYN_LOG=1` lists
+  every process the flat plan keeps dynamic with its schedule reason: of 12865 dynamic processes
+  ~7400 `ReadsDynamic`, ~3900 `FeedsDynamic` (the closure over the others), 1449
+  `GeneratedClockReadsComb` (flops on gated clocks that read combinational values), 133
+  `LatchGlitch`, plus a stimulus `initial`. The two roots that matter are the gated-clock and
+  latch rules of `carc-schedule/src/build.rs`; relaxing them needs an equivalence argument against
+  the interpreter's delta order (a gated clock derived from `clk & en_latched` samples values that
+  other flops of the same instant update by NBA), which this lane did not attempt. The design runs
+  through the hybrid; the "combinational process reading a package or class member" refusal of the
+  kernel emitter is a second, independent gap.

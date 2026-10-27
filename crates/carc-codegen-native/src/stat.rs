@@ -557,6 +557,17 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool, keep_empty: bool) -> Res<Opti
                     && r.iter()
                         .all(|x| matches!(x, DynReason::Timed | DynReason::Suspends))
             });
+        if std::env::var_os("CARC_DYN_LOG").is_some() {
+            eprintln!(
+                "DYN-PROC p{} unit {:?} writes {:?} reasons {:?}",
+                pid.index(),
+                unit,
+                w.iter()
+                    .map(|v| dd.vars[carc_ir::VarId::new(*v)].name.as_str().to_string())
+                    .collect::<Vec<_>>(),
+                unit.and_then(|u| sch.reasons(top, u))
+            );
+        }
         if !stimulus {
             dyn_writes_excl.extend(w.iter().copied());
         }

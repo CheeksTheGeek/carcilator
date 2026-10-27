@@ -21,6 +21,8 @@
 //! `VlCoroutine`, `VlForkSync`, `V3Fork.cpp` `ForkVisitor`; departure: no per-primitive
 //! awaiters, the kernel's own queues carry every wake-up.)
 
+use super::bitvec::BitVec;
+use super::dynv::Value;
 use super::kernel::{Kernel, Tc};
 use std::cell::{Cell, UnsafeCell};
 use std::future::Future;
@@ -123,6 +125,9 @@ pub struct Coro {
     children: Vec<Vec<u32>>,
     groups: Vec<Group>,
     free_groups: Vec<u32>,
+    /// `process` object of each thread (`process::self()`), once asked for.
+    proc_obj: Vec<Option<Value>>,
+    killed: Vec<bool>,
 }
 
 impl Coro {
@@ -132,6 +137,8 @@ impl Coro {
             self.futs.resize_with(n, || None);
             self.group.resize(n, NONE);
             self.children.resize_with(n, Vec::new);
+            self.proc_obj.resize(n, None);
+            self.killed.resize(n, false);
         }
     }
 }
@@ -241,6 +248,7 @@ impl<W: 'static> Kernel<W> {
     /// The future of `tid` completed (`sched.rs` `thread_done`).
     pub(crate) fn thread_finished(&mut self, tid: u32) {
         self.th[tid as usize].alive = false;
+        self.proc_ended(tid);
         self.child_done(tid);
     }
 
@@ -255,6 +263,8 @@ impl<W: 'static> Kernel<W> {
             t.alive = false;
             t.epoch += 1;
             self.co.futs[tid as usize] = None;
+            self.co.killed[tid as usize] = true;
+            self.proc_ended(tid);
             self.child_done(tid);
         }
         for c in kids {
@@ -274,5 +284,75 @@ impl<W: 'static> Kernel<W> {
     /// The thread ended (or was killed): generated code stops running it.
     pub fn is_dead(&self, tid: u32) -> bool {
         !self.th[tid as usize].alive
+    }
+}
+
+impl<W: 'static> Kernel<W> {
+    /// `process::self()`: the first call gives the thread the freshly allocated `cand` object as
+    /// its process handle (field 0 holds the thread id), later calls return that handle
+    /// (`carc-interp` `sys.rs` `ProcSelf`).
+    pub fn proc_self(&mut self, cand: &Value) -> Value {
+        let t = self.cur as usize;
+        self.co.slot(self.cur);
+        if self.co.proc_obj[t].is_none() {
+            if let Value::Handle(Some(o)) = cand {
+                o.fields.borrow_mut()[0] = Value::Bits(BitVec::from_u64(32, u64::from(self.cur)));
+            }
+            self.co.proc_obj[t] = Some(cand.clone());
+        }
+        self.co.proc_obj[t].clone().unwrap_or(Value::Handle(None))
+    }
+
+    fn proc_tid(&mut self, p: &Value) -> Result<u32, ()> {
+        let Value::Handle(Some(o)) = p else {
+            self.fail("null object dereference".to_string());
+            return Err(());
+        };
+        Ok(match &o.fields.borrow()[0] {
+            Value::Bits(b) => b.to_u64().unwrap_or(0) as u32,
+            _ => 0,
+        })
+    }
+
+    /// `p.status()`: 0 finished, 1 running, 2 waiting, 4 killed.
+    pub fn proc_status(&mut self, p: &Value) -> u64 {
+        let Ok(t) = self.proc_tid(p) else { return 0 };
+        self.co.slot(t);
+        if self.co.killed[t as usize] {
+            4
+        } else if !self.th[t as usize].alive {
+            0
+        } else if t == self.cur {
+            1
+        } else {
+            2
+        }
+    }
+
+    /// `p.kill()`.
+    pub fn proc_kill(&mut self, p: &Value) {
+        let Ok(t) = self.proc_tid(p) else { return };
+        if t != self.cur && self.th[t as usize].alive {
+            self.kill(t);
+        }
+    }
+}
+
+impl<W> Kernel<W> {
+    /// A thread with a process object ended: bump the object's version so `await` re-checks
+    /// (`sched.rs` `proc_ended`).
+    pub(crate) fn proc_ended(&mut self, tid: u32) {
+        let Some(Some(Value::Handle(Some(o)))) = self.co.proc_obj.get(tid as usize) else {
+            return;
+        };
+        {
+            let mut f = o.fields.borrow_mut();
+            let cur = match f.get(1) {
+                Some(Value::Bits(b)) => b.to_i64(true).unwrap_or(0),
+                _ => return,
+            };
+            f[1] = Value::Bits(BitVec::from_i64(32, cur + 1));
+        }
+        self.notify_heap();
     }
 }

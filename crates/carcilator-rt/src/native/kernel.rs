@@ -303,6 +303,8 @@ pub struct Kernel<W> {
     free_waiters: Vec<u32>,
     cell_waiters: Vec<Vec<u32>>,
     heap: u32,
+    /// The thread being run (`process::self()`).
+    pub(crate) cur: u32,
     active: VecDeque<Item<W>>,
     comb: VecDeque<Item<W>>,
     inactive: VecDeque<Item<W>>,
@@ -355,6 +357,7 @@ impl<W> Kernel<W> {
             inertial: std::collections::HashMap::new(),
             status: None,
             fin_entry: false,
+            cur: 0,
             activations: 0,
             max_activations: 50_000_000,
             finals: Vec::new(),
@@ -415,6 +418,7 @@ impl<W> Kernel<W> {
     /// A thread finished for good (`initial`, `final`).
     pub fn end(&mut self, tid: u32) {
         self.th[tid as usize].alive = false;
+        self.proc_ended(tid);
     }
 
     /// `subscribe`: the thread waits for any of `terms`.
@@ -733,6 +737,7 @@ impl<W> Kernel<W> {
             (m.run, m.inst)
         };
         self.fin_entry = self.status.is_some();
+        self.cur = tid;
         f(w, self, Tc { tid, inst });
     }
 

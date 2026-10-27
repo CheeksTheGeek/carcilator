@@ -310,7 +310,7 @@ impl<W> Kernel<W> {
             status: None,
             fin_entry: false,
             activations: 0,
-            max_activations: 200_000,
+            max_activations: 50_000_000,
             finals: Vec::new(),
             time0: Vec::new(),
             static_eval: None,

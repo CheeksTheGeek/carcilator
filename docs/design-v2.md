@@ -251,6 +251,41 @@ facade. The user's direction: "the compatible interface like verilator.cpp or Vt
 - **The only C ABIs are the ones the IEEE standard defines:** DPI (`svdpi.h`, so existing C DPI code
   links) and VPI (`vpi_user.h`). Both are implemented in Rust behind `extern "C"`.
 
+### 3.7 Fork, tasks that wait, disable (native, hierarchical emitter)
+
+A process or task that has more than one live control point (a `fork`, or a call of a task that
+suspends) cannot be a block-resume state machine in the world: the activation needs a stack.
+The native generator emits such bodies as Rust `async` machines; plain suspending processes keep the
+frame state machine (it is cheaper and already validated).
+
+- **What becomes async** (`carc-codegen-native/src/asyn.rs`): a task or function that suspends
+  (`Delay`/`Wait`/`WaitCond`/blocking `Fork`), contains any `Fork`, or calls an async function
+  (through any call form, every virtual target); a process whose body contains a `Fork` or calls an
+  async function. Everything else is generated exactly as before.
+- **Machine shape.** One generated `m<id>(tc, vs, lcr, blk, stop)` per body, returning a boxed
+  future. `vs` is a cloneable struct of the SSA values, `lcr: Lc<L<id>>` the shared locals; the body
+  is the usual `'run: loop { match blk {..} }`, and `blk == stop` ends the machine (a fork branch ends
+  where its `resume` block starts, as in `carc-interp`). A suspension is `kernel call; suspend().await`.
+  Calling an async task is `m<callee>(tc, ..).await`, so recursion, output/ref arguments and class
+  methods need nothing special. A process is a wrapper future that loops: run the machine, then the
+  completion code the plain process would run (`k.end`, re-arm, `k.wake`).
+- **Kernel** (`carcilator-rt/src/native/coro.rs`, additive): threads own a future, polled by
+  `coro_run` through the normal `ThreadFn` (a no-op waker: every wake-up is a `delay`, `subscribe`,
+  `wake` or fork-group wake, exactly the interpreter's). Fork groups, per-thread children, recursive
+  `kill`, `disable fork` mirror `sched.rs` `do_fork`/`child_finished`/`kill`. A branch is a new thread
+  queued in branch order, never run synchronously; the parent waits for all/first/none.
+  `join_any`/`join_none` branches that do not write locals get a deep copy of the locals
+  (`sched.rs` `branch_writes_locals`), the others share them.
+- **Disable** of a scope, task or process, `wait fork` and `process` handles are cooperative
+  (per-thread control state checked after every await/call that can be disabled); see the module doc
+  of `asyn.rs`.
+- **Event controls** the plain emitter rejected (named events, non-bit variables, array elements and
+  class/local places) become waiter terms over a per-place cell or, for locals, a per-thread
+  "any store" cell, as `carc-interp` `event_terms` does.
+- Departure from Verilator: no per-construct awaiter classes (`VlForkSync`, `VlDelayScheduler`,
+  `VlTriggerScheduler`); the kernel queues stay the only scheduler, so ordering equals the
+  interpreter's by construction.
+
 ## 4. What is kept from the current tree
 
 - **Kept as is:**

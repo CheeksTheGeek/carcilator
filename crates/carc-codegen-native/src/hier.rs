@@ -283,8 +283,14 @@ fn emit_proc<'a>(
                 return unsup("combinational process reading a package or class member");
             }
             if exclude_writes {
+                // LRM 9.2.2.2.1 excludes an expression the block also writes, by longest static
+                // prefix: a written element of an unpacked array does not exclude the other
+                // elements the block reads, so an aggregate stays sensitive (a rerun that changes
+                // nothing ends the loop).
                 for c in &rw.writes {
-                    rw.reads.remove(c);
+                    if rw.reads.get(c).is_some_and(|(_, bits)| *bits) {
+                        rw.reads.remove(c);
+                    }
                 }
             }
             if rw.reads.is_empty() {

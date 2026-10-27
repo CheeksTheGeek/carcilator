@@ -708,3 +708,14 @@ fn undriven_supply1_reads_ones() {
     assert!(out.contains("low=00 high=11 h1=1"), "{out}");
     assert_eq!((code, out), interp(&d));
 }
+
+/// Three `always_comb` blocks write different elements of one unpacked array and read the
+/// previous element: each stays sensitive to the array (t_unopt_array).
+#[test]
+fn comb_blocks_chain_through_array_elements() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/comb_array_elems.sv");
+    let d = elaborate_file(&path);
+    let (code, out) = run_generated(&d, "comb_array_elems");
+    assert!(out.contains("00001236 000048db"), "{out}");
+    assert_eq!((code, out), interp(&d));
+}

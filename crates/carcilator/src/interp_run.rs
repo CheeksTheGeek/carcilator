@@ -137,12 +137,6 @@ fn dpi_host(so: &str) -> Result<Box<dyn carc_interp::DpiHost>, String> {
     Ok(Box::new(carc_dpi::CHost::open(so)?))
 }
 
-pub(crate) fn recognise_driver_main(
-    opts: &Options,
-) -> Result<Option<(String, DriverMain)>, String> {
-    Ok(crate::dpi_lib::classify(opts)?.driver)
-}
-
 /// Make models built on this thread load the DPI library `so` and bind `svdpi.h` to their context.
 fn install_dpi(so: Option<&str>) {
     let Some(so) = so.map(str::to_owned) else {

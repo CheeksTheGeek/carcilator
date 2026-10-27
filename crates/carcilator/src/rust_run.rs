@@ -58,7 +58,10 @@ fn fail(msg: &str) -> i32 {
 pub fn native_driver(opts: &Options) -> bool {
     (std::env::var("CARCILATOR_CODEGEN").is_ok_and(|v| v == "native") || check_file().is_some())
         && opts.exe
-        && matches!(crate::interp_run::recognise_driver_main(opts), Ok(Some(_)))
+        && matches!(
+            crate::dpi_lib::classify(opts),
+            Ok(p) if p.driver.is_some() || p.tb.is_some()
+        )
 }
 
 /// `CARCILATOR_NATIVE_CHECK=<file>`: instead of building, run the native generator and append
@@ -175,6 +178,36 @@ fn main_rust_inner(opts: &Options, design: &sv_lang::Design, diag: &mut Diag) ->
     0
 }
 
+/// The generated `testbench` for the Rust port `stem` of a hand-written C++ main
+/// (`test_regress_rs`): it builds the port's `Env` (plusargs, the `-D` macros `Makefile_obj`
+/// compiles the C++ with, the object directory) and runs it on the generated model type. The
+/// port creates its own model(s), so the `top` the generated main hands over is unused.
+fn port_testbench(opts: &Options, stem: &str, prefix: &str) -> String {
+    let mut defines = std::collections::BTreeMap::new();
+    defines.insert(prefix.trim_start_matches('V').to_uppercase(), String::new());
+    for f in &opts.cflags_passthrough {
+        for w in f.split_whitespace() {
+            if let Some(m) = w.strip_prefix("-D") {
+                let (k, v) = m.split_once('=').unwrap_or((m, ""));
+                defines.insert(k.to_owned(), v.to_owned());
+            }
+        }
+    }
+    let defs: Vec<_> = defines.into_iter().collect();
+    let obj_dir = std::fs::canonicalize(&opts.mdir)
+        .map_or_else(|_| opts.mdir.clone(), |p| p.display().to_string());
+    format!(
+        "fn testbench<M: test_regress_rs::Dut + 'static>(_top: &mut M) -> i32 {{\n    \
+         let args: Vec<String> = std::env::args().skip(1).collect();\n    \
+         let defines: std::collections::BTreeMap<String, String> = {defs:?}\n        \
+         .into_iter().map(|(k, v): (&str, &str)| (k.to_owned(), v.to_owned())).collect();\n    \
+         let env = test_regress_rs::Env::new(args, defines, {obj_dir:?});\n    \
+         let Some(port) = test_regress_rs::lookup::<M>({stem:?}) else {{\n        \
+         eprintln!(\"%Error: no Rust port of {stem}.cpp\");\n        return 1;\n    }};\n    \
+         let rc = port(&env);\n    env.flush_all();\n    rc\n}}\n"
+    )
+}
+
 /// The native flow. `None` means "unsupported, use the hybrid"; `Some(status)` is final.
 fn native_flow(
     opts: &Options,
@@ -194,8 +227,12 @@ fn native_flow(
     let mut renamed: Option<carc_ir::Design> = None;
     // The driver's generated `--exe` main toggles `clk` and steps time; the C++ is never built,
     // so the equivalent main (`carcilator_rt::driver_main`) runs on the generated model.
-    match crate::interp_run::recognise_driver_main(opts) {
-        Ok(Some((_, dm))) => {
+    let parts = match crate::dpi_lib::classify(opts) {
+        Ok(p) => p,
+        Err(why) => return Some(fail(&format!("%Error: carcilator: {why}"))),
+    };
+    match parts.driver {
+        Some((_, dm)) => {
             // `%m` names the instance under the model's name (`top.t`), as the interpreter does.
             let mut named = d.clone();
             // A design with no top (only packages and classes) has no instance to rename.
@@ -214,8 +251,19 @@ fn native_flow(
                 dm.render()
             ));
         }
-        Ok(None) => {}
-        Err(why) => return Some(fail(&format!("%Error: carcilator: {why}"))),
+        None => {
+            if let Some(stem) = &parts.tb {
+                gopts.testbench = Some(port_testbench(opts, stem, prefix));
+                gopts.extra_deps.push(format!(
+                    "test-regress-rs = {{ path = {:?} }}",
+                    gopts
+                        .crates_root
+                        .join("../test_regress_rs")
+                        .display()
+                        .to_string()
+                ));
+            }
+        }
     }
     // DPI: a Rust module (`docs/dpi.md`) is compiled into the model; otherwise the user's C/C++
     // is archived and linked, with the header files written to -Mdir as for the interpreter.

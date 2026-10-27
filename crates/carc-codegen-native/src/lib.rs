@@ -58,6 +58,9 @@ pub struct GenOptions {
     /// A hierarchy without a per-Definition static schedule is inlined into one instance to try
     /// the static schedule (`carc_schedule::flatten`). Off: it goes straight to `hier.rs`.
     pub inline_hier: bool,
+    /// Extra `[dependencies]` lines (`name = { path = "..." }`) for the top crate, for a
+    /// `testbench` that calls into them.
+    pub extra_deps: Vec<String>,
 }
 
 impl Default for GenOptions {
@@ -76,6 +79,7 @@ impl Default for GenOptions {
             dpi_link: Vec::new(),
             dpi_cxx: false,
             inline_hier: true,
+            extra_deps: Vec::new(),
         }
     }
 }
@@ -232,6 +236,10 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         for g in &group_names {
             let _ = writeln!(toml, "{g} = {{ path = \"../{g}\" }}");
         }
+    }
+    for dep in &opts.extra_deps {
+        toml.push_str(dep);
+        toml.push('\n');
     }
     let mut main_rs = em.main_rs.clone();
     if em.uses_dpi {

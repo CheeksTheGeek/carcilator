@@ -267,6 +267,8 @@ pub struct Kernel<W> {
     nba: VecDeque<Item<W>>,
     timeq: BinaryHeap<Timed<W>>,
     timeq_seq: u64,
+    /// Latest generation of each inertial (delayed continuous-assignment) update, by key.
+    inertial: std::collections::HashMap<u64, u64>,
     /// Set once the run must end.
     pub status: Option<Exit>,
     /// The run was already finishing when the running process was entered (`sched.rs`
@@ -304,10 +306,11 @@ impl<W> Kernel<W> {
             nba: VecDeque::new(),
             timeq: BinaryHeap::new(),
             timeq_seq: 0,
+            inertial: std::collections::HashMap::new(),
             status: None,
             fin_entry: false,
             activations: 0,
-            max_activations: 200_000,
+            max_activations: 50_000_000,
             finals: Vec::new(),
             time0: Vec::new(),
             static_eval: None,
@@ -547,6 +550,29 @@ impl<W> Kernel<W> {
             let t = self.ctx.time + ticks;
             self.push_timed(t, Item::Write(f));
         }
+    }
+
+    /// A delayed continuous-assignment update, inertial: a newer evaluation with the same `key`
+    /// (driver and target) supersedes one still pending (`carc-interp` `sched.rs` write queue).
+    pub fn nba_after_inertial(&mut self, key: u64, ticks: u64, f: WriteFn<W>)
+    where
+        W: 'static,
+    {
+        if ticks == 0 {
+            self.inertial.remove(&key);
+            return self.nba(f);
+        }
+        let generation = self.timeq_seq + 1;
+        self.inertial.insert(key, generation);
+        self.nba_after(
+            ticks,
+            Box::new(move |w: &mut W, k: &mut Kernel<W>| {
+                if k.inertial.get(&key) == Some(&generation) {
+                    k.inertial.remove(&key);
+                    f(w, k);
+                }
+            }),
+        );
     }
 
     fn push_timed(&mut self, t: u64, item: Item<W>) {

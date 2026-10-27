@@ -58,7 +58,10 @@ fn fail(msg: &str) -> i32 {
 pub fn native_driver(opts: &Options) -> bool {
     (std::env::var("CARCILATOR_CODEGEN").is_ok_and(|v| v == "native") || check_file().is_some())
         && opts.exe
-        && matches!(crate::interp_run::recognise_driver_main(opts), Ok(Some(_)))
+        && matches!(
+            crate::dpi_lib::classify(opts),
+            Ok(p) if p.driver.is_some() || p.tb.is_some()
+        )
 }
 
 /// `CARCILATOR_NATIVE_CHECK=<file>`: instead of building, run the native generator and append
@@ -88,6 +91,27 @@ fn record_verdict(file: &Path, mdir: &str, verdict: &str) {
     }
 }
 
+/// Verilate without building (`-cc` with no harness, `-E`, a generated main that is never built):
+/// elaborate to CIR so the design's own errors are reported, then stop.
+pub fn verilate_only(opts: &Options, design: &sv_lang::Design, diag: &mut Diag) -> i32 {
+    diag.exit_if_errors();
+    let Some(d) = crate::interp_run::elaborate(design, diag, opts) else {
+        return 1;
+    };
+    diag.exit_if_errors();
+    if let Some(e) = savable_error(opts, &d) {
+        return fail(e);
+    }
+    0
+}
+
+/// V3Error: a savable model cannot hold class objects (V3EmitCModel / V3Class).
+fn savable_error(opts: &Options, d: &carc_ir::Design) -> Option<&'static str> {
+    (opts.flag("savable") && makes_class_object(d)).then_some(
+        "%Error-UNSUPPORTED: Unsupported: --savable with dynamic new\n                    ... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest\n%Error: Exiting due to 1 error(s)",
+    )
+}
+
 /// Run the `--binary` flow for `design`; returns the process exit status.
 pub fn main_rust(opts: &Options, design: &sv_lang::Design, diag: &mut Diag) -> i32 {
     if !opts.binary && native_driver(opts) {
@@ -109,12 +133,27 @@ pub fn main_rust(opts: &Options, design: &sv_lang::Design, diag: &mut Diag) -> i
     main_rust_inner(opts, design, diag)
 }
 
+/// Does any body of `d` construct a class object (`new`)?
+fn makes_class_object(d: &carc_ir::Design) -> bool {
+    let has_new = |b: &carc_ir::Body| {
+        b.values
+            .iter()
+            .any(|vd| matches!(vd.op, carc_ir::Op::New { .. }))
+    };
+    d.defs.iter().any(|def| def.bodies.iter().any(has_new))
+        || d.packages.iter().any(|p| p.bodies.iter().any(has_new))
+        || d.classes.iter().any(|c| c.bodies.iter().any(has_new))
+}
+
 fn main_rust_inner(opts: &Options, design: &sv_lang::Design, diag: &mut Diag) -> i32 {
     diag.exit_if_errors();
     let Some(mut d) = crate::interp_run::elaborate(design, diag, opts) else {
         return 1;
     };
     diag.exit_if_errors();
+    if let Some(e) = savable_error(opts, &d) {
+        return fail(e);
+    }
     let _ = carc_opt::optimize(&mut d, &carc_opt::Options::default());
 
     let prefix = if opts.prefix.is_empty() {
@@ -123,7 +162,7 @@ fn main_rust_inner(opts: &Options, design: &sv_lang::Design, diag: &mut Diag) ->
         opts.prefix.clone()
     };
     let mdir = Path::new(&opts.mdir);
-    let ws = mdir.join(format!("{prefix}_rs2"));
+    let ws = mdir.join(format!(".{prefix}_rs2"));
     // `CARCILATOR_CODEGEN=native` selects the standalone native generator; designs it does not
     // emit yet (`Unsupported`) fall back to the hybrid with a note on stderr.
     if (std::env::var("CARCILATOR_CODEGEN").is_ok_and(|v| v == "native") || check_file().is_some())
@@ -175,6 +214,36 @@ fn main_rust_inner(opts: &Options, design: &sv_lang::Design, diag: &mut Diag) ->
     0
 }
 
+/// The generated `testbench` for the Rust port `stem` of a hand-written C++ main
+/// (`test_regress_rs`): it builds the port's `Env` (plusargs, the `-D` macros `Makefile_obj`
+/// compiles the C++ with, the object directory) and runs it on the generated model type. The
+/// port creates its own model(s), so the `top` the generated main hands over is unused.
+fn port_testbench(opts: &Options, stem: &str, prefix: &str) -> String {
+    let mut defines = std::collections::BTreeMap::new();
+    defines.insert(prefix.trim_start_matches('V').to_uppercase(), String::new());
+    for f in &opts.cflags_passthrough {
+        for w in f.split_whitespace() {
+            if let Some(m) = w.strip_prefix("-D") {
+                let (k, v) = m.split_once('=').unwrap_or((m, ""));
+                defines.insert(k.to_owned(), v.to_owned());
+            }
+        }
+    }
+    let defs: Vec<_> = defines.into_iter().collect();
+    let obj_dir = std::fs::canonicalize(&opts.mdir)
+        .map_or_else(|_| opts.mdir.clone(), |p| p.display().to_string());
+    format!(
+        "fn testbench<M: test_regress_rs::Dut + 'static>(_top: &mut M) -> i32 {{\n    \
+         let args: Vec<String> = std::env::args().skip(1).collect();\n    \
+         let defines: std::collections::BTreeMap<String, String> = {defs:?}\n        \
+         .into_iter().map(|(k, v): (&str, &str)| (k.to_owned(), v.to_owned())).collect();\n    \
+         let env = test_regress_rs::Env::new(args, defines, {obj_dir:?});\n    \
+         let Some(port) = test_regress_rs::lookup::<M>({stem:?}) else {{\n        \
+         eprintln!(\"%Error: no Rust port of {stem}.cpp\");\n        return 1;\n    }};\n    \
+         let rc = port(&env);\n    env.flush_all();\n    rc\n}}\n"
+    )
+}
+
 /// The native flow. `None` means "unsupported, use the hybrid"; `Some(status)` is final.
 fn native_flow(
     opts: &Options,
@@ -183,7 +252,7 @@ fn native_flow(
     ws: &Path,
     prefix: &str,
 ) -> Option<i32> {
-    let nws = mdir.join(format!("{prefix}_rsn"));
+    let nws = mdir.join(format!(".{prefix}_rsn"));
     let mut gopts = carc_codegen_native::GenOptions {
         crate_prefix: "n".into(),
         ..Default::default()
@@ -194,8 +263,12 @@ fn native_flow(
     let mut renamed: Option<carc_ir::Design> = None;
     // The driver's generated `--exe` main toggles `clk` and steps time; the C++ is never built,
     // so the equivalent main (`carcilator_rt::driver_main`) runs on the generated model.
-    match crate::interp_run::recognise_driver_main(opts) {
-        Ok(Some((_, dm))) => {
+    let parts = match crate::dpi_lib::classify(opts) {
+        Ok(p) => p,
+        Err(why) => return Some(fail(&format!("%Error: carcilator: {why}"))),
+    };
+    match parts.driver {
+        Some((_, dm)) => {
             // `%m` names the instance under the model's name (`top.t`), as the interpreter does.
             let mut named = d.clone();
             // A design with no top (only packages and classes) has no instance to rename.
@@ -205,17 +278,30 @@ fn native_flow(
             }
             renamed = Some(named);
             gopts.testbench = Some(format!(
-                "fn testbench<M: VerilatedModel + PortAccess>(top: &mut M) -> i32 {{\n    \
-                 let dm = carcilator_rt::driver_main::DriverMain::parse({:?}).expect(\"driver main\");\n    \
+                "fn driver_main_text() -> carcilator_rt::driver_main::DriverMain {{\n    \
+                 carcilator_rt::driver_main::DriverMain::parse({:?}).expect(\"driver main\")\n}}\n\
+                 fn testbench_pre(ctx: &ContextRef) {{\n    \
                  let args: Vec<String> = std::env::args().skip(1).collect();\n    \
-                 let ctx = top.context().clone();\n    \
-                 carcilator_rt::driver_main::apply_context(&ctx, &dm, &args);\n    \
+                 carcilator_rt::driver_main::apply_context(ctx, &driver_main_text(), &args);\n}}\n\
+                 fn testbench<M: VerilatedModel + PortAccess>(top: &mut M) -> i32 {{\n    \
+                 let dm = driver_main_text();\n    \
                  carcilator_rt::driver_main::run_driver_main(top, &dm)\n}}\n",
                 dm.render()
             ));
         }
-        Ok(None) => {}
-        Err(why) => return Some(fail(&format!("%Error: carcilator: {why}"))),
+        None => {
+            if let Some(stem) = &parts.tb {
+                gopts.testbench = Some(port_testbench(opts, stem, prefix));
+                gopts.extra_deps.push(format!(
+                    "test-regress-rs = {{ path = {:?} }}",
+                    gopts
+                        .crates_root
+                        .join("../test_regress_rs")
+                        .display()
+                        .to_string()
+                ));
+            }
+        }
     }
     // `--vpi` and `--public*` (`docs/vpi.md`): scopes register with `--vpi` alone; variables are
     // reachable only when marked public.
@@ -263,6 +349,11 @@ fn native_flow(
         .and_then(|v| v.parse().ok())
     {
         gopts.defs_per_group = n;
+    }
+    // Developer knob: `CARCILATOR_INLINE_HIER=0` sends hierarchies straight to the event-kernel
+    // emitter (to tell a flattening bug from a kernel one).
+    if std::env::var("CARCILATOR_INLINE_HIER").is_ok_and(|v| v == "0") {
+        gopts.inline_hier = false;
     }
     if let Some(file) = check_file() {
         let v = match carc_codegen_native::check(renamed.as_ref().unwrap_or(d), &gopts) {

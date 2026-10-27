@@ -684,3 +684,119 @@ fn plusargs_in_initial_generate_static() {
     let target = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("plusargs_static_target");
     carc_codegen_native::build(&rep, &target).expect("build");
 }
+
+/// A register that an `initial` sets and a clocked unit updates, read by a continuous assignment
+/// that the clocked unit also reads: the assignment must see the initial's write (the comb input
+/// is dynamic-written although static code writes it too). t_cover_const_compare.
+#[test]
+fn dynamic_and_static_written_comb_input() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/dyn_static_input.sv");
+    let d = elaborate_file(&path);
+    let (code, out) = run_generated(&d, "dyn_static_input");
+    assert!(!out.contains("FAIL"), "stale comb value: {out}");
+    assert!(out.contains("All Finished"), "{out}");
+    assert_eq!(code, 0);
+    assert_eq!((code, out), interp(&d));
+}
+
+/// An undriven `supply1` / `tri1` net reads all ones in the typed state (t_inst_v2k).
+#[test]
+fn undriven_supply1_reads_ones() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/supply_nets.sv");
+    let d = elaborate_file(&path);
+    let (code, out) = run_generated(&d, "supply_nets");
+    assert!(out.contains("low=00 high=11 h1=1"), "{out}");
+    assert_eq!((code, out), interp(&d));
+}
+
+/// Three `always_comb` blocks write different elements of one unpacked array and read the
+/// previous element: each stays sensitive to the array (t_unopt_array).
+#[test]
+fn comb_blocks_chain_through_array_elements() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/comb_array_elems.sv");
+    let d = elaborate_file(&path);
+    let (code, out) = run_generated(&d, "comb_array_elems");
+    // The expected values are asserted outright: carc-interp's scheduler has the same
+    // self-exclusion and gives the stale `48d3` for every cycle.
+    assert_eq!(code, 0);
+    assert!(
+        out.contains("00001235 000048d7\n00001236 000048db"),
+        "{out}"
+    );
+}
+
+/// `assign #2 y = f(a)`: a new evaluation at t=1 supersedes the update pending for t=2, so only
+/// the t=3 value appears (t_timing_intra_assign_func).
+#[test]
+fn delayed_continuous_assign_is_inertial() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/inertial_assign.sv");
+    let d = elaborate_file(&path);
+    let (code, out) = run_generated(&d, "inertial_assign");
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("[3] iufunc: 4") && !out.contains("[2]"),
+        "{out}"
+    );
+    assert_eq!((code, out), interp(&d));
+}
+
+/// 512 single-bit drivers of one packed array, each read back by a per-bit connection: a change of
+/// the array wakes every reader, about 10^6 activations in one time step. The zero-delay-loop guard
+/// must not trip on that (t_dfg_break_cycles_deep).
+#[test]
+fn long_ripple_chain_is_not_a_zero_delay_loop() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/dfg_deep_chain.sv");
+    let d = elaborate_file(&path);
+    let (code, out) = run_generated(&d, "dfg_deep_chain");
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("*-* All Finished *-*") && !out.contains("zero-delay"),
+        "{out}"
+    );
+}
+
+/// `$writememh/b` of associative and unpacked arrays (sorted entries with `@addr` jumps, x/z
+/// digits, partial and descending ranges, an empty array still creates its file): the native
+/// files are byte-identical to the interpreter's.
+#[test]
+fn writemem_files_match_the_interpreter() {
+    let src = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/writemem_assoc.sv"),
+    )
+    .unwrap();
+    let root = tmp().join("writemem");
+    let _ = std::fs::remove_dir_all(&root);
+    let (di, dn) = (root.join("interp"), root.join("native"));
+    let mut files = Vec::new();
+    for dir in [&di, &dn] {
+        std::fs::create_dir_all(dir).unwrap();
+        let sv = root.join(format!("{}.sv", dir.file_name().unwrap().to_string_lossy()));
+        std::fs::write(&sv, src.replace("@OUT@", &dir.display().to_string())).unwrap();
+        let d = elaborate_file(&sv);
+        let r = if dir == &di {
+            interp(&d)
+        } else {
+            run_generated(&d, "writemem_assoc")
+        };
+        assert_eq!(r.0, 0, "{}", r.1);
+        files.push(r.1);
+    }
+    let mut names: Vec<_> = std::fs::read_dir(&di)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    names.sort();
+    assert_eq!(names.len(), 8, "{names:?}");
+    for n in &names {
+        let (a, b) = (
+            std::fs::read(di.join(n)).unwrap(),
+            std::fs::read(dn.join(n)).unwrap(),
+        );
+        assert_eq!(a, b, "{n:?}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(dn.join("c_h.mem")).unwrap(),
+        "@3\n0a\n1b\n@12c\n2c\n"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -156,7 +156,15 @@ pub struct {model} {{
 
 impl VerilatedModel for {model} {{
     fn with_name(ctx: &ContextRef, name: &str) -> Self {{
-        let (k, w) = make(Context::new());
+        ctx.check_new_model(name);
+        // The shared context's command line is the model's: construction already runs the
+        // initialisers (`$value$plusargs` in a variable initialiser).
+        let mut c0 = Context::new();
+        let (loaded, args) = ctx.with(|c| (c.args_loaded(), c.command_args.clone()));
+        if loaded {{
+            c0.command_args(&args);
+        }}
+        let (k, w) = make(c0);
         // The design's time unit and precision belong to the shared context the step lends out.
         ctx.with(|c| {{
             c.time_unit = k.ctx.time_unit;
@@ -336,7 +344,15 @@ pub struct {model} {{
 
 impl VerilatedModel for {model} {{
     fn with_name(ctx: &ContextRef, name: &str) -> Self {{
-        let (k, w) = make(Context::new());
+        ctx.check_new_model(name);
+        // The shared context's command line is the model's: construction already runs the
+        // initialisers (`$value$plusargs` in a variable initialiser).
+        let mut c0 = Context::new();
+        let (loaded, args) = ctx.with(|c| (c.args_loaded(), c.command_args.clone()));
+        if loaded {{
+            c0.command_args(&args);
+        }}
+        let (k, w) = make(c0);
         ctx.with(|c| {{
             c.time_unit = k.ctx.time_unit;
             c.time_precision = k.ctx.time_precision;

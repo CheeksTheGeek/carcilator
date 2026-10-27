@@ -5,6 +5,7 @@
 //! notification and the driver rules are the generated model's own.
 
 use super::bitvec::{Bit, BitVec};
+use super::dynv::Value;
 use super::kernel::Kernel;
 use crate::context::FileLine;
 
@@ -202,4 +203,107 @@ pub fn readmem<W>(
         k.stop_run(&name, line as i32, msg);
     }
     out
+}
+
+/// One memory word as hex or binary digits (X and Z kept), most significant first
+/// (`carc-interp` `mem_word_text`).
+fn word_text(b: &BitVec, hex: bool) -> String {
+    let mut out = String::new();
+    let bpd = if hex { 4 } else { 1 };
+    for d in (0..b.width().div_ceil(bpd)).rev() {
+        let digit = b.sel(i64::from(d * bpd), bpd.min(b.width() - d * bpd));
+        out.push(if digit.has_unknown() {
+            // A digit that mixes X and Z prints X; all-Z prints z.
+            if digit
+                .unk_plane()
+                .iter()
+                .zip(digit.val_plane())
+                .all(|(u, v)| u & v == *u)
+            {
+                'z'
+            } else {
+                'x'
+            }
+        } else {
+            char::from_digit(digit.low_u64() as u32, 16).unwrap_or('0')
+        });
+    }
+    out
+}
+
+/// `$writememh`/`$writememb` of `mem`, the whole array as a value: an unpacked array declared
+/// `[left:right]` (rows in declaration order) or an associative array (entries sorted by key).
+/// The file is always created, empty for an empty array (`VL_WRITEMEM_N`; `carc-interp`
+/// `write_mem`).
+#[allow(clippy::too_many_arguments)]
+pub fn writemem<W>(
+    k: &mut Kernel<W>,
+    name: &[u8],
+    hex: bool,
+    start: Option<i64>,
+    finish: Option<i64>,
+    left: i32,
+    right: i32,
+    mem: &Value,
+) {
+    let name = String::from_utf8_lossy(name).into_owned();
+    let mut out = String::new();
+    match mem {
+        Value::Map(m) => {
+            // The entries inside [lo, hi] in key order (reverse when start > finish), an `@addr`
+            // line wherever the address is not the next one.
+            let (s0, e0) = (
+                start.unwrap_or(0) as u64,
+                finish.map_or(u64::MAX, |f| f as u64),
+            );
+            let (lo, hi) = (s0.min(e0), s0.max(e0));
+            let mut ents: Vec<(u64, &BitVec)> = m
+                .iter()
+                .filter_map(|(key, v)| match (key, v) {
+                    (Value::Bits(a), Value::Bits(b)) => Some((a.low_u64(), b)),
+                    _ => None,
+                })
+                .filter(|(a, _)| *a >= lo && *a <= hi)
+                .collect();
+            let desc = s0 > e0;
+            if desc {
+                ents.reverse();
+            }
+            let mut next = 0u64;
+            for (a, b) in ents {
+                if a != next {
+                    out.push_str(&format!("@{a:x}\n"));
+                }
+                next = if desc { a.wrapping_sub(1) } else { a + 1 };
+                out.push_str(&word_text(b, hex));
+                out.push('\n');
+            }
+        }
+        Value::Array(items) => {
+            let lowest = i64::from(left.min(right));
+            let mut addr = start.unwrap_or(lowest);
+            let step = match finish {
+                Some(f) if f < addr => -1,
+                _ => 1,
+            };
+            let last = finish.unwrap_or(i64::from(left.max(right)));
+            let len = i64::from((left - right).unsigned_abs()) + 1;
+            while (last - addr) * step >= 0 {
+                let d = (addr - i64::from(left)) * if left >= right { -1 } else { 1 };
+                if d < 0 || d >= len {
+                    break;
+                }
+                let Some(Value::Bits(b)) = items.get(d as usize) else {
+                    break;
+                };
+                out.push_str(&word_text(b, hex));
+                out.push('\n');
+                addr += step;
+            }
+        }
+        _ => {}
+    }
+    if let Err(e) = std::fs::write(&name, out) {
+        k.fail(format!("$writemem: {name}: {e}"));
+    }
 }

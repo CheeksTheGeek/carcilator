@@ -859,9 +859,16 @@ fn main() {{
                 s.push_str(&m);
                 if let Some(tb) = tb {
                     s = s.replace("fn real_main() -> i32 {", "fn sim_main() -> i32 {");
+                    // A testbench that sets up the context (command line) defines `testbench_pre`: it runs
+                    // before the model is built, as a C++ main calls `commandArgs` before `new Vtop`.
+                    let pre = if tb.contains("fn testbench_pre(") {
+                        "    testbench_pre(&ctx);\n"
+                    } else {
+                        ""
+                    };
                     let _ = write!(
                         s,
-                        "\n{tb}\n\nfn real_main() -> i32 {{\n    let ctx = ContextRef::new();\n    let mut top = {mname}::new(&ctx);\n    let code = testbench(&mut top);\n    top.final_();\n    ctx.flush();\n    code\n}}\n"
+                        "\n{tb}\n\nfn real_main() -> i32 {{\n    let ctx = ContextRef::new();\n{pre}    let mut top = {mname}::new(&ctx);\n    let code = testbench(&mut top);\n    top.final_();\n    ctx.flush();\n    code\n}}\n"
                     );
                 }
             }

@@ -283,8 +283,14 @@ fn emit_proc<'a>(
                 return unsup("combinational process reading a package or class member");
             }
             if exclude_writes {
+                // LRM 9.2.2.2.1 excludes an expression the block also writes, by longest static
+                // prefix: a written element of an unpacked array does not exclude the other
+                // elements the block reads, so an aggregate stays sensitive (a rerun that changes
+                // nothing ends the loop).
                 for c in &rw.writes {
-                    rw.reads.remove(c);
+                    if rw.reads.get(c).is_some_and(|(_, bits)| *bits) {
+                        rw.reads.remove(c);
+                    }
                 }
             }
             if rw.reads.is_empty() {
@@ -792,9 +798,16 @@ fn main() {{
     if let Some(tb) = testbench {
         let mname = crate::model::model_name(design);
         s = s.replace("fn real_main() -> i32 {", "fn sim_main() -> i32 {");
+        // A testbench that sets up the context (command line) defines `testbench_pre`: it runs
+        // before the model is built, as a C++ main calls `commandArgs` before `new Vtop`.
+        let pre = if tb.contains("fn testbench_pre(") {
+            "    testbench_pre(&ctx);\n"
+        } else {
+            ""
+        };
         let _ = write!(
             s,
-            "\n{tb}\n\nfn real_main() -> i32 {{\n    let ctx = ContextRef::new();\n    let mut top = {mname}::new(&ctx);\n    let code = testbench(&mut top);\n    top.final_();\n    ctx.flush();\n    code\n}}\n"
+            "\n{tb}\n\nfn real_main() -> i32 {{\n    let ctx = ContextRef::new();\n{pre}    let mut top = {mname}::new(&ctx);\n    let code = testbench(&mut top);\n    top.final_();\n    ctx.flush();\n    code\n}}\n"
         );
     }
     Ok(Emitted {

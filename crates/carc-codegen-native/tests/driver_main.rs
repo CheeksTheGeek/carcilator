@@ -48,11 +48,13 @@ int main(int argc, char** argv) {
 
 fn tb() -> String {
     format!(
-        "fn testbench<M: VerilatedModel + PortAccess>(top: &mut M) -> i32 {{\n    \
-         let dm = carcilator_rt::driver_main::DriverMain::parse({:?}).expect(\"driver main\");\n    \
+        "fn driver_main_text() -> carcilator_rt::driver_main::DriverMain {{\n    \
+         carcilator_rt::driver_main::DriverMain::parse({:?}).expect(\"driver main\")\n}}\n\
+         fn testbench_pre(ctx: &ContextRef) {{\n    \
          let args: Vec<String> = std::env::args().skip(1).collect();\n    \
-         let ctx = top.context().clone();\n    \
-         carcilator_rt::driver_main::apply_context(&ctx, &dm, &args);\n    \
+         carcilator_rt::driver_main::apply_context(ctx, &driver_main_text(), &args);\n}}\n\
+         fn testbench<M: VerilatedModel + PortAccess>(top: &mut M) -> i32 {{\n    \
+         let dm = driver_main_text();\n    \
          carcilator_rt::driver_main::run_driver_main(top, &dm)\n}}\n",
         MAIN_CPP
     )
@@ -176,6 +178,27 @@ module t (input clk);
   initial begin
     if (a != 7) $stop;
     if (f[0] != 7) $stop;
+    $write("*-* All Finished *-*\n");
+    $finish;
+  end
+endmodule
+"#,
+    );
+}
+
+#[test]
+fn plusargs_in_a_variable_initialiser_see_the_command_line() {
+    // t_interface_bind_public: the model's construction runs the initialisers, so the context
+    // must carry the command line (`testbench_pre`) before the model is built.
+    finishes(
+        "plusargs_init",
+        r#"
+module t (input clk);
+  string s = "";
+  bit has = |($value$plusargs("testfile=%s", s));
+  bit t = $test$plusargs("nope");
+  initial begin
+    if (has || t) $stop;
     $write("*-* All Finished *-*\n");
     $finish;
   end

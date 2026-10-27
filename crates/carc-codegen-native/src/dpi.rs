@@ -97,6 +97,11 @@ fn c_decl_ty(c: DpiC, dir: ArgDir) -> String {
 }
 
 /// Is the import's result void (a function returning `void`, or a task)?
+/// A DPI `ref` argument is passed like `inout` (a pointer the callee may read and write).
+pub(crate) fn norm_dir(d: ArgDir) -> ArgDir {
+    if d == ArgDir::Ref { ArgDir::Inout } else { d }
+}
+
 fn void_ret(d: &Design, imp: &DpiImport) -> bool {
     matches!(d.types.get(imp.ret), Type::Void)
 }
@@ -113,7 +118,7 @@ pub(crate) fn c_decls(d: &Design, ids: &std::collections::BTreeSet<usize>) -> Re
         }
         let mut params = Vec::new();
         for (k, ty) in imp.args.iter().enumerate() {
-            let dir = imp.dirs.get(k).copied().unwrap_or(ArgDir::Input);
+            let dir = crate::dpi::norm_dir(imp.dirs.get(k).copied().unwrap_or(ArgDir::Input));
             let c = class_of(&d.types, *ty, imp.arg_c.get(k).copied().unwrap_or_default());
             if matches!(c, DpiC::Other | DpiC::Void) {
                 return unsup(format!(
@@ -168,7 +173,7 @@ pub(crate) fn wrapper(d: &Design, id: usize, rust: bool) -> Res<String> {
     let mut post = String::new();
     let mut sig_doc = Vec::new();
     for (k, ty) in imp.args.iter().enumerate() {
-        let dir = imp.dirs.get(k).copied().unwrap_or(ArgDir::Input);
+        let dir = crate::dpi::norm_dir(imp.dirs.get(k).copied().unwrap_or(ArgDir::Input));
         let c = class_of(n, *ty, imp.arg_c.get(k).copied().unwrap_or_default());
         let r = rt(n, *ty)?;
         let input = matches!(dir, ArgDir::Input);

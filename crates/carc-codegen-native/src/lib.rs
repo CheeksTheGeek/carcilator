@@ -62,6 +62,9 @@ pub struct GenOptions {
     /// Build a `--vpi` model: register the scope/variable table and run the VPI main loop
     /// (`docs/vpi.md`).
     pub vpi: bool,
+    /// Extra `[dependencies]` lines (`name = { path = "..." }`) for the top crate, for a
+    /// `testbench` that calls into them.
+    pub extra_deps: Vec<String>,
 }
 
 impl Default for GenOptions {
@@ -81,6 +84,7 @@ impl Default for GenOptions {
             dpi_cxx: false,
             inline_hier: true,
             vpi: false,
+            extra_deps: Vec::new(),
         }
     }
 }
@@ -239,6 +243,10 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         for g in &group_names {
             let _ = writeln!(toml, "{g} = {{ path = \"../{g}\" }}");
         }
+    }
+    for dep in &opts.extra_deps {
+        toml.push_str(dep);
+        toml.push('\n');
     }
     let mut main_rs = em.main_rs.clone();
     let mut build_body = String::new();

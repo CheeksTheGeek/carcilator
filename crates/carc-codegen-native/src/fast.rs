@@ -1250,6 +1250,29 @@ impl<'a> Fast<'a> {
             SysFn::Stop { .. } => {
                 let _ = writeln!(self.out, "k.finish({file:?}, {line}, true);");
             }
+            SysFn::AssertCtl { directives } => {
+                let arg = |i: usize| {
+                    vals.get(i)
+                        .map_or("0u32".to_string(), |v| format!("({} as u32)", Self::vn(*v)))
+                };
+                let _ = writeln!(
+                    self.out,
+                    "{cx}.assert_ctl({}, {}, {directives});",
+                    arg(0),
+                    arg(1)
+                );
+            }
+            SysFn::AssertCtlGet {
+                query,
+                types,
+                directives,
+            } => {
+                let (w, _) = w_of(self.d, vd.ty)?;
+                let e = format!(
+                    "u64::from({cx}.assert_ctl_get(carcilator_rt::assertctl::AssertQuery::{query:?}, {types}, {directives}))"
+                );
+                self.set(vid, &conv(&e, 64, w));
+            }
             SysFn::StopIgnored => {
                 let (w, _) = w_of(self.d, vd.ty)?;
                 let e = format!("u64::from({cx}.stop_ignored(FileLine::new({file:?}, {line})))");

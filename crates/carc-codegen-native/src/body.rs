@@ -2310,6 +2310,29 @@ impl<'a, 'b> Em<'a, 'b> {
                     let _ = writeln!(self.out, "k.finish({}, {line}, {stop});", rust_str(&file));
                 }
             }
+            SysFn::AssertCtl { directives } => {
+                let arg = |i: usize| {
+                    vals.get(i).map_or("0u32".to_string(), |v| {
+                        format!("({}.low_u64() as u32)", self.vn(*v))
+                    })
+                };
+                let _ = writeln!(
+                    self.out,
+                    "k.ctx.assert_ctl({}, {}, {directives});",
+                    arg(0),
+                    arg(1)
+                );
+            }
+            SysFn::AssertCtlGet {
+                query,
+                types,
+                directives,
+            } => {
+                let e = format!(
+                    "BitVec::from_u64({out_w}, u64::from(k.ctx.assert_ctl_get(carcilator_rt::assertctl::AssertQuery::{query:?}, {types}, {directives})))"
+                );
+                self.assign(vid, &e);
+            }
             SysFn::StopIgnored => {
                 let e = format!(
                     "ops::flag(k.ctx.stop_ignored(FileLine::new({}, {line})))",

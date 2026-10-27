@@ -32,6 +32,7 @@ mod assertion;
 mod class;
 mod clocking;
 mod defs;
+mod enummeth;
 mod expr;
 mod loc;
 mod prim;

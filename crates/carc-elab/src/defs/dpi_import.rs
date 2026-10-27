@@ -117,11 +117,19 @@ impl<'d> P1<'d> {
             return Some((carc_ir::id(di), f));
         }
         let path = sub.hierarchical_path();
-        let (ipath, name) = path.rsplit_once('.')?;
-        let k = self
-            .inst_syms
-            .iter()
-            .position(|s| s.hierarchical_path() == ipath)?;
+        let (mut ipath, name) = path.rsplit_once('.')?;
+        // The subroutine may sit in generate blocks of the instance (`top.u.gen_x.f`, OpenTitan
+        // ibex_if_stage): the instance is the nearest enclosing path that names one.
+        let k = loop {
+            if let Some(k) = self
+                .inst_syms
+                .iter()
+                .position(|s| s.hierarchical_path() == ipath)
+            {
+                break k;
+            }
+            ipath = ipath.rsplit_once('.')?.0;
+        };
         let di = self.out.insts[carc_ir::id::<carc_ir::InstId>(k)].def;
         let info = &self.infos[di.index()];
         let f = info.func_syms.iter().position(|s| s.name() == name)?;
@@ -133,6 +141,11 @@ impl<'d> P1<'d> {
         let mut done = std::collections::HashSet::new();
         for ex in self.design.dpi_exports() {
             let sub = ex.subroutine();
+            // slang also lists exports of generate branches that are not instantiated (OpenTitan
+            // ibex_if_stage `gen_prefetch_buffer` with ICache=1); they do not exist in the design.
+            if in_uninstantiated_block(sub) {
+                continue;
+            }
             let c_name = ex.c_identifier();
             let home = if let Some(&(pid, f)) = self.pkgs.funcs.get(&sub.id()) {
                 Some((Some(pid), None, f))
@@ -335,6 +348,20 @@ fn export_c_name(text: &str, name: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// `sym` is declared inside a generate block that was not instantiated.
+fn in_uninstantiated_block(sym: SSym<'_>) -> bool {
+    let mut p = sym.parent();
+    while let Some(s) = p {
+        if s.kind() == sv_lang_kinds::SymbolKind::GenerateBlock
+            && s.generate_block_is_uninstantiated()
+        {
+            return true;
+        }
+        p = s.parent();
+    }
+    false
 }
 
 #[cfg(test)]

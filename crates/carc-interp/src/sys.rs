@@ -451,6 +451,21 @@ impl<'d> Interp<'d> {
                 }
                 Value::Bits(BitVec::from_i64(out_w.max(1), n))
             }
+            SysFn::System => {
+                let Some(v) = ids.first() else {
+                    return Ok(Value::u(out_w.max(1), 0));
+                };
+                let cmd = String::from_utf8_lossy(&fr.vals[v.index()].string_bytes()).into_owned();
+                // The command's output must follow what the simulation printed so far.
+                self.ctx.flush();
+                let code = std::process::Command::new("sh")
+                    .args(["-c", &cmd])
+                    .status()
+                    .ok()
+                    .and_then(|s| s.code())
+                    .unwrap_or(-1);
+                Value::Bits(BitVec::from_i64(out_w.max(1), i64::from(code)))
+            }
             SysFn::TestPlusargs => {
                 self.ctx.arg_plus_match("\u{1}"); // the one-time "commandArgs missing" fatal
                 let s =

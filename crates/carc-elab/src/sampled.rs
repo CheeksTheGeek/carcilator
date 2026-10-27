@@ -90,7 +90,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         if clock
             .terms
             .iter()
-            .any(|t| t.iff.is_some() || !matches!(t.place, Place::Var(_)))
+            .any(|t| t.iff.is_some() || !matches!(t.place, Place::Var(_) | Place::Hier(..)))
         {
             self.unsup(sp, "sampled-value function under this clocking event");
             return None;

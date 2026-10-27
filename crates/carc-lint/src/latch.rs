@@ -96,27 +96,23 @@ fn verilator_never_latches(body: Statement<'_>) -> bool {
         let Some(s) = n.as_statement() else {
             return true;
         };
-        match s.kind() {
-            StatementKind::Case => {
-                let check = s.check().unwrap_or(UniquePriorityCheck::None);
-                let has_default =
-                    s.default_case().is_some() || check == UniquePriorityCheck::Priority;
-                let sel_w = s
-                    .expr()
-                    .and_then(|e| e.expr_type())
-                    .map_or(0, |t| t.bit_width() as u32);
-                match cover(s, sel_w) {
-                    None => suppress = true,
-                    Some(cv) => {
-                        if has_default || cv.exhaustive() {
-                            let n = cv.kept.len();
-                            let fast_tree = n > 3 && !(cv.width >= 8 && n <= cv.width as usize + 1);
-                            suppress |= !fast_tree;
-                        }
+        if s.kind() == StatementKind::Case {
+            let check = s.check().unwrap_or(UniquePriorityCheck::None);
+            let has_default = s.default_case().is_some() || check == UniquePriorityCheck::Priority;
+            let sel_w = s
+                .expr()
+                .and_then(|e| e.expr_type())
+                .map_or(0, |t| t.bit_width() as u32);
+            match cover(s, sel_w) {
+                None => suppress = true,
+                Some(cv) => {
+                    if has_default || cv.exhaustive() {
+                        let n = cv.kept.len();
+                        let fast_tree = n > 3 && !(cv.width >= 8 && n <= cv.width as usize + 1);
+                        suppress |= !fast_tree;
                     }
                 }
             }
-            _ => {}
         }
         true
     });

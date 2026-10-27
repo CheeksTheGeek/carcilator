@@ -256,13 +256,7 @@ impl Env<'_> {
             Op::RealToInt(a) => {
                 let x = self.vals[a.index()].real()?;
                 let w = self.types.bits_info(ty).map_or(32, |i| i.width);
-                let r = x.round();
-                let b = if r.is_finite() {
-                    BitVec::from_i64(w.max(64), r as i64).resize(w)
-                } else {
-                    BitVec::zero(w)
-                };
-                self.fit(ty, b)
+                self.fit(ty, real_to_bits_round(x, w))
             }
             Op::BitsToReal(a) => Value::Real(f64::from_bits(self.vbits(*a)?.low_u64())),
             Op::RealToBits(a) => Value::u(64, self.vals[a.index()].real()?.to_bits()),
@@ -412,4 +406,29 @@ fn str_diff(a: &[u8], b: &[u8]) -> i64 {
         }
     }
     a.len() as i64 - b.len() as i64
+}
+
+/// `VL_RTOIROUND_{Q,W}_D` (`verilated_funcs.h:3392`): `x` rounded half away from zero, as the
+/// exact integer modulo 2^`w` (no saturation); zero for NaN, infinity and magnitudes whose
+/// lowest set bit lies at or above bit `w.max(64)`.
+fn real_to_bits_round(x: f64, w: u32) -> BitVec {
+    let r = x.round();
+    if r == 0.0 || !r.is_finite() {
+        return BitVec::zero(w);
+    }
+    let q = r.to_bits();
+    let lsb = ((q >> 52) & 0x7ff) as i64 - 1023 - 52;
+    let mant = (q & ((1u64 << 52) - 1)) | (1u64 << 52);
+    let ww = w.max(64);
+    let mut out = if lsb < 0 {
+        BitVec::from_u64(ww, mant.checked_shr((-lsb) as u32).unwrap_or(0))
+    } else if lsb < i64::from(ww) {
+        BitVec::from_u64(ww, mant).shl(&BitVec::from_u64(32, lsb as u64))
+    } else {
+        BitVec::zero(ww)
+    };
+    if r < 0.0 {
+        out = out.neg();
+    }
+    out.resize(w)
 }

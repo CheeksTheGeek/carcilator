@@ -82,3 +82,8 @@ fn plusargs_calls_return_int() {
 fn unsized_unknown_literal_extends_with_its_top_bit() {
     check("unsized_xz_ext.sv");
 }
+
+#[test]
+fn real_to_integer_wraps_instead_of_saturating() {
+    check("real_to_wide.sv");
+}

@@ -220,15 +220,29 @@ fn native_flow(
     // `--vpi` and `--public*` (`docs/vpi.md`): scopes register with `--vpi` alone; variables are
     // reachable only when marked public.
     gopts.vpi = opts.flag("vpi");
-    if gopts.vpi
-        && ["public", "public-flat", "public-flat-r", "public-flat-rw"]
-            .iter()
-            .any(|f| opts.flag(f))
-    {
+    let all_public = ["public", "public-flat", "public-flat-r", "public-flat-rw"]
+        .iter()
+        .any(|f| opts.flag(f));
+    // Source meta-comments and `.vlt` `public*` entries (`carc_front::public_spec`).
+    let spec = if gopts.vpi && !all_public {
+        carc_front::public_spec::collect(opts)
+    } else {
+        Vec::new()
+    };
+    if gopts.vpi && (all_public || !spec.is_empty()) {
         let mut m = renamed.take().unwrap_or_else(|| d.clone());
         for def in m.defs.iter_mut() {
+            let module = def.name.as_str().to_owned();
             for v in def.vars.iter_mut() {
-                if !matches!(v.kind, carc_ir::VarKind::Param { .. }) {
+                let is_port = matches!(v.kind, carc_ir::VarKind::Port { .. });
+                if matches!(v.kind, carc_ir::VarKind::Param { .. }) {
+                    continue;
+                }
+                if all_public
+                    || spec
+                        .iter()
+                        .any(|e| e.matches(&module, v.name.as_str(), is_port))
+                {
                     v.attrs.public = true;
                 }
             }

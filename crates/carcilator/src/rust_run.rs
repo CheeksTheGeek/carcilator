@@ -237,7 +237,8 @@ fn native_flow(
     }
     // DPI: a Rust module (`docs/dpi.md`) is compiled into the model; otherwise the user's C/C++
     // is archived and linked, with the header files written to -Mdir as for the interpreter.
-    if !d.imports.is_empty() || !d.exports.is_empty() {
+    // A `--vpi` PLI source file is linked into the model too (its `vlog_startup_routines`).
+    if !d.imports.is_empty() || !d.exports.is_empty() || opts.flag("vpi") {
         if let Some(src) = crate::dpi_lib::rust_module(opts) {
             gopts.dpi_rust = Some(src);
         } else {

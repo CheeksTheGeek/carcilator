@@ -708,6 +708,24 @@ impl<W> Kernel<W> {
     /// `ctx.time` and run to quiescence (the static `eval` included), repeating until nothing is
     /// due. Unlike [`Self::run`] it never moves time itself.
     pub fn eval_timed(&mut self, w: &mut W) {
+        if super::vpi::enabled() {
+            let acc = self.vpi_access(w);
+            super::vpi::with_access(acc, || self.eval_timed_inner(w));
+        } else {
+            self.eval_timed_inner(w);
+        }
+    }
+
+    /// The raw pointers VPI code reaches the running model through.
+    fn vpi_access(&mut self, w: &mut W) -> super::vpi::Access {
+        super::vpi::Access {
+            w: (w as *mut W).cast(),
+            k: (self as *mut Self).cast(),
+            ctx: &mut self.ctx as *mut Context,
+        }
+    }
+
+    fn eval_timed_inner(&mut self, w: &mut W) {
         // The first call: the static units settle before the `initial` blocks, as in `run`.
         if self.static_dirty
             && let Some(f) = self.static_eval
@@ -745,6 +763,15 @@ impl<W> Kernel<W> {
 
     /// Run the `final` blocks (once).
     pub fn run_finals(&mut self, w: &mut W) {
+        if super::vpi::enabled() {
+            let acc = self.vpi_access(w);
+            super::vpi::with_access(acc, || self.run_finals_inner(w));
+        } else {
+            self.run_finals_inner(w);
+        }
+    }
+
+    fn run_finals_inner(&mut self, w: &mut W) {
         self.ctx.executing_final = true;
         self.fin_entry = true;
         for tid in std::mem::take(&mut self.finals) {

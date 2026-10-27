@@ -242,7 +242,7 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
     }
     let mut main_rs = em.main_rs.clone();
     let mut build_body = String::new();
-    if em.uses_dpi {
+    if em.uses_dpi || opts.dpi_archive.is_some() {
         let dpi_dep = format!(
             "carcilator-dpi = {{ path = {:?} }}\n",
             opts.crates_root

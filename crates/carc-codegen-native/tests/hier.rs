@@ -863,3 +863,53 @@ endmodule
 "#,
     );
 }
+
+#[test]
+fn fork_join_any_and_tasks_that_wait() {
+    same(
+        "hier_fork_tasks",
+        r#"
+module t;
+  int x;
+  task automatic w(int d); #d; x += d; $display("w %0d at %0t", d, $time); endtask
+  task automatic nest(int d); w(d); w(d + 1); endtask
+  initial begin
+    fork
+      w(3);
+      begin w(1); w(5); end
+    join_any
+    $display("after any %0t x=%0d", $time, x);
+    fork w(2); nest(4); join
+    $display("done %0t x=%0d", $time, x);
+    fork w(1); w(2); join_none
+    $display("none %0t", $time);
+    #10 disable fork;
+    $display("end %0t", $time);
+    $finish;
+  end
+endmodule
+"#,
+    );
+}
+
+#[test]
+fn fork_branches_copy_locals() {
+    same(
+        "hier_fork_locals",
+        r#"
+module t;
+  initial begin
+    for (int i = 0; i < 3; i++) begin
+      automatic int j = i * 10;
+      fork
+        begin #(i + 1); $display("a i=%0d j=%0d at %0t", i, j, $time); end
+        begin #(i + 2); j = j + 1; $display("b j=%0d at %0t", j, $time); end
+      join_none
+    end
+    #20 $display("end");
+    $finish;
+  end
+endmodule
+"#,
+    );
+}

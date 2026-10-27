@@ -15,7 +15,7 @@ use carc_util::Code;
 use sv_lang::kinds::{ExpressionKind, SymbolKind};
 use sv_lang::{BinaryOp, SemNode, Symbol};
 
-use crate::ctx::{Ctx, PH_RANDOMIZE, line_col};
+use crate::ctx::{Ctx, PH_RANDOMIZE};
 use crate::sem::walk;
 
 fn visit<'a>(n: SemNode<'a>, out: &mut Vec<(sv_lang::Expression<'a>, bool)>) {
@@ -80,7 +80,7 @@ pub fn run(cx: &mut Ctx<'_>) {
                     p += 1;
                 }
 
-                let (line, col) = line_col(&src, p);
+                let (line, col) = cx.line_col_of(&file, &src, p);
                 // A constant base of 2 is lowered to a shift.
                 let base2 = l
                     .constant_value()

@@ -16,7 +16,7 @@ use carc_util::Code;
 use sv_lang::kinds::{ExpressionKind, StatementKind, TimingControlKind};
 use sv_lang::{BinaryOp, Expression, SemNode};
 
-use crate::ctx::{Ctx, PH_TIMING, line_col};
+use crate::ctx::{Ctx, PH_TIMING};
 use crate::sem::walk;
 
 fn const_is_zero(e: Expression<'_>) -> Option<bool> {
@@ -83,7 +83,7 @@ pub fn run(cx: &mut Ctx<'_>) {
             true
         });
         for (off, e) in delays {
-            let (line, col) = line_col(&src, off);
+            let (line, col) = cx.line_col_of(&b.file, &src, off);
             if const_is_zero(e) == Some(true) {
                 static_zero = true;
                 if sched == Some(false) {

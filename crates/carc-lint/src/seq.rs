@@ -17,7 +17,7 @@ use carc_util::Code;
 use sv_lang::kinds::{ExpressionKind, SymbolKind, TimingControlKind};
 use sv_lang::{EdgeKind, Expression, ProceduralBlockKind, SemNode, TimingControl};
 
-use crate::ctx::{Ctx, PH_ACTIVE, PH_WIDTHCOMMIT, line_col, offset_of};
+use crate::ctx::{Ctx, PH_ACTIVE, PH_WIDTHCOMMIT};
 use crate::sem::walk;
 
 fn has_edge(tc: TimingControl<'_>) -> bool {
@@ -116,14 +116,14 @@ pub fn run(cx: &mut Ctx<'_>) {
                 continue;
             }
             let pos = {
-                let mut p = offset_of(&src, l, c);
+                let mut p = cx.offset_of_in(&b.file, &src, l, c);
                 let bytes = src.as_bytes();
                 while p < bytes.len() && (bytes[p].is_ascii_whitespace() || bytes[p] == b')') {
                     p += 1;
                 }
                 p
             };
-            let (line, col) = line_col(&src, pos);
+            let (line, col) = cx.line_col_of(&b.file, &src, pos);
             let len = src
                 .get(pos.min(src.len())..)
                 .unwrap_or("")

@@ -309,7 +309,7 @@ before initials and before clocked logic samples them (`noalias_ports`, `concat_
   `EnumValueSizeMismatch`, `ObjectTooLarge`, `BadIntegerCast`, `Delay3NotAllowed`). Carcilator is
   therefore more lenient than the LRM here, on purpose, to accept the same inputs as Verilator.
 - **LATCH** (`crates/carc-lint/src/latch.rs`): Verilator's "never latches" exemption
-  (V3Case.cpp:1198-1220, V3Active.cpp:359-366) is approximated per block, not per variable;
+  (V3Case.cpp:1198-1220, V3Active.cpp:359-366) is approximated per block, not per variable (the `unique if` rule alone is per variable, `chain_assigns`);
   `unique` case exhaustive over an enum and table/decoder lowerings are not modelled.
 - **MULTIDRIVEN** (`slang_quirks.rs`): slang's "multiple always" error is filtered with textual
   heuristics for hierarchical-reference writes, `lint_off MULTIDRIVEN` at the declaration, and

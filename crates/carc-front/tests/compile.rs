@@ -523,6 +523,12 @@ fn covergroup_unsupported_constructs_warn_coverign() {
         ("cg_iff_tr", "bins n = (0 => 1) iff (enabled);", "", true),
         ("cg_iff_def", "bins d = default iff (!enabled);", "", true),
         ("cg_plain_tr", "bins n = (0 => 1);", "", false),
+        ("cg_goto", "bins n = (0 [-> 2]);", "", true),
+        ("cg_nonconsec", "bins n = (1 [= 2]);", "", true),
+        ("cg_wildcard", "wildcard bins n = (2 => 3);", "", true),
+        // Unknown names are an error in Verilator, never this warning (guard: the regress
+        // test t_covergroup_option_bad).
+        ("cg_opt_unknown", "option.at_lest = 2;", "", false),
     ] {
         let out = lint(n, &wrap(body, group));
         assert_eq!(out.contains("COVERIGN"), warns, "{n}:\n{out}");

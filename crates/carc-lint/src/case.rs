@@ -16,7 +16,7 @@ use carc_util::Code;
 use sv_lang::kinds::StatementKind;
 use sv_lang::{Bit, CaseStatementCondition, SemNode, Statement, UniquePriorityCheck};
 
-use crate::ctx::{Ctx, PH_CASE, line_col};
+use crate::ctx::{Ctx, PH_CASE};
 use crate::sem::walk;
 
 const MAX_WIDTH: u32 = 16;
@@ -109,7 +109,7 @@ fn check_case(cx: &mut Ctx<'_>, b: &crate::ctx::ProcBlock<'_>, src: &str, c: Sta
     let (width, kept) = (cover.width, cover.kept);
     let n = 1u32 << width;
     let covered = |i: u32| kept.iter().any(|(m, b)| (i & m) == *b);
-    let (line, col) = line_col(src, kw_off);
+    let (line, col) = cx.line_col_of(&b.file, src, kw_off);
     let inst = b.scope_note.as_deref();
     let enum_ty = (check == UniquePriorityCheck::Unique || check == UniquePriorityCheck::Unique0)
         .then(|| sel_ty.canonical())

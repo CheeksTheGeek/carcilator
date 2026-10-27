@@ -107,6 +107,27 @@ pub(crate) struct Cx<'a> {
     pub extra_funcs: String,
     /// Number of `wait(cond)` condition functions emitted.
     pub wait_conds: usize,
+    /// The design has `force`/`release`: every store to a variable cell checks the kernel's
+    /// force state.
+    pub has_force: bool,
+}
+
+/// Does any body of the design `force` or `release`?
+pub(crate) fn design_has_force(d: &Design) -> bool {
+    let force = |b: &Body| {
+        b.values.iter().any(|vd| {
+            matches!(
+                vd.op,
+                Op::Write {
+                    kind: WriteKind::Force | WriteKind::Release,
+                    ..
+                }
+            )
+        })
+    };
+    d.defs.iter().any(|df| df.bodies.iter().any(force))
+        || d.packages.iter().any(|p| p.bodies.iter().any(force))
+        || d.classes.iter().any(|c| c.bodies.iter().any(force))
 }
 
 /// Where a variable lives in the hierarchical emitter, after following port aliases.
@@ -156,6 +177,7 @@ impl<'a> Cx<'a> {
             own: Own::Def,
             extra_funcs: String::new(),
             wait_conds: 0,
+            has_force: design_has_force(d),
         }
     }
 
@@ -353,6 +375,16 @@ impl PRes {
         }
         format!("&[{}]", v.join(", "))
     }
+}
+
+/// How [`Em::store_core_in`] treats the store.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CoreMode {
+    Plain,
+    /// Put the bits in `fheld` (a partly forced variable) back before notifying.
+    Held,
+    /// A `force`: set the value directly and record the forced bits.
+    Force,
 }
 
 /// Block-state offset of a `wait (cond)` terminator entered without its block's ops.
@@ -866,7 +898,44 @@ impl<'a, 'b> Em<'a, 'b> {
         }
     }
 
+    /// The store of `nv` into the resolved place, with change notification. Under `force` the
+    /// kernel's force state is consulted (`carc-interp` `store_cell`): a wholly forced cell
+    /// discards the write (a net driver's value is still kept, so a release re-resolves to the
+    /// current drivers), a partly forced one gets the forced bits put back.
     fn store_core(&self, pr: &PRes, nv: &str) -> String {
+        let Some(c) = pr.notify.filter(|_| self.cx.has_force && pr.native.is_none()) else {
+            return self.store_core_in(pr, nv, CoreMode::Plain);
+        };
+        let can_part = !pr.val
+            && !pr.nonbit
+            && pr.elems.is_empty()
+            && !matches!(pr.pty, Pty::T(t) if matches!(self.rtv(t), Ok(Rt::Dyn)));
+        let drv_only = match &pr.net {
+            Some((df, _, wd, _)) => {
+                let upd = if pr.lsb.is_some() {
+                    format!("w.{df}[pos].1.set_slice(lb, &{nv});")
+                } else {
+                    format!("w.{df}[pos].1 = {nv};")
+                };
+                format!(
+                    "if dr != 0 {{ let pos = match w.{df}.iter().position(|d| d.0 == dr) {{ Some(p) => p, None => {{ w.{df}.push((dr, BitVec::all_z({wd}))); w.{df}.len() - 1 }} }}; {upd} }}"
+                )
+            }
+            None => String::new(),
+        };
+        let landed = if can_part {
+            let held = self.store_core_in(pr, nv, CoreMode::Held);
+            format!(
+                "let fheld: Option<(BitVec, BitVec)> = k.force_part({c}).map(|m| ({}.clone(), m)); {held}",
+                pr.root
+            )
+        } else {
+            self.store_core_in(pr, nv, CoreMode::Plain)
+        };
+        format!("if k.force_whole({c}) {{ {drv_only} }} else {{ {landed} }}")
+    }
+
+    fn store_core_in(&self, pr: &PRes, nv: &str, mode: CoreMode) -> String {
         let base = if pr.native.is_some() {
             "cur".to_string()
         } else {
@@ -889,7 +958,8 @@ impl<'a, 'b> Em<'a, 'b> {
         match &pr.net {
             // A driver's store: keep its per-driver value and re-resolve the net
             // (`carc-interp` `store_cell`; `dr` is the process's driver, 0 for a plain process).
-            Some((df, res, wd, four)) => {
+            // A `force` sets the value directly.
+            Some((df, res, wd, four)) if mode != CoreMode::Force => {
                 let upd = if pr.lsb.is_some() {
                     format!("w.{df}[pos].1.set_slice(lb, &{nv});")
                 } else {
@@ -900,7 +970,21 @@ impl<'a, 'b> Em<'a, 'b> {
                     "if dr != 0 {{ let pos = match w.{df}.iter().position(|d| d.0 == dr) {{ Some(p) => p, None => {{ w.{df}.push((dr, BitVec::all_z({wd}))); w.{df}.len() - 1 }} }}; {upd} let r = net::resolve_net({res}, &w.{df}, &{base}); {base} = ops::fit(r, {wd}, {four}); }} else {{ {direct} }}"
                 );
             }
-            None => s.push_str(&direct),
+            _ => s.push_str(&direct),
+        }
+        match mode {
+            CoreMode::Held => {
+                let _ = writeln!(
+                    s,
+                    "if let Some((h, m)) = &fheld {{ {base} = {base}.merge_masked(h, m); }}"
+                );
+            }
+            CoreMode::Force => {
+                let region = self.force_region(pr);
+                let c = pr.notify.unwrap_or(0);
+                let _ = writeln!(s, "k.force_mark({c}, {region});");
+            }
+            CoreMode::Plain => {}
         }
         let cell = if let Some((i, w)) = pr.native {
             let _ = writeln!(s, "w.sd.v{i} = ub(&cur) as {};", crate::fast::ty(w));
@@ -908,6 +992,12 @@ impl<'a, 'b> Em<'a, 'b> {
         } else {
             pr.root.clone()
         };
+        s.push_str(&self.notify_code(pr, &cell));
+        s
+    }
+
+    fn notify_code(&self, pr: &PRes, cell: &str) -> String {
+        let mut s = String::new();
         if let Some(c) = pr.notify {
             if pr.nonbit {
                 let _ = writeln!(
@@ -922,6 +1012,21 @@ impl<'a, 'b> Em<'a, 'b> {
             }
         }
         s
+    }
+
+    /// `Option<BitVec>` expression of the bits a `force`/`release` of the place selects: a
+    /// select of a bit-vector variable. Anything else forces the whole cell
+    /// (`carc-interp` `step_mask`).
+    fn force_region(&self, pr: &PRes) -> String {
+        if !pr.val && !pr.nonbit && pr.elems.is_empty() && pr.dsteps.is_empty() && pr.lsb.is_some()
+        {
+            format!(
+                "{{ let mut m = BitVec::zero({}.width()); m.set_slice(lb, &BitVec::ones({})); Some(m) }}",
+                pr.root, pr.width
+            )
+        } else {
+            "None".to_string()
+        }
     }
 
     fn ticks_expr(&self, v: ValueId) -> Res<String> {
@@ -1752,8 +1857,10 @@ impl<'a, 'b> Em<'a, 'b> {
     fn emit_store(&mut self, place: &Place, valexpr: &str, kind: WriteKind) -> Res<()> {
         match kind {
             WriteKind::Blocking | WriteKind::ProcAssign | WriteKind::NonBlocking { .. } => {}
-            WriteKind::Force | WriteKind::Release => return unsup("force/release"),
-            WriteKind::ProcDeassign => return unsup("procedural deassign"),
+            // `deassign` has no effect: `assign` is an ordinary store (`carc-interp`
+            // `apply_write`).
+            WriteKind::ProcDeassign => return Ok(()),
+            WriteKind::Force | WriteKind::Release => {}
         }
         if let Place::Concat(parts) = place {
             return self.emit_concat_store(parts, valexpr, kind);
@@ -1761,6 +1868,9 @@ impl<'a, 'b> Em<'a, 'b> {
         let pr = self.resolve(place)?;
         let l = format!("p{}", self.next_label());
         let lines = pr.resolve_lines(&l);
+        if matches!(kind, WriteKind::Force | WriteKind::Release) {
+            return self.emit_force(&pr, &l, &lines, valexpr, kind);
+        }
         let nv = self.coerce_expr(&pr, valexpr);
         match kind {
             WriteKind::NonBlocking { delay } => {
@@ -1794,6 +1904,50 @@ impl<'a, 'b> Em<'a, 'b> {
                 let _ = writeln!(self.out, "'{l}: {{ {lines} let nv = {nv}; {dr}{core} }}");
             }
         }
+        Ok(())
+    }
+
+    /// `force place = v` / `release place` (`carc-interp` `force_loc`/`release_loc`).
+    fn emit_force(
+        &mut self,
+        pr: &PRes,
+        l: &str,
+        lines: &str,
+        valexpr: &str,
+        kind: WriteKind,
+    ) -> Res<()> {
+        let Some(c) = pr.notify else {
+            // A local: forcing it is an ordinary store, releasing it nothing.
+            if kind == WriteKind::Release {
+                return Ok(());
+            }
+            let nv = self.coerce_expr(pr, valexpr);
+            let core = self.store_core_in(pr, "nv", CoreMode::Plain);
+            let _ = writeln!(self.out, "'{l}: {{ {lines} let nv = {nv}; {core} }}");
+            return Ok(());
+        };
+        if pr.native.is_some() {
+            return unsup("force of a native variable");
+        }
+        if kind == WriteKind::Force {
+            let nv = self.coerce_expr(pr, valexpr);
+            let core = self.store_core_in(pr, "nv", CoreMode::Force);
+            let _ = writeln!(self.out, "'{l}: {{ {lines} let nv = {nv}; {core} }}");
+            return Ok(());
+        }
+        let region = self.force_region(pr);
+        let base = pr.base();
+        let resolve = match &pr.net {
+            Some((df, res, wd, four)) => format!(
+                "if !w.{df}.is_empty() {{ let held = {base}.clone(); {base} = ops::fit(net::resolve_net({res}, &w.{df}, &{base}), {wd}, {four}); if let Some(rs) = &rest {{ {base} = {base}.merge_masked(&held, rs); }} }}"
+            ),
+            None => String::new(),
+        };
+        let notify = self.notify_code(pr, &pr.root);
+        let _ = writeln!(
+            self.out,
+            "'{l}: {{ {lines} if !k.any_forced {{ break '{l}; }} let region: Option<BitVec> = {region}; let Some(rest) = k.force_release({c}, region) else {{ break '{l}; }} {resolve} {notify} }}"
+        );
         Ok(())
     }
 

@@ -854,7 +854,19 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool, keep_empty: bool) -> Res<Opti
             if let Some(w) = nat_width(d, def, vid) {
                 let i = vid.index();
                 let _ = writeln!(fields, "    pub v{i}: {},", ty(w));
-                let _ = writeln!(inits, "            v{i}: 0,");
+                // An undriven `tri1`/`supply1` net reads all ones (a `tri0` zero, the default).
+                let init = match &var.kind {
+                    carc_ir::VarKind::Net {
+                        resolution: carc_ir::Resolution::Tri1,
+                        ..
+                    } if w < 128 => format!("0x{:x}{}", (1u128 << w) - 1, ty(w)),
+                    carc_ir::VarKind::Net {
+                        resolution: carc_ir::Resolution::Tri1,
+                        ..
+                    } => format!("{}::MAX", ty(w)),
+                    _ => "0".to_string(),
+                };
+                let _ = writeln!(inits, "            v{i}: {init},");
                 if nba_vars.get(&di).is_some_and(|s| s.contains(&i)) {
                     let _ = writeln!(fields, "    pub n{i}: {},", ty(w));
                     let _ = writeln!(inits, "            n{i}: 0,");

@@ -698,3 +698,13 @@ fn dynamic_and_static_written_comb_input() {
     assert_eq!(code, 0);
     assert_eq!((code, out), interp(&d));
 }
+
+/// An undriven `supply1` / `tri1` net reads all ones in the typed state (t_inst_v2k).
+#[test]
+fn undriven_supply1_reads_ones() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/supply_nets.sv");
+    let d = elaborate_file(&path);
+    let (code, out) = run_generated(&d, "supply_nets");
+    assert!(out.contains("low=00 high=11 h1=1"), "{out}");
+    assert_eq!((code, out), interp(&d));
+}

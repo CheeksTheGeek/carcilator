@@ -1086,8 +1086,19 @@ pub extern "C" fn vpi_register_cb(cb_data_p: *mut SCbData) -> vpiHandle {
         return std::ptr::null_mut();
     }
     // SAFETY: caller-supplied struct; copied, as Verilator does.
-    let data = unsafe { *cb_data_p };
+    let mut data = unsafe { *cb_data_p };
     let reason = data.reason;
+    // `VerilatedVpiCbHolder`: a value-change callback gets its own copy of the variable handle
+    // (its previous value taken now); every other reason has no object.
+    if reason == cbValueChange {
+        if let Some(v) = var_of(data.obj) {
+            let mut c = v.clone();
+            c.prev = read_bits(&c);
+            data.obj = new_handle(Kind::Var(Box::new(c)));
+        }
+    } else {
+        data.obj = std::ptr::null_mut();
+    }
     match reason {
         cbAfterDelay | cbAtEndOfSimTime | cbAtStartOfSimTime | cbReadOnlySynch
         | cbReadWriteSynch => {

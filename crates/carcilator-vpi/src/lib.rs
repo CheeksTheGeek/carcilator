@@ -37,3 +37,6 @@ pub fn init() {
 pub fn force_link() -> usize {
     api::force_link()
 }
+
+/// Re-export for generated drivers: install the context DPI/VPI calls of this thread use.
+pub use carcilator_dpi::set_thread_context;

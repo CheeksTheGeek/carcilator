@@ -16,6 +16,7 @@ use std::ffi::{CStr, CString, c_char};
 pub const MAGIC: u32 = 0xfeed100f;
 
 /// A variable handle (`VerilatedVpioVar`): a variable plus the indices applied so far.
+#[derive(Clone)]
 pub struct VarH {
     /// Index into the table's variables.
     pub var: usize,
@@ -106,6 +107,31 @@ struct CbEntry {
     id: u64,
     valid: bool,
     data: SCbData,
+    /// `VerilatedVpiCbHolder::m_value`: the callback's own value struct (the user's may be a
+    /// dead stack slot by the time the callback fires).
+    _value: Box<SVpiValue>,
+}
+
+impl CbEntry {
+    fn new(id: u64, mut data: SCbData) -> Self {
+        let format = if data.value.is_null() {
+            vpiSuppressVal
+        } else {
+            // SAFETY: the user's value struct, live during `vpi_register_cb`.
+            unsafe { (*data.value).format }
+        };
+        let mut value = Box::new(SVpiValue {
+            format,
+            value: VpiValueU { integer: 0 },
+        });
+        data.value = &mut *value;
+        CbEntry {
+            id,
+            valid: true,
+            data,
+            _value: value,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -391,11 +417,7 @@ pub fn next_id() -> u64 {
 /// `cbCurrentAdd`.
 pub fn cb_current_add(id: u64, data: SCbData) {
     st(|s| {
-        s.cur[data.reason as usize].push(CbEntry {
-            id,
-            valid: true,
-            data,
-        });
+        s.cur[data.reason as usize].push(CbEntry::new(id, data));
     });
 }
 
@@ -404,11 +426,7 @@ pub fn cb_future_add(id: u64, data: SCbData, time: u64) {
     st(|s| {
         s.future.insert(
             (time, id),
-            CbEntry {
-                id,
-                valid: true,
-                data,
-            },
+            CbEntry::new(id, data),
         );
     });
 }
@@ -418,11 +436,7 @@ pub fn cb_next_add(id: u64, data: SCbData, time: u64) {
     st(|s| {
         s.next.insert(
             (time, id),
-            CbEntry {
-                id,
-                valid: true,
-                data,
-            },
+            CbEntry::new(id, data),
         );
     });
 }

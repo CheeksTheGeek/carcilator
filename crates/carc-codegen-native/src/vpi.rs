@@ -305,9 +305,9 @@ fn table_code(d: &Design, main_rs: &str, top_scope: &str) -> String {
             let forceable =
                 !sh.real && sh.unpacked.is_empty() && matches!(var.kind, VarKind::Variable { .. });
             if forceable {
-                let _ = write!(
+                let _ = writeln!(
                     fns,
-                    "unsafe fn vpi_force{key}(w: *mut (), k: *mut (), _e: usize, v: Option<&BitVec>, m: Option<&BitVec>) {{ let w = unsafe {{ &mut *(w as *mut World) }}; let k = unsafe {{ &mut *(k as *mut Kernel<World>) }}; match v {{ Some(v) => {{ w.{fld} = ops::fit(v.clone(), {}, {}); k.force_mark({cell}, m.cloned()); if k.watched({cell}) {{ k.notify({cell}, &w.{fld}); }} }} None => {{ if k.force_release({cell}, m.cloned()).is_some() && k.watched({cell}) {{ k.notify({cell}, &w.{fld}); }} }} }} }}\n",
+                    "unsafe fn vpi_force{key}(w: *mut (), k: *mut (), _e: usize, v: Option<&BitVec>, m: Option<&BitVec>) {{ let w = unsafe {{ &mut *(w as *mut World) }}; let k = unsafe {{ &mut *(k as *mut Kernel<World>) }}; match v {{ Some(v) => {{ w.{fld} = ops::fit(v.clone(), {}, {}); k.force_mark({cell}, m.cloned()); if k.watched({cell}) {{ k.notify({cell}, &w.{fld}); }} }} None => {{ if k.force_release({cell}, m.cloned()).is_some() && k.watched({cell}) {{ k.notify({cell}, &w.{fld}); }} }} }} }}",
                     sh.width, sh.four
                 );
             }

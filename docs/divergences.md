@@ -271,6 +271,31 @@
 - `inout` ports connected to a bit-select or part-select cannot alias storage; they stay
   Unsupported (`t_strength_buf_not`, `t_tri_array_*`, `t_tri_various`).
 
+## RTLMeter front-end work (lanes fe-rtlm, fe-rtlm-b/c/d)
+
+- `$readmem`/`$writemem` of a multi-dimensional unpacked memory walk Verilator's flattened storage
+  (every dimension from its lowest index, rightmost fastest; addresses from the outer
+  dimension's low index), as `VL_READMEM_N` does over `arrayUnpackedElements`.
+- Assertion control is global to the run, as in Verilator: the levels and scope list of
+  `$asserton`/`$assertoff`/`$assertcontrol` are parsed and ignored. Unique/priority types in the
+  assertion-type mask are reported unsupported (Verilator does the same).
+- `$stop`, and the stop after `$error` or a failed assertion, count against
+  `+verilator+error+limit+` (`VL_STOP_MT(.., maybe = true)`); `$fatal` always stops.
+- A class declared in a module reaches the module's variables and subroutines only when the
+  module has one instance (a class object does not know which instance made it); otherwise it
+  is reported unsupported.
+- `%m` in a method of a class declared in a module prints the declaration path without the
+  model's top name (`t.m.C.f`; Verilator: `top.t.m.C.f`, t_assert_ctl_immediate).
+- `%m` does not name unnamed blocks that declare variables (Verilator V3LinkDot gives them
+  `unnamedblk<N>`, numbered per module in source order: t_genfor_signed).
+- A virtual interface handle is the position of the interface instance among the instances of its
+  definition, plus one. Member access and subroutine calls through a handle that can hold
+  several instances dispatch on it at run time; a path through sub-interfaces (`vif.a.f()`,
+  which slang folds into the member with receiver `vif`) is read from the call's source text.
+- Interface ports are connections, not shared storage: a write through an interface's output port
+  reaches the outer net one delta later, while Verilator (which inlines interfaces) sees it at
+  once (t_interface_virtual_sub_iface reads it back in the same statement sequence).
+
 ## Time-0 settle ordering (interpreter)
 
 Combinational processes (continuous assignments, port connections, `always_comb`) run before the

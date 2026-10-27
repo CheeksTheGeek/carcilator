@@ -89,6 +89,8 @@ pub(crate) struct InstTree {
     /// Instances by definition name, in elaboration order: the candidates a `virtual` interface
     /// handle of that interface can designate.
     pub by_defname: HashMap<String, Vec<usize>>,
+    /// Each instance's own name (`u` for `sub u()`).
+    pub name: Vec<String>,
 }
 
 impl InstTree {
@@ -1283,6 +1285,7 @@ fn elaborate_in(
             }
             m
         },
+        name: p.inst_syms.iter().map(|s| s.name().to_string()).collect(),
     };
     {
         let used = p

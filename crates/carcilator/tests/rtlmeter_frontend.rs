@@ -367,3 +367,32 @@ fn class_in_a_module_uses_module_variables_and_functions() {
     assert!(!build.contains("%Error"), "{build}");
     assert_eq!(out, "fails=2\ntop.u hits=16\n");
 }
+
+#[test]
+fn virtual_interface_calls_dispatch_on_the_handle() {
+    // A class drives `vif.a.f()` / `vif.b.f()` with `vif` holding one of two `outer_if`
+    // instances: the call runs in the sub-interface instance of the interface the handle holds
+    // at that moment (slang folds `.a` into the member; it is read back from the source).
+    // `$error` at the default error limit then stops at once. Expected output is Verilator's.
+    let (build, out, code) = run(
+        "vif-dispatch",
+        "interface inner_if; logic [7:0] cnt = 0;\n  \
+         function automatic void bump(int n); cnt = cnt + 8'(n); endfunction\n  \
+         function automatic logic [7:0] get(); return cnt; endfunction\nendinterface\n\
+         interface outer_if; inner_if a (); inner_if b (); endinterface\n\
+         class D; virtual outer_if vif;\n  \
+         task run(); vif.a.bump(1); vif.b.bump(2); vif.b.bump(3); endtask\n  \
+         function logic [7:0] sum(); return vif.a.get() + vif.b.get(); endfunction\nendclass\n\
+         module top;\n  outer_if o1 (); outer_if o2 ();\n  D d;\n  initial begin\n    d = new;\n    \
+         d.vif = o1; d.run();\n    d.vif = o2; d.run(); d.run();\n    \
+         $display(\"%0d %0d %0d %0d %0d\", o1.a.cnt, o1.b.cnt, o2.a.cnt, o2.b.cnt, d.sum());\n    \
+         $error(\"first\");\n    $display(\"not reached\");\n  end\nendmodule\n",
+    );
+    assert!(!build.contains("%Error"), "{build}");
+    assert_eq!(
+        out,
+        "1 5 2 10 12\n[0] %Error: t.sv:18: Assertion failed in top: first\n\
+         %Error: t.sv:18: Verilog $stop\nAborting...\n"
+    );
+    assert_eq!(code, Some(1));
+}

@@ -856,10 +856,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let bt = base.expr_type()?;
                 let f = e.member_symbol()?;
                 if bt.canonical().is_virtual_interface() {
-                    if let Some(t) = self.vif_target(base) {
-                        return self.hier_place_in(f, e.source_range(), Some(t));
-                    }
-                    return self.vif_member(f, e.source_range());
+                    return self.vif_member(e, base, f, e.source_range());
                 }
                 if bt.canonical().is_class() {
                     let h = if self.cx.classes.stat.contains_key(&f.id()) {
@@ -940,6 +937,77 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         Vec::new()
     }
 
+    /// For a member `f` reached through the virtual interface value `base` in expression
+    /// `whole` (`vif.x`, `vif.f()`), the instance of `f`'s definition that each handle
+    /// designates (entry `k` for handle `k + 1`). slang folds a path through sub-interfaces into
+    /// the member (`vif.a.f()` calls `f` with receiver `vif`; the `a` is only in the source), so
+    /// each instance of the receiver's interface is followed down by the names written between
+    /// the receiver and the member.
+    fn vif_targets(
+        &mut self,
+        whole: Expression<'d>,
+        base: Expression<'d>,
+        f: Symbol<'d>,
+    ) -> Result<Vec<usize>, String> {
+        let tree = self.cx.tree;
+        let inner = self.vif_candidates(f);
+        let recv = base
+            .expr_type()
+            .and_then(|t| vif_type_def(&t.canonical()))
+            .ok_or("virtual interface of unknown type")?;
+        let Some(outer) = tree.by_defname.get(&recv).cloned() else {
+            return Err(format!("virtual interface '{recv}' with no instance"));
+        };
+        if inner.first().is_some_and(|i| outer.contains(i)) {
+            return Ok(inner);
+        }
+        let names = self
+            .vif_path_names(whole, base)
+            .ok_or_else(|| format!("path to '{}' through a virtual interface", f.name()))?;
+        outer
+            .iter()
+            .map(|&o| {
+                names.iter().try_fold(o, |at, n| {
+                    tree.children[at]
+                        .iter()
+                        .copied()
+                        .find(|&c| &tree.name[c] == n)
+                        .ok_or_else(|| format!("no instance '{n}' inside an instance of '{recv}'"))
+                })
+            })
+            .collect()
+    }
+
+    /// The instance names written between the receiver `base` and the member in `whole`
+    /// (`a`, `m` for `vif.m.a.f()`), read from the source text.
+    fn vif_path_names(&self, whole: Expression<'d>, base: Expression<'d>) -> Option<Vec<String>> {
+        let text = |e: Expression<'d>| {
+            self.cx.design.syntax_trees().iter().find_map(|t| {
+                e.syntax(t).map(|n| {
+                    strip_comments(&n.text())
+                        .chars()
+                        .filter(|c| !c.is_whitespace())
+                        .collect::<String>()
+                })
+            })
+        };
+        // slang synthesizes the receiver of `vif.a.f()` (no syntax): a plain name then.
+        let recv = text(base).or_else(|| {
+            (base.kind() == EK::NamedValue)
+                .then(|| base.referenced_symbol().map(|s| s.name().to_string()))
+                .flatten()
+        });
+        let (all, recv) = (text(whole)?, recv?);
+        let callee = all.split('(').next()?;
+        let rest = callee.strip_prefix(recv.as_str())?.strip_prefix('.')?;
+        let mut parts: Vec<String> = rest.split('.').map(str::to_string).collect();
+        parts.pop()?;
+        parts
+            .iter()
+            .all(|p| !p.is_empty() && p.chars().all(|c| c.is_alphanumeric() || c == '_'))
+            .then_some(parts)
+    }
+
     /// `vif.member` of a handle that can designate several instances (and that `vif_target`
     /// cannot narrow): the handle value and, for every instance of the interface's definition,
     /// the member's place there. Handle `k + 1` designates candidate `k`.
@@ -955,7 +1023,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         if self.vif_target(base).is_some() {
             return None;
         }
-        let cands = self.vif_candidates(f);
+        let cands = self.vif_targets(e, base, f).ok()?;
         if cands.len() < 2 {
             return None;
         }
@@ -966,6 +1034,68 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
         let h = self.expr(base);
         Some(VifMulti { handle: h, places })
+    }
+
+    /// `vif.sub` for an interface instance `sub` inside the interface `vif` designates: the
+    /// handle of that inner instance (its position among the instances of its definition, plus
+    /// one), chosen by `vif`'s own handle; 0 (null) for a null `vif`.
+    fn vif_sub_handle(
+        &mut self,
+        base: Expression<'d>,
+        sub: Symbol<'d>,
+        ty: TypeId,
+        sp: SourceSpan,
+    ) -> ValueId {
+        let tree = self.cx.tree;
+        let inner: Vec<usize> = sub
+            .instance_definition()
+            .and_then(|d| tree.by_defname.get(d.name()).cloned())
+            .unwrap_or_default();
+        let outer = self.vif_candidates(sub);
+        let mut pairs = Vec::new();
+        for (k, &o) in outer.iter().enumerate() {
+            let child = tree.children[o]
+                .iter()
+                .copied()
+                .find(|&c| tree.name[c] == sub.name());
+            match child.and_then(|c| inner.iter().position(|&x| x == c)) {
+                Some(j) => pairs.push((k as u64 + 1, j as u64 + 1)),
+                None => {
+                    self.unsup(
+                        sp,
+                        &format!(
+                            "virtual interface member '{}' (an instance array?)",
+                            sub.name()
+                        ),
+                    );
+                    return self.poison(ty);
+                }
+            }
+        }
+        let h = self.expr(base);
+        self.set_loc(sp);
+        let mut acc = self.b.konst(ty, Const::uint(32, 0));
+        for (outer_h, inner_h) in pairs.into_iter().rev() {
+            let id = self.b.uint(32, outer_h);
+            let eq = self.b.bin(BinOp::Eq, h, id);
+            let r = self.b.konst(ty, Const::uint(32, inner_h));
+            acc = self.b.mux(eq, r, acc);
+        }
+        acc
+    }
+
+    /// The instance of member `f`'s definition reached from receiver instance `o`.
+    fn vif_narrow(
+        &mut self,
+        whole: Expression<'d>,
+        base: Expression<'d>,
+        f: Symbol<'d>,
+        o: usize,
+    ) -> Option<usize> {
+        let recv = vif_type_def(&base.expr_type()?.canonical())?;
+        let outer = self.cx.tree.by_defname.get(&recv)?;
+        let k = outer.iter().position(|&x| x == o)?;
+        self.vif_targets(whole, base, f).ok()?.get(k).copied()
     }
 
     /// Read of a multi-candidate virtual interface member: a mux chain over the handle.
@@ -998,8 +1128,28 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     /// `vif.member`. Departure from Verilator (a pointer to the interface instance): the handle
     /// is an index, and only an interface with a single instance is resolved, statically. A
     /// handle that can designate several instances needs a dynamic place (CIR has none).
-    fn vif_member(&mut self, f: Symbol<'d>, span: SourceSpan) -> Option<(Place, TypeId)> {
-        let cands = self.vif_candidates(f);
+    fn vif_member(
+        &mut self,
+        whole: Expression<'d>,
+        base: Expression<'d>,
+        f: Symbol<'d>,
+        span: SourceSpan,
+    ) -> Option<(Place, TypeId)> {
+        let cands = match self.vif_targets(whole, base, f) {
+            Ok(c) => c,
+            Err(why) => {
+                self.unsup(span, &why);
+                return None;
+            }
+        };
+        // The one instance the handle variable can hold, when its uses show it.
+        let cands = match self.vif_target(base) {
+            Some(o) => match self.vif_narrow(whole, base, f, o) {
+                Some(t) => vec![t],
+                None => cands,
+            },
+            None => cands,
+        };
         if cands.len() != 1 {
             self.unsup(
                 span,
@@ -1480,6 +1630,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let Some(bt) = base.expr_type() else {
                     return self.poison(ty);
                 };
+                if bt.canonical().is_virtual_interface() && f.kind() == YK::Instance {
+                    return self.vif_sub_handle(base, f, ty, sp);
+                }
                 if !((bt.canonical().is_struct() || bt.canonical().is_union())
                     && bt.canonical().is_integral())
                 {
@@ -2254,19 +2407,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
 
     // ---- calls ---------------------------------------------------------------------------------
 
-    /// A subroutine of another instance, named through a hierarchical path (`u.f(x)`).
+    /// A subroutine of another instance, named through a hierarchical path (`u.f(x)`), or of
+    /// the one instance a virtual interface handle can designate.
     fn hier_callee(&mut self, sub: Symbol<'d>) -> Option<Callee> {
-        if sub.kind() != YK::Subroutine {
-            return None;
-        }
-        let mut cur = sub.parent();
-        let body = loop {
-            match cur {
-                Some(s) if s.kind() == YK::InstanceBody => break s,
-                Some(s) => cur = s.parent(),
-                None => return None,
-            }
-        };
+        let body = Self::sub_body(sub)?;
         let via_inst = body
             .instance_body_parent_instance()
             .and_then(|i| self.cx.tree.by_sym.get(&i.id()).copied());
@@ -2279,6 +2423,103 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 _ => return None,
             },
         };
+        let tree = self.cx.tree;
+        if self.cx.in_class
+            && via_inst.is_some()
+            && tree.def.iter().filter(|&&d| d == tree.def[t]).count() != 1
+        {
+            return None;
+        }
+        self.callee_in(sub, t)
+    }
+
+    /// `vif.f(x)` through a handle that can designate several instances (and that `vif_target`
+    /// cannot narrow): the handle and the subroutine in every candidate; handle `k + 1`
+    /// designates candidate `k` (see `vif_multi`).
+    fn vif_multi_callees(
+        &mut self,
+        call: Expression<'d>,
+        sub: Symbol<'d>,
+        base: Expression<'d>,
+    ) -> Option<(ValueId, Vec<Callee>)> {
+        if !base.expr_type()?.canonical().is_virtual_interface() {
+            return None;
+        }
+        if let Some(o) = self.vif_target(base) {
+            let t = self.vif_narrow(call, base, sub, o)?;
+            let c = self.callee_in(sub, t)?;
+            let h = self.expr(base);
+            return Some((h, vec![c]));
+        }
+        let cands = self.vif_targets(call, base, sub).ok()?;
+        let cs: Option<Vec<Callee>> = cands.iter().map(|&t| self.callee_in(sub, t)).collect();
+        let cs = cs?;
+        let h = self.expr(base);
+        Some((h, cs))
+    }
+
+    /// The call of `callees[k]` where handle `h` is `k + 1`; its result (`ty`) is the call's.
+    fn vif_dispatch(
+        &mut self,
+        h: ValueId,
+        callees: Vec<Callee>,
+        args: Vec<Arg>,
+        ty: TypeId,
+    ) -> ValueId {
+        let void = matches!(self.b.types().get(ty), carc_ir::Type::Void);
+        let out = (!void).then(|| self.b.local("$vif_call", ty));
+        let join = self.b.new_block();
+        let n = callees.len();
+        for (k, callee) in callees.into_iter().enumerate() {
+            let (go, next) = (self.b.new_block(), self.b.new_block());
+            if n == 1 {
+                self.b.jump(go);
+            } else {
+                let id = self.b.uint(32, k as u64 + 1);
+                let eq = self.b.bin(BinOp::Eq, h, id);
+                self.b.branch(eq, go, next);
+            }
+            self.b.switch_to(go);
+            let r = self.b.emit(
+                ty,
+                Op::Call {
+                    callee,
+                    args: args.clone(),
+                },
+            );
+            if let Some(l) = out {
+                self.b.write(Place::Local(l), r, WriteKind::Blocking);
+            }
+            self.b.jump(join);
+            self.b.switch_to(next);
+        }
+        // A null or stale handle: Verilator dereferences a null pointer; here nothing is called.
+        self.b.jump(join);
+        self.b.switch_to(join);
+        match out {
+            Some(l) => self.b.read(Place::Local(l), ty),
+            None => self.b.uint(1, 0),
+        }
+    }
+
+    /// The instance body that declares subroutine `sub`.
+    fn sub_body(sub: Symbol<'d>) -> Option<Symbol<'d>> {
+        if sub.kind() != YK::Subroutine {
+            return None;
+        }
+        let mut cur = sub.parent();
+        loop {
+            match cur {
+                Some(s) if s.kind() == YK::InstanceBody => return Some(s),
+                Some(s) => cur = s.parent(),
+                None => return None,
+            }
+        }
+    }
+
+    /// Subroutine `sub` of instance `t` (an instance of the definition declaring `sub`).
+    fn callee_in(&mut self, sub: Symbol<'d>, t: usize) -> Option<Callee> {
+        let body = Self::sub_body(sub)?;
         // Subroutines are numbered in flattened member order (`defs::collect_def`).
         let mut ms = Vec::new();
         crate::defs::flatten(body, "", &mut ms);
@@ -2289,12 +2530,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let fid: carc_ir::FuncId = carc_ir::id(fid);
         if self.cx.in_class {
             // A class method runs in no instance of its own (see `class_module_var`): only a
-            // module with one instance names the callee.
-            let tree = self.cx.tree;
-            if tree.def.iter().filter(|&&d| d == tree.def[t]).count() != 1 {
-                return None;
-            }
-            return Some(Callee::Hier(tree.abs_path(t)?, fid));
+            // module with one instance names the callee, or a virtual interface handle.
+            return Some(Callee::Hier(self.cx.tree.abs_path(t)?, fid));
         }
         let from = self.cx.info().rep_inst;
         if t == from {
@@ -2328,6 +2565,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let formals: Vec<Symbol<'d>> = sub.subroutine_arguments().collect();
         let mut actuals = e.operands();
         let mut recv = None;
+        // `vif.f(x)` dispatched on the handle at run time (`vif_dispatch`).
+        let mut multi = None;
         let own = match self.cx.in_class {
             true => None,
             false => self.cx.info().funcs.get(&sub.id()).copied(),
@@ -2371,6 +2610,15 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     _ => Callee::Method(h, m.class, m.func),
                 }
             }
+        } else if let Some((h, cs)) = actuals
+            .first()
+            .filter(|_| actuals.len() > formals.len())
+            .copied()
+            .and_then(|b| self.vif_multi_callees(e, sub, b))
+        {
+            actuals.remove(0);
+            multi = Some((h, cs.clone()));
+            cs[0].clone()
         } else if let Some(c) = self.hier_callee(sub) {
             // `vif.f(x)` lists the handle as an extra leading operand.
             if actuals.len() > formals.len() {
@@ -2417,7 +2665,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
         }
         self.set_loc(sp);
-        let call = self.b.emit(ty, Op::Call { callee, args });
+        let call = match multi {
+            Some((h, cs)) => self.vif_dispatch(h, cs, args, ty),
+            None => self.b.emit(ty, Op::Call { callee, args }),
+        };
         for (p, tmp, cty) in copy_back {
             let v = self.b.read(Place::Local(tmp), cty);
             self.b.write(p, v, WriteKind::Blocking);
@@ -2495,4 +2746,35 @@ fn formats_enum(e: Expression<'_>) -> bool {
             }
             a.expr_type().is_some_and(|t| t.canonical().is_enum())
         })
+}
+
+/// The interface definition a virtual interface type names, from the text slang prints for it
+/// (`I`, or `I.mp` with a modport; sv-lang has no accessor for it).
+fn vif_type_def(t: &Type<'_>) -> Option<String> {
+    let s = t.to_sv_string();
+    let rest = s.strip_prefix("virtual ").unwrap_or(&s).trim_start();
+    let rest = rest.strip_prefix("interface ").unwrap_or(rest).trim_start();
+    let name: String = rest
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '$')
+        .collect();
+    (!name.is_empty()).then_some(name)
+}
+
+/// `src` without `//` and `/* */` comments (a syntax node's text carries its leading trivia).
+fn strip_comments(src: &str) -> String {
+    let mut out = String::new();
+    let mut rest = src;
+    while !rest.is_empty() {
+        if let Some(r) = rest.strip_prefix("//") {
+            rest = r.find('\n').map_or("", |i| &r[i..]);
+        } else if let Some(r) = rest.strip_prefix("/*") {
+            rest = r.find("*/").map_or("", |i| &r[i + 2..]);
+        } else {
+            let c = rest.chars().next().unwrap_or_default();
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    out
 }

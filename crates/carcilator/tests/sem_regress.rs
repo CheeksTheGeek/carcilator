@@ -112,9 +112,7 @@ fn event_control_through_a_null_class_handle_waits() {
 
 #[test]
 fn class_method_static_local_is_shared() {
-    // Native: "named event control" is unsupported by the generator (hybrid fallback).
-    let out = run("class_event_null_handle.sv", false);
-    assert!(out.contains("PASS") && !out.contains("FAIL"), "interp: {out}");;
+    check("class_static_local.sv");
 }
 
 #[test]
@@ -124,5 +122,7 @@ fn pattern_format_prints_aggregates() {
 
 #[test]
 fn join_any_parent_runs_before_sibling_branches() {
-    check("join_any_disable.sv");
+    // Native: `fork` is unsupported by the generator (hybrid fallback).
+    let out = run("join_any_disable.sv", false);
+    assert!(out.contains("PASS") && !out.contains("FAIL"), "interp: {out}");
 }

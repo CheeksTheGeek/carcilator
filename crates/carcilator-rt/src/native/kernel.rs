@@ -290,6 +290,9 @@ pub struct Kernel<W> {
     pub static_eval: Option<fn(&mut W, &mut Kernel<W>)>,
     /// Set by dynamic code when it writes something the static part reads.
     pub static_dirty: bool,
+    /// `--x-initial-edge`: every trigger fires once at initialisation.
+    pub x_initial_edge: bool,
+    initial_edges_done: bool,
 }
 
 impl<W> Kernel<W> {
@@ -315,6 +318,8 @@ impl<W> Kernel<W> {
             max_activations: 200_000,
             finals: Vec::new(),
             time0: Vec::new(),
+            x_initial_edge: false,
+            initial_edges_done: false,
             static_eval: None,
             static_dirty: false,
         }
@@ -714,6 +719,26 @@ impl<W> Kernel<W> {
         }
     }
 
+    /// `--x-initial-edge` (V3SchedTrigger): once the first settle has subscribed every waiter,
+    /// wake each of them as if its trigger had seen an edge.
+    fn fire_initial_edges(&mut self, w: &mut W) {
+        if !self.x_initial_edge || self.initial_edges_done {
+            return;
+        }
+        self.initial_edges_done = true;
+        self.settle(w);
+        for wid in 0..self.waiters.len() {
+            let Some(wt) = self.waiters[wid].take() else {
+                continue;
+            };
+            if !self.th[wt.thread as usize].alive || self.th[wt.thread as usize].epoch != wt.epoch {
+                continue;
+            }
+            self.th[wt.thread as usize].epoch += 1;
+            self.wake(wt.thread);
+        }
+    }
+
     /// Run the static `eval` (and whatever it wakes) to quiescence once, as a model's `eval()`
     /// does: the entry point for a design that is entirely static, driven from outside.
     pub fn eval_static(&mut self, w: &mut W) {
@@ -745,6 +770,7 @@ impl<W> Kernel<W> {
                 self.wake(t);
             }
         }
+        self.fire_initial_edges(w);
         loop {
             self.settle(w);
             if self.status.is_some() {
@@ -798,6 +824,7 @@ impl<W> Kernel<W> {
                 self.wake(t);
             }
         }
+        self.fire_initial_edges(w);
         loop {
             self.settle(w);
             if self.status.is_some() {

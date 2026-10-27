@@ -49,6 +49,8 @@ pub(crate) struct Layout<'a> {
     pub dpi_rust: bool,
     /// See `GenOptions::inline_hier`.
     pub inline_hier: bool,
+    /// See `GenOptions::x_initial_edge`.
+    pub x_initial_edge: bool,
 }
 
 /// Kinds of thread a process becomes (mirrors `carc-interp`'s spawn).
@@ -632,6 +634,11 @@ fn emit_with(
     // ---- assemble -------------------------------------------------------------------------
     let ncells = def.vars.len();
     let tp = i32::from(design.timescale.precision.0);
+    let xie = if lay.x_initial_edge {
+        "    k.x_initial_edge = true;\n"
+    } else {
+        ""
+    };
     let tu = i32::from(def.time_unit.0);
     let mut s = String::from(HEADER);
     let (sd_field, sd_init) = match &plan {
@@ -778,7 +785,7 @@ fn emit_with(
     ctx.set_time_precision({tp});
     ctx.set_time_unit({tu});
 {dpi_init}    let mut k: Kernel<World> = Kernel::new(ctx, {ncells});
-    let mut w = World::new();
+{xie}    let mut w = World::new();
 {init_calls}{static_init}{static_hook}{spawns}    (k, w)
 }}
 

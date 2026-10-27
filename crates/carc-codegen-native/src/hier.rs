@@ -388,7 +388,6 @@ fn emit_proc<'a>(
 }
 
 pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<Emitted> {
-    let _ = lay;
     if design.tops.is_empty() {
         return unsup("no top");
     }
@@ -731,6 +730,11 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
 
     // ---- assemble ------------------------------------------------------------------------------
     let tp = i32::from(design.timescale.precision.0);
+    let xie = if lay.x_initial_edge {
+        "    k.x_initial_edge = true;\n"
+    } else {
+        ""
+    };
     let tu = i32::from(tdef.time_unit.0);
     let consts = cx
         .consts
@@ -748,8 +752,8 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
         r#"fn make(mut ctx: Context) -> (Kernel<World>, World) {{
     ctx.set_time_precision({tp});
     ctx.set_time_unit({tu});
-    let k: Kernel<World> = Kernel::new(ctx, {n_cells});
-    let w = World::new();
+    let mut k: Kernel<World> = Kernel::new(ctx, {n_cells});
+{xie}    let w = World::new();
     (k, w)
 }}
 

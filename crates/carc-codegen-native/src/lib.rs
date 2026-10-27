@@ -58,6 +58,8 @@ pub struct GenOptions {
     /// A hierarchy without a per-Definition static schedule is inlined into one instance to try
     /// the static schedule (`carc_schedule::flatten`). Off: it goes straight to `hier.rs`.
     pub inline_hier: bool,
+    /// `--x-initial-edge`: every sensitivity trigger fires once at initialisation.
+    pub x_initial_edge: bool,
 }
 
 impl Default for GenOptions {
@@ -76,6 +78,7 @@ impl Default for GenOptions {
             dpi_link: Vec::new(),
             dpi_cxx: false,
             inline_hier: true,
+            x_initial_edge: false,
         }
     }
 }
@@ -147,6 +150,7 @@ pub fn check(design: &Design, opts: &GenOptions) -> Result<(), GenError> {
         defs_per_group: opts.defs_per_group,
         dpi_rust: opts.dpi_rust.is_some(),
         inline_hier: opts.inline_hier,
+        x_initial_edge: opts.x_initial_edge,
     };
     design::emit(design, opts.testbench.as_deref(), &lay).map(|_| ())
 }
@@ -161,6 +165,7 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         defs_per_group: opts.defs_per_group,
         dpi_rust: opts.dpi_rust.is_some(),
         inline_hier: opts.inline_hier,
+        x_initial_edge: opts.x_initial_edge,
     };
     let em = design::emit(design, opts.testbench.as_deref(), &lay)?;
     let name = format!("{}_top", opts.crate_prefix);

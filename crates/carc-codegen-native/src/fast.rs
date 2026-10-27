@@ -43,6 +43,37 @@ pub(crate) fn nat_width(d: &Design, def: DefId, v: VarId) -> Option<u32> {
     (!i.four_state && (1..=128).contains(&i.width)).then_some(i.width)
 }
 
+/// A fixed-size unpacked array of two-state packed elements of at most 128 bits, stored as a
+/// native `Vec` field in position order (position 0 is the `left` element of the outermost
+/// dimension, the innermost dimension varies fastest).
+pub(crate) struct ArrInfo {
+    /// Element width.
+    pub ew: u32,
+    /// Total number of elements.
+    pub len: usize,
+}
+
+/// Largest number of elements of a native array.
+const MAX_ARR: usize = 1 << 26;
+
+pub(crate) fn nat_array(d: &Design, def: DefId, v: VarId) -> Option<ArrInfo> {
+    let var = &d.defs[def].vars[v];
+    if matches!(var.kind, VarKind::Param { .. }) {
+        return None;
+    }
+    let mut t = var.ty;
+    let mut len = 1usize;
+    let mut any = false;
+    while let Type::Unpacked { elem, range } = d.types.get(t) {
+        len = len.checked_mul(range.len() as usize)?;
+        t = *elem;
+        any = true;
+    }
+    let i = d.types.bits_info(t)?;
+    (any && len <= MAX_ARR && !i.four_state && (1..=128).contains(&i.width))
+        .then_some(ArrInfo { ew: i.width, len })
+}
+
 /// Value of a bit-typed parameter.
 pub(crate) fn param_value(d: &Design, def: DefId, v: VarId) -> Option<u128> {
     let var = &d.defs[def].vars[v];
@@ -146,10 +177,14 @@ enum Root {
     Local(String),
     /// A parameter.
     Const(u128),
+    /// An unpacked array variable `<prefix>.v<var>` (a `Vec`) and the linear position selected so
+    /// far. While the location's type is still unpacked the whole (sub)array is meant; once it
+    /// is an element type, `root_w` is the element width and the position is the element.
+    Arr(String, usize, DefId, Off),
 }
 
 /// A bit offset.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 enum Off {
     Const(i64),
     /// Statically out of range.
@@ -517,6 +552,24 @@ impl<'a> Fast<'a> {
                         l.pty = Pty::Raw;
                     }
                     Pty::T(t) => match types.get(t) {
+                        Type::Unpacked { elem, range } => {
+                            let Root::Arr(pre, v, o, lin) = l.root else {
+                                return unsup("index into an unpacked non-array");
+                            };
+                            let lin = lin_off(lin, i64::from(range.len()), upos(idx, range));
+                            match types.get(*elem) {
+                                Type::Unpacked { .. } => {
+                                    l.w = 0;
+                                }
+                                _ => {
+                                    let ew = types.bits_info(*elem).map_or(1, |i| i.width);
+                                    l.root_w = ew;
+                                    l.w = ew;
+                                }
+                            }
+                            l.root = Root::Arr(pre, v, o, lin);
+                            l.pty = Pty::T(*elem);
+                        }
                         Type::Bits {
                             view: Some(PackedView::Array { range, elem }),
                             ..
@@ -583,6 +636,15 @@ impl<'a> Fast<'a> {
                 root_w: w,
                 off: Off::Const(0),
                 w,
+                pty: Pty::T(var.ty),
+            });
+        }
+        if nat_array(self.d, def, v).is_some() {
+            return Ok(Loc {
+                root: Root::Arr(st.to_string(), v.index(), def, Off::Const(0)),
+                root_w: 0,
+                off: Off::Const(0),
+                w: 0,
                 pty: Pty::T(var.ty),
             });
         }
@@ -667,12 +729,28 @@ impl<'a> Fast<'a> {
             }
             Root::Local(n) => n.clone(),
             Root::Const(c) => lit(*c, 128),
+            Root::Arr(p, v, _, off) => match off {
+                Off::Never => "0".to_string(),
+                Off::Const(i) => format!("{p}.v{v}[{i}]"),
+                Off::Dyn(e) => {
+                    format!("(match {e} {{ Some(p) => {p}.v{v}[p as usize], None => 0 }})")
+                }
+            },
         }
+    }
+
+    /// Is the location a whole (sub)array rather than an element or bits of one?
+    fn whole_array(&self, l: &Loc) -> bool {
+        matches!(l.root, Root::Arr(..))
+            && matches!(l.pty, Pty::T(t) if matches!(self.d.types.get(t), Type::Unpacked { .. }))
     }
 
     fn read_place(&mut self, p: &Place, vw: u32) -> Res<String> {
         let l = self.resolve(p)?;
-        if let Root::Field(pre, v, o) = &l.root {
+        if self.whole_array(&l) {
+            return unsup("whole unpacked array read");
+        }
+        if let Root::Field(pre, v, o) | Root::Arr(pre, v, o, _) = &l.root {
             self.rd.push((pre.clone(), *v, *o));
         }
         let base = match &l.root {
@@ -700,6 +778,12 @@ impl<'a> Fast<'a> {
         }
         if nba && self.fsig.is_some() {
             return unsup("non-blocking write in a called function");
+        }
+        if self.whole_array(&l) {
+            return unsup("whole unpacked array write");
+        }
+        if let Root::Arr(pre, v, o, lin) = &l.root {
+            return self.store_arr((pre, *v, *o, lin), &l, val, vw, nba);
         }
         let is_direct = nba
             && matches!(&l.root, Root::Field(pre, v, _)
@@ -736,28 +820,59 @@ impl<'a> Fast<'a> {
         }
         let sunk =
             matches!(&l.root, Root::Field(pre, v, _) if self.sunk.contains(&(pre.clone(), *v)));
-        let stmt = match &l.off {
-            Off::Never => String::new(),
-            Off::Const(_) if sunk => format!("let {x} = {nv};\n"),
-            Off::Const(o) if *o == 0 && l.w == rw => format!("{x} = {nv};\n"),
-            Off::Const(o) if *o >= 0 && (*o as u64) + u64::from(l.w) <= u64::from(rw) => {
-                let m = mask_u128(!0, l.w) << o;
-                format!(
-                    "{x} = ({x} & !{}) | (({nv} as {}) << {o});\n",
-                    lit(m, rw),
-                    ty(rw)
-                )
+        let stmt = bits_stmt(&x, &l.off, l.w, rw, &nv, sunk);
+        Ok(format!("{stmt}{after}"))
+    }
+
+    /// Store into an element (or bits of an element) of an unpacked array. A non-blocking store
+    /// is queued as (position, value, mask) in `<prefix>.q<var>` and applied by the commit pass;
+    /// a position out of range drops the write.
+    fn store_arr(
+        &mut self,
+        (pre, v, o, lin): (&str, usize, DefId, &Off),
+        l: &Loc,
+        val: &str,
+        vw: u32,
+        nba: bool,
+    ) -> Res<String> {
+        self.wr.push((pre.to_string(), v, o, nba, false));
+        let mut after = String::new();
+        if let Some(cfg) = &self.proc {
+            if nba || pre != self.st {
+                return unsup("non-blocking or child-instance write by a dynamic process");
             }
-            Off::Const(o) => format!(
-                "{x} = setb({x} as u128, {rw}, {o}, {}, {nv} as u128) as {};\n",
-                l.w,
-                ty(rw)
-            ),
-            Off::Dyn(e) => format!(
-                "if let Some(lb) = {e} {{ {x} = setb({x} as u128, {rw}, lb, {}, {nv} as u128) as {}; }}\n",
-                l.w,
-                ty(rw)
-            ),
+            if cfg.dirty.contains(&v) {
+                after.push_str("k.static_dirty = true;\n");
+            }
+        }
+        let (rw, nv) = (l.root_w, conv(val, vw, l.w));
+        let stmt = if nba {
+            let (mask, nv) = match &l.off {
+                Off::Const(0) if l.w == rw => (mask_u128(!0, rw), nv),
+                Off::Const(c) if *c >= 0 && (*c as u64) + u64::from(l.w) <= u64::from(rw) => (
+                    mask_u128(!0, l.w) << c,
+                    format!("(({nv} as {}) << {c})", ty(rw)),
+                ),
+                Off::Never => (0, nv),
+                _ => return unsup("non-blocking write to a dynamic part of an array element"),
+            };
+            let ent = |p: &str| format!("{pre}.q{v}.push(({p}, {nv}, {}));\n", lit(mask, rw));
+            match lin {
+                Off::Never => String::new(),
+                Off::Const(p) => ent(&format!("{p}usize")),
+                Off::Dyn(e) => format!("if let Some(p) = {e} {{ {} }}\n", ent("p as usize")),
+            }
+        } else {
+            match lin {
+                Off::Never => String::new(),
+                Off::Const(p) => {
+                    bits_stmt(&format!("{pre}.v{v}[{p}]"), &l.off, l.w, rw, &nv, false)
+                }
+                Off::Dyn(e) => format!(
+                    "if let Some(p) = {e} {{ let ex = &mut {pre}.v{v}[p as usize];\n{} }}\n",
+                    bits_stmt("(*ex)", &l.off, l.w, rw, &nv, false)
+                ),
+            }
         };
         Ok(format!("{stmt}{after}"))
     }
@@ -1913,9 +2028,68 @@ impl<'a> Fast<'a> {
         let l = self.resolve(p)?;
         let base = match &l.root {
             Root::Const(_) => return unsup("trigger on a parameter"),
+            Root::Arr(..) => return unsup("trigger on an unpacked array"),
             r => self.root_expr(r, false),
         };
         Ok((self.sel_expr(&base, l.root_w, &l.off, l.w), l.w))
+    }
+}
+
+/// Storage position of the index `idx` in the unpacked dimension `r` (position 0 is the `left`
+/// element); statically or dynamically out of range gives `Never` or `None`.
+fn upos(idx: Off, r: &carc_ir::Range) -> Off {
+    match idx {
+        Off::Never => Off::Never,
+        Off::Const(i) => r
+            .position(i)
+            .map_or(Off::Never, |p| Off::Const(i64::from(p))),
+        Off::Dyn(e) => {
+            let sign = if r.left >= r.right { -1 } else { 1 };
+            Off::Dyn(format!(
+                "{e}.and_then(|i| {{ let d = i.checked_sub({}i64)?.checked_mul({sign}i64)?; (0i64..{}i64).contains(&d).then_some(d) }})",
+                r.left,
+                r.len()
+            ))
+        }
+    }
+}
+
+/// Linear position `prev * len + pos` of nested unpacked dimensions.
+fn lin_off(prev: Off, len: i64, pos: Off) -> Off {
+    match (prev, pos) {
+        (Off::Never, _) | (_, Off::Never) => Off::Never,
+        (Off::Const(a), Off::Const(b)) => Off::Const(a * len + b),
+        (Off::Const(0), x) => x,
+        (Off::Const(a), Off::Dyn(e)) => Off::Dyn(format!("{e}.map(|p| p + {}i64)", a * len)),
+        (Off::Dyn(a), Off::Const(b)) => Off::Dyn(format!("{a}.map(|p| p * {len}i64 + {b}i64)")),
+        (Off::Dyn(a), Off::Dyn(b)) => {
+            Off::Dyn(format!("{a}.zip({b}).map(|(x, y)| x * {len}i64 + y)"))
+        }
+    }
+}
+
+/// Statement storing `nv` (width `w`) at bit offset `off` of `x` (an lvalue of the type for `rw`).
+fn bits_stmt(x: &str, off: &Off, w: u32, rw: u32, nv: &str, sunk: bool) -> String {
+    match off {
+        Off::Never => String::new(),
+        Off::Const(_) if sunk => format!("let {x} = {nv};\n"),
+        Off::Const(o) if *o == 0 && w == rw => format!("{x} = {nv};\n"),
+        Off::Const(o) if *o >= 0 && (*o as u64) + u64::from(w) <= u64::from(rw) => {
+            let m = mask_u128(!0, w) << o;
+            format!(
+                "{x} = ({x} & !{}) | (({nv} as {}) << {o});\n",
+                lit(m, rw),
+                ty(rw)
+            )
+        }
+        Off::Const(o) => format!(
+            "{x} = setb({x} as u128, {rw}, {o}, {w}, {nv} as u128) as {};\n",
+            ty(rw)
+        ),
+        Off::Dyn(e) => format!(
+            "if let Some(lb) = {e} {{ {x} = setb({x} as u128, {rw}, lb, {w}, {nv} as u128) as {}; }}\n",
+            ty(rw)
+        ),
     }
 }
 

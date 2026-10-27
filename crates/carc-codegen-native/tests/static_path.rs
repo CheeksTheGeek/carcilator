@@ -31,12 +31,11 @@ fn tmp() -> PathBuf {
 
 #[test]
 fn emit_hierarchy_designs_run_static() {
-    // `hier.sv` itself has an unpacked array (not emitted statically yet); `hier_noarr.sv` is the
-    // same hierarchy without it.
     let emit = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../carc-emit/tests/designs");
     let local = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv");
     for (name, path, static_expected) in [
         ("hier_noarr", local.join("hier_noarr.sv"), true),
+        ("hier", emit.join("hier.sv"), true),
         ("counter", emit.join("counter.sv"), true),
         ("fsm", emit.join("fsm.sv"), true),
         // `pipeline3` prints from its clocked stages (system tasks in static units).
@@ -56,6 +55,22 @@ fn emit_hierarchy_designs_run_static() {
             last_static_units() > 0
         );
     }
+}
+
+#[test]
+fn unpacked_arrays_run_static() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/mem_static.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "mem_static");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(last_static_units() > 0, "static path not taken");
+    let lines: std::collections::BTreeSet<&str> = got.1.lines().collect();
+    assert!(
+        lines.len() >= 30,
+        "the fixture prints varying values: {}",
+        got.1
+    );
 }
 
 struct Rng(u64);

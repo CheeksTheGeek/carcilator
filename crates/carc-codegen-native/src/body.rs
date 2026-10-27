@@ -40,6 +40,8 @@ pub(crate) struct Cx<'a> {
     /// Top variables stored as native fields of `w.sd` (index to width): reached through
     /// `bv`/`ub` conversions by this BitVec emitter.
     pub native: HashMap<usize, u32>,
+    /// Top unpacked arrays stored as native `Vec` fields: this emitter cannot reach them.
+    pub native_arr: std::collections::BTreeSet<usize>,
     /// DPI imports the emitted code calls (wrappers `dpiw<i>` are generated for them).
     pub imports: std::collections::BTreeSet<usize>,
 }
@@ -59,6 +61,7 @@ impl<'a> Cx<'a> {
             statics: std::collections::BTreeSet::new(),
             dirty: std::collections::BTreeSet::new(),
             native: HashMap::new(),
+            native_arr: std::collections::BTreeSet::new(),
             imports: std::collections::BTreeSet::new(),
         }
     }
@@ -283,6 +286,9 @@ impl<'a, 'b> Em<'a, 'b> {
         let types = self.types();
         Ok(match p {
             Place::Var(v) => {
+                if self.cx.native_arr.contains(&v.index()) {
+                    return unsup("event kernel access to a native unpacked array");
+                }
                 let def = self.def_vars();
                 let var = &def[v.index()];
                 let bits = types.bits_info(var.ty).is_some();

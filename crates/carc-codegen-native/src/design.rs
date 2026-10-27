@@ -188,6 +188,7 @@ fn emit_with(
     if let Some(p) = &plan {
         cx.dirty = p.inputs.clone();
         cx.native = p.nat.clone();
+        cx.native_arr = p.nat_arr.keys().copied().collect();
     }
     let native = |i: usize| plan.as_ref().is_some_and(|p| p.nat.contains_key(&i));
     let ty = &design.types;

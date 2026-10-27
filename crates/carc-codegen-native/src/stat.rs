@@ -19,7 +19,7 @@
 //! owns it. Input changes by the dynamic part are applied when it drains (see the kernel hook),
 //! so a pulse shorter than one time step is not seen by the static part, as in Verilator.
 
-use crate::fast::{ChildMap, FMode, Fast, Funcs, has_sys, nat_width, tbits, ty};
+use crate::fast::{ChildMap, FMode, Fast, Funcs, has_sys, nat_array, nat_width, tbits, ty};
 use crate::ty::{Res, unsup};
 use carc_analyze::units::UnitOrigin;
 use carc_ir::{Design, Edge, HierRoot, Idx, InstId, Op, Place, PortBinding};
@@ -38,6 +38,9 @@ pub(crate) struct Plan {
     pub deps: BTreeMap<usize, Vec<usize>>,
     /// Native variables of the top Definition: index to width.
     pub nat: HashMap<usize, u32>,
+    /// Unpacked arrays of the top Definition stored as native `Vec` fields (index to element
+    /// width): only fast-emitted dynamic code may touch them.
+    pub nat_arr: HashMap<usize, u32>,
     /// Top variables the static part reads: a dynamic write sets `static_dirty`.
     pub inputs: BTreeSet<usize>,
     /// Processes of the top Definition run by the static part (not spawned as threads).
@@ -806,11 +809,32 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool, keep_empty: bool) -> Res<Opti
         let _ = writeln!(tfields, "    pub tp{ti}: {tt},");
     }
     let mut nat_top: HashMap<usize, u32> = HashMap::new();
+    let mut nat_arr: HashMap<usize, u32> = HashMap::new();
     for &di in &defs_seen {
         let def = carc_ir::DefId::new(di);
         let mut fields = String::new();
         let mut inits = String::new();
-        for (vid, _) in d.defs[def].vars.iter_enumerated() {
+        for (vid, var) in d.defs[def].vars.iter_enumerated() {
+            if let Some(a) = nat_array(d, def, vid) {
+                let i = vid.index();
+                if var.init.is_some() {
+                    return unsup("initialised unpacked array in the static path");
+                }
+                let _ = writeln!(fields, "    pub v{i}: Vec<{}>,", ty(a.ew));
+                let _ = writeln!(inits, "            v{i}: vec![0; {}],", a.len);
+                if nba_vars.get(&di).is_some_and(|s| s.contains(&i)) {
+                    let t = ty(a.ew);
+                    let _ = writeln!(fields, "    pub q{i}: Vec<(usize, {t}, {t})>,");
+                    let _ = writeln!(inits, "            q{i}: Vec::new(),");
+                }
+                if def == top_def {
+                    nat_arr.insert(i, a.ew);
+                    if watch.contains(&i) {
+                        return unsup("unpacked array moved by dynamic code and read by comb");
+                    }
+                }
+                continue;
+            }
             if let Some(w) = nat_width(d, def, vid) {
                 let i = vid.index();
                 let _ = writeln!(fields, "    pub v{i}: {},", ty(w));
@@ -921,7 +945,7 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool, keep_empty: bool) -> Res<Opti
                         if let Some((_, wr)) = fn_io.get(&(i.def.index(), u.unit.index())) {
                             for (pre, v, _, _, _) in wr {
                                 let full = format!("{}{}", i.path, &pre[1..]);
-                                let e = format!("{full}.v{v}");
+                                let e = format!("{full}.v{v}.clone()");
                                 if !snap.contains(&e) {
                                     snap.push(e);
                                 }
@@ -1175,12 +1199,19 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool, keep_empty: bool) -> Res<Opti
             ucalls.push(call(u));
             let i = &insts[&u.inst];
             if let Some((_, wr)) = fn_io.get(&(i.def.index(), u.unit.index())) {
-                for (pre, v, _, nba, partial) in wr {
+                for (pre, v, owner, nba, partial) in wr {
                     if *nba {
                         let full = format!("{}{}", i.path, &pre[1..]);
                         let key = format!("{full}.{v}");
                         if shadow_seen.insert(key.clone()) {
-                            let _ = writeln!(gcommit, "            {full}.v{v} = {full}.n{v};");
+                            if nat_array(d, *owner, carc_ir::VarId::new(*v)).is_some() {
+                                let _ = writeln!(
+                                    gcommit,
+                                    "            for (p, x, m) in {full}.q{v}.drain(..) {{ let e = &mut {full}.v{v}[p]; *e = (*e & !m) | (x & m); }}"
+                                );
+                            } else {
+                                let _ = writeln!(gcommit, "            {full}.v{v} = {full}.n{v};");
+                            }
                         }
                         // A shadow needs the old value only when some store leaves bits or
                         // paths unwritten.
@@ -1369,6 +1400,7 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool, keep_empty: bool) -> Res<Opti
         def_code,
         deps,
         nat: nat_top,
+        nat_arr,
         inputs,
         skip,
         top_def: tdi,

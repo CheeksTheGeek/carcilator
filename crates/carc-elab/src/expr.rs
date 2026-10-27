@@ -11,7 +11,7 @@ use crate::defs::DefInfo;
 use crate::loc::Locs;
 use crate::types::{Mode, const_of, lower_type, resolve_unknown, svint_bits, zero_const};
 use carc_ir::{
-    Arg, BinOp, BlockId, BodyBuilder, Callee, Const, Idx, InsideItem, LocalId, Op, Place,
+    Arg, BinOp, BlockId, BodyBuilder, Callee, Const, ConstBits, Idx, InsideItem, LocalId, Op, Place,
     RealBinOp, RealUnOp, SliceDir, SrcLoc, StrOp, TypeId, UnOp, ValueId, VarId, WriteKind,
 };
 use std::collections::{HashMap, HashSet};
@@ -1410,8 +1410,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         if let Some(cv) = e.constant_value()
             && !calls_stateful(e)
             && !formats_enum(e)
+            && !folds_unsized_unknown(e)
             && let Some(mut c) = const_of(&cv, &t)
         {
+            if let Const::Bits(b) = &mut c {
+                extend_unsized_unknown(e, b);
+            }
             // slang scales `5ns` to its own context unit, 1ns when the body declares none;
             // Verilator's default is 1ps (V3Options.h:110), the unit the definition carries.
             if let (EK::TimeLiteral, Const::Real(r), Some(sc)) =
@@ -2808,4 +2812,57 @@ fn strip_comments(src: &str) -> String {
         }
     }
     out
+}
+
+/// The unsized based literal (`'hx`, `'dZ`) under `e`'s conversions, when its most significant
+/// bit is X or Z. LRM 5.7.1 extends such a literal with that bit to the width of its context;
+/// slang zero-extends it, which no comparison of constants may see.
+fn unsized_unknown_literal<'d>(e: Expression<'d>) -> Option<(Expression<'d>, u32, (bool, bool))> {
+    let mut x = e;
+    while x.kind() == EK::Conversion {
+        x = x.conversion_operand()?;
+    }
+    if x.kind() != EK::IntegerLiteral || x.is_declared_unsized() != Some(true) {
+        return None;
+    }
+    let c = svint_bits(x.integer_literal_value()?.as_integer()?);
+    let top = c.width.checked_sub(1)?;
+    let (v, u) = (
+        (c.value[(top / 64) as usize] >> (top % 64)) & 1 != 0,
+        (c.unknown[(top / 64) as usize] >> (top % 64)) & 1 != 0,
+    );
+    u.then_some((x, c.width, (v, u)))
+}
+
+/// Apply `unsized_unknown_literal` to the already converted constant `b` of `e`.
+fn extend_unsized_unknown(e: Expression<'_>, b: &mut ConstBits) {
+    let Some((_, lw, (v, _))) = unsized_unknown_literal(e) else {
+        return;
+    };
+    if e.kind() != EK::Conversion {
+        return;
+    }
+    for i in lw..b.width {
+        let (w, m) = ((i / 64) as usize, 1u64 << (i % 64));
+        b.unknown[w] |= m;
+        if v {
+            b.value[w] |= m;
+        } else {
+            b.value[w] &= !m;
+        }
+    }
+}
+
+/// A comparison of constants with such a literal operand: slang folded it with the zero
+/// extension, so lower it instead.
+fn folds_unsized_unknown(e: Expression<'_>) -> bool {
+    e.kind() == EK::BinaryOp
+        && matches!(
+            e.binary_op(),
+            Some(BinaryOp::CaseEquality | BinaryOp::CaseInequality)
+        )
+        && [e.left(), e.right()]
+            .into_iter()
+            .flatten()
+            .any(|o| unsized_unknown_literal(o).is_some())
 }

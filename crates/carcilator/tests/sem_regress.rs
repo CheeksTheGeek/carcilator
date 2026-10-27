@@ -77,3 +77,8 @@ fn out_of_range_middle_dimension_read_selects_element_zero() {
 fn plusargs_calls_return_int() {
     check("plusargs_int.sv");
 }
+
+#[test]
+fn unsized_unknown_literal_extends_with_its_top_bit() {
+    check("unsized_xz_ext.sv");
+}

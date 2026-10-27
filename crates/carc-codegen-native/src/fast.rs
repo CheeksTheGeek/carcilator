@@ -1538,6 +1538,23 @@ impl<'a> Fast<'a> {
                 self.set(vid, &conv("u64::from(k.ctx.random_i())", 64, w));
             }
             SysFn::Ignored(_) => {}
+            SysFn::Fflush | SysFn::Fclose => {
+                // No operand: every open stream (`$fflush;`).
+                let m = if matches!(f, SysFn::Fclose) {
+                    "fclose"
+                } else {
+                    "fflush"
+                };
+                match vals.first() {
+                    Some(fd) => {
+                        let _ = writeln!(self.out, "{cx}.{m}({} as u32);", Self::vn(*fd));
+                    }
+                    None if m == "fflush" => {
+                        let _ = writeln!(self.out, "{cx}.fflush_all();");
+                    }
+                    None => return unsup("$fclose without a descriptor"),
+                }
+            }
             other => return unsup(format!("system task {other:?} in a native process")),
         }
         Ok(())

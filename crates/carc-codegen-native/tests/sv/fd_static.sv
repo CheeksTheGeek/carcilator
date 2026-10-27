@@ -8,6 +8,8 @@ module fd_static;
     cnt <= cnt + 3;
     $fwrite(fd, "w%0d ", cnt);
     $fdisplay(fd, "d=%h", cnt);
+    $fflush;
+    $fflush(fd);
     if (cnt > 30) $finish;
   end
 endmodule

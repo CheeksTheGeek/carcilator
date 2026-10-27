@@ -652,7 +652,7 @@ fn passthrough_flags() {
 #[test]
 fn port_later_options_are_accepted() {
     let o = parse(
-        "--trace-fst --trace-depth 3 --coverage --coverage-line --hierarchical --protect-ids \
+        "--trace-fst --trace-depth 3 --coverage --coverage-line --hierarchical \
          --json-only --public --public-flat-rw -MMD -MP --x-initial-edge \
          --debug --debugi 5 --dump-tree --dumpi-graph 3 --stats --vpi -debugi-V3Width 3 \
          --gdb --rr --valgrind +librescan +notimingchecks -FI inc.vh t.v",
@@ -770,4 +770,29 @@ fn notify_trace_and_savable() {
     assert!(e.ends_with("Exiting due to 2 error(s)"), "{e}");
     parse("--lint-only --no-timing --savable a.v");
     parse("--cc --savable a.v");
+}
+
+#[test]
+fn protect_ids_with_public_is_unsupported() {
+    // V3Options.cpp:1017-1034: the error, then one INSECURE warning per exposing option.
+    let e = Options::parse(&[
+        "--protect-ids".into(),
+        "--trace".into(),
+        "--public".into(),
+        "--vpi".into(),
+        "t.v".into(),
+    ])
+    .unwrap_err();
+    assert!(
+        e.starts_with("%Error-UNSUPPORTED: Unsupported: Using --protect-ids with --public"),
+        "{e}"
+    );
+    assert!(
+        e.contains("with --trace may expose") && e.contains("with --vpi may expose"),
+        "{e}"
+    );
+    assert!(e.ends_with("Exiting due to 1 error(s)"), "{e}");
+    // -Wno-UNOPTPUBLIC given earlier silences that warning.
+    let o = parse("-Wno-UNOPTPUBLIC --public t.v");
+    assert!(o.warnings.is_empty(), "{:?}", o.warnings);
 }

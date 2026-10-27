@@ -711,6 +711,9 @@ impl Options {
 
     /// `FileLine::v3warn` for a code that is not disabled by default.
     fn warn(&mut self, code: &str, msg: &str) {
+        if self.warn_off.iter().any(|c| c == code) {
+            return;
+        }
         self.warnings.push(format!("%Warning-{code}: {msg}"));
     }
 
@@ -829,6 +832,51 @@ impl Options {
         ];
         if formats.iter().filter(|&&f| f).count() > 1 {
             self.error("Only one of --trace-fst, --trace-saif or --trace--vcd may be used");
+        }
+        // V3Options.cpp:1017-1034: `--protect-ids` renames what `--public`, `--trace` and `--vpi`
+        // expose. Printed in order here (the error and the warnings share one stream).
+        if self.flag("protect-ids") {
+            let off = |c: &str| self.warn_off.iter().any(|x| x == c);
+            let pad = " ".repeat(20);
+            let mut out: Vec<String> = Vec::new();
+            let mut n_err = 0;
+            if self.flag("public") && !off("UNSUPPORTED") {
+                out.push(format!(
+                    "%Error-UNSUPPORTED: Unsupported: Using --protect-ids with --public\n{pad}... Suggest remove --public.\n{pad}... For error description see https://verilator.org/warn/UNSUPPORTED?v=latest"
+                ));
+                n_err += 1;
+            }
+            let mut first = true;
+            for (on, opt) in [
+                (
+                    self.trace
+                        || self.trace_enabled_fst
+                        || self.trace_enabled_vcd
+                        || self.trace_enabled_saif,
+                    "--trace",
+                ),
+                (self.flag("vpi"), "--vpi"),
+            ] {
+                if on && !off("INSECURE") {
+                    let pad = " ".repeat(19);
+                    let mut m = format!(
+                        "%Warning-INSECURE: Using --protect-ids with {opt} may expose private design details\n{pad}... Suggest remove {opt}."
+                    );
+                    if first {
+                        m.push_str(&format!(
+                            "\n{pad}... For warning description see https://verilator.org/warn/INSECURE?v=latest\n{pad}... Use \"/* verilator lint_off INSECURE */\" and lint_on around source to disable this message."
+                        ));
+                        first = false;
+                    }
+                    out.push(m);
+                }
+            }
+            if n_err == 0 {
+                self.warnings.extend(out);
+            } else {
+                self.diag.extend(out);
+                self.error_count += n_err;
+            }
         }
         // V3Options.cpp:1072-1077. `--lint-only` and `--json-only` default `--timing` on
         // (V3Options.cpp:1043), which counts as set for this check.

@@ -778,6 +778,25 @@ impl<'a> Fast<'a> {
 
     /// Statement storing `val` (an expression of width `vw`) into the place.
     fn store(&mut self, p: &Place, val: &str, vw: u32, nba: bool) -> Res<String> {
+        if let Place::Concat(ps) = p {
+            // `{a, b} = v`: the first part takes the most significant bits.
+            let mut ws = Vec::new();
+            for q in ps {
+                ws.push(self.resolve(q)?.w);
+            }
+            let tot: u32 = ws.iter().sum();
+            if tot == 0 || tot > 128 || ws.contains(&0) {
+                return unsup("lvalue concatenation of unsupported width");
+            }
+            let mut sh = tot;
+            let mut out = String::new();
+            for (q, w) in ps.iter().zip(&ws) {
+                sh -= w;
+                let part = format!("((({val}) as u128) >> {sh}) as {}", ty(*w));
+                out.push_str(&self.store(q, &masked(&part, *w), *w, nba)?);
+            }
+            return Ok(out);
+        }
         let l = self.resolve(p)?;
         if matches!(l.root, Root::Const(_)) {
             return unsup("write to a parameter");

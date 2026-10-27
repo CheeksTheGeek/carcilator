@@ -151,6 +151,16 @@ fn file_display_runs_static() {
     assert!(got.1.contains("w3 d=03"), "{}", got.1);
 }
 
+#[test]
+fn lvalue_concat_runs_static() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/concat_lvalue.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "concat_lvalue");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(last_static_units() > 0, "static path not taken");
+}
+
 struct Rng(u64);
 impl Rng {
     fn next(&mut self) -> u64 {

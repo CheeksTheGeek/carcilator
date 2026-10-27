@@ -493,9 +493,29 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
         if !ifields.is_empty() {
             let _ = writeln!(fields, "    pub i{i}: WI{i},");
             let _ = writeln!(inits, "            i{i}: WI{i}::new(),");
+            let entries: Vec<(String, String)> = iinits
+                .lines()
+                .filter_map(|l| l.trim().split_once(": "))
+                .map(|(n, e)| (n.to_string(), e.trim_end_matches(',').to_string()))
+                .collect();
+            let new_body = if entries.len() > lay.max_ops.max(1) {
+                // too many fields for one literal: write them in place, chunk by chunk
+                let (fns, calls) = crate::design::init_chunks(
+                    &format!("WI{i}"),
+                    &format!("wi{i}_init"),
+                    &entries,
+                    lay.max_ops,
+                );
+                inst_structs.push_str(&fns);
+                format!(
+                    "let mut m = std::mem::MaybeUninit::<WI{i}>::uninit();\n        let p = m.as_mut_ptr();\n        unsafe {{\n{calls}            m.assume_init()\n        }}"
+                )
+            } else {
+                format!("WI{i} {{\n{iinits}        }}")
+            };
             let _ = write!(
                 inst_structs,
-                "pub struct WI{i} {{\n{ifields}}}\n\nimpl WI{i} {{\n    #[inline(never)]\n    pub fn new() -> Self {{\n        WI{i} {{\n{iinits}        }}\n    }}\n}}\n\n"
+                "pub struct WI{i} {{\n{ifields}}}\n\nimpl WI{i} {{\n    #[inline(never)]\n    pub fn new() -> Self {{\n        {new_body}\n    }}\n}}\n\n"
             );
         }
     }

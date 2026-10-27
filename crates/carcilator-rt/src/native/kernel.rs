@@ -288,6 +288,8 @@ pub struct Kernel<W> {
     pub static_eval: Option<fn(&mut W, &mut Kernel<W>)>,
     /// Set by dynamic code when it writes something the static part reads.
     pub static_dirty: bool,
+    /// Coroutine threads (forks and waiting tasks), see `coro.rs`.
+    pub(crate) co: super::coro::Coro,
 }
 
 impl<W> Kernel<W> {
@@ -315,6 +317,7 @@ impl<W> Kernel<W> {
             time0: Vec::new(),
             static_eval: None,
             static_dirty: false,
+            co: super::coro::Coro::default(),
         }
     }
 

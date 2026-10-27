@@ -6,6 +6,7 @@
 //! `carc-codegen-native/tests/bitvec_diff.rs` keeps the two equal.
 
 pub mod bitvec;
+pub mod coro;
 pub mod display;
 pub mod dynv;
 pub mod fileio;

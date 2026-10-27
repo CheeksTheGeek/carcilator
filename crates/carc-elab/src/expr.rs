@@ -1411,7 +1411,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return (ty, Const::Bits(b));
         }
         let has_z = b.value.iter().zip(&b.unknown).any(|(v, u)| v & u != 0);
-        self.cx.saw_z |= has_z;
+        // a wildcard (`?` in casez/casex/`==?`) is not a tri-state driver
+        self.cx.saw_z |= has_z && !wild;
         if wild || (has_z && self.cx.mode.nets4) {
             // Wildcards keep their X/Z; in a tri-state design a Z literal must reach the net
             // resolution as Z (it is cast to two-state where it meets two-state operands).

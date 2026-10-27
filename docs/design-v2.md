@@ -173,6 +173,48 @@ one function per process, so very large designs (XuanTie-E902: 742k lines, VeeR-
 t_clang_constructor_limit) pass the generator but rustc needs 25 GB to 150 GB; splitting generated
 functions into smaller crates/units is the next step for those.
 
+#### Static hierarchy by inlining (lane v2-static-hier)
+
+The per-Definition static plan (`carc-codegen-native` `stat::plan`) refuses three things in a
+hierarchy: aliased ports (`PortBinding::Alias`), a dynamic unit of a child instance (an `initial`,
+`final`, `$display`-ing or timed process) and `%m` below the top. When it does, `emit()` now calls
+`carc_schedule::flatten::flatten`, which merges every instance into the top Definition and returns
+a single-instance design; that design then takes the ordinary static path (the single-instance
+walk already allows dynamic units at the top). When the flat design gets no static unit, the
+hierarchy goes to the event-kernel hierarchy emitter (`hier.rs`); the flat kernel design is used only
+when `hier.rs` rejects the hierarchy and the flat source is small.
+
+* Aliased ports become one flat variable (union-find over (instance, variable); same type, at most
+  one initialiser, the topmost instance's variable represents). Top variables keep their `VarId`s.
+* Every other instance's variables, processes, functions and bodies are cloned once per instance
+  with hierarchical places resolved to flat variables; `Connect` bodies become continuous-assign
+  processes. Named-block scope ids are offset per instance.
+* `%m` in a hoisted `$display`/`$sformatf`/severity text becomes `%m.<path below the top>`.
+* Unsupported (original error kept): program instances, `context` DPI imports, exports outside the
+  top, differing time units or value domains, unresolved hierarchical references, aliases of
+  different types or with two initialisers.
+
+* Copy-only connections (`child.port = parent.var`, whole variable, equal type, the target has no
+  other writer and no initialiser) are folded into one shared variable before allocation
+  (`Flat.merged_copies`), as V3Inline relinks pins.
+* A flat design that is not static is kept only as the fallback of `hier.rs`, and only when its
+  source is small (`FLAT_KERNEL_MAX_SRC`, 4 MiB). A big flat kernel design is one Definition = one crate = serial
+  rustc (XuanTie-E902 never finished one), which is worse than `hier.rs`'s grouped crates.
+* Related changes that the RTLMeter designs needed:
+  * `carc-elab`: a casez/casex `?` wildcard no longer sets `saw_z` (it forced every net four-state).
+  * `carc-schedule`: two edges of one clock (`posedge`/`negedge`) cannot race each other.
+  * `stat.rs`: a level-sensitive process (`always @(a or b)`) runs on the static path, gated on its
+    event terms (first evaluation, then on change). Verilator 5.032 on the fixture prints
+    `40 109 39`, equal to the interpreter (`__VactDidInit`/`__Vtrigprevexpr` in the trigger code).
+
+Not done: unpacked arrays (memories) and `string` values in the static path (`nat_width` accepts
+two-state packed variables of 1..=128 bits only), and four-state/tri-state designs. Servant,
+Example:kind and VeeR therefore run the flat or grouped kernel path.
+
+Verilator: `V3Inline.cpp:16-26, 41-42, 691-738` (`InlineMarkVisitor`, `INLINE_MODS_SMALLER`) and
+`InlineRelinkVisitor` (pins become the parent's variables). Departure: Verilator decides per
+module with a size heuristic; Carcilator inlines the whole design, and only as a fallback.
+
 ### 3.4 Multithreading
 
 - Partitions come from the CIR dataflow and state graph. Verilator-style mtask contraction with a cost

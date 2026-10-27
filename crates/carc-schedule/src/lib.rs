@@ -103,7 +103,9 @@
 //!   conflict.
 //! * **C blocking race**: a clocked unit's blocking write to bits that any other unit reads or
 //!   writes makes both units dynamic (the order between them is the event order). Stimulus-like
-//!   code (delays/waits only, no reactive logic) is exempt by precondition 1.
+//!   code (delays/waits only, no reactive logic) is exempt by precondition 1, and so is a unit that
+//!   waits on the opposite edge of the same bits (a posedge and a negedge body never run in one
+//!   time step) and a `final` body (it runs once, after the last step).
 //!   The same exemption covers `ProceduralShared`/`SingleWriterVsInitial` conflicts: exactly one
 //!   non-suspending `initial` body or stimulus-like unit plus exactly one clocked body writing a
 //!   variable is not a conflict (the initial body runs once before any edge, stimulus writes
@@ -124,7 +126,8 @@
 //!   static unit runs when the active region has drained, the event-driven order is subscription
 //!   order. Writes by stimulus-like code are exempt (precondition 1).
 //! * **Ordered effects**: a side-effecting clocked unit is static only if it is the only
-//!   side-effecting unit in the design (apart from non-suspending `initial`/`final`).
+//!   side-effecting unit in the design (apart from non-suspending `initial`/`final` and units on
+//!   the opposite edge of the same clock bits).
 //!
 //! # Known residual unsoundness
 //!
@@ -136,6 +139,7 @@
 #![forbid(unsafe_code)]
 
 mod build;
+pub mod flatten;
 mod model;
 pub use model::*;
 

@@ -31,7 +31,7 @@ fn elaborate_src(name: &str, src: &str) -> carc_ir::Design {
 fn same(name: &str, src: &str) {
     let d = elaborate_src(name, src);
     let want = interp(&d);
-    let got = run_generated(&d, name);
+    let got = run_generated_hier(&d, name);
     assert_eq!(want, got, "{name}: native differs from the interpreter");
     assert_eq!(
         last_static_units(),
@@ -242,8 +242,15 @@ fn module_text(
                 let c = expr(r, &sigs, 1, 1);
                 let _ = writeln!(body, "  always @(posedge clk) if ({c}) r{i} <= {e};");
             }
+            // A blocking write of a register that other processes read at the same edge is a race
+            // (Verilator and the interpreter order it differently), so the blocking assignment is
+            // to a local.
             1 => {
-                let _ = writeln!(body, "  always @(posedge clk) r{i} = {e};");
+                let _ = writeln!(
+                    body,
+                    "  always @(posedge clk) begin automatic logic [{}:0] t; t = {e}; r{i} <= t; end",
+                    rw - 1
+                );
             }
             _ => {
                 let _ = writeln!(body, "  always @(posedge clk) r{i} <= {e};");
@@ -307,6 +314,11 @@ fn random_hierarchies_native_equals_interp() {
         if last_static_units() == 0 {
             on_kernel += 1;
         }
+        let got = run_generated_hier(&d, &format!("rh{seed}"));
+        assert_eq!(
+            want, got,
+            "seed {seed}: native (no inlining) differs from the interpreter"
+        );
     }
     eprintln!("{n} random hierarchies checked, {on_kernel} on the event-kernel path");
 }

@@ -43,6 +43,37 @@ pub(crate) fn nat_width(d: &Design, def: DefId, v: VarId) -> Option<u32> {
     (!i.four_state && (1..=128).contains(&i.width)).then_some(i.width)
 }
 
+/// A fixed-size unpacked array of two-state packed elements of at most 128 bits, stored as a
+/// native `Vec` field in position order (position 0 is the `left` element of the outermost
+/// dimension, the innermost dimension varies fastest).
+pub(crate) struct ArrInfo {
+    /// Element width.
+    pub ew: u32,
+    /// Total number of elements.
+    pub len: usize,
+}
+
+/// Largest number of elements of a native array.
+const MAX_ARR: usize = 1 << 26;
+
+pub(crate) fn nat_array(d: &Design, def: DefId, v: VarId) -> Option<ArrInfo> {
+    let var = &d.defs[def].vars[v];
+    if matches!(var.kind, VarKind::Param { .. }) {
+        return None;
+    }
+    let mut t = var.ty;
+    let mut len = 1usize;
+    let mut any = false;
+    while let Type::Unpacked { elem, range } = d.types.get(t) {
+        len = len.checked_mul(range.len() as usize)?;
+        t = *elem;
+        any = true;
+    }
+    let i = d.types.bits_info(t)?;
+    (any && len <= MAX_ARR && !i.four_state && (1..=128).contains(&i.width))
+        .then_some(ArrInfo { ew: i.width, len })
+}
+
 /// Value of a bit-typed parameter.
 pub(crate) fn param_value(d: &Design, def: DefId, v: VarId) -> Option<u128> {
     let var = &d.defs[def].vars[v];
@@ -146,10 +177,14 @@ enum Root {
     Local(String),
     /// A parameter.
     Const(u128),
+    /// An unpacked array variable `<prefix>.v<var>` (a `Vec`) and the linear position selected so
+    /// far. While the location's type is still unpacked the whole (sub)array is meant; once it
+    /// is an element type, `root_w` is the element width and the position is the element.
+    Arr(String, usize, DefId, Off),
 }
 
 /// A bit offset.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 enum Off {
     Const(i64),
     /// Statically out of range.
@@ -293,11 +328,19 @@ pub(crate) struct Fast<'a> {
     sys: Option<(u64, i32, Option<String>)>,
     /// Where the functions called by this body are generated (`None`: calls are refused).
     funcs: Option<Funcs>,
+    /// String constants by value (file names of `$readmem`).
+    strs: HashMap<ValueId, String>,
     /// This body is a called function: it may not write non-blockingly.
     fsig: Option<FuncSig>,
 }
 
 use carc_analyze::footprint::static_locals_fresh;
+
+/// Is the value a constant vector wider than any native type (a string literal)?
+fn is_wide_const(d: &Design, vd: &ValueDef) -> bool {
+    matches!(vd.op, Op::Const(Const::Bits(_)))
+        && d.types.bits_info(vd.ty).is_some_and(|i| i.width > 128)
+}
 
 /// Does the body call a system task or function?
 pub(crate) fn has_sys(body: &Body) -> bool {
@@ -347,6 +390,7 @@ impl<'a> Fast<'a> {
             lazy: HashMap::new(),
             sys: None,
             funcs: None,
+            strs: HashMap::new(),
             fsig: None,
         }
     }
@@ -517,6 +561,24 @@ impl<'a> Fast<'a> {
                         l.pty = Pty::Raw;
                     }
                     Pty::T(t) => match types.get(t) {
+                        Type::Unpacked { elem, range } => {
+                            let Root::Arr(pre, v, o, lin) = l.root else {
+                                return unsup("index into an unpacked non-array");
+                            };
+                            let lin = lin_off(lin, i64::from(range.len()), upos(idx, range));
+                            match types.get(*elem) {
+                                Type::Unpacked { .. } => {
+                                    l.w = 0;
+                                }
+                                _ => {
+                                    let ew = types.bits_info(*elem).map_or(1, |i| i.width);
+                                    l.root_w = ew;
+                                    l.w = ew;
+                                }
+                            }
+                            l.root = Root::Arr(pre, v, o, lin);
+                            l.pty = Pty::T(*elem);
+                        }
                         Type::Bits {
                             view: Some(PackedView::Array { range, elem }),
                             ..
@@ -583,6 +645,15 @@ impl<'a> Fast<'a> {
                 root_w: w,
                 off: Off::Const(0),
                 w,
+                pty: Pty::T(var.ty),
+            });
+        }
+        if nat_array(self.d, def, v).is_some() {
+            return Ok(Loc {
+                root: Root::Arr(st.to_string(), v.index(), def, Off::Const(0)),
+                root_w: 0,
+                off: Off::Const(0),
+                w: 0,
                 pty: Pty::T(var.ty),
             });
         }
@@ -667,12 +738,28 @@ impl<'a> Fast<'a> {
             }
             Root::Local(n) => n.clone(),
             Root::Const(c) => lit(*c, 128),
+            Root::Arr(p, v, _, off) => match off {
+                Off::Never => "0".to_string(),
+                Off::Const(i) => format!("{p}.v{v}[{i}]"),
+                Off::Dyn(e) => {
+                    format!("(match {e} {{ Some(p) => {p}.v{v}[p as usize], None => 0 }})")
+                }
+            },
         }
+    }
+
+    /// Is the location a whole (sub)array rather than an element or bits of one?
+    fn whole_array(&self, l: &Loc) -> bool {
+        matches!(l.root, Root::Arr(..))
+            && matches!(l.pty, Pty::T(t) if matches!(self.d.types.get(t), Type::Unpacked { .. }))
     }
 
     fn read_place(&mut self, p: &Place, vw: u32) -> Res<String> {
         let l = self.resolve(p)?;
-        if let Root::Field(pre, v, o) = &l.root {
+        if self.whole_array(&l) {
+            return unsup("whole unpacked array read");
+        }
+        if let Root::Field(pre, v, o) | Root::Arr(pre, v, o, _) = &l.root {
             self.rd.push((pre.clone(), *v, *o));
         }
         let base = match &l.root {
@@ -691,6 +778,25 @@ impl<'a> Fast<'a> {
 
     /// Statement storing `val` (an expression of width `vw`) into the place.
     fn store(&mut self, p: &Place, val: &str, vw: u32, nba: bool) -> Res<String> {
+        if let Place::Concat(ps) = p {
+            // `{a, b} = v`: the first part takes the most significant bits.
+            let mut ws = Vec::new();
+            for q in ps {
+                ws.push(self.resolve(q)?.w);
+            }
+            let tot: u32 = ws.iter().sum();
+            if tot == 0 || tot > 128 || ws.contains(&0) {
+                return unsup("lvalue concatenation of unsupported width");
+            }
+            let mut sh = tot;
+            let mut out = String::new();
+            for (q, w) in ps.iter().zip(&ws) {
+                sh -= w;
+                let part = format!("((({val}) as u128) >> {sh}) as {}", ty(*w));
+                out.push_str(&self.store(q, &masked(&part, *w), *w, nba)?);
+            }
+            return Ok(out);
+        }
         let l = self.resolve(p)?;
         if matches!(l.root, Root::Const(_)) {
             return unsup("write to a parameter");
@@ -700,6 +806,12 @@ impl<'a> Fast<'a> {
         }
         if nba && self.fsig.is_some() {
             return unsup("non-blocking write in a called function");
+        }
+        if self.whole_array(&l) {
+            return unsup("whole unpacked array write");
+        }
+        if let Root::Arr(pre, v, o, lin) = &l.root {
+            return self.store_arr((pre, *v, *o, lin), &l, val, vw, nba);
         }
         let is_direct = nba
             && matches!(&l.root, Root::Field(pre, v, _)
@@ -736,28 +848,59 @@ impl<'a> Fast<'a> {
         }
         let sunk =
             matches!(&l.root, Root::Field(pre, v, _) if self.sunk.contains(&(pre.clone(), *v)));
-        let stmt = match &l.off {
-            Off::Never => String::new(),
-            Off::Const(_) if sunk => format!("let {x} = {nv};\n"),
-            Off::Const(o) if *o == 0 && l.w == rw => format!("{x} = {nv};\n"),
-            Off::Const(o) if *o >= 0 && (*o as u64) + u64::from(l.w) <= u64::from(rw) => {
-                let m = mask_u128(!0, l.w) << o;
-                format!(
-                    "{x} = ({x} & !{}) | (({nv} as {}) << {o});\n",
-                    lit(m, rw),
-                    ty(rw)
-                )
+        let stmt = bits_stmt(&x, &l.off, l.w, rw, &nv, sunk);
+        Ok(format!("{stmt}{after}"))
+    }
+
+    /// Store into an element (or bits of an element) of an unpacked array. A non-blocking store
+    /// is queued as (position, value, mask) in `<prefix>.q<var>` and applied by the commit pass;
+    /// a position out of range drops the write.
+    fn store_arr(
+        &mut self,
+        (pre, v, o, lin): (&str, usize, DefId, &Off),
+        l: &Loc,
+        val: &str,
+        vw: u32,
+        nba: bool,
+    ) -> Res<String> {
+        self.wr.push((pre.to_string(), v, o, nba, false));
+        let mut after = String::new();
+        if let Some(cfg) = &self.proc {
+            if nba || pre != self.st {
+                return unsup("non-blocking or child-instance write by a dynamic process");
             }
-            Off::Const(o) => format!(
-                "{x} = setb({x} as u128, {rw}, {o}, {}, {nv} as u128) as {};\n",
-                l.w,
-                ty(rw)
-            ),
-            Off::Dyn(e) => format!(
-                "if let Some(lb) = {e} {{ {x} = setb({x} as u128, {rw}, lb, {}, {nv} as u128) as {}; }}\n",
-                l.w,
-                ty(rw)
-            ),
+            if cfg.dirty.contains(&v) {
+                after.push_str("k.static_dirty = true;\n");
+            }
+        }
+        let (rw, nv) = (l.root_w, conv(val, vw, l.w));
+        let stmt = if nba {
+            let (mask, nv) = match &l.off {
+                Off::Const(0) if l.w == rw => (mask_u128(!0, rw), nv),
+                Off::Const(c) if *c >= 0 && (*c as u64) + u64::from(l.w) <= u64::from(rw) => (
+                    mask_u128(!0, l.w) << c,
+                    format!("(({nv} as {}) << {c})", ty(rw)),
+                ),
+                Off::Never => (0, nv),
+                _ => return unsup("non-blocking write to a dynamic part of an array element"),
+            };
+            let ent = |p: &str| format!("{pre}.q{v}.push(({p}, {nv}, {}));\n", lit(mask, rw));
+            match lin {
+                Off::Never => String::new(),
+                Off::Const(p) => ent(&format!("{p}usize")),
+                Off::Dyn(e) => format!("if let Some(p) = {e} {{ {} }}\n", ent("p as usize")),
+            }
+        } else {
+            match lin {
+                Off::Never => String::new(),
+                Off::Const(p) => {
+                    bits_stmt(&format!("{pre}.v{v}[{p}]"), &l.off, l.w, rw, &nv, false)
+                }
+                Off::Dyn(e) => format!(
+                    "if let Some(p) = {e} {{ let ex = &mut {pre}.v{v}[p as usize];\n{} }}\n",
+                    bits_stmt("(*ex)", &l.off, l.w, rw, &nv, false)
+                ),
+            }
         };
         Ok(format!("{stmt}{after}"))
     }
@@ -778,6 +921,17 @@ impl<'a> Fast<'a> {
 
     fn emit_op(&mut self, vid: ValueId, vd: &ValueDef) -> Res<()> {
         match &vd.op {
+            Op::Const(Const::Bits(b)) if is_wide_const(self.d, vd) => {
+                // A string literal as a wide vector: its characters, first character highest.
+                let n = b.width as usize / 8;
+                let bytes: Vec<u8> = (0..n)
+                    .rev()
+                    .map(|i| (b.value.get(i / 8).copied().unwrap_or(0) >> (8 * (i % 8))) as u8)
+                    .skip_while(|c| *c == 0)
+                    .collect();
+                self.strs
+                    .insert(vid, String::from_utf8_lossy(&bytes).into_owned());
+            }
             Op::Const(Const::Bits(b))
                 if self
                     .d
@@ -806,6 +960,9 @@ impl<'a> Fast<'a> {
                 let c = mask_u128(const_u128(&b.value), w);
                 self.consts.insert(vid, (c, w));
                 self.set(vid, &lit(c, w));
+            }
+            Op::Const(Const::Str(t)) => {
+                self.strs.insert(vid, t.clone());
             }
             Op::Read(p) => {
                 let (w, _) = w_of(self.d, vd.ty)?;
@@ -1158,6 +1315,152 @@ impl<'a> Fast<'a> {
         Ok(())
     }
 
+    /// `$value$plusargs(fmt, var)` in a dynamic process into a two-state vector.
+    fn emit_value_plusargs(
+        &mut self,
+        vid: ValueId,
+        fmt: &str,
+        args: &[carc_ir::Arg],
+        cx: &str,
+    ) -> Res<()> {
+        let Some(carc_ir::Arg::Place(p)) = args.first() else {
+            return unsup("$value$plusargs without a destination");
+        };
+        let w = self.resolve(p)?.w;
+        if w == 0 || w > 128 {
+            return unsup("$value$plusargs into a value wider than 128 bits");
+        }
+        let t = ty(w);
+        let store = self.store(p, "sv", w, false)?;
+        let n = vid.index();
+        let _ = writeln!(
+            self.out,
+            "let pa{n} = {{ let mut o = [0u64; 2]; if {cx}.value_plusargs({w}, {fmt:?}, &mut o) {{ let sv = ((u128::from(o[1]) << 64) | u128::from(o[0])) as {t}; {store} true }} else {{ false }} }};"
+        );
+        let (rw, _) = w_of(self.d, self.body.values[vid].ty)?;
+        self.set(vid, &conv(&format!("u128::from(pa{n})"), 128, rw));
+        Ok(())
+    }
+
+    /// The text of a string-literal operand: a wide constant decoded earlier, or a literal of at
+    /// most 128 bits, which is an ordinary constant vector (its characters, first one highest).
+    fn const_text(&self, v: ValueId) -> Option<String> {
+        self.strs.get(&v).cloned().or_else(|| {
+            self.consts.get(&v).map(|(c, w)| {
+                let bytes: Vec<u8> = (0..(*w as usize).div_ceil(8))
+                    .rev()
+                    .map(|i| (*c >> (8 * i)) as u8)
+                    .skip_while(|b| *b == 0)
+                    .collect();
+                String::from_utf8_lossy(&bytes).into_owned()
+            })
+        })
+    }
+
+    /// `$readmemh`/`$readmemb(file, mem[, start[, finish]])` into a whole native array: the rows
+    /// are copied out in Verilator's order (every dimension from its lowest index, rightmost
+    /// fastest), `Context::readmem` (a port of `VL_READMEM_N`) fills them and they are copied
+    /// back, so rows the file does not mention keep their value.
+    fn emit_readmem(&mut self, hex: bool, args: &[carc_ir::Arg], cx: &str) -> Res<()> {
+        use carc_ir::Arg;
+        let (Some(Arg::Val(file)), Some(Arg::Place(mem))) = (args.first(), args.get(1)) else {
+            return unsup("$readmem without a file and a memory");
+        };
+        let Some(file) = self.const_text(*file) else {
+            return unsup("$readmem with a non-constant file name");
+        };
+        if !matches!(mem, Place::Var(_)) {
+            return unsup("$readmem into part of a variable");
+        }
+        let l = self.resolve(mem)?;
+        let Root::Arr(pre, v, o, _) = &l.root else {
+            return unsup("$readmem target is not a native unpacked array");
+        };
+        let Pty::T(t) = l.pty else {
+            return unsup("$readmem target");
+        };
+        let Some(ai) = nat_array(self.d, *o, VarId::new(*v)) else {
+            return unsup("$readmem target");
+        };
+        let mut dims = Vec::new();
+        let mut et = t;
+        while let Type::Unpacked { elem, range } = self.d.types.get(et) {
+            dims.push(*range);
+            et = *elem;
+        }
+        let lsb = dims[0].left.min(dims[0].right);
+        // Row `r` of the file order to the storage position.
+        let mut pos = String::from("0usize");
+        let mut stride = 1usize;
+        for r in dims.iter().rev() {
+            let n = r.len() as usize;
+            let k = format!("((r / {stride}) % {n})");
+            let digit = if r.left >= r.right {
+                format!("({} - {k})", n - 1)
+            } else {
+                k
+            };
+            pos = format!("{pos} + {digit} * {stride}");
+            stride *= n;
+        }
+        let sval = |x: Option<&Arg>| -> Res<Option<String>> {
+            match x {
+                None => Ok(None),
+                Some(Arg::Val(x)) => {
+                    let (w, _) = self.vw(*x)?;
+                    let e = Self::vn(*x);
+                    Ok(Some(format!(
+                        "((({e} as u128) << {}) as i128 >> {}) as i64",
+                        128 - w,
+                        128 - w
+                    )))
+                }
+                Some(_) => unsup("$readmem address"),
+            }
+        };
+        let start = match sval(args.get(2))? {
+            Some(e) => format!("({e}).max({lsb}i64) as u64"),
+            None => format!("{lsb}i64 as u64"),
+        };
+        let finish = match sval(args.get(3))? {
+            Some(e) => format!("({e}) as u64"),
+            None => "u64::MAX".to_string(),
+        };
+        let (n, ew) = (ai.len, ai.ew);
+        let nl = ew.div_ceil(64) as usize;
+        let getv = if nl == 1 {
+            format!("m[r * 1] = {pre}.v{v}[p] as u64;")
+        } else {
+            format!("m[r * 2] = {pre}.v{v}[p] as u64; m[r * 2 + 1] = ({pre}.v{v}[p] >> 64) as u64;")
+        };
+        let setv = if nl == 1 {
+            format!(
+                "{pre}.v{v}[p] = (m[r] as {}) & {};",
+                ty(ew),
+                lit(mask_u128(!0, ew), ew)
+            )
+        } else {
+            format!(
+                "{pre}.v{v}[p] = ((m[r * 2] as u128) | ((m[r * 2 + 1] as u128) << 64)) & {};",
+                lit(mask_u128(!0, ew), ew)
+            )
+        };
+        let _ = writeln!(
+            self.out,
+            "{{ let mut m = vec![0u64; {n} * {nl}];\nfor r in 0..{n}usize {{ let p = {pos}; {getv} }}\n{cx}.readmem({hex}, {ew}, {n}, {lsb}, {file:?}, &mut m, {start}, {finish});\nfor r in 0..{n}usize {{ let p = {pos}; {setv} }} }}"
+        );
+        self.wr.push((pre.clone(), *v, *o, false, false));
+        if let Some(cfg) = &self.proc {
+            if pre != &self.st {
+                return unsup("$readmem into a child instance from a dynamic process");
+            }
+            if cfg.dirty.contains(v) {
+                self.out.push_str("k.static_dirty = true;\n");
+            }
+        }
+        Ok(())
+    }
+
     /// System tasks and functions of a dynamic process (the subset with native arguments).
     fn emit_sys(
         &mut self,
@@ -1187,6 +1490,12 @@ impl<'a> Fast<'a> {
         } else {
             return unsup("system task in the static path");
         };
+        if let SysFn::ReadMem { hex } = f {
+            return self.emit_readmem(*hex, args, cx);
+        }
+        if let SysFn::ValuePlusargs { fmt } = f {
+            return self.emit_value_plusargs(vid, fmt, args, cx);
+        }
         let file = self.d.files.file_name(vd.loc).to_string();
         let line = vd.loc.line as i32;
         let mut vals = Vec::new();
@@ -1198,14 +1507,21 @@ impl<'a> Fast<'a> {
         }
         match f {
             SysFn::Display { kind, fmt, fd } => {
-                if *fd
-                    || !matches!(
-                        kind,
-                        carc_ir::DisplayKind::Display | carc_ir::DisplayKind::Write
-                    )
-                {
-                    return unsup("$fdisplay, $strobe or $monitor");
+                if !matches!(
+                    kind,
+                    carc_ir::DisplayKind::Display | carc_ir::DisplayKind::Write
+                ) {
+                    return unsup("$strobe or $monitor");
                 }
+                // `$fdisplay(fd, ...)`: the first operand is the descriptor.
+                let (fdx, vals) = if *fd {
+                    let Some(first) = vals.first() else {
+                        return unsup("file display without a descriptor");
+                    };
+                    (Some(format!("{} as u32", Self::vn(*first))), &vals[1..])
+                } else {
+                    (None, &vals[..])
+                };
                 // `%m` names the instance; a Definition shared by instances cannot know it.
                 let scope = match scope {
                     Some(s) => s,
@@ -1215,7 +1531,7 @@ impl<'a> Fast<'a> {
                     None => "\"\"".to_string(),
                 };
                 let mut parts = Vec::new();
-                for v in &vals {
+                for v in vals {
                     let (w, signed) = self.vw(*v)?;
                     parts.push(format!(
                         "FmtArg {{ value: FmtVal::Bits(&bv({w}, {} as u128)), signed: {signed} }}",
@@ -1227,9 +1543,13 @@ impl<'a> Fast<'a> {
                 } else {
                     ""
                 };
+                let sink = match fdx {
+                    Some(fdx) => format!("{cx}.fwrite({fdx}, &s);"),
+                    None => format!("{cx}.print(&s);"),
+                };
                 let _ = writeln!(
                     self.out,
-                    "{{ let mut s = render(&{cx}, {fmt:?}, &[{}], {unit}, \"\", {scope}); {nl} {cx}.print(&s); }}",
+                    "{{ let mut s = render(&{cx}, {fmt:?}, &[{}], {unit}, \"\", {scope}); {nl} {sink} }}",
                     parts.join(", ")
                 );
             }
@@ -1290,7 +1610,34 @@ impl<'a> Fast<'a> {
                 let (w, _) = w_of(self.d, vd.ty)?;
                 self.set(vid, &conv("u64::from(k.ctx.random_i())", 64, w));
             }
+            SysFn::TestPlusargs => {
+                let Some(text) = vals.first().and_then(|v| self.const_text(*v)) else {
+                    return unsup("$test$plusargs with a non-constant pattern");
+                };
+                let (w, _) = w_of(self.d, vd.ty)?;
+                self.set(
+                    vid,
+                    &conv(&format!("u128::from({cx}.test_plusargs({text:?}))"), 128, w),
+                );
+            }
             SysFn::Ignored(_) => {}
+            SysFn::Fflush | SysFn::Fclose => {
+                // No operand: every open stream (`$fflush;`).
+                let m = if matches!(f, SysFn::Fclose) {
+                    "fclose"
+                } else {
+                    "fflush"
+                };
+                match vals.first() {
+                    Some(fd) => {
+                        let _ = writeln!(self.out, "{cx}.{m}({} as u32);", Self::vn(*fd));
+                    }
+                    None if m == "fflush" => {
+                        let _ = writeln!(self.out, "{cx}.fflush_all();");
+                    }
+                    None => return unsup("$fclose without a descriptor"),
+                }
+            }
             other => return unsup(format!("system task {other:?} in a native process")),
         }
         Ok(())
@@ -1768,9 +2115,11 @@ impl<'a> Fast<'a> {
                 if matches!(vd.op, Op::Write { .. }) {
                     continue;
                 }
-                // System tasks have no value.
-                if self.d.types.bits_info(vd.ty).is_none()
-                    && matches!(vd.op, Op::SysCall(..) | Op::Call { .. })
+                // System tasks have no value; string constants are used by name.
+                if is_wide_const(self.d, vd)
+                    || (self.d.types.bits_info(vd.ty).is_none()
+                        && (matches!(vd.op, Op::SysCall(..) | Op::Call { .. })
+                            || matches!(vd.op, Op::Const(Const::Str(_)))))
                 {
                     continue;
                 }
@@ -1917,10 +2266,17 @@ impl<'a> Fast<'a> {
             }
             let Ok((w, _)) = w_of(self.d, vd.ty) else {
                 // Void-typed (system tasks): no storage.
-                if self.d.types.bits_info(vd.ty).is_none() && matches!(vd.op, Op::SysCall(..)) {
+                if is_wide_const(self.d, vd)
+                    || (self.d.types.bits_info(vd.ty).is_none()
+                        && (matches!(vd.op, Op::SysCall(..))
+                            || matches!(vd.op, Op::Const(Const::Str(_)))))
+                {
                     continue;
                 }
-                return unsup("non-native value in a dynamic process");
+                return unsup(format!(
+                    "non-native value in a dynamic process: {:?}",
+                    vd.op
+                ));
             };
             let _ = writeln!(text, "let mut v{}: {} = 0;", id.index(), ty(w));
         }
@@ -1958,9 +2314,68 @@ impl<'a> Fast<'a> {
         let l = self.resolve(p)?;
         let base = match &l.root {
             Root::Const(_) => return unsup("trigger on a parameter"),
+            Root::Arr(..) => return unsup("trigger on an unpacked array"),
             r => self.root_expr(r, false),
         };
         Ok((self.sel_expr(&base, l.root_w, &l.off, l.w), l.w))
+    }
+}
+
+/// Storage position of the index `idx` in the unpacked dimension `r` (position 0 is the `left`
+/// element); statically or dynamically out of range gives `Never` or `None`.
+fn upos(idx: Off, r: &carc_ir::Range) -> Off {
+    match idx {
+        Off::Never => Off::Never,
+        Off::Const(i) => r
+            .position(i)
+            .map_or(Off::Never, |p| Off::Const(i64::from(p))),
+        Off::Dyn(e) => {
+            let sign = if r.left >= r.right { -1 } else { 1 };
+            Off::Dyn(format!(
+                "{e}.and_then(|i| {{ let d = i.checked_sub({}i64)?.checked_mul({sign}i64)?; (0i64..{}i64).contains(&d).then_some(d) }})",
+                r.left,
+                r.len()
+            ))
+        }
+    }
+}
+
+/// Linear position `prev * len + pos` of nested unpacked dimensions.
+fn lin_off(prev: Off, len: i64, pos: Off) -> Off {
+    match (prev, pos) {
+        (Off::Never, _) | (_, Off::Never) => Off::Never,
+        (Off::Const(a), Off::Const(b)) => Off::Const(a * len + b),
+        (Off::Const(0), x) => x,
+        (Off::Const(a), Off::Dyn(e)) => Off::Dyn(format!("{e}.map(|p| p + {}i64)", a * len)),
+        (Off::Dyn(a), Off::Const(b)) => Off::Dyn(format!("{a}.map(|p| p * {len}i64 + {b}i64)")),
+        (Off::Dyn(a), Off::Dyn(b)) => {
+            Off::Dyn(format!("{a}.zip({b}).map(|(x, y)| x * {len}i64 + y)"))
+        }
+    }
+}
+
+/// Statement storing `nv` (width `w`) at bit offset `off` of `x` (an lvalue of the type for `rw`).
+fn bits_stmt(x: &str, off: &Off, w: u32, rw: u32, nv: &str, sunk: bool) -> String {
+    match off {
+        Off::Never => String::new(),
+        Off::Const(_) if sunk => format!("let {x} = {nv};\n"),
+        Off::Const(o) if *o == 0 && w == rw => format!("{x} = {nv};\n"),
+        Off::Const(o) if *o >= 0 && (*o as u64) + u64::from(w) <= u64::from(rw) => {
+            let m = mask_u128(!0, w) << o;
+            format!(
+                "{x} = ({x} & !{}) | (({nv} as {}) << {o});\n",
+                lit(m, rw),
+                ty(rw)
+            )
+        }
+        Off::Const(o) => format!(
+            "{x} = setb({x} as u128, {rw}, {o}, {w}, {nv} as u128) as {};\n",
+            ty(rw)
+        ),
+        Off::Dyn(e) => format!(
+            "if let Some(lb) = {e} {{ {x} = setb({x} as u128, {rw}, lb, {w}, {nv} as u128) as {}; }}\n",
+            ty(rw)
+        ),
     }
 }
 

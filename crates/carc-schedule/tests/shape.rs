@@ -415,6 +415,60 @@ fn side_effects_are_dynamic_in_comb_and_ordered_in_clocked() {
     }
 }
 
+/// A posedge and a negedge body of one clock never fire in one time step, so neither the order of
+/// their side effects nor a blocking write seen by the other phase is a race (the RTLMeter
+/// utility module: `always @(posedge clk) ++cycles; always @(negedge clk) if (cycles >= m) ...`).
+#[test]
+fn opposite_edges_of_one_clock_do_not_race() {
+    let mut s = Spec::new();
+    let clk = s.bit("clk");
+    let cnt = s.var("cnt");
+    let m = s.var("m");
+    let n = s.var("n");
+    s.proc_(P::ClockGen(clk, 5));
+    let p = s.proc_(P::Ff(
+        vec![(Edge::Pos, clk)],
+        vec![St::Blk(cnt, inc(v(cnt))), St::Show("pos %0d", vec![cnt])],
+    ));
+    let q = s.proc_(P::Ff(
+        vec![(Edge::Neg, clk)],
+        vec![St::Nba(m, v(cnt)), St::Show("neg %0d", vec![cnt])],
+    ));
+    // the reader of the same-edge blocking write stays dynamic
+    let r = s.proc_(P::Ff(vec![(Edge::Pos, clk)], vec![St::Nba(n, v(cnt))]));
+    let sh = Sh::new(&s);
+    assert_eq!(sh.place(p), Placement::Dynamic, "same-edge reader races");
+    assert_eq!(sh.place(r), Placement::Dynamic);
+    // without the same-edge reader both phases are static
+    let mut s = Spec::new();
+    let clk = s.bit("clk");
+    let cnt = s.var("cnt");
+    let m = s.var("m");
+    s.proc_(P::ClockGen(clk, 5));
+    let p = s.proc_(P::Ff(
+        vec![(Edge::Pos, clk)],
+        vec![St::Blk(cnt, inc(v(cnt))), St::Show("pos %0d", vec![cnt])],
+    ));
+    let q2 = s.proc_(P::Ff(
+        vec![(Edge::Neg, clk)],
+        vec![St::Nba(m, v(cnt)), St::Show("neg %0d", vec![cnt])],
+    ));
+    s.stim.push(S::At(43));
+    s.stim.push(S::Finish);
+    let sh = Sh::new(&s);
+    for u in [p, q2] {
+        assert!(
+            matches!(sh.place(u), Placement::Clocked(_)),
+            "{:?} {:?}",
+            sh.place(u),
+            sh.reasons(u)
+        );
+    }
+    let _ = q;
+    // and the schedule agrees with the interpreter on it
+    same("opposite edges", &build(&s));
+}
+
 #[test]
 fn schedule_is_deterministic() {
     let mut s = Spec::new();

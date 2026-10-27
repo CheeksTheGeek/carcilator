@@ -24,6 +24,15 @@ pub fn last_static_units() -> usize {
     native_run::LAST_STATIC.with(|c| c.get())
 }
 
+/// Like [`run_generated`], with hierarchy inlining off: a hierarchy the per-Definition static plan
+/// refuses runs through the event-kernel hierarchy emitter (`hier.rs`).
+pub fn run_generated_hier(d: &Design, name: &str) -> (i32, String) {
+    native_run::NO_INLINE.with(|c| c.set(true));
+    let out = native_run::run(d, name);
+    native_run::NO_INLINE.with(|c| c.set(false));
+    out
+}
+
 /// Like [`run_generated`], with `defs_per_group` Definitions per group crate; returns the output
 /// and the number of group crates generated.
 pub fn run_generated_grouped(
@@ -47,6 +56,7 @@ mod native_run {
     thread_local! {
         pub static LAST_STATIC: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         pub static LAST_GROUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        pub static NO_INLINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
 
     /// Designs the native generator rejects on purpose (milestone 1), each run by the hybrid
@@ -93,6 +103,7 @@ mod native_run {
             crate_prefix: prefix,
             testbench: testbench.map(str::to_string),
             defs_per_group: defs_per_group.unwrap_or(20),
+            inline_hier: !NO_INLINE.with(|c| c.get()),
             ..Default::default()
         };
         let exe = {

@@ -31,12 +31,11 @@ fn tmp() -> PathBuf {
 
 #[test]
 fn emit_hierarchy_designs_run_static() {
-    // `hier.sv` itself has an unpacked array (not emitted statically yet); `hier_noarr.sv` is the
-    // same hierarchy without it.
     let emit = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../carc-emit/tests/designs");
     let local = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv");
     for (name, path, static_expected) in [
         ("hier_noarr", local.join("hier_noarr.sv"), true),
+        ("hier", emit.join("hier.sv"), true),
         ("counter", emit.join("counter.sv"), true),
         ("fsm", emit.join("fsm.sv"), true),
         // `pipeline3` prints from its clocked stages (system tasks in static units).
@@ -56,6 +55,128 @@ fn emit_hierarchy_designs_run_static() {
             last_static_units() > 0
         );
     }
+}
+
+#[test]
+fn unpacked_arrays_run_static() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/mem_static.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "mem_static");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(last_static_units() > 0, "static path not taken");
+    let lines: std::collections::BTreeSet<&str> = got.1.lines().collect();
+    assert!(
+        lines.len() >= 30,
+        "the fixture prints varying values: {}",
+        got.1
+    );
+}
+
+/// Write `name.sv` with `$readmem` initials over the data files in a scratch directory.
+fn readmem_design(name: &str, decls: &str, init: &str, body: &str) -> (PathBuf, String) {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    let files = [
+        ("a.hex", "// rows\n1f 2e\n@4 abc_d\n3\n"),
+        ("c.hex", "1f 2e 3d 4c\n"),
+        ("b.bin", "101\n110\n@2\n001\n"),
+        (
+            "w.hex",
+            "00000000000000000000000000000001 ffff_ffff_ffff_ffff_0000_0000_0000_0002\n",
+        ),
+    ];
+    let mut init = init.to_string();
+    for (n, c) in files {
+        std::fs::write(dir.join(n), c).unwrap();
+        init = init.replace(&format!("<{n}>"), &format!("\"{}\"", dir.join(n).display()));
+    }
+    let src = format!(
+        "module {name};\n  logic clk = 0;\n  always #5 clk = ~clk;\n  bit [3:0] ra;\n{decls}\n  initial begin\n{init}\n  end\n  always @(posedge clk) begin\n    ra <= ra + 1;\n{body}\n    if (ra == 12) $finish;\n  end\nendmodule\n"
+    );
+    let f = dir.join(format!("{name}.sv"));
+    std::fs::write(&f, src).unwrap();
+    (f, name.to_string())
+}
+
+#[test]
+fn readmem_into_arrays_runs_static() {
+    let (f, name) = readmem_design(
+        "readmem_static",
+        "  bit [15:0] m [0:7];\n  bit [2:0] up [3:0];\n  bit [127:0] wide [1:0];\n  bit [7:0] pre [0:4];\n  bit [15:0] mo; bit [2:0] uo; bit [127:0] wo; bit [7:0] po;",
+        "    pre[1] = 8'h77;\n    $readmemh(<a.hex>, m);\n    $readmemb(<b.bin>, up);\n    $readmemh(<w.hex>, wide);\n    $readmemh(<c.hex>, pre, 1, 2);",
+        "    mo <= m[ra[2:0]];\n    uo <= up[ra[1:0]];\n    wo <= wide[ra[0]];\n    po <= pre[ra[1:0]];\n    $display(\"%0d m=%h up=%b wide=%h pre=%h\", ra, mo, uo, wo, po);",
+    );
+    let d = elaborate_file(&f);
+    let want = interp(&d);
+    let got = run_generated(&d, &name);
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(last_static_units() > 0, "static path not taken");
+    assert!(got.1.contains("m=001f"), "{}", got.1);
+}
+
+#[test]
+fn readmem_short_file_name_runs_static() {
+    // A file name of at most 16 characters is an ordinary 128-bit constant, not a wide string.
+    std::fs::write("/dev/shm/cs_rm.hex", "5a 6b\n").unwrap();
+    let (f, name) = readmem_design(
+        "readmem_short",
+        "  bit [7:0] m [0:3]; bit [7:0] mo;",
+        "    $readmemh(\"/dev/shm/cs_rm.hex\", m);",
+        "    mo <= m[ra[1:0]];\n    $display(\"%0d %h\", ra, mo);",
+    );
+    let d = elaborate_file(&f);
+    let want = interp(&d);
+    let got = run_generated(&d, &name);
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(last_static_units() > 0, "static path not taken");
+    assert!(got.1.contains("6b"), "{}", got.1);
+}
+
+#[test]
+fn readmem_flattens_every_dimension() {
+    // Verilator's order: every dimension from its lowest index, rightmost fastest.
+    let (f, name) = readmem_design(
+        "readmem_2d",
+        "  bit [7:0] two [1:0][0:2];\n  bit [7:0] t2 [3:2][1:0];\n  bit [7:0] to; bit [7:0] t2o;",
+        "    $readmemh(<a.hex>, two);\n    $readmemh(<c.hex>, t2);",
+        "    to <= two[ra[0]][ra[2:1] % 3];\n    t2o <= t2[2 + ra[1]][ra[0]];\n    $display(\"%0d %h %h\", ra, to, t2o);",
+    );
+    let d = elaborate_file(&f);
+    let got = run_generated(&d, &name);
+    assert!(last_static_units() > 0, "static path not taken");
+    // File rows: 0:1f 1:2e 4:cd(abcd truncated) 5:03, others 0. two[i][j] is row 3*i+j and
+    // t2[2+i][j] is c.hex row 2*i+j; the display shows the values registered one cycle earlier.
+    let rows = [0x1fu32, 0x2e, 0, 0, 0xcd, 3];
+    let c = [0x1fu32, 0x2e, 0x3d, 0x4c];
+    for ra in 1..=12usize {
+        let p = ra - 1;
+        let to = rows[3 * (p & 1) + (p >> 1 & 3) % 3];
+        let t2o = c[2 * (p >> 1 & 1) + (p & 1)];
+        let want = format!("{ra} {to:02x} {t2o:02x}");
+        assert!(got.1.contains(&want), "missing {want} in {}", got.1);
+    }
+}
+
+#[test]
+fn file_display_runs_static() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/fd_static.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "fd_static");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(last_static_units() > 0, "static path not taken");
+    assert!(got.1.contains("w3 d=03"), "{}", got.1);
+}
+
+#[test]
+fn lvalue_concat_runs_static() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/concat_lvalue.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "concat_lvalue");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(last_static_units() > 0, "static path not taken");
 }
 
 struct Rng(u64);
@@ -435,9 +556,10 @@ endmodule
 }
 
 /// `always @(w) n++` runs once per change of `w`; the read-driven static evaluation cannot tell a
-/// change from a re-run, so the generator refuses (it used to run the body only at time zero).
+/// change from a re-run, so the unit is gated on the previous value of its event terms (captured
+/// at the first evaluation, after the `initial` blocks, as Verilator's `__Vtrigprevexpr`).
 #[test]
-fn level_sensitive_counter_is_not_taken_static() {
+fn level_sensitive_counter_runs_static_and_matches_interpreter() {
     let src = r#"
 module leaf(input logic clk, output logic [7:0] w);
   logic [7:0] r;
@@ -447,13 +569,17 @@ endmodule
 module top;
   logic clk = 0;
   logic [7:0] w;
+  logic [7:0] sl, slow;
   integer i, edges = 0;
   leaf u(.clk(clk), .w(w));
   always #1 clk = ~clk;
   always @(w) edges = edges + 1;
+  // a pure level unit whose output at the initial value differs from the initial output
+  assign sl = w >> 2;
+  always @(sl) slow = sl + 8'd100;
   initial begin
     for (i = 0; i < 40; i++) @(posedge clk);
-    $display("%0d", edges);
+    $display("%0d %0d %0d", edges, slow, w);
     $finish;
   end
 endmodule
@@ -463,18 +589,10 @@ endmodule
     let path = dir.join("level_ctr.sv");
     std::fs::write(&path, src).unwrap();
     let d = elaborate_file(&path);
-    let opts = carc_codegen_native::GenOptions {
-        crate_prefix: "level_ctr".into(),
-        ..Default::default()
-    };
-    match carc_codegen_native::generate(&d, &opts, &dir) {
-        Err(carc_codegen_native::GenError::Unsupported(why)) => {
-            assert!(why.contains("level-sensitive"), "{why}");
-        }
-        // The hierarchy emitter takes the design on the event kernel: no static unit.
-        Ok(r) => assert_eq!(r.static_units, 0),
-        Err(e) => panic!("unexpected error: {e}"),
-    }
+    let want = interp(&d);
+    let got = run_generated(&d, "level_ctr");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(last_static_units() > 0, "static path not taken");
 }
 
 /// `$display`/`$write` and conditional `$finish` in static clocked units (the schedule keeps two
@@ -547,4 +665,22 @@ fn grouped_crates_match_interpreter() {
         grouped += ngroups;
     }
     eprintln!("{grouped} group crates built");
+}
+
+#[test]
+fn plusargs_in_initial_generate_static() {
+    // The test main does not call `commandArgs` (the runtime then refuses `$test$plusargs`), so
+    // only the generation and the build are checked; the RTLMeter Servant designs run it.
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/plusargs_static.sv");
+    let d = elaborate_file(&path);
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("plusargs_static");
+    std::fs::create_dir_all(&dir).unwrap();
+    let opts = carc_codegen_native::GenOptions {
+        crate_prefix: "plusargs_static".into(),
+        ..Default::default()
+    };
+    let rep = carc_codegen_native::generate(&d, &opts, &dir).expect("generate");
+    assert!(rep.static_units > 0, "static path not taken");
+    let target = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("plusargs_static_target");
+    carc_codegen_native::build(&rep, &target).expect("build");
 }

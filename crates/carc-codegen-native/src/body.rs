@@ -92,6 +92,8 @@ pub(crate) struct Cx<'a> {
     /// Top variables stored as native fields of `w.sd` (index to width): reached through
     /// `bv`/`ub` conversions by this BitVec emitter.
     pub native: HashMap<usize, u32>,
+    /// Top unpacked arrays stored as native `Vec` fields: this emitter cannot reach them.
+    pub native_arr: std::collections::BTreeSet<usize>,
     /// DPI imports the emitted code calls (wrappers `dpiw<i>` are generated for them).
     pub imports: std::collections::BTreeSet<usize>,
     /// Instance being emitted (`InstId` index). Always the top in the planned emitter.
@@ -147,6 +149,7 @@ impl<'a> Cx<'a> {
             statics: std::collections::BTreeSet::new(),
             dirty: std::collections::BTreeSet::new(),
             native: HashMap::new(),
+            native_arr: std::collections::BTreeSet::new(),
             imports: std::collections::BTreeSet::new(),
             cur: d.tops[0].index(),
             hier: None,
@@ -596,10 +599,15 @@ impl<'a, 'b> Em<'a, 'b> {
             return unsup("package or class place in a single-instance design");
         }
         Ok(match p {
-            Place::Var(v) => match self.cx.own {
-                Own::Pkg(pk) => self.pkg_res(pk, v.index()),
-                _ => self.var_res(self.cx.cur, v.index()),
-            },
+            Place::Var(v) => {
+                if self.cx.native_arr.contains(&v.index()) {
+                    return unsup("event kernel access to a native unpacked array");
+                }
+                match self.cx.own {
+                    Own::Pkg(pk) => self.pkg_res(pk, v.index()),
+                    _ => self.var_res(self.cx.cur, v.index()),
+                }
+            }
             Place::Pkg(pk, v) => self.pkg_res(pk.index(), v.index()),
             Place::ClassStatic(c, i) => {
                 let ty = self.cx.d.classes[*c].statics[*i as usize].1;

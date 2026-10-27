@@ -186,6 +186,24 @@ fn golden_vif_points_to() {
     assert_eq!(out, read_golden("vif_points_to.out"));
 }
 
+/// A casez `?` has Z bits but no tri-state meaning: it must not switch the design to four-state
+/// nets (the static native schedule cannot carry those).
+#[test]
+fn casez_wildcard_keeps_two_state_nets() {
+    let d = elab_ok("casez_wildcard_two_state");
+    for def in d.defs.iter() {
+        for v in def.vars.iter() {
+            assert!(
+                d.types.bits_info(v.ty).is_none_or(|i| !i.four_state),
+                "{}: four-state",
+                v.name
+            );
+        }
+    }
+    let (_, out) = run("casez_wildcard_two_state", &d);
+    assert!(out.contains("r=2"), "{out}");
+}
+
 #[test]
 fn tristate_single_driver() {
     let d = elab_ok("tristate_single_driver");

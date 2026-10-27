@@ -161,6 +161,22 @@ fn effectful(u: &Unit) -> bool {
         )
 }
 
+/// Two clocked bodies that wait on the opposite edges of the same bits: they never run in the same
+/// time step, so neither the order of their side effects nor a blocking write one makes and the
+/// other reads is observable (Verilator orders `act`-region triggers by edge, never both at once).
+fn opposite_edges(a: &Unit, b: &Unit) -> bool {
+    if a.class != UnitClass::Clocked || b.class != UnitClass::Clocked {
+        return false;
+    }
+    let ([wa], [wb]) = (a.watches.as_slice(), b.watches.as_slice()) else {
+        return false;
+    };
+    matches!(
+        (wa.edge, wb.edge),
+        (Edge::Pos, Edge::Neg) | (Edge::Neg, Edge::Pos)
+    ) && wa.acc == wb.acc
+}
+
 fn roots<'p>(p: &'p Place, out: &mut Vec<&'p Place>) {
     match p {
         Place::Index(b, _) | Place::Slice(b, ..) | Place::Field(b, _) => roots(b, out),
@@ -390,7 +406,13 @@ impl<'a> Sched<'a> {
             if u.class.is_comb_like() && !comb_topo.contains(&uid) {
                 self.add(i, DynReason::Incomplete);
             }
-            if u.class == UnitClass::Clocked && u.flags.side_effects && !only_effect {
+            if u.class == UnitClass::Clocked
+                && u.flags.side_effects
+                && !only_effect
+                && units
+                    .iter_enumerated()
+                    .any(|(j, v)| j != uid && effectful(v) && !opposite_edges(u, v))
+            {
                 self.add(i, DynReason::OrderedEffects);
             }
         }
@@ -451,13 +473,16 @@ impl<'a> Sched<'a> {
             for (vid, v) in units.iter_enumerated() {
                 // stimulus-like code samples and drives away from the static instants
                 // (precondition 1 of the equivalence rule)
-                if self.timed_only(vid.index()) {
+                if self.timed_only(vid.index()) || v.class == UnitClass::Final {
                     continue;
                 }
                 for a in all_accesses(v).chain(v.watches.iter().flat_map(|w| w.acc.iter())) {
                     if let Some(list) = cand.get(&a.slot) {
                         for (i, w) in list {
-                            if *i != vid.index() && overlaps(w, a) {
+                            if *i != vid.index()
+                                && overlaps(w, a)
+                                && !opposite_edges(&units[UnitId::new(*i)], v)
+                            {
                                 hits.push((*i, vid.index()));
                             }
                         }

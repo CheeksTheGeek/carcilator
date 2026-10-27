@@ -47,6 +47,8 @@ pub(crate) struct Layout<'a> {
     pub defs_per_group: usize,
     /// DPI imports are Rust functions of the user's module (`crate::dpi_user`), not C ones.
     pub dpi_rust: bool,
+    /// See `GenOptions::inline_hier`.
+    pub inline_hier: bool,
 }
 
 /// Kinds of thread a process becomes (mirrors `carc-interp`'s spawn).
@@ -155,10 +157,42 @@ fn emit_planned(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<E
             Err(GenError::Unsupported(m)) => unsup(format!("{e} (kernel: {m})")),
             Err(other) => Err(other),
         },
-        // More than one instance and no static schedule: everything runs on the event kernel.
-        Ok(None) | Err(_) => crate::hier::emit(design, testbench, lay),
+        // More than one instance and no static schedule. The hierarchy inlined into one instance
+        // may take the static schedule; otherwise the hierarchy runs on the event kernel, and a
+        // flat kernel design is kept only when the hierarchical emitter cannot take it.
+        other => {
+            let why = match other {
+                Ok(_) => "hierarchy without a static schedule".to_string(),
+                Err(GenError::Unsupported(m)) => m,
+                Err(e) => e.to_string(),
+            };
+            let flat = if lay.inline_hier {
+                carc_schedule::flatten::flatten(design)
+                    .map_err(|e| e.to_string())
+                    .and_then(|f| {
+                        emit_planned(&f.design, testbench, lay).map_err(|e| e.to_string())
+                    })
+            } else {
+                Err("not tried".to_string())
+            };
+            match flat {
+                Ok(em) if em.static_units > 0 => Ok(em),
+                flat => match crate::hier::emit(design, testbench, lay) {
+                    Ok(em) => Ok(em),
+                    Err(GenError::Unsupported(h)) => match flat {
+                        Ok(em) if em.main_rs.len() <= FLAT_KERNEL_MAX_SRC => Ok(em),
+                        Ok(_) => unsup(format!("{why} (flat: design too large) (hier: {h})")),
+                        Err(f) => unsup(format!("{why} (flat: {f}) (hier: {h})")),
+                    },
+                    Err(e) => Err(e),
+                },
+            }
+        }
     }
 }
+
+/// Largest generated source (bytes) of a flattened design that the event kernel runs.
+const FLAT_KERNEL_MAX_SRC: usize = 4 << 20;
 
 fn emit_with(
     design: &Design,
@@ -181,6 +215,7 @@ fn emit_with(
     if let Some(p) = &plan {
         cx.dirty = p.inputs.clone();
         cx.native = p.nat.clone();
+        cx.native_arr = p.nat_arr.keys().copied().collect();
     }
     let native = |i: usize| plan.as_ref().is_some_and(|p| p.nat.contains_key(&i));
     let ty = &design.types;
@@ -329,12 +364,19 @@ fn emit_with(
             };
             let fa = crate::fast::Fast::new(design, design.insts[inst].def, &kids, body, "w.sd")
                 .with_lazy(pl.lazy.clone());
-            if let Ok((fs, text, _ops)) = fa.proc_function(cfg) {
-                frames.push_str(&fs);
-                funcs.push_str(&text);
-                fast_procs.insert(n);
-                cx.functions += 1;
-                fast_done = true;
+            match fa.proc_function(cfg) {
+                Ok((fs, text, _ops)) => {
+                    frames.push_str(&fs);
+                    funcs.push_str(&text);
+                    fast_procs.insert(n);
+                    cx.functions += 1;
+                    fast_done = true;
+                }
+                Err(e) => {
+                    if std::env::var_os("CARC_FAST_LOG").is_some() {
+                        eprintln!("FAST-FALLBACK p{n}: {e}");
+                    }
+                }
             }
         }
         if !fast_done && plan.as_ref().is_some_and(|pl| !pl.lazy.is_empty()) {

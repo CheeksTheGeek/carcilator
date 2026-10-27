@@ -401,3 +401,46 @@ before initials and before clocked logic samples them (`noalias_ports`, `concat_
     both in `stat.rs`/`fast.rs`, owned by lane v2-static-hier.
   - Estimated size limits: generated functions are not split, so XuanTie-E902 and VeeR-EL2 compile
     only with more than 150 GB of rustc memory.
+
+## Static hierarchy by inlining (lane v2-static-hier)
+
+* Verilator inlines a module when it is small or used once (`V3Inline.cpp` `INLINE_MODS_SMALLER = 100`,
+  `InlineMarkVisitor`); Carcilator inlines every instance, but only when the per-Definition static
+  plan refuses the hierarchy, and falls back to the kernel hierarchy emitter if the inlined design
+  cannot be emitted. Behaviour is the interpreter's (`flatten` is tested equal to it on random
+  hierarchies), so no LRM difference.
+* `%m` of an inlined instance prints `<top>.<instance path>` exactly as the interpreter does.
+* A clocked process that writes a register with a blocking assignment while a process of another
+  instance reads it at the same edge is a race (LRM 4.7). Inlined onto the static schedule, the
+  order is Verilator's (the writer's instance first in this case), not the interpreter's; with
+  inlining off (`GenOptions::inline_hier = false`, `hier.rs`) it is the interpreter's. The random
+  hierarchy test therefore writes such registers only through a nonblocking assignment.
+* Flattening is skipped when the flat design is neither static nor small; those hierarchies use the
+  grouped per-Definition kernel emitter. A level-sensitive process runs once at the first
+  evaluation and then on a change of its event terms, as Verilator does (5.032 checked).
+* `$fdisplay(32'h8000_0001, ...)` (the file-descriptor spelling of stdout) writes to stdout in the
+  native static path (`Context::fwrite`, a port of `VL_FWRITEF`/`fdWrite`); the interpreter's `emit`
+  does not treat that value as stdout. The native behaviour is Verilator's; the test avoids the case.
+* Unpacked arrays of two-state elements up to 128 bits are `Vec` fields of the static world
+  (non-blocking element writes are queued and applied at the commit, an index outside the range
+  drops the write and reads 0). `$readmemh/b` fills such an array through `Context::readmem`
+  (a port of `VL_READMEM_N`) in Verilator's row order for multi-dimensional arrays.
+* VeeR-EH1:default does not reach a native static schedule in this lane. `CARC_DYN_LOG=1` lists
+  every process the flat plan keeps dynamic with its schedule reason: of 12865 dynamic processes
+  ~7400 `ReadsDynamic`, ~3900 `FeedsDynamic` (the closure over the others), 1449
+  `GeneratedClockReadsComb` (flops on gated clocks that read combinational values), 133
+  `LatchGlitch`, plus a stimulus `initial`. The two roots that matter are the gated-clock and
+  latch rules of `carc-schedule/src/build.rs`; relaxing them needs an equivalence argument against
+  the interpreter's delta order (a gated clock derived from `clk & en_latched` samples values that
+  other flops of the same instant update by NBA), which this lane did not attempt. The design runs
+  through the hybrid; the "combinational process reading a package or class member" refusal of the
+  kernel emitter is a second, independent gap.
+* Example:kind / Example:loud (a `string` variable written by `$value$plusargs` and a DPI string
+  function, printed with `%s` from a clocked block) are native but not on the static schedule:
+  they run on the event kernel (about 190 k cycles/s). Making them static needs, in order:
+  `dpi_static_ok` (carc-analyze) accepting string arguments and results, a `Vec<u8>` world field
+  for string variables with `design.rs` initialisers writing it, string values in `fast.rs`
+  (`Read`/`Const::Str`/`Write`, `%s` operands, `$value$plusargs` into a string through
+  `Context::value_plusargs_str`) and the C marshalling of `const char*` in the static DPI calls.
+  Not done in this lane; `CARC_DYN_LOG=1` shows the chain (`Dpi` on the initial, `ReadsDynamic` on
+  the clocked block).

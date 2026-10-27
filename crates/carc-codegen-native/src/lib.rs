@@ -55,6 +55,9 @@ pub struct GenOptions {
     pub dpi_link: Vec<String>,
     /// The C layer includes C++ code (links `libstdc++`).
     pub dpi_cxx: bool,
+    /// A hierarchy without a per-Definition static schedule is inlined into one instance to try
+    /// the static schedule (`carc_schedule::flatten`). Off: it goes straight to `hier.rs`.
+    pub inline_hier: bool,
 }
 
 impl Default for GenOptions {
@@ -72,6 +75,7 @@ impl Default for GenOptions {
             dpi_archive: None,
             dpi_link: Vec::new(),
             dpi_cxx: false,
+            inline_hier: true,
         }
     }
 }
@@ -142,6 +146,7 @@ pub fn check(design: &Design, opts: &GenOptions) -> Result<(), GenError> {
         prefix: &opts.crate_prefix,
         defs_per_group: opts.defs_per_group,
         dpi_rust: opts.dpi_rust.is_some(),
+        inline_hier: opts.inline_hier,
     };
     design::emit(design, opts.testbench.as_deref(), &lay).map(|_| ())
 }
@@ -155,6 +160,7 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         prefix: &opts.crate_prefix,
         defs_per_group: opts.defs_per_group,
         dpi_rust: opts.dpi_rust.is_some(),
+        inline_hier: opts.inline_hier,
     };
     let em = design::emit(design, opts.testbench.as_deref(), &lay)?;
     let name = format!("{}_top", opts.crate_prefix);

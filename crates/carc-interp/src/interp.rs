@@ -27,6 +27,8 @@ pub struct RtOptions {
     pub wake_verilator_order: bool,
     /// Instance name of the model (Verilator's `Vtop{"top"}` name): the `%m` prefix.
     pub top_name: Option<String>,
+    /// `--x-initial-edge`: every sensitivity trigger fires once at initialisation.
+    pub x_initial_edge: bool,
 }
 
 /// How the run ended.

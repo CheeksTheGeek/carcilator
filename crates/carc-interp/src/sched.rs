@@ -275,6 +275,24 @@ impl<'d> Interp<'d> {
         self.cells[c].waiters.retain(|w| waiters[*w].is_some());
     }
 
+    /// `--x-initial-edge` (V3SchedTrigger): wake every process waiting on a trigger once, as if
+    /// each had seen an edge at initialisation.
+    pub(crate) fn fire_initial_edges(&mut self) {
+        for wid in 0..self.waiters.len() {
+            let Some(w) = self.waiters[wid].take() else {
+                continue;
+            };
+            let m = &self.meta[w.thread];
+            if !m.alive || m.epoch != w.epoch {
+                continue;
+            }
+            self.meta[w.thread].snap = Some(w.terms.iter().map(|t| t.last.clone()).collect());
+            self.meta[w.thread].snap_locs = Some(w.terms.iter().map(|t| t.loc.clone()).collect());
+            self.meta[w.thread].epoch += 1;
+            self.wake(w.thread);
+        }
+    }
+
     fn check_waiter(&mut self, wid: usize, c: usize) {
         let Some(mut w) = self.waiters[wid].take() else {
             return;
@@ -1772,6 +1790,10 @@ impl<'d> Interp<'d> {
         self.run_preponed()?;
         self.spawn_all()
             .map_err(|e| format!("{e} (starting processes)"))?;
+        if self.opts.x_initial_edge {
+            self.settle()?;
+            self.fire_initial_edges();
+        }
         loop {
             self.settle()?;
             self.postponed()?;

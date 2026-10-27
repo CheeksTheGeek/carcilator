@@ -317,12 +317,19 @@ fn emit_with(
             };
             let fa = crate::fast::Fast::new(design, design.insts[inst].def, &kids, body, "w.sd")
                 .with_lazy(pl.lazy.clone());
-            if let Ok((fs, text, _ops)) = fa.proc_function(cfg) {
-                frames.push_str(&fs);
-                funcs.push_str(&text);
-                fast_procs.insert(n);
-                cx.functions += 1;
-                fast_done = true;
+            match fa.proc_function(cfg) {
+                Ok((fs, text, _ops)) => {
+                    frames.push_str(&fs);
+                    funcs.push_str(&text);
+                    fast_procs.insert(n);
+                    cx.functions += 1;
+                    fast_done = true;
+                }
+                Err(e) => {
+                    if std::env::var_os("CARC_FAST_LOG").is_some() {
+                        eprintln!("FAST-FALLBACK p{n}: {e}");
+                    }
+                }
             }
         }
         if !fast_done && plan.as_ref().is_some_and(|pl| !pl.lazy.is_empty()) {

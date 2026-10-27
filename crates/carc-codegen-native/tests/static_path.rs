@@ -73,6 +73,73 @@ fn unpacked_arrays_run_static() {
     );
 }
 
+/// Write `name.sv` with `$readmem` initials over the data files in a scratch directory.
+fn readmem_design(name: &str, decls: &str, init: &str, body: &str) -> (PathBuf, String) {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    let files = [
+        ("a.hex", "// rows\n1f 2e\n@4 abc_d\n3\n"),
+        ("c.hex", "1f 2e 3d 4c\n"),
+        ("b.bin", "101\n110\n@2\n001\n"),
+        (
+            "w.hex",
+            "00000000000000000000000000000001 ffff_ffff_ffff_ffff_0000_0000_0000_0002\n",
+        ),
+    ];
+    let mut init = init.to_string();
+    for (n, c) in files {
+        std::fs::write(dir.join(n), c).unwrap();
+        init = init.replace(&format!("<{n}>"), &format!("\"{}\"", dir.join(n).display()));
+    }
+    let src = format!(
+        "module {name};\n  logic clk = 0;\n  always #5 clk = ~clk;\n  bit [3:0] ra;\n{decls}\n  initial begin\n{init}\n  end\n  always @(posedge clk) begin\n    ra <= ra + 1;\n{body}\n    if (ra == 12) $finish;\n  end\nendmodule\n"
+    );
+    let f = dir.join(format!("{name}.sv"));
+    std::fs::write(&f, src).unwrap();
+    (f, name.to_string())
+}
+
+#[test]
+fn readmem_into_arrays_runs_static() {
+    let (f, name) = readmem_design(
+        "readmem_static",
+        "  bit [15:0] m [0:7];\n  bit [2:0] up [3:0];\n  bit [127:0] wide [1:0];\n  bit [7:0] pre [0:4];\n  bit [15:0] mo; bit [2:0] uo; bit [127:0] wo; bit [7:0] po;",
+        "    pre[1] = 8'h77;\n    $readmemh(<a.hex>, m);\n    $readmemb(<b.bin>, up);\n    $readmemh(<w.hex>, wide);\n    $readmemh(<c.hex>, pre, 1, 2);",
+        "    mo <= m[ra[2:0]];\n    uo <= up[ra[1:0]];\n    wo <= wide[ra[0]];\n    po <= pre[ra[1:0]];\n    $display(\"%0d m=%h up=%b wide=%h pre=%h\", ra, mo, uo, wo, po);",
+    );
+    let d = elaborate_file(&f);
+    let want = interp(&d);
+    let got = run_generated(&d, &name);
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(last_static_units() > 0, "static path not taken");
+    assert!(got.1.contains("m=001f"), "{}", got.1);
+}
+
+#[test]
+fn readmem_flattens_every_dimension() {
+    // Verilator's order: every dimension from its lowest index, rightmost fastest.
+    let (f, name) = readmem_design(
+        "readmem_2d",
+        "  bit [7:0] two [1:0][0:2];\n  bit [7:0] t2 [3:2][1:0];\n  bit [7:0] to; bit [7:0] t2o;",
+        "    $readmemh(<a.hex>, two);\n    $readmemh(<c.hex>, t2);",
+        "    to <= two[ra[0]][ra[2:1] % 3];\n    t2o <= t2[2 + ra[1]][ra[0]];\n    $display(\"%0d %h %h\", ra, to, t2o);",
+    );
+    let d = elaborate_file(&f);
+    let got = run_generated(&d, &name);
+    assert!(last_static_units() > 0, "static path not taken");
+    // File rows: 0:1f 1:2e 4:cd(abcd truncated) 5:03, others 0. two[i][j] is row 3*i+j and
+    // t2[2+i][j] is c.hex row 2*i+j; the display shows the values registered one cycle earlier.
+    let rows = [0x1fu32, 0x2e, 0, 0, 0xcd, 3];
+    let c = [0x1fu32, 0x2e, 0x3d, 0x4c];
+    for ra in 1..=12usize {
+        let p = ra - 1;
+        let to = rows[3 * (p & 1) + (p >> 1 & 3) % 3];
+        let t2o = c[2 * (p >> 1 & 1) + (p & 1)];
+        let want = format!("{ra} {to:02x} {t2o:02x}");
+        assert!(got.1.contains(&want), "missing {want} in {}", got.1);
+    }
+}
+
 struct Rng(u64);
 impl Rng {
     fn next(&mut self) -> u64 {

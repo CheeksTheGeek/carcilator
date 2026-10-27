@@ -328,11 +328,19 @@ pub(crate) struct Fast<'a> {
     sys: Option<(u64, i32, Option<String>)>,
     /// Where the functions called by this body are generated (`None`: calls are refused).
     funcs: Option<Funcs>,
+    /// String constants by value (file names of `$readmem`).
+    strs: HashMap<ValueId, String>,
     /// This body is a called function: it may not write non-blockingly.
     fsig: Option<FuncSig>,
 }
 
 use carc_analyze::footprint::static_locals_fresh;
+
+/// Is the value a constant vector wider than any native type (a string literal)?
+fn is_wide_const(d: &Design, vd: &ValueDef) -> bool {
+    matches!(vd.op, Op::Const(Const::Bits(_)))
+        && d.types.bits_info(vd.ty).is_some_and(|i| i.width > 128)
+}
 
 /// Does the body call a system task or function?
 pub(crate) fn has_sys(body: &Body) -> bool {
@@ -382,6 +390,7 @@ impl<'a> Fast<'a> {
             lazy: HashMap::new(),
             sys: None,
             funcs: None,
+            strs: HashMap::new(),
             fsig: None,
         }
     }
@@ -893,6 +902,17 @@ impl<'a> Fast<'a> {
 
     fn emit_op(&mut self, vid: ValueId, vd: &ValueDef) -> Res<()> {
         match &vd.op {
+            Op::Const(Const::Bits(b)) if is_wide_const(self.d, vd) => {
+                // A string literal as a wide vector: its characters, first character highest.
+                let n = b.width as usize / 8;
+                let bytes: Vec<u8> = (0..n)
+                    .rev()
+                    .map(|i| (b.value.get(i / 8).copied().unwrap_or(0) >> (8 * (i % 8))) as u8)
+                    .skip_while(|c| *c == 0)
+                    .collect();
+                self.strs
+                    .insert(vid, String::from_utf8_lossy(&bytes).into_owned());
+            }
             Op::Const(Const::Bits(b))
                 if self
                     .d
@@ -921,6 +941,9 @@ impl<'a> Fast<'a> {
                 let c = mask_u128(const_u128(&b.value), w);
                 self.consts.insert(vid, (c, w));
                 self.set(vid, &lit(c, w));
+            }
+            Op::Const(Const::Str(t)) => {
+                self.strs.insert(vid, t.clone());
             }
             Op::Read(p) => {
                 let (w, _) = w_of(self.d, vd.ty)?;
@@ -1273,6 +1296,110 @@ impl<'a> Fast<'a> {
         Ok(())
     }
 
+    /// `$readmemh`/`$readmemb(file, mem[, start[, finish]])` into a whole native array: the rows
+    /// are copied out in Verilator's order (every dimension from its lowest index, rightmost
+    /// fastest), `Context::readmem` (a port of `VL_READMEM_N`) fills them and they are copied
+    /// back, so rows the file does not mention keep their value.
+    fn emit_readmem(&mut self, hex: bool, args: &[carc_ir::Arg], cx: &str) -> Res<()> {
+        use carc_ir::Arg;
+        let (Some(Arg::Val(file)), Some(Arg::Place(mem))) = (args.first(), args.get(1)) else {
+            return unsup("$readmem without a file and a memory");
+        };
+        let Some(file) = self.strs.get(file).cloned() else {
+            return unsup("$readmem with a non-constant file name");
+        };
+        if !matches!(mem, Place::Var(_)) {
+            return unsup("$readmem into part of a variable");
+        }
+        let l = self.resolve(mem)?;
+        let Root::Arr(pre, v, o, _) = &l.root else {
+            return unsup("$readmem target is not a native unpacked array");
+        };
+        let Pty::T(t) = l.pty else {
+            return unsup("$readmem target");
+        };
+        let Some(ai) = nat_array(self.d, *o, VarId::new(*v)) else {
+            return unsup("$readmem target");
+        };
+        let mut dims = Vec::new();
+        let mut et = t;
+        while let Type::Unpacked { elem, range } = self.d.types.get(et) {
+            dims.push(*range);
+            et = *elem;
+        }
+        let lsb = dims[0].left.min(dims[0].right);
+        // Row `r` of the file order to the storage position.
+        let mut pos = String::from("0usize");
+        let mut stride = 1usize;
+        for r in dims.iter().rev() {
+            let n = r.len() as usize;
+            let k = format!("((r / {stride}) % {n})");
+            let digit = if r.left >= r.right {
+                format!("({} - {k})", n - 1)
+            } else {
+                k
+            };
+            pos = format!("{pos} + {digit} * {stride}");
+            stride *= n;
+        }
+        let sval = |x: Option<&Arg>| -> Res<Option<String>> {
+            match x {
+                None => Ok(None),
+                Some(Arg::Val(x)) => {
+                    let (w, _) = self.vw(*x)?;
+                    let e = Self::vn(*x);
+                    Ok(Some(format!(
+                        "((({e} as u128) << {}) as i128 >> {}) as i64",
+                        128 - w,
+                        128 - w
+                    )))
+                }
+                Some(_) => unsup("$readmem address"),
+            }
+        };
+        let start = match sval(args.get(2))? {
+            Some(e) => format!("({e}).max({lsb}i64) as u64"),
+            None => format!("{lsb}i64 as u64"),
+        };
+        let finish = match sval(args.get(3))? {
+            Some(e) => format!("({e}) as u64"),
+            None => "u64::MAX".to_string(),
+        };
+        let (n, ew) = (ai.len, ai.ew);
+        let nl = ew.div_ceil(64) as usize;
+        let getv = if nl == 1 {
+            format!("m[r * 1] = {pre}.v{v}[p] as u64;")
+        } else {
+            format!("m[r * 2] = {pre}.v{v}[p] as u64; m[r * 2 + 1] = ({pre}.v{v}[p] >> 64) as u64;")
+        };
+        let setv = if nl == 1 {
+            format!(
+                "{pre}.v{v}[p] = (m[r] as {}) & {};",
+                ty(ew),
+                lit(mask_u128(!0, ew), ew)
+            )
+        } else {
+            format!(
+                "{pre}.v{v}[p] = ((m[r * 2] as u128) | ((m[r * 2 + 1] as u128) << 64)) & {};",
+                lit(mask_u128(!0, ew), ew)
+            )
+        };
+        let _ = writeln!(
+            self.out,
+            "{{ let mut m = vec![0u64; {n} * {nl}];\nfor r in 0..{n}usize {{ let p = {pos}; {getv} }}\n{cx}.readmem({hex}, {ew}, {n}, {lsb}, {file:?}, &mut m, {start}, {finish});\nfor r in 0..{n}usize {{ let p = {pos}; {setv} }} }}"
+        );
+        self.wr.push((pre.clone(), *v, *o, false, false));
+        if let Some(cfg) = &self.proc {
+            if pre != &self.st {
+                return unsup("$readmem into a child instance from a dynamic process");
+            }
+            if cfg.dirty.contains(v) {
+                self.out.push_str("k.static_dirty = true;\n");
+            }
+        }
+        Ok(())
+    }
+
     /// System tasks and functions of a dynamic process (the subset with native arguments).
     fn emit_sys(
         &mut self,
@@ -1302,6 +1429,9 @@ impl<'a> Fast<'a> {
         } else {
             return unsup("system task in the static path");
         };
+        if let SysFn::ReadMem { hex } = f {
+            return self.emit_readmem(*hex, args, cx);
+        }
         let file = self.d.files.file_name(vd.loc).to_string();
         let line = vd.loc.line as i32;
         let mut vals = Vec::new();
@@ -1838,9 +1968,11 @@ impl<'a> Fast<'a> {
                 if matches!(vd.op, Op::Write { .. }) {
                     continue;
                 }
-                // System tasks have no value.
-                if self.d.types.bits_info(vd.ty).is_none()
-                    && matches!(vd.op, Op::SysCall(..) | Op::Call { .. })
+                // System tasks have no value; string constants are used by name.
+                if is_wide_const(self.d, vd)
+                    || (self.d.types.bits_info(vd.ty).is_none()
+                        && (matches!(vd.op, Op::SysCall(..) | Op::Call { .. })
+                            || matches!(vd.op, Op::Const(Const::Str(_)))))
                 {
                     continue;
                 }
@@ -1987,10 +2119,17 @@ impl<'a> Fast<'a> {
             }
             let Ok((w, _)) = w_of(self.d, vd.ty) else {
                 // Void-typed (system tasks): no storage.
-                if self.d.types.bits_info(vd.ty).is_none() && matches!(vd.op, Op::SysCall(..)) {
+                if is_wide_const(self.d, vd)
+                    || (self.d.types.bits_info(vd.ty).is_none()
+                        && (matches!(vd.op, Op::SysCall(..))
+                            || matches!(vd.op, Op::Const(Const::Str(_)))))
+                {
                     continue;
                 }
-                return unsup("non-native value in a dynamic process");
+                return unsup(format!(
+                    "non-native value in a dynamic process: {:?}",
+                    vd.op
+                ));
             };
             let _ = writeln!(text, "let mut v{}: {} = 0;", id.index(), ty(w));
         }

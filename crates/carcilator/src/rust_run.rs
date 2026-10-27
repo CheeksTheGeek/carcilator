@@ -162,7 +162,7 @@ fn main_rust_inner(opts: &Options, design: &sv_lang::Design, diag: &mut Diag) ->
         opts.prefix.clone()
     };
     let mdir = Path::new(&opts.mdir);
-    let ws = mdir.join(format!("{prefix}_rs2"));
+    let ws = mdir.join(format!(".{prefix}_rs2"));
     // `CARCILATOR_CODEGEN=native` selects the standalone native generator; designs it does not
     // emit yet (`Unsupported`) fall back to the hybrid with a note on stderr.
     if (std::env::var("CARCILATOR_CODEGEN").is_ok_and(|v| v == "native") || check_file().is_some())
@@ -252,7 +252,7 @@ fn native_flow(
     ws: &Path,
     prefix: &str,
 ) -> Option<i32> {
-    let nws = mdir.join(format!("{prefix}_rsn"));
+    let nws = mdir.join(format!(".{prefix}_rsn"));
     let mut gopts = carc_codegen_native::GenOptions {
         crate_prefix: "n".into(),
         ..Default::default()

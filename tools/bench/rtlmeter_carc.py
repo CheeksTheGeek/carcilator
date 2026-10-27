@@ -1,0 +1,313 @@
+#!/usr/bin/env python3
+"""Carcilator status on RTLMeter configs (front end, --interp, native --binary).
+
+Reads an RTLMeter checkout that the reference baseline (rtlmeter_baseline.sh) already ran in
+$WORK: it reuses each config's `compile-0/_verilate/cmd` (the exact Verilator argument list) and each
+test's `execute-0/<test>/_execute/cmd` (run-time plusargs). Nothing of RTLMeter is copied into this
+repository; results go to a JSONL file (one record per stage) that rtlmeter_collect.py turns into
+docs/bench/rtlmeter.{tsv,md}.
+
+Usage: rtlmeter_carc.py [--wait] CONFIG...        (CONFIG = Design:config, e.g. Servant:serv)
+Env:   RTLMETER, WORK, OUT (jsonl), CARC (binary), VERILATOR, CPUS (taskset range),
+       T_LINT, T_INTERP, T_BUILD, T_RUN (seconds), OD_ROOT (scratch dir; use one per variant),
+       CARC_SLANG_ARGS (passed through to carcilator, e.g. --single-unit)
+Run with: python3 -I tools/bench/rtlmeter_carc.py ...   (stdlib only)
+"""
+
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import time
+
+RTLMETER = os.environ.get("RTLMETER", "/mnt/bulk/carc-bench/rtlmeter")
+WORK = os.environ.get("WORK", f"{RTLMETER}/work")
+OD_ROOT = os.environ.get("OD_ROOT", f"{RTLMETER}/carc")  # per-variant scratch dir
+OUT = os.environ.get("OUT", f"{OD_ROOT}/results.jsonl")
+CARC = os.environ.get("CARC", "/mnt/bulk/carc-target/v2-bench/release/carcilator")
+VERILATOR = os.environ.get("VERILATOR", "/mnt/bulk/carc-ref/install/bin/verilator")
+CPUS = os.environ.get("CPUS", "24-31")
+T_LINT = int(os.environ.get("T_LINT", "900"))
+T_INTERP = int(os.environ.get("T_INTERP", "180"))
+T_BUILD = int(os.environ.get("T_BUILD", "1800"))
+T_RUN = int(os.environ.get("T_RUN", "300"))
+ENV = dict(
+    os.environ,
+    LC_ALL="C",
+    # one target dir per run: concurrent runs sharing one wait on cargo's lock and hit T_BUILD
+    CARCILATOR_TARGET_DIR="/mnt/bulk/carc-target/bench-gen/" + os.path.basename(os.path.normpath(OD_ROOT)),
+    CARGO_BUILD_JOBS="4",
+)
+TS = re.compile(r"^\s*\d+\.\d\d \| ")
+HAS_MAIN = re.compile(r"\bint\s+main\s*\(")
+
+
+def sh(cmd, cwd, timeout, env=None, outfile=None):
+    """Run `cmd` under taskset + GNU time. Returns dict(rc, wall, user, sys, mem_mb, out, timeout)."""
+    tf = f"{cwd}/.time.{os.getpid()}"
+    full = ["taskset", "-c", CPUS, "/usr/bin/time", "-o", tf, "-f", "%e %U %S %M"] + cmd
+    t0 = time.time()
+    try:
+        p = subprocess.run(
+            full, cwd=cwd, env=env or ENV, capture_output=True, timeout=timeout, text=True,
+            errors="replace",
+        )
+        rc, out, to = p.returncode, p.stdout + p.stderr, False
+    except subprocess.TimeoutExpired as e:
+        rc, to = -9, True
+        out = ((e.stdout or b"").decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or ""))
+        out += (e.stderr.decode(errors="replace") if isinstance(e.stderr, bytes) else (e.stderr or ""))
+    wall = time.time() - t0
+    user = syst = mem = None
+    try:
+        last = open(tf).read().strip().splitlines()[-1].split()
+        wall, user, syst, mem = float(last[0]), float(last[1]), float(last[2]), float(last[3]) / 1024
+    except (OSError, IndexError, ValueError):
+        pass
+    try:
+        os.unlink(tf)
+    except OSError:
+        pass
+    if outfile:
+        with open(outfile, "w") as f:
+            f.write(out)
+    return dict(rc=rc, wall=wall, user=user, sys=syst, mem_mb=mem, out=out, timeout=to)
+
+
+def classify(res):
+    """First failure cause for a run result, or None if clean."""
+    out = res["out"]
+    if res["timeout"]:
+        return "timeout"
+    if res["rc"] == 0:
+        return None
+    m = re.findall(r"^%Error-UNSUPPORTED: .*$", out, re.M)
+    if m:
+        return "unsupported: " + norm_msg(m[0])
+    if "panicked" in out or "CARC-INTERNAL" in out or res["rc"] in (101, 134, 139, -11, -6):
+        line = next((l for l in out.splitlines() if "panick" in l or "INTERNAL" in l), f"rc={res['rc']}")
+        return "crash: " + line.strip()[:160]
+    m = re.findall(r"^%Error[^\n]*$", out, re.M)
+    if m:
+        return "diagnostic: " + norm_msg(m[0])
+    return f"rc={res['rc']}: " + (out.strip().splitlines() or [""])[-1][:160]
+
+
+def norm_msg(line):
+    """Drop the file:line:col prefix so identical constructs group together."""
+    line = re.sub(r"^%Error[-A-Z_]*: (?:[^ ]+:\d+:\d+: )?", "", line)
+    return line.strip()[:200]
+
+
+def unsupported_set(out):
+    return sorted({norm_msg(l) for l in re.findall(r"^%Error-UNSUPPORTED: .*$", out, re.M)})
+
+
+def warn_counts(out):
+    c = {}
+    for m in re.finditer(r"^%(Warning|Error)(?:-([A-Z0-9_]+))?:", out, re.M):
+        k = f"{m.group(1)}-{m.group(2) or ''}"
+        c[k] = c.get(k, 0) + 1
+    return c
+
+
+def rec(fp, **kw):
+    fp.write(json.dumps(kw) + "\n")
+    fp.flush()
+
+
+def wait_for(cfg):
+    log = f"{WORK}/run.log"
+    while True:
+        try:
+            if re.search(rf"^--- {re.escape(cfg)} rc=", open(log, errors="replace").read(), re.M):
+                return
+        except OSError:
+            pass
+        time.sleep(30)
+
+
+def do_config(cfg, fp):
+    d, c = cfg.split(":")
+    comp = f"{WORK}/{d}/{c}/compile-0"
+    cmdf = f"{comp}/_verilate/cmd"
+    od = f"{OD_ROOT}/{d}/{c}"
+    os.makedirs(od, exist_ok=True)
+    if not os.path.exists(cmdf):
+        rec(fp, cfg=cfg, stage="setup", status="no baseline compile dir")
+        return
+    toks = [x for x in shlex.split(open(cmdf).read().splitlines()[-1])[1:] if x != "$@"]
+    args, skipped_cpp, i = [], [], 0
+    while i < len(toks):
+        t = toks[i]
+        if t == "-f":
+            lines = open(f"{comp}/{toks[i + 1]}").read().split()
+            # C/C++ without `main` are DPI implementations carcilator compiles and links (docs/dpi.md);
+            # a file with `main` is a Verilator C++ harness and has no carcilator equivalent
+            def harness(l):
+                return l.endswith((".cpp", ".c", ".cc")) and HAS_MAIN.search(
+                    open(f"{comp}/{l}", errors="replace").read()) is not None
+            keep = [f"{comp}/{l}" for l in lines if not harness(l)]
+            skipped_cpp = [os.path.basename(l) for l in lines if harness(l)]
+            with open(f"{od}/filelist.abs", "w") as f:
+                f.write("\n".join(keep) + "\n")
+            args += ["-f", f"{od}/filelist.abs"]
+            i += 2
+        elif t == "-CFLAGS":
+            i += 2
+        elif t.startswith("+incdir+"):
+            args.append("+incdir+" + comp + "/" + t[len("+incdir+"):])
+            i += 1
+        elif t in ("--exe", "--cc"):
+            i += 1
+        else:
+            args.append(t)
+            i += 1
+    rec(fp, cfg=cfg, stage="setup", status="ok", cpp_skipped=skipped_cpp)
+
+    # --- front end: carcilator --lint-only vs reference verilator --lint-only
+    cl = sh([CARC, "--lint-only"] + args, od, T_LINT, outfile=f"{od}/lint.carc.log")
+    vl = sh([VERILATOR, "--lint-only"] + args, od, T_LINT, outfile=f"{od}/lint.verilator.log")
+    rec(
+        fp, cfg=cfg, stage="lint", carc_rc=cl["rc"], carc_wall=cl["wall"], carc_mem=cl["mem_mb"],
+        ver_rc=vl["rc"], ver_wall=vl["wall"], ver_mem=vl["mem_mb"],
+        carc_warn=warn_counts(cl["out"]), ver_warn=warn_counts(vl["out"]),
+        carc_fail=classify(cl), ver_fail=classify(vl), carc_unsup=unsupported_set(cl["out"]),
+    )
+
+    # --- tests, shortest verilator execute first
+    tests = []
+    for t in os.listdir(f"{WORK}/{d}/{c}/execute-0"):
+        ec = f"{WORK}/{d}/{c}/execute-0/{t}/_execute"
+        if not os.path.exists(f"{ec}/cmd"):
+            continue
+        try:
+            el = json.load(open(f"{ec}/time.json"))["elapsed"]
+        except (OSError, ValueError, KeyError):
+            el = 1e9
+        tests.append((el, t))
+    tests.sort()
+
+    nat_exe, nat_state, nat_hybrid = None, None, False  # None = not built yet
+    int_exe, int_state = None, None
+    mode_dead = {}  # mode -> reason, once a mode fails for config-wide reasons
+    for el, t in tests:
+        cdir = f"{od}/{t}"
+        os.makedirs(f"{cdir}/_execute", exist_ok=True)
+        src = f"{WORK}/{d}/{c}/execute-0/{t}"
+        for e in os.listdir(src):
+            if not e.startswith("_") and not os.path.lexists(f"{cdir}/{e}"):
+                os.symlink(os.path.realpath(f"{src}/{e}"), f"{cdir}/{e}")
+        rt = [x for x in shlex.split(open(f"{src}/_execute/cmd").read().splitlines()[-1])[2:] if x != "$@"]
+        plus = [a for a in rt if a.startswith("+")]
+        ref_out = [TS.sub("", l) for l in open(f"{src}/_execute/stdout.log", errors="replace").read().splitlines()]
+        post = open(f"{src}/_postHook/cmd").read().splitlines()[-1] if os.path.exists(f"{src}/_postHook/cmd") else None
+        try:
+            ver_cycles = int(open(f"{src}/_rtlmeter_cycles.txt").read())
+        except (OSError, ValueError):
+            ver_cycles = None
+
+        def check(res, mode):
+            """Run result -> (status, detail)."""
+            f = classify(res)
+            if f:
+                return f.split(":")[0], f
+            with open(f"{cdir}/_execute/stdout.log", "w") as fo:
+                fo.write(res["out"])
+            ok = None
+            if post:
+                p = subprocess.run(["sh", "-c", post], cwd=cdir, capture_output=True, text=True)
+                ok = p.returncode == 0
+            # `- ` lines are the simulator's own statistics and $finish location (path differs).
+            same = [l for l in res["out"].splitlines() if not l.startswith("- ")] == [
+                l for l in ref_out if not l.startswith("- ")
+            ]
+            if ok is False:
+                return "output-mismatch", "post-hook failed" + ("" if not same else " (stdout identical?)")
+            if ok is None and not same:
+                return "output-mismatch", "no post-hook; stdout differs from Verilator"
+            return "pass", f"post-hook {'ok' if ok else 'n/a'}; stdout {'identical' if same else 'differs'} from Verilator"
+
+        # interpreter
+        # interpreter: build the --interp --binary wrapper once, then run it with the test's plusargs
+        if int_state is None:
+            b = sh([CARC, "--interp", "--binary", "--Mdir", f"{od}/int"] + args, od, T_BUILD,
+                   outfile=f"{od}/interp.build.log")
+            f = classify(b)
+            int_exe = f"{od}/int/Vsim"
+            int_state = "ok" if (not f and os.path.exists(int_exe)) else (f or "no executable")
+            rec(fp, cfg=cfg, stage="interp-build", status="pass" if int_state == "ok" else int_state.split(":")[0],
+                detail=int_state, wall=b["wall"], mem_mb=b["mem_mb"], unsup=unsupported_set(b["out"]))
+            if int_state != "ok":
+                mode_dead["interp"] = int_state
+        if "interp" not in mode_dead:
+            r = sh([int_exe] + plus, cdir, T_INTERP, outfile=f"{cdir}/interp.log")
+            st, det = check(r, "interp")
+            rec(
+                fp, cfg=cfg, test=t, stage="interp", status=st, detail=det, wall=r["wall"],
+                mem_mb=r["mem_mb"], ver_exec=el, ver_cycles=ver_cycles, unsup=unsupported_set(r["out"]),
+            )
+            if st in ("unsupported", "diagnostic", "crash", "timeout"):
+                mode_dead["interp"] = det
+
+        else:
+            rec(fp, cfg=cfg, test=t, stage="interp", status="skipped", detail="same as earlier test: " + mode_dead["interp"])
+
+        # native codegen: only if elaboration works (the interp build got past the front end); a run-time
+        # failure of the interpreter says nothing about the native model
+        if int_state != "ok" and int_state.split(":")[0] in ("unsupported", "diagnostic", "crash"):
+            rec(fp, cfg=cfg, test=t, stage="native", status="skipped", detail="front end/elaboration fails: " + int_state)
+            continue
+        if nat_state is None:
+            env = dict(ENV, CARCILATOR_CODEGEN="native")
+            b = sh([CARC, "--binary", "--Mdir", f"{od}/nat"] + args, od, T_BUILD, env=env, outfile=f"{od}/native.build.log")
+            f = classify(b)
+            exe = f"{od}/nat/Vsim"
+            hybrid = "native codegen unsupported" in b["out"]
+            nat_hybrid = hybrid
+            nat_state = "ok" if (not f and os.path.exists(exe)) else (f or "no executable")
+            nat_exe = exe
+            rec(
+                fp, cfg=cfg, stage="native-build", status="pass" if nat_state == "ok" else f.split(":")[0] if f else "fail",
+                detail=nat_state + ("; fell back to hybrid: " + next(
+                    (l.split("(", 1)[-1].rsplit(")", 1)[0] for l in b["out"].splitlines() if "native codegen unsupported" in l), "")
+                    if hybrid else ""), wall=b["wall"], mem_mb=b["mem_mb"],
+            )
+        if nat_state != "ok":
+            rec(fp, cfg=cfg, test=t, stage="native", status="skipped", detail="build: " + nat_state)
+            continue
+        if "native" in mode_dead:
+            rec(fp, cfg=cfg, test=t, stage="native", status="skipped", detail="earlier test: " + mode_dead["native"])
+            continue
+        r = sh([nat_exe] + plus, cdir, T_RUN, outfile=f"{cdir}/native.log")
+        st, det = check(r, "native")
+        kc = None
+        if ver_cycles and r["wall"] and st == "pass":
+            kc = ver_cycles / 1e3 / r["wall"]
+        rec(fp, cfg=cfg, test=t, stage="native", status=st, detail=det, wall=r["wall"], mem_mb=r["mem_mb"],
+            ver_exec=el, ver_cycles=ver_cycles, kcycles_s=kc, hybrid=nat_hybrid)
+        if st == "timeout":
+            mode_dead["native"] = det
+
+
+def main():
+    argv = sys.argv[1:]
+    wait = False
+    if argv and argv[0] == "--wait":
+        wait, argv = True, argv[1:]
+    os.makedirs(os.path.dirname(OUT), exist_ok=True)
+    with open(OUT, "a") as fp:
+        for cfg in argv:
+            if wait:
+                wait_for(cfg)
+            rec(fp, cfg=cfg, stage="begin", t=time.time(), load=open("/proc/loadavg").read().split()[:3])
+            try:
+                do_config(cfg, fp)
+            except Exception as e:  # keep going; record the harness failure
+                rec(fp, cfg=cfg, stage="harness-error", detail=repr(e))
+
+
+if __name__ == "__main__":
+    main()

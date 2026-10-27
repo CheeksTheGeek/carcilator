@@ -206,6 +206,12 @@ pub fn driver_args(opts: &Options, diag: &Diag, allow_use_before_declare: bool) 
         }
     }
 
+    // Experiment hook for the RTLMeter bench harness: extra slang arguments, e.g. `--single-unit`.
+    if let Ok(extra) = std::env::var("CARC_SLANG_ARGS") {
+        for x in extra.split_whitespace() {
+            push(x);
+        }
+    }
     for f in &resolved_files(opts) {
         push(f);
     }

@@ -28,6 +28,7 @@
 #![forbid(unsafe_code)]
 
 mod agg;
+mod assertctl;
 mod assertion;
 mod class;
 mod clocking;

@@ -172,7 +172,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
     }
 
     /// `if (cond) { body }` where `body` emits code.
-    fn when(&mut self, cond: ValueId, body: impl FnOnce(&mut Self)) {
+    pub(crate) fn when(&mut self, cond: ValueId, body: impl FnOnce(&mut Self)) {
         let (t, j) = (self.b.new_block(), self.b.new_block());
         self.b.branch(cond, t, j);
         self.b.switch_to(t);
@@ -234,7 +234,6 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             .map(|k| self.cx.samp.alloc(format!("__Vassert{n}_{k}"), bt, None))
             .collect();
         let zero = self.b.uint(1, 0);
-        let one = self.b.uint(1, 1);
 
         // Every term, once, as a sampled bit.
         let ante_terms: Vec<(u32, ValueId)> = plan
@@ -253,6 +252,23 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             .map(|(o, e)| (o + start, self.sampled_bit(e)))
             .collect();
         let dis = plan.disable.map(|d| self.sampled_bit(d));
+        // Assertion control (V3AssertNfa): `$assertkill` drops every live attempt at the next
+        // tick (the kill counter moved since this assertion last acknowledged it), new attempts
+        // start only while the assertion is on, and the actions run only while it is on.
+        use crate::assertctl::{ASSERT, CONCURRENT};
+        use carc_ir::AssertQuery;
+        let u32t: TypeId = self.b.types().bits(32, false, false);
+        let kill_ack = self.cx.samp.alloc(format!("__Vassert{n}_kill"), u32t, None);
+        let kill_now = self.assert_ctl_get(AssertQuery::Kill, CONCURRENT, ASSERT);
+        let kill_seen = self.b.read(Place::Var(kill_ack), u32t);
+        let killed = self.b.bin(BinOp::Ne, kill_now, kill_seen);
+        self.b
+            .write(Place::Var(kill_ack), kill_now, WriteKind::Blocking);
+        let dis = Some(match dis {
+            Some(d) => self.b.bin(BinOp::LogOr, d, killed),
+            None => killed,
+        });
+        let start_on = self.assert_ctl_get(AssertQuery::On, CONCURRENT, ASSERT);
 
         let (off, on, join) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
         match dis {
@@ -272,7 +288,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let mut vacuous = None;
         for k in (0..=end).rev() {
             let alive = if k == 0 {
-                one
+                start_on
             } else {
                 self.b.read(Place::Var(pend[k as usize - 1]), bt)
             };
@@ -322,6 +338,15 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             .reduce(|a, b| self.b.bin(BinOp::LogOr, a, b));
         let matched = matched.unwrap_or(zero);
         let (rj, ok, done) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
+        let act = self.b.new_block();
+        let on_now = self.assert_ctl_get(AssertQuery::On, CONCURRENT, ASSERT);
+        self.b.branch(on_now, act, done);
+        self.b.switch_to(act);
+        let pass_on = self.assert_ctl_get(AssertQuery::PassOnNonvacuous, CONCURRENT, ASSERT);
+        let vac_on = self.assert_ctl_get(AssertQuery::PassOnVacuous, CONCURRENT, ASSERT);
+        let fail_on = self.assert_ctl_get(AssertQuery::FailOn, CONCURRENT, ASSERT);
+        let matched_ok = self.b.bin(BinOp::LogAnd, matched, pass_on);
+        let matched = matched_ok;
         match reject {
             Some(r) => self.b.branch(r, rj, ok),
             None => self.b.jump(ok),
@@ -339,11 +364,12 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             _ => {}
         };
         if implication || fail.is_none() {
-            fail_action(self);
+            self.when(fail_on, |lw| fail_action(lw));
         } else {
             // One fail action per failed attempt (IEEE 1800-2023 16.12).
             for &bad in &bads {
-                self.when(bad, |lw| fail_action(lw));
+                let b = self.b.bin(BinOp::LogAnd, bad, fail_on);
+                self.when(b, |lw| fail_action(lw));
             }
         }
         self.b.jump(done);
@@ -351,10 +377,11 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         if let Some(p) = pass {
             match (implication, vacuous) {
                 (true, Some(v)) => {
+                    let v = self.b.bin(BinOp::LogAnd, v, vac_on);
                     self.when(v, |lw| lw.stmt(p));
                     self.when(matched, |lw| lw.stmt(p));
                 }
-                (true, None) => self.stmt(p),
+                (true, None) => self.when(pass_on, |lw| lw.stmt(p)),
                 (false, _) => self.when(matched, |lw| lw.stmt(p)),
             }
         }

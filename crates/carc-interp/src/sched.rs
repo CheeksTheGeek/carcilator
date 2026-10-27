@@ -907,7 +907,15 @@ impl<'d> Interp<'d> {
                     let target = match go {
                         Some(b) => b,
                         None => {
-                            if matches!(check, UniqPrio::Unique | UniqPrio::Priority) {
+                            // A VIOLATION_CASE check runs only while any assertion is on
+                            // (`VerilatedContext::assertOn()`).
+                            if matches!(check, UniqPrio::Unique | UniqPrio::Priority)
+                                && self.ctx.assert_ctl_get(
+                                    carcilator_rt::assertctl::AssertQuery::AnyOn,
+                                    0,
+                                    0,
+                                ) != 0
+                            {
                                 let fl = self.fileline(loc);
                                 self.ctx.warn(
                                     carcilator_rt::context::FileLine::new(&fl.0, fl.1),

@@ -316,3 +316,32 @@ fn readmem_and_writemem_of_multi_dimensional_memories() {
     assert!(!build.contains("%Error"), "{build}");
     assert_eq!(out, "00 03 04 0e\n11 12 20\n", "{build}");
 }
+
+#[test]
+fn assertion_control_off_kill_and_actions() {
+    // HammerBlade: `$assertoff` until reset completes, then `$asserton`. `$assertoff` keeps
+    // in-flight concurrent attempts (their failure is reported once back on); `$assertkill`
+    // drops them. `$assertcontrol(9)` turns fail actions off, `(8)` back on, `(7)` turns pass
+    // actions off. Expected outputs are Verilator's (`--assert`).
+    let src = |ctl: &str| {
+        format!(
+            "module top;\n  reg clk = 0; always #5 clk = ~clk;\n  reg a = 0, b = 0;\n  \
+             int fails = 0, passes = 0;\n  \
+             assert property (@(posedge clk) a |-> ##2 b) passes++; else begin fails++; \
+             $display(\"fail %0t\", $time); end\n  \
+             always @(posedge clk) assert (b) else $display(\"imm %0t\", $time);\n  \
+             initial begin\n    #22 a = 1;\n    #10 a = 0;\n    {ctl};\n    #8 $asserton;\n    \
+             #30 $assertcontrol(9);\n    a = 1; #10 a = 0;\n    \
+             #30 $assertcontrol(8); $assertcontrol(7);\n    a = 1; #10 a = 0; b = 1;\n    \
+             #30 $display(\"fails=%0d passes=%0d\", fails, passes);\n    $finish;\n  end\nendmodule\n"
+        )
+    };
+    let imm = "imm 5\nimm 15\nimm 25\nimm 45\n";
+    let tail = "imm 55\nimm 65\nimm 115\n";
+    let (build, out, _) = run("actl-off", &src("$assertoff"));
+    assert!(!build.contains("%Error"), "{build}");
+    assert_eq!(out, format!("{imm}fail 45\n{tail}fails=1 passes=6\n"));
+    let (build, out, _) = run("actl-kill", &src("$assertkill"));
+    assert!(!build.contains("%Error"), "{build}");
+    assert_eq!(out, format!("{imm}{tail}fails=0 passes=7\n"));
+}

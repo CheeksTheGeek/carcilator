@@ -496,6 +496,16 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 };
                 self.sys_emit(ty, f, a)
             }
+            "$assertcontrol"
+            | "$asserton"
+            | "$assertoff"
+            | "$assertkill"
+            | "$assertpasson"
+            | "$assertpassoff"
+            | "$assertfailon"
+            | "$assertfailoff"
+            | "$assertnonvacuouson"
+            | "$assertvacuousoff" => self.assert_ctl(&name, sp, &args),
             "$system" => {
                 let a: Vec<Arg> = args
                     .first()

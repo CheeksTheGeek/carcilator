@@ -527,25 +527,55 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             action(s.immediate_assertion_if_true()),
             action(s.immediate_assertion_if_false()),
         );
-        let c = self.cond_of(cond);
-        let (tb, fb, join) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
+        use crate::assertctl::{
+            ASSERT, ASSUME, FINAL_DEFERRED, OBSERVED_DEFERRED, SIMPLE_IMMEDIATE,
+        };
+        use carc_ir::AssertQuery;
+        // Assertion control (V3Assert `newIfAssertOn` around the whole check, the actions behind
+        // `newIfAssertPassOn`/`newIfAssertFailOn`).
+        let ty = if s.is_final_assertion() == Some(true) {
+            FINAL_DEFERRED
+        } else if s.is_deferred_assertion() == Some(true) {
+            OBSERVED_DEFERRED
+        } else {
+            SIMPLE_IMMEDIATE
+        };
+        let dir = if kind == Some(sv_lang::AssertionKind::Assume) {
+            ASSUME
+        } else {
+            ASSERT
+        };
         self.set_loc(sp);
-        self.b.branch(c, tb, fb);
-        self.b.switch_to(tb);
-        if let Some(p) = pass {
-            self.stmt(p);
-        }
-        self.b.jump(join);
-        self.b.switch_to(fb);
-        match (pass, fail) {
-            (_, Some(f)) => self.stmt(f),
-            (None, None) => {
-                self.fire_message(sp, carc_ir::Severity::Error, "'assert' failed.", Vec::new());
+        let on = self.assert_ctl_get(AssertQuery::On, ty, dir);
+        self.when(on, |me| {
+            let c = me.cond_of(cond);
+            let (tb, fb, join) = (me.b.new_block(), me.b.new_block(), me.b.new_block());
+            me.set_loc(sp);
+            me.b.branch(c, tb, fb);
+            me.b.switch_to(tb);
+            if let Some(p) = pass {
+                let g = me.assert_ctl_get(AssertQuery::PassOnNonvacuous, ty, dir);
+                me.when(g, |me| me.stmt(p));
             }
-            _ => {}
-        }
-        self.b.jump(join);
-        self.b.switch_to(join);
+            me.b.jump(join);
+            me.b.switch_to(fb);
+            if fail.is_some() || pass.is_none() {
+                let g = me.assert_ctl_get(AssertQuery::FailOn, ty, dir);
+                me.when(g, |me| match fail {
+                    Some(f) => me.stmt(f),
+                    None => {
+                        me.fire_message(
+                            sp,
+                            carc_ir::Severity::Error,
+                            "'assert' failed.",
+                            Vec::new(),
+                        );
+                    }
+                });
+            }
+            me.b.jump(join);
+            me.b.switch_to(join);
+        });
     }
 
     fn case(&mut self, s: Statement<'d>) {

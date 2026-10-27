@@ -451,6 +451,36 @@ impl<'d> Interp<'d> {
                 }
                 Value::Bits(BitVec::from_i64(out_w.max(1), n))
             }
+            SysFn::AssertCtl { directives } => {
+                // VerilatedContext::assertCtl takes the low 32 bits of each argument.
+                let arg = |i: usize| {
+                    ids.get(i)
+                        .and_then(|v| fr.vals[v.index()].bits().ok().map(BitVec::low_u64))
+                        .unwrap_or(0) as u32
+                };
+                let (ctl, types) = (arg(0), arg(1));
+                self.ctx.assert_ctl(ctl, types, u32::from(*directives));
+                Value::u(out_w.max(1), 0)
+            }
+            SysFn::AssertCtlGet {
+                query,
+                types,
+                directives,
+            } => {
+                use carcilator_rt::assertctl::AssertQuery as Q;
+                let q = match query {
+                    carc_ir::AssertQuery::On => Q::On,
+                    carc_ir::AssertQuery::Kill => Q::Kill,
+                    carc_ir::AssertQuery::PassOnVacuous => Q::PassOnVacuous,
+                    carc_ir::AssertQuery::PassOnNonvacuous => Q::PassOnNonvacuous,
+                    carc_ir::AssertQuery::FailOn => Q::FailOn,
+                    carc_ir::AssertQuery::AnyOn => Q::AnyOn,
+                };
+                let v = self
+                    .ctx
+                    .assert_ctl_get(q, u32::from(*types), u32::from(*directives));
+                Value::u(out_w.max(1), u64::from(v))
+            }
             SysFn::System => {
                 let Some(v) = ids.first() else {
                     return Ok(Value::u(out_w.max(1), 0));

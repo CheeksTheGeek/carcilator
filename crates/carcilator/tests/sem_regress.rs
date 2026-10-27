@@ -87,3 +87,8 @@ fn unsized_unknown_literal_extends_with_its_top_bit() {
 fn real_to_integer_wraps_instead_of_saturating() {
     check("real_to_wide.sv");
 }
+
+#[test]
+fn nested_pattern_default_reaches_the_scalars() {
+    check("pattern_default_nested.sv");
+}

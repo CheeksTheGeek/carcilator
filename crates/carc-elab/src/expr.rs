@@ -1411,6 +1411,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             && !calls_stateful(e)
             && !formats_enum(e)
             && !folds_unsized_unknown(e)
+            && !nested_default_pattern(e, &t)
             && let Some(mut c) = const_of(&cv, &t)
         {
             if let Const::Bits(b) = &mut c {
@@ -1837,10 +1838,17 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     writes.push((Place::Field(Box::new(Place::Local(l)), i as u32), v));
                 }
             }
-            carc_ir::Type::Unpacked { range, .. } => {
+            carc_ir::Type::Unpacked { range, elem } => {
                 let dir = if range.left >= range.right { -1 } else { 1 };
+                let scalar = self.b.types().bits_info(elem).is_some();
                 for (i, el) in elems.iter().enumerate() {
-                    let v = self.expr(*el);
+                    let el = if scalar {
+                        Self::recursive_default_leaf(e, *el, &elems).unwrap_or(*el)
+                    } else {
+                        *el
+                    };
+                    let v = self.expr(el);
+                    let v = if scalar { self.fit(v, elem) } else { v };
                     let idx = self.b.sint(32, range.left as i64 + dir * i as i64);
                     writes.push((BodyBuilder::index(Place::Local(l), idx), v));
                 }
@@ -1877,6 +1885,30 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.b.write(p, v, WriteKind::Blocking);
         }
         self.b.read(Place::Local(l), ty)
+    }
+
+    /// `'{default: '{default: 7}}` over a multi-dimensional array: slang applies the nested
+    /// default again at the leaves, so each scalar element is a bit-level `'{default: 7}` (all
+    /// ones) of the synthesised row pattern `row`. Verilator applies the inner default to the
+    /// scalar (`t_array_pattern_default_recursive`); that is the value under the conversion.
+    /// The leaves of a synthesised row are one expression repeated, so they share a source range;
+    /// written elements do not.
+    fn recursive_default_leaf(
+        row: Expression<'d>,
+        el: Expression<'d>,
+        all: &[Expression<'d>],
+    ) -> Option<Expression<'d>> {
+        if el.kind() != EK::StructuredAssignmentPattern
+            || row.kind() != EK::SimpleAssignmentPattern
+            || all.len() < 2
+            || all.iter().any(|o| o.source_range() != el.source_range())
+        {
+            return None;
+        }
+        let first = el.pattern_elements().into_iter().next()?;
+        (first.kind() == EK::Conversion)
+            .then(|| first.conversion_operand())
+            .flatten()
     }
 
     /// `{a, b, c}` building a queue or dynamic array; an operand that is itself an array is
@@ -2865,4 +2897,20 @@ fn folds_unsized_unknown(e: Expression<'_>) -> bool {
             .into_iter()
             .flatten()
             .any(|o| unsized_unknown_literal(o).is_some())
+}
+
+/// A structured pattern over a multi-dimensional unpacked array: slang folds a nested
+/// `default:` into all-ones leaves (see `recursive_default_leaf`), so lower it instead.
+fn nested_default_pattern(e: Expression<'_>, t: &Type<'_>) -> bool {
+    if e.kind() == EK::SimpleAssignmentPattern {
+        let els = e.pattern_elements();
+        return els
+            .first()
+            .is_some_and(|f| Lower::recursive_default_leaf(e, *f, &els).is_some());
+    }
+    e.kind() == EK::StructuredAssignmentPattern
+        && t.canonical().is_unpacked_array()
+        && t.canonical()
+            .element_type()
+            .is_some_and(|x| x.canonical().is_unpacked_array())
 }

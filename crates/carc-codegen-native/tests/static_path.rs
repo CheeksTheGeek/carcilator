@@ -745,3 +745,46 @@ fn long_ripple_chain_is_not_a_zero_delay_loop() {
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("*-* All Finished *-*") && !out.contains("zero-delay"), "{out}");
 }
+
+/// `$writememh/b` of associative and unpacked arrays (sorted entries with `@addr` jumps, x/z
+/// digits, partial and descending ranges, an empty array still creates its file): the native
+/// files are byte-identical to the interpreter's.
+#[test]
+fn writemem_files_match_the_interpreter() {
+    let src = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/writemem_assoc.sv"),
+    )
+    .unwrap();
+    let root = tmp().join("writemem");
+    let _ = std::fs::remove_dir_all(&root);
+    let (di, dn) = (root.join("interp"), root.join("native"));
+    let mut files = Vec::new();
+    for dir in [&di, &dn] {
+        std::fs::create_dir_all(dir).unwrap();
+        let sv = root.join(format!("{}.sv", dir.file_name().unwrap().to_string_lossy()));
+        std::fs::write(&sv, src.replace("@OUT@", &dir.display().to_string())).unwrap();
+        let d = elaborate_file(&sv);
+        let r = if dir == &di {
+            interp(&d)
+        } else {
+            run_generated(&d, "writemem_assoc")
+        };
+        assert_eq!(r.0, 0, "{}", r.1);
+        files.push(r.1);
+    }
+    let mut names: Vec<_> = std::fs::read_dir(&di)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    names.sort();
+    assert_eq!(names.len(), 8, "{names:?}");
+    for n in &names {
+        let (a, b) = (std::fs::read(di.join(n)).unwrap(), std::fs::read(dn.join(n)).unwrap());
+        assert_eq!(a, b, "{n:?}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(dn.join("c_h.mem")).unwrap(),
+        "@3\n0a\n1b\n@12c\n2c\n"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -2245,11 +2245,48 @@ impl<'a, 'b> Em<'a, 'b> {
         Ok(())
     }
 
+    /// `$writememh`/`$writememb(file, mem[, start[, finish]])` of an unpacked or associative
+    /// array of vectors: the array is read as one value and the runtime writes the file
+    /// (`memio::writemem`, the interpreter's `write_mem`).
+    fn emit_writemem(&mut self, hex: bool, args: &[Arg]) -> Res<()> {
+        let (Some(Arg::Val(file)), Some(Arg::Place(p))) = (args.first(), args.get(1)) else {
+            return unsup("$writemem without a file and a memory");
+        };
+        let addr = |i: usize| match args.get(i) {
+            Some(Arg::Val(v)) => format!("{}.to_i64(true)", self.vn(*v)),
+            _ => "None".to_string(),
+        };
+        let (start, finish) = (addr(2), addr(3));
+        let pr = self.resolve(p)?;
+        let types = self.types();
+        let Pty::T(t) = pr.pty else {
+            return unsup("$writemem source that is not an unpacked or associative array");
+        };
+        let (elem, (left, right)) = match types.get(t) {
+            Type::Unpacked { elem, range } if !pr.val => (*elem, (range.left, range.right)),
+            Type::Assoc { elem, .. } => (*elem, (0, -1)),
+            _ => return unsup("$writemem source that is not an unpacked or associative array"),
+        };
+        if types.bits_info(elem).is_none() {
+            return unsup("$writemem source that is not an array of vectors");
+        }
+        let name = self.str_bytes(*file)?;
+        let mem = self.read_expr(p, t)?;
+        let _ = writeln!(
+            self.out,
+            "{{ let mv = {mem}; carcilator_rt::native::memio::writemem(k, &{name}, {hex}, {start}, {finish}, {left}, {right}, &mv); }}"
+        );
+        Ok(())
+    }
+
     fn emit_sys(&mut self, vid: ValueId, vd: &ValueDef, f: &SysFn, args: &[Arg]) -> Res<()> {
         let (file, line) = self.fileline(vd.loc);
         let out_w = self.types().bits_info(vd.ty).map_or(32, |i| i.width);
         if let SysFn::ReadMem { hex } = f {
             return self.emit_readmem(*hex, args);
+        }
+        if let SysFn::WriteMem { hex } = f {
+            return self.emit_writemem(*hex, args);
         }
         if let SysFn::ValuePlusargs { fmt } = f {
             return self.emit_value_plusargs(vid, fmt, args);

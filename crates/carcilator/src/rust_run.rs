@@ -278,11 +278,13 @@ fn native_flow(
             }
             renamed = Some(named);
             gopts.testbench = Some(format!(
-                "fn testbench<M: VerilatedModel + PortAccess>(top: &mut M) -> i32 {{\n    \
-                 let dm = carcilator_rt::driver_main::DriverMain::parse({:?}).expect(\"driver main\");\n    \
+                "fn driver_main_text() -> carcilator_rt::driver_main::DriverMain {{\n    \
+                 carcilator_rt::driver_main::DriverMain::parse({:?}).expect(\"driver main\")\n}}\n\
+                 fn testbench_pre(ctx: &ContextRef) {{\n    \
                  let args: Vec<String> = std::env::args().skip(1).collect();\n    \
-                 let ctx = top.context().clone();\n    \
-                 carcilator_rt::driver_main::apply_context(&ctx, &dm, &args);\n    \
+                 carcilator_rt::driver_main::apply_context(ctx, &driver_main_text(), &args);\n}}\n\
+                 fn testbench<M: VerilatedModel + PortAccess>(top: &mut M) -> i32 {{\n    \
+                 let dm = driver_main_text();\n    \
                  carcilator_rt::driver_main::run_driver_main(top, &dm)\n}}\n",
                 dm.render()
             ));

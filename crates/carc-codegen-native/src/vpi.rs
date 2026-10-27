@@ -17,16 +17,16 @@ use std::fmt::Write as _;
 
 /// Dimensions of a variable type: unpacked ranges outermost first, packed ranges outermost
 /// first, and the leaf (`Bits`/`Real`) type.
-struct Shape {
-    unpacked: Vec<(i32, i32)>,
-    packed: Vec<(i32, i32)>,
-    width: u32,
-    signed: bool,
-    four: bool,
-    real: bool,
+pub(crate) struct Shape {
+    pub(crate) unpacked: Vec<(i32, i32)>,
+    pub(crate) packed: Vec<(i32, i32)>,
+    pub(crate) width: u32,
+    pub(crate) signed: bool,
+    pub(crate) four: bool,
+    pub(crate) real: bool,
 }
 
-fn shape(d: &Design, mut ty: TypeId) -> Option<Shape> {
+pub(crate) fn shape(d: &Design, mut ty: TypeId) -> Option<Shape> {
     let t = &d.types;
     let mut unpacked = Vec::new();
     while let Type::Unpacked { elem, range } = t.get(ty) {
@@ -231,7 +231,8 @@ fn table_code(d: &Design, main_rs: &str, top_scope: &str) -> String {
         ncell += d.defs[inst.def].vars.len();
     }
     // Public variables of every instance whose storage the emitted `World` lays out as a plain
-    // field: `s{var}` (single-instance kernel layout) or `i{inst}s{var}` (hierarchy layout).
+    // field: `s{var}` (single-instance kernel layout) or `i{inst}.s{var}` (hierarchy layout,
+    // the per-instance `WI{inst}` struct).
     // A variable aliased to another instance's storage (an interface or by-reference port) has no
     // field of its own and is not registered.
     for &(ii, sc) in &scope_of {
@@ -257,10 +258,12 @@ fn table_code(d: &Design, main_rs: &str, top_scope: &str) -> String {
                     cell: i,
                     scope: sc,
                 }
-            } else if main_rs.contains(&format!("    pub i{ii}s{i}: ")) {
+            } else if inst_struct(main_rs, ii)
+                .is_some_and(|b| b.contains(&format!("    pub s{i}: ")))
+            {
                 Slot {
                     key: format!("{ii}_{i}"),
-                    field: format!("i{ii}s{i}"),
+                    field: format!("i{ii}.s{i}"),
                     cell: cellbase[ii] + i,
                     scope: sc,
                 }
@@ -382,4 +385,12 @@ pub(crate) fn apply(d: &Design, main_rs: String, top_scope: &str) -> String {
     s.push('\n');
     s.push_str(&table);
     s
+}
+
+/// The body of the hierarchy layout's per-instance storage struct `WI{inst}`, if it exists.
+fn inst_struct(main_rs: &str, inst: usize) -> Option<&str> {
+    let head = format!("pub struct WI{inst} {{\n");
+    let start = main_rs.find(&head)? + head.len();
+    let len = main_rs[start..].find("\n}\n")?;
+    Some(&main_rs[start..start + len + 1])
 }

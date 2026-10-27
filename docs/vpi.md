@@ -58,7 +58,8 @@ reachable. `$printtimescale` prints `Time scale of <scope> is <unit> / <prec>`
   `body.rs` (`emit_force`).
 * Unpacked struct variables register with `vpiStructVar` and dotted leaf members
   (`vpiMember`); packed structs are plain vectors.
-* `--trace-vcd` / `--trace` produce no file from native models.
+* `--trace*` works from native models under the driver main (signal table, VCD/FST/SAIF); the
+  `$dump*` system tasks are still ignored, so tests that need them (t_time_vpi_*, t_vpi_comb_trace) fail.
 * `--protect-ids` name hashing and `__idmap.xml` are not implemented.
 * Source pragmas and `.vlt` `public*` entries reach `VarAttrs.public` through
   `carc-front/src/public_spec.rs`; `public_on`/`public_off` regions and per-function `public`

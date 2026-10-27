@@ -60,6 +60,14 @@ pub fn run_generated_tb(d: &Design, name: &str, testbench: &str) -> (i32, String
     native_run::run_tb(d, name, Some(testbench))
 }
 
+/// Like [`run_generated_tb`], with a traceable model (`--trace`).
+pub fn run_generated_trace_tb(d: &Design, name: &str, testbench: &str) -> (i32, String) {
+    native_run::TRACE.with(|c| c.set(true));
+    let out = native_run::run_tb(d, name, Some(testbench));
+    native_run::TRACE.with(|c| c.set(false));
+    out
+}
+
 mod native_run {
     use carc_ir::Design;
     use std::sync::Mutex;
@@ -68,6 +76,7 @@ mod native_run {
         pub static LAST_STATIC: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         pub static LAST_GROUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         pub static MAX_OPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        pub static TRACE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         pub static NO_INLINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
 
@@ -124,6 +133,9 @@ mod native_run {
                     .unwrap_or(3000),
                 n => n,
             },
+            trace: TRACE
+                .with(|c| c.get())
+                .then(carc_codegen_native::TraceOpts::default),
             ..Default::default()
         };
         let exe = {

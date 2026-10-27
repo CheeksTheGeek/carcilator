@@ -28,8 +28,11 @@ mod hier;
 mod model;
 mod modsplit;
 mod stat;
+mod trace;
 mod ty;
 mod vpi;
+
+pub use trace::TraceOpts;
 
 use carc_ir::Design;
 use std::fmt::Write as _;
@@ -67,6 +70,9 @@ pub struct GenOptions {
     /// Extra `[dependencies]` lines (`name = { path = "..." }`) for the top crate, for a
     /// `testbench` that calls into them.
     pub extra_deps: Vec<String>,
+    /// Build a traceable model (`--trace*`, `$dumpvars`): the signal table `trace::table_code`
+    /// emits. `None`: no tracing code at all.
+    pub trace: Option<TraceOpts>,
 }
 
 impl Default for GenOptions {
@@ -87,6 +93,7 @@ impl Default for GenOptions {
             inline_hier: true,
             vpi: false,
             extra_deps: Vec::new(),
+            trace: None,
         }
     }
 }
@@ -160,6 +167,7 @@ pub fn check(design: &Design, opts: &GenOptions) -> Result<(), GenError> {
         inline_hier: opts.inline_hier,
         vpi: opts.vpi,
         max_ops: opts.max_ops_per_fn,
+        trace: opts.trace.as_ref(),
     };
     design::emit(design, opts.testbench.as_deref(), &lay).map(|_| ())
 }
@@ -176,6 +184,7 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         inline_hier: opts.inline_hier,
         vpi: opts.vpi,
         max_ops: opts.max_ops_per_fn,
+        trace: opts.trace.as_ref(),
     };
     let em = design::emit(design, opts.testbench.as_deref(), &lay)?;
     let name = format!("{}_top", opts.crate_prefix);

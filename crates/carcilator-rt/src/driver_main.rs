@@ -22,6 +22,7 @@
 
 use crate::context::FileLine;
 use crate::model::{PortAccess, VerilatedModel};
+use carcilator_trace::{Backend, Tracer};
 
 /// Trace format of the generated main (`self.trace_format`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -342,10 +343,58 @@ impl DriverMain {
 /// Run the generated main on `top`, which must already be constructed with
 /// `DriverMain::top_name` under a context set up by [`apply_context`]. Returns the exit code.
 pub fn run_driver_main<M: VerilatedModel + PortAccess>(top: &mut M, dm: &DriverMain) -> i32 {
+    use carcilator_trace::{fst::FstWriter, saif::SaifWriter, vcd::VcdWriter};
+    use std::io::BufWriter;
+    let Some(t) = &dm.trace else {
+        return run_traced(top, dm, None::<&mut Tracer<VcdWriter<std::io::Sink>>>);
+    };
+    let file = match std::fs::File::create(&t.filename) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("%Error: Can't write '{}': {e}", t.filename);
+            return 1;
+        }
+    };
+    match t.format.as_str() {
+        "fst-c" => run_traced(top, dm, Some(&mut Tracer::new(FstWriter::new(file)))),
+        "saif-c" => run_traced(
+            top,
+            dm,
+            Some(&mut Tracer::new(SaifWriter::new(BufWriter::new(file)))),
+        ),
+        _ => run_traced(
+            top,
+            dm,
+            Some(&mut Tracer::new(VcdWriter::new(BufWriter::new(file)))),
+        ),
+    }
+}
+
+/// The body of the generated main with an optional open tracer
+/// (`topp->trace(tfp, 99); tfp->open(...)`, a `tfp->dump(time)` after every `eval()`,
+/// `tfp->close()` at the end).
+fn run_traced<M: VerilatedModel + PortAccess, B: Backend>(
+    top: &mut M,
+    dm: &DriverMain,
+    mut tr: Option<&mut Tracer<B>>,
+) -> i32 {
     let ctx = top.context().clone();
     let mult = dm.time_multiplier;
+    if let Some(t) = tr.as_deref_mut() {
+        t.set_time_unit(&ctx.timeunit_string());
+        t.set_time_resolution(&ctx.timeprecision_string());
+        t.open();
+        top.trace(t, 99);
+    }
+    let eval = |top: &mut M, tr: &mut Option<&mut Tracer<B>>| {
+        top.eval();
+        if let Some(t) = tr.as_deref_mut() {
+            t.set_time(ctx.time());
+            top.trace_dump(t);
+        }
+    };
     // `topp->eval();` before the first clock edge.
-    top.eval();
+    eval(top, &mut tr);
     if dm.fastclk {
         top.set_bool("fastclk", false);
     }
@@ -358,7 +407,7 @@ pub fn run_driver_main<M: VerilatedModel + PortAccess>(top: &mut M, dm: &DriverM
     let limit = dm.sim_time * mult;
     while (!(!dm.timing_loop || dm.clk) || ctx.time() < limit) && !ctx.got_finish() {
         if dm.timing_loop {
-            top.eval();
+            eval(top, &mut tr);
             if dm.clk {
                 let cycles = ctx.time() / mult;
                 let mut new_time = (cycles + 1) * mult;
@@ -389,7 +438,7 @@ pub fn run_driver_main<M: VerilatedModel + PortAccess>(top: &mut M, dm: &DriverM
                     action = true;
                 }
                 if action {
-                    top.eval();
+                    eval(top, &mut tr);
                 }
                 ctx.time_inc(dm.step * mult);
             }
@@ -404,6 +453,11 @@ pub fn run_driver_main<M: VerilatedModel + PortAccess>(top: &mut M, dm: &DriverM
         });
     }
     top.final_();
+    if let Some(t) = tr
+        && let Err(e) = t.close()
+    {
+        eprintln!("%Error: trace write failed: {e}");
+    }
     if dm.benchmark {
         ctx.stats_print_summary();
     }

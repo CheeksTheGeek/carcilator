@@ -1269,7 +1269,7 @@ impl<'a> Fast<'a> {
         let mut copy_out = Vec::new();
         for (k, a) in args.iter().enumerate() {
             let pw = w_of(d, imp.args[k])?.0;
-            let dir = imp.dirs.get(k).copied().unwrap_or(ArgDir::Input);
+            let dir = crate::dpi::norm_dir(imp.dirs.get(k).copied().unwrap_or(ArgDir::Input));
             match (a, dir) {
                 (Arg::Val(v), ArgDir::Input) => {
                     let (wv, _) = self.vw(*v)?;

@@ -20,7 +20,10 @@ fn binary_mdir_has_no_visible_directory() {
     cmd.current_dir(&tmp)
         .args(["--binary", "--prefix", "Vp", "--Mdir", "obj", "t.sv"]);
     if let Some(t) = std::env::var_os("CARGO_TARGET_DIR") {
-        cmd.env("CARCILATOR_TARGET_DIR", std::path::Path::new(&t).join("pool"));
+        cmd.env(
+            "CARCILATOR_TARGET_DIR",
+            std::path::Path::new(&t).join("pool"),
+        );
     }
     let out = cmd.output().unwrap();
     let text =

@@ -69,7 +69,9 @@ fn main() {
             diag.exit_if_errors();
             std::process::exit(1);
         };
-        std::process::exit(carcilator::rust_run::verilate_only(&opts, &design, &mut diag));
+        std::process::exit(carcilator::rust_run::verilate_only(
+            &opts, &design, &mut diag,
+        ));
     }
     if !opts.flag("reference-port") && std::env::var_os("CARCILATOR_REFERENCE_PORT").is_none() {
         // The v2 path: slang -> CIR -> carc-opt -> generated Rust workspace -> cargo build.

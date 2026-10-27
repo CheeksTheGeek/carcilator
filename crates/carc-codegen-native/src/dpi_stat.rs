@@ -112,7 +112,7 @@ pub(crate) fn fast_wrapper(d: &Design, id: usize, rust: bool, top: usize) -> Res
     let mut post = String::new();
     let mut call: Vec<String> = Vec::new();
     for (k, &t) in imp.args.iter().enumerate() {
-        let dir = imp.dirs.get(k).copied().unwrap_or(ArgDir::Input);
+        let dir = crate::dpi::norm_dir(imp.dirs.get(k).copied().unwrap_or(ArgDir::Input));
         let Some(bi) = n.bits_info(t) else {
             return unsup(format!("DPI import `{name}` argument {k}"));
         };

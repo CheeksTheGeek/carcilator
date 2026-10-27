@@ -2062,7 +2062,7 @@ impl<'a, 'b> Em<'a, 'b> {
             let Some(&aty) = imp.args.get(k) else {
                 return unsup("DPI call passes too many arguments");
             };
-            let dir = imp.dirs.get(k).copied().unwrap_or(ArgDir::Input);
+            let dir = crate::dpi::norm_dir(imp.dirs.get(k).copied().unwrap_or(ArgDir::Input));
             let art = self.rtv(aty)?;
             let coerce = |e: String| match art {
                 Rt::Bits { w, four, .. } => format!("ops::fit({e}, {w}, {four})"),

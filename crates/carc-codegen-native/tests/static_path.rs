@@ -719,7 +719,10 @@ fn comb_blocks_chain_through_array_elements() {
     // The expected values are asserted outright: carc-interp's scheduler has the same
     // self-exclusion and gives the stale `48d3` for every cycle.
     assert_eq!(code, 0);
-    assert!(out.contains("00001235 000048d7\n00001236 000048db"), "{out}");
+    assert!(
+        out.contains("00001235 000048d7\n00001236 000048db"),
+        "{out}"
+    );
 }
 
 /// `assign #2 y = f(a)`: a new evaluation at t=1 supersedes the update pending for t=2, so only
@@ -730,7 +733,10 @@ fn delayed_continuous_assign_is_inertial() {
     let d = elaborate_file(&path);
     let (code, out) = run_generated(&d, "inertial_assign");
     assert_eq!(code, 0, "{out}");
-    assert!(out.contains("[3] iufunc: 4") && !out.contains("[2]"), "{out}");
+    assert!(
+        out.contains("[3] iufunc: 4") && !out.contains("[2]"),
+        "{out}"
+    );
     assert_eq!((code, out), interp(&d));
 }
 
@@ -743,7 +749,10 @@ fn long_ripple_chain_is_not_a_zero_delay_loop() {
     let d = elaborate_file(&path);
     let (code, out) = run_generated(&d, "dfg_deep_chain");
     assert_eq!(code, 0, "{out}");
-    assert!(out.contains("*-* All Finished *-*") && !out.contains("zero-delay"), "{out}");
+    assert!(
+        out.contains("*-* All Finished *-*") && !out.contains("zero-delay"),
+        "{out}"
+    );
 }
 
 /// `$writememh/b` of associative and unpacked arrays (sorted entries with `@addr` jumps, x/z
@@ -779,7 +788,10 @@ fn writemem_files_match_the_interpreter() {
     names.sort();
     assert_eq!(names.len(), 8, "{names:?}");
     for n in &names {
-        let (a, b) = (std::fs::read(di.join(n)).unwrap(), std::fs::read(dn.join(n)).unwrap());
+        let (a, b) = (
+            std::fs::read(di.join(n)).unwrap(),
+            std::fs::read(dn.join(n)).unwrap(),
+        );
         assert_eq!(a, b, "{n:?}");
     }
     assert_eq!(

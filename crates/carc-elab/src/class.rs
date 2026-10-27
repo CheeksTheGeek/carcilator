@@ -290,6 +290,21 @@ impl<'d> ClassSet<'d> {
                     } else {
                         methods.push(Some(m));
                     }
+                    // A `static` local of a method is shared by all objects: a class static
+                    // that keeps its value between calls and takes its initialiser once.
+                    for l in crate::defs::static_locals(m) {
+                        let Some(lt) = l.declared_type().or_else(|| l.value_type()) else {
+                            continue;
+                        };
+                        self.declare_type(out, &lt);
+                        let Ok(ty) = lower_type(&mut out.types, &lt, four, &self.table) else {
+                            continue;
+                        };
+                        let idx = stats.len() as u32;
+                        stats.push((Symbol::new(&format!("{}.{}", m.name(), l.name())), ty));
+                        self.table.stat.insert(l.id(), (cid, idx, ty));
+                        statics.push((idx, l));
+                    }
                 }
                 _ => {}
             }

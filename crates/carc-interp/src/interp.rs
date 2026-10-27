@@ -27,6 +27,8 @@ pub struct RtOptions {
     pub wake_verilator_order: bool,
     /// Instance name of the model (Verilator's `Vtop{"top"}` name): the `%m` prefix.
     pub top_name: Option<String>,
+    /// `--x-initial-edge`: every sensitivity trigger fires once at initialisation.
+    pub x_initial_edge: bool,
 }
 
 /// How the run ended.
@@ -138,6 +140,8 @@ pub(crate) struct ProcInfo<'d> {
     pub kind: ProcKindX,
     pub sens: Option<&'d EventExpr>,
     pub implicit_cells: Vec<usize>,
+    /// An `always_comb` (see `Regions::comb_late`).
+    pub always_comb: bool,
 }
 
 /// An entered named block that a `disable` can leave (see `Terminator::ScopeEnter`).
@@ -204,6 +208,9 @@ pub(crate) struct TermW {
 }
 
 pub(crate) struct Waiter {
+    /// The terms could not be resolved yet (a null handle on the path): when a cell on the path
+    /// changes, arm the thread's event control again instead of waking it.
+    pub rearm: bool,
     pub thread: usize,
     pub epoch: u64,
     pub terms: Vec<TermW>,
@@ -228,6 +235,10 @@ pub(crate) struct Regions {
     /// before the rest of the active region so sequential logic sees settled nets, as Verilator's
     /// ordered `act`/`nba` evaluation does.
     pub comb: VecDeque<Item>,
+    /// `always_comb` processes that stay event driven: they run once the continuous assignments
+    /// and port connections queued in `comb` settled, so they do not observe a glitch between two
+    /// of them (the levelized order of Verilator's `V3Order`).
+    pub comb_late: VecDeque<Item>,
     pub active: VecDeque<Item>,
     pub inactive: VecDeque<Item>,
     pub nba: VecDeque<Item>,

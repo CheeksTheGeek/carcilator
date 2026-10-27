@@ -458,7 +458,12 @@ fn emit_proc<'a>(
             )
         }
         Spawn::Comb => {
-            format!("    {{ let t = k.new_comb_thread(p{tag}{n}, {i}); {reg} k.wake(t); }}\n")
+            let ctor = if exclude_writes {
+                "new_late_comb_thread"
+            } else {
+                "new_comb_thread"
+            };
+            format!("    {{ let t = k.{ctor}(p{tag}{n}, {i}); {reg} k.wake(t); }}\n")
         }
         _ => format!("    {{ let t = k.new_thread(p{tag}{n}, {i}, false); {reg} k.wake(t); }}\n"),
     })
@@ -865,6 +870,11 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
 
     // ---- assemble ------------------------------------------------------------------------------
     let tp = i32::from(design.timescale.precision.0);
+    let xie = if lay.x_initial_edge {
+        "    k.x_initial_edge = true;\n"
+    } else {
+        ""
+    };
     let tu = i32::from(tdef.time_unit.0);
     let mut s = String::from(HEADER);
     let all_inits = format!("{inits}{frame_inits}{st_inits}");
@@ -884,8 +894,8 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
         r#"fn make(mut ctx: Context) -> (Kernel<World>, World) {{
     ctx.set_time_precision({tp});
     ctx.set_time_unit({tu});
-    let k: Kernel<World> = Kernel::new(ctx, {n_cells});
-    let w = World::new();
+    let mut k: Kernel<World> = Kernel::new(ctx, {n_cells});
+{xie}    let w = World::new();
     (k, w)
 }}
 

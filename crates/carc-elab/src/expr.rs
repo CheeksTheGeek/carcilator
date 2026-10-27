@@ -11,8 +11,8 @@ use crate::defs::DefInfo;
 use crate::loc::Locs;
 use crate::types::{Mode, const_of, lower_type, resolve_unknown, svint_bits, zero_const};
 use carc_ir::{
-    Arg, BinOp, BlockId, BodyBuilder, Callee, Const, Idx, InsideItem, LocalId, Op, Place,
-    RealBinOp, RealUnOp, SliceDir, SrcLoc, StrOp, TypeId, UnOp, ValueId, VarId, WriteKind,
+    Arg, BinOp, BlockId, BodyBuilder, Callee, Const, ConstBits, Idx, InsideItem, LocalId, Op,
+    Place, RealBinOp, RealUnOp, SliceDir, SrcLoc, StrOp, TypeId, UnOp, ValueId, VarId, WriteKind,
 };
 use std::collections::{HashMap, HashSet};
 use sv_lang::{BinaryOp, Expression, SourceSpan, Symbol, SymbolId, Type, UnaryOp};
@@ -106,6 +106,9 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     pub inited: HashSet<SymbolId>,
     /// Compound assignment: the current value of the left-hand side, for `LValueReference`.
     pub lv_stack: Vec<(Place, TypeId, ValueId)>,
+    /// Set by an rvalue select: the outermost unpacked select clamps an out-of-range index to the
+    /// first element when it selects a sub-array (Verilator V3Unknown "mid-multidimension read").
+    pub clamp_mid: bool,
     /// `(break target, continue target)` of the enclosing loops.
     pub loops: Vec<(BlockId, BlockId)>,
     /// Function result local and the block that returns it.
@@ -165,6 +168,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             locals: HashMap::new(),
             inited: HashSet::new(),
             lv_stack: Vec::new(),
+            clamp_mid: false,
             loops: Vec::new(),
             ret: None,
             exit_blk: None,
@@ -693,7 +697,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             );
             return None;
         }
-        if sym.kind() == YK::ClassProperty {
+        if sym.kind() == YK::ClassProperty || self.cx.classes.stat.contains_key(&id) {
             let this = if self.cx.classes.stat.contains_key(&id) {
                 None
             } else {
@@ -815,6 +819,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let base = e.select_value()?;
                 let bt = base.expr_type()?;
                 if bt.canonical().is_unpacked_array() {
+                    let clamp = self.clamp_mid;
                     let (bp, bty) = self.place(base)?;
                     let (carc_ir::Type::Unpacked { elem, .. }
                     | carc_ir::Type::Dynamic { elem }
@@ -825,7 +830,30 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                         return None;
                     };
                     let sel = e.selector()?;
-                    let i = self.expr(sel);
+                    self.clamp_mid = false;
+                    let mut i = self.expr(sel);
+                    self.clamp_mid = clamp;
+                    if clamp
+                        && let carc_ir::Type::Unpacked { range, .. } =
+                            self.b.types().get(bty).clone()
+                        && matches!(self.b.types().get(elem), carc_ir::Type::Unpacked { .. })
+                        && let Some(info) = self.bi(i)
+                    {
+                        let ity = self.b.types().bits(32, true, info.four_state);
+                        let iv = self.convert(i, ity);
+                        let (lo, hi) = (
+                            i64::from(range.left.min(range.right)),
+                            i64::from(range.left.max(range.right)),
+                        );
+                        let (lo, hi) = (self.b.sint(32, lo), self.b.sint(32, hi));
+                        let a = self.b.bin(BinOp::Ge, iv, lo);
+                        let c = self.b.bin(BinOp::Le, iv, hi);
+                        let ok = self.b.bin(BinOp::LogAnd, a, c);
+                        let one = self.b.uint(1, 1);
+                        let ok = self.b.bin(BinOp::CaseEq, ok, one);
+                        let first = self.b.sint(32, i64::from(range.left));
+                        i = self.b.mux(ok, iv, first);
+                    }
                     Some((BodyBuilder::index(bp, i), elem))
                 } else if bt.canonical().is_integral() {
                     let (bp, bty) = self.place(base)?;
@@ -1383,8 +1411,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         if let Some(cv) = e.constant_value()
             && !calls_stateful(e)
             && !formats_enum(e)
+            && !folds_unsized_unknown(e)
+            && !nested_default_pattern(e, &t)
             && let Some(mut c) = const_of(&cv, &t)
         {
+            if let Const::Bits(b) = &mut c {
+                extend_unsized_unknown(e, b);
+            }
             // slang scales `5ns` to its own context unit, 1ns when the body declares none;
             // Verilator's default is 1ps (V3Options.h:110), the unit the definition carries.
             if let (EK::TimeLiteral, Const::Real(r), Some(sc)) =
@@ -1591,7 +1624,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     return self.poison(ty);
                 };
                 if bt.canonical().is_unpacked_array() {
-                    match self.place(e) {
+                    let saved = std::mem::replace(&mut self.clamp_mid, true);
+                    let pl = self.place(e);
+                    self.clamp_mid = saved;
+                    match pl {
                         Some((p, pty)) => {
                             self.set_loc(sp);
                             self.b.read(p, pty)
@@ -1803,10 +1839,17 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     writes.push((Place::Field(Box::new(Place::Local(l)), i as u32), v));
                 }
             }
-            carc_ir::Type::Unpacked { range, .. } => {
+            carc_ir::Type::Unpacked { range, elem } => {
                 let dir = if range.left >= range.right { -1 } else { 1 };
+                let scalar = self.b.types().bits_info(elem).is_some();
                 for (i, el) in elems.iter().enumerate() {
-                    let v = self.expr(*el);
+                    let el = if scalar {
+                        Self::recursive_default_leaf(e, *el, &elems).unwrap_or(*el)
+                    } else {
+                        *el
+                    };
+                    let v = self.expr(el);
+                    let v = if scalar { self.fit(v, elem) } else { v };
                     let idx = self.b.sint(32, range.left as i64 + dir * i as i64);
                     writes.push((BodyBuilder::index(Place::Local(l), idx), v));
                 }
@@ -1843,6 +1886,30 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.b.write(p, v, WriteKind::Blocking);
         }
         self.b.read(Place::Local(l), ty)
+    }
+
+    /// `'{default: '{default: 7}}` over a multi-dimensional array: slang applies the nested
+    /// default again at the leaves, so each scalar element is a bit-level `'{default: 7}` (all
+    /// ones) of the synthesised row pattern `row`. Verilator applies the inner default to the
+    /// scalar (`t_array_pattern_default_recursive`); that is the value under the conversion.
+    /// The leaves of a synthesised row are one expression repeated, so they share a source range;
+    /// written elements do not.
+    fn recursive_default_leaf(
+        row: Expression<'d>,
+        el: Expression<'d>,
+        all: &[Expression<'d>],
+    ) -> Option<Expression<'d>> {
+        if el.kind() != EK::StructuredAssignmentPattern
+            || row.kind() != EK::SimpleAssignmentPattern
+            || all.len() < 2
+            || all.iter().any(|o| o.source_range() != el.source_range())
+        {
+            return None;
+        }
+        let first = el.pattern_elements().into_iter().next()?;
+        (first.kind() == EK::Conversion)
+            .then(|| first.conversion_operand())
+            .flatten()
     }
 
     /// `{a, b, c}` building a queue or dynamic array; an operand that is itself an array is
@@ -2729,6 +2796,14 @@ fn calls_stateful(e: Expression<'_>) -> bool {
     {
         return true;
     }
+    // A string-valued user function may format `%m`: slang folds it to the declaration path,
+    // while the run-time name also has the model's instance name in front (`top.t.f`).
+    if e.kind() == EK::Call
+        && e.is_system_call() != Some(true)
+        && e.expr_type().is_some_and(|t| t.canonical().is_string())
+    {
+        return true;
+    }
     e.operands().iter().any(|o| calls_stateful(*o))
 }
 
@@ -2738,15 +2813,26 @@ fn formats_enum(e: Expression<'_>) -> bool {
     e.kind() == EK::Call
         && e.call_subroutine_name()
             .is_some_and(|n| matches!(n.as_str(), "$sformatf" | "$psprintf" | "$sformat"))
-        && e.operands().iter().any(|a| {
-            let mut a = *a;
-            while a.kind() == EK::Conversion
-                && let Some(op) = a.conversion_operand()
-            {
-                a = op;
-            }
-            a.expr_type().is_some_and(|t| t.canonical().is_enum())
-        })
+        && (formats_hier_name(e)
+            || e.operands().iter().any(|a| {
+                let mut a = *a;
+                while a.kind() == EK::Conversion
+                    && let Some(op) = a.conversion_operand()
+                {
+                    a = op;
+                }
+                a.expr_type().is_some_and(|t| t.canonical().is_enum())
+            }))
+}
+
+/// A `$sformatf` whose literal format has `%m`: the name depends on the model's instance name
+/// (`top.t.f` in the regression driver), which slang cannot know when it folds the call.
+fn formats_hier_name(e: Expression<'_>) -> bool {
+    e.operands().iter().any(|a| {
+        a.kind() == EK::StringLiteral
+            && a.string_literal_value()
+                .is_some_and(|s| s.replace("%%", "").contains("%m"))
+    })
 }
 
 /// The interface definition a virtual interface type names, from the text slang prints for it
@@ -2778,4 +2864,73 @@ fn strip_comments(src: &str) -> String {
         }
     }
     out
+}
+
+/// The unsized based literal (`'hx`, `'dZ`) under `e`'s conversions, when its most significant
+/// bit is X or Z. LRM 5.7.1 extends such a literal with that bit to the width of its context;
+/// slang zero-extends it, which no comparison of constants may see.
+fn unsized_unknown_literal<'d>(e: Expression<'d>) -> Option<(Expression<'d>, u32, (bool, bool))> {
+    let mut x = e;
+    while x.kind() == EK::Conversion {
+        x = x.conversion_operand()?;
+    }
+    if x.kind() != EK::IntegerLiteral || x.is_declared_unsized() != Some(true) {
+        return None;
+    }
+    let c = svint_bits(x.integer_literal_value()?.as_integer()?);
+    let top = c.width.checked_sub(1)?;
+    let (v, u) = (
+        (c.value[(top / 64) as usize] >> (top % 64)) & 1 != 0,
+        (c.unknown[(top / 64) as usize] >> (top % 64)) & 1 != 0,
+    );
+    u.then_some((x, c.width, (v, u)))
+}
+
+/// Apply `unsized_unknown_literal` to the already converted constant `b` of `e`.
+fn extend_unsized_unknown(e: Expression<'_>, b: &mut ConstBits) {
+    let Some((_, lw, (v, _))) = unsized_unknown_literal(e) else {
+        return;
+    };
+    if e.kind() != EK::Conversion {
+        return;
+    }
+    for i in lw..b.width {
+        let (w, m) = ((i / 64) as usize, 1u64 << (i % 64));
+        b.unknown[w] |= m;
+        if v {
+            b.value[w] |= m;
+        } else {
+            b.value[w] &= !m;
+        }
+    }
+}
+
+/// A comparison of constants with such a literal operand: slang folded it with the zero
+/// extension, so lower it instead.
+fn folds_unsized_unknown(e: Expression<'_>) -> bool {
+    e.kind() == EK::BinaryOp
+        && matches!(
+            e.binary_op(),
+            Some(BinaryOp::CaseEquality | BinaryOp::CaseInequality)
+        )
+        && [e.left(), e.right()]
+            .into_iter()
+            .flatten()
+            .any(|o| unsized_unknown_literal(o).is_some())
+}
+
+/// A structured pattern over a multi-dimensional unpacked array: slang folds a nested
+/// `default:` into all-ones leaves (see `recursive_default_leaf`), so lower it instead.
+fn nested_default_pattern(e: Expression<'_>, t: &Type<'_>) -> bool {
+    if e.kind() == EK::SimpleAssignmentPattern {
+        let els = e.pattern_elements();
+        return els
+            .first()
+            .is_some_and(|f| Lower::recursive_default_leaf(e, *f, &els).is_some());
+    }
+    e.kind() == EK::StructuredAssignmentPattern
+        && t.canonical().is_unpacked_array()
+        && t.canonical()
+            .element_type()
+            .is_some_and(|x| x.canonical().is_unpacked_array())
 }

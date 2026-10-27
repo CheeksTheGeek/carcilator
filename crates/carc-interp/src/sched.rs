@@ -75,6 +75,18 @@ impl<'d> Interp<'d> {
     }
 
     /// Evaluate the constants of a body so event expressions with constant indices resolve.
+    /// Compute the plain reads of a body that an event term depends on, in order; reads whose
+    /// operands are not available yet are skipped.
+    fn prefill_reads(&self, fr: &mut Frame<'d>) {
+        for (id, vd) in fr.body.values.iter_enumerated() {
+            if let Op::Read(p) = &vd.op
+                && let Ok(Some((loc, _))) = self.resolve(&fr.env(), p)
+            {
+                fr.vals[id.index()] = self.get_loc(&loc);
+            }
+        }
+    }
+
     fn prefill_consts(&self, fr: &mut Frame<'d>) {
         for (id, vd) in fr.body.values.iter_enumerated() {
             match &vd.op {
@@ -275,6 +287,24 @@ impl<'d> Interp<'d> {
         self.cells[c].waiters.retain(|w| waiters[*w].is_some());
     }
 
+    /// `--x-initial-edge` (V3SchedTrigger): wake every process waiting on a trigger once, as if
+    /// each had seen an edge at initialisation.
+    pub(crate) fn fire_initial_edges(&mut self) {
+        for wid in 0..self.waiters.len() {
+            let Some(w) = self.waiters[wid].take() else {
+                continue;
+            };
+            let m = &self.meta[w.thread];
+            if !m.alive || m.epoch != w.epoch {
+                continue;
+            }
+            self.meta[w.thread].snap = Some(w.terms.iter().map(|t| t.last.clone()).collect());
+            self.meta[w.thread].snap_locs = Some(w.terms.iter().map(|t| t.loc.clone()).collect());
+            self.meta[w.thread].epoch += 1;
+            self.wake(w.thread);
+        }
+    }
+
     fn check_waiter(&mut self, wid: usize, c: usize) {
         let Some(mut w) = self.waiters[wid].take() else {
             return;
@@ -309,13 +339,44 @@ impl<'d> Interp<'d> {
             }
             fire |= hit;
         }
-        if fire {
+        if fire && w.rearm {
+            self.meta[w.thread].epoch += 1;
+            let tid = w.thread;
+            if let Some(pi) = self.meta[tid].proc_info.clone()
+                && let Some(ev) = pi.sens
+                && let Err(e) = self.arm_explicit(tid, &pi, ev)
+            {
+                self.finish.get_or_insert(ExitStatus::Error(e));
+            }
+        } else if fire {
             self.meta[w.thread].snap = Some(w.terms.iter().map(|t| t.last.clone()).collect());
             self.meta[w.thread].snap_locs = Some(w.terms.iter().map(|t| t.loc.clone()).collect());
             self.meta[w.thread].epoch += 1;
             self.wake(w.thread);
         } else {
             self.waiters[wid] = Some(w);
+        }
+    }
+
+    /// Wake a parent whose `join`/`join_any` a finishing child satisfied. Verilator resumes the
+    /// joining parent inline, before the sibling threads of the same trigger run, so an active
+    /// thread goes to the front of the queue.
+    fn wake_joined(&mut self, tid: usize) {
+        let m = &self.meta[tid];
+        let plain = m.alive
+            && !m.queued
+            && m.sched_key.is_none()
+            && !m.observed
+            && !m.program
+            && m.proc_info
+                .as_ref()
+                .is_none_or(|p| p.kind != ProcKindX::Comb);
+        if plain {
+            let g = m.run_gen;
+            self.meta[tid].queued = true;
+            self.regions.active.push_front(Item::Run(tid, g));
+        } else {
+            self.wake(tid);
         }
     }
 
@@ -336,7 +397,13 @@ impl<'d> Interp<'d> {
             .as_ref()
             .is_some_and(|p| p.kind == ProcKindX::Comb)
         {
-            self.regions.comb.push_back(Item::Run(tid, m.run_gen));
+            let late = m.proc_info.as_ref().is_some_and(|p| p.always_comb);
+            let q = if late {
+                &mut self.regions.comb_late
+            } else {
+                &mut self.regions.comb
+            };
+            q.push_back(Item::Run(tid, m.run_gen));
         } else {
             self.regions.active.push_back(Item::Run(tid, m.run_gen));
         }
@@ -352,6 +419,7 @@ impl<'d> Interp<'d> {
             }
         }
         self.waiters.push(Some(Waiter {
+            rearm: false,
             thread: tid,
             epoch,
             terms,
@@ -610,7 +678,7 @@ impl<'d> Interp<'d> {
             };
             let parent = grp.parent;
             if wake {
-                self.wake(parent);
+                self.wake_joined(parent);
             }
         }
     }
@@ -734,7 +802,37 @@ impl<'d> Interp<'d> {
     ) -> Res<()> {
         let mut fr = self.fresh_frame(Owner::Def(pi.def), pi.inst, pi.body);
         self.prefill_consts(&mut fr);
-        let mut terms = self.event_terms(&fr.env(), ev, Owner::Def(pi.def))?;
+        let mut terms = match self.event_terms(&fr.env(), ev, Owner::Def(pi.def)) {
+            Ok(t) => t,
+            Err(_) => {
+                // A term through a class handle (`always @ec.e`) needs the handle read first.
+                self.prefill_reads(&mut fr);
+                match self.event_terms(&fr.env(), ev, Owner::Def(pi.def)) {
+                    Ok(t) => t,
+                    Err(e) if e.contains("null object") => {
+                        // Wait for the handle to be set, then evaluate the terms (`always
+                        // @(h.ev)` before `h = new`).
+                        let mut cells: Vec<usize> = fr
+                            .body
+                            .values
+                            .iter()
+                            .filter_map(|vd| match &vd.op {
+                                Op::Read(p) => self.root_cell_of(pi.inst, None, p),
+                                _ => None,
+                            })
+                            .collect();
+                        cells.sort_unstable();
+                        cells.dedup();
+                        self.subscribe_cells(tid, &cells);
+                        if let Some(Some(w)) = self.waiters.last_mut() {
+                            w.rearm = true;
+                        }
+                        return Ok(());
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+        };
         let snap = self.meta[tid].snap.take();
         let mut cells = Vec::new();
         if let Some(snap) = snap
@@ -1766,6 +1864,10 @@ impl<'d> Interp<'d> {
         self.run_preponed()?;
         self.spawn_all()
             .map_err(|e| format!("{e} (starting processes)"))?;
+        if self.opts.x_initial_edge {
+            self.settle()?;
+            self.fire_initial_edges();
+        }
         loop {
             self.settle()?;
             self.postponed()?;
@@ -1803,7 +1905,15 @@ impl<'d> Interp<'d> {
                         .as_ref()
                         .is_some_and(|p| p.kind == ProcKindX::Comb)
                     {
-                        self.regions.comb.push_back(Item::Run(tid, g));
+                        if self.meta[tid]
+                            .proc_info
+                            .as_ref()
+                            .is_some_and(|p| p.always_comb)
+                        {
+                            self.regions.comb_late.push_back(Item::Run(tid, g));
+                        } else {
+                            self.regions.comb.push_back(Item::Run(tid, g));
+                        }
                     } else {
                         self.regions.active.push_back(Item::Run(tid, g));
                     }
@@ -2014,6 +2124,7 @@ impl<'d> Interp<'d> {
                 .regions
                 .comb
                 .pop_front()
+                .or_else(|| self.regions.comb_late.pop_front())
                 .or_else(|| self.regions.active.pop_front())
             {
                 self.exec_item(it)?;
@@ -2075,7 +2186,10 @@ impl<'d> Interp<'d> {
             let (mut r, mut w, mut s) = (HashSet::new(), HashSet::new(), HashSet::new());
             self.collect_rw(Owner::Def(def), inst, body, &mut r, &mut w, &mut s);
             if exclude_writes {
-                r.retain(|c| !w.contains(c));
+                // LRM 9.2.2.2.1 excludes a written expression by longest static prefix: a
+                // written element of an unpacked aggregate does not exclude the other
+                // elements the block reads, so aggregates stay in the sensitivity list.
+                r.retain(|c| !w.contains(c) || matches!(self.cells[*c].value, Value::Array(_)));
             }
             implicit_cells = r.into_iter().collect();
             implicit_cells.sort_unstable();
@@ -2087,6 +2201,7 @@ impl<'d> Interp<'d> {
             kind,
             sens,
             implicit_cells,
+            always_comb: exclude_writes,
         };
         let sched_key = self.static_key(def, key);
         let observed = std::mem::take(&mut self.next_observed);
@@ -2129,14 +2244,19 @@ impl<'d> Interp<'d> {
         Ok(())
     }
 
+    /// The next Active-region item: continuous assignments and port connections first, then the
+    /// `always_comb` processes, then the rest.
+    fn pop_active(&mut self) -> Option<Item> {
+        self.regions
+            .comb
+            .pop_front()
+            .or_else(|| self.regions.comb_late.pop_front())
+            .or_else(|| self.regions.active.pop_front())
+    }
+
     pub(crate) fn settle(&mut self) -> Res<()> {
         loop {
-            if let Some(it) = self
-                .regions
-                .comb
-                .pop_front()
-                .or_else(|| self.regions.active.pop_front())
-            {
+            if let Some(it) = self.pop_active() {
                 self.exec_item(it)?;
             } else if !self.regions.inactive.is_empty() {
                 let q = std::mem::take(&mut self.regions.inactive);

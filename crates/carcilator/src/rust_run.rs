@@ -264,6 +264,7 @@ fn native_flow(
     let nws = mdir.join(format!(".{prefix}_rsn"));
     let mut gopts = carc_codegen_native::GenOptions {
         crate_prefix: "n".into(),
+        x_initial_edge: opts.flag("x-initial-edge"),
         ..Default::default()
     };
     if let Ok(root) = std::env::var("CARCILATOR_ROOT") {

@@ -116,6 +116,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         types: u8,
         directives: u8,
     ) -> ValueId {
+        if self.cx.mode.no_assert {
+            let w = if query == AssertQuery::Kill { 32 } else { 1 };
+            return self.b.uint(w, 0);
+        }
         // The kill query is a counter (`assertCtlGet` returns uint32_t).
         let w = if query == AssertQuery::Kill { 32 } else { 1 };
         let bt = self.b.types().bits(w, false, false);

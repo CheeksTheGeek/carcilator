@@ -55,6 +55,8 @@ pub(crate) struct Layout<'a> {
     pub max_ops: usize,
     /// See `GenOptions::trace`.
     pub trace: Option<&'a crate::TraceOpts>,
+    /// See `GenOptions::x_initial_edge`.
+    pub x_initial_edge: bool,
 }
 
 /// Kinds of thread a process becomes (mirrors `carc-interp`'s spawn).
@@ -714,10 +716,12 @@ fn emit_with(
             Spawn::Comb => {
                 // Combinational processes run in the comb region, ahead of the `initial`
                 // blocks (hier.rs does the same; t_concat_casts).
-                let _ = writeln!(
-                    spawns,
-                    "    {{ let t = k.new_comb_thread(p{n}, 0); k.wake(t); }}"
-                );
+                let ctor = if p.kind == ProcKind::AlwaysComb {
+                    "new_late_comb_thread"
+                } else {
+                    "new_comb_thread"
+                };
+                let _ = writeln!(spawns, "    {{ let t = k.{ctor}(p{n}, 0); k.wake(t); }}");
             }
             _ => {
                 let _ = writeln!(
@@ -858,6 +862,11 @@ fn emit_with(
     // ---- assemble -------------------------------------------------------------------------
     let ncells = def.vars.len();
     let tp = i32::from(design.timescale.precision.0);
+    let xie = if lay.x_initial_edge {
+        "    k.x_initial_edge = true;\n"
+    } else {
+        ""
+    };
     let tu = i32::from(def.time_unit.0);
     let mut s = String::from(HEADER);
     let (sd_field, sd_init) = match &plan {
@@ -1017,7 +1026,7 @@ fn emit_with(
     ctx.set_time_precision({tp});
     ctx.set_time_unit({tu});
 {dpi_init}    let mut k: Kernel<World> = Kernel::new(ctx, {ncells});
-    let mut w = World::new();
+{xie}    let mut w = World::new();
 {init_calls}{static_init}{static_hook}{spawns}    (k, w)
 }}
 

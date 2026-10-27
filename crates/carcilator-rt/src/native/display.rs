@@ -19,6 +19,94 @@ pub enum FmtVal<'a> {
     Str(&'a [u8]),
     /// A composite (queue, class handle, struct, ...): printed as `<complex>` like the interpreter.
     Complex,
+    /// An aggregate printed by `%p`; the shape string says how (see `pattern_text`).
+    Pat(&'a super::dynv::Value, &'static str),
+}
+
+/// The `%p` text of `v` for a shape: `h` integer, `s` string, `r` real, `a(E)` array/queue,
+/// `m(K,E)` associative array, `t(name:S,...)` struct. Returns the text and the rest of `shape`.
+fn pat<'s>(ctx: &Context, v: &super::dynv::Value, shape: &'s str) -> Option<(String, &'s str)> {
+    use super::dynv::Value as V;
+    let head = shape.as_bytes().first()?;
+    let rest = &shape[1..];
+    let join = |items: Vec<String>| format!("'{{{}}}", items.join(", "));
+    match (head, v) {
+        (b'h', V::Bits(b)) => {
+            let t = radix_string(b, 4);
+            let t = t.trim_start_matches('0');
+            Some((format!("'h{}", if t.is_empty() { "0" } else { t }), rest))
+        }
+        (b's', V::Str(s)) => Some((format!("\"{}\"", String::from_utf8_lossy(s)), rest)),
+        (b'r', V::Real(r)) => Some((
+            String::from_utf8_lossy(&format(ctx, &FmtSpec::new(b"%g"), &[Arg::Real(*r)])).into(),
+            rest,
+        )),
+        (b'a', V::Array(a)) => {
+            let inner = rest.strip_prefix('(')?;
+            let mut after = inner;
+            let mut items = Vec::new();
+            for x in a {
+                let (t, r) = pat(ctx, x, inner)?;
+                items.push(t);
+                after = r;
+            }
+            if a.is_empty() {
+                after = skip(inner)?;
+            }
+            Some((join(items), after.strip_prefix(')')?))
+        }
+        (b'm', V::Map(m)) => {
+            let inner = rest.strip_prefix('(')?;
+            let kend = skip(inner)?;
+            let eshape = kend.strip_prefix(',')?;
+            let aend = skip(eshape)?;
+            let mut items = Vec::new();
+            for (k, x) in m {
+                let (kt, _) = pat(ctx, k, inner)?;
+                let (xt, _) = pat(ctx, x, eshape)?;
+                items.push(format!("{kt}:{xt}"));
+            }
+            Some((join(items), aend.strip_prefix(')')?))
+        }
+        (b't', V::Array(a)) => {
+            let mut cur = rest.strip_prefix('(')?;
+            let mut items = Vec::new();
+            let mut vals = a.iter();
+            while !cur.starts_with(')') {
+                let colon = cur.find(':')?;
+                let name = &cur[..colon];
+                let (t, r) = pat(ctx, vals.next()?, &cur[colon + 1..])?;
+                items.push(format!("{name}:{t}"));
+                cur = r.strip_prefix(',').unwrap_or(r);
+            }
+            Some((join(items), &cur[1..]))
+        }
+        _ => None,
+    }
+}
+
+/// The remainder of `shape` after one complete shape.
+fn skip(shape: &str) -> Option<&str> {
+    let head = *shape.as_bytes().first()?;
+    let rest = &shape[1..];
+    match head {
+        b'h' | b's' | b'r' => Some(rest),
+        b'a' => skip(rest.strip_prefix('(')?)?.strip_prefix(')'),
+        b'm' => {
+            let r = skip(rest.strip_prefix('(')?)?.strip_prefix(',')?;
+            skip(r)?.strip_prefix(')')
+        }
+        b't' => {
+            let mut cur = rest.strip_prefix('(')?;
+            while !cur.starts_with(')') {
+                let colon = cur.find(':')?;
+                let r = skip(&cur[colon + 1..])?;
+                cur = r.strip_prefix(',').unwrap_or(r);
+            }
+            Some(&cur[1..])
+        }
+        _ => None,
+    }
 }
 
 /// One formatting argument: the value and its signedness.
@@ -183,9 +271,19 @@ pub fn render(
         }
         cuts.push((new_fmt.len(), subst.len() > before));
     }
+    let pats: Vec<Option<String>> = args
+        .iter()
+        .map(|a| match &a.value {
+            FmtVal::Pat(v, shape) => pat(ctx, v, shape).map(|(t, _)| t),
+            _ => None,
+        })
+        .collect();
     let arg_of = |k: usize| -> Arg<'_> {
         if let Some(Some(text)) = subst.get(k) {
             return Arg::Str(text.as_bytes());
+        }
+        if let Some(Some(t)) = pats.get(k) {
+            return Arg::Complex(t.as_bytes());
         }
         match &args[k].value {
             FmtVal::Bits(b) => Arg::Int {
@@ -195,7 +293,7 @@ pub fn render(
             },
             FmtVal::Real(r) => Arg::Real(*r),
             FmtVal::Str(s) => Arg::Str(s),
-            FmtVal::Complex => Arg::Complex(b"<complex>"),
+            FmtVal::Complex | FmtVal::Pat(..) => Arg::Complex(b"<complex>"),
         }
     };
     let mut out = Vec::new();

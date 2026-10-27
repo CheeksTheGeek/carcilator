@@ -73,6 +73,8 @@ pub struct GenOptions {
     /// Build a traceable model (`--trace*`, `$dumpvars`): the signal table `trace::table_code`
     /// emits. `None`: no tracing code at all.
     pub trace: Option<TraceOpts>,
+    /// `--x-initial-edge`: every sensitivity trigger fires once at initialisation.
+    pub x_initial_edge: bool,
 }
 
 impl Default for GenOptions {
@@ -94,6 +96,7 @@ impl Default for GenOptions {
             vpi: false,
             extra_deps: Vec::new(),
             trace: None,
+            x_initial_edge: false,
         }
     }
 }
@@ -168,6 +171,7 @@ pub fn check(design: &Design, opts: &GenOptions) -> Result<(), GenError> {
         vpi: opts.vpi,
         max_ops: opts.max_ops_per_fn,
         trace: opts.trace.as_ref(),
+        x_initial_edge: opts.x_initial_edge,
     };
     design::emit(design, opts.testbench.as_deref(), &lay).map(|_| ())
 }
@@ -185,6 +189,7 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         vpi: opts.vpi,
         max_ops: opts.max_ops_per_fn,
         trace: opts.trace.as_ref(),
+        x_initial_edge: opts.x_initial_edge,
     };
     let em = design::emit(design, opts.testbench.as_deref(), &lay)?;
     let name = format!("{}_top", opts.crate_prefix);

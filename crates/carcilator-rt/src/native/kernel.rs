@@ -273,6 +273,9 @@ pub struct Thread<W> {
     /// The region the thread runs in: [`REGION_ACTIVE`], [`REGION_OBSERVED`] (an assertion or a
     /// clocking block's `#0` sampling) or [`REGION_REACTIVE`] (a clocking block's drive).
     pub region: u8,
+    /// An `always_comb` that stays event driven: queued after the continuous assignments and
+    /// port connections (`comb`), as `carc-interp`'s `regions.comb_late`.
+    pub comb_late: bool,
 }
 
 /// The default region (comb or active, by [`Thread::comb`]).
@@ -377,6 +380,7 @@ pub struct Kernel<W> {
     pub(crate) cur: u32,
     active: VecDeque<Item<W>>,
     comb: VecDeque<Item<W>>,
+    comb_late: VecDeque<Item<W>>,
     inactive: VecDeque<Item<W>>,
     nba: VecDeque<Item<W>>,
     /// Observed and Reactive regions (`carc-interp` `regions.observed`/`regions.reactive`).
@@ -422,6 +426,9 @@ pub struct Kernel<W> {
     pub any_forced: bool,
     /// Coroutine threads (forks and waiting tasks), see `coro.rs`.
     pub(crate) co: super::coro::Coro,
+    /// `--x-initial-edge`: every trigger fires once at initialisation.
+    pub x_initial_edge: bool,
+    initial_edges_done: bool,
 }
 
 impl<W> Kernel<W> {
@@ -438,6 +445,7 @@ impl<W> Kernel<W> {
             heap: ncells as u32,
             active: VecDeque::new(),
             comb: VecDeque::new(),
+            comb_late: VecDeque::new(),
             inactive: VecDeque::new(),
             nba: VecDeque::new(),
             observed: VecDeque::new(),
@@ -458,6 +466,8 @@ impl<W> Kernel<W> {
             max_activations: 50_000_000,
             finals: Vec::new(),
             time0: Vec::new(),
+            x_initial_edge: false,
+            initial_edges_done: false,
             static_eval: None,
             static_dirty: false,
             forced: std::collections::HashMap::new(),
@@ -524,6 +534,7 @@ impl<W> Kernel<W> {
             static_always,
             comb: false,
             region: REGION_ACTIVE,
+            comb_late: false,
         });
         (self.th.len() - 1) as u32
     }
@@ -535,12 +546,20 @@ impl<W> Kernel<W> {
         t
     }
 
+    /// Create an `always_comb` thread that is not statically scheduled (see [`Thread::comb_late`]).
+    pub fn new_late_comb_thread(&mut self, run: ThreadFn<W>, inst: u32) -> u32 {
+        let t = self.new_comb_thread(run, inst);
+        self.th[t as usize].comb_late = true;
+        t
+    }
+
     /// Queue a runnable thread in the region its kind runs in.
     fn push_run(&mut self, tid: u32) {
         let m = &self.th[tid as usize];
         match m.region {
             REGION_OBSERVED => self.observed.push_back(Item::Run(tid)),
             REGION_REACTIVE => self.reactive.push_back(Item::Run(tid)),
+            _ if m.comb_late => self.comb_late.push_back(Item::Run(tid)),
             _ if m.comb => self.comb.push_back(Item::Run(tid)),
             _ => self.active.push_back(Item::Run(tid)),
         }
@@ -1004,6 +1023,13 @@ impl<W> Kernel<W> {
         f(w, self, Tc { tid, inst });
     }
 
+    fn pop_active(&mut self) -> Option<Item<W>> {
+        self.comb
+            .pop_front()
+            .or_else(|| self.comb_late.pop_front())
+            .or_else(|| self.active.pop_front())
+    }
+
     fn exec_item(&mut self, w: &mut W, it: Item<W>) {
         match it {
             Item::Run(t) => self.run_thread(w, t),
@@ -1022,7 +1048,7 @@ impl<W> Kernel<W> {
             {
                 return;
             }
-            if let Some(it) = self.comb.pop_front().or_else(|| self.active.pop_front()) {
+            if let Some(it) = self.pop_active() {
                 self.exec_item(w, it);
             } else if !self.inactive.is_empty() {
                 let q = std::mem::take(&mut self.inactive);
@@ -1043,7 +1069,7 @@ impl<W> Kernel<W> {
             {
                 return;
             }
-            if let Some(it) = self.comb.pop_front().or_else(|| self.active.pop_front()) {
+            if let Some(it) = self.pop_active() {
                 self.exec_item(w, it);
             } else if !self.inactive.is_empty() {
                 let q = std::mem::take(&mut self.inactive);
@@ -1070,9 +1096,31 @@ impl<W> Kernel<W> {
         }
     }
 
+    /// `--x-initial-edge` (V3SchedTrigger): once the first settle has subscribed every waiter,
+    /// wake each of them as if its trigger had seen an edge.
+    fn fire_initial_edges(&mut self, w: &mut W) {
+        if !self.x_initial_edge || self.initial_edges_done {
+            return;
+        }
+        self.initial_edges_done = true;
+        self.settle(w);
+        for wid in 0..self.waiters.len() {
+            let Some(wt) = self.waiters[wid].take() else {
+                continue;
+            };
+            if !self.th[wt.thread as usize].alive || self.th[wt.thread as usize].epoch != wt.epoch {
+                continue;
+            }
+            self.th[wt.thread as usize].epoch += 1;
+            self.wake(wt.thread);
+        }
+    }
+
     /// Run the static `eval` (and whatever it wakes) to quiescence once, as a model's `eval()`
     /// does: the entry point for a design that is entirely static, driven from outside.
     pub fn eval_static(&mut self, w: &mut W) {
+        // Each external `eval()` is a new time step: the zero-delay-loop budget starts over.
+        self.activations = 0;
         self.static_dirty = true;
         self.settle(w);
     }
@@ -1119,6 +1167,7 @@ impl<W> Kernel<W> {
                 self.wake(t);
             }
         }
+        self.fire_initial_edges(w);
         loop {
             self.run_preponed(w);
             self.settle(w);
@@ -1243,6 +1292,7 @@ impl<W> Kernel<W> {
                 self.wake(t);
             }
         }
+        self.fire_initial_edges(w);
         loop {
             self.settle(w);
             self.postponed(w);

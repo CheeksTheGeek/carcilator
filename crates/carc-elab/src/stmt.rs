@@ -59,6 +59,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             // once, at time 0.
             if self.cx.info().var_of.contains_key(&m.id())
                 || self.cx.pkgs.vars.contains_key(&m.id())
+                || self.cx.classes.stat.contains_key(&m.id())
             {
                 continue;
             }
@@ -346,7 +347,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         };
         self.set_loc(sp);
         // The written value is ignored; the current value has the right type.
-        let z = self.b.read(p.clone(), pty);
+        let z = if matches!(p, carc_ir::Place::Concat(_)) {
+            let v = self.expr(t);
+            self.fit(v, pty)
+        } else {
+            self.b.read(p.clone(), pty)
+        };
         let kind = if s.procedural_deassign_is_release() {
             WriteKind::Release
         } else {

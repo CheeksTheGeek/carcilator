@@ -26,6 +26,17 @@ pub(crate) fn elaborate(
         four_state: opts.flag("four-state"),
         x_assign_ones: opts.x_assign == "1",
         no_timing: opts.timing == Some(false),
+        no_assert: opts.flag_set("assert") == Some(false),
+        // The regression driver's main names the model (`top`): `%m` starts with it.
+        model_prefix: match crate::dpi_lib::classify(opts) {
+            Ok(crate::dpi_lib::Parts {
+                driver: Some((_, dm)),
+                ..
+            }) if !dm.top_name.is_empty() => {
+                Box::leak(format!("{}.", dm.top_name).into_boxed_str())
+            }
+            _ => "",
+        },
         ..carc_elab::ElabOptions::default()
     };
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -59,6 +70,7 @@ fn run(d: &carc_ir::Design, plusargs: &[String], copts: &Options, dpi: Option<&s
     };
     let opts = RtOptions {
         x_initial,
+        x_initial_edge: copts.flag("x-initial-edge"),
         plusargs: plusargs
             .iter()
             .filter(|a| a.starts_with('+'))
@@ -173,6 +185,7 @@ fn run_driver(
     };
     let opts = RtOptions {
         x_initial,
+        x_initial_edge: copts.flag("x-initial-edge"),
         plusargs: plusargs
             .iter()
             .filter(|a| a.starts_with('+'))

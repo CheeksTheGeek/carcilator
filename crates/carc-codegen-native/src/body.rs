@@ -1218,7 +1218,12 @@ impl<'a, 'b> Em<'a, 'b> {
                 }
                 Rt::Real => format!("FmtArg {{ value: FmtVal::Real({n}), signed: false }}"),
                 Rt::Str => format!("FmtArg {{ value: FmtVal::Str(&{n}), signed: false }}"),
-                Rt::Dyn => "FmtArg { value: FmtVal::Complex, signed: false }".to_string(),
+                Rt::Dyn => match pattern_shape(self.types(), self.body.values[*v].ty) {
+                    Some(sh) => {
+                        format!("FmtArg {{ value: FmtVal::Pat(&{n}, {sh:?}), signed: false }}")
+                    }
+                    None => "FmtArg { value: FmtVal::Complex, signed: false }".to_string(),
+                },
                 Rt::Void => return unsup("format argument without a value"),
             });
         }
@@ -3386,4 +3391,32 @@ fn block_on_cycle(body: &carc_ir::Body, start: carc_ir::BlockId) -> bool {
         }
     }
     false
+}
+
+/// The shape string of an aggregate type for the runtime's `%p` printer
+/// (`carcilator_rt::native::display`): `h` integer, `s` string, `r` real, `a(E)` array or queue,
+/// `m(K,E)` associative array, `t(name:S,...)` struct. `None` for anything else.
+fn pattern_shape(t: &carc_ir::TypeTable, ty: carc_ir::TypeId) -> Option<String> {
+    use carc_ir::Type as T;
+    Some(match t.get(ty) {
+        T::Unpacked { elem, .. } | T::Dynamic { elem } | T::Queue { elem, .. } => {
+            format!("a({})", pattern_shape(t, *elem)?)
+        }
+        T::Assoc { elem, key } => format!(
+            "m({},{})",
+            pattern_shape(t, (*key)?)?,
+            pattern_shape(t, *elem)?
+        ),
+        T::Struct { fields } => {
+            let parts: Option<Vec<String>> = fields
+                .iter()
+                .map(|(n, ft)| Some(format!("{n}:{}", pattern_shape(t, *ft)?)))
+                .collect();
+            format!("t({})", parts?.join(","))
+        }
+        T::String => "s".into(),
+        T::Real(_) => "r".into(),
+        T::Bits { .. } | T::Enum { .. } => "h".into(),
+        _ => return None,
+    })
 }

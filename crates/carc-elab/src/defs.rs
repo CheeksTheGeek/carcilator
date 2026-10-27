@@ -336,7 +336,7 @@ fn same_body<'d>(a: SSym<'d>, b: SSym<'d>) -> bool {
 /// The static local variables of a module- or package-level subroutine that must live outside
 /// its frame: those with a declaration initialiser (run once, not per call) and, in an
 /// `automatic` subroutine, every one declared `static` (the frame would not keep them).
-fn static_locals<'d>(sub: SSym<'d>) -> Vec<SSym<'d>> {
+pub(crate) fn static_locals<'d>(sub: SSym<'d>) -> Vec<SSym<'d>> {
     fn walk<'d>(scope: SSym<'d>, auto: bool, ret: &Option<SymbolId>, out: &mut Vec<SSym<'d>>) {
         for m in scope.members() {
             match m.kind() {
@@ -475,6 +475,8 @@ struct P1<'d> {
     mode: Mode,
     /// A `tri*` net or an `inout` port exists.
     tristate: bool,
+    /// `inout` ports declared `tri0`/`tri1`: the pull their alias chain inherits.
+    pull_ports: Vec<(DefId, carc_ir::VarId, carc_ir::Resolution)>,
     pkgs: PkgTable,
     pkg_infos: Vec<PkgInfo<'d>>,
     classes: ClassSet<'d>,
@@ -708,6 +710,11 @@ impl<'d> P1<'d> {
                         attrs: VarAttrs::default(),
                         loc: SrcLoc::NONE,
                     });
+                    if matches!(port, Some(PortDir::Inout | PortDir::Output))
+                        && let (_, r @ (Resolution::Tri0 | Resolution::Tri1)) = net_kinds(nk)
+                    {
+                        self.pull_ports.push((did, v, r));
+                    }
                     let info = &mut self.infos[di];
                     info.var_of.insert(m.id(), v);
                     info.var_by_name.insert(name.clone(), v);
@@ -1166,7 +1173,23 @@ impl<'d> P1<'d> {
             let Some(first) = decl.first_token() else {
                 continue;
             };
-            return match first.text() {
+            // A port declaration starts with its direction; the net type follows it.
+            let mut word = first.text().to_string();
+            if matches!(word.as_str(), "input" | "output" | "inout") {
+                let mut seen = 0;
+                word.clear();
+                decl.visit_with_tokens(|c| {
+                    if let sv_lang::Child::Token(t) = c {
+                        seen += 1;
+                        if seen == 2 {
+                            word = t.text().to_string();
+                            return sv_lang::Walk::Break;
+                        }
+                    }
+                    sv_lang::Walk::Continue
+                });
+            }
+            return match word.as_str() {
                 "tri" => N::Tri,
                 "tri0" => N::Tri0,
                 "tri1" => N::Tri1,
@@ -1191,6 +1214,8 @@ pub(crate) fn elaborate(design: &sv_lang::Design, opts: ElabOptions) -> (Design,
         four_state: opts.four_state,
         x_ones: opts.x_assign_ones,
         no_timing: opts.no_timing,
+        no_assert: opts.no_assert,
+        model_prefix: opts.model_prefix,
         nets4: false,
     };
     let (d, msgs, tristate) = elaborate_in(design, opts, mode);
@@ -1215,6 +1240,7 @@ fn elaborate_in(
     let mut p = P1 {
         mode,
         tristate: false,
+        pull_ports: Vec::new(),
         pkgs: PkgTable::default(),
         pkg_infos: Vec::new(),
         classes: ClassSet::default(),
@@ -1444,6 +1470,7 @@ fn elaborate_in(
             .map(|&v| PortBinding::Unconnected { port: v })
             .collect();
     }
+    pull_through_aliases(&mut p.out, &p.pull_ports);
     let nfiles = names.keys().next_back().map_or(0, |k| *k as usize + 1);
     let mut files = vec![String::new(); nfiles];
     for (k, v) in names {
@@ -1451,6 +1478,82 @@ fn elaborate_in(
     }
     p.out.files.files = files;
     (p.out, msgs, saw_z)
+}
+
+/// A `tri0`/`tri1` net declared on a child's `inout` port pulls the net the port shares storage
+/// with (IEEE 1800-2023 6.6.2 net collapse; Verilator merges the nets and keeps the pull type).
+/// The alias chain is followed up to the root variable, and every plain wire on it takes the pull.
+fn pull_through_aliases(d: &mut Design, pulls: &[(DefId, carc_ir::VarId, carc_ir::Resolution)]) {
+    use carc_ir::{HierRoot, Resolution, VarKind};
+    let walk = |d: &Design, from: carc_ir::InstId, path: &carc_ir::HierPath| {
+        let mut cur = match path.root {
+            HierRoot::Up(n) => {
+                let mut c = from;
+                for _ in 0..n {
+                    c = d.insts[c].parent?;
+                }
+                c
+            }
+            HierRoot::Top(n) => *d.tops.get(n as usize)?,
+        };
+        for s in &path.steps {
+            cur = *d.insts[cur].children.get(*s as usize)?;
+        }
+        Some(cur)
+    };
+    let mut set: Vec<(carc_ir::InstId, carc_ir::VarId, Resolution)> = Vec::new();
+    for (iid, inst) in d.insts.iter_enumerated() {
+        for pb in &inst.ports {
+            let (PortBinding::Alias { port, .. } | PortBinding::Connect { port, .. }) = pb else {
+                continue;
+            };
+            let Some(&(_, _, resolution)) = pulls
+                .iter()
+                .find(|(pd, pv, _)| *pd == inst.def && pv == port)
+            else {
+                continue;
+            };
+            // An output port's connection writes the parent's net: that net takes the pull.
+            if let PortBinding::Connect { conn, .. } = pb {
+                let parent = inst.parent.unwrap_or(iid);
+                for v in &d.defs[d.insts[parent].def].bodies[*conn].values {
+                    if let Op::Write {
+                        place: carc_ir::Place::Var(tv),
+                        ..
+                    } = &v.op
+                    {
+                        set.push((parent, *tv, resolution));
+                    }
+                }
+                continue;
+            }
+            let (mut ci, mut cv) = (iid, *port);
+            // Climb at most the hierarchy depth.
+            for _ in 0..64 {
+                let Some(PortBinding::Alias { target, .. }) = d.insts[ci]
+                    .ports
+                    .iter()
+                    .find(|b| matches!(b, PortBinding::Alias { port, .. } if *port == cv))
+                else {
+                    break;
+                };
+                let parent = d.insts[ci].parent.unwrap_or(ci);
+                let Some(ti) = walk(d, parent, &target.path) else {
+                    break;
+                };
+                (ci, cv) = (ti, target.var);
+                set.push((ci, cv, resolution));
+            }
+        }
+    }
+    for (i, v, r) in set {
+        let def = d.insts[i].def;
+        if let VarKind::Net { resolution, .. } = &mut d.defs[def].vars[v].kind
+            && *resolution == Resolution::Wire
+        {
+            *resolution = r;
+        }
+    }
 }
 
 fn remap_def(def: &mut Definition, map: &[TypeId], seed: usize) {
@@ -1791,16 +1894,29 @@ pub(crate) fn lower_func<'d>(
     // `%m` in a subroutine names it: `top.u.f` in a module, the declaration path for a package
     // function or class method (`p.f`, `$unit.C.m`), which no instance prefixes.
     match sym.parent().map(|p| p.kind()) {
-        Some(YK::Package | YK::ClassType) => {
+        Some(YK::Package | YK::ClassType | YK::CompilationUnit) => {
             let path = sym.hierarchical_path().replace("::", ".");
-            // A class declared in the compilation unit is `$unit.C` (a package is never in it).
-            let in_unit = sym.parent().is_some_and(|c| c.kind() == YK::ClassType)
-                && sym.parent().and_then(|c| c.parent()).map(|u| u.kind())
-                    == Some(YK::CompilationUnit);
-            lw.m_base = Some(if in_unit {
-                format!("$unit.{path}")
+            // A class or function declared in the compilation unit is `$unit.C` (a package is
+            // never in it).
+            let in_unit = sym
+                .parent()
+                .is_some_and(|c| c.kind() == YK::CompilationUnit)
+                || (sym.parent().is_some_and(|c| c.kind() == YK::ClassType)
+                    && sym.parent().and_then(|c| c.parent()).map(|u| u.kind())
+                        == Some(YK::CompilationUnit));
+            let path = if sym
+                .parent()
+                .is_some_and(|c| c.kind() == YK::CompilationUnit)
+            {
+                sym.name().to_string()
             } else {
                 path
+            };
+            let prefix = lw.cx.mode.model_prefix;
+            lw.m_base = Some(if in_unit {
+                format!("{prefix}$unit.{path}")
+            } else {
+                format!("{prefix}{path}")
             });
         }
         _ => lw.m_path.push(sym.name().to_string()),

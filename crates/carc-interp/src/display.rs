@@ -7,6 +7,7 @@
 
 use crate::bitvec::{Bit, BitVec};
 use crate::value::Value;
+use carc_ir::types::{Type, TypeId, TypeTable};
 use carcilator_rt::context::Context;
 use carcilator_rt::fmt::{Arg, FmtSpec, format};
 
@@ -14,6 +15,61 @@ use carcilator_rt::fmt::{Arg, FmtSpec, format};
 pub struct FmtArg {
     pub value: Value,
     pub signed: bool,
+    /// `%p` text of an aggregate (unpacked array, queue, associative array, struct).
+    pub text: Option<Vec<u8>>,
+}
+
+/// The `%p` rendering of `v` of type `ty` inside an aggregate (Verilator's `VL_TO_STRING`):
+/// integers as `'h<hex>`, strings quoted, structs as `'{name:value, ...}`.
+pub fn pattern_text(ctx: &Context, types: &TypeTable, v: &Value, ty: TypeId) -> Option<String> {
+    let join = |items: Vec<String>| format!("'{{{}}}", items.join(", "));
+    Some(match (types.get(ty), v) {
+        (
+            Type::Unpacked { elem, .. } | Type::Dynamic { elem } | Type::Queue { elem, .. },
+            Value::Array(a),
+        ) => join(
+            a.iter()
+                .map(|x| pattern_text(ctx, types, x, *elem))
+                .collect::<Option<_>>()?,
+        ),
+        (Type::Struct { fields }, Value::Array(a)) => join(
+            fields
+                .iter()
+                .zip(a)
+                .map(|((n, t), x)| Some(format!("{}:{}", n, pattern_text(ctx, types, x, *t)?)))
+                .collect::<Option<_>>()?,
+        ),
+        (Type::Assoc { elem, key }, Value::Map(m)) => join(
+            m.iter()
+                .map(|(k, x)| {
+                    let k = match key {
+                        Some(kt) => pattern_text(ctx, types, k, *kt)?,
+                        None => pattern_text(ctx, types, k, *elem)?,
+                    };
+                    Some(format!("{k}:{}", pattern_text(ctx, types, x, *elem)?))
+                })
+                .collect::<Option<_>>()?,
+        ),
+        (Type::Enum { base, items }, Value::Bits(b)) => {
+            match items
+                .iter()
+                .find(|(_, c)| b.to_u64() == c.value.first().copied())
+            {
+                Some((n, _)) => n.to_string(),
+                None => pattern_text(ctx, types, v, *base)?,
+            }
+        }
+        (Type::String, Value::Str(s)) => format!("\"{}\"", String::from_utf8_lossy(s)),
+        (Type::Real(_), Value::Real(r)) => {
+            String::from_utf8_lossy(&format(ctx, &FmtSpec::new(b"%g"), &[Arg::Real(*r)])).into()
+        }
+        (_, Value::Bits(b)) => {
+            let t = radix_string(b, 4);
+            let t = t.trim_start_matches('0');
+            format!("'h{}", if t.is_empty() { "0" } else { t })
+        }
+        _ => return None,
+    })
 }
 
 fn digit(bits: &[Bit]) -> char {
@@ -173,6 +229,9 @@ pub fn render(
     let arg_of = |k: usize| -> Arg<'_> {
         if let Some(Some(text)) = subst.get(k) {
             return Arg::Str(text.as_bytes());
+        }
+        if let Some(t) = &args[k].text {
+            return Arg::Complex(t);
         }
         match &args[k].value {
             Value::Bits(b) => Arg::Int {

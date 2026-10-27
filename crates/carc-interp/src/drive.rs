@@ -58,7 +58,12 @@ impl Interp<'_> {
         self.collect_preponed();
         self.run_preponed()?;
         self.drive.preponed_for = Some(self.ctx.time);
-        self.spawn_all()
+        self.spawn_all()?;
+        if self.opts.x_initial_edge {
+            self.settle()?;
+            self.fire_initial_edges();
+        }
+        Ok(())
     }
 
     fn ensure_preponed(&mut self) -> Result<(), String> {

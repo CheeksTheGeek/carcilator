@@ -733,3 +733,15 @@ fn delayed_continuous_assign_is_inertial() {
     assert!(out.contains("[3] iufunc: 4") && !out.contains("[2]"), "{out}");
     assert_eq!((code, out), interp(&d));
 }
+
+/// 512 single-bit drivers of one packed array, each read back by a per-bit connection: a change of
+/// the array wakes every reader, about 10^6 activations in one time step. The zero-delay-loop guard
+/// must not trip on that (t_dfg_break_cycles_deep).
+#[test]
+fn long_ripple_chain_is_not_a_zero_delay_loop() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/dfg_deep_chain.sv");
+    let d = elaborate_file(&path);
+    let (code, out) = run_generated(&d, "dfg_deep_chain");
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("*-* All Finished *-*") && !out.contains("zero-delay"), "{out}");
+}

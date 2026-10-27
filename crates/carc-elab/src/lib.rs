@@ -64,6 +64,9 @@ pub struct ElabOptions {
     pub no_timing: bool,
     /// `--no-assert`: assertion checks are removed (V3Assert `assertOn()`).
     pub no_assert: bool,
+    /// The model's instance name and a dot (`top.`) when the run gives the model a name: `%m` of
+    /// a subroutine that no instance prefixes (package function, class method) starts with it.
+    pub model_prefix: &'static str,
 }
 
 impl Default for ElabOptions {
@@ -74,6 +77,7 @@ impl Default for ElabOptions {
             x_assign_ones: false,
             no_timing: false,
             no_assert: false,
+            model_prefix: "",
         }
     }
 }

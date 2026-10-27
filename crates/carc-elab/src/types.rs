@@ -24,6 +24,8 @@ pub(crate) struct Mode {
     pub no_timing: bool,
     /// `--no-assert`: every assertion-control query reads false.
     pub no_assert: bool,
+    /// `%m` prefix of subroutines no instance names (see `ElabOptions::model_prefix`).
+    pub model_prefix: &'static str,
     /// Two-state mode, but the design resolves tri-state drivers (a `tri*` net, an `inout` port or
     /// a literal with a Z bit): nets and `inout` ports keep their four-state type so Z survives
     /// resolution; everything read from them is converted to two-state.

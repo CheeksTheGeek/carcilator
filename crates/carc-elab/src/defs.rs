@@ -1215,6 +1215,7 @@ pub(crate) fn elaborate(design: &sv_lang::Design, opts: ElabOptions) -> (Design,
         x_ones: opts.x_assign_ones,
         no_timing: opts.no_timing,
         no_assert: opts.no_assert,
+        model_prefix: opts.model_prefix,
         nets4: false,
     };
     let (d, msgs, tristate) = elaborate_in(design, opts, mode);
@@ -1896,16 +1897,24 @@ pub(crate) fn lower_func<'d>(
     // `%m` in a subroutine names it: `top.u.f` in a module, the declaration path for a package
     // function or class method (`p.f`, `$unit.C.m`), which no instance prefixes.
     match sym.parent().map(|p| p.kind()) {
-        Some(YK::Package | YK::ClassType) => {
+        Some(YK::Package | YK::ClassType | YK::CompilationUnit) => {
             let path = sym.hierarchical_path().replace("::", ".");
-            // A class declared in the compilation unit is `$unit.C` (a package is never in it).
-            let in_unit = sym.parent().is_some_and(|c| c.kind() == YK::ClassType)
-                && sym.parent().and_then(|c| c.parent()).map(|u| u.kind())
-                    == Some(YK::CompilationUnit);
-            lw.m_base = Some(if in_unit {
-                format!("$unit.{path}")
+            // A class or function declared in the compilation unit is `$unit.C` (a package is
+            // never in it).
+            let in_unit = sym.parent().is_some_and(|c| c.kind() == YK::CompilationUnit)
+                || (sym.parent().is_some_and(|c| c.kind() == YK::ClassType)
+                    && sym.parent().and_then(|c| c.parent()).map(|u| u.kind())
+                        == Some(YK::CompilationUnit));
+            let path = if sym.parent().is_some_and(|c| c.kind() == YK::CompilationUnit) {
+                sym.name().to_string()
             } else {
                 path
+            };
+            let prefix = lw.cx.mode.model_prefix;
+            lw.m_base = Some(if in_unit {
+                format!("{prefix}$unit.{path}")
+            } else {
+                format!("{prefix}{path}")
             });
         }
         _ => lw.m_path.push(sym.name().to_string()),

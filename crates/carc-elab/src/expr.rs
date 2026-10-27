@@ -2795,6 +2795,14 @@ fn calls_stateful(e: Expression<'_>) -> bool {
     {
         return true;
     }
+    // A string-valued user function may format `%m`: slang folds it to the declaration path,
+    // while the run-time name also has the model's instance name in front (`top.t.f`).
+    if e.kind() == EK::Call
+        && e.is_system_call() != Some(true)
+        && e.expr_type().is_some_and(|t| t.canonical().is_string())
+    {
+        return true;
+    }
     e.operands().iter().any(|o| calls_stateful(*o))
 }
 
@@ -2804,7 +2812,7 @@ fn formats_enum(e: Expression<'_>) -> bool {
     e.kind() == EK::Call
         && e.call_subroutine_name()
             .is_some_and(|n| matches!(n.as_str(), "$sformatf" | "$psprintf" | "$sformat"))
-        && e.operands().iter().any(|a| {
+        && (formats_hier_name(e) || e.operands().iter().any(|a| {
             let mut a = *a;
             while a.kind() == EK::Conversion
                 && let Some(op) = a.conversion_operand()
@@ -2812,7 +2820,17 @@ fn formats_enum(e: Expression<'_>) -> bool {
                 a = op;
             }
             a.expr_type().is_some_and(|t| t.canonical().is_enum())
-        })
+        }))
+}
+
+/// A `$sformatf` whose literal format has `%m`: the name depends on the model's instance name
+/// (`top.t.f` in the regression driver), which slang cannot know when it folds the call.
+fn formats_hier_name(e: Expression<'_>) -> bool {
+    e.operands().iter().any(|a| {
+        a.kind() == EK::StringLiteral
+            && a.string_literal_value()
+                .is_some_and(|s| s.replace("%%", "").contains("%m"))
+    })
 }
 
 /// The interface definition a virtual interface type names, from the text slang prints for it

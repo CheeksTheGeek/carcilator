@@ -30,6 +30,26 @@ pub fn put_bits(b: &BitVec, out: &mut [u32]) {
     }
 }
 
+/// Fill `out` with bits `lsb..lsb+width` of `b` (a member of a packed struct), unknown bits as 0.
+pub fn put_slice(b: &BitVec, lsb: u32, width: u32, out: &mut [u32]) {
+    let (val, unk) = (b.val_plane(), b.unk_plane());
+    let bit = |i: u32| -> u32 {
+        let (l, o) = ((i / 64) as usize, i % 64);
+        let v = val.get(l).copied().unwrap_or(0) & !unk.get(l).copied().unwrap_or(0);
+        ((v >> o) & 1) as u32
+    };
+    for (w, o) in out.iter_mut().enumerate() {
+        let mut x = 0u32;
+        for k in 0..32u32 {
+            let i = w as u32 * 32 + k;
+            if i < width {
+                x |= bit(lsb + i) << k;
+            }
+        }
+        *o = x;
+    }
+}
+
 /// Fill `out` with the bit pattern of a real.
 pub fn put_real(r: &f64, out: &mut [u32]) {
     let b = r.to_bits();

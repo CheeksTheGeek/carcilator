@@ -96,6 +96,12 @@ impl Gen<'_> {
     fn var(&mut self, i: usize, v: usize, wrapper: bool) {
         let def = &self.d.defs[self.d.insts[InstId::new(i)].def];
         let var = &def.vars[carc_ir::VarId::new(v)];
+        let field = (self.field)(i, v);
+        self.var_decl(var, field, wrapper);
+    }
+
+    /// Declare `var`, stored in `World` field `field` (`None`: not laid out, not traced).
+    fn var_decl(&mut self, var: &carc_ir::Var, field: Option<String>, wrapper: bool) {
         let name = var.name.as_str();
         if !self.traced(name, var) {
             return;
@@ -127,10 +133,10 @@ impl Gen<'_> {
         let Some(sh) = shape(self.d, var.ty) else {
             return;
         };
-        if sh.width > self.o.max_width && !sh.real {
+        if self.o.max_width != 0 && sh.width > self.o.max_width && !sh.real {
             return;
         }
-        let Some(field) = (self.field)(i, v) else {
+        let Some(field) = field else {
             return;
         };
         let lens: Vec<usize> = sh
@@ -139,7 +145,24 @@ impl Gen<'_> {
             .map(|(l, r)| ((l - r).unsigned_abs() + 1) as usize)
             .collect();
         let count: usize = lens.iter().product();
-        if count > self.o.max_array as usize {
+        if self.o.max_array != 0 && count > self.o.max_array as usize {
+            return;
+        }
+        if self.o.structs
+            && sh.unpacked.is_empty()
+            && let Some(lines) = self.struct_lines(var.ty, name, &field, 0, kind, dir)
+        {
+            for l in lines {
+                self.out.push_str(&l);
+                self.out.push('\n');
+                if wrapper {
+                    let alias = match l.split_once(", Some(|w") {
+                        Some((a, _)) => format!("{a}, None);"),
+                        None => l.clone(),
+                    };
+                    self.top_ports.push(alias);
+                }
+            }
             return;
         }
         let form = if sh.real {
@@ -163,26 +186,56 @@ impl Gen<'_> {
             _ => 1,
         };
         let get_fn = if sh.real { "put_real" } else { "put_bits" };
+        let nd = sh.unpacked.len();
+        if nd > 0 {
+            let l = format!(
+                "    t.push({name:?}, PrefixType::ArrayUnpacked, {}, {});",
+                sh.unpacked[0].0, sh.unpacked[0].1
+            );
+            self.both(l, wrapper);
+        }
+        let mut prev: Vec<usize> = Vec::new();
         for e in 0..count {
             // Flat element `e` -> per-dimension indices.
             let mut idx = String::new();
-            let mut label = String::new();
+            let mut ns = Vec::new();
             let mut rem = e;
-            for (k, (l, r)) in sh.unpacked.iter().enumerate() {
+            for k in 0..nd {
                 let stride: usize = lens[k + 1..].iter().product();
                 let n = rem / stride;
                 rem %= stride;
                 let _ = write!(idx, "[{n}]");
-                let lo = (*l).min(*r);
-                let _ = write!(label, "[{}]", lo + n as i32);
+                ns.push(n);
             }
+            // Scopes of the dimensions above the last one: `name` then `[i]` per level.
+            let mut first_diff = 0;
+            while first_diff + 1 < nd
+                && first_diff < prev.len()
+                && prev[first_diff] == ns[first_diff]
+            {
+                first_diff += 1;
+            }
+            for k in (first_diff + 1..prev.len().min(nd)).rev() {
+                let _ = k;
+                self.both("    t.pop();".to_string(), wrapper);
+            }
+            for k in first_diff..nd.saturating_sub(1) {
+                let (l, r) = sh.unpacked[k + 1];
+                let lo = sh.unpacked[k].0.min(sh.unpacked[k].1);
+                let l = format!(
+                    "    t.push(\"[{}]\", PrefixType::ArrayUnpacked, {l}, {r});",
+                    lo + ns[k] as i32
+                );
+                self.both(l, wrapper);
+            }
+            prev = ns.clone();
             let code = self.code;
             self.code += span;
-            let (nm, arr) = if sh.unpacked.len() == 1 {
-                let lo = sh.unpacked[0].0.min(sh.unpacked[0].1);
-                (name.to_string(), format!("Some({})", lo + e as i32))
+            let (nm, arr) = if nd == 0 {
+                (name.to_string(), "None".to_string())
             } else {
-                (format!("{name}{label}"), "None".to_string())
+                let lo = sh.unpacked[nd - 1].0.min(sh.unpacked[nd - 1].1);
+                (String::new(), format!("Some({})", lo + ns[nd - 1] as i32))
             };
             let _ = writeln!(
                 self.out,
@@ -196,6 +249,84 @@ impl Gen<'_> {
                 ));
             }
         }
+        for _ in 0..nd {
+            self.both("    t.pop();".to_string(), wrapper);
+        }
+    }
+
+    fn both(&mut self, l: String, wrapper: bool) {
+        self.out.push_str(&l);
+        self.out.push('\n');
+        if wrapper {
+            self.top_ports.push(l);
+        }
+    }
+
+    /// Declaration lines of a packed struct/union variable expanded into its members
+    /// (`--trace-structs`), or `None` when `ty` is not one.
+    fn struct_lines(
+        &mut self,
+        ty: carc_ir::TypeId,
+        name: &str,
+        field: &str,
+        base: u32,
+        kind: &str,
+        dir: &str,
+    ) -> Option<Vec<String>> {
+        use carc_ir::{PackedView, Type};
+        let Type::Bits {
+            view: Some(view), ..
+        } = self.d.types.get(ty)
+        else {
+            return None;
+        };
+        let (fields, pt) = match view {
+            PackedView::Struct(f) => (f.clone(), "StructPacked"),
+            PackedView::Union(f) => (f.clone(), "UnionPacked"),
+            PackedView::Array { .. } => return None,
+        };
+        let mut out = vec![format!(
+            "    t.push({name:?}, PrefixType::{pt}, {}, 0);",
+            fields.len()
+        )];
+        for f in &fields {
+            let mname = f.name.as_str().to_string();
+            let lsb = base + f.lsb;
+            if let Some(sub) = self.struct_lines(f.ty, &mname, field, lsb, kind, dir) {
+                out.extend(sub);
+                continue;
+            }
+            let Some(sh) = shape(self.d, f.ty) else {
+                continue;
+            };
+            let w = sh.width;
+            let form = if w == 1 && sh.packed.is_empty() {
+                "Bit"
+            } else if w <= 32 {
+                "Bus"
+            } else if w <= 64 {
+                "Quad"
+            } else {
+                "Wide"
+            };
+            let (msb, lo) = match sh.packed.as_slice() {
+                [(l, r)] => (*l, *r),
+                _ => (w as i32 - 1, 0),
+            };
+            let span = match form {
+                "Quad" => 2,
+                "Wide" => w.div_ceil(32),
+                _ => 1,
+            };
+            let code = self.code;
+            self.code += span;
+            out.push(format!(
+                "    t.sig({code}, {mname:?}, TF::{form}, {msb}, {lo}, SigKind::{kind}, SigDirection::{dir}, SigType::{}, None, Some(|w: &World, o: &mut [u32]| put_slice(&w.{field}, {lsb}, {w}, o)));",
+                sig_type(&sh)
+            ));
+        }
+        out.push("    t.pop();".to_string());
+        Some(out)
     }
 
     fn scope(&mut self, i: usize, name: &str, depth: u32) {
@@ -230,6 +361,7 @@ pub(crate) fn table_code(
     d: &Design,
     o: &TraceOpts,
     field: &dyn Fn(usize, usize) -> Option<String>,
+    packages: bool,
 ) -> String {
     let top = d.tops[0];
     let full = d.insts[top].name.as_str();
@@ -246,9 +378,34 @@ pub(crate) fn table_code(
         top_ports: Vec::new(),
     };
     g.scope(top.index(), &topn, 1);
+    if packages {
+        // Package scopes (`$unit` holds the compilation unit's variables).
+        let mut pk_out = String::new();
+        for (pid, pk) in d.packages.iter_enumerated() {
+            let before = std::mem::take(&mut g.out);
+            for (vid, var) in pk.vars.iter_enumerated() {
+                g.var_decl(
+                    var,
+                    Some(format!("pk{}v{}", pid.index(), vid.index())),
+                    false,
+                );
+            }
+            let body = std::mem::replace(&mut g.out, before);
+            if !body.is_empty() {
+                let _ = writeln!(
+                    pk_out,
+                    "    t.push({:?}, PrefixType::ScopeModule, 0, 0);",
+                    pk.name.as_str()
+                );
+                pk_out.push_str(&body);
+                pk_out.push_str("    t.pop();\n");
+            }
+        }
+        g.out.insert_str(0, &pk_out);
+    }
     // The wrapper holds the top module's ports again (same codes) before the module scope.
     let mut s = String::from(
-        "fn trace_table() -> &'static carcilator_rt::native::trace::Table<World> {\n    use carcilator_rt::native::trace::{Form as TF, PrefixType, SigDirection, SigKind, SigType, Table, put_bits, put_real};\n    static TABLE: std::sync::OnceLock<Table<World>> = std::sync::OnceLock::new();\n    TABLE.get_or_init(|| {\n    let mut t: Table<World> = Table::default();\n",
+        "fn trace_table() -> &'static carcilator_rt::native::trace::Table<World> {\n    use carcilator_rt::native::trace::{Form as TF, PrefixType, SigDirection, SigKind, SigType, Table, put_bits, put_real, put_slice};\n    static TABLE: std::sync::OnceLock<Table<World>> = std::sync::OnceLock::new();\n    TABLE.get_or_init(|| {\n    let mut t: Table<World> = Table::default();\n",
     );
     let _ = writeln!(s, "    t.push({wrap:?}, PrefixType::ScopeModule, 0, 0);");
     for p in &g.top_ports {

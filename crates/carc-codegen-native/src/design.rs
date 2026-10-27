@@ -154,9 +154,14 @@ fn emit_traced(
             let mut em = emit_with(design, None, None, lay)
                 .map_err(|e| GenError::Unsupported(format!("{h} (kernel: {e})")))?;
             let has = em.main_rs.clone();
-            let tbl = crate::trace::table_code(design, o, &|i, v| {
-                (i == 0 && has.contains(&format!("    pub s{v}: "))).then(|| format!("s{v}"))
-            });
+            let tbl = crate::trace::table_code(
+                design,
+                o,
+                &|i, v| {
+                    (i == 0 && has.contains(&format!("    pub s{v}: "))).then(|| format!("s{v}"))
+                },
+                false,
+            );
             em.main_rs.push('\n');
             em.main_rs.push_str(&tbl);
             Ok(em)

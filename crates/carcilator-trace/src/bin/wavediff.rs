@@ -145,8 +145,10 @@ fn parse_fst(data: &[u8]) -> Result<Canon, String> {
                 };
                 let name = name.split(" [").next().unwrap_or(name);
                 let full = format!("{}.{}", scope.join("."), name);
-                // FST var type 2 is `event`.
-                canon.insert(full.clone(), (*bitwidth, *var_type == 2, Vec::new()));
+                // FST var type 0 is `event`; 3, 4 and 20 are the real types (stored 8 wide).
+                let real = matches!(*var_type, 3 | 4 | 20);
+                let width = if real { 64 } else { *bitwidth };
+                canon.insert(full.clone(), (width, *var_type == 0, Vec::new()));
                 names.entry(h).or_default().push(full);
             }
             HierItem::Attr { .. } => {}

@@ -78,7 +78,38 @@ pub(crate) fn lower_type(
         if w == 0 || w > u64::from(u32::MAX) {
             return Err(format!("integral type of width {w}"));
         }
-        return Ok(types.bits(w as u32, t.is_signed(), four && t.is_four_state()));
+        let (signed, four_state) = (t.is_signed(), four && t.is_four_state());
+        // A packed struct/union keeps its members as a view (waveform tracing expands it).
+        if (t.is_struct() && !t.is_unpacked_struct()) || t.is_packed_union() {
+            let mut fields = Vec::new();
+            for f in t.fields() {
+                let Some(ft) = f.declared_type().or_else(|| f.value_type()) else {
+                    break;
+                };
+                let Ok(fty) = lower_type(types, &ft, four, cl) else {
+                    break;
+                };
+                fields.push(carc_ir::PackedField {
+                    name: carc_ir::Symbol::new(f.name()),
+                    ty: fty,
+                    lsb: f.field_bit_offset() as u32,
+                });
+            }
+            if !fields.is_empty() {
+                let view = if t.is_struct() {
+                    carc_ir::PackedView::Struct(fields)
+                } else {
+                    carc_ir::PackedView::Union(fields)
+                };
+                return Ok(types.intern(carc_ir::Type::Bits {
+                    width: w as u32,
+                    signed,
+                    four_state,
+                    view: Some(view),
+                }));
+            }
+        }
+        return Ok(types.bits(w as u32, signed, four_state));
     }
     if t.is_unpacked_array() {
         if t.is_queue() || t.is_dynamically_sized_array() || t.is_associative_array() {

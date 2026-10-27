@@ -1883,7 +1883,11 @@ impl<'d> Interp<'d> {
                         .as_ref()
                         .is_some_and(|p| p.kind == ProcKindX::Comb)
                     {
-                        if self.meta[tid].proc_info.as_ref().is_some_and(|p| p.always_comb) {
+                        if self.meta[tid]
+                            .proc_info
+                            .as_ref()
+                            .is_some_and(|p| p.always_comb)
+                        {
                             self.regions.comb_late.push_back(Item::Run(tid, g));
                         } else {
                             self.regions.comb.push_back(Item::Run(tid, g));

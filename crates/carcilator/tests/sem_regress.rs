@@ -116,3 +116,8 @@ fn class_method_static_local_is_shared() {
     let out = run("class_event_null_handle.sv", false);
     assert!(out.contains("PASS") && !out.contains("FAIL"), "interp: {out}");;
 }
+
+#[test]
+fn pattern_format_prints_aggregates() {
+    check("pattern_aggregates.sv");
+}

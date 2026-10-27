@@ -2,7 +2,7 @@
 //! System tasks and functions, `$finish`, and the postponed region (`$strobe`, `$monitor`).
 
 use crate::bitvec::{Bit, BitVec};
-use crate::display::{FmtArg, render};
+use crate::display::{FmtArg, pattern_text, render};
 use crate::interp::*;
 use crate::value::*;
 use carc_ir::*;
@@ -57,6 +57,13 @@ impl<'d> Interp<'d> {
     fn fmt_args(&self, fr: &Frame<'d>, ids: &[ValueId]) -> Vec<FmtArg> {
         ids.iter()
             .map(|v| FmtArg {
+                text: match &fr.vals[v.index()] {
+                    val @ (Value::Array(_) | Value::Map(_)) => {
+                        pattern_text(&self.ctx, &self.d.types, val, fr.body.values[*v].ty)
+                            .map(String::into_bytes)
+                    }
+                    _ => None,
+                },
                 value: fr.vals[v.index()].clone(),
                 signed: self
                     .d

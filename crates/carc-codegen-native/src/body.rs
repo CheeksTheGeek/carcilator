@@ -12,7 +12,7 @@ use carc_ir::{
     EventExpr, FinishKind, Idx, InsideItem, Lifetime, Op, PackedView, Place, RealBinOp, RealUnOp,
     Severity, SysFn, Terminator, Type, UniqPrio, ValueDef, ValueId, WriteKind, XBranch,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 
 /// Function ids of different instances share the `need`/`seen`/`statics` sets as
@@ -951,14 +951,18 @@ impl<'a, 'b> Em<'a, 'b> {
                 Edge::Change => "KEdge::Change",
                 Edge::Pos => "KEdge::Pos",
                 Edge::Neg => "KEdge::Neg",
-                Edge::Event => return unsup("named event control"),
+                // A named event is a non-bit variable whose value changes on every trigger
+                // (`Value::Event`): waiting for it is a value change (`sched.rs` treats
+                // `Edge::Event` as `Edge::Change`).
+                Edge::Event => "KEdge::Change",
             };
             let pr = self.resolve(&t.place)?;
             let (Some(c), true) = (pr.notify, pr.elems.is_empty()) else {
                 return unsup("event control on a non-bit variable, array element or local");
             };
             if pr.nonbit {
-                if t.edge != Edge::Change || pr.lsb.is_some() || !pr.dsteps.is_empty() {
+                if !matches!(t.edge, Edge::Change | Edge::Event)
+                    || pr.lsb.is_some() || !pr.dsteps.is_empty() {
                     return unsup("edge or part select on a non-bit variable");
                 }
                 let _ = writeln!(
@@ -1030,6 +1034,120 @@ impl<'a, 'b> Em<'a, 'b> {
                 Arg::Place(_) => unsup("place argument of a system task"),
             })
             .collect()
+    }
+
+    /// `$strobe` / `$monitor`: a closure run in the Postponed region that re-evaluates the
+    /// argument expressions against the end-of-time-step state. As `carc-interp`'s `refresh`, it
+    /// re-runs the pure ops of the call's block that the arguments depend on; everything else
+    /// (earlier blocks, call results, reads of locals) keeps the value it had at the call.
+    /// Deviation: the interpreter shares a process's locals with the snapshot, so a local
+    /// modified after the call is seen at its end-of-step value there; here it is the value at
+    /// the call (a variable is read fresh).
+    fn emit_postponed_display(
+        &mut self,
+        vid: ValueId,
+        kind: carc_ir::DisplayKind,
+        fmt: &str,
+        fdx: &str,
+        rest: &[ValueId],
+    ) -> Res<()> {
+        if !matches!(self.mode, Mode::Process) {
+            return unsup("$strobe/$monitor in a function");
+        }
+        let body = self.body;
+        let Some(blk) = body.blocks.iter().find(|b| b.ops.contains(&vid)) else {
+            return unsup("$strobe/$monitor outside a block");
+        };
+        let pos = blk.ops.iter().position(|v| *v == vid).unwrap_or(0);
+        let prefix = &blk.ops[..pos];
+        let recomputable = |vd: &ValueDef| match &vd.op {
+            Op::Read(p) => !matches!(p.root(), Some(Place::Local(_)) | None),
+            Op::Write { .. }
+            | Op::Call { .. }
+            | Op::SysCall(..)
+            | Op::Agg { .. }
+            | Op::New { .. }
+            | Op::Dpi(..)
+            | Op::DpiCall { .. }
+            | Op::Trigger(_)
+            | Op::NbTrigger(_)
+            | Op::Disable(_)
+            | Op::ScopeLeave(_)
+            | Op::Triggered(_) => false,
+            _ => true,
+        };
+        // The dependency closure of the arguments inside the block prefix.
+        let mut need: BTreeSet<usize> = BTreeSet::new();
+        let mut work: Vec<ValueId> = rest.to_vec();
+        let mut caps: BTreeSet<usize> = BTreeSet::new();
+        while let Some(v) = work.pop() {
+            if need.contains(&v.index()) || caps.contains(&v.index()) {
+                continue;
+            }
+            if prefix.contains(&v) && recomputable(&body.values[v]) {
+                need.insert(v.index());
+                body.values[v].op.operands(&mut |o| work.push(o));
+            } else {
+                caps.insert(v.index());
+            }
+        }
+        let slots = self.slots()?;
+        let slot_of = |i: usize| {
+            let n = format!("v{i}");
+            slots.iter().find(|(name, ..)| *name == n).cloned()
+        };
+        let mut pre = String::new();
+        let mut decls = String::new();
+        for i in &caps {
+            if slot_of(*i).is_none() {
+                return unsup("$strobe/$monitor argument without a value slot");
+            }
+            let o = self.vn(ValueId::new(*i));
+            let _ = writeln!(pre, "let v{i} = {o}.clone();");
+        }
+        for i in &need {
+            let Some((n, t, init)) = slot_of(*i) else {
+                return unsup("$strobe/$monitor argument without a value slot");
+            };
+            let _ = writeln!(decls, "let mut {n}: {t} = {init};");
+        }
+        // The re-evaluation, emitted as a body of its own (values are plain locals).
+        let saved_out = std::mem::take(&mut self.out);
+        let saved_frame = self.frame.take();
+        let mut res = Ok(());
+        for v in prefix {
+            if need.contains(&v.index()) {
+                let vd = &body.values[*v];
+                res = self.emit_op(*v, vd);
+                if res.is_err() {
+                    break;
+                }
+            }
+        }
+        let ops = std::mem::replace(&mut self.out, saved_out);
+        let a = if res.is_ok() { self.fmt_args(rest) } else { Ok(String::new()) };
+        self.frame = saved_frame;
+        res?;
+        let a = a?;
+        let unit = self.cx.unit;
+        let scope = rust_str(&self.cx.scope);
+        let render = format!(
+            "render(&k.ctx, {}, &{a}, {unit}, \"\", {scope})",
+            rust_str(fmt)
+        );
+        let _ = write!(self.out, "{{ let fdv: Option<u64> = {fdx};\n{pre}");
+        if kind == carc_ir::DisplayKind::Strobe {
+            let _ = writeln!(
+                self.out,
+                "k.strobe(Box::new(move |w, k| {{ {decls}'run: loop {{ {ops} let mut s = {render}; s.push(b'\\n'); k.emit(fdv, &s); break 'run; }} }})); }}"
+            );
+        } else {
+            let _ = writeln!(
+                self.out,
+                "k.monitor(Box::new(move |w, k| -> Vec<u8> {{ {decls}'run: loop {{ {ops} return {render}; }} return Vec::new(); }}), fdv); }}"
+            );
+        }
+        Ok(())
     }
 
     fn emit_op(&mut self, vid: ValueId, vd: &ValueDef) -> Res<()> {
@@ -2292,12 +2410,6 @@ impl<'a, 'b> Em<'a, 'b> {
         let scope = rust_str(&self.cx.scope);
         match f {
             SysFn::Display { kind, fmt, fd } => {
-                if !matches!(
-                    kind,
-                    carc_ir::DisplayKind::Display | carc_ir::DisplayKind::Write
-                ) {
-                    return unsup("$strobe/$monitor");
-                }
                 let (fdx, rest) = if *fd {
                     let Some(first) = vals.first() else {
                         return unsup("file display without a descriptor");
@@ -2306,6 +2418,12 @@ impl<'a, 'b> Em<'a, 'b> {
                 } else {
                     ("None".to_string(), &vals[..])
                 };
+                if matches!(
+                    kind,
+                    carc_ir::DisplayKind::Strobe | carc_ir::DisplayKind::Monitor
+                ) {
+                    return self.emit_postponed_display(vid, *kind, fmt, &fdx, rest);
+                }
                 let a = self.fmt_args(rest)?;
                 let nl = if *kind == carc_ir::DisplayKind::Display {
                     "s.push(b'\\n');"
@@ -2318,6 +2436,8 @@ impl<'a, 'b> Em<'a, 'b> {
                     rust_str(fmt)
                 );
             }
+            SysFn::MonitorOn => self.out.push_str("k.monitor_on();\n"),
+            SysFn::MonitorOff => self.out.push_str("k.monitor_off();\n"),
             SysFn::Time | SysFn::STime => {
                 let tf = self.cx.tf.max(1);
                 let e = format!("BitVec::from_u64({out_w}, (k.ctx.time + {tf}u64 / 2) / {tf}u64)");

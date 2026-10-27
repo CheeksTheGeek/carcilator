@@ -28,7 +28,8 @@
 //! the hierarchy and orders by its trigger graph; this emitter keeps the interpreter's regions
 //! (a comb region drained before the active one), which is the oracle's order.
 //! Not supported (reported as `Unsupported`): drive strengths, user resolution functions, program
-//! blocks, DPI, preponed/postponed/observed/reactive processes.
+//! blocks, DPI. Preponed/Postponed processes are kernel lists run at the start/end of each time
+//! step; Observed/Reactive ones are ordinary threads flagged with their region.
 
 use crate::body::{Cx, Em, Hier, Mode, Own, funref, key_tag};
 use crate::design::{Emitted, HEADER, Layout};
@@ -51,10 +52,16 @@ enum Spawn {
     Comb,
     AlwaysSens,
     AlwaysFree,
+    /// A Preponed process: run synchronously at the start of every time step.
+    Preponed,
+    /// A Postponed process: run synchronously at the end of every time step.
+    Postponed,
 }
 
 fn spawn_kind(p: &carc_ir::Process) -> Spawn {
     match (&p.kind, &p.sens) {
+        (ProcKind::Preponed, _) => Spawn::Preponed,
+        (ProcKind::Postponed, _) => Spawn::Postponed,
         (ProcKind::Initial, _) => Spawn::Initial,
         (ProcKind::Final, _) => Spawn::Final,
         (ProcKind::ContAssign, _) => Spawn::Comb,
@@ -231,6 +238,7 @@ fn emit_proc<'a>(
     sens: &Sensitivity,
     exclude_writes: bool,
     driver: usize,
+    region: ProcKind,
 ) -> Res<String> {
     let tag = cx.tag();
     let d = cx.d;
@@ -263,7 +271,7 @@ fn emit_proc<'a>(
     }
     let completion = match sk {
         Spawn::Initial => "k.end(tc.tid);\n".to_string(),
-        Spawn::Final => String::new(),
+        Spawn::Final | Spawn::Preponed | Spawn::Postponed => String::new(),
         Spawn::AlwaysSens => format!(
             "if k.finishing() {{ k.end(tc.tid); }} else {{ a{tag}{n}(w, k, tc.tid, {}); }}\n",
             snap.0
@@ -312,6 +320,9 @@ fn emit_proc<'a>(
             }
         }
     };
+    if matches!(sk, Spawn::Preponed | Spawn::Postponed) && body.may_suspend() {
+        return unsup("a suspending preponed/postponed process");
+    }
     let frame = body.may_suspend().then_some(n);
     let mut em = Em::new(cx, body, frame);
     let slots = em.slots()?;
@@ -371,18 +382,29 @@ fn emit_proc<'a>(
     }
     let _ = ty;
     let i = inst;
+    let reg = match region {
+        ProcKind::Observed => format!("k.set_region(t, {});", "carcilator_rt::native::kernel::REGION_OBSERVED"),
+        ProcKind::Reactive => format!("k.set_region(t, {});", "carcilator_rt::native::kernel::REGION_REACTIVE"),
+        _ => String::new(),
+    };
     Ok(match sk {
+        Spawn::Preponed => format!("    k.new_preponed(p{tag}{n}, {i});\n"),
+        Spawn::Postponed => format!("    k.new_postponed(p{tag}{n}, {i});\n"),
         Spawn::Final => format!("    k.new_final(p{tag}{n}, {i});\n"),
         Spawn::AlwaysSens if time0 => {
-            format!("    {{ let t = k.new_thread(p{tag}{n}, {i}, true); w.time0.push(t); }}\n")
+            format!(
+                "    {{ let t = k.new_thread(p{tag}{n}, {i}, true); {reg} w.time0.push(t); }}\n"
+            )
         }
         Spawn::AlwaysSens => {
             format!(
-                "    {{ let t = k.new_thread(p{tag}{n}, {i}, true); a{tag}{n}(w, k, t, None); }}\n"
+                "    {{ let t = k.new_thread(p{tag}{n}, {i}, true); {reg} a{tag}{n}(w, k, t, None); }}\n"
             )
         }
-        Spawn::Comb => format!("    {{ let t = k.new_comb_thread(p{tag}{n}, {i}); k.wake(t); }}\n"),
-        _ => format!("    {{ let t = k.new_thread(p{tag}{n}, {i}, false); k.wake(t); }}\n"),
+        Spawn::Comb => {
+            format!("    {{ let t = k.new_comb_thread(p{tag}{n}, {i}); {reg} k.wake(t); }}\n")
+        }
+        _ => format!("    {{ let t = k.new_thread(p{tag}{n}, {i}, false); {reg} k.wake(t); }}\n"),
     })
 }
 
@@ -517,16 +539,11 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
         let def = &design.defs[inst.def];
         cx.enter(i);
         for (pid, p) in def.procs.iter_enumerated() {
-            if matches!(
-                p.kind,
-                ProcKind::Preponed | ProcKind::Observed | ProcKind::Reactive | ProcKind::Postponed
-            ) {
-                return unsup(
-                    "preponed/observed/reactive/postponed process ($sampled, $past, clocking block)",
-                );
-            }
             let body = &def.bodies[p.body];
-            let pass = if p.kind != ProcKind::ContAssign {
+            // Preponed processes register first, in definition order (`collect_preponed`).
+            let pass = if matches!(p.kind, ProcKind::Preponed | ProcKind::Postponed) {
+                0
+            } else if p.kind != ProcKind::ContAssign {
                 2
             } else if reads_nothing(body) {
                 0
@@ -555,6 +572,7 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
                 &p.sens,
                 p.kind == ProcKind::AlwaysComb,
                 driver,
+                p.kind,
             )?;
             out.spawns.push(SpawnStmt {
                 pass,
@@ -598,6 +616,7 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
                 &Sensitivity::None,
                 false,
                 next_driver,
+                ProcKind::ContAssign,
             )?;
             cx.enter(i);
             out.spawns.push(SpawnStmt {
@@ -754,7 +773,8 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
 
 /// Time-0 start-up, in `carc-interp`'s order (`drive.rs` `start`).
 fn start(w: &mut World, k: &mut Kernel<World>) {{
-{init_calls}{p0}{p1}    k.settle(w);
+{init_calls}{p0}{p1}    k.run_preponed(w);
+    k.settle(w);
 {p2}    k.drain(w);
     for t in std::mem::take(&mut w.time0) {{
         k.wake(t);

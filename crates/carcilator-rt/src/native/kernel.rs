@@ -13,8 +13,15 @@
 //! `V3Sched.cpp` (act/nba regions). Departure: Verilator orders by a static schedule; this is the
 //! dynamic partition (the scheduled part is generated code, see `carc-codegen-native`).
 //!
-//! Not modelled (the generator refuses designs that need them): the reactive/program regions,
-//! `$strobe`/`$monitor`, `force`, `fork`, event `iff` guards.
+//! Regions beyond Active/Inactive/NBA are additive and cost nothing when unused: Observed and
+//! Reactive queues drained after the NBA region (assertions, clocking blocks), a Preponed list
+//! run at the start of each time step (`$sampled` shadows) and the Postponed region at its end
+//! (`$strobe`, `$monitor`, Postponed processes). A Reactive thread's non-blocking writes and
+//! `#0` waits use the ordinary NBA/Inactive regions (the interpreter has a separate Re-NBA and
+//! Re-Inactive; the clocking blocks it is used for only write blocking).
+//!
+//! Not modelled (the generator refuses designs that need them): program blocks, `force`,
+//! event `iff` guards.
 
 use super::bitvec::{Bit, BitVec};
 use super::dynv::Value;
@@ -179,7 +186,27 @@ pub struct Thread<W> {
     /// the comb region, which `settle` drains before the active region (`carc-interp`'s
     /// `regions.comb`). Only the hierarchical emitter sets it.
     pub comb: bool,
+    /// The region the thread runs in: [`REGION_ACTIVE`], [`REGION_OBSERVED`] (an assertion or a
+    /// clocking block's `#0` sampling) or [`REGION_REACTIVE`] (a clocking block's drive).
+    pub region: u8,
 }
+
+/// The default region (comb or active, by [`Thread::comb`]).
+pub const REGION_ACTIVE: u8 = 0;
+/// The Observed region, after the NBA region has drained.
+pub const REGION_OBSERVED: u8 = 1;
+/// The Reactive region, after the Observed region has drained.
+pub const REGION_REACTIVE: u8 = 2;
+
+/// The `$monitor` of the design: its renderer, descriptor and the text printed last.
+struct Monitor<W> {
+    render: MonitorFn<W>,
+    fd: Option<u64>,
+    last: Option<Vec<u8>>,
+}
+
+/// Renders a `$monitor` line (without the newline) from the current state.
+pub type MonitorFn<W> = Box<dyn Fn(&mut W, &mut Kernel<W>) -> Vec<u8>>;
 
 struct Waiter {
     thread: u32,
@@ -265,6 +292,19 @@ pub struct Kernel<W> {
     comb: VecDeque<Item<W>>,
     inactive: VecDeque<Item<W>>,
     nba: VecDeque<Item<W>>,
+    /// Observed and Reactive regions (`carc-interp` `regions.observed`/`regions.reactive`).
+    observed: VecDeque<Item<W>>,
+    reactive: VecDeque<Item<W>>,
+    /// Preponed processes (`$sampled` shadow refresh): run at the start of every time step.
+    preponed: Vec<u32>,
+    /// Postponed processes (clocking-block output skew): run at the end of every time step.
+    postponed: Vec<u32>,
+    /// The time step the Preponed region last ran for.
+    preponed_for: Option<u64>,
+    /// `$strobe` requests of the current time step, printed in the Postponed region.
+    strobes: Vec<WriteFn<W>>,
+    monitor: Option<Monitor<W>>,
+    monitor_off: bool,
     timeq: BinaryHeap<Timed<W>>,
     timeq_seq: u64,
     /// Latest generation of each inertial (delayed continuous-assignment) update, by key.
@@ -304,6 +344,14 @@ impl<W> Kernel<W> {
             comb: VecDeque::new(),
             inactive: VecDeque::new(),
             nba: VecDeque::new(),
+            observed: VecDeque::new(),
+            reactive: VecDeque::new(),
+            preponed: Vec::new(),
+            postponed: Vec::new(),
+            preponed_for: None,
+            strobes: Vec::new(),
+            monitor: None,
+            monitor_off: false,
             timeq: BinaryHeap::new(),
             timeq_seq: 0,
             inertial: std::collections::HashMap::new(),
@@ -328,6 +376,7 @@ impl<W> Kernel<W> {
             epoch: 0,
             static_always,
             comb: false,
+            region: REGION_ACTIVE,
         });
         (self.th.len() - 1) as u32
     }
@@ -341,10 +390,125 @@ impl<W> Kernel<W> {
 
     /// Queue a runnable thread in the region its kind runs in.
     fn push_run(&mut self, tid: u32) {
-        if self.th[tid as usize].comb {
-            self.comb.push_back(Item::Run(tid));
-        } else {
-            self.active.push_back(Item::Run(tid));
+        let m = &self.th[tid as usize];
+        match m.region {
+            REGION_OBSERVED => self.observed.push_back(Item::Run(tid)),
+            REGION_REACTIVE => self.reactive.push_back(Item::Run(tid)),
+            _ if m.comb => self.comb.push_back(Item::Run(tid)),
+            _ => self.active.push_back(Item::Run(tid)),
+        }
+    }
+
+    /// Move a thread to the Observed or Reactive region (`carc-interp` `next_observed` and the
+    /// reactive flag of `spawn`).
+    pub fn set_region(&mut self, tid: u32, region: u8) {
+        self.th[tid as usize].region = region;
+    }
+
+    /// Register a Preponed process (run synchronously at the start of every time step, before
+    /// any event of the step is released).
+    pub fn new_preponed(&mut self, run: ThreadFn<W>, inst: u32) {
+        let t = self.new_thread(run, inst, false);
+        self.preponed.push(t);
+    }
+
+    /// Register a Postponed process (run synchronously at the end of every time step).
+    pub fn new_postponed(&mut self, run: ThreadFn<W>, inst: u32) {
+        let t = self.new_thread(run, inst, false);
+        self.postponed.push(t);
+    }
+
+    fn run_sync(&mut self, w: &mut W, tid: u32) {
+        let (f, inst) = {
+            let m = &self.th[tid as usize];
+            (m.run, m.inst)
+        };
+        f(w, self, Tc { tid, inst });
+    }
+
+    /// The Preponed region of the time step `ctx.time`, once per step (`drive.rs`
+    /// `ensure_preponed`). Zero cost when no process is Preponed.
+    pub fn run_preponed(&mut self, w: &mut W) {
+        if self.preponed_for == Some(self.ctx.time) {
+            return;
+        }
+        self.preponed_for = Some(self.ctx.time);
+        self.activations = 0;
+        for i in 0..self.preponed.len() {
+            let t = self.preponed[i];
+            self.run_sync(w, t);
+        }
+    }
+
+    /// `$strobe`: print once at the end of the time step (the Postponed region).
+    pub fn strobe(&mut self, f: WriteFn<W>) {
+        self.strobes.push(f);
+    }
+
+    /// `$monitor`: replaces the previous one; prints at the end of every time step in which the
+    /// rendered line changed.
+    pub fn monitor(&mut self, render: MonitorFn<W>, fd: Option<u64>) {
+        self.monitor = Some(Monitor {
+            render,
+            fd,
+            last: None,
+        });
+    }
+
+    /// `$monitoron`.
+    pub fn monitor_on(&mut self) {
+        self.monitor_off = false;
+        if let Some(m) = self.monitor.as_mut() {
+            m.last = None;
+        }
+    }
+
+    /// `$monitoroff`.
+    pub fn monitor_off(&mut self) {
+        self.monitor_off = true;
+    }
+
+    /// Print a line to a `$fdisplay` descriptor (`None` or 1: stdout, 2: stderr).
+    pub fn emit(&mut self, fd: Option<u64>, s: &[u8]) {
+        match fd {
+            None | Some(1) => self.ctx.print(s),
+            Some(2) => {
+                let _ = std::io::Write::write_all(&mut std::io::stderr(), s);
+            }
+            Some(n) => self.files.write(n as u32, s),
+        }
+    }
+
+    /// The Postponed region: `$strobe`s, then `$monitor`, then Postponed processes, then the
+    /// regions they woke (`sched.rs` `postponed`/`run_postponed_procs`). Zero cost when unused.
+    pub fn postponed(&mut self, w: &mut W) {
+        if self.strobes.is_empty() && self.monitor.is_none() && self.postponed.is_empty() {
+            return;
+        }
+        if matches!(self.status, Some(Exit::Error(_))) {
+            return;
+        }
+        for f in std::mem::take(&mut self.strobes) {
+            f(w, self);
+        }
+        if !self.monitor_off
+            && let Some(mut m) = self.monitor.take()
+        {
+            let mut line = (m.render)(w, self);
+            if m.last.as_ref() != Some(&line) {
+                m.last = Some(line.clone());
+                line.push(b'\n');
+                self.emit(m.fd, &line);
+            }
+            // A `$monitor` issued by the render itself cannot happen; keep the old one.
+            self.monitor = Some(m);
+        }
+        if !self.postponed.is_empty() {
+            for i in 0..self.postponed.len() {
+                let t = self.postponed[i];
+                self.run_sync(w, t);
+            }
+            self.settle(w);
         }
     }
 
@@ -712,6 +876,9 @@ impl<W> Kernel<W> {
                 for it in q {
                     self.exec_item(w, it);
                 }
+            } else if let Some(it) = self.observed.pop_front().or_else(|| self.reactive.pop_front())
+            {
+                self.exec_item(w, it);
             } else {
                 return;
             }
@@ -765,7 +932,9 @@ impl<W> Kernel<W> {
             }
         }
         loop {
+            self.run_preponed(w);
             self.settle(w);
+            self.postponed(w);
             if self.status.is_some() {
                 break;
             }
@@ -840,6 +1009,7 @@ impl<W> Kernel<W> {
             // eval(): release the delayed events due now and run to quiescence.
             let now = self.ctx.time;
             self.activations = 0;
+            self.run_preponed(w);
             while self.timeq.peek().is_some_and(|e| e.t <= now) {
                 let Some(e) = self.timeq.pop() else { break };
                 match e.item {
@@ -848,6 +1018,7 @@ impl<W> Kernel<W> {
                 }
             }
             self.settle(w);
+            self.postponed(w);
             (hooks.after_eval)();
             if self.ctx.got_finish || self.status.is_some() {
                 break;
@@ -886,6 +1057,7 @@ impl<W> Kernel<W> {
         }
         loop {
             self.settle(w);
+            self.postponed(w);
             if self.status.is_some() {
                 break;
             }
@@ -894,6 +1066,7 @@ impl<W> Kernel<W> {
             };
             self.ctx.time = t;
             self.activations = 0;
+            self.run_preponed(w);
             while self.timeq.peek().is_some_and(|e| e.t == t) {
                 let Some(e) = self.timeq.pop() else { break };
                 match e.item {

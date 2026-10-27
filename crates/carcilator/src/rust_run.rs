@@ -116,7 +116,8 @@ fn main_rust_inner(opts: &Options, design: &sv_lang::Design, diag: &mut Diag) ->
     };
     diag.exit_if_errors();
     // Traced variables are observable: dead-store elimination keeps them.
-    let traced = opts.trace || opts.trace_enabled_vcd || opts.trace_enabled_fst || opts.trace_enabled_saif;
+    let traced =
+        opts.trace || opts.trace_enabled_vcd || opts.trace_enabled_fst || opts.trace_enabled_saif;
     let _ = carc_opt::optimize(
         &mut d,
         &carc_opt::Options {

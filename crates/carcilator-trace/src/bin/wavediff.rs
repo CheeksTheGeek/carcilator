@@ -100,8 +100,8 @@ fn parse_vcd(text: &str) -> Result<Canon, String> {
             _ if t.starts_with('#') => time = t[1..].parse().map_err(|_| "bad time")?,
             _ if t.starts_with('b') || t.starts_with('B') || t.starts_with('r') => {
                 let Some(id) = toks.next() else { break };
-                let val = if t.starts_with('r') {
-                    let f: f64 = t[1..].parse().map_err(|_| "bad real")?;
+                let val = if let Some(r) = t.strip_prefix('r') {
+                    let f: f64 = r.parse().map_err(|_| "bad real")?;
                     format!("r{:016x}", f.to_bits())
                 } else {
                     t[1..].to_string()

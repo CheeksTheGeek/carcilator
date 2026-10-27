@@ -219,6 +219,7 @@ impl Gen<'_> {
                 let _ = k;
                 self.both("    t.pop();".to_string(), wrapper);
             }
+            #[allow(clippy::needless_range_loop)]
             for k in first_diff..nd.saturating_sub(1) {
                 let (l, r) = sh.unpacked[k + 1];
                 let lo = sh.unpacked[k].0.min(sh.unpacked[k].1);

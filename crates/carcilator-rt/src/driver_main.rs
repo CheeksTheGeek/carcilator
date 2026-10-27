@@ -453,7 +453,7 @@ fn run_traced<M: VerilatedModel + PortAccess, B: Backend>(
         });
     }
     top.final_();
-    if let Some(t) = tr.as_deref_mut()
+    if let Some(t) = tr
         && let Err(e) = t.close()
     {
         eprintln!("%Error: trace write failed: {e}");

@@ -1776,6 +1776,14 @@ impl<'a, 'b> Em<'a, 'b> {
                     None => format!(
                         "k.nba(Box::new(move |w: &mut World, k: &mut Kernel<World>| {{ {core} }}));"
                     ),
+                    // A delayed continuous assignment (it has a driver id) is inertial.
+                    Some(d) if pr.net.is_some() => {
+                        let t = self.ticks_expr(d)?;
+                        let n = l.trim_start_matches('p');
+                        format!(
+                            "if dr != 0 {{ k.nba_after_inertial(((dr as u64) << 32) | {n}, {t}, Box::new(move |w: &mut World, k: &mut Kernel<World>| {{ {core} }})); }} else {{ k.nba_after({t}, Box::new(move |w: &mut World, k: &mut Kernel<World>| {{ {core} }})); }}"
+                        )
+                    }
                     Some(d) => format!(
                         "k.nba_after({}, Box::new(move |w: &mut World, k: &mut Kernel<World>| {{ {core} }}));",
                         self.ticks_expr(d)?

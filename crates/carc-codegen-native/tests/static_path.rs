@@ -721,3 +721,15 @@ fn comb_blocks_chain_through_array_elements() {
     assert_eq!(code, 0);
     assert!(out.contains("00001235 000048d7\n00001236 000048db"), "{out}");
 }
+
+/// `assign #2 y = f(a)`: a new evaluation at t=1 supersedes the update pending for t=2, so only
+/// the t=3 value appears (t_timing_intra_assign_func).
+#[test]
+fn delayed_continuous_assign_is_inertial() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/inertial_assign.sv");
+    let d = elaborate_file(&path);
+    let (code, out) = run_generated(&d, "inertial_assign");
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("[3] iufunc: 4") && !out.contains("[2]"), "{out}");
+    assert_eq!((code, out), interp(&d));
+}

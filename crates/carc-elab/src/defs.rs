@@ -710,7 +710,9 @@ impl<'d> P1<'d> {
                         attrs: VarAttrs::default(),
                         loc: SrcLoc::NONE,
                     });
-                    if inout && let (_, r @ (Resolution::Tri0 | Resolution::Tri1)) = net_kinds(nk) {
+                    if matches!(port, Some(PortDir::Inout | PortDir::Output))
+                        && let (_, r @ (Resolution::Tri0 | Resolution::Tri1)) = net_kinds(nk)
+                    {
                         self.pull_ports.push((did, v, r));
                     }
                     let info = &mut self.infos[di];
@@ -1504,7 +1506,7 @@ fn pull_through_aliases(
     let mut set: Vec<(carc_ir::InstId, carc_ir::VarId, Resolution)> = Vec::new();
     for (iid, inst) in d.insts.iter_enumerated() {
         for pb in &inst.ports {
-            let PortBinding::Alias { port, .. } = pb else {
+            let (PortBinding::Alias { port, .. } | PortBinding::Connect { port, .. }) = pb else {
                 continue;
             };
             let Some(&(_, _, resolution)) = pulls
@@ -1513,6 +1515,20 @@ fn pull_through_aliases(
             else {
                 continue;
             };
+            // An output port's connection writes the parent's net: that net takes the pull.
+            if let PortBinding::Connect { conn, .. } = pb {
+                let parent = inst.parent.unwrap_or(iid);
+                for v in &d.defs[d.insts[parent].def].bodies[*conn].values {
+                    if let Op::Write {
+                        place: carc_ir::Place::Var(tv),
+                        ..
+                    } = &v.op
+                    {
+                        set.push((parent, *tv, resolution));
+                    }
+                }
+                continue;
+            }
             let (mut ci, mut cv) = (iid, *port);
             // Climb at most the hierarchy depth.
             for _ in 0..64 {

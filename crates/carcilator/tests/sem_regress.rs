@@ -97,3 +97,8 @@ fn nested_pattern_default_reaches_the_scalars() {
 fn tri_port_pull_reaches_the_connected_net() {
     check("tri_port_pull.sv");
 }
+
+#[test]
+fn procedural_assign_deassign_of_a_concatenation() {
+    check("assign_deassign_concat.sv");
+}

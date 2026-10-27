@@ -1757,7 +1757,8 @@ impl<'a, 'b> Em<'a, 'b> {
         match kind {
             WriteKind::Blocking | WriteKind::ProcAssign | WriteKind::NonBlocking { .. } => {}
             WriteKind::Force | WriteKind::Release => return unsup("force/release"),
-            WriteKind::ProcDeassign => return unsup("procedural deassign"),
+            // The interpreter treats `deassign` as a no-op as well: the variable keeps its value.
+            WriteKind::ProcDeassign => return Ok(()),
         }
         if let Place::Concat(parts) = place {
             return self.emit_concat_store(parts, valexpr, kind);

@@ -48,12 +48,20 @@ reachable. `$printtimescale` prints `Time scale of <scope> is <unit> / <prec>`
 * Most `t_vpi_*` tests still unsupported (42 of 66 non-passes in the 87-test run) are rejected at
   the option stage: they use `--exe` with their own C++ `main()`, and carcilator implements only
   `--binary` and `--lint-only`.
-* Variables of hierarchical / static-partition designs are not registered (only scopes).
-* `force`/`release` are not implemented in the native emitter (`body.rs`: "force/release"), nor
-  in `vpi_put_value` with `vpiForceFlag`/`vpiReleaseFlag`.
-* Struct member handles (`vpiMember`, `vpiStructVar`) are not built.
+* Public variables of every instance are registered when the emitted `World` lays them out as a
+  field (`s{i}` single-instance layout, `i{inst}s{i}` hierarchy layout); variables aliased to
+  another instance's storage (interface and by-reference ports) are not, and there is no
+  `vpiActual` on interface references (`t_vpi_interface_ref`, `_name`).
+* `vpi_put_value` with `vpiForceFlag`/`vpiReleaseFlag` works on plain bit-vector variables
+  (`Kernel::force_mark`/`force_release`); on nets and ports it fails with Verilator's
+  "non-forceable signal" message. Native `force`/`release` and procedural `deassign` are in
+  `body.rs` (`emit_force`).
+* Unpacked struct variables register with `vpiStructVar` and dotted leaf members
+  (`vpiMember`); packed structs are plain vectors.
 * `--trace-vcd` / `--trace` produce no file from native models.
 * `--protect-ids` name hashing and `__idmap.xml` are not implemented.
-* Source pragmas (`/*verilator public_flat_rw*/`) are not plumbed to `VarAttrs.public`.
+* Source pragmas and `.vlt` `public*` entries reach `VarAttrs.public` through
+  `carc-front/src/public_spec.rs`; `public_on`/`public_off` regions and per-function `public`
+  are not applied.
 * Front-end blockers independent of VPI: `$c` inline C, `$dist_poisson`, forward typedef
   resolution in UVM, and `-Info` text on the UVM hello tests.

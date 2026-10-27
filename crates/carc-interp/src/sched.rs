@@ -358,6 +358,26 @@ impl<'d> Interp<'d> {
         }
     }
 
+    /// Wake a parent whose `join`/`join_any` a finishing child satisfied. Verilator resumes the
+    /// joining parent inline, before the sibling threads of the same trigger run, so an active
+    /// thread goes to the front of the queue.
+    fn wake_joined(&mut self, tid: usize) {
+        let m = &self.meta[tid];
+        let plain = m.alive
+            && !m.queued
+            && m.sched_key.is_none()
+            && !m.observed
+            && !m.program
+            && m.proc_info.as_ref().is_none_or(|p| p.kind != ProcKindX::Comb);
+        if plain {
+            let g = m.run_gen;
+            self.meta[tid].queued = true;
+            self.regions.active.push_front(Item::Run(tid, g));
+        } else {
+            self.wake(tid);
+        }
+    }
+
     pub(crate) fn wake(&mut self, tid: usize) {
         let m = &mut self.meta[tid];
         if !m.alive || m.queued {
@@ -656,7 +676,7 @@ impl<'d> Interp<'d> {
             };
             let parent = grp.parent;
             if wake {
-                self.wake(parent);
+                self.wake_joined(parent);
             }
         }
     }

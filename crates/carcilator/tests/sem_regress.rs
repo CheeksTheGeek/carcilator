@@ -121,3 +121,8 @@ fn class_method_static_local_is_shared() {
 fn pattern_format_prints_aggregates() {
     check("pattern_aggregates.sv");
 }
+
+#[test]
+fn join_any_parent_runs_before_sibling_branches() {
+    check("join_any_disable.sv");
+}

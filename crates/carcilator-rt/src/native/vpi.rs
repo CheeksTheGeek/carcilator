@@ -55,6 +55,9 @@ pub enum VarKind {
     Real,
     /// `string`.
     Str,
+    /// An unpacked struct: no value of its own; its members are variables named
+    /// `<struct>.<member>` in the same scope.
+    Struct,
 }
 
 /// Direction as `VerilatedVarProps` stores it.
@@ -74,6 +77,10 @@ pub enum Dir {
 pub type GetFn = unsafe fn(*const (), usize) -> BitVec;
 /// Writes element `elem` of a variable: `(world, kernel, elem, value)`.
 pub type PutFn = unsafe fn(*mut (), *mut (), usize, &BitVec);
+/// `vpiForceFlag` / `vpiReleaseFlag` on a variable: `(world, kernel, elem, value, mask)`.
+/// `Some(value)` forces the cell to the full-width `value` (only the `mask` bits when given);
+/// `None` releases (the `mask` bits, or the whole cell).
+pub type ForceFn = unsafe fn(*mut (), *mut (), usize, Option<&BitVec>, Option<&BitVec>);
 
 /// One public variable (`VerilatedVar`).
 #[derive(Clone)]
@@ -100,6 +107,8 @@ pub struct VarInfo {
     pub get: GetFn,
     /// Element writer.
     pub put: PutFn,
+    /// Force/release; `None` when the variable cannot be forced from VPI.
+    pub force: Option<ForceFn>,
 }
 
 /// The scopes and public variables of the model.

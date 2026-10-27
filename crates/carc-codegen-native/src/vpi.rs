@@ -90,6 +90,83 @@ fn elem_path(un: &[(i32, i32)]) -> String {
     s
 }
 
+/// Register an unpacked struct variable `s{i}` (a `Value::Array` of its members): the struct
+/// itself (`VarKind::Struct`, no value) and every leaf bit-vector member under the dotted name
+/// `var.member[.member]`, which `vpi_handle_by_name` and `vpi_iterate(vpiMember, ..)` resolve.
+/// Members that are arrays or non-bit types are skipped.
+fn struct_var(
+    d: &Design,
+    i: usize,
+    name: &str,
+    ty: TypeId,
+    dir: &str,
+    s: &mut String,
+    fns: &mut String,
+) {
+    let _ = write!(
+        fns,
+        "unsafe fn vpi_get{i}(_w: *const (), _e: usize) -> BitVec {{ BitVec::zero(0) }}\nunsafe fn vpi_put{i}(_w: *mut (), _k: *mut (), _e: usize, _v: &BitVec) {{}}\n"
+    );
+    let _ = writeln!(
+        s,
+        "    t.vars.push(VarInfo {{ scope: 0, name: {name:?}.to_string(), kind: VK::Struct, width: 0, signed: false, four: false, dir: Dir::{dir}, packed: Vec::new(), unpacked: Vec::new(), get: vpi_get{i}, put: vpi_put{i}, force: None }});"
+    );
+    let mut n = 0usize;
+    struct_leaves(d, i, name, ty, &mut Vec::new(), s, fns, &mut n);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn struct_leaves(
+    d: &Design,
+    i: usize,
+    name: &str,
+    ty: TypeId,
+    path: &mut Vec<usize>,
+    s: &mut String,
+    fns: &mut String,
+    n: &mut usize,
+) {
+    let Type::Struct { fields } = d.types.get(ty) else {
+        return;
+    };
+    for (k, (fname, fty)) in fields.iter().enumerate() {
+        path.push(k);
+        let full = format!("{name}.{}", fname.as_str());
+        if let Type::Struct { .. } = d.types.get(*fty) {
+            let _ = writeln!(
+                s,
+                "    t.vars.push(VarInfo {{ scope: 0, name: {full:?}.to_string(), kind: VK::Struct, width: 0, signed: false, four: false, dir: Dir::None, packed: Vec::new(), unpacked: Vec::new(), get: vpi_get_none, put: vpi_put_none, force: None }});"
+            );
+            struct_leaves(d, i, &full, *fty, path, s, fns, n);
+        } else if let Some(sh) = shape(d, *fty).filter(|sh| sh.unpacked.is_empty() && !sh.real) {
+            *n += 1;
+            let id = format!("{i}_{n}");
+            let p = path
+                .iter()
+                .map(usize::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            let _ = write!(
+                fns,
+                "unsafe fn vpi_get{id}(w: *const (), _e: usize) -> BitVec {{ let w = unsafe {{ &*(w as *const World) }}; match vpi_member(&w.s{i}, &[{p}]) {{ Some(Value::Bits(b)) => b.clone(), _ => BitVec::zero({})}} }}\nunsafe fn vpi_put{id}(w: *mut (), _k: *mut (), _e: usize, v: &BitVec) {{ let w = unsafe {{ &mut *(w as *mut World) }}; if let Some(m) = vpi_member_mut(&mut w.s{i}, &[{p}]) {{ *m = Value::Bits(ops::fit(v.clone(), {}, {})); }} }}\n",
+                sh.width, sh.width, sh.four
+            );
+            let _ = writeln!(
+                s,
+                "    t.vars.push(VarInfo {{ scope: 0, name: {full:?}.to_string(), kind: VK::Bits, width: {}, signed: {}, four: {}, dir: Dir::None, packed: {}, unpacked: Vec::new(), get: vpi_get{id}, put: vpi_put{id}, force: None }});",
+                sh.width,
+                sh.signed,
+                sh.four,
+                dims(&sh.packed)
+            );
+        }
+        path.pop();
+    }
+}
+
+/// Helpers the struct-member accessors share (emitted once with the table).
+const MEMBER_HELPERS: &str = "unsafe fn vpi_get_none(_w: *const (), _e: usize) -> BitVec { BitVec::zero(0) }\nunsafe fn vpi_put_none(_w: *mut (), _k: *mut (), _e: usize, _v: &BitVec) {}\nfn vpi_member<'a>(v: &'a Value, p: &[usize]) -> Option<&'a Value> {\n    match p.split_first() {\n        None => Some(v),\n        Some((k, rest)) => match v {\n            Value::Array(a) => vpi_member(a.get(*k)?, rest),\n            _ => None,\n        },\n    }\n}\nfn vpi_member_mut<'a>(v: &'a mut Value, p: &[usize]) -> Option<&'a mut Value> {\n    match p.split_first() {\n        None => Some(v),\n        Some((k, rest)) => match v {\n            Value::Array(a) => vpi_member_mut(a.get_mut(*k)?, rest),\n            _ => None,\n        },\n    }\n}\n";
+
 /// The `vpi_register` function: scopes of every instance and the public variables of the top
 /// instance that the emitted `World` can reach.
 fn table_code(d: &Design, main_rs: &str, top_scope: &str) -> String {
@@ -149,6 +226,10 @@ fn table_code(d: &Design, main_rs: &str, top_scope: &str) -> String {
             if !main_rs.contains(&format!("    pub s{i}: ")) {
                 continue;
             }
+            if let Type::Struct { .. } = d.types.get(var.ty) {
+                struct_var(d, i, var.name.as_str(), var.ty, dir, &mut s, &mut fns);
+                continue;
+            }
             let Some(sh) = shape(d, var.ty) else { continue };
             let path = elem_path(&sh.unpacked);
             let f = format!("w.s{i}{path}");
@@ -177,9 +258,26 @@ fn table_code(d: &Design, main_rs: &str, top_scope: &str) -> String {
                 fns,
                 "unsafe fn vpi_get{i}(w: *const (), e: usize) -> BitVec {{ let w = unsafe {{ &*(w as *const World) }}; {get} }}\nunsafe fn vpi_put{i}(w: *mut (), k: *mut (), e: usize, v: &BitVec) {{ let w = unsafe {{ &mut *(w as *mut World) }}; let k = unsafe {{ &mut *(k as *mut Kernel<World>) }}; {put} }}\n"
             );
+            // `vpi_put_value` with vpiForceFlag/vpiReleaseFlag: a plain variable (not a net or
+            // port, which would need their drivers re-resolved) that is one bit-vector cell.
+            let forceable = !sh.real
+                && sh.unpacked.is_empty()
+                && matches!(var.kind, VarKind::Variable { .. });
+            if forceable {
+                let _ = write!(
+                    fns,
+                    "unsafe fn vpi_force{i}(w: *mut (), k: *mut (), _e: usize, v: Option<&BitVec>, m: Option<&BitVec>) {{ let w = unsafe {{ &mut *(w as *mut World) }}; let k = unsafe {{ &mut *(k as *mut Kernel<World>) }}; match v {{ Some(v) => {{ w.s{i} = ops::fit(v.clone(), {}, {}); k.force_mark({i}, m.cloned()); if k.watched({i}) {{ k.notify({i}, &w.s{i}); }} }} None => {{ if let Some(rest) = k.force_release({i}, m.cloned()) {{ let _ = rest; if k.watched({i}) {{ k.notify({i}, &w.s{i}); }} }} }} }} }}\n",
+                    sh.width, sh.four
+                );
+            }
+            let force = if forceable {
+                format!("Some(vpi_force{i})")
+            } else {
+                "None".to_string()
+            };
             let _ = writeln!(
                 s,
-                "    t.vars.push(VarInfo {{ scope: 0, name: {:?}.to_string(), kind: VK::{kind}, width: {}, signed: {}, four: {}, dir: Dir::{dir}, packed: {}, unpacked: {}, get: vpi_get{i}, put: vpi_put{i} }});",
+                "    t.vars.push(VarInfo {{ scope: 0, name: {:?}.to_string(), kind: VK::{kind}, width: {}, signed: {}, four: {}, dir: Dir::{dir}, packed: {}, unpacked: {}, get: vpi_get{i}, put: vpi_put{i}, force: {force} }});",
                 var.name.as_str(),
                 sh.width,
                 sh.signed,
@@ -191,6 +289,9 @@ fn table_code(d: &Design, main_rs: &str, top_scope: &str) -> String {
     }
     s.push_str("    carcilator_rt::native::vpi::register_table(t);\n}\n\n");
     s.push_str(&fns);
+    if fns.contains("vpi_member(") || fns.contains("vpi_get_none") {
+        s.push_str(MEMBER_HELPERS);
+    }
     s
 }
 

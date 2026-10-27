@@ -850,7 +850,7 @@ fn main() {{
         );
     }
     Ok(Emitted {
-        main_rs: s,
+        main_rs: crate::modsplit::split_modules(s),
         groups: Vec::new(),
         pre_rs: None,
         functions: cx.functions,

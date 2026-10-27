@@ -958,7 +958,7 @@ fn main() {{
         return unsup("a testbench needs the static partition");
     }
     Ok(Emitted {
-        main_rs: prune_notifies(s),
+        main_rs: crate::modsplit::split_modules(prune_notifies(s)),
         groups,
         pre_rs,
         functions: cx.functions + plan.as_ref().map_or(0, |p| p.functions),

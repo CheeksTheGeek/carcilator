@@ -25,6 +25,7 @@ mod dpi_stat;
 mod fast;
 mod hier;
 mod model;
+mod modsplit;
 mod stat;
 mod ty;
 

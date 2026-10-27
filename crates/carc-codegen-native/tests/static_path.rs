@@ -716,6 +716,8 @@ fn comb_blocks_chain_through_array_elements() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/comb_array_elems.sv");
     let d = elaborate_file(&path);
     let (code, out) = run_generated(&d, "comb_array_elems");
-    assert!(out.contains("00001236 000048db"), "{out}");
-    assert_eq!((code, out), interp(&d));
+    // The expected values are asserted outright: carc-interp's scheduler has the same
+    // self-exclusion and gives the stale `48d3` for every cycle.
+    assert_eq!(code, 0);
+    assert!(out.contains("00001235 000048d7\n00001236 000048db"), "{out}");
 }

@@ -33,6 +33,17 @@ pub fn run_generated_hier(d: &Design, name: &str) -> (i32, String) {
     out
 }
 
+/// Like [`run_generated`], with `max_ops_per_fn` = `max` (tiny values split every body, static
+/// unit, start-up list and World initialiser into many functions).
+pub fn run_generated_split(d: &Design, name: &str, max: usize, hier: bool) -> (i32, String) {
+    native_run::MAX_OPS.with(|c| c.set(max));
+    native_run::NO_INLINE.with(|c| c.set(hier));
+    let out = native_run::run(d, name);
+    native_run::NO_INLINE.with(|c| c.set(false));
+    native_run::MAX_OPS.with(|c| c.set(0));
+    out
+}
+
 /// Like [`run_generated`], with `defs_per_group` Definitions per group crate; returns the output
 /// and the number of group crates generated.
 pub fn run_generated_grouped(
@@ -56,6 +67,7 @@ mod native_run {
     thread_local! {
         pub static LAST_STATIC: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         pub static LAST_GROUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        pub static MAX_OPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         pub static NO_INLINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
 
@@ -104,6 +116,14 @@ mod native_run {
             testbench: testbench.map(str::to_string),
             defs_per_group: defs_per_group.unwrap_or(20),
             inline_hier: !NO_INLINE.with(|c| c.get()),
+            // `CARC_TEST_MAX_OPS=5 cargo test` runs the whole suite fully split
+            max_ops_per_fn: match MAX_OPS.with(|c| c.get()) {
+                0 => std::env::var("CARC_TEST_MAX_OPS")
+                    .ok()
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(3000),
+                n => n,
+            },
             ..Default::default()
         };
         let exe = {

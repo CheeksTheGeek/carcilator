@@ -49,6 +49,8 @@ pub(crate) struct Layout<'a> {
     pub dpi_rust: bool,
     /// See `GenOptions::inline_hier`.
     pub inline_hier: bool,
+    /// See `GenOptions::max_ops_per_fn`.
+    pub max_ops: usize,
 }
 
 /// Kinds of thread a process becomes (mirrors `carc-interp`'s spawn).
@@ -114,6 +116,92 @@ fn collect_rw(
 
 /// Marker error: a dynamic process needs the copies the planner left out.
 const LAZY_RETRY: &str = "lazy port copies need the plain emitter";
+
+/// Statement lines `code` (one statement per line) as calls to `#[inline(never)]` functions
+/// `<name>_<j>(args)` of at most `max` lines each, appended to `fns`; returns the calls.
+pub(crate) fn chunk_lines(
+    name: &str,
+    code: &str,
+    max: usize,
+    args: &str,
+    fns: &mut String,
+) -> String {
+    let lines: Vec<&str> = code.lines().collect();
+    if lines.len() <= max.max(1) {
+        return code.to_string();
+    }
+    let mut calls = String::new();
+    for (j, ch) in lines.chunks(max.max(1)).enumerate() {
+        let _ = write!(
+            fns,
+            "#[inline(never)]\n#[allow(unused_mut)]\nfn {name}_{j}(mut w: &mut World, mut k: &mut Kernel<World>) {{\n{}\n}}\n\n",
+            ch.join("\n")
+        );
+        let _ = writeln!(calls, "    {name}_{j}({args});");
+    }
+    calls
+}
+
+/// `World::new` and the constant table, split into bounded functions (`max` entries each).
+///
+/// `inits` holds one `<field>: <expr>,` line per `World` field. A single struct literal of tens
+/// of thousands of fields is one giant MIR body and one giant LLVM function (rustc spent its
+/// time and memory there), so the world is built field by field in place on the heap by
+/// `#[inline(never)]` chunk functions: `winit_<j>` writes the fields of chunk `j`, `consts_<j>`
+/// returns the constants of chunk `j`. Every field has exactly one initialiser, so the
+/// `assume_init` is sound. Returns (`impl World { fn new }` text, the chunk functions).
+pub(crate) fn world_new(
+    inits: &str,
+    extra: &[(&str, &str)],
+    consts: &[String],
+    max: usize,
+) -> (String, String) {
+    let max = max.max(1);
+    let mut entries: Vec<(String, String)> = Vec::new();
+    for line in inits.lines() {
+        let l = line.trim();
+        if l.is_empty() {
+            continue;
+        }
+        // A line that does not parse would leave a field uninitialised.
+        let (name, expr) = l
+            .split_once(": ")
+            .expect("one `field: expr,` per init line");
+        entries.push((name.to_string(), expr.trim_end_matches(',').to_string()));
+    }
+    for (n, e) in extra {
+        entries.push(((*n).to_string(), (*e).to_string()));
+    }
+    let mut fns = String::new();
+    let mut calls = String::new();
+    for (j, ch) in entries.chunks(max).enumerate() {
+        let mut b = String::new();
+        for (n, e) in ch {
+            let _ = writeln!(b, "    std::ptr::addr_of_mut!((*p).{n}).write({e});");
+        }
+        let _ = write!(
+            fns,
+            "#[inline(never)]\nunsafe fn winit_{j}(p: *mut World) {{\n{b}}}\n\n"
+        );
+        let _ = writeln!(calls, "        winit_{j}(p);");
+    }
+    let mut kcalls = String::new();
+    for (j, ch) in consts.chunks(max).enumerate() {
+        let body = ch
+            .iter()
+            .map(|c| format!("        {c},\n"))
+            .collect::<String>();
+        let _ = write!(
+            fns,
+            "#[inline(never)]\nfn consts_{j}() -> Vec<BitVec> {{\n    vec![\n{body}    ]\n}}\n\n"
+        );
+        let _ = writeln!(kcalls, "        ks.extend(consts_{j}());");
+    }
+    let new = format!(
+        "impl World {{\n    fn new() -> Self {{\n        let mut ks: Vec<BitVec> = Vec::new();\n{kcalls}        let mut b = Box::<World>::new_uninit();\n        let p = b.as_mut_ptr();\n        unsafe {{\n            std::ptr::addr_of_mut!((*p).k).write(ks);\n{calls}            *b.assume_init()\n        }}\n    }}\n}}\n\n"
+    );
+    (new, fns)
+}
 
 pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<Emitted> {
     match emit_planned(design, testbench, lay) {
@@ -639,14 +727,11 @@ fn emit_with(
         ),
         None => (String::new(), String::new()),
     };
-    let consts = cx
-        .consts
-        .iter()
-        .map(|c| format!("            {c},\n"))
-        .collect::<String>();
+    let all_inits = format!("{inits}{frame_inits}{st_inits}{sd_init}");
+    let (new_fn, init_fns) = world_new(&all_inits, &[], &cx.consts, lay.max_ops);
     let _ = write!(
         s,
-        "pub struct World {{\n{fields}    pub k: Vec<BitVec>,\n{frame_fields}{st_fields}{sd_field}}}\n\nimpl World {{\n    fn new() -> Self {{\n        World {{\n{inits}            k: vec![\n{consts}            ],\n{frame_inits}{st_inits}{sd_init}        }}\n    }}\n}}\n\n{frames}\n{fn_structs}\n{funcs}"
+        "pub struct World {{\n{fields}    pub k: Vec<BitVec>,\n{frame_fields}{st_fields}{sd_field}}}\n\n{new_fn}{init_fns}{frames}\n{fn_structs}\n{funcs}"
     );
     let uses_dpi = !cx.imports.is_empty();
     // The scope name is the model name `top` and the instance path (the elaborator already put
@@ -770,6 +855,22 @@ fn emit_with(
     } else {
         String::new()
     };
+    let mut chunk_fns = String::new();
+    let init_calls = chunk_lines(
+        "make_init",
+        &init_calls,
+        lay.max_ops,
+        "&mut w, &mut k",
+        &mut chunk_fns,
+    );
+    let spawns = chunk_lines(
+        "make_spawn",
+        &spawns,
+        lay.max_ops,
+        "&mut w, &mut k",
+        &mut chunk_fns,
+    );
+    s.push_str(&chunk_fns);
     let _ = write!(
         s,
         r#"fn make(mut ctx: Context) -> (Kernel<World>, World) {{

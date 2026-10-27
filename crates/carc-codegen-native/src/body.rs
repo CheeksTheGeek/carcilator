@@ -125,6 +125,13 @@ pub(crate) struct VarLoc {
     pub net: Option<u8>,
 }
 
+impl VarLoc {
+    /// The `World` field holding the per-driver values of a resolved net (`i<inst>.d<var>`).
+    pub fn net_field(&self) -> String {
+        format!("i{}.d{}", self.inst, self.var)
+    }
+}
+
 /// Per-instance state of the hierarchical emitter.
 pub(crate) struct Hier {
     /// First kernel cell id of each instance.
@@ -250,7 +257,7 @@ impl<'a> Cx<'a> {
             _ => None,
         };
         let (field, cell) = match &self.hier {
-            Some(h) => (format!("i{ti}s{tv}"), (h.cellbase[ti] + tv) as u32),
+            Some(h) => (format!("i{ti}.s{tv}"), (h.cellbase[ti] + tv) as u32),
             None => (format!("s{tv}"), tv as u32),
         };
         VarLoc {
@@ -766,12 +773,7 @@ impl<'a, 'b> Em<'a, 'b> {
                 signed: false,
                 four_state: true,
             });
-            (
-                format!("i{}d{}", loc.inst, loc.var),
-                r,
-                i.width,
-                i.four_state,
-            )
+            (loc.net_field(), r, i.width, i.four_state)
         });
         PRes {
             root: match native {

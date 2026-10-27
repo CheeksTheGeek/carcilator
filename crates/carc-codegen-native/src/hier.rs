@@ -427,9 +427,14 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
     cx.hier = Some(Hier { cellbase, alias });
 
     // ---- world fields ----------------------------------------------------------------------
+    // Per-instance storage structs `WI<i>` keep every struct literal and field list small: one
+    // 50k-field `World::new` is what rustc's MIR build and LLVM choke on.
     let mut fields = String::new();
     let mut inits = String::new();
+    let mut inst_structs = String::new();
     for (iid, inst) in design.insts.iter_enumerated() {
+        let mut ifields = String::new();
+        let mut iinits = String::new();
         let def = &design.defs[inst.def];
         if def.kind == DefKind::Program {
             return unsup("program block");
@@ -456,7 +461,13 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
                 return unsup("user-defined net resolution");
             }
             let (sty, sdef) = storage(ty, var.ty)?;
-            let _ = writeln!(fields, "    pub {}: {sty},", loc.field);
+            let fname = loc
+                .field
+                .rsplit('.')
+                .next()
+                .unwrap_or(&loc.field)
+                .to_string();
+            let _ = writeln!(ifields, "    pub {fname}: {sty},");
             let init = match &var.kind {
                 VarKind::Param { value } => param_init(ty, var.ty, value)?,
                 VarKind::Net { resolution, .. } if ty.bits_info(var.ty).is_some() => {
@@ -472,12 +483,20 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
                 }
                 _ => sdef,
             };
-            let _ = writeln!(inits, "            {}: {init},", loc.field);
+            let _ = writeln!(iinits, "            {fname}: {init},");
             if loc.net.is_some() {
-                let df = format!("i{}d{}", loc.inst, loc.var);
-                let _ = writeln!(fields, "    pub {df}: Vec<(usize, BitVec)>,");
-                let _ = writeln!(inits, "            {df}: Vec::new(),");
+                let df = format!("d{}", loc.var);
+                let _ = writeln!(ifields, "    pub {df}: Vec<(usize, BitVec)>,");
+                let _ = writeln!(iinits, "            {df}: Vec::new(),");
             }
+        }
+        if !ifields.is_empty() {
+            let _ = writeln!(fields, "    pub i{i}: WI{i},");
+            let _ = writeln!(inits, "            i{i}: WI{i}::new(),");
+            let _ = write!(
+                inst_structs,
+                "pub struct WI{i} {{\n{ifields}}}\n\nimpl WI{i} {{\n    #[inline(never)]\n    pub fn new() -> Self {{\n        WI{i} {{\n{iinits}        }}\n    }}\n}}\n\n"
+            );
         }
     }
 
@@ -721,19 +740,32 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
             .collect()
     };
     let (p0, p1, p2) = (pass_code(0), pass_code(1), pass_code(2));
+    // `start` runs once: its statements go to bounded `#[inline(never)]` chunk functions.
+    let mut start_fns = String::new();
+    let mut chunk = |name: &str, code: &str| {
+        crate::design::chunk_lines(name, code, lay.max_ops, "w, k", &mut start_fns)
+    };
+    let init_calls = chunk("start_init", &init_calls);
+    let (p0, p1, p2) = (
+        chunk("start_p0", &p0),
+        chunk("start_p1", &p1),
+        chunk("start_p2", &p2),
+    );
 
     // ---- assemble ------------------------------------------------------------------------------
     let tp = i32::from(design.timescale.precision.0);
     let tu = i32::from(tdef.time_unit.0);
-    let consts = cx
-        .consts
-        .iter()
-        .map(|c| format!("            {c},\n"))
-        .collect::<String>();
     let mut s = String::from(HEADER);
+    let all_inits = format!("{inits}{frame_inits}{st_inits}");
+    let (new_fn, init_fns) = crate::design::world_new(
+        &all_inits,
+        &[("drv", "0"), ("time0", "Vec::new()")],
+        &cx.consts,
+        lay.max_ops,
+    );
     let _ = write!(
         s,
-        "pub struct World {{\n{fields}    pub k: Vec<BitVec>,\n    pub drv: usize,\n    pub time0: Vec<u32>,\n{frame_fields}{st_fields}}}\n\nimpl World {{\n    fn new() -> Self {{\n        World {{\n{inits}            k: vec![\n{consts}            ],\n            drv: 0,\n            time0: Vec::new(),\n{frame_inits}{st_inits}        }}\n    }}\n}}\n\n{}\n{fn_structs}\n{}{}",
+        "pub struct World {{\n{fields}    pub k: Vec<BitVec>,\n    pub drv: usize,\n    pub time0: Vec<u32>,\n{frame_fields}{st_fields}}}\n\n{new_fn}{init_fns}{}\n{fn_structs}\n{}{}\n{inst_structs}{start_fns}",
         out.frames, out.funcs, cx.extra_funcs
     );
     let _ = write!(

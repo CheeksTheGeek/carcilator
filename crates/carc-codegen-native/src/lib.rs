@@ -147,6 +147,7 @@ pub fn check(design: &Design, opts: &GenOptions) -> Result<(), GenError> {
         defs_per_group: opts.defs_per_group,
         dpi_rust: opts.dpi_rust.is_some(),
         inline_hier: opts.inline_hier,
+        max_ops: opts.max_ops_per_fn,
     };
     design::emit(design, opts.testbench.as_deref(), &lay).map(|_| ())
 }
@@ -161,6 +162,7 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         defs_per_group: opts.defs_per_group,
         dpi_rust: opts.dpi_rust.is_some(),
         inline_hier: opts.inline_hier,
+        max_ops: opts.max_ops_per_fn,
     };
     let em = design::emit(design, opts.testbench.as_deref(), &lay)?;
     let name = format!("{}_top", opts.crate_prefix);

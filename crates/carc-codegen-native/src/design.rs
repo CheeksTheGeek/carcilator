@@ -51,6 +51,8 @@ pub(crate) struct Layout<'a> {
     pub inline_hier: bool,
     /// See `GenOptions::vpi`.
     pub vpi: bool,
+    /// See `GenOptions::trace`.
+    pub trace: Option<&'a crate::TraceOpts>,
 }
 
 /// Kinds of thread a process becomes (mirrors `carc-interp`'s spawn).
@@ -118,7 +120,10 @@ fn collect_rw(
 const LAZY_RETRY: &str = "lazy port copies need the plain emitter";
 
 pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<Emitted> {
-    let mut em = emit_inner(design, testbench, lay)?;
+    let mut em = match lay.trace {
+        Some(o) => emit_traced(design, testbench, lay, o)?,
+        None => emit_inner(design, testbench, lay)?,
+    };
     if lay.vpi {
         let n = design.insts[design.tops[0]].name.as_str();
         let scope = if testbench.is_some() && !n.starts_with("top.") {
@@ -129,6 +134,35 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
         em.main_rs = crate::vpi::apply(design, std::mem::take(&mut em.main_rs), &scope);
     }
     Ok(em)
+}
+
+/// A traceable model: the hierarchical emitter (one `World` field per instance variable, which
+/// the signal table reads), else the plain single-instance kernel emitter when the hierarchical
+/// one cannot take the design (DPI) and there is no driver main.
+fn emit_traced(
+    design: &Design,
+    testbench: Option<&str>,
+    lay: &Layout,
+    o: &crate::TraceOpts,
+) -> Res<Emitted> {
+    match crate::hier::emit(design, testbench, lay) {
+        Ok(mut em) => {
+            em.main_rs = crate::trace::patch_model(&em.main_rs);
+            Ok(em)
+        }
+        Err(GenError::Unsupported(h)) if testbench.is_none() && design.insts.len() == 1 => {
+            let mut em = emit_with(design, None, None, lay)
+                .map_err(|e| GenError::Unsupported(format!("{h} (kernel: {e})")))?;
+            let has = em.main_rs.clone();
+            let tbl = crate::trace::table_code(design, o, &|i, v| {
+                (i == 0 && has.contains(&format!("    pub s{v}: "))).then(|| format!("s{v}"))
+            });
+            em.main_rs.push('\n');
+            em.main_rs.push_str(&tbl);
+            Ok(em)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 fn emit_inner(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<Emitted> {

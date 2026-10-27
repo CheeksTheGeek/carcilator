@@ -17,16 +17,16 @@ use std::fmt::Write as _;
 
 /// Dimensions of a variable type: unpacked ranges outermost first, packed ranges outermost
 /// first, and the leaf (`Bits`/`Real`) type.
-struct Shape {
-    unpacked: Vec<(i32, i32)>,
-    packed: Vec<(i32, i32)>,
-    width: u32,
-    signed: bool,
-    four: bool,
-    real: bool,
+pub(crate) struct Shape {
+    pub(crate) unpacked: Vec<(i32, i32)>,
+    pub(crate) packed: Vec<(i32, i32)>,
+    pub(crate) width: u32,
+    pub(crate) signed: bool,
+    pub(crate) four: bool,
+    pub(crate) real: bool,
 }
 
-fn shape(d: &Design, mut ty: TypeId) -> Option<Shape> {
+pub(crate) fn shape(d: &Design, mut ty: TypeId) -> Option<Shape> {
     let t = &d.types;
     let mut unpacked = Vec::new();
     while let Type::Unpacked { elem, range } = t.get(ty) {

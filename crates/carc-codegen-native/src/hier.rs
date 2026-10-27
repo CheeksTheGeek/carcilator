@@ -381,7 +381,6 @@ fn emit_proc<'a>(
 }
 
 pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<Emitted> {
-    let _ = lay;
     if design.tops.is_empty() {
         return unsup("no top");
     }
@@ -788,6 +787,11 @@ fn main() {{
 }}
 "#
     );
+    if let Some(o) = lay.trace {
+        s.push_str(&crate::trace::table_code(design, o, &|i, v| {
+            Some(cx.var_loc(i, v).field)
+        }));
+    }
     s.push_str(&crate::model::hier_model_code(&cx, top.index()));
     if let Some(tb) = testbench {
         let mname = crate::model::model_name(design);

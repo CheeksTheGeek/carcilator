@@ -115,7 +115,15 @@ fn main_rust_inner(opts: &Options, design: &sv_lang::Design, diag: &mut Diag) ->
         return 1;
     };
     diag.exit_if_errors();
-    let _ = carc_opt::optimize(&mut d, &carc_opt::Options::default());
+    // Traced variables are observable: dead-store elimination keeps them.
+    let traced = opts.trace || opts.trace_enabled_vcd || opts.trace_enabled_fst || opts.trace_enabled_saif;
+    let _ = carc_opt::optimize(
+        &mut d,
+        &carc_opt::Options {
+            trace: traced,
+            ..carc_opt::Options::default()
+        },
+    );
 
     let prefix = if opts.prefix.is_empty() {
         crate::default_prefix(opts)
@@ -220,6 +228,16 @@ fn native_flow(
     // `--vpi` and `--public*` (`docs/vpi.md`): scopes register with `--vpi` alone; variables are
     // reachable only when marked public.
     gopts.vpi = opts.flag("vpi");
+    if opts.trace || opts.trace_enabled_vcd || opts.trace_enabled_fst || opts.trace_enabled_saif {
+        gopts.trace = Some(carc_codegen_native::TraceOpts {
+            depth: opts.int("trace-depth").max(0) as u32,
+            params: opts.flag("trace-params"),
+            max_width: opts.int("trace-max-width").max(0) as u32,
+            max_array: opts.int("trace-max-array").max(0) as u32,
+            underscore: opts.flag("trace-underscore"),
+            structs: opts.flag("trace-structs"),
+        });
+    }
     if gopts.vpi
         && ["public", "public-flat", "public-flat-r", "public-flat-rw"]
             .iter()

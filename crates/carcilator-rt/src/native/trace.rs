@@ -31,7 +31,7 @@ pub fn put_bits(b: &BitVec, out: &mut [u32]) {
 }
 
 /// Fill `out` with the bit pattern of a real.
-pub fn put_real(r: f64, out: &mut [u32]) {
+pub fn put_real(r: &f64, out: &mut [u32]) {
     let b = r.to_bits();
     out[0] = b as u32;
     if let Some(o) = out.get_mut(1) {
@@ -98,12 +98,14 @@ impl<W> Table<W> {
         kind: SigKind,
         dir: SigDirection,
         ty: SigType,
+        array: Option<i32>,
         get: Option<fn(&W, &mut [u32])>,
     ) {
         let mut decl = SigDecl::new(code, name, form, msb, lsb);
         decl.kind = kind;
         decl.dir = dir;
         decl.ty = ty;
+        decl.array = array;
         self.items.push(Item::Sig { decl, get });
     }
 

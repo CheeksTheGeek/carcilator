@@ -54,6 +54,26 @@ pub struct Term {
     /// Value at the last check of a whole non-bit variable (a real, string, array or
     /// composite), compared as a [`Value`] like `carc-interp`'s `subscribe_cells`.
     pub lval: Option<Value>,
+    /// A watched part of a composite variable or of a heap object (a class field, an array
+    /// element): how to read the watched value out of the notified one.
+    pub get: Option<Getter>,
+}
+
+/// Reads the watched value of a [`Term`]: given the whole notified value of a variable cell, or
+/// `None` for a heap notification ([`Kernel::notify_heap`]).
+#[derive(Clone)]
+pub struct Getter(std::rc::Rc<dyn Fn(Option<&Value>) -> Value>);
+
+impl Getter {
+    pub fn new(f: impl Fn(Option<&Value>) -> Value + 'static) -> Self {
+        Getter(std::rc::Rc::new(f))
+    }
+}
+
+impl std::fmt::Debug for Getter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Getter")
+    }
 }
 
 /// The terms of one wait; one or two is the common case and needs no allocation.
@@ -70,6 +90,7 @@ pub fn term_cell(cell: u32, edge: Edge, now: &BitVec) -> Term {
         fast: false,
         lv: 0,
         lval: None,
+        get: None,
     }
 }
 
@@ -84,6 +105,7 @@ pub fn term_u(cell: u32, edge: Edge, now: u128) -> Term {
         fast: true,
         lv: now,
         lval: None,
+        get: None,
     }
 }
 
@@ -98,6 +120,24 @@ pub fn term_val(cell: u32, now: Value) -> Term {
         fast: false,
         lv: 0,
         lval: Some(now),
+        get: None,
+    }
+}
+
+/// A watched location inside a composite variable (`get` reads it from the cell's value) or in
+/// the heap (cell [`Kernel::heap_cell`]), currently `now`; `carc-interp`'s `event_terms` with a
+/// `Loc` that has steps.
+pub fn term_loc(cell: u32, edge: Edge, now: Value, get: Getter) -> Term {
+    Term {
+        cell,
+        lsb: 0,
+        width: 0,
+        edge,
+        last: BitVec::placeholder(),
+        fast: false,
+        lv: 0,
+        lval: Some(now),
+        get: Some(get),
     }
 }
 
@@ -112,6 +152,7 @@ pub fn term_bits(cell: u32, edge: Edge, now: &BitVec, lsb: i64, width: u32) -> T
         fast: false,
         lv: 0,
         lval: None,
+        get: None,
     }
 }
 
@@ -261,6 +302,7 @@ pub struct Kernel<W> {
     /// Vacated `waiters` slots, reused by `subscribe`.
     free_waiters: Vec<u32>,
     cell_waiters: Vec<Vec<u32>>,
+    heap: u32,
     active: VecDeque<Item<W>>,
     comb: VecDeque<Item<W>>,
     inactive: VecDeque<Item<W>>,
@@ -301,7 +343,9 @@ impl<W> Kernel<W> {
             th: Vec::new(),
             waiters: Vec::new(),
             free_waiters: Vec::new(),
-            cell_waiters: (0..ncells).map(|_| Vec::new()).collect(),
+            // One more cell than the model has: the heap cell (`Kernel::heap_cell`).
+            cell_waiters: (0..=ncells).map(|_| Vec::new()).collect(),
+            heap: ncells as u32,
             active: VecDeque::new(),
             comb: VecDeque::new(),
             inactive: VecDeque::new(),
@@ -410,6 +454,19 @@ impl<W> Kernel<W> {
         }
     }
 
+    /// The cell that stands for every class field and other heap location (`carc-interp`'s
+    /// `heap_cell`): a store to the heap calls [`Kernel::notify_heap`].
+    pub fn heap_cell(&self) -> u32 {
+        self.heap
+    }
+
+    /// A heap location was stored to: re-read every watched heap term.
+    pub fn notify_heap(&mut self) {
+        if !self.cell_waiters[self.heap as usize].is_empty() {
+            self.notify_now(self.heap, Now::Val(&Value::Void));
+        }
+    }
+
     /// Does anything wait on this cell? (Generated stores skip `notify` when not.)
     #[inline(always)]
     pub fn watched(&self, cell: u32) -> bool {
@@ -483,8 +540,26 @@ impl<W> Kernel<W> {
                 continue;
             }
             if let Now::Val(v) = now {
-                let last = t.lval.replace(v.clone());
-                fire |= last.as_ref() != Some(v);
+                let cur = match &t.get {
+                    Some(g) => (g.0)(Some(v)),
+                    None => v.clone(),
+                };
+                let last = t.lval.replace(cur.clone());
+                fire |= match t.edge {
+                    Edge::Change => last.as_ref() != Some(&cur),
+                    e => {
+                        let bit0 = |v: &Value| match v {
+                            Value::Bits(b) if b.width() > 0 => b.bit(0),
+                            _ => Bit::X,
+                        };
+                        let (o, n) = (last.as_ref().map_or(Bit::X, bit0), bit0(&cur));
+                        if e == Edge::Pos {
+                            (o == Bit::Zero && n != Bit::Zero) || (n == Bit::One && o != Bit::One)
+                        } else {
+                            (o == Bit::One && n != Bit::One) || (n == Bit::Zero && o != Bit::Zero)
+                        }
+                    }
+                };
                 continue;
             }
             if t.fast {

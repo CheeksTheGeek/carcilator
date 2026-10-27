@@ -105,7 +105,7 @@ pub(crate) fn fires_at_time0(
 /// Kernel cell ids of the `term_*` constructors in generated terms code.
 pub(crate) fn term_cells(code: &str) -> Vec<u32> {
     let mut v = Vec::new();
-    for pat in ["term_cell(", "term_val(", "term_bits("] {
+    for pat in ["term_cell(", "term_val(", "term_bits(", "term_loc("] {
         for part in code.split(pat).skip(1) {
             let n: String = part.chars().take_while(char::is_ascii_digit).collect();
             if let Ok(c) = n.parse() {
@@ -144,7 +144,7 @@ fn collect_rw(cx: &Cx, inst: usize, body: &Body, rw: &mut Rw) -> Res<()> {
                     rw.reads.insert(c, (f, bits));
                 }
             }
-            Op::Write { place, .. } => {
+            Op::Write { place, .. } | Op::Trigger(place) | Op::NbTrigger(place) => {
                 if let Some((c, _, _)) = place_cell(cx, inst, place) {
                     rw.writes.insert(c);
                 }

@@ -204,3 +204,19 @@ pub(crate) fn machine_src<'a>(
     );
     Ok(s)
 }
+
+/// Does any event control of the design watch a class field? Then every store to a class field
+/// (or other heap location) must notify the heap cell (`carc-interp` `store`).
+pub(crate) fn watches_heap(d: &carc_ir::Design) -> bool {
+    let scan = |bodies: &carc_ir::IndexVec<carc_ir::BodyId, Body>| {
+        bodies.iter().any(|b| {
+            b.blocks.iter().any(|bl| {
+                matches!(&bl.term, Terminator::Wait { event, .. }
+                    if event.terms.iter().any(|t| matches!(t.place.root(), Some(Place::ClassField(..)))))
+            })
+        })
+    };
+    d.defs.iter().any(|x| scan(&x.bodies))
+        || d.packages.iter().any(|x| scan(&x.bodies))
+        || d.classes.iter().any(|x| scan(&x.bodies))
+}

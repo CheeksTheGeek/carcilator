@@ -913,3 +913,59 @@ endmodule
 "#,
     );
 }
+
+#[test]
+fn always_on_event_retriggers_itself() {
+    same(
+        "hier_event_self",
+        r#"
+module t;
+  int cyc;
+  event e;
+  always @(e) begin
+    $display("e=%0d", e.triggered);
+    ->e;
+    cyc = cyc + 1;
+    if (cyc >= 5) begin $display("Fin"); $finish; end
+  end
+  initial begin #1; ->e; #1; end
+endmodule
+"#,
+    );
+}
+
+#[test]
+fn events_in_arrays_and_class_fields() {
+    same(
+        "hier_event_loc",
+        r#"
+class C;
+  event ev;
+  int n;
+  task waiter(string nm);
+    @(ev); $display("%s woke at %0t", nm, $time);
+  endtask
+  task wait_n(int v);
+    @(n); $display("n=%0d at %0t (want %0d)", n, $time, v);
+  endtask
+endclass
+module t;
+  event arr[3];
+  C c = new;
+  initial begin
+    fork
+      begin @(arr[1]); $display("arr1 %0t", $time); end
+      begin @(arr[2]); $display("arr2 %0t", $time); end
+      c.waiter("w1");
+      c.wait_n(7);
+    join_none
+    #1 ->arr[2];
+    #1 ->arr[1];
+    #1 ->c.ev;
+    #1 c.n = 7;
+    #1 $finish;
+  end
+endmodule
+"#,
+    );
+}

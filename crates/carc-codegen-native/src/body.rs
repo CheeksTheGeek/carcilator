@@ -109,6 +109,8 @@ pub(crate) struct Cx<'a> {
     pub wait_conds: usize,
     /// Memo of [`Cx::func_async`] (function key to "is generated as an async machine").
     pub async_memo: HashMap<usize, bool>,
+    /// Some event control watches a class field: stores to the heap notify (`Kernel::notify_heap`).
+    pub heap_terms: bool,
 }
 
 /// Where a variable lives in the hierarchical emitter, after following port aliases.
@@ -159,6 +161,7 @@ impl<'a> Cx<'a> {
             extra_funcs: String::new(),
             wait_conds: 0,
             async_memo: HashMap::new(),
+            heap_terms: crate::asyn::watches_heap(d),
         }
     }
 
@@ -930,6 +933,13 @@ impl<'a, 'b> Em<'a, 'b> {
         } else {
             pr.root.clone()
         };
+        if pr.notify.is_none()
+            && pr.native.is_none()
+            && pr.net.is_none()
+            && self.cx.heap_terms
+        {
+            s.push_str("k.notify_heap();\n");
+        }
         if let Some(c) = pr.notify {
             if pr.nonbit {
                 let _ = writeln!(
@@ -962,6 +972,40 @@ impl<'a, 'b> Em<'a, 'b> {
     // Event terms
     // ---------------------------------------------------------------------------------
 
+    /// The term of a watched part of a composite variable (`arr[i]`) or of a class field, as
+    /// `carc-interp`'s `event_terms` watches the resolved location: a statement pushing a
+    /// `term_loc` (nothing is pushed when an index is out of range). `None` for the places the
+    /// plain terms cover.
+    fn loc_term(&mut self, pr: &PRes, edge: &str, place: &Place) -> Res<Option<String>> {
+        let heap = matches!(place.root(), Some(Place::ClassField(..)));
+        let cell_elems = pr.notify.is_some() && !pr.elems.is_empty();
+        if !heap && !cell_elems {
+            return Ok(None);
+        }
+        let l = format!("p{}", self.next_label());
+        let lines = pr.resolve_lines(&l);
+        let mut st: Vec<String> = (0..pr.elems.len())
+            .map(|i| format!("Step::Elem(e{i})"))
+            .collect();
+        st.extend((0..pr.dsteps.len()).map(|i| format!("d{i}.clone()")));
+        if pr.lsb.is_some() {
+            st.push(format!("Step::Bits(lb, {})", pr.width));
+        }
+        let st = st.join(", ");
+        let ed = edge;
+        Ok(Some(if heap {
+            format!(
+                "'{l}: {{ {lines} let st: Vec<Step> = vec![{st}]; let base = hroot.clone(); let now = dynv::get_steps(&base, &st).unwrap_or(Value::Void); terms.push(term_loc(k.heap_cell(), {ed}, now, Getter::new(move |_| dynv::get_steps(&base, &st).unwrap_or(Value::Void)))); }}\n"
+            )
+        } else {
+            let c = pr.notify.unwrap_or(0);
+            format!(
+                "'{l}: {{ {lines} let st: Vec<Step> = vec![{st}]; let base = dynv::ToVal::to_val(&{}); let now = dynv::get_steps(&base, &st).unwrap_or(Value::Void); terms.push(term_loc({c}, {ed}, now, Getter::new(move |v| dynv::get_steps(v.unwrap_or(&Value::Void), &st).unwrap_or(Value::Void)))); }}\n",
+                pr.root
+            )
+        }))
+    }
+
     /// Statements building `terms: Vec<Term>` for an event expression.
     pub fn terms_code(&mut self, ev: &EventExpr) -> Res<String> {
         let mut s = String::from("let mut terms = Terms::new();\n");
@@ -978,8 +1022,12 @@ impl<'a, 'b> Em<'a, 'b> {
                 Edge::Event => "KEdge::Change",
             };
             let pr = self.resolve(&t.place)?;
+            if let Some(code) = self.loc_term(&pr, edge, &t.place)? {
+                s.push_str(&code);
+                continue;
+            }
             let (Some(c), true) = (pr.notify, pr.elems.is_empty()) else {
-                return unsup("event control on a non-bit variable, array element or local");
+                return unsup(format!("event control on a non-bit variable, array element or local {:?} elems={}", t.place, pr.elems.len()));
             };
             if pr.nonbit {
                 if !matches!(t.edge, Edge::Change | Edge::Event) || pr.lsb.is_some() || !pr.dsteps.is_empty() {

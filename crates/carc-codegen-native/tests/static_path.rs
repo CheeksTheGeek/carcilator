@@ -684,3 +684,17 @@ fn plusargs_in_initial_generate_static() {
     let target = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("plusargs_static_target");
     carc_codegen_native::build(&rep, &target).expect("build");
 }
+
+/// A register that an `initial` sets and a clocked unit updates, read by a continuous assignment
+/// that the clocked unit also reads: the assignment must see the initial's write (the comb input
+/// is dynamic-written although static code writes it too). t_cover_const_compare.
+#[test]
+fn dynamic_and_static_written_comb_input() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/dyn_static_input.sv");
+    let d = elaborate_file(&path);
+    let (code, out) = run_generated(&d, "dyn_static_input");
+    assert!(!out.contains("FAIL"), "stale comb value: {out}");
+    assert!(out.contains("All Finished"), "{out}");
+    assert_eq!(code, 0);
+    assert_eq!((code, out), interp(&d));
+}

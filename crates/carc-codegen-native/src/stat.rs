@@ -783,7 +783,12 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool, keep_empty: bool) -> Res<Opti
                 && let Some((rd, _)) = fn_io.get(&(top_def.index(), u.unit.index()))
             {
                 for (pre, v, o) in rd {
-                    if pre == "s" && *o == top_def && !top_written.contains(v) {
+                    // A variable the static part also writes is still an input when dynamic code
+                    // writes it too (an `initial` setting a register a clocked unit updates).
+                    if pre == "s"
+                        && *o == top_def
+                        && (!top_written.contains(v) || dyn_writes.contains(v))
+                    {
                         comb_in.insert(*v);
                     }
                 }
@@ -1373,6 +1378,11 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool, keep_empty: bool) -> Res<Opti
     let entry = format!(
         "    if first {{{save}\n        eval_ico(s, k);\n        eval_comb(s, k);\n    }} else {{\n{incr}    }}\n"
     );
+    // A watched variable the static units write too: its own commits are not input changes.
+    let mut resync = String::new();
+    for v in comb_in.iter().filter(|v| top_written.contains(v)) {
+        let _ = write!(resync, "    s.ip{v} = s.v{v};\n");
+    }
     let fin = if any_sys {
         "        if k.ctx.got_finish { k.status.get_or_insert(if k.ctx.got_error { Exit::Stop } else { Exit::Finish }); }\n"
     } else {
@@ -1396,7 +1406,7 @@ pub(crate) fn plan(design: &Design, lazy_ok: bool, keep_empty: bool) -> Res<Opti
             break;
         }}
     }}
-{notify}    drain_warns(k);
+{resync}{notify}    drain_warns(k);
 }}
 
 "#

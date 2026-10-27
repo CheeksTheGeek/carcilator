@@ -304,6 +304,11 @@ fn native_flow(
     {
         gopts.defs_per_group = n;
     }
+    // Developer knob: `CARCILATOR_INLINE_HIER=0` sends hierarchies straight to the event-kernel
+    // emitter (to tell a flattening bug from a kernel one).
+    if std::env::var("CARCILATOR_INLINE_HIER").is_ok_and(|v| v == "0") {
+        gopts.inline_hier = false;
+    }
     if let Some(file) = check_file() {
         let v = match carc_codegen_native::check(renamed.as_ref().unwrap_or(d), &gopts) {
             Ok(()) => "OK".to_string(),

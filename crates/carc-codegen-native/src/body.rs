@@ -973,14 +973,16 @@ impl<'a, 'b> Em<'a, 'b> {
                 Edge::Change => "KEdge::Change",
                 Edge::Pos => "KEdge::Pos",
                 Edge::Neg => "KEdge::Neg",
-                Edge::Event => return unsup("named event control"),
+                // A named event is a `Value::Event` cell: its count changes on a trigger, so it fires
+                // like a change of a non-bit variable (`carc-interp` `check_waiter`).
+                Edge::Event => "KEdge::Change",
             };
             let pr = self.resolve(&t.place)?;
             let (Some(c), true) = (pr.notify, pr.elems.is_empty()) else {
                 return unsup("event control on a non-bit variable, array element or local");
             };
             if pr.nonbit {
-                if t.edge != Edge::Change || pr.lsb.is_some() || !pr.dsteps.is_empty() {
+                if !matches!(t.edge, Edge::Change | Edge::Event) || pr.lsb.is_some() || !pr.dsteps.is_empty() {
                     return unsup("edge or part select on a non-bit variable");
                 }
                 let _ = writeln!(

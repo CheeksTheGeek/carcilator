@@ -1191,6 +1191,7 @@ pub(crate) fn elaborate(design: &sv_lang::Design, opts: ElabOptions) -> (Design,
         four_state: opts.four_state,
         x_ones: opts.x_assign_ones,
         no_timing: opts.no_timing,
+        no_assert: opts.no_assert,
         nets4: false,
     };
     let (d, msgs, tristate) = elaborate_in(design, opts, mode);

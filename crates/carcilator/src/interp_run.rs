@@ -26,6 +26,7 @@ pub(crate) fn elaborate(
         four_state: opts.flag("four-state"),
         x_assign_ones: opts.x_assign == "1",
         no_timing: opts.timing == Some(false),
+        no_assert: opts.flag_set("assert") == Some(false),
         ..carc_elab::ElabOptions::default()
     };
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

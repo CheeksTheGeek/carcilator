@@ -239,14 +239,32 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             },
             args,
         );
-        if matches!(sev, Severity::Error | Severity::Fatal) {
-            // Verilator's `$stop` aborts at once: nothing after it in this thread runs.
-            self.set_loc(sp);
-            self.b.terminate(Terminator::Finish(FinishKind::Stop(1)));
-            let rest = self.b.new_block();
-            self.b.switch_to(rest);
+        match sev {
+            // `$fatal` always stops (`VL_STOP_MT(.., false)`).
+            Severity::Fatal => {
+                self.set_loc(sp);
+                self.b.terminate(Terminator::Finish(FinishKind::Stop(1)));
+                let rest = self.b.new_block();
+                self.b.switch_to(rest);
+            }
+            Severity::Error => self.stop_maybe(sp),
+            _ => {}
         }
         shown
+    }
+
+    /// `$stop` (`VL_STOP_MT(.., maybe = true)`): within `+verilator+error+limit+` the run goes
+    /// on; otherwise it aborts at once and nothing after it in this thread runs.
+    pub(crate) fn stop_maybe(&mut self, sp: SourceSpan) {
+        let bt = self.b.types().bits(1, false, false);
+        self.set_loc(sp);
+        let ignored = self.b.emit(bt, Op::SysCall(SysFn::StopIgnored, Vec::new()));
+        let (stop, rest) = (self.b.new_block(), self.b.new_block());
+        self.b.branch(ignored, rest, stop);
+        self.b.switch_to(stop);
+        self.set_loc(sp);
+        self.b.terminate(Terminator::Finish(FinishKind::Stop(1)));
+        self.b.switch_to(rest);
     }
 
     fn sys_emit(&mut self, ty: TypeId, mut f: SysFn, args: Vec<Arg>) -> ValueId {
@@ -326,12 +344,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     .and_then(|a| a.constant_value())
                     .and_then(|c| c.as_integer().and_then(|i| i.as_i64()))
                     .unwrap_or(1) as u8;
-                let f = if name == "$finish" {
-                    SysFn::Finish { level }
-                } else {
-                    SysFn::Stop { level }
-                };
-                self.sys_emit(void, f, vec![])
+                if name == "$stop" {
+                    self.stop_maybe(sp);
+                    return self.b.uint(1, 0);
+                }
+                self.sys_emit(void, SysFn::Finish { level }, vec![])
             }
             "$fatal" | "$error" | "$warning" | "$info" => {
                 let sev = match name.as_str() {

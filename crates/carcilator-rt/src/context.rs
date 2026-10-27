@@ -366,10 +366,11 @@ impl Context {
         }
     }
 
-    /// `vl_stop_maybe`: `$stop` honouring `+verilator+error+limit+`.
-    pub fn stop_maybe(&mut self, fl: FileLine<'_>, maybe: bool) {
+    /// The counting half of `vl_stop_maybe(.., maybe = true)`: true when the error limit lets
+    /// the run go on (the note is printed on the first such `$stop`); false when it must stop.
+    pub fn stop_ignored(&mut self, fl: FileLine<'_>) -> bool {
         self.error_count += 1;
-        if maybe && self.error_count < self.error_limit {
+        if self.error_count < self.error_limit {
             if self.error_count == 1 {
                 self.print_warn_error(
                     "-Info",
@@ -377,7 +378,19 @@ impl Context {
                     "Verilog $stop, ignored due to +verilator+error+limit",
                 );
             }
+            return true;
+        }
+        false
+    }
+
+    /// `vl_stop_maybe`: `$stop` honouring `+verilator+error+limit+`.
+    pub fn stop_maybe(&mut self, fl: FileLine<'_>, maybe: bool) {
+        if maybe {
+            if !self.stop_ignored(fl) {
+                self.stop(fl);
+            }
         } else {
+            self.error_count += 1;
             self.stop(fl);
         }
     }

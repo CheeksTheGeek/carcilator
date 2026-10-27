@@ -454,6 +454,10 @@ pub enum SysFn {
     Stop {
         level: u8,
     },
+    /// The first half of a `$stop` (`vl_stop_maybe` with `maybe`): counts an error and gives 1
+    /// when `+verilator+error+limit+` lets the run continue (printing the "ignored" note on the
+    /// first). Elaboration follows a 0 with `Terminator::Finish(FinishKind::Stop)`.
+    StopIgnored,
     /// `$fatal`/`$error`/`$warning`/`$info` with a format.
     Severity {
         sev: Severity,

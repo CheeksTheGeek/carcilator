@@ -207,6 +207,9 @@ impl<'d> Interp<'d> {
                 self.do_finish(vd.loc, *level, true);
                 Value::Void
             }
+            SysFn::StopIgnored => {
+                Value::bit(bit_of(self.ctx.stop_ignored(FileLine::new(&file, line))))
+            }
             SysFn::Severity { sev, fmt } => {
                 let a = self.fmt_args(fr, &ids);
                 let msg =

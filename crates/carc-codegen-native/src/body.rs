@@ -1000,6 +1000,13 @@ impl<'a, 'b> Em<'a, 'b> {
             SysFn::Stop { .. } => {
                 let _ = writeln!(self.out, "k.finish({}, {line}, true);", rust_str(&file));
             }
+            SysFn::StopIgnored => {
+                let e = format!(
+                    "ops::flag(k.ctx.stop_ignored(FileLine::new({}, {line})))",
+                    rust_str(&file)
+                );
+                self.assign(vid, &e);
+            }
             SysFn::Severity { sev, fmt } => {
                 let a = self.fmt_args(&vals)?;
                 let msg = format!(

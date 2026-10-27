@@ -1250,6 +1250,11 @@ impl<'a> Fast<'a> {
             SysFn::Stop { .. } => {
                 let _ = writeln!(self.out, "k.finish({file:?}, {line}, true);");
             }
+            SysFn::StopIgnored => {
+                let (w, _) = w_of(self.d, vd.ty)?;
+                let e = format!("u64::from({cx}.stop_ignored(FileLine::new({file:?}, {line})))");
+                self.set(vid, &conv(&e, 64, w));
+            }
             SysFn::Time | SysFn::STime => {
                 let (w, _) = w_of(self.d, vd.ty)?;
                 let e = format!("(({cx}.time + {tf}u64 / 2) / {tf}u64)");

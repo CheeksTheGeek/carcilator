@@ -61,6 +61,9 @@ pub struct Term {
     /// Value at the last check of a whole non-bit variable (a real, string, array or
     /// composite), compared as a [`Value`] like `carc-interp`'s `subscribe_cells`.
     pub lval: Option<Value>,
+    /// A bit-vector member of a non-bit variable (a struct field, an array element) watched
+    /// through these steps; `last` holds its value at the last check.
+    pub steps: Option<Vec<super::dynv::Step>>,
 }
 
 /// The terms of one wait; one or two is the common case and needs no allocation.
@@ -77,6 +80,7 @@ pub fn term_cell(cell: u32, edge: Edge, now: &BitVec) -> Term {
         fast: false,
         lv: 0,
         lval: None,
+        steps: None,
     }
 }
 
@@ -91,6 +95,7 @@ pub fn term_u(cell: u32, edge: Edge, now: u128) -> Term {
         fast: true,
         lv: now,
         lval: None,
+        steps: None,
     }
 }
 
@@ -105,6 +110,27 @@ pub fn term_val(cell: u32, now: Value) -> Term {
         fast: false,
         lv: 0,
         lval: Some(now),
+        steps: None,
+    }
+}
+
+/// A watched bit-vector member of a non-bit variable (`always @(posedge s.clk)`), reached through
+/// `steps`; `edge` applies to its bit 0. `now` is the whole variable.
+pub fn term_member(cell: u32, edge: Edge, now: &Value, steps: Vec<super::dynv::Step>) -> Term {
+    let last = match super::dynv::get_steps(now, &steps) {
+        Some(Value::Bits(b)) => b,
+        _ => BitVec::placeholder(),
+    };
+    Term {
+        cell,
+        lsb: 0,
+        width: 0,
+        edge,
+        last,
+        fast: false,
+        lv: 0,
+        lval: None,
+        steps: Some(steps),
     }
 }
 
@@ -119,6 +145,18 @@ pub fn term_bits(cell: u32, edge: Edge, now: &BitVec, lsb: i64, width: u32) -> T
         fast: false,
         lv: 0,
         lval: None,
+        steps: None,
+    }
+}
+
+/// Does `last` -> `cur` fire `edge` (four-state edge rules of LRM 9.4.2)?
+fn bit_edge(edge: Edge, last: &BitVec, cur: &BitVec) -> bool {
+    let bit0 = |v: &BitVec| if v.width() > 0 { v.bit(0) } else { Bit::X };
+    let (o, n) = (bit0(last), bit0(cur));
+    match edge {
+        Edge::Change => cur != last,
+        Edge::Pos => (o == Bit::Zero && n != Bit::Zero) || (n == Bit::One && o != Bit::One),
+        Edge::Neg => (o == Bit::One && n != Bit::One) || (n == Bit::Zero && o != Bit::Zero),
     }
 }
 
@@ -643,6 +681,14 @@ impl<W> Kernel<W> {
             if t.cell != cell {
                 continue;
             }
+            if let (Now::Val(v), Some(steps)) = (now, &t.steps) {
+                let Some(Value::Bits(cur)) = super::dynv::get_steps(v, steps) else {
+                    continue;
+                };
+                let last = std::mem::replace(&mut t.last, cur.clone());
+                fire |= bit_edge(t.edge, &last, &cur);
+                continue;
+            }
             if let Now::Val(v) = now {
                 let last = t.lval.replace(v.clone());
                 fire |= last.as_ref() != Some(v);
@@ -673,13 +719,7 @@ impl<W> Kernel<W> {
                 now.sel(t.lsb, t.width)
             };
             let last = std::mem::replace(&mut t.last, cur.clone());
-            let bit0 = |v: &BitVec| if v.width() > 0 { v.bit(0) } else { Bit::X };
-            let (o, n) = (bit0(&last), bit0(&cur));
-            fire |= match t.edge {
-                Edge::Change => cur != last,
-                Edge::Pos => (o == Bit::Zero && n != Bit::Zero) || (n == Bit::One && o != Bit::One),
-                Edge::Neg => (o == Bit::One && n != Bit::One) || (n == Bit::Zero && o != Bit::Zero),
-            };
+            fire |= bit_edge(t.edge, &last, &cur);
         }
         if fire {
             let thread = w.thread;

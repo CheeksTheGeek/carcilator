@@ -154,3 +154,24 @@ endmodule
 "#,
     );
 }
+
+#[test]
+fn edge_on_a_struct_member() {
+    let t = same(
+        "struct_clk",
+        r#"
+typedef struct { logic clk1; logic [1:0] pad; int n; } clks_t;
+module top;
+  logic clk = 0;
+  int cyc = 0, p = 0, q = 0;
+  clks_t clks;
+  always_comb clks.clk1 = clk;
+  always #1 clk = ~clk;
+  always @(negedge clks.clk1) p = p + 1;
+  always @(posedge clks.clk1) q = q + 1;
+  initial begin #20 $display("p=%0d q=%0d", p, q); $finish; end
+endmodule
+"#,
+    );
+    assert!(t.contains("p=9 q=10"), "{t}");
+}

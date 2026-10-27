@@ -961,6 +961,20 @@ impl<'a, 'b> Em<'a, 'b> {
                 return unsup("event control on a non-bit variable, array element or local");
             };
             if pr.nonbit {
+                // A bit-vector member of a composite (`posedge s.clk`): watched through its steps.
+                if pr.lsb.is_none()
+                    && !pr.dsteps.is_empty()
+                    && self.pty_bits(pr.pty).is_some()
+                    && !matches!(t.edge, Edge::Event)
+                {
+                    let st = pr.dsteps.join(", ");
+                    let _ = writeln!(
+                        s,
+                        "if let Some(sp) = [{st}].into_iter().collect::<Option<Vec<Step>>>() {{ terms.push(term_member({c}, {edge}, &dynv::ToVal::to_val(&{}), sp)); }}",
+                        pr.root
+                    );
+                    continue;
+                }
                 if !matches!(t.edge, Edge::Change | Edge::Event)
                     || pr.lsb.is_some() || !pr.dsteps.is_empty() {
                     return unsup("edge or part select on a non-bit variable");

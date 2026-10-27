@@ -242,7 +242,7 @@ fn table_code(d: &Design, main_rs: &str, top_scope: &str) -> String {
             }
             let i = vid.index();
             let dir = match &var.kind {
-                VarKind::Variable { .. } => "None",
+                VarKind::Variable { .. } | VarKind::Net { .. } => "None",
                 VarKind::Port { dir } => match dir {
                     PortDir::Input => "In",
                     PortDir::Output => "Out",
@@ -302,9 +302,8 @@ fn table_code(d: &Design, main_rs: &str, top_scope: &str) -> String {
             );
             // `vpi_put_value` with vpiForceFlag/vpiReleaseFlag: a plain variable (not a net or
             // port, which would need their drivers re-resolved) that is one bit-vector cell.
-            let forceable = !sh.real
-                && sh.unpacked.is_empty()
-                && matches!(var.kind, VarKind::Variable { .. });
+            let forceable =
+                !sh.real && sh.unpacked.is_empty() && matches!(var.kind, VarKind::Variable { .. });
             if forceable {
                 let _ = write!(
                     fns,

@@ -903,7 +903,10 @@ impl<'a, 'b> Em<'a, 'b> {
     /// discards the write (a net driver's value is still kept, so a release re-resolves to the
     /// current drivers), a partly forced one gets the forced bits put back.
     fn store_core(&self, pr: &PRes, nv: &str) -> String {
-        let Some(c) = pr.notify.filter(|_| self.cx.has_force && pr.native.is_none()) else {
+        let Some(c) = pr
+            .notify
+            .filter(|_| self.cx.has_force && pr.native.is_none())
+        else {
             return self.store_core_in(pr, nv, CoreMode::Plain);
         };
         let can_part = !pr.val

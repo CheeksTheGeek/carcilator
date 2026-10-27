@@ -218,6 +218,11 @@ pub fn vpi_error(msg: String) {
     set_error(vpiError, "verilated_vpi.cpp", 0, msg);
 }
 
+/// `VL_VPI_ERROR_("", 0, ...)`: an error with no source location.
+pub fn vpi_error_at_nowhere(msg: String) {
+    set_error(vpiError, "", 0, msg);
+}
+
 /// `VL_VPI_WARNING_`.
 pub fn vpi_warning(msg: String) {
     set_error(vpiWarning, "verilated_vpi.cpp", 0, msg);
@@ -377,10 +382,7 @@ pub fn force_bits(vh: &VarH, value: Option<&BitVec>) -> bool {
             None
         } else {
             let mut m = BitVec::zero(full.width());
-            m.set_slice(
-                i64::from(vh.bit_off),
-                &BitVec::ones(vh.bit_w),
-            );
+            m.set_slice(i64::from(vh.bit_off), &BitVec::ones(vh.bit_w));
             Some(m)
         };
         let val = value.map(|x| {

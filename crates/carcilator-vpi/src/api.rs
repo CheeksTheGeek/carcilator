@@ -530,6 +530,23 @@ pub extern "C" fn vpi_iterate(ty: i32, object: vpiHandle) -> vpiHandle {
             }
             _ => std::ptr::null_mut(),
         },
+        // A null object keys the hierarchy map's top-level scopes (`verilated_vpi.cpp:3176-3192`).
+        vpiModule | vpiInterface if object.is_null() => {
+            let items: Vec<usize> = (0..t.scopes.len())
+                .filter(|&i| scope_is_top(&t.scopes[i].name))
+                .filter(|&i| {
+                    use vpi::ScopeKind::*;
+                    matches!(
+                        (ty, t.scopes[i].kind),
+                        (vpiModule, Module) | (vpiInterface, Interface)
+                    )
+                })
+                .collect();
+            if items.is_empty() {
+                return std::ptr::null_mut();
+            }
+            new_handle(Kind::ScopeIter { items, pos: 0 })
+        }
         vpiModule | vpiInterface | vpiInternalScope => {
             let Some(Kind::Scope(s)) = kind else {
                 return std::ptr::null_mut();
@@ -1084,7 +1101,7 @@ pub extern "C" fn vpi_put_value(
                 if !ok {
                     // `verilated_vpi.cpp:3793`; here also a variable that cannot be forced from
                     // VPI (a net, port, array or real).
-                    vpi_error(format!(
+                    vpi_error_at_nowhere(format!(
                         "vpi_put_value used with {} on non-forceable signal '{}'",
                         if release {
                             "vpiReleaseFlag"

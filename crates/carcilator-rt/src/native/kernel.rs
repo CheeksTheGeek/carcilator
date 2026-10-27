@@ -742,6 +742,8 @@ impl<W> Kernel<W> {
     /// Run the static `eval` (and whatever it wakes) to quiescence once, as a model's `eval()`
     /// does: the entry point for a design that is entirely static, driven from outside.
     pub fn eval_static(&mut self, w: &mut W) {
+        // Each external `eval()` is a new time step: the zero-delay-loop budget starts over.
+        self.activations = 0;
         self.static_dirty = true;
         self.settle(w);
     }
@@ -755,6 +757,7 @@ impl<W> Kernel<W> {
     /// `ctx.time` and run to quiescence (the static `eval` included), repeating until nothing is
     /// due. Unlike [`Self::run`] it never moves time itself.
     pub fn eval_timed(&mut self, w: &mut W) {
+        self.activations = 0;
         // The first call: the static units settle before the `initial` blocks, as in `run`.
         if self.static_dirty
             && let Some(f) = self.static_eval

@@ -1437,6 +1437,13 @@ fn elaborate_in(
 
 fn remap_def(def: &mut Definition, map: &[TypeId], seed: usize) {
     remap_bodies(&mut def.funcs, &mut def.bodies, map, seed);
+    // Helper variables made while lowering (sampled values, assertion state) may use types
+    // first interned in this definition's table.
+    for v in def.vars.iter_mut() {
+        if v.ty.index() >= seed {
+            v.ty = map[v.ty.index() - seed];
+        }
+    }
 }
 
 fn remap_pkg(pkg: &mut Package, map: &[TypeId], seed: usize) {

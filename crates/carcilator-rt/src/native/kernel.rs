@@ -760,6 +760,63 @@ impl<W> Kernel<W> {
         }
     }
 
+    /// [`Self::run`] for a model built with `--vpi`: the `while (!gotFinish)` loop of
+    /// `V3EmitCMain.cpp:106-157` with the VPI hooks at its places (`native::vpi`). Time advances
+    /// to the earlier of the next delayed event and the next VPI deadline, and the run ends when
+    /// no delayed event is left (`if (!topp->eventsPending()) break;`).
+    pub fn run_vpi(&mut self, w: &mut W, hooks: super::vpi::Hooks) -> Exit {
+        use super::vpi::{Access, with_access};
+        let acc = Access {
+            w: (w as *mut W).cast(),
+            k: (self as *mut Self).cast(),
+            ctx: &mut self.ctx as *mut Context,
+        };
+        if self.static_dirty
+            && let Some(f) = self.static_eval
+        {
+            self.static_dirty = false;
+            f(w, self);
+        }
+        if !self.time0.is_empty() {
+            self.settle(w);
+            for t in std::mem::take(&mut self.time0) {
+                self.wake(t);
+            }
+        }
+        with_access(acc, || (hooks.start)());
+        while !self.ctx.got_finish && self.status.is_none() {
+            with_access(acc, || (hooks.before_eval)());
+            // eval(): release the delayed events due now and run to quiescence.
+            let now = self.ctx.time;
+            self.activations = 0;
+            while self.timeq.peek().is_some_and(|e| e.t <= now) {
+                let Some(e) = self.timeq.pop() else { break };
+                match e.item {
+                    Item::Run(tid) => self.push_run(tid),
+                    Item::Write(f) => self.nba.push_back(Item::Write(f)),
+                }
+            }
+            self.settle(w);
+            with_access(acc, || (hooks.after_eval)());
+            if self.ctx.got_finish || self.status.is_some() {
+                break;
+            }
+            let Some(next) = self.timeq.peek().map(|e| e.t) else {
+                break;
+            };
+            self.ctx.time = next.min((hooks.deadline)()).max(now);
+        }
+        if self.ctx.got_finish && self.status.is_none() {
+            self.status = Some(Exit::Finish);
+        }
+        if let Some(Exit::Error(e)) = &self.status {
+            return Exit::Error(e.clone());
+        }
+        self.run_finals(w);
+        with_access(acc, || (hooks.end)());
+        self.status.clone().unwrap_or(Exit::Quiescent)
+    }
+
     /// Run the model to completion (after the generated init code created and woke the threads).
     pub fn run(&mut self, w: &mut W) -> Exit {
         // Statically scheduled combinational units settle before the `initial` blocks run

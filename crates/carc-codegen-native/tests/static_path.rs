@@ -116,6 +116,24 @@ fn readmem_into_arrays_runs_static() {
 }
 
 #[test]
+fn readmem_short_file_name_runs_static() {
+    // A file name of at most 16 characters is an ordinary 128-bit constant, not a wide string.
+    std::fs::write("/dev/shm/cs_rm.hex", "5a 6b\n").unwrap();
+    let (f, name) = readmem_design(
+        "readmem_short",
+        "  bit [7:0] m [0:3]; bit [7:0] mo;",
+        "    $readmemh(\"/dev/shm/cs_rm.hex\", m);",
+        "    mo <= m[ra[1:0]];\n    $display(\"%0d %h\", ra, mo);",
+    );
+    let d = elaborate_file(&f);
+    let want = interp(&d);
+    let got = run_generated(&d, &name);
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(last_static_units() > 0, "static path not taken");
+    assert!(got.1.contains("6b"), "{}", got.1);
+}
+
+#[test]
 fn readmem_flattens_every_dimension() {
     // Verilator's order: every dimension from its lowest index, rightmost fastest.
     let (f, name) = readmem_design(

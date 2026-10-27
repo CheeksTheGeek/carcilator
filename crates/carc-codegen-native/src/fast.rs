@@ -1324,7 +1324,16 @@ impl<'a> Fast<'a> {
         let (Some(Arg::Val(file)), Some(Arg::Place(mem))) = (args.first(), args.get(1)) else {
             return unsup("$readmem without a file and a memory");
         };
-        let Some(file) = self.strs.get(file).cloned() else {
+        // A literal of at most 128 bits is an ordinary constant vector: decode its characters.
+        let from_const = self.consts.get(file).map(|(c, w)| {
+            let bytes: Vec<u8> = (0..(*w as usize).div_ceil(8))
+                .rev()
+                .map(|i| (*c >> (8 * i)) as u8)
+                .skip_while(|b| *b == 0)
+                .collect();
+            String::from_utf8_lossy(&bytes).into_owned()
+        });
+        let Some(file) = self.strs.get(file).cloned().or(from_const) else {
             return unsup("$readmem with a non-constant file name");
         };
         if !matches!(mem, Place::Var(_)) {

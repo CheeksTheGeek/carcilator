@@ -1661,6 +1661,23 @@ impl<'a> Fast<'a> {
                 }
                 FMode::Proc => unreachable!("handled below"),
             },
+            // `$stop`/`$fatal` (and a `$stop` past the error limit) in a static unit: as the
+            // `SysFn::Stop` arm, the kernel takes `got_error` as the stop after the evaluation;
+            // nothing after it in the unit runs.
+            Terminator::Finish(kind) if matches!(mode, FMode::Unit) && self.sys.is_some() => {
+                let file = self.d.files.file_name(blk.term_loc).to_string();
+                let line = blk.term_loc.line as i32;
+                if matches!(kind, carc_ir::FinishKind::Stop(_)) {
+                    let _ = writeln!(
+                        self.out,
+                        "c.print_warn_error(\"%Error\", FileLine::new({file:?}, {line}), \"Verilog $stop\"); c.print(b\"Aborting...\\n\"); c.got_error = true; c.got_finish = true;"
+                    );
+                } else {
+                    let _ = writeln!(self.out, "c.finish(FileLine::new({file:?}, {line}));");
+                }
+                self.write_back();
+                self.out.push_str("return;\n");
+            }
             Terminator::Unreachable => self.out.push_str("unreachable!();\n"),
             other => return unsup(format!("terminator {other:?} in the static path")),
         }

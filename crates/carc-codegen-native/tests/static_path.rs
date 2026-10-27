@@ -471,10 +471,9 @@ endmodule
         Err(carc_codegen_native::GenError::Unsupported(why)) => {
             assert!(why.contains("level-sensitive"), "{why}");
         }
-        other => panic!(
-            "expected a refusal, got {:?}",
-            other.map(|r| r.static_units)
-        ),
+        // The hierarchy emitter takes the design on the event kernel: no static unit.
+        Ok(r) => assert_eq!(r.static_units, 0),
+        Err(e) => panic!("unexpected error: {e}"),
     }
 }
 

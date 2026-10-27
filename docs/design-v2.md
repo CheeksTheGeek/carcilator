@@ -152,6 +152,27 @@ schedule from `carc-schedule` with native code for every op, four-state and wide
 implements `VerilatedModel` (§3.6). New codegen work builds toward that and must not deepen the
 dependency on the interpreter.
 
+**Update (lane v2-native): the standalone generator now takes hierarchies, packages, classes
+(inheritance, virtual calls, statics), queues, dynamic and associative arrays, with no interpreter
+linked.** `crates/carc-codegen-native/src/hier.rs` emits one `World` for all instances on the event
+kernel in the interpreter's order; `carcilator-rt/src/native/dynv.rs` is the runtime `Value` layer for
+composite storage. `docs/native-gaps.tsv` ranks what it still rejects; `rust_run.rs` keeps the hybrid
+fallback for those designs until the table is empty.
+Measured with `--native-check` (emission-level acceptance, not a pass count): of the 1997
+interp-passing tests, 1428 reach the generator and 1239 are accepted; the 189 rejected are ranked in
+`docs/native-gaps.tsv` (fork 55, suspending tasks 33, preponed/observed/reactive regions 22, drive
+strengths 11, DPI in a hierarchy 10, place arguments of `$fgets`/`$fscanf`/`$writemem` 9, and a tail).
+Event control on array elements is still unsupported natively.
+
+Two build-level facts found while measuring the real pass count. (1) Every generated top crate used
+to be called `n_top`, and cargo uplifts the artifact to `<target>/release/n_top`; the regression
+harness shares one cargo target dir, so concurrent verilate steps copied each other's binary (a test
+printed another test's assertion). The top crate now declares a `[[bin]]` named by a hash of its
+workspace path (`GenReport.exe`), in both the native and the hybrid generator. (2) Generated code is
+one function per process, so very large designs (XuanTie-E902: 742k lines, VeeR-EL2: 1.48M lines,
+t_clang_constructor_limit) pass the generator but rustc needs 25 GB to 150 GB; splitting generated
+functions into smaller crates/units is the next step for those.
+
 ### 3.4 Multithreading
 
 - Partitions come from the CIR dataflow and state graph. Verilator-style mtask contraction with a cost

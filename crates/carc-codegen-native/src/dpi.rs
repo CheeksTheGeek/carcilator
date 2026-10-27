@@ -186,6 +186,7 @@ pub(crate) fn wrapper(d: &Design, id: usize, rust: bool) -> Res<String> {
             (Rt::Str, true) => "&[u8]",
             (Rt::Str, false) => "&mut Vec<u8>",
             (Rt::Void, _) => return unsup("void DPI argument"),
+            (Rt::Dyn, _) => return unsup("DPI argument of a dynamic type"),
         };
         let _ = write!(params, ", a{k}: {pty}");
         // the value read from the CIR side: `src` (input / inout), the place to write `dst`
@@ -474,6 +475,7 @@ pub(crate) fn wrapper(d: &Design, id: usize, rust: bool) -> Res<String> {
     let rc = class_of(n, imp.ret, imp.ret_c);
     let (retty, conv) = match (rr, void) {
         (_, true) | (Rt::Void, _) => ("()".to_string(), String::new()),
+        (Rt::Dyn, _) => return unsup("DPI result of a dynamic type"),
         (Rt::Bits { w, four, .. }, _) => {
             let e = if rust {
                 match rc {
@@ -832,6 +834,7 @@ pub(crate) fn exports(
             (Rt::Bits { .. }, _) => ("BitVec".to_string(), class_of(n, func.ret, e.ret_c)),
             (Rt::Real, _) => ("f64".to_string(), class_of(n, func.ret, e.ret_c)),
             (Rt::Str, _) => return unsup(format!("DPI export `{name}` returning a string")),
+            (Rt::Dyn, _) => return unsup(format!("DPI export `{name}` returning a dynamic type")),
         };
         // core text
         let get = if st {

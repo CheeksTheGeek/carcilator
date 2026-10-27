@@ -317,6 +317,36 @@ before initials and before clocked logic samples them (`noalias_ports`, `concat_
 | DPI scope name | `TOP.<inst>` style names from `V3EmitCSyms` | `top.<inst>`, the interpreter's naming | the interpreter is the oracle |
 | Test designs that need a harness clock | `input clk` driven by the generated C++ main | the `driver` cases keep this; `t_dpi_if_cond`, `t_dpi_imp_gen` and `t_order_dpi_export_8` use the original design with `driver_clk_main.cpp` | same designs, no adaptation |
 
+## Hierarchies, classes and dynamic values in the native generator (lane v2-native, `hier.rs`, `carcilator-rt/src/native/dynv.rs`)
+
+| Area | Verilator | Carcilator | Why |
+|---|---|---|---|
+| Hierarchy (V3Inline, V3Scope, V3Inst) | flattens instances into one scope with renamed variables, then orders statically | every instance keeps its own `World` fields (`i<inst>s<var>`) and processes on the event kernel; port aliases and the spawn order (`spawn_all` passes 0-2) mirror `carc-interp`; the static partition (`stat.rs`) still takes single-instance designs it can schedule | the interpreter is the oracle; equality with it is the gate |
+| Combinational region | NBA region then `act` loop | the kernel drains the combinational-thread queue before the active region (`Kernel::drain`/`settle`) | ports the interpreter's time-0 settle ordering |
+| Classes (V3Class, V3EmitCFunc `AstNew`, `AstCMethodHard`) | C++ classes with `VlClassRef` smart pointers, a vtable per class | an object is `Value::Handle(Rc<Object{class, fields}>)`; a virtual call matches `dynv::class_of` against every subclass of the static class and calls the vtable entry (`vtable[slot]`) | mirrors the interpreter's dynamic dispatch; typed C++-style classes would need a per-class struct emitter |
+| Queues, dynamic and associative arrays (V3Number/`VlQueue`, `VlAssocArray`) | typed `VlQueue<T>`, `VlAssocArray<K,V>`, `VlUnpacked` | one dynamic `dynv::Value` (Bits/Real/Str/Array/Map/Handle/Event) with the interpreter's `agg.rs` algorithms ported verbatim | every container op equals the oracle bit for bit; typed containers are a later speed step |
+| Packages and class statics | `__Vpkg`/static members | World fields `pk<p>v<v>` and `cs<c>_<i>`, initialised in the interpreter's order (packages, instance variables, class statics) | same order as `init_vars`/`init_class_statics` |
+| Null handle dereference | undefined (segfault or `%Error`) | `k.fail("null object dereference")` then the calling function returns, like the interpreter's `Err` | the interpreter is the oracle |
+| `%p` and other composite format arguments | prints the aggregate | `<complex>` (the interpreter's text) | oracle behaviour |
+| `wait (cond)` in a hierarchy process (V3Timing `AstWait`) | `while (!cond) @(deps)` over the cond's read set | a Value-mode function `wc<tag><n>` plus `Change` subscriptions on the cond's read terms; the process parks in a `WAIT_TERM` pseudo-state that re-runs only the terminator, as `sched.rs` "stay on this terminator" does | without it the ops before the wait (e.g. a `$display`) ran again on every wake |
+| Non-bit nets and ports in a hierarchy | typed members | plain cells; change notification compares the whole `Value` | same as the interpreter's notify for non-bit values |
+| Aggregate parameters, unpacked-array initialisers | constants folded | `hier.rs` `param_init()` builds them with `dynv::SetVal::set_val` | one setter shared with the dynamic containers |
+| More than one top | `--top-module` or several `$root` instances | every top is a hierarchy root, spawned in declaration order; zero tops is still rejected | mirrors the interpreter |
+| File I/O (`$fopen` family, `$fdisplay`, `$sformatf`, `$timeformat`) | `VlFileIO` over C stdio | `native/fileio.rs` (`Kernel::files`); fd 1 and 2 print, other fds write to files, `$fopen` default mode is `w` | same routing as `carc-interp` `emit()` |
+| String methods and `Op::Str` | `VlString` | ported from the interpreter (`native/strops.rs`) | oracle equality |
+| Concatenation assignment targets | split by V3Width | stored most-significant first with the interpreter's truncation | oracle equality |
+| `$finish` inside an initialiser | halts at once | the function returns the placeholder after the kernel's finish request, never observed | the interpreter ends the initialiser with no value |
+| Package-variable event waits | n/a | not notified (same as the interpreter) | oracle behaviour |
+| `with`-clause array methods | supported | Unsupported (hybrid fallback) | not ported yet |
+| Remaining unsupported shapes | n/a | listed and ranked in `docs/native-gaps.tsv`; those designs fall back to the hybrid generator in `rust_run.rs` | see the lane report |
+| Compile time | n/a | `t_clang_constructor_limit` makes rustc run for more than 26 minutes at 13.7 GB (one huge generated function); killed by hand in the baseline regress | generated functions are not split |
+| `$readmem` into an associative array | `VL_READMEM_N` for `VlAssocArray` | `memio::readmem(.., assoc = true)`: lsb 0, no bounds check, elements stored through `dynv::key_step` | oracle equality |
+| `$readmem` x/z digits | four-state cells keep them | stored as scanned into two-state elements | same as the interpreter |
+| `$test$plusargs` / `$value$plusargs` | `VL_VALUEPLUSARGS_IN*` | read `ctx.command_args` (`native/scanio.rs`) | oracle equality |
+| `always @(change)` blocks in a single-definition design | fire once at time 0 | `Kernel.time0` wakes them after the first settle (`Kernel::run`) | the interpreter has the same time-0 fire; the design.rs path lacked it |
+| Processes with index values in their explicit event list (carc-opt) | n/a | `sens_pinned` leaves the body unoptimised: the `EventExpr` index `ValueId`s live outside the body and DCE renumbered them | avoids `cannot find value vN` in the arming function (XuanTie-E902) |
+| Computed constant event-list indices | n/a | the arming function evaluates only constant arithmetic (as `prefill_consts`); non-constant indices fail like the interpreter ("expected a bit vector, found Void") | oracle equality |
+
 ## DPI on the static schedule (lane v2-dpifast, `docs/dpi.md`)
 
 * A non-`context` import is treated as a side-effecting call (ordered like `$display`), so a
@@ -342,3 +372,32 @@ before initials and before clocked logic samples them (`noalias_ports`, `concat_
   drivers" is not implemented (slang text is passed through).
 - **COVERIGN** (`covergroup_lints.rs`): text based; only option / transition-bin / `iff` /
   `distribute_first` forms; non-constant `auto_bin_max`, cover-sequence `or` and FSM coverage are not covered.
+
+## Native generator build details (lane v2-native)
+
+* Concatenation assignment targets may be array, queue or associative-array elements: the native
+  generator stores each part through the same place machinery as a plain assignment (no Verilator
+  equivalent needed; semantics follow the oracle, LRM 10.10).
+* The generated top binary has a per-workspace unique name (hash of the output directory) instead of
+  `n_top`/`g_top`; Verilator has no analogue (its binary is `V<top>` in `--Mdir`).
+* Port names that are Rust keywords (`in`, `type`, `ref`, ...) get a trailing `_` in the `V<top>`
+  model struct field names.
+* A static `always @(list)` that writes one of its own sensitivity variables re-triggers itself
+  (`carc-interp` `sched.rs` `arm_explicit`): the re-arm compares against the term values taken at
+  the start of the activation (`Kernel::rearm`). The static fast path (`fast.rs`) has no such
+  snapshot, so those processes use the general emitter (design.rs `self_retrigger`).
+* `$finish`/`$stop` inside a loop of a process body ends that process at once (Verilator's loops
+  test `gotFinish`; `sched.rs` `on_cycle`, t_while_finish). Only the process's own block cycle is
+  checked, not callee frames. After `$finish` an `always` process ends instead of restarting
+  (`sched.rs`, `ProcKindX::Always if self.finish.is_some()`; t_timing_finish2).
+* Combinational processes run in the kernel's comb region ahead of `initial` blocks, and the first
+  `run`/`eval_timed` evaluates the static units before them (`V3Sched.cpp` `createSettle`).
+* Known gaps in the native generator (tests the interpreter passes but native does not):
+  - `always_comb` whose implicit read set shrinks when the optimizer folds a dead branch
+    (t_unopt_array, _csplit, _typedef): the interpreter takes the read set from the unoptimised
+    body, so the other generate-loop blocks wake on `in`; native takes it after folding.
+  - `supply0`/`supply1` nets of a module that has instances in the static partition read as 0
+    (t_inst_sv) and `assign #d` through a function in the static partition (t_timing_intra_assign_func):
+    both in `stat.rs`/`fast.rs`, owned by lane v2-static-hier.
+  - Estimated size limits: generated functions are not split, so XuanTie-E902 and VeeR-EL2 compile
+    only with more than 150 GB of rustc memory.

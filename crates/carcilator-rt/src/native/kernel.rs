@@ -17,6 +17,7 @@
 //! `$strobe`/`$monitor`, `force`, `fork`, event `iff` guards.
 
 use super::bitvec::{Bit, BitVec};
+use super::dynv::Value;
 use crate::context::Context;
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, VecDeque};
@@ -50,6 +51,9 @@ pub struct Term {
     pub fast: bool,
     /// Value at the last check of a `fast` term.
     pub lv: u128,
+    /// Value at the last check of a whole non-bit variable (a real, string, array or
+    /// composite), compared as a [`Value`] like `carc-interp`'s `subscribe_cells`.
+    pub lval: Option<Value>,
 }
 
 /// The terms of one wait; one or two is the common case and needs no allocation.
@@ -65,6 +69,7 @@ pub fn term_cell(cell: u32, edge: Edge, now: &BitVec) -> Term {
         last: now.clone(),
         fast: false,
         lv: 0,
+        lval: None,
     }
 }
 
@@ -78,6 +83,21 @@ pub fn term_u(cell: u32, edge: Edge, now: u128) -> Term {
         last: BitVec::placeholder(),
         fast: true,
         lv: now,
+        lval: None,
+    }
+}
+
+/// A watched whole non-bit variable (change of the value only), currently `now`.
+pub fn term_val(cell: u32, now: Value) -> Term {
+    Term {
+        cell,
+        lsb: 0,
+        width: 0,
+        edge: Edge::Change,
+        last: BitVec::placeholder(),
+        fast: false,
+        lv: 0,
+        lval: Some(now),
     }
 }
 
@@ -91,6 +111,29 @@ pub fn term_bits(cell: u32, edge: Edge, now: &BitVec, lsb: i64, width: u32) -> T
         last: now.sel(lsb, width),
         fast: false,
         lv: 0,
+        lval: None,
+    }
+}
+
+/// Would `cur` fire a waiter whose term last saw `old` (the same test `check_waiter` applies)?
+fn term_hit(old: &Term, cur: &Term) -> bool {
+    if let (Some(o), Some(n)) = (&old.lval, &cur.lval) {
+        return o != n;
+    }
+    if old.fast && cur.fast {
+        let (o, n) = (old.lv, cur.lv);
+        return match cur.edge {
+            Edge::Change => n != o,
+            Edge::Pos => (o & 1) == 0 && (n & 1) == 1,
+            Edge::Neg => (o & 1) == 1 && (n & 1) == 0,
+        };
+    }
+    let bit0 = |v: &BitVec| if v.width() > 0 { v.bit(0) } else { Bit::X };
+    let (o, n) = (bit0(&old.last), bit0(&cur.last));
+    match cur.edge {
+        Edge::Change => cur.last != old.last,
+        Edge::Pos => (o == Bit::Zero && n != Bit::Zero) || (n == Bit::One && o != Bit::One),
+        Edge::Neg => (o == Bit::One && n != Bit::One) || (n == Bit::Zero && o != Bit::Zero),
     }
 }
 
@@ -132,6 +175,10 @@ pub struct Thread<W> {
     /// An `always @(...)` with an explicit sensitivity list: statically triggered, woken last
     /// (the `wake_verilator_order` rule).
     pub static_always: bool,
+    /// A combinational process (continuous assignment, port connection, `always @*`): woken into
+    /// the comb region, which `settle` drains before the active region (`carc-interp`'s
+    /// `regions.comb`). Only the hierarchical emitter sets it.
+    pub comb: bool,
 }
 
 struct Waiter {
@@ -169,6 +216,8 @@ impl<W> Ord for Timed<W> {
 #[derive(Clone, Copy)]
 enum Now<'a> {
     Big(&'a BitVec),
+    /// The whole value of a non-bit variable.
+    Val(&'a Value),
     /// A two-state value of this width.
     Small(u32, u128),
 }
@@ -177,6 +226,7 @@ impl Now<'_> {
     fn big(&self) -> std::borrow::Cow<'_, BitVec> {
         match *self {
             Now::Big(b) => std::borrow::Cow::Borrowed(b),
+            Now::Val(_) => unreachable!("a value notification reached a bit term"),
             Now::Small(w, v) => std::borrow::Cow::Owned(if w <= 64 {
                 BitVec::from_u64(w, v as u64)
             } else {
@@ -203,6 +253,8 @@ pub enum Exit {
 pub struct Kernel<W> {
     /// Simulation context: time, output, `$finish` state, random.
     pub ctx: Context,
+    /// Open files (`$fopen`).
+    pub files: super::fileio::Files,
     /// Threads.
     pub th: Vec<Thread<W>>,
     waiters: Vec<Option<Waiter>>,
@@ -210,17 +262,24 @@ pub struct Kernel<W> {
     free_waiters: Vec<u32>,
     cell_waiters: Vec<Vec<u32>>,
     active: VecDeque<Item<W>>,
+    comb: VecDeque<Item<W>>,
     inactive: VecDeque<Item<W>>,
     nba: VecDeque<Item<W>>,
     timeq: BinaryHeap<Timed<W>>,
     timeq_seq: u64,
     /// Set once the run must end.
     pub status: Option<Exit>,
+    /// The run was already finishing when the running process was entered (`sched.rs`
+    /// `finish_at_entry`).
+    fin_entry: bool,
     activations: u64,
     /// Zero-delay loop guard (0 = 50 million).
     pub max_activations: u64,
     /// Threads of `final` blocks.
     pub finals: Vec<u32>,
+    /// Threads of `always @(change)` blocks that run once after the first settle (`sched.rs`
+    /// `time0_fire`); `run` wakes them.
+    pub time0: Vec<u32>,
     /// The statically scheduled part of the design (one evaluation of the generated schedule),
     /// run when the active and inactive regions have drained, before the NBA region (the order
     /// of `carc-interp`'s scheduled mode, `sched.rs` `pending_static`).
@@ -234,19 +293,23 @@ impl<W> Kernel<W> {
     pub fn new(ctx: Context, ncells: usize) -> Self {
         Kernel {
             ctx,
+            files: super::fileio::Files::new(),
             th: Vec::new(),
             waiters: Vec::new(),
             free_waiters: Vec::new(),
             cell_waiters: (0..ncells).map(|_| Vec::new()).collect(),
             active: VecDeque::new(),
+            comb: VecDeque::new(),
             inactive: VecDeque::new(),
             nba: VecDeque::new(),
             timeq: BinaryHeap::new(),
             timeq_seq: 0,
             status: None,
+            fin_entry: false,
             activations: 0,
             max_activations: 200_000,
             finals: Vec::new(),
+            time0: Vec::new(),
             static_eval: None,
             static_dirty: false,
         }
@@ -261,8 +324,25 @@ impl<W> Kernel<W> {
             queued: false,
             epoch: 0,
             static_always,
+            comb: false,
         });
         (self.th.len() - 1) as u32
+    }
+
+    /// Create a combinational thread (see [`Thread::comb`]).
+    pub fn new_comb_thread(&mut self, run: ThreadFn<W>, inst: u32) -> u32 {
+        let t = self.new_thread(run, inst, false);
+        self.th[t as usize].comb = true;
+        t
+    }
+
+    /// Queue a runnable thread in the region its kind runs in.
+    fn push_run(&mut self, tid: u32) {
+        if self.th[tid as usize].comb {
+            self.comb.push_back(Item::Run(tid));
+        } else {
+            self.active.push_back(Item::Run(tid));
+        }
     }
 
     /// Register a `final` block.
@@ -279,7 +359,7 @@ impl<W> Kernel<W> {
             return;
         }
         m.queued = true;
-        self.active.push_back(Item::Run(tid));
+        self.push_run(tid);
     }
 
     /// A thread finished for good (`initial`, `final`).
@@ -311,6 +391,19 @@ impl<W> Kernel<W> {
         }
     }
 
+    /// Re-arm a static `always @(list)` that ran to completion. `snap` holds the terms' values at
+    /// the start of the activation: if the body itself changed what a term watches, the thread
+    /// fires again at once (`carc-interp` `arm_explicit`, which checks the new waiter against the
+    /// snapshot), instead of subscribing.
+    pub fn rearm(&mut self, tid: u32, terms: Terms, snap: Terms) {
+        if terms.len() == snap.len() && terms.iter().zip(snap.iter()).any(|(c, s)| term_hit(s, c)) {
+            self.th[tid as usize].epoch += 1;
+            self.wake(tid);
+        } else {
+            self.subscribe(tid, terms);
+        }
+    }
+
     /// Does anything wait on this cell? (Generated stores skip `notify` when not.)
     #[inline(always)]
     pub fn watched(&self, cell: u32) -> bool {
@@ -320,6 +413,11 @@ impl<W> Kernel<W> {
     /// A store changed `cell` (now `now`): wake the threads whose terms fire.
     pub fn notify(&mut self, cell: u32, now: &BitVec) {
         self.notify_now(cell, Now::Big(now));
+    }
+
+    /// [`Kernel::notify`] for a variable that is not a bit vector (the whole new value).
+    pub fn notify_val(&mut self, cell: u32, now: &Value) {
+        self.notify_now(cell, Now::Val(now));
     }
 
     /// [`Kernel::notify`] for a two-state variable of `width` (at most 128) bits: no `BitVec`
@@ -378,9 +476,15 @@ impl<W> Kernel<W> {
             if t.cell != cell {
                 continue;
             }
+            if let Now::Val(v) = now {
+                let last = t.lval.replace(v.clone());
+                fire |= last.as_ref() != Some(v);
+                continue;
+            }
             if t.fast {
                 let n = match now {
                     Now::Small(_, v) => v,
+                    Now::Val(_) => unreachable!(),
                     Now::Big(b) => {
                         let p = b.val_plane();
                         u128::from(p[0]) | p.get(1).map_or(0, |h| u128::from(*h) << 64)
@@ -454,9 +558,12 @@ impl<W> Kernel<W> {
         });
     }
 
-    /// `$finish` / `$stop` executed.
-    pub fn finish(&mut self, file: &str, line: i32, stop: bool) {
+    /// `$finish` / `$stop` executed. Returns true when this call started the finish and the
+    /// process was not entered already finishing: a process inside a loop then ends at once
+    /// (Verilator's loops test `gotFinish`; `carc-interp` `sched.rs`, t_while_finish).
+    pub fn finish(&mut self, file: &str, line: i32, stop: bool) -> bool {
         use crate::context::FileLine;
+        let first = self.status.is_none() && !self.fin_entry;
         if stop {
             self.ctx
                 .print_warn_error("%Error", FileLine::new(file, line), "Verilog $stop");
@@ -468,6 +575,13 @@ impl<W> Kernel<W> {
             self.ctx.finish(FileLine::new(file, line));
             self.status.get_or_insert(Exit::Finish);
         }
+        first
+    }
+
+    /// Has `$finish`/`$stop` run? An `always` process then ends instead of restarting
+    /// (`carc-interp` `sched.rs`: `ProcKindX::Always if self.finish.is_some()`).
+    pub fn finishing(&self) -> bool {
+        self.status.is_some()
     }
 
     /// `$fatal`-style end of the run after the message was printed.
@@ -479,6 +593,12 @@ impl<W> Kernel<W> {
         self.ctx.got_error = true;
         self.ctx.got_finish = true;
         self.status = Some(Exit::Stop);
+    }
+
+    /// Has a runtime error ended the run? (Generated code stops the running process then, as the
+    /// interpreter's `Err` return does.)
+    pub fn errored(&self) -> bool {
+        matches!(self.status, Some(Exit::Error(_)))
     }
 
     /// Record an error and end the run.
@@ -508,6 +628,7 @@ impl<W> Kernel<W> {
             let m = &self.th[tid as usize];
             (m.run, m.inst)
         };
+        self.fin_entry = self.status.is_some();
         f(w, self, Tc { tid, inst });
     }
 
@@ -518,7 +639,9 @@ impl<W> Kernel<W> {
         }
     }
 
-    fn settle(&mut self, w: &mut W) {
+    /// Run the active, comb and inactive regions to exhaustion without touching the NBA region
+    /// or the static `eval` (the drain loop of `carc-interp`'s `spawn_all`).
+    pub fn drain(&mut self, w: &mut W) {
         loop {
             if self
                 .status
@@ -527,7 +650,28 @@ impl<W> Kernel<W> {
             {
                 return;
             }
-            if let Some(it) = self.active.pop_front() {
+            if let Some(it) = self.comb.pop_front().or_else(|| self.active.pop_front()) {
+                self.exec_item(w, it);
+            } else if !self.inactive.is_empty() {
+                let q = std::mem::take(&mut self.inactive);
+                self.active.extend(q);
+            } else {
+                return;
+            }
+        }
+    }
+
+    /// Run every region to quiescence (`carc-interp`'s `settle`).
+    pub fn settle(&mut self, w: &mut W) {
+        loop {
+            if self
+                .status
+                .as_ref()
+                .is_some_and(|s| matches!(s, Exit::Error(_)))
+            {
+                return;
+            }
+            if let Some(it) = self.comb.pop_front().or_else(|| self.active.pop_front()) {
                 self.exec_item(w, it);
             } else if !self.inactive.is_empty() {
                 let q = std::mem::take(&mut self.inactive);
@@ -564,7 +708,21 @@ impl<W> Kernel<W> {
     /// `ctx.time` and run to quiescence (the static `eval` included), repeating until nothing is
     /// due. Unlike [`Self::run`] it never moves time itself.
     pub fn eval_timed(&mut self, w: &mut W) {
+        // The first call: the static units settle before the `initial` blocks, as in `run`.
+        if self.static_dirty
+            && let Some(f) = self.static_eval
+        {
+            self.static_dirty = false;
+            f(w, self);
+        }
         self.static_dirty = true;
+        // `always @(change)` blocks run once after the first settle, as in [`Self::run`].
+        if !self.time0.is_empty() {
+            self.settle(w);
+            for t in std::mem::take(&mut self.time0) {
+                self.wake(t);
+            }
+        }
         loop {
             self.settle(w);
             if self.status.is_some() {
@@ -578,7 +736,7 @@ impl<W> Kernel<W> {
             while self.timeq.peek().is_some_and(|e| e.t <= now) {
                 let Some(e) = self.timeq.pop() else { break };
                 match e.item {
-                    Item::Run(tid) => self.active.push_back(Item::Run(tid)),
+                    Item::Run(tid) => self.push_run(tid),
                     Item::Write(f) => self.nba.push_back(Item::Write(f)),
                 }
             }
@@ -588,6 +746,7 @@ impl<W> Kernel<W> {
     /// Run the `final` blocks (once).
     pub fn run_finals(&mut self, w: &mut W) {
         self.ctx.executing_final = true;
+        self.fin_entry = true;
         for tid in std::mem::take(&mut self.finals) {
             self.th[tid as usize].alive = true;
             let (f, inst) = {
@@ -603,6 +762,20 @@ impl<W> Kernel<W> {
 
     /// Run the model to completion (after the generated init code created and woke the threads).
     pub fn run(&mut self, w: &mut W) -> Exit {
+        // Statically scheduled combinational units settle before the `initial` blocks run
+        // (`V3Sched.cpp` `createSettle`; `carc-interp` runs the level-0 static units first).
+        if self.static_dirty
+            && let Some(f) = self.static_eval
+        {
+            self.static_dirty = false;
+            f(w, self);
+        }
+        if !self.time0.is_empty() {
+            self.settle(w);
+            for t in std::mem::take(&mut self.time0) {
+                self.wake(t);
+            }
+        }
         loop {
             self.settle(w);
             if self.status.is_some() {
@@ -616,7 +789,7 @@ impl<W> Kernel<W> {
             while self.timeq.peek().is_some_and(|e| e.t == t) {
                 let Some(e) = self.timeq.pop() else { break };
                 match e.item {
-                    Item::Run(tid) => self.active.push_back(Item::Run(tid)),
+                    Item::Run(tid) => self.push_run(tid),
                     Item::Write(f) => self.nba.push_back(Item::Write(f)),
                 }
             }

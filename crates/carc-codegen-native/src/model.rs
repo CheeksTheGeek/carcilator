@@ -39,6 +39,17 @@ fn ident(n: &str) -> String {
     if s.starts_with(|c: char| c.is_ascii_digit()) {
         s.insert(0, '_');
     }
+    // A Verilog port may be named like a Rust keyword (`in`, `type`, `ref`, `match`, ...).
+    const KW: &[&str] = &[
+        "as", "break", "const", "continue", "crate", "else", "enum", "extern", "false", "fn",
+        "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref",
+        "return", "self", "static", "struct", "super", "trait", "true", "type", "unsafe", "use",
+        "where", "while", "async", "await", "dyn", "abstract", "become", "box", "do", "final",
+        "macro", "override", "priv", "typeof", "unsized", "virtual", "yield", "try", "gen",
+    ];
+    if KW.contains(&s.as_str()) {
+        s.push('_');
+    }
     s
 }
 
@@ -212,4 +223,180 @@ impl PortAccess for {model} {{
 pub(crate) fn model_name(design: &Design) -> String {
     let def = &design.defs[design.insts[design.tops[0]].def];
     format!("V{}", ident(def.name.as_str()))
+}
+
+/// The `V<top>` class of a hierarchical design on the event kernel: `carc-interp`'s
+/// `InterpModel` over generated state. Ports are limb shadows of the top instance's bit-typed
+/// ports (the unknown plane is dropped, as `InterpModel` does); inputs changed through
+/// `port_mut` are driven into the net at the next `eval` by an external driver, like
+/// `Interp::set_input`; the design starts (`start`) on the first `eval`, like `Interp::start`.
+pub(crate) fn hier_model_code(cx: &crate::body::Cx, top: usize) -> String {
+    let d = cx.d;
+    let model = model_name(d);
+    let def = &d.defs[d.insts[carc_ir::InstId::new(top)].def];
+    let (mut infos, mut fields, mut inits, mut pget, mut pget_mut, mut pw) = (
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+    );
+    let (mut drives, mut push_in, mut pull_out) = (String::new(), String::new(), String::new());
+    let mut np = 0usize;
+    for (vid, var) in def.vars.iter_enumerated() {
+        let VarKind::Port { dir } = &var.kind else {
+            continue;
+        };
+        let Some(bi) = d.types.bits_info(var.ty) else {
+            continue;
+        };
+        let loc = cx.var_loc(top, vid.index());
+        let (k, w, name) = (np, bi.width, var.name.as_str());
+        np += 1;
+        let input = crate::hier::is_input(dir);
+        let pd = match dir {
+            PortDir::Input => "Input",
+            PortDir::Output => "Output",
+            _ => "Inout",
+        };
+        let nl = (w as usize).div_ceil(64).max(1);
+        let _ = writeln!(
+            infos,
+            "    PortInfo {{ name: {name:?}, width: {w}, dir: PortDir::{pd}, signed: {} }},",
+            bi.signed
+        );
+        let _ = writeln!(fields, "    l{k}: Vec<u64>,\n    p{k}: Vec<u64>,");
+        let _ = writeln!(
+            inits,
+            "            l{k}: vec![0; {nl}],\n            p{k}: vec![0; {nl}],"
+        );
+        let _ = writeln!(pget, "            {name:?} => &self.l{k},");
+        let _ = writeln!(pget_mut, "            {name:?} => &mut self.l{k},");
+        let _ = writeln!(pw, "            {name:?} => {w},");
+        let f = &loc.field;
+        let c = loc.cell;
+        let four = bi.four_state;
+        if input {
+            let store = match loc.net {
+                Some(res) => {
+                    let df = format!("i{}d{}", loc.inst, loc.var);
+                    format!(
+                        "let dr = {}usize; let pos = match w.{df}.iter().position(|d| d.0 == dr) {{ Some(p) => p, None => {{ w.{df}.push((dr, BitVec::all_z({w}))); w.{df}.len() - 1 }} }}; w.{df}[pos].1 = nv; let r = net::resolve_net({res}, &w.{df}, &w.{f}); w.{f} = ops::fit(r, {w}, {four});",
+                        crate::hier::EXT_DRIVER
+                    )
+                }
+                None => format!("w.{f} = nv;"),
+            };
+            let _ = writeln!(
+                drives,
+                "fn drive{k}(w: &mut World, k: &mut Kernel<World>, nv: BitVec) {{\n    let nv = ops::fit(nv, {w}, {four});\n    {store}\n    if k.watched({c}) {{ k.notify({c}, &w.{f}); }}\n}}\n"
+            );
+            let _ = writeln!(
+                push_in,
+                "        if self.l{k} != self.p{k} {{\n            let mut l = self.l{k}.clone();\n            mask_to_width(&mut l, {w});\n            let bv = BitVec::from_planes({w}, &l, &vec![0u64; {nl}]);\n            drive{k}(&mut self.w, &mut self.k, bv);\n            self.p{k} = self.l{k}.clone();\n        }}"
+            );
+        }
+        let _ = writeln!(
+            pull_out,
+            "        {{\n            let l = m_limbs(&self.w.{f}, {w});\n            {}self.l{k} = l;\n        }}",
+            if input {
+                format!("self.p{k} = l.clone();\n            ")
+            } else {
+                String::new()
+            }
+        );
+    }
+    format!(
+        r#"
+// ---- the model class -------------------------------------------------------------------
+use carcilator_rt::model::{{ContextRef, PortAccess, PortDir, PortInfo, VerilatedModel, mask_to_width}};
+
+static PORTS: [PortInfo; {np}] = [
+{infos}];
+
+fn m_limbs(b: &BitVec, width: u32) -> Vec<u64> {{
+    let n = (width as usize).div_ceil(64).max(1);
+    let (val, unk) = (b.val_plane(), b.unk_plane());
+    let mut v: Vec<u64> = (0..n)
+        .map(|i| val.get(i).copied().unwrap_or(0) & !unk.get(i).copied().unwrap_or(0))
+        .collect();
+    mask_to_width(&mut v, width);
+    v
+}}
+
+{drives}
+pub struct {model} {{
+    ctx: ContextRef,
+    name: String,
+    started: bool,
+    w: World,
+    k: Kernel<World>,
+{fields}}}
+
+impl VerilatedModel for {model} {{
+    fn with_name(ctx: &ContextRef, name: &str) -> Self {{
+        let (k, w) = make(Context::new());
+        ctx.with(|c| {{
+            c.time_unit = k.ctx.time_unit;
+            c.time_precision = k.ctx.time_precision;
+        }});
+        let mut m = Self {{
+            ctx: ctx.clone(),
+            name: name.to_owned(),
+            started: false,
+            w,
+            k,
+{inits}        }};
+        m.pull_ports();
+        m
+    }}
+    fn name(&self) -> &str {{ &self.name }}
+    fn model_name(&self) -> &str {{ {model:?} }}
+    fn context(&self) -> &ContextRef {{ &self.ctx }}
+    fn eval_step(&mut self) {{
+        // The kernel owns a `Context`; lend it the shared one for the step.
+        self.ctx.with(|c| std::mem::swap(c, &mut self.k.ctx));
+        if !self.started {{
+            self.started = true;
+            start(&mut self.w, &mut self.k);
+        }}
+{push_in}        self.k.eval_timed(&mut self.w);
+        self.ctx.with(|c| std::mem::swap(c, &mut self.k.ctx));
+        self.pull_ports();
+    }}
+    fn final_(&mut self) {{
+        self.ctx.with(|c| std::mem::swap(c, &mut self.k.ctx));
+        self.k.run_finals(&mut self.w);
+        self.ctx.with(|c| std::mem::swap(c, &mut self.k.ctx));
+    }}
+    fn events_pending(&self) -> bool {{ self.k.next_time().is_some() }}
+    fn next_time_slot(&self) -> u64 {{ self.k.next_time().unwrap_or(0) }}
+}}
+
+impl {model} {{
+    fn pull_ports(&mut self) {{
+{pull_out}    }}
+}}
+
+impl PortAccess for {model} {{
+    fn ports() -> &'static [PortInfo] {{ &PORTS }}
+    fn port(&self, name: &str) -> Option<&[u64]> {{
+        Some(match name {{
+{pget}            _ => return None,
+        }})
+    }}
+    fn port_mut(&mut self, name: &str) -> Option<&mut [u64]> {{
+        Some(match name {{
+{pget_mut}            _ => return None,
+        }})
+    }}
+    fn port_width(&self, name: &str) -> Option<u32> {{
+        Some(match name {{
+{pw}            _ => return None,
+        }})
+    }}
+}}
+"#
+    )
 }

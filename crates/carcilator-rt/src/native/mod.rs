@@ -7,7 +7,13 @@
 
 pub mod bitvec;
 pub mod display;
+pub mod dynv;
+pub mod fileio;
 pub mod kernel;
+pub mod memio;
+pub mod net;
 pub mod ops;
+pub mod scanio;
+pub mod strops;
 
 pub use bitvec::{Bit, BitVec};

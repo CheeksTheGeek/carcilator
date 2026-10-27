@@ -1,0 +1,1905 @@
+t_a1_first_cc	OK
+t_case_write1	UNSUPPORTED: port variable `clk` (hier: system task Fopen)
+t_case_write2	UNSUPPORTED: port variable `clk` (hier: system task Fopen)
+t_hier_block_chained	OK
+t_gantt_hier	UNSUPPORTED: DPI in a hierarchy (hier: DPI in a hierarchy)
+t_gantt	UNSUPPORTED: DPI in a hierarchy (hier: DPI in a hierarchy)
+t_hier_block_import	OK
+t_hier_block_perf	OK
+t_unopt_array_csplit	UNSUPPORTED: combinational process reading an array or real variable (hier: combinational process reading an array or real variable)
+t_EXAMPLE	OK
+t_altera_lpm_abs	OK
+t_altera_lpm_add_sub	UNSUPPORTED: unsupported by the native generator: dynamic write to net `i_add_sub` (kernel: port variable `dataa`) (hier: concatenation as an assignment target)
+t_altera_lpm_and	OK
+t_altera_lpm_bustri	OK
+t_altera_lpm_bustri_noinl	OK
+t_altera_lpm_compare	OK
+t_altera_lpm_clshift	UNSUPPORTED: port variable `data` (hier: concatenation as an assignment target)
+t_altera_lpm_counter	OK
+t_altera_lpm_constant	OK
+t_altera_lpm_decode	UNSUPPORTED: unsupported by the native generator: level-sensitive process in the static path (kernel: port variable `data`) (hier: combinational process reading an array or real variable)
+t_altera_lpm_ff	OK
+t_altera_lpm_divide	UNSUPPORTED: port variable `numer` (hier: combinational process reading an array or real variable)
+t_altera_lpm_fifo	OK
+t_altera_lpm_fifo_dc	OK
+t_altera_lpm_inv	OK
+t_altera_lpm_latch	OK
+t_altera_lpm_mult_noinl	UNSUPPORTED: port variable `dataa` (hier: combinational process reading an array or real variable)
+t_altera_lpm_mult	UNSUPPORTED: port variable `dataa` (hier: combinational process reading an array or real variable)
+t_altera_lpm_mux	UNSUPPORTED: port variable `data` (hier: combinational process reading an array or real variable)
+t_altera_lpm_or	OK
+t_altera_lpm_ram_dp	UNSUPPORTED: port variable `data` (hier: event control on a non-bit variable, array element or local)
+t_altera_lpm_ram_dq	UNSUPPORTED: combinational process reading an array or real variable (hier: combinational process reading an array or real variable)
+t_altera_lpm_ram_io	UNSUPPORTED: combinational process reading an array or real variable (hier: combinational process reading an array or real variable)
+t_altera_lpm_rom	UNSUPPORTED: port variable `address` (hier: combinational process reading an array or real variable)
+t_always_chg_first	OK
+t_altera_lpm_shiftreg	UNSUPPORTED: port variable `data` (hier: concatenation as an assignment target)
+t_altera_lpm_xor	OK
+t_always_dly	OK
+t_always_noreorder	OK
+t_always_ff_never	OK
+t_always_reorder	OK
+t_always_reorder_inlined_func	OK
+t_always_reorder_no_acycsimp	OK
+t_always_sen_compare	OK
+t_array_event	UNSUPPORTED: class object in a single-instance design (hier: task `go` that suspends)
+t_array_mda	UNSUPPORTED: unsupported by the native generator: non-bit value in the static path (kernel: port variable `clk`) (hier: combinational process reading an array or real variable)
+t_array_non_blocking_loop	OK
+t_array_packed_sign	OK
+t_array_packed_endian	OK
+t_array_packed_write_read	OK
+t_array_pattern_concat	UNSUPPORTED: parameter value Aggregate([Bits(ConstBits { width: 32, signed: false, value: [2147487744], unknown: [0] }), Bits(ConstBits { width: 32, signed: false, value: [2147491840], unknown: [0] }), Bits(ConstBits { width: 32, signed: false, value: [2147495936], unknown: [0] })]) for Dyn (hier: parameter value Aggregate([Bits(ConstBits { width: 32, signed: false, value: [2147487744], unknown: [0] }), Bits(ConstBits { width: 32, signed: false, value: [2147491840], unknown: [0] }), Bits(ConstBits { width: 32, signed: false, value: [2147495936], unknown: [0] })]) for Dyn)
+t_array_pattern_default_recursive	OK
+t_array_pattern_packed	OK
+t_array_pattern_side_effect	OK
+t_array_pattern_unpacked	UNSUPPORTED: unsupported by the native generator: op Const(Aggregate([Bits(ConstBits { width: 3, signed: false, value: [1], unknown: [0] }), Bits(ConstBits { width: 3, signed: false, value: [2], unknown: [0] })])) in the static path (kernel: net `array_wire`) (hier: non-bit net or port `array_wire`)
+t_array_sel_short	OK
+t_array_sel_wide	UNSUPPORTED: port variable `nnext` (hier: non-bit net or port `nnext`)
+t_array_unpacked_public	UNSUPPORTED: non-bit net or port `din` (hier: non-bit net or port `din`)
+t_assert_bang_in_seq	UNSUPPORTED: unsupported by the native generator: value of width 192 in the static path (kernel: port variable `clk`) (hier: preponed/observed/reactive/postponed process ($sampled, $past, clocking block))
+t_assert_casez	OK
+t_assert_comp	OK
+t_assert_consec_rep_large	UNSUPPORTED: preponed/observed/reactive/postponed process ($sampled, $past, clocking block) (hier: preponed/observed/reactive/postponed process ($sampled, $past, clocking block))
+t_assert_disable_iff	UNSUPPORTED: preponed/observed/reactive/postponed process ($sampled, $past, clocking block) (hier: preponed/observed/reactive/postponed process ($sampled, $past, clocking block))
+t_assert_disabled	OK
+t_assert_elab	OK
+t_assert_elab_p	UNSUPPORTED: parameter value Aggregate([Aggregate([Bits(ConstBits { width: 5, signed: false, value: [1], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [1], unknown: [0] })]), Aggregate([Bits(ConstBits { width: 5, signed: false, value: [1], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [1], unknown: [0] })]), Aggregate([Bits(ConstBits { width: 5, signed: false, value: [1], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [1], unknown: [0] })]), Aggregate([Bits(ConstBits { width: 5, signed: false, value: [1], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [1], unknown: [0] })])]) for Dyn (hier: parameter value Aggregate([Aggregate([Bits(ConstBits { width: 5, signed: false, value: [1], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [1], unknown: [0] })]), Aggregate([Bits(ConstBits { width: 5, signed: false, value: [1], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [1], unknown: [0] })]), Aggregate([Bits(ConstBits { width: 5, signed: false, value: [1], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [1], unknown: [0] })]), Aggregate([Bits(ConstBits { width: 5, signed: false, value: [1], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [1], unknown: [0] })])]) for Dyn)
+t_assert_enabled_bad	OK
+t_assert_enabled_off	OK
+t_assert_enabled_on_bad	OK
+t_assert_goto_rep	UNSUPPORTED: unsupported by the native generator: value of width 168 in the static path (kernel: port variable `clk`) (hier: preponed/observed/reactive/postponed process ($sampled, $past, clocking block))
+t_assert_implication_bad	UNSUPPORTED: preponed/observed/reactive/postponed process ($sampled, $past, clocking block) (hier: preponed/observed/reactive/postponed process ($sampled, $past, clocking block))
+t_assert_implication	UNSUPPORTED: preponed/observed/reactive/postponed process ($sampled, $past, clocking block) (hier: preponed/observed/reactive/postponed process ($sampled, $past, clocking block))
+t_assert_inside_cond	OK
+t_assert_inside_cond_bad	OK
+t_assert_nonconsec_rep	UNSUPPORTED: preponed/observed/reactive/postponed process ($sampled, $past, clocking block) (hier: preponed/observed/reactive/postponed process ($sampled, $past, clocking block))
+t_assert_past	UNSUPPORTED: preponed/observed/reactive/postponed process ($sampled, $past, clocking block) (hier: preponed/observed/reactive/postponed process ($sampled, $past, clocking block))
+t_assert_procedural	UNSUPPORTED: preponed/observed/reactive/postponed process ($sampled, $past, clocking block) (hier: preponed/observed/reactive/postponed process ($sampled, $past, clocking block))
+t_assert_preponed_nba	UNSUPPORTED: preponed/observed/reactive/postponed process ($sampled, $past, clocking block) (hier: preponed/observed/reactive/postponed process ($sampled, $past, clocking block))
+t_assert_procedural_gated	UNSUPPORTED: unsupported by the native generator: value of width 232 in the static path (kernel: port variable `clk`) (hier: preponed/observed/reactive/postponed process ($sampled, $past, clocking block))
+t_assert_question	OK
+t_assert_sampled_const	UNSUPPORTED: preponed/observed/reactive/postponed process ($sampled, $past, clocking block) (hier: preponed/observed/reactive/postponed process ($sampled, $past, clocking block))
+t_assert_sampled	UNSUPPORTED: preponed/observed/reactive/postponed process ($sampled, $past, clocking block) (hier: preponed/observed/reactive/postponed process ($sampled, $past, clocking block))
+t_assert_synth_full_vlt	OK
+t_assert_synth	OK
+t_assert_synth_off	OK
+t_assert_synth_full	OK
+t_assert_synth_parallel	OK
+t_assert_synth_parallel_vlt	OK
+t_assign_dff	UNSUPPORTED: procedural deassign (hier: procedural deassign)
+t_assign_deassign_concat	UNSUPPORTED: concatenation as an assignment target (hier: concatenation as an assignment target)
+t_assign_expr	OK
+t_assign_func	OK
+t_assign_inline	OK
+t_assign_slice_overflow	OK
+t_assigndly_dynamic	UNSUPPORTED: call target Method(%10, cls0, f1) (hier: task `wait_for_nba_region` that suspends)
+t_assigndly_dynamic_nofork	OK
+t_assigndly_task	OK
+t_assoc2	OK
+t_ast_dump_patterns	OK
+t_attr_parenstar	OK
+t_benchmark_sim	UNSUPPORTED: non-bit net or port `a` (hier: non-bit net or port `a`)
+t_benchmark_mux4k	OK
+t_benchmark_mux4k_onecpu	OK
+t_bind2	OK
+t_bit_scan_loops	OK
+t_bitsel_2d_slice	OK
+t_bit_scan_loops_off	OK
+t_bit_scan_loops_xassign0	OK
+t_bitsel_enum	OK
+t_bitsel_over32	OK
+t_bitsel_lvalue	OK
+t_bitsel_struct2	OK
+t_bitsel_struct	OK
+t_bitsel_slice	OK
+t_bitsel_struct3	OK
+t_blocking	OK
+t_case_66bits_no_const_eager	OK
+t_case_66bits	OK
+t_case_66bits_noexpand	OK
+t_case_auto1	OK
+t_case_call_count	OK
+t_case_cond_item	OK
+t_case_deep	UNSUPPORTED: concatenation as an assignment target (hier: concatenation as an assignment target)
+t_case_dupitems	OK
+t_case_enum_emptyish	OK
+t_case_extend	OK
+t_case_group	OK
+t_case_huge	OK
+t_case_huge_nocase	OK
+t_case_huge_nocase_tree	OK
+t_case_impure	OK
+t_case_inside	UNSUPPORTED: concatenation as an assignment target (hier: concatenation as an assignment target)
+t_case_incrdecr	OK
+t_case_huge_noopt	OK
+t_case_inside_call_count	OK
+t_case_itemwidth	OK
+t_case_inside_with_x	OK
+t_case_nest	OK
+t_case_onehot	OK
+t_case_string	UNSUPPORTED: unsupported by the native generator: level-sensitive process in the static path (kernel: port variable `clk`) (hier: op Str(Ne, [%9, %10]))
+t_case_reducer	OK
+t_case_string2	OK
+t_case_table_normal	OK
+t_case_table_normal_off	OK
+t_case_table_tiny_off	UNSUPPORTED: net `accept_a_in` (hier: op Str(FromBits, [%11]))
+t_case_table_tiny	UNSUPPORTED: net `accept_a_in` (hier: op Str(FromBits, [%11]))
+t_case_unique_many	OK
+t_case_x	OK
+t_case_wild	UNSUPPORTED: concatenation as an assignment target (hier: concatenation as an assignment target)
+t_case_write1_noexpand	UNSUPPORTED: port variable `clk` (hier: system task Fopen)
+t_cast_class	OK
+t_cast_param_type	OK
+t_cast_signed	OK
+t_cast_string	UNSUPPORTED: class object in a single-instance design (hier: system task SFormatF { fmt: "COUNTERS[%0d]" })
+t_castdyn_run_bad	OK
+t_class2	OK
+t_class_capitalization	OK
+t_class_class	OK
+t_class_class_extends	OK
+t_class_compare	OK
+t_class_const	OK
+t_class_default_type_param	OK
+t_class_dead_varscope_uaf	UNSUPPORTED: class object in a single-instance design (hier: virtual call on a non-class value)
+t_class_dict	OK
+t_class_dyn_cast_empty_if	UNSUPPORTED: class object in a single-instance design (hier: op Str(Ne, [%4, %5]))
+t_class_enum	UNSUPPORTED: class object in a single-instance design (hier: system task SFormatF { fmt: "%p" })
+t_class_eq	OK
+t_class_extends	OK
+t_class_extends1	OK
+t_class_extends2	OK
+t_class_extends_alias	OK
+t_class_extends_colon	OK
+t_class_extends_dot	OK
+t_class_extends_param	OK
+t_class_extends_param_unused	OK
+t_class_extends_protect_ids	OK
+t_class_extends_this	OK
+t_class_extends_this3	OK
+t_class_extends_this_protect_ids	OK
+t_class_extern_typeref	OK
+t_class_field_name	OK
+t_class_forward	OK
+t_class_func_arg_unused	OK
+t_class_func_dot	OK
+t_class_if_assign	OK
+t_class_imp2	UNSUPPORTED: class object in a single-instance design (hier: virtual call on a non-class value)
+t_class_inc	OK
+t_class_link_delay2	OK
+t_class_localparam_dotref	OK
+t_class_lparam_chain	OK
+t_class_lparam_generate_inline	OK
+t_class_lparam_repeat_ref	OK
+t_class_lparam_sibling_chain	OK
+t_class_lparam_type_param	OK
+t_class_member_sens	UNSUPPORTED: class object in a single-instance design (hier: named event control)
+t_class_init_order	UNSUPPORTED: class object in a single-instance design (hier: op Str(Ne, [%2, %3]))
+t_class_method	OK
+t_class_membersel_int	OK
+t_class_method_struct	OK
+t_class_module	OK
+t_class_name	UNSUPPORTED: class object in a single-instance design (hier: op Str(Ne, [%4, %5]))
+t_class_nested_link	OK
+t_class_new	OK
+t_class_new_base_call	OK
+t_class_new_noparen	UNSUPPORTED: class object in a single-instance design (hier: constructor argument count mismatch)
+t_class_new_return	OK
+t_class_new_scoped	OK
+t_class_null_bad	OK
+t_class_null_struct	OK
+t_class_package	OK
+t_class_packed	OK
+t_class_param_comparator	OK
+t_class_param_enum	OK
+t_class_param_extends2	OK
+t_class_param_extends3	OK
+t_class_param_extends_static_func	OK
+t_class_param_extends_static_member_function_access	OK
+t_class_param_func_return	OK
+t_class_param_mailbox	OK
+t_class_param_module_typedef	OK
+t_class_param_nested_typedef	OK
+t_class_param_noinit	OK
+t_class_param_rewrite	OK
+t_class_param_struct	OK
+t_class_param_static	OK
+t_class_param_struct_collision	OK
+t_class_param_subtype2	OK
+t_class_param_subtype_constsim	OK
+t_class_param_typedef	OK
+t_class_param_typedef3	UNSUPPORTED: combinational process reading an array or real variable (hier: combinational process reading an array or real variable)
+t_class_param_typedef5	UNSUPPORTED: combinational process reading an array or real variable (hier: combinational process reading an array or real variable)
+t_class_param_typedef4	UNSUPPORTED: combinational process reading an array or real variable (hier: combinational process reading an array or real variable)
+t_class_param_typedef6	OK
+t_class_param_typedef9	OK
+t_class_param_typedef8	OK
+t_class_param_unused_default	OK
+t_class_param_upcast	OK
+t_class_scope_chain	OK
+t_class_scope_pkg_alias	OK
+t_class_short_circuit	OK
+t_class_split	OK
+t_class_static	OK
+t_class_static_default_arg	OK
+t_class_static_member	OK
+t_class_static_member_pkg	OK
+t_class_static_method	OK
+t_class_static_method_protect_ids	OK
+t_class_static_order	OK
+t_class_param_typedef_extends	OK
+t_class_ref_as_arg_cast	OK
+t_class_super_new3	OK
+t_class_task_dynarr_write	OK
+t_class_this_constructor	OK
+t_class_this_super	OK
+t_class_trigger_null	UNSUPPORTED: named event control (hier: named event control)
+t_class_type_dep_param	OK
+t_class_type_param_upcast	OK
+t_class_type_param_upcast_all	OK
+t_class_typedef	OK
+t_class_vparam	OK
+t_class_wide	OK
+t_clk_concat	OK
+t_clk_concat3	OK
+t_clk_concat4	OK
+t_clk_condflop	UNSUPPORTED: concatenation as an assignment target (hier: concatenation as an assignment target)
+t_clk_concat_vlt	OK
+t_class_super_new2	OK
+t_clk_dpulse	OK
+t_clk_dsp	OK
+t_clk_first	OK
+t_clk_gated_1	OK
+t_clk_gater	OK
+t_clk_gen	OK
+t_clk_latch	OK
+t_clk_latch_edgestyle	OK
+t_clk_latchgate	OK
+t_clk_powerdn	OK
+t_clk_vecgen1	OK
+t_clk_vecgen2	OK
+t_clk_vecgen3	OK
+t_clocked_release_combo	UNSUPPORTED: force/release (hier: force/release)
+t_clocker	OK
+t_clocking_concat	UNSUPPORTED: unsupported by the native generator: place Concat([Var(v3), Var(v4)]) in the static path (kernel: port variable `clk`) (hier: concatenation as an assignment target)
+t_clocking_ddr	UNSUPPORTED: preponed/observed/reactive/postponed process ($sampled, $past, clocking block) (hier: preponed/observed/reactive/postponed process ($sampled, $past, clocking block))
+t_clocking_empty_block	UNSUPPORTED: preponed/observed/reactive/postponed process ($sampled, $past, clocking block) (hier: preponed/observed/reactive/postponed process ($sampled, $past, clocking block))
+t_clocking_event_sense	UNSUPPORTED: preponed/observed/reactive/postponed process ($sampled, $past, clocking block) (hier: preponed/observed/reactive/postponed process ($sampled, $past, clocking block))
+t_clocking_out_on_change	UNSUPPORTED: preponed/observed/reactive/postponed process ($sampled, $past, clocking block) (hier: preponed/observed/reactive/postponed process ($sampled, $past, clocking block))
+t_clocking_sampled_unpacked	UNSUPPORTED: unsupported by the native generator: non-bit value in the static path (kernel: preponed/observed/reactive/postponed process ($sampled, $past, clocking block)) (hier: preponed/observed/reactive/postponed process ($sampled, $past, clocking block))
+t_clocking_sched_timing	UNSUPPORTED: preponed/observed/reactive/postponed process ($sampled, $past, clocking block) (hier: preponed/observed/reactive/postponed process ($sampled, $past, clocking block))
+t_clocking_sched	UNSUPPORTED: preponed/observed/reactive/postponed process ($sampled, $past, clocking block) (hier: preponed/observed/reactive/postponed process ($sampled, $past, clocking block))
+t_clocking_sched_timing_forkproc	UNSUPPORTED: preponed/observed/reactive/postponed process ($sampled, $past, clocking block) (hier: preponed/observed/reactive/postponed process ($sampled, $past, clocking block))
+t_clocking_skew_sampled	UNSUPPORTED: preponed/observed/reactive/postponed process ($sampled, $past, clocking block) (hier: preponed/observed/reactive/postponed process ($sampled, $past, clocking block))
+t_clocking_timing_off	UNSUPPORTED: preponed/observed/reactive/postponed process ($sampled, $past, clocking block) (hier: preponed/observed/reactive/postponed process ($sampled, $past, clocking block))
+t_comb_loop_through_unpacked_array	UNSUPPORTED: combinational process reading an array or real variable (hier: combinational process reading an array or real variable)
+t_concat_assign_wide	UNSUPPORTED: net `yn` (hier: concatenation as an assignment target)
+t_concat_casts	OK
+t_concat_impure	UNSUPPORTED: call target Pkg(pkg0, f0) (hier: concatenation as an assignment target)
+t_concat_large	OK
+t_concat_large_flag	OK
+t_concat_large_flag_zero	OK
+t_concat_opt	OK
+t_concat_sel	OK
+t_cond_unsized_bool	UNSUPPORTED: concatenation as an assignment target (hier: concatenation as an assignment target)
+t_config_multitop	UNSUPPORTED: more than one top
+t_config_top	OK
+t_const	OK
+t_const_cmp_impure	OK
+t_const_handle	OK
+t_const_hi	OK
+t_const_number_unsized	OK
+t_compiler_include_dpi	UNSUPPORTED: DPI argument 2 direction Ref (hier: DPI in a hierarchy)
+t_const_op_red_scope	OK
+t_compiler_include_dpi_split	UNSUPPORTED: DPI argument 2 direction Ref (hier: DPI in a hierarchy)
+t_const_sel_sel_extend	OK
+t_const_string_func	OK
+t_const_zero_impure	OK
+t_cover_assert	OK
+t_cover_const_compare	OK
+t_cover_expr_array_class	OK
+t_cover_expr_dyn_array_class	OK
+t_cover_expr_fork	UNSUPPORTED: fork (hier: fork)
+t_cover_expr_queue_class	OK
+t_cover_fsm_basic	OK
+t_cover_fsm_beginif	OK
+t_cover_fsm_empty_reset	OK
+t_cover_fsm_expand_auto	OK
+t_cover_fsm_expand_auto_expand	OK
+t_cover_fsm_expand_exceeded_bad	OK
+t_cover_fsm_expand_full	OK
+t_cover_fsm_expand_pragma	OK
+t_cover_fsm_flag_off	OK
+t_cover_fsm_multi_inst	OK
+t_cover_fsm_negative_extract	OK
+t_cover_fsm_plain_always_ignore_multi	OK
+t_cover_fsm_noreset	OK
+t_cover_fsm_policy_accept_multi	OK
+t_cover_fsm_plain_always_zerohit_multi	OK
+t_cover_fsm_reset	OK
+t_cover_fsm_sel	UNSUPPORTED: unsupported by the native generator: variable `va` is not a native field (kernel: port variable `clk`) (hier: combinational process reading an array or real variable)
+t_cover_fsm_sel_assign	OK
+t_cover_fsm_wide_sparse	OK
+t_cover_fsm_two_proc_multi	OK
+t_cover_line_wide_ternary	UNSUPPORTED: place Hier (hier: concatenation as an assignment target)
+t_cover_main	OK
+t_cover_per_instance_noinline	OK
+t_cover_per_instance_inline	OK
+t_cover_per_instance_user	OK
+t_cover_sequence_range	OK
+t_cover_sequence_sampled	UNSUPPORTED: preponed/observed/reactive/postponed process ($sampled, $past, clocking block) (hier: preponed/observed/reactive/postponed process ($sampled, $past, clocking block))
+t_cover_sva_notflat	OK
+t_cover_sva_trace	OK
+t_cover_toggle	UNSUPPORTED: non-bit net or port `check_real` (hier: non-bit net or port `check_real`)
+t_cover_toggle_min	OK
+t_cover_toggle_underscore	UNSUPPORTED: non-bit net or port `check_real` (hier: non-bit net or port `check_real`)
+t_cover_toggle_width	UNSUPPORTED: non-bit net or port `check_real` (hier: non-bit net or port `check_real`)
+t_cover_trace_always	UNSUPPORTED: $strobe/$monitor (hier: $strobe/$monitor)
+t_cpure	OK
+t_cuse_struct_pkg	UNSUPPORTED: unsupported by the native generator: variable `hwif_in` is not a native field (kernel: port variable `clk`) (hier: combinational process reading an array or real variable)
+t_debug_gate	OK
+t_debug_trace	OK
+t_define_override_empty	OK
+t_define_override_output	OK
+t_defparam_hier	OK
+t_delay	UNSUPPORTED: combinational process reading an array or real variable (hier: combinational process reading an array or real variable)
+t_delay_compare	OK
+t_delay_incr	OK
+t_delay_incr_timing	OK
+t_delay_timing	UNSUPPORTED: combinational process reading an array or real variable (hier: combinational process reading an array or real variable)
+t_delay_var	UNSUPPORTED: net `d_const` (hier: combinational process reading an array or real variable)
+t_detectarray_1	OK
+t_detectarray_2	OK
+t_detectarray_3	UNSUPPORTED: unsupported by the native generator: variable `b` is not a native field (kernel: port variable `clk`) (hier: combinational process reading an array or real variable)
+t_dfg_3679	OK
+t_dfg_3676	OK
+t_dfg_3726	OK
+t_dfg_3817	OK
+t_dfg_3872	OK
+t_dfg_4943	OK
+t_dfg_astrefs	OK
+t_dfg_bin_to_one_hot	OK
+t_dfg_break_cycles_deep	OK
+t_dfg_circular	OK
+t_dfg_circular_merged_scc	UNSUPPORTED: concatenation as an assignment target (hier: concatenation as an assignment target)
+t_dfg_constpool_unused	OK
+t_dfg_dump_patterns	OK
+t_dfg_inline_forced	UNSUPPORTED: force/release (hier: force/release)
+t_dfg_multidriver_non_dfg	OK
+t_dfg_oob_array_access	UNSUPPORTED: unsupported by the native generator: variable `mem_reg` is not a native field (kernel: port variable `clk`) (hier: combinational process reading an array or real variable)
+t_dfg_oob_sel_rvalue	OK
+t_dfg_push_sel	OK
+t_dfg_regularize_circular	UNSUPPORTED: concatenation as an assignment target (hier: concatenation as an assignment target)
+t_dfg_push_sel_off	OK
+t_dfg_regularize_clk	OK
+t_dfg_result_var_ext_write	UNSUPPORTED: net `forcedVar` (hier: force/release)
+t_dfg_temp_sharing	OK
+t_disable	UNSUPPORTED: disable scope (hier: disable scope)
+t_disable_begin_instances	UNSUPPORTED: disable scope (hier: disable scope)
+t_disable_begin_self_fork	UNSUPPORTED: disable scope (hier: disable scope)
+t_disable_empty_outside	UNSUPPORTED: disable scope (hier: disable scope)
+t_disable_fork1	UNSUPPORTED: fork (hier: fork)
+t_disable_fork2	UNSUPPORTED: fork (hier: fork)
+t_disable_fork3	UNSUPPORTED: fork (hier: fork)
+t_disable_fork_deep	UNSUPPORTED: fork (hier: fork)
+t_disable_fork_in_task	UNSUPPORTED: fork (hier: fork)
+t_disable_fork_instances	UNSUPPORTED: fork (hier: fork)
+t_disable_fork_nested	UNSUPPORTED: task `clk_cycle` that suspends (hier: task `clk_cycle` that suspends)
+t_disable_fork_noop	UNSUPPORTED: fork (hier: fork)
+t_disable_fork_reentrant	UNSUPPORTED: fork (hier: fork)
+t_disable_genfor2	OK
+t_disable_outside2	UNSUPPORTED: disable scope (hier: disable scope)
+t_disable_outside	UNSUPPORTED: disable scope (hier: disable scope)
+t_disable_outside4	UNSUPPORTED: fork (hier: fork)
+t_cuse_forward	OK
+t_disable_task_arg	OK
+t_disable_task_instances	UNSUPPORTED: fork (hier: fork)
+t_disable_task_simple	UNSUPPORTED: class object in a single-instance design (hier: task `disable_outside_fork` that suspends)
+t_display_class	UNSUPPORTED: call target Static(cls4, f1) (hier: system task SFormatF { fmt: ": %0d" })
+t_display_concat	OK
+t_display_concat2	OK
+t_display_format_wide_decimal	OK
+t_display_impure	OK
+t_display_l	OK
+t_display_merge	OK
+t_display_mcd	UNSUPPORTED: system task Fflush (hier: system task Fflush)
+t_display_p_elab	UNSUPPORTED: parameter value Aggregate([Bits(ConstBits { width: 32, signed: true, value: [5], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [6], unknown: [0] })]) for Dyn (hier: parameter value Aggregate([Bits(ConstBits { width: 32, signed: true, value: [5], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [6], unknown: [0] })]) for Dyn)
+t_display_pattern_expr	UNSUPPORTED: class object in a single-instance design (hier: system task SFormatF { fmt: "'{value:'h%0h, nested:'{value:'h%0h}}" })
+t_display_qqq	UNSUPPORTED: op Str(Ne, [%3, %4]) (hier: op Str(Ne, [%3, %4]))
+t_display_real	OK
+t_display_realtime	OK
+t_display_real_noopt	OK
+t_display_recurse	OK
+t_display_signed_noopt	OK
+t_display_signed	OK
+t_display_string	OK
+t_display_string_noopt	OK
+t_display_wide	OK
+t_do_while	OK
+t_do_while_jumps	OK
+t_dos	OK
+t_dpi_binary	OK
+t_dpi_class_param	UNSUPPORTED: class object in a single-instance design (hier: DPI in a hierarchy)
+t_dpi_context	UNSUPPORTED: DPI in a hierarchy (hier: DPI in a hierarchy)
+t_dpi_context_noopt	UNSUPPORTED: DPI in a hierarchy (hier: DPI in a hierarchy)
+t_dpi_export_scope_bad	UNSUPPORTED: DPI in a hierarchy (hier: DPI in a hierarchy)
+t_dpi_export_unpack	UNSUPPORTED: call target Pkg(pkg0, f1) (hier: DPI in a hierarchy)
+t_dpi_export_scope_flat	UNSUPPORTED: DPI in a hierarchy (hier: DPI in a hierarchy)
+t_dpi_if_cond	OK
+t_dpi_imp_gen	OK
+t_dpi_inline_new	UNSUPPORTED: class object in a single-instance design (hier: DPI in a hierarchy)
+t_dpi_lib	OK
+t_dpi_qw	UNSUPPORTED: DPI in a hierarchy (hier: DPI in a hierarchy)
+t_dpi_shortcircuit	OK
+t_dpi_shortcircuit2	OK
+t_dump_dfg	OK
+t_dyn_assoc_anon	OK
+t_dynarray	UNSUPPORTED: unsupported by the native generator: non-bit value in the static path (kernel: port variable `clk`) (hier: system task SFormatF { fmt: "%p" })
+t_dynarray_cast_write	OK
+t_dynarray_concat	UNSUPPORTED: system task SFormatF { fmt: "%p" } (hier: system task SFormatF { fmt: "%p" })
+t_dynarray_init	OK
+t_dynarray_param	UNSUPPORTED: parameter value Aggregate([Bits(ConstBits { width: 32, signed: true, value: [1], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [2], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [3], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [4], unknown: [0] })]) for Dyn (hier: parameter value Aggregate([Bits(ConstBits { width: 32, signed: true, value: [1], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [2], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [3], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [4], unknown: [0] })]) for Dyn)
+t_dynarray_select	OK
+t_dynarray_unpacked	OK
+t_enum_base	OK
+t_enum_func	OK
+t_enum_int	OK
+t_enum_param_class	OK
+t_enum_param_class2	OK
+t_enum_param_xref	OK
+t_enum_signed_wrap	OK
+t_enum_type	OK
+t_enum_value_assign	OK
+t_event	UNSUPPORTED: named event control (hier: named event control)
+t_event_array_fire	UNSUPPORTED: task `run_traffic_per_port` that suspends (hier: task `run_traffic_per_port` that suspends)
+t_event_control_assign	UNSUPPORTED: class object in a single-instance design (hier: task `wait_for_event` that suspends)
+t_event_control_double_excessive	UNSUPPORTED: fork (hier: fork)
+t_clang_constructor_limit	UNSUPPORTED: system task SFormatF { fmt: "%0d" } (hier: system task SFormatF { fmt: "%0d" })
+t_event_control_double_lost	UNSUPPORTED: task `do_the_job` that suspends (hier: task `do_the_job` that suspends)
+t_event_control_prev_name_collision	OK
+t_event_control_scope_var	OK
+t_event_control_timing	OK
+t_event_control_star_never	OK
+t_event_dynamic_wait	UNSUPPORTED: class object in a single-instance design (hier: fork)
+t_event_nba_timing	UNSUPPORTED: named event control (hier: named event control)
+t_expr_shortcircuit	UNSUPPORTED: unsupported by the native generator: op SysCall(SFormatF { fmt: "%0d is not odd" }, [Val(%0)]) in the static path (kernel: port variable `clk`) (hier: system task SFormatF { fmt: "%0d is not odd" })
+t_exprstmt_on_lhs_of_nba	UNSUPPORTED: unsupported by the native generator: variable `FIFOContent` is not a native field (kernel: port variable `clk`) (hier: combinational process reading an array or real variable)
+t_ext_param_func	OK
+t_extract_static_const	OK
+t_extract_static_const_multimodule	OK
+t_final	OK
+t_final_assert	OK
+t_finish_stops_nonfinal	UNSUPPORTED: fork (hier: fork)
+t_finish_stops_nonfinal2	UNSUPPORTED: named event control (hier: named event control)
+t_flag_binary	OK
+t_flag_build	OK
+t_flag_binary_parallel	OK
+t_flag_build_jobs_and_j	OK
+t_flag_comp_limit_parens	UNSUPPORTED: port variable `r` (hier: non-bit net or port `r`)
+t_flag_compiler_clang	UNSUPPORTED: concatenation as an assignment target (hier: concatenation as an assignment target)
+t_flag_compiler_gcc	UNSUPPORTED: concatenation as an assignment target (hier: concatenation as an assignment target)
+t_flag_compiler_msvc	UNSUPPORTED: concatenation as an assignment target (hier: concatenation as an assignment target)
+t_flag_csplit_pch	OK
+t_flag_decoration_no	OK
+t_flag_decoration	OK
+t_flag_decorations_node	OK
+t_flag_define	OK
+t_flag_expand_limit	OK
+t_flag_f	OK
+t_flag_i_empty	OK
+t_flag_language	OK
+t_flag_language_default	OK
+t_flag_lib	OK
+t_flag_main_vpi	OK
+t_flag_main_vpi_badentry	OK
+t_flag_main_vpi_badlib	OK
+t_flag_main_vpi_multi	OK
+t_flag_main_vpi_bootstrap	OK
+t_flag_main_vpi_noarray	OK
+t_flag_main_vpi_nowarn	OK
+t_flag_make_gmake	OK
+t_flag_mmd	OK
+t_flag_names	UNSUPPORTED: op Str(Ne, [%3, %5]) (hier: op Str(Ne, [%3, %5]))
+t_flag_output_groups	UNSUPPORTED: class object in a single-instance design (hier: virtual call on a non-class value)
+t_flag_parameter_hier	OK
+t_flag_parameter_pkg	OK
+t_flag_prefix	OK
+t_flag_quiet_build	OK
+t_flag_quiet_stats	OK
+t_flag_quiet_stats3	OK
+t_flag_quiet_stats2	OK
+t_flag_runtime_debug	OK
+t_flag_sched_zero_delay_off_run_bad	OK
+t_flag_sched_zero_delay_on	OK
+t_flag_skipidentical	OK
+t_flag_stats	OK
+t_flag_timescale	OK
+t_flag_timescale_override	OK
+t_flag_timescale_override2	OK
+t_flag_topmodule	OK
+t_flag_topmodule_inline	OK
+t_flag_verilate	OK
+t_flag_xinitial_0	OK
+t_flag_xinitial_unique	OK
+t_for_assign	OK
+t_for_break	OK
+t_for_comma	OK
+t_for_disable_dot	OK
+t_for_funcbound	OK
+t_for_count	OK
+t_flag_ldflags	OK
+t_for_loop	OK
+t_for_init_bug	OK
+t_for_local	OK
+t_force_assign	UNSUPPORTED: procedural deassign (hier: procedural deassign)
+t_force_chained	UNSUPPORTED: net `b` (hier: force/release)
+t_force_cond	UNSUPPORTED: force/release (hier: force/release)
+t_force_forceable_rhs_ref	UNSUPPORTED: force/release (hier: force/release)
+t_force_func	UNSUPPORTED: call target Pkg(pkg0, f0) (hier: force/release)
+t_force_immediate_release	UNSUPPORTED: force/release (hier: force/release)
+t_force_initial	UNSUPPORTED: force/release (hier: force/release)
+t_force_multi	UNSUPPORTED: force/release (hier: force/release)
+t_force_port_inline	UNSUPPORTED: force/release (hier: force/release)
+t_force_release	UNSUPPORTED: net `e` (hier: $strobe/$monitor)
+t_force_release_var	UNSUPPORTED: force/release (hier: force/release)
+t_force_release_var_reverse	UNSUPPORTED: force/release (hier: force/release)
+t_force_rhs_ref	UNSUPPORTED: net `b` (hier: force/release)
+t_force_release_var_trace	UNSUPPORTED: force/release (hier: force/release)
+t_force_rhs_ref_multi_lhs	UNSUPPORTED: force/release (hier: force/release)
+t_force_rhs_ref_multiple	UNSUPPORTED: force/release (hier: force/release)
+t_force_scope_assign	OK
+t_force_struct_trace	OK
+t_force_subnet	UNSUPPORTED: force/release (hier: force/release)
+t_force_subvar	UNSUPPORTED: force/release (hier: force/release)
+t_force_unpacked_index	UNSUPPORTED: force/release (hier: force/release)
+t_forceable_array_cycle	UNSUPPORTED: non-bit net or port `single_copy` (hier: non-bit net or port `single_copy`)
+t_forceable_assigncont	OK
+t_forceable_public_flat	OK
+t_foreach_class	OK
+t_foreach_iface	UNSUPPORTED: non-bit net or port `regs` (hier: non-bit net or port `regs`)
+t_foreach_nested	OK
+t_foreach_sideeff_uvm	OK
+t_fork_cfunc_finish	UNSUPPORTED: fork (hier: DPI in a hierarchy)
+t_fork_delay_finish	UNSUPPORTED: fork (hier: fork)
+t_fork_delay	UNSUPPORTED: fork (hier: fork)
+t_fork_dynscope	UNSUPPORTED: class object in a single-instance design (hier: task `do_something` that suspends)
+t_fork_dynscope_interface	UNSUPPORTED: task `tsk` that suspends (hier: task `tsk` that suspends)
+t_fork_dynscope_out	UNSUPPORTED: task `t1` that suspends (hier: task `t1` that suspends)
+t_fork_dynscope_concurrent	UNSUPPORTED: call target Method(%0, cls0, f1) (hier: task `launch` that suspends)
+t_force_readwrite	OK
+t_fork_finish	UNSUPPORTED: fork (hier: fork)
+t_fork_join_none_any_nested	UNSUPPORTED: class object in a single-instance design (hier: task `do_something` that suspends)
+t_fork_join_none_inactive	UNSUPPORTED: fork (hier: fork)
+t_fork_join_none_stmt	UNSUPPORTED: fork (hier: fork)
+t_fork_join_none_wait_ev	UNSUPPORTED: fork (hier: fork)
+t_fork_join_none_waiters	UNSUPPORTED: class object in a single-instance design (hier: fork)
+t_fork_jumpblock	UNSUPPORTED: call target Method(%0, cls0, f1) (hier: task `foo` that suspends)
+t_fork_label_timing	UNSUPPORTED: fork (hier: fork)
+t_fork_label	UNSUPPORTED: fork (hier: fork)
+t_fork_output_arg	UNSUPPORTED: call target Pkg(pkg0, f0) (hier: task `test` that suspends)
+t_fork_port	UNSUPPORTED: fork (hier: fork)
+t_fork_repeat	UNSUPPORTED: fork (hier: fork)
+t_fork_split	UNSUPPORTED: fork (hier: fork)
+t_fork_repeat_reset	OK
+t_fork_timing	UNSUPPORTED: fork (hier: fork)
+t_fork_write_after_timing	UNSUPPORTED: task `t1` that suspends (hier: task `t1` that suspends)
+t_fourstate_assign	OK
+t_fourstate_no_fourstate	OK
+t_fsm_duplicate	OK
+t_func_automatic_clear	OK
+t_fork_join_none_capture	UNSUPPORTED: class object in a single-instance design (hier: event control on a non-bit variable, array element or local)
+t_fork_join_none_nested_triggered	UNSUPPORTED: class object in a single-instance design (hier: fork)
+t_func_call_order	OK
+t_func_call_super_arg	UNSUPPORTED: class object in a single-instance design (hier: op Str(Eq, [%2, %3]))
+t_func_check	OK
+t_func_cond	OK
+t_func_const	OK
+t_func_crc	OK
+t_func_default_warn	OK
+t_func_defaults	OK
+t_func_dotted_inl0	OK
+t_func_dotted_inl0_vlt	OK
+t_func_dotted_inl1	OK
+t_func_dotted_inl1_vlt	OK
+t_func_dotted_inl2	OK
+t_func_dotted_inl2_vlt	OK
+t_func_endian	OK
+t_func_first	OK
+t_func_flip	OK
+t_func_gen	OK
+t_func_gen_xref	OK
+t_func_grey	OK
+t_func_inconly	OK
+t_func_inline_combine	OK
+t_func_inout_bit_sel	OK
+t_func_io_order	OK
+t_func	OK
+t_func_lib	OK
+t_func_lib_sub	UNSUPPORTED: combinational process reading an array or real variable (hier: combinational process reading an array or real variable)
+t_func_lib_sub_timing	UNSUPPORTED: combinational process reading an array or real variable (hier: combinational process reading an array or real variable)
+t_func_link	OK
+t_func_many_return	OK
+t_func_complex	OK
+t_func_mlog2	OK
+t_func_complex_noinl	OK
+t_func_named	OK
+t_func_noinl	OK
+t_func_numones	OK
+t_func_outfirst	OK
+t_func_outp	OK
+t_func_paramed	OK
+t_func_plog	OK
+t_func_purification	OK
+t_func_range	OK
+t_func_real_abs	OK
+t_func_real_exprstmt	OK
+t_func_recurse	OK
+t_func_real_param	OK
+t_func_recurse2	OK
+t_func_recurse_param	OK
+t_func_redef	OK
+t_func_ref	OK
+t_func_ref_arg	OK
+t_func_ref_arg_default	UNSUPPORTED: fork (hier: fork)
+t_func_ref_arg_default_noinl	UNSUPPORTED: fork (hier: fork)
+t_func_ref_noparen	OK
+t_func_ref_noinline	OK
+t_func_return	OK
+t_func_regfirst	OK
+t_func_sel	OK
+t_func_sum	OK
+t_func_twocall	OK
+t_func_twocall_noexpand	OK
+t_func_types	OK
+t_func_under2	OK
+t_func_v	OK
+t_func_unit_recursive	OK
+t_func_unit	UNSUPPORTED: port variable `to` (hier: non-bit net or port `to`)
+t_func_v_noinl	OK
+t_func_void	OK
+t_func_while	OK
+t_func_wide	OK
+t_func_while2	UNSUPPORTED: op Str(Concat, [%7, %8]) (hier: op Str(Concat, [%7, %8]))
+t_function_generate	OK
+t_function_generate_case	OK
+t_gate_array	OK
+t_gate_dedupe_func	OK
+t_gate_elim	OK
+t_gate_delref	OK
+t_gate_elim_cycle	OK
+t_gate_fdup	OK
+t_gate_implicit	OK
+t_gate_loop	OK
+t_gate_opt	OK
+t_gate_ormux	OK
+t_gate_strength	UNSUPPORTED: unsupported by the native generator: four-state value in the static path (kernel: port variable `clk`) (hier: drive strengths)
+t_gen_alw	UNSUPPORTED: non-bit net or port `a` (hier: non-bit net or port `a`)
+t_gen_assign	OK
+t_gen_cond_bitrange	OK
+t_gen_cond_const	OK
+t_gen_defparam	OK
+t_gen_div0	OK
+t_gen_for	OK
+t_gen_for0	OK
+t_gen_for_interface	OK
+t_gen_for_overlap	OK
+t_gen_for_shuffle	OK
+t_gen_forif	OK
+t_gen_if	OK
+t_gen_ifelse	OK
+t_gen_inc	OK
+t_gen_index	OK
+t_gen_intdot	OK
+t_gen_intdot2	OK
+t_gen_local	OK
+t_gen_lsb	OK
+t_gen_mislevel	OK
+t_gen_missing	OK
+t_func_uninit	OK
+t_func_wide_out	UNSUPPORTED: call target Static(cls0, f1) (hier: DPI in a hierarchy)
+t_gen_self_return	OK
+t_genfor_hier	OK
+t_genfor_signed	OK
+t_hier_block_int	OK
+t_hier_block_libdir_pkg	OK
+t_hier_block_libmod	UNSUPPORTED: op Str(Ne, [%2, %3]) (hier: op Str(Ne, [%2, %3]))
+t_hier_block_longname	OK
+t_hier_block_param_name	UNSUPPORTED: op Str(Ne, [%1, %2]) (hier: op Str(Ne, [%1, %2]))
+t_hier_block_signed_logic	OK
+t_gen_for1	OK
+t_hier_parm_under	OK
+t_hier_task	OK
+t_hierarchy_identifier	OK
+t_if_deep	OK
+t_if_swap	UNSUPPORTED: unsupported by the native generator: system task Feof in a native process (kernel: port variable `clk`) (hier: system task Feof)
+t_iface_array_multidim	OK
+t_iface_array_multidim_3d	OK
+t_iface_array_multidim_3d_port	OK
+t_iface_array_multidim_hier	OK
+t_iface_array_multidim_modport	OK
+t_iface_array_multidim_multi_inst	OK
+t_iface_array_multidim_nested	OK
+t_iface_array_multidim_nested_port	OK
+t_iface_array_multidim_port	OK
+t_iface_array_multidim_xref	OK
+t_iface_array_multidim_ranges	OK
+t_iface_array_multidim_port_write	OK
+t_iface_param_class_type	OK
+t_iface_param_class_type_noinl	OK
+t_iface_param_class_typedef	OK
+t_iface_typedef_capture_uaf	OK
+t_implements_not_nested	UNSUPPORTED: class object in a single-instance design (hier: virtual call on a non-class value)
+t_impure_cond_empty_if	OK
+t_incr_void	OK
+t_initarray_nonarray	OK
+t_init_concat	OK
+t_initial_assign_sformatf	OK
+t_initial_assign_sformatf_debug	OK
+t_initial_dlyass	OK
+t_initial_delay_assign	OK
+t_initial_dlyass2	OK
+t_initial_edge	OK
+t_initial_edge_bad	OK
+t_initialstatic_circ	OK
+t_inline_cfuncs_extend	OK
+t_inline_struct_two_parents	OK
+t_inline_task_name	OK
+t_inside	OK
+t_inside2	OK
+t_inout_pin_resizing	OK
+t_inside_extend	OK
+t_inside_impure_unsized	OK
+t_inside_nonint	OK
+t_inside_wild	OK
+t_inst_array_inl1	OK
+t_inst_array_inl0	OK
+t_inst_array_partial	OK
+t_inst_array_slice	UNSUPPORTED: parameter value Aggregate([Bits(ConstBits { width: 32, signed: false, value: [1], unknown: [0] }), Bits(ConstBits { width: 32, signed: false, value: [2], unknown: [0] }), Bits(ConstBits { width: 32, signed: false, value: [3], unknown: [0] }), Bits(ConstBits { width: 32, signed: false, value: [4], unknown: [0] }), Bits(ConstBits { width: 32, signed: false, value: [5], unknown: [0] })]) for Dyn (hier: parameter value Aggregate([Bits(ConstBits { width: 32, signed: false, value: [1], unknown: [0] }), Bits(ConstBits { width: 32, signed: false, value: [2], unknown: [0] }), Bits(ConstBits { width: 32, signed: false, value: [3], unknown: [0] }), Bits(ConstBits { width: 32, signed: false, value: [4], unknown: [0] }), Bits(ConstBits { width: 32, signed: false, value: [5], unknown: [0] })]) for Dyn)
+t_inst_comma_inl1	OK
+t_inst_comma_inl0	OK
+t_inst_dearray_slice	OK
+t_inst_darray	OK
+t_inst_dff	OK
+t_inst_dtree_inla	OK
+t_inst_dtree_inlac	OK
+t_inst_dtree_inlab	OK
+t_inst_dtree_inlad	OK
+t_inst_dtree_inlb	OK
+t_inst_dtree_inlbc	OK
+t_inst_dtree_inlbd	OK
+t_inst_dtree_inlcd	OK
+t_inst_dtree_inlc	OK
+t_inst_first	UNSUPPORTED: concatenation as an assignment target (hier: concatenation as an assignment target)
+t_inst_dtree_inld	OK
+t_inst_implicit	OK
+t_inst_mism	OK
+t_inst_mnpipe	UNSUPPORTED: concatenation as an assignment target (hier: concatenation as an assignment target)
+t_inst_name_long	OK
+t_inst_nansi	OK
+t_inst_nansi_param	OK
+t_inst_notunsized	OK
+t_inst_prepost	OK
+t_inst_signed1	OK
+t_inst_signed	OK
+t_inst_array_connect	UNSUPPORTED: non-bit net or port `cval1` (hier: non-bit net or port `cval1`)
+t_inst_array_struct	UNSUPPORTED: combinational process reading an array or real variable (hier: combinational process reading an array or real variable)
+t_inst_slice_part_select	OK
+t_inst_sv	OK
+t_inst_tree_inl0_pub0	OK
+t_inst_tree_inl0_pub1	OK
+t_inst_tree_inl1_pub0	OK
+t_inst_v2k	OK
+t_inst_tree_inl1_pub1	OK
+t_inst_wideconst	OK
+t_interface	OK
+t_interface1_modport_nansi	OK
+t_interface1_modport	OK
+t_interface1_modport_noinl	OK
+t_interface1	OK
+t_interface1_modport_trace	OK
+t_interface1_noinl	OK
+t_interface2	OK
+t_interface2_noinl	OK
+t_interface_and_struct_pattern	OK
+t_interface_ar2a	OK
+t_interface_ar2b	OK
+t_interface_array	OK
+t_interface_array2_noinl	OK
+t_interface_array2	OK
+t_interface_array2_coverage	OK
+t_interface_array3	OK
+t_interface_array4	OK
+t_interface_array_modport	OK
+t_interface_array_nocolon	OK
+t_interface_array_noinl	OK
+t_interface_array_parameter_access	OK
+t_interface_array_parameter_aggregate	OK
+t_interface_bind_public	UNSUPPORTED: combinational process reading an array or real variable (hier: combinational process reading an array or real variable)
+t_interface_derived_type	OK
+t_interface_down	OK
+t_interface_down_inla	OK
+t_interface_down_inlab	OK
+t_interface_down_inlac	OK
+t_interface_down_inlad	OK
+t_interface_down_inlb	OK
+t_interface_down_inlbd	OK
+t_interface_down_inlbc	OK
+t_interface_down_inlc	OK
+t_interface_down_inlcd	OK
+t_interface_down_inld	OK
+t_interface_down_noinl	OK
+t_interface_dups	OK
+t_interface_find	OK
+t_interface_gen	OK
+t_interface_gen10	OK
+t_interface_gen10_noinl	OK
+t_interface_gen11	OK
+t_interface_gen11_noinl	OK
+t_interface_gen12	OK
+t_interface_gen12_noinl	OK
+t_interface_gen13	OK
+t_interface_gen14	OK
+t_interface_gen2_collision	OK
+t_interface_gen2	OK
+t_interface_gen2_noinl	OK
+t_interface_gen3_collision	OK
+t_interface_gen3	OK
+t_interface_gen3_noinl	OK
+t_interface_gen4	OK
+t_interface_gen4_noinl	OK
+t_interface_gen5	OK
+t_interface_gen5_noinl	OK
+t_interface_gen6_noinl	OK
+t_interface_gen6	OK
+t_interface_gen7	OK
+t_interface_gen7_noinl	OK
+t_interface_gen8_noinl	OK
+t_interface_gen8	OK
+t_interface_gen9	OK
+t_interface_gen9_noinl	OK
+t_interface_gen_noinl	OK
+t_interface_generic	OK
+t_interface_generic_array2	OK
+t_interface_generic_array	OK
+t_interface_generic_function	OK
+t_interface_generic_iface_forward_concrete	OK
+t_interface_generic_iface_forward	OK
+t_interface_generic_iface_forward_param	OK
+t_interface_generic_iface_param	OK
+t_interface_generic_iface_param_cell_ref	OK
+t_interface_generic_iface_param_dotchain	UNSUPPORTED: parameter value Aggregate([Bits(ConstBits { width: 32, signed: true, value: [13], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [14], unknown: [0] })]) for Dyn (hier: parameter value Aggregate([Bits(ConstBits { width: 32, signed: true, value: [13], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [14], unknown: [0] })]) for Dyn)
+t_interface_generic_iface_param_modgenblock	OK
+t_interface_generic_iface_param_ref	OK
+t_interface_generic_mod_param	OK
+t_interface_generic_modport	OK
+t_interface_generic_modport2	OK
+t_interface_generic_modport_function	OK
+t_interface_generic_modport_function2	OK
+t_interface_generic_modport_param	OK
+t_interface_generic_modport_task	OK
+t_interface_generic_modport_task2	OK
+t_interface_generic_normal	OK
+t_interface_generic_positional	OK
+t_interface_generic_task	OK
+t_interface_generic_submod_param	OK
+t_interface_generic_task2	OK
+t_interface_hierparam_bits	OK
+t_interface_hidden	OK
+t_interface_import_param	OK
+t_interface_inl	OK
+t_interface_input_port_assign	OK
+t_interface_input_port_assign_noinl	OK
+t_interface_localparam	OK
+t_interface_modport	OK
+t_interface_modport_coverage	OK
+t_interface_modport_expr	OK
+t_interface_modport_hier	OK
+t_interface_modport_expr_noinl	OK
+t_interface_modport_expr_partsel	OK
+t_interface_modport_hier_noinl	OK
+t_interface_modport_import	OK
+t_interface_modport_import_noinl	OK
+t_interface_modport_inl	OK
+t_interface_modport_param	OK
+t_interface_modport_noinl	OK
+t_interface_mp_func	OK
+t_interface_mp_func_noinl	OK
+t_interface_nansi	OK
+t_interface_nest_noinl	OK
+t_interface_nest	OK
+t_interface_nested_port	OK
+t_interface_nested_port_noinl	OK
+t_interface_nested_port_type	OK
+t_interface_nested_port_type_noinl	OK
+t_interface_noinl	OK
+t_interface_notpublic	OK
+t_interface_param2	OK
+t_interface_param_class_bits	OK
+t_interface_param_dependency	OK
+t_interface_param_nested_class	OK
+t_interface_param_local_access	OK
+t_interface_parameter_access	OK
+t_interface_tristate_hier	OK
+t_interface_twod	OK
+t_interface_twod_noinl	OK
+t_interface_type_ref_internal	OK
+t_interface_typedef	OK
+t_interface_typedef2	OK
+t_interface_typedef3	OK
+t_interface_update	OK
+t_interface_virtual_cond	OK
+t_interface_virtual_controlflow	OK
+t_interface_virtual_do_while	OK
+t_interface_virtual_func_module_call	OK
+t_interface_virtual_for	OK
+t_interface_virtual_func_static_direct	OK
+t_interface_virtual_if	OK
+t_interface_virtual_nocell	OK
+t_interface_virtual_opt	OK
+t_interface_virtual_sched_ico	OK
+t_interface_virtual_sched_act	OK
+t_interface_virtual_sched_nba	OK
+t_interface_virtual_timing	UNSUPPORTED: task `assign_to_vif2` that suspends (hier: task `assign_to_vif2` that suspends)
+t_interface_virtual_unused	OK
+t_interface_virtual_unnamed	UNSUPPORTED: system task SFormatF { fmt: "%p" } (hier: system task SFormatF { fmt: "%p" })
+t_interface_virtual_unused3	OK
+t_interface_virtual_while	OK
+t_langext_1	OK
+t_langext_1d	OK
+t_langext_3	OK
+t_interface_modport_import_export_list	OK
+t_link_default_type_param	OK
+t_lint_didnotconverge_bad	OK
+t_lint_didnotconverge_nodbg_bad	OK
+t_lint_implicit	UNSUPPORTED: unsupported by the native generator: place Concat([Var(v5), Var(v6)]) in the static path (kernel: port variable `a`) (hier: concatenation as an assignment target)
+t_lint_implicit_port	OK
+t_lint_infinite	UNSUPPORTED: class object in a single-instance design (hier: fork)
+t_lint_inherit	OK
+t_lint_paramnodefault	OK
+t_lint_width_cast	OK
+t_lint_widthdigits	OK
+t_lint_wireloop	OK
+t_lparam_assign_iface_array_typedef	OK
+t_lparam_assign_iface_array_typedef2	OK
+t_lparam_assign_iface_const	OK
+t_lint_noreturn	OK
+t_lint_noreturn_param	OK
+t_lparam_assign_iface_typedef_nested	OK
+t_lparam_assign_iface_typedef_nested_mod1	OK
+t_lparam_assign_iface_typedef_nested_mod2	OK
+t_lparam_assign_iface_typedef_nested_mpkg1	OK
+t_lparam_assign_iface_typedef_nested_mpkg2	OK
+t_lparam_assign_iface_typedef_nested_mpkg3	OK
+t_lparam_assign_iface_typedef_nested_mpkg4	OK
+t_lparam_assign_iface_typedef_nested_mpkg5	OK
+t_lparam_assign_iface_typedef_nested_pkg3	OK
+t_lparam_dep_iface1	OK
+t_lparam_dep_iface0	OK
+t_lparam_dep_iface13	OK
+t_lparam_dep_iface3	OK
+t_lparam_pkg_assign	OK
+t_lparam_pkg_assign2	OK
+t_lparam_pkg_assign5	OK
+t_lparam_pkg_assign3	OK
+t_lparam_pkg_assign4	OK
+t_mailbox	UNSUPPORTED: class object in a single-instance design (hier: event control on a non-bit variable, array element or local)
+t_mailbox_array	OK
+t_mailbox_std	UNSUPPORTED: class object in a single-instance design (hier: event control on a non-bit variable, array element or local)
+t_mailbox_concurrent	UNSUPPORTED: class object in a single-instance design (hier: fork)
+t_math_arith	UNSUPPORTED: unsupported by the native generator: place Concat([Var(v12), Var(v13)]) in the static path (kernel: port variable `clk`) (hier: concatenation as an assignment target)
+t_math_clog2	OK
+t_math_cmp	OK
+t_math_concat	OK
+t_math_concat0	OK
+t_math_concat64	OK
+t_math_cond_clean	OK
+t_math_cond_huge	OK
+t_math_cond_short_circuit	OK
+t_math_cond_huge_noexpand	OK
+t_math_const	OK
+t_math_cv_bitop	UNSUPPORTED: concatenation as an assignment target (hier: concatenation as an assignment target)
+t_math_cv_concat	OK
+t_math_cv_format	UNSUPPORTED: system task SFormatF { fmt: "out0=%0d" } (hier: system task SFormatF { fmt: "out0=%0d" })
+t_math_div	OK
+t_math_div0	OK
+t_math_div_noexpand	OK
+t_math_divw	OK
+t_math_eq	OK
+t_math_eq_noexpand	OK
+t_math_equal	OK
+t_math_imm	OK
+t_math_insert_bound	OK
+t_math_insert_bound_unaligned	UNSUPPORTED: unsupported by the native generator: value of width 444 in the static path (kernel: port variable `clk`) (hier: place argument of a system task)
+t_math_mul	OK
+t_math_pick	OK
+t_math_pow2	OK
+t_math_pow	OK
+t_math_pow3	OK
+t_math_pow4	OK
+t_math_pow5	OK
+t_math_pow6	OK
+t_math_precedence	OK
+t_math_real_private	OK
+t_math_real_public	OK
+t_mailbox_struct_param	UNSUPPORTED: class object in a single-instance design (hier: event control on a non-bit variable, array element or local)
+t_math_real_random	OK
+t_mailbox_unbounded	UNSUPPORTED: class object in a single-instance design (hier: fork)
+t_math_real_round	OK
+t_math_red	OK
+t_math_red_noexpand	OK
+t_math_repl	OK
+t_math_reverse	OK
+t_math_shift	OK
+t_math_shift_huge	OK
+t_math_shift_extend	OK
+t_math_shift_noexpand	OK
+t_math_shift_rep	OK
+t_math_shift_sel	OK
+t_math_shiftls	OK
+t_math_shiftrs	OK
+t_math_shift_side	OK
+t_math_shiftrs2	OK
+t_math_shortcircuit_assocsel	UNSUPPORTED: $finish ends an initialiser (hier: $finish ends an initialiser)
+t_math_shortcircuit_dynsel	UNSUPPORTED: $finish ends an initialiser (hier: $finish ends an initialiser)
+t_math_sign_extend	OK
+t_math_signed2	OK
+t_math_signed	OK
+t_math_signed3	OK
+t_math_signed3_noopt	OK
+t_math_signed6	OK
+t_math_signed7	OK
+t_math_signed_calc	OK
+t_math_strwidth	OK
+t_math_signed_noexpand	OK
+t_math_signed_wire	OK
+t_math_svl2	OK
+t_math_tri	OK
+t_math_swap	UNSUPPORTED: concatenation as an assignment target (hier: concatenation as an assignment target)
+t_math_vliw	OK
+t_math_vliw_noexpand	OK
+t_math_width	OK
+t_math_wide_inc	OK
+t_math_yosys	OK
+t_math_wallace	UNSUPPORTED: combinational process reading an array or real variable (hier: combinational process reading an array or real variable)
+t_mem_banks	OK
+t_math_synmul	OK
+t_mem_cond	UNSUPPORTED: unsupported by the native generator: non-bit value in the static path (kernel: port variable `clk`) (hier: non-bit net or port `a`)
+t_mem_fifo	OK
+t_mem_file	OK
+t_mem_first	UNSUPPORTED: combinational process reading an array or real variable (hier: combinational process reading an array or real variable)
+t_mem_func	OK
+t_mem_iforder	UNSUPPORTED: combinational process reading an array or real variable (hier: combinational process reading an array or real variable)
+t_mem_multi_io	UNSUPPORTED: non-bit net or port `arri` (hier: non-bit net or port `arri`)
+t_mem_multidim	OK
+t_mem_multidim_trace	OK
+t_mem_multidim_Ox	OK
+t_mem_packed_assign	OK
+t_mem_multiwire	UNSUPPORTED: non-bit net or port `array` (hier: non-bit net or port `array`)
+t_mem_packed	UNSUPPORTED: combinational process reading an array or real variable (hier: combinational process reading an array or real variable)
+t_mem_shift	UNSUPPORTED: unsupported by the native generator: variable `mem` is not a native field (kernel: port variable `clk`) (hier: combinational process reading an array or real variable)
+t_mem_packed_noexpand	UNSUPPORTED: combinational process reading an array or real variable (hier: combinational process reading an array or real variable)
+t_mem_trace_split	OK
+t_mem_twoedge	UNSUPPORTED: combinational process reading an array or real variable (hier: combinational process reading an array or real variable)
+t_mod_automatic	OK
+t_mod_dollar$	OK
+t_mod_dot	OK
+t_mod_empty	OK
+t_mod_interface_array0	OK
+t_mod_interface_array0_noinl	OK
+t_mod_interface_array1	OK
+t_mod_interface_array1_noinl	OK
+t_mod_interface_array2	OK
+t_mod_interface_array2_noinl	OK
+t_mod_interface_array4_noinl	OK
+t_mod_interface_array4	OK
+t_mod_interface_array5	OK
+t_mod_interface_array6	OK
+t_mod_interface_array6_noinl	OK
+t_mod_longname	OK
+t_mod_param_class_typedef1	OK
+t_mod_param_class_typedef3	OK
+t_mod_param_class_typedef2	OK
+t_mod_param_class_typedef4	OK
+t_mod_param_class_typedef6	OK
+t_mod_recurse1	OK
+t_mod_recurse	OK
+t_mod_param_class_typedef7	OK
+t_mod_topmodule	OK
+t_mod_uselib	OK
+t_mod_topmodule_nest	OK
+t_module_class_static_method	OK
+t_module_input_default_value	OK
+t_module_input_default_value_noinl	OK
+t_multidriven_class	UNSUPPORTED: non-bit net or port `c` (hier: non-bit net or port `c`)
+t_multidriven_funcret0	UNSUPPORTED: unsupported by the native generator: call target other than a plain function (kernel: call target other than a plain function) (hier: combinational process reading an array or real variable)
+t_multidriven_iface	OK
+t_multitop1	OK
+t_multidriven_simple	OK
+t_nba_assign_on_rhs	OK
+t_name_collision	OK
+t_nba_mixed_update_clocked	OK
+t_nba_hier	OK
+t_nba_commit_queue_suspenable	OK
+t_nba_shared_flag_reuse	OK
+t_nba_partial_late	OK
+t_nba_struct_array	UNSUPPORTED: fork (hier: fork)
+t_net_delay_timing	OK
+t_noninl_port_type	UNSUPPORTED: non-bit net or port `sorted` (hier: non-bit net or port `sorted`)
+t_oob_2state_array	OK
+t_opt_0	OK
+t_opt_assemble_cellarray	OK
+t_opt_assemble_cellarray_off	OK
+t_opt_balance_cats_nofunc	OK
+t_opt_bitblast	UNSUPPORTED: place argument of a system task (hier: place argument of a system task)
+t_opt_bitblast_attr	OK
+t_opt_bitblast_off	UNSUPPORTED: place argument of a system task (hier: place argument of a system task)
+t_opt_cond_double	OK
+t_opt_const_cond_redundant	OK
+t_opt_const_cov	OK
+t_opt_const_masked_zero	OK
+t_opt_const_red	OK
+t_opt_const_or	UNSUPPORTED: combinational process reading an array or real variable (hier: combinational process reading an array or real variable)
+t_opt_constpool_recache	OK
+t_opt_dead_enumpkg	OK
+t_opt_dead_noassigns	OK
+t_opt_dead_nocells	OK
+t_opt_dead_task	OK
+t_opt_dead	UNSUPPORTED: DPI in a hierarchy (hier: DPI in a hierarchy)
+t_opt_const_shortcut	UNSUPPORTED: DPI in a hierarchy (hier: DPI in a hierarchy)
+t_opt_decompose_packed	OK
+t_opt_dedupe_seq_logic	OK
+t_opt_expand_keep_widths	UNSUPPORTED: $strobe/$monitor (hier: $strobe/$monitor)
+t_opt_gate_blow_up	OK
+t_opt_expand_sel_wide_nested	UNSUPPORTED: net `chainLut` (hier: combinational process reading an array or real variable)
+t_opt_if_array	UNSUPPORTED: unsupported by the native generator: variable `dinit` is not a native field (kernel: port variable `clk`) (hier: combinational process reading an array or real variable)
+t_opt_inline_cfuncs	UNSUPPORTED: non-bit net or port `w` (hier: non-bit net or port `w`)
+t_opt_inline_cfuncs_dup	OK
+t_opt_inline_cfuncs_args	OK
+t_opt_inline_cfuncs_off	UNSUPPORTED: non-bit net or port `w` (hier: non-bit net or port `w`)
+t_opt_inline_cfuncs_trace	UNSUPPORTED: non-bit net or port `w` (hier: non-bit net or port `w`)
+t_opt_inline_cfuncs_threshold	OK
+t_opt_inline_funcs	UNSUPPORTED: parameter value Aggregate([Bits(ConstBits { width: 5, signed: false, value: [0], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [1], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [2], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [3], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [4], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [5], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [6], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [7], unknown: [0] })]) for Dyn (hier: parameter value Aggregate([Bits(ConstBits { width: 5, signed: false, value: [0], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [1], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [2], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [3], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [4], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [5], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [6], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [7], unknown: [0] })]) for Dyn)
+t_opt_inline_funcs_no_eager	UNSUPPORTED: parameter value Aggregate([Bits(ConstBits { width: 5, signed: false, value: [0], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [1], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [2], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [3], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [4], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [5], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [6], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [7], unknown: [0] })]) for Dyn (hier: parameter value Aggregate([Bits(ConstBits { width: 5, signed: false, value: [0], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [1], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [2], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [3], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [4], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [5], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [6], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [7], unknown: [0] })]) for Dyn)
+t_opt_inline_funcs_no	UNSUPPORTED: parameter value Aggregate([Bits(ConstBits { width: 5, signed: false, value: [0], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [1], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [2], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [3], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [4], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [5], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [6], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [7], unknown: [0] })]) for Dyn (hier: parameter value Aggregate([Bits(ConstBits { width: 5, signed: false, value: [0], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [1], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [2], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [3], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [4], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [5], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [6], unknown: [0] }), Bits(ConstBits { width: 5, signed: false, value: [7], unknown: [0] })]) for Dyn)
+t_opt_inline_varxref_inlineddots	OK
+t_opt_life	OK
+t_opt_life_loop_call	OK
+t_opt_life_off	OK
+t_opt_localize_deep	OK
+t_opt_localize_max_size	OK
+t_opt_localize_max_size_1	OK
+t_opt_merge_cond_blowup	OK
+t_opt_merge_cond_bug_3409	OK
+t_opt_merge_cond_motion_branch	OK
+t_opt_life_dpi_written	OK
+t_opt_merge_cond_no_extend	OK
+t_opt_life_dpi_read	OK
+t_opt_lift_expr	OK
+t_opt_redor	OK
+t_opt_reloop_cam	OK
+t_opt_reloop_cam_off	OK
+t_opt_reloop_inlined	OK
+t_opt_reloop_local	UNSUPPORTED: preponed/observed/reactive/postponed process ($sampled, $past, clocking block) (hier: preponed/observed/reactive/postponed process ($sampled, $past, clocking block))
+t_opt_reloop_offset	OK
+t_opt_reloop_offset_lim_63	OK
+t_opt_slice_element_limit	UNSUPPORTED: port variable `i1` (hier: non-bit net or port `i1`)
+t_opt_slice_element_limit_allow_all	UNSUPPORTED: port variable `i1` (hier: non-bit net or port `i1`)
+t_opt_slice_element_limit_default	UNSUPPORTED: port variable `i1` (hier: non-bit net or port `i1`)
+t_opt_split	UNSUPPORTED: place argument of a system task (hier: place argument of a system task)
+t_opt_split_cond	OK
+t_opt_split_ord	OK
+t_opt_split_rst	OK
+t_opt_subst	OK
+t_opt_subst_off	OK
+t_opt_table_display	OK
+t_opt_table_enum	OK
+t_opt_table_fsm	OK
+t_opt_simulate_array	OK
+t_opt_table_packed_array	OK
+t_opt_table_real	OK
+t_opt_table_real_off	OK
+t_opt_table_same	OK
+t_opt_table_signed	OK
+t_opt_table_sparse	OK
+t_opt_table_string	OK
+t_opt_table_sparse_output_split	OK
+t_opt_table_struct	OK
+t_opt_table_wide	OK
+t_opt_unpacked	OK
+t_order	OK
+t_order_2d	UNSUPPORTED: non-bit net or port `some_signal` (hier: non-bit net or port `some_signal`)
+t_order_clkinst	OK
+t_order_comboclkloop	OK
+t_order_comboloop	OK
+t_order_doubleloop	OK
+t_opt_merge_cond_relaxed	OK
+t_order_first	OK
+t_order_loop_bad	OK
+t_order_multialways	OK
+t_order_timing	OK
+t_package	OK
+t_package_abs	OK
+t_package_class_same_name	OK
+t_package_ddecl	OK
+t_package_dimport	OK
+t_package_ddecl_timing	OK
+t_package_dot	OK
+t_package_import_override	OK
+t_package_param	OK
+t_package_struct	OK
+t_package_verb	OK
+t_param	UNSUPPORTED: more than one top
+t_param_array	UNSUPPORTED: parameter value Aggregate([Bits(ConstBits { width: 32, signed: true, value: [4474182], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [4543058], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [4543058], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [4543058], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [4543058], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [4543058], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [4543058], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [4543058], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [5259568], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [5259569], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [5259570], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [5259571], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [5259572], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [5259573], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [5259574], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [5259575], unknown: [0] })]) for Dyn (hier: parameter value Aggregate([Bits(ConstBits { width: 32, signed: true, value: [4474182], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [4543058], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [4543058], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [4543058], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [4543058], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [4543058], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [4543058], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [4543058], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [5259568], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [5259569], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [5259570], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [5259571], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [5259572], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [5259573], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [5259574], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [5259575], unknown: [0] })]) for Dyn)
+t_param_array2	UNSUPPORTED: parameter value Aggregate([Bits(ConstBits { width: 32, signed: true, value: [5], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [6], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [7], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [8], unknown: [0] })]) for Dyn (hier: parameter value Aggregate([Bits(ConstBits { width: 32, signed: true, value: [5], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [6], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [7], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [8], unknown: [0] })]) for Dyn)
+t_param_array3	UNSUPPORTED: parameter value Aggregate([Bits(ConstBits { width: 32, signed: true, value: [1], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [2], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [3], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [4], unknown: [0] })]) for Dyn (hier: parameter value Aggregate([Bits(ConstBits { width: 32, signed: true, value: [1], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [2], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [3], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [4], unknown: [0] })]) for Dyn)
+t_param_array4	UNSUPPORTED: parameter value Aggregate([Bits(ConstBits { width: 32, signed: true, value: [10], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [20], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [30], unknown: [0] })]) for Dyn (hier: parameter value Aggregate([Bits(ConstBits { width: 32, signed: true, value: [10], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [20], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [30], unknown: [0] })]) for Dyn)
+t_param_array5	UNSUPPORTED: parameter value Aggregate([Bits(ConstBits { width: 1, signed: false, value: [0], unknown: [0] }), Bits(ConstBits { width: 1, signed: false, value: [1], unknown: [0] }), Bits(ConstBits { width: 1, signed: false, value: [0], unknown: [0] }), Bits(ConstBits { width: 1, signed: false, value: [1], unknown: [0] })]) for Dyn (hier: parameter value Aggregate([Bits(ConstBits { width: 1, signed: false, value: [0], unknown: [0] }), Bits(ConstBits { width: 1, signed: false, value: [1], unknown: [0] }), Bits(ConstBits { width: 1, signed: false, value: [0], unknown: [0] }), Bits(ConstBits { width: 1, signed: false, value: [1], unknown: [0] })]) for Dyn)
+t_param_array8	UNSUPPORTED: parameter value Aggregate([Bits(ConstBits { width: 32, signed: false, value: [9], unknown: [0] })]) for Dyn (hier: parameter value Aggregate([Bits(ConstBits { width: 32, signed: false, value: [9], unknown: [0] })]) for Dyn)
+t_param_array7	UNSUPPORTED: parameter value Aggregate([Bits(ConstBits { width: 32, signed: true, value: [5], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [6], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [7], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [8], unknown: [0] })]) for Dyn (hier: parameter value Aggregate([Bits(ConstBits { width: 32, signed: true, value: [5], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [6], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [7], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [8], unknown: [0] })]) for Dyn)
+t_param_array9	OK
+t_param_bit_sel	OK
+t_param_avec	UNSUPPORTED: parameter value Aggregate([Bits(ConstBits { width: 32, signed: true, value: [10], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [11], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [12], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [13], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [14], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [15], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [16], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [17], unknown: [0] })]) for Dyn (hier: parameter value Aggregate([Bits(ConstBits { width: 32, signed: true, value: [10], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [11], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [12], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [13], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [14], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [15], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [16], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [17], unknown: [0] })]) for Dyn)
+t_param_array_sparse	UNSUPPORTED: parameter value Aggregate([Bits(ConstBits { width: 32, signed: true, value: [0], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [5], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [0], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [0], unknown: [0] })]) for Dyn (hier: parameter value Aggregate([Bits(ConstBits { width: 32, signed: true, value: [0], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [5], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [0], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [0], unknown: [0] })]) for Dyn)
+t_param_cast_default	OK
+t_param_cast_default_struct	OK
+t_param_ceil	OK
+t_param_chain	OK
+t_param_concat	OK
+t_param_cond_pattern	OK
+t_param_const_part	OK
+t_param_default	OK
+t_param_default_override	UNSUPPORTED: more than one top
+t_param_first	OK
+t_param_dim_query_template	OK
+t_param_func	OK
+t_param_func2	OK
+t_param_if_blk	OK
+t_param_implicit_string	OK
+t_param_local	OK
+t_param_localparam_recompute	OK
+t_param_long	OK
+t_param_mem_attr	UNSUPPORTED: combinational process reading an array or real variable (hier: combinational process reading an array or real variable)
+t_param_mintypmax	OK
+t_param_module	OK
+t_param_name_unresolved	OK
+t_param_named	OK
+t_param_named_2	OK
+t_param_no_parentheses	UNSUPPORTED: more than one top
+t_param_order	OK
+t_param_override_pattern	UNSUPPORTED: parameter value Aggregate([Bits(ConstBits { width: 8, signed: true, value: [4], unknown: [0] })]) for Dyn (hier: parameter value Aggregate([Bits(ConstBits { width: 8, signed: true, value: [4], unknown: [0] })]) for Dyn)
+t_param_package	OK
+t_param_passed_to_port	UNSUPPORTED: non-bit net or port `region_attrs_i` (hier: non-bit net or port `region_attrs_i`)
+t_param_pattern	OK
+t_param_pattern3	OK
+t_param_pattern2	OK
+t_param_pattern_init_scope	OK
+t_param_pattern_init	UNSUPPORTED: parameter value Aggregate([Bits(ConstBits { width: 32, signed: false, value: [2147487744], unknown: [0] }), Bits(ConstBits { width: 32, signed: false, value: [2147491840], unknown: [0] }), Bits(ConstBits { width: 32, signed: false, value: [0], unknown: [0] }), Bits(ConstBits { width: 32, signed: false, value: [0], unknown: [0] }), Bits(ConstBits { width: 32, signed: false, value: [2147495936], unknown: [0] }), Bits(ConstBits { width: 32, signed: false, value: [0], unknown: [0] })]) for Dyn (hier: parameter value Aggregate([Bits(ConstBits { width: 32, signed: false, value: [2147487744], unknown: [0] }), Bits(ConstBits { width: 32, signed: false, value: [2147491840], unknown: [0] }), Bits(ConstBits { width: 32, signed: false, value: [0], unknown: [0] }), Bits(ConstBits { width: 32, signed: false, value: [0], unknown: [0] }), Bits(ConstBits { width: 32, signed: false, value: [2147495936], unknown: [0] }), Bits(ConstBits { width: 32, signed: false, value: [0], unknown: [0] })]) for Dyn)
+t_param_real	OK
+t_param_real2	OK
+t_param_real2_collision	OK
+t_param_repl	OK
+t_param_seg	OK
+t_param_resolve_args	OK
+t_param_sel	OK
+t_order_dpi_export_8	OK
+t_param_shift	OK
+t_param_slice	UNSUPPORTED: parameter value Aggregate([Bits(ConstBits { width: 32, signed: true, value: [5], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [4], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [3], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [2], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [1], unknown: [0] })]) for Dyn (hier: parameter value Aggregate([Bits(ConstBits { width: 32, signed: true, value: [5], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [4], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [3], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [2], unknown: [0] }), Bits(ConstBits { width: 32, signed: true, value: [1], unknown: [0] })]) for Dyn)
+t_param_struct_unpacked	UNSUPPORTED: parameter value Aggregate([Bits(ConstBits { width: 1, signed: false, value: [1], unknown: [0] }), Bits(ConstBits { width: 1, signed: false, value: [1], unknown: [0] })]) for Dyn (hier: parameter value Aggregate([Bits(ConstBits { width: 1, signed: false, value: [1], unknown: [0] }), Bits(ConstBits { width: 1, signed: false, value: [1], unknown: [0] })]) for Dyn)
+t_param_type	OK
+t_param_type3	OK
+t_param_type4	OK
+t_param_type2	OK
+t_param_type4_collision	OK
+t_param_type5	UNSUPPORTED: class object in a single-instance design (hier: op Str(Len, [%1]))
+t_param_type6	OK
+t_param_type_chain	OK
+t_param_type_cmp	OK
+t_param_type_collision	OK
+t_param_type_dep_cross_inst	OK
+t_param_type_dep_chain	OK
+t_param_type_dep_deep	OK
+t_param_type_dep_recompute	OK
+t_param_type_dep_hash_norm	OK
+t_param_type_dep_hier	OK
+t_param_type_dep_struct	OK
+t_param_type_dot	OK
+t_param_type_struct_member	OK
+t_param_type_struct_member2	OK
+t_param_unreachable	OK
+t_param_typedef2	OK
+t_param_value	OK
+t_param_wide_io	OK
+t_param_while	OK
+t_param_width	OK
+t_param_x_unique	OK
+t_paramgraph_bits_corruption	OK
+t_paramgraph_bits_iface_typedef	OK
+t_paramgraph_cloned_refdtype	OK
+t_paramgraph_iface_deadmod	OK
+t_paramgraph_iface_dependency1	OK
+t_paramgraph_iface_pin	OK
+t_paramgraph_iface_port_typedef	OK
+t_paramgraph_member_refdtype	OK
+t_paramgraph_paramtype_cast	OK
+t_paramgraph_paramtype_default	OK
+t_paramgraph_refdtype_unlinked	OK
+t_paramgraph_paramtype_range	OK
+t_paramgraph_selbit_dtype	OK
+t_parse_delay	OK
+t_paramgraph_simple_cache_types_if	OK
+t_parse_delay_timing	OK
+t_past_strobe	UNSUPPORTED: $strobe/$monitor (hier: $strobe/$monitor)
+t_pattern_array_queue	OK
+t_pp_dupdef	OK
+t_pp_lib	OK
+t_pp_pragmas	OK
+t_premit_rw	OK
+t_preproc_ifdef	OK
+t_preproc_str_undef	OK
+t_procedure_always_nba	OK
+t_procedure_initial_nba	OK
+t_process_always	UNSUPPORTED: class object in a single-instance design (hier: system task ProcSelf)
+t_process_compare	UNSUPPORTED: class object in a single-instance design (hier: system task ProcSelf)
+t_process_compare_flat	UNSUPPORTED: class object in a single-instance design (hier: system task ProcSelf)
+t_process_finished	UNSUPPORTED: unsupported by the native generator: non-bit value in the static path (kernel: port variable `clk`) (hier: system task ProcSelf)
+t_process_join_any_finished	UNSUPPORTED: fork (hier: fork)
+t_process_kill_finished	UNSUPPORTED: fork (hier: fork)
+t_process_kill_descendant	UNSUPPORTED: fork (hier: fork)
+t_process_propagation	UNSUPPORTED: fork (hier: fork)
+t_process_self_memusage	UNSUPPORTED: fork (hier: fork)
+t_process_task	UNSUPPORTED: class object in a single-instance design (hier: system task ProcSelf)
+t_prof	OK
+t_prof_timing	OK
+t_program	OK
+t_program_extern	OK
+t_property_disable_iff_midreset	UNSUPPORTED: preponed/observed/reactive/postponed process ($sampled, $past, clocking block) (hier: preponed/observed/reactive/postponed process ($sampled, $past, clocking block))
+t_property_imply_delay	UNSUPPORTED: preponed/observed/reactive/postponed process ($sampled, $past, clocking block) (hier: preponed/observed/reactive/postponed process ($sampled, $past, clocking block))
+t_property_nfa_stop_error_limit_crossing	UNSUPPORTED: preponed/observed/reactive/postponed process ($sampled, $past, clocking block) (hier: preponed/observed/reactive/postponed process ($sampled, $past, clocking block))
+t_property_sexpr_disable_sampled	UNSUPPORTED: port variable `clk` (hier: preponed/observed/reactive/postponed process ($sampled, $past, clocking block))
+t_protect_ids_top	OK
+t_public_unpacked_port	UNSUPPORTED: non-bit net or port `sub_s1up_out` (hier: non-bit net or port `sub_s1up_out`)
+t_pull_bitsel	UNSUPPORTED: drive strengths (hier: drive strengths)
+t_pull_bitsel_whole	UNSUPPORTED: drive strengths (hier: drive strengths)
+t_queue_access	OK
+t_queue_arg	UNSUPPORTED: class object in a single-instance design (hier: op Str(Ne, [%26, %27]))
+t_queue_array	OK
+t_queue_assignment	OK
+t_queue_bounded	OK
+t_queue_class	OK
+t_queue_concat_assign	OK
+t_queue_concat_type_param	OK
+t_queue_empty_pin	OK
+t_queue_init	OK
+t_queue_insert_at_end	OK
+t_queue_output_func	OK
+t_queue_persistence_noinl	UNSUPPORTED: task `func` that suspends (hier: task `func` that suspends)
+t_queue_persistence_inl	UNSUPPORTED: task `func` that suspends (hier: task `func` that suspends)
+t_queue_pushpop	OK
+t_queue_struct	OK
+t_queue_unpacked	UNSUPPORTED: op Str(Ne, [%18, %19]) (hier: op Str(Ne, [%18, %19]))
+t_queue_void_ops	OK
+t_protect_ids_key	UNSUPPORTED: DPI in a hierarchy (hier: DPI in a hierarchy)
+t_protect_ids	UNSUPPORTED: DPI in a hierarchy (hier: DPI in a hierarchy)
+t_real_cast	UNSUPPORTED: unsupported by the native generator: non-bit value in the static path (kernel: port variable `clk`) (hier: combinational process reading an array or real variable)
+t_real_out_of_bounds	UNSUPPORTED: class object in a single-instance design (hier: system task SFormatF { fmt: "%g" })
+t_real_param	OK
+t_recursive_definition	OK
+t_recursive_module_bug_2	OK
+t_ref_arg_array_range_dir	OK
+t_repeat	OK
+t_ref_arg_array_range_dir_noinline	OK
+t_runflag	OK
+t_rnd	OK
+t_risefall_delay	OK
+t_runflag_bad	OK
+t_runflag_errorlimit_fatal_bad	OK
+t_runflag_errorlimit_bad	OK
+t_runflag_logfile_error	OK
+t_runflag_logfile_open_bad	OK
+t_runflag_quiet	OK
+t_runflag_seed	UNSUPPORTED: place argument of a system task (hier: place argument of a system task)
+t_sampled_expr	UNSUPPORTED: preponed/observed/reactive/postponed process ($sampled, $past, clocking block) (hier: preponed/observed/reactive/postponed process ($sampled, $past, clocking block))
+t_scheduling_2	OK
+t_scheduling_0	OK
+t_scheduling_1	OK
+t_scheduling_3	OK
+t_scheduling_4	OK
+t_scheduling_5	OK
+t_scheduling_7	UNSUPPORTED: class object in a single-instance design (hier: fork)
+t_scheduling_beforeTrig_life_opt	UNSUPPORTED: task `reset_dut` that suspends (hier: task `reset_dut` that suspends)
+t_scheduling_different_edges	OK
+t_scheduling_initial_event	OK
+t_scheduling_virt_iface_array	UNSUPPORTED: combinational process reading an array or real variable (hier: combinational process reading an array or real variable)
+t_scheduling_many_clocks	OK
+t_scheduling_virt_iface_class	UNSUPPORTED: call target Method(%0, cls0, f1) (hier: task `send` that suspends)
+t_scheduling_virt_iface_converge_simple	OK
+t_scheduling_zero_delay	OK
+t_scheduling_virt_iface_dual_vif	OK
+t_scheduling_virt_iface_nonvirt_write	OK
+t_scope_cxx_equal_to	OK
+t_sel_write_oob_high	OK
+t_select_ascending	OK
+t_select_2d	OK
+t_select_bound1	OK
+t_select_bound2	OK
+t_select_bound3	OK
+t_select_bound4	OK
+t_select_bound_side_effect	OK
+t_select_bound_timing_intra	UNSUPPORTED: task `intra` that suspends (hier: task `intra` that suspends)
+t_select_index	OK
+t_select_crazy	OK
+t_select_lhs_oob	OK
+t_select_lhs_oob2	UNSUPPORTED: combinational process reading an array or real variable (hier: combinational process reading an array or real variable)
+t_select_loop	OK
+t_select_little	OK
+t_select_little_pack	OK
+t_select_negative	OK
+t_select_mul_extend	OK
+t_select_out_of_range	OK
+t_select_param	OK
+t_select_plus	OK
+t_select_plus_mul_pow2	OK
+t_select_plusloop	OK
+t_select_runtime_range	OK
+t_select_set	OK
+t_select_sideeffect	OK
+t_selextract_in_paramextends	OK
+t_selrange_iface_type_param	OK
+t_semaphore_concurrent	UNSUPPORTED: class object in a single-instance design (hier: fork)
+t_semaphore_fair	UNSUPPORTED: fork (hier: fork)
+t_semaphore_fifo_block	UNSUPPORTED: fork (hier: fork)
+t_semaphore_killed_proc	UNSUPPORTED: fork (hier: fork)
+t_semaphore	UNSUPPORTED: class object in a single-instance design (hier: event control on a non-bit variable, array element or local)
+t_sequence_unused	UNSUPPORTED: preponed/observed/reactive/postponed process ($sampled, $past, clocking block) (hier: preponed/observed/reactive/postponed process ($sampled, $past, clocking block))
+t_slice_cond_2d_side_effect	OK
+t_slice_cond	UNSUPPORTED: unsupported by the native generator: non-bit value in the static path (kernel: port variable `clk`) (hier: combinational process reading an array or real variable)
+t_slice_cond_side_effect	OK
+t_slice_init	OK
+t_semaphore_std	UNSUPPORTED: class object in a single-instance design (hier: event control on a non-bit variable, array element or local)
+t_stack_check	OK
+t_static_dup_name	OK
+t_stack_check_fail	OK
+t_static_elab	OK
+t_static_function_in_class_noparen	OK
+t_static_init_pkg_order	OK
+t_static_task_args	UNSUPPORTED: task `t1` that suspends (hier: task `t1` that suspends)
+t_static_var_xref	OK
+t_std_process_self	UNSUPPORTED: call target Static(cls0, f1) (hier: system task ProcSelf)
+t_std_process_self_std	UNSUPPORTED: call target Static(cls0, f1) (hier: system task ProcSelf)
+t_stop_bad	OK
+t_stop_winos_bad	OK
+t_stream2	OK
+t_stream4	OK
+t_stream3	OK
+t_stream5	OK
+t_semaphore_always	UNSUPPORTED: event control on a non-bit variable, array element or local (hier: event control on a non-bit variable, array element or local)
+t_stream_struct	OK
+t_strength_equal_strength	UNSUPPORTED: drive strengths (hier: drive strengths)
+t_strength_assignments_constants	UNSUPPORTED: unsupported by the native generator: variable `a` is not a native field (kernel: net `a`) (hier: drive strengths)
+t_strength_strongest_constant	UNSUPPORTED: unsupported by the native generator: variable `a` is not a native field (kernel: port variable `clk1`) (hier: drive strengths)
+t_strength_strongest_non_tristate	UNSUPPORTED: unsupported by the native generator: variable `a` is not a native field (kernel: port variable `clk1`) (hier: drive strengths)
+t_string_convert2	UNSUPPORTED: op Str(Ne, [%5, %8]) (hier: op Str(Ne, [%5, %8]))
+t_string_dyn_num	UNSUPPORTED: unsupported by the native generator: non-bit value in the static path (kernel: port variable `clk`) (hier: op Str(FromBits, [%4]))
+t_string_byte	OK
+t_string_repl	UNSUPPORTED: unsupported by the native generator: non-bit value in the static path (kernel: port variable `clk`) (hier: op Str(Replicate, [%6, %5]))
+t_string_to_bit	UNSUPPORTED: unsupported by the native generator: non-bit value in the static path (kernel: port variable `clk`) (hier: op Str(ToBits, [%9]))
+t_string_type_methods	UNSUPPORTED: unsupported by the native generator: non-bit value in the static path (kernel: port variable `clk`) (hier: op Str(Len, [%2]))
+t_struct_array	OK
+t_struct_array_assignment	OK
+t_struct_assign	OK
+t_struct_clk	UNSUPPORTED: event control on a non-bit variable, array element or local (hier: event control on a non-bit variable, array element or local)
+t_struct_array_assignment_delayed	OK
+t_struct_cons_cast	OK
+t_struct_contents	OK
+t_struct_initial_assign_public	OK
+t_struct_initial_assign	OK
+t_struct_literal_param	OK
+t_struct_nest_uarray	UNSUPPORTED: system task SFormatF { fmt: "%p" } (hier: system task SFormatF { fmt: "%p" })
+t_struct_negate	UNSUPPORTED: unsupported by the native generator: variable `s` is not a native field (kernel: port variable `i_x`) (hier: combinational process reading an array or real variable)
+t_struct_packed_sysfunct	OK
+t_struct_packed_value_list	OK
+t_struct_param	OK
+t_struct_packed_write_read	OK
+t_struct_param_overflow	UNSUPPORTED: combinational process reading an array or real variable (hier: combinational process reading an array or real variable)
+t_struct_pat	OK
+t_struct_param_public	OK
+t_struct_pat_width	OK
+t_struct_portsel	OK
+t_struct_port	OK
+t_struct_unaligned	OK
+t_struct_unpacked	UNSUPPORTED: system task SFormatF { fmt: "%p" } (hier: system task SFormatF { fmt: "%p" })
+t_struct_unpacked_array	OK
+t_struct_unpacked_init	OK
+t_struct_unpacked_param	OK
+t_struct_unused	OK
+t_struct_with_param_class	OK
+t_structu_wide	OK
+t_sys_delta_monitor	UNSUPPORTED: $strobe/$monitor (hier: $strobe/$monitor)
+t_sys_fgets_loop	UNSUPPORTED: system task Fopen (hier: system task Fopen)
+t_sys_file_basic_mcd	UNSUPPORTED: system task Fopen (hier: system task Fopen)
+t_sys_file_basic_uz	UNSUPPORTED: system task Fopen (hier: system task Fopen)
+t_sys_file_null	UNSUPPORTED: system task Fopen (hier: system task Fopen)
+t_sys_file_eof	UNSUPPORTED: system task Fopen (hier: system task Fopen)
+t_sys_file_scan2	UNSUPPORTED: system task Fopen (hier: system task Fopen)
+t_sys_file_scan	UNSUPPORTED: system task Fopen (hier: system task Fopen)
+t_sys_file_scan_delay	UNSUPPORTED: system task Fopen (hier: system task Fopen)
+t_sys_monitor_dotted	UNSUPPORTED: place Hier (hier: $strobe/$monitor)
+t_sys_plusargs_bad	UNSUPPORTED: place argument of a system task (hier: place argument of a system task)
+t_sys_random	OK
+t_sys_random_concat	OK
+t_sys_random_seed	UNSUPPORTED: place argument of a system task (hier: place argument of a system task)
+t_sys_readmem	UNSUPPORTED: place argument of a system task (hier: place argument of a system task)
+t_sys_readmem_4state	UNSUPPORTED: place argument of a system task (hier: place argument of a system task)
+t_sys_readmem_assoc	UNSUPPORTED: unsupported by the native generator: value of width 168 in the static path (kernel: port variable `clk`) (hier: place argument of a system task)
+t_sys_readmem_bad_addr	UNSUPPORTED: place argument of a system task (hier: place argument of a system task)
+t_sys_readmem_bad_addr2	UNSUPPORTED: place argument of a system task (hier: place argument of a system task)
+t_sys_readmem_bad_digit	UNSUPPORTED: place argument of a system task (hier: place argument of a system task)
+t_sys_readmem_bad_end	UNSUPPORTED: place argument of a system task (hier: place argument of a system task)
+t_sys_readmem_bad_notfound	UNSUPPORTED: place argument of a system task (hier: place argument of a system task)
+t_sys_readmem_dyn	UNSUPPORTED: system task Fopen (hier: system task Fopen)
+t_sys_readmem_eof	UNSUPPORTED: place argument of a system task (hier: place argument of a system task)
+t_sys_readmem_descend	UNSUPPORTED: system task Fopen (hier: system task Fopen)
+t_sys_time	OK
+t_sys_urandom	OK
+t_sys_writemem	UNSUPPORTED: place argument of a system task (hier: place argument of a system task)
+t_sys_writemem_b	UNSUPPORTED: place argument of a system task (hier: place argument of a system task)
+t_threads_counter_0	OK
+t_time	OK
+t_threads_crazy_context	OK
+t_time_literals	OK
+t_time_passed	UNSUPPORTED: system task Timeformat (hier: system task Timeformat)
+t_time_param	OK
+t_time_sscanf	UNSUPPORTED: place argument of a system task (hier: place argument of a system task)
+t_time_stamp64	OK
+t_time_stamp_double	OK
+t_time_vpi_10ms10ns	UNSUPPORTED: system task Timeformat (hier: DPI in a hierarchy)
+t_time_vpi_1ms10ns	UNSUPPORTED: system task Timeformat (hier: DPI in a hierarchy)
+t_time_vpi_100s10ms	UNSUPPORTED: system task Timeformat (hier: DPI in a hierarchy)
+t_time_vpi_1fs1fs	UNSUPPORTED: system task Timeformat (hier: DPI in a hierarchy)
+t_time_vpi_1ns1ns	UNSUPPORTED: system task Timeformat (hier: DPI in a hierarchy)
+t_time_vpi_1ps1fs	UNSUPPORTED: system task Timeformat (hier: DPI in a hierarchy)
+t_timescale_default	OK
+t_time_vpi_1s10ns	UNSUPPORTED: system task Timeformat (hier: DPI in a hierarchy)
+t_time_vpi_1us1ns	UNSUPPORTED: system task Timeformat (hier: DPI in a hierarchy)
+t_timing_at_class	UNSUPPORTED: class object in a single-instance design (hier: task `run_phase` that suspends)
+t_timing_always	OK
+t_timing_class_static_delay	UNSUPPORTED: call target Method(%0, cls0, f1) (hier: task `wait_dynamically` that suspends)
+t_timing_clkgen1	OK
+t_timing_clkgen2	OK
+t_timing_clkgen3	OK
+t_timing_debug1	OK
+t_timing_delay_callstack	UNSUPPORTED: task `delay1` that suspends (hier: task `delay1` that suspends)
+t_timing_dlyassign	UNSUPPORTED: fork (hier: fork)
+t_timing_eval_act	UNSUPPORTED: named event control (hier: named event control)
+t_timing_finish	OK
+t_timing_events	UNSUPPORTED: named event control (hier: named event control)
+t_timing_finish2	OK
+t_timing_finish3	UNSUPPORTED: fork (hier: fork)
+t_timing_fork_comb	UNSUPPORTED: fork (hier: fork)
+t_timing_fork_join_forkproc	UNSUPPORTED: fork (hier: fork)
+t_timing_fork_join	UNSUPPORTED: fork (hier: fork)
+t_timing_fork_many	UNSUPPORTED: task `fork2_8` that suspends (hier: task `fork2_8` that suspends)
+t_timing_fork_nba	UNSUPPORTED: fork (hier: fork)
+t_timing_fork_rec_method	UNSUPPORTED: class object in a single-instance design (hier: task `run` that suspends)
+t_timing_fork_no_timing_ctrl	UNSUPPORTED: fork (hier: fork)
+t_timing_fork_taskcall	UNSUPPORTED: fork (hier: fork)
+t_timing_func_join	UNSUPPORTED: fork (hier: fork)
+t_timing_initial_always	OK
+t_timing_initial_edge	OK
+t_timing_intra_assign_func	OK
+t_timing_localevent	UNSUPPORTED: class object in a single-instance design (hier: task `test` that suspends)
+t_timing_long	OK
+t_timing_nba_1	UNSUPPORTED: unsupported by the native generator: non-bit value in the static path (kernel: fork) (hier: fork)
+t_timing_nba_2	OK
+t_timing_nested_assignment_on_lhs	OK
+t_timing_pong	UNSUPPORTED: named event control (hier: named event control)
+t_timing_protect	UNSUPPORTED: fork (hier: fork)
+t_timing_reentry	UNSUPPORTED: named event control (hier: named event control)
+t_timing_sched	OK
+t_timing_sched_nba	OK
+t_timing_strobe	UNSUPPORTED: $strobe/$monitor (hier: $strobe/$monitor)
+t_timing_sched_if	OK
+t_timing_suspend_two_retrigger	UNSUPPORTED: named event control (hier: named event control)
+t_timing_timescale	OK
+t_timing_wait1	UNSUPPORTED: wait(condition) (hier: wait(condition))
+t_timing_wait2	UNSUPPORTED: wait(condition) (hier: wait(condition))
+t_timing_wait3	UNSUPPORTED: wait(condition) (hier: wait(condition))
+t_timing_wait_long	OK
+t_timing_zerodly	UNSUPPORTED: call target Static(cls0, f1) (hier: task `fork_w_zerodly` that suspends)
+t_timing_write_expr	OK
+t_timing_zerodly_consecutive	OK
+t_to_string_emitted	OK
+t_to_string_emitted_class_hierarchy2	OK
+t_to_string_emitted_class_hierarchy1	OK
+t_to_string_emitted_class_hierarchy3	OK
+t_to_string_emitted_class_hierarchy4	OK
+t_to_string_emitted_class_hierarchy5	OK
+t_to_string_emitted_class_hierarchy6	OK
+t_trace_abort_cc_fst	OK
+t_trace_abort_cc_saif	OK
+t_trace_abort_cc_vcd	OK
+t_trace_array_cc_fst	OK
+t_trace_array_cc_fst_portable	OK
+t_trace_array_cc_saif	OK
+t_trace_array_cc_saif_portable	OK
+t_trace_array_cc_vcd	OK
+t_trace_ascendingrange_cc_fst	OK
+t_trace_ascendingrange_cc_saif	OK
+t_trace_ascendingrange_cc_vcd	OK
+t_trace_basic_cc_fst	UNSUPPORTED: combinational process reading an array or real variable (hier: combinational process reading an array or real variable)
+t_trace_basic_cc_saif	UNSUPPORTED: combinational process reading an array or real variable (hier: combinational process reading an array or real variable)
+t_trace_basic_cc_vcd	UNSUPPORTED: combinational process reading an array or real variable (hier: combinational process reading an array or real variable)
+t_timing_suspendable_deep	UNSUPPORTED: class object in a single-instance design (hier: fork)
+t_trace_binary	OK
+t_trace_binary_flag_off	OK
+t_trace_complex_default_cc_fst_noinl	OK
+t_trace_complex_default_cc_fst	OK
+t_trace_complex_default_cc_saif	OK
+t_trace_complex_default_cc_saif_noinl	OK
+t_trace_complex_default_cc_vcd	OK
+t_trace_complex_default_cc_vcd_portable	OK
+t_trace_complex_default_cc_vcd_noinl	OK
+t_trace_complex_params_cc_fst_noinl	OK
+t_trace_complex_params_cc_saif	OK
+t_trace_complex_params_cc_fst	OK
+t_trace_complex_params_cc_saif_noinl	OK
+t_trace_complex_params_cc_vcd_noinl	OK
+t_trace_complex_params_cc_vcd	OK
+t_trace_complex_structs_cc_fst	OK
+t_trace_complex_structs_cc_fst_noinl	OK
+t_trace_complex_structs_cc_saif	OK
+t_trace_complex_structs_cc_saif_noinl	OK
+t_trace_complex_structs_cc_vcd_noinl	OK
+t_trace_complex_structs_cc_vcd	OK
+t_trace_depth	OK
+t_trace_dumporder_bad	OK
+t_trace_decoration	OK
+t_trace_empty	OK
+t_trace_ena_cc	OK
+t_trace_enum_fst	OK
+t_trace_enum_saif	OK
+t_trace_enum_vcd	OK
+t_trace_flag_off	OK
+t_trace_hashed_name	OK
+t_trace_hier_fst	OK
+t_trace_hier_fst_noinl	OK
+t_trace_hier_saif	OK
+t_trace_hier_saif_noinl	OK
+t_trace_hier_vcd	OK
+t_trace_hier_vcd_noinl	OK
+t_trace_huge_array	OK
+t_trace_iface	OK
+t_trace_interface_ref_cc_fst	OK
+t_trace_interface_ref_cc_saif	OK
+t_trace_interface_ref_cc_vcd	OK
+t_trace_interface_ref_cc_vcd_inla	OK
+t_trace_interface_ref_cc_vcd_inlab	OK
+t_trace_interface_ref_cc_vcd_inlb	OK
+t_trace_interface_ref_cc_vcd_noinl	OK
+t_trace_jumps_do_while_saif	OK
+t_trace_max_default	OK
+t_trace_max	OK
+t_trace_no_top_name_fst	UNSUPPORTED: more than one top
+t_trace_no_top_name_saif	UNSUPPORTED: more than one top
+t_trace_no_top_name_vcd	UNSUPPORTED: more than one top
+t_trace_off_cc	OK
+t_trace_packed_struct_cc_fst	UNSUPPORTED: parameter value Aggregate([Bits(ConstBits { width: 96, signed: false, value: [1152921509170249728, 268435458], unknown: [0, 0] }), Bits(ConstBits { width: 96, signed: false, value: [2305843014045532160, 536870914], unknown: [0, 0] }), Bits(ConstBits { width: 96, signed: false, value: [3458764518920814592, 805306370], unknown: [0, 0] })]) for Dyn (hier: parameter value Aggregate([Bits(ConstBits { width: 96, signed: false, value: [1152921509170249728, 268435458], unknown: [0, 0] }), Bits(ConstBits { width: 96, signed: false, value: [2305843014045532160, 536870914], unknown: [0, 0] }), Bits(ConstBits { width: 96, signed: false, value: [3458764518920814592, 805306370], unknown: [0, 0] })]) for Dyn)
+t_trace_packed_struct_cc_saif	UNSUPPORTED: parameter value Aggregate([Bits(ConstBits { width: 96, signed: false, value: [1152921509170249728, 268435458], unknown: [0, 0] }), Bits(ConstBits { width: 96, signed: false, value: [2305843014045532160, 536870914], unknown: [0, 0] }), Bits(ConstBits { width: 96, signed: false, value: [3458764518920814592, 805306370], unknown: [0, 0] })]) for Dyn (hier: parameter value Aggregate([Bits(ConstBits { width: 96, signed: false, value: [1152921509170249728, 268435458], unknown: [0, 0] }), Bits(ConstBits { width: 96, signed: false, value: [2305843014045532160, 536870914], unknown: [0, 0] }), Bits(ConstBits { width: 96, signed: false, value: [3458764518920814592, 805306370], unknown: [0, 0] })]) for Dyn)
+t_trace_packed_struct_cc_vcd	UNSUPPORTED: parameter value Aggregate([Bits(ConstBits { width: 96, signed: false, value: [1152921509170249728, 268435458], unknown: [0, 0] }), Bits(ConstBits { width: 96, signed: false, value: [2305843014045532160, 536870914], unknown: [0, 0] }), Bits(ConstBits { width: 96, signed: false, value: [3458764518920814592, 805306370], unknown: [0, 0] })]) for Dyn (hier: parameter value Aggregate([Bits(ConstBits { width: 96, signed: false, value: [1152921509170249728, 268435458], unknown: [0, 0] }), Bits(ConstBits { width: 96, signed: false, value: [2305843014045532160, 536870914], unknown: [0, 0] }), Bits(ConstBits { width: 96, signed: false, value: [3458764518920814592, 805306370], unknown: [0, 0] })]) for Dyn)
+t_trace_param_fst	OK
+t_trace_param_saif	OK
+t_trace_param_vcd	OK
+t_trace_scope_no_inline	OK
+t_trace_scope_vlt	OK
+t_trace_split_cfuncs	OK
+t_trace_split_struct_vcd	OK
+t_trace_split_struct_fst	OK
+t_trace_split_struct_saif	OK
+t_trace_string_fst	UNSUPPORTED: unsupported by the native generator: non-bit value in the static path (kernel: port variable `clk`) (hier: parameter value Aggregate([Str("zero"), Str("one"), Str("two"), Str("three"), Str("four"), Str("five"), Str("six"), Str("seven")]) for Dyn)
+t_trace_string	UNSUPPORTED: unsupported by the native generator: non-bit value in the static path (kernel: port variable `clk`) (hier: parameter value Aggregate([Str("zero"), Str("one"), Str("two"), Str("three"), Str("four"), Str("five"), Str("six"), Str("seven")]) for Dyn)
+t_trace_struct_alias_fst	OK
+t_trace_struct_alias_vcd	OK
+t_trace_struct_array_multi_inst_cc_fst	OK
+t_trace_struct_array_multi_inst_cc_saif	OK
+t_trace_struct_array_multi_inst_cc_vcd	OK
+t_trace_timescale	OK
+t_trace_timing1	OK
+t_trace_timing_fst	UNSUPPORTED: fork (hier: fork)
+t_trace_timing_saif	UNSUPPORTED: fork (hier: fork)
+t_trace_timing_vcd	UNSUPPORTED: fork (hier: fork)
+t_trace_type_alias	OK
+t_trace_var_kind_cc_fst	OK
+t_trace_ub_misaligned_address	OK
+t_trace_var_kind_cc_saif	OK
+t_trace_var_kind_cc_vcd	OK
+t_trace_vif_class_clk_multi	UNSUPPORTED: fork (hier: fork)
+t_trace_vif_class_clk	UNSUPPORTED: class object in a single-instance design (hier: task `run` that suspends)
+t_trace_wide_initial_wait	OK
+t_trace_wide_struct	OK
+t_tri_assigndly_nba	OK
+t_tri_clocking	UNSUPPORTED: preponed/observed/reactive/postponed process ($sampled, $past, clocking block) (hier: preponed/observed/reactive/postponed process ($sampled, $past, clocking block))
+t_tri_cond_eqcase_with_1	OK
+t_tri_eqcase	OK
+t_tri_dangle	OK
+t_tri_eqcase_input	OK
+t_tri_gate_many	OK
+t_tri_gen	OK
+t_tri_graph	OK
+t_tri_iface_port	OK
+t_tri_iface_semantics	OK
+t_tri_ifbegin	OK
+t_tri_inout2	UNSUPPORTED: drive strengths (hier: drive strengths)
+t_tri_no_top	UNSUPPORTED: task `chk_sigs` that suspends (hier: task `chk_sigs` that suspends)
+t_tri_proc_reassign_timing	OK
+t_tri_public	OK
+t_tri_pull01	OK
+t_tri_pull_implicit	UNSUPPORTED: unsupported by the native generator: variable `pd` is not a native field (kernel: net `pd`) (hier: drive strengths)
+t_tri_pullup_bus	UNSUPPORTED: drive strengths (hier: drive strengths)
+t_tri_pullvec	UNSUPPORTED: unsupported by the native generator: variable `w` is not a native field (kernel: port variable `clk`) (hier: drive strengths)
+t_tri_root_ref	OK
+t_tri_select_eqcase	OK
+t_tri_select_unsized	OK
+t_tri_unconn	UNSUPPORTED: drive strengths (hier: drive strengths)
+t_tri_top_en_out_bad	OK
+t_type	OK
+t_type_array	OK
+t_type_match	UNSUPPORTED: non-bit net or port `c` (hier: non-bit net or port `c`)
+t_type_param	OK
+t_type_param_collision	OK
+t_typedef	OK
+t_typedef_array	OK
+t_typedef_consistency_0	OK
+t_typedef_fwd_nested	OK
+t_typedef_iface_typedef2	OK
+t_typedef_package	OK
+t_typedef_param	OK
+t_typedef_param_class	OK
+t_trace_split_cfuncs_dpi_export	OK
+t_typedef_signed	UNSUPPORTED: combinational process reading an array or real variable (hier: combinational process reading an array or real variable)
+t_typedef_port	OK
+t_typename	OK
+t_udp_binary	UNSUPPORTED: more than one top
+t_udp_delay	OK
+t_udp_nonsequential	OK
+t_udp_nonsequential_x	OK
+t_udp_sequential	OK
+t_udp_sequential_x	OK
+t_unbounded	OK
+t_unconnected	OK
+t_union_soft	OK
+t_union_unpacked	UNSUPPORTED: field of Union { fields: [("val1", t0), ("val2", t1), ("r", t2)] } (hier: field of Union { fields: [("val1", t0), ("val2", t1), ("r", t2)] })
+t_unique0_case	OK
+t_uniqueif_else	OK
+t_unopt_array	UNSUPPORTED: combinational process reading an array or real variable (hier: combinational process reading an array or real variable)
+t_unopt_array_typedef	UNSUPPORTED: combinational process reading an array or real variable (hier: combinational process reading an array or real variable)
+t_unopt_bound	UNSUPPORTED: event control on a non-bit variable, array element or local (hier: event control on a non-bit variable, array element or local)
+t_unopt_combo	OK
+t_unopt_combo_isolate	OK
+t_unopt_combo_waive	OK
+t_unopt_combo_isolate_vlt	OK
+t_unopt_converge_initial_run_bad	OK
+t_unopt_converge_ndbg_bad	OK
+t_unopt_converge_print_bad	OK
+t_unopt_converge_run_bad	OK
+t_unpacked_array_p_fmt	OK
+t_unpacked_array_order	UNSUPPORTED: parameter value Aggregate([Aggregate([Bits(ConstBits { width: 2, signed: false, value: [0], unknown: [0] }), Bits(ConstBits { width: 2, signed: false, value: [1], unknown: [0] })]), Aggregate([Bits(ConstBits { width: 2, signed: false, value: [2], unknown: [0] }), Bits(ConstBits { width: 2, signed: false, value: [3], unknown: [0] })])]) for Dyn (hier: parameter value Aggregate([Aggregate([Bits(ConstBits { width: 2, signed: false, value: [0], unknown: [0] }), Bits(ConstBits { width: 2, signed: false, value: [1], unknown: [0] })]), Aggregate([Bits(ConstBits { width: 2, signed: false, value: [2], unknown: [0] }), Bits(ConstBits { width: 2, signed: false, value: [3], unknown: [0] })])]) for Dyn)
+t_unpacked_init	OK
+t_unpacked_reset_bulk	UNSUPPORTED: place argument of a system task (hier: place argument of a system task)
+t_unpacked_str_init2	UNSUPPORTED: parameter value Aggregate([Str("zero"), Str("ra"), Str("sp"), Str("gp"), Str("tp"), Str("t0"), Str("t1"), Str("t2"), Str("s0/fp"), Str("s1"), Str("a0"), Str("a1"), Str("a2"), Str("a3"), Str("a4"), Str("a5"), Str("a6"), Str("a7"), Str("s2"), Str("s3"), Str("s4"), Str("s5"), Str("s6"), Str("s7"), Str("s8"), Str("s9"), Str("s10"), Str("s11"), Str("t3"), Str("t4"), Str("t5"), Str("t6")]) for Dyn (hier: parameter value Aggregate([Str("zero"), Str("ra"), Str("sp"), Str("gp"), Str("tp"), Str("t0"), Str("t1"), Str("t2"), Str("s0/fp"), Str("s1"), Str("a0"), Str("a1"), Str("a2"), Str("a3"), Str("a4"), Str("a5"), Str("a6"), Str("a7"), Str("s2"), Str("s3"), Str("s4"), Str("s5"), Str("s6"), Str("s7"), Str("s8"), Str("s9"), Str("s10"), Str("s11"), Str("t3"), Str("t4"), Str("t5"), Str("t6")]) for Dyn)
+t_unpacked_struct_redef	OK
+t_unpacked_struct_sel	OK
+t_unpacked_to_packed_param	UNSUPPORTED: parameter value Aggregate([Bits(ConstBits { width: 16, signed: false, value: [12594], unknown: [0] }), Bits(ConstBits { width: 16, signed: false, value: [13108], unknown: [0] }), Bits(ConstBits { width: 16, signed: false, value: [13622], unknown: [0] })]) for Dyn (hier: parameter value Aggregate([Bits(ConstBits { width: 16, signed: false, value: [12594], unknown: [0] }), Bits(ConstBits { width: 16, signed: false, value: [13108], unknown: [0] }), Bits(ConstBits { width: 16, signed: false, value: [13622], unknown: [0] })]) for Dyn)
+t_unpacked_to_queue	UNSUPPORTED: call target Static(cls0, f2) (hier: op Str(Ne, [%10, %11]))
+t_unpacked_wide_unknown	UNSUPPORTED: task `send_req_packets` that suspends (hier: task `send_req_packets` that suspends)
+t_unroll_automatic_task_fork	UNSUPPORTED: fork (hier: fork)
+t_unroll_complexcond	OK
+t_unroll_delay	OK
+t_unroll_forfor	OK
+t_unroll_genf	OK
+t_unroll_nested	OK
+t_unroll_nested_unroll	OK
+t_unroll_signed	OK
+t_unroll_stmt	OK
+t_user_type_xassign	OK
+t_unroll_unopt_io	OK
+t_type_non_type	OK
+t_uvm_return_type	OK
+t_uvm_return_type2	OK
+t_uvm_static_func1	OK
+t_uvm_return_type3	OK
+t_uvm_typeof_type	OK
+t_var_assign_landr	OK
+t_var_assign_landr_noexpand	OK
+t_var_const	OK
+t_var_dotted1_inl0	OK
+t_var_dotted1_inl1	OK
+t_var_dotted1_inl2	OK
+t_var_escape	OK
+t_var_escape_noinl	OK
+t_var_in_assign	OK
+t_var_in_assign_pedantic	OK
+t_var_init	OK
+t_var_local	OK
+t_var_nonamebegin	OK
+t_var_outoforder	OK
+t_var_overzero	OK
+t_var_pins_array_assign	UNSUPPORTED: unsupported by the native generator: op Const(Aggregate([Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] }), Bits(ConstBits { width: 65, signed: false, value: [1, 0], unknown: [0, 0] })])) in the static path (kernel: port variable `output_vec`) (hier: non-bit net or port `output_vec`)
+t_var_ref	OK
+t_var_ref_noinline	OK
+t_var_ref_port	OK
+t_var_ref_port_noinline	OK
+t_var_rsvd_port	OK
+t_var_set_link	OK
+t_var_static	UNSUPPORTED: op Str(Eq, [%1, %2]) (hier: op Str(Eq, [%1, %2]))
+t_var_static_param	OK
+t_var_tieout	OK
+t_var_top_struct	UNSUPPORTED: non-bit net or port `i_ram_mbist` (hier: non-bit net or port `i_ram_mbist`)
+t_variable_shadow_type	OK
+t_var_xref_gen	UNSUPPORTED: combinational process reading an array or real variable (hier: combinational process reading an array or real variable)
+t_virtual_interface_delayed	UNSUPPORTED: class object in a single-instance design (hier: task `run` that suspends)
+t_virtual_interface_member_trigger	OK
+t_virtual_interface_gen_for_ref	OK
+t_virtual_interface_member_trigger_real	UNSUPPORTED: class object in a single-instance design (hier: fork)
+t_virtual_interface_method_sched	OK
+t_virtual_interface_method	UNSUPPORTED: fork (hier: fork)
+t_virtual_interface_only_with_assignw	UNSUPPORTED: class object in a single-instance design (hier: task `test` that suspends)
+t_virtual_interface_param_bind	OK
+t_virtual_interface_param	OK
+t_virtual_interface_trigger_unsup	OK
+t_virtual_interface_unused_task_trigger	OK
+t_vlcov_fsm_report	OK
+t_vlcov_hier_report_runtime	OK
+t_vpi_comb_protect_ids	OK
+t_virtual_interface_pkg	UNSUPPORTED: virtual call on a non-class value (hier: virtual call on a non-class value)
+t_vpi_empty	OK
+t_vpi_forceable_unpacked_struct	OK
+t_vpi_comb_trace	OK
+t_vpi_interface_ref	OK
+t_vpi_interface_ref_array	OK
+t_vpi_interface_ref_name	OK
+t_vpi_interface_ref_trace	OK
+t_vpi_forceable_bad	OK
+t_vpi_onetime_cbs	OK
+t_vpi_finish	OK
+t_wait_0	UNSUPPORTED: fork (hier: fork)
+t_wait_0_kill	UNSUPPORTED: fork (hier: fork)
+t_wait_0_leaky	UNSUPPORTED: fork (hier: fork)
+t_wait_0_nested_funcs	UNSUPPORTED: class object in a single-instance design (hier: fork)
+t_wait_const	UNSUPPORTED: wait(condition) (hier: wait(condition))
+t_wait_iface_vif	UNSUPPORTED: task `run` that suspends (hier: task `run` that suspends)
+t_wait_method_recheck	UNSUPPORTED: class object in a single-instance design (hier: fork)
+t_wait_timing	UNSUPPORTED: wait(condition) (hier: wait(condition))
+t_while_cond_is_stmt	OK
+t_while_finish	OK
+t_while_timing_control	OK
+t_wildcard_sideeffect	OK
+t_wire_net_test	OK
+t_wire_types	OK
+t_vpi_stop_bad	OK
+t_wide_temp_while_cond	OK
+t_x_rand_scoped_is_random	UNSUPPORTED: system task Fopen (hier: system task Fopen)
+t_x_rand_stability	OK
+t_vpi_release_dup_bad	OK
+t_x_rand_stability_add	OK
+t_x_rand_stability_add_trace	OK
+t_x_rand_stability_trace	OK
+t_x_rand_stability_zeros	OK

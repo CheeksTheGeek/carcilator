@@ -251,6 +251,25 @@ pub fn optimize_body(
     stats
 }
 
+/// Bodies whose process has an explicit event list that indexes with body values
+/// (`@(a[i], b[2])`). The list lives outside the body, so DCE and renumbering would leave its
+/// `ValueId`s dangling; such bodies are left as lowered.
+fn sens_pinned(def: &Definition) -> Vec<bool> {
+    let mut pinned = vec![false; def.bodies.len()];
+    for p in def.procs.iter() {
+        if let Sensitivity::Explicit(e) = &p.sens {
+            let mut any = false;
+            for t in &e.terms {
+                t.place.values(&mut |_| any = true);
+            }
+            if any {
+                pinned[p.body.index()] = true;
+            }
+        }
+    }
+    pinned
+}
+
 fn body_infos(def: &Definition, dead: Arc<[bool]>, dead_storage: bool) -> Vec<BodyInfo> {
     let dead: Arc<[bool]> = if dead_storage {
         dead
@@ -361,7 +380,11 @@ fn optimize_once(d: &mut Design, opts: &Options) -> Stats {
     if opts.verify_each {
         let mut total = Stats::default();
         for (di, infos) in def_infos.iter().enumerate() {
+            let pinned = sens_pinned(&d.defs[DefId::new(di)]);
             for (bi, info) in infos.iter().enumerate() {
+                if pinned[bi] {
+                    continue;
+                }
                 let (di_id, bi_id) = (DefId::new(di), BodyId::new(bi));
                 total.merge(&run_verified(d, di_id, bi_id, info, opts, &passes));
             }
@@ -377,8 +400,11 @@ fn optimize_once(d: &mut Design, opts: &Options) -> Stats {
     let types: &TypeTable = types;
     let mut items: Vec<(&mut Body, &BodyInfo)> = Vec::new();
     for (def, infos) in defs.iter_mut().zip(&def_infos) {
-        for (b, info) in def.bodies.iter_mut().zip(infos) {
-            items.push((b, info));
+        let pinned = sens_pinned(def);
+        for ((b, info), pin) in def.bodies.iter_mut().zip(infos).zip(pinned) {
+            if !pin {
+                items.push((b, info));
+            }
         }
     }
     for pkg in packages.iter_mut() {

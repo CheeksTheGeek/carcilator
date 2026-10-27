@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! File descriptors of generated models (`$fopen` and friends): a port of the file table of
+//! `carc-interp` (`sys.rs`: `files`, `next_fd`, `eof`). Descriptors 1 and 2 are the standard
+//! streams and never reach the table; the first opened file is 3.
+
+use std::collections::{HashMap, HashSet};
+use std::io::{Read, Seek, Write};
+
+/// The open files of a run.
+#[derive(Default)]
+pub struct Files {
+    files: HashMap<u32, std::fs::File>,
+    next_fd: u32,
+    eof: HashSet<u32>,
+}
+
+impl Files {
+    /// An empty table.
+    pub fn new() -> Self {
+        Files {
+            files: HashMap::new(),
+            next_fd: 3,
+            eof: HashSet::new(),
+        }
+    }
+
+    /// `$fopen(name, mode)`: the descriptor, 0 when the file cannot be opened.
+    pub fn open(&mut self, name: &str, mode: &str) -> u32 {
+        let file = if mode.starts_with('r') {
+            std::fs::File::open(name)
+        } else if mode.starts_with('a') {
+            std::fs::OpenOptions::new()
+                .append(true)
+                .create(true)
+                .open(name)
+        } else {
+            std::fs::File::create(name)
+        };
+        match file {
+            Ok(fh) => {
+                let n = self.next_fd;
+                self.next_fd += 1;
+                self.files.insert(n, fh);
+                n
+            }
+            Err(_) => 0,
+        }
+    }
+
+    /// `$fclose`.
+    pub fn close(&mut self, fd: u32) {
+        self.files.remove(&fd);
+        self.eof.remove(&fd);
+    }
+
+    /// `$feof`.
+    pub fn feof(&self, fd: u32) -> bool {
+        self.eof.contains(&fd)
+    }
+
+    /// `$fgetc`: the byte, -1 at the end of the file.
+    pub fn fgetc(&mut self, fd: u32) -> i64 {
+        let mut byte = [0u8];
+        let got = self
+            .files
+            .get_mut(&fd)
+            .is_some_and(|fh| fh.read(&mut byte).unwrap_or(0) == 1);
+        if got {
+            i64::from(byte[0])
+        } else {
+            self.eof.insert(fd);
+            -1
+        }
+    }
+
+    /// `$ungetc`: only the byte just read can be pushed back. 0 on success, -1 otherwise.
+    pub fn ungetc(&mut self, fd: u32) -> i64 {
+        let ok = self
+            .files
+            .get_mut(&fd)
+            .is_some_and(|fh| fh.seek(std::io::SeekFrom::Current(-1)).is_ok());
+        self.eof.remove(&fd);
+        if ok { 0 } else { -1 }
+    }
+
+    /// `$ftell`.
+    pub fn ftell(&mut self, fd: u32) -> i64 {
+        self.files
+            .get_mut(&fd)
+            .and_then(|fh| fh.stream_position().ok())
+            .map_or(-1, |p| p as i64)
+    }
+
+    /// `$fseek(fd, off, origin)` and `$rewind` (`origin` 0, `off` 0): 0 on success, -1 otherwise.
+    pub fn fseek(&mut self, fd: u32, off: i64, origin: Option<u64>) -> i64 {
+        let to = match origin {
+            Some(0) => Some(std::io::SeekFrom::Start(off as u64)),
+            Some(1) => Some(std::io::SeekFrom::Current(off)),
+            Some(2) => Some(std::io::SeekFrom::End(off)),
+            _ => None,
+        };
+        self.eof.remove(&fd);
+        let ok = to.is_some_and(|to| {
+            self.files
+                .get_mut(&fd)
+                .is_some_and(|fh| fh.seek(to).is_ok())
+        });
+        if ok { 0 } else { -1 }
+    }
+
+    /// `$fflush(fd)`.
+    pub fn fflush(&mut self, fd: u32) {
+        if let Some(f) = self.files.get_mut(&fd) {
+            let _ = f.flush();
+        }
+    }
+
+    /// Write to a descriptor of the table (nothing for an unknown one).
+    pub fn write(&mut self, fd: u32, bytes: &[u8]) {
+        if let Some(f) = self.files.get_mut(&fd) {
+            let _ = f.write_all(bytes);
+        }
+    }
+
+    /// `$fgets`: one line including its newline; marks the end of the file when it is hit.
+    pub fn fgets(&mut self, fd: u32) -> Vec<u8> {
+        let mut line = Vec::new();
+        if let Some(fh) = self.files.get_mut(&fd) {
+            let mut byte = [0u8];
+            loop {
+                if fh.read(&mut byte).unwrap_or(0) != 1 {
+                    self.eof.insert(fd);
+                    break;
+                }
+                line.push(byte[0]);
+                if byte[0] == b'\n' {
+                    break;
+                }
+            }
+        }
+        line
+    }
+
+    /// The rest of the file and the offset it starts at (for `$fscanf`).
+    pub fn rest(&mut self, fd: u32) -> (Vec<u8>, u64) {
+        let mut rest = Vec::new();
+        let mut at = 0;
+        if let Some(fh) = self.files.get_mut(&fd) {
+            at = fh.stream_position().unwrap_or(0);
+            let _ = fh.read_to_end(&mut rest);
+        }
+        (rest, at)
+    }
+
+    /// After a scan: continue at `to`, mark the end of the file if `at_end`.
+    pub fn resume(&mut self, fd: u32, to: u64, at_end: bool) {
+        if let Some(fh) = self.files.get_mut(&fd) {
+            let _ = fh.seek(std::io::SeekFrom::Start(to));
+            if at_end {
+                self.eof.insert(fd);
+            }
+        }
+    }
+}

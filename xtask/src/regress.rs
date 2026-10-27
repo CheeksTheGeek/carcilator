@@ -88,6 +88,10 @@ pub struct Opts {
     /// `--simulator carcilator-interp`: `carcilator --interp` (slang -> CIR -> interpreter). Results
     /// go to `docs/regress-status-v2.tsv` with a `cause` column.
     pub interp: bool,
+    /// `--native-check <file>`: run each test's verilate step with the native generator in check
+    /// mode (no build) and append `<test>\t<verdict>` to the file; no pass/fail judgement.
+    /// `tools/native_gaps.py` ranks the result.
+    pub native_check: Option<PathBuf>,
 }
 
 fn default_tag() -> String {
@@ -118,6 +122,7 @@ pub fn parse_args(args: &[String]) -> Result<Opts, String> {
         reference_port: false,
         frontend_only: false,
         interp: false,
+        native_check: None,
     };
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -148,6 +153,7 @@ pub fn parse_args(args: &[String]) -> Result<Opts, String> {
                 }
             }
             "--check" => o.check = true,
+            "--native-check" => o.native_check = Some(PathBuf::from(val("--native-check")?)),
             "--reference-port" => o.reference_port = true,
             "--frontend-only" => o.frontend_only = true,
             "--tier" => {
@@ -797,6 +803,11 @@ pub fn run(opts: &Opts) -> Result<ExitCode, String> {
         .env("CCACHE_DIR", Path::new(REGRESS_ROOT).join("ccache"))
         .env("TMPDIR", &tmp)
         .env("PYTHONDONTWRITEBYTECODE", "1");
+    if let Some(f) = &opts.native_check {
+        let _ = fs::remove_file(f);
+        cmd.env("CARCILATOR_NATIVE_CHECK", f)
+            .env("CARCILATOR_CODEGEN", "native");
+    }
     for t in &tests {
         cmd.arg(format!("t/{}.py", t.name));
     }
@@ -818,6 +829,9 @@ pub fn run(opts: &Opts) -> Result<ExitCode, String> {
         started.elapsed().as_secs()
     );
 
+    if opts.native_check.is_some() {
+        return Ok(ExitCode::SUCCESS);
+    }
     if opts.frontend_only {
         return frontend_report(opts, &repo, &work, &tests);
     }

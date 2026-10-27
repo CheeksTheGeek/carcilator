@@ -377,6 +377,9 @@ impl VerilatedModel for {model} {{
             self.started = true;
             start(&mut self.w, &mut self.k);
         }}
+        // The Preponed region of this time step runs before the inputs change
+        // (`Interp::set_input` -> `ensure_preponed`).
+        self.k.run_preponed(&mut self.w);
 {push_in}        self.k.eval_timed(&mut self.w);
         self.ctx.with(|c| std::mem::swap(c, &mut self.k.ctx));
         self.pull_ports();

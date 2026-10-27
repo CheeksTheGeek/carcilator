@@ -383,8 +383,14 @@ fn emit_proc<'a>(
     let _ = ty;
     let i = inst;
     let reg = match region {
-        ProcKind::Observed => format!("k.set_region(t, {});", "carcilator_rt::native::kernel::REGION_OBSERVED"),
-        ProcKind::Reactive => format!("k.set_region(t, {});", "carcilator_rt::native::kernel::REGION_REACTIVE"),
+        ProcKind::Observed => format!(
+            "k.set_region(t, {});",
+            "carcilator_rt::native::kernel::REGION_OBSERVED"
+        ),
+        ProcKind::Reactive => format!(
+            "k.set_region(t, {});",
+            "carcilator_rt::native::kernel::REGION_REACTIVE"
+        ),
         _ => String::new(),
     };
     Ok(match sk {

@@ -916,7 +916,10 @@ impl<W> Kernel<W> {
                 for it in q {
                     self.exec_item(w, it);
                 }
-            } else if let Some(it) = self.observed.pop_front().or_else(|| self.reactive.pop_front())
+            } else if let Some(it) = self
+                .observed
+                .pop_front()
+                .or_else(|| self.reactive.pop_front())
             {
                 self.exec_item(w, it);
             } else {

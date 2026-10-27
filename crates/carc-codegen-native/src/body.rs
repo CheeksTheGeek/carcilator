@@ -976,7 +976,9 @@ impl<'a, 'b> Em<'a, 'b> {
                     continue;
                 }
                 if !matches!(t.edge, Edge::Change | Edge::Event)
-                    || pr.lsb.is_some() || !pr.dsteps.is_empty() {
+                    || pr.lsb.is_some()
+                    || !pr.dsteps.is_empty()
+                {
                     return unsup("edge or part select on a non-bit variable");
                 }
                 let _ = writeln!(
@@ -1139,7 +1141,11 @@ impl<'a, 'b> Em<'a, 'b> {
             }
         }
         let ops = std::mem::replace(&mut self.out, saved_out);
-        let a = if res.is_ok() { self.fmt_args(rest) } else { Ok(String::new()) };
+        let a = if res.is_ok() {
+            self.fmt_args(rest)
+        } else {
+            Ok(String::new())
+        };
         self.frame = saved_frame;
         res?;
         let a = a?;

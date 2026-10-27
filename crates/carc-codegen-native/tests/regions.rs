@@ -175,3 +175,40 @@ endmodule
     );
     assert!(t.contains("p=9 q=10"), "{t}");
 }
+
+/// The generated model driven from outside (the C++ main shape): `clk` toggled by the host, the
+/// time advanced between evals. Preponed sampling must see the pre-toggle values.
+#[test]
+fn host_driven_clock_samples_in_preponed() {
+    let path =
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/regions_host.sv");
+    let opts = carc_options::options::Options::parse(&[
+        "--binary".to_string(),
+        "--assert".to_string(),
+        path.display().to_string(),
+    ])
+    .expect("options");
+    let mut diag = carc_util::Diag::new_buffered();
+    let sd = carc_front::compile(&opts, &mut diag).expect("slang design");
+    let mut d = carc_elab::elaborate(&sd, &mut diag);
+    assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
+    carc_opt::optimize(&mut d, &carc_opt::Options::default());
+    const TB: &str = r#"
+fn testbench(top: &mut Vdut) -> i32 {
+    top.eval();
+    top.context().time_inc(10);
+    let mut clk = 0u64;
+    for _ in 0..40 {
+        clk ^= 1;
+        top.set_u64("clk", clk);
+        top.eval();
+        top.context().time_inc(5);
+    }
+    0
+}
+"#;
+    let (code, out) = run_generated_tb(&d, "regions_host", TB);
+    assert_eq!(code, 0, "{out}");
+    // The timed-clock form of the same design (the interpreter's run) prints `fails=4`.
+    assert!(out.contains("fails=4"), "{out}");
+}

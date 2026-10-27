@@ -69,7 +69,6 @@
 | fork/join, streaming operators, `iff` event guards, pattern-matching `if`, `inout`/`ref` port connections, `$displayb/h/o` | supported | `%Error-UNSUPPORTED` with location | not yet lowered |
 
 | string `compare` result | libstdc++ `std::string::compare` raw difference (32 for "Hello World" vs "Hello") | -1/0/1 | LRM 6.16.8 only specifies the sign; the raw value is an implementation leak |
-| `$printtimescale` text | `Time scale of t is 1ns / 1ps` (verilated.cpp:3144) | `Time scale of (t) is 1ns / 1ps` | LRM 20.4.1 example output parenthesises the scope |
 | `$writemem*` address lines | never writes `@addr` | same (the LRM makes them optional); addresses count from the lowest declared address upward (21.4) | matches Verilator for ascending memories |
 | drive-strength resolution of continuous assignments | strengths ignored: two `strong` drivers `1'b1`/`1'b0` on a `wire` read 1 (Verilator 5.053, empirically) | `x` (LRM 28.12: equal strength, opposite values) | LRM wins. Strong-over-weak, pullup-over-Z and pulldown results agree with Verilator |
 
@@ -444,3 +443,9 @@ before initials and before clocked logic samples them (`noalias_ports`, `concat_
   `Context::value_plusargs_str`) and the C marshalling of `const char*` in the static DPI calls.
   Not done in this lane; `CARC_DYN_LOG=1` shows the chain (`Dpi` on the initial, `ReadsDynamic` on
   the clocked block).
+
+## VPI (native `--vpi`)
+
+See `docs/vpi.md`. Departures: tests with `--exe` and their own C++ `main()` are rejected
+(`only --binary and --lint-only`); variables are registered for single-instance kernel-path designs only; no
+force/release, struct members, native VCD tracing or `--protect-ids` name hashing.

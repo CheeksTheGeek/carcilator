@@ -549,7 +549,7 @@ impl<'d> Interp<'d> {
             }
             SysFn::PrintTimescale => {
                 let s = format!(
-                    "Time scale of ({}) is {} / {}\n",
+                    "Time scale of {} is {} / {}\n",
                     scope,
                     scale_str(unit),
                     scale_str(i32::from(self.d.timescale.precision.0)),
@@ -1098,16 +1098,11 @@ fn bit_of(b: bool) -> Bit {
 }
 
 fn scale_str(e: i32) -> String {
-    let (n, u) = match e {
-        0 => (1, "s"),
-        -3 => (1, "ms"),
-        -6 => (1, "us"),
-        -9 => (1, "ns"),
-        -12 => (1, "ps"),
-        -15 => (1, "fs"),
-        _ => (1, "s"),
-    };
-    format!("{n}{u}")
+    // 1, 10 or 100 of the engineering unit at or above 10^e.
+    let k = e.div_euclid(3).clamp(-5, 0);
+    let mag = 10i64.pow((e - 3 * k).clamp(0, 2) as u32);
+    let u = ["fs", "ps", "ns", "us", "ms", "s"][(k + 5) as usize];
+    format!("{mag}{u}")
 }
 
 /// One conversion of a `$sscanf`/`$fscanf` format: the conversion letter and the matched text.

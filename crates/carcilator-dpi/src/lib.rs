@@ -117,19 +117,27 @@ pub fn thread_context() -> Option<ContextRef> {
     CONTEXT.with(|c| c.borrow().clone())
 }
 
+/// Run `f` on the context of the running model: the kernel's while it evaluates (the shared
+/// context is lent to it for the step), else the installed thread context.
+pub(crate) fn with_ctx<R>(f: impl FnOnce(&mut carcilator_rt::Context) -> R) -> Option<R> {
+    if let Some(a) = carcilator_rt::native::vpi::access() {
+        // SAFETY: `Access::ctx` points into the running kernel for as long as it is set.
+        return Some(f(unsafe { &mut *a.ctx }));
+    }
+    thread_context().map(|c| c.with(f))
+}
+
 /// `VL_SVDPI_WARN_` / `VL_PRINTF_MT`: print through the context.
 pub(crate) fn warn_print(msg: &str) {
-    match thread_context() {
-        Some(ctx) => ctx.with(|c| c.print(msg.as_bytes())),
-        None => print!("{msg}"),
+    if with_ctx(|c| c.print(msg.as_bytes())).is_none() {
+        print!("{msg}");
     }
 }
 
 /// `VL_FATAL_MT(__FILE__, __LINE__, "", msg)`.
 pub(crate) fn fatal(file: &str, line: i32, msg: &str) -> ! {
-    match thread_context() {
-        Some(ctx) => ctx.with(|c| c.fatal(FileLine::new(file, line), msg)),
-        None => eprintln!("{msg}"),
+    if with_ctx(|c| c.fatal(FileLine::new(file, line), msg)).is_none() {
+        eprintln!("{msg}");
     }
     // `Context::fatal` exits or panics; reaching here means a hook returned.
     std::process::abort()

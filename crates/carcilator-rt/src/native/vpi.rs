@@ -1,0 +1,263 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! The VPI seam of natively generated models (`docs/vpi.md`).
+//!
+//! A model built with `--vpi` registers a [`Table`] (its scopes and public signals, with typed
+//! accessor functions the generator emitted) and the `carcilator-vpi` crate installs [`Hooks`]
+//! (the callback dispatchers). [`Kernel::run_vpi`](super::kernel::Kernel::run_vpi) follows the
+//! `--vpi` main loop of `V3EmitCMain.cpp:106-157` and calls the hooks at the same places.
+//!
+//! This module holds no VPI semantics: it is the registry, the per-thread access pointers the
+//! hooks use to reach the running world, and the runtime library loader
+//! (`Verilated::loadVpiLib`, `verilated.cpp:310-354`).
+//!
+//! Departure: Verilator keeps scopes and variables in `VerilatedScope` objects built from
+//! generated static tables; here the generator emits one [`Table`] value and the accessors are
+//! plain function pointers over the generated `World`, so no model layout is shared with C.
+
+use crate::context::{Context, FileLine};
+use crate::native::bitvec::BitVec;
+use std::cell::{Cell, RefCell};
+use std::ffi::{CStr, CString, c_void};
+use std::rc::Rc;
+
+/// `VerilatedScope::Type`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ScopeKind {
+    /// `SCOPE_MODULE`.
+    Module,
+    /// `SCOPE_INTERFACE`.
+    Interface,
+    /// `SCOPE_PACKAGE`.
+    Package,
+    /// `SCOPE_OTHER` (generate block, named block).
+    Other,
+}
+
+/// One scope (`VerilatedScope`).
+#[derive(Clone, Debug)]
+pub struct ScopeInfo {
+    /// Full name as found by `scopeFind` (`t.sub`, or `top.t` under a driver main).
+    pub name: String,
+    /// Definition name (`vpiDefName`).
+    pub defname: String,
+    /// Time unit as a power of ten.
+    pub timeunit: i8,
+    /// Kind.
+    pub kind: ScopeKind,
+}
+
+/// What a variable holds.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum VarKind {
+    /// Packed bits (two- or four-state), at most 64 bits per element in the first cut.
+    Bits,
+    /// `real`.
+    Real,
+    /// `string`.
+    Str,
+}
+
+/// Direction as `VerilatedVarProps` stores it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Dir {
+    /// Not a port.
+    None,
+    /// Input.
+    In,
+    /// Output.
+    Out,
+    /// Inout.
+    InOut,
+}
+
+/// Reads element `elem` of a variable from the world pointer.
+pub type GetFn = unsafe fn(*const (), usize) -> BitVec;
+/// Writes element `elem` of a variable: `(world, kernel, elem, value)`.
+pub type PutFn = unsafe fn(*mut (), *mut (), usize, &BitVec);
+
+/// One public variable (`VerilatedVar`).
+#[derive(Clone)]
+pub struct VarInfo {
+    /// Index into [`Table::scopes`].
+    pub scope: usize,
+    /// Name within the scope.
+    pub name: String,
+    /// Storage kind.
+    pub kind: VarKind,
+    /// Bits per element.
+    pub width: u32,
+    /// Signed.
+    pub signed: bool,
+    /// Four-state (`logic`, `reg`).
+    pub four: bool,
+    /// Direction.
+    pub dir: Dir,
+    /// Packed dimensions as `(left, right)`, outermost first (empty: a scalar bit).
+    pub packed: Vec<(i32, i32)>,
+    /// Unpacked dimensions as `(left, right)`, outermost first.
+    pub unpacked: Vec<(i32, i32)>,
+    /// Element reader.
+    pub get: GetFn,
+    /// Element writer.
+    pub put: PutFn,
+}
+
+/// The scopes and public variables of the model.
+#[derive(Clone, Default)]
+pub struct Table {
+    /// Scopes.
+    pub scopes: Vec<ScopeInfo>,
+    /// Variables.
+    pub vars: Vec<VarInfo>,
+}
+
+/// Dispatchers the VPI crate installs; each runs with [`access`] set.
+#[derive(Clone, Copy)]
+pub struct Hooks {
+    /// Startup routines are done and the model is built: `cbStartOfSimulation`.
+    pub start: fn(),
+    /// Before `eval`: timed, `cbNextSimTime`, `cbAtStartOfSimTime`.
+    pub before_eval: fn(),
+    /// After `eval`: value changes, `cbAtEndOfSimTime`, `cbReadWriteSynch`, `cbReadOnlySynch`.
+    pub after_eval: fn(),
+    /// `VerilatedVpi::cbNextDeadline` (`u64::MAX`: none).
+    pub deadline: fn() -> u64,
+    /// After `final()`: `cbEndOfSimulation`.
+    pub end: fn(),
+}
+
+/// Raw pointers to the running model, valid while a hook or a callback it calls runs.
+#[derive(Clone, Copy)]
+pub struct Access {
+    /// The generated `World`.
+    pub w: *mut (),
+    /// The `Kernel<World>`.
+    pub k: *mut (),
+    /// The kernel's context.
+    pub ctx: *mut Context,
+}
+
+thread_local! {
+    static TABLE: RefCell<Option<Rc<Table>>> = const { RefCell::new(None) };
+    static HOOKS: Cell<Option<Hooks>> = const { Cell::new(None) };
+    static ACCESS: Cell<Option<Access>> = const { Cell::new(None) };
+}
+
+/// Register the model's scopes and variables (generated `make`).
+pub fn register_table(t: Table) {
+    TABLE.with(|c| *c.borrow_mut() = Some(Rc::new(t)));
+}
+
+/// The registered table, if any.
+pub fn table() -> Option<Rc<Table>> {
+    TABLE.with(|c| c.borrow().clone())
+}
+
+/// Install the VPI hooks: the model was built with `--vpi`.
+pub fn install_hooks(h: Hooks) {
+    HOOKS.with(|c| c.set(Some(h)));
+}
+
+/// The installed hooks.
+pub fn hooks() -> Option<Hooks> {
+    HOOKS.with(Cell::get)
+}
+
+/// Was the model built with `--vpi` (`VM_VPI`)?
+pub fn enabled() -> bool {
+    hooks().is_some()
+}
+
+/// The running model, while a hook runs.
+pub fn access() -> Option<Access> {
+    ACCESS.with(Cell::get)
+}
+
+/// Set [`access`] around `f`, restoring the previous value.
+pub fn with_access<R>(a: Access, f: impl FnOnce() -> R) -> R {
+    let saved = ACCESS.with(|c| c.replace(Some(a)));
+    let r = f();
+    ACCESS.with(|c| c.set(saved));
+    r
+}
+
+/// `Verilated::loadVpiLib` (`verilated.cpp:310-354`): load `<lib>[:<entry>]` and run its startup
+/// routines, or the named bootstrap. Errors are fatal with an empty file name, as there.
+pub fn load_lib(ctx: &mut Context, arg: &str) {
+    if arg.is_empty() {
+        return;
+    }
+    // Split <lib>:<bootstrap> on the last ':'.
+    let (libpath, entry) = match arg.rfind(':') {
+        Some(p) => (&arg[..p], Some(&arg[p + 1..])),
+        None => (arg, None),
+    };
+    let fl = FileLine::new("", 0);
+    let Ok(clib) = CString::new(libpath) else {
+        ctx.fatal(fl, &format!("Cannot load VPI library: {libpath}"));
+        return;
+    };
+    // SAFETY: plain `dlopen`/`dlsym`; the entry points are the C functions the VPI standard
+    // defines (`void (*)(void)`), called from the one simulation thread.
+    unsafe {
+        let handle = libc::dlopen(clib.as_ptr(), libc::RTLD_LAZY);
+        if handle.is_null() {
+            let e = libc::dlerror();
+            let why = if e.is_null() {
+                String::new()
+            } else {
+                CStr::from_ptr(e).to_string_lossy().into_owned()
+            };
+            ctx.fatal(
+                fl,
+                &format!("Cannot load VPI library: {libpath}\n- dlerror: {why}"),
+            );
+            return;
+        }
+        let sym = |h: *mut c_void, n: &str| {
+            let cn = CString::new(n).unwrap_or_default();
+            libc::dlsym(h, cn.as_ptr())
+        };
+        if let Some(entry) = entry {
+            let p = sym(handle, entry);
+            if p.is_null() {
+                ctx.fatal(
+                    fl,
+                    &format!("Cannot find VPI bootstrap '{entry}' in: {libpath}"),
+                );
+                return;
+            }
+            let f: extern "C" fn() = std::mem::transmute::<*mut c_void, extern "C" fn()>(p);
+            f();
+        } else {
+            let p = sym(handle, "vlog_startup_routines");
+            if p.is_null() {
+                ctx.fatal(
+                    fl,
+                    &format!("Cannot find 'vlog_startup_routines' in: {libpath}"),
+                );
+                return;
+            }
+            let arr = p as *const Option<extern "C" fn()>;
+            let mut j = 0;
+            while let Some(f) = *arr.add(j) {
+                f();
+                j += 1;
+            }
+        }
+    }
+}
+
+/// `+verilator+vpi+<arg>` on the command line (`verilated.cpp:3703-3713`).
+pub fn command_arg(ctx: &mut Context, full_arg: &str, payload: &str) {
+    if enabled() {
+        load_lib(ctx, payload);
+    } else {
+        ctx.warn(
+            FileLine::new("COMMAND_LINE", 0),
+            &format!(
+                "+verilator+vpi+ ignored: simulation was not compiled with --vpi '{full_arg}'"
+            ),
+        );
+    }
+}

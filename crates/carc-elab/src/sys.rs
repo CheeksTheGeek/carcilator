@@ -600,6 +600,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let (a, b) = (self.expr(args[0]), self.expr(args[1]));
                 self.b.emit(ty, Op::RealBin(op, a, b))
             }
+            "$printtimescale" if args.is_empty() => {
+                self.sys_emit(void, SysFn::PrintTimescale, vec![])
+            }
             n if n.starts_with("$dump") || matches!(n, "$timeformat" | "$printtimescale") => {
                 if n == "$timeformat" {
                     let a: Vec<Arg> = args.iter().map(|x| Arg::Val(self.expr(*x))).collect();

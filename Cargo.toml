@@ -38,6 +38,7 @@ carc-codegen-native = { path = "crates/carc-codegen-native" }
 carcilator-rt = { path = "crates/carcilator-rt" }
 carcilator-trace = { path = "crates/carcilator-trace" }
 carcilator-dpi = { path = "crates/carcilator-dpi" }
+carcilator-vpi = { path = "crates/carcilator-vpi" }
 test-regress-rs = { path = "test_regress_rs" }
 
 [profile.release]

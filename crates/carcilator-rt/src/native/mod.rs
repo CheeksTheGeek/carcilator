@@ -15,5 +15,6 @@ pub mod net;
 pub mod ops;
 pub mod scanio;
 pub mod strops;
+pub mod vpi;
 
 pub use bitvec::{Bit, BitVec};

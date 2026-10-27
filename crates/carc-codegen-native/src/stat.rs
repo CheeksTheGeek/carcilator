@@ -196,14 +196,35 @@ fn report_dpi(d: &Design, an: &carc_analyze::Analysis, sch: &Schedule, path: &st
 /// Plan the static partition of `design`. `Ok(None)` when there is nothing static to run.
 /// `keep_empty`: a design whose units are all dynamic still gets a (static-free) plan, for the
 /// typed model a testbench drives.
-pub(crate) fn plan(design: &Design, lazy_ok: bool, keep_empty: bool) -> Res<Option<Plan>> {
+///
+/// `all_dynamic`: every unit stays on the event kernel (a static-free plan for a testbench driving
+/// a design whose values the static path cannot hold, e.g. `real`; needs `keep_empty`).
+pub(crate) fn plan(
+    design: &Design,
+    lazy_ok: bool,
+    keep_empty: bool,
+    all_dynamic: bool,
+) -> Res<Option<Plan>> {
     let d = design;
     if d.tops.len() != 1 {
         return unsup("more than one top");
     }
     let top = d.tops[0];
     let an = carc_analyze::analyze_design(d, Default::default());
-    let sch: Schedule = carc_schedule::schedule(d, &an, &Default::default());
+    #[allow(unused_mut)]
+    let mut sch: Schedule = carc_schedule::schedule(d, &an, &Default::default());
+    if all_dynamic {
+        sch.ico.clear();
+        sch.comb.clear();
+        sch.clocked.clear();
+        for i in sch.insts.iter_mut() {
+            for p in i.placement.iter_mut() {
+                if matches!(p, Placement::Ico | Placement::Comb | Placement::Clocked(_)) {
+                    *p = Placement::Dynamic;
+                }
+            }
+        }
+    }
     if let Some(path) = std::env::var_os("CARC_SCHED_DPI_REPORT") {
         report_dpi(d, &an, &sch, &path);
     }

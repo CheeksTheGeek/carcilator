@@ -7,5 +7,12 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
+build = "build.rs"
 
 [dependencies]
+carcilator-rt.workspace = true
+carcilator-dpi.workspace = true
+libc = "0.2"
+
+[build-dependencies]
+cc = "1"

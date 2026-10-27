@@ -67,3 +67,8 @@ fn check(file: &str) {
 fn always_comb_runs_after_the_assigns_feeding_it() {
     check("late_comb.sv");
 }
+
+#[test]
+fn out_of_range_middle_dimension_read_selects_element_zero() {
+    check("mda_oob.sv");
+}

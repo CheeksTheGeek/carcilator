@@ -106,6 +106,9 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     pub inited: HashSet<SymbolId>,
     /// Compound assignment: the current value of the left-hand side, for `LValueReference`.
     pub lv_stack: Vec<(Place, TypeId, ValueId)>,
+    /// Set by an rvalue select: the outermost unpacked select clamps an out-of-range index to the
+    /// first element when it selects a sub-array (Verilator V3Unknown "mid-multidimension read").
+    pub clamp_mid: bool,
     /// `(break target, continue target)` of the enclosing loops.
     pub loops: Vec<(BlockId, BlockId)>,
     /// Function result local and the block that returns it.
@@ -165,6 +168,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             locals: HashMap::new(),
             inited: HashSet::new(),
             lv_stack: Vec::new(),
+            clamp_mid: false,
             loops: Vec::new(),
             ret: None,
             exit_blk: None,
@@ -815,6 +819,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let base = e.select_value()?;
                 let bt = base.expr_type()?;
                 if bt.canonical().is_unpacked_array() {
+                    let clamp = self.clamp_mid;
                     let (bp, bty) = self.place(base)?;
                     let (carc_ir::Type::Unpacked { elem, .. }
                     | carc_ir::Type::Dynamic { elem }
@@ -825,7 +830,29 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                         return None;
                     };
                     let sel = e.selector()?;
-                    let i = self.expr(sel);
+                    self.clamp_mid = false;
+                    let mut i = self.expr(sel);
+                    self.clamp_mid = clamp;
+                    if clamp
+                        && let carc_ir::Type::Unpacked { range, .. } = self.b.types().get(bty).clone()
+                        && matches!(self.b.types().get(elem), carc_ir::Type::Unpacked { .. })
+                        && let Some(info) = self.bi(i)
+                    {
+                        let ity = self.b.types().bits(32, true, info.four_state);
+                        let iv = self.convert(i, ity);
+                        let (lo, hi) = (
+                            i64::from(range.left.min(range.right)),
+                            i64::from(range.left.max(range.right)),
+                        );
+                        let (lo, hi) = (self.b.sint(32, lo), self.b.sint(32, hi));
+                        let a = self.b.bin(BinOp::Ge, iv, lo);
+                        let c = self.b.bin(BinOp::Le, iv, hi);
+                        let ok = self.b.bin(BinOp::LogAnd, a, c);
+                        let one = self.b.uint(1, 1);
+                        let ok = self.b.bin(BinOp::CaseEq, ok, one);
+                        let first = self.b.sint(32, i64::from(range.left));
+                        i = self.b.mux(ok, iv, first);
+                    }
                     Some((BodyBuilder::index(bp, i), elem))
                 } else if bt.canonical().is_integral() {
                     let (bp, bty) = self.place(base)?;
@@ -1591,7 +1618,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     return self.poison(ty);
                 };
                 if bt.canonical().is_unpacked_array() {
-                    match self.place(e) {
+                    let saved = std::mem::replace(&mut self.clamp_mid, true);
+                    let pl = self.place(e);
+                    self.clamp_mid = saved;
+                    match pl {
                         Some((p, pty)) => {
                             self.set_loc(sp);
                             self.b.read(p, pty)

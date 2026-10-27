@@ -25,6 +25,7 @@ mod dpi_stat;
 mod fast;
 mod hier;
 mod model;
+mod modsplit;
 mod stat;
 mod ty;
 mod vpi;
@@ -157,6 +158,7 @@ pub fn check(design: &Design, opts: &GenOptions) -> Result<(), GenError> {
         dpi_rust: opts.dpi_rust.is_some(),
         inline_hier: opts.inline_hier,
         vpi: opts.vpi,
+        max_ops: opts.max_ops_per_fn,
     };
     design::emit(design, opts.testbench.as_deref(), &lay).map(|_| ())
 }
@@ -172,6 +174,7 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         dpi_rust: opts.dpi_rust.is_some(),
         inline_hier: opts.inline_hier,
         vpi: opts.vpi,
+        max_ops: opts.max_ops_per_fn,
     };
     let em = design::emit(design, opts.testbench.as_deref(), &lay)?;
     let name = format!("{}_top", opts.crate_prefix);

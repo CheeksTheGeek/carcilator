@@ -118,8 +118,15 @@ fn var_cell(p: &Place) -> Option<usize> {
 
 /// Split a long list of statements into functions of at most `n` statements; returns the
 /// functions' text and the statement calling them.
-fn chunked(name: &str, defn: usize, stmts: &[String], out: &mut String, fns: &mut usize) -> String {
-    chunked_c(name, defn, stmts, out, fns, false)
+fn chunked(
+    name: &str,
+    defn: usize,
+    stmts: &[String],
+    out: &mut String,
+    fns: &mut usize,
+    n: usize,
+) -> String {
+    chunked_c(name, defn, stmts, out, fns, false, n)
 }
 
 /// As [`chunked`]; with `ctx` the functions take (and the statements use) the context as `c`.
@@ -130,8 +137,10 @@ fn chunked_c(
     out: &mut String,
     fns: &mut usize,
     ctx: bool,
+    n: usize,
 ) -> String {
-    const N: usize = 400;
+    // The long-standing 400-statement cap stays the ceiling; a smaller `max_ops_per_fn` lowers it.
+    let n = n.clamp(1, 400);
     let (decl, arg) = if ctx {
         (", c: &mut Context", ", c")
     } else {
@@ -140,11 +149,11 @@ fn chunked_c(
     if stmts.is_empty() {
         return String::new();
     }
-    if stmts.len() <= N {
+    if stmts.len() <= n {
         return stmts.join("\n");
     }
     let mut call = String::new();
-    for (j, ch) in stmts.chunks(N).enumerate() {
+    for (j, ch) in stmts.chunks(n).enumerate() {
         let _ = writeln!(
             out,
             "#[inline(never)]\nfn {name}_{j}(s: &mut D{defn}{decl}) {{\n{}\n}}\n",
@@ -204,6 +213,7 @@ pub(crate) fn plan(
     lazy_ok: bool,
     keep_empty: bool,
     all_dynamic: bool,
+    max_ops: usize,
 ) -> Res<Option<Plan>> {
     let d = design;
     if d.tops.len() != 1 {
@@ -1013,7 +1023,7 @@ pub(crate) fn plan(
                 }
             }
         }
-        chunked(&format!("{tag}chunk"), tdi, &stmts, code, fns)
+        chunked(&format!("{tag}chunk"), tdi, &stmts, code, fns, max_ops)
     };
     // Incremental comb evaluation: only the steps downstream of what changed need to run.
     let step_io = |st: &CombStep| -> (BTreeSet<String>, BTreeSet<String>) {
@@ -1283,6 +1293,7 @@ pub(crate) fn plan(
             &mut code,
             &mut gfns,
             gsys,
+            max_ops,
         );
         functions += gfns;
         let cdecl = if gsys { "let c = &mut k.ctx; " } else { "" };
@@ -1297,6 +1308,7 @@ pub(crate) fn plan(
                 &lines(&gcopy),
                 &mut code,
                 &mut functions,
+                max_ops,
             );
             let _ = writeln!(copyin, "        if g{gi} {{\n{b}\n        }}");
         }
@@ -1307,6 +1319,7 @@ pub(crate) fn plan(
                 &lines(&gcommit),
                 &mut code,
                 &mut functions,
+                max_ops,
             );
             let _ = writeln!(commit, "        if g{gi} {{\n{b}\n        }}");
         }

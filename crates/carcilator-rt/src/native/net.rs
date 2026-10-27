@@ -22,6 +22,15 @@ pub const TRIREG: u8 = 5;
 /// the held value of a `trireg`).
 pub fn resolve_net(res: u8, drivers: &[(usize, BitVec)], prev: &BitVec) -> BitVec {
     let w = prev.width();
+    if drivers.iter().all(|d| d.1.width() >= w) {
+        return resolve_planes(res, drivers, prev);
+    }
+    resolve_bits(res, drivers, prev)
+}
+
+/// [`resolve_net`] one bit at a time (also the reference of the limb-parallel path).
+fn resolve_bits(res: u8, drivers: &[(usize, BitVec)], prev: &BitVec) -> BitVec {
+    let w = prev.width();
     let mut out = BitVec::zero(w);
     for i in 0..w {
         let bits: Vec<Bit> = drivers.iter().map(|d| d.1.bit(i)).collect();
@@ -70,4 +79,77 @@ pub fn resolve_net(res: u8, drivers: &[(usize, BitVec)], prev: &BitVec) -> BitVe
         out.set_bit(i, b);
     }
     out
+}
+
+/// [`resolve_net`] a limb at a time: per bit position, which of 0/1/X/Z occur among the drivers.
+/// Requires every driver to be at least as wide as the net (the caller checks); the per-bit
+/// loop above handles narrower drivers (their missing bits read X).
+fn resolve_planes(res: u8, drivers: &[(usize, BitVec)], prev: &BitVec) -> BitVec {
+    let w = prev.width();
+    let n = (w as usize).div_ceil(64).max(1);
+    let mut val = vec![0u64; n];
+    let mut unk = vec![0u64; n];
+    for k in 0..n {
+        let (mut h0, mut h1, mut hx) = (0u64, 0u64, 0u64);
+        for d in drivers {
+            let v = d.1.val_plane().get(k).copied().unwrap_or(0);
+            let u = d.1.unk_plane().get(k).copied().unwrap_or(0);
+            h0 |= !v & !u;
+            h1 |= v & !u;
+            hx |= !v & u;
+        }
+        let z = !(h0 | h1 | hx);
+        let (one, x) = match res {
+            WAND => (h1 & !h0 & !hx, hx & !h0),
+            WOR => (h1, hx & !h1),
+            _ => (h1 & !h0 & !hx, hx | (h0 & h1)),
+        };
+        let (pv, pu) = (prev.val_plane()[k], prev.unk_plane()[k]);
+        let (zv, zu) = match res {
+            TRI0 => (0, 0),
+            TRI1 => (!0, 0),
+            TRIREG => (pv, pu),
+            _ => (!0, !0),
+        };
+        val[k] = one | (z & zv);
+        unk[k] = x | (z & zu);
+    }
+    BitVec::from_planes(w, &val, &unk)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn limb_parallel_equals_per_bit() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for round in 0..400 {
+            let w = [1u32, 7, 64, 65, 129, 200][round % 6];
+            let nd = 1 + (next() % 5) as usize;
+            let mk = |n: &mut dyn FnMut() -> u64| {
+                let mut b = BitVec::zero(w);
+                for i in 0..w {
+                    let bit = [Bit::Zero, Bit::One, Bit::X, Bit::Z][(n() % 4) as usize];
+                    b.set_bit(i, bit);
+                }
+                b
+            };
+            let drivers: Vec<(usize, BitVec)> = (0..nd).map(|i| (i, mk(&mut next))).collect();
+            let prev = mk(&mut next);
+            for res in [WIRE, WAND, WOR, TRI0, TRI1, TRIREG] {
+                assert_eq!(
+                    resolve_planes(res, &drivers, &prev),
+                    resolve_bits(res, &drivers, &prev),
+                    "res {res} w {w}"
+                );
+            }
+        }
+    }
 }

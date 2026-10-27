@@ -100,6 +100,9 @@ pub(crate) struct Cx<'a> {
     pub cur: usize,
     /// Per-instance storage (the hierarchical emitter); `None` for the single-instance emitters.
     pub hier: Option<Hier>,
+    /// Variables per `World` field group of the single-instance emitter (0: flat fields). See
+    /// [`wfield`].
+    pub wgroup: usize,
     /// Owner of the function being emitted (`Own::Def` for process bodies and initialisers).
     pub own: Own,
     /// Helper functions generated while emitting a body (`wait(cond)` condition functions); the
@@ -146,6 +149,24 @@ pub(crate) struct VarLoc {
     pub net: Option<u8>,
 }
 
+/// The `World` field of variable `i` in the single-instance emitter: `s<i>`, or `g<j>.s<i>` when
+/// the variables are grouped `group` to a sub-struct. The drop glue of a struct is one function
+/// with a call per field, and LLVM needs minutes on 140,000 of them in a single codegen unit
+/// (`t_clang_constructor_limit`); one glue function per group keeps each small.
+pub(crate) fn wfield(i: usize, group: usize) -> String {
+    match i.checked_div(group) {
+        None => format!("s{i}"),
+        Some(g) => format!("g{g}.s{i}"),
+    }
+}
+
+impl VarLoc {
+    /// The `World` field holding the per-driver values of a resolved net (`i<inst>.d<var>`).
+    pub fn net_field(&self) -> String {
+        format!("i{}.d{}", self.inst, self.var)
+    }
+}
+
 /// Per-instance state of the hierarchical emitter.
 pub(crate) struct Hier {
     /// First kernel cell id of each instance.
@@ -174,6 +195,7 @@ impl<'a> Cx<'a> {
             imports: std::collections::BTreeSet::new(),
             cur: d.tops[0].index(),
             hier: None,
+            wgroup: 0,
             own: Own::Def,
             extra_funcs: String::new(),
             wait_conds: 0,
@@ -272,8 +294,8 @@ impl<'a> Cx<'a> {
             _ => None,
         };
         let (field, cell) = match &self.hier {
-            Some(h) => (format!("i{ti}s{tv}"), (h.cellbase[ti] + tv) as u32),
-            None => (format!("s{tv}"), tv as u32),
+            Some(h) => (format!("i{ti}.s{tv}"), (h.cellbase[ti] + tv) as u32),
+            None => (wfield(tv, self.wgroup), tv as u32),
         };
         VarLoc {
             inst: ti,
@@ -794,12 +816,7 @@ impl<'a, 'b> Em<'a, 'b> {
                 signed: false,
                 four_state: true,
             });
-            (
-                format!("i{}d{}", loc.inst, loc.var),
-                r,
-                i.width,
-                i.four_state,
-            )
+            (loc.net_field(), r, i.width, i.four_state)
         });
         PRes {
             root: match native {

@@ -803,6 +803,9 @@ impl<W> Kernel<W> {
     }
 
     fn eval_timed_inner(&mut self, w: &mut W) {
+        // Every external `eval` is a new step: the zero-delay-loop budget must not accumulate
+        // across calls (a design with thousands of processes hit it after ~24 clock cycles).
+        self.activations = 0;
         // The first call: the static units settle before the `initial` blocks, as in `run`.
         if self.static_dirty
             && let Some(f) = self.static_eval

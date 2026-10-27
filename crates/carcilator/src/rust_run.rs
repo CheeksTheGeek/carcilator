@@ -369,6 +369,13 @@ fn native_flow(
     if std::env::var("CARCILATOR_INLINE_HIER").is_ok_and(|v| v == "0") {
         gopts.inline_hier = false;
     }
+    // Developer knob: ops per generated function before it is split (`GenOptions::max_ops_per_fn`).
+    if let Some(n) = std::env::var("CARCILATOR_MAX_OPS_PER_FN")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
+        gopts.max_ops_per_fn = n;
+    }
     if let Some(file) = check_file() {
         let v = match carc_codegen_native::check(renamed.as_ref().unwrap_or(d), &gopts) {
             Ok(()) => "OK".to_string(),

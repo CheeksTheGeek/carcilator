@@ -92,8 +92,8 @@ pub struct VarInfo {
     pub four: bool,
     /// Direction.
     pub dir: Dir,
-    /// Packed range `(left, right)`, or `None` for a scalar.
-    pub packed: Option<(i32, i32)>,
+    /// Packed dimensions as `(left, right)`, outermost first (empty: a scalar bit).
+    pub packed: Vec<(i32, i32)>,
     /// Unpacked dimensions as `(left, right)`, outermost first.
     pub unpacked: Vec<(i32, i32)>,
     /// Element reader.

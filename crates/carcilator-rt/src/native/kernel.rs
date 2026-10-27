@@ -771,6 +771,10 @@ impl<W> Kernel<W> {
             k: (self as *mut Self).cast(),
             ctx: &mut self.ctx as *mut Context,
         };
+        with_access(acc, || self.run_vpi_inner(w, hooks))
+    }
+
+    fn run_vpi_inner(&mut self, w: &mut W, hooks: super::vpi::Hooks) -> Exit {
         if self.static_dirty
             && let Some(f) = self.static_eval
         {
@@ -783,9 +787,9 @@ impl<W> Kernel<W> {
                 self.wake(t);
             }
         }
-        with_access(acc, || (hooks.start)());
+        (hooks.start)();
         while !self.ctx.got_finish && self.status.is_none() {
-            with_access(acc, || (hooks.before_eval)());
+            (hooks.before_eval)();
             // eval(): release the delayed events due now and run to quiescence.
             let now = self.ctx.time;
             self.activations = 0;
@@ -797,7 +801,7 @@ impl<W> Kernel<W> {
                 }
             }
             self.settle(w);
-            with_access(acc, || (hooks.after_eval)());
+            (hooks.after_eval)();
             if self.ctx.got_finish || self.status.is_some() {
                 break;
             }
@@ -813,7 +817,7 @@ impl<W> Kernel<W> {
             return Exit::Error(e.clone());
         }
         self.run_finals(w);
-        with_access(acc, || (hooks.end)());
+        (hooks.end)();
         self.status.clone().unwrap_or(Exit::Quiescent)
     }
 

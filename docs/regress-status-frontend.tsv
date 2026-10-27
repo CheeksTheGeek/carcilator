@@ -3248,7 +3248,7 @@ t_property_untyped_bad	diag_text	pass	FE
 t_property_untyped_unsup	diag_text	fail	false-accept
 t_property_var_unsup	diag_text	fail	false-accept
 t_protect_ids	internal_inspect	pass	FE
-t_protect_ids_bad	diag_text	fail	false-accept
+t_protect_ids_bad	diag_text	pass	FE
 t_protect_ids_debug	internal_inspect	pass	FE
 t_protect_ids_key	semantic_sim	pass	FE
 t_protect_ids_top	semantic_sim	pass	FE

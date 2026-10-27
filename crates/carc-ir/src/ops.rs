@@ -409,6 +409,18 @@ pub enum Severity {
     Info,
 }
 
+/// What an assertion asks of the assertion-control state (`VerilatedAssertCtlQuery`); `AnyOn`
+/// is `VerilatedContext::assertOn()`, which unique/priority violations consult.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum AssertQuery {
+    On,
+    Kill,
+    PassOnVacuous,
+    PassOnNonvacuous,
+    FailOn,
+    AnyOn,
+}
+
 /// System functions and tasks (a closed set; unknown names are an elaboration diagnostic).
 #[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq, Hash, Debug)]
 pub enum SysFn {
@@ -501,6 +513,19 @@ pub enum SysFn {
     },
     /// `$test$plusargs(str)` -> bit.
     TestPlusargs,
+    /// `$assertcontrol(control_type, assertion_type)` and `$asserton`/`$assertoff`/
+    /// `$assertkill`/... (IEEE 1800-2023 20.11, `VerilatedContext::assertCtl`): the arguments
+    /// are the control type and the assertion-type mask; `directives` is the directive mask.
+    AssertCtl {
+        directives: u8,
+    },
+    /// The assertion-control state for one assertion's type and directive masks
+    /// (`assertCtlGet`) -> bit, or the 32-bit kill counter for `Kill`.
+    AssertCtlGet {
+        query: AssertQuery,
+        types: u8,
+        directives: u8,
+    },
     /// `$system(cmd)` -> int: runs `cmd` with the shell and returns its exit status
     /// (`verilated.cpp` `VL_SYSTEM_IN`, `std::system(..) >> 8`); no argument runs nothing.
     System,

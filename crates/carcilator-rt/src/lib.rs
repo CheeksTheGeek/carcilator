@@ -12,6 +12,7 @@
 //! * `rand`: `VlRNG` and the `VL_RANDOM*` / `VL_RAND_RESET*` helpers.
 #![forbid(unsafe_op_in_unsafe_fn)]
 
+pub mod assertctl;
 pub mod context;
 pub mod driver_main;
 pub mod eval_loop;

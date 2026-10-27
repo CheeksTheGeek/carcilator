@@ -121,6 +121,8 @@ pub struct Context {
     pub threads: u32,
     /// `traceEverOn`: a model may be traced.
     pub trace_ever_on: bool,
+    /// Assertion-control state (`$assertcontrol`, `+verilator+noassert`).
+    pub assert: crate::assertctl::AssertState,
     pub(crate) files: crate::fileio::FileTable,
     pub(crate) args_loaded: bool,
     pub(crate) magic_cleared: bool,
@@ -160,6 +162,7 @@ impl Context {
             out: Sink::Stdout,
             threads: 1,
             trace_ever_on: false,
+            assert: crate::assertctl::AssertState::default(),
             files: crate::fileio::FileTable::new(),
             args_loaded: false,
             magic_cleared: false,
@@ -466,10 +469,12 @@ impl Context {
                 v = pick_random_seed();
             }
             self.set_rand_seed(v as i32);
-        } else if matches!(
-            arg,
-            "+verilator+assert+lock" | "+verilator+debug" | "+verilator+noassert"
-        ) || arg.starts_with("+verilator+debugi+")
+        } else if arg == "+verilator+assert+lock" {
+            self.assert.locked = true;
+        } else if arg == "+verilator+noassert" {
+            self.assert.no_assert();
+        } else if arg == "+verilator+debug"
+            || arg.starts_with("+verilator+debugi+")
             || arg.starts_with("+verilator+coverage+file+")
             || arg.starts_with("+verilator+log+file+")
             || arg.starts_with("+verilator+prof+")

@@ -446,6 +446,6 @@ before initials and before clocked logic samples them (`noalias_ports`, `concat_
 
 ## VPI (native `--vpi`)
 
-See `docs/vpi.md`. Departures: tests with their own C++ `main()` run through the generated
-driver main; variables are registered for single-instance kernel-path designs only; no
+See `docs/vpi.md`. Departures: tests with `--exe` and their own C++ `main()` are rejected
+(`only --binary and --lint-only`); variables are registered for single-instance kernel-path designs only; no
 force/release, struct members, native VCD tracing or `--protect-ids` name hashing.

@@ -1235,7 +1235,15 @@ pub extern "C" fn vpi_get_vlog_info(info: *mut SVpiVlogInfo) -> i32 {
     if info.is_null() {
         return 0;
     }
-    let args = with_ctx(|c| c.command_args.clone()).unwrap_or_default();
+    let mut args = with_ctx(|c| c.command_args.clone()).unwrap_or_default();
+    if args.is_empty() {
+        // `argv[0]` is the program, as `Verilated::commandArgs` keeps it.
+        args.push(
+            std::env::current_exe()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_else(|_| "carcilator".into()),
+        );
+    }
     ARGV.with(|a| {
         let mut a = a.borrow_mut();
         a.0 = args

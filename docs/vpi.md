@@ -45,8 +45,10 @@ reachable. `$printtimescale` prints `Time scale of <scope> is <unit> / <prec>`
 
 * Accessors are typed Rust functions over `World`, not `void*` into the model
   (`V3EmitCSyms.cpp` `varInsert`).
-* Variables of hierarchical / static-partition designs are not registered (only scopes). This is
-  the cause of most `t_vpi_*` tests still unsupported.
+* Most `t_vpi_*` tests still unsupported (42 of 66 non-passes in the 87-test run) are rejected at
+  the option stage: they use `--exe` with their own C++ `main()`, and carcilator implements only
+  `--binary` and `--lint-only`.
+* Variables of hierarchical / static-partition designs are not registered (only scopes).
 * `force`/`release` are not implemented in the native emitter (`body.rs`: "force/release"), nor
   in `vpi_put_value` with `vpiForceFlag`/`vpiReleaseFlag`.
 * Struct member handles (`vpiMember`, `vpiStructVar`) are not built.

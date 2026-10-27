@@ -203,3 +203,61 @@ pub fn readmem<W>(
     }
     out
 }
+
+/// One memory word as hex or binary digits (X and Z kept), most significant first
+/// (`carc-interp` `mem_word_text`).
+fn word_text(b: &BitVec, hex: bool) -> String {
+    let mut out = String::new();
+    let bpd = if hex { 4 } else { 1 };
+    for d in (0..b.width().div_ceil(bpd)).rev() {
+        let digit = b.sel(i64::from(d * bpd), bpd.min(b.width() - d * bpd));
+        out.push(if digit.has_unknown() {
+            // A digit that mixes X and Z prints X; all-Z prints z.
+            if digit
+                .unk_plane()
+                .iter()
+                .zip(digit.val_plane())
+                .all(|(u, v)| u & v == *u)
+            {
+                'z'
+            } else {
+                'x'
+            }
+        } else {
+            char::from_digit(digit.low_u64() as u32, 16).unwrap_or('0')
+        });
+    }
+    out
+}
+
+/// `$writememh`/`$writememb` of a memory declared `[left:right]` whose elements in storage
+/// order are `words` (`carc-interp` `write_mem`): one word per line, no address lines.
+pub fn writemem(
+    name: &[u8],
+    hex: bool,
+    start: Option<i64>,
+    finish: Option<i64>,
+    left: i32,
+    right: i32,
+    words: &[BitVec],
+) {
+    let name = String::from_utf8_lossy(name).into_owned();
+    let lowest = i64::from(left.min(right));
+    let mut addr = start.unwrap_or(lowest);
+    let step = match finish {
+        Some(f) if f < addr => -1,
+        _ => 1,
+    };
+    let last = finish.unwrap_or(i64::from(left.max(right)));
+    let mut out = String::new();
+    while (last - addr) * step >= 0 {
+        let d = (addr - i64::from(left)) * if left >= right { -1 } else { 1 };
+        let Some(b) = usize::try_from(d).ok().and_then(|p| words.get(p)) else {
+            break;
+        };
+        out.push_str(&word_text(b, hex));
+        out.push('\n');
+        addr += step;
+    }
+    let _ = std::fs::write(name, out);
+}

@@ -1946,7 +1946,7 @@ impl<'a, 'b> Em<'a, 'b> {
         let notify = self.notify_code(pr, &pr.root);
         let _ = writeln!(
             self.out,
-            "'{l}: {{ {lines} if !k.any_forced {{ break '{l}; }} let region: Option<BitVec> = {region}; let Some(rest) = k.force_release({c}, region) else {{ break '{l}; }} {resolve} {notify} }}"
+            "'{l}: {{ {lines} if !k.any_forced {{ break '{l}; }} let region: Option<BitVec> = {region}; let Some(rest) = k.force_release({c}, region) else {{ break '{l}; }}; {resolve} {notify} }}"
         );
         Ok(())
     }
@@ -2313,6 +2313,41 @@ impl<'a, 'b> Em<'a, 'b> {
         Ok(())
     }
 
+    /// `$writememh`/`$writememb(file, mem[, start[, finish]])` of a one-dimensional unpacked
+    /// array of vectors (`memio::writemem`, the interpreter's `write_mem`).
+    fn emit_writemem(&mut self, hex: bool, args: &[Arg]) -> Res<()> {
+        let (Some(Arg::Val(file)), Some(Arg::Place(p))) = (args.first(), args.get(1)) else {
+            return unsup("$writemem without a file and a memory");
+        };
+        let addr = |i: usize| match args.get(i) {
+            Some(Arg::Val(v)) => format!("{}.to_i64(true)", self.vn(*v)),
+            _ => "None".to_string(),
+        };
+        let (start, finish) = (addr(2), addr(3));
+        let pr = self.resolve(p)?;
+        let types = self.types();
+        let Pty::T(t) = pr.pty else {
+            return unsup("$writemem source that is not an unpacked array");
+        };
+        let Type::Unpacked { elem, range } = types.get(t) else {
+            return unsup("$writemem source that is not an unpacked array");
+        };
+        if pr.val || types.bits_info(*elem).is_none() || !pr.dsteps.is_empty() {
+            return unsup("$writemem source that is not an array of vectors");
+        }
+        let name = self.str_bytes(*file)?;
+        let l = format!("p{}", self.next_label());
+        let lines = pr.resolve_lines(&l);
+        let _ = writeln!(
+            self.out,
+            "'{l}: {{ {lines} carcilator_rt::native::memio::writemem(&{name}, {hex}, {start}, {finish}, {}, {}, &{}); }}",
+            range.left,
+            range.right,
+            pr.base()
+        );
+        Ok(())
+    }
+
     /// `$readmemh`/`$readmemb(file, mem[, start[, finish]])` into an unpacked array of vectors:
     /// the runtime scans the file (`memio::readmem`, the interpreter's `read_mem`), then each
     /// element is stored through the array place with the generated model's ordinary store.
@@ -2392,6 +2427,9 @@ impl<'a, 'b> Em<'a, 'b> {
         let out_w = self.types().bits_info(vd.ty).map_or(32, |i| i.width);
         if let SysFn::ReadMem { hex } = f {
             return self.emit_readmem(*hex, args);
+        }
+        if let SysFn::WriteMem { hex } = f {
+            return self.emit_writemem(*hex, args);
         }
         if let SysFn::ValuePlusargs { fmt } = f {
             return self.emit_value_plusargs(vid, fmt, args);

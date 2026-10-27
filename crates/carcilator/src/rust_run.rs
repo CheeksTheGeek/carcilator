@@ -245,6 +245,13 @@ fn native_flow(
     {
         gopts.defs_per_group = n;
     }
+    // Developer knob: ops per generated function before it is split (`GenOptions::max_ops_per_fn`).
+    if let Some(n) = std::env::var("CARCILATOR_MAX_OPS_PER_FN")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
+        gopts.max_ops_per_fn = n;
+    }
     if let Some(file) = check_file() {
         let v = match carc_codegen_native::check(renamed.as_ref().unwrap_or(d), &gopts) {
             Ok(()) => "OK".to_string(),

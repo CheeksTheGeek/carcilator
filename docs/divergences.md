@@ -331,3 +331,12 @@ before initials and before clocked logic samples them (`noalias_ports`, `concat_
   other flops of the same instant update by NBA), which this lane did not attempt. The design runs
   through the hybrid; the "combinational process reading a package or class member" refusal of the
   kernel emitter is a second, independent gap.
+* Example:kind / Example:loud (a `string` variable written by `$value$plusargs` and a DPI string
+  function, printed with `%s` from a clocked block) are native but not on the static schedule:
+  they run on the event kernel (about 190 k cycles/s). Making them static needs, in order:
+  `dpi_static_ok` (carc-analyze) accepting string arguments and results, a `Vec<u8>` world field
+  for string variables with `design.rs` initialisers writing it, string values in `fast.rs`
+  (`Read`/`Const::Str`/`Write`, `%s` operands, `$value$plusargs` into a string through
+  `Context::value_plusargs_str`) and the C marshalling of `const char*` in the static DPI calls.
+  Not done in this lane; `CARC_DYN_LOG=1` shows the chain (`Dpi` on the initial, `ReadsDynamic` on
+  the clocked block).

@@ -218,6 +218,11 @@ pub fn vpi_error(msg: String) {
     set_error(vpiError, "verilated_vpi.cpp", 0, msg);
 }
 
+/// `VL_VPI_ERROR_("", 0, ...)`: an error with no source location.
+pub fn vpi_error_at_nowhere(msg: String) {
+    set_error(vpiError, "", 0, msg);
+}
+
 /// `VL_VPI_WARNING_`.
 pub fn vpi_warning(msg: String) {
     set_error(vpiWarning, "verilated_vpi.cpp", 0, msg);
@@ -355,6 +360,40 @@ pub fn write_bits(vh: &VarH, value: &BitVec) -> bool {
             full.set_slice(i64::from(vh.bit_off), &part);
         }
         (v.put)(a.w, a.k, vh.elem, &full);
+    }
+    true
+}
+
+/// `vpi_put_value` with `vpiForceFlag` (`value` is `Some`) or `vpiReleaseFlag` (`None`) on the
+/// bits this handle selects. `false` when the variable cannot be forced.
+pub fn force_bits(vh: &VarH, value: Option<&BitVec>) -> bool {
+    let (Some(t), Some(a)) = (vpi::table(), vpi::access()) else {
+        return false;
+    };
+    let v = &t.vars[vh.var];
+    let Some(force) = v.force else {
+        return false;
+    };
+    // SAFETY: as in `write_bits`.
+    unsafe {
+        let mut full = (v.get)(a.w.cast_const(), vh.elem);
+        let whole = vh.bit_off == 0 && vh.bit_w == full.width();
+        let mask = if whole {
+            None
+        } else {
+            let mut m = BitVec::zero(full.width());
+            m.set_slice(i64::from(vh.bit_off), &BitVec::ones(vh.bit_w));
+            Some(m)
+        };
+        let val = value.map(|x| {
+            if whole {
+                x.resize(vh.bit_w)
+            } else {
+                full.set_slice(i64::from(vh.bit_off), &x.resize(vh.bit_w));
+                full.clone()
+            }
+        });
+        force(a.w, a.k, vh.elem, val.as_ref(), mask.as_ref());
     }
     true
 }

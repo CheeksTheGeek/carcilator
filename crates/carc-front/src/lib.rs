@@ -13,6 +13,7 @@ pub mod multitop;
 pub mod notiming;
 pub mod own_lints;
 pub mod procasswire;
+pub mod public_spec;
 pub mod routing_table;
 pub mod slang_accepts;
 pub mod slang_quirks;

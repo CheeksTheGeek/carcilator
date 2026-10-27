@@ -150,6 +150,7 @@ fn var_type(vh: &VarH) -> i32 {
     match v.kind {
         VarKind::Real => vpiRealVar,
         VarKind::Str => vpiStringVar,
+        VarKind::Struct => vpiStructVar,
         VarKind::Bits => {
             if v.four {
                 vpiReg
@@ -311,14 +312,21 @@ pub extern "C" fn vpi_handle_by_name(namep: *mut c_char, scope: vpiHandle) -> vp
     if let Some(si) = scope_find(&name) {
         return scope_handle(si);
     }
-    let (scopename, mut basename) = match name.rfind('.') {
-        Some(p) => (name[..p].to_owned(), name[p + 1..].to_owned()),
-        None => (String::new(), name.clone()),
-    };
-    let parsed = parse_indices(&mut basename);
-    let Some(si) = scope_find(&scopename) else {
+    // The variable name may itself contain dots (a struct member, `s.a.b`): take the longest
+    // prefix that is a scope.
+    let mut split = name.rfind('.');
+    let mut found = None;
+    while let Some(p) = split {
+        if let Some(si) = scope_find(&name[..p]) {
+            found = Some((si, name[..p].to_owned(), name[p + 1..].to_owned()));
+            break;
+        }
+        split = name[..p].rfind('.');
+    }
+    let Some((si, _scopename, mut basename)) = found else {
         return std::ptr::null_mut();
     };
+    let parsed = parse_indices(&mut basename);
     let Some(vi) = t
         .vars
         .iter()
@@ -489,16 +497,56 @@ pub extern "C" fn vpi_iterate(ty: i32, object: vpiHandle) -> vpiHandle {
             }
             new_handle(Kind::RangeIter { dims, pos: 0 })
         }
+        vpiMember => {
+            let Some(Kind::Var(v)) = kind else {
+                return std::ptr::null_mut();
+            };
+            let var = &t.vars[v.var];
+            if var.kind != VarKind::Struct {
+                return std::ptr::null_mut();
+            }
+            let pre = format!("{}.", var.name);
+            let items: Vec<usize> = (0..t.vars.len())
+                .filter(|&i| {
+                    t.vars[i].scope == var.scope
+                        && t.vars[i]
+                            .name
+                            .strip_prefix(&pre)
+                            .is_some_and(|r| !r.contains('.'))
+                })
+                .collect();
+            if items.is_empty() {
+                return std::ptr::null_mut();
+            }
+            new_handle(Kind::VarIter { items, pos: 0 })
+        }
         vpiReg => match kind {
             Some(Kind::Scope(s)) => {
                 let mut items: Vec<usize> = (0..t.vars.len())
-                    .filter(|&i| t.vars[i].scope == *s)
+                    .filter(|&i| t.vars[i].scope == *s && !t.vars[i].name.contains('.'))
                     .collect();
                 items.sort_by(|&a, &b| t.vars[a].name.cmp(&t.vars[b].name));
                 new_handle(Kind::VarIter { items, pos: 0 })
             }
             _ => std::ptr::null_mut(),
         },
+        // A null object keys the hierarchy map's top-level scopes (`verilated_vpi.cpp:3176-3192`).
+        vpiModule | vpiInterface if object.is_null() => {
+            let items: Vec<usize> = (0..t.scopes.len())
+                .filter(|&i| scope_is_top(&t.scopes[i].name))
+                .filter(|&i| {
+                    use vpi::ScopeKind::*;
+                    matches!(
+                        (ty, t.scopes[i].kind),
+                        (vpiModule, Module) | (vpiInterface, Interface)
+                    )
+                })
+                .collect();
+            if items.is_empty() {
+                return std::ptr::null_mut();
+            }
+            new_handle(Kind::ScopeIter { items, pos: 0 })
+        }
         vpiModule | vpiInterface | vpiInternalScope => {
             let Some(Kind::Scope(s)) = kind else {
                 return std::ptr::null_mut();
@@ -765,6 +813,7 @@ fn format_ok(info: &vpi::VarInfo, fmt: i32, put: bool) -> bool {
         },
         VarKind::Real => matches!(fmt, vpiRealVal | vpiSuppressVal),
         VarKind::Str => matches!(fmt, vpiStringVal | vpiSuppressVal) && !put,
+        VarKind::Struct => false,
     }
 }
 
@@ -1037,10 +1086,31 @@ pub extern "C" fn vpi_put_value(
             };
             let info = &t.vars[v.var];
             if flags & 0xff == vpiForceFlag || flags & 0xff == vpiReleaseFlag {
-                vpi_error(format!(
-                    "vpi_put_value: force/release is not supported for '{}'",
-                    var_fullname(v)
-                ));
+                let release = flags & 0xff == vpiReleaseFlag;
+                let ok = if info.force.is_none() {
+                    false
+                } else if release {
+                    force_bits(v, None)
+                } else if !format_ok(info, vp.format, true) || vp.format == vpiSuppressVal {
+                    false
+                } else if let Some(bits) = put_bits(v, info, vp) {
+                    force_bits(v, Some(&bits))
+                } else {
+                    false
+                };
+                if !ok {
+                    // `verilated_vpi.cpp:3793`; here also a variable that cannot be forced from
+                    // VPI (a net, port, array or real).
+                    vpi_error_at_nowhere(format!(
+                        "vpi_put_value used with {} on non-forceable signal '{}'",
+                        if release {
+                            "vpiReleaseFlag"
+                        } else {
+                            "vpiForceFlag"
+                        },
+                        var_fullname(v)
+                    ));
+                }
                 return std::ptr::null_mut();
             }
             if !format_ok(info, vp.format, true) {

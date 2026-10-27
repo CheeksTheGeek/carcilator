@@ -150,6 +150,16 @@ fn emit_planned(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<E
     if design.tops.len() != 1 {
         return unsup("more than one top");
     }
+    // `force`/`release` need every store to go through the kernel's force state: no static
+    // partition (its stores are unguarded). One instance runs on the plain kernel layout, a
+    // hierarchy on the hierarchical emitter.
+    if crate::body::design_has_force(design) {
+        return if design.insts.len() == 1 {
+            emit_with(design, None, testbench, lay)
+        } else {
+            crate::hier::emit(design, testbench, lay)
+        };
+    }
     // The static partition first; a single-instance design the planner cannot take runs entirely
     // on the event kernel as before.
     // `--vpi` with public variables: the plain kernel layout (`w.s{i}` fields) gives the VPI

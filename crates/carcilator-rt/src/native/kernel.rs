@@ -288,6 +288,11 @@ pub struct Kernel<W> {
     pub static_eval: Option<fn(&mut W, &mut Kernel<W>)>,
     /// Set by dynamic code when it writes something the static part reads.
     pub static_dirty: bool,
+    /// Forced cells (`force`): the cell, and the forced bits (`None`: the whole cell). The
+    /// counterpart of `carc-interp`'s `Cell::forced`/`force_mask`.
+    forced: std::collections::HashMap<u32, Option<BitVec>>,
+    /// Some cell is forced: generated stores test this first.
+    pub any_forced: bool,
 }
 
 impl<W> Kernel<W> {
@@ -315,7 +320,56 @@ impl<W> Kernel<W> {
             time0: Vec::new(),
             static_eval: None,
             static_dirty: false,
+            forced: std::collections::HashMap::new(),
+            any_forced: false,
         }
+    }
+
+    /// Is the whole of `cell` forced? Writes to it are discarded.
+    #[inline(always)]
+    pub fn force_whole(&self, cell: u32) -> bool {
+        self.any_forced && matches!(self.forced.get(&cell), Some(None))
+    }
+
+    /// The forced bits of a partly forced `cell`: a write lands and these bits are put back.
+    #[inline(always)]
+    pub fn force_part(&self, cell: u32) -> Option<BitVec> {
+        if !self.any_forced {
+            return None;
+        }
+        self.forced.get(&cell).and_then(|m| m.clone())
+    }
+
+    /// `force` of `cell`: `region` is the selected bits of a bit vector, `None` for anything
+    /// else (the whole cell). A whole force stays whole (`sched.rs` `force_loc`).
+    pub fn force_mark(&mut self, cell: u32, region: Option<BitVec>) {
+        let m = match (region, self.forced.remove(&cell)) {
+            (Some(r), Some(Some(m))) => Some(m.or_mask(&r)),
+            (Some(_), Some(None)) => None,
+            (Some(r), None) => Some(r),
+            (None, _) => None,
+        };
+        self.forced.insert(cell, m);
+        self.any_forced = true;
+    }
+
+    /// `release` of `cell` (`sched.rs` `release_loc`): `None` when it was not forced;
+    /// otherwise `Some(rest)`, the bits still forced (`None`: fully released).
+    pub fn force_release(&mut self, cell: u32, region: Option<BitVec>) -> Option<Option<BitVec>> {
+        let cur = self.forced.remove(&cell)?;
+        let rest = match region {
+            Some(r) => {
+                let all = BitVec::ones(r.width());
+                let rest = cur.unwrap_or(all).and_not_mask(&r);
+                (!rest.is_zero()).then_some(rest)
+            }
+            None => None,
+        };
+        if let Some(r) = &rest {
+            self.forced.insert(cell, Some(r.clone()));
+        }
+        self.any_forced = !self.forced.is_empty();
+        Some(rest)
     }
 
     /// Create a thread (not yet scheduled).

@@ -1483,10 +1483,7 @@ fn elaborate_in(
 /// A `tri0`/`tri1` net declared on a child's `inout` port pulls the net the port shares storage
 /// with (IEEE 1800-2023 6.6.2 net collapse; Verilator merges the nets and keeps the pull type).
 /// The alias chain is followed up to the root variable, and every plain wire on it takes the pull.
-fn pull_through_aliases(
-    d: &mut Design,
-    pulls: &[(DefId, carc_ir::VarId, carc_ir::Resolution)],
-) {
+fn pull_through_aliases(d: &mut Design, pulls: &[(DefId, carc_ir::VarId, carc_ir::Resolution)]) {
     use carc_ir::{HierRoot, Resolution, VarKind};
     let walk = |d: &Design, from: carc_ir::InstId, path: &carc_ir::HierPath| {
         let mut cur = match path.root {
@@ -1901,11 +1898,16 @@ pub(crate) fn lower_func<'d>(
             let path = sym.hierarchical_path().replace("::", ".");
             // A class or function declared in the compilation unit is `$unit.C` (a package is
             // never in it).
-            let in_unit = sym.parent().is_some_and(|c| c.kind() == YK::CompilationUnit)
+            let in_unit = sym
+                .parent()
+                .is_some_and(|c| c.kind() == YK::CompilationUnit)
                 || (sym.parent().is_some_and(|c| c.kind() == YK::ClassType)
                     && sym.parent().and_then(|c| c.parent()).map(|u| u.kind())
                         == Some(YK::CompilationUnit));
-            let path = if sym.parent().is_some_and(|c| c.kind() == YK::CompilationUnit) {
+            let path = if sym
+                .parent()
+                .is_some_and(|c| c.kind() == YK::CompilationUnit)
+            {
                 sym.name().to_string()
             } else {
                 path

@@ -11,8 +11,8 @@ use crate::defs::DefInfo;
 use crate::loc::Locs;
 use crate::types::{Mode, const_of, lower_type, resolve_unknown, svint_bits, zero_const};
 use carc_ir::{
-    Arg, BinOp, BlockId, BodyBuilder, Callee, Const, ConstBits, Idx, InsideItem, LocalId, Op, Place,
-    RealBinOp, RealUnOp, SliceDir, SrcLoc, StrOp, TypeId, UnOp, ValueId, VarId, WriteKind,
+    Arg, BinOp, BlockId, BodyBuilder, Callee, Const, ConstBits, Idx, InsideItem, LocalId, Op,
+    Place, RealBinOp, RealUnOp, SliceDir, SrcLoc, StrOp, TypeId, UnOp, ValueId, VarId, WriteKind,
 };
 use std::collections::{HashMap, HashSet};
 use sv_lang::{BinaryOp, Expression, SourceSpan, Symbol, SymbolId, Type, UnaryOp};
@@ -834,7 +834,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     let mut i = self.expr(sel);
                     self.clamp_mid = clamp;
                     if clamp
-                        && let carc_ir::Type::Unpacked { range, .. } = self.b.types().get(bty).clone()
+                        && let carc_ir::Type::Unpacked { range, .. } =
+                            self.b.types().get(bty).clone()
                         && matches!(self.b.types().get(elem), carc_ir::Type::Unpacked { .. })
                         && let Some(info) = self.bi(i)
                     {
@@ -2812,15 +2813,16 @@ fn formats_enum(e: Expression<'_>) -> bool {
     e.kind() == EK::Call
         && e.call_subroutine_name()
             .is_some_and(|n| matches!(n.as_str(), "$sformatf" | "$psprintf" | "$sformat"))
-        && (formats_hier_name(e) || e.operands().iter().any(|a| {
-            let mut a = *a;
-            while a.kind() == EK::Conversion
-                && let Some(op) = a.conversion_operand()
-            {
-                a = op;
-            }
-            a.expr_type().is_some_and(|t| t.canonical().is_enum())
-        }))
+        && (formats_hier_name(e)
+            || e.operands().iter().any(|a| {
+                let mut a = *a;
+                while a.kind() == EK::Conversion
+                    && let Some(op) = a.conversion_operand()
+                {
+                    a = op;
+                }
+                a.expr_type().is_some_and(|t| t.canonical().is_enum())
+            }))
 }
 
 /// A `$sformatf` whose literal format has `%m`: the name depends on the model's instance name

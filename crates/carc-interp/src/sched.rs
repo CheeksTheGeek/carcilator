@@ -368,7 +368,9 @@ impl<'d> Interp<'d> {
             && m.sched_key.is_none()
             && !m.observed
             && !m.program
-            && m.proc_info.as_ref().is_none_or(|p| p.kind != ProcKindX::Comb);
+            && m.proc_info
+                .as_ref()
+                .is_none_or(|p| p.kind != ProcKindX::Comb);
         if plain {
             let g = m.run_gen;
             self.meta[tid].queued = true;

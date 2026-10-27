@@ -56,10 +56,16 @@ fn run(file: &str, native: bool) -> String {
 
 fn check(file: &str) {
     let out = run(file, false);
-    assert!(out.contains("PASS") && !out.contains("FAIL"), "interp: {out}");
+    assert!(
+        out.contains("PASS") && !out.contains("FAIL"),
+        "interp: {out}"
+    );
     if std::env::var_os("CARC_TEST_NATIVE").is_some() {
         let out = run(file, true);
-        assert!(out.contains("PASS") && !out.contains("FAIL"), "native: {out}");
+        assert!(
+            out.contains("PASS") && !out.contains("FAIL"),
+            "native: {out}"
+        );
     }
 }
 
@@ -107,7 +113,10 @@ fn procedural_assign_deassign_of_a_concatenation() {
 fn event_control_through_a_null_class_handle_waits() {
     // Native: "named event control" is unsupported by the generator (hybrid fallback).
     let out = run("class_event_null_handle.sv", false);
-    assert!(out.contains("PASS") && !out.contains("FAIL"), "interp: {out}");
+    assert!(
+        out.contains("PASS") && !out.contains("FAIL"),
+        "interp: {out}"
+    );
 }
 
 #[test]
@@ -124,7 +133,10 @@ fn pattern_format_prints_aggregates() {
 fn join_any_parent_runs_before_sibling_branches() {
     // Native: `fork` is unsupported by the generator (hybrid fallback).
     let out = run("join_any_disable.sv", false);
-    assert!(out.contains("PASS") && !out.contains("FAIL"), "interp: {out}");
+    assert!(
+        out.contains("PASS") && !out.contains("FAIL"),
+        "interp: {out}"
+    );
 }
 
 #[test]

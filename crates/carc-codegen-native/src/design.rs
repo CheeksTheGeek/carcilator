@@ -6,7 +6,7 @@
 //! initialisers run synchronously, then one thread per process in declaration order.
 
 use crate::GenError;
-use crate::body::{Cx, Em, Mode};
+use crate::body::{Cx, Em, Mode, wfield};
 use crate::ty::{Res, Rt, bits_expr, rt, storage, unsup};
 use carc_ir::{Const, Design, Idx, Op, Place, ProcKind, Sensitivity, Type, VarKind};
 use std::collections::{BTreeMap, BTreeSet};
@@ -333,6 +333,18 @@ fn emit_with(
     // ---- world fields -----------------------------------------------------------------
     let mut fields = String::new();
     let mut inits = String::new();
+    // Group the fields into sub-structs of `CARC_WGROUP` (default 1000) variables once there are many.
+    let wgroup = std::env::var("CARC_WGROUP")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(1000);
+    cx.wgroup = if wgroup > 0 && def.vars.len() > 4 * wgroup {
+        wgroup
+    } else {
+        0
+    };
+    let wg = cx.wgroup;
+    let mut group_fields: BTreeMap<usize, String> = BTreeMap::new();
     for (vid, var) in def.vars.iter_enumerated() {
         let i = vid.index();
         match &var.kind {
@@ -343,7 +355,14 @@ fn emit_with(
             VarKind::Net { .. } => return unsup(format!("net `{}`", var.name.as_str())),
         }
         let (sty, sdef) = storage(ty, var.ty)?;
-        let _ = writeln!(fields, "    pub s{i}: {sty},");
+        if wg == 0 {
+            let _ = writeln!(fields, "    pub s{i}: {sty},");
+        } else {
+            let _ = writeln!(
+                group_fields.entry(i / wg).or_default(),
+                "    pub s{i}: {sty},"
+            );
+        }
         let init = match &var.kind {
             VarKind::Param { value } => match (value, rt(ty, var.ty)?) {
                 (Const::Bits(b), Rt::Bits { w, four, .. }) => {
@@ -355,7 +374,13 @@ fn emit_with(
             },
             _ => sdef,
         };
-        let _ = writeln!(inits, "            s{i}: {init},");
+        let _ = writeln!(inits, "            {}: {init},", wfield(i, wg));
+    }
+
+    let mut group_defs = String::new();
+    for (j, body) in &group_fields {
+        let _ = writeln!(group_defs, "pub struct WG{j} {{\n{body}}}\n");
+        let _ = writeln!(fields, "    pub g{j}: WG{j},");
     }
 
     // ---- processes ----------------------------------------------------------------------
@@ -429,7 +454,7 @@ fn emit_with(
                         }
                         let cell = match plan.as_ref().and_then(|p| p.nat.get(c)) {
                             Some(nw) => format!("bv({nw}, w.sd.v{c} as u128)"),
-                            None => format!("w.s{c}"),
+                            None => format!("w.{}", wfield(*c, cx.wgroup)),
                         };
                         let _ =
                             writeln!(terms, "terms.push(term_cell({c}, KEdge::Change, &{cell}));");
@@ -654,7 +679,8 @@ fn emit_with(
                 } else {
                     let _ = writeln!(
                         init_calls,
-                        "    {{ let v = init{i}(&mut w, &mut k); w.s{i} = ops::fit(v, {w}, {four}); }}"
+                        "    {{ let v = init{i}(&mut w, &mut k); w.{f} = ops::fit(v, {w}, {four}); }}",
+                        f = wfield(i, cx.wgroup)
                     );
                 }
             }
@@ -663,13 +689,15 @@ fn emit_with(
             _ if !crate::ty::is_val(ty, var.ty) && matches!(r, Rt::Dyn) => {
                 let _ = writeln!(
                     init_calls,
-                    "    {{ let v = init{i}(&mut w, &mut k); dynv::SetVal::set_val(&mut w.s{i}, &v); }}"
+                    "    {{ let v = init{i}(&mut w, &mut k); dynv::SetVal::set_val(&mut w.{f}, &v); }}",
+                    f = wfield(i, cx.wgroup)
                 );
             }
             _ => {
                 let _ = writeln!(
                     init_calls,
-                    "    {{ let v = init{i}(&mut w, &mut k); w.s{i} = v; }}"
+                    "    {{ let v = init{i}(&mut w, &mut k); w.{f} = v; }}",
+                    f = wfield(i, cx.wgroup)
                 );
             }
         }
@@ -753,7 +781,7 @@ fn emit_with(
     let (new_fn, init_fns) = world_new(&all_inits, &[], &cx.consts, lay.max_ops);
     let _ = write!(
         s,
-        "pub struct World {{\n{fields}    pub k: Vec<BitVec>,\n{frame_fields}{st_fields}{sd_field}}}\n\n{new_fn}{init_fns}{frames}\n{fn_structs}\n{funcs}"
+        "{group_defs}pub struct World {{\n{fields}    pub k: Vec<BitVec>,\n{frame_fields}{st_fields}{sd_field}}}\n\n{new_fn}{init_fns}{frames}\n{fn_structs}\n{funcs}"
     );
     let uses_dpi = !cx.imports.is_empty();
     // The scope name is the model name `top` and the instance path (the elaborator already put

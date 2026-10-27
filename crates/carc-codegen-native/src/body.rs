@@ -100,6 +100,9 @@ pub(crate) struct Cx<'a> {
     pub cur: usize,
     /// Per-instance storage (the hierarchical emitter); `None` for the single-instance emitters.
     pub hier: Option<Hier>,
+    /// Variables per `World` field group of the single-instance emitter (0: flat fields). See
+    /// [`wfield`].
+    pub wgroup: usize,
     /// Owner of the function being emitted (`Own::Def` for process bodies and initialisers).
     pub own: Own,
     /// Helper functions generated while emitting a body (`wait(cond)` condition functions); the
@@ -123,6 +126,18 @@ pub(crate) struct VarLoc {
     pub bits: bool,
     /// Net resolution kind (`carcilator_rt::native::net`) when the storage is driven by drivers.
     pub net: Option<u8>,
+}
+
+/// The `World` field of variable `i` in the single-instance emitter: `s<i>`, or `g<j>.s<i>` when
+/// the variables are grouped `group` to a sub-struct. The drop glue of a struct is one function
+/// with a call per field, and LLVM needs minutes on 140,000 of them in a single codegen unit
+/// (`t_clang_constructor_limit`); one glue function per group keeps each small.
+pub(crate) fn wfield(i: usize, group: usize) -> String {
+    if group == 0 {
+        format!("s{i}")
+    } else {
+        format!("g{}.s{i}", i / group)
+    }
 }
 
 impl VarLoc {
@@ -160,6 +175,7 @@ impl<'a> Cx<'a> {
             imports: std::collections::BTreeSet::new(),
             cur: d.tops[0].index(),
             hier: None,
+            wgroup: 0,
             own: Own::Def,
             extra_funcs: String::new(),
             wait_conds: 0,
@@ -258,7 +274,7 @@ impl<'a> Cx<'a> {
         };
         let (field, cell) = match &self.hier {
             Some(h) => (format!("i{ti}.s{tv}"), (h.cellbase[ti] + tv) as u32),
-            None => (format!("s{tv}"), tv as u32),
+            None => (wfield(tv, self.wgroup), tv as u32),
         };
         VarLoc {
             inst: ti,

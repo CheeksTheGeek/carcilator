@@ -336,7 +336,13 @@ impl<'d> Interp<'d> {
             .as_ref()
             .is_some_and(|p| p.kind == ProcKindX::Comb)
         {
-            self.regions.comb.push_back(Item::Run(tid, m.run_gen));
+            let late = m.proc_info.as_ref().is_some_and(|p| p.always_comb);
+            let q = if late {
+                &mut self.regions.comb_late
+            } else {
+                &mut self.regions.comb
+            };
+            q.push_back(Item::Run(tid, m.run_gen));
         } else {
             self.regions.active.push_back(Item::Run(tid, m.run_gen));
         }
@@ -1803,7 +1809,11 @@ impl<'d> Interp<'d> {
                         .as_ref()
                         .is_some_and(|p| p.kind == ProcKindX::Comb)
                     {
-                        self.regions.comb.push_back(Item::Run(tid, g));
+                        if self.meta[tid].proc_info.as_ref().is_some_and(|p| p.always_comb) {
+                            self.regions.comb_late.push_back(Item::Run(tid, g));
+                        } else {
+                            self.regions.comb.push_back(Item::Run(tid, g));
+                        }
                     } else {
                         self.regions.active.push_back(Item::Run(tid, g));
                     }
@@ -2014,6 +2024,7 @@ impl<'d> Interp<'d> {
                 .regions
                 .comb
                 .pop_front()
+                .or_else(|| self.regions.comb_late.pop_front())
                 .or_else(|| self.regions.active.pop_front())
             {
                 self.exec_item(it)?;
@@ -2087,6 +2098,7 @@ impl<'d> Interp<'d> {
             kind,
             sens,
             implicit_cells,
+            always_comb: exclude_writes,
         };
         let sched_key = self.static_key(def, key);
         let observed = std::mem::take(&mut self.next_observed);
@@ -2129,14 +2141,19 @@ impl<'d> Interp<'d> {
         Ok(())
     }
 
+    /// The next Active-region item: continuous assignments and port connections first, then the
+    /// `always_comb` processes, then the rest.
+    fn pop_active(&mut self) -> Option<Item> {
+        self.regions
+            .comb
+            .pop_front()
+            .or_else(|| self.regions.comb_late.pop_front())
+            .or_else(|| self.regions.active.pop_front())
+    }
+
     pub(crate) fn settle(&mut self) -> Res<()> {
         loop {
-            if let Some(it) = self
-                .regions
-                .comb
-                .pop_front()
-                .or_else(|| self.regions.active.pop_front())
-            {
+            if let Some(it) = self.pop_active() {
                 self.exec_item(it)?;
             } else if !self.regions.inactive.is_empty() {
                 let q = std::mem::take(&mut self.regions.inactive);

@@ -138,6 +138,8 @@ pub(crate) struct ProcInfo<'d> {
     pub kind: ProcKindX,
     pub sens: Option<&'d EventExpr>,
     pub implicit_cells: Vec<usize>,
+    /// An `always_comb` (see `Regions::comb_late`).
+    pub always_comb: bool,
 }
 
 /// An entered named block that a `disable` can leave (see `Terminator::ScopeEnter`).
@@ -228,6 +230,10 @@ pub(crate) struct Regions {
     /// before the rest of the active region so sequential logic sees settled nets, as Verilator's
     /// ordered `act`/`nba` evaluation does.
     pub comb: VecDeque<Item>,
+    /// `always_comb` processes that stay event driven: they run once the continuous assignments
+    /// and port connections queued in `comb` settled, so they do not observe a glitch between two
+    /// of them (the levelized order of Verilator's `V3Order`).
+    pub comb_late: VecDeque<Item>,
     pub active: VecDeque<Item>,
     pub inactive: VecDeque<Item>,
     pub nba: VecDeque<Item>,

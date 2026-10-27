@@ -489,10 +489,12 @@ fn emit_with(
             Spawn::Comb => {
                 // Combinational processes run in the comb region, ahead of the `initial`
                 // blocks (hier.rs does the same; t_concat_casts).
-                let _ = writeln!(
-                    spawns,
-                    "    {{ let t = k.new_comb_thread(p{n}, 0); k.wake(t); }}"
-                );
+                let ctor = if p.kind == ProcKind::AlwaysComb {
+                    "new_late_comb_thread"
+                } else {
+                    "new_comb_thread"
+                };
+                let _ = writeln!(spawns, "    {{ let t = k.{ctor}(p{n}, 0); k.wake(t); }}");
             }
             _ => {
                 let _ = writeln!(

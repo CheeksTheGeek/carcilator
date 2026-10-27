@@ -179,6 +179,9 @@ pub struct Thread<W> {
     /// the comb region, which `settle` drains before the active region (`carc-interp`'s
     /// `regions.comb`). Only the hierarchical emitter sets it.
     pub comb: bool,
+    /// An `always_comb` that stays event driven: queued after the continuous assignments and
+    /// port connections (`comb`), as `carc-interp`'s `regions.comb_late`.
+    pub comb_late: bool,
 }
 
 struct Waiter {
@@ -263,6 +266,7 @@ pub struct Kernel<W> {
     cell_waiters: Vec<Vec<u32>>,
     active: VecDeque<Item<W>>,
     comb: VecDeque<Item<W>>,
+    comb_late: VecDeque<Item<W>>,
     inactive: VecDeque<Item<W>>,
     nba: VecDeque<Item<W>>,
     timeq: BinaryHeap<Timed<W>>,
@@ -300,6 +304,7 @@ impl<W> Kernel<W> {
             cell_waiters: (0..ncells).map(|_| Vec::new()).collect(),
             active: VecDeque::new(),
             comb: VecDeque::new(),
+            comb_late: VecDeque::new(),
             inactive: VecDeque::new(),
             nba: VecDeque::new(),
             timeq: BinaryHeap::new(),
@@ -325,6 +330,7 @@ impl<W> Kernel<W> {
             epoch: 0,
             static_always,
             comb: false,
+            comb_late: false,
         });
         (self.th.len() - 1) as u32
     }
@@ -336,9 +342,18 @@ impl<W> Kernel<W> {
         t
     }
 
+    /// Create an `always_comb` thread that is not statically scheduled (see [`Thread::comb_late`]).
+    pub fn new_late_comb_thread(&mut self, run: ThreadFn<W>, inst: u32) -> u32 {
+        let t = self.new_comb_thread(run, inst);
+        self.th[t as usize].comb_late = true;
+        t
+    }
+
     /// Queue a runnable thread in the region its kind runs in.
     fn push_run(&mut self, tid: u32) {
-        if self.th[tid as usize].comb {
+        if self.th[tid as usize].comb_late {
+            self.comb_late.push_back(Item::Run(tid));
+        } else if self.th[tid as usize].comb {
             self.comb.push_back(Item::Run(tid));
         } else {
             self.active.push_back(Item::Run(tid));
@@ -632,6 +647,13 @@ impl<W> Kernel<W> {
         f(w, self, Tc { tid, inst });
     }
 
+    fn pop_active(&mut self) -> Option<Item<W>> {
+        self.comb
+            .pop_front()
+            .or_else(|| self.comb_late.pop_front())
+            .or_else(|| self.active.pop_front())
+    }
+
     fn exec_item(&mut self, w: &mut W, it: Item<W>) {
         match it {
             Item::Run(t) => self.run_thread(w, t),
@@ -650,7 +672,7 @@ impl<W> Kernel<W> {
             {
                 return;
             }
-            if let Some(it) = self.comb.pop_front().or_else(|| self.active.pop_front()) {
+            if let Some(it) = self.pop_active() {
                 self.exec_item(w, it);
             } else if !self.inactive.is_empty() {
                 let q = std::mem::take(&mut self.inactive);
@@ -671,7 +693,7 @@ impl<W> Kernel<W> {
             {
                 return;
             }
-            if let Some(it) = self.comb.pop_front().or_else(|| self.active.pop_front()) {
+            if let Some(it) = self.pop_active() {
                 self.exec_item(w, it);
             } else if !self.inactive.is_empty() {
                 let q = std::mem::take(&mut self.inactive);

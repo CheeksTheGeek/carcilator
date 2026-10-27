@@ -375,7 +375,14 @@ fn emit_proc<'a>(
                 "    {{ let t = k.new_thread(p{tag}{n}, {i}, true); a{tag}{n}(w, k, t, None); }}\n"
             )
         }
-        Spawn::Comb => format!("    {{ let t = k.new_comb_thread(p{tag}{n}, {i}); k.wake(t); }}\n"),
+        Spawn::Comb => {
+            let ctor = if exclude_writes {
+                "new_late_comb_thread"
+            } else {
+                "new_comb_thread"
+            };
+            format!("    {{ let t = k.{ctor}(p{tag}{n}, {i}); k.wake(t); }}\n")
+        }
         _ => format!("    {{ let t = k.new_thread(p{tag}{n}, {i}, false); k.wake(t); }}\n"),
     })
 }

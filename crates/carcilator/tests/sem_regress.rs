@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Semantic regressions found by the Verilator regression (lane v2-sem). Every `tests/sem/*.sv`
+//! is a self-checking design that prints `PASS` and calls `$finish`; any other output fails. Each
+//! runs on the interpreter oracle; with `CARC_TEST_NATIVE=1` it also runs on the native generator
+//! (slow: it builds the generated crates).
+use std::process::Command;
+
+fn run(file: &str, native: bool) -> String {
+    let tmp = std::env::var_os("TMPDIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join(format!(
+            "carc-sem-{}-{}-{}",
+            file.trim_end_matches(".sv"),
+            native,
+            std::process::id()
+        ));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let sv = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/sem")
+        .join(file);
+    let mut c = Command::new(env!("CARGO_BIN_EXE_carcilator"));
+    c.current_dir(&tmp).env("LC_ALL", "C");
+    if native {
+        c.env("CARCILATOR_CODEGEN", "native");
+    } else {
+        c.arg("--interp");
+    }
+    let b = c
+        .args([
+            "--binary",
+            "--timing",
+            "-Wno-fatal",
+            "--prefix",
+            "Vt",
+            "-Mdir",
+            "obj",
+            "--top-module",
+            "t",
+        ])
+        .arg(&sv)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&b.stderr).into_owned();
+    assert!(b.status.success(), "build: {text}");
+    assert!(
+        !text.contains("using the hybrid"),
+        "native codegen fell back: {text}"
+    );
+    let r = Command::new(tmp.join("obj/Vt")).output().unwrap();
+    let out = String::from_utf8_lossy(&r.stdout).into_owned();
+    let _ = std::fs::remove_dir_all(&tmp);
+    out
+}
+
+fn check(file: &str) {
+    let out = run(file, false);
+    assert!(out.contains("PASS") && !out.contains("FAIL"), "interp: {out}");
+    if std::env::var_os("CARC_TEST_NATIVE").is_some() {
+        let out = run(file, true);
+        assert!(out.contains("PASS") && !out.contains("FAIL"), "native: {out}");
+    }
+}
+
+#[test]
+fn always_comb_runs_after_the_assigns_feeding_it() {
+    check("late_comb.sv");
+}

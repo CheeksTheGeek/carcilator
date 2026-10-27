@@ -70,7 +70,11 @@ fn parse_vcd(text: &str) -> Result<Canon, String> {
             }
             "$var" => {
                 let ty = toks.next().ok_or("bad $var")?;
-                let w: u64 = toks.next().ok_or("bad $var")?.parse().map_err(|_| "width")?;
+                let w: u64 = toks
+                    .next()
+                    .ok_or("bad $var")?
+                    .parse()
+                    .map_err(|_| "width")?;
                 let id = toks.next().ok_or("bad $var")?.to_string();
                 let name = toks.next().ok_or("bad $var")?;
                 // Optional `[msb:lsb]` then `$end`.
@@ -192,13 +196,31 @@ fn load(path: &str) -> Result<Canon, String> {
     }
 }
 
+/// Do two timeline entries match, real values within `eps`?
+fn same(x: &(u64, String), y: &(u64, String), eps: f64) -> bool {
+    if x == y {
+        return true;
+    }
+    let real = |s: &str| {
+        s.strip_prefix('r')
+            .and_then(|h| u64::from_str_radix(h, 16).ok())
+            .map(f64::from_bits)
+    };
+    x.0 == y.0
+        && match (real(&x.1), real(&y.1)) {
+            (Some(a), Some(b)) => (a - b).abs() <= eps * a.abs().max(b.abs()).max(1.0),
+            _ => false,
+        }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut files = Vec::new();
+    let mut eps = 0.0f64;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         if a == "--epsilon" {
-            it.next();
+            eps = it.next().and_then(|v| v.parse().ok()).unwrap_or(0.0);
         } else {
             files.push(a.clone());
         }
@@ -227,11 +249,12 @@ fn main() {
             Some((w2, _, tl2)) => {
                 if w != w2 {
                     report(format!("{n}: width {w} vs {w2}"));
-                } else if tl != tl2 {
+                } else if tl.len() != tl2.len() || !tl.iter().zip(tl2).all(|(x, y)| same(x, y, eps))
+                {
                     let i = tl
                         .iter()
                         .zip(tl2)
-                        .position(|(x, y)| x != y)
+                        .position(|(x, y)| !same(x, y, eps))
                         .unwrap_or(tl.len().min(tl2.len()));
                     report(format!(
                         "{n}{}: timeline differs at entry {i}: {:?} vs {:?}",

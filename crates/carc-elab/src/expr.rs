@@ -11,7 +11,7 @@ use crate::defs::DefInfo;
 use crate::loc::Locs;
 use crate::types::{Mode, const_of, lower_type, resolve_unknown, svint_bits, zero_const};
 use carc_ir::{
-    Arg, BinOp, BlockId, BodyBuilder, Callee, Const, ConstBits, Idx, InsideItem, LocalId, Op,
+    AggOp, Arg, BinOp, BlockId, BodyBuilder, Callee, Const, ConstBits, Idx, InsideItem, LocalId, Op,
     Place, RealBinOp, RealUnOp, SliceDir, SrcLoc, StrOp, TypeId, UnOp, ValueId, VarId, WriteKind,
 };
 use std::collections::{HashMap, HashSet};
@@ -109,6 +109,8 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     /// Set by an rvalue select: the outermost unpacked select clamps an out-of-range index to the
     /// first element when it selects a sub-array (Verilator V3Unknown "mid-multidimension read").
     pub clamp_mid: bool,
+    /// The queues being indexed, innermost last: what a `$` in the index refers to.
+    pub queue_stack: Vec<Place>,
     /// `(break target, continue target)` of the enclosing loops.
     pub loops: Vec<(BlockId, BlockId)>,
     /// Function result local and the block that returns it.
@@ -173,6 +175,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             inited: HashSet::new(),
             lv_stack: Vec::new(),
             clamp_mid: false,
+            queue_stack: Vec::new(),
             loops: Vec::new(),
             ret: None,
             exit_blk: None,
@@ -836,7 +839,14 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     };
                     let sel = e.selector()?;
                     self.clamp_mid = false;
+                    let is_queue = matches!(self.b.types().get(bty), carc_ir::Type::Queue { .. });
+                    if is_queue {
+                        self.queue_stack.push(bp.clone());
+                    }
                     let mut i = self.expr(sel);
+                    if is_queue {
+                        self.queue_stack.pop();
+                    }
                     self.clamp_mid = clamp;
                     if clamp
                         && let carc_ir::Type::Unpacked { range, .. } =
@@ -1391,6 +1401,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.unsup(e.source_range(), "expression without a type");
             return self.poison_bit();
         };
+        if e.kind() == EK::UnboundedLiteral {
+            return self.queue_last_index(e);
+        }
         let wild = std::mem::take(&mut self.wild);
         self.cur_wild = wild;
         // A wildcard operand that can produce X on its own (an arm of `?:` holding an X/Z
@@ -1436,6 +1449,27 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
         let v = self.expr_inner(e, &t, ty);
         self.fit(v, ty)
+    }
+
+    /// `$` in the index of a queue select: the index of the last element (`size() - 1`).
+    fn queue_last_index(&mut self, e: Expression<'d>) -> ValueId {
+        let int = self.b.types().bits(32, true, false);
+        let Some(target) = self.queue_stack.last().cloned() else {
+            self.unsup(e.source_range(), "'$' outside a queue index or inside range");
+            return self.poison(int);
+        };
+        self.set_loc(e.source_range());
+        let n = self.b.emit(
+            int,
+            Op::Agg {
+                op: AggOp::Size,
+                target,
+                args: Vec::new(),
+                with: None,
+            },
+        );
+        let one = self.b.sint(32, 1);
+        self.b.bin(BinOp::Sub, n, one)
     }
 
     /// A constant of type `ty` in the design's value domain. In two-state mode its X/Z bits are
@@ -1980,6 +2014,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return self.poison(ty);
         };
         let (st, tc) = (st.canonical(), t.canonical());
+        if op.kind() == EK::UnboundedLiteral {
+            let v = self.queue_last_index(op);
+            return self.convert(v, ty);
+        }
         if tc.is_string() && op.kind() == EK::StringLiteral {
             let s = op.string_literal_value().unwrap_or_default();
             return self.b.konst(ty, Const::Str(s));
@@ -2357,6 +2395,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         enum Raw {
             V(ValueId),
             R(ValueId, ValueId),
+            /// A bound written `$`: open on that side (`[$:hi]` is `<= hi`).
+            Open(Option<ValueId>, Option<ValueId>),
         }
         let mut raw = Vec::new();
         for it in e.inside_range_list() {
@@ -2365,6 +2405,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 if ops.len() != 2 {
                     self.unsup(it.source_range(), "inside range form");
                     return self.poison(ty);
+                }
+                let (lo_open, hi_open) = (is_unbounded(ops[0]), is_unbounded(ops[1]));
+                if lo_open || hi_open {
+                    let lo = (!lo_open).then(|| self.expr(ops[0]));
+                    let hi = (!hi_open).then(|| self.expr(ops[1]));
+                    raw.push(Raw::Open(lo, hi));
+                    continue;
                 }
                 let (a, b) = (self.expr(ops[0]), self.expr(ops[1]));
                 raw.push(Raw::R(a, b));
@@ -2376,6 +2423,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             let vs: Vec<ValueId> = match r {
                 Raw::V(v) => vec![*v],
                 Raw::R(a, b) => vec![*a, *b],
+                Raw::Open(a, b) => a.iter().chain(b.iter()).copied().collect(),
             };
             for v in vs {
                 let Some(i) = self.bi(v) else {
@@ -2394,6 +2442,18 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 Raw::V(v) => items.push(InsideItem::Value(self.convert(v, ct))),
                 Raw::R(a, b) => {
                     let (a, b) = (self.convert(a, ct), self.convert(b, ct));
+                    items.push(InsideItem::Range(a, b));
+                }
+                Raw::Open(a, b) => {
+                    // The open side is the smallest / largest value of the common type.
+                    let (lo, hi) = bounds_of(w, signed);
+                    let mk = |this: &mut Self, v: Option<ValueId>, open: (i128, bool)| match v {
+                        Some(v) => this.convert(v, ct),
+                        None if open.1 => this.b.sint(w, open.0 as i64),
+                        None => this.b.uint(w, open.0 as u64),
+                    };
+                    let a = mk(self, a, (lo, signed));
+                    let b = mk(self, b, (hi, signed));
                     items.push(InsideItem::Range(a, b));
                 }
             }
@@ -2948,4 +3008,26 @@ fn nested_default_pattern(e: Expression<'_>, t: &Type<'_>) -> bool {
         && t.canonical()
             .element_type()
             .is_some_and(|x| x.canonical().is_unpacked_array())
+}
+
+/// `$` (possibly under a conversion): an unbounded `inside` range bound.
+fn is_unbounded(e: Expression<'_>) -> bool {
+    let mut x = e;
+    while x.kind() == EK::Conversion {
+        match x.conversion_operand() {
+            Some(o) => x = o,
+            None => break,
+        }
+    }
+    x.kind() == EK::UnboundedLiteral
+}
+
+/// Smallest and largest value of a `w`-bit integer (`w <= 64`; wider saturates at 64 bits).
+fn bounds_of(w: u32, signed: bool) -> (i128, i128) {
+    let w = w.clamp(1, 64);
+    if signed {
+        (-(1i128 << (w - 1)), (1i128 << (w - 1)) - 1)
+    } else {
+        (0, (1i128 << w) - 1)
+    }
 }

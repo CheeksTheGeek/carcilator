@@ -1251,8 +1251,12 @@ impl<W> Kernel<W> {
                 let m = &self.th[tid as usize];
                 (m.run, m.inst)
             };
+            let stopped = matches!(self.status, Some(Exit::Stop));
             f(w, self, Tc { tid, inst });
-            if matches!(self.status, Some(Exit::Error(_))) {
+            // A `$stop` in a `final` block aborts the run (`vl_fatal`): later ones do not run.
+            if matches!(self.status, Some(Exit::Error(_)))
+                || (!stopped && matches!(self.status, Some(Exit::Stop)))
+            {
                 break;
             }
         }

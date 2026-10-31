@@ -2278,7 +2278,12 @@ impl<'d> Interp<'d> {
             };
             self.meta[tid].alive = true;
             let mut frames = vec![self.fresh_frame(Owner::Def(pi.def), pi.inst, pi.body)];
+            let stopped = matches!(self.finish, Some(ExitStatus::Stop));
             self.exec(tid, &mut frames)?;
+            // A `$stop` in a `final` block aborts the run (`vl_fatal`): later ones do not run.
+            if !stopped && matches!(self.finish, Some(ExitStatus::Stop)) {
+                break;
+            }
         }
         Ok(())
     }

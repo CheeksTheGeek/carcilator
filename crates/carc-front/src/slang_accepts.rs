@@ -60,6 +60,11 @@ pub fn accepted(d: &Diagnostic) -> Option<&'static str> {
             Some("Verilator treats chandle as an integer")
         }
         // A null statement after `final` / `foreach (..)` (t_final, t_foreach).
+        // `default_nettype and friends may appear in a module; `resetall may not
+        // (t_pp_resetall_bad).
+        "DirectiveInsideDesignElement" if !m[off..].trim_start().starts_with("`resetall") => {
+            Some("Verilator accepts a compiler directive inside a module")
+        }
         "ExpectedStatement" if m[off..].trim_start().starts_with(';') => {
             Some("Verilator accepts an empty statement body")
         }

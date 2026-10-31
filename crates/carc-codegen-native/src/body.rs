@@ -2529,9 +2529,8 @@ impl<'a, 'b> Em<'a, 'b> {
                         let spec = self.open_spec(pt)?;
                         let cur = self.read_expr(p, pt)?;
                         let packed = self.types().bits_info(pt);
-                        let back_e = packed.map(|i| {
-                            format!("t{k}.to_bits({}, {})", i.width, i.four_state)
-                        });
+                        let back_e =
+                            packed.map(|i| format!("t{k}.to_bits({}, {})", i.width, i.four_state));
                         if packed.is_some() {
                             let _ = write!(s, "let mut t{k} = Value::Bits({cur}); ");
                         } else {

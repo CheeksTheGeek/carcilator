@@ -97,6 +97,14 @@ pub(crate) struct MOut {
 
 enum BoxKind<'q, 'd> {
     Composite(&'q Seq<'d>),
+    /// `b[->lo:hi]` / `b[=lo:hi]` over many levels: a matrix of `hi` levels of `w` ages, so the
+    /// graph does not grow with the count.
+    Goto {
+        expr: sv_lang::Expression<'d>,
+        nonconsec: bool,
+        lo: u32,
+        hi: u32,
+    },
 }
 
 #[derive(Default)]
@@ -547,9 +555,23 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                         self.fail("unbounded goto/non-consecutive repetition");
                         return None;
                     };
+                    let lo = (*min).max(1);
+                    if hi > 16 {
+                        let (en, ex) = (g.node(), g.node());
+                        g.boxes.push((
+                            en,
+                            ex,
+                            BoxKind::Goto {
+                                expr: *e,
+                                nonconsec: *kind == RepKind::NonConsec,
+                                lo,
+                                hi,
+                            },
+                        ));
+                        return Some(Frag { entry: en, exit: ex });
+                    }
                     let b = self.lw.sampled_bit(*e);
                     let nb = self.lw.b.un(UnOp::LogNot, b);
-                    let lo = (*min).max(1);
                     let exit = g.node();
                     let mut entry = None;
                     let mut prev_x: Option<u32> = None;
@@ -783,6 +805,12 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
             if let Some(bi) = box_at[v as usize] {
                 let out = match &g.boxes[bi].2 {
                     BoxKind::Composite(sq) => self.composite(sq, w, a, guard)?,
+                    BoxKind::Goto {
+                        expr,
+                        nonconsec,
+                        lo,
+                        hi,
+                    } => self.goto_box(*expr, *nonconsec, *lo, *hi, w, a)?,
                 };
                 box_out[bi] = Some(out.m);
                 extra_alive.push(out.alive);
@@ -822,7 +850,12 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
             let one = self.lw.b.uint(32, 1);
             let sh = self.lw.b.bin(BinOp::Shl, rd, one);
             let nb = if d == 1 { bit } else { self.lw.b.zext(bit, d) };
-            let nxt = self.or(sh, nb);
+            let mut nxt = self.or(sh, nb);
+            // `throughout`: a thread in flight dies at the first tick the guard does not hold.
+            if let Some(g) = guard {
+                let gm = self.mask(g, d);
+                nxt = self.and(nxt, gm);
+            }
             self.writes.push((var, nxt));
             // Threads in flight count as alive; their age is `k + position`.
             let kk = self.lw.b.uint(32, u64::from(k));
@@ -938,6 +971,88 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 None
             }
         }
+    }
+
+    /// OR of the `n` levels (`w` bits each) of the matrix `v` into one `w`-bit vector.
+    fn fold_levels(&mut self, v: ValueId, tw: u32, w: u32, n: u32) -> ValueId {
+        let mut f = v;
+        let mut step = 1u32;
+        while step < n {
+            let sh = self.lw.b.uint(32, u64::from(step * w));
+            let moved = self.lw.b.bin(BinOp::Shr, f, sh);
+            f = self.or(f, moved);
+            step *= 2;
+        }
+        {
+            let _ = tw;
+            self.lw.b.trunc(f, w)
+        }
+    }
+
+    /// The matrix mask with a one at age 0 of every level.
+    fn age0_levels(&mut self, tw: u32, w: u32, n: u32) -> ValueId {
+        let mut p = self.lw.b.uint(tw, 1);
+        let mut len = 1u32;
+        while len < n {
+            let sh = self.lw.b.uint(32, u64::from(len * w));
+            let up = self.lw.b.bin(BinOp::Shl, p, sh);
+            p = self.or(p, up);
+            len *= 2;
+        }
+        p
+    }
+
+    /// `b[->lo:hi]` (`nonconsec == false`) or `b[=lo:hi]` entered by the attempts in `seed`.
+    fn goto_box(
+        &mut self,
+        expr: sv_lang::Expression<'d>,
+        nonconsec: bool,
+        lo: u32,
+        hi: u32,
+        w: u32,
+        seed: ValueId,
+    ) -> Option<MOut> {
+        let b = self.lw.sampled_bit(expr);
+        let nb = self.lw.b.un(UnOp::LogNot, b);
+        let tw = hi * w;
+        let (rv, rr) = self.state_var("goto", tw);
+        let inj = self.lw.b.zext(seed, tw);
+        let actw = self.or(rr, inj);
+        let bm = self.mask(b, tw);
+        let x = self.and(actw, bm);
+        let nbm = self.not(bm);
+        let wait = self.and(actw, nbm);
+        let wsh = self.lw.b.uint(32, u64::from(w));
+        let adv = self.lw.b.bin(BinOp::Shl, x, wsh);
+        let raw = self.or(wait, adv);
+        let nxt = if self.merged {
+            raw
+        } else {
+            let one = self.lw.b.uint(32, 1);
+            let sh = self.lw.b.bin(BinOp::Shl, raw, one);
+            let a0 = self.age0_levels(tw, w, hi);
+            let na0 = self.not(a0);
+            self.and(sh, na0)
+        };
+        self.writes.push((rv, nxt));
+        let sel = self.age_mask(tw, (lo - 1) * w, Some(hi * w - 1));
+        let done = self.and(x, sel);
+        let mut m = self.fold_levels(done, tw, w, hi);
+        let mut alive = self.fold_levels(actw, tw, w, hi);
+        let mut cont_raw = self.fold_levels(nxt, tw, w, hi);
+        if nonconsec {
+            let (yv, yr) = self.state_var("gotoy", w);
+            let nbw = self.mask(nb, w);
+            let tail = self.and(yr, nbw);
+            let both = self.or(m, tail);
+            let ny = self.age(both, w);
+            self.writes.push((yv, ny));
+            m = both;
+            alive = self.or(alive, yr);
+            cont_raw = self.or(cont_raw, ny);
+        }
+        let cont = self.unage(cont_raw, w);
+        Some(MOut { m, alive, cont })
     }
 
     /// The matches of `1[*0:$] ##1 l ##1 1[*0:$]` for attempts seeded by `seed`.

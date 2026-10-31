@@ -162,6 +162,10 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     pub default_mode: bool,
     /// The clocking event of the enclosing `always @(...)`, for inferred clocks.
     pub clock: Option<carc_ir::EventExpr>,
+    /// `iff` guard of the event control being read (`allow_event_guard`), applied by the caller.
+    pub event_guard: Option<Expression<'d>>,
+    /// The caller of `event_expr` applies a guard left in `event_guard`.
+    pub allow_event_guard: bool,
 }
 
 impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
@@ -196,6 +200,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             sampled: false,
             default_mode: false,
             clock: None,
+            event_guard: None,
+            allow_event_guard: false,
         }
     }
 

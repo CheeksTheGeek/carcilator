@@ -50,6 +50,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         use carc_ir::Severity;
         let sp = s.source_range();
         let kind = s.assertion_kind();
+        if kind == Some(sv_lang::AssertionKind::Restrict) {
+            // `restrict property` constrains formal tools only.
+            return;
+        }
         let is_cover = matches!(
             kind,
             Some(sv_lang::AssertionKind::CoverProperty | sv_lang::AssertionKind::CoverSequence)

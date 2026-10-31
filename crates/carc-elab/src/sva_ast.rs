@@ -339,7 +339,10 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
                 }
             }
             AK::SequenceConcat => {
-                let syn = syn?;
+                let mut syn = syn?;
+                while syn.kind() == SynK::ParenthesizedSequenceExpr {
+                    syn = syn.children().next()?;
+                }
                 let elems: Vec<Node<'s>> = syn.children().collect();
                 if elems.len() != kids.len() {
                     self.fail("sequence concatenation shape");

@@ -434,6 +434,9 @@ pub struct Kernel<W> {
     pub static_comb: Option<fn(&mut W, &mut Kernel<W>)>,
     /// A store changed an input of the static part since the combinational logic last settled.
     pub comb_dirty: bool,
+    /// Inputs stored since the combinational logic last settled (each once).
+    pub dirty_vars: Vec<u32>,
+    dirty_seen: Vec<bool>,
     /// The last static evaluation committed clocked state (the static part's share of the NBA
     /// region): the event-driven non-blocking writes of the step are applied right after it, in
     /// the same region, before the threads it woke run.
@@ -583,6 +586,8 @@ impl<W> Kernel<W> {
             static_dirty: false,
             static_comb: None,
             comb_dirty: false,
+            dirty_vars: Vec::new(),
+            dirty_seen: vec![false; ncells],
             static_nba: false,
             forced: std::collections::HashMap::new(),
             any_forced: false,
@@ -1208,9 +1213,23 @@ impl<W> Kernel<W> {
     /// A store to an input of the static part: the static evaluation is due, and combinational
     /// logic downstream of the input must settle before the next thread runs.
     #[inline(always)]
-    pub fn dirty_in(&mut self) {
+    pub fn dirty_in(&mut self, v: usize) {
         self.static_dirty = true;
         self.comb_dirty = true;
+        if let Some(s) = self.dirty_seen.get_mut(v)
+            && !std::mem::replace(s, true)
+        {
+            self.dirty_vars.push(v as u32);
+        }
+    }
+
+    /// The inputs stored since the last call (`static_comb`).
+    pub fn take_dirty(&mut self) -> Vec<u32> {
+        let v = std::mem::take(&mut self.dirty_vars);
+        for x in &v {
+            self.dirty_seen[*x as usize] = false;
+        }
+        v
     }
 
     /// Is an active-region item (a woken thread, a comb process) queued?

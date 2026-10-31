@@ -874,7 +874,7 @@ impl<'a> Fast<'a> {
                 "if k.watched({v}) {{ k.notify_u({v}, {rw}, {x} as u128); }}"
             );
             if cfg.dirty.contains(v) {
-                after.push_str("k.dirty_in();\n");
+                let _ = writeln!(after, "k.dirty_in({v});");
             }
         }
         let sunk =
@@ -901,7 +901,7 @@ impl<'a> Fast<'a> {
                 return unsup("non-blocking or child-instance write by a dynamic process");
             }
             if cfg.dirty.contains(&v) {
-                after.push_str("k.dirty_in();\n");
+                let _ = writeln!(after, "k.dirty_in({v});");
             }
         }
         let (rw, nv) = (l.root_w, conv(val, vw, l.w));
@@ -1486,7 +1486,7 @@ impl<'a> Fast<'a> {
                 return unsup("$readmem into a child instance from a dynamic process");
             }
             if cfg.dirty.contains(v) {
-                self.out.push_str("k.dirty_in();\n");
+                let _ = writeln!(self.out, "k.dirty_in({v});");
             }
         }
         Ok(())

@@ -1022,6 +1022,20 @@ fn plan_with(
         let tt = if t.edge == Edge::Change { ty(tw) } else { "u8" };
         let _ = writeln!(tfields, "    pub tp{ti}: {tt},");
     }
+    // Static outputs event-driven code watches: the combinational settle notifies a change only.
+    let mut np_vars: BTreeSet<usize> = BTreeSet::new();
+    for u in &statics {
+        if u.inst != top {
+            continue;
+        }
+        if let Some((_, wr)) = fn_io.get(&(top_def.index(), u.unit.index())) {
+            for (pre, v, o, _, _) in wr {
+                if pre == "s" && *o == top_def && dyn_refs.contains(v) {
+                    np_vars.insert(*v);
+                }
+            }
+        }
+    }
     let mut nat_top: HashMap<usize, u32> = HashMap::new();
     let mut nat_arr: HashMap<usize, u32> = HashMap::new();
     for &di in &defs_seen {
@@ -1091,6 +1105,12 @@ fn plan_with(
                 if let Some(w) = nat_top.get(v) {
                     let _ = writeln!(fields, "    pub ip{v}: {},", ty(*w));
                     let _ = writeln!(inits, "            ip{v}: 0,");
+                }
+            }
+            for v in &np_vars {
+                if let Some(w) = nat_top.get(v) {
+                    let _ = writeln!(fields, "    pub np{v}: {},", ty(*w));
+                    let _ = writeln!(inits, "            np{v}: 0,");
                 }
             }
             for ti in 0..sch.triggers.len() {
@@ -1655,7 +1675,7 @@ fn plan_with(
         );
         let _ = writeln!(
             incr_comb,
-            "    if s.v{v} != s.ip{v} {{ s.ip{v} = s.v{v};{call} s.pm = true; }}"
+            "            {v} => {{ if s.v{v} != s.ip{v} {{ s.ip{v} = s.v{v};{call} s.pm = true; }} }}"
         );
     }
     // Can the static units themselves move a trigger source (derived clocks)?
@@ -1691,10 +1711,20 @@ fn plan_with(
     };
     // The combinational part alone: what the inputs the event-driven code stored since the last
     // settle change downstream, run before a thread that may read it.
-    let notify_c = notify.replace("w.sd.", "s.");
+    let mut notify_c = String::new();
+    for v in written.intersection(&dyn_refs) {
+        let Some(w) = nat_top.get(v) else { continue };
+        if lazy.contains_key(v) {
+            continue;
+        }
+        let _ = writeln!(
+            notify_c,
+            "    if k.watched({v}) && s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; k.notify_u({v}, {w}, s.v{v} as u128); }}"
+        );
+    }
     let _ = write!(
         code,
-        "#[inline(never)]\npub fn static_comb(w: &mut World, k: &mut Kernel<World>) {{\n    let s = &mut w.sd;\n    if !s.init_done {{\n        return;\n    }}\n{incr_comb}{resync}{notify_c}}}\n\n"
+        "#[inline(never)]\npub fn static_comb(w: &mut World, k: &mut Kernel<World>) {{\n    let s = &mut w.sd;\n    if !s.init_done {{\n        return;\n    }}\n    for v in k.take_dirty() {{\n        match v as usize {{\n{incr_comb}            _ => {{}}\n        }}\n    }}\n{resync}{notify_c}}}\n\n"
     );
     functions += 1;
     let _ = write!(

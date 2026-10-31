@@ -10,7 +10,7 @@
 use crate::model::*;
 use carc_analyze::comb::consumed;
 use carc_analyze::drivers::ConflictKind;
-use carc_analyze::global::{CellId, GlobalView};
+use carc_analyze::global::{CellId, CellKind, GlobalView};
 use carc_analyze::slots::Ctx;
 use carc_analyze::{Access, Analysis, DefAnalysis, SlotId, Unit, UnitClass, UnitId, UnitOrigin};
 use carc_ir::*;
@@ -295,6 +295,58 @@ impl<'a> Sched<'a> {
         (&self.a.defs[self.d.insts[r.inst].def], r)
     }
 
+    fn cell_name(&self, c: CellId) -> String {
+        match self.g.cells[c].kind {
+            CellKind::Var(inst, v) => {
+                let i = &self.d.insts[inst];
+                format!(
+                    "{}:{}.{}",
+                    inst.index(),
+                    i.name.as_str(),
+                    self.d.defs[i.def].vars[v].name.as_str()
+                )
+            }
+            k => format!("{k:?}"),
+        }
+    }
+
+    /// `CARC_SCHED_DEBUG`: why unit `i` counts as clocked by a generated clock.
+    fn debug_generated(&self, i: usize, u: &Unit) {
+        for w in &u.watches {
+            for a in w.acc.iter() {
+                if !self.generated(a.slot) {
+                    continue;
+                }
+                let mut chain = vec![self.cell_name(a.slot)];
+                let mut cur = a.slot;
+                let mut seen = HashSet::new();
+                'outer: while seen.insert(cur) {
+                    for e in self.g.drivers.of_slot(cur) {
+                        let wu = &self.g.units[e.unit];
+                        if wu.class.is_edge() {
+                            chain.push(format!("<-EDGE unit {}", e.unit.index()));
+                            break 'outer;
+                        }
+                        if wu.class.is_comb_like() {
+                            if let Some(r) = wu.reads.iter().find(|r| self.generated(r.slot)) {
+                                cur = r.slot;
+                                chain.push(self.cell_name(cur));
+                                continue 'outer;
+                            }
+                        }
+                    }
+                    break;
+                }
+                eprintln!(
+                    "SCHED-GENCLK unit {} ({}) clock {}",
+                    i,
+                    self.cell_name(u.writes.iter().next().map(|a| a.slot).unwrap_or(a.slot)),
+                    chain.join(" <- ")
+                );
+            }
+        }
+    }
+
     /// Is something in the driver cone of `cell` an edge-triggered writer?
     fn generated(&self, cell: CellId) -> bool {
         let mut stack = vec![cell];
@@ -520,6 +572,9 @@ impl<'a> Sched<'a> {
                     }
                 }
                 if gen_ {
+                    if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+                        self.debug_generated(i, u);
+                    }
                     let reads_comb = u
                         .reads
                         .iter()
@@ -535,6 +590,19 @@ impl<'a> Sched<'a> {
             if hazard {
                 let rd = u.reads.subtract(&u.writes);
                 if rd.iter().any(|a| comb_written[a.slot.index()]) {
+                    if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+                        let w: Vec<String> =
+                            u.writes.iter().map(|a| self.cell_name(a.slot)).collect();
+                        let r: Vec<String> = rd
+                            .iter()
+                            .filter(|a| comb_written[a.slot.index()])
+                            .map(|a| self.cell_name(a.slot))
+                            .collect();
+                        eprintln!(
+                            "SCHED-LATCH unit {i} kind {:?} writes {w:?} reads-comb {r:?}",
+                            u.kind
+                        );
+                    }
                     self.add(i, DynReason::LatchGlitch);
                 }
             }

@@ -251,20 +251,23 @@ fn table_code(d: &Design, main_rs: &str, top_scope: &str) -> String {
                 },
                 _ => continue,
             };
-            let slot = if d.insts.len() == 1 && main_rs.contains(&format!("    pub s{i}: ")) {
-                Slot {
-                    key: format!("{i}"),
-                    field: format!("s{i}"),
-                    cell: i,
-                    scope: sc,
+            // The hierarchy layout (`WI{inst}` structs) is told from the single-instance one by
+            // the struct: both have a `pub s{i}` field text.
+            let slot = if let Some(body) = inst_struct(main_rs, ii) {
+                if !body.contains(&format!("    pub s{i}: ")) {
+                    continue;
                 }
-            } else if inst_struct(main_rs, ii)
-                .is_some_and(|b| b.contains(&format!("    pub s{i}: ")))
-            {
                 Slot {
                     key: format!("{ii}_{i}"),
                     field: format!("i{ii}.s{i}"),
                     cell: cellbase[ii] + i,
+                    scope: sc,
+                }
+            } else if d.insts.len() == 1 && main_rs.contains(&format!("    pub s{i}: ")) {
+                Slot {
+                    key: format!("{i}"),
+                    field: format!("s{i}"),
+                    cell: i,
                     scope: sc,
                 }
             } else {

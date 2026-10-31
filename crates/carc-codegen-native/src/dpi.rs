@@ -844,7 +844,7 @@ pub(crate) fn exports(
             cargs.push(format!("a{k}"));
             // ---- C adapter: C value -> CIR value and back
             let ctyp = c_decl_ty(c, dir);
-            if matches!(c, DpiC::Other | DpiC::Void | DpiC::Str | DpiC::Chandle) {
+            if matches!(c, DpiC::Other | DpiC::Void | DpiC::Str) {
                 return unsup(format!("DPI export `{name}` argument {k} of class {c:?}"));
             }
             c_params.push(format!("a{k}: {ctyp}"));
@@ -868,6 +868,10 @@ pub(crate) fn exports(
                 DpiC::LogicVec => format!(
                     "{nt}::from_lwords({w}, unsafe {{ std::slice::from_raw_parts(a{k}, {nw}) }})"
                 ),
+                DpiC::Chandle if input => format!("{nt}::from_int({w}, a{k} as usize as i64)"),
+                DpiC::Chandle => {
+                    format!("{nt}::from_int({w}, unsafe {{ *a{k} }} as usize as i64)")
+                }
                 DpiC::Real if input => format!("a{k}"),
                 DpiC::Real => format!("unsafe {{ *a{k} }}"),
                 DpiC::ShortReal if input => format!("f64::from(a{k})"),
@@ -906,6 +910,9 @@ pub(crate) fn exports(
                     DpiC::LogicVec => format!(
                         "{{ let ws = {nt}::to_lwords(&t{k}); unsafe {{ std::ptr::copy_nonoverlapping(ws.as_ptr(), a{k}, ws.len().min({nw})) }}; }}"
                     ),
+                    DpiC::Chandle => format!(
+                        "unsafe {{ *a{k} = {nt}::to_int(&t{k}, false) as usize as *mut std::ffi::c_void }};"
+                    ),
                     DpiC::Real => format!("unsafe {{ *a{k} = t{k} }};"),
                     DpiC::ShortReal => format!("unsafe {{ *a{k} = t{k} as f32 }};"),
                     _ => unreachable!(),
@@ -919,6 +926,7 @@ pub(crate) fn exports(
                 DpiC::Bit => format!("{nt}::from_bit({w}, u8::from(X))"),
                 DpiC::Logic => format!("{nt}::from_logic({w}, {nt}::logic_to_u8(X))"),
                 DpiC::BitVec | DpiC::LogicVec => "(X).clone()".to_string(),
+                DpiC::Chandle => format!("{nt}::from_int({w}, (X).0 as i64)"),
                 DpiC::Real => "X".to_string(),
                 DpiC::ShortReal => "f64::from(X)".to_string(),
                 _ => unreachable!(),
@@ -959,6 +967,9 @@ pub(crate) fn exports(
                     DpiC::Bit => format!("*a{k} = {nt}::to_bit(&t{k}) != 0;"),
                     DpiC::Logic => format!("*a{k} = {nt}::u8_to_logic({nt}::to_logic(&t{k}));"),
                     DpiC::BitVec | DpiC::LogicVec => format!("*a{k} = t{k};"),
+                    DpiC::Chandle => {
+                        format!("*a{k} = {nt}::Chandle({nt}::to_int(&t{k}, false) as u64);")
+                    }
                     DpiC::Real => format!("*a{k} = t{k};"),
                     DpiC::ShortReal => format!("*a{k} = t{k} as f32;"),
                     _ => unreachable!(),

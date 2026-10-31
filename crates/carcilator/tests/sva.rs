@@ -89,3 +89,8 @@ fn sequence_operators_count_every_match_like_the_model() {
 fn named_declarations_arguments_default_clocking_and_event_iff() {
     check("named_model.sv");
 }
+
+#[test]
+fn long_delays_and_runs_match_the_attempt_model() {
+    check("long_model.sv");
+}

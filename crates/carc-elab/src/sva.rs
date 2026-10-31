@@ -105,6 +105,14 @@ enum BoxKind<'q, 'd> {
         lo: u32,
         hi: u32,
     },
+    /// `b[*lo:hi]` (`hi == None`: `b[*lo:$]`) of a boolean in a merged (unbounded) sequence: a
+    /// shift register of `lo.max(hi)` bits counts the consecutive ticks of `b`, so the graph does
+    /// not grow with the count.
+    Run {
+        expr: sv_lang::Expression<'d>,
+        lo: u32,
+        hi: Bound,
+    },
 }
 
 #[derive(Default)]
@@ -113,9 +121,13 @@ struct Graph<'q, 'd> {
     links: Vec<(u32, u32, Option<ValueId>)>,
     ticks: Vec<(u32, u32, Option<ValueId>)>,
     boxes: Vec<(u32, u32, BoxKind<'q, 'd>)>,
-    /// `from -> to` taken after `d` ticks by threads that are at age `k` at `from` (all of them,
-    /// by construction): `(from, to, d, k)`.
-    rings: Vec<(u32, u32, u32, u32)>,
+    /// `from -> to` taken after `lo..=d` ticks by threads that are at age `k` at `from` (all of
+    /// them, by construction): `(from, to, d, lo, k)`. One bit of state per tick of delay.
+    rings: Vec<(u32, u32, u32, u32, u32)>,
+    /// `from -> to` taken after `lo..=hi` ticks by threads of any age: `(from, to, lo, hi)`. One
+    /// level of `w` age bits per tick of delay, in a single `hi * w`-bit state vector, so the
+    /// graph does not grow with the delay.
+    ranges: Vec<(u32, u32, u32, u32)>,
     /// Links gated by a constant age mask instead of a boolean: `(from, to, mask)`.
     vlinks: Vec<(u32, u32, ValueId)>,
     /// Tick edges gated by a constant age mask.
@@ -308,7 +320,29 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
 
     // ---- graph construction -------------------------------------------------------------
 
-    fn chain(&mut self, g: &mut Graph<'_, 'd>, from: u32, min: u32, max: Bound, to: u32) {
+    /// A delay of `min..=max` ticks from `from` to `to`. `age` is the age every thread has at
+    /// `from`, when that is the same for all of them. Delays of two ticks or more are a ring (fixed
+    /// age) or a level matrix (any age): their state is a vector, not a node per tick.
+    fn chain(
+        &mut self,
+        g: &mut Graph<'_, 'd>,
+        from: u32,
+        min: u32,
+        max: Bound,
+        to: u32,
+        age: Option<u32>,
+    ) {
+        if let Some(hi) = max.filter(|&h| h >= 2 && h >= min) {
+            if min == 0 {
+                g.link(from, to, None);
+            }
+            let lo = min.max(1);
+            match self.fixed(age) {
+                Some(k) => g.rings.push((from, to, hi, lo, k)),
+                None => g.ranges.push((from, to, lo, hi)),
+            }
+            return;
+        }
         let d0 = g.node();
         g.link(from, d0, None);
         if min == 0 {
@@ -330,9 +364,16 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
     }
 
     /// `##[min:max] r` from a fresh start node.
-    fn leading(&mut self, g: &mut Graph<'_, 'd>, min: u32, max: Bound, r: Frag) -> Frag {
+    fn leading(
+        &mut self,
+        g: &mut Graph<'_, 'd>,
+        min: u32,
+        max: Bound,
+        r: Frag,
+        age: Option<u32>,
+    ) -> Frag {
         let start = g.node();
-        self.chain(g, start, min, max, r.entry);
+        self.chain(g, start, min, max, r.entry, age);
         Frag {
             entry: start,
             exit: r.exit,
@@ -391,22 +432,29 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 match lhs {
                     None => {
                         let ring = self.fixed(ea).filter(|_| *max == Some(*min) && *min >= 2);
-                        self.entry_age = ring.map(|a| a + *min);
+                        // A delay of one tick, or none, keeps the age fixed too.
+                        let next_age = self
+                            .fixed(ea)
+                            .filter(|_| *max == Some(*min))
+                            .map(|a| a + *min);
+                        self.entry_age = next_age;
                         let r = self.build(g, rhs);
                         let ra = self.exit_age;
                         if let Some(r) = r {
                             match ring {
                                 Some(k) => {
                                     let start = g.node();
-                                    g.rings.push((start, r.entry, *min, k));
+                                    g.rings.push((start, r.entry, *min, *min, k));
                                     parts.push(Frag {
                                         entry: start,
                                         exit: r.exit,
                                     });
-                                    self.exit_age = ra;
-                                    main_age = ra;
                                 }
-                                None => parts.push(self.leading(g, *min, *max, r)),
+                                None => parts.push(self.leading(g, *min, *max, r, ea)),
+                            }
+                            if next_age.is_some() {
+                                self.exit_age = ra;
+                                main_age = ra;
                             }
                         }
                     }
@@ -425,8 +473,8 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                         let ra = self.exit_age;
                         if let (Some(lf), Some(rf)) = (lf, rf) {
                             match ring {
-                                Some(k) => g.rings.push((lf.exit, rf.entry, *min, k)),
-                                None => self.chain(g, lf.exit, *min, *max, rf.entry),
+                                Some(k) => g.rings.push((lf.exit, rf.entry, *min, *min, k)),
+                                None => self.chain(g, lf.exit, *min, *max, rf.entry, la),
                             }
                             parts.push(Frag {
                                 entry: lf.entry,
@@ -443,7 +491,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                                         r
                                     } else {
                                         let lo = d - 1;
-                                        self.leading(g, lo, Some(lo), r)
+                                        self.leading(g, lo, Some(lo), r, None)
                                     });
                                 }
                                 if max.is_none() {
@@ -458,7 +506,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                                         parts.push(lf);
                                     } else {
                                         let t = self.truth(g);
-                                        self.chain(g, lf.exit, d - 1, Some(d - 1), t.entry);
+                                        self.chain(g, lf.exit, d - 1, Some(d - 1), t.entry, None);
                                         parts.push(Frag {
                                             entry: lf.entry,
                                             exit: t.exit,
@@ -519,6 +567,25 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     }
                     if max.is_some_and(|h| h < lo) {
                         return None;
+                    }
+                    if self.merged
+                        && let Seq::Bool(e) = &**inner
+                        && max.unwrap_or(lo) >= 3
+                    {
+                        let (en, ex) = (g.node(), g.node());
+                        g.boxes.push((
+                            en,
+                            ex,
+                            BoxKind::Run {
+                                expr: *e,
+                                lo,
+                                hi: *max,
+                            },
+                        ));
+                        return Some(Frag {
+                            entry: en,
+                            exit: ex,
+                        });
                     }
                     let exit = g.node();
                     let hi = max.unwrap_or(lo);
@@ -703,19 +770,33 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 reg[to as usize] = Some(self.state_var(&tag, w));
             }
         }
-        // Rings: threads that entered `d` ticks ago and are at a fixed age leave now.
+        // Rings: threads that entered `lo..=d` ticks ago and are at a fixed age leave now. Bit
+        // `p` of a ring entered `p + 1` ticks ago, so its age is `k + p + 1`.
         let mut ring_state: Vec<(VarId, ValueId)> = Vec::new();
         let mut ring_out: Vec<(u32, ValueId)> = Vec::new();
-        for &(_, to, d, k) in &g.rings {
+        for &(_, to, d, lo, k) in &g.rings {
             let (var, rd) = self.state_var("ring", d);
-            let top = self.lw.b.uint(32, u64::from(d - 1));
-            let bit = self.lw.b.extract(rd, top, 1);
-            let m = self.mask(bit, w);
-            let one = self.lw.b.uint(w, 1);
-            let at = self.lw.b.uint(32, u64::from(k + d));
-            let onehot = self.lw.b.bin(BinOp::Shl, one, at);
-            let out = self.and(m, onehot);
+            let sel = if lo == 1 {
+                rd
+            } else {
+                let m = self.age_mask(d, lo - 1, Some(d - 1));
+                self.and(rd, m)
+            };
+            let wide = if d == w { sel } else { self.lw.b.zext(sel, w) };
+            let sh = self.lw.b.uint(32, u64::from(k + 1));
+            let out = self.lw.b.bin(BinOp::Shl, wide, sh);
             ring_state.push((var, rd));
+            ring_out.push((to, out));
+        }
+        // Level matrices: level `j - 1` holds the threads that entered `j` ticks ago.
+        let mut range_state: Vec<(VarId, ValueId)> = Vec::new();
+        for &(_, to, lo, hi) in &g.ranges {
+            let tw = hi * w;
+            let (var, rd) = self.state_var("rng", tw);
+            let sel = self.age_mask(tw, (lo - 1) * w, Some(hi * w - 1));
+            let held = self.and(rd, sel);
+            let out = self.fold_levels(held, tw, w, hi);
+            range_state.push((var, rd));
             ring_out.push((to, out));
         }
         // Link order (Kahn) with the box dependency entry -> exit.
@@ -814,6 +895,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                         lo,
                         hi,
                     } => self.goto_box(*expr, *nonconsec, *lo, *hi, w, a)?,
+                    BoxKind::Run { expr, lo, hi } => self.run_box(*expr, *lo, *hi, w, a, guard)?,
                 };
                 box_out[bi] = Some(out.m);
                 extra_alive.push(out.alive);
@@ -843,13 +925,14 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
             tin[b as usize].push(self.and(au, mk));
         }
         // Ring inputs: the bit of age `k` entering this tick.
-        for (i, &(from, _, d, k)) in g.rings.iter().enumerate() {
+        let mut ring_next: Vec<(usize, ValueId, u32, u32, u32)> = Vec::new();
+        for (i, &(from, _, d, lo, k)) in g.rings.iter().enumerate() {
             let Some(af) = act[from as usize] else {
                 continue;
             };
             let at = self.lw.b.uint(32, u64::from(k));
             let bit = self.lw.b.extract(af, at, 1);
-            let (var, rd) = ring_state[i];
+            let (_, rd) = ring_state[i];
             let one = self.lw.b.uint(32, 1);
             let sh = self.lw.b.bin(BinOp::Shl, rd, one);
             let nb = if d == 1 { bit } else { self.lw.b.zext(bit, d) };
@@ -859,16 +942,35 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 let gm = self.mask(g, d);
                 nxt = self.and(nxt, gm);
             }
-            self.writes.push((var, nxt));
-            // Threads in flight count as alive; their age is `k + position`.
-            let kk = self.lw.b.uint(32, u64::from(k));
-            let k1 = self.lw.b.uint(32, u64::from(k + 1));
-            let wide_old = if d == w { rd } else { self.lw.b.zext(rd, w) };
-            let wide_new = if d == w { nxt } else { self.lw.b.zext(nxt, w) };
-            let al = self.lw.b.bin(BinOp::Shl, wide_old, k1);
-            let ct = self.lw.b.bin(BinOp::Shl, wide_new, kk);
-            extra_alive.push(al);
-            extra_cont.push(ct);
+            ring_next.push((i, nxt, d, lo, k));
+        }
+        // Level matrix inputs: every level moves up one, the entering threads fill level 0, and
+        // every thread gets one tick older.
+        let mut range_next: Vec<(usize, ValueId, u32)> = Vec::new();
+        for (i, &(from, _, _, hi)) in g.ranges.iter().enumerate() {
+            let Some(af) = act[from as usize] else {
+                continue;
+            };
+            let tw = hi * w;
+            let (_, rd) = range_state[i];
+            let wsh = self.lw.b.uint(32, u64::from(w));
+            let up = self.lw.b.bin(BinOp::Shl, rd, wsh);
+            let inj = self.lw.b.zext(af, tw);
+            let raw = self.or(up, inj);
+            let mut nxt = if self.merged {
+                raw
+            } else {
+                let one = self.lw.b.uint(32, 1);
+                let sh = self.lw.b.bin(BinOp::Shl, raw, one);
+                let a0 = self.age0_levels(tw, w, hi);
+                let na0 = self.not(a0);
+                self.and(sh, na0)
+            };
+            if let Some(g) = guard {
+                let gm = self.mask(g, tw);
+                nxt = self.and(nxt, gm);
+            }
+            range_next.push((i, nxt, hi));
         }
         let keep = if kill && !self.merged {
             let ma = self.age(m, w);
@@ -876,6 +978,46 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
         } else {
             None
         };
+        // A matched attempt loses its threads still in flight over a delay range (the ring bit
+        // `p` is the attempt that is `k + p + 1` ticks old at the next tick).
+        for (i, mut nxt, d, lo, k) in ring_next {
+            if lo < d
+                && let Some(kp) = keep
+            {
+                let sh = self.lw.b.uint(32, u64::from(k + 1));
+                let moved = self.lw.b.bin(BinOp::Shr, kp, sh);
+                let km = if d == w {
+                    moved
+                } else {
+                    self.lw.b.trunc(moved, d)
+                };
+                nxt = self.and(nxt, km);
+            }
+            self.writes.push((ring_state[i].0, nxt));
+            // Threads in flight count as alive; their age is `k + position`.
+            let kk = self.lw.b.uint(32, u64::from(k));
+            let k1 = self.lw.b.uint(32, u64::from(k + 1));
+            let rd = ring_state[i].1;
+            let wide_old = if d == w { rd } else { self.lw.b.zext(rd, w) };
+            let wide_new = if d == w { nxt } else { self.lw.b.zext(nxt, w) };
+            let al = self.lw.b.bin(BinOp::Shl, wide_old, k1);
+            let ct = self.lw.b.bin(BinOp::Shl, wide_new, kk);
+            extra_alive.push(al);
+            extra_cont.push(ct);
+        }
+        for (i, mut nxt, hi) in range_next {
+            let tw = hi * w;
+            if let Some(kp) = keep {
+                let rep = self.rep_levels(kp, tw, w, hi);
+                nxt = self.and(nxt, rep);
+            }
+            self.writes.push((range_state[i].0, nxt));
+            let al = self.fold_levels(range_state[i].1, tw, w, hi);
+            let folded = self.fold_levels(nxt, tw, w, hi);
+            let ct = self.unage(folded, w);
+            extra_alive.push(al);
+            extra_cont.push(ct);
+        }
         let mut regs_next: Vec<ValueId> = Vec::new();
         for v in 0..n {
             if reg[v].is_some() {
@@ -992,6 +1134,19 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
         }
     }
 
+    /// The `w`-bit vector `v` repeated at every one of the `n` levels of a `tw`-bit matrix.
+    fn rep_levels(&mut self, v: ValueId, tw: u32, w: u32, n: u32) -> ValueId {
+        let mut p = self.lw.b.zext(v, tw);
+        let mut len = 1u32;
+        while len < n {
+            let sh = self.lw.b.uint(32, u64::from(len * w));
+            let up = self.lw.b.bin(BinOp::Shl, p, sh);
+            p = self.or(p, up);
+            len *= 2;
+        }
+        p
+    }
+
     /// The matrix mask with a one at age 0 of every level.
     fn age0_levels(&mut self, tw: u32, w: u32, n: u32) -> ValueId {
         let mut p = self.lw.b.uint(tw, 1);
@@ -1003,6 +1158,50 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
             len *= 2;
         }
         p
+    }
+
+    /// `b[*lo:hi]` entered by the (merged, one-bit) attempts in `seed`. Bit `j` of the state is
+    /// "a thread has completed `j + 1` consecutive ticks of `b`"; for an unbounded count the top
+    /// bit also keeps itself.
+    fn run_box(
+        &mut self,
+        expr: sv_lang::Expression<'d>,
+        lo: u32,
+        hi: Bound,
+        w: u32,
+        seed: ValueId,
+        guard: Option<ValueId>,
+    ) -> Option<MOut> {
+        let b = self.lw.sampled_bit(expr);
+        let l = hi.unwrap_or(lo);
+        let (rv, rr) = self.state_var("run", l);
+        let one = self.lw.b.uint(32, 1);
+        let up = self.lw.b.bin(BinOp::Shl, rr, one);
+        let inj = self.lw.b.zext(seed, l);
+        let mut cand = self.or(up, inj);
+        if hi.is_none() {
+            let top = self.age_mask(l, l - 1, Some(l - 1));
+            let stay = self.and(rr, top);
+            cand = self.or(cand, stay);
+        }
+        // `throughout`: a thread in flight dies at the first tick the guard does not hold.
+        if let Some(g) = guard {
+            let gm = self.mask(g, l);
+            cand = self.and(cand, gm);
+        }
+        let bm = self.mask(b, l);
+        let nxt = self.and(cand, bm);
+        self.writes.push((rv, nxt));
+        let sel = self.age_mask(l, lo - 1, Some(l - 1));
+        let done = self.and(nxt, sel);
+        let m1 = self.any(done);
+        let alive1 = self.any(cand);
+        let cont1 = self.any(nxt);
+        Some(MOut {
+            m: self.lift(m1, w),
+            alive: self.lift(alive1, w),
+            cont: self.lift(cont1, w),
+        })
     }
 
     /// `b[->lo:hi]` (`nonconsec == false`) or `b[=lo:hi]` entered by the attempts in `seed`.

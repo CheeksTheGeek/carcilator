@@ -568,7 +568,10 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                                 hi,
                             },
                         ));
-                        return Some(Frag { entry: en, exit: ex });
+                        return Some(Frag {
+                            entry: en,
+                            exit: ex,
+                        });
                     }
                     let b = self.lw.sampled_bit(*e);
                     let nb = self.lw.b.un(UnOp::LogNot, b);

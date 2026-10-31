@@ -21,6 +21,40 @@ use sv_lang_kinds::{ExpressionKind as EK, SymbolKind as YK};
 
 const SEP: &str = "\u{1f}";
 
+/// Source texts of the design's syntax trees, to find the line and column of a symbol (slang's
+/// symbol locations are not exposed by the bindings; the syntax node is).
+pub(crate) struct Pos {
+    trees: Vec<(sv_lang::SyntaxTree, String)>,
+}
+
+impl Pos {
+    pub(crate) fn new(d: &sv_lang::Design) -> Self {
+        Pos {
+            trees: d
+                .syntax_trees()
+                .into_iter()
+                .map(|t| {
+                    let text = t.text();
+                    (t, text)
+                })
+                .collect(),
+        }
+    }
+
+    /// `(line, column)`, 1-based, of the first token of `sym`'s declaration.
+    fn of(&self, sym: Symbol<'_>) -> (u32, u32) {
+        for (t, text) in &self.trees {
+            let Some(n) = sym.syntax(t) else { continue };
+            let off = n.byte_range().start.min(text.len());
+            let before = &text.as_bytes()[..off];
+            let line = before.iter().filter(|&&c| c == b'\n').count() as u32 + 1;
+            let col = (off - before.iter().rposition(|&c| c == b'\n').map_or(0, |i| i + 1)) as u32 + 1;
+            return (line, col);
+        }
+        (0, 0)
+    }
+}
+
 /// The value of a constant expression as a 128-bit value plane and unknown plane.
 fn const_planes(e: Expression<'_>) -> Option<(u128, u128, u32)> {
     let cv = e.constant_value()?;
@@ -66,6 +100,20 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         c.value[0] = v as u64;
         c.value[1] = (v >> 64) as u64;
         self.b.konst(ty, Const::Bits(c))
+    }
+
+    /// A bin bound as a mathematical integer: the implicit conversion to the coverpoint type is
+    /// dropped (`[-1:3]` of an unsigned coverpoint holds only 0..3, IEEE 1800-2023 19.5.7) and
+    /// the value extends by its own signedness.
+    fn cov_math_expr(&mut self, e: Expression<'d>) -> ValueId {
+        let mut e = e;
+        while e.kind() == EK::Conversion {
+            match e.operands()[..] {
+                [inner] if inner.expr_type().is_some_and(|t| t.is_integral()) => e = inner,
+                _ => break,
+            }
+        }
+        self.cov_arg_expr(e)
     }
 
     /// An expression as a 128-bit argument (zero- or sign-extended by its own signedness).
@@ -163,6 +211,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         for o in body.covergroup_options() {
             self.cov_option(hv, cov::SCOPE_GROUP, o);
         }
+        let pos = Pos::new(self.cx.design);
         let mut cp_idx = 0u128;
         let mut cross_idx = 0u128;
         let mut cp_index_of: std::collections::HashMap<sv_lang::SymbolId, u128> =
@@ -171,11 +220,11 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             match m.kind() {
                 YK::Coverpoint if cov_cp_ok(m) => {
                     cp_index_of.insert(m.id(), cp_idx);
-                    self.cov_decl_coverpoint(hv, cp_idx, m);
+                    self.cov_decl_coverpoint(hv, cp_idx, m, &file, &pos);
                     cp_idx += 1;
                 }
                 YK::CoverCross => {
-                    if self.cov_decl_cross(hv, cross_idx, m, &cp_index_of) {
+                    if self.cov_decl_cross(hv, cross_idx, m, &cp_index_of, &file, &pos) {
                         cross_idx += 1;
                     }
                 }
@@ -235,14 +284,21 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         self.cov_call_op(op::OPT, "", &[hv, s, k, v], void);
     }
 
-    fn cov_decl_coverpoint(&mut self, hv: ValueId, idx: u128, cp: Symbol<'d>) {
-        let sp = cp
-            .coverpoint_coverage_expr()
-            .map(|e| e.source_range())
-            .unwrap_or_default();
-        let (file, line, col) = self.cov_loc(sp);
+    fn cov_decl_coverpoint(
+        &mut self,
+        hv: ValueId,
+        idx: u128,
+        cp: Symbol<'d>,
+        file: &str,
+        pos: &Pos,
+    ) {
+        let (line, col) = pos.of(cp);
         let (w, signed) = self.cov_cp_type(cp);
-        let name = cp.name();
+        let name = if cp.name().is_empty() {
+            format!("__Vcoverpoint{idx}")
+        } else {
+            cp.name().to_string()
+        };
         let void = self.b.types().void();
         let cpi = self.cov_konst(idx);
         let wv = self.cov_konst(u128::from(w));
@@ -261,7 +317,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             if b.coverage_bin_kind() == CoverageBinKind::Bins {
                 any_bins = true;
             }
-            self.cov_decl_bin(hv, cpi, b, w, signed, &file);
+            self.cov_decl_bin(hv, cpi, b, w, signed, file, pos);
         }
         if !any_bins {
             // Automatic bins.
@@ -298,22 +354,16 @@ impl<'d> Lower<'_, '_, 'd, '_> {
     /// `$` bounds: the domain extremes of the coverpoint.
     fn cov_bound(&mut self, e: Expression<'d>, lo_side: bool, w: u32, signed: bool) -> ValueId {
         if e.kind() == EK::UnboundedLiteral {
-            let w = w.clamp(1, 128);
-            let v: u128 = match (signed, lo_side) {
-                (true, true) => 1u128 << (w - 1),
-                (true, false) => (1u128 << (w - 1)) - 1,
+            let w = w.clamp(1, 127);
+            let v: i128 = match (signed, lo_side) {
+                (true, true) => -(1i128 << (w - 1)),
+                (true, false) => (1i128 << (w - 1)) - 1,
                 (false, true) => 0,
-                (false, false) => {
-                    if w == 128 {
-                        u128::MAX
-                    } else {
-                        (1u128 << w) - 1
-                    }
-                }
+                (false, false) => (1i128 << w) - 1,
             };
-            return self.cov_konst(v);
+            return self.cov_konst(v as u128);
         }
-        self.cov_arg_expr(e)
+        self.cov_math_expr(e)
     }
 
     fn cov_decl_bin(
@@ -324,8 +374,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         w: u32,
         signed: bool,
         file: &str,
+        pos: &Pos,
     ) {
         let void = self.b.types().void();
+        let (bline, bcol) = pos.of(b);
         let kind = match b.coverage_bin_kind() {
             CoverageBinKind::Bins => "n",
             CoverageBinKind::IgnoreBins => "i",
@@ -351,7 +403,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let shape = if is_array { "a" } else { "s" };
         self.cov_call_op(
             op::BIN,
-            &format!("{}{SEP}{kind}{SEP}{shape}{SEP}{file}{SEP}0{SEP}0", b.name()),
+            &format!("{}{SEP}{kind}{SEP}{shape}{SEP}{file}{SEP}{bline}{SEP}{bcol}", b.name()),
             &[hv, cpi, count, fl],
             void,
         );
@@ -416,7 +468,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             self.cov_call_op(op::WILD, "", &[hv, cpi, a, m], void);
             return;
         }
-        let x = self.cov_arg_expr(v);
+        let x = self.cov_math_expr(v);
         self.cov_call_op(op::RANGE, "", &[hv, cpi, x, x], void);
     }
 
@@ -426,6 +478,8 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         idx: u128,
         x: Symbol<'d>,
         cps: &std::collections::HashMap<sv_lang::SymbolId, u128>,
+        file: &str,
+        pos: &Pos,
     ) -> bool {
         let void = self.b.types().void();
         let all: Vec<_> = x.cover_cross_targets().collect();
@@ -442,11 +496,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         for t in &targets {
             args.push(self.cov_konst(*t));
         }
-        let sp = x
-            .cover_cross_iff_expr()
-            .map(|e| e.source_range())
-            .unwrap_or_default();
-        let (file, line, col) = self.cov_loc(sp);
+        let (line, col) = pos.of(x);
         self.cov_call_op(
             op::CROSS,
             &format!("{}{SEP}{file}{SEP}{line}{SEP}{col}", x.name()),

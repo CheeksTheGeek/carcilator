@@ -112,7 +112,7 @@ struct TItem {
     rep: u8,
     from: u128,
     to: u128,
-    ranges: Vec<(u128, u128)>,
+    ranges: Vec<(i128, i128)>,
 }
 
 #[derive(Clone, Debug)]
@@ -120,7 +120,7 @@ struct Bin {
     name: String,
     kind: Kind,
     deflt: bool,
-    ranges: Vec<(u128, u128)>,
+    ranges: Vec<(i128, i128)>,
     pats: Vec<(u128, u128)>,
     /// Transition sequences (alternatives), each a list of items.
     seqs: Vec<Vec<TItem>>,
@@ -143,7 +143,7 @@ struct Decl {
     shape: char,
     count: u64,
     flags: u128,
-    ranges: Vec<(u128, u128)>,
+    ranges: Vec<(i128, i128)>,
     pats: Vec<(u128, u128)>,
     seqs: Vec<Vec<TItem>>,
     file: String,
@@ -173,7 +173,7 @@ struct Cp {
     bins: Vec<Bin>,
     /// Indices of the normal bins hit by the current sample.
     hits: Vec<usize>,
-    prev: Option<u128>,
+    prev: Option<i128>,
     /// Normal, live bins (the cross dimension), as bin indices.
     normal: Vec<usize>,
 }
@@ -228,33 +228,23 @@ fn opt(m: &BTreeMap<u128, u128>, k: u128, d: u128) -> u128 {
     m.get(&k).copied().unwrap_or(d)
 }
 
-/// Order-preserving key of a coverpoint value.
-fn key(v: u128, width: u32, signed: bool) -> u128 {
+/// The mathematical value of a coverpoint sample: sign-extended if the coverpoint is signed.
+/// Bin bounds are mathematical integers too (a bound `-1` of an unsigned coverpoint holds no
+/// value), so comparisons never wrap.
+fn key(v: u128, width: u32, signed: bool) -> i128 {
     let w = width.clamp(1, 128);
     let mask = if w == 128 { u128::MAX } else { (1u128 << w) - 1 };
     let v = v & mask;
-    if signed {
-        let sext = if w < 128 && (v >> (w - 1)) & 1 == 1 {
-            v | !mask
-        } else {
-            v
-        };
-        sext ^ (1u128 << 127)
+    if signed && w < 128 && (v >> (w - 1)) & 1 == 1 {
+        (v | !mask) as i128
     } else {
-        v
+        v as i128
     }
 }
 
-fn unkey(k: u128, width: u32, signed: bool) -> u128 {
-    let w = width.clamp(1, 128);
-    let mask = if w == 128 { u128::MAX } else { (1u128 << w) - 1 };
-    let v = if signed { k ^ (1u128 << 127) } else { k };
-    v & mask
-}
-
 /// Do `ranges` (sorted or not) leave a value outside `excl`?
-fn has_value_outside(ranges: &[(u128, u128)], excl: &[(u128, u128)]) -> bool {
-    let mut ex: Vec<(u128, u128)> = excl.to_vec();
+fn has_value_outside(ranges: &[(i128, i128)], excl: &[(i128, i128)]) -> bool {
+    let mut ex: Vec<(i128, i128)> = excl.to_vec();
     ex.sort_unstable();
     for &(lo, hi) in ranges {
         if lo > hi {
@@ -294,11 +284,11 @@ fn num(text: &str, i: usize) -> u32 {
 }
 
 impl Cp {
-    fn k(&self, v: u128) -> u128 {
+    fn k(&self, v: u128) -> i128 {
         key(v, self.width, self.signed)
     }
 
-    fn matches(&self, bin: &Bin, kv: u128, raw: u128) -> bool {
+    fn matches(&self, bin: &Bin, kv: i128, raw: u128) -> bool {
         if bin.ranges.iter().any(|&(lo, hi)| lo <= kv && kv <= hi) {
             return true;
         }
@@ -312,7 +302,7 @@ impl Cp {
             .any(|&(val, m)| (raw & mask & m) == (val & m))
     }
 
-    fn all_excl_ranges(&self) -> Vec<(u128, u128)> {
+    fn all_excl_ranges(&self) -> Vec<(i128, i128)> {
         let mut v = Vec::new();
         for b in &self.bins {
             if b.kind != Kind::Normal && b.seqs.is_empty() {
@@ -322,48 +312,48 @@ impl Cp {
         v
     }
 
-    /// The domain of the coverpoint, in key space.
-    fn domain(&self) -> (u128, u128) {
+    /// The domain of the coverpoint as mathematical values.
+    fn domain(&self) -> (i128, i128) {
         let w = self.width.clamp(1, 128);
+        if w >= 127 {
+            return if self.signed { (i128::MIN, i128::MAX) } else { (0, i128::MAX) };
+        }
         if self.signed {
-            let lo = if w == 128 { 0 } else { (1u128 << 127) - (1u128 << (w - 1)) };
-            let hi = if w == 128 {
-                u128::MAX
-            } else {
-                (1u128 << 127) + (1u128 << (w - 1)) - 1
-            };
-            (lo, hi)
-        } else if w == 128 {
-            (0, u128::MAX)
+            (-(1i128 << (w - 1)), (1i128 << (w - 1)) - 1)
         } else {
-            (0, (1u128 << w) - 1)
+            (0, (1i128 << w) - 1)
         }
     }
 
     fn expand(&mut self, auto_max_default: u64) {
         let max_bins = 1u64 << 20;
+        let (dlo, dhi) = self.domain();
         let decls = std::mem::take(&mut self.decls);
         let user_normal = decls
             .iter()
             .any(|d| d.kind == Kind::Normal && d.auto.is_none() && d.flags & BIN_DEFAULT == 0);
-        let user_any = decls.iter().any(|d| d.auto.is_none());
-        let _ = user_any;
         let mut out: Vec<Bin> = Vec::new();
-        let mut push = |d: &Decl, name: String, ranges: Vec<(u128, u128)>, out: &mut Vec<Bin>| {
-            out.push(Bin {
-                name,
-                kind: d.kind,
-                deflt: d.flags & BIN_DEFAULT != 0,
-                ranges,
-                pats: d.pats.clone(),
-                seqs: d.seqs.clone(),
-                state: Vec::new(),
-                count: 0,
-                file: d.file.clone(),
-                line: d.line,
-                col: d.col,
-                live: true,
-            });
+        let mk = |d: &Decl, name: String, ranges: Vec<(i128, i128)>| Bin {
+            name,
+            kind: d.kind,
+            deflt: d.flags & BIN_DEFAULT != 0,
+            ranges,
+            pats: d.pats.clone(),
+            seqs: d.seqs.clone(),
+            state: Vec::new(),
+            count: 0,
+            file: d.file.clone(),
+            line: d.line,
+            col: d.col,
+            live: true,
+        };
+        let clip = |r: &[(i128, i128)]| -> Vec<(i128, i128)> {
+            r.iter()
+                .filter_map(|&(l, h)| {
+                    let (l, h) = (l.max(dlo), h.min(dhi));
+                    (l <= h).then_some((l, h))
+                })
+                .collect()
         };
         let mut auto_decl: Option<Decl> = None;
         for d in &decls {
@@ -372,107 +362,75 @@ impl Cp {
                 continue;
             }
             if d.auto == Some(AutoKind::Enum) {
-                let (lo, hi) = d.ranges[0];
-                push(d, d.name.clone(), vec![(lo, hi)], &mut out);
+                out.push(mk(d, d.name.clone(), d.ranges.clone()));
                 continue;
             }
-            let ranges: Vec<(u128, u128)> = d.ranges.clone();
-            match d.shape {
-                'a' => {
-                    // Flatten values in declaration order.
-                    let total: u128 = ranges
-                        .iter()
-                        .filter(|r| r.0 <= r.1)
-                        .map(|&(l, h)| h - l + 1)
-                        .sum();
-                    if d.flags & BIN_WILDCARD != 0 && !d.pats.is_empty() {
-                        // Wildcard array: one bin per pattern.
-                        for (i, p) in d.pats.iter().enumerate() {
-                            let mut b = Bin {
-                                name: format!("{}[{}]", d.name, i),
-                                kind: d.kind,
-                                deflt: false,
-                                ranges: Vec::new(),
-                                pats: vec![*p],
-                                seqs: Vec::new(),
-                                state: Vec::new(),
-                                count: 0,
-                                file: d.file.clone(),
-                                line: d.line,
-                                col: d.col,
-                                live: true,
-                            };
-                            b.live = true;
-                            out.push(b);
-                        }
-                        continue;
-                    }
-                    if total == 0 {
-                        continue;
-                    }
-                    let n: u128 = if d.count == 0 {
-                        total.min(u128::from(max_bins))
-                    } else {
-                        u128::from(d.count).min(total)
-                    };
-                    let per = (total / n).max(1);
-                    // Split the flattened list into n groups of `per` values (last takes rest).
-                    let mut idx: u128 = 0;
-                    let mut cur: Vec<(u128, u128)> = Vec::new();
-                    let mut cur_n: u128 = 0;
-                    let mut bin_i: u128 = 0;
-                    let flush = |cur: &mut Vec<(u128, u128)>, bin_i: &mut u128, out: &mut Vec<Bin>| {
-                        if cur.is_empty() {
-                            return;
-                        }
-                        out.push(Bin {
-                            name: format!("{}[{}]", d.name, *bin_i),
-                            kind: d.kind,
-                            deflt: false,
-                            ranges: std::mem::take(cur),
-                            pats: Vec::new(),
-                            seqs: Vec::new(),
-                            state: Vec::new(),
-                            count: 0,
-                            file: d.file.clone(),
-                            line: d.line,
-                            col: d.col,
-                            live: true,
-                        });
-                        *bin_i += 1;
-                    };
-                    for &(lo, hi) in ranges.iter().filter(|r| r.0 <= r.1) {
-                        let mut l = lo;
-                        loop {
-                            let remaining_in_range = hi - l + 1;
-                            let group_room = if bin_i + 1 == n {
-                                u128::MAX
-                            } else {
-                                per - cur_n
-                            };
-                            let take = remaining_in_range.min(group_room);
-                            cur.push((l, l + take - 1));
-                            cur_n += take;
-                            idx += take;
-                            if bin_i + 1 != n && cur_n == per {
-                                flush(&mut cur, &mut bin_i, &mut out);
-                                cur_n = 0;
-                            }
-                            if take == remaining_in_range {
-                                break;
-                            }
-                            l += take;
-                        }
-                    }
-                    let _ = idx;
-                    flush(&mut cur, &mut bin_i, &mut out);
+            let mut ranges = clip(&d.ranges);
+            if d.shape == 'a'
+                && d.ranges.is_empty()
+                && d.pats.is_empty()
+                && d.seqs.is_empty()
+                && d.flags & BIN_DEFAULT == 0
+            {
+                // `bins auto[4];`: the values of the coverpoint.
+                ranges = vec![(dlo, dhi)];
+            }
+            if d.shape != 'a' {
+                let mut b = mk(d, d.name.clone(), ranges);
+                // A transition item range is clipped by the sampler, not here.
+                if !d.seqs.is_empty() {
+                    b.ranges = Vec::new();
                 }
-                _ => push(d, d.name.clone(), ranges, &mut out),
+                out.push(b);
+                continue;
+            }
+            if d.flags & BIN_WILDCARD != 0 && !d.pats.is_empty() {
+                for (i, p) in d.pats.iter().enumerate() {
+                    let mut b = mk(d, format!("{}[{}]", d.name, i), Vec::new());
+                    b.pats = vec![*p];
+                    out.push(b);
+                }
+                continue;
+            }
+            let total: u128 = ranges.iter().map(|&(l, h)| (h - l) as u128 + 1).sum();
+            if total == 0 {
+                continue;
+            }
+            let n: u128 = if d.count == 0 {
+                total.min(u128::from(max_bins))
+            } else {
+                u128::from(d.count).min(total)
+            };
+            let per = (total / n).max(1);
+            // Split the flattened list into n groups of `per` values (the last takes the rest).
+            let mut cur: Vec<(i128, i128)> = Vec::new();
+            let mut cur_n: u128 = 0;
+            let mut bin_i: u128 = 0;
+            for &(lo, hi) in &ranges {
+                let mut l = lo;
+                loop {
+                    let remaining = (hi - l) as u128 + 1;
+                    let room = if bin_i + 1 == n { u128::MAX } else { per - cur_n };
+                    let take = remaining.min(room);
+                    cur.push((l, l + (take - 1) as i128));
+                    cur_n += take;
+                    if bin_i + 1 != n && cur_n == per {
+                        out.push(mk(d, format!("{}[{}]", d.name, bin_i), std::mem::take(&mut cur)));
+                        bin_i += 1;
+                        cur_n = 0;
+                    }
+                    if take == remaining {
+                        break;
+                    }
+                    l += take as i128;
+                }
+            }
+            if !cur.is_empty() {
+                out.push(mk(d, format!("{}[{}]", d.name, bin_i), std::mem::take(&mut cur)));
             }
         }
         if let Some(d) = auto_decl.filter(|_| !user_normal) {
-            let (dlo, dhi) = self.domain();
-            let total = dhi - dlo + 1; // wraps to 0 for 128 bits
+            let total = (dhi - dlo) as u128 + 1;
             let amax = u128::from(
                 if d.count > 0 {
                     d.count
@@ -481,19 +439,12 @@ impl Cp {
                 }
                 .max(1),
             );
-            let n = if total == 0 { amax } else { total.min(amax) };
-            let per = if total == 0 { (u128::MAX / n).max(1) } else { total / n };
+            let n = total.min(amax);
+            let per = total / n;
             for i in 0..n {
-                let lo = dlo + i * per;
-                let hi = if i + 1 == n { dhi } else { lo + per - 1 };
-                let name = if total > 0 && total <= amax {
-                    // One value per bin: numbered by the value ordinal.
-                    format!("auto[{}]", i)
-                } else {
-                    format!("auto[{}]", i)
-                };
-                let nm = if d.shape == 'n' { format!("auto_{i}") } else { name };
-                push(&d, nm, vec![(lo, hi)], &mut out);
+                let lo = dlo + (i * per) as i128;
+                let hi = if i + 1 == n { dhi } else { lo + (per - 1) as i128 };
+                out.push(mk(&d, format!("auto_{i}"), vec![(lo, hi)]));
             }
         }
         self.bins = out;
@@ -774,7 +725,7 @@ fn calculate(weighted: f64, weights: f64, weight: i64) -> f64 {
 }
 
 /// Advance the partial matches of a transition bin on a new value; true when it completed.
-fn trans_step(b: &mut Bin, kv: u128, prev: Option<u128>, _signed: bool, _width: u32) -> bool {
+fn trans_step(b: &mut Bin, kv: i128, prev: Option<i128>, _signed: bool, _width: u32) -> bool {
     let _ = prev;
     if b.state.len() != b.seqs.len() {
         b.state = b.seqs.iter().map(|_| Vec::new()).collect();
@@ -914,8 +865,10 @@ impl CovDb {
             op::RANGE | op::WILD | op::TSEQ | op::TITEM => {
                 if let Some(cp) = self.inst(arg(0)).and_then(|i| i.cps.get_mut(arg(1) as usize)) {
                     let signed = cp.signed;
-                    let (w, lo, hi) = (cp.width, arg(2), arg(3));
-                    let (klo, khi) = (key(lo, w, signed), key(hi, w, signed));
+                    let (lo, hi) = (arg(2), arg(3));
+                    // Bounds are mathematical integers (two's complement in 128 bits).
+                    let (klo, khi) = (lo as i128, hi as i128);
+                    let _ = signed;
                     if let Some(d) = cp.decls.last_mut() {
                         match opc {
                             op::RANGE => {
@@ -1061,7 +1014,7 @@ impl CovDb {
             for cp in &inst.cps {
                 let at = opt(&cp.opts, OPT_AT_LEAST, 1);
                 let wt = opt(&cp.opts, OPT_WEIGHT, 1);
-                for b in &cp.bins {
+                for b in cp.bins.iter().filter(|b| b.live) {
                     let hier = format!("{}.{}.{}", inst.tyname, cp.name, b.name);
                     let mut keys: Vec<(&str, String)> = vec![
                         ("page", page.clone()),

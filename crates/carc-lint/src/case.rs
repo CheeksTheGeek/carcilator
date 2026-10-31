@@ -16,24 +16,47 @@ use carc_util::Code;
 use sv_lang::kinds::StatementKind;
 use sv_lang::{Bit, CaseStatementCondition, SemNode, Statement, UniquePriorityCheck};
 
-use crate::ctx::{Ctx, PH_CASE};
+use crate::ctx::{Ctx, PH_CASE, Seg};
 use crate::sem::walk;
 
 const MAX_WIDTH: u32 = 16;
 
-/// Parse a slang enum value such as `2'b10`, `8'hff` or `5'sd3` into an integer.
-fn parse_enum_value(s: &str) -> Option<u64> {
-    let (_, rest) = s.split_once('\'')?;
+/// Parse a slang enum value such as `2'b10`, `8'hff`, `5'sd3` or the wildcard `2'b0x` into the
+/// `(mask, bits)` pair of V3Case.cpp `matchPattern`: mask bit set where the value is 0/1.
+fn parse_enum_value(s: &str) -> Option<(u64, u64)> {
+    let (size, rest) = s.split_once('\'')?;
+    let size: u32 = size.parse().unwrap_or(64);
     let rest = rest.trim_start_matches(['s', 'S']);
     let mut it = rest.chars();
     let radix = match it.next()?.to_ascii_lowercase() {
-        'b' => 2,
-        'o' => 8,
-        'd' => 10,
-        'h' => 16,
+        'b' => 1,
+        'o' => 3,
+        'h' => 4,
+        'd' => {
+            let v = u64::from_str_radix(&it.as_str().replace('_', ""), 10).ok()?;
+            return Some((u64::MAX, v));
+        }
         _ => return None,
     };
-    u64::from_str_radix(&it.as_str().replace('_', ""), radix).ok()
+    let (mut mask, mut bits) = (0u64, 0u64);
+    let mut used = 0u32;
+    for ch in it.filter(|c| *c != '_') {
+        used += radix;
+        mask <<= radix;
+        bits <<= radix;
+        match ch.to_ascii_lowercase() {
+            'x' | 'z' | '?' => {}
+            d => {
+                mask |= (1 << radix) - 1;
+                bits |= u64::from(d.to_digit(16)?);
+            }
+        }
+    }
+    // slang prints the shortest digit string; the leading digits it drops are zeros.
+    if used < size.min(64) {
+        mask |= (u64::MAX >> (64 - size.min(64))) & !(u64::MAX >> (64 - used.min(64)));
+    }
+    Some((mask, bits))
 }
 
 pub fn run(cx: &mut Ctx<'_>) {
@@ -53,9 +76,112 @@ pub fn run(cx: &mut Ctx<'_>) {
             true
         });
         for c in cases {
+            check_overlap(cx, &b, c);
             check_case(cx, &b, &src, c);
         }
     }
+}
+
+/// CASEOVERLAP (V3Case.cpp:338-444 `analyzeCaseDetails`). Items are visited in order; each
+/// value an item matches is claimed by the first item that covers it. A later item that hits
+/// a value claimed by a *different* item is an overlap (a repeat inside one item is legal). A
+/// `priority` case only complains when the item adds no new value. Only the first overlap of a
+/// case is reported. Skipped, as in Verilator, when the details are not computed (selector
+/// wider than 16 bits, non-constant item).
+fn check_overlap(cx: &mut Ctx<'_>, b: &crate::ctx::ProcBlock<'_>, c: Statement<'_>) {
+    let Some(sel_ty) = c.expr().and_then(|e| e.expr_type()) else {
+        return;
+    };
+    if !sel_ty.is_integral() || sel_ty.is_floating() {
+        return;
+    }
+    let Some(cover) = cover(c, sel_ty.bit_width() as u32) else {
+        return;
+    };
+    let priority = c.check() == Some(UniquePriorityCheck::Priority);
+    let n = 1usize << cover.width;
+    // First claimant of each value: index into `cover.items`.
+    let mut owner: Vec<Option<usize>> = vec![None; n];
+    for (k, it) in cover.items.iter().enumerate() {
+        let mut found_new = false;
+        let mut first_overlap: Option<(usize, usize)> = None; // (claimant, value)
+        for i in 0..n {
+            if (i as u32 & it.mask) != it.bits {
+                continue;
+            }
+            match owner[i] {
+                None => {
+                    owner[i] = Some(k);
+                    found_new = true;
+                }
+                Some(o) if cover.items[o].item == it.item => {}
+                Some(o) => {
+                    if first_overlap.is_none() {
+                        first_overlap = Some((o, i));
+                    }
+                }
+            }
+        }
+        let Some((o, value)) = first_overlap else {
+            continue;
+        };
+        let range = it.expr.source_range();
+        let prev = cover.items[o].expr.source_range();
+        let (Some(here), Some(there)) = (
+            cx.loc_of(range.start, range.end),
+            cx.loc_of(prev.start, prev.end),
+        ) else {
+            continue;
+        };
+        let (msg, note) = if priority {
+            if found_new {
+                continue;
+            }
+            (
+                "Case item ignored: every matching value is covered by an earlier condition"
+                    .to_string(),
+                "... Location of previous condition",
+            )
+        } else {
+            let example = if it.any_xz {
+                format!(" (example pattern 0x{value:x})")
+            } else {
+                String::new()
+            };
+            (
+                format!("Case conditions overlap{example}"),
+                "... Location of overlapping condition",
+            )
+        };
+        cx.phase = PH_CASE;
+        cx.group = b.index;
+        let inst = b.scope_note.as_deref();
+        cx.warn_segs(
+            Code::CASEOVERLAP,
+            &here.file.clone(),
+            here.line,
+            here.col,
+            here.len,
+            inst,
+            &msg,
+            vec![
+                Seg::Context(here.clone()),
+                Seg::Other(there.clone(), note.into()),
+                Seg::Context(there),
+            ],
+        );
+        return;
+    }
+}
+
+/// The type of `e` before slang's implicit conversions.
+fn declared_type<'d>(mut e: sv_lang::Expression<'d>) -> Option<sv_lang::Type<'d>> {
+    while e.kind() == sv_lang::kinds::ExpressionKind::Conversion
+        && e.conversion_is_implicit() == Some(true)
+    {
+        e = e.conversion_operand()?;
+    }
+    e.expr_type()
 }
 
 fn check_case(cx: &mut Ctx<'_>, b: &crate::ctx::ProcBlock<'_>, src: &str, c: Statement<'_>) {
@@ -111,19 +237,21 @@ fn check_case(cx: &mut Ctx<'_>, b: &crate::ctx::ProcBlock<'_>, src: &str, c: Sta
     let covered = |i: u32| kept.iter().any(|(m, b)| (i & m) == *b);
     let (line, col) = cx.line_col_of(&b.file, src, kw_off);
     let inst = b.scope_note.as_deref();
+    // slang wraps the selector in an implicit conversion to the common type of selector and
+    // items; Verilator keeps the declared type (V3Case.cpp:279 `skipRefToEnump` of `exprp`).
     let enum_ty = (check == UniquePriorityCheck::Unique || check == UniquePriorityCheck::Unique0)
-        .then(|| sel_ty.canonical())
+        .then(|| declared_type(sel).unwrap_or(sel_ty).canonical())
         .filter(|t| t.is_enum());
     if let Some(t) = enum_ty {
         let mut missing: Vec<String> = Vec::new();
         for m in t.enum_members() {
-            let Some(v) = m.enum_member_value().and_then(|s| parse_enum_value(&s)) else {
+            let Some((mask, bits)) = m.enum_member_value().and_then(|s| parse_enum_value(&s))
+            else {
                 continue;
             };
-            let hit = (0..n).all(|i| {
-                // An enum value is a full-width pattern: only i == v is that value.
-                i != v as u32 || covered(i)
-            });
+            // V3Case.cpp:293 checkExhaustiveEnum: every value matching the enum item's pattern
+            // must be claimed by some case item.
+            let hit = (0..n).all(|i| (u64::from(i) & mask) != bits || covered(i));
             if !hit {
                 missing.push(format!("'{}'", m.name()));
             }
@@ -166,13 +294,26 @@ fn check_case(cx: &mut Ctx<'_>, b: &crate::ctx::ProcBlock<'_>, src: &str, c: Sta
 /// What the items of a constant-item `case` cover, over the common width (V3Case.cpp
 /// `analyzeCaseDetails`). `None` when the details are not valid there: an item is not constant
 /// or the width exceeds 16 bits.
-pub(crate) struct Cover {
+pub(crate) struct Cover<'d> {
     pub width: u32,
     /// `(mask, bits)` of every item that can match.
     pub kept: Vec<(u32, u32)>,
+    /// The same items with their position, in `kept` order.
+    pub items: Vec<KeptItem<'d>>,
 }
 
-impl Cover {
+/// One condition of a `case` item that can match (V3Case.cpp `analyzeCaseDetails` iconstp).
+pub(crate) struct KeptItem<'d> {
+    pub mask: u32,
+    pub bits: u32,
+    /// Index of the `case` item (comma-separated conditions share one).
+    pub item: usize,
+    pub expr: sv_lang::Expression<'d>,
+    /// `V3Number::isAnyXZ`.
+    pub any_xz: bool,
+}
+
+impl Cover<'_> {
     pub fn covered(&self, i: u32) -> bool {
         self.kept.iter().any(|(m, b)| (i & m) == *b)
     }
@@ -181,7 +322,7 @@ impl Cover {
     }
 }
 
-pub(crate) fn cover(c: Statement<'_>, sel_width: u32) -> Option<Cover> {
+pub(crate) fn cover<'d>(c: Statement<'d>, sel_width: u32) -> Option<Cover<'d>> {
     let kind = c.case_condition().unwrap_or(CaseStatementCondition::Normal);
     // Patterns as (mask, bits) over the common width.
     let mut width = sel_width;
@@ -212,9 +353,10 @@ pub(crate) fn cover(c: Statement<'_>, sel_width: u32) -> Option<Cover> {
     }
     // Drop items that can never match under two-state simulation (V3Case.cpp:neverItem).
     let mut kept: Vec<(u32, u32)> = Vec::new();
+    let mut items: Vec<KeptItem<'d>> = Vec::new();
     {
         let mut idx = 0;
-        for item in c.case_items() {
+        for (item_idx, item) in c.case_items().into_iter().enumerate() {
             for e in item.expressions() {
                 let (care, one) = &pats[idx];
                 idx += 1;
@@ -244,8 +386,15 @@ pub(crate) fn cover(c: Statement<'_>, sel_width: u32) -> Option<Cover> {
                     }
                 }
                 kept.push((mask, bits));
+                items.push(KeptItem {
+                    mask,
+                    bits,
+                    item: item_idx,
+                    expr: e,
+                    any_xz: unknown,
+                });
             }
         }
     }
-    Some(Cover { width, kept })
+    Some(Cover { width, kept, items })
 }

@@ -54,7 +54,15 @@ pub fn hook(
     let mut rest = latch::run(&mut cx, items);
     // Re-expressed by case.rs.
     rest.retain(|d| {
-        ![diag::CaseIncomplete, diag::CaseEnum, diag::CaseEnumExplicit].contains(&d.code)
+        ![
+            diag::CaseIncomplete,
+            diag::CaseEnum,
+            diag::CaseEnumExplicit,
+            diag::CaseOverlap,
+            diag::CaseDup,
+            diag::CaseUnreachable,
+        ]
+        .contains(&d.code)
     });
     cx.flush();
     rest

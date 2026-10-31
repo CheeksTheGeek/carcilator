@@ -98,10 +98,18 @@ pub fn filter(cx: &mut Ctx<'_>, items: Vec<Diagnostic>) -> Vec<Diagnostic> {
                 }
                 set
             });
-            let file = d.file.strip_prefix("./").unwrap_or(&d.file);
-            if set.iter().any(|(f, l, c)| {
-                f.strip_prefix("./").unwrap_or(f) == file && *l == d.line && *c == d.column
-            }) {
+            // The syntax trees and the diagnostics spell the same file differently (relative,
+            // `./`-prefixed, absolute): compare file names plus the exact line and column.
+            let base = |f: &str| {
+                std::path::Path::new(f)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+            };
+            let dbase = base(&d.file);
+            if set
+                .iter()
+                .any(|(f, l, c)| base(f) == dbase && *l == d.line && *c == d.column)
+            {
                 continue;
             }
         }

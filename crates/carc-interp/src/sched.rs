@@ -668,6 +668,17 @@ impl<'d> Interp<'d> {
     }
 
     fn child_finished(&mut self, tid: usize) {
+        // A parent in `wait fork` goes on when its last child ends.
+        if let Some(p) = self.meta[tid].parent
+            && self.meta[p].wait_fork
+            && !self.meta[p]
+                .children
+                .iter()
+                .any(|&c| c != tid && self.meta[c].alive)
+        {
+            self.meta[p].wait_fork = false;
+            self.wake_joined(p);
+        }
         if let Some(g) = self.meta[tid].group.take() {
             let grp = &mut self.groups[g];
             grp.remaining = grp.remaining.saturating_sub(1);
@@ -1096,6 +1107,21 @@ impl<'d> Interp<'d> {
                         return Ok(Outcome::Suspended);
                     }
                 }
+                Terminator::WaitFork { resume } => {
+                    if self.meta[tid]
+                        .children
+                        .iter()
+                        .any(|&c| self.meta[c].alive)
+                    {
+                        self.meta[tid].wait_fork = true;
+                        frames[top].block = *resume;
+                        frames[top].pc = 0;
+                        return Ok(Outcome::Suspended);
+                    }
+                    if self.enter(frames, *resume) {
+                        return Ok(Outcome::Done(Value::Void));
+                    }
+                }
                 Terminator::Disable(t) => {
                     if let Some(out) = self.do_disable(tid, frames, *t)? {
                         return Ok(out);
@@ -1246,6 +1272,7 @@ impl<'d> Interp<'d> {
                 alive: true,
                 program,
                 driver,
+                parent: Some(tid),
                 group: Some(gid),
                 anc: anc.clone(),
                 ..Meta::default()

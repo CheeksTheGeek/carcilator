@@ -167,6 +167,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.b
                     .emit(vt, carc_ir::Op::Disable(carc_ir::Target::ForkChildren));
             }
+            SK::WaitFork => {
+                let resume = self.b.new_block();
+                self.b.terminate(Terminator::WaitFork { resume });
+                self.b.switch_to(resume);
+            }
             SK::Disable => self.disable(s),
             SK::ExpressionStatement => {
                 if let Some(e) = s.expr() {

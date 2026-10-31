@@ -3317,6 +3317,14 @@ impl<'a, 'b> Em<'a, 'b> {
                 join,
                 resume,
             } => self.emit_fork(branches, *join, *resume)?,
+            Terminator::WaitFork { resume } if self.asyn => {
+                let _ = writeln!(
+                    self.out,
+                    "if k.fork_pending(tc.tid) {{ k.wait_fork_arm(tc.tid); suspend().await; }} blk = {}; continue 'run;",
+                    resume.index()
+                );
+            }
+            Terminator::WaitFork { .. } => return unsup("wait fork"),
             Terminator::Disable(_) => return unsup("disable"),
             Terminator::ScopeEnter { scope, body, exit } if self.asyn => {
                 let _ = writeln!(

@@ -146,7 +146,10 @@ impl<'a> Cx<'a> {
         if body
             .blocks
             .iter()
-            .any(|b| matches!(b.term, Terminator::Fork { .. } | Terminator::ScopeEnter { .. }))
+            .any(|b| matches!(
+                b.term,
+                Terminator::Fork { .. } | Terminator::ScopeEnter { .. } | Terminator::WaitFork { .. }
+            ))
         {
             return true;
         }

@@ -152,6 +152,10 @@ pub struct Coro {
     futs: Vec<Option<Fut>>,
     group: Vec<u32>,
     children: Vec<Vec<u32>>,
+    /// The thread that forked each thread (`NONE` for a process).
+    parent: Vec<u32>,
+    /// Blocked in `wait fork`.
+    wait_fork: Vec<bool>,
     groups: Vec<Group>,
     free_groups: Vec<u32>,
     /// `process` object of each thread (`process::self()`), once asked for.
@@ -166,6 +170,8 @@ impl Coro {
             self.futs.resize_with(n, || None);
             self.group.resize(n, NONE);
             self.children.resize_with(n, Vec::new);
+            self.parent.resize(n, NONE);
+            self.wait_fork.resize(n, false);
             self.proc_obj.resize(n, None);
             self.killed.resize(n, false);
             self.scopes.resize_with(n, Vec::new);
@@ -251,6 +257,7 @@ impl<W: 'static> Kernel<W> {
         self.co.slot(parent);
         self.co.group[t as usize] = group;
         self.co.children[parent as usize].push(t);
+        self.co.parent[t as usize] = parent;
         // The named blocks the parent is inside end this branch when disabled.
         let mut anc = self.co.anc[parent as usize].clone();
         anc.extend(
@@ -266,6 +273,17 @@ impl<W: 'static> Kernel<W> {
     /// A branch ended (finished or killed): count it and wake a waiting parent
     /// (`sched.rs` `child_finished`).
     fn child_done(&mut self, tid: u32) {
+        // A parent in `wait fork` goes on when its last child ends.
+        let p = self.co.parent.get(tid as usize).copied().unwrap_or(NONE);
+        if p != NONE
+            && self.co.wait_fork[p as usize]
+            && !self.co.children[p as usize]
+                .iter()
+                .any(|&c| c != tid && self.th[c as usize].alive)
+        {
+            self.co.wait_fork[p as usize] = false;
+            self.wake_joined(p);
+        }
         let Some(g) = self.co.group.get_mut(tid as usize) else {
             return;
         };
@@ -320,6 +338,20 @@ impl<W: 'static> Kernel<W> {
         for c in kids {
             self.kill(c);
         }
+    }
+
+    /// Does `tid` have a forked child still running (`wait fork` would block)?
+    pub fn fork_pending(&mut self, tid: u32) -> bool {
+        self.co.slot(tid);
+        self.co.children[tid as usize]
+            .iter()
+            .any(|&c| self.th[c as usize].alive)
+    }
+
+    /// `wait fork` blocks: the last child to end wakes the thread.
+    pub fn wait_fork_arm(&mut self, tid: u32) {
+        self.co.slot(tid);
+        self.co.wait_fork[tid as usize] = true;
     }
 
     /// A new machine activation id (see [`Kernel::scope_enter`]).

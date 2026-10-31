@@ -76,8 +76,23 @@ pub fn run(cx: &mut Ctx<'_>) {
             true
         });
         for c in cases {
-            check_overlap(cx, &b, c);
             check_case(cx, &b, &src, c);
+        }
+    }
+    // Overlap depends on the item values, which parameters can change per instance
+    // (t_param_scope_bad), so every instance body is walked, not one per source position.
+    for root in crate::exprs::roots(cx) {
+        let mut cases: Vec<Statement<'_>> = Vec::new();
+        walk(root.node, &mut |n: SemNode<'_>| {
+            if let Some(s) = n.as_statement()
+                && s.kind() == StatementKind::Case
+            {
+                cases.push(s);
+            }
+            true
+        });
+        for c in cases {
+            check_overlap(cx, root.note.as_deref(), c);
         }
     }
 }
@@ -88,7 +103,7 @@ pub fn run(cx: &mut Ctx<'_>) {
 /// `priority` case only complains when the item adds no new value. Only the first overlap of a
 /// case is reported. Skipped, as in Verilator, when the details are not computed (selector
 /// wider than 16 bits, non-constant item).
-fn check_overlap(cx: &mut Ctx<'_>, b: &crate::ctx::ProcBlock<'_>, c: Statement<'_>) {
+fn check_overlap(cx: &mut Ctx<'_>, inst_note: Option<&str>, c: Statement<'_>) {
     let Some(sel_ty) = c.expr().and_then(|e| e.expr_type()) else {
         return;
     };
@@ -133,7 +148,7 @@ fn check_overlap(cx: &mut Ctx<'_>, b: &crate::ctx::ProcBlock<'_>, c: Statement<'
         ) else {
             continue;
         };
-        let (msg, note) = if priority {
+        let (msg, label) = if priority {
             if found_new {
                 continue;
             }
@@ -154,8 +169,8 @@ fn check_overlap(cx: &mut Ctx<'_>, b: &crate::ctx::ProcBlock<'_>, c: Statement<'
             )
         };
         cx.phase = PH_CASE;
-        cx.group = b.index;
-        let inst = b.scope_note.as_deref();
+        cx.group = 0;
+        let inst = inst_note;
         cx.warn_segs(
             Code::CASEOVERLAP,
             &here.file.clone(),
@@ -166,7 +181,7 @@ fn check_overlap(cx: &mut Ctx<'_>, b: &crate::ctx::ProcBlock<'_>, c: Statement<'
             &msg,
             vec![
                 Seg::Context(here.clone()),
-                Seg::Other(there.clone(), note.into()),
+                Seg::Other(there.clone(), label.into()),
                 Seg::Context(there),
             ],
         );

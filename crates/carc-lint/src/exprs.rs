@@ -5,19 +5,26 @@
 //! netlist whatever statement holds it; this gathers the roots slang keeps them under:
 //! procedural blocks, subroutine bodies, continuous assignments, declaration initializers.
 
-use sv_lang::kinds::{ExpressionKind, SymbolKind};
+use sv_lang::kinds::{ExpressionKind, StatementKind, SymbolKind};
 use sv_lang::{Expression, SemNode, Symbol};
 
 use crate::ctx::Ctx;
-use crate::sem::walk;
 
 /// One expression root and the hierarchical path of its enclosing instance.
 pub struct Root<'a> {
     pub node: SemNode<'a>,
     pub inst: String,
+    /// The scope's `... note: In instance` name (see `ScopeInfo::scope_note`).
+    pub note: Option<String>,
 }
 
-fn collect<'a>(scope: Symbol<'a>, inst: &str, out: &mut Vec<Root<'a>>, depth: u32) {
+fn collect<'a>(
+    scope: Symbol<'a>,
+    inst: &str,
+    note: &Option<String>,
+    out: &mut Vec<Root<'a>>,
+    depth: u32,
+) {
     for m in scope.members() {
         match m.kind() {
             SymbolKind::ProceduralBlock | SymbolKind::Subroutine => {
@@ -25,6 +32,7 @@ fn collect<'a>(scope: Symbol<'a>, inst: &str, out: &mut Vec<Root<'a>>, depth: u3
                     out.push(Root {
                         node: b.as_sem_node(),
                         inst: inst.to_string(),
+                        note: note.clone(),
                     });
                 }
             }
@@ -33,6 +41,7 @@ fn collect<'a>(scope: Symbol<'a>, inst: &str, out: &mut Vec<Root<'a>>, depth: u3
                     out.push(Root {
                         node: e.as_sem_node(),
                         inst: inst.to_string(),
+                        note: note.clone(),
                     });
                 }
             }
@@ -41,10 +50,11 @@ fn collect<'a>(scope: Symbol<'a>, inst: &str, out: &mut Vec<Root<'a>>, depth: u3
                     out.push(Root {
                         node: e.as_sem_node(),
                         inst: inst.to_string(),
+                        note: note.clone(),
                     });
                 }
             }
-            SymbolKind::ClassType if depth < 4 => collect(m, inst, out, depth + 1),
+            SymbolKind::ClassType if depth < 4 => collect(m, inst, note, out, depth + 1),
             _ => {}
         }
     }
@@ -54,7 +64,7 @@ fn collect<'a>(scope: Symbol<'a>, inst: &str, out: &mut Vec<Root<'a>>, depth: u3
 pub fn roots<'a>(cx: &mut Ctx<'a>) -> Vec<Root<'a>> {
     let mut out = Vec::new();
     for sc in cx.scopes() {
-        collect(sc.scope, &sc.inst, &mut out, 0);
+        collect(sc.scope, &sc.inst, &sc.scope_note, &mut out, 0);
     }
     out
 }
@@ -63,15 +73,42 @@ pub fn roots<'a>(cx: &mut Ctx<'a>) -> Vec<Root<'a>> {
 pub fn for_each_expr<'a>(cx: &mut Ctx<'a>, f: &mut dyn FnMut(&mut Ctx<'a>, Expression<'a>, &str)) {
     for r in roots(cx) {
         let mut found: Vec<Expression<'a>> = Vec::new();
-        walk(r.node, &mut |n: SemNode<'a>| {
-            if let Some(e) = n.as_expression() {
-                found.push(e);
-            }
-            true
-        });
+        walk_valid(r.node, &mut found);
         for e in found {
             f(cx, e, &r.inst);
         }
+    }
+}
+
+/// Collect the expressions under `n`, looking through slang's `Invalid` wrappers: a statement or
+/// expression with an error anywhere inside is wrapped, and the elaboration errors carc ignores
+/// (unknown system tasks, `$fflush;`) would otherwise hide a whole procedural block.
+fn walk_valid<'a>(n: SemNode<'a>, out: &mut Vec<Expression<'a>>) {
+    if let Some(s) = n.as_statement() {
+        if s.kind() == StatementKind::Invalid {
+            if let Some(c) = s.invalid_child() {
+                walk_valid(c.as_sem_node(), out);
+            }
+            return;
+        }
+    } else if let Some(e) = n.as_expression() {
+        if e.kind() == ExpressionKind::Invalid {
+            if let Some(c) = e.invalid_child() {
+                walk_valid(c.as_sem_node(), out);
+            }
+            return;
+        }
+        out.push(e);
+    }
+    let kids = if let Some(s) = n.as_statement() {
+        s.children_with_invalid()
+    } else if let Some(e) = n.as_expression() {
+        e.children_with_invalid()
+    } else {
+        crate::sem::kids(n)
+    };
+    for k in kids {
+        walk_valid(k, out);
     }
 }
 

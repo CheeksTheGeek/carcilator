@@ -27,6 +27,8 @@ mod sem;
 mod seq;
 mod symrsvd;
 mod timing;
+mod unused;
+mod width;
 
 use carc_options::options::Options;
 use carc_util::Diag;
@@ -54,7 +56,8 @@ pub fn hook(
     impure::run(&mut cx);
     timing::run(&mut cx);
     cmpconst::run(&mut cx);
-    let mut rest = latch::run(&mut cx, items);
+    let latched = latch::run(&mut cx, items);
+    let mut rest = unused::filter(&mut cx, latched);
     // Re-expressed by case.rs.
     rest.retain(|d| {
         ![
@@ -73,4 +76,16 @@ pub fn hook(
     });
     cx.flush();
     rest
+}
+
+/// The [`carc_front::ItemFilter`] body: drops the elaboration diagnostics Verilator would not
+/// raise (see [`width`]).
+pub fn filter(
+    design: &Design,
+    items: Vec<Diagnostic>,
+    opts: &Options,
+    diag: &mut Diag,
+) -> Vec<Diagnostic> {
+    let mut cx = Ctx::new(design, None, opts, diag);
+    width::filter(&mut cx, items)
 }

@@ -26,7 +26,12 @@ fn lint(name: &str, src: &str, extra: &str) -> String {
     argv.push(file.to_string_lossy().into_owned());
     let opts = Options::parse(&argv).unwrap_or_else(|e| panic!("option parse failed: {e}"));
     let mut diag = Diag::new_buffered();
-    let _ = carc_front::compile_with(&opts, &mut diag, Some(&mut carc_lint::hook));
+    let _ = carc_front::compile_with_filter(
+        &opts,
+        &mut diag,
+        Some(&mut carc_lint::hook),
+        Some(&mut carc_lint::filter),
+    );
     let out = diag.take_output();
     let _ = fs::remove_dir_all(&dir);
     out
@@ -125,7 +130,13 @@ fn cmp(expr: &str) -> Vec<String> {
 fn cmpconst_only_for_all_ones_at_equal_width() {
     // V3Const.cpp:4454-4457 replaceNumLimited.
     // A signed operand against an unsigned constant is still an unsigned compare.
-    for e in ["x > 8'hff", "x <= 8'hff", "8'hff < x", "8'hff >= x", "s > 8'hff"] {
+    for e in [
+        "x > 8'hff",
+        "x <= 8'hff",
+        "8'hff < x",
+        "8'hff >= x",
+        "s > 8'hff",
+    ] {
         assert_eq!(cmp(e), ["CMPCONST"], "{e}");
     }
     for e in [
@@ -149,4 +160,75 @@ fn unsigned_compare_against_zero() {
     for e in ["x > 0", "0 < x", "s < 0", "s >= 0"] {
         assert!(cmp(e).is_empty(), "{e}");
     }
+}
+
+fn assign(decl: &str, stmt: &str) -> Vec<String> {
+    let src = format!(
+        "module t(input logic clk);\n logic [3:0] c; logic [7:0] b; integer i; int j; {decl}\n always @(posedge clk) begin\n {stmt}\n end\nendmodule\n"
+    );
+    codes(&lint(
+        "asg",
+        &src,
+        "-Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNDRIVEN -Wno-MULTIDRIVEN",
+    ))
+}
+
+#[test]
+fn unsized_arithmetic_only_warns_when_widthmin_exceeds_target() {
+    // V3Width.cpp:9475 widthBad: `c + 1` is an unsized 32-bit value whose widthMin is 4.
+    for s in [
+        "c <= c + 1;",
+        "c <= 15;",
+        "b <= c * 3;",
+        "b <= clk ? 3 : 200;",
+        "c <= clk ? 7 : c;",
+        "c <= 'd10;",
+    ] {
+        assert!(assign("", s).is_empty(), "{s}");
+    }
+    for s in [
+        "c <= 16;",
+        "b <= clk ? 3 : 300;",
+        "c <= i;",
+        "c <= j;",
+        "c <= b;",
+    ] {
+        assert_eq!(assign("", s), ["WIDTHTRUNC"], "{s}");
+    }
+}
+
+#[test]
+fn typeless_parameter_is_an_unsized_constant() {
+    // A parameter without a type is an AstConst with widthMin = bits of its value.
+    assert!(assign("parameter P = 5;", "c <= P;").is_empty());
+    assert_eq!(assign("parameter P = 300;", "c <= P;"), ["WIDTHTRUNC"]);
+}
+
+#[test]
+fn unsized_system_function_results_do_not_warn() {
+    // $fgetc and friends have a Verilator type whose widthMin is 1.
+    assert!(assign("integer f;", "b <= $fgetc(f);").is_empty());
+    assert_eq!(assign("", "b <= $urandom;"), ["WIDTHTRUNC"]);
+}
+
+#[test]
+fn unused_regexp_and_inout_ports_are_not_reported() {
+    // V3Undriven.cpp:229 unusedMatch (default `*unused*`), :525-531 inout.
+    let m = |decl: &str| {
+        let src = format!("module t(inout wire io);\n {decl}\nendmodule\n");
+        codes(&lint(
+            "unused",
+            &src,
+            "-Wall -Wno-DECLFILENAME -Wno-PINCONNECTEMPTY",
+        ))
+    };
+    assert!(m("wire other;").iter().any(|c| c == "UNUSEDSIGNAL"));
+    assert!(!m("wire _unused_ok;").iter().any(|c| c == "UNUSEDSIGNAL"));
+    assert!(
+        !m("wire pub /*verilator public*/;")
+            .iter()
+            .any(|c| c == "UNUSEDSIGNAL")
+    );
+    // The inout port `io` itself is never reported.
+    assert!(!m("").iter().any(|c| c == "UNDRIVEN" || c == "UNUSEDSIGNAL"));
 }

@@ -119,18 +119,44 @@ and linked into the generated crate through a generated `build.rs` (`+whole-arch
 
 ## What is supported, what is not
 
-Supported in native code: imports (function, task, pure, context) with the classes above;
-exports of functions and tasks defined in the top module with the classes `int`, `bit`, `logic`,
-packed vectors, `real`, `shortreal`; scopes of the top instance; both C and Rust implementations.
+Supported in native code: imports (function, task, pure, context) with the classes above, and
+`chandle` results and arguments; exports of functions and tasks defined in any instance, in a
+package or in the top module, with the classes `int`, `bit`, `logic`, packed vectors, `real`,
+`shortreal`; open array arguments of imports (C implementations only); both C and Rust
+implementations otherwise.
+
+**Hierarchies** (`hier.rs`, the event-kernel emitter; the static plan still only takes the top
+Definition's imports). Every instance is a DPI scope named `top.<path>` (`dpi_register`, one
+`register_scope` per instance, in instance order as `carc-interp`'s `dpi_scopes`). A `context`
+import runs in the scope of the instance that contains the call (`dpiw<i>` takes the calling
+instance after the line number), and `DPI_CALLER` remembers it for exports called from a
+non-`context` import. An export called from C runs in the nearest enclosing instance (starting at
+the scope `svSetScope` selected, else the import's) of the module that defines it; when the name
+is exported by one module only and there is one instance of it, it is called directly (Verilator's
+flat export). All exports of one C name share one entry point that picks the export, hence the
+definition (a parameterised module is a Definition per parameter set), from the instance.
+Calling an export from a scope that has no instance of its module aborts with Verilator's
+`Testbench C called '<name>' but this DPI export function exists only in other scopes` message
+(exit status 1). Verilator code read: `V3EmitCSyms.cpp` (scope table), `verilated_dpi.cpp`
+(`svGetScope`, `svSetScope`), `V3Task.cpp` (`makeDpiExportWrapper`, which picks the scope).
+
+**Open arrays** (`input int i []`, `output bit [3:0] o [][]`, `input bit [] v`): the elaborator
+lowers the formal to a `Dynamic` per open dimension (`carc-elab` `lower_open`), class
+`DpiC::Open`; the header declares `const svOpenArrayHandle`. The call passes the actual array's
+`Value` and its static bounds (`OpenSpec`); `carcilator_dpi::native::OpenBuf` copies it into the
+C layout `verilated_dpi.cpp` uses (elements of 8/16/32/64 bits as `u8`..`u64`, wider as 32-bit
+words, row-major from the lowest index of each dimension) behind an `OpenArray` descriptor, and
+copies it back after the call for `output`/`inout`. `real` elements get `ElemType::Real`
+(every element accessor reports "unsupported datatype (8)", as Verilator does). Not done: the
+interpreter does not marshal open arrays (it reports a runtime error), packed-open arguments that
+a slang check rejects (`t_dpi_open`), `ref` open arrays, four-state element values.
 
 Not supported (the generator reports the reason and the driver falls back to the hybrid
 generator, which links the interpreter; these designs do not count as native):
 
-* `chandle` arguments and `string` outputs of imports; exports with `string` or `chandle`
-  arguments or results; any other class of argument (unpacked structs, arrays, classes);
-* exports defined in packages or in child instances, and any design with several instances that
-  use DPI (`svSetScope` to another instance, `$unit` scopes, `svGetScopeFromName` for child
-  scopes): native dynamic code handles only the top definition;
+* `string` outputs of imports; exports with `string` or `chandle` arguments or results; any
+  other class of argument (unpacked structs, fixed-size unpacked arrays by pointer, classes);
+* a Rust DPI module (`dpi_rust`) in a design that has open arrays.
 
 ## Cases and tests
 

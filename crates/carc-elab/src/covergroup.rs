@@ -164,6 +164,47 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         }
     }
 
+    /// The name Verilator keys the coverage database with (`$typename`, IEEE 1800-2023 20.6.1):
+    /// `sub_a.cg` for a module, `$unit::C::cg` / `pkg::C::cg` for an embedded covergroup.
+    fn cov_type_name(&self, cg: Symbol<'d>) -> String {
+        let mut p = cg.parent();
+        while let Some(s) = p {
+            match s.kind() {
+                YK::ClassType => {
+                    let prop = s
+                        .members()
+                        .find(|m| {
+                            m.kind() == YK::ClassProperty
+                                && m.value_type()
+                                    .is_some_and(|t| t.canonical().as_symbol().id() == cg.id())
+                        })
+                        .map(|m| m.name().to_string())
+                        .unwrap_or_default();
+                    let prefix = match s.parent().map(|u| (u.kind(), u.name().to_string())) {
+                        Some((YK::CompilationUnit, _)) => "$unit::".to_string(),
+                        Some((YK::Package, n)) => format!("{n}::"),
+                        _ => String::new(),
+                    };
+                    return format!("{prefix}{}::{prop}", s.name());
+                }
+                YK::InstanceBody => {
+                    let full = cg.hierarchical_path();
+                    let base = s.hierarchical_path();
+                    let def = s
+                        .parent()
+                        .and_then(|i| i.instance_definition())
+                        .map(|d| d.name().to_string());
+                    return match (def, full.strip_prefix(&base)) {
+                        (Some(d), Some(rest)) if !d.is_empty() => format!("{d}{rest}"),
+                        _ => full,
+                    };
+                }
+                _ => p = s.parent(),
+            }
+        }
+        cg.hierarchical_path()
+    }
+
     /// `new` of a covergroup: declare the instance in the runtime database; its handle.
     pub(crate) fn cov_new(&mut self, e: Expression<'d>, ty: TypeId) -> ValueId {
         let sp = e.source_range();
@@ -194,7 +235,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             self.locals.insert(f.id(), (l, lty));
         }
         let (file, _, _) = self.cov_loc(sp);
-        let tyname = cg.hierarchical_path();
+        let tyname = self.cov_type_name(cg);
         let (merge, tweight) = self.cov_type_options(body);
         let i32t = self.b.types().bits(32, false, false);
         let c_merge = self.cov_konst(merge);
@@ -535,8 +576,41 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let name = sub.name();
         Some(match &*name {
             "sample" => {
-                self.cov_sample(cg, hv, e);
-                self.cov_call_op(op::NOP, "", &[], void)
+                if let Some(&(cid, fid)) = self.cx.classes.cov.get(&cg.id()) {
+                    // An embedded covergroup: call the class's synthesised sample method on the
+                    // object that owns the handle.
+                    let obj = match recv.kind() {
+                        EK::MemberAccess => match recv.operands().first().copied() {
+                            Some(base) => self.expr(base),
+                            None => return Some(self.poison(ty)),
+                        },
+                        _ => match self.this_value(sp) {
+                            Some(t) => t,
+                            None => return Some(self.poison(ty)),
+                        },
+                    };
+                    let mut args = vec![Arg::Val(h)];
+                    let mut actuals = e.operands();
+                    let nformals = sub.subroutine_arguments().count();
+                    if actuals.len() > nformals {
+                        actuals.remove(0);
+                    }
+                    for a in actuals {
+                        let v = self.expr(a);
+                        args.push(Arg::Val(v));
+                    }
+                    self.set_loc(sp);
+                    self.b.emit(
+                        void,
+                        Op::Call {
+                            callee: carc_ir::Callee::Method(obj, cid, fid),
+                            args,
+                        },
+                    )
+                } else {
+                    self.cov_sample(cg, hv, e);
+                    self.cov_call_op(op::NOP, "", &[], void)
+                }
             }
             "get_inst_coverage" => {
                 let real = self.b.types().real();
@@ -548,7 +622,8 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 let (merge, tw) = self.cov_type_options(body_of(cg)?);
                 let m = self.cov_konst(merge);
                 let w = self.cov_konst(tw);
-                let r = self.cov_call_op(op::TYPE_COV, &cg.hierarchical_path(), &[m, w], real);
+                let tn = self.cov_type_name(cg);
+                let r = self.cov_call_op(op::TYPE_COV, &tn, &[m, w], real);
                 self.convert(r, ty)
             }
             "start" | "stop" => {
@@ -571,7 +646,8 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         })
     }
 
-    /// `cg.sample(args)`: evaluate the coverpoints and hand the values to the runtime.
+    /// `cg.sample(args)` outside a class: evaluate the coverpoints here and hand the values to the
+    /// runtime.
     fn cov_sample(&mut self, cg: Symbol<'d>, hv: ValueId, e: Expression<'d>) {
         let Some(body) = body_of(cg) else { return };
         // Sample arguments (`with function sample(int x)`) are locals of the coverpoint
@@ -595,15 +671,26 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             for (f, v, lty) in pairs {
                 let l = self.b.local(f.name(), lty);
                 self.b.write(carc_ir::Place::Local(l), v, carc_ir::WriteKind::Blocking);
-                self.locals.insert(f.id(), (l, lty));
-                // The covergroup's own copy of the argument symbol (a member of the type).
-                for g in cg.members().filter(|m| m.kind() == YK::FormalArgument) {
-                    if g.name() == f.name() {
-                        self.locals.insert(g.id(), (l, lty));
-                    }
-                }
+                self.cov_bind_sample_arg(cg, f, l, lty);
             }
         }
+        self.cov_sample_emit(cg, hv);
+    }
+
+    /// Make the sample argument `f` visible to the coverpoint expressions, which refer to the
+    /// covergroup's own copy of the symbol.
+    fn cov_bind_sample_arg(&mut self, cg: Symbol<'d>, f: Symbol<'d>, l: carc_ir::LocalId, lty: TypeId) {
+        self.locals.insert(f.id(), (l, lty));
+        for g in cg.members().filter(|m| m.kind() == YK::FormalArgument) {
+            if g.name() == f.name() {
+                self.locals.insert(g.id(), (l, lty));
+            }
+        }
+    }
+
+    /// Evaluate every coverpoint (and its `iff`) and call `SAMPLE` on the handle `hv`.
+    fn cov_sample_emit(&mut self, cg: Symbol<'d>, hv: ValueId) {
+        let Some(body) = body_of(cg) else { return };
         let mut args = vec![hv];
         for m in body
             .members()
@@ -628,7 +715,52 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             args.push(en);
         }
         let i32t = self.b.types().bits(32, false, false);
-        let illegal = self.cov_call_op(op::SAMPLE, "", &args, i32t);
-        let _ = illegal;
+        let _illegal = self.cov_call_op(op::SAMPLE, "", &args, i32t);
     }
+}
+
+/// The synthesised `sample` method of an embedded covergroup: `(this, handle, sample args..)`.
+/// It runs with `this` so the coverpoint expressions can read the class properties.
+pub(crate) fn lower_class_sample<'d>(
+    cx: &mut crate::expr::Cx<'_, 'd>,
+    types: &mut carc_ir::TypeTable,
+    ci: &crate::class::ClassInfo<'d>,
+    cg: Symbol<'d>,
+) -> (carc_ir::Func, carc_ir::Body) {
+    let void = types.void();
+    let b = carc_ir::BodyBuilder::new(types);
+    let mut lw = Lower::new(cx, b);
+    let this = lw.b.param("this", ci.ty, carc_ir::ArgDir::Input);
+    lw.this = Some((this, ci.ty));
+    lw.cur_class = Some(ci.id);
+    let i32t = lw.b.types().bits(32, false, false);
+    let h = lw.b.param("h", i32t, carc_ir::ArgDir::Input);
+    if let Some(body) = body_of(cg)
+        && let Some(sample) = body.members().find(|m| m.name() == "sample")
+    {
+        for f in sample.subroutine_arguments() {
+            let Some(ft) = f.declared_type().or_else(|| f.value_type()) else {
+                continue;
+            };
+            let Ok(lty) = lw.lty(&ft) else { continue };
+            let l = lw.b.param(f.name(), lty, carc_ir::ArgDir::Input);
+            lw.cov_bind_sample_arg(cg, f, l, lty);
+        }
+    }
+    let hr = lw.b.read(carc_ir::Place::Local(h), i32t);
+    let hv = lw.cov_u128_of(hr);
+    lw.cov_sample_emit(cg, hv);
+    lw.b.ret(None);
+    let body = lw.b.finish();
+    (
+        carc_ir::Func {
+            name: carc_ir::Symbol::new("sample"),
+            kind: carc_ir::FuncKind::Function,
+            ret: void,
+            lifetime: carc_ir::Lifetime::Automatic,
+            body: carc_ir::id(0),
+            loc: carc_ir::SrcLoc::NONE,
+        },
+        body,
+    )
 }

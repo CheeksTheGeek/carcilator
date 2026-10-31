@@ -57,6 +57,9 @@ pub(crate) struct ClassTable {
     pub own: HashMap<(ClassId, String), SymbolId>,
     /// Built-in `std::mailbox` / `std::semaphore` specializations (see `stdclass.rs`).
     pub std: HashMap<ClassId, crate::stdclass::StdInfo>,
+    /// Embedded covergroup type to the synthesised `sample` method that evaluates its
+    /// coverpoints with `this` (see `covergroup.rs`).
+    pub cov: HashMap<SymbolId, (ClassId, FuncId)>,
     /// A class type was lowered for non-class code (class diagnostics count only then).
     pub used: AtomicBool,
 }
@@ -89,6 +92,8 @@ pub(crate) struct ClassInfo<'d> {
     pub statics: Vec<(u32, SSym<'d>)>,
     /// Methods by `FuncId`; entry 0 is the constructor (`None`: synthesise one).
     pub methods: Vec<Option<SSym<'d>>>,
+    /// Embedded covergroup types; each has a synthesised `sample` method after `methods`.
+    pub covergroups: Vec<SSym<'d>>,
 }
 
 /// Phase-1 state: the table and the per-class info.
@@ -357,6 +362,14 @@ impl<'d> ClassSet<'d> {
             self.table.method.insert(m.id(), meth);
             self.table.own.insert((cid, m.name().to_string()), m.id());
         }
+        let covergroups: Vec<SSym<'d>> = sym
+            .members()
+            .filter(|m| m.kind() == YK::CovergroupType)
+            .collect();
+        for (k, cg) in covergroups.iter().enumerate() {
+            let func: FuncId = carc_ir::id(methods.len() + k);
+            self.table.cov.insert(cg.id(), (cid, func));
+        }
         let c = &mut out.classes[cid];
         c.fields = fields;
         c.statics = stats;
@@ -370,6 +383,7 @@ impl<'d> ClassSet<'d> {
             props,
             statics,
             methods,
+            covergroups,
         });
     }
 }
@@ -433,6 +447,11 @@ pub(crate) fn build_class<'d>(
             Some(sym) => crate::defs::lower_func(&mut cx, &mut types, sym, Some(&mcx)),
             None => default_ctor(&mut cx, &mut types, ci),
         };
+        func.body = class.bodies.push(body);
+        class.funcs.push(func);
+    }
+    for cg in &ci.covergroups {
+        let (mut func, body) = crate::covergroup::lower_class_sample(&mut cx, &mut types, ci, *cg);
         func.body = class.bodies.push(body);
         class.funcs.push(func);
     }

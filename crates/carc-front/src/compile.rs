@@ -345,6 +345,7 @@ pub fn compile_with_filter(
                 || d.code == diag::AssignToNet
                 || d.code == diag::InOutVarPortConn
                 || d.code == diag::FormatUnspecifiedType
+                || (d.code == diag::BadAssignment && d.message.contains("chandle"))
         })
         && let Some(shadow) = crate::hier_types::plan(opts, &items)
     {

@@ -456,6 +456,33 @@ fn port_item_edits(m: &str, s: usize, e: usize, name: &str) -> Vec<Edit> {
     }
 }
 
+/// `` `define NAME <integer literal>`` lines of `NAME`: the literal becomes `null`.
+fn null_macro_edits(m: &str, name: &str) -> Vec<Edit> {
+    let mut out = Vec::new();
+    for (i, _) in m.match_indices("`define") {
+        let rest = &m[i + 7..];
+        let t = rest.trim_start();
+        let Some(after) = t.strip_prefix(name) else {
+            continue;
+        };
+        if after.as_bytes().first().is_some_and(|&c| is_ident_byte(c)) {
+            continue;
+        }
+        let line_end = after.find('\n').unwrap_or(after.len());
+        let body = after[..line_end].trim();
+        let is_number = !body.is_empty()
+            && body.bytes().next().is_some_and(|c| c.is_ascii_digit())
+            && body
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'\'' || c == b'_');
+        if is_number {
+            let start = m.len() - after.len() + after[..line_end].find(body).unwrap_or(0);
+            out.push(Edit::Replace(start, start + body.len(), "null".into()));
+        }
+    }
+    out
+}
+
 /// `logic a;` / `reg a;` statement that declares `name`: make it a `wire`.
 fn var_decl_edits(m: &str, s: usize, e: usize, name: &str) -> Vec<Edit> {
     let ws = first_words(m, s, e);
@@ -607,6 +634,30 @@ pub fn plan(opts: &Options, items: &[Diagnostic]) -> Option<Shadow> {
                 .push((d.byte_offset, d.byte_len));
         }
     }
+    // Integer literal macros compared with / assigned to a `chandle` (`define NULL 64'd0`).
+    let mut chandle_macros: BTreeSet<String> = BTreeSet::new();
+    let mut chandle_files: BTreeSet<String> = BTreeSet::new();
+    for d in items.iter().filter(|d| {
+        (d.code == diag::BadAssignment || d.code == diag::BadBinaryExpression)
+            && d.message.contains("chandle")
+    }) {
+        let Ok(text) = std::fs::read_to_string(&d.file) else {
+            continue;
+        };
+        let Some(line) = text.lines().nth(d.line.saturating_sub(1)) else {
+            continue;
+        };
+        for (i, _) in line.match_indices('`') {
+            let name: String = line[i + 1..]
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            if !name.is_empty() {
+                chandle_macros.insert(name);
+                chandle_files.insert(d.file.clone());
+            }
+        }
+    }
     for d in items.iter().filter(|d| d.code == diag::AssignToNet) {
         if d.source.is_some() {
             net_sites.entry(d.file.clone()).or_default().push(d.byte_offset);
@@ -629,6 +680,7 @@ pub fn plan(opts: &Options, items: &[Diagnostic]) -> Option<Shadow> {
     if names.is_empty() && macro_sites.is_empty() && net_sites.is_empty()
         && var_sites.is_empty()
         && fmt_sites.is_empty()
+        && chandle_macros.is_empty()
     {
         return None;
     }
@@ -660,6 +712,7 @@ pub fn plan(opts: &Options, items: &[Diagnostic]) -> Option<Shadow> {
         .keys()
         .chain(net_sites.keys())
         .chain(fmt_sites.keys())
+        .chain(chandle_files.iter())
         .chain(var_sites.iter().map(|(f, ..)| f))
         .chain(macro_sites.iter().map(|(f, ..)| f))
     {
@@ -809,6 +862,9 @@ pub fn plan(opts: &Options, items: &[Diagnostic]) -> Option<Shadow> {
                     }
                 }
             }
+        }
+        for name in &chandle_macros {
+            edits.extend(null_macro_edits(&m, name));
         }
         // Dummy declarations.
         for (name, end) in body_typedefs(&m) {

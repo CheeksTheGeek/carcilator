@@ -492,6 +492,16 @@ fn single_driver_wire(design: &Design, def: &carc_ir::Definition, v: carc_ir::Va
     let mut writers = 0usize;
     for p in def.procs.iter() {
         let b = &def.bodies[p.body];
+        for x in b.values.iter() {
+            if let Op::Write { place, kind, .. } = &x.op
+                && root_is(place, v)
+            {
+                // a net delay is inertial per driver: it needs the kernel's driver machinery
+                if matches!(kind, carc_ir::WriteKind::NonBlocking { delay: Some(_) }) {
+                    return false;
+                }
+            }
+        }
         if b.values
             .iter()
             .any(|x| matches!(&x.op, Op::Write { place, .. } if root_is(place, v)))
@@ -648,7 +658,8 @@ fn emit_with(
             VarKind::Port { .. } if native(i) => {}
             VarKind::Net { .. } if native(i) => {}
             // a plain wire with at most one driver is a variable the driver stores into
-            VarKind::Port { .. } | VarKind::Net { .. } if single_driver_wire(design, def, vid) => {}
+            VarKind::Port { .. } | VarKind::Net { .. }
+                if plan.is_some() && single_driver_wire(design, def, vid) => {}
             VarKind::Port { .. } => return unsup(format!("port variable `{}`", var.name.as_str())),
             VarKind::Net { .. } => return unsup(format!("net `{}`", var.name.as_str())),
         }

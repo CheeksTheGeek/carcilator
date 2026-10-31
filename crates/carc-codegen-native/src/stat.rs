@@ -257,7 +257,7 @@ pub(crate) fn plan(
             let failed = UNIT_FAILED.with(|c| std::mem::take(&mut *c.borrow_mut()));
             let before = dynamic.len();
             dynamic.extend(failed);
-            if dynamic.len() > before {
+            if dynamic.len() > before || NATIVE_CHANGED.with(|c| c.replace(false)) {
                 continue;
             }
         }
@@ -266,6 +266,8 @@ pub(crate) fn plan(
 }
 
 thread_local! {
+    /// A variable left the native fields during the plan being made: plan again.
+    static NATIVE_CHANGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The `(Definition, unit)` whose emission failed in the plan being made.
     static UNIT_FAILED: std::cell::RefCell<Vec<(usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
@@ -1049,7 +1051,7 @@ fn plan_with(
         }
         if def == top_def {
             fields.push_str(&tfields);
-            fields.push_str("    pub init_done: bool,\n    pub again: bool,\n");
+            fields.push_str("    pub init_done: bool,\n    pub again: bool,\n    pub ph1: bool,\n");
             for v in &watch {
                 if let Some(w) = nat_top.get(v) {
                     let _ = writeln!(fields, "    pub ip{v}: {},", ty(*w));
@@ -1059,7 +1061,9 @@ fn plan_with(
             for ti in 0..sch.triggers.len() {
                 let _ = writeln!(inits, "            tp{ti}: 0,");
             }
-            inits.push_str("            init_done: false,\n            again: false,\n");
+            inits.push_str(
+                "            init_done: false,\n            again: false,\n            ph1: false,\n",
+            );
         }
         let _ = write!(
             def_code.entry(di).or_default(),
@@ -1515,6 +1519,7 @@ fn plan_with(
             inputs.insert(c);
         }
     }
+    let mut dropped: Vec<String> = Vec::new();
     for w in &dyn_writes {
         if written.contains(w) && dyn_writes_excl.contains(w) {
             // the static writers of the variable go to the event kernel (replan)
@@ -1531,8 +1536,23 @@ fn plan_with(
             }
             return unsup("a variable written by both dynamic and static code");
         }
-        // a resolved net only matters to the static part when it uses it; the kernel resolves
-        // the rest
+        // A resolved net that dynamic code drives is the kernel's: the event-driven stores
+        // resolve the drivers, which a native field cannot. It leaves the native fields; what
+        // static code touches it then goes to the event kernel (replan).
+        let nd = matches!(
+            dd.vars[carc_ir::VarId::new(*w)].kind,
+            carc_ir::VarKind::Net { resolution, .. }
+                if !(!written.contains(w)
+                    && dyn_writers.get(w).copied().unwrap_or(0) <= 1
+                    && resolution == carc_ir::Resolution::Wire)
+        );
+        if nd && nat_top.contains_key(w) {
+            if crate::fast::exclude_native(top_def.index(), *w) {
+                NATIVE_CHANGED.with(|c| c.set(true));
+            }
+            dropped.push(dd.vars[carc_ir::VarId::new(*w)].name.as_str().to_string());
+            continue;
+        }
         if !inputs.contains(w) && !written.contains(w) {
             continue;
         }
@@ -1548,6 +1568,12 @@ fn plan_with(
                 dd.vars[carc_ir::VarId::new(*w)].name.as_str()
             ));
         }
+    }
+    if !dropped.is_empty() {
+        return unsup(format!(
+            "nets driven by dynamic code leave the native fields: {}",
+            dropped.join(", ")
+        ));
     }
     // Dynamic code reads and writes the native fields directly; waiters on a static result are
     // told after the evaluation (an unchanged value does not wake edge or change terms).
@@ -1572,6 +1598,10 @@ fn plan_with(
     } else {
         "        if moved {\n            s.again = true;\n            k.static_dirty = true;\n            break;\n        }\n".to_string()
     };
+    // Combinational logic settles in the active region, ahead of the clocked sampling: the
+    // threads its change wakes (a dynamic flop on a gated clock) run before the NBA commit and
+    // read the values the interpreter's active region shows them. When the settle woke any, the
+    // evaluation yields to the kernel and continues with the sampling on its next call.
     let notify = sync_out;
     let lim = sch.options.converge_limit;
     let mut save = String::new();
@@ -1597,7 +1627,7 @@ fn plan_with(
     for cur in &trig_cur {
         retrig |= moved_by_static.iter().any(|k| mentions(cur, k));
     }
-    let pre = "    let first = !s.init_done;\n    let mut moved = first || s.again;\n    s.again = false;\n    let mut xie = first && k.x_initial_edge;\n    // value-change triggers fire once at time zero (`always @(a) ...`, see carc-interp `fires_at_time0`)\n    let mut tz = first;\n".to_string();
+    let pre = "    let first = !s.init_done;\n    let mut moved = first || s.again;\n    s.again = false;\n    let resumed = std::mem::take(&mut s.ph1);\n    let mut xie = first && k.x_initial_edge;\n    // value-change triggers fire once at time zero (`always @(a) ...`, see carc-interp `fires_at_time0`)\n    let mut tz = first;\n".to_string();
     let entry = format!(
         "    if first {{{save}\n        eval_ico(s, k);\n        eval_comb(s, k);\n    }} else {{\n{incr}    }}\n"
     );
@@ -1606,6 +1636,14 @@ fn plan_with(
     for v in comb_in.iter().filter(|v| top_written.contains(v)) {
         let _ = writeln!(resync, "    s.ip{v} = s.v{v};");
     }
+    let phase1 = if notify.is_empty() {
+        String::new()
+    } else {
+        let notify_s = notify.replace("w.sd.", "s.");
+        format!(
+            "    if !first && !resumed {{\n{notify_s}        if k.has_active() {{\n            s.again = true;\n            s.ph1 = true;\n            k.static_dirty = true;\n{resync}            drain_warns(k);\n            return;\n        }}\n    }}\n"
+        )
+    };
     let fin = if any_sys {
         "        if k.ctx.got_finish { k.status.get_or_insert(if k.ctx.got_error { Exit::Stop } else { Exit::Finish }); }\n"
     } else {
@@ -1618,7 +1656,7 @@ fn plan_with(
 {pre}    if !s.init_done {{
         s.init_done = true;
 {first}    }}
-{entry}    let mut iter = 0u32;
+{entry}{phase1}    let mut iter = 0u32;
     while moved {{
         moved = {retrig};
 {sample}{gflags}        if !({any_expr}) {{ break; }}

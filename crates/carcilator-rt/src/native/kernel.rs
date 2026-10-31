@@ -522,12 +522,13 @@ impl<W> Drop for Kernel<W> {
         if std::env::var_os("CARC_RT_STATS").is_some() {
             let s = &self.stats;
             eprintln!(
-                "CARC_RT_STATS threads={} activations={} notifies={} waiters_on_notified={} waiters_sorted={}",
+                "CARC_RT_STATS threads={} activations={} notifies={} waiters_on_notified={} waiters_sorted={} static_evals={}",
                 self.th.len(),
                 s[0],
                 s[1],
                 s[2],
-                s[3]
+                s[3],
+                s[4]
             );
         }
     }
@@ -1197,6 +1198,11 @@ impl<W> Kernel<W> {
         prof::set(0);
     }
 
+    /// Is an active-region item (a woken thread, a comb process) queued?
+    pub fn has_active(&self) -> bool {
+        !self.comb.is_empty() || !self.comb_late.is_empty() || !self.active.is_empty()
+    }
+
     fn pop_active(&mut self) -> Option<Item<W>> {
         self.comb
             .pop_front()
@@ -1260,6 +1266,14 @@ impl<W> Kernel<W> {
             } else if self.static_dirty && self.static_eval.is_some() {
                 self.static_dirty = false;
                 if let Some(f) = self.static_eval {
+                    self.stats[4] += 1;
+                    if self.stats[4] % 1_000_000 == 0 && std::env::var_os("CARC_RT_STATS").is_some()
+                    {
+                        eprintln!(
+                            "CARC_RT_STATS static_eval calls={} time={} activations={}",
+                            self.stats[4], self.ctx.time, self.activations
+                        );
+                    }
                     f(w, self);
                 }
                 // the NBA region holds the static commit and the event-driven writes together:

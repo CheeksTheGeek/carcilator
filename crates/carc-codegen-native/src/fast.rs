@@ -39,6 +39,9 @@ pub(crate) fn nat_width(d: &Design, def: DefId, v: VarId) -> Option<u32> {
     if matches!(var.kind, VarKind::Param { .. }) {
         return None;
     }
+    if NO_NATIVE_ARR.with(|c| c.borrow().contains(&(def.index(), v.index()))) {
+        return None;
+    }
     let i = d.types.bits_info(var.ty)?;
     (!i.four_state && (1..=128).contains(&i.width)).then_some(i.width)
 }
@@ -61,6 +64,12 @@ thread_local! {
     /// typed emitter cannot take reaches them (`design.rs` replans after such an emission failure).
     static NO_NATIVE_ARR: std::cell::RefCell<std::collections::HashSet<(usize, usize)>> =
         std::cell::RefCell::new(Default::default());
+}
+
+/// Keep a variable out of the native fields (a resolved net the kernel must resolve). Returns
+/// whether it was not excluded before.
+pub(crate) fn exclude_native(def: usize, v: usize) -> bool {
+    NO_NATIVE_ARR.with(|c| c.borrow_mut().insert((def, v)))
 }
 
 /// Replace the set of arrays kept out of the native fields; returns the previous set.
@@ -2516,6 +2525,15 @@ fn ub(b: &BitVec) -> u128 {
     let mut r = u128::from(p[0]);
     if p.len() > 1 {
         r |= u128::from(p[1]) << 64;
+    }
+    // a native field is two-state: an X/Z bit stored into it reads as 0
+    if b.has_unknown() {
+        let u = b.unk_plane();
+        let mut m = u128::from(u[0]);
+        if u.len() > 1 {
+            m |= u128::from(u[1]) << 64;
+        }
+        r &= !m;
     }
     r
 }

@@ -128,9 +128,6 @@ enum Kind {
 
 #[derive(Clone, Debug, Default)]
 struct TItem {
-    rep: u8,
-    from: u128,
-    to: u128,
     ranges: Vec<(i128, i128)>,
 }
 
@@ -439,7 +436,7 @@ impl Cp {
                 // `bins auto[4];`: the values of the coverpoint.
                 ranges = vec![(dlo, dhi)];
             }
-            if d.shape != 'a' {
+            if d.shape != 'a' || !d.seqs.is_empty() {
                 let mut b = mk(d, d.name.clone(), ranges);
                 // A transition item range is clipped by the sampler, not here.
                 if !d.seqs.is_empty() {
@@ -877,37 +874,17 @@ fn in_ranges(r: &[(i128, i128)], v: i128) -> bool {
     r.iter().any(|&(l, h)| l <= v && v <= h)
 }
 
-/// Flatten a sequence of repeated items into alternatives of plain steps (IEEE 1800-2023 19.5.1).
+/// Flatten a transition sequence into plain steps. Verilator ignores repeat suffixes
+/// (`a [-> 2]` matches as `a`, t_covergroup_trans), so every item is one step.
 fn flatten_seq(seq: &[TItem]) -> Vec<Vec<TStep>> {
-    let mut out: Vec<Vec<TStep>> = vec![Vec::new()];
-    for it in seq {
-        let (from, to) = if it.rep == 0 {
-            (1, 1)
-        } else {
-            (it.from.max(1) as usize, it.to.max(it.from).max(1) as usize)
-        };
-        let mut next = Vec::new();
-        for n in from..=to.min(from + 64) {
-            for pre in &out {
-                let mut v = pre.clone();
-                for k in 0..n {
-                    let wait = (it.rep >= 2).then(|| it.ranges.clone());
-                    // The trailing wait of `[= n]` belongs to the step after the last copy.
-                    v.push(TStep {
-                        ranges: it.ranges.clone(),
-                        wait_outside: if k == 0 && it.rep < 2 { None } else { wait },
-                    });
-                }
-                if it.rep == 2 {
-                    v.last_mut()
-                        .map(|l| l.wait_outside.get_or_insert_with(Vec::new));
-                }
-                next.push(v);
-            }
-        }
-        out = next;
-    }
-    out
+    let steps = seq
+        .iter()
+        .map(|it| TStep {
+            ranges: it.ranges.clone(),
+            wait_outside: None,
+        })
+        .collect();
+    vec![steps]
 }
 
 /// Advance the partial matches of a transition bin on a new value; true when it completed.
@@ -1083,12 +1060,7 @@ impl CovDb {
                             op::TSEQ => d.seqs.push(Vec::new()),
                             _ => {
                                 if let Some(s) = d.seqs.last_mut() {
-                                    s.push(TItem {
-                                        rep: lo as u8,
-                                        from: hi,
-                                        to: arg(4),
-                                        ranges: Vec::new(),
-                                    });
+                                    s.push(TItem { ranges: Vec::new() });
                                 }
                             }
                         }

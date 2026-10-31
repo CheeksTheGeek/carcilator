@@ -149,13 +149,6 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         )
     }
 
-    /// A call whose arguments are all constants.
-    fn cov_c(&mut self, opc: u16, text: &str, args: &[u128]) -> ValueId {
-        let vs: Vec<ValueId> = args.iter().map(|&v| self.cov_konst(v)).collect();
-        let void = self.b.types().void();
-        self.cov_call_op(opc, text, &vs, void)
-    }
-
     fn cov_loc(&self, sp: sv_lang::SourceSpan) -> (String, u32, u32) {
         match self.cx.design.session().resolve_location(sp.start) {
             Some(l) => (

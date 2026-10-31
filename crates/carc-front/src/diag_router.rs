@@ -53,7 +53,12 @@ impl DiagRouter {
             let Some(routed) = Self::classify(d, policy) else {
                 continue;
             };
-            if let (Some(code), Severity::Warning) = (routed.code, routed.severity) {
+            // Warnings, and the codes Verilator prints as errors but lets `lint_off` silence
+            // (V3Error.h:277 `pretendError`: MODMISSING, PINNOTFOUND, ENUMVALUE, ...).
+            if let Some(code) = routed.code
+                && (routed.severity == Severity::Warning
+                    || (routed.severity == Severity::Error && code.pretend_error()))
+            {
                 // A diagnostic inside a macro expansion carries no buffer text; the pragma
                 // comments are still in the file it points at.
                 let p = pragmas.entry(d.file.clone()).or_insert_with(|| {

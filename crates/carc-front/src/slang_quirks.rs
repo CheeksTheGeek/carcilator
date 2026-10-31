@@ -23,7 +23,12 @@ pub fn is_false_positive(d: &Diagnostic) -> bool {
         },
         None => return false,
     };
-    if d.code == diag::MisleadingIndentation {
+    if d.code == diag::EnumValueOutOfRange {
+        // V3Width.cpp:3777: ENUMITEMWIDTH needs the value to be a bare constant node
+        // (`ONES = 4'hff`); `~0` or `-1` are expressions when the width pass looks, and only
+        // get the ordinary truncation (t_enum).
+        !src[d.byte_offset.min(src.len())..].starts_with(|c: char| c.is_ascii_digit() || c == '\'')
+    } else if d.code == diag::MisleadingIndentation {
         !misindent_matches_verilator(src, d.line)
     } else if d.code == diag::UnusedResult {
         !ignored_return_is_user_function(&d.message, src)

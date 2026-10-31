@@ -689,8 +689,9 @@ pub fn plan(opts: &Options, items: &[Diagnostic]) -> Option<Shadow> {
             }
         }
     }
+    // Only the writes Verilator accepts (the others are its PROCASSWIRE and must stay errors).
     for d in items.iter().filter(|d| d.code == diag::AssignToNet) {
-        if d.source.is_some() {
+        if d.source.is_some() && crate::procasswire::accepted_by_verilator(d) {
             net_sites
                 .entry(d.file.clone())
                 .or_default()

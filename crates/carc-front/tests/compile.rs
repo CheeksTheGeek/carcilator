@@ -820,3 +820,18 @@ fn dollar_c_is_variadic() {
     assert!(design.is_some());
     assert_eq!(diag.error_count(), 0, "output:\n{out}");
 }
+
+/// slang rejects a type named through an instance (`TypeHierarchical`); the front end rewrites the
+/// sources and the design compiles clean, and the original file is untouched (docs/errty-triage.md).
+#[test]
+fn hierarchical_type_reference_compiles_and_leaves_sources_alone() {
+    let sb = Sandbox::new("hiertype");
+    let src = "interface x_if #(parameter int W = 4) ();\n  typedef logic [W-1:0] t;\nendinterface\n\
+               module top;\n  x_if #(.W(9)) i ();\n  localparam type T = i.t;\n  T v;\n  \
+               initial if ($bits(v) != 9 || $bits(i.t) != 9) $stop;\nendmodule\n";
+    sb.write("t.v", src);
+    let (_d, diag, out) = run("--lint-only t.v");
+    assert_eq!(diag.error_count(), 0, "output:\n{out}");
+    assert!(!out.contains("__carc_tv_"), "dummy names leaked:\n{out}");
+    assert_eq!(std::fs::read_to_string("t.v").unwrap(), src);
+}

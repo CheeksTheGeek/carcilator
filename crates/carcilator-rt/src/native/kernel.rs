@@ -246,7 +246,7 @@ pub type WriteFn<W> = Box<dyn FnOnce(&mut W, &mut Kernel<W>)>;
 /// A queue entry.
 pub enum Item<W> {
     /// Run a thread.
-    Run(u32),
+    Run(u32, u32),
     /// Apply a non-blocking write.
     Write(WriteFn<W>),
 }
@@ -278,6 +278,8 @@ pub struct Thread<W> {
     pub comb_late: bool,
     /// Subscribed by [`Kernel::subscribe_rearm`]: the next run only arms the thread again.
     pub rearm: bool,
+    /// Bumped by [`Kernel::redirect`]: queued runs of an older generation are dropped.
+    pub run_gen: u32,
 }
 
 /// The default region (comb or active, by [`Thread::comb`]).
@@ -538,6 +540,7 @@ impl<W> Kernel<W> {
             region: REGION_ACTIVE,
             comb_late: false,
             rearm: false,
+            run_gen: 0,
         });
         (self.th.len() - 1) as u32
     }
@@ -559,12 +562,13 @@ impl<W> Kernel<W> {
     /// Queue a runnable thread in the region its kind runs in.
     fn push_run(&mut self, tid: u32) {
         let m = &self.th[tid as usize];
+        let it = Item::Run(tid, m.run_gen);
         match m.region {
-            REGION_OBSERVED => self.observed.push_back(Item::Run(tid)),
-            REGION_REACTIVE => self.reactive.push_back(Item::Run(tid)),
-            _ if m.comb_late => self.comb_late.push_back(Item::Run(tid)),
-            _ if m.comb => self.comb.push_back(Item::Run(tid)),
-            _ => self.active.push_back(Item::Run(tid)),
+            REGION_OBSERVED => self.observed.push_back(it),
+            REGION_REACTIVE => self.reactive.push_back(it),
+            _ if m.comb_late => self.comb_late.push_back(it),
+            _ if m.comb => self.comb.push_back(it),
+            _ => self.active.push_back(it),
         }
     }
 
@@ -696,6 +700,20 @@ impl<W> Kernel<W> {
         }
         m.queued = true;
         self.push_run(tid);
+    }
+
+    /// Wake a parent whose `join`/`join_any` a finishing child satisfied. Verilator resumes the
+    /// joining parent inline, before the sibling threads of the same trigger run, so an active
+    /// thread goes to the front of the queue (`carc-interp` `wake_joined`).
+    pub(crate) fn wake_joined(&mut self, tid: u32) {
+        let m = &mut self.th[tid as usize];
+        if m.alive && !m.queued && m.region == REGION_ACTIVE && !m.comb && !m.comb_late {
+            m.queued = true;
+            let it = Item::Run(tid, m.run_gen);
+            self.active.push_front(it);
+        } else {
+            self.wake(tid);
+        }
     }
 
     /// A thread finished for good (`initial`, `final`).
@@ -910,11 +928,12 @@ impl<W> Kernel<W> {
     /// `#ticks` (already scaled to the time precision): resume the thread later.
     pub fn delay(&mut self, tid: u32, ticks: u64) {
         self.th[tid as usize].queued = true;
+        let it = Item::Run(tid, self.th[tid as usize].run_gen);
         if ticks == 0 {
-            self.inactive.push_back(Item::Run(tid));
+            self.inactive.push_back(it);
         } else {
             let t = self.ctx.time + ticks;
-            self.push_timed(t, Item::Run(tid));
+            self.push_timed(t, it);
         }
     }
 
@@ -1049,7 +1068,12 @@ impl<W> Kernel<W> {
 
     fn exec_item(&mut self, w: &mut W, it: Item<W>) {
         match it {
-            Item::Run(t) => self.run_thread(w, t),
+            // A run queued before the thread was redirected (`Kernel::redirect`) is stale.
+            Item::Run(t, g) => {
+                if self.th[t as usize].run_gen == g {
+                    self.run_thread(w, t);
+                }
+            }
             Item::Write(f) => f(w, self),
         }
     }
@@ -1200,7 +1224,11 @@ impl<W> Kernel<W> {
             while self.timeq.peek().is_some_and(|e| e.t <= now) {
                 let Some(e) = self.timeq.pop() else { break };
                 match e.item {
-                    Item::Run(tid) => self.push_run(tid),
+                    Item::Run(tid, g) => {
+                        if self.th[tid as usize].run_gen == g {
+                            self.push_run(tid);
+                        }
+                    }
                     Item::Write(f) => self.nba.push_back(Item::Write(f)),
                 }
             }
@@ -1267,7 +1295,11 @@ impl<W> Kernel<W> {
             while self.timeq.peek().is_some_and(|e| e.t <= now) {
                 let Some(e) = self.timeq.pop() else { break };
                 match e.item {
-                    Item::Run(tid) => self.push_run(tid),
+                    Item::Run(tid, g) => {
+                        if self.th[tid as usize].run_gen == g {
+                            self.push_run(tid);
+                        }
+                    }
                     Item::Write(f) => self.nba.push_back(Item::Write(f)),
                 }
             }
@@ -1325,7 +1357,11 @@ impl<W> Kernel<W> {
             while self.timeq.peek().is_some_and(|e| e.t == t) {
                 let Some(e) = self.timeq.pop() else { break };
                 match e.item {
-                    Item::Run(tid) => self.push_run(tid),
+                    Item::Run(tid, g) => {
+                        if self.th[tid as usize].run_gen == g {
+                            self.push_run(tid);
+                        }
+                    }
                     Item::Write(f) => self.nba.push_back(Item::Write(f)),
                 }
             }

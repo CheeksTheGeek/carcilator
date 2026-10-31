@@ -357,7 +357,7 @@ fn emit_proc<'a>(
         // An async machine (`asyn.rs`) driven by a wrapper future that repeats the body and runs
         // the completion code of the plain process after every pass.
         let id = format!("p{tag}{n}");
-        let src = crate::asyn::machine_src(cx, body, &id, "()", Mode::Process)?;
+        let src = crate::asyn::machine_src(cx, body, &id, "()", Mode::Process, None)?;
         out.funcs.push_str(&src);
         let tail = if sk == Spawn::Initial {
             "return;"
@@ -839,7 +839,12 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
         let ret = r.rust();
         let tg = key_tag(key);
         if cx.func_async(key) {
-            let src = crate::asyn::machine_src(&mut cx, body, &tg, ret, Mode::Value)?;
+            let named = (own == Own::Def
+                && cx
+                    .disabled_funcs
+                    .contains(&(design.insts[InstId::new(ii)].def.index(), fi)))
+            .then_some(fi);
+            let src = crate::asyn::machine_src(&mut cx, body, &tg, ret, Mode::Value, named)?;
             out.funcs.push_str(&src);
             cx.functions += 1;
             continue;

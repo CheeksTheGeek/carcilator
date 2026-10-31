@@ -121,9 +121,14 @@ impl<'a> Cx<'a> {
                 (&cl.funcs, &cl.bodies)
             }
         };
-        let r = funcs
-            .get(carc_ir::FuncId::new(fi))
-            .is_some_and(|f| self.body_async(inst, own, &bodies[f.body], true));
+        let named = own == Own::Def
+            && self
+                .disabled_funcs
+                .contains(&(d.insts[carc_ir::InstId::new(inst)].def.index(), fi));
+        let r = named
+            || funcs
+                .get(carc_ir::FuncId::new(fi))
+                .is_some_and(|f| self.body_async(inst, own, &bodies[f.body], true));
         self.async_memo.insert(key, r);
         r
     }
@@ -141,13 +146,15 @@ impl<'a> Cx<'a> {
         if body
             .blocks
             .iter()
-            .any(|b| matches!(b.term, Terminator::Fork { .. }))
+            .any(|b| matches!(b.term, Terminator::Fork { .. } | Terminator::ScopeEnter { .. }))
         {
             return true;
         }
         for vd in body.values.iter() {
             match &vd.op {
-                Op::Disable(Target::ForkChildren) => return true,
+                Op::Disable(Target::ForkChildren | Target::Scope(_) | Target::Func(_)) => {
+                    return true;
+                }
                 Op::Call { callee, .. } => {
                     for (inst, o, fi) in self.call_targets(cur, own, body, callee) {
                         if self.func_async(fkey(inst, o, fi)) {
@@ -171,8 +178,10 @@ pub(crate) fn machine_src<'a>(
     id: &str,
     ret: &str,
     mode: Mode,
+    func: Option<usize>,
 ) -> Res<String> {
     let d = cx.d;
+    let (unwinds, cur) = (cx.unwinds, cx.cur);
     let mut em = Em::for_async(cx, body, id);
     let slots = em.slots()?;
     let mut s = String::new();
@@ -200,9 +209,28 @@ pub(crate) fn machine_src<'a>(
         "}}\nimpl L{id} {{\n    pub fn new() -> Self {{\n        L{id} {{\n{linit}        }}\n    }}\n}}"
     );
     em.emit_blocks(mode, "")?;
+    if !unwinds {
+        let _ = writeln!(
+            s,
+            "fn m{id}(tc: Tc, mut vs: V{id}, lcr: Lc<L{id}>, mut blk: usize, stop: usize) -> Co<{ret}> {{\n    Box::pin(async move {{\n        let (w, k) = wk::<World>();\n{}\n    }})\n}}\n",
+            em.out
+        );
+        return Ok(s);
+    }
+    // The design disables blocks or tasks: the activation has an id, a named task registers as a
+    // scope, and the scopes of the activation end with it (`frame_exit`). The body is an inner
+    // block so that its `return`s reach the exit code.
+    let reg = match func {
+        Some(f) => format!(
+            "k.scope_enter(tc.tid, carcilator_rt::native::coro::FUNC_SCOPE | {f}u32, {}u32, fid, carcilator_rt::native::coro::RETURN, blk != {});\n",
+            cur,
+            body.entry.index()
+        ),
+        None => String::new(),
+    };
     let _ = writeln!(
         s,
-        "fn m{id}(tc: Tc, mut vs: V{id}, lcr: Lc<L{id}>, mut blk: usize, stop: usize) -> Co<{ret}> {{\n    Box::pin(async move {{\n        let (w, k) = wk::<World>();\n{}\n    }})\n}}\n",
+        "fn m{id}(tc: Tc, mut vs: V{id}, lcr: Lc<L{id}>, mut blk: usize, stop: usize) -> Co<{ret}> {{\n    Box::pin(async move {{\n        let (w, k) = wk::<World>();\n        let fid = k.new_frame();\n        {reg}let r = async {{\n{}\n        }}.await;\n        k.frame_exit(tc.tid, fid);\n        r\n    }})\n}}\n",
         em.out
     );
     Ok(s)

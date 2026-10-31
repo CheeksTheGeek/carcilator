@@ -117,6 +117,41 @@ pub(crate) struct Cx<'a> {
     pub async_memo: HashMap<usize, bool>,
     /// Some event control watches a class field: stores to the heap notify (`Kernel::notify_heap`).
     pub heap_terms: bool,
+    /// The design disables named blocks or tasks: async machines track their scopes
+    /// (`Kernel::scope_enter`) and check for a redirect after every suspension.
+    pub unwinds: bool,
+    /// Tasks (definition index, function index) some `disable <task>` names.
+    pub disabled_funcs: std::collections::BTreeSet<(usize, usize)>,
+}
+
+/// Does the design have scoped blocks or `disable` of a block or task? Also the tasks that
+/// `disable` names (`Target::Func`).
+pub(crate) fn scan_disables(d: &Design) -> (bool, std::collections::BTreeSet<(usize, usize)>) {
+    let mut any = false;
+    let mut funcs = std::collections::BTreeSet::new();
+    let mut scan = |b: &Body, def: Option<usize>| {
+        for blk in b.blocks.iter() {
+            any |= matches!(blk.term, Terminator::ScopeEnter { .. });
+        }
+        for vd in b.values.iter() {
+            match &vd.op {
+                Op::Disable(carc_ir::Target::Scope(_)) => any = true,
+                Op::Disable(carc_ir::Target::Func(f)) => {
+                    any = true;
+                    if let Some(def) = def {
+                        funcs.insert((def, f.index()));
+                    }
+                }
+                _ => {}
+            }
+        }
+    };
+    for (i, df) in d.defs.iter_enumerated() {
+        df.bodies.iter().for_each(|b| scan(b, Some(i.index())));
+    }
+    d.packages.iter().for_each(|p| p.bodies.iter().for_each(|b| scan(b, None)));
+    d.classes.iter().for_each(|c| c.bodies.iter().for_each(|b| scan(b, None)));
+    (any, funcs)
 }
 
 /// Does any body of the design `force` or `release`?
@@ -186,7 +221,10 @@ pub(crate) struct Hier {
 
 impl<'a> Cx<'a> {
     pub fn new(d: &'a Design, scope: String, unit: i32, tf: u64) -> Self {
+        let (unwinds, disabled_funcs) = scan_disables(d);
         Cx {
+            unwinds,
+            disabled_funcs,
             d,
             scope,
             unit,
@@ -559,6 +597,19 @@ impl<'a, 'b> Em<'a, 'b> {
     /// Statement ending the running function after a runtime error (`k.fail`): a process stops,
     /// a value function returns a placeholder (the kernel stops before it is used). The
     /// interpreter's `Err` return unwinds the same way.
+    /// After a suspension or a call, or a `disable`: if the thread was redirected to a scope of
+    /// this activation, continue at its exit; if to an enclosing one, leave this activation
+    /// (the caller makes the same check). Empty when the design disables nothing.
+    fn unwind_check(&self) -> String {
+        if !self.cx.unwinds {
+            return String::new();
+        }
+        format!(
+            "if k.unwinding(tc.tid) {{ match k.take_unwind(tc.tid, fid) {{ Some(b) if b != carcilator_rt::native::coro::RETURN => {{ blk = b as usize; continue 'run; }} _ => {{ {} }} }} }}\n",
+            self.bail()
+        )
+    }
+
     fn bail(&self) -> &'static str {
         match self.mode {
             Mode::Process => "break 'run;",
@@ -1664,6 +1715,33 @@ impl<'a, 'b> Em<'a, 'b> {
             Op::Disable(carc_ir::Target::ForkChildren) if self.asyn => {
                 self.out.push_str("k.disable_children(tc.tid);\n");
             }
+            Op::Disable(t @ (carc_ir::Target::Scope(_) | carc_ir::Target::Func(_)))
+                if self.asyn =>
+            {
+                let scope = match t {
+                    carc_ir::Target::Scope(sc) => format!("{sc}u32"),
+                    carc_ir::Target::Func(f) => {
+                        format!("(carcilator_rt::native::coro::FUNC_SCOPE | {}u32)", f.index())
+                    }
+                    _ => unreachable!(),
+                };
+                let inst = self.cx.cur;
+                // Threads forked from inside end, threads inside move to the exit; this thread
+                // may be one of them (or may have ended itself).
+                let _ = writeln!(
+                    self.out,
+                    "k.disable_scope(tc.tid, {scope}, {inst}u32); if !k.th[tc.tid as usize].alive {{ {} }}\n{}",
+                    self.bail(),
+                    self.unwind_check()
+                );
+            }
+            Op::ScopeLeave(sc) if self.asyn => {
+                let _ = writeln!(
+                    self.out,
+                    "k.scope_leave(tc.tid, {sc}u32, {}u32, fid);",
+                    self.cx.cur
+                );
+            }
             Op::Trigger(p) | Op::NbTrigger(p) => {
                 let pr = self.resolve(p)?;
                 let Pty::T(pt) = pr.pty else {
@@ -2476,8 +2554,9 @@ impl<'a, 'b> Em<'a, 'b> {
             let entry = self.owner_func(inst, own, fi)?.1.entry.index();
             let _ = write!(
                 s,
-                "let r = m{fi_s}(tc, V{fi_s}::new(), lcr2.clone(), {entry}, usize::MAX).await; if k.th[tc.tid as usize].alive == false {{ {} }} let clc = lcr2.get();",
-                self.bail()
+                "let r = m{fi_s}(tc, V{fi_s}::new(), lcr2.clone(), {entry}, usize::MAX).await; if k.th[tc.tid as usize].alive == false {{ {} }} {}let clc = lcr2.get();",
+                self.bail(),
+                self.unwind_check()
             );
         } else {
             let _ = write!(s, "let r = f{fi_s}(w, k, &mut clc);");
@@ -3239,6 +3318,15 @@ impl<'a, 'b> Em<'a, 'b> {
                 resume,
             } => self.emit_fork(branches, *join, *resume)?,
             Terminator::Disable(_) => return unsup("disable"),
+            Terminator::ScopeEnter { scope, body, exit } if self.asyn => {
+                let _ = writeln!(
+                    self.out,
+                    "k.scope_enter(tc.tid, {scope}u32, {}u32, fid, {}u32, false); blk = {}; continue 'run;",
+                    self.cx.cur,
+                    exit.index(),
+                    body.index()
+                );
+            }
             Terminator::ScopeEnter { .. } => return unsup("disable scope"),
         }
         Ok(())
@@ -3418,8 +3506,9 @@ impl<'a, 'b> Em<'a, 'b> {
         if self.asyn {
             let _ = write!(
                 self.out,
-                "\n'run: loop {{\nif blk == stop {{ {} }}\nlet lc = lcr.get();\nmatch blk {{\n",
-                self.bail()
+                "\n'run: loop {{\nif blk == stop {{ {} }}\n{}let lc = lcr.get();\nmatch blk {{\n",
+                self.bail(),
+                self.unwind_check()
             );
         } else {
             self.out.push_str("\n'run: loop { match blk {\n");

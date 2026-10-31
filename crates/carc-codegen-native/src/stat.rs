@@ -1640,7 +1640,7 @@ fn plan_with(
         }
         let _ = writeln!(
             sync_out,
-            "    if k.watched({v}) {{ k.notify_u({v}, {w}, w.sd.v{v} as u128); }}"
+            "    if k.watched({v}) && s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; k.notify_u({v}, {w}, s.v{v} as u128); }}"
         );
     }
     // Event-driven code that watches or reads what the static part writes sees each round of

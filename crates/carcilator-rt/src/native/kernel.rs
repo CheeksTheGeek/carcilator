@@ -1309,7 +1309,8 @@ impl<W> Kernel<W> {
                 self.comb_dirty = false;
                 if let Some(f) = self.static_eval {
                     self.stats[4] += 1;
-                    if self.stats[4] % 1_000_000 == 0 && std::env::var_os("CARC_RT_STATS").is_some()
+                    if self.stats[4].is_multiple_of(1_000_000)
+                        && std::env::var_os("CARC_RT_STATS").is_some()
                     {
                         eprintln!(
                             "CARC_RT_STATS static_eval calls={} time={} activations={}",

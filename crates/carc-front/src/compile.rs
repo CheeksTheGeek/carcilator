@@ -338,7 +338,13 @@ pub fn compile_with_filter(
     SHADOW.with(|s| *s.borrow_mut() = None);
     let (mut design, mut items) = build(opts, diag, false, false)?;
     // slang rejects a type named through an instance (`if0.rq_t`); Verilator accepts it.
-    if items.iter().any(|d| d.code == diag::TypeHierarchical)
+    if items
+        .iter()
+        .any(|d| {
+            d.code == diag::TypeHierarchical
+                || d.code == diag::AssignToNet
+                || d.code == diag::InOutVarPortConn
+        })
         && let Some(shadow) = crate::hier_types::plan(opts, &items)
     {
         SHADOW.with(|s| *s.borrow_mut() = Some(shadow));

@@ -239,6 +239,264 @@ fn body_typedefs(m: &str) -> Vec<(String, usize)> {
     out
 }
 
+const NET_KINDS: &[&str] = &[
+    "wire", "tri", "wand", "wor", "triand", "trior", "tri0", "tri1", "uwire", "trireg", "supply0",
+    "supply1",
+];
+const VAR_WORDS: &[&str] = &[
+    "reg", "logic", "var", "bit", "int", "integer", "byte", "shortint", "longint", "time", "real",
+    "realtime", "shortreal", "struct", "union", "enum", "string",
+];
+
+/// Edits that turn the net declaration of the name assigned at `at` into a `reg`: Verilator lets
+/// a procedural block assign a `wire` or an `output` without a data type, slang reports
+/// `AssignToNet`. Handles `wire a;`, `output [n:0] a;` (non-ANSI) and `output [n:0] a` / `output
+/// wire a` in an ANSI port list. Nothing is edited when the declaration is not found.
+fn net_to_var(m: &str, at: usize, var_to_net: Option<&str>) -> Vec<Edit> {
+    let b = m.as_bytes();
+    let name = if let Some(n) = var_to_net {
+        n
+    } else {
+        if at >= b.len() || !is_ident_byte(b[at]) {
+            return Vec::new();
+        }
+        let end = at + b[at..].iter().take_while(|&&c| is_ident_byte(c)).count();
+        if m[end..].trim_start().starts_with('.') {
+            return Vec::new();
+        }
+        &m[at..end]
+    };
+    // Enclosing module: the last still-open module/interface/program header before `at`.
+    let ws = words(m);
+    let mut open: Vec<usize> = Vec::new();
+    let mut prev = "";
+    for (i, w) in ws.iter().enumerate() {
+        if w.end > at {
+            break;
+        }
+        let next = ws.get(i + 1).map_or("", |n| n.text);
+        match w.text {
+            "module" | "macromodule" | "program" | "interface"
+                if prev != "virtual" && prev != "typedef" && next != "class" =>
+            {
+                open.push(i);
+            }
+            "endmodule" | "endinterface" | "endprogram" => {
+                open.pop();
+            }
+            _ => {}
+        }
+        prev = w.text;
+    }
+    let Some(&mi) = open.last() else {
+        return Vec::new();
+    };
+    let mod_start = ws[mi].end;
+    let mod_end = ws
+        .iter()
+        .skip(mi + 1)
+        .find(|w| matches!(w.text, "endmodule" | "endinterface" | "endprogram"))
+        .map_or(m.len(), |w| w.start());
+    let mut out = Vec::new();
+    // ANSI port list: the parenthesis that follows the module name (after an optional `#(...)`).
+    let mut i = mod_start;
+    let skip_ws = |mut i: usize| {
+        while i < b.len() && b[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        i
+    };
+    let matching = |open: usize| -> Option<usize> {
+        let mut d = 0i32;
+        for (k, &c) in b.iter().enumerate().skip(open) {
+            match c {
+                b'(' => d += 1,
+                b')' => {
+                    d -= 1;
+                    if d == 0 {
+                        return Some(k);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    };
+    i = skip_ws(i);
+    while i < b.len() && is_ident_byte(b[i]) {
+        i += 1;
+    }
+    i = skip_ws(i);
+    if b.get(i) == Some(&b'#') {
+        i = skip_ws(i + 1);
+        if b.get(i) == Some(&b'(') {
+            i = matching(i).map_or(b.len(), |e| skip_ws(e + 1));
+        }
+    }
+    let mut body_from = mod_start;
+    if b.get(i) == Some(&b'(')
+        && let Some(close) = matching(i)
+        && var_to_net.is_none()
+    {
+        body_from = close;
+        // Split the port list on top-level commas.
+        let mut depth = 0i32;
+        let mut item_start = i + 1;
+        let mut items: Vec<(usize, usize)> = Vec::new();
+        for k in i + 1..close {
+            match b[k] {
+                b'(' | b'[' | b'{' => depth += 1,
+                b')' | b']' | b'}' => depth -= 1,
+                b',' if depth == 0 => {
+                    items.push((item_start, k));
+                    item_start = k + 1;
+                }
+                _ => {}
+            }
+        }
+        items.push((item_start, close));
+        for (s0, e0) in items {
+            out.extend(port_item_edits(m, s0, e0, name));
+        }
+    }
+    // Body declarations.
+    let mut pos = body_from;
+    while pos < mod_end {
+        let Some(rel) = m[pos..mod_end].find(';') else {
+            break;
+        };
+        let stmt_end = pos + rel;
+        if var_to_net.is_some() {
+            out.extend(var_decl_edits(m, pos, stmt_end, name));
+        } else {
+            out.extend(decl_stmt_edits(m, pos, stmt_end, name));
+        }
+        pos = stmt_end + 1;
+    }
+    out
+}
+
+impl Word<'_> {
+    fn start(&self) -> usize {
+        self.end - self.text.len()
+    }
+}
+
+/// True when `name` is declared (a declarator, not inside `[]`) in `m[s..e]`.
+fn declares_name(m: &str, s: usize, e: usize, name: &str) -> bool {
+    let b = m.as_bytes();
+    let mut depth = 0i32;
+    let mut k = s;
+    while k < e {
+        match b[k] {
+            b'[' | b'(' | b'{' => depth += 1,
+            b']' | b')' | b'}' => depth -= 1,
+            // An initialiser ends the declarator list (`wire w = words[1] ^ words[2];`).
+            b'=' if depth == 0 => return false,
+            c if depth == 0 && is_ident_byte(c) && !c.is_ascii_digit() => {
+                let st = k;
+                while k < e && is_ident_byte(b[k]) {
+                    k += 1;
+                }
+                if &m[st..k] == name {
+                    // Not an initialised net (`wire a = b;` is a continuous assignment).
+                    return !m[k..e].trim_start().starts_with('=');
+                }
+                continue;
+            }
+            _ => {}
+        }
+        k += 1;
+    }
+    false
+}
+
+fn first_words(m: &str, s: usize, e: usize) -> Vec<(usize, usize)> {
+    let b = m.as_bytes();
+    let mut out = Vec::new();
+    let mut k = s;
+    while k < e {
+        if is_ident_byte(b[k]) && !b[k].is_ascii_digit() {
+            let st = k;
+            while k < e && is_ident_byte(b[k]) {
+                k += 1;
+            }
+            out.push((st, k));
+        } else if b[k] == b'[' || b[k] == b'=' {
+            break;
+        } else {
+            k += 1;
+        }
+    }
+    out
+}
+
+/// `output wire x` / `output [3:0] x` of an ANSI port list item.
+fn port_item_edits(m: &str, s: usize, e: usize, name: &str) -> Vec<Edit> {
+    let item = m[s..e].trim_start();
+    if !item.starts_with("output") || !declares_name(m, s, e, name) {
+        return Vec::new();
+    }
+    let ws = first_words(m, s, e);
+    if ws.iter().any(|&(a, z)| VAR_WORDS.contains(&&m[a..z])) {
+        return Vec::new();
+    }
+    if let Some(&(a, z)) = ws.iter().find(|&&(a, z)| NET_KINDS.contains(&&m[a..z])) {
+        return vec![Edit::Replace(a, z, "reg".into())];
+    }
+    // `output [3:0] x`: a bare name after the direction is a bare port of the previous item.
+    let Some(&(_, dz)) = ws.first() else {
+        return Vec::new();
+    };
+    let rest = m[dz..e].trim_start();
+    if rest.starts_with('[') || ws.len() >= 2 {
+        vec![Edit::Insert(dz, " reg".into())]
+    } else {
+        Vec::new()
+    }
+}
+
+/// `logic a;` / `reg a;` statement that declares `name`: make it a `wire`.
+fn var_decl_edits(m: &str, s: usize, e: usize, name: &str) -> Vec<Edit> {
+    let ws = first_words(m, s, e);
+    let Some(&(a0, z0)) = ws.first() else {
+        return Vec::new();
+    };
+    if !declares_name(m, s, e, name) {
+        return Vec::new();
+    }
+    match &m[a0..z0] {
+        "reg" => vec![Edit::Replace(a0, z0, "wire".into())],
+        "logic" | "bit" => vec![Edit::Insert(a0, "wire ".into())],
+        _ => Vec::new(),
+    }
+}
+
+/// `wire a;` / `output [3:0] a;` statements of a module body.
+fn decl_stmt_edits(m: &str, s: usize, e: usize, name: &str) -> Vec<Edit> {
+    let ws = first_words(m, s, e);
+    let Some(&(a0, z0)) = ws.first() else {
+        return Vec::new();
+    };
+    let kw = &m[a0..z0];
+    if !declares_name(m, s, e, name) {
+        return Vec::new();
+    }
+    if NET_KINDS.contains(&kw) {
+        return vec![Edit::Replace(a0, z0, "reg".into())];
+    }
+    if kw == "output" {
+        if ws.iter().any(|&(a, z)| VAR_WORDS.contains(&&m[a..z])) {
+            return Vec::new();
+        }
+        if let Some(&(a, z)) = ws.iter().find(|&&(a, z)| NET_KINDS.contains(&&m[a..z])) {
+            return vec![Edit::Replace(a, z, "reg".into())];
+        }
+        return vec![Edit::Insert(z0, " reg".into())];
+    }
+    Vec::new()
+}
+
 /// The `` `include "x"`` names in `src`.
 fn include_names(src: &str) -> Vec<String> {
     let m = mask_comments_keep_strings(src);
@@ -325,6 +583,22 @@ pub fn plan(opts: &Options, items: &[Diagnostic]) -> Option<Shadow> {
     let mut names: BTreeSet<String> = BTreeSet::new();
     // Sites inside a macro argument have no buffer: file, line and identifier length only.
     let mut macro_sites: BTreeSet<(String, usize, usize)> = BTreeSet::new();
+    // Nets assigned in a procedural context: file to offsets of the assigned name.
+    let mut net_sites: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    // Variables connected to an `inout` port: file, offset of the connection, variable name.
+    let mut var_sites: Vec<(String, usize, String)> = Vec::new();
+    for d in items.iter().filter(|d| d.code == diag::InOutVarPortConn) {
+        if d.source.is_some()
+            && let Some(n) = crate::compile::quoted_name(&d.message)
+        {
+            var_sites.push((d.file.clone(), d.byte_offset, n.to_string()));
+        }
+    }
+    for d in items.iter().filter(|d| d.code == diag::AssignToNet) {
+        if d.source.is_some() {
+            net_sites.entry(d.file.clone()).or_default().push(d.byte_offset);
+        }
+    }
     for d in items.iter().filter(|d| d.code == diag::TypeHierarchical) {
         let Some(src) = d.source.clone() else {
             macro_sites.insert((d.file.clone(), d.line, d.byte_len));
@@ -339,7 +613,7 @@ pub fn plan(opts: &Options, items: &[Diagnostic]) -> Option<Shadow> {
         names.insert(src[at..end].to_string());
         sites.entry(d.file.clone()).or_default().push(at);
     }
-    if names.is_empty() && macro_sites.is_empty() {
+    if names.is_empty() && macro_sites.is_empty() && net_sites.is_empty() && var_sites.is_empty() {
         return None;
     }
 
@@ -366,7 +640,12 @@ pub fn plan(opts: &Options, items: &[Diagnostic]) -> Option<Shadow> {
             );
         }
     }
-    for file in sites.keys().chain(macro_sites.iter().map(|(f, ..)| f)) {
+    for file in sites
+        .keys()
+        .chain(net_sites.keys())
+        .chain(var_sites.iter().map(|(f, ..)| f))
+        .chain(macro_sites.iter().map(|(f, ..)| f))
+    {
         let p = PathBuf::from(file);
         if p.is_file() && !cands.iter().any(|c| c.path == p) {
             push(
@@ -488,6 +767,19 @@ pub fn plan(opts: &Options, items: &[Diagnostic]) -> Option<Shadow> {
                 format!("type({prefix}{DUMMY_PREFIX}{ident})"),
             ));
         }
+        // Nets assigned procedurally become variables.
+        for (file, v) in &net_sites {
+            if *file == c.spelling || Path::new(file) == c.path {
+                for &at in v {
+                    edits.extend(net_to_var(&m, at, None));
+                }
+            }
+        }
+        for (file, at, name) in &var_sites {
+            if *file == c.spelling || Path::new(file) == c.path {
+                edits.extend(net_to_var(&m, *at, Some(name)));
+            }
+        }
         // Dummy declarations.
         for (name, end) in body_typedefs(&m) {
             if names.contains(&name) {
@@ -499,6 +791,11 @@ pub fn plan(opts: &Options, items: &[Diagnostic]) -> Option<Shadow> {
         }
         edits.sort_by_key(|e| match e {
             Edit::Replace(s, ..) | Edit::Insert(s, _) => std::cmp::Reverse(*s),
+        });
+        edits.dedup_by(|a, b| match (&*a, &*b) {
+            (Edit::Replace(s1, e1, t1), Edit::Replace(s2, e2, t2)) => (s1, e1, t1) == (s2, e2, t2),
+            (Edit::Insert(s1, t1), Edit::Insert(s2, t2)) => (s1, t1) == (s2, t2),
+            _ => false,
         });
         let mut out = text.clone();
         for e in edits {

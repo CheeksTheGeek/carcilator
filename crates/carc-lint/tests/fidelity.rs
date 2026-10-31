@@ -323,3 +323,16 @@ fn string_plus_is_an_error() {
     let out = lint("str", src, "-Wno-DECLFILENAME");
     assert!(out.contains("%Error: ") && out.contains("Operator ADD is not legal on string"));
 }
+
+/// A sized constant whose value changes (`wire [3:0] foo = 6'h2e`) gets one WIDTHTRUNC, like
+/// Verilator's single "Operator ASSIGNW expects 4 bits" (t_flag_werror_bad1), not two.
+#[test]
+fn value_changing_constant_warns_once() {
+    let out = lint(
+        "once",
+        "module t;\n  wire [3:0] foo = 6'h2e;\nendmodule\n",
+        "-Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNDRIVEN",
+    );
+    let n = codes(&out).iter().filter(|c| *c == "WIDTHTRUNC").count();
+    assert_eq!(n, 1, "{out}");
+}

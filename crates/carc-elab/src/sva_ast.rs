@@ -535,6 +535,11 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
             }
             AK::Unary => {
                 let op = a.op()?;
+                if std::env::var_os("CARC_SVA_DBG").is_some() {
+                    for k in &kids {
+                        eprintln!("unary kid: {}", k.kind_name());
+                    }
+                }
                 let p = Box::new(self.prop(*kids.first()?)?);
                 if op == 0 {
                     return Some(Prop::Not(p));
@@ -567,6 +572,16 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
                     None => None,
                 };
                 Some(Prop::If { cond, then, els })
+            }
+            AK::Clocking if kids.len() == 2 => {
+                // A nested clocking event is the assertion's own clock when it is the first one;
+                // others (multiclocked properties) are not supported.
+                self.fail("multiclocked property");
+                None
+            }
+            AK::DisableIff => {
+                self.fail("nested disable iff");
+                None
             }
             AK::Case => {
                 let syn = self.syntax(n)?;
@@ -643,6 +658,24 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
                 AK::DisableIff if disable.is_none() && kids.len() == 2 => {
                     disable = kids[0].as_expression();
                     node = kids[1];
+                }
+                // A named property/sequence whose body carries the clocking or `disable iff`.
+                AK::Simple if kids.len() == 1 => {
+                    let Some(e) = kids[0].as_expression() else { break };
+                    if e.kind() != sv_lang_kinds::ExpressionKind::AssertionInstance {
+                        break;
+                    }
+                    let Some(body) = e.children().first().copied() else {
+                        break;
+                    };
+                    let wraps = body.as_assertion_expr().is_some_and(|b| {
+                        matches!(b.kind(), AK::Clocking | AK::DisableIff)
+                    });
+                    if !wraps {
+                        break;
+                    }
+                    self.instance_frame(e);
+                    node = body;
                 }
                 _ => break,
             }

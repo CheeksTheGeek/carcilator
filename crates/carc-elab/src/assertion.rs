@@ -19,13 +19,28 @@ use sv_lang_kinds::AssertionExprKind as AK;
 impl<'d> Lower<'_, '_, 'd, '_> {
     /// The leading clocking event of the concurrent assertion `s`, if it has one.
     pub(crate) fn assertion_clock(&mut self, s: Statement<'d>) -> Option<EventExpr> {
-        let root = s.as_sem_node().children().first().copied()?;
-        let a = root.as_assertion_expr()?;
-        if a.kind() != AK::Clocking {
-            return None;
+        let mut node = s.as_sem_node().children().first().copied()?;
+        // The clocking event and `disable iff` may wrap the property in either order.
+        loop {
+            let a = node.as_assertion_expr()?;
+            let kids = a.children();
+            match a.kind() {
+                AK::Clocking => {
+                    let tc = kids.first()?.as_timing_control()?;
+                    return self.event_expr(tc, s.source_range());
+                }
+                AK::DisableIff if kids.len() == 2 => node = kids[1],
+                // A named property whose body carries the clocking event.
+                AK::Simple => {
+                    let e = kids.first()?.as_expression()?;
+                    if e.kind() != sv_lang_kinds::ExpressionKind::AssertionInstance {
+                        return None;
+                    }
+                    node = *e.children().first()?;
+                }
+                _ => return None,
+            }
         }
-        let tc = a.children().first()?.as_timing_control()?;
-        self.event_expr(tc, s.source_range())
     }
 
     pub(crate) fn sampled_bit(&mut self, e: Expression<'d>) -> ValueId {

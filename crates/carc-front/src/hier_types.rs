@@ -133,6 +133,22 @@ fn path_start(m: &[u8], id_start: usize) -> usize {
     }
 }
 
+/// `localparam NAME = <start>` / `parameter NAME = ...` without `type`: a value parameter, where
+/// Verilator reports the missing `type` keyword (t_lparam_assign_iface_typedef_bad) and the
+/// rewrite must not hide it.
+fn is_value_param_init(m: &str, start: usize) -> bool {
+    let head = m[..start].trim_end();
+    let Some(head) = head.strip_suffix('=') else {
+        return false;
+    };
+    let head = head.trim_end();
+    let name_start = head
+        .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '$'))
+        .map_or(0, |i| i + 1);
+    let before = head[..name_start].trim_end();
+    before.ends_with("localparam") || before.ends_with("parameter")
+}
+
 struct Word<'a> {
     text: &'a str,
     end: usize,
@@ -827,6 +843,9 @@ pub fn plan(opts: &Options, items: &[Diagnostic]) -> Option<Shadow> {
             // `T[1:0]` and `T'(x)` cannot follow `type(...)`.
             let after = m[end..].trim_start();
             if after.starts_with('[') || after.starts_with('\'') {
+                continue;
+            }
+            if is_value_param_init(&m, start) {
                 continue;
             }
             let ident = &text[at..end];

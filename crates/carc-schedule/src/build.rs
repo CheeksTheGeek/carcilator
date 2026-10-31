@@ -90,11 +90,13 @@ fn def_facts<'d>(d: &'d Design, da: &DefAnalysis) -> DefFacts<'d> {
             let proc_comb =
                 u.class.is_comb_like() && u.kind.is_some_and(|k| k != ProcKind::ContAssign);
             if proc_comb {
-                let whole = whole_writes(body);
-                hazard[i] = u
-                    .writes
-                    .iter()
-                    .any(|a| !da.slots.as_var(a.slot).is_some_and(|v| whole.contains(&v)));
+                let whole = whole_writes(&d.defs[da.def], &d.types, body);
+                hazard[i] = u.writes.iter().any(|a| {
+                    !da.slots
+                        .as_var(a.slot)
+                        .and_then(|v| whole.get(&v))
+                        .is_some_and(|c| cover_has(c, a.lo, a.hi))
+                });
             }
         }
         if u.class.is_comb_like() {
@@ -207,47 +209,142 @@ fn all_accesses(u: &Unit) -> impl Iterator<Item = &Access> {
         .chain(u.watches.iter().flat_map(|w| w.iff_reads.iter()))
 }
 
-/// Variables written as a whole on every path from the entry to the end of the body.
-fn whole_writes(body: &Body) -> HashSet<VarId> {
+/// Disjoint, sorted bit intervals `[lo, hi)`.
+type Cover = Vec<(u64, u64)>;
+
+fn cover_add(c: &mut Cover, lo: u64, hi: u64) {
+    if lo >= hi {
+        return;
+    }
+    c.push((lo, hi));
+    c.sort_unstable();
+    let mut out: Cover = Vec::with_capacity(c.len());
+    for &(l, h) in c.iter() {
+        match out.last_mut() {
+            Some(last) if l <= last.1 => last.1 = last.1.max(h),
+            _ => out.push((l, h)),
+        }
+    }
+    *c = out;
+}
+
+fn cover_meet(a: &Cover, b: &Cover) -> Cover {
+    let mut out = Cover::new();
+    for &(al, ah) in a {
+        for &(bl, bh) in b {
+            let (l, h) = (al.max(bl), ah.min(bh));
+            if l < h {
+                out.push((l, h));
+            }
+        }
+    }
+    out.sort_unstable();
+    out
+}
+
+fn cover_has(c: &Cover, lo: u64, hi: u64) -> bool {
+    c.iter().any(|&(l, h)| l <= lo && hi <= h)
+}
+
+/// The bits of a variable a blocking write assigns for certain: the whole variable, or a
+/// constant part select / bit select of a packed variable (`x[7:0] = ...`, `x[3] = ...`).
+fn written_bits(
+    def: &Definition,
+    types: &TypeTable,
+    body: &Body,
+    pl: &Place,
+) -> Option<(VarId, u64, u64)> {
+    let konst = |v: ValueId| -> Option<u64> {
+        match &body.values[v].op {
+            Op::Const(Const::Bits(b)) if b.unknown.iter().all(|u| *u == 0) => {
+                (b.value.len() == 1).then(|| b.value[0])
+            }
+            _ => None,
+        }
+    };
+    let width_of = |v: VarId| types.bits_info(def.vars[v].ty).map(|i| u64::from(i.width));
+    match pl {
+        Place::Var(v) => Some((*v, 0, width_of(*v)?)),
+        Place::Index(b, i) => {
+            let Place::Var(v) = &**b else { return None };
+            let w = width_of(*v)?;
+            let at = konst(*i)?;
+            (at < w).then_some((*v, at, at + 1))
+        }
+        Place::Slice(b, i, w, dir) => {
+            let Place::Var(v) = &**b else { return None };
+            let total = width_of(*v)?;
+            let at = konst(*i)?;
+            let w = u64::from(*w);
+            // the offset is the zero-based LSB whatever the written form (`SliceDir`)
+            let _ = dir;
+            (at + w <= total).then_some((*v, at, at + w))
+        }
+        _ => None,
+    }
+}
+
+/// Bits of each variable written (blocking) on every path from the entry to the end of the body.
+fn whole_writes(def: &Definition, types: &TypeTable, body: &Body) -> HashMap<VarId, Cover> {
+    type M = HashMap<VarId, Cover>;
     let n = body.blocks.len();
-    let own: Vec<HashSet<VarId>> = body
+    let own: Vec<M> = body
         .blocks
         .iter()
         .map(|b| {
-            let mut s = HashSet::new();
+            let mut m = M::new();
             for v in &b.ops {
                 if let Op::Write {
-                    place: Place::Var(x),
+                    place,
                     kind: WriteKind::Blocking,
                     ..
                 } = &body.values[*v].op
+                    && let Some((x, lo, hi)) = written_bits(def, types, body, place)
                 {
-                    s.insert(*x);
+                    cover_add(m.entry(x).or_default(), lo, hi);
                 }
             }
-            s
+            m
         })
         .collect();
+    let union = |a: &M, b: &M| -> M {
+        let mut r = a.clone();
+        for (x, c) in b {
+            let e = r.entry(*x).or_default();
+            for &(l, h) in c {
+                cover_add(e, l, h);
+            }
+        }
+        r
+    };
+    let meet = |a: &M, b: &M| -> M {
+        a.iter()
+            .filter_map(|(x, c)| {
+                let m = cover_meet(c, b.get(x)?);
+                (!m.is_empty()).then_some((*x, m))
+            })
+            .collect()
+    };
     // None = "everything" (not yet constrained).
-    let mut out: Vec<Option<HashSet<VarId>>> = vec![None; n];
+    let mut out: Vec<Option<M>> = vec![None; n];
     for _ in 0..(4 * n + 8) {
         let mut changed = false;
         for bi in (0..n).rev() {
             let succs = body.blocks[BlockId::new(bi)].term.successors();
-            let mut meet: Option<HashSet<VarId>> = if succs.is_empty() {
-                Some(HashSet::new())
+            let mut m: Option<M> = if succs.is_empty() {
+                Some(M::new())
             } else {
                 None
             };
             for s in succs {
                 if let Some(so) = &out[s.index()] {
-                    meet = Some(match meet {
+                    m = Some(match m {
                         None => so.clone(),
-                        Some(m) => m.intersection(so).copied().collect(),
+                        Some(m) => meet(&m, so),
                     });
                 }
             }
-            let new = meet.map(|m| m.union(&own[bi]).copied().collect::<HashSet<_>>());
+            let new = m.map(|m| union(&m, &own[bi]));
             if new != out[bi] {
                 out[bi] = new;
                 changed = true;

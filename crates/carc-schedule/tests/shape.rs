@@ -270,6 +270,41 @@ fn latch_on_inputs_is_static_latch_on_comb_is_not() {
     assert!(sh.reasons(l2).contains(&DynReason::LatchGlitch));
 }
 
+/// The T-Head idiom `x = 0; x[7:0] = f(y);` (and `x[3:0]` / `x[7:4]` halves) assigns every bit on
+/// every path: it is combinational logic, not a latch, so reading a comb-written net is fine.
+/// A part select that leaves bits unassigned on some path is still a latch.
+#[test]
+fn part_select_writes_that_cover_the_variable_are_not_latches() {
+    let build = |body: &dyn Fn(usize, usize) -> Vec<St>| {
+        let mut s = Spec::new();
+        let d = s.var("d");
+        let dd = s.net("dd");
+        let q = s.var("q");
+        s.proc_(P::Cont(dd, inc(v(d))));
+        let l = s.proc_(P::Star(body(q, dd)));
+        let sh = Sh::new(&s);
+        (sh.place(l), sh.reasons(l))
+    };
+    // full-width select after a clear
+    let (pl, why) = build(&|q, dd| vec![St::Blk(q, k(0)), St::Slc(q, 0, 8, v(dd))]);
+    assert_eq!(pl, Placement::Comb, "{why:?}");
+    // two halves
+    let (pl, why) = build(&|q, dd| vec![St::Slc(q, 0, 4, v(dd)), St::Slc(q, 4, 4, v(dd))]);
+    assert_eq!(pl, Placement::Comb, "{why:?}");
+    // one half only: the unit drives bits 0..4 and nothing else, on every path
+    let (pl, why) = build(&|q, dd| vec![St::Slc(q, 0, 4, v(dd))]);
+    assert_eq!(pl, Placement::Comb, "{why:?}");
+    // the other half on one branch only: bits 4..8 keep their old value on the other path
+    let (pl, why) = build(&|q, dd| {
+        vec![
+            St::Slc(q, 0, 4, v(dd)),
+            St::If(v(dd), vec![St::Slc(q, 4, 4, v(dd))], vec![]),
+        ]
+    });
+    assert_eq!(pl, Placement::Dynamic);
+    assert!(why.contains(&DynReason::LatchGlitch), "{why:?}");
+}
+
 #[test]
 fn input_dependent_comb_goes_to_ico() {
     let mut s = Spec::new();

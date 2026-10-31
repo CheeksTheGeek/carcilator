@@ -107,6 +107,13 @@ struct Graph<'q, 'd> {
     links: Vec<(u32, u32, Option<ValueId>)>,
     ticks: Vec<(u32, u32, Option<ValueId>)>,
     boxes: Vec<(u32, u32, BoxKind<'q, 'd>)>,
+    /// `from -> to` taken after `d` ticks by threads that are at age `k` at `from` (all of them,
+    /// by construction): `(from, to, d, k)`.
+    rings: Vec<(u32, u32, u32, u32)>,
+    /// Links gated by a constant age mask instead of a boolean: `(from, to, mask)`.
+    vlinks: Vec<(u32, u32, ValueId)>,
+    /// Tick edges gated by a constant age mask.
+    vticks: Vec<(u32, u32, ValueId)>,
     /// Frozen at `n` = 0 until used.
     _p: std::marker::PhantomData<&'d ()>,
 }
@@ -142,6 +149,14 @@ pub(crate) struct Eng<'x, 'a, 'b, 'd, 't> {
     pub failed: bool,
     /// Unbounded sequence: attempts are merged (no age dimension).
     merged: bool,
+    /// Width of the vectors of the matcher being built.
+    cur_w: u32,
+    /// Age at which the fragment about to be built is entered, when it is the same for every
+    /// thread (a fixed-latency prefix); consumed by `build`.
+    entry_age: Option<u32>,
+    entry_age_next: Option<u32>,
+    /// The age of every thread at the exit of the fragment `build` just returned, if fixed.
+    exit_age: Option<u32>,
 }
 
 impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
@@ -155,6 +170,10 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
             ctr: 0,
             failed: false,
             merged: false,
+            cur_w: 1,
+            entry_age: None,
+            entry_age_next: None,
+            exit_age: None,
         }
     }
 
@@ -210,6 +229,26 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
         match it.next() {
             None => self.zero(w),
             Some(f) => it.fold(f, |a, b| self.or(a, b)),
+        }
+    }
+
+    /// The `w`-wide vector with bits `lo..=hi` set (`hi == None`: to the top).
+    fn age_mask(&mut self, w: u32, lo: u32, hi: Bound) -> ValueId {
+        let ones = {
+            let z = self.zero(w);
+            self.lw.b.un(UnOp::Not, z)
+        };
+        let lo_s = self.lw.b.uint(32, u64::from(lo));
+        let hi_part = self.lw.b.bin(BinOp::Shl, ones, lo_s);
+        match hi {
+            None => hi_part,
+            Some(h) if h + 1 >= w => hi_part,
+            Some(h) => {
+                let hs = self.lw.b.uint(32, u64::from(h + 1));
+                let above = self.lw.b.bin(BinOp::Shl, ones, hs);
+                let below = self.lw.b.un(UnOp::Not, above);
+                self.and(hi_part, below)
+            }
         }
     }
 
@@ -323,12 +362,24 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
     }
 
     /// The fragment for the non-empty matches of `s`; `None` when `s` has none.
+    /// Fixed-age fast paths apply to bounded sequences with a known entry age.
+    fn fixed(&self, age: Option<u32>) -> Option<u32> {
+        if self.merged || self.cur_w == 1 {
+            None
+        } else {
+            age
+        }
+    }
+
     fn build<'q>(&mut self, g: &mut Graph<'q, 'd>, s: &'q Seq<'d>) -> Option<Frag> {
+        let ea = self.entry_age.take();
+        self.exit_age = None;
         match s {
             Seq::Bool(e) => {
                 let c = self.lw.sampled_bit(*e);
                 let (en, ex) = (g.node(), g.node());
                 g.link(en, ex, Some(c));
+                self.exit_age = ea;
                 Some(Frag { entry: en, exit: ex })
             }
             Seq::Cat {
@@ -338,20 +389,56 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 rhs,
             } => {
                 let mut parts = Vec::new();
+                let mut main_age = None;
+                let alts = lhs.as_ref().is_some_and(|l| can_empty(l)) || can_empty(rhs);
                 match lhs {
                     None => {
-                        if let Some(r) = self.build(g, rhs) {
-                            parts.push(self.leading(g, *min, *max, r));
+                        let ring = self.fixed(ea).filter(|_| *max == Some(*min) && *min >= 2);
+                        self.entry_age = ring.map(|a| a + *min);
+                        let r = self.build(g, rhs);
+                        let ra = self.exit_age;
+                        if let Some(r) = r {
+                            match ring {
+                                Some(k) => {
+                                    let start = g.node();
+                                    g.rings.push((start, r.entry, *min, k));
+                                    parts.push(Frag {
+                                        entry: start,
+                                        exit: r.exit,
+                                    });
+                                    self.exit_age = ra;
+                        main_age = ra;
+                                }
+                                None => parts.push(self.leading(g, *min, *max, r)),
+                            }
                         }
                     }
                     Some(l) => {
-                        if let (Some(lf), Some(rf)) = (self.build(g, l), self.build(g, rhs)) {
-                            self.chain(g, lf.exit, *min, *max, rf.entry);
+                        self.entry_age = ea;
+                        let lf = self.build(g, l);
+                        let la = self.exit_age;
+                        let ring = self
+                            .fixed(la)
+                            .filter(|_| *max == Some(*min) && *min >= 2);
+                        self.entry_age = ring.map(|a| a + *min).or_else(|| {
+                            // Delays of one tick, or none, keep the age fixed too.
+                            self.fixed(la)
+                                .filter(|_| *max == Some(*min))
+                                .map(|a| a + *min)
+                        });
+                        let rf = self.build(g, rhs);
+                        let ra = self.exit_age;
+                        if let (Some(lf), Some(rf)) = (lf, rf) {
+                            match ring {
+                                Some(k) => g.rings.push((lf.exit, rf.entry, *min, k)),
+                                None => self.chain(g, lf.exit, *min, *max, rf.entry),
+                            }
                             parts.push(Frag {
                                 entry: lf.entry,
                                 exit: rf.exit,
                             });
                         }
+                        self.exit_age = ra;
                         // IEEE 1800-2023 16.9.2: `empty ##n s` is `##(n-1) s`, `s ##n empty` is
                         // `s ##(n-1) 1`, and `empty ##0 s` is `s`.
                         if can_empty(l) {
@@ -390,7 +477,10 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                         }
                     }
                 }
-                self.alt(g, parts)
+                let keep = if parts.len() == 1 && !alts { main_age } else { None };
+                let r = self.alt(g, parts);
+                self.exit_age = keep;
+                r
             }
             Seq::Rep {
                 s: inner,
@@ -404,6 +494,29 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                         && *h == 0
                     {
                         return None;
+                    }
+                    if let (Some(k), Seq::Bool(e)) = (self.fixed(ea), &**inner)
+                        && max.is_none_or(|h| h >= lo)
+                    {
+                        // A run of a boolean entered at a fixed age is one loop node: the age of
+                        // a thread there is the number of ticks it has been looping.
+                        let b = self.lw.sampled_bit(*e);
+                        let (en, c, d, exit) = (g.node(), g.node(), g.node(), g.node());
+                        g.link(en, c, Some(b));
+                        g.link(d, c, Some(b));
+                        let w = self.cur_w;
+                        let out = self.age_mask(w, k + lo - 1, max.map(|h| k + h - 1));
+                        g.vlinks.push((c, exit, out));
+                        match max {
+                            Some(h) => {
+                                // Threads past the last count may not continue.
+                                let cont = self.age_mask(w, 0, Some((k + h).saturating_sub(2)));
+                                g.vticks.push((c, d, cont));
+                            }
+                            None => g.tick(c, d, None),
+                        }
+                        self.exit_age = (*max == Some(lo)).then_some(k + lo - 1);
+                        return Some(Frag { entry: en, exit });
                     }
                     if max.is_some_and(|h| h < lo) {
                         return None;
@@ -521,6 +634,8 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
         kill: bool,
     ) -> Option<MOut> {
         self.merged = latency(s).is_none();
+        self.cur_w = w;
+        self.entry_age_next = Some(0);
         self.matcher(s, w, seed, kill, None)
     }
 
@@ -533,6 +648,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
         guard: Option<ValueId>,
     ) -> Option<MOut> {
         let mut g = Graph::default();
+        self.entry_age = self.entry_age_next.take();
         let f = self.build(&mut g, s);
         let Some(f) = f else {
             // No non-empty match: nothing ever matches.
@@ -559,16 +675,41 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
         let gmask = guard.map(|c| self.mask(c, w));
         // Registered state of nodes that have an incoming tick edge.
         let mut reg: Vec<Option<(VarId, ValueId)>> = vec![None; n];
-        for &(_, to, _) in &g.ticks {
+        let tick_targets: Vec<u32> = g
+            .ticks
+            .iter()
+            .map(|t| t.1)
+            .chain(g.vticks.iter().map(|t| t.1))
+            .collect();
+        for to in tick_targets {
             if reg[to as usize].is_none() {
                 let tag = format!("n{to}_");
                 reg[to as usize] = Some(self.state_var(&tag, w));
             }
         }
+        // Rings: threads that entered `d` ticks ago and are at a fixed age leave now.
+        let mut ring_state: Vec<(VarId, ValueId)> = Vec::new();
+        let mut ring_out: Vec<(u32, ValueId)> = Vec::new();
+        for &(_, to, d, k) in &g.rings {
+            let (var, rd) = self.state_var("ring", d);
+            let top = self.lw.b.uint(32, u64::from(d - 1));
+            let bit = self.lw.b.extract(rd, top, 1);
+            let m = self.mask(bit, w);
+            let one = self.lw.b.uint(w, 1);
+            let at = self.lw.b.uint(32, u64::from(k + d));
+            let onehot = self.lw.b.bin(BinOp::Shl, one, at);
+            let out = self.and(m, onehot);
+            ring_state.push((var, rd));
+            ring_out.push((to, out));
+        }
         // Link order (Kahn) with the box dependency entry -> exit.
         let mut indeg = vec![0u32; n];
         let mut succ: Vec<Vec<u32>> = vec![Vec::new(); n];
         for &(a, b, _) in &g.links {
+            indeg[b as usize] += 1;
+            succ[a as usize].push(b);
+        }
+        for &(a, b, _) in &g.vlinks {
             indeg[b as usize] += 1;
             succ[a as usize].push(b);
         }
@@ -612,6 +753,18 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
             }
             if v == f.entry {
                 terms.push(seed);
+            }
+            for &(rt, ro) in &ring_out {
+                if rt == v {
+                    terms.push(ro);
+                }
+            }
+            for &(a, b, mk) in &g.vlinks {
+                if b == v
+                    && let Some(au) = act[a as usize]
+                {
+                    terms.push(self.and(au, mk));
+                }
             }
             for &(u, c) in &inl[v as usize] {
                 let Some(au) = act[u as usize] else { continue };
@@ -662,6 +815,31 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 }
                 None => au,
             });
+        }
+        for &(a, b, mk) in &g.vticks {
+            let Some(au) = act[a as usize] else { continue };
+            tin[b as usize].push(self.and(au, mk));
+        }
+        // Ring inputs: the bit of age `k` entering this tick.
+        for (i, &(from, _, d, k)) in g.rings.iter().enumerate() {
+            let Some(af) = act[from as usize] else { continue };
+            let at = self.lw.b.uint(32, u64::from(k));
+            let bit = self.lw.b.extract(af, at, 1);
+            let (var, rd) = ring_state[i];
+            let one = self.lw.b.uint(32, 1);
+            let sh = self.lw.b.bin(BinOp::Shl, rd, one);
+            let nb = if d == 1 { bit } else { self.lw.b.zext(bit, d) };
+            let nxt = self.or(sh, nb);
+            self.writes.push((var, nxt));
+            // Threads in flight count as alive; their age is `k + position`.
+            let kk = self.lw.b.uint(32, u64::from(k));
+            let k1 = self.lw.b.uint(32, u64::from(k + 1));
+            let wide_old = if d == w { rd } else { self.lw.b.zext(rd, w) };
+            let wide_new = if d == w { nxt } else { self.lw.b.zext(nxt, w) };
+            let al = self.lw.b.bin(BinOp::Shl, wide_old, k1);
+            let ct = self.lw.b.bin(BinOp::Shl, wide_new, kk);
+            extra_alive.push(al);
+            extra_cont.push(ct);
         }
         let keep = if kill && !self.merged {
             let ma = self.age(m, w);
@@ -772,6 +950,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
     /// The matches of `1[*0:$] ##1 l ##1 1[*0:$]` for attempts seeded by `seed`.
     fn within(&mut self, l: &Seq<'d>, _r: &Seq<'d>, w: u32, seed: ValueId) -> Option<MOut> {
         let mut g = Graph::default();
+        self.entry_age = None;
         let lf = self.build(&mut g, l)?;
         let (e, x) = (g.node(), g.node());
         let p = g.node();

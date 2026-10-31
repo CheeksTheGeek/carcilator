@@ -179,3 +179,18 @@ typed fast emitter takes the processes it can.
   runs at quiescence of the active region, after the dynamic one.
 * A glitch of a static combinational output is not visible to a dynamic waiter (it sees the settled value).
 * A thread that writes a static input and reads a static combinational output of it without suspending in between sees the old output, as in the interpreter (the comb logic settles before the *next* thread runs).
+
+## 8. Numbers (hello, CPUS 0-15, one build at a time; output identical to Verilator's expected stdout)
+
+| design | before (integ-d, all event kernel) | after | static / dynamic units | threads | activations |
+|---|---|---|---|---|---|
+| XuanTie-E902:default | 91 to 138 s (22.0 M activations, 21.2 M notifies) | **5.2 s** (17x to 26x) | 7567 / 7246 of 14818 | 7251 | 1.11 M, 1.33 M notifies, 34 k static evaluations |
+| VeeR-EL2:default | 189 s | **15.4 s** (12.3x) | 15450 / 3339 of 18793 | 3343 | 1.40 M, 0.64 M notifies, 8.9 k static evaluations |
+
+Build: E902 145 s (3.6 GB), EL2 780 to 1100 s (7.6 GB; one 15 k-unit static crate). What still keeps units dynamic:
+E902, values wider than 128 bits (`data_in_2d`, `id_vec`, `kid_*_vec`: about 570 units cannot be emitted and the
+closure through those opaque variables takes about 6.7 k more); EL2, 256-bit memory rows and four-state `ic_tag`
+values (about 2.8 k units). Wide values in `fast.rs` are the next step; the units in question are slice assigns
+and concatenations. Three bugs this boundary exposed and fixed: `ub()` took the value plane of a stored Z bit
+(a native field is two-state), the chunked settle-loop functions lacked the kernel argument, and a multi-driver
+net in a native field lost its resolution.

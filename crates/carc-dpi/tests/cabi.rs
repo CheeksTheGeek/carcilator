@@ -41,10 +41,13 @@ impl DpiExports for NoExports {
 }
 
 fn build() -> Option<CHost> {
-    let dir = std::env::var("CARGO_TARGET_TMPDIR").unwrap_or_else(|_| "/tmp".into());
+    // One file pair per call: the tests run in parallel and must not overwrite each other's library.
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = env!("CARGO_TARGET_TMPDIR");
     let (c, so) = (
-        format!("{dir}/carc_dpi_t.c"),
-        format!("{dir}/carc_dpi_t.so"),
+        format!("{dir}/carc_dpi_t{n}.c"),
+        format!("{dir}/carc_dpi_t{n}.so"),
     );
     std::fs::write(&c, SRC).unwrap();
     match Command::new("cc")

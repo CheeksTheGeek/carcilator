@@ -113,7 +113,40 @@ pub fn filter(cx: &mut Ctx<'_>, items: Vec<Diagnostic>) -> Vec<Diagnostic> {
                 continue;
             }
         }
-        keep.push(d);
+        keep.push(reworded(d));
     }
     keep
+}
+
+/// Verilator's wording (V3Undriven.cpp:319-336), which `-match` waivers and the golden logs
+/// compare against: a signal that is written but never read is "not used", one neither written
+/// nor read is "not driven, nor used", one read but never written is "not driven". A
+/// declaration initializer counts as a write, and so does an input port.
+fn reworded(mut d: Diagnostic) -> Diagnostic {
+    let Some(name) = quoted(&d.message).map(str::to_string) else {
+        return d;
+    };
+    let initialised = || {
+        d.source.as_deref().is_some_and(|src| {
+            let rest = &src[d.byte_offset.min(src.len())..];
+            let end = rest.find([';', ',', ')']).unwrap_or(rest.len());
+            rest[..end].contains('=')
+        })
+    };
+    let text = if d.code == diag::UndrivenNet
+        || d.code == diag::UndrivenPort
+        || d.code == diag::UnassignedVariable
+    {
+        format!("Signal is not driven: '{name}'")
+    } else if d.code == diag::UnusedNet || d.code == diag::UnusedVariable {
+        if initialised() {
+            format!("Signal is not used: '{name}'")
+        } else {
+            format!("Signal is not driven, nor used: '{name}'")
+        }
+    } else {
+        format!("Signal is not used: '{name}'")
+    };
+    d.message = text;
+    d
 }

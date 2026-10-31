@@ -53,12 +53,20 @@ impl DiagRouter {
             let Some(routed) = Self::classify(d, policy) else {
                 continue;
             };
-            if let (Some(code), Severity::Warning, Some(src)) =
-                (routed.code, routed.severity, &d.source)
-            {
-                let p = pragmas
-                    .entry(d.file.clone())
-                    .or_insert_with(|| LintPragmas::scan(src));
+            if let (Some(code), Severity::Warning) = (routed.code, routed.severity) {
+                // A diagnostic inside a macro expansion carries no buffer text; the pragma
+                // comments are still in the file it points at.
+                let p = pragmas.entry(d.file.clone()).or_insert_with(|| {
+                    match d
+                        .source
+                        .as_deref()
+                        .map(str::to_string)
+                        .or_else(|| std::fs::read_to_string(&d.file).ok())
+                    {
+                        Some(src) => LintPragmas::scan(&src),
+                        None => LintPragmas::default(),
+                    }
+                });
                 if p.suppressed(d.line, code) {
                     continue;
                 }

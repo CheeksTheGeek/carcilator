@@ -395,12 +395,15 @@ pub fn compile_with_filter(
     if std::env::var_os("CARC_SLANG_DUMP").is_some() {
         for d in &items {
             eprintln!(
-                "SLANG {:?} {} {}:{} {}",
+                "SLANG {:?} {} {}:{} {} [off={} len={} src={}]",
                 d.severity,
                 d.code.name(),
                 d.file,
                 d.line,
-                d.message
+                d.message,
+                d.byte_offset,
+                d.byte_len,
+                d.source.is_some()
             );
         }
     }

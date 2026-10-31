@@ -321,10 +321,13 @@ enum Edit {
 /// `None` when nothing can be rewritten.
 pub fn plan(opts: &Options, items: &[Diagnostic]) -> Option<Shadow> {
     // Sites by file spelling: byte offsets of the final identifier.
-    let mut sites: BTreeMap<String, (Vec<usize>, std::sync::Arc<str>)> = BTreeMap::new();
+    let mut sites: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     let mut names: BTreeSet<String> = BTreeSet::new();
+    // Sites inside a macro argument have no buffer: file, line and identifier length only.
+    let mut macro_sites: BTreeSet<(String, usize, usize)> = BTreeSet::new();
     for d in items.iter().filter(|d| d.code == diag::TypeHierarchical) {
         let Some(src) = d.source.clone() else {
+            macro_sites.insert((d.file.clone(), d.line, d.byte_len));
             continue;
         };
         let b = src.as_bytes();
@@ -334,10 +337,9 @@ pub fn plan(opts: &Options, items: &[Diagnostic]) -> Option<Shadow> {
         }
         let end = at + b[at..].iter().take_while(|&&c| is_ident_byte(c)).count();
         names.insert(src[at..end].to_string());
-        let e = sites.entry(d.file.clone()).or_insert((Vec::new(), src));
-        e.0.push(at);
+        sites.entry(d.file.clone()).or_default().push(at);
     }
-    if names.is_empty() {
+    if names.is_empty() && macro_sites.is_empty() {
         return None;
     }
 
@@ -364,7 +366,7 @@ pub fn plan(opts: &Options, items: &[Diagnostic]) -> Option<Shadow> {
             );
         }
     }
-    for file in sites.keys() {
+    for file in sites.keys().chain(macro_sites.iter().map(|(f, ..)| f)) {
         let p = PathBuf::from(file);
         if p.is_file() && !cands.iter().any(|c| c.path == p) {
             push(
@@ -405,13 +407,44 @@ pub fn plan(opts: &Options, items: &[Diagnostic]) -> Option<Shadow> {
         k += 1;
     }
 
-    let dir = std::env::temp_dir().join(format!(
-        "carc-hier-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |t| t.as_nanos())
-    ));
+    if !macro_sites.is_empty() {
+        let mut typedefs: BTreeSet<String> = BTreeSet::new();
+        let mut masked: BTreeMap<&Path, String> = BTreeMap::new();
+        for c in &cands {
+            if let Ok(t) = std::fs::read_to_string(&c.path) {
+                let m = mask_comments(&t);
+                typedefs.extend(body_typedefs(&m).into_iter().map(|(n, _)| n));
+                masked.insert(&c.path, m);
+            }
+        }
+        for (file, line, len) in &macro_sites {
+            let Some(m) = masked.get(Path::new(file)) else {
+                continue;
+            };
+            let Some(line_start) = m
+                .match_indices('\n')
+                .map(|(i, _)| i + 1)
+                .chain(std::iter::once(0))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .nth(line.saturating_sub(1))
+            else {
+                continue;
+            };
+            let line_end = m[line_start..].find('\n').map_or(m.len(), |i| line_start + i);
+            let b = m.as_bytes();
+            for (i, _) in m[line_start..line_end].match_indices('.') {
+                let at = line_start + i + 1;
+                let end = at + b[at..].iter().take_while(|&&c| is_ident_byte(c)).count();
+                if end - at == *len && typedefs.contains(&m[at..end]) {
+                    names.insert(m[at..end].to_string());
+                    sites.entry(file.clone()).or_default().push(at);
+                }
+            }
+        }
+    }
+
+    let dir = make_private_dir()?;
     let mut shadow = Shadow {
         dir: dir.clone(),
         files: BTreeMap::new(),
@@ -425,7 +458,7 @@ pub fn plan(opts: &Options, items: &[Diagnostic]) -> Option<Shadow> {
         let mut edits: Vec<Edit> = Vec::new();
         // Sites.
         let mut offs: Vec<usize> = Vec::new();
-        for (file, (v, _)) in &sites {
+        for (file, v) in &sites {
             if *file == c.spelling || Path::new(file) == c.path {
                 offs.extend(v);
             }
@@ -480,16 +513,18 @@ pub fn plan(opts: &Options, items: &[Diagnostic]) -> Option<Shadow> {
             targets.push(dir.join(format!("f{n}")).join(file_name_of(&c.spelling)));
         }
         if let Some(inc) = &c.include {
-            targets.push(dir.join(inc));
+            // Absolute and `..` include names cannot be shadowed (and must never be written).
+            if let Some(rel) = safe_relative(inc) {
+                targets.push(dir.join(rel));
+            }
         }
         if targets.is_empty() {
             continue;
         }
         for t in &targets {
-            if let Some(parent) = t.parent() {
-                std::fs::create_dir_all(parent).ok()?;
+            if write_new(t, &body).is_none() && !t.exists() {
+                return None;
             }
-            std::fs::write(t, &body).ok()?;
         }
         if let (Some(arg), Some(t)) = (&c.arg, targets.first()) {
             shadow.files.insert(arg.clone(), t.clone());
@@ -497,6 +532,52 @@ pub fn plan(opts: &Options, items: &[Diagnostic]) -> Option<Shadow> {
         wrote += 1;
     }
     (wrote > 0).then_some(shadow)
+}
+
+/// A fresh, private (0700) directory under the temp dir; fails rather than reuse one.
+fn make_private_dir() -> Option<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |t| t.as_nanos());
+    for attempt in 0..16u32 {
+        let dir = std::env::temp_dir().join(format!(
+            "carc-hier-{}-{nanos}-{attempt}",
+            std::process::id()
+        ));
+        if std::fs::DirBuilder::new().mode(0o700).create(&dir).is_ok() {
+            return Some(dir);
+        }
+    }
+    None
+}
+
+/// `name` as a relative path made only of normal components; `None` for absolute names, `..`,
+/// or anything else that could leave the directory it is joined to.
+pub(crate) fn safe_relative(name: &str) -> Option<PathBuf> {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for c in Path::new(name).components() {
+        match c {
+            Component::Normal(p) => out.push(p),
+            Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    (!out.as_os_str().is_empty()).then_some(out)
+}
+
+/// Create `path` (and its parents inside the private directory) and write `body`; never
+/// overwrites or follows an existing file.
+fn write_new(path: &Path, body: &str) -> Option<()> {
+    use std::io::Write;
+    std::fs::create_dir_all(path.parent()?).ok()?;
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .ok()?;
+    f.write_all(body.as_bytes()).ok()
 }
 
 fn file_name_of(spelling: &str) -> String {
@@ -520,6 +601,26 @@ mod tests {
         let s = "localparam type t = req_t;";
         let at = s.find("req_t").unwrap();
         assert_eq!(path_start(s.as_bytes(), at), at);
+    }
+
+    #[test]
+    fn safe_relative_rejects_escapes() {
+        assert!(safe_relative("/abs/x.vh").is_none());
+        assert!(safe_relative("../x.vh").is_none());
+        assert!(safe_relative("a/../../x.vh").is_none());
+        assert_eq!(safe_relative("./a/x.vh"), Some(PathBuf::from("a/x.vh")));
+    }
+
+    #[test]
+    fn write_new_never_overwrites() {
+        let dir = make_private_dir().unwrap();
+        let victim = dir.join("victim.vh");
+        std::fs::write(&victim, "ORIGINAL").unwrap();
+        assert!(write_new(&victim, "REWRITTEN").is_none());
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "ORIGINAL");
+        // An absolute include name cannot be turned into a shadow path at all.
+        assert!(safe_relative(victim.to_str().unwrap()).is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

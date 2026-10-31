@@ -449,3 +449,35 @@ before initials and before clocked logic samples them (`noalias_ports`, `concat_
 See `docs/vpi.md`. Departures: tests with `--exe` and their own C++ `main()` are rejected
 (`only --binary and --lint-only`); variables are registered for single-instance kernel-path designs only; no
 force/release, struct members, native VCD tracing or `--protect-ids` name hashing.
+
+## Concurrent assertions (SVA, `carc-elab` `sva*.rs`, `assertion.rs`)
+
+Design: a sequence is an NFA whose live threads are kept as one bit vector per node, indexed by
+the age of the attempt that owns the thread (`crates/carc-elab/src/sva.rs` module doc). Bounded
+sequences (length `L`) use `L + 1` bit vectors and are exact per attempt; unbounded ones
+(`[*]`, `##[1:$]`, `[->n]`, `until`, unranged `always`) merge attempts and can only report a failure
+when a required step fails. Fixed delays (`##N`) and runs of a boolean entered at a fixed age
+are a ring of `N` bits and one loop node, so `##1024` and `a[*1025]` cost O(1) vector operations.
+
+* **Ranges and repetition counts are read from syntax.** slang's `AssertionExpr` folds `##[m:n]`
+  and `[*m:n]`/`[->n]`/`[=n]` into data the Rust bindings do not expose; `sva_ast.rs` re-reads them
+  from the syntax tree and evaluates integer literals, parameters of the instance, actual
+  arguments of the enclosing named sequence/property, and `+ - * / %` over them. A bound outside
+  that set is reported as unsupported. Requested binding: `SequenceRange` for delays and
+  repetitions.
+* **An attempt over a range is rejected when its last endpoint has passed** (not when its last
+  thread dies), as Verilator's delay ring does (`t_property_range_ring`).
+* **`disable iff` reads current values** (IEEE 1800-2023 16.12), not the preponed samples; the
+  clock-gating `iff` of an event (`@(posedge clk iff en)`) reads the sample.
+* **`cover sequence` counts every match of every attempt**; other directives run one pass
+  action per passing attempt and, for an implication, one fail action per tick (Verilator).
+* Composite operators (`and`, `intersect`, `within`, `throughout`, `first_match`) run their
+  operands as sub-matchers seeded by the age vector reaching the operator. This is exact for a
+  prefix of fixed length and merges attempts of one age behind a variable-length prefix.
+* Not done: local variables in sequences/properties, sequence events (`@(seq)`,
+  `.triggered`/`.matched`), `$global_clock`/`*_gclk`, strong/weak end-of-simulation liveness
+  checks (`s_eventually`, `s_always` fail only when a required step fails), property-level `and`/`or`
+  between attempts of different ages (merged), `expect`, multi-clocked properties. Tests that encode
+  Verilator's own counts for ambiguous multi-match cases (`t_assert_nonconsec_rep`,
+  `t_sequence_within`, `t_property_abort_implication`, ...) differ from the LRM counts computed
+  by the in-tree behavioural models.

@@ -292,7 +292,7 @@ fn constant_false_loop_condition_is_unusedloop() {
         codes(&lint(
             "loop",
             &src,
-            "-Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNDRIVEN",
+            "-Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNDRIVEN",
         ))
     };
     assert_eq!(l("while (0) x = 1;"), ["UNUSEDLOOP"]);
@@ -309,7 +309,7 @@ fn procedural_write_to_initialised_variable_is_procassinit() {
         codes(&lint(
             "pai",
             &src,
-            "-Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNDRIVEN",
+            "-Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNDRIVEN",
         ))
     };
     assert_eq!(p("always @(posedge clk) x <= 0;"), ["PROCASSINIT"]);

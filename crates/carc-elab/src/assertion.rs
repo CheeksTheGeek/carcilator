@@ -60,6 +60,60 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         self.b.switch_to(j);
     }
 
+    /// The pass action, once per attempt that passes at this tick.
+    fn pass_each(
+        &mut self,
+        vec: Option<(ValueId, u32)>,
+        matched: ValueId,
+        pass_on: ValueId,
+        p: Statement<'d>,
+    ) {
+        match vec {
+            Some((v, w)) if w > 1 => {
+                let m = self.b.replicate(pass_on, w);
+                let v = self.b.bin(BinOp::And, v, m);
+                self.per_set_bit(v, w, &mut |lw| lw.stmt(p));
+            }
+            _ => {
+                let _ = pass_on;
+                self.when(matched, |lw| lw.stmt(p));
+            }
+        }
+    }
+
+    /// Run `f` once for every set bit of the `w`-bit vector `v` (a loop for wide vectors).
+    pub(crate) fn per_set_bit(&mut self, v: ValueId, w: u32, f: &mut dyn FnMut(&mut Self)) {
+        if w <= 4 {
+            for k in 0..w {
+                let lsb = self.b.uint(32, u64::from(k));
+                let bit = self.b.extract(v, lsb, 1);
+                self.when(bit, |lw| f(lw));
+            }
+            return;
+        }
+        let i32t: TypeId = self.b.types().bits(32, false, false);
+        let i = self.b.local("__Vsva_i", i32t);
+        let zero = self.b.uint(32, 0);
+        self.b.write(Place::Local(i), zero, WriteKind::Blocking);
+        let (head, body, exit) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
+        self.b.jump(head);
+        self.b.switch_to(head);
+        let iv = self.b.read(Place::Local(i), i32t);
+        let lim = self.b.uint(32, u64::from(w));
+        let more = self.b.bin(BinOp::Lt, iv, lim);
+        self.b.branch(more, body, exit);
+        self.b.switch_to(body);
+        let iv = self.b.read(Place::Local(i), i32t);
+        let bit = self.b.extract(v, iv, 1);
+        self.when(bit, |lw| f(lw));
+        let iv = self.b.read(Place::Local(i), i32t);
+        let one = self.b.uint(32, 1);
+        let nx = self.b.bin(BinOp::Add, iv, one);
+        self.b.write(Place::Local(i), nx, WriteKind::Blocking);
+        self.b.jump(head);
+        self.b.switch_to(exit);
+    }
+
     /// Lower one concurrent assertion at a clock tick (the enclosing process is `always @(clock)`).
     pub(crate) fn concurrent_assert(&mut self, s: Statement<'d>) {
         use carc_ir::Severity;
@@ -146,6 +200,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         self.b.switch_to(on);
         let (outcome, state) = {
             let mut eng = Eng::new(self, sp, n);
+            eng.all_matches = kind == Some(sv_lang::AssertionKind::CoverSequence);
             let o = eng.prop_out(&root.prop, start_on);
             if o.is_some() && !eng.failed {
                 eng.flush();
@@ -178,6 +233,8 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             .copied()
             .reduce(|a, b| self.b.bin(BinOp::LogOr, a, b));
         let matched = out.matched;
+        let matched_vec = out.matched_vec;
+        let fail_vec = out.fail_vec;
         let vacuous = out.vacuous;
         let bads = out.bads;
         let _ = bt;
@@ -194,7 +251,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         if is_cover {
             // Cover directives run the pass statement per match; failures are not reported.
             if let Some(p) = pass {
-                self.when(matched, |lw| lw.stmt(p));
+                self.pass_each(matched_vec, matched, pass_on, p);
             }
             self.b.jump(done);
             self.b.switch_to(done);
@@ -210,7 +267,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         self.b.switch_to(rj);
         if !implication && let Some(p) = pass {
             // The fail handler is prefixed with the pass action when both happen at once.
-            self.when(matched, |lw| lw.stmt(p));
+            self.pass_each(matched_vec, matched, pass_on, p);
         }
         let fail_action = |lw: &mut Self| match (pass, fail) {
             (_, Some(f)) => lw.stmt(f),
@@ -223,7 +280,12 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             self.when(fail_on, |lw| fail_action(lw));
         } else {
             // One fail action per failed attempt (IEEE 1800-2023 16.12).
-            for &bad in &bads {
+            if let Some((fv, fw)) = fail_vec {
+                let m = self.b.replicate(fail_on, fw);
+                let fv = self.b.bin(BinOp::And, fv, m);
+                self.per_set_bit(fv, fw, &mut |lw| fail_action(lw));
+            }
+            for &bad in bads.iter().take(if fail_vec.is_some() { 0 } else { bads.len() }) {
                 let b = self.b.bin(BinOp::LogAnd, bad, fail_on);
                 self.when(b, |lw| fail_action(lw));
             }
@@ -235,10 +297,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 (true, Some(v)) => {
                     let v = self.b.bin(BinOp::LogAnd, v, vac_on);
                     self.when(v, |lw| lw.stmt(p));
-                    self.when(matched, |lw| lw.stmt(p));
+                    self.pass_each(matched_vec, matched, pass_on, p);
                 }
                 (true, None) => self.when(pass_on, |lw| lw.stmt(p)),
-                (false, _) => self.when(matched, |lw| lw.stmt(p)),
+                (false, _) => self.pass_each(matched_vec, matched, pass_on, p),
             }
         }
         self.b.jump(done);

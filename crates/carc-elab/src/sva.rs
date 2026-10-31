@@ -147,6 +147,8 @@ pub(crate) struct Eng<'x, 'a, 'b, 'd, 't> {
     pub writes: Vec<(VarId, ValueId)>,
     ctr: usize,
     pub failed: bool,
+    /// `cover sequence`: every match counts, so a match does not end the attempt.
+    pub all_matches: bool,
     /// Unbounded sequence: attempts are merged (no age dimension).
     merged: bool,
     /// Width of the vectors of the matcher being built.
@@ -169,6 +171,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
             writes: Vec::new(),
             ctr: 0,
             failed: false,
+            all_matches: false,
             merged: false,
             cur_w: 1,
             entry_age: None,

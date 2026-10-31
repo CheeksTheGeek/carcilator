@@ -19,6 +19,10 @@ pub(crate) struct Outcome {
     pub vacuous: Option<ValueId>,
     /// The property is an implication (Verilator reports its failures once per tick).
     pub implication: bool,
+    /// Bit `k`: the attempt `k` ticks old passes now (one pass action per attempt).
+    pub matched_vec: Option<(ValueId, u32)>,
+    /// Bit `k`: the attempt `k` ticks old fails now, when there are too many to unroll.
+    pub fail_vec: Option<(ValueId, u32)>,
 }
 
 /// Does the sequence contain a delay or repetition range (a variable-length element)?
@@ -72,8 +76,10 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     return None;
                 };
                 let seed = self.lift(start, w);
-                let o = self.matcher_top(s, w, seed, true)?;
+                let kill = !self.all_matches;
+                let o = self.matcher_top(s, w, seed, kill)?;
                 let matched = self.any(o.m);
+                let mut fail_vec = None;
                 let bads = if w == 1 && latency(s).is_none() {
                     Vec::new()
                 } else if w > 1 && has_range(s) {
@@ -91,12 +97,18 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     let one32 = self.lw.b.uint(32, 1);
                     let nxt = self.lw.b.bin(BinOp::Shl, unmatched, one32);
                     self.writes.push((pv, nxt));
+                    if w > 32 {
+                        fail_vec = Some((fail, w));
+                    }
                     self.age_bits(fail, w)
                 } else {
                     let nm = self.lw.b.un(UnOp::Not, o.m);
                     let nc = self.lw.b.un(UnOp::Not, o.cont);
                     let t = self.lw.b.bin(BinOp::And, o.alive, nm);
                     let fail = self.lw.b.bin(BinOp::And, t, nc);
+                    if w > 32 {
+                        fail_vec = Some((fail, w));
+                    }
                     self.age_bits(fail, w)
                 };
                 Some(Outcome {
@@ -104,6 +116,8 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     bads,
                     vacuous: None,
                     implication: false,
+                    matched_vec: (w > 1).then_some((o.m, w)),
+                    fail_vec,
                 })
             }
             Prop::Impl {
@@ -133,6 +147,8 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     bads: inner.bads,
                     vacuous,
                     implication: true,
+                    matched_vec: inner.matched_vec,
+                    fail_vec: inner.fail_vec,
                 })
             }
             Prop::Not(q) => {
@@ -155,6 +171,8 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     bads: vec![inner.matched],
                     vacuous: None,
                     implication: false,
+                    matched_vec: None,
+                    fail_vec: None,
                 })
             }
             Prop::If { cond, then, els } => {
@@ -248,6 +266,8 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     bads,
                     vacuous: None,
                     implication: a.implication || b.implication,
+                    matched_vec: None,
+                    fail_vec: None,
                 })
             }
             Prop::Or(l, r) => {
@@ -265,6 +285,8 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     bads,
                     vacuous: self.vac_or(a.vacuous, b.vacuous),
                     implication: a.implication || b.implication,
+                    matched_vec: None,
+                    fail_vec: None,
                 })
             }
             Prop::Impl {
@@ -335,6 +357,8 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     bads: vec![fail],
                     vacuous: None,
                     implication: false,
+                    matched_vec: None,
+                    fail_vec: None,
                 })
             }
             Prop::Abort { cond, accept, p } => {
@@ -415,6 +439,8 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
             bads,
             vacuous: self.vac_or(a.vacuous, b.vacuous),
             implication: a.implication || b.implication,
+            matched_vec: None,
+            fail_vec: None,
         }
     }
 
@@ -500,6 +526,8 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                             bads: vec![fail],
                             vacuous: None,
                             implication: false,
+                            matched_vec: None,
+                            fail_vec: None,
                         })
                     }
                 }

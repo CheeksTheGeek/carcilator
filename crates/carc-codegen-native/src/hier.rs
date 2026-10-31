@@ -139,8 +139,17 @@ struct Rw {
 }
 
 fn place_cell(cx: &Cx, inst: usize, pl: &Place) -> Option<(u32, String, bool)> {
+    let pkg_cell = |pk: usize, v: usize| {
+        let h = cx.hier.as_ref()?;
+        let bits = cx.d.types.bits_info(cx.d.packages[carc_ir::PkgId::new(pk)].vars[carc_ir::VarId::new(v)].ty).is_some();
+        Some(((h.pkgbase[pk] + v) as u32, format!("pk{pk}v{v}"), bits))
+    };
     let (i, v) = match pl.root()? {
-        Place::Var(v) => (inst, v.index()),
+        Place::Var(v) => match cx.own {
+            Own::Pkg(pk) => return pkg_cell(pk, v.index()),
+            _ => (inst, v.index()),
+        },
+        Place::Pkg(pk, v) => return pkg_cell(pk.index(), v.index()),
         Place::Hier(path, v) => (cx.walk(inst, path)?, v.index()),
         _ => return None,
     };
@@ -836,6 +845,7 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
             continue;
         }
         let mut em = Em::for_func(&mut cx, body);
+        em.func_static = (func.lifetime == carc_ir::Lifetime::Static).then(|| tg.clone());
         let mut st = format!("pub struct L{tg} {{\n");
         let mut sn = format!("impl L{tg} {{\n    pub fn new() -> Self {{\n        L{tg} {{\n");
         for (id, l) in body.locals.iter_enumerated() {

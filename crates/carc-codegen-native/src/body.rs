@@ -455,6 +455,8 @@ pub(crate) struct Em<'a, 'b> {
     /// null class handle returns `Err(terms that wake on a change of the variables read)`
     /// instead of failing (`carc-interp` `arm_explicit`).
     pub term_init: bool,
+    /// The function being emitted has static lifetime: `st<tag>` names its locals in the world.
+    pub func_static: Option<String>,
 }
 
 fn rust_str(s: &str) -> String {
@@ -490,6 +492,7 @@ impl<'a, 'b> Em<'a, 'b> {
             asyn: false,
             mid: String::new(),
             term_init: false,
+            func_static: None,
         }
     }
 
@@ -2137,7 +2140,7 @@ impl<'a, 'b> Em<'a, 'b> {
         if let Place::Concat(parts) = place {
             return self.emit_concat_store(parts, valexpr, kind);
         }
-        let pr = self.resolve(place)?;
+        let mut pr = self.resolve(place)?;
         let l = format!("p{}", self.next_label());
         let lines = pr.resolve_lines(&l);
         if matches!(kind, WriteKind::Force | WriteKind::Release) {
@@ -2146,10 +2149,34 @@ impl<'a, 'b> Em<'a, 'b> {
         let nv = self.coerce_expr(&pr, valexpr);
         match kind {
             WriteKind::NonBlocking { delay } => {
+                // The write lands in the NBA region, after the code that queued it has returned:
+                // a local must still exist then.
+                let mut cap = "";
+                let mut inl = "";
                 if pr.plain_local {
-                    return unsup("non-blocking write to a local");
+                    if self.asyn {
+                        // The locals of a machine are shared storage the closure keeps alive.
+                        cap = "let lcc = lcr.clone(); ";
+                        inl = "let lc = lcc.get(); ";
+                    } else if self.frame.is_some() {
+                        // Frame fields live in the world.
+                    } else if self.lpre.as_deref() == Some("lc.") {
+                        match &self.func_static {
+                            // A static function's locals persist in the world between calls.
+                            Some(tg) => {
+                                pr.root = pr.root.replacen("lc.", &format!("w.st{tg}."), 1);
+                            }
+                            // An automatic local of a function that never suspends is gone
+                            // when the write lands, and nothing can read it before.
+                            None => return Ok(()),
+                        }
+                    } else {
+                        // A local of a process that never suspends.
+                        return Ok(());
+                    }
                 }
                 let core = self.store_core(&pr, "nv");
+                let core = format!("{inl}{core}");
                 let queue = match delay {
                     None => format!(
                         "k.nba(Box::new(move |w: &mut World, k: &mut Kernel<World>| {{ {core} }}));"
@@ -2172,7 +2199,10 @@ impl<'a, 'b> Em<'a, 'b> {
                 } else {
                     ""
                 };
-                let _ = writeln!(self.out, "'{l}: {{ {lines} let nv = {nv}; {dr}{queue} }}");
+                let _ = writeln!(
+                    self.out,
+                    "'{l}: {{ {lines} let nv = {nv}; {dr}{cap}{queue} }}"
+                );
             }
             _ => {
                 let core = self.store_core(&pr, "nv");
@@ -3271,11 +3301,16 @@ impl<'a, 'b> Em<'a, 'b> {
         if mode == Mode::Value && !self.asyn {
             return unsup("wait(condition) in an initialiser");
         }
-        if self.cx.hier.is_none() || self.cx.own != Own::Def {
+        if self.cx.hier.is_none() {
             return unsup("wait(condition) outside a hierarchy process");
         }
         let p = if self.asyn { 0 } else { self.frame_pid()? };
-        let cb = &self.cx.def().bodies[cond_body];
+        let d = self.cx.d;
+        let cb = match self.cx.own {
+            Own::Def => &self.cx.def().bodies[cond_body],
+            Own::Pkg(pk) => &d.packages[carc_ir::PkgId::new(pk)].bodies[cond_body],
+            Own::Class(c) => &d.classes[carc_ir::ClassId::new(c)].bodies[cond_body],
+        };
         let inst = self.cx.cur;
         let tg = self.cx.tag();
         let n = self.cx.wait_conds;

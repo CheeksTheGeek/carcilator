@@ -219,7 +219,16 @@ pub(crate) fn watches_heap(d: &carc_ir::Design) -> bool {
             })
         })
     };
-    d.defs.iter().any(|x| scan(&x.bodies))
+    let heap_root = |e: &carc_ir::EventExpr| {
+        e.terms
+            .iter()
+            .any(|t| matches!(t.place.root(), Some(Place::ClassField(..) | Place::Local(..))))
+    };
+    d.defs.iter().any(|x| {
+        x.procs
+            .iter()
+            .any(|p| matches!(&p.sens, carc_ir::Sensitivity::Explicit(e) if heap_root(e)))
+    }) || d.defs.iter().any(|x| scan(&x.bodies))
         || d.packages.iter().any(|x| scan(&x.bodies))
         || d.classes.iter().any(|x| scan(&x.bodies))
 }

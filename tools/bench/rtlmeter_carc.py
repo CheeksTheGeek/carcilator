@@ -18,6 +18,7 @@ import json
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import time
@@ -49,16 +50,21 @@ def sh(cmd, cwd, timeout, env=None, outfile=None):
     tf = f"{cwd}/.time.{os.getpid()}"
     full = ["taskset", "-c", CPUS, "/usr/bin/time", "-o", tf, "-f", "%e %U %S %M"] + cmd
     t0 = time.time()
+    # Own session, so a timeout kills the whole tree (cargo, rustc, the simulator), not just `time`.
+    p = subprocess.Popen(
+        full, cwd=cwd, env=env or ENV, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        errors="replace", start_new_session=True,
+    )
     try:
-        p = subprocess.run(
-            full, cwd=cwd, env=env or ENV, capture_output=True, timeout=timeout, text=True,
-            errors="replace",
-        )
-        rc, out, to = p.returncode, p.stdout + p.stderr, False
-    except subprocess.TimeoutExpired as e:
-        rc, to = -9, True
-        out = ((e.stdout or b"").decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or ""))
-        out += (e.stderr.decode(errors="replace") if isinstance(e.stderr, bytes) else (e.stderr or ""))
+        stdout, stderr = p.communicate(timeout=timeout)
+        rc, out, to = p.returncode, stdout + stderr, False
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        stdout, stderr = p.communicate()
+        rc, out, to = -9, stdout + stderr, True
     wall = time.time() - t0
     user = syst = mem = None
     try:

@@ -181,6 +181,10 @@ pub(crate) struct Meta<'d> {
     pub driver: Option<usize>,
     pub proc_info: Option<ProcInfo<'d>>,
     pub children: Vec<usize>,
+    /// The thread that forked this one.
+    pub parent: Option<usize>,
+    /// Blocked in `wait fork` until every child has ended.
+    pub wait_fork: bool,
     pub group: Option<usize>,
     pub running: bool,
     pub proc_key: Option<(InstId, usize)>,

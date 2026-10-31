@@ -117,6 +117,45 @@ pub(crate) struct Cx<'a> {
     pub async_memo: HashMap<usize, bool>,
     /// Some event control watches a class field: stores to the heap notify (`Kernel::notify_heap`).
     pub heap_terms: bool,
+    /// The design disables named blocks or tasks: async machines track their scopes
+    /// (`Kernel::scope_enter`) and check for a redirect after every suspension.
+    pub unwinds: bool,
+    /// Tasks (definition index, function index) some `disable <task>` names.
+    pub disabled_funcs: std::collections::BTreeSet<(usize, usize)>,
+}
+
+/// Does the design have scoped blocks or `disable` of a block or task? Also the tasks that
+/// `disable` names (`Target::Func`).
+pub(crate) fn scan_disables(d: &Design) -> (bool, std::collections::BTreeSet<(usize, usize)>) {
+    let mut any = false;
+    let mut funcs = std::collections::BTreeSet::new();
+    let mut scan = |b: &Body, def: Option<usize>| {
+        for blk in b.blocks.iter() {
+            any |= matches!(blk.term, Terminator::ScopeEnter { .. });
+        }
+        for vd in b.values.iter() {
+            match &vd.op {
+                Op::Disable(carc_ir::Target::Scope(_)) => any = true,
+                Op::Disable(carc_ir::Target::Func(f)) => {
+                    any = true;
+                    if let Some(def) = def {
+                        funcs.insert((def, f.index()));
+                    }
+                }
+                _ => {}
+            }
+        }
+    };
+    for (i, df) in d.defs.iter_enumerated() {
+        df.bodies.iter().for_each(|b| scan(b, Some(i.index())));
+    }
+    d.packages
+        .iter()
+        .for_each(|p| p.bodies.iter().for_each(|b| scan(b, None)));
+    d.classes
+        .iter()
+        .for_each(|c| c.bodies.iter().for_each(|b| scan(b, None)));
+    (any, funcs)
 }
 
 /// Does any body of the design `force` or `release`?
@@ -178,11 +217,18 @@ pub(crate) struct Hier {
     /// Port aliases, resolved eagerly in instance order exactly as the interpreter builds
     /// `inst_cells` (`interp.rs` `build_cells`): (instance, port) to its storage.
     pub alias: HashMap<(usize, usize), (usize, usize)>,
+    /// First kernel cell id of each package's variables.
+    pub pkgbase: Vec<usize>,
+    /// First kernel cell id of each class's statics.
+    pub clsbase: Vec<usize>,
 }
 
 impl<'a> Cx<'a> {
     pub fn new(d: &'a Design, scope: String, unit: i32, tf: u64) -> Self {
+        let (unwinds, disabled_funcs) = scan_disables(d);
         Cx {
+            unwinds,
+            disabled_funcs,
             d,
             scope,
             unit,
@@ -439,6 +485,12 @@ pub(crate) struct Em<'a, 'b> {
     pub asyn: bool,
     /// Identifier of the machine being emitted (`m<mid>`, `V<mid>`, `L<mid>`).
     pub mid: String,
+    /// The terms are built by a term-init function (`fn t..(w, k) -> Result<Terms, Terms>`): a
+    /// null class handle returns `Err(terms that wake on a change of the variables read)`
+    /// instead of failing (`carc-interp` `arm_explicit`).
+    pub term_init: bool,
+    /// The function being emitted has static lifetime: `st<tag>` names its locals in the world.
+    pub func_static: Option<String>,
 }
 
 fn rust_str(s: &str) -> String {
@@ -473,6 +525,8 @@ impl<'a, 'b> Em<'a, 'b> {
             on_cycle: false,
             asyn: false,
             mid: String::new(),
+            term_init: false,
+            func_static: None,
         }
     }
 
@@ -539,6 +593,19 @@ impl<'a, 'b> Em<'a, 'b> {
     /// Statement ending the running function after a runtime error (`k.fail`): a process stops,
     /// a value function returns a placeholder (the kernel stops before it is used). The
     /// interpreter's `Err` return unwinds the same way.
+    /// After a suspension or a call, or a `disable`: if the thread was redirected to a scope of
+    /// this activation, continue at its exit; if to an enclosing one, leave this activation
+    /// (the caller makes the same check). Empty when the design disables nothing.
+    fn unwind_check(&self) -> String {
+        if !self.cx.unwinds {
+            return String::new();
+        }
+        format!(
+            "if k.unwinding(tc.tid) {{ match k.take_unwind(tc.tid, fid) {{ Some(b) if b != carcilator_rt::native::coro::RETURN => {{ blk = b as usize; continue 'run; }} _ => {{ {} }} }} }}\n",
+            self.bail()
+        )
+    }
+
     fn bail(&self) -> &'static str {
         match self.mode {
             Mode::Process => "break 'run;",
@@ -678,7 +745,12 @@ impl<'a, 'b> Em<'a, 'b> {
             Place::Pkg(pk, v) => self.pkg_res(pk.index(), v.index()),
             Place::ClassStatic(c, i) => {
                 let ty = self.cx.d.classes[*c].statics[*i as usize].1;
-                self.blank(format!("w.cs{}_{}", c.index(), i), ty, false)
+                let mut r = self.blank(format!("w.cs{}_{}", c.index(), i), ty, false);
+                if let Some(h) = &self.cx.hier {
+                    r.notify = Some((h.clsbase[c.index()] + *i as usize) as u32);
+                    r.nonbit = self.types().bits_info(ty).is_none();
+                }
+                r
             }
             Place::ClassField(h, f) => {
                 let Type::Class(c) = types.get(self.body.values[*h].ty) else {
@@ -690,10 +762,17 @@ impl<'a, 'b> Em<'a, 'b> {
                 let mut r = self.blank("hroot".into(), ty, false);
                 r.val = true;
                 r.dsteps.push(format!("Some(Step::Elem({}))", f.index()));
+                let on_null = if self.term_init {
+                    format!("return Err({});", self.handle_wait_terms()?)
+                } else {
+                    format!(
+                        "k.fail(\"null object dereference\".to_string()); {}",
+                        self.bail()
+                    )
+                };
                 r.pre = format!(
-                    "let mut hroot = {}.clone(); if matches!(hroot, Value::Handle(None)) {{ k.fail(\"null object dereference\".to_string()); {} }}\n",
+                    "let mut hroot = {}.clone(); if matches!(hroot, Value::Handle(None)) {{ {on_null} }}\n",
                     self.vn(*h),
-                    self.bail()
                 );
                 r
             }
@@ -811,7 +890,12 @@ impl<'a, 'b> Em<'a, 'b> {
     /// Package variable `v` of package `pk`.
     fn pkg_res(&self, pk: usize, v: usize) -> PRes {
         let ty = self.cx.d.packages[carc_ir::PkgId::new(pk)].vars[carc_ir::VarId::new(v)].ty;
-        self.blank(format!("w.pk{pk}v{v}"), ty, false)
+        let mut r = self.blank(format!("w.pk{pk}v{v}"), ty, false);
+        if let Some(h) = &self.cx.hier {
+            r.notify = Some((h.pkgbase[pk] + v) as u32);
+            r.nonbit = self.types().bits_info(ty).is_none();
+        }
+        r
     }
 
     /// The place of variable `v` of instance `inst` (the declared type of `inst`'s own
@@ -1091,8 +1175,14 @@ impl<'a, 'b> Em<'a, 'b> {
     /// plain terms cover.
     fn loc_term(&mut self, pr: &PRes, edge: &str, place: &Place) -> Res<Option<String>> {
         let heap = matches!(place.root(), Some(Place::ClassField(..)));
+        // A local variable of an async machine is watched like a heap location: every store to
+        // a local notifies the heap cell, and the getter reads the shared locals (`Lc`) later.
+        let local = matches!(place.root(), Some(Place::Local(..)));
+        if local && !self.asyn {
+            return unsup("event control on a local of a state-machine process");
+        }
         let cell_elems = pr.notify.is_some() && !pr.elems.is_empty();
-        if !heap && !cell_elems {
+        if !heap && !local && !cell_elems {
             return Ok(None);
         }
         let l = format!("p{}", self.next_label());
@@ -1106,7 +1196,12 @@ impl<'a, 'b> Em<'a, 'b> {
         }
         let st = st.join(", ");
         let ed = edge;
-        Ok(Some(if heap {
+        Ok(Some(if local {
+            format!(
+                "'{l}: {{ {lines} let st: Vec<Step> = vec![{st}]; let base = dynv::ToVal::to_val(&{}); let now = dynv::get_steps(&base, &st).unwrap_or(Value::Void); let lcc = lcr.clone(); terms.push(term_loc(k.heap_cell(), {ed}, now, Getter::new(move |_| {{ let lc = lcc.get(); let base = dynv::ToVal::to_val(&{}); dynv::get_steps(&base, &st).unwrap_or(Value::Void) }}))); }}\n",
+                pr.root, pr.root
+            )
+        } else if heap {
             format!(
                 "'{l}: {{ {lines} let st: Vec<Step> = vec![{st}]; let base = hroot.clone(); let now = dynv::get_steps(&base, &st).unwrap_or(Value::Void); terms.push(term_loc(k.heap_cell(), {ed}, now, Getter::new(move |_| dynv::get_steps(&base, &st).unwrap_or(Value::Void)))); }}\n"
             )
@@ -1616,6 +1711,36 @@ impl<'a, 'b> Em<'a, 'b> {
             Op::Disable(carc_ir::Target::ForkChildren) if self.asyn => {
                 self.out.push_str("k.disable_children(tc.tid);\n");
             }
+            Op::Disable(t @ (carc_ir::Target::Scope(_) | carc_ir::Target::Func(_)))
+                if self.asyn =>
+            {
+                let scope = match t {
+                    carc_ir::Target::Scope(sc) => format!("{sc}u32"),
+                    carc_ir::Target::Func(f) => {
+                        format!(
+                            "(carcilator_rt::native::coro::FUNC_SCOPE | {}u32)",
+                            f.index()
+                        )
+                    }
+                    _ => unreachable!(),
+                };
+                let inst = self.cx.cur;
+                // Threads forked from inside end, threads inside move to the exit; this thread
+                // may be one of them (or may have ended itself).
+                let _ = writeln!(
+                    self.out,
+                    "k.disable_scope(tc.tid, {scope}, {inst}u32); if !k.th[tc.tid as usize].alive {{ {} }}\n{}",
+                    self.bail(),
+                    self.unwind_check()
+                );
+            }
+            Op::ScopeLeave(sc) if self.asyn => {
+                let _ = writeln!(
+                    self.out,
+                    "k.scope_leave(tc.tid, {sc}u32, {}u32, fid);",
+                    self.cx.cur
+                );
+            }
             Op::Trigger(p) | Op::NbTrigger(p) => {
                 let pr = self.resolve(p)?;
                 let Pty::T(pt) = pr.pty else {
@@ -2092,7 +2217,7 @@ impl<'a, 'b> Em<'a, 'b> {
         if let Place::Concat(parts) = place {
             return self.emit_concat_store(parts, valexpr, kind);
         }
-        let pr = self.resolve(place)?;
+        let mut pr = self.resolve(place)?;
         let l = format!("p{}", self.next_label());
         let lines = pr.resolve_lines(&l);
         if matches!(kind, WriteKind::Force | WriteKind::Release) {
@@ -2101,10 +2226,34 @@ impl<'a, 'b> Em<'a, 'b> {
         let nv = self.coerce_expr(&pr, valexpr);
         match kind {
             WriteKind::NonBlocking { delay } => {
+                // The write lands in the NBA region, after the code that queued it has returned:
+                // a local must still exist then.
+                let mut cap = "";
+                let mut inl = "";
                 if pr.plain_local {
-                    return unsup("non-blocking write to a local");
+                    if self.asyn {
+                        // The locals of a machine are shared storage the closure keeps alive.
+                        cap = "let lcc = lcr.clone(); ";
+                        inl = "let lc = lcc.get(); ";
+                    } else if self.frame.is_some() {
+                        // Frame fields live in the world.
+                    } else if self.lpre.as_deref() == Some("lc.") {
+                        match &self.func_static {
+                            // A static function's locals persist in the world between calls.
+                            Some(tg) => {
+                                pr.root = pr.root.replacen("lc.", &format!("w.st{tg}."), 1);
+                            }
+                            // An automatic local of a function that never suspends is gone
+                            // when the write lands, and nothing can read it before.
+                            None => return Ok(()),
+                        }
+                    } else {
+                        // A local of a process that never suspends.
+                        return Ok(());
+                    }
                 }
                 let core = self.store_core(&pr, "nv");
+                let core = format!("{inl}{core}");
                 let queue = match delay {
                     None => format!(
                         "k.nba(Box::new(move |w: &mut World, k: &mut Kernel<World>| {{ {core} }}));"
@@ -2127,7 +2276,10 @@ impl<'a, 'b> Em<'a, 'b> {
                 } else {
                     ""
                 };
-                let _ = writeln!(self.out, "'{l}: {{ {lines} let nv = {nv}; {dr}{queue} }}");
+                let _ = writeln!(
+                    self.out,
+                    "'{l}: {{ {lines} let nv = {nv}; {dr}{cap}{queue} }}"
+                );
             }
             _ => {
                 let core = self.store_core(&pr, "nv");
@@ -2401,8 +2553,9 @@ impl<'a, 'b> Em<'a, 'b> {
             let entry = self.owner_func(inst, own, fi)?.1.entry.index();
             let _ = write!(
                 s,
-                "let r = m{fi_s}(tc, V{fi_s}::new(), lcr2.clone(), {entry}, usize::MAX).await; if k.th[tc.tid as usize].alive == false {{ {} }} let clc = lcr2.get();",
-                self.bail()
+                "let r = m{fi_s}(tc, V{fi_s}::new(), lcr2.clone(), {entry}, usize::MAX).await; if k.th[tc.tid as usize].alive == false {{ {} }} {}let clc = lcr2.get();",
+                self.bail(),
+                self.unwind_check()
             );
         } else {
             let _ = write!(s, "let r = f{fi_s}(w, k, &mut clc);");
@@ -3255,7 +3408,24 @@ impl<'a, 'b> Em<'a, 'b> {
                 join,
                 resume,
             } => self.emit_fork(branches, *join, *resume)?,
+            Terminator::WaitFork { resume } if self.asyn => {
+                let _ = writeln!(
+                    self.out,
+                    "if k.fork_pending(tc.tid) {{ k.wait_fork_arm(tc.tid); suspend().await; }} blk = {}; continue 'run;",
+                    resume.index()
+                );
+            }
+            Terminator::WaitFork { .. } => return unsup("wait fork"),
             Terminator::Disable(_) => return unsup("disable"),
+            Terminator::ScopeEnter { scope, body, exit } if self.asyn => {
+                let _ = writeln!(
+                    self.out,
+                    "k.scope_enter(tc.tid, {scope}u32, {}u32, fid, {}u32, false); blk = {}; continue 'run;",
+                    self.cx.cur,
+                    exit.index(),
+                    body.index()
+                );
+            }
             Terminator::ScopeEnter { .. } => return unsup("disable scope"),
         }
         Ok(())
@@ -3318,11 +3488,16 @@ impl<'a, 'b> Em<'a, 'b> {
         if mode == Mode::Value && !self.asyn {
             return unsup("wait(condition) in an initialiser");
         }
-        if self.cx.hier.is_none() || self.cx.own != Own::Def {
+        if self.cx.hier.is_none() {
             return unsup("wait(condition) outside a hierarchy process");
         }
         let p = if self.asyn { 0 } else { self.frame_pid()? };
-        let cb = &self.cx.def().bodies[cond_body];
+        let d = self.cx.d;
+        let cb = match self.cx.own {
+            Own::Def => &self.cx.def().bodies[cond_body],
+            Own::Pkg(pk) => &d.packages[carc_ir::PkgId::new(pk)].bodies[cond_body],
+            Own::Class(c) => &d.classes[carc_ir::ClassId::new(c)].bodies[cond_body],
+        };
         let inst = self.cx.cur;
         let tg = self.cx.tag();
         let n = self.cx.wait_conds;
@@ -3363,8 +3538,40 @@ impl<'a, 'b> Em<'a, 'b> {
             .ok_or_else(|| GenError::Unsupported("suspension outside a frame".into()))
     }
 
-    /// Statements assigning every constant value of the body (for arming event lists).
-    pub fn const_defs(&mut self) -> Res<String> {
+    /// Do the terms of `ev` go through a class handle (`always @h.ev`)?
+    pub fn terms_use_handle(ev: &EventExpr) -> bool {
+        ev.terms
+            .iter()
+            .any(|t| matches!(t.place.root(), Some(Place::ClassField(..))))
+    }
+
+    /// `{ let mut terms = ..; terms }`: wake when a variable the body reads changes, for a term
+    /// through a handle that is still null (`carc-interp` `arm_explicit` subscribes to the cells
+    /// the body reads, then re-arms).
+    fn handle_wait_terms(&mut self) -> Res<String> {
+        let body = self.body;
+        let mut parts = String::new();
+        for vd in body.values.iter() {
+            let Op::Read(p) = &vd.op else { continue };
+            if !matches!(p, Place::Var(_) | Place::Hier(..) | Place::Pkg(..)) {
+                continue;
+            }
+            let pr = self.resolve(p)?;
+            if let (Some(c), true) = (pr.notify, pr.nonbit) {
+                let _ = write!(
+                    parts,
+                    "terms.push(term_val({c}, dynv::ToVal::to_val(&{}))); ",
+                    pr.root
+                );
+            }
+        }
+        Ok(format!("{{ let mut terms = Terms::new(); {parts}terms }}"))
+    }
+
+    /// Statements assigning every constant value of the body (for arming event lists). With
+    /// `reads`, the reads of module and package variables too (`prefill_reads`): the handle of a
+    /// term through a class field.
+    pub fn const_defs(&mut self, reads: bool) -> Res<String> {
         let body = self.body;
         let saved = std::mem::take(&mut self.out);
         // As `prefill_consts` in the interpreter: constants, and the pure operations whose
@@ -3373,6 +3580,9 @@ impl<'a, 'b> Em<'a, 'b> {
         for (id, vd) in body.values.iter_enumerated() {
             let ok = match &vd.op {
                 Op::Const(_) => true,
+                Op::Read(p) => {
+                    reads && matches!(p, Place::Var(_) | Place::Hier(..) | Place::Pkg(..))
+                }
                 Op::Un(_, a) | Op::ZExt(a) | Op::SExt(a) | Op::Trunc(a) | Op::Cast(a) => {
                     known[a.index()]
                 }
@@ -3395,8 +3605,9 @@ impl<'a, 'b> Em<'a, 'b> {
         if self.asyn {
             let _ = write!(
                 self.out,
-                "\n'run: loop {{\nif blk == stop {{ {} }}\nlet lc = lcr.get();\nmatch blk {{\n",
-                self.bail()
+                "\n'run: loop {{\nif blk == stop {{ {} }}\n{}let lc = lcr.get();\nmatch blk {{\n",
+                self.bail(),
+                self.unwind_check()
             );
         } else {
             self.out.push_str("\n'run: loop { match blk {\n");

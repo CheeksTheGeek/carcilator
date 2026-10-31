@@ -536,6 +536,7 @@ impl Printer<'_> {
             Terminator::WaitCond { cond_body, resume } => {
                 format!("waitcond {cond_body} -> {resume}")
             }
+            Terminator::WaitFork { resume } => format!("waitfork -> {resume}"),
             Terminator::Fork {
                 branches,
                 join,

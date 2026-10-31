@@ -139,8 +139,20 @@ struct Rw {
 }
 
 fn place_cell(cx: &Cx, inst: usize, pl: &Place) -> Option<(u32, String, bool)> {
+    let pkg_cell = |pk: usize, v: usize| {
+        let h = cx.hier.as_ref()?;
+        let bits =
+            cx.d.types
+                .bits_info(cx.d.packages[carc_ir::PkgId::new(pk)].vars[carc_ir::VarId::new(v)].ty)
+                .is_some();
+        Some(((h.pkgbase[pk] + v) as u32, format!("pk{pk}v{v}"), bits))
+    };
     let (i, v) = match pl.root()? {
-        Place::Var(v) => (inst, v.index()),
+        Place::Var(v) => match cx.own {
+            Own::Pkg(pk) => return pkg_cell(pk, v.index()),
+            _ => (inst, v.index()),
+        },
+        Place::Pkg(pk, v) => return pkg_cell(pk.index(), v.index()),
         Place::Hier(path, v) => (cx.walk(inst, path)?, v.index()),
         _ => return None,
     };
@@ -266,15 +278,27 @@ fn emit_proc<'a>(
         };
         collect_rw(cx, inst, body, &mut rw)?;
         let mut em = Em::new(cx, body, None);
+        em.term_init = true;
         let code = em.terms_code(ev)?;
         let hits = term_cells(&code).iter().any(|c| rw.writes.contains(c));
         if hits {
             snap = (
-                "Some(snap)".to_string(),
-                format!("let snap = t{tag}{n}(w);\n"),
+                "snap".to_string(),
+                format!("let snap = t{tag}{n}(w, k).ok();\n"),
             );
         }
     }
+    // A term through a class handle that was still null when armed waits for a change of the
+    // handle's variable and then arms again instead of running the body (`arm_explicit`).
+    let (pro_p, pro_q) = match (sk, sens) {
+        (Spawn::AlwaysSens, Sensitivity::Explicit(ev)) if Em::terms_use_handle(ev) => (
+            format!("if k.take_rearm(tc.tid) {{ a{tag}{n}(w, k, tc.tid, None); return; }}\n"),
+            format!(
+                "if k.take_rearm(tc.tid) {{ a{tag}{n}(w, k, tc.tid, None); suspend().await; continue; }}\n"
+            ),
+        ),
+        _ => (String::new(), String::new()),
+    };
     let completion = match sk {
         Spawn::Initial => "k.end(tc.tid);\n".to_string(),
         Spawn::Final | Spawn::Preponed | Spawn::Postponed => String::new(),
@@ -338,7 +362,7 @@ fn emit_proc<'a>(
         // An async machine (`asyn.rs`) driven by a wrapper future that repeats the body and runs
         // the completion code of the plain process after every pass.
         let id = format!("p{tag}{n}");
-        let src = crate::asyn::machine_src(cx, body, &id, "()", Mode::Process)?;
+        let src = crate::asyn::machine_src(cx, body, &id, "()", Mode::Process, None)?;
         out.funcs.push_str(&src);
         let tail = if sk == Spawn::Initial {
             "return;"
@@ -347,7 +371,7 @@ fn emit_proc<'a>(
         };
         let _ = write!(
             out.funcs,
-            "fn q{tag}{n}(tc: Tc) -> Fut {{\n    Box::pin(async move {{\n        let (w, k) = wk::<World>();\n        loop {{\n            w.drv = {driver};\n            {}\n            m{id}(tc, V{id}::new(), Lc::new(L{id}::new()), {}, usize::MAX).await;\n            {completion}            {tail}\n        }}\n    }})\n}}\n\n",
+            "fn q{tag}{n}(tc: Tc) -> Fut {{\n    Box::pin(async move {{\n        let (w, k) = wk::<World>();\n        loop {{\n            w.drv = {driver};\n            {pro_q}            {}\n            m{id}(tc, V{id}::new(), Lc::new(L{id}::new()), {}, usize::MAX).await;\n            {completion}            {tail}\n        }}\n    }})\n}}\n\n",
             snap.1,
             body.entry.index()
         );
@@ -356,7 +380,7 @@ fn emit_proc<'a>(
     let mut em = Em::new(cx, body, frame);
     let slots = em.slots()?;
     let mut f = format!(
-        "fn p{tag}{n}(w: &mut World, k: &mut Kernel<World>, tc: Tc) {{\nw.drv = {driver};\n{}",
+        "fn p{tag}{n}(w: &mut World, k: &mut Kernel<World>, tc: Tc) {{\nw.drv = {driver};\n{pro_p}{}",
         snap.1
     );
     let start = if asy {
@@ -399,17 +423,20 @@ fn emit_proc<'a>(
     if let (Spawn::AlwaysSens, Sensitivity::Explicit(ev)) = (sk, sens) {
         time0 = fires_at_time0(def, body, ev);
         let mut em = Em::new(cx, body, None);
-        let mut a = format!("fn t{tag}{n}(w: &mut World) -> Terms {{\n");
+        em.term_init = true;
+        let mut a = format!(
+            "fn t{tag}{n}(w: &mut World, k: &mut Kernel<World>) -> Result<Terms, Terms> {{\nlet _ = &k;\n"
+        );
         for (name, t, init) in em.slots()? {
             let _ = writeln!(a, "let mut {name}: {t} = {init};");
         }
-        let consts = em.const_defs()?;
+        let consts = em.const_defs(Em::terms_use_handle(ev))?;
         a.push_str(&consts);
         a.push_str(&em.terms_code(ev)?);
-        a.push_str("terms\n}\n\n");
+        a.push_str("Ok(terms)\n}\n\n");
         let _ = write!(
             a,
-            "fn a{tag}{n}(w: &mut World, k: &mut Kernel<World>, tid: u32, snap: Option<Terms>) {{\n    let terms = t{tag}{n}(w);\n    match snap {{\n        Some(s) => k.rearm(tid, terms, s),\n        None => k.subscribe(tid, terms),\n    }}\n}}\n\n"
+            "fn a{tag}{n}(w: &mut World, k: &mut Kernel<World>, tid: u32, snap: Option<Terms>) {{\n    match t{tag}{n}(w, k) {{\n        Ok(terms) => match snap {{\n            Some(s) => k.rearm(tid, terms, s),\n            None => k.subscribe(tid, terms),\n        }},\n        Err(wait) => k.subscribe_rearm(tid, wait),\n    }}\n}}\n\n"
         );
         out.funcs.push_str(&a);
     }
@@ -494,6 +521,18 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
         cellbase.push(n_cells);
         n_cells += design.defs[inst.def].vars.len();
     }
+    // Package variables and class statics get kernel cells after the instances' (the interpreter
+    // gives packages cells; statics are heap locations there): an event control can watch them.
+    let mut pkgbase = Vec::new();
+    for (_, p) in design.packages.iter_enumerated() {
+        pkgbase.push(n_cells);
+        n_cells += p.vars.len();
+    }
+    let mut clsbase = Vec::new();
+    for (_, c) in design.classes.iter_enumerated() {
+        clsbase.push(n_cells);
+        n_cells += c.statics.len();
+    }
     let mut alias: HashMap<(usize, usize), (usize, usize)> = HashMap::new();
     for (iid, inst) in design.insts.iter_enumerated() {
         for pb in &inst.ports {
@@ -509,7 +548,12 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
             }
         }
     }
-    cx.hier = Some(Hier { cellbase, alias });
+    cx.hier = Some(Hier {
+        cellbase,
+        alias,
+        pkgbase,
+        clsbase,
+    });
 
     // ---- world fields ----------------------------------------------------------------------
     // Per-instance storage structs `WI<i>` keep every struct literal and field list small: one
@@ -804,12 +848,18 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
         let ret = r.rust();
         let tg = key_tag(key);
         if cx.func_async(key) {
-            let src = crate::asyn::machine_src(&mut cx, body, &tg, ret, Mode::Value)?;
+            let named = (own == Own::Def
+                && cx
+                    .disabled_funcs
+                    .contains(&(design.insts[InstId::new(ii)].def.index(), fi)))
+            .then_some(fi);
+            let src = crate::asyn::machine_src(&mut cx, body, &tg, ret, Mode::Value, named)?;
             out.funcs.push_str(&src);
             cx.functions += 1;
             continue;
         }
         let mut em = Em::for_func(&mut cx, body);
+        em.func_static = (func.lifetime == carc_ir::Lifetime::Static).then(|| tg.clone());
         let mut st = format!("pub struct L{tg} {{\n");
         let mut sn = format!("impl L{tg} {{\n    pub fn new() -> Self {{\n        L{tg} {{\n");
         for (id, l) in body.locals.iter_enumerated() {

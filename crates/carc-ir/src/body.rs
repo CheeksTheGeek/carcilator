@@ -208,6 +208,8 @@ pub enum Terminator {
     Wait { event: EventExpr, resume: BlockId },
     /// `wait (cond)`: `cond_body` returns a bit; resumes once it is true.
     WaitCond { cond_body: BodyId, resume: BlockId },
+    /// `wait fork`: resumes once every child thread this thread forked has ended.
+    WaitFork { resume: BlockId },
     /// `fork`: each branch block starts a child thread; the parent continues at `resume` per `join`.
     Fork {
         branches: Vec<BlockId>,
@@ -251,7 +253,8 @@ impl Terminator {
             }
             Terminator::Delay { resume, .. }
             | Terminator::Wait { resume, .. }
-            | Terminator::WaitCond { resume, .. } => vec![*resume],
+            | Terminator::WaitCond { resume, .. }
+            | Terminator::WaitFork { resume } => vec![*resume],
             Terminator::Fork {
                 branches, resume, ..
             } => {
@@ -309,7 +312,8 @@ impl Terminator {
             }
             Terminator::Delay { resume, .. }
             | Terminator::Wait { resume, .. }
-            | Terminator::WaitCond { resume, .. } => f(*resume),
+            | Terminator::WaitCond { resume, .. }
+            | Terminator::WaitFork { resume } => f(*resume),
             Terminator::Fork {
                 branches, resume, ..
             } => {
@@ -344,7 +348,8 @@ impl Terminator {
             }
             Terminator::Delay { resume, .. }
             | Terminator::Wait { resume, .. }
-            | Terminator::WaitCond { resume, .. } => f(resume),
+            | Terminator::WaitCond { resume, .. }
+            | Terminator::WaitFork { resume } => f(resume),
             Terminator::Fork {
                 branches, resume, ..
             } => {
@@ -396,9 +401,10 @@ impl Terminator {
     /// True for `Delay`, `Wait`, `WaitCond` and blocking `Fork`s.
     pub fn is_suspending(&self) -> bool {
         match self {
-            Terminator::Delay { .. } | Terminator::Wait { .. } | Terminator::WaitCond { .. } => {
-                true
-            }
+            Terminator::Delay { .. }
+            | Terminator::Wait { .. }
+            | Terminator::WaitCond { .. }
+            | Terminator::WaitFork { .. } => true,
             Terminator::Fork { join, .. } => *join != JoinKind::JoinNone,
             _ => false,
         }

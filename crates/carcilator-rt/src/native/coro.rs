@@ -117,12 +117,45 @@ struct Group {
     parent: u32,
 }
 
+/// A named block (or task activation) a thread is inside, which a `disable` can leave
+/// (`carc-interp` `ScopeEntry`).
+#[derive(Clone)]
+struct ScopeEnt {
+    scope: u32,
+    /// The module instance of the code that entered it.
+    inst: u32,
+    /// The machine activation (frame) that owns the entry.
+    fid: u32,
+    /// Where that machine continues when the scope is disabled ([`RETURN`]: it returns).
+    exit: u32,
+    /// A fork branch of a task body (a function scope): `disable` of the task ends the thread.
+    branch: bool,
+}
+
+/// `exit` of a function scope: the activation returns.
+pub const RETURN: u32 = u32::MAX;
+
+/// Scope numbers with this bit stand for the activation of a task (`Target::Func`).
+pub const FUNC_SCOPE: u32 = 0x8000_0000;
+
 /// Coroutine state of the kernel, indexed by thread id.
 #[derive(Default)]
 pub struct Coro {
+    /// Scopes each thread is inside, outermost first.
+    scopes: Vec<Vec<ScopeEnt>>,
+    /// Named blocks (scope, instance) that were active in the ancestors when the thread was
+    /// forked: `disable` of such a block ends the thread (LRM 9.6.2).
+    anc: Vec<Vec<(u32, u32)>>,
+    /// A pending redirect: the frame to continue in, and the block there.
+    unwind: Vec<Option<(u32, u32)>>,
+    next_fid: u32,
     futs: Vec<Option<Fut>>,
     group: Vec<u32>,
     children: Vec<Vec<u32>>,
+    /// The thread that forked each thread (`NONE` for a process).
+    parent: Vec<u32>,
+    /// Blocked in `wait fork`.
+    wait_fork: Vec<bool>,
     groups: Vec<Group>,
     free_groups: Vec<u32>,
     /// `process` object of each thread (`process::self()`), once asked for.
@@ -137,8 +170,13 @@ impl Coro {
             self.futs.resize_with(n, || None);
             self.group.resize(n, NONE);
             self.children.resize_with(n, Vec::new);
+            self.parent.resize(n, NONE);
+            self.wait_fork.resize(n, false);
             self.proc_obj.resize(n, None);
             self.killed.resize(n, false);
+            self.scopes.resize_with(n, Vec::new);
+            self.anc.resize_with(n, Vec::new);
+            self.unwind.resize(n, None);
         }
     }
 }
@@ -219,12 +257,33 @@ impl<W: 'static> Kernel<W> {
         self.co.slot(parent);
         self.co.group[t as usize] = group;
         self.co.children[parent as usize].push(t);
+        self.co.parent[t as usize] = parent;
+        // The named blocks the parent is inside end this branch when disabled.
+        let mut anc = self.co.anc[parent as usize].clone();
+        anc.extend(
+            self.co.scopes[parent as usize]
+                .iter()
+                .filter(|e| e.scope & FUNC_SCOPE == 0)
+                .map(|e| (e.scope, e.inst)),
+        );
+        self.co.anc[t as usize] = anc;
         t
     }
 
     /// A branch ended (finished or killed): count it and wake a waiting parent
     /// (`sched.rs` `child_finished`).
     fn child_done(&mut self, tid: u32) {
+        // A parent in `wait fork` goes on when its last child ends.
+        let p = self.co.parent.get(tid as usize).copied().unwrap_or(NONE);
+        if p != NONE
+            && self.co.wait_fork[p as usize]
+            && !self.co.children[p as usize]
+                .iter()
+                .any(|&c| c != tid && self.th[c as usize].alive)
+        {
+            self.co.wait_fork[p as usize] = false;
+            self.wake_joined(p);
+        }
         let Some(g) = self.co.group.get_mut(tid as usize) else {
             return;
         };
@@ -241,7 +300,7 @@ impl<W: 'static> Kernel<W> {
             self.co.free_groups.push(gi);
         }
         if wake {
-            self.wake(parent);
+            self.wake_joined(parent);
         }
     }
 
@@ -278,6 +337,142 @@ impl<W: 'static> Kernel<W> {
         let kids = std::mem::take(&mut self.co.children[tid as usize]);
         for c in kids {
             self.kill(c);
+        }
+    }
+
+    /// Does `tid` have a forked child still running (`wait fork` would block)?
+    pub fn fork_pending(&mut self, tid: u32) -> bool {
+        self.co.slot(tid);
+        self.co.children[tid as usize]
+            .iter()
+            .any(|&c| self.th[c as usize].alive)
+    }
+
+    /// `wait fork` blocks: the last child to end wakes the thread.
+    pub fn wait_fork_arm(&mut self, tid: u32) {
+        self.co.slot(tid);
+        self.co.wait_fork[tid as usize] = true;
+    }
+
+    /// A new machine activation id (see [`Kernel::scope_enter`]).
+    pub fn new_frame(&mut self) -> u32 {
+        self.co.next_fid += 1;
+        self.co.next_fid
+    }
+
+    /// The activation `fid` of `tid` ended: its scopes are gone.
+    pub fn frame_exit(&mut self, tid: u32, fid: u32) {
+        self.co.slot(tid);
+        self.co.scopes[tid as usize].retain(|e| e.fid != fid);
+    }
+
+    /// The thread enters named block `scope` of instance `inst` in activation `fid`; a
+    /// `disable` of the block continues at `exit` (`Terminator::ScopeEnter`). `branch` marks a
+    /// fork branch of the task body for a function scope.
+    pub fn scope_enter(
+        &mut self,
+        tid: u32,
+        scope: u32,
+        inst: u32,
+        fid: u32,
+        exit: u32,
+        branch: bool,
+    ) {
+        self.co.slot(tid);
+        let sc = &mut self.co.scopes[tid as usize];
+        sc.retain(|e| !(e.scope == scope && e.inst == inst && e.fid == fid));
+        sc.push(ScopeEnt {
+            scope,
+            inst,
+            fid,
+            exit,
+            branch,
+        });
+    }
+
+    /// `Op::ScopeLeave`: the block is left normally.
+    pub fn scope_leave(&mut self, tid: u32, scope: u32, inst: u32, fid: u32) {
+        self.co.slot(tid);
+        let sc = &mut self.co.scopes[tid as usize];
+        if let Some(p) = sc
+            .iter()
+            .rposition(|e| e.scope == scope && e.inst == inst && e.fid == fid)
+        {
+            sc.truncate(p);
+        }
+    }
+
+    /// `disable` of named block (or task, `FUNC_SCOPE`) `scope` of instance `inst`, run by
+    /// `tid` (`carc-interp` `disable_op`): the threads forked from inside the block end, and every
+    /// thread inside it, the caller included, is redirected to the block's exit. A redirected
+    /// thread other than the caller is woken to unwind; the caller (if redirected) must check
+    /// [`Kernel::unwinding`] when this returns.
+    pub fn disable_scope(&mut self, tid: u32, scope: u32, inst: u32) {
+        self.co.slot(tid);
+        let n = self.th.len();
+        if scope & FUNC_SCOPE == 0 {
+            let doomed: Vec<u32> = (0..n as u32)
+                .filter(|&t| {
+                    self.th[t as usize].alive
+                        && self
+                            .co
+                            .anc
+                            .get(t as usize)
+                            .is_some_and(|a| a.contains(&(scope, inst)))
+                })
+                .collect();
+            for t in doomed {
+                self.kill(t);
+            }
+        }
+        for t in 0..n as u32 {
+            if !self.th[t as usize].alive {
+                continue;
+            }
+            let Some(sc) = self.co.scopes.get_mut(t as usize) else {
+                continue;
+            };
+            let Some(p) = sc.iter().position(|e| e.scope == scope && e.inst == inst) else {
+                continue;
+            };
+            let e = sc[p].clone();
+            sc.truncate(p);
+            if e.branch {
+                // A fork branch of the task body ends with the task.
+                self.kill(t);
+                continue;
+            }
+            self.co.unwind[t as usize] = Some((e.fid, e.exit));
+            if t != tid {
+                self.redirect(t);
+            }
+        }
+    }
+
+    /// Drop everything a suspended thread waits for and run it again (`cancel_and_wake`).
+    fn redirect(&mut self, t: u32) {
+        let m = &mut self.th[t as usize];
+        m.queued = false;
+        m.run_gen += 1;
+        m.epoch += 1;
+        self.wake(t);
+    }
+
+    /// Is the thread being unwound to an enclosing activation?
+    #[inline]
+    pub fn unwinding(&self, tid: u32) -> bool {
+        self.co
+            .unwind
+            .get(tid as usize)
+            .is_some_and(Option::is_some)
+    }
+
+    /// If the pending redirect of `tid` targets activation `fid`, take it: the block to
+    /// continue at ([`RETURN`]: return from the activation).
+    pub fn take_unwind(&mut self, tid: u32, fid: u32) -> Option<u32> {
+        match self.co.unwind.get_mut(tid as usize) {
+            Some(u) if u.is_some_and(|(f, _)| f == fid) => u.take().map(|(_, b)| b),
+            _ => None,
         }
     }
 

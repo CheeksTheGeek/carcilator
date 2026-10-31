@@ -16,7 +16,7 @@ use carc_ir::{
 };
 use std::collections::{HashMap, HashSet};
 use sv_lang::{BinaryOp, Expression, SourceSpan, Symbol, SymbolId, Type, UnaryOp};
-use sv_lang_kinds::{ExpressionKind as EK, SymbolKind as YK};
+use sv_lang_kinds::{ExpressionKind as EK, SymbolKind as YK, TimingControlKind as TK};
 
 /// Per-worker context: the frozen slang design, the phase-1 tables and the diagnostics.
 /// A virtual interface member whose handle can designate several instances.
@@ -152,6 +152,10 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     /// Delay of the continuous assignment being lowered (`assign #d x = y;`): the write
     /// becomes a delayed (transport) update, as Verilator's timing lowering does.
     pub cont_delay: Option<ValueId>,
+    /// Set by `event_terms` for a signal event through a virtual interface handle that can
+    /// designate several instances: the handle value and the candidate count (the terms are
+    /// the candidates' in order, `edges` per candidate).
+    pub vif_dispatch: Option<(ValueId, usize)>,
     /// Variables read through their sampled shadow (`$sampled`, the value side of `$past`).
     pub sampled: bool,
     /// Variables read as their declaration initializer (initial value of a `$past` chain).
@@ -188,6 +192,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             cur_class: None,
             pending_inits: None,
             cont_delay: None,
+            vif_dispatch: None,
             sampled: false,
             default_mode: false,
             clock: None,
@@ -2452,8 +2457,18 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             WriteKind::NonBlocking { delay }
         } else {
             if let Some(n) = timing {
-                // `a = #d b;`: evaluate, wait, then write.
-                if let Some(d) = self.delay_amount_of(n, sp) {
+                // `a = @(ev) b;`: evaluate, wait for the event, then write.
+                let ev_tc = n
+                    .as_timing_control()
+                    .filter(|t| matches!(t.kind(), TK::SignalEvent | TK::EventList));
+                if let Some(tc) = ev_tc {
+                    let Some(ev) = self.event_expr(tc, sp) else {
+                        return val;
+                    };
+                    let resume = self.b.new_block();
+                    self.b.wait(ev, resume);
+                    self.b.switch_to(resume);
+                } else if let Some(d) = self.delay_amount_of(n, sp) {
                     let resume = self.b.new_block();
                     self.b.delay(d, resume);
                     self.b.switch_to(resume);

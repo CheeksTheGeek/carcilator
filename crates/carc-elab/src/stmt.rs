@@ -167,6 +167,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.b
                     .emit(vt, carc_ir::Op::Disable(carc_ir::Target::ForkChildren));
             }
+            SK::WaitFork => {
+                let resume = self.b.new_block();
+                self.b.terminate(Terminator::WaitFork { resume });
+                self.b.switch_to(resume);
+            }
             SK::Disable => self.disable(s),
             SK::ExpressionStatement => {
                 if let Some(e) = s.expr() {
@@ -457,12 +462,33 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 }
             }
             TK::SignalEvent | TK::EventList => {
+                self.vif_dispatch = None;
                 let Some(ev) = self.event_expr(tc, sp) else {
                     return;
                 };
                 let resume = self.b.new_block();
                 self.set_loc(sp);
-                self.b.wait(ev, resume);
+                match self.vif_dispatch.take() {
+                    // `@vif.sig` through a handle of several possible instances: wait on the
+                    // member of the instance the handle designates now (not on every candidate).
+                    Some((h, n))
+                        if tc.kind() == TK::SignalEvent && n >= 2 && ev.terms.len() % n == 0 =>
+                    {
+                        let g = ev.terms.len() / n;
+                        for k in 0..n {
+                            let (go, next) = (self.b.new_block(), self.b.new_block());
+                            let id = self.b.uint(32, k as u64 + 1);
+                            let eq = self.b.bin(BinOp::Eq, h, id);
+                            self.b.branch(eq, go, next);
+                            self.b.switch_to(go);
+                            let terms = ev.terms[k * g..(k + 1) * g].to_vec();
+                            self.b.wait(carc_ir::EventExpr { terms }, resume);
+                            self.b.switch_to(next);
+                        }
+                        self.b.jump(resume);
+                    }
+                    _ => self.b.wait(ev, resume),
+                }
                 self.b.switch_to(resume);
             }
             TK::CycleDelay => {
@@ -893,6 +919,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.unsup(sp, "wait without a condition");
             return;
         };
+        if self.cond_uses_local(cond) {
+            self.wait_cond_inline(s, cond);
+            return;
+        }
         let k = self.cx.waits.len();
         self.cx.waits.push(cond);
         let resume = self.b.new_block();
@@ -901,6 +931,94 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             cond_body: carc_ir::id(crate::expr::WAIT_BODY_BASE + k),
             resume,
         });
+        self.b.switch_to(resume);
+        if let Some(body) = s.body() {
+            self.stmt(body);
+        }
+    }
+
+    /// Does the expression name a variable local to the running subroutine or block (a task
+    /// argument, a variable declared in the task)? A separate condition body cannot see those.
+    fn cond_uses_local(&self, cond: Expression<'d>) -> bool {
+        let mut stack = vec![cond.as_sem_node()];
+        while let Some(n) = stack.pop() {
+            if let Some(e) = n.as_expression()
+                && e.kind() == sv_lang_kinds::ExpressionKind::NamedValue
+                && let Some(sym) = e.referenced_symbol()
+            {
+                use sv_lang_kinds::SymbolKind as YK;
+                let id = sym.id();
+                if self.locals.contains_key(&id) {
+                    return true;
+                }
+                let global = self.cx.info().var_of.contains_key(&id)
+                    || self.cx.pkgs.vars.contains_key(&id)
+                    || self.cx.pkgs.bad.contains(&id)
+                    || self.cx.classes.stat.contains_key(&id)
+                    || (self.cx.in_class && self.cx.all.iter().any(|i| i.var_of.contains_key(&id)));
+                if !global && matches!(sym.kind(), YK::FormalArgument | YK::Iterator | YK::Variable)
+                {
+                    return true;
+                }
+            }
+            stack.extend(n.children());
+        }
+        false
+    }
+
+    /// `wait (cond)` over a local variable: evaluated in this body, in a loop that waits for a
+    /// change of anything the condition read (a task argument or local that nothing writes is
+    /// not waited on).
+    fn wait_cond_inline(&mut self, s: Statement<'d>, cond: Expression<'d>) {
+        let sp = s.source_range();
+        let (head, wait_blk, resume) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
+        self.b.jump(head);
+        self.b.switch_to(head);
+        self.set_loc(sp);
+        let first = self.b.body().values.len();
+        let v = self.expr(cond);
+        let c = self.cond_bit(v);
+        let mut places: Vec<Place> = Vec::new();
+        for vd in self.b.body().values.iter().skip(first) {
+            if let carc_ir::Op::Read(p) = &vd.op
+                && !places.contains(p)
+            {
+                places.push(p.clone());
+            }
+        }
+        self.b.branch(c, resume, wait_blk);
+        // A local the whole body never writes cannot change under the waiting thread.
+        let written: Vec<Place> = {
+            let body = self.b.body();
+            let mut w = Vec::new();
+            for vd in body.values.iter() {
+                match &vd.op {
+                    carc_ir::Op::Write { place, .. } => w.push(place.clone()),
+                    carc_ir::Op::Call { args, .. } => {
+                        w.extend(args.iter().filter_map(|a| match a {
+                            carc_ir::Arg::Place(p) => Some(p.clone()),
+                            carc_ir::Arg::Val(_) => None,
+                        }))
+                    }
+                    _ => {}
+                }
+            }
+            w
+        };
+        let terms: Vec<carc_ir::EventTerm> = places
+            .into_iter()
+            .filter(|p| match p.root() {
+                Some(Place::Local(_)) => written.iter().any(|w| w.root() == p.root()),
+                _ => true,
+            })
+            .map(|place| carc_ir::EventTerm {
+                edge: carc_ir::Edge::Change,
+                place,
+                iff: None,
+            })
+            .collect();
+        self.b.switch_to(wait_blk);
+        self.b.wait(carc_ir::EventExpr { terms }, head);
         self.b.switch_to(resume);
         if let Some(body) = s.body() {
             self.stmt(body);

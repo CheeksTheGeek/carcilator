@@ -94,6 +94,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 // A virtual interface handle that can designate several instances: wait on
                 // the member of every candidate (a change of another one wakes spuriously).
                 let multi = self.vif_multi(e);
+                if let Some(m) = &multi {
+                    self.vif_dispatch = Some((m.handle, m.places.len()));
+                }
                 let places = match multi {
                     Some(m) => m.places,
                     None => match self.place(e) {

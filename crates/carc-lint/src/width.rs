@@ -377,6 +377,14 @@ pub fn filter(cx: &mut Ctx<'_>, items: Vec<Diagnostic>) -> Vec<Diagnostic> {
         .filter(|d| WIDTH_DIAGS.contains(&d.code))
         .filter_map(|d| from_to(&d.message).map(|(f, t)| (d.file.clone(), d.byte_offset, f, t)))
         .collect();
+    // A constant whose value changes is already reported by slang (`ConstantConversion`,
+    // reworded to Verilator's WIDTH text in carc-front) at the assignment, not at the operand:
+    // one WIDTH warning per assignment, as in Verilator.
+    let value_changed: std::collections::HashSet<(String, usize)> = items
+        .iter()
+        .filter(|d| d.code == diag::ConstantConversion)
+        .map(|d| (d.file.clone(), d.line))
+        .collect();
     items.retain(|d| {
         if (WIDTH_DIAGS.contains(&d.code) || d.code == diag::FloatIntConv)
             && covergroups
@@ -406,6 +414,7 @@ pub fn filter(cx: &mut Ctx<'_>, items: Vec<Diagnostic>) -> Vec<Diagnostic> {
             continue;
         }
         if reported.contains(&(c.file.clone(), c.off, c.from, c.to))
+            || value_changed.contains(&(c.file.clone(), c.line))
             || !added.insert((c.file.clone(), c.off))
         {
             continue;

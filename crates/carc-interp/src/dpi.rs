@@ -172,6 +172,8 @@ pub fn to_dpi_c(types: &TypeTable, ty: TypeId, class: DpiC, v: &Value) -> Result
                 b.to_i64(true).unwrap_or(0)
             },
         },
+        // A `chandle` is a 64-bit vector in the CIR; C sees a pointer.
+        DpiC::Chandle => DpiArg::Chandle(b.to_u64().unwrap_or(0)),
         DpiC::Bit => DpiArg::Bit(u8::from(val[0] & 1 == 1 && unk[0] & 1 == 0)),
         DpiC::Logic => {
             let (a, bv) = (val[0] ^ unk[0], unk[0]);
@@ -219,6 +221,7 @@ pub fn from_dpi(types: &TypeTable, ty: TypeId, a: &DpiArg) -> Result<Value, Stri
             let w = info.width;
             let b = match a {
                 DpiArg::Int { value, .. } => BitVec::from_i64(w, *value),
+                DpiArg::Chandle(p) => BitVec::from_u64(w, *p),
                 DpiArg::Bit(x) => BitVec::from_u64(w, u64::from(*x & 1)),
                 DpiArg::Logic(x) => {
                     let (aa, bb) = (u64::from(*x & 1), u64::from((*x >> 1) & 1));
@@ -409,7 +412,14 @@ impl<'d> Interp<'d> {
         for (k, &p) in body.params.iter().enumerate() {
             let l = &body.locals[p];
             if matches!(l.dir, Some(ArgDir::Output | ArgDir::Inout)) && k < args.len() {
-                args[k] = to_dpi(&d.types, l.ty, &locals.borrow()[p.index()])?;
+                let v = &locals.borrow()[p.index()];
+                args[k] = match (&args[k], v) {
+                    // a `chandle` is a 64-bit vector in the CIR; C passes a pointer
+                    (DpiArg::Chandle(_), Value::Bits(b)) => {
+                        DpiArg::Chandle(b.to_u64().unwrap_or(0))
+                    }
+                    _ => to_dpi(&d.types, l.ty, v)?,
+                };
             }
         }
         if matches!(d.types.get(func.ret), Type::Void) {

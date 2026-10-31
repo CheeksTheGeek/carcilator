@@ -259,7 +259,10 @@ pub unsafe extern "C" fn carc_dpi_export(
         .map(|(k, el)| {
             // SAFETY: `args[k]` addresses the k-th argument per the contract.
             let p = unsafe { *args.add(k) };
-            if el.dir == b'o' && el.kind != b's' {
+            if el.dir == b'o' && el.kind == b's' {
+                // The C `const char*` is uninitialised: never dereference it.
+                DpiArg::Str(Vec::new())
+            } else if el.dir == b'o' {
                 // Output: the C buffer is uninitialised; start from zero.
                 match unsafe { read(el, p) } {
                     DpiArg::Int { width, signed, .. } => DpiArg::Int {

@@ -19,6 +19,8 @@ pub(crate) struct DpiHeader {
 
 /// Parse the text of a `import "DPI-C" [context|pure] [c_name =] function|task ...` declaration.
 pub(crate) fn parse_header(text: &str) -> DpiHeader {
+    // The node text starts with its leading trivia (comments such as `//=====`).
+    let text = &text[text.find("import").unwrap_or(0)..];
     let spaced = text.replace('=', " = ").replace('(', " ( ");
     let mut toks = spaced.split_whitespace();
     let mut c_name = None;
@@ -370,6 +372,14 @@ fn in_uninstantiated_block(sym: SSym<'_>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::parse_header;
+
+    #[test]
+    fn leading_comment_is_not_a_c_name() {
+        let h = parse_header(
+            "\n  //=====\n  // Imports\n  import \"DPI-C\" function void f(input int i);",
+        );
+        assert_eq!(h.c_name, None);
+    }
 
     #[test]
     fn c_name_and_qualifiers() {

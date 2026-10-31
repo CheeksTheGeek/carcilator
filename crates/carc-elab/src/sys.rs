@@ -3,8 +3,8 @@
 
 use crate::expr::Lower;
 use carc_ir::{
-    Arg, DisplayKind, FinishKind, Op, RealBinOp, RealUnOp, Severity, SysFn, Terminator, TypeId,
-    ValueId,
+    Arg, DisplayKind, FinishKind, Op, RealBinOp, RealUnOp, Severity, StrOp, SysFn, Terminator,
+    TypeId, ValueId, WriteKind,
 };
 use sv_lang::{Expression, SourceSpan};
 use sv_lang_kinds::ExpressionKind as EK;
@@ -286,6 +286,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
 
     fn sys_emit(&mut self, ty: TypeId, mut f: SysFn, args: Vec<Arg>) -> ValueId {
         if let SysFn::Display { fmt, .. } | SysFn::SFormatF { fmt } = &mut f
+            && has_lib_spec(fmt)
+        {
+            // `%l`: library and module name of the scope (Verilator prints `work.<module>`).
+            let lib = format!("work.{}", self.cx.info().body.name()).replace('%', "%%");
+            *fmt = expand_lib(fmt, &lib);
+        }
+        if let SysFn::Display { fmt, .. } | SysFn::SFormatF { fmt } = &mut f
             && (!self.m_path.is_empty() || self.m_base.is_some())
         {
             *fmt = with_block_path(fmt, self.m_base.as_deref(), &self.m_path);
@@ -354,6 +361,29 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let (fmt, a) = self.fmt_and_args(&args, 0, 'd');
                 self.set_loc(sp);
                 self.sys_emit(ty, SysFn::SFormatF { fmt }, a)
+            }
+            "$sformat" | "$swrite" | "$swriteb" | "$swriteo" | "$swriteh" if args.len() >= 2 => {
+                let radix = match name.as_str() {
+                    "$swriteb" => 'b',
+                    "$swriteo" => 'o',
+                    "$swriteh" => 'h',
+                    _ => 'd',
+                };
+                let Some((dst, dty)) = self.place(args[0]) else {
+                    self.unsup(sp, "$sformat destination");
+                    return self.poison(ty);
+                };
+                let (fmt, a) = self.fmt_and_args(&args, 1, radix);
+                self.set_loc(sp);
+                let st = self.b.types().string();
+                let v = self.sys_emit(st, SysFn::SFormatF { fmt }, a);
+                let v = if self.is_bits(dty) {
+                    self.b.emit(dty, Op::Str(StrOp::ToBits, vec![v]))
+                } else {
+                    self.fit(v, dty)
+                };
+                self.b.write(dst, v, WriteKind::Blocking);
+                self.b.uint(1, 0)
             }
             "$finish" | "$stop" => {
                 let level = args
@@ -652,6 +682,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.inline_c(sp, e, ty)
             }
             _ => {
+                if let Some(v) = self.array_query(&name, e, ty) {
+                    return v;
+                }
                 if let Some(v) = self.container_method(&name, e, ty) {
                     return v;
                 }
@@ -729,6 +762,41 @@ fn with_block_path(fmt: &str, base: Option<&str>, path: &[String]) -> String {
                 out.push(n);
             }
             None => out.push('%'),
+        }
+    }
+    out
+}
+
+/// True when `fmt` holds a `%l` / `%L` conversion (not `%%l`).
+fn has_lib_spec(fmt: &str) -> bool {
+    expand_lib(fmt, "") != fmt
+}
+
+/// `fmt` with each `%l` / `%L` conversion (flags and width kept out) replaced by `lib`.
+fn expand_lib(fmt: &str, lib: &str) -> String {
+    let mut out = String::with_capacity(fmt.len());
+    let mut it = fmt.chars().peekable();
+    while let Some(c) = it.next() {
+        if c != '%' {
+            out.push(c);
+            continue;
+        }
+        let mut spec = String::from("%");
+        while let Some(&n) = it.peek() {
+            if n.is_ascii_digit() || n == '-' || n == '0' || n == '.' {
+                spec.push(n);
+                it.next();
+            } else {
+                break;
+            }
+        }
+        match it.next() {
+            Some('l' | 'L') => out.push_str(lib),
+            Some(n) => {
+                out.push_str(&spec);
+                out.push(n);
+            }
+            None => out.push_str(&spec),
         }
     }
     out

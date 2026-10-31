@@ -85,7 +85,7 @@ autoexpand_vectornets,delay_mode_distributed,delay_mode_unit,delay_mode_zero,def
 
 /// A command-line source file, found as given or, like Verilator's `V3Options::filePath`, in the
 /// `-y` / `+incdir` search directories.
-fn resolve_file(opts: &Options, f: &str) -> Option<String> {
+pub(crate) fn resolve_file(opts: &Options, f: &str) -> Option<String> {
     if Path::new(f).is_file() {
         return Some(f.to_string());
     }
@@ -121,6 +121,12 @@ pub fn driver_args(opts: &Options, diag: &Diag, allow_use_before_declare: bool) 
     push("--libraries-inherit-macros");
     if !opts.relative_includes {
         push("--disable-local-includes");
+    }
+    // Rewritten copies of the sources (hierarchical type references) come first.
+    let shadow_dir = SHADOW.with(|s| s.borrow().as_ref().map(|sh| sh.dir().to_path_buf()));
+    if let Some(d) = &shadow_dir {
+        push("-I");
+        push(&d.to_string_lossy());
     }
     // Verilator searches the current directory before any -I directory.
     push("-I");
@@ -212,10 +218,21 @@ pub fn driver_args(opts: &Options, diag: &Diag, allow_use_before_declare: bool) 
             push(x);
         }
     }
-    for f in &resolved_files(opts) {
-        push(f);
+    for (given, f) in opts.files.iter().zip(resolved_files(opts)) {
+        let shadow = SHADOW.with(|s| {
+            s.borrow()
+                .as_ref()
+                .and_then(|sh| sh.file(given).map(|p| p.to_string_lossy().into_owned()))
+        });
+        a.push(shadow.unwrap_or(f));
     }
     a
+}
+
+thread_local! {
+    /// Rewritten sources in force for this thread's compile ([`crate::hier_types`]).
+    static SHADOW: std::cell::RefCell<Option<crate::hier_types::Shadow>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// Apply the parsed `-W*` options to `diag`, in Verilator's order: the global
@@ -318,7 +335,21 @@ pub fn compile_with_filter(
     let policy = RoutePolicy {
         show_slang_only: opts.wall,
     };
+    SHADOW.with(|s| *s.borrow_mut() = None);
     let (mut design, mut items) = build(opts, diag, false, false)?;
+    // slang rejects a type named through an instance (`if0.rq_t`); Verilator accepts it.
+    if items.iter().any(|d| {
+        d.code == diag::TypeHierarchical
+            || d.code == diag::AssignToNet
+            || d.code == diag::InOutVarPortConn
+            || d.code == diag::FormatUnspecifiedType
+            || (d.code == diag::BadAssignment && d.message.contains("chandle"))
+    }) && let Some(shadow) = crate::hier_types::plan(opts, &items)
+    {
+        SHADOW.with(|s| *s.borrow_mut() = Some(shadow));
+        (design, items) = build(opts, diag, false, false)?;
+    }
+    let _shadow_guard = ShadowGuard;
     // Verilator accepts an integral value connected to an enum-typed port (no `checkEnum` on
     // pins) but rejects it in assignments. slang's `--relax-enum-conversions` relaxes both, so
     // when a conversion error sits on a port connection the design is compiled again relaxed and
@@ -369,12 +400,15 @@ pub fn compile_with_filter(
     if std::env::var_os("CARC_SLANG_DUMP").is_some() {
         for d in &items {
             eprintln!(
-                "SLANG {:?} {} {}:{} {}",
+                "SLANG {:?} {} {}:{} {} [off={} len={} src={}]",
                 d.severity,
                 d.code.name(),
                 d.file,
                 d.line,
-                d.message
+                d.message,
+                d.byte_offset,
+                d.byte_len,
+                d.source.is_some()
             );
         }
     }
@@ -434,6 +468,15 @@ pub fn compile_with_filter(
     Some(design)
 }
 
+/// Removes the shadow sources when the compile ends.
+struct ShadowGuard;
+
+impl Drop for ShadowGuard {
+    fn drop(&mut self) {
+        SHADOW.with(|s| *s.borrow_mut() = None);
+    }
+}
+
 /// The names of every instance (and instance array) in the design.
 fn instance_names(design: &sv_lang::Design) -> std::collections::HashSet<String> {
     use sv_lang::kinds::SymbolKind;
@@ -483,7 +526,7 @@ fn build(
     };
     match driver.compile() {
         Ok(d) => {
-            let items = d.diagnostics().items().to_vec();
+            let items = shadow_items(d.diagnostics().items().to_vec());
             if items.iter().any(is_unknown_c_function)
                 && let Some(r) = compile_with_c_functions(&driver)
             {
@@ -501,6 +544,19 @@ fn build(
             None
         }
     }
+}
+
+/// Undo the rewrites of [`crate::hier_types`] in `items`: drop what is about the dummy
+/// variables and restore the user's source text.
+fn shadow_items(mut items: Vec<Diagnostic>) -> Vec<Diagnostic> {
+    if SHADOW.with(|s| s.borrow().is_none()) {
+        return items;
+    }
+    items.retain(|d| !crate::hier_types::is_dummy_diag(d));
+    for d in &mut items {
+        crate::hier_types::strip_directive(d);
+    }
+    items
 }
 
 /// slang's "unknown system name '$c...'" for Verilator's inline-C functions `$c` / `$cN`.

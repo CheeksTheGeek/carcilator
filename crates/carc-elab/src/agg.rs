@@ -144,4 +144,63 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         };
         Some(v)
     }
+
+    /// `$size/$left/$right/$low/$high/$increment` of a dynamic array or queue (first dimension;
+    /// an array bounds query on dynamic data is not constant-folded by slang). The bounds are
+    /// `[0 : size-1]`, so `$increment` is -1 unless the array has at most one element.
+    pub(crate) fn array_query(
+        &mut self,
+        name: &str,
+        e: Expression<'d>,
+        ty: TypeId,
+    ) -> Option<ValueId> {
+        if !matches!(
+            name,
+            "$size" | "$left" | "$right" | "$low" | "$high" | "$increment"
+        ) {
+            return None;
+        }
+        let args = e.operands();
+        let recv = *args.first()?;
+        if let Some(d) = args.get(1) {
+            // Only the first dimension is dynamic data here.
+            if Self::const_i64(*d)? != 1 {
+                return None;
+            }
+        }
+        if !recv.expr_type()?.canonical().is_unpacked_array() {
+            return None;
+        }
+        let (target, bty) = self.place(recv)?;
+        if !matches!(
+            self.b.types().get(bty),
+            Type::Dynamic { .. } | Type::Queue { .. }
+        ) {
+            return None;
+        }
+        self.set_loc(e.source_range());
+        let int = self.b.types().bits(32, true, false);
+        let size = self.b.emit(
+            int,
+            Op::Agg {
+                op: AggOp::Size,
+                target,
+                args: Vec::new(),
+                with: None,
+            },
+        );
+        let one = self.b.sint(32, 1);
+        let v = match name {
+            "$size" => size,
+            "$left" | "$low" => self.b.sint(32, 0),
+            "$right" | "$high" => self.b.bin(BinOp::Sub, size, one),
+            _ => {
+                // left (0) >= right (size - 1): +1, else -1
+                let le = self.b.bin(BinOp::Le, size, one);
+                let (p, m) = (self.b.sint(32, 1), self.b.sint(32, -1));
+                self.b.mux(le, p, m)
+            }
+        };
+        Some(self.fit(v, ty))
+    }
 }

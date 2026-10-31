@@ -1,13 +1,13 @@
 # native generator verdicts for the tests whose --interp run passes
-# interp-pass tests: 2103
-# reached the generator: 1563
-# accepted (OK): 1525
-# unsupported: 38
-# n/a (no generator call: front-end-only, own C++ harness): 540
+# interp-pass tests: 2148
+# reached the generator: 1589
+# accepted (OK): 1559
+# unsupported: 30
+# n/a (no generator call: front-end-only, own C++ harness): 559
 count	reason	tests
 13	drive strengths	t_gate_strength t_pull_bitsel t_pull_bitsel_whole t_strength_assignments_constants t_strength_equal_strength t_strength_strongest_constant t_strength_strongest_non_tristate t_tri_inout2 t_tri_pull_implicit t_tri_pullup t_tri_pullup_bus t_tri_pullup_pins_inout t_tri_pullvec
-9	DPI in a hierarchy	t_dpi_class_param t_dpi_context t_dpi_context_noopt t_dpi_export_scope_flat t_dpi_export_unpack t_dpi_inline_new t_fork_cfunc_finish t_opt_const_shortcut t_trace_split_cfuncs_dpi_export
 6	combinational process reading a package or class member	t_class_param_typedef3 t_class_param_typedef4 t_class_param_typedef5 t_multidriven_funcret0 t_struct_param_overflow t_unpacked_str_init
 5	place argument of a system task	t_sys_fgets_loop t_sys_file_eof t_sys_file_scan t_sys_file_scan2 t_sys_file_scan_delay
 4	no top	t_class_defaultparam_import t_mod_nomod t_recursive_module_bug t_udp_binary
+1	edge or part select on a non-bit variable	t_process_fork
 1	system task System	t_sys_system

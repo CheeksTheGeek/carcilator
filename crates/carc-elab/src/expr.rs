@@ -1665,6 +1665,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.packed_select(e, base, &bt, ty)
             }
             EK::MemberAccess => {
+                if let Some(v) = self.cov_option_read(e, ty) {
+                    return v;
+                }
                 let base = e.operands().first().copied().or_else(|| e.operand());
                 let (Some(base), Some(f)) = (base, e.member_symbol()) else {
                     return self.poison(ty);
@@ -2418,6 +2421,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 s.fit(v, t)
             })
         {
+            return v;
+        }
+        if let Some(v) = self.cov_option_assign(lhs, rhs, ty) {
             return v;
         }
         let multi = self.vif_multi(lhs);

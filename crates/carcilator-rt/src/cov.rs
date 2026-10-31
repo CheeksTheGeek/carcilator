@@ -64,6 +64,23 @@ pub mod op {
     pub const ITEM_COV: u16 = 19;
     /// No effect: a void-typed result for a statement-level call.
     pub const NOP: u16 = 20;
+    /// text `[name, kind, file, line, col]`, args `[h, cross]`: start an explicit cross bin; the
+    /// `XLEAF`/`XRANGE`/`XNOT`/`XAND`/`XOR` that follow build its selection in postfix order.
+    pub const XBIN: u16 = 21;
+    /// text `[bin name]` (empty: every bin), args `[h, cross, dimension]`: `binsof(cp.bin)`.
+    pub const XLEAF: u16 = 22;
+    /// args `[h, cross, lo, hi]`: a value range of the last leaf's `intersect`.
+    pub const XRANGE: u16 = 23;
+    /// args `[h, cross]`: `!`, `&&` and `||` on the selection stack.
+    pub const XNOT: u16 = 24;
+    pub const XAND: u16 = 25;
+    pub const XOR: u16 = 26;
+    /// text `[value]`, args `[h, scope, key]`: set a string option (`option.name`, `.comment`).
+    pub const OPT_STR: u16 = 27;
+    /// args `[h, scope, key]` -> string option.
+    pub const OPT_GETS: u16 = 28;
+    /// args `[h, scope, key]` -> integer option.
+    pub const OPT_GET: u16 = 29;
 }
 
 /// `OPT` scope of the covergroup itself.
@@ -79,6 +96,8 @@ pub const OPT_AUTO_BIN_MAX: u128 = 4;
 pub const OPT_PER_INSTANCE: u128 = 5;
 pub const OPT_TYPE_WEIGHT: u128 = 6;
 pub const OPT_MERGE: u128 = 7;
+pub const OPT_NAME: u128 = 8;
+pub const OPT_COMMENT: u128 = 9;
 
 /// `BIN` flag bits.
 pub const BIN_WILDCARD: u128 = 1;
@@ -118,6 +137,8 @@ struct TItem {
 #[derive(Clone, Debug)]
 struct Bin {
     name: String,
+    /// The declaration's name (`b` of `b[3]`).
+    decl: String,
     kind: Kind,
     deflt: bool,
     ranges: Vec<(i128, i128)>,
@@ -126,6 +147,8 @@ struct Bin {
     seqs: Vec<Vec<TItem>>,
     /// Partial matches of each flattened sequence: the number of items matched so far.
     state: Vec<Vec<usize>>,
+    /// The flattened alternatives of `seqs`.
+    flat: Vec<Vec<TStep>>,
     count: u64,
     file: String,
     line: u32,
@@ -184,10 +207,35 @@ struct XBin {
     kind: Kind,
     count: u64,
     /// For automatic bins: the bin index per dimension (index into `Cp::normal`).
-    tuple: Vec<usize>,
     file: String,
     line: u32,
     col: u32,
+}
+
+/// A cross bin selection (`binsof(cp.bin) intersect {..}` combined with `!`, `&&`, `||`).
+#[derive(Clone, Debug)]
+enum Sel {
+    Leaf {
+        dim: usize,
+        name: String,
+        ranges: Vec<(i128, i128)>,
+    },
+    Not(Box<Sel>),
+    And(Box<Sel>, Box<Sel>),
+    Or(Box<Sel>, Box<Sel>),
+}
+
+#[derive(Clone, Debug)]
+struct XExp {
+    name: String,
+    kind: Kind,
+    count: u64,
+    file: String,
+    line: u32,
+    col: u32,
+    stack: Vec<Sel>,
+    /// Linear tuple indices the selection holds.
+    tuples: Vec<usize>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -199,13 +247,18 @@ struct Cross {
     cps: Vec<usize>,
     opts: BTreeMap<u128, u128>,
     bins: Vec<XBin>,
+    exp: Vec<XExp>,
+    /// Linear tuple index to the automatic bin holding it (`usize::MAX`: claimed by an explicit
+    /// bin).
+    auto_of: Vec<usize>,
+    /// Linear tuple index to the explicit bins selecting it.
+    owners: std::collections::HashMap<usize, Vec<usize>>,
+    sizes: Vec<usize>,
 }
 
 #[derive(Clone, Debug, Default)]
 struct Inst {
     tyname: String,
-    file: String,
-    merge: bool,
     type_weight: i64,
     opts: BTreeMap<u128, u128>,
     cps: Vec<Cp>,
@@ -214,6 +267,7 @@ struct Inst {
     inst_name: String,
     pending: Vec<String>,
     finished: bool,
+    strs: BTreeMap<u128, String>,
 }
 
 /// The coverage state of one run.
@@ -233,7 +287,11 @@ fn opt(m: &BTreeMap<u128, u128>, k: u128, d: u128) -> u128 {
 /// value), so comparisons never wrap.
 fn key(v: u128, width: u32, signed: bool) -> i128 {
     let w = width.clamp(1, 128);
-    let mask = if w == 128 { u128::MAX } else { (1u128 << w) - 1 };
+    let mask = if w == 128 {
+        u128::MAX
+    } else {
+        (1u128 << w) - 1
+    };
     let v = v & mask;
     if signed && w < 128 && (v >> (w - 1)) & 1 == 1 {
         (v | !mask) as i128
@@ -316,7 +374,11 @@ impl Cp {
     fn domain(&self) -> (i128, i128) {
         let w = self.width.clamp(1, 128);
         if w >= 127 {
-            return if self.signed { (i128::MIN, i128::MAX) } else { (0, i128::MAX) };
+            return if self.signed {
+                (i128::MIN, i128::MAX)
+            } else {
+                (0, i128::MAX)
+            };
         }
         if self.signed {
             (-(1i128 << (w - 1)), (1i128 << (w - 1)) - 1)
@@ -335,12 +397,14 @@ impl Cp {
         let mut out: Vec<Bin> = Vec::new();
         let mk = |d: &Decl, name: String, ranges: Vec<(i128, i128)>| Bin {
             name,
+            decl: d.name.clone(),
             kind: d.kind,
             deflt: d.flags & BIN_DEFAULT != 0,
             ranges,
             pats: d.pats.clone(),
             seqs: d.seqs.clone(),
             state: Vec::new(),
+            flat: Vec::new(),
             count: 0,
             file: d.file.clone(),
             line: d.line,
@@ -410,12 +474,20 @@ impl Cp {
                 let mut l = lo;
                 loop {
                     let remaining = (hi - l) as u128 + 1;
-                    let room = if bin_i + 1 == n { u128::MAX } else { per - cur_n };
+                    let room = if bin_i + 1 == n {
+                        u128::MAX
+                    } else {
+                        per - cur_n
+                    };
                     let take = remaining.min(room);
                     cur.push((l, l + (take - 1) as i128));
                     cur_n += take;
                     if bin_i + 1 != n && cur_n == per {
-                        out.push(mk(d, format!("{}[{}]", d.name, bin_i), std::mem::take(&mut cur)));
+                        out.push(mk(
+                            d,
+                            format!("{}[{}]", d.name, bin_i),
+                            std::mem::take(&mut cur),
+                        ));
                         bin_i += 1;
                         cur_n = 0;
                     }
@@ -426,7 +498,11 @@ impl Cp {
                 }
             }
             if !cur.is_empty() {
-                out.push(mk(d, format!("{}[{}]", d.name, bin_i), std::mem::take(&mut cur)));
+                out.push(mk(
+                    d,
+                    format!("{}[{}]", d.name, bin_i),
+                    std::mem::take(&mut cur),
+                ));
             }
         }
         if let Some(d) = auto_decl.filter(|_| !user_normal) {
@@ -443,7 +519,11 @@ impl Cp {
             let per = total / n;
             for i in 0..n {
                 let lo = dlo + (i * per) as i128;
-                let hi = if i + 1 == n { dhi } else { lo + (per - 1) as i128 };
+                let hi = if i + 1 == n {
+                    dhi
+                } else {
+                    lo + (per - 1) as i128
+                };
                 out.push(mk(&d, format!("auto_{i}"), vec![(lo, hi)]));
             }
         }
@@ -480,54 +560,91 @@ impl Inst {
         for x in 0..self.crosses.len() {
             let at = opt(&self.crosses[x].opts, OPT_AT_LEAST, at_g);
             self.crosses[x].opts.insert(OPT_AT_LEAST, at);
-            // Automatic bins: the product of the live normal bins.
             let dims: Vec<usize> = self.crosses[x].cps.clone();
             let sizes: Vec<usize> = dims.iter().map(|&c| self.cps[c].normal.len()).collect();
             let total: usize = sizes.iter().product();
+            // Explicit bins: the tuples their selections hold.
+            let mut exp = std::mem::take(&mut self.crosses[x].exp);
+            let mut owners: std::collections::HashMap<usize, Vec<usize>> = Default::default();
+            if !sizes.is_empty() && total > 0 {
+                for (ei, e) in exp.iter_mut().enumerate() {
+                    let Some(root) = e.stack.pop() else { continue };
+                    for lin in 0..total {
+                        let mut rem = lin;
+                        let mut idx = vec![0usize; dims.len()];
+                        for d in (0..dims.len()).rev() {
+                            idx[d] = rem % sizes[d];
+                            rem /= sizes[d];
+                        }
+                        if self.sel_holds(&root, &dims, &idx) {
+                            e.tuples.push(lin);
+                            owners.entry(lin).or_default().push(ei);
+                        }
+                    }
+                }
+            }
+            // Automatic bins: the product of the live normal bins, less what explicit bins hold.
             let mut bins = Vec::new();
+            let mut auto_of = vec![usize::MAX; total];
             if !sizes.is_empty() && total > 0 {
                 let mut idx = vec![0usize; dims.len()];
-                loop {
-                    let name = idx
-                        .iter()
-                        .zip(&dims)
-                        .map(|(&i, &c)| {
-                            let cp = &self.cps[c];
-                            cp.bins[cp.normal[i]].name.clone()
-                        })
-                        .collect::<Vec<_>>()
-                        .join(",");
-                    bins.push(XBin {
-                        name: format!("<{name}>"),
-                        kind: Kind::Normal,
-                        count: 0,
-                        tuple: idx.clone(),
-                        file: self.crosses[x].file.clone(),
-                        line: self.crosses[x].line,
-                        col: self.crosses[x].col,
-                    });
-                    let mut d = dims.len();
-                    loop {
-                        if d == 0 {
-                            break;
-                        }
-                        d -= 1;
+                for (lin, slot) in auto_of.iter_mut().enumerate() {
+                    if !owners.contains_key(&lin) {
+                        let name = idx
+                            .iter()
+                            .zip(&dims)
+                            .map(|(&i, &c)| {
+                                let cp = &self.cps[c];
+                                cp.bins[cp.normal[i]].name.clone()
+                            })
+                            .collect::<Vec<_>>()
+                            .join(",");
+                        *slot = bins.len();
+                        bins.push(XBin {
+                            name: format!("<{name}>"),
+                            kind: Kind::Normal,
+                            count: 0,
+                            file: self.crosses[x].file.clone(),
+                            line: self.crosses[x].line,
+                            col: self.crosses[x].col,
+                        });
+                    }
+                    for d in (0..dims.len()).rev() {
                         idx[d] += 1;
                         if idx[d] < sizes[d] {
                             break;
                         }
                         idx[d] = 0;
-                        if d == 0 {
-                            d = usize::MAX;
-                            break;
-                        }
-                    }
-                    if d == usize::MAX {
-                        break;
                     }
                 }
             }
-            self.crosses[x].bins = bins;
+            let xr = &mut self.crosses[x];
+            xr.bins = bins;
+            xr.exp = exp;
+            xr.auto_of = auto_of;
+            xr.owners = owners;
+            xr.sizes = sizes;
+        }
+    }
+
+    /// Does the selection hold for the tuple `idx` (a bin index per dimension)?
+    fn sel_holds(&self, sel: &Sel, dims: &[usize], idx: &[usize]) -> bool {
+        match sel {
+            Sel::Leaf { dim, name, ranges } => {
+                let Some(&c) = dims.get(*dim) else {
+                    return false;
+                };
+                let cp = &self.cps[c];
+                let b = &cp.bins[cp.normal[idx[*dim]]];
+                (name.is_empty() || *name == b.name || *name == b.decl)
+                    && (ranges.is_empty()
+                        || b.ranges
+                            .iter()
+                            .any(|&(l, h)| ranges.iter().any(|&(rl, rh)| l <= rh && rl <= h)))
+            }
+            Sel::Not(a) => !self.sel_holds(a, dims, idx),
+            Sel::And(a, b) => self.sel_holds(a, dims, idx) && self.sel_holds(b, dims, idx),
+            Sel::Or(a, b) => self.sel_holds(a, dims, idx) || self.sel_holds(b, dims, idx),
         }
     }
 
@@ -553,8 +670,7 @@ impl Inst {
             let mut msgs = Vec::new();
             // Ignore and illegal bins first.
             for b in cp.bins.iter() {
-                if b.kind != Kind::Normal && b.seqs.is_empty() && cp.matches(b, kv, v) && !b.deflt
-                {
+                if b.kind != Kind::Normal && b.seqs.is_empty() && cp.matches(b, kv, v) && !b.deflt {
                     excluded = true;
                 }
             }
@@ -622,8 +738,8 @@ impl Inst {
             self.pending.extend(msgs);
         }
         // Crosses.
-        for x in &mut self.crosses {
-            let lists: Vec<Vec<usize>> = x
+        for xi in 0..self.crosses.len() {
+            let lists: Vec<Vec<usize>> = self.crosses[xi]
                 .cps
                 .iter()
                 .map(|&c| {
@@ -634,14 +750,24 @@ impl Inst {
                         .collect()
                 })
                 .collect();
-            if lists.iter().any(Vec::is_empty) {
+            if lists.is_empty() || lists.iter().any(Vec::is_empty) {
                 continue;
             }
+            let x = &mut self.crosses[xi];
+            let mut hit_exp: Vec<usize> = Vec::new();
             let mut idx = vec![0usize; lists.len()];
             'outer: loop {
-                let tuple: Vec<usize> = idx.iter().zip(&lists).map(|(&i, l)| l[i]).collect();
-                if let Some(b) = x.bins.iter_mut().find(|b| b.tuple == tuple) {
-                    b.count += 1;
+                let mut lin = 0usize;
+                for (d, l) in lists.iter().enumerate() {
+                    lin = lin * x.sizes[d] + l[idx[d]];
+                }
+                if let Some(&ab) = x.auto_of.get(lin)
+                    && ab != usize::MAX
+                {
+                    x.bins[ab].count += 1;
+                }
+                if let Some(o) = x.owners.get(&lin) {
+                    hit_exp.extend(o.iter().copied());
                 }
                 let mut d = lists.len();
                 loop {
@@ -656,6 +782,18 @@ impl Inst {
                     idx[d] = 0;
                 }
             }
+            hit_exp.sort_unstable();
+            hit_exp.dedup();
+            for e in hit_exp {
+                x.exp[e].count += 1;
+                if x.exp[e].kind == Kind::Illegal {
+                    self.pending.push(format!(
+                        "Illegal bin '{}' hit in cross '{}'",
+                        x.exp[e].name, x.name
+                    ));
+                    illegal += 1;
+                }
+            }
         }
         illegal
     }
@@ -663,18 +801,20 @@ impl Inst {
     /// `(covered, total)` of a coverpoint.
     fn cp_parts(cp: &Cp) -> (f64, f64) {
         let at = opt(&cp.opts, OPT_AT_LEAST, 1) as u64;
-        let covered = cp.normal.iter().filter(|&&i| cp.bins[i].count >= at).count();
+        let covered = cp
+            .normal
+            .iter()
+            .filter(|&&i| cp.bins[i].count >= at)
+            .count();
         (covered as f64, cp.normal.len() as f64)
     }
 
     fn cross_parts(x: &Cross) -> (f64, f64) {
         let at = opt(&x.opts, OPT_AT_LEAST, 1) as u64;
-        let covered = x
-            .bins
-            .iter()
-            .filter(|b| b.kind == Kind::Normal && b.count >= at)
-            .count();
-        let total = x.bins.iter().filter(|b| b.kind == Kind::Normal).count();
+        let live = |e: &&XExp| e.kind == Kind::Normal && !e.tuples.is_empty();
+        let covered = x.bins.iter().filter(|b| b.count >= at).count()
+            + x.exp.iter().filter(|e| live(e) && e.count >= at).count();
+        let total = x.bins.len() + x.exp.iter().filter(live).count();
         (covered as f64, total as f64)
     }
 
@@ -724,24 +864,81 @@ fn calculate(weighted: f64, weights: f64, weight: i64) -> f64 {
     weighted / weights
 }
 
+/// One step of a flattened transition sequence: the values that advance it, and the values that
+/// may be skipped (staying in place) before it matches, for `[->]` and `[=]` repeats.
+#[derive(Clone, Debug)]
+struct TStep {
+    ranges: Vec<(i128, i128)>,
+    /// Values a step may wait through: `Some(ranges)` stays while the value is outside them.
+    wait_outside: Option<Vec<(i128, i128)>>,
+}
+
+fn in_ranges(r: &[(i128, i128)], v: i128) -> bool {
+    r.iter().any(|&(l, h)| l <= v && v <= h)
+}
+
+/// Flatten a sequence of repeated items into alternatives of plain steps (IEEE 1800-2023 19.5.1).
+fn flatten_seq(seq: &[TItem]) -> Vec<Vec<TStep>> {
+    let mut out: Vec<Vec<TStep>> = vec![Vec::new()];
+    for it in seq {
+        let (from, to) = if it.rep == 0 {
+            (1, 1)
+        } else {
+            (it.from.max(1) as usize, it.to.max(it.from).max(1) as usize)
+        };
+        let mut next = Vec::new();
+        for n in from..=to.min(from + 64) {
+            for pre in &out {
+                let mut v = pre.clone();
+                for k in 0..n {
+                    let wait = (it.rep >= 2).then(|| it.ranges.clone());
+                    // The trailing wait of `[= n]` belongs to the step after the last copy.
+                    v.push(TStep {
+                        ranges: it.ranges.clone(),
+                        wait_outside: if k == 0 && it.rep < 2 { None } else { wait },
+                    });
+                }
+                if it.rep == 2 {
+                    v.last_mut()
+                        .map(|l| l.wait_outside.get_or_insert_with(Vec::new));
+                }
+                next.push(v);
+            }
+        }
+        out = next;
+    }
+    out
+}
+
 /// Advance the partial matches of a transition bin on a new value; true when it completed.
-fn trans_step(b: &mut Bin, kv: i128, prev: Option<i128>, _signed: bool, _width: u32) -> bool {
-    let _ = prev;
-    if b.state.len() != b.seqs.len() {
-        b.state = b.seqs.iter().map(|_| Vec::new()).collect();
+fn trans_step(b: &mut Bin, kv: i128, _prev: Option<i128>, _signed: bool, _width: u32) -> bool {
+    if b.state.is_empty() {
+        for seq in &b.seqs {
+            for flat in flatten_seq(seq) {
+                b.flat.push(flat);
+            }
+        }
+        b.state = b.flat.iter().map(|_| Vec::new()).collect();
     }
     let mut done = false;
-    for (si, seq) in b.seqs.iter().enumerate() {
+    for (si, flat) in b.flat.iter().enumerate() {
         let mut next: Vec<usize> = Vec::new();
         let starts = std::iter::once(0usize).chain(b.state[si].iter().copied());
         for pos in starts {
-            let item = &seq[pos];
-            if item.ranges.iter().any(|&(lo, hi)| lo <= kv && kv <= hi) {
-                if pos + 1 == seq.len() {
+            let step = &flat[pos];
+            if in_ranges(&step.ranges, kv) {
+                if pos + 1 == flat.len() {
                     done = true;
                 } else {
                     next.push(pos + 1);
                 }
+            } else if pos > 0
+                && step
+                    .wait_outside
+                    .as_ref()
+                    .is_some_and(|w| !in_ranges(w, kv))
+            {
+                next.push(pos);
             }
         }
         next.sort_unstable();
@@ -781,8 +978,6 @@ impl CovDb {
                 self.write_file |= arg(2) != 0;
                 self.insts.push(Inst {
                     tyname: field(text, 0).to_string(),
-                    file: field(text, 1).to_string(),
-                    merge: arg(0) != 0,
                     type_weight: arg(1) as i64,
                     ..Inst::default()
                 });
@@ -819,7 +1014,10 @@ impl CovDb {
                 Ret::Int(inst.cps.len() as u64 - 1)
             }
             op::BIN | op::ENUMBIN => {
-                if let Some(cp) = self.inst(arg(0)).and_then(|i| i.cps.get_mut(arg(1) as usize)) {
+                if let Some(cp) = self
+                    .inst(arg(0))
+                    .and_then(|i| i.cps.get_mut(arg(1) as usize))
+                {
                     if opc == op::ENUMBIN {
                         let v = cp.k(arg(2));
                         cp.decls.push(Decl {
@@ -863,7 +1061,10 @@ impl CovDb {
                 Ret::Void
             }
             op::RANGE | op::WILD | op::TSEQ | op::TITEM => {
-                if let Some(cp) = self.inst(arg(0)).and_then(|i| i.cps.get_mut(arg(1) as usize)) {
+                if let Some(cp) = self
+                    .inst(arg(0))
+                    .and_then(|i| i.cps.get_mut(arg(1) as usize))
+                {
                     let signed = cp.signed;
                     let (lo, hi) = (arg(2), arg(3));
                     // Bounds are mathematical integers (two's complement in 128 bits).
@@ -910,6 +1111,93 @@ impl CovDb {
                 });
                 Ret::Int(inst.crosses.len() as u64 - 1)
             }
+            op::XBIN => {
+                if let Some(x) = self
+                    .inst(arg(0))
+                    .and_then(|i| i.crosses.get_mut(arg(1) as usize))
+                {
+                    x.exp.push(XExp {
+                        name: field(text, 0).to_string(),
+                        kind: match field(text, 1) {
+                            "i" => Kind::Ignore,
+                            "x" => Kind::Illegal,
+                            _ => Kind::Normal,
+                        },
+                        count: 0,
+                        file: field(text, 2).to_string(),
+                        line: num(text, 3),
+                        col: num(text, 4),
+                        stack: Vec::new(),
+                        tuples: Vec::new(),
+                    });
+                }
+                Ret::Void
+            }
+            op::XLEAF | op::XRANGE | op::XNOT | op::XAND | op::XOR => {
+                if let Some(e) = self
+                    .inst(arg(0))
+                    .and_then(|i| i.crosses.get_mut(arg(1) as usize))
+                    .and_then(|x| x.exp.last_mut())
+                {
+                    match opc {
+                        op::XLEAF => e.stack.push(Sel::Leaf {
+                            dim: arg(2) as usize,
+                            name: field(text, 0).to_string(),
+                            ranges: Vec::new(),
+                        }),
+                        op::XRANGE => {
+                            if let Some(Sel::Leaf { ranges, .. }) = e.stack.last_mut() {
+                                ranges.push((arg(2) as i128, arg(3) as i128));
+                            }
+                        }
+                        op::XNOT => {
+                            if let Some(a) = e.stack.pop() {
+                                e.stack.push(Sel::Not(Box::new(a)));
+                            }
+                        }
+                        _ => {
+                            if let (Some(b), Some(a)) = (e.stack.pop(), e.stack.pop()) {
+                                e.stack.push(if opc == op::XAND {
+                                    Sel::And(Box::new(a), Box::new(b))
+                                } else {
+                                    Sel::Or(Box::new(a), Box::new(b))
+                                });
+                            }
+                        }
+                    }
+                }
+                Ret::Void
+            }
+            op::OPT_STR => {
+                if let Some(i) = self.inst(arg(0)) {
+                    i.strs.insert(arg(2), field(text, 0).to_string());
+                }
+                Ret::Void
+            }
+            op::OPT_GETS => Ret::Str(
+                self.inst(arg(0))
+                    .and_then(|i| i.strs.get(&arg(2)).cloned())
+                    .unwrap_or_default(),
+            ),
+            op::OPT_GET => Ret::Int(self.inst(arg(0)).map_or(0, |i| {
+                let (scope, k) = (arg(1), arg(2));
+                let m = if scope == SCOPE_GROUP {
+                    Some(&i.opts)
+                } else if scope >= SCOPE_CROSS {
+                    i.crosses
+                        .get((scope - SCOPE_CROSS) as usize)
+                        .map(|x| &x.opts)
+                } else {
+                    i.cps.get(scope as usize).map(|c| &c.opts)
+                };
+                let def = match k {
+                    OPT_WEIGHT | OPT_AT_LEAST => 1,
+                    OPT_AUTO_BIN_MAX => 64,
+                    OPT_GOAL => 100,
+                    _ => 0,
+                };
+                m.map_or(def, |m| opt(m, k, def)) as u64
+            })),
             op::FINISH => {
                 if let Some(inst) = self.inst(arg(0)) {
                     inst.finish();
@@ -931,7 +1219,9 @@ impl CovDb {
                 Ret::Str(msg)
             }
             op::INST_COV => Ret::Real(self.inst(arg(0)).map_or(0.0, Inst::coverage)),
-            op::TYPE_COV => Ret::Real(self.type_coverage(field(text, 0), arg(0) != 0, arg(1) as i64)),
+            op::TYPE_COV => {
+                Ret::Real(self.type_coverage(field(text, 0), arg(0) != 0, arg(1) as i64))
+            }
             op::START | op::STOP => {
                 if let Some(i) = self.inst(arg(0)) {
                     i.stopped = opc == op::STOP;
@@ -955,7 +1245,9 @@ impl CovDb {
                         .get((scope - SCOPE_CROSS) as usize)
                         .map_or((0.0, 0.0), Inst::cross_parts)
                 } else {
-                    inst.cps.get(scope as usize).map_or((0.0, 0.0), Inst::cp_parts)
+                    inst.cps
+                        .get(scope as usize)
+                        .map_or((0.0, 0.0), Inst::cp_parts)
                 };
                 Ret::Real(if t == 0.0 { 0.0 } else { 100.0 * c / t })
             }
@@ -1009,7 +1301,11 @@ impl CovDb {
                 }
             };
             let score = |k: &'static str, v: u128, def: u128| -> Vec<(&'static str, String)> {
-                if v == def { Vec::new() } else { vec![(k, v.to_string())] }
+                if v == def {
+                    Vec::new()
+                } else {
+                    vec![(k, v.to_string())]
+                }
             };
             for cp in &inst.cps {
                 let at = opt(&cp.opts, OPT_AT_LEAST, 1);
@@ -1044,6 +1340,26 @@ impl CovDb {
             for x in &inst.crosses {
                 let at = opt(&x.opts, OPT_AT_LEAST, 1);
                 let wt = opt(&x.opts, OPT_WEIGHT, 1);
+                for e in x.exp.iter().filter(|e| !e.tuples.is_empty()) {
+                    let hier = format!("{}.{}.{}", inst.tyname, x.name, e.name);
+                    let mut keys: Vec<(&str, String)> = vec![
+                        ("page", page.clone()),
+                        ("filename", e.file.clone()),
+                        ("lineno", e.line.to_string()),
+                        ("column", e.col.to_string()),
+                        ("bin", e.name.clone()),
+                        ("cross", "1".to_string()),
+                    ];
+                    match e.kind {
+                        Kind::Normal => {}
+                        Kind::Ignore => keys.push(("bin_type", "ignore".to_string())),
+                        Kind::Illegal => keys.push(("bin_type", "illegal".to_string())),
+                    }
+                    keys.extend(score("thresh", at, 1));
+                    keys.extend(score("weight", wt, 1));
+                    keys.extend(score("group_weight", group_w as u128, 1));
+                    add(hier, keys, e.count);
+                }
                 for b in &x.bins {
                     let hier = format!("{}.{}.{}", inst.tyname, x.name, b.name);
                     let mut keys: Vec<(&str, String)> = vec![
@@ -1172,9 +1488,17 @@ mod tests {
     fn value_bins_and_coverage() {
         let (mut db, h) = mk();
         db.exec(op::CP, "data\u{1f}f.v\u{1f}1\u{1f}1", &[h, 4, 0]);
-        db.exec(op::BIN, "zero\u{1f}n\u{1f}s\u{1f}f.v\u{1f}2\u{1f}3", &[h, 0, 0, 0]);
+        db.exec(
+            op::BIN,
+            "zero\u{1f}n\u{1f}s\u{1f}f.v\u{1f}2\u{1f}3",
+            &[h, 0, 0, 0],
+        );
         db.exec(op::RANGE, "", &[h, 0, 0, 0]);
-        db.exec(op::BIN, "low\u{1f}n\u{1f}s\u{1f}f.v\u{1f}3\u{1f}3", &[h, 0, 0, 0]);
+        db.exec(
+            op::BIN,
+            "low\u{1f}n\u{1f}s\u{1f}f.v\u{1f}3\u{1f}3",
+            &[h, 0, 0, 0],
+        );
         db.exec(op::RANGE, "", &[h, 0, 1, 3]);
         db.exec(op::FINISH, "", &[h]);
         db.exec(op::SAMPLE, "", &[h, 0, 1]);

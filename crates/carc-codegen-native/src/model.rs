@@ -164,7 +164,10 @@ impl VerilatedModel for {model} {{
         if loaded {{
             c0.command_args(&args);
         }}
-        let (k, w) = make(c0);
+        let (mut k, w) = make(c0);
+        // Covergroups constructed by initialisers live in the kernel's own context; the shared
+        // one is swapped in for every step, so hand the coverage database over.
+        ctx.with(|c| c.cov = std::mem::take(&mut k.ctx.cov));
         // The design's time unit and precision belong to the shared context the step lends out.
         ctx.with(|c| {{
             c.time_unit = k.ctx.time_unit;
@@ -352,7 +355,10 @@ impl VerilatedModel for {model} {{
         if loaded {{
             c0.command_args(&args);
         }}
-        let (k, w) = make(c0);
+        let (mut k, w) = make(c0);
+        // Covergroups constructed by initialisers live in the kernel's own context; the shared
+        // one is swapped in for every step, so hand the coverage database over.
+        ctx.with(|c| c.cov = std::mem::take(&mut k.ctx.cov));
         ctx.with(|c| {{
             c.time_unit = k.ctx.time_unit;
             c.time_precision = k.ctx.time_precision;

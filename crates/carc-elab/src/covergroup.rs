@@ -16,7 +16,8 @@ use crate::expr::Lower;
 use crate::types::svint_bits;
 use carc_ir::{Arg, Const, ConstBits, Op, SysFn, TypeId, ValueId};
 use carcilator_rt::cov::{self, op};
-use sv_lang::{CoverageBinKind, Expression, RepeatKind, Symbol, Type};
+use sv_lang::nodes::{BinsSelectExpressionSyntax, BinsSelectionSyntax};
+use sv_lang::{AstNode, CoverageBinKind, Expression, RepeatKind, SemNode, Symbol, Type};
 use sv_lang_kinds::{ExpressionKind as EK, SymbolKind as YK};
 
 const SEP: &str = "\u{1f}";
@@ -41,6 +42,11 @@ impl Pos {
         }
     }
 
+    /// The syntax node of `sym`.
+    fn node<'a>(&'a self, sym: Symbol<'_>) -> Option<sv_lang::Node<'a>> {
+        self.trees.iter().find_map(|(t, _)| sym.syntax(t))
+    }
+
     /// `(line, column)`, 1-based, of the first token of `sym`'s declaration.
     fn of(&self, sym: Symbol<'_>) -> (u32, u32) {
         for (t, text) in &self.trees {
@@ -48,7 +54,12 @@ impl Pos {
             let off = n.byte_range().start.min(text.len());
             let before = &text.as_bytes()[..off];
             let line = before.iter().filter(|&&c| c == b'\n').count() as u32 + 1;
-            let col = (off - before.iter().rposition(|&c| c == b'\n').map_or(0, |i| i + 1)) as u32 + 1;
+            let col = (off
+                - before
+                    .iter()
+                    .rposition(|&c| c == b'\n')
+                    .map_or(0, |i| i + 1)) as u32
+                + 1;
             return (line, col);
         }
         (0, 0)
@@ -227,11 +238,8 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             let v = self.expr(*a);
             let v = self.fit(v, lty);
             let l = self.b.local(f.name(), lty);
-            self.b.write(
-                carc_ir::Place::Local(l),
-                v,
-                carc_ir::WriteKind::Blocking,
-            );
+            self.b
+                .write(carc_ir::Place::Local(l), v, carc_ir::WriteKind::Blocking);
             self.locals.insert(f.id(), (l, lty));
         }
         let (file, _, _) = self.cov_loc(sp);
@@ -444,7 +452,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let shape = if is_array { "a" } else { "s" };
         self.cov_call_op(
             op::BIN,
-            &format!("{}{SEP}{kind}{SEP}{shape}{SEP}{file}{SEP}{bline}{SEP}{bcol}", b.name()),
+            &format!(
+                "{}{SEP}{kind}{SEP}{shape}{SEP}{file}{SEP}{bline}{SEP}{bcol}",
+                b.name()
+            ),
             &[hv, cpi, count, fl],
             void,
         );
@@ -465,7 +476,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                     .repeat_from()
                     .and_then(const_planes)
                     .map_or(1, |(v, _, _)| v);
-                let to = r.repeat_to().and_then(const_planes).map_or(from, |(v, _, _)| v);
+                let to = r
+                    .repeat_to()
+                    .and_then(const_planes)
+                    .map_or(from, |(v, _, _)| v);
                 let rkv = self.cov_konst(rk);
                 let fv = self.cov_konst(from);
                 let tv = self.cov_konst(to);
@@ -503,7 +517,11 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             return;
         }
         if wild && let Some((val, unk, _)) = const_planes(v) {
-            let mask = if w >= 128 { u128::MAX } else { (1u128 << w) - 1 } & !unk;
+            let mask = if w >= 128 {
+                u128::MAX
+            } else {
+                (1u128 << w) - 1
+            } & !unk;
             let a = self.cov_konst(val & mask);
             let m = self.cov_konst(mask);
             self.cov_call_op(op::WILD, "", &[hv, cpi, a, m], void);
@@ -547,7 +565,176 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         for o in x.cover_cross_options() {
             self.cov_option(hv, cov::SCOPE_CROSS + idx, o);
         }
+        // The cross's own `bins` / `ignore_bins` / `illegal_bins` selections.
+        let dims: Vec<(String, u32, bool)> = all
+            .iter()
+            .map(|t| {
+                let (w, sg) = self.cov_cp_type(*t);
+                (t.name().to_string(), w, sg)
+            })
+            .collect();
+        if let Some(cb) = x.members().find(|m| m.kind() == YK::CoverCrossBody) {
+            for b in cb.members().filter(|m| m.kind() == YK::CoverageBin) {
+                let (bl, bc) = pos.of(b);
+                let kind = match b.coverage_bin_kind() {
+                    CoverageBinKind::Bins => "n",
+                    CoverageBinKind::IgnoreBins => "i",
+                    CoverageBinKind::IllegalBins => "x",
+                };
+                let hx = self.cov_konst(idx);
+                self.cov_call_op(
+                    op::XBIN,
+                    &format!("{}{SEP}{kind}{SEP}{file}{SEP}{bl}{SEP}{bc}", b.name()),
+                    &[args[0], hx],
+                    void,
+                );
+                let sem = b.coverage_bin_cross_select_expr();
+                if let Some(bs) = pos.node(b).and_then(BinsSelectionSyntax::cast) {
+                    self.cov_emit_sel(args[0], hx, bs.expr(), sem, &dims);
+                }
+            }
+        }
         true
+    }
+
+    /// Emit the postfix selection of a cross bin: syntax gives the structure and the names, the
+    /// bound tree the `intersect` values.
+    fn cov_emit_sel(
+        &mut self,
+        hv: ValueId,
+        hx: ValueId,
+        e: BinsSelectExpressionSyntax<'_>,
+        sem: Option<SemNode<'d>>,
+        dims: &[(String, u32, bool)],
+    ) {
+        let void = self.b.types().void();
+        let kids = sem.map(|n| n.children()).unwrap_or_default();
+        match e {
+            BinsSelectExpressionSyntax::BinsSelectConditionExpr(c) => {
+                let text: String = c.name().syntax().text().split_whitespace().collect();
+                let (cpn, bin) = text.split_once('.').unwrap_or((text.as_str(), ""));
+                let dim = dims.iter().position(|d| d.0 == cpn).unwrap_or(usize::MAX);
+                let dv = self.cov_konst(dim as u128);
+                self.cov_call_op(op::XLEAF, bin, &[hv, hx, dv], void);
+                let (w, sg) = dims.get(dim).map_or((32, false), |d| (d.1, d.2));
+                if c.intersects().is_some() {
+                    for k in kids {
+                        let Some(v) = k.as_expression() else { continue };
+                        if v.kind() == EK::ValueRange {
+                            let ops = v.operands();
+                            if let [l, r] = ops[..] {
+                                let lo = self.cov_bound(l, true, w, sg);
+                                let hi = self.cov_bound(r, false, w, sg);
+                                self.cov_call_op(op::XRANGE, "", &[hv, hx, lo, hi], void);
+                            }
+                        } else {
+                            let x = self.cov_math_expr(v);
+                            self.cov_call_op(op::XRANGE, "", &[hv, hx, x, x], void);
+                        }
+                    }
+                }
+            }
+            BinsSelectExpressionSyntax::UnaryBinsSelectExpr(u) => {
+                self.cov_emit_sel(
+                    hv,
+                    hx,
+                    BinsSelectExpressionSyntax::BinsSelectConditionExpr(u.expr()),
+                    kids.first().copied(),
+                    dims,
+                );
+                self.cov_call_op(op::XNOT, "", &[hv, hx], void);
+            }
+            BinsSelectExpressionSyntax::BinaryBinsSelectExpr(b) => {
+                self.cov_emit_sel(hv, hx, b.left(), kids.first().copied(), dims);
+                self.cov_emit_sel(hv, hx, b.right(), kids.get(1).copied(), dims);
+                let is_and = b.op().is_some_and(|t| t.text() == "&&");
+                self.cov_call_op(if is_and { op::XAND } else { op::XOR }, "", &[hv, hx], void);
+            }
+            BinsSelectExpressionSyntax::ParenthesizedBinsSelectExpr(p) => {
+                self.cov_emit_sel(hv, hx, p.expr(), sem, dims);
+            }
+            BinsSelectExpressionSyntax::BinSelectWithFilterExpr(w) => {
+                self.cov_emit_sel(hv, hx, w.expr(), kids.first().copied(), dims);
+            }
+            _ => {
+                // A set expression: selects nothing here.
+                let dv = self.cov_konst(u128::MAX);
+                self.cov_call_op(op::XLEAF, "\u{1}", &[hv, hx, dv], void);
+            }
+        }
+    }
+
+    /// `X.option.field` / `X.type_option.field` of a covergroup instance `X`: the handle value,
+    /// the option key and whether it is a string option.
+    fn cov_option_ref(&mut self, e: Expression<'d>) -> Option<(ValueId, u128, bool)> {
+        if e.kind() != EK::MemberAccess {
+            return None;
+        }
+        let f = e.member_symbol()?;
+        let inner = e.operands().first().copied()?;
+        if inner.kind() != EK::MemberAccess {
+            return None;
+        }
+        let o = inner.member_symbol()?;
+        if o.kind() != YK::ClassProperty || !matches!(&*o.name(), "option" | "type_option") {
+            return None;
+        }
+        let recv = inner.operands().first().copied()?;
+        if !recv.expr_type()?.canonical().is_covergroup() {
+            return None;
+        }
+        let (key, is_str) = match &*f.name() {
+            "weight" => (cov::OPT_WEIGHT, false),
+            "goal" => (cov::OPT_GOAL, false),
+            "at_least" => (cov::OPT_AT_LEAST, false),
+            "auto_bin_max" => (cov::OPT_AUTO_BIN_MAX, false),
+            "per_instance" => (cov::OPT_PER_INSTANCE, false),
+            "name" => (cov::OPT_NAME, true),
+            "comment" => (cov::OPT_COMMENT, true),
+            _ => return None,
+        };
+        let h = self.expr(recv);
+        let hv = self.cov_u128_of(h);
+        Some((hv, key, is_str))
+    }
+
+    /// Read of an instance option.
+    pub(crate) fn cov_option_read(&mut self, e: Expression<'d>, ty: TypeId) -> Option<ValueId> {
+        let (hv, key, is_str) = self.cov_option_ref(e)?;
+        let s = self.cov_konst(cov::SCOPE_GROUP);
+        let k = self.cov_konst(key);
+        Some(if is_str {
+            let st = self.b.types().string();
+            self.cov_call_op(op::OPT_GETS, "", &[hv, s, k], st)
+        } else {
+            let i32t = self.b.types().bits(32, true, false);
+            let r = self.cov_call_op(op::OPT_GET, "", &[hv, s, k], i32t);
+            self.fit(r, ty)
+        })
+    }
+
+    /// Write of an instance option: `cg.option.weight = 2;`.
+    pub(crate) fn cov_option_assign(
+        &mut self,
+        lhs: Expression<'d>,
+        rhs: Expression<'d>,
+        ty: TypeId,
+    ) -> Option<ValueId> {
+        let (hv, key, is_str) = self.cov_option_ref(lhs)?;
+        let void = self.b.types().void();
+        let s = self.cov_konst(cov::SCOPE_GROUP);
+        let k = self.cov_konst(key);
+        if is_str {
+            let text = rhs
+                .constant_value()
+                .and_then(|c| c.as_str().map(str::to_string))
+                .unwrap_or_default();
+            self.cov_call_op(op::OPT_STR, &text, &[hv, s, k], void);
+        } else {
+            let v = self.cov_arg_expr(rhs);
+            self.cov_call_op(op::OPT, "", &[hv, s, k, v], void);
+        }
+        Some(self.poison(ty))
     }
 
     /// A call of a built-in covergroup method: `sample`, `get_inst_coverage`, ...
@@ -670,7 +857,8 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             }
             for (f, v, lty) in pairs {
                 let l = self.b.local(f.name(), lty);
-                self.b.write(carc_ir::Place::Local(l), v, carc_ir::WriteKind::Blocking);
+                self.b
+                    .write(carc_ir::Place::Local(l), v, carc_ir::WriteKind::Blocking);
                 self.cov_bind_sample_arg(cg, f, l, lty);
             }
         }
@@ -679,7 +867,13 @@ impl<'d> Lower<'_, '_, 'd, '_> {
 
     /// Make the sample argument `f` visible to the coverpoint expressions, which refer to the
     /// covergroup's own copy of the symbol.
-    fn cov_bind_sample_arg(&mut self, cg: Symbol<'d>, f: Symbol<'d>, l: carc_ir::LocalId, lty: TypeId) {
+    fn cov_bind_sample_arg(
+        &mut self,
+        cg: Symbol<'d>,
+        f: Symbol<'d>,
+        l: carc_ir::LocalId,
+        lty: TypeId,
+    ) {
         self.locals.insert(f.id(), (l, lty));
         for g in cg.members().filter(|m| m.kind() == YK::FormalArgument) {
             if g.name() == f.name() {

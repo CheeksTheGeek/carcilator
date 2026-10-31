@@ -3206,15 +3206,21 @@ impl<'a, 'b> Em<'a, 'b> {
                 let call = format!("k.ctx.cov.exec({op}, {}, &[{args}])", rust_str(text));
                 match self.rtv(vd.ty) {
                     Ok(Rt::Real) => {
-                        let e = format!("match {call} {{ carcilator_rt::cov::Ret::Real(r) => r, _ => 0.0 }}");
+                        let e = format!(
+                            "match {call} {{ carcilator_rt::cov::Ret::Real(r) => r, _ => 0.0 }}"
+                        );
                         self.assign(vid, &e);
                     }
                     Ok(Rt::Str) => {
-                        let e = format!("match {call} {{ carcilator_rt::cov::Ret::Str(s) => s.into_bytes(), _ => Vec::new() }}");
+                        let e = format!(
+                            "match {call} {{ carcilator_rt::cov::Ret::Str(s) => s.into_bytes(), _ => Vec::new() }}"
+                        );
                         self.assign(vid, &e);
                     }
                     Ok(Rt::Bits { .. }) => {
-                        let e = format!("BitVec::from_u64({out_w}, match {call} {{ carcilator_rt::cov::Ret::Int(n) => n, _ => 0 }})");
+                        let e = format!(
+                            "BitVec::from_u64({out_w}, match {call} {{ carcilator_rt::cov::Ret::Int(n) => n, _ => 0 }})"
+                        );
                         self.assign(vid, &e);
                     }
                     _ => {

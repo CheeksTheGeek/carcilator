@@ -149,8 +149,12 @@ pub(crate) fn scan_disables(d: &Design) -> (bool, std::collections::BTreeSet<(us
     for (i, df) in d.defs.iter_enumerated() {
         df.bodies.iter().for_each(|b| scan(b, Some(i.index())));
     }
-    d.packages.iter().for_each(|p| p.bodies.iter().for_each(|b| scan(b, None)));
-    d.classes.iter().for_each(|c| c.bodies.iter().for_each(|b| scan(b, None)));
+    d.packages
+        .iter()
+        .for_each(|p| p.bodies.iter().for_each(|b| scan(b, None)));
+    d.classes
+        .iter()
+        .for_each(|c| c.bodies.iter().for_each(|b| scan(b, None)));
     (any, funcs)
 }
 
@@ -1721,7 +1725,10 @@ impl<'a, 'b> Em<'a, 'b> {
                 let scope = match t {
                     carc_ir::Target::Scope(sc) => format!("{sc}u32"),
                     carc_ir::Target::Func(f) => {
-                        format!("(carcilator_rt::native::coro::FUNC_SCOPE | {}u32)", f.index())
+                        format!(
+                            "(carcilator_rt::native::coro::FUNC_SCOPE | {}u32)",
+                            f.index()
+                        )
                     }
                     _ => unreachable!(),
                 };

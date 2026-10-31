@@ -143,14 +143,14 @@ impl<'a> Cx<'a> {
         if is_func && body.may_suspend() {
             return true;
         }
-        if body
-            .blocks
-            .iter()
-            .any(|b| matches!(
+        if body.blocks.iter().any(|b| {
+            matches!(
                 b.term,
-                Terminator::Fork { .. } | Terminator::ScopeEnter { .. } | Terminator::WaitFork { .. }
-            ))
-        {
+                Terminator::Fork { .. }
+                    | Terminator::ScopeEnter { .. }
+                    | Terminator::WaitFork { .. }
+            )
+        }) {
             return true;
         }
         for vd in body.values.iter() {
@@ -251,9 +251,12 @@ pub(crate) fn watches_heap(d: &carc_ir::Design) -> bool {
         })
     };
     let heap_root = |e: &carc_ir::EventExpr| {
-        e.terms
-            .iter()
-            .any(|t| matches!(t.place.root(), Some(Place::ClassField(..) | Place::Local(..))))
+        e.terms.iter().any(|t| {
+            matches!(
+                t.place.root(),
+                Some(Place::ClassField(..) | Place::Local(..))
+            )
+        })
     };
     d.defs.iter().any(|x| {
         x.procs

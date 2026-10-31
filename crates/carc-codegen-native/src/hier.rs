@@ -141,7 +141,10 @@ struct Rw {
 fn place_cell(cx: &Cx, inst: usize, pl: &Place) -> Option<(u32, String, bool)> {
     let pkg_cell = |pk: usize, v: usize| {
         let h = cx.hier.as_ref()?;
-        let bits = cx.d.types.bits_info(cx.d.packages[carc_ir::PkgId::new(pk)].vars[carc_ir::VarId::new(v)].ty).is_some();
+        let bits =
+            cx.d.types
+                .bits_info(cx.d.packages[carc_ir::PkgId::new(pk)].vars[carc_ir::VarId::new(v)].ty)
+                .is_some();
         Some(((h.pkgbase[pk] + v) as u32, format!("pk{pk}v{v}"), bits))
     };
     let (i, v) = match pl.root()? {
@@ -290,7 +293,9 @@ fn emit_proc<'a>(
     let (pro_p, pro_q) = match (sk, sens) {
         (Spawn::AlwaysSens, Sensitivity::Explicit(ev)) if Em::terms_use_handle(ev) => (
             format!("if k.take_rearm(tc.tid) {{ a{tag}{n}(w, k, tc.tid, None); return; }}\n"),
-            format!("if k.take_rearm(tc.tid) {{ a{tag}{n}(w, k, tc.tid, None); suspend().await; continue; }}\n"),
+            format!(
+                "if k.take_rearm(tc.tid) {{ a{tag}{n}(w, k, tc.tid, None); suspend().await; continue; }}\n"
+            ),
         ),
         _ => (String::new(), String::new()),
     };

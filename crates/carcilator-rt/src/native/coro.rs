@@ -369,7 +369,15 @@ impl<W: 'static> Kernel<W> {
     /// The thread enters named block `scope` of instance `inst` in activation `fid`; a
     /// `disable` of the block continues at `exit` (`Terminator::ScopeEnter`). `branch` marks a
     /// fork branch of the task body for a function scope.
-    pub fn scope_enter(&mut self, tid: u32, scope: u32, inst: u32, fid: u32, exit: u32, branch: bool) {
+    pub fn scope_enter(
+        &mut self,
+        tid: u32,
+        scope: u32,
+        inst: u32,
+        fid: u32,
+        exit: u32,
+        branch: bool,
+    ) {
         self.co.slot(tid);
         let sc = &mut self.co.scopes[tid as usize];
         sc.retain(|e| !(e.scope == scope && e.inst == inst && e.fid == fid));
@@ -406,7 +414,11 @@ impl<W: 'static> Kernel<W> {
             let doomed: Vec<u32> = (0..n as u32)
                 .filter(|&t| {
                     self.th[t as usize].alive
-                        && self.co.anc.get(t as usize).is_some_and(|a| a.contains(&(scope, inst)))
+                        && self
+                            .co
+                            .anc
+                            .get(t as usize)
+                            .is_some_and(|a| a.contains(&(scope, inst)))
                 })
                 .collect();
             for t in doomed {
@@ -449,7 +461,10 @@ impl<W: 'static> Kernel<W> {
     /// Is the thread being unwound to an enclosing activation?
     #[inline]
     pub fn unwinding(&self, tid: u32) -> bool {
-        self.co.unwind.get(tid as usize).is_some_and(Option::is_some)
+        self.co
+            .unwind
+            .get(tid as usize)
+            .is_some_and(Option::is_some)
     }
 
     /// If the pending redirect of `tid` targets activation `fid`, take it: the block to

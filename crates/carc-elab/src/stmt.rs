@@ -471,7 +471,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 match self.vif_dispatch.take() {
                     // `@vif.sig` through a handle of several possible instances: wait on the
                     // member of the instance the handle designates now (not on every candidate).
-                    Some((h, n)) if tc.kind() == TK::SignalEvent && n >= 2 && ev.terms.len() % n == 0 => {
+                    Some((h, n))
+                        if tc.kind() == TK::SignalEvent && n >= 2 && ev.terms.len() % n == 0 =>
+                    {
                         let g = ev.terms.len() / n;
                         for k in 0..n {
                             let (go, next) = (self.b.new_block(), self.b.new_block());
@@ -953,10 +955,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     || self.cx.pkgs.vars.contains_key(&id)
                     || self.cx.pkgs.bad.contains(&id)
                     || self.cx.classes.stat.contains_key(&id)
-                    || (self.cx.in_class
-                        && self.cx.all.iter().any(|i| i.var_of.contains_key(&id)));
-                if !global
-                    && matches!(sym.kind(), YK::FormalArgument | YK::Iterator | YK::Variable)
+                    || (self.cx.in_class && self.cx.all.iter().any(|i| i.var_of.contains_key(&id)));
+                if !global && matches!(sym.kind(), YK::FormalArgument | YK::Iterator | YK::Variable)
                 {
                     return true;
                 }
@@ -971,11 +971,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     /// not waited on).
     fn wait_cond_inline(&mut self, s: Statement<'d>, cond: Expression<'d>) {
         let sp = s.source_range();
-        let (head, wait_blk, resume) = (
-            self.b.new_block(),
-            self.b.new_block(),
-            self.b.new_block(),
-        );
+        let (head, wait_blk, resume) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
         self.b.jump(head);
         self.b.switch_to(head);
         self.set_loc(sp);
@@ -998,12 +994,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             for vd in body.values.iter() {
                 match &vd.op {
                     carc_ir::Op::Write { place, .. } => w.push(place.clone()),
-                    carc_ir::Op::Call { args, .. } => w.extend(args.iter().filter_map(|a| {
-                        match a {
+                    carc_ir::Op::Call { args, .. } => {
+                        w.extend(args.iter().filter_map(|a| match a {
                             carc_ir::Arg::Place(p) => Some(p.clone()),
                             carc_ir::Arg::Val(_) => None,
-                        }
-                    })),
+                        }))
+                    }
                     _ => {}
                 }
             }

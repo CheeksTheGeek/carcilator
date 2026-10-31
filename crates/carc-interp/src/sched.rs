@@ -1108,11 +1108,7 @@ impl<'d> Interp<'d> {
                     }
                 }
                 Terminator::WaitFork { resume } => {
-                    if self.meta[tid]
-                        .children
-                        .iter()
-                        .any(|&c| self.meta[c].alive)
-                    {
+                    if self.meta[tid].children.iter().any(|&c| self.meta[c].alive) {
                         self.meta[tid].wait_fork = true;
                         frames[top].block = *resume;
                         frames[top].pc = 0;

@@ -166,8 +166,36 @@ fn from_to(msg: &str) -> Option<(u64, u64)> {
     (nums.len() >= 2).then(|| (nums[nums.len() - 2], nums[nums.len() - 1]))
 }
 
+/// INSIDETRUE is raised by `AstInsideRange::newAndFromInside` (V3AstNodes.cpp:1990), i.e. for
+/// the `inside` operator only; slang also reports `[$:$]` in covergroup bins and `with` clauses.
+/// Keep the diagnostic only when it lies within an `inside` expression.
+fn filter_inside_true(cx: &mut Ctx<'_>, items: Vec<Diagnostic>) -> Vec<Diagnostic> {
+    if !items.iter().any(|d| d.code == diag::ValueRangeUnbounded) {
+        return items;
+    }
+    let mut spans: Vec<(String, usize, usize)> = Vec::new();
+    for_each_expr(cx, &mut |cx, e, _| {
+        if e.kind() == ExpressionKind::Inside {
+            let r = e.source_range();
+            if let Some((file, _, _)) = cx.resolve(r.start) {
+                spans.push((file, r.start.offset as usize, r.end.offset as usize));
+            }
+        }
+    });
+    items
+        .into_iter()
+        .filter(|d| {
+            d.code != diag::ValueRangeUnbounded
+                || spans
+                    .iter()
+                    .any(|(f, lo, hi)| *f == d.file && (*lo..=*hi).contains(&d.byte_offset))
+        })
+        .collect()
+}
+
 /// Drop the slang width diagnostics of `items` that Verilator would not report.
 pub fn filter(cx: &mut Ctx<'_>, items: Vec<Diagnostic>) -> Vec<Diagnostic> {
+    let items = filter_inside_true(cx, items);
     if !items.iter().any(|d| WIDTH_DIAGS.contains(&d.code)) {
         return items;
     }

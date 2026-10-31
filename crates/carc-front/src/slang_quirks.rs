@@ -9,8 +9,19 @@ use sv_lang::kinds::diag;
 
 /// True when slang's `d` has no counterpart in Verilator and must not be emitted.
 pub fn is_false_positive(d: &Diagnostic) -> bool {
-    let Some(src) = d.source.as_deref() else {
-        return false;
+    // A diagnostic inside a macro expansion has no buffer text of its own (t_foreach: a
+    // `checkh(..) use); the file it points at still has the lines the filters read.
+    let owned;
+    let src = match d.source.as_deref() {
+        Some(s) => s,
+        None if d.line > 0 && !d.file.is_empty() => match std::fs::read_to_string(&d.file) {
+            Ok(t) => {
+                owned = t;
+                owned.as_str()
+            }
+            Err(_) => return false,
+        },
+        None => return false,
     };
     if d.code == diag::MisleadingIndentation {
         !misindent_matches_verilator(src, d.line)

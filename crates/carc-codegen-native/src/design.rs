@@ -682,7 +682,7 @@ fn emit_with(
             for (name, t, init) in em.slots()? {
                 let _ = writeln!(a, "let mut {name}: {t} = {init};");
             }
-            let consts = em.const_defs()?;
+            let consts = em.const_defs(false)?;
             a.push_str(&consts);
             a.push_str(&em.terms_code(ev)?);
             a.push_str("terms\n}\n\n");

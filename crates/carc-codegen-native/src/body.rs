@@ -178,6 +178,10 @@ pub(crate) struct Hier {
     /// Port aliases, resolved eagerly in instance order exactly as the interpreter builds
     /// `inst_cells` (`interp.rs` `build_cells`): (instance, port) to its storage.
     pub alias: HashMap<(usize, usize), (usize, usize)>,
+    /// First kernel cell id of each package's variables.
+    pub pkgbase: Vec<usize>,
+    /// First kernel cell id of each class's statics.
+    pub clsbase: Vec<usize>,
 }
 
 impl<'a> Cx<'a> {
@@ -447,6 +451,10 @@ pub(crate) struct Em<'a, 'b> {
     pub asyn: bool,
     /// Identifier of the machine being emitted (`m<mid>`, `V<mid>`, `L<mid>`).
     pub mid: String,
+    /// The terms are built by a term-init function (`fn t..(w, k) -> Result<Terms, Terms>`): a
+    /// null class handle returns `Err(terms that wake on a change of the variables read)`
+    /// instead of failing (`carc-interp` `arm_explicit`).
+    pub term_init: bool,
 }
 
 fn rust_str(s: &str) -> String {
@@ -481,6 +489,7 @@ impl<'a, 'b> Em<'a, 'b> {
             on_cycle: false,
             asyn: false,
             mid: String::new(),
+            term_init: false,
         }
     }
 
@@ -686,7 +695,12 @@ impl<'a, 'b> Em<'a, 'b> {
             Place::Pkg(pk, v) => self.pkg_res(pk.index(), v.index()),
             Place::ClassStatic(c, i) => {
                 let ty = self.cx.d.classes[*c].statics[*i as usize].1;
-                self.blank(format!("w.cs{}_{}", c.index(), i), ty, false)
+                let mut r = self.blank(format!("w.cs{}_{}", c.index(), i), ty, false);
+                if let Some(h) = &self.cx.hier {
+                    r.notify = Some((h.clsbase[c.index()] + *i as usize) as u32);
+                    r.nonbit = self.types().bits_info(ty).is_none();
+                }
+                r
             }
             Place::ClassField(h, f) => {
                 let Type::Class(c) = types.get(self.body.values[*h].ty) else {
@@ -698,10 +712,17 @@ impl<'a, 'b> Em<'a, 'b> {
                 let mut r = self.blank("hroot".into(), ty, false);
                 r.val = true;
                 r.dsteps.push(format!("Some(Step::Elem({}))", f.index()));
+                let on_null = if self.term_init {
+                    format!("return Err({});", self.handle_wait_terms()?)
+                } else {
+                    format!(
+                        "k.fail(\"null object dereference\".to_string()); {}",
+                        self.bail()
+                    )
+                };
                 r.pre = format!(
-                    "let mut hroot = {}.clone(); if matches!(hroot, Value::Handle(None)) {{ k.fail(\"null object dereference\".to_string()); {} }}\n",
+                    "let mut hroot = {}.clone(); if matches!(hroot, Value::Handle(None)) {{ {on_null} }}\n",
                     self.vn(*h),
-                    self.bail()
                 );
                 r
             }
@@ -819,7 +840,12 @@ impl<'a, 'b> Em<'a, 'b> {
     /// Package variable `v` of package `pk`.
     fn pkg_res(&self, pk: usize, v: usize) -> PRes {
         let ty = self.cx.d.packages[carc_ir::PkgId::new(pk)].vars[carc_ir::VarId::new(v)].ty;
-        self.blank(format!("w.pk{pk}v{v}"), ty, false)
+        let mut r = self.blank(format!("w.pk{pk}v{v}"), ty, false);
+        if let Some(h) = &self.cx.hier {
+            r.notify = Some((h.pkgbase[pk] + v) as u32);
+            r.nonbit = self.types().bits_info(ty).is_none();
+        }
+        r
     }
 
     /// The place of variable `v` of instance `inst` (the declared type of `inst`'s own
@@ -1099,8 +1125,14 @@ impl<'a, 'b> Em<'a, 'b> {
     /// plain terms cover.
     fn loc_term(&mut self, pr: &PRes, edge: &str, place: &Place) -> Res<Option<String>> {
         let heap = matches!(place.root(), Some(Place::ClassField(..)));
+        // A local variable of an async machine is watched like a heap location: every store to
+        // a local notifies the heap cell, and the getter reads the shared locals (`Lc`) later.
+        let local = matches!(place.root(), Some(Place::Local(..)));
+        if local && !self.asyn {
+            return unsup("event control on a local of a state-machine process");
+        }
         let cell_elems = pr.notify.is_some() && !pr.elems.is_empty();
-        if !heap && !cell_elems {
+        if !heap && !local && !cell_elems {
             return Ok(None);
         }
         let l = format!("p{}", self.next_label());
@@ -1114,7 +1146,12 @@ impl<'a, 'b> Em<'a, 'b> {
         }
         let st = st.join(", ");
         let ed = edge;
-        Ok(Some(if heap {
+        Ok(Some(if local {
+            format!(
+                "'{l}: {{ {lines} let st: Vec<Step> = vec![{st}]; let base = dynv::ToVal::to_val(&{}); let now = dynv::get_steps(&base, &st).unwrap_or(Value::Void); let lcc = lcr.clone(); terms.push(term_loc(k.heap_cell(), {ed}, now, Getter::new(move |_| {{ let lc = lcc.get(); let base = dynv::ToVal::to_val(&{}); dynv::get_steps(&base, &st).unwrap_or(Value::Void) }}))); }}\n",
+                pr.root, pr.root
+            )
+        } else if heap {
             format!(
                 "'{l}: {{ {lines} let st: Vec<Step> = vec![{st}]; let base = hroot.clone(); let now = dynv::get_steps(&base, &st).unwrap_or(Value::Void); terms.push(term_loc(k.heap_cell(), {ed}, now, Getter::new(move |_| dynv::get_steps(&base, &st).unwrap_or(Value::Void)))); }}\n"
             )
@@ -3279,8 +3316,40 @@ impl<'a, 'b> Em<'a, 'b> {
             .ok_or_else(|| GenError::Unsupported("suspension outside a frame".into()))
     }
 
-    /// Statements assigning every constant value of the body (for arming event lists).
-    pub fn const_defs(&mut self) -> Res<String> {
+    /// Do the terms of `ev` go through a class handle (`always @h.ev`)?
+    pub fn terms_use_handle(ev: &EventExpr) -> bool {
+        ev.terms
+            .iter()
+            .any(|t| matches!(t.place.root(), Some(Place::ClassField(..))))
+    }
+
+    /// `{ let mut terms = ..; terms }`: wake when a variable the body reads changes, for a term
+    /// through a handle that is still null (`carc-interp` `arm_explicit` subscribes to the cells
+    /// the body reads, then re-arms).
+    fn handle_wait_terms(&mut self) -> Res<String> {
+        let body = self.body;
+        let mut parts = String::new();
+        for vd in body.values.iter() {
+            let Op::Read(p) = &vd.op else { continue };
+            if !matches!(p, Place::Var(_) | Place::Hier(..) | Place::Pkg(..)) {
+                continue;
+            }
+            let pr = self.resolve(p)?;
+            if let (Some(c), true) = (pr.notify, pr.nonbit) {
+                let _ = write!(
+                    parts,
+                    "terms.push(term_val({c}, dynv::ToVal::to_val(&{}))); ",
+                    pr.root
+                );
+            }
+        }
+        Ok(format!("{{ let mut terms = Terms::new(); {parts}terms }}"))
+    }
+
+    /// Statements assigning every constant value of the body (for arming event lists). With
+    /// `reads`, the reads of module and package variables too (`prefill_reads`): the handle of a
+    /// term through a class field.
+    pub fn const_defs(&mut self, reads: bool) -> Res<String> {
         let body = self.body;
         let saved = std::mem::take(&mut self.out);
         // As `prefill_consts` in the interpreter: constants, and the pure operations whose
@@ -3289,6 +3358,9 @@ impl<'a, 'b> Em<'a, 'b> {
         for (id, vd) in body.values.iter_enumerated() {
             let ok = match &vd.op {
                 Op::Const(_) => true,
+                Op::Read(p) => {
+                    reads && matches!(p, Place::Var(_) | Place::Hier(..) | Place::Pkg(..))
+                }
                 Op::Un(_, a) | Op::ZExt(a) | Op::SExt(a) | Op::Trunc(a) | Op::Cast(a) => {
                     known[a.index()]
                 }

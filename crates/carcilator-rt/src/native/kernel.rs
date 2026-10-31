@@ -276,6 +276,8 @@ pub struct Thread<W> {
     /// An `always_comb` that stays event driven: queued after the continuous assignments and
     /// port connections (`comb`), as `carc-interp`'s `regions.comb_late`.
     pub comb_late: bool,
+    /// Subscribed by [`Kernel::subscribe_rearm`]: the next run only arms the thread again.
+    pub rearm: bool,
 }
 
 /// The default region (comb or active, by [`Thread::comb`]).
@@ -535,6 +537,7 @@ impl<W> Kernel<W> {
             comb: false,
             region: REGION_ACTIVE,
             comb_late: false,
+            rearm: false,
         });
         (self.th.len() - 1) as u32
     }
@@ -723,6 +726,20 @@ impl<W> Kernel<W> {
         } else {
             self.waiters.push(Some(wt));
         }
+    }
+
+    /// `subscribe` for a static `always @(list)` whose list could not be evaluated yet (a null
+    /// class handle): when any of `terms` fires, the thread is woken only to arm itself again
+    /// ([`Kernel::take_rearm`]), not to run its body.
+    pub fn subscribe_rearm(&mut self, tid: u32, terms: Terms) {
+        self.th[tid as usize].rearm = true;
+        self.subscribe(tid, terms);
+    }
+
+    /// Was the thread woken by a [`Kernel::subscribe_rearm`] subscription? Clears the mark.
+    #[inline]
+    pub fn take_rearm(&mut self, tid: u32) -> bool {
+        std::mem::take(&mut self.th[tid as usize].rearm)
     }
 
     /// Re-arm a static `always @(list)` that ran to completion. `snap` holds the terms' values at

@@ -215,7 +215,7 @@ pub(crate) fn watches_heap(d: &carc_ir::Design) -> bool {
         bodies.iter().any(|b| {
             b.blocks.iter().any(|bl| {
                 matches!(&bl.term, Terminator::Wait { event, .. }
-                    if event.terms.iter().any(|t| matches!(t.place.root(), Some(Place::ClassField(..)))))
+                    if event.terms.iter().any(|t| matches!(t.place.root(), Some(Place::ClassField(..) | Place::Local(..)))))
             })
         })
     };

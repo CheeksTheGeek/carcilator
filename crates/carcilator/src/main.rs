@@ -46,7 +46,12 @@ fn main() {
     }
 
     let mut diag = Diag::new();
-    let design = carc_front::compile_with(&opts, &mut diag, Some(&mut carc_lint::hook));
+    let design = carc_front::compile_with_filter(
+        &opts,
+        &mut diag,
+        Some(&mut carc_lint::hook),
+        Some(&mut carc_lint::filter),
+    );
     // Verilator.cpp: V3Error::abortIfWarnings() after the front end (exits 1).
     diag.abort_if_warnings();
 

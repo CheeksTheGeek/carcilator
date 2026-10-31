@@ -16,6 +16,15 @@ use sv_lang::kinds::diag;
 
 /// The re-routed form of `d`, or `None` when the table decides.
 pub fn route(d: &Diagnostic) -> Option<Option<Routed>> {
+    // `str1 + str2` / `str += x`: slang's pedantic NonstandardStringConcat, a plain error to
+    // Verilator (V3Width.cpp "Operator ADD is not legal on string data types").
+    if d.code == diag::NonstandardStringConcat {
+        return Some(Some(Routed {
+            severity: Severity::Error,
+            code: None,
+            message: "Operator ADD is not legal on string data types (IEEE 1800-2023 6.16)".into(),
+        }));
+    }
     let src = d.source.as_deref()?;
     let coded = |severity, code, message: &str| {
         Some(Some(Routed {
@@ -39,6 +48,12 @@ pub fn route(d: &Diagnostic) -> Option<Option<Routed>> {
         }
         return None;
     }
+    if d.code == diag::InputPortAssign
+        && let Some(name) = crate::compile::quoted_name(&d.message)
+        && through_virtual_interface(&mask_comments(src), d.byte_offset, name)
+    {
+        return Some(None);
+    }
     if d.code == diag::AssignmentToConstVar {
         // V3Width.cpp: a write to an `input` argument is ASSIGNIN, to a `const` variable
         // CONSTWRITTEN; any other read-only target (embedded covergroup handles) is a plain error.
@@ -46,6 +61,9 @@ pub fn route(d: &Diagnostic) -> Option<Option<Routed>> {
         let m = mask_comments(src);
         if declared_with(&m, "const", name) {
             return None;
+        }
+        if through_virtual_interface(&mask_comments(src), d.byte_offset, name) {
+            return Some(None);
         }
         if declared_with(&m, "input", name) {
             return coded(
@@ -396,6 +414,32 @@ fn declared_with(m: &str, kw: &str, name: &str) -> bool {
     })
 }
 
+/// A modport port reached through a `virtual interface` handle is not direction-checked by
+/// Verilator (t_interface_virtual: `pb.addr = ..` with `modport phy(input addr)`). The
+/// diagnostic starts at the assigned expression: `base . name <op> ..`.
+fn through_virtual_interface(m: &str, off: usize, name: &str) -> bool {
+    let Some((base, rest)) = m
+        .get(off.min(m.len())..)
+        .and_then(crate::src_text::take_ident)
+    else {
+        return false;
+    };
+    rest.trim_start()
+        .strip_prefix('.')
+        .is_some_and(|r| r.trim_start().starts_with(name))
+        && declared_virtual(m, base)
+}
+
+/// `name` is declared in a `virtual interface` declaration (one statement, commas included).
+fn declared_virtual(m: &str, name: &str) -> bool {
+    crate::compile::word_positions(m, "virtual").any(|p| {
+        let seg = &m[p..];
+        let end = seg.find([';', ')']).unwrap_or(seg.len());
+        let decl = seg[..end].split('=').next().unwrap_or("");
+        crate::compile::word_positions(decl, name).next().is_some()
+    })
+}
+
 /// `name` is declared `input` in the module enclosing `off`.
 fn own_input_port(m: &str, off: usize, name: &str) -> bool {
     let start = crate::compile::word_positions(&m[..off], "module")
@@ -441,5 +485,24 @@ mod tests {
             target_type_name("no implicit conversion from 'int' to 'e_t'; x"),
             Some("e_t")
         );
+    }
+}
+
+#[cfg(test)]
+mod virtual_tests {
+    use super::*;
+
+    #[test]
+    fn modport_port_through_virtual_interface_handle() {
+        let m = "virtual PBus.phy pa, pb;\n initial begin\n  pb.addr = 8'hb0;\n end";
+        let off = m.find("pb.addr").unwrap();
+        assert!(through_virtual_interface(m, off, "addr"));
+        assert!(!through_virtual_interface(m, off, "other"));
+        let plain = "PBus pb;\n initial begin\n  pb.addr = 8'hb0;\n end";
+        assert!(!through_virtual_interface(
+            plain,
+            plain.find("= 8").unwrap(),
+            "addr"
+        ));
     }
 }

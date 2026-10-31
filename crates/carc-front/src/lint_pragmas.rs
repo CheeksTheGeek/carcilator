@@ -31,21 +31,61 @@ impl LintPragmas {
     /// Scan `src` for lint pragmas.
     pub fn scan(src: &str) -> Self {
         let mut events = Vec::new();
+        // Pragmas written inside a `define body take effect where the macro is expanded, not
+        // where it is defined (t_lib_prot: a DRIVE macro wraps its assignment in
+        // lint_off/lint_on WIDTH). name -> the actions of its body, in order.
+        let mut macros: Vec<(String, Vec<Action>)> = Vec::new();
+        let mut in_define: Option<usize> = None;
         for (i, line) in src.lines().enumerate() {
-            let Some(cpos) = line.find("//").into_iter().chain(line.find("/*")).min() else {
-                continue;
-            };
-            let mut rest = &line[cpos + 2..];
-            while let Some(p) = rest.find("verilator") {
-                let after = &rest[p + "verilator".len()..];
-                let body = after.split("*/").next().unwrap_or(after);
-                for a in Self::parse(body) {
-                    events.push((i + 1, a));
+            let mut acts = Self::line_actions(line);
+            let continued = line.trim_end().ends_with('\\');
+            if in_define.is_none()
+                && let Some(name) = define_name(line)
+            {
+                macros.push((name.to_string(), Vec::new()));
+                in_define = Some(macros.len() - 1);
+            }
+            if let Some(m) = in_define {
+                macros[m].1.append(&mut acts);
+                if !continued {
+                    in_define = None;
                 }
-                rest = after;
+                continue;
+            }
+            for a in acts {
+                events.push((i + 1, a));
+            }
+            for (name, body) in &macros {
+                if body.is_empty() || !uses_macro(line, name) {
+                    continue;
+                }
+                for (k, a) in body.iter().enumerate() {
+                    // An `off` closed by a later `on` of the same rule inside the body covers
+                    // just this expansion: the region ends on the following line.
+                    let closes = |off: &Action, on: &Action| matches!((off, on), (Action::Off(x), Action::On(y)) if x == y);
+                    let is_closing_on = body[..k].iter().any(|o| closes(o, a));
+                    let line_no = if is_closing_on { i + 2 } else { i + 1 };
+                    events.push((line_no, *a));
+                }
             }
         }
+        events.sort_by_key(|e| e.0);
         LintPragmas { events }
+    }
+
+    fn line_actions(line: &str) -> Vec<Action> {
+        let mut out = Vec::new();
+        let Some(cpos) = line.find("//").into_iter().chain(line.find("/*")).min() else {
+            return out;
+        };
+        let mut rest = &line[cpos + 2..];
+        while let Some(p) = rest.find("verilator") {
+            let after = &rest[p + "verilator".len()..];
+            let body = after.split("*/").next().unwrap_or(after);
+            out.extend(Self::parse(body));
+            rest = after;
+        }
+        out
     }
 
     fn parse(body: &str) -> Vec<Action> {
@@ -129,9 +169,40 @@ impl LintPragmas {
     }
 }
 
+/// The macro name when `line` starts a `` `define``.
+fn define_name(line: &str) -> Option<&str> {
+    let rest = line.trim_start().strip_prefix("`define")?;
+    let rest = rest.strip_prefix(|c: char| c.is_whitespace())?.trim_start();
+    let end = rest
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .unwrap_or(rest.len());
+    (end > 0).then(|| &rest[..end])
+}
+
+/// Whether `line` expands `` `name``.
+fn uses_macro(line: &str, name: &str) -> bool {
+    let pat = format!("`{name}");
+    line.match_indices(&pat).any(|(i, _)| {
+        !line[i + pat.len()..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pragma_inside_a_macro_applies_where_it_expands() {
+        let src = "`define DRIVE(s) \\\n/* verilator lint_off WIDTH */ \\\ns <= 1; \\\n/* verilator lint_on WIDTH */\nmodule m;\n`DRIVE(a)\nb <= 2;\nendmodule\n";
+        let p = LintPragmas::scan(src);
+        // Defined on lines 1-4: no effect there. Expanded on line 6: off for that line only.
+        assert!(!p.suppressed(2, Code::WIDTHTRUNC));
+        assert!(p.suppressed(6, Code::WIDTHTRUNC));
+        assert!(!p.suppressed(7, Code::WIDTHTRUNC));
+    }
 
     #[test]
     fn region_and_group() {

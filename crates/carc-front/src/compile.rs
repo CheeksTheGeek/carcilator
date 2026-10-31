@@ -262,11 +262,28 @@ pub type AnalysisHook<'a> = &'a mut dyn FnMut(
     &mut Diag,
 ) -> Vec<Diagnostic>;
 
+/// A pre-routing filter over slang's elaboration diagnostics: sees the frozen design and the
+/// diagnostics about to be routed, returns the ones to keep. Used by `carc-lint` to apply
+/// Verilator's own conditions (which need the expression tree) to diagnostics slang raises
+/// more eagerly (width conversions, compares).
+pub type ItemFilter<'a> =
+    &'a mut dyn FnMut(&sv_lang::Design, Vec<Diagnostic>, &Options, &mut Diag) -> Vec<Diagnostic>;
+
 /// [`compile`] with an optional [`AnalysisHook`].
 pub fn compile_with(
     opts: &Options,
     diag: &mut Diag,
     hook: Option<AnalysisHook<'_>>,
+) -> Option<sv_lang::Design> {
+    compile_with_filter(opts, diag, hook, None)
+}
+
+/// [`compile_with`] plus an optional [`ItemFilter`] over the elaboration diagnostics.
+pub fn compile_with_filter(
+    opts: &Options,
+    diag: &mut Diag,
+    hook: Option<AnalysisHook<'_>>,
+    filter: Option<ItemFilter<'_>>,
 ) -> Option<sv_lang::Design> {
     apply_warning_options(opts, diag);
     if opts.files.is_empty() {
@@ -374,6 +391,10 @@ pub fn compile_with(
     {
         crate::multitop::run(opts, &design, &resolved_files(opts), diag);
     }
+    let items = match filter {
+        Some(f) => f(&design, items, opts, diag),
+        None => items,
+    };
     DiagRouter::route_items(&items, diag, policy);
     crate::own_lints::run(opts, &resolved_files(opts), diag);
     // Lints that come from slang's analysis pass (unused/undriven nets, latches,

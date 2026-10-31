@@ -56,6 +56,29 @@ pub fn apply(opts: &Options, diag: &mut Diag) {
         };
         apply_text(&src, diag);
     }
+    // Inline configuration: `` `verilator_config .. `verilog `` inside a source file
+    // (t_vlt_warn). The block is read exactly like a .vlt file.
+    for f in crate::compile::resolved_files(opts) {
+        let Ok(src) = std::fs::read_to_string(&f) else {
+            continue;
+        };
+        for block in inline_blocks(&src) {
+            apply_text(block, diag);
+        }
+    }
+}
+
+/// The text between each `` `verilator_config `` and the next `` `verilog `` (or end of file).
+fn inline_blocks(src: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = src;
+    while let Some(i) = rest.find("`verilator_config") {
+        let body = &rest[i + "`verilator_config".len()..];
+        let end = body.find("`verilog").unwrap_or(body.len());
+        out.push(&body[..end]);
+        rest = &body[end..];
+    }
+    out
 }
 
 fn apply_text(src: &str, diag: &mut Diag) {
@@ -114,6 +137,15 @@ fn apply_text(src: &str, diag: &mut Diag) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inline_config_blocks_are_extracted() {
+        let src = "a\n`ifdef verilator\n `verilator_config\n lint_off -rule X\n `verilog\n`endif\nmodule m;\n";
+        let b = inline_blocks(src);
+        assert_eq!(b.len(), 1);
+        assert!(b[0].contains("lint_off -rule X"));
+        assert!(!b[0].contains("module"));
+    }
 
     #[test]
     fn tokenizes_quotes_and_comments() {

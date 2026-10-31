@@ -53,12 +53,25 @@ impl DiagRouter {
             let Some(routed) = Self::classify(d, policy) else {
                 continue;
             };
-            if let (Some(code), Severity::Warning, Some(src)) =
-                (routed.code, routed.severity, &d.source)
+            // Warnings, and the codes Verilator prints as errors but lets `lint_off` silence
+            // (V3Error.h:277 `pretendError`: MODMISSING, PINNOTFOUND, ENUMVALUE, ...).
+            if let Some(code) = routed.code
+                && (routed.severity == Severity::Warning
+                    || (routed.severity == Severity::Error && code.pretend_error()))
             {
-                let p = pragmas
-                    .entry(d.file.clone())
-                    .or_insert_with(|| LintPragmas::scan(src));
+                // A diagnostic inside a macro expansion carries no buffer text; the pragma
+                // comments are still in the file it points at.
+                let p = pragmas.entry(d.file.clone()).or_insert_with(|| {
+                    match d
+                        .source
+                        .as_deref()
+                        .map(str::to_string)
+                        .or_else(|| std::fs::read_to_string(&d.file).ok())
+                    {
+                        Some(src) => LintPragmas::scan(&src),
+                        None => LintPragmas::default(),
+                    }
+                });
                 if p.suppressed(d.line, code) {
                     continue;
                 }

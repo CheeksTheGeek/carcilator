@@ -26,7 +26,12 @@ fn lint(name: &str, src: &str, extra: &str) -> String {
     argv.push(file.to_string_lossy().into_owned());
     let opts = Options::parse(&argv).unwrap_or_else(|e| panic!("option parse failed: {e}"));
     let mut diag = Diag::new_buffered();
-    let _ = carc_front::compile_with(&opts, &mut diag, Some(&mut carc_lint::hook));
+    let _ = carc_front::compile_with_filter(
+        &opts,
+        &mut diag,
+        Some(&mut carc_lint::hook),
+        Some(&mut carc_lint::filter),
+    );
     let out = diag.take_output();
     let _ = fs::remove_dir_all(&dir);
     out

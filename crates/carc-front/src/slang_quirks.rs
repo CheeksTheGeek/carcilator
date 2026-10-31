@@ -9,10 +9,34 @@ use sv_lang::kinds::diag;
 
 /// True when slang's `d` has no counterpart in Verilator and must not be emitted.
 pub fn is_false_positive(d: &Diagnostic) -> bool {
-    let Some(src) = d.source.as_deref() else {
-        return false;
+    // A diagnostic inside a macro expansion has no buffer text of its own (t_foreach: a
+    // `checkh(..) use); the file it points at still has the lines the filters read.
+    let owned;
+    let src = match d.source.as_deref() {
+        Some(s) => s,
+        None if d.line > 0 && !d.file.is_empty() => match std::fs::read_to_string(&d.file) {
+            Ok(t) => {
+                owned = t;
+                owned.as_str()
+            }
+            Err(_) => return false,
+        },
+        None => return false,
     };
-    if d.code == diag::MisleadingIndentation {
+    if d.code == diag::PortWidthExpand || d.code == diag::PortWidthTruncate {
+        // Gate and switch primitive terminals are not width-checked (t_tri_select: a 2-bit net
+        // on `pullup p1(PAD)`): V3Width's pin check only covers module instances.
+        let head = &src[..d.byte_offset.min(src.len())];
+        let stmt = &head[head.rfind([';', '{', '}']).map_or(0, |i| i + 1)..];
+        stmt.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .find(|w| !w.is_empty())
+            .is_some_and(|w| crate::slang_reword::GATE_PRIMITIVES.contains(&w))
+    } else if d.code == diag::EnumValueOutOfRange {
+        // V3Width.cpp:3777: ENUMITEMWIDTH needs the value to be a bare constant node
+        // (`ONES = 4'hff`); `~0` or `-1` are expressions when the width pass looks, and only
+        // get the ordinary truncation (t_enum).
+        !src[d.byte_offset.min(src.len())..].starts_with(|c: char| c.is_ascii_digit() || c == '\'')
+    } else if d.code == diag::MisleadingIndentation {
         !misindent_matches_verilator(src, d.line)
     } else if d.code == diag::UnusedResult {
         !ignored_return_is_user_function(&d.message, src)

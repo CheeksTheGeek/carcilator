@@ -109,6 +109,12 @@ pub const DELIBERATELY_UNMAPPED: &[(&str, &str)] = &[
     ),
 ];
 
+/// slang's `nonstandard-*` warnings that Verilator never raises as NONSTD. Verilator's NONSTD
+/// (V3LinkDot.cpp:5177, V3LinkParse.cpp:305 soft foreach, :1342 coverage option, verilog.y:7385
+/// hierarchical cross item, `$psprintf`) is a much smaller set than slang's, so escape codes, bare
+/// associative patterns, `foreach` lists, `dist`/`inside` spellings, nested constraint blocks,
+/// string `+` and `std::randomize` arguments are accepted silently (t_assocsel_sideeffect,
+/// t_foreach_array, ...).
 /// The routing table: one row per slang `DiagCode`.
 pub static ROUTES: &[Route] = &[
     row(
@@ -640,63 +646,7 @@ pub static ROUTES: &[Route] = &[
         "Verilator also errors in non-instantiated generate branches; slang skips them (gap)",
     ),
     row(
-        diag::NonstandardEscapeCode,
-        Code::NONSTD,
-        Severity::Warning,
-        Status::Unconfirmed,
-        "recon: choose the subset matching Verilator's NONSTD set",
-    ),
-    row(
-        diag::BareAssociativePattern,
-        Code::NONSTD,
-        Severity::Warning,
-        Status::Unconfirmed,
-        "recon: choose the subset matching Verilator's NONSTD set",
-    ),
-    row(
-        diag::NonstandardForeach,
-        Code::NONSTD,
-        Severity::Warning,
-        Status::Unconfirmed,
-        "recon: choose the subset matching Verilator's NONSTD set",
-    ),
-    row(
         diag::NonstandardHierarchicalCross,
-        Code::NONSTD,
-        Severity::Warning,
-        Status::Unconfirmed,
-        "recon: choose the subset matching Verilator's NONSTD set",
-    ),
-    row(
-        diag::NonstandardDist,
-        Code::NONSTD,
-        Severity::Warning,
-        Status::Unconfirmed,
-        "recon: choose the subset matching Verilator's NONSTD set",
-    ),
-    row(
-        diag::NonstandardInside,
-        Code::NONSTD,
-        Severity::Warning,
-        Status::Unconfirmed,
-        "recon: choose the subset matching Verilator's NONSTD set",
-    ),
-    row(
-        diag::NonstandardConstraintBlock,
-        Code::NONSTD,
-        Severity::Warning,
-        Status::Unconfirmed,
-        "recon: choose the subset matching Verilator's NONSTD set",
-    ),
-    row(
-        diag::NonstandardStringConcat,
-        Code::NONSTD,
-        Severity::Warning,
-        Status::Unconfirmed,
-        "recon: choose the subset matching Verilator's NONSTD set",
-    ),
-    row(
-        diag::NonstandardScopeRandomize,
         Code::NONSTD,
         Severity::Warning,
         Status::Unconfirmed,

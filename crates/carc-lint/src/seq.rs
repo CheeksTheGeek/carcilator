@@ -100,6 +100,9 @@ pub fn run(cx: &mut Ctx<'_>) {
             }
             if let Some(e) = n.as_expression()
                 && let Some(nb) = e.is_nonblocking()
+                // The write-back of a call's output argument is an assignment Verilator
+                // creates itself and exempts (V3Task.cpp:526, :580 `modifyWarnOff(BLKSEQ)`).
+                && e.is_lvalue_arg() != Some(true)
             {
                 found.push((e, nb));
             }

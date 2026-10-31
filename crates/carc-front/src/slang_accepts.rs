@@ -12,7 +12,9 @@ use sv_lang::Diagnostic;
 
 /// Why Verilator accepts the construct slang rejected with `d`, if it does.
 pub fn accepted(d: &Diagnostic) -> Option<&'static str> {
-    let src = d.source.as_deref()?;
+    // A diagnostic inside a macro expansion carries no buffer text; the rules that read the
+    // surrounding source then see none, and only the message-based ones can match.
+    let src = d.source.as_deref().unwrap_or("");
     let m = mask_comments(src);
     let off = d.byte_offset.min(m.len());
     if let Some(why) = in_ignored_region(&m, off, d) {
@@ -58,6 +60,11 @@ pub fn accepted(d: &Diagnostic) -> Option<&'static str> {
             Some("Verilator treats chandle as an integer")
         }
         // A null statement after `final` / `foreach (..)` (t_final, t_foreach).
+        // `default_nettype and friends may appear in a module; `resetall may not
+        // (t_pp_resetall_bad).
+        "DirectiveInsideDesignElement" if !m[off..].trim_start().starts_with("`resetall") => {
+            Some("Verilator accepts a compiler directive inside a module")
+        }
         "ExpectedStatement" if m[off..].trim_start().starts_with(';') => {
             Some("Verilator accepts an empty statement body")
         }

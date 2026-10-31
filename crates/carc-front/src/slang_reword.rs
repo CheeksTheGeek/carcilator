@@ -22,8 +22,9 @@ use sv_lang::Diagnostic;
 use sv_lang::kinds::diag;
 
 /// Slang warnings the router must ask slang to keep (they are `Ignored` under `-Wnone`).
-pub fn needed_slang_warnings() -> [sv_lang::kinds::DiagCode; 5] {
+pub fn needed_slang_warnings() -> [sv_lang::kinds::DiagCode; 6] {
     [
+        diag::NonstandardStringConcat,
         diag::ConstantConversion,
         diag::ImplicitNet,
         diag::VectorLiteralOverflow,
@@ -110,6 +111,17 @@ fn route_inner(d: &Diagnostic) -> Option<Option<Routed>> {
         // A function's own name is also its return variable: `function string other; string
         // other = ..` redeclares it in the body and Verilator accepts that (t_class_format).
         if enclosing_subroutine_name(&m, off) == Some(name) {
+            return Some(None);
+        }
+        // Gate primitive instance names are never entered in the symbol table, so reusing one
+        // is not a duplicate (t_gate_primitives_implicit_net: `xnor g_xor(..)` after `xor g_xor`).
+        let head = &m[..off.min(m.len())];
+        let stmt = &head[head.rfind([';', '{', '}']).map_or(0, |i| i + 1)..];
+        if stmt
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .find(|w| !w.is_empty())
+            .is_some_and(|w| GATE_PRIMITIVES.contains(&w))
+        {
             return Some(None);
         }
         return plain(duplicate_message(&m, off, name));
@@ -209,6 +221,13 @@ fn subroutine_has_timing(m: &str, off: usize) -> bool {
             .next()
             .is_some()
 }
+
+/// IEEE 1800-2023 28.3 gate and switch primitive keywords.
+pub(crate) const GATE_PRIMITIVES: [&str; 26] = [
+    "and", "nand", "or", "nor", "xor", "xnor", "buf", "not", "bufif0", "bufif1", "notif0",
+    "notif1", "pullup", "pulldown", "nmos", "pmos", "rnmos", "rpmos", "cmos", "rcmos", "tran",
+    "rtran", "tranif0", "tranif1", "rtranif0", "rtranif1",
+];
 
 /// "Duplicate declaration of KIND: 'name'" (V3LinkDot.cpp `reportDuplicate`).
 fn duplicate_message(m: &str, off: usize, name: &str) -> String {

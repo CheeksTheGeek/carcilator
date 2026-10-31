@@ -41,12 +41,49 @@ impl Mode {
 
 /// Map a slang type to a CIR type. `Err` carries the construct name for `%Error-UNSUPPORTED`.
 /// `four` is false when four-state types are lowered to two-state ones.
+/// Is `t` the type of an open array formal (`int a []`, `bit [] v`)? slang models it as an array
+/// type that is neither packed, unpacked nor dynamic, printed with `$[` at each open dimension.
+pub(crate) fn is_open_array(t: &Type<'_>) -> bool {
+    t.is_array()
+        && !t.is_unpacked_array()
+        && !t.is_packed_array()
+        && !t.is_dynamically_sized_array()
+        && t.to_sv_string().contains("$[")
+}
+
+/// The CIR type of an open array formal (`lower_type` applies it): a `Dynamic` per open dimension around the element type
+/// (the first non-open type down the element chain).
+pub(crate) fn lower_open(
+    types: &mut TypeTable,
+    t: &Type<'_>,
+    four: bool,
+    cl: &crate::class::ClassTable,
+) -> Result<carc_ir::TypeId, String> {
+    let mut c = t.canonical();
+    let mut dims = 0usize;
+    while c.is_array() && c.to_sv_string().contains("$[") {
+        dims += 1;
+        c = c
+            .element_type()
+            .ok_or_else(|| "open array without element type".to_string())?
+            .canonical();
+    }
+    let mut ty = lower_type(types, &c, four, cl)?;
+    for _ in 0..dims {
+        ty = types.intern(carc_ir::Type::Dynamic { elem: ty });
+    }
+    Ok(ty)
+}
+
 pub(crate) fn lower_type(
     types: &mut TypeTable,
     t: &Type<'_>,
     four: bool,
     cl: &crate::class::ClassTable,
 ) -> Result<TypeId, String> {
+    if is_open_array(&t.canonical()) {
+        return lower_open(types, t, four, cl);
+    }
     let t = t.canonical();
     if t.is_null() {
         return Ok(types.intern(carc_ir::Type::Null));

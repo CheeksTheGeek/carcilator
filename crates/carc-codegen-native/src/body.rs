@@ -265,14 +265,6 @@ impl<'a> Cx<'a> {
         Some(cur.index())
     }
 
-    /// Request that function `f` of the current instance be emitted.
-    pub fn need_func(&mut self, f: usize) {
-        let key = fkey(self.cur, self.own, f);
-        if self.seen.insert(key) {
-            self.need.push(key);
-        }
-    }
-
     /// The storage of variable `v` of instance `inst`.
     pub fn var_loc(&self, inst: usize, v: usize) -> VarLoc {
         let (ti, tv) = match &self.hier {
@@ -2424,6 +2416,7 @@ impl<'a, 'b> Em<'a, 'b> {
             } else {
                 format!("clc.l{li}.clone()")
             };
+            let e = self.sext_to_place(p, lty, e)?;
             self.emit_store(p, &e, WriteKind::Blocking)?;
         }
         if st && !is_async {
@@ -2452,6 +2445,52 @@ impl<'a, 'b> Em<'a, 'b> {
         Ok(())
     }
 
+    /// The `OpenSpec` literal for an array of type `ty` bound to an open array formal: its
+    /// unpacked bounds, outermost first, and the element width.
+    fn open_spec(&self, mut ty: carc_ir::TypeId) -> Res<String> {
+        let mut dims = String::new();
+        loop {
+            match self.types().get(ty) {
+                Type::Unpacked { elem, range } => {
+                    let _ = write!(dims, "({}, {}), ", range.left, range.right);
+                    ty = *elem;
+                }
+                Type::Real(_) => {
+                    return Ok(format!(
+                        "carcilator_dpi::native::OpenSpec {{ dims: &[{dims}], ent_bits: 64, real: true }}"
+                    ));
+                }
+                _ => break,
+            }
+        }
+        let Some(i) = self.types().bits_info(ty) else {
+            return unsup("open array of a non-integral element type");
+        };
+        Ok(format!(
+            "carcilator_dpi::native::OpenSpec {{ dims: &[{dims}], ent_bits: {}, real: false }}",
+            i.width
+        ))
+    }
+
+    /// `e`, a value of the formal argument type `src` that is copied out into `place`: it
+    /// extends by the signedness of the formal (the source of the assignment, LRM 11.8.2), not of
+    /// the place.
+    fn sext_to_place(&mut self, place: &Place, src: carc_ir::TypeId, e: String) -> Res<String> {
+        let Some(si) = self.types().bits_info(src).filter(|b| b.signed) else {
+            return Ok(e);
+        };
+        if matches!(place, Place::Concat(_)) {
+            return Ok(e);
+        }
+        let pr = self.resolve(place)?;
+        Ok(match self.pty_bits(pr.pty) {
+            Some(pi) if pi.width > si.width => {
+                format!("ops::sext(&{e}, {}, {})", pi.width, si.four_state)
+            }
+            _ => e,
+        })
+    }
+
     /// A DPI import call: the argument values go to the generated wrapper `dpiw<i>`
     /// (`dpi.rs`) as references; output and inout arguments come back through `&mut` temporaries
     /// that are then stored to their places (V3Task.cpp `makeDpiImportWrapper`).
@@ -2462,12 +2501,50 @@ impl<'a, 'b> Em<'a, 'b> {
         let (file, line) = self.fileline(vd.loc);
         let mut s = String::from("{ ");
         let mut call = Vec::new();
-        let mut back: Vec<(&Place, usize)> = Vec::new();
+        let mut back: Vec<(&Place, usize, Option<String>)> = Vec::new();
         for (k, a) in args.iter().enumerate() {
             let Some(&aty) = imp.args.get(k) else {
                 return unsup("DPI call passes too many arguments");
             };
             let dir = crate::dpi::norm_dir(imp.dirs.get(k).copied().unwrap_or(ArgDir::Input));
+            if imp.arg_c.get(k) == Some(&carc_ir::DpiC::Open) {
+                // An open array: the actual array as a `Value` plus its bounds.
+                match (dir, a) {
+                    (ArgDir::Input, Arg::Val(v)) => {
+                        let vty = self.body.values[*v].ty;
+                        let spec = self.open_spec(vty)?;
+                        // A packed vector bound to a packed open array is one element.
+                        let val = if self.types().bits_info(vty).is_some() {
+                            format!("Value::Bits({}.clone())", self.vn(*v))
+                        } else {
+                            format!("{}.clone()", self.vn(*v))
+                        };
+                        call.push(format!("&mut {val}, {spec}"));
+                    }
+                    (_, Arg::Place(p)) => {
+                        let pr = self.resolve(p)?;
+                        let Pty::T(pt) = pr.pty else {
+                            return unsup("open array argument bound to a raw place");
+                        };
+                        let spec = self.open_spec(pt)?;
+                        let cur = self.read_expr(p, pt)?;
+                        let packed = self.types().bits_info(pt);
+                        let back_e =
+                            packed.map(|i| format!("t{k}.to_bits({}, {})", i.width, i.four_state));
+                        if packed.is_some() {
+                            let _ = write!(s, "let mut t{k} = Value::Bits({cur}); ");
+                        } else {
+                            let _ = write!(s, "let mut t{k} = {cur}; ");
+                        }
+                        call.push(format!("&mut t{k}, {spec}"));
+                        if dir != ArgDir::Input {
+                            back.push((p, k, back_e));
+                        }
+                    }
+                    _ => return unsup(format!("open array argument {k} direction {dir:?}")),
+                }
+                continue;
+            }
             let art = self.rtv(aty)?;
             let coerce = |e: String| match art {
                 Rt::Bits { w, four, .. } => format!("ops::fit({e}, {w}, {four})"),
@@ -2504,14 +2581,19 @@ impl<'a, 'b> Em<'a, 'b> {
                     };
                     let _ = write!(s, "let mut t{k} = {init}; ");
                     call.push(format!("&mut t{k}"));
-                    back.push((p, k));
+                    back.push((p, k, None));
                 }
                 _ => return unsup(format!("DPI argument {k} direction {dir:?}")),
             }
         }
         let rret = self.rtv(imp.ret)?;
+        let inst = if self.cx.hier.is_some() {
+            format!(", {}", self.cx.cur)
+        } else {
+            String::new()
+        };
         let callexpr = format!(
-            "dpiw{ix}(w, k, c{file:?}, {line}{}{})",
+            "dpiw{ix}(w, k, c{file:?}, {line}{inst}{}{})",
             if call.is_empty() { "" } else { ", " },
             call.join(", ")
         );
@@ -2522,8 +2604,10 @@ impl<'a, 'b> Em<'a, 'b> {
         }
         self.out.push_str(&s);
         self.out.push('\n');
-        for (p, k) in back {
-            self.emit_store(p, &format!("t{k}.clone()"), WriteKind::Blocking)?;
+        for (p, k, be) in back {
+            let e = be.unwrap_or_else(|| format!("t{k}.clone()"));
+            let e = self.sext_to_place(p, imp.args[k], e)?;
+            self.emit_store(p, &e, WriteKind::Blocking)?;
         }
         match (self.rtv(vd.ty)?, rret) {
             (Rt::Bits { w, four, .. }, Rt::Bits { .. }) => {

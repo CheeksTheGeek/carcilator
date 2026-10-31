@@ -130,7 +130,9 @@ fn run(d: &carc_ir::Design, plusargs: &[String], copts: &Options, dpi: Option<&s
         Ok(ExitStatus::Stop) => 1,
         Ok(ExitStatus::Error(e)) if e.starts_with("Testbench C called") => {
             // Verilator's `VL_FATAL_MT("unknown", 0, ...)`.
-            eprintln!("%Error: unknown:0: {e}\nAborting...");
+            // Without the interpreter's "(at file:line)" and phase decorations.
+            let msg = e.split(" (at ").next().unwrap_or(&e);
+            eprintln!("%Error: unknown:0: {msg}\nAborting...");
             1
         }
         Ok(ExitStatus::Error(e)) => {
@@ -345,7 +347,9 @@ pub fn main_interp(
             return 1;
         }
     };
-    let crate::dpi_lib::Parts { driver, tb, libs } = parts;
+    let crate::dpi_lib::Parts {
+        driver, tb, libs, ..
+    } = parts;
     // The regression driver's generated `<prefix>__main.cpp` is emulated; any other C++ harness
     // drives the model through the generated C++ class and cannot run here.
     if opts.exe && !opts.binary && !opts.main && driver.is_none() && tb.is_none() {

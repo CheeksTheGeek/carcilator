@@ -26,6 +26,9 @@ pub(crate) struct Parts {
     pub tb: Option<String>,
     /// User DPI sources (no `main`), resolved.
     pub libs: Vec<String>,
+    /// `TestVpiMain.cpp`, the cocotb-style `main` of the VPI tests: it only builds the model,
+    /// runs the VPI callbacks and steps time, which is what the generated `--vpi` main does.
+    pub vpi_main: bool,
 }
 
 /// Where a command-line file is: as given, else relative to `-Mdir`, else relative to the
@@ -106,6 +109,10 @@ pub(crate) fn classify(opts: &Options) -> Result<Parts, String> {
             continue;
         }
         let stem = Path::new(f).file_stem().and_then(|s| s.to_str());
+        if stem == Some("TestVpiMain") {
+            parts.vpi_main = true;
+            continue;
+        }
         if let Some(stem) = stem
             && test_regress_rs::PORTED.contains(&stem)
         {
@@ -137,12 +144,16 @@ fn base_c(c: DpiC) -> &'static str {
         DpiC::Str => "const char*",
         DpiC::Chandle => "void*",
         DpiC::Other => "void*",
+        DpiC::Open => "svOpenArrayHandle",
     }
 }
 
 /// `AstVar::dpiArgType` (`V3AstNodes.cpp:4414`): inputs by value (vectors by `const` pointer),
 /// outputs and inouts by pointer.
 fn arg_c(c: DpiC, dir: ArgDir) -> String {
+    if c == DpiC::Open {
+        return "const svOpenArrayHandle".to_owned();
+    }
     let input = matches!(dir, ArgDir::Input);
     let base = base_c(c);
     match c {
@@ -255,7 +266,7 @@ fn sig_elem(c: DpiC, width: u32) -> Option<String> {
         DpiC::ShortReal => "f32".to_owned(),
         DpiC::Str => "s0".to_owned(),
         DpiC::Chandle => "c64".to_owned(),
-        DpiC::Void | DpiC::Other => return None,
+        DpiC::Void | DpiC::Other | DpiC::Open => return None,
     })
 }
 

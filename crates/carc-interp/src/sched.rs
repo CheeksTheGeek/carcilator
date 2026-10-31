@@ -1201,6 +1201,7 @@ impl<'d> Interp<'d> {
         let drv = self.meta[tid].driver;
         for c in &done.copyout {
             let v = done.locals.borrow()[c.local].clone();
+            let v = self.widen_signed(v, done.body.locals[carc_ir::LocalId::new(c.local)].ty, c.ty);
             self.store(&c.loc, c.ty, v, drv);
         }
         if let Some(r) = done.ret_to {
@@ -1209,6 +1210,21 @@ impl<'d> Interp<'d> {
             caller.vals[r.index()] = coerce(&self.d.types, ty, val);
         }
         Ok(None)
+    }
+
+    /// A value copied out of a formal argument of type `src` into a place: it extends by the
+    /// signedness of the formal, the source of the assignment (LRM 11.8.2), not of the place.
+    pub(crate) fn widen_signed(&self, v: Value, src: TypeId, place: crate::interp::PTy) -> Value {
+        let pw = match place {
+            crate::interp::PTy::T(t) => self.d.types.bits_info(t).map(|i| i.width),
+            crate::interp::PTy::Raw(w, _) => Some(w),
+        };
+        match (&v, pw, self.d.types.bits_info(src)) {
+            (Value::Bits(b), Some(pw), Some(li)) if li.signed && pw > b.width() => {
+                Value::Bits(b.sext(pw))
+            }
+            _ => v,
+        }
     }
 
     fn do_fork(

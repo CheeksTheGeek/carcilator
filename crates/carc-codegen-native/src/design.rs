@@ -307,13 +307,18 @@ fn emit_planned(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<E
     // `--vpi` with public variables: the plain kernel layout (`w.s{i}` fields) gives the VPI
     // accessors uniform storage. A driver main needs the static partition and registers its
     // scopes only.
-    if lay.vpi
-        && testbench.is_none()
-        && design.insts.len() == 1
-        && crate::vpi::has_public(design)
-        && let Ok(em) = emit_with(design, None, testbench, lay)
-    {
-        return Ok(em);
+    if lay.vpi && testbench.is_none() && crate::vpi::has_public(design) {
+        // A hierarchy takes the hierarchical emitter: its per-instance `WI<i>` structs hold the
+        // public variables of every instance (`vpi.rs` registers them as `i<inst>.s<var>`),
+        // where the static partition keeps them in native fields the table cannot reach.
+        let em = if design.insts.len() == 1 {
+            emit_with(design, None, testbench, lay)
+        } else {
+            crate::hier::emit(design, testbench, lay)
+        };
+        if let Ok(em) = em {
+            return Ok(em);
+        }
     }
     let planned = match crate::stat::plan(design, true, testbench.is_some(), false, lay.max_ops) {
         Ok(Some(p)) if !p.lazy.is_empty() => match emit_with(design, Some(p), testbench, lay) {
@@ -900,7 +905,7 @@ fn emit_with(
             s.push_str(&crate::dpi::c_decls(design, &cx.imports)?);
         }
         for &i in &cx.imports {
-            s.push_str(&crate::dpi::wrapper(design, i, lay.dpi_rust)?);
+            s.push_str(&crate::dpi::wrapper(design, i, lay.dpi_rust, false)?);
         }
     }
     let mut groups: Vec<GroupSrc> = Vec::new();

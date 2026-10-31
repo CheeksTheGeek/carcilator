@@ -28,7 +28,7 @@
 //! the hierarchy and orders by its trigger graph; this emitter keeps the interpreter's regions
 //! (a comb region drained before the active one), which is the oracle's order.
 //! Not supported (reported as `Unsupported`): drive strengths, user resolution functions, program
-//! blocks, DPI. Preponed/Postponed processes are kernel lists run at the start/end of each time
+//! blocks. Preponed/Postponed processes are kernel lists run at the start/end of each time
 //! step; Observed/Reactive ones are ordinary threads flagged with their region.
 
 use crate::body::{Cx, Em, Hier, Mode, Own, funref, key_tag};
@@ -473,9 +473,6 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
     if design.tops.is_empty() {
         return unsup("no top");
     }
-    if !design.imports.is_empty() || !design.exports.is_empty() {
-        return unsup("DPI in a hierarchy");
-    }
     let top = design.tops[0];
     let tdef = &design.defs[design.insts[top].def];
     let tf = {
@@ -791,6 +788,13 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
     let mut fn_structs = String::new();
     let mut st_fields = String::new();
     let mut st_inits = String::new();
+    // DPI exports first: they request the SV functions they call. Only an import can call one.
+    let dpi_exports = if design.exports.is_empty() || design.imports.is_empty() {
+        String::new()
+    } else {
+        crate::dpi::exports(design, &mut cx, lay.dpi_rust, &BTreeSet::new())?
+    };
+    cx.own = Own::Def;
     while let Some(key) = cx.need.pop() {
         let (ii, own, fi) = funref(key);
         cx.enter(ii);
@@ -889,12 +893,30 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
         "pub struct World {{\n{fields}    pub k: Vec<BitVec>,\n    pub drv: usize,\n    pub time0: Vec<u32>,\n{frame_fields}{st_fields}}}\n\n{new_fn}{init_fns}{}\n{fn_structs}\n{}{}\n{inst_structs}{start_fns}",
         out.frames, out.funcs, cx.extra_funcs
     );
+    let uses_dpi = !cx.imports.is_empty();
+    if uses_dpi {
+        s.push_str(&crate::dpi::prelude_hier(design, lay.dpi_rust));
+        s.push_str(&dpi_exports);
+        if !lay.dpi_rust {
+            s.push_str(&crate::dpi::c_decls(design, &cx.imports)?);
+        }
+        for &i in &cx.imports {
+            s.push_str(&crate::dpi::wrapper(design, i, lay.dpi_rust, true)?);
+        }
+    }
+    let dpi_init = if uses_dpi && !lay.dpi_rust {
+        "    carcilator_dpi::native::line_buffer_stdout();\n    std::hint::black_box(carcilator_dpi::force_link());\n    dpi_register();\n"
+    } else if uses_dpi {
+        "    carcilator_dpi::native::line_buffer_stdout();\n"
+    } else {
+        ""
+    };
     let _ = write!(
         s,
         r#"fn make(mut ctx: Context) -> (Kernel<World>, World) {{
     ctx.set_time_precision({tp});
     ctx.set_time_unit({tu});
-    let mut k: Kernel<World> = Kernel::new(ctx, {n_cells});
+{dpi_init}    let mut k: Kernel<World> = Kernel::new(ctx, {n_cells});
 {xie}    let w = World::new();
     (k, w)
 }}
@@ -975,7 +997,7 @@ fn main() {{
         static_ops: 0,
         static_why: Some("hierarchy on the event kernel".into()),
         max_fn_ops: 0,
-        uses_dpi: false,
+        uses_dpi,
     })
 }
 

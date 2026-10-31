@@ -333,43 +333,57 @@ impl<'d> Interp<'d> {
         args: &mut [DpiArg],
     ) -> Result<Option<DpiArg>, String> {
         let d = self.d;
-        let ex = d
+        // Every export of this C name (one per defining module, and a parameterised module is
+        // one definition per parameter set): the one defined by the nearest enclosing instance
+        // of the scope the callee is in.
+        let exps: Vec<&carc_ir::DpiExport> = d
             .exports
             .iter()
-            .find(|e| e.c_name.as_str() == name)
-            .ok_or_else(|| format!("DPI: no export named {name}"))?;
-        let inst = match ex.def {
-            // The nearest enclosing instance of the defining module, else the first one.
-            Some(def) => {
-                let mut up = Some(scope);
-                let mut found = None;
-                while let Some(i) = up {
-                    if d.insts[i].def == def {
-                        found = Some(i);
-                        break;
-                    }
-                    up = d.insts[i].parent;
+            .filter(|e| e.c_name.as_str() == name)
+            .collect();
+        let Some(first) = exps.first().copied() else {
+            return Err(format!("DPI: no export named {name}"));
+        };
+        let enclosing = {
+            let mut up = Some(scope);
+            let mut found = None;
+            while let Some(i) = up {
+                if let Some(e) = exps.iter().find(|e| e.def == Some(d.insts[i].def)) {
+                    found = Some((*e, i));
+                    break;
                 }
-                if found.is_none() {
-                    // Verilator calls an export defined in a single scope directly (flat).
-                    let mut all = d.insts.iter_enumerated().filter(|(_, i)| i.def == def);
-                    let dup = d.exports.iter().filter(|e| e.c_name == ex.c_name).count() > 1;
-                    match (all.next(), all.next()) {
-                        (Some((id, _)), None) if !dup => Some(id),
-                        _ => {
-                            let (_, n) = self.scope_names(scope);
-                            return Err(format!(
-                                "Testbench C called '{name}' but this DPI export function exists only in other scopes, not scope '{n}'"
-                            ));
-                        }
+                up = d.insts[i].parent;
+            }
+            found
+        };
+        let (ex, inst) = match (enclosing, first.def) {
+            (Some(f), _) => f,
+            // A package function, or a free export: the first top.
+            (None, None) => (
+                first,
+                *d.tops
+                    .first()
+                    .ok_or_else(|| "DPI: export has no instance".to_string())?,
+            ),
+            (None, Some(_)) => {
+                // Verilator calls an export defined in a single scope directly (flat).
+                let mut all = exps.iter().flat_map(|e| {
+                    d.insts
+                        .iter_enumerated()
+                        .filter(|(_, i)| Some(i.def) == e.def)
+                        .map(move |(id, _)| (*e, id))
+                });
+                match (all.next(), all.next()) {
+                    (Some(one), None) if exps.len() == 1 => one,
+                    _ => {
+                        let (_, n) = self.scope_names(scope);
+                        return Err(format!(
+                            "Testbench C called '{name}' but this DPI export function exists only in other scopes, not scope '{n}'"
+                        ));
                     }
-                } else {
-                    found
                 }
             }
-            None => d.tops.first().copied(),
-        }
-        .ok_or("DPI: export has no instance")?;
+        };
         let owner = match (ex.pkg, ex.def) {
             (Some(p), _) => Owner::Pkg(p),
             (None, Some(def)) => Owner::Def(def),
@@ -493,6 +507,7 @@ impl<'d> Interp<'d> {
         )?;
         for (k, loc, pty, ty) in outs {
             let v = from_dpi(&d.types, ty, &dargs[k])?;
+            let v = self.widen_signed(v, ty, pty);
             self.store(&loc, pty, v, None);
         }
         match (ret, d.types.get(imp.ret)) {

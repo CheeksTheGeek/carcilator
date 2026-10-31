@@ -49,7 +49,10 @@ reachable. `$printtimescale` prints `Time scale of <scope> is <unit> / <prec>`
   the option stage: they use `--exe` with their own C++ `main()`, and carcilator implements only
   `--binary` and `--lint-only`.
 * Public variables of every instance are registered when the emitted `World` lays them out as a
-  field (`s{i}` single-instance layout, `i{inst}s{i}` hierarchy layout); variables aliased to
+  field (`s{i}` single-instance layout, `i{inst}.s{i}` hierarchy layout, told apart by the
+  `WI{inst}` struct; a design with several instances and public variables takes the hierarchical
+  emitter (`emit_planned`), whose per-instance structs hold them, instead of the static plan,
+  which keeps them in native fields the table cannot reach); variables aliased to
   another instance's storage (interface and by-reference ports) are not, and there is no
   `vpiActual` on interface references (`t_vpi_interface_ref`, `_name`).
 * `vpi_put_value` with `vpiForceFlag`/`vpiReleaseFlag` works on plain bit-vector variables
@@ -66,3 +69,9 @@ reachable. `$printtimescale` prints `Time scale of <scope> is <unit> / <prec>`
   are not applied.
 * Front-end blockers independent of VPI: `$c` inline C, `$dist_poisson`, forward typedef
   resolution in UVM, and `-Info` text on the UVM hello tests.
+
+* `t/TestVpiMain.cpp`, the cocotb-style `main` of many `t_vpi_*` tests, is recognised by name
+  (`dpi_lib::classify`, `Parts::vpi_main`) and replaced by the generated `--vpi` main
+  (`vpi::apply`). Those tests now run; most still differ from the golden output in VPI detail
+  (a two-state `logic` reports `vpiBitVar` where Verilator reports `vpiReg`, parameters and
+  `string` variables are not registered, `vpiInternalScope` lists).

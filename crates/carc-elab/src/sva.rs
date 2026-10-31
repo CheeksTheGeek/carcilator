@@ -140,6 +140,8 @@ pub(crate) struct Eng<'x, 'a, 'b, 'd, 't> {
     pub writes: Vec<(VarId, ValueId)>,
     ctr: usize,
     pub failed: bool,
+    /// Unbounded sequence: attempts are merged (no age dimension).
+    merged: bool,
 }
 
 impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
@@ -152,6 +154,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
             writes: Vec::new(),
             ctr: 0,
             failed: false,
+            merged: false,
         }
     }
 
@@ -210,10 +213,14 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
         }
     }
 
-    /// Age + 1 (a no-op when the vectors are merged).
+    /// Age + 1 (a no-op when the vectors are merged; nothing survives past the last age of a
+    /// one-wide bounded vector).
     fn age(&mut self, v: ValueId, w: u32) -> ValueId {
-        if w == 1 {
+        if self.merged {
             return v;
+        }
+        if w == 1 {
+            return self.zero(1);
         }
         let one = self.lw.b.uint(32, 1);
         self.lw.b.bin(BinOp::Shl, v, one)
@@ -221,8 +228,11 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
 
     /// Age - 1: bit `k + 1` moves to `k`.
     fn unage(&mut self, v: ValueId, w: u32) -> ValueId {
-        if w == 1 {
+        if self.merged {
             return v;
+        }
+        if w == 1 {
+            return self.zero(1);
         }
         let one = self.lw.b.uint(32, 1);
         self.lw.b.bin(BinOp::Shr, v, one)
@@ -503,7 +513,18 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
     /// threads of an attempt once it matches (`first_match`, and a sequence used as a property,
     /// which is satisfied by its first match). `guard` must hold at every tick of every thread
     /// (`throughout`).
-    pub(crate) fn matcher(
+    pub(crate) fn matcher_top(
+        &mut self,
+        s: &Seq<'d>,
+        w: u32,
+        seed: ValueId,
+        kill: bool,
+    ) -> Option<MOut> {
+        self.merged = latency(s).is_none();
+        self.matcher(s, w, seed, kill, None)
+    }
+
+    fn matcher(
         &mut self,
         s: &Seq<'d>,
         w: u32,
@@ -581,6 +602,8 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
             box_of_exit[*x as usize] = Some(i);
         }
         let mut box_out: Vec<Option<ValueId>> = vec![None; g.boxes.len()];
+        let mut extra_alive: Vec<ValueId> = Vec::new();
+        let mut extra_cont: Vec<ValueId> = Vec::new();
         let mut act: Vec<Option<ValueId>> = vec![None; n];
         for &v in &order {
             let mut terms: Vec<ValueId> = Vec::new();
@@ -617,7 +640,9 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 let out = match &g.boxes[bi].2 {
                     BoxKind::Composite(sq) => self.composite(sq, w, a, guard)?,
                 };
-                box_out[bi] = Some(out);
+                box_out[bi] = Some(out.m);
+                extra_alive.push(out.alive);
+                extra_cont.push(out.cont);
             }
         }
         let accept = act[f.exit as usize];
@@ -638,7 +663,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 None => au,
             });
         }
-        let keep = if kill && w > 1 {
+        let keep = if kill && !self.merged {
             let ma = self.age(m, w);
             Some(self.not(ma))
         } else {
@@ -661,10 +686,14 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 self.writes.push((var, r));
             }
         }
-        let alive_terms: Vec<ValueId> = act.iter().flatten().copied().collect();
+        let mut alive_terms: Vec<ValueId> = act.iter().flatten().copied().collect();
+        alive_terms.extend(extra_alive);
         let alive = self.or_all(&alive_terms, w);
         let ru = self.or_all(&regs_next, w);
-        let cont = self.unage(ru, w);
+        let mut cont = self.unage(ru, w);
+        for c in extra_cont {
+            cont = self.or(cont, c);
+        }
         Some(MOut { m, alive, cont })
     }
 
@@ -674,9 +703,9 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
         w: u32,
         seed: ValueId,
         outer_guard: Option<ValueId>,
-    ) -> Option<ValueId> {
+    ) -> Option<MOut> {
         match s {
-            Seq::FirstMatch(inner) => Some(self.matcher(inner, w, seed, true, outer_guard)?.m),
+            Seq::FirstMatch(inner) => self.matcher(inner, w, seed, true, outer_guard),
             Seq::Throughout(g, inner) => {
                 let gb = self.lw.sampled_bit(*g);
                 let gg = match outer_guard {
@@ -686,16 +715,20 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 // The guard also holds at the first tick, before any thread exists.
                 let gm = self.mask(gg, w);
                 let sd = self.and(seed, gm);
-                Some(self.matcher(inner, w, sd, false, Some(gg))?.m)
+                self.matcher(inner, w, sd, false, Some(gg))
             }
             Seq::Intersect(a, b) => {
-                let ma = self.matcher(a, w, seed, false, outer_guard)?.m;
-                let mb = self.matcher(b, w, seed, false, outer_guard)?.m;
-                Some(self.and(ma, mb))
+                let oa = self.matcher(a, w, seed, false, outer_guard)?;
+                let ob = self.matcher(b, w, seed, false, outer_guard)?;
+                let m = self.and(oa.m, ob.m);
+                let alive = self.or(oa.alive, ob.alive);
+                let cont = self.or(oa.cont, ob.cont);
+                Some(MOut { m, alive, cont })
             }
             Seq::And(a, b) => {
-                let ma = self.matcher(a, w, seed, false, outer_guard)?.m;
-                let mb = self.matcher(b, w, seed, false, outer_guard)?.m;
+                let oa = self.matcher(a, w, seed, false, outer_guard)?;
+                let ob = self.matcher(b, w, seed, false, outer_guard)?;
+                let (ma, mb) = (oa.m, ob.m);
                 let (lv, lr) = self.state_var("andL", w);
                 let (rv, rr) = self.state_var("andR", w);
                 let t1 = self.or(mb, rr);
@@ -708,13 +741,26 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 let nr = self.age(nr, w);
                 self.writes.push((lv, nl));
                 self.writes.push((rv, nr));
-                Some(m)
+                let alive = self.or(oa.alive, ob.alive);
+                let c0 = self.or(oa.cont, ob.cont);
+                let cont = {
+                    let ln = self.age(nl, w);
+                    let rn = self.age(nr, w);
+                    let l = self.unage(ln, w);
+                    let r = self.unage(rn, w);
+                    let lr2 = self.or(l, r);
+                    self.or(c0, lr2)
+                };
+                Some(MOut { m, alive, cont })
             }
             Seq::Within(l, r) => {
                 // `l within r` is `(1[*0:$] ##1 l ##1 1[*0:$]) intersect r`.
-                let mr = self.matcher(r, w, seed, false, outer_guard)?.m;
-                let ml = self.within(l, r, w, seed)?;
-                Some(self.and(ml, mr))
+                let or_ = self.matcher(r, w, seed, false, outer_guard)?;
+                let ol = self.within(l, r, w, seed)?;
+                let m = self.and(ol.m, or_.m);
+                let alive = self.or(ol.alive, or_.alive);
+                let cont = self.or(ol.cont, or_.cont);
+                Some(MOut { m, alive, cont })
             }
             _ => {
                 self.fail("sequence operator");
@@ -724,7 +770,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
     }
 
     /// The matches of `1[*0:$] ##1 l ##1 1[*0:$]` for attempts seeded by `seed`.
-    fn within(&mut self, l: &Seq<'d>, _r: &Seq<'d>, w: u32, seed: ValueId) -> Option<ValueId> {
+    fn within(&mut self, l: &Seq<'d>, _r: &Seq<'d>, w: u32, seed: ValueId) -> Option<MOut> {
         let mut g = Graph::default();
         let lf = self.build(&mut g, l)?;
         let (e, x) = (g.node(), g.node());
@@ -739,6 +785,6 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
         g.tick(q, q, None);
         g.link(q, x, None);
         let f = Frag { entry: e, exit: x };
-        Some(self.run(g, f, w, seed, false, None)?.m)
+        self.run(g, f, w, seed, false, None)
     }
 }

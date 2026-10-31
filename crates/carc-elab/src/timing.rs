@@ -57,10 +57,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     ) -> Option<EventExpr> {
         let mut terms = Vec::new();
         self.event_guard = None;
+        self.signal_events = 0;
         if !self.event_terms(tc, span, &mut terms) {
             return None;
         }
-        if self.event_guard.is_some() && terms.len() != 1 {
+        if self.event_guard.is_some() && self.signal_events != 1 {
             self.unsup(span, "event 'iff' guard on a multi-term event control");
             return None;
         }
@@ -87,6 +88,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 true
             }
             TK::SignalEvent => {
+                self.signal_events += 1;
                 let ch = tc.children();
                 let Some(e) = ch.first().and_then(|c| c.as_expression()) else {
                     self.unsup(span, "event without a signal");

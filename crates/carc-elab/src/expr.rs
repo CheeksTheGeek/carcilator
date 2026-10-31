@@ -166,6 +166,8 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     pub event_guard: Option<Expression<'d>>,
     /// The caller of `event_expr` applies a guard left in `event_guard`.
     pub allow_event_guard: bool,
+    /// Number of `SignalEvent`s the last `event_expr` read.
+    pub signal_events: u32,
 }
 
 impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
@@ -202,6 +204,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             clock: None,
             event_guard: None,
             allow_event_guard: false,
+            signal_events: 0,
         }
     }
 

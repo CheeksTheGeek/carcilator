@@ -2086,7 +2086,7 @@ fn lower_proc<'d>(
 ) -> (ProcKind, Sensitivity, Body) {
     use sv_lang::ProceduralBlockKind as P;
     let pk = s.procedural_block_procedure_kind();
-    let kind = match pk {
+    let mut kind = match pk {
         P::Initial => ProcKind::Initial,
         P::Final => ProcKind::Final,
         P::Always => ProcKind::Always,
@@ -2153,6 +2153,15 @@ fn lower_proc<'d>(
         // IEEE 1800-2023 16.14.6: the default clocking is the inferred clock.
         lw.clock = Some(ev.clone());
         sens = Sensitivity::Explicit(ev);
+    }
+    // A module-level deferred immediate assertion (`assert #0 (c);`) arrives as an `always`
+    // with no timing control; it is evaluated like `always_comb` (IEEE 1800-2023 16.4).
+    if kind == ProcKind::Always
+        && matches!(sens, Sensitivity::None)
+        && asrt.kind() == sv_lang_kinds::StatementKind::ImmediateAssertion
+    {
+        kind = ProcKind::AlwaysComb;
+        sens = Sensitivity::Implicit;
     }
     lw.allow_event_guard = false;
     // `@(posedge clk iff en)`: the body runs only when the guard holds as the event fires. An

@@ -72,7 +72,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     return None;
                 };
                 let seed = self.lift(start, w);
-                let o = self.matcher(s, w, seed, true, None)?;
+                let o = self.matcher_top(s, w, seed, true)?;
                 let matched = self.any(o.m);
                 let bads = if w == 1 && latency(s).is_none() {
                     Vec::new()
@@ -117,7 +117,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     return None;
                 };
                 let seed = self.lift(start, wa);
-                let oa = self.matcher(ante, wa, seed, false, None)?;
+                let oa = self.matcher_top(ante, wa, seed, false)?;
                 let any_a = self.any(oa.m);
                 let cstart = if *overlap {
                     any_a
@@ -279,7 +279,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     return None;
                 };
                 let seed = self.lift(start, wa);
-                let oa = self.matcher(ante, wa, seed, true, None)?;
+                let oa = self.matcher_top(ante, wa, seed, true)?;
                 let any_a = self.any(oa.m);
                 let cstart = if *overlap {
                     any_a

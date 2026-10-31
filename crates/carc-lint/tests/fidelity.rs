@@ -134,7 +134,7 @@ fn cmpconst_only_for_all_ones_at_equal_width() {
         "x >= 334",
         "x < 365",
         "x != x",
-        "s > 8'hff",
+        "s > 8'sh7f",
     ] {
         assert!(!cmp(e).iter().any(|c| c == "CMPCONST"), "{e}");
     }

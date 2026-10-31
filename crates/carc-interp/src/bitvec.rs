@@ -811,7 +811,19 @@ impl BitVec {
         };
         let mut r = BitVec::zero(self.w);
         if n < self.w as usize {
-            r.set_slice(n as i64, &self.sel(0, self.w - n as u32));
+            // Limb-wise on both planes (a bit loop costs milliseconds on a wide matrix).
+            let (ws, bs) = (n / 64, (n % 64) as u32);
+            for i in ws..self.val.len() {
+                let s = i - ws;
+                let (mut v, mut u) = (self.val[s] << bs, self.unk[s] << bs);
+                if bs > 0 && s > 0 {
+                    v |= self.val[s - 1] >> (64 - bs);
+                    u |= self.unk[s - 1] >> (64 - bs);
+                }
+                r.val[i] = v;
+                r.unk[i] = u;
+            }
+            r.mask();
         }
         r
     }
@@ -822,7 +834,19 @@ impl BitVec {
         };
         let mut r = BitVec::zero(self.w);
         if n < self.w as usize {
-            r.set_slice(0, &self.sel(n as i64, self.w - n as u32));
+            let (ws, bs) = (n / 64, (n % 64) as u32);
+            let len = self.val.len();
+            for i in 0..len - ws {
+                let s = i + ws;
+                let (mut v, mut u) = (self.val[s] >> bs, self.unk[s] >> bs);
+                if bs > 0 && s + 1 < len {
+                    v |= self.val[s + 1] << (64 - bs);
+                    u |= self.unk[s + 1] << (64 - bs);
+                }
+                r.val[i] = v;
+                r.unk[i] = u;
+            }
+            r.mask();
         }
         r
     }

@@ -24,13 +24,30 @@ pub enum LoopPolicy {
 }
 
 /// Scheduler options.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct SchedOptions {
     /// `--converge-limit`: how many iterations a settle loop or a time step's NBA loop may take
     /// before `DIDNOTCONVERGE` (Verilator's default is 10000, `V3Options.h:363`).
     pub converge_limit: u32,
     /// What to do with combinational loops.
     pub loops: LoopPolicy,
+    /// Static scheduling of what the event-driven order decides (see [`Strictness`]).
+    pub strictness: Strictness,
+    /// `(Definition, unit)` pairs the code generator cannot emit statically: they stay
+    /// event-driven (reason `Incomplete`) whatever the analysis says.
+    pub dynamic: std::collections::HashSet<(usize, usize)>,
+}
+
+/// How closely the static schedule follows the event-driven order where the LRM leaves it open.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Strictness {
+    /// Only what is provably equivalent to the event-driven run is static: a latch or loop whose
+    /// control can glitch, and side-effecting clocked bodies that share a design, stay dynamic.
+    Exact,
+    /// As Verilator: a latch (or loop) is evaluated once on the settled control, and
+    /// side-effecting clocked bodies run in the schedule's order (instance and process order,
+    /// which is the order the interpreter subscribes them in).
+    Relaxed,
 }
 
 impl Default for SchedOptions {
@@ -38,6 +55,12 @@ impl Default for SchedOptions {
         SchedOptions {
             converge_limit: 10_000,
             loops: LoopPolicy::Settle,
+            dynamic: Default::default(),
+            strictness: if std::env::var_os("CARC_RELAXED").is_some() {
+                Strictness::Relaxed
+            } else {
+                Strictness::Exact
+            },
         }
     }
 }
@@ -114,9 +137,6 @@ pub enum DynReason {
     Incomplete,
     /// A side effect (`$display`, `$random`, files, `$finish`) in code that may re-run on glitches.
     SideEffectsInComb,
-    /// A side-effecting clocked body and another side-effecting body exist: the interpreter's
-    /// order between them is the order of event subscription.
-    OrderedEffects,
     /// Several procedural writers of one variable, or an illegal driver mix.
     Conflict(ConflictKind),
     /// An input port also written inside its own Definition (the conflict is found by the
@@ -128,8 +148,6 @@ pub enum DynReason {
     NonLocalStorage,
     /// A clocked body writes a variable blocking that another unit reads or writes.
     BlockingRace,
-    /// Clocked by a generated clock but reads something computed combinationally.
-    GeneratedClockReadsComb,
     /// A latch or level-sensitive body fed combinationally: intermediate values can be latched.
     LatchGlitch,
     /// Part of a combinational loop and `LoopPolicy::Dynamic` was requested.
@@ -142,6 +160,9 @@ pub enum DynReason {
     /// Reads what an event-driven (dynamic) reactive unit writes: the order between them is the
     /// event order.
     ReadsDynamic,
+    /// Another writer of a variable it writes is dynamic and the code generator keeps all writers
+    /// of one variable on the same side (`Strictness::Relaxed`).
+    SharedVariable,
     /// Another dynamic unit waits on, or evaluates in step with, what this combinational unit
     /// computes.
     FeedsDynamic,

@@ -32,6 +32,6 @@ pub mod layout;
 pub mod slots;
 pub mod units;
 
-pub use access::{Access, AccessSet, SlotId};
+pub use access::{Access, AccessBuf, AccessSet, SlotId};
 pub use design::{Analysis, AnalysisOptions, DefAnalysis, analyze_def, analyze_design};
 pub use units::{Unit, UnitClass, UnitId, UnitOrigin};

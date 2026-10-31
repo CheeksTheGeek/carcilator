@@ -1,0 +1,124 @@
+# Native performance on real CPUs: where the time goes (lane v3-perf)
+
+Designs: RTLMeter `XuanTie-E902:default` (hello, 5393 cycles) and `VeeR-EL2:default` (hello). Verilator
+executes both in 0.02 s (`docs/bench/rtlmeter.tsv`). Carcilator native (integ-d binary) took 91 s for E902
+(`rtlmeter_carc.py`, 218 s build, 6.8 GB) and 189 s for EL2.
+
+**Result of the lane: the 10x target was not reached.** What was reached is a measured diagnosis, a set of
+scheduler fixes that remove most false reasons for staying dynamic (checked by differential tests), and a list
+of the remaining blockers, in the order they bite. Nothing in this lane made the E902 or EL2 run faster; the
+numbers below are the evidence for that.
+
+## 1. Measurement
+
+Tooling added (all off by default):
+
+* `CARC_NATIVE_LOG=1` (existing) prints why the static plan failed; now also names the unit that could not be
+  emitted. `CARC_DYN_LOG=1` (existing) lists the dynamic processes with their schedule reasons.
+* `CARC_SCHED_DEBUG=1` (new, `carc-schedule`): `SCHED-LATCH` / `SCHED-LOOP` / `SCHED-FALSELOOP` /
+  `SCHED-CYCNODE` lines for the latch and loop rules, and `SCHED-SEED`: the units that are dynamic for an
+  intrinsic reason, with how many units each one drags in through `ReadsDynamic` / `FeedsDynamic`.
+* `CARC_RT_STATS=1` and `CARC_RT_PROF=1` (new, `carcilator-rt` kernel): counters, and a SIGPROF sampler
+  attributing time to kernel phases and to generated process bodies (no `perf` here, gdb attach is not usable).
+
+E902 hello, generated Rust is a 29 MB `main.rs` of 756 k lines with **no `static_eval`: 0 static units**
+(EL2: 0 as well). Everything runs on the event kernel (20215 threads):
+
+| counter | value |
+|---|---|
+| thread activations | 22.0 M (about 4000 per cycle) |
+| `notify` calls | 21.2 M |
+| waiters examined by `notify` | 570 M (27 per notify) |
+| wall time (taskset 4 cores, noisy host) | 115 to 138 s |
+| time in `notify` / waiter checks | 57 % (67 k of 119 k samples) |
+| time in process bodies | 40 % |
+| kernel scheduling | 1.5 %, NBA writes 1.5 % |
+
+So the dynamic path costs about 5 us per activation, and more than half of it is not the process work but
+waking and checking waiters (about 120 ns per waiter examined, a cache-missing walk over `Waiter`/`Term`
+structs of 20 k threads). A micro-optimisation of that walk (cheaper duplicate test in `subscribe`,
+lazily sorted waiter lists) did not move the wall time measurably and was dropped except for the counters. A
+10x on the dynamic path needs fewer activations (static scheduling or activity-based skipping), not a faster
+kernel.
+
+## 2. Why nothing is static
+
+The planner (`carc-codegen-native/src/stat.rs`) gives up for the whole design on the first problem. For both
+designs it fell to the flat event-kernel emitter. Reasons found, in the order the planner meets them:
+
+1. **E902: one tri-state pad turns every net four-state.** `gpio.v` (`assign pad = oe ? dr : 1'bz`) and
+   `cpu_sub_system_ahb.v` (`inout i_pad_jtg_tms`) make `carc-elab`'s `elaborate` run the whole design again
+   with `Mode::nets4`: all 2917 nets (2908 of them unrelated) become `bits<N,u,4s>`, and the static path only
+   holds two-state values (`variable jtg_tdi is not a native field`). The fix is to keep four-state only for
+   nets reachable from a Z source (declared `tri*`/`inout`, Z literal, strength, gate) through assigns and port
+   bindings; it touches `carc-elab` (`Mode::keep4`) and was not done (not this lane's crate). With the
+   switch bypassed locally the plan still fails for the reasons below.
+2. **Rules of `carc-schedule` that were wrong or too coarse.** On the flat E902 (14721 dynamic units):
+
+   | seed | units | what it is |
+   |---|---|---|
+   | `GeneratedClockReadsComb` | 678 | flops with an async reset or a gated clock whose cone contains a flop |
+   | `LatchGlitch` | 488 | comb `always` blocks that "may keep state" and read comb values |
+   | closure `ReadsDynamic` / `FeedsDynamic` | 13.5 k | everything that reads or feeds the above |
+
+   EL2 (17576 dynamic): 2268 `GeneratedClockReadsComb`, 746 `LatchGlitch`, 16.6 k closure.
+3. **After the rule fixes of this lane (section 3) the remaining seeds are testbench structure**, each of which
+   drags thousands of units through the closure:
+   * E902: `clk_en <= gen_clk_en` in a level-sensitive block (a NBA in comb; drags 14 k) -- now clocked on value
+     changes; the `x_mnt` monitors share `integer i` (conflict, drags 14 k) -- now a private temporary; the
+     watchdog `always @(posedge clk ...) ... #10; $finish` (a delay in a clocked block, drags 13 k through
+     `FeedsDynamic`); monitors that read the core through hierarchical clocks (`Hier(Up(1), clk)`, the planner
+     only samples whole local variables).
+   * EL2: the AXI slave model `lmem` (`BlockingRace` on `read_address`, drags 42 k), stateful members in the
+     comb loops of the ICCM/DCCM memory wrappers (drags 17 k), `Gen_*_enable` fault-injection blocks.
+4. **Planner limits that are one design-wide veto instead of a per-unit fallback**: values wider than 128 bits
+   (`kid_arb_int_all_vec`, `id_vec`: 225 units), event terms on selects, "a variable written by both dynamic and
+   static code", "dynamic write to a net". `stat::plan` now replans with a unit the emitter cannot express made
+   dynamic (`SchedOptions::dynamic`), but every dynamic unit still pulls its readers and writers in.
+
+## 3. What was changed (all in `carc-schedule` / `carc-analyze` unless noted)
+
+Each change was checked with the randomized differential of the crate (700 flat cases by default; run with
+30000 flat and 6000 hierarchical cases while developing) and a targeted `shape.rs` / `equiv.rs` test.
+
+| change | evidence |
+|---|---|
+| `GeneratedClockReadsComb` removed. The interpreter queues every combinational process (`ProcKindX::Comb`) before the active region where a clock-edge wake-up sits (`carc-interp/src/sched.rs` `wake`, `pop_active`), so a flop on a derived clock reads settled logic, as the schedule's commit/settle/re-sample does. | 30000 differential cases, 5692 unit instances of the shape |
+| "stateful comb unit" uses an exact must-write dataflow (`carc_analyze::footprint::must_writes`) instead of "whole variable written"; `x = 0; x[7:0] = y;` and `x[c][r] = ...` are not latches. Verilator reports 3 `LATCH` on E902; the old rule flagged 162 units. | `shape.rs part_select_writes_...` |
+| a latch is glitch-prone only through the reads that decide the path (conditions, store addresses), not through the data it stores (`if (!clk) en_l = en`) | differential 30000 cases; `shape.rs latch_with_glitch_free_condition...` |
+| a comb loop made only of stateless units stays static when its dependency graph is acyclic at bit level (`write_deps`: per-store reads, `read v; extract v, c, w` narrowed to the bits it selects). E902: the 692, 320, 80 and 16 unit loops; EL2: 180 and 144 unit loops. A loop with real bit feedback (the monotone ring of the random test) stays dynamic. | `random.rs` ring cases |
+| several side-effecting clocked units are static (`OrderedEffects` removed): a group runs its units in global unit order, which is the interpreter's subscription order | differential 36000 cases; `equiv.rs several_printing_ffs` |
+| `always @(a or b) q <= f(a, b)` is a clocked process on value changes, firing once at time zero like the interpreter's `fires_at_time0` (`stat.rs` trigger `tz`) | `equiv.rs level_nba_is_change_triggered` |
+| a variable several processes use only as a private temporary (assigned before read on every path, no suspension, really read back) is neither a driver conflict nor a blocking race (`private_temps`) | `shape.rs shared_temporary...`, `equiv.rs shared_temporary` |
+| a clocked or level unit whose body suspends again after its entry wait is dynamic (`Suspends`); this was hidden behind `OrderedEffects` | found by the Delay-in-static-path emitter error |
+| units whose event term is not a plain variable are dynamic (the emitter rejected the whole plan) | planner message |
+
+`SchedOptions::strictness = Relaxed` (`CARC_RELAXED=1`, off by default) goes further, the way Verilator does:
+glitchy latches and loops run once on settled values, a dynamic consumer only drags in the combinational logic
+that can be stale for it (`Fresh`), and comb units that are dynamic only because the emitter cannot express them
+are islands that the event kernel iterates to a fixed point with the static evaluation. It is not validated
+against the interpreter (the random differential fails by design on glitchy latches) and is not used by the
+native flow.
+
+## 4. What remains between Carcilator and Verilator on these designs
+
+In order of effect:
+
+1. **A design-wide veto in the planner** instead of a unit-level boundary (wide values, selects as event terms,
+   four-state nets, hierarchical clocks in monitors). Each of them puts a few units on the kernel and the
+   closure rules then move 10 to 40 k units after them.
+2. **The closure rules for dynamic consumers.** A testbench monitor that reads DUT state (a `$display`, a
+   watchdog with `#10`) makes the writers of everything it reads dynamic (`FeedsDynamic`), and the writers of
+   what a dynamic unit writes dynamic (`ReadsDynamic`). Verilator has no such closure: the monitor is one more
+   clocked process of the schedule. A hybrid boundary that is sound (static evaluation at the end of the active
+   region, dynamic code reads the values of the last evaluation) exists on paper (`Fresh` above) but needs the
+   differential to grow reactive dynamic readers before it can be made the default.
+3. **Four-state nets**, **values wider than 128 bits** and **associative arrays** in the static path.
+4. **Activation count.** Even when everything is static the schedule runs every clocked unit of a fired group
+   (ESSENT-style activity skipping is in `design-v2.md` but not generated).
+5. **Dynamic kernel waiter walk** (57 % of the E902 run): a cache-friendlier waiter table (dense per-cell
+   arrays of `(thread, epoch, edge, last)` for the `fast` terms, a cell-level previous value so that edge
+   terms of a cell that did not change in bit 0 are skipped without touching the waiter).
+
+Build time on E902 is unchanged by this lane (218 s, 6.8 GB for the 29 MB flat `main.rs`); a static plan would
+split it into per-Definition crates.

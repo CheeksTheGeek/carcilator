@@ -578,6 +578,13 @@ impl<'a> Scan<'a> {
         }
     }
 
+    /// Does `p` index with constants only (its footprint does not depend on a run-time value)?
+    fn place_plain(&self, p: &Place) -> bool {
+        let mut plain = true;
+        p.values(&mut |v| plain &= self.cval(v, 0).is_some());
+        plain
+    }
+
     fn index(&self, l: Loc, c: Option<i64>) -> Option<Loc> {
         let types = &self.env.d.types;
         let lay = self.env.layout;
@@ -757,6 +764,348 @@ fn timing_needed(body: &Body) -> Vec<bool> {
 
 /// Scan `body` and accumulate its footprint. `sums` resolves callee summaries (pass an empty one
 /// while computing the summaries themselves).
+/// The bits `body` assigns with blocking writes on every path from its entry to its end, found
+/// by a must-dataflow over the CFG. Only writes to statically known bits (exact accesses) count:
+/// `x = 0;`, `x[7:0] = y;` and `x[c][r] = z;` with constant selects. Whatever a call or a
+/// suspension might add is ignored, so the result can only be too small.
+pub fn must_writes(env: Env<'_>, ctx: Ctx, body: &Body) -> AccessSet {
+    let sc = Scan { env, ctx, body };
+    let n = body.blocks.len();
+    let own: Vec<AccessSet> = body
+        .blocks
+        .iter()
+        .map(|b| {
+            let mut buf = AccessBuf::default();
+            for v in &b.ops {
+                if let Op::Write {
+                    place,
+                    kind: WriteKind::Blocking,
+                    ..
+                } = &body.values[*v].op
+                {
+                    for a in sc.place_set(place).iter().filter(|a| a.exact) {
+                        buf.push(*a);
+                    }
+                }
+            }
+            buf.finish()
+        })
+        .collect();
+    let meet = |a: &AccessSet, b: &AccessSet| a.subtract(&a.subtract(b));
+    // None = "everything" (not yet constrained).
+    let mut out: Vec<Option<AccessSet>> = vec![None; n];
+    for _ in 0..(4 * n + 8) {
+        let mut changed = false;
+        for bi in (0..n).rev() {
+            let succs = body.blocks[BlockId::new(bi)].term.successors();
+            let mut m: Option<AccessSet> = if succs.is_empty() {
+                Some(AccessSet::new())
+            } else {
+                None
+            };
+            for s in succs {
+                if let Some(so) = &out[s.index()] {
+                    m = Some(match m {
+                        None => so.clone(),
+                        Some(m) => meet(&m, so),
+                    });
+                }
+            }
+            let new = m.map(|m| m.union(&own[bi]));
+            if new != out[bi] {
+                out[bi] = new;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    out[body.entry.index()].take().unwrap_or_default()
+}
+
+/// The dependencies of a combinational body (see [`write_deps`]).
+#[derive(Clone, Debug)]
+pub struct CombDeps {
+    /// One entry per store.
+    pub stores: Vec<WriteDep>,
+    /// The storage that decides which stores happen and where they land: the reads in the
+    /// operand cone of every branch condition and of every store address. A change of other
+    /// reads changes the stored values, never the path taken.
+    pub control: AccessSet,
+}
+
+/// Bits `body` uses as private temporaries: assigned (blocking, statically known bits) and never
+/// read before being assigned on the same path, so no activation sees a value left by another
+/// activation or by another process, and the body does not suspend or call out. The loop
+/// counter `integer i` that several `always` blocks of a module share is the usual case.
+/// Empty when the body contains anything the analysis does not follow (calls, aggregates,
+/// suspension, `output`-style arguments).
+pub fn private_temps(env: Env<'_>, ctx: Ctx, body: &Body) -> AccessSet {
+    let sc = Scan { env, ctx, body };
+    for vd in body.values.iter() {
+        match &vd.op {
+            Op::Call { .. } | Op::DpiCall { .. } | Op::Dpi(..) | Op::Agg { .. } => {
+                return AccessSet::new();
+            }
+            Op::SysCall(_, args) if args.iter().any(|a| matches!(a, Arg::Place(_))) => {
+                return AccessSet::new();
+            }
+            Op::Write { kind, .. }
+                if !matches!(kind, WriteKind::Blocking | WriteKind::NonBlocking { .. }) =>
+            {
+                return AccessSet::new();
+            }
+            _ => {}
+        }
+    }
+    if body.may_suspend() {
+        return AccessSet::new();
+    }
+    let n = body.blocks.len();
+    let meet = |a: &AccessSet, b: &AccessSet| a.subtract(&a.subtract(b));
+    // Forward must-written sets at block exit (None = not yet reached).
+    let mut preds: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for (bi, b) in body.blocks.iter().enumerate() {
+        for s in b.term.successors() {
+            preds[s.index()].push(bi);
+        }
+    }
+    let walk = |bi: usize,
+                mut cur: AccessSet,
+                bad: &mut AccessBuf,
+                wrote: &mut AccessBuf,
+                used: &mut AccessBuf|
+     -> AccessSet {
+        for v in &body.blocks[BlockId::new(bi)].ops {
+            match &body.values[*v].op {
+                Op::Read(p) => {
+                    let acc = sc.place_set(p);
+                    let open = acc.subtract(&cur);
+                    for a in open.iter() {
+                        bad.push(*a);
+                    }
+                    for a in acc.subtract(&open).iter() {
+                        used.push(*a);
+                    }
+                }
+                Op::Write {
+                    place,
+                    kind: WriteKind::Blocking,
+                    ..
+                } => {
+                    let set = sc.place_set(place);
+                    let mut buf = AccessBuf::default();
+                    for a in set.iter().filter(|a| a.exact) {
+                        buf.push(*a);
+                        wrote.push(*a);
+                    }
+                    cur = cur.union(&buf.finish());
+                    // an inexact store may leave bits unwritten: it makes them non-temporary
+                    for a in set.iter().filter(|a| !a.exact) {
+                        bad.push(*a);
+                    }
+                }
+                Op::Write { place, .. } => {
+                    for a in sc.place_set(place).iter() {
+                        bad.push(*a);
+                    }
+                }
+                _ => {}
+            }
+        }
+        cur
+    };
+    let mut out: Vec<Option<AccessSet>> = vec![None; n];
+    let (mut bad, mut wrote, mut used) = (
+        AccessBuf::default(),
+        AccessBuf::default(),
+        AccessBuf::default(),
+    );
+    for _ in 0..(4 * n + 8) {
+        let mut changed = false;
+        for bi in 0..n {
+            let input = if bi == body.entry.index() {
+                Some(AccessSet::new())
+            } else {
+                let mut m: Option<AccessSet> = None;
+                for p in &preds[bi] {
+                    if let Some(po) = &out[*p] {
+                        m = Some(match m {
+                            None => po.clone(),
+                            Some(m) => meet(&m, po),
+                        });
+                    }
+                }
+                m
+            };
+            let Some(input) = input else { continue };
+            let new = walk(
+                bi,
+                input,
+                &mut AccessBuf::default(),
+                &mut AccessBuf::default(),
+                &mut AccessBuf::default(),
+            );
+            if out[bi].as_ref() != Some(&new) {
+                out[bi] = Some(new);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    // one more pass over the settled entry sets, collecting the uncovered reads and the stores
+    for (bi, bp) in preds.iter().enumerate() {
+        let input = if bi == body.entry.index() {
+            Some(AccessSet::new())
+        } else {
+            let mut m: Option<AccessSet> = None;
+            for p in bp {
+                if let Some(po) = &out[*p] {
+                    m = Some(match m {
+                        None => po.clone(),
+                        Some(m) => meet(&m, po),
+                    });
+                }
+            }
+            m
+        };
+        if let Some(input) = input {
+            walk(bi, input, &mut bad, &mut wrote, &mut used);
+        }
+    }
+    // only bits the body really uses (reads back after assigning) are temporaries; a variable
+    // that is just written is a signal whoever else looks at it
+    let w = wrote.finish();
+    let u = used.finish();
+    w.subtract(&w.subtract(&u)).subtract(&bad.finish())
+}
+
+/// What one store of a combinational body depends on.
+#[derive(Clone, Debug)]
+pub struct WriteDep {
+    /// The bits the store assigns (every bit it may touch).
+    pub writes: AccessSet,
+    /// The storage that decides the stored value, the address and whether the store happens:
+    /// the reads in the operand cone of the value and the place, and in the conditions of every
+    /// branch of the body.
+    pub reads: AccessSet,
+}
+
+/// Per-store dependencies of a combinational body made of plain bit-vector operations, or `None`
+/// when anything else is in it (calls, aggregates, body-local storage, suspension): then only
+/// the unit-level footprint is known. A store lists the reads of its value cone and of every
+/// branch condition (control dependence is over-approximated by all of them), so a dependency
+/// that exists is never missing; a spurious one only makes a cycle look real.
+pub fn write_deps(env: Env<'_>, ctx: Ctx, body: &Body) -> Option<CombDeps> {
+    let sc = Scan { env, ctx, body };
+    let plain_place = |p: &Place| {
+        matches!(
+            p.root(),
+            Some(Place::Var(_) | Place::Hier(..) | Place::Pkg(..))
+        )
+    };
+    for vd in body.values.iter() {
+        let ok = match &vd.op {
+            Op::Read(p) => plain_place(p),
+            Op::Write { place, kind, .. } => {
+                plain_place(place)
+                    && matches!(
+                        kind,
+                        WriteKind::Blocking | WriteKind::NonBlocking { delay: None }
+                    )
+            }
+            Op::Const(_)
+            | Op::Un(..)
+            | Op::Bin(..)
+            | Op::Inside(..)
+            | Op::Concat(_)
+            | Op::Replicate(..)
+            | Op::Extract { .. }
+            | Op::ZExt(_)
+            | Op::SExt(_)
+            | Op::Trunc(_)
+            | Op::Cast(_)
+            | Op::Mux(..) => true,
+            _ => false,
+        };
+        if !ok {
+            return None;
+        }
+    }
+    let mut ctl: Vec<ValueId> = Vec::new();
+    for b in body.blocks.iter() {
+        match &b.term {
+            Terminator::Jump(_)
+            | Terminator::Branch { .. }
+            | Terminator::Switch { .. }
+            | Terminator::Return(_)
+            | Terminator::Unreachable => b.term.operands(&mut |v| ctl.push(v)),
+            _ => return None,
+        }
+    }
+    let cone = |roots: &[ValueId]| -> AccessSet {
+        let mut seen = vec![false; body.values.len()];
+        let mut work: Vec<ValueId> = roots.to_vec();
+        let mut buf = AccessBuf::default();
+        while let Some(x) = work.pop() {
+            if std::mem::replace(&mut seen[x.index()], true) {
+                continue;
+            }
+            let op = &body.values[x].op;
+            match op {
+                Op::Read(p) => sc.place_into(p, &mut buf),
+                // `read v; extract v, c, w` is the form of a constant bit/part select of a
+                // whole variable: only those bits decide the value.
+                Op::Extract { value, lsb, width } => {
+                    match (&body.values[*value].op, sc.cval(*lsb, 0)) {
+                        (Op::Read(p), Some(c)) if c >= 0 && sc.place_plain(p) => {
+                            let (lo, hi) = (c as u64, c as u64 + u64::from(*width));
+                            for a in sc.place_set(p).iter() {
+                                buf.push(if a.exact {
+                                    Access {
+                                        lo: a.lo + lo.min(a.hi - a.lo),
+                                        hi: a.lo + hi.min(a.hi - a.lo),
+                                        ..*a
+                                    }
+                                } else {
+                                    *a
+                                });
+                            }
+                            continue;
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+            op.operands(&mut |o| work.push(o));
+        }
+        buf.finish()
+    };
+    let mut control = cone(&ctl);
+    let mut out = Vec::new();
+    for vd in body.values.iter() {
+        if let Op::Write { place, value, .. } = &vd.op {
+            let mut addr = Vec::new();
+            place.values(&mut |v| addr.push(v));
+            let addr = cone(&addr);
+            control = control.union(&addr);
+            out.push((sc.place_set(place), cone(&[*value]).union(&addr)));
+        }
+    }
+    let stores = out
+        .into_iter()
+        .map(|(writes, reads)| WriteDep {
+            writes,
+            reads: reads.union(&control),
+        })
+        .collect();
+    Some(CombDeps { stores, control })
+}
+
 pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footprint {
     let sc = Scan { env, ctx, body };
     let mut bufs = Bufs::default();

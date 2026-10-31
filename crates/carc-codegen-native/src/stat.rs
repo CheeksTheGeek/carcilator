@@ -215,6 +215,38 @@ pub(crate) fn plan(
     all_dynamic: bool,
     max_ops: usize,
 ) -> Res<Option<Plan>> {
+    // A unit the emitter cannot express (a value wider than 128 bits, an unsupported place, ...)
+    // stays on the event kernel instead of failing the whole plan: it is reported by
+    // `UNIT_FAILED`, scheduled dynamic, and the plan is made again.
+    let mut dynamic: std::collections::HashSet<(usize, usize)> = Default::default();
+    loop {
+        UNIT_FAILED.with(|c| c.borrow_mut().clear());
+        let r = plan_with(design, lazy_ok, keep_empty, all_dynamic, max_ops, &dynamic);
+        if r.is_err() {
+            let failed = UNIT_FAILED.with(|c| std::mem::take(&mut *c.borrow_mut()));
+            let before = dynamic.len();
+            dynamic.extend(failed);
+            if dynamic.len() > before {
+                continue;
+            }
+        }
+        return r;
+    }
+}
+
+thread_local! {
+    /// The `(Definition, unit)` whose emission failed in the plan being made.
+    static UNIT_FAILED: std::cell::RefCell<Vec<(usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn plan_with(
+    design: &Design,
+    lazy_ok: bool,
+    keep_empty: bool,
+    all_dynamic: bool,
+    max_ops: usize,
+    dynamic: &std::collections::HashSet<(usize, usize)>,
+) -> Res<Option<Plan>> {
     let d = design;
     if d.tops.len() != 1 {
         return unsup("more than one top");
@@ -222,7 +254,12 @@ pub(crate) fn plan(
     let top = d.tops[0];
     let an = carc_analyze::analyze_design(d, Default::default());
     #[allow(unused_mut)]
-    let mut sch: Schedule = carc_schedule::schedule(d, &an, &Default::default());
+    // `CARC_RELAXED=1` (read by `SchedOptions::default`) selects `Strictness::Relaxed`.
+    let so = carc_schedule::SchedOptions {
+        dynamic: dynamic.clone(),
+        ..Default::default()
+    };
+    let mut sch: Schedule = carc_schedule::schedule(d, &an, &so);
     if all_dynamic {
         sch.ico.clear();
         sch.comb.clear();
@@ -332,6 +369,7 @@ pub(crate) fn plan(
     let mut level_fields: BTreeMap<usize, (String, String)> = BTreeMap::new();
     // functions called by the units, generated once each
     let fsink: Funcs = Funcs::default();
+    let mut failed_units = false;
     for &(di, ui) in &uniq {
         let def = carc_ir::DefId::new(di);
         let uid = carc_analyze::UnitId::new(ui);
@@ -354,7 +392,30 @@ pub(crate) fn plan(
             sys_units.insert((di, ui));
         }
         let name = format!("u{di}_{ui}");
-        let (mut text, n, mut rd, wr) = f.function_io(&name, FMode::Unit, None)?;
+        let (mut text, n, mut rd, wr) = match f.function_io(&name, FMode::Unit, None) {
+            Ok(x) => x,
+            Err(e) => {
+                if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+                    eprintln!(
+                        "carc-native: static unit {name} ({:?}, class {:?}, writes {:?}) cannot be emitted: {e}",
+                        unit.kind,
+                        unit.class,
+                        unit.writes
+                            .iter()
+                            .take(3)
+                            .map(|a| d.defs[def].vars[carc_ir::VarId::new(a.slot.index())]
+                                .name
+                                .as_str()
+                                .to_string())
+                            .collect::<Vec<_>>()
+                    );
+                }
+                UNIT_FAILED.with(|c| c.borrow_mut().push((di, ui)));
+                failed_units = true;
+                let _ = e;
+                continue;
+            }
+        };
         if unit.class == carc_analyze::UnitClass::Level {
             // `always @(a or b)` runs once at the first evaluation and then once per change of
             // its event terms; the static evaluation calls every unit whose reads moved, so the
@@ -417,6 +478,9 @@ pub(crate) fn plan(
             }
         }
         fn_io.insert((di, ui), (rd, wr));
+    }
+    if failed_units {
+        return unsup("a static unit cannot be emitted (replanned with it dynamic)");
     }
 
     // ---- non-blocking targets without a shadow --------------------------------------------------
@@ -1207,13 +1271,13 @@ pub(crate) fn plan(
             Edge::Change => {
                 let _ = writeln!(
                     sample,
-                    "        let t{ti}; {{ let c = {cur}; t{ti} = s.tp{ti} != c || xie; s.tp{ti} = c; }}"
+                    "        let t{ti}; {{ let c = {cur}; t{ti} = s.tp{ti} != c || xie || tz; s.tp{ti} = c; }}"
                 );
             }
             Edge::Event => return unsup("named event trigger"),
         }
     }
-    sample.push_str("        xie = false;\n");
+    sample.push_str("        xie = false;\n        tz = false;\n");
     let mut gflags = String::new();
     let mut any_sys = false;
     let mut any = Vec::new();
@@ -1421,7 +1485,7 @@ pub(crate) fn plan(
     for cur in &trig_cur {
         retrig |= moved_by_static.iter().any(|k| mentions(cur, k));
     }
-    let pre = "    let first = !s.init_done;\n    let mut moved = first;\n    let mut xie = first && k.x_initial_edge;\n".to_string();
+    let pre = "    let first = !s.init_done;\n    let mut moved = first;\n    let mut xie = first && k.x_initial_edge;\n    // value-change triggers fire once at time zero (`always @(a) ...`, see carc-interp `fires_at_time0`)\n    let mut tz = first;\n".to_string();
     let entry = format!(
         "    if first {{{save}\n        eval_ico(s, k);\n        eval_comb(s, k);\n    }} else {{\n{incr}    }}\n"
     );

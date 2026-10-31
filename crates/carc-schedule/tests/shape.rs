@@ -166,8 +166,13 @@ fn derived_clock_is_ordered_static_domain() {
     assert_eq!(sh.ds().clocked.len(), 2);
 }
 
+/// A flop on a derived clock that reads combinational logic is static: the interpreter queues
+/// every combinational process (`ProcKindX::Comb`, `carc-interp` `sched.rs` `wake`) ahead of the
+/// active region where the flop's wake-up sits, so the flop sees the settled logic, which is what
+/// the round structure (commit, settle, re-sample) gives. `random.rs` covers the shape with 700
+/// differential cases (30000 when this rule was dropped).
 #[test]
-fn derived_clock_reading_comb_is_dynamic() {
+fn derived_clock_reading_comb_is_static() {
     let mut s = Spec::new();
     let clk = s.bit("clk");
     let clk2 = s.bit("clk2");
@@ -181,19 +186,72 @@ fn derived_clock_reading_comb_is_dynamic() {
     let pc = s.proc_(P::Cont(c, xor(v(n1), k(0x55))));
     let p2 = s.proc_(P::Ff(vec![(Edge::Pos, clk2)], vec![St::Nba(n2, v(c))]));
     let sh = Sh::new(&s);
-    assert_eq!(sh.place(p2), Placement::Dynamic);
     assert!(
-        sh.reasons(p2).contains(&DynReason::GeneratedClockReadsComb),
+        matches!(sh.place(p2), Placement::Clocked(_)),
         "{:?}",
         sh.reasons(p2)
     );
-    // the comb unit feeding a dynamic unit is dragged along
-    assert_eq!(sh.place(pc), Placement::Dynamic);
+    assert_eq!(sh.place(pc), Placement::Comb);
+}
+
+#[test]
+fn level_sensitive_nba_process_is_clocked_on_value_changes() {
+    let mut s = Spec::new();
+    let a = s.var("a");
+    let q = s.var("q");
+    let p = s.proc_(P::Always(
+        vec![(Edge::Change, a)],
+        vec![St::Nba(q, inc(v(a)))],
+    ));
+    let sh = Sh::new(&s);
     assert!(
-        sh.reasons(pc).contains(&DynReason::FeedsDynamic),
+        matches!(sh.place(p), Placement::Clocked(_)),
         "{:?}",
-        sh.reasons(pc)
+        sh.reasons(p)
     );
+}
+
+/// `integer i` shared by several `always` blocks as a loop counter: each assigns it before it
+/// reads it, so the order of the blocks is unobservable and nothing is a conflict or a race.
+#[test]
+fn shared_temporary_assigned_before_read_is_not_a_conflict() {
+    let mut s = Spec::new();
+    let clk = s.bit("clk");
+    let i = s.var("i");
+    let q = s.var("q");
+    let r = s.var("r");
+    let p1 = s.proc_(P::Ff(
+        vec![(Edge::Pos, clk)],
+        vec![St::Blk(i, k(1)), St::Nba(q, inc(v(i)))],
+    ));
+    let p2 = s.proc_(P::Ff(
+        vec![(Edge::Pos, clk)],
+        vec![St::Blk(i, k(5)), St::Nba(r, add(v(i), v(i)))],
+    ));
+    let sh = Sh::new(&s);
+    for p in [p1, p2] {
+        assert!(
+            matches!(sh.place(p), Placement::Clocked(_)),
+            "{:?}",
+            sh.reasons(p)
+        );
+    }
+    // one of them reads it before assigning it (it sees the other's value): still a race
+    let mut s = Spec::new();
+    let clk = s.bit("clk");
+    let i = s.var("i");
+    let q = s.var("q");
+    let r = s.var("r");
+    let p1 = s.proc_(P::Ff(
+        vec![(Edge::Pos, clk)],
+        vec![St::Nba(q, inc(v(i))), St::Blk(i, k(1))],
+    ));
+    s.proc_(P::Ff(
+        vec![(Edge::Pos, clk)],
+        vec![St::Blk(i, k(5)), St::Nba(r, v(i))],
+    ));
+    let sh = Sh::new(&s);
+    assert_eq!(sh.place(p1), Placement::Dynamic);
 }
 
 #[test]
@@ -241,7 +299,7 @@ fn comb_loop_policy_dynamic_demotes_the_loop() {
 }
 
 #[test]
-fn latch_on_inputs_is_static_latch_on_comb_is_not() {
+fn latch_with_glitch_free_condition_is_static_latch_on_comb_condition_is_not() {
     let mut s = Spec::new();
     let en = s.var("en");
     let d = s.var("d");
@@ -254,6 +312,8 @@ fn latch_on_inputs_is_static_latch_on_comb_is_not() {
     let sh = Sh::new(&s);
     assert_eq!(sh.place(l1), Placement::Comb);
 
+    // Stored data computed combinationally: a glitch on it is overwritten while the latch stays
+    // open and ignored while it is closed, so the settled evaluation gives the same value.
     let mut s = Spec::new();
     let en = s.var("en");
     let d = s.var("d");
@@ -266,8 +326,59 @@ fn latch_on_inputs_is_static_latch_on_comb_is_not() {
         vec![],
     )]));
     let sh = Sh::new(&s);
-    assert_eq!(sh.place(l2), Placement::Dynamic);
-    assert!(sh.reasons(l2).contains(&DynReason::LatchGlitch));
+    assert_eq!(sh.place(l2), Placement::Comb, "{:?}", sh.reasons(l2));
+
+    // The enable itself is computed combinationally: a transient open window stores a value the
+    // settled evaluation would not.
+    let mut s = Spec::new();
+    let en = s.var("en");
+    let ee = s.net("ee");
+    let d = s.var("d");
+    let q = s.var("q");
+    s.proc_(P::Cont(ee, inc(v(en))));
+    let l3 = s.proc_(P::Latch(vec![St::If(
+        v(ee),
+        vec![St::Blk(q, v(d))],
+        vec![],
+    )]));
+    let sh = Sh::new(&s);
+    assert_eq!(sh.place(l3), Placement::Dynamic);
+    assert!(sh.reasons(l3).contains(&DynReason::LatchGlitch));
+}
+
+/// The T-Head idiom `x = 0; x[7:0] = f(y);` (and `x[3:0]` / `x[7:4]` halves) assigns every bit on
+/// every path: it is combinational logic, not a latch, so reading a comb-written net is fine.
+/// A part select that leaves bits unassigned on some path is still a latch.
+#[test]
+fn part_select_writes_that_cover_the_variable_are_not_latches() {
+    let build = |body: &dyn Fn(usize, usize) -> Vec<St>| {
+        let mut s = Spec::new();
+        let d = s.var("d");
+        let dd = s.net("dd");
+        let q = s.var("q");
+        s.proc_(P::Cont(dd, inc(v(d))));
+        let l = s.proc_(P::Star(body(q, dd)));
+        let sh = Sh::new(&s);
+        (sh.place(l), sh.reasons(l))
+    };
+    // full-width select after a clear
+    let (pl, why) = build(&|q, dd| vec![St::Blk(q, k(0)), St::Slc(q, 0, 8, v(dd))]);
+    assert_eq!(pl, Placement::Comb, "{why:?}");
+    // two halves
+    let (pl, why) = build(&|q, dd| vec![St::Slc(q, 0, 4, v(dd)), St::Slc(q, 4, 4, v(dd))]);
+    assert_eq!(pl, Placement::Comb, "{why:?}");
+    // one half only: the unit drives bits 0..4 and nothing else, on every path
+    let (pl, why) = build(&|q, dd| vec![St::Slc(q, 0, 4, v(dd))]);
+    assert_eq!(pl, Placement::Comb, "{why:?}");
+    // the other half on one branch only: bits 4..8 keep their old value on the other path
+    let (pl, why) = build(&|q, dd| {
+        vec![
+            St::Slc(q, 0, 4, v(dd)),
+            St::If(v(dd), vec![St::Slc(q, 4, 4, v(dd))], vec![]),
+        ]
+    });
+    assert_eq!(pl, Placement::Dynamic);
+    assert!(why.contains(&DynReason::LatchGlitch), "{why:?}");
 }
 
 #[test]
@@ -393,7 +504,8 @@ fn side_effects_are_dynamic_in_comb_and_ordered_in_clocked() {
     assert_eq!(sh.place(c), Placement::Dynamic);
     assert!(sh.reasons(c).contains(&DynReason::SideEffectsInComb));
 
-    // a lone printing ff is static, two are both dynamic
+    // printing ffs are static, several of them too (the group runs them in process order, the
+    // order the interpreter subscribes them in; `equiv.rs` several_printing_ffs)
     let mut s = Spec::new();
     let clk = s.bit("clk");
     let n = s.var("n");
@@ -410,8 +522,7 @@ fn side_effects_are_dynamic_in_comb_and_ordered_in_clocked() {
     ));
     let sh = Sh::new(&s);
     for p in [f1, f2] {
-        assert_eq!(sh.place(p), Placement::Dynamic);
-        assert!(sh.reasons(p).contains(&DynReason::OrderedEffects));
+        assert!(matches!(sh.place(p), Placement::Clocked(_)));
     }
 }
 

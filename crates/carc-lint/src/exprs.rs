@@ -86,13 +86,15 @@ pub fn roots<'a>(cx: &mut Ctx<'a>) -> Vec<Root<'a>> {
 
 /// Call `f` on every expression under every root, with the root's instance path.
 pub fn for_each_expr<'a>(cx: &mut Ctx<'a>, f: &mut dyn FnMut(&mut Ctx<'a>, Expression<'a>, &str)) {
-    for_each_expr_in(cx, false, f)
+    for_each_expr_in(cx, false, false, f)
 }
 
-/// [`for_each_expr`], optionally including parameter initializers.
+/// [`for_each_expr`], optionally including parameter initializers and skipping everything
+/// under a timing control (event expressions, which Verilator simplifies before its width pass).
 pub fn for_each_expr_in<'a>(
     cx: &mut Ctx<'a>,
     with_params: bool,
+    skip_timing: bool,
     f: &mut dyn FnMut(&mut Ctx<'a>, Expression<'a>, &str),
 ) {
     for r in roots(cx) {
@@ -100,7 +102,7 @@ pub fn for_each_expr_in<'a>(
             continue;
         }
         let mut found: Vec<Expression<'a>> = Vec::new();
-        walk_valid(r.node, &mut found);
+        walk_valid(r.node, &mut found, skip_timing);
         for e in found {
             f(cx, e, &r.inst);
         }
@@ -110,18 +112,21 @@ pub fn for_each_expr_in<'a>(
 /// Collect the expressions under `n`, looking through slang's `Invalid` wrappers: a statement or
 /// expression with an error anywhere inside is wrapped, and the elaboration errors carc ignores
 /// (unknown system tasks, `$fflush;`) would otherwise hide a whole procedural block.
-fn walk_valid<'a>(n: SemNode<'a>, out: &mut Vec<Expression<'a>>) {
+fn walk_valid<'a>(n: SemNode<'a>, out: &mut Vec<Expression<'a>>, skip_timing: bool) {
+    if skip_timing && n.as_timing_control().is_some() {
+        return;
+    }
     if let Some(s) = n.as_statement() {
         if s.kind() == StatementKind::Invalid {
             if let Some(c) = s.invalid_child() {
-                walk_valid(c.as_sem_node(), out);
+                walk_valid(c.as_sem_node(), out, skip_timing);
             }
             return;
         }
     } else if let Some(e) = n.as_expression() {
         if e.kind() == ExpressionKind::Invalid {
             if let Some(c) = e.invalid_child() {
-                walk_valid(c.as_sem_node(), out);
+                walk_valid(c.as_sem_node(), out, skip_timing);
             }
             return;
         }
@@ -135,7 +140,7 @@ fn walk_valid<'a>(n: SemNode<'a>, out: &mut Vec<Expression<'a>>) {
         crate::sem::kids(n)
     };
     for k in kids {
-        walk_valid(k, out);
+        walk_valid(k, out, skip_timing);
     }
 }
 

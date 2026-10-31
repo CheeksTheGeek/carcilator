@@ -94,9 +94,21 @@ pub(crate) fn vmin<'a>(e: Expression<'a>, tl: &Typeless<'a>) -> Vm {
             // A parameter without a declared type is an unsized constant to Verilator.
             if let Some(s) = e.referenced_symbol()
                 && matches!(s.kind(), SymbolKind::Parameter | SymbolKind::Specparam)
-                && tl.0.contains(&s)
             {
-                return (w, sig_bits(e).unwrap_or(w).min(w));
+                if s.parameter_is_from_genvar() {
+                    return (w, sig_bits(e).unwrap_or(w).min(w));
+                }
+                if tl.0.contains(&s) {
+                    // The constant keeps the sizedness of the value it was given: `parameter
+                    // P = 8'h1F` is a sized byte, `parameter P = 5` an unsized 5.
+                    return match s.initializer() {
+                        Some(init) => {
+                            let (iw, im) = vmin(init, tl);
+                            (w.max(iw), im.min(w))
+                        }
+                        None => (w, sig_bits(e).unwrap_or(w).min(w)),
+                    };
+                }
             }
             (w, w)
         }
@@ -181,11 +193,9 @@ fn from_to(msg: &str) -> Option<(u64, u64)> {
 pub(crate) fn typeless_params<'a>(cx: &mut Ctx<'a>) -> Typeless<'a> {
     let trees = cx.design.syntax_trees();
     let mut out = Vec::new();
-    for sc in cx.scopes() {
-        for m in sc.scope.members() {
-            if m.kind() != SymbolKind::Parameter {
-                continue;
-            }
+    // Every symbol, so that `$unit` and package parameters count too.
+    cx.design.root().visit(|m| {
+        if m.kind() == SymbolKind::Parameter {
             let typeless = trees.iter().any(|t| {
                 m.declared_type_syntax(t).is_some_and(|n| {
                     n.kind() == SyntaxKind::ImplicitType && n.byte_range().is_empty()
@@ -195,7 +205,8 @@ pub(crate) fn typeless_params<'a>(cx: &mut Ctx<'a>) -> Typeless<'a> {
                 out.push(m);
             }
         }
-    }
+        sv_lang::Walk::Continue
+    });
     Typeless(out)
 }
 

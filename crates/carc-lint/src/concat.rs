@@ -42,7 +42,7 @@ pub fn run(cx: &mut Ctx<'_>) {
     let limit = cx.opts.int("replication-limit");
     // Concatenations that are the body of a replication: reported as "replications".
     let mut repl_bodies: Vec<(String, usize)> = Vec::new();
-    for_each_expr_in(cx, true, &mut |cx, e, inst| {
+    for_each_expr_in(cx, true, true, &mut |cx, e, inst| {
         match e.kind() {
             ExpressionKind::Replication => {
                 if let Some(body) = e.replication_concat()
@@ -68,7 +68,10 @@ pub fn run(cx: &mut Ctx<'_>) {
                     );
                 }
             }
-            ExpressionKind::Concatenation => {
+            ExpressionKind::Concatenation
+                if e.expr_type()
+                    .is_some_and(|t| t.is_integral() && !t.is_string()) =>
+            {
                 let in_repl = cx.resolve(e.source_range().start).is_some_and(|(f, _, _)| {
                     repl_bodies
                         .iter()

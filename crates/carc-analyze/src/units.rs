@@ -4,7 +4,7 @@
 use crate::access::{AccessSet, SlotId};
 use crate::footprint::{
     CombDeps, Env, Flags, Footprint, Summaries, Watch, WriteDep, event_watches, must_writes,
-    scan_body, value_cone_reads, write_deps,
+    private_temps, scan_body, value_cone_reads, write_deps,
 };
 use crate::slots::Ctx;
 use carc_ir::*;
@@ -98,6 +98,10 @@ pub struct Unit {
     /// The bits a combinational process assigns (blocking) on every path of its body; empty for
     /// other units. A unit that writes more than this may keep state (a latch).
     pub must_writes: AccessSet,
+    /// Bits the unit only uses as private temporaries (assigned before read on every path, no
+    /// suspension): their value is never seen by another activation or another unit that also
+    /// treats them as temporaries. See [`private_temps`].
+    pub temps: AccessSet,
     /// Per store dependencies of a combinational unit made of plain bit-vector operations;
     /// `None` when only the unit-level sets are known (or the unit is not combinational).
     pub write_deps: Option<Vec<WriteDep>>,
@@ -134,6 +138,7 @@ impl Unit {
             writes: self.writes.map_slots(f),
             writes_nba: self.writes_nba.map_slots(f),
             must_writes: self.must_writes.map_slots(f),
+            temps: self.temps.map_slots(f),
             control_reads: self.control_reads.as_ref().map(|c| c.map_slots(f)),
             write_deps: self.write_deps.as_ref().map(|v| {
                 v.iter()
@@ -235,7 +240,13 @@ pub fn analyze_proc(env: Env<'_>, sums: &Summaries, p: &Process, id: ProcId) -> 
     // is not combinational logic: its writes land in the NBA region, one delta after the
     // change. It is a clocked process triggered by value changes (it still fires once at time
     // zero, as the interpreter does for `always @(change)`).
+    let waits_only_at_entry = match &p.sens {
+        Sensitivity::Explicit(_) => !body.may_suspend(),
+        Sensitivity::None => entry_wait(body).is_some(),
+        Sensitivity::Implicit => false,
+    };
     let class = if class == UnitClass::Level
+        && waits_only_at_entry
         && !fp.writes_n.is_empty()
         && fp.writes_b.is_empty()
         && fp.forced.is_empty()
@@ -260,6 +271,7 @@ pub fn analyze_proc(env: Env<'_>, sums: &Summaries, p: &Process, id: ProcId) -> 
         Some(&p.sens),
     );
     unit.must_writes = must;
+    unit.temps = private_temps(env, Ctx::Def, body);
     if class.is_comb_like() {
         set_deps(&mut unit, write_deps(env, Ctx::Def, body));
     }
@@ -334,6 +346,7 @@ fn finish_unit(
         writes,
         writes_nba: fp.writes_n.clone(),
         must_writes: AccessSet::new(),
+        temps: AccessSet::new(),
         write_deps: None,
         control_reads: None,
         forced: fp.forced.clone(),

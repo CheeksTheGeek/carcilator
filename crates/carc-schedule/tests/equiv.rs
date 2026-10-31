@@ -456,6 +456,25 @@ fn designs() -> Vec<(&'static str, Spec)> {
         out.push(("level_nba_is_change_triggered", s));
     }
 
+    // a shared temporary (module-level loop counter) assigned before it is read
+    {
+        let mut s = Spec::new();
+        let clk = s.bit("clk");
+        let i = s.var("i");
+        let q = s.var("q");
+        let r = s.var("r");
+        s.proc_(P::Ff(
+            vec![(Edge::Pos, clk)],
+            vec![St::Blk(i, add(v(q), k(1))), St::Nba(q, add(v(i), v(i)))],
+        ));
+        s.proc_(P::Ff(
+            vec![(Edge::Pos, clk)],
+            vec![St::Blk(i, k(5)), St::Nba(r, add(v(r), v(i)))],
+        ));
+        tb(&mut s, Some(clk), &[], 43);
+        out.push(("shared_temporary", s));
+    }
+
     // several printing clocked bodies: on one clock, on a second clock edge in the same time
     // step, and one reading what another wrote (the print order is the subscription order)
     {

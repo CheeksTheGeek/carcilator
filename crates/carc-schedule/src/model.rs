@@ -24,7 +24,7 @@ pub enum LoopPolicy {
 }
 
 /// Scheduler options.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct SchedOptions {
     /// `--converge-limit`: how many iterations a settle loop or a time step's NBA loop may take
     /// before `DIDNOTCONVERGE` (Verilator's default is 10000, `V3Options.h:363`).
@@ -33,6 +33,9 @@ pub struct SchedOptions {
     pub loops: LoopPolicy,
     /// Static scheduling of what the event-driven order decides (see [`Strictness`]).
     pub strictness: Strictness,
+    /// `(Definition, unit)` pairs the code generator cannot emit statically: they stay
+    /// event-driven (reason `Incomplete`) whatever the analysis says.
+    pub dynamic: std::collections::HashSet<(usize, usize)>,
 }
 
 /// How closely the static schedule follows the event-driven order where the LRM leaves it open.
@@ -52,6 +55,7 @@ impl Default for SchedOptions {
         SchedOptions {
             converge_limit: 10_000,
             loops: LoopPolicy::Settle,
+            dynamic: Default::default(),
             strictness: if std::env::var_os("CARC_RELAXED").is_some() {
                 Strictness::Relaxed
             } else {
@@ -156,6 +160,9 @@ pub enum DynReason {
     /// Reads what an event-driven (dynamic) reactive unit writes: the order between them is the
     /// event order.
     ReadsDynamic,
+    /// Another writer of a variable it writes is dynamic and the code generator keeps all writers
+    /// of one variable on the same side (`Strictness::Relaxed`).
+    SharedVariable,
     /// Another dynamic unit waits on, or evaluates in step with, what this combinational unit
     /// computes.
     FeedsDynamic,

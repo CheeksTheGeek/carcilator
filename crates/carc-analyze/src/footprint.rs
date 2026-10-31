@@ -835,6 +835,154 @@ pub struct CombDeps {
     pub control: AccessSet,
 }
 
+/// Bits `body` uses as private temporaries: assigned (blocking, statically known bits) and never
+/// read before being assigned on the same path, so no activation sees a value left by another
+/// activation or by another process, and the body does not suspend or call out. The loop
+/// counter `integer i` that several `always` blocks of a module share is the usual case.
+/// Empty when the body contains anything the analysis does not follow (calls, aggregates,
+/// suspension, `output`-style arguments).
+pub fn private_temps(env: Env<'_>, ctx: Ctx, body: &Body) -> AccessSet {
+    let sc = Scan { env, ctx, body };
+    for vd in body.values.iter() {
+        match &vd.op {
+            Op::Call { .. } | Op::DpiCall { .. } | Op::Dpi(..) | Op::Agg { .. } => {
+                return AccessSet::new();
+            }
+            Op::SysCall(_, args) if args.iter().any(|a| matches!(a, Arg::Place(_))) => {
+                return AccessSet::new();
+            }
+            Op::Write { kind, .. }
+                if !matches!(kind, WriteKind::Blocking | WriteKind::NonBlocking { .. }) =>
+            {
+                return AccessSet::new();
+            }
+            _ => {}
+        }
+    }
+    if body.may_suspend() {
+        return AccessSet::new();
+    }
+    let n = body.blocks.len();
+    let meet = |a: &AccessSet, b: &AccessSet| a.subtract(&a.subtract(b));
+    // Forward must-written sets at block exit (None = not yet reached).
+    let mut preds: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for (bi, b) in body.blocks.iter().enumerate() {
+        for s in b.term.successors() {
+            preds[s.index()].push(bi);
+        }
+    }
+    let walk = |bi: usize,
+                mut cur: AccessSet,
+                bad: &mut AccessBuf,
+                wrote: &mut AccessBuf,
+                used: &mut AccessBuf|
+     -> AccessSet {
+        for v in &body.blocks[BlockId::new(bi)].ops {
+            match &body.values[*v].op {
+                Op::Read(p) => {
+                    let acc = sc.place_set(p);
+                    let open = acc.subtract(&cur);
+                    for a in open.iter() {
+                        bad.push(*a);
+                    }
+                    for a in acc.subtract(&open).iter() {
+                        used.push(*a);
+                    }
+                }
+                Op::Write {
+                    place,
+                    kind: WriteKind::Blocking,
+                    ..
+                } => {
+                    let set = sc.place_set(place);
+                    let mut buf = AccessBuf::default();
+                    for a in set.iter().filter(|a| a.exact) {
+                        buf.push(*a);
+                        wrote.push(*a);
+                    }
+                    cur = cur.union(&buf.finish());
+                    // an inexact store may leave bits unwritten: it makes them non-temporary
+                    for a in set.iter().filter(|a| !a.exact) {
+                        bad.push(*a);
+                    }
+                }
+                Op::Write { place, .. } => {
+                    for a in sc.place_set(place).iter() {
+                        bad.push(*a);
+                    }
+                }
+                _ => {}
+            }
+        }
+        cur
+    };
+    let mut out: Vec<Option<AccessSet>> = vec![None; n];
+    let (mut bad, mut wrote, mut used) = (
+        AccessBuf::default(),
+        AccessBuf::default(),
+        AccessBuf::default(),
+    );
+    for _ in 0..(4 * n + 8) {
+        let mut changed = false;
+        for bi in 0..n {
+            let input = if bi == body.entry.index() {
+                Some(AccessSet::new())
+            } else {
+                let mut m: Option<AccessSet> = None;
+                for p in &preds[bi] {
+                    if let Some(po) = &out[*p] {
+                        m = Some(match m {
+                            None => po.clone(),
+                            Some(m) => meet(&m, po),
+                        });
+                    }
+                }
+                m
+            };
+            let Some(input) = input else { continue };
+            let new = walk(
+                bi,
+                input,
+                &mut AccessBuf::default(),
+                &mut AccessBuf::default(),
+                &mut AccessBuf::default(),
+            );
+            if out[bi].as_ref() != Some(&new) {
+                out[bi] = Some(new);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    // one more pass over the settled entry sets, collecting the uncovered reads and the stores
+    for (bi, bp) in preds.iter().enumerate() {
+        let input = if bi == body.entry.index() {
+            Some(AccessSet::new())
+        } else {
+            let mut m: Option<AccessSet> = None;
+            for p in bp {
+                if let Some(po) = &out[*p] {
+                    m = Some(match m {
+                        None => po.clone(),
+                        Some(m) => meet(&m, po),
+                    });
+                }
+            }
+            m
+        };
+        if let Some(input) = input {
+            walk(bi, input, &mut bad, &mut wrote, &mut used);
+        }
+    }
+    // only bits the body really uses (reads back after assigning) are temporaries; a variable
+    // that is just written is a signal whoever else looks at it
+    let w = wrote.finish();
+    let u = used.finish();
+    w.subtract(&w.subtract(&u)).subtract(&bad.finish())
+}
+
 /// What one store of a combinational body depends on.
 #[derive(Clone, Debug)]
 pub struct WriteDep {

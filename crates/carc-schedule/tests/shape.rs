@@ -211,6 +211,49 @@ fn level_sensitive_nba_process_is_clocked_on_value_changes() {
     );
 }
 
+/// `integer i` shared by several `always` blocks as a loop counter: each assigns it before it
+/// reads it, so the order of the blocks is unobservable and nothing is a conflict or a race.
+#[test]
+fn shared_temporary_assigned_before_read_is_not_a_conflict() {
+    let mut s = Spec::new();
+    let clk = s.bit("clk");
+    let i = s.var("i");
+    let q = s.var("q");
+    let r = s.var("r");
+    let p1 = s.proc_(P::Ff(
+        vec![(Edge::Pos, clk)],
+        vec![St::Blk(i, k(1)), St::Nba(q, inc(v(i)))],
+    ));
+    let p2 = s.proc_(P::Ff(
+        vec![(Edge::Pos, clk)],
+        vec![St::Blk(i, k(5)), St::Nba(r, add(v(i), v(i)))],
+    ));
+    let sh = Sh::new(&s);
+    for p in [p1, p2] {
+        assert!(
+            matches!(sh.place(p), Placement::Clocked(_)),
+            "{:?}",
+            sh.reasons(p)
+        );
+    }
+    // one of them reads it before assigning it (it sees the other's value): still a race
+    let mut s = Spec::new();
+    let clk = s.bit("clk");
+    let i = s.var("i");
+    let q = s.var("q");
+    let r = s.var("r");
+    let p1 = s.proc_(P::Ff(
+        vec![(Edge::Pos, clk)],
+        vec![St::Nba(q, inc(v(i))), St::Blk(i, k(1))],
+    ));
+    s.proc_(P::Ff(
+        vec![(Edge::Pos, clk)],
+        vec![St::Blk(i, k(5)), St::Nba(r, v(i))],
+    ));
+    let sh = Sh::new(&s);
+    assert_eq!(sh.place(p1), Placement::Dynamic);
+}
+
 #[test]
 fn comb_loop_becomes_settle_loop() {
     let mut s = Spec::new();

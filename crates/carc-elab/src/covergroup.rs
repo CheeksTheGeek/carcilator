@@ -672,10 +672,11 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         }
         let f = e.member_symbol()?;
         let inner = e.operands().first().copied()?;
-        if inner.kind() != EK::MemberAccess {
-            return None;
-        }
-        let o = inner.member_symbol()?;
+        let o = match inner.kind() {
+            EK::MemberAccess => inner.member_symbol()?,
+            // `cg::type_option.weight`: the property is named through the type's scope.
+            _ => inner.referenced_symbol()?,
+        };
         if o.kind() != YK::ClassProperty || !matches!(&*o.name(), "option" | "type_option") {
             return None;
         }

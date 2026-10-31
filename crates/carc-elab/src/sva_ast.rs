@@ -102,12 +102,11 @@ pub(crate) enum Prop<'d> {
         p: Box<Prop<'d>>,
     },
     /// `strong(s)` / `weak(s)`.
-    Strength { strong: bool, s: Seq<'d> },
+    Strength(Seq<'d>),
 }
 
 /// What a property was wrapped in: clock, `disable iff`.
 pub(crate) struct Root<'d> {
-    pub clock: Option<SemNode<'d>>,
     pub disable: Vec<Expression<'d>>,
     pub prop: Prop<'d>,
 }
@@ -481,10 +480,7 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
                     return false;
                 };
                 if e.kind() == sv_lang_kinds::ExpressionKind::AssertionInstance {
-                    return e
-                        .children()
-                        .first()
-                        .is_some_and(|b| self.is_seq_node(*b));
+                    return e.children().first().is_some_and(|b| self.is_seq_node(*b));
                 }
                 true
             }
@@ -526,7 +522,7 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
             AK::Binary => {
                 let op = a.op()?;
                 match op {
-                    11 | 12 | 13 | 14 => {
+                    11..=14 => {
                         let ante = self.seq(*kids.first()?)?;
                         let cons = Box::new(self.prop(*kids.get(1)?)?);
                         Some(Prop::Impl {
@@ -572,15 +568,7 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
                 let (min, max) = self.temporal_range(n, op)?;
                 Some(Prop::Temporal { op, min, max, p })
             }
-            AK::StrongWeak => {
-                let strong = self
-                    .op_syntax(n)
-                    .is_some_and(|s| s.text().trim_start().starts_with("strong"));
-                Some(Prop::Strength {
-                    strong,
-                    s: self.seq(*kids.first()?)?,
-                })
-            }
+            AK::StrongWeak => Some(Prop::Strength(self.seq(*kids.first()?)?)),
             AK::Abort => {
                 let cond = kids.first()?.as_expression()?;
                 let p = Box::new(self.prop(*kids.get(1)?)?);
@@ -685,16 +673,13 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
     /// Strip the clocking and `disable iff` wrappers and parse the property.
     pub(crate) fn root(&mut self, top: SemNode<'d>) -> Option<Root<'d>> {
         let mut node = top;
-        let mut clock = None;
         let mut disable = Vec::new();
         loop {
             let a = node.as_assertion_expr()?;
             let kids = a.children();
             match a.kind() {
-                AK::Clocking if clock.is_none() && kids.len() == 2 => {
-                    clock = Some(kids[0]);
-                    node = kids[1];
-                }
+                // The clocking event itself is read by `assertion_clock`.
+                AK::Clocking if kids.len() == 2 => node = kids[1],
                 AK::DisableIff if kids.len() == 2 => {
                     disable.extend(kids[0].as_expression());
                     node = kids[1];
@@ -702,16 +687,18 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
                 AK::DisableIff if kids.len() == 1 => node = kids[0],
                 // A named property/sequence whose body carries the clocking or `disable iff`.
                 AK::Simple if kids.len() == 1 => {
-                    let Some(e) = kids[0].as_expression() else { break };
+                    let Some(e) = kids[0].as_expression() else {
+                        break;
+                    };
                     if e.kind() != sv_lang_kinds::ExpressionKind::AssertionInstance {
                         break;
                     }
                     let Some(body) = e.children().first().copied() else {
                         break;
                     };
-                    let wraps = body.as_assertion_expr().is_some_and(|b| {
-                        matches!(b.kind(), AK::Clocking | AK::DisableIff)
-                    });
+                    let wraps = body
+                        .as_assertion_expr()
+                        .is_some_and(|b| matches!(b.kind(), AK::Clocking | AK::DisableIff));
                     if !wraps {
                         break;
                     }
@@ -722,11 +709,7 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
             }
         }
         let prop = self.prop(node)?;
-        Some(Root {
-            clock,
-            disable,
-            prop,
-        })
+        Some(Root { disable, prop })
     }
 }
 

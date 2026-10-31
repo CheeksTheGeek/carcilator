@@ -70,9 +70,7 @@ pub(crate) fn latency(s: &Seq<'_>) -> Bound {
 fn can_empty(s: &Seq<'_>) -> bool {
     match s {
         Seq::Bool(_) => false,
-        Seq::Cat {
-            lhs, min, rhs, ..
-        } => {
+        Seq::Cat { lhs, min, rhs, .. } => {
             *min == 0 && lhs.as_ref().is_none_or(|l| can_empty(l)) && can_empty(rhs)
         }
         Seq::Rep { s, kind, min, .. } => match kind {
@@ -199,11 +197,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
 
     /// A 1-bit value widened to a vector with the bit in position 0.
     pub(crate) fn lift(&mut self, bit: ValueId, w: u32) -> ValueId {
-        if w == 1 {
-            bit
-        } else {
-            self.lw.b.zext(bit, w)
-        }
+        if w == 1 { bit } else { self.lw.b.zext(bit, w) }
     }
 
     /// A 1-bit value replicated to every position.
@@ -328,13 +322,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
     }
 
     /// `##[min:max] r` from a fresh start node.
-    fn leading(
-        &mut self,
-        g: &mut Graph<'_, 'd>,
-        min: u32,
-        max: Bound,
-        r: Frag,
-    ) -> Frag {
+    fn leading(&mut self, g: &mut Graph<'_, 'd>, min: u32, max: Bound, r: Frag) -> Frag {
         let start = g.node();
         self.chain(g, start, min, max, r.entry);
         Frag {
@@ -383,14 +371,12 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 let (en, ex) = (g.node(), g.node());
                 g.link(en, ex, Some(c));
                 self.exit_age = ea;
-                Some(Frag { entry: en, exit: ex })
+                Some(Frag {
+                    entry: en,
+                    exit: ex,
+                })
             }
-            Seq::Cat {
-                lhs,
-                min,
-                max,
-                rhs,
-            } => {
+            Seq::Cat { lhs, min, max, rhs } => {
                 let mut parts = Vec::new();
                 let mut main_age = None;
                 let alts = lhs.as_ref().is_some_and(|l| can_empty(l)) || can_empty(rhs);
@@ -410,7 +396,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                                         exit: r.exit,
                                     });
                                     self.exit_age = ra;
-                        main_age = ra;
+                                    main_age = ra;
                                 }
                                 None => parts.push(self.leading(g, *min, *max, r)),
                             }
@@ -420,9 +406,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                         self.entry_age = ea;
                         let lf = self.build(g, l);
                         let la = self.exit_age;
-                        let ring = self
-                            .fixed(la)
-                            .filter(|_| *max == Some(*min) && *min >= 2);
+                        let ring = self.fixed(la).filter(|_| *max == Some(*min) && *min >= 2);
                         self.entry_age = ring.map(|a| a + *min).or_else(|| {
                             // Delays of one tick, or none, keep the age fixed too.
                             self.fixed(la)
@@ -480,7 +464,11 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                         }
                     }
                 }
-                let keep = if parts.len() == 1 && !alts { main_age } else { None };
+                let keep = if parts.len() == 1 && !alts {
+                    main_age
+                } else {
+                    None
+                };
                 let r = self.alt(g, parts);
                 self.exit_age = keep;
                 r
@@ -825,7 +813,9 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
         }
         // Ring inputs: the bit of age `k` entering this tick.
         for (i, &(from, _, d, k)) in g.rings.iter().enumerate() {
-            let Some(af) = act[from as usize] else { continue };
+            let Some(af) = act[from as usize] else {
+                continue;
+            };
             let at = self.lw.b.uint(32, u64::from(k));
             let bit = self.lw.b.extract(af, at, 1);
             let (var, rd) = ring_state[i];

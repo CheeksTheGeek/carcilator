@@ -84,7 +84,9 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         // the inferred clock of the procedure, or else the default clocking.
         let inferred = match self.clock.clone() {
             Some(c) => Some(c),
-            None => self.default_clocking().and_then(|ci| self.clocking_event(ci)),
+            None => self
+                .default_clocking()
+                .and_then(|ci| self.clocking_event(ci)),
         };
         let Some(clock) = inferred else {
             self.unsup(

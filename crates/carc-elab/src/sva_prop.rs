@@ -6,7 +6,7 @@
 //! `bads` are the attempts that fail now (one bit per age while the attempt length is bounded),
 //! and `vacuous` is "an implication's single-cycle antecedent did not match".
 
-use crate::sva::{latency, Eng, MAX_LATENCY};
+use crate::sva::{Eng, MAX_LATENCY, latency};
 use crate::sva_ast::{Bound, Prop, RepKind, Seq, UntilKind};
 use carc_ir::{BinOp, UnOp, ValueId};
 
@@ -70,7 +70,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
 
     pub(crate) fn prop_out(&mut self, p: &Prop<'d>, start: ValueId) -> Option<Outcome> {
         match p {
-            Prop::Seq(s) | Prop::Strength { s, .. } => {
+            Prop::Seq(s) | Prop::Strength(s) => {
                 let Some(w) = width_of(latency(s)) else {
                     self.fail("sequence longer than the supported attempt window");
                     return None;
@@ -155,7 +155,8 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 let inner = self.prop_out(q, start)?;
                 let mut fails = inner.bads.iter().copied();
                 let first = fails.next();
-                let any_fail = first.map(|f| fails.fold(f, |a, b| self.lw.b.bin(BinOp::LogOr, a, b)));
+                let any_fail =
+                    first.map(|f| fails.fold(f, |a, b| self.lw.b.bin(BinOp::LogOr, a, b)));
                 let pass = match (any_fail, inner.vacuous) {
                     (Some(f), Some(v)) => Some(self.lw.b.bin(BinOp::LogOr, f, v)),
                     (Some(f), None) => Some(f),
@@ -289,6 +290,49 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     fail_vec: None,
                 })
             }
+            Prop::Implies(l, r) => {
+                // `p implies q` is `not p or q`.
+                let a = self.prop_out(l, start)?;
+                let b = self.prop_out(r, start)?;
+                let fa = self.any_bad(&a.bads);
+                let fb = self.any_bad(&b.bads);
+                let pa = self.or_opt(fa, a.vacuous);
+                let matched = self.lw.b.bin(BinOp::LogOr, pa, b.matched);
+                let bads = match fb {
+                    Some(f) => vec![self.lw.b.bin(BinOp::LogAnd, a.matched, f)],
+                    None => Vec::new(),
+                };
+                Some(Outcome {
+                    matched,
+                    bads,
+                    vacuous: None,
+                    implication: true,
+                    matched_vec: None,
+                    fail_vec: None,
+                })
+            }
+            Prop::Iff(l, r) => {
+                let a = self.prop_out(l, start)?;
+                let b = self.prop_out(r, start)?;
+                let fa = self.any_bad(&a.bads);
+                let fb = self.any_bad(&b.bads);
+                let z = self.lw.b.uint(1, 0);
+                let (fa, fb) = (fa.unwrap_or(z), fb.unwrap_or(z));
+                let both_ok = self.lw.b.bin(BinOp::LogAnd, a.matched, b.matched);
+                let both_bad = self.lw.b.bin(BinOp::LogAnd, fa, fb);
+                let matched = self.lw.b.bin(BinOp::LogOr, both_ok, both_bad);
+                let x = self.lw.b.bin(BinOp::LogAnd, a.matched, fb);
+                let y = self.lw.b.bin(BinOp::LogAnd, fa, b.matched);
+                let bad = self.lw.b.bin(BinOp::LogOr, x, y);
+                Some(Outcome {
+                    matched,
+                    bads: vec![bad],
+                    vacuous: None,
+                    implication: false,
+                    matched_vec: None,
+                    fail_vec: None,
+                })
+            }
             Prop::Impl {
                 ante,
                 cons,
@@ -336,10 +380,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 let npb = self.lw.b.un(UnOp::LogNot, pb);
                 let nqb = self.lw.b.un(UnOp::LogNot, qb);
                 let (pass, fail) = if with {
-                    (
-                        self.lw.b.bin(BinOp::LogAnd, qb, pb),
-                        npb,
-                    )
+                    (self.lw.b.bin(BinOp::LogAnd, qb, pb), npb)
                 } else {
                     (qb, self.lw.b.bin(BinOp::LogAnd, nqb, npb))
                 };
@@ -383,7 +424,11 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 for k in wfirst..self.writes.len() {
                     let (v, val) = self.writes[k];
                     let w = self.lw.b.info(val).width;
-                    let m = if w == 1 { nc } else { self.lw.b.replicate(nc, w) };
+                    let m = if w == 1 {
+                        nc
+                    } else {
+                        self.lw.b.replicate(nc, w)
+                    };
                     let g = self.lw.b.bin(BinOp::And, val, m);
                     self.writes[k] = (v, g);
                 }
@@ -403,10 +448,6 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     inner.vacuous = Some(self.lw.b.bin(BinOp::LogAnd, v, nc));
                 }
                 Some(inner)
-            }
-            _ => {
-                self.fail("property operator");
-                None
             }
         }
     }
@@ -553,7 +594,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
 /// The expression of a property that is a single boolean.
 fn bool_of<'d>(p: &Prop<'d>) -> Option<sv_lang::Expression<'d>> {
     match p {
-        Prop::Seq(Seq::Bool(e)) | Prop::Strength { s: Seq::Bool(e), .. } => Some(*e),
+        Prop::Seq(Seq::Bool(e)) | Prop::Strength(Seq::Bool(e)) => Some(*e),
         _ => None,
     }
 }

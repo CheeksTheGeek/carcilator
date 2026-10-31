@@ -262,7 +262,17 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             self.b.switch_to(done);
             self.b.jump(join);
             self.b.switch_to(join);
-            let _ = (rj, ok, zero, vacuous, fail_on, reject, bads, implication, vac_on);
+            let _ = (
+                rj,
+                ok,
+                zero,
+                vacuous,
+                fail_on,
+                reject,
+                bads,
+                implication,
+                vac_on,
+            );
             return;
         }
         match reject {
@@ -290,7 +300,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 let fv = self.b.bin(BinOp::And, fv, m);
                 self.per_set_bit(fv, fw, &mut |lw| fail_action(lw));
             }
-            for &bad in bads.iter().take(if fail_vec.is_some() { 0 } else { bads.len() }) {
+            for &bad in bads
+                .iter()
+                .take(if fail_vec.is_some() { 0 } else { bads.len() })
+            {
                 let b = self.b.bin(BinOp::LogAnd, bad, fail_on);
                 self.when(b, |lw| fail_action(lw));
             }

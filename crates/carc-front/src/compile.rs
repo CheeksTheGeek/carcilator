@@ -344,6 +344,7 @@ pub fn compile_with_filter(
             d.code == diag::TypeHierarchical
                 || d.code == diag::AssignToNet
                 || d.code == diag::InOutVarPortConn
+                || d.code == diag::FormatUnspecifiedType
         })
         && let Some(shadow) = crate::hier_types::plan(opts, &items)
     {

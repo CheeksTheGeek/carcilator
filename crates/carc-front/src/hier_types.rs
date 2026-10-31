@@ -594,6 +594,19 @@ pub fn plan(opts: &Options, items: &[Diagnostic]) -> Option<Shadow> {
             var_sites.push((d.file.clone(), d.byte_offset, n.to_string()));
         }
     }
+    // `$display(arr)`: an aggregate argument without a format (Verilator prints it as `%p`).
+    let mut fmt_sites: BTreeMap<String, Vec<(usize, usize)>> = BTreeMap::new();
+    for d in items
+        .iter()
+        .filter(|d| d.code == diag::FormatUnspecifiedType)
+    {
+        if d.source.is_some() {
+            fmt_sites
+                .entry(d.file.clone())
+                .or_default()
+                .push((d.byte_offset, d.byte_len));
+        }
+    }
     for d in items.iter().filter(|d| d.code == diag::AssignToNet) {
         if d.source.is_some() {
             net_sites.entry(d.file.clone()).or_default().push(d.byte_offset);
@@ -613,7 +626,10 @@ pub fn plan(opts: &Options, items: &[Diagnostic]) -> Option<Shadow> {
         names.insert(src[at..end].to_string());
         sites.entry(d.file.clone()).or_default().push(at);
     }
-    if names.is_empty() && macro_sites.is_empty() && net_sites.is_empty() && var_sites.is_empty() {
+    if names.is_empty() && macro_sites.is_empty() && net_sites.is_empty()
+        && var_sites.is_empty()
+        && fmt_sites.is_empty()
+    {
         return None;
     }
 
@@ -643,6 +659,7 @@ pub fn plan(opts: &Options, items: &[Diagnostic]) -> Option<Shadow> {
     for file in sites
         .keys()
         .chain(net_sites.keys())
+        .chain(fmt_sites.keys())
         .chain(var_sites.iter().map(|(f, ..)| f))
         .chain(macro_sites.iter().map(|(f, ..)| f))
     {
@@ -778,6 +795,19 @@ pub fn plan(opts: &Options, items: &[Diagnostic]) -> Option<Shadow> {
         for (file, at, name) in &var_sites {
             if *file == c.spelling || Path::new(file) == c.path {
                 edits.extend(net_to_var(&m, *at, Some(name)));
+            }
+        }
+        for (file, v) in &fmt_sites {
+            if *file == c.spelling || Path::new(file) == c.path {
+                for &(at, len) in v {
+                    if let Some(arg) = text.get(at..at + len) {
+                        edits.push(Edit::Replace(
+                            at,
+                            at + len,
+                            format!("$sformatf(\"%p\", {arg})"),
+                        ));
+                    }
+                }
             }
         }
         // Dummy declarations.

@@ -232,3 +232,21 @@ fn unused_regexp_and_inout_ports_are_not_reported() {
     // The inout port `io` itself is never reported.
     assert!(!m("").iter().any(|c| c == "UNDRIVEN" || c == "UNUSEDSIGNAL"));
 }
+
+#[test]
+fn sized_constants_are_width_checked_even_when_the_value_fits() {
+    // slang accepts `c <= 32'd3` (the value fits); Verilator's widthBad compares widths only.
+    assert_eq!(assign("", "c <= 32'd3;"), ["WIDTHTRUNC"]);
+    assert_eq!(assign("", "c <= 8'd3;"), ["WIDTHTRUNC"]);
+    assert_eq!(assign("", "b <= 1'b1;"), ["WIDTHEXPAND"]);
+    assert_eq!(
+        assign("localparam bit [3:0] S = 3;", "b <= S;"),
+        ["WIDTHEXPAND"]
+    );
+    assert_eq!(assign("localparam int Q = 5;", "c <= Q;"), ["WIDTHTRUNC"]);
+    // Same width, unsized literals, unbased fills, strings and typeless parameters are clean.
+    for s in ["c <= 4'd3;", "b <= 1;", "b <= '1;", "b <= \"a\";"] {
+        assert!(assign("", s).is_empty(), "{s}");
+    }
+    assert!(assign("localparam P = 5;", "b <= P;").is_empty());
+}

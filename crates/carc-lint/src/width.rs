@@ -17,8 +17,10 @@
 
 use std::collections::HashMap;
 
+use carc_util::Code;
+use sv_lang::kinds::SyntaxKind;
 use sv_lang::kinds::{DiagCode, ExpressionKind, SymbolKind, diag};
-use sv_lang::{BinaryOp, Bit, Diagnostic, Expression, UnaryOp};
+use sv_lang::{BinaryOp, Bit, Diagnostic, Expression, Symbol, UnaryOp};
 
 use crate::ctx::Ctx;
 use crate::exprs::{for_each_expr, unconverted};
@@ -36,7 +38,7 @@ type Vm = (u64, u64);
 /// System functions whose result Verilator types as an unsized 32-bit value (it sets
 /// `dtypeSetSigned32`-style types whose `widthMin` is 1): assigning them to a narrower
 /// variable is silent. Names confirmed one by one against the reference.
-const UNSIZED_SYSFUNCS: [&str; 10] = [
+const UNSIZED_SYSFUNCS: [&str; 15] = [
     "$fgetc",
     "$feof",
     "$ftell",
@@ -47,6 +49,11 @@ const UNSIZED_SYSFUNCS: [&str; 10] = [
     "$ferror",
     "$ungetc",
     "$countones",
+    "$c",
+    "$c8",
+    "$c16",
+    "$c32",
+    "$c64",
 ];
 
 fn sig_bits(e: Expression<'_>) -> Option<u64> {
@@ -68,7 +75,11 @@ fn sized(e: Expression<'_>) -> Vm {
     (w, w)
 }
 
-fn vmin(e: Expression<'_>) -> Vm {
+/// Parameters declared without a type: to Verilator an unsized constant (V3Param substitutes an
+/// `AstConst` of the value's own `widthMin`), unlike `parameter int P` or `parameter [7:0] P`.
+struct Typeless<'a>(Vec<Symbol<'a>>);
+
+fn vmin<'a>(e: Expression<'a>, tl: &Typeless<'a>) -> Vm {
     let e = unconverted(e);
     let (w, _) = sized(e);
     match e.kind() {
@@ -83,7 +94,7 @@ fn vmin(e: Expression<'_>) -> Vm {
             // A parameter without a declared type is an unsized constant to Verilator.
             if let Some(s) = e.referenced_symbol()
                 && matches!(s.kind(), SymbolKind::Parameter | SymbolKind::Specparam)
-                && !s.has_declared_type()
+                && tl.0.contains(&s)
             {
                 return (w, sig_bits(e).unwrap_or(w).min(w));
             }
@@ -92,7 +103,7 @@ fn vmin(e: Expression<'_>) -> Vm {
         ExpressionKind::UnaryOp => match e.unary_op() {
             Some(UnaryOp::Plus | UnaryOp::Minus | UnaryOp::BitwiseNot) => {
                 e.operand().map_or((w, w), |o| {
-                    let (ow, om) = vmin(o);
+                    let (ow, om) = vmin(o, tl);
                     (w.max(ow), om)
                 })
             }
@@ -114,8 +125,8 @@ fn vmin(e: Expression<'_>) -> Vm {
                     | BinaryOp::BinaryXor
                     | BinaryOp::BinaryXnor,
                 ) => {
-                    let (lw, lm) = vmin(l);
-                    let (rw, rm) = vmin(r);
+                    let (lw, lm) = vmin(l, tl);
+                    let (rw, rm) = vmin(r, tl);
                     (lw.max(rw), lm.max(rm))
                 }
                 Some(
@@ -124,7 +135,7 @@ fn vmin(e: Expression<'_>) -> Vm {
                     | BinaryOp::ArithmeticShiftLeft
                     | BinaryOp::ArithmeticShiftRight
                     | BinaryOp::Power,
-                ) => vmin(l),
+                ) => vmin(l, tl),
                 _ => (w, w),
             }
         }
@@ -132,8 +143,8 @@ fn vmin(e: Expression<'_>) -> Vm {
             let (Some(t), Some(f)) = (e.true_value(), e.false_value()) else {
                 return (w, w);
             };
-            let (tw, tm) = vmin(t);
-            let (fw, fm) = vmin(f);
+            let (tw, tm) = vmin(t, tl);
+            let (fw, fm) = vmin(f, tl);
             (tw.max(fw), tm.max(fm))
         }
         ExpressionKind::Call if e.is_system_call() == Some(true) => {
@@ -166,6 +177,28 @@ fn from_to(msg: &str) -> Option<(u64, u64)> {
     (nums.len() >= 2).then(|| (nums[nums.len() - 2], nums[nums.len() - 1]))
 }
 
+/// Every parameter of the design whose declaration names no type at all.
+fn typeless_params<'a>(cx: &mut Ctx<'a>) -> Typeless<'a> {
+    let trees = cx.design.syntax_trees();
+    let mut out = Vec::new();
+    for sc in cx.scopes() {
+        for m in sc.scope.members() {
+            if m.kind() != SymbolKind::Parameter {
+                continue;
+            }
+            let typeless = trees.iter().any(|t| {
+                m.declared_type_syntax(t).is_some_and(|n| {
+                    n.kind() == SyntaxKind::ImplicitType && n.byte_range().is_empty()
+                })
+            });
+            if typeless {
+                out.push(m);
+            }
+        }
+    }
+    Typeless(out)
+}
+
 /// INSIDETRUE is raised by `AstInsideRange::newAndFromInside` (V3AstNodes.cpp:1990), i.e. for
 /// the `inside` operator only; slang also reports `[$:$]` in covergroup bins and `with` clauses.
 /// Keep the diagnostic only when it lies within an `inside` expression.
@@ -193,52 +226,154 @@ fn filter_inside_true(cx: &mut Ctx<'_>, items: Vec<Diagnostic>) -> Vec<Diagnosti
         .collect()
 }
 
-/// Drop the slang width diagnostics of `items` that Verilator would not report.
+/// One implicit integral conversion seen in the elaborated tree.
+struct Conv {
+    file: String,
+    off: usize,
+    line: usize,
+    col: usize,
+    len: usize,
+    from: u64,
+    to: u64,
+    bad: bool,
+    /// The operand is a constant of a sized type: slang is silent when the value fits, Verilator
+    /// is not (V3Width.cpp:10251: only `widthBad` decides).
+    sized_const: bool,
+    /// The conversion is the right-hand side of an assignment or an initializer.
+    assign_rhs: bool,
+}
+
+fn conv_of<'a>(
+    cx: &mut Ctx<'a>,
+    tl: &Typeless<'a>,
+    e: Expression<'a>,
+    assign_rhs: bool,
+) -> Option<Conv> {
+    if e.kind() != ExpressionKind::Conversion || e.conversion_is_implicit() != Some(true) {
+        return None;
+    }
+    let (op, ty) = (e.conversion_operand()?, e.expr_type()?);
+    let opty = op.expr_type()?;
+    if !ty.is_integral() || !opty.is_integral() {
+        return None;
+    }
+    let bare = unconverted(op);
+    let range = bare.source_range();
+    let (file, line, col) = cx.resolve(range.start)?;
+    let vm = vmin(op, tl);
+    let sized_const = vm.0 == vm.1
+        && bare.constant_value().is_some()
+        && !matches!(
+            bare.kind(),
+            ExpressionKind::StringLiteral | ExpressionKind::UnbasedUnsizedIntegerLiteral
+        );
+    let len = (range.end.offset.saturating_sub(range.start.offset)) as usize;
+    Some(Conv {
+        file,
+        off: range.start.offset as usize,
+        line,
+        col,
+        len: len.max(1),
+        from: opty.bit_width(),
+        to: ty.bit_width(),
+        bad: width_bad(vm, ty.bit_width()),
+        sized_const,
+        assign_rhs,
+    })
+}
+
+/// Drop the slang width diagnostics of `items` that Verilator would not report, and add the ones
+/// it does report that slang skips: a sized constant whose value fits the narrower target
+/// (`c <= 32'd3`) or fills the wider one is still a width mismatch to Verilator.
 pub fn filter(cx: &mut Ctx<'_>, items: Vec<Diagnostic>) -> Vec<Diagnostic> {
-    let items = filter_inside_true(cx, items);
-    if !items.iter().any(|d| WIDTH_DIAGS.contains(&d.code)) {
-        return items;
+    let mut items = filter_inside_true(cx, items);
+    let tl = typeless_params(cx);
+    let mut convs: Vec<Conv> = Vec::new();
+    let mut rhs: Vec<(String, usize)> = Vec::new();
+    for_each_expr(cx, &mut |cx, e, _inst| {
+        if e.kind() == ExpressionKind::Assignment
+            && let Some(r) = e.right()
+            && r.kind() == ExpressionKind::Conversion
+            && let Some(op) = r.conversion_operand()
+            && let Some((file, _, _)) = cx.resolve(unconverted(op).source_range().start)
+        {
+            rhs.push((file, unconverted(op).source_range().start.offset as usize));
+        }
+        if let Some(c) = conv_of(cx, &tl, e, false) {
+            convs.push(c);
+        }
+    });
+    // Initializers (`logic [3:0] c = 32'd3;`) are roots of their own.
+    for r in crate::exprs::roots(cx) {
+        if let Some(e) = r.node.as_expression()
+            && e.kind() == ExpressionKind::Conversion
+            && let Some(op) = e.conversion_operand()
+            && let Some((file, _, _)) = cx.resolve(unconverted(op).source_range().start)
+        {
+            rhs.push((file, unconverted(op).source_range().start.offset as usize));
+        }
+    }
+    for c in &mut convs {
+        c.assign_rhs = rhs.iter().any(|(f, o)| *f == c.file && *o == c.off);
     }
     // (file, offset of the operand, from, to) -> verdict.
     let mut verdict: HashMap<(String, usize, u64, u64), bool> = HashMap::new();
-    for_each_expr(cx, &mut |cx, e, _inst| {
-        if e.kind() != ExpressionKind::Conversion || e.conversion_is_implicit() != Some(true) {
-            return;
-        }
-        let (Some(op), Some(ty)) = (e.conversion_operand(), e.expr_type()) else {
-            return;
-        };
-        let Some(opty) = op.expr_type() else { return };
-        if !ty.is_integral() || !opty.is_integral() {
-            return;
-        }
-        let range = unconverted(op).source_range();
-        let Some((file, _, _)) = cx.resolve(range.start) else {
-            return;
-        };
-        let bad = width_bad(vmin(op), ty.bit_width());
-        let key = (
-            file,
-            range.start.offset as usize,
-            opty.bit_width(),
-            ty.bit_width(),
-        );
+    for c in &convs {
         // Several conversions can share a key (the same expression seen from two instances):
         // keep it if any says bad.
-        *verdict.entry(key).or_insert(false) |= bad;
+        *verdict
+            .entry((c.file.clone(), c.off, c.from, c.to))
+            .or_insert(false) |= c.bad;
+    }
+    let reported: std::collections::HashSet<(String, usize, u64, u64)> = items
+        .iter()
+        .filter(|d| WIDTH_DIAGS.contains(&d.code))
+        .filter_map(|d| from_to(&d.message).map(|(f, t)| (d.file.clone(), d.byte_offset, f, t)))
+        .collect();
+    items.retain(|d| {
+        if !WIDTH_DIAGS.contains(&d.code) {
+            return true;
+        }
+        let Some((from, to)) = from_to(&d.message) else {
+            return true;
+        };
+        // Unknown to the walk (an expression kind it does not reach): keep slang's verdict.
+        let key = (d.file.clone(), d.byte_offset, from, to);
+        verdict.get(&key).copied().unwrap_or(true)
     });
+    let mut added: std::collections::HashSet<(String, usize)> = std::collections::HashSet::new();
+    for c in convs {
+        if !(c.bad && c.sized_const && c.assign_rhs && c.from != c.to) {
+            continue;
+        }
+        if reported.contains(&(c.file.clone(), c.off, c.from, c.to))
+            || !added.insert((c.file.clone(), c.off))
+        {
+            continue;
+        }
+        let (code, verb) = if c.from > c.to {
+            (Code::WIDTHTRUNC, "truncates")
+        } else {
+            (Code::WIDTHEXPAND, "expands")
+        };
+        // `Diagnostic` cannot be built outside sv-lang, so the extra warnings are emitted
+        // directly (after the routed ones: their relative order is not preserved).
+        cx.phase = crate::ctx::PH_WIDTHCOMMIT;
+        cx.group = 0;
+        cx.warn(
+            code,
+            &c.file,
+            c.line,
+            c.col,
+            c.len,
+            None,
+            &format!(
+                "implicit conversion {verb} from {} to {} bits",
+                c.from, c.to
+            ),
+            &[],
+        );
+    }
+    cx.flush();
     items
-        .into_iter()
-        .filter(|d| {
-            if !WIDTH_DIAGS.contains(&d.code) {
-                return true;
-            }
-            let Some((from, to)) = from_to(&d.message) else {
-                return true;
-            };
-            // Unknown to the walk (an expression kind it does not reach): keep slang's verdict.
-            let key = (d.file.clone(), d.byte_offset, from, to);
-            verdict.get(&key).copied().unwrap_or(true)
-        })
-        .collect()
 }

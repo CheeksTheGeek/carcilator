@@ -32,6 +32,24 @@ fn const_planes(e: Expression<'_>) -> Option<(u128, u128, u32)> {
     Some((val, unk, c.width))
 }
 
+/// The value of an `option.x = v` setter: slang binds the whole assignment.
+fn opt_rhs<'d>(o: sv_lang::CoverageOption<'d>) -> Option<Expression<'d>> {
+    let e = o.expression()?;
+    if e.kind() == EK::Assignment {
+        e.right()
+    } else {
+        Some(e)
+    }
+}
+
+/// A coverpoint whose expression has a type (an implicit coverpoint of a cross item that names
+/// no variable has none: Verilator drops it).
+fn cov_cp_ok(cp: Symbol<'_>) -> bool {
+    cp.coverpoint_coverage_expr()
+        .and_then(|e| e.expr_type())
+        .is_some_and(|t| !t.is_error())
+}
+
 /// The coverage body scope of a covergroup type.
 fn body_of<'d>(cg: Symbol<'d>) -> Option<Symbol<'d>> {
     cg.members().find(|m| m.kind() == YK::CovergroupBody)
@@ -129,7 +147,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         }
         let (file, _, _) = self.cov_loc(sp);
         let tyname = cg.hierarchical_path();
-        let (merge, tweight) = self.cov_type_options(cg);
+        let (merge, tweight) = self.cov_type_options(body);
         let i32t = self.b.types().bits(32, false, false);
         let c_merge = self.cov_konst(merge);
         let c_tw = self.cov_konst(tweight);
@@ -142,7 +160,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         );
         let hv = self.cov_u128_of(h);
         // Group options.
-        for o in cg.covergroup_options() {
+        for o in body.covergroup_options() {
             self.cov_option(hv, cov::SCOPE_GROUP, o);
         }
         let mut cp_idx = 0u128;
@@ -151,14 +169,15 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             Default::default();
         for m in body.members() {
             match m.kind() {
-                YK::Coverpoint => {
+                YK::Coverpoint if cov_cp_ok(m) => {
                     cp_index_of.insert(m.id(), cp_idx);
                     self.cov_decl_coverpoint(hv, cp_idx, m);
                     cp_idx += 1;
                 }
                 YK::CoverCross => {
-                    self.cov_decl_cross(hv, cross_idx, m, &cp_index_of);
-                    cross_idx += 1;
+                    if self.cov_decl_cross(hv, cross_idx, m, &cp_index_of) {
+                        cross_idx += 1;
+                    }
                 }
                 _ => {}
             }
@@ -174,13 +193,13 @@ impl<'d> Lower<'_, '_, 'd, '_> {
     }
 
     /// `(merge_instances, type_option.weight)` of a covergroup.
-    fn cov_type_options(&mut self, cg: Symbol<'d>) -> (u128, u128) {
+    fn cov_type_options(&mut self, body: Symbol<'d>) -> (u128, u128) {
         let (mut merge, mut weight) = (0u128, 1u128);
-        for o in cg.covergroup_options() {
+        for o in body.covergroup_options() {
             if !o.is_type_option() {
                 continue;
             }
-            let Some(e) = o.expression() else { continue };
+            let Some(e) = opt_rhs(o) else { continue };
             let Some((v, _, _)) = const_planes(e) else {
                 continue;
             };
@@ -205,7 +224,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             "per_instance" => cov::OPT_PER_INSTANCE,
             _ => return,
         };
-        let Some(e) = o.expression() else { return };
+        let Some(e) = opt_rhs(o) else { return };
+        if e.expr_type().is_none_or(|t| t.is_error()) {
+            return;
+        }
         let v = self.cov_arg_expr(e);
         let s = self.cov_konst(scope);
         let k = self.cov_konst(key);
@@ -373,6 +395,9 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         wild: bool,
     ) {
         let void = self.b.types().void();
+        if v.expr_type().is_none_or(|t| t.is_error()) {
+            return;
+        }
         if v.kind() == EK::ValueRange {
             let ops = v.operands();
             let [l, r] = ops[..] else {
@@ -401,12 +426,17 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         idx: u128,
         x: Symbol<'d>,
         cps: &std::collections::HashMap<sv_lang::SymbolId, u128>,
-    ) {
+    ) -> bool {
         let void = self.b.types().void();
-        let targets: Vec<u128> = x
-            .cover_cross_targets()
+        let all: Vec<_> = x.cover_cross_targets().collect();
+        let targets: Vec<u128> = all
+            .iter()
             .filter_map(|t| cps.get(&t.id()).copied())
             .collect();
+        // A cross item that is no declared coverpoint (an implicit one) drops the whole cross.
+        if targets.len() != all.len() || targets.is_empty() {
+            return false;
+        }
         let mut args = vec![hv];
         args.push(self.cov_konst(targets.len() as u128));
         for t in &targets {
@@ -426,6 +456,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         for o in x.cover_cross_options() {
             self.cov_option(hv, cov::SCOPE_CROSS + idx, o);
         }
+        true
     }
 
     /// A call of a built-in covergroup method: `sample`, `get_inst_coverage`, ...
@@ -464,7 +495,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             }
             "get_coverage" => {
                 let real = self.b.types().real();
-                let (merge, tw) = self.cov_type_options(cg);
+                let (merge, tw) = self.cov_type_options(body_of(cg)?);
                 let m = self.cov_konst(merge);
                 let w = self.cov_konst(tw);
                 let r = self.cov_call_op(op::TYPE_COV, &cg.hierarchical_path(), &[m, w], real);
@@ -524,7 +555,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             }
         }
         let mut args = vec![hv];
-        for m in body.members().filter(|m| m.kind() == YK::Coverpoint) {
+        for m in body
+            .members()
+            .filter(|m| m.kind() == YK::Coverpoint && cov_cp_ok(*m))
+        {
             let Some(ce) = m.coverpoint_coverage_expr() else {
                 args.push(self.cov_konst(0));
                 args.push(self.cov_konst(0));

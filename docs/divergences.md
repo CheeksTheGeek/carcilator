@@ -474,9 +474,26 @@ are a ring of `N` bits and one loop node, so `##1024` and `a[*1025]` cost O(1) v
 * Composite operators (`and`, `intersect`, `within`, `throughout`, `first_match`) run their
   operands as sub-matchers seeded by the age vector reaching the operator. This is exact for a
   prefix of fixed length and merges attempts of one age behind a variable-length prefix.
-* Not done: local variables in sequences/properties, sequence events (`@(seq)`,
-  `.triggered`/`.matched`), `$global_clock`/`*_gclk`, strong/weak end-of-simulation liveness
-  checks (`s_eventually`, `s_always` fail only when a required step fails), property-level `and`/`or`
+* **Code size does not depend on delay length.** A delay of two ticks or more is a ring (one bit
+  per tick) when every thread has the same age at its start, else a level matrix (`hi` levels of
+  `w` age bits in one vector); a run of a boolean `b[*lo:hi]` is a count register (unbounded
+  sequences) or a level matrix (unknown entry age). Large matrices are constants of `hi * w`
+  bits (`t_assert_seq_event_overflow`: 1.6 MB of generated source, 35 s to run 600 ticks).
+  A matrix box does not honour `first_match`'s kill of the attempt's later matches.
+* **An attempt that never reached a range fails at once; one inside a range waits for its last
+  endpoint** (V3AssertNfa keeps the thread in a ring). A `throughout` guard that fails kills the
+  threads in flight and the attempt fails then (`t_property_sexpr_range_delay`,
+  `t_sequence_sexpr_throughout` tests 1-4).
+* **Strong `s_always [m:n]` and `s_until(_with)` report once at the end of the simulation**
+  (a `final` process; V3AssertNfa.cpp:2865-2898) when attempts are still open: for `s_always`
+  the ages `m..n-1` (age 0 too when `m == 1`). `--no-stop-fail` is honoured by assertion
+  failures; a `$stop` inside a `final` block aborts the remaining `final` blocks.
+* **Sequence events**: `@seq` waits on a hidden event triggered by a process that matches the
+  sequence at its clock (every match of every attempt, one trigger per tick).
+* Not done: local variables in sequences/properties, `.triggered`/`.matched`,
+  `$global_clock`/`*_gclk`, `s_eventually` end-of-simulation failures (Verilator runs a process per
+  attempt and reports from `final`), the order of an assertion's tick against other processes of
+  the same time step (`t_property_if_else`, `t_property_nfa_stop_error_limit*`), property-level `and`/`or`
   between attempts of different ages (merged), `expect`, multi-clocked properties. Tests that encode
   Verilator's own counts for ambiguous multi-match cases (`t_assert_nonconsec_rep`,
   `t_sequence_within`, `t_property_abort_implication`, ...) differ from the LRM counts computed

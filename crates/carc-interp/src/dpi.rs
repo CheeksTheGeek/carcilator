@@ -415,7 +415,9 @@ impl<'d> Interp<'d> {
                 let v = &locals.borrow()[p.index()];
                 args[k] = match (&args[k], v) {
                     // a `chandle` is a 64-bit vector in the CIR; C passes a pointer
-                    (DpiArg::Chandle(_), Value::Bits(b)) => DpiArg::Chandle(b.to_u64().unwrap_or(0)),
+                    (DpiArg::Chandle(_), Value::Bits(b)) => {
+                        DpiArg::Chandle(b.to_u64().unwrap_or(0))
+                    }
                     _ => to_dpi(&d.types, l.ty, v)?,
                 };
             }

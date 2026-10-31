@@ -4,8 +4,7 @@
 use crate::expr::Lower;
 use carc_ir::{
     Arg, DisplayKind, FinishKind, Op, RealBinOp, RealUnOp, Severity, StrOp, SysFn, Terminator,
-    TypeId,
-    ValueId, WriteKind,
+    TypeId, ValueId, WriteKind,
 };
 use sv_lang::{Expression, SourceSpan};
 use sv_lang_kinds::ExpressionKind as EK;

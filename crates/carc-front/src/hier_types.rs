@@ -260,8 +260,23 @@ const NET_KINDS: &[&str] = &[
     "supply1",
 ];
 const VAR_WORDS: &[&str] = &[
-    "reg", "logic", "var", "bit", "int", "integer", "byte", "shortint", "longint", "time", "real",
-    "realtime", "shortreal", "struct", "union", "enum", "string",
+    "reg",
+    "logic",
+    "var",
+    "bit",
+    "int",
+    "integer",
+    "byte",
+    "shortint",
+    "longint",
+    "time",
+    "real",
+    "realtime",
+    "shortreal",
+    "struct",
+    "union",
+    "enum",
+    "string",
 ];
 
 /// Edits that turn the net declaration of the name assigned at `at` into a `reg`: Verilator lets
@@ -359,8 +374,8 @@ fn net_to_var(m: &str, at: usize, var_to_net: Option<&str>) -> Vec<Edit> {
         let mut depth = 0i32;
         let mut item_start = i + 1;
         let mut items: Vec<(usize, usize)> = Vec::new();
-        for k in i + 1..close {
-            match b[k] {
+        for (k, &c) in b.iter().enumerate().take(close).skip(i + 1) {
+            match c {
                 b'(' | b'[' | b'{' => depth += 1,
                 b')' | b']' | b'}' => depth -= 1,
                 b',' if depth == 0 => {
@@ -676,7 +691,10 @@ pub fn plan(opts: &Options, items: &[Diagnostic]) -> Option<Shadow> {
     }
     for d in items.iter().filter(|d| d.code == diag::AssignToNet) {
         if d.source.is_some() {
-            net_sites.entry(d.file.clone()).or_default().push(d.byte_offset);
+            net_sites
+                .entry(d.file.clone())
+                .or_default()
+                .push(d.byte_offset);
         }
     }
     for d in items.iter().filter(|d| d.code == diag::TypeHierarchical) {
@@ -693,7 +711,9 @@ pub fn plan(opts: &Options, items: &[Diagnostic]) -> Option<Shadow> {
         names.insert(src[at..end].to_string());
         sites.entry(d.file.clone()).or_default().push(at);
     }
-    if names.is_empty() && macro_sites.is_empty() && net_sites.is_empty()
+    if names.is_empty()
+        && macro_sites.is_empty()
+        && net_sites.is_empty()
         && var_sites.is_empty()
         && fmt_sites.is_empty()
         && chandle_macros.is_empty()
@@ -796,7 +816,9 @@ pub fn plan(opts: &Options, items: &[Diagnostic]) -> Option<Shadow> {
             else {
                 continue;
             };
-            let line_end = m[line_start..].find('\n').map_or(m.len(), |i| line_start + i);
+            let line_end = m[line_start..]
+                .find('\n')
+                .map_or(m.len(), |i| line_start + i);
             let b = m.as_bytes();
             for (i, _) in m[line_start..line_end].match_indices('.') {
                 let at = line_start + i + 1;
@@ -983,9 +1005,10 @@ fn write_new(path: &Path, body: &str) -> Option<()> {
 }
 
 fn file_name_of(spelling: &str) -> String {
-    Path::new(spelling)
-        .file_name()
-        .map_or_else(|| "src.sv".to_string(), |f| f.to_string_lossy().into_owned())
+    Path::new(spelling).file_name().map_or_else(
+        || "src.sv".to_string(),
+        |f| f.to_string_lossy().into_owned(),
+    )
 }
 
 #[cfg(test)]

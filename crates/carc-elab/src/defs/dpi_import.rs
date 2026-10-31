@@ -375,7 +375,9 @@ mod tests {
 
     #[test]
     fn leading_comment_is_not_a_c_name() {
-        let h = parse_header("\n  //=====\n  // Imports\n  import \"DPI-C\" function void f(input int i);");
+        let h = parse_header(
+            "\n  //=====\n  // Imports\n  import \"DPI-C\" function void f(input int i);",
+        );
         assert_eq!(h.c_name, None);
     }
 

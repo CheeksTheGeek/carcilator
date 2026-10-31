@@ -11,8 +11,9 @@ use crate::defs::DefInfo;
 use crate::loc::Locs;
 use crate::types::{Mode, const_of, lower_type, resolve_unknown, svint_bits, zero_const};
 use carc_ir::{
-    AggOp, Arg, BinOp, BlockId, BodyBuilder, Callee, Const, ConstBits, Idx, InsideItem, LocalId, Op,
-    Place, RealBinOp, RealUnOp, SliceDir, SrcLoc, StrOp, TypeId, UnOp, ValueId, VarId, WriteKind,
+    AggOp, Arg, BinOp, BlockId, BodyBuilder, Callee, Const, ConstBits, Idx, InsideItem, LocalId,
+    Op, Place, RealBinOp, RealUnOp, SliceDir, SrcLoc, StrOp, TypeId, UnOp, ValueId, VarId,
+    WriteKind,
 };
 use std::collections::{HashMap, HashSet};
 use sv_lang::{BinaryOp, Expression, SourceSpan, Symbol, SymbolId, Type, UnaryOp};
@@ -1455,7 +1456,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     fn queue_last_index(&mut self, e: Expression<'d>) -> ValueId {
         let int = self.b.types().bits(32, true, false);
         let Some(target) = self.queue_stack.last().cloned() else {
-            self.unsup(e.source_range(), "'$' outside a queue index or inside range");
+            self.unsup(
+                e.source_range(),
+                "'$' outside a queue index or inside range",
+            );
             return self.poison(int);
         };
         self.set_loc(e.source_range());

@@ -247,8 +247,12 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
     fn mask(&mut self, bit: ValueId, w: u32) -> ValueId {
         if w == 1 {
             bit
-        } else {
+        } else if w <= 64 {
             self.lw.b.replicate(bit, w)
+        } else {
+            // 0 - 1 is all ones at any width; a wide replicate is a bit-by-bit loop.
+            let one = self.lw.b.zext(bit, w);
+            self.lw.b.un(UnOp::Neg, one)
         }
     }
 

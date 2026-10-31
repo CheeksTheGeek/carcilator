@@ -113,6 +113,13 @@ enum BoxKind<'q, 'd> {
         lo: u32,
         hi: Bound,
     },
+    /// `b[*lo:hi]` of a boolean in a bounded sequence, entered at threads of any age: a matrix of
+    /// `hi` levels (consecutive ticks of `b` so far) of `w` ages.
+    RunMat {
+        expr: sv_lang::Expression<'d>,
+        lo: u32,
+        hi: u32,
+    },
 }
 
 #[derive(Default)]
@@ -187,6 +194,8 @@ pub(crate) struct Eng<'x, 'a, 'b, 'd, 't> {
     pub eos_ages: Option<(u32, u32)>,
     /// Age vectors of the attempts that entered a delay or repetition range at this tick.
     pub range_entries: Vec<ValueId>,
+    /// Ages of the attempts whose threads a `throughout` guard killed at this tick.
+    pub guard_kills: Vec<ValueId>,
 }
 
 impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
@@ -208,6 +217,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
             eos: Vec::new(),
             eos_ages: None,
             range_entries: Vec::new(),
+            guard_kills: Vec::new(),
         }
     }
 
@@ -613,6 +623,29 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                             exit: ex,
                         });
                     }
+                    if !self.merged
+                        && let Seq::Bool(e) = &**inner
+                        && let Some(h) = *max
+                        && h >= 8
+                    {
+                        let (en, ex) = (g.node(), g.node());
+                        if h != lo {
+                            g.entries.push(en);
+                        }
+                        g.boxes.push((
+                            en,
+                            ex,
+                            BoxKind::RunMat {
+                                expr: *e,
+                                lo,
+                                hi: h,
+                            },
+                        ));
+                        return Some(Frag {
+                            entry: en,
+                            exit: ex,
+                        });
+                    }
                     let exit = g.node();
                     let hi = max.unwrap_or(lo);
                     let mut first = None;
@@ -874,6 +907,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
         let mut extra_alive: Vec<ValueId> = Vec::new();
         let mut extra_cont: Vec<ValueId> = Vec::new();
         let mut act: Vec<Option<ValueId>> = vec![None; n];
+        let mut raw: Vec<Option<ValueId>> = vec![None; n];
         for &v in &order {
             let mut terms: Vec<ValueId> = Vec::new();
             if let Some((_, r)) = reg[v as usize] {
@@ -913,6 +947,8 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 continue;
             }
             let mut a = self.or_all(&terms, w);
+            // A thread the guard kills is still alive at this tick: its attempt fails now.
+            raw[v as usize] = Some(a);
             if let Some(gm) = gmask {
                 a = self.and(a, gm);
             }
@@ -927,6 +963,9 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                         hi,
                     } => self.goto_box(*expr, *nonconsec, *lo, *hi, w, a)?,
                     BoxKind::Run { expr, lo, hi } => self.run_box(*expr, *lo, *hi, w, a, guard)?,
+                    BoxKind::RunMat { expr, lo, hi } => {
+                        self.run_mat_box(*expr, *lo, *hi, w, a, guard)?
+                    }
                 };
                 box_out[bi] = Some(out.m);
                 extra_alive.push(out.alive);
@@ -1071,9 +1110,14 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 self.writes.push((var, r));
             }
         }
-        let mut alive_terms: Vec<ValueId> = act.iter().flatten().copied().collect();
+        let mut alive_terms: Vec<ValueId> = raw.iter().flatten().copied().collect();
         alive_terms.extend(extra_alive);
         let alive = self.or_all(&alive_terms, w);
+        if let Some(gm) = gmask {
+            let ngm = self.not(gm);
+            let killed = self.and(alive, ngm);
+            self.guard_kills.push(killed);
+        }
         let ru = self.or_all(&regs_next, w);
         let mut cont = self.unage(ru, w);
         for c in extra_cont {
@@ -1097,10 +1141,9 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     Some(o) => self.lw.b.bin(BinOp::LogAnd, o, gb),
                     None => gb,
                 };
-                // The guard also holds at the first tick, before any thread exists.
-                let gm = self.mask(gg, w);
-                let sd = self.and(seed, gm);
-                self.matcher(inner, w, sd, false, Some(gg))
+                // The guard also holds at the first tick, before any thread exists: the matcher
+                // masks the seed, and an attempt it kills there fails at once.
+                self.matcher(inner, w, seed, false, Some(gg))
             }
             Seq::Intersect(a, b) => {
                 let oa = self.matcher(a, w, seed, false, outer_guard)?;
@@ -1194,6 +1237,49 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
             len *= 2;
         }
         p
+    }
+
+    /// `b[*lo:hi]` entered by the threads in `seed` (any ages). Level `j` of the state holds the
+    /// threads that have seen `j + 1` consecutive ticks of `b`; the last count cannot continue.
+    fn run_mat_box(
+        &mut self,
+        expr: sv_lang::Expression<'d>,
+        lo: u32,
+        hi: u32,
+        w: u32,
+        seed: ValueId,
+        guard: Option<ValueId>,
+    ) -> Option<MOut> {
+        let b = self.lw.sampled_bit(expr);
+        let (tw, sw) = (hi * w, (hi - 1) * w);
+        let (rv, rr) = self.state_var("runm", sw);
+        let wide = self.lw.b.zext(rr, tw);
+        let wsh = self.lw.b.uint(32, u64::from(w));
+        let up = self.lw.b.bin(BinOp::Shl, wide, wsh);
+        let inj = self.lw.b.zext(seed, tw);
+        let mut cand = self.or(up, inj);
+        // `throughout`: a thread in flight dies at the first tick the guard does not hold.
+        if let Some(g) = guard {
+            let gm = self.mask(g, tw);
+            cand = self.and(cand, gm);
+        }
+        let bm = self.mask(b, tw);
+        let done = self.and(cand, bm);
+        let low = self.lw.b.trunc(done, sw);
+        let one = self.lw.b.uint(32, 1);
+        let aged = self.lw.b.bin(BinOp::Shl, low, one);
+        let a0 = self.age0_levels(sw, w, hi - 1);
+        let na0 = self.not(a0);
+        let nxt = self.and(aged, na0);
+        self.writes.push((rv, nxt));
+        let sel = self.age_mask(tw, (lo - 1) * w, Some(tw - 1));
+        let hit = self.and(done, sel);
+        let m = self.fold_levels(hit, tw, w, hi);
+        let alive = self.fold_levels(cand, tw, w, hi);
+        let nxt_wide = self.lw.b.zext(nxt, tw);
+        let folded = self.fold_levels(nxt_wide, tw, w, hi);
+        let cont = self.unage(folded, w);
+        Some(MOut { m, alive, cont })
     }
 
     /// `b[*lo:hi]` entered by the (merged, one-bit) attempts in `seed`. Bit `j` of the state is

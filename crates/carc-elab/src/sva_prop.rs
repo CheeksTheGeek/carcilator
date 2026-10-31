@@ -79,8 +79,10 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 let seed = self.lift(start, w);
                 let kill = !self.all_matches;
                 self.range_entries.clear();
+                self.guard_kills.clear();
                 let o = self.matcher_top(s, w, seed, kill)?;
                 let entries = std::mem::take(&mut self.range_entries);
+                let kills = std::mem::take(&mut self.guard_kills);
                 let matched = self.any(o.m);
                 if let Some((lo, hi)) = eos_ages
                     && w > 1
@@ -116,10 +118,24 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     let now = self.lw.b.bin(BinOp::Or, pr, ent_now);
                     let nm = self.lw.b.un(UnOp::Not, o.m);
                     let unmatched = self.lw.b.bin(BinOp::And, now, nm);
+                    // A `throughout` guard that fails kills the threads of an attempt in flight:
+                    // it fails then, not at its last endpoint.
+                    let guard_killed = {
+                        let zero = self.zero(w);
+                        let k = kills
+                            .iter()
+                            .fold(zero, |a, &b| self.lw.b.bin(BinOp::Or, a, b));
+                        self.lw.b.bin(BinOp::And, unmatched, k)
+                    };
+                    let survivors = {
+                        let nk = self.lw.b.un(UnOp::Not, guard_killed);
+                        self.lw.b.bin(BinOp::And, unmatched, nk)
+                    };
                     let top = self.lw.b.uint(32, u64::from(w - 1));
                     let one = self.lw.b.uint(w, 1);
                     let last = self.lw.b.bin(BinOp::Shl, one, top);
-                    let pend_fail = self.lw.b.bin(BinOp::And, unmatched, last);
+                    let at_last = self.lw.b.bin(BinOp::And, unmatched, last);
+                    let pend_fail = self.lw.b.bin(BinOp::Or, at_last, guard_killed);
                     let nc = self.lw.b.un(UnOp::Not, o.cont);
                     let ne = self.lw.b.un(UnOp::Not, entered);
                     let dead = self.lw.b.bin(BinOp::And, o.alive, nm);
@@ -127,7 +143,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     let early = self.lw.b.bin(BinOp::And, dead, ne);
                     let fail = self.lw.b.bin(BinOp::Or, pend_fail, early);
                     let one32 = self.lw.b.uint(32, 1);
-                    let nxt = self.lw.b.bin(BinOp::Shl, unmatched, one32);
+                    let nxt = self.lw.b.bin(BinOp::Shl, survivors, one32);
                     self.writes.push((pv, nxt));
                     if w > 32 {
                         fail_vec = Some((fail, w));

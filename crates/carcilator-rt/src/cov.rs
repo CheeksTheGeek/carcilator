@@ -81,6 +81,10 @@ pub mod op {
     pub const OPT_GETS: u16 = 28;
     /// args `[h, scope, key]` -> integer option.
     pub const OPT_GET: u16 = 29;
+    /// text `[type name]`, args `[key, value]`: set a type option at run time.
+    pub const TOPT_SET: u16 = 30;
+    /// text `[type name]`, args `[key, default]` -> the type option.
+    pub const TOPT_GET: u16 = 31;
 }
 
 /// `OPT` scope of the covergroup itself.
@@ -271,6 +275,8 @@ struct Inst {
 #[derive(Default, Debug)]
 pub struct CovDb {
     insts: Vec<Inst>,
+    /// Type options assigned at run time, by `(type name, key)`.
+    type_opts: std::collections::HashMap<(String, u128), u128>,
     /// `--coverage` was given: the run writes the coverage file at the end.
     pub write_file: bool,
 }
@@ -1170,6 +1176,17 @@ impl CovDb {
                 };
                 m.map_or(def, |m| opt(m, k, def)) as u64
             })),
+            op::TOPT_SET => {
+                self.type_opts
+                    .insert((field(text, 0).to_string(), arg(0)), arg(1));
+                Ret::Void
+            }
+            op::TOPT_GET => Ret::Int(
+                self.type_opts
+                    .get(&(field(text, 0).to_string(), arg(0)))
+                    .copied()
+                    .unwrap_or(arg(1)) as u64,
+            ),
             op::FINISH => {
                 if let Some(inst) = self.inst(arg(0)) {
                     inst.finish();
@@ -1229,6 +1246,10 @@ impl CovDb {
 
     fn type_coverage(&mut self, tyname: &str, merge: bool, tweight: i64) -> f64 {
         let _ = merge;
+        let tweight = self
+            .type_opts
+            .get(&(tyname.to_string(), OPT_WEIGHT))
+            .map_or(tweight, |&w| w as i64);
         let mut sum = 0.0;
         let mut ws = 0.0;
         for inst in self.insts.iter_mut().filter(|i| i.tyname == tyname) {

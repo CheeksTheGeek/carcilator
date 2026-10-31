@@ -2045,6 +2045,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.as_string_value(v)
         } else if st.is_string() && tc.is_integral() {
             self.b.emit(ty, Op::Str(StrOp::ToBits, vec![v]))
+        } else if st.is_null() && tc.is_covergroup() {
+            // A covergroup handle: 0 is null.
+            self.poison(ty)
         } else if st.is_unpacked_array() && tc.is_unpacked_array() {
             if self.b.ty(v) == ty {
                 return v;

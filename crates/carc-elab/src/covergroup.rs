@@ -20,6 +20,14 @@ use sv_lang::nodes::{BinsSelectExpressionSyntax, BinsSelectionSyntax};
 use sv_lang::{AstNode, CoverageBinKind, Expression, RepeatKind, SemNode, Symbol, Type};
 use sv_lang_kinds::{ExpressionKind as EK, SymbolKind as YK};
 
+/// A resolved `option.x` reference.
+enum OptRef {
+    /// Instance option: handle, key, is a string option.
+    Inst(ValueId, u128, bool),
+    /// Type option: type name, key, declared value.
+    Type(String, u128, u128),
+}
+
 const SEP: &str = "\u{1f}";
 
 /// Source texts of the design's syntax trees, to find the line and column of a symbol (slang's
@@ -657,9 +665,8 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         }
     }
 
-    /// `X.option.field` / `X.type_option.field` of a covergroup instance `X`: the handle value,
-    /// the option key and whether it is a string option.
-    fn cov_option_ref(&mut self, e: Expression<'d>) -> Option<(ValueId, u128, bool)> {
+    /// `X.option.field` / `X.type_option.field` / `cg::type_option.field`.
+    fn cov_option_ref(&mut self, e: Expression<'d>) -> Option<OptRef> {
         if e.kind() != EK::MemberAccess {
             return None;
         }
@@ -671,6 +678,32 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let o = inner.member_symbol()?;
         if o.kind() != YK::ClassProperty || !matches!(&*o.name(), "option" | "type_option") {
             return None;
+        }
+        let body = o.parent().filter(|b| b.kind() == YK::CovergroupBody)?;
+        let cg = body.parent().filter(|c| c.kind() == YK::CovergroupType)?;
+        if &*o.name() == "type_option" {
+            // Type options belong to the type: no instance needed.
+            let name = f.name().to_string();
+            let key = match name.as_str() {
+                "weight" => cov::OPT_WEIGHT,
+                "goal" => cov::OPT_GOAL,
+                "merge_instances" => cov::OPT_MERGE,
+                _ => return None,
+            };
+            let declared = body
+                .covergroup_options()
+                .filter(|op| op.is_type_option() && op.name() == name)
+                .find_map(opt_rhs)
+                .and_then(const_planes)
+                .map_or(
+                    match name.as_str() {
+                        "weight" => 1,
+                        "goal" => 100,
+                        _ => 0,
+                    },
+                    |(v, _, _)| v,
+                );
+            return Some(OptRef::Type(self.cov_type_name(cg), key, declared));
         }
         let recv = inner.operands().first().copied()?;
         if !recv.expr_type()?.canonical().is_covergroup() {
@@ -688,44 +721,63 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         };
         let h = self.expr(recv);
         let hv = self.cov_u128_of(h);
-        Some((hv, key, is_str))
+        Some(OptRef::Inst(hv, key, is_str))
     }
 
-    /// Read of an instance option.
+    /// Read of an option.
     pub(crate) fn cov_option_read(&mut self, e: Expression<'d>, ty: TypeId) -> Option<ValueId> {
-        let (hv, key, is_str) = self.cov_option_ref(e)?;
-        let s = self.cov_konst(cov::SCOPE_GROUP);
-        let k = self.cov_konst(key);
-        Some(if is_str {
-            let st = self.b.types().string();
-            self.cov_call_op(op::OPT_GETS, "", &[hv, s, k], st)
-        } else {
-            let i32t = self.b.types().bits(32, true, false);
-            let r = self.cov_call_op(op::OPT_GET, "", &[hv, s, k], i32t);
-            self.fit(r, ty)
+        let r = self.cov_option_ref(e)?;
+        let i32t = self.b.types().bits(32, true, false);
+        Some(match r {
+            OptRef::Type(tn, key, declared) => {
+                let k = self.cov_konst(key);
+                let d = self.cov_konst(declared);
+                let v = self.cov_call_op(op::TOPT_GET, &tn, &[k, d], i32t);
+                self.fit(v, ty)
+            }
+            OptRef::Inst(hv, key, is_str) => {
+                let s = self.cov_konst(cov::SCOPE_GROUP);
+                let k = self.cov_konst(key);
+                if is_str {
+                    let st = self.b.types().string();
+                    self.cov_call_op(op::OPT_GETS, "", &[hv, s, k], st)
+                } else {
+                    let r = self.cov_call_op(op::OPT_GET, "", &[hv, s, k], i32t);
+                    self.fit(r, ty)
+                }
+            }
         })
     }
 
-    /// Write of an instance option: `cg.option.weight = 2;`.
+    /// Write of an option: `cg.option.weight = 2;`, `cg::type_option.weight = 2;`.
     pub(crate) fn cov_option_assign(
         &mut self,
         lhs: Expression<'d>,
         rhs: Expression<'d>,
         ty: TypeId,
     ) -> Option<ValueId> {
-        let (hv, key, is_str) = self.cov_option_ref(lhs)?;
+        let r = self.cov_option_ref(lhs)?;
         let void = self.b.types().void();
-        let s = self.cov_konst(cov::SCOPE_GROUP);
-        let k = self.cov_konst(key);
-        if is_str {
-            let text = rhs
-                .constant_value()
-                .and_then(|c| c.as_str().map(str::to_string))
-                .unwrap_or_default();
-            self.cov_call_op(op::OPT_STR, &text, &[hv, s, k], void);
-        } else {
-            let v = self.cov_arg_expr(rhs);
-            self.cov_call_op(op::OPT, "", &[hv, s, k, v], void);
+        match r {
+            OptRef::Type(tn, key, _) => {
+                let k = self.cov_konst(key);
+                let v = self.cov_arg_expr(rhs);
+                self.cov_call_op(op::TOPT_SET, &tn, &[k, v], void);
+            }
+            OptRef::Inst(hv, key, is_str) => {
+                let s = self.cov_konst(cov::SCOPE_GROUP);
+                let k = self.cov_konst(key);
+                if is_str {
+                    let text = rhs
+                        .constant_value()
+                        .and_then(|c| c.as_str().map(str::to_string))
+                        .unwrap_or_default();
+                    self.cov_call_op(op::OPT_STR, &text, &[hv, s, k], void);
+                } else {
+                    let v = self.cov_arg_expr(rhs);
+                    self.cov_call_op(op::OPT, "", &[hv, s, k, v], void);
+                }
+            }
         }
         Some(self.poison(ty))
     }
@@ -743,20 +795,24 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         }
         let sp = e.source_range();
         let recv = e.call_this_class();
-        let Some(recv) = recv else {
-            self.unsup(sp, "covergroup method call without a receiver");
-            return Some(self.poison(ty));
+        let (cg, h) = match recv {
+            Some(recv) => {
+                let cg = recv.expr_type()?.canonical().as_symbol();
+                (cg, self.expr(recv))
+            }
+            None => {
+                // `cg::get_coverage()`: the type's own method.
+                let cg = parent.parent().filter(|c| c.kind() == YK::CovergroupType)?;
+                (cg, self.cov_konst(0))
+            }
         };
-        let cgty = recv.expr_type()?.canonical();
-        let cg = cgty.as_symbol();
-        let h = self.expr(recv);
         let hv = self.cov_u128_of(h);
         let void = self.b.types().void();
         self.set_loc(sp);
         let name = sub.name();
         Some(match &*name {
             "sample" => {
-                if let Some(&(cid, fid)) = self.cx.classes.cov.get(&cg.id()) {
+                if let (Some(recv), Some(&(cid, fid))) = (recv, self.cx.classes.cov.get(&cg.id())) {
                     // An embedded covergroup: call the class's synthesised sample method on the
                     // object that owns the handle.
                     let obj = match recv.kind() {

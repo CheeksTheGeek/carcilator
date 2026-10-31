@@ -124,6 +124,8 @@ pub struct Context {
     /// Assertion-control state (`$assertcontrol`, `+verilator+noassert`).
     pub assert: crate::assertctl::AssertState,
     pub(crate) files: crate::fileio::FileTable,
+    /// Functional coverage (covergroups).
+    pub cov: crate::cov::CovDb,
     pub(crate) args_loaded: bool,
     pub(crate) magic_cleared: bool,
     pub(crate) rand_seed: i32,
@@ -164,6 +166,7 @@ impl Context {
             trace_ever_on: false,
             assert: crate::assertctl::AssertState::default(),
             files: crate::fileio::FileTable::new(),
+            cov: crate::cov::CovDb::new(),
             args_loaded: false,
             magic_cleared: false,
             rand_seed: 1,

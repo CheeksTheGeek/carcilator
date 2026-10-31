@@ -14,6 +14,7 @@
 
 pub mod assertctl;
 pub mod context;
+pub mod cov;
 pub mod driver_main;
 pub mod eval_loop;
 pub mod fileio;

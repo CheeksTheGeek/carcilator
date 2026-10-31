@@ -273,10 +273,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                     self.cov_decl_coverpoint(hv, cp_idx, m, &file, &pos);
                     cp_idx += 1;
                 }
-                YK::CoverCross => {
-                    if self.cov_decl_cross(hv, cross_idx, m, &cp_index_of, &file, &pos) {
-                        cross_idx += 1;
-                    }
+                YK::CoverCross
+                    if self.cov_decl_cross(hv, cross_idx, m, &cp_index_of, &file, &pos) =>
+                {
+                    cross_idx += 1;
                 }
                 _ => {}
             }
@@ -397,7 +397,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 continue;
             };
             let vv = self.cov_konst(v);
-            self.cov_call_op(op::ENUMBIN, &m.name(), &[hv, cpi, vv], void);
+            self.cov_call_op(op::ENUMBIN, m.name(), &[hv, cpi, vv], void);
         }
     }
 
@@ -416,6 +416,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         self.cov_math_expr(e)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn cov_decl_bin(
         &mut self,
         hv: ValueId,
@@ -677,12 +678,12 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             // `cg::type_option.weight`: the property is named through the type's scope.
             _ => inner.referenced_symbol()?,
         };
-        if o.kind() != YK::ClassProperty || !matches!(&*o.name(), "option" | "type_option") {
+        if o.kind() != YK::ClassProperty || !matches!(o.name(), "option" | "type_option") {
             return None;
         }
         let body = o.parent().filter(|b| b.kind() == YK::CovergroupBody)?;
         let cg = body.parent().filter(|c| c.kind() == YK::CovergroupType)?;
-        if &*o.name() == "type_option" {
+        if o.name() == "type_option" {
             // Type options belong to the type: no instance needed.
             let name = f.name().to_string();
             let key = match name.as_str() {
@@ -710,7 +711,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         if !recv.expr_type()?.canonical().is_covergroup() {
             return None;
         }
-        let (key, is_str) = match &*f.name() {
+        let (key, is_str) = match f.name() {
             "weight" => (cov::OPT_WEIGHT, false),
             "goal" => (cov::OPT_GOAL, false),
             "at_least" => (cov::OPT_AT_LEAST, false),
@@ -811,7 +812,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let void = self.b.types().void();
         self.set_loc(sp);
         let name = sub.name();
-        Some(match &*name {
+        Some(match name {
             "sample" => {
                 if let (Some(recv), Some(&(cid, fid))) = (recv, self.cx.classes.cov.get(&cg.id())) {
                     // An embedded covergroup: call the class's synthesised sample method on the

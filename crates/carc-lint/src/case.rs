@@ -33,7 +33,7 @@ fn parse_enum_value(s: &str) -> Option<(u64, u64)> {
         'o' => 3,
         'h' => 4,
         'd' => {
-            let v = u64::from_str_radix(&it.as_str().replace('_', ""), 10).ok()?;
+            let v = it.as_str().replace('_', "").parse::<u64>().ok()?;
             return Some((u64::MAX, v));
         }
         _ => return None,
@@ -120,13 +120,13 @@ fn check_overlap(cx: &mut Ctx<'_>, inst_note: Option<&str>, c: Statement<'_>) {
     for (k, it) in cover.items.iter().enumerate() {
         let mut found_new = false;
         let mut first_overlap: Option<(usize, usize)> = None; // (claimant, value)
-        for i in 0..n {
+        for (i, slot) in owner.iter_mut().enumerate() {
             if (i as u32 & it.mask) != it.bits {
                 continue;
             }
-            match owner[i] {
+            match *slot {
                 None => {
-                    owner[i] = Some(k);
+                    *slot = Some(k);
                     found_new = true;
                 }
                 Some(o) if cover.items[o].item == it.item => {}

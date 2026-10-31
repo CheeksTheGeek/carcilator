@@ -698,15 +698,45 @@ fn plan_with(
             continue;
         }
         let mut w = BTreeSet::new();
+        let mut proc_refs: BTreeSet<usize> = BTreeSet::new();
         scan_refs(
             d,
             top_def,
             &dd.bodies[p.body],
-            &mut dyn_refs,
+            &mut proc_refs,
             &mut w,
             &mut dyn_evt,
             &mut BTreeSet::new(),
         );
+        // Native unpacked arrays are reached by the typed fast emitter only. A process it cannot
+        // take (the general emitter has no access to them) must not touch one: take the arrays
+        // it references out of the native fields now rather than after a failed emission.
+        if proc_refs
+            .iter()
+            .chain(w.iter())
+            .any(|v| nat_array(d, top_def, carc_ir::VarId::new(*v)).is_some())
+        {
+            let kids = ChildMap::new();
+            let cfg = crate::fast::ProcCfg {
+                pid: pid.index(),
+                tf: 1,
+                unit: 0,
+                scope: String::new(),
+                dirty: BTreeSet::new(),
+                completion: String::new(),
+            };
+            let fa = Fast::new(d, top_def, &kids, &dd.bodies[p.body], "w.sd");
+            if fa.proc_function(cfg).is_err() {
+                for v in proc_refs.iter().chain(w.iter()) {
+                    if nat_array(d, top_def, carc_ir::VarId::new(*v)).is_some()
+                        && crate::fast::exclude_native(top_def.index(), *v)
+                    {
+                        NATIVE_CHANGED.with(|c| c.set(true));
+                    }
+                }
+            }
+        }
+        dyn_refs.extend(proc_refs.iter().copied());
         let unit = sch.defs[top_def]
             .proc_unit
             .get(pid.index())
@@ -801,6 +831,9 @@ fn plan_with(
         dyn_writes.extend(w);
     }
     dyn_refs.extend(init_refs.iter().copied());
+    if NATIVE_CHANGED.with(|c| c.get()) {
+        return unsup("arrays reached by the general emitter leave the native fields (replanned)");
+    }
 
     // ---- aliases: `child.port = parent.var` copies ----------------------------------------------
     // Verilator inlines modules, so a port connection costs nothing. Here a copy-only connection

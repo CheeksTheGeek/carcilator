@@ -122,3 +122,60 @@ In order of effect:
 
 Build time on E902 is unchanged by this lane (218 s, 6.8 GB for the 29 MB flat `main.rs`); a static plan would
 split it into per-Definition crates.
+
+---
+
+# Lane v3-perf2: a static/dynamic boundary
+
+The measured diagnosis above ends with the closure rules as the main obstacle. This lane replaces them,
+for the native flow, by a boundary; selective four-state nets and per-unit fallbacks remove the two
+design-wide vetoes in front of it.
+
+## 6. What changed
+
+**Selective four-state nets** (`carc-elab/src/zset.rs`). A tri-state construct used to elaborate the design a
+second time with every net four-state. The first (two-state) pass now records the Z sources (`tri*`/`trireg`
+nets, `inout` ports, nets or assigns with a drive strength, gates and UDPs with Z outputs or pulls, assigns
+with a Z literal) and the net graph of its IR (continuous assigns, port connections, port aliases); the
+reachable nets (a fixed point; aliased ends share a type) are the only four-state ones in the second pass, and
+`expr4` (four-state expressions of continuous assigns, gate pins) is decided per process. E902: 22 of 6792
+nets, instead of all of them (`CARC_ZSET_DEBUG=1` prints the count; test
+`carc-elab/tests/elab.rs tristate_selective_nets`).
+
+**Per-unit fallback.** `stat::plan` replans with the unit it cannot emit dynamic; the system-task, `always @*`
+without reads, `iff` guard and named-event vetoes now do that too. A resolved net (not a plain wire, or with
+several drivers) that dynamic code drives leaves the native fields (`fast::exclude_native`), the units that touch
+it become dynamic; a net that only dynamic code uses no longer vetoes the plan. Arrays the event kernel reaches
+leave the native fields the same way (`NATARR` markers, replanned in `design.rs`).
+
+**The boundary** (`SchedOptions::boundary`, set by `stat.rs`; `Strictness::Exact` and the interpreter keep
+the closure). Event-driven code reads and writes the native fields of the static state directly. The closure
+(`ReadsDynamic`/`FeedsDynamic`) now only crosses *opaque* cells: variables without a native field (wider than
+128 bits, aggregates, four-state), resolved nets with several drivers. Everything else is a boundary variable:
+`B_in` (written by dynamic code, read by static: the store sets `k.dirty_in()`), `B_out` (written by static,
+read or waited on by dynamic code: `static_eval` and `static_comb` notify the waiters of the changed ones).
+
+The static schedule is a participant of the kernel's regions (`kernel.rs settle`, generated `static_eval`):
+
+| region | what runs |
+|---|---|
+| active | `static_comb` before a woken thread runs when a store changed an input (combinational logic is ahead of the active region in the interpreter); the settle at the start of `static_eval` and, if it woke threads, a yield so that they run before the sampling |
+| quiescence of active | triggers are sampled and the fired clocked groups run into shadows |
+| NBA | the static commit, post-commit comb settle and notification, then the event-driven NBA items in the same region (`Kernel::static_nba`); the threads woken by either run after both |
+| derived clock | a round that moved a trigger source returns to the kernel (`s.again`), so the next round samples after the event-driven NBAs, as the interpreter's next active iteration |
+
+A dynamic `@(posedge clk)` thread beside a static flop on `clk` reads the old flop value (sampling precedes the
+commit); the monitor on a static derived clock sees the state before the derived flops commit (tests
+`monitor_reads_flop_and_comb_before_commit`, `dynamic_waiter_on_static_derived_clock`).
+
+**Hierarchical emitter beside a plan** (`hier.rs emit_planned`). A flattened design the plain single-instance
+emitter cannot take (package calls, resolved nets, classes) used to lose the whole static plan. The hierarchical
+emitter now takes the same plan: native variables live in `w.sd`, the scheduled processes are not spawned, the
+typed fast emitter takes the processes it can.
+
+## 7. Divergences from the interpreter (race-free designs are unaffected)
+
+* Order of the printing of a static clocked unit and a dynamic process woken by the same event: the static unit
+  runs at quiescence of the active region, after the dynamic one.
+* A glitch of a static combinational output is not visible to a dynamic waiter (it sees the settled value).
+* A thread that writes a static input and reads a static combinational output of it without suspending in between sees the old output, as in the interpreter (the comb logic settles before the *next* thread runs).

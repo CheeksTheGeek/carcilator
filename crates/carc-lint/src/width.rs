@@ -180,6 +180,16 @@ fn width_bad((w, min): Vm, target: u64) -> bool {
     min > target
 }
 
+/// The syntax trees and the diagnostics spell one file differently (relative, `./`, absolute).
+fn same_file(a: &str, b: &str) -> bool {
+    let name = |f: &str| {
+        std::path::Path::new(f)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+    };
+    name(a) == name(b)
+}
+
 fn from_to(msg: &str) -> Option<(u64, u64)> {
     let nums: Vec<u64> = msg
         .split(|c: char| !c.is_ascii_digit())
@@ -299,9 +309,35 @@ fn conv_of<'a>(
 pub fn filter(cx: &mut Ctx<'_>, items: Vec<Diagnostic>) -> Vec<Diagnostic> {
     let mut items = filter_inside_true(cx, items);
     let tl = typeless_params(cx);
+    // Output/inout argument write-backs: Verilator builds these assignments itself and never
+    // warns REALCVT on them (t_func_real_output).
+    let mut writebacks: Vec<(String, usize, usize)> = Vec::new();
+    // Covergroups: Verilator turns them into classes after its width pass and never reports
+    // width mismatches inside (t_covergroup_with, t_covergroup_sized_bins).
+    let mut covergroups: Vec<(String, usize, usize)> = Vec::new();
+    {
+        let mut syms = Vec::new();
+        cx.design.root().visit(|m| {
+            if m.kind() == SymbolKind::CovergroupType {
+                syms.push(m);
+            }
+            sv_lang::Walk::Continue
+        });
+        for m in syms {
+            if let Some(span) = cx.syntax_span(m) {
+                covergroups.push(span);
+            }
+        }
+    }
     let mut convs: Vec<Conv> = Vec::new();
     let mut rhs: Vec<(String, usize)> = Vec::new();
     for_each_expr(cx, &mut |cx, e, _inst| {
+        if e.kind() == ExpressionKind::Assignment && e.is_lvalue_arg() == Some(true) {
+            let r = e.source_range();
+            if let Some((file, _, _)) = cx.resolve(r.start) {
+                writebacks.push((file, r.start.offset as usize, r.end.offset as usize));
+            }
+        }
         if e.kind() == ExpressionKind::Assignment
             && let Some(r) = e.right()
             && r.kind() == ExpressionKind::Conversion
@@ -342,6 +378,18 @@ pub fn filter(cx: &mut Ctx<'_>, items: Vec<Diagnostic>) -> Vec<Diagnostic> {
         .filter_map(|d| from_to(&d.message).map(|(f, t)| (d.file.clone(), d.byte_offset, f, t)))
         .collect();
     items.retain(|d| {
+        if (WIDTH_DIAGS.contains(&d.code) || d.code == diag::FloatIntConv)
+            && covergroups
+                .iter()
+                .any(|(f, lo, hi)| same_file(f, &d.file) && (*lo..*hi).contains(&d.byte_offset))
+        {
+            return false;
+        }
+        if d.code == diag::FloatIntConv {
+            return !writebacks
+                .iter()
+                .any(|(f, lo, hi)| *f == d.file && (*lo..=*hi).contains(&d.byte_offset));
+        }
         if !WIDTH_DIAGS.contains(&d.code) {
             return true;
         }

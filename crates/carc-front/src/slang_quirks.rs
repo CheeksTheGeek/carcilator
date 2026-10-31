@@ -23,7 +23,15 @@ pub fn is_false_positive(d: &Diagnostic) -> bool {
         },
         None => return false,
     };
-    if d.code == diag::EnumValueOutOfRange {
+    if d.code == diag::PortWidthExpand || d.code == diag::PortWidthTruncate {
+        // Gate and switch primitive terminals are not width-checked (t_tri_select: a 2-bit net
+        // on `pullup p1(PAD)`): V3Width's pin check only covers module instances.
+        let head = &src[..d.byte_offset.min(src.len())];
+        let stmt = &head[head.rfind([';', '{', '}']).map_or(0, |i| i + 1)..];
+        stmt.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .find(|w| !w.is_empty())
+            .is_some_and(|w| crate::slang_reword::GATE_PRIMITIVES.contains(&w))
+    } else if d.code == diag::EnumValueOutOfRange {
         // V3Width.cpp:3777: ENUMITEMWIDTH needs the value to be a bare constant node
         // (`ONES = 4'hff`); `~0` or `-1` are expressions when the width pass looks, and only
         // get the ordinary truncation (t_enum).

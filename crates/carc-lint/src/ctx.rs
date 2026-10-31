@@ -336,6 +336,17 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    /// The file and byte range of `sym`'s declaration syntax.
+    pub fn syntax_span(&mut self, sym: Symbol<'a>) -> Option<(String, usize, usize)> {
+        self.ensure_trees();
+        for (t, file, _) in self.trees.as_ref()? {
+            let Some(n) = sym.syntax(t) else { continue };
+            let r = n.byte_range();
+            return Some((file.clone()?, r.start, r.end));
+        }
+        None
+    }
+
     /// The source text of `sym`'s declaration syntax.
     pub fn syntax_text(&mut self, sym: Symbol<'a>) -> Option<String> {
         self.ensure_trees();

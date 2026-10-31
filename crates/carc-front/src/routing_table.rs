@@ -777,6 +777,10 @@ pub static ROUTES: &[Route] = &[
 /// Each entry cites the Verilator behaviour that makes the construct legal.
 pub static ACCEPTED_ERRORS: &[(DiagCode, &str)] = &[
     (
+        diag::DirectiveInsideDesignElement,
+        "Verilator's preprocessor lets `default_nettype and friends appear inside a module (t_gate_primitives_implicit_net)",
+    ),
+    (
         diag::TypeHierarchical,
         "empirical: reference Verilator accepts dotted type references that slang rejects; no matching rule in V3LinkDot.cpp or verilog.y",
     ),

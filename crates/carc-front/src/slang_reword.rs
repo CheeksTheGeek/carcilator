@@ -113,6 +113,17 @@ fn route_inner(d: &Diagnostic) -> Option<Option<Routed>> {
         if enclosing_subroutine_name(&m, off) == Some(name) {
             return Some(None);
         }
+        // Gate primitive instance names are never entered in the symbol table, so reusing one
+        // is not a duplicate (t_gate_primitives_implicit_net: `xnor g_xor(..)` after `xor g_xor`).
+        let head = &m[..off.min(m.len())];
+        let stmt = &head[head.rfind([';', '{', '}']).map_or(0, |i| i + 1)..];
+        if stmt
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .find(|w| !w.is_empty())
+            .is_some_and(|w| GATE_PRIMITIVES.contains(&w))
+        {
+            return Some(None);
+        }
         return plain(duplicate_message(&m, off, name));
     }
     if d.code == diag::CannotIndexScalar {
@@ -210,6 +221,13 @@ fn subroutine_has_timing(m: &str, off: usize) -> bool {
             .next()
             .is_some()
 }
+
+/// IEEE 1800-2023 28.3 gate and switch primitive keywords.
+pub(crate) const GATE_PRIMITIVES: [&str; 26] = [
+    "and", "nand", "or", "nor", "xor", "xnor", "buf", "not", "bufif0", "bufif1", "notif0",
+    "notif1", "pullup", "pulldown", "nmos", "pmos", "rnmos", "rpmos", "cmos", "rcmos", "tran",
+    "rtran", "tranif0", "tranif1", "rtranif0", "rtranif1",
+];
 
 /// "Duplicate declaration of KIND: 'name'" (V3LinkDot.cpp `reportDuplicate`).
 fn duplicate_message(m: &str, off: usize, name: &str) -> String {

@@ -56,12 +56,22 @@ fn fail(msg: &str) -> i32 {
 /// `-cc --exe <prefix>__main.cpp` form: the generated model is then built into the executable
 /// the driver's `make` step would have produced (as `--interp` does).
 pub fn native_driver(opts: &Options) -> bool {
-    (std::env::var("CARCILATOR_CODEGEN").is_ok_and(|v| v == "native") || check_file().is_some())
+    (codegen_env().is_some() || check_file().is_some())
         && opts.exe
         && matches!(
             crate::dpi_lib::classify(opts),
             Ok(p) if p.driver.is_some() || p.tb.is_some()
         )
+}
+
+/// `CARCILATOR_CODEGEN`: `Some(false)` for `native` (unsupported designs fall back to the
+/// hybrid), `Some(true)` for `native-only` (they fail), `None` otherwise.
+fn codegen_env() -> Option<bool> {
+    match std::env::var("CARCILATOR_CODEGEN").as_deref() {
+        Ok("native") => Some(false),
+        Ok("native-only") => Some(true),
+        _ => None,
+    }
 }
 
 /// `CARCILATOR_NATIVE_CHECK=<file>`: instead of building, run the native generator and append
@@ -174,7 +184,8 @@ fn main_rust_inner(opts: &Options, design: &sv_lang::Design, diag: &mut Diag) ->
     let ws = mdir.join(format!(".{prefix}_rs2"));
     // `CARCILATOR_CODEGEN=native` selects the standalone native generator; designs it does not
     // emit yet (`Unsupported`) fall back to the hybrid with a note on stderr.
-    if (std::env::var("CARCILATOR_CODEGEN").is_ok_and(|v| v == "native") || check_file().is_some())
+    // `CARCILATOR_CODEGEN=native-only` reports them as unsupported instead (no hybrid).
+    if (codegen_env().is_some() || check_file().is_some())
         && let Some(code) = native_flow(opts, &d, mdir, &ws, &prefix)
     {
         return code;
@@ -408,6 +419,11 @@ fn native_flow(
     let report = match carc_codegen_native::generate(renamed.as_ref().unwrap_or(d), &gopts, &nws) {
         Ok(r) => r,
         Err(carc_codegen_native::GenError::Unsupported(why)) => {
+            if codegen_env() == Some(true) {
+                return Some(fail(&format!(
+                    "%Error-UNSUPPORTED: carcilator: unsupported by the native generator: {why}"
+                )));
+            }
             eprintln!("%Warning: carcilator: native codegen unsupported ({why}); using the hybrid");
             let _ = ws;
             return None;

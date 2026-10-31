@@ -152,6 +152,16 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
         self.trees.iter().find_map(|t| a.syntax(t))
     }
 
+    /// The syntax of a property operator node, looking through the property spec slang leaves
+    /// as the syntax of a node it did not elaborate from source of its own.
+    fn op_syntax(&self, n: SemNode<'d>) -> Option<Node<'s>> {
+        let mut s = self.syntax(n)?;
+        while s.kind() == SynK::PropertySpec {
+            s = s.children().last()?;
+        }
+        Some(s)
+    }
+
     // ---- constants ----------------------------------------------------------------------
 
     fn ident_value(&mut self, name: &str) -> Option<Bound> {
@@ -560,7 +570,7 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
             }
             AK::StrongWeak => {
                 let strong = self
-                    .syntax(n)
+                    .op_syntax(n)
                     .is_some_and(|s| s.text().trim_start().starts_with("strong"));
                 Some(Prop::Strength {
                     strong,
@@ -571,8 +581,9 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
                 let cond = kids.first()?.as_expression()?;
                 let p = Box::new(self.prop(*kids.get(1)?)?);
                 let accept = self
-                    .syntax(n)
-                    .is_some_and(|s| s.text().trim_start().starts_with("accept"));
+                    .op_syntax(n)
+                    .and_then(|s| s.first_token())
+                    .is_some_and(|t| t.text().contains("accept"));
                 Some(Prop::Abort { cond, accept, p })
             }
             AK::Conditional => {
@@ -595,7 +606,16 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
                 None
             }
             AK::Case => {
-                let syn = self.syntax(n)?;
+                let mut syn = self.syntax(n)?;
+                loop {
+                    syn = match syn.kind() {
+                        SynK::ParenthesizedPropertyExpr | SynK::SimplePropertyExpr => {
+                            syn.children().next()?
+                        }
+                        SynK::PropertySpec => syn.children().last()?,
+                        _ => break,
+                    }
+                }
                 let subject = kids.first()?.as_expression()?;
                 let mut pos = 1;
                 let mut items = Vec::new();
@@ -632,7 +652,7 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
 
     /// The `[m:n]` of `nexttime[n]`, `always[m:n]`, `s_eventually[m:n]` (and the unranged forms).
     fn temporal_range(&mut self, n: SemNode<'d>, op: i32) -> Option<(u32, Bound)> {
-        let syn = self.syntax(n);
+        let syn = self.op_syntax(n);
         let sel = syn.and_then(|s| {
             s.children().find(|c| {
                 matches!(c.kind(), SynK::SimpleRangeSelect | SynK::BitSelect)

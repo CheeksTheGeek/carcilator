@@ -375,10 +375,6 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
                 }
                 let elems: Vec<Node<'s>> = syn.children().collect();
                 if elems.len() != kids.len() {
-                    if std::env::var_os("CARC_SVA_DBG").is_some() {
-                        eprintln!("concat shape: syn={:?} text=`{}` elems={} kids={}", syn.kind(), tok_text(syn), elems.len(), kids.len());
-                        for e in &elems { eprintln!("   elem {:?}", e.kind()); }
-                    }
                     self.fail("sequence concatenation shape");
                     return None;
                 }
@@ -569,11 +565,6 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
             }
             AK::Unary => {
                 let op = a.op()?;
-                if std::env::var_os("CARC_SVA_DBG").is_some() {
-                    for k in &kids {
-                        eprintln!("unary kid: {}", k.kind_name());
-                    }
-                }
                 let p = Box::new(self.prop(*kids.first()?)?);
                 if op == 0 {
                     return Some(Prop::Not(p));

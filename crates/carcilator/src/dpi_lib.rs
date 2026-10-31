@@ -144,12 +144,16 @@ fn base_c(c: DpiC) -> &'static str {
         DpiC::Str => "const char*",
         DpiC::Chandle => "void*",
         DpiC::Other => "void*",
+        DpiC::Open => "svOpenArrayHandle",
     }
 }
 
 /// `AstVar::dpiArgType` (`V3AstNodes.cpp:4414`): inputs by value (vectors by `const` pointer),
 /// outputs and inouts by pointer.
 fn arg_c(c: DpiC, dir: ArgDir) -> String {
+    if c == DpiC::Open {
+        return "const svOpenArrayHandle".to_owned();
+    }
     let input = matches!(dir, ArgDir::Input);
     let base = base_c(c);
     match c {
@@ -262,7 +266,7 @@ fn sig_elem(c: DpiC, width: u32) -> Option<String> {
         DpiC::ShortReal => "f32".to_owned(),
         DpiC::Str => "s0".to_owned(),
         DpiC::Chandle => "c64".to_owned(),
-        DpiC::Void | DpiC::Other => return None,
+        DpiC::Void | DpiC::Other | DpiC::Open => return None,
     })
 }
 

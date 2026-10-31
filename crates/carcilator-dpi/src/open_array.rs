@@ -24,6 +24,8 @@ pub enum ElemType {
     U64 = 4,
     /// `VLVT_WDATA`.
     Wide = 5,
+    /// `VLVT_REAL`: `real` elements, which no element accessor supports.
+    Real = 8,
 }
 
 const MAGIC: u32 = 0xa5a5_d9d1;
@@ -65,6 +67,19 @@ impl OpenArray {
         }
     }
 
+    /// Describe an array of `real` elements (8 bytes each); every element accessor then reports an
+    /// unsupported data type, as Verilator does.
+    pub fn new_real(data: *mut c_void, dims: &[(i32, i32)]) -> Self {
+        let mut a = Self::new(data, 64, dims);
+        a.elem = ElemType::Real;
+        a
+    }
+
+    /// The element type.
+    pub fn elem(&self) -> ElemType {
+        self.elem
+    }
+
     /// Mark the array as not being in IEEE standard C layout (`svGetArrayPtr` -> null).
     pub fn non_std_layout(mut self) -> Self {
         self.std_layout = false;
@@ -83,6 +98,7 @@ impl OpenArray {
             ElemType::U32 => 4,
             ElemType::U64 => 8,
             ElemType::Wide => self.ent_bits.div_ceil(32) as usize * 4,
+            ElemType::Real => 8,
         }
     }
     fn udims(&self) -> i32 {
@@ -188,9 +204,11 @@ fn adjusted(v: &OpenArray, nargs: i32, idx: [i32; 3]) -> Option<*mut u8> {
         match v.adjust(datap, dim, idx[dim as usize - 1]) {
             Some(p) => datap = p,
             None => {
+                // Verilator reports the first index for dimension 3 (verilated_dpi.cpp
+                // `_vl_sv_adjusted_datap`); the golden output of t_dpi_open_oob_bad has it.
                 warn_print(&format!(
                     "%Warning: DPI svOpenArrayHandle function index {dim} out of bounds; {} outside [{}:{}].\n",
-                    idx[dim as usize - 1],
+                    idx[if dim == 3 { 0 } else { dim as usize - 1 }],
                     v.left(dim),
                     v.right(dim)
                 ));
@@ -307,6 +325,7 @@ fn get_vec(d: *mut u32, stride: usize, h: svOpenArrayHandle, nargs: i32, idx: [i
                     put(i, (p as *const u32).add(i).read_unaligned());
                 }
             }
+            ElemType::Real => unsupported(v),
         }
     }
 }
@@ -331,6 +350,7 @@ fn put_vec(s: *const u32, stride: usize, h: svOpenArrayHandle, nargs: i32, idx: 
                     (p as *mut u32).add(i).write_unaligned(get(i));
                 }
             }
+            ElemType::Real => unsupported(v),
         }
     }
 }

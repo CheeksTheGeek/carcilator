@@ -177,3 +177,189 @@ pub fn line_buffer_stdout() {
         setvbuf(stdout, core::ptr::null_mut(), IOLBF, 0);
     }
 }
+
+// ---- open arrays (LRM H.12) ----
+
+/// The shape of the array an open-array argument is bound to: the unpacked bounds of the actual
+/// argument (outermost first), the bit width of an element and whether the elements are `real`.
+#[derive(Clone, Copy, Debug)]
+pub struct OpenSpec<'a> {
+    /// `(left, right)` of each unpacked dimension.
+    pub dims: &'a [(i32, i32)],
+    /// Bits per element (the packed width, 64 for `real`).
+    pub ent_bits: u32,
+    /// The elements are `real`.
+    pub real: bool,
+}
+
+/// A C-layout copy of an array value behind an `svOpenArrayHandle`: elements of up to 8, 16, 32
+/// or 64 bits are one `u8`, `u16`, `u32` or `u64`, wider ones little-endian 32-bit words, in
+/// row-major order from the lowest index of each dimension (`verilated_dpi.cpp`
+/// `datapAdjustIndex`), whichever way the declared range runs. The model's own storage is
+/// `Vec<BitVec>` (leftmost element first), so the callee gets a copy and `output`/`inout`
+/// arguments are copied back by [`OpenBuf::write_back`].
+pub struct OpenBuf {
+    arr: Box<crate::open_array::OpenArray>,
+    data: Vec<u64>,
+    dims: Vec<(i32, i32)>,
+    ent_bits: u32,
+    ent_size: usize,
+    real: bool,
+}
+
+fn ent_size(ent_bits: u32, real: bool) -> usize {
+    if real {
+        return 8;
+    }
+    match ent_bits {
+        0..=8 => 1,
+        9..=16 => 2,
+        17..=32 => 4,
+        33..=64 => 8,
+        w => w.div_ceil(32) as usize * 4,
+    }
+}
+
+impl OpenBuf {
+    /// Copy `v`, the value of an array with the shape of `spec`, into a C-layout buffer.
+    pub fn new(spec: &OpenSpec<'_>, v: &carcilator_rt::native::dynv::Value) -> OpenBuf {
+        let dims = spec.dims.to_vec();
+        let es = ent_size(spec.ent_bits, spec.real);
+        let count: usize = dims
+            .iter()
+            .map(|(l, r)| (l - r).unsigned_abs() as usize + 1)
+            .product();
+        let mut data = vec![0u64; (count * es).div_ceil(8).max(1)];
+        let base = data.as_mut_ptr().cast::<u8>();
+        // SAFETY: `data` has `count * es` bytes and is not moved while `arr` points into it
+        // (the Vec's heap buffer is stable).
+        let arr = if spec.real {
+            crate::open_array::OpenArray::new_real(base.cast(), &dims)
+        } else {
+            crate::open_array::OpenArray::new(base.cast(), spec.ent_bits, &dims)
+        };
+        let mut b = OpenBuf {
+            arr: Box::new(arr),
+            data,
+            dims,
+            ent_bits: spec.ent_bits,
+            ent_size: es,
+            real: spec.real,
+        };
+        b.walk(Some(v), None, 0, 0);
+        b
+    }
+
+    /// The handle to pass to the C function; valid while `self` is alive and not mutated.
+    pub fn handle(&self) -> crate::svOpenArrayHandle {
+        self.arr.handle()
+    }
+
+    /// Copy the buffer back into `v` (same shape as at [`OpenBuf::new`]).
+    pub fn write_back(&mut self, v: &mut carcilator_rt::native::dynv::Value) {
+        self.walk(None, Some(v), 0, 0);
+    }
+
+    /// Visit every element: `src` (when present) is stored into the buffer, `dst` (when present)
+    /// is loaded from it. `at` is the element index of the slice being visited.
+    fn walk(
+        &mut self,
+        src: Option<&carcilator_rt::native::dynv::Value>,
+        dst: Option<&mut carcilator_rt::native::dynv::Value>,
+        depth: usize,
+        at: usize,
+    ) {
+        use carcilator_rt::native::dynv::Value;
+        if depth == self.dims.len() {
+            if let Some(Value::Bits(b)) = src {
+                self.put(at, ElemIn::Bits(b));
+            } else if let Some(Value::Real(f)) = src {
+                self.put(at, ElemIn::Real(*f));
+            }
+            if let Some(d) = dst {
+                self.get(at, d);
+            }
+            return;
+        }
+        let (l, r) = self.dims[depth];
+        let len = (l - r).unsigned_abs() as usize + 1;
+        let stride: usize = self.dims[depth + 1..]
+            .iter()
+            .map(|(l, r)| (l - r).unsigned_abs() as usize + 1)
+            .product();
+        let desc = l >= r;
+        match (src, dst) {
+            (Some(Value::Array(items)), None) => {
+                for (p, it) in items.iter().enumerate().take(len) {
+                    let c = if desc { len - 1 - p } else { p };
+                    self.walk(Some(it), None, depth + 1, at + c * stride);
+                }
+            }
+            (None, Some(Value::Array(items))) => {
+                for (p, it) in items.iter_mut().enumerate().take(len) {
+                    let c = if desc { len - 1 - p } else { p };
+                    self.walk(None, Some(it), depth + 1, at + c * stride);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn bytes(&mut self) -> &mut [u8] {
+        // SAFETY: a `u64` buffer viewed as bytes.
+        unsafe {
+            std::slice::from_raw_parts_mut(self.data.as_mut_ptr().cast::<u8>(), self.data.len() * 8)
+        }
+    }
+
+    fn put(&mut self, at: usize, e: ElemIn<'_>) {
+        let es = self.ent_size;
+        let raw: Vec<u8> = match e {
+            ElemIn::Real(f) => f.to_le_bytes().to_vec(),
+            ElemIn::Bits(b) => {
+                let words = to_words(b);
+                if es <= 8 {
+                    let v = u64::from(words.first().copied().unwrap_or(0))
+                        | u64::from(words.get(1).copied().unwrap_or(0)) << 32;
+                    v.to_le_bytes()[..es].to_vec()
+                } else {
+                    let mut o = Vec::with_capacity(es);
+                    for i in 0..es / 4 {
+                        o.extend_from_slice(&words.get(i).copied().unwrap_or(0).to_le_bytes());
+                    }
+                    o
+                }
+            }
+        };
+        let off = at * es;
+        self.bytes()[off..off + es].copy_from_slice(&raw[..es]);
+    }
+
+    fn get(&mut self, at: usize, d: &mut carcilator_rt::native::dynv::Value) {
+        use carcilator_rt::native::dynv::Value;
+        let es = self.ent_size;
+        let (real, w) = (self.real, self.ent_bits);
+        let off = at * es;
+        let raw = self.bytes()[off..off + es].to_vec();
+        if real {
+            let mut a = [0u8; 8];
+            a.copy_from_slice(&raw[..8]);
+            *d = Value::Real(f64::from_le_bytes(a));
+            return;
+        }
+        let words: Vec<u32> = raw
+            .chunks(4)
+            .map(|c| {
+                let mut a = [0u8; 4];
+                a[..c.len()].copy_from_slice(c);
+                u32::from_le_bytes(a)
+            })
+            .collect();
+        *d = Value::Bits(from_words(w, &words));
+    }
+}
+
+enum ElemIn<'a> {
+    Bits(&'a BitVec),
+    Real(f64),
+}

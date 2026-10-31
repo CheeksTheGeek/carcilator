@@ -28,6 +28,9 @@ use std::fmt::Write as _;
 /// The C class of an argument or result of type `ty` declared as `c` (`carc-interp`'s
 /// `to_dpi_c` falling back to `to_dpi`).
 pub(crate) fn class_of(t: &TypeTable, ty: TypeId, c: DpiC) -> DpiC {
+    if c == DpiC::Open {
+        return c;
+    }
     if matches!(t.get(ty), Type::Bits { .. })
         && matches!(
             c,
@@ -81,6 +84,10 @@ fn int_ty(bits: u8, unsigned: bool) -> &'static str {
 
 /// The C type of an argument in the `extern "C"` declaration (`dpiArgType`).
 fn c_decl_ty(c: DpiC, dir: ArgDir) -> String {
+    if c == DpiC::Open {
+        // `const svOpenArrayHandle`, whatever the direction.
+        return "*const std::ffi::c_void".into();
+    }
     let input = matches!(dir, ArgDir::Input);
     let (base, vec_ptr) = match c {
         DpiC::Int { bits, unsigned } => (int_ty(bits, unsigned).to_string(), false),
@@ -91,7 +98,7 @@ fn c_decl_ty(c: DpiC, dir: ArgDir) -> String {
         DpiC::ShortReal => ("f32".into(), false),
         DpiC::Str => ("*const std::ffi::c_char".into(), false),
         DpiC::Chandle => ("*mut std::ffi::c_void".into(), false),
-        DpiC::Void | DpiC::Other => ("()".into(), false),
+        DpiC::Void | DpiC::Other | DpiC::Open => ("()".into(), false),
     };
     if vec_ptr {
         format!("*{} {base}", if input { "const" } else { "mut" })
@@ -163,7 +170,7 @@ fn rust_ty(c: DpiC) -> String {
         DpiC::ShortReal => "f32".into(),
         DpiC::Str => "str".into(),
         DpiC::Chandle => "carcilator_dpi::native::Chandle".into(),
-        DpiC::Void | DpiC::Other => "()".into(),
+        DpiC::Void | DpiC::Other | DpiC::Open => "()".into(),
     }
 }
 
@@ -183,6 +190,27 @@ pub(crate) fn wrapper(d: &Design, id: usize, rust: bool, hier: bool) -> Res<Stri
     for (k, ty) in imp.args.iter().enumerate() {
         let dir = crate::dpi::norm_dir(imp.dirs.get(k).copied().unwrap_or(ArgDir::Input));
         let c = class_of(n, *ty, imp.arg_c.get(k).copied().unwrap_or_default());
+        if c == DpiC::Open {
+            // An open array (LRM H.12): the call site passes the array as a `Value` and its
+            // bounds; the callee gets a handle on a C-layout copy that is copied back for
+            // `output`/`inout` (V3Task.cpp builds a `VerilatedDpiOpenVar` over the model's data).
+            if rust {
+                return unsup("open array argument of a Rust DPI function");
+            }
+            let _ = write!(
+                params,
+                ", a{k}: &mut Value, s{k}: carcilator_dpi::native::OpenSpec<'_>"
+            );
+            let _ = write!(
+                pre,
+                "let mut o{k} = carcilator_dpi::native::OpenBuf::new(&s{k}, a{k}); "
+            );
+            call.push(format!("o{k}.handle()"));
+            if !matches!(dir, ArgDir::Input) {
+                let _ = write!(post, "o{k}.write_back(a{k}); ");
+            }
+            continue;
+        }
         let r = rt(n, *ty)?;
         let input = matches!(dir, ArgDir::Input);
         let inout = matches!(dir, ArgDir::Inout);

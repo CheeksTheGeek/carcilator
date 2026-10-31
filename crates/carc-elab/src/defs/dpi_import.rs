@@ -41,6 +41,9 @@ pub(crate) fn parse_header(text: &str) -> DpiHeader {
 pub(crate) fn dpi_class(t: &sv_lang::Type<'_>) -> DpiC {
     use sv_lang::{PredefinedIntegerKind as K, ScalarKind};
     let t = t.canonical();
+    if crate::types::is_open_array(&t) {
+        return DpiC::Open;
+    }
     if t.is_void() {
         return DpiC::Void;
     }

@@ -130,6 +130,10 @@ pub enum DpiC {
     Str,
     /// `chandle`.
     Chandle,
+    /// An open array (`input int a []`, LRM H.12): passed as an `svOpenArrayHandle`. The CIR
+    /// type of the formal is a `Dynamic` per open dimension around the element type; the
+    /// bounds and element size come from the actual argument at the call.
+    Open,
 }
 
 /// A DPI-C import declaration.

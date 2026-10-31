@@ -12,7 +12,9 @@ use sv_lang::Diagnostic;
 
 /// Why Verilator accepts the construct slang rejected with `d`, if it does.
 pub fn accepted(d: &Diagnostic) -> Option<&'static str> {
-    let src = d.source.as_deref()?;
+    // A diagnostic inside a macro expansion carries no buffer text; the rules that read the
+    // surrounding source then see none, and only the message-based ones can match.
+    let src = d.source.as_deref().unwrap_or("");
     let m = mask_comments(src);
     let off = d.byte_offset.min(m.len());
     if let Some(why) = in_ignored_region(&m, off, d) {

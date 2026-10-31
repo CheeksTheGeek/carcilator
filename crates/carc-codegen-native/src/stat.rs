@@ -117,6 +117,31 @@ fn var_cell(p: &Place) -> Option<usize> {
     }
 }
 
+/// Record the units of the clocked groups that wait on trigger `ti` as unable to run statically.
+fn fail_trigger_users(sch: &Schedule, ti: usize, insts: &HashMap<InstId, Inst>) {
+    for g in &sch.clocked {
+        if g.triggers.iter().any(|t| t.index() == ti) {
+            for u in &g.units {
+                UNIT_FAILED.with(|c| {
+                    c.borrow_mut()
+                        .push((insts[&u.inst].def.index(), u.unit.index()))
+                });
+            }
+        }
+    }
+}
+
+/// What the functions made by [`chunked_c`] take besides the state.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ChunkArgs {
+    /// Only the state `s`.
+    State,
+    /// The state and the context `c`.
+    Context,
+    /// The state and the kernel `k`.
+    Kernel,
+}
+
 /// Split a long list of statements into functions of at most `n` statements; returns the
 /// functions' text and the statement calling them.
 fn chunked(
@@ -127,7 +152,7 @@ fn chunked(
     fns: &mut usize,
     n: usize,
 ) -> String {
-    chunked_c(name, defn, stmts, out, fns, false, n)
+    chunked_c(name, defn, stmts, out, fns, ChunkArgs::State, n)
 }
 
 /// As [`chunked`]; with `ctx` the functions take (and the statements use) the context as `c`.
@@ -137,15 +162,15 @@ fn chunked_c(
     stmts: &[String],
     out: &mut String,
     fns: &mut usize,
-    ctx: bool,
+    args: ChunkArgs,
     n: usize,
 ) -> String {
     // The long-standing 400-statement cap stays the ceiling; a smaller `max_ops_per_fn` lowers it.
     let n = n.clamp(1, 400);
-    let (decl, arg) = if ctx {
-        (", c: &mut Context", ", c")
-    } else {
-        ("", "")
+    let (decl, arg) = match args {
+        ChunkArgs::Context => (", c: &mut Context", ", c"),
+        ChunkArgs::Kernel => (", k: &mut Kernel<World>", ", k"),
+        ChunkArgs::State => ("", ""),
     };
     if stmts.is_empty() {
         return String::new();
@@ -329,6 +354,7 @@ fn plan_with(
     if statics.is_empty() && !keep_empty {
         return Ok(None);
     }
+    let mut pre_failed = false;
     for (iid, inst) in &insts {
         let ds = &an.defs[inst.def];
         for (uid, _) in ds.units.iter_enumerated() {
@@ -342,7 +368,9 @@ fn plan_with(
                     if ds.units[uid].kind == Some(carc_ir::ProcKind::Always)
                         && ds.units[uid].trigger.is_empty()
                     {
-                        return unsup("always @* that reads nothing in the static path");
+                        // this unit stays on the event kernel (replanned)
+                        UNIT_FAILED.with(|c| c.borrow_mut().push((inst.def.index(), uid.index())));
+                        pre_failed = true;
                     }
                 }
                 Placement::Initial | Placement::Final | Placement::Dynamic if is_top => {
@@ -353,6 +381,10 @@ fn plan_with(
                 _ => return unsup("a unit of a child instance runs dynamically"),
             }
         }
+    }
+
+    if pre_failed {
+        return unsup("a unit the static path cannot run (replanned with it dynamic)");
     }
 
     // ---- unit functions ------------------------------------------------------------------
@@ -416,7 +448,10 @@ fn plan_with(
             .with_funcs(fsink.clone());
         if has_sys(body) {
             if !warn_ok {
-                return unsup("a system task outside a clocked unit");
+                // the unit stays on the event kernel (replanned)
+                UNIT_FAILED.with(|c| c.borrow_mut().push((di, ui)));
+                failed_units = true;
+                continue;
             }
             let (tf, unit, scope) = sys_cfg(di);
             f = f.with_sys(tf, unit, scope);
@@ -454,7 +489,9 @@ fn plan_with(
             // the Definition's struct). Verilator: V3Sched turns the terms into change triggers
             // on `__Vtrigprevexpr_*`, which fire on the first act iteration (`__VactDidInit`).
             if sys_units.contains(&(di, ui)) {
-                return unsup("a system task in a level-sensitive process");
+                UNIT_FAILED.with(|c| c.borrow_mut().push((di, ui)));
+                failed_units = true;
+                continue;
             }
             let sens = match unit.origin {
                 UnitOrigin::Proc(p) => Some(&d.defs[def].procs[p].sens),
@@ -1118,7 +1155,15 @@ fn plan_with(
                 }
             }
         }
-        chunked(&format!("{tag}chunk"), tdi, &stmts, code, fns, max_ops)
+        chunked_c(
+            &format!("{tag}chunk"),
+            tdi,
+            &stmts,
+            code,
+            fns,
+            ChunkArgs::Kernel,
+            max_ops,
+        )
     };
     // Incremental comb evaluation: only the steps downstream of what changed need to run.
     let step_io = |st: &CombStep| -> (BTreeSet<String>, BTreeSet<String>) {
@@ -1268,6 +1313,8 @@ fn plan_with(
     let mut leader: HashMap<(Edge, String), usize> = HashMap::new();
     for (ti, t) in sch.triggers.iter().enumerate() {
         if t.iff.is_some() {
+            // the units that wait on it stay on the event kernel (replanned)
+            fail_trigger_users(&sch, ti, &insts);
             return unsup("trigger with an iff guard");
         }
         let cur = trig_cur[ti].clone();
@@ -1305,7 +1352,10 @@ fn plan_with(
                     "        let t{ti}; {{ let c = {cur}; t{ti} = s.tp{ti} != c || xie || tz; s.tp{ti} = c; }}"
                 );
             }
-            Edge::Event => return unsup("named event trigger"),
+            Edge::Event => {
+                fail_trigger_users(&sch, ti, &insts);
+                return unsup("named event trigger");
+            }
         }
     }
     sample.push_str("        xie = false;\n        tz = false;\n");
@@ -1388,7 +1438,11 @@ fn plan_with(
             &ucalls,
             &mut code,
             &mut gfns,
-            gsys,
+            if gsys {
+                ChunkArgs::Context
+            } else {
+                ChunkArgs::State
+            },
             max_ops,
         );
         functions += gfns;

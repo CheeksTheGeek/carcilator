@@ -41,7 +41,7 @@ pub(crate) struct ZSet {
 type Node = (InstId, VarId);
 
 /// A place's variable root, with the hierarchical path when it has one.
-fn roots(p: &Place, out: &mut Vec<(Option<HierPath>, VarId)>) {
+fn roots(p: &Place, out: &mut Vec<Ref>) {
     match p {
         Place::Var(v) => out.push((None, *v)),
         Place::Hier(h, v) => out.push((Some(h.clone()), *v)),
@@ -68,13 +68,14 @@ fn resolve(d: &Design, from: InstId, path: &HierPath) -> Option<InstId> {
     Some(cur)
 }
 
+/// A variable with the hierarchical path that reaches it (`None`: the instance's own).
+type Ref = (Option<HierPath>, VarId);
+
+/// Reads and writes of a body.
+type Io = (Vec<Ref>, Vec<Ref>);
+
 /// Reads and writes of a body as (path, variable) pairs.
-fn body_io(
-    b: &carc_ir::Body,
-) -> (
-    Vec<(Option<HierPath>, VarId)>,
-    Vec<(Option<HierPath>, VarId)>,
-) {
+fn body_io(b: &carc_ir::Body) -> Io {
     let (mut rd, mut wr) = (Vec::new(), Vec::new());
     for v in &b.values {
         match &v.op {
@@ -114,12 +115,7 @@ pub(crate) fn compute(d: &Design, seeds: &ZSeeds) -> ZSet {
         m
     };
     let seed_procs: HashSet<(usize, usize)> = seeds.procs.iter().copied().collect();
-    let mut add_flow = |from: InstId,
-                        io: &(
-        Vec<(Option<HierPath>, VarId)>,
-        Vec<(Option<HierPath>, VarId)>,
-    ),
-                        proc_key: Option<(usize, usize)>| {
+    let mut add_flow = |from: InstId, io: &Io, proc_key: Option<(usize, usize)>| {
         let rd: Vec<Node> =
             io.0.iter()
                 .filter_map(|(h, v)| resolve_node(from, h, *v))

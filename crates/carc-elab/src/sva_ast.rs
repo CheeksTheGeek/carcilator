@@ -340,11 +340,22 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
             }
             AK::SequenceConcat => {
                 let mut syn = syn?;
-                while syn.kind() == SynK::ParenthesizedSequenceExpr {
-                    syn = syn.children().next()?;
+                // An inferred clock leaves the property spec as the node's syntax.
+                loop {
+                    syn = match syn.kind() {
+                        SynK::ParenthesizedSequenceExpr
+                        | SynK::ParenthesizedPropertyExpr
+                        | SynK::SimplePropertyExpr => syn.children().next()?,
+                        SynK::PropertySpec => syn.children().last()?,
+                        _ => break,
+                    }
                 }
                 let elems: Vec<Node<'s>> = syn.children().collect();
                 if elems.len() != kids.len() {
+                    if std::env::var_os("CARC_SVA_DBG").is_some() {
+                        eprintln!("concat shape: syn={:?} text=`{}` elems={} kids={}", syn.kind(), tok_text(syn), elems.len(), kids.len());
+                        for e in &elems { eprintln!("   elem {:?}", e.kind()); }
+                    }
                     self.fail("sequence concatenation shape");
                     return None;
                 }

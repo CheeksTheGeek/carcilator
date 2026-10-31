@@ -1063,7 +1063,7 @@ pub(crate) fn emit_planned(
         None => (Vec::new(), None),
     };
     let static_start = if plan.is_some() {
-        "    static_init(w);\n    k.static_eval = Some(static_eval);\n    k.static_dirty = true;\n    static_settle(w, k);\n"
+        "    static_init(w);\n    k.static_eval = Some(static_eval);\n    k.static_comb = Some(static_comb);\n    k.static_dirty = true;\n    static_settle(w, k);\n"
     } else {
         ""
     };

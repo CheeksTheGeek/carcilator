@@ -429,6 +429,11 @@ pub struct Kernel<W> {
     pub static_eval: Option<fn(&mut W, &mut Kernel<W>)>,
     /// Set by dynamic code when it writes something the static part reads.
     pub static_dirty: bool,
+    /// Combinational-only part of the static evaluation, run ahead of a thread that may read
+    /// what it computes (comb logic is ahead of the active region in the interpreter).
+    pub static_comb: Option<fn(&mut W, &mut Kernel<W>)>,
+    /// A store changed an input of the static part since the combinational logic last settled.
+    pub comb_dirty: bool,
     /// The last static evaluation committed clocked state (the static part's share of the NBA
     /// region): the event-driven non-blocking writes of the step are applied right after it, in
     /// the same region, before the threads it woke run.
@@ -576,6 +581,8 @@ impl<W> Kernel<W> {
             initial_edges_done: false,
             static_eval: None,
             static_dirty: false,
+            static_comb: None,
+            comb_dirty: false,
             static_nba: false,
             forced: std::collections::HashMap::new(),
             any_forced: false,
@@ -1198,6 +1205,14 @@ impl<W> Kernel<W> {
         prof::set(0);
     }
 
+    /// A store to an input of the static part: the static evaluation is due, and combinational
+    /// logic downstream of the input must settle before the next thread runs.
+    #[inline(always)]
+    pub fn dirty_in(&mut self) {
+        self.static_dirty = true;
+        self.comb_dirty = true;
+    }
+
     /// Is an active-region item (a woken thread, a comb process) queued?
     pub fn has_active(&self) -> bool {
         !self.comb.is_empty() || !self.comb_late.is_empty() || !self.active.is_empty()
@@ -1215,6 +1230,13 @@ impl<W> Kernel<W> {
             // A run queued before the thread was redirected (`Kernel::redirect`) is stale.
             Item::Run(t, g) => {
                 if self.th[t as usize].run_gen == g {
+                    // combinational logic reacts before the processes woken in the same step
+                    if self.comb_dirty
+                        && let Some(f) = self.static_comb
+                    {
+                        self.comb_dirty = false;
+                        f(w, self);
+                    }
                     self.run_thread(w, t);
                 }
             }
@@ -1265,6 +1287,7 @@ impl<W> Kernel<W> {
                 self.active.extend(q);
             } else if self.static_dirty && self.static_eval.is_some() {
                 self.static_dirty = false;
+                self.comb_dirty = false;
                 if let Some(f) = self.static_eval {
                     self.stats[4] += 1;
                     if self.stats[4] % 1_000_000 == 0 && std::env::var_os("CARC_RT_STATS").is_some()

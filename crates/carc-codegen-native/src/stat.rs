@@ -1051,7 +1051,9 @@ fn plan_with(
         }
         if def == top_def {
             fields.push_str(&tfields);
-            fields.push_str("    pub init_done: bool,\n    pub again: bool,\n    pub ph1: bool,\n");
+            fields.push_str(
+                "    pub init_done: bool,\n    pub again: bool,\n    pub ph1: bool,\n    pub pm: bool,\n",
+            );
             for v in &watch {
                 if let Some(w) = nat_top.get(v) {
                     let _ = writeln!(fields, "    pub ip{v}: {},", ty(*w));
@@ -1062,7 +1064,7 @@ fn plan_with(
                 let _ = writeln!(inits, "            tp{ti}: 0,");
             }
             inits.push_str(
-                "            init_done: false,\n            again: false,\n            ph1: false,\n",
+                "            init_done: false,\n            again: false,\n            ph1: false,\n            pm: false,\n",
             );
         }
         let _ = write!(
@@ -1606,6 +1608,7 @@ fn plan_with(
     let lim = sch.options.converge_limit;
     let mut save = String::new();
     let mut incr = String::new();
+    let mut incr_comb = String::new();
     for v in &watch {
         let _ = write!(save, " s.ip{v} = s.v{v};");
         let call = if comb_in.contains(v) {
@@ -1617,6 +1620,10 @@ fn plan_with(
             incr,
             "        if s.v{v} != s.ip{v} {{ s.ip{v} = s.v{v};{call} moved = true; }}"
         );
+        let _ = writeln!(
+            incr_comb,
+            "    if s.v{v} != s.ip{v} {{ s.ip{v} = s.v{v};{call} s.pm = true; }}"
+        );
     }
     // Can the static units themselves move a trigger source (derived clocks)?
     let mut moved_by_static: BTreeSet<String> = clocked_w.clone();
@@ -1627,7 +1634,7 @@ fn plan_with(
     for cur in &trig_cur {
         retrig |= moved_by_static.iter().any(|k| mentions(cur, k));
     }
-    let pre = "    let first = !s.init_done;\n    let mut moved = first || s.again;\n    s.again = false;\n    let resumed = std::mem::take(&mut s.ph1);\n    let mut xie = first && k.x_initial_edge;\n    // value-change triggers fire once at time zero (`always @(a) ...`, see carc-interp `fires_at_time0`)\n    let mut tz = first;\n".to_string();
+    let pre = "    let first = !s.init_done;\n    let mut moved = first || s.again || std::mem::take(&mut s.pm);\n    s.again = false;\n    let resumed = std::mem::take(&mut s.ph1);\n    let mut xie = first && k.x_initial_edge;\n    // value-change triggers fire once at time zero (`always @(a) ...`, see carc-interp `fires_at_time0`)\n    let mut tz = first;\n".to_string();
     let entry = format!(
         "    if first {{{save}\n        eval_ico(s, k);\n        eval_comb(s, k);\n    }} else {{\n{incr}    }}\n"
     );
@@ -1649,6 +1656,14 @@ fn plan_with(
     } else {
         ""
     };
+    // The combinational part alone: what the inputs the event-driven code stored since the last
+    // settle change downstream, run before a thread that may read it.
+    let notify_c = notify.replace("w.sd.", "s.");
+    let _ = write!(
+        code,
+        "#[inline(never)]\npub fn static_comb(w: &mut World, k: &mut Kernel<World>) {{\n    let s = &mut w.sd;\n    if !s.init_done {{\n        return;\n    }}\n{incr_comb}{resync}{notify_c}}}\n\n"
+    );
+    functions += 1;
     let _ = write!(
         code,
         r#"pub fn static_eval(w: &mut World, k: &mut Kernel<World>) {{

@@ -1139,7 +1139,7 @@ impl<'a, 'b> Em<'a, 'b> {
                 let _ = writeln!(s, "if k.watched({c}) {{ k.notify({c}, &{cell}); }}");
             }
             if self.cx.dirty.contains(&(c as usize)) {
-                s.push_str("k.static_dirty = true;\n");
+                s.push_str("k.dirty_in();\n");
             }
         }
         s

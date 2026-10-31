@@ -432,6 +432,7 @@ pub(crate) fn build_class<'d>(
         vif_pts: std::collections::HashMap::new(),
         waits: Vec::new(),
         eos: Vec::new(),
+        seq_events: Vec::new(),
         samp: Default::default(),
         drive: None,
         in_class: true,

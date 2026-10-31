@@ -1637,6 +1637,7 @@ fn build_def<'d>(
         pkg_calls: Vec::new(),
         waits: Vec::new(),
         eos: Vec::new(),
+        seq_events: Vec::new(),
         scope_ids: std::collections::HashMap::new(),
         vif_pts: std::collections::HashMap::new(),
         samp: Default::default(),
@@ -1686,6 +1687,20 @@ fn build_def<'d>(
         def.procs.push(Process {
             kind,
             sens,
+            body: bid,
+            loc: SrcLoc::NONE,
+        });
+    }
+    // Sequence events: a process that matches the sequence at its clock and triggers the event.
+    for (ev, e) in std::mem::take(&mut cx.seq_events) {
+        let b = BodyBuilder::new(&mut types);
+        let mut lw = Lower::new(&mut cx, b);
+        let sens = lw.lower_seq_event(ev, e);
+        let body = lw.b.finish();
+        let bid = def.bodies.push(body);
+        def.procs.push(Process {
+            kind: ProcKind::Always,
+            sens: sens.map_or(Sensitivity::None, Sensitivity::Explicit),
             body: bid,
             loc: SrcLoc::NONE,
         });
@@ -1831,6 +1846,7 @@ fn build_pkg<'d>(
         vif_pts: std::collections::HashMap::new(),
         waits: Vec::new(),
         eos: Vec::new(),
+        seq_events: Vec::new(),
         samp: Default::default(),
         drive: None,
         in_class: false,

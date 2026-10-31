@@ -114,6 +114,96 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         self.b.switch_to(exit);
     }
 
+    /// The clocking event of a sequence body: its own `@(...)`, else the default clocking.
+    fn sequence_clock(
+        &mut self,
+        body: sv_lang::SemNode<'d>,
+        sp: sv_lang::SourceSpan,
+    ) -> Option<EventExpr> {
+        let mut node = body;
+        loop {
+            let a = node.as_assertion_expr()?;
+            let kids = a.children();
+            match a.kind() {
+                AK::Clocking => {
+                    let tc = kids.first()?.as_timing_control()?;
+                    return self.event_expr(tc, sp);
+                }
+                AK::DisableIff if kids.len() == 2 => node = kids[1],
+                AK::Simple => {
+                    let e = kids.first()?.as_expression()?;
+                    if e.kind() != sv_lang_kinds::ExpressionKind::AssertionInstance {
+                        break;
+                    }
+                    node = *e.children().first()?;
+                }
+                _ => break,
+            }
+        }
+        let ci = self.default_clocking()?;
+        self.clocking_event(ci)
+    }
+
+    /// The body of the process that triggers the hidden event `ev` of the sequence event `@seq`
+    /// whenever the sequence `e` has a match at its clock. Returns the clocking event.
+    pub(crate) fn lower_seq_event(
+        &mut self,
+        ev: carc_ir::VarId,
+        e: Expression<'d>,
+    ) -> Option<EventExpr> {
+        let sp = e.source_range();
+        let Some(body) = e.children().first().copied() else {
+            self.unsup(sp, "sequence event");
+            self.b.ret(None);
+            return None;
+        };
+        let Some(clock) = self.sequence_clock(body, sp) else {
+            self.unsup(sp, "sequence event without a clock");
+            self.b.ret(None);
+            return None;
+        };
+        self.clock = Some(clock.clone());
+        let n = self.cx.samp.pasts.len() + self.cx.samp.vars.len();
+        let trees = self.cx.design.syntax_trees();
+        let root = {
+            let mut p = Parser::new(self, &trees, sp);
+            let r = p.root(body);
+            if p.failed {
+                self.b.ret(None);
+                return Some(clock);
+            }
+            r
+        };
+        let Some(root) = root else {
+            self.unsup(sp, "sequence event");
+            self.b.ret(None);
+            return Some(clock);
+        };
+        let one = self.b.uint(1, 1);
+        let matched = {
+            let mut eng = Eng::new(self, sp, n);
+            // Every match of every attempt ends the sequence (IEEE 1800-2023 16.14.3).
+            eng.all_matches = true;
+            let o = eng.prop_out(&root.prop, one);
+            if o.is_some() && !eng.failed {
+                eng.flush();
+            }
+            if eng.failed {
+                None
+            } else {
+                o.map(|o| o.matched)
+            }
+        };
+        if let Some(m) = matched {
+            self.when(m, |lw| {
+                let vt = lw.b.types().void();
+                lw.b.emit(vt, carc_ir::Op::Trigger(Place::Var(ev)));
+            });
+        }
+        self.b.ret(None);
+        Some(clock)
+    }
+
     /// The `final` process of a strong property: when attempts are still open at the end of the
     /// simulation (`flag`), report the assertion as failed once (V3AssertNfa.cpp:2865-2898).
     pub(crate) fn lower_eos_final(

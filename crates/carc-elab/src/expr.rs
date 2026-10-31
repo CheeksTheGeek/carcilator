@@ -46,6 +46,9 @@ pub(crate) struct Cx<'a, 'd> {
     /// End-of-simulation liveness flags of strong properties lowered so far: the flag variable
     /// and the assertion's span. `defs` builds one `final` process for each.
     pub eos: Vec<(carc_ir::VarId, sv_lang::SourceSpan, u8)>,
+    /// Sequence events (`@seq`) lowered so far: the hidden event variable and the sequence
+    /// instance. `defs` builds one matching process for each.
+    pub seq_events: Vec<(carc_ir::VarId, Expression<'d>)>,
     /// Scope numbers of the named blocks of this definition (`Target::Scope`).
     pub scope_ids: HashMap<SymbolId, u32>,
     /// Virtual interface variables resolved to the one instance they can designate

@@ -94,3 +94,8 @@ fn named_declarations_arguments_default_clocking_and_event_iff() {
 fn long_delays_and_runs_match_the_attempt_model() {
     check("long_model.sv");
 }
+
+#[test]
+fn sequence_events_resume_waiters_once_per_matching_tick() {
+    check("seq_event_model.sv");
+}

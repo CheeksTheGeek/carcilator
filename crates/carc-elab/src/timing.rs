@@ -108,6 +108,23 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 }
                 // A virtual interface handle that can designate several instances: wait on
                 // the member of every candidate (a change of another one wakes spuriously).
+                // `@seq`: a hidden event, triggered by a process that matches the sequence.
+                if e.kind() == sv_lang_kinds::ExpressionKind::AssertionInstance {
+                    if !self.cx.samp.enabled {
+                        self.unsup(span, "sequence event here");
+                        return false;
+                    }
+                    let ety = self.b.types().event();
+                    let name = format!("__Vseqev{}", self.cx.seq_events.len());
+                    let v = self.cx.samp.alloc(name, ety, None);
+                    self.cx.seq_events.push((v, e));
+                    out.push(EventTerm {
+                        edge: Edge::Event,
+                        place: carc_ir::Place::Var(v),
+                        iff: None,
+                    });
+                    return true;
+                }
                 let multi = self.vif_multi(e);
                 if let Some(m) = &multi {
                     self.vif_dispatch = Some((m.handle, m.places.len()));

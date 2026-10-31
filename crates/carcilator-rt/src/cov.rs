@@ -200,6 +200,13 @@ struct Cp {
     prev: Option<i128>,
     /// Normal, live bins (the cross dimension), as bin indices.
     normal: Vec<usize>,
+    /// Disjoint value ranges of the plain bins, sorted, with their bins: sampling is a binary
+    /// search (`None`: the ranges overlap, every bin is scanned).
+    fast: Option<Vec<(i128, i128, usize)>>,
+    /// Bins the index does not hold (wildcard, transition, default).
+    slow: Vec<usize>,
+    /// Default bins.
+    deflts: Vec<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -303,34 +310,33 @@ fn key(v: u128, width: u32, signed: bool) -> i128 {
     }
 }
 
-/// Do `ranges` (sorted or not) leave a value outside `excl`?
+/// Sort and merge overlapping or adjacent ranges.
+fn merge_ranges(mut v: Vec<(i128, i128)>) -> Vec<(i128, i128)> {
+    v.sort_unstable();
+    let mut out: Vec<(i128, i128)> = Vec::with_capacity(v.len());
+    for (l, h) in v {
+        match out.last_mut() {
+            Some(last) if l <= last.1.saturating_add(1) => last.1 = last.1.max(h),
+            _ => out.push((l, h)),
+        }
+    }
+    out
+}
+
+/// Do `ranges` hold a value outside `excl` (sorted and merged by [`merge_ranges`])?
 fn has_value_outside(ranges: &[(i128, i128)], excl: &[(i128, i128)]) -> bool {
-    let mut ex: Vec<(i128, i128)> = excl.to_vec();
-    ex.sort_unstable();
     for &(lo, hi) in ranges {
         if lo > hi {
             continue;
         }
-        let mut cur = lo;
-        let mut done = false;
-        for &(el, eh) in &ex {
-            if eh < cur {
-                continue;
+        let i = excl.partition_point(|&(_, eh)| eh < lo);
+        match excl.get(i) {
+            Some(&(el, eh)) if el <= lo => {
+                if eh < hi {
+                    return true;
+                }
             }
-            if el > hi {
-                break;
-            }
-            if el > cur {
-                return true;
-            }
-            if eh >= hi {
-                done = true;
-                break;
-            }
-            cur = eh + 1;
-        }
-        if !done {
-            return true;
+            _ => return true,
         }
     }
     false
@@ -361,6 +367,44 @@ impl Cp {
         bin.pats
             .iter()
             .any(|&(val, m)| (raw & mask & m) == (val & m))
+    }
+
+    fn build_index(&mut self) {
+        let mut ix: Vec<(i128, i128, usize)> = Vec::new();
+        self.slow.clear();
+        self.deflts.clear();
+        for (bi, b) in self.bins.iter().enumerate() {
+            if b.deflt {
+                self.deflts.push(bi);
+            } else if !b.pats.is_empty() || !b.seqs.is_empty() {
+                self.slow.push(bi);
+            } else {
+                ix.extend(b.ranges.iter().map(|&(l, h)| (l, h, bi)));
+            }
+        }
+        ix.sort_unstable();
+        let disjoint = ix.windows(2).all(|w| w[0].1 < w[1].0);
+        self.fast = disjoint.then_some(ix);
+    }
+
+    /// The bins a value can hit (ascending), the default bins aside.
+    fn candidates(&self, kv: i128) -> Vec<usize> {
+        let Some(ix) = &self.fast else {
+            return (0..self.bins.len())
+                .filter(|i| !self.deflts.contains(i))
+                .collect();
+        };
+        let mut c: Vec<usize> = self.slow.clone();
+        let i = ix.partition_point(|&(_, h, _)| h < kv);
+        if let Some(&(l, h, bi)) = ix.get(i)
+            && l <= kv
+            && kv <= h
+        {
+            c.push(bi);
+        }
+        c.sort_unstable();
+        c.dedup();
+        c
     }
 
     fn all_excl_ranges(&self) -> Vec<(i128, i128)> {
@@ -546,12 +590,13 @@ impl Inst {
             let abm = opt(&cp.opts, OPT_AUTO_BIN_MAX, u128::from(abm_g)) as u64;
             cp.opts.entry(OPT_AT_LEAST).or_insert(at_g);
             cp.expand(abm);
-            let excl = cp.all_excl_ranges();
+            let excl = merge_ranges(cp.all_excl_ranges());
             for b in &mut cp.bins {
                 if b.kind == Kind::Normal && !b.deflt && b.seqs.is_empty() && b.pats.is_empty() {
                     b.live = has_value_outside(&b.ranges, &excl);
                 }
             }
+            cp.build_index();
             cp.normal = cp
                 .bins
                 .iter()
@@ -671,21 +716,19 @@ impl Inst {
             let mut excluded = false;
             let mut matched = false;
             let mut msgs = Vec::new();
+            let cand = cp.candidates(kv);
             // Ignore and illegal bins first.
-            for b in cp.bins.iter() {
-                if b.kind != Kind::Normal && b.seqs.is_empty() && cp.matches(b, kv, v) && !b.deflt {
+            for &bi in &cand {
+                let b = &cp.bins[bi];
+                if b.kind != Kind::Normal && b.seqs.is_empty() && cp.matches(b, kv, v) {
                     excluded = true;
                 }
             }
-            let nb = cp.bins.len();
-            for bi in 0..nb {
-                let (kind, deflt, is_trans) = {
+            for &bi in &cand {
+                let (kind, is_trans) = {
                     let b = &cp.bins[bi];
-                    (b.kind, b.deflt, !b.seqs.is_empty())
+                    (b.kind, !b.seqs.is_empty())
                 };
-                if deflt {
-                    continue;
-                }
                 let hit = if is_trans {
                     let b = &mut cp.bins[bi];
                     trans_step(b, kv, prev, cp.signed, cp.width)
@@ -716,10 +759,8 @@ impl Inst {
                     }
                 }
             }
-            for bi in 0..nb {
-                if !cp.bins[bi].deflt {
-                    continue;
-                }
+            for di in 0..cp.deflts.len() {
+                let bi = cp.deflts[di];
                 if cp.bins[bi].kind == Kind::Normal && matched {
                     continue;
                 }

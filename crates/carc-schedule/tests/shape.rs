@@ -195,6 +195,23 @@ fn derived_clock_reading_comb_is_static() {
 }
 
 #[test]
+fn level_sensitive_nba_process_is_clocked_on_value_changes() {
+    let mut s = Spec::new();
+    let a = s.var("a");
+    let q = s.var("q");
+    let p = s.proc_(P::Always(
+        vec![(Edge::Change, a)],
+        vec![St::Nba(q, inc(v(a)))],
+    ));
+    let sh = Sh::new(&s);
+    assert!(
+        matches!(sh.place(p), Placement::Clocked(_)),
+        "{:?}",
+        sh.reasons(p)
+    );
+}
+
+#[test]
 fn comb_loop_becomes_settle_loop() {
     let mut s = Spec::new();
     let a = s.var("a");
@@ -444,7 +461,8 @@ fn side_effects_are_dynamic_in_comb_and_ordered_in_clocked() {
     assert_eq!(sh.place(c), Placement::Dynamic);
     assert!(sh.reasons(c).contains(&DynReason::SideEffectsInComb));
 
-    // a lone printing ff is static, two are both dynamic
+    // printing ffs are static, several of them too (the group runs them in process order, the
+    // order the interpreter subscribes them in; `equiv.rs` several_printing_ffs)
     let mut s = Spec::new();
     let clk = s.bit("clk");
     let n = s.var("n");
@@ -461,8 +479,7 @@ fn side_effects_are_dynamic_in_comb_and_ordered_in_clocked() {
     ));
     let sh = Sh::new(&s);
     for p in [f1, f2] {
-        assert_eq!(sh.place(p), Placement::Dynamic);
-        assert!(sh.reasons(p).contains(&DynReason::OrderedEffects));
+        assert!(matches!(sh.place(p), Placement::Clocked(_)));
     }
 }
 

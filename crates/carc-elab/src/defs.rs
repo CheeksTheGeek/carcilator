@@ -1219,7 +1219,7 @@ pub(crate) fn elaborate(design: &sv_lang::Design, opts: ElabOptions) -> (Design,
         nets4: false,
     };
     let (d, msgs, tristate) = elaborate_in(design, opts, mode);
-    if tristate && !mode.four_state {
+    if tristate && !mode.four_state && std::env::var_os("CARC_NO_NETS4").is_none() {
         // Z must survive net resolution: elaborate again with four-state nets.
         let m = Mode {
             nets4: true,

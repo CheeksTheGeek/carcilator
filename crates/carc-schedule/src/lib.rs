@@ -129,9 +129,12 @@
 //!   something an event-driven reactive dynamic unit writes is dynamic (`ReadsDynamic`): a
 //!   static unit runs when the active region has drained, the event-driven order is subscription
 //!   order. Writes by stimulus-like code are exempt (precondition 1).
-//! * **Ordered effects**: a side-effecting clocked unit is static only if it is the only
-//!   side-effecting unit in the design (apart from non-suspending `initial`/`final` and units on
-//!   the opposite edge of the same clock bits).
+//! * **Effects**: several side-effecting clocked units are static (until the v3-perf lane this
+//!   was the dynamic reason `OrderedEffects`): a clocked group runs its units in global unit
+//!   order, instance by instance and process by process, which is the order the interpreter
+//!   subscribes them in and keeps (a waiter list is re-entered in the order it ran). The
+//!   randomized differentials (30000 flat, 6000 hierarchical cases) and `equiv.rs`
+//!   `several_printing_ffs` check it.
 //!
 //! # Known residual unsoundness
 //!

@@ -148,17 +148,6 @@ pub(crate) fn schedule_design(d: &Design, a: &Analysis, o: &SchedOptions) -> Sch
     sb.run(pkg_inits)
 }
 
-/// Side effects whose order against other side effects is not fixed by the schedule. Initial,
-/// final and timed code is excluded: the equivalence rule requires it to print at instants that
-/// no static unit prints at (precondition 1).
-fn effectful(u: &Unit) -> bool {
-    u.flags.side_effects
-        && !matches!(
-            u.class,
-            UnitClass::Initial | UnitClass::Final | UnitClass::Timed
-        )
-}
-
 /// Two clocked bodies that wait on the opposite edges of the same bits: they never run in the same
 /// time step, so neither the order of their side effects nor a blocking write one makes and the
 /// other reads is observable (Verilator orders `act`-region triggers by edge, never both at once).
@@ -416,7 +405,6 @@ impl<'a> Sched<'a> {
         let (d, g, o) = (self.d, self.g, self.o);
         let units = &g.units;
         let n = units.len();
-        let only_effect = units.iter().filter(|u| effectful(u)).count() <= 1;
         self.why = vec![Vec::new(); n];
         let comb_topo: HashSet<UnitId> = g.comb.topo.iter().copied().collect();
         let mut events: Vec<Option<&EventExpr>> = vec![None; n];
@@ -439,15 +427,6 @@ impl<'a> Sched<'a> {
             }
             if u.class.is_comb_like() && !comb_topo.contains(&uid) {
                 self.add(i, DynReason::Incomplete);
-            }
-            if u.class == UnitClass::Clocked
-                && u.flags.side_effects
-                && !only_effect
-                && units
-                    .iter_enumerated()
-                    .any(|(j, v)| j != uid && effectful(v) && !opposite_edges(u, v))
-            {
-                self.add(i, DynReason::OrderedEffects);
             }
         }
 
@@ -553,7 +532,9 @@ impl<'a> Sched<'a> {
                     .as_ref()
                     .unwrap_or(&u.reads)
                     .subtract(&u.writes);
-                if rd.iter().any(|a| comb_written[a.slot.index()]) {
+                if self.o.strictness == Strictness::Exact
+                    && rd.iter().any(|a| comb_written[a.slot.index()])
+                {
                     if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
                         let w: Vec<String> =
                             u.writes.iter().map(|a| self.cell_name(a.slot)).collect();
@@ -608,7 +589,7 @@ impl<'a> Sched<'a> {
                     c.units.len()
                 );
             }
-            if glitchy && !self.false_loop(&c.units) {
+            if glitchy && self.o.strictness == Strictness::Exact && !self.false_loop(&c.units) {
                 for u in &c.units {
                     self.add(u.index(), DynReason::LatchGlitch);
                 }
@@ -627,6 +608,7 @@ impl<'a> Sched<'a> {
             }
         }
         let mut queue: Vec<usize> = (0..n).filter(|i| !self.why[*i].is_empty()).collect();
+        let mut parent: Vec<usize> = (0..n).collect();
         while let Some(i) = queue.pop() {
             if let Some(ci) = cycle_of[i] {
                 for m in &g.comb.cycles[ci].units {
@@ -652,6 +634,7 @@ impl<'a> Sched<'a> {
                             && overlaps(a, ra)
                         {
                             self.add(*r, DynReason::ReadsDynamic);
+                            parent[*r] = i;
                             queue.push(*r);
                         }
                     }
@@ -669,9 +652,41 @@ impl<'a> Sched<'a> {
                         && self.why[w].is_empty()
                     {
                         self.add(w, DynReason::FeedsDynamic);
+                        parent[w] = i;
                         queue.push(w);
                     }
                 }
+            }
+        }
+
+        if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+            // which seed (a unit dynamic for an intrinsic reason) drags in how many units
+            let root = |mut i: usize| {
+                while parent[i] != i {
+                    i = parent[i];
+                }
+                i
+            };
+            let mut count: HashMap<usize, usize> = HashMap::new();
+            for i in 0..n {
+                if parent[i] != i {
+                    *count.entry(root(i)).or_default() += 1;
+                }
+            }
+            let mut top: Vec<(usize, usize)> = count.into_iter().collect();
+            top.sort_by_key(|x| std::cmp::Reverse(x.1));
+            for (r, c) in top.into_iter().take(12) {
+                let w: Vec<String> = units[UnitId::new(r)]
+                    .writes
+                    .iter()
+                    .take(3)
+                    .map(|a| self.cell_name(a.slot))
+                    .collect();
+                eprintln!(
+                    "SCHED-SEED unit {r} drags {c}: {:?} {:?} writes {w:?}",
+                    self.why[r],
+                    units[UnitId::new(r)].class
+                );
             }
         }
 

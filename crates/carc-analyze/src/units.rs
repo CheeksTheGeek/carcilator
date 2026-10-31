@@ -231,6 +231,19 @@ pub fn analyze_proc(env: Env<'_>, sums: &Summaries, p: &Process, id: ProcId) -> 
             },
         },
     };
+    // `always @(a or b) q <= f(a, b);` -- a level-sensitive process that only writes non-blocking
+    // is not combinational logic: its writes land in the NBA region, one delta after the
+    // change. It is a clocked process triggered by value changes (it still fires once at time
+    // zero, as the interpreter does for `always @(change)`).
+    let class = if class == UnitClass::Level
+        && !fp.writes_n.is_empty()
+        && fp.writes_b.is_empty()
+        && fp.forced.is_empty()
+    {
+        UnitClass::Clocked
+    } else {
+        class
+    };
     let must = if class.is_comb_like() && p.kind != ProcKind::ContAssign {
         must_writes(env, Ctx::Def, body)
     } else {

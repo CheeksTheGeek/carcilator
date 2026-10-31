@@ -1207,13 +1207,13 @@ pub(crate) fn plan(
             Edge::Change => {
                 let _ = writeln!(
                     sample,
-                    "        let t{ti}; {{ let c = {cur}; t{ti} = s.tp{ti} != c || xie; s.tp{ti} = c; }}"
+                    "        let t{ti}; {{ let c = {cur}; t{ti} = s.tp{ti} != c || xie || tz; s.tp{ti} = c; }}"
                 );
             }
             Edge::Event => return unsup("named event trigger"),
         }
     }
-    sample.push_str("        xie = false;\n");
+    sample.push_str("        xie = false;\n        tz = false;\n");
     let mut gflags = String::new();
     let mut any_sys = false;
     let mut any = Vec::new();
@@ -1421,7 +1421,7 @@ pub(crate) fn plan(
     for cur in &trig_cur {
         retrig |= moved_by_static.iter().any(|k| mentions(cur, k));
     }
-    let pre = "    let first = !s.init_done;\n    let mut moved = first;\n    let mut xie = first && k.x_initial_edge;\n".to_string();
+    let pre = "    let first = !s.init_done;\n    let mut moved = first;\n    let mut xie = first && k.x_initial_edge;\n    // value-change triggers fire once at time zero (`always @(a) ...`, see carc-interp `fires_at_time0`)\n    let mut tz = first;\n".to_string();
     let entry = format!(
         "    if first {{{save}\n        eval_ico(s, k);\n        eval_comb(s, k);\n    }} else {{\n{incr}    }}\n"
     );

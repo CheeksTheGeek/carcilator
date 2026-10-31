@@ -177,6 +177,12 @@ pub(crate) struct Eng<'x, 'a, 'b, 'd, 't> {
     entry_age_next: Option<u32>,
     /// The age of every thread at the exit of the fragment `build` just returned, if fixed.
     exit_age: Option<u32>,
+    /// Strong obligations still open after this tick: `(pending, also_for_cover)`. Their OR is
+    /// reported when the simulation ends.
+    pub eos: Vec<(ValueId, bool)>,
+    /// Ages `lo..=hi` of the attempts of the sequence about to be built that are pending at the
+    /// end of the simulation (a bounded `s_always`); consumed by `prop_out`.
+    pub eos_ages: Option<(u32, u32)>,
 }
 
 impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
@@ -195,6 +201,8 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
             entry_age: None,
             entry_age_next: None,
             exit_age: None,
+            eos: Vec::new(),
+            eos_ages: None,
         }
     }
 
@@ -250,6 +258,10 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
     }
 
     /// The `w`-wide vector with bits `lo..=hi` set (`hi == None`: to the top).
+    pub(crate) fn age_mask_pub(&mut self, w: u32, lo: u32, hi: Bound) -> ValueId {
+        self.age_mask(w, lo, hi)
+    }
+
     fn age_mask(&mut self, w: u32, lo: u32, hi: Bound) -> ValueId {
         let ones = {
             let z = self.zero(w);

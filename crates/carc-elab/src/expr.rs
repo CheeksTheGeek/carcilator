@@ -43,6 +43,9 @@ pub(crate) struct Cx<'a, 'd> {
     /// condition `k` as `BodyId(WAIT_BODY_BASE + k)`; `defs::finish_waits` builds these bodies
     /// once the enclosing body has released the type table, and patches the ids.
     pub waits: Vec<Expression<'d>>,
+    /// End-of-simulation liveness flags of strong properties lowered so far: the flag variable
+    /// and the assertion's span. `defs` builds one `final` process for each.
+    pub eos: Vec<(carc_ir::VarId, sv_lang::SourceSpan, u8)>,
     /// Scope numbers of the named blocks of this definition (`Target::Scope`).
     pub scope_ids: HashMap<SymbolId, u32>,
     /// Virtual interface variables resolved to the one instance they can designate

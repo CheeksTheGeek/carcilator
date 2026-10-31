@@ -214,7 +214,24 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         sp: SourceSpan,
         sev: Severity,
         fmt: &str,
+        args: Vec<Arg>,
+    ) -> ValueId {
+        self.fire_message_stop(sp, sev, fmt, args, true)
+    }
+
+    /// The message of a failing assertion: no `$stop` under `--no-stop-fail`.
+    pub(crate) fn fire_assert_message(&mut self, sp: SourceSpan, fmt: &str) -> ValueId {
+        let stop = !self.cx.mode.no_stop_fail;
+        self.fire_message_stop(sp, Severity::Error, fmt, Vec::new(), stop)
+    }
+
+    fn fire_message_stop(
+        &mut self,
+        sp: SourceSpan,
+        sev: Severity,
+        fmt: &str,
         mut args: Vec<Arg>,
+        stop: bool,
     ) -> ValueId {
         let (file, line) = self.cx.base_line(sp);
         let (prefix, failed) = match sev {
@@ -247,7 +264,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let rest = self.b.new_block();
                 self.b.switch_to(rest);
             }
-            Severity::Error => self.stop_maybe(sp),
+            Severity::Error if stop => self.stop_maybe(sp),
             _ => {}
         }
         shown

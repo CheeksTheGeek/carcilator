@@ -155,10 +155,16 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
     /// as the syntax of a node it did not elaborate from source of its own.
     fn op_syntax(&self, n: SemNode<'d>) -> Option<Node<'s>> {
         let mut s = self.syntax(n)?;
-        while s.kind() == SynK::PropertySpec {
-            s = s.children().last()?;
+        loop {
+            s = match s.kind() {
+                SynK::PropertySpec => s.children().last()?,
+                // `(s_always [1:3] p) or q`: the operator is inside the parentheses.
+                SynK::ParenthesizedPropertyExpr | SynK::SimplePropertyExpr => {
+                    s.children().next()?
+                }
+                _ => return Some(s),
+            };
         }
-        Some(s)
     }
 
     // ---- constants ----------------------------------------------------------------------

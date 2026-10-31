@@ -68,6 +68,9 @@ pub struct ElabOptions {
     pub no_timing: bool,
     /// `--no-assert`: assertion checks are removed (V3Assert `assertOn()`).
     pub no_assert: bool,
+    /// `--no-stop-fail`: a failing assertion reports but does not `$stop` (V3Assert
+    /// `newFireAssertUnchecked`).
+    pub no_stop_fail: bool,
     /// The model's instance name and a dot (`top.`) when the run gives the model a name: `%m` of
     /// a subroutine that no instance prefixes (package function, class method) starts with it.
     pub model_prefix: &'static str,
@@ -83,6 +86,7 @@ impl Default for ElabOptions {
             x_assign_ones: false,
             no_timing: false,
             no_assert: false,
+            no_stop_fail: false,
             model_prefix: "",
             coverage: false,
         }

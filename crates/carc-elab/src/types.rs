@@ -24,6 +24,8 @@ pub(crate) struct Mode {
     pub no_timing: bool,
     /// `--no-assert`: every assertion-control query reads false.
     pub no_assert: bool,
+    /// `--no-stop-fail`: assertion failures do not `$stop`.
+    pub no_stop_fail: bool,
     /// `%m` prefix of subroutines no instance names (see `ElabOptions::model_prefix`).
     pub model_prefix: &'static str,
     /// `--coverage`: covergroups write the coverage database at the end of the run.

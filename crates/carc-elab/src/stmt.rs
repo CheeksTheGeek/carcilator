@@ -596,12 +596,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 me.when(g, |me| match fail {
                     Some(f) => me.stmt(f),
                     None => {
-                        me.fire_message(
-                            sp,
-                            carc_ir::Severity::Error,
-                            "'assert' failed.",
-                            Vec::new(),
-                        );
+                        me.fire_assert_message(sp, "'assert' failed.");
                     }
                 });
             }

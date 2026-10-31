@@ -114,15 +114,41 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         self.b.switch_to(exit);
     }
 
+    /// The `final` process of a strong property: when attempts are still open at the end of the
+    /// simulation (`flag`), report the assertion as failed once (V3AssertNfa.cpp:2865-2898).
+    pub(crate) fn lower_eos_final(
+        &mut self,
+        flag: carc_ir::VarId,
+        sp: sv_lang::SourceSpan,
+        dir: u8,
+    ) {
+        use crate::assertctl::CONCURRENT;
+        use carc_ir::AssertQuery;
+        let bt: TypeId = self.b.types().bits(1, false, false);
+        let pending = self.b.read(Place::Var(flag), bt);
+        let on = self.assert_ctl_get(AssertQuery::On, CONCURRENT, dir);
+        let both = self.b.bin(BinOp::LogAnd, on, pending);
+        self.when(both, |lw| {
+            lw.fire_assert_message(sp, "");
+        });
+        self.b.ret(None);
+    }
+
     /// Lower one concurrent assertion at a clock tick (the enclosing process is `always @(clock)`).
     pub(crate) fn concurrent_assert(&mut self, s: Statement<'d>) {
-        use carc_ir::Severity;
         let sp = s.source_range();
         let kind = s.assertion_kind();
         if kind == Some(sv_lang::AssertionKind::Restrict) {
             // `restrict property` constrains formal tools only.
             return;
         }
+        let dir = match kind {
+            Some(sv_lang::AssertionKind::Assume) => crate::assertctl::ASSUME,
+            Some(sv_lang::AssertionKind::CoverProperty | sv_lang::AssertionKind::CoverSequence) => {
+                2
+            }
+            _ => crate::assertctl::ASSERT,
+        };
         let is_cover = matches!(
             kind,
             Some(sv_lang::AssertionKind::CoverProperty | sv_lang::AssertionKind::CoverSequence)
@@ -171,11 +197,11 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         // Assertion control (V3AssertNfa): `$assertkill` drops every live attempt at the next
         // tick (the kill counter moved since this assertion last acknowledged it), new attempts
         // start only while the assertion is on, and the actions run only while it is on.
-        use crate::assertctl::{ASSERT, CONCURRENT};
+        use crate::assertctl::CONCURRENT;
         use carc_ir::AssertQuery;
         let u32t: TypeId = self.b.types().bits(32, false, false);
         let kill_ack = self.cx.samp.alloc(format!("__Vassert{n}_kill"), u32t, None);
-        let kill_now = self.assert_ctl_get(AssertQuery::Kill, CONCURRENT, ASSERT);
+        let kill_now = self.assert_ctl_get(AssertQuery::Kill, CONCURRENT, dir);
         let kill_seen = self.b.read(Place::Var(kill_ack), u32t);
         let killed = self.b.bin(BinOp::Ne, kill_now, kill_seen);
         self.b
@@ -194,7 +220,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             Some(d) => self.b.bin(BinOp::LogOr, d, killed),
             None => killed,
         });
-        let start_on = self.assert_ctl_get(AssertQuery::On, CONCURRENT, ASSERT);
+        let start_on = self.assert_ctl_get(AssertQuery::On, CONCURRENT, dir);
 
         let (off, on, join) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
         match dis {
@@ -207,6 +233,19 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             let mut eng = Eng::new(self, sp, n);
             eng.all_matches = kind == Some(sv_lang::AssertionKind::CoverSequence);
             let o = eng.prop_out(&root.prop, start_on);
+            // Strong obligations still open are reported by a `final` process.
+            let terms: Vec<ValueId> = eng
+                .eos
+                .iter()
+                .filter(|(_, cover)| *cover || !is_cover)
+                .map(|(v, _)| *v)
+                .collect();
+            if o.is_some() && !eng.failed && !terms.is_empty() {
+                let any = eng.or_all(&terms, 1);
+                let (flag, _) = eng.state_var("eos", 1);
+                eng.writes.push((flag, any));
+                eng.lw.cx.eos.push((flag, sp, dir));
+            }
             if o.is_some() && !eng.failed {
                 eng.flush();
             }
@@ -245,12 +284,12 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let _ = bt;
         let (rj, ok, done) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
         let act = self.b.new_block();
-        let on_now = self.assert_ctl_get(AssertQuery::On, CONCURRENT, ASSERT);
+        let on_now = self.assert_ctl_get(AssertQuery::On, CONCURRENT, dir);
         self.b.branch(on_now, act, done);
         self.b.switch_to(act);
-        let pass_on = self.assert_ctl_get(AssertQuery::PassOnNonvacuous, CONCURRENT, ASSERT);
-        let vac_on = self.assert_ctl_get(AssertQuery::PassOnVacuous, CONCURRENT, ASSERT);
-        let fail_on = self.assert_ctl_get(AssertQuery::FailOn, CONCURRENT, ASSERT);
+        let pass_on = self.assert_ctl_get(AssertQuery::PassOnNonvacuous, CONCURRENT, dir);
+        let vac_on = self.assert_ctl_get(AssertQuery::PassOnVacuous, CONCURRENT, dir);
+        let fail_on = self.assert_ctl_get(AssertQuery::FailOn, CONCURRENT, dir);
         let matched_ok = self.b.bin(BinOp::LogAnd, matched, pass_on);
         let matched = matched_ok;
         if is_cover {
@@ -287,7 +326,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let fail_action = |lw: &mut Self| match (pass, fail) {
             (_, Some(f)) => lw.stmt(f),
             (None, None) => {
-                lw.fire_message(sp, Severity::Error, "'assert' failed.", Vec::new());
+                lw.fire_assert_message(sp, "'assert' failed.");
             }
             _ => {}
         };

@@ -71,6 +71,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
     pub(crate) fn prop_out(&mut self, p: &Prop<'d>, start: ValueId) -> Option<Outcome> {
         match p {
             Prop::Seq(s) | Prop::Strength(s) => {
+                let eos_ages = self.eos_ages.take();
                 let Some(w) = width_of(latency(s)) else {
                     self.fail("sequence longer than the supported attempt window");
                     return None;
@@ -79,6 +80,15 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 let kill = !self.all_matches;
                 let o = self.matcher_top(s, w, seed, kill)?;
                 let matched = self.any(o.m);
+                if let Some((lo, hi)) = eos_ages
+                    && w > 1
+                {
+                    // Attempts inside the window that have not finished.
+                    let mk = self.age_mask_pub(w, lo, Some(hi));
+                    let open = self.lw.b.bin(BinOp::And, o.cont, mk);
+                    let pending = self.any(open);
+                    self.eos.push((pending, true));
+                }
                 let mut fail_vec = None;
                 let bads = if w == 1 && latency(s).is_none() {
                     Vec::new()
@@ -393,6 +403,9 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 let keep = self.lw.b.bin(BinOp::LogAnd, nf, np);
                 let nxt = self.lw.b.bin(BinOp::LogAnd, live, keep);
                 self.writes.push((av, nxt));
+                if matches!(kind, UntilKind::SUntil | UntilKind::SUntilWith) {
+                    self.eos.push((nxt, false));
+                }
                 Some(Outcome {
                     matched: pass,
                     bads: vec![fail],
@@ -406,6 +419,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 let c = self.lw.sampled_bit(*cond);
                 let first = self.state.len();
                 let wfirst = self.writes.len();
+                let efirst = self.eos.len();
                 let mut inner = self.prop_out(p, start)?;
                 // Attempts in flight (or starting now) are cancelled by the abort condition.
                 let live_terms: Vec<ValueId> = self.state[first..]
@@ -431,6 +445,10 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     };
                     let g = self.lw.b.bin(BinOp::And, val, m);
                     self.writes[k] = (v, g);
+                }
+                for k in efirst..self.eos.len() {
+                    let (v, cover) = self.eos[k];
+                    self.eos[k] = (self.lw.b.bin(BinOp::LogAnd, v, nc), cover);
                 }
                 let cl = self.lw.b.bin(BinOp::LogAnd, c, live);
                 inner.bads = inner
@@ -540,6 +558,14 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                             min: n - min + 1,
                             max: Some(n - min + 1),
                         };
+                        // V3AssertNfa marks the registered states of a strong window: the delay
+                        // is one such state when it is a single tick, a plain ring otherwise.
+                        if op == 4 && n >= min {
+                            let first = if min == 1 { 0 } else { min };
+                            if first < n {
+                                self.eos_ages = Some((first, n - 1));
+                            }
+                        }
                         let s = if min == 0 {
                             rep
                         } else {

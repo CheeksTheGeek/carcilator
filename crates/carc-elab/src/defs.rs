@@ -1219,6 +1219,7 @@ pub(crate) fn elaborate(design: &sv_lang::Design, opts: ElabOptions) -> (Design,
         x_ones: opts.x_assign_ones,
         no_timing: opts.no_timing,
         no_assert: opts.no_assert,
+        no_stop_fail: opts.no_stop_fail,
         model_prefix: opts.model_prefix,
         coverage: opts.coverage,
         nets4: false,
@@ -1635,6 +1636,7 @@ fn build_def<'d>(
         saw_z: false,
         pkg_calls: Vec::new(),
         waits: Vec::new(),
+        eos: Vec::new(),
         scope_ids: std::collections::HashMap::new(),
         vif_pts: std::collections::HashMap::new(),
         samp: Default::default(),
@@ -1684,6 +1686,20 @@ fn build_def<'d>(
         def.procs.push(Process {
             kind,
             sens,
+            body: bid,
+            loc: SrcLoc::NONE,
+        });
+    }
+    // Strong properties report the attempts still open at the end of the simulation.
+    for (v, sp, dir) in std::mem::take(&mut cx.eos) {
+        let b = BodyBuilder::new(&mut types);
+        let mut lw = Lower::new(&mut cx, b);
+        lw.lower_eos_final(v, sp, dir);
+        let body = lw.b.finish();
+        let bid = def.bodies.push(body);
+        def.procs.push(Process {
+            kind: ProcKind::Final,
+            sens: Sensitivity::None,
             body: bid,
             loc: SrcLoc::NONE,
         });
@@ -1814,6 +1830,7 @@ fn build_pkg<'d>(
         scope_ids: std::collections::HashMap::new(),
         vif_pts: std::collections::HashMap::new(),
         waits: Vec::new(),
+        eos: Vec::new(),
         samp: Default::default(),
         drive: None,
         in_class: false,

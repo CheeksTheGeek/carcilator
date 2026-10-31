@@ -27,6 +27,7 @@ pub(crate) fn elaborate(
         x_assign_ones: opts.x_assign == "1",
         no_timing: opts.timing == Some(false),
         no_assert: opts.flag_set("assert") == Some(false),
+        no_stop_fail: opts.flag_set("stop-fail") == Some(false),
         coverage: opts.flag("coverage"),
         // The regression driver's main names the model (`top`): `%m` starts with it.
         model_prefix: match crate::dpi_lib::classify(opts) {

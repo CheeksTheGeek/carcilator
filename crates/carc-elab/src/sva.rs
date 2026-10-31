@@ -132,6 +132,8 @@ struct Graph<'q, 'd> {
     vlinks: Vec<(u32, u32, ValueId)>,
     /// Tick edges gated by a constant age mask.
     vticks: Vec<(u32, u32, ValueId)>,
+    /// Nodes where an attempt enters a variable-length element (a delay or repetition range).
+    entries: Vec<u32>,
     /// Frozen at `n` = 0 until used.
     _p: std::marker::PhantomData<&'d ()>,
 }
@@ -183,6 +185,8 @@ pub(crate) struct Eng<'x, 'a, 'b, 'd, 't> {
     /// Ages `lo..=hi` of the attempts of the sequence about to be built that are pending at the
     /// end of the simulation (a bounded `s_always`); consumed by `prop_out`.
     pub eos_ages: Option<(u32, u32)>,
+    /// Age vectors of the attempts that entered a delay or repetition range at this tick.
+    pub range_entries: Vec<ValueId>,
 }
 
 impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
@@ -203,6 +207,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
             exit_age: None,
             eos: Vec::new(),
             eos_ages: None,
+            range_entries: Vec::new(),
         }
     }
 
@@ -344,6 +349,9 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
         to: u32,
         age: Option<u32>,
     ) {
+        if max != Some(min) {
+            g.entries.push(from);
+        }
         if let Some(hi) = max.filter(|&h| h >= 2 && h >= min) {
             if min == 0 {
                 g.link(from, to, None);
@@ -561,6 +569,9 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                         // a thread there is the number of ticks it has been looping.
                         let b = self.lw.sampled_bit(*e);
                         let (en, c, d, exit) = (g.node(), g.node(), g.node(), g.node());
+                        if *max != Some(*min) {
+                            g.entries.push(en);
+                        }
                         g.link(en, c, Some(b));
                         g.link(d, c, Some(b));
                         let w = self.cur_w;
@@ -585,6 +596,9 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                         && max.unwrap_or(lo) >= 3
                     {
                         let (en, ex) = (g.node(), g.node());
+                        if *max != Some(*min) {
+                            g.entries.push(en);
+                        }
                         g.boxes.push((
                             en,
                             ex,
@@ -607,6 +621,9 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                         let c = self.build(g, inner)?;
                         if first.is_none() {
                             first = Some(c.entry);
+                            if *max != Some(*min) {
+                                g.entries.push(c.entry);
+                            }
                         }
                         if let Some(p) = prev {
                             g.tick(p.exit, c.entry, None);
@@ -637,6 +654,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     let lo = (*min).max(1);
                     if hi > 16 {
                         let (en, ex) = (g.node(), g.node());
+                        g.entries.push(en);
                         g.boxes.push((
                             en,
                             ex,
@@ -663,6 +681,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                         let x = g.node();
                         if entry.is_none() {
                             entry = Some(w);
+                            g.entries.push(w);
                         }
                         if let Some(p) = prev_x {
                             g.tick(p, w, None);
@@ -912,6 +931,11 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 box_out[bi] = Some(out.m);
                 extra_alive.push(out.alive);
                 extra_cont.push(out.cont);
+            }
+        }
+        for &e in &g.entries {
+            if let Some(a) = act[e as usize] {
+                self.range_entries.push(a);
             }
         }
         let accept = act[f.exit as usize];

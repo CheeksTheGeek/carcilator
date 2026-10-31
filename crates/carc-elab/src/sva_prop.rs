@@ -78,7 +78,9 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 };
                 let seed = self.lift(start, w);
                 let kill = !self.all_matches;
+                self.range_entries.clear();
                 let o = self.matcher_top(s, w, seed, kill)?;
+                let entries = std::mem::take(&mut self.range_entries);
                 let matched = self.any(o.m);
                 if let Some((lo, hi)) = eos_ages
                     && w > 1
@@ -96,14 +98,34 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     // Verilator rejects an attempt over a delay or repetition range only when its
                     // last endpoint has passed (V3AssertNfa keeps it in a ring until then), so an
                     // attempt stays pending until a match clears it or it reaches its last age.
+                    // An attempt that has entered a range stays pending until a match clears
+                    // it or it reaches its last age; one whose threads all died before any range
+                    // fails at once, like a sequence without ranges.
                     let (pv, pr) = self.state_var("pend", w);
-                    let now = self.lw.b.bin(BinOp::Or, pr, seed);
+                    let (ev, er) = self.state_var("ent", w);
+                    let ent_now = {
+                        let zero = self.zero(w);
+                        entries
+                            .iter()
+                            .fold(zero, |a, &b| self.lw.b.bin(BinOp::Or, a, b))
+                    };
+                    let entered = self.lw.b.bin(BinOp::Or, er, ent_now);
+                    let one32 = self.lw.b.uint(32, 1);
+                    let next_ent = self.lw.b.bin(BinOp::Shl, entered, one32);
+                    self.writes.push((ev, next_ent));
+                    let now = self.lw.b.bin(BinOp::Or, pr, ent_now);
                     let nm = self.lw.b.un(UnOp::Not, o.m);
                     let unmatched = self.lw.b.bin(BinOp::And, now, nm);
                     let top = self.lw.b.uint(32, u64::from(w - 1));
                     let one = self.lw.b.uint(w, 1);
                     let last = self.lw.b.bin(BinOp::Shl, one, top);
-                    let fail = self.lw.b.bin(BinOp::And, unmatched, last);
+                    let pend_fail = self.lw.b.bin(BinOp::And, unmatched, last);
+                    let nc = self.lw.b.un(UnOp::Not, o.cont);
+                    let ne = self.lw.b.un(UnOp::Not, entered);
+                    let dead = self.lw.b.bin(BinOp::And, o.alive, nm);
+                    let dead = self.lw.b.bin(BinOp::And, dead, nc);
+                    let early = self.lw.b.bin(BinOp::And, dead, ne);
+                    let fail = self.lw.b.bin(BinOp::Or, pend_fail, early);
                     let one32 = self.lw.b.uint(32, 1);
                     let nxt = self.lw.b.bin(BinOp::Shl, unmatched, one32);
                     self.writes.push((pv, nxt));

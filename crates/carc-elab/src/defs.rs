@@ -2119,6 +2119,14 @@ fn lower_proc<'d>(
     // A labelled `L: assert property` arrives as a named sequential block around the assertion.
     let mut asrt = st;
     loop {
+        // slang wraps a statement it could not fully bind (an action block with an immediate
+        // assertion, say) as `Invalid`; the real statement is its child.
+        if asrt.kind() == sv_lang_kinds::StatementKind::Invalid
+            && let Some(c) = asrt.invalid_child()
+        {
+            asrt = c;
+            continue;
+        }
         let wrapper = match asrt.kind() {
             sv_lang_kinds::StatementKind::Block => {
                 asrt.block_kind() == Some(sv_lang::StatementBlockKind::Sequential)
@@ -2135,6 +2143,14 @@ fn lower_proc<'d>(
     if asrt.kind() == sv_lang_kinds::StatementKind::ConcurrentAssertion
         && let Some(ev) = lw.assertion_clock(asrt)
     {
+        lw.clock = Some(ev.clone());
+        sens = Sensitivity::Explicit(ev);
+    } else if asrt.kind() == sv_lang_kinds::StatementKind::ConcurrentAssertion
+        && lw.clock.is_none()
+        && let Some(ci) = lw.default_clocking()
+        && let Some(ev) = lw.clocking_event(ci)
+    {
+        // IEEE 1800-2023 16.14.6: the default clocking is the inferred clock.
         lw.clock = Some(ev.clone());
         sens = Sensitivity::Explicit(ev);
     }

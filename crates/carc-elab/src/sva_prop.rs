@@ -7,7 +7,7 @@
 //! and `vacuous` is "an implication's single-cycle antecedent did not match".
 
 use crate::sva::{latency, Eng, MAX_LATENCY};
-use crate::sva_ast::{Bound, Prop};
+use crate::sva_ast::{Bound, Prop, RepKind, Seq};
 use carc_ir::{BinOp, UnOp, ValueId};
 
 pub(crate) struct Outcome {
@@ -19,6 +19,23 @@ pub(crate) struct Outcome {
     pub vacuous: Option<ValueId>,
     /// The property is an implication (Verilator reports its failures once per tick).
     pub implication: bool,
+}
+
+/// Does the sequence contain a delay or repetition range (a variable-length element)?
+fn has_range(s: &Seq<'_>) -> bool {
+    match s {
+        Seq::Bool(_) => false,
+        Seq::Cat { lhs, min, max, rhs } => {
+            *max != Some(*min) || lhs.as_ref().is_some_and(|l| has_range(l)) || has_range(rhs)
+        }
+        Seq::Rep { s, kind, min, max } => {
+            *kind != RepKind::Consec || *max != Some(*min) || has_range(s)
+        }
+        Seq::And(a, b) | Seq::Or(a, b) | Seq::Intersect(a, b) | Seq::Within(a, b) => {
+            has_range(a) || has_range(b)
+        }
+        Seq::Throughout(_, s) | Seq::FirstMatch(s) => has_range(s),
+    }
 }
 
 /// The vector width for a sequence of this latency: `L + 1`, or 1 (merged) when unbounded.
@@ -59,6 +76,22 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 let matched = self.any(o.m);
                 let bads = if w == 1 && latency(s).is_none() {
                     Vec::new()
+                } else if w > 1 && has_range(s) {
+                    // Verilator rejects an attempt over a delay or repetition range only when its
+                    // last endpoint has passed (V3AssertNfa keeps it in a ring until then), so an
+                    // attempt stays pending until a match clears it or it reaches its last age.
+                    let (pv, pr) = self.state_var("pend", w);
+                    let now = self.lw.b.bin(BinOp::Or, pr, seed);
+                    let nm = self.lw.b.un(UnOp::Not, o.m);
+                    let unmatched = self.lw.b.bin(BinOp::And, now, nm);
+                    let top = self.lw.b.uint(32, u64::from(w - 1));
+                    let one = self.lw.b.uint(w, 1);
+                    let last = self.lw.b.bin(BinOp::Shl, one, top);
+                    let fail = self.lw.b.bin(BinOp::And, unmatched, last);
+                    let one32 = self.lw.b.uint(32, 1);
+                    let nxt = self.lw.b.bin(BinOp::Shl, unmatched, one32);
+                    self.writes.push((pv, nxt));
+                    self.age_bits(fail, w)
                 } else {
                     let nm = self.lw.b.un(UnOp::Not, o.m);
                     let nc = self.lw.b.un(UnOp::Not, o.cont);

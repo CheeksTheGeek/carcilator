@@ -109,3 +109,44 @@ fn unique_enum_case_checks_enum_patterns_not_all_values() {
     let bad = "module t;\n enum logic [1:0] { S00='b00, S01='b01, S10='b10 } st;\n int v = 0;\n initial begin\n unique case (st) 2'd0: $stop; 2'd1: v++; endcase\n end\nendmodule\n";
     assert!(has(bad, "CASEINCOMPLETE"));
 }
+
+fn cmp(expr: &str) -> Vec<String> {
+    let src = format!(
+        "module t(input logic [7:0] x, input logic signed [7:0] s, output logic o);\n initial begin\n o = {expr};\n end\nendmodule\n"
+    );
+    codes(&lint(
+        "cmp",
+        &src,
+        "-Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNDRIVEN -Wno-WIDTH",
+    ))
+}
+
+#[test]
+fn cmpconst_only_for_all_ones_at_equal_width() {
+    // V3Const.cpp:4454-4457 replaceNumLimited.
+    // A signed operand against an unsigned constant is still an unsigned compare.
+    for e in ["x > 8'hff", "x <= 8'hff", "8'hff < x", "8'hff >= x", "s > 8'hff"] {
+        assert_eq!(cmp(e), ["CMPCONST"], "{e}");
+    }
+    for e in [
+        "x < 8'hff",
+        "x >= 8'hff",
+        "x >= 334",
+        "x < 365",
+        "x != x",
+        "s > 8'hff",
+    ] {
+        assert!(!cmp(e).iter().any(|c| c == "CMPCONST"), "{e}");
+    }
+}
+
+#[test]
+fn unsigned_compare_against_zero() {
+    // V3Const.cpp:4450-4453 replaceNumSigned: only unsigned compares.
+    for e in ["x < 0", "x >= 0", "0 > x", "0 <= x"] {
+        assert_eq!(cmp(e), ["UNSIGNED"], "{e}");
+    }
+    for e in ["x > 0", "0 < x", "s < 0", "s >= 0"] {
+        assert!(cmp(e).is_empty(), "{e}");
+    }
+}

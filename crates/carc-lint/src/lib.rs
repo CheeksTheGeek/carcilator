@@ -13,8 +13,10 @@
 //! and returns the rest for the generic router.
 
 mod case;
+mod cmpconst;
 mod constraint;
 mod ctx;
+mod exprs;
 mod hidden;
 mod impure;
 mod init;
@@ -51,6 +53,7 @@ pub fn hook(
     symrsvd::run(&mut cx);
     impure::run(&mut cx);
     timing::run(&mut cx);
+    cmpconst::run(&mut cx);
     let mut rest = latch::run(&mut cx, items);
     // Re-expressed by case.rs.
     rest.retain(|d| {
@@ -61,6 +64,10 @@ pub fn hook(
             diag::CaseOverlap,
             diag::CaseDup,
             diag::CaseUnreachable,
+            diag::OutOfRangeCompare,
+            diag::LimitCompare,
+            diag::SelfCompare,
+            diag::BitwiseCompare,
         ]
         .contains(&d.code)
     });

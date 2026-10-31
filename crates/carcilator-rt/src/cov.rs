@@ -21,7 +21,7 @@ use std::fmt::Write as _;
 
 /// Operation codes of `SysFn::Cov`.
 pub mod op {
-    /// text `[type name, file]`, args `[merge_instances, type_weight]` -> handle.
+    /// text `[type name, file]`, args `[merge_instances, type_weight, write_file]` -> handle.
     pub const NEW: u16 = 1;
     /// args `[h, scope, key, value]`; `scope` is [`SCOPE_GROUP`], a coverpoint index, or
     /// `SCOPE_CROSS + cross index`; `key` is an `OPT_*`.
@@ -62,6 +62,8 @@ pub mod op {
     pub const SETNAME: u16 = 18;
     /// args `[h, scope]` -> real: the coverage of one item.
     pub const ITEM_COV: u16 = 19;
+    /// No effect: a void-typed result for a statement-level call.
+    pub const NOP: u16 = 20;
 }
 
 /// `OPT` scope of the covergroup itself.
@@ -82,6 +84,12 @@ pub const OPT_MERGE: u128 = 7;
 pub const BIN_WILDCARD: u128 = 1;
 pub const BIN_DEFAULT: u128 = 2;
 pub const BIN_TRANS: u128 = 4;
+
+/// A value of up to 128 bits from the limbs of a value plane (unknown bits read as 0).
+pub fn limbs_u128(val: &[u64], unk: &[u64]) -> u128 {
+    let l = |i: usize| val.get(i).copied().unwrap_or(0) & !unk.get(i).copied().unwrap_or(0);
+    u128::from(l(0)) | (u128::from(l(1)) << 64)
+}
 
 /// What a call returns.
 #[derive(Clone, Debug, PartialEq)]
@@ -212,6 +220,8 @@ struct Inst {
 #[derive(Default, Debug)]
 pub struct CovDb {
     insts: Vec<Inst>,
+    /// `--coverage` was given: the run writes the coverage file at the end.
+    pub write_file: bool,
 }
 
 fn opt(m: &BTreeMap<u128, u128>, k: u128, d: u128) -> u128 {
@@ -817,6 +827,7 @@ impl CovDb {
         let arg = |i: usize| a.get(i).copied().unwrap_or(0);
         match opc {
             op::NEW => {
+                self.write_file |= arg(2) != 0;
                 self.insts.push(Inst {
                     tyname: field(text, 0).to_string(),
                     file: field(text, 1).to_string(),

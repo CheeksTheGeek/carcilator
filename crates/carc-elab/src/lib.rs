@@ -32,6 +32,7 @@ mod assertctl;
 mod assertion;
 mod class;
 mod clocking;
+mod covergroup;
 mod defs;
 mod enummeth;
 mod expr;
@@ -67,6 +68,8 @@ pub struct ElabOptions {
     /// The model's instance name and a dot (`top.`) when the run gives the model a name: `%m` of
     /// a subroutine that no instance prefixes (package function, class method) starts with it.
     pub model_prefix: &'static str,
+    /// `--coverage`: covergroups register in the coverage database and the run writes it.
+    pub coverage: bool,
 }
 
 impl Default for ElabOptions {
@@ -78,6 +81,7 @@ impl Default for ElabOptions {
             no_timing: false,
             no_assert: false,
             model_prefix: "",
+            coverage: false,
         }
     }
 }

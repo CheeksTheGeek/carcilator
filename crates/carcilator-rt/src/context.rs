@@ -347,6 +347,32 @@ impl Context {
         self.print(line.as_bytes());
     }
 
+    /// Write the coverage database (`VerilatedCovContext::write`) when `--coverage` was given and
+    /// a covergroup ran: to `+verilator+coverage+file+<name>` or `coverage.dat`.
+    pub fn write_coverage(&mut self) {
+        self.write_coverage_to(None);
+    }
+
+    /// [`Context::write_coverage`] to `path` (the driver main's `coveragep()->write("path")`).
+    pub fn write_coverage_to(&mut self, path: Option<&str>) {
+        if !self.cov.write_file || self.cov.is_empty() {
+            return;
+        }
+        let name = path
+            .or_else(|| {
+                self.command_args
+                    .iter()
+                    .find_map(|a| a.strip_prefix("+verilator+coverage+file+"))
+            })
+            .unwrap_or("coverage.dat")
+            .to_owned();
+        let text = self.cov.write_text();
+        if std::fs::write(&name, text).is_err() {
+            let msg = format!("%Error: Can't write '{name}'\n");
+            self.print(msg.as_bytes());
+        }
+    }
+
     /// `vl_finish`: prints `- file:line: Verilog $finish` and sets `got_finish`.
     pub fn finish(&mut self, fl: FileLine<'_>) {
         let line = format!("- {}:{}: Verilog $finish\n", fl.file, fl.line);

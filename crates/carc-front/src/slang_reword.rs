@@ -108,6 +108,21 @@ fn route_inner(d: &Diagnostic) -> Option<Option<Routed>> {
     let name = crate::compile::quoted_name(&d.message);
     if d.code == diag::Redefinition || d.code == diag::RedefinitionDifferentType {
         let name = name?;
+        // A bin named like a built-in covergroup method is not a duplicate for Verilator, which
+        // has no such members (`bins start = ...`, t_covergroup_bin_counts).
+        if [
+            "start",
+            "stop",
+            "sample",
+            "get_coverage",
+            "get_inst_coverage",
+            "set_inst_name",
+        ]
+        .contains(&name)
+            && crate::slang_accepts::covergroup_contains(&m, off)
+        {
+            return Some(None);
+        }
         // A function's own name is also its return variable: `function string other; string
         // other = ..` redeclares it in the body and Verilator accepts that (t_class_format).
         if enclosing_subroutine_name(&m, off) == Some(name) {

@@ -26,6 +26,8 @@ pub(crate) struct Mode {
     pub no_assert: bool,
     /// `%m` prefix of subroutines no instance names (see `ElabOptions::model_prefix`).
     pub model_prefix: &'static str,
+    /// `--coverage`: covergroups write the coverage database at the end of the run.
+    pub coverage: bool,
     /// Two-state mode, but the design resolves tri-state drivers (a `tri*` net, an `inout` port or
     /// a literal with a Z bit): nets and `inout` ports keep their four-state type so Z survives
     /// resolution; everything read from them is converted to two-state.
@@ -94,6 +96,10 @@ pub(crate) fn lower_type(
     if t.is_chandle() {
         // An opaque handle: 64 bits, 0 is `null` (DPI pointers fit; Verilator's `void*`).
         return Ok(types.bits(64, false, false));
+    }
+    if t.is_covergroup() {
+        // A covergroup instance: a 1-based handle into the runtime coverage database, 0 is null.
+        return Ok(types.bits(32, false, false));
     }
     if t.is_virtual_interface() {
         // A handle: 0 is null, `i + 1` the i-th instance of the interface (see `Cx::vif_*`).

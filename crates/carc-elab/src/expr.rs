@@ -1734,6 +1734,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     self.new_object(e, ty)
                 }
             }
+            EK::NewCovergroup => self.cov_new(e, ty),
             EK::Call => self.call(e, ty),
             k => {
                 self.unsup(sp, &format!("{k:?} expression"));
@@ -2632,6 +2633,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.unsup(sp, "call");
             return self.poison(ty);
         };
+        if sub
+            .subroutine_flags()
+            .contains(sv_lang::MethodFlags::BUILT_IN)
+            && let Some(v) = self.cov_method(e, sub, ty)
+        {
+            return v;
+        }
         if sub
             .subroutine_flags()
             .contains(sv_lang::MethodFlags::BUILT_IN)

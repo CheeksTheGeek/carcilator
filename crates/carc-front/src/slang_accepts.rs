@@ -252,7 +252,7 @@ fn covergroup_leniency(d: &Diagnostic) -> bool {
     }
 }
 
-fn covergroup_contains(m: &str, off: usize) -> bool {
+pub(crate) fn covergroup_contains(m: &str, off: usize) -> bool {
     for s in crate::compile::word_positions(m, "covergroup") {
         if s > off {
             break;

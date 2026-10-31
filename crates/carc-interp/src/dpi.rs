@@ -493,6 +493,7 @@ impl<'d> Interp<'d> {
         )?;
         for (k, loc, pty, ty) in outs {
             let v = from_dpi(&d.types, ty, &dargs[k])?;
+            let v = self.widen_signed(v, ty, pty);
             self.store(&loc, pty, v, None);
         }
         match (ret, d.types.get(imp.ret)) {

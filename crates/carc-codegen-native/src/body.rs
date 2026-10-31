@@ -2416,6 +2416,7 @@ impl<'a, 'b> Em<'a, 'b> {
             } else {
                 format!("clc.l{li}.clone()")
             };
+            let e = self.sext_to_place(p, lty, e)?;
             self.emit_store(p, &e, WriteKind::Blocking)?;
         }
         if st && !is_async {
@@ -2442,6 +2443,25 @@ impl<'a, 'b> Em<'a, 'b> {
         }
         self.out.push_str("}\n");
         Ok(())
+    }
+
+    /// `e`, a value of the formal argument type `src` that is copied out into `place`: it
+    /// extends by the signedness of the formal (the source of the assignment, LRM 11.8.2), not of
+    /// the place.
+    fn sext_to_place(&mut self, place: &Place, src: carc_ir::TypeId, e: String) -> Res<String> {
+        let Some(si) = self.types().bits_info(src).filter(|b| b.signed) else {
+            return Ok(e);
+        };
+        if matches!(place, Place::Concat(_)) {
+            return Ok(e);
+        }
+        let pr = self.resolve(place)?;
+        Ok(match self.pty_bits(pr.pty) {
+            Some(pi) if pi.width > si.width => {
+                format!("ops::sext(&{e}, {}, {})", pi.width, si.four_state)
+            }
+            _ => e,
+        })
     }
 
     /// A DPI import call: the argument values go to the generated wrapper `dpiw<i>`
@@ -2520,7 +2540,8 @@ impl<'a, 'b> Em<'a, 'b> {
         self.out.push_str(&s);
         self.out.push('\n');
         for (p, k) in back {
-            self.emit_store(p, &format!("t{k}.clone()"), WriteKind::Blocking)?;
+            let e = self.sext_to_place(p, imp.args[k], format!("t{k}.clone()"))?;
+            self.emit_store(p, &e, WriteKind::Blocking)?;
         }
         match (self.rtv(vd.ty)?, rret) {
             (Rt::Bits { w, four, .. }, Rt::Bits { .. }) => {

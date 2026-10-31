@@ -31,7 +31,12 @@ pub(crate) fn class_of(t: &TypeTable, ty: TypeId, c: DpiC) -> DpiC {
     if matches!(t.get(ty), Type::Bits { .. })
         && matches!(
             c,
-            DpiC::Int { .. } | DpiC::Bit | DpiC::Logic | DpiC::BitVec | DpiC::LogicVec
+            DpiC::Int { .. }
+                | DpiC::Bit
+                | DpiC::Logic
+                | DpiC::BitVec
+                | DpiC::LogicVec
+                | DpiC::Chandle
         )
     {
         return c;
@@ -492,6 +497,7 @@ pub(crate) fn wrapper(d: &Design, id: usize, rust: bool, hier: bool) -> Res<Stri
                     DpiC::Logic => format!(
                         "carcilator_dpi::native::from_logic({w}, carcilator_dpi::native::logic_to_u8(r))"
                     ),
+                    DpiC::Chandle => format!("carcilator_dpi::native::from_int({w}, r.0 as i64)"),
                     _ => return unsup(format!("DPI result class {rc:?}")),
                 }
             } else {
@@ -499,6 +505,9 @@ pub(crate) fn wrapper(d: &Design, id: usize, rust: bool, hier: bool) -> Res<Stri
                     DpiC::Int { .. } => format!("carcilator_dpi::native::from_int({w}, r as i64)"),
                     DpiC::Bit => format!("carcilator_dpi::native::from_bit({w}, r)"),
                     DpiC::Logic => format!("carcilator_dpi::native::from_logic({w}, r)"),
+                    DpiC::Chandle => {
+                        format!("carcilator_dpi::native::from_int({w}, r as usize as i64)")
+                    }
                     _ => return unsup(format!("DPI result class {rc:?}")),
                 }
             };
@@ -1147,13 +1156,13 @@ fn dpi_export_inst(at: usize, name: &str, cands: &[usize], dup: bool) -> usize {
         return cands[0];
     }
     let scope = DPI_PATHS.get(at).copied().unwrap_or("");
-    eprintln!("%Error: unknown:0: Testbench C called '{name}' but this DPI export function exists only in other scopes, not scope '{scope}'\nAborting...");
-    std::process::abort();
+    dpi_fatal(&format!("%Error: unknown:0: Testbench C called '{name}' but this DPI export function exists only in other scopes, not scope '{scope}'\nAborting..."))
 }
 
 "#,
     );
     if rust {
+        s.push_str("fn dpi_fatal(msg: &str) -> ! {\n    eprintln!(\"{msg}\");\n    std::process::exit(1);\n}\n\n");
         s.push_str(
             "/// What a `context` DPI import can do: the model at the call site. Methods call the\n/// design's DPI exports.\npub struct DpiCx<'a> {\n    pub(crate) w: *mut World,\n    pub(crate) k: *mut Kernel<World>,\n    /// The top state when called from static code (then `w` and `k` are null).\n    pub(crate) sp: *mut u8,\n    /// The instance the import was called in.\n    pub(crate) inst: usize,\n    pub(crate) _p: std::marker::PhantomData<&'a mut World>,\n}\n\nimpl DpiCx<'_> {\n    /// Hierarchical name of the calling scope.\n    pub fn scope(&self) -> &'static str {\n        DPI_NAMES[self.inst]\n    }\n}\n\n",
         );
@@ -1166,6 +1175,17 @@ fn dpi_export_inst(at: usize, name: &str, cands: &[usize], dup: bool) -> usize {
     static DPI_HANDLES: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The instance the running import was called in.
     static DPI_CALLER: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
+}
+
+/// A fatal error raised from C: the output so far is flushed, the run ends with status 1.
+fn dpi_fatal(msg: &str) -> ! {
+    let (_, pk) = DPI_PTRS.get();
+    if !pk.is_null() {
+        // SAFETY: set by the running import wrapper, which does not touch the model meanwhile.
+        unsafe { (*pk).ctx.flush() };
+    }
+    eprintln!("{msg}");
+    std::process::exit(1);
 }
 
 fn dpi_register() {

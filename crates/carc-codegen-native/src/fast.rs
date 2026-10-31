@@ -39,6 +39,9 @@ pub(crate) fn nat_width(d: &Design, def: DefId, v: VarId) -> Option<u32> {
     if matches!(var.kind, VarKind::Param { .. }) {
         return None;
     }
+    if NO_NATIVE_ARR.with(|c| c.borrow().contains(&(def.index(), v.index()))) {
+        return None;
+    }
     let i = d.types.bits_info(var.ty)?;
     (!i.four_state && (1..=128).contains(&i.width)).then_some(i.width)
 }
@@ -56,7 +59,35 @@ pub(crate) struct ArrInfo {
 /// Largest number of elements of a native array.
 const MAX_ARR: usize = 1 << 26;
 
+thread_local! {
+    /// Arrays `(Definition, variable)` that stay out of the native fields: event-driven code the
+    /// typed emitter cannot take reaches them (`design.rs` replans after such an emission failure).
+    static NO_NATIVE_ARR: std::cell::RefCell<std::collections::HashSet<(usize, usize)>> =
+        std::cell::RefCell::new(Default::default());
+}
+
+/// Keep a variable out of the native fields (a resolved net the kernel must resolve). Returns
+/// whether it was not excluded before.
+pub(crate) fn exclude_native(def: usize, v: usize) -> bool {
+    NO_NATIVE_ARR.with(|c| c.borrow_mut().insert((def, v)))
+}
+
+/// Replace the set of arrays kept out of the native fields; returns the previous set.
+pub(crate) fn set_excluded_arrays(
+    s: std::collections::HashSet<(usize, usize)>,
+) -> std::collections::HashSet<(usize, usize)> {
+    NO_NATIVE_ARR.with(|c| std::mem::replace(&mut *c.borrow_mut(), s))
+}
+
+/// The arrays kept out of the native fields.
+pub(crate) fn excluded_arrays() -> std::collections::HashSet<(usize, usize)> {
+    NO_NATIVE_ARR.with(|c| c.borrow().clone())
+}
+
 pub(crate) fn nat_array(d: &Design, def: DefId, v: VarId) -> Option<ArrInfo> {
+    if NO_NATIVE_ARR.with(|c| c.borrow().contains(&(def.index(), v.index()))) {
+        return None;
+    }
     let var = &d.defs[def].vars[v];
     if matches!(var.kind, VarKind::Param { .. }) {
         return None;
@@ -843,7 +874,7 @@ impl<'a> Fast<'a> {
                 "if k.watched({v}) {{ k.notify_u({v}, {rw}, {x} as u128); }}"
             );
             if cfg.dirty.contains(v) {
-                after.push_str("k.static_dirty = true;\n");
+                let _ = writeln!(after, "k.dirty_in({v});");
             }
         }
         let sunk =
@@ -870,7 +901,7 @@ impl<'a> Fast<'a> {
                 return unsup("non-blocking or child-instance write by a dynamic process");
             }
             if cfg.dirty.contains(&v) {
-                after.push_str("k.static_dirty = true;\n");
+                let _ = writeln!(after, "k.dirty_in({v});");
             }
         }
         let (rw, nv) = (l.root_w, conv(val, vw, l.w));
@@ -1455,7 +1486,7 @@ impl<'a> Fast<'a> {
                 return unsup("$readmem into a child instance from a dynamic process");
             }
             if cfg.dirty.contains(v) {
-                self.out.push_str("k.static_dirty = true;\n");
+                let _ = writeln!(self.out, "k.dirty_in({v});");
             }
         }
         Ok(())
@@ -2494,6 +2525,15 @@ fn ub(b: &BitVec) -> u128 {
     let mut r = u128::from(p[0]);
     if p.len() > 1 {
         r |= u128::from(p[1]) << 64;
+    }
+    // a native field is two-state: an X/Z bit stored into it reads as 0
+    if b.has_unknown() {
+        let u = b.unk_plane();
+        let mut m = u128::from(u[0]);
+        if u.len() > 1 {
+            m |= u128::from(u[1]) << 64;
+        }
+        r &= !m;
     }
     r
 }

@@ -131,7 +131,7 @@ pub(crate) fn term_cells(code: &str) -> Vec<u32> {
 
 /// Cells a body (and the functions it calls) reads and writes, as kernel cell ids.
 struct Rw {
-    /// Cell id -> (World field, is a bit vector).
+    /// Cell id -> (expression of the value, is a bit vector).
     reads: BTreeMap<u32, (String, bool)>,
     reads_other: bool,
     writes: BTreeSet<u32>,
@@ -145,7 +145,7 @@ fn place_cell(cx: &Cx, inst: usize, pl: &Place) -> Option<(u32, String, bool)> {
             cx.d.types
                 .bits_info(cx.d.packages[carc_ir::PkgId::new(pk)].vars[carc_ir::VarId::new(v)].ty)
                 .is_some();
-        Some(((h.pkgbase[pk] + v) as u32, format!("pk{pk}v{v}"), bits))
+        Some(((h.pkgbase[pk] + v) as u32, format!("w.pk{pk}v{v}"), bits))
     };
     let (i, v) = match pl.root()? {
         Place::Var(v) => match cx.own {
@@ -157,7 +157,13 @@ fn place_cell(cx: &Cx, inst: usize, pl: &Place) -> Option<(u32, String, bool)> {
         _ => return None,
     };
     let loc = cx.var_loc(i, v);
-    Some((loc.cell, loc.field, loc.bits))
+    if i == cx.cur
+        && let Some(w) = cx.native.get(&v)
+    {
+        // held by the static partition
+        return Some((loc.cell, format!("bv({w}, w.sd.v{v} as u128)"), loc.bits));
+    }
+    Some((loc.cell, format!("w.{}", loc.field), loc.bits))
 }
 
 fn collect_rw(cx: &Cx, inst: usize, body: &Body, rw: &mut Rw) -> Res<()> {
@@ -213,11 +219,11 @@ pub(crate) fn read_terms(cx: &Cx, inst: usize, body: &Body) -> Res<String> {
     let mut terms = String::from("let mut terms = Terms::new();\n");
     for (c, (f, bits)) in &rw.reads {
         if *bits {
-            let _ = writeln!(terms, "terms.push(term_cell({c}, KEdge::Change, &w.{f}));");
+            let _ = writeln!(terms, "terms.push(term_cell({c}, KEdge::Change, &{f}));");
         } else {
             let _ = writeln!(
                 terms,
-                "terms.push(term_val({c}, dynv::ToVal::to_val(&w.{f})));"
+                "terms.push(term_val({c}, dynv::ToVal::to_val(&{f})));"
             );
         }
     }
@@ -337,12 +343,11 @@ fn emit_proc<'a>(
                 let mut terms = String::new();
                 for (c, (f, bits)) in &rw.reads {
                     if *bits {
-                        let _ =
-                            writeln!(terms, "terms.push(term_cell({c}, KEdge::Change, &w.{f}));");
+                        let _ = writeln!(terms, "terms.push(term_cell({c}, KEdge::Change, &{f}));");
                     } else {
                         let _ = writeln!(
                             terms,
-                            "terms.push(term_val({c}, dynv::ToVal::to_val(&w.{f})));"
+                            "terms.push(term_val({c}, dynv::ToVal::to_val(&{f})));"
                         );
                     }
                 }
@@ -357,68 +362,105 @@ fn emit_proc<'a>(
     if asy && sk == Spawn::Final {
         return unsup("fork or task call that suspends in a final block");
     }
-    let frame = (body.may_suspend() && !asy).then_some(n);
-    if asy {
-        // An async machine (`asyn.rs`) driven by a wrapper future that repeats the body and runs
-        // the completion code of the plain process after every pass.
-        let id = format!("p{tag}{n}");
-        let src = crate::asyn::machine_src(cx, body, &id, "()", Mode::Process, None)?;
-        out.funcs.push_str(&src);
-        let tail = if sk == Spawn::Initial {
-            "return;"
-        } else {
-            "suspend().await;"
+    // Beside a static plan the typed fast emitter takes the process when it can (it reaches the
+    // natively held variables and arrays); the general emitter below is the fallback.
+    let mut fast_done = false;
+    if cx.flat_names
+        && !asy
+        && snap.1.is_empty()
+        && matches!(
+            sk,
+            Spawn::Initial | Spawn::AlwaysSens | Spawn::AlwaysFree | Spawn::Comb
+        )
+    {
+        let kids = crate::fast::ChildMap::new();
+        let cfg = crate::fast::ProcCfg {
+            pid: n,
+            tf: cx.tf,
+            unit: cx.unit,
+            scope: cx.scope.clone(),
+            dirty: cx.dirty.clone(),
+            completion: completion.clone(),
         };
-        let _ = write!(
-            out.funcs,
-            "fn q{tag}{n}(tc: Tc) -> Fut {{\n    Box::pin(async move {{\n        let (w, k) = wk::<World>();\n        loop {{\n            w.drv = {driver};\n            {pro_q}            {}\n            m{id}(tc, V{id}::new(), Lc::new(L{id}::new()), {}, usize::MAX).await;\n            {completion}            {tail}\n        }}\n    }})\n}}\n\n",
-            snap.1,
-            body.entry.index()
-        );
-        cx.functions += 1;
+        let fa = crate::fast::Fast::new(d, d.insts[InstId::new(inst)].def, &kids, body, "w.sd");
+        match fa.proc_function(cfg) {
+            Ok((fs, text, _ops)) => {
+                out.frames.push_str(&fs);
+                out.funcs.push_str(&text);
+                out.frame_names.push(format!("{tag}{n}"));
+                cx.functions += 1;
+                fast_done = true;
+            }
+            Err(e) => {
+                if std::env::var_os("CARC_FAST_LOG").is_some() {
+                    eprintln!("FAST-FALLBACK p{n}: {e}");
+                }
+            }
+        }
     }
-    let mut em = Em::new(cx, body, frame);
-    let slots = em.slots()?;
-    let mut f = format!(
-        "fn p{tag}{n}(w: &mut World, k: &mut Kernel<World>, tc: Tc) {{\nw.drv = {driver};\n{pro_p}{}",
-        snap.1
-    );
-    let start = if asy {
-        String::new()
-    } else if frame.is_some() {
-        let mut fs = format!("pub struct F{tag}{n} {{\n    pub blk: usize,\n");
-        let mut fi = format!(
-            "impl F{tag}{n} {{\n    pub fn new() -> Self {{\n        F{tag}{n} {{\n            blk: {},\n",
-            body.entry.index()
+    let frame = (body.may_suspend() && !asy).then_some(n);
+    if !fast_done {
+        if asy {
+            // An async machine (`asyn.rs`) driven by a wrapper future that repeats the body and runs
+            // the completion code of the plain process after every pass.
+            let id = format!("p{tag}{n}");
+            let src = crate::asyn::machine_src(cx, body, &id, "()", Mode::Process, None)?;
+            out.funcs.push_str(&src);
+            let tail = if sk == Spawn::Initial {
+                "return;"
+            } else {
+                "suspend().await;"
+            };
+            let _ = write!(
+                out.funcs,
+                "fn q{tag}{n}(tc: Tc) -> Fut {{\n    Box::pin(async move {{\n        let (w, k) = wk::<World>();\n        loop {{\n            w.drv = {driver};\n            {pro_q}            {}\n            m{id}(tc, V{id}::new(), Lc::new(L{id}::new()), {}, usize::MAX).await;\n            {completion}            {tail}\n        }}\n    }})\n}}\n\n",
+                snap.1,
+                body.entry.index()
+            );
+            cx.functions += 1;
+        }
+        let mut em = Em::new(cx, body, frame);
+        let slots = em.slots()?;
+        let mut f = format!(
+            "fn p{tag}{n}(w: &mut World, k: &mut Kernel<World>, tc: Tc) {{\nw.drv = {driver};\n{pro_p}{}",
+            snap.1
         );
-        for (name, t, init) in &slots {
-            let _ = writeln!(fs, "    pub {name}: {t},");
-            let _ = writeln!(fi, "            {name}: {init},");
+        let start = if asy {
+            String::new()
+        } else if frame.is_some() {
+            let mut fs = format!("pub struct F{tag}{n} {{\n    pub blk: usize,\n");
+            let mut fi = format!(
+                "impl F{tag}{n} {{\n    pub fn new() -> Self {{\n        F{tag}{n} {{\n            blk: {},\n",
+                body.entry.index()
+            );
+            for (name, t, init) in &slots {
+                let _ = writeln!(fs, "    pub {name}: {t},");
+                let _ = writeln!(fi, "            {name}: {init},");
+            }
+            fs.push_str("}\n");
+            fi.push_str("        }\n    }\n}\n");
+            out.frames.push_str(&fs);
+            out.frames.push_str(&fi);
+            out.frame_names.push(format!("{tag}{n}"));
+            format!("let mut blk: usize = w.f{tag}{n}.blk;")
+        } else {
+            for (name, t, init) in &slots {
+                let _ = writeln!(f, "let mut {name}: {t} = {init};");
+            }
+            format!("let mut blk: usize = {};", body.entry.index())
+        };
+        if !asy {
+            em.emit_blocks(Mode::Process, &start)?;
+            f.push_str(&em.out);
+            if frame.is_some() {
+                let _ = writeln!(f, "w.f{tag}{n} = F{tag}{n}::new();");
+            }
+            f.push_str(&completion);
+            f.push_str("}\n\n");
+            out.funcs.push_str(&f);
+            cx.functions += 1;
         }
-        fs.push_str("}\n");
-        fi.push_str("        }\n    }\n}\n");
-        out.frames.push_str(&fs);
-        out.frames.push_str(&fi);
-        out.frame_names.push(format!("{tag}{n}"));
-        format!("let mut blk: usize = w.f{tag}{n}.blk;")
-    } else {
-        for (name, t, init) in &slots {
-            let _ = writeln!(f, "let mut {name}: {t} = {init};");
-        }
-        format!("let mut blk: usize = {};", body.entry.index())
-    };
-    if !asy {
-        em.emit_blocks(Mode::Process, &start)?;
-        f.push_str(&em.out);
-        if frame.is_some() {
-            let _ = writeln!(f, "w.f{tag}{n} = F{tag}{n}::new();");
-        }
-        f.push_str(&completion);
-        f.push_str("}\n\n");
-        out.funcs.push_str(&f);
-        cx.functions += 1;
     }
-
     let mut time0 = false;
     if let (Spawn::AlwaysSens, Sensitivity::Explicit(ev)) = (sk, sens) {
         time0 = fires_at_time0(def, body, ev);
@@ -497,8 +539,35 @@ fn emit_proc<'a>(
 }
 
 pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<Emitted> {
+    emit_planned(design, testbench, lay, None)
+}
+
+/// As [`emit`], beside the static partition of `plan` (a single flattened instance): the
+/// variables the plan holds natively live in `w.sd`, the units it schedules are not spawned as
+/// threads, and the kernel runs `static_eval` at the end of the active region (`stat.rs`). This
+/// is the boundary between static and event-driven code for designs the plain single-instance
+/// emitter (`design.rs`) cannot take: packages, classes, resolved nets, hierarchical calls.
+pub(crate) fn emit_planned(
+    design: &Design,
+    testbench: Option<&str>,
+    lay: &Layout,
+    plan: Option<&crate::stat::Plan>,
+) -> Res<Emitted> {
     if design.tops.is_empty() {
         return unsup("no top");
+    }
+    if let Some(p) = plan
+        && (design.insts.len() != 1
+            || testbench.is_some()
+            || lay.trace.is_some()
+            || lay.vpi
+            || !p.dpi_imports.is_empty()
+            || !p.dpi_exports.is_empty()
+            || !p.lazy.is_empty())
+    {
+        return unsup(
+            "static partition beside the hierarchical emitter needs a plain single instance",
+        );
     }
     let top = design.tops[0];
     let tdef = &design.defs[design.insts[top].def];
@@ -512,6 +581,13 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
     };
     let scope = design.insts[top].name.as_str().to_string();
     let mut cx = Cx::new(design, scope, i32::from(tdef.time_unit.0), tf);
+    if let Some(p) = plan {
+        cx.native = p.nat.clone();
+        cx.dirty = p.inputs.clone();
+        cx.native_arr = p.nat_arr.keys().copied().collect();
+        cx.flat_names = true;
+    }
+    let native_of = |v: usize| plan.and_then(|p| p.nat.get(&v)).copied();
     let ty = &design.types;
 
     // ---- cells and port aliases (`interp.rs` build_cells) --------------------------------------
@@ -579,6 +655,10 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
                 .as_ref()
                 .is_some_and(|h| h.alias.contains_key(&(i, v)))
             {
+                continue;
+            }
+            if native_of(v).is_some() || plan.is_some_and(|p| p.nat_arr.contains_key(&v)) {
+                // held by the static partition (`w.sd.v<v>`)
                 continue;
             }
             let loc = cx.var_loc(i, v);
@@ -674,11 +754,15 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
     // ---- processes and port connections ------------------------------------------------------
     let mut out = Out::default();
     let mut next_driver = 0usize;
+    let mut array_hits: Vec<String> = Vec::new();
     for (iid, inst) in design.insts.iter_enumerated() {
         let i = iid.index();
         let def = &design.defs[inst.def];
         cx.enter(i);
         for (pid, p) in def.procs.iter_enumerated() {
+            if plan.is_some_and(|pl| pl.skip.contains(&pid.index())) {
+                continue;
+            }
             let body = &def.bodies[p.body];
             // Preponed processes register first, in definition order (`collect_preponed`).
             let pass = if matches!(p.kind, ProcKind::Preponed | ProcKind::Postponed) {
@@ -702,7 +786,7 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
             } else {
                 0
             };
-            let code = emit_proc(
+            let code = match emit_proc(
                 &mut cx,
                 &mut out,
                 i,
@@ -713,7 +797,15 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
                 p.kind == ProcKind::AlwaysComb,
                 driver,
                 p.kind,
-            )?;
+            ) {
+                Ok(c) => c,
+                // collect every array the event kernel reaches; the caller replans without them
+                Err(crate::GenError::Unsupported(m)) if m.contains("NATARR:") => {
+                    array_hits.push(m);
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
             out.spawns.push(SpawnStmt {
                 pass,
                 inst: i,
@@ -769,6 +861,10 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
         }
     }
 
+    if !array_hits.is_empty() {
+        return unsup(array_hits.join(" "));
+    }
+
     // ---- variable initialisers ----------------------------------------------------------------
     // Package variables, instance variables, then class statics (`init_vars`,
     // `init_class_statics`); package and class bodies run with the first top as the instance.
@@ -789,6 +885,7 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
                 name,
                 field,
                 ty: var.ty,
+                native: None,
             };
             emit_init(&mut cx, &mut out, &mut init_calls, e)?;
         }
@@ -808,8 +905,13 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
                 own: Own::Def,
                 inst: i,
                 name: format!("init{}{v}", cx.tag()),
-                field: cx.var_loc(i, v).field,
+                field: if native_of(v).is_some() {
+                    String::new()
+                } else {
+                    cx.var_loc(i, v).field
+                },
                 ty: var.ty,
+                native: native_of(v).map(|w| (v, w)),
             };
             emit_init(&mut cx, &mut out, &mut init_calls, e)?;
         }
@@ -823,6 +925,7 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
                 name: format!("initcs{}_{i}", cid.index()),
                 field: format!("cs{}_{i}", cid.index()),
                 ty: c.statics[*i as usize].1,
+                native: None,
             };
             emit_init(&mut cx, &mut out, &mut init_calls, e)?;
         }
@@ -932,15 +1035,16 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
     let tu = i32::from(tdef.time_unit.0);
     let mut s = String::from(HEADER);
     let all_inits = format!("{inits}{frame_inits}{st_inits}");
-    let (new_fn, init_fns) = crate::design::world_new(
-        &all_inits,
-        &[("drv", "0"), ("time0", "Vec::new()")],
-        &cx.consts,
-        lay.max_ops,
-    );
+    let sd_new = plan.map(|p| format!("D{}::new()", p.top_def));
+    let mut extras: Vec<(&str, &str)> = vec![("drv", "0"), ("time0", "Vec::new()")];
+    if let Some(e) = &sd_new {
+        extras.push(("sd", e));
+    }
+    let (new_fn, init_fns) = crate::design::world_new(&all_inits, &extras, &cx.consts, lay.max_ops);
+    let sd_field = plan.map_or(String::new(), |p| format!("    pub sd: D{},\n", p.top_def));
     let _ = write!(
         s,
-        "pub struct World {{\n{fields}    pub k: Vec<BitVec>,\n    pub drv: usize,\n    pub time0: Vec<u32>,\n{frame_fields}{st_fields}}}\n\n{new_fn}{init_fns}{}\n{fn_structs}\n{}{}\n{inst_structs}{start_fns}",
+        "pub struct World {{\n{fields}    pub k: Vec<BitVec>,\n    pub drv: usize,\n    pub time0: Vec<u32>,\n{sd_field}{frame_fields}{st_fields}}}\n\n{new_fn}{init_fns}{}\n{fn_structs}\n{}{}\n{inst_structs}{start_fns}",
         out.frames, out.funcs, cx.extra_funcs
     );
     let uses_dpi = !cx.imports.is_empty();
@@ -954,6 +1058,15 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
             s.push_str(&crate::dpi::wrapper(design, i, lay.dpi_rust, true)?);
         }
     }
+    let (groups, pre_rs) = match plan {
+        Some(p) => crate::design::push_static(&mut s, p, design, lay)?,
+        None => (Vec::new(), None),
+    };
+    let static_start = if plan.is_some() {
+        "    static_init(w);\n    k.static_eval = Some(static_eval);\n    k.static_comb = Some(static_comb);\n    k.static_dirty = true;\n    static_settle(w, k);\n"
+    } else {
+        ""
+    };
     let dpi_init = if uses_dpi && !lay.dpi_rust {
         "    carcilator_dpi::native::line_buffer_stdout();\n    std::hint::black_box(carcilator_dpi::force_link());\n    dpi_register();\n"
     } else if uses_dpi {
@@ -973,7 +1086,7 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
 
 /// Time-0 start-up, in `carc-interp`'s order (`drive.rs` `start`).
 fn start(w: &mut World, k: &mut Kernel<World>) {{
-{init_calls}{p0}{p1}    k.run_preponed(w);
+{init_calls}{static_start}{p0}{p1}    k.run_preponed(w);
     k.settle(w);
 {p2}    k.drain(w);
     for t in std::mem::take(&mut w.time0) {{
@@ -1023,7 +1136,9 @@ fn main() {{
             true,
         ));
     }
-    s.push_str(&crate::model::hier_model_code(&cx, top.index()));
+    if plan.is_none() {
+        s.push_str(&crate::model::hier_model_code(&cx, top.index()));
+    }
     if let Some(tb) = testbench {
         let mname = crate::model::model_name(design);
         s = s.replace("fn real_main() -> i32 {", "fn sim_main() -> i32 {");
@@ -1041,13 +1156,15 @@ fn main() {{
     }
     Ok(Emitted {
         main_rs: crate::modsplit::split_modules(s),
-        groups: Vec::new(),
-        pre_rs: None,
-        functions: cx.functions,
-        static_units: 0,
-        static_ops: 0,
-        static_why: Some("hierarchy on the event kernel".into()),
-        max_fn_ops: 0,
+        groups,
+        pre_rs,
+        functions: cx.functions + plan.map_or(0, |p| p.functions),
+        static_units: plan.map_or(0, |p| p.units),
+        static_ops: plan.map_or(0, |p| p.ops),
+        static_why: plan
+            .is_none()
+            .then(|| "hierarchy on the event kernel".to_string()),
+        max_fn_ops: plan.map_or(0, |p| p.max_fn_ops),
         uses_dpi,
     })
 }
@@ -1093,6 +1210,8 @@ struct InitJob<'a> {
     name: String,
     field: String,
     ty: carc_ir::TypeId,
+    /// Held natively by the static partition: (variable, width).
+    native: Option<(usize, u32)>,
 }
 
 /// Emit the function evaluating an initialiser and the start-up call storing its result.
@@ -1132,6 +1251,14 @@ fn emit_init<'a>(
     cx.own = Own::Def;
     let (name, field) = (&j.name, &j.field);
     match r {
+        Rt::Bits { w, four, .. } if j.native.is_some() => {
+            let _ = writeln!(
+                init_calls,
+                "    {{ let v = {name}(w, k); w.sd.v{} = ub(&ops::fit(v, {w}, {four})) as {}; }}",
+                j.native.map_or(0, |x| x.0),
+                crate::fast::ty(w)
+            );
+        }
         Rt::Bits { w, four, .. } => {
             let _ = writeln!(
                 init_calls,
@@ -1161,7 +1288,7 @@ fn emit_init<'a>(
 /// Storage initialiser of a parameter of type `t` (`carc-interp` `from_const` + `coerce`): a
 /// bit-vector, real or string directly, an unpacked array as the `Vec` its storage is, and any
 /// other aggregate (struct, queue, ...) as the `Value` of the constant.
-fn param_init(ty: &carc_ir::TypeTable, t: carc_ir::TypeId, c: &Const) -> Res<String> {
+pub(crate) fn param_init(ty: &carc_ir::TypeTable, t: carc_ir::TypeId, c: &Const) -> Res<String> {
     use carc_ir::Type;
     Ok(match (c, rt(ty, t)?) {
         (Const::Bits(b), Rt::Bits { w, four, .. }) => {

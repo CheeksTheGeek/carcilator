@@ -435,6 +435,81 @@ fn designs() -> Vec<(&'static str, Spec)> {
         out.push(("comb_display", s));
     }
 
+    // a level-sensitive process that only writes non-blocking is a clocked process on value
+    // changes: its result lands one delta after the change, and it fires once at time zero
+    {
+        let mut s = Spec::new();
+        let a = s.var("a");
+        let q = s.var("q");
+        let r = s.var("r");
+        s.proc_(P::Always(
+            vec![(Edge::Change, a)],
+            vec![St::Nba(q, inc(v(a)))],
+        ));
+        s.proc_(P::Cont(r, xor(v(q), k(3))));
+        tb(
+            &mut s,
+            None,
+            &[(1, a, 4), (7, a, 9), (12, a, 9), (14, a, 2)],
+            33,
+        );
+        out.push(("level_nba_is_change_triggered", s));
+    }
+
+    // a shared temporary (module-level loop counter) assigned before it is read
+    {
+        let mut s = Spec::new();
+        let clk = s.bit("clk");
+        let i = s.var("i");
+        let q = s.var("q");
+        let r = s.var("r");
+        s.proc_(P::Ff(
+            vec![(Edge::Pos, clk)],
+            vec![St::Blk(i, add(v(q), k(1))), St::Nba(q, add(v(i), v(i)))],
+        ));
+        s.proc_(P::Ff(
+            vec![(Edge::Pos, clk)],
+            vec![St::Blk(i, k(5)), St::Nba(r, add(v(r), v(i)))],
+        ));
+        tb(&mut s, Some(clk), &[], 43);
+        out.push(("shared_temporary", s));
+    }
+
+    // several printing clocked bodies: on one clock, on a second clock edge in the same time
+    // step, and one reading what another wrote (the print order is the subscription order)
+    {
+        let mut s = Spec::new();
+        let clk = s.bit("clk");
+        let clk2 = s.bit("clk2");
+        let n = s.var("n");
+        let m = s.var("m");
+        let o = s.var("o");
+        s.proc_(P::Ff(
+            vec![(Edge::Pos, clk)],
+            vec![St::Nba(n, inc(v(n))), St::Show("n=%0d", vec![n])],
+        ));
+        s.proc_(P::Ff(
+            vec![(Edge::Pos, clk)],
+            vec![
+                St::Nba(m, add(v(m), v(n))),
+                St::Show("m=%0d n=%0d", vec![m, n]),
+            ],
+        ));
+        s.proc_(P::Ff(
+            vec![(Edge::Pos, clk2)],
+            vec![St::Nba(o, inc(v(o))), St::Show("o=%0d m=%0d", vec![o, m])],
+        ));
+        s.proc_(P::Ff(
+            vec![(Edge::Pos, clk)],
+            vec![
+                St::Nba(clk2, not(v(clk2))),
+                St::Show("clk2=%0d", vec![clk2]),
+            ],
+        ));
+        tb(&mut s, Some(clk), &[], 63);
+        out.push(("several_printing_ffs", s));
+    }
+
     // exactly one side-effecting clocked body
     {
         let mut s = Spec::new();

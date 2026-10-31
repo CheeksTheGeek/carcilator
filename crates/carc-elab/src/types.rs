@@ -34,12 +34,21 @@ pub(crate) struct Mode {
     /// a literal with a Z bit): nets and `inout` ports keep their four-state type so Z survives
     /// resolution; everything read from them is converted to two-state.
     pub nets4: bool,
+    /// With `nets4`: the nets and processes that can carry Z (`crate::zset`). `None` keeps every
+    /// net four-state.
+    pub z: Option<&'static crate::zset::ZSet>,
 }
 
 impl Mode {
     /// Keep the declared four-state type of a variable of this class?
     pub(crate) fn keep4(&self, is_net_or_inout: bool) -> bool {
         self.four_state || (self.nets4 && is_net_or_inout)
+    }
+
+    /// Does the net `name` of definition `def` keep its four-state type (`nets4` mode)?
+    pub(crate) fn net4(&self, def: usize, name: &str) -> bool {
+        self.z
+            .is_none_or(|z| z.nets.contains(&(def, name.to_string())))
     }
 }
 

@@ -27,7 +27,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.cont_delay = self.delay_amount_of(n, a.source_range());
         }
         if let Some(ty) = self.expr_ty(a) {
-            self.expr4 = self.cx.mode.nets4;
+            self.expr4 = self.cx.expr4_item();
             self.assign_expr(a, ty);
             self.expr4 = false;
         }

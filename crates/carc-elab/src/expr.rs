@@ -62,6 +62,15 @@ pub(crate) struct Cx<'a, 'd> {
     /// Lowering class methods: `me` names no definition, so module variables are found by
     /// searching every definition (`Lower::class_module_var`).
     pub in_class: bool,
+    /// The item being lowered can carry Z (`zset`): its expressions stay four-state in `nets4` mode.
+    pub item_z: bool,
+}
+
+impl Cx<'_, '_> {
+    /// Four-state expressions for the item being lowered?
+    pub(crate) fn expr4_item(&self) -> bool {
+        self.mode.nets4 && self.item_z
+    }
 }
 
 /// First placeholder body id of a pending `wait` condition.

@@ -48,6 +48,7 @@ mod sva_prop;
 mod sys;
 mod timing;
 mod types;
+mod zset;
 
 use carc_ir::Design;
 use carc_util::{Code, Diag, Severity};

@@ -378,6 +378,9 @@ pub struct Kernel<W> {
     waiters: Vec<Option<Waiter>>,
     /// Vacated `waiters` slots, reused by `subscribe`.
     free_waiters: Vec<u32>,
+    /// Per waiter slot, how many `cell_waiters` entries name it (live or stale), so that
+    /// `subscribe` only searches a cell's list for a duplicate when a stale entry can exist.
+    in_lists: Vec<u32>,
     cell_waiters: Vec<Vec<u32>>,
     heap: u32,
     /// The thread being run (`process::self()`).
@@ -410,6 +413,9 @@ pub struct Kernel<W> {
     /// `finish_at_entry`).
     fin_entry: bool,
     activations: u64,
+    /// `CARC_RT_STATS`: counters over the whole run (thread activations, notifications, waiters
+    /// examined, waiters sorted, static evaluations).
+    stats: [u64; 5],
     /// Zero-delay loop guard (0 = 50 million).
     pub max_activations: u64,
     /// Threads of `final` blocks.
@@ -423,6 +429,18 @@ pub struct Kernel<W> {
     pub static_eval: Option<fn(&mut W, &mut Kernel<W>)>,
     /// Set by dynamic code when it writes something the static part reads.
     pub static_dirty: bool,
+    /// Combinational-only part of the static evaluation, run ahead of a thread that may read
+    /// what it computes (comb logic is ahead of the active region in the interpreter).
+    pub static_comb: Option<fn(&mut W, &mut Kernel<W>)>,
+    /// A store changed an input of the static part since the combinational logic last settled.
+    pub comb_dirty: bool,
+    /// Inputs stored since the combinational logic last settled (each once).
+    pub dirty_vars: Vec<u32>,
+    dirty_seen: Vec<bool>,
+    /// The last static evaluation committed clocked state (the static part's share of the NBA
+    /// region): the event-driven non-blocking writes of the step are applied right after it, in
+    /// the same region, before the threads it woke run.
+    pub static_nba: bool,
     /// Forced cells (`force`): the cell, and the forced bits (`None`: the whole cell). The
     /// counterpart of `carc-interp`'s `Cell::forced`/`force_mask`.
     forced: std::collections::HashMap<u32, Option<BitVec>>,
@@ -435,15 +453,106 @@ pub struct Kernel<W> {
     initial_edges_done: bool,
 }
 
+/// `CARC_RT_PROF=1`: a SIGPROF sampler attributing time to kernel phases and, for generated
+/// process bodies, to threads. Only atomics are touched by the handler.
+mod prof {
+    use std::sync::atomic::{AtomicU8, AtomicU32, Ordering::Relaxed};
+    pub static ON: AtomicU8 = AtomicU8::new(0);
+    pub static PHASE: AtomicU8 = AtomicU8::new(0);
+    pub static CUR: AtomicU32 = AtomicU32::new(0);
+    pub const PHASES: [&str; 6] = [
+        "kernel",
+        "thread-body",
+        "notify",
+        "nba-write",
+        "static-eval",
+        "other",
+    ];
+    pub static PH: [AtomicU32; 6] = [const { AtomicU32::new(0) }; 6];
+    pub static TH: [AtomicU32; 1 << 16] = [const { AtomicU32::new(0) }; 1 << 16];
+
+    extern "C" fn handler(_: libc::c_int) {
+        let p = PHASE.load(Relaxed) as usize;
+        PH[p.min(5)].fetch_add(1, Relaxed);
+        if p == 1 {
+            TH[CUR.load(Relaxed) as usize & 0xffff].fetch_add(1, Relaxed);
+        }
+    }
+
+    pub fn start() {
+        if std::env::var_os("CARC_RT_PROF").is_none() || ON.swap(1, Relaxed) == 1 {
+            return;
+        }
+        unsafe {
+            libc::signal(libc::SIGPROF, handler as *const () as libc::sighandler_t);
+            let it = libc::itimerval {
+                it_interval: libc::timeval {
+                    tv_sec: 0,
+                    tv_usec: 1000,
+                },
+                it_value: libc::timeval {
+                    tv_sec: 0,
+                    tv_usec: 1000,
+                },
+            };
+            libc::setitimer(libc::ITIMER_PROF, &it, std::ptr::null_mut());
+        }
+    }
+
+    #[inline(always)]
+    pub fn set(p: u8) {
+        PHASE.store(p, Relaxed);
+    }
+
+    pub fn report(inst_of: impl Fn(usize) -> u32) {
+        if ON.load(Relaxed) == 0 {
+            return;
+        }
+        let total: u32 = PH.iter().map(|x| x.load(Relaxed)).sum();
+        eprintln!("CARC_RT_PROF samples={total}");
+        for (i, n) in PHASES.iter().enumerate() {
+            eprintln!("  phase {n}: {}", PH[i].load(Relaxed));
+        }
+        let mut v: Vec<(u32, usize)> = (0..1 << 16)
+            .map(|i| (TH[i].load(Relaxed), i))
+            .filter(|x| x.0 > 0)
+            .collect();
+        v.sort_by(|a, b| b.cmp(a));
+        for (n, t) in v.into_iter().take(15) {
+            eprintln!("  thread {t} (inst {}): {n}", inst_of(t));
+        }
+    }
+}
+
+impl<W> Drop for Kernel<W> {
+    fn drop(&mut self) {
+        prof::report(|t| self.th.get(t).map_or(0, |m| m.inst));
+        if std::env::var_os("CARC_RT_STATS").is_some() {
+            let s = &self.stats;
+            eprintln!(
+                "CARC_RT_STATS threads={} activations={} notifies={} waiters_on_notified={} waiters_sorted={} static_evals={}",
+                self.th.len(),
+                s[0],
+                s[1],
+                s[2],
+                s[3],
+                s[4]
+            );
+        }
+    }
+}
+
 impl<W> Kernel<W> {
     /// A kernel for a design with `ncells` variable cells.
     pub fn new(ctx: Context, ncells: usize) -> Self {
+        prof::start();
         Kernel {
             ctx,
             files: super::fileio::Files::new(),
             th: Vec::new(),
             waiters: Vec::new(),
             free_waiters: Vec::new(),
+            in_lists: Vec::new(),
             // One more cell than the model has: the heap cell (`Kernel::heap_cell`).
             cell_waiters: (0..=ncells).map(|_| Vec::new()).collect(),
             heap: ncells as u32,
@@ -467,6 +576,7 @@ impl<W> Kernel<W> {
             fin_entry: false,
             cur: 0,
             activations: 0,
+            stats: [0; 5],
             max_activations: 50_000_000,
             finals: Vec::new(),
             time0: Vec::new(),
@@ -474,6 +584,11 @@ impl<W> Kernel<W> {
             initial_edges_done: false,
             static_eval: None,
             static_dirty: false,
+            static_comb: None,
+            comb_dirty: false,
+            dirty_vars: Vec::new(),
+            dirty_seen: vec![false; ncells],
+            static_nba: false,
             forced: std::collections::HashMap::new(),
             any_forced: false,
             co: super::coro::Coro::default(),
@@ -728,10 +843,22 @@ impl<W> Kernel<W> {
         m.epoch += 1;
         let epoch = m.epoch;
         let wid = self.free_waiters.pop().unwrap_or(self.waiters.len() as u32);
+        if wid as usize >= self.in_lists.len() {
+            self.in_lists.resize(wid as usize + 1, 0);
+        }
+        // a recycled slot may still be listed (stale) where it was not swept since
+        let listed_before = self.in_lists[wid as usize] != 0;
         for t in &terms {
             let l = &mut self.cell_waiters[t.cell as usize];
-            if !l.contains(&wid) {
+            let dup = if listed_before {
+                l.contains(&wid)
+            } else {
+                // only an earlier term of this call can have pushed it, and it is then last
+                l.last() == Some(&wid)
+            };
+            if !dup {
                 l.push(wid);
+                self.in_lists[wid as usize] += 1;
             }
         }
         let wt = Waiter {
@@ -810,6 +937,15 @@ impl<W> Kernel<W> {
     }
 
     fn notify_now(&mut self, cell: u32, now: Now<'_>) {
+        let prev = prof::PHASE.load(std::sync::atomic::Ordering::Relaxed);
+        prof::set(2);
+        self.notify_now_inner(cell, now);
+        prof::set(prev);
+    }
+
+    fn notify_now_inner(&mut self, cell: u32, now: Now<'_>) {
+        self.stats[1] += 1;
+        self.stats[2] += self.cell_waiters[cell as usize].len() as u64;
         if self.cell_waiters[cell as usize].len() == 1 {
             let w = self.cell_waiters[cell as usize][0];
             self.check_waiter(w, cell, now);
@@ -817,18 +953,13 @@ impl<W> Kernel<W> {
             return;
         }
         let mut ids = self.cell_waiters[cell as usize].clone();
+        self.stats[3] += ids.len() as u64;
         // Resumed coroutines first, in creation order, then the statically triggered
         // `always @(...)` blocks, last-defined first.
         let th = &self.th;
         let ws = &self.waiters;
         ids.sort_by_key(|w| match &ws[*w as usize] {
-            Some(wt) => {
-                if th[wt.thread as usize].static_always {
-                    (1u8, usize::MAX - wt.thread as usize)
-                } else {
-                    (0u8, wt.thread as usize)
-                }
-            }
+            Some(wt) => Self::wkey_of(th, wt.thread),
             None => (2, *w as usize),
         });
         for w in ids {
@@ -837,10 +968,26 @@ impl<W> Kernel<W> {
         self.sweep(cell);
     }
 
+    /// Notification order of the waiter of thread `tid`.
+    fn wkey_of(th: &[Thread<W>], tid: u32) -> (u8, usize) {
+        if th[tid as usize].static_always {
+            (1u8, usize::MAX - tid as usize)
+        } else {
+            (0u8, tid as usize)
+        }
+    }
+
     /// Drop the ids of vacated waiters from a cell's list and recycle their slots.
     fn sweep(&mut self, cell: u32) {
         let ws = &self.waiters;
-        self.cell_waiters[cell as usize].retain(|w| ws[*w as usize].is_some());
+        let il = &mut self.in_lists;
+        self.cell_waiters[cell as usize].retain(|w| {
+            let live = ws[*w as usize].is_some();
+            if !live {
+                il[*w as usize] -= 1;
+            }
+            live
+        });
     }
 
     fn check_waiter(&mut self, wid: u32, cell: u32, now: Now<'_>) {
@@ -1038,6 +1185,7 @@ impl<W> Kernel<W> {
             return;
         }
         self.activations += 1;
+        self.stats[0] += 1;
         let limit = if self.max_activations == 0 {
             50_000_000
         } else {
@@ -1056,7 +1204,37 @@ impl<W> Kernel<W> {
         };
         self.fin_entry = self.status.is_some();
         self.cur = tid;
+        prof::CUR.store(tid, std::sync::atomic::Ordering::Relaxed);
+        prof::set(1);
         f(w, self, Tc { tid, inst });
+        prof::set(0);
+    }
+
+    /// A store to an input of the static part: the static evaluation is due, and combinational
+    /// logic downstream of the input must settle before the next thread runs.
+    #[inline(always)]
+    pub fn dirty_in(&mut self, v: usize) {
+        self.static_dirty = true;
+        self.comb_dirty = true;
+        if let Some(s) = self.dirty_seen.get_mut(v)
+            && !std::mem::replace(s, true)
+        {
+            self.dirty_vars.push(v as u32);
+        }
+    }
+
+    /// The inputs stored since the last call (`static_comb`).
+    pub fn take_dirty(&mut self) -> Vec<u32> {
+        let v = std::mem::take(&mut self.dirty_vars);
+        for x in &v {
+            self.dirty_seen[*x as usize] = false;
+        }
+        v
+    }
+
+    /// Is an active-region item (a woken thread, a comb process) queued?
+    pub fn has_active(&self) -> bool {
+        !self.comb.is_empty() || !self.comb_late.is_empty() || !self.active.is_empty()
     }
 
     fn pop_active(&mut self) -> Option<Item<W>> {
@@ -1071,10 +1249,21 @@ impl<W> Kernel<W> {
             // A run queued before the thread was redirected (`Kernel::redirect`) is stale.
             Item::Run(t, g) => {
                 if self.th[t as usize].run_gen == g {
+                    // combinational logic reacts before the processes woken in the same step
+                    if self.comb_dirty
+                        && let Some(f) = self.static_comb
+                    {
+                        self.comb_dirty = false;
+                        f(w, self);
+                    }
                     self.run_thread(w, t);
                 }
             }
-            Item::Write(f) => f(w, self),
+            Item::Write(f) => {
+                prof::set(3);
+                f(w, self);
+                prof::set(0);
+            }
         }
     }
 
@@ -1117,8 +1306,26 @@ impl<W> Kernel<W> {
                 self.active.extend(q);
             } else if self.static_dirty && self.static_eval.is_some() {
                 self.static_dirty = false;
+                self.comb_dirty = false;
                 if let Some(f) = self.static_eval {
+                    self.stats[4] += 1;
+                    if self.stats[4].is_multiple_of(1_000_000)
+                        && std::env::var_os("CARC_RT_STATS").is_some()
+                    {
+                        eprintln!(
+                            "CARC_RT_STATS static_eval calls={} time={} activations={}",
+                            self.stats[4], self.ctx.time, self.activations
+                        );
+                    }
                     f(w, self);
+                }
+                // the NBA region holds the static commit and the event-driven writes together:
+                // threads woken by the commit run after both
+                if std::mem::take(&mut self.static_nba) && !self.nba.is_empty() {
+                    let q = std::mem::take(&mut self.nba);
+                    for it in q {
+                        self.exec_item(w, it);
+                    }
                 }
             } else if !self.nba.is_empty() {
                 let q = std::mem::take(&mut self.nba);

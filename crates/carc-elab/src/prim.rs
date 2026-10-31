@@ -166,7 +166,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
 
     /// One-bit value of a primitive input connection.
     fn pin(&mut self, e: Expression<'d>) -> ValueId {
-        self.expr4 = self.cx.mode.nets4;
+        self.expr4 = self.cx.expr4_item();
         let v = self.expr(e);
         self.expr4 = false;
         match self.bi(v) {
@@ -439,7 +439,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let span = out.source_range();
         let delay = self.pgate_delay(inst, span);
         let curs: Vec<ValueId> = ins.iter().map(|&c| self.pin(c)).collect();
-        let keep4 = self.cx.mode.nets4;
+        let keep4 = self.cx.expr4_item();
         let mut res = self.pconst('x', keep4);
         for (inputs, output, state) in prim.primitive_table() {
             let Some(oc) = output.chars().next() else {

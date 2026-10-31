@@ -65,6 +65,8 @@ pub fn inc(a: E) -> E {
 #[derive(Clone, Debug)]
 pub enum St {
     Blk(usize, E),
+    /// Blocking write of the part select `var[lsb +: w]`.
+    Slc(usize, u32, u32, E),
     Nba(usize, E),
     If(E, Vec<St>, Vec<St>),
     /// `$display(fmt, vars...)` of 8-bit-widened variables.
@@ -239,6 +241,15 @@ fn emit_st(b: &mut BodyBuilder, c: &Ctx, s: &St) {
             } else {
                 b.nba(Place::Var(c.ids[*d]), val);
             }
+        }
+        St::Slc(d, lsb, w, e) => {
+            let val = emit(b, c, e);
+            let val = fit(b, val, *w);
+            let at = b.uint(32, u64::from(*lsb));
+            b.assign(
+                Place::Slice(Box::new(Place::Var(c.ids[*d])), at, *w, SliceDir::Up),
+                val,
+            );
         }
         St::HBlk(kid, var, e) => {
             let val = emit(b, c, e);

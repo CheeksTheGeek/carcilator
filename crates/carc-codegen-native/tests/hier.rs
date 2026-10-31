@@ -40,6 +40,15 @@ fn same(name: &str, src: &str) {
     );
 }
 
+/// As [`same`], for designs whose clocked logic is static beside event-driven comb blocks (the
+/// static/dynamic boundary): the output must equal the interpreter's whichever path was taken.
+fn same_mixed(name: &str, src: &str) {
+    let d = elaborate_src(name, src);
+    let want = interp(&d);
+    let got = run_generated_hier(&d, name);
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+}
+
 #[test]
 fn child_with_own_processes_and_ports() {
     same(
@@ -743,7 +752,7 @@ endmodule
 /// it, ordered only by sensitivity (an `always @(f2, g2)` that writes g2 after reading it).
 #[test]
 fn comb_blocks_with_read_before_write_order() {
-    same(
+    same_mixed(
         "hier_order_multi",
         r#"
 module top;

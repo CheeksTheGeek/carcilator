@@ -204,6 +204,56 @@ fn casez_wildcard_keeps_two_state_nets() {
     assert!(out.contains("r=2"), "{out}");
 }
 
+/// One Z pad among many unrelated nets: only the pad, what drives it and what it feeds keep
+/// four-state types; every other net stays two-state. The counts are printed and asserted both
+/// ways (a gate that matches nothing proves nothing).
+#[test]
+fn tristate_selective_nets() {
+    let d = elab_ok("tristate_selective");
+    let mut four: Vec<String> = Vec::new();
+    let mut two: Vec<String> = Vec::new();
+    for def in d.defs.iter() {
+        for v in def.vars.iter() {
+            if !matches!(
+                v.kind,
+                carc_ir::VarKind::Net { .. } | carc_ir::VarKind::Port { .. }
+            ) {
+                continue;
+            }
+            let is4 = d.types.bits_info(v.ty).is_some_and(|i| i.four_state);
+            if is4 {
+                four.push(v.name.as_str().to_string());
+            } else {
+                two.push(v.name.as_str().to_string());
+            }
+        }
+    }
+    four.sort();
+    two.sort();
+    eprintln!("four-state: {four:?}\ntwo-state: {two:?}");
+    for n in ["pad", "seen", "seen2"] {
+        assert!(
+            four.iter().any(|x| x == n),
+            "{n} must be four-state: {four:?}"
+        );
+    }
+    for n in ["u0", "u1", "u2", "u3", "u4", "u5"] {
+        assert!(
+            two.iter().any(|x| x == n),
+            "{n} must stay two-state: {two:?}"
+        );
+    }
+    assert!(four.len() <= 6, "too many four-state nets: {four:?}");
+    assert!(two.len() >= 6, "too few two-state nets: {two:?}");
+    let (st, out) = run("tristate_selective", &d);
+    assert!(
+        matches!(st, ExitStatus::Finish | ExitStatus::Quiescent),
+        "{st:?}"
+    );
+    assert!(out.contains("en=1 seen=a seen2=b"), "{out}");
+    assert!(out.contains("en=0 seen="), "{out}");
+}
+
 #[test]
 fn tristate_single_driver() {
     let d = elab_ok("tristate_single_driver");

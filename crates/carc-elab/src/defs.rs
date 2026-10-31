@@ -211,6 +211,8 @@ struct DefOut {
     msgs: Vec<Msg>,
     names: BTreeMap<u32, String>,
     saw_z: bool,
+    /// Processes lowered with a Z literal (continuous assigns, net initialisers, gates, UDPs).
+    z_lit: Vec<usize>,
     pkg_calls: Vec<(PkgId, FuncId)>,
 }
 
@@ -475,6 +477,14 @@ struct P1<'d> {
     mode: Mode,
     /// A `tri*` net or an `inout` port exists.
     tristate: bool,
+    /// Nets (definition index, variable name) that are Z sources by declaration: `tri*`, `trireg`,
+    /// `inout` ports, nets with a drive-strength initialiser.
+    z_decl: Vec<(usize, String)>,
+    /// Items (definition index, item index = process index) that are Z sources: gates and UDPs with
+    /// Z outputs or pulls, items with a drive strength.
+    z_items: Vec<(usize, usize)>,
+    /// Every net or `inout` port: the variables that may be four-state (`zset`).
+    z_cand: std::collections::HashSet<(usize, String)>,
     /// `inout` ports declared `tri0`/`tri1`: the pull their alias chain inherits.
     pull_ports: Vec<(DefId, carc_ir::VarId, carc_ir::Resolution)>,
     pkgs: PkgTable,
@@ -687,8 +697,14 @@ impl<'d> P1<'d> {
                         )
                     {
                         self.tristate = true;
+                        self.z_decl.push((di, name.clone()));
                     }
-                    let Some(ty) = self.type_of(*m, "variable", is_net || inout) else {
+                    let may4 = is_net || inout;
+                    if may4 {
+                        self.z_cand.insert((di, name.clone()));
+                    }
+                    let keep4 = may4 && self.mode.net4(di, &name);
+                    let Some(ty) = self.type_of(*m, "variable", keep4) else {
                         continue;
                     };
                     let kind = match (port, is_net) {
@@ -733,6 +749,7 @@ impl<'d> P1<'d> {
                         info.items.push(Item::NetInit(*m, v));
                         if !crate::prim::pair_is_default(&m.net_drive_strength()) {
                             self.tristate = true;
+                            self.z_decl.push((di, name.clone()));
                         }
                     }
                 }
@@ -799,6 +816,7 @@ impl<'d> P1<'d> {
                 YK::ContinuousAssign => {
                     if !crate::prim::pair_is_default(&m.continuous_assign_drive_strength()) {
                         self.tristate = true;
+                        self.z_items.push((di, self.infos[di].items.len()));
                     }
                     self.infos[di].items.push(Item::Cont(*m));
                 }
@@ -849,12 +867,18 @@ impl<'d> P1<'d> {
             self.note("Unsupported in carcilator: primitive instance without syntax".into());
             return;
         };
+        let mut z_src = false;
         if !crate::prim::pair_is_default(&inst.primitive_instance_drive_strength()) {
             self.tristate = true;
+            z_src = true;
         }
         if let Some(g) = crate::prim::gate_of(&kw) {
             if crate::prim::gate_has_z(g) || g == "pullup" || g == "pulldown" {
                 self.tristate = true;
+                z_src = true;
+            }
+            if z_src {
+                self.z_items.push((di, self.infos[di].items.len()));
             }
             self.infos[di].items.push(Item::Gate(inst, g));
             return;
@@ -864,6 +888,9 @@ impl<'d> P1<'d> {
             return;
         };
         if !prim.primitive_is_sequential() {
+            if z_src {
+                self.z_items.push((di, self.infos[di].items.len()));
+            }
             self.infos[di].items.push(Item::Udp(inst, prim));
             return;
         }
@@ -1223,29 +1250,45 @@ pub(crate) fn elaborate(design: &sv_lang::Design, opts: ElabOptions) -> (Design,
         model_prefix: opts.model_prefix,
         coverage: opts.coverage,
         nets4: false,
+        z: None,
     };
-    let (d, msgs, tristate) = elaborate_in(design, opts, mode);
+    let (d, msgs, tristate, seeds) = elaborate_in(design, opts, mode);
     if tristate && !mode.four_state {
-        // Z must survive net resolution: elaborate again with four-state nets.
+        // Z must survive net resolution: elaborate again with four-state types for the nets that
+        // can carry Z (`zset`), found on the IR of this pass.
+        let z: &'static crate::zset::ZSet = Box::leak(Box::new(crate::zset::compute(&d, &seeds)));
+        if std::env::var_os("CARC_ZSET_DEBUG").is_some() {
+            eprintln!(
+                "zset: {} of {} nets four-state, {} source/driver processes",
+                z.nets.len(),
+                seeds.cand.len(),
+                z.procs.len()
+            );
+        }
         let m = Mode {
             nets4: true,
+            z: Some(z),
             ..mode
         };
-        let (d, msgs, _) = elaborate_in(design, opts, m);
+        let (d, msgs, ..) = elaborate_in(design, opts, m);
         return (d, msgs);
     }
     (d, msgs)
 }
 
-/// One elaboration in `mode`; the flag is true when the design has tri-state constructs.
+/// One elaboration in `mode`; the flag is true when the design has tri-state constructs, and the
+/// seeds are the Z sources of this pass (`zset`).
 fn elaborate_in(
     design: &sv_lang::Design,
     opts: ElabOptions,
     mode: Mode,
-) -> (Design, Vec<Msg>, bool) {
+) -> (Design, Vec<Msg>, bool, crate::zset::ZSeeds) {
     let mut p = P1 {
         mode,
         tristate: false,
+        z_decl: Vec::new(),
+        z_items: Vec::new(),
+        z_cand: Default::default(),
         pull_ports: Vec::new(),
         pkgs: PkgTable::default(),
         pkg_infos: Vec::new(),
@@ -1370,7 +1413,13 @@ fn elaborate_in(
     let mut conns: Vec<Vec<Vec<PortBinding>>> = Vec::new();
     let mut pkg_calls: Vec<(PkgId, FuncId)> = Vec::new();
     let mut newdefs = carc_ir::IndexVec::new();
-    for o in outs {
+    let mut zseeds = crate::zset::ZSeeds {
+        decl: std::mem::take(&mut p.z_decl),
+        procs: std::mem::take(&mut p.z_items),
+        cand: std::mem::take(&mut p.z_cand),
+    };
+    for (di, o) in outs.into_iter().enumerate() {
+        zseeds.procs.extend(o.z_lit.iter().map(|i| (di, *i)));
         let map = merge_types(&mut p.out.types, &o.types, seed_len);
         let mut def = o.def;
         remap_def(&mut def, &map, seed_len);
@@ -1483,7 +1532,7 @@ fn elaborate_in(
         files[k as usize] = v;
     }
     p.out.files.files = files;
-    (p.out, msgs, saw_z)
+    (p.out, msgs, saw_z, zseeds)
 }
 
 /// A `tri0`/`tri1` net declared on a child's `inout` port pulls the net the port shares storage
@@ -1643,6 +1692,7 @@ fn build_def<'d>(
         samp: Default::default(),
         drive: None,
         in_class: false,
+        item_z: false,
     };
     cx.samp.enabled = true;
     cx.samp.base = def.vars.len();
@@ -1678,8 +1728,21 @@ fn build_def<'d>(
         def.vars[carc_ir::id::<VarId>(vi)].init = Some(bid);
     }
     // Processes.
-    for it in &info.items {
+    let mut z_lit = Vec::new();
+    for (idx, it) in info.items.iter().enumerate() {
+        cx.item_z = mode.z.is_none_or(|z| z.procs.contains(&(me, idx)));
+        let saw_before = std::mem::replace(&mut cx.saw_z, false);
         let (kind, sens, body) = lower_item(&mut cx, &mut types, it);
+        if cx.saw_z
+            && matches!(
+                it,
+                Item::Cont(_) | Item::NetInit(..) | Item::Gate(..) | Item::Udp(..)
+            )
+        {
+            z_lit.push(idx);
+        }
+        cx.saw_z |= saw_before;
+        cx.item_z = false;
         let bid = def.bodies.push(body);
         if let Some(d) = cx.drive.take() {
             def.drives.push((carc_ir::id(def.procs.len()), d));
@@ -1743,6 +1806,7 @@ fn build_def<'d>(
         conns,
         names: std::mem::take(&mut cx.locs.names),
         saw_z: cx.saw_z,
+        z_lit,
         pkg_calls: std::mem::take(&mut cx.pkg_calls),
         msgs: cx.msgs,
     }
@@ -1850,6 +1914,7 @@ fn build_pkg<'d>(
         samp: Default::default(),
         drive: None,
         in_class: false,
+        item_z: false,
     };
     let mut func_msgs = Vec::new();
     for &fs in &pi.funcs {
@@ -2070,7 +2135,7 @@ fn lower_item<'d>(
                     lw.net_delay = lw.delay_amount_of(d, init.source_range());
                 }
                 let ty = lw.cx.info().var_ty[v.index()];
-                lw.expr4 = lw.cx.mode.nets4;
+                lw.expr4 = lw.cx.expr4_item();
                 let val = lw.expr(init);
                 lw.expr4 = false;
                 let val = lw.fit(val, ty);

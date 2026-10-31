@@ -10,9 +10,11 @@
 use crate::model::*;
 use carc_analyze::comb::consumed;
 use carc_analyze::drivers::ConflictKind;
-use carc_analyze::global::{CellId, GlobalView};
+use carc_analyze::global::{CellId, CellKind, GlobalView};
 use carc_analyze::slots::Ctx;
-use carc_analyze::{Access, Analysis, DefAnalysis, SlotId, Unit, UnitClass, UnitId, UnitOrigin};
+use carc_analyze::{
+    Access, AccessSet, Analysis, DefAnalysis, SlotId, Unit, UnitClass, UnitId, UnitOrigin,
+};
 use carc_ir::*;
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
@@ -42,7 +44,24 @@ fn def_facts<'d>(d: &'d Design, da: &DefAnalysis) -> DefFacts<'d> {
         match u.class {
             UnitClass::Timed => add(i, DynReason::Timed),
             UnitClass::Hybrid => add(i, DynReason::Hybrid),
-            UnitClass::Clocked | UnitClass::Level => {}
+            UnitClass::Clocked | UnitClass::Level => {
+                // the entry wait is the only suspension a clocked or level unit may have
+                if let Some((pr, body)) = proc_body(d, da.def, u) {
+                    let extra = match &pr.sens {
+                        Sensitivity::Explicit(_) => body.may_suspend(),
+                        _ => {
+                            body.blocks
+                                .iter()
+                                .filter(|b| b.term.is_suspending())
+                                .count()
+                                > 1
+                        }
+                    };
+                    if extra {
+                        add(i, DynReason::Suspends);
+                    }
+                }
+            }
             _ => {
                 if u.flags.suspends {
                     add(i, DynReason::Suspends);
@@ -74,6 +93,24 @@ fn def_facts<'d>(d: &'d Design, da: &DefAnalysis) -> DefFacts<'d> {
             if delayed_nba {
                 add(i, DynReason::Suspends);
             }
+            // The native generator samples whole variables only (`stat.rs` `trigger_expr`,
+            // `level_terms`): an event term on a select or a field keeps the unit dynamic.
+            if matches!(u.class, UnitClass::Clocked | UnitClass::Level) {
+                let ev = match &pr.sens {
+                    Sensitivity::Explicit(ev) => Some(ev),
+                    _ => match &body.blocks[body.entry].term {
+                        Terminator::Wait { event, .. } => Some(event),
+                        _ => None,
+                    },
+                };
+                let plain = |pl: &Place| {
+                    matches!(pl, Place::Var(_))
+                        || matches!(pl, Place::Hier(h, _) if matches!(h.root, HierRoot::Up(0)))
+                };
+                if ev.is_some_and(|ev| ev.terms.iter().any(|t| !plain(&t.place))) {
+                    add(i, DynReason::Incomplete);
+                }
+            }
             if u.class == UnitClass::Clocked {
                 let ev = match &pr.sens {
                     Sensitivity::Explicit(ev) => Some(ev),
@@ -90,11 +127,7 @@ fn def_facts<'d>(d: &'d Design, da: &DefAnalysis) -> DefFacts<'d> {
             let proc_comb =
                 u.class.is_comb_like() && u.kind.is_some_and(|k| k != ProcKind::ContAssign);
             if proc_comb {
-                let whole = whole_writes(body);
-                hazard[i] = u
-                    .writes
-                    .iter()
-                    .any(|a| !da.slots.as_var(a.slot).is_some_and(|v| whole.contains(&v)));
+                hazard[i] = !u.writes.subtract(&u.must_writes).is_empty();
             }
         }
         if u.class.is_comb_like() {
@@ -150,17 +183,6 @@ pub(crate) fn schedule_design(d: &Design, a: &Analysis, o: &SchedOptions) -> Sch
     sb.run(pkg_inits)
 }
 
-/// Side effects whose order against other side effects is not fixed by the schedule. Initial,
-/// final and timed code is excluded: the equivalence rule requires it to print at instants that
-/// no static unit prints at (precondition 1).
-fn effectful(u: &Unit) -> bool {
-    u.flags.side_effects
-        && !matches!(
-            u.class,
-            UnitClass::Initial | UnitClass::Final | UnitClass::Timed
-        )
-}
-
 /// Two clocked bodies that wait on the opposite edges of the same bits: they never run in the same
 /// time step, so neither the order of their side effects nor a blocking write one makes and the
 /// other reads is observable (Verilator orders `act`-region triggers by edge, never both at once).
@@ -207,59 +229,6 @@ fn all_accesses(u: &Unit) -> impl Iterator<Item = &Access> {
         .chain(u.watches.iter().flat_map(|w| w.iff_reads.iter()))
 }
 
-/// Variables written as a whole on every path from the entry to the end of the body.
-fn whole_writes(body: &Body) -> HashSet<VarId> {
-    let n = body.blocks.len();
-    let own: Vec<HashSet<VarId>> = body
-        .blocks
-        .iter()
-        .map(|b| {
-            let mut s = HashSet::new();
-            for v in &b.ops {
-                if let Op::Write {
-                    place: Place::Var(x),
-                    kind: WriteKind::Blocking,
-                    ..
-                } = &body.values[*v].op
-                {
-                    s.insert(*x);
-                }
-            }
-            s
-        })
-        .collect();
-    // None = "everything" (not yet constrained).
-    let mut out: Vec<Option<HashSet<VarId>>> = vec![None; n];
-    for _ in 0..(4 * n + 8) {
-        let mut changed = false;
-        for bi in (0..n).rev() {
-            let succs = body.blocks[BlockId::new(bi)].term.successors();
-            let mut meet: Option<HashSet<VarId>> = if succs.is_empty() {
-                Some(HashSet::new())
-            } else {
-                None
-            };
-            for s in succs {
-                if let Some(so) = &out[s.index()] {
-                    meet = Some(match meet {
-                        None => so.clone(),
-                        Some(m) => m.intersection(so).copied().collect(),
-                    });
-                }
-            }
-            let new = meet.map(|m| m.union(&own[bi]).copied().collect::<HashSet<_>>());
-            if new != out[bi] {
-                out[bi] = new;
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
-    out[body.entry.index()].take().unwrap_or_default()
-}
-
 struct Sched<'a> {
     d: &'a Design,
     a: &'a Analysis,
@@ -270,11 +239,74 @@ struct Sched<'a> {
     why: Vec<Vec<DynReason>>,
 }
 
+/// Which cells and combinational units may be stale for event-driven code (see `Sched::run`).
+struct Fresh {
+    cell: Vec<bool>,
+    unit: Vec<bool>,
+    /// Units that became fresh since the caller last looked.
+    newly: Vec<usize>,
+}
+
+impl Fresh {
+    fn new(ncells: usize, nunits: usize) -> Fresh {
+        Fresh {
+            cell: vec![false; ncells],
+            unit: vec![false; nunits],
+            newly: Vec::new(),
+        }
+    }
+
+    /// `c` changes while event-driven code runs: the combinational units reading it, and what
+    /// they write, are stale until the next evaluation.
+    fn cell(
+        &mut self,
+        c: CellId,
+        units: &carc_ir::IndexVec<UnitId, Unit>,
+        readers: &HashMap<CellId, Vec<(usize, Access)>>,
+    ) {
+        let mut work = vec![c];
+        while let Some(c) = work.pop() {
+            if std::mem::replace(&mut self.cell[c.index()], true) {
+                continue;
+            }
+            for (r, _) in readers.get(&c).into_iter().flatten() {
+                let u = &units[UnitId::new(*r)];
+                if u.class.is_comb_like() && !std::mem::replace(&mut self.unit[*r], true) {
+                    self.newly.push(*r);
+                    work.extend(u.writes.iter().map(|a| a.slot));
+                }
+            }
+        }
+    }
+}
+
 impl<'a> Sched<'a> {
     fn add(&mut self, u: usize, r: DynReason) {
         if !self.why[u].contains(&r) {
             self.why[u].push(r);
         }
+    }
+
+    /// May event-driven code and the static schedule share this cell through the boundary?
+    fn crosses(&self, c: CellId) -> bool {
+        if !self.o.boundary {
+            return false;
+        }
+        let info = &self.g.cells[c];
+        let CellKind::Var(inst, v) = info.kind else {
+            return false;
+        };
+        let def = self.d.insts[inst].def;
+        if self.o.opaque.contains(&(def.index(), v.index())) {
+            return false;
+        }
+        // a resolved net keeps its drivers in the kernel
+        if let Some(VarKind::Net { resolution, .. }) = &info.var_kind
+            && (*resolution != Resolution::Wire || self.g.drivers.of_slot(c).len() > 1)
+        {
+            return false;
+        }
+        true
     }
 
     fn unit(&self, i: usize) -> &'a Unit {
@@ -295,26 +327,122 @@ impl<'a> Sched<'a> {
         (&self.a.defs[self.d.insts[r.inst].def], r)
     }
 
-    /// Is something in the driver cone of `cell` an edge-triggered writer?
-    fn generated(&self, cell: CellId) -> bool {
-        let mut stack = vec![cell];
-        let mut seen_cells = HashSet::new();
-        let mut seen_units = HashSet::new();
-        while let Some(s) = stack.pop() {
-            if !seen_cells.insert(s) {
-                continue;
+    fn cell_name(&self, c: CellId) -> String {
+        match self.g.cells[c].kind {
+            CellKind::Var(inst, v) => {
+                let i = &self.d.insts[inst];
+                format!(
+                    "{}:{}.{}",
+                    inst.index(),
+                    i.name.as_str(),
+                    self.d.defs[i.def].vars[v].name.as_str()
+                )
             }
-            for e in self.g.drivers.of_slot(s) {
-                let w = &self.g.units[e.unit];
-                if w.class.is_edge() {
-                    return true;
+            k => format!("{k:?}"),
+        }
+    }
+
+    /// Is the loop of `members` free of bit-level feedback, and are all its members stateless?
+    /// Then it only looks cyclic because a unit groups several outputs (or a bus is one slot):
+    /// the bits it computes have exactly one value for given inputs, whichever order they are
+    /// evaluated in and whatever transient values the inputs went through, and the settle
+    /// iteration reaches it. A store is one node (writes it makes, storage it depends on); a unit
+    /// without per-store dependencies is one node reading what it does not write itself (the
+    /// LRM sensitivity of `always_comb`).
+    fn false_loop(&self, members: &[UnitId]) -> bool {
+        let mut nodes: Vec<(AccessSet, AccessSet)> = Vec::new();
+        for m in members {
+            let u = &self.g.units[*m];
+            let r = self.uref(m.index());
+            if self.facts[self.d.insts[r.inst].def.index()].hazard[r.unit.index()] {
+                if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+                    eprintln!("SCHED-FALSELOOP size {} no: stateful member", members.len());
                 }
-                if w.class.is_comb_like() && seen_units.insert(e.unit) {
-                    stack.extend(w.reads.iter().map(|r| r.slot));
+                return false;
+            }
+            match &u.write_deps {
+                Some(v) if v.iter().all(|w| !w.reads.overlaps(&u.writes)) => {
+                    nodes.extend(v.iter().map(|w| (w.writes.clone(), w.reads.clone())))
+                }
+                // a unit that reads what it also writes may read the previous activation's value
+                // (`h2 = g2; g2 = f2;`): its result depends on history, not on the inputs alone
+                _ => {
+                    if u.reads.overlaps(&u.writes) {
+                        return false;
+                    }
+                    nodes.push((u.writes.clone(), u.reads.clone()))
                 }
             }
         }
-        false
+        let mut readers: HashMap<SlotId, Vec<(usize, u64, u64)>> = HashMap::new();
+        for (i, (_, rd)) in nodes.iter().enumerate() {
+            for a in rd.iter() {
+                readers.entry(a.slot).or_default().push((i, a.lo, a.hi));
+            }
+        }
+        let n = nodes.len();
+        let mut succ: Vec<Vec<usize>> = vec![Vec::new(); n];
+        let mut indeg = vec![0u32; n];
+        for (i, (wr, _)) in nodes.iter().enumerate() {
+            let mut seen = HashSet::new();
+            for a in wr.iter() {
+                for (j, lo, hi) in readers.get(&a.slot).into_iter().flatten() {
+                    if a.lo < *hi && *lo < a.hi && seen.insert(*j) {
+                        succ[i].push(*j);
+                        indeg[*j] += 1;
+                    }
+                }
+            }
+        }
+        let mut ready: Vec<usize> = (0..n).filter(|i| indeg[*i] == 0).collect();
+        let mut done = 0;
+        while let Some(i) = ready.pop() {
+            done += 1;
+            for j in std::mem::take(&mut succ[i]) {
+                indeg[j] -= 1;
+                if indeg[j] == 0 {
+                    ready.push(j);
+                }
+            }
+        }
+        if std::env::var_os("CARC_SCHED_DEBUG").is_some() && done < n {
+            let fmt = |s: &AccessSet| -> String {
+                s.iter()
+                    .take(4)
+                    .map(|a| {
+                        format!(
+                            "{}[{}..{}]{}",
+                            self.cell_name(CellId::new(a.slot.index())),
+                            a.lo,
+                            a.hi,
+                            if a.exact { "" } else { "~" }
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",")
+            };
+            for (w, r) in nodes
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| indeg[*i] > 0)
+                .map(|(_, n)| n)
+                .take(3)
+            {
+                eprintln!("SCHED-CYCNODE w=[{}] r=[{}]", fmt(w), fmt(r));
+            }
+        }
+        if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+            eprintln!(
+                "SCHED-FALSELOOP size {} nodes {n} {}",
+                members.len(),
+                if done == n {
+                    "yes".to_string()
+                } else {
+                    format!("no: {} nodes on a cycle", n - done)
+                }
+            );
+        }
+        done == n
     }
 
     /// Stimulus-like: waits on time or events and is not itself reactive logic.
@@ -382,7 +510,6 @@ impl<'a> Sched<'a> {
         let (d, g, o) = (self.d, self.g, self.o);
         let units = &g.units;
         let n = units.len();
-        let only_effect = units.iter().filter(|u| effectful(u)).count() <= 1;
         self.why = vec![Vec::new(); n];
         let comb_topo: HashSet<UnitId> = g.comb.topo.iter().copied().collect();
         let mut events: Vec<Option<&EventExpr>> = vec![None; n];
@@ -397,6 +524,9 @@ impl<'a> Sched<'a> {
                 self.add(i, why.clone());
             }
             events[i] = f.events[r.unit.index()];
+            if self.o.dynamic.contains(&(inst.def.index(), r.unit.index())) {
+                self.add(i, DynReason::Incomplete);
+            }
             if g.is_nonlocal(uid) {
                 self.add(i, DynReason::NonLocalStorage);
             }
@@ -405,15 +535,6 @@ impl<'a> Sched<'a> {
             }
             if u.class.is_comb_like() && !comb_topo.contains(&uid) {
                 self.add(i, DynReason::Incomplete);
-            }
-            if u.class == UnitClass::Clocked
-                && u.flags.side_effects
-                && !only_effect
-                && units
-                    .iter_enumerated()
-                    .any(|(j, v)| j != uid && effectful(v) && !opposite_edges(u, v))
-            {
-                self.add(i, DynReason::OrderedEffects);
             }
         }
 
@@ -427,7 +548,31 @@ impl<'a> Sched<'a> {
                 ) && self.timed_only(i)
             })
             .collect();
+        // Bits some unit uses as anything but a private temporary. A shared loop counter that
+        // every user assigns before it reads is neither a driver conflict nor a blocking race:
+        // nothing observes its value across activations, so the order of the users is free.
+        let nonpriv = {
+            let mut buf = carc_analyze::AccessBuf::default();
+            for u in units.iter() {
+                for a in all_accesses(u).chain(u.watches.iter().flat_map(|w| w.acc.iter())) {
+                    let one = AccessSet::from_raw(vec![*a]);
+                    buf.extend_set(&one.subtract(&u.temps));
+                }
+            }
+            buf.finish()
+        };
+        let is_private = |slot: SlotId, lo: u64, hi: u64| {
+            !nonpriv.overlaps_access(&Access {
+                slot,
+                lo,
+                hi,
+                exact: true,
+            })
+        };
         for c in &g.drivers.conflicts {
+            if is_private(c.slot, c.lo, c.hi) {
+                continue;
+            }
             // Resolved nets are legal and scheduled, except where a port connection drives
             // them: the driver of a connection is resolved with the others by the interpreter,
             // and that order is not modelled.
@@ -464,6 +609,9 @@ impl<'a> Sched<'a> {
         for (uid, u) in units.iter_enumerated() {
             if u.class.is_edge() {
                 for a in u.writes.subtract(&u.writes_nba).iter() {
+                    if is_private(a.slot, a.lo, a.hi) {
+                        continue;
+                    }
                     cand.entry(a.slot).or_default().push((uid.index(), *a));
                 }
             }
@@ -495,7 +643,7 @@ impl<'a> Sched<'a> {
             }
         }
 
-        // ---- generated clocks and latch glitches ---------------------------------------
+        // ---- latch glitches ---------------------------------------
         let mut comb_written = vec![false; g.ncells()];
         for u in units.iter() {
             if u.class.is_comb_like() {
@@ -504,37 +652,37 @@ impl<'a> Sched<'a> {
                 }
             }
         }
-        let mut gen_memo: HashMap<CellId, bool> = HashMap::new();
-        for (uid, u) in units.iter_enumerated() {
+        for (uid, _) in units.iter_enumerated() {
             let i = uid.index();
-            if u.class == UnitClass::Clocked {
-                let mut gen_ = false;
-                for w in &u.watches {
-                    if matches!(w.edge, Edge::Pos | Edge::Neg) {
-                        for a in w.acc.iter() {
-                            let gn = *gen_memo
-                                .entry(a.slot)
-                                .or_insert_with(|| self.generated(a.slot));
-                            gen_ |= gn;
-                        }
-                    }
-                }
-                if gen_ {
-                    let reads_comb = u
-                        .reads
-                        .iter()
-                        .chain(u.watches.iter().flat_map(|w| w.iff_reads.iter()))
-                        .any(|a| comb_written[a.slot.index()]);
-                    if reads_comb {
-                        self.add(i, DynReason::GeneratedClockReadsComb);
-                    }
-                }
-            }
+            let u = &units[uid];
             let r = self.uref(i);
             let hazard = self.facts[d.insts[r.inst].def.index()].hazard[r.unit.index()];
             if hazard {
-                let rd = u.reads.subtract(&u.writes);
-                if rd.iter().any(|a| comb_written[a.slot.index()]) {
+                // Only a change of what decides the path (conditions, store addresses) can make
+                // the unit visit an assigning path it would not take on the settled values; a
+                // glitch on the data it stores is overwritten by the final evaluation while the
+                // path is the same (clock-gate latch: `if (!clk) q = en`).
+                let rd = u
+                    .control_reads
+                    .as_ref()
+                    .unwrap_or(&u.reads)
+                    .subtract(&u.writes);
+                if self.o.strictness == Strictness::Exact
+                    && rd.iter().any(|a| comb_written[a.slot.index()])
+                {
+                    if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+                        let w: Vec<String> =
+                            u.writes.iter().map(|a| self.cell_name(a.slot)).collect();
+                        let r: Vec<String> = rd
+                            .iter()
+                            .filter(|a| comb_written[a.slot.index()])
+                            .map(|a| self.cell_name(a.slot))
+                            .collect();
+                        eprintln!(
+                            "SCHED-LATCH unit {i} kind {:?} writes {w:?} reads-comb {r:?}",
+                            u.kind
+                        );
+                    }
                     self.add(i, DynReason::LatchGlitch);
                 }
             }
@@ -558,7 +706,25 @@ impl<'a> Sched<'a> {
                         .any(|e| units[e.unit].class.is_comb_like() && !c.units.contains(&e.unit))
                 })
             });
-            if glitchy {
+            if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+                let names: Vec<String> = c
+                    .units
+                    .iter()
+                    .take(4)
+                    .map(|m| {
+                        units[*m]
+                            .writes
+                            .iter()
+                            .next()
+                            .map_or_else(String::new, |a| self.cell_name(a.slot))
+                    })
+                    .collect();
+                eprintln!(
+                    "SCHED-LOOP size {} glitchy {glitchy} e.g. {names:?}",
+                    c.units.len()
+                );
+            }
+            if glitchy && self.o.strictness == Strictness::Exact && !self.false_loop(&c.units) {
                 for u in &c.units {
                     self.add(u.index(), DynReason::LatchGlitch);
                 }
@@ -577,7 +743,68 @@ impl<'a> Sched<'a> {
             }
         }
         let mut queue: Vec<usize> = (0..n).filter(|i| !self.why[*i].is_empty()).collect();
+        let mut parent: Vec<usize> = (0..n).collect();
+        // Freshness (`Strictness::Relaxed` only). Event-driven code that runs in the active
+        // region reads, before the schedule's evaluation at the end of that region, the values
+        // the last evaluation left: flop outputs (committed only by an evaluation) and
+        // combinational logic of them are exactly what the event-driven run shows it. Only
+        // combinational logic that depends on something event-driven code (or the host) writes
+        // can be stale, so only that must be event-driven when a dynamic unit reads it.
+        let relaxed = self.o.strictness == Strictness::Relaxed;
+        let mut fresh = Fresh::new(g.ncells(), n);
+        if relaxed {
+            for (uid, u) in units.iter_enumerated() {
+                if !self.why[uid.index()].is_empty() {
+                    for a in u.writes.iter().chain(u.forced.iter()) {
+                        fresh.cell(a.slot, units, &readers);
+                    }
+                }
+            }
+            // cells nobody writes (top-level inputs) are changed by the host
+            let mut written = vec![false; g.ncells()];
+            for u in units.iter() {
+                for a in u.writes.iter().chain(u.forced.iter()) {
+                    written[a.slot.index()] = true;
+                }
+            }
+            for (c, info) in g.cells.iter_enumerated() {
+                if !written[c.index()] && !info.constant {
+                    fresh.cell(c, units, &readers);
+                }
+            }
+        }
+        let mut deferred: HashMap<usize, usize> = HashMap::new();
         while let Some(i) = queue.pop() {
+            if relaxed && !self.timed_only(i) {
+                for a in units[UnitId::new(i)].writes.iter() {
+                    for e in g.drivers.of_slot(a.slot) {
+                        let w = e.unit.index();
+                        if w != i && self.why[w].is_empty() && !self.timed_only(w) {
+                            self.add(w, DynReason::SharedVariable);
+                            parent[w] = i;
+                            queue.push(w);
+                        }
+                    }
+                }
+            }
+            // A combinational unit that is only dynamic because the code generator cannot emit it
+            // (or touches storage the schedule does not model) is a pure function of its inputs
+            // run by the event kernel, which iterates with the static evaluation to a fixed
+            // point: neither what it reads nor what reads it needs to join it.
+            if relaxed
+                && units[UnitId::new(i)].class.is_comb_like()
+                && !units[UnitId::new(i)].flags.side_effects
+                && self.why[i].iter().all(|r| {
+                    matches!(
+                        r,
+                        DynReason::Incomplete
+                            | DynReason::NonLocalStorage
+                            | DynReason::SharedVariable
+                    )
+                })
+            {
+                continue;
+            }
             if let Some(ci) = cycle_of[i] {
                 for m in &g.comb.cycles[ci].units {
                     if self.why[m.index()].is_empty() {
@@ -592,6 +819,9 @@ impl<'a> Sched<'a> {
             if !self.timed_only(i) {
                 let u = &units[UnitId::new(i)];
                 for a in u.writes.iter().chain(u.forced.iter()) {
+                    if self.crosses(a.slot) {
+                        continue;
+                    }
                     for (r, ra) in readers.get(&a.slot).into_iter().flatten() {
                         if *r != i
                             && self.why[*r].is_empty()
@@ -602,6 +832,7 @@ impl<'a> Sched<'a> {
                             && overlaps(a, ra)
                         {
                             self.add(*r, DynReason::ReadsDynamic);
+                            parent[*r] = i;
                             queue.push(*r);
                         }
                     }
@@ -609,19 +840,77 @@ impl<'a> Sched<'a> {
             }
             let timed = self.timed_only(i);
             for acc in self.needs(i) {
+                if self.crosses(acc.slot) {
+                    continue;
+                }
                 for e in g.drivers.writers(&acc) {
                     let w = e.unit.index();
                     let wc = units[e.unit].class;
                     // an event-driven consumer also orders the commits of clocked writers by
                     // subscription, which the schedule cannot reproduce
+                    if relaxed && wc.is_comb_like() && !fresh.unit[w] && self.why[w].is_empty() {
+                        deferred.insert(w, i);
+                        continue;
+                    }
                     if w != i
-                        && (wc.is_comb_like() || (wc == UnitClass::Clocked && !timed))
+                        && (wc.is_comb_like()
+                            || (wc == UnitClass::Clocked
+                                && !timed
+                                && self.o.strictness == Strictness::Exact))
                         && self.why[w].is_empty()
                     {
                         self.add(w, DynReason::FeedsDynamic);
+                        parent[w] = i;
                         queue.push(w);
                     }
                 }
+            }
+            // `i` is dynamic: what it writes is now fresh to the combinational logic reading it,
+            // and a logic cone skipped earlier because it was not may have become fresh
+            if relaxed {
+                for a in units[UnitId::new(i)].writes.iter() {
+                    fresh.cell(a.slot, units, &readers);
+                }
+                for u in std::mem::take(&mut fresh.newly) {
+                    if let Some(c) = deferred.remove(&u)
+                        && self.why[u].is_empty()
+                    {
+                        self.add(u, DynReason::FeedsDynamic);
+                        parent[u] = c;
+                        queue.push(u);
+                    }
+                }
+            }
+        }
+
+        if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+            // which seed (a unit dynamic for an intrinsic reason) drags in how many units
+            let root = |mut i: usize| {
+                while parent[i] != i {
+                    i = parent[i];
+                }
+                i
+            };
+            let mut count: HashMap<usize, usize> = HashMap::new();
+            for (i, p) in parent.iter().enumerate() {
+                if *p != i {
+                    *count.entry(root(i)).or_default() += 1;
+                }
+            }
+            let mut top: Vec<(usize, usize)> = count.into_iter().collect();
+            top.sort_by_key(|x| std::cmp::Reverse(x.1));
+            for (r, c) in top.into_iter().take(12) {
+                let w: Vec<String> = units[UnitId::new(r)]
+                    .writes
+                    .iter()
+                    .take(3)
+                    .map(|a| self.cell_name(a.slot))
+                    .collect();
+                eprintln!(
+                    "SCHED-SEED unit {r} drags {c}: {:?} {:?} writes {w:?}",
+                    self.why[r],
+                    units[UnitId::new(r)].class
+                );
             }
         }
 
@@ -831,7 +1120,7 @@ impl<'a> Sched<'a> {
             });
         }
         Schedule {
-            options: *o,
+            options: o.clone(),
             pkg_inits,
             defs,
             insts,

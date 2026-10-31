@@ -7,8 +7,8 @@
 
 use crate::GenError;
 use crate::body::{Cx, Em, Mode, wfield};
-use crate::ty::{Res, Rt, bits_expr, rt, storage, unsup};
-use carc_ir::{Const, Design, Idx, Op, Place, ProcKind, Sensitivity, Type, VarKind};
+use crate::ty::{Res, Rt, rt, storage, unsup};
+use carc_ir::{Design, Idx, Op, Place, ProcKind, Sensitivity, Type, VarKind};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
@@ -106,6 +106,11 @@ fn collect_rw(
                     writes.insert(c);
                 }
             }
+            // package code names no variable of the Definition
+            Op::Call {
+                callee: carc_ir::Callee::Pkg(..),
+                ..
+            } => {}
             Op::Call { callee, .. } => {
                 let carc_ir::Callee::Func(f) = callee else {
                     return unsup("call target other than a plain function");
@@ -289,6 +294,28 @@ fn emit_inner(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<Emi
 }
 
 fn emit_planned(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<Emitted> {
+    // arrays kept out of the native fields are per design (a flattened design has its own numbers)
+    let saved = crate::fast::set_excluded_arrays(Default::default());
+    let r = emit_planned_in(design, testbench, lay);
+    crate::fast::set_excluded_arrays(saved);
+    r
+}
+
+/// `NATARR:<var>` markers of an emission failure: arrays event-driven code reaches.
+fn natarr_hits(msg: &str) -> Vec<usize> {
+    let mut v = Vec::new();
+    let mut rest = msg;
+    while let Some(i) = rest.find("NATARR:") {
+        rest = &rest[i + 7..];
+        let n: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if let Ok(x) = n.parse() {
+            v.push(x);
+        }
+    }
+    v
+}
+
+fn emit_planned_in(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<Emitted> {
     if design.tops.len() != 1 {
         return unsup("more than one top");
     }
@@ -320,14 +347,35 @@ fn emit_planned(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<E
             return Ok(em);
         }
     }
-    let planned = match crate::stat::plan(design, true, testbench.is_some(), false, lay.max_ops) {
-        Ok(Some(p)) if !p.lazy.is_empty() => match emit_with(design, Some(p), testbench, lay) {
-            Err(GenError::Unsupported(m)) if m == LAZY_RETRY => {
-                crate::stat::plan(design, false, testbench.is_some(), false, lay.max_ops)
+    let mut excluded_rounds = 0;
+    let planned = loop {
+        let planned = match crate::stat::plan(design, true, testbench.is_some(), false, lay.max_ops)
+        {
+            Ok(Some(p)) if !p.lazy.is_empty() => match emit_with(design, Some(p), testbench, lay) {
+                Err(GenError::Unsupported(m)) if m == LAZY_RETRY => {
+                    crate::stat::plan(design, false, testbench.is_some(), false, lay.max_ops)
+                }
+                other => return other,
+            },
+            other => other,
+        };
+        // The plan is emitted here so that arrays the event kernel reaches can be taken out of the
+        // native fields and the design planned again.
+        if let Ok(Some(p)) = &planned {
+            let r = emit_with_plan(design, p, testbench, lay);
+            if let Err(GenError::Unsupported(m)) = &r {
+                let hits = natarr_hits(m);
+                if !hits.is_empty() && excluded_rounds < 8 {
+                    excluded_rounds += 1;
+                    let mut ex = crate::fast::excluded_arrays();
+                    ex.extend(hits.into_iter().map(|v| (p.top_def, v)));
+                    crate::fast::set_excluded_arrays(ex);
+                    continue;
+                }
             }
-            other => return other,
-        },
-        other => other,
+            return r;
+        }
+        break planned;
     };
     // A testbench needs the typed model the plan describes: when the static path cannot hold
     // the design's values, plan with every unit on the event kernel.
@@ -342,7 +390,7 @@ fn emit_planned(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<E
         other => other,
     };
     match planned {
-        Ok(Some(p)) => emit_with(design, Some(p), testbench, lay),
+        Ok(Some(_)) => unreachable!("returned above"),
         Ok(None) if design.insts.len() == 1 => emit_with(design, None, testbench, lay),
         Err(e) if design.insts.len() == 1 => match emit_with(design, None, testbench, lay) {
             Ok(mut em) => {
@@ -394,6 +442,167 @@ fn emit_planned(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<E
             }
         }
     }
+}
+
+/// Emit `design` beside the static partition `p`: the plain single-instance emitter first; the
+/// hierarchical emitter (packages, classes, hierarchical calls, resolved nets) beside the same
+/// plan when it cannot take the design.
+fn emit_with_plan(
+    design: &Design,
+    p: &crate::stat::Plan,
+    testbench: Option<&str>,
+    lay: &Layout,
+) -> Res<Emitted> {
+    match emit_with(design, Some(p.clone()), testbench, lay) {
+        Err(GenError::Unsupported(m)) if testbench.is_none() && design.insts.len() == 1 => {
+            match crate::hier::emit_planned(design, testbench, lay, Some(p)) {
+                Ok(em) => Ok(em),
+                Err(GenError::Unsupported(h)) => {
+                    // keep both reasons: either may carry an array marker
+                    unsup(format!("{m} (static partition on the kernel emitter: {h})"))
+                }
+                Err(other) => Err(other),
+            }
+        }
+        other => other,
+    }
+}
+
+/// Is `v` a plain `wire` (or a port) that at most one process or connection writes? The event
+/// kernel then needs no per-driver resolution: the driver's value is the net's value.
+fn single_driver_wire(design: &Design, def: &carc_ir::Definition, v: carc_ir::VarId) -> bool {
+    use carc_ir::{Op, Place, Resolution, VarKind};
+    let var = &def.vars[v];
+    if design.types.bits_info(var.ty).is_none() {
+        return false;
+    }
+    match &var.kind {
+        VarKind::Net { resolution, .. } if *resolution != Resolution::Wire => return false,
+        VarKind::Net { .. } | VarKind::Port { .. } => {}
+        _ => return false,
+    }
+    fn root_is(p: &Place, v: carc_ir::VarId) -> bool {
+        match p {
+            Place::Var(x) => *x == v,
+            Place::Index(b, _) | Place::Slice(b, _, _, _) | Place::Field(b, _) => root_is(b, v),
+            Place::Concat(ps) => ps.iter().any(|q| root_is(q, v)),
+            _ => false,
+        }
+    }
+    let mut writers = 0usize;
+    for p in def.procs.iter() {
+        let b = &def.bodies[p.body];
+        for x in b.values.iter() {
+            if let Op::Write { place, kind, .. } = &x.op
+                && root_is(place, v)
+            {
+                // a net delay is inertial per driver: it needs the kernel's driver machinery
+                if matches!(kind, carc_ir::WriteKind::NonBlocking { delay: Some(_) }) {
+                    return false;
+                }
+            }
+        }
+        if b.values
+            .iter()
+            .any(|x| matches!(&x.op, Op::Write { place, .. } if root_is(place, v)))
+        {
+            writers += 1;
+        }
+    }
+    writers <= 1
+}
+
+/// Append the static partition (Definition code, prelude, direct DPI wrappers and `static_eval`)
+/// to `s`. Returns the group crates and the shared prelude crate when the Definitions are grouped.
+pub(crate) fn push_static(
+    s: &mut String,
+    p: &crate::stat::Plan,
+    design: &Design,
+    lay: &Layout,
+) -> Res<(Vec<GroupSrc>, Option<String>)> {
+    let mut groups: Vec<GroupSrc> = Vec::new();
+    let mut pre_rs = None;
+    if p.def_code.len() > lay.defs_per_group.max(1) && p.dpi_imports.is_empty() {
+        // Group the Definitions children first: a Definition only uses the ones below it, so
+        // a group only uses lower groups. The order depends on the hierarchy and Definition
+        // ids, not on the text of any Definition, so an edit dirties its own group only.
+        let mut height: BTreeMap<usize, usize> = BTreeMap::new();
+        fn h(d: usize, p: &crate::stat::Plan, m: &mut BTreeMap<usize, usize>) -> usize {
+            if let Some(x) = m.get(&d) {
+                return *x;
+            }
+            let x = p
+                .deps
+                .get(&d)
+                .into_iter()
+                .flatten()
+                .map(|c| h(*c, p, m) + 1)
+                .max();
+            let x = x.unwrap_or(0);
+            m.insert(d, x);
+            x
+        }
+        let mut order: Vec<(usize, usize)> = Vec::new();
+        for &d in p.def_code.keys() {
+            order.push((h(d, p, &mut height), d));
+        }
+        order.sort_unstable();
+        let n = lay.defs_per_group.max(1);
+        let mut group_of: BTreeMap<usize, usize> = BTreeMap::new();
+        for (i, (_, d)) in order.iter().enumerate() {
+            group_of.insert(*d, i / n);
+        }
+        for (gi, chunk) in order.chunks(n).enumerate() {
+            let mut deps: BTreeSet<usize> = BTreeSet::new();
+            let mut src = String::from(HEADER);
+            let _ = writeln!(src, "use {}_pre::*;", lay.prefix);
+            for (_, d) in chunk {
+                for c in p.deps.get(d).into_iter().flatten() {
+                    if group_of[c] != gi {
+                        deps.insert(group_of[c]);
+                    }
+                }
+            }
+            for g in &deps {
+                let _ = writeln!(src, "use {}_g{g}::*;", lay.prefix);
+            }
+            for (_, d) in chunk {
+                src.push_str(&p.def_code[d]);
+            }
+            groups.push(GroupSrc {
+                src,
+                deps: deps.into_iter().collect(),
+            });
+        }
+        pre_rs = Some(format!("{HEADER}{}", crate::fast::PRELUDE_PURE));
+        let _ = writeln!(s, "use {}_pre::*;", lay.prefix);
+        for g in 0..groups.len() {
+            let _ = writeln!(s, "use {}_g{g}::*;", lay.prefix);
+        }
+    } else {
+        s.push_str(crate::fast::PRELUDE_PURE);
+        for c in p.def_code.values() {
+            s.push_str(c);
+        }
+    }
+    s.push_str(crate::fast::PRELUDE_TOP);
+    if !lay.dpi_rust
+        && p.dpi_imports
+            .iter()
+            .any(|i| design.imports[carc_ir::ImportId::new(*i)].context)
+    {
+        s.push_str(crate::dpi_stat::SPTR_DECL);
+    }
+    for &i in &p.dpi_imports {
+        s.push_str(&crate::dpi_stat::fast_wrapper(
+            design,
+            i,
+            lay.dpi_rust,
+            p.top_def,
+        )?);
+    }
+    s.push_str(&p.code);
+    Ok((groups, pre_rs))
 }
 
 /// Largest generated source (bytes) of a flattened design that the event kernel runs.
@@ -448,6 +657,9 @@ fn emit_with(
             VarKind::Variable { .. } | VarKind::Param { .. } => {}
             VarKind::Port { .. } if native(i) => {}
             VarKind::Net { .. } if native(i) => {}
+            // a plain wire with at most one driver is a variable the driver stores into
+            VarKind::Port { .. } | VarKind::Net { .. }
+                if plan.is_some() && single_driver_wire(design, def, vid) => {}
             VarKind::Port { .. } => return unsup(format!("port variable `{}`", var.name.as_str())),
             VarKind::Net { .. } => return unsup(format!("net `{}`", var.name.as_str())),
         }
@@ -461,14 +673,7 @@ fn emit_with(
             }
         }
         let init = match &var.kind {
-            VarKind::Param { value } => match (value, rt(ty, var.ty)?) {
-                (Const::Bits(b), Rt::Bits { w, four, .. }) => {
-                    format!("ops::fit({}, {w}, {four})", bits_expr(b))
-                }
-                (Const::Real(r), Rt::Real) => format!("f64::from_bits({:#x}u64)", r.to_bits()),
-                (Const::Str(t), Rt::Str) => format!("{t:?}.as_bytes().to_vec()"),
-                (c, r) => return unsup(format!("parameter value {c:?} for {r:?}")),
-            },
+            VarKind::Param { value } => crate::hier::param_init(ty, var.ty, value)?,
             _ => sdef,
         };
         let _ = writeln!(inits, "            {}: {init},", wfield(i, wg));
@@ -908,94 +1113,14 @@ fn emit_with(
             s.push_str(&crate::dpi::wrapper(design, i, lay.dpi_rust, false)?);
         }
     }
-    let mut groups: Vec<GroupSrc> = Vec::new();
-    let mut pre_rs = None;
-    if let Some(p) = &plan {
-        if p.def_code.len() > lay.defs_per_group.max(1) && p.dpi_imports.is_empty() {
-            // Group the Definitions children first: a Definition only uses the ones below it, so
-            // a group only uses lower groups. The order depends on the hierarchy and Definition
-            // ids, not on the text of any Definition, so an edit dirties its own group only.
-            let mut height: BTreeMap<usize, usize> = BTreeMap::new();
-            fn h(d: usize, p: &crate::stat::Plan, m: &mut BTreeMap<usize, usize>) -> usize {
-                if let Some(x) = m.get(&d) {
-                    return *x;
-                }
-                let x = p
-                    .deps
-                    .get(&d)
-                    .into_iter()
-                    .flatten()
-                    .map(|c| h(*c, p, m) + 1)
-                    .max();
-                let x = x.unwrap_or(0);
-                m.insert(d, x);
-                x
-            }
-            let mut order: Vec<(usize, usize)> = Vec::new();
-            for &d in p.def_code.keys() {
-                order.push((h(d, p, &mut height), d));
-            }
-            order.sort_unstable();
-            let n = lay.defs_per_group.max(1);
-            let mut group_of: BTreeMap<usize, usize> = BTreeMap::new();
-            for (i, (_, d)) in order.iter().enumerate() {
-                group_of.insert(*d, i / n);
-            }
-            for (gi, chunk) in order.chunks(n).enumerate() {
-                let mut deps: BTreeSet<usize> = BTreeSet::new();
-                let mut src = String::from(HEADER);
-                let _ = writeln!(src, "use {}_pre::*;", lay.prefix);
-                for (_, d) in chunk {
-                    for c in p.deps.get(d).into_iter().flatten() {
-                        if group_of[c] != gi {
-                            deps.insert(group_of[c]);
-                        }
-                    }
-                }
-                for g in &deps {
-                    let _ = writeln!(src, "use {}_g{g}::*;", lay.prefix);
-                }
-                for (_, d) in chunk {
-                    src.push_str(&p.def_code[d]);
-                }
-                groups.push(GroupSrc {
-                    src,
-                    deps: deps.into_iter().collect(),
-                });
-            }
-            pre_rs = Some(format!("{HEADER}{}", crate::fast::PRELUDE_PURE));
-            let _ = writeln!(s, "use {}_pre::*;", lay.prefix);
-            for g in 0..groups.len() {
-                let _ = writeln!(s, "use {}_g{g}::*;", lay.prefix);
-            }
-        } else {
-            s.push_str(crate::fast::PRELUDE_PURE);
-            for c in p.def_code.values() {
-                s.push_str(c);
-            }
-        }
-        s.push_str(crate::fast::PRELUDE_TOP);
-        if !lay.dpi_rust
-            && p.dpi_imports
-                .iter()
-                .any(|i| design.imports[carc_ir::ImportId::new(*i)].context)
-        {
-            s.push_str(crate::dpi_stat::SPTR_DECL);
-        }
-        for &i in &p.dpi_imports {
-            s.push_str(&crate::dpi_stat::fast_wrapper(
-                design,
-                i,
-                lay.dpi_rust,
-                p.top_def,
-            )?);
-        }
-        s.push_str(&p.code);
-    }
+    let (groups, pre_rs) = match &plan {
+        Some(p) => push_static(&mut s, p, design, lay)?,
+        None => (Vec::new(), None),
+    };
     let (static_init, static_hook) = match &plan {
         Some(_) => (
             "    static_init(&mut w);\n",
-            "    k.static_eval = Some(static_eval);\n    k.static_dirty = true;\n    static_settle(&mut w, &mut k);\n",
+            "    k.static_eval = Some(static_eval);\n    k.static_comb = Some(static_comb);\n    k.static_dirty = true;\n    static_settle(&mut w, &mut k);\n",
         ),
         None => ("", ""),
     };

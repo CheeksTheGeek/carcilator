@@ -77,9 +77,9 @@ fn sized(e: Expression<'_>) -> Vm {
 
 /// Parameters declared without a type: to Verilator an unsized constant (V3Param substitutes an
 /// `AstConst` of the value's own `widthMin`), unlike `parameter int P` or `parameter [7:0] P`.
-struct Typeless<'a>(Vec<Symbol<'a>>);
+pub(crate) struct Typeless<'a>(Vec<Symbol<'a>>);
 
-fn vmin<'a>(e: Expression<'a>, tl: &Typeless<'a>) -> Vm {
+pub(crate) fn vmin<'a>(e: Expression<'a>, tl: &Typeless<'a>) -> Vm {
     let e = unconverted(e);
     let (w, _) = sized(e);
     match e.kind() {
@@ -178,7 +178,7 @@ fn from_to(msg: &str) -> Option<(u64, u64)> {
 }
 
 /// Every parameter of the design whose declaration names no type at all.
-fn typeless_params<'a>(cx: &mut Ctx<'a>) -> Typeless<'a> {
+pub(crate) fn typeless_params<'a>(cx: &mut Ctx<'a>) -> Typeless<'a> {
     let trees = cx.design.syntax_trees();
     let mut out = Vec::new();
     for sc in cx.scopes() {

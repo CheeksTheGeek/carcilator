@@ -250,3 +250,36 @@ fn sized_constants_are_width_checked_even_when_the_value_fits() {
     }
     assert!(assign("localparam P = 5;", "b <= P;").is_empty());
 }
+
+fn expr_codes(decl: &str, rhs: &str) -> Vec<String> {
+    let src = format!(
+        "module t(input logic [7:0] a, output wire [63:0] o);\n localparam U = 10; localparam int S = 10;\n {decl}\n assign o = {rhs};\nendmodule\n"
+    );
+    codes(&lint(
+        "cc",
+        &src,
+        "-Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNDRIVEN -Wno-WIDTH",
+    ))
+}
+
+#[test]
+fn unsized_operands_in_concatenation_and_replication() {
+    // V3Width.cpp:851 / :1080: an operand with widthMin != width makes the concat unsized.
+    assert_eq!(expr_codes("", "{a, 5}"), ["WIDTHCONCAT"]);
+    assert_eq!(expr_codes("", "{a, U}"), ["WIDTHCONCAT"]);
+    assert_eq!(expr_codes("", "{4{U}}"), ["WIDTHCONCAT"]);
+    assert!(expr_codes("", "{a, S}").is_empty());
+    assert!(expr_codes("", "{a, 24'd5}").is_empty());
+    assert!(expr_codes("", "{4{a}}").is_empty());
+}
+
+#[test]
+fn replication_limit_counts_written_and_filled_replications() {
+    // V3Number.cpp:1714 opRepl.
+    assert_eq!(
+        expr_codes("wire [20000:0] b = {10000{1'b1}};", "0"),
+        ["WIDTHCONCAT"]
+    );
+    assert_eq!(expr_codes("wire [20000:0] b = '1;", "0"), ["WIDTHCONCAT"]);
+    assert!(expr_codes("wire [8000:0] b = {8000{1'b1}};", "0").is_empty());
+}

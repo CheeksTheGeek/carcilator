@@ -16,6 +16,8 @@ pub struct Root<'a> {
     pub inst: String,
     /// The scope's `... note: In instance` name (see `ScopeInfo::scope_note`).
     pub note: Option<String>,
+    /// A parameter initializer (not a width-checked assignment context).
+    pub in_param: bool,
 }
 
 fn collect<'a>(
@@ -33,6 +35,7 @@ fn collect<'a>(
                         node: b.as_sem_node(),
                         inst: inst.to_string(),
                         note: note.clone(),
+                        in_param: false,
                     });
                 }
             }
@@ -42,6 +45,17 @@ fn collect<'a>(
                         node: e.as_sem_node(),
                         inst: inst.to_string(),
                         note: note.clone(),
+                        in_param: false,
+                    });
+                }
+            }
+            SymbolKind::Parameter => {
+                if let Some(e) = m.initializer() {
+                    out.push(Root {
+                        node: e.as_sem_node(),
+                        inst: inst.to_string(),
+                        note: note.clone(),
+                        in_param: true,
                     });
                 }
             }
@@ -51,6 +65,7 @@ fn collect<'a>(
                         node: e.as_sem_node(),
                         inst: inst.to_string(),
                         note: note.clone(),
+                        in_param: false,
                     });
                 }
             }
@@ -71,7 +86,19 @@ pub fn roots<'a>(cx: &mut Ctx<'a>) -> Vec<Root<'a>> {
 
 /// Call `f` on every expression under every root, with the root's instance path.
 pub fn for_each_expr<'a>(cx: &mut Ctx<'a>, f: &mut dyn FnMut(&mut Ctx<'a>, Expression<'a>, &str)) {
+    for_each_expr_in(cx, false, f)
+}
+
+/// [`for_each_expr`], optionally including parameter initializers.
+pub fn for_each_expr_in<'a>(
+    cx: &mut Ctx<'a>,
+    with_params: bool,
+    f: &mut dyn FnMut(&mut Ctx<'a>, Expression<'a>, &str),
+) {
     for r in roots(cx) {
+        if r.in_param && !with_params {
+            continue;
+        }
         let mut found: Vec<Expression<'a>> = Vec::new();
         walk_valid(r.node, &mut found);
         for e in found {

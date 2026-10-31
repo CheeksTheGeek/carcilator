@@ -14,6 +14,7 @@
 
 mod case;
 mod cmpconst;
+mod concat;
 mod constraint;
 mod ctx;
 mod exprs;
@@ -56,6 +57,7 @@ pub fn hook(
     impure::run(&mut cx);
     timing::run(&mut cx);
     cmpconst::run(&mut cx);
+    concat::run(&mut cx);
     let latched = latch::run(&mut cx, items);
     let mut rest = unused::filter(&mut cx, latched);
     // Re-expressed by case.rs.

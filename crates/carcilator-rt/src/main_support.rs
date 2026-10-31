@@ -109,6 +109,7 @@ pub fn run_main_in<M: VerilatedModel, H: MainHooks<M>>(
     hooks.start(&mut top);
     simulate(&mut top, hooks);
     top.final_();
+    ctx.with(|c| c.write_coverage());
     hooks.end(&mut top);
     if opts.stats {
         ctx.stats_print_summary();

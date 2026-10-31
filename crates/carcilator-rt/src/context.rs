@@ -124,6 +124,8 @@ pub struct Context {
     /// Assertion-control state (`$assertcontrol`, `+verilator+noassert`).
     pub assert: crate::assertctl::AssertState,
     pub(crate) files: crate::fileio::FileTable,
+    /// Functional coverage (covergroups).
+    pub cov: crate::cov::CovDb,
     pub(crate) args_loaded: bool,
     pub(crate) magic_cleared: bool,
     pub(crate) rand_seed: i32,
@@ -164,6 +166,7 @@ impl Context {
             trace_ever_on: false,
             assert: crate::assertctl::AssertState::default(),
             files: crate::fileio::FileTable::new(),
+            cov: crate::cov::CovDb::new(),
             args_loaded: false,
             magic_cleared: false,
             rand_seed: 1,
@@ -342,6 +345,32 @@ impl Context {
             format!("{prefix}: {msg}\n")
         };
         self.print(line.as_bytes());
+    }
+
+    /// Write the coverage database (`VerilatedCovContext::write`) when `--coverage` was given and
+    /// a covergroup ran: to `+verilator+coverage+file+<name>` or `coverage.dat`.
+    pub fn write_coverage(&mut self) {
+        self.write_coverage_to(None);
+    }
+
+    /// [`Context::write_coverage`] to `path` (the driver main's `coveragep()->write("path")`).
+    pub fn write_coverage_to(&mut self, path: Option<&str>) {
+        if !self.cov.write_file || self.cov.is_empty() {
+            return;
+        }
+        let name = path
+            .or_else(|| {
+                self.command_args
+                    .iter()
+                    .find_map(|a| a.strip_prefix("+verilator+coverage+file+"))
+            })
+            .unwrap_or("coverage.dat")
+            .to_owned();
+        let text = self.cov.write_text();
+        if std::fs::write(&name, text).is_err() {
+            let msg = format!("%Error: Can't write '{name}'\n");
+            self.print(msg.as_bytes());
+        }
     }
 
     /// `vl_finish`: prints `- file:line: Verilog $finish` and sets `got_finish`.

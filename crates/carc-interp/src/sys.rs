@@ -193,6 +193,22 @@ impl<'d> Interp<'d> {
                     Value::u(out_w, st)
                 }
             }
+            SysFn::Cov { op, text } => {
+                let a: Vec<u128> = ids
+                    .iter()
+                    .map(|v| {
+                        fr.vals[v.index()].bits().map_or(0, |b| {
+                            carcilator_rt::cov::limbs_u128(b.val_plane(), b.unk_plane())
+                        })
+                    })
+                    .collect();
+                match self.ctx.cov.exec(*op, text, &a) {
+                    carcilator_rt::cov::Ret::Void => Value::Void,
+                    carcilator_rt::cov::Ret::Int(n) => Value::u(out_w, n),
+                    carcilator_rt::cov::Ret::Real(r) => Value::Real(r),
+                    carcilator_rt::cov::Ret::Str(s) => Value::Str(s.into_bytes()),
+                }
+            }
             SysFn::Time | SysFn::STime => {
                 let f = self.tfactor(fr.inst).max(1);
                 Value::u(out_w, (self.ctx.time + f / 2) / f)

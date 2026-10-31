@@ -453,6 +453,9 @@ fn run_traced<M: VerilatedModel + PortAccess, B: Backend>(
         });
     }
     top.final_();
+    if let Some(path) = &dm.coverage {
+        ctx.with(|c| c.write_coverage_to(Some(path)));
+    }
     if let Some(t) = tr
         && let Err(e) = t.close()
     {

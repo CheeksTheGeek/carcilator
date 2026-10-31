@@ -16,8 +16,8 @@ carc-util.workspace = true
 # Only `display_name`: the spelling Verilator prints for a source file.
 carc-front.workspace = true
 rayon = "1.12"
+carcilator-rt.workspace = true
 
 [dev-dependencies]
 carc-options.workspace = true
 carc-interp.workspace = true
-carcilator-rt.workspace = true

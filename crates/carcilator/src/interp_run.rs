@@ -27,6 +27,7 @@ pub(crate) fn elaborate(
         x_assign_ones: opts.x_assign == "1",
         no_timing: opts.timing == Some(false),
         no_assert: opts.flag_set("assert") == Some(false),
+        coverage: opts.flag("coverage"),
         // The regression driver's main names the model (`top`): `%m` starts with it.
         model_prefix: match crate::dpi_lib::classify(opts) {
             Ok(crate::dpi_lib::Parts {
@@ -120,6 +121,7 @@ fn run(d: &carc_ir::Design, plusargs: &[String], copts: &Options, dpi: Option<&s
                 it = it.with_schedule(s);
             }
             let st = it.run();
+            it.ctx.write_coverage();
             it.ctx.stats_print_summary();
             it.ctx.flush();
             st

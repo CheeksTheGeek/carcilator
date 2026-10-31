@@ -987,6 +987,7 @@ fn real_main() -> i32 {{
     let (mut k, mut w) = make(ctx);
     start(&mut w, &mut k);
     let exit = k.run(&mut w);
+    k.ctx.write_coverage();
     k.ctx.stats_print_summary();
     k.ctx.flush();
     match exit {{

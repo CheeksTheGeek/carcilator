@@ -825,6 +825,7 @@ impl<'d> P1<'d> {
                 | YK::LetDecl
                 // Named procedural blocks: their variables are allocated when a process uses them.
                 | YK::StatementBlock
+                | YK::CovergroupType
                 | YK::ElabSystemTask => {}
                 k => self.note(format!(
                     "Unsupported in carcilator: module item {k:?} '{}'",
@@ -1216,6 +1217,7 @@ pub(crate) fn elaborate(design: &sv_lang::Design, opts: ElabOptions) -> (Design,
         no_timing: opts.no_timing,
         no_assert: opts.no_assert,
         model_prefix: opts.model_prefix,
+        coverage: opts.coverage,
         nets4: false,
     };
     let (d, msgs, tristate) = elaborate_in(design, opts, mode);

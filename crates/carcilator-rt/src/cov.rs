@@ -1,0 +1,1560 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Functional coverage (covergroups, IEEE 1800-2023 clause 19).
+//!
+//! Elaboration lowers a covergroup to ordinary CIR whose constructor and `sample()` call
+//! [`CovDb::exec`] through one system function (`SysFn::Cov`). The interpreter and the native
+//! generator share this module, so both backends count identically. A covergroup instance is an
+//! `int` handle (1-based; 0 is null) into [`CovDb`]; instances live until the end of the run, so
+//! their counts reach the coverage file (`coverage.dat`) even after the SV variable is dropped.
+//!
+//! Departures from Verilator (`include/verilated_covergroup.{h,cpp}`, `verilated_cov.cpp`): bin
+//! matching is a scan over per-bin range lists rather than generated comparison trees and bitmap
+//! crosses; instances are never freed (Verilator keeps them too under `--coverage`); the
+//! coverage formulas (`coverageSums`, `_vl_cov_calculate`) and the file format are followed.
+//!
+//! Builder protocol (all numeric arguments are `u128`, strings are `\u{1f}`-separated `text`):
+//! see the `op` constants. Values are compared in an order-preserving key space (`key`), so
+//! signed coverpoints compare as signed.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+/// Operation codes of `SysFn::Cov`.
+pub mod op {
+    /// text `[type name, file]`, args `[merge_instances, type_weight, write_file]` -> handle.
+    pub const NEW: u16 = 1;
+    /// args `[h, scope, key, value]`; `scope` is [`SCOPE_GROUP`], a coverpoint index, or
+    /// `SCOPE_CROSS + cross index`; `key` is an `OPT_*`.
+    pub const OPT: u16 = 2;
+    /// text `[name, file, line, col]`, args `[h, width, signed]` -> coverpoint index.
+    pub const CP: u16 = 3;
+    /// text `[name, kind, shape, file, line, col]`, args `[h, cp, count, flags]`. `kind` is
+    /// `n`/`i`/`x` (normal/ignore/illegal), `shape` is `s` (single), `a` (array, `count` bins,
+    /// 0 for `[]`).
+    pub const BIN: u16 = 4;
+    /// args `[h, cp, lo, hi]`: a value range of the last bin (or transition item).
+    pub const RANGE: u16 = 5;
+    /// args `[h, cp, value, mask]`: a wildcard pattern (mask bit 1 = compared) of the last bin.
+    pub const WILD: u16 = 6;
+    /// args `[h, cp]`: start a transition sequence of the last bin.
+    pub const TSEQ: u16 = 7;
+    /// args `[h, cp, repeat kind, from, to]`: start an item of the last transition sequence.
+    pub const TITEM: u16 = 8;
+    /// text `[name]`, args `[h, cp, value]`: an enum value bin (`auto[NAME]`).
+    pub const ENUMBIN: u16 = 9;
+    /// text `[name, file, line, col]`, args `[h, n, cp...]` -> cross index.
+    pub const CROSS: u16 = 10;
+    /// args `[h]`: all declarations are made; expand bins, registers the database items.
+    pub const FINISH: u16 = 11;
+    /// args `[h, value0, enable0, value1, enable1, ...]` -> illegal bins hit.
+    pub const SAMPLE: u16 = 12;
+    /// args `[h]` -> the message of the first pending illegal hit (empty when none).
+    pub const ILLMSG: u16 = 13;
+    /// args `[h]` -> real, `get_inst_coverage()`.
+    pub const INST_COV: u16 = 14;
+    /// text `[type name]`, args `[merge, type_weight]` -> real, `get_coverage()`.
+    pub const TYPE_COV: u16 = 15;
+    /// args `[h]`: `start()`.
+    pub const START: u16 = 16;
+    /// args `[h]`: `stop()`.
+    pub const STOP: u16 = 17;
+    /// text `[name]`, args `[h]`: `set_inst_name`.
+    pub const SETNAME: u16 = 18;
+    /// args `[h, scope]` -> real: the coverage of one item.
+    pub const ITEM_COV: u16 = 19;
+    /// No effect: a void-typed result for a statement-level call.
+    pub const NOP: u16 = 20;
+    /// text `[name, kind, file, line, col]`, args `[h, cross]`: start an explicit cross bin; the
+    /// `XLEAF`/`XRANGE`/`XNOT`/`XAND`/`XOR` that follow build its selection in postfix order.
+    pub const XBIN: u16 = 21;
+    /// text `[bin name]` (empty: every bin), args `[h, cross, dimension]`: `binsof(cp.bin)`.
+    pub const XLEAF: u16 = 22;
+    /// args `[h, cross, lo, hi]`: a value range of the last leaf's `intersect`.
+    pub const XRANGE: u16 = 23;
+    /// args `[h, cross]`: `!`, `&&` and `||` on the selection stack.
+    pub const XNOT: u16 = 24;
+    pub const XAND: u16 = 25;
+    pub const XOR: u16 = 26;
+    /// text `[value]`, args `[h, scope, key]`: set a string option (`option.name`, `.comment`).
+    pub const OPT_STR: u16 = 27;
+    /// args `[h, scope, key]` -> string option.
+    pub const OPT_GETS: u16 = 28;
+    /// args `[h, scope, key]` -> integer option.
+    pub const OPT_GET: u16 = 29;
+    /// text `[type name]`, args `[key, value]`: set a type option at run time.
+    pub const TOPT_SET: u16 = 30;
+    /// text `[type name]`, args `[key, default]` -> the type option.
+    pub const TOPT_GET: u16 = 31;
+}
+
+/// `OPT` scope of the covergroup itself.
+pub const SCOPE_GROUP: u128 = u128::MAX;
+/// `OPT` scope offset of crosses.
+pub const SCOPE_CROSS: u128 = 1 << 32;
+
+/// `OPT` keys.
+pub const OPT_WEIGHT: u128 = 1;
+pub const OPT_GOAL: u128 = 2;
+pub const OPT_AT_LEAST: u128 = 3;
+pub const OPT_AUTO_BIN_MAX: u128 = 4;
+pub const OPT_PER_INSTANCE: u128 = 5;
+pub const OPT_TYPE_WEIGHT: u128 = 6;
+pub const OPT_MERGE: u128 = 7;
+pub const OPT_NAME: u128 = 8;
+pub const OPT_COMMENT: u128 = 9;
+
+/// `BIN` flag bits.
+pub const BIN_WILDCARD: u128 = 1;
+pub const BIN_DEFAULT: u128 = 2;
+pub const BIN_TRANS: u128 = 4;
+
+/// A value of up to 128 bits from the limbs of a value plane (unknown bits read as 0).
+pub fn limbs_u128(val: &[u64], unk: &[u64]) -> u128 {
+    let l = |i: usize| val.get(i).copied().unwrap_or(0) & !unk.get(i).copied().unwrap_or(0);
+    u128::from(l(0)) | (u128::from(l(1)) << 64)
+}
+
+/// What a call returns.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ret {
+    Void,
+    Int(u64),
+    Real(f64),
+    Str(String),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    Normal,
+    Ignore,
+    Illegal,
+}
+
+#[derive(Clone, Debug, Default)]
+struct TItem {
+    ranges: Vec<(i128, i128)>,
+}
+
+#[derive(Clone, Debug)]
+struct Bin {
+    name: String,
+    /// The declaration's name (`b` of `b[3]`).
+    decl: String,
+    kind: Kind,
+    deflt: bool,
+    ranges: Vec<(i128, i128)>,
+    pats: Vec<(u128, u128)>,
+    /// Transition sequences (alternatives), each a list of items.
+    seqs: Vec<Vec<TItem>>,
+    /// Partial matches of each flattened sequence: the number of items matched so far.
+    state: Vec<Vec<usize>>,
+    /// The flattened alternatives of `seqs`.
+    flat: Vec<Vec<TStep>>,
+    count: u64,
+    file: String,
+    line: u32,
+    col: u32,
+    /// Normal bin that keeps a value no ignore/illegal bin excludes.
+    live: bool,
+}
+
+/// A declaration, expanded to bins by `FINISH`.
+#[derive(Clone, Debug)]
+struct Decl {
+    name: String,
+    kind: Kind,
+    /// 's' single, 'a' array
+    shape: char,
+    count: u64,
+    flags: u128,
+    ranges: Vec<(i128, i128)>,
+    pats: Vec<(u128, u128)>,
+    seqs: Vec<Vec<TItem>>,
+    file: String,
+    line: u32,
+    col: u32,
+    /// An automatic or enum bin (declared by AUTO/ENUMBIN, not by the user).
+    auto: Option<AutoKind>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum AutoKind {
+    /// `bins auto[N]` style, with the computed count.
+    Numbered,
+    Enum,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Cp {
+    name: String,
+    file: String,
+    line: u32,
+    col: u32,
+    width: u32,
+    signed: bool,
+    opts: BTreeMap<u128, u128>,
+    decls: Vec<Decl>,
+    bins: Vec<Bin>,
+    /// Indices of the normal bins hit by the current sample.
+    hits: Vec<usize>,
+    prev: Option<i128>,
+    /// Normal, live bins (the cross dimension), as bin indices.
+    normal: Vec<usize>,
+    /// Disjoint value ranges of the plain bins, sorted, with their bins: sampling is a binary
+    /// search (`None`: the ranges overlap, every bin is scanned).
+    fast: Option<Vec<(i128, i128, usize)>>,
+    /// Bins the index does not hold (wildcard, transition, default).
+    slow: Vec<usize>,
+    /// Default bins.
+    deflts: Vec<usize>,
+}
+
+#[derive(Clone, Debug)]
+struct XBin {
+    name: String,
+    kind: Kind,
+    count: u64,
+    /// For automatic bins: the bin index per dimension (index into `Cp::normal`).
+    file: String,
+    line: u32,
+    col: u32,
+}
+
+/// A cross bin selection (`binsof(cp.bin) intersect {..}` combined with `!`, `&&`, `||`).
+#[derive(Clone, Debug)]
+enum Sel {
+    Leaf {
+        dim: usize,
+        name: String,
+        ranges: Vec<(i128, i128)>,
+    },
+    Not(Box<Sel>),
+    And(Box<Sel>, Box<Sel>),
+    Or(Box<Sel>, Box<Sel>),
+}
+
+#[derive(Clone, Debug)]
+struct XExp {
+    name: String,
+    kind: Kind,
+    count: u64,
+    file: String,
+    line: u32,
+    col: u32,
+    stack: Vec<Sel>,
+    /// Linear tuple indices the selection holds.
+    tuples: Vec<usize>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Cross {
+    name: String,
+    file: String,
+    line: u32,
+    col: u32,
+    cps: Vec<usize>,
+    opts: BTreeMap<u128, u128>,
+    bins: Vec<XBin>,
+    exp: Vec<XExp>,
+    /// Linear tuple index to the automatic bin holding it (`usize::MAX`: claimed by an explicit
+    /// bin).
+    auto_of: Vec<usize>,
+    /// Linear tuple index to the explicit bins selecting it.
+    owners: std::collections::HashMap<usize, Vec<usize>>,
+    sizes: Vec<usize>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Inst {
+    tyname: String,
+    type_weight: i64,
+    opts: BTreeMap<u128, u128>,
+    cps: Vec<Cp>,
+    crosses: Vec<Cross>,
+    stopped: bool,
+    inst_name: String,
+    pending: Vec<String>,
+    finished: bool,
+    strs: BTreeMap<u128, String>,
+}
+
+/// The coverage state of one run.
+#[derive(Default, Debug)]
+pub struct CovDb {
+    insts: Vec<Inst>,
+    /// Type options assigned at run time, by `(type name, key)`.
+    type_opts: std::collections::HashMap<(String, u128), u128>,
+    /// `--coverage` was given: the run writes the coverage file at the end.
+    pub write_file: bool,
+}
+
+fn opt(m: &BTreeMap<u128, u128>, k: u128, d: u128) -> u128 {
+    m.get(&k).copied().unwrap_or(d)
+}
+
+/// The mathematical value of a coverpoint sample: sign-extended if the coverpoint is signed.
+/// Bin bounds are mathematical integers too (a bound `-1` of an unsigned coverpoint holds no
+/// value), so comparisons never wrap.
+fn key(v: u128, width: u32, signed: bool) -> i128 {
+    let w = width.clamp(1, 128);
+    let mask = if w == 128 {
+        u128::MAX
+    } else {
+        (1u128 << w) - 1
+    };
+    let v = v & mask;
+    if signed && w < 128 && (v >> (w - 1)) & 1 == 1 {
+        (v | !mask) as i128
+    } else {
+        v as i128
+    }
+}
+
+/// Sort and merge overlapping or adjacent ranges.
+fn merge_ranges(mut v: Vec<(i128, i128)>) -> Vec<(i128, i128)> {
+    v.sort_unstable();
+    let mut out: Vec<(i128, i128)> = Vec::with_capacity(v.len());
+    for (l, h) in v {
+        match out.last_mut() {
+            Some(last) if l <= last.1.saturating_add(1) => last.1 = last.1.max(h),
+            _ => out.push((l, h)),
+        }
+    }
+    out
+}
+
+/// Do `ranges` hold a value outside `excl` (sorted and merged by [`merge_ranges`])?
+fn has_value_outside(ranges: &[(i128, i128)], excl: &[(i128, i128)]) -> bool {
+    for &(lo, hi) in ranges {
+        if lo > hi {
+            continue;
+        }
+        let i = excl.partition_point(|&(_, eh)| eh < lo);
+        match excl.get(i) {
+            Some(&(el, eh)) if el <= lo => {
+                if eh < hi {
+                    return true;
+                }
+            }
+            _ => return true,
+        }
+    }
+    false
+}
+
+fn field(text: &str, i: usize) -> &str {
+    text.split('\u{1f}').nth(i).unwrap_or("")
+}
+
+fn num(text: &str, i: usize) -> u32 {
+    field(text, i).parse().unwrap_or(0)
+}
+
+impl Cp {
+    fn k(&self, v: u128) -> i128 {
+        key(v, self.width, self.signed)
+    }
+
+    fn matches(&self, bin: &Bin, kv: i128, raw: u128) -> bool {
+        if bin.ranges.iter().any(|&(lo, hi)| lo <= kv && kv <= hi) {
+            return true;
+        }
+        let mask = if self.width >= 128 {
+            u128::MAX
+        } else {
+            (1u128 << self.width) - 1
+        };
+        bin.pats
+            .iter()
+            .any(|&(val, m)| (raw & mask & m) == (val & m))
+    }
+
+    fn build_index(&mut self) {
+        let mut ix: Vec<(i128, i128, usize)> = Vec::new();
+        self.slow.clear();
+        self.deflts.clear();
+        for (bi, b) in self.bins.iter().enumerate() {
+            if b.deflt {
+                self.deflts.push(bi);
+            } else if !b.pats.is_empty() || !b.seqs.is_empty() {
+                self.slow.push(bi);
+            } else {
+                ix.extend(b.ranges.iter().map(|&(l, h)| (l, h, bi)));
+            }
+        }
+        ix.sort_unstable();
+        let disjoint = ix.windows(2).all(|w| w[0].1 < w[1].0);
+        self.fast = disjoint.then_some(ix);
+    }
+
+    /// The bins a value can hit (ascending), the default bins aside.
+    fn candidates(&self, kv: i128) -> Vec<usize> {
+        let Some(ix) = &self.fast else {
+            return (0..self.bins.len())
+                .filter(|i| !self.deflts.contains(i))
+                .collect();
+        };
+        let mut c: Vec<usize> = self.slow.clone();
+        let i = ix.partition_point(|&(_, h, _)| h < kv);
+        if let Some(&(l, h, bi)) = ix.get(i)
+            && l <= kv
+            && kv <= h
+        {
+            c.push(bi);
+        }
+        c.sort_unstable();
+        c.dedup();
+        c
+    }
+
+    fn all_excl_ranges(&self) -> Vec<(i128, i128)> {
+        let mut v = Vec::new();
+        for b in &self.bins {
+            if b.kind != Kind::Normal && b.seqs.is_empty() {
+                v.extend(b.ranges.iter().copied());
+            }
+        }
+        v
+    }
+
+    /// The domain of the coverpoint as mathematical values.
+    fn domain(&self) -> (i128, i128) {
+        let w = self.width.clamp(1, 128);
+        if w >= 127 {
+            return if self.signed {
+                (i128::MIN, i128::MAX)
+            } else {
+                (0, i128::MAX)
+            };
+        }
+        if self.signed {
+            (-(1i128 << (w - 1)), (1i128 << (w - 1)) - 1)
+        } else {
+            (0, (1i128 << w) - 1)
+        }
+    }
+
+    fn expand(&mut self, auto_max_default: u64) {
+        let max_bins = 1u64 << 20;
+        let (dlo, dhi) = self.domain();
+        let decls = std::mem::take(&mut self.decls);
+        let user_normal = decls
+            .iter()
+            .any(|d| d.kind == Kind::Normal && d.auto.is_none() && d.flags & BIN_DEFAULT == 0);
+        let mut out: Vec<Bin> = Vec::new();
+        let mk = |d: &Decl, name: String, ranges: Vec<(i128, i128)>| Bin {
+            name,
+            decl: d.name.clone(),
+            kind: d.kind,
+            deflt: d.flags & BIN_DEFAULT != 0,
+            ranges,
+            pats: d.pats.clone(),
+            seqs: d.seqs.clone(),
+            state: Vec::new(),
+            flat: Vec::new(),
+            count: 0,
+            file: d.file.clone(),
+            line: d.line,
+            col: d.col,
+            live: true,
+        };
+        let clip = |r: &[(i128, i128)]| -> Vec<(i128, i128)> {
+            r.iter()
+                .filter_map(|&(l, h)| {
+                    let (l, h) = (l.max(dlo), h.min(dhi));
+                    (l <= h).then_some((l, h))
+                })
+                .collect()
+        };
+        let mut auto_decl: Option<Decl> = None;
+        for d in &decls {
+            if d.auto == Some(AutoKind::Numbered) {
+                auto_decl = Some(d.clone());
+                continue;
+            }
+            if d.auto == Some(AutoKind::Enum) {
+                out.push(mk(d, d.name.clone(), d.ranges.clone()));
+                continue;
+            }
+            let mut ranges = clip(&d.ranges);
+            if d.shape == 'a'
+                && d.ranges.is_empty()
+                && d.pats.is_empty()
+                && d.seqs.is_empty()
+                && d.flags & BIN_DEFAULT == 0
+            {
+                // `bins auto[4];`: the values of the coverpoint.
+                ranges = vec![(dlo, dhi)];
+            }
+            if d.shape != 'a' || !d.seqs.is_empty() {
+                let mut b = mk(d, d.name.clone(), ranges);
+                // A transition item range is clipped by the sampler, not here.
+                if !d.seqs.is_empty() {
+                    b.ranges = Vec::new();
+                }
+                out.push(b);
+                continue;
+            }
+            if d.flags & BIN_WILDCARD != 0 && !d.pats.is_empty() {
+                for (i, p) in d.pats.iter().enumerate() {
+                    let mut b = mk(d, format!("{}[{}]", d.name, i), Vec::new());
+                    b.pats = vec![*p];
+                    out.push(b);
+                }
+                continue;
+            }
+            let total: u128 = ranges.iter().map(|&(l, h)| (h - l) as u128 + 1).sum();
+            if total == 0 {
+                continue;
+            }
+            let n: u128 = if d.count == 0 {
+                total.min(u128::from(max_bins))
+            } else {
+                u128::from(d.count).min(total)
+            };
+            let per = (total / n).max(1);
+            // Split the flattened list into n groups of `per` values (the last takes the rest).
+            let mut cur: Vec<(i128, i128)> = Vec::new();
+            let mut cur_n: u128 = 0;
+            let mut bin_i: u128 = 0;
+            for &(lo, hi) in &ranges {
+                let mut l = lo;
+                loop {
+                    let remaining = (hi - l) as u128 + 1;
+                    let room = if bin_i + 1 == n {
+                        u128::MAX
+                    } else {
+                        per - cur_n
+                    };
+                    let take = remaining.min(room);
+                    cur.push((l, l + (take - 1) as i128));
+                    cur_n += take;
+                    if bin_i + 1 != n && cur_n == per {
+                        out.push(mk(
+                            d,
+                            format!("{}[{}]", d.name, bin_i),
+                            std::mem::take(&mut cur),
+                        ));
+                        bin_i += 1;
+                        cur_n = 0;
+                    }
+                    if take == remaining {
+                        break;
+                    }
+                    l += take as i128;
+                }
+            }
+            if !cur.is_empty() {
+                out.push(mk(
+                    d,
+                    format!("{}[{}]", d.name, bin_i),
+                    std::mem::take(&mut cur),
+                ));
+            }
+        }
+        if let Some(d) = auto_decl.filter(|_| !user_normal) {
+            let total = (dhi - dlo) as u128 + 1;
+            let amax = u128::from(
+                if d.count > 0 {
+                    d.count
+                } else {
+                    auto_max_default
+                }
+                .max(1),
+            );
+            let n = total.min(amax);
+            let per = total / n;
+            for i in 0..n {
+                let lo = dlo + (i * per) as i128;
+                let hi = if i + 1 == n {
+                    dhi
+                } else {
+                    lo + (per - 1) as i128
+                };
+                out.push(mk(&d, format!("auto_{i}"), vec![(lo, hi)]));
+            }
+        }
+        self.bins = out;
+    }
+}
+
+impl Inst {
+    fn finish(&mut self) {
+        if self.finished {
+            return;
+        }
+        self.finished = true;
+        let abm_g = opt(&self.opts, OPT_AUTO_BIN_MAX, 64) as u64;
+        let at_g = opt(&self.opts, OPT_AT_LEAST, 1);
+        for cp in &mut self.cps {
+            let abm = opt(&cp.opts, OPT_AUTO_BIN_MAX, u128::from(abm_g)) as u64;
+            cp.opts.entry(OPT_AT_LEAST).or_insert(at_g);
+            cp.expand(abm);
+            let excl = merge_ranges(cp.all_excl_ranges());
+            for b in &mut cp.bins {
+                if b.kind == Kind::Normal && !b.deflt && b.seqs.is_empty() && b.pats.is_empty() {
+                    b.live = has_value_outside(&b.ranges, &excl);
+                }
+            }
+            cp.build_index();
+            cp.normal = cp
+                .bins
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| b.kind == Kind::Normal && !b.deflt && b.live)
+                .map(|(i, _)| i)
+                .collect();
+        }
+        for x in 0..self.crosses.len() {
+            let at = opt(&self.crosses[x].opts, OPT_AT_LEAST, at_g);
+            self.crosses[x].opts.insert(OPT_AT_LEAST, at);
+            let dims: Vec<usize> = self.crosses[x].cps.clone();
+            let sizes: Vec<usize> = dims.iter().map(|&c| self.cps[c].normal.len()).collect();
+            let total: usize = sizes.iter().product();
+            // Explicit bins: the tuples their selections hold.
+            let mut exp = std::mem::take(&mut self.crosses[x].exp);
+            let mut owners: std::collections::HashMap<usize, Vec<usize>> = Default::default();
+            if !sizes.is_empty() && total > 0 {
+                for (ei, e) in exp.iter_mut().enumerate() {
+                    let Some(root) = e.stack.pop() else { continue };
+                    for lin in 0..total {
+                        let mut rem = lin;
+                        let mut idx = vec![0usize; dims.len()];
+                        for d in (0..dims.len()).rev() {
+                            idx[d] = rem % sizes[d];
+                            rem /= sizes[d];
+                        }
+                        if self.sel_holds(&root, &dims, &idx) {
+                            e.tuples.push(lin);
+                            owners.entry(lin).or_default().push(ei);
+                        }
+                    }
+                }
+            }
+            // Automatic bins: the product of the live normal bins, less what explicit bins hold.
+            let mut bins = Vec::new();
+            let mut auto_of = vec![usize::MAX; total];
+            if !sizes.is_empty() && total > 0 {
+                let mut idx = vec![0usize; dims.len()];
+                for (lin, slot) in auto_of.iter_mut().enumerate() {
+                    if !owners.contains_key(&lin) {
+                        let name = idx
+                            .iter()
+                            .zip(&dims)
+                            .map(|(&i, &c)| {
+                                let cp = &self.cps[c];
+                                cp.bins[cp.normal[i]].name.clone()
+                            })
+                            .collect::<Vec<_>>()
+                            .join(",");
+                        *slot = bins.len();
+                        bins.push(XBin {
+                            name: format!("<{name}>"),
+                            kind: Kind::Normal,
+                            count: 0,
+                            file: self.crosses[x].file.clone(),
+                            line: self.crosses[x].line,
+                            col: self.crosses[x].col,
+                        });
+                    }
+                    for d in (0..dims.len()).rev() {
+                        idx[d] += 1;
+                        if idx[d] < sizes[d] {
+                            break;
+                        }
+                        idx[d] = 0;
+                    }
+                }
+            }
+            let xr = &mut self.crosses[x];
+            xr.bins = bins;
+            xr.exp = exp;
+            xr.auto_of = auto_of;
+            xr.owners = owners;
+            xr.sizes = sizes;
+        }
+    }
+
+    /// Does the selection hold for the tuple `idx` (a bin index per dimension)?
+    fn sel_holds(&self, sel: &Sel, dims: &[usize], idx: &[usize]) -> bool {
+        match sel {
+            Sel::Leaf { dim, name, ranges } => {
+                let Some(&c) = dims.get(*dim) else {
+                    return false;
+                };
+                let cp = &self.cps[c];
+                let b = &cp.bins[cp.normal[idx[*dim]]];
+                (name.is_empty() || *name == b.name || *name == b.decl)
+                    && (ranges.is_empty()
+                        || b.ranges
+                            .iter()
+                            .any(|&(l, h)| ranges.iter().any(|&(rl, rh)| l <= rh && rl <= h)))
+            }
+            Sel::Not(a) => !self.sel_holds(a, dims, idx),
+            Sel::And(a, b) => self.sel_holds(a, dims, idx) && self.sel_holds(b, dims, idx),
+            Sel::Or(a, b) => self.sel_holds(a, dims, idx) || self.sel_holds(b, dims, idx),
+        }
+    }
+
+    fn sample(&mut self, args: &[u128]) -> u64 {
+        if !self.finished {
+            self.finish();
+        }
+        if self.stopped {
+            return 0;
+        }
+        let mut illegal = 0;
+        for (ci, cp) in self.cps.iter_mut().enumerate() {
+            cp.hits.clear();
+            let v = args.get(2 * ci).copied().unwrap_or(0);
+            let en = args.get(2 * ci + 1).copied().unwrap_or(1) != 0;
+            if !en {
+                continue;
+            }
+            let kv = cp.k(v);
+            let prev = cp.prev;
+            let mut excluded = false;
+            let mut matched = false;
+            let mut msgs = Vec::new();
+            let cand = cp.candidates(kv);
+            // Ignore and illegal bins first.
+            for &bi in &cand {
+                let b = &cp.bins[bi];
+                if b.kind != Kind::Normal && b.seqs.is_empty() && cp.matches(b, kv, v) {
+                    excluded = true;
+                }
+            }
+            for &bi in &cand {
+                let (kind, is_trans) = {
+                    let b = &cp.bins[bi];
+                    (b.kind, !b.seqs.is_empty())
+                };
+                let hit = if is_trans {
+                    let b = &mut cp.bins[bi];
+                    trans_step(b, kv, prev, cp.signed, cp.width)
+                } else {
+                    let b = &cp.bins[bi];
+                    cp.matches(b, kv, v)
+                };
+                if !hit {
+                    continue;
+                }
+                match kind {
+                    Kind::Normal => {
+                        if is_trans || !excluded {
+                            cp.bins[bi].count += 1;
+                            matched = true;
+                            if cp.bins[bi].live {
+                                cp.hits.push(bi);
+                            }
+                        }
+                    }
+                    Kind::Ignore => cp.bins[bi].count += 1,
+                    Kind::Illegal => {
+                        cp.bins[bi].count += 1;
+                        msgs.push(format!(
+                            "Illegal bin '{}' hit in coverpoint '{}'",
+                            cp.bins[bi].name, cp.name
+                        ));
+                    }
+                }
+            }
+            for di in 0..cp.deflts.len() {
+                let bi = cp.deflts[di];
+                if cp.bins[bi].kind == Kind::Normal && matched {
+                    continue;
+                }
+                if cp.bins[bi].kind != Kind::Normal && matched {
+                    continue;
+                }
+                if !excluded || cp.bins[bi].kind == Kind::Illegal {
+                    cp.bins[bi].count += 1;
+                    if cp.bins[bi].kind == Kind::Illegal {
+                        msgs.push(format!(
+                            "Illegal bin '{}' hit in coverpoint '{}'",
+                            cp.bins[bi].name, cp.name
+                        ));
+                    }
+                }
+            }
+            cp.prev = Some(kv);
+            illegal += msgs.len() as u64;
+            self.pending.extend(msgs);
+        }
+        // Crosses.
+        for xi in 0..self.crosses.len() {
+            let lists: Vec<Vec<usize>> = self.crosses[xi]
+                .cps
+                .iter()
+                .map(|&c| {
+                    self.cps[c]
+                        .hits
+                        .iter()
+                        .filter_map(|&b| self.cps[c].normal.iter().position(|&n| n == b))
+                        .collect()
+                })
+                .collect();
+            if lists.is_empty() || lists.iter().any(Vec::is_empty) {
+                continue;
+            }
+            let x = &mut self.crosses[xi];
+            let mut hit_exp: Vec<usize> = Vec::new();
+            let mut idx = vec![0usize; lists.len()];
+            'outer: loop {
+                let mut lin = 0usize;
+                for (d, l) in lists.iter().enumerate() {
+                    lin = lin * x.sizes[d] + l[idx[d]];
+                }
+                if let Some(&ab) = x.auto_of.get(lin)
+                    && ab != usize::MAX
+                {
+                    x.bins[ab].count += 1;
+                }
+                if let Some(o) = x.owners.get(&lin) {
+                    hit_exp.extend(o.iter().copied());
+                }
+                let mut d = lists.len();
+                loop {
+                    if d == 0 {
+                        break 'outer;
+                    }
+                    d -= 1;
+                    idx[d] += 1;
+                    if idx[d] < lists[d].len() {
+                        break;
+                    }
+                    idx[d] = 0;
+                }
+            }
+            hit_exp.sort_unstable();
+            hit_exp.dedup();
+            for e in hit_exp {
+                x.exp[e].count += 1;
+                if x.exp[e].kind == Kind::Illegal {
+                    self.pending.push(format!(
+                        "Illegal bin '{}' hit in cross '{}'",
+                        x.exp[e].name, x.name
+                    ));
+                    illegal += 1;
+                }
+            }
+        }
+        illegal
+    }
+
+    /// `(covered, total)` of a coverpoint.
+    fn cp_parts(cp: &Cp) -> (f64, f64) {
+        let at = opt(&cp.opts, OPT_AT_LEAST, 1) as u64;
+        let covered = cp
+            .normal
+            .iter()
+            .filter(|&&i| cp.bins[i].count >= at)
+            .count();
+        (covered as f64, cp.normal.len() as f64)
+    }
+
+    fn cross_parts(x: &Cross) -> (f64, f64) {
+        let at = opt(&x.opts, OPT_AT_LEAST, 1) as u64;
+        let live = |e: &&XExp| e.kind == Kind::Normal && !e.tuples.is_empty();
+        let covered = x.bins.iter().filter(|b| b.count >= at).count()
+            + x.exp.iter().filter(|e| live(e) && e.count >= at).count();
+        let total = x.bins.len() + x.exp.iter().filter(live).count();
+        (covered as f64, total as f64)
+    }
+
+    /// `(sum of weight*coverage(0..100), sum of weights)`.
+    fn sums(&self) -> (f64, f64) {
+        let mut w = 0.0;
+        let mut ws = 0.0;
+        for cp in &self.cps {
+            let (c, t) = Self::cp_parts(cp);
+            if t == 0.0 {
+                continue;
+            }
+            let wt = opt(&cp.opts, OPT_WEIGHT, 1) as i64 as f64;
+            w += wt * (c / t);
+            ws += wt;
+        }
+        for x in &self.crosses {
+            let (c, t) = Self::cross_parts(x);
+            if t == 0.0 {
+                continue;
+            }
+            let wt = opt(&x.opts, OPT_WEIGHT, 1) as i64 as f64;
+            w += wt * (c / t);
+            ws += wt;
+        }
+        (100.0 * w, ws)
+    }
+
+    fn weight(&self) -> i64 {
+        opt(&self.opts, OPT_WEIGHT, 1) as i64
+    }
+
+    fn coverage(&mut self) -> f64 {
+        if !self.finished {
+            self.finish();
+        }
+        let (w, ws) = self.sums();
+        calculate(w, ws, self.weight())
+    }
+}
+
+/// IEEE 1800-2023 19.11: zero denominator gives 0, or 100 when the weight is zero.
+fn calculate(weighted: f64, weights: f64, weight: i64) -> f64 {
+    if weights == 0.0 {
+        return if weight != 0 { 0.0 } else { 100.0 };
+    }
+    weighted / weights
+}
+
+/// One step of a flattened transition sequence: the values that advance it, and the values that
+/// may be skipped (staying in place) before it matches, for `[->]` and `[=]` repeats.
+#[derive(Clone, Debug)]
+struct TStep {
+    ranges: Vec<(i128, i128)>,
+    /// Values a step may wait through: `Some(ranges)` stays while the value is outside them.
+    wait_outside: Option<Vec<(i128, i128)>>,
+}
+
+fn in_ranges(r: &[(i128, i128)], v: i128) -> bool {
+    r.iter().any(|&(l, h)| l <= v && v <= h)
+}
+
+/// Flatten a transition sequence into plain steps. Verilator ignores repeat suffixes
+/// (`a [-> 2]` matches as `a`, t_covergroup_trans), so every item is one step.
+fn flatten_seq(seq: &[TItem]) -> Vec<Vec<TStep>> {
+    let steps = seq
+        .iter()
+        .map(|it| TStep {
+            ranges: it.ranges.clone(),
+            wait_outside: None,
+        })
+        .collect();
+    vec![steps]
+}
+
+/// Advance the partial matches of a transition bin on a new value; true when it completed.
+fn trans_step(b: &mut Bin, kv: i128, _prev: Option<i128>, _signed: bool, _width: u32) -> bool {
+    if b.state.is_empty() {
+        for seq in &b.seqs {
+            for flat in flatten_seq(seq) {
+                b.flat.push(flat);
+            }
+        }
+        b.state = b.flat.iter().map(|_| Vec::new()).collect();
+    }
+    let mut done = false;
+    for (si, flat) in b.flat.iter().enumerate() {
+        let mut next: Vec<usize> = Vec::new();
+        let starts = std::iter::once(0usize).chain(b.state[si].iter().copied());
+        for pos in starts {
+            let step = &flat[pos];
+            if in_ranges(&step.ranges, kv) {
+                if pos + 1 == flat.len() {
+                    done = true;
+                } else {
+                    next.push(pos + 1);
+                }
+            } else if pos > 0
+                && step
+                    .wait_outside
+                    .as_ref()
+                    .is_some_and(|w| !in_ranges(w, kv))
+            {
+                next.push(pos);
+            }
+        }
+        next.sort_unstable();
+        next.dedup();
+        b.state[si] = next;
+    }
+    done
+}
+
+impl CovDb {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Any covergroup instance was created.
+    pub fn is_empty(&self) -> bool {
+        self.insts.is_empty()
+    }
+
+    fn inst(&mut self, h: u128) -> Option<&mut Inst> {
+        let i = usize::try_from(h).ok()?.checked_sub(1)?;
+        self.insts.get_mut(i)
+    }
+
+    /// Pending `$error` texts of illegal bin hits (drained).
+    pub fn take_pending(&mut self, h: u128) -> Vec<String> {
+        self.inst(h)
+            .map(|i| std::mem::take(&mut i.pending))
+            .unwrap_or_default()
+    }
+
+    /// Execute one covergroup operation.
+    pub fn exec(&mut self, opc: u16, text: &str, a: &[u128]) -> Ret {
+        let arg = |i: usize| a.get(i).copied().unwrap_or(0);
+        match opc {
+            op::NEW => {
+                self.write_file |= arg(2) != 0;
+                self.insts.push(Inst {
+                    tyname: field(text, 0).to_string(),
+                    type_weight: arg(1) as i64,
+                    ..Inst::default()
+                });
+                Ret::Int(self.insts.len() as u64)
+            }
+            op::OPT => {
+                if let Some(inst) = self.inst(arg(0)) {
+                    let (scope, k, v) = (arg(1), arg(2), arg(3));
+                    if scope == SCOPE_GROUP {
+                        inst.opts.insert(k, v);
+                    } else if scope >= SCOPE_CROSS {
+                        if let Some(x) = inst.crosses.get_mut((scope - SCOPE_CROSS) as usize) {
+                            x.opts.insert(k, v);
+                        }
+                    } else if let Some(cp) = inst.cps.get_mut(scope as usize) {
+                        cp.opts.insert(k, v);
+                    }
+                }
+                Ret::Void
+            }
+            op::CP => {
+                let Some(inst) = self.inst(arg(0)) else {
+                    return Ret::Int(0);
+                };
+                inst.cps.push(Cp {
+                    name: field(text, 0).to_string(),
+                    file: field(text, 1).to_string(),
+                    line: num(text, 2),
+                    col: num(text, 3),
+                    width: arg(1) as u32,
+                    signed: arg(2) != 0,
+                    ..Cp::default()
+                });
+                Ret::Int(inst.cps.len() as u64 - 1)
+            }
+            op::BIN | op::ENUMBIN => {
+                if let Some(cp) = self
+                    .inst(arg(0))
+                    .and_then(|i| i.cps.get_mut(arg(1) as usize))
+                {
+                    if opc == op::ENUMBIN {
+                        let v = cp.k(arg(2));
+                        cp.decls.push(Decl {
+                            name: format!("auto[{}]", field(text, 0)),
+                            kind: Kind::Normal,
+                            shape: 's',
+                            count: 0,
+                            flags: 0,
+                            ranges: vec![(v, v)],
+                            pats: Vec::new(),
+                            seqs: Vec::new(),
+                            file: cp.file.clone(),
+                            line: cp.line,
+                            col: cp.col,
+                            auto: Some(AutoKind::Enum),
+                        });
+                        return Ret::Void;
+                    }
+                    let kind = match field(text, 1) {
+                        "i" => Kind::Ignore,
+                        "x" => Kind::Illegal,
+                        _ => Kind::Normal,
+                    };
+                    let shape = field(text, 2).chars().next().unwrap_or('s');
+                    let auto = (shape == 'n' || shape == 'g').then_some(AutoKind::Numbered);
+                    cp.decls.push(Decl {
+                        name: field(text, 0).to_string(),
+                        kind,
+                        shape,
+                        count: arg(2) as u64,
+                        flags: arg(3),
+                        ranges: Vec::new(),
+                        pats: Vec::new(),
+                        seqs: Vec::new(),
+                        file: field(text, 3).to_string(),
+                        line: num(text, 4),
+                        col: num(text, 5),
+                        auto,
+                    });
+                }
+                Ret::Void
+            }
+            op::RANGE | op::WILD | op::TSEQ | op::TITEM => {
+                if let Some(cp) = self
+                    .inst(arg(0))
+                    .and_then(|i| i.cps.get_mut(arg(1) as usize))
+                {
+                    let signed = cp.signed;
+                    let (lo, hi) = (arg(2), arg(3));
+                    // Bounds are mathematical integers (two's complement in 128 bits).
+                    let (klo, khi) = (lo as i128, hi as i128);
+                    let _ = signed;
+                    if let Some(d) = cp.decls.last_mut() {
+                        match opc {
+                            op::RANGE => {
+                                if let Some(it) = d.seqs.last_mut().and_then(|s| s.last_mut()) {
+                                    it.ranges.push((klo, khi));
+                                } else {
+                                    d.ranges.push((klo, khi));
+                                }
+                            }
+                            op::WILD => d.pats.push((lo, hi)),
+                            op::TSEQ => d.seqs.push(Vec::new()),
+                            _ => {
+                                if let Some(s) = d.seqs.last_mut() {
+                                    s.push(TItem { ranges: Vec::new() });
+                                }
+                            }
+                        }
+                    }
+                }
+                Ret::Void
+            }
+            op::CROSS => {
+                let Some(inst) = self.inst(arg(0)) else {
+                    return Ret::Int(0);
+                };
+                let n = arg(1) as usize;
+                inst.crosses.push(Cross {
+                    name: field(text, 0).to_string(),
+                    file: field(text, 1).to_string(),
+                    line: num(text, 2),
+                    col: num(text, 3),
+                    cps: (0..n).map(|i| arg(2 + i) as usize).collect(),
+                    ..Cross::default()
+                });
+                Ret::Int(inst.crosses.len() as u64 - 1)
+            }
+            op::XBIN => {
+                if let Some(x) = self
+                    .inst(arg(0))
+                    .and_then(|i| i.crosses.get_mut(arg(1) as usize))
+                {
+                    x.exp.push(XExp {
+                        name: field(text, 0).to_string(),
+                        kind: match field(text, 1) {
+                            "i" => Kind::Ignore,
+                            "x" => Kind::Illegal,
+                            _ => Kind::Normal,
+                        },
+                        count: 0,
+                        file: field(text, 2).to_string(),
+                        line: num(text, 3),
+                        col: num(text, 4),
+                        stack: Vec::new(),
+                        tuples: Vec::new(),
+                    });
+                }
+                Ret::Void
+            }
+            op::XLEAF | op::XRANGE | op::XNOT | op::XAND | op::XOR => {
+                if let Some(e) = self
+                    .inst(arg(0))
+                    .and_then(|i| i.crosses.get_mut(arg(1) as usize))
+                    .and_then(|x| x.exp.last_mut())
+                {
+                    match opc {
+                        op::XLEAF => e.stack.push(Sel::Leaf {
+                            dim: arg(2) as usize,
+                            name: field(text, 0).to_string(),
+                            ranges: Vec::new(),
+                        }),
+                        op::XRANGE => {
+                            if let Some(Sel::Leaf { ranges, .. }) = e.stack.last_mut() {
+                                ranges.push((arg(2) as i128, arg(3) as i128));
+                            }
+                        }
+                        op::XNOT => {
+                            if let Some(a) = e.stack.pop() {
+                                e.stack.push(Sel::Not(Box::new(a)));
+                            }
+                        }
+                        _ => {
+                            if let (Some(b), Some(a)) = (e.stack.pop(), e.stack.pop()) {
+                                e.stack.push(if opc == op::XAND {
+                                    Sel::And(Box::new(a), Box::new(b))
+                                } else {
+                                    Sel::Or(Box::new(a), Box::new(b))
+                                });
+                            }
+                        }
+                    }
+                }
+                Ret::Void
+            }
+            op::OPT_STR => {
+                if let Some(i) = self.inst(arg(0)) {
+                    i.strs.insert(arg(2), field(text, 0).to_string());
+                }
+                Ret::Void
+            }
+            op::OPT_GETS => Ret::Str(
+                self.inst(arg(0))
+                    .and_then(|i| i.strs.get(&arg(2)).cloned())
+                    .unwrap_or_default(),
+            ),
+            op::OPT_GET => Ret::Int(self.inst(arg(0)).map_or(0, |i| {
+                let (scope, k) = (arg(1), arg(2));
+                let m = if scope == SCOPE_GROUP {
+                    Some(&i.opts)
+                } else if scope >= SCOPE_CROSS {
+                    i.crosses
+                        .get((scope - SCOPE_CROSS) as usize)
+                        .map(|x| &x.opts)
+                } else {
+                    i.cps.get(scope as usize).map(|c| &c.opts)
+                };
+                let def = match k {
+                    OPT_WEIGHT | OPT_AT_LEAST => 1,
+                    OPT_AUTO_BIN_MAX => 64,
+                    OPT_GOAL => 100,
+                    _ => 0,
+                };
+                m.map_or(def, |m| opt(m, k, def)) as u64
+            })),
+            op::TOPT_SET => {
+                self.type_opts
+                    .insert((field(text, 0).to_string(), arg(0)), arg(1));
+                Ret::Void
+            }
+            op::TOPT_GET => Ret::Int(
+                self.type_opts
+                    .get(&(field(text, 0).to_string(), arg(0)))
+                    .copied()
+                    .unwrap_or(arg(1)) as u64,
+            ),
+            op::FINISH => {
+                if let Some(inst) = self.inst(arg(0)) {
+                    inst.finish();
+                }
+                Ret::Void
+            }
+            op::SAMPLE => {
+                let h = arg(0);
+                match self.inst(h) {
+                    Some(inst) => Ret::Int(inst.sample(&a[1..])),
+                    None => Ret::Int(0),
+                }
+            }
+            op::ILLMSG => {
+                let msg = self
+                    .inst(arg(0))
+                    .and_then(|i| (!i.pending.is_empty()).then(|| i.pending.remove(0)))
+                    .unwrap_or_default();
+                Ret::Str(msg)
+            }
+            op::INST_COV => Ret::Real(self.inst(arg(0)).map_or(0.0, Inst::coverage)),
+            op::TYPE_COV => {
+                Ret::Real(self.type_coverage(field(text, 0), arg(0) != 0, arg(1) as i64))
+            }
+            op::START | op::STOP => {
+                if let Some(i) = self.inst(arg(0)) {
+                    i.stopped = opc == op::STOP;
+                }
+                Ret::Void
+            }
+            op::SETNAME => {
+                if let Some(i) = self.inst(arg(0)) {
+                    i.inst_name = field(text, 0).to_string();
+                }
+                Ret::Void
+            }
+            op::ITEM_COV => {
+                let scope = arg(1);
+                let Some(inst) = self.inst(arg(0)) else {
+                    return Ret::Real(0.0);
+                };
+                inst.finish();
+                let (c, t) = if scope >= SCOPE_CROSS {
+                    inst.crosses
+                        .get((scope - SCOPE_CROSS) as usize)
+                        .map_or((0.0, 0.0), Inst::cross_parts)
+                } else {
+                    inst.cps
+                        .get(scope as usize)
+                        .map_or((0.0, 0.0), Inst::cp_parts)
+                };
+                Ret::Real(if t == 0.0 { 0.0 } else { 100.0 * c / t })
+            }
+            _ => Ret::Void,
+        }
+    }
+
+    fn type_coverage(&mut self, tyname: &str, merge: bool, tweight: i64) -> f64 {
+        let _ = merge;
+        let tweight = self
+            .type_opts
+            .get(&(tyname.to_string(), OPT_WEIGHT))
+            .map_or(tweight, |&w| w as i64);
+        let mut sum = 0.0;
+        let mut ws = 0.0;
+        for inst in self.insts.iter_mut().filter(|i| i.tyname == tyname) {
+            inst.finish();
+            let (w, s) = inst.sums();
+            if s == 0.0 {
+                continue;
+            }
+            let wt = inst.weight() as f64;
+            sum += wt * (w / s);
+            ws += wt;
+        }
+        calculate(sum, ws, tweight)
+    }
+
+    /// The `coverage.dat` text (`VerilatedCovImp::write`).
+    pub fn write_text(&mut self) -> String {
+        let mut events: BTreeMap<String, (String, u64)> = BTreeMap::new();
+        for inst in &mut self.insts {
+            inst.finish();
+        }
+        for inst in &self.insts {
+            let page = format!("v_covergroup/{}", inst.tyname);
+            let group_w = inst.type_weight;
+            let mut add = |hier: String, keys: Vec<(&str, String)>, count: u64| {
+                let mut name = String::new();
+                for (k, v) in keys {
+                    if k == "page" {
+                        let ty = v[2..v.find('/').unwrap_or(v.len())].to_string();
+                        name.push_str(&kv("t", &ty));
+                    }
+                    name.push_str(&kv(k, &v));
+                }
+                match events.get_mut(&name) {
+                    Some(e) => {
+                        e.1 += count;
+                        e.0 = combine_hier(&e.0, &hier);
+                    }
+                    None => {
+                        events.insert(name, (hier, count));
+                    }
+                }
+            };
+            let score = |k: &'static str, v: u128, def: u128| -> Vec<(&'static str, String)> {
+                if v == def {
+                    Vec::new()
+                } else {
+                    vec![(k, v.to_string())]
+                }
+            };
+            for cp in &inst.cps {
+                let at = opt(&cp.opts, OPT_AT_LEAST, 1);
+                let wt = opt(&cp.opts, OPT_WEIGHT, 1);
+                for b in cp.bins.iter().filter(|b| b.live) {
+                    let hier = format!("{}.{}.{}", inst.tyname, cp.name, b.name);
+                    let mut keys: Vec<(&str, String)> = vec![
+                        ("page", page.clone()),
+                        ("filename", b.file.clone()),
+                        ("lineno", b.line.to_string()),
+                        ("column", b.col.to_string()),
+                        ("bin", b.name.clone()),
+                    ];
+                    let bt = if b.deflt && b.kind == Kind::Normal {
+                        "default"
+                    } else {
+                        match b.kind {
+                            Kind::Normal => "",
+                            Kind::Ignore => "ignore",
+                            Kind::Illegal => "illegal",
+                        }
+                    };
+                    if !bt.is_empty() {
+                        keys.push(("bin_type", bt.to_string()));
+                    }
+                    keys.extend(score("thresh", at, 1));
+                    keys.extend(score("weight", wt, 1));
+                    keys.extend(score("group_weight", group_w as u128, 1));
+                    add(hier, keys, b.count);
+                }
+            }
+            for x in &inst.crosses {
+                let at = opt(&x.opts, OPT_AT_LEAST, 1);
+                let wt = opt(&x.opts, OPT_WEIGHT, 1);
+                for e in x.exp.iter().filter(|e| !e.tuples.is_empty()) {
+                    let hier = format!("{}.{}.{}", inst.tyname, x.name, e.name);
+                    let mut keys: Vec<(&str, String)> = vec![
+                        ("page", page.clone()),
+                        ("filename", e.file.clone()),
+                        ("lineno", e.line.to_string()),
+                        ("column", e.col.to_string()),
+                        ("bin", e.name.clone()),
+                        ("cross", "1".to_string()),
+                    ];
+                    match e.kind {
+                        Kind::Normal => {}
+                        Kind::Ignore => keys.push(("bin_type", "ignore".to_string())),
+                        Kind::Illegal => keys.push(("bin_type", "illegal".to_string())),
+                    }
+                    keys.extend(score("thresh", at, 1));
+                    keys.extend(score("weight", wt, 1));
+                    keys.extend(score("group_weight", group_w as u128, 1));
+                    add(hier, keys, e.count);
+                }
+                for b in &x.bins {
+                    let hier = format!("{}.{}.{}", inst.tyname, x.name, b.name);
+                    let mut keys: Vec<(&str, String)> = vec![
+                        ("page", page.clone()),
+                        ("filename", b.file.clone()),
+                        ("lineno", b.line.to_string()),
+                        ("column", b.col.to_string()),
+                        ("bin", b.name.clone()),
+                        ("cross", "1".to_string()),
+                    ];
+                    let bt = match b.kind {
+                        Kind::Normal => "",
+                        Kind::Ignore => "ignore",
+                        Kind::Illegal => "illegal",
+                    };
+                    if !bt.is_empty() {
+                        keys.push(("bin_type", bt.to_string()));
+                    }
+                    keys.extend(score("thresh", at, 1));
+                    keys.extend(score("weight", wt, 1));
+                    keys.extend(score("group_weight", group_w as u128, 1));
+                    add(hier, keys, b.count);
+                }
+            }
+        }
+        let mut s = String::from("# SystemC::Coverage-3\n");
+        for (name, (hier, count)) in events {
+            let _ = write!(s, "C '{name}");
+            if !hier.is_empty() {
+                s.push_str(&kv("h", &hier));
+            }
+            let _ = writeln!(s, "' {count}");
+        }
+        s
+    }
+}
+
+fn escape(text: &str) -> String {
+    let mut r = String::new();
+    for c in text.bytes() {
+        if (0x20..0x7f).contains(&c) && c != b'%' && c != b'"' {
+            r.push(c as char);
+        } else {
+            let _ = write!(r, "%{c:02X}");
+        }
+    }
+    r
+}
+
+fn kv(key: &str, value: &str) -> String {
+    let k = if key.len() == 1 && key.as_bytes()[0].is_ascii_alphabetic() {
+        key.to_string()
+    } else {
+        escape(key)
+    };
+    let short = match key {
+        "bin" => "B",
+        "bin_type" => "Bt",
+        "column" => "n",
+        "cross" => "C",
+        "filename" => "f",
+        "group_weight" => "Gw",
+        "hier" => "h",
+        "lineno" => "l",
+        "thresh" => "s",
+        "weight" => "w",
+        "type" => "t",
+        "page" => "page",
+        _ => &k,
+    };
+    format!("\u{1}{short}\u{2}{}", escape(value))
+}
+
+/// `VerilatedCovImp::combineHier`.
+fn combine_hier(old: &str, add: &str) -> String {
+    if old == add || add.is_empty() {
+        return old.to_string();
+    }
+    if old.is_empty() {
+        return add.to_string();
+    }
+    let a = old.as_bytes();
+    let b = add.as_bytes();
+    let mut pre = 0;
+    while pre < a.len() && pre < b.len() && a[pre] == b[pre] {
+        pre += 1;
+    }
+    let mut ai = a.len();
+    let mut bi = b.len();
+    while ai > pre && bi > pre && a[ai - 1] == b[bi - 1] {
+        ai -= 1;
+        bi -= 1;
+    }
+    // Extend the prefix and suffix to whole words at '.'.
+    let mut p = pre;
+    while p > 0 && a[p - 1] != b'.' {
+        p -= 1;
+    }
+    let mut s = ai;
+    while s < a.len() && a[s] != b'.' {
+        s += 1;
+    }
+    let prefix = String::from_utf8_lossy(&a[..p]).into_owned();
+    let suffix = if s <= a.len() && ai <= s {
+        String::from_utf8_lossy(&a[s..]).into_owned()
+    } else {
+        String::new()
+    };
+    format!("{prefix}*{suffix}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk() -> (CovDb, u128) {
+        let mut db = CovDb::new();
+        let h = match db.exec(op::NEW, "t.cg\u{1f}f.v", &[0, 1]) {
+            Ret::Int(h) => u128::from(h),
+            _ => unreachable!(),
+        };
+        (db, h)
+    }
+
+    #[test]
+    fn value_bins_and_coverage() {
+        let (mut db, h) = mk();
+        db.exec(op::CP, "data\u{1f}f.v\u{1f}1\u{1f}1", &[h, 4, 0]);
+        db.exec(
+            op::BIN,
+            "zero\u{1f}n\u{1f}s\u{1f}f.v\u{1f}2\u{1f}3",
+            &[h, 0, 0, 0],
+        );
+        db.exec(op::RANGE, "", &[h, 0, 0, 0]);
+        db.exec(
+            op::BIN,
+            "low\u{1f}n\u{1f}s\u{1f}f.v\u{1f}3\u{1f}3",
+            &[h, 0, 0, 0],
+        );
+        db.exec(op::RANGE, "", &[h, 0, 1, 3]);
+        db.exec(op::FINISH, "", &[h]);
+        db.exec(op::SAMPLE, "", &[h, 0, 1]);
+        assert_eq!(db.exec(op::INST_COV, "", &[h]), Ret::Real(50.0));
+        db.exec(op::SAMPLE, "", &[h, 2, 1]);
+        db.exec(op::SAMPLE, "", &[h, 3, 1]);
+        assert_eq!(db.exec(op::INST_COV, "", &[h]), Ret::Real(100.0));
+        let t = db.write_text();
+        assert!(t.contains("\u{1}B\u{2}low"), "{t}");
+        assert!(t.contains("\u{1}h\u{2}t.cg.data.low' 2"), "{t}");
+    }
+
+    #[test]
+    fn hier_combine() {
+        assert_eq!(combine_hier("a.b.c", "a.b.c"), "a.b.c");
+        assert_eq!(combine_hier("a.x.c", "a.y.c"), "a.*.c");
+        assert_eq!(combine_hier("q.a", "q.b"), "q.*");
+    }
+
+    #[test]
+    fn signed_keys_order() {
+        assert!(key(0xF, 4, true) < key(1, 4, true));
+        assert!(key(0xF, 4, false) > key(1, 4, false));
+    }
+}

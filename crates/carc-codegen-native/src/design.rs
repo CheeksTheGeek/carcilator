@@ -1040,6 +1040,7 @@ fn real_main() -> i32 {{
     ctx.command_args(&std::env::args().skip(1).collect::<Vec<_>>());
     let (mut k, mut w) = make(ctx);
     let exit = k.run(&mut w);
+    k.ctx.write_coverage();
     k.ctx.stats_print_summary();
     k.ctx.flush();
     match exit {{

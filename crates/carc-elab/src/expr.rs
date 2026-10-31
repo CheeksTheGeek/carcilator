@@ -1665,6 +1665,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.packed_select(e, base, &bt, ty)
             }
             EK::MemberAccess => {
+                if let Some(v) = self.cov_option_read(e, ty) {
+                    return v;
+                }
                 let base = e.operands().first().copied().or_else(|| e.operand());
                 let (Some(base), Some(f)) = (base, e.member_symbol()) else {
                     return self.poison(ty);
@@ -1734,6 +1737,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     self.new_object(e, ty)
                 }
             }
+            EK::NewCovergroup => self.cov_new(e, ty),
             EK::Call => self.call(e, ty),
             k => {
                 self.unsup(sp, &format!("{k:?} expression"));
@@ -2041,6 +2045,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.as_string_value(v)
         } else if st.is_string() && tc.is_integral() {
             self.b.emit(ty, Op::Str(StrOp::ToBits, vec![v]))
+        } else if st.is_null() && tc.is_covergroup() {
+            // A covergroup handle: 0 is null.
+            self.poison(ty)
         } else if st.is_unpacked_array() && tc.is_unpacked_array() {
             if self.b.ty(v) == ty {
                 return v;
@@ -2419,6 +2426,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         {
             return v;
         }
+        if let Some(v) = self.cov_option_assign(lhs, rhs, ty) {
+            return v;
+        }
         let multi = self.vif_multi(lhs);
         let Some((p, pty)) = (match &multi {
             Some(m) => Some(m.places[0].clone()),
@@ -2632,6 +2642,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.unsup(sp, "call");
             return self.poison(ty);
         };
+        if sub
+            .subroutine_flags()
+            .contains(sv_lang::MethodFlags::BUILT_IN)
+            && let Some(v) = self.cov_method(e, sub, ty)
+        {
+            return v;
+        }
         if sub
             .subroutine_flags()
             .contains(sv_lang::MethodFlags::BUILT_IN)

@@ -550,6 +550,14 @@ pub enum SysFn {
     ProcStatus,
     /// `p.kill()`: end the process and its descendants.
     ProcKill,
+    /// A covergroup operation of the runtime coverage database (`carcilator_rt::cov::op`): `op`
+    /// is the operation code, `text` its constant strings (`\u{1f}`-separated), the value
+    /// arguments are widened to 128 bits. The result type says what comes back (an `int`, a real
+    /// or a string).
+    Cov {
+        op: u16,
+        text: String,
+    },
 }
 
 /// A DPI import identifier is in `design.rs`; calls are `Op::Dpi`.

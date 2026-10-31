@@ -3194,6 +3194,40 @@ impl<'a, 'b> Em<'a, 'b> {
                 let _ = writeln!(self.out, "k.ctx.print({}.as_bytes());", rust_str(&text));
             }
             SysFn::Ignored(_) => {}
+            SysFn::Cov { op, text } => {
+                let args = vals
+                    .iter()
+                    .map(|v| {
+                        let n = self.vn(*v);
+                        format!("carcilator_rt::cov::limbs_u128({n}.val_plane(), {n}.unk_plane())")
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let call = format!("k.ctx.cov.exec({op}, {}, &[{args}])", rust_str(text));
+                match self.rtv(vd.ty) {
+                    Ok(Rt::Real) => {
+                        let e = format!(
+                            "match {call} {{ carcilator_rt::cov::Ret::Real(r) => r, _ => 0.0 }}"
+                        );
+                        self.assign(vid, &e);
+                    }
+                    Ok(Rt::Str) => {
+                        let e = format!(
+                            "match {call} {{ carcilator_rt::cov::Ret::Str(s) => s.into_bytes(), _ => Vec::new() }}"
+                        );
+                        self.assign(vid, &e);
+                    }
+                    Ok(Rt::Bits { .. }) => {
+                        let e = format!(
+                            "BitVec::from_u64({out_w}, match {call} {{ carcilator_rt::cov::Ret::Int(n) => n, _ => 0 }})"
+                        );
+                        self.assign(vid, &e);
+                    }
+                    _ => {
+                        let _ = writeln!(self.out, "let _ = {call};");
+                    }
+                }
+            }
             SysFn::ProcSelf => {
                 let Some(a) = vals.first() else {
                     return unsup("process::self without an object");

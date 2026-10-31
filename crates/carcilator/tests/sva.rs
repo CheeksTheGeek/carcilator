@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Concurrent assertions (lane v3-sva): sequences, properties and named declarations checked
+//! against behavioural models in the design itself. Every `tests/sva/*.sv` prints `PASS` when the
+//! assertion counters equal the model's and `FAIL ...` otherwise. Each runs on the interpreter
+//! oracle; with `CARC_TEST_NATIVE=1` it also runs on the native generator (slow: it builds the
+//! generated crates), which must not fall back to the hybrid.
+use std::process::Command;
+
+fn run(file: &str, native: bool) -> String {
+    let tmp = std::env::var_os("TMPDIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join(format!(
+            "carc-sva-{}-{}-{}",
+            file.trim_end_matches(".sv"),
+            native,
+            std::process::id()
+        ));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let sv = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/sva")
+        .join(file);
+    let mut c = Command::new(env!("CARGO_BIN_EXE_carcilator"));
+    c.current_dir(&tmp).env("LC_ALL", "C");
+    if native {
+        c.env("CARCILATOR_CODEGEN", "native");
+    } else {
+        c.arg("--interp");
+    }
+    let b = c
+        .args([
+            "--binary",
+            "--timing",
+            "-Wno-fatal",
+            "--prefix",
+            "Vt",
+            "-Mdir",
+            "obj",
+            "--top-module",
+            "t",
+        ])
+        .arg(&sv)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&b.stderr).into_owned();
+    assert!(b.status.success(), "build: {text}");
+    assert!(
+        !text.contains("using the hybrid"),
+        "native codegen fell back: {text}"
+    );
+    let r = Command::new(tmp.join("obj/Vt")).output().unwrap();
+    let out = String::from_utf8_lossy(&r.stdout).into_owned();
+    let _ = std::fs::remove_dir_all(&tmp);
+    out
+}
+
+fn check(file: &str) {
+    let out = run(file, false);
+    assert!(
+        out.contains("PASS") && !out.contains("FAIL"),
+        "interp: {out}"
+    );
+    if std::env::var_os("CARC_TEST_NATIVE").is_some() {
+        let out = run(file, true);
+        assert!(
+            out.contains("PASS") && !out.contains("FAIL"),
+            "native: {out}"
+        );
+    }
+}
+
+#[test]
+fn delay_ranges_and_repetition_match_the_attempt_model() {
+    check("range_model.sv");
+}
+
+#[test]
+fn property_operators_match_their_models() {
+    check("props_model.sv");
+}
+
+#[test]
+fn sequence_operators_count_every_match_like_the_model() {
+    check("composite_model.sv");
+}
+
+#[test]
+fn named_declarations_arguments_default_clocking_and_event_iff() {
+    check("named_model.sv");
+}

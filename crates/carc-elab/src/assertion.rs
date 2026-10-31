@@ -181,10 +181,15 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         self.b
             .write(Place::Var(kill_ack), kill_now, WriteKind::Blocking);
         // IEEE 1800-2023 16.12: the `disable iff` condition reads current (unsampled) values.
-        let dis = root.disable.map(|d| {
+        let mut dis: Option<ValueId> = None;
+        for &d in &root.disable {
             let v = self.expr(d);
-            self.cond_bit(v)
-        });
+            let c = self.cond_bit(v);
+            dis = Some(match dis {
+                Some(x) => self.b.bin(BinOp::LogOr, x, c),
+                None => c,
+            });
+        }
         let dis = Some(match dis {
             Some(d) => self.b.bin(BinOp::LogOr, d, killed),
             None => killed,

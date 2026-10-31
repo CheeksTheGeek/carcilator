@@ -108,7 +108,7 @@ pub(crate) enum Prop<'d> {
 /// What a property was wrapped in: clock, `disable iff`.
 pub(crate) struct Root<'d> {
     pub clock: Option<SemNode<'d>>,
-    pub disable: Option<Expression<'d>>,
+    pub disable: Vec<Expression<'d>>,
     pub prop: Prop<'d>,
 }
 
@@ -164,11 +164,24 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
 
     // ---- constants ----------------------------------------------------------------------
 
+    /// The integer value of an actual argument or other bound expression.
+    fn actual_value(e: Expression<'d>) -> Option<i64> {
+        use sv_lang_kinds::ExpressionKind as EK;
+        if let Some(v) = e.constant_value().and_then(|c| c.as_integer()?.as_i64()) {
+            return Some(v);
+        }
+        match e.kind() {
+            EK::IntegerLiteral => e.integer_literal_value()?.as_integer()?.as_i64(),
+            EK::Conversion => Self::actual_value(e.conversion_operand()?),
+            EK::NamedValue => e.referenced_symbol()?.constant_value()?.as_i64(),
+            _ => None,
+        }
+    }
+
     fn ident_value(&mut self, name: &str) -> Option<Bound> {
         for f in self.frames.iter().rev() {
             if let Some(e) = f.get(name) {
-                let cv = e.constant_value()?;
-                let v = cv.as_integer()?.as_i64()?;
+                let v = Self::actual_value(*e)?;
                 return u32::try_from(v).ok().map(Some);
             }
         }
@@ -602,6 +615,11 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
                 None
             }
             AK::DisableIff => {
+                // `disable iff ($inferred_disable)`: the condition slang could not bind is the
+                // (absent) default disable, so only the property is left.
+                if kids.len() == 1 {
+                    return self.prop(kids[0]);
+                }
                 self.fail("nested disable iff");
                 None
             }
@@ -677,7 +695,7 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
     pub(crate) fn root(&mut self, top: SemNode<'d>) -> Option<Root<'d>> {
         let mut node = top;
         let mut clock = None;
-        let mut disable = None;
+        let mut disable = Vec::new();
         loop {
             let a = node.as_assertion_expr()?;
             let kids = a.children();
@@ -686,10 +704,11 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
                     clock = Some(kids[0]);
                     node = kids[1];
                 }
-                AK::DisableIff if disable.is_none() && kids.len() == 2 => {
-                    disable = kids[0].as_expression();
+                AK::DisableIff if kids.len() == 2 => {
+                    disable.extend(kids[0].as_expression());
                     node = kids[1];
                 }
+                AK::DisableIff if kids.len() == 1 => node = kids[0],
                 // A named property/sequence whose body carries the clocking or `disable iff`.
                 AK::Simple if kids.len() == 1 => {
                     let Some(e) = kids[0].as_expression() else { break };

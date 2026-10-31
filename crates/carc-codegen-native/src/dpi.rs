@@ -21,6 +21,7 @@
 
 use crate::ty::{Res, Rt, rt, unsup};
 use carc_ir::Idx as _;
+use crate::body::Own;
 use carc_ir::{ArgDir, Design, DpiC, DpiImport, Type, TypeId, TypeTable};
 use std::fmt::Write as _;
 
@@ -162,8 +163,10 @@ fn rust_ty(c: DpiC) -> String {
 }
 
 /// The wrapper of import `id`; `rust` selects a Rust callee (`crate::dpi_user::<name>`) over the
-/// C one (`dpi_c::<name>`).
-pub(crate) fn wrapper(d: &Design, id: usize, rust: bool) -> Res<String> {
+/// C one (`dpi_c::<name>`). With `hier` (the hierarchical emitter) the wrapper takes the calling
+/// instance after the line number: a `context` import runs in that instance's DPI scope
+/// (LRM 35.5.3), and an export called from the callee finds the instance from it.
+pub(crate) fn wrapper(d: &Design, id: usize, rust: bool, hier: bool) -> Res<String> {
     let imp = &d.imports[carc_ir::ImportId::new(id)];
     let name = imp.name.as_str();
     let n = &d.types;
@@ -536,10 +539,11 @@ pub(crate) fn wrapper(d: &Design, id: usize, rust: bool) -> Res<String> {
     // `context` imports: the scope and call site are published for the callee (V3Task.cpp
     // `makeDpiImportWrapper`: `Verilated::dpiContext(scope, file, line)` around the call), and the
     // model is reachable from the export entry points for the duration of the call.
+    let inst_field = if hier { "inst, " } else { "" };
     let (ctx_pre, callexpr, ctx_post) = if rust {
         if imp.context {
             (
-                "let mut cx = DpiCx { w: &raw mut *w, k: &raw mut *k, sp: std::ptr::null_mut(), _p: std::marker::PhantomData }; ".to_string(),
+                format!("let mut cx = DpiCx {{ w: &raw mut *w, k: &raw mut *k, sp: std::ptr::null_mut(), {inst_field}_p: std::marker::PhantomData }}; "),
                 callexpr,
                 String::new(),
             )
@@ -548,20 +552,35 @@ pub(crate) fn wrapper(d: &Design, id: usize, rust: bool) -> Res<String> {
         }
     } else {
         // The callee may call an export: leave the model where `DPI_PTRS` finds it (see
-        // `exports`); the wrapper does not touch `w`/`k` until the callee returns.
+        // `exports`); the wrapper does not touch `w`/`k` until the callee returns. In a
+        // hierarchy the calling instance is also left for exports called outside a scope.
+        let scope = if hier {
+            "dpi_handle(inst)"
+        } else {
+            "DPI_SCOPE.get() as carcilator_dpi::svScope"
+        };
         let callexpr = if imp.context {
             format!(
-                "carcilator_dpi::scope::with_dpi_context(DPI_SCOPE.get() as carcilator_dpi::svScope, file, line, || {callexpr})"
+                "carcilator_dpi::scope::with_dpi_context({scope}, file, line, || {callexpr})"
             )
         } else {
             callexpr
         };
+        let (cpre, cpost) = if hier {
+            (
+                "let saved_caller = DPI_CALLER.replace(inst); ",
+                "DPI_CALLER.set(saved_caller); ",
+            )
+        } else {
+            ("", "")
+        };
         (
-            "let saved_ptrs = DPI_PTRS.replace((&raw mut *w, &raw mut *k)); ".to_string(),
+            format!("let saved_ptrs = DPI_PTRS.replace((&raw mut *w, &raw mut *k)); {cpre}"),
             callexpr,
-            "DPI_PTRS.set(saved_ptrs); ".to_string(),
+            format!("DPI_PTRS.set(saved_ptrs); {cpost}"),
         )
     };
+    let inst_param = if hier { ", inst: usize" } else { "" };
     let mut s = String::new();
     if rust {
         let ret = if void {
@@ -579,7 +598,7 @@ pub(crate) fn wrapper(d: &Design, id: usize, rust: bool) -> Res<String> {
     }
     let _ = write!(
         s,
-        "fn dpiw{id}(w: &mut World, k: &mut Kernel<World>, file: &'static std::ffi::CStr, line: i32{params}) -> {retty} {{\n    {ctx_pre}{pre}\n"
+        "fn dpiw{id}(w: &mut World, k: &mut Kernel<World>, file: &'static std::ffi::CStr, line: i32{inst_param}{params}) -> {retty} {{\n    {ctx_pre}{pre}\n"
     );
     if void {
         let _ = writeln!(s, "    {callexpr};");
@@ -626,6 +645,19 @@ pub(crate) fn exports(
     let mut out = String::new();
     let mut methods = String::new();
     let top_def = d.insts[d.tops[0]].def.index();
+    // Instances every export can run in (a hierarchy): the exports of one C name share one
+    // entry point that picks the instance, hence the export, from the scope.
+    let insts_of = |e: &carc_ir::DpiExport| -> Vec<usize> {
+        if e.pkg.is_some() {
+            return vec![d.tops[0].index()];
+        }
+        d.insts
+            .iter_enumerated()
+            .filter(|(_, i)| Some(i.def) == e.def)
+            .map(|(i, _)| i.index())
+            .collect()
+    };
+    let mut seen_names: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
     for (j, e) in d.exports.iter().enumerate() {
         // Entry for calls from a `context` import running in static code (`dpi_stat.rs`).
         let static_entry = if !st_exports.contains(&j) {
@@ -635,21 +667,86 @@ pub(crate) fn exports(
         } else {
             crate::dpi_stat::export_c(d, j, top_def)
         };
-        if !export_in_top(d, e) {
-            return unsup(format!(
-                "DPI export `{}` outside the top definition",
-                e.c_name.as_str()
-            ));
-        }
-        let def = cx.def();
-        let func = &def.funcs[e.func];
-        let fb = &def.bodies[func.body];
+        let hier = cx.hier.is_some();
+        // The instances the export can run in (one `(instance, owner)` each) and, in a
+        // hierarchy, the key every one of them generates its function under. A single-instance
+        // design has the top only; a package function has no instance of its own.
+        let mut tgts: Vec<(usize, Own)> = Vec::new();
+        let (func, fb) = if hier {
+            let owner = match (e.pkg, e.def) {
+                (Some(p), _) => Own::Pkg(p.index()),
+                (None, Some(_)) => Own::Def,
+                _ => return unsup("DPI export without a home"),
+            };
+            match owner {
+                Own::Pkg(_) => tgts.push((d.tops[0].index(), owner)),
+                _ => {
+                    for (iid, inst) in d.insts.iter_enumerated() {
+                        if Some(inst.def) == e.def {
+                            tgts.push((iid.index(), Own::Def));
+                        }
+                    }
+                }
+            }
+            let Some(&(i0, _)) = tgts.first() else {
+                return unsup(format!(
+                    "DPI export `{}` of a definition that is never instantiated",
+                    e.c_name.as_str()
+                ));
+            };
+            let (funcs, bodies) = match owner {
+                Own::Pkg(p) => {
+                    let pk = &d.packages[carc_ir::PkgId::new(p)];
+                    (&pk.funcs, &pk.bodies)
+                }
+                _ => {
+                    let df = &d.defs[d.insts[carc_ir::InstId::new(i0)].def];
+                    (&df.funcs, &df.bodies)
+                }
+            };
+            let func = &funcs[e.func];
+            (func, &bodies[func.body])
+        } else {
+            if !export_in_top(d, e) {
+                return unsup(format!(
+                    "DPI export `{}` outside the top definition",
+                    e.c_name.as_str()
+                ));
+            }
+            tgts.push((d.tops[0].index(), Own::Def));
+            let def = cx.def();
+            let func = &def.funcs[e.func];
+            (func, &def.bodies[func.body])
+        };
         let fi = e.func.index();
         let st = func.lifetime == carc_ir::Lifetime::Static;
-        cx.need_func(fi);
-        if st {
-            cx.statics.insert(fi);
+        // Identifier infix of each target (`f<tag>`, `L<tag>`, `st<tag>`).
+        let mut tags: Vec<(usize, String)> = Vec::new();
+        for &(inst, own) in &tgts {
+            let key = if hier {
+                crate::body::fkey(inst, own, fi)
+            } else {
+                fi
+            };
+            if hier && cx.func_async(key) {
+                return unsup(format!("DPI export `{}` that suspends", e.c_name.as_str()));
+            }
+            if cx.seen.insert(key) {
+                cx.need.push(key);
+            }
+            if st {
+                cx.statics.insert(key);
+            }
+            tags.push((
+                inst,
+                if hier {
+                    crate::body::key_tag(key)
+                } else {
+                    fi.to_string()
+                },
+            ));
         }
+        let fi_s = tags[0].1.clone();
         let name = e.c_name.as_str();
         let void = matches!(n.get(func.ret), Type::Void);
         // core
@@ -841,20 +938,40 @@ pub(crate) fn exports(
             (Rt::Str, _) => return unsup(format!("DPI export `{name}` returning a string")),
             (Rt::Dyn, _) => return unsup(format!("DPI export `{name}` returning a dynamic type")),
         };
-        // core text
-        let get = if st {
-            format!("let mut clc = std::mem::replace(&mut w.st{fi}, L{fi}::new()); ")
+        // core text: one arm per target instance in a hierarchy
+        let mut arms = String::new();
+        for (inst, tg) in &tags {
+            let get = if st {
+                format!("let mut clc = std::mem::replace(&mut w.st{tg}, L{tg}::new()); ")
+            } else {
+                format!("let mut clc = L{tg}::new(); ")
+            };
+            let put = if st {
+                format!("w.st{tg} = clc; ")
+            } else {
+                String::new()
+            };
+            let arm = format!(
+                "{get}{pre}\n    let r = f{tg}(w, k, &mut clc);\n    {post}{put}\n    r"
+            );
+            if hier {
+                let _ = writeln!(arms, "        {inst} => {{ {arm} }}");
+            } else {
+                arms = arm;
+            }
+        }
+        let _ = fi_s;
+        let (inst_param, body) = if hier {
+            (
+                ", inst: usize",
+                format!("    match inst {{\n{arms}        _ => unreachable!(\"DPI export of an unknown instance\"),\n    }}"),
+            )
         } else {
-            format!("let mut clc = L{fi}::new(); ")
-        };
-        let put = if st {
-            format!("w.st{fi} = clc; ")
-        } else {
-            String::new()
+            ("", format!("    {arms}"))
         };
         let _ = write!(
             out,
-            "/// DPI export `{name}`: calls the SV function.\nfn dpix{j}(w: &mut World, k: &mut Kernel<World>{cparams}) -> {core_ret} {{\n    {get}{pre}\n    let r = f{fi}(w, k, &mut clc);\n    {post}{put}\n    r\n}}\n\n"
+            "/// DPI export `{name}`: calls the SV function.\nfn dpix{j}(w: &mut World, k: &mut Kernel<World>{inst_param}{cparams}) -> {core_ret} {{\n{body}\n}}\n\n"
         );
         let nt = "carcilator_dpi::native";
         let (rw, rfour) = match rr {
@@ -862,11 +979,58 @@ pub(crate) fn exports(
             _ => (0, false),
         };
         let _ = (rw, rfour);
-        let call_core = |args: &[String]| {
-            let mut v = vec!["w".to_string(), "k".to_string()];
-            v.extend(args.iter().cloned());
-            v.join(", ")
+        // In a hierarchy the instance the export runs in: the nearest enclosing instance of the
+        // defining module of the scope the callee is in (`carc-interp` `call_export`).
+        // The entry point's body is the call of the one export that owns the instance.
+        let group: Vec<(usize, Vec<usize>)> = d
+            .exports
+            .iter()
+            .enumerate()
+            .filter(|(_, x)| x.c_name == e.c_name)
+            .map(|(jj, x)| (jj, insts_of(x)))
+            .collect();
+        let all: Vec<String> = group
+            .iter()
+            .flat_map(|(_, v)| v.iter().map(usize::to_string))
+            .collect();
+        let call_core = |args: &[String], at: &str| -> String {
+            let argl = |inst: &str| {
+                let mut v = vec!["w".to_string(), "k".to_string()];
+                if hier {
+                    v.push(inst.to_string());
+                }
+                v.extend(args.iter().cloned());
+                v.join(", ")
+            };
+            if !hier {
+                return format!("dpix{j}({})", argl(""));
+            }
+            let sel = format!(
+                "dpi_export_inst({at}, {name:?}, &[{}], {})",
+                all.join(", "),
+                group.len() > 1
+            );
+            if group.len() == 1 {
+                return format!("dpix{j}({})", argl(&sel));
+            }
+            let mut t = format!("{{ let inst = {sel}; ");
+            for (g, (jj, v)) in group.iter().enumerate() {
+                let c = v
+                    .iter()
+                    .map(|i| format!("inst == {i}"))
+                    .collect::<Vec<_>>()
+                    .join(" || ");
+                let kw = if g == 0 { "if" } else { " else if" };
+                let _ = write!(t, "{kw} {c} {{ dpix{jj}({}) }}", argl("inst"));
+            }
+            t.push_str(" else { unreachable!() } }");
+            t
         };
+        // The later exports of a C name only add a core function.
+        let first = seen_names.insert(e.c_name.as_str());
+        if !first {
+            continue;
+        }
         if !rust {
             let (cret, cconv) = match rc {
                 DpiC::Void => (String::new(), String::new()),
@@ -882,9 +1046,9 @@ pub(crate) fn exports(
             };
             let _ = write!(
                 out,
-                "#[unsafe(no_mangle)]\npub extern \"C\" fn {name}({}){cret} {{\n    {static_entry}let (pw, pk) = DPI_PTRS.get();\n    if pw.is_null() {{\n        eprintln!(\"%Error: DPI export `{name}` called outside a DPI import\");\n        std::process::abort();\n    }}\n    // SAFETY: `DPI_PTRS` is set by the import wrapper that is running; it does not touch the\n    // model while the callee runs, so this is the only live reference.\n    let (w, k) = unsafe {{ (&mut *pw, &mut *pk) }};\n    {c_pre}let r = dpix{j}({});\n    {c_post}{}\n}}\n\n",
+                "#[unsafe(no_mangle)]\npub extern \"C\" fn {name}({}){cret} {{\n    {static_entry}let (pw, pk) = DPI_PTRS.get();\n    if pw.is_null() {{\n        eprintln!(\"%Error: DPI export `{name}` called outside a DPI import\");\n        std::process::abort();\n    }}\n    // SAFETY: `DPI_PTRS` is set by the import wrapper that is running; it does not touch the\n    // model while the callee runs, so this is the only live reference.\n    let (w, k) = unsafe {{ (&mut *pw, &mut *pk) }};\n    {c_pre}let r = {};\n    {c_post}{}\n}}\n\n",
                 c_params.join(", "),
-                call_core(&c_call),
+                call_core(&c_call, "dpi_scope_inst()"),
                 if void { String::new() } else { cconv }
             );
         } else {
@@ -905,10 +1069,10 @@ pub(crate) fn exports(
             };
             let _ = write!(
                 methods,
-                "    /// Call the SV function exported as `{name}`.\n    pub fn {name}(&mut self{}{}){rret} {{\n        {static_entry}// SAFETY: `w` and `k` are the model the running import wrapper left to this call.\n        let (w, k) = unsafe {{ (&mut *self.w, &mut *self.k) }};\n        {r_pre}let r = dpix{j}({});\n        {r_post}{}\n    }}\n\n",
+                "    /// Call the SV function exported as `{name}`.\n    pub fn {name}(&mut self{}{}){rret} {{\n        {static_entry}// SAFETY: `w` and `k` are the model the running import wrapper left to this call.\n        let (w, k) = unsafe {{ (&mut *self.w, &mut *self.k) }};\n        {r_pre}let r = {};\n        {r_post}{}\n    }}\n\n",
                 if r_params.is_empty() { "" } else { ", " },
                 r_params.join(", "),
-                call_core(&r_call),
+                call_core(&r_call, "self.inst"),
                 if void { String::new() } else { rconv }
             );
         }
@@ -928,4 +1092,107 @@ pub(crate) fn prelude(rust: bool, scope: &str) -> String {
     } else {
         "thread_local! {\n    /// The model an import wrapper is running for (`exports`).\n    static DPI_PTRS: std::cell::Cell<(*mut World, *mut Kernel<World>)> = const { std::cell::Cell::new((std::ptr::null_mut(), std::ptr::null_mut())) };\n    /// The registered DPI scope of the top instance (`svScope`).\n    static DPI_SCOPE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };\n}\n\n".to_string()
     }
+}
+
+/// The scope tables and helpers of a hierarchical model (`hier.rs`): every instance is a DPI
+/// scope (`carc-interp` `dpi_scopes`), registered by `dpi_register` when the model is made. A
+/// `context` import runs in the scope of the instance containing its call; an export called from C
+/// runs in the nearest enclosing instance of its defining module, starting from the scope the
+/// callee selected (`svSetScope`, else the one the import set).
+pub(crate) fn prelude_hier(d: &Design, rust: bool) -> String {
+    let n = d.insts.len();
+    let mut names = String::new();
+    let mut paths = String::new();
+    let mut units = String::new();
+    let mut parents = String::new();
+    for (iid, inst) in d.insts.iter_enumerated() {
+        let mut parts = Vec::new();
+        let mut c = Some(iid);
+        while let Some(x) = c {
+            parts.push(d.insts[x].name.as_str().to_string());
+            c = d.insts[x].parent;
+        }
+        parts.reverse();
+        let path = parts.join(".");
+        let name = if path.starts_with("top.") {
+            path.clone()
+        } else {
+            format!("top.{path}")
+        };
+        let _ = write!(names, "{name:?}, ");
+        let _ = write!(paths, "{path:?}, ");
+        let _ = write!(units, "{}, ", d.defs[inst.def].time_unit.0);
+        match inst.parent {
+            Some(p) => {
+                let _ = write!(parents, "{}, ", p.index());
+            }
+            None => parents.push_str("usize::MAX, "),
+        }
+    }
+    let mut s = format!(
+        "const DPI_NAMES: [&str; {n}] = [{names}];\nconst DPI_PATHS: [&str; {n}] = [{paths}];\nconst DPI_UNITS: [i8; {n}] = [{units}];\nconst DPI_PARENT: [usize; {n}] = [{parents}];\n\n"
+    );
+    s.push_str(
+        r#"/// The instance `export` runs in when the callee is in instance `at`: the nearest enclosing
+/// instance among `cands`, else the only one when the name is exported once.
+fn dpi_export_inst(at: usize, name: &str, cands: &[usize], dup: bool) -> usize {
+    let mut up = at;
+    while up != usize::MAX {
+        if cands.contains(&up) {
+            return up;
+        }
+        up = DPI_PARENT[up];
+    }
+    if cands.len() == 1 && !dup {
+        return cands[0];
+    }
+    let scope = DPI_PATHS.get(at).copied().unwrap_or("");
+    eprintln!("%Error: unknown:0: Testbench C called '{name}' but this DPI export function exists only in other scopes, not scope '{scope}'\nAborting...");
+    std::process::abort();
+}
+
+"#,
+    );
+    if rust {
+        s.push_str(
+            "/// What a `context` DPI import can do: the model at the call site. Methods call the\n/// design's DPI exports.\npub struct DpiCx<'a> {\n    pub(crate) w: *mut World,\n    pub(crate) k: *mut Kernel<World>,\n    /// The top state when called from static code (then `w` and `k` are null).\n    pub(crate) sp: *mut u8,\n    /// The instance the import was called in.\n    pub(crate) inst: usize,\n    pub(crate) _p: std::marker::PhantomData<&'a mut World>,\n}\n\nimpl DpiCx<'_> {\n    /// Hierarchical name of the calling scope.\n    pub fn scope(&self) -> &'static str {\n        DPI_NAMES[self.inst]\n    }\n}\n\n",
+        );
+    } else {
+        s.push_str(
+            r#"thread_local! {
+    /// The model an import wrapper is running for (`exports`).
+    static DPI_PTRS: std::cell::Cell<(*mut World, *mut Kernel<World>)> = const { std::cell::Cell::new((std::ptr::null_mut(), std::ptr::null_mut())) };
+    /// The registered DPI scope (`svScope`) of every instance.
+    static DPI_HANDLES: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The instance the running import was called in.
+    static DPI_CALLER: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
+}
+
+fn dpi_register() {
+    DPI_HANDLES.with(|h| {
+        let mut h = h.borrow_mut();
+        if h.is_empty() {
+            for i in 0..DPI_NAMES.len() {
+                h.push(carcilator_dpi::scope::register_scope(DPI_NAMES[i], DPI_UNITS[i]) as usize);
+            }
+        }
+    });
+}
+
+fn dpi_handle(inst: usize) -> carcilator_dpi::svScope {
+    DPI_HANDLES.with(|h| h.borrow()[inst] as carcilator_dpi::svScope)
+}
+
+/// The instance of the current DPI scope, else the one the running import was called in.
+fn dpi_scope_inst() -> usize {
+    let cur = carcilator_dpi::scope::current_scope() as usize;
+    DPI_HANDLES
+        .with(|h| h.borrow().iter().position(|&p| p == cur))
+        .unwrap_or_else(|| DPI_CALLER.get())
+}
+
+"#,
+        );
+    }
+    s
 }

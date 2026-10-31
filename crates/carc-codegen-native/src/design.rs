@@ -900,7 +900,7 @@ fn emit_with(
             s.push_str(&crate::dpi::c_decls(design, &cx.imports)?);
         }
         for &i in &cx.imports {
-            s.push_str(&crate::dpi::wrapper(design, i, lay.dpi_rust)?);
+            s.push_str(&crate::dpi::wrapper(design, i, lay.dpi_rust, false)?);
         }
     }
     let mut groups: Vec<GroupSrc> = Vec::new();

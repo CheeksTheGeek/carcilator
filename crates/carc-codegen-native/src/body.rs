@@ -265,14 +265,6 @@ impl<'a> Cx<'a> {
         Some(cur.index())
     }
 
-    /// Request that function `f` of the current instance be emitted.
-    pub fn need_func(&mut self, f: usize) {
-        let key = fkey(self.cur, self.own, f);
-        if self.seen.insert(key) {
-            self.need.push(key);
-        }
-    }
-
     /// The storage of variable `v` of instance `inst`.
     pub fn var_loc(&self, inst: usize, v: usize) -> VarLoc {
         let (ti, tv) = match &self.hier {
@@ -2510,8 +2502,13 @@ impl<'a, 'b> Em<'a, 'b> {
             }
         }
         let rret = self.rtv(imp.ret)?;
+        let inst = if self.cx.hier.is_some() {
+            format!(", {}", self.cx.cur)
+        } else {
+            String::new()
+        };
         let callexpr = format!(
-            "dpiw{ix}(w, k, c{file:?}, {line}{}{})",
+            "dpiw{ix}(w, k, c{file:?}, {line}{inst}{}{})",
             if call.is_empty() { "" } else { ", " },
             call.join(", ")
         );

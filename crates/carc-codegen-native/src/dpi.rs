@@ -19,9 +19,9 @@
 //! `Verilated::dpiContext(scope, file, line)` before the call) and `V3EmitCSyms.cpp` `emitDpiHdr`
 //! (the C prototypes); `V3AstNodes.cpp` `dpiArgType` (argument C types).
 
+use crate::body::Own;
 use crate::ty::{Res, Rt, rt, unsup};
 use carc_ir::Idx as _;
-use crate::body::Own;
 use carc_ir::{ArgDir, Design, DpiC, DpiImport, Type, TypeId, TypeTable};
 use std::fmt::Write as _;
 
@@ -552,7 +552,9 @@ pub(crate) fn wrapper(d: &Design, id: usize, rust: bool, hier: bool) -> Res<Stri
     let (ctx_pre, callexpr, ctx_post) = if rust {
         if imp.context {
             (
-                format!("let mut cx = DpiCx {{ w: &raw mut *w, k: &raw mut *k, sp: std::ptr::null_mut(), {inst_field}_p: std::marker::PhantomData }}; "),
+                format!(
+                    "let mut cx = DpiCx {{ w: &raw mut *w, k: &raw mut *k, sp: std::ptr::null_mut(), {inst_field}_p: std::marker::PhantomData }}; "
+                ),
                 callexpr,
                 String::new(),
             )
@@ -569,9 +571,7 @@ pub(crate) fn wrapper(d: &Design, id: usize, rust: bool, hier: bool) -> Res<Stri
             "DPI_SCOPE.get() as carcilator_dpi::svScope"
         };
         let callexpr = if imp.context {
-            format!(
-                "carcilator_dpi::scope::with_dpi_context({scope}, file, line, || {callexpr})"
-            )
+            format!("carcilator_dpi::scope::with_dpi_context({scope}, file, line, || {callexpr})")
         } else {
             callexpr
         };
@@ -960,9 +960,8 @@ pub(crate) fn exports(
             } else {
                 String::new()
             };
-            let arm = format!(
-                "{get}{pre}\n    let r = f{tg}(w, k, &mut clc);\n    {post}{put}\n    r"
-            );
+            let arm =
+                format!("{get}{pre}\n    let r = f{tg}(w, k, &mut clc);\n    {post}{put}\n    r");
             if hier {
                 let _ = writeln!(arms, "        {inst} => {{ {arm} }}");
             } else {
@@ -973,7 +972,9 @@ pub(crate) fn exports(
         let (inst_param, body) = if hier {
             (
                 ", inst: usize",
-                format!("    match inst {{\n{arms}        _ => unreachable!(\"DPI export of an unknown instance\"),\n    }}"),
+                format!(
+                    "    match inst {{\n{arms}        _ => unreachable!(\"DPI export of an unknown instance\"),\n    }}"
+                ),
             )
         } else {
             ("", format!("    {arms}"))

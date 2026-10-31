@@ -1201,11 +1201,7 @@ impl<'d> Interp<'d> {
         let drv = self.meta[tid].driver;
         for c in &done.copyout {
             let v = done.locals.borrow()[c.local].clone();
-            let v = self.widen_signed(
-                v,
-                done.body.locals[carc_ir::LocalId::new(c.local)].ty,
-                c.ty,
-            );
+            let v = self.widen_signed(v, done.body.locals[carc_ir::LocalId::new(c.local)].ty, c.ty);
             self.store(&c.loc, c.ty, v, drv);
         }
         if let Some(r) = done.ret_to {

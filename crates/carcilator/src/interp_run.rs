@@ -347,7 +347,9 @@ pub fn main_interp(
             return 1;
         }
     };
-    let crate::dpi_lib::Parts { driver, tb, libs } = parts;
+    let crate::dpi_lib::Parts {
+        driver, tb, libs, ..
+    } = parts;
     // The regression driver's generated `<prefix>__main.cpp` is emulated; any other C++ harness
     // drives the model through the generated C++ class and cannot run here.
     if opts.exe && !opts.binary && !opts.main && driver.is_none() && tb.is_none() {

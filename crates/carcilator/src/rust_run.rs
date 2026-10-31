@@ -60,7 +60,7 @@ pub fn native_driver(opts: &Options) -> bool {
         && opts.exe
         && matches!(
             crate::dpi_lib::classify(opts),
-            Ok(p) if p.driver.is_some() || p.tb.is_some()
+            Ok(p) if p.driver.is_some() || p.tb.is_some() || p.vpi_main
         )
 }
 

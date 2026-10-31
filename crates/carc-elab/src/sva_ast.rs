@@ -569,8 +569,33 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
                 Some(Prop::If { cond, then, els })
             }
             AK::Case => {
-                self.fail("Case property expression");
-                None
+                let syn = self.syntax(n)?;
+                let subject = kids.first()?.as_expression()?;
+                let mut pos = 1;
+                let mut items = Vec::new();
+                let mut default = None;
+                for item in syn.children().skip(1) {
+                    let parts = item.children().count();
+                    if item.kind() == SynK::DefaultPropertyCaseItem {
+                        default = Some(Box::new(self.prop(*kids.get(pos)?)?));
+                        pos += 1;
+                    } else {
+                        let n_exprs = parts.checked_sub(1)?;
+                        let mut es = Vec::new();
+                        for k in 0..n_exprs {
+                            es.push(kids.get(pos + k)?.as_expression()?);
+                        }
+                        pos += n_exprs;
+                        let body = self.prop(*kids.get(pos)?)?;
+                        pos += 1;
+                        items.push((es, body));
+                    }
+                }
+                Some(Prop::Case {
+                    subject,
+                    items,
+                    default,
+                })
             }
             k => {
                 self.fail(&format!("{k:?} property expression"));

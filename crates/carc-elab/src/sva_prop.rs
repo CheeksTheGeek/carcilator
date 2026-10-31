@@ -7,7 +7,7 @@
 //! and `vacuous` is "an implication's single-cycle antecedent did not match".
 
 use crate::sva::{latency, Eng, MAX_LATENCY};
-use crate::sva_ast::{Bound, Prop, RepKind, Seq};
+use crate::sva_ast::{Bound, Prop, RepKind, Seq, UntilKind};
 use carc_ir::{BinOp, UnOp, ValueId};
 
 pub(crate) struct Outcome {
@@ -157,10 +157,375 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     implication: false,
                 })
             }
+            Prop::If { cond, then, els } => {
+                let c = self.lw.sampled_bit(*cond);
+                let nc = self.lw.b.un(UnOp::LogNot, c);
+                let st = self.lw.b.bin(BinOp::LogAnd, start, c);
+                let se = self.lw.b.bin(BinOp::LogAnd, start, nc);
+                let ot = self.prop_out(then, st)?;
+                let oe = match els {
+                    Some(e) => Some(self.prop_out(e, se)?),
+                    None => None,
+                };
+                let mut out = ot;
+                match oe {
+                    Some(e) => out = self.join(out, e),
+                    None => {
+                        // No `else`: a false condition passes vacuously.
+                        out.vacuous = Some(self.or_opt(out.vacuous, Some(se)));
+                        out.implication = true;
+                    }
+                }
+                Some(out)
+            }
+            Prop::Case {
+                subject,
+                items,
+                default,
+            } => {
+                let sv = self.lw.sampled_expr(*subject);
+                let mut taken: Option<ValueId> = None;
+                let mut acc: Option<Outcome> = None;
+                for (es, body) in items {
+                    let mut cs: Vec<ValueId> = Vec::new();
+                    for e in es {
+                        let ev = self.lw.sampled_expr(*e);
+                        cs.push(self.eq_vals(sv, ev));
+                    }
+                    let mut c = cs[0];
+                    for x in &cs[1..] {
+                        c = self.lw.b.bin(BinOp::LogOr, c, *x);
+                    }
+                    let free = match taken {
+                        Some(t) => {
+                            let nt = self.lw.b.un(UnOp::LogNot, t);
+                            self.lw.b.bin(BinOp::LogAnd, c, nt)
+                        }
+                        None => c,
+                    };
+                    let sel = self.lw.b.bin(BinOp::LogAnd, start, free);
+                    taken = Some(match taken {
+                        Some(t) => self.lw.b.bin(BinOp::LogOr, t, c),
+                        None => c,
+                    });
+                    let o = self.prop_out(body, sel)?;
+                    acc = Some(match acc {
+                        Some(a) => self.join(a, o),
+                        None => o,
+                    });
+                }
+                let none = match taken {
+                    Some(t) => {
+                        let nt = self.lw.b.un(UnOp::LogNot, t);
+                        self.lw.b.bin(BinOp::LogAnd, start, nt)
+                    }
+                    None => start,
+                };
+                match (default, acc) {
+                    (Some(d), acc) => {
+                        let o = self.prop_out(d, none)?;
+                        Some(match acc {
+                            Some(a) => self.join(a, o),
+                            None => o,
+                        })
+                    }
+                    (None, Some(mut a)) => {
+                        a.vacuous = Some(self.or_opt(a.vacuous, Some(none)));
+                        a.implication = true;
+                        Some(a)
+                    }
+                    (None, None) => None,
+                }
+            }
+            Prop::And(l, r) => {
+                let a = self.prop_out(l, start)?;
+                let b = self.prop_out(r, start)?;
+                let matched = self.lw.b.bin(BinOp::LogAnd, a.matched, b.matched);
+                let mut bads = a.bads;
+                bads.extend(b.bads);
+                Some(Outcome {
+                    matched,
+                    bads,
+                    vacuous: None,
+                    implication: a.implication || b.implication,
+                })
+            }
+            Prop::Or(l, r) => {
+                let a = self.prop_out(l, start)?;
+                let b = self.prop_out(r, start)?;
+                let matched = self.lw.b.bin(BinOp::LogOr, a.matched, b.matched);
+                let fa = self.any_bad(&a.bads);
+                let fb = self.any_bad(&b.bads);
+                let bads = match (fa, fb) {
+                    (Some(x), Some(y)) => vec![self.lw.b.bin(BinOp::LogAnd, x, y)],
+                    _ => Vec::new(),
+                };
+                Some(Outcome {
+                    matched,
+                    bads,
+                    vacuous: self.vac_or(a.vacuous, b.vacuous),
+                    implication: a.implication || b.implication,
+                })
+            }
+            Prop::Impl {
+                ante,
+                cons,
+                overlap,
+                followed: true,
+            } => {
+                // `s #-# p`: some match of `s` must exist, and `p` must hold from it.
+                let Some(wa) = width_of(latency(ante)) else {
+                    self.fail("antecedent longer than the supported attempt window");
+                    return None;
+                };
+                let seed = self.lift(start, wa);
+                let oa = self.matcher(ante, wa, seed, true, None)?;
+                let any_a = self.any(oa.m);
+                let cstart = if *overlap {
+                    any_a
+                } else {
+                    let (v, r) = self.state_var("nov", 1);
+                    self.writes.push((v, any_a));
+                    r
+                };
+                let mut inner = self.prop_out(cons, cstart)?;
+                if wa > 1 || latency(ante).is_some() {
+                    let nm = self.lw.b.un(UnOp::Not, oa.m);
+                    let nc = self.lw.b.un(UnOp::Not, oa.cont);
+                    let t = self.lw.b.bin(BinOp::And, oa.alive, nm);
+                    let dead = self.lw.b.bin(BinOp::And, t, nc);
+                    let bits = self.age_bits(dead, wa);
+                    inner.bads.extend(bits);
+                }
+                inner.implication = false;
+                Some(inner)
+            }
+            Prop::Temporal { op, min, max, p } => self.temporal(*op, *min, *max, p, start),
+            Prop::Until { kind, l, r } => {
+                let (Some(pe), Some(qe)) = (bool_of(l), bool_of(r)) else {
+                    self.fail("until over non-boolean operands");
+                    return None;
+                };
+                let pb = self.lw.sampled_bit(pe);
+                let qb = self.lw.sampled_bit(qe);
+                let (av, ar) = self.state_var("until", 1);
+                let live = self.lw.b.bin(BinOp::Or, ar, start);
+                let with = matches!(kind, UntilKind::UntilWith | UntilKind::SUntilWith);
+                let npb = self.lw.b.un(UnOp::LogNot, pb);
+                let nqb = self.lw.b.un(UnOp::LogNot, qb);
+                let (pass, fail) = if with {
+                    (
+                        self.lw.b.bin(BinOp::LogAnd, qb, pb),
+                        npb,
+                    )
+                } else {
+                    (qb, self.lw.b.bin(BinOp::LogAnd, nqb, npb))
+                };
+                let pass = self.lw.b.bin(BinOp::LogAnd, live, pass);
+                let fail = self.lw.b.bin(BinOp::LogAnd, live, fail);
+                // An attempt that fails or passes ends all the live ones: the verdict depends
+                // on this tick alone.
+                let nf = self.lw.b.un(UnOp::LogNot, fail);
+                let np = self.lw.b.un(UnOp::LogNot, pass);
+                let keep = self.lw.b.bin(BinOp::LogAnd, nf, np);
+                let nxt = self.lw.b.bin(BinOp::LogAnd, live, keep);
+                self.writes.push((av, nxt));
+                Some(Outcome {
+                    matched: pass,
+                    bads: vec![fail],
+                    vacuous: None,
+                    implication: false,
+                })
+            }
+            Prop::Abort { cond, accept, p } => {
+                let c = self.lw.sampled_bit(*cond);
+                let first = self.state.len();
+                let wfirst = self.writes.len();
+                let mut inner = self.prop_out(p, start)?;
+                // Attempts in flight (or starting now) are cancelled by the abort condition.
+                let live_terms: Vec<ValueId> = self.state[first..]
+                    .iter()
+                    .map(|&(v, w)| {
+                        let ty = self.lw.b.types().bits(w, false, false);
+                        let r = self.lw.b.read(carc_ir::Place::Var(v), ty);
+                        self.lw.b.un(UnOp::RedOr, r)
+                    })
+                    .collect();
+                let mut live = start;
+                for t in live_terms {
+                    live = self.lw.b.bin(BinOp::LogOr, live, t);
+                }
+                let nc = self.lw.b.un(UnOp::LogNot, c);
+                for k in wfirst..self.writes.len() {
+                    let (v, val) = self.writes[k];
+                    let w = self.lw.b.info(val).width;
+                    let m = if w == 1 { nc } else { self.lw.b.replicate(nc, w) };
+                    let g = self.lw.b.bin(BinOp::And, val, m);
+                    self.writes[k] = (v, g);
+                }
+                let cl = self.lw.b.bin(BinOp::LogAnd, c, live);
+                inner.bads = inner
+                    .bads
+                    .iter()
+                    .map(|&b| self.lw.b.bin(BinOp::LogAnd, b, nc))
+                    .collect();
+                inner.matched = self.lw.b.bin(BinOp::LogAnd, inner.matched, nc);
+                if *accept {
+                    inner.matched = self.lw.b.bin(BinOp::LogOr, inner.matched, cl);
+                } else {
+                    inner.bads.push(cl);
+                }
+                if let Some(v) = inner.vacuous {
+                    inner.vacuous = Some(self.lw.b.bin(BinOp::LogAnd, v, nc));
+                }
+                Some(inner)
+            }
             _ => {
                 self.fail("property operator");
                 None
             }
         }
+    }
+
+    fn any_bad(&mut self, bads: &[ValueId]) -> Option<ValueId> {
+        let mut it = bads.iter().copied();
+        let f = it.next()?;
+        Some(it.fold(f, |a, b| self.lw.b.bin(BinOp::LogOr, a, b)))
+    }
+
+    fn or_opt(&mut self, a: Option<ValueId>, b: Option<ValueId>) -> ValueId {
+        self.vac_or(a, b).unwrap_or_else(|| self.lw.b.uint(1, 0))
+    }
+
+    fn vac_or(&mut self, a: Option<ValueId>, b: Option<ValueId>) -> Option<ValueId> {
+        match (a, b) {
+            (Some(x), Some(y)) => Some(self.lw.b.bin(BinOp::LogOr, x, y)),
+            (x, None) => x,
+            (None, y) => y,
+        }
+    }
+
+    /// The outcomes of two properties that started on disjoint attempts, merged.
+    fn join(&mut self, a: Outcome, b: Outcome) -> Outcome {
+        let matched = self.lw.b.bin(BinOp::LogOr, a.matched, b.matched);
+        let mut bads = a.bads;
+        bads.extend(b.bads);
+        Outcome {
+            matched,
+            bads,
+            vacuous: self.vac_or(a.vacuous, b.vacuous),
+            implication: a.implication || b.implication,
+        }
+    }
+
+    fn eq_vals(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        let (wa, wb) = (self.lw.b.info(a).width, self.lw.b.info(b).width);
+        let w = wa.max(wb);
+        let a = if wa < w { self.lw.b.zext(a, w) } else { a };
+        let b = if wb < w { self.lw.b.zext(b, w) } else { b };
+        self.lw.b.bin(BinOp::Eq, a, b)
+    }
+
+    /// `start` delayed by `n` ticks.
+    fn delayed(&mut self, start: ValueId, n: u32) -> ValueId {
+        if n == 0 {
+            return start;
+        }
+        let (v, r) = self.state_var("dly", n);
+        let one = self.lw.b.uint(32, 1);
+        let sh = self.lw.b.bin(BinOp::Shl, r, one);
+        let sb = if n == 1 {
+            start
+        } else {
+            self.lw.b.zext(start, n)
+        };
+        let nxt = self.lw.b.bin(BinOp::Or, sh, sb);
+        self.writes.push((v, nxt));
+        let top = self.lw.b.uint(32, u64::from(n - 1));
+        self.lw.b.extract(r, top, 1)
+    }
+
+    fn temporal(
+        &mut self,
+        op: i32,
+        min: u32,
+        max: Bound,
+        p: &Prop<'d>,
+        start: ValueId,
+    ) -> Option<Outcome> {
+        match op {
+            // nexttime / s_nexttime [n] p
+            1 | 2 => {
+                let d = self.delayed(start, min);
+                self.prop_out(p, d)
+            }
+            // always / s_always [m:n] p, p boolean
+            3 | 4 => {
+                let Some(e) = bool_of(p) else {
+                    self.fail("always over a non-boolean property");
+                    return None;
+                };
+                match max {
+                    Some(n) => {
+                        let rep = Seq::Rep {
+                            s: Box::new(Seq::Bool(e)),
+                            kind: RepKind::Consec,
+                            min: n - min + 1,
+                            max: Some(n - min + 1),
+                        };
+                        let s = if min == 0 {
+                            rep
+                        } else {
+                            Seq::Cat {
+                                lhs: None,
+                                min,
+                                max: Some(min),
+                                rhs: Box::new(rep),
+                            }
+                        };
+                        self.prop_out(&Prop::Seq(s), start)
+                    }
+                    None => {
+                        let d = self.delayed(start, min);
+                        let pb = self.lw.sampled_bit(e);
+                        let (av, ar) = self.state_var("always", 1);
+                        let live = self.lw.b.bin(BinOp::Or, ar, d);
+                        let npb = self.lw.b.un(UnOp::LogNot, pb);
+                        let fail = self.lw.b.bin(BinOp::LogAnd, live, npb);
+                        let nxt = self.lw.b.bin(BinOp::LogAnd, live, pb);
+                        self.writes.push((av, nxt));
+                        let z = self.lw.b.uint(1, 0);
+                        Some(Outcome {
+                            matched: z,
+                            bads: vec![fail],
+                            vacuous: None,
+                            implication: false,
+                        })
+                    }
+                }
+            }
+            // eventually / s_eventually [m:n] p, p boolean: `##[m:n] p`
+            _ => {
+                let Some(e) = bool_of(p) else {
+                    self.fail("eventually over a non-boolean property");
+                    return None;
+                };
+                let s = Seq::Cat {
+                    lhs: None,
+                    min,
+                    max,
+                    rhs: Box::new(Seq::Bool(e)),
+                };
+                self.prop_out(&Prop::Seq(s), start)
+            }
+        }
+    }
+}
+
+/// The expression of a property that is a single boolean.
+fn bool_of<'d>(p: &Prop<'d>) -> Option<sv_lang::Expression<'d>> {
+    match p {
+        Prop::Seq(Seq::Bool(e)) | Prop::Strength { s: Seq::Bool(e), .. } => Some(*e),
+        _ => None,
     }
 }

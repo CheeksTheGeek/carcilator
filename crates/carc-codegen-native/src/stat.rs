@@ -28,6 +28,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 
 /// What the static partition contributes to the generated crate.
+#[derive(Clone)]
 pub(crate) struct Plan {
     /// Structs, unit functions, initialisers and `static_eval`.
     pub code: String,
@@ -222,6 +223,11 @@ pub(crate) fn plan(
     loop {
         UNIT_FAILED.with(|c| c.borrow_mut().clear());
         let r = plan_with(design, lazy_ok, keep_empty, all_dynamic, max_ops, &dynamic);
+        if let Err(e) = &r
+            && std::env::var_os("CARC_NATIVE_LOG").is_some()
+        {
+            eprintln!("carc-native: static plan failed: {e}");
+        }
         if r.is_err() {
             let failed = UNIT_FAILED.with(|c| std::mem::take(&mut *c.borrow_mut()));
             let before = dynamic.len();
@@ -255,8 +261,20 @@ fn plan_with(
     let an = carc_analyze::analyze_design(d, Default::default());
     #[allow(unused_mut)]
     // `CARC_RELAXED=1` (read by `SchedOptions::default`) selects `Strictness::Relaxed`.
+    // The event-driven side reads and writes the native fields of the top state directly
+    // (`inputs`, `sync_out` below): a variable without a native field cannot cross that boundary.
+    let mut opaque: std::collections::HashSet<(usize, usize)> = Default::default();
+    for (di, def) in d.defs.iter_enumerated() {
+        for (vid, _) in def.vars.iter_enumerated() {
+            if nat_width(d, di, vid).is_none() && nat_array(d, di, vid).is_none() {
+                opaque.insert((di.index(), vid.index()));
+            }
+        }
+    }
     let so = carc_schedule::SchedOptions {
         dynamic: dynamic.clone(),
+        boundary: std::env::var_os("CARC_NO_BOUNDARY").is_none(),
+        opaque,
         ..Default::default()
     };
     let mut sch: Schedule = carc_schedule::schedule(d, &an, &so);
@@ -294,6 +312,19 @@ fn plan_with(
     }
     for g in &sch.clocked {
         statics.extend_from_slice(&g.units);
+    }
+    if std::env::var_os("CARC_NATIVE_LOG").is_some()
+        || std::env::var_os("CARC_SCHED_DEBUG").is_some()
+    {
+        let (ndyn, ntotal) = sch.counts();
+        eprintln!(
+            "carc-native: schedule has {} static units (ico {}, comb {}, clocked groups {}), {ndyn} of {ntotal} dynamic, {} forced dynamic",
+            statics.len(),
+            sch.ico.len(),
+            sch.comb.len(),
+            sch.clocked.len(),
+            dynamic.len()
+        );
     }
     if statics.is_empty() && !keep_empty {
         return Ok(None);
@@ -981,7 +1012,7 @@ fn plan_with(
         }
         if def == top_def {
             fields.push_str(&tfields);
-            fields.push_str("    pub init_done: bool,\n");
+            fields.push_str("    pub init_done: bool,\n    pub again: bool,\n");
             for v in &watch {
                 if let Some(w) = nat_top.get(v) {
                     let _ = writeln!(fields, "    pub ip{v}: {},", ty(*w));
@@ -991,7 +1022,7 @@ fn plan_with(
             for ti in 0..sch.triggers.len() {
                 let _ = writeln!(inits, "            tp{ti}: 0,");
             }
-            inits.push_str("            init_done: false,\n");
+            inits.push_str("            init_done: false,\n            again: false,\n");
         }
         let _ = write!(
             def_code.entry(di).or_default(),
@@ -1432,7 +1463,24 @@ fn plan_with(
     }
     for w in &dyn_writes {
         if written.contains(w) && dyn_writes_excl.contains(w) {
+            // the static writers of the variable go to the event kernel (replan)
+            for u in &statics {
+                if u.inst == top
+                    && fn_io
+                        .get(&(top_def.index(), u.unit.index()))
+                        .is_some_and(|(_, wr)| {
+                            wr.iter().any(|x| x.0 == "s" && x.1 == *w && x.2 == top_def)
+                        })
+                {
+                    UNIT_FAILED.with(|c| c.borrow_mut().push((top_def.index(), u.unit.index())));
+                }
+            }
             return unsup("a variable written by both dynamic and static code");
+        }
+        // a resolved net only matters to the static part when it uses it; the kernel resolves
+        // the rest
+        if !inputs.contains(w) && !written.contains(w) {
+            continue;
         }
         // A net with one dynamic driver and no static one resolves to that driver's value.
         let single = !written.contains(w) && dyn_writers.get(w).copied().unwrap_or(0) <= 1;
@@ -1460,6 +1508,16 @@ fn plan_with(
             "    if k.watched({v}) {{ k.notify_u({v}, {w}, w.sd.v{v} as u128); }}"
         );
     }
+    // Event-driven code that watches or reads what the static part writes sees each round of
+    // clocked logic as the interpreter's active/NBA iterations do: after one round (sample, run,
+    // commit, settle) the kernel runs the woken threads and the event-driven non-blocking writes
+    // of the step, then calls `static_eval` again for the next round (a derived clock that the
+    // round moved). Without such code the rounds repeat in place.
+    let one_round = if sync_out.is_empty() {
+        String::new()
+    } else {
+        "        if moved {\n            s.again = true;\n            k.static_dirty = true;\n            break;\n        }\n".to_string()
+    };
     let notify = sync_out;
     let lim = sch.options.converge_limit;
     let mut save = String::new();
@@ -1485,7 +1543,7 @@ fn plan_with(
     for cur in &trig_cur {
         retrig |= moved_by_static.iter().any(|k| mentions(cur, k));
     }
-    let pre = "    let first = !s.init_done;\n    let mut moved = first;\n    let mut xie = first && k.x_initial_edge;\n    // value-change triggers fire once at time zero (`always @(a) ...`, see carc-interp `fires_at_time0`)\n    let mut tz = first;\n".to_string();
+    let pre = "    let first = !s.init_done;\n    let mut moved = first || s.again;\n    s.again = false;\n    let mut xie = first && k.x_initial_edge;\n    // value-change triggers fire once at time zero (`always @(a) ...`, see carc-interp `fires_at_time0`)\n    let mut tz = first;\n".to_string();
     let entry = format!(
         "    if first {{{save}\n        eval_ico(s, k);\n        eval_comb(s, k);\n    }} else {{\n{incr}    }}\n"
     );
@@ -1510,13 +1568,14 @@ fn plan_with(
     while moved {{
         moved = {retrig};
 {sample}{gflags}        if !({any_expr}) {{ break; }}
+        k.static_nba = true;
 {copyin}{run}{commit}{fin}        eval_post(s, k);
         iter += 1;
         if iter >= {lim} {{
             k.fail("DIDNOTCONVERGE: clocked logic did not converge after '--converge-limit' of {lim} tries".to_string());
             break;
         }}
-    }}
+{one_round}    }}
 {resync}{notify}    drain_warns(k);
 }}
 

@@ -56,7 +56,29 @@ pub(crate) struct ArrInfo {
 /// Largest number of elements of a native array.
 const MAX_ARR: usize = 1 << 26;
 
+thread_local! {
+    /// Arrays `(Definition, variable)` that stay out of the native fields: event-driven code the
+    /// typed emitter cannot take reaches them (`design.rs` replans after such an emission failure).
+    static NO_NATIVE_ARR: std::cell::RefCell<std::collections::HashSet<(usize, usize)>> =
+        std::cell::RefCell::new(Default::default());
+}
+
+/// Replace the set of arrays kept out of the native fields; returns the previous set.
+pub(crate) fn set_excluded_arrays(
+    s: std::collections::HashSet<(usize, usize)>,
+) -> std::collections::HashSet<(usize, usize)> {
+    NO_NATIVE_ARR.with(|c| std::mem::replace(&mut *c.borrow_mut(), s))
+}
+
+/// The arrays kept out of the native fields.
+pub(crate) fn excluded_arrays() -> std::collections::HashSet<(usize, usize)> {
+    NO_NATIVE_ARR.with(|c| c.borrow().clone())
+}
+
 pub(crate) fn nat_array(d: &Design, def: DefId, v: VarId) -> Option<ArrInfo> {
+    if NO_NATIVE_ARR.with(|c| c.borrow().contains(&(def.index(), v.index()))) {
+        return None;
+    }
     let var = &d.defs[def].vars[v];
     if matches!(var.kind, VarKind::Param { .. }) {
         return None;

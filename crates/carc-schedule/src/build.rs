@@ -287,6 +287,28 @@ impl<'a> Sched<'a> {
         }
     }
 
+    /// May event-driven code and the static schedule share this cell through the boundary?
+    fn crosses(&self, c: CellId) -> bool {
+        if !self.o.boundary {
+            return false;
+        }
+        let info = &self.g.cells[c];
+        let CellKind::Var(inst, v) = info.kind else {
+            return false;
+        };
+        let def = self.d.insts[inst].def;
+        if self.o.opaque.contains(&(def.index(), v.index())) {
+            return false;
+        }
+        // a resolved net keeps its drivers in the kernel
+        if let Some(VarKind::Net { resolution, .. }) = &info.var_kind
+            && (*resolution != Resolution::Wire || self.g.drivers.of_slot(c).len() > 1)
+        {
+            return false;
+        }
+        true
+    }
+
     fn unit(&self, i: usize) -> &'a Unit {
         &self.g.units[UnitId::new(i)]
     }
@@ -797,6 +819,9 @@ impl<'a> Sched<'a> {
             if !self.timed_only(i) {
                 let u = &units[UnitId::new(i)];
                 for a in u.writes.iter().chain(u.forced.iter()) {
+                    if self.crosses(a.slot) {
+                        continue;
+                    }
                     for (r, ra) in readers.get(&a.slot).into_iter().flatten() {
                         if *r != i
                             && self.why[*r].is_empty()
@@ -815,6 +840,9 @@ impl<'a> Sched<'a> {
             }
             let timed = self.timed_only(i);
             for acc in self.needs(i) {
+                if self.crosses(acc.slot) {
+                    continue;
+                }
                 for e in g.drivers.writers(&acc) {
                     let w = e.unit.index();
                     let wc = units[e.unit].class;

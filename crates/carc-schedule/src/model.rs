@@ -36,6 +36,18 @@ pub struct SchedOptions {
     /// `(Definition, unit)` pairs the code generator cannot emit statically: they stay
     /// event-driven (reason `Incomplete`) whatever the analysis says.
     pub dynamic: std::collections::HashSet<(usize, usize)>,
+    /// The executor runs the static schedule beside event-driven code through a *boundary*
+    /// (`docs/perf-dynamic.md`): event-driven code reads and writes the variables the static code
+    /// uses directly, the static evaluation runs when the active region has drained and tells the
+    /// waiters of the variables it changed. Then the closure rules (`ReadsDynamic`,
+    /// `FeedsDynamic`) only apply through variables that cannot cross the boundary (`opaque`, and
+    /// resolved nets with several drivers). Off for an executor without a boundary (the
+    /// interpreter running a schedule).
+    pub boundary: bool,
+    /// `(Definition, variable)` pairs the event-driven side cannot see natively (values wider than
+    /// the static path holds, aggregates): a unit on the other side of one stays event-driven
+    /// with the unit that touches it, as without a boundary.
+    pub opaque: std::collections::HashSet<(usize, usize)>,
 }
 
 /// How closely the static schedule follows the event-driven order where the LRM leaves it open.
@@ -56,6 +68,8 @@ impl Default for SchedOptions {
             converge_limit: 10_000,
             loops: LoopPolicy::Settle,
             dynamic: Default::default(),
+            boundary: false,
+            opaque: Default::default(),
             strictness: if std::env::var_os("CARC_RELAXED").is_some() {
                 Strictness::Relaxed
             } else {

@@ -429,6 +429,10 @@ pub struct Kernel<W> {
     pub static_eval: Option<fn(&mut W, &mut Kernel<W>)>,
     /// Set by dynamic code when it writes something the static part reads.
     pub static_dirty: bool,
+    /// The last static evaluation committed clocked state (the static part's share of the NBA
+    /// region): the event-driven non-blocking writes of the step are applied right after it, in
+    /// the same region, before the threads it woke run.
+    pub static_nba: bool,
     /// Forced cells (`force`): the cell, and the forced bits (`None`: the whole cell). The
     /// counterpart of `carc-interp`'s `Cell::forced`/`force_mask`.
     forced: std::collections::HashMap<u32, Option<BitVec>>,
@@ -571,6 +575,7 @@ impl<W> Kernel<W> {
             initial_edges_done: false,
             static_eval: None,
             static_dirty: false,
+            static_nba: false,
             forced: std::collections::HashMap::new(),
             any_forced: false,
             co: super::coro::Coro::default(),
@@ -1256,6 +1261,14 @@ impl<W> Kernel<W> {
                 self.static_dirty = false;
                 if let Some(f) = self.static_eval {
                     f(w, self);
+                }
+                // the NBA region holds the static commit and the event-driven writes together:
+                // threads woken by the commit run after both
+                if std::mem::take(&mut self.static_nba) && !self.nba.is_empty() {
+                    let q = std::mem::take(&mut self.nba);
+                    for it in q {
+                        self.exec_item(w, it);
+                    }
                 }
             } else if !self.nba.is_empty() {
                 let q = std::mem::take(&mut self.nba);

@@ -94,6 +94,9 @@ pub(crate) struct Cx<'a> {
     pub native: HashMap<usize, u32>,
     /// Top unpacked arrays stored as native `Vec` fields: this emitter cannot reach them.
     pub native_arr: std::collections::BTreeSet<usize>,
+    /// Hierarchical emitter beside a static plan of one flattened instance: generated items keep
+    /// the plain single-instance names (`p<n>`, `f<n>`), and processes may take the fast path.
+    pub flat_names: bool,
     /// DPI imports the emitted code calls (wrappers `dpiw<i>` are generated for them).
     pub imports: std::collections::BTreeSet<usize>,
     /// Instance being emitted (`InstId` index). Always the top in the planned emitter.
@@ -242,6 +245,7 @@ impl<'a> Cx<'a> {
             dirty: std::collections::BTreeSet::new(),
             native: HashMap::new(),
             native_arr: std::collections::BTreeSet::new(),
+            flat_names: false,
             imports: std::collections::BTreeSet::new(),
             cur: d.tops[0].index(),
             hier: None,
@@ -262,7 +266,7 @@ impl<'a> Cx<'a> {
     /// Identifier infix of the current instance's generated items (empty in single-instance
     /// emission, where the names are the plain ones).
     pub fn tag(&self) -> String {
-        if self.hier.is_some() {
+        if self.hier.is_some() && !self.flat_names {
             format!("i{}_", self.cur)
         } else {
             String::new()
@@ -735,7 +739,10 @@ impl<'a, 'b> Em<'a, 'b> {
         Ok(match p {
             Place::Var(v) => {
                 if self.cx.native_arr.contains(&v.index()) {
-                    return unsup("event kernel access to a native unpacked array");
+                    return unsup(format!(
+                        "event kernel access to a native unpacked array (NATARR:{})",
+                        v.index()
+                    ));
                 }
                 match self.cx.own {
                     Own::Pkg(pk) => self.pkg_res(pk, v.index()),
@@ -911,7 +918,7 @@ impl<'a, 'b> Em<'a, 'b> {
             None
         };
         let loc = self.cx.var_loc(inst, v);
-        let net = loc.net.map(|r| {
+        let net = loc.net.filter(|_| native.is_none()).map(|r| {
             let i = types.bits_info(decl.ty).unwrap_or(BitsInfo {
                 width: 1,
                 signed: false,

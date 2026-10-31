@@ -3,7 +3,8 @@
 
 use crate::access::{AccessSet, SlotId};
 use crate::footprint::{
-    Env, Flags, Footprint, Summaries, Watch, event_watches, scan_body, value_cone_reads,
+    CombDeps, Env, Flags, Footprint, Summaries, Watch, WriteDep, event_watches, must_writes,
+    scan_body, value_cone_reads, write_deps,
 };
 use crate::slots::Ctx;
 use carc_ir::*;
@@ -94,6 +95,15 @@ pub struct Unit {
     pub writes: AccessSet,
     /// The non-blocking subset.
     pub writes_nba: AccessSet,
+    /// The bits a combinational process assigns (blocking) on every path of its body; empty for
+    /// other units. A unit that writes more than this may keep state (a latch).
+    pub must_writes: AccessSet,
+    /// Per store dependencies of a combinational unit made of plain bit-vector operations;
+    /// `None` when only the unit-level sets are known (or the unit is not combinational).
+    pub write_deps: Option<Vec<WriteDep>>,
+    /// The storage that decides which stores of a combinational unit happen (see
+    /// [`CombDeps::control`]); `None` when unknown (then every read may).
+    pub control_reads: Option<AccessSet>,
     /// Targets of `force`/`release`/procedural `assign`; not counted as drivers.
     pub forced: AccessSet,
     /// Event terms awaiting (for `Level`/`Hybrid`/`Clocked`).
@@ -123,6 +133,16 @@ impl Unit {
             trigger: self.trigger.map_slots(f),
             writes: self.writes.map_slots(f),
             writes_nba: self.writes_nba.map_slots(f),
+            must_writes: self.must_writes.map_slots(f),
+            control_reads: self.control_reads.as_ref().map(|c| c.map_slots(f)),
+            write_deps: self.write_deps.as_ref().map(|v| {
+                v.iter()
+                    .map(|d| WriteDep {
+                        writes: d.writes.map_slots(f),
+                        reads: d.reads.map_slots(f),
+                    })
+                    .collect()
+            }),
             forced: self.forced.map_slots(f),
             watches: self
                 .watches
@@ -211,7 +231,12 @@ pub fn analyze_proc(env: Env<'_>, sums: &Summaries, p: &Process, id: ProcId) -> 
             },
         },
     };
-    finish_unit(
+    let must = if class.is_comb_like() && p.kind != ProcKind::ContAssign {
+        must_writes(env, Ctx::Def, body)
+    } else {
+        AccessSet::new()
+    };
+    let mut unit = finish_unit(
         env,
         UnitOrigin::Proc(id),
         Some(p.kind),
@@ -220,13 +245,18 @@ pub fn analyze_proc(env: Env<'_>, sums: &Summaries, p: &Process, id: ProcId) -> 
         fp,
         watches,
         Some(&p.sens),
-    )
+    );
+    unit.must_writes = must;
+    if class.is_comb_like() {
+        set_deps(&mut unit, write_deps(env, Ctx::Def, body));
+    }
+    unit
 }
 
 /// Analyse a port-connection body of this Definition.
 pub fn analyze_conn(env: Env<'_>, sums: &Summaries, origin: UnitOrigin, body: &Body) -> Unit {
     let fp = scan_body(env, Ctx::Def, body, sums);
-    finish_unit(
+    let mut unit = finish_unit(
         env,
         origin,
         None,
@@ -235,7 +265,16 @@ pub fn analyze_conn(env: Env<'_>, sums: &Summaries, origin: UnitOrigin, body: &B
         fp,
         vec![],
         None,
-    )
+    );
+    set_deps(&mut unit, write_deps(env, Ctx::Def, body));
+    unit
+}
+
+fn set_deps(unit: &mut Unit, d: Option<CombDeps>) {
+    if let Some(d) = d {
+        unit.write_deps = Some(d.stores);
+        unit.control_reads = Some(d.control);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -281,6 +320,9 @@ fn finish_unit(
         trigger,
         writes,
         writes_nba: fp.writes_n.clone(),
+        must_writes: AccessSet::new(),
+        write_deps: None,
+        control_reads: None,
         forced: fp.forced.clone(),
         watches,
         flags: fp.flags,

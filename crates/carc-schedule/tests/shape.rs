@@ -166,8 +166,13 @@ fn derived_clock_is_ordered_static_domain() {
     assert_eq!(sh.ds().clocked.len(), 2);
 }
 
+/// A flop on a derived clock that reads combinational logic is static: the interpreter queues
+/// every combinational process (`ProcKindX::Comb`, `carc-interp` `sched.rs` `wake`) ahead of the
+/// active region where the flop's wake-up sits, so the flop sees the settled logic, which is what
+/// the round structure (commit, settle, re-sample) gives. `random.rs` covers the shape with 700
+/// differential cases (30000 when this rule was dropped).
 #[test]
-fn derived_clock_reading_comb_is_dynamic() {
+fn derived_clock_reading_comb_is_static() {
     let mut s = Spec::new();
     let clk = s.bit("clk");
     let clk2 = s.bit("clk2");
@@ -181,19 +186,12 @@ fn derived_clock_reading_comb_is_dynamic() {
     let pc = s.proc_(P::Cont(c, xor(v(n1), k(0x55))));
     let p2 = s.proc_(P::Ff(vec![(Edge::Pos, clk2)], vec![St::Nba(n2, v(c))]));
     let sh = Sh::new(&s);
-    assert_eq!(sh.place(p2), Placement::Dynamic);
     assert!(
-        sh.reasons(p2).contains(&DynReason::GeneratedClockReadsComb),
+        matches!(sh.place(p2), Placement::Clocked(_)),
         "{:?}",
         sh.reasons(p2)
     );
-    // the comb unit feeding a dynamic unit is dragged along
-    assert_eq!(sh.place(pc), Placement::Dynamic);
-    assert!(
-        sh.reasons(pc).contains(&DynReason::FeedsDynamic),
-        "{:?}",
-        sh.reasons(pc)
-    );
+    assert_eq!(sh.place(pc), Placement::Comb);
 }
 
 #[test]
@@ -241,7 +239,7 @@ fn comb_loop_policy_dynamic_demotes_the_loop() {
 }
 
 #[test]
-fn latch_on_inputs_is_static_latch_on_comb_is_not() {
+fn latch_with_glitch_free_condition_is_static_latch_on_comb_condition_is_not() {
     let mut s = Spec::new();
     let en = s.var("en");
     let d = s.var("d");
@@ -254,6 +252,8 @@ fn latch_on_inputs_is_static_latch_on_comb_is_not() {
     let sh = Sh::new(&s);
     assert_eq!(sh.place(l1), Placement::Comb);
 
+    // Stored data computed combinationally: a glitch on it is overwritten while the latch stays
+    // open and ignored while it is closed, so the settled evaluation gives the same value.
     let mut s = Spec::new();
     let en = s.var("en");
     let d = s.var("d");
@@ -266,8 +266,24 @@ fn latch_on_inputs_is_static_latch_on_comb_is_not() {
         vec![],
     )]));
     let sh = Sh::new(&s);
-    assert_eq!(sh.place(l2), Placement::Dynamic);
-    assert!(sh.reasons(l2).contains(&DynReason::LatchGlitch));
+    assert_eq!(sh.place(l2), Placement::Comb, "{:?}", sh.reasons(l2));
+
+    // The enable itself is computed combinationally: a transient open window stores a value the
+    // settled evaluation would not.
+    let mut s = Spec::new();
+    let en = s.var("en");
+    let ee = s.net("ee");
+    let d = s.var("d");
+    let q = s.var("q");
+    s.proc_(P::Cont(ee, inc(v(en))));
+    let l3 = s.proc_(P::Latch(vec![St::If(
+        v(ee),
+        vec![St::Blk(q, v(d))],
+        vec![],
+    )]));
+    let sh = Sh::new(&s);
+    assert_eq!(sh.place(l3), Placement::Dynamic);
+    assert!(sh.reasons(l3).contains(&DynReason::LatchGlitch));
 }
 
 /// The T-Head idiom `x = 0; x[7:0] = f(y);` (and `x[3:0]` / `x[7:4]` halves) assigns every bit on

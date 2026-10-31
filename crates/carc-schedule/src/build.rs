@@ -12,7 +12,9 @@ use carc_analyze::comb::consumed;
 use carc_analyze::drivers::ConflictKind;
 use carc_analyze::global::{CellId, CellKind, GlobalView};
 use carc_analyze::slots::Ctx;
-use carc_analyze::{Access, Analysis, DefAnalysis, SlotId, Unit, UnitClass, UnitId, UnitOrigin};
+use carc_analyze::{
+    Access, AccessSet, Analysis, DefAnalysis, SlotId, Unit, UnitClass, UnitId, UnitOrigin,
+};
 use carc_ir::*;
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
@@ -90,13 +92,7 @@ fn def_facts<'d>(d: &'d Design, da: &DefAnalysis) -> DefFacts<'d> {
             let proc_comb =
                 u.class.is_comb_like() && u.kind.is_some_and(|k| k != ProcKind::ContAssign);
             if proc_comb {
-                let whole = whole_writes(&d.defs[da.def], &d.types, body);
-                hazard[i] = u.writes.iter().any(|a| {
-                    !da.slots
-                        .as_var(a.slot)
-                        .and_then(|v| whole.get(&v))
-                        .is_some_and(|c| cover_has(c, a.lo, a.hi))
-                });
+                hazard[i] = !u.writes.subtract(&u.must_writes).is_empty();
             }
         }
         if u.class.is_comb_like() {
@@ -209,154 +205,6 @@ fn all_accesses(u: &Unit) -> impl Iterator<Item = &Access> {
         .chain(u.watches.iter().flat_map(|w| w.iff_reads.iter()))
 }
 
-/// Disjoint, sorted bit intervals `[lo, hi)`.
-type Cover = Vec<(u64, u64)>;
-
-fn cover_add(c: &mut Cover, lo: u64, hi: u64) {
-    if lo >= hi {
-        return;
-    }
-    c.push((lo, hi));
-    c.sort_unstable();
-    let mut out: Cover = Vec::with_capacity(c.len());
-    for &(l, h) in c.iter() {
-        match out.last_mut() {
-            Some(last) if l <= last.1 => last.1 = last.1.max(h),
-            _ => out.push((l, h)),
-        }
-    }
-    *c = out;
-}
-
-fn cover_meet(a: &Cover, b: &Cover) -> Cover {
-    let mut out = Cover::new();
-    for &(al, ah) in a {
-        for &(bl, bh) in b {
-            let (l, h) = (al.max(bl), ah.min(bh));
-            if l < h {
-                out.push((l, h));
-            }
-        }
-    }
-    out.sort_unstable();
-    out
-}
-
-fn cover_has(c: &Cover, lo: u64, hi: u64) -> bool {
-    c.iter().any(|&(l, h)| l <= lo && hi <= h)
-}
-
-/// The bits of a variable a blocking write assigns for certain: the whole variable, or a
-/// constant part select / bit select of a packed variable (`x[7:0] = ...`, `x[3] = ...`).
-fn written_bits(
-    def: &Definition,
-    types: &TypeTable,
-    body: &Body,
-    pl: &Place,
-) -> Option<(VarId, u64, u64)> {
-    let konst = |v: ValueId| -> Option<u64> {
-        match &body.values[v].op {
-            Op::Const(Const::Bits(b)) if b.unknown.iter().all(|u| *u == 0) => {
-                (b.value.len() == 1).then(|| b.value[0])
-            }
-            _ => None,
-        }
-    };
-    let width_of = |v: VarId| types.bits_info(def.vars[v].ty).map(|i| u64::from(i.width));
-    match pl {
-        Place::Var(v) => Some((*v, 0, width_of(*v)?)),
-        Place::Index(b, i) => {
-            let Place::Var(v) = &**b else { return None };
-            let w = width_of(*v)?;
-            let at = konst(*i)?;
-            (at < w).then_some((*v, at, at + 1))
-        }
-        Place::Slice(b, i, w, dir) => {
-            let Place::Var(v) = &**b else { return None };
-            let total = width_of(*v)?;
-            let at = konst(*i)?;
-            let w = u64::from(*w);
-            // the offset is the zero-based LSB whatever the written form (`SliceDir`)
-            let _ = dir;
-            (at + w <= total).then_some((*v, at, at + w))
-        }
-        _ => None,
-    }
-}
-
-/// Bits of each variable written (blocking) on every path from the entry to the end of the body.
-fn whole_writes(def: &Definition, types: &TypeTable, body: &Body) -> HashMap<VarId, Cover> {
-    type M = HashMap<VarId, Cover>;
-    let n = body.blocks.len();
-    let own: Vec<M> = body
-        .blocks
-        .iter()
-        .map(|b| {
-            let mut m = M::new();
-            for v in &b.ops {
-                if let Op::Write {
-                    place,
-                    kind: WriteKind::Blocking,
-                    ..
-                } = &body.values[*v].op
-                    && let Some((x, lo, hi)) = written_bits(def, types, body, place)
-                {
-                    cover_add(m.entry(x).or_default(), lo, hi);
-                }
-            }
-            m
-        })
-        .collect();
-    let union = |a: &M, b: &M| -> M {
-        let mut r = a.clone();
-        for (x, c) in b {
-            let e = r.entry(*x).or_default();
-            for &(l, h) in c {
-                cover_add(e, l, h);
-            }
-        }
-        r
-    };
-    let meet = |a: &M, b: &M| -> M {
-        a.iter()
-            .filter_map(|(x, c)| {
-                let m = cover_meet(c, b.get(x)?);
-                (!m.is_empty()).then_some((*x, m))
-            })
-            .collect()
-    };
-    // None = "everything" (not yet constrained).
-    let mut out: Vec<Option<M>> = vec![None; n];
-    for _ in 0..(4 * n + 8) {
-        let mut changed = false;
-        for bi in (0..n).rev() {
-            let succs = body.blocks[BlockId::new(bi)].term.successors();
-            let mut m: Option<M> = if succs.is_empty() {
-                Some(M::new())
-            } else {
-                None
-            };
-            for s in succs {
-                if let Some(so) = &out[s.index()] {
-                    m = Some(match m {
-                        None => so.clone(),
-                        Some(m) => meet(&m, so),
-                    });
-                }
-            }
-            let new = m.map(|m| union(&m, &own[bi]));
-            if new != out[bi] {
-                out[bi] = new;
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
-    out[body.entry.index()].take().unwrap_or_default()
-}
-
 struct Sched<'a> {
     d: &'a Design,
     a: &'a Analysis,
@@ -407,63 +255,100 @@ impl<'a> Sched<'a> {
         }
     }
 
-    /// `CARC_SCHED_DEBUG`: why unit `i` counts as clocked by a generated clock.
-    fn debug_generated(&self, i: usize, u: &Unit) {
-        for w in &u.watches {
-            for a in w.acc.iter() {
-                if !self.generated(a.slot) {
-                    continue;
+    /// Is the loop of `members` free of bit-level feedback, and are all its members stateless?
+    /// Then it only looks cyclic because a unit groups several outputs (or a bus is one slot):
+    /// the bits it computes have exactly one value for given inputs, whichever order they are
+    /// evaluated in and whatever transient values the inputs went through, and the settle
+    /// iteration reaches it. A store is one node (writes it makes, storage it depends on); a unit
+    /// without per-store dependencies is one node reading what it does not write itself (the
+    /// LRM sensitivity of `always_comb`).
+    fn false_loop(&self, members: &[UnitId]) -> bool {
+        let mut nodes: Vec<(AccessSet, AccessSet)> = Vec::new();
+        for m in members {
+            let u = &self.g.units[*m];
+            let r = self.uref(m.index());
+            if self.facts[self.d.insts[r.inst].def.index()].hazard[r.unit.index()] {
+                if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+                    eprintln!("SCHED-FALSELOOP size {} no: stateful member", members.len());
                 }
-                let mut chain = vec![self.cell_name(a.slot)];
-                let mut cur = a.slot;
-                let mut seen = HashSet::new();
-                'outer: while seen.insert(cur) {
-                    for e in self.g.drivers.of_slot(cur) {
-                        let wu = &self.g.units[e.unit];
-                        if wu.class.is_edge() {
-                            chain.push(format!("<-EDGE unit {}", e.unit.index()));
-                            break 'outer;
-                        }
-                        if wu.class.is_comb_like() {
-                            if let Some(r) = wu.reads.iter().find(|r| self.generated(r.slot)) {
-                                cur = r.slot;
-                                chain.push(self.cell_name(cur));
-                                continue 'outer;
-                            }
-                        }
+                return false;
+            }
+            match &u.write_deps {
+                Some(v) if v.iter().all(|w| !w.reads.overlaps(&u.writes)) => {
+                    nodes.extend(v.iter().map(|w| (w.writes.clone(), w.reads.clone())))
+                }
+                _ => nodes.push((u.writes.clone(), u.reads.subtract(&u.writes))),
+            }
+        }
+        let mut readers: HashMap<SlotId, Vec<(usize, u64, u64)>> = HashMap::new();
+        for (i, (_, rd)) in nodes.iter().enumerate() {
+            for a in rd.iter() {
+                readers.entry(a.slot).or_default().push((i, a.lo, a.hi));
+            }
+        }
+        let n = nodes.len();
+        let mut succ: Vec<Vec<usize>> = vec![Vec::new(); n];
+        let mut indeg = vec![0u32; n];
+        for (i, (wr, _)) in nodes.iter().enumerate() {
+            let mut seen = HashSet::new();
+            for a in wr.iter() {
+                for (j, lo, hi) in readers.get(&a.slot).into_iter().flatten() {
+                    if a.lo < *hi && *lo < a.hi && seen.insert(*j) {
+                        succ[i].push(*j);
+                        indeg[*j] += 1;
                     }
-                    break;
-                }
-                eprintln!(
-                    "SCHED-GENCLK unit {} ({}) clock {}",
-                    i,
-                    self.cell_name(u.writes.iter().next().map(|a| a.slot).unwrap_or(a.slot)),
-                    chain.join(" <- ")
-                );
-            }
-        }
-    }
-
-    /// Is something in the driver cone of `cell` an edge-triggered writer?
-    fn generated(&self, cell: CellId) -> bool {
-        let mut stack = vec![cell];
-        let mut seen_cells = HashSet::new();
-        let mut seen_units = HashSet::new();
-        while let Some(s) = stack.pop() {
-            if !seen_cells.insert(s) {
-                continue;
-            }
-            for e in self.g.drivers.of_slot(s) {
-                let w = &self.g.units[e.unit];
-                if w.class.is_edge() {
-                    return true;
-                }
-                if w.class.is_comb_like() && seen_units.insert(e.unit) {
-                    stack.extend(w.reads.iter().map(|r| r.slot));
                 }
             }
         }
-        false
+        let mut ready: Vec<usize> = (0..n).filter(|i| indeg[*i] == 0).collect();
+        let mut done = 0;
+        while let Some(i) = ready.pop() {
+            done += 1;
+            for j in std::mem::take(&mut succ[i]) {
+                indeg[j] -= 1;
+                if indeg[j] == 0 {
+                    ready.push(j);
+                }
+            }
+        }
+        if std::env::var_os("CARC_SCHED_DEBUG").is_some() && done < n {
+            let fmt = |s: &AccessSet| -> String {
+                s.iter()
+                    .take(4)
+                    .map(|a| {
+                        format!(
+                            "{}[{}..{}]{}",
+                            self.cell_name(CellId::new(a.slot.index())),
+                            a.lo,
+                            a.hi,
+                            if a.exact { "" } else { "~" }
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",")
+            };
+            for (w, r) in nodes
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| indeg[*i] > 0)
+                .map(|(_, n)| n)
+                .take(3)
+            {
+                eprintln!("SCHED-CYCNODE w=[{}] r=[{}]", fmt(w), fmt(r));
+            }
+        }
+        if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+            eprintln!(
+                "SCHED-FALSELOOP size {} nodes {n} {}",
+                members.len(),
+                if done == n {
+                    "yes".to_string()
+                } else {
+                    format!("no: {} nodes on a cycle", n - done)
+                }
+            );
+        }
+        done == n
     }
 
     /// Stimulus-like: waits on time or events and is not itself reactive logic.
@@ -644,7 +529,7 @@ impl<'a> Sched<'a> {
             }
         }
 
-        // ---- generated clocks and latch glitches ---------------------------------------
+        // ---- latch glitches ---------------------------------------
         let mut comb_written = vec![false; g.ncells()];
         for u in units.iter() {
             if u.class.is_comb_like() {
@@ -653,39 +538,21 @@ impl<'a> Sched<'a> {
                 }
             }
         }
-        let mut gen_memo: HashMap<CellId, bool> = HashMap::new();
-        for (uid, u) in units.iter_enumerated() {
+        for (uid, _) in units.iter_enumerated() {
             let i = uid.index();
-            if u.class == UnitClass::Clocked {
-                let mut gen_ = false;
-                for w in &u.watches {
-                    if matches!(w.edge, Edge::Pos | Edge::Neg) {
-                        for a in w.acc.iter() {
-                            let gn = *gen_memo
-                                .entry(a.slot)
-                                .or_insert_with(|| self.generated(a.slot));
-                            gen_ |= gn;
-                        }
-                    }
-                }
-                if gen_ {
-                    if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
-                        self.debug_generated(i, u);
-                    }
-                    let reads_comb = u
-                        .reads
-                        .iter()
-                        .chain(u.watches.iter().flat_map(|w| w.iff_reads.iter()))
-                        .any(|a| comb_written[a.slot.index()]);
-                    if reads_comb {
-                        self.add(i, DynReason::GeneratedClockReadsComb);
-                    }
-                }
-            }
+            let u = &units[uid];
             let r = self.uref(i);
             let hazard = self.facts[d.insts[r.inst].def.index()].hazard[r.unit.index()];
             if hazard {
-                let rd = u.reads.subtract(&u.writes);
+                // Only a change of what decides the path (conditions, store addresses) can make
+                // the unit visit an assigning path it would not take on the settled values; a
+                // glitch on the data it stores is overwritten by the final evaluation while the
+                // path is the same (clock-gate latch: `if (!clk) q = en`).
+                let rd = u
+                    .control_reads
+                    .as_ref()
+                    .unwrap_or(&u.reads)
+                    .subtract(&u.writes);
                 if rd.iter().any(|a| comb_written[a.slot.index()]) {
                     if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
                         let w: Vec<String> =
@@ -723,7 +590,25 @@ impl<'a> Sched<'a> {
                         .any(|e| units[e.unit].class.is_comb_like() && !c.units.contains(&e.unit))
                 })
             });
-            if glitchy {
+            if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+                let names: Vec<String> = c
+                    .units
+                    .iter()
+                    .take(4)
+                    .map(|m| {
+                        units[*m]
+                            .writes
+                            .iter()
+                            .next()
+                            .map_or_else(String::new, |a| self.cell_name(a.slot))
+                    })
+                    .collect();
+                eprintln!(
+                    "SCHED-LOOP size {} glitchy {glitchy} e.g. {names:?}",
+                    c.units.len()
+                );
+            }
+            if glitchy && !self.false_loop(&c.units) {
                 for u in &c.units {
                     self.add(u.index(), DynReason::LatchGlitch);
                 }

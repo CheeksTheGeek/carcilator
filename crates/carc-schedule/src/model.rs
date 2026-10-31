@@ -128,8 +128,6 @@ pub enum DynReason {
     NonLocalStorage,
     /// A clocked body writes a variable blocking that another unit reads or writes.
     BlockingRace,
-    /// Clocked by a generated clock but reads something computed combinationally.
-    GeneratedClockReadsComb,
     /// A latch or level-sensitive body fed combinationally: intermediate values can be latched.
     LatchGlitch,
     /// Part of a combinational loop and `LoopPolicy::Dynamic` was requested.

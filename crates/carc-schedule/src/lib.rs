@@ -111,11 +111,15 @@
 //!   variable is not a conflict (the initial body runs once before any edge, stimulus writes
 //!   away from the static instants); any other mix, including two clocked writers or a
 //!   combinational writer, keeps every writer dynamic.
-//! * **D clocks and latches**: a clocked unit on a clock that is itself driven by clocked logic
-//!   must not read combinationally computed values (their settle time relative to the generated
-//!   edge differs); a combinational unit that may retain state (not every written variable is
-//!   assigned on every path) must not read combinationally computed values (it would latch a
-//!   glitch the levelized order never produces).
+//! * **D latches**: a combinational unit that may retain state (not every bit it writes is
+//!   assigned on every path; constant part selects count, so `x = 0; x[7:0] = y;` is not
+//!   stateful) must not read combinationally computed values (it would latch a glitch the
+//!   levelized order never produces). A clocked unit on a clock that is itself driven by clocked
+//!   logic *may* read combinational values: the interpreter runs every combinational process
+//!   before any active-region process (`carc-interp` `sched.rs`, `regions.comb` drained first in
+//!   `pop_active`), so the unit sees settled logic, as it does after the schedule's commit and
+//!   settle (this was a dynamic reason, `GeneratedClockReadsComb`, until the v3-perf lane; the
+//!   randomized differential passed 30000 cases without it).
 //! * **E loops**: with `LoopPolicy::Dynamic` every loop member is dynamic.
 //! * **F closure**: a combinational unit that computes something a dynamic unit waits on (for
 //!   timed code only what it waits on, otherwise everything it reads) and every member of a loop

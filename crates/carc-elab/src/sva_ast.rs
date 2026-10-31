@@ -1,0 +1,736 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! The sequence and property tree of a concurrent assertion, read from slang's elaborated
+//! `AssertionExpr` plus its syntax.
+//!
+//! slang's elaborated tree already expands named sequences and properties (an `AssertionInstance`
+//! whose first child is the body, with the actual arguments substituted into the leaf
+//! expressions), but it folds delay ranges (`##[m:n]`) and repetitions (`[*m:n]`, `[->n]`, `[=n]`)
+//! into data the Rust bindings do not expose. Those are read from the syntax node instead, and
+//! their bounds are evaluated here (integer literals, parameters of the enclosing instance,
+//! actual arguments of the enclosing named sequence/property, and `+ - * / %` over them). This is
+//! a departure from "slang is authoritative" forced by the binding surface; a binding for
+//! `SequenceRange` would replace it.
+
+use crate::expr::Lower;
+use std::collections::HashMap;
+use sv_lang::{Child, Expression, Node, SemNode, SourceSpan};
+use sv_lang_kinds::{AssertionExprKind as AK, SyntaxKind as SynK, TokenKind as TK};
+
+/// An upper bound that may be `$`.
+pub(crate) type Bound = Option<u32>;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum RepKind {
+    Consec,
+    Goto,
+    NonConsec,
+}
+
+pub(crate) enum Seq<'d> {
+    /// A boolean at one tick.
+    Bool(Expression<'d>),
+    /// `lhs ##[min:max] rhs`; `lhs == None` is a leading delay `##[min:max] rhs`.
+    Cat {
+        lhs: Option<Box<Seq<'d>>>,
+        min: u32,
+        max: Bound,
+        rhs: Box<Seq<'d>>,
+    },
+    Rep {
+        s: Box<Seq<'d>>,
+        kind: RepKind,
+        min: u32,
+        max: Bound,
+    },
+    And(Box<Seq<'d>>, Box<Seq<'d>>),
+    Or(Box<Seq<'d>>, Box<Seq<'d>>),
+    Intersect(Box<Seq<'d>>, Box<Seq<'d>>),
+    Within(Box<Seq<'d>>, Box<Seq<'d>>),
+    Throughout(Expression<'d>, Box<Seq<'d>>),
+    FirstMatch(Box<Seq<'d>>),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum UntilKind {
+    Until,
+    SUntil,
+    UntilWith,
+    SUntilWith,
+}
+
+pub(crate) enum Prop<'d> {
+    Seq(Seq<'d>),
+    Not(Box<Prop<'d>>),
+    And(Box<Prop<'d>>, Box<Prop<'d>>),
+    Or(Box<Prop<'d>>, Box<Prop<'d>>),
+    Iff(Box<Prop<'d>>, Box<Prop<'d>>),
+    Implies(Box<Prop<'d>>, Box<Prop<'d>>),
+    /// `ante |-> cons` / `|=>` (and `#-#` / `#=#` when `followed`).
+    Impl {
+        ante: Seq<'d>,
+        cons: Box<Prop<'d>>,
+        overlap: bool,
+        followed: bool,
+    },
+    If {
+        cond: Expression<'d>,
+        then: Box<Prop<'d>>,
+        els: Option<Box<Prop<'d>>>,
+    },
+    Case {
+        subject: Expression<'d>,
+        items: Vec<(Vec<Expression<'d>>, Prop<'d>)>,
+        default: Option<Box<Prop<'d>>>,
+    },
+    /// `always`, `s_always`, `eventually`, `s_eventually`, `nexttime`, `s_nexttime` with their
+    /// optional range.
+    Temporal {
+        op: i32,
+        min: u32,
+        max: Bound,
+        p: Box<Prop<'d>>,
+    },
+    Until {
+        kind: UntilKind,
+        l: Box<Prop<'d>>,
+        r: Box<Prop<'d>>,
+    },
+    /// `accept_on` / `reject_on` (sync variants alike).
+    Abort {
+        cond: Expression<'d>,
+        accept: bool,
+        p: Box<Prop<'d>>,
+    },
+    /// `strong(s)` / `weak(s)`.
+    Strength(Seq<'d>),
+}
+
+/// What a property was wrapped in: clock, `disable iff`.
+pub(crate) struct Root<'d> {
+    pub disable: Vec<Expression<'d>>,
+    pub prop: Prop<'d>,
+}
+
+pub(crate) struct Parser<'x, 'a, 'b, 'd, 't, 's> {
+    pub lw: &'x mut Lower<'a, 'b, 'd, 't>,
+    trees: &'s [sv_lang::SyntaxTree],
+    pub span: SourceSpan,
+    /// Frames of actual arguments of the enclosing named sequence/property instances.
+    frames: Vec<HashMap<String, Expression<'d>>>,
+    pub failed: bool,
+}
+
+fn tok_text(n: Node<'_>) -> String {
+    n.text().trim().to_string()
+}
+
+impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
+    pub(crate) fn new(
+        lw: &'x mut Lower<'a, 'b, 'd, 't>,
+        trees: &'s [sv_lang::SyntaxTree],
+        span: SourceSpan,
+    ) -> Self {
+        Parser {
+            lw,
+            trees,
+            span,
+            frames: Vec::new(),
+            failed: false,
+        }
+    }
+
+    pub(crate) fn fail(&mut self, what: &str) {
+        if !self.failed {
+            self.failed = true;
+            self.lw.unsup(self.span, what);
+        }
+    }
+
+    fn syntax(&self, n: SemNode<'d>) -> Option<Node<'s>> {
+        let a = n.as_assertion_expr()?;
+        self.trees.iter().find_map(|t| a.syntax(t))
+    }
+
+    /// The syntax of a property operator node, looking through the property spec slang leaves
+    /// as the syntax of a node it did not elaborate from source of its own.
+    fn op_syntax(&self, n: SemNode<'d>) -> Option<Node<'s>> {
+        let mut s = self.syntax(n)?;
+        while s.kind() == SynK::PropertySpec {
+            s = s.children().last()?;
+        }
+        Some(s)
+    }
+
+    // ---- constants ----------------------------------------------------------------------
+
+    /// The integer value of an actual argument or other bound expression.
+    fn actual_value(e: Expression<'d>) -> Option<i64> {
+        use sv_lang_kinds::ExpressionKind as EK;
+        if let Some(v) = e.constant_value().and_then(|c| c.as_integer()?.as_i64()) {
+            return Some(v);
+        }
+        match e.kind() {
+            EK::IntegerLiteral => e.integer_literal_value()?.as_integer()?.as_i64(),
+            EK::Conversion => Self::actual_value(e.conversion_operand()?),
+            EK::NamedValue => e.referenced_symbol()?.constant_value()?.as_i64(),
+            _ => None,
+        }
+    }
+
+    fn ident_value(&mut self, name: &str) -> Option<Bound> {
+        for f in self.frames.iter().rev() {
+            if let Some(e) = f.get(name) {
+                let v = Self::actual_value(*e)?;
+                return u32::try_from(v).ok().map(Some);
+            }
+        }
+        let sym = self.lw.cx.info().body.find(name)?;
+        let v = sym.constant_value()?.as_i64()?;
+        u32::try_from(v).ok().map(Some)
+    }
+
+    /// Evaluate a delay/repetition bound; `None` when it is not a constant this module can
+    /// evaluate, `Some(None)` for `$`.
+    fn bound_of(&mut self, n: Node<'s>) -> Option<Bound> {
+        let kids: Vec<Node<'s>> = n.children().collect();
+        match n.kind() {
+            SynK::IntegerLiteralExpression => {
+                let t = n.first_token()?;
+                let s: String = t.text().chars().filter(|c| *c != '_').collect();
+                s.parse::<u32>().ok().map(Some)
+            }
+            SynK::IdentifierName => {
+                let name = tok_text(n);
+                self.ident_value(&name)
+            }
+            SynK::ParenthesizedExpression | SynK::BitSelect => self.bound_of(*kids.first()?),
+            SynK::AddExpression
+            | SynK::SubtractExpression
+            | SynK::MultiplyExpression
+            | SynK::DivideExpression
+            | SynK::ModExpression => {
+                let a = self.bound_of(*kids.first()?)??;
+                let b = self.bound_of(*kids.get(1)?)??;
+                let r = match n.kind() {
+                    SynK::AddExpression => a.checked_add(b),
+                    SynK::SubtractExpression => a.checked_sub(b),
+                    SynK::MultiplyExpression => a.checked_mul(b),
+                    SynK::DivideExpression => a.checked_div(b),
+                    _ => a.checked_rem(b),
+                };
+                r.map(Some)
+            }
+            _ => {
+                if tok_text(n) == "$" {
+                    Some(None)
+                } else {
+                    None
+                }
+            }
+        }
+    }
+
+    fn range(&mut self, n: Node<'s>) -> Option<(u32, Bound)> {
+        if n.kind() == SynK::SimpleRangeSelect {
+            let k: Vec<Node<'s>> = n.children().collect();
+            let lo = self.bound_of(*k.first()?)??;
+            let hi = self.bound_of(*k.get(1)?)?;
+            Some((lo, hi))
+        } else {
+            let v = self.bound_of(n)??;
+            Some((v, Some(v)))
+        }
+    }
+
+    // ---- sequences ----------------------------------------------------------------------
+
+    /// The repetition suffix of a syntax node, if any.
+    fn repetition(&mut self, n: Node<'s>) -> Option<Option<(RepKind, u32, Bound)>> {
+        let Some(rep) = n.children().find(|c| c.kind() == SynK::SequenceRepetition) else {
+            return Some(None);
+        };
+        let mut kind = RepKind::Consec;
+        let mut sel: Option<Node<'s>> = None;
+        let mut plus = false;
+        let mut star_only = false;
+        for c in rep.children_with_tokens() {
+            match c {
+                Child::Token(t) => match t.kind() {
+                    TK::Star => star_only = true,
+                    TK::Plus => plus = true,
+                    TK::MinusArrow => kind = RepKind::Goto,
+                    TK::Equals => kind = RepKind::NonConsec,
+                    _ => {}
+                },
+                Child::Node(x) => sel = Some(x),
+            }
+        }
+        let _ = star_only;
+        if plus {
+            return Some(Some((RepKind::Consec, 1, None)));
+        }
+        match sel {
+            None => Some(Some((kind, 0, None))),
+            Some(s) => {
+                let (lo, hi) = self.range(s)?;
+                Some(Some((kind, lo, hi)))
+            }
+        }
+    }
+
+    fn delay_of(&mut self, el: Node<'s>) -> Option<(u32, Bound)> {
+        let mut in_brk = false;
+        let mut star = false;
+        let mut plus = false;
+        let mut sel: Option<Node<'s>> = None;
+        for c in el.children_with_tokens() {
+            match c {
+                Child::Token(t) => match t.kind() {
+                    TK::OpenBracket => in_brk = true,
+                    TK::Star => star = true,
+                    TK::Plus => plus = true,
+                    _ => {}
+                },
+                Child::Node(x) => {
+                    if sel.is_none()
+                        && !matches!(
+                            x.kind(),
+                            SynK::SimpleSequenceExpr
+                                | SynK::DelayedSequenceExpr
+                                | SynK::ParenthesizedSequenceExpr
+                                | SynK::DelayedSequenceElement
+                        )
+                        && !x.kind().is_sequence_like()
+                    {
+                        sel = Some(x);
+                    }
+                }
+            }
+        }
+        let _ = in_brk;
+        if star {
+            return Some((0, None));
+        }
+        if plus {
+            return Some((1, None));
+        }
+        let s = sel?;
+        self.range(s)
+    }
+
+    pub(crate) fn seq(&mut self, n: SemNode<'d>) -> Option<Seq<'d>> {
+        let a = n.as_assertion_expr()?;
+        let syn = self.syntax(n);
+        let kids = a.children();
+        match a.kind() {
+            AK::Simple => {
+                let e = kids.first()?.as_expression()?;
+                let base = if e.kind() == sv_lang_kinds::ExpressionKind::AssertionInstance {
+                    self.instance_seq(e)?
+                } else {
+                    Seq::Bool(e)
+                };
+                match syn.map(|s| self.repetition(s)) {
+                    Some(Some(Some((kind, min, max)))) => Some(Seq::Rep {
+                        s: Box::new(base),
+                        kind,
+                        min,
+                        max,
+                    }),
+                    Some(None) => {
+                        self.fail("sequence repetition bound that is not a constant");
+                        None
+                    }
+                    _ => Some(base),
+                }
+            }
+            AK::SequenceWithMatch => {
+                let inner = self.seq(*kids.first()?)?;
+                match syn.map(|s| self.repetition(s)) {
+                    Some(Some(Some((kind, min, max)))) => Some(Seq::Rep {
+                        s: Box::new(inner),
+                        kind,
+                        min,
+                        max,
+                    }),
+                    Some(None) => {
+                        self.fail("sequence repetition bound that is not a constant");
+                        None
+                    }
+                    _ => Some(inner),
+                }
+            }
+            AK::SequenceConcat => {
+                let mut syn = syn?;
+                // An inferred clock leaves the property spec as the node's syntax.
+                loop {
+                    syn = match syn.kind() {
+                        SynK::ParenthesizedSequenceExpr
+                        | SynK::ParenthesizedPropertyExpr
+                        | SynK::SimplePropertyExpr => syn.children().next()?,
+                        SynK::PropertySpec => syn.children().last()?,
+                        _ => break,
+                    }
+                }
+                let elems: Vec<Node<'s>> = syn.children().collect();
+                if elems.len() != kids.len() {
+                    self.fail("sequence concatenation shape");
+                    return None;
+                }
+                let mut acc: Option<Seq<'d>> = None;
+                for (kid, el) in kids.iter().zip(elems) {
+                    let sub = self.seq(*kid)?;
+                    if el.kind() == SynK::DelayedSequenceElement {
+                        let Some((min, max)) = self.delay_of(el) else {
+                            self.fail("sequence delay that is not a constant");
+                            return None;
+                        };
+                        acc = Some(Seq::Cat {
+                            lhs: acc.map(Box::new),
+                            min,
+                            max,
+                            rhs: Box::new(sub),
+                        });
+                    } else if acc.is_none() {
+                        acc = Some(sub);
+                    } else {
+                        self.fail("sequence concatenation shape");
+                        return None;
+                    }
+                }
+                acc
+            }
+            AK::Binary => {
+                let op = a.op()?;
+                if op == 3 {
+                    let g = self.guard(*kids.first()?)?;
+                    let s = self.seq(*kids.get(1)?)?;
+                    return Some(Seq::Throughout(g, Box::new(s)));
+                }
+                let l = Box::new(self.seq(*kids.first()?)?);
+                let r = Box::new(self.seq(*kids.get(1)?)?);
+                match op {
+                    0 => Some(Seq::And(l, r)),
+                    1 => Some(Seq::Or(l, r)),
+                    2 => Some(Seq::Intersect(l, r)),
+                    4 => Some(Seq::Within(l, r)),
+                    _ => {
+                        self.fail("binary sequence operator");
+                        None
+                    }
+                }
+            }
+            AK::FirstMatch => Some(Seq::FirstMatch(Box::new(self.seq(*kids.first()?)?))),
+            k => {
+                self.fail(&format!("{k:?} sequence expression"));
+                None
+            }
+        }
+    }
+
+    /// The boolean left operand of `throughout`.
+    fn guard(&mut self, n: SemNode<'d>) -> Option<Expression<'d>> {
+        let a = n.as_assertion_expr()?;
+        if a.kind() == AK::Simple {
+            let e = a.children().first()?.as_expression()?;
+            if e.kind() != sv_lang_kinds::ExpressionKind::AssertionInstance {
+                return Some(e);
+            }
+        }
+        self.fail("throughout guard that is not a boolean expression");
+        None
+    }
+
+    fn instance_frame(&mut self, e: Expression<'d>) {
+        let mut f = HashMap::new();
+        for arg in e.assertion_arguments() {
+            if let Some(x) = arg.actual.as_expression() {
+                f.insert(arg.port.name().to_string(), x);
+            }
+        }
+        self.frames.push(f);
+    }
+
+    fn instance_seq(&mut self, e: Expression<'d>) -> Option<Seq<'d>> {
+        if e.is_recursive_property() == Some(true) {
+            self.fail("recursive property");
+            return None;
+        }
+        if !e.assertion_local_vars().is_empty() {
+            self.fail("local variable in a sequence or property");
+            return None;
+        }
+        let body = *e.children().first()?;
+        self.instance_frame(e);
+        let r = self.seq(body);
+        self.frames.pop();
+        r
+    }
+
+    // ---- properties ---------------------------------------------------------------------
+
+    fn is_seq_node(&self, n: SemNode<'d>) -> bool {
+        let Some(a) = n.as_assertion_expr() else {
+            return false;
+        };
+        let kids = a.children();
+        match a.kind() {
+            AK::Simple => {
+                let Some(e) = kids.first().and_then(|k| k.as_expression()) else {
+                    return false;
+                };
+                if e.kind() == sv_lang_kinds::ExpressionKind::AssertionInstance {
+                    return e.children().first().is_some_and(|b| self.is_seq_node(*b));
+                }
+                true
+            }
+            AK::SequenceConcat | AK::SequenceWithMatch | AK::FirstMatch => true,
+            AK::Binary => {
+                matches!(a.op(), Some(0..=4)) && kids.iter().all(|k| self.is_seq_node(*k))
+            }
+            _ => false,
+        }
+    }
+
+    pub(crate) fn prop(&mut self, n: SemNode<'d>) -> Option<Prop<'d>> {
+        let a = n.as_assertion_expr()?;
+        let kids = a.children();
+        if self.is_seq_node(n) {
+            return Some(Prop::Seq(self.seq(n)?));
+        }
+        match a.kind() {
+            AK::Simple => {
+                // A property instance.
+                let e = kids.first()?.as_expression()?;
+                if e.kind() != sv_lang_kinds::ExpressionKind::AssertionInstance {
+                    return Some(Prop::Seq(self.seq(n)?));
+                }
+                if e.is_recursive_property() == Some(true) {
+                    self.fail("recursive property");
+                    return None;
+                }
+                if !e.assertion_local_vars().is_empty() {
+                    self.fail("local variable in a sequence or property");
+                    return None;
+                }
+                let body = *e.children().first()?;
+                self.instance_frame(e);
+                let r = self.prop(body);
+                self.frames.pop();
+                r
+            }
+            AK::Binary => {
+                let op = a.op()?;
+                match op {
+                    11..=14 => {
+                        let ante = self.seq(*kids.first()?)?;
+                        let cons = Box::new(self.prop(*kids.get(1)?)?);
+                        Some(Prop::Impl {
+                            ante,
+                            cons,
+                            overlap: op == 11 || op == 13,
+                            followed: op >= 13,
+                        })
+                    }
+                    0 | 1 | 5 | 10 => {
+                        let l = Box::new(self.prop(*kids.first()?)?);
+                        let r = Box::new(self.prop(*kids.get(1)?)?);
+                        Some(match op {
+                            0 => Prop::And(l, r),
+                            1 => Prop::Or(l, r),
+                            5 => Prop::Iff(l, r),
+                            _ => Prop::Implies(l, r),
+                        })
+                    }
+                    6..=9 => {
+                        let l = Box::new(self.prop(*kids.first()?)?);
+                        let r = Box::new(self.prop(*kids.get(1)?)?);
+                        let kind = match op {
+                            6 => UntilKind::Until,
+                            7 => UntilKind::SUntil,
+                            8 => UntilKind::UntilWith,
+                            _ => UntilKind::SUntilWith,
+                        };
+                        Some(Prop::Until { kind, l, r })
+                    }
+                    _ => {
+                        self.fail("binary property operator");
+                        None
+                    }
+                }
+            }
+            AK::Unary => {
+                let op = a.op()?;
+                let p = Box::new(self.prop(*kids.first()?)?);
+                if op == 0 {
+                    return Some(Prop::Not(p));
+                }
+                let (min, max) = self.temporal_range(n, op)?;
+                Some(Prop::Temporal { op, min, max, p })
+            }
+            AK::StrongWeak => Some(Prop::Strength(self.seq(*kids.first()?)?)),
+            AK::Abort => {
+                let cond = kids.first()?.as_expression()?;
+                let p = Box::new(self.prop(*kids.get(1)?)?);
+                let accept = self
+                    .op_syntax(n)
+                    .and_then(|s| s.first_token())
+                    .is_some_and(|t| t.text().contains("accept"));
+                Some(Prop::Abort { cond, accept, p })
+            }
+            AK::Conditional => {
+                let cond = kids.first()?.as_expression()?;
+                let then = Box::new(self.prop(*kids.get(1)?)?);
+                let els = match kids.get(2) {
+                    Some(k) => Some(Box::new(self.prop(*k)?)),
+                    None => None,
+                };
+                Some(Prop::If { cond, then, els })
+            }
+            AK::Clocking if kids.len() == 2 => {
+                // A nested clocking event is the assertion's own clock when it is the first one;
+                // others (multiclocked properties) are not supported.
+                self.fail("multiclocked property");
+                None
+            }
+            AK::DisableIff => {
+                // `disable iff ($inferred_disable)`: the condition slang could not bind is the
+                // (absent) default disable, so only the property is left.
+                if kids.len() == 1 {
+                    return self.prop(kids[0]);
+                }
+                self.fail("nested disable iff");
+                None
+            }
+            AK::Case => {
+                let mut syn = self.syntax(n)?;
+                loop {
+                    syn = match syn.kind() {
+                        SynK::ParenthesizedPropertyExpr | SynK::SimplePropertyExpr => {
+                            syn.children().next()?
+                        }
+                        SynK::PropertySpec => syn.children().last()?,
+                        _ => break,
+                    }
+                }
+                let subject = kids.first()?.as_expression()?;
+                let mut pos = 1;
+                let mut items = Vec::new();
+                let mut default = None;
+                for item in syn.children().skip(1) {
+                    let parts = item.children().count();
+                    if item.kind() == SynK::DefaultPropertyCaseItem {
+                        default = Some(Box::new(self.prop(*kids.get(pos)?)?));
+                        pos += 1;
+                    } else {
+                        let n_exprs = parts.checked_sub(1)?;
+                        let mut es = Vec::new();
+                        for k in 0..n_exprs {
+                            es.push(kids.get(pos + k)?.as_expression()?);
+                        }
+                        pos += n_exprs;
+                        let body = self.prop(*kids.get(pos)?)?;
+                        pos += 1;
+                        items.push((es, body));
+                    }
+                }
+                Some(Prop::Case {
+                    subject,
+                    items,
+                    default,
+                })
+            }
+            k => {
+                self.fail(&format!("{k:?} property expression"));
+                None
+            }
+        }
+    }
+
+    /// The `[m:n]` of `nexttime[n]`, `always[m:n]`, `s_eventually[m:n]` (and the unranged forms).
+    fn temporal_range(&mut self, n: SemNode<'d>, op: i32) -> Option<(u32, Bound)> {
+        let syn = self.op_syntax(n);
+        let sel = syn.and_then(|s| {
+            s.children().find(|c| {
+                matches!(c.kind(), SynK::SimpleRangeSelect | SynK::BitSelect)
+                    || matches!(c.kind(), SynK::IntegerLiteralExpression)
+            })
+        });
+        match sel {
+            Some(s) => {
+                let r = self.range(s);
+                if r.is_none() {
+                    self.fail("temporal operator range that is not a constant");
+                }
+                r
+            }
+            // nexttime/s_nexttime without a range: one tick. always/eventually: unbounded.
+            None if op == 1 || op == 2 => Some((1, Some(1))),
+            None => Some((0, None)),
+        }
+    }
+
+    /// Strip the clocking and `disable iff` wrappers and parse the property.
+    pub(crate) fn root(&mut self, top: SemNode<'d>) -> Option<Root<'d>> {
+        let mut node = top;
+        let mut disable = Vec::new();
+        loop {
+            let a = node.as_assertion_expr()?;
+            let kids = a.children();
+            match a.kind() {
+                // The clocking event itself is read by `assertion_clock`.
+                AK::Clocking if kids.len() == 2 => node = kids[1],
+                AK::DisableIff if kids.len() == 2 => {
+                    disable.extend(kids[0].as_expression());
+                    node = kids[1];
+                }
+                AK::DisableIff if kids.len() == 1 => node = kids[0],
+                // A named property/sequence whose body carries the clocking or `disable iff`.
+                AK::Simple if kids.len() == 1 => {
+                    let Some(e) = kids[0].as_expression() else {
+                        break;
+                    };
+                    if e.kind() != sv_lang_kinds::ExpressionKind::AssertionInstance {
+                        break;
+                    }
+                    let Some(body) = e.children().first().copied() else {
+                        break;
+                    };
+                    let wraps = body
+                        .as_assertion_expr()
+                        .is_some_and(|b| matches!(b.kind(), AK::Clocking | AK::DisableIff));
+                    if !wraps {
+                        break;
+                    }
+                    self.instance_frame(e);
+                    node = body;
+                }
+                _ => break,
+            }
+        }
+        let prop = self.prop(node)?;
+        Some(Root { disable, prop })
+    }
+}
+
+trait SeqLike {
+    fn is_sequence_like(&self) -> bool;
+}
+
+impl SeqLike for SynK {
+    fn is_sequence_like(&self) -> bool {
+        matches!(
+            self,
+            SynK::SimpleSequenceExpr
+                | SynK::DelayedSequenceExpr
+                | SynK::ParenthesizedSequenceExpr
+                | SynK::IntersectSequenceExpr
+                | SynK::WithinSequenceExpr
+                | SynK::AndSequenceExpr
+                | SynK::OrSequenceExpr
+                | SynK::ThroughoutSequenceExpr
+                | SynK::FirstMatchSequenceExpr
+                | SynK::ClockingSequenceExpr
+        )
+    }
+}

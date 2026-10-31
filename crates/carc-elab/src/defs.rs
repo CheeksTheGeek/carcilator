@@ -823,6 +823,9 @@ impl<'d> P1<'d> {
                 | YK::GenericClassDef
                 // Expanded by slang at each use.
                 | YK::LetDecl
+                // Named sequences and properties are expanded by slang at each use.
+                | YK::Property
+                | YK::Sequence
                 // Named procedural blocks: their variables are allocated when a process uses them.
                 | YK::StatementBlock
                 | YK::CovergroupType
@@ -2085,7 +2088,7 @@ fn lower_proc<'d>(
 ) -> (ProcKind, Sensitivity, Body) {
     use sv_lang::ProceduralBlockKind as P;
     let pk = s.procedural_block_procedure_kind();
-    let kind = match pk {
+    let mut kind = match pk {
         P::Initial => ProcKind::Initial,
         P::Final => ProcKind::Final,
         P::Always => ProcKind::Always,
@@ -2103,6 +2106,7 @@ fn lower_proc<'d>(
         ProcKind::AlwaysComb | ProcKind::AlwaysLatch => Sensitivity::Implicit,
         _ => Sensitivity::None,
     };
+    lw.allow_event_guard = true;
     if matches!(
         kind,
         ProcKind::Always | ProcKind::AlwaysFF | ProcKind::AlwaysLatch
@@ -2117,6 +2121,14 @@ fn lower_proc<'d>(
     // A labelled `L: assert property` arrives as a named sequential block around the assertion.
     let mut asrt = st;
     loop {
+        // slang wraps a statement it could not fully bind (an action block with an immediate
+        // assertion, say) as `Invalid`; the real statement is its child.
+        if asrt.kind() == sv_lang_kinds::StatementKind::Invalid
+            && let Some(c) = asrt.invalid_child()
+        {
+            asrt = c;
+            continue;
+        }
         let wrapper = match asrt.kind() {
             sv_lang_kinds::StatementKind::Block => {
                 asrt.block_kind() == Some(sv_lang::StatementBlockKind::Sequential)
@@ -2135,6 +2147,39 @@ fn lower_proc<'d>(
     {
         lw.clock = Some(ev.clone());
         sens = Sensitivity::Explicit(ev);
+    } else if asrt.kind() == sv_lang_kinds::StatementKind::ConcurrentAssertion
+        && lw.clock.is_none()
+        && let Some(ci) = lw.default_clocking()
+        && let Some(ev) = lw.clocking_event(ci)
+    {
+        // IEEE 1800-2023 16.14.6: the default clocking is the inferred clock.
+        lw.clock = Some(ev.clone());
+        sens = Sensitivity::Explicit(ev);
+    }
+    // A module-level deferred immediate assertion (`assert #0 (c);`) arrives as an `always`
+    // with no timing control; it is evaluated like `always_comb` (IEEE 1800-2023 16.4).
+    if kind == ProcKind::Always
+        && matches!(sens, Sensitivity::None)
+        && asrt.kind() == sv_lang_kinds::StatementKind::ImmediateAssertion
+    {
+        kind = ProcKind::AlwaysComb;
+        sens = Sensitivity::Implicit;
+    }
+    lw.allow_event_guard = false;
+    // `@(posedge clk iff en)`: the body runs only when the guard holds as the event fires. An
+    // assertion reads the guard as the preponed (sampled) value.
+    if let Some(g) = lw.event_guard.take() {
+        let c = if asrt.kind() == sv_lang_kinds::StatementKind::ConcurrentAssertion {
+            lw.sampled_bit(g)
+        } else {
+            let v = lw.expr(g);
+            lw.cond_bit(v)
+        };
+        let (run, skip) = (lw.b.new_block(), lw.b.new_block());
+        lw.b.branch(c, run, skip);
+        lw.b.switch_to(skip);
+        lw.b.ret(None);
+        lw.b.switch_to(run);
     }
     lw.stmt(st);
     if !lw.terminated {

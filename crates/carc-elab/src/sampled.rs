@@ -80,7 +80,15 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             self.unsup(sp, "sampled-value function outside a module");
             return None;
         }
-        let Some(clock) = self.clock.clone() else {
+        // IEEE 1800-2023 16.16: the clock of a sampled-value function outside an assertion is
+        // the inferred clock of the procedure, or else the default clocking.
+        let inferred = match self.clock.clone() {
+            Some(c) => Some(c),
+            None => self
+                .default_clocking()
+                .and_then(|ci| self.clocking_event(ci)),
+        };
+        let Some(clock) = inferred else {
             self.unsup(
                 sp,
                 "concurrent assertion has no clock (IEEE 1800-2023 16.16)",

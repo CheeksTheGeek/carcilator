@@ -618,6 +618,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             "$sampled" | "$past" | "$rose" | "$fell" | "$stable" | "$changed" => {
                 self.sampled_call(&name, e, ty)
             }
+            // The disable condition of the enclosing `default disable iff`; slang already wraps
+            // the property in it, so the value read here is "not disabled".
+            "$inferred_disable" => {
+                let z = self.b.uint(1, 0);
+                self.fit(z, ty)
+            }
             "triggered" => match args.first().and_then(|r| self.place(*r)) {
                 Some((p, _)) => self.b.emit(ty, Op::Triggered(p)),
                 None => self.poison(ty),

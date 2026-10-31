@@ -56,7 +56,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         span: SourceSpan,
     ) -> Option<EventExpr> {
         let mut terms = Vec::new();
+        self.event_guard = None;
+        self.signal_events = 0;
         if !self.event_terms(tc, span, &mut terms) {
+            return None;
+        }
+        if self.event_guard.is_some() && self.signal_events != 1 {
+            self.unsup(span, "event 'iff' guard on a multi-term event control");
             return None;
         }
         Some(EventExpr { terms })
@@ -82,14 +88,23 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 true
             }
             TK::SignalEvent => {
+                self.signal_events += 1;
                 let ch = tc.children();
                 let Some(e) = ch.first().and_then(|c| c.as_expression()) else {
                     self.unsup(span, "event without a signal");
                     return false;
                 };
                 if ch.len() > 1 {
-                    self.unsup(span, "event 'iff' guard");
-                    return false;
+                    // `@(edge sig iff en)`: the caller guards the process body with `en`.
+                    match ch[1].as_expression() {
+                        Some(g) if self.allow_event_guard && self.event_guard.is_none() => {
+                            self.event_guard = Some(g);
+                        }
+                        _ => {
+                            self.unsup(span, "event 'iff' guard");
+                            return false;
+                        }
+                    }
                 }
                 // A virtual interface handle that can designate several instances: wait on
                 // the member of every candidate (a change of another one wakes spuriously).

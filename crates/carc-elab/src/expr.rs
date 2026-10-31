@@ -162,6 +162,12 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     pub default_mode: bool,
     /// The clocking event of the enclosing `always @(...)`, for inferred clocks.
     pub clock: Option<carc_ir::EventExpr>,
+    /// `iff` guard of the event control being read (`allow_event_guard`), applied by the caller.
+    pub event_guard: Option<Expression<'d>>,
+    /// The caller of `event_expr` applies a guard left in `event_guard`.
+    pub allow_event_guard: bool,
+    /// Number of `SignalEvent`s the last `event_expr` read.
+    pub signal_events: u32,
 }
 
 impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
@@ -196,6 +202,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             sampled: false,
             default_mode: false,
             clock: None,
+            event_guard: None,
+            allow_event_guard: false,
+            signal_events: 0,
         }
     }
 
@@ -836,7 +845,23 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     };
                     let sel = e.selector()?;
                     self.clamp_mid = false;
-                    let mut i = self.expr(sel);
+                    let mut i = if sel.kind() == EK::UnboundedLiteral {
+                        // `q[$]`: the last element of a queue.
+                        let i32t = self.b.types().bits(32, true, false);
+                        let n = self.b.emit(
+                            i32t,
+                            carc_ir::Op::Agg {
+                                op: carc_ir::AggOp::Size,
+                                target: bp.clone(),
+                                args: Vec::new(),
+                                with: None,
+                            },
+                        );
+                        let one = self.b.sint(32, 1);
+                        self.b.bin(BinOp::Sub, n, one)
+                    } else {
+                        self.expr(sel)
+                    };
                     self.clamp_mid = clamp;
                     if clamp
                         && let carc_ir::Type::Unpacked { range, .. } =

@@ -22,8 +22,9 @@ use sv_lang::Diagnostic;
 use sv_lang::kinds::diag;
 
 /// Slang warnings the router must ask slang to keep (they are `Ignored` under `-Wnone`).
-pub fn needed_slang_warnings() -> [sv_lang::kinds::DiagCode; 5] {
+pub fn needed_slang_warnings() -> [sv_lang::kinds::DiagCode; 6] {
     [
+        diag::NonstandardStringConcat,
         diag::ConstantConversion,
         diag::ImplicitNet,
         diag::VectorLiteralOverflow,

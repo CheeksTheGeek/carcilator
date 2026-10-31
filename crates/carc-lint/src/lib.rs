@@ -22,6 +22,7 @@ mod hidden;
 mod impure;
 mod init;
 mod latch;
+mod loops;
 mod misc;
 mod rsvd_words;
 mod sem;
@@ -58,6 +59,7 @@ pub fn hook(
     timing::run(&mut cx);
     cmpconst::run(&mut cx);
     concat::run(&mut cx);
+    loops::run(&mut cx);
     let latched = latch::run(&mut cx, items);
     let mut rest = unused::filter(&mut cx, latched);
     // Re-expressed by case.rs.

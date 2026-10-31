@@ -16,6 +16,15 @@ use sv_lang::kinds::diag;
 
 /// The re-routed form of `d`, or `None` when the table decides.
 pub fn route(d: &Diagnostic) -> Option<Option<Routed>> {
+    // `str1 + str2` / `str += x`: slang's pedantic NonstandardStringConcat, a plain error to
+    // Verilator (V3Width.cpp "Operator ADD is not legal on string data types").
+    if d.code == diag::NonstandardStringConcat {
+        return Some(Some(Routed {
+            severity: Severity::Error,
+            code: None,
+            message: "Operator ADD is not legal on string data types (IEEE 1800-2023 6.16)".into(),
+        }));
+    }
     let src = d.source.as_deref()?;
     let coded = |severity, code, message: &str| {
         Some(Some(Routed {

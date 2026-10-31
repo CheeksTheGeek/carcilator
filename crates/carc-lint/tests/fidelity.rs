@@ -283,3 +283,43 @@ fn replication_limit_counts_written_and_filled_replications() {
     assert_eq!(expr_codes("wire [20000:0] b = '1;", "0"), ["WIDTHCONCAT"]);
     assert!(expr_codes("wire [8000:0] b = {8000{1'b1}};", "0").is_empty());
 }
+
+#[test]
+fn constant_false_loop_condition_is_unusedloop() {
+    // V3Const.cpp:4161.
+    let l = |body: &str| {
+        let src = format!("module t;\n logic x;\n initial begin\n {body}\n end\nendmodule\n");
+        codes(&lint(
+            "loop",
+            &src,
+            "-Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNDRIVEN",
+        ))
+    };
+    assert_eq!(l("while (0) x = 1;"), ["UNUSEDLOOP"]);
+    assert_eq!(l("for (int i = 0; 0; i++) x = 1;"), ["UNUSEDLOOP"]);
+    assert!(l("while (x) x = 0;").is_empty());
+    assert!(l("for (int i = 0; i < 2; i++) x = 1;").is_empty());
+}
+
+#[test]
+fn procedural_write_to_initialised_variable_is_procassinit() {
+    // V3Undriven.cpp:239: only a write inside an `always` counts.
+    let p = |body: &str| {
+        let src = format!("module t(input clk);\n logic x = 1;\n {body}\nendmodule\n");
+        codes(&lint(
+            "pai",
+            &src,
+            "-Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNDRIVEN",
+        ))
+    };
+    assert_eq!(p("always @(posedge clk) x <= 0;"), ["PROCASSINIT"]);
+    assert!(p("initial x = 0;").is_empty());
+}
+
+#[test]
+fn string_plus_is_an_error() {
+    // V3Width.cpp: `Operator ADD is not legal on string data types`.
+    let src = "module t;\n string s;\n initial s = s + s;\nendmodule\n";
+    let out = lint("str", src, "-Wno-DECLFILENAME");
+    assert!(out.contains("%Error: ") && out.contains("Operator ADD is not legal on string"));
+}

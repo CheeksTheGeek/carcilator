@@ -1007,3 +1007,68 @@ endmodule
 "#,
     );
 }
+
+/// A per-instance storage struct with thousands of owning fields must not get a drop glue
+/// (`ManuallyDrop`): its single function with an unwind edge per field took 7 of 8.5 minutes of
+/// rustc on VeeR-EL2 (`docs/spikes/v6-codesize.md`). Here the threshold is lowered to 4 fields;
+/// the result must still equal the interpreter's, and a struct under the threshold keeps its glue.
+#[test]
+fn huge_instance_storage_is_not_dropped() {
+    let src = r#"
+module child(input logic go);
+  logic [7:0] a = 1, b = 2, c = 3, e = 4, f = 5, g = 6;
+  logic [31:0] sum;
+  initial begin
+    #1;
+    a = a + 1; b = b + 1; c = c + 1; e = e + 1; f = f + 1; g = g + 1;
+    sum = a + b + c + e + f + g;
+    $display("sum=%0d", sum);
+  end
+endmodule
+module t;
+  logic go = 0;
+  child c(.go(go));
+  initial begin
+    #1 go = 1;
+    #2 $finish;
+  end
+endmodule
+"#;
+    let d = elaborate_src("hier_nodrop", src);
+    let want = interp(&d);
+    assert!(want.1.contains("sum=27"), "unexpected output: {want:?}");
+    let tmp = std::env::var_os("TMPDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map(|p| PathBuf::from(p).join("native-tests"))
+        .unwrap_or_else(|| tmp.join("carc-cn-target"));
+    let generate = |no_drop_fields: usize, tag: &str| {
+        let dir = tmp.join(format!("carc-cn-hier-nodrop-{tag}"));
+        let opts = carc_codegen_native::GenOptions {
+            crate_prefix: format!("n_nodrop_{tag}"),
+            inline_hier: false,
+            no_drop_fields,
+            ..Default::default()
+        };
+        let rep = carc_codegen_native::generate(&d, &opts, &dir).expect("generates");
+        let text =
+            std::fs::read_to_string(dir.join(format!("c/n_nodrop_{tag}_top/src/main.rs"))).unwrap();
+        (rep, text)
+    };
+    let (_, dflt) = generate(1024, "dflt");
+    assert!(
+        !dflt.contains("ManuallyDrop<WI"),
+        "a small storage struct lost its drop glue"
+    );
+    let (rep, low) = generate(4, "low");
+    assert!(
+        low.contains("ManuallyDrop<WI1>"),
+        "a storage struct over the threshold keeps its drop glue"
+    );
+    // the design with the lowered threshold builds and prints what the interpreter prints
+    let exe = carc_codegen_native::build(&rep, &target).expect("builds");
+    let out = std::process::Command::new(&exe).output().expect("runs");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("sum=27"), "native output: {text}");
+}

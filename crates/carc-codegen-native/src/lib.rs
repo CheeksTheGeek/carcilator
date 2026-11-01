@@ -75,6 +75,9 @@ pub struct GenOptions {
     pub trace: Option<TraceOpts>,
     /// `--x-initial-edge`: every sensitivity trigger fires once at initialisation.
     pub x_initial_edge: bool,
+    /// A per-instance storage struct with more fields than this is held in `ManuallyDrop` (its
+    /// drop glue is one function with an unwind edge per field: minutes of rustc/LLVM time).
+    pub no_drop_fields: usize,
 }
 
 impl Default for GenOptions {
@@ -97,6 +100,7 @@ impl Default for GenOptions {
             extra_deps: Vec::new(),
             trace: None,
             x_initial_edge: false,
+            no_drop_fields: 1024,
         }
     }
 }
@@ -172,6 +176,7 @@ pub fn check(design: &Design, opts: &GenOptions) -> Result<(), GenError> {
         max_ops: opts.max_ops_per_fn,
         trace: opts.trace.as_ref(),
         x_initial_edge: opts.x_initial_edge,
+        no_drop_fields: opts.no_drop_fields,
     };
     design::emit(design, opts.testbench.as_deref(), &lay).map(|_| ())
 }
@@ -190,6 +195,7 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         max_ops: opts.max_ops_per_fn,
         trace: opts.trace.as_ref(),
         x_initial_edge: opts.x_initial_edge,
+        no_drop_fields: opts.no_drop_fields,
     };
     let em = design::emit(design, opts.testbench.as_deref(), &lay)?;
     let name = format!("{}_top", opts.crate_prefix);

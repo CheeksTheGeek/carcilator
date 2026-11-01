@@ -33,6 +33,12 @@ pub mod op {
     /// args `[id, new, old, bits]`: count the changes between two values of a toggle point of
     /// `bits` bits (`VL_COV_TOGGLE_CHG_*`): bit `i` adds to counter `2 * i + new[i]`.
     pub const PT_TOG: u16 = 66;
+    /// text: the state and arc tables of FSMs per instance, see [`super::Registry::fsm_register`].
+    pub const PT_FSMTAB: u16 = 67;
+    /// args `[fsm, new, old, first]`: the FSM `fsm` of the calling instance sampled `new`; the
+    /// first call (`first != 0`) counts the initial state, a later one counts the entry into the
+    /// state and the arc from `old` when `new != old` ([`super::Registry::fsm_hit`]).
+    pub const PT_FSM: u16 = 68;
 }
 
 /// One declared point.
@@ -53,6 +59,15 @@ pub struct Registry {
     slot: HashMap<u64, usize>,
     /// A registration call ran (even one that declared nothing): the run writes the file.
     registered: bool,
+    /// FSM tables by FSM key and instance scope.
+    fsm: HashMap<(u64, String), FsmTab>,
+}
+
+/// The state and arc points of one FSM of one instance (value to point id).
+#[derive(Debug, Default)]
+struct FsmTab {
+    states: HashMap<u128, u64>,
+    arcs: HashMap<(u128, u128), u64>,
 }
 
 fn field(rec: &str, i: usize) -> &str {
@@ -151,6 +166,51 @@ impl Registry {
         }
     }
 
+    /// Declare the FSM tables. One record each, fields separated by [`FLD`]: `S` or `A`, FSM key,
+    /// instance scope, from (empty for `S`), to, point id. The ids are those of the points
+    /// declared by [`Self::register`].
+    pub fn fsm_register(&mut self, text: &str) {
+        for rec in text.split(REC).filter(|r| !r.is_empty()) {
+            let num = |i: usize| field(rec, i).parse::<u128>().unwrap_or(0);
+            let key = (num(1) as u64, field(rec, 2).to_string());
+            let id = num(5) as u64;
+            let tab = self.fsm.entry(key).or_default();
+            if field(rec, 0) == "S" {
+                tab.states.insert(num(4), id);
+            } else {
+                tab.arcs.insert((num(3), num(4)), id);
+            }
+        }
+    }
+
+    /// FSM `fsm` of the instance `scope` sampled `new` (`old` before). The first call counts the
+    /// initial state (`V3FsmDetect`'s `CoverInc(.., initial)`); afterwards a change counts the
+    /// entered state and the arc from the old state, when the tables hold them. A repeated value
+    /// counts nothing.
+    pub fn fsm_hit(&mut self, fsm: u64, scope: &str, new: u128, old: u128, first: bool) {
+        let Some(tab) = self.fsm.get(&(fsm, scope.to_string())) else {
+            return;
+        };
+        let mut ids = [0u64; 2];
+        let mut n = 0;
+        if first || new != old {
+            if let Some(&id) = tab.states.get(&new) {
+                ids[n] = id;
+                n += 1;
+            }
+        }
+        if !first
+            && new != old
+            && let Some(&id) = tab.arcs.get(&(old, new))
+        {
+            ids[n] = id;
+            n += 1;
+        }
+        for &id in &ids[..n] {
+            self.hit(id);
+        }
+    }
+
     /// Count one hit of point `id`.
     pub fn hit(&mut self, id: u64) {
         if let Some(&s) = self.slot.get(&id) {
@@ -225,6 +285,47 @@ mod tests {
         assert_eq!((hier.as_str(), *n), ("t.a*", 2));
         assert!(name.contains("\u{1}S\u{2}9-11"), "{name}");
         assert!(name.contains("\u{1}o\u{2}block"), "{name}");
+    }
+
+    #[test]
+    fn fsm_points_are_per_instance_and_count_entries() {
+        let mut r = Registry::default();
+        // Two instances of one FSM (states 0 and 1, arc 0->1), point ids 1..=3 and 11..=13.
+        for (scope, base) in [("t.u1", 1u64), ("t.u2", 11)] {
+            for (k, c) in ["A", "B", "A->B"].iter().enumerate() {
+                r.register(&rec(base + k as u64, &format!("{scope}.s::{c}"), scope, ""));
+            }
+            let f = |k: &str, from: &str, to: &str, id: u64| {
+                [k, "7", scope, from, to, &id.to_string()].join(&FLD.to_string())
+            };
+            let text = [
+                f("S", "", "0", base),
+                f("S", "", "1", base + 1),
+                f("A", "0", "1", base + 2),
+            ]
+            .join(&REC.to_string());
+            r.fsm_register(&text);
+        }
+        r.fsm_hit(7, "t.u1", 0, 0, true);
+        r.fsm_hit(7, "t.u1", 1, 0, false);
+        r.fsm_hit(7, "t.u1", 1, 1, false);
+        r.fsm_hit(7, "t.u2", 0, 0, true);
+        r.fsm_hit(7, "t.nobody", 1, 0, false);
+        let mut ev = Default::default();
+        r.collect(&mut ev);
+        let get = |hier: &str, c: &str| {
+            let c = format!("{hier}.s::{c}");
+            ev.iter()
+                .find(|(k, v)| k.contains(&format!("\u{2}{c}\u{1}")) && v.0 == hier)
+                .map(|(_, v)| v.1)
+                .unwrap()
+        };
+        assert_eq!(get("t.u1", "A"), 1);
+        assert_eq!(get("t.u1", "B"), 1);
+        assert_eq!(get("t.u1", "A->B"), 1);
+        assert_eq!(get("t.u2", "A"), 1);
+        assert_eq!(get("t.u2", "B"), 0);
+        assert_eq!(get("t.u2", "A->B"), 0);
     }
 
     #[test]

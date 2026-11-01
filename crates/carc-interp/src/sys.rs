@@ -202,7 +202,13 @@ impl<'d> Interp<'d> {
                         })
                     })
                     .collect();
-                match self.ctx.cov.exec(*op, text, &a) {
+                // Only the per-instance FSM points need the instance (`%m`) path.
+                let scope = if *op == carcilator_rt::covpts::op::PT_FSM {
+                    self.scope_names(fr.inst).1
+                } else {
+                    String::new()
+                };
+                match self.ctx.cov.exec_at(*op, text, &a, &scope) {
                     carcilator_rt::cov::Ret::Void => Value::Void,
                     carcilator_rt::cov::Ret::Int(n) => Value::u(out_w, n),
                     carcilator_rt::cov::Ret::Real(r) => Value::Real(r),

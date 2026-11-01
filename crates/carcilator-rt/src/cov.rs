@@ -117,6 +117,8 @@ pub const OPT_TYPE_WEIGHT: u128 = 6;
 pub const OPT_MERGE: u128 = 7;
 pub const OPT_NAME: u128 = 8;
 pub const OPT_COMMENT: u128 = 9;
+/// `option.get_inst_coverage`: a merged covergroup's `get_inst_coverage()` is its own.
+pub const OPT_GET_INST: u128 = 10;
 
 /// `BIN` flag bits.
 pub const BIN_WILDCARD: u128 = 1;
@@ -336,12 +338,31 @@ struct Inst {
     strs: BTreeMap<u128, String>,
     /// The module instance that constructed it (0: none; see [`op::OWNER`]).
     owner: u128,
+    /// `type_option.merge_instances`: the instances of the type count as one.
+    merge: bool,
     /// Guards declared so far (bins with `BIN_IFF`, crosses with `XIFF`).
     guards: usize,
     max_bins: u64,
 }
 
 impl Inst {
+    /// Add the hits of another instance of the same type.
+    fn add_hits(&mut self, o: &Inst) {
+        for (a, b) in self.cps.iter_mut().zip(&o.cps) {
+            for (x, y) in a.bins.iter_mut().zip(&b.bins) {
+                x.count += y.count;
+            }
+        }
+        for (a, b) in self.crosses.iter_mut().zip(&o.crosses) {
+            for (x, y) in a.bins.iter_mut().zip(&b.bins) {
+                x.count += y.count;
+            }
+            for (x, y) in a.exp.iter_mut().zip(&b.exp) {
+                x.count += y.count;
+            }
+        }
+    }
+
     fn next_guard(&mut self) -> usize {
         self.guards += 1;
         self.guards - 1
@@ -834,7 +855,12 @@ impl Inst {
                 .bins
                 .iter()
                 .filter(|b| b.kind != Kind::Normal && b.seqs.is_empty())
-                .flat_map(|b| b.pats.iter().copied())
+                .flat_map(|b| {
+                    b.wpats
+                        .iter()
+                        .filter(|w| w.2 == cp.width)
+                        .map(|w| (w.0, w.1))
+                })
                 .collect();
             if pats_cover_all(&excl_pats) {
                 // Patterns that together exclude every value leave no automatic bin.
@@ -850,13 +876,15 @@ impl Inst {
                         && !b.deflt
                         && b.seqs.is_empty()
                         && b.ranges.is_empty()
-                        && !b.pats.is_empty()
+                        && !b.wpats.is_empty()
                     {
-                        b.live &= !b.pats.iter().all(|&(v, m)| {
-                            excl_pats
-                                .iter()
-                                .any(|&(iv, im)| im & !m == 0 && (v ^ iv) & im == 0)
-                        }) || b.wpats.iter().any(|w| w.2 != cp.width);
+                        // Every pattern of the same width inside an exclusion pattern.
+                        b.live &= !b.wpats.iter().all(|&(v, m, pw, _)| {
+                            pw == cp.width
+                                && excl_pats
+                                    .iter()
+                                    .any(|&(iv, im)| im & !m == 0 && (v ^ iv) & im == 0)
+                        });
                     }
                 }
             }
@@ -1188,6 +1216,12 @@ impl Inst {
 
     /// `(sum of weight*coverage(0..100), sum of weights)`.
     fn sums(&self) -> (f64, f64) {
+        self.sums_by(OPT_WEIGHT)
+    }
+
+    /// `sums` with the items weighed by option `wkey` (`OPT_TYPE_WEIGHT` when instances merge,
+    /// IEEE 1800-2023 19.11.3).
+    fn sums_by(&self, wkey: u128) -> (f64, f64) {
         let mut w = 0.0;
         let mut ws = 0.0;
         for cp in &self.cps {
@@ -1195,7 +1229,7 @@ impl Inst {
             if t == 0.0 {
                 continue;
             }
-            let wt = opt(&cp.opts, OPT_WEIGHT, 1) as i64 as f64;
+            let wt = opt(&cp.opts, wkey, 1) as i64 as f64;
             w += wt * (c / t);
             ws += wt;
         }
@@ -1204,7 +1238,7 @@ impl Inst {
             if t == 0.0 {
                 continue;
             }
-            let wt = opt(&x.opts, OPT_WEIGHT, 1) as i64 as f64;
+            let wt = opt(&x.opts, wkey, 1) as i64 as f64;
             w += wt * (c / t);
             ws += wt;
         }
@@ -1328,6 +1362,7 @@ impl CovDb {
                     tyname: field(text, 0).to_string(),
                     type_weight: arg(1) as i64,
                     owner: arg(3),
+                    merge: arg(0) != 0,
                     max_bins: if arg(4) == 0 { 1024 } else { arg(4) as u64 },
                     ..Inst::default()
                 });
@@ -1634,7 +1669,17 @@ impl CovDb {
                     None => msg,
                 })
             }
-            op::INST_COV => Ret::Real(self.inst(arg(0)).map_or(0.0, Inst::coverage)),
+            op::INST_COV => {
+                // A merged group's own coverage is that of its type, unless it asks for its own.
+                let merged = self.inst(arg(0)).and_then(|i| {
+                    (i.merge && opt(&i.opts, OPT_GET_INST, 0) == 0)
+                        .then(|| (i.tyname.clone(), i.type_weight))
+                });
+                match merged {
+                    Some((ty, tw)) => Ret::Real(self.type_coverage(&ty, true, tw)),
+                    None => Ret::Real(self.inst(arg(0)).map_or(0.0, Inst::coverage)),
+                }
+            }
             op::TYPE_COV => {
                 Ret::Real(self.type_coverage(field(text, 0), arg(0) != 0, arg(1) as i64))
             }
@@ -1672,11 +1717,25 @@ impl CovDb {
     }
 
     fn type_coverage(&mut self, tyname: &str, merge: bool, tweight: i64) -> f64 {
-        let _ = merge;
         let tweight = self
             .type_opts
             .get(&(tyname.to_string(), OPT_WEIGHT))
             .map_or(tweight, |&w| w as i64);
+        if merge {
+            // One covergroup whose hits are those of all the instances.
+            let mut it = self.insts.iter_mut().filter(|i| i.tyname == tyname);
+            let Some(first) = it.next() else {
+                return calculate(0.0, 0.0, tweight);
+            };
+            first.finish();
+            let mut m = first.clone();
+            for o in it {
+                o.finish();
+                m.add_hits(o);
+            }
+            let (w, s) = m.sums_by(OPT_TYPE_WEIGHT);
+            return calculate(w, s, tweight);
+        }
         let mut sum = 0.0;
         let mut ws = 0.0;
         for inst in self.insts.iter_mut().filter(|i| i.tyname == tyname) {
@@ -1729,7 +1788,7 @@ impl CovDb {
             };
             for cp in &inst.cps {
                 let at = opt(&cp.opts, OPT_AT_LEAST, 1);
-                let wt = opt(&cp.opts, OPT_WEIGHT, 1);
+                let wt = opt(&cp.opts, if inst.merge { OPT_TYPE_WEIGHT } else { OPT_WEIGHT }, 1);
                 for b in cp.bins.iter().filter(|b| b.live) {
                     let hier = format!("{}.{}.{}", inst.tyname, cp.name, b.name);
                     let mut keys: Vec<(&str, String)> = vec![
@@ -1759,7 +1818,7 @@ impl CovDb {
             }
             for x in &inst.crosses {
                 let at = opt(&x.opts, OPT_AT_LEAST, 1);
-                let wt = opt(&x.opts, OPT_WEIGHT, 1);
+                let wt = opt(&x.opts, if inst.merge { OPT_TYPE_WEIGHT } else { OPT_WEIGHT }, 1);
                 for e in x.exp.iter().filter(|e| !e.tuples.is_empty()) {
                     let hier = format!("{}.{}.{}", inst.tyname, x.name, e.name);
                     let mut keys: Vec<(&str, String)> = vec![

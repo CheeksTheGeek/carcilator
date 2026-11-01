@@ -70,6 +70,30 @@ impl Pos {
         n
     }
 
+    /// `(line, column)` of the `coverpoint` keyword of a coverpoint: slang's syntax node of the
+    /// symbol is the bins block, or the item after the keyword.
+    fn of_cp(&self, sym: Symbol<'_>) -> (u32, u32) {
+        for (t, text) in &self.trees {
+            let Some(n) = sym.syntax(t) else { continue };
+            let r = n.byte_range();
+            let start = r.start.min(text.len());
+            let key = if text[start..].starts_with("coverpoint") {
+                Some(start)
+            } else {
+                text[..start].rfind("coverpoint")
+            };
+            if let Some(off) = key {
+                let before = &text.as_bytes()[..off];
+                let line = before.iter().filter(|&&c| c == b'\n').count() as u32 + 1;
+                let col = (off - before.iter().rposition(|&c| c == b'\n').map_or(0, |i| i + 1))
+                    as u32
+                    + 1;
+                return (line, col);
+            }
+        }
+        self.of(sym)
+    }
+
     /// `(line, column)`, 1-based, of the first token of `sym`'s declaration.
     fn of(&self, sym: Symbol<'_>) -> (u32, u32) {
         for (t, text) in &self.trees {
@@ -133,7 +157,19 @@ fn cov_param_value(pos: &Pos, p: Symbol<'_>) -> String {
         return format!("{r:?}");
     }
     if let Some(st) = cv.as_str() {
-        return format!("\"{st}\"");
+        // As V3OutFormatter::quoteNameControls writes a string.
+        let mut q = String::from("\"");
+        for c in st.chars() {
+            match c {
+                '"' => q.push_str("\\\""),
+                '\\' => q.push_str("\\\\"),
+                '\n' => q.push_str("\\n"),
+                '\t' => q.push_str("\\t"),
+                c => q.push(c),
+            }
+        }
+        q.push('"');
+        return q;
     }
     let Some(sv) = cv.as_integer() else {
         return "?".into();
@@ -761,7 +797,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
 
     /// `(merge_instances, type_option.weight)` of a covergroup.
     fn cov_type_options(&mut self, body: Symbol<'d>) -> (u128, u128) {
-        let (mut merge, mut weight) = (0u128, 1u128);
+        let (mut merge, mut weight) = (u128::from(self.cx.mode.cov_merge), 1u128);
         for o in body.covergroup_options() {
             if !o.is_type_option() {
                 continue;
@@ -781,9 +817,23 @@ impl<'d> Lower<'_, '_, 'd, '_> {
 
     fn cov_option(&mut self, hv: ValueId, scope: u128, o: sv_lang::CoverageOption<'d>) {
         if o.is_type_option() {
+            // Only the weight of an item matters per instance (merged coverage).
+            if o.name() != "weight" || scope == cov::SCOPE_GROUP {
+                return;
+            }
+            let Some(e) = opt_rhs(o) else { return };
+            if e.expr_type().is_none_or(|t| t.is_error()) {
+                return;
+            }
+            let v = self.cov_arg_expr(e);
+            let s = self.cov_konst(scope);
+            let k = self.cov_konst(cov::OPT_TYPE_WEIGHT);
+            let void = self.b.types().void();
+            self.cov_call_op(op::OPT, "", &[hv, s, k, v], void);
             return;
         }
         let key = match o.name() {
+            "get_inst_coverage" => cov::OPT_GET_INST,
             "weight" => cov::OPT_WEIGHT,
             "goal" => cov::OPT_GOAL,
             "at_least" => cov::OPT_AT_LEAST,
@@ -810,7 +860,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         file: &str,
         pos: &Pos,
     ) {
-        let (line, col) = pos.of(cp);
+        let (line, col) = pos.of_cp(cp);
         let (w, signed) = self.cov_cp_type(cp);
         let name = if cp.name().is_empty() {
             format!("__Vcoverpoint{idx}")
@@ -1284,6 +1334,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                     match name.as_str() {
                         "weight" => 1,
                         "goal" => 100,
+                        "merge_instances" => u128::from(self.cx.mode.cov_merge),
                         _ => 0,
                     },
                     |(v, _, _)| v,
@@ -1300,6 +1351,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             "at_least" => (cov::OPT_AT_LEAST, false),
             "auto_bin_max" => (cov::OPT_AUTO_BIN_MAX, false),
             "per_instance" => (cov::OPT_PER_INSTANCE, false),
+            "get_inst_coverage" => (cov::OPT_GET_INST, false),
             "name" => (cov::OPT_NAME, true),
             "comment" => (cov::OPT_COMMENT, true),
             _ => return None,

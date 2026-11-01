@@ -447,6 +447,11 @@ pub fn main_interp(
             Some(false) => script.push_str(" --no-timing"),
             None => {}
         }
+        if tb.is_some() {
+            // The run derives the test's `-D<TEST_NAME>` define from the prefix
+            // (`Makefile_obj`'s `CPPFLAGS_DRIVER`): `Vt_x_assign_1` -> `T_X_ASSIGN_1`.
+            script.push_str(&format!(" --prefix {}", sh_quote(&prefix)));
+        }
         script.push('\n');
         let exe_name = if opts.exe_name.is_empty() {
             prefix.clone()

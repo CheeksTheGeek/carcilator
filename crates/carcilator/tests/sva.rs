@@ -33,6 +33,8 @@ fn run(file: &str, native: bool) -> String {
             "--binary",
             "--timing",
             "-Wno-fatal",
+            // `cover` directives run their action blocks only with this (V3Assert.cpp:777).
+            "--coverage-user",
             "--prefix",
             "Vt",
             "-Mdir",
@@ -103,4 +105,9 @@ fn sequence_events_resume_waiters_once_per_matching_tick() {
 #[test]
 fn sequence_local_variables_read_the_value_assigned_k_ticks_ago() {
     check("local_var_model.sv");
+}
+
+#[test]
+fn global_clocking_sampled_value_functions_match_the_history_model() {
+    check("gclk_model.sv");
 }

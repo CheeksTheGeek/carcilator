@@ -272,15 +272,6 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             r
         };
         let Some(root) = root else {
-            if std::env::var_os("CARC_SVA_DEBUG").is_some() {
-                fn dump(n: sv_lang::SemNode<'_>, d: usize) {
-                    eprintln!("{}{}", " ".repeat(d), n.kind_name());
-                    for c in n.children() {
-                        dump(c, d + 1);
-                    }
-                }
-                dump(top, 0);
-            }
             self.unsup(sp, "concurrent assertion property");
             return;
         };

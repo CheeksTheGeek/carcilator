@@ -89,7 +89,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         if self.in_future {
             return None;
         }
-        let v = self.past_value(e, 1, Some(clk))?;
+        let v = self.past_value_init(e, 1, Some(clk), false)?;
         Some(self.fit(v, ty))
     }
 
@@ -112,6 +112,18 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         x: Expression<'d>,
         ticks: u32,
         clk: Option<EventExpr>,
+    ) -> Option<ValueId> {
+        self.past_value_init(x, ticks, clk, true)
+    }
+
+    /// `past_value`; `init`: the chain starts at the declaration initializers' value of `x`
+    /// (`false`: at zero, like Verilator's `__Vnotfuture` variables).
+    fn past_value_init(
+        &mut self,
+        x: Expression<'d>,
+        ticks: u32,
+        clk: Option<EventExpr>,
+        init: bool,
     ) -> Option<ValueId> {
         let sp = x.source_range();
         if !self.cx.samp.enabled {
@@ -147,7 +159,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             .map(|k| {
                 self.cx
                     .samp
-                    .alloc(format!("_Vpast_{n}_{}", k + 1), ty, Some(x))
+                    .alloc(format!("_Vpast_{n}_{}", k + 1), ty, init.then_some(x))
             })
             .collect();
         let last = *vars.last()?;

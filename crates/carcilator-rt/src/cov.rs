@@ -67,7 +67,7 @@ pub mod op {
     pub const ITEM_COV: u16 = 19;
     /// No effect: a void-typed result for a statement-level call.
     pub const NOP: u16 = 20;
-    /// text `[name, kind, file, line, col]`, args `[h, cross]`: start an explicit cross bin; the
+    /// text `[name, kind, file, line, col]`, args `[h, cross, has_guard]`: start an explicit cross bin; the
     /// `XLEAF`/`XRANGE`/`XNOT`/`XAND`/`XOR` that follow build its selection in postfix order.
     pub const XBIN: u16 = 21;
     /// text `[bin name]` (empty: every bin), args `[h, cross, dimension]`: `binsof(cp.bin)`.
@@ -125,6 +125,8 @@ pub const BIN_TRANS: u128 = 4;
 /// The bin has an `iff` guard: the sample carries its value after the coverpoint pairs, in
 /// declaration order (`op::SAMPLE`).
 pub const BIN_IFF: u128 = 8;
+/// The bin declares no value set (`bins b[4];`): it takes the values of the coverpoint.
+pub const BIN_NOSET: u128 = 16;
 
 /// A value of up to 128 bits from the limbs of a value plane (unknown bits read as 0).
 pub fn limbs_u128(val: &[u64], unk: &[u64]) -> u128 {
@@ -269,6 +271,8 @@ struct XExp {
     stack: Vec<Sel>,
     /// Linear tuple indices the selection holds.
     tuples: Vec<usize>,
+    /// Index of the bin's `iff` guard among the sample's guards.
+    guard: Option<usize>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -527,6 +531,7 @@ impl Cp {
             let mut conv: Option<usize> = None;
             let mut ranges = clip(&d.ranges);
             if d.shape == 'a'
+                && d.flags & BIN_NOSET != 0
                 && d.ranges.is_empty()
                 && d.pats.is_empty()
                 && d.seqs.is_empty()
@@ -750,6 +755,24 @@ impl Inst {
                     }
                 }
             }
+            // The tuples an ignore or illegal bin holds belong to no normal bin (IEEE 1800-2023
+            // 19.6.1.3), whatever the order of declaration; a normal bin left empty is dropped.
+            let excl: std::collections::HashSet<usize> = exp
+                .iter()
+                .filter(|e| e.kind != Kind::Normal)
+                .flat_map(|e| e.tuples.iter().copied())
+                .collect();
+            if !excl.is_empty() {
+                owners.clear();
+                for (ei, e) in exp.iter_mut().enumerate() {
+                    if e.kind == Kind::Normal {
+                        e.tuples.retain(|l| !excl.contains(l));
+                    }
+                    for &l in &e.tuples {
+                        owners.entry(l).or_default().push(ei);
+                    }
+                }
+            }
             // Automatic bins: the product of the live normal bins, less what explicit bins hold.
             let mut bins = Vec::new();
             let mut auto_of = vec![usize::MAX; total];
@@ -797,6 +820,7 @@ impl Inst {
     /// Does the selection hold for the tuple `idx` (a bin index per dimension)?
     fn sel_holds(&self, sel: &Sel, dims: &[usize], idx: &[usize]) -> bool {
         match sel {
+            Sel::Leaf { dim, .. } if *dim == usize::MAX - 1 => true,
             Sel::Leaf { dim, name, ranges } => {
                 let Some(&c) = dims.get(*dim) else {
                     return false;
@@ -965,6 +989,9 @@ impl Inst {
             hit_exp.sort_unstable();
             hit_exp.dedup();
             for e in hit_exp {
+                if !on(x.exp[e].guard) {
+                    continue;
+                }
                 x.exp[e].count += 1;
                 if x.exp[e].kind == Kind::Illegal {
                     self.pending.push(illegal_msg(
@@ -1308,6 +1335,7 @@ impl CovDb {
                 Ret::Void
             }
             op::XBIN => {
+                let guard = (arg(2) != 0).then(|| self.inst(arg(0)).map(Inst::next_guard)).flatten();
                 if let Some(x) = self
                     .inst(arg(0))
                     .and_then(|i| i.crosses.get_mut(arg(1) as usize))
@@ -1325,6 +1353,7 @@ impl CovDb {
                         col: num(text, 4),
                         stack: Vec::new(),
                         tuples: Vec::new(),
+                        guard,
                     });
                 }
                 Ret::Void

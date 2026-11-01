@@ -272,6 +272,20 @@ fn count_implicit(text: &str) -> usize {
     n
 }
 
+/// A source name as the coverage database spells it: characters of an escaped identifier become
+/// `__0xx` (hex code), as Verilator encodes names.
+fn enc_name(n: &str) -> String {
+    n.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '$' {
+                c.to_string()
+            } else {
+                format!("__0{:02x}", c as u32)
+            }
+        })
+        .collect()
+}
+
 /// A name as a hierarchical name holds it, escaped unless a simple identifier (`\a.b `).
 fn vpi_name(n: &str) -> String {
     let simple = n
@@ -867,6 +881,9 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             flags |= cov::BIN_IFF;
         }
         let ntrans = b.coverage_bin_trans_sets().count();
+        if ntrans == 0 && b.coverage_bin_values().next().is_none() && !b.coverage_bin_is_default() {
+            flags |= cov::BIN_NOSET;
+        }
         if ntrans > 0 {
             flags |= cov::BIN_TRANS;
         }
@@ -963,7 +980,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             return;
         }
         // A value with X or Z bits takes part in no bin (IEEE 1800-2023 19.5.7).
-        if const_planes(v).is_some_and(|(_, unk, _)| unk != 0) {
+        if const_planes(cov_unconverted(v)).is_some_and(|(_, unk, _)| unk != 0) {
             return;
         }
         let x = self.cov_math_expr(v);
@@ -998,7 +1015,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let xname = if x.name().is_empty() {
             format!("__cross{}", pos.implicit_num(x))
         } else {
-            x.name().to_string()
+            enc_name(x.name())
         };
         self.cov_call_op(
             op::CROSS,
@@ -1030,15 +1047,16 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                     CoverageBinKind::IllegalBins => "x",
                 };
                 let hx = self.cov_konst(idx);
+                let has_guard = self.cov_konst(u128::from(b.coverage_bin_iff_expr().is_some()));
                 self.cov_call_op(
                     op::XBIN,
                     &format!("{}{SEP}{kind}{SEP}{file}{SEP}{bl}{SEP}{bc}", b.name()),
-                    &[args[0], hx],
+                    &[args[0], hx, has_guard],
                     void,
                 );
                 let sem = b.coverage_bin_cross_select_expr();
                 if let Some(bs) = pos.node(b).and_then(BinsSelectionSyntax::cast) {
-                    self.cov_emit_sel(args[0], hx, bs.expr(), sem, &dims);
+                    self.cov_emit_sel(args[0], hx, bs.expr(), sem, &dims, x.name());
                 }
             }
         }
@@ -1054,12 +1072,19 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         e: BinsSelectExpressionSyntax<'_>,
         sem: Option<SemNode<'d>>,
         dims: &[(String, u32, bool)],
+        xn: &str,
     ) {
         let void = self.b.types().void();
         let kids = sem.map(|n| n.children()).unwrap_or_default();
         match e {
             BinsSelectExpressionSyntax::BinsSelectConditionExpr(c) => {
                 let text: String = c.name().syntax().text().split_whitespace().collect();
+                // The cross's own name selects every tuple.
+                if text.strip_prefix('\\').unwrap_or(&text) == xn {
+                    let dv = self.cov_konst(u128::MAX - 1);
+                    self.cov_call_op(op::XLEAF, "", &[hv, hx, dv], void);
+                    return;
+                }
                 let (cpn, bin) = text.split_once('.').unwrap_or((text.as_str(), ""));
                 let dim = dims.iter().position(|d| d.0 == cpn).unwrap_or(usize::MAX);
                 let dv = self.cov_konst(dim as u128);
@@ -1089,20 +1114,31 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                     BinsSelectExpressionSyntax::BinsSelectConditionExpr(u.expr()),
                     kids.first().copied(),
                     dims,
+                    xn,
                 );
                 self.cov_call_op(op::XNOT, "", &[hv, hx], void);
             }
             BinsSelectExpressionSyntax::BinaryBinsSelectExpr(b) => {
-                self.cov_emit_sel(hv, hx, b.left(), kids.first().copied(), dims);
-                self.cov_emit_sel(hv, hx, b.right(), kids.get(1).copied(), dims);
+                self.cov_emit_sel(hv, hx, b.left(), kids.first().copied(), dims, xn);
+                self.cov_emit_sel(hv, hx, b.right(), kids.get(1).copied(), dims, xn);
                 let is_and = b.op().is_some_and(|t| t.text() == "&&");
                 self.cov_call_op(if is_and { op::XAND } else { op::XOR }, "", &[hv, hx], void);
             }
             BinsSelectExpressionSyntax::ParenthesizedBinsSelectExpr(p) => {
-                self.cov_emit_sel(hv, hx, p.expr(), sem, dims);
+                self.cov_emit_sel(hv, hx, p.expr(), sem, dims, xn);
             }
             BinsSelectExpressionSyntax::BinSelectWithFilterExpr(w) => {
-                self.cov_emit_sel(hv, hx, w.expr(), kids.first().copied(), dims);
+                self.cov_emit_sel(hv, hx, w.expr(), kids.first().copied(), dims, xn);
+            }
+            BinsSelectExpressionSyntax::SimpleBinsSelectExpr(sm)
+                if {
+                    let t: String = sm.expr().syntax().text().split_whitespace().collect();
+                    t.strip_prefix('\\').unwrap_or(&t) == xn
+                } =>
+            {
+                // The cross's own name selects every tuple.
+                let dv = self.cov_konst(u128::MAX - 1);
+                self.cov_call_op(op::XLEAF, "", &[hv, hx, dv], void);
             }
             _ => {
                 // A set expression: selects nothing here.
@@ -1404,6 +1440,13 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                     if !all.is_empty() && all.iter().all(|t| declared.contains(&t.id())) {
                         if let Some(g) = m.cover_cross_iff_expr() {
                             guards.push(self.cov_guard(cg, m, g));
+                        }
+                        if let Some(cb) = m.members().find(|c| c.kind() == YK::CoverCrossBody) {
+                            for b in cb.members().filter(|b| b.kind() == YK::CoverageBin) {
+                                if let Some(g) = b.coverage_bin_iff_expr() {
+                                    guards.push(self.cov_guard(cg, b, g));
+                                }
+                            }
                         }
                     }
                 }

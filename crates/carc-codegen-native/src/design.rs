@@ -53,6 +53,8 @@ pub(crate) struct Layout<'a> {
     pub vpi: bool,
     /// See `GenOptions::vpi_nonfatal`.
     pub vpi_nonfatal: bool,
+    /// See `GenOptions::vpi_flat_scope`.
+    pub vpi_flat_scope: bool,
     /// See `GenOptions::max_ops_per_fn`.
     pub max_ops: usize,
     /// See `GenOptions::trace`.
@@ -259,7 +261,7 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
     };
     if lay.vpi {
         let n = design.insts[design.tops[0]].name.as_str();
-        let scope = if testbench.is_some() && !n.starts_with("top.") {
+        let scope = if testbench.is_some() && !lay.vpi_flat_scope && !n.starts_with("top.") {
             format!("top.{n}")
         } else {
             n.to_string()

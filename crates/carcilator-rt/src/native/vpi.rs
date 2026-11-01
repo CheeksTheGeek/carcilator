@@ -99,6 +99,10 @@ pub struct VarInfo {
     pub four: bool,
     /// Declared with the `bit` keyword: `vpiBitVar` (everything else is `vpiReg`).
     pub bit_var: bool,
+    /// A `parameter`/`localparam`: a constant (`vpiParameter`).
+    pub param: bool,
+    /// `public_flat_rd`: `vpi_put_value` is an error.
+    pub readonly: bool,
     /// Direction.
     pub dir: Dir,
     /// Packed dimensions as `(left, right)`, outermost first (empty: a scalar bit).

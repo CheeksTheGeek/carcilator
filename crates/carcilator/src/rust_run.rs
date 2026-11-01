@@ -491,6 +491,7 @@ fn native_flow(
     // reachable only when marked public.
     gopts.vpi = opts.flag("vpi");
     gopts.vpi_nonfatal = parts.vpi_main;
+    gopts.vpi_flat_scope = parts.cpp_main.is_some();
     if opts.trace || opts.trace_enabled_vcd || opts.trace_enabled_fst || opts.trace_enabled_saif {
         gopts.trace = Some(carc_codegen_native::TraceOpts {
             depth: opts.int("trace-depth").max(0) as u32,
@@ -524,6 +525,11 @@ fn native_flow(
     let all_public = ["public", "public-flat", "public-flat-r", "public-flat-rw"]
         .iter()
         .any(|f| opts.flag(f));
+    // `--public-flat-r` alone is read-only; the others (and a `public_flat_rw` pragma) allow
+    // `vpi_put_value`.
+    let all_rw = ["public", "public-flat", "public-flat-rw"]
+        .iter()
+        .any(|f| opts.flag(f));
     // Source meta-comments and `.vlt` `public*` entries (`carc_front::public_spec`).
     let spec = if gopts.vpi && !all_public {
         carc_front::public_spec::collect(opts)
@@ -536,15 +542,14 @@ fn native_flow(
             let module = def.name.as_str().to_owned();
             for v in def.vars.iter_mut() {
                 let is_port = matches!(v.kind, carc_ir::VarKind::Port { .. });
-                if matches!(v.kind, carc_ir::VarKind::Param { .. }) {
-                    continue;
-                }
-                if all_public
-                    || spec
-                        .iter()
-                        .any(|e| e.matches(&module, v.name.as_str(), is_port))
-                {
+                let hit = |rw_only: bool| {
+                    spec.iter().any(|e| {
+                        (!rw_only || !e.rd) && e.matches(&module, v.name.as_str(), is_port)
+                    })
+                };
+                if all_public || hit(false) {
                     v.attrs.public = true;
+                    v.attrs.public_rd = !(all_rw || hit(true));
                 }
             }
         }

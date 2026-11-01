@@ -122,7 +122,7 @@ fn struct_var(
     );
     let _ = writeln!(
         s,
-        "    t.vars.push(VarInfo {{ scope: {sc}, name: {name:?}.to_string(), kind: VK::Struct, width: 0, signed: false, four: false, bit_var: false, dir: Dir::{dir}, packed: Vec::new(), unpacked: Vec::new(), get: vpi_get{i}, put: vpi_put{i}, force: None }});"
+        "    t.vars.push(VarInfo {{ scope: {sc}, name: {name:?}.to_string(), kind: VK::Struct, width: 0, signed: false, four: false, bit_var: false, param: false, readonly: false, dir: Dir::{dir}, packed: Vec::new(), unpacked: Vec::new(), get: vpi_get{i}, put: vpi_put{i}, force: None }});"
     );
     let mut n = 0usize;
     struct_leaves(d, slot, name, ty, &mut Vec::new(), s, fns, &mut n);
@@ -149,7 +149,7 @@ fn struct_leaves(
         if let Type::Struct { .. } = d.types.get(*fty) {
             let _ = writeln!(
                 s,
-                "    t.vars.push(VarInfo {{ scope: {sc}, name: {full:?}.to_string(), kind: VK::Struct, width: 0, signed: false, four: false, bit_var: false, dir: Dir::None, packed: Vec::new(), unpacked: Vec::new(), get: vpi_get_none, put: vpi_put_none, force: None }});"
+                "    t.vars.push(VarInfo {{ scope: {sc}, name: {full:?}.to_string(), kind: VK::Struct, width: 0, signed: false, four: false, bit_var: false, param: false, readonly: false, dir: Dir::None, packed: Vec::new(), unpacked: Vec::new(), get: vpi_get_none, put: vpi_put_none, force: None }});"
             );
             struct_leaves(d, slot, &full, *fty, path, s, fns, n);
         } else if let Some(sh) = shape(d, *fty).filter(|sh| sh.unpacked.is_empty() && !sh.real) {
@@ -167,7 +167,7 @@ fn struct_leaves(
             );
             let _ = writeln!(
                 s,
-                "    t.vars.push(VarInfo {{ scope: {sc}, name: {full:?}.to_string(), kind: VK::Bits, width: {}, signed: {}, four: {}, bit_var: false, dir: Dir::None, packed: {}, unpacked: Vec::new(), get: vpi_get{id}, put: vpi_put{id}, force: None }});",
+                "    t.vars.push(VarInfo {{ scope: {sc}, name: {full:?}.to_string(), kind: VK::Bits, width: {}, signed: {}, four: {}, bit_var: false, param: false, readonly: false, dir: Dir::None, packed: {}, unpacked: Vec::new(), get: vpi_get{id}, put: vpi_put{id}, force: None }});",
                 sh.width,
                 sh.signed,
                 sh.four,
@@ -300,11 +300,12 @@ fn table_code(d: &Design, main_rs: &str, top_scope: &str) -> String {
                 };
                 let _ = writeln!(
                     s,
-                    "    t.vars.push(VarInfo {{ scope: {sc}, name: {:?}.to_string(), kind: VK::Bits, width: {}, signed: {}, four: false, bit_var: {}, dir: Dir::{kind}, packed: {}, unpacked: Vec::new(), get: vpi_get{key}, put: vpi_put{key}, force: None }});",
+                    "    t.vars.push(VarInfo {{ scope: {sc}, name: {:?}.to_string(), kind: VK::Bits, width: {}, signed: {}, four: false, bit_var: {}, param: false, readonly: {}, dir: Dir::{kind}, packed: {}, unpacked: Vec::new(), get: vpi_get{key}, put: vpi_put{key}, force: None }});",
                     var.name.as_str(),
                     sh.width,
                     sh.signed,
                     var.attrs.bit_var,
+                    var.attrs.public_rd,
                     dims(&sh.packed)
                 );
                 continue;
@@ -369,14 +370,105 @@ fn table_code(d: &Design, main_rs: &str, top_scope: &str) -> String {
             };
             let _ = writeln!(
                 s,
-                "    t.vars.push(VarInfo {{ scope: {sc}, name: {:?}.to_string(), kind: VK::{kind}, width: {}, signed: {}, four: {}, bit_var: {}, dir: Dir::{dir}, packed: {}, unpacked: {}, get: vpi_get{key}, put: vpi_put{key}, force: {force} }});",
+                "    t.vars.push(VarInfo {{ scope: {sc}, name: {:?}.to_string(), kind: VK::{kind}, width: {}, signed: {}, four: {}, bit_var: {}, param: false, readonly: {}, dir: Dir::{dir}, packed: {}, unpacked: {}, get: vpi_get{key}, put: vpi_put{key}, force: {force} }});",
                 var.name.as_str(),
                 sh.width,
                 sh.signed,
                 sh.four,
                 var.attrs.bit_var,
+                var.attrs.public_rd,
                 dims(&sh.packed),
                 dims(&sh.unpacked)
+            );
+        }
+    }
+    // Parameters (`public`): constants, read through a getter that rebuilds the value.
+    for &(ii, sc) in &scope_of {
+        let def = &d.defs[d.insts[carc_ir::InstId::new(ii)].def];
+        for (vid, var) in def.vars.iter_enumerated() {
+            let VarKind::Param { value } = &var.kind else {
+                continue;
+            };
+            if !var.attrs.public {
+                continue;
+            }
+            let key = format!("p{ii}_{}", vid.index());
+            // Aggregate constants (unpacked arrays of constants) flatten to their leaves.
+            fn leaves<'c>(c: &'c carc_ir::Const, out: &mut Vec<&'c carc_ir::Const>) {
+                match c {
+                    carc_ir::Const::Aggregate(v) => v.iter().for_each(|e| leaves(e, out)),
+                    _ => out.push(c),
+                }
+            }
+            let mut lv = Vec::new();
+            leaves(value, &mut lv);
+            let leaf_expr = |c: &carc_ir::Const| -> Option<(String, &'static str, u32, bool)> {
+                Some(match c {
+                    carc_ir::Const::Bits(b) => (crate::ty::bits_expr(b), "Bits", b.width, b.signed),
+                    carc_ir::Const::Real(r) => (
+                        format!("BitVec::from_u64(64, {:#x}u64)", r.to_bits()),
+                        "Real",
+                        64,
+                        true,
+                    ),
+                    carc_ir::Const::Str(t) => {
+                        let mut planes = Vec::new();
+                        for chunk in t.as_bytes().rchunks(8) {
+                            let mut w = 0u64;
+                            for &b in chunk {
+                                w = (w << 8) | u64::from(b);
+                            }
+                            planes.push(format!("{w:#x}"));
+                        }
+                        (
+                            format!(
+                                "BitVec::from_planes({}, &[{}], &[])",
+                                t.len() * 8,
+                                planes.join(", ")
+                            ),
+                            "Str",
+                            (t.len() * 8) as u32,
+                            false,
+                        )
+                    }
+                    _ => return None,
+                })
+            };
+            let exprs: Vec<_> = lv.iter().map(|c| leaf_expr(c)).collect();
+            let Some(Some((_, kind, width, signed))) = exprs.first() else {
+                continue;
+            };
+            if exprs.iter().any(Option::is_none) {
+                continue;
+            }
+            let (kind, width, signed) = (*kind, *width, *signed);
+            let signed = signed || d.types.bits_info(var.ty).is_some_and(|i| i.signed);
+            let sh = shape(d, var.ty);
+            let (packed, unpacked) = sh.map(|sh| (sh.packed, sh.unpacked)).unwrap_or_default();
+            let get = if exprs.len() == 1 {
+                exprs[0].as_ref().map(|e| e.0.clone()).unwrap_or_default()
+            } else {
+                let mut m = String::from("match e {");
+                for (k, e) in exprs.iter().enumerate() {
+                    let _ = write!(
+                        m,
+                        " {k} => {},",
+                        e.as_ref().map(|e| e.0.as_str()).unwrap_or("")
+                    );
+                }
+                m.push_str(" _ => BitVec::zero(1) }");
+                m
+            };
+            let _ = writeln!(
+                fns,
+                "unsafe fn vpi_get{key}(_w: *const (), e: usize) -> BitVec {{ let _ = e; {get} }}\nunsafe fn vpi_put{key}(_w: *mut (), _k: *mut (), _e: usize, _v: &BitVec) {{}}"
+            );
+            let _ = writeln!(
+                s,
+                "    t.vars.push(VarInfo {{ scope: {sc}, name: {:?}.to_string(), kind: VK::{kind}, width: {width}, signed: {signed}, four: false, bit_var: false, param: true, readonly: true, dir: Dir::None, packed: {}, unpacked: {}, get: vpi_get{key}, put: vpi_put{key}, force: None }});",
+                var.name.as_str(),
+                dims(&packed),
+                dims(&unpacked)
             );
         }
     }

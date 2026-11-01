@@ -8,6 +8,7 @@
 
 use crate::core::*;
 use crate::ffi::*;
+use crate::names::{cb_name, method_name, obj_type_name, prop_name, val_name};
 use carcilator_rt::FileLine;
 use carcilator_rt::native::bitvec::BitVec;
 use carcilator_rt::native::vpi::{self, Dir, VarKind};
@@ -113,86 +114,15 @@ fn unimp(name: &str) {
     vpi_error(format!("Unsupported VPI function: {name}"));
 }
 
-fn obj_type_name(t: i32) -> &'static str {
-    match t {
-        vpiConstant => "vpiConstant",
-        vpiModule => "vpiModule",
-        vpiNet => "vpiNet",
-        vpiParameter => "vpiParameter",
-        vpiPartSelect => "vpiPartSelect",
-        vpiRealVar => "vpiRealVar",
-        vpiReg => "vpiReg",
-        vpiBitSelect => "vpiBitSelect",
-        vpiCallback => "vpiCallback",
-        vpiRange => "vpiRange",
-        vpiRegArray => "vpiRegArray",
-        vpiNetArray => "vpiNetArray",
-        vpiGenScope => "vpiGenScope",
-        vpiIterator => "vpiIterator",
-        vpiInterface => "vpiInterface",
-        vpiModport => "vpiModport",
-        vpiStringVar => "vpiStringVar",
-        vpiBitVar => "vpiBitVar",
-        vpiStructVar => "vpiStructVar",
-        _ => "*undefined*",
-    }
-}
-
-fn prop_name(p: i32) -> &'static str {
-    match p {
-        vpiType => "vpiType",
-        vpiName => "vpiName",
-        vpiFullName => "vpiFullName",
-        vpiSize => "vpiSize",
-        vpiDefName => "vpiDefName",
-        vpiTimeUnit => "vpiTimeUnit",
-        vpiTimePrecision => "vpiTimePrecision",
-        vpiDirection => "vpiDirection",
-        vpiConstType => "vpiConstType",
-        vpiStop => "vpiStop",
-        vpiFinish => "vpiFinish",
-        _ => "*undefined*",
-    }
-}
-
-fn format_name(f: i32) -> &'static str {
-    match f {
-        vpiBinStrVal => "vpiBinStrVal",
-        vpiOctStrVal => "vpiOctStrVal",
-        vpiDecStrVal => "vpiDecStrVal",
-        vpiHexStrVal => "vpiHexStrVal",
-        vpiScalarVal => "vpiScalarVal",
-        vpiIntVal => "vpiIntVal",
-        vpiRealVal => "vpiRealVal",
-        vpiStringVal => "vpiStringVal",
-        vpiVectorVal => "vpiVectorVal",
-        vpiSuppressVal => "vpiSuppressVal",
-        _ => "*undefined*",
-    }
-}
-
-fn cb_reason_name(r: i32) -> &'static str {
-    match r {
-        cbValueChange => "cbValueChange",
-        cbAtStartOfSimTime => "cbAtStartOfSimTime",
-        cbReadWriteSynch => "cbReadWriteSynch",
-        cbReadOnlySynch => "cbReadOnlySynch",
-        cbNextSimTime => "cbNextSimTime",
-        cbAfterDelay => "cbAfterDelay",
-        cbStartOfSimulation => "cbStartOfSimulation",
-        cbEndOfSimulation => "cbEndOfSimulation",
-        cbPLIError => "cbPLIError",
-        cbAtEndOfSimTime => "cbAtEndOfSimTime",
-        _ => "*undefined*",
-    }
-}
-
 /// `VerilatedVpioVar::type()` (`verilated_vpi.cpp:548-562`).
 fn var_type(vh: &VarH) -> i32 {
     let Some(t) = vpi::table() else {
         return vpiUndefined;
     };
     let v = &t.vars[vh.var];
+    if v.param {
+        return vpiParameter;
+    }
     if vh.n_idx < v.unpacked.len() {
         return vpiRegArray;
     }
@@ -207,6 +137,19 @@ fn var_type(vh: &VarH) -> i32 {
                 vpiReg
             }
         }
+    }
+}
+
+/// `VerilatedVpioParam::constType` (`verilated_vpi.cpp:305`); undefined for a non-parameter.
+fn param_const_type(v: &vpi::VarInfo) -> i32 {
+    if !v.param {
+        return vpiUndefined;
+    }
+    match v.kind {
+        VarKind::Bits => vpiDecConst,
+        VarKind::Str => vpiStringConst,
+        VarKind::Real => vpiRealConst,
+        VarKind::Struct => vpiUndefined,
     }
 }
 
@@ -514,7 +457,7 @@ pub extern "C" fn vpi_handle(ty: i32, object: vpiHandle) -> vpiHandle {
         _ => {
             vpi_warning(format!(
                 "vpi_handle: Unsupported type {}, nothing will be returned",
-                prop_name(ty)
+                method_name(ty)
             ));
             std::ptr::null_mut()
         }
@@ -572,7 +515,9 @@ pub extern "C" fn vpi_iterate(ty: i32, object: vpiHandle) -> vpiHandle {
         vpiReg => match kind {
             Some(Kind::Scope(s)) => {
                 let mut items: Vec<usize> = (0..t.vars.len())
-                    .filter(|&i| t.vars[i].scope == *s && !t.vars[i].name.contains('.'))
+                    .filter(|&i| {
+                        t.vars[i].scope == *s && !t.vars[i].name.contains('.') && !t.vars[i].param
+                    })
                     .collect();
                 items.sort_by(|&a, &b| t.vars[a].name.cmp(&t.vars[b].name));
                 new_handle(Kind::VarIter { items, pos: 0 })
@@ -634,11 +579,12 @@ pub extern "C" fn vpi_iterate(ty: i32, object: vpiHandle) -> vpiHandle {
             new_handle(Kind::ScopeIter { items, pos: 0 })
         }
         vpiParameter => {
-            if matches!(kind, Some(Kind::Scope(_))) {
-                new_handle(Kind::VarIter {
-                    items: Vec::new(),
-                    pos: 0,
-                })
+            if let Some(Kind::Scope(s)) = kind {
+                let mut items: Vec<usize> = (0..t.vars.len())
+                    .filter(|&i| t.vars[i].scope == *s && t.vars[i].param)
+                    .collect();
+                items.sort_by(|&a, &b| t.vars[a].name.cmp(&t.vars[b].name));
+                new_handle(Kind::VarIter { items, pos: 0 })
             } else {
                 std::ptr::null_mut()
             }
@@ -716,6 +662,9 @@ pub extern "C" fn vpi_get(property: i32, object: vpiHandle) -> i32 {
         vpiConstType => {
             return match &kind {
                 Some(Kind::Const(_)) => vpiDecConst,
+                Some(Kind::Var(v)) => {
+                    vpi::table().map_or(vpiUndefined, |t| param_const_type(&t.vars[v.var]))
+                }
                 _ => vpiUndefined,
             };
         }
@@ -783,6 +732,18 @@ pub extern "C" fn vpi_get_str(property: i32, object: vpiHandle) -> *mut c_char {
             Some(obj_type_name(ty).to_owned())
         }
         (vpiConstType, Kind::Const(_)) => Some("vpiDecConst".to_owned()),
+        (vpiConstType, Kind::Var(v)) => {
+            let c = t.map_or(vpiUndefined, |t| param_const_type(&t.vars[v.var]));
+            Some(
+                match c {
+                    vpiDecConst => "vpiDecConst",
+                    vpiRealConst => "vpiRealConst",
+                    vpiStringConst => "vpiStringConst",
+                    _ => "*undefined*",
+                }
+                .to_owned(),
+            )
+        }
         _ => {
             vpi_warning(format!(
                 "vpi_get_str: Unsupported type {}, nothing will be returned",
@@ -991,7 +952,7 @@ pub extern "C" fn vpi_get_value(object: vpiHandle, valuep: *mut SVpiValue) {
             if !format_ok(info, vp.format, false) {
                 vpi_error(format!(
                     "vpi_get_value: Unsupported format ({}) for '{}'",
-                    format_name(vp.format),
+                    val_name(vp.format),
                     var_fullname(v)
                 ));
                 return;
@@ -1006,7 +967,7 @@ pub extern "C" fn vpi_get_value(object: vpiHandle, valuep: *mut SVpiValue) {
             } else {
                 vpi_error(format!(
                     "vpi_get_value: Unsupported format ({}) for constant",
-                    format_name(vp.format)
+                    val_name(vp.format)
                 ));
             }
         }
@@ -1068,7 +1029,7 @@ fn put_bits(vh: &VarH, info: &vpi::VarInfo, vp: &SVpiValue) -> Option<BitVec> {
                                 },
                                 c,
                                 s,
-                                format_name(vp.format),
+                                val_name(vp.format),
                                 var_fullname(vh)
                             ));
                             0
@@ -1134,6 +1095,20 @@ pub extern "C" fn vpi_put_value(
                 return std::ptr::null_mut();
             };
             let info = &t.vars[v.var];
+            if info.param {
+                vpi_warning(format!(
+                    "vpi_put_value: Ignoring vpi_put_value to vpiParameter '{}'",
+                    var_fullname(v)
+                ));
+                return std::ptr::null_mut();
+            }
+            if info.readonly {
+                vpi_error(format!(
+                    "vpi_put_value was used on signal marked read-only, use public_flat_rw instead for '{}'",
+                    var_fullname(v)
+                ));
+                return std::ptr::null_mut();
+            }
             if flags & 0xff == vpiForceFlag || flags & 0xff == vpiReleaseFlag {
                 let release = flags & 0xff == vpiReleaseFlag;
                 let ok = if info.force.is_none() {
@@ -1165,7 +1140,7 @@ pub extern "C" fn vpi_put_value(
             if !format_ok(info, vp.format, true) {
                 vpi_error(format!(
                     "vpi_put_value: Unsupported format ({}) for '{}'",
-                    format_name(vp.format),
+                    val_name(vp.format),
                     var_fullname(v)
                 ));
                 return std::ptr::null_mut();
@@ -1314,7 +1289,7 @@ pub extern "C" fn vpi_register_cb(cb_data_p: *mut SCbData) -> vpiHandle {
         _ => {
             vpi_warning(format!(
                 "vpi_register_cb: Unsupported callback type '{}'",
-                cb_reason_name(reason)
+                cb_name(reason)
             ));
             std::ptr::null_mut()
         }

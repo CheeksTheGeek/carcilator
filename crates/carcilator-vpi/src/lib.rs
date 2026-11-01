@@ -25,6 +25,7 @@
 pub mod api;
 mod core;
 pub mod ffi;
+mod names;
 pub mod shim;
 
 /// Install the callback hooks (`VM_VPI`). Called by the generated `main` before the command

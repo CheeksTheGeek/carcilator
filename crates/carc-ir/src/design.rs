@@ -681,6 +681,8 @@ pub struct VarAttrs {
     /// Declared with the `bit` keyword (VPI reports `vpiBitVar`; every other integral type is
     /// `vpiReg`, as `VLVF_BITVAR` in `V3EmitCSyms.cpp:327`).
     pub bit_var: bool,
+    /// `public_flat_rd` (and `--public-flat-r`): VPI may read but not write it.
+    pub public_rd: bool,
 }
 
 /// A variable.

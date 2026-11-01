@@ -1507,6 +1507,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let from = crate::defs::time_exp(sc.base.unit, sc.base.magnitude);
                 *r *= 10f64.powi(i32::from(from) - i32::from(self.cx.info().time_exp));
             }
+            if let Some(v) = self.xrand_const(ty, &c, wild) {
+                return v;
+            }
             let (ty, c) = self.two_state_const(ty, c, wild);
             return self.b.konst(ty, c);
         }

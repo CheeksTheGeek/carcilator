@@ -1278,6 +1278,7 @@ pub(crate) fn elaborate(design: &sv_lang::Design, opts: ElabOptions) -> (Design,
     let mode = Mode {
         four_state: opts.four_state,
         x_ones: opts.x_assign_ones,
+        x_unique: opts.x_assign_unique,
         no_timing: opts.no_timing,
         no_assert: opts.no_assert,
         no_stop_fail: opts.no_stop_fail,

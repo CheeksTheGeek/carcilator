@@ -446,6 +446,21 @@ pub enum SysFn {
     Urandom,
     /// `$urandom_range(max, min)`.
     UrandomRange,
+    /// The reset value of a variable under `--x-initial unique` / `--x-assign unique`
+    /// (`VL_SCOPED_RAND_RESET_*`, `verilated.cpp:599-660`): no operands, the result type gives the
+    /// width. The generator is seeded with `randSeed ^ H(scope) ^ salt`, where `H` is
+    /// `VL_MURMUR64_HASH`. `scope` is the name of the Verilator scope that holds the variable,
+    /// relative to the model (`""` is the model itself, so `H("top")` for a model named `top`)
+    /// when `rooted`, else the whole text (a package name). `salt` is `H` of the variable's name
+    /// below that scope. `assign` is the `_ASSIGN_` form: random whatever `+verilator+rand+reset+`
+    /// says (the value of an `'x` under `--x-assign unique`); otherwise 0 / all ones / random for
+    /// 0 / 1 / 2.
+    RandReset {
+        scope: String,
+        rooted: bool,
+        salt: u64,
+        assign: bool,
+    },
     /// `$finish(level)` (non-terminating, as in Verilator).
     Finish {
         level: u8,

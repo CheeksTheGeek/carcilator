@@ -41,6 +41,8 @@ pub(crate) struct Sampling<'d> {
     pub cov_clocks: Vec<(sv_lang::Symbol<'d>, String, sv_lang::TimingControl<'d>)>,
     /// The helper variable holding the instance's covergroup owner token.
     pub cov_owner: Option<VarId>,
+    /// `__Vxrand___N` variables handed out so far (`--x-assign unique`).
+    pub xrands: u32,
 }
 
 impl<'d> Sampling<'d> {

@@ -217,6 +217,17 @@ impl<'d> Interp<'d> {
                 Value::Real(self.ctx.time as f64 / self.tfactor(fr.inst).max(1) as f64)
             }
             SysFn::Random | SysFn::Urandom => Value::u(out_w, u64::from(self.ctx.random_i())),
+            SysFn::RandReset {
+                scope,
+                rooted,
+                salt,
+                assign,
+            } => {
+                let root = self.opts.top_name.as_deref().unwrap_or("TOP");
+                let hash = carcilator_rt::rand::scope_hash(root, scope, *rooted);
+                let words = self.ctx.scoped_rand_bits(out_w, hash, *salt, *assign);
+                Value::Bits(BitVec::from_planes(out_w, &words, &[]))
+            }
             SysFn::UrandomRange => {
                 let hi = int_arg(0).unwrap_or(0) as u32;
                 let lo = int_arg(1).unwrap_or(0) as u32;

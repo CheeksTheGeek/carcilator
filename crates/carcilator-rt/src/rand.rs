@@ -372,6 +372,19 @@ fn mask_e(obits: u32) -> u32 {
     if rem == 0 { !0 } else { (1u32 << rem) - 1 }
 }
 
+/// The scope hash of `SysFn::RandReset` style resets: `VL_MURMUR64_HASH` of the
+/// model name `root` followed by `.scope` when `rooted` and `scope` is not empty, else of `scope`
+/// alone (a package).
+pub fn scope_hash(root: &str, scope: &str, rooted: bool) -> u64 {
+    if !rooted {
+        murmur64_hash(scope)
+    } else if scope.is_empty() {
+        murmur64_hash(root)
+    } else {
+        murmur64_hash(&format!("{root}.{scope}"))
+    }
+}
+
 /// `VL_MURMUR64_HASH` (`verilated.cpp:2234`): MurmurHash64A with seed 0. Used for
 /// `__VscopeHash` and the per-variable `--x-initial` salts (`VString::hashMurmur`).
 pub fn murmur64_hash(key: &str) -> u64 {

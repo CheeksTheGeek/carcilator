@@ -179,6 +179,28 @@ fn cov_param_value(pos: &Pos, p: Symbol<'_>) -> String {
     format!("{width}'{}h{u:x}", if signed { "s" } else { "" })
 }
 
+/// A generate block's own path component as a type name holds it (`gen[1]`, `\\a+b `), or
+/// `None` for an unnamed block.
+fn gen_block_comp(b: Symbol<'_>) -> Option<String> {
+    let mut u = b.parent();
+    while let Some(a) = u.filter(|a| a.kind() == YK::GenerateBlockArray) {
+        u = a.parent();
+    }
+    let up = u.map(|u| u.hierarchical_path())?;
+    let me = b.hierarchical_path();
+    let comp = me.strip_prefix(&format!("{up}."))?.to_string();
+    if comp.is_empty() {
+        return None;
+    }
+    Some(match comp.rfind('[') {
+        Some(i) if comp.ends_with(']') && !comp.starts_with('\\') => {
+            format!("{}{}", vpi_name(&comp[..i]), &comp[i..])
+        }
+        _ if comp.starts_with('\\') => comp,
+        _ => vpi_name(&comp),
+    })
+}
+
 /// A name as a hierarchical name holds it, escaped unless a simple identifier (`\a.b `).
 fn vpi_name(n: &str) -> String {
     let simple = n
@@ -284,6 +306,9 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                         .unwrap_or_default();
                     return format!("{}::{}", self.cov_class_name(s), vpi_name(&prop));
                 }
+                YK::CompilationUnit | YK::Package => {
+                    return format!("{}{}", self.cov_scope_prefix(cg), vpi_name(cg.name()));
+                }
                 YK::InstanceBody => {
                     let full = cg.hierarchical_path();
                     let base = s.hierarchical_path();
@@ -300,10 +325,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                             let mut parts = vec![vpi_name(cg.name())];
                             let mut q = cg.parent();
                             while let Some(b) = q.filter(|b| b.id() != s.id()) {
-                                if matches!(b.kind(), YK::GenerateBlock | YK::GenerateBlockArray)
-                                    && !b.name().is_empty()
+                                if b.kind() == YK::GenerateBlock
+                                    && let Some(c) = gen_block_comp(b)
                                 {
-                                    parts.push(vpi_name(b.name()));
+                                    parts.push(c);
                                 }
                                 q = b.parent();
                             }
@@ -352,10 +377,14 @@ impl<'d> Lower<'_, '_, 'd, '_> {
     /// Prefix of the names of the types declared in the scope above `sym`.
     fn cov_scope_prefix(&self, sym: Symbol<'d>) -> String {
         let mut p = sym.parent();
+        let mut blocks: Vec<String> = Vec::new();
+        let tail = |blocks: &[String]| -> String {
+            blocks.iter().rev().map(|b| format!("{b}.")).collect()
+        };
         while let Some(s) = p {
             match s.kind() {
-                YK::CompilationUnit => return "$unit::".into(),
-                YK::Package => return format!("{}::", vpi_name(s.name())),
+                YK::CompilationUnit => return format!("$unit::{}", tail(&blocks)),
+                YK::Package => return format!("{}::{}", vpi_name(s.name()), tail(&blocks)),
                 YK::ClassType => return format!("{}::", self.cov_class_name(s)),
                 YK::InstanceBody => {
                     let inst = s.instance_body_parent_instance();
@@ -363,7 +392,11 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                         .and_then(|i| i.instance_definition())
                         .map_or_else(|| s.name().to_string(), |d| d.name().to_string());
                     let params = inst.map(|i| self.cov_param_suffix(i)).unwrap_or_default();
-                    return format!("{}{params}.", vpi_name(&def));
+                    return format!("{}{params}.{}", vpi_name(&def), tail(&blocks));
+                }
+                YK::GenerateBlock => {
+                    blocks.extend(gen_block_comp(s));
+                    p = s.parent();
                 }
                 _ => p = s.parent(),
             }

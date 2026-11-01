@@ -154,7 +154,7 @@ rustc phases copy the generated `c/n_top` into a scratch workspace (the build de
 
 ## 7. Regression evidence
 
-* `cargo test --release -p carc-codegen-native`: all suites green (17 + 31 + ... tests; new: `huge_instance_storage_is_not_dropped`
+* `cargo test --release -p carc-codegen-native`: all suites green (new: `huge_instance_storage_is_not_dropped`
   (a lowered threshold gives `ManuallyDrop<WI1>`, the default keeps the glue, and the ManuallyDrop build prints what the
   interpreter prints), `triggers_on_wide_values_are_static` and `level_triggers_on_an_unpacked_array_are_static`
   (output equals the interpreter's and `last_static_units() > 0`), and the `tidy` unit tests (parenthesis stripping and
@@ -162,7 +162,8 @@ rustc phases copy the generated `c/n_top` into a scratch workspace (the build de
 * Full native regress (4 524 tests, `CARCILATOR_CODEGEN=native`, -j 4, the binary before the receiver fix): 2 422 pass
   against the baseline's 2 425; the three that went from pass to fail were exactly the receiver miss above. After the fix
   a 606-test filter that contains them, every 8th passing test and every wide/array/trigger/sens/nba/event/level/edge/gate
-  test: 606/606 pass natively (0 hybrid), and the same filter under the interpreter. The full run printed "using the
+  test: 606/606 pass natively (0 hybrid); the same filter under the interpreter (untouched by this lane) gives 588 pass and
+  18 fail, no pass -> fail against `docs/regress-status-v2.tsv`. The full run printed "using the
   hybrid" 7 times (`t_class_new_noparen`, `t_event_class_fire`, `t_opt_split`, `t_sys_file_basic_mcd`,
   `t_sys_random_concat`, `t_sys_readmem_dyn`, `t_union_unpacked`: classes, unions, `$strobe` in a function, `$readmem`
   to a dynamic target), none near this work.

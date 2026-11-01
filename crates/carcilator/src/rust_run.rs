@@ -264,41 +264,122 @@ fn port_testbench(opts: &Options, stem: &str, prefix: &str) -> String {
     )
 }
 
-/// `--protect-ids`: a copy of `d` whose instance names and non-top-port variable names are
-/// replaced by keyed hashes (`PS` and hex digits, as `VIdProtectImp::protectIf`), and the
-/// `<verilator_id_map>` text mapping each hash to its name. Departure: a 64-bit keyed FNV-1a
-/// stands in for Verilator's SHA-512 digest, so the hashes differ from Verilator's (the map file
-/// is how a plug-in learns them), and a collision is resolved by lengthening the name.
-fn protect_ids(d: &carc_ir::Design, key: &str) -> (carc_ir::Design, String) {
-    let mut map: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
-    let mut taken: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut protect = |old: &str| -> String {
-        if let Some(h) = map.get(old) {
-            return h.clone();
+/// The default `--protect-key` (`V3Options::protectKeyDefaulted`): `VL-KEY-` and the base64 of
+/// the SHA-512 of 64 random bytes, drawn once per run.
+fn default_protect_key() -> String {
+    use sha2::{Digest, Sha512};
+    let mut seed = [0u8; 64];
+    getrandom::fill(&mut seed).expect("random bytes for --protect-key");
+    format!("VL-KEY-{}", base64_enc(&Sha512::digest(seed)))
+}
+
+/// Standard base64 with `=` padding (`VString::base64Enc`).
+fn base64_enc(b: &[u8]) -> String {
+    const D: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for c in b.chunks(3) {
+        let n = (u32::from(c[0]) << 16)
+            | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*c.get(2).unwrap_or(&0));
+        for i in 0..4 {
+            if i <= c.len() {
+                out.push(D[((n >> (18 - 6 * i)) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
         }
-        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-        for b in key.bytes().chain(std::iter::once(0)).chain(old.bytes()) {
-            h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+    }
+    out
+}
+
+/// `VIdProtectImp::protectIf` (`V3File.cpp:1071-1090`): names to keyed identifiers. The digest is
+/// SHA-512 over the key then the name; the identifier is `PS` and the 24-character
+/// `VHashSha512::digestSymbol24` text, shortened to the first prefix (6, 9, 12, ... characters)
+/// not yet used by another name. Same algorithm and alphabet as Verilator, so equal key and name
+/// give Verilator's identifier.
+struct Protector {
+    key: String,
+    map: std::collections::BTreeMap<String, String>,
+    taken: std::collections::HashSet<String>,
+}
+
+impl Protector {
+    fn new(key: &str) -> Self {
+        let mut p = Protector {
+            key: key.to_string(),
+            map: Default::default(),
+            taken: Default::default(),
+        };
+        // `VIdProtectImp()`: names that are never protected.
+        for n in ["this", "TOP", "vlInst", "vlSelf", "vlSymsp"] {
+            p.map.insert(n.to_string(), n.to_string());
+            p.taken.insert(n.to_string());
         }
-        let full = format!("PS{h:016x}");
-        let mut out = full[..8].to_string();
-        let mut len = 8;
-        while !taken.insert(out.clone()) {
-            len += 1;
-            out = full[..len.min(full.len())].to_string();
-            if len >= full.len() {
-                out = format!("{full}{}", taken.len());
-                taken.insert(out.clone());
+        p
+    }
+
+    fn symbol24(&self, old: &str) -> String {
+        use sha2::{Digest, Sha512};
+        const DIGITS: &[u8; 64] =
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789AB";
+        let mut h = Sha512::new();
+        h.update(self.key.as_bytes());
+        h.update(old.as_bytes());
+        let bin = h.finalize();
+        let mut r = String::new();
+        let mut pos = 0;
+        while pos < 512 / 8 - 2 {
+            let (a, b, c) = (bin[pos], bin[pos + 1], bin[pos + 2]);
+            r.push(DIGITS[usize::from(a >> 2)] as char);
+            r.push(DIGITS[usize::from(((a & 3) << 4) | ((b & 0xf0) >> 4))] as char);
+            r.push(DIGITS[usize::from(((b & 0xf) << 2) | ((c & 0xc0) >> 6))] as char);
+            r.push(DIGITS[usize::from(c & 0x3f)] as char);
+            pos += 3;
+            if r.len() >= 24 {
                 break;
             }
         }
-        map.insert(old.to_string(), out.clone());
+        r
+    }
+
+    fn protect(&mut self, old: &str) -> String {
+        if old.is_empty() {
+            return String::new();
+        }
+        if let Some(h) = self.map.get(old) {
+            return h.clone();
+        }
+        let mut out = format!("PS{}", self.symbol24(old));
+        let mut len = 6;
+        while len + 3 < out.len() {
+            let t = &out[..len];
+            if self.taken.insert(t.to_string()) {
+                out = t.to_string();
+                break;
+            }
+            len += 3;
+        }
+        self.map.insert(old.to_string(), out.clone());
         out
+    }
+}
+
+/// `--protect-ids`: a copy of `d` whose instance names and non-top-port variable names are
+/// replaced by [`Protector`] identifiers, and the `<verilator_id_map>` text mapping each
+/// identifier to its name (`VIdProtectImp::writeMapFile`). An empty `key` takes a fresh random
+/// one. Departure: Verilator protects every identifier it emits; only the names VPI reaches
+/// (instances and variables) are protected here.
+fn protect_ids(d: &carc_ir::Design, key: &str) -> (carc_ir::Design, String) {
+    let key = if key.is_empty() {
+        default_protect_key()
+    } else {
+        key.to_string()
     };
+    let mut pr = Protector::new(&key);
     let mut pd = d.clone();
     let top_defs: Vec<_> = pd.tops.iter().map(|&t| pd.insts[t].def).collect();
     for inst in pd.insts.iter_mut() {
-        let n = protect(inst.name.as_str());
+        let n = pr.protect(inst.name.as_str());
         inst.name = carc_ir::Symbol::new(&n);
     }
     for (di, def) in pd.defs.iter_mut().enumerate() {
@@ -307,18 +388,48 @@ fn protect_ids(d: &carc_ir::Design, key: &str) -> (carc_ir::Design, String) {
             if is_top && matches!(v.kind, carc_ir::VarKind::Port { .. }) {
                 continue;
             }
-            let n = protect(v.name.as_str());
+            let n = pr.protect(v.name.as_str());
             v.name = carc_ir::Symbol::new(&n);
         }
     }
     let mut xml = String::from(
         "<?xml version=\"1.0\" ?>\n<!-- DESCRIPTION: Verilator output: XML representation of netlist -->\n<verilator_id_map>\n",
     );
-    for (old, new) in &map {
+    for (old, new) in &pr.map {
         xml.push_str(&format!("<map from=\"{new}\" to=\"{old}\"/>\n"));
     }
     xml.push_str("</verilator_id_map>\n");
     (pd, xml)
+}
+
+#[cfg(test)]
+mod protect_tests {
+    use super::*;
+
+    #[test]
+    fn same_key_same_id_other_key_other_id() {
+        let a = Protector::new("K1").protect("alias1");
+        assert_eq!(a, Protector::new("K1").protect("alias1"));
+        assert_ne!(a, Protector::new("K2").protect("alias1"));
+        assert!(a.starts_with("PS") && a.len() >= 6, "{a}");
+        // Unrelated names do not collide.
+        let mut p = Protector::new("K1");
+        assert_ne!(p.protect("x"), p.protect("y"));
+    }
+
+    #[test]
+    fn default_key_differs_between_calls() {
+        let (a, b) = (default_protect_key(), default_protect_key());
+        assert!(a.starts_with("VL-KEY-") && a.len() > 80, "{a}");
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn digest_symbol_matches_verilator_selftest() {
+        // V3String.cpp selfTest: SHA-512("") and ("a") with an empty key.
+        assert_eq!(Protector::new("").symbol24(""), "z4PhNX7vuL3xVChQ1m2AB9Yg");
+        assert_eq!(Protector::new("").symbol24("a"), "H0D8ktokFpR1CXnubPWC8tXX");
+    }
 }
 
 /// The native flow. `None` means "unsupported, use the hybrid"; `Some(status)` is final.

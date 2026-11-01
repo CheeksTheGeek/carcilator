@@ -164,6 +164,8 @@ struct Bin {
     deflt: bool,
     ranges: Vec<(i128, i128)>,
     pats: Vec<(u128, u128)>,
+    /// The patterns at their own width (value, mask, width, signed); they decide matching.
+    wpats: Vec<(u128, u128, u32, bool)>,
     /// Transition sequences (alternatives), each a list of items.
     seqs: Vec<Vec<TItem>>,
     /// Partial matches of each flattened sequence: the number of items matched so far.
@@ -234,6 +236,31 @@ struct Cp {
     deflts: Vec<usize>,
     /// `--coverage-max-bins`: the most bins a bin array may create.
     max_bins: u64,
+    /// A real coverpoint: samples and bounds are `f64` bits, compared as numbers (`realkey`).
+    real: bool,
+}
+
+/// Do the patterns exclude every value: all `2^k` values of the `k` bits some mask constrains?
+fn pats_cover_all(pats: &[(u128, u128)]) -> bool {
+    let mut masks: Vec<u128> = pats.iter().map(|p| p.1).collect();
+    masks.sort_unstable();
+    masks.dedup();
+    masks.into_iter().any(|m| {
+        let pc = m.count_ones();
+        if pc > 16 {
+            return false;
+        }
+        let mut seen: Vec<u128> = pats.iter().filter(|p| p.1 == m).map(|p| p.0 & m).collect();
+        seen.sort_unstable();
+        seen.dedup();
+        seen.len() == 1usize << pc
+    })
+}
+
+/// The order-preserving key of the bits of an `f64` (`-0.0` is `0.0`).
+fn realkey(bits: u64) -> i128 {
+    let b = if bits == 1 << 63 { 0 } else { bits };
+    i128::from(if b >> 63 == 1 { !b } else { b | 1 << 63 })
 }
 
 #[derive(Clone, Debug)]
@@ -403,6 +430,9 @@ fn num(text: &str, i: usize) -> u32 {
 
 impl Cp {
     fn k(&self, v: u128) -> i128 {
+        if self.real {
+            return realkey(v as u64);
+        }
         key(v, self.width, self.signed)
     }
 
@@ -415,9 +445,76 @@ impl Cp {
         } else {
             (1u128 << self.width) - 1
         };
+        if !bin.wpats.is_empty() {
+            return bin.wpats.iter().any(|p| self.pat_match(raw & mask, p));
+        }
         bin.pats
             .iter()
             .any(|&(val, m)| (raw & mask & m) == (val & m))
+    }
+
+    /// A `w`-bit sample against a pattern of its own width: the sample extends to the pattern by
+    /// the pattern's signing; a pattern narrower than the sample matches only values it holds
+    /// without loss.
+    fn pat_match(&self, raw: u128, &(val, m, pw, ps): &(u128, u128, u32, bool)) -> bool {
+        let w = self.width;
+        let ext = |v: u128, from: u32| -> u128 {
+            if ps && from < 128 && (v >> (from - 1)) & 1 == 1 {
+                v | (u128::MAX << from)
+            } else {
+                v
+            }
+        };
+        let wmask = if w >= 128 { u128::MAX } else { (1u128 << w) - 1 };
+        let pmask = if pw >= 128 { u128::MAX } else { (1u128 << pw) - 1 };
+        if pw >= w {
+            let e = if pw > w { ext(raw, w) & pmask } else { raw };
+            (e & m) == (val & m)
+        } else {
+            let t = raw & pmask;
+            ext(t, pw) & wmask == raw && (t & m) == (val & m)
+        }
+    }
+
+    /// The `w`-bit sample a pattern value stands for, if the value takes part (IEEE 1800-2023
+    /// 19.5.7).
+    fn pat_raw(&self, p: u128, pw: u32, ps: bool) -> Option<u128> {
+        let w = self.width;
+        let wmask = if w >= 128 { u128::MAX } else { (1u128 << w) - 1 };
+        let ext = |v: u128, from: u32, to: u32| -> u128 {
+            let r = if ps && from < 128 && (v >> (from - 1)) & 1 == 1 {
+                v | (u128::MAX << from)
+            } else {
+                v
+            };
+            if to >= 128 { r } else { r & ((1u128 << to) - 1) }
+        };
+        if pw >= w {
+            let raw = p & wmask;
+            (pw == w || ext(raw, w, pw) == p).then_some(raw)
+        } else {
+            Some(ext(p, pw, w))
+        }
+    }
+
+    /// Does the pattern match some value of the coverpoint's type? Patterns with many free
+    /// bits are taken to.
+    fn pat_nonempty(&self, &(val, m, pw, ps): &(u128, u128, u32, bool)) -> bool {
+        let full = if pw >= 128 { u128::MAX } else { (1u128 << pw) - 1 };
+        let free = full & !m;
+        if free.count_ones() > 20 {
+            return true;
+        }
+        let mut sub = free;
+        loop {
+            if self.pat_raw((val & m) | sub, pw, ps).is_some() {
+                return true;
+            }
+            if sub == 0 {
+                return false;
+            }
+            sub = (sub - 1) & free;
+        }
     }
 
     fn build_index(&mut self) {
@@ -470,6 +567,9 @@ impl Cp {
 
     /// The domain of the coverpoint as mathematical values.
     fn domain(&self) -> (i128, i128) {
+        if self.real {
+            return (0, i128::from(u64::MAX));
+        }
         let w = self.width.clamp(1, 128);
         if w >= 127 {
             return if self.signed {
@@ -500,6 +600,7 @@ impl Cp {
             deflt: d.flags & BIN_DEFAULT != 0,
             ranges,
             pats: d.pats.clone(),
+            wpats: d.wpats.clone(),
             seqs: d.seqs.clone(),
             state: Vec::new(),
             flat: Vec::new(),
@@ -578,18 +679,7 @@ impl Cp {
                     let free = full & !m;
                     let mut sub = free;
                     loop {
-                        let raw = (val & m) | sub;
-                        // The value as a number; only values of the coverpoint type count.
-                        let n: Option<i128> = if pw == self.width {
-                            Some(self.k(raw))
-                        } else {
-                            let v = if psigned && pw < 128 && (raw >> (pw - 1)) & 1 == 1 {
-                                (raw | !full) as i128
-                            } else {
-                                raw as i128
-                            };
-                            (v >= dlo && v <= dhi).then_some(v)
-                        };
+                        let n: Option<i128> = self.pat_raw((val & m) | sub, pw, psigned).map(|r| self.k(r));
                         if let Some(v) = n {
                             vals.push((v, v));
                         }
@@ -605,6 +695,7 @@ impl Cp {
                         for v in l..=h {
                             let mut b = mk(d, format!("{}[{}]", d.name, v), vec![(v, v)]);
                             b.pats.clear();
+                    b.wpats.clear();
                             out.push(b);
                         }
                     }
@@ -672,21 +763,20 @@ impl Cp {
             if let Some(st) = conv {
                 for b in &mut out[st..] {
                     b.pats.clear();
+                    b.wpats.clear();
                 }
             }
         }
         if let Some(d) = auto_decl.filter(|_| !user_normal) {
             let total = (dhi - dlo) as u128 + 1;
-            let amax = u128::from(
-                if d.count > 0 {
-                    d.count
-                } else {
-                    auto_max_default
-                }
-                .max(1),
-            );
+            let amax = u128::from(if d.count > 0 {
+                d.count
+            } else {
+                auto_max_default
+            });
+            // `option.auto_bin_max = 0` makes no bins.
             let n = total.min(amax);
-            let per = total / n;
+            let per = if n == 0 { 0 } else { total / n };
             for i in 0..n {
                 let lo = dlo + (i * per) as i128;
                 let hi = if i + 1 == n {
@@ -718,6 +808,56 @@ impl Inst {
             for b in &mut cp.bins {
                 if b.kind == Kind::Normal && !b.deflt && b.seqs.is_empty() && b.pats.is_empty() {
                     b.live = has_value_outside(&b.ranges, &excl);
+                }
+            }
+            // A wildcard bin none of whose patterns matches a value of the type holds no value.
+            let dead: Vec<usize> = cp
+                .bins
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| {
+                    b.kind == Kind::Normal
+                        && !b.deflt
+                        && b.seqs.is_empty()
+                        && b.ranges.is_empty()
+                        && !b.wpats.is_empty()
+                        && !b.wpats.iter().any(|w| cp.pat_nonempty(w))
+                })
+                .map(|(i, _)| i)
+                .collect();
+            for i in dead {
+                cp.bins[i].live = false;
+            }
+            // A wildcard bin whose every pattern lies inside an ignore or illegal pattern holds no
+            // value.
+            let excl_pats: Vec<(u128, u128)> = cp
+                .bins
+                .iter()
+                .filter(|b| b.kind != Kind::Normal && b.seqs.is_empty())
+                .flat_map(|b| b.pats.iter().copied())
+                .collect();
+            if pats_cover_all(&excl_pats) {
+                // Patterns that together exclude every value leave no automatic bin.
+                for b in &mut cp.bins {
+                    if b.kind == Kind::Normal && b.pats.is_empty() && b.wpats.is_empty() {
+                        b.live = false;
+                    }
+                }
+            }
+            if !excl_pats.is_empty() {
+                for b in &mut cp.bins {
+                    if b.kind == Kind::Normal
+                        && !b.deflt
+                        && b.seqs.is_empty()
+                        && b.ranges.is_empty()
+                        && !b.pats.is_empty()
+                    {
+                        b.live &= !b.pats.iter().all(|&(v, m)| {
+                            excl_pats
+                                .iter()
+                                .any(|&(iv, im)| im & !m == 0 && (v ^ iv) & im == 0)
+                        }) || b.wpats.iter().any(|w| w.2 != cp.width);
+                    }
                 }
             }
             cp.build_index();
@@ -831,7 +971,23 @@ impl Inst {
                     && (ranges.is_empty()
                         || b.ranges
                             .iter()
-                            .any(|&(l, h)| ranges.iter().any(|&(rl, rh)| l <= rh && rl <= h)))
+                            .any(|&(l, h)| ranges.iter().any(|&(rl, rh)| l <= rh && rl <= h))
+                        || ((!b.pats.is_empty() || !b.wpats.is_empty())
+                            && ranges.iter().any(|&(rl, rh)| {
+                                // A wildcard bin holds the values its patterns match.
+                                if rh - rl >= 1 << 16 {
+                                    return true;
+                                }
+                                (rl..=rh).any(|kv| {
+                                    let raw = (kv as u128)
+                                        & if cp.width >= 128 {
+                                            u128::MAX
+                                        } else {
+                                            (1u128 << cp.width) - 1
+                                        };
+                                    cp.matches(b, kv, raw)
+                                })
+                            })))
             }
             Sel::Not(a) => !self.sel_holds(a, dims, idx),
             Sel::And(a, b) => self.sel_holds(a, dims, idx) && self.sel_holds(b, dims, idx),
@@ -861,15 +1017,19 @@ impl Inst {
             let mut excluded = false;
             let mut matched = false;
             let mut msgs = Vec::new();
-            let mut cand = cp.candidates(kv);
-            cand.retain(|&bi| on(cp.bins[bi].guard));
-            // Ignore and illegal bins first.
+            let cand = cp.candidates(kv);
+            // Ignore and illegal bins first: their values are out of the other bins whether or
+            // not their `iff` guard holds, which only decides whether they count.
             for &bi in &cand {
                 let b = &cp.bins[bi];
                 if b.kind != Kind::Normal && b.seqs.is_empty() && cp.matches(b, kv, v) {
                     excluded = true;
                 }
             }
+            let cand: Vec<usize> = cand
+                .into_iter()
+                .filter(|&bi| on(cp.bins[bi].guard))
+                .collect();
             for &bi in &cand {
                 let (kind, is_trans) = {
                     let b = &cp.bins[bi];
@@ -1218,7 +1378,8 @@ impl CovDb {
                     line: num(text, 2),
                     col: num(text, 3),
                     width: arg(1) as u32,
-                    signed: arg(2) != 0,
+                    signed: arg(2) == 1,
+                    real: arg(2) == 2,
                     ..Cp::default()
                 });
                 Ret::Int(inst.cps.len() as u64 - 1)
@@ -1285,7 +1446,11 @@ impl CovDb {
                     let signed = cp.signed;
                     let (lo, hi) = (arg(2), arg(3));
                     // Bounds are mathematical integers (two's complement in 128 bits).
-                    let (klo, khi) = (lo as i128, hi as i128);
+                    let (klo, khi) = if cp.real {
+                        (realkey(lo as u64), realkey(hi as u64))
+                    } else {
+                        (lo as i128, hi as i128)
+                    };
                     let _ = signed;
                     if let Some(d) = cp.decls.last_mut() {
                         match opc {

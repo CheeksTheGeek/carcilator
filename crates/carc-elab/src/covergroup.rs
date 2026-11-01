@@ -300,6 +300,25 @@ fn vpi_name(n: &str) -> String {
     }
 }
 
+/// Width stand-in of a real coverpoint (`cov_cp_type`): its samples and bounds are the bits of
+/// an `f64`, which the runtime orders as numbers.
+const REAL_W: u32 = 0;
+
+/// The constant real value `e` stands for before the implicit conversion to the coverpoint type
+/// turned it into an integer, if it is real.
+fn cov_real_const(mut e: Expression<'_>) -> Option<f64> {
+    loop {
+        if e.expr_type()?.canonical().is_floating() {
+            let cv = e.constant_value()?;
+            return cv.as_f64().or_else(|| cv.as_i64().map(|i| i as f64));
+        }
+        if e.kind() != EK::Conversion {
+            return None;
+        }
+        e = e.operands().first().copied()?;
+    }
+}
+
 /// `e` without the implicit conversions to the coverpoint type around it.
 fn cov_unconverted(mut e: Expression<'_>) -> Expression<'_> {
     // `'1` takes its width and signing from the context: keep the conversion.
@@ -347,6 +366,11 @@ impl<'d> Lower<'_, '_, 'd, '_> {
     /// An expression as a 128-bit argument (zero- or sign-extended by its own signedness).
     fn cov_arg_expr(&mut self, e: Expression<'d>) -> ValueId {
         let v = self.expr(e);
+        if e.expr_type().is_some_and(|t| t.canonical().is_floating()) {
+            let u64t = self.b.types().bits(64, false, false);
+            let bits = self.b.emit(u64t, Op::RealToBits(v));
+            return self.cov_u128_of(bits);
+        }
         let ty = self.cov_u128();
         self.fit(v, ty)
     }
@@ -380,6 +404,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
     /// Width and signedness of a coverpoint expression.
     fn cov_cp_type(&self, cp: Symbol<'d>) -> (u32, bool) {
         match cp.coverpoint_coverage_expr().and_then(|e| e.expr_type()) {
+            Some(t) if t.canonical().is_floating() => (REAL_W, false),
             Some(t) => (t.bit_width() as u32, t.is_signed()),
             None => (1, false),
         }
@@ -794,8 +819,8 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         };
         let void = self.b.types().void();
         let cpi = self.cov_konst(idx);
-        let wv = self.cov_konst(u128::from(w));
-        let sv = self.cov_konst(u128::from(signed));
+        let wv = self.cov_konst(u128::from(if w == REAL_W { 64 } else { w }));
+        let sv = self.cov_konst(if w == REAL_W { 2 } else { u128::from(signed) });
         self.cov_call_op(
             op::CP,
             &format!("{name}{SEP}{file}{SEP}{line}{SEP}{col}"),
@@ -924,7 +949,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         );
         let wild = flags & cov::BIN_WILDCARD != 0;
         for v in b.coverage_bin_values() {
-            self.cov_bin_value(hv, cpi, v, w, signed, wild, is_array);
+            self.cov_bin_value(hv, cpi, v, w, signed, wild);
         }
         for set in b.coverage_bin_trans_sets() {
             self.cov_call_op(op::TSEQ, "", &[hv, cpi], void);
@@ -948,7 +973,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 let tv = self.cov_konst(to);
                 self.cov_call_op(op::TITEM, "", &[hv, cpi, rkv, fv, tv], void);
                 for it in r.items() {
-                    self.cov_bin_value(hv, cpi, it, w, signed, false, false);
+                    self.cov_bin_value(hv, cpi, it, w, signed, false);
                 }
             }
         }
@@ -963,10 +988,13 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         w: u32,
         signed: bool,
         wild: bool,
-        array: bool,
     ) {
         let void = self.b.types().void();
         if v.expr_type().is_none_or(|t| t.is_error()) {
+            return;
+        }
+        if w == REAL_W || self.cov_has_real_bound(v) {
+            self.cov_real_bin_value(hv, cpi, v, w == REAL_W);
             return;
         }
         if v.kind() == EK::ValueRange {
@@ -989,7 +1017,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             let a = self.cov_konst(val & mask);
             let m = self.cov_konst(mask);
             self.cov_call_op(op::WILD, "", &[hv, cpi, a, m], void);
-            if array {
+            {
                 let pw = pw.min(128);
                 let pmask = if pw >= 128 { u128::MAX } else { (1u128 << pw) - 1 } & !unk;
                 let signed_pat = cov_unconverted(v).expr_type().is_some_and(|t| t.is_signed());
@@ -1003,8 +1031,61 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         if const_planes(cov_unconverted(v)).is_some_and(|(_, unk, _)| unk != 0) {
             return;
         }
+        // An unsigned value that fills the coverpoint's width but not its positive range
+        // reads as the signed value of those bits.
+        if signed
+            && w < 128
+            && let Some((val, 0, _)) = const_planes(cov_unconverted(v))
+            && !cov_unconverted(v).expr_type().is_some_and(|t| t.is_signed())
+            && val >= 1u128 << (w - 1)
+            && val < 1u128 << w
+        {
+            let neg = (val as i128) - (1i128 << w);
+            let x = self.cov_konst(neg as u128);
+            self.cov_call_op(op::RANGE, "", &[hv, cpi, x, x], void);
+            return;
+        }
         let x = self.cov_math_expr(v);
         self.cov_call_op(op::RANGE, "", &[hv, cpi, x, x], void);
+    }
+
+    fn cov_has_real_bound(&self, v: Expression<'d>) -> bool {
+        if v.kind() == EK::ValueRange {
+            v.operands().iter().any(|o| cov_real_const(*o).is_some())
+        } else {
+            cov_real_const(v).is_some()
+        }
+    }
+
+    /// A bin value that is real: the value or range itself for a real coverpoint, the integers
+    /// it contains for an integral one (IEEE 1800-2023 19.5.7).
+    fn cov_real_bin_value(&mut self, hv: ValueId, cpi: ValueId, v: Expression<'d>, real_cp: bool) {
+        let void = self.b.types().void();
+        let (lo, hi) = if v.kind() == EK::ValueRange {
+            let ops = v.operands();
+            let [l, r] = ops[..] else { return };
+            (cov_real_const(l), cov_real_const(r))
+        } else {
+            (cov_real_const(v), cov_real_const(v))
+        };
+        let (Some(lo), Some(hi)) = (lo, hi) else {
+            self.unsup(v.source_range(), "covergroup bound of this form");
+            return;
+        };
+        if real_cp {
+            let a = self.cov_konst(u128::from(lo.to_bits()));
+            let b = self.cov_konst(u128::from(hi.to_bits()));
+            self.cov_call_op(op::RANGE, "", &[hv, cpi, a, b], void);
+            return;
+        }
+        let single = v.kind() != EK::ValueRange;
+        let (ilo, ihi) = (lo.ceil(), hi.floor());
+        if (single && lo.fract() != 0.0) || ilo > ihi || !ilo.is_finite() || !ihi.is_finite() {
+            return;
+        }
+        let a = self.cov_konst(ilo as i128 as u128);
+        let b = self.cov_konst(ihi as i128 as u128);
+        self.cov_call_op(op::RANGE, "", &[hv, cpi, a, b], void);
     }
 
     fn cov_decl_cross(

@@ -557,3 +557,26 @@ output until it suspends.
   extends class ...`), not slang's. Aggregate/real/null parameter values of classes are only
   partly spelled as Verilator does (`t_typename_class`).
 * **Wildcard patterns** keep their own width and signing (extension by the pattern's signing).
+
+## Random reset and same-tick order (lane v6-xorder)
+
+* **`--x-assign unique`** (the regression driver always passes it) turns every literal with X bits
+  of a module into a variable `__Vxrand___N` (counted per module in lowering order, not exactly
+  Verilator's visiting order) that starts at `rng(seed ^ H(scope) ^ H(name))`, `H` =
+  `VL_MURMUR64_HASH`. Class code and `wild` operands (case items, `===`, `inside` items) keep the
+  plain replacement, as `V3Unknown` does. Package code keeps the plain replacement too (its value
+  is 0, not random).
+* **`--x-initial unique`** randomises ordinary variables only when it is given on the command
+  line. Verilator's default is `unique`, but doing so for every design would give every static
+  variable a reset body and keep the static partition from taking it; with the option explicit
+  (all `t_x_rand_*` tests) every two-state static variable that has no initialiser starts at 0,
+  all ones or a random value as `+verilator+rand+reset+N` says. Not randomised: ports, nets,
+  enums, unpacked arrays and structs, four-state variables, `__V*` helpers.
+* **Scopes**: Verilator flattens every module into its parent unless it is marked
+  `/*verilator no_inline_module*/` (or is large, public, ...). Only the pragma is honoured, so
+  the scope of a variable (`H(scope)`) can differ from Verilator's for a big module that Verilator
+  refuses to inline.
+* **`initial` order across instances**: a parent's own `initial` blocks, then its inlined children
+  in reverse cell order (each expanded the same way), then the `no_inline` instances in cell order
+  (`Design::vl_order`, found by running the reference). Triggered `always` blocks follow the same
+  order in Verilator but still use the interpreter's older "last defined first" rule here.

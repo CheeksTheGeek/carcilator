@@ -59,8 +59,17 @@ int vpi_mcd_printf(unsigned mcd, char *fmt, ...) {
 /* `vpi_control(operation, ...)`: Verilator reads no extra arguments. */
 int vpi_control(int operation, ...) { return carc_vpi_control_impl(operation); }
 
+extern void carc_vpi_unimp(const char *name);
+
+/* `vpi_handle_multi` is variadic in `vpi_user.h`; Verilator reports it unsupported. */
+void *vpi_handle_multi(int type, void *ref1, void *ref2, ...) {
+    (void)type; (void)ref1; (void)ref2;
+    carc_vpi_unimp("vpi_handle_multi");
+    return (void *)0;
+}
+
 /* Referenced from Rust so the linker keeps this object and its exports. */
 int carc_vpi_shim_anchor(void) {
     return (int)(sizeof(&vpi_printf) + sizeof(&vpi_vprintf) + sizeof(&vpi_mcd_printf) +
-                 sizeof(&vpi_mcd_vprintf) + sizeof(&vpi_control));
+                 sizeof(&vpi_mcd_vprintf) + sizeof(&vpi_control) + sizeof(&vpi_handle_multi));
 }

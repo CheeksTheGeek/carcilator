@@ -14,6 +14,8 @@
 #include <memory>
 #include <string>
 
+using namespace std::literals;
+
 #ifndef VL_STRINGIFY
 #define VL_STRINGIFY(x) VL_STRINGIFY2(x)
 #define VL_STRINGIFY2(x) #x
@@ -72,6 +74,8 @@ inline int carc_printf(const char* fmt, ...) {
 #define VL_PRINTF carc_printf
 #define VL_PRINTF_MT carc_printf
 #define VL_SNPRINTF snprintf
+
+inline uint64_t vl_time_stamp64() { return carc_shim_time(); }
 
 inline void vl_fatal(const char* filename, int linenum, const char* hier, const char* msg) {
     (void)hier;

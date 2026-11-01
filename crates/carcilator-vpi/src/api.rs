@@ -89,6 +89,15 @@ pub fn force_link() -> usize {
         carc_vpi_print as *const () as usize,
         carc_vpi_mcd_print as *const () as usize,
         carc_vpi_control_impl as *const () as usize,
+        carc_vpi_unimp as *const () as usize,
+        vpi_get_delays as *const () as usize,
+        vpi_put_delays as *const () as usize,
+        vpi_mcd_name as *const () as usize,
+        vpi_compare_objects as *const () as usize,
+        vpi_get_data as *const () as usize,
+        vpi_put_data as *const () as usize,
+        vpi_get_userdata as *const () as usize,
+        vpi_put_userdata as *const () as usize,
     ];
     // SAFETY: a plain C function with no arguments.
     fns.iter().sum::<usize>()
@@ -1341,6 +1350,59 @@ pub extern "C" fn vpi_register_systf(_d: *mut c_void) -> vpiHandle {
 #[unsafe(no_mangle)]
 pub extern "C" fn vpi_get_systf_info(_object: vpiHandle, _d: *mut c_void) {
     unimp("vpi_get_systf_info");
+}
+
+/// `VL_VPI_UNIMP_` for the C shim's variadic stubs.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_vpi_unimp(name: *const c_char) {
+    // SAFETY: a NUL-terminated name from `shim.c`.
+    unimp(&unsafe { cstr(name) });
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vpi_get_delays(_object: vpiHandle, _delay: *mut c_void) {
+    unimp("vpi_get_delays");
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vpi_put_delays(_object: vpiHandle, _delay: *mut c_void) {
+    unimp("vpi_put_delays");
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vpi_mcd_name(_mcd: u32) -> *mut c_char {
+    unimp("vpi_mcd_name");
+    std::ptr::null_mut()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vpi_compare_objects(_a: vpiHandle, _b: vpiHandle) -> i32 {
+    unimp("vpi_compare_objects");
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vpi_get_data(_id: i32, _loc: *mut c_char, _n: i32) -> i32 {
+    unimp("vpi_get_data");
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vpi_put_data(_id: i32, _loc: *mut c_char, _n: i32) -> i32 {
+    unimp("vpi_put_data");
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vpi_get_userdata(_object: vpiHandle) -> *mut c_void {
+    unimp("vpi_get_userdata");
+    std::ptr::null_mut()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vpi_put_userdata(_object: vpiHandle, _data: *mut c_void) -> i32 {
+    unimp("vpi_put_userdata");
+    0
 }
 
 // ----- release, errors, info -----

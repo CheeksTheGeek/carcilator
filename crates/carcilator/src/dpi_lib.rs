@@ -431,8 +431,10 @@ fn compile_libs(
 /// (`AstNode::encodeName`).
 fn cxx_ident(n: &str) -> String {
     let mut s = String::new();
-    for c in n.chars() {
-        if c.is_ascii_alphanumeric() || c == '_' {
+    for (i, c) in n.chars().enumerate() {
+        if i == 0 && c.is_ascii_digit() {
+            s.push_str(&format!("__0{:02x}", c as u32));
+        } else if c.is_ascii_alphanumeric() || c == '_' {
             s.push(c);
         } else {
             s.push_str(&format!("__0{:02x}", c as u32));
@@ -496,7 +498,9 @@ pub(crate) fn inline_c_glue(d: &Design) -> String {
             params.join(", ")
         };
         let t = body.trim_start();
-        if ic.ret_bits == 0 {
+        // Text ending in `;` is a statement (`CStmt`), whatever type the operand carried.
+        let stmt = ic.ret_bits == 0 || body.trim_end().ends_with(';');
+        if stmt {
             if let Some((name, args)) = t.split_once('(')
                 && !name.contains("::")
                 && !name.trim().is_empty()
@@ -526,9 +530,11 @@ pub(crate) fn inline_c_glue(d: &Design) -> String {
             // C++ functions); only the thin wrapper is `extern "C"`.
             let call: Vec<String> = (0..ic.nargs).map(|i| format!("a{i}")).collect();
             s.push_str(&format!(
-                "static void {0}_body({params}) {{ {body} }}\nextern \"C\" void {0}({params}) {{ {0}_body({1}); }}\n",
+                "static void {0}_body({params}) {{ {body} }}\nextern \"C\" {2} {0}({params}) {{ {0}_body({1}); {3}}}\n",
                 ic.name,
-                call.join(", ")
+                call.join(", "),
+                if ic.ret_bits == 0 { "void" } else { "int" },
+                if ic.ret_bits == 0 { "" } else { "return 0; " }
             ));
         } else {
             let ty = if ic.ret_bits <= 32 {

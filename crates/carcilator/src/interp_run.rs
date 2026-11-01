@@ -29,6 +29,7 @@ pub(crate) fn elaborate(
         no_assert: opts.flag_set("assert") == Some(false),
         no_stop_fail: opts.flag_set("stop-fail") == Some(false),
         coverage: opts.flag("coverage"),
+        coverage_user: opts.flag("coverage-user"),
         // The regression driver's main names the model (`top`): `%m` starts with it.
         model_prefix: match crate::dpi_lib::classify(opts) {
             Ok(crate::dpi_lib::Parts {

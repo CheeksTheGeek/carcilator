@@ -539,9 +539,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     fn immediate_assert(&mut self, s: Statement<'d>) {
         let sp = s.source_range();
         let kind = s.immediate_assertion_kind();
-        if kind == Some(sv_lang::AssertionKind::CoverProperty)
-            || kind == Some(sv_lang::AssertionKind::CoverSequence)
-        {
+        let is_cover = kind == Some(sv_lang::AssertionKind::CoverProperty)
+            || kind == Some(sv_lang::AssertionKind::CoverSequence);
+        if is_cover && !self.cx.mode.coverage_user {
             return;
         }
         let Some(cond) = s
@@ -591,7 +591,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
             me.b.jump(join);
             me.b.switch_to(fb);
-            if fail.is_some() || pass.is_none() {
+            if !is_cover && (fail.is_some() || pass.is_none()) {
                 let g = me.assert_ctl_get(AssertQuery::FailOn, ty, dir);
                 me.when(g, |me| match fail {
                     Some(f) => me.stmt(f),

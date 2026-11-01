@@ -384,7 +384,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let matched = matched_ok;
         if is_cover {
             // Cover directives run the pass statement per match; failures are not reported.
-            if let Some(p) = pass {
+            if let Some(p) = pass.filter(|_| self.cx.mode.coverage_user) {
                 self.pass_each(matched_vec, matched, pass_on, p);
             }
             self.b.jump(done);

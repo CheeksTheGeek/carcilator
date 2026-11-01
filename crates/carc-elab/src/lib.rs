@@ -77,6 +77,9 @@ pub struct ElabOptions {
     pub model_prefix: &'static str,
     /// `--coverage`: covergroups register in the coverage database and the run writes it.
     pub coverage: bool,
+    /// `--coverage-user` (also implied by `--coverage`): the pass action of `cover` directives
+    /// runs. Without it Verilator removes the whole `cover` (V3Assert.cpp:777-779).
+    pub coverage_user: bool,
 }
 
 impl Default for ElabOptions {
@@ -90,6 +93,7 @@ impl Default for ElabOptions {
             no_stop_fail: false,
             model_prefix: "",
             coverage: false,
+            coverage_user: false,
         }
     }
 }

@@ -141,10 +141,8 @@ impl Design {
             rank[i.index()] = r as u32;
         }
         // an instance no top reaches keeps instance order after the rest
-        let mut next = order.len() as u32;
-        for r in rank.iter_mut().filter(|r| **r == u32::MAX) {
+        for (next, r) in (order.len() as u32..).zip(rank.iter_mut().filter(|r| **r == u32::MAX)) {
             *r = next;
-            next += 1;
         }
         self.vl_rank = rank;
     }

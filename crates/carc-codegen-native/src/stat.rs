@@ -730,7 +730,13 @@ fn plan_with(
                 completion: String::new(),
             };
             let fa = Fast::new(d, top_def, &kids, &dd.bodies[p.body], "w.sd");
-            if fa.proc_function(cfg).is_err() {
+            let r = fa.proc_function(cfg);
+            if let Err(e) = &r
+                && std::env::var_os("CARC_FAST_LOG").is_some()
+            {
+                eprintln!("FAST-ARRAY-PROC p{}: {e}", pid.index());
+            }
+            if r.is_err() {
                 for v in proc_refs.iter().chain(w.iter()) {
                     if nat_array(d, top_def, carc_ir::VarId::new(*v)).is_some()
                         && crate::fast::exclude_native(top_def.index(), *v)
@@ -1021,7 +1027,13 @@ fn plan_with(
             for u in &g.units {
                 if let Some((rd, _)) = fn_io.get(&(top_def.index(), u.unit.index())) {
                     for (pre, v, o) in rd {
-                        if pre == "s" && *o == top_def && dyn_writes.contains(v) {
+                        // arrays are not compared: a unit reading one that event-driven code
+                        // writes is never skipped (see `clk_bit`)
+                        if pre == "s"
+                            && *o == top_def
+                            && (dyn_writes.contains(v) || !top_written.contains(v))
+                            && nat_array(d, top_def, carc_ir::VarId::new(*v)).is_none()
+                        {
                             comb_in.insert(*v);
                         }
                     }
@@ -1457,8 +1469,12 @@ fn plan_with(
                     pre != "s"
                         || dyn_writes.contains(v)
                         || writers.get(v).is_none_or(|w| w.len() > 1)
-                }) || rd.iter().any(|(pre, _, o)| pre != "s" || *o != top_def)
-                {
+                }) || rd.iter().any(|(pre, v, o)| {
+                    pre != "s"
+                        || *o != top_def
+                        || (dyn_writes.contains(v)
+                            && nat_array(d, top_def, carc_ir::VarId::new(*v)).is_some())
+                }) {
                     continue;
                 }
                 let idx = clk_bit.len();

@@ -110,6 +110,20 @@ impl Fast<'_> {
 
     pub(super) fn emit_wide(&mut self, vid: ValueId, vd: &ValueDef) -> Res<()> {
         if self.proc.is_some() {
+            // a long string constant (file name of `$readmem`) is used by name
+            if let Op::Const(Const::Bits(b)) = &vd.op
+                && is_wide_const(self.d, vd)
+            {
+                let n = b.width as usize / 8;
+                let bytes: Vec<u8> = (0..n)
+                    .rev()
+                    .map(|i| (b.value.get(i / 8).copied().unwrap_or(0) >> (8 * (i % 8))) as u8)
+                    .skip_while(|c| *c == 0)
+                    .collect();
+                self.strs
+                    .insert(vid, String::from_utf8_lossy(&bytes).into_owned());
+                return Ok(());
+            }
             return unsup("wide value in a dynamic process");
         }
         match &vd.op {

@@ -426,6 +426,10 @@ pub fn main_interp(
     // The regression driver's generated `<prefix>__main.cpp` is emulated; any other C++ harness
     // drives the model through the generated C++ class and cannot run here.
     if opts.exe && !opts.binary && !opts.main && driver.is_none() && tb.is_none() {
+        // FSM coverage warnings (fatal ones end the run) come first, as in Verilator's pipeline.
+        if opts.flag("coverage-fsm") {
+            let _ = elaborate(design, diag, opts);
+        }
         eprintln!(
             "%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)\n%Error: Exiting due to 1 error(s)"
         );

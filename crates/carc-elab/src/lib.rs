@@ -201,9 +201,11 @@ pub fn elaborate(design: &sv_lang::Design, diag: &mut Diag) -> Design {
 pub fn elaborate_with(design: &sv_lang::Design, diag: &mut Diag, opts: ElabOptions) -> Design {
     let lint_only = opts.lint_only;
     let (d, msgs) = defs::elaborate(design, opts);
+    let mut located = false;
     for m in msgs {
         if let Some(i) = &m.diag {
             emit_located(diag, &m, i);
+            located = true;
             continue;
         }
         if lint_only {
@@ -215,6 +217,10 @@ pub fn elaborate_with(design: &sv_lang::Design, diag: &mut Diag, opts: ElabOptio
             diag.files.intern(&m.file, m.line, m.col, m.line, m.col)
         };
         diag.emit(Severity::Error, Some(Code::Unsupported), fl, &m.text);
+    }
+    if located {
+        // Verilator.cpp: `V3Error::abortIfWarnings()` after the pass that warned.
+        diag.abort_if_warnings();
     }
     // `CARC_DUMP_CIR=<file>`: the design as printed CIR (to find the body a verification error
     // names, or to read how a construct was lowered).

@@ -495,11 +495,38 @@ are a ring of `N` bits and one loop node, so `##1024` and `a[*1025]` cost O(1) v
   variable-length operands with internal structure (IEEE 1800-2023 16.12.9, 16.9.6). The
   regress tests that expect Verilator's UNSUPPORTED text (`t_prop_followed_by_bad`,
   `t_sequence_intersect_range_unsup`) therefore fail.
-* Not done: local variables in sequences/properties, `.triggered`/`.matched`,
-  `$global_clock`/`*_gclk`, `s_eventually` end-of-simulation failures (Verilator runs a process per
-  attempt and reports from `final`), the order of an assertion's tick against other processes of
-  the same time step (`t_property_if_else`, `t_property_nfa_stop_error_limit*`), property-level `and`/`or`
-  between attempts of different ages (merged), `expect`, multi-clocked properties. Tests that encode
+* **Local variables** (lane v4-sva3): a match item `(s, x = e)` or a declaration initializer binds `x`
+  at one fixed age of the attempt; a read `K` ticks later is the right-hand side as sampled `K` ticks
+  ago, a chain of state variables in the assertion (Verilator substitutes `$past(rhs, K)`,
+  V3AssertNfa `substituteMatchItemRef`). The right-hand side is evaluated once per tick, so
+  `x = $urandom()` is read consistently. A read at an age that differs between threads (behind a range
+  delay, repetition range or composite operator) is reported as unsupported, as Verilator does.
+  Declaration initializers follow the LRM (set at the start of every attempt); Verilator's behaves as
+  a one-time static initialization in `t_property_local_var*`-style cases.
+* **Global clocking**: `@($global_clock)`, `$past_gclk`, `$rose_gclk`, `$fell_gclk`, `$stable_gclk`,
+  `$changed_gclk` look one global tick back (a `$past` chain on the global clock); `$future_gclk`,
+  `$rising_gclk`, `$falling_gclk`, `$steady_gclk`, `$changing_gclk` read the next tick, so the
+  expression is evaluated one tick late and its other variables read the previous tick, from a chain
+  that starts at zero (V3Assert `AssertDeFutureVisitor`). slang types `$past_gclk`/`$future_gclk` as
+  one bit: correct on one-bit operands only. `$rose(x, $global_clock)` is rejected by slang itself.
+* **Cover actions**: a `cover property/sequence` (and immediate `cover`) pass action runs only with
+  `--coverage-user` or `--coverage`; without them Verilator deletes the directive. `cover property`
+  runs its action once per tick, `cover sequence` once per match.
+* **Pass/fail actions**: the pass action runs once per tick that has a match (not once per matching
+  attempt); a tick with several failing attempts runs `{pass if matched; fail}` once per failing
+  attempt (V3AssertNfa `attachActionHandlers`); `not` of an operand with n failing attempts replays
+  its fail handler n times.
+* **`s_eventually p`** (unranged) reports attempts still waiting at the end of the simulation with
+  the `else` action; the emitted main stops advancing time after `$finish`, so the report carries the
+  finish time. `s_always`/`s_until` print the standard message there (golden of
+  `t_prop_s_always_eos_count`).
+* Not done: `.triggered`/`.matched` on a sequence (Verilator rejects `s.triggered`), asynchronous
+  `disable iff` between ticks (`t_assert_disable_iff_async`), the ordering of an assertion's tick
+  against other processes of the same time step (`t_property_if_else`, `t_property_pexpr`,
+  `t_property_nfa_stop_error_limit*`: Verilator runs a reader before the writer of the variable, the
+  interpreter and static schedule do not), `default disable iff` (not exposed by the bindings),
+  property-level `and`/`or` between attempts of different ages (merged), `expect`, multi-clocked
+  properties. See `docs/sva-triage.md` for every failing SVA test by cause. Tests that encode
   Verilator's own counts for ambiguous multi-match cases (`t_assert_nonconsec_rep`,
   `t_sequence_within`, `t_property_abort_implication`, ...) differ from the LRM counts computed
   by the in-tree behavioural models.

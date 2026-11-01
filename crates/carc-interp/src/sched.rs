@@ -2260,6 +2260,17 @@ impl<'d> Interp<'d> {
                 // written element of an unpacked aggregate does not exclude the other
                 // elements the block reads, so aggregates stay in the sensitivity list.
                 r.retain(|c| !w.contains(c) || matches!(self.cells[*c].value, Value::Array(_)));
+                r.retain(|c| !w.contains(c) || matches!(self.cells[*c].value, Value::Array(_)));
+            } else {
+                // `always @*` includes a variable it writes (IEEE 1800-2023 9.4.2.2), but one it
+                // assigns before anything reads it cannot change what it computes. Without this,
+                // blocks that share a loop variable (`for (i = 0; ...)` on a module-level
+                // `integer i`) wake each other for ever.
+                for v in body.written_first_vars() {
+                    if let Some(c) = self.root_cell_of(inst, None, &Place::Var(v)) {
+                        r.remove(&c);
+                    }
+                }
             }
             implicit_cells = r.into_iter().collect();
             implicit_cells.sort_unstable();

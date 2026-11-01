@@ -488,6 +488,18 @@ fn plan_with(
                 continue;
             }
         };
+        if matches!(
+            unit.class,
+            carc_analyze::UnitClass::Comb | carc_analyze::UnitClass::Latch
+        ) {
+            // A variable the unit assigns before anything reads it is not an input: blocks that
+            // share a module-level loop variable (`for (ii = 0; ...)`, each ending with its own
+            // bound) would otherwise mark one another dirty for ever.
+            let first = body.written_first_vars();
+            rd.retain(|(pre, v, o)| {
+                !(pre == "s" && *o == def && first.iter().any(|x| x.index() == *v))
+            });
+        }
         if unit.class == carc_analyze::UnitClass::Level {
             // `always @(a or b)` runs once at the first evaluation and then once per change of
             // its event terms; the static evaluation calls every unit whose reads moved, so the

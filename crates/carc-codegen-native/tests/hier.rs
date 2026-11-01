@@ -1007,3 +1007,45 @@ endmodule
 "#,
     );
 }
+
+/// Three `always @*` blocks of a child share one module-level loop variable (HummingbirdV2-E203
+/// `sirv_plic_man`): each writes it before reading it, so it must not wake the others (the event
+/// kernel ran them for ever, each run changing the variable under the other two).
+#[test]
+fn star_blocks_sharing_loop_variable() {
+    same(
+        "hier_star_shared_loop_var",
+        r#"
+module child(output logic [3:0] x, output logic [3:0] y, output logic [3:0] z);
+  logic [3:0] a, b, c;
+  integer ii;
+  initial begin
+    a = 4'b0100; b = 4'b0111; c = 4'b1111;
+    #2 a = 4'b0000; b = 4'b0001;
+  end
+  always @* begin : mx
+    x = 4'd0;
+    for (ii = 0; ii < 4; ii = ii + 1) x = x | (a[ii] ? 4'd1 : 4'd0);
+  end
+  always @* begin : my
+    y = 4'd0;
+    for (ii = 0; ii < 2; ii = ii + 1) y = y + (b[ii] ? 4'd1 : 4'd0);
+  end
+  always @* begin : mz
+    z = 4'd0;
+    for (ii = 0; ii < 3; ii = ii + 1) z = z + (c[ii] ? 4'd2 : 4'd0);
+  end
+endmodule
+module t;
+  logic [3:0] x, y, z;
+  child u(.*);
+  initial begin
+    #1 $display("%0t x=%0d y=%0d z=%0d", $time, x, y, z);
+    #2;
+    #1 $display("%0t x=%0d y=%0d z=%0d", $time, x, y, z);
+    $finish;
+  end
+endmodule
+"#,
+    );
+}

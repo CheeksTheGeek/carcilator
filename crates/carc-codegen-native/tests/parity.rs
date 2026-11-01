@@ -407,3 +407,41 @@ endmodule
     );
     assert!(out.contains("x=1\n") && out.contains("x=0\n"), "{out}");
 }
+
+/// Three `always @*` blocks that share one module-level loop variable (HummingbirdV2-E203
+/// `sirv_plic_man`). Each writes `ii` before it reads it, so only the other inputs matter, yet the
+/// implicit event list contains `ii` (IEEE 1800-2023 9.4.2.2): every run of one block changed `ii`
+/// under the other two and woke them for ever. The settled outputs must be reached, and time must
+/// move on.
+#[test]
+fn star_blocks_sharing_loop_variable_settle() {
+    let out = same(
+        "star_shared_loop_var",
+        r#"module t;
+  reg [3:0] a, b, c;
+  reg [3:0] x, y, z;
+  integer ii;
+  always @* begin : mx
+    x = 4'd0;
+    for (ii = 0; ii < 4; ii = ii + 1) x = x | (a[ii] ? 4'd1 : 4'd0);
+  end
+  always @* begin : my
+    y = 4'd0;
+    for (ii = 0; ii < 2; ii = ii + 1) y = y + (b[ii] ? 4'd1 : 4'd0);
+  end
+  always @* begin : mz
+    z = 4'd0;
+    for (ii = 0; ii < 3; ii = ii + 1) z = z + (c[ii] ? 4'd2 : 4'd0);
+  end
+  initial begin
+    a = 4'b0100; b = 4'b0111; c = 4'b1111;
+    #1 $display("%0t x=%0d y=%0d z=%0d", $time, x, y, z);
+    #1 a = 4'b0000; b = 4'b0001;
+    #1 $display("%0t x=%0d y=%0d z=%0d", $time, x, y, z);
+    $finish;
+  end
+endmodule
+"#,
+    );
+    assert!(out.contains("x=1 y=2 z=6") && out.contains("x=0 y=1 z=6"), "{out}");
+}

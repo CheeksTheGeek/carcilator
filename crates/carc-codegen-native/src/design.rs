@@ -773,6 +773,12 @@ fn emit_with(
                         for c in &writes {
                             reads.remove(c);
                         }
+                    } else {
+                        // as in the interpreter: a variable assigned before anything reads it
+                        // cannot change the result (blocks sharing a loop variable)
+                        for v in body.written_first_vars() {
+                            reads.remove(&v.index());
+                        }
                     }
                     let mut terms = String::new();
                     for c in &reads {

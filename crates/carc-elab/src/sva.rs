@@ -32,10 +32,10 @@
 
 use crate::expr::Lower;
 use crate::sva_ast::{Bound, MatchItem, RepKind, Seq};
-use std::collections::HashMap;
-use sv_lang::{Expression, SymbolId};
 use carc_ir::{BinOp, Place, TypeId, UnOp, ValueId, VarId, WriteKind};
+use std::collections::HashMap;
 use sv_lang::SourceSpan;
+use sv_lang::{Expression, SymbolId};
 
 /// The longest bounded sequence the age vectors are built for.
 pub(crate) const MAX_LATENCY: u32 = 20000;

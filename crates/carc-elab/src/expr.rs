@@ -46,7 +46,12 @@ pub(crate) struct Cx<'a, 'd> {
     pub waits: Vec<Expression<'d>>,
     /// End-of-simulation liveness flags of strong properties lowered so far: the flag variable
     /// and the assertion's span. `defs` builds one `final` process for each.
-    pub eos: Vec<(carc_ir::VarId, sv_lang::SourceSpan, u8, Option<sv_lang::Statement<'d>>)>,
+    pub eos: Vec<(
+        carc_ir::VarId,
+        sv_lang::SourceSpan,
+        u8,
+        Option<sv_lang::Statement<'d>>,
+    )>,
     /// Sequence events (`@seq`) lowered so far: the hidden event variable and the sequence
     /// instance. `defs` builds one matching process for each.
     pub seq_events: Vec<(carc_ir::VarId, Expression<'d>)>,

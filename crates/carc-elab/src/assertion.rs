@@ -429,7 +429,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         // once per failing thread (attachActionHandlers), so a match that coincides with n
         // failing attempts runs the pass action n times (`t_property_nfa_counts`).
         let paired = !implication && pass.is_some() && fail.is_some();
-        if !implication && !paired && let Some(p) = pass {
+        if !implication
+            && !paired
+            && let Some(p) = pass
+        {
             self.pass_each(matched_vec, matched, pass_on, p, false);
         }
         let fail_action = |lw: &mut Self| match (pass, fail) {

@@ -112,7 +112,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 if e.kind() == sv_lang_kinds::ExpressionKind::Call
                     && e.call_subroutine_name().as_deref() == Some("$global_clock")
                 {
-                    let ev = self.global_clocking().and_then(|ci| self.clocking_event(ci));
+                    let ev = self
+                        .global_clocking()
+                        .and_then(|ci| self.clocking_event(ci));
                     let Some(ev) = ev else {
                         self.unsup(span, "$global_clock without a global clocking declaration");
                         return false;

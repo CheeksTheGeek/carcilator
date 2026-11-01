@@ -68,8 +68,7 @@ impl<'d> Cx<'_, 'd> {
 impl<'d> Lower<'_, '_, 'd, '_> {
     pub(crate) fn sampled_expr(&mut self, x: Expression<'d>) -> ValueId {
         // An expression with a future value function is read one global tick late.
-        let defuture =
-            self.cx.samp.enabled && self.defuture.is_none() && Self::has_future(x);
+        let defuture = self.cx.samp.enabled && self.defuture.is_none() && Self::has_future(x);
         if defuture {
             self.defuture = self.global_event(x.source_range());
         }
@@ -97,7 +96,9 @@ impl<'d> Lower<'_, '_, 'd, '_> {
     fn global_event(&mut self, sp: sv_lang::SourceSpan) -> Option<EventExpr> {
         // The event reads the clock itself, not its sampled shadow.
         let old = std::mem::replace(&mut self.sampled, false);
-        let ev = self.global_clocking().and_then(|ci| self.clocking_event(ci));
+        let ev = self
+            .global_clocking()
+            .and_then(|ci| self.clocking_event(ci));
         self.sampled = old;
         if ev.is_none() {
             self.unsup(sp, "$global_clock without a global clocking declaration");
@@ -307,7 +308,13 @@ impl<'d> Lower<'_, '_, 'd, '_> {
     /// expression with a future value is evaluated one global clock tick late, so `x` outside
     /// the future function is the value of the previous tick (V3Assert.cpp `AssertDeFutureVisitor`)
     /// and `x` inside it is the current one.
-    fn future_call(&mut self, kind: &str, x: Expression<'d>, ty: TypeId, sp: sv_lang::SourceSpan) -> ValueId {
+    fn future_call(
+        &mut self,
+        kind: &str,
+        x: Expression<'d>,
+        ty: TypeId,
+        sp: sv_lang::SourceSpan,
+    ) -> ValueId {
         if self.defuture.is_none() {
             self.unsup(
                 sp,

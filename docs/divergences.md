@@ -490,6 +490,11 @@ are a ring of `N` bits and one loop node, so `##1024` and `a[*1025]` cost O(1) v
   failures; a `$stop` inside a `final` block aborts the remaining `final` blocks.
 * **Sequence events**: `@seq` waits on a hidden event triggered by a process that matches the
   sequence at its clock (every match of every attempt, one trigger per tick).
+* **Constructs Verilator rejects as unsupported are accepted**: a sequence antecedent of
+  followed-by (`(a ##1 b) #-# c`), followed-by under `iff`/`implies`, and `intersect` of
+  variable-length operands with internal structure (IEEE 1800-2023 16.12.9, 16.9.6). The
+  regress tests that expect Verilator's UNSUPPORTED text (`t_prop_followed_by_bad`,
+  `t_sequence_intersect_range_unsup`) therefore fail.
 * Not done: local variables in sequences/properties, `.triggered`/`.matched`,
   `$global_clock`/`*_gclk`, `s_eventually` end-of-simulation failures (Verilator runs a process per
   attempt and reports from `final`), the order of an assertion's tick against other processes of
@@ -498,3 +503,12 @@ are a ring of `N` bits and one loop node, so `##1024` and `a[*1025]` cost O(1) v
   Verilator's own counts for ambiguous multi-match cases (`t_assert_nonconsec_rep`,
   `t_sequence_within`, `t_property_abort_implication`, ...) differ from the LRM counts computed
   by the in-tree behavioural models.
+
+## Static/dynamic boundary (lane v3-perf2, `docs/perf-dynamic.md`)
+
+The native schedule runs static units around the event kernel (`SchedOptions::boundary`, off with
+`CARC_NO_BOUNDARY=1`; the interpreter keeps the exact order). Divergences, none of which a
+race-free design can observe, are listed in `docs/perf-dynamic.md` section 7: a static clocked unit
+prints after a dynamic process woken by the same event, a dynamic waiter does not see a glitch of
+a static combinational output, and a thread that writes a static input sees the old combinational
+output until it suspends.

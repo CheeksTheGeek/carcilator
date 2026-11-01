@@ -898,7 +898,7 @@ t_covergroup_auto_exclusions_off	semantic_sim	skip	norun
 t_covergroup_auto_sample_timing	semantic_sim	skip	norun
 t_covergroup_autobins_bad	diag_text	pass	FE
 t_covergroup_bin_const_expr	semantic_sim	pass	FE
-t_covergroup_bin_counts	semantic_sim	fail	false-reject
+t_covergroup_bin_counts	semantic_sim	pass	FE
 t_covergroup_bins_dup_bad	diag_text	pass	FE
 t_covergroup_bins_fill	semantic_sim	pass	FE
 t_covergroup_bins_large	semantic_sim	pass	FE

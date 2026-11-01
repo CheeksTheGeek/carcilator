@@ -64,8 +64,29 @@ pub(crate) struct Cx<'a, 'd> {
     pub in_class: bool,
     /// The item being lowered can carry Z (`zset`): its expressions stay four-state in `nets4` mode.
     pub item_z: bool,
+    /// Lowering an `initial`/`always` process (not a function or a continuous assignment).
+    pub proc_item: bool,
+    /// Variables of this definition that a procedural assignment drives with Z (`zset`).
+    pub ptv: Vec<carc_ir::VarId>,
     /// Code coverage points of this definition (`--coverage-line` and friends); `None` when off.
     pub cov: Option<crate::codecov::CovGen>,
+}
+
+/// Can the value of `e` have a Z bit that reaches the assignment target: a Z literal, or one
+/// that an arm of `?:`, a concatenation or a conversion passes on (not through an operator).
+fn rhs_drives_z(e: Expression<'_>) -> bool {
+    if let (Some(cv), Some(t)) = (e.constant_value(), e.expr_type())
+        && let Some(Const::Bits(b)) = const_of(&cv, &t)
+    {
+        return b.value.iter().zip(&b.unknown).any(|(v, u)| v & u != 0);
+    }
+    match e.kind() {
+        EK::ConditionalOp => e.operands().iter().skip(1).any(|o| rhs_drives_z(*o)),
+        EK::Concatenation => e.operands().iter().any(|o| rhs_drives_z(*o)),
+        EK::Replication => e.operands().last().is_some_and(|o| rhs_drives_z(*o)),
+        EK::Conversion => e.conversion_operand().is_some_and(rhs_drives_z),
+        _ => false,
+    }
 }
 
 impl Cx<'_, '_> {
@@ -2566,6 +2587,20 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     }
 
     /// `a = b` used as an expression (and the statement form, with the value dropped).
+    /// Note the variables a Z-driving procedural assignment writes (`Cx::ptv`).
+    fn record_ptv(&mut self, p: &Place) {
+        match p {
+            Place::Var(v) => {
+                if !self.cx.ptv.contains(v) {
+                    self.cx.ptv.push(*v);
+                }
+            }
+            Place::Index(b, _) | Place::Slice(b, _, _, _) | Place::Field(b, _) => self.record_ptv(b),
+            Place::Concat(ps) => ps.iter().for_each(|q| self.record_ptv(q)),
+            _ => {}
+        }
+    }
+
     pub(crate) fn assign_expr(&mut self, e: Expression<'d>, ty: TypeId) -> ValueId {
         let sp = e.source_range();
         let ops = e.operands();
@@ -2605,6 +2640,16 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let mut val = self.expr(rhs);
         if compound {
             self.lv_stack.pop();
+        }
+        // A procedural assignment of a Z literal makes its target a tri-state driver
+        // (V3Tristate): the variable becomes a net the processes drive (`zset`).
+        if self.cx.proc_item
+            && !compound
+            && !self.cx.mode.four_state
+            && !self.cx.mode.nets4
+            && rhs_drives_z(rhs)
+        {
+            self.record_ptv(&p);
         }
         val = self.fit(val, pty);
         self.set_loc(sp);

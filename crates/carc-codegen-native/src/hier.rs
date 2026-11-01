@@ -43,6 +43,9 @@ use std::fmt::Write as _;
 
 /// Driver id of the model's external input driver (`drive.rs` `set_input`).
 pub(crate) const EXT_DRIVER: usize = 1 << 40;
+/// Marks the driver id of a procedural process: its stores drive only variables with
+/// `VarAttrs::proc_tri`.
+pub(crate) const PROC_DRIVER: usize = 1 << 41;
 
 /// What a body becomes (mirrors `carc-interp`'s `ProcKindX` plus the first-pass classes).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -815,7 +818,8 @@ pub(crate) fn emit_planned(
                 }
                 next_driver
             } else {
-                0
+                next_driver += 1;
+                next_driver | PROC_DRIVER
             };
             let code = match emit_proc(
                 &mut cx,

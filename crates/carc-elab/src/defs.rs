@@ -215,6 +215,8 @@ struct DefOut {
     saw_z: bool,
     /// Processes lowered with a Z literal (continuous assigns, net initialisers, gates, UDPs).
     z_lit: Vec<usize>,
+    /// Names of the variables a procedural assignment drives with Z (`zset`).
+    ptv: Vec<String>,
     pkg_calls: Vec<(PkgId, FuncId)>,
 }
 
@@ -721,7 +723,16 @@ impl<'d> P1<'d> {
                     let Some(ty) = self.type_of(*m, "variable", keep4) else {
                         continue;
                     };
+                    let proc_tri = !is_net
+                        && self
+                            .mode
+                            .z
+                            .is_some_and(|z| z.ptv.contains(&(di, name.clone())));
                     let kind = match (port, is_net) {
+                        (None, false) if proc_tri => VarKind::Net {
+                            kind: carc_ir::NetKind::Wire,
+                            resolution: carc_ir::Resolution::Wire,
+                        },
                         // An input declared `tri0`/`tri1` is a net that pulls when nothing (or
                         // Z) drives it: `.tn()`, a missing pin, or a Z connection (23.3.3.2).
                         (Some(PortDir::Input), true)
@@ -745,7 +756,10 @@ impl<'d> P1<'d> {
                         ty,
                         kind,
                         init: None,
-                        attrs: VarAttrs::default(),
+                        attrs: VarAttrs {
+                            proc_tri,
+                            ..VarAttrs::default()
+                        },
                         loc: SrcLoc::NONE,
                     });
                     if matches!(port, Some(PortDir::Inout | PortDir::Output))
@@ -1458,9 +1472,11 @@ fn elaborate_in(
         procs: std::mem::take(&mut p.z_items),
         cand: std::mem::take(&mut p.z_cand),
         var_cand: std::mem::take(&mut p.z_var_cand),
+        ptv: Default::default(),
     };
     for (di, o) in outs.into_iter().enumerate() {
         zseeds.procs.extend(o.z_lit.iter().map(|i| (di, *i)));
+        zseeds.ptv.extend(o.ptv.iter().map(|n| (di, n.clone())));
         let map = merge_types(&mut p.out.types, &o.types, seed_len);
         let mut def = o.def;
         remap_def(&mut def, &map, seed_len);
@@ -1734,6 +1750,8 @@ fn build_def<'d>(
         drive: None,
         in_class: false,
         item_z: false,
+        proc_item: false,
+        ptv: Vec::new(),
         cov: mode
             .code_cov
             .any()
@@ -1776,6 +1794,7 @@ fn build_def<'d>(
     let mut z_lit = Vec::new();
     for (idx, it) in info.items.iter().enumerate() {
         cx.item_z = mode.z.is_none_or(|z| z.procs.contains(&(me, idx)));
+        cx.proc_item = matches!(it, Item::Proc(_));
         let saw_before = std::mem::replace(&mut cx.saw_z, false);
         let (kind, sens, body) = lower_item(&mut cx, &mut types, it);
         if cx.saw_z
@@ -1788,6 +1807,7 @@ fn build_def<'d>(
         }
         cx.saw_z |= saw_before;
         cx.item_z = false;
+        cx.proc_item = false;
         let bid = def.bodies.push(body);
         if let Some(d) = cx.drive.take() {
             def.drives.push((carc_ir::id(def.procs.len()), d));
@@ -1846,6 +1866,16 @@ fn build_def<'d>(
     crate::sampled::finish_samples(&mut cx, &mut types, &mut def);
     crate::codecov::finish(&mut cx, &mut types, &mut def, me, tree);
     finish_waits(&mut cx, &mut types, &mut def.bodies);
+    let ptv: Vec<String> = cx
+        .ptv
+        .iter()
+        .filter(|v| {
+            let var = &def.vars[**v];
+            matches!(var.kind, VarKind::Variable { .. } | VarKind::Port { .. })
+                && types.is_bits(var.ty)
+        })
+        .map(|v| def.vars[*v].name.as_str().to_string())
+        .collect();
     DefOut {
         def,
         types,
@@ -1853,6 +1883,7 @@ fn build_def<'d>(
         names: std::mem::take(&mut cx.locs.names),
         saw_z: cx.saw_z,
         z_lit,
+        ptv,
         pkg_calls: std::mem::take(&mut cx.pkg_calls),
         msgs: cx.msgs,
     }
@@ -1961,6 +1992,8 @@ fn build_pkg<'d>(
         drive: None,
         in_class: false,
         item_z: false,
+        proc_item: false,
+        ptv: Vec::new(),
         cov: None,
     };
     let mut func_msgs = Vec::new();

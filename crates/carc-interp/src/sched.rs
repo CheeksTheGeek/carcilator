@@ -164,6 +164,10 @@ impl<'d> Interp<'d> {
     }
 
     fn store_cell(&mut self, c: usize, steps: &[Step], v: Value, driver: Option<usize>) {
+        // A process's store is a driver only of a variable the processes drive with Z.
+        let driver = driver.filter(|d| {
+            d & PROC_DRIVER == 0 || self.cells[c].net.as_ref().is_some_and(|n| n.proc)
+        });
         let old = (!self.cells[c].waiters.is_empty()).then(|| self.cells[c].value.clone());
         let cell = &mut self.cells[c];
         if cell.forced && cell.force_mask.is_none() {
@@ -1662,7 +1666,8 @@ impl<'d> Interp<'d> {
                     self.queue_nba(tid, w);
                 } else {
                     let t = self.ctx.time + ticks;
-                    if let (Some(d), Root::Cell(c)) = (drv, &w.loc.root) {
+                    if let (Some(d), Root::Cell(c)) = (drv.filter(|d| d & PROC_DRIVER == 0), &w.loc.root)
+                    {
                         // A delayed continuous assignment is inertial: a new evaluation
                         // supersedes the update still pending from the same driver.
                         for q in self.timeq.values_mut() {
@@ -2115,7 +2120,11 @@ impl<'d> Interp<'d> {
                         continue;
                     }
                     let excl = p.kind == ProcKind::AlwaysComb;
-                    let driver = (p.kind == ProcKind::ContAssign).then(|| self.fresh_driver());
+                    let driver = Some(if p.kind == ProcKind::ContAssign {
+                        self.fresh_driver()
+                    } else {
+                        self.fresh_driver() | PROC_DRIVER
+                    });
                     if let (Some(dr), Some((_, ds))) =
                         (driver, def.drives.iter().find(|(q, _)| *q == pid))
                     {
@@ -2233,6 +2242,8 @@ impl<'d> Interp<'d> {
         })
     }
 
+    /// A process's driver id carries [`PROC_DRIVER`]: its stores count as drivers only for a
+    /// variable converted to a net (`NetInfo::proc`).
     pub(crate) fn fresh_driver(&mut self) -> usize {
         self.next_driver += 1;
         self.next_driver
@@ -2376,6 +2387,9 @@ impl<'d> Interp<'d> {
         }
     }
 }
+
+/// Marks the driver id of a procedural process (`initial`, `always`).
+pub(crate) const PROC_DRIVER: usize = 1 << 41;
 
 /// Resolve the drivers of a net bit by bit (IEEE 1800-2023 section 28.12 for the strength-free
 /// subset: `wire`/`tri`, `wand`, `wor`, `tri0`, `tri1`, `trireg`).

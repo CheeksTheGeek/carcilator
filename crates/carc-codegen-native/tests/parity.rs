@@ -380,3 +380,65 @@ endmodule
     // the reference prints `0 1 / 1 0 / 1 0` for the same hierarchy written with `input tri1 a`.
     assert!(out.starts_with("0 1\n1 0\n1 0\n"), "{out}");
 }
+
+/// Each process that drives a `logic` variable with Z is a separate driver of it (V3Tristate;
+/// t_tri_assigndly_nba, t_tri_proc_reassign): two `always` blocks resolve like two `assign`s, a
+/// partial write keeps the other bits of that process's driver at Z, and a timed write samples its
+/// Z-ness before the delay (t_tri_proc_reassign_timing).
+#[test]
+fn procedural_z_drivers_resolve_natively() {
+    let out = same(
+        "proc_z_drivers",
+        r#"module t;
+  logic clk = 0;
+  logic tribus;
+  logic [3:0] part;
+  logic [1:0] timed;
+  logic e1 = 0, e2 = 0, d1 = 0, d2 = 0, lo = 0, hi = 0;
+  always @(negedge clk) tribus <= e1 ? d1 : 1'bz;
+  always @(negedge clk) tribus <= e2 ? d2 : 1'bz;
+  always_comb begin
+    part = 'z;
+    if (lo) part[1:0] = 2'b01;
+    if (hi) part[3:2] = 2'b10;
+  end
+  initial begin
+    timed = 'z;
+    timed[0] = #2 e1 ? 1'b1 : 1'bz;
+    #1 $display("%b", timed === 2'bzz);
+    timed[1] = #1 1'b1;
+    #1 $display("%b", timed === 2'b1z);
+    timed[0] = #1 1'bz;
+    #1 $display("%b", timed === 2'b1z);
+  end
+  initial begin
+    #1 e1 = 1;
+    #1 e1 = 0;
+  end
+  task tick;
+    #1 clk = 1; #1 clk = 0; #1;
+  endtask
+  initial begin
+    #10;
+    {e1, d1} = 2'b11; {e2, d2} = 2'b00;
+    tick;
+    $display("%b", tribus === 1'b1);
+    {e1, d1} = 2'b01;
+    tick;
+    $display("%b", tribus === 1'bz);
+    {e1, d1} = 2'b10; {e2, d2} = 2'b11;
+    tick;
+    $display("%b", tribus === 1'b1);
+    lo = 1;
+    #1 $display("%b", part === 4'bzz01);
+    hi = 1;
+    #1 $display("%b", part === 4'b1001);
+    lo = 0;
+    #1 $display("%b", part === 4'b10zz);
+    $finish;
+  end
+endmodule
+"#,
+    );
+    assert!(out.starts_with("1\n1\n1\n1\n1\n1\n1\n1\n1\n"), "{out}");
+}

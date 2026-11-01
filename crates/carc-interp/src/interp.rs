@@ -55,6 +55,10 @@ pub(crate) struct NetInfo {
     pub user: Vec<(usize, Value)>,
     /// Where a user resolution function is looked up and run (set once the instance is known).
     pub home: Option<(Owner, InstId)>,
+    /// A variable procedural blocks drive with Z (`VarAttrs::proc_tri`): the stores of every
+    /// process are drivers. Otherwise only continuous drivers count and a procedural store
+    /// overwrites the value.
+    pub proc: bool,
 }
 
 pub(crate) struct Cell {
@@ -401,6 +405,7 @@ impl<'d> Interp<'d> {
                     drivers: Vec::new(),
                     user: Vec::new(),
                     home: None,
+                    proc: v.attrs.proc_tri,
                 }),
             ),
             VarKind::Net { resolution, .. } if t.is_bits(v.ty) => {
@@ -423,6 +428,7 @@ impl<'d> Interp<'d> {
                         drivers: Vec::new(),
                         user: Vec::new(),
                         home: None,
+                        proc: v.attrs.proc_tri,
                     }),
                 )
             }
@@ -433,6 +439,7 @@ impl<'d> Interp<'d> {
                     drivers: Vec::new(),
                     user: Vec::new(),
                     home: None,
+                    proc: v.attrs.proc_tri,
                 });
                 (default_value(t, v.ty, xi), net)
             }

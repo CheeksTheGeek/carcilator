@@ -30,6 +30,9 @@ pub(crate) struct ZSeeds {
     /// Plain variables that carry Z only through continuous assigns and port connections: a
     /// procedural block neither reads Z out of them nor writes it into them.
     pub var_cand: HashSet<(usize, String)>,
+    /// Plain variables and output ports that a procedural assignment drives with a Z literal:
+    /// they become resolved nets with one driver per process (V3Tristate, `VarAttrs::proc_tri`).
+    pub ptv: HashSet<(usize, String)>,
 }
 
 /// The nets and processes that need four-state expressions in the second pass.
@@ -39,6 +42,8 @@ pub(crate) struct ZSet {
     pub nets: HashSet<(usize, String)>,
     /// Processes (definition index, process index) that write a net of `nets` or are sources.
     pub procs: HashSet<(usize, usize)>,
+    /// The variables of `ZSeeds::ptv` (definition, name) the second pass converts to nets.
+    pub ptv: HashSet<(usize, String)>,
 }
 
 type Node = (InstId, VarId);
@@ -99,7 +104,10 @@ pub(crate) fn compute(d: &Design, seeds: &ZSeeds) -> ZSet {
         let k = name_of(n.0, n.1);
         seeds.cand.contains(&k) || seeds.var_cand.contains(&k)
     };
-    let is_var = |n: Node| seeds.var_cand.contains(&name_of(n.0, n.1));
+    let is_var = |n: Node| {
+        let k = name_of(n.0, n.1);
+        seeds.var_cand.contains(&k) && !seeds.ptv.contains(&k)
+    };
     let resolve_node = |from: InstId, h: &Option<HierPath>, v: VarId| -> Option<Node> {
         let inst = match h {
             None => from,
@@ -204,7 +212,7 @@ pub(crate) fn compute(d: &Design, seeds: &ZSeeds) -> ZSet {
         succ.entry(*a).or_default().push(*b);
         succ.entry(*b).or_default().push(*a);
     }
-    for (di, name) in &seeds.decl {
+    for (di, name) in seeds.decl.iter().chain(seeds.ptv.iter()) {
         for &i in by_def.get(di).into_iter().flatten() {
             if let Some(v) = d.defs[d.insts[i].def]
                 .vars
@@ -252,5 +260,9 @@ pub(crate) fn compute(d: &Design, seeds: &ZSeeds) -> ZSet {
             procs.insert(*k);
         }
     }
-    ZSet { nets, procs }
+    ZSet {
+        nets,
+        procs,
+        ptv: seeds.ptv.clone(),
+    }
 }

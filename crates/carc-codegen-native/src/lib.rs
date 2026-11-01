@@ -28,6 +28,7 @@ mod hier;
 mod model;
 mod modsplit;
 mod stat;
+mod tidy;
 mod trace;
 mod ty;
 mod vpi;
@@ -225,7 +226,11 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
             format!("{}[dependencies]\n{rt_dep}", pkg(&n)).as_bytes(),
             &mut files,
         )?;
-        write_if_changed(&d.join("src/lib.rs"), pre.as_bytes(), &mut files)?;
+        write_if_changed(
+            &d.join("src/lib.rs"),
+            tidy::strip_assign_parens(pre).as_bytes(),
+            &mut files,
+        )?;
     }
     for (gi, g) in em.groups.iter().enumerate() {
         let n = format!("{}_g{gi}", opts.crate_prefix);
@@ -244,7 +249,11 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
             );
         }
         write_if_changed(&d.join("Cargo.toml"), t.as_bytes(), &mut files)?;
-        write_if_changed(&d.join("src/lib.rs"), g.src.as_bytes(), &mut files)?;
+        write_if_changed(
+            &d.join("src/lib.rs"),
+            tidy::strip_assign_parens(&g.src).as_bytes(),
+            &mut files,
+        )?;
         group_names.push(n);
     }
     let dir = out_dir.join("c").join(&name);
@@ -336,7 +345,11 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         );
     }
     write_if_changed(&dir.join("Cargo.toml"), toml.as_bytes(), &mut files)?;
-    write_if_changed(&dir.join("src/main.rs"), main_rs.as_bytes(), &mut files)?;
+    write_if_changed(
+        &dir.join("src/main.rs"),
+        tidy::strip_assign_parens(&main_rs).as_bytes(),
+        &mut files,
+    )?;
     Ok(GenReport {
         workspace: out_dir.to_path_buf(),
         binary: name,

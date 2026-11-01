@@ -143,3 +143,8 @@ fn join_any_parent_runs_before_sibling_branches() {
 fn comb_array_elems_stay_sensitive() {
     check("comb_array_elems.sv");
 }
+
+#[test]
+fn string_element_select_reads_a_byte() {
+    check("string_index.sv");
+}

@@ -1748,6 +1748,16 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     }
                 } else if bt.canonical().is_integral() {
                     self.packed_select(e, base, &bt, ty)
+                } else if bt.canonical().is_string()
+                    && let Some(sel) = e.selector()
+                {
+                    // `s[i]` reads like `s.getc(i)` (IEEE 1800-2023 6.16)
+                    let s = self.expr(base);
+                    let i = self.expr(sel);
+                    self.set_loc(sp);
+                    let byte = self.b.types().bits(8, true, false);
+                    let v = self.b.emit(byte, Op::Str(StrOp::Getc, vec![s, i]));
+                    self.convert(v, ty)
                 } else {
                     self.unsup(sp, "element select of this type");
                     self.poison(ty)

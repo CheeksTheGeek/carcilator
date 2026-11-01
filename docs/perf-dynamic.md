@@ -255,7 +255,9 @@ A full cmark (120 iterations, 55.5 M cycles) completes with stdout identical to 
 (24 kcycles/s; the host was loaded with a regress, a test run and an EL2 build at the time; Verilator needs 167 s).
 The unchanged start state needs 581 s for one iteration, i.e. about 17 hours for the whole run.
 
-EL2, `VeeR-EL2:default`: hello 12.7 s -> 1.54 s (1.28 s with `CARC_RELAXED=1`), stdout identical; `dhry +iterations=100`
+EL2, `VeeR-EL2:default`: hello 12.7 s -> 1.54 s (1.28 s with `CARC_RELAXED=1`), stdout identical; the full dhry (17500
+iterations, 6.0 M cycles) completes with stdout identical to Verilator's in 4889 s (1.2 kcycles/s; Verilator 50 s; the start
+state did not finish in 900 s); `dhry +iterations=100`
 (49 176 cycles) 41 s on the loaded host (34 s relaxed), stdout identical, = 1.2 kcycles/s against Verilator's
 100 kcycles/s (0.48 s). EL2 stays event-driven where E902 no longer is: 424 of 18793 units are dynamic (340 of them
 `LatchGlitch`), 187 thread activations per cycle, and 5 comb threads of the instruction cache (`wb_dout_way_pre`,

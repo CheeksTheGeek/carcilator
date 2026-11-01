@@ -1,3 +1,4 @@
 /target
 **/*.rs.bk
 .claude/
+crates/carcilator/coverage.dat

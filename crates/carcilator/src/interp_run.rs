@@ -25,6 +25,7 @@ pub(crate) fn elaborate(
     let eo = carc_elab::ElabOptions {
         four_state: opts.flag("four-state"),
         x_assign_ones: opts.x_assign == "1",
+        x_assign_unique: opts.x_assign == "unique",
         no_timing: opts.timing == Some(false),
         no_assert: opts.flag_set("assert") == Some(false),
         no_stop_fail: opts.flag_set("stop-fail") == Some(false),
@@ -60,7 +61,20 @@ pub(crate) fn elaborate(
         carc_elab::elaborate_with(design, diag, eo)
     }));
     match r {
-        Ok(d) => Some(d),
+        Ok(mut d) => {
+            // `--x-assign unique` variables, and with an explicit `--x-initial unique` every
+            // variable, start at a value seeded by scope and name (`carc_elab::randinit`).
+            let no_inline = carc_front::inline_spec::no_inline_modules(opts);
+            let is_no_inline = |m: &str| no_inline.iter().any(|n| n == m);
+            carc_elab::randinit::apply(
+                &mut d,
+                &carc_elab::randinit::ResetSpec {
+                    reset_vars: opts.x_initial_set && opts.x_initial == "unique",
+                    no_inline: &is_no_inline,
+                },
+            );
+            Some(d)
+        }
         Err(p) => {
             let msg = p
                 .downcast_ref::<&str>()

@@ -223,7 +223,7 @@ impl<'d> Interp<'d> {
                 salt,
                 assign,
             } => {
-                let root = self.opts.top_name.as_deref().unwrap_or("TOP");
+                let root = self.opts.top_name.as_deref().unwrap_or("");
                 let hash = carcilator_rt::rand::scope_hash(root, scope, *rooted);
                 let words = self.ctx.scoped_rand_bits(out_w, hash, *salt, *assign);
                 Value::Bits(BitVec::from_planes(out_w, &words, &[]))

@@ -374,9 +374,9 @@ fn mask_e(obits: u32) -> u32 {
 
 /// The scope hash of `SysFn::RandReset` style resets: `VL_MURMUR64_HASH` of the
 /// model name `root` followed by `.scope` when `rooted` and `scope` is not empty, else of `scope`
-/// alone (a package).
+/// alone (a package, or a model with an empty name, as `--binary` makes).
 pub fn scope_hash(root: &str, scope: &str, rooted: bool) -> u64 {
-    if !rooted {
+    if !rooted || root.is_empty() {
         murmur64_hash(scope)
     } else if scope.is_empty() {
         murmur64_hash(root)

@@ -65,7 +65,7 @@ fn deeper_sub_hierarchies_go_first() {
         d.tops.push(t);
         let mut names = std::collections::HashMap::new();
         names.insert(t, "t".to_string());
-        let mut wrap = |d: &mut Design, names: &mut std::collections::HashMap<InstId, String>| {
+        let wrap = |d: &mut Design, names: &mut std::collections::HashMap<InstId, String>| {
             let w = add(d, dw, "w", Some(t));
             let m = add(d, dm, "m", Some(w));
             let s = add(d, ds, "s", Some(m));

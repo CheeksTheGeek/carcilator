@@ -128,3 +128,69 @@ fn toggle_bits() {
     assert_eq!(n("a[1]:0->1"), "1", "{dat}");
     assert_eq!(n("a[1]:1->0"), "0", "{dat}");
 }
+
+/// FSM coverage: a clocked `case` on an enum register gives a state point per enum item and an
+/// arc point per transition, counted per instance (`V3FsmDetect.cpp`: the initial state counts
+/// once, an entry into a state counts when the value changes, a self hold counts nothing).
+#[test]
+fn fsm_state_and_arc_points_per_instance() {
+    let dat = run_sv(
+        "module fsm(input logic clk, input logic go);\n\
+         \x20 typedef enum logic [1:0] {A, B, C} st_t;\n\
+         \x20 st_t s = A;\n\
+         \x20 always @(posedge clk) begin\n\
+         \x20   case (s)\n\
+         \x20     A: s <= go ? B : A;\n\
+         \x20     B: s <= C;\n\
+         \x20     C: s <= A;\n\
+         \x20     default: s <= A;\n\
+         \x20   endcase\n\
+         \x20 end\n\
+         endmodule\n\
+         module t;\n\
+         \x20 logic clk = 0;\n\
+         \x20 always #5 clk = ~clk;\n\
+         \x20 fsm u1(.clk(clk), .go(1'b1));\n\
+         \x20 fsm u2(.clk(clk), .go(1'b0));\n\
+         \x20 initial #44 $finish;\n\
+         endmodule\n",
+        "fsm",
+        CodeCov {
+            fsm: true,
+            fsm_max_arcs: 4096,
+            ..CodeCov::default()
+        },
+    );
+    let arc = |inst: &str, from: &str, to: &str, n: u32| {
+        format!(
+            "\u{1}o\u{2}t.{inst}.s::{from}->{to}\u{1}Fv\u{2}t.{inst}.s\u{1}Ff\u{2}{from}\u{1}Ft\u{2}{to}\u{1}h\u{2}t.{inst}' {n}"
+        )
+    };
+    let state = |inst: &str, s: &str, n: u32| {
+        format!(
+            "\u{1}o\u{2}t.{inst}.s::{s}\u{1}Fv\u{2}t.{inst}.s\u{1}Ft\u{2}{s}\u{1}h\u{2}t.{inst}' {n}"
+        )
+    };
+    // u1 goes A->B->C->A->B on the four edges before 44; u2 holds A.
+    for (inst, from, to, n) in [
+        ("u1", "A", "B", 2),
+        ("u1", "B", "C", 1),
+        ("u1", "C", "A", 1),
+        ("u2", "A", "B", 0),
+    ] {
+        let want = arc(inst, from, to, n);
+        assert!(dat.contains(&want), "missing {want:?} in {dat}");
+    }
+    for (inst, s, n) in [
+        ("u1", "A", 2),
+        ("u1", "B", 2),
+        ("u1", "C", 1),
+        ("u2", "A", 1),
+        ("u2", "B", 0),
+    ] {
+        let want = state(inst, s, n);
+        assert!(dat.contains(&want), "missing {want:?} in {dat}");
+    }
+    // The page is the module, not the instance.
+    assert!(dat.contains("page\u{2}v_fsm_arc/fsm"), "{dat}");
+}

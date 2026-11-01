@@ -81,7 +81,6 @@ pub(crate) struct Fsm {
     pub name: String,
     pub sym: sv_lang::SymbolId,
     pub width: u32,
-    pub signed: bool,
     /// The statement the points are attached to (`case` / `if`).
     pub anchor: SourceSpan,
     pub states: Vec<(String, u128)>,
@@ -117,9 +116,12 @@ pub struct AttrEntry {
     pub attr: VarAttr,
 }
 
+/// Name, width and signedness of a state variable.
+type Resolve = dyn Fn(Symbol<'_>) -> Option<(String, u32, bool)>;
+
 pub(crate) struct Opts<'a> {
     pub attr: &'a dyn Fn(&str) -> VarAttr,
-    pub resolve: &'a dyn Fn(Symbol<'_>) -> Option<(String, u32, bool)>,
+    pub resolve: &'a Resolve,
 }
 
 type St<'a> = Statement<'a>;
@@ -246,14 +248,14 @@ pub(crate) fn const_text(v: u128, w: u32, signed: bool) -> String {
 
 /// `constValueStatus`.
 enum KStatus {
-    Ok(u128, u32, bool),
+    Ok(u128),
     NotConst,
     Xz,
 }
 
 fn konst_status(e: Ex<'_>) -> KStatus {
-    if let Some((v, w, s)) = konst(e) {
-        return KStatus::Ok(v, w, s);
+    if let Some((v, _, _)) = konst(e) {
+        return KStatus::Ok(v);
     }
     match e
         .constant_value()
@@ -297,7 +299,6 @@ struct Proc<'a> {
     plain_event: bool,
     /// Statements of the body, without the event control.
     body: Vec<St<'a>>,
-    span: SourceSpan,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -437,7 +438,6 @@ impl<'a> Ctx<'a, '_> {
             kind,
             plain_event,
             body: stmts(inner),
-            span: body.source_range(),
         });
     }
 
@@ -457,10 +457,10 @@ impl<'a> Ctx<'a, '_> {
             if self.procs[i].kind != PKind::Edge {
                 continue;
             }
-            if let Some(reg) = self.match_register(i) {
-                if !self.regs.iter().any(|r| r.state == reg.state) {
-                    self.regs.push(reg);
-                }
+            if let Some(reg) = self.match_register(i)
+                && !self.regs.iter().any(|r| r.state == reg.state)
+            {
+                self.regs.push(reg);
             }
         }
         for i in 0..self.procs.len() {
@@ -1383,7 +1383,7 @@ impl<'a> Ctx<'a, '_> {
                             e: Ex<'a>|
              -> bool {
                 match konst_status(e) {
-                    KStatus::Ok(v, _, _) => add_value(cx, space, Pos::Tok(e.source_range()), v, e),
+                    KStatus::Ok(v) => add_value(cx, space, Pos::Tok(e.source_range()), v, e),
                     KStatus::Xz => {
                         cx.warn(
                             format!("Ignoring unsupported: FSM coverage on non-enum state variable '{name}' with X/Z state encoding values"),
@@ -1422,7 +1422,7 @@ impl<'a> Ctx<'a, '_> {
                         }
                     } else {
                         match konst_status(r) {
-                            KStatus::Ok(v, _, _) => {
+                            KStatus::Ok(v) => {
                                 if !add_value(self, &mut space, Pos::Tok(r.source_range()), v, r) {
                                     return;
                                 }
@@ -1569,7 +1569,6 @@ impl<'a> Ctx<'a, '_> {
             name,
             sym: state_sym.id(),
             width,
-            signed,
             anchor,
             states: space
                 .iter()
@@ -1579,27 +1578,6 @@ impl<'a> Ctx<'a, '_> {
             expand,
         };
         self.fsms.push((reg.state, fsm));
-    }
-
-    /// The constants a case item assigns to `var` (`collectStateSpace`).
-    fn target_values(
-        &mut self,
-        body: Option<St<'a>>,
-        var: SymId,
-        add: &mut dyn FnMut(Ex<'a>) -> bool,
-        _failed: &mut bool,
-    ) {
-        if let Some((_, r)) = self.direct_assign(body, var) {
-            let r = strip(r);
-            if r.kind() == EK::ConditionalOp {
-                if let (Some(t), Some(e)) = (r.true_value(), r.false_value()) {
-                    add(t);
-                    add(e);
-                }
-            } else {
-                add(r);
-            }
-        }
     }
 }
 
@@ -1933,9 +1911,7 @@ pub(crate) fn finish_fsms(
                     l,
                     c,
                     n,
-                    format!(
-                        "... Location of first supported candidate for '{path}.{var}'"
-                    ),
+                    format!("... Location of first supported candidate for '{path}.{var}'"),
                 ))
             });
             cx.msgs.push(crate::Msg {
@@ -1968,12 +1944,18 @@ pub(crate) fn finish_fsms(
                 // `sampleVscp->v3error`: at the declaration of the state variable.
                 let (line, col) = {
                     let g = cx.cov.as_mut().expect("coverage generator");
-                    g.pos_of(cx.design, info.var_syms[vid.index()].expect("state variable"))
+                    g.pos_of(
+                        cx.design,
+                        info.var_syms[vid.index()].expect("state variable"),
+                    )
                 };
-                if let Some((file, line, col, len)) = srcs.locate_lc(cx.design, f.anchor, line, col, &f.name) {
-                    for path in &insts {
+                if let Some((file, line, col, len)) =
+                    srcs.locate_lc(cx.design, f.anchor, line, col, &f.name)
+                {
+                    // The first instance names the error (one error per definition).
+                    if let Some(path) = insts.first() {
                         cx.msgs.push(crate::Msg {
-                            file: file.clone(),
+                            file,
                             line,
                             col,
                             text,
@@ -1985,7 +1967,6 @@ pub(crate) fn finish_fsms(
                                 other: None,
                             })),
                         });
-                        break;
                     }
                 }
                 continue;
@@ -2120,7 +2101,6 @@ pub(crate) fn finish_fsms(
         });
     }
 }
-
 
 /// Source files read to size a diagnostic's caret: the lines of each.
 #[derive(Default)]

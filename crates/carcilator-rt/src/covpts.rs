@@ -212,11 +212,11 @@ impl Registry {
         };
         let mut ids = [0u64; 2];
         let mut n = 0;
-        if first || new != old {
-            if let Some(&id) = tab.states.get(&new) {
-                ids[n] = id;
-                n += 1;
-            }
+        if (first || new != old)
+            && let Some(&id) = tab.states.get(&new)
+        {
+            ids[n] = id;
+            n += 1;
         }
         if !first
             && new != old

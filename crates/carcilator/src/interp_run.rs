@@ -62,12 +62,18 @@ pub fn elaborate(
                                 state: e.state,
                                 arc_incl_cond: e.incl_cond,
                                 expand: match e.expand {
-                                    carc_front::fsm_spec::Expand::Auto => carc_elab::FsmExpand::Auto,
+                                    carc_front::fsm_spec::Expand::Auto => {
+                                        carc_elab::FsmExpand::Auto
+                                    }
                                     carc_front::fsm_spec::Expand::AutoExpand => {
                                         carc_elab::FsmExpand::AutoExpand
                                     }
-                                    carc_front::fsm_spec::Expand::Full => carc_elab::FsmExpand::Full,
-                                    carc_front::fsm_spec::Expand::Default => carc_elab::FsmExpand::Default,
+                                    carc_front::fsm_spec::Expand::Full => {
+                                        carc_elab::FsmExpand::Full
+                                    }
+                                    carc_front::fsm_spec::Expand::Default => {
+                                        carc_elab::FsmExpand::Default
+                                    }
                                 },
                             },
                         })

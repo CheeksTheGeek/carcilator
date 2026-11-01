@@ -132,7 +132,10 @@ mod tests {
             &mut o,
         );
         assert_eq!(o.len(), 2);
-        assert_eq!((o[0].var.as_str(), o[0].state, o[0].expand), ("state", true, Expand::Full));
+        assert_eq!(
+            (o[0].var.as_str(), o[0].state, o[0].expand),
+            ("state", true, Expand::Full)
+        );
         assert_eq!((o[1].var.as_str(), o[1].incl_cond), ("a", true));
     }
 }

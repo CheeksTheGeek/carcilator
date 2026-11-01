@@ -236,3 +236,32 @@ endmodule
     );
     assert!(out.contains("all finished"), "{out}");
 }
+
+#[test]
+fn class_method_reads_module_variable_driven_by_static_logic() {
+    let out = same(
+        "class_reads_module_var",
+        r#"
+module t;
+  bit [2:0] y;
+  bit [2:0] z;
+  assign z[0] = 1'b1;
+  assign z[1] = !(y[0]);
+  assign z[2] = !(|y[1:0]);
+  class Foo;
+    task run();
+      $display("z=%b", z);
+      if (z !== 3'b001) $display("bad %0b", z);
+    endtask
+  endclass
+  initial begin
+    static Foo foo = new;
+    #10 y = 3'b111;
+    #1 foo.run();
+    $finish;
+  end
+endmodule
+"#,
+    );
+    assert!(out.contains("z=001") && !out.contains("bad"), "{out}");
+}

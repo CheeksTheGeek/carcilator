@@ -79,15 +79,19 @@ pub fn externally_referenced(d: &Design) -> HashSet<(DefId, VarId)> {
         };
         def.bodies.iter().for_each(&mut visit_body);
     }
-    for pkg in d.packages.iter() {
-        for b in pkg.bodies.iter() {
-            for blk in b.blocks.iter() {
-                for &v in &blk.ops {
-                    crate::util::op_places(&b.values[v].op, &mut |p| {
-                        hier_targets(p, &mut |_, var| conservative(d, var, &mut out))
-                    });
-                }
+    // Package and class bodies (a class declared in a module reaches the module's variables by
+    // an upward path) have no instance of their own: any variable they name stays live.
+    let outside = pkgs_and_classes(d);
+    for b in outside {
+        for blk in b.blocks.iter() {
+            for &v in &blk.ops {
+                crate::util::op_places(&b.values[v].op, &mut |p| {
+                    hier_targets(p, &mut |_, var| conservative(d, var, &mut out))
+                });
             }
+            crate::util::term_places(&blk.term, &mut |p| {
+                hier_targets(p, &mut |_, var| conservative(d, var, &mut out))
+            });
         }
     }
     for inst in d.insts.iter() {
@@ -111,6 +115,13 @@ pub fn externally_referenced(d: &Design) -> HashSet<(DefId, VarId)> {
         }
     }
     out
+}
+
+fn pkgs_and_classes(d: &Design) -> impl Iterator<Item = &Body> {
+    d.packages
+        .iter()
+        .flat_map(|p| p.bodies.iter())
+        .chain(d.classes.iter().flat_map(|c| c.bodies.iter()))
 }
 
 fn conservative(d: &Design, var: VarId, out: &mut HashSet<(DefId, VarId)>) {

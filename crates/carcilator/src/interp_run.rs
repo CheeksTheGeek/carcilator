@@ -72,14 +72,12 @@ pub(crate) fn elaborate(
                 }) => dm.top_name,
                 _ => String::new(),
             };
-            let is_no_inline = |m: &str| no_inline.iter().any(|n| n == m);
-            d.no_inline = no_inline.clone();
+            d.no_inline = no_inline;
             carc_elab::randinit::apply(
                 &mut d,
                 &carc_elab::randinit::ResetSpec {
                     root: &root,
                     reset_vars: opts.x_initial_set && opts.x_initial == "unique",
-                    no_inline: &is_no_inline,
                 },
             );
             Some(d)

@@ -50,15 +50,7 @@ fn run_file(
     let mut d = elaborate_with(&sd, &mut diag, eo);
     assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
     d.no_inline = no_inline_mods.iter().map(|m| (*m).to_string()).collect();
-    let no_inline = |m: &str| no_inline_mods.contains(&m);
-    apply(
-        &mut d,
-        &ResetSpec {
-            root,
-            reset_vars,
-            no_inline: &no_inline,
-        },
-    );
+    apply(&mut d, &ResetSpec { root, reset_vars });
     carc_ir::verify(&d).expect("verify");
     let rt = RtOptions {
         x_initial: XInitial::Zero,

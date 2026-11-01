@@ -8,7 +8,7 @@
 //! several times (`--inline-mult`) or is public; only the pragma is honoured here.
 
 use crate::public_spec::module_ranges;
-use crate::src_text::mask_comments;
+use crate::src_text::{is_ident_byte, mask_comments};
 use carc_options::options::Options;
 
 /// The modules marked `no_inline_module` in the sources of `opts`.
@@ -23,11 +23,16 @@ pub fn no_inline_modules(opts: &Options) -> Vec<String> {
 }
 
 fn scan(src: &str, out: &mut Vec<String>) {
+    let m = mask_comments(src);
+    let mods = module_ranges(&m);
+    for (name, s, e) in &mods {
+        if has_class(&m[*s..*e]) && !out.contains(name) {
+            out.push(name.clone());
+        }
+    }
     if !src.contains("no_inline_module") {
         return;
     }
-    let m = mask_comments(src);
-    let mods = module_ranges(&m);
     let mut from = 0;
     while let Some(i) = src[from..].find("/*") {
         let p = from + i;
@@ -45,6 +50,30 @@ fn scan(src: &str, out: &mut Vec<String>) {
     }
 }
 
+/// Does masked module text declare a class (`V3Inline`: "Contains class")? `typedef class C;` is
+/// a forward declaration, not a class.
+fn has_class(m: &str) -> bool {
+    let b = m.as_bytes();
+    let mut prev = "";
+    let mut i = 0;
+    while i < b.len() {
+        if !is_ident_byte(b[i]) {
+            i += 1;
+            continue;
+        }
+        let st = i;
+        while i < b.len() && is_ident_byte(b[i]) {
+            i += 1;
+        }
+        let w = &m[st..i];
+        if w == "class" && prev != "typedef" {
+            return true;
+        }
+        prev = w;
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::scan;
@@ -57,5 +86,15 @@ mod tests {
             &mut v,
         );
         assert_eq!(v, vec!["sub".to_string()]);
+    }
+
+    #[test]
+    fn module_with_a_class_keeps_its_scope() {
+        let mut v = Vec::new();
+        scan(
+            "module a; typedef class C; endmodule\nmodule b; class K; endclass endmodule\n",
+            &mut v,
+        );
+        assert_eq!(v, vec!["b".to_string()]);
     }
 }

@@ -69,8 +69,9 @@ pub struct Design {
     pub timescale: TimeScale,
     /// File table.
     pub files: SourceMap,
-    /// Modules marked `/*verilator no_inline_module*/`: Verilator keeps each instance of one as
-    /// its own scope instead of flattening it into the parent (see [`Design::vl_order`]).
+    /// Modules Verilator keeps out of their parents: marked `/*verilator no_inline_module*/`, or
+    /// holding a class (`V3Inline` "Contains class"). Each instance is a scope of its own instead
+    /// of being flattened (see [`Design::vl_order`]); interfaces never inline either.
     #[serde(default)]
     pub no_inline: Vec<String>,
 }
@@ -101,8 +102,8 @@ impl Design {
 
     /// Does Verilator keep instance `i` as a scope of its own?
     pub fn is_no_inline(&self, i: InstId) -> bool {
-        let name = self.defs[self.insts[i].def].name.as_str();
-        self.no_inline.iter().any(|n| n == name)
+        let def = &self.defs[self.insts[i].def];
+        def.kind == DefKind::Interface || self.no_inline.iter().any(|n| n == def.name.as_str())
     }
 
     /// The order in which Verilator runs same-region processes of different instances (initial

@@ -37,7 +37,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             return None;
         }
         let has_z = b.value.iter().zip(&b.unknown).any(|(v, u)| v & u != 0);
-        if has_z && m.nets4 {
+        // A Z bit is a tri-state driver: `two_state_const` records it (`saw_z`) so the design is
+        // elaborated again with four-state nets, and keeps it there. (Departure: Verilator also
+        // randomises Z bits that stay in a two-state design.)
+        if has_z {
             return None;
         }
         if !self.cx.samp.enabled || self.cx.in_class {
@@ -82,9 +85,6 @@ pub struct ResetSpec<'a> {
     /// 0, all ones or random as `+verilator+rand+reset+` says when the model runs. Off: only the
     /// `__Vxrand___N` variables of `--x-assign unique` are initialised.
     pub reset_vars: bool,
-    /// Does the module called this keep its own Verilator scope (`/*verilator no_inline_module*/`)
-    /// instead of being inlined into its parent's?
-    pub no_inline: &'a dyn Fn(&str) -> bool,
 }
 
 /// Where an instance's variables live in Verilator's flattened model: the scope that holds them
@@ -106,7 +106,7 @@ fn join(a: &str, b: &str) -> String {
     }
 }
 
-fn homes(d: &Design, spec: &ResetSpec<'_>) -> Vec<Option<Home>> {
+fn homes(d: &Design) -> Vec<Option<Home>> {
     let mut out: Vec<Option<Home>> = vec![None; d.insts.len()];
     let mut stack: Vec<(InstId, String)> = Vec::new();
     for &t in &d.tops {
@@ -115,7 +115,7 @@ fn homes(d: &Design, spec: &ResetSpec<'_>) -> Vec<Option<Home>> {
     while let Some((i, parent_full)) = stack.pop() {
         let inst = &d.insts[i];
         let full = join(&parent_full, inst.name.as_str());
-        let home = if (spec.no_inline)(d.defs[inst.def].name.as_str()) {
+        let home = if d.is_no_inline(i) {
             Home {
                 scope: full.clone(),
                 rel: String::new(),
@@ -174,7 +174,7 @@ pub fn apply(d: &mut Design, spec: &ResetSpec<'_>) {
     if !any {
         return;
     }
-    let homes = homes(d, spec);
+    let homes = homes(d);
     // Instances of one definition in different homes get their own copy of the definition.
     let mut seen: HashMap<(usize, Home), DefId> = HashMap::new();
     let mut first: std::collections::HashSet<usize> = std::collections::HashSet::new();

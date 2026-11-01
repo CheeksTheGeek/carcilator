@@ -366,6 +366,19 @@ fn emit_planned_in(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
     // `--vpi` with public variables: the plain kernel layout (`w.s{i}` fields) gives the VPI
     // accessors uniform storage. A driver main needs the static partition and registers its
     // scopes only.
+    // A C++ test main drives the model through ports and also reads public variables over VPI:
+    // every unit runs on the event kernel (`all_dynamic`), so the public variables are plain
+    // `World` fields the table reaches, while the typed model still serves the ports.
+    if lay.vpi
+        && lay.vpi_flat_scope
+        && testbench.is_some()
+        && design.insts.len() == 1
+        && crate::vpi::has_public(design)
+        && let Ok(Some(p)) = crate::stat::plan(design, false, true, true, lay.max_ops)
+        && let Ok(em) = emit_with(design, Some(p), testbench, lay)
+    {
+        return Ok(em);
+    }
     if lay.vpi && testbench.is_none() && crate::vpi::has_public(design) {
         // A hierarchy takes the hierarchical emitter: its per-instance `WI<i>` structs hold the
         // public variables of every instance (`vpi.rs` registers them as `i<inst>.s<var>`),

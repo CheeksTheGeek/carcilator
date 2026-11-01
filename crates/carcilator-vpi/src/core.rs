@@ -57,6 +57,13 @@ pub enum Kind {
         dims: Vec<(i32, i32)>,
         pos: usize,
     },
+    /// The elements of an array variable (`VerilatedVpioRegIter`): every remaining unpacked
+    /// index tuple, last dimension fastest.
+    RegIter {
+        base: Box<VarH>,
+        tuples: Vec<Vec<i32>>,
+        pos: usize,
+    },
     /// Variables of a scope.
     VarIter {
         items: Vec<usize>,
@@ -407,6 +414,11 @@ pub fn force_bits(vh: &VarH, value: Option<&BitVec>) -> bool {
 
 /// `VerilatedVpioVar::withIndex`: apply one index to the handle (`verilated_vpi.cpp:740-780`).
 pub fn with_index(src: &VarH, index: i32) -> Option<vpiHandle> {
+    with_index_h(src, index).map(|vh| new_handle(Kind::Var(Box::new(vh))))
+}
+
+/// `VerilatedVpioVar::withIndex` on a handle value.
+pub fn with_index_h(src: &VarH, index: i32) -> Option<VarH> {
     let t = vpi::table()?;
     let v = &t.vars[src.var];
     let nun = v.unpacked.len();
@@ -443,7 +455,7 @@ pub fn with_index(src: &VarH, index: i32) -> Option<vpiHandle> {
         vh.bit_off = src.bit_off + chunk * (index - r).unsigned_abs();
         vh.bit_w = chunk;
     }
-    Some(new_handle(Kind::Var(Box::new(vh))))
+    Some(vh)
 }
 
 // ----- callbacks -----

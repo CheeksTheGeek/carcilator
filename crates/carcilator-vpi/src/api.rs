@@ -296,6 +296,21 @@ pub extern "C" fn vpi_handle_by_name(namep: *mut c_char, scope: vpiHandle) -> vp
     let Some(t) = vpi::table() else {
         return std::ptr::null_mut();
     };
+    // A struct variable as the scope: `vpi_handle_by_name("member", struct_handle)`
+    // (`VerilatedVpioVar::withMember`).
+    if let Some(sv) = var_of(scope) {
+        let var = &t.vars[sv.var];
+        if var.kind != VarKind::Struct {
+            return std::ptr::null_mut();
+        }
+        let full = format!("{}.{}", var.name, name);
+        return t
+            .vars
+            .iter()
+            .position(|v| v.scope == var.scope && v.name == full)
+            .and_then(var_handle)
+            .unwrap_or(std::ptr::null_mut());
+    }
     if let Some(r) = name.strip_prefix("$root.") {
         name = r.to_owned();
     } else if let Some(si) = scope_of(scope) {
@@ -513,6 +528,36 @@ pub extern "C" fn vpi_iterate(ty: i32, object: vpiHandle) -> vpiHandle {
             new_handle(Kind::VarIter { items, pos: 0 })
         }
         vpiReg => match kind {
+            Some(Kind::Var(v)) => {
+                // `VerilatedVpioRegIter`: the remaining unpacked dimensions, each from its
+                // right bound toward its left, the last dimension fastest.
+                let var = &t.vars[v.var];
+                let ranges: Vec<(i32, i32)> = var.unpacked.get(v.n_idx..).unwrap_or(&[]).to_vec();
+                let mut tuples: Vec<Vec<i32>> = Vec::new();
+                if !ranges.is_empty() {
+                    let mut cur: Vec<i32> = ranges.iter().map(|&(_, r)| r).collect();
+                    let inside = |i: i32, (l, r): (i32, i32)| i >= l.min(r) && i <= l.max(r);
+                    'outer: loop {
+                        tuples.push(cur.clone());
+                        for k in (0..ranges.len()).rev() {
+                            let (l, r) = ranges[k];
+                            cur[k] += if l > r { 1 } else { -1 };
+                            if inside(cur[k], ranges[k]) {
+                                continue 'outer;
+                            }
+                            if k == 0 {
+                                break 'outer;
+                            }
+                            cur[k] = r;
+                        }
+                    }
+                }
+                new_handle(Kind::RegIter {
+                    base: v.clone(),
+                    tuples,
+                    pos: 0,
+                })
+            }
             Some(Kind::Scope(s)) => {
                 let mut items: Vec<usize> = (0..t.vars.len())
                     .filter(|&i| {
@@ -611,6 +656,14 @@ pub extern "C" fn vpi_scan(object: vpiHandle) -> vpiHandle {
             *pos += 1;
             new_handle(Kind::Range { left: l, right: r })
         }),
+        Kind::RegIter { base, tuples, pos } => tuples.get(*pos).and_then(|tup| {
+            *pos += 1;
+            let mut vh = (**base).clone();
+            for &i in tup {
+                vh = with_index_h(&vh, i)?;
+            }
+            Some(new_handle(Kind::Var(Box::new(vh))))
+        }),
         Kind::VarIter { items, pos } => items.get(*pos).and_then(|&v| {
             *pos += 1;
             var_handle(v)
@@ -668,6 +721,19 @@ pub extern "C" fn vpi_get(property: i32, object: vpiHandle) -> i32 {
                 _ => vpiUndefined,
             };
         }
+        vpiPacked => {
+            // `isStructOrUnion` is 0; a packed aggregate would be 1; anything else is an error.
+            if let Some(Kind::Var(v)) = &kind
+                && vpi::table().is_some_and(|t| t.vars[v.var].kind == VarKind::Struct)
+            {
+                return 0;
+            }
+            vpi_error(format!(
+                "vpi_get: Unsupported property '{}', nothing will be returned",
+                prop_name(property)
+            ));
+            return vpiUndefined;
+        }
         vpiDirection | vpiScalar | vpiVector | vpiSize | vpiSigned => {
             let v = match &kind {
                 Some(Kind::Var(v)) => &**v,
@@ -724,7 +790,10 @@ pub extern "C" fn vpi_get_str(property: i32, object: vpiHandle) -> *mut c_char {
         (vpiName, Kind::Scope(s)) => t.map(|t| last_component(&t.scopes[*s].name).to_owned()),
         (vpiFullName, Kind::Scope(s)) => t.map(|t| scope_fullname(&t.scopes[*s].name).to_owned()),
         (vpiDefName, Kind::Scope(s)) => t.map(|t| t.scopes[*s].defname.clone()),
-        (vpiName, Kind::Var(v)) => t.map(|t| t.vars[v.var].name.clone()),
+        (vpiName, Kind::Var(v)) => t.map(|t| {
+            let n = &t.vars[v.var].name;
+            n.rsplit_once('.').map_or(n.clone(), |(_, m)| m.to_owned())
+        }),
         (vpiFullName, Kind::Var(v)) => Some(var_fullname(v)),
         (vpiName | vpiFullName | vpiDefName, _) => Some(String::new()),
         (vpiType, _) => {
@@ -1199,7 +1268,7 @@ pub extern "C" fn vpi_put_value(
             }
         }
         Kind::Const(_) => {
-            vpi_warning("vpi_put_value: Ignoring vpi_put_value to constant".into());
+            vpi_warning("vpi_put_value: Ignoring vpi_put_value to vpiConstant '<null>'".into());
         }
         _ => vpi_error(format!("vpi_put_value: Unsupported vpiHandle ({object:p})")),
     }

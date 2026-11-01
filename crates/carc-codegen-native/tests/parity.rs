@@ -326,3 +326,31 @@ endmodule
     );
     assert!(out.starts_with("1 0\n0\n"), "{out}");
 }
+
+/// Z reaches a `logic` variable through a continuous assign and a port connection, and a
+/// procedural block that case-compares a tri net sees the Z (`zset`), in generated code too.
+#[test]
+fn z_reaches_plain_variables_and_case_compares_natively() {
+    let out = same(
+        "z_plain_var",
+        r#"module sub (output logic [7:0] val);
+  assign val = $root.t.bus;
+endmodule
+module t;
+  tri [7:0] bus;
+  logic we;
+  assign bus = we ? 8'hCC : 8'hzz;
+  logic [7:0] rb;
+  sub u (.val(rb));
+  initial begin
+    we = 0;
+    #1 $display("%b %b", bus === 8'hzz, rb === 8'hzz);
+    we = 1;
+    #1 $display("%b %b", bus === 8'hzz, rb === 8'hcc);
+    $finish;
+  end
+endmodule
+"#,
+    );
+    assert!(out.starts_with("1 1\n0 1\n"), "{out}");
+}

@@ -487,6 +487,9 @@ struct P1<'d> {
     z_items: Vec<(usize, usize)>,
     /// Every net or `inout` port: the variables that may be four-state (`zset`).
     z_cand: std::collections::HashSet<(usize, String)>,
+    /// Plain variables (`logic` ports and locals): four-state only when Z reaches them through a
+    /// continuous assign or port connection (`zset`).
+    z_var_cand: std::collections::HashSet<(usize, String)>,
     /// `inout` ports declared `tri0`/`tri1`: the pull their alias chain inherits.
     pull_ports: Vec<(DefId, carc_ir::VarId, carc_ir::Resolution)>,
     pkgs: PkgTable,
@@ -705,7 +708,16 @@ impl<'d> P1<'d> {
                     if may4 {
                         self.z_cand.insert((di, name.clone()));
                     }
-                    let keep4 = may4 && self.mode.net4(di, &name);
+                    let is_var = !may4 && m.kind() == YK::Variable;
+                    if is_var {
+                        self.z_var_cand.insert((di, name.clone()));
+                    }
+                    let keep4 = (may4 && self.mode.net4(di, &name))
+                        || (is_var
+                            && self
+                                .mode
+                                .z
+                                .is_some_and(|z| z.nets.contains(&(di, name.clone()))));
                     let Some(ty) = self.type_of(*m, "variable", keep4) else {
                         continue;
                     };
@@ -1307,6 +1319,7 @@ fn elaborate_in(
         z_decl: Vec::new(),
         z_items: Vec::new(),
         z_cand: Default::default(),
+        z_var_cand: Default::default(),
         pull_ports: Vec::new(),
         pkgs: PkgTable::default(),
         pkg_infos: Vec::new(),
@@ -1435,6 +1448,7 @@ fn elaborate_in(
         decl: std::mem::take(&mut p.z_decl),
         procs: std::mem::take(&mut p.z_items),
         cand: std::mem::take(&mut p.z_cand),
+        var_cand: std::mem::take(&mut p.z_var_cand),
     };
     for (di, o) in outs.into_iter().enumerate() {
         zseeds.procs.extend(o.z_lit.iter().map(|i| (di, *i)));
@@ -2235,6 +2249,9 @@ fn lower_proc<'d>(
     };
     let b = BodyBuilder::new(types);
     let mut lw = Lower::new(cx, b);
+    // A procedural block that reads or writes a net or variable holding Z keeps its expressions
+    // four-state (`zset`).
+    lw.expr4 = lw.cx.expr4_item();
     let Some(mut st) = s.body() else {
         lw.b.ret(None);
         return (kind, Sensitivity::None, lw.b.finish());

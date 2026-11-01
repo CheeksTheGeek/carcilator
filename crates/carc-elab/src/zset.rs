@@ -27,6 +27,9 @@ pub(crate) struct ZSeeds {
     pub procs: Vec<(usize, usize)>,
     /// Every variable the second pass would type with `keep4(true)`: (definition, name).
     pub cand: HashSet<(usize, String)>,
+    /// Plain variables that carry Z only through continuous assigns and port connections: a
+    /// procedural block neither reads Z out of them nor writes it into them.
+    pub var_cand: HashSet<(usize, String)>,
 }
 
 /// The nets and processes that need four-state expressions in the second pass.
@@ -92,7 +95,11 @@ pub(crate) fn compute(d: &Design, seeds: &ZSeeds) -> ZSet {
         let def = d.insts[inst].def;
         (def.index(), d.defs[def].vars[v].name.as_str().to_string())
     };
-    let cand = |n: Node| seeds.cand.contains(&name_of(n.0, n.1));
+    let cand = |n: Node| {
+        let k = name_of(n.0, n.1);
+        seeds.cand.contains(&k) || seeds.var_cand.contains(&k)
+    };
+    let is_var = |n: Node| seeds.var_cand.contains(&name_of(n.0, n.1));
     let resolve_node = |from: InstId, h: &Option<HierPath>, v: VarId| -> Option<Node> {
         let inst = match h {
             None => from,
@@ -115,16 +122,18 @@ pub(crate) fn compute(d: &Design, seeds: &ZSeeds) -> ZSet {
         m
     };
     let seed_procs: HashSet<(usize, usize)> = seeds.procs.iter().copied().collect();
-    let mut add_flow = |from: InstId, io: &Io, proc_key: Option<(usize, usize)>| {
+    let mut add_flow = |from: InstId, io: &Io, proc_key: Option<(usize, usize)>, cont: bool| {
+        // a procedural block does not move Z through a plain variable
+        let ok = |n: &Node| cand(*n) && (cont || !is_var(*n));
         let rd: Vec<Node> =
             io.0.iter()
                 .filter_map(|(h, v)| resolve_node(from, h, *v))
-                .filter(|n| cand(*n))
+                .filter(|n| ok(n))
                 .collect();
         let wr: Vec<Node> =
             io.1.iter()
                 .filter_map(|(h, v)| resolve_node(from, h, *v))
-                .filter(|n| cand(*n))
+                .filter(|n| ok(n))
                 .collect();
         for w in &wr {
             for r in &rd {
@@ -138,20 +147,48 @@ pub(crate) fn compute(d: &Design, seeds: &ZSeeds) -> ZSet {
             }
         }
     };
+    // procedural blocks that compare with `===`/`!==`/`==?`: (definition, process) -> the nodes
+    // they read. One that reads a node holding Z must see it four-state.
+    let mut case_readers: HashMap<(usize, usize), Vec<Node>> = HashMap::new();
     for (iid, inst) in d.insts.iter_enumerated() {
         let def = &d.defs[inst.def];
         // bodies are scanned once per instance (the hierarchical paths resolve per instance);
         // `io` is cheap compared with elaboration
         for (pi, p) in def.procs.iter_enumerated() {
             let io = body_io(&def.bodies[p.body]);
-            add_flow(iid, &io, Some((inst.def.index(), pi.index())));
+            if p.kind != carc_ir::ProcKind::ContAssign
+                && def.bodies[p.body].values.iter().any(|v| {
+                    matches!(
+                        v.op,
+                        Op::Bin(
+                            carc_ir::BinOp::CaseEq
+                                | carc_ir::BinOp::CaseNe
+                                | carc_ir::BinOp::WildEq
+                                | carc_ir::BinOp::WildNe,
+                            ..
+                        )
+                    )
+                })
+            {
+                let rd = io.0.iter().filter_map(|(h, v)| resolve_node(iid, h, *v));
+                case_readers
+                    .entry((inst.def.index(), pi.index()))
+                    .or_default()
+                    .extend(rd.filter(|n| cand(*n)));
+            }
+            add_flow(
+                iid,
+                &io,
+                Some((inst.def.index(), pi.index())),
+                p.kind == carc_ir::ProcKind::ContAssign,
+            );
         }
         for &c in &inst.children {
             for pb in &d.insts[c].ports {
                 match pb {
                     PortBinding::Connect { conn, .. } => {
                         let io = body_io(&def.bodies[*conn]);
-                        add_flow(iid, &io, None);
+                        add_flow(iid, &io, None, true);
                     }
                     PortBinding::Alias { port, target } => {
                         if let Some(t) = resolve_node(iid, &Some(target.path.clone()), target.var) {
@@ -206,6 +243,12 @@ pub(crate) fn compute(d: &Design, seeds: &ZSeeds) -> ZSet {
     let mut procs: HashSet<(usize, usize)> = seed_procs;
     for (k, ws) in &proc_writes {
         if ws.iter().any(|n| nets.contains(&name_of(n.0, n.1))) {
+            procs.insert(*k);
+        }
+    }
+    // a procedural block that case-compares a net or variable that can hold Z
+    for (k, rd) in &case_readers {
+        if rd.iter().any(|n| nets.contains(&name_of(n.0, n.1))) {
             procs.insert(*k);
         }
     }

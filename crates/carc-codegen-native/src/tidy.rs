@@ -250,9 +250,8 @@ pub(crate) fn split_state(src: &str, min_fields: usize, per: usize) -> Option<St
             let recv_ok = (i >= 1
                 && b[i - 1] == b's'
                 && (i < 2 || !(is_ident(b[i - 2]) || b[i - 2] == b'.')))
-                || (i >= 4
-                    && &b[i - 4..i] == b"w.sd"
-                    && (i < 5 || !(is_ident(b[i - 5]) || b[i - 5] == b'.')));
+                // `w.sd.v3`, `self.w.sd.v3`, `(*w).sd.v3`: the state of the world, whoever holds it
+                || (i >= 3 && &b[i - 3..i] == b".sd");
             if recv_ok {
                 let d = b[i + 2..].iter().take_while(|c| c.is_ascii_digit()).count();
                 if d > 0 && b.get(i + 2 + d).is_none_or(|c| !is_ident(*c)) {
@@ -310,7 +309,7 @@ mod tests {
 
     #[test]
     fn splits_a_big_state_struct_and_its_accesses() {
-        let src = "use x;\n#[derive(Clone)]\npub struct D0 {\n    pub v1: u8,\n    pub v2: u16,\n    pub n3: u8,\n    pub v4: [u64; 3],\n    pub dm: [u64; 2],\n    pub v5: u8,\n}\n\nimpl D0 {\n    pub fn new() -> Self {\n        D0 {\n            v1: 0,\n            v2: 0,\n            n3: 0,\n            v4: [0u64; 3],\n            dm: [0; 2],\n            v5: 0,\n        }\n    }\n}\n\npub fn u0_1(s: &mut D0) {\nlet a: u8 = s.v1;\ns.n3 = (s.v2 as u8) + s.v5 + s.v4[0] as u8 + s.dm[0] as u8;\n}\npub struct F5 { pub v1: u8 }\nfn q(w: &mut World) { let x = w.sd.v2; let y = w.f5.v1; let z = ws.v1; let t = xs.v1; let u = w.sd.v22; }\n";
+        let src = "use x;\n#[derive(Clone)]\npub struct D0 {\n    pub v1: u8,\n    pub v2: u16,\n    pub n3: u8,\n    pub v4: [u64; 3],\n    pub dm: [u64; 2],\n    pub v5: u8,\n}\n\nimpl D0 {\n    pub fn new() -> Self {\n        D0 {\n            v1: 0,\n            v2: 0,\n            n3: 0,\n            v4: [0u64; 3],\n            dm: [0; 2],\n            v5: 0,\n        }\n    }\n}\n\npub fn u0_1(s: &mut D0) {\nlet a: u8 = s.v1;\ns.n3 = (s.v2 as u8) + s.v5 + s.v4[0] as u8 + s.dm[0] as u8;\n}\npub struct F5 { pub v1: u8 }\nfn q(w: &mut World) { let x = w.sd.v2; let m = self.w.sd.n3; let y = w.f5.v1; let z = ws.v1; let t = xs.v1; let u = w.sd.v22; }\n";
         let out = split_state(src, 3, 2).expect("split");
         // groups of two movable fields: (v1, v2), (n3, v4), (v5)
         assert!(
@@ -337,7 +336,7 @@ mod tests {
         // another struct's `v1` and receivers that merely end in `s` stay
         assert!(
             out.contains(
-                "w.sd.g0.v2; let y = w.f5.v1; let z = ws.v1; let t = xs.v1; let u = w.sd.v22;"
+                "w.sd.g0.v2; let m = self.w.sd.g1.n3; let y = w.f5.v1; let z = ws.v1; let t = xs.v1; let u = w.sd.v22;"
             ),
             "{out}"
         );

@@ -91,8 +91,12 @@ pessimistic; CPU seconds and rustc `-Ztime-passes` are the robust numbers).
    grows faster than linearly (synthetic, 60 000 accesses: 2.1 s up to 4 000 fields, 4.8 s at 15 000, 15.2 s at
    60 000). The flattened EH2 hiperf state `D0` has 60 000 fields and about a million accesses: type checking took
    170 of its ~400 s. `split_state` groups the `v<N>`/`n<N>` fields into sub-structs of 1 500 (`s.v7 -> s.g0.v7`,
-   text pass, only when exactly one state struct has more than 4 000 fields) and builds all-zero groups with
-   `zeroed()`: type check 170 s -> 28 s, the rustc total 261 s -> 195 s.
+   text pass, only when `main.rs` holds exactly one state struct with more than 4 000 fields, so never for the grouped
+   per-Definition crates, whose struct and accessors sit together in a group crate) and builds all-zero groups with
+   `zeroed()`: type check 170 s -> 28 s, the rustc total 261 s -> 195 s. The accessors are `s.vN`/`s.nN` and
+   `<anything>.sd.vN` (the model class uses `self.w.sd.v0`; the first full regress found that miss in
+   `t_benchmark_mux4k_onecpu`, `t_dump_dfg`, `t_math_synmul`, fixed in the next commit). `--trace` builds of a design
+   that big take the event-kernel path (no state struct), so they are unaffected.
 
 ## 4. Results (this worktree, final commit)
 
@@ -147,3 +151,18 @@ before, 0.74 s after, stdout identical to Verilator. EH2 default hello is byte-i
 rustc phases copy the generated `c/n_top` into a scratch workspace (the build deletes it) and run
 `RUSTC_BOOTSTRAP=1 RUSTFLAGS=-Ztime-passes cargo build --release`. The sampling that found items 2 and 3 was `gdb -p
 <pid> -batch -ex "bt 40"` on the generator and on the rustc compile thread (it has symbols).
+
+## 7. Regression evidence
+
+* `cargo test --release -p carc-codegen-native`: all suites green (17 + 31 + ... tests; new: `huge_instance_storage_is_not_dropped`
+  (a lowered threshold gives `ManuallyDrop<WI1>`, the default keeps the glue, and the ManuallyDrop build prints what the
+  interpreter prints), `triggers_on_wide_values_are_static` and `level_triggers_on_an_unpacked_array_are_static`
+  (output equals the interpreter's and `last_static_units() > 0`), and the `tidy` unit tests (parenthesis stripping and
+  the state split, including `self.w.sd.v3` receivers and a second struct that must stop the split)).
+* Full native regress (4 524 tests, `CARCILATOR_CODEGEN=native`, -j 4, the binary before the receiver fix): 2 422 pass
+  against the baseline's 2 425; the three that went from pass to fail were exactly the receiver miss above. After the fix
+  a 606-test filter that contains them, every 8th passing test and every wide/array/trigger/sens/nba/event/level/edge/gate
+  test: 606/606 pass natively (0 hybrid), and the same filter under the interpreter. The full run printed "using the
+  hybrid" 7 times (`t_class_new_noparen`, `t_event_class_fire`, `t_opt_split`, `t_sys_file_basic_mcd`,
+  `t_sys_random_concat`, `t_sys_readmem_dyn`, `t_union_unpacked`: classes, unions, `$strobe` in a function, `$readmem`
+  to a dynamic target), none near this work.

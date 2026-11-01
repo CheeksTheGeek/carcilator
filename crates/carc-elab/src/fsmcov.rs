@@ -113,8 +113,7 @@ pub struct VarAttr {
 /// An instance of a module marked by `fsm_register_wrapper`, as the detector needs it.
 pub(crate) struct Cell<'a> {
     pub desc: carc_front::fsm_spec::Wrapper,
-    /// The file of the instance and its name's line and column.
-    pub file: String,
+    /// The line and column of the instance name.
     pub at: (u32, u32),
     /// Port name to the expression connected to it.
     pub conns: Vec<(String, Expression<'a>)>,
@@ -2061,7 +2060,6 @@ pub(crate) fn finish_fsms(
             }
             cells.push(Cell {
                 desc: desc.clone(),
-                file: abs_file.clone(),
                 at: pos.of(sym),
                 conns,
                 params,

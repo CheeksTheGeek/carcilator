@@ -403,7 +403,35 @@ impl Fast<'_> {
         let nv = conv(val, vw, l.w);
         if let Root::Arr(pre, v, o, lin) = &l.root {
             if nba {
-                return unsup("non-blocking write to an array of wide elements");
+                // queued as (position, value, mask) limb arrays, applied by the commit pass
+                self.wr.push((pre.clone(), *v, *o, true, false));
+                let k = kw(rw);
+                let (xv, mv) = match &l.off {
+                    Off::Const(0) if l.w == rw => {
+                        (nv.clone(), format!("w_mask([!0u64; {k}], {rw})"))
+                    }
+                    Off::Const(c) if *c >= 0 && (*c as u64) + u64::from(l.w) <= u64::from(rw) => (
+                        format!(
+                            "{{ let mut x = [0u64; {k}]; w_ins(&mut x, {rw}, {c}, {}, &{}); x }}",
+                            l.w,
+                            as_arr(&nv, l.w)
+                        ),
+                        format!(
+                            "{{ let mut x = [0u64; {k}]; w_ins(&mut x, {rw}, {c}, {}, &w_mask([!0u64; {}], {})); x }}",
+                            l.w,
+                            kw(l.w),
+                            l.w
+                        ),
+                    ),
+                    Off::Never => (zero(rw), zero(rw)),
+                    _ => return unsup("non-blocking write to a dynamic part of an array element"),
+                };
+                let ent = |p: &str| format!("{pre}.q{v}.push(({p}, {xv}, {mv}));\n");
+                return Ok(match lin {
+                    Off::Never => String::new(),
+                    Off::Const(p) => ent(&format!("{p}usize")),
+                    Off::Dyn(e) => format!("if let Some(p) = {e} {{ {} }}\n", ent("p as usize")),
+                });
             }
             self.wr.push((pre.clone(), *v, *o, false, false));
             return Ok(match lin {

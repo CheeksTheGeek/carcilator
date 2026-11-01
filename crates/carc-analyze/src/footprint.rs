@@ -254,21 +254,38 @@ pub fn dpi_static_ok(types: &TypeTable, imp: &DpiImport) -> bool {
 /// Does every non-input local of a static function get assigned (whole) in the entry block before
 /// any read of it? Then keeping its value between calls is unobservable. Output parameters count
 /// as read (they are copied out). Reads through call arguments are treated as reads.
-pub fn static_locals_fresh(body: &Body) -> bool {
+pub fn static_locals_fresh(types: &TypeTable, body: &Body) -> bool {
     let local_of = |p: &Place| match p.root() {
         Some(Place::Local(l)) => Some(*l),
         _ => None,
     };
     let entry = &body.blocks[body.entry];
     let mut inited = std::collections::HashSet::new();
+    // `x = ...` and `x[w-1:0] = ...` (how a function result is assigned) set the whole local
+    let whole = |p: &Place| match p {
+        Place::Local(l) => Some(*l),
+        Place::Slice(b, lsb, w, _) => match (&**b, &body.values[*lsb].op) {
+            (Place::Local(l), Op::Const(Const::Bits(c)))
+                if !c.has_unknown()
+                    && c.low_u64() == 0
+                    && types
+                        .bits_info(body.locals[*l].ty)
+                        .is_some_and(|i| i.width == *w) =>
+            {
+                Some(*l)
+            }
+            _ => None,
+        },
+        _ => None,
+    };
     for v in &entry.ops {
         match &body.values[*v].op {
             Op::Write {
-                place: Place::Local(l),
+                place,
                 kind: WriteKind::Blocking,
                 ..
-            } => {
-                inited.insert(*l);
+            } if whole(place).is_some() => {
+                inited.insert(whole(place).expect("local"));
             }
             Op::Read(p) => {
                 if let Some(l) = local_of(p)
@@ -329,7 +346,7 @@ pub fn exports_static_ok(env: Env<'_>, keys: &[FKey]) -> bool {
                 .values
                 .iter()
                 .any(|v| matches!(v.op, Op::SysCall(..) | Op::DpiCall { .. }))
-            && (f.lifetime != Lifetime::Static || static_locals_fresh(body))
+            && (f.lifetime != Lifetime::Static || static_locals_fresh(&env.d.types, body))
     })
 }
 

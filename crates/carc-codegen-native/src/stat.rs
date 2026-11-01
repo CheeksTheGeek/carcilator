@@ -1101,10 +1101,8 @@ fn plan_with(
                 let _ = writeln!(fields, "    pub v{i}: Vec<{}>,", tyd(a.ew));
                 let _ = writeln!(inits, "            v{i}: vec![{}; {}],", zero(a.ew), a.len);
                 if nba_vars.get(&di).is_some_and(|s| s.contains(&i)) {
-                    if a.ew > 128 {
-                        return unsup("non-blocking write to an array of wide elements");
-                    }
-                    let t = ty(a.ew);
+                    // wide elements queue (position, value, mask) as limb arrays
+                    let t = tyd(a.ew);
                     let _ = writeln!(fields, "    pub q{i}: Vec<(usize, {t}, {t})>,");
                     let _ = writeln!(inits, "            q{i}: Vec::new(),");
                 }
@@ -1828,10 +1826,15 @@ fn plan_with(
                         let key = format!("{full}.{v}");
                         if shadow_seen.insert(key.clone()) {
                             let m = marks_for(*v, None);
-                            if nat_array(d, *owner, carc_ir::VarId::new(*v)).is_some() {
+                            if let Some(na) = nat_array(d, *owner, carc_ir::VarId::new(*v)) {
+                                let upd = if na.ew > 128 {
+                                    "for k in 0..e.len() { e[k] = (e[k] & !m[k]) | (x[k] & m[k]); }"
+                                } else {
+                                    "*e = (*e & !m) | (x & m);"
+                                };
                                 let _ = writeln!(
                                     gcommit,
-                                    "            if !{full}.q{v}.is_empty() {{ for (p, x, m) in {full}.q{v}.drain(..) {{ let e = &mut {full}.v{v}[p]; *e = (*e & !m) | (x & m); }} {m} }}"
+                                    "            if !{full}.q{v}.is_empty() {{ for (p, x, m) in {full}.q{v}.drain(..) {{ let e = &mut {full}.v{v}[p]; {upd} }} {m} }}"
                                 );
                             } else if m.is_empty() {
                                 let _ = writeln!(gcommit, "            {full}.v{v} = {full}.n{v};");

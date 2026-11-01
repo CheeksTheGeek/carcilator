@@ -1278,7 +1278,7 @@ impl<'a> Fast<'a> {
             }
             params.push((p.index(), dir, w_of(d, l.ty)?.0));
         }
-        if func.lifetime == Lifetime::Static && !static_locals_fresh(cbody) {
+        if func.lifetime == Lifetime::Static && !static_locals_fresh(&d.types, cbody) {
             return unsup("static function keeps a local between calls");
         }
         let known = sink.borrow().done.contains_key(&key);

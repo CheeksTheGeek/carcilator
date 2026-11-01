@@ -543,3 +543,41 @@ endmodule
     );
     assert!(out.starts_with("1\n1\n1\n"), "{out}");
 }
+
+/// An `inout` port connected to a bit or part select of a net names those bits of the net: the
+/// child's drivers and the parent's resolve together, pulls included (t_strength_buf_not,
+/// t_tri_array_pull).
+#[test]
+fn inout_port_aliases_a_select_natively() {
+    let out = same(
+        "inout_select_alias",
+        r#"module drv1 (inout wire b);
+  reg v = 1;
+  buf (strong0, pull1) u (b, v);
+endmodule
+module drv2 (input oe, input [1:0] d, inout wire [1:0] z);
+  assign z = oe ? d : 2'bzz;
+endmodule
+module t;
+  wire [3:0] bus;
+  wire [5:0] wide;
+  reg oe = 0;
+  pullup pu0 (bus[0]);
+  pullup pu1 (bus[1]);
+  drv1 a (.b(bus[0]));
+  drv1 b (.b(bus[3]));
+  drv2 c (.oe(oe), .d(2'b10), .z(wide[4:3]));
+  assign wide[3] = 1'b0;
+  assign wide[1:0] = 2'bzz;
+  initial begin
+    #1 $display("%b %b", bus[1:0], bus[3]);
+    $display("%b", wide[4:3] === 2'bz0);
+    oe = 1;
+    #1 $display("%b", wide[4:3] === 2'b10);
+    $finish;
+  end
+endmodule
+"#,
+    );
+    assert!(out.starts_with("11 1\n1\n1\n"), "{out}");
+}

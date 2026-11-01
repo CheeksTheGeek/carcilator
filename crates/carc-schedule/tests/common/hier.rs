@@ -157,6 +157,7 @@ pub fn build_h(hd: &[HDef], top: usize) -> HBuilt {
                         target: HierPlace {
                             path: HierPath::here(),
                             var: ids[*pvar],
+                            sel: None,
                         },
                     }),
                 }

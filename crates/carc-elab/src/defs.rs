@@ -2562,11 +2562,19 @@ fn lower_conns<'d>(
                         root: carc_ir::HierRoot::Up(0),
                         steps: Vec::new(),
                     };
-                    return Some(carc_ir::HierPlace { path, var: v });
+                    return Some(carc_ir::HierPlace {
+                    path,
+                    var: v,
+                    sel: None,
+                });
                 }
                 let v = *cx.all[cx.tree.def[t]].var_by_name.get(member)?;
                 let path = cx.tree.rel_path(cx.info().rep_inst, t)?;
-                Some(carc_ir::HierPlace { path, var: v })
+                Some(carc_ir::HierPlace {
+                    path,
+                    var: v,
+                    sel: None,
+                })
             });
             out.push(match target {
                 Some(target) => PortBinding::Alias {

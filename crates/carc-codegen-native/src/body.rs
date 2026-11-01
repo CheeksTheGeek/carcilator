@@ -222,6 +222,8 @@ pub(crate) struct Hier {
     /// Port aliases, resolved eagerly in instance order exactly as the interpreter builds
     /// `inst_cells` (`interp.rs` `build_cells`): (instance, port) to its storage.
     pub alias: HashMap<(usize, usize), (usize, usize)>,
+    /// Ports that name a bit range `(lsb, width)` of the storage they alias (`HierPlace::sel`).
+    pub view: HashMap<(usize, usize), (u32, u32)>,
     /// First kernel cell id of each package's variables.
     pub pkgbase: Vec<usize>,
     /// First kernel cell id of each class's statics.
@@ -937,15 +939,23 @@ impl<'a, 'b> Em<'a, 'b> {
             None
         };
         let loc = self.cx.var_loc(inst, v);
+        // the shared cell's width and state count (the port may name only some of its bits)
+        let sdecl = &self.cx.d.defs[self.cx.d.insts[carc_ir::InstId::new(loc.inst)].def].vars
+            [carc_ir::VarId::new(loc.var)];
         let net = loc.net.filter(|_| native.is_none()).map(|r| {
-            let i = types.bits_info(decl.ty).unwrap_or(BitsInfo {
+            let i = types.bits_info(sdecl.ty).unwrap_or(BitsInfo {
                 width: 1,
                 signed: false,
                 four_state: true,
             });
             (loc.net_field(), r, i.width, i.four_state)
         });
-        PRes {
+        let view = self
+            .cx
+            .hier
+            .as_ref()
+            .and_then(|h| h.view.get(&(inst, v)).copied());
+        let mut pr = PRes {
             root: match native {
                 Some((i, w)) => format!("bv({w}, w.sd.v{i} as u128)"),
                 None => format!("w.{}", loc.field),
@@ -963,7 +973,11 @@ impl<'a, 'b> Em<'a, 'b> {
             val: is_val(types, decl.ty),
             dsteps: vec![],
             pre: String::new(),
+        };
+        if let Some((l, w)) = view {
+            pr.push_bits(format!("Some({l}i64)"), w);
         }
+        pr
     }
 
     fn read_expr(&mut self, p: &Place, ty: carc_ir::TypeId) -> Res<String> {

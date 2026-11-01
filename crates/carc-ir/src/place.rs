@@ -61,6 +61,9 @@ pub struct HierPlace {
     pub path: HierPath,
     /// Variable in that instance's definition.
     pub var: VarId,
+    /// A constant bit range `(lsb, width)` of that variable: the port is a name for those bits
+    /// only (`.io(bus[3])`, `.io(bus[5:4])`); `None`: the whole variable.
+    pub sel: Option<(u32, u32)>,
 }
 
 /// An addressable location.

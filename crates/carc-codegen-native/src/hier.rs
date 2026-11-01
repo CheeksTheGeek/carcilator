@@ -630,6 +630,7 @@ pub(crate) fn emit_planned(
         n_cells += c.statics.len();
     }
     let mut alias: HashMap<(usize, usize), (usize, usize)> = HashMap::new();
+    let mut view: HashMap<(usize, usize), (u32, u32)> = HashMap::new();
     for (iid, inst) in design.insts.iter_enumerated() {
         for pb in &inst.ports {
             if let PortBinding::Alias { port, target } = pb {
@@ -640,6 +641,16 @@ pub(crate) fn emit_planned(
                         .copied()
                         .unwrap_or((ti, target.var.index()));
                     alias.insert((iid.index(), port.index()), t);
+                    let outer = view.get(&(ti, target.var.index())).copied();
+                    match (target.sel, outer) {
+                        (Some((l, w)), o) => {
+                            view.insert((iid.index(), port.index()), (l + o.map_or(0, |o| o.0), w));
+                        }
+                        (None, Some(o)) => {
+                            view.insert((iid.index(), port.index()), o);
+                        }
+                        (None, None) => {}
+                    }
                 }
             }
         }
@@ -647,6 +658,7 @@ pub(crate) fn emit_planned(
     cx.hier = Some(Hier {
         cellbase,
         alias,
+        view,
         pkgbase,
         clsbase,
     });

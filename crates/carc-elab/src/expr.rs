@@ -719,7 +719,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     }
 
     /// A whole variable of this instance (or of a child, through a hierarchical name) of exactly
-    /// type `ty`, for an inout/ref port alias.
+    /// type `ty`, or a constant bit or part select of a packed variable that is as wide as the
+    /// port, for an inout/ref port alias.
     pub(crate) fn alias_target(
         &mut self,
         e: Expression<'d>,
@@ -730,15 +731,71 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         } else {
             e
         };
+        if matches!(e.kind(), EK::ElementSelect | EK::RangeSelect) {
+            let base = e.select_value()?;
+            let bt = base.expr_type()?;
+            if !bt.canonical().is_integral() || bt.canonical().is_unpacked_array() {
+                return None;
+            }
+            let (l, r, ew) = Self::packed_dim(&bt);
+            let desc = l >= r;
+            let pos = |i: i64| -> i64 {
+                (if desc {
+                    i - i64::from(r)
+                } else {
+                    i64::from(r) - i
+                }) * i64::from(ew)
+            };
+            let (lsb, w) = match e.kind() {
+                EK::ElementSelect => (pos(Self::const_i64(e.selector()?)?), ew),
+                _ if e.range_selection_kind().unwrap_or(0) == 0 => {
+                    let (a, b) = (
+                        Self::const_i64(e.range_left()?)?,
+                        Self::const_i64(e.range_right()?)?,
+                    );
+                    (pos(a).min(pos(b)), e.expr_type()?.bit_width() as u32)
+                }
+                _ => return None,
+            };
+            let pw = self.b.types().bits_info(ty)?.width;
+            let whole = bt.bit_width() as u32;
+            if lsb < 0 || pw != w || i64::from(whole) < lsb + i64::from(w) {
+                return None;
+            }
+            let (mut hp, vty) = self.alias_whole(base)?;
+            if w == whole {
+                // the whole variable, written as a select of all its bits
+                return (vty == ty).then_some(hp);
+            }
+            hp.sel = Some((lsb as u32, w));
+            return Some(hp);
+        }
+        let (hp, vty) = self.alias_whole(e)?;
+        (vty == ty).then_some(hp)
+    }
+
+    /// The variable `e` names (this instance's own, or another's through a path) and its type.
+    fn alias_whole(&mut self, e: Expression<'d>) -> Option<(carc_ir::HierPlace, TypeId)> {
         if e.kind() == EK::HierarchicalValue {
             // `.io(ifc.data)`: the variable of another instance, named through a path.
             let (place, pty) = self.hier_place(e.referenced_symbol()?, e.source_range())?;
             return match place {
-                Place::Hier(path, var) if pty == ty => Some(carc_ir::HierPlace { path, var }),
-                Place::Var(var) if pty == ty => Some(carc_ir::HierPlace {
-                    path: carc_ir::HierPath::here(),
-                    var,
-                }),
+                Place::Hier(path, var) => Some((
+                    carc_ir::HierPlace {
+                        path,
+                        var,
+                        sel: None,
+                    },
+                    pty,
+                )),
+                Place::Var(var) => Some((
+                    carc_ir::HierPlace {
+                        path: carc_ir::HierPath::here(),
+                        var,
+                        sel: None,
+                    },
+                    pty,
+                )),
                 _ => None,
             };
         }
@@ -746,10 +803,14 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return None;
         }
         let v = *self.cx.info().var_of.get(&e.referenced_symbol()?.id())?;
-        (self.var_ty(v) == ty).then(|| carc_ir::HierPlace {
-            path: carc_ir::HierPath::here(),
-            var: v,
-        })
+        Some((
+            carc_ir::HierPlace {
+                path: carc_ir::HierPath::here(),
+                var: v,
+                sel: None,
+            },
+            self.var_ty(v),
+        ))
     }
 
     /// The place of a named symbol and its type.

@@ -275,6 +275,9 @@ pub struct Interp<'d> {
     pub ctx: Context,
     pub(crate) cells: Vec<Cell>,
     pub(crate) inst_cells: Vec<Vec<usize>>,
+    /// Ports that name a bit range of another variable's cell (`HierPlace::sel`): (instance,
+    /// variable) to `(lsb, width)` of the shared cell.
+    pub(crate) inst_views: HashMap<(usize, usize), (i64, u32)>,
     pub(crate) pkg_cells: Vec<Vec<usize>>,
     pub(crate) waiters: Vec<Option<Waiter>>,
     pub(crate) meta: Vec<Meta<'d>>,
@@ -340,6 +343,7 @@ impl<'d> Interp<'d> {
             ctx,
             cells: Vec::new(),
             inst_cells: Vec::new(),
+            inst_views: HashMap::new(),
             pkg_cells: Vec::new(),
             waiters: Vec::new(),
             meta: vec![Meta::default()],
@@ -499,6 +503,19 @@ impl<'d> Interp<'d> {
                     if let Some(ti) = self.walk(parent, &target.path) {
                         let tc = self.inst_cells[ti.index()][target.var.index()];
                         self.inst_cells[iid.index()][port.index()] = tc;
+                        // a view of a view adds up
+                        let outer = self
+                            .inst_views
+                            .get(&(ti.index(), target.var.index()))
+                            .map_or(0, |v| v.0);
+                        if let Some((l, w)) = target.sel {
+                            self.inst_views
+                                .insert((iid.index(), port.index()), (outer + i64::from(l), w));
+                        } else if let Some(v) =
+                            self.inst_views.get(&(ti.index(), target.var.index())).copied()
+                        {
+                            self.inst_views.insert((iid.index(), port.index()), v);
+                        }
                     }
                 }
             }
@@ -560,6 +577,18 @@ impl<'d> Interp<'d> {
         Ok(env.vals[v.index()].bits()?.to_i64(signed))
     }
 
+    /// The location of variable `v` of instance `inst` whose cell is `c`: the cell, or the bit
+    /// range of it that an aliased port names.
+    fn view_loc(&self, inst: usize, v: usize, c: usize) -> Loc {
+        let mut loc = root_cell(c);
+        if !self.inst_views.is_empty()
+            && let Some(&(l, w)) = self.inst_views.get(&(inst, v))
+        {
+            loc.steps.push(Step::Bits(l, w));
+        }
+        loc
+    }
+
     /// Resolve a place to a location; `None` for an unknown or out-of-range index.
     pub(crate) fn resolve(&self, env: &Env, p: &Place) -> Res<Option<(Loc, PTy)>> {
         let types = &self.d.types;
@@ -572,7 +601,7 @@ impl<'d> Interp<'d> {
                 } else {
                     let c = self.inst_cells[env.inst.index()][v.index()];
                     let def = &self.d.defs[self.d.insts[env.inst].def];
-                    Some((root_cell(c), PTy::T(def.vars[*v].ty)))
+                    Some((self.view_loc(env.inst.index(), v.index(), c), PTy::T(def.vars[*v].ty)))
                 }
             }
             Place::Local(l) => Some((
@@ -588,7 +617,7 @@ impl<'d> Interp<'d> {
                     .ok_or_else(|| format!("unresolvable hierarchical path {path:?}"))?;
                 let c = self.inst_cells[i.index()][v.index()];
                 let ty = self.d.defs[self.d.insts[i].def].vars[*v].ty;
-                Some((root_cell(c), PTy::T(ty)))
+                Some((self.view_loc(i.index(), v.index(), c), PTy::T(ty)))
             }
             Place::Pkg(pk, v) => {
                 let c = self.pkg_cells[pk.index()][v.index()];

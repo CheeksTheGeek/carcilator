@@ -1027,6 +1027,7 @@ fn alias_port_reads_are_path_keyed_per_definition() {
             target: HierPlace {
                 path: HierPath::here(),
                 var: v,
+                sel: None,
             },
         }],
         loc: SrcLoc::NONE,

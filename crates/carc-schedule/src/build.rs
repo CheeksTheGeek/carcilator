@@ -423,16 +423,12 @@ impl<'a> Sched<'a> {
             }
             // What the unit assigns before it reads it (`temps`) is not an input: its value in this
             // activation comes from the unit's own stores.
-            match &u.write_deps {
-                Some(v)
-                    if v.iter()
-                        .all(|w| !w.reads.subtract(&u.temps).overlaps(&u.writes)) =>
-                {
-                    nodes.extend(
-                        v.iter()
-                            .map(|w| (w.writes.clone(), w.reads.subtract(&u.temps))),
-                    )
-                }
+            let closed = u
+                .write_deps
+                .as_ref()
+                .and_then(|v| carc_analyze::footprint::inputs_through_temps(v, &u.temps));
+            match closed {
+                Some(v) if v.iter().all(|(_, r)| !r.overlaps(&u.writes)) => nodes.extend(v),
                 // a unit that reads what it also writes may read the previous activation's value
                 // (`h2 = g2; g2 = f2;`): its result depends on history, not on the inputs alone
                 _ => {

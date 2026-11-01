@@ -25,6 +25,7 @@ const MAX_TRIPS: usize = 4096;
 const BUDGET: u64 = 4_000_000;
 
 struct Canon {
+    head: BlockId,
     entry: BlockId,
     /// Loop blocks other than the header.
     region: Vec<BlockId>,
@@ -223,6 +224,7 @@ impl<'a> Scan<'a> {
                 _ => None,
             })?;
         Some(Canon {
+            head,
             entry,
             region: region.into_iter().filter(|x| *x != head).collect(),
             iv: iv.clone(),
@@ -628,5 +630,156 @@ impl Must<'_, '_> {
             }
         }
         res
+    }
+}
+
+/// See [`super::write_deps`]. A store inside a counted loop makes one entry per iteration, with
+/// the counter's value in its place and address (so `x[i] = f(y[i])` depends on `y[k]` only);
+/// the counter itself may be a body-local variable then, as it carries no data.
+pub(super) fn deps(sc: &Scan<'_>) -> Option<CombDeps> {
+    let body = sc.body;
+    let m = setup(sc);
+    let is_iv = |p: &Place| m.canon.iter().flatten().any(|c| &c.iv == p);
+    let mut blk_of = vec![usize::MAX; body.values.len()];
+    for (bi, b) in body.blocks.iter().enumerate() {
+        for v in &b.ops {
+            blk_of[v.index()] = bi;
+        }
+    }
+    // a counter is only read where its loop is
+    let in_loop = |p: &Place, v: ValueId| {
+        m.canon.iter().flatten().any(|c| {
+            &c.iv == p
+                && blk_of[v.index()] != usize::MAX
+                && (blk_of[v.index()] == c.head.index()
+                    || c.region.iter().any(|b| b.index() == blk_of[v.index()]))
+        })
+    };
+    let plain_place = |p: &Place| {
+        matches!(
+            p.root(),
+            Some(Place::Var(_) | Place::Hier(..) | Place::Pkg(..))
+        )
+    };
+    for (id, vd) in body.values.iter_enumerated() {
+        let ok = match &vd.op {
+            Op::Read(p) => plain_place(p) || matches!(p, Place::Local(_)) && in_loop(p, id),
+            Op::Write { place, kind, .. } => {
+                (plain_place(place) || matches!(place, Place::Local(_)) && is_iv(place))
+                    && matches!(
+                        kind,
+                        WriteKind::Blocking | WriteKind::NonBlocking { delay: None }
+                    )
+            }
+            Op::Const(_)
+            | Op::Un(..)
+            | Op::Bin(..)
+            | Op::Inside(..)
+            | Op::Concat(_)
+            | Op::Replicate(..)
+            | Op::Extract { .. }
+            | Op::ZExt(_)
+            | Op::SExt(_)
+            | Op::Trunc(_)
+            | Op::Cast(_)
+            | Op::Mux(..) => true,
+            _ => false,
+        };
+        if !ok {
+            return None;
+        }
+    }
+    let mut ctl: Vec<ValueId> = Vec::new();
+    for b in body.blocks.iter() {
+        match &b.term {
+            Terminator::Jump(_)
+            | Terminator::Branch { .. }
+            | Terminator::Switch { .. }
+            | Terminator::Return(_)
+            | Terminator::Unreachable => b.term.operands(&mut |v| ctl.push(v)),
+            _ => return None,
+        }
+    }
+    let mut control = sc.cone(&ctl);
+    let mut stores = Vec::new();
+    let all: Vec<BlockId> = (0..body.blocks.len()).map(BlockId::new).collect();
+    let mut ok = true;
+    m.stores(&all, &mut stores, &mut control, &mut ok);
+    if !ok {
+        return None;
+    }
+    let stores = stores
+        .into_iter()
+        .map(|(writes, reads)| WriteDep {
+            writes,
+            reads: reads.union(&control),
+        })
+        .collect();
+    Some(CombDeps { stores, control })
+}
+
+impl Must<'_, '_> {
+    /// The stores of `blocks`, one entry per store and, inside counted loops, per iteration.
+    /// `ok` turns false when a body-local counter's loop cannot be run through.
+    fn stores(
+        &self,
+        blocks: &[BlockId],
+        out: &mut Vec<(AccessSet, AccessSet)>,
+        control: &mut AccessSet,
+        ok: &mut bool,
+    ) {
+        let (sc, body) = (self.sc, self.sc.body);
+        let mut inr = vec![false; body.blocks.len()];
+        for b in blocks {
+            inr[b.index()] = true;
+        }
+        let mut summ: HashMap<usize, (Vec<i64>, i64)> = HashMap::new();
+        let mut skip = vec![false; body.blocks.len()];
+        for b in blocks {
+            if let Some(c) = &self.canon[b.index()] {
+                match self.trips(c) {
+                    Some(t) => {
+                        summ.insert(b.index(), t);
+                    }
+                    None if matches!(c.iv, Place::Local(_)) => *ok = false,
+                    None => {}
+                }
+            }
+        }
+        for h in summ.keys() {
+            for x in &self.canon[*h].as_ref().expect("loop").region {
+                skip[x.index()] = true;
+            }
+        }
+        summ.retain(|h, _| !skip[*h]);
+        for b in blocks.iter().filter(|b| !skip[b.index()]) {
+            for v in &body.blocks[*b].ops {
+                let Op::Write { place, value, .. } = &body.values[*v].op else {
+                    continue;
+                };
+                if matches!(place, Place::Local(_)) {
+                    continue;
+                }
+                let mut addr = Vec::new();
+                place.values(&mut |v| addr.push(v));
+                let addr = sc.cone(&addr);
+                *control = control.union(&addr);
+                out.push((sc.place_set(place), sc.cone(&[*value]).union(&addr)));
+            }
+        }
+        for (h, (ks, _)) in &summ {
+            let c = self.canon[*h].as_ref().expect("loop");
+            for k in ks {
+                if self.budget.get() < c.region.len() as u64 {
+                    *ok = false;
+                    return;
+                }
+                self.budget
+                    .set(self.budget.get().saturating_sub(c.region.len() as u64));
+                sc.subst.borrow_mut().push((c.iv.clone(), *k));
+                self.stores(&c.region, out, control, ok);
+                sc.subst.borrow_mut().pop();
+            }
+        }
     }
 }

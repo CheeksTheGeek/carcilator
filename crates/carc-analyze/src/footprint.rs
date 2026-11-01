@@ -478,6 +478,47 @@ impl<'a> Scan<'a> {
         }
     }
 
+    /// The storage read in the operand cones of `roots`.
+    fn cone(&self, roots: &[ValueId]) -> AccessSet {
+        let mut seen = vec![false; self.body.values.len()];
+        let mut work: Vec<ValueId> = roots.to_vec();
+        let mut buf = AccessBuf::default();
+        while let Some(x) = work.pop() {
+            if std::mem::replace(&mut seen[x.index()], true) {
+                continue;
+            }
+            let op = &self.body.values[x].op;
+            match op {
+                Op::Read(p) => self.place_into(p, &mut buf),
+                // `read v; extract v, c, w` is the form of a constant bit/part select of a
+                // whole variable: only those bits decide the value.
+                Op::Extract { value, lsb, width } => {
+                    match (&self.body.values[*value].op, self.cval(*lsb, 0)) {
+                        (Op::Read(p), Some(c)) if c >= 0 && self.place_plain(p) => {
+                            let (lo, hi) = (c as u64, c as u64 + u64::from(*width));
+                            for a in self.place_set(p).iter() {
+                                buf.push(if a.exact {
+                                    Access {
+                                        lo: a.lo + lo.min(a.hi - a.lo),
+                                        hi: a.lo + hi.min(a.hi - a.lo),
+                                        ..*a
+                                    }
+                                } else {
+                                    *a
+                                });
+                            }
+                            continue;
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+            op.operands(&mut |o| work.push(o));
+        }
+        buf.finish()
+    }
+
     fn base_locs(&self, p: &Place, out: &mut Vec<Loc>) {
         match p {
             Place::Local(_) => {}
@@ -849,111 +890,50 @@ pub struct WriteDep {
 /// the unit-level footprint is known. A store lists the reads of its value cone and of every
 /// branch condition (control dependence is over-approximated by all of them), so a dependency
 /// that exists is never missing; a spurious one only makes a cycle look real.
-pub fn write_deps(env: Env<'_>, ctx: Ctx, body: &Body) -> Option<CombDeps> {
-    let sc = Scan::new(env, ctx, body);
-    let plain_place = |p: &Place| {
-        matches!(
-            p.root(),
-            Some(Place::Var(_) | Place::Hier(..) | Place::Pkg(..))
-        )
-    };
-    for vd in body.values.iter() {
-        let ok = match &vd.op {
-            Op::Read(p) => plain_place(p),
-            Op::Write { place, kind, .. } => {
-                plain_place(place)
-                    && matches!(
-                        kind,
-                        WriteKind::Blocking | WriteKind::NonBlocking { delay: None }
-                    )
-            }
-            Op::Const(_)
-            | Op::Un(..)
-            | Op::Bin(..)
-            | Op::Inside(..)
-            | Op::Concat(_)
-            | Op::Replicate(..)
-            | Op::Extract { .. }
-            | Op::ZExt(_)
-            | Op::SExt(_)
-            | Op::Trunc(_)
-            | Op::Cast(_)
-            | Op::Mux(..) => true,
-            _ => false,
-        };
-        if !ok {
-            return None;
-        }
+/// The inputs of each store of a unit, with the bits the unit uses as temporaries (`temps`)
+/// resolved: a store that reads a temporary depends on whatever the stores that assign it
+/// depend on. Returns `(writes, inputs)` per store, `None` for a unit with too many stores.
+pub fn inputs_through_temps(
+    deps: &[WriteDep],
+    temps: &AccessSet,
+) -> Option<Vec<(AccessSet, AccessSet)>> {
+    if deps.len() > 1500 {
+        return None;
     }
-    let mut ctl: Vec<ValueId> = Vec::new();
-    for b in body.blocks.iter() {
-        match &b.term {
-            Terminator::Jump(_)
-            | Terminator::Branch { .. }
-            | Terminator::Switch { .. }
-            | Terminator::Return(_)
-            | Terminator::Unreachable => b.term.operands(&mut |v| ctl.push(v)),
-            _ => return None,
-        }
-    }
-    let cone = |roots: &[ValueId]| -> AccessSet {
-        let mut seen = vec![false; body.values.len()];
-        let mut work: Vec<ValueId> = roots.to_vec();
-        let mut buf = AccessBuf::default();
-        while let Some(x) = work.pop() {
-            if std::mem::replace(&mut seen[x.index()], true) {
-                continue;
-            }
-            let op = &body.values[x].op;
-            match op {
-                Op::Read(p) => sc.place_into(p, &mut buf),
-                // `read v; extract v, c, w` is the form of a constant bit/part select of a
-                // whole variable: only those bits decide the value.
-                Op::Extract { value, lsb, width } => {
-                    match (&body.values[*value].op, sc.cval(*lsb, 0)) {
-                        (Op::Read(p), Some(c)) if c >= 0 && sc.place_plain(p) => {
-                            let (lo, hi) = (c as u64, c as u64 + u64::from(*width));
-                            for a in sc.place_set(p).iter() {
-                                buf.push(if a.exact {
-                                    Access {
-                                        lo: a.lo + lo.min(a.hi - a.lo),
-                                        hi: a.lo + hi.min(a.hi - a.lo),
-                                        ..*a
-                                    }
-                                } else {
-                                    *a
-                                });
-                            }
-                            continue;
+    let mut r: Vec<AccessSet> = deps.iter().map(|d| d.reads.clone()).collect();
+    if !temps.is_empty() {
+        loop {
+            let mut changed = false;
+            for i in 0..deps.len() {
+                let t = r[i].subtract(&r[i].subtract(temps));
+                if t.is_empty() {
+                    continue;
+                }
+                for j in 0..deps.len() {
+                    if j != i && deps[j].writes.overlaps(&t) {
+                        let u = r[i].union(&r[j]);
+                        if u != r[i] {
+                            r[i] = u;
+                            changed = true;
                         }
-                        _ => {}
                     }
                 }
-                _ => {}
             }
-            op.operands(&mut |o| work.push(o));
-        }
-        buf.finish()
-    };
-    let mut control = cone(&ctl);
-    let mut out = Vec::new();
-    for vd in body.values.iter() {
-        if let Op::Write { place, value, .. } = &vd.op {
-            let mut addr = Vec::new();
-            place.values(&mut |v| addr.push(v));
-            let addr = cone(&addr);
-            control = control.union(&addr);
-            out.push((sc.place_set(place), cone(&[*value]).union(&addr)));
+            if !changed {
+                break;
+            }
         }
     }
-    let stores = out
-        .into_iter()
-        .map(|(writes, reads)| WriteDep {
-            writes,
-            reads: reads.union(&control),
-        })
-        .collect();
-    Some(CombDeps { stores, control })
+    Some(
+        deps.iter()
+            .zip(r)
+            .map(|(d, r)| (d.writes.clone(), r.subtract(temps)))
+            .collect(),
+    )
+}
+
+pub fn write_deps(env: Env<'_>, ctx: Ctx, body: &Body) -> Option<CombDeps> {
+    must::deps(&Scan::new(env, ctx, body))
 }
 
 pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footprint {

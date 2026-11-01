@@ -111,3 +111,8 @@ fn sequence_local_variables_read_the_value_assigned_k_ticks_ago() {
 fn global_clocking_sampled_value_functions_match_the_history_model() {
     check("gclk_model.sv");
 }
+
+#[test]
+fn enum_cast_assigns_members_only() {
+    check("enum_cast_model.sv");
+}

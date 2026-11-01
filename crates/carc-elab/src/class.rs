@@ -720,6 +720,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return self.poison(ty);
         };
         let is_class = |x: Expression<'d>| x.expr_type().is_some_and(|t| t.canonical().is_class());
+        if dst_e.expr_type().is_some_and(|t| t.canonical().is_enum()) && !is_class(src_e) {
+            return self.enum_cast(dst_e, src_e, ty);
+        }
         if !is_class(dst_e) || !is_class(src_e) {
             self.unsup(sp, "$cast between non-class types");
             return self.poison(ty);
@@ -760,6 +763,44 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.b.branch(ok, wr, join);
         self.b.switch_to(wr);
         self.b.write(place, r, WriteKind::Blocking);
+        self.b.jump(join);
+        self.b.switch_to(join);
+        self.convert(ok, ty)
+    }
+
+    /// `$cast(dst, src)` to an enum (IEEE 1800-2023 6.24.2): `src` is assigned and 1 returned
+    /// when its value is a member of the enum, else `dst` is unchanged and 0 is returned.
+    fn enum_cast(
+        &mut self,
+        dst_e: Expression<'d>,
+        src_e: Expression<'d>,
+        ty: TypeId,
+    ) -> carc_ir::ValueId {
+        let sp = dst_e.source_range();
+        let Some(rt) = dst_e.expr_type() else {
+            return self.poison(ty);
+        };
+        let Some((ety, members)) = self.enum_members(&rt) else {
+            self.unsup(sp, "$cast to this enum");
+            return self.poison(ty);
+        };
+        let Some((place, _)) = self.place(dst_e) else {
+            return self.poison(ty);
+        };
+        let s = self.expr(src_e);
+        let s = self.fit(s, ety);
+        self.set_loc(sp);
+        let mut ok = self.b.uint(1, 0);
+        for (_, c) in &members {
+            let k = self.b.konst(ety, c.clone());
+            let eq = self.b.bin(carc_ir::BinOp::Eq, s, k);
+            ok = self.b.bin(carc_ir::BinOp::Or, ok, eq);
+        }
+        let wr = self.b.new_block();
+        let join = self.b.new_block();
+        self.b.branch(ok, wr, join);
+        self.b.switch_to(wr);
+        self.b.write(place, s, WriteKind::Blocking);
         self.b.jump(join);
         self.b.switch_to(join);
         self.convert(ok, ty)

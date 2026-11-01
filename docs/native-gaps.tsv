@@ -1,8 +1,7 @@
 # native generator verdicts for the tests whose --interp run passes
 # interp-pass tests: 2340
 # reached the generator: 1780
-# accepted (OK): 1769
-# unsupported: 11
+# accepted (OK): 1780  (v6-strength: the 11 drive-strength rejections are now accepted)
+# unsupported: 0
 # n/a (no generator call: front-end-only, own C++ harness): 560
 count	reason	tests
-11	drive strengths	t_pull_bitsel t_pull_bitsel_whole t_strength_assignments_constants t_strength_equal_strength t_strength_strongest_constant t_strength_strongest_non_tristate t_tri_inout2 t_tri_pullup t_tri_pullup_bus t_tri_pullup_pins_inout t_tri_pullvec

@@ -2463,12 +2463,8 @@ fn lower_conns<'d>(
             Some(sv_lang::ArgumentDirection::In) => {
                 // A four-state (Z-carrying) port takes the connection four-state, so a Z
                 // reaches a `tri0`/`tri1` input and pulls it.
-                lw.expr4 = lw.cx.mode.nets4
-                    && lw
-                        .b
-                        .types()
-                        .bits_info(pty)
-                        .is_some_and(|i| i.four_state);
+                lw.expr4 =
+                    lw.cx.mode.nets4 && lw.b.types().bits_info(pty).is_some_and(|i| i.four_state);
                 let v = lw.expr(e);
                 lw.expr4 = false;
                 let v = lw.fit(v, pty);

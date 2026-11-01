@@ -186,3 +186,53 @@ endmodule
     );
     assert!(out.contains("y=6") && out.contains("y=12"), "{out}");
 }
+
+#[test]
+fn wait_on_events_in_associative_and_dynamic_arrays() {
+    let out = same(
+        "event_arrays",
+        r#"
+module t;
+  int stage;
+  event e[int];
+  event es[string];
+  event ed[];
+  initial begin @(e[3]); $display("e3 stage=%0d", stage); stage = 2; end
+  initial begin @(es["run"]); $display("run stage=%0d", stage); stage = 3; end
+  initial begin ed = new[2]; @(ed[1]); $display("ed1 stage=%0d", stage); stage = 4; end
+  initial begin
+    #1 stage = 1; ->e[3];
+    #1 ->es["run"];
+    #1 ->ed[1];
+    #1 $display("end stage=%0d", stage);
+    $finish;
+  end
+endmodule
+"#,
+    );
+    assert!(out.contains("end stage=4"), "{out}");
+}
+
+#[test]
+fn fork_join_none_with_process_handles() {
+    let out = same(
+        "fork_process",
+        r#"
+module t;
+  process job[] = new[3];
+  initial begin
+    foreach (job[j]) begin
+      fork begin $display("job started"); job[j] = process::self(); end join_none
+      #0;
+    end
+    foreach (job[j]) wait (job[j]);
+    $display("all started");
+    foreach (job[j]) job[j].await();
+    $display("all finished");
+    $finish;
+  end
+endmodule
+"#,
+    );
+    assert!(out.contains("all finished"), "{out}");
+}

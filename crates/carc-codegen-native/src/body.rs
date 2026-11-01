@@ -1188,7 +1188,12 @@ impl<'a, 'b> Em<'a, 'b> {
         if local && !self.asyn {
             return unsup("event control on a local of a state-machine process");
         }
-        let cell_elems = pr.notify.is_some() && !pr.elems.is_empty();
+        // An element or key-selected member of a variable in a cell. A bit-vector member
+        // (`posedge s.clk`) is watched through `term_member`; any other value (a named event
+        // in an associative or dynamic array) is watched as a location.
+        let cell_elems = pr.notify.is_some()
+            && (!pr.elems.is_empty()
+                || (!pr.dsteps.is_empty() && pr.lsb.is_none() && self.pty_bits(pr.pty).is_none()));
         if !heap && !local && !cell_elems {
             return Ok(None);
         }

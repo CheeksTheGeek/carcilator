@@ -347,7 +347,11 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
     write_if_changed(&dir.join("Cargo.toml"), toml.as_bytes(), &mut files)?;
     write_if_changed(
         &dir.join("src/main.rs"),
-        tidy::strip_assign_parens(&main_rs).as_bytes(),
+        tidy::strip_assign_parens(
+            &tidy::split_state(&main_rs, tidy::STATE_SPLIT_FIELDS, tidy::STATE_GROUP)
+                .unwrap_or(main_rs.clone()),
+        )
+        .as_bytes(),
         &mut files,
     )?;
     Ok(GenReport {

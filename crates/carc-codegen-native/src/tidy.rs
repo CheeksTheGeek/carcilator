@@ -66,6 +66,211 @@ pub(crate) fn strip_assign_parens(src: &str) -> String {
     out
 }
 
+/// Fields of the state struct above which [`split_state`] groups its `v<N>`/`n<N>` fields.
+pub(crate) const STATE_SPLIT_FIELDS: usize = 4000;
+/// Fields per group of the split state struct.
+pub(crate) const STATE_GROUP: usize = 1500;
+
+fn is_ident(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+/// Group the fields of a very large state struct `pub struct D<k> { pub v1: u8, .. }` into
+/// sub-structs of `per` fields (`pub g<j>: D<k>g<j>`), and rewrite the accesses `s.v<N>`,
+/// `s.n<N>` and `w.sd.v<N>` to `s.g<j>.v<N>`.
+///
+/// rustc looks a field up by name in the struct's field list; the cost grows faster than
+/// linearly with the number of fields (synthetic, 60 000 accesses: 2.1 s up to 4 000 fields, 4.8 s
+/// at 15 000, 15.2 s at 60 000). The flattened VeeR-EH2 hiperf has a 60 000-field state and a million
+/// accesses: 170 of its 430 s were type checking. Nested groups keep every lookup short.
+///
+/// Returns `None` (no change) unless the source has exactly one struct `D<k>` with more than
+/// `min_fields` movable fields. The struct and its `impl D<k> { pub fn new() }` literal must be
+/// in the formats `emit` writes (one field per line).
+pub(crate) fn split_state(src: &str, min_fields: usize, per: usize) -> Option<String> {
+    // the one state struct
+    let mut at = None;
+    let mut count = 0;
+    let mut pos = 0;
+    while let Some(i) = src[pos..].find("\npub struct D") {
+        let h = pos + i + 1;
+        let rest = &src[h + "pub struct D".len()..];
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        if digits > 0 && rest[digits..].starts_with(" {\n") {
+            count += 1;
+            at = Some((h, rest[..digits].to_string()));
+        }
+        pos = h;
+    }
+    let (head, k) = at?;
+    if count != 1 {
+        return None;
+    }
+    let st_head = format!("pub struct D{k} {{\n");
+    let body_start = head + st_head.len();
+    let body_end = body_start + src[body_start..].find("\n}\n")? + 1;
+    let body = &src[body_start..body_end];
+    // movable fields in order, with their group
+    let mut group_of: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    let mut groups: Vec<Vec<&str>> = Vec::new();
+    for l in body.lines() {
+        let f = l.trim().strip_prefix("pub ")?;
+        let name = f.split(':').next()?;
+        let n = name.strip_prefix(['v', 'n']).unwrap_or("");
+        if n.is_empty() || !n.bytes().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        if groups.last().is_none_or(|g| g.len() >= per) {
+            groups.push(Vec::new());
+        }
+        group_of.insert(name, groups.len() - 1);
+        groups.last_mut()?.push(l);
+    }
+    if group_of.len() <= min_fields {
+        return None;
+    }
+    // the literal in `impl D<k>`: `D<k> {` + one `name: expr,` per line + `}`
+    let imp = format!("impl D{k} {{\n    pub fn new() -> Self {{\n        D{k} {{\n");
+    let lit_start = src.find(&imp)? + imp.len();
+    let lit_end = lit_start + src[lit_start..].find("\n        }\n    }\n}\n")? + 1;
+    let lit = &src[lit_start..lit_end];
+    let mut lit_groups: Vec<Vec<&str>> = vec![Vec::new(); groups.len()];
+    let mut new_lit = String::new();
+    let mut first = vec![usize::MAX; groups.len()];
+    let mut order: Vec<Option<usize>> = Vec::new();
+    for l in lit.lines() {
+        let name = l.trim().split(':').next()?;
+        match group_of.get(name) {
+            Some(&g) => {
+                if first[g] == usize::MAX {
+                    first[g] = order.len();
+                    order.push(Some(g));
+                }
+                lit_groups[g].push(l);
+            }
+            None => order.push(None),
+        }
+    }
+    let mut plain = lit.lines().filter(|l| {
+        l.trim()
+            .split(':')
+            .next()
+            .is_none_or(|n| !group_of.contains_key(n))
+    });
+    for o in &order {
+        match o {
+            Some(g) => {
+                // a group of integers, booleans and arrays of them, all zero, is zeroed memory:
+                // a 1 500-field literal makes rustc's MIR borrow check build 1 500 operands
+                let zero = |l: &&str| {
+                    let e = l
+                        .trim()
+                        .split_once(": ")
+                        .map_or("", |x| x.1)
+                        .trim_end_matches(',');
+                    let arr =
+                        (e.starts_with("[0u64; ") || e.starts_with("[0; ")) && e.ends_with(']');
+                    e == "0" || e == "false" || (arr && e.matches('[').count() == 1)
+                };
+                if lit_groups[*g].iter().all(zero) {
+                    new_lit.push_str(&format!(
+                        "            g{g}: unsafe {{ std::mem::zeroed() }},\n"
+                    ));
+                    continue;
+                }
+                new_lit.push_str(&format!("            g{g}: D{k}g{g} {{\n"));
+                for l in &lit_groups[*g] {
+                    new_lit.push_str("    ");
+                    new_lit.push_str(l);
+                    new_lit.push('\n');
+                }
+                new_lit.push_str("            },\n");
+            }
+            None => {
+                new_lit.push_str(plain.next()?);
+                new_lit.push('\n');
+            }
+        }
+    }
+    // the struct: group fields replace the movable ones (at the first of each group)
+    let mut new_body = String::new();
+    let mut emitted = vec![false; groups.len()];
+    for l in body.lines() {
+        let name = l.trim().strip_prefix("pub ")?.split(':').next()?;
+        match group_of.get(name) {
+            Some(&g) => {
+                if !emitted[g] {
+                    emitted[g] = true;
+                    new_body.push_str(&format!("    pub g{g}: D{k}g{g},\n"));
+                }
+            }
+            None => {
+                new_body.push_str(l);
+                new_body.push('\n');
+            }
+        }
+    }
+    let mut group_structs = String::new();
+    for (g, fs) in groups.iter().enumerate() {
+        group_structs.push_str(&format!("#[derive(Clone)]\npub struct D{k}g{g} {{\n"));
+        for l in fs {
+            group_structs.push_str(l);
+            group_structs.push('\n');
+        }
+        group_structs.push_str("}\n\n");
+    }
+    // assemble: everything before the struct (its `#[derive]` line stays attached), the group
+    // structs, the new struct, the text between struct and literal, the new literal, the rest
+    let derive = "#[derive(Clone)]\n";
+    let head_with_attr = if src[..head].ends_with(derive) {
+        head - derive.len()
+    } else {
+        head
+    };
+    if lit_start < body_end {
+        return None;
+    }
+    let mut out = String::with_capacity(src.len() + group_structs.len());
+    out.push_str(&src[..head_with_attr]);
+    out.push_str(&group_structs);
+    out.push_str(&src[head_with_attr..head]);
+    out.push_str(&st_head);
+    out.push_str(&new_body);
+    out.push_str(&src[body_end..lit_start]);
+    out.push_str(&new_lit);
+    out.push_str(&src[lit_end..]);
+    // accesses
+    let b = out.as_bytes();
+    let mut res = String::with_capacity(out.len() + out.len() / 16);
+    let mut last = 0;
+    let mut i = 0;
+    while i + 3 < b.len() {
+        // `s.v<N>` / `s.n<N>`, or `w.sd.v<N>` / `w.sd.n<N>`
+        if b[i] == b'.' && (b[i + 1] == b'v' || b[i + 1] == b'n') {
+            let recv_ok = (i >= 1
+                && b[i - 1] == b's'
+                && (i < 2 || !(is_ident(b[i - 2]) || b[i - 2] == b'.')))
+                || (i >= 4
+                    && &b[i - 4..i] == b"w.sd"
+                    && (i < 5 || !(is_ident(b[i - 5]) || b[i - 5] == b'.')));
+            if recv_ok {
+                let d = b[i + 2..].iter().take_while(|c| c.is_ascii_digit()).count();
+                if d > 0 && b.get(i + 2 + d).is_none_or(|c| !is_ident(*c)) {
+                    let name = &out[i + 1..i + 2 + d];
+                    if let Some(g) = group_of.get(name) {
+                        res.push_str(&out[last..=i]);
+                        res.push_str(&format!("g{g}."));
+                        last = i + 1;
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    res.push_str(&out[last..]);
+    Some(res)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -101,5 +306,44 @@ mod tests {
         ] {
             assert_eq!(strip_assign_parens(s), s, "{s:?}");
         }
+    }
+
+    #[test]
+    fn splits_a_big_state_struct_and_its_accesses() {
+        let src = "use x;\n#[derive(Clone)]\npub struct D0 {\n    pub v1: u8,\n    pub v2: u16,\n    pub n3: u8,\n    pub v4: [u64; 3],\n    pub dm: [u64; 2],\n    pub v5: u8,\n}\n\nimpl D0 {\n    pub fn new() -> Self {\n        D0 {\n            v1: 0,\n            v2: 0,\n            n3: 0,\n            v4: [0u64; 3],\n            dm: [0; 2],\n            v5: 0,\n        }\n    }\n}\n\npub fn u0_1(s: &mut D0) {\nlet a: u8 = s.v1;\ns.n3 = (s.v2 as u8) + s.v5 + s.v4[0] as u8 + s.dm[0] as u8;\n}\npub struct F5 { pub v1: u8 }\nfn q(w: &mut World) { let x = w.sd.v2; let y = w.f5.v1; let z = ws.v1; let t = xs.v1; let u = w.sd.v22; }\n";
+        let out = split_state(src, 3, 2).expect("split");
+        // groups of two movable fields: (v1, v2), (n3, v4), (v5)
+        assert!(
+            out.contains("pub struct D0g0 {\n    pub v1: u8,\n    pub v2: u16,\n}"),
+            "{out}"
+        );
+        assert!(out.contains("pub struct D0g1 {\n    pub n3: u8,\n    pub v4: [u64; 3],\n}"));
+        assert!(out.contains("pub struct D0g2 {\n    pub v5: u8,\n}"));
+        assert!(out.contains("#[derive(Clone)]\npub struct D0 {\n    pub g0: D0g0,\n    pub g1: D0g1,\n    pub dm: [u64; 2],\n    pub g2: D0g2,\n}"), "{out}");
+        // an all-zero group is zeroed memory; one with a non-zero field keeps its literal
+        assert!(
+            out.contains("            g0: unsafe { std::mem::zeroed() },"),
+            "{out}"
+        );
+        assert!(
+            out.contains("            g1: unsafe { std::mem::zeroed() },"),
+            "{out}"
+        );
+        assert!(out.contains("let a: u8 = s.g0.v1;"));
+        assert!(
+            out.contains("s.g1.n3 = (s.g0.v2 as u8) + s.g2.v5 + s.g1.v4[0] as u8 + s.dm[0] as u8;"),
+            "{out}"
+        );
+        // another struct's `v1` and receivers that merely end in `s` stay
+        assert!(
+            out.contains(
+                "w.sd.g0.v2; let y = w.f5.v1; let z = ws.v1; let t = xs.v1; let u = w.sd.v22;"
+            ),
+            "{out}"
+        );
+        // too few fields, or two state structs: no change
+        assert!(split_state(src, 10, 2).is_none());
+        let two = format!("{src}\npub struct D1 {{\n    pub v1: u8,\n}}\n");
+        assert!(split_state(&two, 3, 2).is_none());
     }
 }

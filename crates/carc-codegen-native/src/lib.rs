@@ -67,6 +67,8 @@ pub struct GenOptions {
     /// Build a `--vpi` model: register the scope/variable table and run the VPI main loop
     /// (`docs/vpi.md`).
     pub vpi: bool,
+    /// `contextp->fatalOnVpiError(false)` before the model runs (the `TestVpiMain.cpp` main).
+    pub vpi_nonfatal: bool,
     /// Extra `[dependencies]` lines (`name = { path = "..." }`) for the top crate, for a
     /// `testbench` that calls into them.
     pub extra_deps: Vec<String>,
@@ -94,6 +96,7 @@ impl Default for GenOptions {
             dpi_cxx: false,
             inline_hier: true,
             vpi: false,
+            vpi_nonfatal: false,
             extra_deps: Vec::new(),
             trace: None,
             x_initial_edge: false,
@@ -169,6 +172,7 @@ pub fn check(design: &Design, opts: &GenOptions) -> Result<(), GenError> {
         dpi_rust: opts.dpi_rust.is_some(),
         inline_hier: opts.inline_hier,
         vpi: opts.vpi,
+        vpi_nonfatal: opts.vpi_nonfatal,
         max_ops: opts.max_ops_per_fn,
         trace: opts.trace.as_ref(),
         x_initial_edge: opts.x_initial_edge,
@@ -187,6 +191,7 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         dpi_rust: opts.dpi_rust.is_some(),
         inline_hier: opts.inline_hier,
         vpi: opts.vpi,
+        vpi_nonfatal: opts.vpi_nonfatal,
         max_ops: opts.max_ops_per_fn,
         trace: opts.trace.as_ref(),
         x_initial_edge: opts.x_initial_edge,

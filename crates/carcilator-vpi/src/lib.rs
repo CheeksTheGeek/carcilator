@@ -32,6 +32,11 @@ pub fn init() {
     core::install();
 }
 
+/// `Verilated::fatalOnVpiError(flag)`: whether a `vpiError` aborts the run (default: yes).
+pub fn set_fatal_on_error(flag: bool) {
+    core::set_fatal_on_error(flag);
+}
+
 /// A value to `black_box` from generated code so the linker keeps every exported `vpi_*`
 /// symbol (including the C shim's variadic functions).
 pub fn force_link() -> usize {

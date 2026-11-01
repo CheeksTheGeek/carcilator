@@ -648,6 +648,9 @@ pub struct VarAttrs {
     pub split_var: bool,
     /// `isolate_assignments`.
     pub isolate: bool,
+    /// Declared with the `bit` keyword (VPI reports `vpiBitVar`; every other integral type is
+    /// `vpiReg`, as `VLVF_BITVAR` in `V3EmitCSyms.cpp:327`).
+    pub bit_var: bool,
 }
 
 /// A variable.

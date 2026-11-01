@@ -51,6 +51,8 @@ pub(crate) struct Layout<'a> {
     pub inline_hier: bool,
     /// See `GenOptions::vpi`.
     pub vpi: bool,
+    /// See `GenOptions::vpi_nonfatal`.
+    pub vpi_nonfatal: bool,
     /// See `GenOptions::max_ops_per_fn`.
     pub max_ops: usize,
     /// See `GenOptions::trace`.
@@ -262,7 +264,12 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
         } else {
             n.to_string()
         };
-        em.main_rs = crate::vpi::apply(design, std::mem::take(&mut em.main_rs), &scope);
+        em.main_rs = crate::vpi::apply(
+            design,
+            std::mem::take(&mut em.main_rs),
+            &scope,
+            lay.vpi_nonfatal,
+        );
     }
     Ok(em)
 }

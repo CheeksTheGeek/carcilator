@@ -152,11 +152,7 @@ fn var_type(vh: &VarH) -> i32 {
         VarKind::Str => vpiStringVar,
         VarKind::Struct => vpiStructVar,
         VarKind::Bits => {
-            if v.four {
-                vpiReg
-            } else {
-                vpiBitVar
-            }
+            if v.bit_var { vpiBitVar } else { vpiReg }
         }
     }
 }

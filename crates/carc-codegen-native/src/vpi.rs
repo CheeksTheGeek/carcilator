@@ -122,7 +122,7 @@ fn struct_var(
     );
     let _ = writeln!(
         s,
-        "    t.vars.push(VarInfo {{ scope: {sc}, name: {name:?}.to_string(), kind: VK::Struct, width: 0, signed: false, four: false, dir: Dir::{dir}, packed: Vec::new(), unpacked: Vec::new(), get: vpi_get{i}, put: vpi_put{i}, force: None }});"
+        "    t.vars.push(VarInfo {{ scope: {sc}, name: {name:?}.to_string(), kind: VK::Struct, width: 0, signed: false, four: false, bit_var: false, dir: Dir::{dir}, packed: Vec::new(), unpacked: Vec::new(), get: vpi_get{i}, put: vpi_put{i}, force: None }});"
     );
     let mut n = 0usize;
     struct_leaves(d, slot, name, ty, &mut Vec::new(), s, fns, &mut n);
@@ -149,7 +149,7 @@ fn struct_leaves(
         if let Type::Struct { .. } = d.types.get(*fty) {
             let _ = writeln!(
                 s,
-                "    t.vars.push(VarInfo {{ scope: {sc}, name: {full:?}.to_string(), kind: VK::Struct, width: 0, signed: false, four: false, dir: Dir::None, packed: Vec::new(), unpacked: Vec::new(), get: vpi_get_none, put: vpi_put_none, force: None }});"
+                "    t.vars.push(VarInfo {{ scope: {sc}, name: {full:?}.to_string(), kind: VK::Struct, width: 0, signed: false, four: false, bit_var: false, dir: Dir::None, packed: Vec::new(), unpacked: Vec::new(), get: vpi_get_none, put: vpi_put_none, force: None }});"
             );
             struct_leaves(d, slot, &full, *fty, path, s, fns, n);
         } else if let Some(sh) = shape(d, *fty).filter(|sh| sh.unpacked.is_empty() && !sh.real) {
@@ -167,7 +167,7 @@ fn struct_leaves(
             );
             let _ = writeln!(
                 s,
-                "    t.vars.push(VarInfo {{ scope: {sc}, name: {full:?}.to_string(), kind: VK::Bits, width: {}, signed: {}, four: {}, dir: Dir::None, packed: {}, unpacked: Vec::new(), get: vpi_get{id}, put: vpi_put{id}, force: None }});",
+                "    t.vars.push(VarInfo {{ scope: {sc}, name: {full:?}.to_string(), kind: VK::Bits, width: {}, signed: {}, four: {}, bit_var: false, dir: Dir::None, packed: {}, unpacked: Vec::new(), get: vpi_get{id}, put: vpi_put{id}, force: None }});",
                 sh.width,
                 sh.signed,
                 sh.four,
@@ -300,10 +300,11 @@ fn table_code(d: &Design, main_rs: &str, top_scope: &str) -> String {
                 };
                 let _ = writeln!(
                     s,
-                    "    t.vars.push(VarInfo {{ scope: {sc}, name: {:?}.to_string(), kind: VK::Bits, width: {}, signed: {}, four: false, dir: Dir::{kind}, packed: {}, unpacked: Vec::new(), get: vpi_get{key}, put: vpi_put{key}, force: None }});",
+                    "    t.vars.push(VarInfo {{ scope: {sc}, name: {:?}.to_string(), kind: VK::Bits, width: {}, signed: {}, four: false, bit_var: {}, dir: Dir::{kind}, packed: {}, unpacked: Vec::new(), get: vpi_get{key}, put: vpi_put{key}, force: None }});",
                     var.name.as_str(),
                     sh.width,
                     sh.signed,
+                    var.attrs.bit_var,
                     dims(&sh.packed)
                 );
                 continue;
@@ -368,11 +369,12 @@ fn table_code(d: &Design, main_rs: &str, top_scope: &str) -> String {
             };
             let _ = writeln!(
                 s,
-                "    t.vars.push(VarInfo {{ scope: {sc}, name: {:?}.to_string(), kind: VK::{kind}, width: {}, signed: {}, four: {}, dir: Dir::{dir}, packed: {}, unpacked: {}, get: vpi_get{key}, put: vpi_put{key}, force: {force} }});",
+                "    t.vars.push(VarInfo {{ scope: {sc}, name: {:?}.to_string(), kind: VK::{kind}, width: {}, signed: {}, four: {}, bit_var: {}, dir: Dir::{dir}, packed: {}, unpacked: {}, get: vpi_get{key}, put: vpi_put{key}, force: {force} }});",
                 var.name.as_str(),
                 sh.width,
                 sh.signed,
                 sh.four,
+                var.attrs.bit_var,
                 dims(&sh.packed),
                 dims(&sh.unpacked)
             );
@@ -397,7 +399,12 @@ pub(crate) fn has_public(d: &Design) -> bool {
 
 /// Turn the emitted `main_rs` into a `--vpi` program. `top_scope` is the name of the top scope
 /// (`t`, or `top.t` under a driver main).
-pub(crate) fn apply(d: &Design, main_rs: String, top_scope: &str) -> String {
+pub(crate) fn apply(d: &Design, main_rs: String, top_scope: &str, nonfatal: bool) -> String {
+    let init = if nonfatal {
+        "carcilator_vpi::init();\n    carcilator_vpi::set_fatal_on_error(false);"
+    } else {
+        "carcilator_vpi::init();"
+    };
     let table = table_code(d, &main_rs, top_scope);
     let mut s = main_rs;
     // Register in `make`, before the kernel exists.
@@ -414,7 +421,9 @@ pub(crate) fn apply(d: &Design, main_rs: String, top_scope: &str) -> String {
     // `--vpi` loop.
     s = s.replacen(
         "    let mut ctx = Context::new();\n    ctx.command_args(",
-        "    carcilator_vpi::init();\n    std::hint::black_box(carcilator_vpi::force_link());\n    let mut ctx = Context::new();\n    ctx.command_args(",
+        &format!(
+            "    {init}\n    std::hint::black_box(carcilator_vpi::force_link());\n    let mut ctx = Context::new();\n    ctx.command_args("
+        ),
         1,
     );
     s = s.replacen(

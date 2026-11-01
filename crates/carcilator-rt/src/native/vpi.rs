@@ -97,6 +97,8 @@ pub struct VarInfo {
     pub signed: bool,
     /// Four-state (`logic`, `reg`).
     pub four: bool,
+    /// Declared with the `bit` keyword: `vpiBitVar` (everything else is `vpiReg`).
+    pub bit_var: bool,
     /// Direction.
     pub dir: Dir,
     /// Packed dimensions as `(left, right)`, outermost first (empty: a scalar bit).

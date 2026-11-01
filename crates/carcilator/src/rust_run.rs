@@ -478,6 +478,7 @@ fn native_flow(
     // `--vpi` and `--public*` (`docs/vpi.md`): scopes register with `--vpi` alone; variables are
     // reachable only when marked public.
     gopts.vpi = opts.flag("vpi");
+    gopts.vpi_nonfatal = parts.vpi_main;
     if opts.trace || opts.trace_enabled_vcd || opts.trace_enabled_fst || opts.trace_enabled_saif {
         gopts.trace = Some(carc_codegen_native::TraceOpts {
             depth: opts.int("trace-depth").max(0) as u32,

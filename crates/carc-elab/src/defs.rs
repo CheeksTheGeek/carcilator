@@ -739,13 +739,20 @@ impl<'d> P1<'d> {
                             lifetime: Lifetime::Static,
                         },
                     };
+                    let attrs = VarAttrs {
+                        bit_var: m
+                            .declared_type()
+                            .or_else(|| m.value_type())
+                            .is_some_and(|t| declared_bit(&t)),
+                        ..VarAttrs::default()
+                    };
                     let def = &mut self.out.defs[did];
                     let v = def.vars.push(Var {
                         name: Symbol::new(&name),
                         ty,
                         kind,
                         init: None,
-                        attrs: VarAttrs::default(),
+                        attrs,
                         loc: SrcLoc::NONE,
                     });
                     if matches!(port, Some(PortDir::Inout | PortDir::Output))
@@ -2550,4 +2557,17 @@ fn lower_conns<'d>(
         | PortBinding::Unconnected { port } => port.index(),
     });
     out
+}
+
+/// Is `t` (through packed array dimensions) the `bit` scalar? Only that keyword makes a VPI
+/// `vpiBitVar` (`V3EmitCSyms.cpp:327`); `logic`, `reg`, `int`, `byte` are `vpiReg`.
+fn declared_bit(t: &sv_lang::Type) -> bool {
+    let mut t = t.clone();
+    while t.is_packed_array() {
+        match t.element_type() {
+            Some(e) => t = e,
+            None => return false,
+        }
+    }
+    t.is_scalar() && t.scalar_kind() == sv_lang::ScalarKind::Bit
 }

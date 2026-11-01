@@ -147,6 +147,8 @@ struct State {
     next: BTreeMap<(u64, u64), CbEntry>,
     next_id: u64,
     err: ErrRec,
+    /// `Verilated::fatalOnVpiError` was switched off (the default is on).
+    nonfatal: bool,
     interned: HashMap<String, CString>,
 }
 
@@ -207,10 +209,15 @@ pub fn set_error(level: i32, file: &str, line: i32, msg: String) {
             line,
         }
     });
-    if level >= vpiError {
+    if level >= vpiError && !st(|s| s.nonfatal) {
         fatal(file, line, &message.to_string_lossy());
     }
     call_cbs(cbPLIError);
+}
+
+/// `Verilated::fatalOnVpiError(flag)`.
+pub fn set_fatal_on_error(flag: bool) {
+    st(|s| s.nonfatal = !flag);
 }
 
 /// `VL_VPI_ERROR_` from the VPI sources: the file name is Verilator's.

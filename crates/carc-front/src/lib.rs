@@ -13,6 +13,7 @@ pub mod lint_text;
 pub mod multitop;
 pub mod notiming;
 pub mod own_lints;
+pub mod strength_unsup;
 pub mod procasswire;
 pub mod public_spec;
 pub mod routing_table;

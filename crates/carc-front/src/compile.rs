@@ -429,6 +429,12 @@ pub fn compile_with_filter(
         Some(f) => f(&design, items, opts, diag),
         None => items,
     };
+    // Verilator's grammar rejects these while parsing, before any link-time diagnostic.
+    let items = if crate::strength_unsup::run(opts, &resolved_files(opts), diag) {
+        Vec::new()
+    } else {
+        items
+    };
     DiagRouter::route_items(&items, diag, policy);
     crate::own_lints::run(opts, &resolved_files(opts), diag);
     // Lints that come from slang's analysis pass (unused/undriven nets, latches,

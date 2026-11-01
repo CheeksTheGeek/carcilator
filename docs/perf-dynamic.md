@@ -194,3 +194,82 @@ values (about 2.8 k units). Wide values in `fast.rs` are the next step; the unit
 and concatenations. Three bugs this boundary exposed and fixed: `ub()` took the value plane of a stored Z bit
 (a native field is two-state), the chunked settle-loop functions lacked the kernel argument, and a multi-driver
 net in a native field lost its resolution.
+
+---
+
+# Lane v3-perf3: per-cycle speed on real cores
+
+Start (integ/v5 `c8813ac`, v3-perf2's boundary): E902 hello 5.15 s, `cmark +iterations=1` 581 s (about 0.9 kcycles/s,
+512 k cycles; Verilator 1.93 s, 265 kcycles/s), EL2 hello 12.7 s. Measured with `docs`-external harness scripts
+(generate + build per design, `run.sh` compares stdout with Verilator's), CPUs 0-15, a loaded host (noise about 10 %).
+
+## 9. What the profile said
+
+`CARC_RT_PROF=1` now splits the static evaluation (`CARC_PROF_GEN=1` at generation time adds markers for
+inputs / notify / sample / run / commit / post) and a gdb-based sampler (`thread 2` + `info symbol $pc`; attach works
+here) names functions. On the start state E902 spent its time in 7246 dynamic units: 568 units the emitter refused
+(values of 320, 960 and 2560 bits, arrays of 256-bit elements) and 6.7 k dragged in by the closure rules through those
+wide variables; `x_clic`'s 8192 one-bit assigns of `data_in_2d_rev` were among them. After the wide support
+the cost moved to the static part itself: the whole combinational list ran on every clocked round (`eval_post`:
+13.4 k units), every flop unit of a fired group ran whether or not its inputs changed (424 M unit runs for 512 k
+cycles), and each static evaluation scanned 2.4 k `k.watched()` checks and 481 input comparisons.
+
+## 10. What changed
+
+| step | change | where |
+|---|---|---|
+| 1 | **Values up to 8192 bits in the typed emitter** (`[u64; K]`, canonical top word). Fields, shadows, arrays of wide elements, constants, concatenation, replication, constant and dynamic part selects and inserts, bitwise ops, reductions, ==/!=, unsigned order, +/-, shifts by a narrow amount, multiplexers, resizing, sign extension. A wide variable is native only when no event-driven code touches it (`stat.rs wide_native_set`); it stays in the scheduler's `opaque` set, so a dynamic user still drags its other users dynamic as before. A wide value reaching an integer-only path makes the unit fail (marker `WIDE_MISUSE_TY`) instead of miscompiling, which makes the unit dynamic. | `fast/wide.rs`, `fast.rs`, `stat.rs` |
+| 1 | **Level-sensitive units on constant selects** (`always @(a[3:0] or b[1] ...)`, the `&CombBeg` shape of every XuanTie module): the sampled expression is the select; constant indexes are folded (`6-0`). | `carc-schedule/build.rs`, `stat.rs level_terms`, `fast.rs seed_consts` |
+| 1 | Settle-loop snapshots nest tuples (a 692-unit loop wrote more than 12 variables; tuples compare up to 12). | `stat.rs` |
+| 2 | **Dirty-bit combinational evaluation** (flattened designs): each combinational step has a bit in `s.dm`; writers (comb steps, clocked units, the commit of non-blocking targets, input changes) compare an output with its previous value and set the bits of its readers; `run_dirty` walks the bits in topological order. Replaces `eval_post` and the per-input cone functions `ein<v>`. Departure from Verilator (`V3Sched.cpp createEval` runs the whole combinational region when a trigger fired): ESSENT-style skipping, design-v2.md 3.6. | `stat.rs` |
+| 3 | **Clocked units run only when dirty** (`s.cm`): a unit is skipped when none of the variables it reads changed since it last ran. A unit with side effects, calls or `$` functions, one that writes a variable another unit or event-driven code writes, always runs (a re-run would restore its value). Inputs that event-driven code writes and clocked units read are watched too. | `stat.rs` |
+| 3 | Per-cell waiter lists are kept sorted by notification order instead of cloning and sorting on every `notify` (the sort was 33 of 200 samples on EL2). | `carcilator-rt/native/kernel.rs` |
+| 4 | Non-blocking writes in typed dynamic processes: `k.nba(closure)` storing straight into the field (the general emitter path with `BitVec` ops was 14 % of E902). | `fast.rs store` |
+| 4 | False-loop proof: bits a unit assigns before it reads (`temps`) are not inputs of that unit (`any_bypass[k] = 0; ...; any_bypass[k] \|= x; use any_bypass[k]`). | `carc-schedule/build.rs false_loop` |
+| 5 | Notification of static outputs that event-driven code watches: writers set a bit (`s.om`) when they change one; `sync_out` visits only those (was 2 x 1.2 k `watched` checks per evaluation). | `stat.rs` |
+
+Tooling: `CARC_RT_PROF` phases `se-*`, `k.counts` (`comb_steps_run`, `run_dirty_passes`, `evals_with_fire` with
+`CARC_PROF_GEN=1`), `SCHED-GROUP`, `SCHED-INCOMPLETE`, `SCHED-FALSELOOP ... no: unit N reads what it writes` lines with
+`CARC_SCHED_DEBUG=1`. Off switches for A/B runs: `CARC_NO_WIDE`, `CARC_NO_DIRTY`, `CARC_NO_SKIP`.
+
+## 11. Numbers
+
+E902, `XuanTie-E902:default`. cmark `+iterations=1` is about 512 k cycles; stdout identical to Verilator's
+(`+iterations=1` reference) at every step.
+
+| state | hello | cmark x1 | static / dynamic units | activations (hello / cmark x1) |
+|---|---|---|---|---|
+| start (`c8813ac`) | 5.15 s | 581 s | 7567 / 7246 | 1.11 M / not measured |
+| wide values + level selects | 1.38 s | 79 s | 14735 / 78 | 120 k / 10.9 M |
+| dirty combinational | 0.89 s | 47.5 s | same | |
+| clocked units skipped | 0.72 s | 28.2 s | same | |
+| non-blocking in typed procs, temps | 0.62 s | 22.3 s | same | |
+| output notification bits | 0.56 s | 21.1 s | same | |
+| Verilator | 0.02 s | 1.93 s | | |
+
+cmark x1: 2.56 M static evaluations (5 per cycle), 346 M combinational steps run (676 per cycle of 13.4 k), clocked
+unit runs 424 M -> 40 M, 10.9 M thread activations (21 per cycle). Per cycle that is 41 us against Verilator's 3.8 us
+(10.8x slower), i.e. 24 kcycles/s. A full cmark (120 iterations, 55.5 M cycles) is therefore about 40 min.
+
+EL2, `VeeR-EL2:default`: hello 12.7 s -> 1.74 s (1.28 s with `CARC_RELAXED=1`); `dhry +iterations=100` (49 176 cycles)
+49.1 s (34.0 s relaxed) = 1.0 kcycles/s against Verilator's 120 kcycles/s; the full dhry (6.0 M cycles) would take
+about 100 min. EL2 stays event-driven where E902 no longer is: 424 of 18793 units are dynamic (340 of them
+`LatchGlitch`), 187 thread activations per cycle, and 5 comb threads of the instruction cache (`wb_dout_way_pre`,
+`ic_rd_data`, `clkens`, ...) are a third of the samples, all in `BitVec` bit loops.
+
+## 12. What is left, in order of effect
+
+1. **EL2: the 213-unit combinational loop and its 'stateful member'** (`ic_data_inst clkens`: `for (i..) x[i] = ...`
+   assigns every element but the must-write analysis (`footprint::must_writes`) does not see through loops with a
+   constant bound, so the unit counts as a latch and its loop as glitch-prone). A counted-loop rule (induction
+   variable from a constant, constant limit, store `x[i]` on every path of the body) would make about 300 units static.
+   `CARC_RELAXED=1` only reaches 302 dynamic units and 1.4x.
+2. **Wide values in typed dynamic code**: 91 of the 137 EL2 processes the typed emitter refuses read a wide variable.
+   They need the boundary for wide cells (`BitVec` conversion in `notify`/`sync_out`); today a wide variable that
+   event-driven code touches is simply not native.
+3. **Four-state values in the typed emitter**: 43 E902 units (the JTAG pad, `tms_i`, `tap2_*`, `sm2_*`) and the GPIO
+   pads read four-state nets; about 20 % of the E902 thread time.
+4. **A resolved net with several static drivers on disjoint bits** (`biu_pad_htrans`: two `assign`s) makes four
+   units and the testbench monitors that read it dynamic; the conflict check could prove disjointness.
+5. Unit granularity: 17 ns per combinational step (instruction-cache misses of 14 k separate functions); grouping
+   steps that tend to run together would help.

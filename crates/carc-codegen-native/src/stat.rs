@@ -1391,6 +1391,30 @@ fn plan_with(
     // combinational region whenever a clocked trigger fired (V3Sched.cpp `createEval`): this is
     // the activity-based skipping of ESSENT (docs/design-v2.md section 3.6).
     let var_of = |k: &str| -> Option<usize> { k.strip_prefix("s.v").and_then(|n| n.parse().ok()) };
+    // Static outputs that event-driven code watches: the writers set a bit (`s.om`) when they
+    // change one, and the notification pass visits only those.
+    let mut om_idx: BTreeMap<usize, usize> = BTreeMap::new();
+    if dirty_ok {
+        let mut wr_top: BTreeSet<usize> = BTreeSet::new();
+        for u in &statics {
+            if u.inst == top
+                && let Some((_, wr)) = fn_io.get(&(top_def.index(), u.unit.index()))
+            {
+                for (pre, v, o, _, _) in wr {
+                    if pre == "s" && *o == top_def {
+                        wr_top.insert(*v);
+                    }
+                }
+            }
+        }
+        for v in wr_top.intersection(&dyn_refs) {
+            if nat_top.get(v).is_some_and(|w| *w <= 128) && !lazy.contains_key(v) {
+                let n = om_idx.len();
+                om_idx.insert(*v, n);
+            }
+        }
+    }
+    let om_words = om_idx.len().div_ceil(64);
     // Clocked units that run only when dirty: a unit with side effects, or one that writes a
     // variable another unit or event-driven code also writes (a re-run would restore its value),
     // always runs.
@@ -1490,6 +1514,9 @@ fn plan_with(
                     .map(|(w, m)| format!("s.cm[{w}] |= {m:#x}u64;")),
             );
         }
+        if let Some(i) = om_idx.get(&v) {
+            out.push(format!("s.om[{}] |= {:#x}u64;", i / 64, 1u64 << (i % 64)));
+        }
         out.join(" ")
     };
     let is_arr = |v: usize| nat_array(d, top_def, carc_ir::VarId::new(v)).is_some();
@@ -1503,6 +1530,18 @@ fn plan_with(
             *src = src.replacen(
                 "            init_done: false,",
                 &format!("            dm: [0; {dirty_nw}],\n            init_done: false,"),
+                1,
+            );
+        }
+        if om_words > 0 {
+            *src = src.replacen(
+                "    pub init_done: bool,",
+                &format!("    pub om: [u64; {om_words}],\n    pub init_done: bool,"),
+                1,
+            );
+            *src = src.replacen(
+                "            init_done: false,",
+                &format!("            om: [0; {om_words}],\n            init_done: false,"),
                 1,
             );
         }
@@ -1932,15 +1971,35 @@ fn plan_with(
     // Dynamic code reads and writes the native fields directly; waiters on a static result are
     // told after the evaluation (an unchanged value does not wake edge or change terms).
     let mut sync_out = String::new();
-    for v in written.intersection(&dyn_refs) {
-        let Some(w) = nat_top.get(v) else { continue };
-        if lazy.contains_key(v) {
-            continue;
+    if dirty_ok {
+        // only the outputs a writer marked changed are visited
+        if om_words > 0 {
+            let mut arms = String::new();
+            for (v, i) in &om_idx {
+                let w = nat_top[v];
+                let _ = writeln!(
+                    arms,
+                    "            {i} => {{ if k.watched({v}) && s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; k.notify_u({v}, {w}, s.v{v} as u128); }} }}"
+                );
+            }
+            let _ = write!(
+                code,
+                "#[inline(never)]\nfn sync_out(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    for w in 0..{om_words}usize {{\n        let mut m = s.om[w];\n        if m == 0 {{\n            continue;\n        }}\n        s.om[w] = 0;\n        while m != 0 {{\n            let b = m.trailing_zeros() as usize;\n            m &= m - 1;\n            match w * 64 + b {{\n{arms}            _ => {{}}\n            }}\n        }}\n    }}\n}}\n\n"
+            );
+            functions += 1;
+            sync_out.push_str("    sync_out(s, k);\n");
         }
-        let _ = writeln!(
-            sync_out,
-            "    if k.watched({v}) && s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; k.notify_u({v}, {w}, s.v{v} as u128); }}"
-        );
+    } else {
+        for v in written.intersection(&dyn_refs) {
+            let Some(w) = nat_top.get(v) else { continue };
+            if lazy.contains_key(v) {
+                continue;
+            }
+            let _ = writeln!(
+                sync_out,
+                "    if k.watched({v}) && s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; k.notify_u({v}, {w}, s.v{v} as u128); }}"
+            );
+        }
     }
     // Event-driven code that watches or reads what the static part writes sees each round of
     // clocked logic as the interpreter's active/NBA iterations do: after one round (sample, run,
@@ -2017,17 +2076,26 @@ fn plan_with(
     };
     // The combinational part alone: what the inputs the event-driven code stored since the last
     // settle change downstream, run before a thread that may read it.
-    let mut notify_c = String::new();
-    for v in written.intersection(&dyn_refs) {
-        let Some(w) = nat_top.get(v) else { continue };
-        if lazy.contains_key(v) {
-            continue;
+    let notify_c = if dirty_ok {
+        if om_words > 0 {
+            "    sync_out(s, k);\n".to_string()
+        } else {
+            String::new()
         }
-        let _ = writeln!(
-            notify_c,
-            "    if k.watched({v}) && s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; k.notify_u({v}, {w}, s.v{v} as u128); }}"
-        );
-    }
+    } else {
+        let mut t = String::new();
+        for v in written.intersection(&dyn_refs) {
+            let Some(w) = nat_top.get(v) else { continue };
+            if lazy.contains_key(v) {
+                continue;
+            }
+            let _ = writeln!(
+                t,
+                "    if k.watched({v}) && s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; k.notify_u({v}, {w}, s.v{v} as u128); }}"
+            );
+        }
+        t
+    };
     let _ = write!(
         code,
         "#[inline(never)]\npub fn static_comb(w: &mut World, k: &mut Kernel<World>) {{\n    let s = &mut w.sd;\n    if !s.init_done {{\n        return;\n    }}\n    for v in k.take_dirty() {{\n        match v as usize {{\n{incr_comb}            _ => {{}}\n        }}\n    }}\n{rd_call}{resync}{notify_c}}}\n\n"

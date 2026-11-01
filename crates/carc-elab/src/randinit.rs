@@ -65,7 +65,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
 
 fn full_mask(w: u32) -> Vec<u64> {
     let mut v = vec![u64::MAX; w.div_ceil(64) as usize];
-    if w % 64 != 0
+    if !w.is_multiple_of(64)
         && let Some(l) = v.last_mut()
     {
         *l = (1u64 << (w % 64)) - 1;
@@ -177,10 +177,10 @@ pub fn apply(d: &mut Design, spec: &ResetSpec<'_>) {
     let homes = homes(d, spec);
     // Instances of one definition in different homes get their own copy of the definition.
     let mut seen: HashMap<(usize, Home), DefId> = HashMap::new();
-    let mut first: HashMap<usize, Home> = HashMap::new();
+    let mut first: std::collections::HashSet<usize> = std::collections::HashSet::new();
     let mut work: Vec<(DefId, Home)> = Vec::new();
-    for i in 0..d.insts.len() {
-        let Some(h) = homes[i].clone() else { continue };
+    for (i, h) in homes.iter().enumerate() {
+        let Some(h) = h.clone() else { continue };
         let id = carc_ir::id::<InstId>(i);
         let def = d.insts[id].def;
         let key = (def.index(), h.clone());
@@ -188,14 +188,13 @@ pub fn apply(d: &mut Design, spec: &ResetSpec<'_>) {
             d.insts[id].def = c;
             continue;
         }
-        if first.contains_key(&def.index()) {
+        if !first.insert(def.index()) {
             let copy = d.defs[def].clone();
             let nd = d.defs.push(copy);
             seen.insert(key, nd);
             d.insts[id].def = nd;
             work.push((nd, h));
         } else {
-            first.insert(def.index(), h.clone());
             seen.insert(key, def);
             work.push((def, h));
         }

@@ -3,6 +3,7 @@
 
 use crate::body::{Body, BodyId};
 use crate::define_id;
+use crate::index::Idx;
 use crate::index::IndexVec;
 use crate::ops::EventExpr;
 use crate::place::HierPlace;
@@ -69,6 +70,14 @@ pub struct Design {
     pub timescale: TimeScale,
     /// File table.
     pub files: SourceMap,
+    /// Modules Verilator keeps out of their parents: marked `/*verilator no_inline_module*/`, or
+    /// holding a class (`V3Inline` "Contains class"). Each instance is a scope of its own instead
+    /// of being flattened (see [`Design::vl_order`]); interfaces never inline either.
+    #[serde(default)]
+    pub no_inline: Vec<String>,
+    /// Position of each instance in [`Design::vl_order`] (empty: not recorded, computed on demand).
+    #[serde(default)]
+    pub vl_rank: Vec<u32>,
 }
 
 impl Default for Design {
@@ -91,6 +100,147 @@ impl Design {
             tops: Vec::new(),
             timescale: TimeScale::default(),
             files: SourceMap::default(),
+            no_inline: Vec::new(),
+            vl_rank: Vec::new(),
+        }
+    }
+
+    /// Does Verilator keep instance `i` as a scope of its own?
+    pub fn is_no_inline(&self, i: InstId) -> bool {
+        let def = &self.defs[self.insts[i].def];
+        def.kind == DefKind::Interface || self.no_inline.iter().any(|n| n == def.name.as_str())
+    }
+
+    /// The order in which Verilator runs same-region processes of different instances (`initial`
+    /// blocks at time 0 and the processes started with them; the order in which one trigger
+    /// releases `always` blocks is not modelled by this). `V3Inline` flattens every
+    /// instance into its parent, appending the child's logic after the parent's own, bottom up
+    /// over the module graph sorted by `(rank, fanout)` (`V3Graph::order`); a parent's inlined
+    /// children therefore follow its own logic from the largest sub-hierarchy (fanout: the
+    /// instance count of every module reached below it, plus its own) to the smallest, and in
+    /// reverse cell order among equals. Instances of `no_inline` modules are scopes of their own
+    /// that follow the scope they sit in, in cell order. Every instance appears once. Found by
+    /// running the reference on nested hierarchies (`t_x_rand_stability`,
+    /// `t_assert_ctl_immediate`).
+    ///
+    /// [`Design::compute_vl_rank`] records the order; elaboration calls it before anything
+    /// duplicates definitions, because the fanout counts instances per definition.
+    pub fn vl_order(&self) -> Vec<InstId> {
+        if self.vl_rank.len() == self.insts.len() {
+            let mut v: Vec<InstId> = self.insts.indices().collect();
+            v.sort_by_key(|i| self.vl_rank[i.index()]);
+            return v;
+        }
+        self.vl_order_fresh()
+    }
+
+    /// Record [`Design::vl_order`] for the design as it is now.
+    pub fn compute_vl_rank(&mut self) {
+        let order = self.vl_order_fresh();
+        let mut rank = vec![u32::MAX; self.insts.len()];
+        for (r, i) in order.iter().enumerate() {
+            rank[i.index()] = r as u32;
+        }
+        // an instance no top reaches keeps instance order after the rest
+        for (next, r) in (order.len() as u32..).zip(rank.iter_mut().filter(|r| **r == u32::MAX)) {
+            *r = next;
+        }
+        self.vl_rank = rank;
+    }
+
+    /// Where each `initial` block is started: slot (the process the walk over instances in index
+    /// order reaches n-th) to the process that takes the slot (the n-th in [`Design::vl_order`]).
+    /// Every other process keeps its position. Empty when the two orders disagree on the count.
+    pub fn vl_initial_slots(&self) -> std::collections::HashMap<(InstId, usize), (InstId, usize)> {
+        let initials = |iid: InstId| {
+            self.defs[self.insts[iid].def]
+                .procs
+                .iter_enumerated()
+                .filter(|(_, p)| p.kind == ProcKind::Initial)
+                .map(|(pid, _)| (iid, pid.index()))
+                .collect::<Vec<_>>()
+        };
+        let slots: Vec<_> = self.insts.indices().flat_map(initials).collect();
+        let order: Vec<_> = self.vl_order().into_iter().flat_map(initials).collect();
+        if slots.len() != order.len() {
+            return Default::default();
+        }
+        slots.into_iter().zip(order).collect()
+    }
+
+    fn vl_order_fresh(&self) -> Vec<InstId> {
+        let mut count: std::collections::HashMap<DefId, u64> = std::collections::HashMap::new();
+        let mut rep: std::collections::HashMap<DefId, InstId> = std::collections::HashMap::new();
+        for (i, inst) in self.insts.iter_enumerated() {
+            *count.entry(inst.def).or_default() += 1;
+            rep.entry(inst.def).or_insert(i);
+        }
+        let mut memo = std::collections::HashMap::new();
+        let mut fan = |d: &Design, def: DefId| d.vl_fanout(def, &count, &rep, &mut memo);
+        let mut cell_fanout: Vec<u64> = vec![0; self.insts.len()];
+        for (i, inst) in self.insts.iter_enumerated() {
+            cell_fanout[i.index()] = fan(self, inst.def) + 1;
+        }
+        let mut out = Vec::with_capacity(self.insts.len());
+        for &t in &self.tops {
+            self.vl_scope(t, &cell_fanout, &mut out);
+        }
+        out
+    }
+
+    /// `V3Graph::orderDFSIterate` for a module vertex: the fanout of the cells in its body plus
+    /// the number of cells that instantiate it.
+    fn vl_fanout(
+        &self,
+        def: DefId,
+        count: &std::collections::HashMap<DefId, u64>,
+        rep: &std::collections::HashMap<DefId, InstId>,
+        memo: &mut std::collections::HashMap<DefId, u64>,
+    ) -> u64 {
+        if let Some(&f) = memo.get(&def) {
+            return f;
+        }
+        let mut f = count.get(&def).copied().unwrap_or(0);
+        if let Some(&r) = rep.get(&def) {
+            for &c in &self.insts[r].children {
+                f += self.vl_fanout(self.insts[c].def, count, rep, memo) + 1;
+            }
+        }
+        memo.insert(def, f);
+        f
+    }
+
+    fn vl_scope(&self, b: InstId, fanout: &[u64], out: &mut Vec<InstId>) {
+        self.vl_flat(b, fanout, out);
+        let mut nested = Vec::new();
+        self.vl_nested(b, &mut nested);
+        for n in nested {
+            self.vl_scope(n, fanout, out);
+        }
+    }
+
+    fn vl_flat(&self, x: InstId, fanout: &[u64], out: &mut Vec<InstId>) {
+        out.push(x);
+        let mut kids: Vec<InstId> = self.insts[x]
+            .children
+            .iter()
+            .copied()
+            .filter(|&c| !self.is_no_inline(c))
+            .collect();
+        // ascending (fanout, cell order), appended last-first
+        kids.sort_by_key(|c| fanout[c.index()]);
+        for &c in kids.iter().rev() {
+            self.vl_flat(c, fanout, out);
+        }
+    }
+
+    fn vl_nested(&self, x: InstId, out: &mut Vec<InstId>) {
+        for &c in &self.insts[x].children {
+            if self.is_no_inline(c) {
+                out.push(c);
+            } else {
+                self.vl_nested(c, out);
+            }
         }
     }
 }

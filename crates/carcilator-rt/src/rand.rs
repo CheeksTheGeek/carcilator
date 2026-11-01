@@ -310,6 +310,44 @@ impl Context {
         out[words - 1] = (rng.rand64() as u32) & mask_e(obits);
     }
 
+    /// The value `VL_SCOPED_RAND_RESET_{I,Q,W}` (`assign` false) or `VL_SCOPED_RAND_RESET_ASSIGN_*`
+    /// (`assign` true: random whatever `+verilator+rand+reset+` says) gives a variable of `width`
+    /// bits, as little-endian 64-bit words. Up to 32 bits is the `_I` form and up to 64 the `_Q`
+    /// form (one `rand64` draw each); wider values are the `_W` form: `VL_WORDS_I(width)` 32-bit
+    /// words, each the low half of one draw (`verilated.cpp:610-660`).
+    pub fn scoped_rand_bits(
+        &self,
+        width: u32,
+        scope_hash: u64,
+        salt: u64,
+        assign: bool,
+    ) -> Vec<u64> {
+        let width = width.max(1);
+        if width <= 64 {
+            let v = if width <= 32 {
+                if assign {
+                    u64::from(self.scoped_rand_reset_assign_i(width, scope_hash, salt))
+                } else {
+                    u64::from(self.scoped_rand_reset_i(width, scope_hash, salt))
+                }
+            } else if assign {
+                self.scoped_rand_reset_assign_q(width, scope_hash, salt)
+            } else {
+                self.scoped_rand_reset_q(width, scope_hash, salt)
+            };
+            return vec![v];
+        }
+        let mut w32 = vec![0u32; width.div_ceil(32) as usize];
+        if assign {
+            self.scoped_rand_reset_assign_w(width, &mut w32, scope_hash, salt);
+        } else {
+            self.scoped_rand_reset_w(width, &mut w32, scope_hash, salt);
+        }
+        w32.chunks(2)
+            .map(|c| u64::from(c[0]) | (c.get(1).map_or(0, |&h| u64::from(h)) << 32))
+            .collect()
+    }
+
     /// `randSeed() ^ scopeHash ^ salt` with the C++ int-to-uint64 sign extension.
     #[inline]
     fn seed_xor(&self, scope_hash: u64, salt: u64) -> u64 {
@@ -378,5 +416,50 @@ mod murmur_tests {
     #[test]
     fn empty_string() {
         assert_eq!(murmur64_hash(""), 0);
+    }
+}
+
+#[cfg(test)]
+mod scoped_bits_tests {
+    use super::murmur64_hash as h;
+    use crate::Context;
+
+    /// Values printed by the reference Verilator (`--x-initial unique --x-assign unique`,
+    /// `+verilator+rand+reset+2`, seed 1, model name `top`) for `t_x_rand_stability`.
+    #[test]
+    fn matches_reference_stability_values() {
+        let mut c = Context::for_test();
+        c.rand_reset = 2;
+        let root = h("top");
+        assert_eq!(
+            c.scoped_rand_bits(32, root, h("t.uninitialized"), false),
+            vec![0x0bb6_90d6]
+        );
+        assert_eq!(
+            c.scoped_rand_bits(32, root, h("t.uninitialized2"), false),
+            vec![0xdf57_68de]
+        );
+        assert_eq!(
+            c.scoped_rand_bits(32, root, h("t.__Vxrand___1"), true),
+            vec![0x0850_7ff6]
+        );
+        assert_eq!(
+            c.scoped_rand_bits(64, root, h("t.the_sub_yes_inline_2.no_init"), false),
+            vec![0xa36c_6545_9f4b_9f46]
+        );
+        assert_eq!(
+            c.scoped_rand_bits(64, h("top.t.the_sub_no_inline_1"), h("no_init"), false),
+            vec![0x42d5_5205_d10c_58f8]
+        );
+        let big = c.scoped_rand_bits(256, root, h("t.big"), false);
+        assert_eq!(
+            big,
+            vec![
+                0xa2d0_40cb_e101_a665,
+                0xeae3_4b33_6b9d_be44,
+                0x3e65_805d_b585_c43b,
+                0x355d_7571_1c3b_f0ca,
+            ]
+        );
     }
 }

@@ -39,6 +39,7 @@ mod enummeth;
 mod expr;
 mod loc;
 mod prim;
+pub mod randinit;
 mod sampled;
 mod stdclass;
 mod stmt;
@@ -67,6 +68,9 @@ pub struct ElabOptions {
     pub four_state: bool,
     /// Two-state mode: literal X/Z bits become 1 (`--x-assign 1`) instead of 0.
     pub x_assign_ones: bool,
+    /// `--x-assign unique`: every literal with X bits in two-state mode becomes a variable that
+    /// holds a random value fixed per run (`V3Unknown.cpp:330-385`), see [`randinit`].
+    pub x_assign_unique: bool,
     /// `--no-timing`: delays and intra-assignment delays are ignored, as in Verilator
     /// (`V3Width.cpp:915-925` for statements, `:7055-7067` for assignments).
     pub no_timing: bool,
@@ -97,6 +101,7 @@ impl Default for ElabOptions {
             parallel: true,
             four_state: false,
             x_assign_ones: false,
+            x_assign_unique: false,
             no_timing: false,
             no_assert: false,
             no_stop_fail: false,

@@ -1753,6 +1753,28 @@ impl<'a> Fast<'a> {
                 let (w, _) = w_of(self.d, vd.ty)?;
                 self.set(vid, &conv("u64::from(k.ctx.random_i())", 64, w));
             }
+            SysFn::RandReset {
+                scope,
+                salt,
+                assign,
+            } => {
+                let (w, _) = w_of(self.d, vd.ty)?;
+                let words = format!(
+                    "{cx}.scoped_rand_bits({w}, carcilator_rt::rand::murmur64_hash({scope:?}), {salt}u64, {assign})"
+                );
+                let e = if w <= 64 {
+                    conv(&format!("{words}[0]"), 64, w)
+                } else {
+                    conv(
+                        &format!(
+                            "{{ let r = {words}; u128::from(r[0]) | (u128::from(r[1]) << 64) }}"
+                        ),
+                        128,
+                        w,
+                    )
+                };
+                self.set(vid, &e);
+            }
             SysFn::TestPlusargs => {
                 let Some(text) = vals.first().and_then(|v| self.const_text(*v)) else {
                     return unsup("$test$plusargs with a non-constant pattern");

@@ -2062,14 +2062,27 @@ impl<'d> Interp<'d> {
         // Pass 1 adds the pure continuous assignments and port connections and settles them, so
         // an `initial` block at time 0 reads the settled nets (V3Gate and V3Inline substitute
         // such wires into their readers, `t_interface_array_nocolon`); pass 2 is everything else.
+        // `initial` blocks of different instances run in Verilator's order (`Design::vl_order`):
+        // the n-th `initial` spawned takes the place of the n-th in instance order, so every
+        // other process keeps its position.
+        let initial_at = d.vl_initial_slots();
         for pass in 0..3 {
             for (iid, inst) in d.insts.iter_enumerated() {
                 let def = &d.defs[inst.def];
-                let program = def.kind == DefKind::Program;
                 for (pid, p) in def.procs.iter_enumerated() {
                     if matches!(p.kind, ProcKind::Preponed | ProcKind::Postponed) {
                         continue;
                     }
+                    let (iid, inst, def, pid, p) = match initial_at.get(&(iid, pid.index())) {
+                        Some(&(i2, p2)) if p.kind == ProcKind::Initial => {
+                            let inst2 = &d.insts[i2];
+                            let def2 = &d.defs[inst2.def];
+                            let pid2 = carc_ir::id::<carc_ir::ProcId>(p2);
+                            (i2, inst2, def2, pid2, &def2.procs[pid2])
+                        }
+                        _ => (iid, inst, def, pid, p),
+                    };
+                    let program = def.kind == DefKind::Program;
                     let class = if p.kind != ProcKind::ContAssign {
                         2
                     } else if reads_nothing(&def.bodies[p.body]) {

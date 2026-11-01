@@ -286,6 +286,8 @@ pub struct Options {
     pub exe_name: String,
     pub x_assign: String,
     pub x_initial: String,
+    /// `--x-initial` was given on the command line.
+    pub x_initial_set: bool,
     pub l2_name: String,
     pub work: String,
     pub default_language: String,
@@ -388,6 +390,7 @@ impl Default for Options {
             exe_name: String::new(),
             x_assign: "fast".into(),
             x_initial: "unique".into(),
+            x_initial_set: false,
             l2_name: String::new(),
             work: "work".into(),
             default_language: "1800-2023".into(),
@@ -1757,7 +1760,10 @@ impl Options {
                 )),
             },
             "-x-initial" => match val {
-                "0" | "fast" | "unique" => self.x_initial = val.to_string(),
+                "0" | "fast" | "unique" => {
+                    self.x_initial = val.to_string();
+                    self.x_initial_set = true;
+                }
                 _ => self.error(&format!(
                     "Unknown setting for --x-initial: '{val}'\n        ... Suggest '0', 'fast', or 'unique'"
                 )),

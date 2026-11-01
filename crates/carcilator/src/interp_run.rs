@@ -25,6 +25,7 @@ pub(crate) fn elaborate(
     let eo = carc_elab::ElabOptions {
         four_state: opts.flag("four-state"),
         x_assign_ones: opts.x_assign == "1",
+        x_assign_unique: opts.x_assign == "unique",
         no_timing: opts.timing == Some(false),
         no_assert: opts.flag_set("assert") == Some(false),
         no_stop_fail: opts.flag_set("stop-fail") == Some(false),
@@ -60,7 +61,28 @@ pub(crate) fn elaborate(
         carc_elab::elaborate_with(design, diag, eo)
     }));
     match r {
-        Ok(d) => Some(d),
+        Ok(mut d) => {
+            // `--x-assign unique` variables, and with an explicit `--x-initial unique` every
+            // variable, start at a value seeded by scope and name (`carc_elab::randinit`).
+            let no_inline = carc_front::inline_spec::no_inline_modules(opts);
+            let root = match crate::dpi_lib::classify(opts) {
+                Ok(crate::dpi_lib::Parts {
+                    driver: Some((_, dm)),
+                    ..
+                }) => dm.top_name,
+                _ => String::new(),
+            };
+            d.no_inline = no_inline;
+            d.compute_vl_rank();
+            carc_elab::randinit::apply(
+                &mut d,
+                &carc_elab::randinit::ResetSpec {
+                    root: &root,
+                    reset_vars: opts.x_initial_set && opts.x_initial == "unique",
+                },
+            );
+            Some(d)
+        }
         Err(p) => {
             let msg = p
                 .downcast_ref::<&str>()
@@ -424,6 +446,11 @@ pub fn main_interp(
             Some(true) => script.push_str(" --timing"),
             Some(false) => script.push_str(" --no-timing"),
             None => {}
+        }
+        if tb.is_some() {
+            // The run derives the test's `-D<TEST_NAME>` define from the prefix
+            // (`Makefile_obj`'s `CPPFLAGS_DRIVER`): `Vt_x_assign_1` -> `T_X_ASSIGN_1`.
+            script.push_str(&format!(" --prefix {}", sh_quote(&prefix)));
         }
         script.push('\n');
         let exe_name = if opts.exe_name.is_empty() {

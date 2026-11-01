@@ -20,6 +20,8 @@ pub(crate) struct Mode {
     pub four_state: bool,
     /// `--x-assign 1`: unknown literal bits become 1 instead of 0 (two-state mode only).
     pub x_ones: bool,
+    /// `--x-assign unique`: an unknown literal becomes a random-valued variable.
+    pub x_unique: bool,
     /// `--no-timing`: ignore `#delay` statements and assignment delays.
     pub no_timing: bool,
     /// `--no-assert`: every assertion-control query reads false.

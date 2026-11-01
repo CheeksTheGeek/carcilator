@@ -376,5 +376,7 @@ module t;
 endmodule
 "#,
     );
-    assert!(out.starts_with("1 0\n1 0\n0 1\n"), "{out}");
+    // Same-module instances start their `initial` blocks last-declared first (`Design::vl_order`);
+    // the reference prints `0 1 / 1 0 / 1 0` for the same hierarchy written with `input tri1 a`.
+    assert!(out.starts_with("0 1\n1 0\n1 0\n"), "{out}");
 }

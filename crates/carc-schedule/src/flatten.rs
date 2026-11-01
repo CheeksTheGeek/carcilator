@@ -308,13 +308,23 @@ impl<'a> Flattener<'a> {
         let mut pending: Vec<Pending> = Vec::new();
         let mut drives: Vec<(ProcId, DriveStrength)> = Vec::new();
         let mut conn_procs: Vec<(InstId, ProcId, BodyId)> = Vec::new();
+        // `initial` blocks start in Verilator's order (`Design::vl_order`): the block that takes
+        // an `initial` slot is another instance's, every other process keeps its place.
+        let initial_at = d.vl_initial_slots();
         for &i in &self.order.clone() {
             let df = self.def(i);
             for (p, pr) in df.procs.iter_enumerated() {
+                let (src, sp, pr) = match initial_at.get(&(i, p.index())) {
+                    Some(&(i2, p2)) if pr.kind == ProcKind::Initial => {
+                        let q = carc_ir::id::<ProcId>(p2);
+                        (i2, q, &self.def(i2).procs[q])
+                    }
+                    _ => (i, p, pr),
+                };
                 let id = self.fd.procs.push(pr.clone());
-                self.pmap.insert((i, p), id);
+                self.pmap.insert((src, sp), id);
                 pending.push(Pending {
-                    inst: i,
+                    inst: src,
                     id,
                     body: pr.body,
                 });

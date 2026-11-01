@@ -1183,3 +1183,61 @@ fn loop_with_stride_two_or_conditional_store_stays_a_hazard() {
     );
     assert_eq!(glitchy(&da, &d, cond), vec![n("a", 0, 32)]);
 }
+
+#[test]
+fn counted_loop_temporaries_are_private() {
+    // for (i = 0; i < 4; i++) begin t[i] = x; a[i] = t[i]; end
+    // `t` is written before it is read in every iteration; `a` is only written.
+    let mut m = module("t");
+    let t8 = m.ty(8);
+    let ta = m.d.types.unpacked(t8, Range { left: 0, right: 3 });
+    let a = m.var_of("a", ta);
+    let t = m.var_of("t", ta);
+    let ti = m.d.types.bits(32, true, true);
+    let i = m.var_of("i", ti);
+    let (x, _) = m.var("x", 8);
+    let p = m.comb(|bb| {
+        counted_loop(bb, i, ti, (0, BinOp::Lt, 4, 1), |bb| {
+            let iv = rd(bb, i, ti);
+            let v = rd(bb, x, t8);
+            bb.assign(BodyBuilder::index(Place::Var(t), iv), v);
+            let iv = rd(bb, i, ti);
+            let r = bb.read(BodyBuilder::index(Place::Var(t), iv), t8);
+            let iv = rd(bb, i, ti);
+            bb.assign(BodyBuilder::index(Place::Var(a), iv), r);
+        });
+    });
+    let (d, def) = m.finish();
+    let da = analyze(&d, def);
+    let u = &da.units[unit(&da, p)];
+    // the counter is a temporary as well
+    assert_eq!(names(&da, &d, &u.temps), vec![n("t", 0, 32), n("i", 0, 32)]);
+}
+
+#[test]
+fn counted_loop_reading_before_writing_is_not_private() {
+    // for (i = 0; i < 4; i++) begin a[i] = t[i]; t[i] = x; end : the read sees the last activation
+    let mut m = module("t");
+    let t8 = m.ty(8);
+    let ta = m.d.types.unpacked(t8, Range { left: 0, right: 3 });
+    let a = m.var_of("a", ta);
+    let t = m.var_of("t", ta);
+    let ti = m.d.types.bits(32, true, true);
+    let i = m.var_of("i", ti);
+    let (x, _) = m.var("x", 8);
+    let p = m.comb(|bb| {
+        counted_loop(bb, i, ti, (0, BinOp::Lt, 4, 1), |bb| {
+            let iv = rd(bb, i, ti);
+            let r = bb.read(BodyBuilder::index(Place::Var(t), iv), t8);
+            let iv = rd(bb, i, ti);
+            bb.assign(BodyBuilder::index(Place::Var(a), iv), r);
+            let iv = rd(bb, i, ti);
+            let v = rd(bb, x, t8);
+            bb.assign(BodyBuilder::index(Place::Var(t), iv), v);
+        });
+    });
+    let (d, def) = m.finish();
+    let da = analyze(&d, def);
+    let u = &da.units[unit(&da, p)];
+    assert_eq!(names(&da, &d, &u.temps), vec![n("i", 0, 32)]);
+}

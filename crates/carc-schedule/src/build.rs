@@ -171,7 +171,24 @@ fn def_facts<'d>(d: &'d Design, da: &DefAnalysis) -> DefFacts<'d> {
             let proc_comb =
                 u.class.is_comb_like() && u.kind.is_some_and(|k| k != ProcKind::ContAssign);
             if proc_comb {
-                hazard[i] = !u.writes.subtract(&u.must_writes).is_empty();
+                let left = u.writes.subtract(&u.must_writes);
+                hazard[i] = !left.is_empty();
+                if hazard[i] && std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+                    let l: Vec<String> = left
+                        .iter()
+                        .take(4)
+                        .map(|a| {
+                            format!(
+                                "{}[{}..{}{}]",
+                                da.slots.name(d, da.def, a.slot),
+                                a.lo,
+                                a.hi,
+                                if a.exact { "" } else { "~" }
+                            )
+                        })
+                        .collect();
+                    eprintln!("SCHED-HAZARD unit {i} not written on every path: {l:?}");
+                }
             }
         }
         if u.class.is_comb_like() {

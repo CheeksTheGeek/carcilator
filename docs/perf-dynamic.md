@@ -342,7 +342,37 @@ counted-loop analysis made static. A wide-cell kernel boundary therefore address
 the samples) and little else. The two large buckets are the static evaluation (37 %) and `notify` (20 %, 15 waiters per
 notify), then the unit-level false-loop failures that keep ~100 `LatchGlitch` units dynamic.
 
-## 16. Not done
+## 16. Finer false-loop proof, notify index
+
+The remaining `LatchGlitch` SCCs (9, 109, 212 units, the 3- and 4-unit `ifc` / `lsu` loops) were unit-level cycles
+only. Three refinements of the proof, each checked on EL2 (dynamic units after the emitter's replans in brackets):
+
+| change | effect |
+|---|---|
+| **Control dependences.** A store depends on the conditions that decide whether its block runs (post-dominator based, transitive), not on every condition of the body. `cam[i] = cam_raw[i]` no longer depends on the `if` chain below it. (`footprint/must.rs control_deps`) | 9-unit decode `cam` loop proven (166 -> 157) |
+| **Bit-range split of stores.** A store whose value is built from `concat`, `extract`, `zext`/`trunc`, bitwise operators and `mux` becomes one entry per range of bits with that range's inputs (`{f+1, next_1}` -> bit 1 reads `next_1`, bits 2.. read `f`). (`Scan::segs`) | 3-unit `ifc` loop proven (157 -> 154) |
+| **Bit-for-bit copies are cut at the bounds of the loop's intervals** (`false_loop`): a port connection or `a = b` of a 32-bit vector becomes one node per range that some other node reads or writes, so `end_addr_m[2]` and `end_addr_m[31:3]` are separate nodes. | 4-, 109-, 213-, 310-unit loops proven (154 -> 45) |
+
+Crate tests: `store_depends_only_on_the_conditions_that_decide_it`, `concat_store_is_split_by_bit_range`
+(`carc-analyze`), `unit_level_loop_that_is_acyclic_per_bit_range_stays_static` and its counterpart with a real bit cycle
+`unit_level_loop_with_a_real_bit_cycle_stays_dynamic` (`carc-schedule`; both need a combinational driver outside the
+loop, otherwise the loop is not "glitchy" and stays static either way). One SCC remains unproven (212 units in the
+per-Definition schedule that is not used for the flattened EL2 design).
+
+**Notify index (tried, not kept).** Keeping the edge and last value of single fast-term waiters inline in the cell's
+waiter list (so a notification that does not fire never touches the waiter) measured 13.5 s against 13.3 s for the
+x100 run: the cost of `notify` is not the per-waiter test (80 M tests, 19 % of the samples) but the number of
+notifies (5.4 M) and multi-term waiters. Reverted. The effective lever was removing dynamic threads (activations and
+notifies per cycle fall with them).
+
+| EL2 | dynamic units | hello | dhry x100 (49 176 cycles) | vs Verilator (0.48 s) |
+|---|---|---|---|---|
+| main f71e181 | 424 | 1.45 s | 41 s | 85x |
+| counted loops (section 13) | 166 | 0.46 s | 15.1 s | 31x |
+| + control dependences, bit splits | 154 | 0.39 s | 13.3 s | 28x |
+| + copy splitting in `false_loop` | 45 | 0.31 s | 7.4 s | 15x |
+
+## 17. Not done
 
 Steps 2 and 3 of the brief (wide values in typed dynamic processes; four-state pads and `biu_pad_htrans`), and the
 full dhry run: EL2 is at 31x per cycle on the x100 proxy, not yet 10x. The remaining 166 dynamic units and their

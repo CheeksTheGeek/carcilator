@@ -281,3 +281,40 @@ the full run under load; EL2 is about 85x slower.
    units and the testbench monitors that read it dynamic; the conflict check could prove disjointness.
 5. Unit granularity: 17 ns per combinational step (instruction-cache misses of 14 k separate functions); grouping
    steps that tend to run together would help.
+
+---
+
+# Lane v5-perf4: counted loops in the schedule analyses
+
+## 13. What changed
+
+EL2's ~300 `LatchGlitch` units (the 213-unit combinational SCC with `ic_data clkens`, `decode.cam`, `stbuf`) stayed
+dynamic for two separate reasons, and both had to go.
+
+| step | change | where |
+|---|---|---|
+| 1 | **Must-write through counted loops.** A loop `for (i = c0; i < N; i += s)` (header `iv <|<= bound`, one outside entry with a constant init, one latch whose only write to `iv` is `iv += const`, closed, no calls/`disable`) runs its body for the known counter values; the writes on every path of one iteration, with `iv` replaced by its value, are added to the header. `x[i] = ...` over all `i` now covers `x`. Bounded: 4096 trips per loop, 4 M block visits per body. | `carc-analyze footprint/must.rs` |
+| 2 | **`private_temps` and `write_deps` run the loops** iteration by iteration, so `x[i] = a; y[i] = x[i];` makes `x` a temporary and `x[i] = f(y[i])` depends on `y[k]` only. A body-local loop counter (`Place::Local`) is accepted by `write_deps` when its loop can be run through. `read v; extract v, i, w` needs only those bits. | same |
+| 2 | **Store inputs through temporaries** (`inputs_through_temps`): a store that reads a temporary depends on what the stores assigning it depend on. The previous `reads - temps` dropped such dependencies (a missed edge in the false-loop test); it is now closed first. | `footprint.rs`, `carc-schedule build.rs false_loop` |
+| 3 | Native: non-blocking writes to arrays of elements wider than 128 bits (queue of limb arrays); a static function whose result is assigned through a full-width slice (`f[1:0] = ...`) has fresh locals. Both were hidden before because the units were dynamic anyway; once static, the 3 units they blocked dragged ~260 units back to dynamic through the closure. | `stat.rs`, `fast/wide.rs`, `fast.rs`, `footprint.rs static_locals_fresh` |
+
+The first plan (before the emitter's replans) went from 424 to 158 dynamic units with step 1+2 alone; step 3 keeps
+it at 166.
+
+## 14. Numbers (CPUS 0-15, stdout identical to Verilator's)
+
+| | before (main f71e181) | after |
+|---|---|---|
+| EL2 dynamic / total units | 424 / 18793 | 166 / 18793 |
+| EL2 hello | 1.45 s | 0.46 s |
+| EL2 `dhry +iterations=100` (49 176 cycles) | 41 s | 15.1 s (3.3 kcycles/s; Verilator 0.48 s: 31x) |
+| E902 hello | 0.55 s | 0.57 s, 77 / 14818 dynamic |
+
+EL2 build 500 s, 7.6 GB. Debug output: `CARC_SCHED_DEBUG=1` prints `SCHED-HAZARD` (what a unit does not write on every
+path) and, for a failed false-loop proof, the exposed bits; `CARC_TEMPS_DEBUG=1` prints the `private_temps` sets.
+
+## 15. Not done
+
+Steps 2 and 3 of the brief (wide values in typed dynamic processes; four-state pads and `biu_pad_htrans`), and the
+full dhry run: EL2 is at 31x per cycle on the x100 proxy, not yet 10x. The remaining 166 dynamic units and their
+activations per cycle have not been profiled yet.

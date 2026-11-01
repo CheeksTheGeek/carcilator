@@ -139,3 +139,168 @@ mod tests {
         assert_eq!((o[1].var.as_str(), o[1].incl_cond), ("a", true));
     }
 }
+
+/// A `.vlt` `fsm_register_wrapper` descriptor (`V3Control::FsmRegisterWrapper`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Wrapper {
+    pub module: String,
+    pub d: String,
+    pub q: String,
+    pub clock: String,
+    pub reset: String,
+    pub reset_value: String,
+}
+
+/// A problem found in a descriptor: the position of the command word and the message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VltProblem {
+    pub line: u32,
+    pub col: u32,
+    pub len: u32,
+    pub msg: String,
+    /// `BADVLTPRAGMA` (a duplicate) instead of a plain error.
+    pub dup: bool,
+}
+
+/// `.vlt` words and quoted strings with their 1-based line and column.
+fn vlt_tokens(src: &str) -> Vec<(String, u32, u32)> {
+    let b = src.as_bytes();
+    let (mut out, mut i, mut line, mut ls) = (Vec::new(), 0usize, 1u32, 0usize);
+    while i < b.len() {
+        let c = b[i];
+        if c == b'\n' {
+            line += 1;
+            i += 1;
+            ls = i;
+        } else if c.is_ascii_whitespace() {
+            i += 1;
+        } else if src[i..].starts_with("//") {
+            while i < b.len() && b[i] != b'\n' {
+                i += 1;
+            }
+        } else if src[i..].starts_with("/*") {
+            let end = src[i + 2..].find("*/").map_or(b.len(), |p| i + 2 + p + 2);
+            line += src[i..end].matches('\n').count() as u32;
+            if let Some(nl) = src[i..end].rfind('\n') {
+                ls = i + nl + 1;
+            }
+            i = end;
+        } else if c == b'"' {
+            let st = i + 1;
+            i = st;
+            while i < b.len() && b[i] != b'"' {
+                i += 1;
+            }
+            out.push((src[st..i].to_owned(), line, (st - 1 - ls) as u32 + 1));
+            i += 1;
+        } else {
+            let st = i;
+            while i < b.len() && !b[i].is_ascii_whitespace() && b[i] != b'"' {
+                i += 1;
+            }
+            out.push((src[st..i].to_owned(), line, (st - ls) as u32 + 1));
+        }
+    }
+    out
+}
+
+/// The `fsm_register_wrapper` commands of one `.vlt` text: the accepted descriptors (a later one
+/// for the same module replaces the earlier) and the problems (`V3Control.cpp:908-922`).
+pub fn scan_vlt_wrappers(src: &str) -> (Vec<Wrapper>, Vec<VltProblem>) {
+    let t = vlt_tokens(src);
+    let (mut descs, mut problems): (Vec<Wrapper>, Vec<VltProblem>) = (Vec::new(), Vec::new());
+    let mut i = 0;
+    while i < t.len() {
+        if t[i].0 != "fsm_register_wrapper" {
+            i += 1;
+            continue;
+        }
+        let (line, col) = (t[i].1, t[i].2);
+        i += 1;
+        let mut w = Wrapper::default();
+        while i < t.len() && t[i].0.starts_with('-') {
+            let val = t.get(i + 1).map(|v| v.0.clone()).unwrap_or_default();
+            match t[i].0.as_str() {
+                "-module" => w.module = val,
+                "-d" => w.d = val,
+                "-q" => w.q = val,
+                "-clock" => w.clock = val,
+                "-reset" => w.reset = val,
+                "-reset_value" => w.reset_value = val,
+                _ => {}
+            }
+            i += 2;
+        }
+        let mut missing = Vec::new();
+        for (v, n) in [
+            (&w.module, "-module"),
+            (&w.d, "-d"),
+            (&w.q, "-q"),
+            (&w.clock, "-clock"),
+        ] {
+            if v.is_empty() {
+                missing.push(n);
+            }
+        }
+        let len = "fsm_register_wrapper".len() as u32;
+        if !missing.is_empty() {
+            problems.push(VltProblem {
+                line,
+                col,
+                len,
+                msg: format!("fsm_register_wrapper missing {}", missing.join(", ")),
+                dup: false,
+            });
+            continue;
+        }
+        if let Some(p) = descs.iter().position(|d| d.module == w.module) {
+            problems.push(VltProblem {
+                line,
+                col,
+                len,
+                msg: format!(
+                    "Duplicate fsm_register_wrapper descriptor for module '{}'; replacing previous descriptor",
+                    w.module
+                ),
+                dup: true,
+            });
+            descs.remove(p);
+        }
+        descs.push(w);
+    }
+    (descs, problems)
+}
+
+/// The wrapper descriptors of every `.vlt` file of `opts`.
+pub fn collect_wrappers(opts: &Options) -> Vec<Wrapper> {
+    let mut out: Vec<Wrapper> = Vec::new();
+    for f in &opts.vlt_files {
+        if let Ok(src) = std::fs::read_to_string(f) {
+            for d in scan_vlt_wrappers(&src).0 {
+                out.retain(|o| o.module != d.module);
+                out.push(d);
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod wrapper_tests {
+    use super::*;
+
+    #[test]
+    fn descriptors_and_problems() {
+        let (d, p) = scan_vlt_wrappers(
+            "`verilator_config\nfsm_register_wrapper -module \"\" -d \"a\" -q \"b\" -clock \"c\"\nfsm_register_wrapper -module \"m\" -d \"a\" -q \"b\" -clock \"c\" -reset \"r\" -reset_value \"V\"\nfsm_register_wrapper -module \"m\" -d \"a\" -q \"b\" -clock \"c\"\n",
+        );
+        assert_eq!(d.len(), 1);
+        assert_eq!(d[0].reset, "");
+        assert_eq!(p.len(), 2);
+        assert_eq!(
+            (p[0].line, p[0].col, p[0].msg.as_str()),
+            (2, 1, "fsm_register_wrapper missing -module")
+        );
+        assert!(p[1].dup && p[1].line == 4);
+    }
+}

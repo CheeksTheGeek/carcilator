@@ -78,6 +78,9 @@ fn def_facts<'d>(d: &'d Design, da: &DefAnalysis) -> DefFacts<'d> {
             add(i, DynReason::Dpi);
         }
         if u.incomplete {
+            if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+                eprintln!("SCHED-INCOMPLETE unit {i} (analysis: callee or access not modelled)");
+            }
             add(i, DynReason::Incomplete);
         }
         if let Some((pr, body)) = proc_body(d, da.def, u) {
@@ -103,11 +106,45 @@ fn def_facts<'d>(d: &'d Design, da: &DefAnalysis) -> DefFacts<'d> {
                         _ => None,
                     },
                 };
+                // A level-sensitive unit may wait on constant selects of a variable: its
+                // sampling expression is the select (`level_terms`).
+                fn konst(body: &carc_ir::Body, v: carc_ir::ValueId) -> bool {
+                    match &body.values[v].op {
+                        Op::Const(carc_ir::Const::Bits(b)) => b.unknown.iter().all(|u| *u == 0),
+                        Op::Bin(
+                            carc_ir::BinOp::Add | carc_ir::BinOp::Sub | carc_ir::BinOp::Mul,
+                            a,
+                            b,
+                        ) => konst(body, *a) && konst(body, *b),
+                        Op::ZExt(a) | Op::SExt(a) | Op::Trunc(a) | Op::Cast(a) => konst(body, *a),
+                        _ => false,
+                    }
+                }
+                fn plain_sel(pl: &Place, body: &carc_ir::Body) -> bool {
+                    match pl {
+                        Place::Var(_) => true,
+                        Place::Hier(h, _) => matches!(h.root, HierRoot::Up(0)),
+                        Place::Index(b, i) | Place::Slice(b, i, _, _) => {
+                            konst(body, *i) && plain_sel(b, body)
+                        }
+                        _ => false,
+                    }
+                }
+                let level = u.class == UnitClass::Level;
                 let plain = |pl: &Place| {
-                    matches!(pl, Place::Var(_))
-                        || matches!(pl, Place::Hier(h, _) if matches!(h.root, HierRoot::Up(0)))
+                    if level {
+                        plain_sel(pl, body)
+                    } else {
+                        matches!(pl, Place::Var(_))
+                            || matches!(pl, Place::Hier(h, _) if matches!(h.root, HierRoot::Up(0)))
+                    }
                 };
                 if ev.is_some_and(|ev| ev.terms.iter().any(|t| !plain(&t.place))) {
+                    if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+                        eprintln!(
+                            "SCHED-INCOMPLETE unit {i} (event term is not a variable or constant select)"
+                        );
+                    }
                     add(i, DynReason::Incomplete);
                 }
             }
@@ -121,7 +158,14 @@ fn def_facts<'d>(d: &'d Design, da: &DefAnalysis) -> DefFacts<'d> {
                 };
                 match ev {
                     Some(ev) if ev.terms.len() == u.watches.len() => events[i] = Some(ev),
-                    _ => add(i, DynReason::Incomplete),
+                    _ => {
+                        if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+                            eprintln!(
+                                "SCHED-INCOMPLETE unit {i} (event terms differ from the watched cells)"
+                            );
+                        }
+                        add(i, DynReason::Incomplete)
+                    }
                 }
             }
             let proc_comb =
@@ -534,6 +578,11 @@ impl<'a> Sched<'a> {
                 self.add(i, DynReason::Program);
             }
             if u.class.is_comb_like() && !comb_topo.contains(&uid) {
+                if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+                    eprintln!(
+                        "SCHED-INCOMPLETE unit {i} (comb unit outside the topological order)"
+                    );
+                }
                 self.add(i, DynReason::Incomplete);
             }
         }

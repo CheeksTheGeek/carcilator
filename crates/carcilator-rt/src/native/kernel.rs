@@ -460,20 +460,26 @@ mod prof {
     pub static ON: AtomicU8 = AtomicU8::new(0);
     pub static PHASE: AtomicU8 = AtomicU8::new(0);
     pub static CUR: AtomicU32 = AtomicU32::new(0);
-    pub const PHASES: [&str; 6] = [
+    pub const PHASES: [&str; 12] = [
         "kernel",
         "thread-body",
         "notify",
         "nba-write",
         "static-eval",
+        "se-inputs",
+        "se-notify",
+        "se-sample",
+        "se-copyin+run",
+        "se-commit",
+        "se-post",
         "other",
     ];
-    pub static PH: [AtomicU32; 6] = [const { AtomicU32::new(0) }; 6];
+    pub static PH: [AtomicU32; 12] = [const { AtomicU32::new(0) }; 12];
     pub static TH: [AtomicU32; 1 << 16] = [const { AtomicU32::new(0) }; 1 << 16];
 
     extern "C" fn handler(_: libc::c_int) {
         let p = PHASE.load(Relaxed) as usize;
-        PH[p.min(5)].fetch_add(1, Relaxed);
+        PH[p.min(11)].fetch_add(1, Relaxed);
         if p == 1 {
             TH[CUR.load(Relaxed) as usize & 0xffff].fetch_add(1, Relaxed);
         }
@@ -1210,6 +1216,12 @@ impl<W> Kernel<W> {
         prof::set(0);
     }
 
+    /// Tell the SIGPROF sampler (`CARC_RT_PROF=1`) which part of the generated code runs.
+    #[inline(always)]
+    pub fn prof(&self, p: u8) {
+        prof::set(p);
+    }
+
     /// A store to an input of the static part: the static evaluation is due, and combinational
     /// logic downstream of the input must settle before the next thread runs.
     #[inline(always)]
@@ -1254,7 +1266,9 @@ impl<W> Kernel<W> {
                         && let Some(f) = self.static_comb
                     {
                         self.comb_dirty = false;
+                        prof::set(4);
                         f(w, self);
+                        prof::set(0);
                     }
                     self.run_thread(w, t);
                 }
@@ -1317,7 +1331,9 @@ impl<W> Kernel<W> {
                             self.stats[4], self.ctx.time, self.activations
                         );
                     }
+                    prof::set(4);
                     f(w, self);
+                    prof::set(0);
                 }
                 // the NBA region holds the static commit and the event-driven writes together:
                 // threads woken by the commit run after both

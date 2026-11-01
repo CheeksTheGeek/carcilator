@@ -19,7 +19,9 @@
 //! owns it. Input changes by the dynamic part are applied when it drains (see the kernel hook),
 //! so a pulse shorter than one time step is not seen by the static part, as in Verilator.
 
-use crate::fast::{ChildMap, FMode, Fast, Funcs, has_sys, nat_array, nat_width, tbits, ty};
+use crate::fast::{
+    ChildMap, FMode, Fast, Funcs, has_sys, nat_array, nat_width, tbits, ty, tyd, zero,
+};
 use crate::ty::{Res, unsup};
 use carc_analyze::units::UnitOrigin;
 use carc_ir::{Design, Edge, HierRoot, Idx, InstId, Op, Place, PortBinding};
@@ -281,6 +283,7 @@ fn plan_with(
     dynamic: &std::collections::HashSet<(usize, usize)>,
 ) -> Res<Option<Plan>> {
     let d = design;
+    crate::fast::set_wide_native(Default::default());
     if d.tops.len() != 1 {
         return unsup("more than one top");
     }
@@ -324,6 +327,7 @@ fn plan_with(
     let mut kids: ChildMap = HashMap::new();
     walk(d, top, "s".into(), &mut insts, &mut kids)?;
     let top_def = d.insts[top].def;
+    crate::fast::set_wide_native(wide_native_set(d, &an, &sch, top, top_def, &kids));
 
     // ---- which units are static ------------------------------------------------------------
     let mut statics: Vec<UnitRef> = Vec::new();
@@ -798,6 +802,22 @@ fn plan_with(
             let _ = vid;
         }
     }
+    // A wide native variable that dynamic code reaches after all (the plan assumed none does):
+    // take it out of the native fields and plan again.
+    for v in dyn_refs
+        .iter()
+        .chain(&dyn_writes)
+        .chain(&init_refs)
+        .chain(&dyn_evt)
+    {
+        let id = carc_ir::VarId::new(*v);
+        let wide = nat_width(d, top_def, id).is_some_and(|w| w > 128)
+            || nat_array(d, top_def, id).is_some_and(|a| a.ew > 128);
+        if wide && crate::fast::exclude_native(top_def.index(), *v) {
+            NATIVE_CHANGED.with(|c| c.set(true));
+            return unsup("a wide variable reached by dynamic code (replanned)");
+        }
+    }
     // A DPI export runs inside an import call. When a `context` import is called from code that
     // stays dynamic, the export runs as dynamic code: what it reads and writes counts like the
     // references of the threads that stay dynamic, it may run at any instant, so its writes can
@@ -1048,9 +1068,12 @@ fn plan_with(
                 if var.init.is_some() {
                     return unsup("initialised unpacked array in the static path");
                 }
-                let _ = writeln!(fields, "    pub v{i}: Vec<{}>,", ty(a.ew));
-                let _ = writeln!(inits, "            v{i}: vec![0; {}],", a.len);
+                let _ = writeln!(fields, "    pub v{i}: Vec<{}>,", tyd(a.ew));
+                let _ = writeln!(inits, "            v{i}: vec![{}; {}],", zero(a.ew), a.len);
                 if nba_vars.get(&di).is_some_and(|s| s.contains(&i)) {
+                    if a.ew > 128 {
+                        return unsup("non-blocking write to an array of wide elements");
+                    }
                     let t = ty(a.ew);
                     let _ = writeln!(fields, "    pub q{i}: Vec<(usize, {t}, {t})>,");
                     let _ = writeln!(inits, "            q{i}: Vec::new(),");
@@ -1065,7 +1088,7 @@ fn plan_with(
             }
             if let Some(w) = nat_width(d, def, vid) {
                 let i = vid.index();
-                let _ = writeln!(fields, "    pub v{i}: {},", ty(w));
+                let _ = writeln!(fields, "    pub v{i}: {},", tyd(w));
                 // An undriven `tri1`/`supply1` net reads all ones (a `tri0` zero, the default).
                 let init = match &var.kind {
                     carc_ir::VarKind::Net {
@@ -1076,12 +1099,12 @@ fn plan_with(
                         resolution: carc_ir::Resolution::Tri1,
                         ..
                     } => format!("{}::MAX", ty(w)),
-                    _ => "0".to_string(),
+                    _ => zero(w),
                 };
                 let _ = writeln!(inits, "            v{i}: {init},");
                 if nba_vars.get(&di).is_some_and(|s| s.contains(&i)) {
-                    let _ = writeln!(fields, "    pub n{i}: {},", ty(w));
-                    let _ = writeln!(inits, "            n{i}: 0,");
+                    let _ = writeln!(fields, "    pub n{i}: {},", tyd(w));
+                    let _ = writeln!(inits, "            n{i}: {},", zero(w));
                 }
                 if def == top_def {
                     nat_top.insert(i, w);
@@ -1202,7 +1225,15 @@ fn plan_with(
                             }
                         }
                     }
-                    let tuple = format!("({},)", snap.join(", "));
+                    // tuples compare only up to 12 elements: nest them
+                    let mut level = snap;
+                    while level.len() > 12 {
+                        level = level
+                            .chunks(12)
+                            .map(|c| format!("({},)", c.join(", ")))
+                            .collect();
+                    }
+                    let tuple = format!("({},)", level.join(", "));
                     let body: String = us.iter().map(&call).collect::<Vec<_>>().join("\n");
                     let lim = sch.options.converge_limit;
                     let f = format!(
@@ -1334,25 +1365,135 @@ fn plan_with(
     );
     functions += 1;
     let post_list = closure(&both, &clocked_w);
-    let post_refs: Vec<&CombStep> = post_list.iter().collect();
-    let post_body = steps(&post_refs, "post", &mut code, &mut functions);
+    // ---- activity-driven combinational evaluation (a flattened design) -------------------------
+    // Every combinational step has a dirty bit (`s.dm`); a step runs only when one of the
+    // variables it reads changed since it last ran: the writers compare their outputs with the
+    // values before (comb steps), after (clocked units, the commit of non-blocking targets) or
+    // when the event-driven code stored an input, and set the bits of the readers. The pass goes
+    // through the bits in topological order, so one pass settles the logic unless a mark goes
+    // backwards (then it repeats). Departure from Verilator, whose `_eval_nba` runs the whole
+    // combinational region whenever a clocked trigger fired (V3Sched.cpp `createEval`): this is
+    // the activity-based skipping of ESSENT (docs/design-v2.md section 3.6).
+    let var_of = |k: &str| -> Option<usize> { k.strip_prefix("s.v").and_then(|n| n.parse().ok()) };
+    let dirty_readers: Option<HashMap<usize, Vec<usize>>> =
+        if insts.len() == 1 && std::env::var_os("CARC_NO_DIRTY").is_none() && !both.is_empty() {
+            let mut readers: HashMap<usize, Vec<usize>> = HashMap::new();
+            for (i, st) in both.iter().enumerate() {
+                for x in step_io(st).0 {
+                    if let Some(v) = var_of(&x) {
+                        readers.entry(v).or_default().push(i);
+                    }
+                }
+            }
+            Some(readers)
+        } else {
+            None
+        };
+    let dirty_nw = both.len().div_ceil(64);
+    // Statements setting the dirty bits of the readers of variable `v` (not of step `skip`).
+    let marks_for = |v: usize, skip: Option<usize>| -> String {
+        let Some(rs) = dirty_readers.as_ref().and_then(|r| r.get(&v)) else {
+            return String::new();
+        };
+        let mut words: BTreeMap<usize, u64> = BTreeMap::new();
+        for &r in rs {
+            if Some(r) != skip {
+                *words.entry(r / 64).or_default() |= 1u64 << (r % 64);
+            }
+        }
+        words
+            .iter()
+            .map(|(w, m)| format!("s.dm[{w}] |= {m:#x}u64;"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let is_arr = |v: usize| nat_array(d, top_def, carc_ir::VarId::new(v)).is_some();
+    if dirty_readers.is_some()
+        && let Some(src) = def_code.get_mut(&tdi)
+    {
+        *src = src.replacen(
+            "    pub init_done: bool,",
+            &format!("    pub dm: [u64; {dirty_nw}],\n    pub init_done: bool,"),
+            1,
+        );
+        *src = src.replacen(
+            "            init_done: false,",
+            &format!("            dm: [0; {dirty_nw}],\n            init_done: false,"),
+            1,
+        );
+    }
     let mut in_fns = String::new();
-    for v in &comb_in {
-        let seed: BTreeSet<String> = std::iter::once(format!("s.v{v}")).collect();
-        let l = closure(&both, &seed);
-        let refs: Vec<&CombStep> = l.iter().collect();
-        let body = steps(&refs, &format!("in{v}_"), &mut code, &mut functions);
+    if dirty_readers.is_some() {
+        let n = both.len();
+        let mut arms: Vec<String> = Vec::with_capacity(n);
+        for (i, st) in both.iter().enumerate() {
+            let outs: Vec<usize> = step_io(st)
+                .1
+                .iter()
+                .filter_map(|x| var_of(x))
+                .filter(|v| !marks_for(*v, Some(i)).is_empty())
+                .collect();
+            let body = steps(&[*st], &format!("dc{i}_"), &mut code, &mut functions);
+            let mut a = String::new();
+            for (j, v) in outs.iter().enumerate() {
+                if !is_arr(*v) {
+                    let _ = write!(a, "let o{j} = s.v{v}; ");
+                }
+            }
+            a.push_str(&body.replace('\n', " "));
+            for (j, v) in outs.iter().enumerate() {
+                if is_arr(*v) {
+                    let _ = write!(a, " {}", marks_for(*v, Some(i)));
+                } else {
+                    let _ = write!(a, " if s.v{v} != o{j} {{ {} }}", marks_for(*v, Some(i)));
+                }
+            }
+            arms.push(format!("            {} => {{ {a} }}", i % 64));
+        }
+        for (w, chunk) in arms.chunks(64).enumerate() {
+            let _ = writeln!(
+                code,
+                "#[inline(never)]\nfn dw{w}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    let mut m = s.dm[{w}];\n    while m != 0 {{\n        let b = m.trailing_zeros();\n        s.dm[{w}] &= !(1u64 << b);\n        match b {{\n{}\n            _ => {{}}\n        }}\n        m = s.dm[{w}];\n    }}\n}}\n",
+                chunk.join("\n")
+            );
+            functions += 1;
+        }
+        let mut pass = String::new();
+        for w in 0..dirty_nw {
+            let _ = writeln!(
+                pass,
+                "        if s.dm[{w}] != 0 {{ any = true; dw{w}(s, k); }}"
+            );
+        }
         let _ = writeln!(
-            in_fns,
-            "#[inline(never)]\nfn ein{v}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{body}\n}}\n"
+            code,
+            "#[inline(never)]\nfn run_dirty(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    loop {{\n        let mut any = false;\n{pass}        if !any {{ break; }}\n    }}\n}}\n"
         );
         functions += 1;
+        let _ = writeln!(
+            code,
+            "#[inline(always)]\nfn eval_post(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    run_dirty(s, k);\n}}\n"
+        );
+    } else {
+        let post_refs: Vec<&CombStep> = post_list.iter().collect();
+        let post_body = steps(&post_refs, "post", &mut code, &mut functions);
+        for v in &comb_in {
+            let seed: BTreeSet<String> = std::iter::once(format!("s.v{v}")).collect();
+            let l = closure(&both, &seed);
+            let refs: Vec<&CombStep> = l.iter().collect();
+            let body = steps(&refs, &format!("in{v}_"), &mut code, &mut functions);
+            let _ = writeln!(
+                in_fns,
+                "#[inline(never)]\nfn ein{v}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{body}\n}}\n"
+            );
+            functions += 1;
+        }
+        code.push_str(&in_fns);
+        code.push_str(&format!(
+            "#[inline(never)]\nfn eval_post(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{post_body}\n}}\n"
+        ));
+        functions += 1;
     }
-    code.push_str(&in_fns);
-    code.push_str(&format!(
-        "#[inline(never)]\nfn eval_post(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{post_body}\n}}\n"
-    ));
-    functions += 1;
     // The comb/ico functions that contain settle loops take the kernel; keep one signature.
     let comb_fn = format!(
         "#[inline(never)]\nfn eval_comb(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{}\n}}\n",
@@ -1460,21 +1601,51 @@ fn plan_with(
         let mut partial_seen: BTreeSet<String> = BTreeSet::new();
         let (mut gcopy, mut gcommit) = (String::new(), String::new());
         for u in gunits {
-            ucalls.push(call(u));
             let i = &insts[&u.inst];
+            // Blocking (and direct) stores of the unit that comb steps read set their dirty bits.
+            let mut wrap_pre = String::new();
+            let mut wrap_post = String::new();
+            if dirty_readers.is_some()
+                && let Some((_, wr)) = fn_io.get(&(i.def.index(), u.unit.index()))
+            {
+                let mut seen = BTreeSet::new();
+                for (_, v, _, nba, _) in wr {
+                    let m = marks_for(*v, None);
+                    if *nba || m.is_empty() || !seen.insert(*v) {
+                        continue;
+                    }
+                    if is_arr(*v) {
+                        let _ = write!(wrap_post, " {m}");
+                    } else {
+                        let _ = write!(wrap_pre, "let b{v} = s.v{v}; ");
+                        let _ = write!(wrap_post, " if s.v{v} != b{v} {{ {m} }}");
+                    }
+                }
+            }
+            if wrap_pre.is_empty() && wrap_post.is_empty() {
+                ucalls.push(call(u));
+            } else {
+                ucalls.push(format!("{{ {wrap_pre}{}{wrap_post} }}", call(u)));
+            }
             if let Some((_, wr)) = fn_io.get(&(i.def.index(), u.unit.index())) {
                 for (pre, v, owner, nba, partial) in wr {
                     if *nba {
                         let full = format!("{}{}", i.path, &pre[1..]);
                         let key = format!("{full}.{v}");
                         if shadow_seen.insert(key.clone()) {
+                            let m = marks_for(*v, None);
                             if nat_array(d, *owner, carc_ir::VarId::new(*v)).is_some() {
                                 let _ = writeln!(
                                     gcommit,
-                                    "            for (p, x, m) in {full}.q{v}.drain(..) {{ let e = &mut {full}.v{v}[p]; *e = (*e & !m) | (x & m); }}"
+                                    "            if !{full}.q{v}.is_empty() {{ for (p, x, m) in {full}.q{v}.drain(..) {{ let e = &mut {full}.v{v}[p]; *e = (*e & !m) | (x & m); }} {m} }}"
                                 );
-                            } else {
+                            } else if m.is_empty() {
                                 let _ = writeln!(gcommit, "            {full}.v{v} = {full}.n{v};");
+                            } else {
+                                let _ = writeln!(
+                                    gcommit,
+                                    "            if {full}.v{v} != {full}.n{v} {{ {full}.v{v} = {full}.n{v}; {m} }}"
+                                );
                             }
                         }
                         // A shadow needs the old value only when some store leaves bits or
@@ -1664,7 +1835,9 @@ fn plan_with(
     let mut incr_comb = String::new();
     for v in &watch {
         let _ = write!(save, " s.ip{v} = s.v{v};");
-        let call = if comb_in.contains(v) {
+        let call = if comb_in.contains(v) && dirty_readers.is_some() {
+            format!(" {}", marks_for(*v, None))
+        } else if comb_in.contains(v) {
             format!(" ein{v}(s, k);")
         } else {
             String::new()
@@ -1688,8 +1861,13 @@ fn plan_with(
         retrig |= moved_by_static.iter().any(|k| mentions(cur, k));
     }
     let pre = "    let first = !s.init_done;\n    let mut moved = first || s.again || std::mem::take(&mut s.pm);\n    s.again = false;\n    let resumed = std::mem::take(&mut s.ph1);\n    let mut xie = first && k.x_initial_edge;\n    // value-change triggers fire once at time zero (`always @(a) ...`, see carc-interp `fires_at_time0`)\n    let mut tz = first;\n".to_string();
+    let rd_call = if dirty_readers.is_some() {
+        "    run_dirty(s, k);\n"
+    } else {
+        ""
+    };
     let entry = format!(
-        "    if first {{{save}\n        eval_ico(s, k);\n        eval_comb(s, k);\n    }} else {{\n{incr}    }}\n"
+        "    if first {{{save}\n        eval_ico(s, k);\n        eval_comb(s, k);\n    }} else {{\n{incr}    }}\n{rd_call}"
     );
     // A watched variable the static units write too: its own commits are not input changes.
     let mut resync = String::new();
@@ -1724,9 +1902,19 @@ fn plan_with(
     }
     let _ = write!(
         code,
-        "#[inline(never)]\npub fn static_comb(w: &mut World, k: &mut Kernel<World>) {{\n    let s = &mut w.sd;\n    if !s.init_done {{\n        return;\n    }}\n    for v in k.take_dirty() {{\n        match v as usize {{\n{incr_comb}            _ => {{}}\n        }}\n    }}\n{resync}{notify_c}}}\n\n"
+        "#[inline(never)]\npub fn static_comb(w: &mut World, k: &mut Kernel<World>) {{\n    let s = &mut w.sd;\n    if !s.init_done {{\n        return;\n    }}\n    for v in k.take_dirty() {{\n        match v as usize {{\n{incr_comb}            _ => {{}}\n        }}\n    }}\n{rd_call}{resync}{notify_c}}}\n\n"
     );
     functions += 1;
+    // `CARC_PROF_GEN=1`: the generated evaluation tells the kernel's SIGPROF sampler which part
+    // it is in (`CARC_RT_PROF=1` then splits the static-eval time).
+    let pf = |n: u8| {
+        if std::env::var_os("CARC_PROF_GEN").is_some() {
+            format!("        k.prof({n});\n")
+        } else {
+            String::new()
+        }
+    };
+    let (p5, p6, p7, p8, p9, p10) = (pf(5), pf(6), pf(7), pf(8), pf(9), pf(10));
     let _ = write!(
         code,
         r#"pub fn static_eval(w: &mut World, k: &mut Kernel<World>) {{
@@ -1734,19 +1922,19 @@ fn plan_with(
 {pre}    if !s.init_done {{
         s.init_done = true;
 {first}    }}
-{entry}{phase1}    let mut iter = 0u32;
+{p5}{entry}{p6}{phase1}    let mut iter = 0u32;
     while moved {{
         moved = {retrig};
-{sample}{gflags}        if !({any_expr}) {{ break; }}
+{p7}{sample}{gflags}        if !({any_expr}) {{ break; }}
         k.static_nba = true;
-{copyin}{run}{commit}{fin}        eval_post(s, k);
+{p8}{copyin}{run}{p9}{commit}{fin}{p10}        eval_post(s, k);
         iter += 1;
         if iter >= {lim} {{
             k.fail("DIDNOTCONVERGE: clocked logic did not converge after '--converge-limit' of {lim} tries".to_string());
             break;
         }}
 {one_round}    }}
-{resync}{notify}    drain_warns(k);
+{p6}{resync}{notify}    drain_warns(k);
 }}
 
 "#
@@ -1939,24 +2127,25 @@ fn level_terms(
         (_, carc_ir::Terminator::Wait { event, .. }) => event,
         _ => return unsup("level-sensitive process without a leading event control"),
     };
-    let empty = carc_ir::Body {
-        blocks: carc_ir::IndexVec::new(),
-        values: carc_ir::IndexVec::new(),
-        locals: carc_ir::IndexVec::new(),
-        entry: carc_ir::BlockId::new(0),
-        params: vec![],
-    };
     let mut out = Vec::new();
     for t in &event.terms {
         if t.edge != Edge::Change || t.iff.is_some() {
             return unsup("level-sensitive process with an edge or `iff` term");
         }
-        let v = match &t.place {
-            Place::Var(v) => v.index(),
-            Place::Hier(h, v) if matches!(h.root, HierRoot::Up(0)) => v.index(),
-            _ => return unsup("level term on something other than a variable"),
+        // The root variable; constant selects of it are sampled as such.
+        fn root(p: &Place) -> Option<usize> {
+            match p {
+                Place::Var(v) => Some(v.index()),
+                Place::Hier(h, v) if matches!(h.root, HierRoot::Up(0)) => Some(v.index()),
+                Place::Index(b, _) | Place::Slice(b, _, _, _) => root(b),
+                _ => None,
+            }
+        }
+        let Some(v) = root(&t.place) else {
+            return unsup("level term on something other than a variable");
         };
-        let mut f = Fast::new(d, def, kids, &empty, "s");
+        let mut f = Fast::new(d, def, kids, body, "s");
+        f.seed_consts();
         let (e, w) = f.trigger_read(&t.place)?;
         out.push((e, w, v));
     }
@@ -2015,4 +2204,107 @@ fn mentions(e: &str, k: &str) -> bool {
         from = from + i + 1;
     }
     false
+}
+
+/// Wide (more than 128 bits) variables of the top Definition that become native `[u64; K]`
+/// fields: no code outside the static units touches them, so no kernel interface is needed.
+/// They stay in the schedule's `opaque` set (the closure rules still apply to a wide variable a
+/// dynamic unit uses, which then keeps all its users dynamic); here they are the ones left
+/// without any dynamic user. Only a design flattened into one instance takes them.
+fn wide_native_set(
+    d: &Design,
+    an: &carc_analyze::Analysis,
+    sch: &Schedule,
+    top: InstId,
+    top_def: carc_ir::DefId,
+    kids: &ChildMap,
+) -> std::collections::HashSet<(usize, usize)> {
+    use carc_ir::{Resolution, VarKind};
+    let mut out = std::collections::HashSet::new();
+    if std::env::var_os("CARC_NO_WIDE").is_some()
+        || d.insts.len() != 1
+        || kids.get(&top_def).is_some_and(|k| !k.is_empty())
+    {
+        return out;
+    }
+    let dd = &d.defs[top_def];
+    let mut cand: BTreeSet<usize> = BTreeSet::new();
+    for (vid, var) in dd.vars.iter_enumerated() {
+        if var.init.is_some() || crate::fast::is_excluded(top_def.index(), vid.index()) {
+            continue;
+        }
+        match &var.kind {
+            VarKind::Variable { .. }
+            | VarKind::Net {
+                resolution: Resolution::Wire,
+                ..
+            } => {}
+            // a port of the flattened top itself is reached by the model's accessors
+            VarKind::Port { .. } if var.name.as_str().contains('.') => {}
+            _ => continue,
+        }
+        if crate::fast::wide_candidate(d, top_def, vid).is_some() {
+            cand.insert(vid.index());
+        }
+    }
+    if cand.is_empty() {
+        return out;
+    }
+    let is_static = |u: carc_analyze::UnitId| {
+        matches!(
+            sch.placement(top, u),
+            Placement::Ico | Placement::Comb | Placement::Clocked(_)
+        )
+    };
+    let mut touched: BTreeSet<usize> = BTreeSet::new();
+    let scan = |body: &carc_ir::Body, touched: &mut BTreeSet<usize>| {
+        let (mut w, mut ev) = (BTreeSet::new(), BTreeSet::new());
+        scan_refs(
+            d,
+            top_def,
+            body,
+            touched,
+            &mut w,
+            &mut ev,
+            &mut BTreeSet::new(),
+        );
+        touched.extend(w);
+        touched.extend(ev);
+    };
+    for (pid, p) in dd.procs.iter_enumerated() {
+        let unit = sch.defs[top_def]
+            .proc_unit
+            .get(pid.index())
+            .copied()
+            .flatten();
+        if unit.is_some_and(is_static) {
+            continue;
+        }
+        scan(&dd.bodies[p.body], &mut touched);
+        if let carc_ir::Sensitivity::Explicit(ev) = &p.sens {
+            for t in &ev.terms {
+                if let Some(c) = var_cell(&t.place) {
+                    touched.insert(c);
+                }
+            }
+        }
+    }
+    for var in dd.vars.iter() {
+        if let Some(b) = var.init {
+            scan(&dd.bodies[b], &mut touched);
+        }
+    }
+    for (uid, unit) in an.defs[top_def].units.iter_enumerated() {
+        if let UnitOrigin::Conn { body, .. } = unit.origin
+            && !is_static(uid)
+        {
+            scan(&dd.bodies[body], &mut touched);
+        }
+    }
+    for v in cand {
+        if !touched.contains(&v) {
+            out.insert((top_def.index(), v));
+        }
+    }
+    out
 }

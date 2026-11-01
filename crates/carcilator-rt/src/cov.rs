@@ -85,6 +85,11 @@ pub mod op {
     pub const TOPT_SET: u16 = 30;
     /// text `[type name]`, args `[key, default]` -> the type option.
     pub const TOPT_GET: u16 = 31;
+    /// args `[owner]` -> `owner` if nonzero, else a fresh owner token (one per module instance).
+    pub const OWNER: u16 = 32;
+    /// text `[type name]`, args `[owner, prev]` -> the first instance handle after `prev` that
+    /// the owner constructed from that type (0: none). Clocked covergroups sample through it.
+    pub const NEXT: u16 = 33;
 }
 
 /// `OPT` scope of the covergroup itself.
@@ -276,6 +281,8 @@ struct Inst {
     pending: Vec<String>,
     finished: bool,
     strs: BTreeMap<u128, String>,
+    /// The module instance that constructed it (0: none; see [`op::OWNER`]).
+    owner: u128,
 }
 
 /// The coverage state of one run.
@@ -286,6 +293,8 @@ pub struct CovDb {
     type_opts: std::collections::HashMap<(String, u128), u128>,
     /// `--coverage` was given: the run writes the coverage file at the end.
     pub write_file: bool,
+    /// Last owner token handed out.
+    owners: u128,
 }
 
 fn opt(m: &BTreeMap<u128, u128>, k: u128, d: u128) -> u128 {
@@ -1003,9 +1012,30 @@ impl CovDb {
                 self.insts.push(Inst {
                     tyname: field(text, 0).to_string(),
                     type_weight: arg(1) as i64,
+                    owner: arg(3),
                     ..Inst::default()
                 });
                 Ret::Int(self.insts.len() as u64)
+            }
+            op::OWNER => {
+                if arg(0) == 0 {
+                    self.owners += 1;
+                    Ret::Int(self.owners as u64)
+                } else {
+                    Ret::Int(arg(0) as u64)
+                }
+            }
+            op::NEXT => {
+                let (owner, prev) = (arg(0), arg(1) as usize);
+                let ty = field(text, 0);
+                let next = self
+                    .insts
+                    .iter()
+                    .enumerate()
+                    .skip(prev)
+                    .find(|(_, i)| i.owner == owner && i.tyname == ty)
+                    .map_or(0, |(k, _)| k + 1);
+                Ret::Int(next as u64)
             }
             op::OPT => {
                 if let Some(inst) = self.inst(arg(0)) {

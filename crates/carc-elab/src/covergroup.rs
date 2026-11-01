@@ -250,10 +250,11 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let c_merge = self.cov_konst(merge);
         let c_tw = self.cov_konst(tweight);
         let c_wr = self.cov_konst(u128::from(self.cx.mode.coverage));
+        let owner = self.cov_owner_token(cg, &tyname, &t);
         let h = self.cov_call_op(
             op::NEW,
             &format!("{tyname}{SEP}{file}"),
-            &[c_merge, c_tw, c_wr],
+            &[c_merge, c_tw, c_wr, owner],
             i32t,
         );
         let hv = self.cov_u128_of(h);
@@ -284,6 +285,109 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let void = self.b.types().void();
         self.cov_call_op(op::FINISH, "", &[hv], void);
         h
+    }
+
+    /// The owner token passed to `NEW`: for a clocked covergroup built in a module, the module
+    /// instance's token (the sampling process of the type looks instances up by it), else 0.
+    fn cov_owner_token(&mut self, cg: Symbol<'d>, tyname: &str, t: &Type<'d>) -> ValueId {
+        let zero = self.cov_konst(0);
+        if self.cx.samp.enabled {
+            let Some(tc) = t
+                .canonical()
+                .covergroup_coverage_event()
+                .and_then(|n| n.as_timing_control())
+            else {
+                return zero;
+            };
+            let var = match self.cx.samp.cov_owner {
+                Some(v) => v,
+                None => {
+                    let ty = self.b.types().bits(32, false, false);
+                    let v = self.cx.samp.alloc("__Vcovowner".to_string(), ty, None);
+                    self.cx.samp.cov_owner = Some(v);
+                    v
+                }
+            };
+            if !self.cx.samp.cov_clocks.iter().any(|c| c.0.id() == cg.id()) {
+                self.cx
+                    .samp
+                    .cov_clocks
+                    .push((cg, tyname.to_string(), tc));
+            }
+            let i32t = self.b.types().bits(32, false, false);
+            let cur = self.b.read(carc_ir::Place::Var(var), i32t);
+            let cur = self.cov_u128_of(cur);
+            let tok = self.cov_call_op(op::OWNER, "", &[cur], i32t);
+            self.b
+                .write(carc_ir::Place::Var(var), tok, carc_ir::WriteKind::Blocking);
+            return self.cov_u128_of(tok);
+        }
+        zero
+    }
+
+    /// The process of a clocked covergroup type built in a module: on the clocking event, sample
+    /// every instance of the type this module instance constructed.
+    pub(crate) fn cov_clock_process(
+        &mut self,
+        cg: Symbol<'d>,
+        tyname: &str,
+        tc: sv_lang::TimingControl<'d>,
+    ) -> Option<carc_ir::EventExpr> {
+        let sp = sv_lang::SourceSpan::default();
+        let ev = self.event_expr(tc, sp)?;
+        // An event that names a constructor argument or a class member lives outside the
+        // module's storage: not sampled here.
+        let mut nested = false;
+        for t in &ev.terms {
+            let mut root = &t.place;
+            while let carc_ir::Place::Index(p, _)
+            | carc_ir::Place::Slice(p, ..)
+            | carc_ir::Place::Field(p, _) = root
+            {
+                root = p;
+            }
+            nested |= matches!(
+                root,
+                carc_ir::Place::Local(_) | carc_ir::Place::ClassField(..)
+            );
+            t.place.values(&mut |_| nested = true);
+        }
+        if nested {
+            return None;
+        }
+        let var = self.cx.samp.cov_owner?;
+        let i32t = self.b.types().bits(32, false, false);
+        let tok = self.b.read(carc_ir::Place::Var(var), i32t);
+        let tok = self.cov_u128_of(tok);
+        let hl = self.b.local("__Vcovh", i32t);
+        let zero = self.cov_konst(0);
+        let h0 = self.cov_call_op(op::NEXT, tyname, &[tok, zero], i32t);
+        self.b
+            .write(carc_ir::Place::Local(hl), h0, carc_ir::WriteKind::Blocking);
+        let (head, body, done) = (
+            self.b.new_block(),
+            self.b.new_block(),
+            self.b.new_block(),
+        );
+        self.b.jump(head);
+        self.b.switch_to(head);
+        let h = self.b.read(carc_ir::Place::Local(hl), i32t);
+        let z32 = self.b.uint(32, 0);
+        let none = self.b.bin(carc_ir::BinOp::Eq, h, z32);
+        self.b.branch(none, done, body);
+        self.b.switch_to(body);
+        let hv = self.cov_u128_of(h);
+        self.cov_sample_emit(cg, hv);
+        let tok = self.b.read(carc_ir::Place::Var(var), i32t);
+        let tok = self.cov_u128_of(tok);
+        let hn = self.cov_u128_of(h);
+        let nx = self.cov_call_op(op::NEXT, tyname, &[tok, hn], i32t);
+        self.b
+            .write(carc_ir::Place::Local(hl), nx, carc_ir::WriteKind::Blocking);
+        self.b.jump(head);
+        self.b.switch_to(done);
+        self.b.ret(None);
+        Some(ev)
     }
 
     fn cov_u128_of(&mut self, v: ValueId) -> ValueId {

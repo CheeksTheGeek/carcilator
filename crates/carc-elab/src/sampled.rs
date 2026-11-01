@@ -36,6 +36,11 @@ pub(crate) struct Sampling<'d> {
     /// Source variable to its sampled shadow.
     pub shadows: HashMap<VarId, VarId>,
     pub pasts: Vec<PastReq<'d>>,
+    /// Clocked covergroups of the definition: type, runtime type name, clocking event
+    /// (`crate::covergroup`).
+    pub cov_clocks: Vec<(sv_lang::Symbol<'d>, String, sv_lang::TimingControl<'d>)>,
+    /// The helper variable holding the instance's covergroup owner token.
+    pub cov_owner: Option<VarId>,
 }
 
 impl<'d> Sampling<'d> {
@@ -229,6 +234,17 @@ pub(crate) fn finish_samples<'d>(
         lw.b.ret(None);
         let body = lw.b.finish();
         push_proc(out, ProcKind::Always, Sensitivity::Explicit(clock), body);
+    }
+    // Clocked covergroups: one process per type samples the instances this module instance built.
+    let clocks = std::mem::take(&mut cx.samp.cov_clocks);
+    for (cg, tyname, tc) in clocks {
+        let b = BodyBuilder::new(types);
+        let mut lw = Lower::new(cx, b);
+        let Some(ev) = lw.cov_clock_process(cg, &tyname, tc) else {
+            continue;
+        };
+        let body = lw.b.finish();
+        push_proc(out, ProcKind::Always, Sensitivity::Explicit(ev), body);
     }
     // The preponed refresh of the shadows (created last: the chains above may add shadows).
     let shadows: Vec<(VarId, VarId)> = {

@@ -512,3 +512,21 @@ race-free design can observe, are listed in `docs/perf-dynamic.md` section 7: a 
 prints after a dynamic process woken by the same event, a dynamic waiter does not see a glitch of
 a static combinational output, and a thread that writes a static input sees the old combinational
 output until it suspends.
+
+## Functional coverage (lane v4-cover2, `docs/cover-triage.md`)
+
+* **NBA seen by `sample()`**: Verilator elides the nonblocking assignment of a variable that is
+  read only by a covergroup, so `sample()` in the writing block sees the new value
+  (`t_covergroup_negative_ranges`, `param_bins`); Carcilator samples the old value, as the LRM
+  and `t_covergroup_sample_order` say.
+* **Clocked covergroups** sample from one process per covergroup type of the module that built
+  the instances (`OWNER`/`NEXT` in `cov.rs`), not from a thread per instance. Covergroups of
+  classes with a clocking event are not sampled (a class constructor cannot suspend in native
+  code).
+* **`with (item ...)`** bin filters are not implemented; bins using them are built without the
+  filter.
+* **Type names** follow `V3AstNodes.cpp` (`dtypeName*`) for modules, classes, packages and
+  generate blocks; `$typename` of a class gives Verilator's spelling (`class $unit::Foo#(..)
+  extends class ...`), not slang's. Aggregate/real/null parameter values of classes are only
+  partly spelled as Verilator does (`t_typename_class`).
+* **Wildcard patterns** keep their own width and signing (extension by the pattern's signing).

@@ -36,6 +36,7 @@ mod codecov;
 mod covergroup;
 mod defs;
 mod enummeth;
+mod fsmcov;
 mod expr;
 mod loc;
 mod prim;
@@ -56,6 +57,7 @@ use carc_ir::Design;
 use carc_util::{Code, Diag, Severity};
 
 pub use codecov::CodeCov;
+pub use fsmcov::{AttrEntry as FsmAttrEntry, Expand as FsmExpand, VarAttr as FsmVarAttr};
 
 /// Elaboration options.
 #[derive(Clone, Copy, Debug)]

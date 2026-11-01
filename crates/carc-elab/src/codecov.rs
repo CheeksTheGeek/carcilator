@@ -44,6 +44,12 @@ pub struct CodeCov {
     pub per_instance: bool,
     pub max_width: u32,
     pub expr_max: u32,
+    /// `--coverage-fsm-expand`.
+    pub fsm_expand: crate::fsmcov::Expand,
+    /// `--coverage-fsm-max-arcs`.
+    pub fsm_max_arcs: i64,
+    /// `/*verilator fsm_state*/` and friends.
+    pub fsm_attrs: &'static [crate::fsmcov::AttrEntry],
 }
 
 impl CodeCov {
@@ -78,15 +84,17 @@ pub(crate) enum SiteKind {
 pub(crate) type SiteKey = (SiteKind, u32, u64, u32);
 
 /// One declared point of the definition being lowered.
-struct Rec {
-    id: u64,
-    page: String,
-    file: String,
-    line: u32,
-    col: u32,
-    comment: String,
-    linescov: String,
-    toggle: Option<(i64, i64, bool)>,
+pub(crate) struct Rec {
+    pub(crate) id: u64,
+    pub(crate) page: String,
+    pub(crate) file: String,
+    pub(crate) line: u32,
+    pub(crate) col: u32,
+    pub(crate) comment: String,
+    pub(crate) linescov: String,
+    pub(crate) toggle: Option<(i64, i64, bool)>,
+    /// FSM point: `(variable, from, to, tag)` and the one instance path it belongs to.
+    pub(crate) fsm: Option<([String; 4], String)>,
 }
 
 /// V3Coverage's `CheckState`.
@@ -100,9 +108,9 @@ struct St {
 pub(crate) struct CovGen {
     pub o: CodeCov,
     /// Definition index, in the upper bits of every point id.
-    def: u64,
-    next: u64,
-    recs: Vec<Rec>,
+    pub(crate) def: u64,
+    pub(crate) next: u64,
+    pub(crate) recs: Vec<Rec>,
     sites: HashMap<SiteKey, Vec<u64>>,
     st: St,
     next_handle: u32,
@@ -110,7 +118,7 @@ pub(crate) struct CovGen {
     buffer_of_handle: HashMap<u32, u32>,
     if_cond: bool,
     /// Module name for the `page` key (`v_line/<module>`).
-    module: String,
+    pub(crate) module: String,
     /// `else if` statements already counted as the middle of a chain (`user1`).
     elsif: BTreeSet<(u32, u64)>,
     /// Line and column of the construct a declaration stands for, when its keyword is not the
@@ -118,7 +126,9 @@ pub(crate) struct CovGen {
     pos_override: Option<(u32, u32)>,
     pos: Option<crate::covergroup::Pos>,
     /// File of the definition (the first location resolved), for declarations with no span.
-    file_hint: String,
+    pub(crate) file_hint: String,
+    /// Records of the FSM tables (`PT_FSMTAB`).
+    pub(crate) fsm_tab: String,
 }
 
 fn key_of(kind: SiteKind, sp: SourceSpan, idx: u32) -> SiteKey {
@@ -143,6 +153,7 @@ impl CovGen {
             pos_override: None,
             pos: None,
             file_hint: String::new(),
+            fsm_tab: String::new(),
         }
     }
 
@@ -258,6 +269,7 @@ impl CovGen {
             comment: comment.to_string(),
             linescov,
             toggle: None,
+            fsm: None,
         });
         self.sites.entry(site).or_default().push(id);
     }
@@ -601,6 +613,7 @@ impl CovGen {
                 .toggle
                 .map(|(b, e, rg)| format!("{b},{e},{}", u8::from(rg)))
                 .unwrap_or_default();
+            let [fv, ff, ft, fg] = r.fsm.as_ref().map(|f| f.0.clone()).unwrap_or_default();
             let fields = [
                 r.id.to_string(),
                 r.page.clone(),
@@ -609,12 +622,16 @@ impl CovGen {
                 r.col.to_string(),
                 r.comment.clone(),
                 r.linescov.clone(),
-                String::new(),
-                String::new(),
-                String::new(),
-                String::new(),
-                u8::from(self.o.per_instance).to_string(),
-                hier.clone(),
+                fv,
+                ff,
+                ft,
+                fg,
+                if r.fsm.is_some() {
+                    "0".to_string()
+                } else {
+                    u8::from(self.o.per_instance).to_string()
+                },
+                r.fsm.as_ref().map_or_else(|| hier.clone(), |f| f.1.clone()),
                 tog,
             ];
             out.push_str(&fields.join(&FLD.to_string()));
@@ -676,6 +693,9 @@ pub(crate) fn finish(
     if cx.cov.as_ref().is_some_and(|g| g.o.toggle) {
         toggles(cx, types, def);
     }
+    if cx.cov.as_ref().is_some_and(|g| g.o.fsm) {
+        crate::fsmcov::finish_fsms(cx, types, def, me, tree);
+    }
     // Even with no point the run writes the (empty) file, as Verilator does with coverage on.
     let Some(g) = cx.cov.as_ref() else {
         return;
@@ -695,9 +715,22 @@ pub(crate) fn finish(
         hier.push(format!("{}{}", cx.mode.model_prefix, names.join(".")));
     }
     let text = g.registration(&hier);
+    let tab = g.fsm_tab.clone();
     let u1 = types.bits(1, false, false);
     let mut b = carc_ir::BodyBuilder::new(types);
     let void = b.types().void();
+    if !tab.is_empty() {
+        b.emit(
+            void,
+            Op::SysCall(
+                SysFn::Cov {
+                    op: carcilator_rt::covpts::op::PT_FSMTAB,
+                    text: tab,
+                },
+                Vec::new(),
+            ),
+        );
+    }
     b.emit(
         void,
         Op::SysCall(
@@ -899,6 +932,7 @@ fn toggles(
                     comment: l.comment.clone(),
                     linescov: String::new(),
                     toggle: Some((i64::from(l.range.0), i64::from(l.range.1), l.range.2)),
+                    fsm: None,
                 });
                 calls.push((id, l.off, l.width));
             }

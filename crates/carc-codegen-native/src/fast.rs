@@ -2531,11 +2531,21 @@ impl<'a> Fast<'a> {
     pub fn trigger_read(&mut self, p: &Place) -> Res<(String, u32)> {
         let l = self.resolve(p)?;
         if l.root_w > 128 {
+            // a whole wide native variable (a level-sensitive process listing a bus): the value
+            // is its `[u64; K]` field, compared as it is
+            if let Root::Field(pre, v, vdef) = &l.root
+                && matches!(l.off, Off::Const(0))
+                && l.w == l.root_w
+                && is_wide_native(*vdef, VarId::new(*v))
+            {
+                return Ok((format!("{pre}.v{v}"), l.w));
+            }
             return unsup("trigger on a wide value");
         }
         let base = match &l.root {
             Root::Const(_) => return unsup("trigger on a parameter"),
-            Root::Arr(..) => return unsup("trigger on an unpacked array"),
+            // an element (or bits of one) of an unpacked array is a value; the whole array is not
+            Root::Arr(..) if self.whole_array(&l) => return unsup("trigger on an unpacked array"),
             r => self.root_expr(r, false),
         };
         Ok((self.sel_expr(&base, l.root_w, &l.off, l.w), l.w))

@@ -531,8 +531,8 @@ fn plan_with(
             let _ = writeln!(il, "            lvi{ui}: false,");
             let (mut cur, mut diff, mut upd) = (String::new(), Vec::new(), String::new());
             for (k, (e, w, _)) in terms.iter().enumerate() {
-                let _ = writeln!(fl, "    pub lp{ui}_{k}: {},", ty(*w));
-                let _ = writeln!(il, "            lp{ui}_{k}: 0,");
+                let _ = writeln!(fl, "    pub lp{ui}_{k}: {},", tyd(*w));
+                let _ = writeln!(il, "            lp{ui}_{k}: {},", zero(*w));
                 let _ = writeln!(cur, "    let c{k} = {e};");
                 diff.push(format!("c{k} != s.lp{ui}_{k}"));
                 let _ = write!(upd, " s.lp{ui}_{k} = c{k};");
@@ -987,10 +987,20 @@ fn plan_with(
         }
     }
     for (o, ns) in &nba_vars {
+        // An unpacked array has no shadow: its non-blocking writes are queued and committed, its
+        // blocking writes land at once, so elements written either way (`progbuf[i] <= x` in a
+        // generate loop, `progbuf[j] = 0` in `always @*` for the rest) do not clash.
         if let Some(bs) = blk_vars.get(o)
-            && ns.intersection(bs).next().is_some()
+            && let Some(v) = ns
+                .intersection(bs)
+                .find(|v| nat_array(d, carc_ir::DefId::new(*o), carc_ir::VarId::new(**v)).is_none())
         {
-            return unsup("a variable written both blocking and non-blocking by static units");
+            let name = d.defs[carc_ir::DefId::new(*o)].vars[carc_ir::VarId::new(*v)]
+                .name
+                .as_str();
+            return unsup(format!(
+                "a variable written both blocking and non-blocking by static units (`{name}`)"
+            ));
         }
     }
 
@@ -2396,7 +2406,14 @@ fn level_terms(
         };
         let mut f = Fast::new(d, def, kids, body, "s");
         f.seed_consts();
-        let (e, w) = f.trigger_read(&t.place)?;
+        let (e, w) = f.trigger_read(&t.place).map_err(|e| match e {
+            crate::GenError::Unsupported(m) => crate::GenError::Unsupported(format!(
+                "{m} (level term `{}` of {})",
+                d.defs[def].vars[carc_ir::VarId::new(v)].name.as_str(),
+                d.defs[def].name.as_str()
+            )),
+            e => e,
+        })?;
         out.push((e, w, v));
     }
     Ok(out)
@@ -2434,7 +2451,14 @@ fn trigger_expr(
         params: vec![],
     };
     let mut f = Fast::new(d, inst.def, kids, &empty, inst.path.clone());
-    f.trigger_read(&t.place)
+    f.trigger_read(&t.place).map_err(|e| match (e, &t.place) {
+        (crate::GenError::Unsupported(m), Place::Var(v)) => crate::GenError::Unsupported(format!(
+            "{m} (clock trigger `{}` of {})",
+            d.defs[inst.def].vars[*v].name.as_str(),
+            d.defs[inst.def].name.as_str()
+        )),
+        (e, _) => e,
+    })
 }
 
 #[allow(dead_code)]

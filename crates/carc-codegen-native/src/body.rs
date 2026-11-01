@@ -10,7 +10,7 @@ use crate::ty::{Res, Rt, bits_expr, dflt, is_val, rt, storage, unsup};
 use carc_ir::{
     AggOp, Arg, ArgDir, BitsInfo, Block, Body, Callee, CaseItem, CaseMode, Const, Design, Edge,
     EventExpr, FinishKind, Idx, InsideItem, Lifetime, Op, PackedView, Place, RealBinOp, RealUnOp,
-    Severity, SysFn, Terminator, Type, UniqPrio, ValueDef, ValueId, WriteKind, XBranch,
+    Severity, SysFn, Terminator, Type, TypeId, UniqPrio, ValueDef, ValueId, WriteKind, XBranch,
 };
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
@@ -2952,18 +2952,70 @@ impl<'a, 'b> Em<'a, 'b> {
             Type::Assoc { elem, key } => (*elem, Some(*key), (0, -1)),
             _ => return unsup("$readmem target that is not an unpacked or associative array"),
         };
-        let Some(ei) = types.bits_info(elem) else {
+        // Nested unpacked dimensions (`logic [7:0] ram [DEPTH][BYTES]`) are one flat memory in
+        // row-major order, addressed from the outermost lowest index (`VL_READMEM_N` over
+        // `arrayUnpackedElements`, the interpreter's `mem_leaves`).
+        let mut dims: Vec<(i32, i32, TypeId)> = Vec::new();
+        let mut leaf = elem;
+        if assoc.is_none() {
+            dims.push((left, right, elem));
+            while let Type::Unpacked { elem: e, range } = types.get(leaf) {
+                dims.push((range.left, range.right, *e));
+                leaf = *e;
+            }
+        }
+        let nested = dims.len() > 1;
+        let Some(ei) = types.bits_info(if nested { leaf } else { elem }) else {
             return unsup("$readmem target that is not an array of vectors");
         };
         let name = self.str_bytes(*file)?;
         let n = self.next_label();
+        let lens: Vec<i64> = dims
+            .iter()
+            .map(|(l, r, _)| i64::from((l - r).unsigned_abs()) + 1)
+            .collect();
+        let (rd_left, rd_right) = if nested {
+            let lo = left.min(right);
+            let total: i64 = lens.iter().product();
+            (lo, lo + i32::try_from(total - 1).unwrap_or(i32::MAX))
+        } else {
+            (left, right)
+        };
         let _ = writeln!(
             self.out,
-            "for (ma{n}, mv{n}) in carcilator_rt::native::memio::readmem(k, &{name}, {hex}, {start}, {finish}, {left}, {right}, {}, {}) {{",
+            "for (ma{n}, mv{n}) in carcilator_rt::native::memio::readmem(k, &{name}, {hex}, {start}, {finish}, {rd_left}, {rd_right}, {}, {}) {{",
             ei.width,
             assoc.is_some()
         );
+        if nested {
+            let lo = i64::from(left.min(right));
+            // declared index of each dimension from the flat position, rightmost fastest
+            let mut stride = 1i64;
+            let mut idxs: Vec<String> = Vec::new();
+            for ((l, r, _), len) in dims.iter().zip(&lens).rev() {
+                let dlo = if lens.len() == idxs.len() + 1 {
+                    // outermost: addresses start at its lowest index
+                    lo
+                } else {
+                    i64::from((*l).min(*r))
+                };
+                idxs.push(format!(
+                    "ops::upos(Some({dlo}i64 + (ma{n} - {lo}i64) / {stride}i64 % {len}i64), {l}, {r})"
+                ));
+                stride *= len;
+            }
+            idxs.reverse();
+            for ((_, _, e), pos) in dims.iter().zip(idxs) {
+                if pr.val {
+                    pr.dsteps.push(format!("{pos}.map(Step::Elem)"));
+                } else {
+                    pr.elems.push(pos);
+                    pr.val = is_val(types, *e);
+                }
+            }
+        }
         match assoc {
+            None if nested => {}
             None => pr
                 .elems
                 .push(format!("ops::upos(Some(ma{n}), {left}, {right})")),
@@ -2981,7 +3033,7 @@ impl<'a, 'b> Em<'a, 'b> {
                 ));
             }
         }
-        pr.pty = Pty::T(elem);
+        pr.pty = Pty::T(if nested { leaf } else { elem });
         let l = format!("p{}", self.next_label());
         let lines = pr.resolve_lines(&l);
         // Stored as scanned, not `fit` to the element's state count: the interpreter stores the

@@ -62,7 +62,10 @@ pub fn scan(src: &str) -> Vec<Unsup> {
                 break;
             }
         }
-        if !pure || toks.is_empty() || toks.len() > 2 || !toks.iter().all(|t| STRENGTHS.contains(&t.1))
+        if !pure
+            || toks.is_empty()
+            || toks.len() > 2
+            || !toks.iter().all(|t| STRENGTHS.contains(&t.1))
         {
             i += 1;
             continue;
@@ -141,7 +144,10 @@ mod tests {
     use super::*;
 
     fn msgs(src: &str) -> Vec<(usize, &'static str)> {
-        scan(src).into_iter().map(|u| (u.offset, u.message)).collect()
+        scan(src)
+            .into_iter()
+            .map(|u| (u.offset, u.message))
+            .collect()
     }
 
     #[test]

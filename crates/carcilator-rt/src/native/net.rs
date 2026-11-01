@@ -33,6 +33,11 @@ pub const ST_SUPPLY: u8 = 4;
 /// Non-default drive strengths by driver id: `(driver, strength0, strength1)`.
 pub type Strengths = [(usize, u8, u8)];
 
+/// Flag or-ed into the kind of a net of a two-state design (Verilator's model, not LRM
+/// four-state): drivers that disagree resolve to 1, the OR of the enabled drivers, which is what
+/// Verilator's tristate lowering computes (`(en0 & d0) | (en1 & d1)`).
+pub const TWO_STATE: u8 = 0x80;
+
 /// Resolve the drivers of a net bit by bit; `prev` is the net's current value (the width, and
 /// the held value of a `trireg`). `strengths` lists the drivers with a non-default strength.
 pub fn resolve_net(
@@ -41,6 +46,11 @@ pub fn resolve_net(
     strengths: &Strengths,
     prev: &BitVec,
 ) -> BitVec {
+    // A design with drive strengths keeps the LRM X: a pull crossing an output port reaches the
+    // parent net as a strong driver (the connection drives the resolved value), so a conflict
+    // there is not a real one and the OR would read it as a 1.
+    let two = res & TWO_STATE != 0 && strengths.is_empty();
+    let res = res & !TWO_STATE;
     let graded = !strengths.is_empty()
         && res != WAND
         && res != WOR
@@ -50,9 +60,9 @@ pub fn resolve_net(
     }
     let w = prev.width();
     if drivers.iter().all(|d| d.1.width() >= w) {
-        return resolve_planes(res, drivers, prev);
+        return resolve_planes(res, two, drivers, prev);
     }
-    resolve_bits(res, drivers, prev)
+    resolve_bits(res, two, drivers, prev)
 }
 
 /// LRM 28.12 with strengths: per bit the strongest contribution wins, equal strengths that
@@ -100,7 +110,7 @@ fn resolve_graded(
 }
 
 /// [`resolve_net`] one bit at a time (also the reference of the limb-parallel path).
-fn resolve_bits(res: u8, drivers: &[(usize, BitVec)], prev: &BitVec) -> BitVec {
+fn resolve_bits(res: u8, two: bool, drivers: &[(usize, BitVec)], prev: &BitVec) -> BitVec {
     let w = prev.width();
     let mut out = BitVec::zero(w);
     for i in 0..w {
@@ -136,6 +146,8 @@ fn resolve_bits(res: u8, drivers: &[(usize, BitVec)], prev: &BitVec) -> BitVec {
                     Bit::Z
                 } else if known.iter().all(|b| *b == known[0]) && known[0] != Bit::X {
                     known[0]
+                } else if two && !known.contains(&Bit::X) {
+                    Bit::One
                 } else {
                     Bit::X
                 }
@@ -155,7 +167,7 @@ fn resolve_bits(res: u8, drivers: &[(usize, BitVec)], prev: &BitVec) -> BitVec {
 /// [`resolve_net`] a limb at a time: per bit position, which of 0/1/X/Z occur among the drivers.
 /// Requires every driver to be at least as wide as the net (the caller checks); the per-bit
 /// loop above handles narrower drivers (their missing bits read X).
-fn resolve_planes(res: u8, drivers: &[(usize, BitVec)], prev: &BitVec) -> BitVec {
+fn resolve_planes(res: u8, two: bool, drivers: &[(usize, BitVec)], prev: &BitVec) -> BitVec {
     let w = prev.width();
     let n = (w as usize).div_ceil(64).max(1);
     let mut val = vec![0u64; n];
@@ -173,6 +185,7 @@ fn resolve_planes(res: u8, drivers: &[(usize, BitVec)], prev: &BitVec) -> BitVec
         let (one, x) = match res {
             WAND => (h1 & !h0 & !hx, hx & !h0),
             WOR => (h1, hx & !h1),
+            _ if two => (h1 & !hx, hx),
             _ => (h1 & !h0 & !hx, hx | (h0 & h1)),
         };
         let (pv, pu) = (prev.val_plane()[k], prev.unk_plane()[k]);
@@ -232,11 +245,14 @@ mod tests {
             };
             let drivers: Vec<(usize, BitVec)> = (0..nd).map(|i| (i, mk(&mut next))).collect();
             let prev = mk(&mut next);
-            for res in [WIRE, WAND, WOR, TRI0, TRI1, TRIREG] {
+            for (res, two) in [WIRE, WAND, WOR, TRI0, TRI1, TRIREG]
+                .into_iter()
+                .flat_map(|r| [(r, false), (r, true)])
+            {
                 assert_eq!(
-                    resolve_planes(res, &drivers, &prev),
-                    resolve_bits(res, &drivers, &prev),
-                    "res {res} w {w}"
+                    resolve_planes(res, two, &drivers, &prev),
+                    resolve_bits(res, two, &drivers, &prev),
+                    "res {res} two {two} w {w}"
                 );
             }
         }

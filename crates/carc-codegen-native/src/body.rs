@@ -341,6 +341,9 @@ impl<'a> Cx<'a> {
             carc_ir::VarKind::Port { .. } => Some(0),
             _ => None,
         };
+        // Verilator's two-state domain resolves disagreeing drivers to their OR, not to X
+        // (`carcilator_rt::native::net::TWO_STATE`, `carc-interp` `NetInfo::two_state`).
+        let net = net.map(|k| if def.four_state { k } else { k | 0x80 });
         let (field, cell) = match &self.hier {
             Some(h) => (format!("i{ti}.s{tv}"), (h.cellbase[ti] + tv) as u32),
             None => (wfield(tv, self.wgroup), tv as u32),

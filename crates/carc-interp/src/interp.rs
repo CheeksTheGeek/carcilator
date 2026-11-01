@@ -48,6 +48,9 @@ pub enum ExitStatus {
 pub(crate) struct NetInfo {
     pub resolution: Resolution,
     pub drivers: Vec<(usize, BitVec)>,
+    /// The net's type is two-state: conflicting drivers resolve as Verilator's OR (see
+    /// `resolve_net`).
+    pub two_state: bool,
     /// Drivers of a user-defined nettype, of any data type (`Resolution::User`).
     pub user: Vec<(usize, Value)>,
     /// Where a user resolution function is looked up and run (set once the instance is known).
@@ -382,7 +385,7 @@ impl<'d> Interp<'d> {
         it
     }
 
-    pub(crate) fn new_cell(&mut self, v: &Var) -> usize {
+    pub(crate) fn new_cell(&mut self, v: &Var, two_state: bool) -> usize {
         let xi = self.opts.x_initial;
         let t = &self.d.types;
         let (value, net) = match &v.kind {
@@ -394,6 +397,7 @@ impl<'d> Interp<'d> {
                 default_value(t, v.ty, xi),
                 Some(NetInfo {
                     resolution: Resolution::User(*f),
+                    two_state: false,
                     drivers: Vec::new(),
                     user: Vec::new(),
                     home: None,
@@ -415,6 +419,7 @@ impl<'d> Interp<'d> {
                     Value::Bits(value),
                     Some(NetInfo {
                         resolution: *resolution,
+                        two_state,
                         drivers: Vec::new(),
                         user: Vec::new(),
                         home: None,
@@ -424,6 +429,7 @@ impl<'d> Interp<'d> {
             VarKind::Port { .. } if t.is_bits(v.ty) => {
                 let net = Some(NetInfo {
                     resolution: Resolution::Wire,
+                    two_state,
                     drivers: Vec::new(),
                     user: Vec::new(),
                     home: None,
@@ -464,14 +470,18 @@ impl<'d> Interp<'d> {
             self.class_statics.push(Rc::new(RefCell::new(vals)));
         }
         for (pid, p) in d.packages.iter_enumerated() {
-            let ids: Vec<usize> = p.vars.iter().map(|v| self.new_cell(v)).collect();
+            let ids: Vec<usize> = p.vars.iter().map(|v| self.new_cell(v, false)).collect();
             let home = (Owner::Pkg(pid), d.tops.first().copied());
             self.set_net_homes(&ids, home);
             self.pkg_cells.push(ids);
         }
         for (iid, inst) in d.insts.iter_enumerated() {
             let def = &d.defs[inst.def];
-            let ids: Vec<usize> = def.vars.iter().map(|v| self.new_cell(v)).collect();
+            let ids: Vec<usize> = def
+                .vars
+                .iter()
+                .map(|v| self.new_cell(v, !def.four_state))
+                .collect();
             self.set_net_homes(&ids, (Owner::Def(inst.def), Some(iid)));
             self.inst_cells.push(ids);
         }

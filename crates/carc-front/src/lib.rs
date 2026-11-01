@@ -13,7 +13,6 @@ pub mod lint_text;
 pub mod multitop;
 pub mod notiming;
 pub mod own_lints;
-pub mod strength_unsup;
 pub mod procasswire;
 pub mod public_spec;
 pub mod routing_table;
@@ -22,6 +21,7 @@ pub mod slang_quirks;
 pub mod slang_reroute;
 pub mod slang_reword;
 pub mod src_text;
+pub mod strength_unsup;
 pub mod trace_spec;
 pub mod vlt_config;
 

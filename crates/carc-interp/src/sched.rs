@@ -219,7 +219,13 @@ impl<'d> Interp<'d> {
                 if let Value::Bits(b) = sv {
                     net.drivers[pos].1 = b;
                 }
-                let r = resolve_net(net.resolution, &net.drivers, &self.strengths, cur);
+                let r = resolve_net(
+                    net.resolution,
+                    net.two_state,
+                    &net.drivers,
+                    &self.strengths,
+                    cur,
+                );
                 let ty = cell.ty;
                 cell.value = coerce(&self.d.types, ty, Value::Bits(r));
             }
@@ -611,7 +617,13 @@ impl<'d> Interp<'d> {
                 if let (Some(net), Value::Bits(cur)) = (&cell.net, &cell.value)
                     && !net.drivers.is_empty()
                 {
-                    let r = resolve_net(net.resolution, &net.drivers, &self.strengths, cur);
+                    let r = resolve_net(
+                        net.resolution,
+                        net.two_state,
+                        &net.drivers,
+                        &self.strengths,
+                        cur,
+                    );
                     cell.value = Value::Bits(r);
                     self.restore_forced(c, Some((rest, held)));
                 }
@@ -626,7 +638,13 @@ impl<'d> Interp<'d> {
         if let (Some(net), Value::Bits(cur)) = (&cell.net, &cell.value)
             && !net.drivers.is_empty()
         {
-            let r = resolve_net(net.resolution, &net.drivers, &self.strengths, cur);
+            let r = resolve_net(
+                net.resolution,
+                net.two_state,
+                &net.drivers,
+                &self.strengths,
+                cur,
+            );
             cell.value = Value::Bits(r);
         } else if let Some(s) = shadow {
             // A variable keeps the forced value until the next procedural write (LRM 10.6.2);
@@ -2350,6 +2368,7 @@ impl<'d> Interp<'d> {
 /// subset: `wire`/`tri`, `wand`, `wor`, `tri0`, `tri1`, `trireg`).
 pub(crate) fn resolve_net(
     res: Resolution,
+    two_state: bool,
     drivers: &[(usize, BitVec)],
     strengths: &HashMap<usize, DriveStrength>,
     prev: &BitVec,
@@ -2417,6 +2436,10 @@ pub(crate) fn resolve_net(
                     Bit::Z
                 } else if known.iter().all(|b| *b == known[0]) && known[0] != Bit::X {
                     known[0]
+                } else if two_state && strengths.is_empty() && !known.contains(&Bit::X) {
+                    // Verilator's two-state model: disagreeing drivers resolve to the OR of the
+                    // enabled ones (`carcilator_rt::native::net::TWO_STATE`).
+                    Bit::One
                 } else {
                     Bit::X
                 }

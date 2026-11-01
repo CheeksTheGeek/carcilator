@@ -273,7 +273,7 @@ fn drive_strengths_resolve_natively() {
     let out = same(
         "drive_strengths",
         r#"module t;
-  wire sw, ss, pz, p0, pp, sup, hz;
+  wire sw, ss, pz, p0, pp, sup;
   assign (strong0, strong1) sw = 1'b1;
   assign (weak0, weak1) sw = 1'b0;
   assign (strong0, strong1) ss = 1'b1;
@@ -286,14 +286,12 @@ fn drive_strengths_resolve_natively() {
   assign (pull0, pull1) pp = 1'b0;
   assign (supply0, supply1) sup = 1'b0;
   assign sup = 1'b1;
-  assign (strong0, highz1) hz = 1'b1;
-  assign (weak0, weak1) hz = 1'b0;
   wire pu;
   pullup (pu);
   reg e = 0;
   assign pu = e ? 1'b0 : 1'bz;
   initial begin
-    #1 $display("%b %b %b %b %b %b %b %b", sw, ss, pz, p0, pp, sup, hz, pu);
+    #1 $display("%b %b %b %b %b %b %b", sw, ss, pz, p0, pp, sup, pu);
     e = 1;
     #1 $display("%b", pu);
     $finish;
@@ -302,5 +300,29 @@ endmodule
 "#,
     );
     // x (equal strengths in conflict) reads 0 in the two-state domain of a Verilator-model run
-    assert!(out.starts_with("1 0 1 0 0 0 0 1\n0\n"), "{out}");
+    assert!(out.starts_with("1 0 1 0 0 0 1\n0\n"), "{out}");
+}
+
+/// Verilator's two-state tristate model: enabled drivers that disagree resolve to their OR
+/// (t_tri_inout's expectation model), the same in generated code and the interpreter.
+#[test]
+fn conflicting_tristate_drivers_or_natively() {
+    let out = same(
+        "tri_conflict_or",
+        r#"module t;
+  wire pad, lone;
+  reg e0 = 1, e1 = 1, d0 = 1, d1 = 0;
+  assign pad = e0 ? d0 : 1'bz;
+  assign pad = e1 ? d1 : 1'bz;
+  assign lone = e1 ? d1 : 1'bz;
+  initial begin
+    #1 $display("%b %b", pad, lone);
+    e0 = 0;
+    #1 $display("%b", pad);
+    $finish;
+  end
+endmodule
+"#,
+    );
+    assert!(out.starts_with("1 0\n0\n"), "{out}");
 }

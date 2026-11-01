@@ -20,7 +20,8 @@
 //! so a pulse shorter than one time step is not seen by the static part, as in Verilator.
 
 use crate::fast::{
-    ChildMap, FMode, Fast, Funcs, has_sys, nat_array, nat_width, tbits, ty, tyd, zero,
+    ChildMap, FMode, Fast, Funcs, TRIG_ARR, has_sys, nat_array, nat_width, tbits, ttyd, ty, tyd,
+    tzero, zero,
 };
 use crate::ty::{Res, unsup};
 use carc_analyze::units::UnitOrigin;
@@ -519,8 +520,8 @@ fn plan_with(
             let _ = writeln!(il, "            lvi{ui}: false,");
             let (mut cur, mut diff, mut upd) = (String::new(), Vec::new(), String::new());
             for (k, (e, w, _)) in terms.iter().enumerate() {
-                let _ = writeln!(fl, "    pub lp{ui}_{k}: {},", ty(*w));
-                let _ = writeln!(il, "            lp{ui}_{k}: 0,");
+                let _ = writeln!(fl, "    pub lp{ui}_{k}: {},", ttyd(*w));
+                let _ = writeln!(il, "            lp{ui}_{k}: {},", tzero(*w));
                 let _ = writeln!(cur, "    let c{k} = {e};");
                 diff.push(format!("c{k} != s.lp{ui}_{k}"));
                 let _ = write!(upd, " s.lp{ui}_{k} = c{k};");
@@ -974,12 +975,25 @@ fn plan_with(
             }
         }
     }
+    // A variable with a shadow (non-blocking writers) cannot also be stored blockingly: every
+    // static unit writing it goes to the event kernel (replanned).
+    let mut mixed = false;
     for (o, ns) in &nba_vars {
-        if let Some(bs) = blk_vars.get(o)
-            && ns.intersection(bs).next().is_some()
-        {
-            return unsup("a variable written both blocking and non-blocking by static units");
+        if let Some(bs) = blk_vars.get(o) {
+            let both: BTreeSet<usize> = ns.intersection(bs).copied().collect();
+            if both.is_empty() {
+                continue;
+            }
+            mixed = true;
+            for (key, (_, wr)) in &fn_io {
+                if wr.iter().any(|x| x.2.index() == *o && both.contains(&x.1)) {
+                    UNIT_FAILED.with(|c| c.borrow_mut().push(*key));
+                }
+            }
         }
+    }
+    if mixed {
+        return unsup("a variable written both blocking and non-blocking by static units");
     }
 
     // Top variables that the input-combo and comb steps read but no static unit writes: the
@@ -1069,7 +1083,11 @@ fn plan_with(
     let mut tfields = String::new();
     for (ti, t) in sch.triggers.iter().enumerate() {
         let tw = trigger_width(d, &insts, &kids, t)?;
-        let tt = if t.edge == Edge::Change { ty(tw) } else { "u8" };
+        let tt = if t.edge == Edge::Change {
+            ttyd(tw)
+        } else {
+            "u8".to_string()
+        };
         let _ = writeln!(tfields, "    pub tp{ti}: {tt},");
     }
     // Static outputs event-driven code watches: the combinational settle notifies a change only.
@@ -1164,8 +1182,13 @@ fn plan_with(
                     let _ = writeln!(inits, "            np{v}: 0,");
                 }
             }
-            for ti in 0..sch.triggers.len() {
-                let _ = writeln!(inits, "            tp{ti}: 0,");
+            for (ti, t) in sch.triggers.iter().enumerate() {
+                let z = if t.edge == Edge::Change {
+                    tzero(trigger_width(d, &insts, &kids, t)?)
+                } else {
+                    "0".to_string()
+                };
+                let _ = writeln!(inits, "            tp{ti}: {z},");
             }
             inits.push_str(
                 "            init_done: false,\n            again: false,\n            ph1: false,\n            pm: false,\n",
@@ -1335,13 +1358,33 @@ fn plan_with(
         let n = all.len();
         let mut indeg = vec![0usize; n];
         let mut succ: Vec<Vec<usize>> = vec![vec![]; n];
-        for a in 0..n {
-            for b in 0..n {
-                if a != b && io[a].1.intersection(&io[b].0).next().is_some() {
-                    succ[a].push(b);
-                    indeg[b] += 1;
-                }
+        // An edge a -> b for every pair whose writes meet the other's reads: found through an
+        // index of the writers of each variable (the all-pairs set intersection it replaces took
+        // 16 minutes on the 71k-unit VeeR-EH2 hiperf, 60% of the whole generation).
+        let mut writers: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (a, (_, w)) in io.iter().enumerate() {
+            for k in w {
+                writers.entry(k.as_str()).or_default().push(a);
             }
+        }
+        for (b, (r, _)) in io.iter().enumerate() {
+            let mut from: Vec<usize> = r
+                .iter()
+                .filter_map(|k| writers.get(k.as_str()))
+                .flatten()
+                .copied()
+                .filter(|a| *a != b)
+                .collect();
+            from.sort_unstable();
+            from.dedup();
+            for a in from {
+                succ[a].push(b);
+                indeg[b] += 1;
+            }
+        }
+        // the order of the successors of a step is the one the all-pairs loop made
+        for s in &mut succ {
+            s.sort_unstable();
         }
         let mut ready: std::collections::BTreeSet<usize> =
             (0..n).filter(|i| indeg[*i] == 0).collect();
@@ -1696,26 +1739,36 @@ fn plan_with(
             continue;
         }
         leader.insert(key, ti);
-        let tw = 0;
+        let tw = trigger_width(d, &insts, &kids, t)?;
+        if tw & TRIG_ARR != 0 && t.edge != Edge::Change {
+            fail_trigger_users(&sch, ti, &insts);
+            return unsup("edge trigger on an unpacked array");
+        }
+        // an edge samples bit 0 of the value (of word 0 of a wide one)
+        let lsb = if tw > 128 { "c[0]" } else { "c" };
         let _ = writeln!(first, "    {{ let c = {cur}; s.tp{ti} = {}; }}", {
             if t.edge == Edge::Change {
                 "c".to_string()
             } else {
-                "(c & 1) as u8".to_string()
+                format!("({lsb} & 1) as u8")
             }
         });
-        let _ = tw;
+        let lsb_cur = if tw > 128 {
+            format!("((({cur})[0] & 1) as u8)")
+        } else {
+            format!("((({cur}) & 1) as u8)")
+        };
         match t.edge {
             Edge::Pos => {
                 let _ = writeln!(
                     sample,
-                    "        let t{ti}; {{ let c = (({cur}) & 1) as u8; t{ti} = s.tp{ti} == 0 && c == 1 || xie; s.tp{ti} = c; }}"
+                    "        let t{ti}; {{ let c = {lsb_cur}; t{ti} = s.tp{ti} == 0 && c == 1 || xie; s.tp{ti} = c; }}"
                 );
             }
             Edge::Neg => {
                 let _ = writeln!(
                     sample,
-                    "        let t{ti}; {{ let c = (({cur}) & 1) as u8; t{ti} = s.tp{ti} == 1 && c == 0 || xie; s.tp{ti} = c; }}"
+                    "        let t{ti}; {{ let c = {lsb_cur}; t{ti} = s.tp{ti} == 1 && c == 0 || xie; s.tp{ti} = c; }}"
                 );
             }
             Edge::Change => {

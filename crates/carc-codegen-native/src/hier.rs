@@ -714,8 +714,21 @@ pub(crate) fn emit_planned(
             }
         }
         if !ifields.is_empty() {
-            let _ = writeln!(fields, "    pub i{i}: WI{i},");
-            let _ = writeln!(inits, "            i{i}: WI{i}::new(),");
+            // A storage struct with thousands of owning fields gets a drop glue of one function
+            // with an unwind edge per field: rustc/LLVM spend minutes in it (EL2: 7 of 8.5
+            // minutes, one codegen unit; docs/spikes/v6-codesize.md). The world lives until the
+            // process exits, so a big struct is not dropped (the heap it owns is reclaimed by
+            // the OS); small ones keep their glue.
+            if ifields.lines().count() > lay.no_drop_fields {
+                let _ = writeln!(fields, "    pub i{i}: std::mem::ManuallyDrop<WI{i}>,");
+                let _ = writeln!(
+                    inits,
+                    "            i{i}: std::mem::ManuallyDrop::new(WI{i}::new()),"
+                );
+            } else {
+                let _ = writeln!(fields, "    pub i{i}: WI{i},");
+                let _ = writeln!(inits, "            i{i}: WI{i}::new(),");
+            }
             let entries: Vec<(String, String)> = iinits
                 .lines()
                 .filter_map(|l| l.trim().split_once(": "))

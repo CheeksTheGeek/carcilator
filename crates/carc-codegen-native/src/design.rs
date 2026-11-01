@@ -57,6 +57,8 @@ pub(crate) struct Layout<'a> {
     pub trace: Option<&'a crate::TraceOpts>,
     /// See `GenOptions::x_initial_edge`.
     pub x_initial_edge: bool,
+    /// See `GenOptions::no_drop_fields`.
+    pub no_drop_fields: usize,
 }
 
 /// Kinds of thread a process becomes (mirrors `carc-interp`'s spawn).

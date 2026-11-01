@@ -1007,3 +1007,134 @@ endmodule
 "#,
     );
 }
+
+/// A per-instance storage struct with thousands of owning fields must not get a drop glue
+/// (`ManuallyDrop`): its single function with an unwind edge per field took 7 of 8.5 minutes of
+/// rustc on VeeR-EL2 (`docs/spikes/v6-codesize.md`). Here the threshold is lowered to 4 fields;
+/// the result must still equal the interpreter's, and a struct under the threshold keeps its glue.
+#[test]
+fn huge_instance_storage_is_not_dropped() {
+    let src = r#"
+module child(input logic go);
+  logic [7:0] a = 1, b = 2, c = 3, e = 4, f = 5, g = 6;
+  logic [31:0] sum;
+  initial begin
+    #1;
+    a = a + 1; b = b + 1; c = c + 1; e = e + 1; f = f + 1; g = g + 1;
+    sum = a + b + c + e + f + g;
+    $display("sum=%0d", sum);
+  end
+endmodule
+module t;
+  logic go = 0;
+  child c(.go(go));
+  initial begin
+    #1 go = 1;
+    #2 $finish;
+  end
+endmodule
+"#;
+    let d = elaborate_src("hier_nodrop", src);
+    let want = interp(&d);
+    assert!(want.1.contains("sum=27"), "unexpected output: {want:?}");
+    let tmp = std::env::var_os("TMPDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map(|p| PathBuf::from(p).join("native-tests"))
+        .unwrap_or_else(|| tmp.join("carc-cn-target"));
+    let generate = |no_drop_fields: usize, tag: &str| {
+        let dir = tmp.join(format!("carc-cn-hier-nodrop-{tag}"));
+        let opts = carc_codegen_native::GenOptions {
+            crate_prefix: format!("n_nodrop_{tag}"),
+            inline_hier: false,
+            no_drop_fields,
+            ..Default::default()
+        };
+        let rep = carc_codegen_native::generate(&d, &opts, &dir).expect("generates");
+        let text =
+            std::fs::read_to_string(dir.join(format!("c/n_nodrop_{tag}_top/src/main.rs"))).unwrap();
+        (rep, text)
+    };
+    let (_, dflt) = generate(1024, "dflt");
+    assert!(
+        !dflt.contains("ManuallyDrop<WI"),
+        "a small storage struct lost its drop glue"
+    );
+    let (rep, low) = generate(4, "low");
+    assert!(
+        low.contains("ManuallyDrop<WI1>"),
+        "a storage struct over the threshold keeps its drop glue"
+    );
+    // the design with the lowered threshold builds and prints what the interpreter prints
+    let exe = carc_codegen_native::build(&rep, &target).expect("builds");
+    let out = std::process::Command::new(&exe).output().expect("runs");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("sum=27"), "native output: {text}");
+}
+
+/// Triggers on wide (> 128 bit) values are static: an edge looks at bit 0 of the vector (word 0),
+/// a change compares the whole vector, and the units that wait on them run on the static schedule, not
+/// on the event kernel (C906 has them).
+#[test]
+fn triggers_on_wide_values_are_static() {
+    let src = r#"
+module tb;
+  logic clk = 0;
+  wire [199:0] bus = {49'b0, clk, 146'b0, ~clk, 2'b0, clk};
+  logic [7:0] pc = 0, cc = 0;
+  always @(posedge bus) pc <= pc + 1;
+  always @(bus) cc <= cc + 1;
+  initial forever #5 clk = ~clk;
+  initial begin
+    #52;
+    $display("pc=%0d cc=%0d", pc, cc);
+    $finish;
+  end
+endmodule
+"#;
+    let d = elaborate_src("wide_trigger", src);
+    let want = interp(&d);
+    assert!(want.1.contains("pc=5 cc=11"), "unexpected output: {want:?}");
+    let got = run_generated(&d, "wide_trigger");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(
+        last_static_units() > 0,
+        "the wide triggers kept the units on the event kernel"
+    );
+}
+
+/// Level-sensitive processes over elements of an unpacked array (`always @(mem[1] or mem[2])`)
+/// and over the whole array (`always @*` with a variable index) run on the static schedule: the
+/// sample is the element, or a copy of the elements compared with the previous one (C906's debug
+/// module has `always @(... or progbuf[4] or progbuf[5] ...)`).
+#[test]
+fn level_triggers_on_an_unpacked_array_are_static() {
+    let src = r#"
+module tb;
+  bit clk = 0;
+  bit [7:0] mem [0:3];
+  bit [1:0] idx = 0;
+  bit [7:0] rd = 0, n = 1, tot = 0, sum = 0;
+  always @(posedge clk) begin mem[idx] <= n; idx <= idx + 1; n <= n + 3; end
+  always @(mem[1] or mem[2]) tot <= mem[1] + mem[2];
+  always @* rd = mem[idx];
+  always @(rd) sum <= sum + rd;
+  initial forever #5 clk = ~clk;
+  initial begin
+    #82;
+    $display("rd=%0d idx=%0d tot=%0d sum=%0d", rd, idx, tot, sum);
+    $finish;
+  end
+endmodule
+"#;
+    let d = elaborate_src("array_level", src);
+    let want = interp(&d);
+    assert!(want.1.contains("tot="), "unexpected output: {want:?}");
+    let got = run_generated(&d, "array_level");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(
+        last_static_units() > 0,
+        "the array level term kept the unit on the event kernel"
+    );
+}

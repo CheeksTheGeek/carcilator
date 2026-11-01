@@ -93,6 +93,28 @@ pub(crate) fn tyd(w: u32) -> String {
     }
 }
 
+/// Flag on the width a trigger sample reports when the sample is a whole unpacked array (a
+/// `Vec` of elements of the width below the flag).
+pub(crate) const TRIG_ARR: u32 = 1 << 31;
+
+/// Rust type of a trigger sample of width `w` (see [`TRIG_ARR`]).
+pub(crate) fn ttyd(w: u32) -> String {
+    if w & TRIG_ARR != 0 {
+        format!("Vec<{}>", tyd(w & !TRIG_ARR))
+    } else {
+        tyd(w)
+    }
+}
+
+/// The initial value of a trigger sample of width `w`.
+pub(crate) fn tzero(w: u32) -> String {
+    if w & TRIG_ARR != 0 {
+        "Vec::new()".to_string()
+    } else {
+        zero(w)
+    }
+}
+
 /// The zero of [`tyd`].
 pub(crate) fn zero(w: u32) -> String {
     if w > 128 {
@@ -2530,14 +2552,29 @@ impl<'a> Fast<'a> {
 
     pub fn trigger_read(&mut self, p: &Place) -> Res<(String, u32)> {
         let l = self.resolve(p)?;
-        if l.root_w > 128 {
-            return unsup("trigger on a wide value");
-        }
         let base = match &l.root {
             Root::Const(_) => return unsup("trigger on a parameter"),
-            Root::Arr(..) => return unsup("trigger on an unpacked array"),
+            Root::Arr(pre, v, owner, Off::Const(0)) if self.whole_array(&l) => {
+                // the whole variable (`always @*` over an unpacked array): a copy of the elements,
+                // compared with the previous copy by level terms and change triggers
+                let Some(a) = nat_array(self.d, *owner, VarId::new(*v)) else {
+                    return unsup("trigger on an unpacked array");
+                };
+                return Ok((format!("{pre}.v{v}.clone()"), a.ew | TRIG_ARR));
+            }
+            Root::Arr(_, v, _, _) if self.whole_array(&l) => {
+                return unsup(format!(
+                    "trigger on a sub-array of an unpacked array (`{}`)",
+                    self.d.defs[self.def].vars[VarId::new(*v)].name.as_str()
+                ));
+            }
             r => self.root_expr(r, false),
         };
+        if l.root_w > 128 {
+            // a wide vector or a bit or part of one (`always @(posedge bus[3])`, `@(wide_bus)`):
+            // selected from the words; a wide sample is a `[u64; N]` (edges look at its bit 0)
+            return Ok((self::wide::sel_expr_w(&base, l.root_w, &l.off, l.w), l.w));
+        }
         Ok((self.sel_expr(&base, l.root_w, &l.off, l.w), l.w))
     }
 }

@@ -28,6 +28,7 @@ mod hier;
 mod model;
 mod modsplit;
 mod stat;
+mod tidy;
 mod trace;
 mod ty;
 mod vpi;
@@ -75,6 +76,9 @@ pub struct GenOptions {
     pub trace: Option<TraceOpts>,
     /// `--x-initial-edge`: every sensitivity trigger fires once at initialisation.
     pub x_initial_edge: bool,
+    /// A per-instance storage struct with more fields than this is held in `ManuallyDrop` (its
+    /// drop glue is one function with an unwind edge per field: minutes of rustc/LLVM time).
+    pub no_drop_fields: usize,
 }
 
 impl Default for GenOptions {
@@ -97,6 +101,7 @@ impl Default for GenOptions {
             extra_deps: Vec::new(),
             trace: None,
             x_initial_edge: false,
+            no_drop_fields: 1024,
         }
     }
 }
@@ -172,6 +177,7 @@ pub fn check(design: &Design, opts: &GenOptions) -> Result<(), GenError> {
         max_ops: opts.max_ops_per_fn,
         trace: opts.trace.as_ref(),
         x_initial_edge: opts.x_initial_edge,
+        no_drop_fields: opts.no_drop_fields,
     };
     design::emit(design, opts.testbench.as_deref(), &lay).map(|_| ())
 }
@@ -190,6 +196,7 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         max_ops: opts.max_ops_per_fn,
         trace: opts.trace.as_ref(),
         x_initial_edge: opts.x_initial_edge,
+        no_drop_fields: opts.no_drop_fields,
     };
     let em = design::emit(design, opts.testbench.as_deref(), &lay)?;
     let name = format!("{}_top", opts.crate_prefix);
@@ -219,7 +226,11 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
             format!("{}[dependencies]\n{rt_dep}", pkg(&n)).as_bytes(),
             &mut files,
         )?;
-        write_if_changed(&d.join("src/lib.rs"), pre.as_bytes(), &mut files)?;
+        write_if_changed(
+            &d.join("src/lib.rs"),
+            tidy::strip_assign_parens(pre).as_bytes(),
+            &mut files,
+        )?;
     }
     for (gi, g) in em.groups.iter().enumerate() {
         let n = format!("{}_g{gi}", opts.crate_prefix);
@@ -238,7 +249,11 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
             );
         }
         write_if_changed(&d.join("Cargo.toml"), t.as_bytes(), &mut files)?;
-        write_if_changed(&d.join("src/lib.rs"), g.src.as_bytes(), &mut files)?;
+        write_if_changed(
+            &d.join("src/lib.rs"),
+            tidy::strip_assign_parens(&g.src).as_bytes(),
+            &mut files,
+        )?;
         group_names.push(n);
     }
     let dir = out_dir.join("c").join(&name);
@@ -330,7 +345,15 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         );
     }
     write_if_changed(&dir.join("Cargo.toml"), toml.as_bytes(), &mut files)?;
-    write_if_changed(&dir.join("src/main.rs"), main_rs.as_bytes(), &mut files)?;
+    write_if_changed(
+        &dir.join("src/main.rs"),
+        tidy::strip_assign_parens(
+            &tidy::split_state(&main_rs, tidy::STATE_SPLIT_FIELDS, tidy::STATE_GROUP)
+                .unwrap_or(main_rs.clone()),
+        )
+        .as_bytes(),
+        &mut files,
+    )?;
     Ok(GenReport {
         workspace: out_dir.to_path_buf(),
         binary: name,

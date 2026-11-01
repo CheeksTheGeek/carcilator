@@ -251,11 +251,17 @@ cmark x1: 2.56 M static evaluations (5 per cycle), 346 M combinational steps run
 unit runs 424 M -> 40 M, 10.9 M thread activations (21 per cycle). Per cycle that is 41 us against Verilator's 3.8 us
 (10.8x slower), i.e. 24 kcycles/s. A full cmark (120 iterations, 55.5 M cycles) is therefore about 40 min.
 
-EL2, `VeeR-EL2:default`: hello 12.7 s -> 1.74 s (1.28 s with `CARC_RELAXED=1`); `dhry +iterations=100` (49 176 cycles)
-49.1 s (34.0 s relaxed) = 1.0 kcycles/s against Verilator's 120 kcycles/s; the full dhry (6.0 M cycles) would take
-about 100 min. EL2 stays event-driven where E902 no longer is: 424 of 18793 units are dynamic (340 of them
+A full cmark (120 iterations, 55.5 M cycles) completes with stdout identical to Verilator's: 2312 s
+(24 kcycles/s; the host was loaded with a regress, a test run and an EL2 build at the time; Verilator needs 167 s).
+The unchanged start state needs 581 s for one iteration, i.e. about 17 hours for the whole run.
+
+EL2, `VeeR-EL2:default`: hello 12.7 s -> 1.54 s (1.28 s with `CARC_RELAXED=1`), stdout identical; `dhry +iterations=100`
+(49 176 cycles) 41 s on the loaded host (34 s relaxed), stdout identical, = 1.2 kcycles/s against Verilator's
+100 kcycles/s (0.48 s). EL2 stays event-driven where E902 no longer is: 424 of 18793 units are dynamic (340 of them
 `LatchGlitch`), 187 thread activations per cycle, and 5 comb threads of the instruction cache (`wb_dout_way_pre`,
-`ic_rd_data`, `clkens`, ...) are a third of the samples, all in `BitVec` bit loops.
+`ic_rd_data`, `clkens`, ...) are a third of the samples, all in `BitVec` bit loops. The 10x target is met on neither
+design: E902 is 10.8x slower than Verilator per cycle in the one-iteration run (41 us against 3.8 us per cycle) and 14x in
+the full run under load; EL2 is about 85x slower.
 
 ## 12. What is left, in order of effect
 

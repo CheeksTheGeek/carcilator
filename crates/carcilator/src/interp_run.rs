@@ -29,6 +29,7 @@ pub(crate) fn elaborate(
         no_assert: opts.flag_set("assert") == Some(false),
         no_stop_fail: opts.flag_set("stop-fail") == Some(false),
         coverage: opts.flag("coverage"),
+        coverage_max_bins: u32::try_from(opts.int("coverage-max-bins")).unwrap_or(u32::MAX),
         // The regression driver's main names the model (`top`): `%m` starts with it.
         model_prefix: match crate::dpi_lib::classify(opts) {
             Ok(crate::dpi_lib::Parts {

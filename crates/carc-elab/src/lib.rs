@@ -77,6 +77,8 @@ pub struct ElabOptions {
     pub model_prefix: &'static str,
     /// `--coverage`: covergroups register in the coverage database and the run writes it.
     pub coverage: bool,
+    /// `--coverage-max-bins`: the most bins a bin array may create (Verilator's default 1024).
+    pub coverage_max_bins: u32,
 }
 
 impl Default for ElabOptions {
@@ -90,6 +92,7 @@ impl Default for ElabOptions {
             no_stop_fail: false,
             model_prefix: "",
             coverage: false,
+            coverage_max_bins: 1024,
         }
     }
 }

@@ -284,7 +284,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.b.switch_to(rest);
     }
 
-    fn sys_emit(&mut self, ty: TypeId, mut f: SysFn, args: Vec<Arg>) -> ValueId {
+    pub(crate) fn sys_emit(&mut self, ty: TypeId, mut f: SysFn, args: Vec<Arg>) -> ValueId {
         if let SysFn::Display { fmt, .. } | SysFn::SFormatF { fmt } = &mut f
             && has_lib_spec(fmt)
         {

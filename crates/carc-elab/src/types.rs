@@ -30,6 +30,8 @@ pub(crate) struct Mode {
     pub model_prefix: &'static str,
     /// `--coverage`: covergroups write the coverage database at the end of the run.
     pub coverage: bool,
+    /// `--coverage-max-bins` (see `ElabOptions::coverage_max_bins`).
+    pub cov_max_bins: u32,
     /// Two-state mode, but the design resolves tri-state drivers (a `tri*` net, an `inout` port or
     /// a literal with a Z bit): nets and `inout` ports keep their four-state type so Z survives
     /// resolution; everything read from them is converted to two-state.

@@ -1249,6 +1249,7 @@ pub(crate) fn elaborate(design: &sv_lang::Design, opts: ElabOptions) -> (Design,
         no_stop_fail: opts.no_stop_fail,
         model_prefix: opts.model_prefix,
         coverage: opts.coverage,
+        cov_max_bins: opts.coverage_max_bins,
         nets4: false,
         z: None,
     };

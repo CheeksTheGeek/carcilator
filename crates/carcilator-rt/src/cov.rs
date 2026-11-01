@@ -50,7 +50,8 @@ pub mod op {
     /// hit. The guards are those of the bins declared with `BIN_IFF` and of the crosses marked
     /// by `XIFF`, in declaration order.
     pub const SAMPLE: u16 = 12;
-    /// args `[h]` -> the message of the first pending illegal hit (empty when none).
+    /// text `[scope]`, args `[h]` -> the report of the first pending illegal hit, empty when
+    /// none: `file:line: Assertion failed in <scope>.sample: message`.
     pub const ILLMSG: u16 = 13;
     /// args `[h]` -> real, `get_inst_coverage()`.
     pub const INST_COV: u16 = 14;
@@ -94,6 +95,11 @@ pub mod op {
     pub const NEXT: u16 = 33;
     /// args `[h, cross]`: the cross has an `iff` guard (a slot of `SAMPLE`).
     pub const XIFF: u16 = 34;
+    /// args `[h, cp, value, mask, width, signed]`: the full-width wildcard pattern of the last
+    /// array bin (`WILD` carries it cut to the coverpoint's width).
+    pub const WILDX: u16 = 35;
+    /// args `[h]` -> the source line of the first pending illegal hit (0: none).
+    pub const ILLLINE: u16 = 36;
 }
 
 /// `OPT` scope of the covergroup itself.
@@ -190,6 +196,8 @@ struct Decl {
     /// An automatic or enum bin (declared by AUTO/ENUMBIN, not by the user).
     auto: Option<AutoKind>,
     guard: Option<usize>,
+    /// Full-width patterns of a wildcard array: value, mask, width, signed.
+    wpats: Vec<(u128, u128, u32, bool)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -222,6 +230,8 @@ struct Cp {
     slow: Vec<usize>,
     /// Default bins.
     deflts: Vec<usize>,
+    /// `--coverage-max-bins`: the most bins a bin array may create.
+    max_bins: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -297,6 +307,7 @@ struct Inst {
     owner: u128,
     /// Guards declared so far (bins with `BIN_IFF`, crosses with `XIFF`).
     guards: usize,
+    max_bins: u64,
 }
 
 impl Inst {
@@ -316,6 +327,12 @@ pub struct CovDb {
     pub write_file: bool,
     /// Last owner token handed out.
     owners: u128,
+}
+
+/// A pending illegal-bin report: `file:line` and the message, `\u{1f}`-separated.
+fn illegal_msg(file: &str, line: u32, msg: &str) -> String {
+    let base = file.rsplit('/').next().unwrap_or(file);
+    format!("{base}:{line}\u{1f}{msg}")
 }
 
 fn opt(m: &BTreeMap<u128, u128>, k: u128, d: u128) -> u128 {
@@ -465,7 +482,7 @@ impl Cp {
     }
 
     fn expand(&mut self, auto_max_default: u64) {
-        let max_bins = 1u64 << 20;
+        let max_bins = self.max_bins.max(1);
         let (dlo, dhi) = self.domain();
         let decls = std::mem::take(&mut self.decls);
         let user_normal = decls
@@ -507,6 +524,7 @@ impl Cp {
                 out.push(mk(d, d.name.clone(), d.ranges.clone()));
                 continue;
             }
+            let mut conv: Option<usize> = None;
             let mut ranges = clip(&d.ranges);
             if d.shape == 'a'
                 && d.ranges.is_empty()
@@ -527,15 +545,78 @@ impl Cp {
                 continue;
             }
             if d.flags & BIN_WILDCARD != 0 && !d.pats.is_empty() {
-                for (i, p) in d.pats.iter().enumerate() {
-                    let mut b = mk(d, format!("{}[{}]", d.name, i), Vec::new());
-                    b.pats = vec![*p];
-                    out.push(b);
+                // A wildcard array holds the values its patterns match, a bin for each, named
+                // by the value (IEEE 1800-2023 19.5.4); more than --coverage-max-bins of them
+                // are not made into bins.
+                let pw_full = |w: u32| if w >= 128 { u128::MAX } else { (1u128 << w) - 1 };
+                let nvals: u128 = d
+                    .wpats
+                    .iter()
+                    .map(|&(_, m, w, _)| {
+                        let free = (pw_full(w) & !m).count_ones();
+                        if free >= 64 { u128::MAX } else { 1u128 << free }
+                    })
+                    .fold(0, u128::saturating_add);
+                if nvals > u128::from(max_bins) {
+                    if d.kind != Kind::Normal {
+                        // An ignore or illegal array still excludes or checks all its values,
+                        // as one bin.
+                        let mut b = mk(d, d.name.clone(), Vec::new());
+                        b.pats = d.pats.clone();
+                        out.push(b);
+                    }
+                    continue;
                 }
-                continue;
+                let mut vals: Vec<(i128, i128)> = d.ranges.clone();
+                for &(val, m, pw, psigned) in &d.wpats {
+                    let full = pw_full(pw);
+                    let free = full & !m;
+                    let mut sub = free;
+                    loop {
+                        let raw = (val & m) | sub;
+                        // The value as a number; only values of the coverpoint type count.
+                        let n: Option<i128> = if pw == self.width {
+                            Some(self.k(raw))
+                        } else {
+                            let v = if psigned && pw < 128 && (raw >> (pw - 1)) & 1 == 1 {
+                                (raw | !full) as i128
+                            } else {
+                                raw as i128
+                            };
+                            (v >= dlo && v <= dhi).then_some(v)
+                        };
+                        if let Some(v) = n {
+                            vals.push((v, v));
+                        }
+                        if sub == 0 {
+                            break;
+                        }
+                        sub = (sub - 1) & free;
+                    }
+                }
+                let vals = clip(&merge_ranges(vals));
+                if d.count == 0 {
+                    for &(l, h) in &vals {
+                        for v in l..=h {
+                            let mut b = mk(d, format!("{}[{}]", d.name, v), vec![(v, v)]);
+                            b.pats.clear();
+                            out.push(b);
+                        }
+                    }
+                    continue;
+                }
+                ranges = vals;
+                conv = Some(out.len());
             }
             let total: u128 = ranges.iter().map(|&(l, h)| (h - l) as u128 + 1).sum();
             if total == 0 {
+                continue;
+            }
+            let wanted = if d.count == 0 { total } else { u128::from(d.count).min(total) };
+            if wanted > u128::from(max_bins) {
+                if d.kind != Kind::Normal {
+                    out.push(mk(d, d.name.clone(), ranges));
+                }
                 continue;
             }
             let n: u128 = if d.count == 0 {
@@ -582,6 +663,12 @@ impl Cp {
                     std::mem::take(&mut cur),
                 ));
             }
+            // The patterns became the values of the bins.
+            if let Some(st) = conv {
+                for b in &mut out[st..] {
+                    b.pats.clear();
+                }
+            }
         }
         if let Some(d) = auto_decl.filter(|_| !user_normal) {
             let total = (dhi - dlo) as u128 + 1;
@@ -620,6 +707,7 @@ impl Inst {
         for cp in &mut self.cps {
             let abm = opt(&cp.opts, OPT_AUTO_BIN_MAX, u128::from(abm_g)) as u64;
             cp.opts.entry(OPT_AT_LEAST).or_insert(at_g);
+            cp.max_bins = self.max_bins;
             cp.expand(abm);
             let excl = merge_ranges(cp.all_excl_ranges());
             for b in &mut cp.bins {
@@ -786,9 +874,13 @@ impl Inst {
                     Kind::Ignore => cp.bins[bi].count += 1,
                     Kind::Illegal => {
                         cp.bins[bi].count += 1;
-                        msgs.push(format!(
-                            "Illegal bin '{}' hit in coverpoint '{}'",
-                            cp.bins[bi].name, cp.name
+                        msgs.push(illegal_msg(
+                            &cp.bins[bi].file,
+                            cp.bins[bi].line,
+                            &format!(
+                                "Illegal bin '{}' hit in coverpoint '{}'",
+                                cp.bins[bi].decl, cp.name
+                            ),
                         ));
                     }
                 }
@@ -807,9 +899,13 @@ impl Inst {
                 if !excluded || cp.bins[bi].kind == Kind::Illegal {
                     cp.bins[bi].count += 1;
                     if cp.bins[bi].kind == Kind::Illegal {
-                        msgs.push(format!(
-                            "Illegal bin '{}' hit in coverpoint '{}'",
-                            cp.bins[bi].name, cp.name
+                        msgs.push(illegal_msg(
+                            &cp.bins[bi].file,
+                            cp.bins[bi].line,
+                            &format!(
+                                "Illegal bin '{}' hit in coverpoint '{}'",
+                                cp.bins[bi].decl, cp.name
+                            ),
                         ));
                     }
                 }
@@ -871,9 +967,10 @@ impl Inst {
             for e in hit_exp {
                 x.exp[e].count += 1;
                 if x.exp[e].kind == Kind::Illegal {
-                    self.pending.push(format!(
-                        "Illegal bin '{}' hit in cross '{}'",
-                        x.exp[e].name, x.name
+                    self.pending.push(illegal_msg(
+                        &x.exp[e].file,
+                        x.exp[e].line,
+                        &format!("Illegal bin '{}' hit in cross '{}'", x.exp[e].name, x.name),
                     ));
                     illegal += 1;
                 }
@@ -1044,6 +1141,7 @@ impl CovDb {
                     tyname: field(text, 0).to_string(),
                     type_weight: arg(1) as i64,
                     owner: arg(3),
+                    max_bins: if arg(4) == 0 { 1024 } else { arg(4) as u64 },
                     ..Inst::default()
                 });
                 Ret::Int(self.insts.len() as u64)
@@ -1122,6 +1220,7 @@ impl CovDb {
                             col: cp.col,
                             auto: Some(AutoKind::Enum),
                             guard: None,
+                            wpats: Vec::new(),
                         });
                         return Ret::Void;
                     }
@@ -1146,11 +1245,12 @@ impl CovDb {
                         col: num(text, 5),
                         auto,
                         guard,
+                        wpats: Vec::new(),
                     });
                 }
                 Ret::Void
             }
-            op::RANGE | op::WILD | op::TSEQ | op::TITEM => {
+            op::RANGE | op::WILD | op::WILDX | op::TSEQ | op::TITEM => {
                 if let Some(cp) = self
                     .inst(arg(0))
                     .and_then(|i| i.cps.get_mut(arg(1) as usize))
@@ -1170,6 +1270,7 @@ impl CovDb {
                                 }
                             }
                             op::WILD => d.pats.push((lo, hi)),
+                            op::WILDX => d.wpats.push((lo, hi, arg(4) as u32, arg(5) != 0)),
                             op::TSEQ => d.seqs.push(Vec::new()),
                             _ => {
                                 if let Some(s) = d.seqs.last_mut() {
@@ -1317,12 +1418,27 @@ impl CovDb {
                     None => Ret::Int(0),
                 }
             }
+            op::ILLLINE => {
+                let line = self
+                    .inst(arg(0))
+                    .and_then(|i| i.pending.first())
+                    .and_then(|m| m.split_once('\u{1f}'))
+                    .and_then(|(loc, _)| loc.rsplit(':').next())
+                    .and_then(|l| l.parse::<u64>().ok())
+                    .unwrap_or(0);
+                Ret::Int(line)
+            }
             op::ILLMSG => {
                 let msg = self
                     .inst(arg(0))
                     .and_then(|i| (!i.pending.is_empty()).then(|| i.pending.remove(0)))
                     .unwrap_or_default();
-                Ret::Str(msg)
+                // `file:line: Assertion failed in <text>.sample: message`, as Verilator's
+                // generated assertion prints it.
+                Ret::Str(match msg.split_once('\u{1f}') {
+                    Some((loc, m)) => format!("{loc}: Assertion failed in {text}.sample: {m}"),
+                    None => msg,
+                })
             }
             op::INST_COV => Ret::Real(self.inst(arg(0)).map_or(0.0, Inst::coverage)),
             op::TYPE_COV => {

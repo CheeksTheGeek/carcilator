@@ -60,16 +60,18 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         self.b.switch_to(j);
     }
 
-    /// The pass action, once per attempt that passes at this tick.
+    /// The pass action: once per tick in which an attempt passes (V3AssertNfa gates the action
+    /// on one match expression), or, for `cover sequence`, once per match (`per_match`).
     fn pass_each(
         &mut self,
         vec: Option<(ValueId, u32)>,
         matched: ValueId,
         pass_on: ValueId,
         p: Statement<'d>,
+        per_match: bool,
     ) {
         match vec {
-            Some((v, w)) if w > 1 => {
+            Some((v, w)) if w > 1 && per_match => {
                 let m = self.b.replicate(pass_on, w);
                 let v = self.b.bin(BinOp::And, v, m);
                 self.per_set_bit(v, w, &mut |lw| lw.stmt(p));
@@ -385,7 +387,13 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         if is_cover {
             // Cover directives run the pass statement per match; failures are not reported.
             if let Some(p) = pass.filter(|_| self.cx.mode.coverage_user) {
-                self.pass_each(matched_vec, matched, pass_on, p);
+                if kind == Some(sv_lang::AssertionKind::CoverProperty) {
+                    // `cover property` counts a tick once however many attempts succeed in it
+                    // (`t_property_nfa_counts`: two attempts matching together count 1).
+                    self.when(matched, |lw| lw.stmt(p));
+                } else {
+                    self.pass_each(matched_vec, matched, pass_on, p, true);
+                }
             }
             self.b.jump(done);
             self.b.switch_to(done);
@@ -409,12 +417,21 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             None => self.b.jump(ok),
         }
         self.b.switch_to(rj);
-        if !implication && let Some(p) = pass {
-            // The fail handler is prefixed with the pass action when both happen at once.
-            self.pass_each(matched_vec, matched, pass_on, p);
+        // Without an else action the pass action runs per matching attempt, once; with one,
+        // V3AssertNfa prefixes the fail handler with `if (match) pass` and replays the handler
+        // once per failing thread (attachActionHandlers), so a match that coincides with n
+        // failing attempts runs the pass action n times (`t_property_nfa_counts`).
+        let paired = !implication && pass.is_some() && fail.is_some();
+        if !implication && !paired && let Some(p) = pass {
+            self.pass_each(matched_vec, matched, pass_on, p, false);
         }
         let fail_action = |lw: &mut Self| match (pass, fail) {
-            (_, Some(f)) => lw.stmt(f),
+            (_, Some(f)) => {
+                if paired && let Some(p) = pass {
+                    lw.when(matched, |lw| lw.stmt(p));
+                }
+                lw.stmt(f)
+            }
             (None, None) => {
                 lw.fire_assert_message(sp, "'assert' failed.");
             }
@@ -444,10 +461,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 (true, Some(v)) => {
                     let v = self.b.bin(BinOp::LogAnd, v, vac_on);
                     self.when(v, |lw| lw.stmt(p));
-                    self.pass_each(matched_vec, matched, pass_on, p);
+                    self.pass_each(matched_vec, matched, pass_on, p, false);
                 }
                 (true, None) => self.when(pass_on, |lw| lw.stmt(p)),
-                (false, _) => self.pass_each(matched_vec, matched, pass_on, p),
+                (false, _) => self.pass_each(matched_vec, matched, pass_on, p, false),
             }
         }
         self.b.jump(done);

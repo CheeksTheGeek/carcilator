@@ -213,7 +213,13 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 };
                 let matched = match pass {
                     Some(p) => p,
-                    None => self.lw.b.uint(1, 0),
+                    None => {
+                        // The inner sequence is unbounded, so none of its attempts can be shown
+                        // to fail. Verilator then passes at every enabled tick that has no
+                        // failing match (`t_property_nfa_edge_shapes`: 19 passes in 21 ticks).
+                        let nm = self.lw.b.un(UnOp::LogNot, inner.matched);
+                        self.lw.b.bin(BinOp::LogAnd, start, nm)
+                    }
                 };
                 Some(Outcome {
                     matched,

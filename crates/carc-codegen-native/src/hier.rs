@@ -18,7 +18,7 @@
 //! instance order, so an alias of an alias resolves like the interpreter's). `Net` variables and
 //! bit-typed ports are nets: a store from a continuous assignment or a port connection (a
 //! *driver*, `w.drv != 0`) is kept per driver and the net is re-resolved
-//! (`carcilator_rt::native::net::resolve_net`, the strength-free subset of `sched.rs`
+//! (`carcilator_rt::native::net::resolve_net`, the strength-aware `sched.rs`
 //! `resolve_net`); any other store sets the value.
 //!
 //! Verilator read: `V3Inst.cpp` (a port connection is an assignment between the pin and the
@@ -27,7 +27,7 @@
 //! instance), `V3EmitCModel.cpp` (the top model class, `model.rs`). Departures: Verilator flattens
 //! the hierarchy and orders by its trigger graph; this emitter keeps the interpreter's regions
 //! (a comb region drained before the active one), which is the oracle's order.
-//! Not supported (reported as `Unsupported`): drive strengths, user resolution functions, program
+//! Not supported (reported as `Unsupported`): user resolution functions, program
 //! blocks. Preponed/Postponed processes are kernel lists run at the start/end of each time
 //! step; Observed/Reactive ones are ordinary threads flagged with their region.
 
@@ -659,9 +659,6 @@ pub(crate) fn emit_planned(
         if def.kind == DefKind::Program {
             return unsup("program block");
         }
-        if !def.drives.is_empty() {
-            return unsup("drive strengths");
-        }
         let i = iid.index();
         for (vid, var) in def.vars.iter_enumerated() {
             let v = vid.index();
@@ -769,6 +766,8 @@ pub(crate) fn emit_planned(
     // ---- processes and port connections ------------------------------------------------------
     let mut out = Out::default();
     let mut next_driver = 0usize;
+    // Non-default drive strengths by driver id, as `carcilator_rt::native::net::Strengths`.
+    let mut strn_table = String::new();
     let mut array_hits: Vec<String> = Vec::new();
     for (iid, inst) in design.insts.iter_enumerated() {
         let i = iid.index();
@@ -797,6 +796,21 @@ pub(crate) fn emit_planned(
             }
             let driver = if p.kind == ProcKind::ContAssign {
                 next_driver += 1;
+                if let Some((_, ds)) = def.drives.iter().find(|(q, _)| *q == pid) {
+                    let lvl = |s: carc_ir::Strength| match s {
+                        carc_ir::Strength::HighZ => 0,
+                        carc_ir::Strength::Weak => 1,
+                        carc_ir::Strength::Pull => 2,
+                        carc_ir::Strength::Strong => 3,
+                        carc_ir::Strength::Supply => 4,
+                    };
+                    let _ = write!(
+                        strn_table,
+                        "({next_driver}, {}, {}), ",
+                        lvl(ds.zero),
+                        lvl(ds.one)
+                    );
+                }
                 next_driver
             } else {
                 0
@@ -1051,7 +1065,9 @@ pub(crate) fn emit_planned(
     let mut s = String::from(HEADER);
     let all_inits = format!("{inits}{frame_inits}{st_inits}");
     let sd_new = plan.map(|p| format!("D{}::new()", p.top_def));
-    let mut extras: Vec<(&str, &str)> = vec![("drv", "0"), ("time0", "Vec::new()")];
+    let strn_init = format!("vec![{strn_table}]");
+    let mut extras: Vec<(&str, &str)> =
+        vec![("drv", "0"), ("time0", "Vec::new()"), ("strn", &strn_init)];
     if let Some(e) = &sd_new {
         extras.push(("sd", e));
     }
@@ -1059,7 +1075,7 @@ pub(crate) fn emit_planned(
     let sd_field = plan.map_or(String::new(), |p| format!("    pub sd: D{},\n", p.top_def));
     let _ = write!(
         s,
-        "pub struct World {{\n{fields}    pub k: Vec<BitVec>,\n    pub drv: usize,\n    pub time0: Vec<u32>,\n{sd_field}{frame_fields}{st_fields}}}\n\n{new_fn}{init_fns}{}\n{fn_structs}\n{}{}\n{inst_structs}{start_fns}",
+        "pub struct World {{\n{fields}    pub k: Vec<BitVec>,\n    pub drv: usize,\n    pub strn: Vec<(usize, u8, u8)>,\n    pub time0: Vec<u32>,\n{sd_field}{frame_fields}{st_fields}}}\n\n{new_fn}{init_fns}{}\n{fn_structs}\n{}{}\n{inst_structs}{start_fns}",
         out.frames, out.funcs, cx.extra_funcs
     );
     let uses_dpi = !cx.imports.is_empty();

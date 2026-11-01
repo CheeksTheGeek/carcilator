@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
-//! Net resolution for generated models: the strength-free subset of `carc-interp`'s
-//! `resolve_net` (`sched.rs`), which follows IEEE 1800-2023 section 28.12. A design with drive
-//! strengths or a user resolution function is refused by the generator.
+//! Net resolution for generated models: `carc-interp`'s `resolve_net` (`sched.rs`), which follows
+//! IEEE 1800-2023 section 28.12, including drive strengths on continuous assignments (the
+//! generator emits the non-default ones as a `(driver, strength0, strength1)` table). A user
+//! resolution function is refused by the generator.
 
 use super::bitvec::{Bit, BitVec};
 
@@ -18,14 +19,84 @@ pub const TRI1: u8 = 4;
 /// `trireg`.
 pub const TRIREG: u8 = 5;
 
+/// Strength levels of a `(driver, strength0, strength1)` table entry, weakest first.
+pub const ST_HIGHZ: u8 = 0;
+/// `weak`.
+pub const ST_WEAK: u8 = 1;
+/// `pull`.
+pub const ST_PULL: u8 = 2;
+/// `strong`, the default.
+pub const ST_STRONG: u8 = 3;
+/// `supply`.
+pub const ST_SUPPLY: u8 = 4;
+
+/// Non-default drive strengths by driver id: `(driver, strength0, strength1)`.
+pub type Strengths = [(usize, u8, u8)];
+
 /// Resolve the drivers of a net bit by bit; `prev` is the net's current value (the width, and
-/// the held value of a `trireg`).
-pub fn resolve_net(res: u8, drivers: &[(usize, BitVec)], prev: &BitVec) -> BitVec {
+/// the held value of a `trireg`). `strengths` lists the drivers with a non-default strength.
+pub fn resolve_net(
+    res: u8,
+    drivers: &[(usize, BitVec)],
+    strengths: &Strengths,
+    prev: &BitVec,
+) -> BitVec {
+    let graded = !strengths.is_empty()
+        && res != WAND
+        && res != WOR
+        && drivers.iter().any(|d| strengths.iter().any(|s| s.0 == d.0));
+    if graded {
+        return resolve_graded(res, drivers, strengths, prev);
+    }
     let w = prev.width();
     if drivers.iter().all(|d| d.1.width() >= w) {
         return resolve_planes(res, drivers, prev);
     }
     resolve_bits(res, drivers, prev)
+}
+
+/// LRM 28.12 with strengths: per bit the strongest contribution wins, equal strengths that
+/// disagree (or an unknown) give X, a `highz` side contributes nothing. Same as the interpreter.
+fn resolve_graded(
+    res: u8,
+    drivers: &[(usize, BitVec)],
+    strengths: &Strengths,
+    prev: &BitVec,
+) -> BitVec {
+    let w = prev.width();
+    let mut out = BitVec::zero(w);
+    for i in 0..w {
+        let mut best: Option<(u8, Bit)> = None;
+        for (id, v) in drivers {
+            let (s0, s1) = strengths
+                .iter()
+                .find(|s| s.0 == *id)
+                .map_or((ST_STRONG, ST_STRONG), |s| (s.1, s.2));
+            let (st, val) = match v.bit(i) {
+                Bit::Zero => (s0, Bit::Zero),
+                Bit::One => (s1, Bit::One),
+                Bit::X => (s0.max(s1), Bit::X),
+                Bit::Z => continue,
+            };
+            if st == ST_HIGHZ {
+                continue;
+            }
+            best = match best {
+                Some((bs, _)) if bs > st => best,
+                Some((bs, bv)) if bs == st => Some((bs, if bv == val { bv } else { Bit::X })),
+                _ => Some((st, val)),
+            };
+        }
+        let b = best.map_or(Bit::Z, |b| b.1);
+        let b = match (res, b) {
+            (TRI0, Bit::Z) => Bit::Zero,
+            (TRI1, Bit::Z) => Bit::One,
+            (TRIREG, Bit::Z) => prev.bit(i),
+            (_, b) => b,
+        };
+        out.set_bit(i, b);
+    }
+    out
 }
 
 /// [`resolve_net`] one bit at a time (also the reference of the limb-parallel path).
@@ -120,6 +191,24 @@ fn resolve_planes(res: u8, drivers: &[(usize, BitVec)], prev: &BitVec) -> BitVec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strengths_match_interpreter_rules() {
+        let one = BitVec::from_planes(1, &[1], &[0]);
+        let zero = BitVec::zero(1);
+        let prev = BitVec::zero(1);
+        // strong 1 against pull 0: the strong driver wins
+        let d = [(1, one.clone()), (2, zero.clone())];
+        let st = [(2usize, ST_PULL, ST_PULL)];
+        assert_eq!(resolve_net(WIRE, &d, &st, &prev), one);
+        // equal strengths that disagree give X
+        let st = [(2usize, ST_STRONG, ST_STRONG)];
+        assert_eq!(resolve_net(WIRE, &d, &st, &prev).bit(0), Bit::X);
+        // a highz side contributes nothing
+        let d = [(1, one.clone()), (2, zero)];
+        let st = [(1usize, ST_HIGHZ, ST_HIGHZ)];
+        assert_eq!(resolve_net(WIRE, &d, &st, &prev).bit(0), Bit::Zero);
+    }
 
     #[test]
     fn limb_parallel_equals_per_bit() {

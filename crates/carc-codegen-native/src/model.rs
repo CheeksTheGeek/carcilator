@@ -325,7 +325,7 @@ pub(crate) fn hier_model_code(cx: &crate::body::Cx, top: usize) -> String {
                 Some(res) => {
                     let df = loc.net_field();
                     format!(
-                        "let dr = {}usize; let pos = match w.{df}.iter().position(|d| d.0 == dr) {{ Some(p) => p, None => {{ w.{df}.push((dr, BitVec::all_z({w}))); w.{df}.len() - 1 }} }}; w.{df}[pos].1 = nv; let r = net::resolve_net({res}, &w.{df}, &w.{f}); w.{f} = ops::fit(r, {w}, {four});",
+                        "let dr = {}usize; let pos = match w.{df}.iter().position(|d| d.0 == dr) {{ Some(p) => p, None => {{ w.{df}.push((dr, BitVec::all_z({w}))); w.{df}.len() - 1 }} }}; w.{df}[pos].1 = nv; let r = net::resolve_net({res}, &w.{df}, &w.strn, &w.{f}); w.{f} = ops::fit(r, {w}, {four});",
                         crate::hier::EXT_DRIVER
                     )
                 }

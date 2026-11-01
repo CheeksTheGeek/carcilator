@@ -265,3 +265,42 @@ endmodule
     );
     assert!(out.contains("z=001") && !out.contains("bad"), "{out}");
 }
+
+/// Drive strengths (LRM 28.11-28.12) resolve in generated code as in the interpreter: the
+/// strongest driver wins, equal strengths that disagree give the unknown, a pull holds a released net.
+#[test]
+fn drive_strengths_resolve_natively() {
+    let out = same(
+        "drive_strengths",
+        r#"module t;
+  wire sw, ss, pz, p0, pp, sup, hz;
+  assign (strong0, strong1) sw = 1'b1;
+  assign (weak0, weak1) sw = 1'b0;
+  assign (strong0, strong1) ss = 1'b1;
+  assign (strong0, strong1) ss = 1'b0;
+  assign (pull0, pull1) pz = 1'b1;
+  assign pz = 1'bz;
+  assign (pull0, pull1) p0 = 1'b1;
+  assign p0 = 1'b0;
+  assign (pull0, pull1) pp = 1'b1;
+  assign (pull0, pull1) pp = 1'b0;
+  assign (supply0, supply1) sup = 1'b0;
+  assign sup = 1'b1;
+  assign (strong0, highz1) hz = 1'b1;
+  assign (weak0, weak1) hz = 1'b0;
+  wire pu;
+  pullup (pu);
+  reg e = 0;
+  assign pu = e ? 1'b0 : 1'bz;
+  initial begin
+    #1 $display("%b %b %b %b %b %b %b %b", sw, ss, pz, p0, pp, sup, hz, pu);
+    e = 1;
+    #1 $display("%b", pu);
+    $finish;
+  end
+endmodule
+"#,
+    );
+    // x (equal strengths in conflict) reads 0 in the two-state domain of a Verilator-model run
+    assert!(out.starts_with("1 0 1 0 0 0 0 1\n0\n"), "{out}");
+}

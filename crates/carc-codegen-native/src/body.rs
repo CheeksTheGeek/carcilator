@@ -1095,7 +1095,7 @@ impl<'a, 'b> Em<'a, 'b> {
                 };
                 let _ = writeln!(
                     s,
-                    "if dr != 0 {{ let pos = match w.{df}.iter().position(|d| d.0 == dr) {{ Some(p) => p, None => {{ w.{df}.push((dr, BitVec::all_z({wd}))); w.{df}.len() - 1 }} }}; {upd} let r = net::resolve_net({res}, &w.{df}, &{base}); {base} = ops::fit(r, {wd}, {four}); }} else {{ {direct} }}"
+                    "if dr != 0 {{ let pos = match w.{df}.iter().position(|d| d.0 == dr) {{ Some(p) => p, None => {{ w.{df}.push((dr, BitVec::all_z({wd}))); w.{df}.len() - 1 }} }}; {upd} let r = net::resolve_net({res}, &w.{df}, &w.strn, &{base}); {base} = ops::fit(r, {wd}, {four}); }} else {{ {direct} }}"
                 );
             }
             _ => s.push_str(&direct),
@@ -2338,7 +2338,7 @@ impl<'a, 'b> Em<'a, 'b> {
         let base = pr.base();
         let resolve = match &pr.net {
             Some((df, res, wd, four)) => format!(
-                "if !w.{df}.is_empty() {{ let held = {base}.clone(); {base} = ops::fit(net::resolve_net({res}, &w.{df}, &{base}), {wd}, {four}); if let Some(rs) = &rest {{ {base} = {base}.merge_masked(&held, rs); }} }}"
+                "if !w.{df}.is_empty() {{ let held = {base}.clone(); {base} = ops::fit(net::resolve_net({res}, &w.{df}, &w.strn, &{base}), {wd}, {four}); if let Some(rs) = &rest {{ {base} = {base}.merge_masked(&held, rs); }} }}"
             ),
             None => String::new(),
         };

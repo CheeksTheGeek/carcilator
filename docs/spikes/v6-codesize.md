@@ -63,8 +63,87 @@ instructions in one function (one `invoke` with an unwind cleanup edge per field
 The drop glue of the big per-instance storage struct `WI0` (all `BitVec`/`Vec` fields) is a single function that
 no CGU split can divide; at opt-level 2 it costs ~7 of the 8.5 minutes.
 
-## 3. Fix 1: do not generate drop glue for huge storage structs
+## 3. What was wrong, in the order it was found (EL2 8 m 31 s -> 53 s; EH2 hiperf > 40 min -> 3 m 46 s)
 
-`hier.rs`: a per-instance storage struct `WI<i>` with more than `GenOptions::no_drop_fields` (1024) fields is stored as
-`std::mem::ManuallyDrop<WI<i>>` in `World`. The world lives until process exit, so its heap is reclaimed by the OS;
-small structs keep their glue (no behaviour change for them).
+Every line below is measured on the same machine (shared, load average 14-45 throughout, so absolute wall times are
+pessimistic; CPU seconds and rustc `-Ztime-passes` are the robust numbers).
+
+1. **Drop glue of a huge storage struct** (`hier.rs`, commit 053ecf2). A per-instance storage struct `WI<i>` with more
+   than `GenOptions::no_drop_fields` (1024) fields is stored as `std::mem::ManuallyDrop<WI<i>>` in `World`. The world
+   lives until process exit, so its heap is reclaimed by the OS; small structs keep their glue. EL2 rustc 8 m 31 s ->
+   63 s (`drop_in_place::<WI0>` was one 231 000-instruction function that no codegen-unit split can divide).
+2. **All-pairs set intersection in the ico/comb merge** (`stat.rs`, 8d10765). `both_owned` compared every step with every
+   other with a `BTreeSet<String>::intersection`: 62 000 steps = 3.9e9 intersections, 16 of the 19 minutes the EH2
+   hiperf generator needed. An index of writers per variable replaces it; the output is byte-identical (EL2 diffed).
+   EH2 hiperf generation 16 min -> about 40 s.
+3. **`unused_parens` lint** (`tidy.rs`, 7f8ce21). The generator wraps every sub-expression, so `let v: u8 = (a & b);`
+   gives rustc's early `unused_parens` lint a hit; building the suggestion costs time proportional to the position
+   in the file even though `#![allow(unused)]` is set. EL2 has 56 000 hits, EH2 112 000: EH2 default sat > 6 min in
+   `early_lint_checks` (gdb on the compile thread: `emit_unused_delims -> SourceMap::span_to_prev_source`). A line
+   pass strips the parentheses around a whole assigned value; 293 hits remain in EL2 (multi-line statements).
+4. **Generator gaps that left a whole flattened design on the dynamic event kernel** (`stat.rs`, `fast.rs`, 3e15f13).
+   C906 produced 106 MB of dynamic `BitVec` code (never built) because flattening was refused by, in order: a trigger on a
+   265-bit value (now: wide edge triggers look at word 0, wide change triggers compare the words), a trigger on an
+   unpacked array (now: `always @(mem[4] or ..)` samples the element, `@(arr)` samples a clone), and a variable
+   written both blocking and non-blocking by static units (now: those units are replanned dynamic, like the "written by
+   both dynamic and static code" case, instead of failing the plan). C906 is now 33 MB and builds in 4 m 32 s.
+5. **Field lookup in very large structs** (`tidy.rs`, e2ccff0). rustc looks a struct field up by name in a list; the cost
+   grows faster than linearly (synthetic, 60 000 accesses: 2.1 s up to 4 000 fields, 4.8 s at 15 000, 15.2 s at
+   60 000). The flattened EH2 hiperf state `D0` has 60 000 fields and about a million accesses: type checking took
+   170 of its ~400 s. `split_state` groups the `v<N>`/`n<N>` fields into sub-structs of 1 500 (`s.v7 -> s.g0.v7`,
+   text pass, only when exactly one state struct has more than 4 000 fields) and builds all-zero groups with
+   `zeroed()`: type check 170 s -> 28 s, the rustc total 261 s -> 195 s.
+
+## 4. Results (this worktree, final commit)
+
+| design | main.rs before -> after | build before -> after (gen + cargo) | peak rustc RSS |
+|---|---|---|---|
+| VeeR-EL2 default | 12.7 MB -> 12.7 MB | 8 m 31 s -> 53 s (< 2 min target met) | 2.4 GB |
+| VeeR-EH2 default | 27 MB -> 27 MB | 38 m -> 1 m 54 s | 4.7 GB |
+| VeeR-EH2 hiperf | 49 MB -> 48 MB | > 40 min (timeout) -> 3 m 46 s (< 10 min met) | 7.8 GB |
+| XuanTie-C906 | 106 MB (dynamic) -> 33 MB (static) | never -> 4 m 32 s (< 10 min met) | 9.3 GB |
+| BlackParrot 1x1 | 52 MB (dynamic) -> 51 MB (static) | never -> 8 m 24 s with `MemoryMax=20G` (OOM at 10 G) | 9.9 GB |
+| OpenTitan | 493 MB, unchanged | rustc OOM at 20 G, unchanged | > 20 GB |
+| XuanTie-C910, NVDLA | not built | flatten refused: "instances with different time units" | - |
+
+Per-cycle speed: EL2 `dhry +iterations=100`, same machine and load, sequential: 7.48 s before the changes (7.58 s for
+the d21cb6d build) and 7.5-9.5 s after (a 9.48 s vs 9.91 s pair under load 24), stdout identical; E902 hello 0.76 s
+before, 0.74 s after, stdout identical to Verilator. EH2 default hello is byte-identical to the baseline native run
+(both differ from Verilator by one `minstret`: v6-eh2's problem). C906 hello is identical to Verilator.
+
+## 5. What is not done, and why
+
+* **Generated size is still 30x Verilator's** (EL2 12.7 MB vs 0.42 MB). The bytes are in the shape of the code, not in
+  instance duplication: 53.8% is 18 744 unit functions at 360 B each (an SSA `let` per op, unused constants 8.5%,
+  zero-initialisers of multi-block units 7.2%, `blk` state machines), 15% the `dw` dispatchers, 9% the initialisers of
+  the dynamic world. Sharing Definition code between instances would save about 50% of the unit bytes on EH2 (15 844
+  of 38 828 unit bodies are distinct) and less on EL2; the rest needs expression folding (a single-use `let`
+  chain per unit) and a smaller unit ABI. A first prototype of dropping the dead constants removed only 6% of the
+  bytes. I did not do either: the targets that needed them (OpenTitan, C910, NVDLA) are blocked earlier (below).
+* **OpenTitan, C910, NVDLA still do not build.** OpenTitan: the per-Definition static plan is refused ("aliased port
+  in the static path"), `flatten` is refused ("DPI export outside the top definition": `export "DPI-C"` inside
+  `prim_util_memload`/`ibex_if_stage`, one per instance) and the design runs on the hierarchical event kernel
+  (`hier.rs`), which emits per-instance process code over `BitVec`: 39 379 instances, 288 000 process bodies,
+  493 MB. C910 and NVDLA: `flatten` refused for "instances with different time units"; relaxing it to definitions that
+  use time would give the static path, but 803 000 static units (NVDLA) at 360 B are ~290 MB of Rust: rustc needs about
+  190 bytes of memory per source byte, so these need code sharing per Definition (design-v2 section 3.3) and
+  expression folding first, not more flattening.
+* **Memory** is the next wall for the designs that now build: rustc RSS is ~190 B per source byte (parse 46 B/B,
+  front end ~140 B/B). BlackParrot needs 9.9 GB (OOM under the 10 G cap). Splitting the static partition into chained
+  crates would bound it; `#[inline]` units have to stay in the crate of the `dw` function that calls them (making
+  every unit `#[inline(never)]` costs +50% on EL2 dhry: 7.5 s -> 11.4 s), so the split unit is "a dw function plus the
+  units it calls", with `World` kept out of the group crates. Not started.
+* **BlackParrot hello stops at 210 ps** (`CCE PMA violation` assertion in `bp_cce_fsm.sv:420` during reset) where
+  Verilator continues. It is the first time BP builds natively, so there is no baseline; suspects are the units this
+  work moved to the event kernel (9 363 dynamic units) or reset-time ordering. Repro: `mk.sh`-style generation
+  with `--top-module testbench`, `+define+BP_CFG_FLOWVAR=e_bp_multicore_1_cfg` and the RTLMeter `1x1` flags.
+* C906 `memcpy` did not finish in 600 s (output so far is correct): simulation speed of the static+dynamic mix, not
+  build size.
+
+## 6. Reproducing
+
+`tools/codesize/{items,lines,dup}.py <main.rs>` print the tables of section 1. Time a design with
+`/usr/bin/time` around `CARCILATOR_CODEGEN=native-only carcilator --binary --main --Mdir <d> <rtlmeter flags>`; for the
+rustc phases copy the generated `c/n_top` into a scratch workspace (the build deletes it) and run
+`RUSTC_BOOTSTRAP=1 RUSTFLAGS=-Ztime-passes cargo build --release`. The sampling that found items 2 and 3 was `gdb -p
+<pid> -batch -ex "bt 40"` on the generator and on the rustc compile thread (it has symbols).

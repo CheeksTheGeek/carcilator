@@ -149,6 +149,26 @@ impl Design {
         self.vl_rank = rank;
     }
 
+    /// Where each `initial` block is started: slot (the process the walk over instances in index
+    /// order reaches n-th) to the process that takes the slot (the n-th in [`Design::vl_order`]).
+    /// Every other process keeps its position. Empty when the two orders disagree on the count.
+    pub fn vl_initial_slots(&self) -> std::collections::HashMap<(InstId, usize), (InstId, usize)> {
+        let initials = |iid: InstId| {
+            self.defs[self.insts[iid].def]
+                .procs
+                .iter_enumerated()
+                .filter(|(_, p)| p.kind == ProcKind::Initial)
+                .map(|(pid, _)| (iid, pid.index()))
+                .collect::<Vec<_>>()
+        };
+        let slots: Vec<_> = self.insts.indices().flat_map(initials).collect();
+        let order: Vec<_> = self.vl_order().into_iter().flat_map(initials).collect();
+        if slots.len() != order.len() {
+            return Default::default();
+        }
+        slots.into_iter().zip(order).collect()
+    }
+
     fn vl_order_fresh(&self) -> Vec<InstId> {
         let mut count: std::collections::HashMap<DefId, u64> = std::collections::HashMap::new();
         let mut rep: std::collections::HashMap<DefId, InstId> = std::collections::HashMap::new();

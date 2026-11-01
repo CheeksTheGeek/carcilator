@@ -2065,7 +2065,7 @@ impl<'d> Interp<'d> {
         // `initial` blocks of different instances run in Verilator's order (`Design::vl_order`):
         // the n-th `initial` spawned takes the place of the n-th in instance order, so every
         // other process keeps its position.
-        let initial_at = initial_slots(d);
+        let initial_at = d.vl_initial_slots();
         for pass in 0..3 {
             for (iid, inst) in d.insts.iter_enumerated() {
                 let def = &d.defs[inst.def];
@@ -2555,23 +2555,4 @@ fn loc_width(steps: &[Step]) -> Option<u32> {
         Step::Bits(_, w) => Some(*w),
         _ => None,
     }
-}
-
-/// Where each `initial` block is spawned: slot (the process the instance-order walk reaches
-/// n-th) to the process that takes the slot (the n-th in [`carc_ir::Design::vl_order`]).
-fn initial_slots(d: &Design) -> HashMap<(InstId, usize), (InstId, usize)> {
-    let initials = |iid: InstId| {
-        d.defs[d.insts[iid].def]
-            .procs
-            .iter_enumerated()
-            .filter(|(_, p)| p.kind == ProcKind::Initial)
-            .map(|(pid, _)| (iid, pid.index()))
-            .collect::<Vec<_>>()
-    };
-    let slots: Vec<_> = d.insts.indices().flat_map(initials).collect();
-    let order: Vec<_> = d.vl_order().into_iter().flat_map(initials).collect();
-    if slots.len() != order.len() {
-        return HashMap::new();
-    }
-    slots.into_iter().zip(order).collect()
 }

@@ -376,5 +376,6 @@ module t;
 endmodule
 "#,
     );
-    assert!(out.starts_with("1 0\n1 0\n0 1\n"), "{out}");
+    // Same-module instances start their `initial` blocks last-declared first (`Design::vl_order`).
+    assert!(out.starts_with("0 1\n1 0\n1 0\n"), "{out}");
 }

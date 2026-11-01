@@ -197,3 +197,4 @@ pub const vpiCondition: i32 = 71;
 pub const vpiStmt: i32 = 104;
 pub const vpiIsProtected: i32 = 74;
 pub const vpiTimeConst: i32 = 8;
+pub const vpiLocalParam: i32 = 70;

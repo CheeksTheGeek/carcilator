@@ -8,7 +8,7 @@
 
 use crate::core::*;
 use crate::ffi::*;
-use crate::names::{cb_name, method_name, obj_type_name, prop_name, val_name};
+use crate::names::{cb_name, const_type_name, method_name, obj_type_name, prop_name, val_name};
 use carcilator_rt::FileLine;
 use carcilator_rt::native::bitvec::BitVec;
 use carcilator_rt::native::vpi::{self, Dir, VarKind};
@@ -803,15 +803,7 @@ pub extern "C" fn vpi_get_str(property: i32, object: vpiHandle) -> *mut c_char {
         (vpiConstType, Kind::Const(_)) => Some("vpiDecConst".to_owned()),
         (vpiConstType, Kind::Var(v)) => {
             let c = t.map_or(vpiUndefined, |t| param_const_type(&t.vars[v.var]));
-            Some(
-                match c {
-                    vpiDecConst => "vpiDecConst",
-                    vpiRealConst => "vpiRealConst",
-                    vpiStringConst => "vpiStringConst",
-                    _ => "*undefined*",
-                }
-                .to_owned(),
-            )
+            Some(const_type_name(c).to_owned())
         }
         _ => {
             vpi_warning(format!(

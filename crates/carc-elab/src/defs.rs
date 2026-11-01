@@ -2562,7 +2562,7 @@ fn lower_conns<'d>(
 /// Is `t` (through packed array dimensions) the `bit` scalar? Only that keyword makes a VPI
 /// `vpiBitVar` (`V3EmitCSyms.cpp:327`); `logic`, `reg`, `int`, `byte` are `vpiReg`.
 fn declared_bit(t: &sv_lang::Type) -> bool {
-    let mut t = t.clone();
+    let mut t = *t;
     while t.is_packed_array() {
         match t.element_type() {
             Some(e) => t = e,

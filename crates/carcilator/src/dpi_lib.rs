@@ -769,6 +769,41 @@ mod tests {
     }
 
     #[test]
+    fn cxx_names() {
+        assert_eq!(cxx_ident("b.c"), "b__02ec");
+        assert_eq!(cxx_ident("9num"), "__039num");
+        assert_eq!(cxx_ident("clk"), "clk");
+    }
+
+    #[test]
+    fn inline_c_wrappers_keep_cxx_linkage_inside() {
+        use carc_ir::{InlineC, InlinePart, Symbol};
+        let mut d = Design::new();
+        d.inline_c.push(InlineC {
+            name: Symbol::new("carc_cpp_0"),
+            parts: vec![InlinePart::Text(
+                "[] { extern int f_cpp(); return f_cpp(); }()".into(),
+            )],
+            nargs: 0,
+            ret_bits: 32,
+        });
+        d.inline_c.push(InlineC {
+            name: Symbol::new("carc_cpp_1"),
+            parts: vec![InlinePart::Text("t_put(\"t.x\", \"5b\");".into())],
+            nargs: 0,
+            ret_bits: 32,
+        });
+        let g = inline_c_glue(&d);
+        // The test's C++ function is declared inside a C++-linkage body, not an `extern "C"` one.
+        assert!(g.contains("static int carc_cpp_0_body(void) { return [] {"));
+        assert!(g.contains("extern \"C\" int carc_cpp_0(void) { return carc_cpp_0_body(); }"));
+        // Statement text declares the callee `extern "C"` from its literal arguments.
+        assert!(g.contains("extern \"C\" void t_put(const char*, const char*);"));
+        assert!(g.contains("extern \"C\" int carc_cpp_1(void) { carc_cpp_1_body(); return 0; }"));
+        assert_eq!(split_args("\"a,b\", 3, f(1,2)").len(), 3);
+    }
+
+    #[test]
     fn arg_types() {
         assert_eq!(
             arg_c(

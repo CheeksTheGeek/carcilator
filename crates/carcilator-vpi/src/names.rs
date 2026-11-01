@@ -486,3 +486,25 @@ pub fn prop_name(v: i32) -> &'static str {
 pub fn const_type_name(v: i32) -> &'static str {
     at(CONST, v, vpiTimeConst)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_match_verilator() {
+        // `SELF_CHECK_ENUM_STR` rows of `VerilatedVpi::selfTest` (verilated_vpi.cpp:2300-2540).
+        assert_eq!(prop_name(vpiLocalParam), "vpiLocalParam");
+        assert_eq!(prop_name(vpiUndefined), "vpiUndefined");
+        assert_eq!(prop_name(vpiConstType), "vpiConstType");
+        assert_eq!(const_type_name(vpiStringConst), "vpiStringConst");
+        assert_eq!(const_type_name(-1), "*undefined*");
+        assert_eq!(obj_type_name(vpiParameter), "vpiParameter");
+        assert_eq!(obj_type_name(vpiUnionNet), "vpiUnionNet");
+        assert_eq!(method_name(vpiActual), "vpiActual");
+        assert_eq!(method_name(vpiCondition), "vpiCondition");
+        assert_eq!(cb_name(cbAtEndOfSimTime), "cbAtEndOfSimTime");
+        assert_eq!(val_name(vpiVectorVal), "vpiVectorVal");
+        assert_eq!(val_name(1000), "*undefined*");
+    }
+}

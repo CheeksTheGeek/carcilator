@@ -56,3 +56,75 @@ fn no_top_udp_only() {
 fn no_top_root_variable() {
     same("no_top_var", "logic root_var;\n");
 }
+
+fn scratch(name: &str) -> String {
+    let dir = std::env::var_os("TMPDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("carc-cn-parity");
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join(name).display().to_string()
+}
+
+#[test]
+fn file_scan_fgets_and_sscanf() {
+    let f = scratch("scan.txt");
+    let out = same(
+        "file_scan",
+        &format!(
+            r#"
+module t;
+  integer fd, n, a, b;
+  string s, line;
+  real r;
+  reg [31:0] w;
+  initial begin
+    fd = $fopen("{f}", "w");
+    $fdisplay(fd, "12 ab 3.5 hello");
+    $fdisplay(fd, "second line");
+    $fdisplay(fd, "41");
+    $fclose(fd);
+    fd = $fopen("{f}", "r");
+    n = $fscanf(fd, "%d %h %f %s", a, b, r, s);
+    $display("n=%0d a=%0d b=%0d r=%f s=%s", n, a, b, r, s);
+    n = $fgets(line, fd);
+    $display("fgets n=%0d [%s]", n, line);
+    n = $fgets(w, fd);
+    $display("fgets bits n=%0d w=%h", n, w);
+    n = $fscanf(fd, "%d", a);
+    $display("n=%0d a=%0d", n, a);
+    n = $fscanf(fd, "%d", a);
+    $display("at end n=%0d eof=%0d", n, $feof(fd));
+    n = $sscanf("7 x9", "%d x%d", a, b);
+    $display("sscanf n=%0d a=%0d b=%0d", n, a, b);
+    n = $sscanf("zz", "%d", a);
+    $display("sscanf mismatch n=%0d", n);
+    $fclose(fd);
+    $finish;
+  end
+endmodule
+"#
+        ),
+    );
+    assert!(out.contains("n=4 a=12 b=171"), "{out}");
+    assert!(out.contains("sscanf n=2 a=7 b=9"), "{out}");
+}
+
+#[test]
+fn system_returns_the_exit_status() {
+    let out = same(
+        "sys_system",
+        r#"
+module t;
+  integer r;
+  initial begin
+    $display("before");
+    r = $system("exit 3");
+    $display("status %0d", r);
+    $finish;
+  end
+endmodule
+"#,
+    );
+    assert!(out.contains("status 3"), "{out}");
+}

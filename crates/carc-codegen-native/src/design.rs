@@ -232,10 +232,9 @@ pub(crate) fn world_new(
 /// name and run. `carc-interp` likewise starts nothing for it.
 fn with_empty_root(design: &Design) -> Design {
     let mut d = design.clone();
-    let def = d.defs.push(carc_ir::Definition::new(
-        "$root",
-        carc_ir::DefKind::Module,
-    ));
+    let def = d
+        .defs
+        .push(carc_ir::Definition::new("$root", carc_ir::DefKind::Module));
     let inst = d.insts.push(carc_ir::Instance {
         name: carc_ir::Symbol::new("$root"),
         def,

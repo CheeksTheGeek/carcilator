@@ -78,6 +78,9 @@ fn def_facts<'d>(d: &'d Design, da: &DefAnalysis) -> DefFacts<'d> {
             add(i, DynReason::Dpi);
         }
         if u.incomplete {
+            if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+                eprintln!("SCHED-INCOMPLETE unit {i} (analysis: callee or access not modelled)");
+            }
             add(i, DynReason::Incomplete);
         }
         if let Some((pr, body)) = proc_body(d, da.def, u) {
@@ -103,11 +106,45 @@ fn def_facts<'d>(d: &'d Design, da: &DefAnalysis) -> DefFacts<'d> {
                         _ => None,
                     },
                 };
+                // A level-sensitive unit may wait on constant selects of a variable: its
+                // sampling expression is the select (`level_terms`).
+                fn konst(body: &carc_ir::Body, v: carc_ir::ValueId) -> bool {
+                    match &body.values[v].op {
+                        Op::Const(carc_ir::Const::Bits(b)) => b.unknown.iter().all(|u| *u == 0),
+                        Op::Bin(
+                            carc_ir::BinOp::Add | carc_ir::BinOp::Sub | carc_ir::BinOp::Mul,
+                            a,
+                            b,
+                        ) => konst(body, *a) && konst(body, *b),
+                        Op::ZExt(a) | Op::SExt(a) | Op::Trunc(a) | Op::Cast(a) => konst(body, *a),
+                        _ => false,
+                    }
+                }
+                fn plain_sel(pl: &Place, body: &carc_ir::Body) -> bool {
+                    match pl {
+                        Place::Var(_) => true,
+                        Place::Hier(h, _) => matches!(h.root, HierRoot::Up(0)),
+                        Place::Index(b, i) | Place::Slice(b, i, _, _) => {
+                            konst(body, *i) && plain_sel(b, body)
+                        }
+                        _ => false,
+                    }
+                }
+                let level = u.class == UnitClass::Level;
                 let plain = |pl: &Place| {
-                    matches!(pl, Place::Var(_))
-                        || matches!(pl, Place::Hier(h, _) if matches!(h.root, HierRoot::Up(0)))
+                    if level {
+                        plain_sel(pl, body)
+                    } else {
+                        matches!(pl, Place::Var(_))
+                            || matches!(pl, Place::Hier(h, _) if matches!(h.root, HierRoot::Up(0)))
+                    }
                 };
                 if ev.is_some_and(|ev| ev.terms.iter().any(|t| !plain(&t.place))) {
+                    if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+                        eprintln!(
+                            "SCHED-INCOMPLETE unit {i} (event term is not a variable or constant select)"
+                        );
+                    }
                     add(i, DynReason::Incomplete);
                 }
             }
@@ -121,7 +158,14 @@ fn def_facts<'d>(d: &'d Design, da: &DefAnalysis) -> DefFacts<'d> {
                 };
                 match ev {
                     Some(ev) if ev.terms.len() == u.watches.len() => events[i] = Some(ev),
-                    _ => add(i, DynReason::Incomplete),
+                    _ => {
+                        if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+                            eprintln!(
+                                "SCHED-INCOMPLETE unit {i} (event terms differ from the watched cells)"
+                            );
+                        }
+                        add(i, DynReason::Incomplete)
+                    }
                 }
             }
             let proc_comb =
@@ -360,17 +404,40 @@ impl<'a> Sched<'a> {
                 }
                 return false;
             }
+            // What the unit assigns before it reads it (`temps`) is not an input: its value in this
+            // activation comes from the unit's own stores.
             match &u.write_deps {
-                Some(v) if v.iter().all(|w| !w.reads.overlaps(&u.writes)) => {
-                    nodes.extend(v.iter().map(|w| (w.writes.clone(), w.reads.clone())))
+                Some(v)
+                    if v.iter()
+                        .all(|w| !w.reads.subtract(&u.temps).overlaps(&u.writes)) =>
+                {
+                    nodes.extend(
+                        v.iter()
+                            .map(|w| (w.writes.clone(), w.reads.subtract(&u.temps))),
+                    )
                 }
                 // a unit that reads what it also writes may read the previous activation's value
                 // (`h2 = g2; g2 = f2;`): its result depends on history, not on the inputs alone
                 _ => {
-                    if u.reads.overlaps(&u.writes) {
+                    let exposed = u.reads.subtract(&u.temps);
+                    if exposed.overlaps(&u.writes) {
+                        if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+                            let w: Vec<String> = u
+                                .writes
+                                .iter()
+                                .take(3)
+                                .map(|a| self.cell_name(a.slot))
+                                .collect();
+                            eprintln!(
+                                "SCHED-FALSELOOP size {} no: unit {} reads what it writes {w:?} (write_deps {})",
+                                members.len(),
+                                m.index(),
+                                u.write_deps.is_some()
+                            );
+                        }
                         return false;
                     }
-                    nodes.push((u.writes.clone(), u.reads.clone()))
+                    nodes.push((u.writes.clone(), exposed))
                 }
             }
         }
@@ -534,6 +601,11 @@ impl<'a> Sched<'a> {
                 self.add(i, DynReason::Program);
             }
             if u.class.is_comb_like() && !comb_topo.contains(&uid) {
+                if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+                    eprintln!(
+                        "SCHED-INCOMPLETE unit {i} (comb unit outside the topological order)"
+                    );
+                }
                 self.add(i, DynReason::Incomplete);
             }
         }

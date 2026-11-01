@@ -29,11 +29,82 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::rc::Rc;
 
+mod wide;
+pub(crate) use wide::PRELUDE_WIDE;
+
 /// Children (Definition per child position) of every Definition that has instances.
 pub(crate) type ChildMap = HashMap<DefId, Vec<DefId>>;
 
+/// Largest width of a wide native value (`[u64; K]` fields).
+pub(crate) const MAX_WIDE: u32 = 8192;
+
+thread_local! {
+    /// Wide (more than 128 bits) variables and arrays `(Definition, variable)` that the plan keeps
+    /// as native `[u64; K]` fields: the static units are their only users (`stat.rs wide_native`).
+    static WIDE_NATIVE: RefCell<std::collections::HashSet<(usize, usize)>> =
+        RefCell::new(Default::default());
+}
+
+/// Replace the set of wide native variables.
+pub(crate) fn set_wide_native(s: std::collections::HashSet<(usize, usize)>) {
+    WIDE_NATIVE.with(|c| *c.borrow_mut() = s);
+}
+
+/// Has the variable been taken out of the native fields (`exclude_native`)?
+pub(crate) fn is_excluded(def: usize, v: usize) -> bool {
+    NO_NATIVE_ARR.with(|c| c.borrow().contains(&(def, v)))
+}
+
+fn is_wide_native(def: DefId, v: VarId) -> bool {
+    WIDE_NATIVE.with(|c| c.borrow().contains(&(def.index(), v.index())))
+}
+
+/// Width of a two-state bit-vector variable, or element of an unpacked array variable, wider than
+/// 128 bits that could be a wide native field.
+pub(crate) fn wide_candidate(d: &Design, def: DefId, v: VarId) -> Option<u32> {
+    let var = &d.defs[def].vars[v];
+    if matches!(var.kind, VarKind::Param { .. }) {
+        return None;
+    }
+    let mut t = var.ty;
+    let mut len = 1usize;
+    while let Type::Unpacked { elem, range } = d.types.get(t) {
+        len = len.checked_mul(range.len() as usize)?;
+        t = *elem;
+    }
+    if len > MAX_ARR {
+        return None;
+    }
+    let i = d.types.bits_info(t)?;
+    (!i.four_state && i.width > 128 && i.width <= MAX_WIDE).then_some(i.width)
+}
+
+/// Words of a `w`-bit wide value.
+pub(crate) fn kw(w: u32) -> u32 {
+    w.div_ceil(64)
+}
+
+/// Rust type holding a `w`-bit value, wide ones included.
+pub(crate) fn tyd(w: u32) -> String {
+    if w > 128 {
+        format!("[u64; {}]", kw(w))
+    } else {
+        ty(w).to_string()
+    }
+}
+
+/// The zero of [`tyd`].
+pub(crate) fn zero(w: u32) -> String {
+    if w > 128 {
+        format!("[0u64; {}]", kw(w))
+    } else {
+        "0".to_string()
+    }
+}
+
 /// Width of a variable stored as a native field, or `None` when it is not (parameters are
-/// inlined; arrays, reals, strings, four-state and wide variables are not native).
+/// inlined; arrays, reals, strings and four-state variables are not native; wide ones are only
+/// when the plan decided so, see [`set_wide_native`]).
 pub(crate) fn nat_width(d: &Design, def: DefId, v: VarId) -> Option<u32> {
     let var = &d.defs[def].vars[v];
     if matches!(var.kind, VarKind::Param { .. }) {
@@ -43,7 +114,14 @@ pub(crate) fn nat_width(d: &Design, def: DefId, v: VarId) -> Option<u32> {
         return None;
     }
     let i = d.types.bits_info(var.ty)?;
-    (!i.four_state && (1..=128).contains(&i.width)).then_some(i.width)
+    if i.four_state {
+        return None;
+    }
+    if (1..=128).contains(&i.width) {
+        Some(i.width)
+    } else {
+        (i.width > 128 && i.width <= MAX_WIDE && is_wide_native(def, v)).then_some(i.width)
+    }
 }
 
 /// A fixed-size unpacked array of two-state packed elements of at most 128 bits, stored as a
@@ -101,8 +179,9 @@ pub(crate) fn nat_array(d: &Design, def: DefId, v: VarId) -> Option<ArrInfo> {
         any = true;
     }
     let i = d.types.bits_info(t)?;
-    (any && len <= MAX_ARR && !i.four_state && (1..=128).contains(&i.width))
-        .then_some(ArrInfo { ew: i.width, len })
+    let ok_w = (1..=128).contains(&i.width)
+        || (i.width > 128 && i.width <= MAX_WIDE && is_wide_native(def, v));
+    (any && len <= MAX_ARR && !i.four_state && ok_w).then_some(ArrInfo { ew: i.width, len })
 }
 
 /// Value of a bit-typed parameter.
@@ -131,16 +210,21 @@ fn mask_u128(v: u128, w: u32) -> u128 {
     if w >= 128 { v } else { v & ((1u128 << w) - 1) }
 }
 
-/// Rust unsigned type holding a `w`-bit value.
+/// Rust unsigned type holding a `w`-bit value (at most 128 bits; a wide value has no integer
+/// type: the marker makes a unit that reaches one by an unported path fail instead of miscompile).
 pub(crate) fn ty(w: u32) -> &'static str {
     match w {
         0..=8 => "u8",
         9..=16 => "u16",
         17..=32 => "u32",
         33..=64 => "u64",
-        _ => "u128",
+        65..=128 => "u128",
+        _ => WIDE_MISUSE,
     }
 }
+
+/// Marker text of a wide value used where only integers are handled.
+const WIDE_MISUSE: &str = "WIDE_MISUSE_TY";
 
 /// Bits of the Rust type for `w`.
 pub(crate) fn tbits(w: u32) -> u32 {
@@ -149,19 +233,26 @@ pub(crate) fn tbits(w: u32) -> u32 {
         9..=16 => 16,
         17..=32 => 32,
         33..=64 => 64,
-        _ => 128,
+        65..=128 => 128,
+        _ => kw(w) * 64,
     }
 }
 
 /// Literal of `v` in the type for `w`.
 pub(crate) fn lit(v: u128, w: u32) -> String {
-    format!("{v:#x}{}", ty(w))
+    if w > 128 {
+        format!("w_from::<{}>({v:#x}u128)", kw(w))
+    } else {
+        format!("{v:#x}{}", ty(w))
+    }
 }
 
 /// Mask `e` (an expression of the type for `w`) to `w` bits when `w` is not the type's width.
 fn masked(e: &str, w: u32) -> String {
     if w == tbits(w) {
         e.to_string()
+    } else if w > 128 {
+        format!("w_mask::<{}>({e}, {w})", kw(w))
     } else {
         format!("(({e}) & {})", lit(mask_u128(!0, w), w))
     }
@@ -169,6 +260,15 @@ fn masked(e: &str, w: u32) -> String {
 
 /// Fit an expression of width `from` to width `to` (zero extension or truncation).
 fn conv(e: &str, from: u32, to: u32) -> String {
+    if from > 128 || to > 128 {
+        let (kf, kt) = (kw(from), kw(to));
+        return match (from > 128, to > 128) {
+            (true, true) if kf == kt && from <= to => e.to_string(),
+            (true, true) => format!("w_resize::<{kf}, {kt}>({e}, {to})"),
+            (true, false) => masked(&format!("(w_lo(&{e}) as {})", ty(to)), to),
+            _ => format!("w_from::<{kt}>(({e}) as u128)"),
+        };
+    }
     let (tf, tt) = (tbits(from), tbits(to));
     let c = if tf == tt {
         e.to_string()
@@ -856,9 +956,12 @@ impl<'a> Fast<'a> {
                 self.multi || l.w != l.root_w,
             ));
         }
+        // A dynamic process queues its non-blocking write for the NBA region: the closure stores
+        // into the field itself (no shadow) and tells the waiters, as the general emitter does.
+        let proc_nba = nba && self.proc.is_some();
         let x = match &l.root {
             Root::Field(pre, v, _) if is_direct => dname(pre, *v),
-            r => self.root_expr(r, nba),
+            r => self.root_expr(r, nba && !proc_nba),
         };
         let rw = l.root_w;
         let nv = conv(val, vw, l.w);
@@ -866,8 +969,8 @@ impl<'a> Fast<'a> {
         if let Some(cfg) = &self.proc
             && let Root::Field(pre, v, _) = &l.root
         {
-            if nba || *pre != self.st {
-                return unsup("non-blocking or child-instance write by a dynamic process");
+            if *pre != self.st {
+                return unsup("child-instance write by a dynamic process");
             }
             let _ = writeln!(
                 after,
@@ -880,6 +983,11 @@ impl<'a> Fast<'a> {
         let sunk =
             matches!(&l.root, Root::Field(pre, v, _) if self.sunk.contains(&(pre.clone(), *v)));
         let stmt = bits_stmt(&x, &l.off, l.w, rw, &nv, sunk);
+        if proc_nba {
+            return Ok(format!(
+                "k.nba(Box::new(move |w: &mut World, k: &mut Kernel<World>| {{ {stmt}{after} }}));\n"
+            ));
+        }
         Ok(format!("{stmt}{after}"))
     }
 
@@ -937,12 +1045,13 @@ impl<'a> Fast<'a> {
     }
 
     fn set(&mut self, v: ValueId, e: &str) {
-        let t = ty(self
+        let wd = self
             .wild
             .get(&v)
             .map(|x| x.2)
-            .or_else(|| self.vw(v).ok().map(|x| x.0))
-            .unwrap_or(64));
+            .or_else(|| self.vwd(v).ok().map(|x| x.0))
+            .unwrap_or(64);
+        let t = tyd(wd);
         if self.multi {
             let _ = writeln!(self.out, "{} = {e};", Self::vn(v));
         } else {
@@ -951,6 +1060,9 @@ impl<'a> Fast<'a> {
     }
 
     fn emit_op(&mut self, vid: ValueId, vd: &ValueDef) -> Res<()> {
+        if self.wide_op(vd) {
+            return self.emit_wide(vid, vd);
+        }
         match &vd.op {
             Op::Const(Const::Bits(b)) if is_wide_const(self.d, vd) => {
                 // A string literal as a wide vector: its characters, first character highest.
@@ -2139,7 +2251,12 @@ impl<'a> Fast<'a> {
             if self.sunk.contains(&(pre.clone(), *v)) {
                 continue;
             }
-            let _ = writeln!(text, "let mut {}: {} = {pre}.v{v};", dname(pre, *v), ty(*w));
+            let _ = writeln!(
+                text,
+                "let mut {}: {} = {pre}.v{v};",
+                dname(pre, *v),
+                tyd(*w)
+            );
         }
         if self.multi {
             for (id, vd) in body.values.iter_enumerated() {
@@ -2147,7 +2264,13 @@ impl<'a> Fast<'a> {
                     continue;
                 }
                 // System tasks have no value; string constants are used by name.
-                if is_wide_const(self.d, vd)
+                let numeric_wide = is_wide_const(self.d, vd)
+                    && self
+                        .d
+                        .types
+                        .bits_info(vd.ty)
+                        .is_some_and(|i| !i.four_state && i.width <= MAX_WIDE);
+                if (is_wide_const(self.d, vd) && !numeric_wide)
                     || (self.d.types.bits_info(vd.ty).is_none()
                         && (matches!(vd.op, Op::SysCall(..) | Op::Call { .. })
                             || matches!(vd.op, Op::Const(Const::Str(_)))))
@@ -2157,9 +2280,12 @@ impl<'a> Fast<'a> {
                 // Four-state typed values are declared by width; using one is judged at the use.
                 let (w, _) = match self.d.types.bits_info(vd.ty) {
                     Some(i) if i.four_state && (1..=128).contains(&i.width) => (i.width, i.signed),
+                    Some(i) if !i.four_state && (129..=MAX_WIDE).contains(&i.width) => {
+                        (i.width, i.signed)
+                    }
                     _ => w_of(self.d, vd.ty)?,
                 };
-                let _ = writeln!(text, "let mut v{}: {} = 0;", id.index(), ty(w));
+                let _ = writeln!(text, "let mut v{}: {} = {};", id.index(), tyd(w), zero(w));
             }
             let _ = writeln!(
                 text,
@@ -2190,6 +2316,9 @@ impl<'a> Fast<'a> {
             self.emit_term(blk, mode)?;
         }
         text.push_str(&self.out);
+        if text.contains(WIDE_MISUSE) {
+            return unsup("wide value reached an integer-only path");
+        }
         text.push_str("}\n\n");
         // Small units are inlined into their callers (the per-call overhead dominates them);
         // large ones stay separate functions so no single function grows past a few thousand ops.
@@ -2341,8 +2470,47 @@ impl<'a> Fast<'a> {
     }
 
     /// Expression reading a trigger place (width of the place's selection) and that width.
+    /// Record the two-state constants of the body (for the index operands of a place that is
+    /// resolved without emitting the body).
+    pub fn seed_consts(&mut self) {
+        for (id, vd) in self.body.values.iter_enumerated() {
+            let Some(i) = self.d.types.bits_info(vd.ty) else {
+                continue;
+            };
+            if i.four_state || !(1..=128).contains(&i.width) {
+                continue;
+            }
+            let c = match &vd.op {
+                Op::Const(Const::Bits(b)) if b.unknown.iter().all(|u| *u == 0) => {
+                    Some(const_u128(&b.value))
+                }
+                Op::Bin(op, a, b) => match (self.consts.get(a), self.consts.get(b)) {
+                    (Some((x, _)), Some((y, _))) => match op {
+                        carc_ir::BinOp::Add => Some(x.wrapping_add(*y)),
+                        carc_ir::BinOp::Sub => Some(x.wrapping_sub(*y)),
+                        carc_ir::BinOp::Mul => Some(x.wrapping_mul(*y)),
+                        _ => None,
+                    },
+                    _ => None,
+                },
+                Op::ZExt(a) | Op::Trunc(a) | Op::Cast(a) => self.consts.get(a).map(|c| c.0),
+                Op::SExt(a) => self.consts.get(a).map(|(c, w)| {
+                    let s = 128 - w;
+                    (((*c << s) as i128) >> s) as u128
+                }),
+                _ => None,
+            };
+            if let Some(c) = c {
+                self.consts.insert(id, (mask_u128(c, i.width), i.width));
+            }
+        }
+    }
+
     pub fn trigger_read(&mut self, p: &Place) -> Res<(String, u32)> {
         let l = self.resolve(p)?;
+        if l.root_w > 128 {
+            return unsup("trigger on a wide value");
+        }
         let base = match &l.root {
             Root::Const(_) => return unsup("trigger on a parameter"),
             Root::Arr(..) => return unsup("trigger on an unpacked array"),

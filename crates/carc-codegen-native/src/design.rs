@@ -574,13 +574,18 @@ pub(crate) fn push_static(
                 deps: deps.into_iter().collect(),
             });
         }
-        pre_rs = Some(format!("{HEADER}{}", crate::fast::PRELUDE_PURE));
+        pre_rs = Some(format!(
+            "{HEADER}{}{}",
+            crate::fast::PRELUDE_PURE,
+            crate::fast::PRELUDE_WIDE
+        ));
         let _ = writeln!(s, "use {}_pre::*;", lay.prefix);
         for g in 0..groups.len() {
             let _ = writeln!(s, "use {}_g{g}::*;", lay.prefix);
         }
     } else {
         s.push_str(crate::fast::PRELUDE_PURE);
+        s.push_str(crate::fast::PRELUDE_WIDE);
         for c in p.def_code.values() {
             s.push_str(c);
         }

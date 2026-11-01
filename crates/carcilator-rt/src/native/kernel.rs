@@ -381,7 +381,10 @@ pub struct Kernel<W> {
     /// Per waiter slot, how many `cell_waiters` entries name it (live or stale), so that
     /// `subscribe` only searches a cell's list for a duplicate when a stale entry can exist.
     in_lists: Vec<u32>,
-    cell_waiters: Vec<Vec<u32>>,
+    /// Per cell, the waiters sorted by notification order: `(key, waiter slot)`, see
+    /// [`Kernel::wkey`]. The key of a slot's current thread is fixed, so the list is kept sorted
+    /// on insertion instead of sorting a copy on every notification.
+    cell_waiters: Vec<Vec<(u64, u32)>>,
     heap: u32,
     /// The thread being run (`process::self()`).
     pub(crate) cur: u32,
@@ -416,6 +419,8 @@ pub struct Kernel<W> {
     /// `CARC_RT_STATS`: counters over the whole run (thread activations, notifications, waiters
     /// examined, waiters sorted, static evaluations).
     stats: [u64; 5],
+    /// Counters the generated code bumps (`CARC_PROF_GEN=1`): comb steps run, clocked unit calls.
+    pub counts: [u64; 4],
     /// Zero-delay loop guard (0 = 50 million).
     pub max_activations: u64,
     /// Threads of `final` blocks.
@@ -460,20 +465,26 @@ mod prof {
     pub static ON: AtomicU8 = AtomicU8::new(0);
     pub static PHASE: AtomicU8 = AtomicU8::new(0);
     pub static CUR: AtomicU32 = AtomicU32::new(0);
-    pub const PHASES: [&str; 6] = [
+    pub const PHASES: [&str; 12] = [
         "kernel",
         "thread-body",
         "notify",
         "nba-write",
         "static-eval",
+        "se-inputs",
+        "se-notify",
+        "se-sample",
+        "se-copyin+run",
+        "se-commit",
+        "se-post",
         "other",
     ];
-    pub static PH: [AtomicU32; 6] = [const { AtomicU32::new(0) }; 6];
+    pub static PH: [AtomicU32; 12] = [const { AtomicU32::new(0) }; 12];
     pub static TH: [AtomicU32; 1 << 16] = [const { AtomicU32::new(0) }; 1 << 16];
 
     extern "C" fn handler(_: libc::c_int) {
         let p = PHASE.load(Relaxed) as usize;
-        PH[p.min(5)].fetch_add(1, Relaxed);
+        PH[p.min(11)].fetch_add(1, Relaxed);
         if p == 1 {
             TH[CUR.load(Relaxed) as usize & 0xffff].fetch_add(1, Relaxed);
         }
@@ -538,6 +549,12 @@ impl<W> Drop for Kernel<W> {
                 s[3],
                 s[4]
             );
+            if self.counts.iter().any(|c| *c != 0) {
+                eprintln!(
+                    "CARC_RT_STATS counts comb_steps_run={} run_dirty_passes={} evals_with_fire={}",
+                    self.counts[0], self.counts[1], self.counts[3]
+                );
+            }
         }
     }
 }
@@ -577,6 +594,7 @@ impl<W> Kernel<W> {
             cur: 0,
             activations: 0,
             stats: [0; 5],
+            counts: [0; 4],
             max_activations: 50_000_000,
             finals: Vec::new(),
             time0: Vec::new(),
@@ -848,18 +866,23 @@ impl<W> Kernel<W> {
         }
         // a recycled slot may still be listed (stale) where it was not swept since
         let listed_before = self.in_lists[wid as usize] != 0;
+        let key = Self::wkey(&self.th, tid);
+        let mut done: smallvec::SmallVec<[u32; 4]> = smallvec::SmallVec::new();
         for t in &terms {
-            let l = &mut self.cell_waiters[t.cell as usize];
-            let dup = if listed_before {
-                l.contains(&wid)
-            } else {
-                // only an earlier term of this call can have pushed it, and it is then last
-                l.last() == Some(&wid)
-            };
-            if !dup {
-                l.push(wid);
-                self.in_lists[wid as usize] += 1;
+            if done.contains(&t.cell) {
+                continue;
             }
+            done.push(t.cell);
+            let l = &mut self.cell_waiters[t.cell as usize];
+            if listed_before {
+                // a stale entry of the recycled slot (another thread's key) moves to its new place
+                let before = l.len();
+                l.retain(|e| e.1 != wid);
+                self.in_lists[wid as usize] -= (before - l.len()) as u32;
+            }
+            let pos = l.partition_point(|e| e.0 < key);
+            l.insert(pos, (key, wid));
+            self.in_lists[wid as usize] += 1;
         }
         let wt = Waiter {
             thread: tid,
@@ -946,34 +969,26 @@ impl<W> Kernel<W> {
     fn notify_now_inner(&mut self, cell: u32, now: Now<'_>) {
         self.stats[1] += 1;
         self.stats[2] += self.cell_waiters[cell as usize].len() as u64;
-        if self.cell_waiters[cell as usize].len() == 1 {
-            let w = self.cell_waiters[cell as usize][0];
-            self.check_waiter(w, cell, now);
-            self.sweep(cell);
-            return;
+        let n = self.cell_waiters[cell as usize].len();
+        if n > 1 {
+            self.stats[3] += n as u64;
         }
-        let mut ids = self.cell_waiters[cell as usize].clone();
-        self.stats[3] += ids.len() as u64;
         // Resumed coroutines first, in creation order, then the statically triggered
-        // `always @(...)` blocks, last-defined first.
-        let th = &self.th;
-        let ws = &self.waiters;
-        ids.sort_by_key(|w| match &ws[*w as usize] {
-            Some(wt) => Self::wkey_of(th, wt.thread),
-            None => (2, *w as usize),
-        });
-        for w in ids {
+        // `always @(...)` blocks, last-defined first (the order the list is kept in). Checking
+        // a waiter only wakes threads, so the list is not modified while it is walked.
+        for i in 0..n {
+            let w = self.cell_waiters[cell as usize][i].1;
             self.check_waiter(w, cell, now);
         }
         self.sweep(cell);
     }
 
-    /// Notification order of the waiter of thread `tid`.
-    fn wkey_of(th: &[Thread<W>], tid: u32) -> (u8, usize) {
+    /// Notification order key of the waiter of thread `tid`.
+    fn wkey(th: &[Thread<W>], tid: u32) -> u64 {
         if th[tid as usize].static_always {
-            (1u8, usize::MAX - tid as usize)
+            (1u64 << 32) | u64::from(u32::MAX - tid)
         } else {
-            (0u8, tid as usize)
+            u64::from(tid)
         }
     }
 
@@ -981,10 +996,10 @@ impl<W> Kernel<W> {
     fn sweep(&mut self, cell: u32) {
         let ws = &self.waiters;
         let il = &mut self.in_lists;
-        self.cell_waiters[cell as usize].retain(|w| {
-            let live = ws[*w as usize].is_some();
+        self.cell_waiters[cell as usize].retain(|e| {
+            let live = ws[e.1 as usize].is_some();
             if !live {
-                il[*w as usize] -= 1;
+                il[e.1 as usize] -= 1;
             }
             live
         });
@@ -1210,6 +1225,12 @@ impl<W> Kernel<W> {
         prof::set(0);
     }
 
+    /// Tell the SIGPROF sampler (`CARC_RT_PROF=1`) which part of the generated code runs.
+    #[inline(always)]
+    pub fn prof(&self, p: u8) {
+        prof::set(p);
+    }
+
     /// A store to an input of the static part: the static evaluation is due, and combinational
     /// logic downstream of the input must settle before the next thread runs.
     #[inline(always)]
@@ -1254,7 +1275,9 @@ impl<W> Kernel<W> {
                         && let Some(f) = self.static_comb
                     {
                         self.comb_dirty = false;
+                        prof::set(4);
                         f(w, self);
+                        prof::set(0);
                     }
                     self.run_thread(w, t);
                 }
@@ -1317,7 +1340,9 @@ impl<W> Kernel<W> {
                             self.stats[4], self.ctx.time, self.activations
                         );
                     }
+                    prof::set(4);
                     f(w, self);
+                    prof::set(0);
                 }
                 // the NBA region holds the static commit and the event-driven writes together:
                 // threads woken by the commit run after both

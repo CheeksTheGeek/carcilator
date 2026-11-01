@@ -124,7 +124,8 @@ pub fn simulate<M: VerilatedModel, H: MainHooks<M>>(top: &mut M, hooks: &mut H) 
         hooks.before_eval(top);
         top.eval();
         hooks.after_eval(top);
-        if M::TIMING && !top.events_pending() {
+        // Verilator's `eventsPending()` is false once `$finish` ran: the time stays.
+        if M::TIMING && (!top.events_pending() || ctx.got_finish()) {
             break;
         }
         let mut next = if M::TIMING {
@@ -198,7 +199,7 @@ pub fn run_bounded<M: VerilatedModel>(
                 ctx.set_time(new_time);
             }
             None => {
-                if !top.events_pending() {
+                if !top.events_pending() || ctx.got_finish() {
                     break;
                 }
                 ctx.set_time(top.next_time_slot());

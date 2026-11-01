@@ -419,7 +419,8 @@ fn run_traced<M: VerilatedModel + PortAccess, B: Backend>(
                 }
                 ctx.set_time(new_time);
             } else {
-                if !top.events_pending() {
+                // Verilator's `eventsPending()` is false once `$finish` ran: the time stays.
+                if !top.events_pending() || ctx.got_finish() {
                     break;
                 }
                 ctx.set_time(top.next_time_slot());

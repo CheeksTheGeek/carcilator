@@ -117,6 +117,8 @@ pub(crate) struct CovGen {
     /// start of the span (a procedure's `initial`, `always`).
     pos_override: Option<(u32, u32)>,
     pos: Option<crate::covergroup::Pos>,
+    /// File of the definition (the first location resolved), for declarations with no span.
+    file_hint: String,
 }
 
 fn key_of(kind: SiteKind, sp: SourceSpan, idx: u32) -> SiteKey {
@@ -140,6 +142,7 @@ impl CovGen {
             elsif: BTreeSet::new(),
             pos_override: None,
             pos: None,
+            file_hint: String::new(),
         }
     }
 
@@ -245,6 +248,9 @@ impl CovGen {
             None => (String::new(), 0, 0),
         };
         let (line, col) = self.pos_override.unwrap_or((line, col));
+        if self.file_hint.is_empty() {
+            self.file_hint = file.clone();
+        }
         let id = self.def | self.next;
         self.next += 1;
         self.recs.push(Rec {
@@ -281,10 +287,15 @@ impl CovGen {
         body: Statement<'_>,
         site_kind: SiteKind,
     ) {
+        let at = body.source_range();
+        if self.file_hint.is_empty()
+            && let Some(l) = d.session().resolve_location(at.start)
+        {
+            self.file_hint = carc_front::compile::display_name(&l.file);
+        }
         if !self.o.line && !self.o.branch {
             return;
         }
-        let at = body.source_range();
         let saved = self.st;
         self.create_handle(at.start.buffer);
         self.stmt(d, body);
@@ -304,6 +315,11 @@ impl CovGen {
             return;
         }
         let saved = self.st;
+        if self.file_hint.is_empty()
+            && let Some(l) = d.session().resolve_location(rhs.source_range().start)
+        {
+            self.file_hint = carc_front::compile::display_name(&l.file);
+        }
         self.create_handle(rhs.source_range().start.buffer);
         self.expr(d, rhs, true);
         self.st = saved;
@@ -636,6 +652,9 @@ pub(crate) fn finish(
     me: usize,
     tree: &crate::defs::InstTree,
 ) {
+    if cx.cov.as_ref().is_some_and(|g| g.o.toggle) {
+        toggles(cx, types, def);
+    }
     let Some(g) = cx.cov.as_ref().filter(|g| g.has_points()) else {
         return;
     };
@@ -680,4 +699,216 @@ pub(crate) fn finish(
         attrs: carc_ir::VarAttrs::default(),
         loc: carc_ir::SrcLoc::NONE,
     });
+}
+
+/// A toggle leaf: a packed vector of a variable (`V3Coverage::toggleVarRecurse`).
+struct Leaf {
+    comment: String,
+    /// Bit offset in the variable.
+    off: u32,
+    width: u32,
+    /// `(right, left, ranged)` of the vector's declared range.
+    range: (i32, i32, bool),
+}
+
+fn leaves(t: &sv_lang::Type<'_>, off: u32, comment: &str, out: &mut Vec<Leaf>) {
+    let t = t.canonical();
+    if t.is_enum()
+        && let Some(b) = t.enum_base()
+    {
+        leaves(&b, off, comment, out);
+        return;
+    }
+    if t.is_packed_union() {
+        if let Some(f) = t.fields().next()
+            && let Some(ft) = f.declared_type().or_else(|| f.value_type())
+        {
+            leaves(&ft, off, &format!("{comment}.{}", f.name()), out);
+        }
+        return;
+    }
+    if t.is_packed_array()
+        && let Some(e) = t.element_type()
+    {
+        let ec = e.canonical();
+        let composite = ec.is_packed_array() || ec.is_enum() || ec.is_packed_union() || is_struct(&ec);
+        let r = t.packed_array_range();
+        if composite {
+            let w = ec.bit_width() as u32;
+            let (lo, hi) = (r.left.min(r.right), r.left.max(r.right));
+            for idx in lo..=hi {
+                let pos = if r.left >= r.right { idx - r.right } else { r.right - idx };
+                leaves(&e, off + pos as u32 * w, &format!("{comment}[{idx}]"), out);
+            }
+            return;
+        }
+        out.push(Leaf {
+            comment: comment.to_string(),
+            off,
+            width: t.bit_width() as u32,
+            range: (r.right, r.left, true),
+        });
+        return;
+    }
+    if is_struct(&t) {
+        for f in t.fields() {
+            let Some(ft) = f.declared_type().or_else(|| f.value_type()) else {
+                continue;
+            };
+            leaves(
+                &ft,
+                off + f.field_bit_offset() as u32,
+                &format!("{comment}.{}", f.name()),
+                out,
+            );
+        }
+        return;
+    }
+    out.push(Leaf {
+        comment: comment.to_string(),
+        off,
+        width: t.bit_width().max(1) as u32,
+        range: (0, 0, false),
+    });
+}
+
+fn is_struct(t: &sv_lang::Type<'_>) -> bool {
+    t.is_integral() && !t.is_packed_array() && !t.is_enum() && !t.is_scalar() && !t.is_predefined_integer()
+        && t.fields().next().is_some()
+}
+
+/// Is the type one `V3Coverage::varIgnoreToggle` accepts (`isBitLogic`): packed `bit`/`logic`
+/// data, not the integer atoms (`int`, `integer`, `byte`, ...), reals or strings?
+fn bit_logic(t: &sv_lang::Type<'_>) -> bool {
+    let t = t.canonical();
+    if t.is_floating() || t.is_string() || !t.is_integral() {
+        return false;
+    }
+    if t.is_enum() {
+        return t.enum_base().is_some_and(|b| bit_logic(&b));
+    }
+    !t.is_predefined_integer()
+}
+
+/// One comb process and a shadow variable per variable with toggle points: the process compares
+/// the variable with the shadow, counts the changed bits and updates the shadow.
+fn toggles(
+    cx: &mut crate::expr::Cx<'_, '_>,
+    types: &mut carc_ir::TypeTable,
+    def: &mut carc_ir::Definition,
+) {
+    use carc_ir::{BodyBuilder, Place, ProcKind, Process, Sensitivity, WriteKind};
+    let info = cx.info();
+    let (max_w, under) = {
+        let g = cx.cov.as_ref().expect("coverage generator");
+        (g.o.max_width, g.o.underscore)
+    };
+    for vi in 0..info.var_syms.len() {
+        let Some(sym) = info.var_syms[vi] else { continue };
+        let vid = carc_ir::id::<carc_ir::VarId>(vi);
+        let Some(t) = sym.declared_type().or_else(|| sym.value_type()) else {
+            continue;
+        };
+        let is_io = info.ports.contains(&vid);
+        let name = def.vars[vid].name.as_str().to_string();
+        let c = t.canonical();
+        let ok = is_io || (!sym.variable_flags().contains(sv_lang::VariableFlags::CONST) && bit_logic(&t));
+        if !ok
+            || sym.variable_flags().contains(sv_lang::VariableFlags::CONST)
+            || c.is_floating()
+            || c.is_string()
+            || !c.is_integral()
+            || c.is_unpacked_array()
+            || (!under && (name.starts_with('_') || name.contains("._")))
+            || c.bit_width() as u32 > max_w
+        {
+            continue;
+        }
+        let mut ls = Vec::new();
+        leaves(&t, 0, &name, &mut ls);
+        if ls.is_empty() {
+            continue;
+        }
+        let (line, col) = {
+            let g = cx.cov.as_mut().expect("coverage generator");
+            g.pos_of(cx.design, sym)
+        };
+        let file = cx.cov.as_ref().map(|g| g.file_hint.clone()).unwrap_or_default();
+        let ty = info.var_ty[vi];
+        let old = carc_ir::id::<carc_ir::VarId>(def.vars.len());
+        def.vars.push(carc_ir::Var {
+            name: carc_ir::Symbol::new(&format!("__Vtogcov__{name}")),
+            ty,
+            kind: carc_ir::VarKind::Variable {
+                lifetime: carc_ir::Lifetime::Static,
+            },
+            init: None,
+            attrs: carc_ir::VarAttrs::default(),
+            loc: carc_ir::SrcLoc::NONE,
+        });
+        let mut calls: Vec<(u64, u32, u32)> = Vec::new();
+        {
+            let g = cx.cov.as_mut().expect("coverage generator");
+            for l in &ls {
+                let id = g.def | g.next;
+                g.next += 2 * u64::from(l.width);
+                g.recs.push(Rec {
+                    id,
+                    page: format!("v_toggle/{}", g.module),
+                    file: file.clone(),
+                    line,
+                    col,
+                    comment: l.comment.clone(),
+                    linescov: String::new(),
+                    toggle: Some((i64::from(l.range.0), i64::from(l.range.1), l.range.2)),
+                });
+                calls.push((id, l.off, l.width));
+            }
+        }
+        let b = BodyBuilder::new(types);
+        let mut lw = crate::expr::Lower::new(cx, b);
+        let new = lw.b.read(Place::Var(vid), ty);
+        let prev = lw.b.read(Place::Var(old), ty);
+        let u128t = lw.b.types().bits(128, false, false);
+        let void = lw.b.types().void();
+        for (id, off, width) in calls {
+            let mut done = 0;
+            while done < width {
+                let w = (width - done).min(128);
+                let lsb = lw.b.uint(32, u64::from(off + done));
+                let n = lw.b.extract(new, lsb, w);
+                let o = lw.b.extract(prev, lsb, w);
+                let n = lw.fit(n, u128t);
+                let o = lw.fit(o, u128t);
+                let k = |lw: &mut crate::expr::Lower<'_, '_, '_, '_>, v: u128| {
+                    let mut c = ConstBits::zero(128);
+                    c.value[0] = v as u64;
+                    c.value[1] = (v >> 64) as u64;
+                    lw.b.konst(u128t, Const::Bits(c))
+                };
+                let idv = k(&mut lw, u128::from(id + 2 * u64::from(done)));
+                let bits = k(&mut lw, u128::from(w));
+                lw.b.emit(
+                    void,
+                    Op::SysCall(
+                        SysFn::Cov {
+                            op: carcilator_rt::covpts::op::PT_TOG,
+                            text: String::new(),
+                        },
+                        vec![Arg::Val(idv), Arg::Val(n), Arg::Val(o), Arg::Val(bits)],
+                    ),
+                );
+                done += w;
+            }
+        }
+        lw.b.write(Place::Var(old), new, WriteKind::Blocking);
+        lw.b.ret(None);
+        let body = def.bodies.push(lw.b.finish());
+        def.procs.push(Process {
+            kind: ProcKind::AlwaysComb,
+            sens: Sensitivity::Implicit,
+            body,
+            loc: carc_ir::SrcLoc::NONE,
+        });
+    }
 }

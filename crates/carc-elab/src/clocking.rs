@@ -112,6 +112,11 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         true
     }
 
+    /// The `global clocking` block of this definition.
+    pub(crate) fn global_clocking(&self) -> Option<usize> {
+        self.cx.info().clocking.iter().position(|c| c.global)
+    }
+
     /// The default clocking block of this definition.
     pub(crate) fn default_clocking(&self) -> Option<usize> {
         self.cx.info().clocking.iter().position(|c| c.default)

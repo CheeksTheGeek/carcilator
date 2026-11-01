@@ -52,6 +52,8 @@ pub(crate) struct ClockInfo<'d> {
     pub event: VarId,
     pub items: Vec<ClockItemInfo<'d>>,
     pub default: bool,
+    /// `global clocking` (`$global_clock`, the `*_gclk` functions).
+    pub global: bool,
 }
 
 /// One clockvar of a clocking block.
@@ -994,11 +996,13 @@ impl<'d> P1<'d> {
         }
         let n = items.len();
         let default = self.is_default_clocking(cb);
+        let global = self.clocking_starts_with(cb, "global");
         self.infos[di].clocking.push(ClockInfo {
             sym: cb,
             event,
             items,
             default,
+            global,
         });
         self.infos[di].items.push(Item::ClockEvent(ci));
         for k in 0..n {
@@ -1014,9 +1018,14 @@ impl<'d> P1<'d> {
 
     /// Whether the clocking block was declared `default clocking`.
     fn is_default_clocking(&self, cb: SSym<'d>) -> bool {
+        self.clocking_starts_with(cb, "default")
+    }
+
+    /// Whether the declaration of clocking block `cb` starts with keyword `kw`.
+    fn clocking_starts_with(&self, cb: SSym<'d>, kw: &str) -> bool {
         for t in &self.trees {
             let Some(n) = cb.syntax(t) else { continue };
-            return n.first_token().is_some_and(|f| f.text() == "default");
+            return n.first_token().is_some_and(|f| f.text() == kw);
         }
         false
     }

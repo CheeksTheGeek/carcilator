@@ -662,7 +662,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 }
                 self.sys_emit(void, SysFn::Ignored(name.clone()), vec![])
             }
-            "$sampled" | "$past" | "$rose" | "$fell" | "$stable" | "$changed" => {
+            "$sampled" | "$past" | "$rose" | "$fell" | "$stable" | "$changed" | "$past_gclk"
+            | "$rose_gclk" | "$fell_gclk" | "$stable_gclk" | "$changed_gclk" | "$future_gclk"
+            | "$rising_gclk" | "$falling_gclk" | "$steady_gclk" | "$changing_gclk" => {
                 self.sampled_call(&name, e, ty)
             }
             // The disable condition of the enclosing `default disable iff`; slang already wraps

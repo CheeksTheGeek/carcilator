@@ -67,14 +67,52 @@ impl<'d> Cx<'_, 'd> {
 
 impl<'d> Lower<'_, '_, 'd, '_> {
     pub(crate) fn sampled_expr(&mut self, x: Expression<'d>) -> ValueId {
+        // An expression with a future value function is read one global tick late.
+        let defuture =
+            self.cx.samp.enabled && self.defuture.is_none() && Self::has_future(x);
+        if defuture {
+            self.defuture = self.global_event(x.source_range());
+        }
         let old = std::mem::replace(&mut self.sampled, true);
         let v = self.expr(x);
         self.sampled = old;
+        if defuture {
+            self.defuture = None;
+        }
         v
     }
 
-    /// The value `x` had `ticks` clock ticks ago.
-    fn past_value(&mut self, x: Expression<'d>, ticks: u32) -> Option<ValueId> {
+    /// A variable read outside a future function in a de-futured expression: its value one
+    /// global clock tick ago.
+    pub(crate) fn defuture_ref(&mut self, e: Expression<'d>, ty: TypeId) -> Option<ValueId> {
+        let clk = self.defuture.clone()?;
+        if self.in_future {
+            return None;
+        }
+        let v = self.past_value(e, 1, Some(clk))?;
+        Some(self.fit(v, ty))
+    }
+
+    /// The event of the `global clocking` declaration (`$global_clock`).
+    fn global_event(&mut self, sp: sv_lang::SourceSpan) -> Option<EventExpr> {
+        // The event reads the clock itself, not its sampled shadow.
+        let old = std::mem::replace(&mut self.sampled, false);
+        let ev = self.global_clocking().and_then(|ci| self.clocking_event(ci));
+        self.sampled = old;
+        if ev.is_none() {
+            self.unsup(sp, "$global_clock without a global clocking declaration");
+        }
+        ev
+    }
+
+    /// The value `x` had `ticks` clock ticks ago (`clk`: counted on this clock, else the inferred
+    /// one).
+    fn past_value(
+        &mut self,
+        x: Expression<'d>,
+        ticks: u32,
+        clk: Option<EventExpr>,
+    ) -> Option<ValueId> {
         let sp = x.source_range();
         if !self.cx.samp.enabled {
             self.unsup(sp, "sampled-value function outside a module");
@@ -82,7 +120,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         }
         // IEEE 1800-2023 16.16: the clock of a sampled-value function outside an assertion is
         // the inferred clock of the procedure, or else the default clocking.
-        let inferred = match self.clock.clone() {
+        let inferred = match clk.or_else(|| self.clock.clone()) {
             Some(c) => Some(c),
             None => self
                 .default_clocking()
@@ -137,18 +175,44 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             let v = self.sampled_expr(x);
             return self.fit(v, ty);
         }
-        if args
-            .iter()
-            .skip(2)
-            .any(|a| a.kind() != sv_lang_kinds::ExpressionKind::EmptyArgument)
-        {
+        if let Some(kind) = Self::future_kind(name) {
+            return self.future_call(kind, x, ty, sp);
+        }
+        // `$f_gclk(x)` is `$f(x, $global_clock)` (IEEE 1800-2023 16.9.3).
+        let (base, mut clk) = match name.strip_suffix("_gclk") {
+            Some(b) => (b, self.global_event(sp)),
+            None => (name, None),
+        };
+        if name.ends_with("_gclk") && clk.is_none() {
+            return self.poison(ty);
+        }
+        // The clocking event is the second argument of `$rose`-like functions and the fourth of
+        // `$past`; a `$global_clock` there selects the global clock.
+        let clk_pos = if base == "$past" { 3 } else { 1 };
+        let is_gc = |a: &Expression<'d>| {
+            a.kind() == sv_lang_kinds::ExpressionKind::Call
+                && a.call_subroutine_name().as_deref() == Some("$global_clock")
+        };
+        if let Some(a) = args.get(clk_pos).filter(|a| is_gc(a)) {
+            let _ = a;
+            clk = self.global_event(sp);
+            if clk.is_none() {
+                return self.poison(ty);
+            }
+        }
+        let extra_from = if base == "$past" { 2 } else { 1 };
+        if args.iter().enumerate().skip(extra_from).any(|(i, a)| {
+            a.kind() != sv_lang_kinds::ExpressionKind::EmptyArgument
+                && !(i == clk_pos && is_gc(a))
+                && !(base == "$past" && i == 1)
+        }) {
             self.unsup(
                 sp,
                 &format!("{name} with a gating expression or clocking event"),
             );
             return self.poison(ty);
         }
-        if name == "$past" {
+        if base == "$past" {
             let ticks = match args.get(1) {
                 None => 1,
                 Some(n) if n.kind() == sv_lang_kinds::ExpressionKind::EmptyArgument => 1,
@@ -160,36 +224,35 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                     }
                 },
             };
-            if args
-                .get(2)
-                .is_some_and(|a| a.kind() != sv_lang_kinds::ExpressionKind::EmptyArgument)
-            {
-                self.unsup(sp, "$past with a gating expression");
-                return self.poison(ty);
-            }
-            return match self.past_value(x, ticks) {
+            return match self.past_value(x, ticks, clk) {
                 Some(v) => self.fit(v, ty),
                 None => self.poison(ty),
             };
         }
-        let Some(past) = self.past_value(x, 1) else {
+        let Some(past) = self.past_value(x, 1, clk) else {
             return self.poison(ty);
         };
         let cur = self.expr(x);
-        let r = match name {
+        let r = self.compare_past(base, past, cur);
+        self.fit(r, ty)
+    }
+
+    /// `$rose`, `$fell`, `$stable` or `$changed` of a value `past` ticks ago against `cur`.
+    fn compare_past(&mut self, base: &str, past: ValueId, cur: ValueId) -> ValueId {
+        let bit = |lw: &mut Self, v: ValueId| {
+            let bt = lw.b.ty(v);
+            let w = lw.b.types().bits_info(bt).map_or(1, |i| i.width);
+            if w == 1 {
+                v
+            } else {
+                let z = lw.b.uint(32, 0);
+                lw.b.extract(v, z, 1)
+            }
+        };
+        match base {
             "$rose" | "$fell" => {
-                let bit = |lw: &mut Self, v: ValueId| {
-                    let bt = lw.b.ty(v);
-                    let w = lw.b.types().bits_info(bt).map_or(1, |i| i.width);
-                    if w == 1 {
-                        v
-                    } else {
-                        let z = lw.b.uint(32, 0);
-                        lw.b.extract(v, z, 1)
-                    }
-                };
                 let (p, c) = (bit(self, past), bit(self, cur));
-                if name == "$rose" {
+                if base == "$rose" {
                     let np = self.b.un(UnOp::LogNot, p);
                     self.b.bin(BinOp::LogAnd, np, c)
                 } else {
@@ -199,6 +262,60 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             }
             "$stable" => self.b.bin(BinOp::Eq, past, cur),
             _ => self.b.bin(BinOp::Ne, past, cur),
+        }
+    }
+
+    /// The `*_gclk` functions that look at the next tick of the global clock.
+    fn future_kind(name: &str) -> Option<&'static str> {
+        Some(match name {
+            "$future_gclk" => "$future",
+            "$rising_gclk" => "$rose",
+            "$falling_gclk" => "$fell",
+            "$steady_gclk" => "$stable",
+            "$changing_gclk" => "$changed",
+            _ => return None,
+        })
+    }
+
+    /// Does `e` call a function that needs the value at the next global clock tick?
+    pub(crate) fn has_future(e: Expression<'d>) -> bool {
+        if e.kind() == sv_lang_kinds::ExpressionKind::Call
+            && e.call_subroutine_name()
+                .is_some_and(|n| Self::future_kind(&n).is_some())
+        {
+            return true;
+        }
+        e.children()
+            .iter()
+            .filter_map(|c| c.as_expression())
+            .any(Self::has_future)
+    }
+
+    /// `$future_gclk(x)` and the functions defined with it (IEEE 1800-2023 16.9.4): an
+    /// expression with a future value is evaluated one global clock tick late, so `x` outside
+    /// the future function is the value of the previous tick (V3Assert.cpp `AssertDeFutureVisitor`)
+    /// and `x` inside it is the current one.
+    fn future_call(&mut self, kind: &str, x: Expression<'d>, ty: TypeId, sp: sv_lang::SourceSpan) -> ValueId {
+        if self.defuture.is_none() {
+            self.unsup(
+                sp,
+                "future sampled value function outside a property or sequence expression",
+            );
+            return self.poison(ty);
+        }
+        let old = std::mem::replace(&mut self.in_future, true);
+        let fut = self.sampled_expr(x);
+        self.in_future = old;
+        let r = if kind == "$future" {
+            fut
+        } else {
+            let prev = self.sampled_expr(x);
+            // `$rising_gclk(x)` is `!x & future(x)`, `$falling_gclk(x)` is `x & !future(x)`.
+            match kind {
+                "$rose" => self.compare_past("$rose", prev, fut),
+                "$fell" => self.compare_past("$fell", prev, fut),
+                other => self.compare_past(other, prev, fut),
+            }
         };
         self.fit(r, ty)
     }

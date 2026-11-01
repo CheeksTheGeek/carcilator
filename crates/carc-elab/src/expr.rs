@@ -179,6 +179,11 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     /// Values of the assertion local variables a sequence boolean reads (`sva.rs` binds them for
     /// the tick distance since their assignment).
     pub assert_locals: HashMap<SymbolId, ValueId>,
+    /// Lowering an expression with a future value function (`$future_gclk`): variables outside
+    /// it read the previous tick of this (global) clock.
+    pub defuture: Option<carc_ir::EventExpr>,
+    /// Inside the operand of a future value function.
+    pub in_future: bool,
     /// Variables read as their declaration initializer (initial value of a `$past` chain).
     pub default_mode: bool,
     /// The clocking event of the enclosing `always @(...)`, for inferred clocks.
@@ -223,6 +228,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             vif_dispatch: None,
             sampled: false,
             assert_locals: HashMap::new(),
+            defuture: None,
+            in_future: false,
             default_mode: false,
             clock: None,
             event_guard: None,
@@ -1577,6 +1584,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 }
                 if let Some(&v) = self.assert_locals.get(&sym.id()) {
                     return self.fit(v, ty);
+                }
+                if self.defuture.is_some()
+                    && self.cx.info().var_of.contains_key(&sym.id())
+                    && let Some(v) = self.defuture_ref(e, ty)
+                {
+                    return v;
                 }
                 match self.sym_place(sym, sp) {
                     Some((p, pty)) => self.b.read(p, pty),

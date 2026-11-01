@@ -108,6 +108,18 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 }
                 // A virtual interface handle that can designate several instances: wait on
                 // the member of every candidate (a change of another one wakes spuriously).
+                // `@($global_clock)`: the event of the `global clocking` block.
+                if e.kind() == sv_lang_kinds::ExpressionKind::Call
+                    && e.call_subroutine_name().as_deref() == Some("$global_clock")
+                {
+                    let ev = self.global_clocking().and_then(|ci| self.clocking_event(ci));
+                    let Some(ev) = ev else {
+                        self.unsup(span, "$global_clock without a global clocking declaration");
+                        return false;
+                    };
+                    out.extend(ev.terms);
+                    return true;
+                }
                 // `@seq`: a hidden event, triggered by a process that matches the sequence.
                 if e.kind() == sv_lang_kinds::ExpressionKind::AssertionInstance {
                     if !self.cx.samp.enabled {

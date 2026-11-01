@@ -69,6 +69,10 @@ pub struct Design {
     pub timescale: TimeScale,
     /// File table.
     pub files: SourceMap,
+    /// Modules marked `/*verilator no_inline_module*/`: Verilator keeps each instance of one as
+    /// its own scope instead of flattening it into the parent (see [`Design::vl_order`]).
+    #[serde(default)]
+    pub no_inline: Vec<String>,
 }
 
 impl Default for Design {
@@ -91,6 +95,55 @@ impl Design {
             tops: Vec::new(),
             timescale: TimeScale::default(),
             files: SourceMap::default(),
+            no_inline: Vec::new(),
+        }
+    }
+
+    /// Does Verilator keep instance `i` as a scope of its own?
+    pub fn is_no_inline(&self, i: InstId) -> bool {
+        let name = self.defs[self.insts[i].def].name.as_str();
+        self.no_inline.iter().any(|n| n == name)
+    }
+
+    /// The order in which Verilator runs same-region processes of different instances (initial
+    /// blocks at time 0, the blocks a trigger releases together), found by running the reference
+    /// on nested hierarchies (`t_x_rand_stability`): V3Inline flattens every instance into its
+    /// parent, a parent's own processes come first and then its inlined children **in reverse
+    /// cell order**, each expanded the same way; instances of `no_inline` modules are scopes of
+    /// their own that follow the scope they sit in, in cell order. Every instance appears once.
+    pub fn vl_order(&self) -> Vec<InstId> {
+        let mut out = Vec::with_capacity(self.insts.len());
+        for &t in &self.tops {
+            self.vl_scope(t, &mut out);
+        }
+        out
+    }
+
+    fn vl_scope(&self, b: InstId, out: &mut Vec<InstId>) {
+        self.vl_flat(b, out);
+        let mut nested = Vec::new();
+        self.vl_nested(b, &mut nested);
+        for n in nested {
+            self.vl_scope(n, out);
+        }
+    }
+
+    fn vl_flat(&self, x: InstId, out: &mut Vec<InstId>) {
+        out.push(x);
+        for &c in self.insts[x].children.iter().rev() {
+            if !self.is_no_inline(c) {
+                self.vl_flat(c, out);
+            }
+        }
+    }
+
+    fn vl_nested(&self, x: InstId, out: &mut Vec<InstId>) {
+        for &c in &self.insts[x].children {
+            if self.is_no_inline(c) {
+                out.push(c);
+            } else {
+                self.vl_nested(c, out);
+            }
         }
     }
 }

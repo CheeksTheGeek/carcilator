@@ -266,6 +266,8 @@ struct SpawnStmt {
     group: u8,
     seq: usize,
     code: String,
+    /// An `initial` block (its place may be taken by another instance's, see `vl_initials`).
+    initial: bool,
 }
 
 /// Everything accumulated while emitting.
@@ -841,6 +843,7 @@ pub(crate) fn emit_planned(
                 group: 0,
                 seq: pid.index(),
                 code,
+                initial: p.kind == ProcKind::Initial,
             });
         }
         for pb in &inst.ports {
@@ -886,6 +889,7 @@ pub(crate) fn emit_planned(
                 group: 1,
                 seq: conn.index(),
                 code,
+                initial: false,
             });
         }
     }
@@ -1034,6 +1038,7 @@ pub(crate) fn emit_planned(
 
     // ---- spawn order (spawn_all) ---------------------------------------------------------------
     out.spawns.sort_by_key(|s| (s.pass, s.inst, s.group, s.seq));
+    vl_initials(design, &mut out.spawns);
     let pass_code = |p: u8| -> String {
         out.spawns
             .iter()
@@ -1337,4 +1342,28 @@ pub(crate) fn param_init(ty: &carc_ir::TypeTable, t: carc_ir::TypeId, c: &Const)
         (c, Rt::Dyn) if crate::ty::is_val(ty, t) => crate::body::const_val(c),
         (c, r) => return unsup(format!("parameter value {c:?} for {r:?}")),
     })
+}
+
+/// `initial` blocks of different instances run in Verilator's order (`Design::vl_order`), as in
+/// the interpreter's `spawn_all`: the n-th `initial` in spawn order is replaced by the n-th in
+/// Verilator order, so every other process keeps its position.
+fn vl_initials(design: &Design, spawns: &mut [SpawnStmt]) {
+    let slots: Vec<usize> = (0..spawns.len()).filter(|&k| spawns[k].initial).collect();
+    let rank: std::collections::HashMap<usize, usize> = design
+        .vl_order()
+        .iter()
+        .enumerate()
+        .map(|(r, i)| (i.index(), r))
+        .collect();
+    let mut order = slots.clone();
+    order.sort_by_key(|&k| {
+        (
+            rank.get(&spawns[k].inst).copied().unwrap_or(usize::MAX),
+            spawns[k].seq,
+        )
+    });
+    let codes: Vec<String> = order.iter().map(|&k| spawns[k].code.clone()).collect();
+    for (&slot, code) in slots.iter().zip(codes) {
+        spawns[slot].code = code;
+    }
 }

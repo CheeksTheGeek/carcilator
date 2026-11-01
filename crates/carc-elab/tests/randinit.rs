@@ -31,6 +31,7 @@ fn run(defines: &[&str], reset_vars: bool, reset: i32) -> String {
     };
     let mut d = elaborate_with(&sd, &mut diag, eo);
     assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
+    d.no_inline = vec!["sub_no_inline".to_string()];
     let no_inline = |m: &str| m == "sub_no_inline";
     apply(
         &mut d,
@@ -66,18 +67,9 @@ fn golden(name: &str) -> String {
     std::fs::read_to_string(fixture(name)).expect("golden")
 }
 
-/// The lines in a fixed order: the order in which the four `initial` blocks of the sub-modules
-/// print is a scheduling question (`same_tick_initial_order` below), not a value question.
-fn sorted(s: &str) -> Vec<&str> {
-    let mut v: Vec<&str> = s.lines().collect();
-    v.sort_unstable();
-    v
-}
-
 #[test]
 fn x_rand_stability_matches_reference() {
-    let got = run(&[], true, 2);
-    assert_eq!(sorted(&got), sorted(&golden("x_rand_stability.out")));
+    assert_eq!(run(&[], true, 2), golden("x_rand_stability.out"));
 }
 
 #[test]
@@ -85,5 +77,5 @@ fn x_rand_stability_zeros_matches_reference() {
     // `+verilator+rand+reset+0`: variables start at 0 but an `'x` is still random.
     let got = run(&["-DNOT_RAND"], true, 0);
     let want = golden("x_rand_stability_zeros.out");
-    assert_eq!(sorted(&got), sorted(&want));
+    assert_eq!(got, want);
 }

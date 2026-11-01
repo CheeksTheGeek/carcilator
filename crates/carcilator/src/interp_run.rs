@@ -73,6 +73,7 @@ pub(crate) fn elaborate(
                 _ => String::new(),
             };
             let is_no_inline = |m: &str| no_inline.iter().any(|n| n == m);
+            d.no_inline = no_inline.clone();
             carc_elab::randinit::apply(
                 &mut d,
                 &carc_elab::randinit::ResetSpec {

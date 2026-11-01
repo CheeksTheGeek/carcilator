@@ -51,6 +51,8 @@ pub struct Registry {
     pts: Vec<Pt>,
     /// Point id to slot in `pts`.
     slot: HashMap<u64, usize>,
+    /// A registration call ran (even one that declared nothing): the run writes the file.
+    registered: bool,
 }
 
 fn field(rec: &str, i: usize) -> &str {
@@ -58,9 +60,9 @@ fn field(rec: &str, i: usize) -> &str {
 }
 
 impl Registry {
-    /// No point was declared.
+    /// No registration call ran.
     pub fn is_empty(&self) -> bool {
-        self.pts.is_empty()
+        !self.registered
     }
 
     /// Declare points. One record each, fields separated by [`FLD`]: id, page, file, line, column,
@@ -69,6 +71,7 @@ impl Registry {
     /// declares two points for every bit: ids `id + 2 * k + j` (`k` the position from the right
     /// index, `j` 0 for `1->0` and 1 for `0->1`). Declaring an id again changes nothing.
     pub fn register(&mut self, text: &str) {
+        self.registered = true;
         for rec in text.split(REC).filter(|r| !r.is_empty()) {
             let id: u64 = field(rec, 0).parse().unwrap_or(0);
             if self.slot.contains_key(&id) {

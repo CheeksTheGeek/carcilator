@@ -655,7 +655,8 @@ pub(crate) fn finish(
     if cx.cov.as_ref().is_some_and(|g| g.o.toggle) {
         toggles(cx, types, def);
     }
-    let Some(g) = cx.cov.as_ref().filter(|g| g.has_points()) else {
+    // Even with no point the run writes the (empty) file, as Verilator does with coverage on.
+    let Some(g) = cx.cov.as_ref() else {
         return;
     };
     let mut hier = Vec::new();

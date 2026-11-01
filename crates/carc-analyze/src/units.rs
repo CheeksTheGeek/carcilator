@@ -145,6 +145,8 @@ impl Unit {
                     .map(|d| WriteDep {
                         writes: d.writes.map_slots(f),
                         reads: d.reads.map_slots(f),
+                        aligned: d.aligned.iter().map(|(s, o)| (f(*s), *o)).collect(),
+                        rest: d.rest.map_slots(f),
                     })
                     .collect()
             }),

@@ -24,6 +24,14 @@ const MAX_TRIPS: usize = 4096;
 /// Most blocks visited by all the per-iteration solves of one body.
 const BUDGET: u64 = 4_000_000;
 
+type StoreRow = (
+    AccessSet,
+    AccessSet,
+    Option<AccessSet>,
+    Vec<(SlotId, i64)>,
+    AccessSet,
+);
+
 struct Canon {
     head: BlockId,
     entry: BlockId,
@@ -711,10 +719,15 @@ pub(super) fn deps(sc: &Scan<'_>) -> Option<CombDeps> {
     }
     let stores = stores
         .into_iter()
-        .map(|(writes, reads, ctl)| WriteDep {
-            writes,
+        .map(|(writes, reads, ctl, aligned, rest)| {
             // without control dependences every condition of the body decides every store
-            reads: reads.union(ctl.as_ref().unwrap_or(&control)),
+            let c = ctl.as_ref().unwrap_or(&control);
+            WriteDep {
+                writes,
+                reads: reads.union(c),
+                aligned,
+                rest: rest.union(c),
+            }
         })
         .collect();
     Some(CombDeps { stores, control })
@@ -726,7 +739,7 @@ impl Must<'_, '_> {
     fn stores(
         &self,
         blocks: &[BlockId],
-        out: &mut Vec<(AccessSet, AccessSet, Option<AccessSet>)>,
+        out: &mut Vec<StoreRow>,
         control: &mut AccessSet,
         ok: &mut bool,
         cd: Option<&[Vec<usize>]>,
@@ -790,8 +803,7 @@ impl Must<'_, '_> {
                     [a] if a.exact => sc
                         .vwidth(*value)
                         .filter(|w| u64::from(*w) == a.hi - a.lo)
-                        .and_then(|_| sc.segs(*value, 0))
-                        .filter(|sg| sg.len() > 1),
+                        .and_then(|_| sc.segs(*value, 0)),
                     _ => None,
                 };
                 match (split, pset.as_slice()) {
@@ -809,17 +821,25 @@ impl Must<'_, '_> {
                                     });
                                 }
                             }
-                            let reads = buf.finish().union(&x.whole).union(&addr);
+                            let rest = x.whole.union(&addr);
+                            let reads = buf.finish().union(&rest);
+                            let aligned: Vec<(SlotId, i64)> =
+                                x.al.iter()
+                                    .map(|(slot, off)| (*slot, *off - a.lo as i64))
+                                    .collect();
                             let writes = AccessSet::from_raw(vec![Access {
                                 slot: a.slot,
                                 lo: a.lo + u64::from(x.lo),
                                 hi: a.lo + u64::from(x.hi),
                                 exact: true,
                             }]);
-                            out.push((writes, reads, ctl.clone()));
+                            out.push((writes, reads, ctl.clone(), aligned, rest));
                         }
                     }
-                    _ => out.push((pset, sc.cone(&[*value]).union(&addr), ctl)),
+                    _ => {
+                        let reads = sc.cone(&[*value]).union(&addr);
+                        out.push((pset, reads.clone(), ctl, Vec::new(), reads));
+                    }
                 }
             }
         }
@@ -1030,6 +1050,17 @@ impl Scan<'_> {
                     for al in &mut x.al {
                         al.1 += i64::from(c);
                     }
+                    out.push(x);
+                }
+                Some(out)
+            }
+            Op::Trunc(a) if self.vwidth(*a)? >= w => {
+                let mut out = Vec::new();
+                for mut x in self.segs(*a, depth + 1)? {
+                    if x.lo >= w {
+                        continue;
+                    }
+                    x.hi = x.hi.min(w);
                     out.push(x);
                 }
                 Some(out)

@@ -641,3 +641,43 @@ fn every_unit_has_exactly_one_home() {
     }
     assert!(count.iter().all(|&c| c == 1), "{count:?}\n{ds:#?}");
 }
+
+/// `t = u;  u = {t[3:0], x[3:0]}`: the two units read and write each other, but bit by bit it is a
+/// chain (x -> u[3:0] -> t[3:0] -> u[7:4] -> t[7:4]). Splitting the copy and the concatenation at
+/// bit level proves the loop false, so both stay static.
+#[test]
+fn unit_level_loop_that_is_acyclic_per_bit_range_stays_static() {
+    let mut s = Spec::new();
+    let y = s.var("y");
+    let x = s.net("x");
+    s.proc_(P::Cont(x, inc(v(y))));
+    let t = s.var("t");
+    let u = s.var("u");
+    let copy = s.proc_(P::Star(vec![St::Blk(t, v(u))]));
+    let cat = s.proc_(P::Star(vec![
+        St::Slc(u, 0, 4, v(x)),
+        St::Slc(u, 4, 4, v(t)),
+    ]));
+    let sh = Sh::new(&s);
+    assert_eq!(sh.place(copy), Placement::Comb, "{:?}", sh.reasons(copy));
+    assert_eq!(sh.place(cat), Placement::Comb, "{:?}", sh.reasons(cat));
+}
+
+/// The same pair with a real loop at bit level (`u[3:0] = t[3:0]` while `t = u`) stays dynamic.
+#[test]
+fn unit_level_loop_with_a_real_bit_cycle_stays_dynamic() {
+    let mut s = Spec::new();
+    let y = s.var("y");
+    let x = s.net("x");
+    s.proc_(P::Cont(x, inc(v(y))));
+    let t = s.var("t");
+    let u = s.var("u");
+    let copy = s.proc_(P::Star(vec![St::Blk(t, v(u))]));
+    let cat = s.proc_(P::Star(vec![
+        St::Slc(u, 0, 4, v(t)),
+        St::Slc(u, 4, 4, v(x)),
+    ]));
+    let sh = Sh::new(&s);
+    assert_eq!(sh.place(copy), Placement::Dynamic);
+    assert_eq!(sh.place(cat), Placement::Dynamic);
+}

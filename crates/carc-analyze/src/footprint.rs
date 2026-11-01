@@ -900,6 +900,12 @@ pub struct WriteDep {
     /// the reads in the operand cone of the value and the place, and in the conditions of every
     /// branch of the body.
     pub reads: AccessSet,
+    /// Reads that map bit for bit onto the written bits: write bit `b` reads bit `b + off` of
+    /// the slot (absolute bit positions; the store has one exact written interval then). They
+    /// are part of `reads`; `rest` holds the other reads, which decide every written bit.
+    pub aligned: Vec<(SlotId, i64)>,
+    /// See `aligned`.
+    pub rest: AccessSet,
 }
 
 /// Per-store dependencies of a combinational body made of plain bit-vector operations, or `None`
@@ -913,7 +919,7 @@ pub struct WriteDep {
 pub fn inputs_through_temps(
     deps: &[WriteDep],
     temps: &AccessSet,
-) -> Option<Vec<(AccessSet, AccessSet)>> {
+) -> Option<Vec<(AccessSet, AccessSet, WriteDep)>> {
     if deps.len() > 1500 {
         return None;
     }
@@ -944,7 +950,18 @@ pub fn inputs_through_temps(
     Some(
         deps.iter()
             .zip(r)
-            .map(|(d, r)| (d.writes.clone(), r.subtract(temps)))
+            .map(|(d, r)| {
+                // the bit-for-bit reads survive only when they do not go through a temporary
+                let split = d.aligned.iter().all(|(s, _)| !temps.touches(*s)) && d.reads == r;
+                let mut d2 = d.clone();
+                if split {
+                    d2.rest = d.rest.subtract(temps);
+                } else {
+                    d2.aligned.clear();
+                    d2.rest = r.subtract(temps);
+                }
+                (d.writes.clone(), r.subtract(temps), d2)
+            })
             .collect(),
     )
 }

@@ -412,6 +412,7 @@ impl<'a> Sched<'a> {
     /// LRM sensitivity of `always_comb`).
     fn false_loop(&self, members: &[UnitId]) -> bool {
         let mut nodes: Vec<(AccessSet, AccessSet)> = Vec::new();
+        let mut meta: Vec<Option<carc_analyze::footprint::WriteDep>> = Vec::new();
         for m in members {
             let u = &self.g.units[*m];
             let r = self.uref(m.index());
@@ -428,7 +429,12 @@ impl<'a> Sched<'a> {
                 .as_ref()
                 .and_then(|v| carc_analyze::footprint::inputs_through_temps(v, &u.temps));
             match closed {
-                Some(v) if v.iter().all(|(_, r)| !r.overlaps(&u.writes)) => nodes.extend(v),
+                Some(v) if v.iter().all(|(_, r, _)| !r.overlaps(&u.writes)) => {
+                    for (w, r, d) in v {
+                        nodes.push((w, r));
+                        meta.push(Some(d));
+                    }
+                }
                 // a unit that reads what it also writes may read the previous activation's value
                 // (`h2 = g2; g2 = f2;`): its result depends on history, not on the inputs alone
                 _ => {
@@ -465,10 +471,84 @@ impl<'a> Sched<'a> {
                         }
                         return false;
                     }
-                    nodes.push((u.writes.clone(), exposed))
+                    nodes.push((u.writes.clone(), exposed));
+                    meta.push(None);
                 }
             }
         }
+        // A store that copies bit for bit (a port connection, `a = b`, a concatenation) is cut at
+        // the bounds of every interval in the loop: bit `b` of the target then depends on bit
+        // `b + off` of the source only.
+        let mut cuts: HashMap<SlotId, std::collections::BTreeSet<u64>> = HashMap::new();
+        for (w, r) in &nodes {
+            for a in w.iter().chain(r.iter()) {
+                let c = cuts.entry(a.slot).or_default();
+                c.insert(a.lo);
+                c.insert(a.hi);
+            }
+        }
+        let mut refined: Vec<(AccessSet, AccessSet)> = Vec::new();
+        for ((w, r), m) in nodes.into_iter().zip(meta) {
+            let one = match (&m, w.as_slice()) {
+                (Some(d), [a]) if !d.aligned.is_empty() && a.exact => Some((d, *a)),
+                _ => None,
+            };
+            let Some((d, a)) = one else {
+                refined.push((w, r));
+                continue;
+            };
+            let mut pts: std::collections::BTreeSet<u64> = [a.lo, a.hi].into_iter().collect();
+            for b in &cuts[&a.slot] {
+                if a.lo < *b && *b < a.hi {
+                    pts.insert(*b);
+                }
+            }
+            for (rs, off) in &d.aligned {
+                for b in cuts.get(rs).into_iter().flatten() {
+                    let x = *b as i64 - *off;
+                    if x > a.lo as i64 && x < a.hi as i64 {
+                        pts.insert(x as u64);
+                    }
+                }
+            }
+            if pts.len() > 129 {
+                refined.push((w, r));
+                continue;
+            }
+            let pts: Vec<u64> = pts.into_iter().collect();
+            for win in pts.windows(2) {
+                let (lo, hi) = (win[0], win[1]);
+                let mut rd = vec![];
+                let mut ok = true;
+                for (rs, off) in &d.aligned {
+                    let (l, h) = (lo as i64 + *off, hi as i64 + *off);
+                    if l < 0 {
+                        ok = false;
+                        break;
+                    }
+                    rd.push(Access {
+                        slot: *rs,
+                        lo: l as u64,
+                        hi: h as u64,
+                        exact: true,
+                    });
+                }
+                if !ok {
+                    refined.push((w.clone(), r.clone()));
+                    continue;
+                }
+                refined.push((
+                    AccessSet::from_raw(vec![Access {
+                        slot: a.slot,
+                        lo,
+                        hi,
+                        exact: true,
+                    }]),
+                    AccessSet::from_raw(rd).union(&d.rest),
+                ));
+            }
+        }
+        let nodes = refined;
         let mut readers: HashMap<SlotId, Vec<(usize, u64, u64)>> = HashMap::new();
         for (i, (_, rd)) in nodes.iter().enumerate() {
             for a in rd.iter() {
@@ -489,6 +569,7 @@ impl<'a> Sched<'a> {
                 }
             }
         }
+        let succ0 = succ.clone();
         let mut ready: Vec<usize> = (0..n).filter(|i| indeg[*i] == 0).collect();
         let mut done = 0;
         while let Some(i) = ready.pop() {
@@ -516,12 +597,30 @@ impl<'a> Sched<'a> {
                     .collect::<Vec<_>>()
                     .join(",")
             };
+            // the core of the cycle: peel the nodes that nothing remaining reads from
+            let mut alive: Vec<bool> = indeg.iter().map(|d| *d > 0).collect();
+            loop {
+                let mut peeled = false;
+                for i in 0..n {
+                    if alive[i] && !succ0[i].iter().any(|j| alive[*j]) {
+                        alive[i] = false;
+                        peeled = true;
+                    }
+                }
+                if !peeled {
+                    break;
+                }
+            }
+            let lim: usize = std::env::var("CARC_CYC_NODES")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(3);
             for (w, r) in nodes
                 .iter()
                 .enumerate()
-                .filter(|(i, _)| indeg[*i] > 0)
+                .filter(|(i, _)| alive[*i])
                 .map(|(_, n)| n)
-                .take(3)
+                .take(lim)
             {
                 eprintln!("SCHED-CYCNODE w=[{}] r=[{}]", fmt(w), fmt(r));
             }

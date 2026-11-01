@@ -1449,7 +1449,7 @@ fn plan_with(
         }
     }
     let clk_words = clk_bit.len().div_ceil(64);
-    let dirty_readers: Option<HashMap<usize, Vec<usize>>> = if dirty_ok && !both.is_empty() {
+    let dirty_readers: Option<HashMap<usize, Vec<usize>>> = if dirty_ok {
         let mut readers: HashMap<usize, Vec<usize>> = HashMap::new();
         for (i, st) in both.iter().enumerate() {
             for x in step_io(st).0 {
@@ -1493,19 +1493,19 @@ fn plan_with(
         out.join(" ")
     };
     let is_arr = |v: usize| nat_array(d, top_def, carc_ir::VarId::new(v)).is_some();
-    if dirty_readers.is_some()
-        && let Some(src) = def_code.get_mut(&tdi)
-    {
-        *src = src.replacen(
-            "    pub init_done: bool,",
-            &format!("    pub dm: [u64; {dirty_nw}],\n    pub init_done: bool,"),
-            1,
-        );
-        *src = src.replacen(
-            "            init_done: false,",
-            &format!("            dm: [0; {dirty_nw}],\n            init_done: false,"),
-            1,
-        );
+    if let Some(src) = def_code.get_mut(&tdi) {
+        if dirty_readers.is_some() {
+            *src = src.replacen(
+                "    pub init_done: bool,",
+                &format!("    pub dm: [u64; {dirty_nw}],\n    pub init_done: bool,"),
+                1,
+            );
+            *src = src.replacen(
+                "            init_done: false,",
+                &format!("            dm: [0; {dirty_nw}],\n            init_done: false,"),
+                1,
+            );
+        }
         if clk_words > 0 {
             *src = src.replacen(
                 "    pub init_done: bool,",
@@ -1575,7 +1575,7 @@ fn plan_with(
         }
         let _ = writeln!(
             code,
-            "#[inline(never)]\nfn run_dirty(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{cnt1}    loop {{\n        let mut any = false;\n{pass}        if !any {{ break; }}\n    }}\n}}\n"
+            "#[inline(never)]\nfn run_dirty(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{cnt1}    loop {{\n        #[allow(unused_mut)] let mut any = false;\n{pass}        if !any {{ break; }}\n    }}\n}}\n"
         );
         functions += 1;
         let _ = writeln!(
@@ -1740,15 +1740,10 @@ fn plan_with(
                     }
                 }
             }
-            let cnt = if std::env::var_os("CARC_PROF_GEN").is_some() {
-                "k.counts[2] += 1; "
-            } else {
-                ""
-            };
-            let inner = if wrap_pre.is_empty() && wrap_post.is_empty() && cnt.is_empty() {
+            let inner = if wrap_pre.is_empty() && wrap_post.is_empty() {
                 call(u)
             } else {
-                format!("{{ {cnt}{wrap_pre}{}{wrap_post} }}", call(u))
+                format!("{{ {wrap_pre}{}{wrap_post} }}", call(u))
             };
             match clk_bit.get(&(i.def.index(), u.unit.index())) {
                 Some(b) => ucalls.push(format!(

@@ -404,14 +404,23 @@ impl<'a> Sched<'a> {
                 }
                 return false;
             }
+            // What the unit assigns before it reads it (`temps`) is not an input: its value in this
+            // activation comes from the unit's own stores.
             match &u.write_deps {
-                Some(v) if v.iter().all(|w| !w.reads.overlaps(&u.writes)) => {
-                    nodes.extend(v.iter().map(|w| (w.writes.clone(), w.reads.clone())))
+                Some(v)
+                    if v.iter()
+                        .all(|w| !w.reads.subtract(&u.temps).overlaps(&u.writes)) =>
+                {
+                    nodes.extend(
+                        v.iter()
+                            .map(|w| (w.writes.clone(), w.reads.subtract(&u.temps))),
+                    )
                 }
                 // a unit that reads what it also writes may read the previous activation's value
                 // (`h2 = g2; g2 = f2;`): its result depends on history, not on the inputs alone
                 _ => {
-                    if u.reads.overlaps(&u.writes) {
+                    let exposed = u.reads.subtract(&u.temps);
+                    if exposed.overlaps(&u.writes) {
                         if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
                             let w: Vec<String> = u
                                 .writes
@@ -428,7 +437,7 @@ impl<'a> Sched<'a> {
                         }
                         return false;
                     }
-                    nodes.push((u.writes.clone(), u.reads.clone()))
+                    nodes.push((u.writes.clone(), exposed))
                 }
             }
         }

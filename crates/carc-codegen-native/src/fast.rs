@@ -956,9 +956,12 @@ impl<'a> Fast<'a> {
                 self.multi || l.w != l.root_w,
             ));
         }
+        // A dynamic process queues its non-blocking write for the NBA region: the closure stores
+        // into the field itself (no shadow) and tells the waiters, as the general emitter does.
+        let proc_nba = nba && self.proc.is_some();
         let x = match &l.root {
             Root::Field(pre, v, _) if is_direct => dname(pre, *v),
-            r => self.root_expr(r, nba),
+            r => self.root_expr(r, nba && !proc_nba),
         };
         let rw = l.root_w;
         let nv = conv(val, vw, l.w);
@@ -966,8 +969,8 @@ impl<'a> Fast<'a> {
         if let Some(cfg) = &self.proc
             && let Root::Field(pre, v, _) = &l.root
         {
-            if nba || *pre != self.st {
-                return unsup("non-blocking or child-instance write by a dynamic process");
+            if *pre != self.st {
+                return unsup("child-instance write by a dynamic process");
             }
             let _ = writeln!(
                 after,
@@ -980,6 +983,11 @@ impl<'a> Fast<'a> {
         let sunk =
             matches!(&l.root, Root::Field(pre, v, _) if self.sunk.contains(&(pre.clone(), *v)));
         let stmt = bits_stmt(&x, &l.off, l.w, rw, &nv, sunk);
+        if proc_nba {
+            return Ok(format!(
+                "k.nba(Box::new(move |w: &mut World, k: &mut Kernel<World>| {{ {stmt}{after} }}));\n"
+            ));
+        }
         Ok(format!("{stmt}{after}"))
     }
 

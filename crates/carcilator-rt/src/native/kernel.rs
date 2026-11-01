@@ -551,8 +551,8 @@ impl<W> Drop for Kernel<W> {
             );
             if self.counts.iter().any(|c| *c != 0) {
                 eprintln!(
-                    "CARC_RT_STATS counts comb_steps_run={} run_dirty_passes={} clocked_group_runs={} evals_with_fire={}",
-                    self.counts[0], self.counts[1], self.counts[2], self.counts[3]
+                    "CARC_RT_STATS counts comb_steps_run={} run_dirty_passes={} evals_with_fire={}",
+                    self.counts[0], self.counts[1], self.counts[3]
                 );
             }
         }

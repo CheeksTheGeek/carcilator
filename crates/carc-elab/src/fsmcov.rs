@@ -293,6 +293,8 @@ fn assign_parts<'a>(s: St<'a>) -> Option<(Ex<'a>, Ex<'a>)> {
 /// One clocked or combinational procedure.
 struct Proc<'a> {
     kind: PKind,
+    /// A plain `always` with an event control that is not a combinational sensitivity list.
+    plain_event: bool,
     /// Statements of the body, without the event control.
     body: Vec<St<'a>>,
     span: SourceSpan,
@@ -384,6 +386,7 @@ impl<'a> Ctx<'a, '_> {
         use sv_lang::ProceduralBlockKind as P;
         let body = unbad_stmt(body);
         let pk = sym.procedural_block_procedure_kind();
+        let mut plain_event = false;
         let (kind, inner) = match pk {
             P::Initial | P::Final => return,
             P::AlwaysComb => (PKind::Comb, body),
@@ -416,6 +419,7 @@ impl<'a> Ctx<'a, '_> {
                             _ => other = true,
                         }
                     }
+                    plain_event = pk == P::Always && (edge || other);
                     let k = if edge {
                         PKind::Edge
                     } else if other {
@@ -431,6 +435,7 @@ impl<'a> Ctx<'a, '_> {
         };
         self.procs.push(Proc {
             kind,
+            plain_event,
             body: stmts(inner),
             span: body.source_range(),
         });
@@ -466,6 +471,54 @@ impl<'a> Ctx<'a, '_> {
         for i in 0..self.procs.len() {
             if self.procs[i].kind == PKind::Comb {
                 self.combo(i);
+            }
+        }
+        for i in 0..self.procs.len() {
+            if self.procs[i].plain_event {
+                self.warn_noncombo(i);
+            }
+        }
+    }
+
+    /// `warnUnsupportedComboAlways`: a `case` on a register's state or next-state variable in a
+    /// plain event-controlled `always`.
+    fn warn_noncombo(&mut self, pi: usize) {
+        let body = self.procs[pi].body.clone();
+        for (idx, s) in body.iter().enumerate() {
+            if s.kind() != SK::Case {
+                continue;
+            }
+            let Some(sel) = s.expr().and_then(var_ref) else {
+                continue;
+            };
+            let selid = self.sym(sel);
+            let mut warn = false;
+            for ri in 0..self.regs.len() {
+                let (rs, rn, ric) = (
+                    self.regs[ri].state,
+                    self.regs[ri].next,
+                    self.regs[ri].incl_cond,
+                );
+                let (m_next, m_state) = (selid == rn, selid == rs);
+                if !m_next && !m_state {
+                    continue;
+                }
+                if m_next && !self.canonical_default(&body, idx, rs, rn) {
+                    continue;
+                }
+                if self.case_supported(*s, rn, ric).is_some() {
+                    warn = true;
+                    break;
+                }
+            }
+            if warn {
+                self.warns.push(Warn {
+                    code: "COVERIGN",
+                    msg: "Ignoring unsupported: FSM coverage on non-clocked always blocks requires a combinational sensitivity list or always_comb".into(),
+                    at: Pos::Kw(s.source_range()),
+                    other: None,
+                });
+                break;
             }
         }
     }
@@ -1822,11 +1875,16 @@ pub(crate) fn finish_fsms(
         (g.o.fsm_attrs, g.module.clone())
     };
     let attr = |name: &str| -> VarAttr {
-        attrs
-            .iter()
-            .find(|e| e.module == module && e.var == name)
-            .map(|e| e.attr)
-            .unwrap_or_default()
+        // Several comments may mark one variable; their attributes add up.
+        let mut a = VarAttr::default();
+        for e in attrs.iter().filter(|e| e.module == module && e.var == name) {
+            a.state |= e.attr.state;
+            a.arc_incl_cond |= e.attr.arc_incl_cond;
+            if e.attr.expand != Expand::Default {
+                a.expand = e.attr.expand;
+            }
+        }
+        a
     };
     let resolve = |s: Symbol<'_>| -> Option<(String, u32, bool)> {
         let t = s.declared_type().or_else(|| s.value_type())?;

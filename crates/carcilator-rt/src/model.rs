@@ -62,6 +62,11 @@ impl ContextRef {
         f(&mut self.0.borrow_mut())
     }
 
+    /// Raw pointer to the shared context, for the VPI layer (valid while this handle lives).
+    pub fn as_ptr(&self) -> *mut Context {
+        self.0.as_ptr()
+    }
+
     /// Both handles refer to the same context.
     pub fn ptr_eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
@@ -222,6 +227,11 @@ pub trait VerilatedModel: Sized {
     fn model_name(&self) -> &str;
     /// `contextp()`.
     fn context(&self) -> &ContextRef;
+    /// Raw pointers to the model's world, kernel and shared context, for VPI calls made between
+    /// `eval`s (a C++ test main). Default: none.
+    fn vpi_access(&mut self) -> Option<crate::native::vpi::Access> {
+        None
+    }
 
     /// `eval_step()`: run the scheduler to quiescence at the current time.
     fn eval_step(&mut self);

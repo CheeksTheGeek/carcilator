@@ -60,7 +60,7 @@ pub fn native_driver(opts: &Options) -> bool {
         && opts.exe
         && matches!(
             crate::dpi_lib::classify(opts),
-            Ok(p) if p.driver.is_some() || p.tb.is_some() || p.vpi_main
+            Ok(p) if p.driver.is_some() || p.tb.is_some() || p.vpi_main || p.cpp_main.is_some()
         )
 }
 
@@ -460,6 +460,18 @@ fn native_flow(
                  carcilator_rt::driver_main::run_driver_main(top, &dm)\n}}\n",
                 dm.render()
             ));
+        }
+        None if parts.cpp_main.is_some() => {
+            // The test's own C++ `main` drives the model through the shim (`carcilator_vpi::shim`).
+            gopts.testbench = Some(
+                "unsafe extern \"C\" {\n    fn carc_cxx_main(argc: i32, argv: *const *const std::ffi::c_char) -> i32;\n}\n\
+                 fn testbench_pre(ctx: &ContextRef) {\n    \
+                 let args: Vec<String> = std::env::args().skip(1).collect();\n    \
+                 ctx.command_args(&args);\n}\n\
+                 fn testbench<M: VerilatedModel + PortAccess + 'static>(top: &mut M) -> i32 {\n    \
+                 carcilator_vpi::shim::run(top, carc_cxx_main)\n}\n"
+                    .to_owned(),
+            );
         }
         None => {
             if let Some(stem) = &parts.tb {

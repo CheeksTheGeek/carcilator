@@ -20,6 +20,44 @@ thread_local! {
     static ARGV: RefCell<(Vec<CString>, Vec<*mut c_char>)> = const { RefCell::new((Vec::new(), Vec::new())) };
 }
 
+/// A `vpi_put_value` with `vpiInertialDelay` waiting for `doInertialPuts`
+/// (`VerilatedVpiPutHolder`, `verilated_vpi.cpp:1011`).
+struct Held {
+    var: vpiHandle,
+    format: i32,
+    scalar: i32,
+    real: f64,
+    text: Option<CString>,
+    vec: Vec<SVpiVecval>,
+}
+
+thread_local! {
+    static INERTIAL: RefCell<Vec<Held>> = const { RefCell::new(Vec::new()) };
+}
+
+/// `VerilatedVpi::doInertialPuts`.
+pub fn do_inertial_puts() {
+    let held = INERTIAL.with(|i| std::mem::take(&mut *i.borrow_mut()));
+    for mut h in held {
+        // SAFETY: a plain union write; the pointers outlive the call below.
+        let mut v = SVpiValue {
+            format: h.format,
+            value: VpiValueU { integer: 0 },
+        };
+        match h.format {
+            vpiScalarVal | vpiIntVal => v.value.integer = h.scalar,
+            vpiRealVal => v.value.real = h.real,
+            vpiVectorVal => v.value.vector = h.vec.as_mut_ptr(),
+            _ => {
+                if let Some(t) = &h.text {
+                    v.value.str_ = t.as_ptr().cast_mut();
+                }
+            }
+        }
+        vpi_put_value(h.var, &mut v, std::ptr::null_mut(), vpiNoDelay);
+    }
+}
+
 /// Keep every exported symbol reachable from generated code.
 pub fn force_link() -> usize {
     let fns: &[usize] = &[
@@ -53,7 +91,7 @@ pub fn force_link() -> usize {
         carc_vpi_control_impl as *const () as usize,
     ];
     // SAFETY: a plain C function with no arguments.
-    fns.iter().sum::<usize>() + unsafe { carc_vpi_shim_anchor() } as usize
+    fns.iter().sum::<usize>() + crate::shim::anchors().iter().sum::<usize>() + unsafe { carc_vpi_shim_anchor() } as usize
 }
 
 unsafe extern "C" {
@@ -1120,6 +1158,49 @@ pub extern "C" fn vpi_put_value(
             if vp.format == vpiSuppressVal {
                 return std::ptr::null_mut();
             }
+            if flags & 0xfff == vpiInertialDelay {
+                // `VerilatedVpiPutHolder`: copy the value; `doInertialPuts` applies it later.
+                let words = match info.width {
+                    0..=32 => 1,
+                    33..=64 => 2,
+                    w => w.div_ceil(32) as usize,
+                };
+                let mut hold = Held {
+                    var: new_handle(Kind::Var(v.clone())),
+                    format: vp.format,
+                    scalar: 0,
+                    real: 0.0,
+                    text: None,
+                    vec: Vec::new(),
+                };
+                // SAFETY: the union member read matches the format, as the caller promised.
+                unsafe {
+                    match vp.format {
+                        vpiBinStrVal | vpiOctStrVal | vpiDecStrVal | vpiHexStrVal | vpiStringVal => {
+                            if !vp.value.str_.is_null() {
+                                hold.text = Some(std::ffi::CStr::from_ptr(vp.value.str_).to_owned());
+                            }
+                        }
+                        vpiScalarVal | vpiIntVal => hold.scalar = vp.value.integer,
+                        vpiRealVal => hold.real = vp.value.real,
+                        vpiVectorVal => {
+                            if !vp.value.vector.is_null() {
+                                hold.vec = std::slice::from_raw_parts(vp.value.vector, words).to_vec();
+                            }
+                        }
+                        _ => {
+                            vpi_warning(format!(
+                                "vpi_put_value: Unsupported p_vpi_value as requested for '{}' with vpiInertialDelay",
+                                var_fullname(v)
+                            ));
+                            return std::ptr::null_mut();
+                        }
+                    }
+                }
+                INERTIAL.with(|i| i.borrow_mut().push(hold));
+                return object;
+            }
+            crate::shim::set_eval_needed();
             if let Some(bits) = put_bits(v, info, vp) {
                 write_bits(v, &bits);
             }

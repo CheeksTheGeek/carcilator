@@ -29,6 +29,9 @@ pub(crate) struct Parts {
     /// `TestVpiMain.cpp`, the cocotb-style `main` of the VPI tests: it only builds the model,
     /// runs the VPI callbacks and steps time, which is what the generated `--vpi` main does.
     pub vpi_main: bool,
+    /// A test's own C++ file with a `main()` (`--exe`, no `--binary`): compiled unchanged against
+    /// the shim headers of `carcilator-vpi` and run by the generated testbench (`shim.rs`).
+    pub cpp_main: Option<String>,
 }
 
 /// Where a command-line file is: as given, else relative to `-Mdir`, else relative to the
@@ -119,7 +122,13 @@ pub(crate) fn classify(opts: &Options) -> Result<Parts, String> {
             parts.tb = Some(stem.to_owned());
             continue;
         }
-        if !defines_main(&text) {
+        if defines_main(&text) {
+            // `--exe` with a hand-written `main`: it still has to be compiled, as the test's code.
+            if opts.exe && !opts.binary && parts.cpp_main.is_none() {
+                parts.cpp_main = Some(path.clone());
+                parts.libs.push(path);
+            }
+        } else {
             parts.libs.push(path);
         }
     }
@@ -342,6 +351,10 @@ pub(crate) fn export_stubs(prefix: &str, d: &Design) -> String {
 const VERILATED_H: &str = include_str!("../../carcilator-dpi/include/verilated.h");
 const VPI_USER_H: &str = include_str!("../../carcilator-vpi/include/vpi_user.h");
 const SV_VPI_USER_H: &str = include_str!("../../carcilator-vpi/include/sv_vpi_user.h");
+const SHIM_VERILATED_H: &str = include_str!("../../carcilator-vpi/include/verilated.h");
+const SHIM_VERILATED_VPI_H: &str = include_str!("../../carcilator-vpi/include/verilated_vpi.h");
+const SHIM_VCD_H: &str = include_str!("../../carcilator-vpi/include/verilated_vcd_c.h");
+const SHIM_FST_H: &str = include_str!("../../carcilator-vpi/include/verilated_fst_c.h");
 const SVDPI_H: &str = include_str!("../../carcilator-dpi/include/svdpi.h");
 
 fn run_cc(cmd: &mut Command, what: &str) -> Result<(), String> {
@@ -388,14 +401,73 @@ fn compile_libs(
         let mut cc = Command::new(if c_lang { "cc" } else { "c++" });
         cc.args(["-c", "-fPIC", "-w", "-O1", "-I"])
             .arg(mdir_abs)
-            .args(&defs)
-            .arg(src)
-            .arg("-o")
-            .arg(&o);
+            .args(&defs);
+        if !c_lang && std::fs::read_to_string(src).is_ok_and(|t| defines_main(&t)) {
+            // The test's own `main` runs under the generated testbench (`carcilator_vpi::shim`).
+            let sdir = Path::new(src).parent().map(Path::to_path_buf).unwrap_or_default();
+            cc.arg("-Dmain=carc_cxx_main").arg("-include").arg(mdir_abs.join("carc_cxx_main.h"));
+            cc.arg(format!("-DVM_PREFIX={prefix}"))
+                .arg(format!("-DVM_PREFIX_INCLUDE=<{prefix}.h>"))
+                .arg(format!("-DTEST_OBJ_DIR={}", mdir_abs.display()))
+                .arg("-I")
+                .arg(&sdir);
+            if let Some(up) = sdir.parent() {
+                cc.arg("-I").arg(up);
+            }
+        }
+        cc.arg(src).arg("-o").arg(&o);
         run_cc(&mut cc, src)?;
         objs.push(o);
     }
     Ok(objs)
+}
+
+/// A C++ identifier for Verilog name `n`: anything outside `[A-Za-z0-9_]` becomes `__0<hex>`
+/// (`AstNode::encodeName`).
+fn cxx_ident(n: &str) -> String {
+    let mut s = String::new();
+    for c in n.chars() {
+        if c.is_ascii_alphanumeric() || c == '_' {
+            s.push(c);
+        } else {
+            s.push_str(&format!("__0{:02x}", c as u32));
+        }
+    }
+    s
+}
+
+/// `V<top>.h` for the C++ shim: the class whose public members are the top ports
+/// (`V3EmitCModel.cpp` `emitHeader`), each forwarding to the Rust model by name.
+pub(crate) fn model_header(prefix: &str, d: &Design) -> String {
+    let mut ports = Vec::new();
+    if let Some(&top) = d.tops.first() {
+        for v in d.defs[d.insts[top].def].vars.iter() {
+            if matches!(v.kind, carc_ir::VarKind::Port { .. }) {
+                ports.push(v.name.to_string());
+            }
+        }
+    }
+    let mut members = String::new();
+    let mut inits = String::new();
+    for p in &ports {
+        let id = cxx_ident(p);
+        members.push_str(&format!("    CarcPort {id};\n"));
+        inits.push_str(&format!(", {id}(\"{p}\")"));
+    }
+    format!(
+        "#ifndef CARCILATOR_MODEL_H_{prefix}\n#define CARCILATOR_MODEL_H_{prefix}\n#include \"verilated.h\"\n\
+class {prefix} final : public VerilatedModel {{\npublic:\n{members}\
+    explicit {prefix}(VerilatedContext* contextp, const char* name = \"TOP\")\n        : VerilatedModel(*contextp){inits} {{ (void)name; }}\n\
+    explicit {prefix}(const char* name = \"TOP\") = delete;\n\
+    void eval() {{ carc_shim_eval(); }}\n    void eval_step() {{ carc_shim_eval_step(); }}\n\
+    void eval_end_step() {{ carc_shim_eval_end_step(); }}\n    void final() {{ carc_shim_final(); }}\n\
+    bool eventsPending() {{ return carc_shim_events_pending() != 0; }}\n\
+    uint64_t nextTimeSlot() {{ return carc_shim_next_time_slot(); }}\n\
+    template <typename T> void trace(T*, int, int = 0) {{}}\n\
+    const char* name() const override {{ return \"TOP\"; }}\n\
+    const char* hierName() const override {{ return \"TOP\"; }}\n\
+    const char* modelName() const override {{ return \"{prefix}\"; }}\n}};\n#endif\n"
+    )
 }
 
 /// What the native flow links for the C compatibility layer.
@@ -431,6 +503,21 @@ pub(crate) fn prepare_native(
     w("verilated.h".to_owned(), VERILATED_H)?;
     w("vpi_user.h".to_owned(), VPI_USER_H)?;
     w("sv_vpi_user.h".to_owned(), SV_VPI_USER_H)?;
+    // A test's own C++ `main` is compiled against the shim view of `Verilated*` and `V<top>`.
+    if libs
+        .iter()
+        .any(|l| std::fs::read_to_string(l).is_ok_and(|t| defines_main(&t)))
+    {
+        w("verilated.h".to_owned(), SHIM_VERILATED_H)?;
+        w("verilated_vpi.h".to_owned(), SHIM_VERILATED_VPI_H)?;
+        w("verilated_vcd_c.h".to_owned(), SHIM_VCD_H)?;
+        w("verilated_fst_c.h".to_owned(), SHIM_FST_H)?;
+        w(
+            "carc_cxx_main.h".to_owned(),
+            "extern \"C\" int carc_cxx_main(int, char**);\n",
+        )?;
+        w(format!("{prefix}.h"), &model_header(prefix, d))?;
+    }
     let mut link = Vec::new();
     for f in &opts.ld_lib_files {
         let p = resolve(opts, f);

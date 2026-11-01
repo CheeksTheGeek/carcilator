@@ -568,6 +568,16 @@ pub fn call_cbs(reason: i32) -> bool {
     called
 }
 
+/// `VerilatedVpi::callTimedCbs`: the `cbAfterDelay` callbacks that are due.
+pub fn call_timed_cbs() -> bool {
+    call_cbs(cbAfterDelay)
+}
+
+/// `VerilatedVpiImp::hasCbs`.
+pub fn has_cbs(reason: i32) -> bool {
+    st(|s| !s.cur[reason as usize].is_empty())
+}
+
 /// `VerilatedVpiImp::callValueCbs` (`verilated_vpi.cpp:1396-1437`).
 pub fn call_value_cbs() -> bool {
     let n = st(|s| s.cur[cbValueChange as usize].len());

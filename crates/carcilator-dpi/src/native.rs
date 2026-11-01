@@ -133,6 +133,23 @@ pub unsafe fn from_cstr(p: *const std::ffi::c_char) -> Vec<u8> {
     }
 }
 
+/// A string an exported SV function hands back to C (`output`/`inout string`): C only borrows
+/// the `const char*`, so the text is kept in slot `slot` (one per export argument) until the
+/// next call that fills the same slot.
+pub fn stash_cstr(slot: usize, s: &[u8]) -> *const std::ffi::c_char {
+    thread_local! {
+        static STASH: std::cell::RefCell<std::collections::HashMap<usize, std::ffi::CString>> =
+            std::cell::RefCell::new(std::collections::HashMap::new());
+    }
+    STASH.with(|m| {
+        let c = to_cstring(s);
+        let p = c.as_ptr();
+        // The CString's heap buffer does not move when the map stores it.
+        m.borrow_mut().insert(slot, c);
+        p
+    })
+}
+
 /// An `svLogic` (0, 1, 2 = Z, 3 = X) as the runtime's four-state [`Bit`].
 pub fn u8_to_logic(x: u8) -> Bit {
     match x & 3 {

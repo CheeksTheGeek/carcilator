@@ -349,6 +349,23 @@ pub(crate) fn wrapper(d: &Design, id: usize, rust: bool, hier: bool) -> Res<Stri
                         ),
                         format!("*a{k} = f64::from(c{k});"),
                     ),
+                    DpiC::Chandle => (
+                        format!(
+                            "let mut c{k}: carcilator_dpi::native::Chandle = {};",
+                            init(
+                                format!(
+                                    "carcilator_dpi::native::Chandle(carcilator_dpi::native::to_int({src}, true) as u64)"
+                                ),
+                                "carcilator_dpi::native::Chandle(0)".into()
+                            )
+                        ),
+                        format!(
+                            "*a{k} = {};",
+                            from_c(format!(
+                                "carcilator_dpi::native::from_int({w}, c{k}.0 as i64)"
+                            ))
+                        ),
+                    ),
                     DpiC::Str => (
                         format!(
                             "let mut c{k}: String = {};",
@@ -490,6 +507,26 @@ pub(crate) fn wrapper(d: &Design, id: usize, rust: bool, hier: bool) -> Res<Stri
                             init(format!("{src} as f32"), "0.0".into())
                         );
                         let _ = write!(post, "*a{k} = f64::from(c{k}); ");
+                        call.push(format!("&mut c{k}"));
+                    }
+                    DpiC::Chandle => {
+                        let _ = write!(
+                            pre,
+                            "let mut c{k}: *mut std::ffi::c_void = {}; ",
+                            init(
+                                format!(
+                                    "carcilator_dpi::native::to_int({src}, true) as usize as *mut std::ffi::c_void"
+                                ),
+                                "std::ptr::null_mut()".into()
+                            )
+                        );
+                        let _ = write!(
+                            post,
+                            "*a{k} = {}; ",
+                            from_c(format!(
+                                "carcilator_dpi::native::from_int({w}, c{k} as usize as i64)"
+                            ))
+                        );
                         call.push(format!("&mut c{k}"));
                     }
                     DpiC::Str => {
@@ -823,6 +860,8 @@ pub(crate) fn exports(
                 (Rt::Bits { .. }, false) => "&mut BitVec",
                 (Rt::Real, true) => "f64",
                 (Rt::Real, false) => "&mut f64",
+                (Rt::Str, true) => "Vec<u8>",
+                (Rt::Str, false) => "&mut Vec<u8>",
                 _ => return unsup(format!("DPI export `{name}` argument {k} of type {c:?}")),
             };
             let _ = write!(cparams, ", a{k}: {cty}");
@@ -844,7 +883,7 @@ pub(crate) fn exports(
             cargs.push(format!("a{k}"));
             // ---- C adapter: C value -> CIR value and back
             let ctyp = c_decl_ty(c, dir);
-            if matches!(c, DpiC::Other | DpiC::Void | DpiC::Str) {
+            if matches!(c, DpiC::Other | DpiC::Void) {
                 return unsup(format!("DPI export `{name}` argument {k} of class {c:?}"));
             }
             c_params.push(format!("a{k}: {ctyp}"));
@@ -876,6 +915,8 @@ pub(crate) fn exports(
                 DpiC::Real => format!("unsafe {{ *a{k} }}"),
                 DpiC::ShortReal if input => format!("f64::from(a{k})"),
                 DpiC::ShortReal => format!("f64::from(unsafe {{ *a{k} }})"),
+                DpiC::Str if input => format!("unsafe {{ {nt}::from_cstr(a{k}) }}"),
+                DpiC::Str => format!("unsafe {{ {nt}::from_cstr(*a{k}) }}"),
                 _ => unreachable!(),
             };
             let cin = match r {
@@ -892,6 +933,8 @@ pub(crate) fn exports(
                         cin
                     } else if matches!(r, Rt::Bits { .. }) {
                         format!("BitVec::zero({w})")
+                    } else if matches!(r, Rt::Str) {
+                        "Vec::<u8>::new()".into()
                     } else {
                         "0.0".into()
                     }
@@ -915,6 +958,10 @@ pub(crate) fn exports(
                     ),
                     DpiC::Real => format!("unsafe {{ *a{k} = t{k} }};"),
                     DpiC::ShortReal => format!("unsafe {{ *a{k} = t{k} as f32 }};"),
+                    DpiC::Str => format!(
+                        "unsafe {{ *a{k} = {nt}::stash_cstr({}, &t{k}) }};",
+                        (j << 16) | k
+                    ),
                     _ => unreachable!(),
                 };
                 let _ = write!(c_post, "{back} ");
@@ -929,6 +976,7 @@ pub(crate) fn exports(
                 DpiC::Chandle => format!("{nt}::from_int({w}, (X).0 as i64)"),
                 DpiC::Real => "X".to_string(),
                 DpiC::ShortReal => "f64::from(X)".to_string(),
+                DpiC::Str => "(X).as_bytes().to_vec()".to_string(),
                 _ => unreachable!(),
             };
             let rin = |x: &str| {
@@ -949,11 +997,17 @@ pub(crate) fn exports(
                 ));
                 r_call.push(rin(&format!("a{k}")));
             } else {
-                r_params.push(format!("a{k}: &mut {rty}"));
+                r_params.push(if c == DpiC::Str {
+                    format!("a{k}: &mut String")
+                } else {
+                    format!("a{k}: &mut {rty}")
+                });
                 let init = if inout {
                     rin(&format!("(*a{k})"))
                 } else if matches!(r, Rt::Bits { .. }) {
                     format!("BitVec::zero({w})")
+                } else if matches!(r, Rt::Str) {
+                    "Vec::<u8>::new()".into()
                 } else {
                     "0.0".into()
                 };
@@ -972,6 +1026,7 @@ pub(crate) fn exports(
                     }
                     DpiC::Real => format!("*a{k} = t{k};"),
                     DpiC::ShortReal => format!("*a{k} = t{k} as f32;"),
+                    DpiC::Str => format!("*a{k} = String::from_utf8_lossy(&t{k}).into_owned();"),
                     _ => unreachable!(),
                 };
                 let _ = write!(r_post, "{back} ");

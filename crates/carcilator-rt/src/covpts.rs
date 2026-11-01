@@ -59,6 +59,9 @@ pub struct Registry {
     slot: HashMap<u64, usize>,
     /// A registration call ran (even one that declared nothing): the run writes the file.
     registered: bool,
+    /// Hits of points whose registration has not run yet (a variable initialiser that counts a
+    /// line runs before the hidden registration variable's initialiser).
+    pending: HashMap<u64, u64>,
     /// FSM tables by FSM key and instance scope.
     fsm: HashMap<u64, HashMap<String, FsmTab>>,
 }
@@ -132,7 +135,7 @@ impl Registry {
                 self.pts.push(Pt {
                     name,
                     hier: hier.clone(),
-                    count: 0,
+                    count: self.pending.remove(&slot_id).unwrap_or(0),
                 });
             };
             if tog.is_empty() {
@@ -229,8 +232,9 @@ impl Registry {
 
     /// Count one hit of point `id`.
     pub fn hit(&mut self, id: u64) {
-        if let Some(&s) = self.slot.get(&id) {
-            self.pts[s].count += 1;
+        match self.slot.get(&id) {
+            Some(&s) => self.pts[s].count += 1,
+            None => *self.pending.entry(id).or_insert(0) += 1,
         }
     }
 

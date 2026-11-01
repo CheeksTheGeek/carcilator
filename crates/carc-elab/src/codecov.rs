@@ -74,6 +74,8 @@ pub(crate) enum SiteKind {
     LoopEnd,
     /// End of a subroutine body (key: the body).
     FuncEnd,
+    /// A module variable's declaration initialiser (key: the initialiser).
+    VarInit,
     /// The `then` arm of a `?:` (key: the expression).
     CondThen,
     /// The `else` arm of a `?:`.
@@ -129,6 +131,8 @@ pub(crate) struct CovGen {
     pub(crate) file_hint: String,
     /// Records of the FSM tables (`PT_FSMTAB`).
     pub(crate) fsm_tab: String,
+    /// Source files read for the position of a block's `begin`: masked text and line starts.
+    src: HashMap<String, Option<(String, Vec<usize>)>>,
 }
 
 fn key_of(kind: SiteKind, sp: SourceSpan, idx: u32) -> SiteKey {
@@ -154,6 +158,7 @@ impl CovGen {
             pos: None,
             file_hint: String::new(),
             fsm_tab: String::new(),
+            src: HashMap::new(),
         }
     }
 
@@ -185,18 +190,75 @@ impl CovGen {
     }
 
     fn line_track(&mut self, d: &sv_lang::Design, sp: SourceSpan) {
+        self.line_track_at(d, sp, None);
+    }
+
+    /// [`Self::line_track`] counting `line` instead of the line of `sp` when given.
+    fn line_track_at(&mut self, d: &sv_lang::Design, sp: SourceSpan, line: Option<u32>) {
         if !(self.line_on() || self.branch_on()) || self.if_cond {
             return;
         }
         if self.buffer_of_handle.get(&self.st.handle) != Some(&sp.start.buffer) {
             return;
         }
-        if let Some(l) = d.session().resolve_location(sp.start) {
-            self.lines
-                .entry(self.st.handle)
-                .or_default()
-                .insert(l.line as u32);
+        let line = match line {
+            Some(l) => Some(l),
+            None => d.session().resolve_location(sp.start).map(|l| l.line as u32),
+        };
+        if let Some(l) = line {
+            self.lines.entry(self.st.handle).or_default().insert(l);
         }
+    }
+
+    /// The line of the `begin` keyword that opens the block whose first statement starts at `sp`
+    /// (slang's block range starts at its first statement; Verilator's `AstBegin` has the line of
+    /// the keyword).
+    fn begin_line(&mut self, d: &sv_lang::Design, sp: SourceSpan) -> Option<u32> {
+        let l = d.session().resolve_location(sp.start)?;
+        let entry = self.src.entry(l.file.clone()).or_insert_with(|| {
+            let text = std::fs::read_to_string(&l.file).ok()?;
+            let masked = carc_front::src_text::mask_comments(&text);
+            let mut starts = vec![0usize];
+            for (i, b) in masked.bytes().enumerate() {
+                if b == b'\n' {
+                    starts.push(i + 1);
+                }
+            }
+            Some((masked, starts))
+        });
+        let (text, starts) = entry.as_ref()?;
+        let off = starts.get(l.line.checked_sub(1)?)? + l.column.checked_sub(1)?;
+        let b = text.as_bytes();
+        let mut e = off.min(b.len());
+        let skip_ws = |mut e: usize| {
+            while e > 0 && b[e - 1].is_ascii_whitespace() {
+                e -= 1;
+            }
+            e
+        };
+        e = skip_ws(e);
+        // `begin : name`
+        let mut w = e;
+        while w > 0 && carc_front::src_text::is_ident_byte(b[w - 1]) {
+            w -= 1;
+        }
+        let mut cand = e;
+        if w < e {
+            let c = skip_ws(w);
+            if c > 0 && b[c - 1] == b':' {
+                cand = skip_ws(c - 1);
+            }
+        }
+        let end = cand;
+        let mut st = end;
+        while st > 0 && carc_front::src_text::is_ident_byte(b[st - 1]) {
+            st -= 1;
+        }
+        if &text[st..end] != "begin" {
+            return None;
+        }
+        // 1-based line of `st`.
+        Some(starts.partition_point(|&s| s <= st) as u32)
     }
 
     /// `V3Coverage::linesCov`: comma separated ranges of the lines of a handle.
@@ -317,6 +379,25 @@ impl CovGen {
         self.st = saved;
     }
 
+    /// A variable declaration initialiser: Verilator turns `logic x = 0;` into an `initial` and
+    /// counts it as a block of its own line (`visit(AstNodeProcedure)`).
+    pub(crate) fn var_init(&mut self, d: &sv_lang::Design, init: SourceSpan) {
+        if !self.o.line {
+            return;
+        }
+        let Some(l) = d.session().resolve_location(init.start) else {
+            return;
+        };
+        let mut set = BTreeSet::new();
+        set.insert(l.line as u32);
+        let handle = self.next_handle + 1;
+        self.next_handle = handle;
+        self.lines.insert(handle, set);
+        let st = St { on: true, handle };
+        let lc = self.lines_cov(st);
+        self.decl(d, init, 0, "line", "block", lc, key_of(SiteKind::VarInit, init, 0));
+    }
+
     /// Walk a continuous assignment's right-hand side for `?:` branch points.
     pub(crate) fn cont_assign(&mut self, d: &sv_lang::Design, rhs: Expression<'_>) {
         if !self.o.branch {
@@ -335,6 +416,7 @@ impl CovGen {
 
     fn stmt(&mut self, d: &sv_lang::Design, s: Statement<'_>) {
         let sp = s.source_range();
+
         match s.kind() {
             SK::Empty | SK::VariableDeclaration => {
                 self.line_track(d, sp);
@@ -354,6 +436,25 @@ impl CovGen {
             | SK::ForLoop
             | SK::RepeatLoop
             | SK::ForeachLoop => self.looped(d, s),
+            SK::Block => {
+                if Self::is_stop(s) {
+                    self.st.on = false;
+                }
+                // A `begin` block counts at the line of its keyword (`visit(AstBegin)`).
+                let bl = if s.block_kind() == Some(sv_lang::StatementBlockKind::Sequential) {
+                    self.begin_line(d, sp)
+                } else {
+                    None
+                };
+                for c in s.as_sem_node().children() {
+                    if let Some(c) = c.as_statement() {
+                        self.stmt(d, c);
+                    } else if let Some(e) = c.as_expression() {
+                        self.expr(d, e, false);
+                    }
+                }
+                self.line_track_at(d, sp, bl);
+            }
             _ => {
                 if Self::is_stop(s) {
                     self.st.on = false;

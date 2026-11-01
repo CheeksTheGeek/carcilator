@@ -100,7 +100,7 @@ impl Pos {
     }
 
     /// `(line, column)`, 1-based, of the first token of `sym`'s declaration.
-    fn of(&self, sym: Symbol<'_>) -> (u32, u32) {
+    pub(crate) fn of(&self, sym: Symbol<'_>) -> (u32, u32) {
         for (t, text) in &self.trees {
             let Some(n) = sym.syntax(t) else { continue };
             let off = n.byte_range().start.min(text.len());

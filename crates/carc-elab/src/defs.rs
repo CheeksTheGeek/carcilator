@@ -1266,6 +1266,7 @@ pub(crate) fn elaborate(design: &sv_lang::Design, opts: ElabOptions) -> (Design,
         coverage_user: opts.coverage_user || opts.coverage,
         cov_max_bins: opts.coverage_max_bins,
         cov_merge: opts.coverage_merge_instances,
+        code_cov: opts.code_cov,
         nets4: false,
         z: None,
     };
@@ -1710,6 +1711,9 @@ fn build_def<'d>(
         drive: None,
         in_class: false,
         item_z: false,
+        cov: mode.code_cov.any().then(|| {
+            crate::codecov::CovGen::new(mode.code_cov, me, &info.body.name().to_string())
+        }),
     };
     cx.samp.enabled = true;
     cx.samp.base = def.vars.len();
@@ -1816,6 +1820,7 @@ fn build_def<'d>(
         conns.push(lower_conns(&mut cx, &mut types, &mut def, ci, child));
     }
     crate::sampled::finish_samples(&mut cx, &mut types, &mut def);
+    crate::codecov::finish(&mut cx, &mut types, &mut def, me, tree);
     finish_waits(&mut cx, &mut types, &mut def.bodies);
     DefOut {
         def,
@@ -1932,6 +1937,7 @@ fn build_pkg<'d>(
         drive: None,
         in_class: false,
         item_z: false,
+        cov: None,
     };
     let mut func_msgs = Vec::new();
     for &fs in &pi.funcs {
@@ -2094,7 +2100,17 @@ pub(crate) fn lower_func<'d>(
     // Locals declared in the subroutine's own scope take their initialisers on each call.
     lw.block_inits(sym);
     if let Some(st) = sym.body() {
+        if mcx.is_none()
+            && let Some(g) = lw.cx.cov.as_mut()
+        {
+            let d = lw.cx.design;
+            let p = g.pos_of(d, sym);
+            g.procedure(d, p, st, crate::codecov::SiteKind::FuncEnd);
+        }
         lw.stmt(st);
+        if !lw.terminated {
+            lw.cov_site(crate::codecov::SiteKind::FuncEnd, st.source_range(), 0);
+        }
     }
     if !lw.terminated {
         lw.b.jump(exit);
@@ -2134,6 +2150,11 @@ fn lower_item<'d>(
                 lw.cx.drive = Some(crate::prim::drive_of(&ds));
             }
             if let Some(a) = s.continuous_assign_assignment() {
+                if let Some(g) = lw.cx.cov.as_mut()
+                    && let Some(rhs) = a.operands().get(1).copied()
+                {
+                    g.cont_assign(lw.cx.design, rhs);
+                }
                 lw.cont_assign(a, s.continuous_assign_delay());
             }
             lw.b.ret(None);
@@ -2217,6 +2238,12 @@ fn lower_proc<'d>(
         lw.b.ret(None);
         return (kind, Sensitivity::None, lw.b.finish());
     };
+    let whole = st;
+    if let Some(g) = lw.cx.cov.as_mut() {
+        let d = lw.cx.design;
+        let p = g.pos_of(d, s);
+        g.procedure(d, p, whole, crate::codecov::SiteKind::ProcEnd);
+    }
     let mut sens = match kind {
         ProcKind::AlwaysComb | ProcKind::AlwaysLatch => Sensitivity::Implicit,
         _ => Sensitivity::None,
@@ -2298,6 +2325,7 @@ fn lower_proc<'d>(
     }
     lw.stmt(st);
     if !lw.terminated {
+        lw.cov_site(crate::codecov::SiteKind::ProcEnd, whole.source_range(), 0);
         lw.b.ret(None);
     }
     (kind, sens, lw.b.finish())

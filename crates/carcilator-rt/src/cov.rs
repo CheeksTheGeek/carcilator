@@ -379,6 +379,8 @@ pub struct CovDb {
     pub write_file: bool,
     /// Last owner token handed out.
     owners: u128,
+    /// Code coverage points (line, branch, toggle, expression, user, FSM).
+    pub pts: crate::covpts::Registry,
 }
 
 /// A pending illegal-bin report: `file:line` and the message, `\u{1f}`-separated.
@@ -1370,7 +1372,7 @@ impl CovDb {
 
     /// Any covergroup instance was created.
     pub fn is_empty(&self) -> bool {
-        self.insts.is_empty()
+        self.insts.is_empty() && self.pts.is_empty()
     }
 
     fn inst(&mut self, h: u128) -> Option<&mut Inst> {
@@ -1389,6 +1391,19 @@ impl CovDb {
     pub fn exec(&mut self, opc: u16, text: &str, a: &[u128]) -> Ret {
         let arg = |i: usize| a.get(i).copied().unwrap_or(0);
         match opc {
+            crate::covpts::op::PT_REG => {
+                self.write_file = true;
+                self.pts.register(text);
+                Ret::Void
+            }
+            crate::covpts::op::PT_HIT => {
+                self.pts.hit(arg(0) as u64);
+                Ret::Void
+            }
+            crate::covpts::op::PT_TOG => {
+                self.pts.toggle(arg(0) as u64, arg(1), arg(2), arg(3) as u32);
+                Ret::Void
+            }
             op::NEW => {
                 self.write_file |= arg(2) != 0;
                 self.insts.push(Inst {
@@ -1915,6 +1930,7 @@ impl CovDb {
                 }
             }
         }
+        self.pts.collect(&mut events);
         let mut s = String::from("# SystemC::Coverage-3\n");
         for (name, (hier, count)) in events {
             let _ = write!(s, "C '{name}");
@@ -1939,7 +1955,7 @@ fn escape(text: &str) -> String {
     r
 }
 
-fn kv(key: &str, value: &str) -> String {
+pub(crate) fn kv(key: &str, value: &str) -> String {
     let k = if key.len() == 1 && key.as_bytes()[0].is_ascii_alphabetic() {
         key.to_string()
     } else {
@@ -1958,13 +1974,20 @@ fn kv(key: &str, value: &str) -> String {
         "weight" => "w",
         "type" => "t",
         "page" => "page",
+        "comment" => "o",
+        "linescov" => "S",
+        "per_instance" => "P",
+        "fsm_var" => "Fv",
+        "fsm_from" => "Ff",
+        "fsm_to" => "Ft",
+        "fsm_tag" => "Fg",
         _ => &k,
     };
     format!("\u{1}{short}\u{2}{}", escape(value))
 }
 
 /// `VerilatedCovImp::combineHier`.
-fn combine_hier(old: &str, add: &str) -> String {
+pub(crate) fn combine_hier(old: &str, add: &str) -> String {
     if old == add || add.is_empty() {
         return old.to_string();
     }

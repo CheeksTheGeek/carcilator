@@ -64,6 +64,8 @@ pub(crate) struct Cx<'a, 'd> {
     pub in_class: bool,
     /// The item being lowered can carry Z (`zset`): its expressions stay four-state in `nets4` mode.
     pub item_z: bool,
+    /// Code coverage points of this definition (`--coverage-line` and friends); `None` when off.
+    pub cov: Option<crate::codecov::CovGen>,
 }
 
 impl Cx<'_, '_> {
@@ -1653,7 +1655,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     return self.poison(ty);
                 };
                 // An arm that calls a subroutine runs only when taken (LRM 11.4.11).
-                if !self.is_bits(ty) || crate::stmt::has_call(a) || crate::stmt::has_call(b) {
+                let cov = self.cov_has_site(crate::codecov::SiteKind::CondThen, sp, 0);
+                if cov || !self.is_bits(ty) || crate::stmt::has_call(a) || crate::stmt::has_call(b)
+                {
                     return self.cond_aggregate(c, a, b, ty, sp);
                 }
                 // The arms of a wildcard `?:` are wildcard operands themselves.
@@ -1924,11 +1928,15 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let (tb, eb, join) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
         self.set_loc(sp);
         self.b.branch(c, tb, eb);
-        for (blk, arm) in [(tb, a), (eb, b)] {
+        for (blk, arm, kind) in [
+            (tb, a, crate::codecov::SiteKind::CondThen),
+            (eb, b, crate::codecov::SiteKind::CondElse),
+        ] {
             self.b.switch_to(blk);
             let v = self.expr(arm);
             let v = self.fit(v, ty);
             self.b.write(Place::Local(l), v, WriteKind::Blocking);
+            self.cov_site(kind, sp, 0);
             self.b.jump(join);
         }
         self.b.switch_to(join);

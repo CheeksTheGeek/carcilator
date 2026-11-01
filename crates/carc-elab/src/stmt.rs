@@ -5,6 +5,7 @@
 //! terminating statement (`return`, `break`, `continue`) lowering continues in a fresh block that
 //! nothing jumps to, so later statements never overwrite a terminator.
 
+use crate::codecov::SiteKind;
 use crate::expr::Lower;
 use carc_ir::BodyBuilder;
 use carc_ir::{
@@ -512,21 +513,26 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
         let c = self.cond_of(conds[0].expr());
         let (tb, join) = (self.b.new_block(), self.b.new_block());
-        let eb = if s.else_branch().is_some() {
+        let sp = s.source_range();
+        let eb = if s.else_branch().is_some() || self.cov_has_site(SiteKind::IfElse, sp, 0) {
             self.b.new_block()
         } else {
             join
         };
-        self.set_loc(s.source_range());
+        self.set_loc(sp);
         self.b.branch(c, tb, eb);
         self.b.switch_to(tb);
         if let Some(t) = s.then_branch() {
             self.stmt(t);
         }
+        self.cov_site(SiteKind::IfThen, sp, 0);
         self.b.jump(join);
-        if let Some(e) = s.else_branch() {
+        if eb != join {
             self.b.switch_to(eb);
-            self.stmt(e);
+            if let Some(e) = s.else_branch() {
+                self.stmt(e);
+            }
+            self.cov_site(SiteKind::IfElse, sp, 0);
             self.b.jump(join);
         }
         self.b.switch_to(join);
@@ -712,7 +718,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
             let blk = self.b.new_block();
             cases.push((CaseLabel { items }, blk));
-            arms.push((blk, it.stmt()));
+            arms.push((blk, it.stmt(), arms.len() as u32));
         }
         let default = match s.default_case() {
             Some(_) => self.b.new_block(),
@@ -726,14 +732,16 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             mode,
             check,
         });
-        for (blk, st) in arms {
+        for (blk, st, idx) in arms {
             self.b.switch_to(blk);
             self.stmt(st);
+            self.cov_site(SiteKind::CaseItem, sp, idx);
             self.b.jump(join);
         }
         if let Some(d) = s.default_case() {
             self.b.switch_to(default);
             self.stmt(d);
+            self.cov_site(SiteKind::CaseItem, sp, u32::MAX);
             self.b.jump(join);
         }
         self.b.switch_to(join);
@@ -879,6 +887,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.b.switch_to(body_blk);
         self.loops.push((exit, step_blk));
         self.stmt(body);
+        self.cov_site(SiteKind::LoopEnd, body.source_range(), 0);
         self.loops.pop();
         self.b.jump(step_blk);
         self.b.switch_to(step_blk);

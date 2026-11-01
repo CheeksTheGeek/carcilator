@@ -1072,3 +1072,69 @@ endmodule
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("sum=27"), "native output: {text}");
 }
+
+/// Triggers on wide (> 128 bit) values are static: an edge looks at bit 0 of the vector (word 0),
+/// a change compares the whole vector, and the units that wait on them run on the static schedule, not
+/// on the event kernel (C906 has them).
+#[test]
+fn triggers_on_wide_values_are_static() {
+    let src = r#"
+module tb;
+  logic clk = 0;
+  wire [199:0] bus = {49'b0, clk, 146'b0, ~clk, 2'b0, clk};
+  logic [7:0] pc = 0, cc = 0;
+  always @(posedge bus) pc <= pc + 1;
+  always @(bus) cc <= cc + 1;
+  initial forever #5 clk = ~clk;
+  initial begin
+    #52;
+    $display("pc=%0d cc=%0d", pc, cc);
+    $finish;
+  end
+endmodule
+"#;
+    let d = elaborate_src("wide_trigger", src);
+    let want = interp(&d);
+    assert!(want.1.contains("pc=5 cc=11"), "unexpected output: {want:?}");
+    let got = run_generated(&d, "wide_trigger");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(
+        last_static_units() > 0,
+        "the wide triggers kept the units on the event kernel"
+    );
+}
+
+/// Level-sensitive processes over elements of an unpacked array (`always @(mem[1] or mem[2])`)
+/// and over the whole array (`always @*` with a variable index) run on the static schedule: the
+/// sample is the element, or a copy of the elements compared with the previous one (C906's debug
+/// module has `always @(... or progbuf[4] or progbuf[5] ...)`).
+#[test]
+fn level_triggers_on_an_unpacked_array_are_static() {
+    let src = r#"
+module tb;
+  bit clk = 0;
+  bit [7:0] mem [0:3];
+  bit [1:0] idx = 0;
+  bit [7:0] rd = 0, n = 1, tot = 0, sum = 0;
+  always @(posedge clk) begin mem[idx] <= n; idx <= idx + 1; n <= n + 3; end
+  always @(mem[1] or mem[2]) tot <= mem[1] + mem[2];
+  always @* rd = mem[idx];
+  always @(rd) sum <= sum + rd;
+  initial forever #5 clk = ~clk;
+  initial begin
+    #82;
+    $display("rd=%0d idx=%0d tot=%0d sum=%0d", rd, idx, tot, sum);
+    $finish;
+  end
+endmodule
+"#;
+    let d = elaborate_src("array_level", src);
+    let want = interp(&d);
+    assert!(want.1.contains("tot="), "unexpected output: {want:?}");
+    let got = run_generated(&d, "array_level");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(
+        last_static_units() > 0,
+        "the array level term kept the unit on the event kernel"
+    );
+}

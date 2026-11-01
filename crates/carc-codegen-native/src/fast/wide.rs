@@ -478,7 +478,7 @@ fn as_arr(v: &str, w: u32) -> String {
 
 /// Expression (type for `w`) selecting bits of the wide value `base` (width `rw`); bits outside
 /// read 0.
-fn sel_expr_w(base: &str, rw: u32, off: &Off, w: u32) -> String {
+pub(super) fn sel_expr_w(base: &str, rw: u32, off: &Off, w: u32) -> String {
     let sel = |l: &str| {
         if w > 128 {
             format!("w_sel::<{}>(&{base}, {rw}, {l}, {w})", kw(w))

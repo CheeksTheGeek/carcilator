@@ -437,6 +437,7 @@ pub(crate) fn build_class<'d>(
         drive: None,
         in_class: true,
         item_z: false,
+        cov: None,
     };
     for (fi, ms) in ci.methods.iter().enumerate() {
         let mcx = MethodCx {

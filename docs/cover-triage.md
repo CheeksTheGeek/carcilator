@@ -89,3 +89,70 @@ against `docs/regress-status-v2.tsv` / `docs/regress-status-native.tsv`:
   (run-time `%Error` for non-positive bin counts), `t_vlcov_covergroup_report` (per-instance dat
   records for non-constant weights).
 * `--protect-ids` obfuscation, FSM/line/toggle/expr coverage, diagnostics (`*_bad`).
+
+# Code coverage triage (lane v4-codecov)
+
+Filter `t_(cover_|coverage|vlcov)` without `covergroup` (about 95 tests), interpreter, main 5fb6655, first error of
+`driver.log`/`vlt_sim.log`. `--coverage`, `--coverage-line/-branch/-toggle/-expr/-fsm` were accepted and wrote no
+`coverage.dat` (only covergroups did).
+
+| Cause | Tests | Needs |
+|---|---|---|
+| FSM, annotate only (`verilator_coverage --annotate` of an absent dat) | `t_cover_fsm_{basic,beginif,case_next_ok_multi,empty_reset,expand_auto,expand_auto_expand,expand_full,expand_pragma,multi_inst,negative_extract,noreset,policy_accept_multi,reset,sel,sel_assign,wide_sparse,two_proc_multi}`, `t_vlcov_fsm_report` (18) | FSM extraction, `fsm_*` keys in the dat; annotation is the reference `verilator_coverage` |
+| FSM, dat compared with a golden | `t_cover_fsm_{plain_always_ignore_multi,plain_always_zerohit_multi,transition_shapes_multi,transition_shapes_no_inline}` (4) | same, plus point order/naming |
+| FSM diagnostics (verilator must fail / warn text) | `*_bad`, `*_warn*`, `*_unsup` (8) | FSM detector warnings; some need `--exe` C++ harness |
+| `--dump-tree` expected | `t_cover_fsm_nonenum_literal`, `t_cover_otherdecl_dump` (2) | Verilator tree dump, out of scope |
+| line / branch points | `t_cover_main`, `t_cover_line_wide_ternary`, `t_cover_fsm_flag_off` (3) | `V3Coverage` line/branch points + dat writer |
+| per-instance | `t_cover_per_instance_{inline,noinline,user}` (3) | line/branch/toggle/user points, `P` key per instance hierarchy |
+| toggle | `t_cover_toggle`, `_underscore`, `_width` (3) | toggle points; the interpreter also fails on a union field (`field of Union`) |
+| `--coverage-user` hierarchy | `t_cover_sva_notflat` (1) | `cover` directive point naming |
+| `$c` inline C | `t_cover_branch_only`, `_line_only`, `_line_cc`, `_line_cc_vlt`, `_line_trace` (5) | out of scope |
+| `find_first` array method / `$dist_erlang` | `t_cover_expr`, `_expr_max`, `_expr_trace`, `_line_expr_cc`, `_sys_line_expr` (5) | expression coverage after those system calls exist |
+| C++ harness (`--exe`) | `t_cover_hier_{inline,noinline}`, `t_cover_lib`, `_lib_legacy` (4) | out of scope |
+| `--trace-coverage` VCD | `t_cover_trace_always`, `t_cover_sva_trace` (2) | trace of coverage counters |
+| SVA cover sequences | `t_cover_sequence*`, `t_coverage_prop_seq` | lane v4-sva3 |
+
+## What this lane built (v4-codecov)
+
+Filter `t_(cover|covergroup|vlcov|typename_class|class|assert_cover)` (468 tests), no pass->fail against
+`docs/regress-status-v2.tsv` / `docs/regress-status-native.tsv`:
+
+| | before | after |
+|---|---|---|
+| interpreter | 232 | 234 (`t_cover_main`, `t_cover_fsm_flag_off`) |
+| native (pure native, no hybrid) | 227 | 235 (the same two, `t_cover_toggle_underscore`, `t_cover_toggle_width` (the interpreter cannot run their real-valued union), and four `t_class_*` that earlier lanes fixed) |
+
+Design (`crates/carc-elab/src/codecov.rs`, `crates/carcilator-rt/src/covpts.rs`):
+
+* A walk over the slang AST of each procedure/subroutine (`CovGen::procedure`) makes the same decisions as
+  `V3Coverage.cpp` (a handle per block/if leg/case item, `linesCov`, the elsif/half-if/branch rules, `$stop` switching
+  a block off, `?:` arms for assignment right-hand sides) and records *sites*; the lowering of `if`, `case`, loops,
+  `?:` and the end of a procedure asks for the site and emits `SysFn::Cov(PT_HIT, id)`. With coverage off the table
+  does not exist and the CIR is unchanged.
+* Toggle points are a hidden shadow variable and an `always_comb`-style process per variable
+  (`PT_TOG`: `VL_COV_TOGGLE_CHG` on the old and new value), over the leaves of packed arrays, packed structs and
+  enums (`toggleVarRecurse`), with `varIgnoreToggle`'s exclusions (non-`bit`/`logic` types, consts, reals, strings,
+  leading underscore unless `--coverage-underscore`, wider than `--coverage-max-width`).
+* The points of a definition are declared by `PT_REG` in the initialiser of a hidden variable, so a point that never
+  ran is written with a zero count. Counters belong to the definition; `h` is `combineHier` over the instance paths
+  (which is why `combine_hier` now follows the reference exactly: it does not back up to a `.`).
+* `coverage.dat` keys: `f l n t page o S` (+ `Fv Ff Ft Fg` for FSM) then `h`, sorted by record text, as
+  `VerilatedCovImp::write` does.
+
+Not done, with the reason:
+
+* **FSM** (29 tests): needs `V3FsmDetect` (2.5k lines: enum state recognition, reset arc reconstruction, `*_multi`
+  policies, `--coverage-fsm-expand`). The dat format side exists (`fsm_*` fields of a record, the `P`/`Fv..Fg` keys);
+  there is no detector. `t_cover_fsm_flag_off` passes because the file is now written.
+* **`--coverage-per-instance`** (`t_cover_per_instance_*`): counters are per definition. Per-instance counts need the
+  instance path at run time (a string argument to `SysFn::Cov`, or an instance ordinal), i.e. an edit of both backends.
+* **User coverage points** (`cover property` / `cover` with `--coverage-user`; `t_cover_sva_notflat`,
+  `t_cover_per_instance_user`): `page v_user`, the label as comment and `hier` suffix, the label's position.
+  `lower_proc`/`assertion.rs` run the pass action but declare no point.
+* **Expression coverage** (`--coverage-expr`): not started; its five tests also need `find_first` / `$dist_erlang`.
+* **Unpacked arrays and class members** get no toggle points; classes get no line/branch points; `coverage_off`
+  pragmas and `.vlt` `coverage_off` are not read; `assert` statements get no `if` branch points.
+* **Always-comb activation counts**: the interpreter and native kernels run a comb process once more at time 0 than
+  Verilator's static order does (`t_cover_line_wide_ternary`: 11 against 10); the points themselves match the
+  reference file exactly. That is a scheduling question (perf3's area), not a coverage one.
+* `$c` (5 tests), C++ harness (4), `--trace-coverage` VCD (2), `--dump-tree` (2): out of scope.

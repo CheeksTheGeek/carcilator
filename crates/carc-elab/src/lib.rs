@@ -32,6 +32,7 @@ mod assertctl;
 mod assertion;
 mod class;
 mod clocking;
+mod codecov;
 mod covergroup;
 mod defs;
 mod enummeth;
@@ -52,6 +53,8 @@ mod zset;
 
 use carc_ir::Design;
 use carc_util::{Code, Diag, Severity};
+
+pub use codecov::CodeCov;
 
 /// Elaboration options.
 #[derive(Clone, Copy, Debug)]
@@ -84,6 +87,8 @@ pub struct ElabOptions {
     pub coverage_max_bins: u32,
     /// `--coverage-merge-instances`: the default of `type_option.merge_instances` is 1.
     pub coverage_merge_instances: bool,
+    /// Code coverage kinds (`--coverage-line`, `-branch`, `-toggle`, ...), see [`codecov`].
+    pub code_cov: CodeCov,
 }
 
 impl Default for ElabOptions {
@@ -100,6 +105,7 @@ impl Default for ElabOptions {
             coverage_user: false,
             coverage_max_bins: 1024,
             coverage_merge_instances: false,
+            code_cov: CodeCov::default(),
         }
     }
 }

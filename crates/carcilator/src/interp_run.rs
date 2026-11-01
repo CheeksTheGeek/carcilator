@@ -32,6 +32,18 @@ pub(crate) fn elaborate(
         coverage_user: opts.flag("coverage-user"),
         coverage_max_bins: u32::try_from(opts.int("coverage-max-bins")).unwrap_or(u32::MAX),
         coverage_merge_instances: opts.flag("coverage-merge-instances"),
+        code_cov: carc_elab::CodeCov {
+            line: opts.flag("coverage-line"),
+            branch: opts.flag("coverage-branch"),
+            toggle: opts.flag("coverage-toggle"),
+            expr: opts.flag("coverage-expr"),
+            user: opts.flag("coverage-user"),
+            fsm: opts.flag("coverage-fsm"),
+            underscore: opts.flag("coverage-underscore"),
+            per_instance: opts.flag("coverage-per-instance"),
+            max_width: u32::try_from(opts.int("coverage-max-width")).unwrap_or(256),
+            expr_max: u32::try_from(opts.int("coverage-expr-max")).unwrap_or(32),
+        },
         // The regression driver's main names the model (`top`): `%m` starts with it.
         model_prefix: match crate::dpi_lib::classify(opts) {
             Ok(crate::dpi_lib::Parts {

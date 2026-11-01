@@ -1401,7 +1401,8 @@ impl CovDb {
                 Ret::Void
             }
             crate::covpts::op::PT_TOG => {
-                self.pts.toggle(arg(0) as u64, arg(1), arg(2), arg(3) as u32);
+                self.pts
+                    .toggle(arg(0) as u64, arg(1), arg(2), arg(3) as u32);
                 Ret::Void
             }
             op::NEW => {

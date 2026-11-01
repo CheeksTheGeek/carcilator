@@ -158,10 +158,6 @@ impl CovGen {
         self.sites.get(&key_of(kind, sp, idx)).map(Vec::as_slice)
     }
 
-    pub(crate) fn has_points(&self) -> bool {
-        !self.recs.is_empty()
-    }
-
     fn line_on(&self) -> bool {
         self.st.on && self.o.line
     }
@@ -340,7 +336,11 @@ impl CovGen {
             }
             SK::Conditional => self.conditional(d, s),
             SK::Case => self.case(d, s),
-            SK::WhileLoop | SK::DoWhileLoop | SK::ForeverLoop | SK::ForLoop | SK::RepeatLoop
+            SK::WhileLoop
+            | SK::DoWhileLoop
+            | SK::ForeverLoop
+            | SK::ForLoop
+            | SK::RepeatLoop
             | SK::ForeachLoop => self.looped(d, s),
             _ => {
                 if Self::is_stop(s) {
@@ -373,11 +373,7 @@ impl CovGen {
         let is_assign = e.kind() == EK::Assignment;
         let through = matches!(e.kind(), EK::ElementSelect | EK::RangeSelect) && rhs_ok;
         for (i, c) in e.operands().into_iter().enumerate() {
-            let ok = if is_assign {
-                i == 1
-            } else {
-                through && i == 0
-            };
+            let ok = if is_assign { i == 1 } else { through && i == 0 };
             self.expr(d, c, ok);
         }
         self.line_track(d, sp);
@@ -486,7 +482,15 @@ impl CovGen {
             } else if first_elsif || cont_elsif {
                 if line_on(if_state, &self.o) {
                     let lc = self.lines_cov(if_state);
-                    self.decl(d, sp, 0, "line", "elsif", lc, key_of(SiteKind::IfThen, sp, 0));
+                    self.decl(
+                        d,
+                        sp,
+                        0,
+                        "line",
+                        "elsif",
+                        lc,
+                        key_of(SiteKind::IfThen, sp, 0),
+                    );
                 }
             } else {
                 if line_on(if_state, &self.o) {
@@ -495,7 +499,15 @@ impl CovGen {
                 }
                 if line_on(else_state, &self.o) {
                     let lc = self.lines_cov(else_state);
-                    self.decl(d, sp, 1, "line", "else", lc, key_of(SiteKind::IfElse, sp, 0));
+                    self.decl(
+                        d,
+                        sp,
+                        1,
+                        "line",
+                        "else",
+                        lc,
+                        key_of(SiteKind::IfElse, sp, 0),
+                    );
                 }
             }
         }
@@ -534,7 +546,15 @@ impl CovGen {
             if self.line_on() {
                 self.line_track(d, at);
                 let lc = self.lines_cov(self.st);
-                self.decl(d, at, 0, "line", "case", lc, key_of(SiteKind::CaseItem, sp, idx));
+                self.decl(
+                    d,
+                    at,
+                    0,
+                    "line",
+                    "case",
+                    lc,
+                    key_of(SiteKind::CaseItem, sp, idx),
+                );
             }
             self.st = saved;
         }
@@ -611,7 +631,8 @@ impl Lower<'_, '_, '_, '_> {
         let Some(ids) = g.site(kind, sp, idx) else {
             return;
         };
-        for id in ids.to_vec() {
+        let ids: Vec<u64> = ids.into();
+        for id in ids {
             self.cov_hit(id);
         }
     }
@@ -732,13 +753,18 @@ fn leaves(t: &sv_lang::Type<'_>, off: u32, comment: &str, out: &mut Vec<Leaf>) {
         && let Some(e) = t.element_type()
     {
         let ec = e.canonical();
-        let composite = ec.is_packed_array() || ec.is_enum() || ec.is_packed_union() || is_struct(&ec);
+        let composite =
+            ec.is_packed_array() || ec.is_enum() || ec.is_packed_union() || is_struct(&ec);
         let r = t.packed_array_range();
         if composite {
             let w = ec.bit_width() as u32;
             let (lo, hi) = (r.left.min(r.right), r.left.max(r.right));
             for idx in lo..=hi {
-                let pos = if r.left >= r.right { idx - r.right } else { r.right - idx };
+                let pos = if r.left >= r.right {
+                    idx - r.right
+                } else {
+                    r.right - idx
+                };
                 leaves(&e, off + pos as u32 * w, &format!("{comment}[{idx}]"), out);
             }
             return;
@@ -774,7 +800,11 @@ fn leaves(t: &sv_lang::Type<'_>, off: u32, comment: &str, out: &mut Vec<Leaf>) {
 }
 
 fn is_struct(t: &sv_lang::Type<'_>) -> bool {
-    t.is_integral() && !t.is_packed_array() && !t.is_enum() && !t.is_scalar() && !t.is_predefined_integer()
+    t.is_integral()
+        && !t.is_packed_array()
+        && !t.is_enum()
+        && !t.is_scalar()
+        && !t.is_predefined_integer()
         && t.fields().next().is_some()
 }
 
@@ -805,7 +835,9 @@ fn toggles(
         (g.o.max_width, g.o.underscore)
     };
     for vi in 0..info.var_syms.len() {
-        let Some(sym) = info.var_syms[vi] else { continue };
+        let Some(sym) = info.var_syms[vi] else {
+            continue;
+        };
         let vid = carc_ir::id::<carc_ir::VarId>(vi);
         let Some(t) = sym.declared_type().or_else(|| sym.value_type()) else {
             continue;
@@ -813,7 +845,8 @@ fn toggles(
         let is_io = info.ports.contains(&vid);
         let name = def.vars[vid].name.as_str().to_string();
         let c = t.canonical();
-        let ok = is_io || (!sym.variable_flags().contains(sv_lang::VariableFlags::CONST) && bit_logic(&t));
+        let ok = is_io
+            || (!sym.variable_flags().contains(sv_lang::VariableFlags::CONST) && bit_logic(&t));
         if !ok
             || sym.variable_flags().contains(sv_lang::VariableFlags::CONST)
             || c.is_floating()
@@ -834,7 +867,11 @@ fn toggles(
             let g = cx.cov.as_mut().expect("coverage generator");
             g.pos_of(cx.design, sym)
         };
-        let file = cx.cov.as_ref().map(|g| g.file_hint.clone()).unwrap_or_default();
+        let file = cx
+            .cov
+            .as_ref()
+            .map(|g| g.file_hint.clone())
+            .unwrap_or_default();
         let ty = info.var_ty[vi];
         let old = carc_ir::id::<carc_ir::VarId>(def.vars.len());
         def.vars.push(carc_ir::Var {

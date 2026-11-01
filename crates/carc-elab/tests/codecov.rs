@@ -60,7 +60,9 @@ fn procedure_block_point() {
         },
     );
     assert!(
-        dat.contains("\u{1}t\u{2}line\u{1}page\u{2}v_line/t\u{1}o\u{2}block\u{1}S\u{2}2-4\u{1}h\u{2}t' 1"),
+        dat.contains(
+            "\u{1}t\u{2}line\u{1}page\u{2}v_line/t\u{1}o\u{2}block\u{1}S\u{2}2-4\u{1}h\u{2}t' 1"
+        ),
         "{dat}"
     );
 }
@@ -77,8 +79,14 @@ fn if_else_branch_pair() {
             ..CodeCov::default()
         },
     );
-    assert!(dat.contains("\u{1}o\u{2}if\u{1}S\u{2}4\u{1}h\u{2}t' 1"), "{dat}");
-    assert!(dat.contains("\u{1}o\u{2}else\u{1}S\u{2}5\u{1}h\u{2}t' 0"), "{dat}");
+    assert!(
+        dat.contains("\u{1}o\u{2}if\u{1}S\u{2}4\u{1}h\u{2}t' 1"),
+        "{dat}"
+    );
+    assert!(
+        dat.contains("\u{1}o\u{2}else\u{1}S\u{2}5\u{1}h\u{2}t' 0"),
+        "{dat}"
+    );
 }
 
 /// Two instances of one module collapse to one record with the sum of the counts and a `*` in

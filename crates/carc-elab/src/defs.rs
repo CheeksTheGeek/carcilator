@@ -1711,9 +1711,10 @@ fn build_def<'d>(
         drive: None,
         in_class: false,
         item_z: false,
-        cov: mode.code_cov.any().then(|| {
-            crate::codecov::CovGen::new(mode.code_cov, me, &info.body.name().to_string())
-        }),
+        cov: mode
+            .code_cov
+            .any()
+            .then(|| crate::codecov::CovGen::new(mode.code_cov, me, info.body.name())),
     };
     cx.samp.enabled = true;
     cx.samp.base = def.vars.len();

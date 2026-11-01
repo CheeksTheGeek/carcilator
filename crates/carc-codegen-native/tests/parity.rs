@@ -380,3 +380,30 @@ endmodule
     // the reference prints `0 1 / 1 0 / 1 0` for the same hierarchy written with `input tri1 a`.
     assert!(out.starts_with("0 1\n1 0\n1 0\n"), "{out}");
 }
+
+/// A thread waiting on a variable the static partition writes sees the first change of it
+/// (lane v6-eh2, VeeR-EH2 hart arbiter): the static side told waiters only when it had last
+/// notified a different value (`np`), and `np` stayed at its initial 0 while the first
+/// evaluation had set the variable to 1 with nobody watching, so the 1 -> 0 change was dropped.
+#[test]
+fn waiter_sees_first_change_of_static_output_natively() {
+    let out = same(
+        "waiter_first_change",
+        r#"module t;
+  bit clk;
+  logic f;
+  logic x;
+  int cyc;
+  always #5 clk = ~clk;
+  always_ff @(posedge clk) begin
+    cyc <= cyc + 1;
+    f <= (cyc >= 3);
+  end
+  assign x = ~f;
+  always @(x) $display("%0t x=%b", $time, x);
+  always @(negedge clk) if (cyc == 6) $finish;
+endmodule
+"#,
+    );
+    assert!(out.contains("x=1\n") && out.contains("x=0\n"), "{out}");
+}

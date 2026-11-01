@@ -2001,6 +2001,11 @@ fn plan_with(
     // Dynamic code reads and writes the native fields directly; waiters on a static result are
     // told after the evaluation (an unchanged value does not wake edge or change terms).
     let mut sync_out = String::new();
+    // `np` is the value the waiters of a variable were last told. It follows the variable
+    // whether or not anything waits (a waiter subscribes with the value it read, so a later
+    // change back to an old `np` would otherwise be dropped), and starts at the value the first
+    // evaluation computed, not at 0.
+    let mut np_init = String::new();
     if dirty_ok {
         // only the outputs a writer marked changed are visited
         if om_words > 0 {
@@ -2009,8 +2014,9 @@ fn plan_with(
                 let w = nat_top[v];
                 let _ = writeln!(
                     arms,
-                    "            {i} => {{ if k.watched({v}) && s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; k.notify_u({v}, {w}, s.v{v} as u128); }} }}"
+                    "            {i} => {{ if s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; if k.watched({v}) {{ k.notify_u({v}, {w}, s.v{v} as u128); }} }} }}"
                 );
+                let _ = writeln!(np_init, "        s.np{v} = s.v{v};");
             }
             let _ = write!(
                 code,
@@ -2027,8 +2033,9 @@ fn plan_with(
             }
             let _ = writeln!(
                 sync_out,
-                "    if k.watched({v}) && s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; k.notify_u({v}, {w}, s.v{v} as u128); }}"
+                "    if s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; if k.watched({v}) {{ k.notify_u({v}, {w}, s.v{v} as u128); }} }}"
             );
+            let _ = writeln!(np_init, "        s.np{v} = s.v{v};");
         }
     }
     // Event-driven code that watches or reads what the static part writes sees each round of
@@ -2084,7 +2091,7 @@ fn plan_with(
         ""
     };
     let entry = format!(
-        "    if first {{{save}\n        eval_ico(s, k);\n        eval_comb(s, k);\n    }} else {{\n{incr}    }}\n{rd_call}"
+        "    if first {{{save}\n        eval_ico(s, k);\n        eval_comb(s, k);\n{np_init}    }} else {{\n{incr}    }}\n{rd_call}"
     );
     // A watched variable the static units write too: its own commits are not input changes.
     let mut resync = String::new();
@@ -2121,7 +2128,7 @@ fn plan_with(
             }
             let _ = writeln!(
                 t,
-                "    if k.watched({v}) && s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; k.notify_u({v}, {w}, s.v{v} as u128); }}"
+                "    if s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; if k.watched({v}) {{ k.notify_u({v}, {w}, s.v{v} as u128); }} }}"
             );
         }
         t

@@ -302,6 +302,14 @@ fn vpi_name(n: &str) -> String {
 
 /// `e` without the implicit conversions to the coverpoint type around it.
 fn cov_unconverted(mut e: Expression<'_>) -> Expression<'_> {
+    // `'1` takes its width and signing from the context: keep the conversion.
+    if e.kind() == EK::Conversion
+        && e.operands()
+            .first()
+            .is_some_and(|o| o.kind() == EK::UnbasedUnsizedIntegerLiteral)
+    {
+        return e;
+    }
     while e.kind() == EK::Conversion {
         match e.operands()[..] {
             [inner] if inner.expr_type().is_some_and(|t| t.is_integral()) => e = inner,
@@ -806,7 +814,9 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         }
         if !any_bins {
             // Automatic bins.
-            let t = cp.coverpoint_coverage_expr().and_then(|e| e.expr_type());
+            let t = cp
+                .coverpoint_coverage_expr()
+                .and_then(|e| cov_unconverted(e).expr_type());
             if let Some(t) = t.filter(|t| t.canonical().is_enum()) {
                 self.cov_enum_bins(hv, cpi, &t, w);
             } else {
@@ -826,8 +836,18 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let _ = w;
         for m in t.canonical().enum_members() {
             let Some(v) = m
-                .enum_member_value()
-                .and_then(|s| s.parse::<i128>().ok().map(|x| x as u128))
+                .constant_value()
+                .and_then(|c| c.as_integer().map(svint_bits))
+                .map(|c| {
+                    let l = |i: usize| c.value.get(i).copied().unwrap_or(0);
+                    let v = u128::from(l(0)) | (u128::from(l(1)) << 64);
+                    // A signed enum's negative value extends to the 128 bits.
+                    if t.canonical().is_signed() && c.width < 128 && (v >> (c.width - 1)) & 1 == 1 {
+                        v | (u128::MAX << c.width)
+                    } else {
+                        v
+                    }
+                })
             else {
                 continue;
             };

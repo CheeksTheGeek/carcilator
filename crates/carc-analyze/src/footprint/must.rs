@@ -704,15 +704,17 @@ pub(super) fn deps(sc: &Scan<'_>) -> Option<CombDeps> {
     let mut stores = Vec::new();
     let all: Vec<BlockId> = (0..body.blocks.len()).map(BlockId::new).collect();
     let mut ok = true;
-    m.stores(&all, &mut stores, &mut control, &mut ok);
+    let cd = control_deps(body);
+    m.stores(&all, &mut stores, &mut control, &mut ok, cd.as_deref());
     if !ok {
         return None;
     }
     let stores = stores
         .into_iter()
-        .map(|(writes, reads)| WriteDep {
+        .map(|(writes, reads, ctl)| WriteDep {
             writes,
-            reads: reads.union(&control),
+            // without control dependences every condition of the body decides every store
+            reads: reads.union(ctl.as_ref().unwrap_or(&control)),
         })
         .collect();
     Some(CombDeps { stores, control })
@@ -724,10 +726,12 @@ impl Must<'_, '_> {
     fn stores(
         &self,
         blocks: &[BlockId],
-        out: &mut Vec<(AccessSet, AccessSet)>,
+        out: &mut Vec<(AccessSet, AccessSet, Option<AccessSet>)>,
         control: &mut AccessSet,
         ok: &mut bool,
+        cd: Option<&[Vec<usize>]>,
     ) {
+        let mut cache: HashMap<usize, AccessSet> = HashMap::new();
         let (sc, body) = (self.sc, self.sc.body);
         let mut inr = vec![false; body.blocks.len()];
         for b in blocks {
@@ -764,7 +768,22 @@ impl Must<'_, '_> {
                 place.values(&mut |v| addr.push(v));
                 let addr = sc.cone(&addr);
                 *control = control.union(&addr);
-                out.push((sc.place_set(place), sc.cone(&[*value]).union(&addr)));
+                // the conditions that decide whether this block runs (its control dependences)
+                let ctl = cd.map(|cd| {
+                    cache
+                        .entry(b.index())
+                        .or_insert_with(|| {
+                            let mut roots = Vec::new();
+                            for c in &cd[b.index()] {
+                                body.blocks[BlockId::new(*c)]
+                                    .term
+                                    .operands(&mut |v| roots.push(v));
+                            }
+                            sc.cone(&roots)
+                        })
+                        .clone()
+                });
+                out.push((sc.place_set(place), sc.cone(&[*value]).union(&addr), ctl));
             }
         }
         for (h, (ks, _)) in &summ {
@@ -777,9 +796,84 @@ impl Must<'_, '_> {
                 self.budget
                     .set(self.budget.get().saturating_sub(c.region.len() as u64));
                 sc.subst.borrow_mut().push((c.iv.clone(), *k));
-                self.stores(&c.region, out, control, ok);
+                self.stores(&c.region, out, control, ok, cd);
                 sc.subst.borrow_mut().pop();
             }
         }
     }
+}
+
+/// For each block, the blocks whose branch decides whether it runs: its control dependences
+/// (a block depends on a branch when it post-dominates one successor of it and not the branch
+/// itself), closed transitively. `None` for a body too large or with a block that cannot reach
+/// an exit, where every condition is taken to decide every store.
+fn control_deps(body: &Body) -> Option<Vec<Vec<usize>>> {
+    let n = body.blocks.len();
+    if n > 3000 {
+        return None;
+    }
+    let words = n.div_ceil(64);
+    let succs: Vec<Vec<usize>> = body
+        .blocks
+        .iter()
+        .map(|b| b.term.successors().into_iter().map(|s| s.index()).collect())
+        .collect();
+    // post-dominator sets, from "everything" down
+    let full = vec![!0u64; words];
+    let mut pd: Vec<Vec<u64>> = vec![full; n];
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for b in (0..n).rev() {
+            let mut new = if succs[b].is_empty() {
+                vec![0u64; words]
+            } else {
+                let mut m = pd[succs[b][0]].clone();
+                for s in &succs[b][1..] {
+                    for (a, x) in m.iter_mut().zip(&pd[*s]) {
+                        *a &= *x;
+                    }
+                }
+                m
+            };
+            new[b / 64] |= 1 << (b % 64);
+            if new != pd[b] {
+                pd[b] = new;
+                changed = true;
+            }
+        }
+    }
+    let has = |set: &[u64], i: usize| set[i / 64] >> (i % 64) & 1 == 1;
+    // a block that cannot reach an exit keeps the full set
+    if n > 1 && (0..n).any(|b| (0..n).all(|i| has(&pd[b], i))) {
+        return None;
+    }
+    let mut direct: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for c in 0..n {
+        if succs[c].len() < 2 {
+            continue;
+        }
+        for b in 0..n {
+            let strict_c = b != c && has(&pd[c], b);
+            if !strict_c && succs[c].iter().any(|s| has(&pd[*s], b)) {
+                direct[b].push(c);
+            }
+        }
+    }
+    // transitive closure
+    let mut out = direct.clone();
+    for b in 0..n {
+        let mut seen: Vec<bool> = vec![false; n];
+        let mut work: Vec<usize> = direct[b].clone();
+        let mut acc = Vec::new();
+        while let Some(c) = work.pop() {
+            if std::mem::replace(&mut seen[c], true) {
+                continue;
+            }
+            acc.push(c);
+            work.extend(direct[c].iter().copied());
+        }
+        out[b] = acc;
+    }
+    Some(out)
 }

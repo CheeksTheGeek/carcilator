@@ -1241,3 +1241,38 @@ fn counted_loop_reading_before_writing_is_not_private() {
     let u = &da.units[unit(&da, p)];
     assert_eq!(names(&da, &d, &u.temps), vec![n("i", 0, 32)]);
 }
+
+#[test]
+fn store_depends_only_on_the_conditions_that_decide_it() {
+    // y = a;  if (c) z = b;   => y does not depend on c, z does
+    let mut m = module("t");
+    let (a, ta) = m.var("a", 4);
+    let (b, _) = m.var("b", 4);
+    let (c, tc) = m.var("c", 1);
+    let (y, _) = m.var("y", 4);
+    let (z, _) = m.var("z", 4);
+    let p = m.comb(|bb| {
+        let av = rd(bb, a, ta);
+        bb.assign(Place::Var(y), av);
+        let (yes, join) = (bb.new_block(), bb.new_block());
+        let cv = rd(bb, c, tc);
+        bb.branch(cv, yes, join);
+        bb.switch_to(yes);
+        let bv = rd(bb, b, ta);
+        bb.assign(Place::Var(z), bv);
+        bb.jump(join);
+        bb.switch_to(join);
+    });
+    let (d, def) = m.finish();
+    let da = analyze(&d, def);
+    let u = &da.units[unit(&da, p)];
+    let deps = u.write_deps.as_ref().expect("deps");
+    let of = |name: &str| {
+        deps.iter()
+            .find(|w| names(&da, &d, &w.writes).iter().any(|x| x.0 == name))
+            .map(|w| names(&da, &d, &w.reads))
+            .expect("store")
+    };
+    assert_eq!(of("y"), vec![n("a", 0, 4)]);
+    assert_eq!(of("z"), vec![n("b", 0, 4), n("c", 0, 1)]);
+}

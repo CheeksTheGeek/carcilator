@@ -1986,7 +1986,8 @@ pub(crate) fn kv(key: &str, value: &str) -> String {
     format!("\u{1}{short}\u{2}{}", escape(value))
 }
 
-/// `VerilatedCovImp::combineHier`.
+/// `VerilatedCovImp::combineHier` (`verilated_cov.cpp`): the common prefix, a `*`, and the common
+/// suffix of the last differing word. It does not back up to a `.`: `q.za` and `q.zb` give `q.z*`.
 pub(crate) fn combine_hier(old: &str, add: &str) -> String {
     if old == add || add.is_empty() {
         return old.to_string();
@@ -1994,34 +1995,21 @@ pub(crate) fn combine_hier(old: &str, add: &str) -> String {
     if old.is_empty() {
         return add.to_string();
     }
-    let a = old.as_bytes();
-    let b = add.as_bytes();
+    let (a, b) = (old.as_bytes(), add.as_bytes());
     let mut pre = 0;
     while pre < a.len() && pre < b.len() && a[pre] == b[pre] {
         pre += 1;
     }
-    let mut ai = a.len();
-    let mut bi = b.len();
-    while ai > pre && bi > pre && a[ai - 1] == b[bi - 1] {
-        ai -= 1;
-        bi -= 1;
+    let (mut ap, mut bp) = (a.len() - 1, b.len() - 1);
+    while a[ap] == b[bp] && ap > pre && bp > pre {
+        ap -= 1;
+        bp -= 1;
     }
-    // Extend the prefix and suffix to whole words at '.'.
-    let mut p = pre;
-    while p > 0 && a[p - 1] != b'.' {
-        p -= 1;
-    }
-    let mut s = ai;
-    while s < a.len() && a[s] != b'.' {
-        s += 1;
-    }
-    let prefix = String::from_utf8_lossy(&a[..p]).into_owned();
-    let suffix = if s <= a.len() && ai <= s {
-        String::from_utf8_lossy(&a[s..]).into_owned()
-    } else {
-        String::new()
-    };
-    format!("{prefix}*{suffix}")
+    format!(
+        "{}*{}",
+        String::from_utf8_lossy(&a[..pre]),
+        String::from_utf8_lossy(&b[bp + 1..])
+    )
 }
 
 #[cfg(test)]
@@ -2069,6 +2057,12 @@ mod tests {
         assert_eq!(combine_hier("a.b.c", "a.b.c"), "a.b.c");
         assert_eq!(combine_hier("a.x.c", "a.y.c"), "a.*.c");
         assert_eq!(combine_hier("q.a", "q.b"), "q.*");
+        // The self test of `verilated_cov.cpp`.
+        assert_eq!(combine_hier("a.b.c", "a.b"), "a.b*");
+        assert_eq!(combine_hier("a.z.z.z.c", "a.b.c"), "a.*.c");
+        assert_eq!(combine_hier("z", "a"), "*");
+        assert_eq!(combine_hier("q.za", "q.zb"), "q.z*");
+        assert_eq!(combine_hier("1.2.3.a", "9.8.7.a"), "*.a");
     }
 
     #[test]

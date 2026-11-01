@@ -754,6 +754,11 @@ impl<'d> P1<'d> {
                     }
                 }
                 YK::Parameter => {
+                    // A parameter of `$` (IEEE 1800-2023 6.20.7) has no storage: it only bounds
+                    // ranges.
+                    if matches!(m.constant_value(), Some(sv_lang::ConstantValue::Unbounded)) {
+                        continue;
+                    }
                     let Some(ty) = self.type_of(*m, "parameter", false) else {
                         continue;
                     };

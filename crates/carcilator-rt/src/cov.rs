@@ -486,8 +486,16 @@ impl Cp {
                 v
             }
         };
-        let wmask = if w >= 128 { u128::MAX } else { (1u128 << w) - 1 };
-        let pmask = if pw >= 128 { u128::MAX } else { (1u128 << pw) - 1 };
+        let wmask = if w >= 128 {
+            u128::MAX
+        } else {
+            (1u128 << w) - 1
+        };
+        let pmask = if pw >= 128 {
+            u128::MAX
+        } else {
+            (1u128 << pw) - 1
+        };
         if pw >= w {
             let e = if pw > w { ext(raw, w) & pmask } else { raw };
             (e & m) == (val & m)
@@ -501,14 +509,22 @@ impl Cp {
     /// 19.5.7).
     fn pat_raw(&self, p: u128, pw: u32, ps: bool) -> Option<u128> {
         let w = self.width;
-        let wmask = if w >= 128 { u128::MAX } else { (1u128 << w) - 1 };
+        let wmask = if w >= 128 {
+            u128::MAX
+        } else {
+            (1u128 << w) - 1
+        };
         let ext = |v: u128, from: u32, to: u32| -> u128 {
             let r = if ps && from < 128 && (v >> (from - 1)) & 1 == 1 {
                 v | (u128::MAX << from)
             } else {
                 v
             };
-            if to >= 128 { r } else { r & ((1u128 << to) - 1) }
+            if to >= 128 {
+                r
+            } else {
+                r & ((1u128 << to) - 1)
+            }
         };
         if pw >= w {
             let raw = p & wmask;
@@ -521,7 +537,11 @@ impl Cp {
     /// Does the pattern match some value of the coverpoint's type? Patterns with many free
     /// bits are taken to.
     fn pat_nonempty(&self, &(val, m, pw, ps): &(u128, u128, u32, bool)) -> bool {
-        let full = if pw >= 128 { u128::MAX } else { (1u128 << pw) - 1 };
+        let full = if pw >= 128 {
+            u128::MAX
+        } else {
+            (1u128 << pw) - 1
+        };
         let free = full & !m;
         if free.count_ones() > 20 {
             return true;
@@ -675,7 +695,13 @@ impl Cp {
                 // A wildcard array holds the values its patterns match, a bin for each, named
                 // by the value (IEEE 1800-2023 19.5.4); more than --coverage-max-bins of them
                 // are not made into bins.
-                let pw_full = |w: u32| if w >= 128 { u128::MAX } else { (1u128 << w) - 1 };
+                let pw_full = |w: u32| {
+                    if w >= 128 {
+                        u128::MAX
+                    } else {
+                        (1u128 << w) - 1
+                    }
+                };
                 let nvals: u128 = d
                     .wpats
                     .iter()
@@ -700,7 +726,9 @@ impl Cp {
                     let free = full & !m;
                     let mut sub = free;
                     loop {
-                        let n: Option<i128> = self.pat_raw((val & m) | sub, pw, psigned).map(|r| self.k(r));
+                        let n: Option<i128> = self
+                            .pat_raw((val & m) | sub, pw, psigned)
+                            .map(|r| self.k(r));
                         if let Some(v) = n {
                             vals.push((v, v));
                         }
@@ -716,7 +744,7 @@ impl Cp {
                         for v in l..=h {
                             let mut b = mk(d, format!("{}[{}]", d.name, v), vec![(v, v)]);
                             b.pats.clear();
-                    b.wpats.clear();
+                            b.wpats.clear();
                             out.push(b);
                         }
                     }
@@ -729,7 +757,11 @@ impl Cp {
             if total == 0 {
                 continue;
             }
-            let wanted = if d.count == 0 { total } else { u128::from(d.count).min(total) };
+            let wanted = if d.count == 0 {
+                total
+            } else {
+                u128::from(d.count).min(total)
+            };
             if wanted > u128::from(max_bins) {
                 if d.kind != Kind::Normal {
                     out.push(mk(d, d.name.clone(), ranges));
@@ -797,7 +829,7 @@ impl Cp {
             });
             // `option.auto_bin_max = 0` makes no bins.
             let n = total.min(amax);
-            let per = if n == 0 { 0 } else { total / n };
+            let per = total.checked_div(n).unwrap_or(0);
             for i in 0..n {
                 let lo = dlo + (i * per) as i128;
                 let hi = if i + 1 == n {
@@ -1032,7 +1064,8 @@ impl Inst {
         }
         let mut illegal = 0;
         let gbase = 2 * self.cps.len();
-        let on = |g: Option<usize>| g.is_none_or(|g| args.get(gbase + g).copied().unwrap_or(1) != 0);
+        let on =
+            |g: Option<usize>| g.is_none_or(|g| args.get(gbase + g).copied().unwrap_or(1) != 0);
         for (ci, cp) in self.cps.iter_mut().enumerate() {
             cp.hits.clear();
             let v = args.get(2 * ci).copied().unwrap_or(0);
@@ -1535,7 +1568,9 @@ impl CovDb {
                 Ret::Void
             }
             op::XBIN => {
-                let guard = (arg(2) != 0).then(|| self.inst(arg(0)).map(Inst::next_guard)).flatten();
+                let guard = (arg(2) != 0)
+                    .then(|| self.inst(arg(0)).map(Inst::next_guard))
+                    .flatten();
                 if let Some(x) = self
                     .inst(arg(0))
                     .and_then(|i| i.crosses.get_mut(arg(1) as usize))
@@ -1788,7 +1823,15 @@ impl CovDb {
             };
             for cp in &inst.cps {
                 let at = opt(&cp.opts, OPT_AT_LEAST, 1);
-                let wt = opt(&cp.opts, if inst.merge { OPT_TYPE_WEIGHT } else { OPT_WEIGHT }, 1);
+                let wt = opt(
+                    &cp.opts,
+                    if inst.merge {
+                        OPT_TYPE_WEIGHT
+                    } else {
+                        OPT_WEIGHT
+                    },
+                    1,
+                );
                 for b in cp.bins.iter().filter(|b| b.live) {
                     let hier = format!("{}.{}.{}", inst.tyname, cp.name, b.name);
                     let mut keys: Vec<(&str, String)> = vec![
@@ -1818,7 +1861,15 @@ impl CovDb {
             }
             for x in &inst.crosses {
                 let at = opt(&x.opts, OPT_AT_LEAST, 1);
-                let wt = opt(&x.opts, if inst.merge { OPT_TYPE_WEIGHT } else { OPT_WEIGHT }, 1);
+                let wt = opt(
+                    &x.opts,
+                    if inst.merge {
+                        OPT_TYPE_WEIGHT
+                    } else {
+                        OPT_WEIGHT
+                    },
+                    1,
+                );
                 for e in x.exp.iter().filter(|e| !e.tuples.is_empty()) {
                     let hier = format!("{}.{}.{}", inst.tyname, x.name, e.name);
                     let mut keys: Vec<(&str, String)> = vec![
@@ -1995,6 +2046,79 @@ mod tests {
         assert_eq!(combine_hier("a.b.c", "a.b.c"), "a.b.c");
         assert_eq!(combine_hier("a.x.c", "a.y.c"), "a.*.c");
         assert_eq!(combine_hier("q.a", "q.b"), "q.*");
+    }
+
+    #[test]
+    fn bin_guard_gates_only_its_bin() {
+        let (mut db, h) = mk();
+        db.exec(op::CP, "data\u{1f}f.v\u{1f}1\u{1f}1", &[h, 4, 0]);
+        db.exec(
+            op::BIN,
+            "a\u{1f}n\u{1f}s\u{1f}f.v\u{1f}2\u{1f}3",
+            &[h, 0, 0, BIN_IFF],
+        );
+        db.exec(op::RANGE, "", &[h, 0, 1, 1]);
+        db.exec(
+            op::BIN,
+            "b\u{1f}n\u{1f}s\u{1f}f.v\u{1f}3\u{1f}3",
+            &[h, 0, 0, 0],
+        );
+        db.exec(op::RANGE, "", &[h, 0, 1, 1]);
+        db.exec(op::FINISH, "", &[h]);
+        // The guard of `a` is off: only `b` counts.
+        db.exec(op::SAMPLE, "", &[h, 1, 1, 0]);
+        assert_eq!(db.exec(op::INST_COV, "", &[h]), Ret::Real(50.0));
+        db.exec(op::SAMPLE, "", &[h, 1, 1, 1]);
+        assert_eq!(db.exec(op::INST_COV, "", &[h]), Ret::Real(100.0));
+    }
+
+    #[test]
+    fn wildcard_array_is_a_bin_per_value_named_by_value() {
+        let (mut db, h) = mk();
+        db.exec(op::CP, "data\u{1f}f.v\u{1f}1\u{1f}1", &[h, 4, 0]);
+        db.exec(
+            op::BIN,
+            "w\u{1f}n\u{1f}a\u{1f}f.v\u{1f}2\u{1f}3",
+            &[h, 0, 0, BIN_WILDCARD],
+        );
+        // 4'b11??: 12..15.
+        db.exec(op::WILD, "", &[h, 0, 0b1100, 0b1100]);
+        db.exec(op::WILDX, "", &[h, 0, 0b1100, 0b1100, 4, 0]);
+        db.exec(op::FINISH, "", &[h]);
+        db.exec(op::SAMPLE, "", &[h, 13, 1]);
+        let t = db.write_text();
+        assert!(t.contains("t.cg.data.w[13]' 1"), "{t}");
+        assert!(t.contains("t.cg.data.w[12]' 0"), "{t}");
+        assert!(!t.contains("w[11]"), "{t}");
+    }
+
+    #[test]
+    fn owner_lookup_finds_only_the_owners_instances() {
+        let mut db = CovDb::new();
+        let o1 = match db.exec(op::OWNER, "", &[0]) {
+            Ret::Int(n) => u128::from(n),
+            _ => unreachable!(),
+        };
+        let o2 = match db.exec(op::OWNER, "", &[0]) {
+            Ret::Int(n) => u128::from(n),
+            _ => unreachable!(),
+        };
+        assert_ne!(o1, o2);
+        assert_eq!(db.exec(op::OWNER, "", &[o1]), Ret::Int(o1 as u64));
+        for o in [o1, o2, o1] {
+            db.exec(op::NEW, "t.cg\u{1f}f.v", &[0, 1, 0, o]);
+        }
+        assert_eq!(db.exec(op::NEXT, "t.cg", &[o1, 0]), Ret::Int(1));
+        assert_eq!(db.exec(op::NEXT, "t.cg", &[o1, 1]), Ret::Int(3));
+        assert_eq!(db.exec(op::NEXT, "t.cg", &[o1, 3]), Ret::Int(0));
+        assert_eq!(db.exec(op::NEXT, "t.cg", &[o2, 0]), Ret::Int(2));
+    }
+
+    #[test]
+    fn real_keys_order_as_numbers() {
+        let k = |x: f64| realkey(x.to_bits());
+        assert!(k(-2.5) < k(-1.0) && k(-1.0) < k(0.0) && k(0.0) < k(0.5) && k(0.5) < k(1e20));
+        assert_eq!(k(-0.0), k(0.0));
     }
 
     #[test]

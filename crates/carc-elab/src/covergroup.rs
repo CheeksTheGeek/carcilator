@@ -61,7 +61,9 @@ impl Pos {
     fn implicit_num(&self, sym: Symbol<'_>) -> usize {
         let mut n = 8;
         for (t, text) in &self.trees {
-            let end = sym.syntax(t).map(|nd| nd.byte_range().start.min(text.len()));
+            let end = sym
+                .syntax(t)
+                .map(|nd| nd.byte_range().start.min(text.len()));
             n += count_implicit(&text[..end.unwrap_or(text.len())]);
             if end.is_some() {
                 break;
@@ -85,8 +87,11 @@ impl Pos {
             if let Some(off) = key {
                 let before = &text.as_bytes()[..off];
                 let line = before.iter().filter(|&&c| c == b'\n').count() as u32 + 1;
-                let col = (off - before.iter().rposition(|&c| c == b'\n').map_or(0, |i| i + 1))
-                    as u32
+                let col = (off
+                    - before
+                        .iter()
+                        .rposition(|&c| c == b'\n')
+                        .map_or(0, |i| i + 1)) as u32
                     + 1;
                 return (line, col);
             }
@@ -142,8 +147,8 @@ fn cov_cp_ok(cp: Symbol<'_>) -> bool {
     };
     // slang names the implicit coverpoint of a cross item that is no variable (`s.m_p`,
     // `a + b`) with a leading space; Verilator drops the cross with it (COVERIGN).
-    let implicit_expr = cp.name().starts_with(' ')
-        && !matches!(e.kind(), EK::NamedValue | EK::HierarchicalValue);
+    let implicit_expr =
+        cp.name().starts_with(' ') && !matches!(e.kind(), EK::NamedValue | EK::HierarchicalValue);
     !implicit_expr && e.expr_type().is_some_and(|t| !t.is_error())
 }
 
@@ -222,7 +227,11 @@ fn cov_param_value(pos: &Pos, p: Symbol<'_>) -> String {
     let width = ty.as_ref().map_or(c.width, |t| t.bit_width() as u32).max(1);
     let limb = |i: usize| c.value.get(i).copied().unwrap_or(0);
     let u = u128::from(limb(0)) | (u128::from(limb(1)) << 64);
-    let m = if width >= 128 { u128::MAX } else { (1u128 << width) - 1 };
+    let m = if width >= 128 {
+        u128::MAX
+    } else {
+        (1u128 << width) - 1
+    };
     let u = u & m;
     if !untyped && predefined && width <= 64 {
         let neg = signed && (u >> (width - 1)) & 1 == 1;
@@ -328,7 +337,8 @@ fn vpi_name(n: &str) -> String {
         .chars()
         .next()
         .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-        && n.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '[' | ']'));
+        && n.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '[' | ']'));
     if simple || n.starts_with('$') {
         n.to_string()
     } else {
@@ -515,7 +525,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         }
         let mut name = format!("class {}", self.cov_class_name(c.as_symbol()));
         if let Some(b) = c.class_base() {
-            name.push_str(&format!(" extends class {}", self.cov_class_name(b.canonical().as_symbol())));
+            name.push_str(&format!(
+                " extends class {}",
+                self.cov_class_name(b.canonical().as_symbol())
+            ));
         }
         Some(name)
     }
@@ -709,10 +722,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 }
             };
             if !self.cx.samp.cov_clocks.iter().any(|c| c.0.id() == cg.id()) {
-                self.cx
-                    .samp
-                    .cov_clocks
-                    .push((cg, tyname.to_string(), tc));
+                self.cx.samp.cov_clocks.push((cg, tyname.to_string(), tc));
             }
             let i32t = self.b.types().bits(32, false, false);
             let cur = self.b.read(carc_ir::Place::Var(var), i32t);
@@ -764,11 +774,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let h0 = self.cov_call_op(op::NEXT, tyname, &[tok, zero], i32t);
         self.b
             .write(carc_ir::Place::Local(hl), h0, carc_ir::WriteKind::Blocking);
-        let (head, body, done) = (
-            self.b.new_block(),
-            self.b.new_block(),
-            self.b.new_block(),
-        );
+        let (head, body, done) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
         self.b.jump(head);
         self.b.switch_to(head);
         let h = self.b.read(carc_ir::Place::Local(hl), i32t);
@@ -933,7 +939,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
 
     /// `$` bounds: the domain extremes of the coverpoint.
     fn cov_bound(&mut self, e: Expression<'d>, lo_side: bool, w: u32, signed: bool) -> ValueId {
-        if e.kind() == EK::UnboundedLiteral {
+        let e = cov_unconverted(e);
+        if e.kind() == EK::UnboundedLiteral
+            || matches!(e.constant_value(), Some(sv_lang::ConstantValue::Unbounded))
+        {
             let w = w.clamp(1, 127);
             let v: i128 = match (signed, lo_side) {
                 (true, true) => -(1i128 << (w - 1)),
@@ -1069,10 +1078,19 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             self.cov_call_op(op::WILD, "", &[hv, cpi, a, m], void);
             {
                 let pw = pw.min(128);
-                let pmask = if pw >= 128 { u128::MAX } else { (1u128 << pw) - 1 } & !unk;
-                let signed_pat = cov_unconverted(v).expr_type().is_some_and(|t| t.is_signed());
+                let pmask = if pw >= 128 {
+                    u128::MAX
+                } else {
+                    (1u128 << pw) - 1
+                } & !unk;
+                let signed_pat = cov_unconverted(v)
+                    .expr_type()
+                    .is_some_and(|t| t.is_signed());
                 let (a, m) = (self.cov_konst(val & pmask), self.cov_konst(pmask));
-                let (pwv, sv) = (self.cov_konst(u128::from(pw)), self.cov_konst(u128::from(signed_pat)));
+                let (pwv, sv) = (
+                    self.cov_konst(u128::from(pw)),
+                    self.cov_konst(u128::from(signed_pat)),
+                );
                 self.cov_call_op(op::WILDX, "", &[hv, cpi, a, m, pwv, sv], void);
             }
             return;
@@ -1086,7 +1104,9 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         if signed
             && w < 128
             && let Some((val, 0, _)) = const_planes(cov_unconverted(v))
-            && !cov_unconverted(v).expr_type().is_some_and(|t| t.is_signed())
+            && !cov_unconverted(v)
+                .expr_type()
+                .is_some_and(|t| t.is_signed())
             && val >= 1u128 << (w - 1)
             && val < 1u128 << w
         {
@@ -1623,11 +1643,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let sp = sv_lang::SourceSpan::default();
         let zero = self.b.uint(32, 0);
         let any = self.b.bin(carc_ir::BinOp::Ne, count, zero);
-        let (head, body, done) = (
-            self.b.new_block(),
-            self.b.new_block(),
-            self.b.new_block(),
-        );
+        let (head, body, done) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
         self.b.branch(any, head, done);
         self.b.switch_to(head);
         let i32t = self.b.types().bits(32, false, false);
@@ -1710,7 +1726,11 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             let text = pos.trees.iter().find_map(|(_, t)| t.get(n.byte_range()))?;
             let i = text.find("iff")?;
             let rest = text[i + 3..].trim_start().strip_prefix('(')?.trim_start();
-            let rest = rest.strip_prefix("this")?.trim_start().strip_prefix('.')?.trim_start();
+            let rest = rest
+                .strip_prefix("this")?
+                .trim_start()
+                .strip_prefix('.')?
+                .trim_start();
             let end = rest
                 .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
                 .unwrap_or(rest.len());
@@ -1747,10 +1767,16 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let le = self.b.local("__Vcove", u128t);
         let zero = self.cov_konst(0);
         let one = self.cov_konst(1);
-        self.b
-            .write(carc_ir::Place::Local(lv), zero, carc_ir::WriteKind::Blocking);
-        self.b
-            .write(carc_ir::Place::Local(le), zero, carc_ir::WriteKind::Blocking);
+        self.b.write(
+            carc_ir::Place::Local(lv),
+            zero,
+            carc_ir::WriteKind::Blocking,
+        );
+        self.b.write(
+            carc_ir::Place::Local(le),
+            zero,
+            carc_ir::WriteKind::Blocking,
+        );
         let c = self.expr(iff);
         let c = self.cond_bit(c);
         let (yes, join) = (self.b.new_block(), self.b.new_block());

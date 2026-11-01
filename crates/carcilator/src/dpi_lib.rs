@@ -404,8 +404,13 @@ fn compile_libs(
             .args(&defs);
         if !c_lang && std::fs::read_to_string(src).is_ok_and(|t| defines_main(&t)) {
             // The test's own `main` runs under the generated testbench (`carcilator_vpi::shim`).
-            let sdir = Path::new(src).parent().map(Path::to_path_buf).unwrap_or_default();
-            cc.arg("-Dmain=carc_cxx_main").arg("-include").arg(mdir_abs.join("carc_cxx_main.h"));
+            let sdir = Path::new(src)
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_default();
+            cc.arg("-Dmain=carc_cxx_main")
+                .arg("-include")
+                .arg(mdir_abs.join("carc_cxx_main.h"));
             cc.arg(format!("-DVM_PREFIX={prefix}"))
                 .arg(format!("-DVM_PREFIX_INCLUDE=<{prefix}.h>"))
                 .arg(format!("-DTEST_OBJ_DIR={}", mdir_abs.display()))
@@ -470,6 +475,117 @@ class {prefix} final : public VerilatedModel {{\npublic:\n{members}\
     )
 }
 
+/// The C++ functions behind `$c` text (`Design::inline_c`): operands are `int`/`long long`
+/// parameters `a<i>`; a statement calling a plain function `f("..", 1)` first declares it
+/// `extern "C"` from its literal arguments (the test's own C++ defines it).
+pub(crate) fn inline_c_glue(d: &Design) -> String {
+    use carc_ir::InlinePart;
+    let mut s = String::from("#include \"verilated.h\"\n");
+    for ic in &d.inline_c {
+        let mut body = String::new();
+        for p in &ic.parts {
+            match p {
+                InlinePart::Text(t) => body.push_str(t),
+                InlinePart::Arg(i) => body.push_str(&format!("a{i}")),
+            }
+        }
+        let params: Vec<String> = (0..ic.nargs).map(|i| format!("long long a{i}")).collect();
+        let params = if params.is_empty() {
+            "void".to_owned()
+        } else {
+            params.join(", ")
+        };
+        let t = body.trim_start();
+        if ic.ret_bits == 0 {
+            if let Some((name, args)) = t.split_once('(')
+                && !name.contains("::")
+                && !name.trim().is_empty()
+                && name
+                    .trim()
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            {
+                let tys: Vec<&str> =
+                    split_args(args.trim_end().trim_end_matches(';').trim_end_matches(')'))
+                        .iter()
+                        .map(|a| {
+                            if a.trim_start().starts_with('"') {
+                                "const char*"
+                            } else {
+                                "long long"
+                            }
+                        })
+                        .collect();
+                s.push_str(&format!(
+                    "extern \"C\" void {}({});\n",
+                    name.trim(),
+                    tys.join(", ")
+                ));
+            }
+            // The body has C++ linkage (its block-scope `extern` declarations name the test's
+            // C++ functions); only the thin wrapper is `extern "C"`.
+            let call: Vec<String> = (0..ic.nargs).map(|i| format!("a{i}")).collect();
+            s.push_str(&format!(
+                "static void {0}_body({params}) {{ {body} }}\nextern \"C\" void {0}({params}) {{ {0}_body({1}); }}\n",
+                ic.name,
+                call.join(", ")
+            ));
+        } else {
+            let ty = if ic.ret_bits <= 32 {
+                "int"
+            } else {
+                "long long"
+            };
+            let call: Vec<String> = (0..ic.nargs).map(|i| format!("a{i}")).collect();
+            s.push_str(&format!(
+                "static {ty} {0}_body({params}) {{ return {body}; }}\nextern \"C\" {ty} {0}({params}) {{ return {0}_body({1}); }}\n",
+                ic.name,
+                call.join(", ")
+            ));
+        }
+    }
+    s
+}
+
+/// Split a C argument list at top-level commas (string literals respected).
+fn split_args(a: &str) -> Vec<String> {
+    let (mut out, mut cur, mut depth, mut quote, mut esc) =
+        (Vec::new(), String::new(), 0, false, false);
+    for c in a.chars() {
+        if quote {
+            cur.push(c);
+            if esc {
+                esc = false;
+            } else if c == '\\' {
+                esc = true;
+            } else if c == '"' {
+                quote = false;
+            }
+            continue;
+        }
+        match c {
+            '"' => {
+                quote = true;
+                cur.push(c);
+            }
+            '(' | '[' | '{' => {
+                depth += 1;
+                cur.push(c);
+            }
+            ')' | ']' | '}' => {
+                depth -= 1;
+                cur.push(c);
+            }
+            ',' if depth == 0 => out.push(std::mem::take(&mut cur)),
+            _ => cur.push(c),
+        }
+    }
+    if !cur.trim().is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
 /// What the native flow links for the C compatibility layer.
 pub(crate) struct NativeLink {
     /// Static archive of the compiled user code (`None`: only prebuilt libraries).
@@ -530,7 +646,7 @@ pub(crate) fn prepare_native(
     for f in &opts.ldflags {
         link.extend(f.split_whitespace().map(str::to_owned));
     }
-    if libs.is_empty() {
+    if libs.is_empty() && d.inline_c.is_empty() {
         return Ok(Some(NativeLink {
             archive: None,
             link,
@@ -538,6 +654,14 @@ pub(crate) fn prepare_native(
         }));
     }
     let mdir_abs = std::fs::canonicalize(mdir).map_err(|e| e.to_string())?;
+    let mut all_libs = libs.to_vec();
+    if !d.inline_c.is_empty() {
+        let g = mdir_abs.join(format!("{prefix}__inline_c.cpp"));
+        std::fs::write(&g, inline_c_glue(d))
+            .map_err(|e| format!("%Error: Can't write {}: {e}", g.display()))?;
+        all_libs.push(g.display().to_string());
+    }
+    let libs = &all_libs[..];
     let objs = compile_libs(opts, &mdir_abs, prefix, libs)?;
     let ar = mdir_abs.join(format!("lib{prefix}__dpi.a"));
     let _ = std::fs::remove_file(&ar);

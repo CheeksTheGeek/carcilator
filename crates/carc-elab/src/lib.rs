@@ -132,7 +132,8 @@ pub fn elaborate(design: &sv_lang::Design, diag: &mut Diag) -> Design {
 
 /// [`elaborate`] with explicit options.
 pub fn elaborate_with(design: &sv_lang::Design, diag: &mut Diag, opts: ElabOptions) -> Design {
-    let (d, msgs) = defs::elaborate(design, opts);
+    let (mut d, msgs) = defs::elaborate(design, opts);
+    sys::resolve_inline_c(&mut d);
     for m in msgs {
         let fl = if m.line == 0 {
             carc_util::FileLineId::NONE

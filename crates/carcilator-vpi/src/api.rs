@@ -91,7 +91,9 @@ pub fn force_link() -> usize {
         carc_vpi_control_impl as *const () as usize,
     ];
     // SAFETY: a plain C function with no arguments.
-    fns.iter().sum::<usize>() + crate::shim::anchors().iter().sum::<usize>() + unsafe { carc_vpi_shim_anchor() } as usize
+    fns.iter().sum::<usize>()
+        + crate::shim::anchors().iter().sum::<usize>()
+        + unsafe { carc_vpi_shim_anchor() } as usize
 }
 
 unsafe extern "C" {
@@ -190,7 +192,11 @@ fn var_type(vh: &VarH) -> i32 {
         VarKind::Str => vpiStringVar,
         VarKind::Struct => vpiStructVar,
         VarKind::Bits => {
-            if v.bit_var { vpiBitVar } else { vpiReg }
+            if v.bit_var {
+                vpiBitVar
+            } else {
+                vpiReg
+            }
         }
     }
 }
@@ -1176,16 +1182,19 @@ pub extern "C" fn vpi_put_value(
                 // SAFETY: the union member read matches the format, as the caller promised.
                 unsafe {
                     match vp.format {
-                        vpiBinStrVal | vpiOctStrVal | vpiDecStrVal | vpiHexStrVal | vpiStringVal => {
+                        vpiBinStrVal | vpiOctStrVal | vpiDecStrVal | vpiHexStrVal
+                        | vpiStringVal => {
                             if !vp.value.str_.is_null() {
-                                hold.text = Some(std::ffi::CStr::from_ptr(vp.value.str_).to_owned());
+                                hold.text =
+                                    Some(std::ffi::CStr::from_ptr(vp.value.str_).to_owned());
                             }
                         }
                         vpiScalarVal | vpiIntVal => hold.scalar = vp.value.integer,
                         vpiRealVal => hold.real = vp.value.real,
                         vpiVectorVal => {
                             if !vp.value.vector.is_null() {
-                                hold.vec = std::slice::from_raw_parts(vp.value.vector, words).to_vec();
+                                hold.vec =
+                                    std::slice::from_raw_parts(vp.value.vector, words).to_vec();
                             }
                         }
                         _ => {

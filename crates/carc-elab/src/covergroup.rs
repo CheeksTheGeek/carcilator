@@ -148,6 +148,20 @@ fn cov_param_value(pos: &Pos, p: Symbol<'_>) -> String {
     format!("{width}'{}h{u:x}", if signed { "s" } else { "" })
 }
 
+/// A name as a hierarchical name holds it, escaped unless a simple identifier (`\a.b `).
+fn vpi_name(n: &str) -> String {
+    let simple = n
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$');
+    if simple || n.starts_with('$') {
+        n.to_string()
+    } else {
+        format!("\\{n} ")
+    }
+}
+
 /// The coverage body scope of a covergroup type.
 fn body_of<'d>(cg: Symbol<'d>) -> Option<Symbol<'d>> {
     cg.members().find(|m| m.kind() == YK::CovergroupBody)
@@ -237,12 +251,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                         })
                         .map(|m| m.name().to_string())
                         .unwrap_or_default();
-                    let prefix = match s.parent().map(|u| (u.kind(), u.name().to_string())) {
-                        Some((YK::CompilationUnit, _)) => "$unit::".to_string(),
-                        Some((YK::Package, n)) => format!("{n}::"),
-                        _ => String::new(),
-                    };
-                    return format!("{prefix}{}::{prop}", s.name());
+                    return format!("{}::{}", self.cov_class_name(s), vpi_name(&prop));
                 }
                 YK::InstanceBody => {
                     let full = cg.hierarchical_path();
@@ -265,20 +274,51 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         cg.hierarchical_path()
     }
 
-    /// `#(v1,v2)` of the parameters of a module instance (`dtypeNameParams`), or "".
-    fn cov_param_suffix(&self, inst: Symbol<'d>) -> String {
+    /// Name of a class as `$typename` prints it, without the keyword (V3AstNodes.cpp
+    /// `AstClass::dtypeNameCalc`): `$unit::Foo#(1)`, `pkg::Po::Pi`, `t.Mcls`.
+    fn cov_class_name(&self, cls: Symbol<'d>) -> String {
         let pos = Pos::new(self.cx.design);
-        let mut out = String::new();
-        for p in inst.parameters() {
-            if p.parameter_is_local_param() {
-                continue;
+        format!(
+            "{}{}{}",
+            self.cov_scope_prefix(cls),
+            vpi_name(cls.name()),
+            self.cov_params(&pos, cls.members())
+        )
+    }
+
+    /// Prefix of the names of the types declared in the scope above `sym`.
+    fn cov_scope_prefix(&self, sym: Symbol<'d>) -> String {
+        let mut p = sym.parent();
+        while let Some(s) = p {
+            match s.kind() {
+                YK::CompilationUnit => return "$unit::".into(),
+                YK::Package => return format!("{}::", vpi_name(s.name())),
+                YK::ClassType => return format!("{}::", self.cov_class_name(s)),
+                YK::InstanceBody => {
+                    let inst = s.instance_body_parent_instance();
+                    let def = inst
+                        .and_then(|i| i.instance_definition())
+                        .map_or_else(|| s.name().to_string(), |d| d.name().to_string());
+                    let params = inst.map(|i| self.cov_param_suffix(i)).unwrap_or_default();
+                    return format!("{}{params}.", vpi_name(&def));
+                }
+                _ => p = s.parent(),
             }
+        }
+        String::new()
+    }
+
+    /// `#(v1,v2)` of a list of parameter symbols, or "".
+    fn cov_params(&self, pos: &Pos, params: impl Iterator<Item = Symbol<'d>>) -> String {
+        let mut out = String::new();
+        for p in params {
             let v = match p.kind() {
-                YK::TypeParameter => p
+                YK::TypeParameter if !p.parameter_is_local_param() => p
                     .declared_type()
-                    .map(|t| t.to_sv_string())
+                    .map(|t| self.cov_type_text(&t))
                     .unwrap_or_else(|| "?".into()),
-                _ => cov_param_value(&pos, p),
+                YK::Parameter if !p.parameter_is_local_param() => cov_param_value(pos, p),
+                _ => continue,
             };
             out.push_str(if out.is_empty() { "#(" } else { "," });
             out.push_str(&v);
@@ -287,6 +327,21 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             out.push(')');
         }
         out
+    }
+
+    /// A type parameter's value as `prettyDTypeName` prints it.
+    fn cov_type_text(&self, t: &Type<'d>) -> String {
+        let c = t.canonical();
+        if c.is_class() {
+            return format!("class {}", self.cov_class_name(c.as_symbol()));
+        }
+        t.to_sv_string()
+    }
+
+    /// `#(v1,v2)` of the parameters of a module instance (`dtypeNameParams`), or "".
+    fn cov_param_suffix(&self, inst: Symbol<'d>) -> String {
+        let pos = Pos::new(self.cx.design);
+        self.cov_params(&pos, inst.parameters())
     }
 
     /// `new` of a covergroup: declare the instance in the runtime database; its handle.

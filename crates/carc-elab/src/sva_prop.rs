@@ -666,6 +666,28 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     }
                 }
             }
+            // s_eventually p, p boolean: every attempt waits for the first tick `p` holds; the
+            // ones still waiting when the simulation ends have failed (V3AssertNfa.cpp:2865).
+            6 if min == 0 && max.is_none() && bool_of(p).is_some() => {
+                let e = bool_of(p)?;
+                let pb = self.lw.sampled_bit(e);
+                let (pv, pr) = self.state_var("evpend", 1);
+                let live = self.lw.b.bin(BinOp::LogOr, pr, start);
+                let matched = self.lw.b.bin(BinOp::LogAnd, live, pb);
+                let npb = self.lw.b.un(UnOp::LogNot, pb);
+                let nxt = self.lw.b.bin(BinOp::LogAnd, live, npb);
+                self.writes.push((pv, nxt));
+                self.eos.push((nxt, false));
+                Some(Outcome {
+                    matched,
+                    bads: Vec::new(),
+                    vacuous: None,
+                    implication: false,
+                    matched_vec: None,
+                    fail_vec: None,
+                    replay: None,
+                })
+            }
             // eventually / s_eventually [m:n] p, p boolean: `##[m:n] p`
             _ => {
                 let Some(e) = bool_of(p) else {

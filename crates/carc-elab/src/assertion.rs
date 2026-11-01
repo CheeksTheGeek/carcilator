@@ -212,6 +212,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         flag: carc_ir::VarId,
         sp: sv_lang::SourceSpan,
         dir: u8,
+        fail: Option<Statement<'d>>,
     ) {
         use crate::assertctl::CONCURRENT;
         use carc_ir::AssertQuery;
@@ -219,8 +220,13 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let pending = self.b.read(Place::Var(flag), bt);
         let on = self.assert_ctl_get(AssertQuery::On, CONCURRENT, dir);
         let both = self.b.bin(BinOp::LogAnd, on, pending);
-        self.when(both, |lw| {
-            lw.fire_assert_message(sp, "");
+        // The else action runs for an obligation still open at the end of the simulation, as it
+        // does for a failure during it; without one the standard message is printed.
+        self.when(both, |lw| match fail {
+            Some(f) => lw.stmt(f),
+            None => {
+                lw.fire_assert_message(sp, "");
+            }
         });
         self.b.ret(None);
     }
@@ -336,7 +342,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 let any = eng.or_all(&terms, 1);
                 let (flag, _) = eng.state_var("eos", 1);
                 eng.writes.push((flag, any));
-                eng.lw.cx.eos.push((flag, sp, dir));
+                eng.lw.cx.eos.push((flag, sp, dir, fail));
             }
             if o.is_some() && !eng.failed {
                 eng.flush();

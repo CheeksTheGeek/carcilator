@@ -1779,10 +1779,10 @@ fn build_def<'d>(
         });
     }
     // Strong properties report the attempts still open at the end of the simulation.
-    for (v, sp, dir) in std::mem::take(&mut cx.eos) {
+    for (v, sp, dir, fail) in std::mem::take(&mut cx.eos) {
         let b = BodyBuilder::new(&mut types);
         let mut lw = Lower::new(&mut cx, b);
-        lw.lower_eos_final(v, sp, dir);
+        lw.lower_eos_final(v, sp, dir, fail);
         let body = lw.b.finish();
         let bid = def.bodies.push(body);
         def.procs.push(Process {

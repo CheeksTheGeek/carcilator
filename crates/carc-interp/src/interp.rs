@@ -511,8 +511,10 @@ impl<'d> Interp<'d> {
                         if let Some((l, w)) = target.sel {
                             self.inst_views
                                 .insert((iid.index(), port.index()), (outer + i64::from(l), w));
-                        } else if let Some(v) =
-                            self.inst_views.get(&(ti.index(), target.var.index())).copied()
+                        } else if let Some(v) = self
+                            .inst_views
+                            .get(&(ti.index(), target.var.index()))
+                            .copied()
                         {
                             self.inst_views.insert((iid.index(), port.index()), v);
                         }
@@ -601,7 +603,10 @@ impl<'d> Interp<'d> {
                 } else {
                     let c = self.inst_cells[env.inst.index()][v.index()];
                     let def = &self.d.defs[self.d.insts[env.inst].def];
-                    Some((self.view_loc(env.inst.index(), v.index(), c), PTy::T(def.vars[*v].ty)))
+                    Some((
+                        self.view_loc(env.inst.index(), v.index(), c),
+                        PTy::T(def.vars[*v].ty),
+                    ))
                 }
             }
             Place::Local(l) => Some((

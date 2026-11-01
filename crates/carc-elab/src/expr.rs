@@ -2707,7 +2707,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     self.cx.ptv.push(k);
                 }
             }
-            Place::Index(b, _) | Place::Slice(b, _, _, _) | Place::Field(b, _) => self.record_ptv(b),
+            Place::Index(b, _) | Place::Slice(b, _, _, _) | Place::Field(b, _) => {
+                self.record_ptv(b)
+            }
             Place::Concat(ps) => ps.iter().for_each(|q| self.record_ptv(q)),
             _ => {}
         }
@@ -3072,8 +3074,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     }
                     // A real actual for an integral formal (or the reverse): the formal gets a
                     // temporary of its own type, converted on the way in and out (LRM 13.5).
-                    Some((p, cty)) if self.real_mismatch(formals.get(i).copied(), cty).is_some() => {
-                        let fty = self.real_mismatch(formals.get(i).copied(), cty).unwrap_or(cty);
+                    Some((p, cty))
+                        if self.real_mismatch(formals.get(i).copied(), cty).is_some() =>
+                    {
+                        let fty = self
+                            .real_mismatch(formals.get(i).copied(), cty)
+                            .unwrap_or(cty);
                         let tmp = self.b.local("$conv", fty);
                         if dir != sv_lang::ArgumentDirection::Out {
                             let cur = self.b.read(p.clone(), cty);
@@ -3110,7 +3116,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     fn real_mismatch(&mut self, f: Option<Symbol<'d>>, actual: TypeId) -> Option<TypeId> {
         let ft = f?.declared_type()?;
         let fty = self.lty(&ft).ok()?;
-        let is_real = |s: &mut Self, t: TypeId| matches!(s.b.types().get(t), carc_ir::Type::Real(_));
+        let is_real =
+            |s: &mut Self, t: TypeId| matches!(s.b.types().get(t), carc_ir::Type::Real(_));
         (is_real(self, fty) != is_real(self, actual)
             && (self.is_bits(fty) || is_real(self, fty))
             && (self.is_bits(actual) || is_real(self, actual)))

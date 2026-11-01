@@ -165,9 +165,8 @@ impl<'d> Interp<'d> {
 
     fn store_cell(&mut self, c: usize, steps: &[Step], v: Value, driver: Option<usize>) {
         // A process's store is a driver only of a variable the processes drive with Z.
-        let driver = driver.filter(|d| {
-            d & PROC_DRIVER == 0 || self.cells[c].net.as_ref().is_some_and(|n| n.proc)
-        });
+        let driver = driver
+            .filter(|d| d & PROC_DRIVER == 0 || self.cells[c].net.as_ref().is_some_and(|n| n.proc));
         let old = (!self.cells[c].waiters.is_empty()).then(|| self.cells[c].value.clone());
         let cell = &mut self.cells[c];
         if cell.forced && cell.force_mask.is_none() {
@@ -1666,7 +1665,8 @@ impl<'d> Interp<'d> {
                     self.queue_nba(tid, w);
                 } else {
                     let t = self.ctx.time + ticks;
-                    if let (Some(d), Root::Cell(c)) = (drv.filter(|d| d & PROC_DRIVER == 0), &w.loc.root)
+                    if let (Some(d), Root::Cell(c)) =
+                        (drv.filter(|d| d & PROC_DRIVER == 0), &w.loc.root)
                     {
                         // A delayed continuous assignment is inertial: a new evaluation
                         // supersedes the update still pending from the same driver.

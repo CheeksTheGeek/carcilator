@@ -1496,7 +1496,9 @@ fn elaborate_in(
     };
     for (di, o) in outs.into_iter().enumerate() {
         zseeds.procs.extend(o.z_lit.iter().map(|i| (di, *i)));
-        zseeds.ptv_raw.extend(o.ptv.iter().map(|(h, v)| (di, h.clone(), *v)));
+        zseeds
+            .ptv_raw
+            .extend(o.ptv.iter().map(|(h, v)| (di, h.clone(), *v)));
         let map = merge_types(&mut p.out.types, &o.types, seed_len);
         let mut def = o.def;
         remap_def(&mut def, &map, seed_len);
@@ -2585,10 +2587,10 @@ fn lower_conns<'d>(
                         steps: Vec::new(),
                     };
                     return Some(carc_ir::HierPlace {
-                    path,
-                    var: v,
-                    sel: None,
-                });
+                        path,
+                        var: v,
+                        sel: None,
+                    });
                 }
                 let v = *cx.all[cx.tree.def[t]].var_by_name.get(member)?;
                 let path = cx.tree.rel_path(cx.info().rep_inst, t)?;

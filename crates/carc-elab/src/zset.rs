@@ -311,9 +311,5 @@ pub(crate) fn compute(d: &Design, seeds: &ZSeeds) -> ZSet {
             procs.insert(*k);
         }
     }
-    ZSet {
-        nets,
-        procs,
-        ptv,
-    }
+    ZSet { nets, procs, ptv }
 }

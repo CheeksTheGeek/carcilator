@@ -337,6 +337,26 @@ fn native_flow(
             structs: opts.flag("trace-structs"),
         });
     }
+    // `/*verilator tracing_off*/`: variables declared in an off region stay out of the waveform
+    // (`carc_front::trace_spec`).
+    if gopts.trace.is_some() {
+        let off = carc_front::trace_spec::collect(opts);
+        if !off.is_empty() {
+            let mut m = renamed.take().unwrap_or_else(|| d.clone());
+            for def in m.defs.iter_mut() {
+                let module = def.name.as_str().to_owned();
+                for v in def.vars.iter_mut() {
+                    if off
+                        .iter()
+                        .any(|e| e.module == module && e.vars.iter().any(|n| n == v.name.as_str()))
+                    {
+                        v.attrs.no_trace = true;
+                    }
+                }
+            }
+            renamed = Some(m);
+        }
+    }
     let all_public = ["public", "public-flat", "public-flat-r", "public-flat-rw"]
         .iter()
         .any(|f| opts.flag(f));

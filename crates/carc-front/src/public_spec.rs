@@ -95,7 +95,7 @@ fn pragma_word(src: &str, at: usize) -> Option<&str> {
 }
 
 /// `(module name, start, end)` of every module/interface/program body of masked text `m`.
-fn module_ranges(m: &str) -> Vec<(String, usize, usize)> {
+pub(crate) fn module_ranges(m: &str) -> Vec<(String, usize, usize)> {
     let b = m.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;

@@ -44,12 +44,12 @@ fn v2diff_reports_a_mismatch() {
     }
     let dir = Path::new(&base).join("xtask-v2diff-fixture");
     std::fs::create_dir_all(&dir).unwrap();
-    // Valid SystemVerilog that the interpreter path reports as unsupported (a covergroup).
+    // A design Verilator accepts that the interpreter path reports as unsupported (inline C, `$c`).
     // Replace the construct when it becomes supported, or the test stops testing anything.
     let f = dir.join("unsup.sv");
     std::fs::write(
         &f,
-        "module tb;\n  covergroup cg;\n    coverpoint 1'b0;\n  endgroup\n  initial begin\n    cg c = new;\n    c.sample();\n    $display(\"hi\");\n    $finish;\n  end\nendmodule\n",
+        "module tb;\n  initial begin\n    $c(\"int y = 1; (void)y;\");\n    $display(\"hi\");\n    $finish;\n  end\nendmodule\n",
     )
     .unwrap();
     let args = vec![

@@ -209,6 +209,7 @@ fn testbench(top: &mut Vdut) -> i32 {
 "#;
     let (code, out) = run_generated_tb(&d, "regions_host", TB);
     assert_eq!(code, 0, "{out}");
-    // The timed-clock form of the same design (the interpreter's run) prints `fails=4`.
-    assert!(out.contains("fails=4"), "{out}");
+    // The timed-clock form of the same design prints `fails=3` in the interpreter, native code and
+    // reference Verilator.
+    assert!(out.contains("fails=3"), "{out}");
 }

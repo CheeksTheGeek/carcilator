@@ -402,36 +402,6 @@ fn protect_ids(d: &carc_ir::Design, key: &str) -> (carc_ir::Design, String) {
     (pd, xml)
 }
 
-#[cfg(test)]
-mod protect_tests {
-    use super::*;
-
-    #[test]
-    fn same_key_same_id_other_key_other_id() {
-        let a = Protector::new("K1").protect("alias1");
-        assert_eq!(a, Protector::new("K1").protect("alias1"));
-        assert_ne!(a, Protector::new("K2").protect("alias1"));
-        assert!(a.starts_with("PS") && a.len() >= 6, "{a}");
-        // Unrelated names do not collide.
-        let mut p = Protector::new("K1");
-        assert_ne!(p.protect("x"), p.protect("y"));
-    }
-
-    #[test]
-    fn default_key_differs_between_calls() {
-        let (a, b) = (default_protect_key(), default_protect_key());
-        assert!(a.starts_with("VL-KEY-") && a.len() > 80, "{a}");
-        assert_ne!(a, b);
-    }
-
-    #[test]
-    fn digest_symbol_matches_verilator_selftest() {
-        // V3String.cpp selfTest: SHA-512("") and ("a") with an empty key.
-        assert_eq!(Protector::new("").symbol24(""), "z4PhNX7vuL3xVChQ1m2AB9Yg");
-        assert_eq!(Protector::new("").symbol24("a"), "H0D8ktokFpR1CXnubPWC8tXX");
-    }
-}
-
 /// The native flow. `None` means "unsupported, use the hybrid"; `Some(status)` is final.
 fn native_flow(
     opts: &Options,
@@ -666,4 +636,34 @@ fn native_flow(
         )));
     }
     Some(0)
+}
+
+#[cfg(test)]
+mod protect_tests {
+    use super::*;
+
+    #[test]
+    fn same_key_same_id_other_key_other_id() {
+        let a = Protector::new("K1").protect("alias1");
+        assert_eq!(a, Protector::new("K1").protect("alias1"));
+        assert_ne!(a, Protector::new("K2").protect("alias1"));
+        assert!(a.starts_with("PS") && a.len() >= 6, "{a}");
+        // Unrelated names do not collide.
+        let mut p = Protector::new("K1");
+        assert_ne!(p.protect("x"), p.protect("y"));
+    }
+
+    #[test]
+    fn default_key_differs_between_calls() {
+        let (a, b) = (default_protect_key(), default_protect_key());
+        assert!(a.starts_with("VL-KEY-") && a.len() > 80, "{a}");
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn digest_symbol_matches_verilator_selftest() {
+        // V3String.cpp selfTest: SHA-512("") and ("a") with an empty key.
+        assert_eq!(Protector::new("").symbol24(""), "z4PhNX7vuL3xVChQ1m2AB9Yg");
+        assert_eq!(Protector::new("").symbol24("a"), "H0D8ktokFpR1CXnubPWC8tXX");
+    }
 }

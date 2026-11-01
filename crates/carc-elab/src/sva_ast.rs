@@ -662,12 +662,13 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
                 let subject = kids.first()?.as_expression()?;
                 let mut pos = 1;
                 let mut items = Vec::new();
-                let mut default = None;
+                let mut has_default = false;
                 for item in syn.children().skip(1) {
                     let parts = item.children().count();
                     if item.kind() == SynK::DefaultPropertyCaseItem {
-                        default = Some(Box::new(self.prop(*kids.get(pos)?)?));
-                        pos += 1;
+                        // slang lists the default branch after all the items, wherever it was
+                        // written.
+                        has_default = true;
                     } else {
                         let n_exprs = parts.checked_sub(1)?;
                         let mut es = Vec::new();
@@ -680,6 +681,11 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
                         items.push((es, body));
                     }
                 }
+                let default = if has_default {
+                    Some(Box::new(self.prop(*kids.get(pos)?)?))
+                } else {
+                    None
+                };
                 Some(Prop::Case {
                     subject,
                     items,

@@ -219,12 +219,10 @@ impl<'d> Interp<'d> {
             SysFn::Random | SysFn::Urandom => Value::u(out_w, u64::from(self.ctx.random_i())),
             SysFn::RandReset {
                 scope,
-                rooted,
                 salt,
                 assign,
             } => {
-                let root = self.opts.top_name.as_deref().unwrap_or("");
-                let hash = carcilator_rt::rand::scope_hash(root, scope, *rooted);
+                let hash = carcilator_rt::rand::murmur64_hash(scope);
                 let words = self.ctx.scoped_rand_bits(out_w, hash, *salt, *assign);
                 Value::Bits(BitVec::from_planes(out_w, &words, &[]))
             }

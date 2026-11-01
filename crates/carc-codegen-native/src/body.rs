@@ -3103,6 +3103,16 @@ impl<'a, 'b> Em<'a, 'b> {
                 let e = format!("BitVec::from_u64({out_w}, u64::from(k.ctx.random_i()))");
                 self.assign(vid, &e);
             }
+            SysFn::RandReset {
+                scope,
+                salt,
+                assign,
+            } => {
+                let e = format!(
+                    "{{ let w = k.ctx.scoped_rand_bits({out_w}, carcilator_rt::rand::murmur64_hash({scope:?}), {salt}u64, {assign}); BitVec::from_planes({out_w}, &w, &[]) }}"
+                );
+                self.assign(vid, &e);
+            }
             SysFn::UrandomRange => {
                 let arg = |i: usize| {
                     vals.get(i).map_or("0u32".to_string(), |v| {

@@ -35,6 +35,7 @@ fn run(defines: &[&str], reset_vars: bool, reset: i32) -> String {
     apply(
         &mut d,
         &ResetSpec {
+            root: "top",
             reset_vars,
             no_inline: &no_inline,
         },

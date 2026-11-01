@@ -75,6 +75,9 @@ fn full_mask(w: u32) -> Vec<u64> {
 
 /// What [`apply`] needs to know besides the design.
 pub struct ResetSpec<'a> {
+    /// The model's name (`top` under the regression driver, `""` for `--binary`): the first
+    /// component of every scope name.
+    pub root: &'a str,
     /// Give every ordinary variable a random reset value too (`--x-initial unique`); the value is
     /// 0, all ones or random as `+verilator+rand+reset+` says when the model runs. Off: only the
     /// `__Vxrand___N` variables of `--x-assign unique` are initialised.
@@ -94,7 +97,9 @@ struct Home {
 }
 
 fn join(a: &str, b: &str) -> String {
-    if a.is_empty() {
+    if b.is_empty() {
+        a.to_string()
+    } else if a.is_empty() {
         b.to_string()
     } else {
         format!("{a}.{b}")
@@ -209,8 +214,7 @@ pub fn apply(d: &mut Design, spec: &ResetSpec<'_>) {
                 v.ty,
                 Op::SysCall(
                     SysFn::RandReset {
-                        scope: home.scope.clone(),
-                        rooted: true,
+                        scope: join(spec.root, &home.scope),
                         salt,
                         assign,
                     },

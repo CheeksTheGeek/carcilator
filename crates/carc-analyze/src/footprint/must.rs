@@ -783,7 +783,44 @@ impl Must<'_, '_> {
                         })
                         .clone()
                 });
-                out.push((sc.place_set(place), sc.cone(&[*value]).union(&addr), ctl));
+                let pset = sc.place_set(place);
+                // a store of an exact interval whose value is built from concatenations and
+                // bitwise operations: one entry per range of bits with its own inputs
+                let split = match pset.as_slice() {
+                    [a] if a.exact => sc
+                        .vwidth(*value)
+                        .filter(|w| u64::from(*w) == a.hi - a.lo)
+                        .and_then(|_| sc.segs(*value, 0))
+                        .filter(|sg| sg.len() > 1),
+                    _ => None,
+                };
+                match (split, pset.as_slice()) {
+                    (Some(sg), [a]) => {
+                        for x in sg {
+                            let mut buf = AccessBuf::default();
+                            for (slot, off) in &x.al {
+                                let (lo, hi) = (*off + i64::from(x.lo), *off + i64::from(x.hi));
+                                if lo >= 0 {
+                                    buf.push(Access {
+                                        slot: *slot,
+                                        lo: lo as u64,
+                                        hi: hi as u64,
+                                        exact: true,
+                                    });
+                                }
+                            }
+                            let reads = buf.finish().union(&x.whole).union(&addr);
+                            let writes = AccessSet::from_raw(vec![Access {
+                                slot: a.slot,
+                                lo: a.lo + u64::from(x.lo),
+                                hi: a.lo + u64::from(x.hi),
+                                exact: true,
+                            }]);
+                            out.push((writes, reads, ctl.clone()));
+                        }
+                    }
+                    _ => out.push((pset, sc.cone(&[*value]).union(&addr), ctl)),
+                }
             }
         }
         for (h, (ks, _)) in &summ {
@@ -876,4 +913,159 @@ fn control_deps(body: &Body) -> Option<Vec<Vec<usize>>> {
         out[b] = acc;
     }
     Some(out)
+}
+
+/// The inputs of the bits `lo..hi` of a value: reads that map bit for bit (output bit `b` reads
+/// bit `b + off` of the slot) and reads that decide the whole segment.
+#[derive(Clone)]
+struct Seg {
+    lo: u32,
+    hi: u32,
+    al: Vec<(SlotId, i64)>,
+    whole: AccessSet,
+}
+
+impl Scan<'_> {
+    fn vwidth(&self, v: ValueId) -> Option<u32> {
+        let i = self.env.d.types.bits_info(self.body.values[v].ty)?;
+        Some(i.width)
+    }
+
+    /// Per-bit-range inputs of value `v`, as a partition of `0..width`; `None` when the value
+    /// has no useful structure (the caller then uses the whole cone for all bits).
+    fn segs(&self, v: ValueId, depth: u8) -> Option<Vec<Seg>> {
+        if depth > 24 {
+            return None;
+        }
+        let w = self.vwidth(v)?;
+        let whole = |a: AccessSet| {
+            vec![Seg {
+                lo: 0,
+                hi: w,
+                al: Vec::new(),
+                whole: a,
+            }]
+        };
+        let merge = |l: Vec<Seg>, r: Vec<Seg>| -> Vec<Seg> {
+            let mut cuts: Vec<u32> = vec![0, w];
+            for x in l.iter().chain(r.iter()) {
+                cuts.push(x.lo);
+                cuts.push(x.hi);
+            }
+            cuts.sort_unstable();
+            cuts.dedup();
+            let mut out = Vec::new();
+            for c in cuts.windows(2) {
+                let (a, b) = (c[0], c[1]);
+                let mut seg = Seg {
+                    lo: a,
+                    hi: b,
+                    al: Vec::new(),
+                    whole: AccessSet::new(),
+                };
+                for x in l.iter().chain(r.iter()) {
+                    if x.lo <= a && b <= x.hi {
+                        for al in &x.al {
+                            if !seg.al.contains(al) {
+                                seg.al.push(*al);
+                            }
+                        }
+                        seg.whole = seg.whole.union(&x.whole);
+                    }
+                }
+                out.push(seg);
+            }
+            out
+        };
+        match &self.body.values[v].op {
+            Op::Const(_) => Some(vec![Seg {
+                lo: 0,
+                hi: w,
+                al: Vec::new(),
+                whole: AccessSet::new(),
+            }]),
+            Op::Read(p) => {
+                let set = self.place_set(p);
+                match set.as_slice() {
+                    [a] if a.exact && a.hi - a.lo == u64::from(w) => Some(vec![Seg {
+                        lo: 0,
+                        hi: w,
+                        al: vec![(a.slot, a.lo as i64)],
+                        whole: AccessSet::new(),
+                    }]),
+                    _ => Some(whole(set)),
+                }
+            }
+            Op::Concat(parts) => {
+                let mut out = Vec::new();
+                let mut sh = w;
+                for pv in parts {
+                    let pw = self.vwidth(*pv)?;
+                    sh = sh.checked_sub(pw)?;
+                    for mut x in self.segs(*pv, depth + 1)? {
+                        x.lo += sh;
+                        x.hi += sh;
+                        for al in &mut x.al {
+                            al.1 -= i64::from(sh);
+                        }
+                        out.push(x);
+                    }
+                }
+                (sh == 0).then_some(out)
+            }
+            Op::Extract { value, lsb, width } => {
+                let c = self.cval(*lsb, 0).filter(|c| *c >= 0)? as u32;
+                let iw = self.vwidth(*value)?;
+                if c.checked_add(*width)? > iw || *width != w {
+                    return None;
+                }
+                let mut out = Vec::new();
+                for mut x in self.segs(*value, depth + 1)? {
+                    let (lo, hi) = (x.lo.max(c), x.hi.min(c + w));
+                    if lo >= hi {
+                        continue;
+                    }
+                    x.lo = lo - c;
+                    x.hi = hi - c;
+                    for al in &mut x.al {
+                        al.1 += i64::from(c);
+                    }
+                    out.push(x);
+                }
+                Some(out)
+            }
+            Op::ZExt(a) => {
+                let aw = self.vwidth(*a)?;
+                let mut out = self.segs(*a, depth + 1)?;
+                if aw < w {
+                    out.push(Seg {
+                        lo: aw,
+                        hi: w,
+                        al: Vec::new(),
+                        whole: AccessSet::new(),
+                    });
+                }
+                Some(out)
+            }
+            Op::Un(UnOp::Not, a) if self.vwidth(*a)? == w => self.segs(*a, depth + 1),
+            Op::Bin(BinOp::And | BinOp::Or | BinOp::Xor | BinOp::Xnor, a, b)
+                if self.vwidth(*a)? == w && self.vwidth(*b)? == w =>
+            {
+                Some(merge(self.segs(*a, depth + 1)?, self.segs(*b, depth + 1)?))
+            }
+            Op::Mux(c, a, b) if self.vwidth(*a)? == w && self.vwidth(*b)? == w => {
+                let m = merge(self.segs(*a, depth + 1)?, self.segs(*b, depth + 1)?);
+                let cc = self.cone(&[*c]);
+                Some(
+                    m.into_iter()
+                        .map(|mut x| {
+                            x.whole = x.whole.union(&cc);
+                            x
+                        })
+                        .collect(),
+                )
+            }
+            _ => Some(whole(self.cone(&[v]))),
+        }
+    }
 }

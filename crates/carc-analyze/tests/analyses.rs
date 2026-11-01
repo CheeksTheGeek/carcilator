@@ -1276,3 +1276,36 @@ fn store_depends_only_on_the_conditions_that_decide_it() {
     assert_eq!(of("y"), vec![n("a", 0, 4)]);
     assert_eq!(of("z"), vec![n("b", 0, 4), n("c", 0, 1)]);
 }
+
+#[test]
+fn concat_store_is_split_by_bit_range() {
+    // v[3:0] = {a[1:0], b[1:0]} : v[3:2] depends on a only, v[1:0] on b only
+    let mut m = module("t");
+    let (a, _) = m.var("a", 2);
+    let (b, tb) = m.var("b", 2);
+    let (v, _) = m.var("v", 4);
+    let t2 = tb;
+    let p = m.comb(|bb| {
+        let av = bb.read(Place::Var(a), t2);
+        let bv = bb.read(Place::Var(b), t2);
+        let cat = bb.concat(&[av, bv]);
+        bb.assign(Place::Var(v), cat);
+    });
+    let (d, def) = m.finish();
+    let da = analyze(&d, def);
+    let u = &da.units[unit(&da, p)];
+    let deps = u.write_deps.as_ref().expect("deps");
+    let got: Vec<_> = deps
+        .iter()
+        .map(|w| (names(&da, &d, &w.writes), names(&da, &d, &w.reads)))
+        .collect();
+    assert_eq!(got.len(), 2, "{got:?}");
+    assert!(
+        got.contains(&(vec![n("v", 0, 2)], vec![n("b", 0, 2)])),
+        "{got:?}"
+    );
+    assert!(
+        got.contains(&(vec![n("v", 2, 4)], vec![n("a", 0, 2)])),
+        "{got:?}"
+    );
+}

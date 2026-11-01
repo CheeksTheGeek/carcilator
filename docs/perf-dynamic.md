@@ -313,7 +313,36 @@ it at 166.
 EL2 build 500 s, 7.6 GB. Debug output: `CARC_SCHED_DEBUG=1` prints `SCHED-HAZARD` (what a unit does not write on every
 path) and, for a failed false-loop proof, the exposed bits; `CARC_TEMPS_DEBUG=1` prints the `private_temps` sets.
 
-## 15. Not done
+## 15. Profile of the remaining EL2 dynamic work (dhry x100, `CARC_RT_STATS=1 CARC_RT_PROF=1`, 14 746 samples)
+
+Totals for 49 176 cycles: 4.86 M thread activations (99 per cycle), 5.85 M notifies (119 per cycle), 88 M waiters
+examined (15 per notify), 204 k static evaluations (4.1 per cycle).
+
+| phase | samples | share |
+|---|---|---|
+| thread bodies | 6081 | 41 % |
+| static evaluation | 5434 | 37 % |
+| notify | 3006 | 20 % |
+| nba-write, kernel | 225 | 2 % |
+
+Thread bodies, top threads (thread index -> process by creation order in `main.rs`; about 3000 of the 6081 samples):
+
+| threads | process | what | why not typed (`CARC_FAST_LOG`) | samples |
+|---|---|---|---|---|
+| 137 | p58 | testbench stimulus (`ext_int`, `cycleCnt`, ...) | `Suspends`; call of `f13` is a non-native value | 651 (4.4 %) |
+| 157, 159, 138 | p18733, p18735, p59 | AXI ready/valid bridging in the testbench | the resolved nets `ifu_axi_arready`, `lmem_axi_arready`, `ifu_axi_rvalid` leave the native fields | ~800 (5.4 %) |
+| 152-155 | p18134..p18152 | iccm/dccm RAM wrappers | read of a non-native variable (the wide `ram_core` / `fdata` cells) | ~700 (4.7 %) |
+| 143, 144 | p65, p78 | dccm/iccm bitflip (`NbaInComb`, `LatchGlitch`, wide value) | wide value in a dynamic process | ~310 |
+| 33, 146-149 | decode `cam`, lsu | `LatchGlitch` units of the real 9-, 109- and 212-unit combinational SCCs | typed already; dynamic because the false-loop proof fails ("nodes on a cycle") | ~900 |
+
+Of the 55 processes the typed emitter still refuses, 29 are "not a native field" (resolved AXI nets and the
+`ram_core` arrays of the testbench memories) and 22 read a non-native variable; only 2 are "wide value in a dynamic
+process". The 91-of-137 figure of section 12 no longer holds: the units that read wide variables were the ones the
+counted-loop analysis made static. A wide-cell kernel boundary therefore addresses the RAM wrappers (about 5 % of
+the samples) and little else. The two large buckets are the static evaluation (37 %) and `notify` (20 %, 15 waiters per
+notify), then the unit-level false-loop failures that keep ~100 `LatchGlitch` units dynamic.
+
+## 16. Not done
 
 Steps 2 and 3 of the brief (wide values in typed dynamic processes; four-state pads and `biu_pad_htrans`), and the
 full dhry run: EL2 is at 31x per cycle on the x100 proxy, not yet 10x. The remaining 166 dynamic units and their

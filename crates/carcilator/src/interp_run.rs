@@ -51,6 +51,11 @@ pub fn elaborate(
                 _ => carc_elab::FsmExpand::Auto,
             },
             fsm_max_arcs: opts.int("coverage-fsm-max-arcs"),
+            fsm_wrappers: if opts.flag("coverage-fsm") {
+                Box::leak(carc_front::fsm_spec::collect_wrappers(opts).into_boxed_slice())
+            } else {
+                &[]
+            },
             fsm_attrs: if opts.flag("coverage-fsm") {
                 Box::leak(
                     carc_front::fsm_spec::collect(opts)

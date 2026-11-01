@@ -72,6 +72,8 @@ pub(crate) enum Pos {
     Tok(SourceSpan),
     AssignOp(SourceSpan),
     CondOp(SourceSpan),
+    /// A name at a known line and column of a file (an instance).
+    Abs(u32, u32),
 }
 
 /// One detected state machine.
@@ -106,6 +108,20 @@ pub struct VarAttr {
     pub state: bool,
     pub arc_incl_cond: bool,
     pub expand: Expand,
+}
+
+/// An instance of a module marked by `fsm_register_wrapper`, as the detector needs it.
+pub(crate) struct Cell<'a> {
+    pub desc: carc_front::fsm_spec::Wrapper,
+    /// The file of the instance and its name's line and column.
+    pub file: String,
+    pub at: (u32, u32),
+    /// Port name to the expression connected to it.
+    pub conns: Vec<(String, Expression<'a>)>,
+    /// Parameter name to its value in this instance.
+    pub params: Vec<(String, Option<u128>)>,
+    /// The edge events of the wrapper's own blocks: (signal name, negedge).
+    pub events: Vec<(String, bool)>,
 }
 
 /// A marked variable: module, variable, attributes.
@@ -345,6 +361,7 @@ enum ResetStatus {
 pub(crate) fn detect<'a>(
     procs: &[(Symbol<'a>, Statement<'a>)],
     conts: &[Expression<'a>],
+    cells: &[Cell<'a>],
     o: &Opts<'_>,
 ) -> (Vec<Fsm>, Vec<Warn>) {
     let mut cx = Ctx {
@@ -378,7 +395,7 @@ pub(crate) fn detect<'a>(
         cx.cont_aliases = out;
         cx.cont_ambiguous = amb;
     }
-    cx.run();
+    cx.run(cells);
     (cx.fsms.into_iter().map(|(_, f)| f).collect(), cx.warns)
 }
 
@@ -451,7 +468,7 @@ impl<'a> Ctx<'a, '_> {
         self.syms.len() - 1
     }
 
-    fn run(&mut self) {
+    fn run(&mut self, cells: &[Cell<'a>]) {
         // Register candidates first, then the one-block FSMs, then the paired combinational ones.
         for i in 0..self.procs.len() {
             if self.procs[i].kind != PKind::Edge {
@@ -460,6 +477,11 @@ impl<'a> Ctx<'a, '_> {
             if let Some(reg) = self.match_register(i)
                 && !self.regs.iter().any(|r| r.state == reg.state)
             {
+                self.regs.push(reg);
+            }
+        }
+        for c in cells {
+            if let Some(reg) = self.match_cell(c) {
                 self.regs.push(reg);
             }
         }
@@ -574,6 +596,102 @@ impl<'a> Ctx<'a, '_> {
             arcs.push((val, sp));
         }
         (ResetStatus::Single, state)
+    }
+
+    /// `matchFsmWrapperCell`: a register wrapper instance is a register whose next state is
+    /// the variable on its `d` port and whose state is the variable on its `q` port.
+    fn match_cell(&mut self, c: &Cell<'a>) -> Option<Reg> {
+        let at = Pos::Abs(c.at.0, c.at.1);
+        let conn = |name: &str| -> Option<Ex<'a>> {
+            c.conns.iter().find(|(n, _)| n == name).map(|(_, e)| *e)
+        };
+        let simple = |e: Option<Ex<'a>>| -> Option<Symbol<'a>> {
+            let e = strip(e?);
+            // An output connection is an assignment of the port to the variable.
+            if e.kind() == EK::Assignment {
+                return var_ref(e.left()?);
+            }
+            // `x[W-1:0]` of the whole variable is `x` once Verilator's folding has run.
+            if e.kind() == EK::RangeSelect
+                && let (Some(v), Some(l), Some(r)) = (
+                    e.operands().first().and_then(|o| var_ref(*o)),
+                    e.range_left().and_then(konst),
+                    e.range_right().and_then(konst),
+                )
+                && let Some(t) = v.declared_type().or_else(|| v.value_type())
+                && u128::from(t.canonical().bit_width() as u32) == l.0.max(r.0) - l.0.min(r.0) + 1
+                && l.0.min(r.0) == 0
+            {
+                return Some(v);
+            }
+            var_ref(e)
+        };
+        let reject = |cx: &mut Self, why: &str| -> Option<Reg> {
+            cx.warn(format!("Ignoring unsupported: {why}"), at);
+            None
+        };
+        let (next, state) = (simple(conn(&c.desc.d)), simple(conn(&c.desc.q)));
+        let (Some(next), Some(state)) = (next, state) else {
+            return reject(
+                self,
+                "fsm_register_wrapper d and q connections must be simple variables",
+            );
+        };
+        if simple(conn(&c.desc.clock)).is_none() {
+            return reject(
+                self,
+                "fsm_register_wrapper instance requires a simple clock connection",
+            );
+        }
+        let reset = (!c.desc.reset.is_empty())
+            .then(|| simple(conn(&c.desc.reset)))
+            .flatten();
+        // The polarity comes from the wrapper's own event control on the reset port.
+        let polarity = c
+            .events
+            .iter()
+            .any(|(n, _)| *n == c.desc.reset)
+            .then_some(true);
+        let value = (!c.desc.reset_value.is_empty())
+            .then(|| {
+                c.params
+                    .iter()
+                    .find(|(n, _)| *n == c.desc.reset_value)
+                    .and_then(|(_, v)| *v)
+            })
+            .flatten();
+        let mut arcs = Vec::new();
+        let mut has_reset = false;
+        if reset.is_some() && polarity.is_some() && value.is_some() {
+            arcs.push((value.unwrap_or(0), at));
+            has_reset = true;
+        } else if !c.desc.reset.is_empty() || !c.desc.reset_value.is_empty() {
+            let why = if c.desc.reset.is_empty() {
+                "reset port is not configured"
+            } else if reset.is_none() {
+                "reset connection is missing or not a simple variable"
+            } else if polarity.is_none() {
+                "reset polarity could not be inferred from the wrapper"
+            } else if c.desc.reset_value.is_empty() {
+                "reset_value parameter is not configured"
+            } else {
+                "reset_value parameter is missing or not static"
+            };
+            self.warn(
+                format!("Ignoring unsupported: fsm_register_wrapper reset arcs require both reset polarity and static reset value; {why}"),
+                at,
+            );
+        }
+        let state_id = self.sym(state);
+        let next_id = self.sym(next);
+        let a = (self.o.attr)(self.syms[state_id].name());
+        Some(Reg {
+            state: state_id,
+            next: next_id,
+            reset_arcs: arcs,
+            incl_cond: a.arc_incl_cond,
+            has_reset,
+        })
     }
 
     /// `matchRegisterAlways`.
@@ -1881,7 +1999,77 @@ pub(crate) fn finish_fsms(
             _ => None,
         })
         .collect();
-    let (fsms, warns) = detect(&procs, &conts, &o);
+    let wrappers = cx.cov.as_ref().map_or(&[][..], |g| g.o.fsm_wrappers);
+    let mut abs_file = String::new();
+    let mut cells: Vec<Cell<'_>> = Vec::new();
+    if !wrappers.is_empty() {
+        let pos = crate::covergroup::Pos::new(cx.design);
+        for child in &info.children {
+            let sym = child.sym;
+            if sym.kind() != YK::Instance {
+                continue;
+            }
+            let Some(def) = sym.instance_definition() else {
+                continue;
+            };
+            let Some(desc) = wrappers.iter().find(|w| w.module == def.name()) else {
+                continue;
+            };
+            let conns: Vec<(String, Expression<'_>)> = sym
+                .instance_port_connections()
+                .filter_map(|pc| Some((pc.port().name().to_string(), pc.expression()?)))
+                .collect();
+            if let Some((_, e)) = conns.first()
+                && let Some(l) = cx.design.session().resolve_location(e.source_range().start)
+            {
+                abs_file = l.file;
+            }
+            let body = sym.instance_body();
+            let params = body
+                .map(|b| {
+                    b.members()
+                        .filter(|m| m.kind() == YK::Parameter)
+                        .map(|p| {
+                            let v = p.constant_value().and_then(|c| {
+                                let sv = c.as_integer()?;
+                                if sv.has_unknown() || sv.bit_width() > 128 {
+                                    return None;
+                                }
+                                let mut v = 0u128;
+                                for (i, b) in sv.bits().iter().enumerate() {
+                                    if b.logic_t_value() == 1 {
+                                        v |= 1u128 << i;
+                                    }
+                                }
+                                Some(v)
+                            });
+                            (p.name().to_string(), v)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut events = Vec::new();
+            if let Some(b) = body {
+                for pb in b.members().filter(|m| m.kind() == YK::ProceduralBlock) {
+                    if let Some(st) = pb.body()
+                        && st.kind() == SK::Timed
+                        && let Some(tc) = st.timing_control()
+                    {
+                        wrapper_events(tc, &mut events);
+                    }
+                }
+            }
+            cells.push(Cell {
+                desc: desc.clone(),
+                file: abs_file.clone(),
+                at: pos.of(sym),
+                conns,
+                params,
+                events,
+            });
+        }
+    }
+    let (fsms, warns) = detect(&procs, &conts, &cells, &o);
     // The instances of this definition, with their paths.
     let mut insts: Vec<String> = Vec::new();
     for i in 0..tree.def.len() {
@@ -1898,7 +2086,10 @@ pub(crate) fn finish_fsms(
         insts.push(names.join("."));
     }
     // Warnings: one per instance (the diagnostics layer drops the repeats of one message).
-    let mut srcs = SrcCache::default();
+    let mut srcs = SrcCache {
+        abs_file,
+        ..SrcCache::default()
+    };
     for w in &warns {
         let Some((file, line, col, len)) = srcs.locate(cx.design, w.at) else {
             continue;
@@ -2105,6 +2296,8 @@ pub(crate) fn finish_fsms(
 /// Source files read to size a diagnostic's caret: the lines of each.
 #[derive(Default)]
 struct SrcCache {
+    /// The file `Pos::Abs` positions refer to.
+    abs_file: String,
     files: std::collections::HashMap<String, Option<Vec<String>>>,
 }
 
@@ -2125,6 +2318,21 @@ impl SrcCache {
     fn locate(&mut self, d: &sv_lang::Design, p: Pos) -> Option<(String, u32, u32, u32)> {
         let at = |loc: sv_lang::SourceLoc| d.session().resolve_location(loc);
         match p {
+            Pos::Abs(line, col) => {
+                let file = self.abs_file.clone();
+                let text = self.line(&file, line)?;
+                let rest = text.get(col as usize - 1..)?;
+                let ident = rest
+                    .bytes()
+                    .take_while(|&c| carc_front::src_text::is_ident_byte(c))
+                    .count() as u32;
+                Some((
+                    carc_front::compile::display_name(&file),
+                    line,
+                    col,
+                    ident.max(1),
+                ))
+            }
             Pos::Kw(sp) | Pos::Tok(sp) => {
                 let l = at(sp.start)?;
                 let (line, col) = (l.line as u32, l.column as u32);
@@ -2186,5 +2394,31 @@ impl SrcCache {
             col + off as u32,
             name.len() as u32,
         ))
+    }
+}
+
+/// The edge events `tc` waits for: (signal name, negedge).
+fn wrapper_events(tc: sv_lang::TimingControl<'_>, out: &mut Vec<(String, bool)>) {
+    use sv_lang_kinds::TimingControlKind as TK;
+    match tc.kind() {
+        TK::EventList => {
+            for c in tc.children() {
+                if let Some(c) = c.as_timing_control() {
+                    wrapper_events(c, out);
+                }
+            }
+        }
+        TK::SignalEvent => {
+            let edge = tc.edge();
+            if edge == sv_lang::EdgeKind::None {
+                return;
+            }
+            if let Some(e) = tc.children().first().and_then(|c| c.as_expression())
+                && let Some(s) = strip(e).referenced_symbol()
+            {
+                out.push((s.name().to_string(), edge == sv_lang::EdgeKind::NegEdge));
+            }
+        }
+        _ => {}
     }
 }

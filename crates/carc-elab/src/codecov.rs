@@ -50,6 +50,8 @@ pub struct CodeCov {
     pub fsm_max_arcs: i64,
     /// `/*verilator fsm_state*/` and friends.
     pub fsm_attrs: &'static [crate::fsmcov::AttrEntry],
+    /// `.vlt` `fsm_register_wrapper` descriptors.
+    pub fsm_wrappers: &'static [carc_front::fsm_spec::Wrapper],
 }
 
 impl CodeCov {

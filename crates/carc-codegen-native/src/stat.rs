@@ -1013,6 +1013,22 @@ fn plan_with(
             }
         }
     }
+    // Activity-driven evaluation (flattened designs): clocked units run only when something they
+    // read changed, so the inputs they read that event-driven code writes are watched too.
+    let dirty_ok = insts.len() == 1 && std::env::var_os("CARC_NO_DIRTY").is_none();
+    if dirty_ok {
+        for g in &sch.clocked {
+            for u in &g.units {
+                if let Some((rd, _)) = fn_io.get(&(top_def.index(), u.unit.index())) {
+                    for (pre, v, o) in rd {
+                        if pre == "s" && *o == top_def && dyn_writes.contains(v) {
+                            comb_in.insert(*v);
+                        }
+                    }
+                }
+            }
+        }
+    }
     // Top variables that are trigger sources and that no static unit writes: dynamic code moves them.
     let mut trig_top: BTreeSet<usize> = BTreeSet::new();
     for cur in &trig_cur {
@@ -1375,37 +1391,106 @@ fn plan_with(
     // combinational region whenever a clocked trigger fired (V3Sched.cpp `createEval`): this is
     // the activity-based skipping of ESSENT (docs/design-v2.md section 3.6).
     let var_of = |k: &str| -> Option<usize> { k.strip_prefix("s.v").and_then(|n| n.parse().ok()) };
-    let dirty_readers: Option<HashMap<usize, Vec<usize>>> =
-        if insts.len() == 1 && std::env::var_os("CARC_NO_DIRTY").is_none() && !both.is_empty() {
-            let mut readers: HashMap<usize, Vec<usize>> = HashMap::new();
-            for (i, st) in both.iter().enumerate() {
-                for x in step_io(st).0 {
-                    if let Some(v) = var_of(&x) {
-                        readers.entry(v).or_default().push(i);
+    // Clocked units that run only when dirty: a unit with side effects, or one that writes a
+    // variable another unit or event-driven code also writes (a re-run would restore its value),
+    // always runs.
+    let mut clk_bit: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut clk_readers: HashMap<usize, Vec<usize>> = HashMap::new();
+    if dirty_ok && std::env::var_os("CARC_NO_SKIP").is_none() {
+        let mut writers: HashMap<usize, BTreeSet<(usize, usize)>> = HashMap::new();
+        for u in &statics {
+            let key = (insts[&u.inst].def.index(), u.unit.index());
+            if let Some((_, wr)) = fn_io.get(&key) {
+                for (_, v, _, _, _) in wr {
+                    writers.entry(*v).or_default().insert(key);
+                }
+            }
+        }
+        let impure = |def: usize, unit: usize| -> bool {
+            let dfn = carc_ir::DefId::new(def);
+            let u = &an.defs[dfn].units[carc_analyze::UnitId::new(unit)];
+            let bid = match u.origin {
+                UnitOrigin::Proc(p) => d.defs[dfn].procs[p].body,
+                UnitOrigin::Conn { body, .. } => body,
+            };
+            d.defs[dfn].bodies[bid].values.iter().any(|vd| {
+                matches!(
+                    vd.op,
+                    Op::Triggered(_) | Op::Call { .. } | Op::SysCall(..) | Op::DpiCall { .. }
+                )
+            })
+        };
+        for g in &sch.clocked {
+            for u in &g.units {
+                let key = (insts[&u.inst].def.index(), u.unit.index());
+                if clk_bit.contains_key(&key) || sys_units.contains(&key) || impure(key.0, key.1) {
+                    continue;
+                }
+                let Some((rd, wr)) = fn_io.get(&key) else {
+                    continue;
+                };
+                if wr.iter().any(|(pre, v, _, _, _)| {
+                    pre != "s"
+                        || dyn_writes.contains(v)
+                        || writers.get(v).is_none_or(|w| w.len() > 1)
+                }) || rd.iter().any(|(pre, _, o)| pre != "s" || *o != top_def)
+                {
+                    continue;
+                }
+                let idx = clk_bit.len();
+                clk_bit.insert(key, idx);
+                for (_, v, _) in rd {
+                    let e = clk_readers.entry(*v).or_default();
+                    if !e.contains(&idx) {
+                        e.push(idx);
                     }
                 }
             }
-            Some(readers)
-        } else {
-            None
-        };
+        }
+    }
+    let clk_words = clk_bit.len().div_ceil(64);
+    let dirty_readers: Option<HashMap<usize, Vec<usize>>> = if dirty_ok && !both.is_empty() {
+        let mut readers: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (i, st) in both.iter().enumerate() {
+            for x in step_io(st).0 {
+                if let Some(v) = var_of(&x) {
+                    readers.entry(v).or_default().push(i);
+                }
+            }
+        }
+        Some(readers)
+    } else {
+        None
+    };
     let dirty_nw = both.len().div_ceil(64);
     // Statements setting the dirty bits of the readers of variable `v` (not of step `skip`).
     let marks_for = |v: usize, skip: Option<usize>| -> String {
-        let Some(rs) = dirty_readers.as_ref().and_then(|r| r.get(&v)) else {
-            return String::new();
-        };
-        let mut words: BTreeMap<usize, u64> = BTreeMap::new();
-        for &r in rs {
-            if Some(r) != skip {
+        let mut out: Vec<String> = Vec::new();
+        if let Some(rs) = dirty_readers.as_ref().and_then(|r| r.get(&v)) {
+            let mut words: BTreeMap<usize, u64> = BTreeMap::new();
+            for &r in rs {
+                if Some(r) != skip {
+                    *words.entry(r / 64).or_default() |= 1u64 << (r % 64);
+                }
+            }
+            out.extend(
+                words
+                    .iter()
+                    .map(|(w, m)| format!("s.dm[{w}] |= {m:#x}u64;")),
+            );
+        }
+        if let Some(rs) = clk_readers.get(&v) {
+            let mut words: BTreeMap<usize, u64> = BTreeMap::new();
+            for &r in rs {
                 *words.entry(r / 64).or_default() |= 1u64 << (r % 64);
             }
+            out.extend(
+                words
+                    .iter()
+                    .map(|(w, m)| format!("s.cm[{w}] |= {m:#x}u64;")),
+            );
         }
-        words
-            .iter()
-            .map(|(w, m)| format!("s.dm[{w}] |= {m:#x}u64;"))
-            .collect::<Vec<_>>()
-            .join(" ")
+        out.join(" ")
     };
     let is_arr = |v: usize| nat_array(d, top_def, carc_ir::VarId::new(v)).is_some();
     if dirty_readers.is_some()
@@ -1421,6 +1506,18 @@ fn plan_with(
             &format!("            dm: [0; {dirty_nw}],\n            init_done: false,"),
             1,
         );
+        if clk_words > 0 {
+            *src = src.replacen(
+                "    pub init_done: bool,",
+                &format!("    pub cm: [u64; {clk_words}],\n    pub init_done: bool,"),
+                1,
+            );
+            *src = src.replacen(
+                "            init_done: false,",
+                &format!("            cm: [!0u64; {clk_words}],\n            init_done: false,"),
+                1,
+            );
+        }
     }
     let mut in_fns = String::new();
     if dirty_readers.is_some() {
@@ -1450,14 +1547,25 @@ fn plan_with(
             }
             arms.push(format!("            {} => {{ {a} }}", i % 64));
         }
+        let prof_gen = std::env::var_os("CARC_PROF_GEN").is_some();
+        let cnt0 = if prof_gen {
+            "        k.counts[0] += 1;\n"
+        } else {
+            ""
+        };
         for (w, chunk) in arms.chunks(64).enumerate() {
             let _ = writeln!(
                 code,
-                "#[inline(never)]\nfn dw{w}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    let mut m = s.dm[{w}];\n    while m != 0 {{\n        let b = m.trailing_zeros();\n        s.dm[{w}] &= !(1u64 << b);\n        match b {{\n{}\n            _ => {{}}\n        }}\n        m = s.dm[{w}];\n    }}\n}}\n",
+                "#[inline(never)]\nfn dw{w}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    let mut m = s.dm[{w}];\n    while m != 0 {{\n        let b = m.trailing_zeros();\n        s.dm[{w}] &= !(1u64 << b);\n{cnt0}        match b {{\n{}\n            _ => {{}}\n        }}\n        m = s.dm[{w}];\n    }}\n}}\n",
                 chunk.join("\n")
             );
             functions += 1;
         }
+        let cnt1 = if prof_gen {
+            "    k.counts[1] += 1;\n"
+        } else {
+            ""
+        };
         let mut pass = String::new();
         for w in 0..dirty_nw {
             let _ = writeln!(
@@ -1467,7 +1575,7 @@ fn plan_with(
         }
         let _ = writeln!(
             code,
-            "#[inline(never)]\nfn run_dirty(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    loop {{\n        let mut any = false;\n{pass}        if !any {{ break; }}\n    }}\n}}\n"
+            "#[inline(never)]\nfn run_dirty(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{cnt1}    loop {{\n        let mut any = false;\n{pass}        if !any {{ break; }}\n    }}\n}}\n"
         );
         functions += 1;
         let _ = writeln!(
@@ -1596,6 +1704,16 @@ fn plan_with(
             }
         );
         any.push(format!("g{gi}"));
+        if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+            eprintln!(
+                "SCHED-GROUP g{gi}: {} units, triggers {:?}",
+                gunits.len(),
+                gtrigs
+                    .iter()
+                    .map(|t| format!("{:?} {}", sch.triggers[*t].edge, trig_cur[*t]))
+                    .collect::<Vec<_>>()
+            );
+        }
         let mut ucalls = Vec::new();
         let mut shadow_seen: BTreeSet<String> = BTreeSet::new();
         let mut partial_seen: BTreeSet<String> = BTreeSet::new();
@@ -1622,10 +1740,25 @@ fn plan_with(
                     }
                 }
             }
-            if wrap_pre.is_empty() && wrap_post.is_empty() {
-                ucalls.push(call(u));
+            let cnt = if std::env::var_os("CARC_PROF_GEN").is_some() {
+                "k.counts[2] += 1; "
             } else {
-                ucalls.push(format!("{{ {wrap_pre}{}{wrap_post} }}", call(u)));
+                ""
+            };
+            let inner = if wrap_pre.is_empty() && wrap_post.is_empty() && cnt.is_empty() {
+                call(u)
+            } else {
+                format!("{{ {cnt}{wrap_pre}{}{wrap_post} }}", call(u))
+            };
+            match clk_bit.get(&(i.def.index(), u.unit.index())) {
+                Some(b) => ucalls.push(format!(
+                    "if s.cm[{}] & {:#x}u64 != 0 {{ s.cm[{}] &= !{:#x}u64; {inner} }}",
+                    b / 64,
+                    1u64 << (b % 64),
+                    b / 64,
+                    1u64 << (b % 64)
+                )),
+                None => ucalls.push(inner),
             }
             if let Some((_, wr)) = fn_io.get(&(i.def.index(), u.unit.index())) {
                 for (pre, v, owner, nba, partial) in wr {
@@ -1914,6 +2047,11 @@ fn plan_with(
             String::new()
         }
     };
+    let c3 = if std::env::var_os("CARC_PROF_GEN").is_some() {
+        "        k.counts[3] += 1;\n"
+    } else {
+        ""
+    };
     let (p5, p6, p7, p8, p9, p10) = (pf(5), pf(6), pf(7), pf(8), pf(9), pf(10));
     let _ = write!(
         code,
@@ -1927,7 +2065,7 @@ fn plan_with(
         moved = {retrig};
 {p7}{sample}{gflags}        if !({any_expr}) {{ break; }}
         k.static_nba = true;
-{p8}{copyin}{run}{p9}{commit}{fin}{p10}        eval_post(s, k);
+{c3}{p8}{copyin}{run}{p9}{commit}{fin}{p10}        eval_post(s, k);
         iter += 1;
         if iter >= {lim} {{
             k.fail("DIDNOTCONVERGE: clocked logic did not converge after '--converge-limit' of {lim} tries".to_string());

@@ -412,6 +412,20 @@ impl<'a> Sched<'a> {
                 // (`h2 = g2; g2 = f2;`): its result depends on history, not on the inputs alone
                 _ => {
                     if u.reads.overlaps(&u.writes) {
+                        if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+                            let w: Vec<String> = u
+                                .writes
+                                .iter()
+                                .take(3)
+                                .map(|a| self.cell_name(a.slot))
+                                .collect();
+                            eprintln!(
+                                "SCHED-FALSELOOP size {} no: unit {} reads what it writes {w:?} (write_deps {})",
+                                members.len(),
+                                m.index(),
+                                u.write_deps.is_some()
+                            );
+                        }
                         return false;
                     }
                     nodes.push((u.writes.clone(), u.reads.clone()))

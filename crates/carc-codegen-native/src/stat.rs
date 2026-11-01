@@ -1335,13 +1335,33 @@ fn plan_with(
         let n = all.len();
         let mut indeg = vec![0usize; n];
         let mut succ: Vec<Vec<usize>> = vec![vec![]; n];
-        for a in 0..n {
-            for b in 0..n {
-                if a != b && io[a].1.intersection(&io[b].0).next().is_some() {
-                    succ[a].push(b);
-                    indeg[b] += 1;
-                }
+        // An edge a -> b for every pair whose writes meet the other's reads: found through an
+        // index of the writers of each variable (the all-pairs set intersection it replaces took
+        // 16 minutes on the 71k-unit VeeR-EH2 hiperf, 60% of the whole generation).
+        let mut writers: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (a, (_, w)) in io.iter().enumerate() {
+            for k in w {
+                writers.entry(k.as_str()).or_default().push(a);
             }
+        }
+        for (b, (r, _)) in io.iter().enumerate() {
+            let mut from: Vec<usize> = r
+                .iter()
+                .filter_map(|k| writers.get(k.as_str()))
+                .flatten()
+                .copied()
+                .filter(|a| *a != b)
+                .collect();
+            from.sort_unstable();
+            from.dedup();
+            for a in from {
+                succ[a].push(b);
+                indeg[b] += 1;
+            }
+        }
+        // the order of the successors of a step is the one the all-pairs loop made
+        for s in &mut succ {
+            s.sort_unstable();
         }
         let mut ready: std::collections::BTreeSet<usize> =
             (0..n).filter(|i| indeg[*i] == 0).collect();

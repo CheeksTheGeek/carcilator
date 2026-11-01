@@ -730,6 +730,18 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         } else {
             e
         };
+        if e.kind() == EK::HierarchicalValue {
+            // `.io(ifc.data)`: the variable of another instance, named through a path.
+            let (place, pty) = self.hier_place(e.referenced_symbol()?, e.source_range())?;
+            return match place {
+                Place::Hier(path, var) if pty == ty => Some(carc_ir::HierPlace { path, var }),
+                Place::Var(var) if pty == ty => Some(carc_ir::HierPlace {
+                    path: carc_ir::HierPath::here(),
+                    var,
+                }),
+                _ => None,
+            };
+        }
         if e.kind() != EK::NamedValue {
             return None;
         }

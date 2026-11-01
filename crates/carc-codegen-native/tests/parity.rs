@@ -510,3 +510,36 @@ endmodule
     );
     assert!(out.starts_with("7.0\n-7.0\n-10.0\n"), "{out}");
 }
+
+/// An `inout` port connected to an interface net by hierarchical name shares its storage, so the
+/// drivers on both sides resolve together (t_interface_inout_tristate).
+#[test]
+fn inout_port_aliases_a_hierarchical_net_natively() {
+    let out = same(
+        "inout_hier_alias",
+        r#"interface ifc;
+  wire [7:0] data;
+endinterface
+module dut (inout wire [7:0] data, input bit oe, input logic [7:0] val);
+  assign data = oe ? val : 8'hzz;
+endmodule
+module t;
+  ifc ifc0 ();
+  bit oe, top_oe;
+  logic [7:0] val, topval;
+  assign ifc0.data = top_oe ? topval : 8'hzz;
+  dut u (.data(ifc0.data), .oe(oe), .val(val));
+  initial begin
+    oe = 1; val = 8'hA5; top_oe = 0; topval = 0;
+    #1 $display("%b", ifc0.data === 8'hA5);
+    oe = 0; top_oe = 1; topval = 8'h3C;
+    #1 $display("%b", ifc0.data === 8'h3C);
+    top_oe = 0;
+    #1 $display("%b", ifc0.data === 8'hzz);
+    $finish;
+  end
+endmodule
+"#,
+    );
+    assert!(out.starts_with("1\n1\n1\n"), "{out}");
+}

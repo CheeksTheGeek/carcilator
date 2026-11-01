@@ -484,3 +484,29 @@ endmodule
     );
     assert!(out.starts_with("1 0 1\n0 1 1\n"), "{out}");
 }
+
+/// A task's output/inout argument of a different kind than the actual (a `real` actual for a
+/// `bit [7:0]` formal) goes through a temporary of the formal's type, converted on the way in
+/// and out (t_inout_pin_resizing).
+#[test]
+fn real_actual_for_integral_task_argument_natively() {
+    let out = same(
+        "real_task_arg",
+        r#"module t;
+  real dst_r;
+  bit unsigned [7:0] su;
+  bit signed [7:0] ss;
+  task cp_u(output bit unsigned [7:0] dst, input bit unsigned [7:0] src); dst = src; endtask
+  task cp_s(output bit signed [7:0] dst, input bit signed [7:0] src); dst = src; endtask
+  task io_s(inout bit signed [7:0] io, input bit signed [7:0] src); io = io + src; endtask
+  initial begin
+    su = 7; cp_u(dst_r, su); $display("%0.1f", dst_r);
+    ss = -7; cp_s(dst_r, ss); $display("%0.1f", dst_r);
+    dst_r = -3.0; ss = -7; io_s(dst_r, ss); $display("%0.1f", dst_r);
+    $finish;
+  end
+endmodule
+"#,
+    );
+    assert!(out.starts_with("7.0\n-7.0\n-10.0\n"), "{out}");
+}

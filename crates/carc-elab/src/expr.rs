@@ -2963,7 +2963,20 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                             self.b.write(Place::Local(tmp), v, WriteKind::Blocking);
                         }
                         args.push(Arg::Place(Place::Local(tmp)));
-                        copy_back.push((p, tmp, cty));
+                        copy_back.push((p, tmp, cty, cty));
+                    }
+                    // A real actual for an integral formal (or the reverse): the formal gets a
+                    // temporary of its own type, converted on the way in and out (LRM 13.5).
+                    Some((p, cty)) if self.real_mismatch(formals.get(i).copied(), cty).is_some() => {
+                        let fty = self.real_mismatch(formals.get(i).copied(), cty).unwrap_or(cty);
+                        let tmp = self.b.local("$conv", fty);
+                        if dir != sv_lang::ArgumentDirection::Out {
+                            let cur = self.b.read(p.clone(), cty);
+                            let v = self.real_int_convert(cur, fty);
+                            self.b.write(Place::Local(tmp), v, WriteKind::Blocking);
+                        }
+                        args.push(Arg::Place(Place::Local(tmp)));
+                        copy_back.push((p, tmp, fty, cty));
                     }
                     Some((p, _)) => args.push(Arg::Place(p)),
                     None => return self.poison(ty),
@@ -2975,11 +2988,47 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             Some((h, cs)) => self.vif_dispatch(h, cs, args, ty),
             None => self.b.emit(ty, Op::Call { callee, args }),
         };
-        for (p, tmp, cty) in copy_back {
-            let v = self.b.read(Place::Local(tmp), cty);
+        for (p, tmp, tty, cty) in copy_back {
+            let v = self.b.read(Place::Local(tmp), tty);
+            let v = if tty == cty {
+                v
+            } else {
+                self.real_int_convert(v, cty)
+            };
             self.b.write(p, v, WriteKind::Blocking);
         }
         call
+    }
+
+    /// The CIR type of formal `f` when it is real and the actual's type `actual` is integral or
+    /// the reverse (`None`: the types agree on that, or the formal's type is not known).
+    fn real_mismatch(&mut self, f: Option<Symbol<'d>>, actual: TypeId) -> Option<TypeId> {
+        let ft = f?.declared_type()?;
+        let fty = self.lty(&ft).ok()?;
+        let is_real = |s: &mut Self, t: TypeId| matches!(s.b.types().get(t), carc_ir::Type::Real(_));
+        (is_real(self, fty) != is_real(self, actual)
+            && (self.is_bits(fty) || is_real(self, fty))
+            && (self.is_bits(actual) || is_real(self, actual)))
+        .then_some(fty)
+    }
+
+    /// `v` converted between a real and an integral type (`IntToReal` / rounding `RealToInt`).
+    fn real_int_convert(&mut self, v: ValueId, to: TypeId) -> ValueId {
+        let from = self.b.ty(v);
+        if matches!(self.b.types().get(to), carc_ir::Type::Real(_)) {
+            self.b.emit(to, Op::IntToReal(v))
+        } else if matches!(self.b.types().get(from), carc_ir::Type::Real(_)) {
+            let (w, sg) = self
+                .b
+                .types()
+                .bits_info(to)
+                .map_or((32, true), |i| (i.width, i.signed));
+            let it = self.b.types().bits(w, sg, false);
+            let r = self.b.emit(it, Op::RealToInt(v));
+            self.convert(r, to)
+        } else {
+            v
+        }
     }
 
     /// A call of a DPI-C import (`defs/dpi_import.rs` created the `DpiImport`).

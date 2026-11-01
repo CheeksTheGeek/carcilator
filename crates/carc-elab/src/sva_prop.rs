@@ -23,6 +23,9 @@ pub(crate) struct Outcome {
     pub matched_vec: Option<(ValueId, u32)>,
     /// Bit `k`: the attempt `k` ticks old fails now, when there are too many to unroll.
     pub fail_vec: Option<(ValueId, u32)>,
+    /// A negation replays its fail handler once per failing attempt of its operand (V3AssertNfa
+    /// `attachActionHandlers`): the one-bit failure conditions of those attempts.
+    pub replay: Option<Vec<ValueId>>,
 }
 
 /// Does the sequence contain a delay or repetition range (a variable-length element)?
@@ -166,6 +169,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     implication: false,
                     matched_vec: (w > 1).then_some((o.m, w)),
                     fail_vec,
+                    replay: None,
                 })
             }
             Prop::Impl {
@@ -197,6 +201,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     implication: true,
                     matched_vec: inner.matched_vec,
                     fail_vec: inner.fail_vec,
+                    replay: None,
                 })
             }
             Prop::Not(q) => {
@@ -228,6 +233,8 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     implication: false,
                     matched_vec: None,
                     fail_vec: None,
+                    replay: (inner.bads.len() > 1 && inner.bads.len() <= 8)
+                        .then(|| inner.bads.clone()),
                 })
             }
             Prop::If { cond, then, els } => {
@@ -323,6 +330,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     implication: a.implication || b.implication,
                     matched_vec: None,
                     fail_vec: None,
+                    replay: None,
                 })
             }
             Prop::Or(l, r) => {
@@ -342,6 +350,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     implication: a.implication || b.implication,
                     matched_vec: None,
                     fail_vec: None,
+                    replay: None,
                 })
             }
             Prop::Implies(l, r) => {
@@ -363,6 +372,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     implication: true,
                     matched_vec: None,
                     fail_vec: None,
+                    replay: None,
                 })
             }
             Prop::Iff(l, r) => {
@@ -385,6 +395,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     implication: false,
                     matched_vec: None,
                     fail_vec: None,
+                    replay: None,
                 })
             }
             Prop::Impl {
@@ -457,6 +468,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     implication: false,
                     matched_vec: None,
                     fail_vec: None,
+                    replay: None,
                 })
             }
             Prop::Abort { cond, accept, p } => {
@@ -544,6 +556,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
             implication: a.implication || b.implication,
             matched_vec: None,
             fail_vec: None,
+            replay: None,
         }
     }
 
@@ -639,6 +652,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                             implication: false,
                             matched_vec: None,
                             fail_vec: None,
+                            replay: None,
                         })
                     }
                 }

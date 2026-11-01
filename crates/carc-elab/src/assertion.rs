@@ -371,6 +371,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let matched = out.matched;
         let matched_vec = out.matched_vec;
         let fail_vec = out.fail_vec;
+        let replay = out.replay;
         let vacuous = out.vacuous;
         let bads = out.bads;
         let _ = bt;
@@ -452,6 +453,22 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             {
                 let b = self.b.bin(BinOp::LogAnd, bad, fail_on);
                 self.when(b, |lw| fail_action(lw));
+                // A negation runs the handler once per failing attempt of its operand: one run
+                // for the first, a replay for each further one.
+                if let (Some(bits), 1) = (&replay, bads.len()) {
+                    let mut seen: Option<ValueId> = None;
+                    for &r in bits {
+                        if let Some(sn) = seen {
+                            let c = self.b.bin(BinOp::LogAnd, b, r);
+                            let c = self.b.bin(BinOp::LogAnd, c, sn);
+                            self.when(c, |lw| fail_action(lw));
+                        }
+                        seen = Some(match seen {
+                            Some(sn) => self.b.bin(BinOp::LogOr, sn, r),
+                            None => r,
+                        });
+                    }
+                }
             }
         }
         self.b.jump(done);

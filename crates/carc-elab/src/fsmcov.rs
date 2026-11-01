@@ -127,6 +127,7 @@ type Ex<'a> = Expression<'a>;
 
 /// The statements of `s` as a list: blocks and lists are flattened, empties dropped.
 fn flat<'a>(s: St<'a>, out: &mut Vec<St<'a>>) {
+    let s = unbad_stmt(s);
     match s.kind() {
         SK::List | SK::Block => {
             if s.kind() == SK::Block
@@ -135,7 +136,7 @@ fn flat<'a>(s: St<'a>, out: &mut Vec<St<'a>>) {
                 out.push(s);
                 return;
             }
-            for c in s.as_sem_node().children() {
+            for c in s.as_sem_node().children_with_invalid() {
                 if let Some(c) = c.as_statement() {
                     flat(c, out);
                 }
@@ -156,14 +157,38 @@ fn first<'a>(s: Option<St<'a>>) -> Option<St<'a>> {
     stmts(s?).into_iter().next()
 }
 
+/// A statement slang could not fully bind stands for its child.
+fn unbad_stmt<'a>(mut s: St<'a>) -> St<'a> {
+    while s.kind() == SK::Invalid {
+        match s.invalid_child() {
+            Some(c) => s = c,
+            None => break,
+        }
+    }
+    s
+}
+
+/// An expression slang could not bind (an implicit conversion to an enum it refuses, which
+/// Verilator only warns about) stands for its child.
+fn unbad<'a>(mut e: Ex<'a>) -> Ex<'a> {
+    while e.kind() == EK::Invalid {
+        match e.invalid_child() {
+            Some(c) => e = c,
+            None => break,
+        }
+    }
+    e
+}
+
 /// Strip the implicit conversions slang adds around an expression, and the `x + 0` that
 /// Verilator's constant folding removes.
-fn strip<'a>(mut e: Ex<'a>) -> Ex<'a> {
+fn strip<'a>(e: Ex<'a>) -> Ex<'a> {
+    let mut e = unbad(e);
     loop {
         if e.kind() == EK::Conversion
             && let Some(o) = e.conversion_operand()
         {
-            e = o;
+            e = unbad(o);
             continue;
         }
         if e.kind() == EK::BinaryOp
@@ -195,6 +220,7 @@ fn var_ref<'a>(e: Ex<'a>) -> Option<Symbol<'a>> {
 
 /// A folded constant: value and width.
 fn konst(e: Ex<'_>) -> Option<(u128, u32, bool)> {
+    let e = unbad(e);
     let cv = e.constant_value()?;
     let sv = cv.as_integer()?;
     if sv.has_unknown() || sv.bit_width() > 128 {
@@ -251,11 +277,17 @@ fn assign_parts<'a>(s: St<'a>) -> Option<(Ex<'a>, Ex<'a>)> {
     if s.kind() != SK::ExpressionStatement {
         return None;
     }
-    let e = s.expr()?;
+    let e = unbad(s.expr()?);
     if e.kind() != EK::Assignment || e.is_compound_assignment() == Some(true) {
         return None;
     }
-    Some((e.left()?, e.right()?))
+    let r = e.right().or_else(|| {
+        // An implicit conversion slang refused (to an enum) leaves the right side invalid.
+        e.children_with_invalid()
+            .get(1)
+            .and_then(|n| n.as_expression())
+    })?;
+    Some((e.left()?, unbad(r)))
 }
 
 /// One clocked or combinational procedure.
@@ -350,6 +382,7 @@ pub(crate) fn detect<'a>(
 impl<'a> Ctx<'a, '_> {
     fn add_proc(&mut self, sym: Symbol<'a>, body: St<'a>) {
         use sv_lang::ProceduralBlockKind as P;
+        let body = unbad_stmt(body);
         let pk = sym.procedural_block_procedure_kind();
         let (kind, inner) = match pk {
             P::Initial | P::Final => return,

@@ -215,8 +215,8 @@ struct DefOut {
     saw_z: bool,
     /// Processes lowered with a Z literal (continuous assigns, net initialisers, gates, UDPs).
     z_lit: Vec<usize>,
-    /// Names of the variables a procedural assignment drives with Z (`zset`).
-    ptv: Vec<String>,
+    /// Variables a procedural assignment drives with Z, by path from the definition (`zset`).
+    ptv: Vec<(Option<carc_ir::HierPath>, VarId)>,
     pkg_calls: Vec<(PkgId, FuncId)>,
 }
 
@@ -1215,13 +1215,22 @@ impl<'d> P1<'d> {
                 if !matches!(m.kind(), YK::Variable | YK::Net) {
                     continue;
                 }
-                let Some(ty) = self.type_of(m, "interface variable", m.kind() == YK::Net) else {
+                let mname = format!("{prefix}{}", m.name());
+                let aname = format!("{}{key}.{mname}", port.name());
+                self.z_cand.insert((di, aname.clone()));
+                // a plain variable the processes drive with Z is a four-state net at the
+                // interface; its aliases share the type (`zset`)
+                let keep4 = m.kind() == YK::Net
+                    || self
+                        .mode
+                        .z
+                        .is_some_and(|z| z.nets.contains(&(di, aname.clone())));
+                let Some(ty) = self.type_of(m, "interface variable", keep4) else {
                     continue;
                 };
-                let mname = format!("{prefix}{}", m.name());
                 let def = &mut self.out.defs[did];
                 let v = def.vars.push(Var {
-                    name: Symbol::new(&format!("{}{key}.{mname}", port.name())),
+                    name: Symbol::new(&aname),
                     ty,
                     kind: VarKind::Port {
                         dir: PortDir::Inout,
@@ -1472,11 +1481,11 @@ fn elaborate_in(
         procs: std::mem::take(&mut p.z_items),
         cand: std::mem::take(&mut p.z_cand),
         var_cand: std::mem::take(&mut p.z_var_cand),
-        ptv: Default::default(),
+        ptv_raw: Vec::new(),
     };
     for (di, o) in outs.into_iter().enumerate() {
         zseeds.procs.extend(o.z_lit.iter().map(|i| (di, *i)));
-        zseeds.ptv.extend(o.ptv.iter().map(|n| (di, n.clone())));
+        zseeds.ptv_raw.extend(o.ptv.iter().map(|(h, v)| (di, h.clone(), *v)));
         let map = merge_types(&mut p.out.types, &o.types, seed_len);
         let mut def = o.def;
         remap_def(&mut def, &map, seed_len);
@@ -1866,16 +1875,7 @@ fn build_def<'d>(
     crate::sampled::finish_samples(&mut cx, &mut types, &mut def);
     crate::codecov::finish(&mut cx, &mut types, &mut def, me, tree);
     finish_waits(&mut cx, &mut types, &mut def.bodies);
-    let ptv: Vec<String> = cx
-        .ptv
-        .iter()
-        .filter(|v| {
-            let var = &def.vars[**v];
-            matches!(var.kind, VarKind::Variable { .. } | VarKind::Port { .. })
-                && types.is_bits(var.ty)
-        })
-        .map(|v| def.vars[*v].name.as_str().to_string())
-        .collect();
+    let ptv = std::mem::take(&mut cx.ptv);
     DefOut {
         def,
         types,

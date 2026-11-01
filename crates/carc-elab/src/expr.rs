@@ -67,7 +67,7 @@ pub(crate) struct Cx<'a, 'd> {
     /// Lowering an `initial`/`always` process (not a function or a continuous assignment).
     pub proc_item: bool,
     /// Variables of this definition that a procedural assignment drives with Z (`zset`).
-    pub ptv: Vec<carc_ir::VarId>,
+    pub ptv: Vec<(Option<carc_ir::HierPath>, carc_ir::VarId)>,
     /// Code coverage points of this definition (`--coverage-line` and friends); `None` when off.
     pub cov: Option<crate::codecov::CovGen>,
 }
@@ -2591,8 +2591,15 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     fn record_ptv(&mut self, p: &Place) {
         match p {
             Place::Var(v) => {
-                if !self.cx.ptv.contains(v) {
-                    self.cx.ptv.push(*v);
+                let k = (None, *v);
+                if !self.cx.ptv.contains(&k) {
+                    self.cx.ptv.push(k);
+                }
+            }
+            Place::Hier(h, v) => {
+                let k = (Some(h.clone()), *v);
+                if !self.cx.ptv.contains(&k) {
+                    self.cx.ptv.push(k);
                 }
             }
             Place::Index(b, _) | Place::Slice(b, _, _, _) | Place::Field(b, _) => self.record_ptv(b),

@@ -442,3 +442,45 @@ endmodule
     );
     assert!(out.starts_with("1\n1\n1\n1\n1\n1\n1\n1\n1\n"), "{out}");
 }
+
+/// A checker module compares an interface net through its port (`===` sees the Z), and a process
+/// that drives an interface variable with Z through a hierarchical name or an interface port
+/// makes it a net (t_tri_iface_semantics, t_tri_proc_reassign).
+#[test]
+fn interface_tristate_seen_through_ports_natively() {
+    let out = same(
+        "iface_tri_ports",
+        r#"interface ifc_cmp;
+  logic we;
+  tri [7:0] d;
+  logic [3:0] part;
+endinterface
+module drv_cmp (ifc_cmp io_ifc);
+  assign io_ifc.d = io_ifc.we ? 8'h5A : 8'hzz;
+  always_comb begin
+    io_ifc.part = 'z;
+    if (io_ifc.we) io_ifc.part[2:1] = 2'b10;
+  end
+endmodule
+module chk_cmp (ifc_cmp io_ifc, output logic is_z, output logic is_5a, output logic p);
+  assign is_z = (io_ifc.d === 8'hzz);
+  assign is_5a = (io_ifc.d === 8'h5A);
+  assign p = (io_ifc.part === 4'bz10z);
+endmodule
+module t;
+  ifc_cmp i_cmp ();
+  logic is_z, is_5a, p;
+  drv_cmp u_drv_cmp (.io_ifc(i_cmp));
+  chk_cmp u_chk_cmp (.io_ifc(i_cmp), .is_z(is_z), .is_5a(is_5a), .p(p));
+  initial begin
+    i_cmp.we = 1'b0;
+    #1 $display("%b %b %b", is_z, is_5a, i_cmp.part === 4'bzzzz);
+    i_cmp.we = 1'b1;
+    #1 $display("%b %b %b", is_z, is_5a, p);
+    $finish;
+  end
+endmodule
+"#,
+    );
+    assert!(out.starts_with("1 0 1\n0 1 1\n"), "{out}");
+}

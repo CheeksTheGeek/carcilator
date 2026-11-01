@@ -30,9 +30,10 @@ pub(crate) struct ZSeeds {
     /// Plain variables that carry Z only through continuous assigns and port connections: a
     /// procedural block neither reads Z out of them nor writes it into them.
     pub var_cand: HashSet<(usize, String)>,
-    /// Plain variables and output ports that a procedural assignment drives with a Z literal:
-    /// they become resolved nets with one driver per process (V3Tristate, `VarAttrs::proc_tri`).
-    pub ptv: HashSet<(usize, String)>,
+    /// Variables that a procedural assignment drives with a Z literal, as (definition, path from
+    /// it, variable): they become resolved nets with one driver per process (V3Tristate,
+    /// `VarAttrs::proc_tri`).
+    pub ptv_raw: Vec<(usize, Option<HierPath>, VarId)>,
 }
 
 /// The nets and processes that need four-state expressions in the second pass.
@@ -95,18 +96,68 @@ fn body_io(b: &carc_ir::Body) -> Io {
     (rd, wr)
 }
 
+/// The variables (definition, name) that procedural blocks drive with Z, at the storage that
+/// holds them: the recorded variable, followed through interface-port aliases to the interface's
+/// own variable. Only plain variables and ports of bit-vector type become nets.
+fn ptv_set(d: &Design, seeds: &ZSeeds) -> HashSet<(usize, String)> {
+    let mut alias: HashMap<Node, Node> = HashMap::new();
+    for (iid, inst) in d.insts.iter_enumerated() {
+        for &c in &inst.children {
+            for pb in &d.insts[c].ports {
+                if let PortBinding::Alias { port, target } = pb
+                    && let Some(t) = resolve(d, iid, &target.path)
+                {
+                    alias.insert((c, *port), (t, target.var));
+                }
+            }
+        }
+    }
+    let mut out = HashSet::new();
+    for (di, h, v) in &seeds.ptv_raw {
+        for (iid, inst) in d.insts.iter_enumerated() {
+            if inst.def.index() != *di {
+                continue;
+            }
+            let inst = match h {
+                None => Some(iid),
+                Some(p) => resolve(d, iid, p),
+            };
+            let Some(mut cur) = inst.map(|i| (i, *v)) else {
+                continue;
+            };
+            for _ in 0..64 {
+                match alias.get(&cur) {
+                    Some(t) => cur = *t,
+                    None => break,
+                }
+            }
+            let def = &d.defs[d.insts[cur.0].def];
+            let var = &def.vars[cur.1];
+            if matches!(
+                var.kind,
+                carc_ir::VarKind::Variable { .. } | carc_ir::VarKind::Port { .. }
+            ) && d.types.is_bits(var.ty)
+            {
+                out.insert((d.insts[cur.0].def.index(), var.name.as_str().to_string()));
+            }
+        }
+    }
+    out
+}
+
 pub(crate) fn compute(d: &Design, seeds: &ZSeeds) -> ZSet {
     let name_of = |inst: InstId, v: VarId| -> (usize, String) {
         let def = d.insts[inst].def;
         (def.index(), d.defs[def].vars[v].name.as_str().to_string())
     };
+    let ptv = ptv_set(d, seeds);
     let cand = |n: Node| {
         let k = name_of(n.0, n.1);
         seeds.cand.contains(&k) || seeds.var_cand.contains(&k)
     };
     let is_var = |n: Node| {
         let k = name_of(n.0, n.1);
-        seeds.var_cand.contains(&k) && !seeds.ptv.contains(&k)
+        seeds.var_cand.contains(&k) && !ptv.contains(&k)
     };
     let resolve_node = |from: InstId, h: &Option<HierPath>, v: VarId| -> Option<Node> {
         let inst = match h {
@@ -212,7 +263,7 @@ pub(crate) fn compute(d: &Design, seeds: &ZSeeds) -> ZSet {
         succ.entry(*a).or_default().push(*b);
         succ.entry(*b).or_default().push(*a);
     }
-    for (di, name) in seeds.decl.iter().chain(seeds.ptv.iter()) {
+    for (di, name) in seeds.decl.iter().chain(ptv.iter()) {
         for &i in by_def.get(di).into_iter().flatten() {
             if let Some(v) = d.defs[d.insts[i].def]
                 .vars
@@ -263,6 +314,6 @@ pub(crate) fn compute(d: &Design, seeds: &ZSeeds) -> ZSet {
     ZSet {
         nets,
         procs,
-        ptv: seeds.ptv.clone(),
+        ptv,
     }
 }

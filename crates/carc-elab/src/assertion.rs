@@ -207,13 +207,15 @@ impl<'d> Lower<'_, '_, 'd, '_> {
 
     /// The `final` process of a strong property: when attempts are still open at the end of the
     /// simulation (`flag`), report the assertion as failed once (V3AssertNfa.cpp:2865-2898).
-    pub(crate) fn lower_eos_final(
-        &mut self,
-        flag: carc_ir::VarId,
-        sp: sv_lang::SourceSpan,
-        dir: u8,
-        fail: Option<Statement<'d>>,
-    ) {
+    pub(crate) fn lower_eos_final(&mut self, eos: crate::expr::Eos<'d>) {
+        let crate::expr::Eos {
+            flag,
+            span: sp,
+            dir,
+            fail,
+            clock,
+        } = eos;
+        self.clock = clock;
         use crate::assertctl::CONCURRENT;
         use carc_ir::AssertQuery;
         let bt: TypeId = self.b.types().bits(1, false, false);
@@ -342,7 +344,15 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 let any = eng.or_all(&terms, 1);
                 let (flag, _) = eng.state_var("eos", 1);
                 eng.writes.push((flag, any));
-                eng.lw.cx.eos.push((flag, sp, dir, fail));
+                let clock = eng.lw.clock.clone();
+                let fail = fail.filter(|_| eng.eos_action);
+                eng.lw.cx.eos.push(crate::expr::Eos {
+                    flag,
+                    span: sp,
+                    dir,
+                    fail,
+                    clock,
+                });
             }
             if o.is_some() && !eng.failed {
                 eng.flush();

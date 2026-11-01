@@ -46,12 +46,7 @@ pub(crate) struct Cx<'a, 'd> {
     pub waits: Vec<Expression<'d>>,
     /// End-of-simulation liveness flags of strong properties lowered so far: the flag variable
     /// and the assertion's span. `defs` builds one `final` process for each.
-    pub eos: Vec<(
-        carc_ir::VarId,
-        sv_lang::SourceSpan,
-        u8,
-        Option<sv_lang::Statement<'d>>,
-    )>,
+    pub eos: Vec<Eos<'d>>,
     /// Sequence events (`@seq`) lowered so far: the hidden event variable and the sequence
     /// instance. `defs` builds one matching process for each.
     pub seq_events: Vec<(carc_ir::VarId, Expression<'d>)>,
@@ -117,6 +112,19 @@ impl<'a, 'd> Cx<'a, 'd> {
             text: format!("Unsupported in carcilator: {what}"),
         });
     }
+}
+
+/// A strong property's end-of-simulation obligation (`lower_eos_final`).
+pub(crate) struct Eos<'d> {
+    /// Set while attempts are still open.
+    pub flag: carc_ir::VarId,
+    pub span: sv_lang::SourceSpan,
+    /// Assertion directive type (assert, assume, cover).
+    pub dir: u8,
+    /// The else action, run for each report.
+    pub fail: Option<sv_lang::Statement<'d>>,
+    /// The assertion's clock, which sampled value functions of the action read.
+    pub clock: Option<carc_ir::EventExpr>,
 }
 
 /// Lowers one body.

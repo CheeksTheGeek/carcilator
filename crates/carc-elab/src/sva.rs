@@ -194,6 +194,9 @@ pub(crate) struct Eng<'x, 'a, 'b, 'd, 't> {
     /// Ages `lo..=hi` of the attempts of the sequence about to be built that are pending at the
     /// end of the simulation (a bounded `s_always`); consumed by `prop_out`.
     pub eos_ages: Option<(u32, u32)>,
+    /// An open obligation at the end of the simulation runs the else action (`s_eventually`);
+    /// otherwise (`s_always`, `s_until`) the standard failure message is printed.
+    pub eos_action: bool,
     /// Age vectors of the attempts that entered a delay or repetition range at this tick.
     pub range_entries: Vec<ValueId>,
     /// Ages of the attempts whose threads a `throughout` guard killed at this tick.
@@ -241,6 +244,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
             exit_age: None,
             eos: Vec::new(),
             eos_ages: None,
+            eos_action: false,
             range_entries: Vec::new(),
             guard_kills: Vec::new(),
             locals: HashMap::new(),

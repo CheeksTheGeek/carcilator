@@ -678,6 +678,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 let nxt = self.lw.b.bin(BinOp::LogAnd, live, npb);
                 self.writes.push((pv, nxt));
                 self.eos.push((nxt, false));
+                self.eos_action = true;
                 Some(Outcome {
                     matched,
                     bads: Vec::new(),

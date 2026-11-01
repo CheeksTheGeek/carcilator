@@ -354,3 +354,27 @@ endmodule
     );
     assert!(out.starts_with("1 1\n0 1\n"), "{out}");
 }
+
+/// An input declared `tri1`/`tri0` pulls when unconnected or connected to Z, in generated code
+/// as in the interpreter (t_tri_unconn).
+#[test]
+fn tri_inputs_pull_when_unconnected_or_z_natively() {
+    let out = same(
+        "tri_input_pull",
+        r#"module leaf (input a, input b);
+  tri1 a;
+  tri0 b;
+  initial #1 $display("%b %b", a, b);
+endmodule
+module t;
+  wire z = 'z;
+  wire z0 = 'z;
+  leaf miss (.a(), .b());
+  leaf zin (.a(z), .b(z0));
+  leaf one (.a(1'b0), .b(1'b1));
+  initial #2 $finish;
+endmodule
+"#,
+    );
+    assert!(out.starts_with("1 0\n1 0\n0 1\n"), "{out}");
+}

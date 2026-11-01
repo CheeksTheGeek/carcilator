@@ -722,6 +722,14 @@ impl<'d> P1<'d> {
                         continue;
                     };
                     let kind = match (port, is_net) {
+                        // An input declared `tri0`/`tri1` is a net that pulls when nothing (or
+                        // Z) drives it: `.tn()`, a missing pin, or a Z connection (23.3.3.2).
+                        (Some(PortDir::Input), true)
+                            if matches!(nk, sv_lang::NetKind::Tri0 | sv_lang::NetKind::Tri1) =>
+                        {
+                            let (kind, resolution) = net_kinds(nk);
+                            VarKind::Net { kind, resolution }
+                        }
                         (Some(dir), _) => VarKind::Port { dir },
                         (None, true) => {
                             let (kind, resolution) = net_kinds(nk);
@@ -2453,7 +2461,16 @@ fn lower_conns<'d>(
         let hp = Place::Hier(HierPath::child(ci as u32), port);
         match dir {
             Some(sv_lang::ArgumentDirection::In) => {
+                // A four-state (Z-carrying) port takes the connection four-state, so a Z
+                // reaches a `tri0`/`tri1` input and pulls it.
+                lw.expr4 = lw.cx.mode.nets4
+                    && lw
+                        .b
+                        .types()
+                        .bits_info(pty)
+                        .is_some_and(|i| i.four_state);
                 let v = lw.expr(e);
+                lw.expr4 = false;
                 let v = lw.fit(v, pty);
                 lw.b.write(hp, v, WriteKind::Blocking);
             }

@@ -264,6 +264,63 @@ fn port_testbench(opts: &Options, stem: &str, prefix: &str) -> String {
     )
 }
 
+/// `--protect-ids`: a copy of `d` whose instance names and non-top-port variable names are
+/// replaced by keyed hashes (`PS` and hex digits, as `VIdProtectImp::protectIf`), and the
+/// `<verilator_id_map>` text mapping each hash to its name. Departure: a 64-bit keyed FNV-1a
+/// stands in for Verilator's SHA-512 digest, so the hashes differ from Verilator's (the map file
+/// is how a plug-in learns them), and a collision is resolved by lengthening the name.
+fn protect_ids(d: &carc_ir::Design, key: &str) -> (carc_ir::Design, String) {
+    let mut map: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+    let mut taken: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut protect = |old: &str| -> String {
+        if let Some(h) = map.get(old) {
+            return h.clone();
+        }
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for b in key.bytes().chain(std::iter::once(0)).chain(old.bytes()) {
+            h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+        }
+        let full = format!("PS{h:016x}");
+        let mut out = full[..8].to_string();
+        let mut len = 8;
+        while !taken.insert(out.clone()) {
+            len += 1;
+            out = full[..len.min(full.len())].to_string();
+            if len >= full.len() {
+                out = format!("{full}{}", taken.len());
+                taken.insert(out.clone());
+                break;
+            }
+        }
+        map.insert(old.to_string(), out.clone());
+        out
+    };
+    let mut pd = d.clone();
+    let top_defs: Vec<_> = pd.tops.iter().map(|&t| pd.insts[t].def).collect();
+    for inst in pd.insts.iter_mut() {
+        let n = protect(inst.name.as_str());
+        inst.name = carc_ir::Symbol::new(&n);
+    }
+    for (di, def) in pd.defs.iter_mut().enumerate() {
+        let is_top = top_defs.iter().any(|t| carc_ir::Idx::index(*t) == di);
+        for v in def.vars.iter_mut() {
+            if is_top && matches!(v.kind, carc_ir::VarKind::Port { .. }) {
+                continue;
+            }
+            let n = protect(v.name.as_str());
+            v.name = carc_ir::Symbol::new(&n);
+        }
+    }
+    let mut xml = String::from(
+        "<?xml version=\"1.0\" ?>\n<!-- DESCRIPTION: Verilator output: XML representation of netlist -->\n<verilator_id_map>\n",
+    );
+    for (old, new) in &map {
+        xml.push_str(&format!("<map from=\"{new}\" to=\"{old}\"/>\n"));
+    }
+    xml.push_str("</verilator_id_map>\n");
+    (pd, xml)
+}
+
 /// The native flow. `None` means "unsupported, use the hybrid"; `Some(status)` is final.
 fn native_flow(
     opts: &Options,
@@ -273,6 +330,19 @@ fn native_flow(
     prefix: &str,
 ) -> Option<i32> {
     let nws = mdir.join(format!(".{prefix}_rsn"));
+    // `--protect-ids` with `--vpi`: scope and variable names that VPI reaches are hashed, and the
+    // hash-to-name map goes beside the executable (`<exe>__idmap.xml`).
+    let protected;
+    let d = if opts.flag("protect-ids") && opts.flag("vpi") {
+        let (pd, xml) = protect_ids(d, opts.string("protect-key"));
+        if let Err(e) = std::fs::write(mdir.join(format!("{prefix}__idmap.xml")), xml) {
+            return Some(fail(&format!("%Error: Can't write idmap: {e}")));
+        }
+        protected = pd;
+        &protected
+    } else {
+        d
+    };
     let mut gopts = carc_codegen_native::GenOptions {
         crate_prefix: "n".into(),
         x_initial_edge: opts.flag("x-initial-edge"),

@@ -142,15 +142,31 @@ fn first<'a>(s: Option<St<'a>>) -> Option<St<'a>> {
     stmts(s?).into_iter().next()
 }
 
-/// Strip the implicit conversions slang adds around an expression.
+/// Strip the implicit conversions slang adds around an expression, and the `x + 0` that
+/// Verilator's constant folding removes.
 fn strip<'a>(mut e: Ex<'a>) -> Ex<'a> {
-    while e.kind() == EK::Conversion {
-        match e.conversion_operand() {
-            Some(o) => e = o,
-            None => break,
+    loop {
+        if e.kind() == EK::Conversion
+            && let Some(o) = e.conversion_operand()
+        {
+            e = o;
+            continue;
         }
+        if e.kind() == EK::BinaryOp
+            && e.binary_op() == Some(sv_lang::BinaryOp::Add)
+            && let (Some(l), Some(r)) = (e.left(), e.right())
+        {
+            if konst(r).is_some_and(|k| k.0 == 0) {
+                e = l;
+                continue;
+            }
+            if konst(l).is_some_and(|k| k.0 == 0) {
+                e = r;
+                continue;
+            }
+        }
+        return e;
     }
-    e
 }
 
 /// The variable a plain reference names.
@@ -255,6 +271,7 @@ enum ResetStatus {
 /// Detect the FSMs of the procedural blocks of one definition body.
 pub(crate) fn detect<'a>(
     procs: &[(Symbol<'a>, Statement<'a>)],
+    conts: &[Expression<'a>],
     o: &Opts<'_>,
 ) -> (Vec<Fsm>, Vec<Warn>) {
     let mut cx = Ctx {
@@ -271,6 +288,22 @@ pub(crate) fn detect<'a>(
     };
     for (sym, body) in procs {
         cx.add_proc(*sym, *body);
+    }
+    // Continuous aliases `assign x = (state == K)` hold at any point of any block.
+    for a in conts {
+        let (Some(l), Some(r)) = (a.left(), a.right()) else {
+            continue;
+        };
+        let Some(lv) = var_ref(l) else { continue };
+        let lid = cx.sym(lv);
+        let Some((sv, k, val)) = cx.pure_cmp(r) else {
+            continue;
+        };
+        let mut amb = std::mem::take(&mut cx.cont_ambiguous);
+        let mut out = std::mem::take(&mut cx.cont_aliases);
+        add_alias(&mut out, &mut amb, lid, sv, k, val);
+        cx.cont_aliases = out;
+        cx.cont_ambiguous = amb;
     }
     cx.run();
     (cx.fsms.into_iter().map(|(_, f)| f).collect(), cx.warns)
@@ -877,6 +910,13 @@ impl<'a> Ctx<'a, '_> {
         let mut branches = Vec::new();
         let mut cur = ifp;
         loop {
+            // `if (c) x = A; else x = B;` is already `x = c ? A : B` in Verilator's tree.
+            if self.foldable_if(cur) {
+                if branches.is_empty() {
+                    return None;
+                }
+                break;
+            }
             let c = Self::cond_of(cur)?;
             let (v, k, val, guard) = self.resolve_pred(c, aliases)?;
             if var.is_some_and(|x| x != v) {
@@ -909,13 +949,37 @@ impl<'a> Ctx<'a, '_> {
         })
     }
 
+    /// An `if` whose two legs each assign (one statement) the same variable: `V3Const` turns it
+    /// into one assignment of a conditional expression.
+    fn foldable_if(&mut self, s: St<'a>) -> bool {
+        if s.kind() != SK::Conditional {
+            return false;
+        }
+        let (Some(t), Some(e)) = (s.then_branch(), s.else_branch()) else {
+            return false;
+        };
+        let (tl, el) = (stmts(t), stmts(e));
+        let ([t], [e]) = (tl.as_slice(), el.as_slice()) else {
+            return false;
+        };
+        let (Some((tlhs, _)), Some((elhs, _))) = (assign_parts(*t), assign_parts(*e)) else {
+            return false;
+        };
+        let (Some(tv), Some(ev)) = (var_ref(tlhs), var_ref(elhs)) else {
+            return false;
+        };
+        self.sym(tv) == self.sym(ev)
+    }
+
     /// `ifChainSupportedTransitionNode`: every branch assigns a constant (or a ternary of two).
     fn chain_supported(&mut self, chain: &Chain<'a>, var: SymId) -> bool {
         chain.branches.iter().all(|b| {
             if let Some((_, r)) = self.direct_assign(b.body, var) {
-                konst(r).is_some() || self.cond_const(b.body, var).is_some()
+                konst(r).is_some()
+                    || self.cond_const(b.body, var).is_some()
+                    || self.if_const(b.body, var).is_some()
             } else {
-                false
+                self.if_const(b.body, var).is_some()
             }
         })
     }
@@ -1514,7 +1578,15 @@ pub(crate) fn finish_fsms(
         attr: &attr,
         resolve: &resolve,
     };
-    let (fsms, _warns) = detect(&procs, &o);
+    let conts: Vec<Expression<'_>> = info
+        .items
+        .iter()
+        .filter_map(|it| match it {
+            Item::Cont(s) => s.continuous_assign_assignment(),
+            _ => None,
+        })
+        .collect();
+    let (fsms, _warns) = detect(&procs, &conts, &o);
     if fsms.is_empty() {
         return;
     }

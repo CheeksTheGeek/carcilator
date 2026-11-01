@@ -418,7 +418,9 @@ impl CovGen {
         let sp = s.source_range();
 
         match s.kind() {
-            SK::Empty | SK::VariableDeclaration => {
+            // An empty statement leaves no node in Verilator's tree, so no line.
+            SK::Empty => {}
+            SK::VariableDeclaration => {
                 self.line_track(d, sp);
             }
             SK::List => {

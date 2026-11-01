@@ -119,6 +119,37 @@ fn cov_param_value(pos: &Pos, p: Symbol<'_>) -> String {
         return "?".into();
     };
     let ty = p.declared_type();
+    // An enum value is named by its item.
+    if let Some(t) = ty.as_ref().filter(|t| t.canonical().is_enum()) {
+        let c = svint_bits(sv);
+        let v = u128::from(c.value.first().copied().unwrap_or(0));
+        if let Some(m) = t.canonical().enum_members().find(|m| {
+            m.enum_member_value()
+                .and_then(|s| s.parse::<i128>().ok())
+                .is_some_and(|x| (x as u128) & (u128::MAX >> (128 - c.width.min(128))) == v)
+        }) {
+            return vpi_name(m.name());
+        }
+    }
+    // Values with X or Z in binary.
+    if sv.has_unknown() {
+        let c = svint_bits(sv);
+        let bit = |i: u32| {
+            let w = (i / 64) as usize;
+            let (v, u) = (
+                c.value.get(w).copied().unwrap_or(0) >> (i % 64) & 1,
+                c.unknown.get(w).copied().unwrap_or(0) >> (i % 64) & 1,
+            );
+            match (u, v) {
+                (0, 0) => '0',
+                (0, 1) => '1',
+                (_, 0) => 'x',
+                _ => 'z',
+            }
+        };
+        let digits: String = (0..c.width).rev().map(bit).collect();
+        return format!("{}'b{digits}", c.width);
+    }
     let untyped = pos.trees.iter().any(|(t, text)| {
         p.declared_type_syntax(t).is_some_and(|n| {
             n.kind() == sv_lang_kinds::SyntaxKind::ImplicitType
@@ -154,7 +185,7 @@ fn vpi_name(n: &str) -> String {
         .chars()
         .next()
         .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-        && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$');
+        && n.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '[' | ']'));
     if simple || n.starts_with('$') {
         n.to_string()
     } else {
@@ -264,7 +295,21 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                     // of the name (V3AstNodes.cpp `dtypeNameInnerScope`, `dtypeNameParams`).
                     let params = inst.map(|i| self.cov_param_suffix(i)).unwrap_or_default();
                     return match (def, full.strip_prefix(&base)) {
-                        (Some(d), Some(rest)) if !d.is_empty() => format!("{d}{params}{rest}"),
+                        (Some(d), Some(_)) if !d.is_empty() => {
+                            // Names of the generate blocks between the body and the group.
+                            let mut parts = vec![vpi_name(cg.name())];
+                            let mut q = cg.parent();
+                            while let Some(b) = q.filter(|b| b.id() != s.id()) {
+                                if matches!(b.kind(), YK::GenerateBlock | YK::GenerateBlockArray)
+                                    && !b.name().is_empty()
+                                {
+                                    parts.push(vpi_name(b.name()));
+                                }
+                                q = b.parent();
+                            }
+                            parts.reverse();
+                            format!("{}{params}.{}", vpi_name(&d), parts.join("."))
+                        }
                         _ => full,
                     };
                 }
@@ -272,6 +317,24 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             }
         }
         cg.hierarchical_path()
+    }
+
+    /// `$typename` of a class or covergroup type (IEEE 1800-2023 20.6.1, as Verilator names it),
+    /// or `None` for any other type.
+    pub(crate) fn cov_typename(&self, t: &Type<'d>) -> Option<String> {
+        let c = t.canonical();
+        if c.is_covergroup() {
+            let cg = c.as_symbol();
+            return Some(format!("class {}", self.cov_type_name(cg)));
+        }
+        if !c.is_class() {
+            return None;
+        }
+        let mut name = format!("class {}", self.cov_class_name(c.as_symbol()));
+        if let Some(b) = c.class_base() {
+            name.push_str(&format!(" extends class {}", self.cov_class_name(b.canonical().as_symbol())));
+        }
+        Some(name)
     }
 
     /// Name of a class as `$typename` prints it, without the keyword (V3AstNodes.cpp
@@ -329,13 +392,31 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         out
     }
 
-    /// A type parameter's value as `prettyDTypeName` prints it.
+    /// A type parameter's value as `prettyDTypeName` prints it (V3AstNodes.cpp): arrays as
+    /// `elem$[dims]`, named enums and structs with their keyword and scope.
     fn cov_type_text(&self, t: &Type<'d>) -> String {
         let c = t.canonical();
         if c.is_class() {
             return format!("class {}", self.cov_class_name(c.as_symbol()));
         }
-        t.to_sv_string()
+        let named = |kw: &str| {
+            let a = t.as_symbol();
+            if a.kind() == YK::TypeAlias {
+                format!("{kw} {}{}", self.cov_scope_prefix(a), vpi_name(a.name()))
+            } else {
+                kw.to_string()
+            }
+        };
+        if c.is_enum() {
+            return named("enum");
+        }
+        if c.is_struct() {
+            return named("struct");
+        }
+        if c.is_union() {
+            return named("union");
+        }
+        c.to_sv_string()
     }
 
     /// `#(v1,v2)` of the parameters of a module instance (`dtypeNameParams`), or "".

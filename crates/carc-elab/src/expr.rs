@@ -1451,8 +1451,20 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 return self.poison_bit();
             }
         };
+        if e.kind() == EK::Call
+            && e.is_system_call() == Some(true)
+            && e.call_subroutine_name().as_deref() == Some("$typename")
+            && let Some(name) = e
+                .operands()
+                .first()
+                .and_then(|a| a.expr_type())
+                .and_then(|at| self.cov_typename(&at))
+        {
+            return self.b.konst(ty, Const::Str(name));
+        }
         if let Some(cv) = e.constant_value()
             && !calls_stateful(e)
+            && !names_class_type(e)
             && !formats_enum(e)
             && !folds_unsized_unknown(e)
             && !nested_default_pattern(e, &t)
@@ -2925,6 +2937,19 @@ fn calls_stateful(e: Expression<'_>) -> bool {
         return true;
     }
     e.operands().iter().any(|o| calls_stateful(*o))
+}
+
+/// `$typename` of a class or covergroup somewhere in `e`: slang folds it with its own spelling,
+/// Verilator's is computed here (`covergroup.rs`), so the folded value cannot be used.
+fn names_class_type(e: Expression<'_>) -> bool {
+    (e.kind() == EK::Call
+        && e.is_system_call() == Some(true)
+        && e.call_subroutine_name().as_deref() == Some("$typename")
+        && e.operands()
+            .first()
+            .and_then(|a| a.expr_type())
+            .is_some_and(|t| t.canonical().is_class() || t.canonical().is_covergroup()))
+        || e.operands().iter().any(|o| names_class_type(*o))
 }
 
 /// A `$sformatf`-like call with an enum argument: slang's constant evaluation prints the value

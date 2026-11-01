@@ -372,6 +372,10 @@ notifies per cycle fall with them).
 | + control dependences, bit splits | 154 | 0.39 s | 13.3 s | 28x |
 | + copy splitting in `false_loop` | 45 | 0.31 s | 7.4 s | 15x |
 
+Full runs of the final state: EL2 `dhry` 17500 iterations 849 s, stdout identical to Verilator's (was 4889 s; Verilator
+50 s: 17x); E902 hello 0.56 s identical; E902 `cmark +iterations=1` 23.7 s, finishes (unchanged within the noise of a
+loaded host; E902 has 77 of 14818 units dynamic as before).
+
 ## 17. Not done
 
 Steps 2 and 3 of the brief (wide values in typed dynamic processes; four-state pads and `biu_pad_htrans`), and the

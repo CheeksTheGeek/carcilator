@@ -910,10 +910,10 @@ fn control_deps(body: &Body) -> Option<Vec<Vec<usize>>> {
         if succs[c].len() < 2 {
             continue;
         }
-        for b in 0..n {
+        for (b, d) in direct.iter_mut().enumerate() {
             let strict_c = b != c && has(&pd[c], b);
             if !strict_c && succs[c].iter().any(|s| has(&pd[*s], b)) {
-                direct[b].push(c);
+                d.push(c);
             }
         }
     }

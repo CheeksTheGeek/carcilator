@@ -21,6 +21,7 @@ pub mod slang_quirks;
 pub mod slang_reroute;
 pub mod slang_reword;
 pub mod src_text;
+pub mod trace_spec;
 pub mod vlt_config;
 
 pub use build::build_netlist;

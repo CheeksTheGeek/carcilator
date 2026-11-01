@@ -227,7 +227,30 @@ pub(crate) fn world_new(
     (new, fns)
 }
 
+/// A design without a top module (only packages, classes, primitives or `$unit` declarations)
+/// simulates nothing: it gets an empty root module so the generated model has an instance to
+/// name and run. `carc-interp` likewise starts nothing for it.
+fn with_empty_root(design: &Design) -> Design {
+    let mut d = design.clone();
+    let def = d
+        .defs
+        .push(carc_ir::Definition::new("$root", carc_ir::DefKind::Module));
+    let inst = d.insts.push(carc_ir::Instance {
+        name: carc_ir::Symbol::new("$root"),
+        def,
+        parent: None,
+        children: Vec::new(),
+        ports: Vec::new(),
+        loc: carc_ir::SrcLoc::NONE,
+    });
+    d.tops.push(inst);
+    d
+}
+
 pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<Emitted> {
+    if design.tops.is_empty() {
+        return emit(&with_empty_root(design), testbench, lay);
+    }
     let mut em = match lay.trace {
         Some(o) => emit_traced(design, testbench, lay, o)?,
         None => emit_inner(design, testbench, lay)?,

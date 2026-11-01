@@ -244,7 +244,19 @@ pub(crate) fn model_name(design: &Design) -> String {
 pub(crate) fn hier_model_code(cx: &crate::body::Cx, top: usize) -> String {
     let d = cx.d;
     let model = model_name(d);
-    let def = &d.defs[d.insts[carc_ir::InstId::new(top)].def];
+    // Every top module's ports. With several tops a port name that more than one of them has is
+    // prefixed `<top>.` (Verilator: `<top>__02E<port>`), as `Interp::top_port_list`.
+    let multi = d.tops.len() > 1;
+    let mut count: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    if multi {
+        for &t in &d.tops {
+            for v in d.defs[d.insts[t].def].vars.iter() {
+                if matches!(v.kind, VarKind::Port { .. }) {
+                    *count.entry(v.name.as_str()).or_default() += 1;
+                }
+            }
+        }
+    }
     let (mut infos, mut fields, mut inits, mut pget, mut pget_mut, mut pw) = (
         String::new(),
         String::new(),
@@ -255,7 +267,18 @@ pub(crate) fn hier_model_code(cx: &crate::body::Cx, top: usize) -> String {
     );
     let (mut drives, mut push_in, mut pull_out) = (String::new(), String::new(), String::new());
     let mut np = 0usize;
-    for (vid, var) in def.vars.iter_enumerated() {
+    let _ = top;
+    let ports: Vec<_> = d
+        .tops
+        .iter()
+        .flat_map(|&t| {
+            d.defs[d.insts[t].def]
+                .vars
+                .iter_enumerated()
+                .map(move |(vid, var)| (t.index(), vid, var))
+        })
+        .collect();
+    for (top, vid, var) in ports {
         let VarKind::Port { dir } = &var.kind else {
             continue;
         };
@@ -263,7 +286,16 @@ pub(crate) fn hier_model_code(cx: &crate::body::Cx, top: usize) -> String {
             continue;
         };
         let loc = cx.var_loc(top, vid.index());
-        let (k, w, name) = (np, bi.width, var.name.as_str());
+        let full_name = if multi && count.get(var.name.as_str()).copied().unwrap_or(0) > 1 {
+            format!(
+                "{}.{}",
+                d.insts[carc_ir::InstId::new(top)].name.as_str(),
+                var.name.as_str()
+            )
+        } else {
+            var.name.as_str().to_string()
+        };
+        let (k, w, name) = (np, bi.width, full_name.as_str());
         np += 1;
         let input = crate::hier::is_input(dir);
         let pd = match dir {

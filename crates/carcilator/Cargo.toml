@@ -31,6 +31,8 @@ test-regress-rs.workspace = true
 carcilator-dpi.workspace = true
 carc-dpi.workspace = true
 sv-lang.workspace = true
+sha2 = "0.10"
+getrandom = "0.4"
 
 [lib]
 name = "carcilator"

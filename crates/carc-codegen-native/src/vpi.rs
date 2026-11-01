@@ -263,6 +263,50 @@ fn table_code(d: &Design, main_rs: &str, top_scope: &str) -> String {
                     cell: cellbase[ii] + i,
                     scope: sc,
                 }
+            } else if d.insts.len() == 1
+                && let Some(ty) = static_field(main_rs, i)
+            {
+                // Held by the static partition (`w.sd.v{i}`, a plain unsigned integer): the
+                // accessors go through it, and a store marks the static part's input dirty.
+                let Some(sh) = shape(d, var.ty)
+                    .filter(|sh| sh.unpacked.is_empty() && !sh.real && !sh.four && sh.width <= 128)
+                else {
+                    continue;
+                };
+                let mask = if sh.width >= 128 {
+                    "u128::MAX".to_string()
+                } else {
+                    format!("{}u128", (1u128 << sh.width) - 1)
+                };
+                let (get, from) = if ty == "bool" {
+                    (
+                        format!("bv({}, u128::from(w.sd.v{i}))", sh.width),
+                        format!("w.sd.v{i} = x != 0;"),
+                    )
+                } else {
+                    (
+                        format!("bv({}, w.sd.v{i} as u128)", sh.width),
+                        format!("w.sd.v{i} = (x & {mask}) as {ty};"),
+                    )
+                };
+                let key = format!("{i}");
+                let _ = write!(
+                    fns,
+                    "unsafe fn vpi_get{key}(w: *const (), _e: usize) -> BitVec {{ let w = unsafe {{ &*(w as *const World) }}; {get} }}\nunsafe fn vpi_put{key}(w: *mut (), k: *mut (), _e: usize, v: &BitVec) {{ let w = unsafe {{ &mut *(w as *mut World) }}; let k = unsafe {{ &mut *(k as *mut Kernel<World>) }}; let l = v.val_plane(); let x = (l.first().copied().unwrap_or(0) as u128) | ((l.get(1).copied().unwrap_or(0) as u128) << 64); {from} k.dirty_in({i}); }}\n"
+                );
+                let kind = match &var.kind {
+                    VarKind::Port { .. } => dir,
+                    _ => "None",
+                };
+                let _ = writeln!(
+                    s,
+                    "    t.vars.push(VarInfo {{ scope: {sc}, name: {:?}.to_string(), kind: VK::Bits, width: {}, signed: {}, four: false, dir: Dir::{kind}, packed: {}, unpacked: Vec::new(), get: vpi_get{key}, put: vpi_put{key}, force: None }});",
+                    var.name.as_str(),
+                    sh.width,
+                    sh.signed,
+                    dims(&sh.packed)
+                );
+                continue;
             } else if d.insts.len() == 1 && main_rs.contains(&format!("    pub s{i}: ")) {
                 Slot {
                     key: format!("{i}"),
@@ -388,6 +432,21 @@ pub(crate) fn apply(d: &Design, main_rs: String, top_scope: &str) -> String {
     s.push('\n');
     s.push_str(&table);
     s
+}
+
+/// The type of variable `v`'s field in the static partition's state `D0` (`pub v{v}: u8,`) when
+/// it is a plain unsigned integer or `bool`.
+fn static_field(main_rs: &str, v: usize) -> Option<&str> {
+    let head = "pub struct D0 {\n";
+    let start = main_rs.find(head)? + head.len();
+    let len = main_rs[start..].find("\n}\n")?;
+    let body = &main_rs[start..start + len];
+    let line = body.lines().find_map(|l| {
+        l.trim()
+            .strip_prefix(&format!("pub v{v}: "))
+            .map(|t| t.trim_end_matches(','))
+    })?;
+    matches!(line, "u8" | "u16" | "u32" | "u64" | "u128" | "bool").then_some(line)
 }
 
 /// The body of the hierarchy layout's per-instance storage struct `WI{inst}`, if it exists.

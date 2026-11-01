@@ -1188,7 +1188,12 @@ impl<'a, 'b> Em<'a, 'b> {
         if local && !self.asyn {
             return unsup("event control on a local of a state-machine process");
         }
-        let cell_elems = pr.notify.is_some() && !pr.elems.is_empty();
+        // An element or key-selected member of a variable in a cell. A bit-vector member
+        // (`posedge s.clk`) is watched through `term_member`; any other value (a named event
+        // in an associative or dynamic array) is watched as a location.
+        let cell_elems = pr.notify.is_some()
+            && (!pr.elems.is_empty()
+                || (!pr.dsteps.is_empty() && pr.lsb.is_none() && self.pty_bits(pr.pty).is_none()));
         if !heap && !local && !cell_elems {
             return Ok(None);
         }
@@ -2820,6 +2825,108 @@ impl<'a, 'b> Em<'a, 'b> {
         Ok(())
     }
 
+    /// The expression of a scanned token (conversion byte `conv`, bytes `text`) as the value
+    /// of place `p` (`carc-interp`: `scan_value`).
+    fn scan_value_expr(&mut self, p: &Place, what: &str, conv: &str, text: &str) -> Res<String> {
+        if matches!(p, Place::Concat(_)) {
+            return unsup(format!("{what} into a concatenation"));
+        }
+        let pr = self.resolve(p)?;
+        match (pr.pty, pr.val) {
+            (Pty::T(t), _) if matches!(self.types().get(t), Type::String) => {
+                Ok(format!("{text}.to_vec()"))
+            }
+            (Pty::T(t), _) if matches!(self.types().get(t), Type::Real(_)) => Ok(format!(
+                "carcilator_rt::native::scanio::real_from_text({conv}, {text})"
+            )),
+            (_, true) => unsup(format!("{what} into a composite value")),
+            (pty, false) => match self.pty_bits(pty) {
+                Some(i) => Ok(format!(
+                    "carcilator_rt::native::scanio::bits_from_text({}, {conv}, {text})",
+                    i.width
+                )),
+                None => unsup(format!("{what} into a non-vector")),
+            },
+        }
+    }
+
+    /// Set the call's result from an `i64` expression.
+    fn assign_i64(&mut self, vid: ValueId, x: &str) {
+        let ty = self.body.values[vid].ty;
+        let w = self.types().bits_info(ty).map_or(32, |i| i.width).max(1);
+        let four = self
+            .rtv(ty)
+            .is_ok_and(|r| matches!(r, Rt::Bits { four: true, .. }));
+        self.assign(
+            vid,
+            &format!("ops::fit(BitVec::from_i64({w}, {x}), {w}, {four})"),
+        );
+    }
+
+    /// `$fgets(str, fd)`: the next line (with its newline) stored in the place; the result is
+    /// the number of characters read (`carc-interp`: `Fgets`).
+    fn emit_fgets(&mut self, vid: ValueId, args: &[Arg]) -> Res<()> {
+        let (Some(Arg::Place(p)), Some(Arg::Val(fd))) = (args.first(), args.get(1)) else {
+            return unsup("$fgets without a destination and a file");
+        };
+        let e = self.scan_value_expr(p, "$fgets", "b's'", "&line")?;
+        let fd = format!("({}.to_u64().unwrap_or(0) as u32)", self.vn(*fd));
+        let r = format!("fg{}", vid.index());
+        let _ = writeln!(
+            self.out,
+            "let {r} = {{ let line = k.files.fgets({fd}); let sv = {e};"
+        );
+        self.emit_store(p, "sv", WriteKind::Blocking)?;
+        self.out.push_str("line.len() as i64 };\n");
+        self.assign_i64(vid, &r);
+        Ok(())
+    }
+
+    /// `$fscanf(fd, fmt, places...)` and `$sscanf(str, fmt, places...)`: one scan of the input,
+    /// each converted item stored into its place; the result counts the assignments, -1 when
+    /// none was made and only blanks remain (`carc-interp`: `Fscanf`/`Sscanf`).
+    fn emit_scanf(&mut self, vid: ValueId, fmt: &str, from_file: bool, args: &[Arg]) -> Res<()> {
+        let Some(Arg::Val(src)) = args.first() else {
+            return unsup("$fscanf/$sscanf without a source");
+        };
+        let places: Vec<&Place> = args
+            .iter()
+            .filter_map(|a| match a {
+                Arg::Place(p) => Some(p),
+                Arg::Val(_) => None,
+            })
+            .collect();
+        let head = if from_file {
+            let fd = format!("({}.to_u64().unwrap_or(0) as u32)", self.vn(*src));
+            format!("let fd = {fd}; let (inp, at) = k.files.rest(fd);")
+        } else {
+            format!("let inp = {};", self.str_bytes(*src)?)
+        };
+        let tail = if from_file {
+            "k.files.resume(fd, at + used as u64, used >= inp.len());"
+        } else {
+            ""
+        };
+        let r = format!("sc{}", vid.index());
+        let _ = writeln!(
+            self.out,
+            "let {r} = {{ {head} let (items, used) = carcilator_rt::native::scanio::scan({fmt:?}.as_bytes(), &inp); {tail} let mut got = 0i64;"
+        );
+        for (j, p) in places.iter().enumerate() {
+            let e = self.scan_value_expr(p, "$fscanf/$sscanf", "it.conv", "&it.text")?;
+            let _ = writeln!(
+                self.out,
+                "if let Some(it) = items.get({j}) {{ let sv = {e};"
+            );
+            self.emit_store(p, "sv", WriteKind::Blocking)?;
+            self.out.push_str(" got += 1; }\n");
+        }
+        self.out
+            .push_str("carcilator_rt::native::scanio::scanf_result(got, &inp[used..]) };\n");
+        self.assign_i64(vid, &r);
+        Ok(())
+    }
+
     /// `$readmemh`/`$readmemb(file, mem[, start[, finish]])` into an unpacked array of vectors:
     /// the runtime scans the file (`memio::readmem`, the interpreter's `read_mem`), then each
     /// element is stored through the array place with the generated model's ordinary store.
@@ -2939,6 +3046,12 @@ impl<'a, 'b> Em<'a, 'b> {
         }
         if let SysFn::ValuePlusargs { fmt } = f {
             return self.emit_value_plusargs(vid, fmt, args);
+        }
+        match f {
+            SysFn::Fgets => return self.emit_fgets(vid, args),
+            SysFn::Fscanf { fmt } => return self.emit_scanf(vid, fmt, true, args),
+            SysFn::Sscanf { fmt } => return self.emit_scanf(vid, fmt, false, args),
+            _ => {}
         }
         let vals = Self::val_args(args)?;
         let unit = self.cx.unit;
@@ -3254,6 +3367,19 @@ impl<'a, 'b> Em<'a, 'b> {
                     return unsup("process kill without an object");
                 };
                 let _ = writeln!(self.out, "k.proc_kill(&{});", self.vn(*a));
+            }
+            SysFn::System => {
+                // The command's output must follow what the simulation printed so far.
+                let cmd = match vals.first() {
+                    Some(c) => self.str_bytes(*c)?,
+                    None => "Vec::<u8>::new()".to_string(),
+                };
+                let r = format!("sy{}", vid.index());
+                let _ = writeln!(
+                    self.out,
+                    "let {r} = {{ k.ctx.flush(); std::process::Command::new(\"sh\").args([\"-c\", &String::from_utf8_lossy(&{cmd})]).status().ok().and_then(|s| s.code()).unwrap_or(-1) }};"
+                );
+                self.assign_i64(vid, &format!("i64::from({r})"));
             }
             other => return unsup(sys_name_unsup(other)),
         }

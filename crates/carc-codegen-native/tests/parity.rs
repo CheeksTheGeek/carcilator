@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Designs the interpreter runs but the native generator once refused (lane v4-parity): native
+//! output equals the interpreter's, with no fallback to the hybrid.
+mod common;
+use common::*;
+use std::path::PathBuf;
+
+fn elaborate_src(name: &str, src: &str) -> carc_ir::Design {
+    let dir = std::env::var_os("TMPDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("carc-cn-parity");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{name}.sv"));
+    std::fs::write(&path, src).unwrap();
+    let opts = carc_options::options::Options::parse(&[
+        "--binary".to_string(),
+        path.display().to_string(),
+    ])
+    .expect("options");
+    let mut diag = carc_util::Diag::new_buffered();
+    let sd = carc_front::compile(&opts, &mut diag).expect("slang design");
+    assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
+    let mut d = carc_elab::elaborate(&sd, &mut diag);
+    assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
+    carc_opt::optimize(&mut d, &carc_opt::Options::default());
+    carc_ir::verify(&d).expect("verifies");
+    d
+}
+
+fn same(name: &str, src: &str) -> String {
+    let d = elaborate_src(name, src);
+    let want = interp(&d);
+    let got = run_generated(&d, name);
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    got.1
+}
+
+#[test]
+fn no_top_package_and_class() {
+    same(
+        "no_top_pkg",
+        "package foo; class bar #(type T = int); endclass endpackage\n;\nimport foo::bar;\n",
+    );
+}
+
+#[test]
+fn no_top_udp_only() {
+    same(
+        "no_top_udp",
+        "primitive p(output id_2, input id_1); table 1 : 0; 0 : 1; endtable endprimitive\n",
+    );
+}
+
+#[test]
+fn no_top_root_variable() {
+    same("no_top_var", "logic root_var;\n");
+}
+
+fn scratch(name: &str) -> String {
+    let dir = std::env::var_os("TMPDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("carc-cn-parity");
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join(name).display().to_string()
+}
+
+#[test]
+fn file_scan_fgets_and_sscanf() {
+    let f = scratch("scan.txt");
+    let out = same(
+        "file_scan",
+        &format!(
+            r#"
+module t;
+  integer fd, n, a, b;
+  string s, line;
+  real r;
+  reg [31:0] w;
+  initial begin
+    fd = $fopen("{f}", "w");
+    $fdisplay(fd, "12 ab 3.5 hello");
+    $fdisplay(fd, "second line");
+    $fdisplay(fd, "41");
+    $fclose(fd);
+    fd = $fopen("{f}", "r");
+    n = $fscanf(fd, "%d %h %f %s", a, b, r, s);
+    $display("n=%0d a=%0d b=%0d r=%f s=%s", n, a, b, r, s);
+    n = $fgets(line, fd);
+    $display("fgets n=%0d [%s]", n, line);
+    n = $fgets(w, fd);
+    $display("fgets bits n=%0d w=%h", n, w);
+    n = $fscanf(fd, "%d", a);
+    $display("n=%0d a=%0d", n, a);
+    n = $fscanf(fd, "%d", a);
+    $display("at end n=%0d eof=%0d", n, $feof(fd));
+    n = $sscanf("7 x9", "%d x%d", a, b);
+    $display("sscanf n=%0d a=%0d b=%0d", n, a, b);
+    n = $sscanf("zz", "%d", a);
+    $display("sscanf mismatch n=%0d", n);
+    $fclose(fd);
+    $finish;
+  end
+endmodule
+"#
+        ),
+    );
+    assert!(out.contains("n=4 a=12 b=171"), "{out}");
+    assert!(out.contains("sscanf n=2 a=7 b=9"), "{out}");
+}
+
+#[test]
+fn system_returns_the_exit_status() {
+    let out = same(
+        "sys_system",
+        r#"
+module t;
+  integer r;
+  initial begin
+    $display("before");
+    r = $system("exit 3");
+    $display("status %0d", r);
+    $finish;
+  end
+endmodule
+"#,
+    );
+    assert!(out.contains("status 3"), "{out}");
+}
+
+#[test]
+fn comb_process_calls_package_function() {
+    let out = same(
+        "comb_pkg_call",
+        r#"
+package p;
+  function automatic int num_bytes(input int size); return 1 << size; endfunction
+endpackage
+module t;
+  typedef struct packed { logic [31:0] addr; logic [2:0] size; } meta_t;
+  meta_t rd_meta_q, rd_meta;
+  always_comb begin
+    rd_meta = rd_meta_q;
+    rd_meta.addr = rd_meta_q.addr + p::num_bytes(int'(rd_meta_q.size));
+  end
+  initial begin
+    rd_meta_q.addr = 32'h100;
+    rd_meta_q.size = 3'd2;
+    #1;
+    $display("addr=%h", rd_meta.addr);
+    rd_meta_q.size = 3'd3;
+    #1;
+    $display("addr=%h", rd_meta.addr);
+    $finish;
+  end
+endmodule
+"#,
+    );
+    assert!(
+        out.contains("addr=00000104") && out.contains("addr=00000108"),
+        "{out}"
+    );
+}
+
+#[test]
+fn comb_process_reads_package_variable_through_function() {
+    let out = same(
+        "comb_pkg_var",
+        r#"
+package p;
+  int base = 5;
+  function automatic int plus(input int x); return x + base; endfunction
+endpackage
+module t;
+  int a, y;
+  always_comb y = p::plus(a);
+  initial begin
+    a = 1; #1 $display("y=%0d", y);
+    p::base = 10; #1 $display("y=%0d", y);
+    a = 2; #1 $display("y=%0d", y);
+    $finish;
+  end
+endmodule
+"#,
+    );
+    assert!(out.contains("y=6") && out.contains("y=12"), "{out}");
+}
+
+#[test]
+fn wait_on_events_in_associative_and_dynamic_arrays() {
+    let out = same(
+        "event_arrays",
+        r#"
+module t;
+  int stage;
+  event e[int];
+  event es[string];
+  event ed[];
+  initial begin @(e[3]); $display("e3 stage=%0d", stage); stage = 2; end
+  initial begin @(es["run"]); $display("run stage=%0d", stage); stage = 3; end
+  initial begin ed = new[2]; @(ed[1]); $display("ed1 stage=%0d", stage); stage = 4; end
+  initial begin
+    #1 stage = 1; ->e[3];
+    #1 ->es["run"];
+    #1 ->ed[1];
+    #1 $display("end stage=%0d", stage);
+    $finish;
+  end
+endmodule
+"#,
+    );
+    assert!(out.contains("end stage=4"), "{out}");
+}
+
+#[test]
+fn fork_join_none_with_process_handles() {
+    let out = same(
+        "fork_process",
+        r#"
+module t;
+  process job[] = new[3];
+  initial begin
+    foreach (job[j]) begin
+      fork begin $display("job started"); job[j] = process::self(); end join_none
+      #0;
+    end
+    foreach (job[j]) wait (job[j]);
+    $display("all started");
+    foreach (job[j]) job[j].await();
+    $display("all finished");
+    $finish;
+  end
+endmodule
+"#,
+    );
+    assert!(out.contains("all finished"), "{out}");
+}
+
+#[test]
+fn class_method_reads_module_variable_driven_by_static_logic() {
+    let out = same(
+        "class_reads_module_var",
+        r#"
+module t;
+  bit [2:0] y;
+  bit [2:0] z;
+  assign z[0] = 1'b1;
+  assign z[1] = !(y[0]);
+  assign z[2] = !(|y[1:0]);
+  class Foo;
+    task run();
+      $display("z=%b", z);
+      if (z !== 3'b001) $display("bad %0b", z);
+    endtask
+  endclass
+  initial begin
+    static Foo foo = new;
+    #10 y = 3'b111;
+    #1 foo.run();
+    $finish;
+  end
+endmodule
+"#,
+    );
+    assert!(out.contains("z=001") && !out.contains("bad"), "{out}");
+}

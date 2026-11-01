@@ -450,7 +450,7 @@ impl<'d> Interp<'d> {
                 } else {
                     (src, 0)
                 };
-                let (items, used) = scan(fmt.as_bytes(), &input);
+                let (items, used) = carcilator_rt::native::scanio::scan(fmt.as_bytes(), &input);
                 if from_file && let Some(fh) = self.files.get_mut(&fd) {
                     let _ = fh.seek(std::io::SeekFrom::Start(origin + used as u64));
                     if used >= input.len() {
@@ -1128,12 +1128,6 @@ fn scale_str(e: i32) -> String {
     format!("{mag}{u}")
 }
 
-/// One conversion of a `$sscanf`/`$fscanf` format: the conversion letter and the matched text.
-struct Scanned {
-    conv: u8,
-    text: Vec<u8>,
-}
-
 /// Digits of a scanned integer (conversion `d`, `h`/`x`, `o`, `b`) as a vector of `w` bits.
 /// `x`/`z`/`?` digits give unknown bits (LRM 21.3.4.3).
 fn digits_to_bits(w: u32, conv: u8, text: &[u8]) -> BitVec {
@@ -1187,99 +1181,6 @@ fn digits_to_bits(w: u32, conv: u8, text: &[u8]) -> BitVec {
         }
     }
     b
-}
-
-/// `$sscanf` core (LRM 21.3.4.3): returns the converted items and the bytes consumed. Matching
-/// stops at the first mismatch or when the input runs out.
-fn scan(fmt: &[u8], inp: &[u8]) -> (Vec<Scanned>, usize) {
-    let mut out = Vec::new();
-    let (mut f, mut i) = (0usize, 0usize);
-    let skip_ws = |i: &mut usize| {
-        while *i < inp.len() && inp[*i].is_ascii_whitespace() {
-            *i += 1;
-        }
-    };
-    while f < fmt.len() {
-        let c = fmt[f];
-        f += 1;
-        if c.is_ascii_whitespace() {
-            skip_ws(&mut i);
-            continue;
-        }
-        if c != b'%' {
-            if inp.get(i) != Some(&c) {
-                break;
-            }
-            i += 1;
-            continue;
-        }
-        let suppress = fmt.get(f) == Some(&b'*');
-        if suppress {
-            f += 1;
-        }
-        let mut width = 0usize;
-        while let Some(d) = fmt.get(f).filter(|d| d.is_ascii_digit()) {
-            width = width * 10 + usize::from(d - b'0');
-            f += 1;
-        }
-        let Some(&conv) = fmt.get(f) else { break };
-        f += 1;
-        let conv = conv.to_ascii_lowercase();
-        if conv == b'%' {
-            if inp.get(i) != Some(&b'%') {
-                break;
-            }
-            i += 1;
-            continue;
-        }
-        if conv != b'c' {
-            skip_ws(&mut i);
-        }
-        let limit = if width == 0 { usize::MAX } else { width };
-        let ok: &dyn Fn(usize, u8) -> bool = match conv {
-            b'c' => &|k, _| k < 1,
-            b's' => &|_, ch| !ch.is_ascii_whitespace(),
-            b'd' | b't' => &|k, ch| {
-                ch.is_ascii_digit()
-                    || matches!(ch.to_ascii_lowercase(), b'_' | b'x' | b'z' | b'?')
-                    || (k == 0 && matches!(ch, b'-' | b'+'))
-            },
-            b'h' | b'x' => &|_, ch| {
-                ch.is_ascii_hexdigit()
-                    || matches!(ch.to_ascii_lowercase(), b'_' | b'x' | b'z' | b'?')
-            },
-            b'o' => &|_, ch| {
-                matches!(ch, b'0'..=b'7')
-                    || matches!(ch.to_ascii_lowercase(), b'_' | b'x' | b'z' | b'?')
-            },
-            b'b' => &|_, ch| {
-                matches!(ch, b'0' | b'1')
-                    || matches!(ch.to_ascii_lowercase(), b'_' | b'x' | b'z' | b'?')
-            },
-            b'e' | b'f' | b'g' => {
-                &|_, ch| ch.is_ascii_digit() || matches!(ch, b'.' | b'-' | b'+' | b'e' | b'E')
-            }
-            _ => break,
-        };
-        let mut n = 0;
-        while i + n < inp.len() && n < limit && ok(n, inp[i + n]) {
-            n += 1;
-        }
-        if n == 0 {
-            break;
-        }
-        let text = inp[i..i + n].to_vec();
-        i += n;
-        if !suppress {
-            let conv = if matches!(conv, b'e' | b'g') {
-                b'f'
-            } else {
-                conv
-            };
-            out.push(Scanned { conv, text });
-        }
-    }
-    (out, i)
 }
 
 /// `VlReadMem::get` (verilated.cpp): the `$readmem` file scanner, one character at a time.

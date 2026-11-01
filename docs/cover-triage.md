@@ -89,3 +89,25 @@ against `docs/regress-status-v2.tsv` / `docs/regress-status-native.tsv`:
   (run-time `%Error` for non-positive bin counts), `t_vlcov_covergroup_report` (per-instance dat
   records for non-constant weights).
 * `--protect-ids` obfuscation, FSM/line/toggle/expr coverage, diagnostics (`*_bad`).
+
+# Code coverage triage (lane v4-codecov)
+
+Filter `t_(cover_|coverage|vlcov)` without `covergroup` (about 95 tests), interpreter, main 5fb6655, first error of
+`driver.log`/`vlt_sim.log`. `--coverage`, `--coverage-line/-branch/-toggle/-expr/-fsm` were accepted and wrote no
+`coverage.dat` (only covergroups did).
+
+| Cause | Tests | Needs |
+|---|---|---|
+| FSM, annotate only (`verilator_coverage --annotate` of an absent dat) | `t_cover_fsm_{basic,beginif,case_next_ok_multi,empty_reset,expand_auto,expand_auto_expand,expand_full,expand_pragma,multi_inst,negative_extract,noreset,policy_accept_multi,reset,sel,sel_assign,wide_sparse,two_proc_multi}`, `t_vlcov_fsm_report` (18) | FSM extraction, `fsm_*` keys in the dat; annotation is the reference `verilator_coverage` |
+| FSM, dat compared with a golden | `t_cover_fsm_{plain_always_ignore_multi,plain_always_zerohit_multi,transition_shapes_multi,transition_shapes_no_inline}` (4) | same, plus point order/naming |
+| FSM diagnostics (verilator must fail / warn text) | `*_bad`, `*_warn*`, `*_unsup` (8) | FSM detector warnings; some need `--exe` C++ harness |
+| `--dump-tree` expected | `t_cover_fsm_nonenum_literal`, `t_cover_otherdecl_dump` (2) | Verilator tree dump, out of scope |
+| line / branch points | `t_cover_main`, `t_cover_line_wide_ternary`, `t_cover_fsm_flag_off` (3) | `V3Coverage` line/branch points + dat writer |
+| per-instance | `t_cover_per_instance_{inline,noinline,user}` (3) | line/branch/toggle/user points, `P` key per instance hierarchy |
+| toggle | `t_cover_toggle`, `_underscore`, `_width` (3) | toggle points; the interpreter also fails on a union field (`field of Union`) |
+| `--coverage-user` hierarchy | `t_cover_sva_notflat` (1) | `cover` directive point naming |
+| `$c` inline C | `t_cover_branch_only`, `_line_only`, `_line_cc`, `_line_cc_vlt`, `_line_trace` (5) | out of scope |
+| `find_first` array method / `$dist_erlang` | `t_cover_expr`, `_expr_max`, `_expr_trace`, `_line_expr_cc`, `_sys_line_expr` (5) | expression coverage after those system calls exist |
+| C++ harness (`--exe`) | `t_cover_hier_{inline,noinline}`, `t_cover_lib`, `_lib_legacy` (4) | out of scope |
+| `--trace-coverage` VCD | `t_cover_trace_always`, `t_cover_sva_trace` (2) | trace of coverage counters |
+| SVA cover sequences | `t_cover_sequence*`, `t_coverage_prop_seq` | lane v4-sva3 |

@@ -152,3 +152,68 @@ endmodule
     );
     assert!(out.lines().count() >= 30, "{out}");
 }
+
+/// Widths at the word boundaries (129, 192, 193, 640), sign extension into a wide value, dynamic
+/// selects and inserts that run off either end, shifts by a variable amount, a wide array element
+/// stored bit by bit and a wide counter (carry through every word).
+#[test]
+fn wide_boundaries_and_dynamic_selects() {
+    let out = check(
+        "wide_bound",
+        r#"module top;
+  logic clk = 0;
+  logic rst = 1;
+  always #5 clk = ~clk;
+  logic [128:0] w129;
+  logic [191:0] w192;
+  logic [192:0] w193;
+  logic [639:0] w640;
+  logic [639:0] sh_l, sh_r;
+  logic signed [7:0] sn;
+  logic signed [191:0] sx;
+  logic [9:0] idx;
+  logic [7:0] sel8, sel8b;
+  logic [3:0] sel4;
+  wire [191:0] ins;
+  wire [639:0] arr [0:2];
+  reg [63:0] lfsr;
+  wire [639:0] e1 = arr[1];
+  assign sx = sn;
+  assign sel8 = w640[idx +: 8];
+  assign sel8b = w193[idx[7:0] -: 8];
+  assign sel4 = w192[idx[5:0] +: 4];
+  assign sh_l = w640 << idx;
+  assign sh_r = w640 >> idx;
+  assign arr[0] = w640 ^ {10{lfsr}};
+  assign arr[1] = {w193, w192[190:0], w129[126:0], 100'd0, lfsr[31:0]} + 640'd1;
+  assign arr[2][639:320] = arr[0][319:0];
+  assign arr[2][319:0] = ~arr[1][639:320];
+  assign ins = {lfsr[47:0], lfsr[47:0], lfsr[47:0], lfsr[47:0]};
+  wire [127:0] f1 = w129[127:0] ^ w192[127:0] ^ w193[127:0] ^ w640[127:0] ^ w640[639:512] ^ sh_l[127:0] ^ sh_l[639:512] ^ sh_r[127:0] ^ sh_r[639:512];
+  wire [127:0] f2 = sx[127:0] ^ sx[191:64] ^ e1[127:0] ^ e1[639:512] ^ arr[2][127:0] ^ arr[2][639:512] ^ ins[127:0] ^ ins[191:64];
+  always @(posedge clk) begin
+    if (rst) begin lfsr <= 64'hace1; w129 <= 0; w192 <= 0; w193 <= 0; w640 <= 1; idx <= 0; sn <= -8'sd3; end
+    else begin
+      lfsr <= {lfsr[62:0], lfsr[63] ^ lfsr[3] ^ lfsr[2] ^ lfsr[0]};
+      w129 <= w129 + {65'd0, lfsr};
+      w192 <= w192 + {128'd0, lfsr};
+      w193 <= w193 + {129'd0, lfsr};
+      w640 <= w640 + {576'd0, lfsr} + {w193[192:0], 447'd0};
+      idx <= idx + 10'd13;
+      sn <= sn + 8'sd29;
+    end
+  end
+  initial begin
+    #12 rst = 0;
+    repeat (60) begin
+      @(posedge clk); #1;
+      $display("%h %h %h %h %h %h", f1, f2, sel8, sel8b, sel4, idx);
+    end
+    $finish;
+  end
+endmodule
+"#,
+        8,
+    );
+    assert!(out.lines().count() >= 60, "{out}");
+}

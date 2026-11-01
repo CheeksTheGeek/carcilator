@@ -1508,8 +1508,17 @@ fn plan_with(
         let mut out: Vec<String> = Vec::new();
         if let Some(rs) = dirty_readers.as_ref().and_then(|r| r.get(&v)) {
             let mut words: BTreeMap<usize, u64> = BTreeMap::new();
+            // An array write cannot tell which element changed and always marks its readers: only
+            // the readers after the writer in the topological order, or two units touching
+            // different elements of one array would mark each other for ever.
+            let arr = nat_array(d, top_def, carc_ir::VarId::new(v)).is_some();
             for &r in rs {
-                if Some(r) != skip {
+                let skipped = match skip {
+                    Some(i) if arr => r <= i,
+                    Some(i) => r == i,
+                    None => false,
+                };
+                if !skipped {
                     *words.entry(r / 64).or_default() |= 1u64 << (r % 64);
                 }
             }

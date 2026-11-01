@@ -154,3 +154,58 @@ endmodule
     );
     assert!(out.contains("reached"), "{out}");
 }
+
+/// The generated model driven from outside: the inputs change only through the host between
+/// `eval`s, and the clocked units that read them must not be skipped.
+#[test]
+fn host_written_inputs_wake_clocked_units() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/activity_host.sv");
+    let opts = carc_options::options::Options::parse(&[
+        "--binary".to_string(),
+        path.display().to_string(),
+    ])
+    .expect("options");
+    let mut diag = carc_util::Diag::new_buffered();
+    let sd = carc_front::compile(&opts, &mut diag).expect("slang design");
+    assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
+    let mut d = carc_elab::elaborate(&sd, &mut diag);
+    assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
+    carc_opt::optimize(&mut d, &carc_opt::Options::default());
+    const TB: &str = r#"
+fn testbench(top: &mut Vdut) -> i32 {
+    let mut bad = 0;
+    let mut ff = 0u8;
+    for cyc in 0..300u32 {
+        // `d` changes every fourth cycle; `en` rises two cycles later with `d` unchanged since
+        // the flop last ran: only `en` (an input nothing else reads) tells the flop to run
+        let d = ((cyc / 4).wrapping_mul(37) ^ 0x21) as u8;
+        let en = (cyc % 4 == 2) as u8;
+        top.clk = 0;
+        top.d = d;
+        top.en = en;
+        top.eval();
+        top.clk = 1;
+        top.eval();
+        if en != 0 { ff = d; }
+        // a change of `d` while clk is high re-runs the latch (once per group of four cycles)
+        if cyc % 4 == 0 {
+            top.d = d ^ 0x0f;
+            top.eval();
+            top.d = d;
+            top.eval();
+        }
+        let lat = d.wrapping_add(1);
+        if top.lat != lat || top.ff != ff || top.cmb != (d ^ 0x5a) {
+            eprintln!("cycle {cyc}: lat {:#x}/{:#x} ff {:#x}/{:#x} cmb {:#x}", top.lat, lat, top.ff, ff, top.cmb);
+            bad += 1;
+        }
+    }
+    println!("TB DONE bad={bad}");
+    if bad == 0 { 0 } else { 1 }
+}
+"#;
+    let (code, out) = run_generated_tb(&d, "act_host", TB);
+    assert!(last_static_units() > 0, "static path not taken");
+    assert!(out.contains("TB DONE bad=0"), "testbench output: {out}");
+    assert_eq!(code, 0);
+}

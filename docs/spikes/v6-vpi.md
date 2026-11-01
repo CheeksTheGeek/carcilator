@@ -92,3 +92,50 @@ Other first gaps are listed per test. Columns: interp, native-only, main style i
 * VPI detail fixes (group 4): `vpiReg` for declared `logic`/`reg`, non-fatal VPI errors for TestVpiMain, parameters and generate scopes.
 * Gate A: compile the test's own `main` unchanged against a small C++ view of the Rust model (`VerilatedContext`, `V<top>` with port proxies, `VerilatedVpi::*`), linked into the native executable; the generated Rust main calls it as the testbench. The C++ is the test's own code, the model stays Rust.
 * Gate B: lower `$c32("[] { extern int F_cpp(); return F_cpp(); }()")` (and the one/two-argument forms) to a call of the C++ function `F_cpp`, and `$c("Verilated::scopesDump();")` to the shim's `scopesDump`.
+
+## Result (after this lane)
+
+Native-only `^t_vpi`: 9 -> 24 pass of 62. Interp: 4 -> 4 (the interpreter cannot call host C++, so the `$c` designs now fail there instead of being rejected). No pass->fail over `t_(vpi|public|dpi)` (129 tests; native 39 -> 54, interp 27 -> 27).
+
+| test | interp before | interp after | native before | native after |
+|---|---|---|---|---|
+| t_vpi_cb_iter | unsupported | unsupported | fail | pass |
+| t_vpi_const_type | unsupported | unsupported | fail | pass |
+| t_vpi_escape | unsupported | unsupported | unsupported | fail |
+| t_vpi_forceable_var | unsupported | unsupported | unsupported | fail |
+| t_vpi_get | unsupported | unsupported | unsupported | fail |
+| t_vpi_get_public_rw_switch | unsupported | unsupported | unsupported | pass |
+| t_vpi_get_value_array | unsupported | unsupported | unsupported | fail |
+| t_vpi_interface_ref_hier | unsupported | fail | unsupported | fail |
+| t_vpi_interface_ref_nopublic | unsupported | fail | unsupported | fail |
+| t_vpi_interface_ref_scopes | unsupported | fail | unsupported | fail |
+| t_vpi_memory | unsupported | unsupported | unsupported | pass |
+| t_vpi_module | unsupported | unsupported | unsupported | pass |
+| t_vpi_module_dpi | unsupported | unsupported | fail | pass |
+| t_vpi_multidim | unsupported | unsupported | unsupported | fail |
+| t_vpi_package | unsupported | unsupported | fail | pass |
+| t_vpi_param | unsupported | unsupported | unsupported | fail |
+| t_vpi_public_depth | unsupported | unsupported | unsupported | pass |
+| t_vpi_public_depth_off | unsupported | unsupported | unsupported | pass |
+| t_vpi_public_depthn_1 | unsupported | fail | unsupported | fail |
+| t_vpi_public_depthn_2 | unsupported | fail | unsupported | fail |
+| t_vpi_public_depthn_3 | unsupported | fail | unsupported | fail |
+| t_vpi_public_off | unsupported | unsupported | unsupported | pass |
+| t_vpi_public_params | unsupported | unsupported | unsupported | pass |
+| t_vpi_put_order | unsupported | unsupported | unsupported | fail |
+| t_vpi_put_value_array | unsupported | unsupported | unsupported | fail |
+| t_vpi_repetitive_cbs | unsupported | unsupported | fail | pass |
+| t_vpi_time_cb | unsupported | unsupported | fail | pass |
+| t_vpi_unimpl | unsupported | unsupported | unsupported | pass |
+| t_vpi_var | unsupported | unsupported | unsupported | fail |
+| t_vpi_var2 | unsupported | unsupported | unsupported | fail |
+| t_vpi_var3 | unsupported | unsupported | unsupported | fail |
+| t_vpi_zero_time_cb | unsupported | unsupported | fail | pass |
+
+Still failing, by cause:
+
+* internals of Verilator's C++ runtime (`verilated_imp.h`, `VerilatedIfaceRef`, `hierarchyMap`, `verilated_save.h`): hierarchy_clear, interface_ref_lifecycle, savable; not provided by the shim.
+* `scopesDump` output (public_depthn_1..3, interface_ref_scopes/_hier/_nopublic) needs the `TOP` scope of top-level ports and a sorted scope/variable listing.
+* top-level ports belong to scope `TOP` in Verilator's naming (`TOP.a`), packed-struct members as variables (`PARAM_PAIR.a`, `cf_cts.hi`), `vpiStringVar`, generate-block scopes and `vpiInternalScope` (dump, dump_missing_scopes, dump_no_inline, comb, multiinst, packed_struct, param, var*).
+* array details: multidim, get_value_array/put_value_array (`vpi_get_value_array`/`vpi_put_value_array` are not implemented), t_vpi_var line 549 (struct member sizes).
+* front end: t_vpi_force (WIDTHEXPAND on an unsized hex literal), PROCASSWIRE (interface_ref*), scope_topology (streaming), struct_members_many (type `<error>`), comb_trace (`$dump*`), escape (escaped identifiers, `\\9num`), comb_corners (rustc E0502 in generated code), lib_name, get (interface scopes `sub.the_intf.*`).

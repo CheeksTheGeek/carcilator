@@ -774,6 +774,38 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         (vty == ty).then_some(hp)
     }
 
+    /// Is output port `port` (of the child with `cinfo`) a four-state `wire` net that the
+    /// connection `e` merges with a whole four-state `wire` of this definition? Only Z-carrying
+    /// nets are merged: an alias leaves the static schedule, and a net that cannot carry Z or a
+    /// strength gains nothing from it.
+    pub(crate) fn collapses_output_net(
+        &mut self,
+        cinfo: &crate::defs::DefInfo<'d>,
+        port: VarId,
+        e: Expression<'d>,
+        pty: TypeId,
+        def: &carc_ir::Definition,
+    ) -> bool {
+        if !self.cx.mode.nets4 || !cinfo.wire_ports.contains(&port) {
+            return false;
+        }
+        if !self.b.types().bits_info(pty).is_some_and(|i| i.four_state) {
+            return false;
+        }
+        let Some(t) = self.alias_target(e, pty) else {
+            return false;
+        };
+        t.sel.is_none()
+            && t.path == carc_ir::HierPath::here()
+            && (matches!(
+                def.vars[t.var].kind,
+                carc_ir::VarKind::Net {
+                    resolution: carc_ir::Resolution::Wire,
+                    ..
+                }
+            ) || self.cx.info().wire_ports.contains(&t.var))
+    }
+
     /// The variable `e` names (this instance's own, or another's through a path) and its type.
     fn alias_whole(&mut self, e: Expression<'d>) -> Option<(carc_ir::HierPlace, TypeId)> {
         if e.kind() == EK::HierarchicalValue {

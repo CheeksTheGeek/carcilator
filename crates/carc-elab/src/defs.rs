@@ -169,6 +169,10 @@ pub(crate) struct DefInfo<'d> {
     pub port_inits: HashMap<VarId, Expression<'d>>,
     /// Declared initial state of sequential UDPs (hidden state variable, value).
     pub udp_init: Vec<(VarId, ConstBits)>,
+    /// Ports declared as nets of the default resolution (`output wire`, `inout tri`, an implicit
+    /// `output x`): a connection of such an output to a net of the parent merges the two nets
+    /// (IEEE 1800-2023 23.3.3.1, net collapsing).
+    pub wire_ports: HashSet<VarId>,
 }
 
 /// Package-scope variables and subroutines (packages and `$unit`), by slang symbol.
@@ -588,6 +592,7 @@ impl<'d> P1<'d> {
                     clk_item_of: HashMap::new(),
                     port_inits: HashMap::new(),
                     udp_init: Vec::new(),
+                    wire_ports: HashSet::new(),
                 });
                 (i, true)
             }
@@ -768,6 +773,12 @@ impl<'d> P1<'d> {
                         self.pull_ports.push((did, v, r));
                     }
                     let info = &mut self.infos[di];
+                    if is_net
+                        && port.is_some()
+                        && matches!(net_kinds(nk).1, Resolution::Wire)
+                    {
+                        info.wire_ports.insert(v);
+                    }
                     info.var_of.insert(m.id(), v);
                     info.var_by_name.insert(name.clone(), v);
                     info.var_ty.push(ty);
@@ -2503,6 +2514,17 @@ fn lower_conns<'d>(
                 lw.expr4 = false;
                 let v = lw.fit(v, pty);
                 lw.b.write(hp, v, WriteKind::Blocking);
+            }
+            Some(sv_lang::ArgumentDirection::Out)
+                if lw.collapses_output_net(cinfo, port, e, pty, def) =>
+            {
+                // The output net and the parent's net are one net: the child's drivers join the
+                // parent's own, at their own strengths (IEEE 1800-2023 23.3.3.1).
+                let target = lw
+                    .alias_target(e, pty)
+                    .unwrap_or_else(|| unreachable!("checked by collapses_output_net"));
+                out.push(PortBinding::Alias { port, target });
+                continue;
             }
             Some(sv_lang::ArgumentDirection::Out) => {
                 let target = if e.kind() == sv_lang_kinds::ExpressionKind::Assignment {

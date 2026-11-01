@@ -49,7 +49,7 @@ pub fn resolve_net(
     // A design with drive strengths keeps the LRM X: a pull crossing an output port reaches the
     // parent net as a strong driver (the connection drives the resolved value), so a conflict
     // there is not a real one and the OR would read it as a 1.
-    let two = res & TWO_STATE != 0 && strengths.is_empty();
+    let two = res & TWO_STATE != 0;
     let res = res & !TWO_STATE;
     let graded = !strengths.is_empty()
         && res != WAND

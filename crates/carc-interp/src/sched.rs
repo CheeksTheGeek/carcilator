@@ -2463,7 +2463,7 @@ pub(crate) fn resolve_net(
                     Bit::Z
                 } else if known.iter().all(|b| *b == known[0]) && known[0] != Bit::X {
                     known[0]
-                } else if two_state && strengths.is_empty() && !known.contains(&Bit::X) {
+                } else if two_state && !known.contains(&Bit::X) {
                     // Verilator's two-state model: disagreeing drivers resolve to the OR of the
                     // enabled ones (`carcilator_rt::native::net::TWO_STATE`).
                     Bit::One

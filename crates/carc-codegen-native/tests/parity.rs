@@ -581,3 +581,37 @@ endmodule
     );
     assert!(out.starts_with("11 1\n1\n1\n"), "{out}");
 }
+
+/// An output `wire` of a child and the parent's `wire` it drives are one net (IEEE 1800-2023
+/// 23.3.3.1): a pull inside the child stays a pull next to the parent's strong driver, and the
+/// two-state OR of disagreeing strong drivers is back for a design that has strengths.
+#[test]
+fn output_net_collapses_into_parent_net_natively() {
+    let out = same(
+        "out_net_collapse",
+        r#"module c (output wire y);
+  pulldown (y);
+endmodule
+module c1 (output wire y);
+  pullup (y);
+endmodule
+module t;
+  wire w, v, a;
+  reg en = 0;
+  c u (.y(w));
+  c1 u1 (.y(v));
+  assign w = en ? 1'b1 : 1'bz;
+  assign v = en ? 1'b0 : 1'bz;
+  assign a = en ? 1'b0 : 1'bz;
+  assign a = 1'b1;
+  initial begin
+    #1 $display("%b %b", w === 1'b0, v === 1'b1);
+    en = 1;
+    #1 $display("%b %b %b", w === 1'b1, v === 1'b0, a === 1'b1);
+    $finish;
+  end
+endmodule
+"#,
+    );
+    assert!(out.starts_with("1 1\n1 1 1\n"), "{out}");
+}

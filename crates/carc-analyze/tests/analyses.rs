@@ -1040,3 +1040,146 @@ fn alias_port_reads_are_path_keyed_per_definition() {
     // (`carc_analyze::global`) maps it to the parent's storage per instance.
     assert_eq!(names(&da, &d, &u.reads), vec![n("u.p", 0, 8)]);
 }
+
+// ---- counted loops in the must-write analysis --------------------------------------------------
+
+/// `for (iv = lo; iv <cmp> hi; iv += step) body(iv)`, `iv` a module variable of type `ti`.
+fn counted_loop(
+    bb: &mut BodyBuilder,
+    iv: VarId,
+    ti: TypeId,
+    (lo, cmp, hi, step): (i64, BinOp, i64, i64),
+    body: impl FnOnce(&mut BodyBuilder),
+) {
+    let k = bb.sint(32, lo);
+    bb.assign(Place::Var(iv), k);
+    let (head, bod, st, exit) = (
+        bb.new_block(),
+        bb.new_block(),
+        bb.new_block(),
+        bb.new_block(),
+    );
+    bb.jump(head);
+    bb.switch_to(head);
+    let cur = rd(bb, iv, ti);
+    let lim = bb.sint(32, hi);
+    let c = bb.bin(cmp, cur, lim);
+    bb.branch(c, bod, exit);
+    bb.switch_to(bod);
+    body(bb);
+    bb.jump(st);
+    bb.switch_to(st);
+    let cur = rd(bb, iv, ti);
+    let one = bb.sint(32, step);
+    let n = bb.bin(BinOp::Add, cur, one);
+    bb.assign(Place::Var(iv), n);
+    bb.jump(head);
+    bb.switch_to(exit);
+}
+
+/// Module with `a[0:3]` (8-bit elements), an index `i`, a source `x` and a condition `c`.
+fn loop_mod() -> (Mod, VarId, TypeId, VarId, TypeId, VarId, TypeId, VarId) {
+    let mut m = module("t");
+    let t8 = m.ty(8);
+    let ta = m.d.types.unpacked(t8, Range { left: 0, right: 3 });
+    let a = m.var_of("a", ta);
+    let ti = m.d.types.bits(32, true, true);
+    let i = m.var_of("i", ti);
+    let (x, _) = m.var("x", 8);
+    let (c, tc) = m.var("c", 1);
+    (m, a, t8, i, ti, x, tc, c)
+}
+
+/// The bits the unit writes that it does not write on every path.
+fn glitchy(da: &DefAnalysis, d: &Design, p: ProcId) -> Vec<(String, u64, u64)> {
+    let u = &da.units[unit(da, p)];
+    names(da, d, &u.writes.subtract(&u.must_writes))
+}
+
+#[test]
+fn counted_loop_writes_every_element() {
+    let (mut m, a, t8, i, ti, x, _, _) = loop_mod();
+    let p = m.comb(|bb| {
+        counted_loop(bb, i, ti, (0, BinOp::Lt, 4, 1), |bb| {
+            let iv = rd(bb, i, ti);
+            let v = rd(bb, x, t8);
+            bb.assign(BodyBuilder::index(Place::Var(a), iv), v);
+        });
+    });
+    let (d, def) = m.finish();
+    let da = analyze(&d, def);
+    assert_eq!(glitchy(&da, &d, p), vec![]);
+}
+
+#[test]
+fn counted_loop_inclusive_bound_and_nested() {
+    // for (i = 0; i <= 1; i++) for (j = 0; j < 2; j++) a[2*i + j] = x;
+    let (mut m, a, t8, i, ti, x, _, _) = loop_mod();
+    let j = m.var_of("j", ti);
+    let p = m.comb(|bb| {
+        counted_loop(bb, i, ti, (0, BinOp::Le, 1, 1), |bb| {
+            counted_loop(bb, j, ti, (0, BinOp::Lt, 2, 1), |bb| {
+                let iv = rd(bb, i, ti);
+                let two = bb.sint(32, 2);
+                let t = bb.bin(BinOp::Mul, iv, two);
+                let jv = rd(bb, j, ti);
+                let idx = bb.bin(BinOp::Add, t, jv);
+                let v = rd(bb, x, t8);
+                bb.assign(BodyBuilder::index(Place::Var(a), idx), v);
+            });
+        });
+    });
+    let (d, def) = m.finish();
+    let da = analyze(&d, def);
+    assert_eq!(glitchy(&da, &d, p), vec![]);
+}
+
+#[test]
+fn counted_loop_that_misses_elements_stays_a_hazard() {
+    // bound one short: a[3] is not written
+    let (mut m, a, t8, i, ti, x, _, _) = loop_mod();
+    let p = m.comb(|bb| {
+        counted_loop(bb, i, ti, (0, BinOp::Lt, 3, 1), |bb| {
+            let iv = rd(bb, i, ti);
+            let v = rd(bb, x, t8);
+            bb.assign(BodyBuilder::index(Place::Var(a), iv), v);
+        });
+    });
+    let (d, def) = m.finish();
+    let da = analyze(&d, def);
+    assert_eq!(glitchy(&da, &d, p), vec![n("a", 24, 32)]);
+}
+
+#[test]
+fn loop_with_stride_two_or_conditional_store_stays_a_hazard() {
+    let (mut m, a, t8, i, ti, x, tc, c) = loop_mod();
+    let stride = m.comb(|bb| {
+        counted_loop(bb, i, ti, (0, BinOp::Lt, 4, 2), |bb| {
+            let iv = rd(bb, i, ti);
+            let v = rd(bb, x, t8);
+            bb.assign(BodyBuilder::index(Place::Var(a), iv), v);
+        });
+    });
+    let (mut m2, a2, t82, i2, ti2, x2, tc2, c2) = (m, a, t8, i, ti, x, tc, c);
+    let cond = m2.comb(|bb| {
+        counted_loop(bb, i2, ti2, (0, BinOp::Lt, 4, 1), |bb| {
+            let (yes, join) = (bb.new_block(), bb.new_block());
+            let cv = rd(bb, c2, tc2);
+            bb.branch(cv, yes, join);
+            bb.switch_to(yes);
+            let iv = rd(bb, i2, ti2);
+            let v = rd(bb, x2, t82);
+            bb.assign(BodyBuilder::index(Place::Var(a2), iv), v);
+            bb.jump(join);
+            bb.switch_to(join);
+        });
+    });
+    let (d, def) = m2.finish();
+    let da = analyze(&d, def);
+    // stride 2 writes a[0] and a[2] only
+    assert_eq!(
+        glitchy(&da, &d, stride),
+        vec![n("a", 8, 16), n("a", 24, 32)]
+    );
+    assert_eq!(glitchy(&da, &d, cond), vec![n("a", 0, 32)]);
+}

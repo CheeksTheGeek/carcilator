@@ -1,0 +1,356 @@
+//! The must-write dataflow of a body, aware of counted loops.
+//!
+//! A loop `for (i = c0; i < N; i += s) body` whose bounds are constants runs its body for the
+//! known values `c0, c0 + s, ...` of `i`. The bits the body writes on every path of one iteration
+//! (with `i` replaced by its value, so `x[i] = ...` is the exact element `x[k]`) are therefore
+//! written by the whole loop, and the union over the iterations is added to the loop header.
+//! Without this, `for (i = 0; i < 4; i++) x[i] = y[i];` would count as a conditional write of
+//! `x` (a dynamic index only has a hull), and an `always_comb` made of such loops as a latch.
+//!
+//! Only the canonical shape is taken: a header block ending in `iv < bound` / `iv <= bound`
+//! (or the mirrored `bound > iv`), exactly one entry edge from outside that ends in a
+//! constant initialisation of `iv`, exactly one back edge from a latch that increments `iv` by
+//! a positive constant as its only write to `iv`, no other way out of the loop than the header's
+//! exit, and no calls, `disable` or suspension inside. Anything else stays an ordinary cycle
+//! (which contributes nothing, as before). Not taken from Verilator: `V3Sched.cpp` proves
+//! nothing about loops, `V3Unroll.cpp` unrolls them in the tree instead.
+
+use super::*;
+use std::cell::Cell;
+
+/// Most iterations of one loop that are evaluated (the cost is `trips * body`).
+const MAX_TRIPS: usize = 4096;
+/// Most blocks visited by all the per-iteration solves of one body.
+const BUDGET: u64 = 4_000_000;
+
+struct Canon {
+    entry: BlockId,
+    /// Loop blocks other than the header.
+    region: Vec<BlockId>,
+    iv: Place,
+    init: ValueId,
+    bound: ValueId,
+    inclusive: bool,
+    step: i64,
+}
+
+struct Must<'s, 'a> {
+    sc: &'s Scan<'a>,
+    canon: Vec<Option<Canon>>,
+    budget: Cell<u64>,
+}
+
+/// The place a chain of selects starts from.
+fn root(p: &Place) -> &Place {
+    match p {
+        Place::Index(b, _) | Place::Slice(b, ..) | Place::Field(b, _) => root(b),
+        o => o,
+    }
+}
+
+fn touches(p: &Place, iv: &Place) -> bool {
+    match root(p) {
+        Place::Concat(parts) => parts.iter().any(|q| touches(q, iv)),
+        r => r == iv,
+    }
+}
+
+impl<'a> Scan<'a> {
+    fn peel(&self, mut v: ValueId) -> ValueId {
+        while let Op::SExt(a) | Op::ZExt(a) | Op::Cast(a) | Op::Trunc(a) = &self.body.values[v].op {
+            v = *a;
+        }
+        v
+    }
+
+    /// The whole variable `v` reads, when it is a plain variable.
+    fn counter_of(&self, v: ValueId) -> Option<&'a Place> {
+        match &self.body.values[self.peel(v)].op {
+            Op::Read(p @ (Place::Var(_) | Place::Local(_))) => Some(p),
+            _ => None,
+        }
+    }
+
+    fn detect(&self, head: BlockId, preds: &[Vec<BlockId>]) -> Option<Canon> {
+        let body = self.body;
+        let Terminator::Branch {
+            cond, then_, else_, ..
+        } = &body.blocks[head].term
+        else {
+            return None;
+        };
+        let (entry, exit) = (*then_, *else_);
+        if preds[head.index()].len() != 2 || head == body.entry {
+            return None;
+        }
+        let Op::Bin(op, a, b) = &body.values[*cond].op else {
+            return None;
+        };
+        let (iv, bound, inclusive) = match op {
+            BinOp::Lt => (self.counter_of(*a)?, *b, false),
+            BinOp::Le => (self.counter_of(*a)?, *b, true),
+            BinOp::Gt => (self.counter_of(*b)?, *a, false),
+            BinOp::Ge => (self.counter_of(*b)?, *a, true),
+            _ => return None,
+        };
+        // blocks reachable from the body without passing the header
+        let n = body.blocks.len();
+        let mut reach = vec![false; n];
+        let mut stack = vec![entry];
+        while let Some(x) = stack.pop() {
+            if x == head || reach[x.index()] {
+                continue;
+            }
+            reach[x.index()] = true;
+            stack.extend(body.blocks[x].term.successors());
+        }
+        let (mut latch, mut pre) = (None, None);
+        for p in &preds[head.index()] {
+            let slot = if reach[p.index()] {
+                &mut latch
+            } else {
+                &mut pre
+            };
+            if slot.replace(*p).is_some() {
+                return None;
+            }
+        }
+        let (latch, pre) = (latch?, pre?);
+        if reach[exit.index()] || !reach[entry.index()] && entry != latch {
+            return None;
+        }
+        // the loop: everything that reaches the latch inside `reach`
+        let mut inl = vec![false; n];
+        let mut stack = vec![latch];
+        while let Some(x) = stack.pop() {
+            if !reach[x.index()] || inl[x.index()] {
+                continue;
+            }
+            inl[x.index()] = true;
+            stack.extend(preds[x.index()].iter().copied());
+        }
+        let region: Vec<BlockId> = (0..n)
+            .filter(|i| inl[*i])
+            .map(BlockId::new)
+            .collect::<Vec<_>>();
+        // closed: nothing reachable leaves the loop, apart from the header's exit
+        for x in &region {
+            let t = &body.blocks[*x].term;
+            if !matches!(
+                t,
+                Terminator::Jump(_) | Terminator::Branch { .. } | Terminator::Switch { .. }
+            ) {
+                return None;
+            }
+            if t.successors().iter().any(|s| *s != head && !inl[s.index()]) {
+                return None;
+            }
+        }
+        if (0..n).any(|i| reach[i] && !inl[i]) {
+            return None;
+        }
+        // writes to the counter: exactly the step, in the latch; nothing else with effects
+        let mut step = None;
+        for x in &region {
+            for v in &body.blocks[*x].ops {
+                match &body.values[*v].op {
+                    Op::Call { .. } | Op::DpiCall { .. } | Op::Dpi(..) => return None,
+                    Op::Disable(_) | Op::ScopeLeave(_) => return None,
+                    Op::SysCall(_, args) if args.iter().any(|a| matches!(a, Arg::Place(_))) => {
+                        return None;
+                    }
+                    Op::Write { place, value, kind } if touches(place, iv) => {
+                        if *x != latch
+                            || step.is_some()
+                            || place != iv
+                            || !matches!(kind, WriteKind::Blocking)
+                        {
+                            return None;
+                        }
+                        step = Some((*v, *value));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let (step_v, step_val) = step?;
+        let Op::Bin(BinOp::Add, x, y) = &self.body.values[self.peel(step_val)].op else {
+            return None;
+        };
+        let s = if self.counter_of(*x) == Some(iv) {
+            self.cval(*y, 0)?
+        } else if self.counter_of(*y) == Some(iv) {
+            self.cval(*x, 0)?
+        } else {
+            return None;
+        };
+        if s < 1 {
+            return None;
+        }
+        // nothing after the step reads the counter (it would see the next value)
+        let ops = &body.blocks[latch].ops;
+        let at = ops.iter().position(|v| *v == step_v)?;
+        for v in &ops[at + 1..] {
+            if let Op::Read(p) = &body.values[*v].op
+                && touches(p, iv)
+            {
+                return None;
+            }
+        }
+        // the last write to the counter in the preheader initialises it
+        let init = body.blocks[pre]
+            .ops
+            .iter()
+            .rev()
+            .find_map(|v| match &body.values[*v].op {
+                Op::Write { place, value, kind } if touches(place, iv) => {
+                    (place == iv && matches!(kind, WriteKind::Blocking)).then_some(*value)
+                }
+                _ => None,
+            })?;
+        Some(Canon {
+            entry,
+            region: region.into_iter().filter(|x| *x != head).collect(),
+            iv: iv.clone(),
+            init,
+            bound,
+            inclusive,
+            step: s,
+        })
+    }
+}
+
+impl Must<'_, '_> {
+    /// The values the counter takes, or `None` if they are not constants (given the counters
+    /// of the enclosing loops) or too many.
+    fn trips(&self, c: &Canon) -> Option<Vec<i64>> {
+        let lo = self.sc.cval(c.init, 0)?;
+        let n = self.sc.cval(c.bound, 0)?;
+        let lim = 1i64 << 30;
+        if lo.abs() >= lim || n.abs() >= lim {
+            return None;
+        }
+        let mut out = Vec::new();
+        let mut k = lo;
+        while if c.inclusive { k <= n } else { k < n } {
+            if out.len() >= MAX_TRIPS {
+                return None;
+            }
+            out.push(k);
+            k += c.step;
+        }
+        Some(out)
+    }
+
+    /// The bits the loop headed by `head` writes in all its iterations.
+    fn loop_writes(&self, head: usize) -> AccessSet {
+        let Some(c) = &self.canon[head] else {
+            return AccessSet::new();
+        };
+        let Some(trips) = self.trips(c) else {
+            return AccessSet::new();
+        };
+        let mut w = AccessSet::new();
+        for k in trips {
+            if self.budget.get() < c.region.len() as u64 {
+                return AccessSet::new();
+            }
+            self.sc.subst.borrow_mut().push((c.iv.clone(), k));
+            let s = self.solve(&c.region, c.entry);
+            self.sc.subst.borrow_mut().pop();
+            w = w.union(&s);
+        }
+        w
+    }
+
+    /// Must-written bits of the paths from `entry` to the end of `region` (blocks whose
+    /// successors all lie outside it end a path).
+    fn solve(&self, region: &[BlockId], entry: BlockId) -> AccessSet {
+        let body = self.sc.body;
+        self.budget
+            .set(self.budget.get().saturating_sub(region.len() as u64));
+        let n = body.blocks.len();
+        let mut inr = vec![false; n];
+        for b in region {
+            inr[b.index()] = true;
+        }
+        let meet = |a: &AccessSet, b: &AccessSet| a.subtract(&a.subtract(b));
+        let mut own: Vec<AccessSet> = vec![AccessSet::new(); n];
+        for b in region {
+            let mut buf = AccessBuf::default();
+            for v in &body.blocks[*b].ops {
+                if let Op::Write {
+                    place,
+                    kind: WriteKind::Blocking,
+                    ..
+                } = &body.values[*v].op
+                {
+                    for a in self.sc.place_set(place).iter().filter(|a| a.exact) {
+                        buf.push(*a);
+                    }
+                }
+            }
+            let mut s = buf.finish();
+            if self.canon[b.index()].is_some() {
+                s = s.union(&self.loop_writes(b.index()));
+            }
+            own[b.index()] = s;
+        }
+        // None = "everything" (not yet constrained).
+        let mut out: Vec<Option<AccessSet>> = vec![None; n];
+        for _ in 0..(4 * region.len() + 8) {
+            let mut changed = false;
+            for b in region.iter().rev() {
+                let bi = b.index();
+                let succs: Vec<BlockId> = body.blocks[*b]
+                    .term
+                    .successors()
+                    .into_iter()
+                    .filter(|s| inr[s.index()])
+                    .collect();
+                let mut m: Option<AccessSet> = if succs.is_empty() {
+                    Some(AccessSet::new())
+                } else {
+                    None
+                };
+                for s in succs {
+                    if let Some(so) = &out[s.index()] {
+                        m = Some(match m {
+                            None => so.clone(),
+                            Some(m) => meet(&m, so),
+                        });
+                    }
+                }
+                let new = m.map(|m| m.union(&own[bi]));
+                if new != out[bi] {
+                    out[bi] = new;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        out[entry.index()].take().unwrap_or_default()
+    }
+}
+
+/// See [`super::must_writes`].
+pub(super) fn run(sc: &Scan<'_>) -> AccessSet {
+    let body = sc.body;
+    let n = body.blocks.len();
+    let mut preds: Vec<Vec<BlockId>> = vec![Vec::new(); n];
+    for (bi, b) in body.blocks.iter().enumerate() {
+        for s in b.term.successors() {
+            preds[s.index()].push(BlockId::new(bi));
+        }
+    }
+    let canon = (0..n).map(|i| sc.detect(BlockId::new(i), &preds)).collect();
+    let m = Must {
+        sc,
+        canon,
+        budget: Cell::new(BUDGET),
+    };
+    let all: Vec<BlockId> = (0..n).map(BlockId::new).collect();
+    m.solve(&all, body.entry)
+}

@@ -11,6 +11,8 @@ use crate::slots::{Ctx, SlotTable};
 use carc_ir::*;
 use std::collections::HashMap;
 
+mod must;
+
 /// Everything a scan needs to know about the surrounding design.
 #[derive(Clone, Copy)]
 pub struct Env<'a> {
@@ -382,9 +384,20 @@ struct Scan<'a> {
     env: Env<'a>,
     ctx: Ctx,
     body: &'a Body,
+    /// Loop counters with a known value (see `counted`): a read of the place is that constant.
+    subst: std::cell::RefCell<Vec<(Place, i64)>>,
 }
 
 impl<'a> Scan<'a> {
+    fn new(env: Env<'a>, ctx: Ctx, body: &'a Body) -> Self {
+        Scan {
+            env,
+            ctx,
+            body,
+            subst: std::cell::RefCell::new(Vec::new()),
+        }
+    }
+
     fn cval(&self, v: ValueId, depth: u8) -> Option<i64> {
         if depth > 12 {
             return None;
@@ -413,6 +426,13 @@ impl<'a> Scan<'a> {
                 }
                 Some(fit(c.low_u64() as i64, c.width, c.signed))
             }
+            Op::Read(p) if self.subst.borrow().iter().any(|(q, _)| q == p) => self
+                .subst
+                .borrow()
+                .iter()
+                .rev()
+                .find(|(q, _)| q == p)
+                .map(|(_, k)| *k),
             Op::Read(Place::Var(p)) if self.ctx == Ctx::Def => {
                 match &self.env.d.defs[self.env.def].vars.get(*p)?.kind {
                     VarKind::Param {
@@ -769,59 +789,7 @@ fn timing_needed(body: &Body) -> Vec<bool> {
 /// `x = 0;`, `x[7:0] = y;` and `x[c][r] = z;` with constant selects. Whatever a call or a
 /// suspension might add is ignored, so the result can only be too small.
 pub fn must_writes(env: Env<'_>, ctx: Ctx, body: &Body) -> AccessSet {
-    let sc = Scan { env, ctx, body };
-    let n = body.blocks.len();
-    let own: Vec<AccessSet> = body
-        .blocks
-        .iter()
-        .map(|b| {
-            let mut buf = AccessBuf::default();
-            for v in &b.ops {
-                if let Op::Write {
-                    place,
-                    kind: WriteKind::Blocking,
-                    ..
-                } = &body.values[*v].op
-                {
-                    for a in sc.place_set(place).iter().filter(|a| a.exact) {
-                        buf.push(*a);
-                    }
-                }
-            }
-            buf.finish()
-        })
-        .collect();
-    let meet = |a: &AccessSet, b: &AccessSet| a.subtract(&a.subtract(b));
-    // None = "everything" (not yet constrained).
-    let mut out: Vec<Option<AccessSet>> = vec![None; n];
-    for _ in 0..(4 * n + 8) {
-        let mut changed = false;
-        for bi in (0..n).rev() {
-            let succs = body.blocks[BlockId::new(bi)].term.successors();
-            let mut m: Option<AccessSet> = if succs.is_empty() {
-                Some(AccessSet::new())
-            } else {
-                None
-            };
-            for s in succs {
-                if let Some(so) = &out[s.index()] {
-                    m = Some(match m {
-                        None => so.clone(),
-                        Some(m) => meet(&m, so),
-                    });
-                }
-            }
-            let new = m.map(|m| m.union(&own[bi]));
-            if new != out[bi] {
-                out[bi] = new;
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
-    out[body.entry.index()].take().unwrap_or_default()
+    must::run(&Scan::new(env, ctx, body))
 }
 
 /// The dependencies of a combinational body (see [`write_deps`]).
@@ -842,7 +810,7 @@ pub struct CombDeps {
 /// Empty when the body contains anything the analysis does not follow (calls, aggregates,
 /// suspension, `output`-style arguments).
 pub fn private_temps(env: Env<'_>, ctx: Ctx, body: &Body) -> AccessSet {
-    let sc = Scan { env, ctx, body };
+    let sc = Scan::new(env, ctx, body);
     for vd in body.values.iter() {
         match &vd.op {
             Op::Call { .. } | Op::DpiCall { .. } | Op::Dpi(..) | Op::Agg { .. } => {
@@ -1000,7 +968,7 @@ pub struct WriteDep {
 /// branch condition (control dependence is over-approximated by all of them), so a dependency
 /// that exists is never missing; a spurious one only makes a cycle look real.
 pub fn write_deps(env: Env<'_>, ctx: Ctx, body: &Body) -> Option<CombDeps> {
-    let sc = Scan { env, ctx, body };
+    let sc = Scan::new(env, ctx, body);
     let plain_place = |p: &Place| {
         matches!(
             p.root(),
@@ -1107,7 +1075,7 @@ pub fn write_deps(env: Env<'_>, ctx: Ctx, body: &Body) -> Option<CombDeps> {
 }
 
 pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footprint {
-    let sc = Scan { env, ctx, body };
+    let sc = Scan::new(env, ctx, body);
     let mut bufs = Bufs::default();
     let mut fp = Footprint {
         cost: body.values.len() as u32,
@@ -1484,7 +1452,7 @@ pub fn event_watches(
     ev: &EventExpr,
     sums: &Summaries,
 ) -> Vec<Watch> {
-    let sc = Scan { env, ctx, body };
+    let sc = Scan::new(env, ctx, body);
     ev.terms
         .iter()
         .map(|t| Watch {
@@ -1505,7 +1473,7 @@ pub fn value_cone_reads(
     v: ValueId,
     _sums: &Summaries,
 ) -> AccessSet {
-    let sc = Scan { env, ctx, body };
+    let sc = Scan::new(env, ctx, body);
     let mut seen = vec![false; body.values.len()];
     let mut work = vec![v];
     let mut buf = AccessBuf::default();

@@ -1,9 +1,9 @@
 # native generator verdicts for the tests whose --interp run passes
-# interp-pass tests: 2288
-# reached the generator: 1728
-# accepted (OK): 1697
+# interp-pass tests: 2335
+# reached the generator: 1772
+# accepted (OK): 1741
 # unsupported: 31
-# n/a (no generator call: front-end-only, own C++ harness): 560
+# n/a (no generator call: front-end-only, own C++ harness): 563
 count	reason	tests
 11	drive strengths	t_pull_bitsel t_pull_bitsel_whole t_strength_assignments_constants t_strength_equal_strength t_strength_strongest_constant t_strength_strongest_non_tristate t_tri_inout2 t_tri_pullup t_tri_pullup_bus t_tri_pullup_pins_inout t_tri_pullvec
 6	combinational process reading a package or class member	t_class_param_typedef3 t_class_param_typedef4 t_class_param_typedef5 t_multidriven_funcret0 t_struct_param_overflow t_unpacked_str_init

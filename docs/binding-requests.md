@@ -132,3 +132,11 @@ function takes a fixed argument list. carc-front works around it by rebuilding f
 registration hook and a variadic/any-type argument form, so `$c("x", y, "z")` and `$c` with a context-determined
 width bind. Also wanted: a way to downgrade `TaskFromFinal` (Verilator allows a task call in a `final` block,
 t_timescale_parse); today slang turns the call into an Invalid statement even when the diagnostic is dropped.
+
+## BR-sva-1: default disable iff (lane v4-sva3)
+`default disable iff (rst);` in a module, interface or checker applies to every concurrent assertion in that scope
+that has no `disable iff` of its own (IEEE 1800-2023 16.15). slang resolves it with `Compilation::getDefaultDisable(
+const Scope&)`, which the Rust bindings do not expose, and the `DefaultDisableDeclaration` member carries no safe
+accessor for its expression. Carcilator therefore ignores the default, so assertions in such scopes fire during
+reset (see docs/sva-triage.md). Wanted: `Compilation::default_disable(scope) -> Option<Expression>` (or the
+expression on the declaration symbol).

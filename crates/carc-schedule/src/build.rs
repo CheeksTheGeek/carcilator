@@ -444,6 +444,21 @@ impl<'a> Sched<'a> {
                                 .iter()
                                 .take(3)
                                 .map(|a| self.cell_name(a.slot))
+                                .chain(
+                                    exposed
+                                        .iter()
+                                        .filter(|a| u.writes.overlaps_access(a))
+                                        .take(6)
+                                        .map(|a| {
+                                            format!(
+                                                "EXPOSED {}[{}..{}{}]",
+                                                self.cell_name(a.slot),
+                                                a.lo,
+                                                a.hi,
+                                                if a.exact { "" } else { "~" }
+                                            )
+                                        }),
+                                )
                                 .collect();
                             eprintln!(
                                 "SCHED-FALSELOOP size {} no: unit {} reads what it writes {w:?} (write_deps {})",

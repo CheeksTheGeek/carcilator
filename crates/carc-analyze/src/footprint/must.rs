@@ -41,6 +41,9 @@ struct Must<'s, 'a> {
     budget: Cell<u64>,
     /// The budget ran out: a forward result may be missing iterations.
     overflow: Cell<bool>,
+    /// The values that use each value as an operand, and the values a terminator uses.
+    uses: Vec<Vec<ValueId>>,
+    term_used: Vec<bool>,
 }
 
 /// What the forward pass found out about reads and writes.
@@ -357,11 +360,21 @@ fn setup<'s, 'a>(sc: &'s Scan<'a>) -> Must<'s, 'a> {
         }
     }
     let canon = (0..n).map(|i| sc.detect(BlockId::new(i), &preds)).collect();
+    let mut uses: Vec<Vec<ValueId>> = vec![Vec::new(); body.values.len()];
+    for (id, vd) in body.values.iter_enumerated() {
+        vd.op.operands(&mut |o| uses[o.index()].push(id));
+    }
+    let mut term_used = vec![false; body.values.len()];
+    for b in body.blocks.iter() {
+        b.term.operands(&mut |o| term_used[o.index()] = true);
+    }
     Must {
         sc,
         canon,
         budget: Cell::new(BUDGET),
         overflow: Cell::new(false),
+        uses,
+        term_used,
     }
 }
 
@@ -387,7 +400,11 @@ pub(super) fn temps(sc: &Scan<'_>) -> AccessSet {
     // that is just written is a signal whoever else looks at it
     let w = col.wrote.finish();
     let u = col.used.finish();
-    w.subtract(&w.subtract(&u)).subtract(&col.bad.finish())
+    let bad = col.bad.finish();
+    if std::env::var_os("CARC_TEMPS_DEBUG").is_some() {
+        eprintln!("TEMPS wrote {:?}\n used {:?}\n bad {:?}", w, u, bad);
+    }
+    w.subtract(&w.subtract(&u)).subtract(&bad)
 }
 
 impl Must<'_, '_> {
@@ -398,7 +415,7 @@ impl Must<'_, '_> {
         for v in &body.blocks[b].ops {
             match &body.values[*v].op {
                 Op::Read(p) => {
-                    let acc = self.sc.place_set(p);
+                    let acc = self.needed(*v, self.sc.place_set(p));
                     let open = acc.subtract(&cur);
                     for a in open.iter() {
                         col.bad.push(*a);
@@ -433,6 +450,38 @@ impl Must<'_, '_> {
             }
         }
         cur
+    }
+
+    /// The part of the bits read by `v` that its users look at: `read x; extract x, c, w` with a
+    /// constant (or counter-determined) `c` needs only those bits, which is how a bit select of
+    /// a whole vector is lowered.
+    fn needed(&self, v: ValueId, acc: AccessSet) -> AccessSet {
+        let (body, uses) = (self.sc.body, &self.uses[v.index()]);
+        if self.term_used[v.index()] || uses.is_empty() {
+            return acc;
+        }
+        let mut buf = AccessBuf::default();
+        for u in uses {
+            let Op::Extract { value, lsb, width } = &body.values[*u].op else {
+                return acc;
+            };
+            let Some(c) = self.sc.cval(*lsb, 0).filter(|c| *value == v && *c >= 0) else {
+                return acc;
+            };
+            let (lo, hi) = (c as u64, c as u64 + u64::from(*width));
+            for a in acc.iter() {
+                buf.push(if a.exact {
+                    Access {
+                        lo: a.lo + lo.min(a.hi - a.lo),
+                        hi: a.lo + hi.min(a.hi - a.lo),
+                        ..*a
+                    }
+                } else {
+                    *a
+                });
+            }
+        }
+        buf.finish()
     }
 
     /// A counted loop run through: iteration by iteration with the counter fixed, then the

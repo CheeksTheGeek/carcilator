@@ -3635,7 +3635,7 @@ t_strength_2_uneq_assign	diag_text	fail	false-accept
 t_strength_assignments_constants	semantic_sim	pass	FE
 t_strength_buf_not	semantic_sim	skip	norun
 t_strength_equal_strength	semantic_sim	pass	FE
-t_strength_highz	diag_text	fail	false-accept
+t_strength_highz	diag_text	pass	FE
 t_strength_strong1_strong1_bad	diag_text	pass	FE
 t_strength_strongest_constant	semantic_sim	pass	FE
 t_strength_strongest_non_tristate	semantic_sim	pass	FE

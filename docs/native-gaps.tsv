@@ -1,7 +1,7 @@
 # native generator verdicts for the tests whose --interp run passes
-# interp-pass tests: 2335
-# reached the generator: 1775
-# accepted (OK): 1764
+# interp-pass tests: 2341
+# reached the generator: 1781
+# accepted (OK): 1770
 # unsupported: 11
 # n/a (no generator call: front-end-only, own C++ harness): 560
 count	reason	tests

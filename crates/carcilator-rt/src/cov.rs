@@ -46,7 +46,9 @@ pub mod op {
     pub const CROSS: u16 = 10;
     /// args `[h]`: all declarations are made; expand bins, registers the database items.
     pub const FINISH: u16 = 11;
-    /// args `[h, value0, enable0, value1, enable1, ...]` -> illegal bins hit.
+    /// args `[h, value0, enable0, value1, enable1, ..., guard0, guard1, ...]` -> illegal bins
+    /// hit. The guards are those of the bins declared with `BIN_IFF` and of the crosses marked
+    /// by `XIFF`, in declaration order.
     pub const SAMPLE: u16 = 12;
     /// args `[h]` -> the message of the first pending illegal hit (empty when none).
     pub const ILLMSG: u16 = 13;
@@ -90,6 +92,8 @@ pub mod op {
     /// text `[type name]`, args `[owner, prev]` -> the first instance handle after `prev` that
     /// the owner constructed from that type (0: none). Clocked covergroups sample through it.
     pub const NEXT: u16 = 33;
+    /// args `[h, cross]`: the cross has an `iff` guard (a slot of `SAMPLE`).
+    pub const XIFF: u16 = 34;
 }
 
 /// `OPT` scope of the covergroup itself.
@@ -112,6 +116,9 @@ pub const OPT_COMMENT: u128 = 9;
 pub const BIN_WILDCARD: u128 = 1;
 pub const BIN_DEFAULT: u128 = 2;
 pub const BIN_TRANS: u128 = 4;
+/// The bin has an `iff` guard: the sample carries its value after the coverpoint pairs, in
+/// declaration order (`op::SAMPLE`).
+pub const BIN_IFF: u128 = 8;
 
 /// A value of up to 128 bits from the limbs of a value plane (unknown bits read as 0).
 pub fn limbs_u128(val: &[u64], unk: &[u64]) -> u128 {
@@ -161,6 +168,8 @@ struct Bin {
     col: u32,
     /// Normal bin that keeps a value no ignore/illegal bin excludes.
     live: bool,
+    /// Index of the `iff` guard among the sample's guards.
+    guard: Option<usize>,
 }
 
 /// A declaration, expanded to bins by `FINISH`.
@@ -180,6 +189,7 @@ struct Decl {
     col: u32,
     /// An automatic or enum bin (declared by AUTO/ENUMBIN, not by the user).
     auto: Option<AutoKind>,
+    guard: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -267,6 +277,8 @@ struct Cross {
     /// Linear tuple index to the explicit bins selecting it.
     owners: std::collections::HashMap<usize, Vec<usize>>,
     sizes: Vec<usize>,
+    /// Index of the cross's `iff` guard among the sample's guards.
+    guard: Option<usize>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -283,6 +295,15 @@ struct Inst {
     strs: BTreeMap<u128, String>,
     /// The module instance that constructed it (0: none; see [`op::OWNER`]).
     owner: u128,
+    /// Guards declared so far (bins with `BIN_IFF`, crosses with `XIFF`).
+    guards: usize,
+}
+
+impl Inst {
+    fn next_guard(&mut self) -> usize {
+        self.guards += 1;
+        self.guards - 1
+    }
 }
 
 /// The coverage state of one run.
@@ -466,6 +487,7 @@ impl Cp {
             line: d.line,
             col: d.col,
             live: true,
+            guard: d.guard,
         };
         let clip = |r: &[(i128, i128)]| -> Vec<(i128, i128)> {
             r.iter()
@@ -713,6 +735,8 @@ impl Inst {
             return 0;
         }
         let mut illegal = 0;
+        let gbase = 2 * self.cps.len();
+        let on = |g: Option<usize>| g.is_none_or(|g| args.get(gbase + g).copied().unwrap_or(1) != 0);
         for (ci, cp) in self.cps.iter_mut().enumerate() {
             cp.hits.clear();
             let v = args.get(2 * ci).copied().unwrap_or(0);
@@ -725,7 +749,8 @@ impl Inst {
             let mut excluded = false;
             let mut matched = false;
             let mut msgs = Vec::new();
-            let cand = cp.candidates(kv);
+            let mut cand = cp.candidates(kv);
+            cand.retain(|&bi| on(cp.bins[bi].guard));
             // Ignore and illegal bins first.
             for &bi in &cand {
                 let b = &cp.bins[bi];
@@ -770,6 +795,9 @@ impl Inst {
             }
             for di in 0..cp.deflts.len() {
                 let bi = cp.deflts[di];
+                if !on(cp.bins[bi].guard) {
+                    continue;
+                }
                 if cp.bins[bi].kind == Kind::Normal && matched {
                     continue;
                 }
@@ -807,6 +835,9 @@ impl Inst {
                 continue;
             }
             let x = &mut self.crosses[xi];
+            if !on(x.guard) {
+                continue;
+            }
             let mut hit_exp: Vec<usize> = Vec::new();
             let mut idx = vec![0usize; lists.len()];
             'outer: loop {
@@ -1068,6 +1099,9 @@ impl CovDb {
                 Ret::Int(inst.cps.len() as u64 - 1)
             }
             op::BIN | op::ENUMBIN => {
+                let guard = (opc == op::BIN && arg(3) & BIN_IFF != 0)
+                    .then(|| self.inst(arg(0)).map(Inst::next_guard))
+                    .flatten();
                 if let Some(cp) = self
                     .inst(arg(0))
                     .and_then(|i| i.cps.get_mut(arg(1) as usize))
@@ -1087,6 +1121,7 @@ impl CovDb {
                             line: cp.line,
                             col: cp.col,
                             auto: Some(AutoKind::Enum),
+                            guard: None,
                         });
                         return Ret::Void;
                     }
@@ -1110,6 +1145,7 @@ impl CovDb {
                         line: num(text, 4),
                         col: num(text, 5),
                         auto,
+                        guard,
                     });
                 }
                 Ret::Void
@@ -1159,6 +1195,16 @@ impl CovDb {
                     ..Cross::default()
                 });
                 Ret::Int(inst.crosses.len() as u64 - 1)
+            }
+            op::XIFF => {
+                let g = self.inst(arg(0)).map(Inst::next_guard);
+                if let Some(x) = self
+                    .inst(arg(0))
+                    .and_then(|i| i.crosses.get_mut(arg(1) as usize))
+                {
+                    x.guard = g;
+                }
+                Ret::Void
             }
             op::XBIN => {
                 if let Some(x) = self

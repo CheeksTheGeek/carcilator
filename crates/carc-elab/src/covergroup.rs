@@ -55,6 +55,21 @@ impl Pos {
         self.trees.iter().find_map(|(t, _)| sym.syntax(t))
     }
 
+    /// The number Verilator's parser gives the unnamed cross `sym` in `__cross<N>`
+    /// (verilog.y `s_typeImpNum`): the 8 uses by its built-in packages, then one for each
+    /// earlier anonymous `struct`/`union`/`enum` and unnamed `cross` of the sources.
+    fn implicit_num(&self, sym: Symbol<'_>) -> usize {
+        let mut n = 8;
+        for (t, text) in &self.trees {
+            let end = sym.syntax(t).map(|nd| nd.byte_range().start.min(text.len()));
+            n += count_implicit(&text[..end.unwrap_or(text.len())]);
+            if end.is_some() {
+                break;
+            }
+        }
+        n
+    }
+
     /// `(line, column)`, 1-based, of the first token of `sym`'s declaration.
     fn of(&self, sym: Symbol<'_>) -> (u32, u32) {
         for (t, text) in &self.trees {
@@ -199,6 +214,57 @@ fn gen_block_comp(b: Symbol<'_>) -> Option<String> {
         _ if comp.starts_with('\\') => comp,
         _ => vpi_name(&comp),
     })
+}
+
+/// Anonymous `struct`/`union`/`enum` types and unnamed crosses in `text` (comments and strings
+/// skipped).
+fn count_implicit(text: &str) -> usize {
+    let b = text.as_bytes();
+    let (mut i, mut n) = (0, 0);
+    let mut prev_colon = false;
+    while i < b.len() {
+        match b[i] {
+            b'/' if b.get(i + 1) == Some(&b'/') => {
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'/' if b.get(i + 1) == Some(&b'*') => {
+                i += 2;
+                while i + 1 < b.len() && !(b[i] == b'*' && b[i + 1] == b'/') {
+                    i += 1;
+                }
+                i += 2;
+            }
+            b'"' => {
+                i += 1;
+                while i < b.len() && b[i] != b'"' {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+                i += 1;
+                prev_colon = false;
+            }
+            c if c.is_ascii_alphabetic() || c == b'_' => {
+                let st = i;
+                while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_' || b[i] == b'$')
+                {
+                    i += 1;
+                }
+                match &text[st..i] {
+                    "struct" | "union" | "enum" => n += 1,
+                    "cross" if !prev_colon => n += 1,
+                    _ => {}
+                }
+                prev_colon = false;
+            }
+            c if c.is_ascii_whitespace() => i += 1,
+            c => {
+                prev_colon = c == b':';
+                i += 1;
+            }
+        }
+    }
+    n
 }
 
 /// A name as a hierarchical name holds it, escaped unless a simple identifier (`\a.b `).
@@ -787,6 +853,9 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         if b.coverage_bin_is_default() {
             flags |= cov::BIN_DEFAULT;
         }
+        if b.coverage_bin_iff_expr().is_some() {
+            flags |= cov::BIN_IFF;
+        }
         let ntrans = b.coverage_bin_trans_sets().count();
         if ntrans > 0 {
             flags |= cov::BIN_TRANS;
@@ -903,14 +972,23 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             args.push(self.cov_konst(*t));
         }
         let (line, col) = pos.of(x);
+        let xname = if x.name().is_empty() {
+            format!("__cross{}", pos.implicit_num(x))
+        } else {
+            x.name().to_string()
+        };
         self.cov_call_op(
             op::CROSS,
-            &format!("{}{SEP}{file}{SEP}{line}{SEP}{col}", x.name()),
+            &format!("{xname}{SEP}{file}{SEP}{line}{SEP}{col}"),
             &args,
             void,
         );
         for o in x.cover_cross_options() {
             self.cov_option(hv, cov::SCOPE_CROSS + idx, o);
+        }
+        if x.cover_cross_iff_expr().is_some() {
+            let hx = self.cov_konst(idx);
+            self.cov_call_op(op::XIFF, "", &[args[0], hx], void);
         }
         // The cross's own `bins` / `ignore_bins` / `illegal_bins` selections.
         let dims: Vec<(String, u32, bool)> = all
@@ -1278,34 +1356,118 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         }
     }
 
-    /// Evaluate every coverpoint (and its `iff`) and call `SAMPLE` on the handle `hv`.
+    /// Evaluate every coverpoint and call `SAMPLE` on the handle `hv`. A coverpoint whose `iff`
+    /// guard is false is not evaluated (IEEE 1800-2023 19.5); the guards of bins and crosses
+    /// follow the coverpoint pairs, in declaration order.
     fn cov_sample_emit(&mut self, cg: Symbol<'d>, hv: ValueId) {
         let Some(body) = body_of(cg) else { return };
-        let mut args = vec![hv];
-        for m in body
-            .members()
-            .filter(|m| m.kind() == YK::Coverpoint && cov_cp_ok(*m))
-        {
-            let Some(ce) = m.coverpoint_coverage_expr() else {
-                args.push(self.cov_konst(0));
-                args.push(self.cov_konst(0));
-                continue;
-            };
-            let v = self.cov_arg_expr(ce);
-            let en = match m.coverpoint_iff_expr() {
-                Some(i) => {
-                    let c = self.expr(i);
-                    let b1 = self.b.types().bits(1, false, false);
-                    let c = self.fit(c, b1);
-                    self.cov_u128_of(c)
+        let mut pairs = vec![];
+        let mut guards = vec![];
+        let mut declared = std::collections::HashSet::new();
+        for m in body.members() {
+            match m.kind() {
+                YK::Coverpoint if cov_cp_ok(m) => {
+                    declared.insert(m.id());
+                    let pair = self.cov_sample_point(m);
+                    pairs.push(pair);
+                    for b in m.members().filter(|b| b.kind() == YK::CoverageBin) {
+                        if let Some(g) = b.coverage_bin_iff_expr() {
+                            guards.push(self.cov_guard(cg, b, g));
+                        }
+                    }
                 }
-                None => self.cov_konst(1),
-            };
+                YK::CoverCross => {
+                    let all: Vec<_> = m.cover_cross_targets().collect();
+                    if !all.is_empty() && all.iter().all(|t| declared.contains(&t.id())) {
+                        if let Some(g) = m.cover_cross_iff_expr() {
+                            guards.push(self.cov_guard(cg, m, g));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut args = vec![hv];
+        for (v, en) in pairs {
             args.push(v);
             args.push(en);
         }
+        args.extend(guards);
         let i32t = self.b.types().bits(32, false, false);
         let _illegal = self.cov_call_op(op::SAMPLE, "", &args, i32t);
+    }
+
+    /// The `iff` guard of the bin or cross `owner` as 0/1. slang cannot bind `this.member`
+    /// inside a covergroup (an invalid expression); that spelling is read from the source and
+    /// resolved against the enclosing class.
+    fn cov_guard(&mut self, cg: Symbol<'d>, owner: Symbol<'d>, g: Expression<'d>) -> ValueId {
+        if g.expr_type().is_some_and(|t| !t.is_error()) {
+            let v = self.expr(g);
+            let c = self.cond_bit(v);
+            return self.cov_u128_of(c);
+        }
+        let pos = Pos::new(self.cx.design);
+        let name = pos.node(owner).and_then(|n| {
+            let text = pos.trees.iter().find_map(|(_, t)| t.get(n.byte_range()))?;
+            let i = text.find("iff")?;
+            let rest = text[i + 3..].trim_start().strip_prefix('(')?.trim_start();
+            let rest = rest.strip_prefix("this")?.trim_start().strip_prefix('.')?.trim_start();
+            let end = rest
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .unwrap_or(rest.len());
+            let (id, tail) = rest.split_at(end);
+            tail.trim_start().starts_with(')').then(|| id.to_string())
+        });
+        let prop = name.and_then(|nm| {
+            cg.parent()?
+                .members()
+                .find(|m| m.kind() == YK::ClassProperty && m.name() == nm)
+        });
+        if let Some(prop) = prop
+            && let Some(this) = self.this_value(g.source_range())
+            && let Some((pl, ty)) = self.property_place(Some(this), prop.id())
+        {
+            let v = self.b.read(pl, ty);
+            let c = self.cond_bit(v);
+            return self.cov_u128_of(c);
+        }
+        self.unsup(g.source_range(), "covergroup iff guard of this form");
+        self.cov_konst(1)
+    }
+
+    /// `(value, enable)` of a coverpoint; the value expression runs only when enabled.
+    fn cov_sample_point(&mut self, m: Symbol<'d>) -> (ValueId, ValueId) {
+        let Some(ce) = m.coverpoint_coverage_expr() else {
+            return (self.cov_konst(0), self.cov_konst(0));
+        };
+        let Some(iff) = m.coverpoint_iff_expr() else {
+            return (self.cov_arg_expr(ce), self.cov_konst(1));
+        };
+        let u128t = self.cov_u128();
+        let lv = self.b.local("__Vcovv", u128t);
+        let le = self.b.local("__Vcove", u128t);
+        let zero = self.cov_konst(0);
+        let one = self.cov_konst(1);
+        self.b
+            .write(carc_ir::Place::Local(lv), zero, carc_ir::WriteKind::Blocking);
+        self.b
+            .write(carc_ir::Place::Local(le), zero, carc_ir::WriteKind::Blocking);
+        let c = self.expr(iff);
+        let c = self.cond_bit(c);
+        let (yes, join) = (self.b.new_block(), self.b.new_block());
+        self.b.branch(c, yes, join);
+        self.b.switch_to(yes);
+        let v = self.cov_arg_expr(ce);
+        self.b
+            .write(carc_ir::Place::Local(lv), v, carc_ir::WriteKind::Blocking);
+        self.b
+            .write(carc_ir::Place::Local(le), one, carc_ir::WriteKind::Blocking);
+        self.b.jump(join);
+        self.b.switch_to(join);
+        (
+            self.b.read(carc_ir::Place::Local(lv), u128t),
+            self.b.read(carc_ir::Place::Local(le), u128t),
+        )
     }
 }
 

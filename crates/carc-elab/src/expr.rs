@@ -176,6 +176,9 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     pub vif_dispatch: Option<(ValueId, usize)>,
     /// Variables read through their sampled shadow (`$sampled`, the value side of `$past`).
     pub sampled: bool,
+    /// Values of the assertion local variables a sequence boolean reads (`sva.rs` binds them for
+    /// the tick distance since their assignment).
+    pub assert_locals: HashMap<SymbolId, ValueId>,
     /// Variables read as their declaration initializer (initial value of a `$past` chain).
     pub default_mode: bool,
     /// The clocking event of the enclosing `always @(...)`, for inferred clocks.
@@ -219,6 +222,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             cont_delay: None,
             vif_dispatch: None,
             sampled: false,
+            assert_locals: HashMap::new(),
             default_mode: false,
             clock: None,
             event_guard: None,
@@ -1570,6 +1574,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                         }
                         None => self.poison(ty),
                     };
+                }
+                if let Some(&v) = self.assert_locals.get(&sym.id()) {
+                    return self.fit(v, ty);
                 }
                 match self.sym_place(sym, sp) {
                     Some((p, pty)) => self.b.read(p, pty),

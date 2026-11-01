@@ -48,6 +48,15 @@ pub(crate) enum Seq<'d> {
     Within(Box<Seq<'d>>, Box<Seq<'d>>),
     Throughout(Expression<'d>, Box<Seq<'d>>),
     FirstMatch(Box<Seq<'d>>),
+    /// `(s, x = e, ...)`: the match items run at each match of `s` (IEEE 1800-2023 16.10).
+    Match(Box<Seq<'d>>, Vec<MatchItem<'d>>),
+}
+
+/// An assertion local variable assigned by a match item: `var = rhs`.
+pub(crate) struct MatchItem<'d> {
+    pub var: sv_lang::Symbol<'d>,
+    pub rhs: Expression<'d>,
+    pub left: Expression<'d>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -109,6 +118,8 @@ pub(crate) enum Prop<'d> {
 pub(crate) struct Root<'d> {
     pub disable: Vec<Expression<'d>>,
     pub prop: Prop<'d>,
+    /// Local variables with a declaration initializer, set at the start of every attempt.
+    pub local_inits: Vec<(sv_lang::Symbol<'d>, Expression<'d>)>,
 }
 
 pub(crate) struct Parser<'x, 'a, 'b, 'd, 't, 's> {
@@ -118,6 +129,7 @@ pub(crate) struct Parser<'x, 'a, 'b, 'd, 't, 's> {
     /// Frames of actual arguments of the enclosing named sequence/property instances.
     frames: Vec<HashMap<String, Expression<'d>>>,
     pub failed: bool,
+    local_inits: Vec<(sv_lang::Symbol<'d>, Expression<'d>)>,
 }
 
 fn tok_text(n: Node<'_>) -> String {
@@ -136,6 +148,7 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
             span,
             frames: Vec::new(),
             failed: false,
+            local_inits: Vec::new(),
         }
     }
 
@@ -351,7 +364,21 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
                 }
             }
             AK::SequenceWithMatch => {
-                let inner = self.seq(*kids.first()?)?;
+                let mut inner = self.seq(*kids.first()?)?;
+                let mut items = Vec::new();
+                for k in kids.iter().skip(1) {
+                    let item = k.as_expression().and_then(|x| self.match_item(x));
+                    match item {
+                        Some(i) => items.push(i),
+                        None => {
+                            self.fail("this sequence match item (only `local = expression`)");
+                            return None;
+                        }
+                    }
+                }
+                if !items.is_empty() {
+                    inner = Seq::Match(Box::new(inner), items);
+                }
                 match syn.map(|s| self.repetition(s)) {
                     Some(Some(Some((kind, min, max)))) => Some(Seq::Rep {
                         s: Box::new(inner),
@@ -434,6 +461,22 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
         }
     }
 
+    /// A match item `local = expression` (IEEE 1800-2023 16.10); `None` for anything else.
+    fn match_item(&mut self, x: Expression<'d>) -> Option<MatchItem<'d>> {
+        if x.kind() != sv_lang_kinds::ExpressionKind::Assignment
+            || x.is_compound_assignment() == Some(true)
+        {
+            return None;
+        }
+        let (left, rhs) = (x.left()?, x.right()?);
+        let var = left.referenced_symbol()?;
+        (var.kind() == sv_lang_kinds::SymbolKind::LocalAssertionVar).then_some(MatchItem {
+            var,
+            rhs,
+            left,
+        })
+    }
+
     /// The boolean left operand of `throughout`.
     fn guard(&mut self, n: SemNode<'d>) -> Option<Expression<'d>> {
         let a = n.as_assertion_expr()?;
@@ -448,6 +491,11 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
     }
 
     fn instance_frame(&mut self, e: Expression<'d>) {
+        for v in e.assertion_local_vars() {
+            if let Some(init) = v.initializer() {
+                self.local_inits.push((v, init));
+            }
+        }
         let mut f = HashMap::new();
         for arg in e.assertion_arguments() {
             if let Some(x) = arg.actual.as_expression() {
@@ -460,10 +508,6 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
     fn instance_seq(&mut self, e: Expression<'d>) -> Option<Seq<'d>> {
         if e.is_recursive_property() == Some(true) {
             self.fail("recursive property");
-            return None;
-        }
-        if !e.assertion_local_vars().is_empty() {
-            self.fail("local variable in a sequence or property");
             return None;
         }
         let body = *e.children().first()?;
@@ -513,10 +557,6 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
                 }
                 if e.is_recursive_property() == Some(true) {
                     self.fail("recursive property");
-                    return None;
-                }
-                if !e.assertion_local_vars().is_empty() {
-                    self.fail("local variable in a sequence or property");
                     return None;
                 }
                 let body = *e.children().first()?;
@@ -715,7 +755,12 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
             }
         }
         let prop = self.prop(node)?;
-        Some(Root { disable, prop })
+        let local_inits = std::mem::take(&mut self.local_inits);
+        Some(Root {
+            disable,
+            prop,
+            local_inits,
+        })
     }
 }
 

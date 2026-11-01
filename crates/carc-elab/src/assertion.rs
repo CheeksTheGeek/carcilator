@@ -186,6 +186,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             let mut eng = Eng::new(self, sp, n);
             // Every match of every attempt ends the sequence (IEEE 1800-2023 16.14.3).
             eng.all_matches = true;
+            eng.bind_inits(&root.local_inits);
             let o = eng.prop_out(&root.prop, one);
             if o.is_some() && !eng.failed {
                 eng.flush();
@@ -324,6 +325,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let (outcome, state) = {
             let mut eng = Eng::new(self, sp, n);
             eng.all_matches = kind == Some(sv_lang::AssertionKind::CoverSequence);
+            eng.bind_inits(&root.local_inits);
             let o = eng.prop_out(&root.prop, start_on);
             // Strong obligations still open are reported by a `final` process.
             let terms: Vec<ValueId> = eng

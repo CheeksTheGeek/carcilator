@@ -99,3 +99,8 @@ fn long_delays_and_runs_match_the_attempt_model() {
 fn sequence_events_resume_waiters_once_per_matching_tick() {
     check("seq_event_model.sv");
 }
+
+#[test]
+fn sequence_local_variables_read_the_value_assigned_k_ticks_ago() {
+    check("local_var_model.sv");
+}

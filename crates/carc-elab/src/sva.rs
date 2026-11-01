@@ -31,7 +31,9 @@
 //! prefix); behind a variable-length prefix the attempts of one age are merged.
 
 use crate::expr::Lower;
-use crate::sva_ast::{Bound, RepKind, Seq};
+use crate::sva_ast::{Bound, MatchItem, RepKind, Seq};
+use std::collections::HashMap;
+use sv_lang::{Expression, SymbolId};
 use carc_ir::{BinOp, Place, TypeId, UnOp, ValueId, VarId, WriteKind};
 use sv_lang::SourceSpan;
 
@@ -62,7 +64,7 @@ pub(crate) fn latency(s: &Seq<'_>) -> Bound {
         },
         Seq::And(a, b) | Seq::Or(a, b) | Seq::Intersect(a, b) => Some(latency(a)?.max(latency(b)?)),
         Seq::Within(_, r) => latency(r),
-        Seq::Throughout(_, s) | Seq::FirstMatch(s) => latency(s),
+        Seq::Throughout(_, s) | Seq::FirstMatch(s) | Seq::Match(s, _) => latency(s),
     }
 }
 
@@ -80,7 +82,7 @@ fn can_empty(s: &Seq<'_>) -> bool {
         Seq::And(a, b) | Seq::Intersect(a, b) => can_empty(a) && can_empty(b),
         Seq::Or(a, b) => can_empty(a) || can_empty(b),
         Seq::Within(l, r) => can_empty(l) && can_empty(r),
-        Seq::Throughout(_, s) | Seq::FirstMatch(s) => can_empty(s),
+        Seq::Throughout(_, s) | Seq::FirstMatch(s) | Seq::Match(s, _) => can_empty(s),
     }
 }
 
@@ -196,6 +198,29 @@ pub(crate) struct Eng<'x, 'a, 'b, 'd, 't> {
     pub range_entries: Vec<ValueId>,
     /// Ages of the attempts whose threads a `throughout` guard killed at this tick.
     pub guard_kills: Vec<ValueId>,
+    /// Assertion local variables bound so far (IEEE 1800-2023 16.10).
+    locals: HashMap<SymbolId, LocalBinding>,
+    /// Age, counted from the start of the attempt, at which the sequence being built starts (the
+    /// consequent of an implication starts after its antecedent).
+    pub age_base: Option<u32>,
+    /// The age of every thread at the end of the top fragment of the last matcher, if fixed.
+    pub top_exit_age: Option<u32>,
+}
+
+/// An assertion local variable. A match item or initializer assigns it at one fixed age of the
+/// attempt; a read `K` ticks later sees the right-hand side as it was sampled `K` ticks ago, like
+/// Verilator's `$past(rhs, K)` substitution (V3AssertNfa.cpp `substituteMatchItemRef`). The
+/// per-tick chain of past values is kept in the assertion's state, so the right-hand side is
+/// evaluated once per tick however often the variable is read.
+struct LocalBinding {
+    /// The right-hand side sampled at this tick, in the variable's type.
+    now: ValueId,
+    ty: TypeId,
+    /// Age of the attempt when it is assigned; `None` when threads reach it at different ages.
+    age: Option<u32>,
+    /// `chain[k - 1]`: the value `k` ticks ago.
+    chain: Vec<ValueId>,
+    vars: Vec<VarId>,
 }
 
 impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
@@ -218,6 +243,9 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
             eos_ages: None,
             range_entries: Vec::new(),
             guard_kills: Vec::new(),
+            locals: HashMap::new(),
+            age_base: Some(0),
+            top_exit_age: None,
         }
     }
 
@@ -343,6 +371,154 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
         (v, r)
     }
 
+    /// A new state variable of type `ty` (a `bits` type), zero at start.
+    fn state_var_ty(&mut self, tag: &str, ty: TypeId) -> Option<(VarId, ValueId)> {
+        let w = self.lw.b.types().bits_info(ty)?.width;
+        self.ctr += 1;
+        let v = self
+            .lw
+            .cx
+            .samp
+            .alloc(format!("__Vassert{}_{tag}{}", self.id, self.ctr), ty, None);
+        self.state.push((v, w));
+        let r = self.lw.b.read(Place::Var(v), ty);
+        Some((v, r))
+    }
+
+    /// The assertion local variables `e` reads.
+    fn local_refs(e: Expression<'d>, out: &mut Vec<sv_lang::Symbol<'d>>) {
+        if e.kind() == sv_lang_kinds::ExpressionKind::NamedValue
+            && let Some(s) = e.referenced_symbol()
+            && s.kind() == sv_lang_kinds::SymbolKind::LocalAssertionVar
+        {
+            out.push(s);
+        }
+        for c in e.children() {
+            if let Some(x) = c.as_expression() {
+                Self::local_refs(x, out);
+            }
+        }
+    }
+
+    /// The age every thread has when the boolean being built is evaluated, counted from the
+    /// start of the attempt, if it is the same for all of them.
+    fn abs_age(&self, ea: Option<u32>) -> Option<u32> {
+        let a = if self.merged {
+            None
+        } else if self.cur_w == 1 {
+            Some(0)
+        } else {
+            ea
+        };
+        Some(a? + self.age_base?)
+    }
+
+    /// The value of local variable `id` as read at attempt age `at`.
+    fn local_value(&mut self, id: SymbolId, at: Option<u32>, sp: SourceSpan) -> Option<ValueId> {
+        let Some(b) = self.locals.get(&id) else {
+            // Declared without an initializer and not assigned yet: its default value.
+            self.lw
+                .unsup(sp, "read of an unassigned sequence local variable");
+            return None;
+        };
+        let (Some(at), Some(set)) = (at, b.age) else {
+            self.lw.unsup(
+                sp,
+                "sequence local variable used across a variable-length delay or repetition",
+            );
+            return None;
+        };
+        let Some(k) = at.checked_sub(set) else {
+            self.lw
+                .unsup(sp, "sequence local variable read before it is assigned");
+            return None;
+        };
+        let (now, ty) = (b.now, b.ty);
+        if k == 0 {
+            return Some(now);
+        }
+        while self.locals.get(&id)?.chain.len() < k as usize {
+            let (var, rd) = self.state_var_ty("lv", ty)?;
+            let b = self.locals.get_mut(&id)?;
+            let prev = b.chain.last().copied().unwrap_or(b.now);
+            b.chain.push(rd);
+            b.vars.push(var);
+            self.writes.push((var, prev));
+        }
+        Some(self.locals.get(&id)?.chain[k as usize - 1])
+    }
+
+    /// Lower `e` (a sampled value) with the local variables it reads bound for attempt age `at`.
+    pub(crate) fn sampled_with_locals(
+        &mut self,
+        e: Expression<'d>,
+        at: Option<u32>,
+        bit: bool,
+    ) -> ValueId {
+        let mut refs = Vec::new();
+        Self::local_refs(e, &mut refs);
+        let mut bound = Vec::new();
+        for r in refs {
+            let sp = e.source_range();
+            match self.local_value(r.id(), at, sp) {
+                Some(v) => {
+                    self.lw.assert_locals.insert(r.id(), v);
+                    bound.push(r.id());
+                }
+                None => self.failed = true,
+            }
+        }
+        let v = if bit {
+            self.lw.sampled_bit(e)
+        } else {
+            self.lw.sampled_expr(e)
+        };
+        for id in bound {
+            self.lw.assert_locals.remove(&id);
+        }
+        v
+    }
+
+    /// Bind local variable `var` to `rhs`, assigned when the attempt is `at` ticks old.
+    pub(crate) fn bind_local(
+        &mut self,
+        var: sv_lang::Symbol<'d>,
+        left: Option<Expression<'d>>,
+        rhs: Expression<'d>,
+        at: Option<u32>,
+    ) {
+        let ty = left
+            .and_then(|l| self.lw.expr_ty(l))
+            .or_else(|| self.lw.expr_ty(rhs));
+        let Some(ty) = ty else {
+            self.fail("sequence local variable of this type");
+            return;
+        };
+        if self.lw.b.types().bits_info(ty).is_none() {
+            self.fail("sequence local variable of this type");
+            return;
+        }
+        let v = self.sampled_with_locals(rhs, at, false);
+        let v = self.lw.fit(v, ty);
+        self.locals.insert(
+            var.id(),
+            LocalBinding {
+                now: v,
+                ty,
+                age: at,
+                chain: Vec::new(),
+                vars: Vec::new(),
+            },
+        );
+    }
+
+    /// Initializers of the local variables of the assertion: set when the attempt starts.
+    pub(crate) fn bind_inits(&mut self, inits: &[(sv_lang::Symbol<'d>, Expression<'d>)]) {
+        for (sym, init) in inits {
+            self.bind_local(*sym, None, *init, Some(0));
+        }
+    }
+
     pub(crate) fn flush(&mut self) {
         for (v, val) in std::mem::take(&mut self.writes) {
             self.lw.b.write(Place::Var(v), val, WriteKind::Blocking);
@@ -450,7 +626,8 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
         self.exit_age = None;
         match s {
             Seq::Bool(e) => {
-                let c = self.lw.sampled_bit(*e);
+                let at = self.abs_age(ea);
+                let c = self.sampled_with_locals(*e, at, true);
                 let (en, ex) = (g.node(), g.node());
                 g.link(en, ex, Some(c));
                 self.exit_age = ea;
@@ -514,6 +691,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                                 entry: lf.entry,
                                 exit: rf.exit,
                             });
+                            main_age = ra;
                         }
                         self.exit_age = ra;
                         // IEEE 1800-2023 16.9.2: `empty ##n s` is `##(n-1) s`, `s ##n empty` is
@@ -757,6 +935,18 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 }
                 self.alt(g, parts)
             }
+            Seq::Match(inner, items) => {
+                self.entry_age = ea;
+                let f = self.build(g, inner)?;
+                let at = {
+                    let ex = self.exit_age;
+                    self.abs_age(ex)
+                };
+                for MatchItem { var, rhs, left } in items {
+                    self.bind_local(*var, Some(*left), *rhs, at);
+                }
+                Some(f)
+            }
             Seq::And(..)
             | Seq::Intersect(..)
             | Seq::Throughout(..)
@@ -801,6 +991,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
         let mut g = Graph::default();
         self.entry_age = self.entry_age_next.take();
         let f = self.build(&mut g, s);
+        self.top_exit_age = self.exit_age;
         let Some(f) = f else {
             // No non-empty match: nothing ever matches.
             let z = self.zero(w);

@@ -41,7 +41,7 @@ fn has_range(s: &Seq<'_>) -> bool {
         Seq::And(a, b) | Seq::Or(a, b) | Seq::Intersect(a, b) | Seq::Within(a, b) => {
             has_range(a) || has_range(b)
         }
-        Seq::Throughout(_, s) | Seq::FirstMatch(s) => has_range(s),
+        Seq::Throughout(_, s) | Seq::FirstMatch(s) | Seq::Match(s, _) => has_range(s),
     }
 }
 
@@ -184,6 +184,8 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 };
                 let seed = self.lift(start, wa);
                 let oa = self.matcher_top(ante, wa, seed, false)?;
+                // The consequent starts when the antecedent matches (a fixed age, or unknown).
+                let ante_end = self.top_exit_age;
                 let any_a = self.any(oa.m);
                 let cstart = if *overlap {
                     any_a
@@ -192,7 +194,14 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     self.writes.push((v, any_a));
                     r
                 };
-                let inner = self.prop_out(cons, cstart)?;
+                let saved_base = self.age_base;
+                self.age_base = self
+                    .age_base
+                    .zip(ante_end)
+                    .map(|(b, a)| b + a + u32::from(!*overlap));
+                let inner = self.prop_out(cons, cstart);
+                self.age_base = saved_base;
+                let inner = inner?;
                 let vacuous = (wa == 1).then(|| self.lw.b.un(UnOp::LogNot, any_a));
                 Some(Outcome {
                     matched: inner.matched,

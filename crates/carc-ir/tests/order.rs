@@ -50,3 +50,47 @@ fn inlined_children_reversed_no_inline_scopes_follow_in_cell_order() {
         ]
     );
 }
+
+#[test]
+fn deeper_sub_hierarchies_go_first() {
+    // Reference (`--binary`) for `t: wrap w (mid m (sub s)); sub direct; sub dir2;`:
+    // `t.w.m.s t.dir2 t.direct`; with the cells declared the other way round it is the same.
+    for w_first in [true, false] {
+        let mut d = Design::new();
+        let dt = d.defs.push(Definition::new("t", DefKind::Module));
+        let dw = d.defs.push(Definition::new("wrap", DefKind::Module));
+        let dm = d.defs.push(Definition::new("mid", DefKind::Module));
+        let ds = d.defs.push(Definition::new("sub", DefKind::Module));
+        let t = add(&mut d, dt, "t", None);
+        d.tops.push(t);
+        let mut names = std::collections::HashMap::new();
+        names.insert(t, "t".to_string());
+        let mut wrap = |d: &mut Design, names: &mut std::collections::HashMap<InstId, String>| {
+            let w = add(d, dw, "w", Some(t));
+            let m = add(d, dm, "m", Some(w));
+            let s = add(d, ds, "s", Some(m));
+            for (i, n) in [(w, "w"), (m, "w.m"), (s, "w.m.s")] {
+                names.insert(i, n.to_string());
+            }
+        };
+        let direct = |d: &mut Design, names: &mut std::collections::HashMap<InstId, String>| {
+            for n in ["direct", "dir2"] {
+                let i = add(d, ds, n, Some(t));
+                names.insert(i, n.to_string());
+            }
+        };
+        if w_first {
+            wrap(&mut d, &mut names);
+            direct(&mut d, &mut names);
+        } else {
+            direct(&mut d, &mut names);
+            wrap(&mut d, &mut names);
+        }
+        let got: Vec<&str> = d.vl_order().iter().map(|i| names[i].as_str()).collect();
+        assert_eq!(
+            got,
+            ["t", "w", "w.m", "w.m.s", "dir2", "direct"],
+            "w_first={w_first}"
+        );
+    }
+}

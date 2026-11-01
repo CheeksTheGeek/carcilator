@@ -73,6 +73,7 @@ pub(crate) fn elaborate(
                 _ => String::new(),
             };
             d.no_inline = no_inline;
+            d.compute_vl_rank();
             carc_elab::randinit::apply(
                 &mut d,
                 &carc_elab::randinit::ResetSpec {

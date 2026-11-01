@@ -103,6 +103,51 @@ fn cov_cp_ok(cp: Symbol<'_>) -> bool {
         .is_some_and(|t| !t.is_error())
 }
 
+/// Text of a parameter value in a type name (V3AstNodes.cpp `dtypeNameConst`): `width'h..` for
+/// bit vectors and untyped parameters, decimal for the other predefined integer types.
+fn cov_param_value(pos: &Pos, p: Symbol<'_>) -> String {
+    let Some(cv) = p.constant_value() else {
+        return "?".into();
+    };
+    if let Some(r) = cv.as_f64() {
+        return format!("{r:?}");
+    }
+    if let Some(st) = cv.as_str() {
+        return format!("\"{st}\"");
+    }
+    let Some(sv) = cv.as_integer() else {
+        return "?".into();
+    };
+    let ty = p.declared_type();
+    let untyped = pos.trees.iter().any(|(t, text)| {
+        p.declared_type_syntax(t).is_some_and(|n| {
+            n.kind() == sv_lang_kinds::SyntaxKind::ImplicitType
+                && text
+                    .get(n.byte_range())
+                    .is_some_and(|s| s.trim().is_empty())
+        })
+    });
+    let predefined = ty
+        .as_ref()
+        .is_some_and(|t| t.canonical().as_symbol().kind() == YK::PredefinedIntegerType);
+    let signed = ty.as_ref().map_or(sv.is_signed(), |t| t.is_signed());
+    let c = svint_bits(sv);
+    let width = ty.as_ref().map_or(c.width, |t| t.bit_width() as u32).max(1);
+    let limb = |i: usize| c.value.get(i).copied().unwrap_or(0);
+    let u = u128::from(limb(0)) | (u128::from(limb(1)) << 64);
+    let m = if width >= 128 { u128::MAX } else { (1u128 << width) - 1 };
+    let u = u & m;
+    if !untyped && predefined && width <= 64 {
+        let neg = signed && (u >> (width - 1)) & 1 == 1;
+        return if neg {
+            ((u | !m) as i128).to_string()
+        } else {
+            u.to_string()
+        };
+    }
+    format!("{width}'{}h{u:x}", if signed { "s" } else { "" })
+}
+
 /// The coverage body scope of a covergroup type.
 fn body_of<'d>(cg: Symbol<'d>) -> Option<Symbol<'d>> {
     cg.members().find(|m| m.kind() == YK::CovergroupBody)
@@ -202,12 +247,15 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 YK::InstanceBody => {
                     let full = cg.hierarchical_path();
                     let base = s.hierarchical_path();
-                    let def = s
-                        .parent()
+                    let inst = s.instance_body_parent_instance();
+                    let def = inst
                         .and_then(|i| i.instance_definition())
                         .map(|d| d.name().to_string());
+                    // A specialization is a module of its own: its parameter values are part
+                    // of the name (V3AstNodes.cpp `dtypeNameInnerScope`, `dtypeNameParams`).
+                    let params = inst.map(|i| self.cov_param_suffix(i)).unwrap_or_default();
                     return match (def, full.strip_prefix(&base)) {
-                        (Some(d), Some(rest)) if !d.is_empty() => format!("{d}{rest}"),
+                        (Some(d), Some(rest)) if !d.is_empty() => format!("{d}{params}{rest}"),
                         _ => full,
                     };
                 }
@@ -215,6 +263,30 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             }
         }
         cg.hierarchical_path()
+    }
+
+    /// `#(v1,v2)` of the parameters of a module instance (`dtypeNameParams`), or "".
+    fn cov_param_suffix(&self, inst: Symbol<'d>) -> String {
+        let pos = Pos::new(self.cx.design);
+        let mut out = String::new();
+        for p in inst.parameters() {
+            if p.parameter_is_local_param() {
+                continue;
+            }
+            let v = match p.kind() {
+                YK::TypeParameter => p
+                    .declared_type()
+                    .map(|t| t.to_sv_string())
+                    .unwrap_or_else(|| "?".into()),
+                _ => cov_param_value(&pos, p),
+            };
+            out.push_str(if out.is_empty() { "#(" } else { "," });
+            out.push_str(&v);
+        }
+        if !out.is_empty() {
+            out.push(')');
+        }
+        out
     }
 
     /// `new` of a covergroup: declare the instance in the runtime database; its handle.

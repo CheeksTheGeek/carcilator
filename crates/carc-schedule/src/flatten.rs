@@ -638,6 +638,11 @@ impl<'a> Flattener<'a> {
                         {
                             *fmt = rewrite_m(fmt, &suffix);
                         }
+                        // The per-instance FSM coverage report (`covpts::op::PT_FSM` = 68) names its
+                        // instance by the path below the top, which the runtime appends to the top.
+                        SysFn::Cov { op: 68, text } if !suffix.is_empty() => {
+                            *text = suffix.clone();
+                        }
                         _ => {}
                     }
                     for a in args {

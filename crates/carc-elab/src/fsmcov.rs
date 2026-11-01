@@ -1562,7 +1562,8 @@ pub(crate) fn finish_fsms(
         let module = g.module.clone();
         for path in &insts {
             let var = format!("{path}.{}", f.name);
-            let scope = format!("{prefix}{path}");
+            let scope = path.clone();
+            let hier = format!("{prefix}{path}");
             for p in &pts {
                 let id = g.def | g.next;
                 g.next += 1;
@@ -1591,7 +1592,7 @@ pub(crate) fn finish_fsms(
                     comment,
                     linescov: String::new(),
                     toggle: None,
-                    fsm: Some(([var.clone(), from, to, tag.to_string()], scope.clone())),
+                    fsm: Some(([var.clone(), from, to, tag.to_string()], hier.clone())),
                 });
                 let (kind, fv) = if p.state {
                     ("S", String::new())

@@ -1392,8 +1392,15 @@ impl CovDb {
     pub fn exec_at(&mut self, opc: u16, text: &str, a: &[u128], scope: &str) -> Ret {
         if opc == crate::covpts::op::PT_FSM {
             let arg = |i: usize| a.get(i).copied().unwrap_or(0);
-            self.pts
-                .fsm_hit(arg(0) as u64, scope, arg(1), arg(2), arg(3) != 0);
+            // A flattened design names the instance below the top in `text`.
+            if text.is_empty() {
+                self.pts
+                    .fsm_hit(arg(0) as u64, scope, arg(1), arg(2), arg(3) != 0);
+            } else {
+                let full = format!("{scope}.{text}");
+                self.pts
+                    .fsm_hit(arg(0) as u64, &full, arg(1), arg(2), arg(3) != 0);
+            }
             return Ret::Void;
         }
         self.exec(opc, text, a)

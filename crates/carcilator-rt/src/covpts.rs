@@ -60,7 +60,7 @@ pub struct Registry {
     /// A registration call ran (even one that declared nothing): the run writes the file.
     registered: bool,
     /// FSM tables by FSM key and instance scope.
-    fsm: HashMap<(u64, String), FsmTab>,
+    fsm: HashMap<u64, HashMap<String, FsmTab>>,
 }
 
 /// The state and arc points of one FSM of one instance (value to point id).
@@ -172,9 +172,13 @@ impl Registry {
     pub fn fsm_register(&mut self, text: &str) {
         for rec in text.split(REC).filter(|r| !r.is_empty()) {
             let num = |i: usize| field(rec, i).parse::<u128>().unwrap_or(0);
-            let key = (num(1) as u64, field(rec, 2).to_string());
             let id = num(5) as u64;
-            let tab = self.fsm.entry(key).or_default();
+            let tab = self
+                .fsm
+                .entry(num(1) as u64)
+                .or_default()
+                .entry(field(rec, 2).to_string())
+                .or_default();
             if field(rec, 0) == "S" {
                 tab.states.insert(num(4), id);
             } else {
@@ -188,8 +192,20 @@ impl Registry {
     /// entered state and the arc from the old state, when the tables hold them. A repeated value
     /// counts nothing.
     pub fn fsm_hit(&mut self, fsm: u64, scope: &str, new: u128, old: u128, first: bool) {
-        let Some(tab) = self.fsm.get(&(fsm, scope.to_string())) else {
+        // The tables are keyed by the instance path below the model name; a run that names the
+        // model (`top.t.u1`) is looked up again without its leading names.
+        let Some(by_scope) = self.fsm.get(&fsm) else {
             return;
+        };
+        let mut s = scope;
+        let tab = loop {
+            if let Some(t) = by_scope.get(s) {
+                break t;
+            }
+            match s.split_once('.') {
+                Some((_, rest)) => s = rest,
+                None => return,
+            }
         };
         let mut ids = [0u64; 2];
         let mut n = 0;

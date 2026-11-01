@@ -2420,3 +2420,54 @@ fn wrapper_events(tc: sv_lang::TimingControl<'_>, out: &mut Vec<(String, bool)>)
         _ => {}
     }
 }
+
+/// The `Coverage ignored for type X` warnings recorded by toggle coverage, once per instance.
+pub(crate) fn emit_toggle_warns(
+    cx: &mut crate::expr::Cx<'_, '_>,
+    me: usize,
+    tree: &crate::defs::InstTree,
+) {
+    let (warns, file) = match cx.cov.as_mut() {
+        Some(g) if !g.toggle_warns.is_empty() => {
+            (std::mem::take(&mut g.toggle_warns), g.file_hint.clone())
+        }
+        _ => return,
+    };
+    let mut srcs = SrcCache::default();
+    for (name, line, col, ty) in warns {
+        // The name of the declaration, at or after its first token.
+        let (col, len) = match srcs.line(&file, line).and_then(|t| {
+            let from = t.get(col as usize - 1..)?.to_string();
+            from.find(name.as_str())
+                .map(|o| (col + o as u32, name.len() as u32))
+        }) {
+            Some(x) => x,
+            None => (col, name.len() as u32),
+        };
+        for i in 0..tree.def.len() {
+            if tree.def[i] != me {
+                continue;
+            }
+            let mut names = vec![tree.name[i].as_str()];
+            let mut p = tree.parent[i];
+            while let Some(q) = p {
+                names.push(tree.name[q].as_str());
+                p = tree.parent[q];
+            }
+            names.reverse();
+            cx.msgs.push(crate::Msg {
+                file: file.clone(),
+                line,
+                col,
+                text: format!("Coverage ignored for type {ty}"),
+                diag: Some(Box::new(crate::DiagInfo {
+                    error: false,
+                    code: "COVERIGN",
+                    len,
+                    inst: names.join("."),
+                    other: None,
+                })),
+            });
+        }
+    }
+}

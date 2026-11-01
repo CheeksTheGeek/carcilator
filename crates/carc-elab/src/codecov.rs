@@ -133,6 +133,8 @@ pub(crate) struct CovGen {
     pub(crate) file_hint: String,
     /// Records of the FSM tables (`PT_FSMTAB`).
     pub(crate) fsm_tab: String,
+    /// `Coverage ignored for type X` warnings of toggle coverage: variable, line, column, type.
+    pub(crate) toggle_warns: Vec<(String, u32, u32, &'static str)>,
     /// Source files read for the position of a block's `begin`: masked text and line starts.
     src: HashMap<String, Option<(String, Vec<usize>)>>,
 }
@@ -160,6 +162,7 @@ impl CovGen {
             pos: None,
             file_hint: String::new(),
             fsm_tab: String::new(),
+            toggle_warns: Vec::new(),
             src: HashMap::new(),
         }
     }
@@ -812,6 +815,7 @@ pub(crate) fn finish(
     if cx.cov.as_ref().is_some_and(|g| g.o.fsm) {
         crate::fsmcov::finish_fsms(cx, types, def, me, tree);
     }
+    crate::fsmcov::emit_toggle_warns(cx, me, tree);
     // Even with no point the run writes the (empty) file, as Verilator does with coverage on.
     let Some(g) = cx.cov.as_ref() else {
         return;
@@ -870,6 +874,41 @@ pub(crate) fn finish(
         attrs: carc_ir::VarAttrs::default(),
         loc: carc_ir::SrcLoc::NONE,
     });
+}
+
+/// Names of the types `toggleVarRecurse` skips with `COVERIGN` below `t`, in field order.
+fn unsupported_toggle_types(t: &sv_lang::Type<'_>, out: &mut Vec<&'static str>) {
+    let t = t.canonical();
+    let mut push = |n: &'static str| {
+        if !out.contains(&n) {
+            out.push(n);
+        }
+    };
+    if t.is_queue() {
+        push("QUEUEDTYPE");
+    } else if t.is_associative_array() {
+        push(if t.associative_index_type().is_some() {
+            "ASSOCARRAYDTYPE"
+        } else {
+            "WILDCARDARRAYDTYPE"
+        });
+    } else if t.is_unpacked_struct() {
+        for f in t.fields() {
+            if let Some(ft) = f.declared_type().or_else(|| f.value_type()) {
+                unsupported_toggle_types(&ft, out);
+            }
+        }
+    } else if t.is_unpacked_union() {
+        if let Some(f) = t.fields().next()
+            && let Some(ft) = f.declared_type().or_else(|| f.value_type())
+        {
+            unsupported_toggle_types(&ft, out);
+        }
+    } else if t.is_unpacked_array()
+        && let Some(e) = t.element_type()
+    {
+        unsupported_toggle_types(&e, out);
+    }
 }
 
 /// A toggle leaf: a packed vector of a variable (`V3Coverage::toggleVarRecurse`).
@@ -996,6 +1035,22 @@ fn toggles(
         let c = t.canonical();
         let ok = is_io
             || (!sym.variable_flags().contains(sv_lang::VariableFlags::CONST) && bit_logic(&t));
+        // `toggleVarRecurse`: queues and associative arrays below an unpacked aggregate are not
+        // covered and Verilator says so.
+        if ok && !c.is_floating() && !c.is_string() && !c.is_integral() {
+            let mut tys: Vec<&'static str> = Vec::new();
+            unsupported_toggle_types(&t, &mut tys);
+            if !tys.is_empty() {
+                let (line, col) = {
+                    let g = cx.cov.as_mut().expect("coverage generator");
+                    g.pos_of(cx.design, sym)
+                };
+                let g = cx.cov.as_mut().expect("coverage generator");
+                for ty in tys {
+                    g.toggle_warns.push((name.clone(), line, col, ty));
+                }
+            }
+        }
         if !ok
             || sym.variable_flags().contains(sv_lang::VariableFlags::CONST)
             || c.is_floating()

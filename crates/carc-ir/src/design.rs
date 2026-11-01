@@ -111,8 +111,9 @@ impl Design {
         def.kind == DefKind::Interface || self.no_inline.iter().any(|n| n == def.name.as_str())
     }
 
-    /// The order in which Verilator runs same-region processes of different instances (initial
-    /// blocks at time 0, the blocks a trigger releases together). `V3Inline` flattens every
+    /// The order in which Verilator runs same-region processes of different instances (`initial`
+    /// blocks at time 0 and the processes started with them; the order in which one trigger
+    /// releases `always` blocks is not modelled by this). `V3Inline` flattens every
     /// instance into its parent, appending the child's logic after the parent's own, bottom up
     /// over the module graph sorted by `(rank, fanout)` (`V3Graph::order`); a parent's inlined
     /// children therefore follow its own logic from the largest sub-hierarchy (fanout: the

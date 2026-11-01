@@ -576,7 +576,12 @@ output until it suspends.
   `/*verilator no_inline_module*/` (or is large, public, ...). Only the pragma is honoured, so
   the scope of a variable (`H(scope)`) can differ from Verilator's for a big module that Verilator
   refuses to inline.
-* **`initial` order across instances**: a parent's own `initial` blocks, then its inlined children
-  in reverse cell order (each expanded the same way), then the `no_inline` instances in cell order
-  (`Design::vl_order`, found by running the reference). Triggered `always` blocks follow the same
-  order in Verilator but still use the interpreter's older "last defined first" rule here.
+* **`initial` order across instances** (`Design::vl_order`, found by running the reference and
+  reading `V3Inline.cpp`/`V3GraphAlg.cpp`): V3Inline appends each inlined child's logic after the
+  parent's own, bottom up over the module graph sorted by `(rank, fanout)`; a parent's own
+  `initial` blocks therefore run first, then its inlined children from the largest sub-hierarchy
+  (fanout: module instance counts below it) to the smallest and, among equals, last-declared first,
+  each expanded the same way; `no_inline` scopes (pragma, a module holding a class, interfaces)
+  follow in cell order. Only `initial` blocks follow this order. Triggered `always` blocks of
+  different instances still use the interpreter's older "last defined first" rule, which differs
+  from the reference (`always @(posedge clk)` in two inlined children, `o3` in the lane notes).

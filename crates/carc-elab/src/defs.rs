@@ -756,6 +756,11 @@ impl<'d> P1<'d> {
                     }
                 }
                 YK::Parameter => {
+                    // A parameter of `$` (IEEE 1800-2023 6.20.7) has no storage: it only bounds
+                    // ranges.
+                    if matches!(m.constant_value(), Some(sv_lang::ConstantValue::Unbounded)) {
+                        continue;
+                    }
                     let Some(ty) = self.type_of(*m, "parameter", false) else {
                         continue;
                     };
@@ -1259,6 +1264,8 @@ pub(crate) fn elaborate(design: &sv_lang::Design, opts: ElabOptions) -> (Design,
         model_prefix: opts.model_prefix,
         coverage: opts.coverage,
         coverage_user: opts.coverage_user || opts.coverage,
+        cov_max_bins: opts.coverage_max_bins,
+        cov_merge: opts.coverage_merge_instances,
         nets4: false,
         z: None,
     };

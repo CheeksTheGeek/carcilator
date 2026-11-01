@@ -80,6 +80,10 @@ pub struct ElabOptions {
     /// `--coverage-user` (also implied by `--coverage`): the pass action of `cover` directives
     /// runs. Without it Verilator removes the whole `cover` (V3Assert.cpp:777-779).
     pub coverage_user: bool,
+    /// `--coverage-max-bins`: the most bins a bin array may create (Verilator's default 1024).
+    pub coverage_max_bins: u32,
+    /// `--coverage-merge-instances`: the default of `type_option.merge_instances` is 1.
+    pub coverage_merge_instances: bool,
 }
 
 impl Default for ElabOptions {
@@ -94,6 +98,8 @@ impl Default for ElabOptions {
             model_prefix: "",
             coverage: false,
             coverage_user: false,
+            coverage_max_bins: 1024,
+            coverage_merge_instances: false,
         }
     }
 }

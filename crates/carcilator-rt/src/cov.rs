@@ -46,9 +46,12 @@ pub mod op {
     pub const CROSS: u16 = 10;
     /// args `[h]`: all declarations are made; expand bins, registers the database items.
     pub const FINISH: u16 = 11;
-    /// args `[h, value0, enable0, value1, enable1, ...]` -> illegal bins hit.
+    /// args `[h, value0, enable0, value1, enable1, ..., guard0, guard1, ...]` -> illegal bins
+    /// hit. The guards are those of the bins declared with `BIN_IFF` and of the crosses marked
+    /// by `XIFF`, in declaration order.
     pub const SAMPLE: u16 = 12;
-    /// args `[h]` -> the message of the first pending illegal hit (empty when none).
+    /// text `[scope]`, args `[h]` -> the report of the first pending illegal hit, empty when
+    /// none: `file:line: Assertion failed in <scope>.sample: message`.
     pub const ILLMSG: u16 = 13;
     /// args `[h]` -> real, `get_inst_coverage()`.
     pub const INST_COV: u16 = 14;
@@ -64,7 +67,7 @@ pub mod op {
     pub const ITEM_COV: u16 = 19;
     /// No effect: a void-typed result for a statement-level call.
     pub const NOP: u16 = 20;
-    /// text `[name, kind, file, line, col]`, args `[h, cross]`: start an explicit cross bin; the
+    /// text `[name, kind, file, line, col]`, args `[h, cross, has_guard]`: start an explicit cross bin; the
     /// `XLEAF`/`XRANGE`/`XNOT`/`XAND`/`XOR` that follow build its selection in postfix order.
     pub const XBIN: u16 = 21;
     /// text `[bin name]` (empty: every bin), args `[h, cross, dimension]`: `binsof(cp.bin)`.
@@ -85,6 +88,18 @@ pub mod op {
     pub const TOPT_SET: u16 = 30;
     /// text `[type name]`, args `[key, default]` -> the type option.
     pub const TOPT_GET: u16 = 31;
+    /// args `[owner]` -> `owner` if nonzero, else a fresh owner token (one per module instance).
+    pub const OWNER: u16 = 32;
+    /// text `[type name]`, args `[owner, prev]` -> the first instance handle after `prev` that
+    /// the owner constructed from that type (0: none). Clocked covergroups sample through it.
+    pub const NEXT: u16 = 33;
+    /// args `[h, cross]`: the cross has an `iff` guard (a slot of `SAMPLE`).
+    pub const XIFF: u16 = 34;
+    /// args `[h, cp, value, mask, width, signed]`: the full-width wildcard pattern of the last
+    /// array bin (`WILD` carries it cut to the coverpoint's width).
+    pub const WILDX: u16 = 35;
+    /// args `[h]` -> the source line of the first pending illegal hit (0: none).
+    pub const ILLLINE: u16 = 36;
 }
 
 /// `OPT` scope of the covergroup itself.
@@ -102,11 +117,18 @@ pub const OPT_TYPE_WEIGHT: u128 = 6;
 pub const OPT_MERGE: u128 = 7;
 pub const OPT_NAME: u128 = 8;
 pub const OPT_COMMENT: u128 = 9;
+/// `option.get_inst_coverage`: a merged covergroup's `get_inst_coverage()` is its own.
+pub const OPT_GET_INST: u128 = 10;
 
 /// `BIN` flag bits.
 pub const BIN_WILDCARD: u128 = 1;
 pub const BIN_DEFAULT: u128 = 2;
 pub const BIN_TRANS: u128 = 4;
+/// The bin has an `iff` guard: the sample carries its value after the coverpoint pairs, in
+/// declaration order (`op::SAMPLE`).
+pub const BIN_IFF: u128 = 8;
+/// The bin declares no value set (`bins b[4];`): it takes the values of the coverpoint.
+pub const BIN_NOSET: u128 = 16;
 
 /// A value of up to 128 bits from the limbs of a value plane (unknown bits read as 0).
 pub fn limbs_u128(val: &[u64], unk: &[u64]) -> u128 {
@@ -144,6 +166,8 @@ struct Bin {
     deflt: bool,
     ranges: Vec<(i128, i128)>,
     pats: Vec<(u128, u128)>,
+    /// The patterns at their own width (value, mask, width, signed); they decide matching.
+    wpats: Vec<(u128, u128, u32, bool)>,
     /// Transition sequences (alternatives), each a list of items.
     seqs: Vec<Vec<TItem>>,
     /// Partial matches of each flattened sequence: the number of items matched so far.
@@ -156,6 +180,8 @@ struct Bin {
     col: u32,
     /// Normal bin that keeps a value no ignore/illegal bin excludes.
     live: bool,
+    /// Index of the `iff` guard among the sample's guards.
+    guard: Option<usize>,
 }
 
 /// A declaration, expanded to bins by `FINISH`.
@@ -175,6 +201,9 @@ struct Decl {
     col: u32,
     /// An automatic or enum bin (declared by AUTO/ENUMBIN, not by the user).
     auto: Option<AutoKind>,
+    guard: Option<usize>,
+    /// Full-width patterns of a wildcard array: value, mask, width, signed.
+    wpats: Vec<(u128, u128, u32, bool)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -207,6 +236,33 @@ struct Cp {
     slow: Vec<usize>,
     /// Default bins.
     deflts: Vec<usize>,
+    /// `--coverage-max-bins`: the most bins a bin array may create.
+    max_bins: u64,
+    /// A real coverpoint: samples and bounds are `f64` bits, compared as numbers (`realkey`).
+    real: bool,
+}
+
+/// Do the patterns exclude every value: all `2^k` values of the `k` bits some mask constrains?
+fn pats_cover_all(pats: &[(u128, u128)]) -> bool {
+    let mut masks: Vec<u128> = pats.iter().map(|p| p.1).collect();
+    masks.sort_unstable();
+    masks.dedup();
+    masks.into_iter().any(|m| {
+        let pc = m.count_ones();
+        if pc > 16 {
+            return false;
+        }
+        let mut seen: Vec<u128> = pats.iter().filter(|p| p.1 == m).map(|p| p.0 & m).collect();
+        seen.sort_unstable();
+        seen.dedup();
+        seen.len() == 1usize << pc
+    })
+}
+
+/// The order-preserving key of the bits of an `f64` (`-0.0` is `0.0`).
+fn realkey(bits: u64) -> i128 {
+    let b = if bits == 1 << 63 { 0 } else { bits };
+    i128::from(if b >> 63 == 1 { !b } else { b | 1 << 63 })
 }
 
 #[derive(Clone, Debug)]
@@ -244,6 +300,8 @@ struct XExp {
     stack: Vec<Sel>,
     /// Linear tuple indices the selection holds.
     tuples: Vec<usize>,
+    /// Index of the bin's `iff` guard among the sample's guards.
+    guard: Option<usize>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -262,6 +320,8 @@ struct Cross {
     /// Linear tuple index to the explicit bins selecting it.
     owners: std::collections::HashMap<usize, Vec<usize>>,
     sizes: Vec<usize>,
+    /// Index of the cross's `iff` guard among the sample's guards.
+    guard: Option<usize>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -276,6 +336,37 @@ struct Inst {
     pending: Vec<String>,
     finished: bool,
     strs: BTreeMap<u128, String>,
+    /// The module instance that constructed it (0: none; see [`op::OWNER`]).
+    owner: u128,
+    /// `type_option.merge_instances`: the instances of the type count as one.
+    merge: bool,
+    /// Guards declared so far (bins with `BIN_IFF`, crosses with `XIFF`).
+    guards: usize,
+    max_bins: u64,
+}
+
+impl Inst {
+    /// Add the hits of another instance of the same type.
+    fn add_hits(&mut self, o: &Inst) {
+        for (a, b) in self.cps.iter_mut().zip(&o.cps) {
+            for (x, y) in a.bins.iter_mut().zip(&b.bins) {
+                x.count += y.count;
+            }
+        }
+        for (a, b) in self.crosses.iter_mut().zip(&o.crosses) {
+            for (x, y) in a.bins.iter_mut().zip(&b.bins) {
+                x.count += y.count;
+            }
+            for (x, y) in a.exp.iter_mut().zip(&b.exp) {
+                x.count += y.count;
+            }
+        }
+    }
+
+    fn next_guard(&mut self) -> usize {
+        self.guards += 1;
+        self.guards - 1
+    }
 }
 
 /// The coverage state of one run.
@@ -286,6 +377,14 @@ pub struct CovDb {
     type_opts: std::collections::HashMap<(String, u128), u128>,
     /// `--coverage` was given: the run writes the coverage file at the end.
     pub write_file: bool,
+    /// Last owner token handed out.
+    owners: u128,
+}
+
+/// A pending illegal-bin report: `file:line` and the message, `\u{1f}`-separated.
+fn illegal_msg(file: &str, line: u32, msg: &str) -> String {
+    let base = file.rsplit('/').next().unwrap_or(file);
+    format!("{base}:{line}\u{1f}{msg}")
 }
 
 fn opt(m: &BTreeMap<u128, u128>, k: u128, d: u128) -> u128 {
@@ -352,6 +451,9 @@ fn num(text: &str, i: usize) -> u32 {
 
 impl Cp {
     fn k(&self, v: u128) -> i128 {
+        if self.real {
+            return realkey(v as u64);
+        }
         key(v, self.width, self.signed)
     }
 
@@ -364,9 +466,96 @@ impl Cp {
         } else {
             (1u128 << self.width) - 1
         };
+        if !bin.wpats.is_empty() {
+            return bin.wpats.iter().any(|p| self.pat_match(raw & mask, p));
+        }
         bin.pats
             .iter()
             .any(|&(val, m)| (raw & mask & m) == (val & m))
+    }
+
+    /// A `w`-bit sample against a pattern of its own width: the sample extends to the pattern by
+    /// the pattern's signing; a pattern narrower than the sample matches only values it holds
+    /// without loss.
+    fn pat_match(&self, raw: u128, &(val, m, pw, ps): &(u128, u128, u32, bool)) -> bool {
+        let w = self.width;
+        let ext = |v: u128, from: u32| -> u128 {
+            if ps && from < 128 && (v >> (from - 1)) & 1 == 1 {
+                v | (u128::MAX << from)
+            } else {
+                v
+            }
+        };
+        let wmask = if w >= 128 {
+            u128::MAX
+        } else {
+            (1u128 << w) - 1
+        };
+        let pmask = if pw >= 128 {
+            u128::MAX
+        } else {
+            (1u128 << pw) - 1
+        };
+        if pw >= w {
+            let e = if pw > w { ext(raw, w) & pmask } else { raw };
+            (e & m) == (val & m)
+        } else {
+            let t = raw & pmask;
+            ext(t, pw) & wmask == raw && (t & m) == (val & m)
+        }
+    }
+
+    /// The `w`-bit sample a pattern value stands for, if the value takes part (IEEE 1800-2023
+    /// 19.5.7).
+    fn pat_raw(&self, p: u128, pw: u32, ps: bool) -> Option<u128> {
+        let w = self.width;
+        let wmask = if w >= 128 {
+            u128::MAX
+        } else {
+            (1u128 << w) - 1
+        };
+        let ext = |v: u128, from: u32, to: u32| -> u128 {
+            let r = if ps && from < 128 && (v >> (from - 1)) & 1 == 1 {
+                v | (u128::MAX << from)
+            } else {
+                v
+            };
+            if to >= 128 {
+                r
+            } else {
+                r & ((1u128 << to) - 1)
+            }
+        };
+        if pw >= w {
+            let raw = p & wmask;
+            (pw == w || ext(raw, w, pw) == p).then_some(raw)
+        } else {
+            Some(ext(p, pw, w))
+        }
+    }
+
+    /// Does the pattern match some value of the coverpoint's type? Patterns with many free
+    /// bits are taken to.
+    fn pat_nonempty(&self, &(val, m, pw, ps): &(u128, u128, u32, bool)) -> bool {
+        let full = if pw >= 128 {
+            u128::MAX
+        } else {
+            (1u128 << pw) - 1
+        };
+        let free = full & !m;
+        if free.count_ones() > 20 {
+            return true;
+        }
+        let mut sub = free;
+        loop {
+            if self.pat_raw((val & m) | sub, pw, ps).is_some() {
+                return true;
+            }
+            if sub == 0 {
+                return false;
+            }
+            sub = (sub - 1) & free;
+        }
     }
 
     fn build_index(&mut self) {
@@ -419,6 +608,9 @@ impl Cp {
 
     /// The domain of the coverpoint as mathematical values.
     fn domain(&self) -> (i128, i128) {
+        if self.real {
+            return (0, i128::from(u64::MAX));
+        }
         let w = self.width.clamp(1, 128);
         if w >= 127 {
             return if self.signed {
@@ -435,7 +627,7 @@ impl Cp {
     }
 
     fn expand(&mut self, auto_max_default: u64) {
-        let max_bins = 1u64 << 20;
+        let max_bins = self.max_bins.max(1);
         let (dlo, dhi) = self.domain();
         let decls = std::mem::take(&mut self.decls);
         let user_normal = decls
@@ -449,6 +641,7 @@ impl Cp {
             deflt: d.flags & BIN_DEFAULT != 0,
             ranges,
             pats: d.pats.clone(),
+            wpats: d.wpats.clone(),
             seqs: d.seqs.clone(),
             state: Vec::new(),
             flat: Vec::new(),
@@ -457,6 +650,7 @@ impl Cp {
             line: d.line,
             col: d.col,
             live: true,
+            guard: d.guard,
         };
         let clip = |r: &[(i128, i128)]| -> Vec<(i128, i128)> {
             r.iter()
@@ -476,8 +670,10 @@ impl Cp {
                 out.push(mk(d, d.name.clone(), d.ranges.clone()));
                 continue;
             }
+            let mut conv: Option<usize> = None;
             let mut ranges = clip(&d.ranges);
             if d.shape == 'a'
+                && d.flags & BIN_NOSET != 0
                 && d.ranges.is_empty()
                 && d.pats.is_empty()
                 && d.seqs.is_empty()
@@ -496,15 +692,80 @@ impl Cp {
                 continue;
             }
             if d.flags & BIN_WILDCARD != 0 && !d.pats.is_empty() {
-                for (i, p) in d.pats.iter().enumerate() {
-                    let mut b = mk(d, format!("{}[{}]", d.name, i), Vec::new());
-                    b.pats = vec![*p];
-                    out.push(b);
+                // A wildcard array holds the values its patterns match, a bin for each, named
+                // by the value (IEEE 1800-2023 19.5.4); more than --coverage-max-bins of them
+                // are not made into bins.
+                let pw_full = |w: u32| {
+                    if w >= 128 {
+                        u128::MAX
+                    } else {
+                        (1u128 << w) - 1
+                    }
+                };
+                let nvals: u128 = d
+                    .wpats
+                    .iter()
+                    .map(|&(_, m, w, _)| {
+                        let free = (pw_full(w) & !m).count_ones();
+                        if free >= 64 { u128::MAX } else { 1u128 << free }
+                    })
+                    .fold(0, u128::saturating_add);
+                if nvals > u128::from(max_bins) {
+                    if d.kind != Kind::Normal {
+                        // An ignore or illegal array still excludes or checks all its values,
+                        // as one bin.
+                        let mut b = mk(d, d.name.clone(), Vec::new());
+                        b.pats = d.pats.clone();
+                        out.push(b);
+                    }
+                    continue;
                 }
-                continue;
+                let mut vals: Vec<(i128, i128)> = d.ranges.clone();
+                for &(val, m, pw, psigned) in &d.wpats {
+                    let full = pw_full(pw);
+                    let free = full & !m;
+                    let mut sub = free;
+                    loop {
+                        let n: Option<i128> = self
+                            .pat_raw((val & m) | sub, pw, psigned)
+                            .map(|r| self.k(r));
+                        if let Some(v) = n {
+                            vals.push((v, v));
+                        }
+                        if sub == 0 {
+                            break;
+                        }
+                        sub = (sub - 1) & free;
+                    }
+                }
+                let vals = clip(&merge_ranges(vals));
+                if d.count == 0 {
+                    for &(l, h) in &vals {
+                        for v in l..=h {
+                            let mut b = mk(d, format!("{}[{}]", d.name, v), vec![(v, v)]);
+                            b.pats.clear();
+                            b.wpats.clear();
+                            out.push(b);
+                        }
+                    }
+                    continue;
+                }
+                ranges = vals;
+                conv = Some(out.len());
             }
             let total: u128 = ranges.iter().map(|&(l, h)| (h - l) as u128 + 1).sum();
             if total == 0 {
+                continue;
+            }
+            let wanted = if d.count == 0 {
+                total
+            } else {
+                u128::from(d.count).min(total)
+            };
+            if wanted > u128::from(max_bins) {
+                if d.kind != Kind::Normal {
+                    out.push(mk(d, d.name.clone(), ranges));
+                }
                 continue;
             }
             let n: u128 = if d.count == 0 {
@@ -551,19 +812,24 @@ impl Cp {
                     std::mem::take(&mut cur),
                 ));
             }
+            // The patterns became the values of the bins.
+            if let Some(st) = conv {
+                for b in &mut out[st..] {
+                    b.pats.clear();
+                    b.wpats.clear();
+                }
+            }
         }
         if let Some(d) = auto_decl.filter(|_| !user_normal) {
             let total = (dhi - dlo) as u128 + 1;
-            let amax = u128::from(
-                if d.count > 0 {
-                    d.count
-                } else {
-                    auto_max_default
-                }
-                .max(1),
-            );
+            let amax = u128::from(if d.count > 0 {
+                d.count
+            } else {
+                auto_max_default
+            });
+            // `option.auto_bin_max = 0` makes no bins.
             let n = total.min(amax);
-            let per = total / n;
+            let per = total.checked_div(n).unwrap_or(0);
             for i in 0..n {
                 let lo = dlo + (i * per) as i128;
                 let hi = if i + 1 == n {
@@ -589,11 +855,69 @@ impl Inst {
         for cp in &mut self.cps {
             let abm = opt(&cp.opts, OPT_AUTO_BIN_MAX, u128::from(abm_g)) as u64;
             cp.opts.entry(OPT_AT_LEAST).or_insert(at_g);
+            cp.max_bins = self.max_bins;
             cp.expand(abm);
             let excl = merge_ranges(cp.all_excl_ranges());
             for b in &mut cp.bins {
                 if b.kind == Kind::Normal && !b.deflt && b.seqs.is_empty() && b.pats.is_empty() {
                     b.live = has_value_outside(&b.ranges, &excl);
+                }
+            }
+            // A wildcard bin none of whose patterns matches a value of the type holds no value.
+            let dead: Vec<usize> = cp
+                .bins
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| {
+                    b.kind == Kind::Normal
+                        && !b.deflt
+                        && b.seqs.is_empty()
+                        && b.ranges.is_empty()
+                        && !b.wpats.is_empty()
+                        && !b.wpats.iter().any(|w| cp.pat_nonempty(w))
+                })
+                .map(|(i, _)| i)
+                .collect();
+            for i in dead {
+                cp.bins[i].live = false;
+            }
+            // A wildcard bin whose every pattern lies inside an ignore or illegal pattern holds no
+            // value.
+            let excl_pats: Vec<(u128, u128)> = cp
+                .bins
+                .iter()
+                .filter(|b| b.kind != Kind::Normal && b.seqs.is_empty())
+                .flat_map(|b| {
+                    b.wpats
+                        .iter()
+                        .filter(|w| w.2 == cp.width)
+                        .map(|w| (w.0, w.1))
+                })
+                .collect();
+            if pats_cover_all(&excl_pats) {
+                // Patterns that together exclude every value leave no automatic bin.
+                for b in &mut cp.bins {
+                    if b.kind == Kind::Normal && b.pats.is_empty() && b.wpats.is_empty() {
+                        b.live = false;
+                    }
+                }
+            }
+            if !excl_pats.is_empty() {
+                for b in &mut cp.bins {
+                    if b.kind == Kind::Normal
+                        && !b.deflt
+                        && b.seqs.is_empty()
+                        && b.ranges.is_empty()
+                        && !b.wpats.is_empty()
+                    {
+                        // Every pattern of the same width inside an exclusion pattern.
+                        b.live &= !b.wpats.iter().all(|&(v, m, pw, _)| {
+                            pw == cp.width
+                                && excl_pats
+                                    .iter()
+                                    .any(|&(iv, im)| im & !m == 0 && (v ^ iv) & im == 0)
+                        });
+                    }
                 }
             }
             cp.build_index();
@@ -628,6 +952,24 @@ impl Inst {
                             e.tuples.push(lin);
                             owners.entry(lin).or_default().push(ei);
                         }
+                    }
+                }
+            }
+            // The tuples an ignore or illegal bin holds belong to no normal bin (IEEE 1800-2023
+            // 19.6.1.3), whatever the order of declaration; a normal bin left empty is dropped.
+            let excl: std::collections::HashSet<usize> = exp
+                .iter()
+                .filter(|e| e.kind != Kind::Normal)
+                .flat_map(|e| e.tuples.iter().copied())
+                .collect();
+            if !excl.is_empty() {
+                owners.clear();
+                for (ei, e) in exp.iter_mut().enumerate() {
+                    if e.kind == Kind::Normal {
+                        e.tuples.retain(|l| !excl.contains(l));
+                    }
+                    for &l in &e.tuples {
+                        owners.entry(l).or_default().push(ei);
                     }
                 }
             }
@@ -678,6 +1020,7 @@ impl Inst {
     /// Does the selection hold for the tuple `idx` (a bin index per dimension)?
     fn sel_holds(&self, sel: &Sel, dims: &[usize], idx: &[usize]) -> bool {
         match sel {
+            Sel::Leaf { dim, .. } if *dim == usize::MAX - 1 => true,
             Sel::Leaf { dim, name, ranges } => {
                 let Some(&c) = dims.get(*dim) else {
                     return false;
@@ -688,7 +1031,23 @@ impl Inst {
                     && (ranges.is_empty()
                         || b.ranges
                             .iter()
-                            .any(|&(l, h)| ranges.iter().any(|&(rl, rh)| l <= rh && rl <= h)))
+                            .any(|&(l, h)| ranges.iter().any(|&(rl, rh)| l <= rh && rl <= h))
+                        || ((!b.pats.is_empty() || !b.wpats.is_empty())
+                            && ranges.iter().any(|&(rl, rh)| {
+                                // A wildcard bin holds the values its patterns match.
+                                if rh - rl >= 1 << 16 {
+                                    return true;
+                                }
+                                (rl..=rh).any(|kv| {
+                                    let raw = (kv as u128)
+                                        & if cp.width >= 128 {
+                                            u128::MAX
+                                        } else {
+                                            (1u128 << cp.width) - 1
+                                        };
+                                    cp.matches(b, kv, raw)
+                                })
+                            })))
             }
             Sel::Not(a) => !self.sel_holds(a, dims, idx),
             Sel::And(a, b) => self.sel_holds(a, dims, idx) && self.sel_holds(b, dims, idx),
@@ -704,6 +1063,9 @@ impl Inst {
             return 0;
         }
         let mut illegal = 0;
+        let gbase = 2 * self.cps.len();
+        let on =
+            |g: Option<usize>| g.is_none_or(|g| args.get(gbase + g).copied().unwrap_or(1) != 0);
         for (ci, cp) in self.cps.iter_mut().enumerate() {
             cp.hits.clear();
             let v = args.get(2 * ci).copied().unwrap_or(0);
@@ -717,13 +1079,18 @@ impl Inst {
             let mut matched = false;
             let mut msgs = Vec::new();
             let cand = cp.candidates(kv);
-            // Ignore and illegal bins first.
+            // Ignore and illegal bins first: their values are out of the other bins whether or
+            // not their `iff` guard holds, which only decides whether they count.
             for &bi in &cand {
                 let b = &cp.bins[bi];
                 if b.kind != Kind::Normal && b.seqs.is_empty() && cp.matches(b, kv, v) {
                     excluded = true;
                 }
             }
+            let cand: Vec<usize> = cand
+                .into_iter()
+                .filter(|&bi| on(cp.bins[bi].guard))
+                .collect();
             for &bi in &cand {
                 let (kind, is_trans) = {
                     let b = &cp.bins[bi];
@@ -752,15 +1119,22 @@ impl Inst {
                     Kind::Ignore => cp.bins[bi].count += 1,
                     Kind::Illegal => {
                         cp.bins[bi].count += 1;
-                        msgs.push(format!(
-                            "Illegal bin '{}' hit in coverpoint '{}'",
-                            cp.bins[bi].name, cp.name
+                        msgs.push(illegal_msg(
+                            &cp.bins[bi].file,
+                            cp.bins[bi].line,
+                            &format!(
+                                "Illegal bin '{}' hit in coverpoint '{}'",
+                                cp.bins[bi].decl, cp.name
+                            ),
                         ));
                     }
                 }
             }
             for di in 0..cp.deflts.len() {
                 let bi = cp.deflts[di];
+                if !on(cp.bins[bi].guard) {
+                    continue;
+                }
                 if cp.bins[bi].kind == Kind::Normal && matched {
                     continue;
                 }
@@ -770,9 +1144,13 @@ impl Inst {
                 if !excluded || cp.bins[bi].kind == Kind::Illegal {
                     cp.bins[bi].count += 1;
                     if cp.bins[bi].kind == Kind::Illegal {
-                        msgs.push(format!(
-                            "Illegal bin '{}' hit in coverpoint '{}'",
-                            cp.bins[bi].name, cp.name
+                        msgs.push(illegal_msg(
+                            &cp.bins[bi].file,
+                            cp.bins[bi].line,
+                            &format!(
+                                "Illegal bin '{}' hit in coverpoint '{}'",
+                                cp.bins[bi].decl, cp.name
+                            ),
                         ));
                     }
                 }
@@ -798,6 +1176,9 @@ impl Inst {
                 continue;
             }
             let x = &mut self.crosses[xi];
+            if !on(x.guard) {
+                continue;
+            }
             let mut hit_exp: Vec<usize> = Vec::new();
             let mut idx = vec![0usize; lists.len()];
             'outer: loop {
@@ -829,11 +1210,15 @@ impl Inst {
             hit_exp.sort_unstable();
             hit_exp.dedup();
             for e in hit_exp {
+                if !on(x.exp[e].guard) {
+                    continue;
+                }
                 x.exp[e].count += 1;
                 if x.exp[e].kind == Kind::Illegal {
-                    self.pending.push(format!(
-                        "Illegal bin '{}' hit in cross '{}'",
-                        x.exp[e].name, x.name
+                    self.pending.push(illegal_msg(
+                        &x.exp[e].file,
+                        x.exp[e].line,
+                        &format!("Illegal bin '{}' hit in cross '{}'", x.exp[e].name, x.name),
                     ));
                     illegal += 1;
                 }
@@ -864,6 +1249,12 @@ impl Inst {
 
     /// `(sum of weight*coverage(0..100), sum of weights)`.
     fn sums(&self) -> (f64, f64) {
+        self.sums_by(OPT_WEIGHT)
+    }
+
+    /// `sums` with the items weighed by option `wkey` (`OPT_TYPE_WEIGHT` when instances merge,
+    /// IEEE 1800-2023 19.11.3).
+    fn sums_by(&self, wkey: u128) -> (f64, f64) {
         let mut w = 0.0;
         let mut ws = 0.0;
         for cp in &self.cps {
@@ -871,7 +1262,7 @@ impl Inst {
             if t == 0.0 {
                 continue;
             }
-            let wt = opt(&cp.opts, OPT_WEIGHT, 1) as i64 as f64;
+            let wt = opt(&cp.opts, wkey, 1) as i64 as f64;
             w += wt * (c / t);
             ws += wt;
         }
@@ -880,7 +1271,7 @@ impl Inst {
             if t == 0.0 {
                 continue;
             }
-            let wt = opt(&x.opts, OPT_WEIGHT, 1) as i64 as f64;
+            let wt = opt(&x.opts, wkey, 1) as i64 as f64;
             w += wt * (c / t);
             ws += wt;
         }
@@ -1003,9 +1394,32 @@ impl CovDb {
                 self.insts.push(Inst {
                     tyname: field(text, 0).to_string(),
                     type_weight: arg(1) as i64,
+                    owner: arg(3),
+                    merge: arg(0) != 0,
+                    max_bins: if arg(4) == 0 { 1024 } else { arg(4) as u64 },
                     ..Inst::default()
                 });
                 Ret::Int(self.insts.len() as u64)
+            }
+            op::OWNER => {
+                if arg(0) == 0 {
+                    self.owners += 1;
+                    Ret::Int(self.owners as u64)
+                } else {
+                    Ret::Int(arg(0) as u64)
+                }
+            }
+            op::NEXT => {
+                let (owner, prev) = (arg(0), arg(1) as usize);
+                let ty = field(text, 0);
+                let next = self
+                    .insts
+                    .iter()
+                    .enumerate()
+                    .skip(prev)
+                    .find(|(_, i)| i.owner == owner && i.tyname == ty)
+                    .map_or(0, |(k, _)| k + 1);
+                Ret::Int(next as u64)
             }
             op::OPT => {
                 if let Some(inst) = self.inst(arg(0)) {
@@ -1032,12 +1446,16 @@ impl CovDb {
                     line: num(text, 2),
                     col: num(text, 3),
                     width: arg(1) as u32,
-                    signed: arg(2) != 0,
+                    signed: arg(2) == 1,
+                    real: arg(2) == 2,
                     ..Cp::default()
                 });
                 Ret::Int(inst.cps.len() as u64 - 1)
             }
             op::BIN | op::ENUMBIN => {
+                let guard = (opc == op::BIN && arg(3) & BIN_IFF != 0)
+                    .then(|| self.inst(arg(0)).map(Inst::next_guard))
+                    .flatten();
                 if let Some(cp) = self
                     .inst(arg(0))
                     .and_then(|i| i.cps.get_mut(arg(1) as usize))
@@ -1057,6 +1475,8 @@ impl CovDb {
                             line: cp.line,
                             col: cp.col,
                             auto: Some(AutoKind::Enum),
+                            guard: None,
+                            wpats: Vec::new(),
                         });
                         return Ret::Void;
                     }
@@ -1080,11 +1500,13 @@ impl CovDb {
                         line: num(text, 4),
                         col: num(text, 5),
                         auto,
+                        guard,
+                        wpats: Vec::new(),
                     });
                 }
                 Ret::Void
             }
-            op::RANGE | op::WILD | op::TSEQ | op::TITEM => {
+            op::RANGE | op::WILD | op::WILDX | op::TSEQ | op::TITEM => {
                 if let Some(cp) = self
                     .inst(arg(0))
                     .and_then(|i| i.cps.get_mut(arg(1) as usize))
@@ -1092,7 +1514,11 @@ impl CovDb {
                     let signed = cp.signed;
                     let (lo, hi) = (arg(2), arg(3));
                     // Bounds are mathematical integers (two's complement in 128 bits).
-                    let (klo, khi) = (lo as i128, hi as i128);
+                    let (klo, khi) = if cp.real {
+                        (realkey(lo as u64), realkey(hi as u64))
+                    } else {
+                        (lo as i128, hi as i128)
+                    };
                     let _ = signed;
                     if let Some(d) = cp.decls.last_mut() {
                         match opc {
@@ -1104,6 +1530,7 @@ impl CovDb {
                                 }
                             }
                             op::WILD => d.pats.push((lo, hi)),
+                            op::WILDX => d.wpats.push((lo, hi, arg(4) as u32, arg(5) != 0)),
                             op::TSEQ => d.seqs.push(Vec::new()),
                             _ => {
                                 if let Some(s) = d.seqs.last_mut() {
@@ -1130,7 +1557,20 @@ impl CovDb {
                 });
                 Ret::Int(inst.crosses.len() as u64 - 1)
             }
+            op::XIFF => {
+                let g = self.inst(arg(0)).map(Inst::next_guard);
+                if let Some(x) = self
+                    .inst(arg(0))
+                    .and_then(|i| i.crosses.get_mut(arg(1) as usize))
+                {
+                    x.guard = g;
+                }
+                Ret::Void
+            }
             op::XBIN => {
+                let guard = (arg(2) != 0)
+                    .then(|| self.inst(arg(0)).map(Inst::next_guard))
+                    .flatten();
                 if let Some(x) = self
                     .inst(arg(0))
                     .and_then(|i| i.crosses.get_mut(arg(1) as usize))
@@ -1148,6 +1588,7 @@ impl CovDb {
                         col: num(text, 4),
                         stack: Vec::new(),
                         tuples: Vec::new(),
+                        guard,
                     });
                 }
                 Ret::Void
@@ -1241,14 +1682,39 @@ impl CovDb {
                     None => Ret::Int(0),
                 }
             }
+            op::ILLLINE => {
+                let line = self
+                    .inst(arg(0))
+                    .and_then(|i| i.pending.first())
+                    .and_then(|m| m.split_once('\u{1f}'))
+                    .and_then(|(loc, _)| loc.rsplit(':').next())
+                    .and_then(|l| l.parse::<u64>().ok())
+                    .unwrap_or(0);
+                Ret::Int(line)
+            }
             op::ILLMSG => {
                 let msg = self
                     .inst(arg(0))
                     .and_then(|i| (!i.pending.is_empty()).then(|| i.pending.remove(0)))
                     .unwrap_or_default();
-                Ret::Str(msg)
+                // `file:line: Assertion failed in <text>.sample: message`, as Verilator's
+                // generated assertion prints it.
+                Ret::Str(match msg.split_once('\u{1f}') {
+                    Some((loc, m)) => format!("{loc}: Assertion failed in {text}.sample: {m}"),
+                    None => msg,
+                })
             }
-            op::INST_COV => Ret::Real(self.inst(arg(0)).map_or(0.0, Inst::coverage)),
+            op::INST_COV => {
+                // A merged group's own coverage is that of its type, unless it asks for its own.
+                let merged = self.inst(arg(0)).and_then(|i| {
+                    (i.merge && opt(&i.opts, OPT_GET_INST, 0) == 0)
+                        .then(|| (i.tyname.clone(), i.type_weight))
+                });
+                match merged {
+                    Some((ty, tw)) => Ret::Real(self.type_coverage(&ty, true, tw)),
+                    None => Ret::Real(self.inst(arg(0)).map_or(0.0, Inst::coverage)),
+                }
+            }
             op::TYPE_COV => {
                 Ret::Real(self.type_coverage(field(text, 0), arg(0) != 0, arg(1) as i64))
             }
@@ -1286,11 +1752,25 @@ impl CovDb {
     }
 
     fn type_coverage(&mut self, tyname: &str, merge: bool, tweight: i64) -> f64 {
-        let _ = merge;
         let tweight = self
             .type_opts
             .get(&(tyname.to_string(), OPT_WEIGHT))
             .map_or(tweight, |&w| w as i64);
+        if merge {
+            // One covergroup whose hits are those of all the instances.
+            let mut it = self.insts.iter_mut().filter(|i| i.tyname == tyname);
+            let Some(first) = it.next() else {
+                return calculate(0.0, 0.0, tweight);
+            };
+            first.finish();
+            let mut m = first.clone();
+            for o in it {
+                o.finish();
+                m.add_hits(o);
+            }
+            let (w, s) = m.sums_by(OPT_TYPE_WEIGHT);
+            return calculate(w, s, tweight);
+        }
         let mut sum = 0.0;
         let mut ws = 0.0;
         for inst in self.insts.iter_mut().filter(|i| i.tyname == tyname) {
@@ -1343,7 +1823,15 @@ impl CovDb {
             };
             for cp in &inst.cps {
                 let at = opt(&cp.opts, OPT_AT_LEAST, 1);
-                let wt = opt(&cp.opts, OPT_WEIGHT, 1);
+                let wt = opt(
+                    &cp.opts,
+                    if inst.merge {
+                        OPT_TYPE_WEIGHT
+                    } else {
+                        OPT_WEIGHT
+                    },
+                    1,
+                );
                 for b in cp.bins.iter().filter(|b| b.live) {
                     let hier = format!("{}.{}.{}", inst.tyname, cp.name, b.name);
                     let mut keys: Vec<(&str, String)> = vec![
@@ -1373,7 +1861,15 @@ impl CovDb {
             }
             for x in &inst.crosses {
                 let at = opt(&x.opts, OPT_AT_LEAST, 1);
-                let wt = opt(&x.opts, OPT_WEIGHT, 1);
+                let wt = opt(
+                    &x.opts,
+                    if inst.merge {
+                        OPT_TYPE_WEIGHT
+                    } else {
+                        OPT_WEIGHT
+                    },
+                    1,
+                );
                 for e in x.exp.iter().filter(|e| !e.tuples.is_empty()) {
                     let hier = format!("{}.{}.{}", inst.tyname, x.name, e.name);
                     let mut keys: Vec<(&str, String)> = vec![
@@ -1550,6 +2046,79 @@ mod tests {
         assert_eq!(combine_hier("a.b.c", "a.b.c"), "a.b.c");
         assert_eq!(combine_hier("a.x.c", "a.y.c"), "a.*.c");
         assert_eq!(combine_hier("q.a", "q.b"), "q.*");
+    }
+
+    #[test]
+    fn bin_guard_gates_only_its_bin() {
+        let (mut db, h) = mk();
+        db.exec(op::CP, "data\u{1f}f.v\u{1f}1\u{1f}1", &[h, 4, 0]);
+        db.exec(
+            op::BIN,
+            "a\u{1f}n\u{1f}s\u{1f}f.v\u{1f}2\u{1f}3",
+            &[h, 0, 0, BIN_IFF],
+        );
+        db.exec(op::RANGE, "", &[h, 0, 1, 1]);
+        db.exec(
+            op::BIN,
+            "b\u{1f}n\u{1f}s\u{1f}f.v\u{1f}3\u{1f}3",
+            &[h, 0, 0, 0],
+        );
+        db.exec(op::RANGE, "", &[h, 0, 1, 1]);
+        db.exec(op::FINISH, "", &[h]);
+        // The guard of `a` is off: only `b` counts.
+        db.exec(op::SAMPLE, "", &[h, 1, 1, 0]);
+        assert_eq!(db.exec(op::INST_COV, "", &[h]), Ret::Real(50.0));
+        db.exec(op::SAMPLE, "", &[h, 1, 1, 1]);
+        assert_eq!(db.exec(op::INST_COV, "", &[h]), Ret::Real(100.0));
+    }
+
+    #[test]
+    fn wildcard_array_is_a_bin_per_value_named_by_value() {
+        let (mut db, h) = mk();
+        db.exec(op::CP, "data\u{1f}f.v\u{1f}1\u{1f}1", &[h, 4, 0]);
+        db.exec(
+            op::BIN,
+            "w\u{1f}n\u{1f}a\u{1f}f.v\u{1f}2\u{1f}3",
+            &[h, 0, 0, BIN_WILDCARD],
+        );
+        // 4'b11??: 12..15.
+        db.exec(op::WILD, "", &[h, 0, 0b1100, 0b1100]);
+        db.exec(op::WILDX, "", &[h, 0, 0b1100, 0b1100, 4, 0]);
+        db.exec(op::FINISH, "", &[h]);
+        db.exec(op::SAMPLE, "", &[h, 13, 1]);
+        let t = db.write_text();
+        assert!(t.contains("t.cg.data.w[13]' 1"), "{t}");
+        assert!(t.contains("t.cg.data.w[12]' 0"), "{t}");
+        assert!(!t.contains("w[11]"), "{t}");
+    }
+
+    #[test]
+    fn owner_lookup_finds_only_the_owners_instances() {
+        let mut db = CovDb::new();
+        let o1 = match db.exec(op::OWNER, "", &[0]) {
+            Ret::Int(n) => u128::from(n),
+            _ => unreachable!(),
+        };
+        let o2 = match db.exec(op::OWNER, "", &[0]) {
+            Ret::Int(n) => u128::from(n),
+            _ => unreachable!(),
+        };
+        assert_ne!(o1, o2);
+        assert_eq!(db.exec(op::OWNER, "", &[o1]), Ret::Int(o1 as u64));
+        for o in [o1, o2, o1] {
+            db.exec(op::NEW, "t.cg\u{1f}f.v", &[0, 1, 0, o]);
+        }
+        assert_eq!(db.exec(op::NEXT, "t.cg", &[o1, 0]), Ret::Int(1));
+        assert_eq!(db.exec(op::NEXT, "t.cg", &[o1, 1]), Ret::Int(3));
+        assert_eq!(db.exec(op::NEXT, "t.cg", &[o1, 3]), Ret::Int(0));
+        assert_eq!(db.exec(op::NEXT, "t.cg", &[o2, 0]), Ret::Int(2));
+    }
+
+    #[test]
+    fn real_keys_order_as_numbers() {
+        let k = |x: f64| realkey(x.to_bits());
+        assert!(k(-2.5) < k(-1.0) && k(-1.0) < k(0.0) && k(0.0) < k(0.5) && k(0.5) < k(1e20));
+        assert_eq!(k(-0.0), k(0.0));
     }
 
     #[test]

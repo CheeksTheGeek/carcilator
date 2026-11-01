@@ -1,0 +1,91 @@
+# Functional coverage triage (lane v4-cover2)
+
+Filter `t_(covergroup|vlcov|typename_class|cover_)` (217 tests). Baseline (main ec9f3e8): 46 pass in
+the interpreter and the same 46 native-only. After this lane: see "Results". Numbers come from
+`xtask regress --simulator carcilator-interp` and `--simulator carcilator` with
+`CARCILATOR_CODEGEN=native-only`.
+
+## Results
+
+Filter `t_(covergroup|vlcov|typename_class|cover_)` plus `t_(class|assert_cover)`, no pass->fail
+against `docs/regress-status-v2.tsv` / `docs/regress-status-native.tsv`:
+
+| | before | after |
+|---|---|---|
+| interpreter, covergroup filter (219 tests) | 47 | 75 |
+| native-only, covergroup filter (219 tests) | 47 | 75 (same set, pure native, no hybrid) |
+| interpreter, `t_(covergroup|vlcov|typename_class|cover_|class|assert_cover)` | 203 | 231 |
+| native-only, same | 203 | 226 (the 5 `t_class_*` differences are generator rejections already in the baseline) |
+
+## Triage of the failures at the start (first error line of driver.log / vlt_compile.log / vlt_sim.log)
+
+| Cause | Tests | Fix location | Status |
+|---|---|---|---|
+| `--coverage-fsm` (FSM extraction from always blocks, `fsm_state`/`fsm_arc` records) | 29 (`t_cover_fsm_*`, `t_vlcov_fsm_report`) | new pass over the design; `verilator_coverage` itself is the reference binary | out of this lane's scope (not covergroups); not started |
+| line / toggle / branch / expr coverage (`--coverage-line` ...; `coverage_all` in `pipeline.rs` is a no-op) | 18 (`t_cover_toggle*`, `t_cover_per_instance_*`, `t_cover_expr*`, `t_cover_main`, ...) | needs a real instrumentation pass | not started (not functional coverage) |
+| `$c` inline C | 16 (11 cover tests) | out of scope per brief | not done |
+| C++ harness (`--exe` + .cpp, cmake, `-cc`) | 10 | out of scope per brief | not done |
+| SVA cover sequences / traces | 7 | lane v4-sva3 | not touched |
+| Covergroup bins that depend on sampling, naming, options (the bulk) | ~110 | `carc-elab/src/covergroup.rs`, `carcilator-rt/src/cov.rs` | see below |
+| Expected-diagnostic tests (`*_bad`, `*_unsup`) | 26 | `carc-front` lints with Verilator's exact text | mostly not done |
+| `--protect-ids` name hashing in coverage.dat | 4 | runtime | not done |
+
+## Covergroup causes, in the order fixed (gain = tests that went red to green in interp and native)
+
+1. Clocked covergroups (`covergroup cg @(posedge clk)`): the module instance gets an owner token
+   (`op::OWNER`), `new` passes it to the runtime, and one `always @(event)` process per
+   covergroup type walks that instance's handles (`op::NEXT`) and samples. A thread forked by
+   `new` is rejected by the native generator ("variable initialiser that suspends"), so this
+   mirrors Verilator's `always` block of the owner. Class-embedded clocked groups
+   (`t_covergroup_embedded_timing`, `t_covergroup_ctor_event`) are NOT sampled: a class
+   constructor cannot suspend natively. +2 (`clocked_sample`, `auto_sample_timing`).
+2. Type names as `$typename` prints them (`V3AstNodes.cpp` `dtypeName*`): module parameter
+   values (`byte_parameter#(8'h2).cg`), class scope and parameters (`cov_pkg::CovBase#(32,64)::cg`,
+   `t.Cls::cg_emb`), escaped identifiers (`\gen_esc.cg `), generate iterations (`t.gen[1].cg`),
+   `$unit::`/package scopes, string/real/enum/X parameter values. `$typename` of a class or
+   covergroup type uses the same function (`names_class_type` stops slang's constant folding).
+   The body's parent instance is `instance_body_parent_instance()` (the body's `parent()` is
+   the compilation unit). +6 (`scope`, `scope_hier`, `param_class`, `weight`, `embedded_method`
+   x2).
+3. `iff` guards on bins, crosses and cross bins; a coverpoint's `iff` now short-circuits the
+   coverpoint expression (`t_covergroup_iff` counts calls). slang cannot bind `this.member` inside
+   a covergroup, so that one spelling is read from the source. Unnamed crosses are named
+   `__cross<N>` with Verilator's parser counter (8 + earlier anonymous struct/union/enum and
+   unnamed crosses). +1 (`iff`), part of `cross_bins*`.
+4. Wildcard array bins: one bin per matched value named by the value (`b[12]`), patterns kept at
+   their own width and signing (a pattern wider than the coverpoint matches the sample extended
+   by the pattern's signing; a narrower one must hold the value without loss), `--coverage-max-bins`
+   (arrays over the limit are dropped; ignore/illegal ones collapse to one bin). +2 (`wildcard_bins`,
+   `cross` partly).
+5. Illegal-bin hits are reported as Verilator's failed assertion
+   (`[t] %Error: file:line: Assertion failed in top.t.cg.sample: Illegal bin ...` + `$stop` at the
+   bin's line). Nothing reported them before. +3 (`wildcard_max_bins_illegal*`, `with_illegal_bad`).
+6. Cross bins: ignore/illegal cross bins remove their tuples from normal bins whatever the order;
+   `bins x = <the cross itself>` selects everything; cross-bin `iff`; names of escaped crosses
+   (`cross__02eref`). +5 (`cross`, `cross_bins`, `cross_bins_off`, `cross_no_coverage`, `binsof`).
+7. Bins: valueless array `bins b[4];` only when no value set was written (a dropped 4-state value is
+   not "no set"), `'1` takes the coverpoint's width and signing, enum auto bins through the implicit
+   conversion, real coverpoints (`f64` bits ordered as numbers) and real bounds on integral
+   coverpoints (the integers they contain), unsigned values that fill a signed coverpoint's width
+   read as negative, wildcard bins dead by pattern exclusion, `auto_bin_max = 0`. +6
+   (`bins_fill`, `enum_autobins`, `array_bins`, `auto_exclusions*` (3 tests, one is
+   `excl_protect_ids`-adjacent and still red), ...).
+8. `--coverage-merge-instances` and merged type coverage (`type_option.weight` of items, merged hits,
+   `option.get_inst_coverage`), `--coverage-user`, the `coverpoint` keyword column of auto bins,
+   `$` parameters that bound ranges. +3.
+
+## Not done, with the reason
+
+* `with (item ...)` bin filters (`t_covergroup_with*`, `cross_with*`, `wildcard_max_bins`'s
+  `with_ign`): needs the filter evaluated per candidate value at construction with design state
+  (functions, parameters named `item`); about 6 tests, each also needs Verilator's limit diagnostics.
+* `t_covergroup_option*`: slang gives `<error>` to `cg.option.per_instance` (not in its option set).
+* `t_covergroup_negative_ranges`, `param_bins`: Verilator elides the NBA of a variable that is only
+  read by a covergroup, so `sample()` sees the new value; the LRM (and `t_covergroup_sample_order`)
+  say the old one. Carcilator follows the LRM (divergence, not changed).
+* Class-embedded clocked groups, `@(inner_cg)` events, virtual-interface formals
+  (`t_covergroup_args`), `t_covergroup_embedded` (`CopyClass`).
+* `t_covergroup_limits*` (decision-graph limit warnings are Verilator-internal), `sized_run_bad`
+  (run-time `%Error` for non-positive bin counts), `t_vlcov_covergroup_report` (per-instance dat
+  records for non-constant weights).
+* `--protect-ids` obfuscation, FSM/line/toggle/expr coverage, diagnostics (`*_bad`).

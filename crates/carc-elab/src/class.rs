@@ -113,6 +113,7 @@ fn msg(text: String) -> Msg {
         line: 0,
         col: 0,
         text,
+        diag: None,
     }
 }
 

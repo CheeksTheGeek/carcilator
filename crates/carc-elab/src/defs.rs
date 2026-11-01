@@ -504,6 +504,7 @@ impl<'d> P1<'d> {
             line: 0,
             col: 0,
             text,
+            diag: None,
         });
     }
 
@@ -1524,6 +1525,7 @@ fn elaborate_in(
             line: m.line,
             col: m.col,
             text: m.text.clone(),
+            diag: None,
         }));
         for ci in &classes.infos {
             let mut o = build_class(
@@ -2039,6 +2041,7 @@ pub(crate) fn lower_func<'d>(
                     "Unsupported in carcilator: return type of '{}': {m}",
                     sym.name()
                 ),
+                diag: None,
             });
             types.void()
         }
@@ -2098,6 +2101,7 @@ pub(crate) fn lower_func<'d>(
                     line: 0,
                     col: 0,
                     text: format!("Unsupported in carcilator: argument '{}': {m}", a.name()),
+                    diag: None,
                 });
                 continue;
             }

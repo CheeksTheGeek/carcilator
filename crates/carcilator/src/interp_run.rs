@@ -17,7 +17,7 @@ use std::path::Path;
 
 /// Elaborate `design`, converting a panic inside the elaborator to a located-free
 /// `%Error-CARC-INTERNAL` rather than a crash.
-pub(crate) fn elaborate(
+pub fn elaborate(
     design: &sv_lang::Design,
     diag: &mut Diag,
     opts: &Options,
@@ -31,6 +31,7 @@ pub(crate) fn elaborate(
         no_stop_fail: opts.flag_set("stop-fail") == Some(false),
         coverage: opts.flag("coverage") || opts.flag("coverage-user"),
         coverage_user: opts.flag("coverage-user"),
+        lint_only: opts.lint_only,
         coverage_max_bins: u32::try_from(opts.int("coverage-max-bins")).unwrap_or(u32::MAX),
         coverage_merge_instances: opts.flag("coverage-merge-instances"),
         code_cov: carc_elab::CodeCov {

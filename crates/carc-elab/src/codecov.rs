@@ -203,7 +203,10 @@ impl CovGen {
         }
         let line = match line {
             Some(l) => Some(l),
-            None => d.session().resolve_location(sp.start).map(|l| l.line as u32),
+            None => d
+                .session()
+                .resolve_location(sp.start)
+                .map(|l| l.line as u32),
         };
         if let Some(l) = line {
             self.lines.entry(self.st.handle).or_default().insert(l);
@@ -395,7 +398,15 @@ impl CovGen {
         self.lines.insert(handle, set);
         let st = St { on: true, handle };
         let lc = self.lines_cov(st);
-        self.decl(d, init, 0, "line", "block", lc, key_of(SiteKind::VarInit, init, 0));
+        self.decl(
+            d,
+            init,
+            0,
+            "line",
+            "block",
+            lc,
+            key_of(SiteKind::VarInit, init, 0),
+        );
     }
 
     /// Walk a continuous assignment's right-hand side for `?:` branch points.

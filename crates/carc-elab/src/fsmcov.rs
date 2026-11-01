@@ -21,6 +21,8 @@
 //! * Verilator reads the normalised tree (`if (!x) A else B` is already `if (x) B else A`, constants
 //!   folded, `begin` blocks flattened); the same facts are recomputed from the slang tree here.
 
+#[allow(unused_imports)]
+use std::fmt::Write as _;
 use sv_lang::{Expression, SourceSpan, Statement, Symbol};
 use sv_lang_kinds::{ExpressionKind as EK, StatementKind as SK, SymbolKind as YK};
 
@@ -55,9 +57,21 @@ pub(crate) struct Edge {
 pub(crate) struct Warn {
     pub code: &'static str,
     pub msg: String,
-    pub at: SourceSpan,
-    /// `candidateConflictContext`: the location of the first candidate.
-    pub other: Option<SourceSpan>,
+    pub at: Pos,
+    /// `candidateConflictContext`: the location of the first candidate and the name of its state
+    /// variable.
+    pub other: Option<(Pos, String)>,
+}
+
+/// Where Verilator's node for a warning sits: a keyword (`case`, `if`), a token (a constant, a
+/// name), the operator of an assignment (after its left side) or the `?` of a conditional (after
+/// its condition).
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Pos {
+    Kw(SourceSpan),
+    Tok(SourceSpan),
+    AssignOp(SourceSpan),
+    CondOp(SourceSpan),
 }
 
 /// One detected state machine.
@@ -196,16 +210,40 @@ fn konst(e: Ex<'_>) -> Option<(u128, u32, bool)> {
 }
 
 fn mask(v: u128, w: u32) -> u128 {
-    if w >= 128 {
-        v
-    } else {
-        v & ((1u128 << w) - 1)
-    }
+    if w >= 128 { v } else { v & ((1u128 << w) - 1) }
 }
 
 /// `V3Number::ascii(true, true)` of a state value: `2'h1`.
 pub(crate) fn const_text(v: u128, w: u32, signed: bool) -> String {
     format!("{w}'{}h{v:x}", if signed { "s" } else { "" })
+}
+
+/// `constValueStatus`.
+enum KStatus {
+    Ok(u128, u32, bool),
+    NotConst,
+    Xz,
+}
+
+fn konst_status(e: Ex<'_>) -> KStatus {
+    if let Some((v, w, s)) = konst(e) {
+        return KStatus::Ok(v, w, s);
+    }
+    match e
+        .constant_value()
+        .and_then(|c| c.as_integer().map(|i| i.has_unknown()))
+    {
+        Some(true) => KStatus::Xz,
+        _ => KStatus::NotConst,
+    }
+}
+
+/// The `?` of a conditional expression.
+fn cond_op_pos(e: Ex<'_>) -> Pos {
+    match e.conditions().first() {
+        Some(c) => Pos::CondOp(c.expr().source_range()),
+        None => Pos::Tok(e.source_range()),
+    }
 }
 
 /// `x = CONST` / `x <= CONST` on a plain variable: `(statement expression, rhs)`.
@@ -240,7 +278,7 @@ enum PKind {
 struct Reg {
     state: SymId,
     next: SymId,
-    reset_arcs: Vec<(u128, SourceSpan)>,
+    reset_arcs: Vec<(u128, Pos)>,
     incl_cond: bool,
     has_reset: bool,
 }
@@ -253,7 +291,7 @@ struct Ctx<'a, 'o> {
     regs: Vec<Reg>,
     fsms: Vec<(SymId, Fsm)>,
     warns: Vec<Warn>,
-    paired: Vec<(SymId, SourceSpan)>,
+    paired: Vec<(SymId, Pos)>,
     cont_aliases: Vec<(SymId, SymId, Ex<'a>, u128)>,
     cont_ambiguous: Vec<SymId>,
     syms: Vec<Symbol<'a>>,
@@ -410,15 +448,19 @@ impl<'a> Ctx<'a, '_> {
     }
 
     /// `directConstStateAssignNode`: `var <= CONST`.
-    fn const_assign(&mut self, s: St<'a>) -> Option<(SymId, u128, SourceSpan)> {
+    fn const_assign(&mut self, s: St<'a>) -> Option<(SymId, u128, Pos)> {
         let (l, r) = assign_parts(s)?;
         let v = var_ref(strip_sel(l))?;
         let (val, _, _) = konst(r)?;
         let id = self.sym(v);
-        Some((id, val, s.source_range()))
+        Some((id, val, Pos::AssignOp(l.source_range())))
     }
 
-    fn collect_reset(&mut self, then: &[St<'a>], arcs: &mut Vec<(u128, SourceSpan)>) -> (ResetStatus, Option<SymId>) {
+    fn collect_reset(
+        &mut self,
+        then: &[St<'a>],
+        arcs: &mut Vec<(u128, Pos)>,
+    ) -> (ResetStatus, Option<SymId>) {
         let mut state = None;
         if then.is_empty() {
             return (ResetStatus::Empty, None);
@@ -501,7 +543,7 @@ impl<'a> Ctx<'a, '_> {
                 }
                 state = self.sym(sl);
                 next = self.sym(sr);
-                arcs.push((val, node.source_range()));
+                arcs.push((val, Pos::AssignOp(l.source_range())));
                 has_reset = var_ref(c).is_some();
             } else {
                 let sr = var_ref(r)?;
@@ -544,7 +586,7 @@ impl<'a> Ctx<'a, '_> {
                 cands.push((*s, None));
             }
         }
-        let mut first_state: Option<(SymId, SourceSpan)> = None;
+        let mut first_state: Option<(SymId, Pos)> = None;
         for (casep, rc) in cands {
             let Some(sel) = casep.expr().and_then(var_ref) else {
                 continue;
@@ -552,21 +594,21 @@ impl<'a> Ctx<'a, '_> {
             let vscp = self.sym(sel);
             match first_state {
                 None => {
-                    first_state = Some((vscp, casep.source_range()));
+                    first_state = Some((vscp, Pos::Kw(casep.source_range())));
                     let reg = self.one_block_reg(&body, vscp, rc);
                     self.process_case(casep, vscp, &reg);
                 }
                 Some((fv, fsp)) if fv != vscp => self.warns.push(Warn {
                     code: "FSMMULTI",
                     msg: "FSM coverage: multiple enum-typed case statements found in the same always block. Only the first candidate will be instrumented.".into(),
-                    at: casep.source_range(),
-                    other: Some(fsp),
+                    at: Pos::Kw(casep.source_range()),
+                    other: Some((fsp, self.syms[fv].name().to_string())),
                 }),
                 Some((_, fsp)) => self.warns.push(Warn {
                     code: "COVERIGN",
                     msg: "Ignoring unsupported: FSM coverage on multiple supported case statements found in the same always block. Only the first candidate will be instrumented.".into(),
-                    at: casep.source_range(),
-                    other: Some(fsp),
+                    at: Pos::Kw(casep.source_range()),
+                    other: Some((fsp, self.syms[vscp].name().to_string())),
                 }),
             }
         }
@@ -600,21 +642,21 @@ impl<'a> Ctx<'a, '_> {
             }
             match first_state {
                 None => {
-                    first_state = Some((vscp, chain.span));
+                    first_state = Some((vscp, Pos::Kw(chain.span)));
                     let reg = self.one_block_reg(&body, vscp, rc);
                     self.process_chain(&chain, vscp, &reg);
                 }
                 Some((fv, fsp)) if fv != vscp => self.warns.push(Warn {
                     code: "FSMMULTI",
                     msg: "FSM coverage: multiple enum-typed transition candidates found in the same always block. Only the first candidate will be instrumented.".into(),
-                    at: chain.span,
-                    other: Some(fsp),
+                    at: Pos::Kw(chain.span),
+                    other: Some((fsp, self.syms[fv].name().to_string())),
                 }),
                 Some((_, fsp)) => self.warns.push(Warn {
                     code: "COVERIGN",
                     msg: "Ignoring unsupported: FSM coverage on multiple supported transition candidates found in the same always block. Only the first candidate will be instrumented.".into(),
-                    at: chain.span,
-                    other: Some(fsp),
+                    at: Pos::Kw(chain.span),
+                    other: Some((fsp, self.syms[vscp].name().to_string())),
                 }),
             }
         }
@@ -660,7 +702,7 @@ impl<'a> Ctx<'a, '_> {
 
     fn combo(&mut self, pi: usize) {
         let body = self.procs[pi].body.clone();
-        let mut first: Option<(SymId, SourceSpan)> = None;
+        let mut first: Option<(SymId, Pos)> = None;
         for (idx, s) in body.iter().enumerate() {
             if s.kind() != SK::Case {
                 continue;
@@ -669,9 +711,13 @@ impl<'a> Ctx<'a, '_> {
                 continue;
             };
             let selid = self.sym(sel);
-            let mut matched: Option<usize> = None;
+            let mut matched: Option<(usize, Pos)> = None;
             for ri in 0..self.regs.len() {
-                let (rs, rn, ric) = (self.regs[ri].state, self.regs[ri].next, self.regs[ri].incl_cond);
+                let (rs, rn, ric) = (
+                    self.regs[ri].state,
+                    self.regs[ri].next,
+                    self.regs[ri].incl_cond,
+                );
                 if selid == rn {
                     if !self.canonical_default(&body, idx, rs, rn) {
                         continue;
@@ -679,22 +725,24 @@ impl<'a> Ctx<'a, '_> {
                 } else if selid != rs {
                     continue;
                 }
-                if self.case_supported(*s, rn, ric) {
-                    matched = Some(ri);
+                if let Some(pos) = self.case_supported(*s, rn, ric) {
+                    matched = Some((ri, pos));
                 }
             }
-            let Some(ri) = matched else { continue };
+            let Some((ri, warn_at)) = matched else {
+                continue;
+            };
             let (rstate, rnext) = (self.regs[ri].state, self.regs[ri].next);
-            let warn_at = s.source_range();
             match first {
                 None => {
                     if let Some((_, fsp)) = self.paired.iter().find(|(v, _)| *v == rstate) {
                         let fsp = *fsp;
+                        let nm = self.syms[rstate].name().to_string();
                         self.warns.push(Warn {
                             code: "FSMMULTI",
                             msg: "FSM coverage: multiple supported transition candidates found for the same FSM in combinational always blocks. Only the first candidate will be instrumented.".into(),
                             at: warn_at,
-                            other: Some(fsp),
+                            other: Some((fsp, nm)),
                         });
                         continue;
                     }
@@ -710,19 +758,20 @@ impl<'a> Ctx<'a, '_> {
                     self.process_case(*s, rnext, &reg);
                 }
                 Some((fv, fsp)) => {
+                    let nm = self.syms[fv].name().to_string();
                     if rstate != fv {
                         self.warns.push(Warn {
                             code: "FSMMULTI",
                             msg: "FSM coverage: multiple supported transition candidates found in the same combinational always block. Only the first candidate will be instrumented.".into(),
                             at: warn_at,
-                            other: Some(fsp),
+                            other: Some((fsp, nm)),
                         });
                     } else {
                         self.warns.push(Warn {
                             code: "COVERIGN",
                             msg: "Ignoring unsupported: FSM coverage on multiple supported case statements found in the same combinational always block. Only the first candidate will be instrumented.".into(),
                             at: warn_at,
-                            other: Some(fsp),
+                            other: Some((fsp, nm)),
                         });
                     }
                 }
@@ -731,7 +780,7 @@ impl<'a> Ctx<'a, '_> {
         self.combo_chains(&body, first);
     }
 
-    fn combo_chains(&mut self, body: &[St<'a>], mut first: Option<(SymId, SourceSpan)>) {
+    fn combo_chains(&mut self, body: &[St<'a>], mut first: Option<(SymId, Pos)>) {
         if first.is_some() {
             return;
         }
@@ -759,16 +808,17 @@ impl<'a> Ctx<'a, '_> {
             }
             let Some(ri) = matched else { continue };
             let (rstate, rnext) = (self.regs[ri].state, self.regs[ri].next);
-            let warn_at = chain.span;
+            let warn_at = Pos::Kw(chain.span);
             match first {
                 None => {
                     if let Some((_, fsp)) = self.paired.iter().find(|(v, _)| *v == rstate) {
                         let fsp = *fsp;
+                        let nm = self.syms[rstate].name().to_string();
                         self.warns.push(Warn {
                             code: "FSMMULTI",
                             msg: "FSM coverage: multiple supported transition candidates found for the same FSM in combinational always blocks. Only the first candidate will be instrumented.".into(),
                             at: warn_at,
-                            other: Some(fsp),
+                            other: Some((fsp, nm)),
                         });
                         continue;
                     }
@@ -784,19 +834,20 @@ impl<'a> Ctx<'a, '_> {
                     self.process_chain(&chain, rnext, &reg);
                 }
                 Some((fv, fsp)) => {
+                    let nm = self.syms[fv].name().to_string();
                     if rstate != fv {
                         self.warns.push(Warn {
                             code: "FSMMULTI",
                             msg: "FSM coverage: multiple supported transition candidates found in the same combinational always block. Only the first candidate will be instrumented.".into(),
                             at: warn_at,
-                            other: Some(fsp),
+                            other: Some((fsp, nm)),
                         });
                     } else {
                         self.warns.push(Warn {
                             code: "COVERIGN",
                             msg: "Ignoring unsupported: FSM coverage on multiple supported if-chain statements found in the same combinational always block. Only the first candidate will be instrumented.".into(),
                             at: warn_at,
-                            other: Some(fsp),
+                            other: Some((fsp, nm)),
                         });
                     }
                 }
@@ -821,7 +872,11 @@ impl<'a> Ctx<'a, '_> {
     }
 
     /// Procedural aliases `x = (state == K)` before `limit`, plus the continuous ones.
-    fn local_aliases(&mut self, body: &[St<'a>], limit: St<'a>) -> Vec<(SymId, SymId, Ex<'a>, u128)> {
+    fn local_aliases(
+        &mut self,
+        body: &[St<'a>],
+        limit: St<'a>,
+    ) -> Vec<(SymId, SymId, Ex<'a>, u128)> {
         let mut out: Vec<(SymId, SymId, Ex<'a>, u128)> = self.cont_aliases.clone();
         let mut ambiguous: Vec<SymId> = self.cont_ambiguous.clone();
         for s in body {
@@ -904,7 +959,11 @@ impl<'a> Ctx<'a, '_> {
     }
 
     /// `collectIfChain`.
-    fn collect_chain(&mut self, ifp: St<'a>, aliases: &[(SymId, SymId, Ex<'a>, u128)]) -> Option<Chain<'a>> {
+    fn collect_chain(
+        &mut self,
+        ifp: St<'a>,
+        aliases: &[(SymId, SymId, Ex<'a>, u128)],
+    ) -> Option<Chain<'a>> {
         let mut var: Option<SymId> = None;
         let mut seen: Vec<u128> = Vec::new();
         let mut branches = Vec::new();
@@ -928,6 +987,7 @@ impl<'a> Ctx<'a, '_> {
             seen.push(val);
             var = Some(v);
             branches.push(Branch {
+                span: cur.source_range(),
                 value: k,
                 body: cur.then_branch(),
                 guard,
@@ -985,7 +1045,13 @@ impl<'a> Ctx<'a, '_> {
     }
 
     /// `hasCanonicalNextStateDefaultBeforeCase`.
-    fn canonical_default(&mut self, body: &[St<'a>], target: usize, state: SymId, next: SymId) -> bool {
+    fn canonical_default(
+        &mut self,
+        body: &[St<'a>],
+        target: usize,
+        state: SymId,
+        next: SymId,
+    ) -> bool {
         let mut saw = false;
         for s in &body[..target] {
             let Some((l, r)) = assign_parts(*s) else {
@@ -1001,7 +1067,7 @@ impl<'a> Ctx<'a, '_> {
                 self.warns.push(Warn {
                     code: "COVERIGN",
                     msg: format!("Ignoring unsupported: FSM coverage on case({nn}) when the canonical {nn} = {sn} default is overwritten before the case statement"),
-                    at: s.source_range(),
+                    at: Pos::AssignOp(l.source_range()),
                     other: None,
                 });
                 return false;
@@ -1059,29 +1125,39 @@ impl<'a> Ctx<'a, '_> {
         (lv == var && rv == tv).then_some((tval, eval))
     }
 
-    /// `caseItemSupportedArcNode` for one item body.
-    fn item_supported(&mut self, body: Option<St<'a>>, var: SymId, is_default: bool, incl: bool) -> bool {
+    /// `caseItemSupportedArcNode` for one item body: the node a warning would name.
+    fn item_supported(
+        &mut self,
+        body: Option<St<'a>>,
+        var: SymId,
+        is_default: bool,
+        incl: bool,
+    ) -> Option<Pos> {
         if is_default && !incl {
-            return false;
+            return None;
         }
-        if let Some((_, r)) = self.direct_assign(body, var)
-            && konst(r).is_some()
-        {
-            return true;
+        if let Some((st, r)) = self.direct_assign(body, var) {
+            let lhs = assign_parts(st).map(|(l, _)| l.source_range());
+            if konst(r).is_some() || self.cond_const(body, var).is_some() {
+                return lhs.map(Pos::AssignOp);
+            }
         }
-        self.cond_const(body, var).is_some() || self.if_const(body, var).is_some()
+        if self.if_const(body, var).is_some() {
+            return first(body).map(|f| Pos::Kw(f.source_range()));
+        }
+        None
     }
 
-    fn case_supported(&mut self, c: St<'a>, var: SymId, incl: bool) -> bool {
+    fn case_supported(&mut self, c: St<'a>, var: SymId, incl: bool) -> Option<Pos> {
         for it in c.case_items() {
-            if self.item_supported(Some(it.stmt()), var, false, incl) {
-                return true;
+            if let Some(p) = self.item_supported(Some(it.stmt()), var, false, incl) {
+                return Some(p);
             }
         }
         if let Some(d) = c.default_case() {
             return self.item_supported(Some(d), var, true, incl);
         }
-        false
+        None
     }
 
     // ---- processing a case into a graph ----
@@ -1090,6 +1166,7 @@ impl<'a> Ctx<'a, '_> {
         let mut items: Vec<ItemSpec<'a>> = Vec::new();
         for it in casep.case_items() {
             items.push(ItemSpec {
+                at: Pos::Kw(it.stmt().source_range()),
                 conds: it.expressions(),
                 body: Some(it.stmt()),
                 is_default: false,
@@ -1098,6 +1175,7 @@ impl<'a> Ctx<'a, '_> {
         }
         if let Some(d) = casep.default_case() {
             items.push(ItemSpec {
+                at: Pos::Kw(d.source_range()),
                 conds: Vec::new(),
                 body: Some(d),
                 is_default: true,
@@ -1112,6 +1190,7 @@ impl<'a> Ctx<'a, '_> {
             .branches
             .iter()
             .map(|b| ItemSpec {
+                at: Pos::Kw(b.span),
                 conds: vec![b.value],
                 body: b.body,
                 is_default: false,
@@ -1119,6 +1198,15 @@ impl<'a> Ctx<'a, '_> {
             })
             .collect();
         self.process_items(chain.span, items, assign, reg, true);
+    }
+
+    fn warn(&mut self, msg: String, at: Pos) {
+        self.warns.push(Warn {
+            code: "COVERIGN",
+            msg,
+            at,
+            other: None,
+        });
     }
 
     fn process_items(
@@ -1135,8 +1223,17 @@ impl<'a> Ctx<'a, '_> {
         let Some((_, width, signed)) = (self.o.resolve)(state_sym) else {
             return;
         };
-        // State space.
-        let mut space: Vec<(String, u128)> = Vec::new();
+        let norm = |v: u128| mask(v, width);
+        // `FsmStateValue::warnText`: decimal up to 32 bits, else the sized hex.
+        let text = |v: u128, w: u32| {
+            if w <= 32 {
+                v.to_string()
+            } else {
+                const_text(v, w, false)
+            }
+        };
+        // State space: (label, value, label came from a parameter).
+        let mut space: Vec<(String, u128, bool)> = Vec::new();
         let mut enum_backed = false;
         if let Some(t) = state_sym.declared_type().or_else(|| state_sym.value_type()) {
             let t = t.canonical();
@@ -1153,7 +1250,7 @@ impl<'a> Ctx<'a, '_> {
                                 v |= 1u128 << i;
                             }
                         }
-                        space.push((m.name().to_string(), v));
+                        space.push((m.name().to_string(), v, false));
                     }
                 }
                 if space.len() < 2 {
@@ -1161,63 +1258,157 @@ impl<'a> Ctx<'a, '_> {
                 }
             }
         }
-        let norm = |v: u128| mask(v, width);
-        let label_of = |e: Ex<'a>, v: u128| -> (String, bool) {
-            if let Some(s) = strip(e).referenced_symbol()
-                && s.kind() == YK::Parameter
-            {
-                return (s.name().to_string(), true);
-            }
-            (const_text(norm(v), width, signed), false)
-        };
         if !enum_backed {
-            let add = |space: &mut Vec<(String, u128)>, e: Ex<'a>| -> bool {
-                let Some((v, _, _)) = konst(e) else {
-                    return false;
-                };
+            // `addValueToStateSpace`
+            let add_value = |cx: &mut Self,
+                             space: &mut Vec<(String, u128, bool)>,
+                             at: Pos,
+                             v: u128,
+                             e: Ex<'a>|
+             -> bool {
                 let v = norm(v);
-                let (lab, _) = label_of(e, v);
-                if let Some(x) = space.iter_mut().find(|(_, sv)| *sv == v) {
-                    if x.0 != lab && !lab.contains('\'') && x.0.contains('\'') {
+                let (lab, from_param) = match strip(e).referenced_symbol() {
+                    Some(s) if s.kind() == YK::Parameter => (s.name().to_string(), true),
+                    _ => (const_text(v, width, signed), false),
+                };
+                if let Some(x) = space.iter_mut().find(|(_, sv, _)| *sv == v) {
+                    if x.0 != lab && x.2 && from_param {
+                        let msg = format!(
+                            "Ignoring unsupported: FSM coverage on non-enum state variable '{name}' with multiple labels for the same value {}: {} and {}",
+                            text(v, width),
+                            x.0,
+                            lab
+                        );
+                        cx.warn(msg, at);
+                        return false;
+                    }
+                    if !x.2 && from_param {
                         x.0 = lab;
+                        x.2 = true;
                     }
                 } else {
-                    space.push((lab, v));
+                    space.push((lab, v, from_param));
                 }
                 true
             };
-            for (v, sp) in &reg.reset_arcs {
-                let _ = sp;
+            // `addExprToStateSpace`
+            let add_expr = |cx: &mut Self,
+                            space: &mut Vec<(String, u128, bool)>,
+                            e: Ex<'a>|
+             -> bool {
+                match konst_status(e) {
+                    KStatus::Ok(v, _, _) => add_value(cx, space, Pos::Tok(e.source_range()), v, e),
+                    KStatus::Xz => {
+                        cx.warn(
+                            format!("Ignoring unsupported: FSM coverage on non-enum state variable '{name}' with X/Z state encoding values"),
+                            Pos::Tok(e.source_range()),
+                        );
+                        false
+                    }
+                    KStatus::NotConst => false,
+                }
+            };
+            for (v, at) in &reg.reset_arcs {
                 let v = norm(*v);
-                if !space.iter().any(|(_, sv)| *sv == v) {
-                    space.push((const_text(v, width, signed), v));
+                if !space.iter().any(|(_, sv, _)| *sv == v) {
+                    let _ = at;
+                    space.push((const_text(v, width, signed), v, false));
                 }
             }
             for it in &items {
-                for e in &it.conds {
-                    if !add(&mut space, *e) {
-                        return;
+                if !it.is_default {
+                    for e in &it.conds {
+                        if !add_expr(self, &mut space, *e) {
+                            return;
+                        }
                     }
                 }
-                self.target_values(it.body, assign, &mut |e| add(&mut space, e), &mut false);
+                // The target of a direct assignment (`collectStateSpace`).
+                if let Some((_, r)) = self.direct_assign(it.body, assign) {
+                    let rs = strip(r);
+                    let both = rs.kind() == EK::ConditionalOp
+                        && self.cond_const(it.body, assign).is_some();
+                    if both {
+                        for e in [rs.true_value(), rs.false_value()].into_iter().flatten() {
+                            if !add_expr(self, &mut space, e) {
+                                return;
+                            }
+                        }
+                    } else {
+                        match konst_status(r) {
+                            KStatus::Ok(v, _, _) => {
+                                if !add_value(self, &mut space, Pos::Tok(r.source_range()), v, r) {
+                                    return;
+                                }
+                            }
+                            _ => {
+                                let at = if rs.kind() == EK::ConditionalOp {
+                                    cond_op_pos(rs)
+                                } else {
+                                    Pos::Tok(r.source_range())
+                                };
+                                self.warn(
+                                    format!("Ignoring unsupported: FSM coverage on non-enum state variable '{name}' with non-constant target state values"),
+                                    at,
+                                );
+                                return;
+                            }
+                        }
+                    }
+                }
             }
             if space.len() < 2 {
                 return;
             }
         }
-        let find = |space: &[(String, u128)], v: u128| space.iter().position(|(_, sv)| *sv == norm(v));
+        let find =
+            |space: &[(String, u128, bool)], v: u128| space.iter().any(|(_, sv, _)| *sv == norm(v));
+        // `validateKnownStateValue`
+        let known = |cx: &mut Self,
+                     space: &[(String, u128, bool)],
+                     at: Pos,
+                     v: u128,
+                     w: u32,
+                     role: &str|
+         -> bool {
+            if find(space, v) {
+                return true;
+            }
+            let msg = if enum_backed {
+                let r = if role == "source" {
+                    "case item value"
+                } else {
+                    "assigned value"
+                };
+                format!(
+                    "Ignoring unsupported: FSM coverage on enum state variable '{name}': {r} {} is not present in the declared enum",
+                    text(v, w)
+                )
+            } else {
+                format!(
+                    "Ignoring unsupported: FSM coverage on non-enum state variable '{name}': {role} value {} is not present in the inferred state space",
+                    text(v, w)
+                )
+            };
+            cx.warn(msg, at);
+            false
+        };
         // Graph.
         let mut edges: Vec<Edge> = Vec::new();
-        for (v, _) in &reg.reset_arcs {
-            if find(&space, *v).is_some() {
-                edges.push(Edge { from: From::Reset, to: norm(*v) });
+        for (v, at) in &reg.reset_arcs {
+            if known(self, &space, *at, *v, width, "target") {
+                edges.push(Edge {
+                    from: From::Reset,
+                    to: norm(*v),
+                });
             }
         }
-        for ItemSpec {
+        'items: for ItemSpec {
             conds,
             body,
             is_default,
             guard: _,
+            at: item_at,
         } in items
         {
             let mut froms: Vec<From> = Vec::new();
@@ -1227,32 +1418,48 @@ impl<'a> Ctx<'a, '_> {
                 }
                 froms.push(From::Default);
             } else {
-                let mut bad = false;
                 for c in conds {
-                    let Some((v, _, _)) = konst(c) else { continue };
-                    if find(&space, v).is_none() {
-                        bad = true;
-                        break;
+                    let Some((v, w, _)) = konst(c) else { continue };
+                    let at = if chain {
+                        item_at
+                    } else {
+                        Pos::Tok(c.source_range())
+                    };
+                    if !known(self, &space, at, v, w, "source") {
+                        if chain {
+                            break 'items;
+                        }
+                        continue 'items;
                     }
                     froms.push(From::State(norm(v)));
                 }
-                if bad && chain {
-                    break;
-                }
-                if bad || froms.is_empty() {
+                if froms.is_empty() {
                     continue;
                 }
             }
             let mut tos: Vec<u128> = Vec::new();
-            if let Some((_, r)) = self.direct_assign(body, assign)
-                && let Some((v, _, _)) = konst(r)
+            if let Some((st, r)) = self.direct_assign(body, assign)
+                && let Some((v, w, _)) = konst(r)
             {
-                if find(&space, v).is_none() {
+                let at = assign_parts(st).map_or(item_at, |(l, _)| Pos::AssignOp(l.source_range()));
+                if !known(self, &space, at, v, w, "target") {
                     continue;
                 }
                 tos.push(norm(v));
-            } else if let Some((t, e)) = self.cond_const(body, assign).or_else(|| self.if_const(body, assign)) {
-                if find(&space, t).is_none() || find(&space, e).is_none() {
+            } else if let Some((t, e)) = self
+                .cond_const(body, assign)
+                .or_else(|| self.if_const(body, assign))
+            {
+                let at = match first(body) {
+                    Some(f) if f.kind() == SK::Conditional => Pos::Kw(f.source_range()),
+                    Some(f) => {
+                        assign_parts(f).map_or(item_at, |(l, _)| Pos::AssignOp(l.source_range()))
+                    }
+                    None => item_at,
+                };
+                if !known(self, &space, at, t, width, "target")
+                    || !known(self, &space, at, e, width, "target")
+                {
                     continue;
                 }
                 tos.push(norm(t));
@@ -1266,11 +1473,7 @@ impl<'a> Ctx<'a, '_> {
                 }
             }
         }
-        let expand = if attr.expand != Expand::Default {
-            attr.expand
-        } else {
-            Expand::Default
-        };
+        let expand = attr.expand;
         // First graph for a state variable wins; later cases add their arcs.
         if let Some((_, f)) = self.fsms.iter_mut().find(|(s, _)| *s == reg.state) {
             f.edges.extend(edges);
@@ -1282,7 +1485,10 @@ impl<'a> Ctx<'a, '_> {
             width,
             signed,
             anchor,
-            states: space.iter().map(|(l, v)| (l.clone(), norm(*v))).collect(),
+            states: space
+                .iter()
+                .map(|(l, v, _)| (l.clone(), norm(*v)))
+                .collect(),
             edges,
             expand,
         };
@@ -1312,6 +1518,8 @@ impl<'a> Ctx<'a, '_> {
 }
 
 struct ItemSpec<'a> {
+    /// Where a warning about the item as a whole sits (an if-chain branch's `if`).
+    at: Pos,
     conds: Vec<Ex<'a>>,
     body: Option<St<'a>>,
     is_default: bool,
@@ -1321,6 +1529,8 @@ struct ItemSpec<'a> {
 }
 
 struct Branch<'a> {
+    /// The branch's `if`.
+    span: SourceSpan,
     value: Ex<'a>,
     body: Option<St<'a>>,
     guard: bool,
@@ -1396,9 +1606,12 @@ impl Fsm {
         let complete = width < 64 && n as u128 == 1u128 << width;
         // Arc count check (`getArcCountWithExpansion`).
         let reset_out = self.edges.iter().filter(|e| e.from == From::Reset).count();
-        let default_out = self.edges.iter().filter(|e| e.from == From::Default).count();
-        let has_default = self.edges.iter().any(|e| e.from == From::Default)
-            || false;
+        let default_out = self
+            .edges
+            .iter()
+            .filter(|e| e.from == From::Default)
+            .count();
+        let has_default = self.edges.iter().any(|e| e.from == From::Default) || false;
         let _ = has_default;
         let count: Option<u128> = match expand {
             Expand::Auto | Expand::Default => {
@@ -1423,8 +1636,17 @@ impl Fsm {
         };
         match count {
             Some(c) if max_arcs >= 0 && c <= max_arcs as u128 => {}
-            Some(c) => return Err(format!("Exceeded size of --coverage-fsm-max-arcs {max_arcs} with: {c}")),
-            None => return Err(format!("Exceeded size of --coverage-fsm-max-arcs {max_arcs} with: {}", u64::MAX)),
+            Some(c) => {
+                return Err(format!(
+                    "Exceeded size of --coverage-fsm-max-arcs {max_arcs} with: {c}"
+                ));
+            }
+            None => {
+                return Err(format!(
+                    "Exceeded size of --coverage-fsm-max-arcs {max_arcs} with: {}",
+                    u64::MAX
+                ));
+            }
         }
         let expand_all = expand != Expand::Auto;
         let reset_targets: Vec<u128> = self
@@ -1459,36 +1681,37 @@ impl Fsm {
             });
         };
         // `buildExpandedTransitionHandler`
-        let expanded = |pts: &mut Vec<Pt>, to: u128, tl: &str, consider_undefs: bool, only_terminal: bool| {
-            let mut handled: Vec<u128> = Vec::new();
-            for e in in_edges(to) {
-                if let From::State(f) = e.from {
-                    if handled.contains(&f) {
+        let expanded =
+            |pts: &mut Vec<Pt>, to: u128, tl: &str, consider_undefs: bool, only_terminal: bool| {
+                let mut handled: Vec<u128> = Vec::new();
+                for e in in_edges(to) {
+                    if let From::State(f) = e.from {
+                        if handled.contains(&f) {
+                            continue;
+                        }
+                        handled.push(f);
+                        if f != to {
+                            arc(pts, f, label(f), to, tl.to_string(), false);
+                        }
+                    }
+                }
+                for (fl, f) in &self.states {
+                    if handled.contains(f) {
                         continue;
                     }
-                    handled.push(f);
-                    if f != to {
-                        arc(pts, f, label(f), to, tl.to_string(), false);
+                    if *f != to && (!only_terminal || out_edges(*f).next().is_none()) {
+                        arc(pts, *f, fl.clone(), to, tl.to_string(), true);
                     }
                 }
-            }
-            for (fl, f) in &self.states {
-                if handled.contains(f) {
-                    continue;
-                }
-                if *f != to && (!only_terminal || out_edges(*f).next().is_none()) {
-                    arc(pts, *f, fl.clone(), to, tl.to_string(), true);
-                }
-            }
-            if !complete && consider_undefs {
-                for u in &undefined {
-                    let l = bits_label(*u, width);
-                    if l != tl {
-                        arc(pts, *u, l, to, tl.to_string(), true);
+                if !complete && consider_undefs {
+                    for u in &undefined {
+                        let l = bits_label(*u, width);
+                        if l != tl {
+                            arc(pts, *u, l, to, tl.to_string(), true);
+                        }
                     }
                 }
-            }
-        };
+            };
         for (sl, sv) in &self.states {
             pts.push(Pt {
                 state: true,
@@ -1547,7 +1770,10 @@ pub(crate) fn finish_fsms(
     tree: &crate::defs::InstTree,
 ) {
     use crate::defs::Item;
-    use carc_ir::{Idx, Arg, BodyBuilder, Const, ConstBits, Op, Place, ProcKind, Process, Sensitivity, SysFn, WriteKind};
+    use carc_ir::{
+        Arg, BodyBuilder, Const, ConstBits, Idx, Op, Place, ProcKind, Process, Sensitivity, SysFn,
+        WriteKind,
+    };
     use carcilator_rt::covpts::{FLD, REC};
     let info = cx.info();
     let procs: Vec<(Symbol<'_>, Statement<'_>)> = info
@@ -1586,10 +1812,7 @@ pub(crate) fn finish_fsms(
             _ => None,
         })
         .collect();
-    let (fsms, _warns) = detect(&procs, &conts, &o);
-    if fsms.is_empty() {
-        return;
-    }
+    let (fsms, warns) = detect(&procs, &conts, &o);
     // The instances of this definition, with their paths.
     let mut insts: Vec<String> = Vec::new();
     for i in 0..tree.def.len() {
@@ -1605,6 +1828,40 @@ pub(crate) fn finish_fsms(
         names.reverse();
         insts.push(names.join("."));
     }
+    // Warnings: one per instance (the diagnostics layer drops the repeats of one message).
+    let mut srcs = SrcCache::default();
+    for w in &warns {
+        let Some((file, line, col, len)) = srcs.locate(cx.design, w.at) else {
+            continue;
+        };
+        for path in &insts {
+            let other = w.other.as_ref().and_then(|(p, var)| {
+                let (f, l, c, n) = srcs.locate(cx.design, *p)?;
+                Some((
+                    f,
+                    l,
+                    c,
+                    n,
+                    format!(
+                        "... Location of first supported candidate for '{path}.{var}'"
+                    ),
+                ))
+            });
+            cx.msgs.push(crate::Msg {
+                file: file.clone(),
+                line,
+                col,
+                text: w.msg.clone(),
+                diag: Some(Box::new(crate::DiagInfo {
+                    error: false,
+                    code: w.code,
+                    len,
+                    inst: path.clone(),
+                    other,
+                })),
+            });
+        }
+    }
     let (fsm_expand, max_arcs) = {
         let g = cx.cov.as_ref().expect("coverage generator");
         (g.o.fsm_expand, g.o.fsm_max_arcs)
@@ -1616,7 +1873,32 @@ pub(crate) fn finish_fsms(
         };
         let pts = match f.points(fsm_expand, max_arcs) {
             Ok(p) => p,
-            Err(_) => continue,
+            Err(text) => {
+                // `sampleVscp->v3error`: at the declaration of the state variable.
+                let (line, col) = {
+                    let g = cx.cov.as_mut().expect("coverage generator");
+                    g.pos_of(cx.design, info.var_syms[vid.index()].expect("state variable"))
+                };
+                if let Some((file, line, col, len)) = srcs.locate_lc(cx.design, f.anchor, line, col, &f.name) {
+                    for path in &insts {
+                        cx.msgs.push(crate::Msg {
+                            file: file.clone(),
+                            line,
+                            col,
+                            text,
+                            diag: Some(Box::new(crate::DiagInfo {
+                                error: true,
+                                code: "EC_ERROR",
+                                len,
+                                inst: path.clone(),
+                                other: None,
+                            })),
+                        });
+                        break;
+                    }
+                }
+                continue;
+            }
         };
         let (file, line, col) = match cx.design.session().resolve_location(f.anchor.start) {
             Some(l) => (
@@ -1726,7 +2008,12 @@ pub(crate) fn finish_fsms(
                     op: carcilator_rt::covpts::op::PT_FSM,
                     text: String::new(),
                 },
-                vec![Arg::Val(kv), Arg::Val(cur128), Arg::Val(old128), Arg::Val(first128)],
+                vec![
+                    Arg::Val(kv),
+                    Arg::Val(cur128),
+                    Arg::Val(old128),
+                    Arg::Val(first128),
+                ],
             ),
         );
         let one = lw.b.uint(1, 1);
@@ -1740,5 +2027,93 @@ pub(crate) fn finish_fsms(
             body,
             loc: carc_ir::SrcLoc::NONE,
         });
+    }
+}
+
+
+/// Source files read to size a diagnostic's caret: the lines of each.
+#[derive(Default)]
+struct SrcCache {
+    files: std::collections::HashMap<String, Option<Vec<String>>>,
+}
+
+impl SrcCache {
+    fn line(&mut self, file: &str, line: u32) -> Option<String> {
+        self.files
+            .entry(file.to_string())
+            .or_insert_with(|| {
+                let t = std::fs::read_to_string(file).ok()?;
+                Some(t.split('\n').map(str::to_string).collect())
+            })
+            .as_ref()?
+            .get(line.checked_sub(1)? as usize)
+            .cloned()
+    }
+
+    /// `(file, line, column, length)` of a position of Verilator's tree for `p`.
+    fn locate(&mut self, d: &sv_lang::Design, p: Pos) -> Option<(String, u32, u32, u32)> {
+        let at = |loc: sv_lang::SourceLoc| d.session().resolve_location(loc);
+        match p {
+            Pos::Kw(sp) | Pos::Tok(sp) => {
+                let l = at(sp.start)?;
+                let (line, col) = (l.line as u32, l.column as u32);
+                let text = self.line(&l.file, line)?;
+                let rest = text.get(col as usize - 1..)?;
+                let ident = rest
+                    .bytes()
+                    .take_while(|&c| carc_front::src_text::is_ident_byte(c))
+                    .count() as u32;
+                let len = match (matches!(p, Pos::Tok(_)), at(sp.end)) {
+                    (true, Some(e)) if e.line == l.line && e.column > l.column => {
+                        (e.column - l.column) as u32
+                    }
+                    _ => ident.max(1),
+                };
+                Some((carc_front::compile::display_name(&l.file), line, col, len))
+            }
+            Pos::AssignOp(sp) | Pos::CondOp(sp) => {
+                let e = at(sp.end)?;
+                let (line, col0) = (e.line as u32, e.column as u32);
+                let text = self.line(&e.file, line)?;
+                let rest = text.get(col0 as usize - 1..)?;
+                let pats: &[&str] = if matches!(p, Pos::AssignOp(_)) {
+                    &["<=", "="]
+                } else {
+                    &["?"]
+                };
+                let (off, pat) = pats
+                    .iter()
+                    .filter_map(|pat| rest.find(pat).map(|o| (o, *pat)))
+                    .min_by_key(|(o, _)| *o)?;
+                Some((
+                    carc_front::compile::display_name(&e.file),
+                    line,
+                    col0 + off as u32,
+                    pat.len() as u32,
+                ))
+            }
+        }
+    }
+
+    /// The position of the declaration `name` found at `(line, col)` in the file of `p`.
+    fn locate_lc(
+        &mut self,
+        d: &sv_lang::Design,
+        p: SourceSpan,
+        line: u32,
+        col: u32,
+        name: &str,
+    ) -> Option<(String, u32, u32, u32)> {
+        let l = d.session().resolve_location(p.start)?;
+        let text = self.line(&l.file, line)?;
+        // The declaration's name, at or after `col`.
+        let from = text.get(col as usize - 1..)?;
+        let off = from.find(name)?;
+        Some((
+            carc_front::compile::display_name(&l.file),
+            line,
+            col + off as u32,
+            name.len() as u32,
+        ))
     }
 }

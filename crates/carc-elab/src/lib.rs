@@ -36,8 +36,8 @@ mod codecov;
 mod covergroup;
 mod defs;
 mod enummeth;
-mod fsmcov;
 mod expr;
+mod fsmcov;
 mod loc;
 mod prim;
 pub mod randinit;
@@ -95,6 +95,9 @@ pub struct ElabOptions {
     pub coverage_merge_instances: bool,
     /// Code coverage kinds (`--coverage-line`, `-branch`, `-toggle`, ...), see [`codecov`].
     pub code_cov: CodeCov,
+    /// `--lint-only`: report only the located warnings of the elaboration (FSM coverage), not the
+    /// constructs it cannot lower.
+    pub lint_only: bool,
 }
 
 impl Default for ElabOptions {
@@ -113,6 +116,7 @@ impl Default for ElabOptions {
             coverage_max_bins: 1024,
             coverage_merge_instances: false,
             code_cov: CodeCov::default(),
+            lint_only: false,
         }
     }
 }
@@ -124,6 +128,67 @@ pub(crate) struct Msg {
     pub line: u32,
     pub col: u32,
     pub text: String,
+    /// A warning or error of its own code (`%Warning-COVERIGN`) instead of `UNSUPPORTED`.
+    pub diag: Option<Box<DiagInfo>>,
+}
+
+/// A located warning or error: the code, the extent of its caret, the instance note and an
+/// optional second location.
+#[derive(Clone, Debug)]
+pub(crate) struct DiagInfo {
+    pub error: bool,
+    pub code: &'static str,
+    /// Length of the first location (the caret and tildes).
+    pub len: u32,
+    /// `... note: In instance 'x'`.
+    pub inst: String,
+    /// `file`, `line`, `col`, `len` and the text after `warnOther()`.
+    pub other: Option<(String, u32, u32, u32, String)>,
+}
+
+/// Emit a warning or error with its own code, a caret and an instance note.
+fn emit_located(diag: &mut Diag, m: &Msg, i: &DiagInfo) {
+    use std::collections::HashMap;
+    fn src_of(f: &str) -> Option<String> {
+        std::fs::read_to_string(f).ok()
+    }
+    let name = carc_front::compile::display_name(&m.file);
+    if let Some(src) = src_of(&m.file) {
+        diag.files.set_source(&name, &src);
+    }
+    let fl = diag
+        .files
+        .intern(&name, m.line, m.col, m.line, m.col + i.len.max(1));
+    let mut msg = m.text.clone();
+    let mut no_context = false;
+    if let Some((f, l, c, n, t)) = &i.other {
+        let oname = carc_front::compile::display_name(f);
+        if let Some(src) = src_of(f) {
+            diag.files.set_source(&oname, &src);
+        }
+        let ofl = diag.files.intern(&oname, *l, *c, *l, *c + (*n).max(1));
+        msg.push('\n');
+        msg += diag.files.warn_context_primary(fl).trim_end_matches('\n');
+        msg.push('\n');
+        msg += &diag.files.warn_other(ofl);
+        msg += t;
+        msg.push('\n');
+        msg += diag.files.warn_context_primary(ofl).trim_end_matches('\n');
+        no_context = true;
+    }
+    let _: HashMap<(), ()> = HashMap::new();
+    let extra = if i.inst.is_empty() {
+        String::new()
+    } else {
+        format!("... note: In instance '{}'", i.inst)
+    };
+    let code = carc_util::Code::from_name(i.code);
+    let sev = if i.error {
+        Severity::Error
+    } else {
+        Severity::Warning
+    };
+    diag.emit_ex(sev, Some(code), fl, &msg, &extra, no_context);
 }
 
 /// Elaborate `design` into CIR. Unsupported constructs are reported through `diag` as
@@ -134,8 +199,16 @@ pub fn elaborate(design: &sv_lang::Design, diag: &mut Diag) -> Design {
 
 /// [`elaborate`] with explicit options.
 pub fn elaborate_with(design: &sv_lang::Design, diag: &mut Diag, opts: ElabOptions) -> Design {
+    let lint_only = opts.lint_only;
     let (d, msgs) = defs::elaborate(design, opts);
     for m in msgs {
+        if let Some(i) = &m.diag {
+            emit_located(diag, &m, i);
+            continue;
+        }
+        if lint_only {
+            continue;
+        }
         let fl = if m.line == 0 {
             carc_util::FileLineId::NONE
         } else {

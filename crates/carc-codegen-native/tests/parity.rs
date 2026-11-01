@@ -128,3 +128,61 @@ endmodule
     );
     assert!(out.contains("status 3"), "{out}");
 }
+
+#[test]
+fn comb_process_calls_package_function() {
+    let out = same(
+        "comb_pkg_call",
+        r#"
+package p;
+  function automatic int num_bytes(input int size); return 1 << size; endfunction
+endpackage
+module t;
+  typedef struct packed { logic [31:0] addr; logic [2:0] size; } meta_t;
+  meta_t rd_meta_q, rd_meta;
+  always_comb begin
+    rd_meta = rd_meta_q;
+    rd_meta.addr = rd_meta_q.addr + p::num_bytes(int'(rd_meta_q.size));
+  end
+  initial begin
+    rd_meta_q.addr = 32'h100;
+    rd_meta_q.size = 3'd2;
+    #1;
+    $display("addr=%h", rd_meta.addr);
+    rd_meta_q.size = 3'd3;
+    #1;
+    $display("addr=%h", rd_meta.addr);
+    $finish;
+  end
+endmodule
+"#,
+    );
+    assert!(
+        out.contains("addr=00000104") && out.contains("addr=00000108"),
+        "{out}"
+    );
+}
+
+#[test]
+fn comb_process_reads_package_variable_through_function() {
+    let out = same(
+        "comb_pkg_var",
+        r#"
+package p;
+  int base = 5;
+  function automatic int plus(input int x); return x + base; endfunction
+endpackage
+module t;
+  int a, y;
+  always_comb y = p::plus(a);
+  initial begin
+    a = 1; #1 $display("y=%0d", y);
+    p::base = 10; #1 $display("y=%0d", y);
+    a = 2; #1 $display("y=%0d", y);
+    $finish;
+  end
+endmodule
+"#,
+    );
+    assert!(out.contains("y=6") && out.contains("y=12"), "{out}");
+}

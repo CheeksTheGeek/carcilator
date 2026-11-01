@@ -133,12 +133,22 @@ pub(crate) fn term_cells(code: &str) -> Vec<u32> {
 struct Rw {
     /// Cell id -> (expression of the value, is a bit vector).
     reads: BTreeMap<u32, (String, bool)>,
-    reads_other: bool,
     writes: BTreeSet<u32>,
-    seen: BTreeSet<(usize, usize)>,
+    /// Functions already visited: (owner kind, owner index, instance, function).
+    seen: BTreeSet<(u8, usize, usize, usize)>,
 }
 
-fn place_cell(cx: &Cx, inst: usize, pl: &Place) -> Option<(u32, String, bool)> {
+impl Rw {
+    fn new() -> Self {
+        Rw {
+            reads: BTreeMap::new(),
+            writes: BTreeSet::new(),
+            seen: BTreeSet::new(),
+        }
+    }
+}
+
+fn place_cell(cx: &Cx, inst: usize, own: Own, pl: &Place) -> Option<(u32, String, bool)> {
     let pkg_cell = |pk: usize, v: usize| {
         let h = cx.hier.as_ref()?;
         let bits =
@@ -148,7 +158,7 @@ fn place_cell(cx: &Cx, inst: usize, pl: &Place) -> Option<(u32, String, bool)> {
         Some(((h.pkgbase[pk] + v) as u32, format!("w.pk{pk}v{v}"), bits))
     };
     let (i, v) = match pl.root()? {
-        Place::Var(v) => match cx.own {
+        Place::Var(v) => match own {
             Own::Pkg(pk) => return pkg_cell(pk, v.index()),
             _ => (inst, v.index()),
         },
@@ -166,36 +176,62 @@ fn place_cell(cx: &Cx, inst: usize, pl: &Place) -> Option<(u32, String, bool)> {
     Some((loc.cell, format!("w.{}", loc.field), loc.bits))
 }
 
-fn collect_rw(cx: &Cx, inst: usize, body: &Body, rw: &mut Rw) -> Res<()> {
+/// Cells `body` (owned by `own`, running in instance `inst`) and the functions it calls read and
+/// write. As `carc-interp`'s `collect_rw`: package, static and method calls are followed; reads
+/// through a class handle and calls whose target is chosen at run time (`Virtual`) are not
+/// tracked.
+fn collect_rw(cx: &Cx, inst: usize, own: Own, body: &Body, rw: &mut Rw) -> Res<()> {
     let d = cx.d;
     for vd in body.values.iter() {
         match &vd.op {
             Op::Read(pl) | Op::Triggered(pl) => {
-                if let Some((c, f, bits)) = place_cell(cx, inst, pl) {
+                if let Some((c, f, bits)) = place_cell(cx, inst, own, pl) {
                     rw.reads.insert(c, (f, bits));
                 }
             }
             Op::Write { place, .. } | Op::Trigger(place) | Op::NbTrigger(place) => {
-                if let Some((c, _, _)) = place_cell(cx, inst, place) {
+                if let Some((c, _, _)) = place_cell(cx, inst, own, place) {
                     rw.writes.insert(c);
                 }
             }
             Op::Call { callee, .. } => {
-                let (t, f) = match callee {
-                    carc_ir::Callee::Func(f) => (inst, *f),
+                let (t, o, f) = match callee {
+                    carc_ir::Callee::Func(f) => (inst, own, f.index()),
+                    carc_ir::Callee::Pkg(p, f) => (inst, Own::Pkg(p.index()), f.index()),
                     carc_ir::Callee::Hier(path, f) => match cx.walk(inst, path) {
-                        Some(t) => (t, *f),
+                        Some(t) => (t, Own::Def, f.index()),
                         None => return unsup("unresolvable hierarchical call"),
                     },
-                    _ => {
-                        // Package, class and method calls: conservatively unknown reads.
-                        rw.reads_other = true;
-                        continue;
+                    carc_ir::Callee::Static(c, f) | carc_ir::Callee::Method(_, c, f) => {
+                        (inst, Own::Class(c.index()), f.index())
                     }
+                    carc_ir::Callee::Virtual(..) => continue,
                 };
-                if rw.seen.insert((t, f.index())) {
-                    let def = &d.defs[d.insts[InstId::new(t)].def];
-                    collect_rw(cx, t, &def.bodies[def.funcs[f].body], rw)?;
+                let (kind, oid) = match o {
+                    Own::Def => (0u8, 0),
+                    Own::Pkg(p) => (1, p),
+                    Own::Class(c) => (2, c),
+                };
+                if rw.seen.insert((kind, oid, t, f)) {
+                    let fid = carc_ir::FuncId::new(f);
+                    let (funcs, bodies) = match o {
+                        Own::Def => {
+                            let def = &d.defs[d.insts[InstId::new(t)].def];
+                            (&def.funcs, &def.bodies)
+                        }
+                        Own::Pkg(p) => {
+                            let pk = &d.packages[carc_ir::PkgId::new(p)];
+                            (&pk.funcs, &pk.bodies)
+                        }
+                        Own::Class(c) => {
+                            let cl = &d.classes[carc_ir::ClassId::new(c)];
+                            (&cl.funcs, &cl.bodies)
+                        }
+                    };
+                    let Some(func) = funcs.get(fid) else {
+                        return unsup("call of a function that does not exist");
+                    };
+                    collect_rw(cx, t, o, &bodies[func.body], rw)?;
                 }
             }
             _ => {}
@@ -206,16 +242,8 @@ fn collect_rw(cx: &Cx, inst: usize, body: &Body, rw: &mut Rw) -> Res<()> {
 
 /// Statements building `terms` (a change on every cell `body` reads, as `subscribe_cells`).
 pub(crate) fn read_terms(cx: &Cx, inst: usize, body: &Body) -> Res<String> {
-    let mut rw = Rw {
-        reads: BTreeMap::new(),
-        reads_other: false,
-        writes: BTreeSet::new(),
-        seen: BTreeSet::new(),
-    };
-    collect_rw(cx, inst, body, &mut rw)?;
-    if rw.reads_other {
-        return unsup("wait(condition) reading a package or class member");
-    }
+    let mut rw = Rw::new();
+    collect_rw(cx, inst, cx.own, body, &mut rw)?;
     let mut terms = String::from("let mut terms = Terms::new();\n");
     for (c, (f, bits)) in &rw.reads {
         if *bits {
@@ -276,13 +304,8 @@ fn emit_proc<'a>(
     if let (Spawn::AlwaysSens, Sensitivity::Explicit(ev)) = (sk, sens)
         && !body.may_suspend()
     {
-        let mut rw = Rw {
-            reads: BTreeMap::new(),
-            reads_other: false,
-            writes: BTreeSet::new(),
-            seen: BTreeSet::new(),
-        };
-        collect_rw(cx, inst, body, &mut rw)?;
+        let mut rw = Rw::new();
+        collect_rw(cx, inst, cx.own, body, &mut rw)?;
         let mut em = Em::new(cx, body, None);
         em.term_init = true;
         let code = em.terms_code(ev)?;
@@ -316,16 +339,8 @@ fn emit_proc<'a>(
             "if k.finishing() { k.end(tc.tid); } else { k.wake(tc.tid); }\n".to_string()
         }
         Spawn::Comb => {
-            let mut rw = Rw {
-                reads: BTreeMap::new(),
-                reads_other: false,
-                writes: BTreeSet::new(),
-                seen: BTreeSet::new(),
-            };
-            collect_rw(cx, inst, body, &mut rw)?;
-            if rw.reads_other {
-                return unsup("combinational process reading a package or class member");
-            }
+            let mut rw = Rw::new();
+            collect_rw(cx, inst, cx.own, body, &mut rw)?;
             if exclude_writes {
                 // LRM 9.2.2.2.1 excludes an expression the block also writes, by longest static
                 // prefix: a written element of an unpacked array does not exclude the other

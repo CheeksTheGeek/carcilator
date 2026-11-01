@@ -1041,6 +1041,8 @@ fn plan_with(
             }
         }
     }
+    // A wide native variable nobody writes (no static unit, no event-driven code) is a constant.
+    comb_in.retain(|v| nat_width(d, top_def, carc_ir::VarId::new(*v)).is_none_or(|w| w <= 128));
     // Top variables that are trigger sources and that no static unit writes: dynamic code moves them.
     let mut trig_top: BTreeSet<usize> = BTreeSet::new();
     for cur in &trig_cur {

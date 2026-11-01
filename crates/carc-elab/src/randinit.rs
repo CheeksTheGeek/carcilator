@@ -225,5 +225,38 @@ pub fn apply(d: &mut Design, spec: &ResetSpec<'_>) {
             let body = d.defs[def].bodies.push(b.finish());
             d.defs[def].vars[vid].init = Some(body);
         }
+        inline_in_inits(&mut d.defs[def], &home, spec);
+    }
+}
+
+/// Declaration initialisers run in variable order, and the `__Vxrand___N` variables come after
+/// the declared ones, so an initialiser that reads one would see 0. In those bodies the read
+/// becomes the reset call itself (the value is a function of seed, scope and name only).
+fn inline_in_inits(def: &mut carc_ir::Definition, home: &Home, spec: &ResetSpec<'_>) {
+    let xr: HashMap<usize, u64> = def
+        .vars
+        .iter_enumerated()
+        .filter(|(_, v)| v.name.as_str().starts_with(XRAND_PREFIX))
+        .map(|(i, v)| (i.index(), murmur64_hash(&join(&home.rel, v.name.as_str()))))
+        .collect();
+    if xr.is_empty() {
+        return;
+    }
+    let inits: Vec<_> = def.vars.iter().filter_map(|v| v.init).collect();
+    for b in inits {
+        for vd in def.bodies[b].values.iter_mut() {
+            if let Op::Read(Place::Var(v)) = &vd.op
+                && let Some(&salt) = xr.get(&v.index())
+            {
+                vd.op = Op::SysCall(
+                    SysFn::RandReset {
+                        scope: join(spec.root, &home.scope),
+                        salt,
+                        assign: true,
+                    },
+                    Vec::new(),
+                );
+            }
+        }
     }
 }

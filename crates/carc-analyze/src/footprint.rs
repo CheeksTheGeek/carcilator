@@ -1053,7 +1053,11 @@ pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footp
                 let imp = env.d.imports.get(*import);
                 let pure = imp.is_some_and(|i| i.pure_fn && !i.context);
                 fp.flags.side_effects |= !pure;
-                if !imp.is_some_and(|i| dpi_static_ok(&env.d.types, i) && !i.is_task) {
+                // A `$c` with Rust text (`--inline-rust`) gets the scoped model handle and may
+                // touch any public variable: it runs on the kernel, never in static code.
+                if !imp.is_some_and(|i| {
+                    dpi_static_ok(&env.d.types, i) && !i.is_task && (!i.inline_rust || i.pure_fn)
+                }) {
                     fp.flags.dpi = true;
                 }
                 match imp {

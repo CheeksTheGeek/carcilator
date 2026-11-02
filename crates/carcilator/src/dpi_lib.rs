@@ -513,7 +513,10 @@ pub(crate) fn root_header(prefix: &str, d: &Design, scope_prefix: &str) -> Strin
             let (dotted, flat) = if dotted.is_empty() {
                 (nm.to_owned(), cxx_ident(nm))
             } else {
-                (format!("{dotted}.{nm}"), format!("{flat}__DOT__{}", cxx_ident(nm)))
+                (
+                    format!("{dotted}.{nm}"),
+                    format!("{flat}__DOT__{}", cxx_ident(nm)),
+                )
             };
             for v in d.defs[inst.def].vars.iter() {
                 if !v.attrs.public || matches!(v.kind, carc_ir::VarKind::Param { .. }) {
@@ -885,6 +888,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cxx_model_name_and_port_types() {
+        let t = "std::unique_ptr<VM_PREFIX> top{new VM_PREFIX{ctx.get(), \"top\"}};";
+        assert_eq!(cxx_top_name(t, "Vt_x").as_deref(), Some("top"));
+        assert_eq!(
+            cxx_top_name("new Vt_x(\"tb\")", "Vt_x").as_deref(),
+            Some("tb")
+        );
+        assert_eq!(cxx_top_name("new VM_PREFIX;", "Vt_x"), None);
+        assert_eq!(port_ctype(1), "CData");
+        assert_eq!(port_ctype(33), "QData");
+        assert_eq!(port_ctype(128), "VlWide<4>");
+    }
+
+    #[test]
     fn main_detection() {
         assert!(defines_main(
             "#include <x>\nint main(int argc, char** argv) {}"
@@ -922,7 +939,7 @@ mod tests {
             nargs: 0,
             ret_bits: 32,
         });
-        let g = inline_c_glue(&d);
+        let g = inline_c_glue(&d, false);
         // The test's C++ function is declared inside a C++-linkage body, not an `extern "C"` one.
         assert!(g.contains("static int carc_cpp_0_body(void) { return [] {"));
         assert!(g.contains("extern \"C\" int carc_cpp_0(void) { return carc_cpp_0_body(); }"));

@@ -472,8 +472,8 @@ fn native_flow(
                 .and_then(|p| std::fs::read_to_string(p).ok())
                 .unwrap_or_default();
             if !opts.flag("vpi")
-                && let name = crate::dpi_lib::cxx_top_name(&text, prefix)
-                    .unwrap_or_else(|| "TOP".to_owned())
+                && let name =
+                    crate::dpi_lib::cxx_top_name(&text, prefix).unwrap_or_else(|| "TOP".to_owned())
                 && !name.is_empty()
             {
                 let mut named = d.clone();
@@ -589,7 +589,11 @@ fn native_flow(
     if !gopts.vpi && (parts.cpp_main.is_some() || !d.inline_c.is_empty()) {
         gopts.extra_deps.push(format!(
             "carcilator-vpi = {{ path = {:?} }}",
-            gopts.crates_root.join("carcilator-vpi").display().to_string()
+            gopts
+                .crates_root
+                .join("carcilator-vpi")
+                .display()
+                .to_string()
         ));
         if parts.cpp_main.is_none() {
             gopts.main_tail.push_str(
@@ -613,7 +617,13 @@ fn native_flow(
                 Ok(p) => p.libs,
                 Err(why) => return Some(fail(&format!("%Error: carcilator: {why}"))),
             };
-            match crate::dpi_lib::prepare_native(opts, renamed.as_ref().unwrap_or(d), prefix, &libs, &scope_prefix) {
+            match crate::dpi_lib::prepare_native(
+                opts,
+                renamed.as_ref().unwrap_or(d),
+                prefix,
+                &libs,
+                &scope_prefix,
+            ) {
                 Ok(Some(nl)) => {
                     gopts.dpi_archive = nl.archive;
                     gopts.dpi_link = nl.link;

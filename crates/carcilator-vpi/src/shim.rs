@@ -17,10 +17,10 @@
 
 use crate::core;
 use carcilator_rt::FileLine;
-use carcilator_rt::model::{ContextRef, PortAccess, VerilatedModel};
-use std::cell::{Cell, RefCell};
 use carcilator_rt::model::TraceFile;
+use carcilator_rt::model::{ContextRef, PortAccess, VerilatedModel};
 use carcilator_trace::{fst::FstWriter, saif::SaifWriter, vcd::VcdWriter};
+use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, c_char};
 use std::fs::File;
 use std::io::BufWriter;
@@ -54,11 +54,11 @@ pub trait ShimModel {
 /// [`TraceFile`] per file format.
 pub enum Sess {
     /// `.vcd`.
-    Vcd(TraceFile<VcdWriter<BufWriter<File>>>),
+    Vcd(Box<TraceFile<VcdWriter<BufWriter<File>>>>),
     /// `.fst`.
-    Fst(TraceFile<FstWriter<File>>),
+    Fst(Box<TraceFile<FstWriter<File>>>),
     /// `.saif`.
-    Saif(TraceFile<SaifWriter<BufWriter<File>>>),
+    Saif(Box<TraceFile<SaifWriter<BufWriter<File>>>>),
 }
 
 impl<M: VerilatedModel + PortAccess> ShimModel for M {
@@ -98,9 +98,9 @@ impl<M: VerilatedModel + PortAccess> ShimModel for M {
     }
     fn trace_open(&mut self, kind: i32, path: &str, levels: u32) -> std::io::Result<Sess> {
         Ok(match kind {
-            1 => Sess::Fst(TraceFile::fst(self, path, levels)?),
-            2 => Sess::Saif(TraceFile::saif(self, path, levels)?),
-            _ => Sess::Vcd(TraceFile::vcd(self, path, levels)?),
+            1 => Sess::Fst(Box::new(TraceFile::fst(self, path, levels)?)),
+            2 => Sess::Saif(Box::new(TraceFile::saif(self, path, levels)?)),
+            _ => Sess::Vcd(Box::new(TraceFile::vcd(self, path, levels)?)),
         })
     }
     fn trace_dump(&mut self, s: &mut Sess, time: u64) {
@@ -121,7 +121,10 @@ thread_local! {
 
 /// The C++ model registers how to move its port members to and from the Rust model.
 #[unsafe(no_mangle)]
-pub extern "C" fn carc_shim_register_sync(push: Option<extern "C" fn()>, pull: Option<extern "C" fn()>) {
+pub extern "C" fn carc_shim_register_sync(
+    push: Option<extern "C" fn()>,
+    pull: Option<extern "C" fn()>,
+) {
     SYNC.with(|s| s.set((push, pull)));
 }
 

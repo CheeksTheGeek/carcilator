@@ -57,6 +57,13 @@ pub enum Kind {
         dims: Vec<(i32, i32)>,
         pos: usize,
     },
+    /// The elements of an array variable (`VerilatedVpioRegIter`): every remaining unpacked
+    /// index tuple, last dimension fastest.
+    RegIter {
+        base: Box<VarH>,
+        tuples: Vec<Vec<i32>>,
+        pos: usize,
+    },
     /// Variables of a scope.
     VarIter {
         items: Vec<usize>,
@@ -147,6 +154,8 @@ struct State {
     next: BTreeMap<(u64, u64), CbEntry>,
     next_id: u64,
     err: ErrRec,
+    /// `Verilated::fatalOnVpiError` was switched off (the default is on).
+    nonfatal: bool,
     interned: HashMap<String, CString>,
 }
 
@@ -207,10 +216,15 @@ pub fn set_error(level: i32, file: &str, line: i32, msg: String) {
             line,
         }
     });
-    if level >= vpiError {
+    if level >= vpiError && !st(|s| s.nonfatal) {
         fatal(file, line, &message.to_string_lossy());
     }
     call_cbs(cbPLIError);
+}
+
+/// `Verilated::fatalOnVpiError(flag)`.
+pub fn set_fatal_on_error(flag: bool) {
+    st(|s| s.nonfatal = !flag);
 }
 
 /// `VL_VPI_ERROR_` from the VPI sources: the file name is Verilator's.
@@ -400,6 +414,11 @@ pub fn force_bits(vh: &VarH, value: Option<&BitVec>) -> bool {
 
 /// `VerilatedVpioVar::withIndex`: apply one index to the handle (`verilated_vpi.cpp:740-780`).
 pub fn with_index(src: &VarH, index: i32) -> Option<vpiHandle> {
+    with_index_h(src, index).map(|vh| new_handle(Kind::Var(Box::new(vh))))
+}
+
+/// `VerilatedVpioVar::withIndex` on a handle value.
+pub fn with_index_h(src: &VarH, index: i32) -> Option<VarH> {
     let t = vpi::table()?;
     let v = &t.vars[src.var];
     let nun = v.unpacked.len();
@@ -436,7 +455,7 @@ pub fn with_index(src: &VarH, index: i32) -> Option<vpiHandle> {
         vh.bit_off = src.bit_off + chunk * (index - r).unsigned_abs();
         vh.bit_w = chunk;
     }
-    Some(new_handle(Kind::Var(Box::new(vh))))
+    Some(vh)
 }
 
 // ----- callbacks -----
@@ -559,6 +578,16 @@ pub fn call_cbs(reason: i32) -> bool {
     }
     st(|s| s.call.clear());
     called
+}
+
+/// `VerilatedVpi::callTimedCbs`: the `cbAfterDelay` callbacks that are due.
+pub fn call_timed_cbs() -> bool {
+    call_cbs(cbAfterDelay)
+}
+
+/// `VerilatedVpiImp::hasCbs`.
+pub fn has_cbs(reason: i32) -> bool {
+    st(|s| !s.cur[reason as usize].is_empty())
 }
 
 /// `VerilatedVpiImp::callValueCbs` (`verilated_vpi.cpp:1396-1437`).

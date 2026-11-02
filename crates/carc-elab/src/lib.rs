@@ -200,7 +200,8 @@ pub fn elaborate(design: &sv_lang::Design, diag: &mut Diag) -> Design {
 /// [`elaborate`] with explicit options.
 pub fn elaborate_with(design: &sv_lang::Design, diag: &mut Diag, opts: ElabOptions) -> Design {
     let lint_only = opts.lint_only;
-    let (d, msgs) = defs::elaborate(design, opts);
+    let (mut d, msgs) = defs::elaborate(design, opts);
+    sys::resolve_inline_c(&mut d);
     let mut located = false;
     for m in msgs {
         if let Some(i) = &m.diag {

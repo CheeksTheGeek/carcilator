@@ -78,6 +78,35 @@ pub struct Design {
     /// Position of each instance in [`Design::vl_order`] (empty: not recorded, computed on demand).
     #[serde(default)]
     pub vl_rank: Vec<u32>,
+    /// Inline C++ (`$c`) that calls out of the model: each text becomes a C function
+    /// `carc_cpp_<n>` the host compiles next to the user's C++ (see [`InlineC`]); the design
+    /// reaches it through the DPI import of the same name.
+    #[serde(default)]
+    pub inline_c: Vec<InlineC>,
+}
+
+/// One `$c("...")` / `$cN("...")` whose C++ text the host compiles: the text pieces and the
+/// operand expressions interleave (`parts`: `Ok(text)` or `Err(operand index)`), as in
+/// Verilator's `AstCExpr`/`AstCStmt` (`V3Width.cpp` visit `AstCExpr`).
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq, Debug)]
+pub struct InlineC {
+    /// The C symbol, `carc_cpp_<n>`.
+    pub name: Symbol,
+    /// Text and operand pieces, in order.
+    pub parts: Vec<InlinePart>,
+    /// Number of operands.
+    pub nargs: usize,
+    /// Result width in bits (0: a statement, no value).
+    pub ret_bits: u32,
+}
+
+/// A piece of inline C++.
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq, Debug)]
+pub enum InlinePart {
+    /// Verbatim text.
+    Text(String),
+    /// Operand `i`, an `int`/`long long` parameter of the C function.
+    Arg(usize),
 }
 
 impl Default for Design {
@@ -102,6 +131,7 @@ impl Design {
             files: SourceMap::default(),
             no_inline: Vec::new(),
             vl_rank: Vec::new(),
+            inline_c: Vec::new(),
         }
     }
 
@@ -652,6 +682,11 @@ pub struct VarAttrs {
     /// writes it is a separate driver of a resolved net, like a continuous assign. Without this
     /// flag a procedural write overwrites the value.
     pub proc_tri: bool,
+    /// Declared with the `bit` keyword (VPI reports `vpiBitVar`; every other integral type is
+    /// `vpiReg`, as `VLVF_BITVAR` in `V3EmitCSyms.cpp:327`).
+    pub bit_var: bool,
+    /// `public_flat_rd` (and `--public-flat-r`): VPI may read but not write it.
+    pub public_rd: bool,
 }
 
 /// A variable.

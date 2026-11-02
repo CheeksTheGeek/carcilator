@@ -45,9 +45,21 @@ reachable. `$printtimescale` prints `Time scale of <scope> is <unit> / <prec>`
 
 * Accessors are typed Rust functions over `World`, not `void*` into the model
   (`V3EmitCSyms.cpp` `varInsert`).
-* Most `t_vpi_*` tests still unsupported (42 of 66 non-passes in the 87-test run) are rejected at
-  the option stage: they use `--exe` with their own C++ `main()`, and carcilator implements only
-  `--binary` and `--lint-only`.
+* A test's own C++ `main()` (`--exe` with `-cc`) runs unchanged: `dpi_lib::classify` finds the file
+  (`Parts::cpp_main`), `prepare_native` compiles it with `-Dmain=carc_cxx_main` against the shim
+  headers of `crates/carcilator-vpi/include` (`verilated.h`, `verilated_vpi.h`, `verilated_vcd_c.h`,
+  and a generated `V<top>.h` whose port members forward to the Rust model by name), and the generated
+  testbench calls `carcilator_vpi::shim::run`, which publishes the model and runs that `main`. The
+  shim covers `VerilatedContext` (time, finish, args), `VerilatedVpi::*`, `Verilated::fatalOnVpiError`,
+  `VL_PRINTF`, `vl_fatal`/`vl_stop`. Tracing from such a main is not provided (`VM_TRACE` is 0).
+  Not covered: the internals tests reach into (`verilated_imp.h`, `VerilatedIfaceRef`,
+  `hierarchyMap`, `verilated_save.h`: t_vpi_hierarchy_clear, _interface_ref_lifecycle, _savable).
+* `$c` in general (`Design::inline_c`): `$c("text")`/`$cN(...)` with non-literal text become a host
+  C++ function `carc_cpp_<n>` (`dpi_lib::inline_c_glue`) called as a DPI import; string operands are
+  text, other operands `long long` parameters. Only the host compiler can reject the text. The
+  interpreter has no C++ to call, so it still cannot run those designs.
+* Parameters are registered when public (`VarInfo.param`, also aggregates and strings); `public_flat_rd`
+  variables are read-only (`vpi_put_value` is an error).
 * Public variables of every instance are registered when the emitted `World` lays them out as a
   field (`s{i}` single-instance layout, `i{inst}.s{i}` hierarchy layout, told apart by the
   `WI{inst}` struct; a design with several instances and public variables takes the hierarchical

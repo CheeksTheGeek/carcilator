@@ -32,6 +32,8 @@ pub struct Entry {
     pub module: String,
     /// What it selects.
     pub select: Select,
+    /// Read-only (`public_flat_rd`): `vpi_put_value` is an error.
+    pub rd: bool,
 }
 
 /// `*`/`?` glob match (the `.vlt` wildcards).
@@ -198,11 +200,13 @@ fn scan_source(src: &str, out: &mut Vec<Entry>) {
             out.push(Entry {
                 module: module.clone(),
                 select: Select::All,
+                rd: false,
             });
         } else if let Some(v) = name_before(&m, p) {
             out.push(Entry {
                 module: module.clone(),
                 select: Select::Var(v),
+                rd: word == "public_flat_rd",
             });
         }
     }
@@ -249,6 +253,7 @@ fn scan_vlt(src: &str, out: &mut Vec<Entry>) {
             i += 1;
             continue;
         }
+        let rd = t[i] == "public_flat_rd";
         i += 1;
         let (mut module, mut var, mut port, mut other) = ("*".to_owned(), None, None, false);
         while i < t.len() && t[i].starts_with('-') {
@@ -267,18 +272,21 @@ fn scan_vlt(src: &str, out: &mut Vec<Entry>) {
             out.push(Entry {
                 module: module.clone(),
                 select: Select::Var(v),
+                rd,
             });
         }
         if let Some(p) = port {
             out.push(Entry {
                 module: module.clone(),
                 select: Select::Port(p),
+                rd,
             });
         }
         if !other && out.last().is_none_or(|e| e.module != module) {
             out.push(Entry {
                 module,
                 select: Select::All,
+                rd,
             });
         }
     }
@@ -298,6 +306,7 @@ mod tests {
         let v = |m: &str, s: Select| Entry {
             module: m.into(),
             select: s,
+            rd: false,
         };
         assert_eq!(
             o,

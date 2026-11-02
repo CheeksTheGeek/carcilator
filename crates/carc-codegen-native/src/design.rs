@@ -51,6 +51,10 @@ pub(crate) struct Layout<'a> {
     pub inline_hier: bool,
     /// See `GenOptions::vpi`.
     pub vpi: bool,
+    /// See `GenOptions::vpi_nonfatal`.
+    pub vpi_nonfatal: bool,
+    /// See `GenOptions::vpi_flat_scope`.
+    pub vpi_flat_scope: bool,
     /// See `GenOptions::max_ops_per_fn`.
     pub max_ops: usize,
     /// See `GenOptions::trace`.
@@ -259,12 +263,17 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
     };
     if lay.vpi {
         let n = design.insts[design.tops[0]].name.as_str();
-        let scope = if testbench.is_some() && !n.starts_with("top.") {
+        let scope = if testbench.is_some() && !lay.vpi_flat_scope && !n.starts_with("top.") {
             format!("top.{n}")
         } else {
             n.to_string()
         };
-        em.main_rs = crate::vpi::apply(design, std::mem::take(&mut em.main_rs), &scope);
+        em.main_rs = crate::vpi::apply(
+            design,
+            std::mem::take(&mut em.main_rs),
+            &scope,
+            lay.vpi_nonfatal,
+        );
     }
     Ok(em)
 }
@@ -359,6 +368,19 @@ fn emit_planned_in(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
     // `--vpi` with public variables: the plain kernel layout (`w.s{i}` fields) gives the VPI
     // accessors uniform storage. A driver main needs the static partition and registers its
     // scopes only.
+    // A C++ test main drives the model through ports and also reads public variables over VPI:
+    // every unit runs on the event kernel (`all_dynamic`), so the public variables are plain
+    // `World` fields the table reaches, while the typed model still serves the ports.
+    if lay.vpi
+        && lay.vpi_flat_scope
+        && testbench.is_some()
+        && design.insts.len() == 1
+        && crate::vpi::has_public(design)
+        && let Ok(Some(p)) = crate::stat::plan(design, false, true, true, lay.max_ops)
+        && let Ok(em) = emit_with(design, Some(p), testbench, lay)
+    {
+        return Ok(em);
+    }
     if lay.vpi && testbench.is_none() && crate::vpi::has_public(design) {
         // A hierarchy takes the hierarchical emitter: its per-instance `WI<i>` structs hold the
         // public variables of every instance (`vpi.rs` registers them as `i<inst>.s<var>`),

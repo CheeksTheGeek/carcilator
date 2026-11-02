@@ -29,6 +29,9 @@ pub(crate) struct Parts {
     /// `TestVpiMain.cpp`, the cocotb-style `main` of the VPI tests: it only builds the model,
     /// runs the VPI callbacks and steps time, which is what the generated `--vpi` main does.
     pub vpi_main: bool,
+    /// A test's own C++ file with a `main()` (`--exe`, no `--binary`): compiled unchanged against
+    /// the shim headers of `carcilator-vpi` and run by the generated testbench (`shim.rs`).
+    pub cpp_main: Option<String>,
 }
 
 /// Where a command-line file is: as given, else relative to `-Mdir`, else relative to the
@@ -119,7 +122,13 @@ pub(crate) fn classify(opts: &Options) -> Result<Parts, String> {
             parts.tb = Some(stem.to_owned());
             continue;
         }
-        if !defines_main(&text) {
+        if defines_main(&text) {
+            // `--exe` with a hand-written `main`: it still has to be compiled, as the test's code.
+            if opts.exe && !opts.binary && parts.cpp_main.is_none() {
+                parts.cpp_main = Some(path.clone());
+                parts.libs.push(path);
+            }
+        } else {
             parts.libs.push(path);
         }
     }
@@ -342,6 +351,10 @@ pub(crate) fn export_stubs(prefix: &str, d: &Design) -> String {
 const VERILATED_H: &str = include_str!("../../carcilator-dpi/include/verilated.h");
 const VPI_USER_H: &str = include_str!("../../carcilator-vpi/include/vpi_user.h");
 const SV_VPI_USER_H: &str = include_str!("../../carcilator-vpi/include/sv_vpi_user.h");
+const SHIM_VERILATED_H: &str = include_str!("../../carcilator-vpi/include/verilated.h");
+const SHIM_VERILATED_VPI_H: &str = include_str!("../../carcilator-vpi/include/verilated_vpi.h");
+const SHIM_VCD_H: &str = include_str!("../../carcilator-vpi/include/verilated_vcd_c.h");
+const SHIM_FST_H: &str = include_str!("../../carcilator-vpi/include/verilated_fst_c.h");
 const SVDPI_H: &str = include_str!("../../carcilator-dpi/include/svdpi.h");
 
 fn run_cc(cmd: &mut Command, what: &str) -> Result<(), String> {
@@ -388,14 +401,195 @@ fn compile_libs(
         let mut cc = Command::new(if c_lang { "cc" } else { "c++" });
         cc.args(["-c", "-fPIC", "-w", "-O1", "-I"])
             .arg(mdir_abs)
-            .args(&defs)
-            .arg(src)
-            .arg("-o")
-            .arg(&o);
+            .args(&defs);
+        if !c_lang && std::fs::read_to_string(src).is_ok_and(|t| defines_main(&t)) {
+            // The test's own `main` runs under the generated testbench (`carcilator_vpi::shim`).
+            let sdir = Path::new(src)
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_default();
+            cc.arg("-Dmain=carc_cxx_main")
+                .arg("-include")
+                .arg(mdir_abs.join("carc_cxx_main.h"));
+            cc.arg(format!("-DVM_PREFIX={prefix}"))
+                .arg(format!("-DVM_PREFIX_INCLUDE=<{prefix}.h>"))
+                .arg(format!("-DTEST_OBJ_DIR={}", mdir_abs.display()))
+                .arg("-I")
+                .arg(&sdir);
+            if let Some(up) = sdir.parent() {
+                cc.arg("-I").arg(up);
+            }
+        }
+        cc.arg(src).arg("-o").arg(&o);
         run_cc(&mut cc, src)?;
         objs.push(o);
     }
     Ok(objs)
+}
+
+/// A C++ identifier for Verilog name `n`: anything outside `[A-Za-z0-9_]` becomes `__0<hex>`
+/// (`AstNode::encodeName`).
+fn cxx_ident(n: &str) -> String {
+    let mut s = String::new();
+    for (i, c) in n.chars().enumerate() {
+        if i == 0 && c.is_ascii_digit() {
+            s.push_str(&format!("__0{:02x}", c as u32));
+        } else if c.is_ascii_alphanumeric() || c == '_' {
+            s.push(c);
+        } else {
+            s.push_str(&format!("__0{:02x}", c as u32));
+        }
+    }
+    s
+}
+
+/// `V<top>.h` for the C++ shim: the class whose public members are the top ports
+/// (`V3EmitCModel.cpp` `emitHeader`), each forwarding to the Rust model by name.
+pub(crate) fn model_header(prefix: &str, d: &Design) -> String {
+    let mut ports = Vec::new();
+    if let Some(&top) = d.tops.first() {
+        for v in d.defs[d.insts[top].def].vars.iter() {
+            if matches!(v.kind, carc_ir::VarKind::Port { .. }) {
+                ports.push(v.name.to_string());
+            }
+        }
+    }
+    let mut members = String::new();
+    let mut inits = String::new();
+    for p in &ports {
+        let id = cxx_ident(p);
+        members.push_str(&format!("    CarcPort {id};\n"));
+        inits.push_str(&format!(", {id}(\"{p}\")"));
+    }
+    format!(
+        "#ifndef CARCILATOR_MODEL_H_{prefix}\n#define CARCILATOR_MODEL_H_{prefix}\n#include \"verilated.h\"\n\
+class {prefix} final : public VerilatedModel {{\npublic:\n{members}\
+    explicit {prefix}(VerilatedContext* contextp, const char* name = \"TOP\")\n        : VerilatedModel(*contextp){inits} {{ (void)name; }}\n\
+    explicit {prefix}(const char* name = \"TOP\") = delete;\n\
+    void eval() {{ carc_shim_eval(); }}\n    void eval_step() {{ carc_shim_eval_step(); }}\n\
+    void eval_end_step() {{ carc_shim_eval_end_step(); }}\n    void final() {{ carc_shim_final(); }}\n\
+    bool eventsPending() {{ return carc_shim_events_pending() != 0; }}\n\
+    uint64_t nextTimeSlot() {{ return carc_shim_next_time_slot(); }}\n\
+    template <typename T> void trace(T*, int, int = 0) {{}}\n\
+    const char* name() const override {{ return \"TOP\"; }}\n\
+    const char* hierName() const override {{ return \"TOP\"; }}\n\
+    const char* modelName() const override {{ return \"{prefix}\"; }}\n}};\n#endif\n"
+    )
+}
+
+/// The C++ functions behind `$c` text (`Design::inline_c`): operands are `int`/`long long`
+/// parameters `a<i>`; a statement calling a plain function `f("..", 1)` first declares it
+/// `extern "C"` from its literal arguments (the test's own C++ defines it).
+pub(crate) fn inline_c_glue(d: &Design) -> String {
+    use carc_ir::InlinePart;
+    let mut s = String::from("#include \"verilated.h\"\n");
+    for ic in &d.inline_c {
+        let mut body = String::new();
+        for p in &ic.parts {
+            match p {
+                InlinePart::Text(t) => body.push_str(t),
+                InlinePart::Arg(i) => body.push_str(&format!("a{i}")),
+            }
+        }
+        let params: Vec<String> = (0..ic.nargs).map(|i| format!("long long a{i}")).collect();
+        let params = if params.is_empty() {
+            "void".to_owned()
+        } else {
+            params.join(", ")
+        };
+        let t = body.trim_start();
+        // Text ending in `;` is a statement (`CStmt`), whatever type the operand carried.
+        let stmt = ic.ret_bits == 0 || body.trim_end().ends_with(';');
+        if stmt {
+            if let Some((name, args)) = t.split_once('(')
+                && !name.contains("::")
+                && !name.trim().is_empty()
+                && name
+                    .trim()
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            {
+                let tys: Vec<&str> =
+                    split_args(args.trim_end().trim_end_matches(';').trim_end_matches(')'))
+                        .iter()
+                        .map(|a| {
+                            if a.trim_start().starts_with('"') {
+                                "const char*"
+                            } else {
+                                "long long"
+                            }
+                        })
+                        .collect();
+                s.push_str(&format!(
+                    "extern \"C\" void {}({});\n",
+                    name.trim(),
+                    tys.join(", ")
+                ));
+            }
+            // The body has C++ linkage (its block-scope `extern` declarations name the test's
+            // C++ functions); only the thin wrapper is `extern "C"`.
+            let call: Vec<String> = (0..ic.nargs).map(|i| format!("a{i}")).collect();
+            s.push_str(&format!(
+                "static void {0}_body({params}) {{ {body} }}\nextern \"C\" {2} {0}({params}) {{ {0}_body({1}); {3}}}\n",
+                ic.name,
+                call.join(", "),
+                if ic.ret_bits == 0 { "void" } else { "int" },
+                if ic.ret_bits == 0 { "" } else { "return 0; " }
+            ));
+        } else {
+            let ty = if ic.ret_bits <= 32 {
+                "int"
+            } else {
+                "long long"
+            };
+            let call: Vec<String> = (0..ic.nargs).map(|i| format!("a{i}")).collect();
+            s.push_str(&format!(
+                "static {ty} {0}_body({params}) {{ return {body}; }}\nextern \"C\" {ty} {0}({params}) {{ return {0}_body({1}); }}\n",
+                ic.name,
+                call.join(", ")
+            ));
+        }
+    }
+    s
+}
+
+/// Split a C argument list at top-level commas (string literals respected).
+fn split_args(a: &str) -> Vec<String> {
+    let (mut out, mut cur, mut depth, mut quote, mut esc) =
+        (Vec::new(), String::new(), 0, false, false);
+    for c in a.chars() {
+        if quote {
+            cur.push(c);
+            if esc {
+                esc = false;
+            } else if c == '\\' {
+                esc = true;
+            } else if c == '"' {
+                quote = false;
+            }
+            continue;
+        }
+        match c {
+            '"' => {
+                quote = true;
+                cur.push(c);
+            }
+            '(' | '[' | '{' => {
+                depth += 1;
+                cur.push(c);
+            }
+            ')' | ']' | '}' => {
+                depth -= 1;
+                cur.push(c);
+            }
+            ',' if depth == 0 => out.push(std::mem::take(&mut cur)),
+            _ => cur.push(c),
+        }
+    }
+    if !cur.trim().is_empty() {
+        out.push(cur);
+    }
+    out
 }
 
 /// What the native flow links for the C compatibility layer.
@@ -431,6 +625,21 @@ pub(crate) fn prepare_native(
     w("verilated.h".to_owned(), VERILATED_H)?;
     w("vpi_user.h".to_owned(), VPI_USER_H)?;
     w("sv_vpi_user.h".to_owned(), SV_VPI_USER_H)?;
+    // A test's own C++ `main` is compiled against the shim view of `Verilated*` and `V<top>`.
+    if libs
+        .iter()
+        .any(|l| std::fs::read_to_string(l).is_ok_and(|t| defines_main(&t)))
+    {
+        w("verilated.h".to_owned(), SHIM_VERILATED_H)?;
+        w("verilated_vpi.h".to_owned(), SHIM_VERILATED_VPI_H)?;
+        w("verilated_vcd_c.h".to_owned(), SHIM_VCD_H)?;
+        w("verilated_fst_c.h".to_owned(), SHIM_FST_H)?;
+        w(
+            "carc_cxx_main.h".to_owned(),
+            "extern \"C\" int carc_cxx_main(int, char**);\n",
+        )?;
+        w(format!("{prefix}.h"), &model_header(prefix, d))?;
+    }
     let mut link = Vec::new();
     for f in &opts.ld_lib_files {
         let p = resolve(opts, f);
@@ -443,7 +652,7 @@ pub(crate) fn prepare_native(
     for f in &opts.ldflags {
         link.extend(f.split_whitespace().map(str::to_owned));
     }
-    if libs.is_empty() {
+    if libs.is_empty() && d.inline_c.is_empty() {
         return Ok(Some(NativeLink {
             archive: None,
             link,
@@ -451,6 +660,14 @@ pub(crate) fn prepare_native(
         }));
     }
     let mdir_abs = std::fs::canonicalize(mdir).map_err(|e| e.to_string())?;
+    let mut all_libs = libs.to_vec();
+    if !d.inline_c.is_empty() {
+        let g = mdir_abs.join(format!("{prefix}__inline_c.cpp"));
+        std::fs::write(&g, inline_c_glue(d))
+            .map_err(|e| format!("%Error: Can't write {}: {e}", g.display()))?;
+        all_libs.push(g.display().to_string());
+    }
+    let libs = &all_libs[..];
     let objs = compile_libs(opts, &mdir_abs, prefix, libs)?;
     let ar = mdir_abs.join(format!("lib{prefix}__dpi.a"));
     let _ = std::fs::remove_file(&ar);
@@ -549,6 +766,41 @@ mod tests {
         assert!(!defines_main(
             "int dpii_string(const char* s) { return 0; }"
         ));
+    }
+
+    #[test]
+    fn cxx_names() {
+        assert_eq!(cxx_ident("b.c"), "b__02ec");
+        assert_eq!(cxx_ident("9num"), "__039num");
+        assert_eq!(cxx_ident("clk"), "clk");
+    }
+
+    #[test]
+    fn inline_c_wrappers_keep_cxx_linkage_inside() {
+        use carc_ir::{InlineC, InlinePart, Symbol};
+        let mut d = Design::new();
+        d.inline_c.push(InlineC {
+            name: Symbol::new("carc_cpp_0"),
+            parts: vec![InlinePart::Text(
+                "[] { extern int f_cpp(); return f_cpp(); }()".into(),
+            )],
+            nargs: 0,
+            ret_bits: 32,
+        });
+        d.inline_c.push(InlineC {
+            name: Symbol::new("carc_cpp_1"),
+            parts: vec![InlinePart::Text("t_put(\"t.x\", \"5b\");".into())],
+            nargs: 0,
+            ret_bits: 32,
+        });
+        let g = inline_c_glue(&d);
+        // The test's C++ function is declared inside a C++-linkage body, not an `extern "C"` one.
+        assert!(g.contains("static int carc_cpp_0_body(void) { return [] {"));
+        assert!(g.contains("extern \"C\" int carc_cpp_0(void) { return carc_cpp_0_body(); }"));
+        // Statement text declares the callee `extern "C"` from its literal arguments.
+        assert!(g.contains("extern \"C\" void t_put(const char*, const char*);"));
+        assert!(g.contains("extern \"C\" int carc_cpp_1(void) { carc_cpp_1_body(); return 0; }"));
+        assert_eq!(split_args("\"a,b\", 3, f(1,2)").len(), 3);
     }
 
     #[test]

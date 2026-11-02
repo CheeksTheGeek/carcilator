@@ -60,7 +60,7 @@ pub fn native_driver(opts: &Options) -> bool {
         && opts.exe
         && matches!(
             crate::dpi_lib::classify(opts),
-            Ok(p) if p.driver.is_some() || p.tb.is_some() || p.vpi_main
+            Ok(p) if p.driver.is_some() || p.tb.is_some() || p.vpi_main || p.cpp_main.is_some()
         )
 }
 
@@ -461,6 +461,18 @@ fn native_flow(
                 dm.render()
             ));
         }
+        None if parts.cpp_main.is_some() => {
+            // The test's own C++ `main` drives the model through the shim (`carcilator_vpi::shim`).
+            gopts.testbench = Some(
+                "unsafe extern \"C\" {\n    fn carc_cxx_main(argc: i32, argv: *const *const std::ffi::c_char) -> i32;\n}\n\
+                 fn testbench_pre(ctx: &ContextRef) {\n    \
+                 let args: Vec<String> = std::env::args().skip(1).collect();\n    \
+                 ctx.command_args(&args);\n}\n\
+                 fn testbench<M: VerilatedModel + PortAccess + 'static>(top: &mut M) -> i32 {\n    \
+                 carcilator_vpi::shim::run(top, carc_cxx_main)\n}\n"
+                    .to_owned(),
+            );
+        }
         None => {
             if let Some(stem) = &parts.tb {
                 gopts.testbench = Some(port_testbench(opts, stem, prefix));
@@ -478,6 +490,8 @@ fn native_flow(
     // `--vpi` and `--public*` (`docs/vpi.md`): scopes register with `--vpi` alone; variables are
     // reachable only when marked public.
     gopts.vpi = opts.flag("vpi");
+    gopts.vpi_nonfatal = parts.vpi_main;
+    gopts.vpi_flat_scope = parts.cpp_main.is_some();
     if opts.trace || opts.trace_enabled_vcd || opts.trace_enabled_fst || opts.trace_enabled_saif {
         gopts.trace = Some(carc_codegen_native::TraceOpts {
             depth: opts.int("trace-depth").max(0) as u32,
@@ -511,6 +525,11 @@ fn native_flow(
     let all_public = ["public", "public-flat", "public-flat-r", "public-flat-rw"]
         .iter()
         .any(|f| opts.flag(f));
+    // `--public-flat-r` alone is read-only; the others (and a `public_flat_rw` pragma) allow
+    // `vpi_put_value`.
+    let all_rw = ["public", "public-flat", "public-flat-rw"]
+        .iter()
+        .any(|f| opts.flag(f));
     // Source meta-comments and `.vlt` `public*` entries (`carc_front::public_spec`).
     let spec = if gopts.vpi && !all_public {
         carc_front::public_spec::collect(opts)
@@ -523,15 +542,14 @@ fn native_flow(
             let module = def.name.as_str().to_owned();
             for v in def.vars.iter_mut() {
                 let is_port = matches!(v.kind, carc_ir::VarKind::Port { .. });
-                if matches!(v.kind, carc_ir::VarKind::Param { .. }) {
-                    continue;
-                }
-                if all_public
-                    || spec
-                        .iter()
-                        .any(|e| e.matches(&module, v.name.as_str(), is_port))
-                {
+                let hit = |rw_only: bool| {
+                    spec.iter().any(|e| {
+                        (!rw_only || !e.rd) && e.matches(&module, v.name.as_str(), is_port)
+                    })
+                };
+                if all_public || hit(false) {
                     v.attrs.public = true;
+                    v.attrs.public_rd = !(all_rw || hit(true));
                 }
             }
         }

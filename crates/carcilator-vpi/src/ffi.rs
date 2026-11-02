@@ -186,3 +186,15 @@ pub const vpiActual: i32 = 700;
 pub const vpiTop: i32 = 600;
 pub const vpiRealConst: i32 = 2;
 pub const vpiStringConst: i32 = 6;
+
+// Constants only the name tables (`names.rs`) need.
+pub const vpiRawFourStateVal: i32 = 18;
+pub const vpiUnionNet: i32 = 525;
+pub const vpiAutomatics: i32 = 136;
+pub const vpiPackage: i32 = 600;
+pub const vpiPropFormalDecl: i32 = 699;
+pub const vpiCondition: i32 = 71;
+pub const vpiStmt: i32 = 104;
+pub const vpiIsProtected: i32 = 74;
+pub const vpiTimeConst: i32 = 8;
+pub const vpiLocalParam: i32 = 70;

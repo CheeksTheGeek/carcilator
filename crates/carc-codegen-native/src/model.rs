@@ -185,6 +185,13 @@ impl VerilatedModel for {model} {{
     fn name(&self) -> &str {{ &self.name }}
     fn model_name(&self) -> &str {{ {model:?} }}
     fn context(&self) -> &ContextRef {{ &self.ctx }}
+    fn vpi_access(&mut self) -> Option<carcilator_rt::native::vpi::Access> {{
+        Some(carcilator_rt::native::vpi::Access {{
+            w: (&mut self.w as *mut World).cast(),
+            k: (&mut self.k as *mut Kernel<World>).cast(),
+            ctx: self.ctx.as_ptr(),
+        }})
+    }}
     fn eval_step(&mut self) {{
 {from_limbs}{push_in}        // The kernel owns a `Context`; lend it the shared one for the step.
         self.ctx.with(|c| std::mem::swap(c, &mut self.k.ctx));

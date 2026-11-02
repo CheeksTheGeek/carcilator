@@ -9,8 +9,8 @@ drivers). All builds: `CARCILATOR_CODEGEN=native-only`, RTLMeter flags, CPUs 16-
 | design | generated Rust before -> after | crates (libs + bin) | wall, gen + cargo | peak scope memory | hello |
 |---|---|---|---|---|---|
 | XuanTie-C910 | 857 MB (hier) -> 232.6 MB (flat static path) | 30 + 1 | 1441 s (24 min) | 11.8 GB | **identical** to Verilator: hello 14.1 s (Verilator 1.96 s), memcpy 1070 s |
-| OpenTitan | 498 MB -> 424 MB | 54 + 1 | 1117 s (18.6 min) | 14.8 GB | builds; not finished in 900 s (Verilator 16.5 s) |
-| Caliptra | 490.5 MB -> 387 MB (first split build, before the later packing fixes) | 47 + 1 | 2248 s (37.5 min) | 14.2 GB | builds; not finished in 2400 s (Verilator 3.4 s) |
+| OpenTitan | 498 MB -> 424 MB | 54 + 1 | 1117 s (18.6 min) | 14.8 GB | builds; not finished in 3000 s (Verilator 16.5 s) |
+| Caliptra | 490.5 MB -> 284 MB | 36 + 1 | 1057 s (17.6 min) | 12.4 GB | builds; see below (Verilator 3.4 s) |
 | NVDLA | ~1.8 GB (hier) -> 1.51 GB generated, not built | 182 | - | - | - |
 | VeeR-EL2 default (guard) | 12.7 MB, unchanged (below the 64 MB split threshold) | 1 | 51 s | 2.4 GB | hello identical 0.28 s; dhry identical, 789 s (RTLMeter 2026-11-02: 890 s) |
 | XuanTie-C906 (guard) | unchanged | 1 | 410 s under load (bench 384 s) | 9.1 GB | identical |
@@ -80,8 +80,8 @@ per-instance `WI<i>` struct + impl 4-10%, `start_p*` 2-5%.
 * Native regress, scheduling filter plus `hier|param|generate|time|scale|interface` (885 tests): 622 pass, the
   baseline's 622, no pass->fail against `docs/regress-status-native.tsv`. Interp regress over the same filter plus
   `array|pattern|default|force` (1 027 tests): 664 pass = baseline, no pass->fail.
-* `carc-codegen-native` (19 `crates.rs`/`evalsplit.rs` unit tests among them), `carc-elab`, `carc-schedule`
-  `flatten` tests pass; `cargo clippy --workspace -D warnings` clean.
+* `cargo test --release` for carc-codegen-native, carcilator-rt, carc-schedule, carc-elab at HEAD (8 `crates.rs` and 2
+  `evalsplit.rs` unit tests among them); `cargo clippy --workspace -D warnings` clean.
 * EL2 `hello` identical (0.28 s), C906 `hello` identical; the generated source of both is unchanged by the
   64 MB threshold.
 
@@ -104,3 +104,23 @@ per-instance `WI<i>` struct + impl 4-10%, `start_p*` 2-5%.
   hoisting it needs a scope-keyed export table.
 * Caliptra's 2.4 MB `unique case` ROM function (`ecc_pm_sequencer`) is still emitted arm by arm; a constant-table
   lowering would shrink it 10x.
+
+## 6. Edits outside the lane's owned files (for the integrator)
+
+| commit | file | what |
+|---|---|---|
+| 017663d | `modsplit.rs` (v8-speed) | `items()` and `strip_prefix_attrs()` made `pub(crate)`; the only change |
+| 340147c | `stat.rs` (v8-speed) | one call to `evalsplit::split` before `static_eval` is written (inactive below 3 000 groups + triggers) |
+| 84f168a, f63b4ae | `carcilator-rt/src/native/kernel.rs` (v8-speed) | new `Kernel::store_f`, `store_fs`, `store_net_f` (about 80 added lines, no existing line changed) |
+| 3e9cfae | `carcilator-rt/src/native/net.rs` | new `net::drive`, `net::drive_only` |
+| 84f168a, 3e9cfae, f63b4ae, 9b46db8 | `body.rs` `store_core*` (force/store emission; v8-dumpforce may touch it) | the force-aware store text becomes one call |
+| ce37995 | `carc-schedule/src/flatten.rs` (+ its test) | time-unit gate; the brief put timescale handling in carc-elab, but the gate has to sit where the refusal was |
+| f452e1f | `carc-elab/src/expr.rs` (+ test, fixture) | fill loop for constant default patterns |
+| a3334c9 | `hier.rs` | terms function declares only what it reads |
+
+Two behaviour changes reach every native build, not only the split ones: `RUST_MIN_STACK` is set to 1 GiB for the
+cargo run that builds generated crates (`build()` in `lib.rs`), and a design whose generated source is 64 MB or more
+is split into crates built at `-O1` (cold and 1 MB+ function crates at `-O0`).
+
+Verilator code read: none for the time-unit gate (V3Timing/V3Delayed were not read: delay scaling per module was not
+implemented, see section 3.1; the gate refuses what it cannot scale); `V3Inline.cpp` as cited by `flatten.rs`.

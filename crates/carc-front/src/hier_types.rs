@@ -959,6 +959,28 @@ pub fn plan(opts: &Options, items: &[Diagnostic]) -> Option<Shadow> {
     (wrote > 0).then_some(shadow)
 }
 
+/// A shadow directory holding `rewritten` (command-line spelling to new text), each file
+/// starting with a `` `line`` directive so names and line numbers stay the user's.
+pub(crate) fn shadow_from(rewritten: &BTreeMap<String, String>) -> Option<Shadow> {
+    if rewritten.is_empty() {
+        return None;
+    }
+    let dir = make_private_dir()?;
+    let mut shadow = Shadow {
+        dir: dir.clone(),
+        files: BTreeMap::new(),
+    };
+    for (n, (spelling, text)) in rewritten.iter().enumerate() {
+        let body = format!("{}{spelling}\" 0\n{text}", line_directive_prefix());
+        let t = dir.join(format!("f{n}")).join(file_name_of(spelling));
+        if write_new(&t, &body).is_none() && !t.exists() {
+            return None;
+        }
+        shadow.files.insert(spelling.clone(), t);
+    }
+    Some(shadow)
+}
+
 /// A fresh, private (0700) directory under the temp dir; fails rather than reuse one.
 fn make_private_dir() -> Option<PathBuf> {
     use std::os::unix::fs::DirBuilderExt;

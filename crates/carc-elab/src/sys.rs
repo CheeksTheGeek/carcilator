@@ -22,6 +22,25 @@ fn literal_text(e: Expression<'_>) -> Option<String> {
     }
 }
 
+/// The operands of a `$c` call. A call with several arguments reaches the elaborator as one
+/// concatenation (`carc_front::inline_c`): its operands, in order, are the arguments.
+fn c_operands<'d>(e: Expression<'d>) -> Vec<Expression<'d>> {
+    let ops = e.operands();
+    if let [a] = ops.as_slice() {
+        let mut a = *a;
+        while a.kind() == EK::Conversion {
+            match a.conversion_operand() {
+                Some(x) => a = x,
+                None => break,
+            }
+        }
+        if a.kind() == EK::Concatenation {
+            return a.operands();
+        }
+    }
+    ops
+}
+
 /// The text of a constant string argument: a literal or any constant-folded value.
 fn const_text(e: Expression<'_>) -> Option<String> {
     literal_text(e).or_else(|| {
@@ -712,7 +731,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     /// value, truncated or zero-extended to the call's width. An empty string is a no-op.
     /// Anything else is reported as unsupported.
     fn inline_c(&mut self, sp: SourceSpan, e: Expression<'d>, ty: TypeId, pure: bool) -> ValueId {
-        let args = e.operands();
+        let args = c_operands(e);
         let text = match args.as_slice() {
             [] => Some(String::new()),
             [a] => literal_text(*a).or_else(|| {
@@ -749,7 +768,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     ) -> ValueId {
         let mut enc = String::new();
         let mut args = Vec::new();
-        for op in e.operands() {
+        for op in c_operands(e) {
             if !enc.is_empty() {
                 enc.push('\u{2}');
             }

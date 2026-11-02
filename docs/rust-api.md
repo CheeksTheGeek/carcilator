@@ -70,11 +70,11 @@ the Rust API are thin layers over the same functions (`value.rs`: formats, puts,
 | # | C++ shim | Rust equivalent | Before | After | Test |
 |---|---|---|---|---|---|
 | 33 | `VerilatedVcdC/FstC tfp; topp->trace(tfp, 99); tfp->open(f); tfp->dump(t); tfp->close()` | `TraceFile::{vcd,fst,saif,attach}`, `dump(&mut top, t)`, `close()` | raw | yes | `trace_main` (waveform compared with the reference's) |
-| 34 | `$c("...")` as host C++ (`carc_cpp_<n>`) | design note below | missing | missing | none |
+| 34 | `$c("...")` as host C++ (`carc_cpp_<n>`) | `--inline-rust`: the text is Rust and gets `carcilator_rt::inline::InlineCx` (section below) | missing | yes | `crates/carcilator/tests/inline_rust.rs` |
 
 **Counts.** Before: 13 of 34 capabilities had a safe Rust equivalent (6 raw, 2 setter-only,
-13 missing). After: 32 of 34 (rows 1-15, 17-33; row 16 is partial: `scopes_dump` exists,
-`debug`/`internalsDump` are no-op stubs in the shim too; row 34 is the `$c` design note).
+13 missing). After: 33 of 34 (rows 1-15, 17-34; row 16 is partial: `scopes_dump` exists,
+`debug`/`internalsDump` are no-op stubs in the shim too).
 
 ## Tests
 

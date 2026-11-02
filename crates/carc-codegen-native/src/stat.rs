@@ -489,6 +489,18 @@ fn plan_with(
                 continue;
             }
         };
+        if matches!(
+            unit.class,
+            carc_analyze::UnitClass::Comb | carc_analyze::UnitClass::Latch
+        ) {
+            // A variable the unit assigns before anything reads it is not an input: blocks that
+            // share a module-level loop variable (`for (ii = 0; ...)`, each ending with its own
+            // bound) would otherwise mark one another dirty for ever.
+            let first = body.written_first_vars();
+            rd.retain(|(pre, v, o)| {
+                !(pre == "s" && *o == def && first.iter().any(|x| x.index() == *v))
+            });
+        }
         if unit.class == carc_analyze::UnitClass::Level {
             // `always @(a or b)` runs once at the first evaluation and then once per change of
             // its event terms; the static evaluation calls every unit whose reads moved, so the
@@ -980,7 +992,15 @@ fn plan_with(
     let mut mixed = false;
     for (o, ns) in &nba_vars {
         if let Some(bs) = blk_vars.get(o) {
-            let both: BTreeSet<usize> = ns.intersection(bs).copied().collect();
+            // An unpacked array has no shadow: its non-blocking writes are queued and committed, its
+            // blocking writes land at once, so elements written either way do not clash.
+            let both: BTreeSet<usize> = ns
+                .intersection(bs)
+                .copied()
+                .filter(|v| {
+                    nat_array(d, carc_ir::DefId::new(*o), carc_ir::VarId::new(*v)).is_none()
+                })
+                .collect();
             if both.is_empty() {
                 continue;
             }
@@ -2054,6 +2074,11 @@ fn plan_with(
     // Dynamic code reads and writes the native fields directly; waiters on a static result are
     // told after the evaluation (an unchanged value does not wake edge or change terms).
     let mut sync_out = String::new();
+    // `np` is the value the waiters of a variable were last told. It follows the variable
+    // whether or not anything waits (a waiter subscribes with the value it read, so a later
+    // change back to an old `np` would otherwise be dropped), and starts at the value the first
+    // evaluation computed, not at 0.
+    let mut np_init = String::new();
     if dirty_ok {
         // only the outputs a writer marked changed are visited
         if om_words > 0 {
@@ -2062,8 +2087,9 @@ fn plan_with(
                 let w = nat_top[v];
                 let _ = writeln!(
                     arms,
-                    "            {i} => {{ if k.watched({v}) && s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; k.notify_u({v}, {w}, s.v{v} as u128); }} }}"
+                    "            {i} => {{ if s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; if k.watched({v}) {{ k.notify_u({v}, {w}, s.v{v} as u128); }} }} }}"
                 );
+                let _ = writeln!(np_init, "        s.np{v} = s.v{v};");
             }
             let _ = write!(
                 code,
@@ -2080,8 +2106,9 @@ fn plan_with(
             }
             let _ = writeln!(
                 sync_out,
-                "    if k.watched({v}) && s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; k.notify_u({v}, {w}, s.v{v} as u128); }}"
+                "    if s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; if k.watched({v}) {{ k.notify_u({v}, {w}, s.v{v} as u128); }} }}"
             );
+            let _ = writeln!(np_init, "        s.np{v} = s.v{v};");
         }
     }
     // Event-driven code that watches or reads what the static part writes sees each round of
@@ -2137,7 +2164,7 @@ fn plan_with(
         ""
     };
     let entry = format!(
-        "    if first {{{save}\n        eval_ico(s, k);\n        eval_comb(s, k);\n    }} else {{\n{incr}    }}\n{rd_call}"
+        "    if first {{{save}\n        eval_ico(s, k);\n        eval_comb(s, k);\n{np_init}    }} else {{\n{incr}    }}\n{rd_call}"
     );
     // A watched variable the static units write too: its own commits are not input changes.
     let mut resync = String::new();
@@ -2174,7 +2201,7 @@ fn plan_with(
             }
             let _ = writeln!(
                 t,
-                "    if k.watched({v}) && s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; k.notify_u({v}, {w}, s.v{v} as u128); }}"
+                "    if s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; if k.watched({v}) {{ k.notify_u({v}, {w}, s.v{v} as u128); }} }}"
             );
         }
         t
@@ -2430,7 +2457,14 @@ fn level_terms(
         };
         let mut f = Fast::new(d, def, kids, body, "s");
         f.seed_consts();
-        let (e, w) = f.trigger_read(&t.place)?;
+        let (e, w) = f.trigger_read(&t.place).map_err(|e| match e {
+            crate::GenError::Unsupported(m) => crate::GenError::Unsupported(format!(
+                "{m} (level term `{}` of {})",
+                d.defs[def].vars[carc_ir::VarId::new(v)].name.as_str(),
+                d.defs[def].name.as_str()
+            )),
+            e => e,
+        })?;
         out.push((e, w, v));
     }
     Ok(out)
@@ -2468,7 +2502,14 @@ fn trigger_expr(
         params: vec![],
     };
     let mut f = Fast::new(d, inst.def, kids, &empty, inst.path.clone());
-    f.trigger_read(&t.place)
+    f.trigger_read(&t.place).map_err(|e| match (e, &t.place) {
+        (crate::GenError::Unsupported(m), Place::Var(v)) => crate::GenError::Unsupported(format!(
+            "{m} (clock trigger `{}` of {})",
+            d.defs[inst.def].vars[*v].name.as_str(),
+            d.defs[inst.def].name.as_str()
+        )),
+        (e, _) => e,
+    })
 }
 
 #[allow(dead_code)]

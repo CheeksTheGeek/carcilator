@@ -94,6 +94,38 @@ impl Body {
     pub fn may_suspend(&self) -> bool {
         self.blocks.iter().any(|b| b.term.is_suspending())
     }
+
+    /// Variables the body assigns as a whole, with a blocking assignment in its entry block, before
+    /// anything in the body can read them (no earlier read of the variable, no call before the
+    /// write). Every later read sees the body's own value, so the variable's old value, and a
+    /// change made to it by another process, cannot change what the body computes. Empty for a
+    /// body that can suspend (a read after a delay may see another process's value).
+    pub fn written_first_vars(&self) -> Vec<crate::design::VarId> {
+        use crate::ops::WriteKind;
+        use crate::place::Place;
+        let mut out: Vec<crate::design::VarId> = Vec::new();
+        if self.may_suspend() {
+            return out;
+        }
+        let mut read: Vec<crate::design::VarId> = Vec::new();
+        for &v in &self.blocks[self.entry].ops {
+            match &self.values[v].op {
+                Op::Read(p) | Op::Triggered(p) => {
+                    if let Some(Place::Var(x)) = p.root() {
+                        read.push(*x);
+                    }
+                }
+                Op::Write {
+                    place: Place::Var(x),
+                    kind: WriteKind::Blocking,
+                    ..
+                } if !read.contains(x) && !out.contains(x) => out.push(*x),
+                Op::Call { .. } | Op::SysCall(..) | Op::DpiCall { .. } | Op::Dpi(..) => break,
+                _ => {}
+            }
+        }
+        out
+    }
 }
 
 /// How `x`/`z` conditions branch.

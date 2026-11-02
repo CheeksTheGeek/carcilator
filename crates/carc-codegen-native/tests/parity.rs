@@ -380,3 +380,114 @@ endmodule
     // the reference prints `0 1 / 1 0 / 1 0` for the same hierarchy written with `input tri1 a`.
     assert!(out.starts_with("0 1\n1 0\n1 0\n"), "{out}");
 }
+
+/// A thread waiting on a variable the static partition writes sees the first change of it
+/// (lane v6-eh2, VeeR-EH2 hart arbiter): the static side told waiters only when it had last
+/// notified a different value (`np`), and `np` stayed at its initial 0 while the first
+/// evaluation had set the variable to 1 with nobody watching, so the 1 -> 0 change was dropped.
+#[test]
+fn waiter_sees_first_change_of_static_output_natively() {
+    let out = same(
+        "waiter_first_change",
+        r#"module t;
+  bit clk;
+  logic f;
+  logic x;
+  int cyc;
+  always #5 clk = ~clk;
+  always_ff @(posedge clk) begin
+    cyc <= cyc + 1;
+    f <= (cyc >= 3);
+  end
+  assign x = ~f;
+  always @(x) $display("%0t x=%b", $time, x);
+  always @(negedge clk) if (cyc == 6) $finish;
+endmodule
+"#,
+    );
+    assert!(out.contains("x=1\n") && out.contains("x=0\n"), "{out}");
+}
+
+/// Three `always @*` blocks that share one module-level loop variable (HummingbirdV2-E203
+/// `sirv_plic_man`). Each writes `ii` before it reads it, so only the other inputs matter, yet the
+/// implicit event list contains `ii` (IEEE 1800-2023 9.4.2.2): every run of one block changed `ii`
+/// under the other two and woke them for ever. The settled outputs must be reached, and time must
+/// move on.
+#[test]
+fn star_blocks_sharing_loop_variable_settle() {
+    let out = same(
+        "star_shared_loop_var",
+        r#"module t;
+  reg [3:0] a, b, c;
+  reg [3:0] x, y, z;
+  integer ii;
+  always @* begin : mx
+    x = 4'd0;
+    for (ii = 0; ii < 4; ii = ii + 1) x = x | (a[ii] ? 4'd1 : 4'd0);
+  end
+  always @* begin : my
+    y = 4'd0;
+    for (ii = 0; ii < 2; ii = ii + 1) y = y + (b[ii] ? 4'd1 : 4'd0);
+  end
+  always @* begin : mz
+    z = 4'd0;
+    for (ii = 0; ii < 3; ii = ii + 1) z = z + (c[ii] ? 4'd2 : 4'd0);
+  end
+  initial begin
+    a = 4'b0100; b = 4'b0111; c = 4'b1111;
+    #1 $display("%0t x=%0d y=%0d z=%0d", $time, x, y, z);
+    #1 a = 4'b0000; b = 4'b0001;
+    #1 $display("%0t x=%0d y=%0d z=%0d", $time, x, y, z);
+    $finish;
+  end
+endmodule
+"#,
+    );
+    assert!(
+        out.contains("x=1 y=2 z=6") && out.contains("x=0 y=1 z=6"),
+        "{out}"
+    );
+}
+
+/// `$readmem` into a multi-dimensional unpacked array (Caliptra `caliptra_sram`:
+/// `logic [7:0] ram [DEPTH][BYTES]`): the file fills the flat row-major storage, `@addr` counts
+/// flat elements, as Verilator and the interpreter do.
+#[test]
+fn readmem_into_nested_unpacked_array_natively() {
+    let dir = std::env::var_os("TMPDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("carc-cn-parity");
+    std::fs::create_dir_all(&dir).unwrap();
+    let a = dir.join("nested_a.hex");
+    let b = dir.join("nested_b.hex");
+    std::fs::write(&a, "@00000000\n11 22 33 44 55 66 77 88\n").unwrap();
+    std::fs::write(&b, "@00000002\n11 22 33 44\n").unwrap();
+    let out = same(
+        "readmem_nested",
+        &format!(
+            r#"module t;
+  logic [7:0] ram [4][2];
+  logic [7:0] r3 [2][3][2:0];
+  initial begin
+    ram = '{{default:8'h0}};
+    $readmemh("{a}", ram, 0, 7);
+    $display("A %h %h %h %h %h %h %h %h", ram[0][0], ram[0][1], ram[1][0], ram[1][1], ram[2][0], ram[2][1], ram[3][0], ram[3][1]);
+    ram = '{{default:8'h0}};
+    $readmemh("{b}", ram);
+    $display("B %h %h %h %h %h %h %h %h", ram[0][0], ram[0][1], ram[1][0], ram[1][1], ram[2][0], ram[2][1], ram[3][0], ram[3][1]);
+    $readmemh("{a}", r3);
+    $display("C %h %h %h %h %h", r3[0][0][2], r3[0][0][1], r3[0][0][0], r3[0][1][2], r3[1][0][2]);
+    $finish;
+  end
+endmodule
+"#,
+            a = a.display(),
+            b = b.display()
+        ),
+    );
+    assert!(
+        out.contains("A 11 22 33 44 55 66 77 88\n") && out.contains("B 00 00 11 22 33 44 00 00\n"),
+        "{out}"
+    );
+}

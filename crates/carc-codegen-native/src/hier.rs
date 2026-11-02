@@ -353,6 +353,14 @@ fn emit_proc<'a>(
                         rw.reads.remove(c);
                     }
                 }
+            } else {
+                // as the interpreter: a variable the block assigns before anything reads it cannot
+                // change what it computes (blocks sharing a module-level loop variable)
+                for v in body.written_first_vars() {
+                    if let Some((c, _, _)) = place_cell(cx, inst, cx.own, &Place::Var(v)) {
+                        rw.reads.remove(&c);
+                    }
+                }
             }
             if rw.reads.is_empty() {
                 "k.end(tc.tid);\n".to_string()

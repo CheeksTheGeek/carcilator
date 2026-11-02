@@ -367,7 +367,10 @@ fn publish(text: &str, kind: Kind) -> String {
         return t;
     }
     if strip_prefix_attrs(&t).0.starts_with("thread_local!") {
-        return t.replace("static ", "pub static ");
+        // a declaration starts a line (`&'static str` inside a type must stay)
+        return t
+            .replace("\n    static ", "\n    pub static ")
+            .replace("{ static ", "{ pub static ");
     }
     let (rest, _) = strip_prefix_attrs(&t);
     if rest.starts_with("pub ") || rest.starts_with("pub(") {
@@ -690,10 +693,10 @@ mod tests {
 
     #[test]
     fn thread_local_statics_are_named_items() {
-        let s = "struct W;\nthread_local! {\n    static WARNS: std::cell::RefCell<u8> = const { std::cell::RefCell::new(0) };\n}\nfn f() { WARNS.with(|w| {}); }\nfn g() { f(); }\nfn main() {}\n";
+        let s = "struct W;\nthread_local! {\n    static WARNS: std::cell::RefCell<&'static str> = const { std::cell::RefCell::new(\"\") };\n}\nfn f() { WARNS.with(|w| {}); }\nfn g() { f(); }\nfn main() {}\n";
         let sp = split(s, "t", 10, 100).expect("split");
         let all: String = sp.libs.iter().map(|l| l.src.as_str()).collect();
-        assert!(all.contains("pub static WARNS"), "{all}");
+        assert!(all.contains("pub static WARNS") && all.contains("&'static str"), "{all}");
         assert!(!sp.main_rs.contains("thread_local"));
     }
 

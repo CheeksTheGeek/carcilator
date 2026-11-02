@@ -723,6 +723,39 @@ fn designs() -> Vec<(&'static str, Spec)> {
         out.push(("sum_of_two_domains", s));
     }
 
+    // a logically acyclic ready/valid loop and a NOR latch, driven through every input combination
+    {
+        let (mut s, src, _) = ready_valid_loop();
+        let mut sets = Vec::new();
+        let mut cur = [0u8; 4];
+        for i in 0..16u64 {
+            for (j, off) in [1u64, 2, 4, 6].into_iter().enumerate() {
+                let bit = ((i >> j) & 1) as u8;
+                if cur[j] != bit {
+                    cur[j] = bit;
+                    sets.push((10 * i + off, src[j], bit));
+                }
+            }
+        }
+        tb(&mut s, None, &sets, 163);
+        out.push(("ready_valid_loop", s));
+    }
+    {
+        let (mut s, src, _) = nor_latch_loop();
+        // set, hold, reset, hold, both, release one (the latch remembers), release both
+        let sets = [
+            (1, src[0], 1),
+            (12, src[0], 0),
+            (21, src[1], 1),
+            (32, src[1], 0),
+            (41, src[0], 1),
+            (42, src[1], 1),
+            (52, src[0], 0),
+            (62, src[1], 0),
+        ];
+        tb(&mut s, None, &sets, 73);
+        out.push(("nor_latch_loop", s));
+    }
     out
 }
 

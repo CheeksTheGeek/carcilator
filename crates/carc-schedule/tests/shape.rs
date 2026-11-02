@@ -681,3 +681,37 @@ fn unit_level_loop_with_a_real_bit_cycle_stays_dynamic() {
     assert_eq!(sh.place(copy), Placement::Dynamic);
     assert_eq!(sh.place(cat), Placement::Dynamic);
 }
+
+/// A valid/ready handshake whose cycle is switched off by a condition (`vld`): the loop has one
+/// fixed point for every input, so it holds no state and a glitch on its inputs leaves no trace.
+/// Three-valued simulation with case splitting proves it (`build/proof.rs`); the loop is one
+/// static settle step.
+#[test]
+fn logically_acyclic_handshake_loop_is_one_static_settle_loop() {
+    let (s, _, full) = ready_valid_loop();
+    let sh = Sh::new(&s);
+    assert_eq!(sh.place(full), Placement::Comb, "{:?}", sh.reasons(full));
+    let loops: Vec<&CombStep> = sh
+        .ds()
+        .comb
+        .iter()
+        .filter(|st| matches!(st, CombStep::Loop(_)))
+        .collect();
+    assert_eq!(loops.len(), 1, "{:?}", sh.ds().comb);
+    assert!(loops[0].units().contains(&sh.r(full)));
+    assert!(sh.ds().dynamic.is_empty(), "{:?}", sh.ds().dynamic);
+}
+
+/// A cross-coupled NOR latch is a real state element (two fixed points with both inputs clear):
+/// the proof must fail and the loop stays event-driven.
+#[test]
+fn cross_coupled_nor_latch_stays_dynamic() {
+    let (s, _, q) = nor_latch_loop();
+    let sh = Sh::new(&s);
+    assert_eq!(sh.place(q), Placement::Dynamic);
+    assert!(
+        sh.reasons(q).contains(&DynReason::LatchGlitch),
+        "{:?}",
+        sh.reasons(q)
+    );
+}

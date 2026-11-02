@@ -19,6 +19,8 @@ use carc_ir::*;
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
 
+mod proof;
+
 /// What is decided by a Definition's bodies alone, per unit.
 struct DefFacts<'d> {
     /// Intrinsic reasons.
@@ -240,6 +242,7 @@ pub(crate) fn schedule_design(d: &Design, a: &Analysis, o: &SchedOptions) -> Sch
         o,
         facts: &facts,
         why: Vec::new(),
+        sym: Default::default(),
     };
     sb.run(pkg_inits)
 }
@@ -298,6 +301,8 @@ struct Sched<'a> {
     facts: &'a [DefFacts<'a>],
     /// Reasons per global unit.
     why: Vec<Vec<DynReason>>,
+    /// Symbolic forms of units, per `(Definition, unit)` (see `proof.rs`).
+    sym: proof::SymCache,
 }
 
 /// Which cells and combinational units may be stale for event-driven code (see `Sched::run`).
@@ -1166,7 +1171,11 @@ impl<'a> Sched<'a> {
                     c.units.len()
                 );
             }
-            if glitchy && self.o.strictness == Strictness::Exact && !self.false_loop(&c.units) {
+            if glitchy
+                && self.o.strictness == Strictness::Exact
+                && !self.false_loop(&c.units)
+                && !self.unique_fixpoint(&c.units)
+            {
                 for u in &c.units {
                     self.add(u.index(), DynReason::LatchGlitch);
                 }

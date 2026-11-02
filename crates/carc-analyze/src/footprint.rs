@@ -12,6 +12,7 @@ use carc_ir::*;
 use std::collections::HashMap;
 
 mod must;
+pub mod sym;
 
 /// Everything a scan needs to know about the surrounding design.
 #[derive(Clone, Copy)]

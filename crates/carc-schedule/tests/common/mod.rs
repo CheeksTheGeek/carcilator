@@ -572,3 +572,58 @@ pub fn unit_of(a: &Analysis, b: &Built, n: usize) -> UnitId {
         .unit_of_proc(b.procs[n])
         .expect("unit of proc")
 }
+
+/// A one-entry FIFO's ready/valid logic, structurally cyclic and logically acyclic
+/// (`sirv_gnrl_icb_arbt`): `full -> vout -> wen -> bypass -> o_rdy -> i_rdy -> full`, where the
+/// path only exists while `vld` is clear. Returns the spec, the source variables to drive
+/// (`vreal`, `vld`, `ren`, `oready`: nets computed from them by comb units, so the loop is fed by
+/// glitching logic) and the process of `full`.
+pub fn ready_valid_loop() -> (Spec, [usize; 4], usize) {
+    let mut s = Spec::new();
+    let src: [usize; 4] = [
+        s.bit("vreal_s"),
+        s.bit("vld_s"),
+        s.bit("ren_s"),
+        s.bit("oready_s"),
+    ];
+    let vreal = s.net("vreal");
+    let vld = s.net("vld");
+    let ren = s.net("ren");
+    let oready = s.net("oready");
+    for (n, i) in [vreal, vld, ren, oready].into_iter().zip(src) {
+        s.proc_(P::Cont(n, v(i)));
+    }
+    let full = s.net("full");
+    let vout = s.net("vout");
+    let wen = s.net("wen");
+    let bypass = s.net("bypass");
+    let o_rdy = s.net("o_rdy");
+    let i_rdy = s.net("i_rdy");
+    let pf = s.proc_(P::Cont(full, and(not(v(i_rdy)), k(1))));
+    s.proc_(P::Cont(vout, and(v(vreal), and(not(v(full)), k(1)))));
+    s.proc_(P::Cont(wen, and(v(vout), v(oready))));
+    s.proc_(P::Cont(
+        bypass,
+        and(and(not(v(vld)), k(1)), and(v(wen), v(ren))),
+    ));
+    s.proc_(P::Cont(o_rdy, and(v(ren), and(not(v(bypass)), k(1)))));
+    s.proc_(P::Cont(i_rdy, or(and(not(v(vld)), k(1)), v(o_rdy))));
+    (s, src, pf)
+}
+
+/// A cross-coupled NOR latch built from two continuous assignments: two fixed points when both
+/// inputs are clear, so the loop remembers.
+pub fn nor_latch_loop() -> (Spec, [usize; 2], usize) {
+    let mut s = Spec::new();
+    let src: [usize; 2] = [s.bit("set_s"), s.bit("rst_s")];
+    let set = s.net("set");
+    let rst = s.net("rst");
+    for (n, i) in [set, rst].into_iter().zip(src) {
+        s.proc_(P::Cont(n, v(i)));
+    }
+    let q = s.net("q");
+    let qb = s.net("qb");
+    let pq = s.proc_(P::Cont(q, and(not(or(v(rst), v(qb))), k(1))));
+    s.proc_(P::Cont(qb, and(not(or(v(set), v(q))), k(1))));
+    (s, src, pq)
+}

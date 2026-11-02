@@ -70,6 +70,7 @@ const TABLE: &[(&str, Kind, bool)] = &[
     ("-four-state", Kind::Call, false),  // carcilator-only: LRM four-state values (default is two-state)
     ("-reference-port", Kind::Call, false),  // carcilator-only: select the frozen v1 pipeline
     ("-sched", Kind::Call, false),            // carcilator-only: scheduled interpreter mode
+    ("-inline-rust", Kind::OnOff, false),  // carcilator-only: `$c`/`$cpure` bodies are Rust, not C++ (docs/rust-api.md)
     ("-build-dep-bin", Kind::Val, false),  // V3Options.cpp:1327
     ("-build-jobs", Kind::Val, false),  // V3Options.cpp:1328
     ("-CFLAGS", Kind::Val, false),  // V3Options.cpp:1340

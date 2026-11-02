@@ -574,6 +574,7 @@ fn native_flow(
             max_array: opts.int("trace-max-array").max(0) as u32,
             underscore: opts.flag("trace-underscore"),
             structs: opts.flag("trace-structs"),
+            no_top: opts.flag("no-trace-top"),
         });
     }
     // `/*verilator tracing_off*/`: variables declared in an off region stay out of the waveform

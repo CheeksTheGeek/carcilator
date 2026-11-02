@@ -427,7 +427,10 @@ impl VerilatedModel for {model} {{
         self.ctx.with(|c| std::mem::swap(c, &mut self.k.ctx));
         if !self.started {{
             self.started = true;
-            start(&mut self.w, &mut self.k);
+            // Inputs the user set before the first `eval` are the values the triggers start
+            // from (Verilator's `__Vtrigprevexpr` are taken in `_eval_initial`): driving them
+            // after `start` would count an edge, e.g. a clock raised before the first eval.
+{push_in}            start(&mut self.w, &mut self.k);
         }}
         // The Preponed region of this time step runs before the inputs change
         // (`Interp::set_input` -> `ensure_preponed`).

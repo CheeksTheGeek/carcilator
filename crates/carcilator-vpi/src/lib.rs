@@ -23,6 +23,7 @@
 #![allow(clippy::missing_safety_doc)]
 
 pub mod api;
+pub mod array;
 mod core;
 pub mod ffi;
 mod names;

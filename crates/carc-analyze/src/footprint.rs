@@ -542,6 +542,66 @@ impl<'a> Scan<'a> {
         }
     }
 
+    /// The successors of a terminator that an activation can take. The `default` arm of a `case`
+    /// over a two-state selector whose labels name every value (`case (cur_state) 1'b0: ..;
+    /// 1'b1: ..; endcase` without `default`) is never taken, so a path through it does not
+    /// exist: a block that assigns on both labelled arms assigns on every path.
+    fn live_successors(&self, t: &Terminator) -> Vec<BlockId> {
+        let Terminator::Switch {
+            value,
+            cases,
+            default,
+            mode,
+            ..
+        } = t
+        else {
+            return t.successors();
+        };
+        if !self.switch_exhaustive(*value, cases, *mode) {
+            return t.successors();
+        }
+        let mut v: Vec<BlockId> = cases.iter().map(|(_, b)| *b).collect();
+        v.sort_unstable();
+        v.dedup();
+        let _ = default;
+        v
+    }
+
+    /// Do the labels of a `case` name every value of its two-state selector (at most 16 bits)?
+    fn switch_exhaustive(
+        &self,
+        value: ValueId,
+        cases: &[(CaseLabel, BlockId)],
+        mode: CaseMode,
+    ) -> bool {
+        if !matches!(mode, CaseMode::Case | CaseMode::CaseZ | CaseMode::CaseX) {
+            return false;
+        }
+        let Some(vd) = self.body.values.get(value) else {
+            return false;
+        };
+        let Some(bi) = self.env.d.types.bits_info(vd.ty) else {
+            return false;
+        };
+        if bi.four_state || bi.width == 0 || bi.width > 16 {
+            return false;
+        }
+        let mask = (1i64 << bi.width) - 1;
+        let mut seen = std::collections::HashSet::new();
+        for (lab, _) in cases {
+            for it in &lab.items {
+                let CaseItem::Value(iv) = it else {
+                    return false;
+                };
+                let Some(c) = self.cval(*iv, 0) else {
+                    return false;
+                };
+                seen.insert(c & mask);
+            }
+        }
+        seen.len() as u64 == 1u64 << bi.width
+    }
+
     /// The storage read in the operand cones of `roots`.
     fn cone(&self, roots: &[ValueId]) -> AccessSet {
         let mut seen = vec![false; self.body.values.len()];

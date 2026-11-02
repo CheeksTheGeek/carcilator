@@ -837,3 +837,21 @@ fn logically_acyclic_handshake_loop_runs_static() {
         last_static_units()
     );
 }
+
+/// A `case` that names every value of a two-state selector has no path that skips the
+/// assignment: the level-sensitive block is not a latch and stays static (`docs/perf-dynamic.md`
+/// section 28).
+#[test]
+fn exhaustive_case_without_default_is_not_a_latch() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/case_exhaustive_level.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "case_exhaustive_level");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("sum="), "{}", got.1);
+    assert!(
+        last_static_units() >= 4,
+        "the case blocks went dynamic: {} static units (4 expected)",
+        last_static_units()
+    );
+}

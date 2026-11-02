@@ -267,7 +267,9 @@ endmodule
 }
 
 /// Drive strengths (LRM 28.11-28.12) resolve in generated code as in the interpreter: the
-/// strongest driver wins, equal strengths that disagree give the unknown, a pull holds a released net.
+/// strongest driver wins, equal strengths that disagree give the unknown (LRM) or, in Verilator's
+/// two-state domain, the OR of the drivers (V3Tristate: the value-1 assignment of the strongest
+/// strength survives `removeNotStrongerAssignments`), a pull holds a released net.
 #[test]
 fn drive_strengths_resolve_natively() {
     let out = same(
@@ -299,8 +301,8 @@ fn drive_strengths_resolve_natively() {
 endmodule
 "#,
     );
-    // x (equal strengths in conflict) reads 0 in the two-state domain of a Verilator-model run
-    assert!(out.starts_with("1 0 1 0 0 0 1\n0\n"), "{out}");
+    // equal strengths in conflict read 1: the OR of the drivers (`ss`, `pp`)
+    assert!(out.starts_with("1 1 1 0 1 0 1\n0\n"), "{out}");
 }
 
 /// Verilator's two-state tristate model: enabled drivers that disagree resolve to their OR
@@ -727,9 +729,10 @@ endmodule
     assert!(out.starts_with("1 1\n1 1 1\n"), "{out}");
 }
 
-/// A variable of struct type connected to `inout` ports aliases the child's port (slang calls it
-/// an error and hands back an `Invalid` wrapper; Verilator accepts it), and a struct with a
-/// 2-state member is a legal port type (t_tri_struct).
+/// A variable of unpacked struct type connected to `inout` ports aliases the child's port (slang
+/// calls it an error and hands back an `Invalid` wrapper; Verilator accepts it), and a struct
+/// with a 2-state member is a legal port type (t_tri_struct). A packed struct port is dropped as
+/// Verilator drops it (issue #4925, t_tri_struct_packed): nothing crosses it.
 #[test]
 fn struct_variable_on_inout_ports_natively() {
     let out = same(
@@ -754,7 +757,7 @@ module t;
 endmodule
 "#,
     );
-    assert!(out.starts_with("1 10\n0 01\n"), "{out}");
+    assert!(out.starts_with("1 00\n0 00\n"), "{out}");
 }
 
 /// `assign W[i] = ...` drives one bit at a time: the bit driven for the previous index is

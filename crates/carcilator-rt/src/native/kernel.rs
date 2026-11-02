@@ -982,12 +982,6 @@ impl<W> Kernel<W> {
     /// is built unless a waiter needs one.
     #[inline]
     pub fn notify_u(&mut self, cell: u32, width: u32, now: u128) {
-        if self.loop_diag && self.activations + 40 > self.max_activations {
-            eprintln!(
-                "CARC_RT_LOOPDIAG notify cell={cell} now={now:#x} by tid={}",
-                self.cur
-            );
-        }
         self.notify_now(cell, Now::Small(width, now));
     }
 
@@ -1291,10 +1285,10 @@ impl<W> Kernel<W> {
             let m = &self.th[tid as usize];
             m.comb || m.comb_late
         };
-        self.defer_notes = defer;
+        let outer = std::mem::replace(&mut self.defer_notes, defer);
         f(w, self, Tc { tid, inst });
+        self.defer_notes = outer;
         if defer {
-            self.defer_notes = false;
             self.flush_notes();
         }
         prof::set(0);

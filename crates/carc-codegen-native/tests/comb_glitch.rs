@@ -3,7 +3,7 @@
 //! seen by its readers only as the net change of one run (Verilator evaluates by value). A pair
 //! of event-driven blocks that feed each other must not wake each other on the transient value
 //! (BlackParrot's CCE FSM and its cache: a zero-delay loop at 5525 ps). Native must print what
-//! the interpreter prints.
+//! Verilator prints.
 mod common;
 use common::*;
 use std::path::PathBuf;
@@ -28,22 +28,19 @@ fn elaborate_src(name: &str, src: &str) -> carc_ir::Design {
     d
 }
 
-fn check(name: &str, src: &str) -> String {
+/// Native output; the expected text is what the reference Verilator prints (the unscheduled
+/// event-mode interpreter `interp` wakes on transient values like the old kernel and is no
+/// oracle for this case).
+fn native(name: &str, src: &str) -> (i32, String) {
     let d = elaborate_src(name, src);
-    let want = interp(&d);
-    let got = run_generated(&d, name);
-    assert_eq!(
-        want, got,
-        "{name}: native differs from the interpreter\n{src}"
-    );
-    got.1
+    run_generated(&d, name)
 }
 
 /// Two comb blocks in a feedback loop that holds its value (a latch made of two blocks), each
 /// writing its output twice per run.
 #[test]
 fn mutual_default_then_assign_converges() {
-    let out = check(
+    let (rc, out) = native(
         "glitch_pair",
         r#"module top;
   logic en = 0;
@@ -61,5 +58,11 @@ fn mutual_default_then_assign_converges() {
 endmodule
 "#,
     );
-    assert!(out.contains("c x=1 y=1 q=1"), "{out}");
+    // Verilator 5.053: "a x=0 y=0", "b x=1 y=1", "c x=1 y=1 q=1".
+    assert_eq!(rc, 0, "{out}");
+    assert_eq!(
+        out.lines().take(3).collect::<Vec<_>>(),
+        ["a x=0 y=0", "b x=1 y=1", "c x=1 y=1 q=1"],
+        "{out}"
+    );
 }

@@ -1,56 +1,106 @@
 # v8-size: making OpenTitan, XuanTie-C910, Caliptra and NVDLA build
 
-Lane v8-size, main 2356429. Scratch: `/mnt/bulk/carc-tmp/v8-size` (generated crates and logs), per-design
-generated sources were produced with `carcilator --binary` and a stub `cargo` for generation-only runs.
+Lane v8-size, main 2356429. Scratch: `/mnt/bulk/carc-tmp/v8-size` (generated crates, logs, `gen.sh`/`run.sh`/`hello.sh`
+drivers). All builds: `CARCILATOR_CODEGEN=native-only`, RTLMeter flags, CPUs 16-31 shared with another lane, one
+`systemd-run` scope at `MemoryMax=20G`, `CARGO_BUILD_JOBS=6`.
 
-## 1. Where the bytes are (generation only, `CARCILATOR_CODEGEN=native-only`, RTLMeter flags)
+## 1. Result
 
-All four designs take the hierarchical event-kernel emitter (`hier.rs`), not the static path:
+| design | generated Rust before -> after | crates (libs + bin) | wall, gen + cargo | peak scope memory | hello |
+|---|---|---|---|---|---|
+| XuanTie-C910 | 857 MB (hier) -> 232.6 MB (flat static path) | 30 + 1 | 1441 s (24 min) | 11.8 GB | **identical** to Verilator (14.1 s vs 1.96 s) |
+| OpenTitan | 498 MB -> 424 MB | 54 + 1 | 1117 s (18.6 min) | 14.8 GB | builds; not finished in 900 s (Verilator 16.5 s) |
+| Caliptra | 490.5 MB -> 387 MB (first split build, before the later packing fixes) | 47 + 1 | 2248 s (37.5 min) | 14.2 GB | builds; not finished in 2400 s (Verilator 3.4 s) |
+| NVDLA | ~1.8 GB (hier) -> 1.51 GB generated, not built | 182 | - | - | - |
+| VeeR-EL2 default (guard) | 12.7 MB, unchanged (below the 64 MB split threshold) | 1 | 51 s | 2.4 GB | identical, 0.28 s |
+| XuanTie-C906 (guard) | unchanged | 1 | 410 s under load (bench 384 s) | 9.1 GB | identical |
 
-| design | why not static | generated Rust before | after this lane |
-|---|---|---|---|
-| Caliptra | `force`/`release` in the testbench disables the static partition for the whole design | 490.5 MB (one 65.9 MB function) | see section 4 |
-| OpenTitan | aliased port in the static path; flatten refused: `export "DPI-C"` outside the top (one per `prim_util_memload`/`ibex_if_stage`) | 498 MB | see section 4 |
-| XuanTie-C910 | aliased port; flatten refused: instances with different time units | 857 MB | |
-| NVDLA | same as C910 (`10ps/1ps` std cells under a `1ns/1ns` top) | ~1.8 GB | |
+The earlier failure was rustc OOM-killed at 20 GB on all four. Three of them now build inside the 20 GB / 40 min
+target. Their `hello` runs are far slower than Verilator's: C910 finishes (7x slower), Caliptra and OpenTitan did not
+finish inside the timeouts above (the interpreter also timed out on Caliptra `hello` at 180 s in the RTLMeter
+2026-11-02 run). NVDLA does not build: see section 5.
 
-Item histogram of Caliptra (`tools/codesize/items.py`): `pi<inst>_<n>` process functions 79%, `ti` event-term
-functions 6%, per-instance `WI<i>` struct + impl 4.7%, frames 3%, `start_p*` 2%. OpenTitan: process functions 80%
-(387 849 of them, 1 KB average), `impl WI` + `struct WI` 10% (39 379 instances), `start_p*` 5%.
+## 2. Where the bytes were (generation only)
 
-## 2. What was wrong, and the changes
+All four took the hierarchical event-kernel emitter (`hier.rs`), not the static path:
 
-1. **A 65 536-entry RAM cleared by `'{default:'{default:8'h00}}` was one write per element** (`carc-elab`
-   `pattern()`): one Caliptra process function was 65.9 MB / 1.31 M lines, 14% of the whole design, and a
-   single rustc item no crate split can divide. A constant default/replicated pattern over >= 16 elements now
-   lowers to a fill loop (`FILL_LOOP_MIN`). Test: `carc-elab` `large_default_pattern_is_a_fill_loop` (CIR has
-   under 16 element writes, interpreter prints the same values). Generation time 297 s -> 62 s.
-2. **Force-aware stores** (`body.rs` `store_core`): a model that uses `force` spelled five lines (about 450 bytes)
-   around every store; 242 000 of them were 112 MB of Caliptra. A plain bit-vector store is now
-   `k.store_f(cell, &mut slot, nv)` / `k.store_fs(..)` (carcilator-rt `Kernel`), a net driver store is
-   `net::drive` / `net::drive_only`. Native regress `t_(force|tri|strength|inout|net|wire)`: 90 pass, no pass->fail
-   vs `docs/regress-status-native.tsv`.
-3. **Crate graph** (`crates.rs`, new): a generated source of 64 MB or more (`CARCILATOR_SPLIT_MIN`) is cut into
-   library crates of about 8 MB (`CARCILATOR_CRATE_BYTES`) along the items' own reference graph (Tarjan SCCs,
-   dependencies first; every `impl` stays with its type; `use`/macros copied to each crate; everything `pub`).
-   rustc then holds about 2 GB per crate instead of the whole design, and cargo builds independent crates in
-   parallel. A library item that needs something pinned to the binary (`main`, `#[no_mangle]`, `extern`,
-   `#[used]`) refuses the split. Not used with DPI, VPI, a C++ main or `main_tail` (those keep one crate).
-4. **Shared instance structs**: instances whose `WI<i>` struct and impls are identical share one type
-   (`pub type WI<n> = WI<first>`): OpenTitan 51 MB of struct/impl text -> 8 MB.
+| design | why not static |
+|---|---|
+| Caliptra | `force`/`release` in the testbench disables the static partition for the whole design |
+| OpenTitan | aliased port in the static path; flatten refused: `export "DPI-C"` outside the top (one per `prim_util_memload`/`ibex_if_stage`) |
+| C910, NVDLA | aliased port; flatten refused: instances with different time units |
 
-## 3. Measured and estimated limits
+Item histogram (`tools/codesize/items.py`-style): process functions `pi<inst>_<n>` are 79-82% of every design
+(Caliptra 156 361, OpenTitan 387 849, C910 530 829 of them, 1-2 KB each), then `ti` event-term functions 1-6%,
+per-instance `WI<i>` struct + impl 4-10%, `start_p*` 2-5%.
 
-* rustc needs about 190 B/B (about 2 GB for an 8 MB crate); the crate graph removes the OOM but not the
-  build time, which is proportional to the bytes: Caliptra split into 48 crates builds at -j4 on the shared CPUs
-  16-31 in the time given in section 4.
-* Sharing code between instances of one Definition (design-v2 section 3.3) was measured on the generated text:
-  with only the instance number, cell ids and driver ids as parameters, Caliptra's 156 707 process functions have
-  38 554 distinct shapes (340 MB -> 161 MB, 2.1x, because 151 MB are shapes that occur once), OpenTitan's
-  387 849 have 61 094 (399 MB -> 79 MB, 5x, before the 388 k per-instance spawn wrappers). Not implemented: it
-  needs per-instance storage reached through pointers (aliased ports point into the parent) and a per-thread
-  parameter block in the kernel.
-* `export "DPI-C"` outside the top blocks flattening of OpenTitan; hoisting it needs a scope-keyed export table.
-* Mixed time units (C910, NVDLA): `flatten` refuses them. The hierarchical emitter already scales delays per
-  instance (`Cx::enter`), so the builds do not need flatten for that; flatten with mixed units would need the
-  delays of the coarser definitions multiplied into the finest unit and `$time`/`%t` users excluded.
+## 3. Changes, in order of effect
+
+1. **Time units in flatten** (`carc-schedule` `flatten.rs`): a definition under another `timescale` flattens when
+   nothing in it depends on its unit (no `#` delay, no intra-assignment delay, no `$time`/`$stime`/`$realtime`/
+   `$timeformat`/`$printtimescale`, no `%t`). C910 flattens (306 544 static units) and its generated source drops from
+   857 MB to 232.6 MB; it is also the only one of the four that finishes `hello`. Test:
+   `other_time_units_flatten_when_the_child_has_no_timing` (random hierarchies with every child at another unit,
+   flat design equals the hierarchy). NVDLA flattens too, but see section 5.
+2. **Crate graph** (`crates.rs`): a generated source of 64 MB or more (`CARCILATOR_SPLIT_MIN`) is cut into library
+   crates of about 8 MB (`CARCILATOR_CRATE_BYTES`) along the items' own reference graph: top-level items by
+   `modsplit::items`, `impl` glued to its type, an edge for every top-level name an item mentions (words in string
+   literals and comments do not count: a `$display("start")` had joined every process into the start-up cycle),
+   Tarjan SCCs, dependencies first. Packing is in three passes: types and constants, then functions, then cold code
+   (start-up functions `start*`/`winit_*`/`consts_*`/`initi*`/`wi*_init_*`, `real_main`, and the model class), so the
+   function crates depend only on the type crates and build in parallel (an earlier single-pass packing chained each
+   crate to the one before it: one rustc at a time). `use`, macros and `thread_local!` statics are copied or moved as
+   named items; everything is `pub`. A library item that needs something pinned to the binary (`main`,
+   `#[no_mangle]`, `extern`, `#[used]`) refuses the split; DPI, VPI, a C++ main and extra dependencies keep one crate.
+3. **Optimisation level of split designs**: the workspace profile is `opt-level = 1` (the runtime stays at 2): the
+   same 8 MB crate took 257 s at -O1 and 673 s at -O2. Cold crates and any crate holding a function of 1 MB or more
+   build at -O0: a crate with the model class instantiates the drop glue of the whole `World` (39 000 instance
+   structs), which LLVM -O1's inliner turned into 21 GB (OpenTitan crate 51, 229 s then SIGKILL); at -O0 it is 25 s and
+   1.7 GB. `RUST_MIN_STACK=1 GiB` is set for the generated build (rustc overflowed its stack on a 130 000-local
+   function).
+4. **A 65 536-entry RAM cleared by `'{default:'{default:8'h00}}` was one write per element** (`carc-elab`
+   `pattern()`): one Caliptra process function was 65.9 MB / 1.31 M lines, 14% of the design. A constant default or
+   replicated pattern over 16 or more elements now lowers to a fill loop. Test
+   `large_default_pattern_is_a_fill_loop`. Generation time 297 s -> 62 s.
+5. **Force-aware stores** (`body.rs`): a model that uses `force` spelled five lines (about 450 bytes) around every
+   store; 242 000 of them were 112 MB of Caliptra. A bit-vector store is `k.store_f`/`store_fs`, a net driver store is
+   `k.store_net_f`/`net::drive`/`net::drive_only` (carcilator-rt). Native regress `t_(force|tri|strength|inout|net|wire)`:
+   90 pass, no pass->fail.
+6. **Shared instance types**: instances whose `WI<i>` struct and impls are identical up to the name share one type
+   (`pub type WI<n> = WI<first>`): OpenTitan 51 MB -> 8 MB of struct/impl text.
+7. **`static_eval` of a design with thousands of clocked groups** (`evalsplit.rs`, hooked from `stat.rs`): C910's was
+   8.4 MB / 130 000 locals in one function (rustc: SIGSEGV, then 16 min and 9 GB). Trigger and group flags move into
+   two arrays and every 200 statements or `if g<N> {}` blocks become an `#[inline(never)]` function; the function is
+   now 0.7 MB. Active above 3 000 groups plus triggers, so every other design keeps its exact output.
+8. **Terms function of `always @(..)`** (`hier.rs`): declared every value and constant of the whole body (a 2 500-arm
+   ROM `case` gave a 363 KB function for two terms); now only what the terms read.
+
+## 4. Verification
+
+* Native regress, scheduling filter plus `hier|param|generate|time|scale|interface` (885 tests): 622 pass, the
+  baseline's 622, no pass->fail against `docs/regress-status-native.tsv`. Interp regress over the same filter plus
+  `array|pattern|default|force` (1 027 tests): 664 pass = baseline, no pass->fail.
+* `carc-codegen-native` (19 `crates.rs`/`evalsplit.rs` unit tests among them), `carc-elab`, `carc-schedule`
+  `flatten` tests pass; `cargo clippy --workspace -D warnings` clean.
+* EL2 `hello` identical (0.28 s), C906 `hello` identical; the generated source of both is unchanged by the
+  64 MB threshold.
+
+## 5. Not done, and why
+
+* **NVDLA.** The hier path generates 1.51 GB (182 crates), 3.6x OpenTitan's 424 MB, which took 18.6 minutes: about
+  an hour, not built here. With flatten allowed the planner (`stat::plan` replans: "a variable written by both
+  dynamic and static code", "nets driven by dynamic code leave the native fields", ...) did not finish in 2 h 45 min
+  (11 GB, CPU-bound after the last "schedule has 441 769 static units, 263 488 of 705 621 dynamic" line); NVDLA is
+  four-state heavy ("four-state value in the static path"). That planner is v8-speed's code.
+* **Sharing code between instances of one Definition** (design-v2 section 3.3) was measured on the generated text but
+  not implemented. With the instance number, cell ids and driver ids as parameters Caliptra's 156 707 process functions
+  have 38 554 distinct shapes (340 MB -> 161 MB, 2.1x, because 151 MB are shapes that occur once), OpenTitan's 387 849
+  have 61 094 (399 MB -> 79 MB, 5x before 388 k per-instance spawn wrappers). It needs per-instance storage reached
+  through pointers (an aliased port points into the parent) and a per-thread parameter block in the kernel.
+* **Run speed of the event kernel on these hierarchies.** Caliptra and OpenTitan `hello` do not finish in 40 / 15 min
+  (gdb on the running Caliptra model: `settle` -> `notify_now_inner` -> `check_waiter` -> `BitVec::clone`, one clone per
+  waiter per change). That is v8-speed's area.
+* `export "DPI-C"` outside the top blocks flattening of OpenTitan (which would move it to the compact static path);
+  hoisting it needs a scope-keyed export table.
+* Caliptra's 2.4 MB `unique case` ROM function (`ecc_pm_sequencer`) is still emitted arm by arm; a constant-table
+  lowering would shrink it 10x.

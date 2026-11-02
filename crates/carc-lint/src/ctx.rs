@@ -53,6 +53,8 @@ pub struct Ctx<'a> {
     pub opts: &'a Options,
     pub diag: &'a mut Diag,
     srcs: HashMap<String, Option<Arc<str>>>,
+    /// Files whose text is already registered with `diag.files` (each is split into lines once).
+    registered: HashSet<String>,
     pragmas: HashMap<String, LintPragmas>,
     seen: HashSet<(String, usize, usize, String)>,
     blocks: Option<Vec<ProcBlock<'a>>>,
@@ -147,6 +149,7 @@ impl<'a> Ctx<'a> {
             pragmas: HashMap::new(),
             seen: HashSet::new(),
             blocks: None,
+            registered: HashSet::new(),
             scopes: Vec::new(),
             trees: None,
             line_starts: HashMap::new(),
@@ -509,10 +512,19 @@ impl<'a> Ctx<'a> {
         });
     }
 
-    fn loc_id(&mut self, l: &Loc) -> carc_util::FileLineId {
-        if let Some(src) = self.source(&l.file) {
-            self.diag.files.set_source(&display(&l.file), &src);
+    /// Register `file`'s text with `diag.files` once: `set_source` splits the whole file.
+    fn register_source(&mut self, file: &str) {
+        if self.registered.contains(file) {
+            return;
         }
+        if let Some(src) = self.source(file) {
+            self.diag.files.set_source(&display(file), &src);
+        }
+        self.registered.insert(file.to_string());
+    }
+
+    fn loc_id(&mut self, l: &Loc) -> carc_util::FileLineId {
+        self.register_source(&l.file);
         self.diag.files.intern(
             &display(&l.file),
             l.line as u32,
@@ -527,9 +539,7 @@ impl<'a> Ctx<'a> {
         let mut q = std::mem::take(&mut self.queue);
         q.sort_by_key(|p| p.key);
         for p in q {
-            if let Some(src) = self.source(&p.file) {
-                self.diag.files.set_source(&display(&p.file), &src);
-            }
+            self.register_source(&p.file);
             let fl = self.diag.files.intern(
                 &display(&p.file),
                 p.line as u32,

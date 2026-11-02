@@ -360,8 +360,10 @@ pub fn filter(cx: &mut Ctx<'_>, items: Vec<Diagnostic>) -> Vec<Diagnostic> {
             rhs.push((file, unconverted(op).source_range().start.offset as usize));
         }
     }
+    let rhs: std::collections::HashSet<(&str, usize)> =
+        rhs.iter().map(|(f, o)| (f.as_str(), *o)).collect();
     for c in &mut convs {
-        c.assign_rhs = rhs.iter().any(|(f, o)| *f == c.file && *o == c.off);
+        c.assign_rhs = rhs.contains(&(c.file.as_str(), c.off));
     }
     // (file, offset of the operand, from, to) -> verdict.
     let mut verdict: HashMap<(String, usize, u64, u64), bool> = HashMap::new();

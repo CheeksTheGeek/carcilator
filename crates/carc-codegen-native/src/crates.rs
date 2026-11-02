@@ -394,7 +394,18 @@ fn sccs(adj: &[Vec<u32>]) -> Vec<Vec<u32>> {
 /// visibility gets `pub`.
 fn publish(text: &str, kind: Kind) -> String {
     let t = text.replace("pub(crate)", "pub");
-    if kind == Kind::Impl || kind == Kind::Global {
+    if kind == Kind::Impl {
+        // the methods of an inherent impl are called from other crates; a trait impl's cannot
+        // carry a visibility
+        let head = t.split('{').next().unwrap_or("");
+        if !head.contains(" for ") {
+            return t
+                .replace("\n    fn ", "\n    pub fn ")
+                .replace("\n    unsafe fn ", "\n    pub unsafe fn ");
+        }
+        return t;
+    }
+    if kind == Kind::Global {
         return t;
     }
     if strip_prefix_attrs(&t).0.starts_with("thread_local!") {
@@ -758,7 +769,7 @@ mod tests {
 
     fn sample() -> String {
         let mut s = String::from(
-            "#![allow(unused)]\nuse std::{fmt, io};\npub struct W { pub a: u8 }\nimpl W { pub fn new() -> W { W { a: 0 } } }\n",
+            "#![allow(unused)]\nuse std::{fmt, io};\npub struct W { pub a: u8 }\nimpl W {\n    fn new() -> W { W { a: 0 } }\n}\n",
         );
         for i in 0..6 {
             s.push_str(&format!(
@@ -795,6 +806,7 @@ mod tests {
             assert_eq!(all.matches(&format!("pub fn f{i}(")).count(), 1, "f{i}");
         }
         assert!(all.contains("pub static X"));
+        assert!(all.contains("pub fn new"), "inherent impl methods are pub");
         // `use` with a brace group keeps its semicolon in every crate
         assert!(
             sp.libs

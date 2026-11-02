@@ -177,7 +177,11 @@ pub(crate) fn design_has_force(d: &Design) -> bool {
             )
         })
     };
-    d.defs.iter().any(|df| df.bodies.iter().any(force))
+    // A `forceable` variable is forced from outside through the kernel's force state too.
+    d.defs
+        .iter()
+        .any(|df| df.vars.iter().any(|v| v.attrs.forceable))
+        || d.defs.iter().any(|df| df.bodies.iter().any(force))
         || d.packages.iter().any(|p| p.bodies.iter().any(force))
         || d.classes.iter().any(|c| c.bodies.iter().any(force))
 }
@@ -1087,6 +1091,10 @@ impl<'a, 'b> Em<'a, 'b> {
                     "if {} {{ let pos = match w.{df}.iter().position(|d| d.0 == dr) {{ Some(p) => p, None => {{ w.{df}.push((dr, BitVec::all_z({wd}))); w.{df}.len() - 1 }} }}; {upd} }}",
                     pr.is_driver()
                 )
+            }
+            // A whole store to a `forceable` cell the force discarded: keep it for the release.
+            None if can_part && pr.lsb.is_none() => {
+                format!("k.force_shadow_put({c}, {nv}.clone());")
             }
             None => String::new(),
         };

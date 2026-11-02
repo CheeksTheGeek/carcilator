@@ -687,6 +687,9 @@ pub struct VarAttrs {
     pub bit_var: bool,
     /// `public_flat_rd` (and `--public-flat-r`): VPI may read but not write it.
     pub public_rd: bool,
+    /// `/*verilator forceable*/` or `.vlt` `forceable`: the `<name>__VforceEn` / `<name>__VforceVal`
+    /// controls force the variable from outside the model (V3Force).
+    pub forceable: bool,
 }
 
 /// A variable.

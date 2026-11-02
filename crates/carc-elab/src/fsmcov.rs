@@ -2208,6 +2208,7 @@ pub(crate) fn finish_fsms(
                     linescov: String::new(),
                     toggle: None,
                     fsm: Some(([var.clone(), from, to, tag.to_string()], hier.clone())),
+                    hier_suffix: String::new(),
                 });
                 let (kind, fv) = if p.state {
                     ("S", String::new())

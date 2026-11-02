@@ -179,6 +179,22 @@ fn mark_public(
     }
 }
 
+/// Mark the variables named `forceable` (`/*verilator forceable*/`, `.vlt` `forceable`).
+fn mark_forceable(d: &mut carc_ir::Design, spec: &[carc_front::public_spec::Entry]) {
+    for def in d.defs.iter_mut() {
+        let module = def.name.as_str().to_owned();
+        for v in def.vars.iter_mut() {
+            let is_port = matches!(v.kind, carc_ir::VarKind::Port { .. });
+            if spec.iter().any(|e| {
+                !matches!(e.select, carc_front::public_spec::Select::All)
+                    && e.matches(&module, v.name.as_str(), is_port)
+            }) {
+                v.attrs.forceable = true;
+            }
+        }
+    }
+}
+
 /// The public-marking options of a run: `(all public, all read-write)`.
 fn public_flags(opts: &Options) -> (bool, bool) {
     let all_public = ["public", "public-flat", "public-flat-r", "public-flat-rw"]
@@ -213,6 +229,11 @@ fn main_rust_inner(opts: &Options, design: &sv_lang::Design, diag: &mut Diag) ->
         if all_public || !spec.is_empty() {
             mark_public(&mut d, &spec, all_public, all_rw);
         }
+    }
+    // Forceable variables are driven from outside: their stores must stay too.
+    let forceable = carc_front::public_spec::collect_forceable(opts);
+    if !forceable.is_empty() {
+        mark_forceable(&mut d, &forceable);
     }
     // Traced variables are observable: dead-store elimination keeps them.
     let traced =
@@ -562,7 +583,12 @@ fn native_flow(
     }
     // `--vpi` and `--public*` (`docs/vpi.md`): scopes register with `--vpi` alone; variables are
     // reachable only when marked public.
-    gopts.vpi = opts.flag("vpi");
+    // A C++ main that writes `rootp->x__VforceEn` reaches the force controls through the table.
+    let forceable_main = parts.cpp_main.is_some()
+        && d.defs
+            .iter()
+            .any(|df| df.vars.iter().any(|v| v.attrs.forceable));
+    gopts.vpi = opts.flag("vpi") || forceable_main;
     gopts.vpi_nonfatal = parts.vpi_main;
     // A Rust port of a test main (`test_regress_rs`) names the model "" like the C++ it replaces.
     gopts.vpi_flat_scope = parts.cpp_main.is_some() || parts.tb.is_some();

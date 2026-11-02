@@ -464,6 +464,9 @@ pub struct Kernel<W> {
     forced: std::collections::HashMap<u32, Option<BitVec>>,
     /// Some cell is forced: generated stores test this first.
     pub any_forced: bool,
+    /// The value the drivers of a `forceable` cell last wrote while it is forced (V3Force's
+    /// `__VforceRd`): a release puts it back ([`Self::force_ctl`]).
+    shadow: std::collections::HashMap<u32, BitVec>,
     /// Coroutine threads (forks and waiting tasks), see `coro.rs`.
     pub(crate) co: super::coro::Coro,
     /// `--x-initial-edge`: every trigger fires once at initialisation.
@@ -623,6 +626,7 @@ impl<W> Kernel<W> {
             static_nba: false,
             forced: std::collections::HashMap::new(),
             any_forced: false,
+            shadow: std::collections::HashMap::new(),
             co: super::coro::Coro::default(),
         }
     }
@@ -640,6 +644,63 @@ impl<W> Kernel<W> {
             return None;
         }
         self.forced.get(&cell).and_then(|m| m.clone())
+    }
+
+    /// A write to the wholly forced `cell` that the force discarded: when the cell is under
+    /// `__VforceEn` control its driver value is kept for the release.
+    #[inline]
+    pub fn force_shadow_put(&mut self, cell: u32, v: BitVec) {
+        if let Some(s) = self.shadow.get_mut(&cell) {
+            *s = v;
+        }
+    }
+
+    /// The `__VforceEn` / `__VforceVal` controls of the bit-vector `cell` of width `w` stored in
+    /// `cur` changed to `en` (the forced bits) and `val` (their values): force the bits of `en`
+    /// to the bits of `val` and release the others, which return to the value the drivers last
+    /// wrote (V3Force: `x = (x__VforceRd & ~en) | (x__VforceVal & en)`). Returns whether `cur`
+    /// changed.
+    ///
+    /// `drivers` is the value the drivers of a resolved net give now (a release takes it instead
+    /// of the last stored one).
+    pub fn force_ctl(
+        &mut self,
+        cell: u32,
+        cur: &mut BitVec,
+        en: &BitVec,
+        val: &BitVec,
+        drivers: Option<BitVec>,
+    ) -> bool {
+        let w = cur.width();
+        let ones = BitVec::ones(w);
+        let mask = |s: &Self| match (s.any_forced, s.forced.get(&cell)) {
+            (true, Some(None)) => ones.clone(),
+            (true, Some(Some(m))) => m.clone(),
+            _ => BitVec::zero(w),
+        };
+        let before = cur.clone();
+        let now = mask(self);
+        if now.is_zero() {
+            // The drivers' value from here on, while forced.
+            self.shadow.insert(cell, cur.clone());
+        }
+        let shadow = drivers
+            .or_else(|| self.shadow.get(&cell).cloned())
+            .unwrap_or_else(|| cur.clone());
+        // Bits that stop being forced take the drivers' value again.
+        let freed = now.and_not_mask(en);
+        if !freed.is_zero() {
+            let region = (freed != now).then_some(freed.clone());
+            let _ = self.force_release(cell, region);
+            *cur = cur.merge_masked(&shadow, &freed);
+        }
+        if en.is_zero() {
+            self.shadow.remove(&cell);
+        } else {
+            self.force_mark(cell, (*en != ones).then(|| en.clone()));
+            *cur = cur.merge_masked(val, en);
+        }
+        *cur != before
     }
 
     /// `force` of `cell`: `region` is the selected bits of a bit vector, `None` for anything

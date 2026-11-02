@@ -47,21 +47,110 @@ fn target_dir(ws: &Path) -> (PathBuf, Option<std::fs::File>) {
     }
 }
 
+/// `--stats` counters of the elaborated design (`Design, ...` of `stats.rs`), keyed by `label`.
+fn count_design(d: &carc_ir::Design, ops_label: &str) {
+    let ops = |d: &carc_ir::Design| -> u64 {
+        let in_defs = d
+            .defs
+            .iter()
+            .flat_map(|def| def.bodies.iter())
+            .map(|b| b.values.len() as u64);
+        let in_pkgs = d
+            .packages
+            .iter()
+            .flat_map(|p| p.bodies.iter())
+            .map(|b| b.values.len() as u64);
+        in_defs.chain(in_pkgs).sum()
+    };
+    crate::stats::count("Design, definitions", d.defs.len() as u64);
+    crate::stats::count("Design, instances", d.insts.len() as u64);
+    crate::stats::count(
+        "Design, variables",
+        d.defs.iter().map(|x| x.vars.len() as u64).sum(),
+    );
+    crate::stats::count(
+        "Design, processes",
+        d.defs.iter().map(|x| x.procs.len() as u64).sum(),
+    );
+    crate::stats::count(
+        "Design, functions",
+        d.defs.iter().map(|x| x.funcs.len() as u64).sum(),
+    );
+    crate::stats::count(
+        "Design, bodies",
+        d.defs.iter().map(|x| x.bodies.len() as u64).sum(),
+    );
+    crate::stats::count(ops_label, ops(d));
+}
+
+/// The `Optimizations, ...` counters of `carc_opt` for `--stats`.
+fn count_opt(st: &carc_opt::Stats) {
+    for (k, v) in [
+        ("constants folded", st.folded),
+        ("ops simplified", st.simplified),
+        ("branches folded", st.branches_folded),
+        ("blocks merged", st.blocks_merged),
+        ("blocks removed", st.blocks_removed),
+        ("common subexpressions removed", st.cse),
+        ("local reads forwarded", st.forwarded),
+        ("dead ops deleted", st.dead_ops),
+        ("dead local stores deleted", st.dead_stores),
+        ("dead variable writes deleted", st.dead_var_writes),
+        ("pipeline iterations", st.iterations),
+    ] {
+        crate::stats::count(&format!("Optimizations, {k}"), v);
+    }
+}
+
+/// `cargo build` of one package of a generated workspace: the Rust equivalent of the `make`
+/// Verilator runs for `--build`. `-j`/`--build-jobs` become cargo's `-j`; without either cargo
+/// uses every CPU (Verilator's default of one job would serialise rustc for no reason).
+/// Returns `<target>/release/<exe>`.
+pub(crate) fn cargo_build(
+    opts: &Options,
+    workspace: &Path,
+    package: &str,
+    exe: &str,
+    target: &Path,
+) -> Result<PathBuf, String> {
+    let mut cmd = std::process::Command::new("cargo");
+    cmd.args(["build", "--offline", "--release", "-p", package])
+        .arg("--manifest-path")
+        .arg(workspace.join("Cargo.toml"))
+        .env("CARGO_TARGET_DIR", target);
+    if opts.build_jobs_given && opts.build_jobs > 0 {
+        cmd.arg("-j").arg(opts.build_jobs.to_string());
+    }
+    let out = cmd
+        .output()
+        .map_err(|e| format!("%Error: cannot run cargo: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "cargo build of generated crate {package} failed:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    Ok(target.join("release").join(exe))
+}
+
 fn fail(msg: &str) -> i32 {
     eprintln!("{msg}");
     1
 }
 
 /// True when the native generator is selected and the command line is the regression driver's
-/// `-cc --exe <prefix>__main.cpp` form: the generated model is then built into the executable
-/// the driver's `make` step would have produced (as `--interp` does).
+/// `-cc --exe <prefix>__main.cpp` form, or `--exe --main` (Verilator generates the main and builds
+/// it through its makefile): the generated model is then built into the executable the driver's
+/// `make` step would have produced (as `--interp` does). Rust equivalent of `--exe --main`: the
+/// same generated-main executable `--binary` builds, installed as `<Mdir>/<prefix>`.
 pub fn native_driver(opts: &Options) -> bool {
     (codegen_env().is_some() || check_file().is_some())
         && opts.exe
-        && matches!(
-            crate::dpi_lib::classify(opts),
-            Ok(p) if p.driver.is_some() || p.tb.is_some() || p.vpi_main || p.cpp_main.is_some()
-        )
+        && (opts.main
+            || matches!(
+                crate::dpi_lib::classify(opts),
+                Ok(p) if p.driver.is_some() || p.tb.is_some() || p.vpi_main || p.cpp_main.is_some()
+            ))
 }
 
 /// `CARCILATOR_CODEGEN`: `Some(false)` for `native` (unsupported designs fall back to the
@@ -105,12 +194,31 @@ fn record_verdict(file: &Path, mdir: &str, verdict: &str) {
 /// elaborate to CIR so the design's own errors are reported, then stop.
 pub fn verilate_only(opts: &Options, design: &sv_lang::Design, diag: &mut Diag) -> i32 {
     diag.exit_if_errors();
-    let Some(d) = crate::interp_run::elaborate(design, diag, opts) else {
+    let Some(mut d) = crate::interp_run::elaborate(design, diag, opts) else {
         return 1;
     };
     diag.exit_if_errors();
     if let Some(e) = savable_error(opts, &d) {
         return fail(e);
+    }
+    crate::stats::stage("elab");
+    if opts.flag("stats") {
+        // Nothing is built, but the statistics report what the pipeline does with this design:
+        // optimise, then plan the generated code (scheduling included) without writing it.
+        count_design(&d, "Design, ops before opt");
+        let st = carc_opt::optimize(&mut d, &carc_opt::Options::default());
+        count_opt(&st);
+        count_design(&d, "Design, ops after opt");
+        crate::stats::stage("opt");
+        let gopts = carc_codegen_native::GenOptions {
+            crate_prefix: "n".into(),
+            ..Default::default()
+        };
+        if let Err(e) = carc_codegen_native::check(&d, &gopts) {
+            crate::stats::count("Codegen, unsupported designs", 1);
+            eprintln!("%Warning: carcilator: --stats could not plan the generated code: {e}");
+        }
+        crate::stats::stage("sched-codegen");
     }
     0
 }
@@ -164,16 +272,21 @@ fn main_rust_inner(opts: &Options, design: &sv_lang::Design, diag: &mut Diag) ->
     if let Some(e) = savable_error(opts, &d) {
         return fail(e);
     }
+    crate::stats::stage("elab");
+    count_design(&d, "Design, ops before opt");
     // Traced variables are observable: dead-store elimination keeps them.
     let traced =
         opts.trace || opts.trace_enabled_vcd || opts.trace_enabled_fst || opts.trace_enabled_saif;
-    let _ = carc_opt::optimize(
+    let opt_stats = carc_opt::optimize(
         &mut d,
         &carc_opt::Options {
             trace: traced,
             ..carc_opt::Options::default()
         },
     );
+    count_opt(&opt_stats);
+    count_design(&d, "Design, ops after opt");
+    crate::stats::stage("opt");
 
     let prefix = if opts.prefix.is_empty() {
         crate::default_prefix(opts)
@@ -496,6 +609,18 @@ fn native_flow(
             );
         }
         None => {
+            // `--main-top-name <name>`: the generated main names the model, so `%m` is
+            // `<name>.<top>` (`-` or empty: the top module's own name, the default).
+            let main_name = opts.string("main-top-name");
+            if opts.main && !main_name.is_empty() && main_name != "-" {
+                let mut named = d.clone();
+                if let Some(&top) = named.tops.first() {
+                    let n = format!("{main_name}.{}", named.insts[top].name.as_str());
+                    named.insts[top].name = carc_ir::Symbol::new(&n);
+                }
+                renamed = Some(named);
+                scope_prefix = format!("{main_name}.");
+            }
             if let Some(stem) = &parts.tb {
                 gopts.testbench = Some(port_testbench(opts, stem, prefix));
                 gopts.extra_deps.push(format!(
@@ -680,6 +805,12 @@ fn native_flow(
             )));
         }
     };
+    crate::stats::count("Codegen, functions", report.functions as u64);
+    crate::stats::count("Codegen, static units", report.static_units as u64);
+    crate::stats::count("Codegen, static ops", report.static_ops as u64);
+    crate::stats::count("Codegen, max function ops", report.max_fn_ops as u64);
+    crate::stats::count("Codegen, crates", report.groups.len() as u64 + 1);
+    crate::stats::stage("sched-codegen");
     if !opts.build {
         return Some(0);
     }
@@ -689,7 +820,13 @@ fn native_flow(
         ..report
     };
     let (target, _slot) = target_dir(&ws_abs);
-    let built = match carc_codegen_native::build(&report, &target) {
+    let built = match cargo_build(
+        opts,
+        &report.workspace,
+        &report.binary,
+        &report.exe,
+        &target,
+    ) {
         Ok(p) => p,
         Err(e) => {
             return Some(fail(&format!(
@@ -697,6 +834,7 @@ fn native_flow(
             )));
         }
     };
+    crate::stats::stage("cargo-build");
     let exe_name = if opts.exe_name.is_empty() {
         prefix.to_string()
     } else {

@@ -14,9 +14,26 @@ use carc_passes::{Ctx, Globals};
 use carc_util::Diag;
 use carcilator::options::Options;
 use carcilator::pipeline::Pipeline;
-use carcilator::{binary, default_prefix};
+use carcilator::{binary, default_prefix, stats};
+
+/// Write the `--stats` file after a successful run, then exit with `code`.
+fn finish(opts: &Options, args: &[String], code: i32) -> ! {
+    if code == 0 {
+        let prefix = if opts.prefix.is_empty() {
+            default_prefix(opts)
+        } else {
+            opts.prefix.clone()
+        };
+        if let Err(e) = stats::write(opts, args, &prefix) {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    }
+    std::process::exit(code)
+}
 
 fn main() {
+    stats::init();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("--interp-run") {
         std::process::exit(carcilator::interp_run::main_run(&args));
@@ -54,6 +71,17 @@ fn main() {
     );
     // Verilator.cpp: V3Error::abortIfWarnings() after the front end (exits 1).
     diag.abort_if_warnings();
+    stats::stage("front");
+    if opts.flag("stats") {
+        stats::count("Input, Verilog files given", opts.files.len() as u64);
+        let bytes: u64 = opts
+            .files
+            .iter()
+            .filter_map(|f| std::fs::metadata(f).ok())
+            .map(|m| m.len())
+            .sum();
+        stats::count("Input, Verilog bytes read", bytes);
+    }
 
     if opts.lint_only {
         // FSM coverage warnings come from elaboration (`V3FsmDetect`), which a lint run reaches.
@@ -63,7 +91,7 @@ fn main() {
             let _ = carcilator::interp_run::elaborate(design, &mut diag, &opts);
             diag.abort_if_warnings();
         }
-        return;
+        finish(&opts, &args, 0);
     }
     if opts.flag("interp") {
         let Some(design) = design else {
@@ -81,9 +109,8 @@ fn main() {
             diag.exit_if_errors();
             std::process::exit(1);
         };
-        std::process::exit(carcilator::rust_run::verilate_only(
-            &opts, &design, &mut diag,
-        ));
+        let code = carcilator::rust_run::verilate_only(&opts, &design, &mut diag);
+        finish(&opts, &args, code);
     }
     if !opts.flag("reference-port") && std::env::var_os("CARCILATOR_REFERENCE_PORT").is_none() {
         // The v2 path: slang -> CIR -> carc-opt -> generated Rust workspace -> cargo build.
@@ -91,7 +118,8 @@ fn main() {
             diag.exit_if_errors();
             std::process::exit(1);
         };
-        std::process::exit(carcilator::rust_run::main_rust(&opts, &design, &mut diag));
+        let code = carcilator::rust_run::main_rust(&opts, &design, &mut diag);
+        finish(&opts, &args, code);
     }
     diag.exit_if_errors();
     let Some(design) = design else {

@@ -630,6 +630,72 @@ pub extern "C" fn carc_shim_trace_is_open(id: i32) -> i32 {
     TRACES.with(|t| i32::from(t.borrow()[id as usize].sess.is_some()))
 }
 
+// ----- public variables (`rootp->t__DOT__x`) -----
+
+/// The registered public variable with the dotted full name `name` (`t.sub.x`).
+fn find_var(name: &str) -> Option<(std::rc::Rc<carcilator_rt::native::vpi::Table>, usize)> {
+    let t = carcilator_rt::native::vpi::table()?;
+    let i = t.vars.iter().position(|v| {
+        let sc = &t.scopes[v.scope].name;
+        name.len() == sc.len() + 1 + v.name.len()
+            && name.starts_with(sc.as_str())
+            && name[sc.len()..].starts_with('.')
+            && name.ends_with(v.name.as_str())
+    })?;
+    Some((t, i))
+}
+
+/// Read public variable `name` into `out[0..n]` (limbs); returns its limb count (0: no such
+/// variable). The VPI accessor of the generator does the read.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_var_get(name: *const c_char, out: *mut u64, n: usize) -> usize {
+    let Some((t, i)) = find_var(&name_of(name)) else {
+        return 0;
+    };
+    let Some(a) = carcilator_rt::native::vpi::access() else {
+        return 0;
+    };
+    // SAFETY: `access` points into the running model for as long as it is set.
+    let bv = unsafe { (t.vars[i].get)(a.w.cast_const(), 0) };
+    let v = bv.val_plane();
+    for k in 0..n {
+        // SAFETY: the caller passes room for `n` limbs.
+        unsafe { *out.add(k) = v.get(k).copied().unwrap_or(0) };
+    }
+    v.len()
+}
+
+/// Write public variable `name` from `v[0..n]`; false if there is no such variable.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_var_set(name: *const c_char, v: *const u64, n: usize) -> i32 {
+    use carcilator_rt::native::bitvec::BitVec;
+    let Some((t, i)) = find_var(&name_of(name)) else {
+        if std::env::var_os("CARC_SHIM_DEBUG").is_some() {
+            eprintln!("var_set: no variable {}", name_of(name));
+        }
+        return 0;
+    };
+    let Some(a) = carcilator_rt::native::vpi::access() else {
+        return 0;
+    };
+    let var = &t.vars[i];
+    if std::env::var_os("CARC_SHIM_DEBUG").is_some() {
+        eprintln!("var_set {} = {:x?}", name_of(name), unsafe { std::slice::from_raw_parts(v, n) });
+    }
+    // SAFETY: the caller passes `n` readable limbs.
+    let s = unsafe { std::slice::from_raw_parts(v, n) };
+    let unk = vec![0u64; s.len()];
+    let bv = BitVec::from_planes(var.width, s, &unk);
+    // SAFETY: `access` points into the running model for as long as it is set.
+    unsafe { (var.put)(a.w, a.k, 0, &bv) };
+    if std::env::var_os("CARC_SHIM_DEBUG").is_some() {
+        // SAFETY: as above.
+        let back = unsafe { (var.get)(a.w.cast_const(), 0) };
+        eprintln!("  readback {:x?} kind {:?}", back.val_plane(), var.kind as u8);
+    }
+    1
+}
+
 // ----- VerilatedVpi -----
 
 /// `VerilatedVpi::callCbs(reason)`.
@@ -689,6 +755,8 @@ pub fn set_eval_needed() {
 pub fn anchors() -> Vec<usize> {
     vec![
         carc_shim_register_sync as *const () as usize,
+        carc_shim_var_get as *const () as usize,
+        carc_shim_var_set as *const () as usize,
         carc_shim_trace_new as *const () as usize,
         carc_shim_trace_attach as *const () as usize,
         carc_shim_trace_time_str as *const () as usize,

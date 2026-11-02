@@ -34,6 +34,33 @@ pub(crate) struct Parts {
     pub cpp_main: Option<String>,
 }
 
+/// The instance name a C++ `main` gives its model: the last string literal among the arguments of
+/// `new VM_PREFIX{..}` / `VM_PREFIX{..}` / `new V<top>(..)`. `None`: the default name.
+pub(crate) fn cxx_top_name(text: &str, prefix: &str) -> Option<String> {
+    for pat in ["VM_PREFIX", prefix] {
+        let mut from = 0;
+        while let Some(i) = text[from..].find(pat) {
+            let at = from + i + pat.len();
+            from = at;
+            let rest = &text[at..];
+            let Some(open) = rest.chars().next().filter(|c| *c == '{' || *c == '(') else {
+                continue;
+            };
+            let close = if open == '{' { '}' } else { ')' };
+            let Some(end) = rest.find(close) else {
+                continue;
+            };
+            let args = &rest[1..end];
+            if let Some(q2) = args.rfind('"')
+                && let Some(q1) = args[..q2].rfind('"')
+            {
+                return Some(args[q1 + 1..q2].to_owned());
+            }
+        }
+    }
+    None
+}
+
 /// Where a command-line file is: as given, else relative to `-Mdir`, else relative to the
 /// directory of the first source file (the regression driver passes `../obj_vlt/<t>/...`, which
 /// only exists from the test's `t/` directory).
@@ -397,6 +424,11 @@ fn compile_libs(
         let p = std::fs::canonicalize(&p).map_or(p, |a| a.display().to_string());
         defs.extend(["-include".to_owned(), p]);
     }
+    for f in &opts.force_incs {
+        let p = resolve(opts, f);
+        let p = std::fs::canonicalize(&p).map_or(p, |a| a.display().to_string());
+        defs.extend(["-include".to_owned(), p]);
+    }
     let mut objs = Vec::new();
     for (i, src) in libs.iter().enumerate() {
         let c_lang = Path::new(src).extension().is_some_and(|e| e == "c");
@@ -411,9 +443,6 @@ fn compile_libs(
                 .parent()
                 .map(Path::to_path_buf)
                 .unwrap_or_default();
-            cc.arg("-Dmain=carc_cxx_main")
-                .arg("-include")
-                .arg(mdir_abs.join("carc_cxx_main.h"));
             cc.arg(format!("-DVM_PREFIX={prefix}"))
                 .arg(format!("-DVM_PREFIX_INCLUDE=<{prefix}.h>"))
                 .arg(format!("-DTEST_OBJ_DIR={}", mdir_abs.display()))
@@ -425,6 +454,17 @@ fn compile_libs(
         }
         cc.arg(src).arg("-o").arg(&o);
         run_cc(&mut cc, src)?;
+        if !c_lang && std::fs::read_to_string(src).is_ok_and(|t| defines_main(&t)) {
+            // The test's `main` keeps its C++ semantics (falling off the end returns 0) and is
+            // renamed in the object, so the generated testbench can call it.
+            run_cc(
+                Command::new("objcopy")
+                    .arg("--redefine-sym")
+                    .arg("main=carc_cxx_main")
+                    .arg(&o),
+                "the test's main",
+            )?;
+        }
         objs.push(o);
     }
     Ok(objs)
@@ -457,6 +497,51 @@ fn port_ctype(bits: u32) -> String {
     }
 }
 
+/// `V<top>___024root.h`: the class `rootp->` points to. Its members are the public variables of
+/// the hierarchy under their flattened names (`t__DOT__sub__DOT__x`), held like the ports and
+/// moved to and from the model by the VPI table (`carc_shim_var_get` / `_set`). `scope_prefix`
+/// is the model name when the top instance carries one (`top.t`).
+pub(crate) fn root_header(prefix: &str, d: &Design, scope_prefix: &str) -> String {
+    let mut members = String::new();
+    let mut adds = String::new();
+    if let Some(&top) = d.tops.first() {
+        let mut stack = vec![(top, String::new(), String::new())];
+        while let Some((i, dotted, flat)) = stack.pop() {
+            let inst = &d.insts[i];
+            let nm = inst.name.as_str();
+            let nm = nm.strip_prefix(scope_prefix).unwrap_or(nm);
+            let (dotted, flat) = if dotted.is_empty() {
+                (nm.to_owned(), cxx_ident(nm))
+            } else {
+                (format!("{dotted}.{nm}"), format!("{flat}__DOT__{}", cxx_ident(nm)))
+            };
+            for v in d.defs[inst.def].vars.iter() {
+                if !v.attrs.public || matches!(v.kind, carc_ir::VarKind::Param { .. }) {
+                    continue;
+                }
+                let Some(b) = d.types.bits_info(v.ty) else {
+                    continue;
+                };
+                let id = format!("{flat}__DOT__{}", cxx_ident(v.name.as_str()));
+                members.push_str(&format!("    {} {id}{{}};\n", port_ctype(b.width.max(1))));
+                adds.push_str(&format!(
+                    "        p.add(\"{scope_prefix}{dotted}.{}\", &{id}, sizeof({id}), {}, true, true);\n",
+                    v.name.as_str(),
+                    (b.width.max(1) as usize).div_ceil(64)
+                ));
+            }
+            for &c in inst.children.iter().rev() {
+                stack.push((c, dotted.clone(), flat.clone()));
+            }
+        }
+    }
+    format!(
+        "#ifndef CARCILATOR_ROOT_H_{prefix}\n#define CARCILATOR_ROOT_H_{prefix}\n#include \"verilated.h\"\n\
+class {prefix}___024root final {{\npublic:\n{members}\
+    void carcAdd(CarcPorts& p) {{\n{adds}    }}\n}};\n#endif\n"
+    )
+}
+
 /// `V<top>.h` for the C++ shim: the class whose public members are the top ports
 /// (`V3EmitCModel.cpp` `emitHeader`). The members hold the values the test reads and writes;
 /// `CarcPorts` (verilated.h) moves them to and from the Rust model by name around `eval()`.
@@ -486,8 +571,8 @@ pub(crate) fn model_header(prefix: &str, d: &Design) -> String {
         ));
     }
     format!(
-        "#ifndef CARCILATOR_MODEL_H_{prefix}\n#define CARCILATOR_MODEL_H_{prefix}\n#include \"verilated.h\"\n\
-class {prefix} final : public VerilatedModel {{\npublic:\n{members}\
+        "#ifndef CARCILATOR_MODEL_H_{prefix}\n#define CARCILATOR_MODEL_H_{prefix}\n#include \"verilated.h\"\n#include \"{prefix}___024root.h\"\n\
+class {prefix} final : public VerilatedModel {{\npublic:\n{members}    {prefix}___024root* const rootp = &m_root;\n\
     explicit {prefix}(VerilatedContext* contextp, const char* name = \"TOP\")\n        : VerilatedModel(*contextp), m_name(name) {{ init(); }}\n\
     explicit {prefix}(const char* name = \"TOP\")\n        : VerilatedModel(*Verilated::defaultContextp()), m_name(name) {{ init(); }}\n\
     {prefix}(const {prefix}&) = delete;\n    {prefix}& operator=(const {prefix}&) = delete;\n\
@@ -503,8 +588,8 @@ class {prefix} final : public VerilatedModel {{\npublic:\n{members}\
 private:\n    static {prefix}*& self() {{ static {prefix}* s = nullptr; return s; }}\n\
     static void doPush() {{ if (self()) self()->m_ports.push(); }}\n\
     static void doPull() {{ if (self()) self()->m_ports.pull(); }}\n\
-    void init() {{\n{descs}        self() = this; carc_shim_register_sync(&doPush, &doPull); m_ports.pull(); }}\n\
-    std::string m_name;\n    CarcPorts m_ports;\n\
+    void init() {{\n{descs}        m_root.carcAdd(m_ports);\n        self() = this; carc_shim_register_sync(&doPush, &doPull); m_ports.pull(); }}\n\
+    std::string m_name;\n    CarcPorts m_ports;\n    {prefix}___024root m_root;\n\
 }};\n#endif\n"
     )
 }
@@ -512,7 +597,7 @@ private:\n    static {prefix}*& self() {{ static {prefix}* s = nullptr; return s
 /// The C++ functions behind `$c` text (`Design::inline_c`): operands are `int`/`long long`
 /// parameters `a<i>`; a statement calling a plain function `f("..", 1)` first declares it
 /// `extern "C"` from its literal arguments (the test's own C++ defines it).
-pub(crate) fn inline_c_glue(d: &Design) -> String {
+pub(crate) fn inline_c_glue(d: &Design, forced: bool) -> String {
     use carc_ir::InlinePart;
     let mut s = String::from("#include \"verilated.h\"\n");
     for ic in &d.inline_c {
@@ -533,7 +618,12 @@ pub(crate) fn inline_c_glue(d: &Design) -> String {
         // Text ending in `;` is a statement (`CStmt`), whatever type the operand carried.
         let stmt = ic.ret_bits == 0 || body.trim_end().ends_with(';');
         if stmt {
+            // A `-FI` header declares what the text calls; `VL_*`/`vl_*` are the runtime's macros
+            // and functions (verilated.h).
             if let Some((name, args)) = t.split_once('(')
+                && !forced
+                && !name.trim_start().starts_with("VL_")
+                && !name.trim_start().starts_with("vl_")
                 && !name.contains("::")
                 && !name.trim().is_empty()
                 && name
@@ -642,6 +732,7 @@ pub(crate) fn prepare_native(
     d: &Design,
     prefix: &str,
     libs: &[String],
+    scope_prefix: &str,
 ) -> Result<Option<NativeLink>, String> {
     let mdir = Path::new(&opts.mdir);
     if d.imports.is_empty() && d.exports.is_empty() && libs.is_empty() {
@@ -672,11 +763,11 @@ pub(crate) fn prepare_native(
         w("verilatedos.h".to_owned(), SHIM_OS_H)?;
     }
     if has_main {
-        w(
-            "carc_cxx_main.h".to_owned(),
-            "extern \"C\" int carc_cxx_main(int, char**);\n",
-        )?;
         w(format!("{prefix}.h"), &model_header(prefix, d))?;
+        w(
+            format!("{prefix}___024root.h"),
+            &root_header(prefix, d, scope_prefix),
+        )?;
     }
     let mut link = Vec::new();
     for f in &opts.ld_lib_files {
@@ -701,7 +792,7 @@ pub(crate) fn prepare_native(
     let mut all_libs = libs.to_vec();
     if !d.inline_c.is_empty() {
         let g = mdir_abs.join(format!("{prefix}__inline_c.cpp"));
-        std::fs::write(&g, inline_c_glue(d))
+        std::fs::write(&g, inline_c_glue(d, !opts.force_incs.is_empty()))
             .map_err(|e| format!("%Error: Can't write {}: {e}", g.display()))?;
         all_libs.push(g.display().to_string());
     }

@@ -433,6 +433,8 @@ fn native_flow(
         gopts.crates_root = PathBuf::from(root).join("crates");
     }
     let mut renamed: Option<carc_ir::Design> = None;
+    // The model name a C++ `main` gave, plus a dot (the top instance is `top.t`).
+    let mut scope_prefix = String::new();
     // The driver's generated `--exe` main toggles `clk` and steps time; the C++ is never built,
     // so the equivalent main (`carcilator_rt::driver_main`) runs on the generated model.
     let parts = match crate::dpi_lib::classify(opts) {
@@ -462,14 +464,27 @@ fn native_flow(
             ));
         }
         None if parts.cpp_main.is_some() => {
-            // The test's own C++ `main` drives the model through the shim (`carcilator_vpi::shim`);
-            // `--vpi` adds that dependency itself.
-            if !opts.flag("vpi") {
-                gopts.extra_deps.push(format!(
-                    "carcilator-vpi = {{ path = {:?} }}",
-                    gopts.crates_root.join("carcilator-vpi").display().to_string()
-                ));
+            // The name the C++ `main` gives the model is the top of the hierarchical names
+            // (`%m`, the waveform's top scope), as `driver_main` does with its own.
+            let text = parts
+                .cpp_main
+                .as_deref()
+                .and_then(|p| std::fs::read_to_string(p).ok())
+                .unwrap_or_default();
+            if !opts.flag("vpi")
+                && let Some(name) = crate::dpi_lib::cxx_top_name(&text, prefix)
+                && !name.is_empty()
+                && name != "TOP"
+            {
+                let mut named = d.clone();
+                if let Some(&top) = named.tops.first() {
+                    let n = format!("{name}.{}", named.insts[top].name.as_str());
+                    named.insts[top].name = carc_ir::Symbol::new(&n);
+                }
+                renamed = Some(named);
+                scope_prefix = format!("{name}.");
             }
+            // The test's own C++ `main` drives the model through the shim (`carcilator_vpi::shim`);
             gopts.testbench = Some(
                 "unsafe extern \"C\" {\n    fn carc_cxx_main(argc: i32, argv: *const *const std::ffi::c_char) -> i32;\n}\n\
                  fn testbench_pre(ctx: &ContextRef) {\n    \
@@ -538,11 +553,16 @@ fn native_flow(
         .iter()
         .any(|f| opts.flag(f));
     // Source meta-comments and `.vlt` `public*` entries (`carc_front::public_spec`).
-    let spec = if gopts.vpi && !all_public {
+    let spec = if (gopts.vpi || parts.cpp_main.is_some()) && !all_public {
         carc_front::public_spec::collect(opts)
     } else {
         Vec::new()
     };
+    // A C++ `main` reaches public variables through `rootp->` (`dpi_lib::root_header`): the VPI
+    // table serves them, so the model registers one without `--vpi`.
+    if parts.cpp_main.is_some() && (all_public || !spec.is_empty()) {
+        gopts.vpi = true;
+    }
     if gopts.vpi && (all_public || !spec.is_empty()) {
         let mut m = renamed.take().unwrap_or_else(|| d.clone());
         for def in m.defs.iter_mut() {
@@ -562,20 +582,22 @@ fn native_flow(
         }
         renamed = Some(m);
     }
-    // DPI: a Rust module (`docs/dpi.md`) is compiled into the model; otherwise the user's C/C++
-    // is archived and linked, with the header files written to -Mdir as for the interpreter.
-    // A `--vpi` PLI source file is linked into the model too (its `vlog_startup_routines`).
-    // `$c` text is compiled against the shim headers (`Verilated::`, `VL_PRINTF`), whose entry
-    // points live in carcilator-vpi.
-    if !d.inline_c.is_empty() && parts.cpp_main.is_none() && !opts.flag("vpi") {
+    // A C++ `main` and `$c` text are compiled against the shim headers (`Verilated::`,
+    // `VL_PRINTF`, `V<top>`), whose entry points live in carcilator-vpi; `--vpi` links it anyway.
+    if !gopts.vpi && (parts.cpp_main.is_some() || !d.inline_c.is_empty()) {
         gopts.extra_deps.push(format!(
             "carcilator-vpi = {{ path = {:?} }}",
             gopts.crates_root.join("carcilator-vpi").display().to_string()
         ));
-        gopts.main_tail.push_str(
-            "\n#[used]\nstatic CARC_KEEP_SHIM: fn() -> usize = carcilator_vpi::force_link;\n",
-        );
+        if parts.cpp_main.is_none() {
+            gopts.main_tail.push_str(
+                "\n#[used]\nstatic CARC_KEEP_SHIM: fn() -> usize = carcilator_vpi::force_link;\n",
+            );
+        }
     }
+    // DPI: a Rust module (`docs/dpi.md`) is compiled into the model; otherwise the user's C/C++
+    // is archived and linked, with the header files written to -Mdir as for the interpreter.
+    // A `--vpi` PLI source file is linked into the model too (its `vlog_startup_routines`).
     if !d.imports.is_empty()
         || !d.exports.is_empty()
         || opts.flag("vpi")
@@ -589,7 +611,7 @@ fn native_flow(
                 Ok(p) => p.libs,
                 Err(why) => return Some(fail(&format!("%Error: carcilator: {why}"))),
             };
-            match crate::dpi_lib::prepare_native(opts, d, prefix, &libs) {
+            match crate::dpi_lib::prepare_native(opts, renamed.as_ref().unwrap_or(d), prefix, &libs, &scope_prefix) {
                 Ok(Some(nl)) => {
                     gopts.dpi_archive = nl.archive;
                     gopts.dpi_link = nl.link;

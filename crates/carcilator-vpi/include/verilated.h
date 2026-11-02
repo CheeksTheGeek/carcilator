@@ -20,6 +20,9 @@
 
 using namespace std::literals;
 
+#ifndef VERILATOR_VERSION_INTEGER
+#define VERILATOR_VERSION_INTEGER 5053000
+#endif
 #ifndef VL_STRINGIFY
 #define VL_STRINGIFY(x) VL_STRINGIFY2(x)
 #define VL_STRINGIFY2(x) #x
@@ -56,6 +59,8 @@ int carc_shim_timeprecision(void);
 void carc_shim_fatal(const char* file, int line, const char* msg);
 void carc_shim_stop(const char* file, int line);
 int carc_vpi_print(const char* text);
+size_t carc_shim_var_get(const char* name, uint64_t* out, size_t n);
+int carc_shim_var_set(const char* name, const uint64_t* v, size_t n);
 void carc_shim_register_sync(void (*push)(void), void (*pull)(void));
 void carc_shim_command_args(int argc, const char* const* argv);
 unsigned carc_shim_threads(void);
@@ -199,6 +204,8 @@ struct Verilated {
 class VerilatedCov {
 public:
     void write(const char* filenamep = "coverage.dat") { carc_shim_cov_write(filenamep); }
+    void write(const std::string& filename) { carc_shim_cov_write(filename.c_str()); }
+    void forcePerInstance(bool) {}
     void zero() {}
     void clear() {}
     void clearNonMatch(const char*) {}
@@ -286,12 +293,14 @@ struct CarcPortDesc {
     std::size_t bytes;
     std::size_t limbs;
     bool input;
+    bool var;  // a public variable (reached through the VPI table), not a top port
 };
 
 class CarcPorts {
 public:
-    void add(const char* name, void* field, std::size_t bytes, std::size_t limbs, bool input) {
-        m_d.push_back(CarcPortDesc{name, field, bytes, limbs, input});
+    void add(const char* name, void* field, std::size_t bytes, std::size_t limbs, bool input,
+             bool var = false) {
+        m_d.push_back(CarcPortDesc{name, field, bytes, limbs, input, var});
         m_shadow.emplace_back(bytes, 0);
     }
     void push() {
@@ -301,7 +310,8 @@ public:
             if (std::memcmp(p.field, m_shadow[i].data(), p.bytes) == 0) continue;
             std::vector<uint64_t> v(p.limbs, 0);
             std::memcpy(v.data(), p.field, p.bytes);
-            carc_shim_port_set(p.name, v.data(), p.limbs);
+            if (p.var) carc_shim_var_set(p.name, v.data(), p.limbs);
+            else carc_shim_port_set(p.name, v.data(), p.limbs);
             std::memcpy(m_shadow[i].data(), p.field, p.bytes);
         }
     }
@@ -309,7 +319,8 @@ public:
         for (std::size_t i = 0; i < m_d.size(); i++) {
             const CarcPortDesc& p = m_d[i];
             std::vector<uint64_t> v(p.limbs, 0);
-            carc_shim_port_get(p.name, v.data(), p.limbs);
+            if (p.var) carc_shim_var_get(p.name, v.data(), p.limbs);
+            else carc_shim_port_get(p.name, v.data(), p.limbs);
             std::memcpy(p.field, v.data(), p.bytes);
             std::memcpy(m_shadow[i].data(), p.field, p.bytes);
         }

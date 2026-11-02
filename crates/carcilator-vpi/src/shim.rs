@@ -81,7 +81,6 @@ impl<M: VerilatedModel + PortAccess> ShimModel for M {
 thread_local! {
     static MODEL: Cell<Option<*mut (dyn ShimModel + 'static)>> = const { Cell::new(None) };
     static CTX: RefCell<Option<ContextRef>> = const { RefCell::new(None) };
-    static EVAL_NEEDED: Cell<bool> = const { Cell::new(false) };
 }
 
 type CxxMain = unsafe extern "C" fn(i32, *const *const c_char) -> i32;
@@ -306,18 +305,18 @@ pub extern "C" fn carc_shim_vpi_do_inertial_puts() {
 /// `VerilatedVpi::evalNeeded()`.
 #[unsafe(no_mangle)]
 pub extern "C" fn carc_shim_vpi_eval_needed() -> i32 {
-    i32::from(EVAL_NEEDED.with(Cell::get))
+    i32::from(crate::value::eval_needed())
 }
 
 /// `VerilatedVpi::clearEvalNeeded()`.
 #[unsafe(no_mangle)]
 pub extern "C" fn carc_shim_vpi_clear_eval_needed() {
-    EVAL_NEEDED.with(|c| c.set(false));
+    crate::value::clear_eval_needed();
 }
 
 /// A `vpi_put_value` changed the model: it needs an `eval` (`VerilatedVpiImp::evalNeeded`).
 pub fn set_eval_needed() {
-    EVAL_NEEDED.with(|c| c.set(true));
+    crate::value::set_eval_needed();
 }
 
 /// Addresses to keep the exported shim functions linked.

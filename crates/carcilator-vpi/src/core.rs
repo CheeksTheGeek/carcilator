@@ -5,8 +5,9 @@
 #![allow(non_upper_case_globals)]
 
 use crate::ffi::*;
+use crate::sim::{CbEvent, Vpi};
 use carcilator_rt::native::bitvec::BitVec;
-use carcilator_rt::native::vpi::{self, Hooks, ScopeKind};
+use carcilator_rt::native::vpi::{self, Hooks, ScopeKind, VarKind};
 use carcilator_rt::{Context, FileLine};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -16,7 +17,7 @@ use std::ffi::{CStr, CString, c_char};
 pub const MAGIC: u32 = 0xfeed100f;
 
 /// A variable handle (`VerilatedVpioVar`): a variable plus the indices applied so far.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct VarH {
     /// Index into the table's variables.
     pub var: usize,
@@ -106,6 +107,9 @@ pub unsafe fn cast<'a>(h: vpiHandle) -> Option<&'a mut Handle> {
     }
 }
 
+/// A callback registered from Rust: the closure runs with a [`Vpi`] and the event.
+pub type RustCb = Box<dyn FnMut(&mut Vpi<'_>, &CbEvent)>;
+
 struct CbEntry {
     id: u64,
     valid: bool,
@@ -113,10 +117,15 @@ struct CbEntry {
     /// `VerilatedVpiCbHolder::m_value`: the callback's own value struct (the user's may be a
     /// dead stack slot by the time the callback fires).
     _value: Box<SVpiValue>,
+    /// The Rust closure; `data.cb_rtn` is unused for such an entry.
+    rust: Option<RustCb>,
+    /// A Rust value-change callback's variable, with its previous value (`prevDatap`); the C
+    /// entries keep theirs in the handle `data.obj`.
+    var: Option<VarH>,
 }
 
 impl CbEntry {
-    fn new(id: u64, mut data: SCbData) -> Self {
+    fn new(id: u64, mut data: SCbData, rust: Option<RustCb>, var: Option<VarH>) -> Self {
         let format = if data.value.is_null() {
             vpiSuppressVal
         } else {
@@ -133,6 +142,8 @@ impl CbEntry {
             valid: true,
             data,
             _value: value,
+            rust,
+            var,
         }
     }
 }
@@ -469,24 +480,87 @@ pub fn next_id() -> u64 {
 }
 
 /// `cbCurrentAdd`.
-pub fn cb_current_add(id: u64, data: SCbData) {
+pub fn cb_current_add(id: u64, data: SCbData, rust: Option<RustCb>, var: Option<VarH>) {
     st(|s| {
-        s.cur[data.reason as usize].push(CbEntry::new(id, data));
+        s.cur[data.reason as usize].push(CbEntry::new(id, data, rust, var));
     });
 }
 
 /// `cbFutureAdd`.
-pub fn cb_future_add(id: u64, data: SCbData, time: u64) {
+pub fn cb_future_add(id: u64, data: SCbData, time: u64, rust: Option<RustCb>) {
     st(|s| {
-        s.future.insert((time, id), CbEntry::new(id, data));
+        s.future
+            .insert((time, id), CbEntry::new(id, data, rust, None));
     });
 }
 
 /// `cbNextAdd`.
-pub fn cb_next_add(id: u64, data: SCbData, time: u64) {
+pub fn cb_next_add(id: u64, data: SCbData, time: u64, rust: Option<RustCb>) {
     st(|s| {
-        s.next.insert((time, id), CbEntry::new(id, data));
+        s.next
+            .insert((time, id), CbEntry::new(id, data, rust, None));
     });
+}
+
+/// A registered callback: its id and the key time `cb_reason_remove` needs.
+#[derive(Clone, Copy, Debug)]
+pub struct Registered {
+    /// `VerilatedVpiImp::nextCallbackId`.
+    pub id: u64,
+    /// The time the callback is keyed by in the future / next queues (0 otherwise).
+    pub time: u64,
+}
+
+/// `vpi_register_cb` after the argument checks (`verilated_vpi.cpp:3989-4100`): queue the callback
+/// for `data.reason`. `delay` is the `cb_data.time` value (`None`: not given); `rust` replaces
+/// `data.cb_rtn`; `var` is a value-change callback's variable (Rust entries only). `None`:
+/// unsupported reason.
+pub fn register_cb(
+    data: SCbData,
+    delay: Option<u64>,
+    rust: Option<RustCb>,
+    mut var: Option<VarH>,
+) -> Option<Registered> {
+    let reason = data.reason;
+    match reason {
+        cbAfterDelay | cbAtEndOfSimTime | cbAtStartOfSimTime | cbReadOnlySynch
+        | cbReadWriteSynch => {
+            let abs = reason == cbAtStartOfSimTime || reason == cbAtEndOfSimTime;
+            let now = time_q();
+            let mut abstime = 0;
+            if let Some(q) = delay {
+                abstime = if abs { q } else { now + q };
+            }
+            let id = next_id();
+            if abstime <= now {
+                cb_current_add(id, data, rust, None);
+            } else {
+                cb_future_add(id, data, abstime, rust);
+            }
+            Some(Registered { id, time: abstime })
+        }
+        cbNextSimTime => {
+            let id = next_id();
+            let now = time_q();
+            cb_next_add(id, data, now, rust);
+            Some(Registered { id, time: now })
+        }
+        cbEndOfSimulation
+        | cbEnterInteractive
+        | cbExitInteractive
+        | cbInteractiveScopeChange
+        | cbPLIError
+        | cbStartOfSimulation
+        | cbValueChange => {
+            let id = next_id();
+            if let Some(v) = var.as_mut() {
+                v.prev = read_bits(v);
+            }
+            cb_current_add(id, data, rust, var);
+            Some(Registered { id, time: 0 })
+        }
+        _ => None,
+    }
 }
 
 /// `cbReasonRemove`: invalidate the callback wherever it is queued.
@@ -561,15 +635,18 @@ pub fn call_cbs(reason: i32) -> bool {
             let e = s.call.get_mut(i)?;
             if e.valid {
                 e.valid = false; // one-shot
-                Some(Some(e.data))
+                Some(Some((e.data, e.rust.take())))
             } else {
                 Some(None)
             }
         });
         let Some(next) = next else { break };
         i += 1;
-        if let Some(mut data) = next {
-            if let Some(f) = data.cb_rtn {
+        if let Some((mut data, rust)) = next {
+            // The entry is not borrowed while the callback runs: it may register or remove.
+            if let Some(mut f) = rust {
+                f(&mut Vpi::enter(), &CbEvent::new(reason, None));
+            } else if let Some(f) = data.cb_rtn {
                 // SAFETY: the user's callback, with the `s_cb_data` copy it registered.
                 unsafe { f(&mut data) };
             }
@@ -598,6 +675,7 @@ pub fn call_value_cbs() -> bool {
     }
     let mut called = false;
     let mut updated: Vec<vpiHandle> = Vec::new();
+    let mut updated_rust: Vec<(u64, Option<BitVec>)> = Vec::new();
     let mut i = 0;
     let mut end = n;
     while i < end {
@@ -607,14 +685,51 @@ pub fn call_value_cbs() -> bool {
                 list.remove(i);
                 return None; // deleted earlier: cleanup (the list shifted down)
             }
-            list.get(i).map(|e| Some(e.data))
+            list.get(i).map(|e| Some((e.id, e.data, e.var.clone())))
         });
         let Some(ent) = ent else {
             end -= 1;
             continue;
         };
         i += 1;
-        let Some(mut data) = ent else { continue };
+        let Some((id, mut data, rvar)) = ent else {
+            continue;
+        };
+        if let Some(var) = rvar {
+            // A Rust callback: the previous value is kept in the entry's variable.
+            let cur = read_bits(&var);
+            let Some(prev) = var.prev.clone() else {
+                updated_rust.push((id, cur));
+                continue;
+            };
+            if cur.as_ref() == Some(&prev) {
+                continue;
+            }
+            updated_rust.push((id, cur));
+            let f = st(|s| {
+                s.cur[cbValueChange as usize]
+                    .iter_mut()
+                    .find(|e| e.id == id)
+                    .and_then(|e| e.rust.take())
+            });
+            if let Some(mut f) = f {
+                f(
+                    &mut Vpi::enter(),
+                    &CbEvent::new(cbValueChange, Some(var.clone())),
+                );
+                // Persistent: put it back unless it removed itself meanwhile.
+                st(|s| {
+                    if let Some(e) = s.cur[cbValueChange as usize]
+                        .iter_mut()
+                        .find(|e| e.id == id && e.valid)
+                    {
+                        e.rust = Some(f);
+                    }
+                });
+            }
+            called = true;
+            continue;
+        }
         // SAFETY: `obj` was registered by the user as a live handle.
         let Some(Handle {
             kind: Kind::Var(vh),
@@ -650,6 +765,19 @@ pub fn call_value_cbs() -> bool {
         {
             vh.prev = read_bits(vh);
         }
+    }
+    if !updated_rust.is_empty() {
+        st(|s| {
+            for (id, cur) in updated_rust {
+                if let Some(v) = s.cur[cbValueChange as usize]
+                    .iter_mut()
+                    .find(|e| e.id == id)
+                    .and_then(|e| e.var.as_mut())
+                {
+                    v.prev = cur;
+                }
+            }
+        });
     }
     called
 }
@@ -706,4 +834,379 @@ pub fn install() {
         deadline: cb_next_deadline,
         end: hook_end,
     });
+}
+
+// ----- properties and name parsing (moved from api.rs) -----
+
+/// `VerilatedVpioVar::type()` (`verilated_vpi.cpp:548-562`).
+pub(crate) fn var_type(vh: &VarH) -> i32 {
+    let Some(t) = vpi::table() else {
+        return vpiUndefined;
+    };
+    let v = &t.vars[vh.var];
+    if v.param {
+        return vpiParameter;
+    }
+    if vh.n_idx < v.unpacked.len() {
+        return vpiRegArray;
+    }
+    match v.kind {
+        VarKind::Real => vpiRealVar,
+        VarKind::Str => vpiStringVar,
+        VarKind::Struct => vpiStructVar,
+        VarKind::Bits => {
+            if v.bit_var {
+                vpiBitVar
+            } else {
+                vpiReg
+            }
+        }
+    }
+}
+
+/// `VerilatedVpioParam::constType` (`verilated_vpi.cpp:305`); undefined for a non-parameter.
+pub(crate) fn param_const_type(v: &vpi::VarInfo) -> i32 {
+    if !v.param {
+        return vpiUndefined;
+    }
+    match v.kind {
+        VarKind::Bits => vpiDecConst,
+        VarKind::Str => vpiStringConst,
+        VarKind::Real => vpiRealConst,
+        VarKind::Struct => vpiUndefined,
+    }
+}
+
+/// The range of the dimension this handle indexes next.
+pub(crate) fn var_range(vh: &VarH) -> Option<(i32, i32)> {
+    let t = vpi::table()?;
+    let v = &t.vars[vh.var];
+    let nun = v.unpacked.len();
+    if vh.n_idx < nun {
+        Some(v.unpacked[vh.n_idx])
+    } else {
+        v.packed.get(vh.n_idx - nun).copied()
+    }
+}
+
+pub(crate) fn var_size(vh: &VarH) -> i32 {
+    let Some(t) = vpi::table() else { return 0 };
+    let v = &t.vars[vh.var];
+    let nun = v.unpacked.len();
+    if vh.n_idx < nun {
+        v.unpacked[vh.n_idx..]
+            .iter()
+            .map(|d| dims_len(d) as i32)
+            .product()
+    } else {
+        vh.bit_w as i32
+    }
+}
+
+pub(crate) fn var_fullname(vh: &VarH) -> String {
+    let Some(t) = vpi::table() else {
+        return String::new();
+    };
+    let v = &t.vars[vh.var];
+    let mut s = format!("{}.{}", t.scopes[v.scope].name, v.name);
+    for i in &vh.idx {
+        s.push_str(&format!("[{i}]"));
+    }
+    s
+}
+
+/// `vl_vpi_parse_indices` (`verilated_vpi.cpp:2638-2701`).
+pub(crate) type Indices = (Vec<i32>, Option<(i32, i32)>);
+
+pub(crate) fn parse_indices(name: &mut String) -> Option<Indices> {
+    if !name.ends_with(']') {
+        return None;
+    }
+    let esc_space = name
+        .rfind('\\')
+        .and_then(|b| name[b..].find(' ').map(|p| p + b));
+    let mut indices = Vec::new();
+    let mut range = None;
+    let mut end = name.len();
+    let mut first = true;
+    while end > 0 && name.as_bytes()[end - 1] == b']' {
+        let close = end - 1;
+        let open = name[..close].rfind('[')?;
+        if let Some(e) = esc_space
+            && open < e
+        {
+            break;
+        }
+        let content = &name[open + 1..close];
+        if content.is_empty() {
+            return None;
+        }
+        if first && let Some((hi, lo)) = content.split_once(':') {
+            range = Some((hi.trim().parse().ok()?, lo.trim().parse().ok()?));
+            end = open;
+            first = false;
+            continue;
+        }
+        first = false;
+        indices.push(content.trim().parse().ok()?);
+        end = open;
+    }
+    if indices.is_empty() && range.is_none() {
+        return None;
+    }
+    indices.reverse();
+    name.truncate(end);
+    Some((indices, range))
+}
+
+// ----- the shared lookup layer (C ABI and Rust API) -----
+
+/// `VerilatedVpioVar::withPartSelect` (`verilated_vpi.cpp:464-490`).
+pub fn part_select_h(src: &VarH, hi: i32, lo: i32) -> Option<VarH> {
+    let t = vpi::table()?;
+    let v = &t.vars[src.var];
+    if src.n_idx < v.unpacked.len() {
+        return None;
+    }
+    let (l, r) = var_range(src)?;
+    let (sl, sh) = (hi.min(lo), hi.max(lo));
+    let (dl, dh) = (l.min(r), l.max(r));
+    if sl < dl || sh > dh {
+        return None;
+    }
+    let norm = if l > r { sl - dl } else { r - sh };
+    Some(VarH {
+        var: src.var,
+        elem: src.elem,
+        n_idx: src.n_idx,
+        idx: src.idx.clone(),
+        bit_off: src.bit_off + norm as u32,
+        bit_w: (sh - sl + 1) as u32,
+        part: true,
+        prev: None,
+    })
+}
+
+/// A whole-variable handle value.
+pub fn var_h(var: usize) -> Option<VarH> {
+    let t = vpi::table()?;
+    let v = t.vars.get(var)?;
+    Some(VarH {
+        var,
+        elem: 0,
+        n_idx: 0,
+        idx: Vec::new(),
+        bit_off: 0,
+        bit_w: v.width,
+        part: false,
+        prev: None,
+    })
+}
+
+/// Apply `idx` in order (`vpi_handle_by_multi_index`).
+pub fn apply_indices_h(base: &VarH, idx: &[i32]) -> Option<VarH> {
+    let mut cur = base.clone();
+    for &i in idx {
+        cur = with_index_h(&cur, i)?;
+    }
+    Some(cur)
+}
+
+/// What a name refers to.
+pub enum Found {
+    /// A scope (index into the table).
+    Scope(usize),
+    /// A variable, possibly indexed or part-selected.
+    Var(VarH),
+}
+
+/// The context a name is looked up in.
+pub enum Within<'a> {
+    /// `$root`, absolute.
+    Root,
+    /// Relative to a scope.
+    Scope(usize),
+    /// A member of a struct variable.
+    Struct(&'a VarH),
+}
+
+/// `vpi_handle_by_name` (`verilated_vpi.cpp:2873-3036`).
+pub fn lookup(name: &str, within: Within<'_>) -> Option<Found> {
+    let mut name = name.to_owned();
+    while name.contains("  ") {
+        name = name.replace("  ", " ");
+    }
+    let t = vpi::table()?;
+    // A struct variable as the scope: `vpi_handle_by_name("member", struct_handle)`
+    // (`VerilatedVpioVar::withMember`).
+    if let Within::Struct(sv) = within {
+        let var = &t.vars[sv.var];
+        if var.kind != VarKind::Struct {
+            return None;
+        }
+        let full = format!("{}.{}", var.name, name);
+        return t
+            .vars
+            .iter()
+            .position(|v| v.scope == var.scope && v.name == full)
+            .and_then(var_h)
+            .map(Found::Var);
+    }
+    if let Some(r) = name.strip_prefix("$root.") {
+        name = r.to_owned();
+    } else if let Within::Scope(si) = within {
+        name = format!("{}.{}", t.scopes[si].name, name);
+    }
+    if let Some(si) = scope_find(&name) {
+        return Some(Found::Scope(si));
+    }
+    // The variable name may itself contain dots (a struct member, `s.a.b`): take the longest
+    // prefix that is a scope.
+    let mut split = name.rfind('.');
+    let mut found = None;
+    while let Some(p) = split {
+        if let Some(si) = scope_find(&name[..p]) {
+            found = Some((si, name[p + 1..].to_owned()));
+            break;
+        }
+        split = name[..p].rfind('.');
+    }
+    let (si, mut basename) = found?;
+    let parsed = parse_indices(&mut basename);
+    let vi = t
+        .vars
+        .iter()
+        .position(|v| v.scope == si && v.name == basename)?;
+    let mut h = var_h(vi)?;
+    if let Some((idx, range)) = parsed {
+        if !idx.is_empty() {
+            h = apply_indices_h(&h, &idx)?;
+        }
+        if let Some((hi, lo)) = range {
+            h = part_select_h(&h, hi, lo)?;
+        }
+    }
+    Some(Found::Var(h))
+}
+
+/// Indices of the variables of scope `s` that `vpi_iterate(vpiReg, scope)` lists (no
+/// parameters, no struct members), by name.
+pub fn scope_vars(s: usize) -> Vec<usize> {
+    let Some(t) = vpi::table() else {
+        return Vec::new();
+    };
+    let mut items: Vec<usize> = (0..t.vars.len())
+        .filter(|&i| t.vars[i].scope == s && !t.vars[i].name.contains('.') && !t.vars[i].param)
+        .collect();
+    items.sort_by(|&a, &b| t.vars[a].name.cmp(&t.vars[b].name));
+    items
+}
+
+/// Indices of the parameters of scope `s`, by name.
+pub fn scope_params(s: usize) -> Vec<usize> {
+    let Some(t) = vpi::table() else {
+        return Vec::new();
+    };
+    let mut items: Vec<usize> = (0..t.vars.len())
+        .filter(|&i| t.vars[i].scope == s && t.vars[i].param)
+        .collect();
+    items.sort_by(|&a, &b| t.vars[a].name.cmp(&t.vars[b].name));
+    items
+}
+
+/// Direct child scopes of `s` (`None`: the top-level scopes), in table order.
+pub fn scope_children(s: Option<usize>) -> Vec<usize> {
+    let Some(t) = vpi::table() else {
+        return Vec::new();
+    };
+    match s {
+        None => (0..t.scopes.len())
+            .filter(|&i| scope_is_top(&t.scopes[i].name))
+            .collect(),
+        Some(s) => {
+            let pre = format!("{}.", t.scopes[s].name);
+            (0..t.scopes.len())
+                .filter(|&i| {
+                    t.scopes[i]
+                        .name
+                        .strip_prefix(&pre)
+                        .is_some_and(|r| !r.contains('.'))
+                })
+                .collect()
+        }
+    }
+}
+
+/// Members of the struct variable `var` (`vpiMember`).
+pub fn struct_members(var: usize) -> Vec<usize> {
+    let Some(t) = vpi::table() else {
+        return Vec::new();
+    };
+    let v = &t.vars[var];
+    if v.kind != VarKind::Struct {
+        return Vec::new();
+    }
+    let pre = format!("{}.", v.name);
+    (0..t.vars.len())
+        .filter(|&i| {
+            t.vars[i].scope == v.scope
+                && t.vars[i]
+                    .name
+                    .strip_prefix(&pre)
+                    .is_some_and(|r| !r.contains('.'))
+        })
+        .collect()
+}
+
+/// The dimensions a `vpiRange` iteration lists for the handle (`[(0, 0)]` for a scalar).
+pub fn range_dims(v: &VarH) -> Vec<(i32, i32)> {
+    let Some(t) = vpi::table() else {
+        return Vec::new();
+    };
+    let var = &t.vars[v.var];
+    let nun = var.unpacked.len();
+    let mut dims: Vec<(i32, i32)> = if v.n_idx < nun {
+        var.unpacked[v.n_idx..].to_vec()
+    } else {
+        var.packed.get(v.n_idx - nun..).unwrap_or(&[]).to_vec()
+    };
+    if dims.is_empty() {
+        dims.push((0, 0));
+    }
+    dims
+}
+
+/// The index tuples of `VerilatedVpioRegIter`: the remaining unpacked dimensions, each from its
+/// right bound toward its left, the last dimension fastest.
+pub fn element_tuples(v: &VarH) -> Vec<Vec<i32>> {
+    let Some(t) = vpi::table() else {
+        return Vec::new();
+    };
+    let var = &t.vars[v.var];
+    let ranges: Vec<(i32, i32)> = var.unpacked.get(v.n_idx..).unwrap_or(&[]).to_vec();
+    let mut tuples: Vec<Vec<i32>> = Vec::new();
+    if !ranges.is_empty() {
+        let mut cur: Vec<i32> = ranges.iter().map(|&(_, r)| r).collect();
+        let inside = |i: i32, (l, r): (i32, i32)| i >= l.min(r) && i <= l.max(r);
+        'outer: loop {
+            tuples.push(cur.clone());
+            for k in (0..ranges.len()).rev() {
+                let (l, r) = ranges[k];
+                cur[k] += if l > r { 1 } else { -1 };
+                if inside(cur[k], ranges[k]) {
+                    continue 'outer;
+                }
+                if k == 0 {
+                    break 'outer;
+                }
+                cur[k] = r;
+            }
+        }
+    }
+    tuples
+}
+
+/// The element handle for one index tuple of [`element_tuples`].
+pub fn element_at(base: &VarH, tuple: &[i32]) -> Option<VarH> {
+    apply_indices_h(base, tuple)
 }

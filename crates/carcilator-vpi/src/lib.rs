@@ -27,6 +27,8 @@ mod core;
 pub mod ffi;
 mod names;
 pub mod shim;
+pub mod sim;
+pub mod value;
 
 /// Install the callback hooks (`VM_VPI`). Called by the generated `main` before the command
 /// line is parsed, so `+verilator+vpi+<lib>` finds them.

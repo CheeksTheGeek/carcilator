@@ -196,9 +196,7 @@ impl ContextRef {
     }
     /// `assertCtl(control_type, types, directives)` (IEEE 1800-2023 Table 20-5).
     pub fn assert_ctl(&self, control: u32, types: u32, directives: u32) {
-        self.0
-            .borrow_mut()
-            .assert_ctl(control, types, directives);
+        self.0.borrow_mut().assert_ctl(control, types, directives);
     }
     /// `assertCtlGet(query, types, directives)`.
     pub fn assert_ctl_get(

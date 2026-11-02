@@ -156,3 +156,18 @@ Not done, with the reason:
   Verilator's static order does (`t_cover_line_wide_ternary`: 11 against 10); the points themselves match the
   reference file exactly. That is a scheduling question (perf3's area), not a coverage one.
 * `$c` (5 tests), C++ harness (4), `--trace-coverage` VCD (2), `--dump-tree` (2): out of scope.
+
+### The four FSM tests that still fail (v8-trifsm)
+
+* `t_cover_fsm_nonenum_literal`, `t_fsm_metacmt_dump` grep `obj_dir/*.tree` (`COVEROTHERDECL ... fv= ft=`, `[aFSMSTATE]`,
+  `"attrFsmState":true` in `.tree.json`). They check Verilator's internal tree dump, which the slang -> CIR pipeline never
+  builds (`--dump-tree` is only honoured by the unfinished reference-port `Pipeline`, which a `--lint-only` run bypasses and
+  which has no FSM pass). A file written from the FSM detector's own tables would not be the tree, so these are left failing.
+* `t_cover_fsm_empty_reset`, `t_cover_fsm_two_proc_multi` differ only in the counts of `always_comb` lines. Measured with
+  the reference: a comb block that reads a variable written by clocked logic (directly or through other comb logic) runs
+  once at settle and then once per NBA-region evaluation, i.e. once per posedge of the upstream clock, whether or not an
+  input changed (`two_proc_multi`: `finish + 2 = 10` for `state_d = state_q`; `empty_reset`: 9). A block whose outputs
+  nobody reads (V3Dead removes the assignments, only the coverage increments stay) runs only at settle: 1. The interpreter
+  and the native kernel (dirty-bit steps) run a comb block when an input value changes (4/5/8 for the same lines). Matching
+  needs a count-mode scheduler in both engines (unconditional re-run after the clocked unit commits, plus output liveness
+  over the instance graph), which changes what every `--coverage-line` test sees; not attempted.

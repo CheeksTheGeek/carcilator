@@ -27,11 +27,56 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         {
             self.cont_delay = self.delay_amount_of(n, a.source_range());
         }
+        // A variable index in the target is an error to slang and accepted by Verilator
+        // (t_tri_select `assign W[A1] = ...`): the assignment is wrapped in an `Invalid` node.
+        let a = if a.kind() == EK::Invalid {
+            a.invalid_child().unwrap_or(a)
+        } else {
+            a
+        };
+        self.reset_net_driver_for_dyn_select(a);
         if let Some(ty) = self.expr_ty(a) {
             self.expr4 = self.cx.expr4_item();
             self.assign_expr(a, ty);
             self.expr4 = false;
         }
+    }
+
+    /// `assign W[i] = ...` with a variable index: the process drives one bit of `W`, a different
+    /// one each time `i` changes. Its driver value starts from all-Z on every evaluation, or the
+    /// bit it drove for the previous index would stay driven (t_tri_select).
+    fn reset_net_driver_for_dyn_select(&mut self, a: Expression<'d>) {
+        let Some(&lhs) = a.operands().first() else {
+            return;
+        };
+        let dynamic = match lhs.kind() {
+            EK::ElementSelect => lhs.selector().is_some_and(|i| Self::const_i64(i).is_none()),
+            EK::RangeSelect => {
+                lhs.range_selection_kind().unwrap_or(0) != 0
+                    && lhs
+                        .range_left()
+                        .is_some_and(|i| Self::const_i64(i).is_none())
+            }
+            _ => false,
+        };
+        if !dynamic || !self.cx.mode.nets4 {
+            return;
+        }
+        let Some(base) = lhs.select_value() else {
+            return;
+        };
+        let Some((p, pty)) = self.place(base) else {
+            return;
+        };
+        let Some(info) = self.b.types().bits_info(pty).filter(|i| i.four_state) else {
+            return;
+        };
+        let z = self.b.lit(&format!(
+            "{}'b{}",
+            info.width,
+            "z".repeat(info.width as usize)
+        ));
+        self.b.write(p, z, WriteKind::Blocking);
     }
 
     fn dead_block(&mut self) {

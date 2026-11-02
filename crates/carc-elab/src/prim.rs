@@ -249,7 +249,17 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     strength(ds.strength0)
                 };
                 cur = DriveStrength { zero: s, one: s };
-                let v = self.pconst(if gate == "pullup" { '1' } else { '0' }, false);
+                let mut v = self.pconst(if gate == "pullup" { '1' } else { '0' }, false);
+                // Verilator pulls every bit of a vector net (t_tri_select: `pullup p1(PAD)` on a
+                // 2-bit net), not just the least significant one.
+                if gate == "pullup"
+                    && let Some(w) = out
+                        .expr_type()
+                        .map(|t| t.bit_width() as u32)
+                        .filter(|&w| w > 1)
+                {
+                    v = self.b.replicate(v, w);
+                }
                 self.pout(out, v, None);
             }
             "and" | "nand" | "or" | "nor" | "xor" | "xnor" => {

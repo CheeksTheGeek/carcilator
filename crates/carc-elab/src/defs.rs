@@ -464,7 +464,7 @@ fn flatten_array<'d>(arr: SSym<'d>, prefix: &str, out: &mut Vec<(SSym<'d>, Strin
     }
 }
 
-fn inst_name(sym: SSym<'_>, prefix: &str) -> String {
+pub(crate) fn inst_name(sym: SSym<'_>, prefix: &str) -> String {
     match prefix.strip_suffix('#') {
         Some(p) => p.to_string(),
         None => format!("{prefix}{}", sym.name()),
@@ -1330,7 +1330,9 @@ pub(crate) fn elaborate(design: &sv_lang::Design, opts: ElabOptions) -> (Design,
         nets4: false,
         z: None,
     };
-    let (d, msgs, tristate, seeds) = elaborate_in(design, opts, mode);
+    let (d, mut msgs, tristate, seeds) = elaborate_in(design, opts, mode);
+    let _ = tristate;
+    let tri_msgs = crate::tricheck::check(design);
     if tristate && !mode.four_state {
         // Z must survive net resolution: elaborate again with four-state types for the nets that
         // can carry Z (`zset`), found on the IR of this pass.
@@ -1348,9 +1350,11 @@ pub(crate) fn elaborate(design: &sv_lang::Design, opts: ElabOptions) -> (Design,
             z: Some(z),
             ..mode
         };
-        let (d, msgs, ..) = elaborate_in(design, opts, m);
-        return (d, msgs);
+        let (d, mut m2, ..) = elaborate_in(design, opts, m);
+        m2.extend(tri_msgs);
+        return (d, m2);
     }
+    msgs.extend(tri_msgs);
     (d, msgs)
 }
 
@@ -1800,6 +1804,35 @@ fn build_def<'d>(
     for (vi, vs) in info.var_syms.iter().enumerate() {
         let Some(vs) = vs else { continue };
         if vs.kind() == YK::Net {
+            // A net initialised by a constant already holds it when the variable initialisers
+            // run: Verilator folds the constant into its readers (t_tri_select_eqcase,
+            // `wire [3:0] a = 4'b11z1; logic b = 1'bz === a[1];`). The driving process follows.
+            let vid = carc_ir::id::<VarId>(vi);
+            let item = info
+                .items
+                .iter()
+                .position(|it| matches!(it, Item::NetInit(_, v) if *v == vid));
+            let Some(idx) = item else { continue };
+            let Some(init) = vs.initializer().filter(|i| i.constant_value().is_some()) else {
+                continue;
+            };
+            if vs.net_delay().is_some() || !crate::prim::pair_is_default(&vs.net_drive_strength()) {
+                continue;
+            }
+            let ty = info.var_ty[vi];
+            let saw_z = cx.saw_z;
+            cx.item_z = mode.z.is_none_or(|z| z.procs.contains(&(me, idx)));
+            let b = BodyBuilder::new(&mut types);
+            let mut lw = Lower::new(&mut cx, b);
+            lw.expr4 = lw.cx.expr4_item();
+            let v = lw.expr(init);
+            lw.expr4 = false;
+            let v = lw.fit(v, ty);
+            lw.b.ret(Some(v));
+            let body = lw.b.finish();
+            cx.item_z = false;
+            cx.saw_z = saw_z;
+            def.vars[vid].init = Some(def.bodies.push(body));
             continue;
         }
         let Some(init) = vs
@@ -1809,9 +1842,12 @@ fn build_def<'d>(
             continue;
         };
         let ty = info.var_ty[vi];
+        cx.item_z = mode.z.is_none_or(|z| z.inits.contains(&(me, vi)));
         let b = BodyBuilder::new(&mut types);
         let mut lw = Lower::new(&mut cx, b);
+        lw.expr4 = lw.cx.expr4_item();
         let v = lw.expr(init);
+        lw.expr4 = false;
         let v = lw.fit(v, ty);
         // Line coverage counts a module variable's initialiser as an `initial` block.
         if vs.parent().is_some_and(|p| p.id() == info.body.id())
@@ -1822,6 +1858,7 @@ fn build_def<'d>(
         }
         lw.b.ret(Some(v));
         let body = lw.b.finish();
+        cx.item_z = false;
         let bid = def.bodies.push(body);
         def.vars[carc_ir::id::<VarId>(vi)].init = Some(bid);
     }
@@ -2441,6 +2478,16 @@ fn own_iface_alias(info: &DefInfo<'_>, inst: SymbolId, key: &str, member: &str) 
     None
 }
 
+/// The target of a port connection: the left operand of the assignment slang wraps an inout or
+/// output connection in.
+fn lvalue_of(e: sv_lang::Expression<'_>) -> sv_lang::Expression<'_> {
+    if e.kind() == sv_lang_kinds::ExpressionKind::Assignment {
+        e.operands().first().copied().unwrap_or(e)
+    } else {
+        e
+    }
+}
+
 fn lower_conns<'d>(
     cx: &mut Cx<'_, 'd>,
     types: &mut TypeTable,
@@ -2453,7 +2500,16 @@ fn lower_conns<'d>(
     // Ports in the child's port order; connections are matched by port name.
     let mut by_name: HashMap<String, Option<sv_lang::Expression<'d>>> = HashMap::new();
     for pc in child.sym.instance_port_connections() {
-        by_name.insert(pc.port().name().to_string(), pc.expression());
+        // A variable on an inout port is an error to slang (`InOutVarPortConn`, accepted by
+        // Verilator, t_tri_struct): the bound expression is wrapped in an `Invalid` node.
+        let e = pc.expression().map(|e| {
+            if e.kind() == sv_lang_kinds::ExpressionKind::Invalid {
+                e.invalid_child().unwrap_or(e)
+            } else {
+                e
+            }
+        });
+        by_name.insert(pc.port().name().to_string(), e);
     }
     let cdef_vars: Vec<(VarId, String)> = cinfo
         .port_by_name
@@ -2555,6 +2611,18 @@ fn lower_conns<'d>(
                     lw.b.write(p, v, WriteKind::Blocking);
                 }
             }
+            Some(sv_lang::ArgumentDirection::InOut)
+                if lvalue_of(e)
+                    .expr_type()
+                    .map(|t| t.canonical())
+                    .is_some_and(|t| t.is_struct() && !t.is_unpacked_struct()) =>
+            {
+                // Verilator drops the connection of an `inout` port of packed struct type: the
+                // child's drivers never reach the parent and the parent's never reach the child
+                // (issue #4925; t_tri_struct_packed expects the resulting `$stop`).
+                out.push(PortBinding::Unconnected { port });
+                continue;
+            }
             Some(sv_lang::ArgumentDirection::InOut | sv_lang::ArgumentDirection::Ref)
                 if lw.alias_target(e, pty).is_some() =>
             {
@@ -2562,6 +2630,24 @@ fn lower_conns<'d>(
                 let target = lw.alias_target(e, pty).unwrap_or_else(|| unreachable!());
                 out.push(PortBinding::Alias { port, target });
                 continue;
+            }
+            Some(sv_lang::ArgumentDirection::InOut)
+                if {
+                    let t = lvalue_of(e);
+                    t.kind() == sv_lang_kinds::ExpressionKind::Concatenation
+                        && lw.place(t).is_some()
+                } =>
+            {
+                // An inout port tied to a concatenation of net bits (t_tri_various `Test6`): the
+                // child's drivers reach the parent's nets like an output's. Verilator splits the
+                // port per bit; the reverse direction is not modelled (a child that reads the
+                // port sees only what it drives itself).
+                let Some((p, lty)) = lw.place(lvalue_of(e)) else {
+                    unreachable!()
+                };
+                let v = lw.b.read(hp, pty);
+                let v = lw.fit(v, lty);
+                lw.b.write(p, v, WriteKind::Blocking);
             }
             _ => {
                 lw.unsup(e.source_range(), "inout, ref or interface port connection");

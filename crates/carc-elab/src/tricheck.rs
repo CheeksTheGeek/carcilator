@@ -369,17 +369,35 @@ impl<'d> Checker<'d> {
     }
 
     /// V3Tristate `visitAssign`: an `assign` whose two strengths differ cannot be resolved,
-    /// unless it is the only assignment of its net.
+    /// unless it is the only assignment of its net once the static resolution has removed every
+    /// assignment that cannot change the net's value (`removeAssignmentsNotStrongerThan...`).
+    /// A net with anything but plain continuous assignments (gates, initialisers, delays,
+    /// connections, wired kinds) is not analysed.
     fn unequal_strengths(&mut self, members: &[(SSym<'d>, String)], path: &str) {
-        let mut count: HashMap<SymbolId, usize> = HashMap::new();
-        let mut unequal: Vec<(Expression<'d>, Expression<'d>)> = Vec::new();
-        fn note<'d>(count: &mut HashMap<SymbolId, usize>, e: Expression<'d>) {
+        struct Rec<'d> {
+            lhs: Expression<'d>,
+            s0: u8,
+            s1: u8,
+            /// `Some(v)`: the right side is a constant whose bits are all `v`.
+            uniform: Option<bool>,
+            tri: bool,
+        }
+        let rank = |s: Option<sv_lang::DriveStrength>| match s {
+            Some(sv_lang::DriveStrength::HighZ) => 0u8,
+            Some(sv_lang::DriveStrength::Weak) => 1,
+            Some(sv_lang::DriveStrength::Pull) => 2,
+            Some(sv_lang::DriveStrength::Supply) => 4,
+            Some(sv_lang::DriveStrength::Strong) | None => 3,
+        };
+        let mut recs: HashMap<SymbolId, Vec<Rec<'d>>> = HashMap::new();
+        let mut opaque: HashSet<SymbolId> = HashSet::new();
+        let mut any_unequal = false;
+        fn mark<'d>(set: &mut HashSet<SymbolId>, e: Expression<'d>) {
             let e = unwrap_conn(e);
             if e.kind() == EK::NamedValue
                 && let Some(s) = e.referenced_symbol()
-                && s.kind() == YK::Net
             {
-                *count.entry(s.id()).or_default() += 1;
+                set.insert(s.id());
             }
         }
         for (m, _) in members {
@@ -393,51 +411,183 @@ impl<'d> Checker<'d> {
                     } else {
                         a
                     };
-                    let Some(&lhs) = a.operands().first() else {
+                    let ops = a.operands();
+                    let (Some(&lhs), Some(&rhs)) = (ops.first(), ops.get(1)) else {
                         continue;
                     };
-                    note(&mut count, lhs);
+                    let timed = m.continuous_assign_delay().is_some();
+                    let net = (lhs.kind() == EK::NamedValue)
+                        .then(|| lhs.referenced_symbol())
+                        .flatten()
+                        .filter(|s| s.kind() == YK::Net);
                     let ds = m.continuous_assign_drive_strength();
-                    if ds.strength0 != ds.strength1 && (ds.strength0.is_some() || ds.strength1.is_some())
-                    {
-                        unequal.push((a, lhs));
+                    let (s0, s1) = (rank(ds.strength0), rank(ds.strength1));
+                    if s0 != s1 {
+                        any_unequal = true;
+                    }
+                    match net {
+                        Some(n) if !timed => {
+                            let uniform = rhs
+                                .constant_value()
+                                .and_then(|c| c.as_integer().cloned())
+                                .and_then(|v| {
+                                    if v.has_unknown() {
+                                        None
+                                    } else if v.count_ones() == 0 {
+                                        Some(false)
+                                    } else if v.count_ones() == v.bit_width() {
+                                        Some(true)
+                                    } else {
+                                        None
+                                    }
+                                });
+                            recs.entry(n.id()).or_default().push(Rec {
+                                lhs,
+                                s0,
+                                s1,
+                                uniform,
+                                tri: crate::expr::rhs_drives_z(rhs),
+                            });
+                        }
+                        // not a plain net, or a delayed assignment: unresolvable when unequal
+                        _ => {
+                            mark(&mut opaque, lhs);
+                            if s0 != s1 {
+                                let at = self
+                                    .locate(crate::fsmcov::Pos::AssignOp(lhs.source_range()));
+                                if let Some(at) = at {
+                                    self.push(
+                                        &at,
+                                        "Unsupported: Unable to resolve unequal strength specifier"
+                                            .to_string(),
+                                        path,
+                                        None,
+                                    );
+                                }
+                            }
+                        }
                     }
                 }
-                YK::Net if m.initializer().is_some() => {
-                    *count.entry(m.id()).or_default() += 1;
+                YK::Net => {
+                    if m.initializer().is_some() {
+                        opaque.insert(m.id());
+                    }
+                    if matches!(
+                        m.net_kind(),
+                        sv_lang::NetKind::WAnd
+                            | sv_lang::NetKind::WOr
+                            | sv_lang::NetKind::TriAnd
+                            | sv_lang::NetKind::TriOr
+                    ) {
+                        opaque.insert(m.id());
+                    }
                 }
                 YK::PrimitiveInstance => {
-                    if let Some(o) = m.primitive_instance_port_connections().next() {
-                        note(&mut count, o);
+                    for c in m.primitive_instance_port_connections() {
+                        mark(&mut opaque, c);
                     }
                 }
                 YK::Instance => {
                     for pc in m.instance_port_connections() {
-                        if crosses(pc.port().port_direction())
-                            && let Some(e) = pc.expression()
-                        {
-                            note(&mut count, e);
+                        if let Some(e) = pc.expression() {
+                            mark(&mut opaque, e);
                         }
                     }
                 }
                 _ => {}
             }
         }
-        for (_, lhs) in unequal {
-            let only = lhs.kind() == EK::NamedValue
-                && lhs
-                    .referenced_symbol()
-                    .is_some_and(|s| s.kind() == YK::Net && count.get(&s.id()) == Some(&1));
-            if only {
+        if !any_unequal {
+            return;
+        }
+        let mut ordered: Vec<(SymbolId, Vec<Rec<'d>>)> = recs.into_iter().collect();
+        // report in source order
+        ordered.sort_by_key(|(_, v)| {
+            v.first()
+                .map(|r| {
+                    let sp = r.lhs.source_range();
+                    (sp.start.buffer, sp.start.offset)
+                })
+                .unwrap_or_default()
+        });
+        for (net, mut v) in ordered {
+            if opaque.contains(&net) {
                 continue;
             }
-            if let Some(at) = self.locate(crate::fsmcov::Pos::AssignOp(lhs.source_range())) {
-                self.push(
-                    &at,
-                    "Unsupported: Unable to resolve unequal strength specifier".to_string(),
-                    path,
-                    None,
-                );
+            if v.len() > 1 {
+                // removeAssignmentsNotStrongerThanUniformConstant
+                let strongest = |val: bool, v: &[Rec<'d>]| {
+                    v.iter()
+                        .enumerate()
+                        .filter(|(_, r)| r.uniform == Some(val))
+                        .max_by_key(|(_, r)| if val { r.s1 } else { r.s0 })
+                        .map(|(i, r)| (i, if val { r.s1 } else { r.s0 }))
+                };
+                let mut best: Option<(usize, u8)> = None;
+                for val in [false, true] {
+                    if let Some((i, st)) = strongest(val, &v)
+                        && best.is_none_or(|(_, g)| st >= g)
+                    {
+                        best = Some((i, st));
+                    }
+                }
+                let not_stronger = |r: &Rec<'d>, st: u8| {
+                    (r.s0 <= st && r.s1 <= st)
+                        || (r.s0 <= st && r.uniform == Some(false))
+                        || (r.s1 <= st && r.uniform == Some(true))
+                };
+                if let Some((keep, st)) = best {
+                    let mut i = 0;
+                    v.retain(|r| {
+                        let k = i == keep || !not_stronger(r, st);
+                        i += 1;
+                        k
+                    });
+                }
+                // removeAssignmentsNotStrongerThanNonTristate
+                if v.len() > 1 {
+                    let pick = v
+                        .iter()
+                        .enumerate()
+                        .max_by(|(_, a), (_, b)| {
+                            if a.tri {
+                                return if b.tri {
+                                    std::cmp::Ordering::Equal
+                                } else {
+                                    std::cmp::Ordering::Less
+                                };
+                            }
+                            if b.tri {
+                                return std::cmp::Ordering::Greater;
+                            }
+                            a.s0.min(a.s1).cmp(&b.s0.min(b.s1))
+                        })
+                        .filter(|(_, r)| !r.tri)
+                        .map(|(i, r)| (i, r.s0.min(r.s1)));
+                    if let Some((keep, st)) = pick {
+                        let mut i = 0;
+                        v.retain(|r| {
+                            let k = i == keep || !not_stronger(r, st);
+                            i += 1;
+                            k
+                        });
+                    }
+                }
+            }
+            let single = v.len() == 1;
+            for r in &v {
+                if r.s0 == r.s1 || single {
+                    continue;
+                }
+                if let Some(at) = self.locate(crate::fsmcov::Pos::AssignOp(r.lhs.source_range()))
+                {
+                    self.push(
+                        &at,
+                        "Unsupported: Unable to resolve unequal strength specifier".to_string(),
+                        path,
+                        None,
+                    );
+                }
             }
         }
     }

@@ -24,15 +24,11 @@ pub fn accepted(d: &Diagnostic) -> Option<&'static str> {
     let stmt_start = m[..off].rfind([';', '\n']).map_or(0, |i| i + 1);
     let before = &m[stmt_start..off];
     match name {
-        // Any struct, union or array is a legal net data type in Verilator, whatever its member
-        // types (t_tri_struct, t_tri_struct_packed: `inout struct {bit x;}`).
-        "InvalidNetType"
-            if !matches!(
-                crate::compile::quoted_name(&d.message),
-                Some("real" | "shortreal" | "realtime" | "string" | "event")
-            ) =>
-        {
-            Some("Verilator accepts struct, union and array net types with 2-state members")
+        // A port declared with a direction and no net keyword takes any struct, union or array
+        // as its data type, whatever its member types (t_tri_struct, t_tri_struct_packed:
+        // `inout struct {bit x;}`); `wire T x` is still the error of t_net_dtype_bad.
+        "InvalidNetType" if is_bare_port_decl(&m, off) => {
+            Some("Verilator accepts struct, union and array types on a port without a net keyword")
         }
         // V3LinkParse/V3Width never constant-fold the index of a continuous-assignment target
         // (t_cover_line:345 `assign tab[clk ? 1 : 0] = 1`, t_tri_select `assign W[A1] = ...`).
@@ -103,6 +99,26 @@ fn select_followed_by_dot(m: &str, off: usize) -> bool {
         }
     }
     false
+}
+
+/// Is the declaration holding byte `off` of `m` a port declaration (`inout T x`) with no net
+/// keyword before the data type?
+fn is_bare_port_decl(m: &str, off: usize) -> bool {
+    let head = &m[..off.min(m.len())];
+    let start = head.rfind([';', '(', ',']).map_or(0, |i| i + 1);
+    let decl = &head[start..];
+    let mut words = decl
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .filter(|w| !w.is_empty());
+    let dir = words.next();
+    matches!(dir, Some("inout" | "input" | "output"))
+        && !words.any(|w| {
+            matches!(
+                w,
+                "wire" | "tri" | "wand" | "wor" | "triand" | "trior" | "tri0" | "tri1" | "trireg"
+                    | "supply0" | "supply1" | "uwire"
+            )
+        })
 }
 
 fn starts_with_word(s: &str, w: &str) -> bool {

@@ -41,14 +41,15 @@ pub fn run(cx: &mut Ctx<'_>) {
     let tl: Typeless<'_> = typeless_params(cx);
     let limit = cx.opts.int("replication-limit");
     // Concatenations that are the body of a replication: reported as "replications".
-    let mut repl_bodies: Vec<(String, usize)> = Vec::new();
+    let mut repl_bodies: std::collections::HashSet<(String, usize)> =
+        std::collections::HashSet::new();
     for_each_expr_in(cx, true, true, &mut |cx, e, inst| {
         match e.kind() {
             ExpressionKind::Replication => {
                 if let Some(body) = e.replication_concat()
                     && let Some((file, _, _)) = cx.resolve(body.source_range().start)
                 {
-                    repl_bodies.push((file, body.source_range().start.offset as usize));
+                    repl_bodies.insert((file, body.source_range().start.offset as usize));
                 }
                 if let Some(n) = e
                     .replication_count()
@@ -73,9 +74,7 @@ pub fn run(cx: &mut Ctx<'_>) {
                     .is_some_and(|t| t.is_integral() && !t.is_string()) =>
             {
                 let in_repl = cx.resolve(e.source_range().start).is_some_and(|(f, _, _)| {
-                    repl_bodies
-                        .iter()
-                        .any(|(rf, ro)| *rf == f && *ro == e.source_range().start.offset as usize)
+                    repl_bodies.contains(&(f, e.source_range().start.offset as usize))
                 });
                 let text = if in_repl {
                     "Unsized numbers/parameters not allowed in replications."

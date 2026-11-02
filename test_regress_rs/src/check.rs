@@ -72,6 +72,15 @@ impl Check {
         false
     }
 
+    /// `CHECK_RESULT_NZ(got)` of `TestVpi.h`: prints on a missing value, returns whether present.
+    pub fn nz_result(&self, file: &str, line: u32, present: bool) -> bool {
+        if !present {
+            self.ctx
+                .print(&format!("%Error: {file}:{line}: GOT = NULL  EXP = !NULL\n"));
+        }
+        present
+    }
+
     /// `TEST_CHECK(got, exp, test)` with an arbitrary condition.
     pub fn check<T: Display, U: Display>(&self, file: &str, line: u32, got: T, exp: U, ok: bool) {
         if !ok {

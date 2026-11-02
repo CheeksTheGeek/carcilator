@@ -757,7 +757,10 @@ impl Scope<'_> {
                 }
                 if let WriteKind::NonBlocking { delay: Some(d) } = kind
                     && info(*d).is_none()
-                    && !matches!(body.values.get(*d).map(|v| types.get(v.ty)), Some(Type::Real(_)))
+                    && !matches!(
+                        body.values.get(*d).map(|v| types.get(v.ty)),
+                        Some(Type::Real(_))
+                    )
                 {
                     e("delay must be a bit-vector or a real".into());
                 }

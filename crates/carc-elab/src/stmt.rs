@@ -155,10 +155,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     == 1;
                 for c in kids {
                     if let (Some(b), true) = (named, lone)
-                        && matches!(
-                            c.kind(),
-                            SK::ImmediateAssertion | SK::ConcurrentAssertion
-                        )
+                        && matches!(c.kind(), SK::ImmediateAssertion | SK::ConcurrentAssertion)
                     {
                         self.cover_label = Some(b.name().to_string());
                     }

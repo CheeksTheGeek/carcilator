@@ -45,7 +45,8 @@ fn run(tag: &str, sv: &str, flags: &[&str]) -> (String, PathBuf) {
         .current_dir(&tmp)
         .output()
         .expect("run model");
-    let text = String::from_utf8_lossy(&r.stdout).into_owned() + &String::from_utf8_lossy(&r.stderr);
+    let text =
+        String::from_utf8_lossy(&r.stdout).into_owned() + &String::from_utf8_lossy(&r.stderr);
     (text, tmp)
 }
 

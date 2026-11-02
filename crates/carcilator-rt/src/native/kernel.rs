@@ -897,8 +897,11 @@ impl<W> Kernel<W> {
     /// (`_traceDumpOpen`; later calls and the level and scope arguments are ignored, as
     /// Verilator ignores them). With no `$dumpfile` before it nothing is opened and a warning
     /// is printed (`VerilatedContext::dumpfileCheck`).
-    pub fn dump_vars(&mut self, table: &'static super::trace::Table<W>, format: super::trace::Format)
-    where
+    pub fn dump_vars(
+        &mut self,
+        table: &'static super::trace::Table<W>,
+        format: super::trace::Format,
+    ) where
         W: 'static,
     {
         let Some(path) = self.ctx.dump_open_request() else {

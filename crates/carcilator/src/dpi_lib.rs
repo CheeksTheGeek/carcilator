@@ -430,10 +430,8 @@ fn compile_libs(
         defs.extend(["-include".to_owned(), p]);
     }
     // `<prefix>.mk` `VM_TRACE*`: a test main guards its tracer with them.
-    let traced = opts.trace
-        || opts.trace_enabled_vcd
-        || opts.trace_enabled_fst
-        || opts.trace_enabled_saif;
+    let traced =
+        opts.trace || opts.trace_enabled_vcd || opts.trace_enabled_fst || opts.trace_enabled_saif;
     if traced {
         defs.push("-DVM_TRACE=1".to_owned());
         if opts.trace_enabled_fst {

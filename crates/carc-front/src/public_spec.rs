@@ -246,7 +246,9 @@ fn macro_pragmas(src: &str, defined: &[&str]) -> Vec<(usize, String)> {
                 let word = body
                     .strip_prefix("/*")
                     .and_then(|b| pragma_word(b, 0))
-                    .filter(|w| *w == "public_module" || PUBLIC_WORDS.contains(w) || *w == "forceable")
+                    .filter(|w| {
+                        *w == "public_module" || PUBLIC_WORDS.contains(w) || *w == "forceable"
+                    })
                     .map(str::to_owned);
                 names.push(n.clone());
                 carry.retain(|(c, _)| *c != n);

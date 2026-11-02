@@ -191,7 +191,7 @@ type BufFile = std::io::BufWriter<std::fs::File>;
 
 enum Inner {
     Vcd(Tracer<carcilator_trace::vcd::VcdWriter<BufFile>>),
-    Fst(Tracer<carcilator_trace::fst::FstWriter<std::fs::File>>),
+    Fst(Box<Tracer<carcilator_trace::fst::FstWriter<std::fs::File>>>),
     Saif(Tracer<carcilator_trace::saif::SaifWriter<BufFile>>),
 }
 
@@ -235,12 +235,12 @@ impl<W: 'static> Dumper<W> {
                 &u,
                 &p,
             )),
-            Format::Fst => Inner::Fst(start(
+            Format::Fst => Inner::Fst(Box::new(start(
                 Tracer::new(carcilator_trace::fst::FstWriter::new(create()?)),
                 table,
                 &u,
                 &p,
-            )),
+            ))),
             Format::Saif => Inner::Saif(start(
                 Tracer::new(carcilator_trace::saif::SaifWriter::new(buf()?)),
                 table,

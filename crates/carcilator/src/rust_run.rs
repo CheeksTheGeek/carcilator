@@ -604,11 +604,10 @@ fn native_flow(
             no_top: opts.flag("no-trace-top"),
             // A `--binary` main names the model `--main-top-name` (default empty: the waveform
             // has no wrapper scope); a test's own main names it itself.
-            model_name: bare_main
-                .then(|| match opts.string("main-top-name") {
-                    "-" => String::new(),
-                    n => n.to_owned(),
-                }),
+            model_name: bare_main.then(|| match opts.string("main-top-name") {
+                "-" => String::new(),
+                n => n.to_owned(),
+            }),
             // `--trace-fst` / `--trace-saif` over `--trace`/`--trace-vcd` (V3Options `traceFormat`).
             format: if opts.trace_enabled_fst {
                 carc_codegen_native::TraceFormat::Fst

@@ -39,6 +39,10 @@ pub(crate) struct Lib {
     /// Holds a function of at least [`HUGE_FN_BYTES`]: LLVM time and memory grow faster than its
     /// size, so the crate is built with a lower optimisation level.
     pub huge: bool,
+    /// Only start-up code and the model class: built without optimisation. A crate that holds the
+    /// model class instantiates the drop glue of the whole `World` (OpenTitan: 39 000 instance
+    /// structs), which LLVM's inliner at -O1 blows up to more than 20 GB.
+    pub cold: bool,
     /// Indices of the libraries this one imports (all lower than its own index).
     pub deps: Vec<usize>,
 }
@@ -72,6 +76,9 @@ struct Node<'a> {
     /// More names the item defines (`thread_local!` statics).
     extra: Vec<String>,
     pinned: bool,
+    /// Runs once at start-up (`start*`, `real_main`, initialisers) or is the model class: built
+    /// without optimisation (see `split`).
+    cold: bool,
 }
 
 fn ident_len(s: &str) -> usize {
@@ -128,6 +135,18 @@ fn impl_target(rest: &str) -> Option<String> {
     (n > 0).then(|| ty[..n].to_string())
 }
 
+/// Functions that run once, at start-up or exit.
+fn is_cold_fn(n: &str) -> bool {
+    n == "real_main"
+        || n == "make"
+        || n == "start"
+        || n.starts_with("start_")
+        || n.starts_with("winit_")
+        || n.starts_with("consts_")
+        || n.starts_with("initi")
+        || (n.starts_with("wi") && n.contains("_init_"))
+}
+
 fn classify(chunk: &str) -> Node<'_> {
     let (rest, pinned_attr) = strip_prefix_attrs(chunk);
     let mut node = Node {
@@ -137,6 +156,7 @@ fn classify(chunk: &str) -> Node<'_> {
         target: None,
         extra: Vec::new(),
         pinned: pinned_attr,
+        cold: false,
     };
     if rest.starts_with("#![") || rest.is_empty() || rest.starts_with(';') {
         return node;
@@ -165,6 +185,7 @@ fn classify(chunk: &str) -> Node<'_> {
         .unwrap_or(r);
     if let Some(n) = name_after(r2, "fn ") {
         node.kind = Kind::Fn;
+        node.cold = is_cold_fn(n);
         node.name = Some(n.to_string());
         if n == "main" {
             node.pinned = true;
@@ -181,6 +202,7 @@ fn classify(chunk: &str) -> Node<'_> {
     if r.starts_with("impl") && r[4..].starts_with([' ', '<']) {
         node.kind = Kind::Impl;
         node.target = impl_target(r);
+        node.cold = chunk.contains("impl VerilatedModel for ");
         return node;
     }
     for kw in ["const ", "static mut ", "static ", "mod ", "trait "] {
@@ -535,29 +557,48 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
             comp_of[g as usize] = ci;
         }
     }
-    let mut late = vec![false; comps.len()];
+    // pass 0: types and constants; 1: functions; 2: start-up code and the model class (cold). A
+    // component's pass is at least its dependencies'. A cold group is one with a cold member
+    // (`start*`, `real_main`, an `impl VerilatedModel`); a component is cold when every group in
+    // it is, so the `World` cycle (its impl and `winit_*`) stays with the hot code.
+    let gcold: Vec<bool> = gnodes
+        .iter()
+        .map(|ns| ns.iter().any(|&i| nodes[i].cold))
+        .collect();
+    let mut pass = vec![0u8; comps.len()];
     for (ci, comp) in comps.iter().enumerate() {
-        late[ci] = comp.iter().any(|&g| {
+        let has_fn = comp.iter().any(|&g| {
             gnodes[g as usize]
                 .iter()
                 .any(|&i| nodes[i].kind == Kind::Fn)
-                || adj[g as usize]
-                    .iter()
-                    .any(|&h| comp_of[h as usize] != ci && late[comp_of[h as usize]])
         });
+        let all_cold = comp.iter().all(|&g| gcold[g as usize]);
+        let mut p = if all_cold { 2 } else { u8::from(has_fn) };
+        for &g in comp {
+            for &h in &adj[g as usize] {
+                let hc = comp_of[h as usize];
+                if hc != ci {
+                    p = p.max(pass[hc]);
+                }
+            }
+        }
+        pass[ci] = p;
     }
-    for pass_late in [false, true] {
+    let mut cold_crate: Vec<bool> = vec![false];
+    for pass_no in 0u8..=2 {
         let mut cur = 0usize;
-        if pass_late && !crates.last().is_some_and(Vec::is_empty) {
+        if !crates.last().is_some_and(Vec::is_empty) {
             crates.push(Vec::new());
+            cold_crate.push(false);
         }
         for (ci, comp) in comps.iter().enumerate() {
-            if late[ci] != pass_late || comp.iter().any(|&g| gpinned[g as usize]) {
+            if pass[ci] != pass_no || comp.iter().any(|&g| gpinned[g as usize]) {
                 continue;
             }
             let sz: usize = comp.iter().map(|&g| gsize[g as usize]).sum();
             if cur > 0 && cur + sz > budget {
                 crates.push(Vec::new());
+                cold_crate.push(false);
                 cur = 0;
             }
             let k = crates.len() - 1;
@@ -565,11 +606,13 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
                 crate_of[g as usize] = k;
                 crates[k].push(g);
             }
+            cold_crate[k] = pass_no == 2;
             cur += sz;
         }
     }
-    if crates.last().is_some_and(Vec::is_empty) {
+    while crates.last().is_some_and(Vec::is_empty) {
         crates.pop();
+        cold_crate.pop();
     }
     if crates.len() < 2 {
         return None;
@@ -642,7 +685,12 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
                 .iter()
                 .any(|&i| nodes[i].kind == Kind::Fn && nodes[i].text.len() >= HUGE_FN_BYTES)
         });
-        libs.push(Lib { src: s, huge, deps });
+        libs.push(Lib {
+            src: s,
+            huge,
+            cold: cold_crate[k],
+            deps,
+        });
     }
     let pinned: Vec<u32> = (0..n_groups as u32)
         .filter(|&g| gpinned[g as usize])
@@ -779,6 +827,41 @@ mod tests {
                 .filter(|l| l.huge)
                 .all(|l| l.src.contains("pub fn big"))
         );
+    }
+
+    #[test]
+    fn start_up_code_and_the_model_class_are_cold() {
+        let mut s = String::from(
+            "pub struct W { pub a: u8 }\nstruct Vtop { w: W }\nimpl VerilatedModel for Vtop { fn name(&self) -> u8 { start(&mut W { a: 0 }); 1 } }\n",
+        );
+        for i in 0..4 {
+            s.push_str(&format!("fn p{i}(w: &mut W) {{ w.a = {i}; }}\n"));
+        }
+        s.push_str("fn start(w: &mut W) { p0(w); p1(w); p2(w); p3(w); }\nfn real_main() { start(&mut W { a: 0 }); }\nfn main() { real_main(); }\n");
+        let sp = split(&s, "t", 40, 100).expect("split");
+        let cold: Vec<&Lib> = sp.libs.iter().filter(|l| l.cold).collect();
+        assert!(!cold.is_empty());
+        assert!(
+            cold.iter().all(|l| !l.src.contains("pub fn p0")),
+            "hot code stays out of the cold crate"
+        );
+        assert!(
+            cold.iter().any(|l| l.src.contains("pub fn start")),
+            "start-up is cold"
+        );
+        assert!(
+            cold.iter()
+                .any(|l| l.src.contains("impl VerilatedModel for Vtop"))
+        );
+        assert!(
+            sp.libs
+                .iter()
+                .filter(|l| !l.cold)
+                .any(|l| l.src.contains("pub fn p0"))
+        );
+        for (k, l) in sp.libs.iter().enumerate() {
+            assert!(l.deps.iter().all(|&d| d < k), "dependencies come first");
+        }
     }
 
     #[test]

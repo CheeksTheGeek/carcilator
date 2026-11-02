@@ -429,7 +429,7 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
                     WORKSPACE_TOML.replace("opt-level = 2", &format!("opt-level = {opt}"))
                 );
                 for (k, l) in sp.libs.iter().enumerate() {
-                    if l.huge {
+                    if l.huge || l.cold {
                         let _ = write!(
                             t,
                             "\n[profile.release.package.{}_c{k}]\nopt-level = {huge_opt}\n",

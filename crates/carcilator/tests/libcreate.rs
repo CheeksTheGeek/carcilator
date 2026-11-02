@@ -125,33 +125,65 @@ fn library_builds_and_serves_the_dpi_c_abi() {
     let _ = std::fs::remove_dir_all(Path::new(&dir));
 }
 
+/// `%m` prints instance names: a plain library shows the inner instance's name, a protected one
+/// only its keyed hash (`--protect-lib` implies `--protect-ids`), and the wrapper carries the hash
+/// that ties it to the library.
 #[test]
-fn protect_lib_hashes_names_and_checks_the_wrapper_hash() {
-    let dir = scratch("protect");
-    std::fs::write(dir.join("cnt.sv"), DESIGN).expect("design");
-    run(carcilator().current_dir(&dir).args([
-        "-cc",
-        "--prefix",
-        "Vcnt",
-        "-Mdir",
-        "obj",
-        "--protect-lib",
-        "cnt",
-        "--protect-key",
-        "secret-key",
-        "cnt.sv",
-    ]));
-    let wrapper = std::fs::read_to_string(dir.join("obj/cnt.sv")).expect("wrapper");
-    // The interface stays; only the ports are visible, and the hash ties wrapper to library.
-    assert!(
-        wrapper.contains("localparam int protectlib_hash__V"),
-        "{wrapper}"
-    );
-    assert!(
-        wrapper.contains("cnt_protectlib_check_hash(protectlib_hash__V)"),
-        "{wrapper}"
-    );
-    let _ = std::fs::remove_dir_all(&dir);
+fn protect_lib_hashes_inner_names_and_checks_the_wrapper_hash() {
+    let design = "module inner; initial $display(\"scope=%m\"); endmodule
+module cnt(input clk, input [7:0] inc, output reg [7:0] q, output [7:0] dbl);
+  inner u_inner_secret ();
+  always @(posedge clk) q <= q + inc;
+  assign dbl = inc << 1;
+endmodule
+";
+    let mut shown = Vec::new();
+    for (tag, flags) in [
+        ("plain", vec!["--lib-create", "cnt"]),
+        (
+            "protected",
+            vec!["--protect-lib", "cnt", "--protect-key", "secret-key"],
+        ),
+    ] {
+        let dir = scratch(tag);
+        let mdir = dir.join("obj");
+        std::fs::write(dir.join("cnt.sv"), design).expect("design");
+        let mut args = vec![
+            "-cc",
+            "--prefix",
+            "Vcnt",
+            "-Mdir",
+            "obj",
+            "--build",
+            "--top-module",
+            "cnt",
+        ];
+        args.extend(flags);
+        args.push("cnt.sv");
+        run(carcilator().current_dir(&dir).args(args));
+        let wrapper = std::fs::read_to_string(mdir.join("cnt.sv")).expect("wrapper");
+        assert!(
+            wrapper.contains("localparam int protectlib_hash__V"),
+            "{wrapper}"
+        );
+        assert!(
+            wrapper.contains("cnt_protectlib_check_hash(protectlib_hash__V)"),
+            "{wrapper}"
+        );
+        std::fs::write(dir.join("drive.c"), DRIVER).expect("driver");
+        let exe = dir.join("drive");
+        run(Command::new("cc")
+            .arg(dir.join("drive.c"))
+            .arg(mdir.join("libcnt.a"))
+            .args(["-lpthread", "-ldl", "-lm", "-o"])
+            .arg(&exe));
+        shown.push(run(&mut Command::new(&exe)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    let (plain, protected) = (&shown[0], &shown[1]);
+    assert!(plain.contains("scope=top.u.u_inner_secret"), "{plain}");
+    assert!(protected.contains("scope=top.u.PS"), "{protected}");
+    assert!(!protected.contains("u_inner_secret"), "{protected}");
 }
 
 #[test]

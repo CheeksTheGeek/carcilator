@@ -526,6 +526,17 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
                     while p < b.len() && (b[p].is_ascii_alphanumeric() || b[p] == b'_') {
                         p += 1;
                     }
+                } else if c == b'"' {
+                    // a word inside a string literal (`$display("start")`) is not a reference
+                    p += 1;
+                    while p < b.len() && b[p] != b'"' {
+                        p += if b[p] == b'\\' { 2 } else { 1 };
+                    }
+                    p += 1;
+                } else if c == b'/' && b.get(p + 1) == Some(&b'/') {
+                    while p < b.len() && b[p] != b'\n' {
+                        p += 1;
+                    }
                 } else {
                     p += 1;
                 }
@@ -862,6 +873,26 @@ mod tests {
         for (k, l) in sp.libs.iter().enumerate() {
             assert!(l.deps.iter().all(|&d| d < k), "dependencies come first");
         }
+    }
+
+    #[test]
+    fn words_in_strings_are_not_references() {
+        let s = "struct W { a: u8 }\nfn start(w: &mut W) { p0(w); }\nfn p0(w: &mut W) { println!(\"start {}\", w.a); }\nfn main() { start(&mut W { a: 0 }); }\n";
+        let sp = split(s, "t", 10, 100).expect("split");
+        let hot = sp
+            .libs
+            .iter()
+            .find(|l| l.src.contains("pub fn p0"))
+            .expect("p0");
+        let st = sp
+            .libs
+            .iter()
+            .find(|l| l.src.contains("pub fn start"))
+            .expect("start");
+        assert!(
+            !std::ptr::eq(hot, st),
+            "p0 mentions \"start\" only in a string: no cycle"
+        );
     }
 
     #[test]

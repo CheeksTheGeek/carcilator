@@ -158,7 +158,7 @@ pub fn run<M: VerilatedModel + PortAccess + 'static>(top: &mut M, cxx_main: CxxM
     std::hint::black_box(crate::force_link());
     let ctx = VerilatedModel::context(top).clone();
     carcilator_dpi::set_thread_context(Some(ctx.clone()));
-    CTX.with(|c| *c.borrow_mut() = Some(ctx));
+    CTX.with(|c| *c.borrow_mut() = Some(ctx.clone()));
     let access = VerilatedModel::vpi_access(top);
     let p: *mut dyn ShimModel = top;
     MODEL.with(|m| m.set(Some(p)));
@@ -176,6 +176,12 @@ pub fn run<M: VerilatedModel + PortAccess + 'static>(top: &mut M, cxx_main: CxxM
         None => call(),
     };
     MODEL.with(|m| m.set(None));
+    // A `$stop` (or other error) under `fatalOnError` aborts the process in Verilator (`vl_stop` ->
+    // `vl_fatal` -> `std::abort`); the generated code only records it, and the C++ main then
+    // returns normally once `gotFinish` is set. Fail the run as Verilator would.
+    if code == 0 && ctx.got_error() && ctx.fatal_on_error() {
+        return 1;
+    }
     code
 }
 

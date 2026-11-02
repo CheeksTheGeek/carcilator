@@ -1571,9 +1571,18 @@ fn plan_with(
     } else {
         None
     };
-    let dirty_nw = both.len().div_ceil(64);
-    // Statements setting the dirty bits of the readers of variable `v` (not of step `skip`).
-    let marks_for = |v: usize, skip: Option<usize>, local: bool| -> String {
+    // Steps are evaluated in clusters of `cs` consecutive steps of the topological order: one
+    // dirty bit per cluster, the outputs compared once per cluster instead of once per step.
+    let cs: usize = std::env::var("CARC_CLUSTER")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|v: &usize| *v >= 1)
+        .unwrap_or(8);
+    let ncl = both.len().div_ceil(cs);
+    let dirty_nw = ncl.div_ceil(64);
+    // Statements setting the dirty bits of the readers of variable `v` (not of cluster `skip`,
+    // the writer's own; an array write marks only the clusters after the writer's).
+    let marks_for = |v: usize, skip: Option<usize>| -> String {
         let mut out: Vec<String> = Vec::new();
         if let Some(rs) = dirty_readers.as_ref().and_then(|r| r.get(&v)) {
             let mut words: BTreeMap<usize, u64> = BTreeMap::new();
@@ -1582,6 +1591,7 @@ fn plan_with(
             // different elements of one array would mark each other for ever.
             let arr = nat_array(d, top_def, carc_ir::VarId::new(v)).is_some();
             for &r in rs {
+                let r = r / cs;
                 let skipped = match skip {
                     Some(i) if arr => r <= i,
                     Some(i) => r == i,
@@ -1592,25 +1602,7 @@ fn plan_with(
                 }
             }
             for (w, m) in &words {
-                // Straight-line word function (`local`): the readers after the writer in its own
-                // word go to the local mask `m`, the ones before it to memory for a repeat pass.
-                match skip {
-                    Some(i) if local && *w == i / 64 => {
-                        let fwd = if i % 64 == 63 {
-                            0
-                        } else {
-                            *m & (!0u64 << (i % 64 + 1))
-                        };
-                        let bwd = *m & !fwd;
-                        if fwd != 0 {
-                            out.push(format!("m |= {fwd:#x}u64;"));
-                        }
-                        if bwd != 0 {
-                            out.push(format!("s.dm[{w}] |= {bwd:#x}u64;"));
-                        }
-                    }
-                    _ => out.push(format!("s.dm[{w}] |= {m:#x}u64;")),
-                }
+                out.push(format!("s.dm[{w}] |= {m:#x}u64;"));
             }
         }
         if let Some(rs) = clk_readers.get(&v) {
@@ -1671,63 +1663,77 @@ fn plan_with(
     let mut in_fns = String::new();
     if dirty_readers.is_some() {
         let n = both.len();
-        let straight = std::env::var_os("CARC_DIRTY_MATCH").is_none();
         let prof_gen = std::env::var_os("CARC_PROF_GEN").is_some();
-        let mut arms: Vec<String> = Vec::with_capacity(n);
-        for (i, st) in both.iter().enumerate() {
-            let outs: Vec<usize> = step_io(st)
-                .1
+        let ios: Vec<(BTreeSet<String>, BTreeSet<String>)> =
+            both.iter().map(|st| step_io(st)).collect();
+        let mut cl_calls: Vec<String> = Vec::with_capacity(ncl);
+        for c in 0..ncl {
+            let lo = c * cs;
+            let hi = ((c + 1) * cs).min(n);
+            // variables the cluster writes, in a stable order
+            let mut written: BTreeSet<usize> = BTreeSet::new();
+            for io in &ios[lo..hi] {
+                written.extend(io.1.iter().filter_map(|x| var_of(x)));
+            }
+            let outs: Vec<usize> = written
                 .iter()
-                .filter_map(|x| var_of(x))
-                .filter(|v| !marks_for(*v, Some(i), false).is_empty())
+                .copied()
+                .filter(|v| !marks_for(*v, Some(c)).is_empty())
                 .collect();
-            let body = steps(&[*st], &format!("dc{i}_"), &mut code, &mut functions);
             let mut a = String::new();
             for (j, v) in outs.iter().enumerate() {
                 if !is_arr(*v) {
                     let _ = write!(a, "let o{j} = s.v{v}; ");
                 }
             }
-            a.push_str(&body.replace('\n', " "));
+            for i in lo..hi {
+                let body = steps(&[both[i]], &format!("dc{i}_"), &mut code, &mut functions);
+                a.push_str(&body.replace('\n', " "));
+                a.push(' ');
+            }
             for (j, v) in outs.iter().enumerate() {
+                let mut m = marks_for(*v, Some(c));
+                // a reader of the cluster before a later writer of the variable inside it needs
+                // another pass over the cluster
+                if !is_arr(*v)
+                    && let Some(rs) = dirty_readers.as_ref().and_then(|r| r.get(v))
+                {
+                    let key = format!("s.v{v}");
+                    let last_w = (lo..hi).rev().find(|i| ios[*i].1.contains(&key));
+                    if let Some(lw) = last_w
+                        && rs.iter().any(|r| (lo..hi).contains(r) && *r < lw)
+                    {
+                        let _ = write!(m, " s.dm[{}] |= {:#x}u64;", c / 64, 1u64 << (c % 64));
+                    }
+                }
                 if is_arr(*v) {
-                    let _ = write!(a, " {}", marks_for(*v, Some(i), straight));
+                    let _ = write!(a, " {m}");
                 } else {
-                    let _ = write!(
-                        a,
-                        " if s.v{v} != o{j} {{ {} }}",
-                        marks_for(*v, Some(i), straight)
-                    );
+                    let _ = write!(a, "if s.v{v} != o{j} {{ {m} }} ");
                 }
             }
-            if straight {
-                let c = if prof_gen { "k.counts[0] += 1; " } else { "" };
-                arms.push(format!(
-                    "    if m & {:#x}u64 != 0 {{ {c}{a} }}",
-                    1u64 << (i % 64)
-                ));
+            let cnt = if prof_gen {
+                format!("k.counts[0] += {}; ", hi - lo)
             } else {
-                arms.push(format!("            {} => {{ {a} }}", i % 64));
-            }
-        }
-        let cnt0 = if prof_gen && !straight {
-            "        k.counts[0] += 1;\n"
-        } else {
-            ""
-        };
-        for (w, chunk) in arms.chunks(64).enumerate() {
-            if straight {
-                let _ = writeln!(
-                    code,
-                    "#[inline(never)]\nfn dw{w}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n  loop {{\n    let mut m = s.dm[{w}];\n    if m == 0 {{ break; }}\n    s.dm[{w}] = 0;\n{cnt0}{}\n  }}\n}}\n",
-                    chunk.join("\n")
-                );
-                functions += 1;
-                continue;
-            }
+                String::new()
+            };
             let _ = writeln!(
                 code,
-                "#[inline(never)]\nfn dw{w}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    let mut m = s.dm[{w}];\n    while m != 0 {{\n        let b = m.trailing_zeros();\n        s.dm[{w}] &= !(1u64 << b);\n{cnt0}        match b {{\n{}\n            _ => {{}}\n        }}\n        m = s.dm[{w}];\n    }}\n}}\n",
+                "#[inline(never)]\nfn dc{c}(s: &mut D{tdi}, k: &mut Kernel<World>) {{ {cnt}{a} }}\n"
+            );
+            functions += 1;
+            cl_calls.push(format!(
+                "    if s.dm[{}] & {:#x}u64 != 0 {{ s.dm[{}] &= !{:#x}u64; dc{c}(s, k); }}",
+                c / 64,
+                1u64 << (c % 64),
+                c / 64,
+                1u64 << (c % 64)
+            ));
+        }
+        for (w, chunk) in cl_calls.chunks(64).enumerate() {
+            let _ = writeln!(
+                code,
+                "#[inline(never)]\nfn dw{w}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n  while s.dm[{w}] != 0 {{\n{}\n  }}\n}}\n",
                 chunk.join("\n")
             );
             functions += 1;
@@ -1909,7 +1915,7 @@ fn plan_with(
             {
                 let mut seen = BTreeSet::new();
                 for (_, v, _, nba, _) in wr {
-                    let m = marks_for(*v, None, false);
+                    let m = marks_for(*v, None);
                     if *nba || m.is_empty() || !seen.insert(*v) {
                         continue;
                     }
@@ -1942,7 +1948,7 @@ fn plan_with(
                         let full = format!("{}{}", i.path, &pre[1..]);
                         let key = format!("{full}.{v}");
                         if shadow_seen.insert(key.clone()) {
-                            let m = marks_for(*v, None, false);
+                            let m = marks_for(*v, None);
                             if let Some(na) = nat_array(d, *owner, carc_ir::VarId::new(*v)) {
                                 let upd = if na.ew > 128 {
                                     "for k in 0..e.len() { e[k] = (e[k] & !m[k]) | (x[k] & m[k]); }"
@@ -2177,7 +2183,7 @@ fn plan_with(
     for v in &watch {
         let _ = write!(save, " s.ip{v} = s.v{v};");
         let call = if comb_in.contains(v) && dirty_readers.is_some() {
-            format!(" {}", marks_for(*v, None, false))
+            format!(" {}", marks_for(*v, None))
         } else if comb_in.contains(v) {
             format!(" ein{v}(s, k);")
         } else {

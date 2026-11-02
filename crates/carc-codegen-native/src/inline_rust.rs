@@ -83,7 +83,7 @@ pub fn module(d: &Design) -> Result<Option<(String, Vec<InlineSpan>)>, String> {
             (format!(" -> {ret_ty}"), String::new())
         };
         let (open, close) = if !stmt && ic.ret_bits != 0 {
-            (format!("({{ "), format!(" }}) as {ret_ty}"))
+            ("({ ".to_string(), format!(" }}) as {ret_ty}"))
         } else {
             (String::new(), String::new())
         };

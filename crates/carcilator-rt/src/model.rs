@@ -158,6 +158,84 @@ impl ContextRef {
         }
         c.threads = n;
     }
+    /// `randReset()`: 0 zeros, 1 ones, 2 random.
+    pub fn rand_reset(&self) -> i32 {
+        self.0.borrow().rand_reset
+    }
+    /// `fatalOnError()`.
+    pub fn fatal_on_error(&self) -> bool {
+        self.0.borrow().fatal_on_error
+    }
+    /// `errorCount()`.
+    pub fn error_count(&self) -> i32 {
+        self.0.borrow().error_count
+    }
+    /// `errorCount(n)`.
+    pub fn set_error_count(&self, n: i32) {
+        self.0.borrow_mut().error_count = n;
+    }
+    /// `errorLimit()`.
+    pub fn error_limit(&self) -> i32 {
+        self.0.borrow().error_limit
+    }
+    /// `quiet()`.
+    pub fn quiet(&self) -> bool {
+        self.0.borrow().quiet
+    }
+    /// `quiet(flag)`: no summary report.
+    pub fn set_quiet(&self, on: bool) {
+        self.0.borrow_mut().quiet = on;
+    }
+    /// `assertOn()`: any assertion type or directive is enabled.
+    pub fn assert_on(&self) -> bool {
+        self.0.borrow().assert.any_on()
+    }
+    /// `assertOn(flag)`: enable or disable every assertion (ignored once locked).
+    pub fn set_assert_on(&self, on: bool) {
+        self.0.borrow_mut().assert.set_all(on);
+    }
+    /// `assertCtl(control_type, types, directives)` (IEEE 1800-2023 Table 20-5).
+    pub fn assert_ctl(&self, control: u32, types: u32, directives: u32) {
+        self.0.borrow_mut().assert_ctl(control, types, directives);
+    }
+    /// `assertCtlGet(query, types, directives)`.
+    pub fn assert_ctl_get(
+        &self,
+        query: crate::assertctl::AssertQuery,
+        types: u32,
+        directives: u32,
+    ) -> u32 {
+        self.0.borrow().assert_ctl_get(query, types, directives)
+    }
+    /// `commandArgsPlusMatch(prefix)`: the first `+arg` starting with `prefix` (without
+    /// the `+`), or an empty string. Fatal before [`Self::command_args`], as in Verilator.
+    pub fn plus_match(&self, prefix: &str) -> String {
+        self.0.borrow_mut().arg_plus_match(prefix)
+    }
+    /// `$test$plusargs(prefix)`.
+    pub fn test_plusargs(&self, prefix: &str) -> bool {
+        self.0.borrow_mut().test_plusargs(prefix)
+    }
+    /// `$value$plusargs("name=%d", var)` into a `bits`-wide packed value (`out` limbs).
+    pub fn value_plusargs(&self, bits: u32, format: &str, out: &mut [u64]) -> bool {
+        self.0.borrow_mut().value_plusargs(bits, format, out)
+    }
+    /// `vl_fatal(file, line, hier, msg)`: print the error and abort (a test context panics).
+    pub fn fatal(&self, file: &str, line: i32, msg: &str) {
+        self.with(|c| c.fatal(FileLine::new(file, line), msg));
+    }
+    /// `vl_stop(file, line, hier)`.
+    pub fn stop(&self, file: &str, line: i32) {
+        self.with(|c| c.stop(FileLine::new(file, line)));
+    }
+    /// `vl_finish(file, line, hier)`: what `$finish` does (sets `gotFinish`).
+    pub fn finish(&self, file: &str, line: i32) {
+        self.with(|c| c.finish(FileLine::new(file, line)));
+    }
+    /// `VL_PRINTF`: text through the context's output, in order with `$display`.
+    pub fn print(&self, text: &str) {
+        self.with(|c| c.print(text.as_bytes()));
+    }
     /// `traceEverOn(flag)`.
     pub fn trace_ever_on(&self, on: bool) {
         self.0.borrow_mut().trace_ever_on = on;
@@ -441,5 +519,111 @@ pub trait PortAccess {
     /// Set a one-bit port.
     fn set_bool(&mut self, name: &str, v: bool) {
         self.set_u64(name, v as u64);
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Tracing from a Rust main
+// ---------------------------------------------------------------------------------------
+
+/// A waveform file attached to one model: `VerilatedVcdC` / `VerilatedFstC` / `VerilatedSaifC`
+/// as a testbench uses them.
+///
+/// ```ignore
+/// ctx.trace_ever_on(true);                       // before the model is created
+/// let mut top = Vtop::new(&ctx);
+/// let mut tfp = TraceFile::vcd(&mut top, "wave.vcd", 99)?;   // topp->trace(tfp, 99); tfp->open()
+/// loop { top.eval(); tfp.dump(&mut top, ctx.time()); }       // tfp->dump(time)
+/// tfp.close()?;                                              // tfp->close()
+/// ```
+///
+/// Departure: `dump` takes the model (the C++ `VerilatedVcdC` keeps pointers into it from
+/// `trace()`), and `trace` is not callable on a model twice with the same file.
+pub struct TraceFile<B: Backend> {
+    tracer: Tracer<B>,
+}
+
+impl<B: Backend> TraceFile<B> {
+    /// Declare `top`'s signals to a tracer on `backend` and start the file (`topp->trace(tfp,
+    /// levels); tfp->open()`). The time unit and resolution come from the model's context.
+    pub fn attach<M: VerilatedModel>(top: &mut M, backend: B, levels: u32) -> Self {
+        let ctx = top.context().clone();
+        let mut tracer = Tracer::new(backend);
+        tracer.set_time_unit(&ctx.timeunit_string());
+        tracer.set_time_resolution(&ctx.timeprecision_string());
+        tracer.open();
+        top.trace(&mut tracer, levels);
+        Self { tracer }
+    }
+
+    /// `tfp->dump(time)`: write the model's changed signals at `time`.
+    pub fn dump<M: VerilatedModel>(&mut self, top: &mut M, time: u64) {
+        self.tracer.set_time(time);
+        top.trace_dump(&mut self.tracer);
+    }
+
+    /// `tfp->flush()`.
+    pub fn flush(&mut self) {
+        self.tracer.flush();
+    }
+
+    /// `tfp->close()`; reports the first I/O error of the file.
+    pub fn close(mut self) -> std::io::Result<()> {
+        self.tracer.close()
+    }
+
+    /// The tracer, for `dumpvars` and the other controls.
+    pub fn tracer(&mut self) -> &mut Tracer<B> {
+        &mut self.tracer
+    }
+}
+
+type FileOut = std::io::BufWriter<std::fs::File>;
+
+impl TraceFile<carcilator_trace::vcd::VcdWriter<FileOut>> {
+    /// A VCD file at `path` (`VerilatedVcdC`).
+    pub fn vcd<M: VerilatedModel>(
+        top: &mut M,
+        path: impl AsRef<std::path::Path>,
+        levels: u32,
+    ) -> std::io::Result<Self> {
+        let f = std::io::BufWriter::new(std::fs::File::create(path)?);
+        Ok(Self::attach(
+            top,
+            carcilator_trace::vcd::VcdWriter::new(f),
+            levels,
+        ))
+    }
+}
+
+impl TraceFile<carcilator_trace::fst::FstWriter<std::fs::File>> {
+    /// An FST file at `path` (`VerilatedFstC`).
+    pub fn fst<M: VerilatedModel>(
+        top: &mut M,
+        path: impl AsRef<std::path::Path>,
+        levels: u32,
+    ) -> std::io::Result<Self> {
+        let f = std::fs::File::create(path)?;
+        Ok(Self::attach(
+            top,
+            carcilator_trace::fst::FstWriter::new(f),
+            levels,
+        ))
+    }
+}
+
+impl TraceFile<carcilator_trace::saif::SaifWriter<FileOut>> {
+    /// A SAIF file at `path` (`VerilatedSaifC`).
+    pub fn saif<M: VerilatedModel>(
+        top: &mut M,
+        path: impl AsRef<std::path::Path>,
+        levels: u32,
+    ) -> std::io::Result<Self> {
+        let f = std::io::BufWriter::new(std::fs::File::create(path)?);
+        Ok(Self::attach(
+            top,
+            carcilator_trace::saif::SaifWriter::new(f),
+            levels,
+        ))
     }
 }

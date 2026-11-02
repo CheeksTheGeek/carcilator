@@ -67,6 +67,19 @@ pub fn assert_mask(types: u32, directives: u32) -> u32 {
 }
 
 impl AssertState {
+    /// `VerilatedContext::assertOn(flag)` (`verilated.cpp:3200`): every type and directive on
+    /// or off; ignored once the controls are locked.
+    pub fn set_all(&mut self, flag: bool) {
+        if !self.locked {
+            self.on = if flag { ALL } else { 0 };
+        }
+    }
+
+    /// `VerilatedContext::assertOn()`: any type or directive is on.
+    pub fn any_on(&self) -> bool {
+        self.on != 0
+    }
+
     /// `+verilator+noassert`: everything off, set directly so a lock does not stop it.
     pub fn no_assert(&mut self) {
         self.on = 0;

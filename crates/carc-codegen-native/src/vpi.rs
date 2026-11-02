@@ -292,7 +292,8 @@ fn table_code(d: &Design, main_rs: &str, top_scope: &str) -> String {
                 let key = format!("{i}");
                 let _ = write!(
                     fns,
-                    "unsafe fn vpi_get{key}(w: *const (), _e: usize) -> BitVec {{ let w = unsafe {{ &*(w as *const World) }}; {get} }}\nunsafe fn vpi_put{key}(w: *mut (), k: *mut (), _e: usize, v: &BitVec) {{ let w = unsafe {{ &mut *(w as *mut World) }}; let k = unsafe {{ &mut *(k as *mut Kernel<World>) }}; let l = v.val_plane(); let x = (l.first().copied().unwrap_or(0) as u128) | ((l.get(1).copied().unwrap_or(0) as u128) << 64); {from} k.dirty_in({i}); }}\n"
+                    "unsafe fn vpi_get{key}(w: *const (), _e: usize) -> BitVec {{ let w = unsafe {{ &*(w as *const World) }}; {get} }}\nunsafe fn vpi_put{key}(w: *mut (), k: *mut (), _e: usize, v: &BitVec) {{ let w = unsafe {{ &mut *(w as *mut World) }}; let k = unsafe {{ &mut *(k as *mut Kernel<World>) }}; let l = v.val_plane(); let x = (l.first().copied().unwrap_or(0) as u128) | ((l.get(1).copied().unwrap_or(0) as u128) << 64); {from} k.dirty_in({i}); if k.watched({i}) {{ k.notify_u({i}, {w}, x & {mask}); }} }}\n",
+                    w = sh.width
                 );
                 let kind = match &var.kind {
                     VarKind::Port { .. } => dir,

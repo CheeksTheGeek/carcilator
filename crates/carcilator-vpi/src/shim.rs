@@ -17,9 +17,13 @@
 
 use crate::core;
 use carcilator_rt::FileLine;
+use carcilator_rt::model::TraceFile;
 use carcilator_rt::model::{ContextRef, PortAccess, VerilatedModel};
+use carcilator_trace::{fst::FstWriter, saif::SaifWriter, vcd::VcdWriter};
 use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, c_char};
+use std::fs::File;
+use std::io::BufWriter;
 
 /// What the C++ view needs of a model, object safe.
 pub trait ShimModel {
@@ -39,6 +43,22 @@ pub trait ShimModel {
     fn port_set(&mut self, name: &str, v: &[u64]) -> bool;
     /// The model's context.
     fn ctx(&self) -> ContextRef;
+    /// `trace(tfp, levels); tfp->open(path)`: [`TraceFile`] of the format `kind` (0 VCD, 1 FST,
+    /// 2 SAIF).
+    fn trace_open(&mut self, kind: i32, path: &str, levels: u32) -> std::io::Result<Sess>;
+    /// `tfp->dump(time)`.
+    fn trace_dump(&mut self, s: &mut Sess, time: u64);
+}
+
+/// An open waveform (`VerilatedVcdC`, `VerilatedFstC`, `VerilatedSaifC`): the Rust API's
+/// [`TraceFile`] per file format.
+pub enum Sess {
+    /// `.vcd`.
+    Vcd(Box<TraceFile<VcdWriter<BufWriter<File>>>>),
+    /// `.fst`.
+    Fst(Box<TraceFile<FstWriter<File>>>),
+    /// `.saif`.
+    Saif(Box<TraceFile<SaifWriter<BufWriter<File>>>>),
 }
 
 impl<M: VerilatedModel + PortAccess> ShimModel for M {
@@ -76,12 +96,58 @@ impl<M: VerilatedModel + PortAccess> ShimModel for M {
     fn ctx(&self) -> ContextRef {
         VerilatedModel::context(self).clone()
     }
+    fn trace_open(&mut self, kind: i32, path: &str, levels: u32) -> std::io::Result<Sess> {
+        Ok(match kind {
+            1 => Sess::Fst(Box::new(TraceFile::fst(self, path, levels)?)),
+            2 => Sess::Saif(Box::new(TraceFile::saif(self, path, levels)?)),
+            _ => Sess::Vcd(Box::new(TraceFile::vcd(self, path, levels)?)),
+        })
+    }
+    fn trace_dump(&mut self, s: &mut Sess, time: u64) {
+        match s {
+            Sess::Vcd(t) => t.dump(self, time),
+            Sess::Fst(t) => t.dump(self, time),
+            Sess::Saif(t) => t.dump(self, time),
+        }
+    }
 }
 
 thread_local! {
     static MODEL: Cell<Option<*mut (dyn ShimModel + 'static)>> = const { Cell::new(None) };
     static CTX: RefCell<Option<ContextRef>> = const { RefCell::new(None) };
-    static EVAL_NEEDED: Cell<bool> = const { Cell::new(false) };
+    /// The C++ model object's `push` / `pull` (its port members <-> the Rust model).
+    static SYNC: Cell<(Option<extern "C" fn()>, Option<extern "C" fn()>)> = const { Cell::new((None, None)) };
+}
+
+/// The C++ model registers how to move its port members to and from the Rust model.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_register_sync(
+    push: Option<extern "C" fn()>,
+    pull: Option<extern "C" fn()>,
+) {
+    SYNC.with(|s| s.set((push, pull)));
+}
+
+/// Hand the C++ view's changed inputs to the model (before it is evaluated or inspected).
+pub fn sync_push() {
+    if let Some(f) = SYNC.with(Cell::get).0 {
+        f();
+    }
+}
+
+/// Read the model's ports back into the C++ view (after it ran).
+pub fn sync_pull() {
+    if let Some(f) = SYNC.with(Cell::get).1 {
+        f();
+    }
+}
+
+/// Run `f` between a push and a pull.
+fn synced<R>(f: impl FnOnce() -> R) -> R {
+    sync_push();
+    let r = f();
+    sync_pull();
+    r
 }
 
 type CxxMain = unsafe extern "C" fn(i32, *const *const c_char) -> i32;
@@ -133,28 +199,30 @@ fn name_of(p: *const c_char) -> String {
 /// `Vtop::eval_step`.
 #[unsafe(no_mangle)]
 pub extern "C" fn carc_shim_eval_step() {
-    model(|m| m.eval_step());
+    synced(|| model(|m| m.eval_step()));
 }
 
 /// `Vtop::eval_end_step`.
 #[unsafe(no_mangle)]
 pub extern "C" fn carc_shim_eval_end_step() {
-    model(|m| m.eval_end_step());
+    synced(|| model(|m| m.eval_end_step()));
 }
 
 /// `Vtop::eval`.
 #[unsafe(no_mangle)]
 pub extern "C" fn carc_shim_eval() {
-    model(|m| {
-        m.eval_step();
-        m.eval_end_step();
+    synced(|| {
+        model(|m| {
+            m.eval_step();
+            m.eval_end_step();
+        })
     });
 }
 
 /// `Vtop::final`.
 #[unsafe(no_mangle)]
 pub extern "C" fn carc_shim_final() {
-    model(|m| m.final_());
+    synced(|| model(|m| m.final_()));
 }
 
 /// `Vtop::eventsPending`.
@@ -265,18 +333,319 @@ pub extern "C" fn carc_shim_stop(file: *const c_char, line: i32) {
     core::with_ctx(|c| c.stop(FileLine::new(&f, line)));
 }
 
+/// `Verilated::commandArgs(argc, argv)` / `VerilatedContext::commandArgs`: the generated
+/// testbench has already loaded the process arguments, so the first call only registers them
+/// when nothing did.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_command_args(argc: i32, argv: *const *const c_char) {
+    let Some(c) = ctx_ref() else { return };
+    if c.with(|c| c.args_loaded()) {
+        return;
+    }
+    let args: Vec<String> = (1..argc.max(0) as usize)
+        // SAFETY: `argv` holds `argc` NUL-terminated strings (the C++ `main`'s own).
+        .map(|i| name_of(unsafe { *argv.add(i) }))
+        .collect();
+    c.command_args(&args);
+}
+
+/// `VerilatedContext::threads()`.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_threads() -> u32 {
+    ctx_ref().map_or(1, |c| c.threads())
+}
+
+/// `VerilatedContext::threads(n)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_set_threads(n: u32) {
+    if let Some(c) = ctx_ref() {
+        c.set_threads(n);
+    }
+}
+
+/// `VerilatedContext::fatalOnError(flag)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_set_fatal_on_error(f: i32) {
+    if let Some(c) = ctx_ref() {
+        c.set_fatal_on_error(f != 0);
+    }
+}
+
+/// `VerilatedContext::errorCount()`.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_error_count() -> i32 {
+    ctx_ref().map_or(0, |c| c.with(|c| c.error_count))
+}
+
+/// `VerilatedContext::errorCount(n)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_set_error_count(n: i32) {
+    if let Some(c) = ctx_ref() {
+        c.with(|c| c.error_count = n);
+    }
+}
+
+/// `VerilatedContext::errorLimit(n)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_set_error_limit(n: i32) {
+    if let Some(c) = ctx_ref() {
+        c.set_error_limit(n);
+    }
+}
+
+/// `VerilatedContext::randReset(n)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_set_rand_reset(n: i32) {
+    if let Some(c) = ctx_ref() {
+        c.set_rand_reset(n);
+    }
+}
+
+/// `VerilatedContext::randSeed(n)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_set_rand_seed(n: i32) {
+    if let Some(c) = ctx_ref() {
+        c.set_rand_seed(n);
+    }
+}
+
+/// `VerilatedContext::randSeed()`.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_rand_seed() -> i32 {
+    ctx_ref().map_or(0, |c| c.rand_seed())
+}
+
+/// `VerilatedContext::traceEverOn(flag)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_trace_ever_on(f: i32) {
+    if let Some(c) = ctx_ref() {
+        c.trace_ever_on(f != 0);
+    }
+}
+
+/// `VerilatedCov::write(path)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_cov_write(path: *const c_char) {
+    let p = (!path.is_null()).then(|| name_of(path));
+    if let Some(c) = ctx_ref() {
+        c.with(|c| c.write_coverage_to(p.as_deref()));
+    }
+}
+
+fn leak_cstr(s: &str) -> *const c_char {
+    thread_local! {
+        static KEEP: RefCell<Vec<std::ffi::CString>> = const { RefCell::new(Vec::new()) };
+    }
+    let c = std::ffi::CString::new(s).unwrap_or_default();
+    let p = c.as_ptr();
+    KEEP.with(|k| k.borrow_mut().push(c));
+    p
+}
+
+/// `VerilatedContext::timeunitString()`.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_timeunit_string() -> *const c_char {
+    leak_cstr(&ctx_ref().map_or_else(String::new, |c| c.timeunit_string()))
+}
+
+/// `VerilatedContext::timeprecisionString()`.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_timeprecision_string() -> *const c_char {
+    leak_cstr(&ctx_ref().map_or_else(String::new, |c| c.timeprecision_string()))
+}
+
+/// `Verilated::commandArgsPlusMatch(prefix)`: the first `+arg` starting with `prefix` copied to
+/// `out` (NUL-terminated); returns whether there was one.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_plus_match(prefix: *const c_char, out: *mut c_char, cap: usize) -> i32 {
+    let p = name_of(prefix);
+    let Some(m) = ctx_ref().map(|c| c.with(|c| c.arg_plus_match(&p))) else {
+        return 0;
+    };
+    if m.is_empty() || cap == 0 {
+        return 0;
+    }
+    let b = m.as_bytes();
+    let n = b.len().min(cap - 1);
+    // SAFETY: the caller passes room for `cap` bytes.
+    unsafe {
+        std::ptr::copy_nonoverlapping(b.as_ptr(), out.cast::<u8>(), n);
+        *out.add(n) = 0;
+    }
+    1
+}
+
+// ----- tracing (VerilatedVcdC / VerilatedFstC) -----
+
+/// One `VerilatedVcdC`-style object of the C++ test: its format, the model it was attached to
+/// with `trace(tfp, levels)` and, after `open`, the tracer.
+#[allow(dead_code)]
+struct TraceObj {
+    kind: i32,
+    levels: Option<u32>,
+    unit: Option<String>,
+    res: Option<String>,
+    sess: Option<Sess>,
+}
+
+thread_local! {
+    static TRACES: RefCell<Vec<TraceObj>> = const { RefCell::new(Vec::new()) };
+}
+
+/// `new VerilatedVcdC` (`kind` 0), `VerilatedFstC` (1), `VerilatedSaifC` (2); returns its id.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_trace_new(kind: i32) -> i32 {
+    TRACES.with(|t| {
+        let mut t = t.borrow_mut();
+        t.push(TraceObj {
+            kind,
+            levels: None,
+            unit: None,
+            res: None,
+            sess: None,
+        });
+        t.len() as i32 - 1
+    })
+}
+
+/// `model->trace(tfp, levels)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_trace_attach(id: i32, levels: i32) {
+    TRACES.with(|t| {
+        if let Some(o) = t.borrow_mut().get_mut(id as usize) {
+            o.levels = Some(levels.max(0) as u32);
+        }
+    });
+}
+
+/// `tfp->set_time_unit(str)` / `set_time_resolution(str)` (`which` 0 / 1).
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_trace_time_str(id: i32, which: i32, s: *const c_char) {
+    let v = name_of(s);
+    TRACES.with(|t| {
+        if let Some(o) = t.borrow_mut().get_mut(id as usize) {
+            if which == 0 {
+                o.unit = Some(v);
+            } else {
+                o.res = Some(v);
+            }
+        }
+    });
+}
+
+/// `tfp->open(path)`: create the file and declare the model's signals (`TraceFile::vcd` ...).
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_trace_open(id: i32, path: *const c_char) -> i32 {
+    let p = name_of(path);
+    let (kind, levels) = TRACES.with(|t| {
+        let t = t.borrow();
+        (t[id as usize].kind, t[id as usize].levels.unwrap_or(99))
+    });
+    match model(|m| m.trace_open(kind, &p, levels)) {
+        Some(Ok(sess)) => {
+            TRACES.with(|t| t.borrow_mut()[id as usize].sess = Some(sess));
+            1
+        }
+        Some(Err(e)) => {
+            core::fatal("verilated_vcd_c.cpp", 0, &format!("Can't write '{p}': {e}"));
+            0
+        }
+        None => 0,
+    }
+}
+
+/// `tfp->dump(time)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_trace_dump(id: i32, time: u64) {
+    sync_push();
+    let Some(mut sess) = TRACES.with(|t| t.borrow_mut()[id as usize].sess.take()) else {
+        return;
+    };
+    model(|m| m.trace_dump(&mut sess, time));
+    TRACES.with(|t| t.borrow_mut()[id as usize].sess = Some(sess));
+}
+
+/// `tfp->flush()`.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_trace_flush(id: i32) {
+    TRACES.with(|t| match t.borrow_mut()[id as usize].sess.as_mut() {
+        Some(Sess::Vcd(t)) => t.flush(),
+        Some(Sess::Fst(t)) => t.flush(),
+        Some(Sess::Saif(t)) => t.flush(),
+        None => {}
+    });
+}
+
+/// `tfp->close()`.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_trace_close(id: i32) {
+    let Some(sess) = TRACES.with(|t| t.borrow_mut()[id as usize].sess.take()) else {
+        return;
+    };
+    let r = match sess {
+        Sess::Vcd(t) => t.close(),
+        Sess::Fst(t) => t.close(),
+        Sess::Saif(t) => t.close(),
+    };
+    if let Err(e) = r {
+        eprintln!("%Error: trace write failed: {e}");
+    }
+}
+
+/// `tfp->isOpen()`.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_trace_is_open(id: i32) -> i32 {
+    TRACES.with(|t| i32::from(t.borrow()[id as usize].sess.is_some()))
+}
+
+// ----- public variables (`rootp->t__DOT__x`) -----
+
+/// Read public variable `name` (dotted full name, `top.t.sub.x`) into `out[0..n]` (limbs);
+/// returns its limb count (0: no such variable). The VPI core does the read
+/// ([`core::read_bits`]).
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_var_get(name: *const c_char, out: *mut u64, n: usize) -> usize {
+    let Some(core::Found::Var(vh)) = core::lookup(&name_of(name), core::Within::Root) else {
+        return 0;
+    };
+    let Some(bv) = core::read_bits(&vh) else {
+        return 0;
+    };
+    let v = bv.val_plane();
+    for k in 0..n {
+        // SAFETY: the caller passes room for `n` limbs.
+        unsafe { *out.add(k) = v.get(k).copied().unwrap_or(0) };
+    }
+    v.len()
+}
+
+/// Write public variable `name` from `v[0..n]`; false if there is no such variable. The VPI
+/// core does the write and wakes the kernel ([`core::write_bits`]).
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_var_set(name: *const c_char, v: *const u64, n: usize) -> i32 {
+    use carcilator_rt::native::bitvec::BitVec;
+    let Some(core::Found::Var(vh)) = core::lookup(&name_of(name), core::Within::Root) else {
+        return 0;
+    };
+    // SAFETY: the caller passes `n` readable limbs.
+    let s = unsafe { std::slice::from_raw_parts(v, n) };
+    let unk = vec![0u64; s.len()];
+    let bv = BitVec::from_planes(s.len() as u32 * 64, s, &unk);
+    i32::from(core::write_bits(&vh, &bv))
+}
+
 // ----- VerilatedVpi -----
 
 /// `VerilatedVpi::callCbs(reason)`.
 #[unsafe(no_mangle)]
 pub extern "C" fn carc_shim_vpi_call_cbs(reason: u32) -> i32 {
-    i32::from(core::call_cbs(reason as i32))
+    synced(|| i32::from(core::call_cbs(reason as i32)))
 }
 
 /// `VerilatedVpi::callValueCbs()`.
 #[unsafe(no_mangle)]
 pub extern "C" fn carc_shim_vpi_call_value_cbs() -> i32 {
-    i32::from(core::call_value_cbs())
+    synced(|| i32::from(core::call_value_cbs()))
 }
 
 /// `VerilatedVpi::cbNextDeadline()`.
@@ -288,7 +657,7 @@ pub extern "C" fn carc_shim_vpi_cb_next_deadline() -> u64 {
 /// `VerilatedVpi::callTimedCbs()`.
 #[unsafe(no_mangle)]
 pub extern "C" fn carc_shim_vpi_call_timed_cbs() {
-    core::call_timed_cbs();
+    synced(core::call_timed_cbs);
 }
 
 /// `VerilatedVpi::hasCbs(reason)`.
@@ -300,29 +669,55 @@ pub extern "C" fn carc_shim_vpi_has_cbs(reason: u32) -> i32 {
 /// `VerilatedVpi::doInertialPuts()`.
 #[unsafe(no_mangle)]
 pub extern "C" fn carc_shim_vpi_do_inertial_puts() {
-    crate::api::do_inertial_puts();
+    synced(crate::api::do_inertial_puts);
 }
 
 /// `VerilatedVpi::evalNeeded()`.
 #[unsafe(no_mangle)]
 pub extern "C" fn carc_shim_vpi_eval_needed() -> i32 {
-    i32::from(EVAL_NEEDED.with(Cell::get))
+    i32::from(crate::value::eval_needed())
 }
 
 /// `VerilatedVpi::clearEvalNeeded()`.
 #[unsafe(no_mangle)]
 pub extern "C" fn carc_shim_vpi_clear_eval_needed() {
-    EVAL_NEEDED.with(|c| c.set(false));
+    crate::value::clear_eval_needed();
 }
 
 /// A `vpi_put_value` changed the model: it needs an `eval` (`VerilatedVpiImp::evalNeeded`).
 pub fn set_eval_needed() {
-    EVAL_NEEDED.with(|c| c.set(true));
+    crate::value::set_eval_needed();
 }
 
 /// Addresses to keep the exported shim functions linked.
 pub fn anchors() -> Vec<usize> {
     vec![
+        carc_shim_register_sync as *const () as usize,
+        carc_shim_var_get as *const () as usize,
+        carc_shim_var_set as *const () as usize,
+        carc_shim_trace_new as *const () as usize,
+        carc_shim_trace_attach as *const () as usize,
+        carc_shim_trace_time_str as *const () as usize,
+        carc_shim_trace_open as *const () as usize,
+        carc_shim_trace_dump as *const () as usize,
+        carc_shim_trace_flush as *const () as usize,
+        carc_shim_trace_close as *const () as usize,
+        carc_shim_trace_is_open as *const () as usize,
+        carc_shim_command_args as *const () as usize,
+        carc_shim_threads as *const () as usize,
+        carc_shim_set_threads as *const () as usize,
+        carc_shim_set_fatal_on_error as *const () as usize,
+        carc_shim_error_count as *const () as usize,
+        carc_shim_set_error_count as *const () as usize,
+        carc_shim_set_error_limit as *const () as usize,
+        carc_shim_set_rand_reset as *const () as usize,
+        carc_shim_set_rand_seed as *const () as usize,
+        carc_shim_rand_seed as *const () as usize,
+        carc_shim_trace_ever_on as *const () as usize,
+        carc_shim_cov_write as *const () as usize,
+        carc_shim_timeunit_string as *const () as usize,
+        carc_shim_timeprecision_string as *const () as usize,
+        carc_shim_plus_match as *const () as usize,
         carc_shim_eval_step as *const () as usize,
         carc_shim_eval_end_step as *const () as usize,
         carc_shim_eval as *const () as usize,

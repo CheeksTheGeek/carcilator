@@ -4,6 +4,7 @@
 #define CARCILATOR_VERILATED_H
 #include "svdpi.h"
 
+#include <sys/stat.h>
 #include <algorithm>
 #include <cstdarg>
 #include <cstdint>
@@ -13,9 +14,15 @@
 #include <iostream>
 #include <memory>
 #include <string>
+#include <vector>
+#include <cstddef>
+#include <cstdint>
 
 using namespace std::literals;
 
+#ifndef VERILATOR_VERSION_INTEGER
+#define VERILATOR_VERSION_INTEGER 5053000
+#endif
 #ifndef VL_STRINGIFY
 #define VL_STRINGIFY(x) VL_STRINGIFY2(x)
 #define VL_STRINGIFY2(x) #x
@@ -52,6 +59,24 @@ int carc_shim_timeprecision(void);
 void carc_shim_fatal(const char* file, int line, const char* msg);
 void carc_shim_stop(const char* file, int line);
 int carc_vpi_print(const char* text);
+size_t carc_shim_var_get(const char* name, uint64_t* out, size_t n);
+int carc_shim_var_set(const char* name, const uint64_t* v, size_t n);
+void carc_shim_register_sync(void (*push)(void), void (*pull)(void));
+void carc_shim_command_args(int argc, const char* const* argv);
+unsigned carc_shim_threads(void);
+void carc_shim_set_threads(unsigned n);
+void carc_shim_set_fatal_on_error(int f);
+int carc_shim_error_count(void);
+void carc_shim_set_error_count(int n);
+void carc_shim_set_error_limit(int n);
+void carc_shim_set_rand_reset(int n);
+void carc_shim_set_rand_seed(int n);
+int carc_shim_rand_seed(void);
+void carc_shim_trace_ever_on(int f);
+void carc_shim_cov_write(const char* path);
+const char* carc_shim_timeunit_string(void);
+const char* carc_shim_timeprecision_string(void);
+int carc_shim_plus_match(const char* prefix, char* out, size_t cap);
 }
 
 inline int carc_vprintf(const char* fmt, va_list ap) {
@@ -90,26 +115,135 @@ inline void vl_finish(const char* filename, int linenum, const char* hier) {
     carc_shim_set_got_finish(1);
 }
 
+typedef uint8_t CData;
+typedef uint16_t SData;
+typedef uint32_t IData;
+typedef uint64_t QData;
+typedef uint32_t EData;
+typedef uint32_t WData;
+typedef uint8_t vluint8_t;
+typedef uint16_t vluint16_t;
+typedef uint32_t vluint32_t;
+typedef uint64_t vluint64_t;
+typedef int8_t vlsint8_t;
+typedef int16_t vlsint16_t;
+typedef int32_t vlsint32_t;
+typedef int64_t vlsint64_t;
+
+#define VL_IN8(n, l, h) CData n
+#define VL_IN16(n, l, h) SData n
+#define VL_IN(n, l, h) IData n
+#define VL_IN64(n, l, h) QData n
+#define VL_OUT8(n, l, h) CData n
+#define VL_OUT16(n, l, h) SData n
+#define VL_OUT(n, l, h) IData n
+#define VL_OUT64(n, l, h) QData n
+
+// A wide value, the way Verilator lays it out: 32-bit words, least significant first.
+template <std::size_t N> struct VlWide {
+    uint32_t m_storage[N];
+    VlWide() { std::memset(m_storage, 0, sizeof(m_storage)); }
+    uint32_t& at(std::size_t i) { return m_storage[i]; }
+    const uint32_t& at(std::size_t i) const { return m_storage[i]; }
+    uint32_t& operator[](std::size_t i) { return m_storage[i]; }
+    const uint32_t& operator[](std::size_t i) const { return m_storage[i]; }
+    uint32_t* data() { return m_storage; }
+    const uint32_t* data() const { return m_storage; }
+    static constexpr std::size_t size() { return N; }
+};
+
+class VerilatedContext;
+class VerilatedCov;
+
 struct Verilated {
     static void scopesDump();
     static void internalsDump();
     static void fatalOnVpiError(bool flag) { carc_shim_fatal_on_vpi_error(flag); }
-    static void commandArgs(int, const char* const*) {}
-    static void commandArgs(int, char**) {}
+    static void debug(int) {}
+    static int debug() { return 0; }
+    static void mkdir(const char* dirname);
+    static void randReset(int val) { carc_shim_set_rand_reset(val); }
+    static void randSeed(int val) { carc_shim_set_rand_seed(val); }
+    static void calcUnusedSigs(bool) {}
+    static void traceEverOn(bool flag) { carc_shim_trace_ever_on(flag); }
+    static void commandArgs(int argc, const char* const* argv) {
+        carc_shim_command_args(argc, argv);
+    }
+    static void commandArgs(int argc, char** argv) {
+        carc_shim_command_args(argc, argv);
+    }
+    static const char* commandArgsPlusMatch(const char* prefixp) {
+        static char buf[512];
+        return carc_shim_plus_match(prefixp, buf, sizeof(buf)) ? buf : "";
+    }
+    static bool gotFinish() { return carc_shim_got_finish() != 0; }
+    static void gotFinish(bool flag) { carc_shim_set_got_finish(flag); }
+    static bool gotError() { return carc_shim_got_error() != 0; }
+    static void fatalOnError(bool flag) { carc_shim_set_fatal_on_error(flag); }
+    static void errorLimit(int val) { carc_shim_set_error_limit(val); }
+    static int errorCount() { return carc_shim_error_count(); }
+    static void errorCountInc() { carc_shim_set_error_count(carc_shim_error_count() + 1); }
+    static void quiet(bool) {}
+    static void flushCall() { fflush(stdout); }
+    static void runFlushCallbacks() { fflush(stdout); }
+    static void runExitCallbacks() {}
+    static void endOfEval(void*) {}
+    static void endOfThreadMTask(void*) {}
+    static int mtaskId() { return 0; }
+    static const char* productName() { return "Verilator"; }
+    static const char* productVersion() { return "5.053 devel"; }
+    static VerilatedContext* threadContextp();
+    static void threadContextp(VerilatedContext* contextp);
+    static VerilatedContext* defaultContextp();
+    static uint64_t time() { return carc_shim_time(); }
+    static int timeunit() { return carc_shim_timeunit(); }
+    static int timeprecision() { return carc_shim_timeprecision(); }
 };
+
+// `VerilatedCov`: the coverage database is the Rust context's.
+class VerilatedCov {
+public:
+    void write(const char* filenamep = "coverage.dat") { carc_shim_cov_write(filenamep); }
+    void write(const std::string& filename) { carc_shim_cov_write(filename.c_str()); }
+    void forcePerInstance(bool) {}
+    void zero() {}
+    void clear() {}
+    void clearNonMatch(const char*) {}
+    static const char* defaultFilename() { return "coverage.dat"; }
+};
+typedef VerilatedCov VerilatedCovContext;
 
 class VerilatedContext {
 public:
     VerilatedContext() {}
     ~VerilatedContext() {}
-    void commandArgs(int, const char**) {}
-    void commandArgs(int, char**) {}
+    void commandArgs(int argc, const char** argv) { carc_shim_command_args(argc, argv); }
+    void commandArgs(int argc, char** argv) { carc_shim_command_args(argc, argv); }
+    void commandArgsAdd(int argc, const char** argv) { carc_shim_command_args(argc, argv); }
+    void commandArgsAdd(int argc, char** argv) { carc_shim_command_args(argc, argv); }
+    const char* commandArgsPlusMatch(const char* prefixp) {
+        return Verilated::commandArgsPlusMatch(prefixp);
+    }
     void debug(int) {}
     int debug() const { return 0; }
     void fatalOnVpiError(bool flag) { carc_shim_fatal_on_vpi_error(flag); }
-    void traceEverOn(bool) {}
-    void randReset(int) {}
-    void randSeed(int) {}
+    void fatalOnError(bool flag) { carc_shim_set_fatal_on_error(flag); }
+    void errorLimit(int val) { carc_shim_set_error_limit(val); }
+    int errorCount() const { return carc_shim_error_count(); }
+    void errorCount(int val) { carc_shim_set_error_count(val); }
+    void errorCountInc() { carc_shim_set_error_count(carc_shim_error_count() + 1); }
+    void threads(unsigned n) { carc_shim_set_threads(n); }
+    unsigned threads() const { return carc_shim_threads(); }
+    void useNumaAssign(bool) {}
+    bool useNumaAssign() const { return false; }
+    void quiet(bool) {}
+    void calcUnusedSigs(bool) {}
+    void assertOn(bool) {}
+    bool assertOn() const { return true; }
+    void traceEverOn(bool flag) { carc_shim_trace_ever_on(flag); }
+    void randReset(int val) { carc_shim_set_rand_reset(val); }
+    void randSeed(int val) { carc_shim_set_rand_seed(val); }
+    int randSeed() const { return carc_shim_rand_seed(); }
     void internalsDump() const { Verilated::internalsDump(); }
     void scopesDump() const { Verilated::scopesDump(); }
     uint64_t time() const { return carc_shim_time(); }
@@ -117,10 +251,25 @@ public:
     void timeInc(uint64_t add) { carc_shim_time_inc(add); }
     int timeunit() const { return carc_shim_timeunit(); }
     int timeprecision() const { return carc_shim_timeprecision(); }
+    const char* timeunitString() const { return carc_shim_timeunit_string(); }
+    const char* timeprecisionString() const { return carc_shim_timeprecision_string(); }
     bool gotFinish() const { return carc_shim_got_finish() != 0; }
     void gotFinish(bool flag) { carc_shim_set_got_finish(flag); }
     bool gotError() const { return carc_shim_got_error() != 0; }
+    VerilatedCov* coveragep() { return &m_cov; }
+    const char* productName() const { return Verilated::productName(); }
+    const char* productVersion() const { return Verilated::productVersion(); }
+private:
+    VerilatedCov m_cov;
 };
+
+inline void Verilated::mkdir(const char* dirname) { ::mkdir(dirname, 0777); }
+inline VerilatedContext* Verilated::defaultContextp() {
+    static VerilatedContext s_default;
+    return &s_default;
+}
+inline VerilatedContext* Verilated::threadContextp() { return defaultContextp(); }
+inline void Verilated::threadContextp(VerilatedContext*) {}
 
 class VerilatedModel {
 public:
@@ -130,28 +279,55 @@ public:
     virtual const char* name() const = 0;
     virtual const char* hierName() const = 0;
     virtual const char* modelName() const = 0;
+    virtual unsigned threads() const { return 1; }
 private:
     VerilatedContext* m_contextp;
 };
 
-// A port of the model: reads and writes go to the Rust model by name.
-class CarcPort {
+// The ports of a model. The C++ object keeps the values a test reads and writes in plain members
+// (as Verilator's model does); `push` hands the changed inputs to the Rust model and `pull`
+// reads every port back, around each call that can observe or change the model.
+struct CarcPortDesc {
+    const char* name;
+    void* field;
+    std::size_t bytes;
+    std::size_t limbs;
+    bool input;
+    bool var;  // a public variable (reached through the VPI table), not a top port
+};
+
+class CarcPorts {
 public:
-    explicit CarcPort(const char* name) : m_name(name) {}
-    operator uint64_t() const {
-        uint64_t v[2] = {0, 0};
-        carc_shim_port_get(m_name, v, 2);
-        return v[0];
+    void add(const char* name, void* field, std::size_t bytes, std::size_t limbs, bool input,
+             bool var = false) {
+        m_d.push_back(CarcPortDesc{name, field, bytes, limbs, input, var});
+        m_shadow.emplace_back(bytes, 0);
     }
-    CarcPort& operator=(uint64_t v) {
-        const uint64_t w[2] = {v, 0};
-        carc_shim_port_set(m_name, w, 2);
-        return *this;
+    void push() {
+        for (std::size_t i = 0; i < m_d.size(); i++) {
+            const CarcPortDesc& p = m_d[i];
+            if (!p.input) continue;
+            if (std::memcmp(p.field, m_shadow[i].data(), p.bytes) == 0) continue;
+            std::vector<uint64_t> v(p.limbs, 0);
+            std::memcpy(v.data(), p.field, p.bytes);
+            if (p.var) carc_shim_var_set(p.name, v.data(), p.limbs);
+            else carc_shim_port_set(p.name, v.data(), p.limbs);
+            std::memcpy(m_shadow[i].data(), p.field, p.bytes);
+        }
     }
-    CarcPort& operator=(const CarcPort& o) { return *this = static_cast<uint64_t>(o); }
-    CarcPort(const CarcPort&) = default;
+    void pull() {
+        for (std::size_t i = 0; i < m_d.size(); i++) {
+            const CarcPortDesc& p = m_d[i];
+            std::vector<uint64_t> v(p.limbs, 0);
+            if (p.var) carc_shim_var_get(p.name, v.data(), p.limbs);
+            else carc_shim_port_get(p.name, v.data(), p.limbs);
+            std::memcpy(p.field, v.data(), p.bytes);
+            std::memcpy(m_shadow[i].data(), p.field, p.bytes);
+        }
+    }
 private:
-    const char* m_name;
+    std::vector<CarcPortDesc> m_d;
+    std::vector<std::vector<uint8_t>> m_shadow;
 };
 
 #endif

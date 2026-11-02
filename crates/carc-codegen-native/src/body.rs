@@ -1096,6 +1096,20 @@ impl<'a, 'b> Em<'a, 'b> {
                 Some(_) => format!("k.store_fs({c}, &mut {}, lb, &{nv});\n", pr.root),
             };
         }
+        if can_part
+            && let Some((df, res, wd, four)) = &pr.net
+            && pr.elems.is_empty()
+            && pr.dsteps.is_empty()
+            && !self.cx.dirty.contains(&(c as usize))
+            && nv.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            let lbo = if pr.lsb.is_some() { "Some(lb)" } else { "None" };
+            return format!(
+                "{{ let df_ = std::ptr::addr_of_mut!(w.{df}); let b_ = std::ptr::addr_of_mut!({}); unsafe {{ k.store_net_f({c}, {}, &mut *df_, dr, {wd}, {lbo}, {nv}, {res}, &w.strn, &mut *b_, {four}); }} }}\n",
+                pr.root,
+                pr.is_driver()
+            );
+        }
         let landed = if can_part {
             let held = self.store_core_in(pr, nv, CoreMode::Held);
             format!(

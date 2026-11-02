@@ -647,6 +647,47 @@ impl<W> Kernel<W> {
         }
     }
 
+    /// [`Kernel::store_f`] for a net: a driver's store keeps its per-driver value and re-resolves the
+    /// net (`net::drive`), a wholly forced net only keeps the driver's value (`net::drive_only`).
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    pub fn store_net_f(
+        &mut self,
+        cell: u32,
+        is_driver: bool,
+        drivers: &mut Vec<(usize, BitVec)>,
+        dr: usize,
+        width: u32,
+        lb: Option<i64>,
+        nv: BitVec,
+        res: u8,
+        strengths: &super::net::Strengths,
+        base: &mut BitVec,
+        four_state: bool,
+    ) {
+        if self.force_whole(cell) {
+            if is_driver {
+                super::net::drive_only(drivers, dr, width, lb, &nv);
+            }
+            return;
+        }
+        let held = self.force_part(cell).map(|m| (base.clone(), m));
+        if is_driver {
+            super::net::drive(drivers, dr, width, lb, &nv, res, strengths, base, four_state);
+        } else {
+            match lb {
+                Some(l) => base.set_slice(l, &nv),
+                None => *base = nv,
+            }
+        }
+        if let Some((h, m)) = &held {
+            *base = base.merge_masked(h, m);
+        }
+        if self.watched(cell) {
+            self.notify(cell, base);
+        }
+    }
+
     /// [`Kernel::store_f`] for a bit select: `nv` lands at bit `lb` of `slot`.
     #[inline]
     pub fn store_fs(&mut self, cell: u32, slot: &mut BitVec, lb: i64, nv: &BitVec) {

@@ -419,18 +419,36 @@ pub fn wrapper_sv(lib: &str, module: &str, ports: &[LibPort]) -> String {
     s
 }
 
+/// The Rust parameter name of port `p` in the C ABI functions: a port may be named like a Rust
+/// keyword (`in`), so every parameter is `p_<name>` with non-identifier characters replaced.
+fn pname(p: &LibPort) -> String {
+    let clean: String = p
+        .name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    format!("p_{clean}")
+}
+
 /// Rust parameter of the C ABI function for port `p`.
 fn c_param(p: &LibPort, out: bool) -> String {
+    let n = pname(p);
     if p.width == 1 {
         if out {
-            format!("{}: *mut u8", p.name)
+            format!("{n}: *mut u8")
         } else {
-            format!("{}: u8", p.name)
+            format!("{n}: u8")
         }
     } else if out {
-        format!("{}: *mut SvLogicVecVal", p.name)
+        format!("{n}: *mut SvLogicVecVal")
     } else {
-        format!("{}: *const SvLogicVecVal", p.name)
+        format!("{n}: *const SvLogicVecVal")
     }
 }
 
@@ -585,7 +603,7 @@ mod carc_lib {
     }
     s.push_str(") {\n        let _ = vhandle;\n");
     for p in &data_in {
-        let _ = writeln!(s, "        let _ = {};", p.name);
+        let _ = writeln!(s, "        let _ = {};", pname(p));
     }
     s.push_str("    }\n\n");
     let _ = write!(
@@ -596,29 +614,31 @@ mod carc_lib {
 }
 
 fn set_in_text(p: &LibPort) -> String {
+    let n = pname(p);
     if p.width == 1 {
         format!(
-            "        {{\n            let v = SvLogicVecVal {{ aval: u32::from({0} & 1), bval: u32::from({0} >> 1 & 1) }};\n            set_in(&mut c.model, {0:?}, 1, &v);\n        }}\n",
+            "        {{\n            let v = SvLogicVecVal {{ aval: u32::from({n} & 1), bval: u32::from({n} >> 1 & 1) }};\n            set_in(&mut c.model, {:?}, 1, &v);\n        }}\n",
             p.name
         )
     } else {
         format!(
-            "        set_in(&mut c.model, {:?}, {}, {});\n",
-            p.name, p.width, p.name
+            "        set_in(&mut c.model, {:?}, {}, {n});\n",
+            p.name, p.width
         )
     }
 }
 
 fn get_out_text(p: &LibPort) -> String {
+    let n = pname(p);
     if p.width == 1 {
         format!(
-            "        {{\n            let mut v = SvLogicVecVal::default();\n            get_out(&c.model, {0:?}, 1, &mut v);\n            unsafe {{ *{0} = (v.aval & 1) as u8 }};\n        }}\n",
+            "        {{\n            let mut v = SvLogicVecVal::default();\n            get_out(&c.model, {:?}, 1, &mut v);\n            unsafe {{ *{n} = (v.aval & 1) as u8 }};\n        }}\n",
             p.name
         )
     } else {
         format!(
-            "        get_out(&c.model, {:?}, {}, {});\n",
-            p.name, p.width, p.name
+            "        get_out(&c.model, {:?}, {}, {n});\n",
+            p.name, p.width
         )
     }
 }
@@ -928,6 +948,16 @@ mod tests {
         let sv = wrapper_sv("c", "c", &ports);
         assert!(!sv.contains("seq_update"), "{sv}");
         assert!(sv.contains("y = y_combo__V;"), "{sv}");
+    }
+
+    #[test]
+    fn keyword_port_names_get_safe_rust_parameters() {
+        let ports = [p("in", true, 8, false), p("out", false, 8, false)];
+        let t = rust_tail("k", "Vk", &ports);
+        assert!(t.contains("p_in: *const SvLogicVecVal"), "{t}");
+        assert!(!t.contains(" in: "), "{t}");
+        // The model is still addressed by the port's own name.
+        assert!(t.contains("set_in(&mut c.model, \"in\", 8, p_in);"), "{t}");
     }
 
     #[test]

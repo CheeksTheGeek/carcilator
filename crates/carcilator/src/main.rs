@@ -58,6 +58,11 @@ fn main() {
         print!("{text}");
         return;
     }
+    // `--generate-key`: print a fresh `--protect-key` and stop (`V3Options.cpp:1593`).
+    if opts.flag("generate-key") {
+        println!("{}", carcilator::rust_run::default_protect_key());
+        return;
+    }
 
     // Verilator creates the output directory while parsing options.
     let mdir = std::path::PathBuf::from(&opts.mdir);

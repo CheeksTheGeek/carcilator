@@ -475,7 +475,7 @@ fn port_testbench(opts: &Options, stem: &str, prefix: &str) -> String {
 
 /// The default `--protect-key` (`V3Options::protectKeyDefaulted`): `VL-KEY-` and the base64 of
 /// the SHA-512 of 64 random bytes, drawn once per run.
-fn default_protect_key() -> String {
+pub fn default_protect_key() -> String {
     use sha2::{Digest, Sha512};
     let mut seed = [0u8; 64];
     getrandom::fill(&mut seed).expect("random bytes for --protect-key");

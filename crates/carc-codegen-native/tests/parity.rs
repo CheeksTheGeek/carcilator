@@ -726,3 +726,115 @@ endmodule
     );
     assert!(out.starts_with("1 1\n1 1 1\n"), "{out}");
 }
+
+/// A variable of struct type connected to `inout` ports aliases the child's port (slang calls it
+/// an error and hands back an `Invalid` wrapper; Verilator accepts it), and a struct with a
+/// 2-state member is a legal port type (t_tri_struct).
+#[test]
+fn struct_variable_on_inout_ports_natively() {
+    let out = same(
+        "tri_struct_inout",
+        r#"typedef struct {bit x;} u_t;
+typedef struct packed {logic [1:0] y;} p_t;
+module mh (inout u_t i, inout u_t o, inout p_t pi, inout p_t po);
+  assign o.x = i.x;
+  assign po.y = pi.y;
+endmodule
+module t;
+  u_t i, o;
+  p_t pi, po;
+  mh m (i, o, pi, po);
+  initial begin
+    i.x = 1; pi.y = 2'b10;
+    #1 $display("%b %b", o.x, po.y);
+    i.x = 0; pi.y = 2'b01;
+    #1 $display("%b %b", o.x, po.y);
+    $finish;
+  end
+endmodule
+"#,
+    );
+    assert!(out.starts_with("1 10\n0 01\n"), "{out}");
+}
+
+/// `assign W[i] = ...` drives one bit at a time: the bit driven for the previous index is
+/// released, `pullup` on a vector pulls every bit, and two strong drivers of one strength
+/// disagreeing resolve to their OR in a design with strengths (t_tri_select).
+#[test]
+fn variable_index_driver_and_vector_pullup_natively() {
+    let out = same(
+        "tri_select_dyn",
+        r#"module top (input oe1, input oe2, input [1:0] a1, input [1:0] a2,
+             output [3:0] w, output [1:0] y);
+  assign w[a1] = oe2 ? a2[0] : 1'bz;
+  assign w[a2] = oe1 ? a2[1] : 1'bz;
+  wire [1:0] pad;
+  assign pad = oe1 ? a1 : 2'bz;
+  assign pad = oe2 ? a2 : 2'bz;
+  assign y = pad;
+  pullup p (pad);
+endmodule
+module t;
+  reg oe1, oe2; reg [1:0] a1, a2;
+  wire [3:0] w; wire [1:0] y;
+  top d (oe1, oe2, a1, a2, w, y);
+  initial begin
+    oe1 = 0; oe2 = 1; a1 = 1; a2 = 0; #1 $display("%b %b", w, y);
+    a1 = 2; a2 = 3; #1 $display("%b %b", w, y);
+    oe1 = 1; a1 = 1; a2 = 2; #1 $display("%b %b", w, y);
+    $finish;
+  end
+endmodule
+"#,
+    );
+    assert!(out.starts_with("0000 00\n0100 11\n0100 11\n"), "{out}");
+}
+
+/// A constant net initialiser is in place before the variable initialisers that read the net,
+/// Z bits included (t_tri_select_eqcase).
+#[test]
+fn net_initialiser_before_variable_initialiser_natively() {
+    let out = same(
+        "tri_net_init_order",
+        r#"module t;
+  wire [3:0] a = 4'b11z1;
+  wire [3:0] k = 4'b1101;
+  logic b = 1'bz === a[1];
+  logic c = 1'bz === a[2];
+  logic d = k[0];
+  logic e = k[1];
+  initial begin
+    $display("%b%b%b%b", b, c, d, e);
+    $finish;
+  end
+endmodule
+"#,
+    );
+    assert!(out.starts_with("1010\n"), "{out}");
+}
+
+/// An `inout` port tied to a concatenation of net bits carries the child's drivers to them.
+#[test]
+fn inout_port_on_a_concatenation_natively() {
+    let out = same(
+        "tri_inout_concat",
+        r#"module a (input oe, inout [1:0] z);
+  assign z = oe ? 2'b01 : 2'bzz;
+endmodule
+module t;
+  wire [3:0] z10;
+  reg oe = 0;
+  pullup pu [3:0] (z10);
+  a u0 (.oe(oe), .z({z10[0], z10[1]}));
+  a u1 (.oe(~oe), .z({z10[2], z10[0]}));
+  initial begin
+    #1 $display("%b", z10);
+    oe = 1;
+    #1 $display("%b", z10);
+    $finish;
+  end
+endmodule
+"#,
+    );
+    assert!(out.starts_with("1011\n1110\n"), "{out}");
+}

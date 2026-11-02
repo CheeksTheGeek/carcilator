@@ -155,6 +155,43 @@ fn makes_class_object(d: &carc_ir::Design) -> bool {
         || d.classes.iter().any(|c| c.bodies.iter().any(has_new))
 }
 
+/// Mark the variables the VPI can reach `public` (`--public*`, `/*verilator public*/` comments,
+/// `.vlt` entries); `public_rd` unless a read-write option or entry names them.
+fn mark_public(
+    d: &mut carc_ir::Design,
+    spec: &[carc_front::public_spec::Entry],
+    all_public: bool,
+    all_rw: bool,
+) {
+    for def in d.defs.iter_mut() {
+        let module = def.name.as_str().to_owned();
+        for v in def.vars.iter_mut() {
+            let is_port = matches!(v.kind, carc_ir::VarKind::Port { .. });
+            let hit = |rw_only: bool| {
+                spec.iter()
+                    .any(|e| (!rw_only || !e.rd) && e.matches(&module, v.name.as_str(), is_port))
+            };
+            if all_public || hit(false) {
+                v.attrs.public = true;
+                v.attrs.public_rd = !(all_rw || hit(true));
+            }
+        }
+    }
+}
+
+/// The public-marking options of a run: `(all public, all read-write)`.
+fn public_flags(opts: &Options) -> (bool, bool) {
+    let all_public = ["public", "public-flat", "public-flat-r", "public-flat-rw"]
+        .iter()
+        .any(|f| opts.flag(f));
+    // `--public-flat-r` alone is read-only; the others (and a `public_flat_rw` pragma) allow
+    // `vpi_put_value`.
+    let all_rw = ["public", "public-flat", "public-flat-rw"]
+        .iter()
+        .any(|f| opts.flag(f));
+    (all_public, all_rw)
+}
+
 fn main_rust_inner(opts: &Options, design: &sv_lang::Design, diag: &mut Diag) -> i32 {
     diag.exit_if_errors();
     let Some(mut d) = crate::interp_run::elaborate(design, diag, opts) else {
@@ -163,6 +200,19 @@ fn main_rust_inner(opts: &Options, design: &sv_lang::Design, diag: &mut Diag) ->
     diag.exit_if_errors();
     if let Some(e) = savable_error(opts, &d) {
         return fail(e);
+    }
+    // Public variables are observable too, and must be marked before the passes that drop the
+    // writes nothing reads (a `public_flat_rd` array a test only reads through the VPI).
+    if opts.flag("vpi") || !opts.cpp_files.is_empty() {
+        let (all_public, all_rw) = public_flags(opts);
+        let spec = if all_public {
+            Vec::new()
+        } else {
+            carc_front::public_spec::collect(opts)
+        };
+        if all_public || !spec.is_empty() {
+            mark_public(&mut d, &spec, all_public, all_rw);
+        }
     }
     // Traced variables are observable: dead-store elimination keeps them.
     let traced =
@@ -546,14 +596,7 @@ fn native_flow(
             renamed = Some(m);
         }
     }
-    let all_public = ["public", "public-flat", "public-flat-r", "public-flat-rw"]
-        .iter()
-        .any(|f| opts.flag(f));
-    // `--public-flat-r` alone is read-only; the others (and a `public_flat_rw` pragma) allow
-    // `vpi_put_value`.
-    let all_rw = ["public", "public-flat", "public-flat-rw"]
-        .iter()
-        .any(|f| opts.flag(f));
+    let (all_public, all_rw) = public_flags(opts);
     // Source meta-comments and `.vlt` `public*` entries (`carc_front::public_spec`).
     let spec = if (gopts.vpi || parts.cpp_main.is_some()) && !all_public {
         carc_front::public_spec::collect(opts)
@@ -567,21 +610,7 @@ fn native_flow(
     }
     if gopts.vpi && (all_public || !spec.is_empty()) {
         let mut m = renamed.take().unwrap_or_else(|| d.clone());
-        for def in m.defs.iter_mut() {
-            let module = def.name.as_str().to_owned();
-            for v in def.vars.iter_mut() {
-                let is_port = matches!(v.kind, carc_ir::VarKind::Port { .. });
-                let hit = |rw_only: bool| {
-                    spec.iter().any(|e| {
-                        (!rw_only || !e.rd) && e.matches(&module, v.name.as_str(), is_port)
-                    })
-                };
-                if all_public || hit(false) {
-                    v.attrs.public = true;
-                    v.attrs.public_rd = !(all_rw || hit(true));
-                }
-            }
-        }
+        mark_public(&mut m, &spec, all_public, all_rw);
         renamed = Some(m);
     }
     // A C++ `main` and `$c` text are compiled against the shim headers (`Verilated::`,

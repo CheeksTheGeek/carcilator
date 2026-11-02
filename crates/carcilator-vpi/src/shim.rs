@@ -282,17 +282,32 @@ pub extern "C" fn carc_shim_time_inc(add: u64) {
     }
 }
 
+/// The running model's context when no C++ `main` registered one: `$c` code in a design driven
+/// by a Rust main (`Verilated::threadContextp()->gotFinish(true)` in t_leak).
+fn running_ctx<R>(f: impl FnOnce(&mut carcilator_rt::Context) -> R) -> Option<R> {
+    let a = carcilator_rt::native::vpi::access()?;
+    // SAFETY: `access` is set only while the model's eval runs on this thread, the same
+    // aliasing the VPI C ABI relies on for calls from DPI and inline code.
+    Some(f(unsafe { &mut *a.ctx }))
+}
+
 /// `VerilatedContext::gotFinish()`.
 #[unsafe(no_mangle)]
 pub extern "C" fn carc_shim_got_finish() -> i32 {
-    ctx_ref().map_or(0, |c| i32::from(c.got_finish()))
+    match ctx_ref() {
+        Some(c) => i32::from(c.got_finish()),
+        None => running_ctx(|c| i32::from(c.got_finish)).unwrap_or(0),
+    }
 }
 
 /// `VerilatedContext::gotFinish(flag)`.
 #[unsafe(no_mangle)]
 pub extern "C" fn carc_shim_set_got_finish(f: i32) {
-    if let Some(c) = ctx_ref() {
-        c.set_got_finish(f != 0);
+    match ctx_ref() {
+        Some(c) => c.set_got_finish(f != 0),
+        None => {
+            running_ctx(|c| c.got_finish = f != 0);
+        }
     }
 }
 

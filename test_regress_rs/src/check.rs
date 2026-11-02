@@ -54,9 +54,8 @@ impl Check {
     /// `TEST_CHECK_NZ(got)`: a handle / value that must be present.
     pub fn nz(&self, file: &str, line: u32, present: bool) {
         if !present {
-            self.ctx.print(&format!(
-                "%Error: {file}:{line}: GOT = NULL  EXP = !NULL\n"
-            ));
+            self.ctx
+                .print(&format!("%Error: {file}:{line}: GOT = NULL  EXP = !NULL\n"));
             self.errors.set(self.errors.get() + 1);
         }
     }
@@ -67,8 +66,9 @@ impl Check {
         if got == exp {
             return true;
         }
-        self.ctx
-            .print(&format!("%Error: {file}:{line}: GOT = {got}   EXP = {exp}\n"));
+        self.ctx.print(&format!(
+            "%Error: {file}:{line}: GOT = {got}   EXP = {exp}\n"
+        ));
         false
     }
 

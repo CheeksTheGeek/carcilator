@@ -55,7 +55,16 @@ fn run(c: &Case, work: &Path) -> Result<(String, String), String> {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_carcilator"));
     cmd.current_dir(work)
         .env("CARCILATOR_CODEGEN", "native")
-        .args(["--cc", "--exe", "--build", "--vpi", "--no-l2name", "--prefix", "Vt", "-Mdir"])
+        .args([
+            "--cc",
+            "--exe",
+            "--build",
+            "--vpi",
+            "--no-l2name",
+            "--prefix",
+            "Vt",
+            "-Mdir",
+        ])
         .arg(&out)
         .args(&c.args)
         .arg(format!("t/{}.v", c.test))

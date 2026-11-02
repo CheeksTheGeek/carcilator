@@ -1214,3 +1214,30 @@ pub fn element_tuples(v: &VarH) -> Vec<Vec<i32>> {
 pub fn element_at(base: &VarH, tuple: &[i32]) -> Option<VarH> {
     apply_indices_h(base, tuple)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_indices_splits_selects_from_the_name() {
+        let mut n = String::from("mem[2][1]");
+        assert_eq!(parse_indices(&mut n), Some((vec![2, 1], None)));
+        assert_eq!(n, "mem");
+        let mut n = String::from("v[7:4]");
+        assert_eq!(parse_indices(&mut n), Some((vec![], Some((7, 4)))));
+        assert_eq!(n, "v");
+        let mut n = String::from("plain");
+        assert_eq!(parse_indices(&mut n), None);
+        let mut n = String::from("bad[]");
+        assert_eq!(parse_indices(&mut n), None);
+    }
+
+    #[test]
+    fn scope_names_drop_the_top_prefix() {
+        assert_eq!(scope_fullname("TOP.t.sub"), "t.sub");
+        assert_eq!(last_component("t.sub"), "sub");
+        assert!(scope_is_top("TOP.t"));
+        assert!(!scope_is_top("t.sub"));
+    }
+}

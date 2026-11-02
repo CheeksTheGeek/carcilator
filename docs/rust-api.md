@@ -6,69 +6,141 @@ layer (`crates/carcilator-vpi/include/verilated*.h`, the generated `V<top>.h`, `
 only through it. This page lists every capability the shim exposes, the Rust call that gives it,
 and the test that exercises the Rust call.
 
-"Before" is the state at integ/v12 800fcb1. "After" is this lane's result (columns are filled in
-by the later sections of this file).
+"Before" is the state at integ/v12 800fcb1. "After" is this lane (v7-rustapi).
+
+Legend: **yes** = a public, safe Rust call; **raw** = reachable only through
+`ContextRef::with`, public fields of `Context`, or `unsafe`/C-ABI calls; **missing** = no Rust
+equivalent; **n/a** = the shim's own version is a stub that does nothing.
 
 ## Inventory
 
-Legend for the Rust column: **yes** = a public, safe Rust call existed before; **raw** = reachable
-only through `ContextRef::with` / public fields of `Context` or through `unsafe`/C-ABI calls;
-**missing** = no Rust equivalent.
-
 ### VerilatedContext / Verilated statics
 
-| # | C++ shim (verilated.h) | Rust before | Status before |
-|---|---|---|---|
-| 1 | `time()`, `time(t)`, `timeInc(n)`, `vl_time_stamp64()` | `ContextRef::{time,set_time,time_inc}` | yes |
-| 2 | `timeunit()`, `timeprecision()` | `ContextRef::{timeunit,timeprecision,set_*,*_string}` | yes |
-| 3 | `commandArgs(argc, argv)` | `ContextRef::command_args(&[..])` | yes |
-| 4 | args / plusargs match (`commandArgsPlusMatch`, `$test$plusargs`) | `Context::{arg_plus_match,test_plusargs,value_plusargs}` | raw |
-| 5 | `gotFinish()`, `gotFinish(f)` | `ContextRef::{got_finish,set_got_finish}` | yes |
-| 6 | `gotError()` (`gotError(f)`) | `ContextRef::{got_error,set_got_error}` | yes |
-| 7 | `randReset(n)` / `randReset()` | `set_rand_reset` only | missing getter |
-| 8 | `randSeed(n)` / `randSeed()` | `ContextRef::{rand_seed,set_rand_seed}` | yes |
-| 9 | `threads(n)` / `threads()` | `ContextRef::{threads,set_threads}` | yes |
-| 10 | `assertOn(flag)` / `assertOn()`, `assertCtl*` | `Context::{assert, assert_ctl, assert_ctl_get}` | raw |
-| 11 | `fatalOnError(flag)` / `fatalOnError()` | `set_fatal_on_error` only | missing getter |
-| 12 | `errorCount()`, `errorLimit(n)` / `errorLimit()` | `set_error_limit` only; `Context::error_count` field | raw |
-| 13 | `fatalOnVpiError(flag)` (`Verilated::`, `VerilatedContext::`) | `carcilator_vpi::set_fatal_on_error` (process global, no getter) | yes (global) |
-| 14 | `traceEverOn(flag)` | `ContextRef::trace_ever_on` | yes |
-| 15 | `statsPrintSummary()`, `quiet(flag)` | `ContextRef::stats_print_summary`; `Context::quiet` field | raw (quiet) |
-| 16 | `debug(n)`, `internalsDump()`, `scopesDump()` | none | missing |
-| 17 | `vl_fatal`, `vl_stop`, `vl_finish`, `VL_PRINTF` | `Context::{fatal,stop,finish,print}` via `ContextRef::with`; `model::vl_finish` | raw |
+| # | C++ shim (verilated.h) | Rust equivalent (after) | Before | After | Test |
+|---|---|---|---|---|---|
+| 1 | `time()`, `time(t)`, `timeInc(n)`, `vl_time_stamp64()` | `ContextRef::{time,set_time,time_inc}` | yes | yes | every port |
+| 2 | `timeunit()`, `timeprecision()` | `ContextRef::{timeunit,timeprecision,set_*,*_string}` | yes | yes | `model_api::context_accessors` |
+| 3 | `commandArgs(argc, argv)` | `ContextRef::command_args(&[..])` | yes | yes | `model_api::testbench_runs_to_finish` |
+| 4 | args / plusargs match (`commandArgsPlusMatch`, `$test$plusargs`) | `ContextRef::{plus_match,test_plusargs,value_plusargs}` | raw | yes | `model_api::context_controls_round_trip` |
+| 5 | `gotFinish()`, `gotFinish(f)` | `ContextRef::{got_finish,set_got_finish}` | yes | yes | `repetitive_cbs` |
+| 6 | `gotError()` | `ContextRef::{got_error,set_got_error}` | yes | yes | `model_api::testbench_runs_to_finish` |
+| 7 | `randReset(n)` / `randReset()` | `ContextRef::{set_rand_reset,rand_reset}` | setter only | yes | `context_controls_round_trip` |
+| 8 | `randSeed(n)` / `randSeed()` | `ContextRef::{rand_seed,set_rand_seed}` | yes | yes | `model_api::context_accessors` |
+| 9 | `threads(n)` / `threads()` | `ContextRef::{threads,set_threads}` | yes | yes | `model_api::context_accessors` |
+| 10 | `assertOn(flag)` / `assertOn()`, `assertCtl*` | `ContextRef::{assert_on,set_assert_on,assert_ctl,assert_ctl_get}` | raw | yes | `context_controls_round_trip` |
+| 11 | `fatalOnError(flag)` / `fatalOnError()` | `ContextRef::{set_fatal_on_error,fatal_on_error}` | setter only | yes | `context_controls_round_trip` |
+| 12 | `errorCount()`, `errorLimit(n)` / `errorLimit()` | `ContextRef::{error_count,set_error_count,error_limit,set_error_limit}` | raw | yes | `context_controls_round_trip` |
+| 13 | `fatalOnVpiError(flag)` | `Vpi::set_fatal_on_error` (process global, as in Verilator) | yes | yes | none (a process-global flag; the shim and `Vpi` call the same function) |
+| 14 | `traceEverOn(flag)` | `ContextRef::trace_ever_on` | yes | yes | `trace_main` |
+| 15 | `statsPrintSummary()`, `quiet(flag)` | `ContextRef::{stats_print_summary,quiet,set_quiet}` | raw (quiet) | yes | `context_controls_round_trip`, `onetime_cbs` |
+| 16 | `debug(n)`, `internalsDump()`, `scopesDump()` | `Vpi::scopes_dump` (scope names, not Verilator's format); `debug`/`internalsDump`: none | missing | partial | n/a: the shim's `debug`/`internalsDump` are no-op stubs |
+| 17 | `vl_fatal`, `vl_stop`, `vl_finish`, `VL_PRINTF` | `ContextRef::{fatal,stop,finish,print}`, `Vpi::{stop,finish}` | raw | yes | `context_controls_round_trip`, `forceable_unpacked_struct` |
 
 ### Model (`V<top>`, `VerilatedModel`)
 
-| # | C++ shim | Rust before | Status before |
-|---|---|---|---|
-| 18 | `Vtop(contextp, name)`, `name()`, `modelName()`, `contextp()` | `VerilatedModel::{new,with_name,name,model_name,context}` | yes |
-| 19 | `eval()`, `eval_step()`, `eval_end_step()`, `final()` | `VerilatedModel::{eval,eval_step,eval_end_step,final_}` | yes |
-| 20 | `eventsPending()`, `nextTimeSlot()` | `VerilatedModel::{events_pending,next_time_slot}` | yes |
-| 21 | top-level port read/write by name (`topp->clk = 1`) | `PortAccess::{get_*,set_*,port,port_mut}` | yes |
-| 22 | public (non-port) signals, parameters, `rootp->...` | none (only through the C `vpi_*` ABI) | missing |
+| # | C++ shim | Rust equivalent | Before | After | Test |
+|---|---|---|---|---|---|
+| 18 | `Vtop(contextp, name)`, `name()`, `modelName()`, `contextp()` | `VerilatedModel::{new,with_name,name,model_name,context}` | yes | yes | `model_api` |
+| 19 | `eval()`, `eval_step()`, `eval_end_step()`, `final()` | `VerilatedModel::{eval,eval_step,eval_end_step,final_}` | yes | yes | every port |
+| 20 | `eventsPending()`, `nextTimeSlot()` | `VerilatedModel::{events_pending,next_time_slot}` | yes | yes | `onetime_cbs` (`generated_main`) |
+| 21 | top-level port read/write by name (`topp->clk = 1`) | `PortAccess::{get_*,set_*,port,port_mut}` | yes | yes | every port |
+| 22 | public (non-port) signals, parameters | `WithVpi::vpi(\|vpi\| ..)` then `Vpi::{var,var_in,vars,params,get,put,..}` | missing | yes | `values`, `forceable_unpacked_struct` |
 
 ### VerilatedVpi and the `vpi_*` objects a test's C++ main calls
 
-| # | C++ shim / C ABI | Rust before | Status before |
-|---|---|---|---|
-| 23 | `vpi_handle_by_name`, `_by_index`, `_by_multi_index`, `vpi_handle(vpiScope/..)` | none (C ABI, raw handles) | missing |
-| 24 | `vpi_iterate` / `vpi_scan`: scopes, variables, parameters, ranges, array elements, struct members | none | missing |
-| 25 | `vpi_get` / `vpi_get_str` properties (type, size, direction, signed, names, ranges) | none | missing |
-| 26 | `vpi_get_value`, all `vpi*Val` formats | none | missing |
-| 27 | `vpi_put_value`: formats, `vpiNoDelay`, `vpiInertialDelay`, force/release | none | missing |
-| 28 | `vpi_register_cb` for value change, `cbAfterDelay`, `cbNextSimTime`, `cbReadWriteSynch`, `cbReadOnlySynch`, start/end of sim, ... with a closure | none (C function pointers only) | missing |
-| 29 | `vpi_remove_cb`, `vpi_release_handle` | none | missing |
-| 30 | `VerilatedVpi::callCbs(reason)`, `callValueCbs()`, `callTimedCbs()`, `cbNextDeadline()`, `hasCbs(reason)` | `core::*` private to the crate | missing |
-| 31 | `VerilatedVpi::doInertialPuts()`, `evalNeeded()`, `clearEvalNeeded()` | `api::do_inertial_puts` (pub, C-style), flag private | missing |
-| 32 | `vpi_get_time`, `vpi_chk_error` (last error) | none | missing |
+`Vpi` is `carcilator_vpi::sim::Vpi`; see the module docs of `sim.rs`. The C ABI (`api.rs`) and
+the Rust API are thin layers over the same functions (`value.rs`: formats, puts, force;
+`core.rs`: name lookup, iteration, callback queues).
+
+| # | C++ shim / C ABI | Rust equivalent | Before | After | Test |
+|---|---|---|---|---|---|
+| 23 | `vpi_handle_by_name`, `_by_index`, `_by_multi_index`, `vpi_handle(vpiScope/..)` | `Vpi::{scope,var,var_in,member,index,index_multi,part_select}`, `Var::scope` | missing | yes | `values` (names, `[i]`, `[hi:lo]`, missing names), `forceable_unpacked_struct` (struct members) |
+| 24 | `vpi_iterate` / `vpi_scan`: scopes, variables, parameters, ranges, array elements, struct members | `Vpi::{top_scopes,child_scopes,vars,params,members,elements,ranges}` | missing | yes | `values`, `forceable_unpacked_struct` |
+| 25 | `vpi_get` / `vpi_get_str` properties | `Var::{name,full_name,size,var_type,type_name,direction,is_signed,is_scalar,is_param,range,bits}`, `Scope::{name,full_name,def_name,kind,time_unit}` | missing | yes | `values` |
+| 26 | `vpi_get_value`, all `vpi*Val` formats | `Vpi::{get,get_u64,get_bits}`, `Format`, `Value` | missing | yes | `values` (bin, oct, hex, dec, int, scalar, vector, string, real) |
+| 27 | `vpi_put_value`: formats, `vpiNoDelay`, `vpiInertialDelay`, force/release | `Vpi::{put,put_u64,put_inertial,force,release}` | missing | yes | `values` (all but force/release), `forceable_unpacked_struct`; force/release: C ABI only (t_vpi_force family is blocked, see below) |
+| 28 | `vpi_register_cb` (value change, `cbAfterDelay`, `cbNextSimTime`, `cbReadWriteSynch`, `cbReadOnlySynch`, `cbAtStart/EndOfSimTime`, start/end of sim) with a closure | `Vpi::{on_value_change,on,after_delay,at_time}` | missing | yes | `cb_iter`, `repetitive_cbs`, `onetime_cbs`, `zero_time_cb`, `values` |
+| 29 | `vpi_remove_cb`, `vpi_release_handle` | `Vpi::remove_cb`; handles are plain values, nothing to release | missing | yes | `cb_iter`, `repetitive_cbs`, `values` |
+| 30 | `VerilatedVpi::callCbs(reason)`, `callValueCbs()`, `callTimedCbs()`, `cbNextDeadline()`, `hasCbs(reason)` | `Vpi::{call_cbs,call_value_cbs,call_timed_cbs,next_deadline,has_cbs}` | missing | yes | `cb_iter`, `repetitive_cbs`, `onetime_cbs`, `values` |
+| 31 | `VerilatedVpi::doInertialPuts()`, `evalNeeded()`, `clearEvalNeeded()` | `Vpi::{do_inertial_puts,eval_needed,clear_eval_needed}` | missing | yes | `values` |
+| 32 | `vpi_get_time`, `vpi_chk_error` | `Vpi::{time,time_precision,last_error}`, errors returned as `VpiError` | missing | yes | `values`, `onetime_cbs` |
 
 ### Tracing and inline code
 
-| # | C++ shim | Rust before | Status before |
-|---|---|---|---|
-| 33 | `VerilatedVcdC/FstC tfp; topp->trace(tfp, 99); tfp->open(f); tfp->dump(t); tfp->close()` | `VerilatedModel::{trace,trace_dump}` + `carcilator_trace::Tracer` (the driver main wires them); no helper | raw |
-| 34 | `$c("...")` as host C++ (`carc_cpp_<n>`) | none | missing (see the design note below) |
+| # | C++ shim | Rust equivalent | Before | After | Test |
+|---|---|---|---|---|---|
+| 33 | `VerilatedVcdC/FstC tfp; topp->trace(tfp, 99); tfp->open(f); tfp->dump(t); tfp->close()` | `TraceFile::{vcd,fst,saif,attach}`, `dump(&mut top, t)`, `close()` | raw | yes | `trace_main` (waveform compared with the reference's) |
+| 34 | `$c("...")` as host C++ (`carc_cpp_<n>`) | design note below | missing | missing | none |
 
-Counts before: 34 rows: 13 with a safe Rust equivalent (yes), 6 raw, 2 with a setter but no getter, 13 missing.
+**Counts.** Before: 13 of 34 capabilities had a safe Rust equivalent (6 raw, 2 setter-only,
+13 missing). After: 32 of 34 (rows 1-15, 17-33; row 16 is partial: `scopes_dump` exists,
+`debug`/`internalsDump` are no-op stubs in the shim too; row 34 is the `$c` design note).
 
-(The rest of this file is filled in below as each section lands.)
+## Tests
+
+`crates/carcilator-rt/tests/model_api.rs::context_controls_round_trip` covers the context rows.
+`crates/carcilator/tests/rust_vpi_ports.rs` builds each case of `test_regress_rs/vpi/` with
+`--exe --vpi` on the native generator (no interpreter, no C++ main, no C VPI library; the test
+fails on a hybrid fallback or on `carc_interp` symbols in the binary) and compares the run's
+output with `expected.txt`, the stdout of the **reference Verilator** running the original C++
+(`LC_ALL=C`; run-time statistics and `VerilatedVpi::dumpCbs` debug lines are dropped on both
+sides). The case runs a Rust testbench, `test_regress_rs/t/rsvpi_<case>.rs`, which does what the
+C++ `main` and the C VPI library of the original do:
+
+| Case | Mirrors | What it proves |
+|---|---|---|
+| `zero_time_cb` | `t_vpi_zero_time_cb` | start/end-of-sim callbacks, a zero-delay `cbAfterDelay` registered from a callback |
+| `cb_iter` | `t_vpi_cb_iter` | value-change and `cbReadWriteSynch` callbacks that remove and re-register themselves while the lists are walked, fillers that stay |
+| `onetime_cbs` | `t_vpi_onetime_cbs` | every timed reason (`AtStartOfSimTime`, `ReadWriteSynch`, `ReadOnlySynch`, `NextSimTime`, `AtEndOfSimTime`) is one-shot, fires at the expected times under the `--binary --vpi` main loop (`vpi_main::generated_main`) |
+| `forceable_unpacked_struct` | `t_vpi_forceable_unpacked_struct` | member iteration of a struct (nested), `vpiSize`, put/get through members |
+| `repetitive_cbs` | `t_vpi_repetitive_cbs` | a value-change callback through registered / again / removed+re-registered / removed, inertial-free timing driven by `cbAfterDelay` |
+| `values` | C++ twin `vpi/values/t_rsvpi_values.cpp` (written for this lane, built with the reference) | scope/variable/parameter iteration, `vpiType`/`vpiSize`/`vpiSigned`/`vpiScalar`, ranges, indices, part selects, missing names, every read format and put format, inertial puts, `evalNeeded`, value-change and timed callbacks, `cbNextDeadline`, `hasCbs` |
+| `trace_main` | C++ twin `vpi/trace_main/t_rsvpi_trace.cpp` | `TraceFile::vcd` open / dump / close: the VCD equals `VerilatedVcdC`'s (names, widths, types and every value change; ids and scope layout differ) |
+
+Cases were not ported when the original needs a host compiler or a generator feature that is
+missing, not an API: `t_vpi_get`, `_var`, `_memory`, `_param`, `_time_cb`, `_module`, ... call
+`$c` or a DPI import implemented in the test's C++ (blocked on the `$c` note below);
+`t_vpi_dyn_types` and `t_vpi_module_empty` fail natively because the generator does not
+register those variables (hierarchical layout, interface variables; `docs/vpi.md`);
+`t_wrapper_*` use `$dumpvars` and threads; `t_vpi_force`, `_forceable_var` need `verilator
+forceable` nets (`value::force` is shared with the C ABI and covered by the regress run).
+
+## What the twin tests changed in the shared VPI code
+
+Running the Rust API against the reference exposed four differences in the code both ABIs
+share; all are fixed in `core.rs`/`value.rs` and now agree with Verilator:
+`vpi_iterate(vpiReg, scope)` lists parameters too (`VerilatedVpioVarIter` walks every
+`VerilatedVar`), a binary-string put sets a bit only for `'1'` (`verilated_vpi.cpp:3986`; a `_`
+is a zero), `vpiSize` of a `real` is 1, and `vpiStringVal` is bytes (a variable's bytes need
+not be UTF-8). `cbNextSimTime` callbacks are now removable (the handle carried time 0, the key
+was the registration time).
+
+## Design note: a Rust form of `$c`
+
+Today `$c("text")` / `$cN(...)` is host C++: the text is copied into a function
+`carc_cpp_<n>` (`dpi_lib::inline_c_glue`) that the model calls as a DPI import, so only a C++
+compiler can reject it, and a design that uses it cannot run on the interpreter.
+
+A Rust equivalent keeps the SystemVerilog source unchanged and changes the language of the text
+behind an option (`--inline-c-lang rust`, default `cpp`):
+
+* Each `$c` becomes `pub fn carc_inline_<n>(a0: i64, .., s0: &str) -> i64 { <text> }` in a
+  generated module `inline_c.rs` of the model crate, called exactly where `carc_cpp_<n>` is
+  called now (the DPI import path of `carc-codegen-native` already maps an import `name` to a
+  `pub fn name` of `dpi_user.rs`; the glue would add these functions to that module). Operands
+  follow the existing glue: string literals are `&str`, the rest `i64`; a text ending in `;` is
+  a statement.
+* rustc is the checker. Spans point at the Rust text; the generator writes a `#[doc]` comment
+  with the SystemVerilog `file:line` of the `$c` so a rustc error names it.
+* Access to the model: the body is ordinary Rust in the model crate, so it can call
+  `carcilator_vpi::sim` (public signals by name) through a `Vpi::with_current` that works while
+  the kernel runs a DPI call. That function is the open design point: it hands out a `Vpi`
+  while the kernel holds `&mut World`, which is the same aliasing the C ABI already relies on
+  for DPI-to-VPI calls (`t_vpi_get`) but cannot be offered as a safe function. A safe form
+  needs the DPI wrapper to pass the session in (`cx: &mut DpiCx` already exists for `context`
+  imports; a `$c` flagged as using VPI would get a `DpiCx` with the same `Vpi` methods).
+* It is not implemented: the glue is a rename only for pure expressions. Statements that name
+  model state (`$c("t.x = 1;")`-style, `VL_...` macros, `vlSymsp->...`) have no Rust
+  counterpart without the `with_current` decision above, and the front end needs the option
+  threaded through `carc-options`, `carc-front` (where `Design::inline_c` is built) and the
+  generator. Left for the user's decision on `with_current`.

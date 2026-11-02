@@ -546,3 +546,44 @@ pub fn force(vh: &VarH, value: Option<&Value>) -> Result<(), VpiError> {
         var_fullname(vh)
     )))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_numbers_round_trip() {
+        for f in [
+            Format::Suppress,
+            Format::Vector,
+            Format::BinStr,
+            Format::OctStr,
+            Format::HexStr,
+            Format::DecStr,
+            Format::Str,
+            Format::Int,
+            Format::Real,
+            Format::Scalar,
+        ] {
+            assert_eq!(Format::from_vpi(f.to_vpi()), Some(f));
+        }
+        // A number that is no vpi*Val format.
+        assert_eq!(Format::from_vpi(99), None);
+    }
+
+    #[test]
+    fn value_knows_its_format() {
+        assert_eq!(Value::text("ab").format(), Format::Str);
+        assert_eq!(Value::Str(b"ab".to_vec()), Value::text("ab"));
+        assert_eq!(Value::Vector(vec![]).format(), Format::Vector);
+        assert_eq!(Value::Scalar(true).format(), Format::Scalar);
+    }
+
+    #[test]
+    fn errors_are_values_with_a_level() {
+        let w = VpiError::Warning("w".into());
+        assert!(w.is_warning());
+        assert_eq!(w.to_string(), "w");
+        assert!(!VpiError::Error("e".into()).is_warning());
+    }
+}

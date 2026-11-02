@@ -211,6 +211,77 @@ fn flatten_mods(src: &str) -> Vec<&str> {
     out
 }
 
+/// `WI<digits>` of a per-instance storage struct or its impl: the instance number.
+fn wi_number(chunk: &str) -> Option<(usize, bool)> {
+    let (rest, _) = strip_prefix_attrs(chunk);
+    let r = strip_vis(rest);
+    let (r, is_struct) = match r.strip_prefix("struct ") {
+        Some(x) => (x, true),
+        None => (r.strip_prefix("impl ")?, false),
+    };
+    let r = r.trim_start().strip_prefix("WI")?;
+    let n = r.bytes().take_while(u8::is_ascii_digit).count();
+    (n > 0 && !r[n..].starts_with(|c: char| c.is_alphanumeric() || c == '_'))
+        .then(|| r[..n].parse().ok().map(|v| (v, is_struct)))?
+}
+
+/// Instances whose storage struct and impls are identical up to the struct's name (the same
+/// Definition with the same parameters; OpenTitan: 39 379 instances, 569 distinct structs) share
+/// one type: the later ones become `pub type WI<n> = WI<first>;` and lose their impls
+/// (51 MB -> 8 MB on OpenTitan).
+fn alias_instance_types(chunks: &[&str]) -> String {
+    let mut by_inst: HashMap<usize, (Option<usize>, Vec<usize>)> = HashMap::new();
+    for (i, c) in chunks.iter().enumerate() {
+        if let Some((n, is_struct)) = wi_number(c) {
+            let e = by_inst.entry(n).or_default();
+            if is_struct {
+                e.0 = Some(i);
+            } else {
+                e.1.push(i);
+            }
+        }
+    }
+    let mut order: Vec<usize> = by_inst.keys().copied().collect();
+    order.sort_unstable();
+    let mut canon: HashMap<String, usize> = HashMap::new();
+    let mut alias_of: HashMap<usize, usize> = HashMap::new(); // chunk index of the struct -> canonical number
+    let mut dropped: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    for n in order {
+        let (Some(si), impls) = &by_inst[&n] else { continue };
+        let tag = format!("WI{n}");
+        let mut key = chunks[*si].trim().replace(&tag, "WI#");
+        for &ii in impls {
+            key.push('\u{0}');
+            key.push_str(&chunks[ii].trim().replace(&tag, "WI#"));
+        }
+        match canon.get(&key) {
+            Some(&c) => {
+                alias_of.insert(*si, c);
+                dropped.extend(impls.iter().copied());
+            }
+            None => {
+                canon.insert(key, n);
+            }
+        }
+    }
+    if alias_of.is_empty() {
+        return chunks.concat();
+    }
+    let mut out = String::with_capacity(chunks.iter().map(|c| c.len()).sum());
+    for (i, c) in chunks.iter().enumerate() {
+        if dropped.contains(&i) {
+            continue;
+        }
+        if let Some(&canon_n) = alias_of.get(&i) {
+            let n = wi_number(c).map_or(0, |x| x.0);
+            out.push_str(&format!("\npub type WI{n} = WI{canon_n};\n"));
+        } else {
+            out.push_str(c);
+        }
+    }
+    out
+}
+
 /// Tarjan's strongly connected components, iteratively; components come out dependencies first.
 fn sccs(adj: &[Vec<u32>]) -> Vec<Vec<u32>> {
     let n = adj.len();
@@ -290,7 +361,9 @@ fn publish(text: &str, kind: Kind) -> String {
 /// it is not worth it (fewer than two libraries) or cannot be done (a library item needs
 /// something pinned to the binary).
 pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> Option<Split> {
-    let chunks = flatten_mods(src);
+    let flat = alias_instance_types(&flatten_mods(src));
+    let src = flat.as_str();
+    let chunks = items(src);
     let mut nodes: Vec<Node> = chunks.iter().map(|c| classify(c)).collect();
     // a lone `;` (the tail of `static X: T = T { .. };` or `use a::{b};`) joins the item before it:
     // the lexer returns contiguous slices, so the pair is one slice of `src`
@@ -574,6 +647,21 @@ mod tests {
     fn refuses_when_a_library_item_needs_the_binary() {
         let s = "struct W { a: u8 }\n#[no_mangle]\npub extern \"C\" fn ex() {}\nfn f(w: W) { ex(); }\nfn main() {}\n";
         assert!(split(s, "t", 1, 100).is_none());
+    }
+
+    #[test]
+    fn identical_instance_structs_share_one_type() {
+        let mk = |n: usize, init: u8| {
+            format!(
+                "\npub struct WI{n} {{\n    pub s0: u8,\n}}\nimpl WI{n} {{\n    pub fn new() -> Self {{\n        WI{n} {{ s0: {init} }}\n    }}\n}}\n"
+            )
+        };
+        let src = format!("{}{}{}{}", mk(1, 0), mk(2, 0), mk(3, 7), mk(4, 0));
+        let ch = items(&src);
+        let out = alias_instance_types(&ch);
+        assert!(out.contains("pub type WI2 = WI1;") && out.contains("pub type WI4 = WI1;"), "{out}");
+        assert!(out.contains("pub struct WI3"), "a different initialiser keeps its own type");
+        assert_eq!(out.matches("impl WI").count(), 2, "{out}");
     }
 
     #[test]

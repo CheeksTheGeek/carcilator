@@ -221,6 +221,24 @@ pub fn run<M: Dut>(env: &Env) -> i32 {
     .expect("model built with --vpi");
     topp.eval();
 
+    // force and release
+    topp.vpi(|vpi| {
+        let r8 = vpi.var("t.r8").expect("r8");
+        let _ = vpi.force(&r8, &Value::Int(0x77));
+        ctx.print(&format!("forced: {}", get(vpi, &r8, Format::HexStr)));
+    });
+    topp.eval();
+    topp.vpi(|vpi| {
+        let r8 = vpi.var("t.r8").expect("r8");
+        ctx.print(&format!(" after eval: {}", get(vpi, &r8, Format::HexStr)));
+        let _ = vpi.release(&r8);
+    });
+    topp.eval();
+    topp.vpi(|vpi| {
+        let r8 = vpi.var("t.r8").expect("r8");
+        ctx.print(&format!(" released: {}\n", get(vpi, &r8, Format::HexStr)));
+    });
+
     // callbacks
     let changes = Rc::new(Cell::new(0u32));
     let vcb = topp

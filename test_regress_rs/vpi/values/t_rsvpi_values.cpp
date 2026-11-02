@@ -179,6 +179,15 @@ int main(int argc, char** argv) {
     printf(" applied: %s\n", get(r8, vpiHexStrVal).c_str());
     topp->eval();
 
+    // force and release
+    put(r8, vpiIntVal, 0x77, nullptr, vpiForceFlag);
+    printf("forced: %s", get(r8, vpiHexStrVal).c_str());
+    topp->eval();
+    printf(" after eval: %s", get(r8, vpiHexStrVal).c_str());
+    put(r8, vpiIntVal, 0, nullptr, vpiReleaseFlag);
+    topp->eval();
+    printf(" released: %s\n", get(r8, vpiHexStrVal).c_str());
+
     // callbacks
     s_cb_data cb;
     memset(&cb, 0, sizeof cb);

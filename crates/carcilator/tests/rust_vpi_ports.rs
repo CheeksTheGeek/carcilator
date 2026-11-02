@@ -95,11 +95,16 @@ fn run(c: &Case, work: &Path) -> Result<(String, String), String> {
 
 /// Drop the run-time statistics (wall time, speed, memory) that differ between runs, and
 /// `VerilatedVpi::dumpCbs` debug lines (`-V{t1,N}- vpi: ...`, internal ids and a sequence
-/// counter; the Rust API has no `dumpCbs`).
+/// counter; the Rust API has no `dumpCbs`), and the `__VforceEn`/`__VforceVal` variables
+/// Verilator adds for a `forceable` signal.
 fn norm(text: &str) -> String {
     text.lines()
         .filter(|l| {
-            !l.starts_with("- Verilator:") && !l.starts_with("- S i m") && !l.starts_with("-V{")
+            !l.starts_with("- Verilator:")
+                && !l.starts_with("- S i m")
+                && !l.starts_with("-V{")
+                // Verilator's own helper variables of a `forceable` signal
+                && !l.contains("__Vforce")
         })
         .map(|l| format!("{l}\n"))
         .collect()

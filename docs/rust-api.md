@@ -58,7 +58,7 @@ the Rust API are thin layers over the same functions (`value.rs`: formats, puts,
 | 24 | `vpi_iterate` / `vpi_scan`: scopes, variables, parameters, ranges, array elements, struct members | `Vpi::{top_scopes,child_scopes,vars,params,members,elements,ranges}` | missing | yes | `values`, `forceable_unpacked_struct` |
 | 25 | `vpi_get` / `vpi_get_str` properties | `Var::{name,full_name,size,var_type,type_name,direction,is_signed,is_scalar,is_param,range,bits}`, `Scope::{name,full_name,def_name,kind,time_unit}` | missing | yes | `values` |
 | 26 | `vpi_get_value`, all `vpi*Val` formats | `Vpi::{get,get_u64,get_bits}`, `Format`, `Value` | missing | yes | `values` (bin, oct, hex, dec, int, scalar, vector, string, real) |
-| 27 | `vpi_put_value`: formats, `vpiNoDelay`, `vpiInertialDelay`, force/release | `Vpi::{put,put_u64,put_inertial,force,release}` | missing | yes | `values` (all but force/release), `forceable_unpacked_struct`; force/release: C ABI only (t_vpi_force family is blocked, see below) |
+| 27 | `vpi_put_value`: formats, `vpiNoDelay`, `vpiInertialDelay`, force/release | `Vpi::{put,put_u64,put_inertial,force,release}` | missing | yes | `values` (every format, inertial, force and release of a `forceable` variable), `forceable_unpacked_struct` |
 | 28 | `vpi_register_cb` (value change, `cbAfterDelay`, `cbNextSimTime`, `cbReadWriteSynch`, `cbReadOnlySynch`, `cbAtStart/EndOfSimTime`, start/end of sim) with a closure | `Vpi::{on_value_change,on,after_delay,at_time}` | missing | yes | `cb_iter`, `repetitive_cbs`, `onetime_cbs`, `zero_time_cb`, `values` |
 | 29 | `vpi_remove_cb`, `vpi_release_handle` | `Vpi::remove_cb`; handles are plain values, nothing to release | missing | yes | `cb_iter`, `repetitive_cbs`, `values` |
 | 30 | `VerilatedVpi::callCbs(reason)`, `callValueCbs()`, `callTimedCbs()`, `cbNextDeadline()`, `hasCbs(reason)` | `Vpi::{call_cbs,call_value_cbs,call_timed_cbs,next_deadline,has_cbs}` | missing | yes | `cb_iter`, `repetitive_cbs`, `onetime_cbs`, `values` |
@@ -94,7 +94,7 @@ C++ `main` and the C VPI library of the original do:
 | `onetime_cbs` | `t_vpi_onetime_cbs` | every timed reason (`AtStartOfSimTime`, `ReadWriteSynch`, `ReadOnlySynch`, `NextSimTime`, `AtEndOfSimTime`) is one-shot, fires at the expected times under the `--binary --vpi` main loop (`vpi_main::generated_main`) |
 | `forceable_unpacked_struct` | `t_vpi_forceable_unpacked_struct` | member iteration of a struct (nested), `vpiSize`, put/get through members |
 | `repetitive_cbs` | `t_vpi_repetitive_cbs` | a value-change callback through registered / again / removed+re-registered / removed, inertial-free timing driven by `cbAfterDelay` |
-| `values` | C++ twin `vpi/values/t_rsvpi_values.cpp` (written for this lane, built with the reference) | scope/variable/parameter iteration, `vpiType`/`vpiSize`/`vpiSigned`/`vpiScalar`, ranges, indices, part selects, missing names, every read format and put format, inertial puts, `evalNeeded`, value-change and timed callbacks, `cbNextDeadline`, `hasCbs` |
+| `values` | C++ twin `vpi/values/t_rsvpi_values.cpp` (written for this lane, built with the reference) | scope/variable/parameter iteration, `vpiType`/`vpiSize`/`vpiSigned`/`vpiScalar`, ranges, indices, part selects, missing names, every read format and put format, inertial puts, force/release of a `forceable` variable (the value stays forced after release, LRM 10.6.2), `evalNeeded`, value-change and timed callbacks, `cbNextDeadline`, `hasCbs` |
 | `trace_main` | C++ twin `vpi/trace_main/t_rsvpi_trace.cpp` | `TraceFile::vcd` open / dump / close: the VCD equals `VerilatedVcdC`'s (names, widths, types and every value change; ids and scope layout differ) |
 
 Cases were not ported when the original needs a host compiler or a generator feature that is
@@ -102,8 +102,7 @@ missing, not an API: `t_vpi_get`, `_var`, `_memory`, `_param`, `_time_cb`, `_mod
 `$c` or a DPI import implemented in the test's C++ (blocked on the `$c` note below);
 `t_vpi_dyn_types` and `t_vpi_module_empty` fail natively because the generator does not
 register those variables (hierarchical layout, interface variables; `docs/vpi.md`);
-`t_wrapper_*` use `$dumpvars` and threads; `t_vpi_force`, `_forceable_var` need `verilator
-forceable` nets (`value::force` is shared with the C ABI and covered by the regress run).
+`t_wrapper_*` use `$dumpvars` and threads; `t_vpi_force`, `_forceable_var` need forceable nets and 2900 lines of C++ (`vpi_put_value` force on a plain `forceable` variable is covered by `values`).
 
 ## What the twin tests changed in the shared VPI code
 

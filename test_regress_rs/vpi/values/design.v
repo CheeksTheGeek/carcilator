@@ -4,7 +4,7 @@ module t (
     input clk
 );
   parameter int P = 7;
-  reg [7:0] r8 = 8'hA5;
+  reg [7:0] r8 /*verilator forceable*/ = 8'hA5;
   reg signed [15:0] s16 = -16'sd3;
   reg [69:0] wide = 70'h2_1234_5678_9abc_def0;
   reg [3:0] mem[1:3] = '{4'h1, 4'h2, 4'h3};

@@ -6,6 +6,8 @@ var clk size=1 type=vpiReg signed=0 scalar=1
 var cnt size=3 type=vpiReg signed=0 scalar=0
 var mem size=3 type=vpiRegArray signed=0 scalar=0
 var r8 size=8 type=vpiReg signed=0 scalar=0
+var r8__VforceEn size=8 type=vpiReg signed=0 scalar=0
+var r8__VforceVal size=8 type=vpiReg signed=0 scalar=0
 var rl size=1 type=vpiRealVar signed=1 scalar=1
 var s16 size=16 type=vpiReg signed=1 scalar=0
 var wide size=70 type=vpiReg signed=0 scalar=0
@@ -42,6 +44,7 @@ r8 after part put '9d'
 rl after put 2.25
 s16 after put 65529
 inertial held: '9d' applied: '11'
+forced: '77' after eval: '77' released: '77'
 deadline 5 has timed 0
 cb cnt='1' at 1
 cb cnt='2' at 3

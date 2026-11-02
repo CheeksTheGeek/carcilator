@@ -27,6 +27,11 @@
 //! * Errors are values ([`VpiError`]); the process never aborts for a misuse (the C ABI's
 //!   `vpi_error` does unless `fatalOnVpiError(false)`).
 //!
+//! * Do not call [`Vpi`] methods inside [`carcilator_rt::ContextRef::with`]: the session reads
+//!   the time and prints through the same context storage and would alias the borrow. Evaluate
+//!   what you need first (`format!` the line, then print it), as the ports in
+//!   `test_regress_rs/t/rsvpi_*.rs` do.
+//!
 //! The C ABI (`api.rs`) and this module are two thin layers over `value.rs` (formats and
 //! writes) and `core.rs` (name lookup, iteration, callback queues), so both behave alike.
 

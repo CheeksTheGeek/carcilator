@@ -438,6 +438,8 @@ pub(crate) fn build_class<'d>(
         drive: None,
         in_class: true,
         item_z: false,
+        proc_item: false,
+        ptv: Vec::new(),
         cov: None,
     };
     for (fi, ms) in ci.methods.iter().enumerate() {

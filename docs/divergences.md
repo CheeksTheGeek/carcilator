@@ -267,8 +267,18 @@
   sensitive process (NBA when the table has an edge cell, blocking otherwise, as V3Udp.cpp picks
   `always @(edge)` vs `always @*`) and a continuous driver of the output from the state. A `-`
   output keeps the state; an unmatched row also keeps it (the LRM would give `x`).
-- `inout` ports connected to a bit-select or part-select cannot alias storage; they stay
-  Unsupported (`t_strength_buf_not`, `t_tri_array_*`, `t_tri_various`).
+- `inout` ports connected to a whole variable, a hierarchical name or a constant bit/part select
+  (`HierPlace::sel`) name that storage (`t_strength_buf_not`, `t_tri_array_*`,
+  `t_interface_inout_tristate`); a concatenation of selects or a non-constant select stays
+  Unsupported (`t_tri_various` Test6, `t_tri_select`). An `output wire` connected to a whole
+  four-state `wire` of the parent is merged with it too (net collapsing, 23.3.3.1) so a pull in
+  the child stays a pull next to the parent's drivers.
+- Procedural Z (lane v6-tri2, V3Tristate): a plain variable or output port that a procedural
+  assignment drives with a Z literal (directly, through `?:` arms, concatenations or a
+  conversion) becomes a resolved net, `VarAttrs::proc_tri`; every `initial`/`always` that writes it
+  is a driver (`sched.rs` `PROC_DRIVER`), a partial write leaves the other bits of that
+  process's driver at Z, and a timed write samples its value before the delay. Z reaching the
+  variable through another variable (`t = 'z; v = t`) is not tracked.
 
 ## RTLMeter front-end work (lanes fe-rtlm, fe-rtlm-b/c/d)
 

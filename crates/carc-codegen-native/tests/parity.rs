@@ -491,3 +491,238 @@ endmodule
         "{out}"
     );
 }
+
+/// Each process that drives a `logic` variable with Z is a separate driver of it (V3Tristate;
+/// t_tri_assigndly_nba, t_tri_proc_reassign): two `always` blocks resolve like two `assign`s, a
+/// partial write keeps the other bits of that process's driver at Z, and a timed write samples its
+/// Z-ness before the delay (t_tri_proc_reassign_timing).
+#[test]
+fn procedural_z_drivers_resolve_natively() {
+    let out = same(
+        "proc_z_drivers",
+        r#"module t;
+  logic clk = 0;
+  logic tribus;
+  logic [3:0] part;
+  logic [1:0] timed;
+  logic e1 = 0, e2 = 0, d1 = 0, d2 = 0, lo = 0, hi = 0;
+  always @(negedge clk) tribus <= e1 ? d1 : 1'bz;
+  always @(negedge clk) tribus <= e2 ? d2 : 1'bz;
+  always_comb begin
+    part = 'z;
+    if (lo) part[1:0] = 2'b01;
+    if (hi) part[3:2] = 2'b10;
+  end
+  initial begin
+    timed = 'z;
+    timed[0] = #2 e1 ? 1'b1 : 1'bz;
+    #1 $display("%b", timed === 2'bzz);
+    timed[1] = #1 1'b1;
+    #1 $display("%b", timed === 2'b1z);
+    timed[0] = #1 1'bz;
+    #1 $display("%b", timed === 2'b1z);
+  end
+  initial begin
+    #1 e1 = 1;
+    #1 e1 = 0;
+  end
+  task tick;
+    #1 clk = 1; #1 clk = 0; #1;
+  endtask
+  initial begin
+    #10;
+    {e1, d1} = 2'b11; {e2, d2} = 2'b00;
+    tick;
+    $display("%b", tribus === 1'b1);
+    {e1, d1} = 2'b01;
+    tick;
+    $display("%b", tribus === 1'bz);
+    {e1, d1} = 2'b10; {e2, d2} = 2'b11;
+    tick;
+    $display("%b", tribus === 1'b1);
+    lo = 1;
+    #1 $display("%b", part === 4'bzz01);
+    hi = 1;
+    #1 $display("%b", part === 4'b1001);
+    lo = 0;
+    #1 $display("%b", part === 4'b10zz);
+    $finish;
+  end
+endmodule
+"#,
+    );
+    assert!(out.starts_with("1\n1\n1\n1\n1\n1\n1\n1\n1\n"), "{out}");
+}
+
+/// A checker module compares an interface net through its port (`===` sees the Z), and a process
+/// that drives an interface variable with Z through a hierarchical name or an interface port
+/// makes it a net (t_tri_iface_semantics, t_tri_proc_reassign).
+#[test]
+fn interface_tristate_seen_through_ports_natively() {
+    let out = same(
+        "iface_tri_ports",
+        r#"interface ifc_cmp;
+  logic we;
+  tri [7:0] d;
+  logic [3:0] part;
+endinterface
+module drv_cmp (ifc_cmp io_ifc);
+  assign io_ifc.d = io_ifc.we ? 8'h5A : 8'hzz;
+  always_comb begin
+    io_ifc.part = 'z;
+    if (io_ifc.we) io_ifc.part[2:1] = 2'b10;
+  end
+endmodule
+module chk_cmp (ifc_cmp io_ifc, output logic is_z, output logic is_5a, output logic p);
+  assign is_z = (io_ifc.d === 8'hzz);
+  assign is_5a = (io_ifc.d === 8'h5A);
+  assign p = (io_ifc.part === 4'bz10z);
+endmodule
+module t;
+  ifc_cmp i_cmp ();
+  logic is_z, is_5a, p;
+  drv_cmp u_drv_cmp (.io_ifc(i_cmp));
+  chk_cmp u_chk_cmp (.io_ifc(i_cmp), .is_z(is_z), .is_5a(is_5a), .p(p));
+  initial begin
+    i_cmp.we = 1'b0;
+    #1 $display("%b %b %b", is_z, is_5a, i_cmp.part === 4'bzzzz);
+    i_cmp.we = 1'b1;
+    #1 $display("%b %b %b", is_z, is_5a, p);
+    $finish;
+  end
+endmodule
+"#,
+    );
+    assert!(out.starts_with("1 0 1\n0 1 1\n"), "{out}");
+}
+
+/// A task's output/inout argument of a different kind than the actual (a `real` actual for a
+/// `bit [7:0]` formal) goes through a temporary of the formal's type, converted on the way in
+/// and out (t_inout_pin_resizing).
+#[test]
+fn real_actual_for_integral_task_argument_natively() {
+    let out = same(
+        "real_task_arg",
+        r#"module t;
+  real dst_r;
+  bit unsigned [7:0] su;
+  bit signed [7:0] ss;
+  task cp_u(output bit unsigned [7:0] dst, input bit unsigned [7:0] src); dst = src; endtask
+  task cp_s(output bit signed [7:0] dst, input bit signed [7:0] src); dst = src; endtask
+  task io_s(inout bit signed [7:0] io, input bit signed [7:0] src); io = io + src; endtask
+  initial begin
+    su = 7; cp_u(dst_r, su); $display("%0.1f", dst_r);
+    ss = -7; cp_s(dst_r, ss); $display("%0.1f", dst_r);
+    dst_r = -3.0; ss = -7; io_s(dst_r, ss); $display("%0.1f", dst_r);
+    $finish;
+  end
+endmodule
+"#,
+    );
+    assert!(out.starts_with("7.0\n-7.0\n-10.0\n"), "{out}");
+}
+
+/// An `inout` port connected to an interface net by hierarchical name shares its storage, so the
+/// drivers on both sides resolve together (t_interface_inout_tristate).
+#[test]
+fn inout_port_aliases_a_hierarchical_net_natively() {
+    let out = same(
+        "inout_hier_alias",
+        r#"interface ifc;
+  wire [7:0] data;
+endinterface
+module dut (inout wire [7:0] data, input bit oe, input logic [7:0] val);
+  assign data = oe ? val : 8'hzz;
+endmodule
+module t;
+  ifc ifc0 ();
+  bit oe, top_oe;
+  logic [7:0] val, topval;
+  assign ifc0.data = top_oe ? topval : 8'hzz;
+  dut u (.data(ifc0.data), .oe(oe), .val(val));
+  initial begin
+    oe = 1; val = 8'hA5; top_oe = 0; topval = 0;
+    #1 $display("%b", ifc0.data === 8'hA5);
+    oe = 0; top_oe = 1; topval = 8'h3C;
+    #1 $display("%b", ifc0.data === 8'h3C);
+    top_oe = 0;
+    #1 $display("%b", ifc0.data === 8'hzz);
+    $finish;
+  end
+endmodule
+"#,
+    );
+    assert!(out.starts_with("1\n1\n1\n"), "{out}");
+}
+
+/// An `inout` port connected to a bit or part select of a net names those bits of the net: the
+/// child's drivers and the parent's resolve together, pulls included (t_strength_buf_not,
+/// t_tri_array_pull).
+#[test]
+fn inout_port_aliases_a_select_natively() {
+    let out = same(
+        "inout_select_alias",
+        r#"module drv1 (inout wire b);
+  reg v = 1;
+  buf (strong0, pull1) u (b, v);
+endmodule
+module drv2 (input oe, input [1:0] d, inout wire [1:0] z);
+  assign z = oe ? d : 2'bzz;
+endmodule
+module t;
+  wire [3:0] bus;
+  wire [5:0] wide;
+  reg oe = 0;
+  pullup pu0 (bus[0]);
+  pullup pu1 (bus[1]);
+  drv1 a (.b(bus[0]));
+  drv1 b (.b(bus[3]));
+  drv2 c (.oe(oe), .d(2'b10), .z(wide[4:3]));
+  assign wide[3] = 1'b0;
+  assign wide[1:0] = 2'bzz;
+  initial begin
+    #1 $display("%b %b", bus[1:0], bus[3]);
+    $display("%b", wide[4:3] === 2'bz0);
+    oe = 1;
+    #1 $display("%b", wide[4:3] === 2'b10);
+    $finish;
+  end
+endmodule
+"#,
+    );
+    assert!(out.starts_with("11 1\n1\n1\n"), "{out}");
+}
+
+/// An output `wire` of a child and the parent's `wire` it drives are one net (IEEE 1800-2023
+/// 23.3.3.1): a pull inside the child stays a pull next to the parent's strong driver, and the
+/// two-state OR of disagreeing strong drivers is back for a design that has strengths.
+#[test]
+fn output_net_collapses_into_parent_net_natively() {
+    let out = same(
+        "out_net_collapse",
+        r#"module c (output wire y);
+  pulldown (y);
+endmodule
+module c1 (output wire y);
+  pullup (y);
+endmodule
+module t;
+  wire w, v, a;
+  reg en = 0;
+  c u (.y(w));
+  c1 u1 (.y(v));
+  assign w = en ? 1'b1 : 1'bz;
+  assign v = en ? 1'b0 : 1'bz;
+  assign a = en ? 1'b0 : 1'bz;
+  assign a = 1'b1;
+  initial begin
+    #1 $display("%b %b", w === 1'b0, v === 1'b1);
+    en = 1;
+    #1 $display("%b %b %b", w === 1'b1, v === 1'b0, a === 1'b1);
+    $finish;
+  end
+endmodule
+"#,
+    );
+    assert!(out.starts_with("1 1\n1 1 1\n"), "{out}");
+}

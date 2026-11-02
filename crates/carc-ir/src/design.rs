@@ -648,6 +648,10 @@ pub struct VarAttrs {
     pub split_var: bool,
     /// `isolate_assignments`.
     pub isolate: bool,
+    /// A variable or port that procedural blocks drive with Z (V3Tristate): every process that
+    /// writes it is a separate driver of a resolved net, like a continuous assign. Without this
+    /// flag a procedural write overwrites the value.
+    pub proc_tri: bool,
 }
 
 /// A variable.

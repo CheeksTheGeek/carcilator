@@ -64,8 +64,29 @@ pub(crate) struct Cx<'a, 'd> {
     pub in_class: bool,
     /// The item being lowered can carry Z (`zset`): its expressions stay four-state in `nets4` mode.
     pub item_z: bool,
+    /// Lowering an `initial`/`always` process (not a function or a continuous assignment).
+    pub proc_item: bool,
+    /// Variables of this definition that a procedural assignment drives with Z (`zset`).
+    pub ptv: Vec<(Option<carc_ir::HierPath>, carc_ir::VarId)>,
     /// Code coverage points of this definition (`--coverage-line` and friends); `None` when off.
     pub cov: Option<crate::codecov::CovGen>,
+}
+
+/// Can the value of `e` have a Z bit that reaches the assignment target: a Z literal, or one
+/// that an arm of `?:`, a concatenation or a conversion passes on (not through an operator).
+fn rhs_drives_z(e: Expression<'_>) -> bool {
+    if let (Some(cv), Some(t)) = (e.constant_value(), e.expr_type())
+        && let Some(Const::Bits(b)) = const_of(&cv, &t)
+    {
+        return b.value.iter().zip(&b.unknown).any(|(v, u)| v & u != 0);
+    }
+    match e.kind() {
+        EK::ConditionalOp => e.operands().iter().skip(1).any(|o| rhs_drives_z(*o)),
+        EK::Concatenation => e.operands().iter().any(|o| rhs_drives_z(*o)),
+        EK::Replication => e.operands().last().is_some_and(|o| rhs_drives_z(*o)),
+        EK::Conversion => e.conversion_operand().is_some_and(rhs_drives_z),
+        _ => false,
+    }
 }
 
 impl Cx<'_, '_> {
@@ -699,7 +720,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     }
 
     /// A whole variable of this instance (or of a child, through a hierarchical name) of exactly
-    /// type `ty`, for an inout/ref port alias.
+    /// type `ty`, or a constant bit or part select of a packed variable that is as wide as the
+    /// port, for an inout/ref port alias.
     pub(crate) fn alias_target(
         &mut self,
         e: Expression<'d>,
@@ -710,14 +732,118 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         } else {
             e
         };
+        if matches!(e.kind(), EK::ElementSelect | EK::RangeSelect) {
+            let base = e.select_value()?;
+            let bt = base.expr_type()?;
+            if !bt.canonical().is_integral() || bt.canonical().is_unpacked_array() {
+                return None;
+            }
+            let (l, r, ew) = Self::packed_dim(&bt);
+            let desc = l >= r;
+            let pos = |i: i64| -> i64 {
+                (if desc {
+                    i - i64::from(r)
+                } else {
+                    i64::from(r) - i
+                }) * i64::from(ew)
+            };
+            let (lsb, w) = match e.kind() {
+                EK::ElementSelect => (pos(Self::const_i64(e.selector()?)?), ew),
+                _ if e.range_selection_kind().unwrap_or(0) == 0 => {
+                    let (a, b) = (
+                        Self::const_i64(e.range_left()?)?,
+                        Self::const_i64(e.range_right()?)?,
+                    );
+                    (pos(a).min(pos(b)), e.expr_type()?.bit_width() as u32)
+                }
+                _ => return None,
+            };
+            let pw = self.b.types().bits_info(ty)?.width;
+            let whole = bt.bit_width() as u32;
+            if lsb < 0 || pw != w || i64::from(whole) < lsb + i64::from(w) {
+                return None;
+            }
+            let (mut hp, vty) = self.alias_whole(base)?;
+            if w == whole {
+                // the whole variable, written as a select of all its bits
+                return (vty == ty).then_some(hp);
+            }
+            hp.sel = Some((lsb as u32, w));
+            return Some(hp);
+        }
+        let (hp, vty) = self.alias_whole(e)?;
+        (vty == ty).then_some(hp)
+    }
+
+    /// Is output port `port` (of the child with `cinfo`) a four-state `wire` net that the
+    /// connection `e` merges with a whole four-state `wire` of this definition? Only Z-carrying
+    /// nets are merged: an alias leaves the static schedule, and a net that cannot carry Z or a
+    /// strength gains nothing from it.
+    pub(crate) fn collapses_output_net(
+        &mut self,
+        cinfo: &crate::defs::DefInfo<'d>,
+        port: VarId,
+        e: Expression<'d>,
+        pty: TypeId,
+        def: &carc_ir::Definition,
+    ) -> bool {
+        if !self.cx.mode.nets4 || !cinfo.wire_ports.contains(&port) {
+            return false;
+        }
+        if !self.b.types().bits_info(pty).is_some_and(|i| i.four_state) {
+            return false;
+        }
+        let Some(t) = self.alias_target(e, pty) else {
+            return false;
+        };
+        t.sel.is_none()
+            && t.path == carc_ir::HierPath::here()
+            && (matches!(
+                def.vars[t.var].kind,
+                carc_ir::VarKind::Net {
+                    resolution: carc_ir::Resolution::Wire,
+                    ..
+                }
+            ) || self.cx.info().wire_ports.contains(&t.var))
+    }
+
+    /// The variable `e` names (this instance's own, or another's through a path) and its type.
+    fn alias_whole(&mut self, e: Expression<'d>) -> Option<(carc_ir::HierPlace, TypeId)> {
+        if e.kind() == EK::HierarchicalValue {
+            // `.io(ifc.data)`: the variable of another instance, named through a path.
+            let (place, pty) = self.hier_place(e.referenced_symbol()?, e.source_range())?;
+            return match place {
+                Place::Hier(path, var) => Some((
+                    carc_ir::HierPlace {
+                        path,
+                        var,
+                        sel: None,
+                    },
+                    pty,
+                )),
+                Place::Var(var) => Some((
+                    carc_ir::HierPlace {
+                        path: carc_ir::HierPath::here(),
+                        var,
+                        sel: None,
+                    },
+                    pty,
+                )),
+                _ => None,
+            };
+        }
         if e.kind() != EK::NamedValue {
             return None;
         }
         let v = *self.cx.info().var_of.get(&e.referenced_symbol()?.id())?;
-        (self.var_ty(v) == ty).then(|| carc_ir::HierPlace {
-            path: carc_ir::HierPath::here(),
-            var: v,
-        })
+        Some((
+            carc_ir::HierPlace {
+                path: carc_ir::HierPath::here(),
+                var: v,
+                sel: None,
+            },
+            self.var_ty(v),
+        ))
     }
 
     /// The place of a named symbol and its type.
@@ -2567,6 +2693,29 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     }
 
     /// `a = b` used as an expression (and the statement form, with the value dropped).
+    /// Note the variables a Z-driving procedural assignment writes (`Cx::ptv`).
+    fn record_ptv(&mut self, p: &Place) {
+        match p {
+            Place::Var(v) => {
+                let k = (None, *v);
+                if !self.cx.ptv.contains(&k) {
+                    self.cx.ptv.push(k);
+                }
+            }
+            Place::Hier(h, v) => {
+                let k = (Some(h.clone()), *v);
+                if !self.cx.ptv.contains(&k) {
+                    self.cx.ptv.push(k);
+                }
+            }
+            Place::Index(b, _) | Place::Slice(b, _, _, _) | Place::Field(b, _) => {
+                self.record_ptv(b)
+            }
+            Place::Concat(ps) => ps.iter().for_each(|q| self.record_ptv(q)),
+            _ => {}
+        }
+    }
+
     pub(crate) fn assign_expr(&mut self, e: Expression<'d>, ty: TypeId) -> ValueId {
         let sp = e.source_range();
         let ops = e.operands();
@@ -2606,6 +2755,16 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let mut val = self.expr(rhs);
         if compound {
             self.lv_stack.pop();
+        }
+        // A procedural assignment of a Z literal makes its target a tri-state driver
+        // (V3Tristate): the variable becomes a net the processes drive (`zset`).
+        if self.cx.proc_item
+            && !compound
+            && !self.cx.mode.four_state
+            && !self.cx.mode.nets4
+            && rhs_drives_z(rhs)
+        {
+            self.record_ptv(&p);
         }
         val = self.fit(val, pty);
         self.set_loc(sp);
@@ -2912,7 +3071,24 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                             self.b.write(Place::Local(tmp), v, WriteKind::Blocking);
                         }
                         args.push(Arg::Place(Place::Local(tmp)));
-                        copy_back.push((p, tmp, cty));
+                        copy_back.push((p, tmp, cty, cty));
+                    }
+                    // A real actual for an integral formal (or the reverse): the formal gets a
+                    // temporary of its own type, converted on the way in and out (LRM 13.5).
+                    Some((p, cty))
+                        if self.real_mismatch(formals.get(i).copied(), cty).is_some() =>
+                    {
+                        let fty = self
+                            .real_mismatch(formals.get(i).copied(), cty)
+                            .unwrap_or(cty);
+                        let tmp = self.b.local("$conv", fty);
+                        if dir != sv_lang::ArgumentDirection::Out {
+                            let cur = self.b.read(p.clone(), cty);
+                            let v = self.real_int_convert(cur, fty);
+                            self.b.write(Place::Local(tmp), v, WriteKind::Blocking);
+                        }
+                        args.push(Arg::Place(Place::Local(tmp)));
+                        copy_back.push((p, tmp, fty, cty));
                     }
                     Some((p, _)) => args.push(Arg::Place(p)),
                     None => return self.poison(ty),
@@ -2924,11 +3100,48 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             Some((h, cs)) => self.vif_dispatch(h, cs, args, ty),
             None => self.b.emit(ty, Op::Call { callee, args }),
         };
-        for (p, tmp, cty) in copy_back {
-            let v = self.b.read(Place::Local(tmp), cty);
+        for (p, tmp, tty, cty) in copy_back {
+            let v = self.b.read(Place::Local(tmp), tty);
+            let v = if tty == cty {
+                v
+            } else {
+                self.real_int_convert(v, cty)
+            };
             self.b.write(p, v, WriteKind::Blocking);
         }
         call
+    }
+
+    /// The CIR type of formal `f` when it is real and the actual's type `actual` is integral or
+    /// the reverse (`None`: the types agree on that, or the formal's type is not known).
+    fn real_mismatch(&mut self, f: Option<Symbol<'d>>, actual: TypeId) -> Option<TypeId> {
+        let ft = f?.declared_type()?;
+        let fty = self.lty(&ft).ok()?;
+        let is_real =
+            |s: &mut Self, t: TypeId| matches!(s.b.types().get(t), carc_ir::Type::Real(_));
+        (is_real(self, fty) != is_real(self, actual)
+            && (self.is_bits(fty) || is_real(self, fty))
+            && (self.is_bits(actual) || is_real(self, actual)))
+        .then_some(fty)
+    }
+
+    /// `v` converted between a real and an integral type (`IntToReal` / rounding `RealToInt`).
+    fn real_int_convert(&mut self, v: ValueId, to: TypeId) -> ValueId {
+        let from = self.b.ty(v);
+        if matches!(self.b.types().get(to), carc_ir::Type::Real(_)) {
+            self.b.emit(to, Op::IntToReal(v))
+        } else if matches!(self.b.types().get(from), carc_ir::Type::Real(_)) {
+            let (w, sg) = self
+                .b
+                .types()
+                .bits_info(to)
+                .map_or((32, true), |i| (i.width, i.signed));
+            let it = self.b.types().bits(w, sg, false);
+            let r = self.b.emit(it, Op::RealToInt(v));
+            self.convert(r, to)
+        } else {
+            v
+        }
     }
 
     /// A call of a DPI-C import (`defs/dpi_import.rs` created the `DpiImport`).

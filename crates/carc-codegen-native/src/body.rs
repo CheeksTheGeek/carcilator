@@ -193,6 +193,8 @@ pub(crate) struct VarLoc {
     pub bits: bool,
     /// Net resolution kind (`carcilator_rt::native::net`) when the storage is driven by drivers.
     pub net: Option<u8>,
+    /// Procedural blocks drive the variable (`VarAttrs::proc_tri`): the process driver ids count.
+    pub proc_tri: bool,
 }
 
 /// The `World` field of variable `i` in the single-instance emitter: `s<i>`, or `g<j>.s<i>` when
@@ -220,6 +222,8 @@ pub(crate) struct Hier {
     /// Port aliases, resolved eagerly in instance order exactly as the interpreter builds
     /// `inst_cells` (`interp.rs` `build_cells`): (instance, port) to its storage.
     pub alias: HashMap<(usize, usize), (usize, usize)>,
+    /// Ports that name a bit range `(lsb, width)` of the storage they alias (`HierPlace::sel`).
+    pub view: HashMap<(usize, usize), (u32, u32)>,
     /// First kernel cell id of each package's variables.
     pub pkgbase: Vec<usize>,
     /// First kernel cell id of each class's statics.
@@ -355,6 +359,7 @@ impl<'a> Cx<'a> {
             cell,
             bits,
             net,
+            proc_tri: var.attrs.proc_tri,
         }
     }
 
@@ -389,6 +394,8 @@ struct PRes {
     native: Option<(usize, u32)>,
     /// Net storage: (driver-list field, resolution kind, width, four-state).
     net: Option<(String, u8, u32, bool)>,
+    /// With `net`: the variable is driven by processes too (`VarLoc::proc_tri`).
+    net_proc: bool,
     /// Is the root a local of a body that is not a frame?
     plain_local: bool,
     /// `Option<usize>` expressions, outermost array first.
@@ -407,6 +414,16 @@ struct PRes {
 }
 
 impl PRes {
+    /// The condition under which the process's store is a driver of the net: a continuous
+    /// driver always, a procedural one only for a variable procedural blocks drive.
+    fn is_driver(&self) -> String {
+        if self.net_proc {
+            "dr != 0".to_string()
+        } else {
+            format!("(dr != 0 && dr < {}usize)", crate::hier::PROC_DRIVER)
+        }
+    }
+
     fn base(&self) -> String {
         let mut s = self.root.clone();
         for i in 0..self.elems.len() {
@@ -697,6 +714,7 @@ impl<'a, 'b> Em<'a, 'b> {
         PRes {
             native: None,
             net: None,
+            net_proc: false,
             root,
             notify: None,
             nonbit: false,
@@ -921,21 +939,30 @@ impl<'a, 'b> Em<'a, 'b> {
             None
         };
         let loc = self.cx.var_loc(inst, v);
+        // the shared cell's width and state count (the port may name only some of its bits)
+        let sdecl = &self.cx.d.defs[self.cx.d.insts[carc_ir::InstId::new(loc.inst)].def].vars
+            [carc_ir::VarId::new(loc.var)];
         let net = loc.net.filter(|_| native.is_none()).map(|r| {
-            let i = types.bits_info(decl.ty).unwrap_or(BitsInfo {
+            let i = types.bits_info(sdecl.ty).unwrap_or(BitsInfo {
                 width: 1,
                 signed: false,
                 four_state: true,
             });
             (loc.net_field(), r, i.width, i.four_state)
         });
-        PRes {
+        let view = self
+            .cx
+            .hier
+            .as_ref()
+            .and_then(|h| h.view.get(&(inst, v)).copied());
+        let mut pr = PRes {
             root: match native {
                 Some((i, w)) => format!("bv({w}, w.sd.v{i} as u128)"),
                 None => format!("w.{}", loc.field),
             },
             native,
             net,
+            net_proc: loc.proc_tri,
             notify: Some(loc.cell),
             nonbit: !bits,
             plain_local: false,
@@ -946,7 +973,11 @@ impl<'a, 'b> Em<'a, 'b> {
             val: is_val(types, decl.ty),
             dsteps: vec![],
             pre: String::new(),
+        };
+        if let Some((l, w)) = view {
+            pr.push_bits(format!("Some({l}i64)"), w);
         }
+        pr
     }
 
     fn read_expr(&mut self, p: &Place, ty: carc_ir::TypeId) -> Res<String> {
@@ -1049,7 +1080,8 @@ impl<'a, 'b> Em<'a, 'b> {
                     format!("w.{df}[pos].1 = {nv};")
                 };
                 format!(
-                    "if dr != 0 {{ let pos = match w.{df}.iter().position(|d| d.0 == dr) {{ Some(p) => p, None => {{ w.{df}.push((dr, BitVec::all_z({wd}))); w.{df}.len() - 1 }} }}; {upd} }}"
+                    "if {} {{ let pos = match w.{df}.iter().position(|d| d.0 == dr) {{ Some(p) => p, None => {{ w.{df}.push((dr, BitVec::all_z({wd}))); w.{df}.len() - 1 }} }}; {upd} }}",
+                    pr.is_driver()
                 )
             }
             None => String::new(),
@@ -1098,7 +1130,8 @@ impl<'a, 'b> Em<'a, 'b> {
                 };
                 let _ = writeln!(
                     s,
-                    "if dr != 0 {{ let pos = match w.{df}.iter().position(|d| d.0 == dr) {{ Some(p) => p, None => {{ w.{df}.push((dr, BitVec::all_z({wd}))); w.{df}.len() - 1 }} }}; {upd} let r = net::resolve_net({res}, &w.{df}, &w.strn, &{base}); {base} = ops::fit(r, {wd}, {four}); }} else {{ {direct} }}"
+                    "if {} {{ let pos = match w.{df}.iter().position(|d| d.0 == dr) {{ Some(p) => p, None => {{ w.{df}.push((dr, BitVec::all_z({wd}))); w.{df}.len() - 1 }} }}; {upd} let r = net::resolve_net({res}, &w.{df}, &w.strn, &{base}); {base} = ops::fit(r, {wd}, {four}); }} else {{ {direct} }}",
+                    pr.is_driver()
                 );
             }
             _ => s.push_str(&direct),
@@ -2278,7 +2311,8 @@ impl<'a, 'b> Em<'a, 'b> {
                         let t = self.ticks_expr(d)?;
                         let n = l.trim_start_matches('p');
                         format!(
-                            "if dr != 0 {{ k.nba_after_inertial(((dr as u64) << 32) | {n}, {t}, Box::new(move |w: &mut World, k: &mut Kernel<World>| {{ {core} }})); }} else {{ k.nba_after({t}, Box::new(move |w: &mut World, k: &mut Kernel<World>| {{ {core} }})); }}"
+                            "if dr != 0 && dr < {}usize {{ k.nba_after_inertial(((dr as u64) << 32) | {n}, {t}, Box::new(move |w: &mut World, k: &mut Kernel<World>| {{ {core} }})); }} else {{ k.nba_after({t}, Box::new(move |w: &mut World, k: &mut Kernel<World>| {{ {core} }})); }}",
+                            crate::hier::PROC_DRIVER
                         )
                     }
                     Some(d) => format!(

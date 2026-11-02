@@ -169,6 +169,10 @@ pub(crate) struct DefInfo<'d> {
     pub port_inits: HashMap<VarId, Expression<'d>>,
     /// Declared initial state of sequential UDPs (hidden state variable, value).
     pub udp_init: Vec<(VarId, ConstBits)>,
+    /// Ports declared as nets of the default resolution (`output wire`, `inout tri`, an implicit
+    /// `output x`): a connection of such an output to a net of the parent merges the two nets
+    /// (IEEE 1800-2023 23.3.3.1, net collapsing).
+    pub wire_ports: HashSet<VarId>,
 }
 
 /// Package-scope variables and subroutines (packages and `$unit`), by slang symbol.
@@ -215,6 +219,8 @@ struct DefOut {
     saw_z: bool,
     /// Processes lowered with a Z literal (continuous assigns, net initialisers, gates, UDPs).
     z_lit: Vec<usize>,
+    /// Variables a procedural assignment drives with Z, by path from the definition (`zset`).
+    ptv: Vec<(Option<carc_ir::HierPath>, VarId)>,
     pkg_calls: Vec<(PkgId, FuncId)>,
 }
 
@@ -587,6 +593,7 @@ impl<'d> P1<'d> {
                     clk_item_of: HashMap::new(),
                     port_inits: HashMap::new(),
                     udp_init: Vec::new(),
+                    wire_ports: HashSet::new(),
                 });
                 (i, true)
             }
@@ -722,7 +729,16 @@ impl<'d> P1<'d> {
                     let Some(ty) = self.type_of(*m, "variable", keep4) else {
                         continue;
                     };
+                    let proc_tri = !is_net
+                        && self
+                            .mode
+                            .z
+                            .is_some_and(|z| z.ptv.contains(&(di, name.clone())));
                     let kind = match (port, is_net) {
+                        (None, false) if proc_tri => VarKind::Net {
+                            kind: carc_ir::NetKind::Wire,
+                            resolution: carc_ir::Resolution::Wire,
+                        },
                         // An input declared `tri0`/`tri1` is a net that pulls when nothing (or
                         // Z) drives it: `.tn()`, a missing pin, or a Z connection (23.3.3.2).
                         (Some(PortDir::Input), true)
@@ -746,7 +762,10 @@ impl<'d> P1<'d> {
                         ty,
                         kind,
                         init: None,
-                        attrs: VarAttrs::default(),
+                        attrs: VarAttrs {
+                            proc_tri,
+                            ..VarAttrs::default()
+                        },
                         loc: SrcLoc::NONE,
                     });
                     if matches!(port, Some(PortDir::Inout | PortDir::Output))
@@ -755,6 +774,12 @@ impl<'d> P1<'d> {
                         self.pull_ports.push((did, v, r));
                     }
                     let info = &mut self.infos[di];
+                    if is_net
+                        && port.is_some()
+                        && matches!(net_kinds(nk).1, Resolution::Wire)
+                    {
+                        info.wire_ports.insert(v);
+                    }
                     info.var_of.insert(m.id(), v);
                     info.var_by_name.insert(name.clone(), v);
                     info.var_ty.push(ty);
@@ -1202,13 +1227,22 @@ impl<'d> P1<'d> {
                 if !matches!(m.kind(), YK::Variable | YK::Net) {
                     continue;
                 }
-                let Some(ty) = self.type_of(m, "interface variable", m.kind() == YK::Net) else {
+                let mname = format!("{prefix}{}", m.name());
+                let aname = format!("{}{key}.{mname}", port.name());
+                self.z_cand.insert((di, aname.clone()));
+                // a plain variable the processes drive with Z is a four-state net at the
+                // interface; its aliases share the type (`zset`)
+                let keep4 = m.kind() == YK::Net
+                    || self
+                        .mode
+                        .z
+                        .is_some_and(|z| z.nets.contains(&(di, aname.clone())));
+                let Some(ty) = self.type_of(m, "interface variable", keep4) else {
                     continue;
                 };
-                let mname = format!("{prefix}{}", m.name());
                 let def = &mut self.out.defs[did];
                 let v = def.vars.push(Var {
-                    name: Symbol::new(&format!("{}{key}.{mname}", port.name())),
+                    name: Symbol::new(&aname),
                     ty,
                     kind: VarKind::Port {
                         dir: PortDir::Inout,
@@ -1459,9 +1493,13 @@ fn elaborate_in(
         procs: std::mem::take(&mut p.z_items),
         cand: std::mem::take(&mut p.z_cand),
         var_cand: std::mem::take(&mut p.z_var_cand),
+        ptv_raw: Vec::new(),
     };
     for (di, o) in outs.into_iter().enumerate() {
         zseeds.procs.extend(o.z_lit.iter().map(|i| (di, *i)));
+        zseeds
+            .ptv_raw
+            .extend(o.ptv.iter().map(|(h, v)| (di, h.clone(), *v)));
         let map = merge_types(&mut p.out.types, &o.types, seed_len);
         let mut def = o.def;
         remap_def(&mut def, &map, seed_len);
@@ -1736,6 +1774,8 @@ fn build_def<'d>(
         drive: None,
         in_class: false,
         item_z: false,
+        proc_item: false,
+        ptv: Vec::new(),
         cov: mode
             .code_cov
             .any()
@@ -1785,6 +1825,7 @@ fn build_def<'d>(
     let mut z_lit = Vec::new();
     for (idx, it) in info.items.iter().enumerate() {
         cx.item_z = mode.z.is_none_or(|z| z.procs.contains(&(me, idx)));
+        cx.proc_item = matches!(it, Item::Proc(_));
         let saw_before = std::mem::replace(&mut cx.saw_z, false);
         let (kind, sens, body) = lower_item(&mut cx, &mut types, it);
         if cx.saw_z
@@ -1797,6 +1838,7 @@ fn build_def<'d>(
         }
         cx.saw_z |= saw_before;
         cx.item_z = false;
+        cx.proc_item = false;
         let bid = def.bodies.push(body);
         if let Some(d) = cx.drive.take() {
             def.drives.push((carc_ir::id(def.procs.len()), d));
@@ -1855,6 +1897,7 @@ fn build_def<'d>(
     crate::sampled::finish_samples(&mut cx, &mut types, &mut def);
     crate::codecov::finish(&mut cx, &mut types, &mut def, me, tree);
     finish_waits(&mut cx, &mut types, &mut def.bodies);
+    let ptv = std::mem::take(&mut cx.ptv);
     DefOut {
         def,
         types,
@@ -1862,6 +1905,7 @@ fn build_def<'d>(
         names: std::mem::take(&mut cx.locs.names),
         saw_z: cx.saw_z,
         z_lit,
+        ptv,
         pkg_calls: std::mem::take(&mut cx.pkg_calls),
         msgs: cx.msgs,
     }
@@ -1970,6 +2014,8 @@ fn build_pkg<'d>(
         drive: None,
         in_class: false,
         item_z: false,
+        proc_item: false,
+        ptv: Vec::new(),
         cov: None,
     };
     let mut func_msgs = Vec::new();
@@ -2482,6 +2528,17 @@ fn lower_conns<'d>(
                 let v = lw.fit(v, pty);
                 lw.b.write(hp, v, WriteKind::Blocking);
             }
+            Some(sv_lang::ArgumentDirection::Out)
+                if lw.collapses_output_net(cinfo, port, e, pty, def) =>
+            {
+                // The output net and the parent's net are one net: the child's drivers join the
+                // parent's own, at their own strengths (IEEE 1800-2023 23.3.3.1).
+                let target = lw
+                    .alias_target(e, pty)
+                    .unwrap_or_else(|| unreachable!("checked by collapses_output_net"));
+                out.push(PortBinding::Alias { port, target });
+                continue;
+            }
             Some(sv_lang::ArgumentDirection::Out) => {
                 let target = if e.kind() == sv_lang_kinds::ExpressionKind::Assignment {
                     e.operands().first().copied().unwrap_or(e)
@@ -2540,11 +2597,19 @@ fn lower_conns<'d>(
                         root: carc_ir::HierRoot::Up(0),
                         steps: Vec::new(),
                     };
-                    return Some(carc_ir::HierPlace { path, var: v });
+                    return Some(carc_ir::HierPlace {
+                        path,
+                        var: v,
+                        sel: None,
+                    });
                 }
                 let v = *cx.all[cx.tree.def[t]].var_by_name.get(member)?;
                 let path = cx.tree.rel_path(cx.info().rep_inst, t)?;
-                Some(carc_ir::HierPlace { path, var: v })
+                Some(carc_ir::HierPlace {
+                    path,
+                    var: v,
+                    sel: None,
+                })
             });
             out.push(match target {
                 Some(target) => PortBinding::Alias {

@@ -115,8 +115,18 @@ fn is_bare_port_decl(m: &str, off: usize) -> bool {
         && !words.any(|w| {
             matches!(
                 w,
-                "wire" | "tri" | "wand" | "wor" | "triand" | "trior" | "tri0" | "tri1" | "trireg"
-                    | "supply0" | "supply1" | "uwire"
+                "wire"
+                    | "tri"
+                    | "wand"
+                    | "wor"
+                    | "triand"
+                    | "trior"
+                    | "tri0"
+                    | "tri1"
+                    | "trireg"
+                    | "supply0"
+                    | "supply1"
+                    | "uwire"
             )
         })
 }

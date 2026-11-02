@@ -16,9 +16,9 @@
 
 use crate::{DiagInfo, Msg};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use sv_lang::Symbol as SSym;
 use sv_lang::{Design, Expression, SymbolId};
 use sv_lang_kinds::{ExpressionKind as EK, SymbolKind as YK};
-use sv_lang::Symbol as SSym;
 
 #[derive(Clone, Debug)]
 struct Loc {
@@ -153,7 +153,11 @@ impl<'d> Checker<'d> {
             let off = s + at;
             let before = &text.as_bytes()[..off];
             let line = before.iter().filter(|&&c| c == b'\n').count() as u32 + 1;
-            let col = (off - before.iter().rposition(|&c| c == b'\n').map_or(0, |i| i + 1)) as u32
+            let col = (off
+                - before
+                    .iter()
+                    .rposition(|&c| c == b'\n')
+                    .map_or(0, |i| i + 1)) as u32
                 + 1;
             return Some(Loc {
                 file: carc_front::compile::display_name(file),
@@ -172,7 +176,11 @@ impl<'d> Checker<'d> {
             let off = n.byte_range().start.min(text.len());
             let before = &text.as_bytes()[..off];
             let line = before.iter().filter(|&&c| c == b'\n').count() as u32 + 1;
-            let col = (off - before.iter().rposition(|&c| c == b'\n').map_or(0, |i| i + 1)) as u32
+            let col = (off
+                - before
+                    .iter()
+                    .rposition(|&c| c == b'\n')
+                    .map_or(0, |i| i + 1)) as u32
                 + 1;
             let len = text[off..]
                 .bytes()
@@ -456,8 +464,8 @@ impl<'d> Checker<'d> {
                         _ => {
                             mark(&mut opaque, lhs);
                             if s0 != s1 {
-                                let at = self
-                                    .locate(crate::fsmcov::Pos::AssignOp(lhs.source_range()));
+                                let at =
+                                    self.locate(crate::fsmcov::Pos::AssignOp(lhs.source_range()));
                                 if let Some(at) = at {
                                     self.push(
                                         &at,
@@ -582,8 +590,7 @@ impl<'d> Checker<'d> {
                 if r.s0 == r.s1 || single {
                     continue;
                 }
-                if let Some(at) = self.locate(crate::fsmcov::Pos::AssignOp(r.lhs.source_range()))
-                {
+                if let Some(at) = self.locate(crate::fsmcov::Pos::AssignOp(r.lhs.source_range())) {
                     self.push(
                         &at,
                         "Unsupported: Unable to resolve unequal strength specifier".to_string(),
@@ -858,8 +865,8 @@ pub(crate) fn check(design: &Design) -> Vec<Msg> {
 fn text_mentions_tristate(text: &str) -> bool {
     const WORDS: &[&str] = &[
         "pullup", "pulldown", "strong0", "strong1", "weak0", "weak1", "pull0", "pull1", "supply0",
-        "supply1", "tri ", "tri\t", "tri[", "tri0", "tri1", "'bz", "'bZ", "'z", "'Z", "'hz",
-        "'hZ", "'bx",
+        "supply1", "tri ", "tri\t", "tri[", "tri0", "tri1", "'bz", "'bZ", "'z", "'Z", "'hz", "'hZ",
+        "'bx",
     ];
     WORDS.iter().any(|w| text.contains(w))
 }

@@ -2313,7 +2313,11 @@ impl SrcCache {
     }
 
     /// `(file, line, column, length)` of a position of Verilator's tree for `p`.
-    pub(crate) fn locate(&mut self, d: &sv_lang::Design, p: Pos) -> Option<(String, u32, u32, u32)> {
+    pub(crate) fn locate(
+        &mut self,
+        d: &sv_lang::Design,
+        p: Pos,
+    ) -> Option<(String, u32, u32, u32)> {
         let at = |loc: sv_lang::SourceLoc| d.session().resolve_location(loc);
         match p {
             Pos::Abs(line, col) => {

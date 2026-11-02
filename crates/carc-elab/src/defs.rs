@@ -1816,8 +1816,7 @@ fn build_def<'d>(
             let Some(init) = vs.initializer().filter(|i| i.constant_value().is_some()) else {
                 continue;
             };
-            if vs.net_delay().is_some() || !crate::prim::pair_is_default(&vs.net_drive_strength())
-            {
+            if vs.net_delay().is_some() || !crate::prim::pair_is_default(&vs.net_drive_strength()) {
                 continue;
             }
             let ty = info.var_ty[vi];

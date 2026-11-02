@@ -53,7 +53,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             EK::ElementSelect => lhs.selector().is_some_and(|i| Self::const_i64(i).is_none()),
             EK::RangeSelect => {
                 lhs.range_selection_kind().unwrap_or(0) != 0
-                    && lhs.range_left().is_some_and(|i| Self::const_i64(i).is_none())
+                    && lhs
+                        .range_left()
+                        .is_some_and(|i| Self::const_i64(i).is_none())
             }
             _ => false,
         };
@@ -69,7 +71,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let Some(info) = self.b.types().bits_info(pty).filter(|i| i.four_state) else {
             return;
         };
-        let z = self.b.lit(&format!("{}'b{}", info.width, "z".repeat(info.width as usize)));
+        let z = self.b.lit(&format!(
+            "{}'b{}",
+            info.width,
+            "z".repeat(info.width as usize)
+        ));
         self.b.write(p, z, WriteKind::Blocking);
     }
 

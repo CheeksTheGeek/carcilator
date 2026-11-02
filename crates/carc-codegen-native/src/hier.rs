@@ -1006,7 +1006,7 @@ pub(crate) fn emit_planned(
     let mut st_fields = String::new();
     let mut st_inits = String::new();
     // DPI exports first: they request the SV functions they call. Only an import can call one.
-    let dpi_exports = if design.exports.is_empty() || design.imports.is_empty() {
+    let dpi_exports = if design.exports.is_empty() || (design.imports.is_empty() && !lay.cxx_main) {
         String::new()
     } else {
         crate::dpi::exports(design, &mut cx, lay.dpi_rust, &BTreeSet::new())?
@@ -1120,7 +1120,7 @@ pub(crate) fn emit_planned(
         "pub struct World {{\n{fields}    pub k: Vec<BitVec>,\n    pub drv: usize,\n    pub strn: Vec<(usize, u8, u8)>,\n    pub time0: Vec<u32>,\n{sd_field}{frame_fields}{st_fields}}}\n\n{new_fn}{init_fns}{}\n{fn_structs}\n{}{}\n{inst_structs}{start_fns}",
         out.frames, out.funcs, cx.extra_funcs
     );
-    let uses_dpi = !cx.imports.is_empty();
+    let uses_dpi = !cx.imports.is_empty() || (lay.cxx_main && !design.exports.is_empty());
     if uses_dpi {
         s.push_str(&crate::dpi::prelude_hier(design, lay.dpi_rust));
         s.push_str(&dpi_exports);

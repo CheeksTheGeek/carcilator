@@ -472,9 +472,9 @@ fn native_flow(
                 .and_then(|p| std::fs::read_to_string(p).ok())
                 .unwrap_or_default();
             if !opts.flag("vpi")
-                && let Some(name) = crate::dpi_lib::cxx_top_name(&text, prefix)
+                && let name = crate::dpi_lib::cxx_top_name(&text, prefix)
+                    .unwrap_or_else(|| "TOP".to_owned())
                 && !name.is_empty()
-                && name != "TOP"
             {
                 let mut named = d.clone();
                 if let Some(&top) = named.tops.first() {
@@ -514,6 +514,7 @@ fn native_flow(
     gopts.vpi = opts.flag("vpi");
     gopts.vpi_nonfatal = parts.vpi_main;
     gopts.vpi_flat_scope = parts.cpp_main.is_some();
+    gopts.cxx_main = parts.cpp_main.is_some();
     if opts.trace || opts.trace_enabled_vcd || opts.trace_enabled_fst || opts.trace_enabled_saif {
         gopts.trace = Some(carc_codegen_native::TraceOpts {
             depth: opts.int("trace-depth").max(0) as u32,

@@ -1150,7 +1150,7 @@ pub(crate) fn exports(
             };
             let _ = write!(
                 out,
-                "#[unsafe(no_mangle)]\npub extern \"C\" fn {name}({}){cret} {{\n    {static_entry}let (pw, pk) = DPI_PTRS.get();\n    if pw.is_null() {{\n        eprintln!(\"%Error: DPI export `{name}` called outside a DPI import\");\n        std::process::abort();\n    }}\n    // SAFETY: `DPI_PTRS` is set by the import wrapper that is running; it does not touch the\n    // model while the callee runs, so this is the only live reference.\n    let (w, k) = unsafe {{ (&mut *pw, &mut *pk) }};\n    {c_pre}let r = {};\n    {c_post}{}\n}}\n\n",
+                "#[unsafe(no_mangle)]\npub extern \"C\" fn {name}({}){cret} {{\n    {static_entry}let (mut pw, mut pk) = DPI_PTRS.get();\n    if pw.is_null() && let Some(a) = carcilator_rt::native::vpi::access() {{\n        // A C++ test `main` calling the export between `eval`s (`carcilator_vpi::shim`); like\n        // Verilator it must have selected a scope (`svSetScope`) first.\n        if carcilator_dpi::scope::current_scope().is_null() {{\n            println!(\"%Error: unknown:0: Testbench C called '{name}' but scope wasn't set, perhaps due to dpi import call without 'context', or missing svSetScope (IEEE 1800-2023 35.5.3)\\nAborting...\");\n            std::process::exit(1);\n        }}\n        (pw, pk) = (a.w.cast(), a.k.cast());\n    }}\n    if pw.is_null() {{\n        eprintln!(\"%Error: DPI export `{name}` called outside a DPI import\");\n        std::process::abort();\n    }}\n    // SAFETY: `DPI_PTRS` is set by the import wrapper that is running; it does not touch the\n    // model while the callee runs, so this is the only live reference.\n    let (w, k) = unsafe {{ (&mut *pw, &mut *pk) }};\n    {c_pre}let r = {};\n    {c_post}{}\n}}\n\n",
                 c_params.join(", "),
                 call_core(&c_call, "dpi_scope_inst()"),
                 if void { String::new() } else { cconv }
@@ -1218,7 +1218,7 @@ pub(crate) fn prelude_hier(d: &Design, rust: bool) -> String {
         }
         parts.reverse();
         let path = parts.join(".");
-        let name = if path.starts_with("top.") {
+        let name = if d.insts[d.tops[0]].name.as_str().contains('.') {
             path.clone()
         } else {
             format!("top.{path}")

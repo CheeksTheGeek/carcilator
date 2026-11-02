@@ -73,6 +73,10 @@ pub struct GenOptions {
     /// The testbench builds the model with the empty name (`new Vtop{ctx, ""}`): the top scope
     /// is the top module's own name (`t`), not `top.t`.
     pub vpi_flat_scope: bool,
+    /// A C++ `main` drives the model (`carcilator_vpi::shim`): DPI exports are emitted even
+    /// without imports, and the model is found through the VPI access pointers when no import
+    /// wrapper is running.
+    pub cxx_main: bool,
     /// Extra `[dependencies]` lines (`name = { path = "..." }`) for the top crate, for a
     /// `testbench` that calls into them.
     pub extra_deps: Vec<String>,
@@ -107,6 +111,7 @@ impl Default for GenOptions {
             vpi: false,
             vpi_nonfatal: false,
             vpi_flat_scope: false,
+            cxx_main: false,
             extra_deps: Vec::new(),
             main_tail: String::new(),
             trace: None,
@@ -186,6 +191,7 @@ pub fn check(design: &Design, opts: &GenOptions) -> Result<(), GenError> {
         vpi: opts.vpi,
         vpi_nonfatal: opts.vpi_nonfatal,
         vpi_flat_scope: opts.vpi_flat_scope,
+        cxx_main: opts.cxx_main,
         max_ops: opts.max_ops_per_fn,
         trace: opts.trace.as_ref(),
         x_initial_edge: opts.x_initial_edge,
@@ -207,6 +213,7 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         vpi: opts.vpi,
         vpi_nonfatal: opts.vpi_nonfatal,
         vpi_flat_scope: opts.vpi_flat_scope,
+        cxx_main: opts.cxx_main,
         max_ops: opts.max_ops_per_fn,
         trace: opts.trace.as_ref(),
         x_initial_edge: opts.x_initial_edge,

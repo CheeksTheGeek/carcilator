@@ -55,6 +55,8 @@ pub(crate) struct Layout<'a> {
     pub vpi_nonfatal: bool,
     /// See `GenOptions::vpi_flat_scope`.
     pub vpi_flat_scope: bool,
+    /// See `GenOptions::cxx_main`.
+    pub cxx_main: bool,
     /// See `GenOptions::max_ops_per_fn`.
     pub max_ops: usize,
     /// See `GenOptions::trace`.
@@ -1076,7 +1078,7 @@ fn emit_with(
         cx.imports.extend(p.dpi_imports.iter().copied());
     }
     let no_st_exports = BTreeSet::new();
-    let dpi_exports = if design.exports.is_empty() || cx.imports.is_empty() {
+    let dpi_exports = if design.exports.is_empty() || (cx.imports.is_empty() && !lay.cxx_main) {
         String::new()
     } else {
         let st = plan.as_ref().map_or(&no_st_exports, |p| &p.dpi_exports);
@@ -1150,12 +1152,13 @@ fn emit_with(
         s,
         "{group_defs}pub struct World {{\n{fields}    pub k: Vec<BitVec>,\n{frame_fields}{st_fields}{sd_field}}}\n\n{new_fn}{init_fns}{frames}\n{fn_structs}\n{funcs}"
     );
-    let uses_dpi = !cx.imports.is_empty();
+    let uses_dpi = !cx.imports.is_empty() || (lay.cxx_main && !design.exports.is_empty());
     // The scope name is the model name `top` and the instance path (the elaborator already put
     // the model name in front when the run named one).
     let dpi_scope = {
         let n = design.insts[inst].name.as_str();
-        if n.starts_with("top.") {
+        // `<model name>.<module>` when the run named the model (`top.t`, `TOP.testbench`).
+        if n.contains('.') {
             n.to_string()
         } else {
             format!("top.{n}")

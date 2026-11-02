@@ -1136,7 +1136,7 @@ impl<'a, 'b> Em<'a, 'b> {
                 let lbo = if pr.lsb.is_some() { "Some(lb)" } else { "None" };
                 let _ = writeln!(
                     s,
-                    "if {} {{ net::drive(&mut w.{df}, dr, {wd}, {lbo}, &{nv}, {res}, &w.strn, &mut {base}, {four}); }} else {{ {direct} }}",
+                    "if {} {{ let df_ = std::ptr::addr_of_mut!(w.{df}); let b_ = std::ptr::addr_of_mut!({base}); unsafe {{ net::drive(&mut *df_, dr, {wd}, {lbo}, &{nv}, {res}, &w.strn, &mut *b_, {four}); }} }} else {{ {direct} }}",
                     pr.is_driver()
                 );
             }

@@ -291,6 +291,86 @@ fn running_ctx<R>(f: impl FnOnce(&mut carcilator_rt::Context) -> R) -> Option<R>
     Some(f(unsafe { &mut *a.ctx }))
 }
 
+thread_local! {
+    /// A C++ `VerilatedContext` object not (yet) attached to a model owns its own Rust context,
+    /// so that one made only to try `assertOn` or `commandArgsAdd` does not touch the model's.
+    /// `bound` is set when a model is built on it (or it is the default context): its calls
+    /// then reach the running model's context, which is the only one the process drives.
+    static LOCAL: RefCell<Vec<Option<(ContextRef, bool)>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// `new VerilatedContext`: returns its id.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_ctx_new() -> i32 {
+    LOCAL.with(|l| {
+        let mut l = l.borrow_mut();
+        l.push(Some((ContextRef::new(), false)));
+        l.len() as i32 - 1
+    })
+}
+
+/// A model was built on context `id` (`VerilatedModel(VerilatedContext&)`), or it is the
+/// default context.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_ctx_bind(id: i32) {
+    LOCAL.with(|l| {
+        if let Some(Some(e)) = l.borrow_mut().get_mut(id as usize) {
+            e.1 = true;
+        }
+    });
+}
+
+/// `delete contextp`.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_ctx_delete(id: i32) {
+    LOCAL.with(|l| {
+        if let Some(e) = l.borrow_mut().get_mut(id as usize) {
+            *e = None;
+        }
+    });
+}
+
+/// The Rust context behind C++ context `id`: the model's once bound, its own before.
+fn ctx_of(id: i32) -> Option<ContextRef> {
+    let own = LOCAL.with(|l| {
+        l.borrow()
+            .get(id as usize)
+            .and_then(|e| e.as_ref())
+            .map(|(c, bound)| (!*bound).then(|| c.clone()))
+    });
+    match own {
+        Some(Some(c)) => Some(c),
+        _ => ctx_ref(),
+    }
+}
+
+/// `VerilatedContext::assertOn(flag)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_ctx_set_assert_on(id: i32, f: i32) {
+    if let Some(c) = ctx_of(id) {
+        c.set_assert_on(f != 0);
+    }
+}
+
+/// `VerilatedContext::assertOn()`.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_ctx_assert_on(id: i32) -> i32 {
+    ctx_of(id).map_or(1, |c| i32::from(c.assert_on()))
+}
+
+/// `VerilatedContext::commandArgsAdd(argc, argv)`: on a context of its own the arguments are
+/// applied (`+verilator+assert+lock`, ...); on the model's the process arguments are loaded
+/// already.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_ctx_command_args_add(id: i32, argc: i32, argv: *const *const c_char) {
+    let Some(c) = ctx_of(id) else { return };
+    let args: Vec<String> = (0..argc.max(0) as usize)
+        // SAFETY: `argv` holds `argc` NUL-terminated strings.
+        .map(|i| name_of(unsafe { *argv.add(i) }))
+        .collect();
+    c.command_args(&args);
+}
+
 /// `VerilatedContext::gotFinish()`.
 #[unsafe(no_mangle)]
 pub extern "C" fn carc_shim_got_finish() -> i32 {
@@ -730,6 +810,12 @@ pub fn anchors() -> Vec<usize> {
         carc_shim_rand_seed as *const () as usize,
         carc_shim_trace_ever_on as *const () as usize,
         carc_shim_cov_write as *const () as usize,
+        carc_shim_ctx_new as *const () as usize,
+        carc_shim_ctx_bind as *const () as usize,
+        carc_shim_ctx_delete as *const () as usize,
+        carc_shim_ctx_set_assert_on as *const () as usize,
+        carc_shim_ctx_assert_on as *const () as usize,
+        carc_shim_ctx_command_args_add as *const () as usize,
         carc_shim_timeunit_string as *const () as usize,
         carc_shim_timeprecision_string as *const () as usize,
         carc_shim_plus_match as *const () as usize,

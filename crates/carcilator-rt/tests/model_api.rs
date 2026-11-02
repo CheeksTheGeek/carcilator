@@ -348,3 +348,21 @@ fn context_controls_round_trip() {
     assert!(out.starts_with("hello\n"), "{out}");
     assert!(out.contains("x.sv:3: Verilog $finish"), "{out}");
 }
+
+/// `assertOn(false)` clears the state the generated assertions read (`AssertQuery::On/AnyOn`)
+/// on that context only, and `+verilator+assert+lock` makes it a no-op (t_assert_ctl_arg).
+#[test]
+fn assert_on_is_per_context_and_lockable() {
+    use carcilator_rt::assertctl::AssertQuery;
+    let (a, b) = (ContextRef::for_test(), ContextRef::for_test());
+    a.set_assert_on(false);
+    assert!(!a.assert_on());
+    for q in [AssertQuery::On, AssertQuery::AnyOn, AssertQuery::FailOn] {
+        let expect = u32::from(q != AssertQuery::On && q != AssertQuery::AnyOn);
+        assert_eq!(a.assert_ctl_get(q, 1, 1), expect, "{q:?}");
+    }
+    assert!(b.assert_on(), "another context keeps its own state");
+    b.command_args(&["+verilator+assert+lock"]);
+    b.set_assert_on(false);
+    assert!(b.assert_on(), "locked: assertOn(false) is ignored");
+}

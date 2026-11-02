@@ -74,6 +74,12 @@ void carc_shim_set_rand_seed(int n);
 int carc_shim_rand_seed(void);
 void carc_shim_trace_ever_on(int f);
 void carc_shim_cov_write(const char* path);
+int carc_shim_ctx_new(void);
+void carc_shim_ctx_bind(int id);
+void carc_shim_ctx_delete(int id);
+void carc_shim_ctx_set_assert_on(int id, int flag);
+int carc_shim_ctx_assert_on(int id);
+void carc_shim_ctx_command_args_add(int id, int argc, const char* const* argv);
 const char* carc_shim_timeunit_string(void);
 const char* carc_shim_timeprecision_string(void);
 int carc_shim_plus_match(const char* prefix, char* out, size_t cap);
@@ -215,12 +221,20 @@ typedef VerilatedCov VerilatedCovContext;
 
 class VerilatedContext {
 public:
-    VerilatedContext() {}
-    ~VerilatedContext() {}
+    VerilatedContext() : m_id(carc_shim_ctx_new()) {}
+    ~VerilatedContext() { carc_shim_ctx_delete(m_id); }
+    VerilatedContext(const VerilatedContext&) = delete;
+    VerilatedContext& operator=(const VerilatedContext&) = delete;
+    // A model built on this context (or the default context): its calls reach the running model.
+    void carcBind() { carc_shim_ctx_bind(m_id); }
     void commandArgs(int argc, const char** argv) { carc_shim_command_args(argc, argv); }
     void commandArgs(int argc, char** argv) { carc_shim_command_args(argc, argv); }
-    void commandArgsAdd(int argc, const char** argv) { carc_shim_command_args(argc, argv); }
-    void commandArgsAdd(int argc, char** argv) { carc_shim_command_args(argc, argv); }
+    void commandArgsAdd(int argc, const char** argv) {
+        carc_shim_ctx_command_args_add(m_id, argc, argv);
+    }
+    void commandArgsAdd(int argc, char** argv) {
+        carc_shim_ctx_command_args_add(m_id, argc, argv);
+    }
     const char* commandArgsPlusMatch(const char* prefixp) {
         return Verilated::commandArgsPlusMatch(prefixp);
     }
@@ -238,8 +252,8 @@ public:
     bool useNumaAssign() const { return false; }
     void quiet(bool) {}
     void calcUnusedSigs(bool) {}
-    void assertOn(bool) {}
-    bool assertOn() const { return true; }
+    void assertOn(bool flag) { carc_shim_ctx_set_assert_on(m_id, flag); }
+    bool assertOn() const { return carc_shim_ctx_assert_on(m_id) != 0; }
     void traceEverOn(bool flag) { carc_shim_trace_ever_on(flag); }
     void randReset(int val) { carc_shim_set_rand_reset(val); }
     void randSeed(int val) { carc_shim_set_rand_seed(val); }
@@ -260,12 +274,14 @@ public:
     const char* productName() const { return Verilated::productName(); }
     const char* productVersion() const { return Verilated::productVersion(); }
 private:
+    int m_id;
     VerilatedCov m_cov;
 };
 
 inline void Verilated::mkdir(const char* dirname) { ::mkdir(dirname, 0777); }
 inline VerilatedContext* Verilated::defaultContextp() {
     static VerilatedContext s_default;
+    s_default.carcBind();
     return &s_default;
 }
 inline VerilatedContext* Verilated::threadContextp() { return defaultContextp(); }
@@ -273,7 +289,9 @@ inline void Verilated::threadContextp(VerilatedContext*) {}
 
 class VerilatedModel {
 public:
-    explicit VerilatedModel(VerilatedContext& context) : m_contextp(&context) {}
+    explicit VerilatedModel(VerilatedContext& context) : m_contextp(&context) {
+        context.carcBind();
+    }
     virtual ~VerilatedModel() {}
     VerilatedContext* contextp() const { return m_contextp; }
     virtual const char* name() const = 0;

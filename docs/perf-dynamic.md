@@ -440,3 +440,83 @@ Start: integ/v13 `84a5f65`. Host CPUs 16-31, one build at a time, stdout compare
   cut the 213 M steps run (130 M strictly needed).
 * EH2, E902, E906, C906 were not re-measured in this lane (EH2: 30 "keeps a local" and 17 "wide value reached an
   integer-only path" units remain to be looked at).
+
+---
+
+# Lane v8-speed2: testbench memories and four-state values on the static path (2026-11-02)
+
+Start: lane/v8-speed 4a26875. Host CPUs 16-31, shared with other lanes (wall times below were measured while
+other builds and simulations ran; treat them as +-15%). Stdout is compared with Verilator's (`-` lines removed).
+
+## 22. What the profile said
+
+* **E203 nodelay**: the TCM RAM models (`sirv_sim_ram`) are written by one clocked block **per byte lane**
+  (`mem_r[addr][8*i+7:8*i] <= din[..]`, MW blocks) plus a one-shot testbench `initial` that loads the array
+  through a hierarchical name. The schedule reported `Conflict(ProceduralShared)` for all the writers (a dynamic
+  address widens each store to the whole array, so the lanes "overlap"); they went dynamic, and the closure took
+  the ICB logic that reads the RAM output with them.
+* After that the planner refused the design outright (`unpacked array moved by dynamic code and read by comb`):
+  a native array the event-driven loader writes and static combinational logic reads had no change notification.
+* The 32 `dout[i] = (dout_pre[i] === 1'bx) ? 0 : dout_pre[i]` units were "four-state value in the static path":
+  the operand is two-state storage cast to four-state, compared against an X literal.
+
+## 23. What changed
+
+| change | where | effect |
+|---|---|---|
+| several clocked bodies of one instance with the same clock/reset edges, non-blocking writers of one array, whose stores are **constant part selects that are pairwise disjoint** (the byte-lane writers) are not a driver conflict (`element_ranges`: every store of the body must be `var[addr][const +: w]`, no calls or system tasks, no concat/hierarchical store) | `carc-schedule build.rs same_edge_nba_writers` | E203 ITCM/DTCM writers static |
+| a native array that event-driven code stores to (testbench loader, `$readmem`) and static combinational logic reads is a *dirty input*: the store's `k.dirty_in` marks the readers (flattened designs; the array has no value to compare, so both entry points of the static evaluation consume the dirty list) | `stat.rs` (`arr_arms`, `arr_in`) | the plan no longer fails; EH2/EH1/E203 loaders keep the arrays native |
+| `x === c` / `x !== c` where `c` has an X/Z bit and `x` is known binary folds to 0 / 1 (Verilator folds it on its two-state values) | `carc-opt fold.rs` (outside the lane) | 32 E203 units, 16 per fixture RAM, static |
+| static values up to 16384 bits (was 8192): the 10240-bit `int_in_id` of the C906 PLIC arbiter | `fast.rs MAX_WIDE` | C906: 4319 -> 127 dynamic units |
+
+## 24. Numbers (stdout identical to Verilator's unless stated)
+
+| design / test | before | after |
+|---|---|---|
+| E203:nodelay hello | 1.06 s | 0.29-0.35 s |
+| E203:nodelay cmark `+iterations=1` (541305 cycles) | 416 s (2.7 kcycles/s) | 82-86 s (6.5 kcycles/s); dynamic units 318 -> 273 of 25099 |
+| EH2:default hello | 3.1 s | 0.42 s |
+| EH2:default cmark_iccm_mt (Verilator 35 s) | timeout 1800 s | 307 s |
+| EH1:default dhry (Verilator 75 s) | timeout 1800 s | 894 s |
+| E906 cmark (Verilator 105 s) | 1590 s | 1262 s |
+| C906 memcpy / cmark (Verilator 34 / 35 s) | 642 / 598 s | 614 / 608 s (4319 -> 127 dynamic units, no per-cycle gain) |
+| EL2:default dhry (Verilator 50 s) | 850 s | 860 s (unchanged: nothing of this lane applies) |
+| E902 cmark (Verilator 167 s) | 2199 s | not within 1800 s under load (see 25) |
+
+## 25. What is not done, with the measured reason
+
+* **E203 full cmark (45 iterations, ~23 M cycles) is still about 3500 s.** The 273 dynamic units are 163 `LatchGlitch`
+  (the ICB valid/ready handshake loop between `e203_lsu_ctrl` and the `sirv_gnrl_icb_arbt` instances: a 107-unit
+  comb cycle at bit level, 113 nodes on a cycle, structurally cyclic but logically acyclic; the clock-gate latches
+  of `e203_clkgate` read `hfclk`, an OR of two gated clocks of `e203_subsys_gfcm`, which the glitch-free-clock rule
+  cannot prove), 85 `FeedsDynamic`, 17 `ReadsDynamic`, 33 `Incomplete` (`OneHot0` and the now-fixed `===` units).
+  The hot threads (`sel_o_*` loops of the arbiters, 13-14% of all samples each) run through the general `BitVec`
+  emitter: the arbiter wires (`i_icb_cmd_*[ARBT_NUM]`, per-bit `assign i_bus_icb_cmd_sel[i]` generate loops) are
+  evicted from the native fields because several dynamic bodies drive disjoint bits of one net. An experiment that
+  counted only overlapping drivers as a resolved net (`Drivers::conflicts`) kept the nets native, but then a
+  dynamic implicit-sensitivity process reading a native array emitted `w.i0.s<N>` for a field that does not exist
+  (`hier.rs read_terms` has no array check); the experiment was reverted. A sound fix needs array change
+  notification for dynamic waiters, or a proof that the handshake loop has a unique fixed point.
+* **Four-state values in the static path** are not implemented (E902: 35 units, E906: 18, C906: 20; the JTAG/TAP
+  state machines and the gpio `inout` pads are genuinely four-state). Only the binary-operand `===` X fold above.
+  A two-plane (value, unknown) native representation is the missing piece; E902's four-state threads are ~13% of its
+  samples, the rest of its dynamic time is `LatchGlitch` in `x_ahb_fifo`/`x_pmu` (inferred latches).
+* **E902 cmark** (55.5 M cycles, extrapolated 1730 s from `+iterations=3` = 42.6 s) and **EH2:asic cmark_iccm**
+  (12.5 GB build, above this lane's 12 GB cap) were not brought under 1800 s / measured.
+* **C906** went from 4319 to 127 dynamic units but not faster: the 1024 `[u64; 160]` wide static units now dominate;
+  not profiled further.
+* The per-Definition plan (`design.rs`, `stat.rs` array pre-check) builds its `Fast` emitter with an empty
+  `ChildMap`, so a testbench `initial` writing a child's array by hierarchical name is only static after the design is
+  flattened (the CLI flattens; `carc-codegen-native` unit tests of a two-module fixture do not reach the static plan).
+  The new test therefore uses a one-module RAM model.
+
+## 26. Divergence
+
+Same-clock non-blocking writers of one array that may hit the same bits (two `always @(posedge clk) mem[a] <= x;`
+/ `mem[b] <= y;`) stay dynamic, where the interpreter's write order applies. On a colliding address Verilator applies
+the second block last, the interpreter the first (checked with a 20-line fixture: native == interpreter != Verilator,
+unchanged by this lane). Race-free designs, including every lane-writer RAM model, are unaffected.
+
+Verilator code read: `V3Delayed.cpp` (the `__Vdly` queues for array element writes: each NBA keeps its own mask, so
+disjoint lane writes compose), `V3Const.cpp` (`visit(AstEqCase)`: a case equality against an X constant on a
+two-state operand is folded).

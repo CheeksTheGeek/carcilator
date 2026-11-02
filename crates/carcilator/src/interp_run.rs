@@ -480,7 +480,7 @@ pub fn main_interp(
             return 1;
         }
     };
-    if opts.binary || driver.is_some() || tb.is_some() {
+    if opts.binary || (opts.exe && opts.main) || driver.is_some() || tb.is_some() {
         let exe = std::env::current_exe()
             .map(|p| p.display().to_string())
             .unwrap_or_default();

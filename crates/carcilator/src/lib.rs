@@ -5,10 +5,14 @@
 pub use carc_options::{options, optparse};
 
 pub mod binary;
+pub mod depfile;
 pub(crate) mod dpi_lib;
 pub mod interp_run;
+pub mod libcreate;
+pub mod makejson;
 pub mod pipeline;
 pub mod rust_run;
+pub mod stats;
 
 /// `V3Options::parseOptsList` tail: the default `--prefix` is `V<top-module>` or, without one,
 /// `V` plus the encoded name of the first source file without directory and extension.

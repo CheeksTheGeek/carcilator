@@ -300,6 +300,9 @@ pub struct Options {
     pub threads: i32,
     /// `-1` until set; defaults applied after parsing.
     pub build_jobs: i32,
+    /// `-j` or `--build-jobs` was given (`build_jobs` is 1 otherwise, which cargo must not be
+    /// held to: its own default is every CPU).
+    pub build_jobs_given: bool,
     pub verilate_jobs: i32,
     pub output_groups: i32,
 
@@ -400,6 +403,7 @@ impl Default for Options {
             lib_create: String::new(),
             threads: 1,
             build_jobs: -1,
+            build_jobs_given: false,
             verilate_jobs: -1,
             output_groups: -1,
             defines: Vec::new(),
@@ -908,6 +912,7 @@ impl Options {
                 0
             };
         }
+        self.build_jobs_given = self.build_jobs != -1;
         if self.build_jobs == -1 {
             self.build_jobs = 1;
         }

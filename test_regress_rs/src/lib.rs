@@ -12,7 +12,7 @@
 mod check;
 mod env;
 pub mod vpi_main;
-pub use carcilator_rt::{ContextRef, PortAccess, VerilatedModel};
+pub use carcilator_rt::{ContextRef, PortAccess, TraceFile, VerilatedModel};
 pub use check::Check;
 pub use carcilator_vpi::sim::{self, CbReason, Format, Value, Vpi, WithVpi};
 pub use env::{Dut, Env, GlibcRandom, PortFn};

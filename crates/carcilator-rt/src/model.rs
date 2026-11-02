@@ -521,3 +521,109 @@ pub trait PortAccess {
         self.set_u64(name, v as u64);
     }
 }
+
+// ---------------------------------------------------------------------------------------
+// Tracing from a Rust main
+// ---------------------------------------------------------------------------------------
+
+/// A waveform file attached to one model: `VerilatedVcdC` / `VerilatedFstC` / `VerilatedSaifC`
+/// as a testbench uses them.
+///
+/// ```ignore
+/// ctx.trace_ever_on(true);                       // before the model is created
+/// let mut top = Vtop::new(&ctx);
+/// let mut tfp = TraceFile::vcd(&mut top, "wave.vcd", 99)?;   // topp->trace(tfp, 99); tfp->open()
+/// loop { top.eval(); tfp.dump(&mut top, ctx.time()); }       // tfp->dump(time)
+/// tfp.close()?;                                              // tfp->close()
+/// ```
+///
+/// Departure: `dump` takes the model (the C++ `VerilatedVcdC` keeps pointers into it from
+/// `trace()`), and `trace` is not callable on a model twice with the same file.
+pub struct TraceFile<B: Backend> {
+    tracer: Tracer<B>,
+}
+
+impl<B: Backend> TraceFile<B> {
+    /// Declare `top`'s signals to a tracer on `backend` and start the file (`topp->trace(tfp,
+    /// levels); tfp->open()`). The time unit and resolution come from the model's context.
+    pub fn attach<M: VerilatedModel>(top: &mut M, backend: B, levels: u32) -> Self {
+        let ctx = top.context().clone();
+        let mut tracer = Tracer::new(backend);
+        tracer.set_time_unit(&ctx.timeunit_string());
+        tracer.set_time_resolution(&ctx.timeprecision_string());
+        tracer.open();
+        top.trace(&mut tracer, levels);
+        Self { tracer }
+    }
+
+    /// `tfp->dump(time)`: write the model's changed signals at `time`.
+    pub fn dump<M: VerilatedModel>(&mut self, top: &mut M, time: u64) {
+        self.tracer.set_time(time);
+        top.trace_dump(&mut self.tracer);
+    }
+
+    /// `tfp->flush()`.
+    pub fn flush(&mut self) {
+        self.tracer.flush();
+    }
+
+    /// `tfp->close()`; reports the first I/O error of the file.
+    pub fn close(mut self) -> std::io::Result<()> {
+        self.tracer.close()
+    }
+
+    /// The tracer, for `dumpvars` and the other controls.
+    pub fn tracer(&mut self) -> &mut Tracer<B> {
+        &mut self.tracer
+    }
+}
+
+type FileOut = std::io::BufWriter<std::fs::File>;
+
+impl TraceFile<carcilator_trace::vcd::VcdWriter<FileOut>> {
+    /// A VCD file at `path` (`VerilatedVcdC`).
+    pub fn vcd<M: VerilatedModel>(
+        top: &mut M,
+        path: impl AsRef<std::path::Path>,
+        levels: u32,
+    ) -> std::io::Result<Self> {
+        let f = std::io::BufWriter::new(std::fs::File::create(path)?);
+        Ok(Self::attach(
+            top,
+            carcilator_trace::vcd::VcdWriter::new(f),
+            levels,
+        ))
+    }
+}
+
+impl TraceFile<carcilator_trace::fst::FstWriter<std::fs::File>> {
+    /// An FST file at `path` (`VerilatedFstC`).
+    pub fn fst<M: VerilatedModel>(
+        top: &mut M,
+        path: impl AsRef<std::path::Path>,
+        levels: u32,
+    ) -> std::io::Result<Self> {
+        let f = std::fs::File::create(path)?;
+        Ok(Self::attach(
+            top,
+            carcilator_trace::fst::FstWriter::new(f),
+            levels,
+        ))
+    }
+}
+
+impl TraceFile<carcilator_trace::saif::SaifWriter<FileOut>> {
+    /// A SAIF file at `path` (`VerilatedSaifC`).
+    pub fn saif<M: VerilatedModel>(
+        top: &mut M,
+        path: impl AsRef<std::path::Path>,
+        levels: u32,
+    ) -> std::io::Result<Self> {
+        let f = std::io::BufWriter::new(std::fs::File::create(path)?);
+        Ok(Self::attach(
+            top,
+            carcilator_trace::saif::SaifWriter::new(f),
+            levels,
+        ))
+    }
+}

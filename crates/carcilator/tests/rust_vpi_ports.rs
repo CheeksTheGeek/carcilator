@@ -96,6 +96,69 @@ fn norm(text: &str) -> String {
         .collect()
 }
 
+/// A VCD reduced to what a waveform compare checks: the signal names (leaf, width, type) and,
+/// per time, every value change by signal. Id codes, scope names and alias layout differ
+/// between writers and are dropped.
+fn canon_vcd(text: &str) -> String {
+    let mut names: std::collections::HashMap<String, std::collections::BTreeSet<String>> =
+        std::collections::HashMap::new();
+    let mut out = String::new();
+    let mut in_defs = true;
+    let mut changes: Vec<String> = Vec::new();
+    let flush = |out: &mut String, changes: &mut Vec<String>| {
+        changes.sort();
+        changes.dedup();
+        for c in changes.drain(..) {
+            out.push_str(&c);
+            out.push('\n');
+        }
+    };
+    for l in text.lines() {
+        if in_defs {
+            let w: Vec<&str> = l.split_whitespace().collect();
+            if w.first() == Some(&"$var") && w.len() >= 6 {
+                // $var <type> <width> <id> <name> [range] $end
+                names
+                    .entry(w[3].to_owned())
+                    .or_default()
+                    .insert(format!("{} {} {}", w[4], w[1], w[2]));
+            } else if w.first() == Some(&"$enddefinitions") {
+                in_defs = false;
+                let mut all: Vec<String> = names
+                    .values()
+                    .map(|s| s.iter().cloned().collect::<Vec<_>>().join(" | "))
+                    .collect();
+                all.sort();
+                out.push_str(&all.join("\n"));
+                out.push('\n');
+            }
+            continue;
+        }
+        if l.is_empty() {
+            continue;
+        }
+        if l.starts_with('#') {
+            flush(&mut out, &mut changes);
+            out.push_str(l);
+            out.push('\n');
+            continue;
+        }
+        // "b0101 id", "r1.5 id", or "1id"
+        let (val, id) = if l.starts_with(['b', 'r']) {
+            l.split_once(' ').unwrap_or((l, ""))
+        } else {
+            l.split_at(1)
+        };
+        let name = names
+            .get(id)
+            .map(|s| s.iter().cloned().collect::<Vec<_>>().join(" | "))
+            .unwrap_or_else(|| format!("?{id}"));
+        changes.push(format!("{name} = {val}"));
+    }
+    flush(&mut out, &mut changes);
+    out
+}
+
 fn interpreter_symbols(bin: &Path) -> usize {
     let o = Command::new("nm").arg(bin).output().expect("nm");
     String::from_utf8_lossy(&o.stdout)
@@ -128,6 +191,19 @@ fn rust_vpi_ports_match_the_reference_verilator() {
                         "{}: output differs\n--- got ---\n{got}\n--- want ---\n{want}",
                         c.name
                     ));
+                }
+                // A case that writes a waveform lists the reference's in `expected.vcd`.
+                let want_vcd = root().join(&c.name).join("expected.vcd");
+                if want_vcd.exists() {
+                    let got_vcd = std::fs::read_to_string(work.join("obj/trace.vcd"))
+                        .unwrap_or_else(|e| format!("<no trace.vcd: {e}>"));
+                    let want_vcd = std::fs::read_to_string(want_vcd).unwrap();
+                    if canon_vcd(&got_vcd) != canon_vcd(&want_vcd) {
+                        bad.push(format!(
+                            "{}: waveform differs\n--- got ---\n{got_vcd}\n--- want ---\n{want_vcd}",
+                            c.name
+                        ));
+                    }
                 }
                 if log.contains("using the hybrid") {
                     bad.push(format!("{}: fell back to the hybrid generator", c.name));

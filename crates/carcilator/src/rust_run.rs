@@ -491,7 +491,8 @@ fn native_flow(
     // reachable only when marked public.
     gopts.vpi = opts.flag("vpi");
     gopts.vpi_nonfatal = parts.vpi_main;
-    gopts.vpi_flat_scope = parts.cpp_main.is_some();
+    // A Rust port of a test main (`test_regress_rs`) names the model "" like the C++ it replaces.
+    gopts.vpi_flat_scope = parts.cpp_main.is_some() || parts.tb.is_some();
     if opts.trace || opts.trace_enabled_vcd || opts.trace_enabled_fst || opts.trace_enabled_saif {
         gopts.trace = Some(carc_codegen_native::TraceOpts {
             depth: opts.int("trace-depth").max(0) as u32,

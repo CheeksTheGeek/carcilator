@@ -1,0 +1,2 @@
+# <case> <original Verilator test> [extra carcilator args]
+zero_time_cb t_vpi_zero_time_cb

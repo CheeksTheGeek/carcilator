@@ -367,12 +367,25 @@ pub enum Exit {
     Error(String),
 }
 
+/// A model-internal waveform dumper ([`super::trace::Dumper`]) as the kernel holds it.
+trait Dump<W> {
+    fn dump(&mut self, w: &W, time: u64);
+}
+
+impl<W: 'static> Dump<W> for super::trace::Dumper<W> {
+    fn dump(&mut self, w: &W, time: u64) {
+        super::trace::Dumper::dump(self, w, time);
+    }
+}
+
 /// The event kernel.
 pub struct Kernel<W> {
     /// Simulation context: time, output, `$finish` state, random.
     pub ctx: Context,
     /// Open files (`$fopen`).
     pub files: super::fileio::Files,
+    /// The model-internal dumper the first `$dumpvars` opened (`__Vm_dumperp`).
+    dumper: Option<Box<dyn Dump<W>>>,
     /// Threads.
     pub th: Vec<Thread<W>>,
     waiters: Vec<Option<Waiter>>,
@@ -566,6 +579,7 @@ impl<W> Kernel<W> {
         Kernel {
             ctx,
             files: super::fileio::Files::new(),
+            dumper: None,
             th: Vec::new(),
             waiters: Vec::new(),
             free_waiters: Vec::new(),
@@ -816,6 +830,46 @@ impl<W> Kernel<W> {
             }
             self.settle(w);
         }
+    }
+
+    /// `$dumpvars`: the first call opens the dumper on the file `$dumpfile` named, in `format`
+    /// (`_traceDumpOpen`; later calls and the level and scope arguments are ignored, as
+    /// Verilator ignores them). With no `$dumpfile` before it nothing is opened and a warning
+    /// is printed (`VerilatedContext::dumpfileCheck`).
+    pub fn dump_vars(&mut self, table: &'static super::trace::Table<W>, format: super::trace::Format)
+    where
+        W: 'static,
+    {
+        if self.dumper.is_some() {
+            return;
+        }
+        if self.ctx.dumpfile.is_empty() {
+            self.ctx
+                .print(b"%Warning: $dumpvar ignored as not preceded by $dumpfile\n");
+            return;
+        }
+        let (unit, prec) = (self.ctx.time_unit, self.ctx.time_precision);
+        match super::trace::Dumper::open(table, format, &self.ctx.dumpfile, unit, prec) {
+            Ok(d) => self.dumper = Some(Box::new(d)),
+            Err(e) => {
+                let msg = format!("%Error: Cannot open {}: {e}\n", self.ctx.dumpfile);
+                eprint!("{msg}");
+            }
+        }
+    }
+
+    /// The end of an `eval` (`eval_end_step`): dump the model at the current time when a
+    /// `$dumpvars` opened the dumper.
+    #[inline]
+    pub fn end_step(&mut self, w: &W) {
+        if let Some(d) = &mut self.dumper {
+            d.dump(w, self.ctx.time);
+        }
+    }
+
+    /// Close the dumper (`_traceDumpClose`, when the model is destroyed).
+    pub fn dump_close(&mut self) {
+        self.dumper = None;
     }
 
     /// Register a `final` block.
@@ -1505,7 +1559,9 @@ impl<W> Kernel<W> {
             k: (self as *mut Self).cast(),
             ctx: &mut self.ctx as *mut Context,
         };
-        with_access(acc, || self.run_vpi_inner(w, hooks))
+        let exit = with_access(acc, || self.run_vpi_inner(w, hooks));
+        self.dump_close();
+        exit
     }
 
     fn run_vpi_inner(&mut self, w: &mut W, hooks: super::vpi::Hooks) -> Exit {
@@ -1541,6 +1597,7 @@ impl<W> Kernel<W> {
             }
             self.settle(w);
             self.postponed(w);
+            self.end_step(w);
             (hooks.after_eval)();
             if self.ctx.got_finish || self.status.is_some() {
                 break;
@@ -1563,6 +1620,12 @@ impl<W> Kernel<W> {
 
     /// Run the model to completion (after the generated init code created and woke the threads).
     pub fn run(&mut self, w: &mut W) -> Exit {
+        let exit = self.run_inner(w);
+        self.dump_close();
+        exit
+    }
+
+    fn run_inner(&mut self, w: &mut W) -> Exit {
         // Statically scheduled combinational units settle before the `initial` blocks run
         // (`V3Sched.cpp` `createSettle`; `carc-interp` runs the level-0 static units first).
         if self.static_dirty
@@ -1581,6 +1644,7 @@ impl<W> Kernel<W> {
         loop {
             self.settle(w);
             self.postponed(w);
+            self.end_step(w);
             if self.status.is_some() {
                 break;
             }

@@ -680,6 +680,7 @@ fn emit_with(
     };
     let scope = design.insts[inst].name.as_str().to_string();
     let mut cx = Cx::new(design, scope, i32::from(def.time_unit.0), tf);
+    cx.trace_fmt = lay.trace.map(|o| o.format.rt_name());
     if let Some(p) = &plan {
         cx.dirty = p.inputs.clone();
         cx.native = p.nat.clone();

@@ -121,6 +121,8 @@ pub struct Context {
     pub threads: u32,
     /// `traceEverOn`: a model may be traced.
     pub trace_ever_on: bool,
+    /// `dumpfile()`: the name `$dumpfile` set, which the first `$dumpvars` opens.
+    pub dumpfile: String,
     /// Assertion-control state (`$assertcontrol`, `+verilator+noassert`).
     pub assert: crate::assertctl::AssertState,
     pub(crate) files: crate::fileio::FileTable,
@@ -164,6 +166,7 @@ impl Context {
             out: Sink::Stdout,
             threads: 1,
             trace_ever_on: false,
+            dumpfile: String::new(),
             assert: crate::assertctl::AssertState::default(),
             files: crate::fileio::FileTable::new(),
             cov: crate::cov::CovDb::new(),

@@ -84,6 +84,14 @@ impl ContextRef {
     pub fn time_inc(&self, add: u64) {
         self.0.borrow_mut().time_inc(add);
     }
+    /// `dumpfile()`: the file name `$dumpfile` set (empty until then).
+    pub fn dumpfile(&self) -> String {
+        self.0.borrow().dumpfile.clone()
+    }
+    /// `dumpfile(name)`.
+    pub fn set_dumpfile(&self, name: &str) {
+        self.0.borrow_mut().dumpfile = name.to_owned();
+    }
     /// `timeunit()` as a power of ten (e.g. -9).
     pub fn timeunit(&self) -> i32 {
         self.0.borrow().time_unit
@@ -300,7 +308,7 @@ impl ContextRef {
 }
 
 /// `vl_time_str` (`verilated.cpp:3048`): `"1ns"`, `"10ps"`, `"100s"`; out of range is `"1s"`.
-fn pow10_string(exp: i32) -> String {
+pub(crate) fn pow10_string(exp: i32) -> String {
     const NAMES: [&str; 18] = [
         "100s", "10s", "1s", "100ms", "10ms", "1ms", "100us", "10us", "1us", "100ns", "10ns",
         "1ns", "100ps", "10ps", "1ps", "100fs", "10fs", "1fs",

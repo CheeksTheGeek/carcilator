@@ -595,7 +595,8 @@ impl<'d> Interp<'d> {
                 self.ctx.print(s.as_bytes());
                 Value::Void
             }
-            SysFn::Ignored(_) => Value::Void,
+            // The interpreter has no waveform dumper: `--trace` needs the native generator.
+            SysFn::DumpFile | SysFn::DumpVars | SysFn::Ignored(_) => Value::Void,
         })
     }
 

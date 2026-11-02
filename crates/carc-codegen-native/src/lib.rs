@@ -33,7 +33,7 @@ mod trace;
 mod ty;
 mod vpi;
 
-pub use trace::TraceOpts;
+pub use trace::{TraceFormat, TraceOpts};
 
 use carc_ir::Design;
 use std::fmt::Write as _;

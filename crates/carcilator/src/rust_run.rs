@@ -491,6 +491,7 @@ fn native_flow(
         Ok(p) => p,
         Err(why) => return Some(fail(&format!("%Error: carcilator: {why}"))),
     };
+    let bare_main = parts.driver.is_none() && parts.cpp_main.is_none() && parts.tb.is_none();
     match parts.driver {
         Some((_, dm)) => {
             // `%m` names the instance under the model's name (`top.t`), as the interpreter does.
@@ -575,6 +576,21 @@ fn native_flow(
             underscore: opts.flag("trace-underscore"),
             structs: opts.flag("trace-structs"),
             no_top: opts.flag("no-trace-top"),
+            // A `--binary` main names the model `--main-top-name` (default empty: the waveform
+            // has no wrapper scope); a test's own main names it itself.
+            model_name: bare_main
+                .then(|| match opts.string("main-top-name") {
+                    "-" => String::new(),
+                    n => n.to_owned(),
+                }),
+            // `--trace-fst` / `--trace-saif` over `--trace`/`--trace-vcd` (V3Options `traceFormat`).
+            format: if opts.trace_enabled_fst {
+                carc_codegen_native::TraceFormat::Fst
+            } else if opts.trace_enabled_saif {
+                carc_codegen_native::TraceFormat::Saif
+            } else {
+                carc_codegen_native::TraceFormat::Vcd
+            },
         });
     }
     // `/*verilator tracing_off*/`: variables declared in an off region stay out of the waveform

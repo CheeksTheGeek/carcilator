@@ -555,7 +555,14 @@ pub enum SysFn {
     Timeformat,
     /// `$printtimescale`.
     PrintTimescale,
-    /// Accepted and ignored (`$dumpfile`, `$dumpvars`, ...).
+    /// `$dumpfile(name)`: sets the context's dump file name (`VerilatedContext::dumpfile`).
+    DumpFile,
+    /// `$dumpvars(...)`: the first one opens the model-internal dumper on the dump file
+    /// (`_traceDumpOpen`); the level and scope arguments are ignored, as Verilator ignores them
+    /// (`V3EmitCFunc.h` `AstDumpCtl`). `$dumpon`/`$dumpoff`/`$dumpall`/`$dumpflush`/`$dumplimit`
+    /// are `Ignored`, as in Verilator.
+    DumpVars,
+    /// Accepted and ignored (`$dumpon`, `$dumpoff`, `$dumpall`, `$dumpflush`, `$dumplimit`).
     Ignored(String),
     /// `process::self()`: the argument is a freshly allocated process object that becomes the
     /// calling thread's process handle unless it already has one; returns the handle.

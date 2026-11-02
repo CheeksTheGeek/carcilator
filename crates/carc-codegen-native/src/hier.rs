@@ -609,6 +609,7 @@ pub(crate) fn emit_planned(
     };
     let scope = design.insts[top].name.as_str().to_string();
     let mut cx = Cx::new(design, scope, i32::from(tdef.time_unit.0), tf);
+    cx.trace_fmt = lay.trace.map(|o| o.format.rt_name());
     if let Some(p) = plan {
         cx.native = p.nat.clone();
         cx.dirty = p.inputs.clone();

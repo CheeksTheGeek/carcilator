@@ -253,6 +253,11 @@ impl Var {
         }
     }
 
+    /// `vpi_get_str(vpiType)`: `"vpiReg"`, `"vpiRegArray"`, `"vpiParameter"`, ...
+    pub fn type_name(&self) -> &'static str {
+        crate::names::obj_type_name(core::var_type(&self.0))
+    }
+
     /// `vpiDirection`.
     pub fn direction(&self) -> Direction {
         match self.info(|v| v.dir) {

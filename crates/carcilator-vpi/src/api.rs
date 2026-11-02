@@ -580,13 +580,10 @@ fn store_value(v: Value, valuep: &mut SVpiValue) {
             });
             valuep.value.vector = ptr;
         }
-        Value::BinStr(s)
-        | Value::OctStr(s)
-        | Value::HexStr(s)
-        | Value::DecStr(s)
-        | Value::Str(s) => {
+        Value::BinStr(s) | Value::OctStr(s) | Value::HexStr(s) | Value::DecStr(s) => {
             valuep.value.str_ = set_out_str(s.as_bytes());
         }
+        Value::Str(s) => valuep.value.str_ = set_out_str(&s),
         Value::Int(i) => valuep.value.integer = i,
         Value::Real(r) => valuep.value.real = r,
         Value::Scalar(b) => valuep.value.scalar = if b { vpi1 } else { vpi0 },
@@ -663,7 +660,11 @@ fn load_value(vh: &VarH, vp: &SVpiValue) -> Option<Value> {
             Format::OctStr => Value::OctStr(cstr(vp.value.str_)),
             Format::HexStr => Value::HexStr(cstr(vp.value.str_)),
             Format::DecStr => Value::DecStr(cstr(vp.value.str_)),
-            Format::Str => Value::Str(cstr(vp.value.str_)),
+            Format::Str => Value::Str(if vp.value.str_.is_null() {
+                Vec::new()
+            } else {
+                std::ffi::CStr::from_ptr(vp.value.str_).to_bytes().to_vec()
+            }),
             Format::Int => Value::Int(vp.value.integer),
             Format::Scalar => Value::Scalar(vp.value.scalar == vpi1),
             Format::Real => Value::Real(vp.value.real),

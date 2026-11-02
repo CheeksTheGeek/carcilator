@@ -898,6 +898,9 @@ pub(crate) fn var_size(vh: &VarH) -> i32 {
             .iter()
             .map(|d| dims_len(d) as i32)
             .product()
+    } else if v.kind == VarKind::Real {
+        // Verilator registers a `real` with one bit (`vpiSize` is 1, not 64).
+        1
     } else {
         vh.bit_w as i32
     }
@@ -1089,14 +1092,15 @@ pub fn lookup(name: &str, within: Within<'_>) -> Option<Found> {
     Some(Found::Var(h))
 }
 
-/// Indices of the variables of scope `s` that `vpi_iterate(vpiReg, scope)` lists (no
-/// parameters, no struct members), by name.
+/// Indices of the variables of scope `s` that `vpi_iterate(vpiReg, scope)` lists (parameters
+/// included, as Verilator's `VerilatedVpioVarIter` walks every `VerilatedVar` of the scope; no
+/// struct members), by name.
 pub fn scope_vars(s: usize) -> Vec<usize> {
     let Some(t) = vpi::table() else {
         return Vec::new();
     };
     let mut items: Vec<usize> = (0..t.vars.len())
-        .filter(|&i| t.vars[i].scope == s && !t.vars[i].name.contains('.') && !t.vars[i].param)
+        .filter(|&i| t.vars[i].scope == s && !t.vars[i].name.contains('.'))
         .collect();
     items.sort_by(|&a, &b| t.vars[a].name.cmp(&t.vars[b].name));
     items

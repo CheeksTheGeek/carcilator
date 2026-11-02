@@ -144,8 +144,9 @@ pub enum Value {
     HexStr(String),
     /// `vpiDecStrVal`.
     DecStr(String),
-    /// `vpiStringVal` (bytes that are not UTF-8 are replaced).
-    Str(String),
+    /// `vpiStringVal`: bytes, most significant first (a variable's bytes need not be UTF-8;
+    /// see [`Value::text`]).
+    Str(Vec<u8>),
     /// `vpiIntVal`.
     Int(i32),
     /// `vpiRealVal`.
@@ -155,6 +156,11 @@ pub enum Value {
 }
 
 impl Value {
+    /// A `vpiStringVal` holding `s`.
+    pub fn text(s: &str) -> Value {
+        Value::Str(s.as_bytes().to_vec())
+    }
+
     /// The format this value is in.
     pub fn format(&self) -> Format {
         match self {
@@ -288,7 +294,7 @@ fn bits_to_value(vh: &VarH, info: &VarInfo, bits: &BitVec, fmt: Format) -> Value
                     })
                     .collect()
             };
-            Value::Str(String::from_utf8_lossy(&bytes).into_owned())
+            Value::Str(bytes)
         }
         Format::Int => Value::Int(words_of(bits)[0] as i32),
         Format::Real => Value::Real(f64::from_bits(bits.low_u64())),
@@ -338,6 +344,18 @@ fn value_to_bits(vh: &VarH, info: &VarInfo, value: &Value) -> Option<BitVec> {
             if radix == 10 {
                 let q: u64 = s.parse().unwrap_or(0);
                 BitVec::from_u64(64, q).resize(w)
+            } else if radix == 2 {
+                // `verilated_vpi.cpp:3986`: only '1' sets a bit; any other character, a '_'
+                // included, is a 0 in its position.
+                let b = s.as_bytes();
+                let mut acc = BitVec::zero(w);
+                for i in 0..w {
+                    let set = (i as usize) < b.len() && b[b.len() - i as usize - 1] == b'1';
+                    if set {
+                        acc.set_slice(i64::from(i), &BitVec::from_u64(1, 1));
+                    }
+                }
+                acc
             } else {
                 let s = if radix == 16 {
                     s.strip_prefix("0x").or(s.strip_prefix("0X")).unwrap_or(s)
@@ -376,7 +394,7 @@ fn value_to_bits(vh: &VarH, info: &VarInfo, value: &Value) -> Option<BitVec> {
         }
         Value::Str(s) => {
             let mut acc = BitVec::zero(w);
-            for (k, &c) in s.as_bytes().iter().rev().enumerate() {
+            for (k, &c) in s.iter().rev().enumerate() {
                 let pos = (k as i64) * 8;
                 if pos >= i64::from(w) {
                     break;

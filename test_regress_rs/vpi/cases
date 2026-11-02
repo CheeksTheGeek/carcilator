@@ -4,3 +4,4 @@ cb_iter t_vpi_cb_iter
 onetime_cbs t_vpi_onetime_cbs
 forceable_unpacked_struct t_vpi_forceable_unpacked_struct --public-flat-rw
 repetitive_cbs t_vpi_repetitive_cbs
+values t_rsvpi_values --public-flat-rw

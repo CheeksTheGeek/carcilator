@@ -335,7 +335,7 @@ pub fn compile_with_filter(
     let policy = RoutePolicy {
         show_slang_only: opts.wall,
     };
-    SHADOW.with(|s| *s.borrow_mut() = None);
+    SHADOW.with(|s| *s.borrow_mut() = crate::inline_c::plan(opts));
     let (mut design, mut items) = build(opts, diag, false, false)?;
     // slang rejects a type named through an instance (`if0.rq_t`); Verilator accepts it.
     if items.iter().any(|d| {
@@ -568,8 +568,9 @@ fn shadow_items(mut items: Vec<Diagnostic>) -> Vec<Diagnostic> {
 fn is_unknown_c_function(d: &Diagnostic) -> bool {
     d.code == diag::UnknownSystemName
         && d.message.split('\'').nth(1).is_some_and(|n| {
-            n.strip_prefix("$c")
-                .is_some_and(|r| r.is_empty() || r.bytes().all(|b| b.is_ascii_digit()))
+            n.strip_prefix("$c").is_some_and(|r| {
+                r.is_empty() || r == "pure" || r.bytes().all(|b| b.is_ascii_digit())
+            })
         })
 }
 
@@ -584,6 +585,8 @@ fn compile_with_c_functions(driver: &Driver) -> Option<(sv_lang::Design, Vec<Dia
     let bag = driver.create_option_bag().ok()?;
     let mut comp = sv_lang::Compilation::from_option_bag(driver.session(), &bag).ok()?;
     comp.add_nonconstant_system_function_sized("$c", 32, false, &[T::String])
+        .ok()?;
+    comp.add_nonconstant_system_function_sized("$cpure", 32, false, &[T::String])
         .ok()?;
     for n in 1..=64u32 {
         comp.add_nonconstant_system_function_sized(&format!("$c{n}"), n, false, &[T::String])
@@ -615,7 +618,7 @@ fn compile_with_c_functions(driver: &Driver) -> Option<(sv_lang::Design, Vec<Dia
             let b = src[at..].find('\n').map_or(src.len(), |k| at + k);
             src.get(a..b)
         });
-        !line.is_some_and(|l| l.contains("$c("))
+        !line.is_some_and(|l| l.contains("$c(") || l.contains("$cpure"))
     });
     Some((d, items))
 }

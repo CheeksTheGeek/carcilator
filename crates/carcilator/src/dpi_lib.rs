@@ -932,12 +932,18 @@ mod tests {
             )],
             nargs: 0,
             ret_bits: 32,
+            rust: false,
+            pure_fn: false,
+            at: Default::default(),
         });
         d.inline_c.push(InlineC {
             name: Symbol::new("carc_cpp_1"),
             parts: vec![InlinePart::Text("t_put(\"t.x\", \"5b\");".into())],
             nargs: 0,
             ret_bits: 32,
+            rust: false,
+            pure_fn: false,
+            at: Default::default(),
         });
         let g = inline_c_glue(&d, false);
         // The test's C++ function is declared inside a C++-linkage body, not an `extern "C"` one.

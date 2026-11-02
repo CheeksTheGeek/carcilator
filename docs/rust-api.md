@@ -73,12 +73,11 @@ the Rust API are thin layers over the same functions (`value.rs`: formats, puts,
 | 33 | `VerilatedVcdC/FstC tfp; topp->trace(tfp, 99); tfp->open(f); tfp->dump(t); tfp->close()` | `TraceFile::{vcd,fst,saif,attach}`, `dump(&mut top, t)`, `close()` | raw | yes | `trace_main` (waveform compared with the reference's) |
 | 36 | `tfp->set_time_unit(s)`, `set_time_resolution(s)`, `rolloverSize(n)` before `open` | `TraceOptions{levels,time_unit,time_resolution,rollover_size}` with `TraceFile::{vcd,fst,saif}_with` / `attach_with`; a VCD rolls over into `<stem>_cat0000.vcd` (header only), `_cat0001`, ... as `VerilatedVcd::openNextImp` does | recorded, not applied | yes | `trace_options_apply_before_open`, `carcilator-trace` `rollover_splits_header_and_data`, `rollover_file_names`; t_trace_rollover, t_no_trace_top native |
 | 35 | `vpi_get_value_array`, `vpi_put_value_array` (IEEE 1800-2023 38.15), all six formats | `Vpi::{get_array,put_array}`, `ArrayFormat`, `ArrayValue`; the C ABI and the Rust API share `array::prepare` (checks and Verilator's messages) | missing | yes | `array::tests` (wrap-around, descending ranges, vector and raw layouts, 69-bit elements, every error text); t_vpi_get_value_array, t_vpi_put_value_array native |
-| 34 | `$c("...")` as host C++ (`carc_cpp_<n>`) | design note below | missing | missing | none |
+| 34 | `$c("...")` as host C++ (`carc_cpp_<n>`) | `--inline-rust`: the text is Rust and gets `carcilator_rt::inline::InlineCx` (section below) | missing | yes | `crates/carcilator/tests/inline_rust.rs` |
 
 **Counts.** Before: 13 of 34 capabilities had a safe Rust equivalent (6 raw, 2 setter-only,
-13 missing). After v7-rustapi: 32 of 34 (rows 1-15, 17-33; row 16 partial; row 34 is the `$c`
-design note). After v8-rustapi2: 35 of 36 (rows 1-33, 35, 36); row 34 stays the `$c` design note,
-and row 16's `debug(n)` is a deliberate no-op (there is nothing to print).
+13 missing). After v7-rustapi: 32 of 34. After v8-rustapi2 and v8-inline: 36 of 36 (row 34 is
+`--inline-rust`); row 16's `debug(n)` is a deliberate no-op (there is nothing to print).
 
 Not done in v8-rustapi2 (and why): `forceable` (row 6 of the brief; see docs/cxx-shim.md),
 `$dumpfile`/`$dumpvars` driving a tracer inside a `--binary` model (t_trace_timing1,
@@ -125,32 +124,121 @@ is a zero), `vpiSize` of a `real` is 1, and `vpiStringVal` is bytes (a variable'
 not be UTF-8). `cbNextSimTime` callbacks are now removable (the handle carried time 0, the key
 was the registration time).
 
-## Design note: a Rust form of `$c`
+## The Rust form of `$c` / `$cpure` (`--inline-rust`)
 
-Today `$c("text")` / `$cN(...)` is host C++: the text is copied into a function
-`carc_cpp_<n>` (`dpi_lib::inline_c_glue`) that the model calls as a DPI import, so only a C++
-compiler can reject it, and a design that uses it cannot run on the interpreter.
+Decision (2026-11-02): the Rust form of `$c` hands the body a **scoped handle**. No thread-local
+pointer, no `unsafe` in user code. The C++ `$c` (host C++ compiled as `carc_cpp_<n>` against the
+test-only shim headers, `dpi_lib::inline_c_glue`) is unchanged and stays the default; the option
+`--inline-rust` (`carc-options`, flag `inline-rust`, `--no-inline-rust` to turn it off) makes the
+text of every `$c(...)`, `$cN(...)` and `$cpure(...)` in the design **Rust**. Native only: the
+interpreter does not run Rust text, and `--inline-rust` without the native generator is a usage
+error (`%Error: --inline-rust needs CARCILATOR_CODEGEN=native`).
 
-A Rust equivalent keeps the SystemVerilog source unchanged and changes the language of the text
-behind an option (`--inline-c-lang rust`, default `cpp`):
+Verilator code read: `verilog.y:4254-4261, 4418-4433, 5406-5409` (`yD_C`/`yD_CPURE`, `cStrList`:
+a list of strings and expressions, all concatenated), `V3Width.cpp:2175-2190` (`AstCExprUser`
+takes the width the context wants, at most 64 bits: `$c can't generate wider than 64 bits`),
+`V3Width.cpp:7466-7470` (`AstCStmtUser`: operands at their natural size). Departure: Verilator
+splices an expression's C++ text into the output, so `$c("x = ", y)` can name any generated
+member; here an expression operand is a **typed Rust value** bound to a parameter, never text.
 
-* Each `$c` becomes `pub fn carc_inline_<n>(a0: i64, .., s0: &str) -> i64 { <text> }` in a
-  generated module `inline_c.rs` of the model crate, called exactly where `carc_cpp_<n>` is
-  called now (the DPI import path of `carc-codegen-native` already maps an import `name` to a
-  `pub fn name` of `dpi_user.rs`; the glue would add these functions to that module). Operands
-  follow the existing glue: string literals are `&str`, the rest `i64`; a text ending in `;` is
-  a statement.
-* rustc is the checker. Spans point at the Rust text; the generator writes a `#[doc]` comment
-  with the SystemVerilog `file:line` of the `$c` so a rustc error names it.
-* Access to the model: the body is ordinary Rust in the model crate, so it can call
-  `carcilator_vpi::sim` (public signals by name) through a `Vpi::with_current` that works while
-  the kernel runs a DPI call. That function is the open design point: it hands out a `Vpi`
-  while the kernel holds `&mut World`, which is the same aliasing the C ABI already relies on
-  for DPI-to-VPI calls (`t_vpi_get`) but cannot be offered as a safe function. A safe form
-  needs the DPI wrapper to pass the session in (`cx: &mut DpiCx` already exists for `context`
-  imports; a `$c` flagged as using VPI would get a `DpiCx` with the same `Vpi` methods).
-* It is not implemented: the glue is a rename only for pure expressions. Statements that name
-  model state (`$c("t.x = 1;")`-style, `VL_...` macros, `vlSymsp->...`) have no Rust
-  counterpart without the `with_current` decision above, and the front end needs the option
-  threaded through `carc-options`, `carc-front` (where `Design::inline_c` is built) and the
-  generator. Left for the user's decision on `with_current`.
+### What the body is
+
+Each distinct `$c` (text pieces + operand list + result width) becomes one function of the
+generated module `inline_rust.rs`:
+
+```rust
+/// `$c` at t.v:12
+pub fn carc_inline_3(cx: &mut Inline<'_>, a0: u64, a1: i32) -> u32 { /* the text */ }
+```
+
+* **Operands** `a0, a1, ..` stand where an expression operand sits in the `$c` argument list
+  (`$c("x = ", sig, ";")` is the text `x = a0;`). Their Rust type follows the SystemVerilog type
+  through the DPI marshalling (`docs/dpi.md`, type mapping), see below: `int` is `i32`, `bit [7:0]`
+  is `u8`, a 64-bit unsigned vector `u64`, wide vectors `&BitVec`, `string` `&str`.
+  A string literal piece is text, as in Verilator; an operand of type `string` is a `&str`.
+* **Statement or expression.** `$c(...)` as a statement (and any text ending in `;`, as in
+  Verilator) is a function returning `()`: the text is its body. As an expression the text is the
+  body's tail expression, of the result type: an unsigned integer `u32` (width 32 or less) or
+  `u64`, which the call truncates or zero-extends to the width the context gives, exactly as
+  Verilator lets `$c` take the context's width (`V3Width.cpp:2175`). Wider than 64 bits is
+  `%Error-UNSUPPORTED: Unsupported: $c can't generate wider than 64 bits`, the same text.
+* **`$cpure(...)`** is an expression with no side effects: the function takes **no handle**
+  (`pub fn carc_inline_n(a0: ..) -> ..`), is marked `pure` and is an ordinary pure DPI import,
+  so it may sit in continuous assignments and combinational blocks and runs on the static
+  schedule like any pure import.
+* **`$c`** takes the handle `cx` first, so it keeps its order against other effects and, because
+  it may read or write any public variable, its unit stays on the event kernel
+  (`DynReason::Dpi`, like an opaque `context` import) instead of the static schedule.
+
+### The handle
+
+`carcilator_rt::inline::InlineCx<'a, W>` (alias `Inline<'a>` in the model crate) is two real
+borrows and the call site:
+
+```rust
+pub struct InlineCx<'a, W> { w: &'a mut W, k: &'a mut Kernel<W>, scope: &'static str, file: &'static str, line: i32 }
+```
+
+It is built by the generated wrapper of the call (`dpiw<n>`, which already owns `w: &mut World`
+and `k: &mut Kernel<World>`) from re-borrows of those two and passed to the body as
+`&mut InlineCx<'_, World>`. Soundness: the handle cannot outlive the wrapper's borrows and the
+kernel is borrowed mutably for the whole call, so nothing else touches the model while the body
+runs. The handle is not `Clone`, not `Send`, and a body cannot store it (it would need
+`'static`). The one `unsafe` is inside `inline.rs`: the typed accessor functions the generator
+registers for public variables (`native::vpi::VarInfo::get/put`) take type-erased pointers, and
+`InlineCx::new` is `unsafe` because the table must be the one generated for `W`; only generated
+code calls it (one model per process).
+
+What it exposes:
+
+| Need | Call |
+|---|---|
+| simulation context (`gotFinish`, time, print, error counters, plusargs, randomness) | `cx.ctx() -> &mut Context` (all of `Context`), plus `cx.time()`, `cx.got_finish()`, `cx.set_got_finish(b)`, `cx.print(&str)`, `cx.finish()` (a `$finish` at the `$c`'s `file:line`), `cx.scope() -> &str` (the hierarchical name of the enclosing scope) |
+| read / write a **public** variable of the enclosing scope by name | `cx.get(name) -> Option<BitVec>`, `cx.get_u64(name) -> Option<u64>`, `cx.put(name, &BitVec) -> bool`, `cx.put_u64(name, u64) -> bool`; a write wakes the processes that wait on the variable and the continuous assignments that read it (same path as `vpi_put_value`) |
+| resolve once, access many times | `cx.var(name) -> Option<Var>` (a plain index, `Copy`), then `cx.read(v)`, `cx.read_u64(v)`, `cx.write(v, &BitVec)`, `cx.write_u64(v, x)`, `cx.var_in(scope, name)` for another scope |
+| VPI-like lookup | `cx.vars()` lists the scope's variables; `Var::{name, width, signed, is_param}`; `cx.scopes()` |
+
+Public here is the same notion as for VPI: `/*verilator public*/`, `public_flat_rd/rw`,
+`--public-flat-rw`; a variable the design never marked public is not registered and `get`
+returns `None`. (Verilator's `$c` can name any member of the generated class, so a design that
+reads an unmarked variable needs the marker. The generated Rust has no stable field names to
+offer instead.) Typed access by field (`cx.s.x`) is not offered: the layout of the model is not
+an API.
+
+### From the SystemVerilog source line to a rustc error
+
+rustc is the checker. The generator records, for each function, the line it occupies in
+`inline_rust.rs` and the SystemVerilog `file:line` of its `$c`; the generated build runs
+`cargo` with the usual error format and the driver rewrites diagnostics whose span is in
+`inline_rust.rs` to `%Error: file.v:LINE: inline Rust: <rustc message>` followed by the
+original diagnostic. The function also carries the SV location in its doc comment and a
+`// file:line` comment, so the generated file is readable on its own.
+
+### How a call with operands reaches the elaborator
+
+slang's system functions have a fixed argument list, so a `$c` with more than one argument is
+rejected and its expression is the error type. With `--inline-rust`, `carc_front::inline_c`
+rewrites the command-line sources into a shadow copy (line numbers unchanged): `$c("a", x, "b")`
+becomes `$c({"a", x, "b"})`, one concatenation argument. `carc-elab` reads the concatenation's
+operands back in order (`sys.rs` `c_operands`): string literals are text, anything else an
+operand bound to `a<i>` with its own type. Consequences: an operand must be legal in a
+concatenation (a `real` operand is not; pass `$realtobits(r)` and convert in the body), and a
+`$c` in an *included* file keeps the one-argument form (only the files named on the command line
+are rewritten).
+
+The operands' Rust types are chosen by width and signedness, not by the declared type: two-state
+values up to 64 bits are `u8/u16/u32/u64` (unsigned) or `i8..i64` (signed, sign-extended from the
+value's own width), wider or four-state values are `&BitVec`, `string` is `&str`.
+
+### Plain run loop
+
+`VerilatedContext::gotFinish(true)` from a body ends the run like Verilator's main loop does:
+`Kernel::run` now stops when `ctx.got_finish` is set (it only looked at `$finish`'s own status
+before), the finals run and no `$finish` message is printed.
+
+### Not offered
+
+Calling DPI exports from a body (a `DpiCx` is not the same handle; use a `context` DPI import
+for that), `$c` in a package or class (the model is not in scope there; the generator reports
+`unsupported`), C DPI libraries in the same design as `--inline-rust` (the Rust import path is
+all-or-nothing, as for any Rust DPI module), and a design simulated by the interpreter.

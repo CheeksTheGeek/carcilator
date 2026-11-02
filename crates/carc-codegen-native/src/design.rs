@@ -263,19 +263,24 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
         Some(o) => emit_traced(design, testbench, lay, o)?,
         None => emit_inner(design, testbench, lay)?,
     };
-    if lay.vpi {
+    let inline_table = design.inline_c.iter().any(|c| c.rust && !c.pure_fn);
+    if lay.vpi || inline_table {
         let n = design.insts[design.tops[0]].name.as_str();
         let scope = if testbench.is_some() && !lay.vpi_flat_scope && !n.starts_with("top.") {
             format!("top.{n}")
         } else {
             n.to_string()
         };
-        em.main_rs = crate::vpi::apply(
-            design,
-            std::mem::take(&mut em.main_rs),
-            &scope,
-            lay.vpi_nonfatal,
-        );
+        em.main_rs = if lay.vpi {
+            crate::vpi::apply(
+                design,
+                std::mem::take(&mut em.main_rs),
+                &scope,
+                lay.vpi_nonfatal,
+            )
+        } else {
+            crate::vpi::apply_table(design, std::mem::take(&mut em.main_rs), &scope)
+        };
     }
     Ok(em)
 }

@@ -69,7 +69,7 @@ pub(crate) fn class_of(t: &TypeTable, ty: TypeId, c: DpiC) -> DpiC {
     }
 }
 
-fn int_ty(bits: u8, unsigned: bool) -> &'static str {
+pub(crate) fn int_ty(bits: u8, unsigned: bool) -> &'static str {
     match (bits, unsigned) {
         (8, false) => "i8",
         (8, true) => "u8",
@@ -601,7 +601,10 @@ pub(crate) fn wrapper(d: &Design, id: usize, rust: bool, hier: bool) -> Res<Stri
         format!("dpi_c::{name}")
     };
     let mut cargs = call.clone();
-    if rust && imp.context {
+    // A `$c` with Rust text (`--inline-rust`) gets the scoped handle (`carcilator_rt::inline`);
+    // `$cpure` is an ordinary pure import without it.
+    let handle = rust && imp.inline_rust && !imp.pure_fn;
+    if rust && (imp.context || handle) {
         cargs.insert(0, "&mut cx".to_string());
     }
     let args = cargs.join(", ");
@@ -615,7 +618,20 @@ pub(crate) fn wrapper(d: &Design, id: usize, rust: bool, hier: bool) -> Res<Stri
     // model is reachable from the export entry points for the duration of the call.
     let inst_field = if hier { "inst, " } else { "" };
     let (ctx_pre, callexpr, ctx_post) = if rust {
-        if imp.context {
+        if handle {
+            let scope = if hier {
+                "inline_scope(inst)"
+            } else {
+                "inline_scope(0)"
+            };
+            (
+                format!(
+                    "// SAFETY: the table registered by `make` is this model's.\n    let mut cx = unsafe {{ carcilator_rt::inline::InlineCx::new(&mut *w, &mut *k, {scope}, file.to_str().unwrap_or(\"\"), line) }}; "
+                ),
+                callexpr,
+                String::new(),
+            )
+        } else if imp.context {
             (
                 format!(
                     "let mut cx = DpiCx {{ w: &raw mut *w, k: &raw mut *k, sp: std::ptr::null_mut(), {inst_field}_p: std::marker::PhantomData }}; "

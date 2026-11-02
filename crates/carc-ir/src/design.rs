@@ -98,6 +98,16 @@ pub struct InlineC {
     pub nargs: usize,
     /// Result width in bits (0: a statement, no value).
     pub ret_bits: u32,
+    /// The text is Rust (`--inline-rust`), not C++: the function is `carc_inline_<n>` of the
+    /// generated `inline_rust` module and its operands keep their natural types.
+    #[serde(default)]
+    pub rust: bool,
+    /// `$cpure(...)`: an expression without side effects (no handle in the Rust form).
+    #[serde(default)]
+    pub pure_fn: bool,
+    /// Source file and line of the first `$c` with this text (error mapping, doc comments).
+    #[serde(default)]
+    pub at: (String, u32),
 }
 
 /// A piece of inline C++.
@@ -343,6 +353,11 @@ pub struct DpiImport {
     /// Formal argument names (for the generated `<prefix>__Dpi.h`; may be empty).
     #[serde(default)]
     pub arg_names: Vec<Symbol>,
+    /// The import is a `$c` with Rust text (`--inline-rust`, [`InlineC::rust`]): the callee takes
+    /// the scoped model handle first (not for `$cpure`) and reaches the whole model, so a call
+    /// keeps its unit on the event kernel.
+    #[serde(default)]
+    pub inline_rust: bool,
 }
 
 impl DpiImport {
@@ -359,6 +374,7 @@ impl DpiImport {
             arg_c: Vec::new(),
             ret_c: DpiC::Other,
             arg_names: Vec::new(),
+            inline_rust: false,
         }
     }
 }

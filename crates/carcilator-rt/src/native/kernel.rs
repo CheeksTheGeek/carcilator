@@ -1581,6 +1581,11 @@ impl<W> Kernel<W> {
         loop {
             self.settle(w);
             self.postponed(w);
+            // `VerilatedContext::gotFinish(true)` from inline code (`inline.rs`) ends the run like
+            // `$finish` does, without its message (Verilator's main loop tests `gotFinish`).
+            if self.ctx.got_finish && self.status.is_none() {
+                self.status = Some(Exit::Finish);
+            }
             if self.status.is_some() {
                 break;
             }

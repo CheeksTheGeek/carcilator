@@ -637,6 +637,16 @@ impl<'a> Vpi<'a> {
         value::clear_eval_needed();
     }
 
+    /// `vpi_control(vpiStop)`: `$stop` as if from `file`:`line`.
+    pub fn stop(&mut self, file: &str, line: i32) {
+        core::with_ctx(|c| c.stop(carcilator_rt::FileLine::new(file, line)));
+    }
+
+    /// `vpi_control(vpiFinish)`: `$finish` as if from `file`:`line`.
+    pub fn finish(&mut self, file: &str, line: i32) {
+        core::with_ctx(|c| c.finish(carcilator_rt::FileLine::new(file, line)));
+    }
+
     /// `contextp->scopesDump()` as text: one line per scope.
     pub fn scopes_dump(&self) -> String {
         let Some(t) = rtvpi::table() else {

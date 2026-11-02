@@ -81,7 +81,15 @@ fn run(c: &Case, work: &Path) -> Result<(String, String), String> {
     if !r.status.success() {
         return Err(format!("{}: run failed ({}):\n{text}", c.name, r.status));
     }
-    Ok((text, log))
+    Ok((norm(&text), log))
+}
+
+/// Drop the run-time statistics (wall time, speed, memory) that differ between runs.
+fn norm(text: &str) -> String {
+    text.lines()
+        .filter(|l| !l.starts_with("- Verilator:") && !l.starts_with("- S i m"))
+        .map(|l| format!("{l}\n"))
+        .collect()
 }
 
 fn interpreter_symbols(bin: &Path) -> usize {
@@ -107,8 +115,10 @@ fn rust_vpi_ports_match_the_reference_verilator() {
         match run(c, &work) {
             Err(e) => bad.push(e),
             Ok((got, log)) => {
-                let want = std::fs::read_to_string(root().join(&c.name).join("expected.txt"))
-                    .expect("expected.txt");
+                let want = norm(
+                    &std::fs::read_to_string(root().join(&c.name).join("expected.txt"))
+                        .expect("expected.txt"),
+                );
                 if got != want {
                     bad.push(format!(
                         "{}: output differs\n--- got ---\n{got}\n--- want ---\n{want}",

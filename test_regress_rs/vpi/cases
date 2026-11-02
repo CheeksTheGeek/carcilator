@@ -1,2 +1,5 @@
 # <case> <original Verilator test> [extra carcilator args]
 zero_time_cb t_vpi_zero_time_cb
+cb_iter t_vpi_cb_iter
+onetime_cbs t_vpi_onetime_cbs
+forceable_unpacked_struct t_vpi_forceable_unpacked_struct --public-flat-rw

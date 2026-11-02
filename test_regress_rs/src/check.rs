@@ -61,6 +61,17 @@ impl Check {
         }
     }
 
+    /// `CHECK_RESULT(got, exp)` of `TestVpi.h`: prints on a mismatch and returns whether it
+    /// matched (the C++ macro `return`s the line; it does not count into `errors`).
+    pub fn result<T: PartialEq + Display>(&self, file: &str, line: u32, got: T, exp: T) -> bool {
+        if got == exp {
+            return true;
+        }
+        self.ctx
+            .print(&format!("%Error: {file}:{line}: GOT = {got}   EXP = {exp}\n"));
+        false
+    }
+
     /// `TEST_CHECK(got, exp, test)` with an arbitrary condition.
     pub fn check<T: Display, U: Display>(&self, file: &str, line: u32, got: T, exp: U, ok: bool) {
         if !ok {

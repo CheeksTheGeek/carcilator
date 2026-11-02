@@ -466,7 +466,7 @@ other builds and simulations ran; treat them as +-15%). Stdout is compared with 
 |---|---|---|
 | several clocked bodies of one instance with the same clock/reset edges, non-blocking writers of one array, whose stores are **constant part selects that are pairwise disjoint** (the byte-lane writers) are not a driver conflict (`element_ranges`: every store of the body must be `var[addr][const +: w]`, no calls or system tasks, no concat/hierarchical store) | `carc-schedule build.rs same_edge_nba_writers` | E203 ITCM/DTCM writers static |
 | a native array that event-driven code stores to (testbench loader, `$readmem`) and static combinational logic reads is a *dirty input*: the store's `k.dirty_in` marks the readers (flattened designs; the array has no value to compare, so both entry points of the static evaluation consume the dirty list) | `stat.rs` (`arr_arms`, `arr_in`) | the plan no longer fails; EH2/EH1/E203 loaders keep the arrays native |
-| `x === c` / `x !== c` where `c` has an X/Z bit and `x` is known binary folds to 0 / 1 (Verilator folds it on its two-state values) | `carc-opt fold.rs` (outside the lane) | 32 E203 units, 16 per fixture RAM, static |
+| `x === c` / `x !== c` where `c` has an X/Z bit and `x` is known binary folds to 0 / 1 (Verilator folds it for every `x`, `V3Unknown.cpp:207`) | `carc-opt fold.rs` (outside the lane) | 32 E203 units, 16 per fixture RAM, static |
 | static values up to 16384 bits (was 8192): the 10240-bit `int_in_id` of the C906 PLIC arbiter | `fast.rs MAX_WIDE` | C906: 4319 -> 127 dynamic units |
 
 ## 24. Numbers (stdout identical to Verilator's unless stated)
@@ -517,6 +517,8 @@ Same-clock non-blocking writers of one array that may hit the same bits (two `al
 the second block last, the interpreter the first (checked with a 20-line fixture: native == interpreter != Verilator,
 unchanged by this lane). Race-free designs, including every lane-writer RAM model, are unaffected.
 
-Verilator code read: `V3Delayed.cpp` (the `__Vdly` queues for array element writes: each NBA keeps its own mask, so
-disjoint lane writes compose), `V3Const.cpp` (`visit(AstEqCase)`: a case equality against an X constant on a
-two-state operand is folded).
+Verilator code read: `V3Delayed.cpp:53-96` (array element NBAs are applied after the clocked logic through
+`__Vdly_Set__`/`__Vdly_Dim__`/`__Vdly_Val__` guards or a `__Vdly_Mask__` merge: each write keeps its own element and
+mask, so disjoint lane writes compose in any order), `V3Unknown.cpp:207-231` (`visitEqNeqCase`: a case equality
+against a constant with an X/Z bit is replaced by 0, `!==` by 1, for every operand, since Verilator has no X values;
+the carc-opt fold here is the narrower, X-exact form: only when the other operand is known to have no X/Z bit).

@@ -525,22 +525,48 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
         .collect();
     let mut crate_of = vec![usize::MAX; n_groups];
     let mut crates: Vec<Vec<u32>> = vec![Vec::new()];
-    let mut cur = 0usize;
-    for comp in &comps {
-        if comp.iter().any(|&g| gpinned[g as usize]) {
-            continue;
-        }
-        let sz: usize = comp.iter().map(|&g| gsize[g as usize]).sum();
-        if cur > 0 && cur + sz > budget {
-            crates.push(Vec::new());
-            cur = 0;
-        }
-        let k = crates.len() - 1;
+    // Types and constants first, functions after: packing in plain dependency order interleaves
+    // each function with the frame types it needs, which chains every crate to the one before it
+    // and serialises the build (OpenTitan: one rustc at a time). A component is "late" when it
+    // holds a function or depends on a late one.
+    let mut comp_of = vec![usize::MAX; n_groups];
+    for (ci, comp) in comps.iter().enumerate() {
         for &g in comp {
-            crate_of[g as usize] = k;
-            crates[k].push(g);
+            comp_of[g as usize] = ci;
         }
-        cur += sz;
+    }
+    let mut late = vec![false; comps.len()];
+    for (ci, comp) in comps.iter().enumerate() {
+        late[ci] = comp.iter().any(|&g| {
+            gnodes[g as usize]
+                .iter()
+                .any(|&i| nodes[i].kind == Kind::Fn)
+                || adj[g as usize]
+                    .iter()
+                    .any(|&h| comp_of[h as usize] != ci && late[comp_of[h as usize]])
+        });
+    }
+    for pass_late in [false, true] {
+        let mut cur = 0usize;
+        if pass_late && !crates.last().is_some_and(Vec::is_empty) {
+            crates.push(Vec::new());
+        }
+        for (ci, comp) in comps.iter().enumerate() {
+            if late[ci] != pass_late || comp.iter().any(|&g| gpinned[g as usize]) {
+                continue;
+            }
+            let sz: usize = comp.iter().map(|&g| gsize[g as usize]).sum();
+            if cur > 0 && cur + sz > budget {
+                crates.push(Vec::new());
+                cur = 0;
+            }
+            let k = crates.len() - 1;
+            for &g in comp {
+                crate_of[g as usize] = k;
+                crates[k].push(g);
+            }
+            cur += sz;
+        }
     }
     if crates.last().is_some_and(Vec::is_empty) {
         crates.pop();

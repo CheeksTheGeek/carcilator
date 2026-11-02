@@ -3336,7 +3336,11 @@ impl<'a, 'b> Em<'a, 'b> {
                     })
                     .collect::<Vec<_>>()
                     .join(", ");
-                let call = format!("k.ctx.cov.exec({op}, {}, &[{args}])", rust_str(text));
+                let call = format!(
+                    "k.ctx.cov.exec_at({op}, {}, &[{args}], {})",
+                    rust_str(text),
+                    rust_str(&self.cx.scope)
+                );
                 match self.rtv(vd.ty) {
                     Ok(Rt::Real) => {
                         let e = format!(

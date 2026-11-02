@@ -56,6 +56,13 @@ fn main() {
     diag.abort_if_warnings();
 
     if opts.lint_only {
+        // FSM coverage warnings come from elaboration (`V3FsmDetect`), which a lint run reaches.
+        if opts.flag("coverage-fsm")
+            && let Some(design) = &design
+        {
+            let _ = carcilator::interp_run::elaborate(design, &mut diag, &opts);
+            diag.abort_if_warnings();
+        }
         return;
     }
     if opts.flag("interp") {

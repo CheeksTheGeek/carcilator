@@ -44,6 +44,14 @@ pub struct CodeCov {
     pub per_instance: bool,
     pub max_width: u32,
     pub expr_max: u32,
+    /// `--coverage-fsm-expand`.
+    pub fsm_expand: crate::fsmcov::Expand,
+    /// `--coverage-fsm-max-arcs`.
+    pub fsm_max_arcs: i64,
+    /// `/*verilator fsm_state*/` and friends.
+    pub fsm_attrs: &'static [crate::fsmcov::AttrEntry],
+    /// `.vlt` `fsm_register_wrapper` descriptors.
+    pub fsm_wrappers: &'static [carc_front::fsm_spec::Wrapper],
 }
 
 impl CodeCov {
@@ -68,6 +76,8 @@ pub(crate) enum SiteKind {
     LoopEnd,
     /// End of a subroutine body (key: the body).
     FuncEnd,
+    /// A module variable's declaration initialiser (key: the initialiser).
+    VarInit,
     /// The `then` arm of a `?:` (key: the expression).
     CondThen,
     /// The `else` arm of a `?:`.
@@ -78,15 +88,17 @@ pub(crate) enum SiteKind {
 pub(crate) type SiteKey = (SiteKind, u32, u64, u32);
 
 /// One declared point of the definition being lowered.
-struct Rec {
-    id: u64,
-    page: String,
-    file: String,
-    line: u32,
-    col: u32,
-    comment: String,
-    linescov: String,
-    toggle: Option<(i64, i64, bool)>,
+pub(crate) struct Rec {
+    pub(crate) id: u64,
+    pub(crate) page: String,
+    pub(crate) file: String,
+    pub(crate) line: u32,
+    pub(crate) col: u32,
+    pub(crate) comment: String,
+    pub(crate) linescov: String,
+    pub(crate) toggle: Option<(i64, i64, bool)>,
+    /// FSM point: `(variable, from, to, tag)` and the one instance path it belongs to.
+    pub(crate) fsm: Option<([String; 4], String)>,
 }
 
 /// V3Coverage's `CheckState`.
@@ -100,9 +112,9 @@ struct St {
 pub(crate) struct CovGen {
     pub o: CodeCov,
     /// Definition index, in the upper bits of every point id.
-    def: u64,
-    next: u64,
-    recs: Vec<Rec>,
+    pub(crate) def: u64,
+    pub(crate) next: u64,
+    pub(crate) recs: Vec<Rec>,
     sites: HashMap<SiteKey, Vec<u64>>,
     st: St,
     next_handle: u32,
@@ -110,7 +122,7 @@ pub(crate) struct CovGen {
     buffer_of_handle: HashMap<u32, u32>,
     if_cond: bool,
     /// Module name for the `page` key (`v_line/<module>`).
-    module: String,
+    pub(crate) module: String,
     /// `else if` statements already counted as the middle of a chain (`user1`).
     elsif: BTreeSet<(u32, u64)>,
     /// Line and column of the construct a declaration stands for, when its keyword is not the
@@ -118,7 +130,13 @@ pub(crate) struct CovGen {
     pos_override: Option<(u32, u32)>,
     pos: Option<crate::covergroup::Pos>,
     /// File of the definition (the first location resolved), for declarations with no span.
-    file_hint: String,
+    pub(crate) file_hint: String,
+    /// Records of the FSM tables (`PT_FSMTAB`).
+    pub(crate) fsm_tab: String,
+    /// `Coverage ignored for type X` warnings of toggle coverage: variable, line, column, type.
+    pub(crate) toggle_warns: Vec<(String, u32, u32, &'static str)>,
+    /// Source files read for the position of a block's `begin`: masked text and line starts.
+    src: HashMap<String, Option<(String, Vec<usize>)>>,
 }
 
 fn key_of(kind: SiteKind, sp: SourceSpan, idx: u32) -> SiteKey {
@@ -143,6 +161,9 @@ impl CovGen {
             pos_override: None,
             pos: None,
             file_hint: String::new(),
+            fsm_tab: String::new(),
+            toggle_warns: Vec::new(),
+            src: HashMap::new(),
         }
     }
 
@@ -174,18 +195,78 @@ impl CovGen {
     }
 
     fn line_track(&mut self, d: &sv_lang::Design, sp: SourceSpan) {
+        self.line_track_at(d, sp, None);
+    }
+
+    /// [`Self::line_track`] counting `line` instead of the line of `sp` when given.
+    fn line_track_at(&mut self, d: &sv_lang::Design, sp: SourceSpan, line: Option<u32>) {
         if !(self.line_on() || self.branch_on()) || self.if_cond {
             return;
         }
         if self.buffer_of_handle.get(&self.st.handle) != Some(&sp.start.buffer) {
             return;
         }
-        if let Some(l) = d.session().resolve_location(sp.start) {
-            self.lines
-                .entry(self.st.handle)
-                .or_default()
-                .insert(l.line as u32);
+        let line = match line {
+            Some(l) => Some(l),
+            None => d
+                .session()
+                .resolve_location(sp.start)
+                .map(|l| l.line as u32),
+        };
+        if let Some(l) = line {
+            self.lines.entry(self.st.handle).or_default().insert(l);
         }
+    }
+
+    /// The line of the `begin` keyword that opens the block whose first statement starts at `sp`
+    /// (slang's block range starts at its first statement; Verilator's `AstBegin` has the line of
+    /// the keyword).
+    fn begin_line(&mut self, d: &sv_lang::Design, sp: SourceSpan) -> Option<u32> {
+        let l = d.session().resolve_location(sp.start)?;
+        let entry = self.src.entry(l.file.clone()).or_insert_with(|| {
+            let text = std::fs::read_to_string(&l.file).ok()?;
+            let masked = carc_front::src_text::mask_comments(&text);
+            let mut starts = vec![0usize];
+            for (i, b) in masked.bytes().enumerate() {
+                if b == b'\n' {
+                    starts.push(i + 1);
+                }
+            }
+            Some((masked, starts))
+        });
+        let (text, starts) = entry.as_ref()?;
+        let off = starts.get(l.line.checked_sub(1)?)? + l.column.checked_sub(1)?;
+        let b = text.as_bytes();
+        let mut e = off.min(b.len());
+        let skip_ws = |mut e: usize| {
+            while e > 0 && b[e - 1].is_ascii_whitespace() {
+                e -= 1;
+            }
+            e
+        };
+        e = skip_ws(e);
+        // `begin : name`
+        let mut w = e;
+        while w > 0 && carc_front::src_text::is_ident_byte(b[w - 1]) {
+            w -= 1;
+        }
+        let mut cand = e;
+        if w < e {
+            let c = skip_ws(w);
+            if c > 0 && b[c - 1] == b':' {
+                cand = skip_ws(c - 1);
+            }
+        }
+        let end = cand;
+        let mut st = end;
+        while st > 0 && carc_front::src_text::is_ident_byte(b[st - 1]) {
+            st -= 1;
+        }
+        if &text[st..end] != "begin" {
+            return None;
+        }
+        // 1-based line of `st`.
+        Some(starts.partition_point(|&s| s <= st) as u32)
     }
 
     /// `V3Coverage::linesCov`: comma separated ranges of the lines of a handle.
@@ -258,6 +339,7 @@ impl CovGen {
             comment: comment.to_string(),
             linescov,
             toggle: None,
+            fsm: None,
         });
         self.sites.entry(site).or_default().push(id);
     }
@@ -305,6 +387,33 @@ impl CovGen {
         self.st = saved;
     }
 
+    /// A variable declaration initialiser: Verilator turns `logic x = 0;` into an `initial` and
+    /// counts it as a block of its own line (`visit(AstNodeProcedure)`).
+    pub(crate) fn var_init(&mut self, d: &sv_lang::Design, init: SourceSpan) {
+        if !self.o.line {
+            return;
+        }
+        let Some(l) = d.session().resolve_location(init.start) else {
+            return;
+        };
+        let mut set = BTreeSet::new();
+        set.insert(l.line as u32);
+        let handle = self.next_handle + 1;
+        self.next_handle = handle;
+        self.lines.insert(handle, set);
+        let st = St { on: true, handle };
+        let lc = self.lines_cov(st);
+        self.decl(
+            d,
+            init,
+            0,
+            "line",
+            "block",
+            lc,
+            key_of(SiteKind::VarInit, init, 0),
+        );
+    }
+
     /// Walk a continuous assignment's right-hand side for `?:` branch points.
     pub(crate) fn cont_assign(&mut self, d: &sv_lang::Design, rhs: Expression<'_>) {
         if !self.o.branch {
@@ -323,8 +432,11 @@ impl CovGen {
 
     fn stmt(&mut self, d: &sv_lang::Design, s: Statement<'_>) {
         let sp = s.source_range();
+
         match s.kind() {
-            SK::Empty | SK::VariableDeclaration => {
+            // An empty statement leaves no node in Verilator's tree, so no line.
+            SK::Empty => {}
+            SK::VariableDeclaration => {
                 self.line_track(d, sp);
             }
             SK::List => {
@@ -342,6 +454,25 @@ impl CovGen {
             | SK::ForLoop
             | SK::RepeatLoop
             | SK::ForeachLoop => self.looped(d, s),
+            SK::Block => {
+                if Self::is_stop(s) {
+                    self.st.on = false;
+                }
+                // A `begin` block counts at the line of its keyword (`visit(AstBegin)`).
+                let bl = if s.block_kind() == Some(sv_lang::StatementBlockKind::Sequential) {
+                    self.begin_line(d, sp)
+                } else {
+                    None
+                };
+                for c in s.as_sem_node().children() {
+                    if let Some(c) = c.as_statement() {
+                        self.stmt(d, c);
+                    } else if let Some(e) = c.as_expression() {
+                        self.expr(d, e, false);
+                    }
+                }
+                self.line_track_at(d, sp, bl);
+            }
             _ => {
                 if Self::is_stop(s) {
                     self.st.on = false;
@@ -601,6 +732,7 @@ impl CovGen {
                 .toggle
                 .map(|(b, e, rg)| format!("{b},{e},{}", u8::from(rg)))
                 .unwrap_or_default();
+            let [fv, ff, ft, fg] = r.fsm.as_ref().map(|f| f.0.clone()).unwrap_or_default();
             let fields = [
                 r.id.to_string(),
                 r.page.clone(),
@@ -609,12 +741,16 @@ impl CovGen {
                 r.col.to_string(),
                 r.comment.clone(),
                 r.linescov.clone(),
-                String::new(),
-                String::new(),
-                String::new(),
-                String::new(),
-                u8::from(self.o.per_instance).to_string(),
-                hier.clone(),
+                fv,
+                ff,
+                ft,
+                fg,
+                if r.fsm.is_some() {
+                    "0".to_string()
+                } else {
+                    u8::from(self.o.per_instance).to_string()
+                },
+                r.fsm.as_ref().map_or_else(|| hier.clone(), |f| f.1.clone()),
                 tog,
             ];
             out.push_str(&fields.join(&FLD.to_string()));
@@ -676,6 +812,10 @@ pub(crate) fn finish(
     if cx.cov.as_ref().is_some_and(|g| g.o.toggle) {
         toggles(cx, types, def);
     }
+    if cx.cov.as_ref().is_some_and(|g| g.o.fsm) {
+        crate::fsmcov::finish_fsms(cx, types, def, me, tree);
+    }
+    crate::fsmcov::emit_toggle_warns(cx, me, tree);
     // Even with no point the run writes the (empty) file, as Verilator does with coverage on.
     let Some(g) = cx.cov.as_ref() else {
         return;
@@ -695,9 +835,22 @@ pub(crate) fn finish(
         hier.push(format!("{}{}", cx.mode.model_prefix, names.join(".")));
     }
     let text = g.registration(&hier);
+    let tab = g.fsm_tab.clone();
     let u1 = types.bits(1, false, false);
     let mut b = carc_ir::BodyBuilder::new(types);
     let void = b.types().void();
+    if !tab.is_empty() {
+        b.emit(
+            void,
+            Op::SysCall(
+                SysFn::Cov {
+                    op: carcilator_rt::covpts::op::PT_FSMTAB,
+                    text: tab,
+                },
+                Vec::new(),
+            ),
+        );
+    }
     b.emit(
         void,
         Op::SysCall(
@@ -721,6 +874,41 @@ pub(crate) fn finish(
         attrs: carc_ir::VarAttrs::default(),
         loc: carc_ir::SrcLoc::NONE,
     });
+}
+
+/// Names of the types `toggleVarRecurse` skips with `COVERIGN` below `t`, in field order.
+fn unsupported_toggle_types(t: &sv_lang::Type<'_>, out: &mut Vec<&'static str>) {
+    let t = t.canonical();
+    let mut push = |n: &'static str| {
+        if !out.contains(&n) {
+            out.push(n);
+        }
+    };
+    if t.is_queue() {
+        push("QUEUEDTYPE");
+    } else if t.is_associative_array() {
+        push(if t.associative_index_type().is_some() {
+            "ASSOCARRAYDTYPE"
+        } else {
+            "WILDCARDARRAYDTYPE"
+        });
+    } else if t.is_unpacked_struct() {
+        for f in t.fields() {
+            if let Some(ft) = f.declared_type().or_else(|| f.value_type()) {
+                unsupported_toggle_types(&ft, out);
+            }
+        }
+    } else if t.is_unpacked_union() {
+        if let Some(f) = t.fields().next()
+            && let Some(ft) = f.declared_type().or_else(|| f.value_type())
+        {
+            unsupported_toggle_types(&ft, out);
+        }
+    } else if t.is_unpacked_array()
+        && let Some(e) = t.element_type()
+    {
+        unsupported_toggle_types(&e, out);
+    }
 }
 
 /// A toggle leaf: a packed vector of a variable (`V3Coverage::toggleVarRecurse`).
@@ -847,6 +1035,22 @@ fn toggles(
         let c = t.canonical();
         let ok = is_io
             || (!sym.variable_flags().contains(sv_lang::VariableFlags::CONST) && bit_logic(&t));
+        // `toggleVarRecurse`: queues and associative arrays below an unpacked aggregate are not
+        // covered and Verilator says so.
+        if ok && !c.is_floating() && !c.is_string() && !c.is_integral() {
+            let mut tys: Vec<&'static str> = Vec::new();
+            unsupported_toggle_types(&t, &mut tys);
+            if !tys.is_empty() {
+                let (line, col) = {
+                    let g = cx.cov.as_mut().expect("coverage generator");
+                    g.pos_of(cx.design, sym)
+                };
+                let g = cx.cov.as_mut().expect("coverage generator");
+                for ty in tys {
+                    g.toggle_warns.push((name.clone(), line, col, ty));
+                }
+            }
+        }
         if !ok
             || sym.variable_flags().contains(sv_lang::VariableFlags::CONST)
             || c.is_floating()
@@ -899,6 +1103,7 @@ fn toggles(
                     comment: l.comment.clone(),
                     linescov: String::new(),
                     toggle: Some((i64::from(l.range.0), i64::from(l.range.1), l.range.2)),
+                    fsm: None,
                 });
                 calls.push((id, l.off, l.width));
             }

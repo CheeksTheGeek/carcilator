@@ -112,6 +112,7 @@ impl<'a, 'd> Cx<'a, 'd> {
             line,
             col,
             text: format!("Unsupported in carcilator: {what}"),
+            diag: None,
         });
     }
 }

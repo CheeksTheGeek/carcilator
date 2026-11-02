@@ -17,7 +17,7 @@ use std::path::Path;
 
 /// Elaborate `design`, converting a panic inside the elaborator to a located-free
 /// `%Error-CARC-INTERNAL` rather than a crash.
-pub(crate) fn elaborate(
+pub fn elaborate(
     design: &sv_lang::Design,
     diag: &mut Diag,
     opts: &Options,
@@ -31,6 +31,7 @@ pub(crate) fn elaborate(
         no_stop_fail: opts.flag_set("stop-fail") == Some(false),
         coverage: opts.flag("coverage") || opts.flag("coverage-user"),
         coverage_user: opts.flag("coverage-user"),
+        lint_only: opts.lint_only,
         coverage_max_bins: u32::try_from(opts.int("coverage-max-bins")).unwrap_or(u32::MAX),
         coverage_merge_instances: opts.flag("coverage-merge-instances"),
         code_cov: carc_elab::CodeCov {
@@ -44,6 +45,49 @@ pub(crate) fn elaborate(
             per_instance: opts.flag("coverage-per-instance"),
             max_width: u32::try_from(opts.int("coverage-max-width")).unwrap_or(256),
             expr_max: u32::try_from(opts.int("coverage-expr-max")).unwrap_or(32),
+            fsm_expand: match Some(opts.string("coverage-fsm-expand")) {
+                Some("auto-expand") => carc_elab::FsmExpand::AutoExpand,
+                Some("full") => carc_elab::FsmExpand::Full,
+                _ => carc_elab::FsmExpand::Auto,
+            },
+            fsm_max_arcs: opts.int("coverage-fsm-max-arcs"),
+            fsm_wrappers: if opts.flag("coverage-fsm") {
+                Box::leak(carc_front::fsm_spec::collect_wrappers(opts).into_boxed_slice())
+            } else {
+                &[]
+            },
+            fsm_attrs: if opts.flag("coverage-fsm") {
+                Box::leak(
+                    carc_front::fsm_spec::collect(opts)
+                        .into_iter()
+                        .map(|e| carc_elab::FsmAttrEntry {
+                            module: e.module,
+                            var: e.var,
+                            attr: carc_elab::FsmVarAttr {
+                                state: e.state,
+                                arc_incl_cond: e.incl_cond,
+                                expand: match e.expand {
+                                    carc_front::fsm_spec::Expand::Auto => {
+                                        carc_elab::FsmExpand::Auto
+                                    }
+                                    carc_front::fsm_spec::Expand::AutoExpand => {
+                                        carc_elab::FsmExpand::AutoExpand
+                                    }
+                                    carc_front::fsm_spec::Expand::Full => {
+                                        carc_elab::FsmExpand::Full
+                                    }
+                                    carc_front::fsm_spec::Expand::Default => {
+                                        carc_elab::FsmExpand::Default
+                                    }
+                                },
+                            },
+                        })
+                        .collect::<Vec<_>>()
+                        .into_boxed_slice(),
+                )
+            } else {
+                &[]
+            },
         },
         // The regression driver's main names the model (`top`): `%m` starts with it.
         model_prefix: match crate::dpi_lib::classify(opts) {
@@ -393,6 +437,10 @@ pub fn main_interp(
     // The regression driver's generated `<prefix>__main.cpp` is emulated; any other C++ harness
     // drives the model through the generated C++ class and cannot run here.
     if opts.exe && !opts.binary && !opts.main && driver.is_none() && tb.is_none() {
+        // FSM coverage warnings (fatal ones end the run) come first, as in Verilator's pipeline.
+        if opts.flag("coverage-fsm") {
+            let _ = elaborate(design, diag, opts);
+        }
         eprintln!(
             "%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)\n%Error: Exiting due to 1 error(s)"
         );

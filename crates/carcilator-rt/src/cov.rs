@@ -1387,6 +1387,25 @@ impl CovDb {
             .unwrap_or_default()
     }
 
+    /// [`Self::exec`] for a call made in instance `scope` (the `%m` path), which the per-instance
+    /// FSM points need.
+    pub fn exec_at(&mut self, opc: u16, text: &str, a: &[u128], scope: &str) -> Ret {
+        if opc == crate::covpts::op::PT_FSM {
+            let arg = |i: usize| a.get(i).copied().unwrap_or(0);
+            // A flattened design names the instance below the top in `text`.
+            if text.is_empty() {
+                self.pts
+                    .fsm_hit(arg(0) as u64, scope, arg(1), arg(2), arg(3) != 0);
+            } else {
+                let full = format!("{scope}.{text}");
+                self.pts
+                    .fsm_hit(arg(0) as u64, &full, arg(1), arg(2), arg(3) != 0);
+            }
+            return Ret::Void;
+        }
+        self.exec(opc, text, a)
+    }
+
     /// Execute one covergroup operation.
     pub fn exec(&mut self, opc: u16, text: &str, a: &[u128]) -> Ret {
         let arg = |i: usize| a.get(i).copied().unwrap_or(0);
@@ -1398,6 +1417,10 @@ impl CovDb {
             }
             crate::covpts::op::PT_HIT => {
                 self.pts.hit(arg(0) as u64);
+                Ret::Void
+            }
+            crate::covpts::op::PT_FSMTAB => {
+                self.pts.fsm_register(text);
                 Ret::Void
             }
             crate::covpts::op::PT_TOG => {

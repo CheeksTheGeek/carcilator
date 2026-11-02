@@ -55,6 +55,7 @@ pub fn apply(opts: &Options, diag: &mut Diag) {
             continue;
         };
         apply_text(&src, diag);
+        wrapper_problems(&src, f, diag);
     }
     // Inline configuration: `` `verilator_config .. `verilog `` inside a source file
     // (t_vlt_warn). The block is read exactly like a .vlt file.
@@ -64,6 +65,27 @@ pub fn apply(opts: &Options, diag: &mut Diag) {
         };
         for block in inline_blocks(&src) {
             apply_text(block, diag);
+        }
+    }
+}
+
+/// Errors of `fsm_register_wrapper` commands (`V3Control::addFsmRegisterWrapper`).
+fn wrapper_problems(src: &str, file: &str, diag: &mut Diag) {
+    use carc_util::Severity;
+    let (_, problems) = crate::fsm_spec::scan_vlt_wrappers(src);
+    if problems.is_empty() {
+        return;
+    }
+    let name = crate::compile::display_name(file);
+    diag.files.set_source(&name, src);
+    for p in problems {
+        let fl = diag
+            .files
+            .intern(&name, p.line, p.col, p.line, p.col + p.len);
+        if p.dup {
+            diag.emit(Severity::Warning, Some(Code::BADVLTPRAGMA), fl, &p.msg);
+        } else {
+            diag.emit(Severity::Error, None, fl, &p.msg);
         }
     }
 }

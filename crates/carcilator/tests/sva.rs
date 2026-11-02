@@ -51,7 +51,11 @@ fn run(file: &str, native: bool) -> String {
         !text.contains("using the hybrid"),
         "native codegen fell back: {text}"
     );
-    let r = Command::new(tmp.join("obj/Vt")).output().unwrap();
+    // Run inside the temp dir: the model writes `coverage.dat` into its working directory.
+    let r = Command::new(tmp.join("obj/Vt"))
+        .current_dir(&tmp)
+        .output()
+        .unwrap();
     let out = String::from_utf8_lossy(&r.stdout).into_owned();
     let _ = std::fs::remove_dir_all(&tmp);
     out

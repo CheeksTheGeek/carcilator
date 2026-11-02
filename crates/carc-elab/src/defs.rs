@@ -504,6 +504,7 @@ impl<'d> P1<'d> {
             line: 0,
             col: 0,
             text,
+            diag: None,
         });
     }
 
@@ -1524,6 +1525,7 @@ fn elaborate_in(
             line: m.line,
             col: m.col,
             text: m.text.clone(),
+            diag: None,
         }));
         for ci in &classes.infos {
             let mut o = build_class(
@@ -1767,6 +1769,13 @@ fn build_def<'d>(
         let mut lw = Lower::new(&mut cx, b);
         let v = lw.expr(init);
         let v = lw.fit(v, ty);
+        // Line coverage counts a module variable's initialiser as an `initial` block.
+        if vs.parent().is_some_and(|p| p.id() == info.body.id())
+            && let Some(g) = lw.cx.cov.as_mut()
+        {
+            g.var_init(lw.cx.design, init.source_range());
+            lw.cov_site(crate::codecov::SiteKind::VarInit, init.source_range(), 0);
+        }
         lw.b.ret(Some(v));
         let body = lw.b.finish();
         let bid = def.bodies.push(body);
@@ -2032,6 +2041,7 @@ pub(crate) fn lower_func<'d>(
                     "Unsupported in carcilator: return type of '{}': {m}",
                     sym.name()
                 ),
+                diag: None,
             });
             types.void()
         }
@@ -2091,6 +2101,7 @@ pub(crate) fn lower_func<'d>(
                     line: 0,
                     col: 0,
                     text: format!("Unsupported in carcilator: argument '{}': {m}", a.name()),
+                    diag: None,
                 });
                 continue;
             }

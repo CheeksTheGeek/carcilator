@@ -7,6 +7,7 @@ pub mod build;
 pub mod compile;
 pub mod covergroup_lints;
 pub mod diag_router;
+pub mod fsm_spec;
 pub mod hier_types;
 pub mod inline_spec;
 pub mod lint_pragmas;

@@ -358,6 +358,13 @@ impl Now<'_> {
     }
 }
 
+/// A notification held back while a combinational process runs (see [`Kernel::defer_notes`]).
+enum Pending {
+    Big(BitVec),
+    Val(Value),
+    Small(u32, u128),
+}
+
 /// How the run ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Exit {
@@ -429,6 +436,18 @@ pub struct Kernel<W> {
     pub counts: [u64; 4],
     /// Zero-delay loop guard (0 = 50 million).
     pub max_activations: u64,
+    /// `CARC_RT_LOOPDIAG`: histogram of the thread activations of the last 100000 before the
+    /// zero-delay-loop abort, printed when it fires.
+    loop_diag: bool,
+    /// Set while a combinational process (`always_comb`, `always @*`, a continuous assignment)
+    /// runs: its stores are reported to the waiters once it has finished, one notification per
+    /// cell carrying the final value. A process that writes a default and then the real value
+    /// (`y = 0; if (c) y = 1;`) changes `y` from its first to its last value, not through the
+    /// default: waking readers on the transient value makes two such blocks that feed each
+    /// other wake each other forever, where Verilator (value-compared triggers) settles.
+    defer_notes: bool,
+    pending: Vec<(u32, Pending)>,
+    loop_hist: std::collections::HashMap<u32, u64>,
     /// Threads of `final` blocks.
     pub finals: Vec<u32>,
     /// Threads of `always @(change)` blocks that run once after the first settle (`sched.rs`
@@ -602,7 +621,14 @@ impl<W> Kernel<W> {
             activations: 0,
             stats: [0; 5],
             counts: [0; 4],
-            max_activations: 50_000_000,
+            max_activations: std::env::var("CARC_RT_MAXACT")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(50_000_000),
+            loop_diag: std::env::var_os("CARC_RT_LOOPDIAG").is_some(),
+            defer_notes: false,
+            pending: Vec::new(),
+            loop_hist: std::collections::HashMap::new(),
             finals: Vec::new(),
             time0: Vec::new(),
             x_initial_edge: false,
@@ -984,6 +1010,18 @@ impl<W> Kernel<W> {
     }
 
     fn notify_now(&mut self, cell: u32, now: Now<'_>) {
+        if self.defer_notes {
+            let p = match now {
+                Now::Big(b) => Pending::Big(b.clone()),
+                Now::Val(v) => Pending::Val(v.clone()),
+                Now::Small(w, v) => Pending::Small(w, v),
+            };
+            match self.pending.iter_mut().find(|e| e.0 == cell) {
+                Some(e) => e.1 = p,
+                None => self.pending.push((cell, p)),
+            }
+            return;
+        }
         let prev = prof::PHASE.load(std::sync::atomic::Ordering::Relaxed);
         prof::set(2);
         self.notify_now_inner(cell, now);
@@ -1236,8 +1274,30 @@ impl<W> Kernel<W> {
         } else {
             self.max_activations
         };
+        if self.loop_diag && self.activations + 40 > limit {
+            eprintln!("CARC_RT_LOOPDIAG run tid={tid}");
+        }
+        if self.loop_diag && self.activations + 100_000 > limit {
+            *self.loop_hist.entry(tid).or_default() += 1;
+        }
         if self.activations > limit {
             let t = self.ctx.time;
+            if self.loop_diag {
+                let mut v: Vec<_> = self.loop_hist.iter().map(|(k, n)| (*n, *k)).collect();
+                v.sort_unstable_by(|a, b| b.cmp(a));
+                let base = Self::run_thread as *const () as usize;
+                for (n, k) in v.iter().take(25) {
+                    let th = &self.th[*k as usize];
+                    eprintln!(
+                        "CARC_RT_LOOPDIAG tid={k} n={n} inst={} comb={} static_always={} fn_off={}",
+                        th.inst,
+                        th.comb,
+                        th.static_always,
+                        (th.run as usize as isize).wrapping_sub(base as isize)
+                    );
+                }
+                eprintln!("CARC_RT_LOOPDIAG run_thread_addr={base:#x}");
+            }
             self.fail(format!(
                 "time step at {t} exceeded {limit} thread activations (zero-delay loop?)"
             ));
@@ -1251,10 +1311,38 @@ impl<W> Kernel<W> {
         self.cur = tid;
         prof::CUR.store(tid, std::sync::atomic::Ordering::Relaxed);
         prof::set(1);
-        self.running = tid + 1;
+        let defer = {
+            let m = &self.th[tid as usize];
+            m.comb || m.comb_late
+        };
+        let outer = std::mem::replace(&mut self.defer_notes, defer);
+        let outer_running = std::mem::replace(&mut self.running, tid + 1);
         f(w, self, Tc { tid, inst });
-        self.running = 0;
+        self.defer_notes = outer;
+        if defer {
+            // Still `running`: the thread's own stores update its remembered terms but do not
+            // wake it, deferred or not.
+            self.flush_notes();
+        }
+        self.running = outer_running;
         prof::set(0);
+    }
+
+    /// Report the stores a combinational process made (see [`Kernel::defer_notes`]).
+    fn flush_notes(&mut self) {
+        if self.pending.is_empty() {
+            return;
+        }
+        let mut pend = std::mem::take(&mut self.pending);
+        for (cell, p) in &pend {
+            match p {
+                Pending::Big(b) => self.notify_now(*cell, Now::Big(b)),
+                Pending::Val(v) => self.notify_now(*cell, Now::Val(v)),
+                Pending::Small(w, v) => self.notify_now(*cell, Now::Small(*w, *v)),
+            }
+        }
+        pend.clear();
+        self.pending = pend;
     }
 
     /// Tell the SIGPROF sampler (`CARC_RT_PROF=1`) which part of the generated code runs.

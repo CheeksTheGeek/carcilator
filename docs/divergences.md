@@ -595,3 +595,11 @@ output until it suspends.
   follow in cell order. Only `initial` blocks follow this order. Triggered `always` blocks of
   different instances still use the interpreter's older "last defined first" rule, which differs
   from the reference (`always @(posedge clk)` in two inlined children, `o3` in the lane notes).
+* **Combinational processes report a net change** (native kernel, `Kernel::defer_notes`): an
+  event-driven `always_comb` / `always @*` / continuous assignment tells its readers about a cell
+  once, when the process ends, with the final value; a store that is overwritten back to the
+  starting value in the same run (`y = 0; if (c) y = 1;`, `y` already 1) wakes nobody. The LRM
+  reads as one event per store, which lets two such blocks that feed each other wake each other
+  forever (BlackParrot `bp_cce_fsm` and `bsg_cache`); Verilator, which compares trigger values,
+  settles. The CIR interpreter's event mode still wakes per store (the scheduled interpreter
+  keeps the glitching units dynamic too, and BlackParrot does not loop there).

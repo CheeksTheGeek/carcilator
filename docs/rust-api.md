@@ -143,8 +143,8 @@ pub fn carc_inline_3(cx: &mut Inline<'_>, a0: u64, a1: i32) -> u32 { /* the text
 
 * **Operands** `a0, a1, ..` stand where an expression operand sits in the `$c` argument list
   (`$c("x = ", sig, ";")` is the text `x = a0;`). Their Rust type follows the SystemVerilog type
-  through the DPI marshalling (`docs/dpi.md`, type mapping): `int` is `i32`, `bit [7:0]` is `u8`,
-  `logic [63:0]` of two-state value `u64`, wide vectors `&BitVec`, `real` `f64`, `string` `&str`.
+  through the DPI marshalling (`docs/dpi.md`, type mapping), see below: `int` is `i32`, `bit [7:0]`
+  is `u8`, a 64-bit unsigned vector `u64`, wide vectors `&BitVec`, `string` `&str`.
   A string literal piece is text, as in Verilator; an operand of type `string` is a `&str`.
 * **Statement or expression.** `$c(...)` as a statement (and any text ending in `;`, as in
   Verilator) is a function returning `()`: the text is its body. As an expression the text is the
@@ -203,6 +203,28 @@ rustc is the checker. The generator records, for each function, the line it occu
 `inline_rust.rs` to `%Error: file.v:LINE: inline Rust: <rustc message>` followed by the
 original diagnostic. The function also carries the SV location in its doc comment and a
 `// file:line` comment, so the generated file is readable on its own.
+
+### How a call with operands reaches the elaborator
+
+slang's system functions have a fixed argument list, so a `$c` with more than one argument is
+rejected and its expression is the error type. With `--inline-rust`, `carc_front::inline_c`
+rewrites the command-line sources into a shadow copy (line numbers unchanged): `$c("a", x, "b")`
+becomes `$c({"a", x, "b"})`, one concatenation argument. `carc-elab` reads the concatenation's
+operands back in order (`sys.rs` `c_operands`): string literals are text, anything else an
+operand bound to `a<i>` with its own type. Consequences: an operand must be legal in a
+concatenation (a `real` operand is not; pass `$realtobits(r)` and convert in the body), and a
+`$c` in an *included* file keeps the one-argument form (only the files named on the command line
+are rewritten).
+
+The operands' Rust types are chosen by width and signedness, not by the declared type: two-state
+values up to 64 bits are `u8/u16/u32/u64` (unsigned) or `i8..i64` (signed, sign-extended from the
+value's own width), wider or four-state values are `&BitVec`, `string` is `&str`.
+
+### Plain run loop
+
+`VerilatedContext::gotFinish(true)` from a body ends the run like Verilator's main loop does:
+`Kernel::run` now stops when `ctx.got_finish` is set (it only looked at `$finish`'s own status
+before), the finals run and no `$finish` message is printed.
 
 ### Not offered
 

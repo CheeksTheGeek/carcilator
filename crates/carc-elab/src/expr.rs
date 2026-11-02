@@ -74,7 +74,7 @@ pub(crate) struct Cx<'a, 'd> {
 
 /// Can the value of `e` have a Z bit that reaches the assignment target: a Z literal, or one
 /// that an arm of `?:`, a concatenation or a conversion passes on (not through an operator).
-fn rhs_drives_z(e: Expression<'_>) -> bool {
+pub(crate) fn rhs_drives_z(e: Expression<'_>) -> bool {
     if let (Some(cv), Some(t)) = (e.constant_value(), e.expr_type())
         && let Some(Const::Bits(b)) = const_of(&cv, &t)
     {

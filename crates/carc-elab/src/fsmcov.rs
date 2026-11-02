@@ -2293,14 +2293,14 @@ pub(crate) fn finish_fsms(
 
 /// Source files read to size a diagnostic's caret: the lines of each.
 #[derive(Default)]
-struct SrcCache {
+pub(crate) struct SrcCache {
     /// The file `Pos::Abs` positions refer to.
-    abs_file: String,
+    pub(crate) abs_file: String,
     files: std::collections::HashMap<String, Option<Vec<String>>>,
 }
 
 impl SrcCache {
-    fn line(&mut self, file: &str, line: u32) -> Option<String> {
+    pub(crate) fn line(&mut self, file: &str, line: u32) -> Option<String> {
         self.files
             .entry(file.to_string())
             .or_insert_with(|| {
@@ -2313,7 +2313,7 @@ impl SrcCache {
     }
 
     /// `(file, line, column, length)` of a position of Verilator's tree for `p`.
-    fn locate(&mut self, d: &sv_lang::Design, p: Pos) -> Option<(String, u32, u32, u32)> {
+    pub(crate) fn locate(&mut self, d: &sv_lang::Design, p: Pos) -> Option<(String, u32, u32, u32)> {
         let at = |loc: sv_lang::SourceLoc| d.session().resolve_location(loc);
         match p {
             Pos::Abs(line, col) => {

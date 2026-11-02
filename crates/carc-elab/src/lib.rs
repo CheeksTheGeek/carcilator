@@ -50,6 +50,8 @@ mod sva_ast;
 mod sva_prop;
 mod sys;
 mod timing;
+mod tricheck;
+pub use tricheck::mentions_tristate;
 mod types;
 mod zset;
 

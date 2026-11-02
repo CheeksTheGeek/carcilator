@@ -128,12 +128,12 @@ impl Sched<'_> {
         }
         let (da, _) = self.local(i);
         let body = self.unit_body(i);
-        let layout = Layout::new(&self.d.types);
+        let layout = self.layout.get_or_init(|| Layout::new(&self.d.types));
         let res = body.and_then(|b| {
             let env = Env {
                 d: self.d,
                 def: da.def,
-                layout: &layout,
+                layout,
                 slots: &da.slots,
             };
             sym_unit(env, Ctx::Def, b).map(Rc::new)

@@ -243,6 +243,7 @@ pub(crate) fn schedule_design(d: &Design, a: &Analysis, o: &SchedOptions) -> Sch
         facts: &facts,
         why: Vec::new(),
         sym: Default::default(),
+        layout: Default::default(),
     };
     sb.run(pkg_inits)
 }
@@ -303,6 +304,8 @@ struct Sched<'a> {
     why: Vec<Vec<DynReason>>,
     /// Symbolic forms of units, per `(Definition, unit)` (see `proof.rs`).
     sym: proof::SymCache,
+    /// Type sizes, computed on first use (`proof.rs`).
+    layout: std::cell::OnceCell<carc_analyze::layout::Layout>,
 }
 
 /// Which cells and combinational units may be stale for event-driven code (see `Sched::run`).

@@ -388,6 +388,129 @@ impl<'a> Sched<'a> {
         (&self.a.defs[self.d.insts[r.inst].def], r)
     }
 
+    /// The body of a unit (a process or a port connection).
+    fn unit_body(&self, i: usize) -> Option<&'a Body> {
+        let (da, r) = self.local(i);
+        let u = &da.units[r.unit];
+        let def = &self.d.defs[da.def];
+        Some(match u.origin {
+            UnitOrigin::Proc(p) => &def.bodies[def.procs[p].body],
+            UnitOrigin::Conn { body, .. } => &def.bodies[body],
+        })
+    }
+
+    /// Is the unit a plain copy (`Copy`) or a two-input AND (`And`) of one-bit variables?
+    fn gate_shape(&self, i: usize) -> Option<bool> {
+        let u = self.unit(i);
+        if !u.class.is_comb_like() || u.writes.iter().count() != 1 {
+            return None;
+        }
+        let one_bit = |a: &Access| a.hi - a.lo == 1;
+        if !u.writes.iter().all(one_bit) || !u.reads.iter().all(one_bit) {
+            return None;
+        }
+        let body = self.unit_body(i)?;
+        let (mut reads, mut ands, mut writes) = (0, 0, 0);
+        for v in body.values.iter() {
+            match &v.op {
+                Op::Read(Place::Var(_)) => reads += 1,
+                Op::Write {
+                    place: Place::Var(_),
+                    kind: WriteKind::Blocking,
+                    ..
+                } => writes += 1,
+                Op::Bin(BinOp::And | BinOp::LogAnd, ..) => ands += 1,
+                _ => return None,
+            }
+        }
+        match (reads, ands, writes, u.reads.iter().count()) {
+            (1, 0, 1, 1) => Some(false),
+            (2, 1, 1, 2) => Some(true),
+            _ => None,
+        }
+    }
+
+    /// The combinational writers of a cell (none: it is moved by event-driven or clocked code).
+    fn comb_writers(&self, a: &Access) -> Vec<usize> {
+        self.g
+            .drivers
+            .writers(a)
+            .filter(|e| self.unit(e.unit.index()).class.is_comb_like())
+            .map(|e| e.unit.index())
+            .collect()
+    }
+
+    /// The cell a chain of plain copies starts from.
+    fn copy_root(&self, a: &Access) -> CellId {
+        let mut a = *a;
+        for _ in 0..32 {
+            let ws = self.comb_writers(&a);
+            if ws.len() == 1
+                && self.gate_shape(ws[0]) == Some(false)
+                && let Some(src) = self.unit(ws[0]).reads.iter().next()
+            {
+                a = *src;
+            } else {
+                break;
+            }
+        }
+        a.slot
+    }
+
+    /// Does `a` only change when its clock source changes, never glitch on the way to its settled
+    /// value? True for a cell nothing combinational drives, a copy of such a cell, and the clock
+    /// gate `q = clk & en` whose `en` is a latch that is transparent only while `clk` is low
+    /// (`always @(clk or en) if (!clk) en = d`): `en` moves only while `q` is held low, so `q` has
+    /// exactly the edges of `clk`.
+    fn glitch_free_clock(&self, a: &Access, depth: u32) -> bool {
+        if depth > 32 {
+            return false;
+        }
+        let ws = self.comb_writers(a);
+        match ws.len() {
+            0 => true,
+            1 => {
+                let u = self.unit(ws[0]);
+                match self.gate_shape(ws[0]) {
+                    Some(false) => u
+                        .reads
+                        .iter()
+                        .next()
+                        .is_some_and(|src| self.glitch_free_clock(src, depth + 1)),
+                    Some(true) => {
+                        let r: Vec<Access> = u.reads.iter().copied().collect();
+                        [(0, 1), (1, 0)].iter().any(|&(c, e)| {
+                            self.glitch_free_clock(&r[c], depth + 1)
+                                && self.is_latch_of(&r[e], self.copy_root(&r[c]))
+                        })
+                    }
+                    None => false,
+                }
+            }
+            _ => false,
+        }
+    }
+
+    /// Is `a` written only by one level-sensitive latch whose path is decided by `clock` alone?
+    fn is_latch_of(&self, a: &Access, clock: CellId) -> bool {
+        let ws = self.comb_writers(a);
+        if ws.len() != 1 {
+            return false;
+        }
+        let u = self.unit(ws[0]);
+        let r = self.uref(ws[0]);
+        if !self.facts[self.d.insts[r.inst].def.index()].hazard[r.unit.index()]
+            || u.writes.iter().count() != 1
+        {
+            return false;
+        }
+        let Some(ctl) = u.control_reads.as_ref() else {
+            return false;
+        };
+        let ctl = ctl.subtract(&u.writes);
+        ctl.iter().count() == 1 && ctl.iter().all(|c| self.copy_root(c) == clock)
+    }
+
     fn cell_name(&self, c: CellId) -> String {
         match self.g.cells[c].kind {
             CellKind::Var(inst, v) => {
@@ -866,8 +989,13 @@ impl<'a> Sched<'a> {
                     .as_ref()
                     .unwrap_or(&u.reads)
                     .subtract(&u.writes);
+                // a latch decided only by clocks that cannot glitch (clock-gate cells) is exact
                 if self.o.strictness == Strictness::Exact
                     && rd.iter().any(|a| comb_written[a.slot.index()])
+                    && !rd
+                        .iter()
+                        .filter(|a| comb_written[a.slot.index()])
+                        .all(|a| self.glitch_free_clock(a, 0))
                 {
                     if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
                         let w: Vec<String> =

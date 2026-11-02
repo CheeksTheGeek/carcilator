@@ -10,7 +10,7 @@ drivers). All builds: `CARCILATOR_CODEGEN=native-only`, RTLMeter flags, CPUs 16-
 |---|---|---|---|---|---|
 | XuanTie-C910 | 857 MB (hier) -> 232.6 MB (flat static path) | 30 + 1 | 1441 s (24 min) | 11.8 GB | **identical** to Verilator: hello 14.1 s (Verilator 1.96 s), memcpy 1070 s |
 | OpenTitan | 498 MB -> 424 MB | 54 + 1 | 1117 s (18.6 min) | 14.8 GB | builds; not finished in 3000 s (Verilator 16.5 s) |
-| Caliptra | 490.5 MB -> 284 MB | 36 + 1 | 1057 s (17.6 min) | 12.4 GB | builds; see below (Verilator 3.4 s) |
+| Caliptra | 490.5 MB -> 284 MB | 36 + 1 | 1057 s (17.6 min) | 12.4 GB | builds; not finished in 1500 s (Verilator 3.4 s) |
 | NVDLA | ~1.8 GB (hier) -> 1.51 GB generated, not built | 182 | - | - | - |
 | VeeR-EL2 default (guard) | 12.7 MB, unchanged (below the 64 MB split threshold) | 1 | 51 s | 2.4 GB | hello identical 0.28 s; dhry identical, 789 s (RTLMeter 2026-11-02: 890 s) |
 | XuanTie-C906 (guard) | unchanged | 1 | 410 s under load (bench 384 s) | 9.1 GB | identical |

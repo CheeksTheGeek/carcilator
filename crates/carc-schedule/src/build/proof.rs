@@ -36,6 +36,8 @@ use std::rc::Rc;
 const MAX_SPLITS: usize = 30_000;
 /// Depth of the case-split tree.
 const MAX_DEPTH: usize = 40;
+/// DAG nodes evaluated per proof (a proof that needs more is given up: the loop stays dynamic).
+const MAX_WORK: u64 = 400_000_000;
 /// Loop bits per proof.
 const MAX_BITS: usize = 200_000;
 /// Feeder units (combinational drivers of outside bits) per proof, and how far back they go.
@@ -344,6 +346,7 @@ impl Sched<'_> {
             must: &must,
             ext_n: ext_idx.len(),
             splits: 0,
+            work: 0,
             dbg,
         };
         let ok = px.solve(vec![T::X; nloop], vec![T::X; ext_idx.len()], 0);
@@ -507,6 +510,8 @@ struct Prover<'a> {
     must: &'a [u32],
     ext_n: usize,
     splits: usize,
+    /// DAG nodes evaluated so far.
+    work: u64,
     dbg: bool,
 }
 
@@ -538,11 +543,12 @@ impl Prover<'_> {
     }
 
     /// Run the loop from `st` under the outside assignment `ext` to its least fixed point.
-    fn settle(&self, st: &mut [T], ext: &[T]) {
+    fn settle(&mut self, st: &mut [T], ext: &[T]) {
         let mut vals: Vec<T> = Vec::new();
         loop {
             let mut changed = false;
             for m in self.mem {
+                self.work += m.sym.dag.nodes.len() as u64;
                 Self::eval(&m.sym.dag, &m.vars, st, ext, &mut vals);
                 for (l, n) in &m.outs {
                     let v = vals[*n as usize];
@@ -552,7 +558,7 @@ impl Prover<'_> {
                     }
                 }
             }
-            if !changed {
+            if !changed || self.work > MAX_WORK {
                 return;
             }
         }
@@ -569,7 +575,7 @@ impl Prover<'_> {
         if unresolved.is_empty() {
             return true;
         }
-        if depth >= MAX_DEPTH || self.splits >= MAX_SPLITS {
+        if depth >= MAX_DEPTH || self.splits >= MAX_SPLITS || self.work > MAX_WORK {
             if self.dbg {
                 eprintln!("SCHED-PROOF budget exhausted at depth {depth}");
             }

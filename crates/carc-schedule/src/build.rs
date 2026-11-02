@@ -98,8 +98,8 @@ fn def_facts<'d>(d: &'d Design, da: &DefAnalysis) -> DefFacts<'d> {
             if delayed_nba {
                 add(i, DynReason::Suspends);
             }
-            // The native generator samples whole variables only (`stat.rs` `trigger_expr`,
-            // `level_terms`): an event term on a select or a field keeps the unit dynamic.
+            // The native generator samples a variable or a constant select of one (`stat.rs`
+            // `trigger_expr`, `level_terms`): an event term on anything else keeps the unit dynamic.
             if matches!(u.class, UnitClass::Clocked | UnitClass::Level) {
                 let ev = match &pr.sens {
                     Sensitivity::Explicit(ev) => Some(ev),
@@ -108,8 +108,8 @@ fn def_facts<'d>(d: &'d Design, da: &DefAnalysis) -> DefFacts<'d> {
                         _ => None,
                     },
                 };
-                // A level-sensitive unit may wait on constant selects of a variable: its
-                // sampling expression is the select (`level_terms`).
+                // A unit may wait on constant selects of a variable (`@(posedge clk[3])`,
+                // `@(a[1:0])`): its sampling expression is the select.
                 fn konst(body: &carc_ir::Body, v: carc_ir::ValueId) -> bool {
                     match &body.values[v].op {
                         Op::Const(carc_ir::Const::Bits(b)) => b.unknown.iter().all(|u| *u == 0),
@@ -132,15 +132,7 @@ fn def_facts<'d>(d: &'d Design, da: &DefAnalysis) -> DefFacts<'d> {
                         _ => false,
                     }
                 }
-                let level = u.class == UnitClass::Level;
-                let plain = |pl: &Place| {
-                    if level {
-                        plain_sel(pl, body)
-                    } else {
-                        matches!(pl, Place::Var(_))
-                            || matches!(pl, Place::Hier(h, _) if matches!(h.root, HierRoot::Up(0)))
-                    }
-                };
+                let plain = |pl: &Place| plain_sel(pl, body);
                 if ev.is_some_and(|ev| ev.terms.iter().any(|t| !plain(&t.place))) {
                     if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
                         eprintln!(

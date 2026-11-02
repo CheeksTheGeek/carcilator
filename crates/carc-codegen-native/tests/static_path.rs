@@ -855,3 +855,22 @@ fn exhaustive_case_without_default_is_not_a_latch() {
         last_static_units()
     );
 }
+
+/// Clocked blocks on a bit of a comb-driven clock vector (`posedge gclk[i] or negedge rst_b`)
+/// that write a flop array non-blockingly stay on the static path (the C906 PLIC claim
+/// registers: an event term on a constant select used to be `Incomplete`, and a dynamic
+/// non-blocking array write was rejected by the typed emitter), and equal the interpreter.
+#[test]
+fn clock_vector_bit_events_with_array_flops_run_static() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/clk_select_array.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "clk_select_array");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("t=59"), "{}", got.1);
+    assert!(
+        last_static_units() >= 19,
+        "the claim registers went dynamic: {} static units",
+        last_static_units()
+    );
+}

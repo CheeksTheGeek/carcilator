@@ -940,7 +940,7 @@ fn plan_with(
     // Trigger sources, canonicalised through the aliases.
     let mut trig_cur: Vec<String> = Vec::new();
     for t in &sch.triggers {
-        let (raw, _) = trigger_expr(d, &insts, &kids, t)?;
+        let (raw, _) = trigger_expr(d, &an, &insts, &kids, t)?;
         if is_plain(&raw) {
             trig_cur.push(canon(&raw));
         } else {
@@ -1108,7 +1108,7 @@ fn plan_with(
     // Triggers: previous-value fields live in the top struct.
     let mut tfields = String::new();
     for (ti, t) in sch.triggers.iter().enumerate() {
-        let tw = trigger_width(d, &insts, &kids, t)?;
+        let tw = trigger_width(d, &an, &insts, &kids, t)?;
         let tt = if t.edge == Edge::Change {
             ttyd(tw)
         } else {
@@ -1212,7 +1212,7 @@ fn plan_with(
             }
             for (ti, t) in sch.triggers.iter().enumerate() {
                 let z = if t.edge == Edge::Change {
-                    tzero(trigger_width(d, &insts, &kids, t)?)
+                    tzero(trigger_width(d, &an, &insts, &kids, t)?)
                 } else {
                     "0".to_string()
                 };
@@ -1811,7 +1811,7 @@ fn plan_with(
             continue;
         }
         leader.insert(key, ti);
-        let tw = trigger_width(d, &insts, &kids, t)?;
+        let tw = trigger_width(d, &an, &insts, &kids, t)?;
         if tw & TRIG_ARR != 0 && t.edge != Edge::Change {
             fail_trigger_users(&sch, ti, &insts);
             return unsup("edge trigger on an unpacked array");
@@ -2546,35 +2546,41 @@ fn level_terms(
 /// Width of the value a trigger samples.
 fn trigger_width(
     d: &Design,
+    an: &carc_analyze::Analysis,
     insts: &HashMap<InstId, Inst>,
     kids: &ChildMap,
     t: &carc_schedule::Trigger,
 ) -> Res<u32> {
-    Ok(trigger_expr(d, insts, kids, t)?.1)
+    Ok(trigger_expr(d, an, insts, kids, t)?.1)
 }
 
 /// Expression reading a trigger's place from the state of its instance, and its width.
 fn trigger_expr(
     d: &Design,
+    an: &carc_analyze::Analysis,
     insts: &HashMap<InstId, Inst>,
     kids: &ChildMap,
     t: &carc_schedule::Trigger,
 ) -> Res<(String, u32)> {
     let inst = &insts[&t.unit.inst];
-    match &t.place {
-        Place::Var(_) => {}
-        Place::Hier(h, _) if matches!(h.root, HierRoot::Up(0)) => {}
-        _ => return unsup("trigger on something other than a variable"),
-    }
-    // Any body will do: the place has no value operands.
-    let empty = carc_ir::Body {
-        blocks: carc_ir::IndexVec::new(),
-        values: carc_ir::IndexVec::new(),
-        locals: carc_ir::IndexVec::new(),
-        entry: carc_ir::BlockId::new(0),
-        params: vec![],
+    // The unit's own body resolves the constant indices of a bit or part select (`posedge clk[3]`).
+    let body = match an.defs[inst.def].units[t.unit.unit].origin {
+        UnitOrigin::Proc(p) => &d.defs[inst.def].bodies[d.defs[inst.def].procs[p].body],
+        UnitOrigin::Conn { .. } => return unsup("trigger of a port connection"),
     };
-    let mut f = Fast::new(d, inst.def, kids, &empty, inst.path.clone());
+    fn plain(p: &Place) -> bool {
+        match p {
+            Place::Var(_) => true,
+            Place::Hier(h, _) => matches!(h.root, HierRoot::Up(0)),
+            Place::Index(b, _) | Place::Slice(b, _, _, _) => plain(b),
+            _ => false,
+        }
+    }
+    if !plain(&t.place) {
+        return unsup("trigger on something other than a variable");
+    }
+    let mut f = Fast::new(d, inst.def, kids, body, inst.path.clone());
+    f.seed_consts();
     f.trigger_read(&t.place).map_err(|e| match (e, &t.place) {
         (crate::GenError::Unsupported(m), Place::Var(v)) => crate::GenError::Unsupported(format!(
             "{m} (clock trigger `{}` of {})",

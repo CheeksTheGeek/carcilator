@@ -1074,13 +1074,9 @@ impl<'a, 'b> Em<'a, 'b> {
             && !matches!(pr.pty, Pty::T(t) if matches!(self.rtv(t), Ok(Rt::Dyn)));
         let drv_only = match &pr.net {
             Some((df, _, wd, _)) => {
-                let upd = if pr.lsb.is_some() {
-                    format!("w.{df}[pos].1.set_slice(lb, &{nv});")
-                } else {
-                    format!("w.{df}[pos].1 = {nv};")
-                };
+                let lbo = if pr.lsb.is_some() { "Some(lb)" } else { "None" };
                 format!(
-                    "if {} {{ let pos = match w.{df}.iter().position(|d| d.0 == dr) {{ Some(p) => p, None => {{ w.{df}.push((dr, BitVec::all_z({wd}))); w.{df}.len() - 1 }} }}; {upd} }}",
+                    "if {} {{ net::drive_only(&mut w.{df}, dr, {wd}, {lbo}, &{nv}); }}",
                     pr.is_driver()
                 )
             }
@@ -1137,14 +1133,10 @@ impl<'a, 'b> Em<'a, 'b> {
             // (`carc-interp` `store_cell`; `dr` is the process's driver, 0 for a plain process).
             // A `force` sets the value directly.
             Some((df, res, wd, four)) if mode != CoreMode::Force => {
-                let upd = if pr.lsb.is_some() {
-                    format!("w.{df}[pos].1.set_slice(lb, &{nv});")
-                } else {
-                    format!("w.{df}[pos].1 = {nv};")
-                };
+                let lbo = if pr.lsb.is_some() { "Some(lb)" } else { "None" };
                 let _ = writeln!(
                     s,
-                    "if {} {{ let pos = match w.{df}.iter().position(|d| d.0 == dr) {{ Some(p) => p, None => {{ w.{df}.push((dr, BitVec::all_z({wd}))); w.{df}.len() - 1 }} }}; {upd} let r = net::resolve_net({res}, &w.{df}, &w.strn, &{base}); {base} = ops::fit(r, {wd}, {four}); }} else {{ {direct} }}",
+                    "if {} {{ net::drive(&mut w.{df}, dr, {wd}, {lbo}, &{nv}, {res}, &w.strn, &mut {base}, {four}); }} else {{ {direct} }}",
                     pr.is_driver()
                 );
             }

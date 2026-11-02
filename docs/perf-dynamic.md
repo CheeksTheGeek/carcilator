@@ -476,12 +476,12 @@ other builds and simulations ran; treat them as +-15%). Stdout is compared with 
 | E203:nodelay hello | 1.06 s | 0.29-0.35 s |
 | E203:nodelay cmark `+iterations=1` (541305 cycles) | 416 s (2.7 kcycles/s) | 82-86 s (6.5 kcycles/s); dynamic units 318 -> 273 of 25099 |
 | EH2:default hello | 3.1 s | 0.42 s |
-| EH2:default cmark_iccm_mt (Verilator 35 s) | timeout 1800 s | 307 s |
-| EH1:default dhry (Verilator 75 s) | timeout 1800 s | 894 s |
+| EH2:default cmark_iccm_mt (Verilator 35 s) | timeout 1800 s | 303 s |
+| EH1:default dhry (Verilator 75 s) | timeout 1800 s | 752 s |
 | E906 cmark (Verilator 105 s) | 1590 s | 1262 s |
 | C906 memcpy / cmark (Verilator 34 / 35 s) | 642 / 598 s | 614 / 608 s (4319 -> 127 dynamic units, no per-cycle gain) |
 | EL2:default dhry (Verilator 50 s) | 850 s | 860 s (unchanged: nothing of this lane applies) |
-| E902 cmark (Verilator 167 s) | 2199 s | not within 1800 s under load (see 25) |
+| E902 cmark (Verilator 167 s) | 2199 s | 1547 s |
 
 ## 25. What is not done, with the measured reason
 
@@ -501,8 +501,10 @@ other builds and simulations ran; treat them as +-15%). Stdout is compared with 
   state machines and the gpio `inout` pads are genuinely four-state). Only the binary-operand `===` X fold above.
   A two-plane (value, unknown) native representation is the missing piece; E902's four-state threads are ~13% of its
   samples, the rest of its dynamic time is `LatchGlitch` in `x_ahb_fifo`/`x_pmu` (inferred latches).
-* **E902 cmark** (55.5 M cycles, extrapolated 1730 s from `+iterations=3` = 42.6 s) and **EH2:asic cmark_iccm**
-  (12.5 GB build, above this lane's 12 GB cap) were not brought under 1800 s / measured.
+* **EH2:asic cmark_iccm** was not measured (12.5 GB build, above this lane's 12 GB cap). E902 (1547 s) and E906
+  (1262 s) now finish but only because of the generic changes above (E902's static-eval and `LatchGlitch`/four-state
+  threads are untouched); the E906 and C906 rows were measured with the build before the lane-disjointness narrowing
+  (same plans); EL2 dhry row likewise.
 * **C906** went from 4319 to 127 dynamic units but not faster: the 1024 `[u64; 160]` wide static units now dominate;
   not profiled further.
 * The per-Definition plan (`design.rs`, `stat.rs` array pre-check) builds its `Fast` emitter with an empty

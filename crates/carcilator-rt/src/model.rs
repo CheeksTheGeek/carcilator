@@ -244,6 +244,30 @@ impl ContextRef {
     pub fn command_args<S: AsRef<str>>(&self, args: &[S]) {
         self.0.borrow_mut().command_args(args);
     }
+    /// `coveragep()->write()`: write the coverage database to `+verilator+coverage+file+<name>`
+    /// or `coverage.dat` (nothing is written when no coverage was collected).
+    pub fn write_coverage(&self) {
+        self.0.borrow_mut().write_coverage();
+    }
+    /// `coveragep()->write(path)`; `None` is the default file name.
+    pub fn write_coverage_to(&self, path: Option<&str>) {
+        self.0.borrow_mut().write_coverage_to(path);
+    }
+    /// `scopesDump()`: Verilator's text for the model's scopes and variables, through the
+    /// context's output (the list is empty before a model registered its table).
+    pub fn scopes_dump(&self) {
+        self.print(&crate::native::vpi::scopes_dump_text());
+    }
+    /// `internalsDump()`: the version, the command-line arguments and [`Self::scopes_dump`].
+    pub fn internals_dump(&self) {
+        let args = self.with(|c| c.command_args.clone());
+        let argv0 = std::env::args().next().unwrap_or_default();
+        self.print(&format!(
+            "internalsDump:\n  Version: Verilator 5.053 devel\n  Argv: {argv0}{}\n",
+            args.iter().fold(String::new(), |a, x| a + " " + x)
+        ));
+        self.scopes_dump();
+    }
     /// `statsPrintSummary()`.
     pub fn stats_print_summary(&self) {
         self.0.borrow_mut().stats_print_summary();
@@ -543,16 +567,58 @@ pub struct TraceFile<B: Backend> {
     tracer: Tracer<B>,
 }
 
+/// What a testbench sets on `VerilatedVcdC` before `open`: `trace(tfp, levels)`,
+/// `set_time_unit`, `set_time_resolution` and (VCD only) `rolloverSize`.
+#[derive(Clone, Debug)]
+pub struct TraceOptions {
+    /// Hierarchy levels to trace (`trace(tfp, levels)`); 99 is "all".
+    pub levels: u32,
+    /// `set_time_unit("1ns")`: the unit of the `dump` times (default: the context's).
+    pub time_unit: Option<String>,
+    /// `set_time_resolution("1ps")`: the `$timescale` (default: the context's).
+    pub time_resolution: Option<String>,
+    /// `rolloverSize(n)`: continue in the next `<name>_catNNNN.vcd` once more than `n` bytes
+    /// are flushed to the current one; 0 is off. Only a VCD rolls over.
+    pub rollover_size: u64,
+}
+
+impl Default for TraceOptions {
+    fn default() -> Self {
+        Self {
+            levels: 99,
+            time_unit: None,
+            time_resolution: None,
+            rollover_size: 0,
+        }
+    }
+}
+
 impl<B: Backend> TraceFile<B> {
     /// Declare `top`'s signals to a tracer on `backend` and start the file (`topp->trace(tfp,
     /// levels); tfp->open()`). The time unit and resolution come from the model's context.
     pub fn attach<M: VerilatedModel>(top: &mut M, backend: B, levels: u32) -> Self {
+        Self::attach_with(
+            top,
+            backend,
+            &TraceOptions {
+                levels,
+                ..TraceOptions::default()
+            },
+        )
+    }
+
+    /// [`Self::attach`] with the settings made before `open` ([`TraceOptions`]).
+    pub fn attach_with<M: VerilatedModel>(top: &mut M, backend: B, opts: &TraceOptions) -> Self {
         let ctx = top.context().clone();
         let mut tracer = Tracer::new(backend);
-        tracer.set_time_unit(&ctx.timeunit_string());
-        tracer.set_time_resolution(&ctx.timeprecision_string());
+        tracer.set_time_unit(opts.time_unit.as_deref().unwrap_or(&ctx.timeunit_string()));
+        tracer.set_time_resolution(
+            opts.time_resolution
+                .as_deref()
+                .unwrap_or(&ctx.timeprecision_string()),
+        );
         tracer.open();
-        top.trace(&mut tracer, levels);
+        top.trace(&mut tracer, opts.levels);
         Self { tracer }
     }
 
@@ -587,12 +653,34 @@ impl TraceFile<carcilator_trace::vcd::VcdWriter<FileOut>> {
         path: impl AsRef<std::path::Path>,
         levels: u32,
     ) -> std::io::Result<Self> {
-        let f = std::io::BufWriter::new(std::fs::File::create(path)?);
-        Ok(Self::attach(
+        Self::vcd_with(
             top,
-            carcilator_trace::vcd::VcdWriter::new(f),
-            levels,
-        ))
+            path,
+            &TraceOptions {
+                levels,
+                ..TraceOptions::default()
+            },
+        )
+    }
+
+    /// A VCD file at `path` with the settings made before `open`. With a `rollover_size` the
+    /// header is `<stem>_cat0000.vcd` and the dump continues in `_cat0001`, `_cat0002`, ...
+    pub fn vcd_with<M: VerilatedModel>(
+        top: &mut M,
+        path: impl AsRef<std::path::Path>,
+        opts: &TraceOptions,
+    ) -> std::io::Result<Self> {
+        use carcilator_trace::vcd::{VcdWriter, next_cat_name};
+        let create = |p: &str| std::fs::File::create(p).map(std::io::BufWriter::new);
+        let name = path.as_ref().to_string_lossy().into_owned();
+        let backend = if opts.rollover_size > 0 {
+            let first = next_cat_name(&name);
+            VcdWriter::new(create(&first)?)
+                .with_rollover(opts.rollover_size, first, move |p| create(p))
+        } else {
+            VcdWriter::new(create(&name)?)
+        };
+        Ok(Self::attach_with(top, backend, opts))
     }
 }
 
@@ -603,11 +691,27 @@ impl TraceFile<carcilator_trace::fst::FstWriter<std::fs::File>> {
         path: impl AsRef<std::path::Path>,
         levels: u32,
     ) -> std::io::Result<Self> {
+        Self::fst_with(
+            top,
+            path,
+            &TraceOptions {
+                levels,
+                ..TraceOptions::default()
+            },
+        )
+    }
+
+    /// [`Self::fst`] with the settings made before `open` (a rollover size is ignored).
+    pub fn fst_with<M: VerilatedModel>(
+        top: &mut M,
+        path: impl AsRef<std::path::Path>,
+        opts: &TraceOptions,
+    ) -> std::io::Result<Self> {
         let f = std::fs::File::create(path)?;
-        Ok(Self::attach(
+        Ok(Self::attach_with(
             top,
             carcilator_trace::fst::FstWriter::new(f),
-            levels,
+            opts,
         ))
     }
 }
@@ -619,11 +723,27 @@ impl TraceFile<carcilator_trace::saif::SaifWriter<FileOut>> {
         path: impl AsRef<std::path::Path>,
         levels: u32,
     ) -> std::io::Result<Self> {
+        Self::saif_with(
+            top,
+            path,
+            &TraceOptions {
+                levels,
+                ..TraceOptions::default()
+            },
+        )
+    }
+
+    /// [`Self::saif`] with the settings made before `open` (a rollover size is ignored).
+    pub fn saif_with<M: VerilatedModel>(
+        top: &mut M,
+        path: impl AsRef<std::path::Path>,
+        opts: &TraceOptions,
+    ) -> std::io::Result<Self> {
         let f = std::io::BufWriter::new(std::fs::File::create(path)?);
-        Ok(Self::attach(
+        Ok(Self::attach_with(
             top,
             carcilator_trace::saif::SaifWriter::new(f),
-            levels,
+            opts,
         ))
     }
 }

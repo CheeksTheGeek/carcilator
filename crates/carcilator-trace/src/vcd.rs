@@ -2,8 +2,9 @@
 //!
 //! Byte-identical VCD writer.  The write buffer model (chunk size, flush threshold,
 //! time-stamp back-up) is reproduced because flush points decide whether a repeated
-//! `#t` line collapses (verilated_vcd_c.cpp:191).  Not ported: file rollover
-//! (`rolloverSize`/`openNext`), the parallel trace buffers and the SystemC wrapper.
+//! `#t` line collapses (verilated_vcd_c.cpp:191).  File rollover (`rolloverSize`,
+//! [`VcdWriter::with_rollover`]) follows `openNextImp` / `preChangeDump`.  Not ported: the
+//! parallel trace buffers and the SystemC wrapper.
 
 use std::collections::HashMap;
 use std::io::{self, Write};
@@ -13,8 +14,46 @@ use crate::prefix::PrefixStack;
 use crate::tracer::{Backend, TraceConfig, timescaled_str};
 use crate::types::{Form, PrefixType, SigDecl, last_word};
 
+/// Creates the next numbered file by name.
+type OpenNext<W> = Box<dyn FnMut(&str) -> io::Result<W>>;
+
+/// How `VerilatedVcd` rolls over into numbered files: the header goes to `<name>_cat0000`, the
+/// dump continues in `_cat0001` and moves on to the next whenever more than `size` bytes of
+/// the current one have been flushed.
+struct Rollover<W> {
+    size: u64,
+    filename: String,
+    open: OpenNext<W>,
+    /// `m_wroteBytes`: bytes flushed to the current file.
+    wrote: u64,
+}
+
+/// `openNextImp`'s file name: `<stem>_cat0000.<ext>`, or the next number of an existing one.
+pub fn next_cat_name(filename: &str) -> String {
+    let mut name = filename.as_bytes().to_vec();
+    let Some(pos) = filename.rfind('.') else {
+        return format!("{filename}_cat0000");
+    };
+    let is_cat = pos > 8
+        && &name[pos - 8..pos - 4] == b"_cat"
+        && name[pos - 4..pos].iter().all(u8::is_ascii_digit);
+    if is_cat {
+        for i in (pos - 4..pos).rev() {
+            name[i] += 1;
+            if name[i] <= b'9' {
+                break;
+            }
+            name[i] = b'0';
+        }
+        String::from_utf8_lossy(&name).into_owned()
+    } else {
+        format!("{}_cat0000{}", &filename[..pos], &filename[pos..])
+    }
+}
+
 pub struct VcdWriter<W: Write> {
     out: W,
+    rollover: Option<Rollover<W>>,
     err: Option<io::Error>,
     buf: Vec<u8>,
     chunk: usize,
@@ -41,6 +80,7 @@ impl<W: Write> VcdWriter<W> {
     pub fn new(out: W) -> Self {
         VcdWriter {
             out,
+            rollover: None,
             err: None,
             buf: Vec::new(),
             chunk: 8 * 1024,
@@ -50,6 +90,50 @@ impl<W: Write> VcdWriter<W> {
             prefixes: PrefixStack::default(),
             suffixes: HashMap::new(),
             max_signal_bytes: 0,
+        }
+    }
+
+    /// Roll over into numbered files (`rolloverSize(size)` before `open(filename)`). `first` is
+    /// the already opened header file `next_cat_name(filename)`; `open` creates each later one
+    /// by name. The first data file is `next_cat_name` of the header's.
+    pub fn with_rollover(
+        mut self,
+        size: u64,
+        filename: String,
+        open: impl FnMut(&str) -> io::Result<W> + 'static,
+    ) -> Self {
+        self.rollover = Some(Rollover {
+            size,
+            filename,
+            open: Box::new(open),
+            wrote: 0,
+        });
+        self
+    }
+
+    /// `openNextImp(true)`: close the current file and continue in the next one.
+    fn open_next(&mut self) {
+        self.flush_all();
+        let Some(r) = self.rollover.as_mut() else {
+            return;
+        };
+        r.filename = next_cat_name(&r.filename);
+        match (r.open)(&r.filename) {
+            Ok(w) => {
+                self.out = w;
+                r.wrote = 0;
+            }
+            Err(e) => self.err = Some(e),
+        }
+    }
+
+    /// `closePrev`: flush the buffer and the file.
+    fn flush_all(&mut self) {
+        self.buffer_flush();
+        if self.err.is_none()
+            && let Err(e) = self.out.flush()
+        {
+            self.err = Some(e);
         }
     }
 
@@ -74,6 +158,9 @@ impl<W: Write> VcdWriter<W> {
             && let Err(e) = self.out.write_all(&self.buf)
         {
             self.err = Some(e);
+        }
+        if let Some(r) = self.rollover.as_mut() {
+            r.wrote += self.buf.len() as u64;
         }
         self.buf.clear();
         self.time_begin = None;
@@ -154,6 +241,21 @@ impl<W: Write> Backend for VcdWriter<W> {
     fn end_decls(&mut self, _next_code: u32) {
         self.indent -= 1;
         self.print_str("$enddefinitions $end\n\n\n");
+        // When using rollover, the first chunk contains the header only.
+        if self.rollover.is_some() {
+            self.open_next();
+        }
+    }
+
+    fn pre_change_dump(&mut self) -> bool {
+        let due = self
+            .rollover
+            .as_ref()
+            .is_some_and(|r| r.size > 0 && r.wrote > r.size);
+        if due {
+            self.open_next();
+        }
+        due
     }
 
     fn prefix(&self) -> &str {

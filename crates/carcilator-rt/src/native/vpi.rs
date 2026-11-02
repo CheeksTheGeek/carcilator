@@ -168,6 +168,31 @@ pub fn table() -> Option<Rc<Table>> {
     TABLE.with(|c| c.borrow().clone())
 }
 
+/// `VerilatedContext::scopesDump()` as text (`verilated.cpp:3820`, `VerilatedScope::scopeDump`):
+/// every scope in name order (a C-string compare), each with its variables in name order,
+/// then an empty line. The `0x...` is the address of the scope or variable record, which is
+/// all a pointer is to a test (they strip it). DPI exports are not tracked, so no
+/// `DPI-EXPORT` lines.
+pub fn scopes_dump_text() -> String {
+    use std::fmt::Write as _;
+    let mut s = String::from("  scopesDump:\n");
+    if let Some(t) = table() {
+        let mut order: Vec<usize> = (0..t.scopes.len()).collect();
+        order.sort_by(|&a, &b| t.scopes[a].name.as_bytes().cmp(t.scopes[b].name.as_bytes()));
+        for si in order {
+            let sc = &t.scopes[si];
+            let _ = writeln!(s, "    SCOPE {:p}: {}", sc, sc.name);
+            let mut vars: Vec<&VarInfo> = t.vars.iter().filter(|v| v.scope == si).collect();
+            vars.sort_by(|a, b| a.name.as_bytes().cmp(b.name.as_bytes()));
+            for v in vars {
+                let _ = writeln!(s, "       VAR {:p}: {}", v, v.name);
+            }
+        }
+    }
+    s.push('\n');
+    s
+}
+
 /// Install the VPI hooks: the model was built with `--vpi`.
 pub fn install_hooks(h: Hooks) {
     HOOKS.with(|c| c.set(Some(h)));
@@ -273,6 +298,64 @@ pub fn command_arg(ctx: &mut Context, full_arg: &str, payload: &str) {
             &format!(
                 "+verilator+vpi+ ignored: simulation was not compiled with --vpi '{full_arg}'"
             ),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    unsafe fn get(_w: *const (), _e: usize) -> BitVec {
+        BitVec::zero(1)
+    }
+    unsafe fn put(_w: *mut (), _k: *mut (), _e: usize, _v: &BitVec) {}
+
+    fn var(scope: usize, name: &str) -> VarInfo {
+        VarInfo {
+            scope,
+            name: name.into(),
+            kind: VarKind::Bits,
+            width: 1,
+            signed: false,
+            four: false,
+            bit_var: false,
+            param: false,
+            readonly: false,
+            dir: Dir::None,
+            packed: vec![],
+            unpacked: vec![],
+            get,
+            put,
+            force: None,
+        }
+    }
+
+    /// Verilator's `scopesDump`: scopes and variables in C-string order, upper case first.
+    #[test]
+    fn scopes_dump_is_sorted_like_the_name_maps() {
+        let scope = |n: &str| ScopeInfo {
+            name: n.into(),
+            defname: n.into(),
+            timeunit: -12,
+            kind: ScopeKind::Module,
+        };
+        register_table(Table {
+            scopes: vec![scope("top.sub"), scope("top"), scope("TOP")],
+            vars: vec![var(1, "port_o"), var(1, "PARAM"), var(0, "x"), var(2, "p")],
+        });
+        let text = scopes_dump_text();
+        let norm: String = text
+            .lines()
+            .map(|l| {
+                let (a, b) = l.split_once(": ").map_or((l, ""), |(a, b)| (a, b));
+                let a = a.split(" 0x").next().unwrap_or(a);
+                format!("{a}|{b}\n")
+            })
+            .collect();
+        assert_eq!(
+            norm,
+            "  scopesDump:|\n    SCOPE|TOP\n       VAR|p\n    SCOPE|top\n       VAR|PARAM\n       VAR|port_o\n    SCOPE|top.sub\n       VAR|x\n|\n"
         );
     }
 }

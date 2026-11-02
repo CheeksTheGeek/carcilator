@@ -65,6 +65,11 @@ pub trait Backend {
     fn emit_qdata(&mut self, code: u32, v: u64, bits: u32);
     fn emit_wdata(&mut self, code: u32, words: &[u32], bits: u32);
     fn emit_double(&mut self, code: u32, v: f64);
+    /// `preChangeDump()`: called before a change (not full) dump; `true` when the backend
+    /// started a new file (rollover), which makes this step a full dump.
+    fn pre_change_dump(&mut self) -> bool {
+        false
+    }
     /// `flush()`
     fn flush(&mut self);
     /// `close()`; returns the first I/O error that happened, if any.
@@ -403,6 +408,12 @@ impl<B: Backend> Tracer<B> {
         self.time_last_dump = t;
         self.did_some_dump = true;
         self.step_live = true;
+        // `preFullDump` / `preChangeDump`: a rollover to the next file (`openNextImp`) asks for
+        // a full dump, and this same step then runs as one (verilated_trace_imp.h:341-356).
+        if !self.full_dump && self.backend.pre_change_dump() {
+            self.full_dump = true;
+            self.const_dump = true;
+        }
         self.step_full = self.full_dump;
         self.full_dump = false;
         self.const_dump = false;

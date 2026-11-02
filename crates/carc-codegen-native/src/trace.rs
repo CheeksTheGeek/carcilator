@@ -36,6 +36,9 @@ pub struct TraceOpts {
     pub underscore: bool,
     /// `--trace-structs`.
     pub structs: bool,
+    /// `--no-trace-top`: the top module's ports are not traced in the wrapper scope
+    /// (V3LinkLevel clears `trace` on the primary IO); the module's own scope still holds them.
+    pub no_top: bool,
 }
 
 impl Default for TraceOpts {
@@ -47,6 +50,7 @@ impl Default for TraceOpts {
             max_array: 32,
             underscore: false,
             structs: false,
+            no_top: false,
         }
     }
 }
@@ -409,9 +413,11 @@ pub(crate) fn table_code(
         "fn trace_table() -> &'static carcilator_rt::native::trace::Table<World> {\n    use carcilator_rt::native::trace::{Form as TF, PrefixType, SigDirection, SigKind, SigType, Table, put_bits, put_real, put_slice};\n    static TABLE: std::sync::OnceLock<Table<World>> = std::sync::OnceLock::new();\n    TABLE.get_or_init(|| {\n    let mut t: Table<World> = Table::default();\n",
     );
     let _ = writeln!(s, "    t.push({wrap:?}, PrefixType::ScopeModule, 0, 0);");
-    for p in &g.top_ports {
-        s.push_str(p);
-        s.push('\n');
+    if !o.no_top {
+        for p in &g.top_ports {
+            s.push_str(p);
+            s.push('\n');
+        }
     }
     s.push_str(&g.out);
     s.push_str("    t.pop();\n    t\n    })\n}\n");

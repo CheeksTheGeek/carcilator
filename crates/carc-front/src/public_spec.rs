@@ -70,7 +70,8 @@ pub fn collect(opts: &Options) -> Vec<Entry> {
     let mut out = Vec::new();
     for f in crate::compile::resolved_files(opts) {
         if let Ok(src) = std::fs::read_to_string(&f) {
-            scan_source(&src, &mut out);
+            let defined: Vec<&str> = opts.defines.iter().map(|(n, _)| n.as_str()).collect();
+            scan_source(&src, &defined, &mut out);
         }
     }
     for f in &opts.vlt_files {
@@ -177,19 +178,111 @@ fn name_before(m: &str, p: usize) -> Option<String> {
     (e < end).then(|| m[e..end].to_owned())
 }
 
-fn scan_source(src: &str, out: &mut Vec<Entry>) {
+/// Meta-comments a macro carries (`` `define PUBLIC_FLAT_RD /*verilator public_flat_rd*/ ``):
+/// `(position of the use, pragma word)` of each active use. Conditional compilation
+/// (`` `ifdef `` / `` `ifndef `` / `` `else `` / `` `elsif `` / `` `endif ``) is followed with
+/// `defined` (the command-line defines) and the `` `define ``s seen so far, so a macro defined
+/// to a comment only in a branch that is not taken is not applied.
+fn macro_pragmas(src: &str, defined: &[&str]) -> Vec<(usize, String)> {
+    // The macros Verilator predefines, and the command-line ones.
+    let mut names: Vec<String> = ["VERILATOR", "verilator", "verilator3"]
+        .iter()
+        .chain(defined)
+        .map(|s| (*s).to_owned())
+        .collect();
+    // The pragma word each macro carries (a macro defined to anything else carries none).
+    let mut carry: Vec<(String, Option<String>)> = Vec::new();
+    // Per open `ifdef`: (this branch active, a branch already taken, parent active).
+    let mut stack: Vec<(bool, bool, bool)> = Vec::new();
+    let mut uses = Vec::new();
+    let mut at = 0;
+    for line in src.split_inclusive('\n') {
+        let t = line.trim_start();
+        let active = stack.last().is_none_or(|s| s.0);
+        let word_of = |t: &str| -> Option<String> {
+            let name: String = t
+                .trim_start()
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            (!name.is_empty()).then_some(name)
+        };
+        if let Some(r) = t.strip_prefix("`ifdef") {
+            let d = word_of(r).is_some_and(|n| names.contains(&n));
+            stack.push((active && d, d, active));
+        } else if let Some(r) = t.strip_prefix("`ifndef") {
+            let d = word_of(r).is_none_or(|n| !names.contains(&n));
+            stack.push((active && d, d, active));
+        } else if let Some(r) = t.strip_prefix("`elsif") {
+            if let Some(top) = stack.last_mut() {
+                let d = word_of(r).is_some_and(|n| names.contains(&n)) && !top.1;
+                top.0 = top.2 && d;
+                top.1 |= d;
+            }
+        } else if t.starts_with("`else") {
+            if let Some(top) = stack.last_mut() {
+                top.0 = top.2 && !top.1;
+                top.1 = true;
+            }
+        } else if t.starts_with("`endif") {
+            stack.pop();
+        } else if active && let Some(r) = t.strip_prefix("`define") {
+            if let Some(n) = word_of(r) {
+                let body = r.trim_start()[n.len()..].trim();
+                let word = body
+                    .strip_prefix("/*")
+                    .and_then(|b| pragma_word(b, 0))
+                    .filter(|w| *w == "public_module" || PUBLIC_WORDS.contains(w))
+                    .map(str::to_owned);
+                names.push(n.clone());
+                carry.retain(|(c, _)| *c != n);
+                carry.push((n, word));
+            }
+        } else if active && let Some(r) = t.strip_prefix("`undef") {
+            if let Some(n) = word_of(r) {
+                names.retain(|x| *x != n);
+                carry.retain(|(c, _)| *c != n);
+            }
+        } else if active && !carry.is_empty() {
+            // A use inside the line: `` `NAME `` followed by a non-identifier character.
+            let b = line.as_bytes();
+            let mut i = 0;
+            while let Some(k) = line[i..].find('`') {
+                let st = i + k + 1;
+                let mut e = st;
+                while e < b.len() && is_ident_byte(b[e]) {
+                    e += 1;
+                }
+                if let Some((_, Some(w))) = carry.iter().find(|(c, _)| *c == line[st..e]) {
+                    uses.push((at + st - 1, w.clone()));
+                }
+                i = e.max(st);
+            }
+        }
+        at += line.len();
+    }
+    uses
+}
+
+fn scan_source(src: &str, defined: &[&str], out: &mut Vec<Entry>) {
     if !src.contains("verilator") {
         return;
     }
     let m = mask_comments(src);
     let mods = module_ranges(&m);
+    // Every meta-comment: `(position, word)`; a macro use stands for the comment it expands to.
+    let mut prags: Vec<(usize, String)> = Vec::new();
     let mut from = 0;
     while let Some(i) = src[from..].find("/*") {
         let p = from + i;
         from = p + 2;
-        let Some(word) = pragma_word(src, p + 2) else {
-            continue;
-        };
+        if let Some(word) = pragma_word(src, p + 2) {
+            prags.push((p, word.to_owned()));
+        }
+    }
+    prags.extend(macro_pragmas(src, defined));
+    for (p, word) in &prags {
+        let (p, word) = (*p, word.as_str());
         if word != "public_module" && !PUBLIC_WORDS.contains(&word) {
             continue;
         }
@@ -301,6 +394,7 @@ mod tests {
         let mut o = Vec::new();
         scan_source(
             "module m(input logic a /*verilator public_flat_rw*/, output b);\n  logic [3:0] x [2] /*verilator public*/;\n  logic y; // plain\nendmodule\nmodule n; /*verilator public_module*/ endmodule\n",
+            &[],
             &mut o,
         );
         let v = |m: &str, s: Select| Entry {
@@ -316,6 +410,21 @@ mod tests {
                 v("n", Select::All)
             ]
         );
+    }
+
+    #[test]
+    fn macro_carried_pragmas() {
+        let src = "`ifdef WITH\n `define RD /*verilator public_flat_rd*/\n`else\n `define RD\n`endif\n`define RW /*verilator public_flat_rw*/\nmodule m;\n  reg [7:0] a [0:3] `RD;\n  reg b `RW;\nendmodule\n";
+        let mut o = Vec::new();
+        scan_source(src, &["WITH"], &mut o);
+        assert_eq!(o.len(), 2);
+        assert!(o[0].rd && o[0].select == Select::Var("a".into()));
+        assert!(!o[1].rd && o[1].select == Select::Var("b".into()));
+        // Without the define the `else` branch makes `RD` empty.
+        let mut o = Vec::new();
+        scan_source(src, &[], &mut o);
+        assert_eq!(o.len(), 1);
+        assert_eq!(o[0].select, Select::Var("b".into()));
     }
 
     #[test]

@@ -332,6 +332,11 @@ fn context_controls_round_trip() {
     assert_eq!(ctx.assert_ctl_get(AssertQuery::On, 1, 1), 1);
     ctx.assert_ctl(4, 15, 7); // $assertoff
     assert!(ctx.assert_ctl_get(AssertQuery::On, 2, 1) == 0);
+    // coveragep()->write(): nothing collected, nothing written
+    let cov = std::env::temp_dir().join(format!("carc_cov_none_{}.dat", std::process::id()));
+    ctx.write_coverage_to(Some(cov.to_str().unwrap()));
+    ctx.write_coverage();
+    assert!(!cov.exists());
     // commandArgsPlusMatch / $test$plusargs / $value$plusargs
     ctx.command_args(&["+foo=12", "+bar"]);
     assert_eq!(ctx.plus_match("fo"), "+foo=12");
@@ -347,4 +352,57 @@ fn context_controls_round_trip() {
     let out = String::from_utf8(ctx.take_captured()).unwrap();
     assert!(out.starts_with("hello\n"), "{out}");
     assert!(out.contains("x.sv:3: Verilog $finish"), "{out}");
+}
+
+/// `assertOn(false)` clears the state the generated assertions read (`AssertQuery::On/AnyOn`)
+/// on that context only, and `+verilator+assert+lock` makes it a no-op (t_assert_ctl_arg).
+#[test]
+fn assert_on_is_per_context_and_lockable() {
+    use carcilator_rt::assertctl::AssertQuery;
+    let (a, b) = (ContextRef::for_test(), ContextRef::for_test());
+    a.set_assert_on(false);
+    assert!(!a.assert_on());
+    for q in [AssertQuery::On, AssertQuery::AnyOn, AssertQuery::FailOn] {
+        let expect = u32::from(q != AssertQuery::On && q != AssertQuery::AnyOn);
+        assert_eq!(a.assert_ctl_get(q, 1, 1), expect, "{q:?}");
+    }
+    assert!(b.assert_on(), "another context keeps its own state");
+    b.command_args(&["+verilator+assert+lock"]);
+    b.set_assert_on(false);
+    assert!(b.assert_on(), "locked: assertOn(false) is ignored");
+}
+
+/// `set_time_unit` / `set_time_resolution` / `rolloverSize` made before `open` reach the file
+/// (`TraceOptions`): the `$timescale` is the requested resolution, and a rollover keeps the
+/// header alone in `_cat0000`.
+#[test]
+fn trace_options_apply_before_open() {
+    use carcilator_rt::model::{TraceFile, TraceOptions};
+    let ctx = ContextRef::for_test();
+    let mut top = Vcounter::new(&ctx);
+    let dir = std::env::temp_dir().join(format!("carc_trace_opts_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("w.vcd");
+    let opts = TraceOptions {
+        time_resolution: Some("1ns".into()),
+        ..TraceOptions::default()
+    };
+    TraceFile::vcd_with(&mut top, &path, &opts)
+        .unwrap()
+        .close()
+        .unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("$timescale 1ns $end"), "{text}");
+    let opts = TraceOptions {
+        rollover_size: 1000,
+        ..TraceOptions::default()
+    };
+    // A generated model's `trace` ends its declarations; this one declares nothing.
+    let mut tfp = TraceFile::vcd_with(&mut top, &path, &opts).unwrap();
+    tfp.tracer().end_decls();
+    tfp.close().unwrap();
+    let head = std::fs::read_to_string(dir.join("w_cat0000.vcd")).unwrap();
+    assert!(head.contains("$enddefinitions $end"), "{head}");
+    assert!(dir.join("w_cat0001.vcd").exists());
+    std::fs::remove_dir_all(&dir).unwrap();
 }

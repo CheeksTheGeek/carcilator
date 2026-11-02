@@ -18,6 +18,8 @@ use std::ffi::{CString, c_char, c_void};
 thread_local! {
     static OUT_STR: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     static OUT_VEC: RefCell<Vec<SVpiVecval>> = const { RefCell::new(Vec::new()) };
+    /// The result of the last `vpi_get_value_array` (8-byte aligned, like `t_out_data`).
+    static OUT_ARR: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
     static ARGV: RefCell<(Vec<CString>, Vec<*mut c_char>)> = const { RefCell::new((Vec::new(), Vec::new())) };
 }
 
@@ -41,6 +43,8 @@ pub fn force_link() -> usize {
         vpi_get64 as *const () as usize,
         vpi_get_str as *const () as usize,
         vpi_get_value as *const () as usize,
+        vpi_get_value_array as *const () as usize,
+        vpi_put_value_array as *const () as usize,
         vpi_put_value as *const () as usize,
         vpi_get_time as *const () as usize,
         vpi_free_object as *const () as usize,
@@ -630,6 +634,130 @@ pub extern "C" fn vpi_get_value(object: vpiHandle, valuep: *mut SVpiValue) {
             }
         }
         _ => vpi_error(format!("vpi_get_value: Unsupported vpiHandle ({object:p})")),
+    }
+}
+
+/// The variable handle behind `object`, or Verilator's "Unsupported vpiHandle" error.
+fn array_handle<'a>(func: &str, object: vpiHandle) -> Option<&'a VarH> {
+    // SAFETY: user handle.
+    if let Some(h) = unsafe { cast(object) }
+        && let Kind::Var(v) = &h.kind
+    {
+        return Some(&**v);
+    }
+    let p = if object.is_null() {
+        "(nil)".to_owned()
+    } else {
+        format!("{object:p}")
+    };
+    vpi_error(format!("{func}: Unsupported vpiHandle '{p}'"));
+    None
+}
+
+/// `vpi_get_value_array`: `num` elements of the unpacked array `object` from user index
+/// `*index_p`, in `arrayvalue_p->format`. The result stays valid until the next call.
+#[unsafe(no_mangle)]
+pub extern "C" fn vpi_get_value_array(
+    object: vpiHandle,
+    arrayvalue_p: *mut SVpiArrayValue,
+    index_p: *mut i32,
+    num: u32,
+) {
+    reset_error();
+    if object.is_null() {
+        return;
+    }
+    if arrayvalue_p.is_null() {
+        vpi_warning("Ignoring vpi_get_value_array with null value pointer".into());
+        return;
+    }
+    if index_p.is_null() {
+        vpi_warning("Ignoring vpi_get_value_array with null index pointer".into());
+        return;
+    }
+    let Some(vh) = array_handle("vpi_get_value_array", object) else {
+        return;
+    };
+    // SAFETY: caller-supplied structs.
+    let (av, index) = unsafe { (&mut *arrayvalue_p, *index_p) };
+    match crate::array::get(vh, av.format as i32, av.flags, index, num) {
+        Ok(val) => {
+            let bytes = val.to_bytes();
+            let ptr = OUT_ARR.with(|o| {
+                let mut o = o.borrow_mut();
+                o.clear();
+                o.resize(bytes.len().div_ceil(8).max(1), 0);
+                // SAFETY: `o` holds at least `bytes.len()` bytes.
+                unsafe {
+                    std::ptr::copy_nonoverlapping(
+                        bytes.as_ptr(),
+                        o.as_mut_ptr().cast(),
+                        bytes.len(),
+                    );
+                }
+                o.as_mut_ptr()
+            });
+            av.value.rawvals = ptr.cast();
+        }
+        Err(e) => e.emit(),
+    }
+}
+
+/// `vpi_put_value_array`: `num` elements into the unpacked array `object` from user index
+/// `*index_p`.
+#[unsafe(no_mangle)]
+pub extern "C" fn vpi_put_value_array(
+    object: vpiHandle,
+    arrayvalue_p: *mut SVpiArrayValue,
+    index_p: *mut i32,
+    num: u32,
+) {
+    use crate::array::{ArrayFormat as F, ArrayValue as A};
+    reset_error();
+    if arrayvalue_p.is_null() {
+        vpi_warning("Ignoring vpi_put_value_array with null value pointer".into());
+        return;
+    }
+    if index_p.is_null() {
+        vpi_warning("Ignoring vpi_put_value_array with null index pointer".into());
+        return;
+    }
+    let Some(vh) = array_handle("vpi_put_value_array", object) else {
+        return;
+    };
+    // SAFETY: caller-supplied structs.
+    let (av, index) = unsafe { (&*arrayvalue_p, *index_p) };
+    let plan = match crate::array::prepare(vh, av.format as i32, av.flags, index, num, true) {
+        Ok(Some(p)) => p,
+        Ok(None) => return,
+        Err(e) => return e.emit(),
+    };
+    let n = plan.entries();
+    // SAFETY: the caller supplies `entries()` values of the format it named.
+    let val = unsafe {
+        match plan.format {
+            F::ShortInt => A::ShortInt(std::slice::from_raw_parts(av.value.shortints, n).to_vec()),
+            F::Int => A::Int(std::slice::from_raw_parts(av.value.integers, n).to_vec()),
+            F::LongInt => A::LongInt(std::slice::from_raw_parts(av.value.longints, n).to_vec()),
+            F::Vector => A::Vector(
+                std::slice::from_raw_parts(av.value.vectors, n)
+                    .iter()
+                    .map(|e| Vecval {
+                        aval: e.aval,
+                        bval: e.bval,
+                    })
+                    .collect(),
+            ),
+            F::RawTwoState => {
+                A::RawTwoState(std::slice::from_raw_parts(av.value.rawvals, n).to_vec())
+            }
+            F::RawFourState => {
+                A::RawFourState(std::slice::from_raw_parts(av.value.rawvals, n).to_vec())
+            }
+        }
+    };
+    if let Err(e) = plan.put(vh, &val) {
+        e.emit();
     }
 }
 

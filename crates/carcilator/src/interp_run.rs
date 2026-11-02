@@ -97,6 +97,23 @@ pub fn elaborate(
             }) if !dm.top_name.is_empty() => {
                 Box::leak(format!("{}.", dm.top_name).into_boxed_str())
             }
+            // A test's own C++ `main` names the model the same way (`TOP` when it does not).
+            Ok(crate::dpi_lib::Parts {
+                cpp_main: Some(main),
+                ..
+            }) if !opts.flag("vpi") => {
+                let text = std::fs::read_to_string(&main).unwrap_or_default();
+                let prefix = if opts.prefix.is_empty() {
+                    crate::default_prefix(opts)
+                } else {
+                    opts.prefix.clone()
+                };
+                match crate::dpi_lib::cxx_top_name(&text, &prefix).as_deref() {
+                    Some("") => "",
+                    Some(n) => Box::leak(format!("{n}.").into_boxed_str()),
+                    None => "TOP.",
+                }
+            }
             _ => "",
         },
         ..carc_elab::ElabOptions::default()

@@ -35,6 +35,7 @@
 //! The C ABI (`api.rs`) and this module are two thin layers over `value.rs` (formats and
 //! writes) and `core.rs` (name lookup, iteration, callback queues), so both behave alike.
 
+pub use crate::array::{ArrayFormat, ArrayValue};
 use crate::core::{self, RustCb, VarH};
 use crate::ffi::*;
 use crate::value::{self, Delay};
@@ -448,6 +449,26 @@ impl<'a> Vpi<'a> {
         value::get(&v.0, format)
     }
 
+    /// `vpi_get_value_array`: `num` elements of the unpacked array `v` starting at index
+    /// `index` (a declared index, not a position), stepping toward the right bound and
+    /// wrapping at the end. Errors carry Verilator's messages.
+    pub fn get_array(
+        &self,
+        v: &Var,
+        format: ArrayFormat,
+        index: i32,
+        num: u32,
+    ) -> Result<ArrayValue, VpiError> {
+        crate::array::get(&v.0, format.to_vpi(), 0, index, num)
+    }
+
+    /// `vpi_put_value_array`: store every element `val` holds into the unpacked array `v`
+    /// starting at index `index`. The model needs no `eval` for plain storage, as in Verilator.
+    pub fn put_array(&mut self, v: &Var, index: i32, val: &ArrayValue) -> Result<(), VpiError> {
+        let num = val.elements(v.0.bit_w) as u32;
+        crate::array::put(&v.0, 0, index, val, num)
+    }
+
     /// The low 64 bits of the value (`vpiIntVal` widened; X/Z read as 0).
     pub fn get_u64(&self, v: &Var) -> Option<u64> {
         core::read_bits(&v.0).map(|b| b.low_u64())
@@ -657,15 +678,9 @@ impl<'a> Vpi<'a> {
         core::with_ctx(|c| c.finish(carcilator_rt::FileLine::new(file, line)));
     }
 
-    /// `contextp->scopesDump()` as text: one line per scope.
+    /// `contextp->scopesDump()` as text, in Verilator's format
+    /// ([`carcilator_rt::native::vpi::scopes_dump_text`]).
     pub fn scopes_dump(&self) -> String {
-        let Some(t) = rtvpi::table() else {
-            return String::new();
-        };
-        let mut s = String::from("  scopesDump:\n");
-        for sc in &t.scopes {
-            s.push_str(&format!("    scope {}\n", sc.name));
-        }
-        s
+        rtvpi::scopes_dump_text()
     }
 }

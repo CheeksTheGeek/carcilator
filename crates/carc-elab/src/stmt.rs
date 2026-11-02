@@ -580,6 +580,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         };
         let dir = if kind == Some(sv_lang::AssertionKind::Assume) {
             ASSUME
+        } else if is_cover {
+            // `VAssertDirectiveType::COVER`: `$assertcontrol(.., COVER)` gates it.
+            2
         } else {
             ASSERT
         };

@@ -23,7 +23,7 @@ use std::fmt::Write as _;
 pub mod op {
     /// text `[type name, file]`, args `[merge_instances, type_weight, write_file]` -> handle.
     pub const NEW: u16 = 1;
-    /// args `[h, scope, key, value]`; `scope` is [`SCOPE_GROUP`], a coverpoint index, or
+    /// args `[h, scope, key, value]`; `scope` is `SCOPE_GROUP`, a coverpoint index, or
     /// `SCOPE_CROSS + cross index`; `key` is an `OPT_*`.
     pub const OPT: u16 = 2;
     /// text `[name, file, line, col]`, args `[h, width, signed]` -> coverpoint index.

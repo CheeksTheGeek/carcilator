@@ -48,6 +48,29 @@ pub struct SVpiValue {
     pub value: VpiValueU,
 }
 
+/// `s_vpi_arrayvalue`'s union (every member is a pointer, so they share one slot).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union VpiArrayU {
+    pub integers: *mut i32,
+    pub shortints: *mut i16,
+    pub longints: *mut i64,
+    pub rawvals: *mut u8,
+    pub vectors: *mut SVpiVecval,
+    pub times: *mut SVpiTime,
+    pub reals: *mut f64,
+    pub shortreals: *mut f32,
+}
+
+/// `s_vpi_arrayvalue`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SVpiArrayValue {
+    pub format: u32,
+    pub flags: u32,
+    pub value: VpiArrayU,
+}
+
 /// `s_cb_data`.
 #[repr(C)]
 #[derive(Clone, Copy)]

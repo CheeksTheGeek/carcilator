@@ -17,8 +17,8 @@
 
 use crate::core;
 use carcilator_rt::FileLine;
-use carcilator_rt::model::TraceFile;
 use carcilator_rt::model::{ContextRef, PortAccess, VerilatedModel};
+use carcilator_rt::model::{TraceFile, TraceOptions};
 use carcilator_trace::{fst::FstWriter, saif::SaifWriter, vcd::VcdWriter};
 use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, c_char};
@@ -44,8 +44,8 @@ pub trait ShimModel {
     /// The model's context.
     fn ctx(&self) -> ContextRef;
     /// `trace(tfp, levels); tfp->open(path)`: [`TraceFile`] of the format `kind` (0 VCD, 1 FST,
-    /// 2 SAIF).
-    fn trace_open(&mut self, kind: i32, path: &str, levels: u32) -> std::io::Result<Sess>;
+    /// 2 SAIF) with the settings made before `open`.
+    fn trace_open(&mut self, kind: i32, path: &str, opts: &TraceOptions) -> std::io::Result<Sess>;
     /// `tfp->dump(time)`.
     fn trace_dump(&mut self, s: &mut Sess, time: u64);
 }
@@ -96,11 +96,11 @@ impl<M: VerilatedModel + PortAccess> ShimModel for M {
     fn ctx(&self) -> ContextRef {
         VerilatedModel::context(self).clone()
     }
-    fn trace_open(&mut self, kind: i32, path: &str, levels: u32) -> std::io::Result<Sess> {
+    fn trace_open(&mut self, kind: i32, path: &str, opts: &TraceOptions) -> std::io::Result<Sess> {
         Ok(match kind {
-            1 => Sess::Fst(Box::new(TraceFile::fst(self, path, levels)?)),
-            2 => Sess::Saif(Box::new(TraceFile::saif(self, path, levels)?)),
-            _ => Sess::Vcd(Box::new(TraceFile::vcd(self, path, levels)?)),
+            1 => Sess::Fst(Box::new(TraceFile::fst_with(self, path, opts)?)),
+            2 => Sess::Saif(Box::new(TraceFile::saif_with(self, path, opts)?)),
+            _ => Sess::Vcd(Box::new(TraceFile::vcd_with(self, path, opts)?)),
         })
     }
     fn trace_dump(&mut self, s: &mut Sess, time: u64) {
@@ -291,6 +291,86 @@ fn running_ctx<R>(f: impl FnOnce(&mut carcilator_rt::Context) -> R) -> Option<R>
     Some(f(unsafe { &mut *a.ctx }))
 }
 
+thread_local! {
+    /// A C++ `VerilatedContext` object not (yet) attached to a model owns its own Rust context,
+    /// so that one made only to try `assertOn` or `commandArgsAdd` does not touch the model's.
+    /// `bound` is set when a model is built on it (or it is the default context): its calls
+    /// then reach the running model's context, which is the only one the process drives.
+    static LOCAL: RefCell<Vec<Option<(ContextRef, bool)>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// `new VerilatedContext`: returns its id.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_ctx_new() -> i32 {
+    LOCAL.with(|l| {
+        let mut l = l.borrow_mut();
+        l.push(Some((ContextRef::new(), false)));
+        l.len() as i32 - 1
+    })
+}
+
+/// A model was built on context `id` (`VerilatedModel(VerilatedContext&)`), or it is the
+/// default context.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_ctx_bind(id: i32) {
+    LOCAL.with(|l| {
+        if let Some(Some(e)) = l.borrow_mut().get_mut(id as usize) {
+            e.1 = true;
+        }
+    });
+}
+
+/// `delete contextp`.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_ctx_delete(id: i32) {
+    LOCAL.with(|l| {
+        if let Some(e) = l.borrow_mut().get_mut(id as usize) {
+            *e = None;
+        }
+    });
+}
+
+/// The Rust context behind C++ context `id`: the model's once bound, its own before.
+fn ctx_of(id: i32) -> Option<ContextRef> {
+    let own = LOCAL.with(|l| {
+        l.borrow()
+            .get(id as usize)
+            .and_then(|e| e.as_ref())
+            .map(|(c, bound)| (!*bound).then(|| c.clone()))
+    });
+    match own {
+        Some(Some(c)) => Some(c),
+        _ => ctx_ref(),
+    }
+}
+
+/// `VerilatedContext::assertOn(flag)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_ctx_set_assert_on(id: i32, f: i32) {
+    if let Some(c) = ctx_of(id) {
+        c.set_assert_on(f != 0);
+    }
+}
+
+/// `VerilatedContext::assertOn()`.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_ctx_assert_on(id: i32) -> i32 {
+    ctx_of(id).map_or(1, |c| i32::from(c.assert_on()))
+}
+
+/// `VerilatedContext::commandArgsAdd(argc, argv)`: on a context of its own the arguments are
+/// applied (`+verilator+assert+lock`, ...); on the model's the process arguments are loaded
+/// already.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_ctx_command_args_add(id: i32, argc: i32, argv: *const *const c_char) {
+    let Some(c) = ctx_of(id) else { return };
+    let args: Vec<String> = (0..argc.max(0) as usize)
+        // SAFETY: `argv` holds `argc` NUL-terminated strings.
+        .map(|i| name_of(unsafe { *argv.add(i) }))
+        .collect();
+    c.command_args(&args);
+}
+
 /// `VerilatedContext::gotFinish()`.
 #[unsafe(no_mangle)]
 pub extern "C" fn carc_shim_got_finish() -> i32 {
@@ -438,12 +518,41 @@ pub extern "C" fn carc_shim_trace_ever_on(f: i32) {
     }
 }
 
+/// `VerilatedContext::quiet(flag)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_set_quiet(f: i32) {
+    if let Some(c) = ctx_ref() {
+        c.set_quiet(f != 0);
+    }
+}
+
+/// `VerilatedContext::quiet()`.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_quiet() -> i32 {
+    ctx_ref().map_or(0, |c| i32::from(c.quiet()))
+}
+
+/// `Verilated::scopesDump()`.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_scopes_dump() {
+    core::print(&carcilator_rt::native::vpi::scopes_dump_text());
+}
+
+/// `Verilated::internalsDump()`.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_internals_dump() {
+    match ctx_ref() {
+        Some(c) => c.internals_dump(),
+        None => carc_shim_scopes_dump(),
+    }
+}
+
 /// `VerilatedCov::write(path)`.
 #[unsafe(no_mangle)]
 pub extern "C" fn carc_shim_cov_write(path: *const c_char) {
     let p = (!path.is_null()).then(|| name_of(path));
     if let Some(c) = ctx_ref() {
-        c.with(|c| c.write_coverage_to(p.as_deref()));
+        c.write_coverage_to(p.as_deref());
     }
 }
 
@@ -494,12 +603,12 @@ pub extern "C" fn carc_shim_plus_match(prefix: *const c_char, out: *mut c_char, 
 
 /// One `VerilatedVcdC`-style object of the C++ test: its format, the model it was attached to
 /// with `trace(tfp, levels)` and, after `open`, the tracer.
-#[allow(dead_code)]
 struct TraceObj {
     kind: i32,
     levels: Option<u32>,
     unit: Option<String>,
     res: Option<String>,
+    rollover: u64,
     sess: Option<Sess>,
 }
 
@@ -517,6 +626,7 @@ pub extern "C" fn carc_shim_trace_new(kind: i32) -> i32 {
             levels: None,
             unit: None,
             res: None,
+            rollover: 0,
             sess: None,
         });
         t.len() as i32 - 1
@@ -548,15 +658,35 @@ pub extern "C" fn carc_shim_trace_time_str(id: i32, which: i32, s: *const c_char
     });
 }
 
-/// `tfp->open(path)`: create the file and declare the model's signals (`TraceFile::vcd` ...).
+/// `tfp->rolloverSize(n)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_trace_rollover(id: i32, size: u64) {
+    TRACES.with(|t| {
+        if let Some(o) = t.borrow_mut().get_mut(id as usize) {
+            o.rollover = size;
+        }
+    });
+}
+
+/// `tfp->open(path)`: create the file and declare the model's signals (`TraceFile::vcd` ...),
+/// with what the test set before: levels, time unit and resolution, rollover size.
 #[unsafe(no_mangle)]
 pub extern "C" fn carc_shim_trace_open(id: i32, path: *const c_char) -> i32 {
     let p = name_of(path);
-    let (kind, levels) = TRACES.with(|t| {
+    let (kind, opts) = TRACES.with(|t| {
         let t = t.borrow();
-        (t[id as usize].kind, t[id as usize].levels.unwrap_or(99))
+        let o = &t[id as usize];
+        (
+            o.kind,
+            TraceOptions {
+                levels: o.levels.unwrap_or(99),
+                time_unit: o.unit.clone(),
+                time_resolution: o.res.clone(),
+                rollover_size: o.rollover,
+            },
+        )
     });
-    match model(|m| m.trace_open(kind, &p, levels)) {
+    match model(|m| m.trace_open(kind, &p, &opts)) {
         Some(Ok(sess)) => {
             TRACES.with(|t| t.borrow_mut()[id as usize].sess = Some(sess));
             1
@@ -617,7 +747,7 @@ pub extern "C" fn carc_shim_trace_is_open(id: i32) -> i32 {
 
 /// Read public variable `name` (dotted full name, `top.t.sub.x`) into `out[0..n]` (limbs);
 /// returns its limb count (0: no such variable). The VPI core does the read
-/// ([`core::read_bits`]).
+/// (`core::read_bits`).
 #[unsafe(no_mangle)]
 pub extern "C" fn carc_shim_var_get(name: *const c_char, out: *mut u64, n: usize) -> usize {
     let Some(core::Found::Var(vh)) = core::lookup(&name_of(name), core::Within::Root) else {
@@ -635,7 +765,7 @@ pub extern "C" fn carc_shim_var_get(name: *const c_char, out: *mut u64, n: usize
 }
 
 /// Write public variable `name` from `v[0..n]`; false if there is no such variable. The VPI
-/// core does the write and wakes the kernel ([`core::write_bits`]).
+/// core does the write and wakes the kernel (`core::write_bits`).
 #[unsafe(no_mangle)]
 pub extern "C" fn carc_shim_var_set(name: *const c_char, v: *const u64, n: usize) -> i32 {
     use carcilator_rt::native::bitvec::BitVec;
@@ -713,6 +843,7 @@ pub fn anchors() -> Vec<usize> {
         carc_shim_trace_new as *const () as usize,
         carc_shim_trace_attach as *const () as usize,
         carc_shim_trace_time_str as *const () as usize,
+        carc_shim_trace_rollover as *const () as usize,
         carc_shim_trace_open as *const () as usize,
         carc_shim_trace_dump as *const () as usize,
         carc_shim_trace_flush as *const () as usize,
@@ -730,6 +861,16 @@ pub fn anchors() -> Vec<usize> {
         carc_shim_rand_seed as *const () as usize,
         carc_shim_trace_ever_on as *const () as usize,
         carc_shim_cov_write as *const () as usize,
+        carc_shim_scopes_dump as *const () as usize,
+        carc_shim_set_quiet as *const () as usize,
+        carc_shim_quiet as *const () as usize,
+        carc_shim_internals_dump as *const () as usize,
+        carc_shim_ctx_new as *const () as usize,
+        carc_shim_ctx_bind as *const () as usize,
+        carc_shim_ctx_delete as *const () as usize,
+        carc_shim_ctx_set_assert_on as *const () as usize,
+        carc_shim_ctx_assert_on as *const () as usize,
+        carc_shim_ctx_command_args_add as *const () as usize,
         carc_shim_timeunit_string as *const () as usize,
         carc_shim_timeprecision_string as *const () as usize,
         carc_shim_plus_match as *const () as usize,

@@ -740,6 +740,7 @@ name = "test-regress-rs"
 version = "0.1.0"
 dependencies = [
  "carcilator-rt",
+ "carcilator-vpi",
 ]
 
 [[package]]

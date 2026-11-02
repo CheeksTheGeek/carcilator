@@ -19,7 +19,8 @@ use crate::core;
 use carcilator_rt::FileLine;
 use carcilator_rt::model::{ContextRef, PortAccess, VerilatedModel};
 use std::cell::{Cell, RefCell};
-use carcilator_trace::{Tracer, fst::FstWriter, saif::SaifWriter, vcd::VcdWriter};
+use carcilator_rt::model::TraceFile;
+use carcilator_trace::{fst::FstWriter, saif::SaifWriter, vcd::VcdWriter};
 use std::ffi::{CStr, c_char};
 use std::fs::File;
 use std::io::BufWriter;
@@ -42,20 +43,22 @@ pub trait ShimModel {
     fn port_set(&mut self, name: &str, v: &[u64]) -> bool;
     /// The model's context.
     fn ctx(&self) -> ContextRef;
-    /// `trace(tfp, levels)`: declare the model's signals on `s`.
-    fn trace_declare(&mut self, s: &mut Sess, levels: u32);
-    /// Dump the model's current values to `s` (after `set_time`).
-    fn trace_dump(&mut self, s: &mut Sess);
+    /// `trace(tfp, levels); tfp->open(path)`: [`TraceFile`] of the format `kind` (0 VCD, 1 FST,
+    /// 2 SAIF).
+    fn trace_open(&mut self, kind: i32, path: &str, levels: u32) -> std::io::Result<Sess>;
+    /// `tfp->dump(time)`.
+    fn trace_dump(&mut self, s: &mut Sess, time: u64);
 }
 
-/// An open waveform: one tracer per file format (`VerilatedVcdC`, `VerilatedFstC`, `VerilatedSaifC`).
+/// An open waveform (`VerilatedVcdC`, `VerilatedFstC`, `VerilatedSaifC`): the Rust API's
+/// [`TraceFile`] per file format.
 pub enum Sess {
     /// `.vcd`.
-    Vcd(Tracer<VcdWriter<BufWriter<File>>>),
+    Vcd(TraceFile<VcdWriter<BufWriter<File>>>),
     /// `.fst`.
-    Fst(Tracer<FstWriter<File>>),
+    Fst(TraceFile<FstWriter<File>>),
     /// `.saif`.
-    Saif(Tracer<SaifWriter<BufWriter<File>>>),
+    Saif(TraceFile<SaifWriter<BufWriter<File>>>),
 }
 
 impl<M: VerilatedModel + PortAccess> ShimModel for M {
@@ -93,18 +96,18 @@ impl<M: VerilatedModel + PortAccess> ShimModel for M {
     fn ctx(&self) -> ContextRef {
         VerilatedModel::context(self).clone()
     }
-    fn trace_declare(&mut self, s: &mut Sess, levels: u32) {
-        match s {
-            Sess::Vcd(t) => VerilatedModel::trace(self, t, levels),
-            Sess::Fst(t) => VerilatedModel::trace(self, t, levels),
-            Sess::Saif(t) => VerilatedModel::trace(self, t, levels),
-        }
+    fn trace_open(&mut self, kind: i32, path: &str, levels: u32) -> std::io::Result<Sess> {
+        Ok(match kind {
+            1 => Sess::Fst(TraceFile::fst(self, path, levels)?),
+            2 => Sess::Saif(TraceFile::saif(self, path, levels)?),
+            _ => Sess::Vcd(TraceFile::vcd(self, path, levels)?),
+        })
     }
-    fn trace_dump(&mut self, s: &mut Sess) {
+    fn trace_dump(&mut self, s: &mut Sess, time: u64) {
         match s {
-            Sess::Vcd(t) => VerilatedModel::trace_dump(self, t),
-            Sess::Fst(t) => VerilatedModel::trace_dump(self, t),
-            Sess::Saif(t) => VerilatedModel::trace_dump(self, t),
+            Sess::Vcd(t) => t.dump(self, time),
+            Sess::Fst(t) => t.dump(self, time),
+            Sess::Saif(t) => t.dump(self, time),
         }
     }
 }
@@ -112,7 +115,6 @@ impl<M: VerilatedModel + PortAccess> ShimModel for M {
 thread_local! {
     static MODEL: Cell<Option<*mut (dyn ShimModel + 'static)>> = const { Cell::new(None) };
     static CTX: RefCell<Option<ContextRef>> = const { RefCell::new(None) };
-    static EVAL_NEEDED: Cell<bool> = const { Cell::new(false) };
     /// The C++ model object's `push` / `pull` (its port members <-> the Rust model).
     static SYNC: Cell<(Option<extern "C" fn()>, Option<extern "C" fn()>)> = const { Cell::new((None, None)) };
 }
@@ -474,6 +476,7 @@ pub extern "C" fn carc_shim_plus_match(prefix: *const c_char, out: *mut c_char, 
 
 /// One `VerilatedVcdC`-style object of the C++ test: its format, the model it was attached to
 /// with `trace(tfp, levels)` and, after `open`, the tracer.
+#[allow(dead_code)]
 struct TraceObj {
     kind: i32,
     levels: Option<u32>,
@@ -527,52 +530,25 @@ pub extern "C" fn carc_shim_trace_time_str(id: i32, which: i32, s: *const c_char
     });
 }
 
-/// `tfp->open(path)`: create the file, write the header and declare the model's signals.
+/// `tfp->open(path)`: create the file and declare the model's signals (`TraceFile::vcd` ...).
 #[unsafe(no_mangle)]
 pub extern "C" fn carc_shim_trace_open(id: i32, path: *const c_char) -> i32 {
     let p = name_of(path);
-    let Some(ctx) = ctx_ref() else { return 0 };
-    let file = match File::create(&p) {
-        Ok(f) => f,
-        Err(e) => {
-            core::fatal("verilated_vcd_c.cpp", 0, &format!("Can't write '{p}': {e}"));
-            return 0;
-        }
-    };
-    let (kind, levels, unit, res) = TRACES.with(|t| {
+    let (kind, levels) = TRACES.with(|t| {
         let t = t.borrow();
-        let o = &t[id as usize];
-        (o.kind, o.levels, o.unit.clone(), o.res.clone())
+        (t[id as usize].kind, t[id as usize].levels.unwrap_or(99))
     });
-    let mut sess = match kind {
-        1 => Sess::Fst(Tracer::new(FstWriter::new(file))),
-        2 => Sess::Saif(Tracer::new(SaifWriter::new(BufWriter::new(file)))),
-        _ => Sess::Vcd(Tracer::new(VcdWriter::new(BufWriter::new(file)))),
-    };
-    let unit = unit.unwrap_or_else(|| ctx.timeunit_string());
-    let res = res.unwrap_or_else(|| ctx.timeprecision_string());
-    match &mut sess {
-        Sess::Vcd(t) => {
-            t.set_time_unit(&unit);
-            t.set_time_resolution(&res);
-            t.open();
+    match model(|m| m.trace_open(kind, &p, levels)) {
+        Some(Ok(sess)) => {
+            TRACES.with(|t| t.borrow_mut()[id as usize].sess = Some(sess));
+            1
         }
-        Sess::Fst(t) => {
-            t.set_time_unit(&unit);
-            t.set_time_resolution(&res);
-            t.open();
+        Some(Err(e)) => {
+            core::fatal("verilated_vcd_c.cpp", 0, &format!("Can't write '{p}': {e}"));
+            0
         }
-        Sess::Saif(t) => {
-            t.set_time_unit(&unit);
-            t.set_time_resolution(&res);
-            t.open();
-        }
+        None => 0,
     }
-    if let Some(l) = levels {
-        model(|m| m.trace_declare(&mut sess, l));
-    }
-    TRACES.with(|t| t.borrow_mut()[id as usize].sess = Some(sess));
-    1
 }
 
 /// `tfp->dump(time)`.
@@ -582,18 +558,7 @@ pub extern "C" fn carc_shim_trace_dump(id: i32, time: u64) {
     let Some(mut sess) = TRACES.with(|t| t.borrow_mut()[id as usize].sess.take()) else {
         return;
     };
-    match &mut sess {
-        Sess::Vcd(t) => {
-            t.set_time(time);
-        }
-        Sess::Fst(t) => {
-            t.set_time(time);
-        }
-        Sess::Saif(t) => {
-            t.set_time(time);
-        }
-    }
-    model(|m| m.trace_dump(&mut sess));
+    model(|m| m.trace_dump(&mut sess, time));
     TRACES.with(|t| t.borrow_mut()[id as usize].sess = Some(sess));
 }
 
@@ -615,9 +580,9 @@ pub extern "C" fn carc_shim_trace_close(id: i32) {
         return;
     };
     let r = match sess {
-        Sess::Vcd(mut t) => t.close(),
-        Sess::Fst(mut t) => t.close(),
-        Sess::Saif(mut t) => t.close(),
+        Sess::Vcd(t) => t.close(),
+        Sess::Fst(t) => t.close(),
+        Sess::Saif(t) => t.close(),
     };
     if let Err(e) = r {
         eprintln!("%Error: trace write failed: {e}");
@@ -632,31 +597,17 @@ pub extern "C" fn carc_shim_trace_is_open(id: i32) -> i32 {
 
 // ----- public variables (`rootp->t__DOT__x`) -----
 
-/// The registered public variable with the dotted full name `name` (`t.sub.x`).
-fn find_var(name: &str) -> Option<(std::rc::Rc<carcilator_rt::native::vpi::Table>, usize)> {
-    let t = carcilator_rt::native::vpi::table()?;
-    let i = t.vars.iter().position(|v| {
-        let sc = &t.scopes[v.scope].name;
-        name.len() == sc.len() + 1 + v.name.len()
-            && name.starts_with(sc.as_str())
-            && name[sc.len()..].starts_with('.')
-            && name.ends_with(v.name.as_str())
-    })?;
-    Some((t, i))
-}
-
-/// Read public variable `name` into `out[0..n]` (limbs); returns its limb count (0: no such
-/// variable). The VPI accessor of the generator does the read.
+/// Read public variable `name` (dotted full name, `top.t.sub.x`) into `out[0..n]` (limbs);
+/// returns its limb count (0: no such variable). The VPI core does the read
+/// ([`core::read_bits`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn carc_shim_var_get(name: *const c_char, out: *mut u64, n: usize) -> usize {
-    let Some((t, i)) = find_var(&name_of(name)) else {
+    let Some(core::Found::Var(vh)) = core::lookup(&name_of(name), core::Within::Root) else {
         return 0;
     };
-    let Some(a) = carcilator_rt::native::vpi::access() else {
+    let Some(bv) = core::read_bits(&vh) else {
         return 0;
     };
-    // SAFETY: `access` points into the running model for as long as it is set.
-    let bv = unsafe { (t.vars[i].get)(a.w.cast_const(), 0) };
     let v = bv.val_plane();
     for k in 0..n {
         // SAFETY: the caller passes room for `n` limbs.
@@ -665,35 +616,19 @@ pub extern "C" fn carc_shim_var_get(name: *const c_char, out: *mut u64, n: usize
     v.len()
 }
 
-/// Write public variable `name` from `v[0..n]`; false if there is no such variable.
+/// Write public variable `name` from `v[0..n]`; false if there is no such variable. The VPI
+/// core does the write and wakes the kernel ([`core::write_bits`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn carc_shim_var_set(name: *const c_char, v: *const u64, n: usize) -> i32 {
     use carcilator_rt::native::bitvec::BitVec;
-    let Some((t, i)) = find_var(&name_of(name)) else {
-        if std::env::var_os("CARC_SHIM_DEBUG").is_some() {
-            eprintln!("var_set: no variable {}", name_of(name));
-        }
+    let Some(core::Found::Var(vh)) = core::lookup(&name_of(name), core::Within::Root) else {
         return 0;
     };
-    let Some(a) = carcilator_rt::native::vpi::access() else {
-        return 0;
-    };
-    let var = &t.vars[i];
-    if std::env::var_os("CARC_SHIM_DEBUG").is_some() {
-        eprintln!("var_set {} = {:x?}", name_of(name), unsafe { std::slice::from_raw_parts(v, n) });
-    }
     // SAFETY: the caller passes `n` readable limbs.
     let s = unsafe { std::slice::from_raw_parts(v, n) };
     let unk = vec![0u64; s.len()];
-    let bv = BitVec::from_planes(var.width, s, &unk);
-    // SAFETY: `access` points into the running model for as long as it is set.
-    unsafe { (var.put)(a.w, a.k, 0, &bv) };
-    if std::env::var_os("CARC_SHIM_DEBUG").is_some() {
-        // SAFETY: as above.
-        let back = unsafe { (var.get)(a.w.cast_const(), 0) };
-        eprintln!("  readback {:x?} kind {:?}", back.val_plane(), var.kind as u8);
-    }
-    1
+    let bv = BitVec::from_planes(s.len() as u32 * 64, s, &unk);
+    i32::from(core::write_bits(&vh, &bv))
 }
 
 // ----- VerilatedVpi -----
@@ -737,18 +672,18 @@ pub extern "C" fn carc_shim_vpi_do_inertial_puts() {
 /// `VerilatedVpi::evalNeeded()`.
 #[unsafe(no_mangle)]
 pub extern "C" fn carc_shim_vpi_eval_needed() -> i32 {
-    i32::from(EVAL_NEEDED.with(Cell::get))
+    i32::from(crate::value::eval_needed())
 }
 
 /// `VerilatedVpi::clearEvalNeeded()`.
 #[unsafe(no_mangle)]
 pub extern "C" fn carc_shim_vpi_clear_eval_needed() {
-    EVAL_NEEDED.with(|c| c.set(false));
+    crate::value::clear_eval_needed();
 }
 
 /// A `vpi_put_value` changed the model: it needs an `eval` (`VerilatedVpiImp::evalNeeded`).
 pub fn set_eval_needed() {
-    EVAL_NEEDED.with(|c| c.set(true));
+    crate::value::set_eval_needed();
 }
 
 /// Addresses to keep the exported shim functions linked.

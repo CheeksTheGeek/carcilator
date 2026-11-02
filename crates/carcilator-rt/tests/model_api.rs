@@ -301,3 +301,50 @@ fn docs_embed_current_example() {
     println!("doc blocks matching the tested source: {matches}/2");
     assert_eq!(matches, 2, "docs/model-api.md is stale; run with BLESS=1");
 }
+
+/// Every `VerilatedContext` control a C++ testbench reaches through the shim has a getter and a
+/// setter on `ContextRef` (docs/rust-api.md rows 4-12, 17).
+#[test]
+fn context_controls_round_trip() {
+    use carcilator_rt::assertctl::AssertQuery;
+    let ctx = ContextRef::for_test();
+    // randReset / fatalOnError / errorLimit / errorCount / quiet
+    assert_eq!(ctx.rand_reset(), 0);
+    ctx.set_rand_reset(2);
+    assert_eq!(ctx.rand_reset(), 2);
+    assert!(ctx.fatal_on_error());
+    ctx.set_fatal_on_error(false);
+    assert!(!ctx.fatal_on_error());
+    ctx.set_error_limit(7);
+    assert_eq!(ctx.error_limit(), 7);
+    ctx.set_error_count(3);
+    assert_eq!(ctx.error_count(), 3);
+    assert!(!ctx.quiet());
+    ctx.set_quiet(true);
+    assert!(ctx.quiet());
+    // assertOn(flag) / assertOn(), and the per-type query agrees
+    assert!(ctx.assert_on());
+    ctx.set_assert_on(false);
+    assert!(!ctx.assert_on());
+    assert_eq!(ctx.assert_ctl_get(AssertQuery::On, 1, 1), 0);
+    ctx.set_assert_on(true);
+    assert!(ctx.assert_on());
+    assert_eq!(ctx.assert_ctl_get(AssertQuery::On, 1, 1), 1);
+    ctx.assert_ctl(4, 15, 7); // $assertoff
+    assert!(ctx.assert_ctl_get(AssertQuery::On, 2, 1) == 0);
+    // commandArgsPlusMatch / $test$plusargs / $value$plusargs
+    ctx.command_args(&["+foo=12", "+bar"]);
+    assert_eq!(ctx.plus_match("fo"), "+foo=12");
+    assert_eq!(ctx.plus_match("zzz"), "");
+    assert!(ctx.test_plusargs("bar"));
+    let mut v = [0u64; 1];
+    assert!(ctx.value_plusargs(32, "foo=%d", &mut v));
+    assert_eq!(v[0], 12);
+    // vl_stop / vl_finish / VL_PRINTF
+    ctx.print("hello\n");
+    ctx.finish("x.sv", 3);
+    assert!(ctx.got_finish());
+    let out = String::from_utf8(ctx.take_captured()).unwrap();
+    assert!(out.starts_with("hello\n"), "{out}");
+    assert!(out.contains("x.sv:3: Verilog $finish"), "{out}");
+}

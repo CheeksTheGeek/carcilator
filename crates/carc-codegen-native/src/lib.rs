@@ -418,10 +418,26 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
             .unwrap_or(SPLIT_OPT_LEVEL);
         write_if_changed(
             &out_dir.join("Cargo.toml"),
-            format!(
-                "{}\n[profile.release.package.carcilator-rt]\nopt-level = 2\n",
-                WORKSPACE_TOML.replace("opt-level = 2", &format!("opt-level = {opt}"))
-            )
+            {
+                let huge_opt: u32 = std::env::var("CARCILATOR_HUGE_OPT")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(HUGE_FN_OPT_LEVEL);
+                let mut t = format!(
+                    "{}\n[profile.release.package.carcilator-rt]\nopt-level = 2\n",
+                    WORKSPACE_TOML.replace("opt-level = 2", &format!("opt-level = {opt}"))
+                );
+                for (k, l) in sp.libs.iter().enumerate() {
+                    if l.huge {
+                        let _ = write!(
+                            t,
+                            "\n[profile.release.package.{}_c{k}]\nopt-level = {huge_opt}\n",
+                            opts.crate_prefix
+                        );
+                    }
+                }
+                t
+            }
             .as_bytes(),
             &mut files,
         )?;
@@ -463,6 +479,9 @@ const SPLIT_MIN_BYTES: usize = 64 << 20;
 /// `opt-level` of a design that was split into crates.
 const SPLIT_OPT_LEVEL: u32 = 1;
 
+/// `opt-level` of a split-design crate that holds a function of a megabyte or more.
+const HUGE_FN_OPT_LEVEL: u32 = 0;
+
 /// Target size of one library crate's source (rustc needs ~190 bytes of memory per byte).
 const CRATE_BYTES: usize = 8 << 20;
 
@@ -494,6 +513,12 @@ pub fn build(report: &GenReport, target_dir: &Path) -> std::io::Result<PathBuf> 
         .arg("--manifest-path")
         .arg(report.workspace.join("Cargo.toml"))
         .env("CARGO_TARGET_DIR", target_dir)
+        // rustc recurses on nested expressions and blocks; a generated unit nests deeper than the
+        // default 8 MB thread stack allows (XuanTie-C910: SIGSEGV in a 100 MB crate).
+        .env(
+            "RUST_MIN_STACK",
+            std::env::var("RUST_MIN_STACK").unwrap_or_else(|_| "1073741824".to_string()),
+        )
         .output()?;
     if !out.status.success() {
         return Err(std::io::Error::other(format!(

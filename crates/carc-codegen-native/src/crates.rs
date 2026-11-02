@@ -29,9 +29,16 @@
 use crate::modsplit::{items, strip_prefix_attrs};
 use std::collections::HashMap;
 
+/// A function this big (an 8 MB `static_eval`, a 2.4 MB ROM `case`) takes tens of minutes and
+/// gigabytes at -O1.
+pub(crate) const HUGE_FN_BYTES: usize = 1 << 20;
+
 /// One library crate.
 pub(crate) struct Lib {
     pub src: String,
+    /// Holds a function of at least [`HUGE_FN_BYTES`]: LLVM time and memory grow faster than its
+    /// size, so the crate is built with a lower optimisation level.
+    pub huge: bool,
     /// Indices of the libraries this one imports (all lower than its own index).
     pub deps: Vec<usize>,
 }
@@ -604,7 +611,12 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
                 "\n#[allow(unused_imports)]\npub mod m{m} {{\nuse super::*;\n{body}\n}}\n"
             ));
         }
-        libs.push(Lib { src: s, deps });
+        let huge = gs.iter().any(|&g| {
+            gnodes[g as usize]
+                .iter()
+                .any(|&i| nodes[i].kind == Kind::Fn && nodes[i].text.len() >= HUGE_FN_BYTES)
+        });
+        libs.push(Lib { src: s, huge, deps });
     }
     let pinned: Vec<u32> = (0..n_groups as u32)
         .filter(|&g| gpinned[g as usize])
@@ -717,6 +729,30 @@ mod tests {
             "{all}"
         );
         assert!(!sp.main_rs.contains("thread_local"));
+    }
+
+    #[test]
+    fn a_crate_with_a_huge_function_is_marked() {
+        let mut s = String::from(
+            "pub struct W { pub a: u8 }\nfn small(w: &mut W) { w.a = 1; }\nfn big(w: &mut W) {\n",
+        );
+        for _ in 0..(HUGE_FN_BYTES / 10 + 10) {
+            s.push_str("  w.a = 7;\n");
+        }
+        s.push_str("}\nfn main() {}\n");
+        let sp = split(&s, "t", 1 << 20, 100_000)
+            .unwrap_or_else(|| panic!("no split of {} bytes", s.len()));
+        let flagged: Vec<bool> = sp.libs.iter().map(|l| l.huge).collect();
+        assert!(
+            flagged.contains(&true) && flagged.contains(&false),
+            "{flagged:?}"
+        );
+        assert!(
+            sp.libs
+                .iter()
+                .filter(|l| l.huge)
+                .all(|l| l.src.contains("pub fn big"))
+        );
     }
 
     #[test]

@@ -1,24 +1,24 @@
 # carcilator --interp regression (slang -> CIR -> interpreter)
 # diag_fail_nogold     n=   26  pass=8  fail=12  unsupported=6  skip=0
-# diag_text            n=  988  pass=406  fail=577  unsupported=0  skip=5
-# internal_inspect     n=  380  pass=53  fail=275  unsupported=35  skip=17
+# diag_text            n=  988  pass=419  fail=564  unsupported=0  skip=5
+# internal_inspect     n=  380  pass=54  fail=284  unsupported=25  skip=17
 # lint_accept          n=  145  pass=133  fail=12  unsupported=0  skip=0
 # other                n=   15  pass=7  fail=8  unsupported=0  skip=0
-# semantic_sim         n= 2970  pass=1749  fail=544  unsupported=445  skip=232
-# TOTAL                n= 4524  pass=2356  fail=1428  unsupported=486  skip=254
+# semantic_sim         n= 2970  pass=1784  fail=556  unsupported=398  skip=232
+# TOTAL                n= 4524  pass=2405  fail=1436  unsupported=429  skip=254
 # top 15 failure causes (count, cause)
-#    178  driver: Exec of verilator ok, but expected to fail
-#    177  %Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-#     62  %Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
-#     33  %Error-UNSUPPORTED: Unsupported in carcilator: type ?
-#     33  driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v11-i/carcilator-int
+#    174  %Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
+#    168  driver: Exec of verilator ok, but expected to fail
+#     41  %Error-UNSUPPORTED: Unsupported in carcilator: type ?
+#     33  driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v12-i/carcilator-int
 #     31  %Error: use of undeclared identifier ?
 #     29  %Error: Verilog $stop
-#     21  %Error:  got=?h#
 #     21  driver: SAIF files miscompare
 #     20  %Error-UNSUPPORTED: Unsupported in carcilator: hierarchical reference to ?
-#     18  %Error-UNSUPPORTED: Unsupported in carcilator: call of ? [Subroutine] (package, class or hierarchical subrouti
+#     20  %Error:  got=?h#
+#     19  %Error-UNSUPPORTED: Unsupported in carcilator: call of ? [Subroutine] (package, class or hierarchical subrouti
 #     16  %Error-UNSUPPORTED: Unsupported in carcilator: binary operator on non-integral operands (strings, aggregates)
+#     15  %Error-CARC-INTERP: DPI import carc_cpp_# not found: /mnt/bulk/carc-regress/v#-i/carcilator-interp/test_regres
 #     15  %Error-UNSUPPORTED: Unsupported in carcilator: system call randomize
 #     15  %Error:  got=# exp=#
 #     15  %Warning-MODDUP: duplicate definition of ?
@@ -80,7 +80,7 @@ t_array_compare	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in ca
 t_array_event	semantic_sim	pass	E	
 t_array_in_struct	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: range select of this type
 t_array_index_increment	semantic_sim	pass	E	
-t_array_index_side	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_array_index_side	semantic_sim	fail	-	%Error-CARC-INTERP: unsupported: DPI import call (no DPI host installed or re-entrant call) (at t/t_array_inde
 t_array_list_bad	diag_text	fail	S	%Error: assignment pattern for ? requires # elements but # were provided
 t_array_mda	semantic_sim	pass	E	
 t_array_method	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: system call sort
@@ -265,7 +265,7 @@ t_bitsel_struct2	semantic_sim	pass	E
 t_bitsel_struct3	semantic_sim	pass	E	
 t_bitsel_wire_array_bad	diag_text	fail	S	%Error: no implicit conversion from ? to ?; explicit conversion exists, are you missing a cast?
 t_blocking	semantic_sim	pass	E	
-t_c_this	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_c_this	semantic_sim	fail	-	driver: glob_one: pattern 'obj_vlt/t_c_this/Vt_c_this___024root__0.cpp' does not match any files
 t_c_width_bad	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
 t_case_66bits	semantic_sim	pass	E	
 t_case_66bits_no_const_eager	semantic_sim	pass	E	
@@ -451,7 +451,7 @@ t_class_mod_bad	diag_text	fail	S	%Error: unknown class or package ?
 t_class_modscope	semantic_sim	fail	-	%Error: cannot use dot operator on a type name
 t_class_module	semantic_sim	pass	E	
 t_class_name	semantic_sim	pass	E	
-t_class_nested	semantic_sim	fail	-	driver: Exec of make failed: /mnt/bulk/carc-regress/v11-i/carcilator-interp/test_regress/Makefile_
+t_class_nested	semantic_sim	fail	-	driver: Exec of make failed: /mnt/bulk/carc-regress/v12-i/carcilator-interp/test_regress/Makefile_
 t_class_nested_link	semantic_sim	pass	E	
 t_class_nested_split_var	semantic_sim	pass	E	
 t_class_new	semantic_sim	pass	E	
@@ -830,7 +830,7 @@ t_constraint_unsup	diag_text	fail	-	driver: Exec of verilator ok, but expected t
 t_constraint_unsup_unq_arr	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
 t_coroutine_lambda	semantic_sim	fail	-	%Error: cannot invoke a task from within a function
 t_cover_assert	semantic_sim	pass	E	
-t_cover_branch_only	internal_inspect	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_cover_branch_only	internal_inspect	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: type ?
 t_cover_const_compare	semantic_sim	pass	E	
 t_cover_expr	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: system call find_first
 t_cover_expr_array_class	semantic_sim	pass	E	
@@ -840,49 +840,49 @@ t_cover_expr_fork	semantic_sim	pass	E
 t_cover_expr_max	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: system call find_first
 t_cover_expr_queue_class	semantic_sim	pass	E	
 t_cover_expr_trace	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: system call find_first
-t_cover_fsm_basic	semantic_sim	fail	-	driver: Files_identical file does not exist: obj_vlt/t_cover_fsm_basic/annotated/t_cover_fsm_basic
-t_cover_fsm_beginif	semantic_sim	fail	-	driver: Files_identical file does not exist: obj_vlt/t_cover_fsm_beginif/annotated/t_cover_fsm_beg
-t_cover_fsm_case_next_ok_multi	semantic_sim	fail	-	driver: Files_identical file does not exist: obj_vlt/t_cover_fsm_case_next_ok_multi/annotated/t_co
-t_cover_fsm_combo_same_warn_bad	diag_text	fail	S	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
+t_cover_fsm_basic	semantic_sim	pass	E	
+t_cover_fsm_beginif	semantic_sim	pass	E	
+t_cover_fsm_case_next_ok_multi	semantic_sim	pass	E	
+t_cover_fsm_combo_same_warn_bad	diag_text	pass	E	
 t_cover_fsm_datapath_cmp	lint_accept	pass	E	
-t_cover_fsm_empty_reset	semantic_sim	fail	-	driver: Line 17 miscompares; obj_vlt/t_cover_fsm_empty_reset/annotated/t_cover_fsm_empty_reset.v !
-t_cover_fsm_expand_auto	semantic_sim	fail	-	driver: Files_identical file does not exist: obj_vlt/t_cover_fsm_expand_auto/annotated/t_cover_fsm
-t_cover_fsm_expand_auto_expand	semantic_sim	fail	-	driver: Files_identical file does not exist: obj_vlt/t_cover_fsm_expand_auto_expand/annotated/t_co
+t_cover_fsm_empty_reset	semantic_sim	fail	-	driver: Line 26 miscompares; obj_vlt/t_cover_fsm_empty_reset/annotated/t_cover_fsm_empty_reset.v !
+t_cover_fsm_expand_auto	semantic_sim	pass	E	
+t_cover_fsm_expand_auto_expand	semantic_sim	pass	E	
 t_cover_fsm_expand_bad	diag_text	pass	E	
-t_cover_fsm_expand_exceeded_bad	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
-t_cover_fsm_expand_full	semantic_sim	fail	-	driver: Files_identical file does not exist: obj_vlt/t_cover_fsm_expand_full/annotated/t_cover_fsm
-t_cover_fsm_expand_pragma	semantic_sim	fail	-	driver: Files_identical file does not exist: obj_vlt/t_cover_fsm_expand_pragma/annotated/t_cover_f
+t_cover_fsm_expand_exceeded_bad	diag_text	pass	E	
+t_cover_fsm_expand_full	semantic_sim	pass	E	
+t_cover_fsm_expand_pragma	semantic_sim	pass	E	
 t_cover_fsm_flag_off	internal_inspect	pass	E	
-t_cover_fsm_if_unknown_enum_multi_bad	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
-t_cover_fsm_multi_inst	semantic_sim	fail	-	driver: Line 1 miscompares; obj_vlt/t_cover_fsm_multi_inst/vlcov.log != t/t_cover_fsm_multi_inst.o
-t_cover_fsm_negative_extract	semantic_sim	fail	-	no diagnostic
-t_cover_fsm_nextstate_overwrite_warn	diag_text	fail	S	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
+t_cover_fsm_if_unknown_enum_multi_bad	diag_text	pass	E	
+t_cover_fsm_multi_inst	semantic_sim	pass	E	
+t_cover_fsm_negative_extract	semantic_sim	pass	E	
+t_cover_fsm_nextstate_overwrite_warn	diag_text	pass	E	
 t_cover_fsm_nonenum_literal	internal_inspect	fail	-	driver: glob_one: pattern 'obj_vlt/t_cover_fsm_nonenum_literal/*.tree' does not match any files
-t_cover_fsm_nonenum_unsupported_bad	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
-t_cover_fsm_noreset	semantic_sim	fail	-	driver: Files_identical file does not exist: obj_vlt/t_cover_fsm_noreset/annotated/t_cover_fsm_nor
+t_cover_fsm_nonenum_unsupported_bad	diag_text	pass	E	
+t_cover_fsm_noreset	semantic_sim	pass	E	
 t_cover_fsm_plain_always_ignore_multi	semantic_sim	pass	E	
-t_cover_fsm_plain_always_warn_multi_bad	diag_text	fail	S	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_cover_fsm_plain_always_zerohit_multi	semantic_sim	fail	-	driver: Line 1 miscompares; obj_vlt/t_cover_fsm_plain_always_zerohit_multi/coverage.dat != t/t_cov
-t_cover_fsm_policy_accept_multi	semantic_sim	fail	-	driver: Files_identical file does not exist: obj_vlt/t_cover_fsm_policy_accept_multi/annotated/t_c
-t_cover_fsm_reset	semantic_sim	fail	-	driver: Files_identical file does not exist: obj_vlt/t_cover_fsm_reset/annotated/t_cover_fsm_reset
-t_cover_fsm_reset_multi	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
-t_cover_fsm_sel	semantic_sim	fail	-	driver: Line 62 miscompares; obj_vlt/t_cover_fsm_sel/annotated/t_cover_fsm_sel.v != t/t_cover_fsm_
-t_cover_fsm_sel_assign	semantic_sim	fail	-	driver: Line 55 miscompares; obj_vlt/t_cover_fsm_sel_assign/annotated/t_cover_fsm_sel_assign.v != 
-t_cover_fsm_sel_togglevar_unsup	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
-t_cover_fsm_transition_shapes_multi	semantic_sim	fail	-	driver: Line 1 miscompares; obj_vlt/t_cover_fsm_transition_shapes_multi/coverage.dat != t/t_cover_
-t_cover_fsm_transition_shapes_no_inline	semantic_sim	fail	-	driver: Line 1 miscompares; obj_vlt/t_cover_fsm_transition_shapes_no_inline/coverage.dat != t/t_co
+t_cover_fsm_plain_always_warn_multi_bad	diag_text	pass	E	
+t_cover_fsm_plain_always_zerohit_multi	semantic_sim	pass	E	
+t_cover_fsm_policy_accept_multi	semantic_sim	pass	E	
+t_cover_fsm_reset	semantic_sim	pass	E	
+t_cover_fsm_reset_multi	diag_text	pass	E	
+t_cover_fsm_sel	semantic_sim	pass	E	
+t_cover_fsm_sel_assign	semantic_sim	pass	E	
+t_cover_fsm_sel_togglevar_unsup	diag_text	pass	E	
+t_cover_fsm_transition_shapes_multi	semantic_sim	pass	E	
+t_cover_fsm_transition_shapes_no_inline	semantic_sim	pass	E	
 t_cover_fsm_two_proc_multi	internal_inspect	fail	-	driver: Line 25 miscompares; obj_vlt/t_cover_fsm_two_proc_multi/annotated/t_cover_fsm_two_proc_mul
-t_cover_fsm_wide_sparse	semantic_sim	fail	-	driver: Files_identical file does not exist: obj_vlt/t_cover_fsm_wide_sparse/annotated/t_cover_fsm
+t_cover_fsm_wide_sparse	semantic_sim	pass	E	
 t_cover_hier_inline	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_cover_hier_noinline	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_cover_lib	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_cover_lib_legacy	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_cover_line_cc	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
-t_cover_line_cc_vlt	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_cover_line_cc	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: type ?
+t_cover_line_cc_vlt	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: type ?
 t_cover_line_expr_cc	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: system call find_first
-t_cover_line_only	internal_inspect	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_cover_line_only	internal_inspect	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: type ?
 t_cover_line_sc	semantic_sim	skip	-	
-t_cover_line_trace	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_cover_line_trace	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: type ?
 t_cover_line_tri_gate_cond	semantic_sim	pass	E	
 t_cover_line_wide_ternary	semantic_sim	fail	-	driver: Line 47 miscompares; obj_vlt/t_cover_line_wide_ternary/annotated/t_cover_line_wide_ternary
 t_cover_main	semantic_sim	pass	E	
@@ -936,13 +936,13 @@ t_covergroup_cross	semantic_sim	pass	E
 t_covergroup_cross_auto_max	diag_text	fail	S	no diagnostic
 t_covergroup_cross_bins	internal_inspect	pass	E	
 t_covergroup_cross_bins_off	semantic_sim	pass	E	
-t_covergroup_cross_illegal	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_covergroup_cross_illegal	semantic_sim	fail	-	%Error-CARC-INTERP: unsupported: DPI import call (no DPI host installed or re-entrant call) (at t/t_covergroup
 t_covergroup_cross_no_coverage	semantic_sim	pass	E	
 t_covergroup_cross_opt_unsup	diag_text	fail	S	%Warning-NONSTD: non-standard hierarchical reference in cover cross item
-t_covergroup_cross_protect_ids	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_covergroup_cross_protect_ids	semantic_sim	fail	-	%Error-CARC-INTERP: unsupported: DPI import call (no DPI host installed or re-entrant call) (at t/t_covergroup
 t_covergroup_cross_ref_bad	diag_text	fail	S	%Error: use of undeclared identifier ?
 t_covergroup_cross_secret	internal_inspect	fail	-	driver: File_grep_not: obj_vlt/t_covergroup_cross_secret/coverage.dat: Regexp found: 'secret'
-t_covergroup_cross_with	internal_inspect	fail	-	driver: Exec of obj_vlt/t_covergroup_cross_with/Vt_covergroup_cross_with failed: ==1601935==ASan r
+t_covergroup_cross_with	internal_inspect	fail	-	driver: Exec of obj_vlt/t_covergroup_cross_with/Vt_covergroup_cross_with failed: ==683318==ASan ru
 t_covergroup_cross_with_limits	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: system call sum
 t_covergroup_ctor_event	semantic_sim	fail	-	%Error: got=# exp=#
 t_covergroup_ctor_scope_bad	diag_text	fail	S	%Error: cannot assign to read-only variable ?
@@ -960,21 +960,21 @@ t_covergroup_exclusions_unsup	diag_text	fail	S	%Error-UNSUPPORTED: --interp cann
 t_covergroup_func_override_bad	diag_text	pass	T	
 t_covergroup_fwd_class_factory	semantic_sim	pass	E	
 t_covergroup_iff	semantic_sim	pass	E	
-t_covergroup_iff_illegal	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
-t_covergroup_iff_illegal_array	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
-t_covergroup_iff_illegal_wildcard	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_covergroup_iff_illegal	semantic_sim	fail	-	%Error-CARC-INTERP: unsupported: DPI import call (no DPI host installed or re-entrant call) (at t/t_covergroup
+t_covergroup_iff_illegal_array	semantic_sim	fail	-	%Error-CARC-INTERP: unsupported: DPI import call (no DPI host installed or re-entrant call) (at t/t_covergroup
+t_covergroup_iff_illegal_wildcard	semantic_sim	fail	-	%Error-CARC-INTERP: unsupported: DPI import call (no DPI host installed or re-entrant call) (at t/t_covergroup
 t_covergroup_iff_unsup	diag_text	pass	T	
 t_covergroup_ignore_bins	semantic_sim	pass	E	
 t_covergroup_illegal_bins	semantic_sim	pass	E	
 t_covergroup_in_class_duplicate_bad	diag_text	pass	T	
 t_covergroup_in_class_namespace	semantic_sim	pass	E	
 t_covergroup_incdec	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: increment of a non-integral variable
-t_covergroup_inst_churn	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_covergroup_inst_churn	semantic_sim	fail	-	%Error-CARC-INTERP: unsupported: DPI import call (no DPI host installed or re-entrant call) (at t/t_covergroup
 t_covergroup_inst_handle	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_covergroup_inst_lifetime	semantic_sim	pass	E	
-t_covergroup_inst_retain	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
-t_covergroup_inst_retire	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
-t_covergroup_inst_retire_asan	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_covergroup_inst_retain	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: type ?
+t_covergroup_inst_retire	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: type ?
+t_covergroup_inst_retire_asan	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: type ?
 t_covergroup_limits	semantic_sim	fail	-	driver: Line 0 miscompares; obj_vlt/t_covergroup_limits/vlt_sim.log != t/t_covergroup_limits.out
 t_covergroup_limits_depth	semantic_sim	fail	-	driver: Line 0 miscompares; obj_vlt/t_covergroup_limits_depth/vlt_sim.log != t/t_covergroup_limits
 t_covergroup_limits_query	semantic_sim	fail	-	driver: Line 0 miscompares; obj_vlt/t_covergroup_limits_query/vlt_sim.log != t/t_covergroup_limits
@@ -982,10 +982,10 @@ t_covergroup_max_bins	lint_accept	pass	E
 t_covergroup_max_bins_unsup	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
 t_covergroup_member_event	semantic_sim	pass	E	
 t_covergroup_member_event_unsup	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
-t_covergroup_merge_instances	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_covergroup_merge_instances	semantic_sim	fail	-	%Error:  got=#.# exp=#.#
 t_covergroup_merge_instances_bad	diag_text	pass	T	
 t_covergroup_merge_instances_default	semantic_sim	pass	E	
-t_covergroup_merge_instances_no_coverage	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_covergroup_merge_instances_no_coverage	semantic_sim	fail	-	%Error:  got=#.# exp=#.#
 t_covergroup_multi_inst	semantic_sim	pass	E	
 t_covergroup_negative_ranges	semantic_sim	fail	-	%Error:  got=#.# exp=#.#
 t_covergroup_new_override_bad	diag_text	pass	T	
@@ -1081,7 +1081,7 @@ t_dfg_4943	semantic_sim	pass	E
 t_dfg_astrefs	semantic_sim	pass	E	
 t_dfg_bin_to_one_hot	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_dfg_bin_to_one_hot/Vt_dfg_bin_to_one_hot__stats.tx
 t_dfg_break_cycles	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_dfg_break_cycles/obj_ref/Vref__stats.txt
-t_dfg_break_cycles_deep	semantic_sim	fail	-	driver: Exec of obj_vlt/t_dfg_break_cycles_deep/Vt_dfg_break_cycles_deep failed: *-* All Finished 
+t_dfg_break_cycles_deep	semantic_sim	pass	E	
 t_dfg_circular	internal_inspect	pass	E	
 t_dfg_circular_merged_scc	semantic_sim	pass	E	
 t_dfg_constpool_unused	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_dfg_constpool_unused/Vt_dfg_constpool_unused__stat
@@ -1120,7 +1120,7 @@ t_disable_fork_deep	semantic_sim	pass	E
 t_disable_fork_hier_inst	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: disable of a block outside the current thread
 t_disable_fork_in_task	semantic_sim	pass	E	
 t_disable_fork_instances	semantic_sim	pass	E	
-t_disable_fork_join	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_disable_fork_join	semantic_sim	fail	-	%Error-CARC-INTERP: unsupported: DPI import call (no DPI host installed or re-entrant call) (at t/t_disable_fo
 t_disable_fork_nba	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: intra-assignment delay in a clocking drive
 t_disable_fork_nested	semantic_sim	pass	E	
 t_disable_fork_noop	semantic_sim	pass	E	
@@ -1130,7 +1130,7 @@ t_disable_func_bad	diag_text	fail	S	%Warning-IGNOREDRETURN: ignoring return valu
 t_disable_genfor2	semantic_sim	pass	E	
 t_disable_genfor_unsup	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
 t_disable_iff_multi_bad	diag_text	pass	T	
-t_disable_inside	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_disable_inside	semantic_sim	fail	-	%Error-CARC-INTERP: unsupported: DPI import call (no DPI host installed or re-entrant call) (at t/t_disable_in
 t_disable_name	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: disable of a block outside the current thread
 t_disable_name_needtimingopt_bad	diag_text	pass	T	
 t_disable_name_notiming_bad	diag_text	pass	T	
@@ -1162,7 +1162,7 @@ t_display_impure	semantic_sim	pass	E
 t_display_io	semantic_sim	pass	E	
 t_display_l	semantic_sim	pass	E	
 t_display_m_combine	internal_inspect	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: type ?
-t_display_m_combine_lib	internal_inspect	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v11-i/carcilator-int
+t_display_m_combine_lib	internal_inspect	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v12-i/carcilator-int
 t_display_mcd	semantic_sim	fail	-	driver: Line 0 miscompares; obj_vlt/t_display_mcd/vlt_sim.log != t/t_display_mcd.out
 t_display_merge	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_display_merge/Vt_display_merge__stats.txt
 t_display_noopt	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: type ?
@@ -1205,18 +1205,18 @@ t_dpi_decl_bad	diag_text	fail	-	driver: Exec of verilator ok, but expected to fa
 t_dpi_display	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: type ?
 t_dpi_display_bad	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
 t_dpi_dup_bad	diag_text	pass	T	
-t_dpi_export	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_dpi_export	semantic_sim	fail	-	%Error: GOT = #  EXP = fffffffffffffba#
 t_dpi_export_bad	diag_text	pass	T	
 t_dpi_export_context2_bad	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_dpi_export_context_bad	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_dpi_export_noopt	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_dpi_export_noopt	semantic_sim	fail	-	%Error: GOT = #  EXP = fffffffffffffba#
 t_dpi_export_scope_bad	semantic_sim	pass	E	
 t_dpi_export_scope_flat	semantic_sim	pass	E	
 t_dpi_export_unpack	semantic_sim	pass	E	
 t_dpi_if_cond	semantic_sim	pass	E	
 t_dpi_imp_gen	semantic_sim	pass	E	
-t_dpi_import	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
-t_dpi_import_hdr_only	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_dpi_import	semantic_sim	fail	-	%Error-CARC-INTERP: DPI import carc_cpp_# not found: /mnt/bulk/carc-regress/v#-i/carcilator-interp/test_regres
+t_dpi_import_hdr_only	semantic_sim	fail	-	%Error-CARC-INTERP: unsupported: DPI import call (no DPI host installed or re-entrant call) (at t/t_dpi_import
 t_dpi_import_mix_bad	diag_text	fail	S	%Error: cannot export an imported DPI subroutine
 t_dpi_inline_new	semantic_sim	pass	E	
 t_dpi_lib	semantic_sim	pass	E	
@@ -1408,7 +1408,7 @@ t_flag_language_bad	diag_text	pass	E
 t_flag_language_default	semantic_sim	pass	E	
 t_flag_ldflags	semantic_sim	pass	E	
 t_flag_lib	semantic_sim	pass	E	
-t_flag_lib_dpi	other	fail	-	driver: Exec of cd obj_vlt/t_flag_lib_dpi && cp /mnt/bulk/carc-regress/v11-i/carcilator-interp/tes
+t_flag_lib_dpi	other	fail	-	driver: Exec of cd obj_vlt/t_flag_lib_dpi && cp /mnt/bulk/carc-regress/v12-i/carcilator-interp/tes
 t_flag_libcreate_bad	diag_text	pass	E	
 t_flag_main	internal_inspect	fail	-	driver: Exec of obj_vlt/t_flag_main/Vt_flag_main failed: /bin/bash: line 1: obj_vlt/t_flag_main/Vt
 t_flag_main_sc_bad	diag_text	skip	-	
@@ -1632,14 +1632,14 @@ t_fourstate_fourstate_unsup	diag_text	fail	-	driver: Exec of verilator ok, but e
 t_fourstate_no_fourstate	semantic_sim	pass	E	
 t_fsm_duplicate	semantic_sim	pass	E	
 t_fsm_metacmt_dump	internal_inspect	fail	-	driver: glob_one: pattern 'obj_vlt/t_fsm_metacmt_dump/*.tree' does not match any files
-t_fsm_register_wrapper	semantic_sim	fail	-	driver: Files_identical file does not exist: obj_vlt/t_fsm_register_wrapper/annotated/t_fsm_regist
-t_fsm_register_wrapper_noinline	semantic_sim	fail	-	driver: Files_identical file does not exist: obj_vlt/t_fsm_register_wrapper_noinline/annotated/t_f
-t_fsm_register_wrapper_vlt_bad	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
-t_fsm_register_wrapper_warn_bad	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
+t_fsm_register_wrapper	semantic_sim	pass	E	
+t_fsm_register_wrapper_noinline	semantic_sim	pass	E	
+t_fsm_register_wrapper_vlt_bad	diag_text	pass	E	
+t_fsm_register_wrapper_warn_bad	diag_text	pass	E	
 t_fsm_reset_arc_bad	diag_text	pass	T	
-t_fsmmulti_combo_multi_warn_bad	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
-t_fsmmulti_same_bad	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
-t_fsmmulti_warn_bad	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
+t_fsmmulti_combo_multi_warn_bad	diag_text	pass	E	
+t_fsmmulti_same_bad	diag_text	pass	E	
+t_fsmmulti_warn_bad	diag_text	pass	E	
 t_fsmmulti_warn_off	internal_inspect	pass	E	
 t_func	semantic_sim	pass	E	
 t_func_arg_complex	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: class member outside a method
@@ -1701,14 +1701,14 @@ t_func_outfirst	semantic_sim	pass	E
 t_func_outp	semantic_sim	pass	E	
 t_func_paramed	semantic_sim	pass	E	
 t_func_plog	semantic_sim	pass	E	
-t_func_public	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
-t_func_public_trace	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_func_public	semantic_sim	fail	-	%Error-CARC-INTERP: unsupported: DPI import call (no DPI host installed or re-entrant call) (at t/t_func_publi
+t_func_public_trace	semantic_sim	fail	-	%Error-CARC-INTERP: unsupported: DPI import call (no DPI host installed or re-entrant call) (at t/t_func_publi
 t_func_purification	semantic_sim	pass	E	
 t_func_rand	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: type ?
 t_func_range	semantic_sim	pass	E	
 t_func_real_abs	semantic_sim	pass	E	
 t_func_real_exprstmt	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_func_real_exprstmt/Vt_func_real_exprstmt__stats.tx
-t_func_real_output	semantic_sim	fail	-	%Error-CARC-INTERP: expected a bit vector, found Real(-#.#) (at t/t_func_real_output.v:#)
+t_func_real_output	semantic_sim	pass	E	
 t_func_real_param	semantic_sim	pass	E	
 t_func_recurse	semantic_sim	pass	E	
 t_func_recurse2	semantic_sim	pass	E	
@@ -1836,13 +1836,13 @@ t_genfor_init_o0	semantic_sim	pass	E
 t_genfor_signed	semantic_sim	fail	-	driver: Line 0 miscompares; obj_vlt/t_genfor_signed/vlt_sim.log != t/t_genfor_signed.out
 t_genvar_for_bad	diag_text	fail	S	%Error: ? cannot be used in an expression
 t_genvar_misuse_bad	diag_text	pass	T	
-t_hier_block	internal_inspect	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_hier_block	internal_inspect	fail	-	%Error-CARC-INTERP: DPI import carc_cpp_# not found: /mnt/bulk/carc-regress/v#-i/carcilator-interp/test_regres
 t_hier_block0_bad	diag_text	fail	S	%Error-MODMISSING: unknown module ?
 t_hier_block1_bad	diag_text	fail	S	%Warning-WIDTHTRUNC: implicit conversion of port connection truncates from # to # bits
-t_hier_block_binary	internal_inspect	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_hier_block_binary	internal_inspect	fail	-	%Error-CARC-INTERP: DPI import carc_cpp_# not found: /mnt/bulk/carc-regress/v#-i/carcilator-interp/test_regres
 t_hier_block_chained	internal_inspect	fail	-	driver: Exec of obj_vlt/t_hier_block_chained/Vt_hier_block_chained failed:
-t_hier_block_cmake	internal_inspect	fail	-	driver: Exec of cd "obj_vlt/t_hier_block_cmake" && cmake /mnt/bulk/carc-regress/v11-i/carcilator-i
-t_hier_block_cmake_symlink	other	fail	-	driver: Exec of cd "obj_vlt/t_hier_block_cmake_symlink/link" && cmake /mnt/bulk/carc-regress/v11-i
+t_hier_block_cmake	internal_inspect	fail	-	driver: Exec of cd "obj_vlt/t_hier_block_cmake" && cmake /mnt/bulk/carc-regress/v12-i/carcilator-i
+t_hier_block_cmake_symlink	other	fail	-	driver: Exec of cd "obj_vlt/t_hier_block_cmake_symlink/link" && cmake /mnt/bulk/carc-regress/v12-i
 t_hier_block_import	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_hier_block_import/VsubA/subA.sv
 t_hier_block_import_cmake	internal_inspect	fail	-	driver: Exec of cd "obj_vlt/t_hier_block_import_cmake" && cmake failed: CMake Warning (dev) at CMa
 t_hier_block_int	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_hier_block_int/Vsub/sub.sv
@@ -1850,25 +1850,25 @@ t_hier_block_libdir_pkg	internal_inspect	fail	-	driver: File_contents file not f
 t_hier_block_libdir_pkg_cmake	semantic_sim	fail	-	driver: Exec of cd "obj_vlt/t_hier_block_libdir_pkg_cmake" && cmake failed: CMake Warning (dev) at
 t_hier_block_libmod	semantic_sim	fail	-	%Error:  got=? exp=?
 t_hier_block_longname	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_hier_block_longname/Vt_hier_block_longname__stats.
-t_hier_block_no_inline	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
-t_hier_block_nohier	internal_inspect	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_hier_block_no_inline	semantic_sim	fail	-	%Error-CARC-INTERP: DPI import carc_cpp_# not found: /mnt/bulk/carc-regress/v#-i/carcilator-interp/test_regres
+t_hier_block_nohier	internal_inspect	fail	-	%Error-CARC-INTERP: DPI import carc_cpp_# not found: /mnt/bulk/carc-regress/v#-i/carcilator-interp/test_regres
 t_hier_block_param_kind_unsup	diag_fail_nogold	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_hier_block_param_lib	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_hier_block_param_lib	semantic_sim	fail	-	%Error-CARC-INTERP: unsupported: DPI import call (no DPI host installed or re-entrant call) (at t/t_hier_block
 t_hier_block_param_lib_unsup	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
 t_hier_block_param_name	semantic_sim	pass	E	
 t_hier_block_perf	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_hier_block_perf/Vt_hier_block_perf__hier.dir/Vt_hi
-t_hier_block_prot_lib	internal_inspect	fail	-	driver: Exec of perl failed: %Error-UNSUPPORTED: t/t_hier_block.v:129:11: Unsupported in carcilato
-t_hier_block_prot_lib_shared	internal_inspect	fail	-	driver: Exec of perl failed: %Error-UNSUPPORTED: t/t_hier_block.v:129:11: Unsupported in carcilato
+t_hier_block_prot_lib	internal_inspect	fail	-	%Error: File not found: obj_vlt/t_hier_block_prot_lib/secret/secret.sv
+t_hier_block_prot_lib_shared	internal_inspect	fail	-	%Error: File not found: obj_vlt/t_hier_block_prot_lib_shared/secret/secret.sv
 t_hier_block_sc	internal_inspect	skip	-	
 t_hier_block_signed_logic	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_hier_block_signed_logic/Vsub/sub.sv
 t_hier_block_struct	internal_inspect	fail	-	%Error-PORTSHORT: Output port is connected to a constant pin, electrical short
 t_hier_block_struct_nohier	semantic_sim	fail	-	%Error-PORTSHORT: Output port is connected to a constant pin, electrical short
 t_hier_block_type_param_notfound_bad	diag_text	fail	S	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_hier_block_vlt	internal_inspect	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_hier_block_vlt	internal_inspect	fail	-	%Error-CARC-INTERP: DPI import carc_cpp_# not found: /mnt/bulk/carc-regress/v#-i/carcilator-interp/test_regres
 t_hier_bynum	semantic_sim	pass	E	
 t_hier_inout_unpacked_bad	diag_text	fail	S	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_hier_parm_under	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_hier_parm_under/Vt_hier_parm_under__stats.txt
-t_hier_scope_name	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v11-i/carcilator-int
+t_hier_scope_name	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v12-i/carcilator-int
 t_hier_task	semantic_sim	pass	E	
 t_hierarchy_identifier	semantic_sim	pass	E	
 t_hierarchy_identifier_bad	diag_text	pass	T	
@@ -1928,7 +1928,7 @@ t_infinite_recursion	lint_accept	pass	E
 t_init_array_bad	diag_text	pass	T	
 t_init_concat	semantic_sim	pass	E	
 t_initarray_nonarray	semantic_sim	pass	E	
-t_initial	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_initial	semantic_sim	fail	-	%Error-CARC-INTERP: unsupported: DPI import call (no DPI host installed or re-entrant call) (at t/t_initial.v:
 t_initial_assign_sformatf	semantic_sim	pass	E	
 t_initial_assign_sformatf_debug	internal_inspect	pass	E	
 t_initial_delay_assign	semantic_sim	pass	E	
@@ -1940,7 +1940,7 @@ t_initialstatic_circ	semantic_sim	pass	E
 t_inline_cfuncs_extend	semantic_sim	pass	E	
 t_inline_struct_two_parents	semantic_sim	pass	E	
 t_inline_task_name	semantic_sim	pass	E	
-t_inout_pin_resizing	semantic_sim	fail	-	%Error-CARC-INTERP: expected a real, found Bits(BitVec { w: #, val: [#], unk: [#] }) (at t/t_inout_pin_resizin
+t_inout_pin_resizing	semantic_sim	pass	E	
 t_inside	semantic_sim	pass	E	
 t_inside2	semantic_sim	pass	E	
 t_inside3	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: system call find
@@ -1951,7 +1951,7 @@ t_inside_impure_unsized	semantic_sim	pass	E
 t_inside_nonint	semantic_sim	pass	E	
 t_inside_queue_elem	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inside on a non-integral value
 t_inside_tolerance_unsup	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
-t_inside_unbounded	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_inside_unbounded	semantic_sim	pass	E	
 t_inside_unbounded_both	semantic_sim	pass	E	
 t_inside_unbounded_both_bad	diag_text	pass	T	
 t_inside_unpacked	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inside item of this type
@@ -2154,7 +2154,7 @@ t_interface_hierparam_bits	semantic_sim	pass	E
 t_interface_import_param	semantic_sim	pass	E	
 t_interface_initial	lint_accept	pass	E	
 t_interface_inl	semantic_sim	pass	E	
-t_interface_inout_tristate	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inout, ref or interface port connection
+t_interface_inout_tristate	semantic_sim	pass	E	
 t_interface_input_port_assign	semantic_sim	pass	E	
 t_interface_input_port_assign_bad	diag_text	fail	S	%Error-ASSIGNIN: cannot assign to input port ?
 t_interface_input_port_assign_noinl	semantic_sim	pass	E	
@@ -2290,32 +2290,32 @@ t_langext_3_bad	diag_text	fail	-	driver: Exec of verilator ok, but expected to f
 t_langext_4	semantic_sim	pass	E	
 t_langext_4_bad	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
 t_langext_order	semantic_sim	fail	-	%Error: expected identifier
-t_leak	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_leak	semantic_sim	pass	E	
 t_let	semantic_sim	fail	-	%Error: expected assertion item construct port declaration
 t_let_arg_bad	diag_text	pass	T	
 t_let_recurse_bad	diag_text	pass	T	
 t_let_stmt_bad	diag_text	fail	S	%Error: expression is not allowed as a statement
 t_let_unsup	diag_text	fail	S	%Error: expected assertion item construct port declaration
-t_lib	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v11-i/carcilator-int
-t_lib_clk_vec	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v11-i/carcilator-int
-t_lib_inst_name	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v11-i/carcilator-int
-t_lib_inst_name_flat	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v11-i/carcilator-int
-t_lib_inst_name_l2name_both	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v11-i/carcilator-int
-t_lib_inst_name_l2name_lib	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v11-i/carcilator-int
-t_lib_inst_name_l2name_top	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v11-i/carcilator-int
-t_lib_inst_name_noinl	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v11-i/carcilator-int
+t_lib	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v12-i/carcilator-int
+t_lib_clk_vec	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v12-i/carcilator-int
+t_lib_inst_name	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v12-i/carcilator-int
+t_lib_inst_name_flat	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v12-i/carcilator-int
+t_lib_inst_name_l2name_both	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v12-i/carcilator-int
+t_lib_inst_name_l2name_lib	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v12-i/carcilator-int
+t_lib_inst_name_l2name_top	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v12-i/carcilator-int
+t_lib_inst_name_noinl	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v12-i/carcilator-int
 t_lib_multitop_bad	diag_text	pass	T	
 t_lib_nolib	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: binary operator on non-integral operands (strings, aggregates)
-t_lib_port_order	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v11-i/carcilator-int
-t_lib_prof_exec	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v11-i/carcilator-int
+t_lib_port_order	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v12-i/carcilator-int
+t_lib_prof_exec	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v12-i/carcilator-int
 t_lib_prot	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_lib_prot/secret/secret.sv
-t_lib_prot_clk_gated	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v11-i/carcilator-int
-t_lib_prot_comb	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v11-i/carcilator-int
+t_lib_prot_clk_gated	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v12-i/carcilator-int
+t_lib_prot_comb	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v12-i/carcilator-int
 t_lib_prot_delay_bad	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
 t_lib_prot_exe_bad	diag_text	pass	T	
 t_lib_prot_inout_en	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_lib_prot_inout_en/secret.sv
 t_lib_prot_secret	semantic_sim	fail	-	driver: Exec of make failed:
-t_lib_prot_shared	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v11-i/carcilator-int
+t_lib_prot_shared	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v12-i/carcilator-int
 t_lib_sc_bad	diag_text	skip	-	
 t_link_default_type_param	semantic_sim	pass	E	
 t_lint_always_comb_automatic	lint_accept	pass	E	
@@ -2539,7 +2539,7 @@ t_mailbox_array	semantic_sim	pass	E
 t_mailbox_bad	diag_text	pass	T	
 t_mailbox_class	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: class member outside a method
 t_mailbox_concurrent	semantic_sim	pass	E	
-t_mailbox_notiming	semantic_sim	fail	-	driver: Exec of make failed: /mnt/bulk/carc-regress/v11-i/carcilator-interp/test_regress/Makefile_
+t_mailbox_notiming	semantic_sim	fail	-	driver: Exec of make failed: /mnt/bulk/carc-regress/v12-i/carcilator-interp/test_regress/Makefile_
 t_mailbox_std	semantic_sim	pass	E	
 t_mailbox_struct_param	semantic_sim	pass	E	
 t_mailbox_unbounded	semantic_sim	pass	E	
@@ -2729,8 +2729,8 @@ t_multidriven_funcret0	semantic_sim	pass	E
 t_multidriven_iface	semantic_sim	pass	E	
 t_multidriven_simple	semantic_sim	fail	-	%Error:  got=# exp=# (v# !== #)
 t_multitop1	semantic_sim	pass	E	
-t_multitop_inst_name_flat	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v11-i/carcilator-int
-t_multitop_inst_name_noinl	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v11-i/carcilator-int
+t_multitop_inst_name_flat	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v12-i/carcilator-int
+t_multitop_inst_name_noinl	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v12-i/carcilator-int
 t_multitop_sig	semantic_sim	pass	E	
 t_multitop_sig_bad	diag_text	pass	T	
 t_multitop_xref	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: hierarchical reference to ?
@@ -2823,13 +2823,13 @@ t_opt_lift_expr	internal_inspect	fail	-	driver: File_contents file not found: ob
 t_opt_localize_deep	semantic_sim	pass	E	
 t_opt_localize_max_size	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_opt_localize_max_size/Vt_opt_localize_max_size__st
 t_opt_localize_max_size_1	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_opt_localize_max_size_1/Vt_opt_localize_max_size_1
-t_opt_merge_cond	internal_inspect	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_opt_merge_cond	internal_inspect	fail	-	%Error-CARC-INTERP: unsupported: DPI import call (no DPI host installed or re-entrant call) (at t/t_opt_merge_
 t_opt_merge_cond_blowup	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_opt_merge_cond_blowup/Vt_opt_merge_cond_blowup__st
 t_opt_merge_cond_bug_3409	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_opt_merge_cond_bug_3409/Vt_opt_merge_cond_bug_3409
 t_opt_merge_cond_motion_branch	semantic_sim	pass	E	
 t_opt_merge_cond_no_extend	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_opt_merge_cond_no_extend/Vt_opt_merge_cond_no_exte
-t_opt_merge_cond_no_merge	internal_inspect	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
-t_opt_merge_cond_no_motion	internal_inspect	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_opt_merge_cond_no_merge	internal_inspect	fail	-	%Error-CARC-INTERP: unsupported: DPI import call (no DPI host installed or re-entrant call) (at t/t_opt_merge_
+t_opt_merge_cond_no_motion	internal_inspect	fail	-	%Error-CARC-INTERP: unsupported: DPI import call (no DPI host installed or re-entrant call) (at t/t_opt_merge_
 t_opt_merge_cond_relaxed	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_opt_merge_cond_relaxed/Vt_opt_merge_cond_relaxed__
 t_opt_redor	semantic_sim	fail	-	driver: glob_one: pattern 'obj_vlt/t_opt_redor/Vt_opt_redor___024root*.cpp' does not match any fil
 t_opt_reloop_cam	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_opt_reloop_cam/Vt_opt_reloop_cam__stats.txt
@@ -2985,7 +2985,7 @@ t_param_pattern2	semantic_sim	pass	E
 t_param_pattern3	semantic_sim	pass	E	
 t_param_pattern_init	semantic_sim	pass	E	
 t_param_pattern_init_scope	semantic_sim	pass	E	
-t_param_public	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_param_public	semantic_sim	pass	E	
 t_param_real	semantic_sim	pass	E	
 t_param_real2	semantic_sim	pass	E	
 t_param_real2_collision	internal_inspect	pass	E	
@@ -3183,7 +3183,7 @@ t_process_rand_state_fork	semantic_sim	skip	-
 t_process_rand_state_public	semantic_sim	skip	-	
 t_process_redecl	lint_accept	pass	E	
 t_process_self_memusage	semantic_sim	pass	E	
-t_process_self_srand	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_process_self_srand	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: call of ? [Subroutine] (package, class or hierarchical subrouti
 t_process_std	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: call of ? [Subroutine] (package, class or hierarchical subrouti
 t_process_task	semantic_sim	pass	E	
 t_prof	internal_inspect	fail	-	driver: Profiler did not create a gmon.out
@@ -3657,7 +3657,7 @@ t_stream_unpacked_struct_bad	diag_text	fail	S	%Error-UNSUPPORTED: stream express
 t_stream_unpacked_struct_port	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: conversion from ? to ?
 t_strength_2_uneq_assign	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
 t_strength_assignments_constants	semantic_sim	pass	E	
-t_strength_buf_not	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inout, ref or interface port connection
+t_strength_buf_not	semantic_sim	pass	E	
 t_strength_equal_strength	semantic_sim	pass	E	
 t_strength_highz	diag_text	pass	E	
 t_strength_strong1_strong1_bad	diag_text	pass	T	
@@ -3712,7 +3712,7 @@ t_struct_type_bad	diag_text	pass	T
 t_struct_unaligned	semantic_sim	pass	E	
 t_struct_unpacked	semantic_sim	pass	E	
 t_struct_unpacked_array	semantic_sim	pass	E	
-t_struct_unpacked_clean	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_struct_unpacked_clean	semantic_sim	fail	-	%Error-CARC-INTERP: unsupported: DPI import call (no DPI host installed or re-entrant call) (at t/t_struct_unp
 t_struct_unpacked_init	semantic_sim	fail	-	%Error:  got=?h#
 t_struct_unpacked_init_param	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: reference to parameter ?
 t_struct_unpacked_param	semantic_sim	pass	E	
@@ -3724,7 +3724,7 @@ t_structu_wide	semantic_sim	pass	E
 t_subclass_nonconstrained_enum	semantic_sim	skip	-	
 t_sv_bus_mux_demux	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: binary operator on non-integral operands (strings, aggregates)
 t_sv_conditional	semantic_sim	pass	E	
-t_sv_cpu	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inout, ref or interface port connection
+t_sv_cpu	semantic_sim	pass	E	
 t_sys_delta_monitor	semantic_sim	fail	-	driver: Line 1 miscompares; obj_vlt/t_sys_delta_monitor/vlt_sim.log != t/t_sys_delta_monitor.out
 t_sys_exit	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: system call $exit
 t_sys_fgets_loop	semantic_sim	pass	E	
@@ -3747,7 +3747,7 @@ t_sys_get_init_seed	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported i
 t_sys_monitor	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: system call $monitoroff
 t_sys_monitor_changes	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: system call $monitoroff
 t_sys_monitor_dotted	semantic_sim	pass	E	
-t_sys_plusargs	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_sys_plusargs	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: $value$plusargs with a non-constant format
 t_sys_plusargs_bad	semantic_sim	pass	E	
 t_sys_psprintf	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: system call $psprintf
 t_sys_psprintf_warn_bad	diag_text	pass	T	
@@ -3886,7 +3886,7 @@ t_timing_wait_fork_split	internal_inspect	fail	-	driver: File_contents file not 
 t_timing_wait_long	semantic_sim	pass	E	
 t_timing_write_expr	semantic_sim	fail	-	%Error-CARC-INTERP: time step at # executed more than # statements without advancing time (zero-delay loop?) (
 t_timing_zerodly	semantic_sim	pass	E	
-t_timing_zerodly_2	semantic_sim	fail	-	driver: Exec of make failed: /mnt/bulk/carc-regress/v11-i/carcilator-interp/test_regress/Makefile_
+t_timing_zerodly_2	semantic_sim	fail	-	driver: Exec of make failed: /mnt/bulk/carc-regress/v12-i/carcilator-interp/test_regress/Makefile_
 t_timing_zerodly_consecutive	semantic_sim	pass	E	
 t_to_string_emitted	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_to_string_emitted/Vt_to_string_emitted__stats.txt
 t_to_string_emitted_class_hierarchy1	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_to_string_emitted_class_hierarchy1/Vt_to_string_em
@@ -3978,17 +3978,17 @@ t_trace_event_saif	internal_inspect	fail	-	%Error: use of undeclared identifier 
 t_trace_event_vcd	internal_inspect	fail	-	%Error: use of undeclared identifier ?
 t_trace_flag_off	semantic_sim	fail	-	driver: Line 0 miscompares; obj_vlt/t_trace_flag_off/vlt_sim.log != t/t_trace_flag_off.out
 t_trace_hashed_name	semantic_sim	pass	E	
-t_trace_hier_block_default_cc_fst	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
-t_trace_hier_block_default_cc_fst_noinl	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
-t_trace_hier_block_default_cc_saif	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
-t_trace_hier_block_default_cc_saif_noinl	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
-t_trace_hier_block_default_cc_vcd	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
-t_trace_hier_block_default_cc_vcd_noinl	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_trace_hier_block_default_cc_fst	semantic_sim	fail	-	%Error-CARC-INTERP: DPI import carc_cpp_# not found: /mnt/bulk/carc-regress/v#-i/carcilator-interp/test_regres
+t_trace_hier_block_default_cc_fst_noinl	semantic_sim	fail	-	%Error-CARC-INTERP: DPI import carc_cpp_# not found: /mnt/bulk/carc-regress/v#-i/carcilator-interp/test_regres
+t_trace_hier_block_default_cc_saif	semantic_sim	fail	-	%Error-CARC-INTERP: DPI import carc_cpp_# not found: /mnt/bulk/carc-regress/v#-i/carcilator-interp/test_regres
+t_trace_hier_block_default_cc_saif_noinl	semantic_sim	fail	-	%Error-CARC-INTERP: DPI import carc_cpp_# not found: /mnt/bulk/carc-regress/v#-i/carcilator-interp/test_regres
+t_trace_hier_block_default_cc_vcd	semantic_sim	fail	-	%Error-CARC-INTERP: DPI import carc_cpp_# not found: /mnt/bulk/carc-regress/v#-i/carcilator-interp/test_regres
+t_trace_hier_block_default_cc_vcd_noinl	semantic_sim	fail	-	%Error-CARC-INTERP: DPI import carc_cpp_# not found: /mnt/bulk/carc-regress/v#-i/carcilator-interp/test_regres
 t_trace_hier_block_default_sc_fst	semantic_sim	skip	-	
 t_trace_hier_block_default_sc_vcd	semantic_sim	skip	-	
-t_trace_hier_block_notop_cc_fst	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
-t_trace_hier_block_notop_cc_saif	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
-t_trace_hier_block_notop_cc_vcd	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_trace_hier_block_notop_cc_fst	semantic_sim	fail	-	%Error-CARC-INTERP: DPI import carc_cpp_# not found: /mnt/bulk/carc-regress/v#-i/carcilator-interp/test_regres
+t_trace_hier_block_notop_cc_saif	semantic_sim	fail	-	%Error-CARC-INTERP: DPI import carc_cpp_# not found: /mnt/bulk/carc-regress/v#-i/carcilator-interp/test_regres
+t_trace_hier_block_notop_cc_vcd	semantic_sim	fail	-	%Error-CARC-INTERP: DPI import carc_cpp_# not found: /mnt/bulk/carc-regress/v#-i/carcilator-interp/test_regres
 t_trace_hier_block_statefulpkg_cc_vcd	semantic_sim	fail	-	%Warning-MULTIDRIVEN: variable ? driven by always_ff procedure cannot be written to by any other process
 t_trace_hier_fst	semantic_sim	fail	-	driver: VCD miscompares obj_vlt/t_trace_hier_fst/simx.fst t/t_trace_hier_fst.out
 t_trace_hier_fst_noinl	semantic_sim	fail	-	driver: VCD miscompares obj_vlt/t_trace_hier_fst_noinl/simx.fst t/t_trace_hier_fst.out
@@ -4011,12 +4011,12 @@ t_trace_lib_as_top_fst	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp c
 t_trace_lib_as_top_saif	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_trace_lib_as_top_vcd	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_trace_lib_as_top_vcd_l2name	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_trace_lib_default_fst	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v11-i/carcilator-int
-t_trace_lib_default_saif	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v11-i/carcilator-int
-t_trace_lib_default_vcd	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v11-i/carcilator-int
-t_trace_lib_notop_fst	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v11-i/carcilator-int
-t_trace_lib_notop_saif	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v11-i/carcilator-int
-t_trace_lib_notop_vcd	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v11-i/carcilator-int
+t_trace_lib_default_fst	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v12-i/carcilator-int
+t_trace_lib_default_saif	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v12-i/carcilator-int
+t_trace_lib_default_vcd	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v12-i/carcilator-int
+t_trace_lib_notop_fst	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v12-i/carcilator-int
+t_trace_lib_notop_saif	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v12-i/carcilator-int
+t_trace_lib_notop_vcd	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v12-i/carcilator-int
 t_trace_max	semantic_sim	fail	-	driver: VCD miscompares obj_vlt/t_trace_max/simx.vcd t/t_trace_max.out
 t_trace_max_default	semantic_sim	fail	-	driver: File_grep: obj_vlt/t_trace_max_default/simx.vcd: Regexp not found: wide1
 t_trace_multi_bad	diag_text	pass	E	
@@ -4035,7 +4035,7 @@ t_trace_packed_struct_cc_saif	semantic_sim	fail	-	driver: SAIF files miscompare
 t_trace_packed_struct_cc_vcd	semantic_sim	fail	-	driver: VCD miscompares obj_vlt/t_trace_packed_struct_cc_vcd/simx.vcd t/t_trace_packed_struct_cc_v
 t_trace_packed_struct_sc_fst	semantic_sim	skip	-	
 t_trace_param_fst	semantic_sim	fail	-	driver: VCD miscompares obj_vlt/t_trace_param_fst/simx.fst t/t_trace_param_fst.out
-t_trace_param_override	semantic_sim	fail	-	driver: Exec of make failed: /mnt/bulk/carc-regress/v11-i/carcilator-interp/test_regress/Makefile_
+t_trace_param_override	semantic_sim	fail	-	driver: Exec of make failed: /mnt/bulk/carc-regress/v12-i/carcilator-interp/test_regress/Makefile_
 t_trace_param_saif	semantic_sim	fail	-	driver: SAIF files miscompare
 t_trace_param_vcd	semantic_sim	fail	-	driver: VCD miscompares obj_vlt/t_trace_param_vcd/simx.vcd t/t_trace_param_vcd.out
 t_trace_primitive_cc_fst	semantic_sim	fail	-	%Error: the first port in a primitive must be an output port
@@ -4071,17 +4071,17 @@ t_trace_timing1	internal_inspect	fail	-	driver: VCD miscompares obj_vlt/t_trace_
 t_trace_timing_fst	semantic_sim	fail	-	driver: VCD miscompares obj_vlt/t_trace_timing_fst/simx.fst t/t_trace_timing_fst.out
 t_trace_timing_saif	semantic_sim	fail	-	driver: SAIF files miscompare
 t_trace_timing_vcd	semantic_sim	fail	-	driver: VCD miscompares obj_vlt/t_trace_timing_vcd/simx.vcd t/t_trace_timing_vcd.out
-t_trace_two_dump_cc_fst	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v11-i/carcilator-int
-t_trace_two_dump_cc_saif	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v11-i/carcilator-int
-t_trace_two_dump_cc_vcd	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v11-i/carcilator-int
+t_trace_two_dump_cc_fst	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v12-i/carcilator-int
+t_trace_two_dump_cc_saif	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v12-i/carcilator-int
+t_trace_two_dump_cc_vcd	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v12-i/carcilator-int
 t_trace_two_dump_sc_vcd	semantic_sim	skip	-	
-t_trace_two_hdr_cc_fst	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v11-i/carcilator-int
-t_trace_two_hdr_cc_saif	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v11-i/carcilator-int
-t_trace_two_hdr_cc_vcd	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v11-i/carcilator-int
+t_trace_two_hdr_cc_fst	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v12-i/carcilator-int
+t_trace_two_hdr_cc_saif	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v12-i/carcilator-int
+t_trace_two_hdr_cc_vcd	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v12-i/carcilator-int
 t_trace_two_hdr_sc_vcd	semantic_sim	skip	-	
-t_trace_two_port_cc_fst	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v11-i/carcilator-int
-t_trace_two_port_cc_saif	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v11-i/carcilator-int
-t_trace_two_port_cc_vcd	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v11-i/carcilator-int
+t_trace_two_port_cc_fst	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v12-i/carcilator-int
+t_trace_two_port_cc_saif	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v12-i/carcilator-int
+t_trace_two_port_cc_vcd	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v12-i/carcilator-int
 t_trace_two_port_sc_vcd	semantic_sim	skip	-	
 t_trace_type_alias	semantic_sim	pass	E	
 t_trace_type_dupes_default_fst	semantic_sim	fail	-	driver: VCD miscompares obj_vlt/t_trace_type_dupes_default_fst/simx.fst t/t_trace_type_dupes_defau
@@ -4102,9 +4102,9 @@ t_trace_wide_initial_wait	semantic_sim	fail	-	driver: VCD miscompares obj_vlt/t_
 t_trace_wide_struct	semantic_sim	pass	E	
 t_tri_and_eqcase	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
 t_tri_array	diag_text	fail	S	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_tri_array_bufif	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inout, ref or interface port connection
-t_tri_array_pull	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inout, ref or interface port connection
-t_tri_assigndly_nba	semantic_sim	fail	-	%Error:  got=# exp=Z (tribus !== #
+t_tri_array_bufif	semantic_sim	pass	E	
+t_tri_array_pull	semantic_sim	pass	E	
+t_tri_assigndly_nba	semantic_sim	pass	E	
 t_tri_clocking	semantic_sim	pass	E	
 t_tri_compass_bad	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
 t_tri_cond_eqcase_with_1	semantic_sim	pass	E	
@@ -4131,7 +4131,7 @@ t_tri_graph	semantic_sim	pass	E
 t_tri_hier_ref_unsup	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
 t_tri_iface_eqcase_modport_bad	diag_text	pass	T	
 t_tri_iface_port	semantic_sim	pass	E	
-t_tri_iface_semantics	semantic_sim	fail	-	%Error:  got=?h#
+t_tri_iface_semantics	semantic_sim	pass	E	
 t_tri_ifbegin	semantic_sim	pass	E	
 t_tri_inout	semantic_sim	pass	E	
 t_tri_inout2	semantic_sim	pass	E	
@@ -4139,8 +4139,8 @@ t_tri_inout_hier	semantic_sim	pass	E
 t_tri_inout_pins_inout	semantic_sim	pass	E	
 t_tri_inz	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_tri_no_top	semantic_sim	pass	E	
-t_tri_proc_reassign	semantic_sim	fail	-	%Error:  got=# exp=Z (concat_result !== #
-t_tri_proc_reassign_timing	semantic_sim	fail	-	%Error:  got=# exp=Z (blocking_result !== #
+t_tri_proc_reassign	semantic_sim	pass	E	
+t_tri_proc_reassign_timing	semantic_sim	pass	E	
 t_tri_public	semantic_sim	pass	E	
 t_tri_pull01	semantic_sim	pass	E	
 t_tri_pull2_bad	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
@@ -4285,14 +4285,14 @@ t_unroll_genf	semantic_sim	pass	E
 t_unroll_nested	semantic_sim	pass	E	
 t_unroll_nested_param	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: reference to parameter ?
 t_unroll_nested_unroll	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_unroll_nested_unroll/Vt_unroll_nested_unroll__stat
-t_unroll_pragma_disable	internal_inspect	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
-t_unroll_pragma_full	internal_inspect	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
-t_unroll_pragma_none	internal_inspect	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_unroll_pragma_disable	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_unroll_pragma_disable/Vt_unroll_pragma_disable__st
+t_unroll_pragma_full	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_unroll_pragma_full/Vt_unroll_pragma_full__stats.tx
+t_unroll_pragma_none	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_unroll_pragma_none/Vt_unroll_pragma_none__stats.tx
 t_unroll_signed	semantic_sim	pass	E	
 t_unroll_stmt	internal_inspect	fail	-	driver: File_contents file not found: obj_vlt/t_unroll_stmt/Vt_unroll_stmt__stats.txt
 t_unroll_unopt_io	semantic_sim	pass	E	
 t_user_type_xassign	semantic_sim	pass	E	
-t_uvm_dpi_v2017_1_0	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_uvm_dpi_v2017_1_0	semantic_sim	fail	-	%Error: compiling t/uvm/v#_#_#/dpi/uvm_dpi.cc failed:
 t_uvm_dpi_v2020_3_1	semantic_sim	fail	-	%Error: forward typedef ? does not resolve to a data type
 t_uvm_dpi_v2020_3_2	semantic_sim	fail	-	%Error: forward typedef ? does not resolve to a data type
 t_uvm_hello_all_v2017_1_0_dpi	semantic_sim	fail	-	%Warning-MISINDENT: this statement is misleadingly indented as if it is part of the preceding else clause
@@ -4409,10 +4409,10 @@ t_virtual_interface_param_bind	semantic_sim	pass	E
 t_virtual_interface_pkg	semantic_sim	pass	E	
 t_virtual_interface_trigger_unsup	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
 t_virtual_interface_unused_task_trigger	semantic_sim	pass	E	
-t_vlcov_covergroup	semantic_sim	fail	-	driver: Line 193 miscompares; obj_vlt/t_vlcov_covergroup/annotated/t_covergroup_cross.v != t/t_vlc
+t_vlcov_covergroup	semantic_sim	fail	-	driver: Line 210 miscompares; obj_vlt/t_vlcov_covergroup/annotated/t_covergroup_cross.v != t/t_vlc
 t_vlcov_covergroup_report	semantic_sim	fail	-	driver: Line 8 miscompares; obj_vlt/t_vlcov_covergroup_report/vlcov.log != t/t_vlcov_covergroup_re
 t_vlcov_flag_invalid_bad	other	pass	E	
-t_vlcov_fsm_report	internal_inspect	fail	-	driver: Line 45 miscompares; obj_vlt/t_vlcov_fsm_report/annotated/t_vlcov_fsm_report.v != t/t_vlco
+t_vlcov_fsm_report	internal_inspect	pass	E	
 t_vlcov_hier_report_runtime	semantic_sim	fail	-	driver: Line 2 miscompares; obj_vlt/t_vlcov_hier_report_runtime/vlcov.log != t/t_vlcov_hier_report
 t_vlprocess_missing	semantic_sim	pass	E	
 t_vlt_legacy	lint_accept	pass	E	
@@ -4420,7 +4420,7 @@ t_vlt_match_contents	diag_text	fail	S	%Warning-DECLFILENAME: Filename ? does not
 t_vlt_match_error_1	diag_text	pass	T	
 t_vlt_match_error_2	diag_text	pass	T	
 t_vlt_match_error_3	diag_text	fail	S	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_vlt_public_spec	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_vlt_public_spec	semantic_sim	fail	-	%Error-CARC-INTERP: unsupported: DPI import call (no DPI host installed or re-entrant call) (at t/t_vlt_public
 t_vlt_syntax_bad	diag_text	fail	-	driver: Exec of verilator ok, but expected to fail
 t_vlt_timing	semantic_sim	fail	-	%Error: Verilog $stop
 t_vlt_var_sc_biguint_bad	diag_text	fail	S	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
@@ -4456,13 +4456,13 @@ t_vpi_get_value_array	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp ca
 t_vpi_hierarchy_clear	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_vpi_interface_ref	semantic_sim	fail	-	%Error-PROCASSWIRE: cannot assign to a net within a procedural context
 t_vpi_interface_ref_array	internal_inspect	pass	E	
-t_vpi_interface_ref_hier	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_vpi_interface_ref_hier	semantic_sim	fail	-	%Error-CARC-INTERP: unsupported: DPI import call (no DPI host installed or re-entrant call) (at t/t_vpi_interf
 t_vpi_interface_ref_lifecycle	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_vpi_interface_ref_name	semantic_sim	fail	-	%Error-PROCASSWIRE: cannot assign to a net within a procedural context
-t_vpi_interface_ref_nopublic	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
-t_vpi_interface_ref_scopes	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_vpi_interface_ref_nopublic	semantic_sim	fail	-	%Error-CARC-INTERP: unsupported: DPI import call (no DPI host installed or re-entrant call) (at t/t_vpi_interf
+t_vpi_interface_ref_scopes	semantic_sim	fail	-	%Error-CARC-INTERP: unsupported: DPI import call (no DPI host installed or re-entrant call) (at t/t_vpi_interf
 t_vpi_interface_ref_trace	semantic_sim	fail	-	%Error-PROCASSWIRE: cannot assign to a net within a procedural context
-t_vpi_lib_name	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v11-i/carcilator-int
+t_vpi_lib_name	semantic_sim	fail	-	driver: Exec of make failed: make: Entering directory '/mnt/bulk/carc-regress/v12-i/carcilator-int
 t_vpi_memory	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_vpi_module	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_vpi_module_dpi	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
@@ -4475,9 +4475,9 @@ t_vpi_packed_struct	semantic_sim	fail	-	%Error-ENUMVALUE: Implicit conversion to
 t_vpi_param	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_vpi_public_depth	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_vpi_public_depth_off	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
-t_vpi_public_depthn_1	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
-t_vpi_public_depthn_2	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
-t_vpi_public_depthn_3	semantic_sim	unsupported	-	%Error-UNSUPPORTED: Unsupported in carcilator: inline C code ($c)
+t_vpi_public_depthn_1	semantic_sim	fail	-	%Error-CARC-INTERP: unsupported: DPI import call (no DPI host installed or re-entrant call) (at t/t_vpi_public
+t_vpi_public_depthn_2	semantic_sim	fail	-	%Error-CARC-INTERP: unsupported: DPI import call (no DPI host installed or re-entrant call) (at t/t_vpi_public
+t_vpi_public_depthn_3	semantic_sim	fail	-	%Error-CARC-INTERP: unsupported: DPI import call (no DPI host installed or re-entrant call) (at t/t_vpi_public
 t_vpi_public_off	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_vpi_public_params	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)
 t_vpi_put_order	semantic_sim	unsupported	-	%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)

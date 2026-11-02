@@ -7,6 +7,7 @@ extern "C" {
 int carc_shim_trace_new(int kind);
 void carc_shim_trace_attach(int id, int levels);
 void carc_shim_trace_time_str(int id, int which, const char* s);
+void carc_shim_trace_rollover(int id, unsigned long long size);
 int carc_shim_trace_open(int id, const char* path);
 void carc_shim_trace_dump(int id, uint64_t time);
 void carc_shim_trace_flush(int id);
@@ -26,7 +27,7 @@ public:
     void set_time_unit(const std::string& unit) { set_time_unit(unit.c_str()); }
     void set_time_resolution(const char* unit) { carc_shim_trace_time_str(m_id, 1, unit); }
     void set_time_resolution(const std::string& unit) { set_time_resolution(unit.c_str()); }
-    void rolloverSize(size_t) {}
+    void rolloverSize(size_t size) { carc_shim_trace_rollover(m_id, size); }
     void spTrace(void*) {}
     void carcAttach(int levels) { carc_shim_trace_attach(m_id, levels); }
 private:

@@ -366,3 +366,38 @@ fn assert_on_is_per_context_and_lockable() {
     b.set_assert_on(false);
     assert!(b.assert_on(), "locked: assertOn(false) is ignored");
 }
+
+/// `set_time_unit` / `set_time_resolution` / `rolloverSize` made before `open` reach the file
+/// (`TraceOptions`): the `$timescale` is the requested resolution, and a rollover keeps the
+/// header alone in `_cat0000`.
+#[test]
+fn trace_options_apply_before_open() {
+    use carcilator_rt::model::{TraceFile, TraceOptions};
+    let ctx = ContextRef::for_test();
+    let mut top = Vcounter::new(&ctx);
+    let dir = std::env::temp_dir().join(format!("carc_trace_opts_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("w.vcd");
+    let opts = TraceOptions {
+        time_resolution: Some("1ns".into()),
+        ..TraceOptions::default()
+    };
+    TraceFile::vcd_with(&mut top, &path, &opts)
+        .unwrap()
+        .close()
+        .unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("$timescale 1ns $end"), "{text}");
+    let opts = TraceOptions {
+        rollover_size: 1000,
+        ..TraceOptions::default()
+    };
+    // A generated model's `trace` ends its declarations; this one declares nothing.
+    let mut tfp = TraceFile::vcd_with(&mut top, &path, &opts).unwrap();
+    tfp.tracer().end_decls();
+    tfp.close().unwrap();
+    let head = std::fs::read_to_string(dir.join("w_cat0000.vcd")).unwrap();
+    assert!(head.contains("$enddefinitions $end"), "{head}");
+    assert!(dir.join("w_cat0001.vcd").exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

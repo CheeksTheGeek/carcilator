@@ -678,15 +678,9 @@ impl<'a> Vpi<'a> {
         core::with_ctx(|c| c.finish(carcilator_rt::FileLine::new(file, line)));
     }
 
-    /// `contextp->scopesDump()` as text: one line per scope.
+    /// `contextp->scopesDump()` as text, in Verilator's format
+    /// ([`carcilator_rt::native::vpi::scopes_dump_text`]).
     pub fn scopes_dump(&self) -> String {
-        let Some(t) = rtvpi::table() else {
-            return String::new();
-        };
-        let mut s = String::from("  scopesDump:\n");
-        for sc in &t.scopes {
-            s.push_str(&format!("    scope {}\n", sc.name));
-        }
-        s
+        rtvpi::scopes_dump_text()
     }
 }

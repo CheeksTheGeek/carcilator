@@ -74,6 +74,10 @@ void carc_shim_set_rand_seed(int n);
 int carc_shim_rand_seed(void);
 void carc_shim_trace_ever_on(int f);
 void carc_shim_cov_write(const char* path);
+void carc_shim_scopes_dump(void);
+void carc_shim_set_quiet(int flag);
+int carc_shim_quiet(void);
+void carc_shim_internals_dump(void);
 int carc_shim_ctx_new(void);
 void carc_shim_ctx_bind(int id);
 void carc_shim_ctx_delete(int id);
@@ -189,7 +193,8 @@ struct Verilated {
     static void errorLimit(int val) { carc_shim_set_error_limit(val); }
     static int errorCount() { return carc_shim_error_count(); }
     static void errorCountInc() { carc_shim_set_error_count(carc_shim_error_count() + 1); }
-    static void quiet(bool) {}
+    static void quiet(bool flag) { carc_shim_set_quiet(flag); }
+    static bool quiet() { return carc_shim_quiet() != 0; }
     static void flushCall() { fflush(stdout); }
     static void runFlushCallbacks() { fflush(stdout); }
     static void runExitCallbacks() {}
@@ -250,7 +255,8 @@ public:
     unsigned threads() const { return carc_shim_threads(); }
     void useNumaAssign(bool) {}
     bool useNumaAssign() const { return false; }
-    void quiet(bool) {}
+    void quiet(bool flag) { carc_shim_set_quiet(flag); }
+    bool quiet() const { return carc_shim_quiet() != 0; }
     void calcUnusedSigs(bool) {}
     void assertOn(bool flag) { carc_shim_ctx_set_assert_on(m_id, flag); }
     bool assertOn() const { return carc_shim_ctx_assert_on(m_id) != 0; }
@@ -278,6 +284,8 @@ private:
     VerilatedCov m_cov;
 };
 
+inline void Verilated::scopesDump() { carc_shim_scopes_dump(); }
+inline void Verilated::internalsDump() { carc_shim_internals_dump(); }
 inline void Verilated::mkdir(const char* dirname) { ::mkdir(dirname, 0777); }
 inline VerilatedContext* Verilated::defaultContextp() {
     static VerilatedContext s_default;

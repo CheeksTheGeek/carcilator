@@ -6,7 +6,8 @@ layer (`crates/carcilator-vpi/include/verilated*.h`, the generated `V<top>.h`, `
 only through it. This page lists every capability the shim exposes, the Rust call that gives it,
 and the test that exercises the Rust call.
 
-"Before" is the state at integ/v12 800fcb1. "After" is this lane (v7-rustapi).
+"Before" is the state at integ/v12 800fcb1. "After" is lane v7-rustapi; rows 35-37 and the
+changes to rows 10, 15, 16 and 33 are lane v8-rustapi2.
 
 Legend: **yes** = a public, safe Rust call; **raw** = reachable only through
 `ContextRef::with`, public fields of `Context`, or `unsafe`/C-ABI calls; **missing** = no Rust
@@ -27,13 +28,13 @@ equivalent; **n/a** = the shim's own version is a stub that does nothing.
 | 7 | `randReset(n)` / `randReset()` | `ContextRef::{set_rand_reset,rand_reset}` | setter only | yes | `context_controls_round_trip` |
 | 8 | `randSeed(n)` / `randSeed()` | `ContextRef::{rand_seed,set_rand_seed}` | yes | yes | `model_api::context_accessors` |
 | 9 | `threads(n)` / `threads()` | `ContextRef::{threads,set_threads}` | yes | yes | `model_api::context_accessors` |
-| 10 | `assertOn(flag)` / `assertOn()`, `assertCtl*` | `ContextRef::{assert_on,set_assert_on,assert_ctl,assert_ctl_get}` | raw | yes | `context_controls_round_trip` |
+| 10 | `assertOn(flag)` / `assertOn()`, `assertCtl*` | `ContextRef::{assert_on,set_assert_on,assert_ctl,assert_ctl_get}`; `+verilator+assert+lock` through `command_args`. `set_assert_on(false)` clears the `AssertState` the generated assertions query (`AssertQuery::On/AnyOn`), and only on that context. The shim gives a C++ `VerilatedContext` that no model was built on its own Rust context for `assertOn` / `commandArgsAdd` (v8-rustapi2) | raw | yes | `context_controls_round_trip`, `assert_on_is_per_context_and_lockable`; t_assert_ctl_arg(_noinl) now run (see the status line below the table) |
 | 11 | `fatalOnError(flag)` / `fatalOnError()` | `ContextRef::{set_fatal_on_error,fatal_on_error}` | setter only | yes | `context_controls_round_trip` |
 | 12 | `errorCount()`, `errorLimit(n)` / `errorLimit()` | `ContextRef::{error_count,set_error_count,error_limit,set_error_limit}` | raw | yes | `context_controls_round_trip` |
 | 13 | `fatalOnVpiError(flag)` | `Vpi::set_fatal_on_error` (process global, as in Verilator) | yes | yes | none (a process-global flag; the shim and `Vpi` call the same function) |
 | 14 | `traceEverOn(flag)` | `ContextRef::trace_ever_on` | yes | yes | `trace_main` |
-| 15 | `statsPrintSummary()`, `quiet(flag)` | `ContextRef::{stats_print_summary,quiet,set_quiet}` | raw (quiet) | yes | `context_controls_round_trip`, `onetime_cbs` |
-| 16 | `debug(n)`, `internalsDump()`, `scopesDump()` | `Vpi::scopes_dump` (scope names, not Verilator's format); `debug`/`internalsDump`: none | missing | partial | n/a: the shim's `debug`/`internalsDump` are no-op stubs |
+| 15 | `statsPrintSummary()`, `quiet(flag)`, `coveragep()->write(path)` | `ContextRef::{stats_print_summary,quiet,set_quiet,write_coverage,write_coverage_to}` | raw (quiet) | yes | `context_controls_round_trip`, `onetime_cbs` |
+| 16 | `debug(n)`, `internalsDump()`, `scopesDump()` | `ContextRef::{scopes_dump,internals_dump}` print Verilator's text (`SCOPE`/`VAR` lines in C-string order) through the context; `Vpi::scopes_dump` returns it as a `String`. `debug(n)` has no Rust form: Verilator's debug output is a build-time (`VL_DEBUG`) feature that no generated model has, so the shim's `debug` is a deliberate no-op | missing | yes | `native::vpi::tests::scopes_dump_is_sorted_like_the_name_maps`; t_vpi_interface_ref_hier (scopes dump compared) |
 | 17 | `vl_fatal`, `vl_stop`, `vl_finish`, `VL_PRINTF` | `ContextRef::{fatal,stop,finish,print}`, `Vpi::{stop,finish}` | raw | yes | `context_controls_round_trip`, `forceable_unpacked_struct` |
 
 ### Model (`V<top>`, `VerilatedModel`)
@@ -70,11 +71,21 @@ the Rust API are thin layers over the same functions (`value.rs`: formats, puts,
 | # | C++ shim | Rust equivalent | Before | After | Test |
 |---|---|---|---|---|---|
 | 33 | `VerilatedVcdC/FstC tfp; topp->trace(tfp, 99); tfp->open(f); tfp->dump(t); tfp->close()` | `TraceFile::{vcd,fst,saif,attach}`, `dump(&mut top, t)`, `close()` | raw | yes | `trace_main` (waveform compared with the reference's) |
+| 36 | `tfp->set_time_unit(s)`, `set_time_resolution(s)`, `rolloverSize(n)` before `open` | `TraceOptions{levels,time_unit,time_resolution,rollover_size}` with `TraceFile::{vcd,fst,saif}_with` / `attach_with`; a VCD rolls over into `<stem>_cat0000.vcd` (header only), `_cat0001`, ... as `VerilatedVcd::openNextImp` does | recorded, not applied | yes | `trace_options_apply_before_open`, `carcilator-trace` `rollover_splits_header_and_data`, `rollover_file_names`; t_trace_rollover, t_no_trace_top native |
+| 35 | `vpi_get_value_array`, `vpi_put_value_array` (IEEE 1800-2023 38.15), all six formats | `Vpi::{get_array,put_array}`, `ArrayFormat`, `ArrayValue`; the C ABI and the Rust API share `array::prepare` (checks and Verilator's messages) | missing | yes | `array::tests` (wrap-around, descending ranges, vector and raw layouts, 69-bit elements, every error text); t_vpi_get_value_array, t_vpi_put_value_array native |
 | 34 | `$c("...")` as host C++ (`carc_cpp_<n>`) | design note below | missing | missing | none |
 
 **Counts.** Before: 13 of 34 capabilities had a safe Rust equivalent (6 raw, 2 setter-only,
-13 missing). After: 32 of 34 (rows 1-15, 17-33; row 16 is partial: `scopes_dump` exists,
-`debug`/`internalsDump` are no-op stubs in the shim too; row 34 is the `$c` design note).
+13 missing). After v7-rustapi: 32 of 34 (rows 1-15, 17-33; row 16 partial; row 34 is the `$c`
+design note). After v8-rustapi2: 35 of 36 (rows 1-33, 35, 36); row 34 stays the `$c` design note,
+and row 16's `debug(n)` is a deliberate no-op (there is nothing to print).
+
+Not done in v8-rustapi2 (and why): `forceable` (row 6 of the brief; see docs/cxx-shim.md),
+`$dumpfile`/`$dumpvars` driving a tracer inside a `--binary` model (t_trace_timing1,
+t_timing_osc: the kernel ignores `$dumpvars`, so no file is written; a separate feature from the
+trace API), t_assert_ctl_arg's last six lines (concurrent assertions that fire in the time step
+that runs `$finish`: the native kernel stops the step at `$finish`) and its `coverage.dat`
+(`--coverage-user` `cover` points are not in the Rust coverage database).
 
 ## Tests
 

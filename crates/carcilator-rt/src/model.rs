@@ -244,6 +244,30 @@ impl ContextRef {
     pub fn command_args<S: AsRef<str>>(&self, args: &[S]) {
         self.0.borrow_mut().command_args(args);
     }
+    /// `coveragep()->write()`: write the coverage database to `+verilator+coverage+file+<name>`
+    /// or `coverage.dat` (nothing is written when no coverage was collected).
+    pub fn write_coverage(&self) {
+        self.0.borrow_mut().write_coverage();
+    }
+    /// `coveragep()->write(path)`; `None` is the default file name.
+    pub fn write_coverage_to(&self, path: Option<&str>) {
+        self.0.borrow_mut().write_coverage_to(path);
+    }
+    /// `scopesDump()`: Verilator's text for the model's scopes and variables, through the
+    /// context's output (the list is empty before a model registered its table).
+    pub fn scopes_dump(&self) {
+        self.print(&crate::native::vpi::scopes_dump_text());
+    }
+    /// `internalsDump()`: the version, the command-line arguments and [`Self::scopes_dump`].
+    pub fn internals_dump(&self) {
+        let args = self.with(|c| c.command_args.clone());
+        let argv0 = std::env::args().next().unwrap_or_default();
+        self.print(&format!(
+            "internalsDump:\n  Version: Verilator 5.053 devel\n  Argv: {argv0}{}\n",
+            args.iter().fold(String::new(), |a, x| a + " " + x)
+        ));
+        self.scopes_dump();
+    }
     /// `statsPrintSummary()`.
     pub fn stats_print_summary(&self) {
         self.0.borrow_mut().stats_print_summary();

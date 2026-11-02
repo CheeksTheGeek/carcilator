@@ -332,6 +332,11 @@ fn context_controls_round_trip() {
     assert_eq!(ctx.assert_ctl_get(AssertQuery::On, 1, 1), 1);
     ctx.assert_ctl(4, 15, 7); // $assertoff
     assert!(ctx.assert_ctl_get(AssertQuery::On, 2, 1) == 0);
+    // coveragep()->write(): nothing collected, nothing written
+    let cov = std::env::temp_dir().join(format!("carc_cov_none_{}.dat", std::process::id()));
+    ctx.write_coverage_to(Some(cov.to_str().unwrap()));
+    ctx.write_coverage();
+    assert!(!cov.exists());
     // commandArgsPlusMatch / $test$plusargs / $value$plusargs
     ctx.command_args(&["+foo=12", "+bar"]);
     assert_eq!(ctx.plus_match("fo"), "+foo=12");

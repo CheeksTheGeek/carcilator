@@ -32,12 +32,16 @@ Ports are plain members (`CData`/`SData`/`IData`/`QData`/`VlWide<N>`). `CarcPort
 | C++ | forwards to |
 |---|---|
 | `time()`, `time(t)`, `timeInc`, `timeunit[String]`, `timeprecision[String]` | `ContextRef::time`, `set_time`, `time_inc`, `timeunit`, `timeunit_string`, ... |
+| `assertOn[(f)]`, `commandArgsAdd` (a context no model was built on keeps its own `Context`; the model's once a `V<top>` is built on it) | `ContextRef::{assert_on,set_assert_on,command_args}` on that context |
 | `gotFinish`, `gotError`, `errorCount[(n)]`, `errorLimit`, `fatalOnError` | `ContextRef::got_finish`, `got_error`, `Context::error_count`, `set_error_limit`, `set_fatal_on_error` |
 | `commandArgs`, `commandArgsAdd`, `commandArgsPlusMatch` | `ContextRef::command_args` (once), `Context::arg_plus_match` |
 | `threads`, `randReset`, `randSeed`, `traceEverOn` | `ContextRef::threads`, `set_threads`, `set_rand_reset`, `set_rand_seed`, `trace_ever_on` |
-| `coveragep()->write(path)` | `Context::write_coverage_to` |
+| `coveragep()->write(path)` | `ContextRef::write_coverage_to` |
 | `Verilated::fatalOnVpiError` | `core::set_fatal_on_error` |
-| `debug`, `quiet`, `calcUnusedSigs`, `useNumaAssign`, `mkdir`, `rolloverSize` | no-ops / libc |
+| `scopesDump`, `internalsDump` | `ContextRef::scopes_dump`, `internals_dump` (Verilator's text) |
+| `tfp->set_time_unit/set_time_resolution/rolloverSize` | `TraceOptions` fields, applied at `open` (`TraceFile::*_with`) |
+| `debug`, `quiet`, `calcUnusedSigs`, `useNumaAssign`, `mkdir` | no-ops / libc |
+| `vpi_get_value_array`, `vpi_put_value_array` | `array::{prepare,get,put}` (the same functions `Vpi::get_array`/`put_array` call) |
 | `VerilatedVpi::callCbs`, `callValueCbs`, `callTimedCbs`, `cbNextDeadline`, `hasCbs`, `doInertialPuts`, `evalNeeded` | the `core` / `value` functions of `carcilator-vpi` |
 | `VL_PRINTF` | `carc_vpi_print` (prints through the context) |
 

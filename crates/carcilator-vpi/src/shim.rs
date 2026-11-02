@@ -518,12 +518,41 @@ pub extern "C" fn carc_shim_trace_ever_on(f: i32) {
     }
 }
 
+/// `VerilatedContext::quiet(flag)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_set_quiet(f: i32) {
+    if let Some(c) = ctx_ref() {
+        c.set_quiet(f != 0);
+    }
+}
+
+/// `VerilatedContext::quiet()`.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_quiet() -> i32 {
+    ctx_ref().map_or(0, |c| i32::from(c.quiet()))
+}
+
+/// `Verilated::scopesDump()`.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_scopes_dump() {
+    core::print(&carcilator_rt::native::vpi::scopes_dump_text());
+}
+
+/// `Verilated::internalsDump()`.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_internals_dump() {
+    match ctx_ref() {
+        Some(c) => c.internals_dump(),
+        None => carc_shim_scopes_dump(),
+    }
+}
+
 /// `VerilatedCov::write(path)`.
 #[unsafe(no_mangle)]
 pub extern "C" fn carc_shim_cov_write(path: *const c_char) {
     let p = (!path.is_null()).then(|| name_of(path));
     if let Some(c) = ctx_ref() {
-        c.with(|c| c.write_coverage_to(p.as_deref()));
+        c.write_coverage_to(p.as_deref());
     }
 }
 
@@ -832,6 +861,10 @@ pub fn anchors() -> Vec<usize> {
         carc_shim_rand_seed as *const () as usize,
         carc_shim_trace_ever_on as *const () as usize,
         carc_shim_cov_write as *const () as usize,
+        carc_shim_scopes_dump as *const () as usize,
+        carc_shim_set_quiet as *const () as usize,
+        carc_shim_quiet as *const () as usize,
+        carc_shim_internals_dump as *const () as usize,
         carc_shim_ctx_new as *const () as usize,
         carc_shim_ctx_bind as *const () as usize,
         carc_shim_ctx_delete as *const () as usize,

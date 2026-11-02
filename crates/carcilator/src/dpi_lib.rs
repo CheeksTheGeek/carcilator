@@ -429,6 +429,21 @@ fn compile_libs(
         let p = std::fs::canonicalize(&p).map_or(p, |a| a.display().to_string());
         defs.extend(["-include".to_owned(), p]);
     }
+    // `<prefix>.mk` `VM_TRACE*`: a test main guards its tracer with them.
+    let traced = opts.trace
+        || opts.trace_enabled_vcd
+        || opts.trace_enabled_fst
+        || opts.trace_enabled_saif;
+    if traced {
+        defs.push("-DVM_TRACE=1".to_owned());
+        if opts.trace_enabled_fst {
+            defs.push("-DVM_TRACE_FST=1".to_owned());
+        } else if opts.trace_enabled_saif {
+            defs.push("-DVM_TRACE_SAIF=1".to_owned());
+        } else {
+            defs.push("-DVM_TRACE_VCD=1".to_owned());
+        }
+    }
     let mut objs = Vec::new();
     for (i, src) in libs.iter().enumerate() {
         let c_lang = Path::new(src).extension().is_some_and(|e| e == "c");

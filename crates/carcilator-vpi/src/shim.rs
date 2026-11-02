@@ -320,10 +320,11 @@ pub extern "C" fn carc_shim_ctx_bind(id: i32) {
     });
 }
 
-/// `delete contextp`.
+/// `delete contextp`. A static `VerilatedContext` is destroyed by `exit` after this thread's
+/// locals are gone (t_dpi_export_context_bad exits from a DPI export); nothing is left to clear.
 #[unsafe(no_mangle)]
 pub extern "C" fn carc_shim_ctx_delete(id: i32) {
-    LOCAL.with(|l| {
+    let _ = LOCAL.try_with(|l| {
         if let Some(e) = l.borrow_mut().get_mut(id as usize) {
             *e = None;
         }

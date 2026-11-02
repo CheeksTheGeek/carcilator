@@ -554,10 +554,31 @@ simulations ran beside them; treat them as +-15%). Stdout compared with Verilato
 
 | change | where | effect |
 |---|---|---|
-| A structurally cyclic comb loop that is fed by glitching logic stays static in Exact mode when three-valued simulation proves it has one fixed point for every input (`build/proof.rs`; module docs have the argument) | `carc-schedule build/proof.rs`, `carc-analyze footprint/sym.rs` | E203: 273 -> 27 dynamic units; cmark `+iterations=1` 76.7 s -> 13.2 s; full cmark ~3500 s -> 594 s |
+| A structurally cyclic comb loop that is fed by glitching logic stays static in Exact mode when three-valued simulation proves it has one fixed point for every input (`build/proof.rs`; module docs have the argument) | `carc-schedule build/proof.rs`, `carc-analyze footprint/sym.rs` | E203: 273 -> 27 dynamic units; cmark `+iterations=1` 77.8 s -> 13.2 s; full cmark ~3500 s -> 594 s |
 | Loop bits are functions of outside bits that other combinational units compute: the units driving them join the proof as feeders (`o_vld = vld` stays correlated), and the case-split choice follows the unknown cone through loop bits | `proof.rs` | needed for the cross-module FIFO loops |
 | A comb thread keeps one persistent waiter instead of re-subscribing each run (`subscribe_persistent`; the thread's own stores do not wake it, as the subscription made at the end of a run did not) | `carcilator-rt native/kernel.rs`, `design.rs`/`hier.rs` completion text | E203 cmark `+iterations=1` 13.2 -> 8.8 s; thread-body samples 5124 -> 1204; full cmark 594 -> 402 s; E902 -9% |
-| A `case` whose labels name every value of a two-state selector (<= 16 bits) has no `default` path: a level-sensitive FSM block (`always @(cur_state or ..) case (cur_state) 1'b0: ..; 1'b1: ..; endcase`) is not a latch | `carc-analyze footprint.rs live_successors` | E902: `ahb_fifo` FSM and its `ReadsDynamic` consumers static; cmark `+iterations=2` 24.7 -> 19.8 s; E203 -6 threads |
+| A `case` whose labels name every value of a two-state selector (<= 16 bits) has no `default` path: a level-sensitive FSM block (`always @(cur_state or ..) case (cur_state) 1'b0: ..; 1'b1: ..; endcase`) is not a latch | `carc-analyze footprint.rs live_successors` | E902: `ahb_fifo` FSM and its `ReadsDynamic` consumers static; cmark `+iterations=2` 24.7 -> 19.8 s; E203 27 -> 21 dynamic units |
+
+## 28b. Numbers (stdout identical to Verilator's, CPUs 16-31, other lanes running beside; +-15%)
+
+| design / test | before (v8-speed2 1a37258) | after |
+|---|---|---|
+| E203:nodelay hello | 0.42 s | 0.29 s |
+| E203:nodelay cmark `+iterations=1` (541305 cycles) | 77.8 s (7.0 kcycles/s) | 8.5 s (63 kcycles/s) |
+| E203:nodelay cmark, 45 iterations (23.0 M cycles; Verilator 47 s) | ~3500 s (extrapolated) | 402 s (loop proof alone: 594 s) |
+| E203 dynamic units | 273 of 25099 | 21 of 25099 |
+| E902 cmark, 120 iterations (55.5 M cycles; Verilator 167 s) | 1547 s | 1288 s |
+| E906 cmark (14.8 M cycles; Verilator 105 s) | 1262 s | 1071 s |
+| C906 memcpy (Verilator 34 s) | 614 s | 613 s |
+| EL2:default dhry (Verilator 50 s) | 860 s | 754 s |
+| EH1:default dhry (Verilator 75 s) | 752 s | 737 s |
+| EH2:default cmark_iccm_mt (Verilator 35 s) | 303 s | 304 s |
+| EH1:hiperf cmark_iccm `+iterations=1` (229087 cycles) | not measured | 41.8 s with `CARC_RT_PROF` (5.5 kcycles/s; 24 iterations about 930 s) |
+
+The unchanged rows (C906, EH1, EH2) have no loop, no inferred latch and no comb-thread cost in their dynamic set, so none of
+the changes applies. Regress over the scheduling filter plus `t_(unopt|converge)` (414 tests) on the final binary: native
+268 pass (baseline `docs/regress-status-native.tsv` 260 on the same tests, 8 `t_order_*` tests gained from earlier v8 lanes,
+none lost), native-only identical, interpreter 258 pass = baseline 258, no pass -> fail in any of the three.
 
 ## 29. How the proof works, what it does not do
 
@@ -600,3 +621,10 @@ A static form would be exact only with a proof that `enb1` is constant 0 or that
   `jtg_tms` undriven and the pads are `inout`. A two-plane representation touches every typed op of `fast.rs`; not started.
 * **E906/C906 are static-eval bound** (E906 93% of samples: 1200 comb steps and 2.9 M evals-with-fire per 0.6 M cycles).
 * The clock-gate wake cost (15.2 M activations on E203) remains; each latch runs on every `hfclk` change.
+* **C906's 124 dynamic units** (of 47714; 20 forced) are the gpio pads (four-state) and a PLIC cascade: a clocked PLIC
+  flop array written non-blocking by a process the fast emitter cannot take (`store_arr`: "non-blocking or child-instance
+  write by a dynamic process") makes the arrays it touches leave the native fields, and the units reading them follow
+  (`FAST-ARRAY-PROC` in `CARC_FAST_LOG`). Thread bodies are 44% of its samples. Not changed.
+* Tried and dropped: a "changed?" guard around the notify/`dirty_in` of a dynamic store (E203 static evals stay at 2.23 M
+  because the evaluation is due to the clock edge, not the unchanged enable) and a persistent subscription for explicit
+  `always @(list)` threads (E902 thread bodies -2%: their cost is the four-state `BitVec` body, not the arming).

@@ -1686,8 +1686,8 @@ fn plan_with(
                     let _ = write!(a, "let o{j} = s.v{v}; ");
                 }
             }
-            for i in lo..hi {
-                let body = steps(&[both[i]], &format!("dc{i}_"), &mut code, &mut functions);
+            for (i, st) in both.iter().enumerate().take(hi).skip(lo) {
+                let body = steps(&[*st], &format!("dc{i}_"), &mut code, &mut functions);
                 a.push_str(&body.replace('\n', " "));
                 a.push(' ');
             }

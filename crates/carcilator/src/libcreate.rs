@@ -547,10 +547,7 @@ mod carc_lib {
     #[unsafe(no_mangle)]
     pub extern "C" fn "#,
     );
-    let _ = write!(
-        s,
-        "{lib}_protectlib_check_hash(protectlib_hash__V: i32) {{\n"
-    );
+    let _ = writeln!(s, "{lib}_protectlib_check_hash(protectlib_hash__V: i32) {{");
     let _ = write!(
         s,
         "        const EXPECTED: i32 = {hash}u32 as i32;\n        if protectlib_hash__V != EXPECTED {{\n            eprintln!(\"%Error: cannot use {lib} library, Verilog ({{}}) and library ({{}}) hash values do not agree\", protectlib_hash__V as u32, EXPECTED as u32);\n            std::process::exit(1);\n        }}\n    }}\n\n"

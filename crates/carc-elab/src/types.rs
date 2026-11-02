@@ -28,6 +28,8 @@ pub(crate) struct Mode {
     pub no_assert: bool,
     /// `--no-stop-fail`: assertion failures do not `$stop`.
     pub no_stop_fail: bool,
+    /// `--inline-rust`: `$c`/`$cpure` text is Rust (see `ElabOptions::inline_rust`).
+    pub inline_rust: bool,
     /// `%m` prefix of subroutines no instance names (see `ElabOptions::model_prefix`).
     pub model_prefix: &'static str,
     /// `--coverage`: covergroups write the coverage database at the end of the run.

@@ -98,6 +98,9 @@ pub struct ElabOptions {
     /// `--lint-only`: report only the located warnings of the elaboration (FSM coverage), not the
     /// constructs it cannot lower.
     pub lint_only: bool,
+    /// `--inline-rust`: the text of `$c`/`$cpure` is Rust, not C++. The calls become imports
+    /// flagged `inline_rust` whose operands keep their natural types (`docs/rust-api.md`).
+    pub inline_rust: bool,
 }
 
 impl Default for ElabOptions {
@@ -117,6 +120,7 @@ impl Default for ElabOptions {
             coverage_merge_instances: false,
             code_cov: CodeCov::default(),
             lint_only: false,
+            inline_rust: false,
         }
     }
 }
@@ -200,8 +204,9 @@ pub fn elaborate(design: &sv_lang::Design, diag: &mut Diag) -> Design {
 /// [`elaborate`] with explicit options.
 pub fn elaborate_with(design: &sv_lang::Design, diag: &mut Diag, opts: ElabOptions) -> Design {
     let lint_only = opts.lint_only;
+    let inline_rust = opts.inline_rust;
     let (mut d, msgs) = defs::elaborate(design, opts);
-    sys::resolve_inline_c(&mut d);
+    sys::resolve_inline_c(&mut d, inline_rust);
     let mut located = false;
     for m in msgs {
         if let Some(i) = &m.diag {

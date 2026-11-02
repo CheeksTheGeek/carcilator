@@ -32,6 +32,7 @@ pub fn elaborate(
         coverage: opts.flag("coverage") || opts.flag("coverage-user"),
         coverage_user: opts.flag("coverage-user"),
         lint_only: opts.lint_only,
+        inline_rust: opts.flag("inline-rust"),
         coverage_max_bins: u32::try_from(opts.int("coverage-max-bins")).unwrap_or(u32::MAX),
         coverage_merge_instances: opts.flag("coverage-merge-instances"),
         code_cov: carc_elab::CodeCov {

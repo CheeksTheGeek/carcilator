@@ -679,10 +679,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 None => self.poison(ty),
             },
             n if n == "$c"
+                || n == "$cpure"
                 || n.strip_prefix("$c")
                     .is_some_and(|r| r.bytes().all(|b| b.is_ascii_digit())) =>
             {
-                self.inline_c(sp, e, ty)
+                self.inline_c(sp, e, ty, n == "$cpure")
             }
             _ => {
                 if let Some(v) = self.array_query(&name, e, ty) {
@@ -710,7 +711,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     /// optimisation barrier is a bare integer literal (`$c32("1")`, `$c(1)`): that is the
     /// value, truncated or zero-extended to the call's width. An empty string is a no-op.
     /// Anything else is reported as unsupported.
-    fn inline_c(&mut self, _sp: SourceSpan, e: Expression<'d>, ty: TypeId) -> ValueId {
+    fn inline_c(&mut self, sp: SourceSpan, e: Expression<'d>, ty: TypeId, pure: bool) -> ValueId {
         let args = e.operands();
         let text = match args.as_slice() {
             [] => Some(String::new()),
@@ -732,14 +733,20 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let c = self.b.uint(64, v);
                 self.fit(c, ty)
             }
-            _ => self.inline_c_call(e, ty),
+            _ => self.inline_c_call(sp, e, ty, pure),
         }
     }
 
     /// The general `$c`: the C++ text is compiled by the host as a function `carc_cpp_<n>` of the
     /// operand values, and the call is a DPI call ([`resolve_inline_c`] turns this placeholder
     /// into the import). Only the host's C++ compile can reject the text.
-    fn inline_c_call(&mut self, e: Expression<'d>, ty: TypeId) -> ValueId {
+    fn inline_c_call(
+        &mut self,
+        sp: SourceSpan,
+        e: Expression<'d>,
+        ty: TypeId,
+        pure: bool,
+    ) -> ValueId {
         let mut enc = String::new();
         let mut args = Vec::new();
         for op in e.operands() {
@@ -760,9 +767,17 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             carc_ir::Type::Void => 0,
             _ => self.b.types().bits_info(ty).map_or(32, |i| i.width),
         };
+        // `V3Width.cpp:2186`: the result of `$c` is at most 64 bits wide.
+        if self.cx.mode.inline_rust && ret_bits > 64 {
+            self.unsup(sp, "$c can't generate wider than 64 bits");
+            return self.poison(ty);
+        }
         self.sys_emit(
             ty,
-            SysFn::Ignored(format!("{INLINE_C}\u{1}{ret_bits}\u{1}{enc}")),
+            SysFn::Ignored(format!(
+                "{INLINE_C}\u{1}{ret_bits}\u{1}{}\u{1}{enc}",
+                u8::from(pure)
+            )),
             args,
         )
     }
@@ -773,7 +788,7 @@ const INLINE_C: &str = "inline_c";
 
 /// Replace every general-`$c` placeholder in `d` by a call of a DPI import `carc_cpp_<n>` and
 /// record its text in `d.inline_c` (one function per distinct text and result width).
-pub(crate) fn resolve_inline_c(d: &mut carc_ir::Design) {
+pub(crate) fn resolve_inline_c(d: &mut carc_ir::Design, rust: bool) {
     use carc_ir::{ArgDir, DpiC, DpiImport, InlineC, InlinePart, Symbol, Type};
     let mut seen: HashMap<String, carc_ir::ImportId> = HashMap::new();
     let carc_ir::Design {
@@ -799,11 +814,14 @@ pub(crate) fn resolve_inline_c(d: &mut carc_ir::Design) {
                 else {
                     continue;
                 };
-                let Some((bits, enc)) = rest.split_once('\u{1}') else {
+                let mut it = rest.splitn(3, '\u{1}');
+                let (Some(bits), Some(pure), Some(enc)) = (it.next(), it.next(), it.next()) else {
                     continue;
                 };
                 let ret_bits: u32 = bits.parse().unwrap_or(0);
+                let pure = pure == "1";
                 let key = rest.to_string();
+                let prefix = if rust { "carc_inline_" } else { "carc_cpp_" };
                 let Op::SysCall(_, args) = b.values[vid].op.clone() else {
                     continue;
                 };
@@ -816,7 +834,7 @@ pub(crate) fn resolve_inline_c(d: &mut carc_ir::Design) {
                     .collect();
                 let import = *seen.entry(key).or_insert_with(|| {
                     let n = inline_c.len();
-                    let sym = Symbol::new(&format!("carc_cpp_{n}"));
+                    let sym = Symbol::new(&format!("{prefix}{n}"));
                     let parts: Vec<InlinePart> = enc
                         .split('\u{2}')
                         .filter_map(|p| match p.split_at_checked(1)? {
@@ -830,6 +848,8 @@ pub(crate) fn resolve_inline_c(d: &mut carc_ir::Design) {
                         parts,
                         nargs: args.len(),
                         ret_bits,
+                        rust,
+                        pure_fn: pure,
                     });
                     let cty = |t: TypeId| -> DpiC {
                         let w = types.bits_info(t).map_or(32, |i| i.width);
@@ -842,19 +862,53 @@ pub(crate) fn resolve_inline_c(d: &mut carc_ir::Design) {
                     let ret_ty = b.values[vid].ty;
                     let mut imp = DpiImport::new(sym, arg_tys.clone(), ret_ty);
                     imp.dirs = vec![ArgDir::Input; arg_tys.len()];
-                    // Operands are `long long` parameters of the host function (`inline_c_glue`).
-                    imp.arg_c = arg_tys
-                        .iter()
-                        .map(|t| match cty(*t) {
-                            DpiC::Int { unsigned, .. } => DpiC::Int { bits: 64, unsigned },
-                            c => c,
-                        })
-                        .collect();
-                    imp.ret_c = if matches!(types.get(ret_ty), Type::Void) {
-                        DpiC::Void
+                    if rust {
+                        // Typed operands (docs/rust-api.md): the DPI marshalling maps them to
+                        // `u8..u64`/`i8..i64`, `&BitVec`, `f64` or `&str`.
+                        imp.inline_rust = true;
+                        imp.pure_fn = pure;
+                        imp.arg_c = arg_tys
+                            .iter()
+                            .map(|t| match types.get(*t) {
+                                Type::Real(_) => DpiC::Real,
+                                Type::String => DpiC::Str,
+                                _ => match types.bits_info(*t) {
+                                    Some(i) if i.width <= 64 && !i.four_state => DpiC::Int {
+                                        bits: match i.width {
+                                            0..=8 => 8,
+                                            9..=16 => 16,
+                                            17..=32 => 32,
+                                            _ => 64,
+                                        },
+                                        unsigned: !i.signed,
+                                    },
+                                    _ => DpiC::Other,
+                                },
+                            })
+                            .collect();
+                        imp.ret_c = if matches!(types.get(ret_ty), Type::Void) {
+                            DpiC::Void
+                        } else {
+                            DpiC::Int {
+                                bits: if ret_bits <= 32 { 32 } else { 64 },
+                                unsigned: true,
+                            }
+                        };
                     } else {
-                        cty(ret_ty)
-                    };
+                        // Operands are `long long` parameters of the host function (`inline_c_glue`).
+                        imp.arg_c = arg_tys
+                            .iter()
+                            .map(|t| match cty(*t) {
+                                DpiC::Int { unsigned, .. } => DpiC::Int { bits: 64, unsigned },
+                                c => c,
+                            })
+                            .collect();
+                        imp.ret_c = if matches!(types.get(ret_ty), Type::Void) {
+                            DpiC::Void
+                        } else {
+                            cty(ret_ty)
+                        };
+                    }
                     imports.push(imp)
                 });
                 b.values[vid].op = Op::DpiCall { import, args };

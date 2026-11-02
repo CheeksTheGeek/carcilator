@@ -409,6 +409,22 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
             );
         }
         main_rs = sp.main_rs;
+        // A split design is too big to build at -O2 in reasonable time (rustc/LLVM time is
+        // proportional to the bytes: an 8 MB crate took 257 s at -O1 against more than 10 minutes
+        // at -O2); the event-kernel code it holds is dominated by `BitVec` calls either way.
+        let opt: u32 = std::env::var("CARCILATOR_SPLIT_OPT")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(SPLIT_OPT_LEVEL);
+        write_if_changed(
+            &out_dir.join("Cargo.toml"),
+            format!(
+                "{}\n[profile.release.package.carcilator-rt]\nopt-level = 2\n",
+                WORKSPACE_TOML.replace("opt-level = 2", &format!("opt-level = {opt}"))
+            )
+            .as_bytes(),
+            &mut files,
+        )?;
     }
     group_names.extend(lib_names);
     if !build_body.is_empty() {
@@ -443,6 +459,9 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
 /// A generated source at least this big is cut into library crates (`crates.rs`); below it one
 /// crate builds fine and keeps cross-function inlining.
 const SPLIT_MIN_BYTES: usize = 64 << 20;
+
+/// `opt-level` of a design that was split into crates.
+const SPLIT_OPT_LEVEL: u32 = 1;
 
 /// Target size of one library crate's source (rustc needs ~190 bytes of memory per byte).
 const CRATE_BYTES: usize = 8 << 20;

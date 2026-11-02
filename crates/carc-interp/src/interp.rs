@@ -305,6 +305,9 @@ pub struct Interp<'d> {
     /// (finals run in that state); only a thread that requests the finish itself stops at once.
     pub(crate) finish_at_entry: bool,
     pub(crate) activations: u64,
+    /// A combinational process is running: its stores are reported when it ends.
+    pub(crate) defer_notes: bool,
+    pub(crate) pending_notes: Vec<(usize, Option<Value>)>,
     /// Execution-loop iterations in the current time step (zero-delay loop guard).
     pub(crate) steps: u64,
     pub(crate) finals: Vec<usize>,
@@ -365,6 +368,8 @@ impl<'d> Interp<'d> {
             finish: None,
             finish_at_entry: false,
             activations: 0,
+            defer_notes: false,
+            pending_notes: Vec::new(),
             steps: 0,
             finals: Vec::new(),
             schedule: None,

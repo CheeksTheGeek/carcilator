@@ -265,6 +265,19 @@ impl<'d> Interp<'d> {
     }
 
     fn notify(&mut self, c: usize, old: Option<Value>) {
+        if self.defer_notes {
+            // A combinational process reports each cell once, from the value it had before the
+            // run to the value it ends with (a default write followed by the real one is no
+            // change; see `carcilator-rt` `Kernel::defer_notes`).
+            if !self.pending_notes.iter().any(|e| e.0 == c) {
+                self.pending_notes.push((c, old));
+            }
+            return;
+        }
+        self.notify_now(c, old);
+    }
+
+    fn notify_now(&mut self, c: usize, old: Option<Value>) {
         let Some(old) = old else { return };
         if self.cells[c].value == old {
             return;
@@ -716,6 +729,22 @@ impl<'d> Interp<'d> {
     }
 
     pub(crate) fn run_thread(&mut self, tid: usize) -> Res<()> {
+        let comb = self.meta[tid]
+            .proc_info
+            .as_ref()
+            .is_some_and(|p| p.kind == ProcKindX::Comb);
+        self.defer_notes = comb;
+        let r = self.run_thread_inner(tid);
+        if comb {
+            self.defer_notes = false;
+            for (c, old) in std::mem::take(&mut self.pending_notes) {
+                self.notify_now(c, old);
+            }
+        }
+        r
+    }
+
+    fn run_thread_inner(&mut self, tid: usize) -> Res<()> {
         self.meta[tid].queued = false;
         if !self.meta[tid].alive {
             return Ok(());

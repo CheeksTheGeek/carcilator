@@ -2475,6 +2475,16 @@ fn own_iface_alias(info: &DefInfo<'_>, inst: SymbolId, key: &str, member: &str) 
     None
 }
 
+/// The target of a port connection: the left operand of the assignment slang wraps an inout or
+/// output connection in.
+fn lvalue_of(e: sv_lang::Expression<'_>) -> sv_lang::Expression<'_> {
+    if e.kind() == sv_lang_kinds::ExpressionKind::Assignment {
+        e.operands().first().copied().unwrap_or(e)
+    } else {
+        e
+    }
+}
+
 fn lower_conns<'d>(
     cx: &mut Cx<'_, 'd>,
     types: &mut TypeTable,
@@ -2607,14 +2617,17 @@ fn lower_conns<'d>(
                 continue;
             }
             Some(sv_lang::ArgumentDirection::InOut)
-                if e.kind() == sv_lang_kinds::ExpressionKind::Concatenation
-                    && lw.place(e).is_some() =>
+                if {
+                    let t = lvalue_of(e);
+                    t.kind() == sv_lang_kinds::ExpressionKind::Concatenation
+                        && lw.place(t).is_some()
+                } =>
             {
                 // An inout port tied to a concatenation of net bits (t_tri_various `Test6`): the
                 // child's drivers reach the parent's nets like an output's. Verilator splits the
                 // port per bit; the reverse direction is not modelled (a child that reads the
                 // port sees only what it drives itself).
-                let Some((p, lty)) = lw.place(e) else {
+                let Some((p, lty)) = lw.place(lvalue_of(e)) else {
                     unreachable!()
                 };
                 let v = lw.b.read(hp, pty);

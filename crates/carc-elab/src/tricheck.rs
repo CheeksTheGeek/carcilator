@@ -44,6 +44,9 @@ struct NetPulls {
 struct Checker<'d> {
     design: &'d Design,
     srcs: crate::fsmcov::SrcCache,
+    /// Input ports that a module compares with a Z constant, by definition name and member
+    /// count (the walk of a body is the one costly step; instances of a definition share it).
+    z_inputs: HashMap<(String, usize), HashSet<String>>,
     /// Hierarchical name of each instance, by its body's symbol.
     body_path: HashMap<SymbolId, String>,
     trees: Vec<sv_lang::SyntaxTree>,
@@ -598,42 +601,51 @@ impl<'d> Checker<'d> {
         let Some(body) = inst.instance_body() else {
             return;
         };
-        let mut hit: HashSet<SymbolId> = HashSet::new();
-        let mut visit_expr = |e: Expression<'d>| {
-            if e.kind() != EK::BinaryOp
-                || !matches!(
-                    e.binary_op(),
-                    Some(sv_lang::BinaryOp::CaseEquality | sv_lang::BinaryOp::CaseInequality)
-                )
-            {
-                return;
-            }
-            let (Some(l), Some(r)) = (e.left(), e.right()) else {
-                return;
-            };
-            for (k, v) in [(l, r), (r, l)] {
-                if crate::expr::rhs_drives_z(k)
-                    && let Some(s) = port_read(v)
+        let key = (
+            inst.instance_definition()
+                .map_or_else(|| inst.name().to_string(), |d| d.name().to_string()),
+            body.members().count(),
+        );
+        if !self.z_inputs.contains_key(&key) {
+            let mut hit: HashSet<String> = HashSet::new();
+            let mut visit_expr = |e: Expression<'d>| {
+                if e.kind() != EK::BinaryOp
+                    || !matches!(
+                        e.binary_op(),
+                        Some(sv_lang::BinaryOp::CaseEquality | sv_lang::BinaryOp::CaseInequality)
+                    )
                 {
-                    hit.insert(s.id());
+                    return;
                 }
-            }
-        };
-        for m in body.members() {
-            match m.kind() {
-                YK::ContinuousAssign => {
-                    if let Some(a) = m.continuous_assign_assignment() {
-                        walk(a.as_sem_node(), &mut visit_expr);
+                let (Some(l), Some(r)) = (e.left(), e.right()) else {
+                    return;
+                };
+                for (k, v) in [(l, r), (r, l)] {
+                    if crate::expr::rhs_drives_z(k)
+                        && let Some(s) = port_read(v)
+                    {
+                        hit.insert(s.name().to_string());
                     }
                 }
-                YK::ProceduralBlock | YK::Subroutine => {
-                    if let Some(b) = m.body() {
-                        walk(b.as_sem_node(), &mut visit_expr);
+            };
+            for m in body.members() {
+                match m.kind() {
+                    YK::ContinuousAssign => {
+                        if let Some(a) = m.continuous_assign_assignment() {
+                            walk(a.as_sem_node(), &mut visit_expr);
+                        }
                     }
+                    YK::ProceduralBlock | YK::Subroutine => {
+                        if let Some(b) = m.body() {
+                            walk(b.as_sem_node(), &mut visit_expr);
+                        }
+                    }
+                    _ => {}
                 }
-                _ => {}
             }
+            self.z_inputs.insert(key.clone(), hit);
         }
+        let hit = self.z_inputs[&key].clone();
         if hit.is_empty() {
             return;
         }
@@ -642,7 +654,7 @@ impl<'d> Checker<'d> {
             let Some(var) = port.port_internal_symbol() else {
                 continue;
             };
-            if port.port_direction() != sv_lang::ArgumentDirection::In || !hit.contains(&var.id())
+            if port.port_direction() != sv_lang::ArgumentDirection::In || !hit.contains(var.name())
             {
                 continue;
             }
@@ -829,6 +841,7 @@ pub(crate) fn check(design: &Design) -> Vec<Msg> {
     let mut c = Checker {
         design,
         srcs: crate::fsmcov::SrcCache::default(),
+        z_inputs: HashMap::new(),
         body_path,
         trees,
         texts,

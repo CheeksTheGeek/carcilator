@@ -2612,6 +2612,18 @@ fn lower_conns<'d>(
                     lw.b.write(p, v, WriteKind::Blocking);
                 }
             }
+            Some(sv_lang::ArgumentDirection::InOut)
+                if lvalue_of(e)
+                    .expr_type()
+                    .map(|t| t.canonical())
+                    .is_some_and(|t| t.is_struct() && !t.is_unpacked_struct()) =>
+            {
+                // Verilator drops the connection of an `inout` port of packed struct type: the
+                // child's drivers never reach the parent and the parent's never reach the child
+                // (issue #4925; t_tri_struct_packed expects the resulting `$stop`).
+                out.push(PortBinding::Unconnected { port });
+                continue;
+            }
             Some(sv_lang::ArgumentDirection::InOut | sv_lang::ArgumentDirection::Ref)
                 if lw.alias_target(e, pty).is_some() =>
             {

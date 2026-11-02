@@ -261,6 +261,13 @@ pub fn static_locals_fresh(types: &TypeTable, body: &Body) -> bool {
     };
     let entry = &body.blocks[body.entry];
     let mut inited = std::collections::HashSet::new();
+    // Bits of a vector local assigned so far by constant selects (`x[7] = ..; x[6] = ..;`, how a
+    // function result is often built up); the local counts as assigned once they cover it.
+    let mut part: std::collections::HashMap<carc_ir::LocalId, u128> = Default::default();
+    let const_of = |v: ValueId| match &body.values[v].op {
+        Op::Const(Const::Bits(c)) if !c.has_unknown() && c.width <= 64 => Some(c.low_u64()),
+        _ => None,
+    };
     // `x = ...` and `x[w-1:0] = ...` (how a function result is assigned) set the whole local
     let whole = |p: &Place| match p {
         Place::Local(l) => Some(*l),
@@ -278,8 +285,47 @@ pub fn static_locals_fresh(types: &TypeTable, body: &Body) -> bool {
         },
         _ => None,
     };
+    // The bits of a plain vector local a constant part or bit select assigns.
+    let piece = |p: &Place| -> Option<(carc_ir::LocalId, u128, u32)> {
+        let (b, lo, w) = match p {
+            Place::Slice(b, lsb, w, _) => (b, const_of(*lsb)?, *w),
+            Place::Index(b, i) => (b, const_of(*i)?, 1),
+            _ => return None,
+        };
+        let Place::Local(l) = &**b else {
+            return None;
+        };
+        let ty = body.locals[*l].ty;
+        let info = types.bits_info(ty)?;
+        if !matches!(types.get(ty), Type::Bits { view: None, .. }) || info.width > 128 {
+            return None;
+        }
+        let hi = lo.checked_add(u64::from(w))?;
+        if hi > u64::from(info.width) {
+            return None;
+        }
+        let m = if w >= 128 {
+            !0u128
+        } else {
+            ((1u128 << w) - 1) << lo
+        };
+        Some((*l, m, info.width))
+    };
     for v in &entry.ops {
         match &body.values[*v].op {
+            Op::Write {
+                place,
+                kind: WriteKind::Blocking,
+                ..
+            } if whole(place).is_none() && piece(place).is_some() => {
+                let (l, m, wd) = piece(place).expect("piece");
+                let e = part.entry(l).or_default();
+                *e |= m;
+                let full = if wd >= 128 { !0u128 } else { (1u128 << wd) - 1 };
+                if *e == full {
+                    inited.insert(l);
+                }
+            }
             Op::Write {
                 place,
                 kind: WriteKind::Blocking,

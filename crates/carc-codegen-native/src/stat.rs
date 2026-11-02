@@ -674,7 +674,13 @@ fn plan_with(
         }
     }
     for ((di, _), out) in &fsink.borrow().done {
-        def_code.entry(*di).or_default().push_str(&out.text);
+        // package functions (key above every Definition index) go with the top Definition
+        let di = if *di >= crate::fast::PKG_KEY {
+            top_def.index()
+        } else {
+            *di
+        };
+        def_code.entry(di).or_default().push_str(&out.text);
         functions += 1;
     }
     for ((di, _), (text, n)) in &unit_text {
@@ -1567,7 +1573,7 @@ fn plan_with(
     };
     let dirty_nw = both.len().div_ceil(64);
     // Statements setting the dirty bits of the readers of variable `v` (not of step `skip`).
-    let marks_for = |v: usize, skip: Option<usize>| -> String {
+    let marks_for = |v: usize, skip: Option<usize>, local: bool| -> String {
         let mut out: Vec<String> = Vec::new();
         if let Some(rs) = dirty_readers.as_ref().and_then(|r| r.get(&v)) {
             let mut words: BTreeMap<usize, u64> = BTreeMap::new();
@@ -1585,11 +1591,27 @@ fn plan_with(
                     *words.entry(r / 64).or_default() |= 1u64 << (r % 64);
                 }
             }
-            out.extend(
-                words
-                    .iter()
-                    .map(|(w, m)| format!("s.dm[{w}] |= {m:#x}u64;")),
-            );
+            for (w, m) in &words {
+                // Straight-line word function (`local`): the readers after the writer in its own
+                // word go to the local mask `m`, the ones before it to memory for a repeat pass.
+                match skip {
+                    Some(i) if local && *w == i / 64 => {
+                        let fwd = if i % 64 == 63 {
+                            0
+                        } else {
+                            *m & (!0u64 << (i % 64 + 1))
+                        };
+                        let bwd = *m & !fwd;
+                        if fwd != 0 {
+                            out.push(format!("m |= {fwd:#x}u64;"));
+                        }
+                        if bwd != 0 {
+                            out.push(format!("s.dm[{w}] |= {bwd:#x}u64;"));
+                        }
+                    }
+                    _ => out.push(format!("s.dm[{w}] |= {m:#x}u64;")),
+                }
+            }
         }
         if let Some(rs) = clk_readers.get(&v) {
             let mut words: BTreeMap<usize, u64> = BTreeMap::new();
@@ -1649,13 +1671,15 @@ fn plan_with(
     let mut in_fns = String::new();
     if dirty_readers.is_some() {
         let n = both.len();
+        let straight = std::env::var_os("CARC_DIRTY_MATCH").is_none();
+        let prof_gen = std::env::var_os("CARC_PROF_GEN").is_some();
         let mut arms: Vec<String> = Vec::with_capacity(n);
         for (i, st) in both.iter().enumerate() {
             let outs: Vec<usize> = step_io(st)
                 .1
                 .iter()
                 .filter_map(|x| var_of(x))
-                .filter(|v| !marks_for(*v, Some(i)).is_empty())
+                .filter(|v| !marks_for(*v, Some(i), false).is_empty())
                 .collect();
             let body = steps(&[*st], &format!("dc{i}_"), &mut code, &mut functions);
             let mut a = String::new();
@@ -1667,20 +1691,40 @@ fn plan_with(
             a.push_str(&body.replace('\n', " "));
             for (j, v) in outs.iter().enumerate() {
                 if is_arr(*v) {
-                    let _ = write!(a, " {}", marks_for(*v, Some(i)));
+                    let _ = write!(a, " {}", marks_for(*v, Some(i), straight));
                 } else {
-                    let _ = write!(a, " if s.v{v} != o{j} {{ {} }}", marks_for(*v, Some(i)));
+                    let _ = write!(
+                        a,
+                        " if s.v{v} != o{j} {{ {} }}",
+                        marks_for(*v, Some(i), straight)
+                    );
                 }
             }
-            arms.push(format!("            {} => {{ {a} }}", i % 64));
+            if straight {
+                let c = if prof_gen { "k.counts[0] += 1; " } else { "" };
+                arms.push(format!(
+                    "    if m & {:#x}u64 != 0 {{ {c}{a} }}",
+                    1u64 << (i % 64)
+                ));
+            } else {
+                arms.push(format!("            {} => {{ {a} }}", i % 64));
+            }
         }
-        let prof_gen = std::env::var_os("CARC_PROF_GEN").is_some();
-        let cnt0 = if prof_gen {
+        let cnt0 = if prof_gen && !straight {
             "        k.counts[0] += 1;\n"
         } else {
             ""
         };
         for (w, chunk) in arms.chunks(64).enumerate() {
+            if straight {
+                let _ = writeln!(
+                    code,
+                    "#[inline(never)]\nfn dw{w}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n  loop {{\n    let mut m = s.dm[{w}];\n    if m == 0 {{ break; }}\n    s.dm[{w}] = 0;\n{cnt0}{}\n  }}\n}}\n",
+                    chunk.join("\n")
+                );
+                functions += 1;
+                continue;
+            }
             let _ = writeln!(
                 code,
                 "#[inline(never)]\nfn dw{w}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    let mut m = s.dm[{w}];\n    while m != 0 {{\n        let b = m.trailing_zeros();\n        s.dm[{w}] &= !(1u64 << b);\n{cnt0}        match b {{\n{}\n            _ => {{}}\n        }}\n        m = s.dm[{w}];\n    }}\n}}\n",
@@ -1865,7 +1909,7 @@ fn plan_with(
             {
                 let mut seen = BTreeSet::new();
                 for (_, v, _, nba, _) in wr {
-                    let m = marks_for(*v, None);
+                    let m = marks_for(*v, None, false);
                     if *nba || m.is_empty() || !seen.insert(*v) {
                         continue;
                     }
@@ -1898,7 +1942,7 @@ fn plan_with(
                         let full = format!("{}{}", i.path, &pre[1..]);
                         let key = format!("{full}.{v}");
                         if shadow_seen.insert(key.clone()) {
-                            let m = marks_for(*v, None);
+                            let m = marks_for(*v, None, false);
                             if let Some(na) = nat_array(d, *owner, carc_ir::VarId::new(*v)) {
                                 let upd = if na.ew > 128 {
                                     "for k in 0..e.len() { e[k] = (e[k] & !m[k]) | (x[k] & m[k]); }"
@@ -2133,7 +2177,7 @@ fn plan_with(
     for v in &watch {
         let _ = write!(save, " s.ip{v} = s.v{v};");
         let call = if comb_in.contains(v) && dirty_readers.is_some() {
-            format!(" {}", marks_for(*v, None))
+            format!(" {}", marks_for(*v, None, false))
         } else if comb_in.contains(v) {
             format!(" ein{v}(s, k);")
         } else {

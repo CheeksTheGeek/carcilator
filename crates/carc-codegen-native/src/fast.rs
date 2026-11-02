@@ -405,6 +405,9 @@ pub(crate) struct FuncOut {
 
 pub(crate) type Funcs = Rc<RefCell<FuncSink>>;
 
+/// Offset of the key of a package function in `FuncSink::done` (above any Definition index).
+pub(crate) const PKG_KEY: usize = 1 << 24;
+
 /// Parameters of a function being generated: (local index, direction, width) and the width of the
 /// returned value.
 struct FuncSig {
@@ -485,6 +488,8 @@ pub(crate) struct Fast<'a> {
     strs: HashMap<ValueId, String>,
     /// This body is a called function: it may not write non-blockingly.
     fsig: Option<FuncSig>,
+    /// The package whose function this emitter generates (its calls name that package's functions).
+    pkg: Option<carc_ir::PkgId>,
 }
 
 use carc_analyze::footprint::static_locals_fresh;
@@ -545,6 +550,7 @@ impl<'a> Fast<'a> {
             funcs: None,
             strs: HashMap::new(),
             fsig: None,
+            pkg: None,
         }
     }
 
@@ -1274,17 +1280,30 @@ impl<'a> Fast<'a> {
     fn ensure_func(
         &mut self,
         sink: &Funcs,
+        pkg: Option<carc_ir::PkgId>,
         fid: carc_ir::FuncId,
         nargs: Option<usize>,
     ) -> Res<EnsuredFn> {
         let d = self.d;
-        let def = &d.defs[self.def];
-        let func = &def.funcs[fid];
-        let cbody = &def.bodies[func.body];
+        // A package (or compilation-unit) function names no variable of the Definition: it is
+        // generated like a function of the Definition, under a key that cannot clash with one.
+        let (func, cbody) = match pkg {
+            None => {
+                let def = &d.defs[self.def];
+                (&def.funcs[fid], &def.bodies[def.funcs[fid].body])
+            }
+            Some(p) => {
+                let pk = &d.packages[p];
+                (&pk.funcs[fid], &pk.bodies[pk.funcs[fid].body])
+            }
+        };
         if nargs.is_some_and(|n| cbody.params.len() != n) {
             return unsup("call with default arguments");
         }
-        let key = (self.def.index(), fid.index());
+        let key = (
+            pkg.map_or(self.def.index(), |p| PKG_KEY + p.index()),
+            fid.index(),
+        );
         let name = format!("f{}_{}", key.0, key.1);
         let ret_w = match d.types.bits_info(func.ret) {
             Some(_) => Some(w_of(d, func.ret)?.0),
@@ -1310,6 +1329,7 @@ impl<'a> Fast<'a> {
             }
             let mut cf = Fast::new(d, self.def, self.kids, cbody, self.st.clone());
             cf.funcs = Some(sink.clone());
+            cf.pkg = pkg;
             cf.fsig = Some(FuncSig {
                 params: params.clone(),
                 ret: ret_w,
@@ -1336,8 +1356,11 @@ impl<'a> Fast<'a> {
     /// function with a frame struct): a static function's locals are not kept between calls, which
     /// is only unobservable when each is assigned before it is read (checked; else refused).
     fn emit_call(&mut self, vid: ValueId, vd: &ValueDef, callee: &Callee, args: &[Arg]) -> Res<()> {
-        let Callee::Func(fid) = callee else {
-            return unsup("call target other than a plain function");
+        let (pkg, fid) = match (callee, self.pkg) {
+            (Callee::Func(f), None) => (None, f),
+            (Callee::Func(f), Some(p)) => (Some(p), f),
+            (Callee::Pkg(p, f), _) => (Some(*p), f),
+            _ => return unsup("call target other than a plain function"),
         };
         let Some(sink) = self.funcs.clone() else {
             return unsup("op Call in this emitter");
@@ -1348,7 +1371,7 @@ impl<'a> Fast<'a> {
         if self.st != "s" {
             return unsup("function call outside a unit");
         }
-        let (name, params, ret_w) = self.ensure_func(&sink, *fid, Some(args.len()))?;
+        let (name, params, ret_w) = self.ensure_func(&sink, pkg, *fid, Some(args.len()))?;
         let mut call_args = Vec::new();
         let mut copy_out = Vec::new();
         for (k, a) in args.iter().enumerate() {
@@ -1422,7 +1445,7 @@ impl<'a> Fast<'a> {
                 return unsup("context DPI import outside the top Definition");
             }
             for (j, e) in d.exports.iter().enumerate() {
-                self.ensure_func(&sink, e.func, None)?;
+                self.ensure_func(&sink, None, e.func, None)?;
                 sink.borrow_mut().exports.insert(j);
             }
         }
@@ -2260,11 +2283,15 @@ impl<'a> Fast<'a> {
                 }
             }
         }
+        // a package function names no state: generic, so that every Definition can call it
+        let (generic, state_ty) = match self.pkg {
+            Some(_) => ("<S>".to_string(), "S".to_string()),
+            None => (String::new(), format!("D{}", self.def.index())),
+        };
         let _ = writeln!(
             text,
-            "#[inline(never)]\npub fn {name}({}: &mut D{}{}{extra}){rty} {{",
+            "#[allow(unused_variables)]\n#[inline(never)]\npub fn {name}{generic}({}: &mut {state_ty}{}{extra}){rty} {{",
             self.st,
-            self.def.index(),
             if self.sys.is_some() && has_sys(body) {
                 ", c: &mut Context"
             } else {

@@ -14,7 +14,7 @@ use carc_passes::{Ctx, Globals};
 use carc_util::Diag;
 use carcilator::options::Options;
 use carcilator::pipeline::Pipeline;
-use carcilator::{binary, default_prefix, makejson, stats};
+use carcilator::{binary, default_prefix, depfile, makejson, stats};
 
 /// Write the `--stats` file after a successful run, then exit with `code`.
 fn finish(opts: &Options, args: &[String], code: i32) -> ! {
@@ -24,8 +24,9 @@ fn finish(opts: &Options, args: &[String], code: i32) -> ! {
         } else {
             opts.prefix.clone()
         };
-        if let Err(e) =
-            stats::write(opts, args, &prefix).and_then(|()| makejson::write(opts, &prefix))
+        if let Err(e) = stats::write(opts, args, &prefix)
+            .and_then(|()| makejson::write(opts, &prefix))
+            .and_then(|()| depfile::write(opts, &prefix))
         {
             eprintln!("{e}");
             std::process::exit(1);

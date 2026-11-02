@@ -2148,7 +2148,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                         v,
                         WriteKind::Blocking,
                     );
-                    let step = self.b.sint(32, dir as i64);
+                    let step = self.b.sint(32, dir);
                     let next = self.b.bin(BinOp::Add, cur, step);
                     let next = self.fit(next, int);
                     self.b.write(Place::Local(ctr), next, WriteKind::Blocking);

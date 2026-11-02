@@ -75,10 +75,10 @@ fn ident_len(s: &str) -> usize {
 
 /// `rest` without `pub`, `pub(crate)`, `pub(super)`.
 fn strip_vis(rest: &str) -> &str {
-    if let Some(r) = rest.strip_prefix("pub(") {
-        if let Some((_, r)) = r.split_once(')') {
-            return r.trim_start();
-        }
+    if let Some(r) = rest.strip_prefix("pub(")
+        && let Some((_, r)) = r.split_once(')')
+    {
+        return r.trim_start();
     }
     rest.strip_prefix("pub ").map_or(rest, str::trim_start)
 }

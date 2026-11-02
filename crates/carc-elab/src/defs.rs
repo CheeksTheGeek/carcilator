@@ -1800,6 +1800,36 @@ fn build_def<'d>(
     for (vi, vs) in info.var_syms.iter().enumerate() {
         let Some(vs) = vs else { continue };
         if vs.kind() == YK::Net {
+            // A net initialised by a constant already holds it when the variable initialisers
+            // run: Verilator folds the constant into its readers (t_tri_select_eqcase,
+            // `wire [3:0] a = 4'b11z1; logic b = 1'bz === a[1];`). The driving process follows.
+            let vid = carc_ir::id::<VarId>(vi);
+            let item = info
+                .items
+                .iter()
+                .position(|it| matches!(it, Item::NetInit(_, v) if *v == vid));
+            let Some(idx) = item else { continue };
+            let Some(init) = vs.initializer().filter(|i| i.constant_value().is_some()) else {
+                continue;
+            };
+            if vs.net_delay().is_some() || !crate::prim::pair_is_default(&vs.net_drive_strength())
+            {
+                continue;
+            }
+            let ty = info.var_ty[vi];
+            let saw_z = cx.saw_z;
+            cx.item_z = mode.z.is_none_or(|z| z.procs.contains(&(me, idx)));
+            let b = BodyBuilder::new(&mut types);
+            let mut lw = Lower::new(&mut cx, b);
+            lw.expr4 = lw.cx.expr4_item();
+            let v = lw.expr(init);
+            lw.expr4 = false;
+            let v = lw.fit(v, ty);
+            lw.b.ret(Some(v));
+            let body = lw.b.finish();
+            cx.item_z = false;
+            cx.saw_z = saw_z;
+            def.vars[vid].init = Some(def.bodies.push(body));
             continue;
         }
         let Some(init) = vs
@@ -1809,9 +1839,12 @@ fn build_def<'d>(
             continue;
         };
         let ty = info.var_ty[vi];
+        cx.item_z = mode.z.is_none_or(|z| z.inits.contains(&(me, vi)));
         let b = BodyBuilder::new(&mut types);
         let mut lw = Lower::new(&mut cx, b);
+        lw.expr4 = lw.cx.expr4_item();
         let v = lw.expr(init);
+        lw.expr4 = false;
         let v = lw.fit(v, ty);
         // Line coverage counts a module variable's initialiser as an `initial` block.
         if vs.parent().is_some_and(|p| p.id() == info.body.id())
@@ -1822,6 +1855,7 @@ fn build_def<'d>(
         }
         lw.b.ret(Some(v));
         let body = lw.b.finish();
+        cx.item_z = false;
         let bid = def.bodies.push(body);
         def.vars[carc_ir::id::<VarId>(vi)].init = Some(bid);
     }
@@ -2571,6 +2605,21 @@ fn lower_conns<'d>(
                 let target = lw.alias_target(e, pty).unwrap_or_else(|| unreachable!());
                 out.push(PortBinding::Alias { port, target });
                 continue;
+            }
+            Some(sv_lang::ArgumentDirection::InOut)
+                if e.kind() == sv_lang_kinds::ExpressionKind::Concatenation
+                    && lw.place(e).is_some() =>
+            {
+                // An inout port tied to a concatenation of net bits (t_tri_various `Test6`): the
+                // child's drivers reach the parent's nets like an output's. Verilator splits the
+                // port per bit; the reverse direction is not modelled (a child that reads the
+                // port sees only what it drives itself).
+                let Some((p, lty)) = lw.place(e) else {
+                    unreachable!()
+                };
+                let v = lw.b.read(hp, pty);
+                let v = lw.fit(v, lty);
+                lw.b.write(p, v, WriteKind::Blocking);
             }
             _ => {
                 lw.unsup(e.source_range(), "inout, ref or interface port connection");

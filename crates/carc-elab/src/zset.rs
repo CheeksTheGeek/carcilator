@@ -45,6 +45,9 @@ pub(crate) struct ZSet {
     pub procs: HashSet<(usize, usize)>,
     /// The variables of `ZSeeds::ptv` (definition, name) the second pass converts to nets.
     pub ptv: HashSet<(usize, String)>,
+    /// Variable initialisers (definition index, variable index) that case-compare a net holding
+    /// Z (`logic b = 1'bz === a[1];`): the second pass keeps them four-state.
+    pub inits: HashSet<(usize, usize)>,
 }
 
 type Node = (InstId, VarId);
@@ -311,5 +314,40 @@ pub(crate) fn compute(d: &Design, seeds: &ZSeeds) -> ZSet {
             procs.insert(*k);
         }
     }
-    ZSet { nets, procs, ptv }
+    // a variable initialiser that case-compares a net or variable that can hold Z
+    let mut inits: HashSet<(usize, usize)> = HashSet::new();
+    for (iid, inst) in d.insts.iter_enumerated() {
+        let def = &d.defs[inst.def];
+        for (vid, v) in def.vars.iter_enumerated() {
+            let Some(b) = v.init else { continue };
+            let body = &def.bodies[b];
+            let case_cmp = body.values.iter().any(|x| {
+                matches!(
+                    x.op,
+                    Op::Bin(
+                        carc_ir::BinOp::CaseEq
+                            | carc_ir::BinOp::CaseNe
+                            | carc_ir::BinOp::WildEq
+                            | carc_ir::BinOp::WildNe,
+                        ..
+                    )
+                )
+            });
+            if case_cmp
+                && body_io(body)
+                    .0
+                    .iter()
+                    .filter_map(|(h, r)| resolve_node(iid, h, *r))
+                    .any(|n| nets.contains(&name_of(n.0, n.1)))
+            {
+                inits.insert((inst.def.index(), vid.index()));
+            }
+        }
+    }
+    ZSet {
+        nets,
+        procs,
+        ptv,
+        inits,
+    }
 }

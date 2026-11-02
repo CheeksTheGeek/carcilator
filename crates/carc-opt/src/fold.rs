@@ -405,6 +405,23 @@ impl<'a> St<'a> {
                         _ => {}
                     }
                 }
+                // `x === c` where `c` has an X/Z bit and `x` is known to have none (two-state
+                // storage widened to four-state, a binary expression): the bits differ, so the
+                // comparison is 0 (`!==`: 1). Verilator folds it the same way on its two-state
+                // values (`assign q = (d === 1'bx) ? 0 : d` of the testbench RAM models).
+                if matches!(op, BinOp::CaseEq | BinOp::CaseNe) {
+                    let has_xz =
+                        |c: Option<&BitVec>| c.is_some_and(BitVec::has_unknown);
+                    if (has_xz(self.cbits(b)) && ka.all_bin())
+                        || (has_xz(self.cbits(a)) && kbb.all_bin())
+                    {
+                        return Simp::Const(if op == BinOp::CaseEq {
+                            BitVec::zero(1)
+                        } else {
+                            BitVec::ones(1)
+                        });
+                    }
+                }
                 // Constant (known) operands.
                 let (a0, a1) = (ka.is_zero(), ka.is_ones());
                 let (b0, b1) = (kbb.is_zero(), kbb.is_ones());

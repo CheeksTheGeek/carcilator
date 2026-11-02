@@ -99,6 +99,30 @@ fn four_state_identities_are_x_exact() {
 }
 
 #[test]
+fn case_equality_with_x_literal_folds_only_on_binary_operands() {
+    // `bin === 8'bxxxx_0101` is 0 and `!==` is 1 when `bin` has no X/Z bit (two-state storage
+    // widened to four-state); the same comparison of a value that may be X must stay.
+    let d = one_initial(&[("u", 8)], |b, vars, tys| {
+        let uninit = b.read(Place::Var(vars[0]), tys[0]);
+        let two = b.cast(uninit, false, false);
+        let bin = b.cast(two, false, true);
+        for lit in ["8'bxxxx_0101", "8'bzzzz_zzzz", "8'b0000_000x"] {
+            let k = b.lit(lit);
+            for v in [bin, uninit] {
+                let r = b.bin(BinOp::CaseEq, v, k);
+                show(b, r);
+                let r = b.bin(BinOp::CaseNe, k, v);
+                show(b, r);
+            }
+        }
+        b.ret(None);
+    });
+    let (s, o) = check(&d, "case_eq_x_literal");
+    assert!(s.simplified >= 6, "{s:?}");
+    assert!(count_ops(&o) < count_ops(&d));
+}
+
+#[test]
 fn const_branch_with_x_condition() {
     for (then_x, name) in [(XBranch::Else, "else"), (XBranch::Then, "then")] {
         let d = one_initial(&[], |b, _, _| {

@@ -1365,6 +1365,25 @@ impl<'a> Sched<'a> {
             }
         }
 
+        if std::env::var_os("CARC_SCHED_WHY").is_some() {
+            for (uid, u) in units.iter_enumerated() {
+                if !self.why[uid.index()].is_empty() {
+                    let w: Vec<String> = u
+                        .writes
+                        .iter()
+                        .take(3)
+                        .map(|a| self.cell_name(a.slot))
+                        .collect();
+                    eprintln!(
+                        "SCHED-WHY unit {} {:?} writes {w:?}: {:?}",
+                        uid.index(),
+                        u.class,
+                        self.why[uid.index()]
+                    );
+                }
+            }
+        }
+
         // ---- placement -----------------------------------------------------------------
         let dynf: Vec<bool> = self.why.iter().map(|w| !w.is_empty()).collect();
         let mut placement: Vec<Placement> = vec![Placement::Dynamic; n];

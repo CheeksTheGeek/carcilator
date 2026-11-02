@@ -819,3 +819,21 @@ fn writemem_files_match_the_interpreter() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A logically acyclic ready/valid loop (`order`: `docs/perf-dynamic.md` section 27) stays on the
+/// static path, with a concatenation lvalue port connection inside it, and the result equals the
+/// interpreter's.
+#[test]
+fn logically_acyclic_handshake_loop_runs_static() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/handshake_loop.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "handshake_loop");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("sum="), "{}", got.1);
+    assert!(
+        last_static_units() >= 20,
+        "the loop went dynamic: {} static units",
+        last_static_units()
+    );
+}

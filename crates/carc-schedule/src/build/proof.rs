@@ -38,6 +38,9 @@ const MAX_SPLITS: usize = 30_000;
 const MAX_DEPTH: usize = 40;
 /// Loop bits per proof.
 const MAX_BITS: usize = 200_000;
+/// Feeder units (combinational drivers of outside bits) per proof, and how far back they go.
+const MAX_FEEDERS: usize = 4_000;
+const MAX_FEED_DEPTH: usize = 8;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum T {
@@ -159,8 +162,63 @@ impl Sched<'_> {
                 return fail("stateful or non-local member");
             }
         }
-        let syms: Vec<Option<Rc<SymUnit>>> =
+        let mut syms: Vec<Option<Rc<SymUnit>>> =
             members.iter().map(|m| self.sym_of(m.index())).collect();
+        // Outside bits that other combinational units compute from still-outside bits stay
+        // correlated (`o_vld = vld`): the units driving them join as feeders, up to a depth.
+        let nmem = members.len();
+        let mut all: Vec<UnitId> = members.to_vec();
+        {
+            let mut included: std::collections::HashSet<usize> =
+                members.iter().map(|m| m.index()).collect();
+            let mut depth: Vec<usize> = vec![0; all.len()];
+            let mut at = 0;
+            while at < all.len() && all.len() < MAX_FEEDERS {
+                let Some(s) = syms[at].clone() else {
+                    at += 1;
+                    continue;
+                };
+                if depth[at] >= MAX_FEED_DEPTH {
+                    at += 1;
+                    continue;
+                }
+                let r = self.uref(all[at].index());
+                for nd in &s.dag.nodes {
+                    let Nd::Var(slot, bit) = nd else { continue };
+                    let cell = self.g.cell(r.inst, *slot);
+                    let mut found: Vec<usize> = self
+                        .g
+                        .drivers
+                        .of_slot(cell)
+                        .iter()
+                        .filter(|e| e.acc.lo <= *bit && *bit < e.acc.hi)
+                        .map(|e| e.unit.index())
+                        .collect();
+                    found.sort_unstable();
+                    found.dedup();
+                    let [f] = found[..] else { continue };
+                    if included.contains(&f) {
+                        continue;
+                    }
+                    let fr = self.uref(f);
+                    let fu = self.unit(f);
+                    if !fu.class.is_comb_like()
+                        || fu.class == UnitClass::Latch
+                        || self.facts[self.d.insts[fr.inst].def.index()].hazard[fr.unit.index()]
+                        || self.g.is_nonlocal(UnitId::new(f))
+                    {
+                        continue;
+                    }
+                    let Some(fs) = self.sym_of(f) else { continue };
+                    included.insert(f);
+                    all.push(UnitId::new(f));
+                    syms.push(Some(fs));
+                    depth.push(depth[at] + 1);
+                }
+                at += 1;
+            }
+        }
+        let members = &all[..];
         // the loop's bits: everything a member writes
         let mut loop_idx: HashMap<(CellId, u64), u32> = HashMap::new();
         let mut by_cell: HashMap<CellId, BTreeMap<u64, u32>> = HashMap::new();
@@ -245,9 +303,43 @@ impl Sched<'_> {
             None => return fail("cycle graph too large"),
         };
         if must.is_empty() {
+            if dbg {
+                eprintln!(
+                    "SCHED-PROOF size {nmem} yes: no bit lies on a cycle once the functions are simplified ({nloop} bits, {} feeders, {} opaque members)",
+                    members.len() - nmem,
+                    opaque.len()
+                );
+            }
             return true;
         }
+        let mut names: Vec<String> = Vec::new();
+        if dbg {
+            names = vec![String::new(); nloop];
+            for ((c, b), l) in &loop_idx {
+                names[*l as usize] = format!("{}[{b}]", self.cell_name(*c));
+            }
+            for k in &opaque {
+                eprintln!(
+                    "SCHED-PROOF opaque member {}",
+                    self.unit(members[*k].index())
+                        .writes
+                        .iter()
+                        .take(2)
+                        .map(|a| self.cell_name(a.slot))
+                        .collect::<Vec<_>>()
+                        .join(",")
+                );
+            }
+        }
+        let mut producer = vec![None; nloop];
+        for (mi, m) in mem.iter().enumerate() {
+            for (l, n) in &m.outs {
+                producer[*l as usize] = Some((mi as u32, *n));
+            }
+        }
         let mut px = Prover {
+            producer,
+            names,
             mem: &mem,
             must: &must,
             ext_n: ext_idx.len(),
@@ -257,10 +349,11 @@ impl Sched<'_> {
         let ok = px.solve(vec![T::X; nloop], vec![T::X; ext_idx.len()], 0);
         if dbg {
             eprintln!(
-                "SCHED-PROOF size {} {} ({} loop bits, {} on cycles, {} outside bits, {} splits, {} opaque members)",
-                members.len(),
+                "SCHED-PROOF size {} {} ({} bits, {} feeders, {} on cycles, {} outside bits, {} splits, {} opaque members)",
+                nmem,
                 if ok { "yes" } else { "no" },
                 nloop,
+                members.len() - nmem,
                 must.len(),
                 ext_idx.len(),
                 px.splits,
@@ -407,6 +500,9 @@ impl Sched<'_> {
 }
 
 struct Prover<'a> {
+    /// Member and DAG node that compute each loop bit.
+    producer: Vec<Option<(u32, u32)>>,
+    names: Vec<String>,
     mem: &'a [Member],
     must: &'a [u32],
     ext_n: usize,
@@ -479,41 +575,51 @@ impl Prover<'_> {
             }
             return false;
         }
-        // the outside bit that most of the unknown cone waits on
-        let unres: std::collections::HashSet<u32> = unresolved.iter().copied().collect();
+        // the outside bit that most of the unknown cone waits on (the cone continues through the
+        // loop bits it reads, into the unit that computes them)
         let mut count = vec![0u32; self.ext_n];
-        let mut vals: Vec<T> = Vec::new();
+        let mut allvals: Vec<Vec<T>> = Vec::with_capacity(self.mem.len());
         for m in self.mem {
+            let mut vals: Vec<T> = Vec::new();
             Self::eval(&m.sym.dag, &m.vars, &st, &ext, &mut vals);
-            let dag = &m.sym.dag;
-            let mut seen = vec![false; dag.nodes.len()];
-            let mut work: Vec<u32> = m
-                .outs
-                .iter()
-                .filter(|(l, _)| unres.contains(l))
-                .map(|(_, n)| *n)
-                .collect();
-            while let Some(x) = work.pop() {
-                if std::mem::replace(&mut seen[x as usize], true) || vals[x as usize] != T::X {
-                    continue;
-                }
-                match dag.nodes[x as usize] {
-                    Nd::Var(..) => {
-                        if let Some(VarRef::Ext(e)) = m.vars[x as usize] {
-                            count[e as usize] += 1;
+            allvals.push(vals);
+        }
+        let mut seen: Vec<Vec<bool>> = self
+            .mem
+            .iter()
+            .map(|m| vec![false; m.sym.dag.nodes.len()])
+            .collect();
+        let mut work: Vec<(u32, u32)> = unresolved
+            .iter()
+            .filter_map(|l| self.producer[*l as usize])
+            .collect();
+        while let Some((mi, x)) = work.pop() {
+            let m = &self.mem[mi as usize];
+            if std::mem::replace(&mut seen[mi as usize][x as usize], true)
+                || allvals[mi as usize][x as usize] != T::X
+            {
+                continue;
+            }
+            match m.sym.dag.nodes[x as usize] {
+                Nd::Var(..) => match m.vars[x as usize] {
+                    Some(VarRef::Ext(e)) => count[e as usize] += 1,
+                    Some(VarRef::Loop(l)) => {
+                        if let Some(p) = self.producer[l as usize] {
+                            work.push(p);
                         }
                     }
-                    Nd::Const(_) => {}
-                    Nd::Not(a) => work.push(a),
-                    Nd::And(a, b) | Nd::Or(a, b) | Nd::Xor(a, b) => {
-                        work.push(a);
-                        work.push(b);
-                    }
-                    Nd::Mux(c, t, e) => {
-                        work.push(c);
-                        work.push(t);
-                        work.push(e);
-                    }
+                    None => {}
+                },
+                Nd::Const(_) => {}
+                Nd::Not(a) => work.push((mi, a)),
+                Nd::And(a, b) | Nd::Or(a, b) | Nd::Xor(a, b) => {
+                    work.push((mi, a));
+                    work.push((mi, b));
+                }
+                Nd::Mux(c, t, e) => {
+                    work.push((mi, c));
+                    work.push((mi, t));
+                    work.push((mi, e));
                 }
             }
         }
@@ -525,8 +631,13 @@ impl Prover<'_> {
         else {
             if self.dbg {
                 eprintln!(
-                    "SCHED-PROOF {} cyclic bits stay unknown with every outside bit that matters fixed",
-                    unresolved.len()
+                    "SCHED-PROOF {} cyclic bits stay unknown with every outside bit that matters fixed: {:?}",
+                    unresolved.len(),
+                    unresolved
+                        .iter()
+                        .take(8)
+                        .map(|l| self.names[*l as usize].as_str())
+                        .collect::<Vec<_>>()
                 );
             }
             return false;

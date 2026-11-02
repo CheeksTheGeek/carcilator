@@ -274,13 +274,19 @@ pub fn sym_unit(env: Env<'_>, ctx: Ctx, body: &Body) -> Option<SymUnit> {
                 if !matches!(kind, WriteKind::Blocking) {
                     return None;
                 }
-                let loc = one_loc(&sc, place)?;
+                let mut locs = Vec::new();
+                write_locs(&sc, place, &mut locs)?;
                 let bits = vals[value.index()].as_ref()?;
-                if bits.len() as u64 != loc.size {
+                if bits.len() as u64 != locs.iter().map(|l| l.size).sum::<u64>() {
                     return None;
                 }
-                for (i, x) in bits.iter().enumerate() {
-                    ov.insert((loc.slot, loc.lo + i as u64), *x);
+                // `{a, b} = v`: the first element takes the most significant bits
+                let mut at = 0usize;
+                for loc in locs.iter().rev() {
+                    for i in 0..loc.size {
+                        ov.insert((loc.slot, loc.lo + i), bits[at]);
+                        at += 1;
+                    }
                 }
                 continue;
             }
@@ -399,6 +405,19 @@ fn merge(dag: &mut Dag, mut edges: Vec<Edge>) -> (N, Overlay) {
         out.insert(k, v);
     }
     (pc, out)
+}
+
+/// The exact locations of a store target, most significant first (an lvalue concatenation has
+/// several).
+fn write_locs(sc: &Scan<'_>, p: &Place, out: &mut Vec<Loc>) -> Option<()> {
+    if let Place::Concat(parts) = p {
+        for q in parts {
+            write_locs(sc, q, out)?;
+        }
+        return Some(());
+    }
+    out.push(one_loc(sc, p)?);
+    Some(())
 }
 
 fn one_loc(sc: &Scan<'_>, p: &Place) -> Option<Loc> {

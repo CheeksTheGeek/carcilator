@@ -681,7 +681,7 @@ pub fn convert_to_lib(ws: &Path, lib: &str, top_token: &str) -> Result<PathBuf, 
             || item.starts_with("static ")
             || item.starts_with("pub const ")
         {
-            let _ = write!(res, "\"{}\"", &after[..end]);
+            let _ = write!(res, "\"{top_token}{}\"", &after[..end]);
         } else {
             let _ = write!(res, "&carc_lib_scope(\"{}\")", &after[..end]);
         }

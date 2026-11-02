@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 /// shared between runs to keep the runtime crates built; cargo serializes every build that uses
 /// one target directory, so concurrent runs (the regression driver's `-j N`) each take the first
 /// free `slot<k>` under it. Without it, `<ws>/target`.
-fn target_dir(ws: &Path) -> (PathBuf, Option<std::fs::File>) {
+pub(crate) fn target_dir(ws: &Path) -> (PathBuf, Option<std::fs::File>) {
     const SLOTS: u32 = 64;
     let base = match std::env::var_os("CARCILATOR_TARGET_DIR") {
         Some(t) if !t.is_empty() => PathBuf::from(t),
@@ -48,7 +48,7 @@ fn target_dir(ws: &Path) -> (PathBuf, Option<std::fs::File>) {
 }
 
 /// `--stats` counters of the elaborated design (`Design, ...` of `stats.rs`), keyed by `label`.
-fn count_design(d: &carc_ir::Design, ops_label: &str) {
+pub(crate) fn count_design(d: &carc_ir::Design, ops_label: &str) {
     let ops = |d: &carc_ir::Design| -> u64 {
         let in_defs = d
             .defs
@@ -84,7 +84,7 @@ fn count_design(d: &carc_ir::Design, ops_label: &str) {
 }
 
 /// The `Optimizations, ...` counters of `carc_opt` for `--stats`.
-fn count_opt(st: &carc_opt::Stats) {
+pub(crate) fn count_opt(st: &carc_opt::Stats) {
     for (k, v) in [
         ("constants folded", st.folded),
         ("ops simplified", st.simplified),
@@ -107,7 +107,7 @@ fn count_opt(st: &carc_opt::Stats) {
 /// uses every CPU (Verilator's default of one job would serialise rustc for no reason).
 /// Returns `<target>/release/<exe>`.
 pub(crate) fn cargo_build(
-    opts: &Options,
+    jobs: Option<i32>,
     workspace: &Path,
     package: &str,
     exe: &str,
@@ -118,8 +118,8 @@ pub(crate) fn cargo_build(
         .arg("--manifest-path")
         .arg(workspace.join("Cargo.toml"))
         .env("CARGO_TARGET_DIR", target);
-    if opts.build_jobs_given && opts.build_jobs > 0 {
-        cmd.arg("-j").arg(opts.build_jobs.to_string());
+    if let Some(j) = jobs.filter(|&j| j > 0) {
+        cmd.arg("-j").arg(j.to_string());
     }
     let out = cmd
         .output()
@@ -482,7 +482,7 @@ impl Protector {
 /// identifier to its name (`VIdProtectImp::writeMapFile`). An empty `key` takes a fresh random
 /// one. Departure: Verilator protects every identifier it emits; only the names VPI reaches
 /// (instances and variables) are protected here.
-fn protect_ids(d: &carc_ir::Design, key: &str) -> (carc_ir::Design, String) {
+pub(crate) fn protect_ids(d: &carc_ir::Design, key: &str) -> (carc_ir::Design, String) {
     let key = if key.is_empty() {
         default_protect_key()
     } else {
@@ -821,7 +821,7 @@ fn native_flow(
     };
     let (target, _slot) = target_dir(&ws_abs);
     let built = match cargo_build(
-        opts,
+        opts.build_jobs_given.then_some(opts.build_jobs),
         &report.workspace,
         &report.binary,
         &report.exe,

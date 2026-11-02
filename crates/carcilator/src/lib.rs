@@ -7,6 +7,7 @@ pub use carc_options::{options, optparse};
 pub mod binary;
 pub(crate) mod dpi_lib;
 pub mod interp_run;
+pub mod libcreate;
 pub mod pipeline;
 pub mod rust_run;
 pub mod stats;

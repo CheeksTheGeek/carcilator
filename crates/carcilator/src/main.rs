@@ -35,6 +35,9 @@ fn finish(opts: &Options, args: &[String], code: i32) -> ! {
 fn main() {
     stats::init();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--carc-lib-build") {
+        std::process::exit(carcilator::libcreate::lib_build_main(&args));
+    }
     if args.first().map(String::as_str) == Some("--interp-run") {
         std::process::exit(carcilator::interp_run::main_run(&args));
     }
@@ -92,6 +95,14 @@ fn main() {
             diag.abort_if_warnings();
         }
         finish(&opts, &args, 0);
+    }
+    if !opts.lib_create.is_empty() {
+        let Some(design) = design else {
+            diag.exit_if_errors();
+            std::process::exit(1);
+        };
+        let code = carcilator::libcreate::run(&opts, &design, &mut diag);
+        finish(&opts, &args, code);
     }
     if opts.flag("interp") {
         let Some(design) = design else {

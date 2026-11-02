@@ -717,6 +717,19 @@ fn split_args(a: &str) -> Vec<String> {
     out
 }
 
+/// One `-LDFLAGS` word. A library file named relative to `-Mdir` (`secret/libsecret.a`: Verilator's
+/// makefile links from the object directory) becomes an absolute path; anything else is kept.
+fn link_token(opts: &Options, t: &str) -> String {
+    let is_lib = [".a", ".so", ".o"].iter().any(|e| t.ends_with(e));
+    if is_lib && !t.starts_with('-') {
+        let p = resolve(opts, t);
+        if Path::new(&p).exists() {
+            return std::fs::canonicalize(&p).map_or(p, |a| a.display().to_string());
+        }
+    }
+    t.to_owned()
+}
+
 /// What the native flow links for the C compatibility layer.
 pub(crate) struct NativeLink {
     /// Static archive of the compiled user code (`None`: only prebuilt libraries).
@@ -782,7 +795,7 @@ pub(crate) fn prepare_native(
         link.push(p);
     }
     for f in &opts.ldflags {
-        link.extend(f.split_whitespace().map(str::to_owned));
+        link.extend(f.split_whitespace().map(|t| link_token(opts, t)));
     }
     if libs.is_empty() && d.inline_c.is_empty() {
         return Ok(Some(NativeLink {

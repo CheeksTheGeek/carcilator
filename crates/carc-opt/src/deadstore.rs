@@ -180,6 +180,7 @@ pub fn dead_vars(d: &Design, di: DefId, ext: &HashSet<(DefId, VarId)>, trace: bo
         };
         dead[vi.index()] = matches!(var.kind, VarKind::Variable { .. })
             && !var.attrs.public
+            && !var.attrs.forceable
             && !(trace && !var.attrs.no_trace)
             && !used[vi.index()]
             && !ext.contains(&(di, vi))

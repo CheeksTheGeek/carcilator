@@ -594,7 +594,15 @@ impl Scope<'_> {
                     }
                 }
             }
-            Terminator::Delay { amount, .. } => need_bits(*amount, "delay", &mut e),
+            // A real amount is in time units, scaled to ticks by the consumer before rounding.
+            Terminator::Delay { amount, .. } => {
+                if let Some(t) = vty(*amount)
+                    && !self.d.types.is_bits(t)
+                    && !matches!(self.d.types.get(t), Type::Real(_))
+                {
+                    e(format!("delay {amount} must be a bit-vector or a real"));
+                }
+            }
             Terminator::WaitCond { cond_body, .. } => {
                 if !self.bodies.contains(*cond_body) {
                     e(format!("condition body {cond_body} does not exist"));
@@ -749,8 +757,12 @@ impl Scope<'_> {
                 }
                 if let WriteKind::NonBlocking { delay: Some(d) } = kind
                     && info(*d).is_none()
+                    && !matches!(
+                        body.values.get(*d).map(|v| types.get(v.ty)),
+                        Some(Type::Real(_))
+                    )
                 {
-                    e("delay must be a bit-vector".into());
+                    e("delay must be a bit-vector or a real".into());
                 }
                 if !matches!(types.get(vd.ty), Type::Void) {
                     e("a write must have void type".into());

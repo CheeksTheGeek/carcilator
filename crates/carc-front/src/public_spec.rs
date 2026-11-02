@@ -65,18 +65,32 @@ impl Entry {
 
 const PUBLIC_WORDS: &[&str] = &["public", "public_flat", "public_flat_rd", "public_flat_rw"];
 
+/// The pragma words `forceable` entries come from (`/*verilator forceable*/`, `.vlt` `forceable`).
+const FORCEABLE_WORDS: &[&str] = &["forceable"];
+
 /// Collect the entries of every source file and `.vlt` file of `opts`.
 pub fn collect(opts: &Options) -> Vec<Entry> {
+    collect_words(opts, PUBLIC_WORDS, true)
+}
+
+/// The variables marked `forceable`: the `/*verilator forceable*/` meta-comment after a
+/// declaration and the `.vlt` command `forceable -module "m" -var "v"` (V3Control
+/// `addVarAttr(VAttrType::VAR_FORCEABLE)`). `rd` is false for every entry.
+pub fn collect_forceable(opts: &Options) -> Vec<Entry> {
+    collect_words(opts, FORCEABLE_WORDS, false)
+}
+
+fn collect_words(opts: &Options, words: &[&str], module_word: bool) -> Vec<Entry> {
     let mut out = Vec::new();
     for f in crate::compile::resolved_files(opts) {
         if let Ok(src) = std::fs::read_to_string(&f) {
             let defined: Vec<&str> = opts.defines.iter().map(|(n, _)| n.as_str()).collect();
-            scan_source(&src, &defined, &mut out);
+            scan_source(&src, &defined, words, module_word, &mut out);
         }
     }
     for f in &opts.vlt_files {
         if let Ok(src) = std::fs::read_to_string(f) {
-            scan_vlt(&src, &mut out);
+            scan_vlt(&src, words, &mut out);
         }
     }
     out
@@ -232,7 +246,9 @@ fn macro_pragmas(src: &str, defined: &[&str]) -> Vec<(usize, String)> {
                 let word = body
                     .strip_prefix("/*")
                     .and_then(|b| pragma_word(b, 0))
-                    .filter(|w| *w == "public_module" || PUBLIC_WORDS.contains(w))
+                    .filter(|w| {
+                        *w == "public_module" || PUBLIC_WORDS.contains(w) || *w == "forceable"
+                    })
                     .map(str::to_owned);
                 names.push(n.clone());
                 carry.retain(|(c, _)| *c != n);
@@ -264,7 +280,13 @@ fn macro_pragmas(src: &str, defined: &[&str]) -> Vec<(usize, String)> {
     uses
 }
 
-fn scan_source(src: &str, defined: &[&str], out: &mut Vec<Entry>) {
+fn scan_source(
+    src: &str,
+    defined: &[&str],
+    words: &[&str],
+    module_word: bool,
+    out: &mut Vec<Entry>,
+) {
     if !src.contains("verilator") {
         return;
     }
@@ -283,13 +305,13 @@ fn scan_source(src: &str, defined: &[&str], out: &mut Vec<Entry>) {
     prags.extend(macro_pragmas(src, defined));
     for (p, word) in &prags {
         let (p, word) = (*p, word.as_str());
-        if word != "public_module" && !PUBLIC_WORDS.contains(&word) {
+        if !(module_word && word == "public_module") && !words.contains(&word) {
             continue;
         }
         let Some((module, ..)) = mods.iter().find(|(_, s, e)| (*s..*e).contains(&p)) else {
             continue;
         };
-        if word == "public_module" {
+        if module_word && word == "public_module" {
             out.push(Entry {
                 module: module.clone(),
                 select: Select::All,
@@ -338,11 +360,11 @@ fn vlt_tokens(src: &str) -> Vec<String> {
     out
 }
 
-fn scan_vlt(src: &str, out: &mut Vec<Entry>) {
+fn scan_vlt(src: &str, words: &[&str], out: &mut Vec<Entry>) {
     let t = vlt_tokens(src);
     let mut i = 0;
     while i < t.len() {
-        if !PUBLIC_WORDS.contains(&t[i].as_str()) {
+        if !words.contains(&t[i].as_str()) {
             i += 1;
             continue;
         }
@@ -395,6 +417,8 @@ mod tests {
         scan_source(
             "module m(input logic a /*verilator public_flat_rw*/, output b);\n  logic [3:0] x [2] /*verilator public*/;\n  logic y; // plain\nendmodule\nmodule n; /*verilator public_module*/ endmodule\n",
             &[],
+            PUBLIC_WORDS,
+            true,
             &mut o,
         );
         let v = |m: &str, s: Select| Entry {
@@ -416,13 +440,13 @@ mod tests {
     fn macro_carried_pragmas() {
         let src = "`ifdef WITH\n `define RD /*verilator public_flat_rd*/\n`else\n `define RD\n`endif\n`define RW /*verilator public_flat_rw*/\nmodule m;\n  reg [7:0] a [0:3] `RD;\n  reg b `RW;\nendmodule\n";
         let mut o = Vec::new();
-        scan_source(src, &["WITH"], &mut o);
+        scan_source(src, &["WITH"], PUBLIC_WORDS, true, &mut o);
         assert_eq!(o.len(), 2);
         assert!(o[0].rd && o[0].select == Select::Var("a".into()));
         assert!(!o[1].rd && o[1].select == Select::Var("b".into()));
         // Without the define the `else` branch makes `RD` empty.
         let mut o = Vec::new();
-        scan_source(src, &[], &mut o);
+        scan_source(src, &[], PUBLIC_WORDS, true, &mut o);
         assert_eq!(o.len(), 1);
         assert_eq!(o[0].select, Select::Var("b".into()));
     }
@@ -432,10 +456,33 @@ mod tests {
         let mut o = Vec::new();
         scan_vlt(
             "`verilator_config\npublic_flat_rw -module \"top\" -port \"*\"\npublic_flat -module \"mid\" -var \"t\"\npublic_flat_rd -module \"mid\" -param \"*\"\n",
+            PUBLIC_WORDS,
             &mut o,
         );
         assert_eq!(o.len(), 2);
         assert!(o[0].matches("top", "p", true) && !o[0].matches("top", "p", false));
         assert!(o[1].matches("mid", "t", false));
+    }
+
+    #[test]
+    fn forceable_entries() {
+        let mut o = Vec::new();
+        scan_source(
+            "module m;\n  wire [7:0] n  /* verilator forceable */;\n  reg r /*verilator public*/;\nendmodule\n",
+            &[],
+            FORCEABLE_WORDS,
+            false,
+            &mut o,
+        );
+        assert_eq!(o.len(), 1);
+        assert_eq!(o[0].select, Select::Var("n".into()));
+        let mut o = Vec::new();
+        scan_vlt(
+            "`verilator_config\nforceable -module \"*\" -var \"net_*\"\npublic_flat -module \"x\"\n",
+            FORCEABLE_WORDS,
+            &mut o,
+        );
+        assert_eq!(o.len(), 1);
+        assert!(o[0].matches("t", "net_1", false) && !o[0].matches("t", "obs_1", false));
     }
 }

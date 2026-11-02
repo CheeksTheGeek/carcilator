@@ -595,6 +595,26 @@ impl<'d> Interp<'d> {
                 self.ctx.print(s.as_bytes());
                 Value::Void
             }
+            SysFn::DumpFile => {
+                if let Some(a) = ids.first() {
+                    self.ctx.dumpfile =
+                        String::from_utf8_lossy(&fr.vals[a.index()].string_bytes()).into_owned();
+                }
+                Value::Void
+            }
+            // The interpreter has no waveform dumper (`--trace` needs the native generator): it
+            // only reports what Verilator does around the open.
+            SysFn::DumpVars { trace } => {
+                if *trace {
+                    let _ = self.ctx.dump_open_request();
+                } else {
+                    let msg = format!(
+                        "-Info: {file}:{line}: $dumpvar ignored, as Verilated without --trace\n"
+                    );
+                    self.ctx.print(msg.as_bytes());
+                }
+                Value::Void
+            }
             SysFn::Ignored(_) => Value::Void,
         })
     }

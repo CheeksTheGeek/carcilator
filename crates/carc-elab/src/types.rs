@@ -32,6 +32,8 @@ pub(crate) struct Mode {
     pub inline_rust: bool,
     /// `%m` prefix of subroutines no instance names (see `ElabOptions::model_prefix`).
     pub model_prefix: &'static str,
+    /// `--trace*` (see `ElabOptions::trace`).
+    pub trace: bool,
     /// `--coverage`: covergroups write the coverage database at the end of the run.
     pub coverage: bool,
     /// `--coverage-user`: `cover` directives run their pass action.

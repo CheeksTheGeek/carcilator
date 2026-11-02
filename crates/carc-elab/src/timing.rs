@@ -7,14 +7,16 @@ use sv_lang::{EdgeKind, Expression, SourceSpan, Statement, TimingControl};
 use sv_lang_kinds::{StatementKind as SK, TimingControlKind as TK};
 
 impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
-    /// A delay amount as a 64-bit unsigned value in the definition's time unit.
+    /// A delay amount in the definition's time unit: a 64-bit unsigned value, or the real itself
+    /// (a time literal such as `#1.5` or `#3ns` under `timeunit 1s`, a `realtime` variable). A
+    /// real is scaled to ticks by the consumer before it rounds: rounding it to whole time
+    /// units here would turn `#1.5` into 2 and `#3ns` in a 1 s unit into 0 (LRM 3.14.3).
     pub(crate) fn delay_value(&mut self, e: Expression<'d>) -> ValueId {
         let v = self.expr(e);
         let t = self.b.ty(v);
         let u64t = self.b.types().bits(64, false, false);
         if let carc_ir::Type::Real(_) = self.b.types().get(t).clone() {
-            let r = self.b.emit(u64t, carc_ir::Op::RealToInt(v));
-            return r;
+            return v;
         }
         if self.b.types().bits_info(t).is_some() {
             let i = self.b.info(v);

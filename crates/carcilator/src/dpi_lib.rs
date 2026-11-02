@@ -429,6 +429,19 @@ fn compile_libs(
         let p = std::fs::canonicalize(&p).map_or(p, |a| a.display().to_string());
         defs.extend(["-include".to_owned(), p]);
     }
+    // `<prefix>.mk` `VM_TRACE*`: a test main guards its tracer with them.
+    let traced =
+        opts.trace || opts.trace_enabled_vcd || opts.trace_enabled_fst || opts.trace_enabled_saif;
+    if traced {
+        defs.push("-DVM_TRACE=1".to_owned());
+        if opts.trace_enabled_fst {
+            defs.push("-DVM_TRACE_FST=1".to_owned());
+        } else if opts.trace_enabled_saif {
+            defs.push("-DVM_TRACE_SAIF=1".to_owned());
+        } else {
+            defs.push("-DVM_TRACE_VCD=1".to_owned());
+        }
+    }
     let mut objs = Vec::new();
     for (i, src) in libs.iter().enumerate() {
         let c_lang = Path::new(src).extension().is_some_and(|e| e == "c");
@@ -445,6 +458,7 @@ fn compile_libs(
                 .unwrap_or_default();
             cc.arg(format!("-DVM_PREFIX={prefix}"))
                 .arg(format!("-DVM_PREFIX_INCLUDE=<{prefix}.h>"))
+                .arg(format!("-DVM_PREFIX_ROOT_INCLUDE=<{prefix}___024root.h>"))
                 .arg(format!("-DTEST_OBJ_DIR={}", mdir_abs.display()))
                 .arg("-I")
                 .arg(&sdir);
@@ -519,19 +533,32 @@ pub(crate) fn root_header(prefix: &str, d: &Design, scope_prefix: &str) -> Strin
                 )
             };
             for v in d.defs[inst.def].vars.iter() {
-                if !v.attrs.public || matches!(v.kind, carc_ir::VarKind::Param { .. }) {
+                if !(v.attrs.public || v.attrs.forceable)
+                    || matches!(v.kind, carc_ir::VarKind::Param { .. })
+                {
                     continue;
                 }
                 let Some(b) = d.types.bits_info(v.ty) else {
                     continue;
                 };
-                let id = format!("{flat}__DOT__{}", cxx_ident(v.name.as_str()));
-                members.push_str(&format!("    {} {id}{{}};\n", port_ctype(b.width.max(1))));
-                adds.push_str(&format!(
-                    "        p.add(\"{scope_prefix}{dotted}.{}\", &{id}, sizeof({id}), {}, true, true);\n",
-                    v.name.as_str(),
-                    (b.width.max(1) as usize).div_ceil(64)
-                ));
+                // The names the model registers: the variable itself when it is public, and
+                // the two force controls of a `forceable` one (V3Force `__VforceEn`/`__VforceVal`).
+                let mut names = Vec::new();
+                if v.attrs.public {
+                    names.push(v.name.as_str().to_owned());
+                }
+                if v.attrs.forceable && matches!(d.types.get(v.ty), carc_ir::Type::Bits { .. }) {
+                    names.push(format!("{}__VforceEn", v.name.as_str()));
+                    names.push(format!("{}__VforceVal", v.name.as_str()));
+                }
+                for nm in names {
+                    let id = format!("{flat}__DOT__{}", cxx_ident(&nm));
+                    members.push_str(&format!("    {} {id}{{}};\n", port_ctype(b.width.max(1))));
+                    adds.push_str(&format!(
+                        "        p.add(\"{scope_prefix}{dotted}.{nm}\", &{id}, sizeof({id}), {}, true, true);\n",
+                        (b.width.max(1) as usize).div_ceil(64)
+                    ));
+                }
             }
             for &c in inst.children.iter().rev() {
                 stack.push((c, dotted.clone(), flat.clone()));

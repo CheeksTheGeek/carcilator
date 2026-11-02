@@ -99,6 +99,8 @@ pub(crate) struct Rec {
     pub(crate) toggle: Option<(i64, i64, bool)>,
     /// FSM point: `(variable, from, to, tag)` and the one instance path it belongs to.
     pub(crate) fsm: Option<([String; 4], String)>,
+    /// A user point's label: `<instance>.<label>` is its hierarchy name (empty: the instance).
+    pub(crate) hier_suffix: String,
 }
 
 /// V3Coverage's `CheckState`.
@@ -340,6 +342,7 @@ impl CovGen {
             linescov,
             toggle: None,
             fsm: None,
+            hier_suffix: String::new(),
         });
         self.sites.entry(site).or_default().push(id);
     }
@@ -723,9 +726,41 @@ impl CovGen {
         self.line_track(d, sp);
     }
 
+    /// A user coverage point for the `cover` directive starting at `at`, named `label` (empty:
+    /// unnamed, `cover`): page `v_user/<module>`, the label as the comment and as the last
+    /// component of the hierarchy name (`V3Assert` `AstCover` -> `CoverDecl "user"`).
+    pub(crate) fn user_point(&mut self, d: &sv_lang::Design, at: SourceSpan, label: &str) -> u64 {
+        let (file, line, col) = match d.session().resolve_location(at.start) {
+            Some(l) => (
+                carc_front::compile::display_name(&l.file),
+                l.line as u32,
+                l.column as u32,
+            ),
+            None => (String::new(), 0, 0),
+        };
+        if self.file_hint.is_empty() {
+            self.file_hint = file.clone();
+        }
+        let id = self.def | self.next;
+        self.next += 1;
+        self.recs.push(Rec {
+            id,
+            page: format!("v_user/{}", self.module),
+            file,
+            line,
+            col,
+            comment: if label.is_empty() { "cover" } else { label }.to_string(),
+            linescov: String::new(),
+            toggle: None,
+            fsm: None,
+            hier_suffix: label.to_string(),
+        });
+        id
+    }
+
     /// The record text for the registration call, with the instance paths of the definition.
-    pub(crate) fn registration(&self, hier: &[String]) -> String {
-        let hier = hier.join(&HIER.to_string());
+    pub(crate) fn registration(&self, hier_paths: &[String]) -> String {
+        let hier = hier_paths.join(&HIER.to_string());
         let mut out = String::new();
         for r in &self.recs {
             let tog = r
@@ -750,7 +785,16 @@ impl CovGen {
                 } else {
                     u8::from(self.o.per_instance).to_string()
                 },
-                r.fsm.as_ref().map_or_else(|| hier.clone(), |f| f.1.clone()),
+                match (&r.fsm, r.hier_suffix.is_empty()) {
+                    (Some(f), _) => f.1.clone(),
+                    (None, true) => hier.clone(),
+                    // A user point's hierarchy name ends with its label.
+                    (None, false) => hier_paths
+                        .iter()
+                        .map(|p| format!("{p}.{}", r.hier_suffix))
+                        .collect::<Vec<_>>()
+                        .join(&HIER.to_string()),
+                },
                 tog,
             ];
             out.push_str(&fields.join(&FLD.to_string()));
@@ -779,6 +823,23 @@ impl Lower<'_, '_, '_, '_> {
             .cov
             .as_ref()
             .is_some_and(|g| g.site(kind, sp, idx).is_some())
+    }
+
+    /// Declare the user point of a `cover` directive at `at` (the enclosing label, if any, names
+    /// it) and return its id; `None` unless `--coverage-user`.
+    pub(crate) fn cov_user_point(&mut self, at: SourceSpan) -> Option<u64> {
+        if !self.cx.mode.coverage_user || !self.cx.cov.as_ref().is_some_and(|g| g.o.user) {
+            return None;
+        }
+        let label = self.cover_label.take().unwrap_or_default();
+        let d = self.cx.design;
+        let g = self.cx.cov.as_mut()?;
+        Some(g.user_point(d, at, &label))
+    }
+
+    /// Count one hit of point `id`.
+    pub(crate) fn cov_hit_id(&mut self, id: u64) {
+        self.cov_hit(id);
     }
 
     fn cov_hit(&mut self, id: u64) {
@@ -1104,6 +1165,7 @@ fn toggles(
                     linescov: String::new(),
                     toggle: Some((i64::from(l.range.0), i64::from(l.range.1), l.range.2)),
                     fsm: None,
+                    hier_suffix: String::new(),
                 });
                 calls.push((id, l.off, l.width));
             }

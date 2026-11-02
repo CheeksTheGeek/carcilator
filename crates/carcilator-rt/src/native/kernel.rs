@@ -367,12 +367,25 @@ pub enum Exit {
     Error(String),
 }
 
+/// A model-internal waveform dumper ([`super::trace::Dumper`]) as the kernel holds it.
+trait Dump<W> {
+    fn dump(&mut self, w: &W, time: u64);
+}
+
+impl<W: 'static> Dump<W> for super::trace::Dumper<W> {
+    fn dump(&mut self, w: &W, time: u64) {
+        super::trace::Dumper::dump(self, w, time);
+    }
+}
+
 /// The event kernel.
 pub struct Kernel<W> {
     /// Simulation context: time, output, `$finish` state, random.
     pub ctx: Context,
     /// Open files (`$fopen`).
     pub files: super::fileio::Files,
+    /// The model-internal dumper the first `$dumpvars` opened (`__Vm_dumperp`).
+    dumper: Option<Box<dyn Dump<W>>>,
     /// Threads.
     pub th: Vec<Thread<W>>,
     waiters: Vec<Option<Waiter>>,
@@ -451,6 +464,9 @@ pub struct Kernel<W> {
     forced: std::collections::HashMap<u32, Option<BitVec>>,
     /// Some cell is forced: generated stores test this first.
     pub any_forced: bool,
+    /// The value the drivers of a `forceable` cell last wrote while it is forced (V3Force's
+    /// `__VforceRd`): a release puts it back ([`Self::force_ctl`]).
+    shadow: std::collections::HashMap<u32, BitVec>,
     /// Coroutine threads (forks and waiting tasks), see `coro.rs`.
     pub(crate) co: super::coro::Coro,
     /// `--x-initial-edge`: every trigger fires once at initialisation.
@@ -566,6 +582,7 @@ impl<W> Kernel<W> {
         Kernel {
             ctx,
             files: super::fileio::Files::new(),
+            dumper: None,
             th: Vec::new(),
             waiters: Vec::new(),
             free_waiters: Vec::new(),
@@ -609,6 +626,7 @@ impl<W> Kernel<W> {
             static_nba: false,
             forced: std::collections::HashMap::new(),
             any_forced: false,
+            shadow: std::collections::HashMap::new(),
             co: super::coro::Coro::default(),
         }
     }
@@ -626,6 +644,63 @@ impl<W> Kernel<W> {
             return None;
         }
         self.forced.get(&cell).and_then(|m| m.clone())
+    }
+
+    /// A write to the wholly forced `cell` that the force discarded: when the cell is under
+    /// `__VforceEn` control its driver value is kept for the release.
+    #[inline]
+    pub fn force_shadow_put(&mut self, cell: u32, v: BitVec) {
+        if let Some(s) = self.shadow.get_mut(&cell) {
+            *s = v;
+        }
+    }
+
+    /// The `__VforceEn` / `__VforceVal` controls of the bit-vector `cell` of width `w` stored in
+    /// `cur` changed to `en` (the forced bits) and `val` (their values): force the bits of `en`
+    /// to the bits of `val` and release the others, which return to the value the drivers last
+    /// wrote (V3Force: `x = (x__VforceRd & ~en) | (x__VforceVal & en)`). Returns whether `cur`
+    /// changed.
+    ///
+    /// `drivers` is the value the drivers of a resolved net give now (a release takes it instead
+    /// of the last stored one).
+    pub fn force_ctl(
+        &mut self,
+        cell: u32,
+        cur: &mut BitVec,
+        en: &BitVec,
+        val: &BitVec,
+        drivers: Option<BitVec>,
+    ) -> bool {
+        let w = cur.width();
+        let ones = BitVec::ones(w);
+        let mask = |s: &Self| match (s.any_forced, s.forced.get(&cell)) {
+            (true, Some(None)) => ones.clone(),
+            (true, Some(Some(m))) => m.clone(),
+            _ => BitVec::zero(w),
+        };
+        let before = cur.clone();
+        let now = mask(self);
+        if now.is_zero() {
+            // The drivers' value from here on, while forced.
+            self.shadow.insert(cell, cur.clone());
+        }
+        let shadow = drivers
+            .or_else(|| self.shadow.get(&cell).cloned())
+            .unwrap_or_else(|| cur.clone());
+        // Bits that stop being forced take the drivers' value again.
+        let freed = now.and_not_mask(en);
+        if !freed.is_zero() {
+            let region = (freed != now).then_some(freed.clone());
+            let _ = self.force_release(cell, region);
+            *cur = cur.merge_masked(&shadow, &freed);
+        }
+        if en.is_zero() {
+            self.shadow.remove(&cell);
+        } else {
+            self.force_mark(cell, (*en != ones).then(|| en.clone()));
+            *cur = cur.merge_masked(val, en);
+        }
+        *cur != before
     }
 
     /// `force` of `cell`: `region` is the selected bits of a bit vector, `None` for anything
@@ -816,6 +891,44 @@ impl<W> Kernel<W> {
             }
             self.settle(w);
         }
+    }
+
+    /// `$dumpvars`: the first call opens the dumper on the file `$dumpfile` named, in `format`
+    /// (`_traceDumpOpen`; later calls and the level and scope arguments are ignored, as
+    /// Verilator ignores them). With no `$dumpfile` before it nothing is opened and a warning
+    /// is printed (`VerilatedContext::dumpfileCheck`).
+    pub fn dump_vars(
+        &mut self,
+        table: &'static super::trace::Table<W>,
+        format: super::trace::Format,
+    ) where
+        W: 'static,
+    {
+        let Some(path) = self.ctx.dump_open_request() else {
+            return;
+        };
+        let (unit, prec) = (self.ctx.time_unit, self.ctx.time_precision);
+        match super::trace::Dumper::open(table, format, &path, unit, prec) {
+            Ok(d) => self.dumper = Some(Box::new(d)),
+            Err(e) => {
+                let msg = format!("%Error: Cannot open {path}: {e}\n");
+                eprint!("{msg}");
+            }
+        }
+    }
+
+    /// The end of an `eval` (`eval_end_step`): dump the model at the current time when a
+    /// `$dumpvars` opened the dumper.
+    #[inline]
+    pub fn end_step(&mut self, w: &W) {
+        if let Some(d) = &mut self.dumper {
+            d.dump(w, self.ctx.time);
+        }
+    }
+
+    /// Close the dumper (`_traceDumpClose`, when the model is destroyed).
+    pub fn dump_close(&mut self) {
+        self.dumper = None;
     }
 
     /// Register a `final` block.
@@ -1505,7 +1618,9 @@ impl<W> Kernel<W> {
             k: (self as *mut Self).cast(),
             ctx: &mut self.ctx as *mut Context,
         };
-        with_access(acc, || self.run_vpi_inner(w, hooks))
+        let exit = with_access(acc, || self.run_vpi_inner(w, hooks));
+        self.dump_close();
+        exit
     }
 
     fn run_vpi_inner(&mut self, w: &mut W, hooks: super::vpi::Hooks) -> Exit {
@@ -1541,6 +1656,7 @@ impl<W> Kernel<W> {
             }
             self.settle(w);
             self.postponed(w);
+            self.end_step(w);
             (hooks.after_eval)();
             if self.ctx.got_finish || self.status.is_some() {
                 break;
@@ -1563,6 +1679,12 @@ impl<W> Kernel<W> {
 
     /// Run the model to completion (after the generated init code created and woke the threads).
     pub fn run(&mut self, w: &mut W) -> Exit {
+        let exit = self.run_inner(w);
+        self.dump_close();
+        exit
+    }
+
+    fn run_inner(&mut self, w: &mut W) -> Exit {
         // Statically scheduled combinational units settle before the `initial` blocks run
         // (`V3Sched.cpp` `createSettle`; `carc-interp` runs the level-0 static units first).
         if self.static_dirty
@@ -1586,6 +1708,7 @@ impl<W> Kernel<W> {
             if self.ctx.got_finish && self.status.is_none() {
                 self.status = Some(Exit::Finish);
             }
+            self.end_step(w);
             if self.status.is_some() {
                 break;
             }

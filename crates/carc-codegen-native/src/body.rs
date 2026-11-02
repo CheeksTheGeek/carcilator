@@ -97,6 +97,9 @@ pub(crate) struct Cx<'a> {
     /// Hierarchical emitter beside a static plan of one flattened instance: generated items keep
     /// the plain single-instance names (`p<n>`, `f<n>`), and processes may take the fast path.
     pub flat_names: bool,
+    /// Waveform format (`Vcd`, `Fst`, `Saif`) of a model built with `--trace*`: what `$dumpvars`
+    /// opens. `None` without tracing.
+    pub trace_fmt: Option<&'static str>,
     /// DPI imports the emitted code calls (wrappers `dpiw<i>` are generated for them).
     pub imports: std::collections::BTreeSet<usize>,
     /// Instance being emitted (`InstId` index). Always the top in the planned emitter.
@@ -174,7 +177,11 @@ pub(crate) fn design_has_force(d: &Design) -> bool {
             )
         })
     };
-    d.defs.iter().any(|df| df.bodies.iter().any(force))
+    // A `forceable` variable is forced from outside through the kernel's force state too.
+    d.defs
+        .iter()
+        .any(|df| df.vars.iter().any(|v| v.attrs.forceable))
+        || d.defs.iter().any(|df| df.bodies.iter().any(force))
         || d.packages.iter().any(|p| p.bodies.iter().any(force))
         || d.classes.iter().any(|c| c.bodies.iter().any(force))
 }
@@ -250,6 +257,7 @@ impl<'a> Cx<'a> {
             native: HashMap::new(),
             native_arr: std::collections::BTreeSet::new(),
             flat_names: false,
+            trace_fmt: None,
             imports: std::collections::BTreeSet::new(),
             cur: d.tops[0].index(),
             hier: None,
@@ -1083,6 +1091,10 @@ impl<'a, 'b> Em<'a, 'b> {
                     "if {} {{ let pos = match w.{df}.iter().position(|d| d.0 == dr) {{ Some(p) => p, None => {{ w.{df}.push((dr, BitVec::all_z({wd}))); w.{df}.len() - 1 }} }}; {upd} }}",
                     pr.is_driver()
                 )
+            }
+            // A whole store to a `forceable` cell the force discarded: keep it for the release.
+            None if can_part && pr.lsb.is_none() => {
+                format!("k.force_shadow_put({c}, {nv}.clone());")
             }
             None => String::new(),
         };
@@ -3413,6 +3425,33 @@ impl<'a, 'b> Em<'a, 'b> {
                 let _ = writeln!(self.out, "k.ctx.print({}.as_bytes());", rust_str(&text));
             }
             SysFn::Ignored(_) => {}
+            SysFn::DumpFile => {
+                let name = match vals.first() {
+                    Some(c) => self.str_bytes(*c)?,
+                    None => "Vec::<u8>::new()".to_string(),
+                };
+                let _ = writeln!(
+                    self.out,
+                    "k.ctx.dumpfile = String::from_utf8_lossy(&{name}).into_owned();"
+                );
+            }
+            SysFn::DumpVars { trace } => match (*trace, self.cx.trace_fmt) {
+                // `_traceDumpOpen`: the dumper opens on the first `$dumpvars` and dumps at the end
+                // of every eval from then on.
+                (true, Some(fmt)) => {
+                    let _ = writeln!(
+                        self.out,
+                        "k.dump_vars(trace_table(), carcilator_rt::native::trace::Format::{fmt});"
+                    );
+                }
+                (true, None) => return unsup("$dumpvars in a model built without a trace table"),
+                (false, _) => {
+                    let msg = format!(
+                        "-Info: {file}:{line}: $dumpvar ignored, as Verilated without --trace\n"
+                    );
+                    let _ = writeln!(self.out, "k.ctx.print({}.as_bytes());", rust_str(&msg));
+                }
+            },
             SysFn::Cov { op, text } => {
                 let args = vals
                     .iter()

@@ -196,12 +196,15 @@ impl VerilatedModel for {model} {{
 {from_limbs}{push_in}        // The kernel owns a `Context`; lend it the shared one for the step.
         self.ctx.with(|c| std::mem::swap(c, &mut self.k.ctx));
         self.k.eval_timed(&mut self.w);
+        // `eval_end_step`: a `$dumpvars` opened a model-internal dumper.
+        self.k.end_step(&self.w);
         self.ctx.with(|c| std::mem::swap(c, &mut self.k.ctx));
         self.pull_ports();
     }}
     fn final_(&mut self) {{
         self.ctx.with(|c| std::mem::swap(c, &mut self.k.ctx));
         self.k.run_finals(&mut self.w);
+        self.k.dump_close();
         self.ctx.with(|c| std::mem::swap(c, &mut self.k.ctx));
     }}
     fn events_pending(&self) -> bool {{ self.k.next_time().is_some() }}
@@ -436,12 +439,15 @@ impl VerilatedModel for {model} {{
         // (`Interp::set_input` -> `ensure_preponed`).
         self.k.run_preponed(&mut self.w);
 {push_in}        self.k.eval_timed(&mut self.w);
+        // `eval_end_step`: a `$dumpvars` opened a model-internal dumper.
+        self.k.end_step(&self.w);
         self.ctx.with(|c| std::mem::swap(c, &mut self.k.ctx));
         self.pull_ports();
     }}
     fn final_(&mut self) {{
         self.ctx.with(|c| std::mem::swap(c, &mut self.k.ctx));
         self.k.run_finals(&mut self.w);
+        self.k.dump_close();
         self.ctx.with(|c| std::mem::swap(c, &mut self.k.ctx));
     }}
     fn events_pending(&self) -> bool {{ self.k.next_time().is_some() }}

@@ -39,6 +39,7 @@ Ports are plain members (`CData`/`SData`/`IData`/`QData`/`VlWide<N>`). `CarcPort
 | `coveragep()->write(path)` | `ContextRef::write_coverage_to` |
 | `Verilated::fatalOnVpiError` | `core::set_fatal_on_error` |
 | `scopesDump`, `internalsDump` | `ContextRef::scopes_dump`, `internals_dump` (Verilator's text) |
+| `rootp->a__DOT__x__VforceEn`, `__VforceVal` of a `forceable` bit-vector | the VPI variables `x__VforceEn`, `x__VforceVal` (`Kernel::force_ctl`: nets re-resolve their drivers on release, variables take the driver value kept while forced) |
 | `tfp->set_time_unit/set_time_resolution/rolloverSize` | `TraceOptions` fields, applied at `open` (`TraceFile::*_with`) |
 | `debug`, `quiet`, `calcUnusedSigs`, `useNumaAssign`, `mkdir` | no-ops / libc |
 | `vpi_get_value_array`, `vpi_put_value_array` | `array::{prepare,get,put}` (the same functions `Vpi::get_array`/`put_array` call) |
@@ -52,4 +53,4 @@ same headers; `-FI` headers are force-included.
 
 One model and one context per process; the model internals (`verilated_imp.h`, `_save.h`,
 `_syms.h`, `VerilatedScope`); `--lib-create`, make and cmake flows; `$c` that names generated
-members (`this->`, `vlSymsp`); `VL_COVER_INSERT`; `forceable`. See `docs/spikes/v7-cxx.md`.
+members (`this->`, `vlSymsp`); `VL_COVER_INSERT`; `forceable` unpacked arrays and structs. See `docs/spikes/v7-cxx.md`.

@@ -171,6 +171,8 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     pub exit_blk: Option<BlockId>,
     /// Enclosing named sequential blocks of this thread and their exit blocks (`disable name`).
     pub named_blocks: Vec<(SymbolId, BlockId, bool)>,
+    /// The label of the `cover` directive about to be lowered (a named block holding only it).
+    pub cover_label: Option<String>,
     /// Names of the enclosing named blocks, outermost first: `%m` ends with them (`top.u.B.C`).
     pub m_path: Vec<String>,
     /// `%m` of a scope no instance prefixes (package function, class method), without `m_path`.
@@ -247,6 +249,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             ret: None,
             exit_blk: None,
             named_blocks: Vec::new(),
+            cover_label: None,
             m_path: Vec::new(),
             m_base: None,
             last_span: None,

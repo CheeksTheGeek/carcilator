@@ -675,6 +675,29 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             "$printtimescale" if args.is_empty() => {
                 self.sys_emit(void, SysFn::PrintTimescale, vec![])
             }
+            // `$dumpfile(name)` and `$dumpports(scope, name)` name the dump file; `$dumpvars` and
+            // `$dumpports` open the dumper. The level and scope arguments are ignored.
+            "$dumpfile" | "$dumpvars" | "$dumpports" => {
+                self.set_loc(sp);
+                let file = (name != "$dumpvars")
+                    .then(|| args.get(usize::from(name == "$dumpports")).copied())
+                    .flatten();
+                let named = file.map(|x| {
+                    let v = self.expr(x);
+                    let a = vec![Arg::Val(self.as_string_value(v))];
+                    self.sys_emit(void, SysFn::DumpFile, a)
+                });
+                match (name.as_str(), named) {
+                    ("$dumpfile", Some(v)) => v,
+                    ("$dumpfile", None) => {
+                        self.sys_emit(void, SysFn::Ignored(name.clone()), vec![])
+                    }
+                    _ => {
+                        let trace = self.cx.mode.trace;
+                        self.sys_emit(void, SysFn::DumpVars { trace }, vec![])
+                    }
+                }
+            }
             n if n.starts_with("$dump") || matches!(n, "$timeformat" | "$printtimescale") => {
                 if n == "$timeformat" {
                     let a: Vec<Arg> = args.iter().map(|x| Arg::Val(self.expr(*x))).collect();

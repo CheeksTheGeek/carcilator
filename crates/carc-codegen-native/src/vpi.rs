@@ -178,6 +178,47 @@ fn struct_leaves(
     }
 }
 
+/// The `<name>__VforceEn` and `<name>__VforceVal` controls of a `forceable` bit-vector variable
+/// (V3Force): two public variables of the scope whose writes force the variable through the
+/// kernel's force state (`Kernel::force_ctl`). Their values live in a thread-local pair (one
+/// model per process); a write applies at once, so the next `eval` sees the forced value.
+fn force_ctl_vars(
+    name: &str,
+    slot: &Slot,
+    sh: &Shape,
+    sc: usize,
+    net: Option<(String, u8)>,
+    s: &mut String,
+    fns: &mut String,
+) {
+    let drivers = match &net {
+        Some((df, res)) => format!(
+            "if w.{df}.is_empty() {{ None }} else {{ Some(net::resolve_net({res}, &w.{df}, &w.strn, &w.{})) }}",
+            slot.field
+        ),
+        None => "None".to_string(),
+    };
+    let (key, fld, cell) = (&slot.key, &slot.field, slot.cell);
+    let (w, four) = (sh.width, sh.four);
+    let _ = write!(
+        fns,
+        "thread_local! {{ static FC{key}: std::cell::RefCell<(BitVec, BitVec)> = std::cell::RefCell::new((BitVec::zero({w}), BitVec::zero({w}))); }}\n\
+unsafe fn vpi_get_fe{key}(_w: *const (), _e: usize) -> BitVec {{ FC{key}.with(|c| c.borrow().0.clone()) }}\n\
+unsafe fn vpi_get_fv{key}(_w: *const (), _e: usize) -> BitVec {{ FC{key}.with(|c| c.borrow().1.clone()) }}\n\
+unsafe fn vpi_force_apply{key}(w: *mut (), k: *mut ()) {{ let w = unsafe {{ &mut *(w as *mut World) }}; let k = unsafe {{ &mut *(k as *mut Kernel<World>) }}; let (en, val) = FC{key}.with(|c| c.borrow().clone()); let drv: Option<BitVec> = {drivers}; if k.force_ctl({cell}, &mut w.{fld}, &en, &val, drv) && k.watched({cell}) {{ k.notify({cell}, &w.{fld}); }} }}\n\
+unsafe fn vpi_put_fe{key}(w: *mut (), k: *mut (), _e: usize, v: &BitVec) {{ FC{key}.with(|c| c.borrow_mut().0 = ops::fit(v.clone(), {w}, {four})); unsafe {{ vpi_force_apply{key}(w, k) }}; }}\n\
+unsafe fn vpi_put_fv{key}(w: *mut (), k: *mut (), _e: usize, v: &BitVec) {{ FC{key}.with(|c| c.borrow_mut().1 = ops::fit(v.clone(), {w}, {four})); unsafe {{ vpi_force_apply{key}(w, k) }}; }}\n"
+    );
+    for (suffix, g, p) in [("__VforceEn", "fe", "fe"), ("__VforceVal", "fv", "fv")] {
+        let _ = writeln!(
+            s,
+            "    t.vars.push(VarInfo {{ scope: {sc}, name: {:?}.to_string(), kind: VK::Bits, width: {w}, signed: false, four: {four}, bit_var: false, param: false, readonly: false, dir: Dir::None, packed: {}, unpacked: Vec::new(), get: vpi_get_{g}{key}, put: vpi_put_{p}{key}, force: None }});",
+            format!("{name}{suffix}"),
+            dims(&sh.packed)
+        );
+    }
+}
+
 /// Helpers the struct-member accessors share (emitted once with the table).
 const MEMBER_HELPERS: &str = "unsafe fn vpi_get_none(_w: *const (), _e: usize) -> BitVec { BitVec::zero(0) }\nunsafe fn vpi_put_none(_w: *mut (), _k: *mut (), _e: usize, _v: &BitVec) {}\nfn vpi_member<'a>(v: &'a Value, p: &[usize]) -> Option<&'a Value> {\n    match p.split_first() {\n        None => Some(v),\n        Some((k, rest)) => match v {\n            Value::Array(a) => vpi_member(a.get(*k)?, rest),\n            _ => None,\n        },\n    }\n}\nfn vpi_member_mut<'a>(v: &'a mut Value, p: &[usize]) -> Option<&'a mut Value> {\n    match p.split_first() {\n        None => Some(v),\n        Some((k, rest)) => match v {\n            Value::Array(a) => vpi_member_mut(a.get_mut(*k)?, rest),\n            _ => None,\n        },\n    }\n}\n";
 
@@ -238,7 +279,7 @@ fn table_code(d: &Design, main_rs: &str, top_scope: &str) -> String {
     for &(ii, sc) in &scope_of {
         let def = &d.defs[d.insts[carc_ir::InstId::new(ii)].def];
         for (vid, var) in def.vars.iter_enumerated() {
-            if !var.attrs.public {
+            if !var.attrs.public && !var.attrs.forceable {
                 continue;
             }
             let i = vid.index();
@@ -326,6 +367,34 @@ fn table_code(d: &Design, main_rs: &str, top_scope: &str) -> String {
                 continue;
             }
             let Some(sh) = shape(d, var.ty) else { continue };
+            if var.attrs.forceable
+                && sh.unpacked.is_empty()
+                && !sh.real
+                && matches!(var.kind, VarKind::Variable { .. } | VarKind::Net { .. })
+            {
+                // A resolved net (hierarchy layout, a driver list `d{var}`) re-resolves on release.
+                let net = inst_struct(main_rs, ii)
+                    .filter(|b| b.contains(&format!("    pub d{i}: ")))
+                    .map(|_| {
+                        let k: u8 = match &var.kind {
+                            VarKind::Net { resolution, .. } => match resolution {
+                                carc_ir::Resolution::Wand => 1,
+                                carc_ir::Resolution::Wor => 2,
+                                carc_ir::Resolution::Tri0 => 3,
+                                carc_ir::Resolution::Tri1 => 4,
+                                carc_ir::Resolution::Trireg => 5,
+                                _ => 0,
+                            },
+                            _ => 0,
+                        };
+                        let two = !def.four_state;
+                        (format!("i{ii}.d{i}"), if two { k | 0x80 } else { k })
+                    });
+                force_ctl_vars(var.name.as_str(), &slot, &sh, sc, net, &mut s, &mut fns);
+            }
+            if !var.attrs.public {
+                continue;
+            }
             let path = elem_path(&sh.unpacked);
             let f = format!("w.{fld}{path}");
             let (get, put, kind) = if sh.real {

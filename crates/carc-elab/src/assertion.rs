@@ -65,18 +65,28 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         vec: Option<(ValueId, u32)>,
         matched: ValueId,
         pass_on: ValueId,
-        p: Statement<'d>,
+        p: Option<Statement<'d>>,
+        user: Option<u64>,
         per_match: bool,
     ) {
+        // The user coverage point counts with each run of the pass action.
+        let run = |lw: &mut Self| {
+            if let Some(id) = user {
+                lw.cov_hit_id(id);
+            }
+            if let Some(p) = p {
+                lw.stmt(p);
+            }
+        };
         match vec {
             Some((v, w)) if w > 1 && per_match => {
                 let m = self.b.replicate(pass_on, w);
                 let v = self.b.bin(BinOp::And, v, m);
-                self.per_set_bit(v, w, &mut |lw| lw.stmt(p));
+                self.per_set_bit(v, w, &mut |lw| run(lw));
             }
             _ => {
                 let _ = pass_on;
-                self.when(matched, |lw| lw.stmt(p));
+                self.when(matched, |lw| run(lw));
             }
         }
     }
@@ -293,6 +303,12 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             );
             return;
         }
+        // The `--coverage-user` point of a `cover` directive (named by its label).
+        let user = if is_cover {
+            self.cov_user_point(sp)
+        } else {
+            None
+        };
         let Some(top) = s.as_sem_node().children().first().copied() else {
             return;
         };
@@ -440,13 +456,20 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let matched = matched_ok;
         if is_cover {
             // Cover directives run the pass statement per match; failures are not reported.
-            if let Some(p) = pass.filter(|_| self.cx.mode.coverage_user) {
+            if self.cx.mode.coverage_user && (pass.is_some() || user.is_some()) {
                 if kind == Some(sv_lang::AssertionKind::CoverProperty) {
                     // `cover property` counts a tick once however many attempts succeed in it
                     // (`t_property_nfa_counts`: two attempts matching together count 1).
-                    self.when(matched, |lw| lw.stmt(p));
+                    self.when(matched, |lw| {
+                        if let Some(id) = user {
+                            lw.cov_hit_id(id);
+                        }
+                        if let Some(p) = pass {
+                            lw.stmt(p);
+                        }
+                    });
                 } else {
-                    self.pass_each(matched_vec, matched, pass_on, p, true);
+                    self.pass_each(matched_vec, matched, pass_on, pass, user, true);
                 }
             }
             self.b.jump(done);
@@ -480,7 +503,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             && !paired
             && let Some(p) = pass
         {
-            self.pass_each(matched_vec, matched, pass_on, p, false);
+            self.pass_each(matched_vec, matched, pass_on, Some(p), None, false);
         }
         let fail_action = |lw: &mut Self| match (pass, fail) {
             (_, Some(f)) => {
@@ -534,10 +557,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 (true, Some(v)) => {
                     let v = self.b.bin(BinOp::LogAnd, v, vac_on);
                     self.when(v, |lw| lw.stmt(p));
-                    self.pass_each(matched_vec, matched, pass_on, p, false);
+                    self.pass_each(matched_vec, matched, pass_on, Some(p), None, false);
                 }
                 (true, None) => self.when(pass_on, |lw| lw.stmt(p)),
-                (false, _) => self.pass_each(matched_vec, matched, pass_on, p, false),
+                (false, _) => self.pass_each(matched_vec, matched, pass_on, Some(p), None, false),
             }
         }
         self.b.jump(done);

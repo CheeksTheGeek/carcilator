@@ -174,3 +174,116 @@ impl<W> Table<W> {
         }
     }
 }
+
+/// The waveform format of a model-internal dumper (`--trace` / `--trace-vcd` / `--trace-fst` /
+/// `--trace-saif`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    /// `VerilatedVcdC`.
+    Vcd,
+    /// `VerilatedFstC`.
+    Fst,
+    /// `VerilatedSaifC`.
+    Saif,
+}
+
+type BufFile = std::io::BufWriter<std::fs::File>;
+
+enum Inner {
+    Vcd(Tracer<carcilator_trace::vcd::VcdWriter<BufFile>>),
+    Fst(Box<Tracer<carcilator_trace::fst::FstWriter<std::fs::File>>>),
+    Saif(Tracer<carcilator_trace::saif::SaifWriter<BufFile>>),
+}
+
+/// The model-internal dumper `$dumpvars` opens (`Vtop__Syms::_traceDumpOpen`): one
+/// [`Tracer`] on the file `$dumpfile` named, fed from the model's [`Table`] at the end of each
+/// time step. It is the same tracer, the same table and the same call order as a
+/// [`TraceFile`](crate::model::TraceFile) a testbench attaches: `open`, declare, then
+/// `set_time` + dump per step.
+pub struct Dumper<W: 'static> {
+    table: &'static Table<W>,
+    inner: Option<Inner>,
+}
+
+impl<W: 'static> Dumper<W> {
+    /// Open `path` in `format` and declare `table`'s signals. `unit` and `precision` are the
+    /// context's powers of ten (the `$timescale` and the unit of the dump times).
+    pub fn open(
+        table: &'static Table<W>,
+        format: Format,
+        path: &str,
+        unit: i32,
+        precision: i32,
+    ) -> std::io::Result<Self> {
+        let create = || std::fs::File::create(path);
+        let buf = || create().map(std::io::BufWriter::new);
+        let (u, p) = (
+            crate::model::pow10_string(unit),
+            crate::model::pow10_string(precision),
+        );
+        fn start<B: Backend, W>(mut t: Tracer<B>, table: &Table<W>, u: &str, p: &str) -> Tracer<B> {
+            t.set_time_unit(u);
+            t.set_time_resolution(p);
+            t.open();
+            table.declare(&mut t);
+            t
+        }
+        let inner = match format {
+            Format::Vcd => Inner::Vcd(start(
+                Tracer::new(carcilator_trace::vcd::VcdWriter::new(buf()?)),
+                table,
+                &u,
+                &p,
+            )),
+            Format::Fst => Inner::Fst(Box::new(start(
+                Tracer::new(carcilator_trace::fst::FstWriter::new(create()?)),
+                table,
+                &u,
+                &p,
+            ))),
+            Format::Saif => Inner::Saif(start(
+                Tracer::new(carcilator_trace::saif::SaifWriter::new(buf()?)),
+                table,
+                &u,
+                &p,
+            )),
+        };
+        Ok(Dumper {
+            table,
+            inner: Some(inner),
+        })
+    }
+
+    /// `dump(time)`: write what changed since the last step.
+    pub fn dump(&mut self, w: &W, time: u64) {
+        fn step<B: Backend, W>(t: &mut Tracer<B>, table: &Table<W>, w: &W, time: u64) {
+            t.set_time(time);
+            table.dump(t, w);
+        }
+        match &mut self.inner {
+            Some(Inner::Vcd(t)) => step(t, self.table, w, time),
+            Some(Inner::Fst(t)) => step(t, self.table, w, time),
+            Some(Inner::Saif(t)) => step(t, self.table, w, time),
+            None => {}
+        }
+    }
+
+    /// `close()`: flush and finish the file (also done on drop).
+    pub fn close(&mut self) {
+        let r = match self.inner.take() {
+            Some(Inner::Vcd(mut t)) => t.close(),
+            Some(Inner::Fst(mut t)) => t.close(),
+            Some(Inner::Saif(mut t)) => t.close(),
+            None => Ok(()),
+        };
+        if let Err(e) = r {
+            eprintln!("%Error: trace write failed: {e}");
+        }
+    }
+}
+
+impl<W: 'static> Drop for Dumper<W> {
+    fn drop(&mut self) {
+        self.close();
+    }
+}

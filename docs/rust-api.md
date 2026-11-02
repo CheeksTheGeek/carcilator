@@ -79,10 +79,16 @@ the Rust API are thin layers over the same functions (`value.rs`: formats, puts,
 13 missing). After v7-rustapi: 32 of 34. After v8-rustapi2 and v8-inline: 36 of 36 (row 34 is
 `--inline-rust`); row 16's `debug(n)` is a deliberate no-op (there is nothing to print).
 
-Not done in v8-rustapi2 (and why): `forceable` (row 6 of the brief; see docs/cxx-shim.md),
-`$dumpfile`/`$dumpvars` driving a tracer inside a `--binary` model (t_trace_timing1,
-t_timing_osc: the kernel ignores `$dumpvars`, so no file is written; a separate feature from the
-trace API), t_assert_ctl_arg's last six lines (concurrent assertions that fire in the time step
+Done in v8-dumpforce: `$dumpfile`/`$dumpvars` in native code (`SysFn::DumpFile`/`DumpVars`, the
+kernel's model-internal `Dumper`, which uses the same `Tracer` and `Table` as `TraceFile`: opened
+by the first `$dumpvars` on the `$dumpfile` name, fed at the end of every eval, closed at the end
+of the run; `$dumpon/off/all/flush/limit` are ignored, as in Verilator; `ContextRef::{dumpfile,
+set_dumpfile}`), and `forceable` (a `/*verilator forceable*/` or `.vlt forceable` bit-vector
+variable or net gets two VPI variables, `<x>__VforceEn` and `<x>__VforceVal`, that a Rust main
+reaches through `Vpi::var(..).put`, and a C++ main through `rootp->t__DOT__x__VforceEn`).
+Forceable arrays and structs are not done (t_forceable_unpacked_*, t_forceable_array_*).
+
+Not done in v8-rustapi2 (and why): t_assert_ctl_arg's last six lines (concurrent assertions that fire in the time step
 that runs `$finish`: the native kernel stops the step at `$finish`) and its `coverage.dat`
 (`--coverage-user` `cover` points are not in the Rust coverage database).
 

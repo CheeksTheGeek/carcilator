@@ -191,8 +191,21 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 if let Some(b) = named {
                     self.m_path.push(b.name().to_string());
                 }
-                for c in statements_all(s) {
+                // `label: cover ...` arrives as a named block holding only the directive.
+                let kids = statements_all(s);
+                let lone = kids
+                    .iter()
+                    .filter(|c| !matches!(c.kind(), SK::Empty | SK::VariableDeclaration))
+                    .count()
+                    == 1;
+                for c in kids {
+                    if let (Some(b), true) = (named, lone)
+                        && matches!(c.kind(), SK::ImmediateAssertion | SK::ConcurrentAssertion)
+                    {
+                        self.cover_label = Some(b.name().to_string());
+                    }
                     self.stmt(c);
+                    self.cover_label = None;
                 }
                 if named.is_some() {
                     self.m_path.pop();
@@ -632,6 +645,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             ASSERT
         };
         self.set_loc(sp);
+        let user = if is_cover {
+            self.cov_user_point(sp)
+        } else {
+            None
+        };
         let on = self.assert_ctl_get(AssertQuery::On, ty, dir);
         self.when(on, |me| {
             let c = me.cond_of(cond);
@@ -639,6 +657,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             me.set_loc(sp);
             me.b.branch(c, tb, fb);
             me.b.switch_to(tb);
+            if let Some(id) = user {
+                me.cov_hit_id(id);
+            }
             if let Some(p) = pass {
                 let g = me.assert_ctl_get(AssertQuery::PassOnNonvacuous, ty, dir);
                 me.when(g, |me| me.stmt(p));

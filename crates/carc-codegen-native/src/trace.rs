@@ -21,6 +21,29 @@ use crate::vpi::{Shape, shape};
 use carc_ir::{DefKind, Design, Idx, InstId, PortDir, Resolution, VarKind};
 use std::fmt::Write as _;
 
+/// The waveform format `$dumpvars` opens (`--trace`/`--trace-vcd`, `--trace-fst`, `--trace-saif`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TraceFormat {
+    /// `--trace` and `--trace-vcd`.
+    #[default]
+    Vcd,
+    /// `--trace-fst`.
+    Fst,
+    /// `--trace-saif`.
+    Saif,
+}
+
+impl TraceFormat {
+    /// The `carcilator_rt::native::trace::Format` variant name.
+    pub(crate) fn rt_name(self) -> &'static str {
+        match self {
+            TraceFormat::Vcd => "Vcd",
+            TraceFormat::Fst => "Fst",
+            TraceFormat::Saif => "Saif",
+        }
+    }
+}
+
 /// `--trace-*` settings that shape the table (`V3Options`).
 #[derive(Clone, Debug)]
 pub struct TraceOpts {
@@ -39,6 +62,12 @@ pub struct TraceOpts {
     /// `--no-trace-top`: the top module's ports are not traced in the wrapper scope
     /// (V3LinkLevel clears `trace` on the primary IO); the module's own scope still holds them.
     pub no_top: bool,
+    /// The format `$dumpvars` opens.
+    pub format: TraceFormat,
+    /// The model name the wrapper scope carries when it is not in the top instance's name
+    /// (`vlSymsp->name()`): `--main-top-name` of a `--binary` build, empty by default (no
+    /// wrapper; the top ports then sit in `$rootio`). `None`: `TOP`.
+    pub model_name: Option<String>,
 }
 
 impl Default for TraceOpts {
@@ -51,6 +80,8 @@ impl Default for TraceOpts {
             underscore: false,
             structs: false,
             no_top: false,
+            format: TraceFormat::default(),
+            model_name: None,
         }
     }
 }
@@ -372,7 +403,10 @@ pub(crate) fn table_code(
     let full = d.insts[top].name.as_str();
     let (wrap, topn) = match full.split_once('.') {
         Some((a, b)) => (a.to_string(), b.to_string()),
-        None => ("TOP".to_string(), full.to_string()),
+        None => (
+            o.model_name.clone().unwrap_or_else(|| "TOP".to_string()),
+            full.to_string(),
+        ),
     };
     let mut g = Gen {
         d,
@@ -413,10 +447,19 @@ pub(crate) fn table_code(
         "fn trace_table() -> &'static carcilator_rt::native::trace::Table<World> {\n    use carcilator_rt::native::trace::{Form as TF, PrefixType, SigDirection, SigKind, SigType, Table, put_bits, put_real, put_slice};\n    static TABLE: std::sync::OnceLock<Table<World>> = std::sync::OnceLock::new();\n    TABLE.get_or_init(|| {\n    let mut t: Table<World> = Table::default();\n",
     );
     let _ = writeln!(s, "    t.push({wrap:?}, PrefixType::ScopeModule, 0, 0);");
-    if !o.no_top {
+    if !o.no_top && !g.top_ports.is_empty() {
+        // A model with no name has no wrapper scope to hold the top ports: they go in `$rootio`
+        // (`V3TraceDecl` primary IO path).
+        let rootio = wrap.is_empty();
+        if rootio {
+            s.push_str("    t.push(\"$rootio\", PrefixType::ScopeModule, 0, 0);\n");
+        }
         for p in &g.top_ports {
             s.push_str(p);
             s.push('\n');
+        }
+        if rootio {
+            s.push_str("    t.pop();\n");
         }
     }
     s.push_str(&g.out);

@@ -838,8 +838,8 @@ impl<'a> Sched<'a> {
             (self.uref(u.index()).inst, edges(&un.clocks), edges(&un.async_resets))
         };
         let k0 = key(first);
-        !k0.1.is_empty()
-            && us.iter().all(|u| {
+        if k0.1.is_empty()
+            || !us.iter().all(|u| {
                 let un = &units[**u];
                 un.class == UnitClass::Clocked
                     && key(u) == k0
@@ -849,6 +849,78 @@ impl<'a> Sched<'a> {
                         .iter()
                         .all(|a| a.slot != slot)
             })
+        {
+            return false;
+        }
+        // Their stores must hit pairwise disjoint bits of an element whatever the addresses are
+        // (the lane writers of a RAM model, `mem[addr][8*i+7:8*i] <= ..`): then no two bodies can
+        // write the same bit in one cycle and the order the queued writes apply in is not
+        // observable. Writers that may collide (the same element bits under dynamic addresses)
+        // stay dynamic, where the interpreter's order applies (Verilator's differs).
+        let CellKind::Var(_, var) = self.g.cells[CellId::new(slot.index())].kind else {
+            return false;
+        };
+        let mut lanes: Vec<Vec<(u64, u64)>> = Vec::new();
+        for u in us {
+            match self.element_ranges(**u, var) {
+                Some(r) => lanes.push(r),
+                None => return false,
+            }
+        }
+        lanes.iter().enumerate().all(|(i, a)| {
+            lanes[i + 1..]
+                .iter()
+                .all(|b| a.iter().all(|x| b.iter().all(|y| x.1 <= y.0 || y.1 <= x.0)))
+        })
+    }
+
+    /// The bits of an element of array `var` that the process behind unit `u` stores to, all of
+    /// them constant part selects (`var[addr][lsb +: w]`); `None` when the body stores to the
+    /// variable any other way, or calls anything that could.
+    fn element_ranges(&self, u: UnitId, var: VarId) -> Option<Vec<(u64, u64)>> {
+        let r = self.uref(u.index());
+        let inst = &self.d.insts[r.inst];
+        let def = &self.d.defs[inst.def];
+        let UnitOrigin::Proc(p) = self.unit(u.index()).origin else {
+            return None;
+        };
+        let body = &def.bodies[def.procs[p].body];
+        let konst = |v: ValueId| match &body.values[v].op {
+            Op::Const(Const::Bits(b)) if b.unknown.iter().all(|x| *x == 0) && b.value.len() == 1 => {
+                Some(b.value[0])
+            }
+            _ => None,
+        };
+        let mut out = Vec::new();
+        for vd in body.values.iter() {
+            match &vd.op {
+                Op::Call { .. } | Op::DpiCall { .. } | Op::SysCall(..) => return None,
+                Op::Write { place, .. } => {
+                    let mut root = place;
+                    let mut sel = None;
+                    loop {
+                        match root {
+                            Place::Slice(b, lsb, w, SliceDir::Fixed | SliceDir::Up) => {
+                                if sel.is_some() {
+                                    return None;
+                                }
+                                sel = Some((konst(*lsb)?, u64::from(*w)));
+                                root = b;
+                            }
+                            Place::Index(b, _) | Place::Field(b, _) => root = b,
+                            Place::Concat(_) | Place::Hier(..) => return None,
+                            _ => break,
+                        }
+                    }
+                    if matches!(root, Place::Var(v) if *v == var) {
+                        let (lo, w) = sel?;
+                        out.push((lo, lo + w));
+                    }
+                }
+                _ => {}
+            }
+        }
+        (!out.is_empty()).then_some(out)
     }
 
     fn run(&mut self, pkg_inits: Vec<(PkgId, VarId)>) -> Schedule {

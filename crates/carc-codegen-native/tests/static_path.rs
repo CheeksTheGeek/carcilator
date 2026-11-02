@@ -73,6 +73,25 @@ fn unpacked_arrays_run_static() {
     );
 }
 
+#[test]
+fn ram_lane_writers_testbench_load_and_x_compare_run_static() {
+    // The testbench RAM model of the RTLMeter cores: byte-lane clocked writers of one array, an
+    // `initial` loading it through a hierarchical name, `=== 1'bx` on the read data. Every unit
+    // is static (the plan used to keep the writers, their readers and the loader dynamic).
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/ram_lanes_static.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "ram_lanes_static");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("lane 3"), "{}", got.1);
+    assert!(got.1.contains("rd 15"), "{}", got.1);
+    assert_eq!(
+        last_static_units(),
+        22,
+        "only the clock generator and the stimulus stay dynamic"
+    );
+}
+
 /// Write `name.sv` with `$readmem` initials over the data files in a scratch directory.
 fn readmem_design(name: &str, decls: &str, init: &str, body: &str) -> (PathBuf, String) {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);

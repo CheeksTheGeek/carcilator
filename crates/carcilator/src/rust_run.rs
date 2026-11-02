@@ -274,6 +274,14 @@ fn main_rust_inner(opts: &Options, design: &sv_lang::Design, diag: &mut Diag) ->
     }
     crate::stats::stage("elab");
     count_design(&d, "Design, ops before opt");
+    // `--l2-name <name>`: the scope of the top module prints as `<name>` instead of the module's
+    // own name (`V3LinkLevel`: the wrapper cell takes the name).
+    if !opts.l2_name.is_empty() {
+        for i in 0..d.tops.len() {
+            let t = d.tops[i];
+            d.insts[t].name = carc_ir::Symbol::new(&opts.l2_name);
+        }
+    }
     // Traced variables are observable: dead-store elimination keeps them.
     let traced =
         opts.trace || opts.trace_enabled_vcd || opts.trace_enabled_fst || opts.trace_enabled_saif;

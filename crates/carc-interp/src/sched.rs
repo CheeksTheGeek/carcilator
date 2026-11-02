@@ -2460,9 +2460,18 @@ pub(crate) fn resolve_net(
                     }
                     best = match best {
                         Some((bs, _)) if bs > st => best,
-                        Some((bs, bv)) if bs == st => {
-                            Some((bs, if bv == val { bv } else { Bit::X }))
-                        }
+                        // Equal strengths that disagree: X by the LRM; Verilator's two-state
+                        // domain ORs the drivers of one strength (V3Tristate `aggregateTriSameStrength`).
+                        Some((bs, bv)) if bs == st => Some((
+                            bs,
+                            if bv == val {
+                                bv
+                            } else if two_state && bv != Bit::X && val != Bit::X {
+                                Bit::One
+                            } else {
+                                Bit::X
+                            },
+                        )),
                         _ => Some((st, val)),
                     };
                 }

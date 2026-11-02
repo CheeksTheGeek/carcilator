@@ -56,7 +56,7 @@ pub fn resolve_net(
         && res != WOR
         && drivers.iter().any(|d| strengths.iter().any(|s| s.0 == d.0));
     if graded {
-        return resolve_graded(res, drivers, strengths, prev);
+        return resolve_graded(res, two, drivers, strengths, prev);
     }
     let w = prev.width();
     if drivers.iter().all(|d| d.1.width() >= w) {
@@ -69,6 +69,7 @@ pub fn resolve_net(
 /// disagree (or an unknown) give X, a `highz` side contributes nothing. Same as the interpreter.
 fn resolve_graded(
     res: u8,
+    two: bool,
     drivers: &[(usize, BitVec)],
     strengths: &Strengths,
     prev: &BitVec,
@@ -93,7 +94,18 @@ fn resolve_graded(
             }
             best = match best {
                 Some((bs, _)) if bs > st => best,
-                Some((bs, bv)) if bs == st => Some((bs, if bv == val { bv } else { Bit::X })),
+                // Equal strengths that disagree: X by the LRM; Verilator's two-state domain ORs
+                // the drivers of one strength (V3Tristate `aggregateTriSameStrength`).
+                Some((bs, bv)) if bs == st => Some((
+                    bs,
+                    if bv == val {
+                        bv
+                    } else if two && bv != Bit::X && val != Bit::X {
+                        Bit::One
+                    } else {
+                        Bit::X
+                    },
+                )),
                 _ => Some((st, val)),
             };
         }

@@ -24,6 +24,16 @@ pub fn accepted(d: &Diagnostic) -> Option<&'static str> {
     let stmt_start = m[..off].rfind([';', '\n']).map_or(0, |i| i + 1);
     let before = &m[stmt_start..off];
     match name {
+        // Any struct, union or array is a legal net data type in Verilator, whatever its member
+        // types (t_tri_struct, t_tri_struct_packed: `inout struct {bit x;}`).
+        "InvalidNetType"
+            if !matches!(
+                crate::compile::quoted_name(&d.message),
+                Some("real" | "shortreal" | "realtime" | "string" | "event")
+            ) =>
+        {
+            Some("Verilator accepts struct, union and array net types with 2-state members")
+        }
         // V3LinkParse/V3Width never constant-fold the index of a continuous-assignment target
         // (t_cover_line:345 `assign tab[clk ? 1 : 0] = 1`, t_tri_select `assign W[A1] = ...`).
         "ConstEvalNonConstVariable"

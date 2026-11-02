@@ -2453,7 +2453,16 @@ fn lower_conns<'d>(
     // Ports in the child's port order; connections are matched by port name.
     let mut by_name: HashMap<String, Option<sv_lang::Expression<'d>>> = HashMap::new();
     for pc in child.sym.instance_port_connections() {
-        by_name.insert(pc.port().name().to_string(), pc.expression());
+        // A variable on an inout port is an error to slang (`InOutVarPortConn`, accepted by
+        // Verilator, t_tri_struct): the bound expression is wrapped in an `Invalid` node.
+        let e = pc.expression().map(|e| {
+            if e.kind() == sv_lang_kinds::ExpressionKind::Invalid {
+                e.invalid_child().unwrap_or(e)
+            } else {
+                e
+            }
+        });
+        by_name.insert(pc.port().name().to_string(), e);
     }
     let cdef_vars: Vec<(VarId, String)> = cinfo
         .port_by_name

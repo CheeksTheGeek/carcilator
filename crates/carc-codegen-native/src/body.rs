@@ -1086,6 +1086,20 @@ impl<'a, 'b> Em<'a, 'b> {
             }
             None => String::new(),
         };
+        // The common shape (a plain bit-vector variable, whole or a bit select, no net) is one
+        // runtime call instead of five lines: Caliptra's force-aware stores were 110 MB of Rust.
+        if can_part
+            && pr.net.is_none()
+            && pr.elems.is_empty()
+            && pr.dsteps.is_empty()
+            && !self.cx.dirty.contains(&(c as usize))
+            && nv.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            return match &pr.lsb {
+                None => format!("k.store_f({c}, &mut {}, {nv});\n", pr.root),
+                Some(_) => format!("k.store_fs({c}, &mut {}, lb, &{nv});\n", pr.root),
+            };
+        }
         let landed = if can_part {
             let held = self.store_core_in(pr, nv, CoreMode::Held);
             format!(

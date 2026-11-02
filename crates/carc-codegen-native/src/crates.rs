@@ -292,15 +292,24 @@ fn publish(text: &str, kind: Kind) -> String {
 pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> Option<Split> {
     let chunks = flatten_mods(src);
     let mut nodes: Vec<Node> = chunks.iter().map(|c| classify(c)).collect();
-    // a lone `;` (the tail of `static X: T = T { .. };`) belongs to the item before it
+    // a lone `;` (the tail of `static X: T = T { .. };` or `use a::{b};`) joins the item before it:
+    // the lexer returns contiguous slices, so the pair is one slice of `src`
+    let base = src.as_ptr() as usize;
     let mut merged: Vec<Node> = Vec::with_capacity(nodes.len());
-    let mut glued_semi: Vec<(usize, &str)> = Vec::new();
     for nd in nodes.drain(..) {
-        if nd.kind == Kind::Global && nd.text.trim() == ";" {
-            if let Some(l) = merged.len().checked_sub(1) {
-                glued_semi.push((l, nd.text));
+        if nd.kind == Kind::Global
+            && nd.text.trim() == ";"
+            && let Some(prev) = merged.last_mut()
+        {
+            let (po, pl) = (prev.text.as_ptr() as usize - base, prev.text.len());
+            let so = nd.text.as_ptr() as usize - base;
+            let end = so + nd.text.len();
+            if po + pl == so && end <= src.len() && src.is_char_boundary(end) {
+                prev.text = &src[po..end];
+                continue;
             }
-            continue;
+            // not contiguous (a peeled module boundary): the semicolon is lost; refuse
+            return None;
         }
         merged.push(nd);
     }
@@ -431,10 +440,7 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
         return None;
     }
     let mut libs = Vec::new();
-    let mut semi: HashMap<usize, &str> = HashMap::new();
-    for (l, t) in &glued_semi {
-        semi.insert(*l, t);
-    }
+    let semi: HashMap<usize, &str> = HashMap::new();
     let crate_name = |k: usize| format!("{prefix}_c{k}");
     let build = |gs: &[u32], k_self: Option<usize>| -> (String, Vec<usize>) {
         let mut deps: Vec<usize> = Vec::new();
@@ -527,7 +533,7 @@ mod tests {
 
     fn sample() -> String {
         let mut s = String::from(
-            "#![allow(unused)]\nuse std::fmt;\npub struct W { pub a: u8 }\nimpl W { pub fn new() -> W { W { a: 0 } } }\n",
+            "#![allow(unused)]\nuse std::{fmt, io};\npub struct W { pub a: u8 }\nimpl W { pub fn new() -> W { W { a: 0 } } }\n",
         );
         for i in 0..6 {
             s.push_str(&format!(
@@ -560,6 +566,8 @@ mod tests {
             assert_eq!(all.matches(&format!("pub fn f{i}(")).count(), 1, "f{i}");
         }
         assert!(all.contains("pub static X"));
+        // `use` with a brace group keeps its semicolon in every crate
+        assert!(sp.libs.iter().all(|l| l.src.contains("use std::{fmt, io};")));
     }
 
     #[test]

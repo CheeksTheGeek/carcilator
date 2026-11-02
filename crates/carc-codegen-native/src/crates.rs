@@ -62,6 +62,8 @@ struct Node<'a> {
     name: Option<String>,
     /// For an `impl`: the implemented type's name.
     target: Option<String>,
+    /// More names the item defines (`thread_local!` statics).
+    extra: Vec<String>,
     pinned: bool,
 }
 
@@ -126,6 +128,7 @@ fn classify(chunk: &str) -> Node<'_> {
         kind: Kind::Global,
         name: None,
         target: None,
+        extra: Vec::new(),
         pinned: pinned_attr,
     };
     if rest.starts_with("#![") || rest.is_empty() || rest.starts_with(';') {
@@ -177,6 +180,24 @@ fn classify(chunk: &str) -> Node<'_> {
         if let Some(n) = name_after(r, kw) {
             node.kind = Kind::Other;
             node.name = Some(n.to_string());
+            return node;
+        }
+    }
+    // `thread_local! { static A: T = ..; }`: the statics are the item's names
+    if let Some(m) = r.strip_prefix("thread_local!") {
+        let mut names: Vec<String> = Vec::new();
+        let mut rest = m;
+        while let Some(i) = rest.find("static ") {
+            rest = &rest[i + 7..];
+            let n = ident_len(rest);
+            if n > 0 {
+                names.push(rest[..n].to_string());
+            }
+        }
+        if let Some(first) = names.first().cloned() {
+            node.kind = Kind::Other;
+            node.name = Some(first);
+            node.extra = names;
             return node;
         }
     }
@@ -345,6 +366,9 @@ fn publish(text: &str, kind: Kind) -> String {
     if kind == Kind::Impl || kind == Kind::Global {
         return t;
     }
+    if strip_prefix_attrs(&t).0.starts_with("thread_local!") {
+        return t.replace("static ", "pub static ");
+    }
     let (rest, _) = strip_prefix_attrs(&t);
     if rest.starts_with("pub ") || rest.starts_with("pub(") {
         return t;
@@ -431,7 +455,7 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
     // name -> groups
     let mut names: HashMap<&str, Vec<u32>> = HashMap::new();
     for (i, nd) in nodes.iter().enumerate() {
-        if let Some(n) = &nd.name {
+        for n in nd.name.iter().chain(nd.extra.iter()) {
             let v = names.entry(n.as_str()).or_default();
             let g = group_of[i] as u32;
             if !v.contains(&g) {
@@ -662,6 +686,15 @@ mod tests {
         assert!(out.contains("pub type WI2 = WI1;") && out.contains("pub type WI4 = WI1;"), "{out}");
         assert!(out.contains("pub struct WI3"), "a different initialiser keeps its own type");
         assert_eq!(out.matches("impl WI").count(), 2, "{out}");
+    }
+
+    #[test]
+    fn thread_local_statics_are_named_items() {
+        let s = "struct W;\nthread_local! {\n    static WARNS: std::cell::RefCell<u8> = const { std::cell::RefCell::new(0) };\n}\nfn f() { WARNS.with(|w| {}); }\nfn g() { f(); }\nfn main() {}\n";
+        let sp = split(s, "t", 10, 100).expect("split");
+        let all: String = sp.libs.iter().map(|l| l.src.as_str()).collect();
+        assert!(all.contains("pub static WARNS"), "{all}");
+        assert!(!sp.main_rs.contains("thread_local"));
     }
 
     #[test]

@@ -381,3 +381,62 @@ loaded host; E902 has 77 of 14818 units dynamic as before).
 Steps 2 and 3 of the brief (wide values in typed dynamic processes; four-state pads and `biu_pad_htrans`), and the
 full dhry run: EL2 is at 31x per cycle on the x100 proxy, not yet 10x. The remaining 166 dynamic units and their
 activations per cycle have not been profiled yet.
+
+---
+
+# Lane v8-speed: per-cycle speed on the cores that timed out (2026-11-02)
+
+Start: integ/v13 `84a5f65`. Host CPUs 16-31, one build at a time, stdout compared with Verilator's.
+
+## 18. What the profile said
+
+* **VeeR-EH1:default dhry is not a dynamic-set explosion.** It has 15 dynamic units of 13474, like EH1:asic. It
+  runs 38000 iterations (13.1 M cycles); EH1:asic runs 22000 (7.6 M). Per cycle default was 35% slower (4.9 against
+  7.6 kcycles/s) because the 15 dynamic units were wide or function-calling comb units on the BitVec path
+  (`q0eff/q1eff` 256-bit lvalue concatenation 13% of all samples, nine functions "keeping a local between calls",
+  a compilation-unit function `f_Enc8to3`, 14 memory-model arrays).
+* **The dirty-bit combinational evaluation costs ~20 ns per executed step, a straight unconditional call ~3 ns.**
+  Measured on EH1 with `CARC_PROF_GEN=1`: 130 M steps in 2.8 s of 5.2 s (se-post), 4000 steps per cycle (a third of
+  all 11870). The cost is the per-step data-dependent branches (bit test, "changed?"), the mark stores and the
+  indirect `match`, not the units. With `CARC_NO_DIRTY=1` the whole post list runs at ~3-4 ns/step and totals the same.
+* **E203:default** (1885 dynamic units): 946 were `assert property (... (^i_dat) !== 1'bx)` of `sirv_gnrl_xchecker`
+  (one per flop): a preponed sampling thread and a kill counter each. On two-state storage the property cannot fail
+  (Verilator folds it to a constant).
+* **EL2:asic** (969 dynamic units, 924 `LatchGlitch`): the clock gate `always @(CK,en) if (!CK) en_ff = en;
+  Q = CK & en_ff` has a comb-written `CK` (the output of the previous gate), which the Exact rule treats as glitchy.
+
+## 19. What changed
+
+| change | where | effect |
+|---|---|---|
+| comb dirty bits per **cluster** of `CARC_CLUSTER` (default 8) consecutive steps: straight-line cluster function, outputs compared once per cluster, one `s.dm` bit per cluster, a reader before a later writer in its cluster re-marks it | `stat.rs` | EH1 dhry x100 5.4 -> 4.1 s; sweep 1/4/8/16/32/64: 6.3/4.4/4.1/4.6/4.2/4.3 s (cluster size flat above 8) |
+| function locals built bit by bit (`e[0] = ..; e[1] = ..`, constant part/bit selects of a plain vector) count as assigned once they cover it | `carc-analyze footprint.rs static_locals_fresh` | removes "static function keeps a local between calls" (9 EH1, 30 EH2 units) |
+| lvalue concatenation of wide values (`{q1eff, q0eff} = ...`) | `fast/wide.rs store_w` | q0eff/q1eff static |
+| package / compilation-unit function calls in the static path (generic over the state type) | `fast.rs ensure_func`, `stat.rs` | `f_Enc8to3` static |
+| a latch whose control is a **glitch-free clock** (not comb-driven, a copy of one, or `clk & en` with `en` a latch transparent only while the same clock is low) is not a LatchGlitch in Exact mode | `carc-schedule build.rs glitch_free_clock` | EL2:asic 969 -> 45 dynamic |
+| concurrent `assert property (x !== 1'bx)` on a two-state operand without pass action is not built | `carc-elab assertion.rs` (outside the lane) | E203 1885 -> 318 dynamic |
+
+## 20. Numbers (stdout identical to Verilator's unless stated)
+
+| design | before | after |
+|---|---|---|
+| EH1:default dhry `+iterations=100` | 9.1 s | 4.1 s |
+| EH1:default dhry `+iterations=1000` | | 27.9 s (11.8 kcycles/s steady) => full 38000 iterations about 1010 s (Verilator 75 s) |
+| EL2:asic hello | 7.4 s | 0.75 s (relaxed was 0.92 s) |
+| EL2:asic cmark | timeout 1800 s | 826 s (Verilator 37 s) |
+| E203:nodelay hello | 3.6 s | 1.06 s, 318 of 25099 dynamic |
+| E203:nodelay cmark `+iterations=1` | > 900 s | 416 s (2.7 kcycles/s; the 45-iteration run needs ~23 M cycles, about 8500 s: still timeout) |
+
+## 21. What is left
+
+* **E203** still spends 84% of its time in event-driven code (38 activations per cycle, 16 waiters per notify): the
+  `sirv_gnrl_icb_arbt` arbiters (`LatchGlitch`, `for` loops writing `j`), the 32 `dout[i] = (dout_pre[i] === 1'bx) ? 0 : ..`
+  units on the testbench RAM and the RAM arrays themselves (`mem_r`), which a one-shot `initial` block writes through
+  a hierarchical name (`ITCM.mem_r[i] = ...`), so the array leaves the native fields and its clocked users go dynamic.
+  The same shape keeps `imem/lmem` (EH1/EL2/EH2) and the `iccm/dccm` banks dynamic. Next step: let the general
+  emitter reach native arrays (or run the one-shot initial before the static state exists).
+* **Four-state values in the static path** (505 E203 units, 35 E902, 18 E906/C906, 1024 + a 10240-bit value in C906).
+* Cluster formation is by position in the topological order only; clustering by instance/driver locality would
+  cut the 213 M steps run (130 M strictly needed).
+* EH2, E902, E906, C906 were not re-measured in this lane (EH2: 30 "keeps a local" and 17 "wide value reached an
+  integer-only path" units remain to be looked at).

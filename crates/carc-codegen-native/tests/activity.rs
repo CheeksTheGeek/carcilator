@@ -209,3 +209,86 @@ fn testbench(top: &mut Vdut) -> i32 {
     assert!(out.contains("TB DONE bad=0"), "testbench output: {out}");
     assert_eq!(code, 0);
 }
+
+/// A clock gate (`always @(CK, en) if (!CK) en_ff = en; Q = CK & en_ff`), and one gated by the
+/// output of the first: the gated clock cannot glitch, so the latch is exact on the static path
+/// (lane v8-speed). The flops on the gated clocks count only while their gate is open.
+#[test]
+fn nested_clock_gates_are_static_and_exact() {
+    let out = check(
+        "act_clkgate",
+        r#"module gate(input logic en, input logic clk, output logic q);
+  logic en_ff;
+  always @(clk, en) begin
+    if (!clk) en_ff = en;
+  end
+  assign q = clk & en_ff;
+endmodule
+module top;
+  logic clk = 0;
+  logic [7:0] n = 0, a = 0, b = 0;
+  logic en1 = 0, en2 = 0, g1, g2;
+  always #5 clk = ~clk;
+  gate u1 (.en(en1), .clk(clk), .q(g1));
+  gate u2 (.en(en2), .clk(g1), .q(g2));
+  always @(posedge clk) begin
+    n <= n + 8'd1;
+    en1 <= n[2];
+    en2 <= n[1] ^ n[3];
+  end
+  always @(posedge g1) a <= a + 8'd1;
+  always @(posedge g2) b <= b + 8'd3;
+  initial begin
+    #400 $display("n=%0d a=%0d b=%0d", n, a, b);
+    $finish;
+  end
+endmodule
+"#,
+        4,
+    );
+    assert!(out.contains("n="), "{out}");
+}
+
+/// A function whose result is built bit by bit, a compilation-unit function and a wide
+/// concatenation target are all emitted in the static path.
+#[test]
+fn bitwise_results_unit_functions_and_wide_concat_targets() {
+    let out = check(
+        "act_static_fn",
+        r#"function automatic logic [2:0] enc8(input logic [7:0] d);
+  logic [2:0] e;
+  e[0] = d[1] | d[3] | d[5] | d[7];
+  e[1] = d[2] | d[3] | d[6] | d[7];
+  e[2] = d[4] | d[5] | d[6] | d[7];
+  return e;
+endfunction
+module top;
+  logic clk = 0;
+  logic [7:0] cnt = 8'd1;
+  logic [2:0] p, r;
+  logic [127:0] lo, hi;
+  logic [255:0] src;
+  always #5 clk = ~clk;
+  function [3:0] dec2(input [1:0] i);
+    dec2[3] = i[1] & i[0];
+    dec2[2] = i[1] & ~i[0];
+    dec2[1] = ~i[1] & i[0];
+    dec2[0] = ~i[1] & ~i[0];
+  endfunction
+  assign p = enc8(cnt);
+  assign r = dec2(cnt[1:0]);
+  assign {hi, lo} = src;
+  always @(posedge clk) begin
+    cnt <= {cnt[6:0], cnt[7] ^ cnt[5]} + 8'd1;
+    src <= {src[254:0], cnt[0]} ^ {32{cnt}};
+  end
+  initial begin
+    #300 $display("p=%0d r=%0d hi=%h lo=%h", p, r, hi, lo);
+    $finish;
+  end
+endmodule
+"#,
+        3,
+    );
+    assert!(out.contains("p="), "{out}");
+}

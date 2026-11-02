@@ -576,15 +576,41 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
         .iter()
         .map(|ns| ns.iter().any(|&i| nodes[i].cold))
         .collect();
+    // A cold component stays cold unless hot code needs it (`World::new` calls `winit_*`, which
+    // call the `wi*_init_*` functions): what hot code depends on is hot, closed over dependencies.
+    let pure_cold: Vec<bool> = comps
+        .iter()
+        .map(|comp| comp.iter().all(|&g| gcold[g as usize]))
+        .collect();
+    let mut hot_needed = vec![false; comps.len()];
+    for ci in (0..comps.len()).rev() {
+        // the binary crate (`main`) calls into everything and says nothing about hotness
+        if comps[ci].iter().any(|&g| gpinned[g as usize]) {
+            continue;
+        }
+        if !pure_cold[ci] || hot_needed[ci] {
+            for &g in &comps[ci] {
+                for &h in &adj[g as usize] {
+                    let hc = comp_of[h as usize];
+                    if hc != ci {
+                        hot_needed[hc] = true;
+                    }
+                }
+            }
+        }
+    }
     let mut pass = vec![0u8; comps.len()];
     for (ci, comp) in comps.iter().enumerate() {
+        if pure_cold[ci] && !hot_needed[ci] {
+            pass[ci] = 2;
+            continue;
+        }
         let has_fn = comp.iter().any(|&g| {
             gnodes[g as usize]
                 .iter()
                 .any(|&i| nodes[i].kind == Kind::Fn)
         });
-        let all_cold = comp.iter().all(|&g| gcold[g as usize]);
-        let mut p = if all_cold { 2 } else { u8::from(has_fn) };
+        let mut p = u8::from(has_fn);
         for &g in comp {
             for &h in &adj[g as usize] {
                 let hc = comp_of[h as usize];

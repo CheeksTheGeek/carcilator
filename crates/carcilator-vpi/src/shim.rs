@@ -747,7 +747,7 @@ pub extern "C" fn carc_shim_trace_is_open(id: i32) -> i32 {
 
 /// Read public variable `name` (dotted full name, `top.t.sub.x`) into `out[0..n]` (limbs);
 /// returns its limb count (0: no such variable). The VPI core does the read
-/// ([`core::read_bits`]).
+/// (`core::read_bits`).
 #[unsafe(no_mangle)]
 pub extern "C" fn carc_shim_var_get(name: *const c_char, out: *mut u64, n: usize) -> usize {
     let Some(core::Found::Var(vh)) = core::lookup(&name_of(name), core::Within::Root) else {
@@ -765,7 +765,7 @@ pub extern "C" fn carc_shim_var_get(name: *const c_char, out: *mut u64, n: usize
 }
 
 /// Write public variable `name` from `v[0..n]`; false if there is no such variable. The VPI
-/// core does the write and wakes the kernel ([`core::write_bits`]).
+/// core does the write and wakes the kernel (`core::write_bits`).
 #[unsafe(no_mangle)]
 pub extern "C" fn carc_shim_var_set(name: *const c_char, v: *const u64, n: usize) -> i32 {
     use carcilator_rt::native::bitvec::BitVec;

@@ -340,10 +340,10 @@ mod tests {
             timeunit: -12,
             kind: ScopeKind::Module,
         };
-        let mut t = Table::default();
-        t.scopes = vec![scope("top.sub"), scope("top"), scope("TOP")];
-        t.vars = vec![var(1, "port_o"), var(1, "PARAM"), var(0, "x"), var(2, "p")];
-        register_table(t);
+        register_table(Table {
+            scopes: vec![scope("top.sub"), scope("top"), scope("TOP")],
+            vars: vec![var(1, "port_o"), var(1, "PARAM"), var(0, "x"), var(2, "p")],
+        });
         let text = scopes_dump_text();
         let norm: String = text
             .lines()

@@ -14,13 +14,16 @@ use crate::prefix::PrefixStack;
 use crate::tracer::{Backend, TraceConfig, timescaled_str};
 use crate::types::{Form, PrefixType, SigDecl, last_word};
 
+/// Creates the next numbered file by name.
+type OpenNext<W> = Box<dyn FnMut(&str) -> io::Result<W>>;
+
 /// How `VerilatedVcd` rolls over into numbered files: the header goes to `<name>_cat0000`, the
 /// dump continues in `_cat0001` and moves on to the next whenever more than `size` bytes of
 /// the current one have been flushed.
 struct Rollover<W> {
     size: u64,
     filename: String,
-    open: Box<dyn FnMut(&str) -> io::Result<W>>,
+    open: OpenNext<W>,
     /// `m_wroteBytes`: bytes flushed to the current file.
     wrote: u64,
 }

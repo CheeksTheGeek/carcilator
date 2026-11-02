@@ -278,7 +278,7 @@ pub struct Thread<W> {
     pub comb_late: bool,
     /// Subscribed by [`Kernel::subscribe_rearm`]: the next run only arms the thread again.
     pub rearm: bool,
-    /// Bumped by [`Kernel::redirect`]: queued runs of an older generation are dropped.
+    /// Bumped by `Kernel::redirect`: queued runs of an older generation are dropped.
     pub run_gen: u32,
 }
 

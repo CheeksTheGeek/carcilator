@@ -798,6 +798,7 @@ pub(crate) fn resolve_inline_c(d: &mut carc_ir::Design, rust: bool) {
         classes,
         imports,
         inline_c,
+        files,
         ..
     } = d;
     let mut fix = |bodies: &mut [carc_ir::Body]| {
@@ -850,6 +851,10 @@ pub(crate) fn resolve_inline_c(d: &mut carc_ir::Design, rust: bool) {
                         ret_bits,
                         rust,
                         pure_fn: pure,
+                        at: (
+                            files.file_name(b.values[vid].loc).to_string(),
+                            b.values[vid].loc.line,
+                        ),
                     });
                     let cty = |t: TypeId| -> DpiC {
                         let w = types.bits_info(t).map_or(32, |i| i.width);

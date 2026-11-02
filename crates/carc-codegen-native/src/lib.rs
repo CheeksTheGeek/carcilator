@@ -25,6 +25,7 @@ mod dpi;
 mod dpi_stat;
 mod fast;
 mod hier;
+pub mod inline_rust;
 mod model;
 mod modsplit;
 mod stat;

@@ -185,6 +185,11 @@ fn main_rust_inner(opts: &Options, design: &sv_lang::Design, diag: &mut Diag) ->
     // `CARCILATOR_CODEGEN=native` selects the standalone native generator; designs it does not
     // emit yet (`Unsupported`) fall back to the hybrid with a note on stderr.
     // `CARCILATOR_CODEGEN=native-only` reports them as unsupported instead (no hybrid).
+    if d.inline_c.iter().any(|c| c.rust) && codegen_env().is_none() && check_file().is_none() {
+        return fail(
+            "%Error: carcilator: --inline-rust needs the native generator (CARCILATOR_CODEGEN=native); the interpreter does not run Rust text",
+        );
+    }
     if (codegen_env().is_some() || check_file().is_some())
         && let Some(code) = native_flow(opts, &d, mdir, &ws, &prefix)
     {
@@ -586,7 +591,15 @@ fn native_flow(
     }
     // A C++ `main` and `$c` text are compiled against the shim headers (`Verilated::`,
     // `VL_PRINTF`, `V<top>`), whose entry points live in carcilator-vpi; `--vpi` links it anyway.
-    if !gopts.vpi && (parts.cpp_main.is_some() || !d.inline_c.is_empty()) {
+    // `--inline-rust`: the `$c` text is Rust, compiled into the model with the DPI module
+    // (`carc_codegen_native::inline_rust`); only C++ `$c` needs the shim and a host compiler.
+    let inline_mod = match carc_codegen_native::inline_rust::module(d) {
+        Ok(m) => m,
+        Err(e) => return Some(fail(&format!("%Error-UNSUPPORTED: carcilator: {e}"))),
+    };
+    let mut inline_map: Option<(Vec<carc_codegen_native::inline_rust::InlineSpan>, u32)> = None;
+    let cxx_inline = d.inline_c.iter().any(|c| !c.rust);
+    if !gopts.vpi && (parts.cpp_main.is_some() || cxx_inline) {
         gopts.extra_deps.push(format!(
             "carcilator-vpi = {{ path = {:?} }}",
             gopts
@@ -610,7 +623,17 @@ fn native_flow(
         || parts.cpp_main.is_some()
         || !d.inline_c.is_empty()
     {
-        if let Some(src) = crate::dpi_lib::rust_module(opts) {
+        let user_rs = crate::dpi_lib::rust_module(opts);
+        if user_rs.is_some() || inline_mod.is_some() {
+            let mut src = user_rs.unwrap_or_default();
+            if let Some((text, spans)) = inline_mod {
+                if !src.is_empty() && !src.ends_with('\n') {
+                    src.push('\n');
+                }
+                let offset = src.lines().count() as u32;
+                src.push_str(&text);
+                inline_map = Some((spans, offset));
+            }
             gopts.dpi_rust = Some(src);
         } else {
             let libs = match crate::dpi_lib::classify(opts) {
@@ -665,7 +688,7 @@ fn native_flow(
     let report = match carc_codegen_native::generate(renamed.as_ref().unwrap_or(d), &gopts, &nws) {
         Ok(r) => r,
         Err(carc_codegen_native::GenError::Unsupported(why)) => {
-            if codegen_env() == Some(true) {
+            if codegen_env() == Some(true) || d.inline_c.iter().any(|c| c.rust) {
                 return Some(fail(&format!(
                     "%Error-UNSUPPORTED: carcilator: unsupported by the native generator: {why}"
                 )));
@@ -692,8 +715,14 @@ fn native_flow(
     let built = match carc_codegen_native::build(&report, &target) {
         Ok(p) => p,
         Err(e) => {
+            let msg = match &inline_map {
+                Some((spans, off)) => {
+                    carc_codegen_native::inline_rust::map_diagnostics(&e.to_string(), spans, *off)
+                }
+                None => e.to_string(),
+            };
             return Some(fail(&format!(
-                "{e}\n%Error: carcilator: cargo build of the generated crates failed"
+                "{msg}\n%Error: carcilator: cargo build of the generated crates failed"
             )));
         }
     };

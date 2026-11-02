@@ -474,6 +474,16 @@ fn table_code(d: &Design, main_rs: &str, top_scope: &str) -> String {
         }
     }
     s.push_str("    carcilator_rt::native::vpi::register_table(t);\n}\n\n");
+    // Table scope of each instance, for the handle of a Rust `$c` (`carcilator_rt::inline`).
+    let mut of = vec![usize::MAX; d.insts.len()];
+    for &(ii, sc) in &scope_of {
+        of[ii] = sc;
+    }
+    let _ = writeln!(
+        s,
+        "#[allow(dead_code)]\nfn inline_scope(inst: usize) -> usize {{\n    const OF: [usize; {}] = {of:?};\n    OF.get(inst).copied().unwrap_or(usize::MAX)\n}}\n",
+        of.len()
+    );
     s.push_str(&fns);
     if fns.contains("vpi_member(") || fns.contains("vpi_get_none") {
         s.push_str(MEMBER_HELPERS);
@@ -488,6 +498,25 @@ pub(crate) fn has_public(d: &Design) -> bool {
             .iter()
             .any(|v| v.attrs.public && !matches!(v.kind, VarKind::Param { .. }))
     })
+}
+
+/// Register the model's table without the rest of `--vpi` (the handle of a Rust `$c` reads
+/// public variables through it).
+pub(crate) fn apply_table(d: &Design, main_rs: String, top_scope: &str) -> String {
+    let table = table_code(d, &main_rs, top_scope);
+    let mut s = main_rs;
+    for pat in [
+        "    let mut k: Kernel<World> = Kernel::new(",
+        "    let k: Kernel<World> = Kernel::new(",
+    ] {
+        if let Some(p) = s.find(pat) {
+            s.insert_str(p, "    vpi_register();\n");
+            break;
+        }
+    }
+    s.push('\n');
+    s.push_str(&table);
+    s
 }
 
 /// Turn the emitted `main_rs` into a `--vpi` program. `top_scope` is the name of the top scope

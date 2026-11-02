@@ -105,6 +105,9 @@ pub struct InlineC {
     /// `$cpure(...)`: an expression without side effects (no handle in the Rust form).
     #[serde(default)]
     pub pure_fn: bool,
+    /// Source file and line of the first `$c` with this text (error mapping, doc comments).
+    #[serde(default)]
+    pub at: (String, u32),
 }
 
 /// A piece of inline C++.

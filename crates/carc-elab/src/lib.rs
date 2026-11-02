@@ -51,7 +51,6 @@ mod sva_prop;
 mod sys;
 mod timing;
 mod tricheck;
-pub use tricheck::mentions_tristate;
 mod types;
 mod zset;
 
@@ -191,6 +190,22 @@ fn emit_located(diag: &mut Diag, m: &Msg, i: &DiagInfo) {
         Severity::Warning
     };
     diag.emit_ex(sev, Some(code), fl, &msg, &extra, no_context);
+}
+
+/// The V3Tristate restrictions of a lint run (`carc_elab::tricheck`) without elaborating the
+/// design: a lint run reports what Verilator's front end reports, and an elaboration gap of
+/// Carcilator's own is not one of those (t_display mentions `'bx` and must still lint clean).
+pub fn lint_tristate(design: &sv_lang::Design, diag: &mut Diag) {
+    let mut located = false;
+    for m in tricheck::check(design) {
+        if let Some(i) = &m.diag {
+            emit_located(diag, &m, i);
+            located = true;
+        }
+    }
+    if located {
+        diag.abort_if_warnings();
+    }
 }
 
 /// Elaborate `design` into CIR. Unsupported constructs are reported through `diag` as

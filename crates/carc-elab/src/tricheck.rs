@@ -870,12 +870,3 @@ fn text_mentions_tristate(text: &str) -> bool {
     ];
     WORDS.iter().any(|w| text.contains(w))
 }
-
-/// Does any source of `design` mention a construct that [`check`] reports on? A lint run
-/// elaborates only such designs.
-pub fn mentions_tristate(design: &Design) -> bool {
-    design
-        .syntax_trees()
-        .iter()
-        .any(|t| text_mentions_tristate(&t.text()))
-}

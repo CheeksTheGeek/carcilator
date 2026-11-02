@@ -57,12 +57,13 @@ fn main() {
 
     if opts.lint_only {
         // FSM coverage warnings come from elaboration (`V3FsmDetect`), which a lint run reaches.
-        // The tri-state restrictions of V3Tristate are found there too (`carc_elab::tricheck`);
-        // only a design that mentions a tri-state construct pays for the elaboration.
-        if let Some(design) = &design
-            && (opts.flag("coverage-fsm") || carc_elab::mentions_tristate(design))
-        {
-            let _ = carcilator::interp_run::elaborate(design, &mut diag, &opts);
+        // The tri-state restrictions of V3Tristate (`carc_elab::tricheck`) need only the syntax.
+        if let Some(design) = &design {
+            if opts.flag("coverage-fsm") {
+                let _ = carcilator::interp_run::elaborate(design, &mut diag, &opts);
+            } else {
+                carc_elab::lint_tristate(design, &mut diag);
+            }
             diag.abort_if_warnings();
         }
         return;

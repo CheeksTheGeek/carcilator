@@ -619,7 +619,7 @@ fn compile_with_c_functions(driver: &Driver) -> Option<(sv_lang::Design, Vec<Dia
             let b = src[at..].find('\n').map_or(src.len(), |k| at + k);
             src.get(a..b)
         });
-        !line.is_some_and(|l| l.contains("$c("))
+        !line.is_some_and(|l| l.contains("$c(") || l.contains("$cpure"))
     });
     Some((d, items))
 }

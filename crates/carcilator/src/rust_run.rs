@@ -560,7 +560,9 @@ fn native_flow(
         .iter()
         .any(|f| opts.flag(f));
     // Source meta-comments and `.vlt` `public*` entries (`carc_front::public_spec`).
-    let spec = if (gopts.vpi || parts.cpp_main.is_some()) && !all_public {
+    // A Rust `$c` reads and writes public variables through the same table (`--inline-rust`).
+    let inline_handle = d.inline_c.iter().any(|c| c.rust && !c.pure_fn);
+    let spec = if (gopts.vpi || parts.cpp_main.is_some() || inline_handle) && !all_public {
         carc_front::public_spec::collect(opts)
     } else {
         Vec::new()
@@ -570,7 +572,7 @@ fn native_flow(
     if parts.cpp_main.is_some() && (all_public || !spec.is_empty()) {
         gopts.vpi = true;
     }
-    if gopts.vpi && (all_public || !spec.is_empty()) {
+    if (gopts.vpi || inline_handle) && (all_public || !spec.is_empty()) {
         let mut m = renamed.take().unwrap_or_else(|| d.clone());
         for def in m.defs.iter_mut() {
             let module = def.name.as_str().to_owned();

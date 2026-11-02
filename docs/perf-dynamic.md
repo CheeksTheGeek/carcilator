@@ -524,3 +524,107 @@ Verilator code read: `V3Delayed.cpp:53-96` (array element NBAs are applied after
 mask, so disjoint lane writes compose in any order), `V3Unknown.cpp:207-231` (`visitEqNeqCase`: a case equality
 against a constant with an X/Z bit is replaced by 0, `!==` by 1, for every operand, since Verilator has no X values;
 the carc-opt fold here is the narrower, X-exact form: only when the other operand is known to have no X/Z bit).
+
+---
+
+# Lane v8-speed3: logically acyclic comb loops, the event kernel's comb threads (2026-11-02)
+
+Start: lane/v8-speed2 `1a37258`. Host CPUs 16-31, shared with other lanes (wall times were measured while builds and
+simulations ran beside them; treat them as +-15%). Stdout compared with Verilator's (`-` lines removed).
+
+## 27. What the profile said
+
+* **E203 nodelay (45-iteration cmark, ~23 M cycles)**: 273 dynamic units of 25099; 163 were `LatchGlitch` (a 107-unit and a
+  209-unit ICB valid/ready cycle between `e203_lsu_ctrl`, the TCM controllers, the BIU and `sirv_gnrl_icb_arbt`, plus the
+  QSPI/SPI FIFO loops) and the units they dragged in through the closure rules. The loop members are structurally cyclic at bit
+  level (`false_loop` finds 113 nodes on a cycle), but every cycle is switched off by a condition (the FIFO's `vld_r`,
+  the one-hot region compares): for each input the loop has one fixed point.
+* **After the loops were static** (cmark `+iterations=1`, `CARC_RT_PROF=1`, 12 764 samples): 27 dynamic units took 68% of the time:
+  thread bodies 40%, kernel 14%, notify 14%. The units are the `e203_clkgate` latches (`if (!clk_in) enb = ..` on
+  `hfclk`) and 9 inferred latches of the UARTs; the latches alone are 15.2 M activations (28 per cycle). The thread bodies
+  are typed and cheap; the cost was the re-subscription at the end of every run (`Terms::new()`, `bv(..)` per term, a sorted
+  insert into each cell's waiter list, the lazy sweep of the vacated waiter).
+* **E902 / E906 / C906** (+iterations=2 / 2 / 1, `CARC_RT_PROF=1`): E902 static-eval 47%, thread bodies 40% (the JTAG/TAP
+  state machines and gpio pads, which are four-state because `tb.jtg_tms` and the pads are undriven/`inout` nets, and the
+  `ahb_fifo`/`pmu` level-sensitive FSM blocks); E906 static-eval 93% (se-copyin+run 36%, se-post 30%, se-sample 7%,
+  se-commit 7%; dynamic units are 45 gpio-pad and pmu units); C906 thread bodies 44%, 127 threads (the PLIC's APB matrix,
+  12.5 M notifies, 60 M waiters walked).
+
+## 28. What changed
+
+| change | where | effect |
+|---|---|---|
+| A structurally cyclic comb loop that is fed by glitching logic stays static in Exact mode when three-valued simulation proves it has one fixed point for every input (`build/proof.rs`; module docs have the argument) | `carc-schedule build/proof.rs`, `carc-analyze footprint/sym.rs` | E203: 273 -> 27 dynamic units; cmark `+iterations=1` 77.8 s -> 13.2 s; full cmark ~3500 s -> 594 s |
+| Loop bits are functions of outside bits that other combinational units compute: the units driving them join the proof as feeders (`o_vld = vld` stays correlated), and the case-split choice follows the unknown cone through loop bits | `proof.rs` | needed for the cross-module FIFO loops |
+| A comb thread keeps one persistent waiter instead of re-subscribing each run (`subscribe_persistent`; the thread's own stores do not wake it, as the subscription made at the end of a run did not) | `carcilator-rt native/kernel.rs`, `design.rs`/`hier.rs` completion text | E203 cmark `+iterations=1` 13.2 -> 8.8 s; thread-body samples 5124 -> 1204; full cmark 594 -> 402 s; E902 -9% |
+| A `case` whose labels name every value of a two-state selector (<= 16 bits) has no `default` path: a level-sensitive FSM block (`always @(cur_state or ..) case (cur_state) 1'b0: ..; 1'b1: ..; endcase`) is not a latch | `carc-analyze footprint.rs live_successors` | E902: `ahb_fifo` FSM and its `ReadsDynamic` consumers static; cmark `+iterations=2` 24.7 -> 19.8 s; E203 27 -> 21 dynamic units |
+
+## 28b. Numbers (stdout identical to Verilator's, CPUs 16-31, other lanes running beside; +-15%)
+
+| design / test | before (v8-speed2 1a37258) | after |
+|---|---|---|
+| E203:nodelay hello | 0.42 s | 0.29 s |
+| E203:nodelay cmark `+iterations=1` (541305 cycles) | 77.8 s (7.0 kcycles/s) | 8.5 s (63 kcycles/s) |
+| E203:nodelay cmark, 45 iterations (23.0 M cycles; Verilator 47 s) | ~3500 s (extrapolated) | 402 s (loop proof alone: 594 s) |
+| E203 dynamic units | 273 of 25099 | 21 of 25099 |
+| E902 cmark, 120 iterations (55.5 M cycles; Verilator 167 s) | 1547 s | 1288 s |
+| E906 cmark (14.8 M cycles; Verilator 105 s) | 1262 s | 1071 s |
+| C906 memcpy (Verilator 34 s) | 614 s | 613 s |
+| EL2:default dhry (Verilator 50 s) | 860 s | 754 s |
+| EH1:default dhry (Verilator 75 s) | 752 s | 737 s |
+| EH2:default cmark_iccm_mt (Verilator 35 s) | 303 s | 304 s |
+| EH1:hiperf cmark_iccm `+iterations=1` (229087 cycles) | not measured | 41.8 s with `CARC_RT_PROF` (5.5 kcycles/s; 24 iterations about 930 s) |
+
+The unchanged rows (C906, EH1, EH2) have no loop, no inferred latch and no comb-thread cost in their dynamic set, so none of
+the changes applies. Regress over the scheduling filter plus `t_(unopt|converge)` (414 tests) on the final binary: native
+268 pass (baseline `docs/regress-status-native.tsv` 260 on the same tests, 8 `t_order_*` tests gained from earlier v8 lanes,
+none lost), native-only identical, interpreter 258 pass = baseline 258, no pass -> fail in any of the three.
+
+## 29. How the proof works, what it does not do
+
+Verilator breaks combinational cycles at cut variables and evaluates the logic that reads them with hybrid sensitivities
+until nothing changes (`V3SchedAcyclic.cpp:492-520` `breakCycles`, `:365-383` the `UNOPTFLAT` report and subgraph;
+`verilated.h:411-453` `VerilatedEvalLoop` and `verilated.cpp:4154-4160` the `DIDNOTCONVERGE` limit). Carcilator's schedule
+already has that settle loop (`CombStep::Loop`, emitted by `stat.rs`); what Exact mode lacked was a reason to believe the loop
+holds no state, because a state-holding loop (an SR latch built from two assigns) keeps a glitch the settled evaluation never
+shows. Verilator does not ask (it takes the settled value); here Exact stays the default and relaxing it is not offered.
+
+The rule: write each member's stores as Boolean functions of the bits it reads (`footprint/sym.rs`: two-state
+bit-vector ops over constant-select places, acyclic control flow merged by path conditions, `case`, lvalue
+concatenations; anything else makes the unit opaque). Make the loop's own bits unknown (X) and iterate the functions from X
+with the outside bits known (Eichelberger/Bryant ternary simulation); the least fixed point is below every Boolean fixed point, so
+if every bit that lies on a cycle of the simplified bit graph resolves, that is the only fixed point and any evaluation
+order from any start state reaches it. Outside bits are case-split (the one the unknown cone waits on most), up to 40 levels,
+30 000 splits and 400 M node evaluations; a proof over budget keeps the loop dynamic. E203's loops (107, 209, 45, 35, 11, 4 units) turn out to be
+acyclic once the Boolean identities (`x & ~x`, `c ? x : x`) are applied, so no split is needed there; the tests need splits.
+
+Tests: `shape.rs` `logically_acyclic_handshake_loop_is_one_static_settle_loop` (red first: `LatchGlitch`),
+`cross_coupled_nor_latch_stays_dynamic` (the proof must fail on a real latch), `equiv.rs` designs `ready_valid_loop` and
+`nor_latch_loop` (scheduled == interpreter over every input combination), `static_path.rs`
+`logically_acyclic_handshake_loop_runs_static` (hierarchy + concatenation lvalue port connection; native == interpreter;
+red first: 11 static units, 29 with the proof) and `exhaustive_case_without_default_is_not_a_latch` (red first: 3 static
+units, 4 with it).
+
+## 30. Step 2, the `e203_clkgate` latches: no exact rule
+
+`hfclk = test_mode ? hfextclk : (clk0_gated | clk1_gated)` (`e203_subsys_hclkgen`, `e203_subsys_gfcm`), each gated clock a
+glitch-free `en & clk` by the 7391fd6 rule. The OR of two glitch-free clocks glitches only when both sources change in one
+time step in opposite directions with both gates open; the design guarantees that by sequential invariants (the
+`clk0_sync_r`/`clk1_sync_r` handshake, `pllbypass` decided by software), which no per-unit rule can see, and the testbench's two
+clocks do coincide in time. So the latches stay event-driven; their cost was cut by the persistent subscription instead (section 28).
+A static form would be exact only with a proof that `enb1` is constant 0 or that the two enables are never both 1.
+
+## 31. Not done, with the measured reason
+
+* **Four-state values on the static path (step 4).** E902's remaining dynamic work is the JTAG/TAP machines and gpio pads
+  (~35 units, ~30% of cmark samples), E906/C906 the gpio pads and PLIC matrix. They are four-state because the testbench leaves
+  `jtg_tms` undriven and the pads are `inout`. A two-plane representation touches every typed op of `fast.rs`; not started.
+* **E906/C906 are static-eval bound** (E906 93% of samples: 1200 comb steps and 2.9 M evals-with-fire per 0.6 M cycles).
+* The clock-gate wake cost (15.2 M activations on E203) remains; each latch runs on every `hfclk` change.
+* **C906's 124 dynamic units** (of 47714; 20 forced) are the gpio pads (four-state) and a PLIC cascade: a clocked PLIC
+  flop array written non-blocking by a process the fast emitter cannot take (`store_arr`: "non-blocking or child-instance
+  write by a dynamic process") makes the arrays it touches leave the native fields, and the units reading them follow
+  (`FAST-ARRAY-PROC` in `CARC_FAST_LOG`). Thread bodies are 44% of its samples. Not changed.
+* Tried and dropped: a "changed?" guard around the notify/`dirty_in` of a dynamic store (E203 static evals stay at 2.23 M
+  because the evaluation is due to the clock edge, not the unchanged enable) and a persistent subscription for explicit
+  `always @(list)` threads (E902 thread bodies -2%: their cost is the four-state `BitVec` body, not the arming).

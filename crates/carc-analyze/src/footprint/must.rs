@@ -326,9 +326,9 @@ impl Must<'_, '_> {
             let mut changed = false;
             for b in region.iter().rev() {
                 let bi = b.index();
-                let succs: Vec<BlockId> = body.blocks[*b]
-                    .term
-                    .successors()
+                let succs: Vec<BlockId> = self
+                    .sc
+                    .live_successors(&body.blocks[*b].term)
                     .into_iter()
                     .filter(|s| inr[s.index()])
                     .collect();

@@ -381,3 +381,146 @@ loaded host; E902 has 77 of 14818 units dynamic as before).
 Steps 2 and 3 of the brief (wide values in typed dynamic processes; four-state pads and `biu_pad_htrans`), and the
 full dhry run: EL2 is at 31x per cycle on the x100 proxy, not yet 10x. The remaining 166 dynamic units and their
 activations per cycle have not been profiled yet.
+
+---
+
+# Lane v8-speed: per-cycle speed on the cores that timed out (2026-11-02)
+
+Start: integ/v13 `84a5f65`. Host CPUs 16-31, one build at a time, stdout compared with Verilator's.
+
+## 18. What the profile said
+
+* **VeeR-EH1:default dhry is not a dynamic-set explosion.** It has 15 dynamic units of 13474, like EH1:asic. It
+  runs 38000 iterations (13.1 M cycles); EH1:asic runs 22000 (7.6 M). Per cycle default was 35% slower (4.9 against
+  7.6 kcycles/s) because the 15 dynamic units were wide or function-calling comb units on the BitVec path
+  (`q0eff/q1eff` 256-bit lvalue concatenation 13% of all samples, nine functions "keeping a local between calls",
+  a compilation-unit function `f_Enc8to3`, 14 memory-model arrays).
+* **The dirty-bit combinational evaluation costs ~20 ns per executed step, a straight unconditional call ~3 ns.**
+  Measured on EH1 with `CARC_PROF_GEN=1`: 130 M steps in 2.8 s of 5.2 s (se-post), 4000 steps per cycle (a third of
+  all 11870). The cost is the per-step data-dependent branches (bit test, "changed?"), the mark stores and the
+  indirect `match`, not the units. With `CARC_NO_DIRTY=1` the whole post list runs at ~3-4 ns/step and totals the same.
+* **E203:default** (1885 dynamic units): 946 were `assert property (... (^i_dat) !== 1'bx)` of `sirv_gnrl_xchecker`
+  (one per flop): a preponed sampling thread and a kill counter each. On two-state storage the property cannot fail
+  (Verilator folds it to a constant).
+* **EL2:asic** (969 dynamic units, 924 `LatchGlitch`): the clock gate `always @(CK,en) if (!CK) en_ff = en;
+  Q = CK & en_ff` has a comb-written `CK` (the output of the previous gate), which the Exact rule treats as glitchy.
+
+## 19. What changed
+
+| change | where | effect |
+|---|---|---|
+| comb dirty bits per **cluster** of `CARC_CLUSTER` (default 8) consecutive steps: straight-line cluster function, outputs compared once per cluster, one `s.dm` bit per cluster, a reader before a later writer in its cluster re-marks it | `stat.rs` | EH1 dhry x100 5.4 -> 4.1 s; sweep 1/4/8/16/32/64: 6.3/4.4/4.1/4.6/4.2/4.3 s (cluster size flat above 8) |
+| function locals built bit by bit (`e[0] = ..; e[1] = ..`, constant part/bit selects of a plain vector) count as assigned once they cover it | `carc-analyze footprint.rs static_locals_fresh` | removes "static function keeps a local between calls" (9 EH1, 30 EH2 units) |
+| lvalue concatenation of wide values (`{q1eff, q0eff} = ...`) | `fast/wide.rs store_w` | q0eff/q1eff static |
+| package / compilation-unit function calls in the static path (generic over the state type) | `fast.rs ensure_func`, `stat.rs` | `f_Enc8to3` static |
+| a latch whose control is a **glitch-free clock** (not comb-driven, a copy of one, or `clk & en` with `en` a latch transparent only while the same clock is low) is not a LatchGlitch in Exact mode | `carc-schedule build.rs glitch_free_clock` | EL2:asic 969 -> 45 dynamic |
+| concurrent `assert property (x !== 1'bx)` on a two-state operand without pass action is not built | `carc-elab assertion.rs` (outside the lane) | E203 1885 -> 318 dynamic |
+
+## 20. Numbers (stdout identical to Verilator's unless stated)
+
+| design | before | after |
+|---|---|---|
+| EH1:default dhry `+iterations=100` | 9.1 s | 4.1 s |
+| EH1:default dhry `+iterations=1000` | | 27.9 s (11.8 kcycles/s steady) => full 38000 iterations about 1010 s (Verilator 75 s) |
+| EL2:asic hello | 7.4 s | 0.75 s (relaxed was 0.92 s) |
+| EL2:asic cmark | timeout 1800 s | 826 s (Verilator 37 s) |
+| E203:nodelay hello | 3.6 s | 1.06 s, 318 of 25099 dynamic |
+| E203:nodelay cmark `+iterations=1` | > 900 s | 416 s (2.7 kcycles/s; the 45-iteration run needs ~23 M cycles, about 8500 s: still timeout) |
+
+## 21. What is left
+
+* **E203** still spends 84% of its time in event-driven code (38 activations per cycle, 16 waiters per notify): the
+  `sirv_gnrl_icb_arbt` arbiters (`LatchGlitch`, `for` loops writing `j`), the 32 `dout[i] = (dout_pre[i] === 1'bx) ? 0 : ..`
+  units on the testbench RAM and the RAM arrays themselves (`mem_r`), which a one-shot `initial` block writes through
+  a hierarchical name (`ITCM.mem_r[i] = ...`), so the array leaves the native fields and its clocked users go dynamic.
+  The same shape keeps `imem/lmem` (EH1/EL2/EH2) and the `iccm/dccm` banks dynamic. Next step: let the general
+  emitter reach native arrays (or run the one-shot initial before the static state exists).
+* **Four-state values in the static path** (505 E203 units, 35 E902, 18 E906/C906, 1024 + a 10240-bit value in C906).
+* Cluster formation is by position in the topological order only; clustering by instance/driver locality would
+  cut the 213 M steps run (130 M strictly needed).
+* EH2, E902, E906, C906 were not re-measured in this lane (EH2: 30 "keeps a local" and 17 "wide value reached an
+  integer-only path" units remain to be looked at).
+
+---
+
+# Lane v8-speed2: testbench memories and four-state values on the static path (2026-11-02)
+
+Start: lane/v8-speed 4a26875. Host CPUs 16-31, shared with other lanes (wall times below were measured while
+other builds and simulations ran; treat them as +-15%). Stdout is compared with Verilator's (`-` lines removed).
+
+## 22. What the profile said
+
+* **E203 nodelay**: the TCM RAM models (`sirv_sim_ram`) are written by one clocked block **per byte lane**
+  (`mem_r[addr][8*i+7:8*i] <= din[..]`, MW blocks) plus a one-shot testbench `initial` that loads the array
+  through a hierarchical name. The schedule reported `Conflict(ProceduralShared)` for all the writers (a dynamic
+  address widens each store to the whole array, so the lanes "overlap"); they went dynamic, and the closure took
+  the ICB logic that reads the RAM output with them.
+* After that the planner refused the design outright (`unpacked array moved by dynamic code and read by comb`):
+  a native array the event-driven loader writes and static combinational logic reads had no change notification.
+* The 32 `dout[i] = (dout_pre[i] === 1'bx) ? 0 : dout_pre[i]` units were "four-state value in the static path":
+  the operand is two-state storage cast to four-state, compared against an X literal.
+
+## 23. What changed
+
+| change | where | effect |
+|---|---|---|
+| several clocked bodies of one instance with the same clock/reset edges, non-blocking writers of one array, whose stores are **constant part selects that are pairwise disjoint** (the byte-lane writers) are not a driver conflict (`element_ranges`: every store of the body must be `var[addr][const +: w]`, no calls or system tasks, no concat/hierarchical store) | `carc-schedule build.rs same_edge_nba_writers` | E203 ITCM/DTCM writers static |
+| a native array that event-driven code stores to (testbench loader, `$readmem`) and static combinational logic reads is a *dirty input*: the store's `k.dirty_in` marks the readers (flattened designs; the array has no value to compare, so both entry points of the static evaluation consume the dirty list) | `stat.rs` (`arr_arms`, `arr_in`) | the plan no longer fails; EH2/EH1/E203 loaders keep the arrays native |
+| `x === c` / `x !== c` where `c` has an X/Z bit and `x` is known binary folds to 0 / 1 (Verilator folds it for every `x`, `V3Unknown.cpp:207`) | `carc-opt fold.rs` (outside the lane) | 32 E203 units, 16 per fixture RAM, static |
+| static values up to 16384 bits (was 8192): the 10240-bit `int_in_id` of the C906 PLIC arbiter | `fast.rs MAX_WIDE` | C906: 4319 -> 127 dynamic units |
+
+## 24. Numbers (stdout identical to Verilator's unless stated)
+
+| design / test | before | after |
+|---|---|---|
+| E203:nodelay hello | 1.06 s | 0.29-0.35 s |
+| E203:nodelay cmark `+iterations=1` (541305 cycles) | 416 s (2.7 kcycles/s) | 82-86 s (6.5 kcycles/s); dynamic units 318 -> 273 of 25099 |
+| EH2:default hello | 3.1 s | 0.42 s |
+| EH2:default cmark_iccm_mt (Verilator 35 s) | timeout 1800 s | 303 s |
+| EH1:default dhry (Verilator 75 s) | timeout 1800 s | 752 s |
+| E906 cmark (Verilator 105 s) | 1590 s | 1262 s |
+| C906 memcpy / cmark (Verilator 34 / 35 s) | 642 / 598 s | 614 / 608 s (4319 -> 127 dynamic units, no per-cycle gain) |
+| EL2:default dhry (Verilator 50 s) | 850 s | 860 s (unchanged: nothing of this lane applies) |
+| E902 cmark (Verilator 167 s) | 2199 s | 1547 s |
+
+## 25. What is not done, with the measured reason
+
+* **E203 full cmark (45 iterations, ~23 M cycles) is still about 3500 s.** The 273 dynamic units are 163 `LatchGlitch`
+  (the ICB valid/ready handshake loop between `e203_lsu_ctrl` and the `sirv_gnrl_icb_arbt` instances: a 107-unit
+  comb cycle at bit level, 113 nodes on a cycle, structurally cyclic but logically acyclic; the clock-gate latches
+  of `e203_clkgate` read `hfclk`, an OR of two gated clocks of `e203_subsys_gfcm`, which the glitch-free-clock rule
+  cannot prove), 85 `FeedsDynamic`, 17 `ReadsDynamic`, 33 `Incomplete` (`OneHot0` and the now-fixed `===` units).
+  The hot threads (`sel_o_*` loops of the arbiters, 13-14% of all samples each) run through the general `BitVec`
+  emitter: the arbiter wires (`i_icb_cmd_*[ARBT_NUM]`, per-bit `assign i_bus_icb_cmd_sel[i]` generate loops) are
+  evicted from the native fields because several dynamic bodies drive disjoint bits of one net. An experiment that
+  counted only overlapping drivers as a resolved net (`Drivers::conflicts`) kept the nets native, but then a
+  dynamic implicit-sensitivity process reading a native array emitted `w.i0.s<N>` for a field that does not exist
+  (`hier.rs read_terms` has no array check); the experiment was reverted. A sound fix needs array change
+  notification for dynamic waiters, or a proof that the handshake loop has a unique fixed point.
+* **Four-state values in the static path** are not implemented (E902: 35 units, E906: 18, C906: 20; the JTAG/TAP
+  state machines and the gpio `inout` pads are genuinely four-state). Only the binary-operand `===` X fold above.
+  A two-plane (value, unknown) native representation is the missing piece; E902's four-state threads are ~13% of its
+  samples, the rest of its dynamic time is `LatchGlitch` in `x_ahb_fifo`/`x_pmu` (inferred latches).
+* **EH2:asic cmark_iccm** was not measured (12.5 GB build, above this lane's 12 GB cap). E902 (1547 s) and E906
+  (1262 s) now finish but only because of the generic changes above (E902's static-eval and `LatchGlitch`/four-state
+  threads are untouched); the E906 and C906 rows were measured with the build before the lane-disjointness narrowing
+  (same plans); EL2 dhry row likewise.
+* **C906** went from 4319 to 127 dynamic units but not faster: the 1024 `[u64; 160]` wide static units now dominate;
+  not profiled further.
+* The per-Definition plan (`design.rs`, `stat.rs` array pre-check) builds its `Fast` emitter with an empty
+  `ChildMap`, so a testbench `initial` writing a child's array by hierarchical name is only static after the design is
+  flattened (the CLI flattens; `carc-codegen-native` unit tests of a two-module fixture do not reach the static plan).
+  The new test therefore uses a one-module RAM model.
+
+## 26. Divergence
+
+Same-clock non-blocking writers of one array that may hit the same bits (two `always @(posedge clk) mem[a] <= x;`
+/ `mem[b] <= y;`) stay dynamic, where the interpreter's write order applies. On a colliding address Verilator applies
+the second block last, the interpreter the first (checked with a 20-line fixture: native == interpreter != Verilator,
+unchanged by this lane). Race-free designs, including every lane-writer RAM model, are unaffected.
+
+Verilator code read: `V3Delayed.cpp:53-96` (array element NBAs are applied after the clocked logic through
+`__Vdly_Set__`/`__Vdly_Dim__`/`__Vdly_Val__` guards or a `__Vdly_Mask__` merge: each write keeps its own element and
+mask, so disjoint lane writes compose in any order), `V3Unknown.cpp:207-231` (`visitEqNeqCase`: a case equality
+against a constant with an X/Z bit is replaced by 0, `!==` by 1, for every operand, since Verilator has no X values;
+the carc-opt fold here is the narrower, X-exact form: only when the other operand is known to have no X/Z bit).

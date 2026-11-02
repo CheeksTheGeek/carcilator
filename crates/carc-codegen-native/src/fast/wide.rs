@@ -383,8 +383,35 @@ impl Fast<'_> {
     }
 
     pub(super) fn store_w(&mut self, p: &Place, val: &str, vw: u32, nba: bool) -> Res<String> {
-        if matches!(p, Place::Concat(_)) {
-            return unsup("wide lvalue concatenation");
+        if let Place::Concat(ps) = p {
+            // `{a, b} = v`: the first part takes the most significant bits; every part is cut
+            // out of the value (as limbs) and stored by the path of its own width.
+            let mut parts = Vec::new();
+            for q in ps {
+                let l = self.resolve(q)?;
+                parts.push((q, l.w, l.root_w));
+            }
+            let tot: u32 = parts.iter().map(|x| x.1).sum();
+            if tot == 0 || tot > MAX_WIDE || parts.iter().any(|x| x.1 == 0) {
+                return unsup("lvalue concatenation of unsupported width");
+            }
+            let k = kw(tot);
+            let mut out = format!(
+                "{{ let cv: [u64; {k}] = {};\n",
+                as_arr(&conv(val, vw, tot), tot)
+            );
+            let mut sh = tot;
+            for (q, w, root_w) in parts {
+                sh -= w;
+                let part = sel_expr_w("cv", tot, &Off::Const(i64::from(sh)), w);
+                if root_w > 128 {
+                    out.push_str(&self.store_w(q, &part, w, nba)?);
+                } else {
+                    out.push_str(&self.store(q, &part, w, nba)?);
+                }
+            }
+            out.push_str("}\n");
+            return Ok(out);
         }
         let l = self.resolve(p)?;
         if matches!(l.root, Root::Const(_) | Root::Local(_)) {

@@ -674,7 +674,13 @@ fn plan_with(
         }
     }
     for ((di, _), out) in &fsink.borrow().done {
-        def_code.entry(*di).or_default().push_str(&out.text);
+        // package functions (key above every Definition index) go with the top Definition
+        let di = if *di >= crate::fast::PKG_KEY {
+            top_def.index()
+        } else {
+            *di
+        };
+        def_code.entry(di).or_default().push_str(&out.text);
         functions += 1;
     }
     for ((di, _), (text, n)) in &unit_text {
@@ -1146,7 +1152,9 @@ fn plan_with(
                 }
                 if def == top_def {
                     nat_arr.insert(i, a.ew);
-                    if watch.contains(&i) {
+                    // Flattened designs mark the readers of an array that event-driven code
+                    // stored to through the dirty list (`k.dirty_in`, no value to compare).
+                    if watch.contains(&i) && !dirty_ok {
                         return unsup("unpacked array moved by dynamic code and read by comb");
                     }
                 }
@@ -1565,8 +1573,17 @@ fn plan_with(
     } else {
         None
     };
-    let dirty_nw = both.len().div_ceil(64);
-    // Statements setting the dirty bits of the readers of variable `v` (not of step `skip`).
+    // Steps are evaluated in clusters of `cs` consecutive steps of the topological order: one
+    // dirty bit per cluster, the outputs compared once per cluster instead of once per step.
+    let cs: usize = std::env::var("CARC_CLUSTER")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|v: &usize| *v >= 1)
+        .unwrap_or(8);
+    let ncl = both.len().div_ceil(cs);
+    let dirty_nw = ncl.div_ceil(64);
+    // Statements setting the dirty bits of the readers of variable `v` (not of cluster `skip`,
+    // the writer's own; an array write marks only the clusters after the writer's).
     let marks_for = |v: usize, skip: Option<usize>| -> String {
         let mut out: Vec<String> = Vec::new();
         if let Some(rs) = dirty_readers.as_ref().and_then(|r| r.get(&v)) {
@@ -1576,6 +1593,7 @@ fn plan_with(
             // different elements of one array would mark each other for ever.
             let arr = nat_array(d, top_def, carc_ir::VarId::new(v)).is_some();
             for &r in rs {
+                let r = r / cs;
                 let skipped = match skip {
                     Some(i) if arr => r <= i,
                     Some(i) => r == i,
@@ -1585,11 +1603,9 @@ fn plan_with(
                     *words.entry(r / 64).or_default() |= 1u64 << (r % 64);
                 }
             }
-            out.extend(
-                words
-                    .iter()
-                    .map(|(w, m)| format!("s.dm[{w}] |= {m:#x}u64;")),
-            );
+            for (w, m) in &words {
+                out.push(format!("s.dm[{w}] |= {m:#x}u64;"));
+            }
         }
         if let Some(rs) = clk_readers.get(&v) {
             let mut words: BTreeMap<usize, u64> = BTreeMap::new();
@@ -1649,41 +1665,77 @@ fn plan_with(
     let mut in_fns = String::new();
     if dirty_readers.is_some() {
         let n = both.len();
-        let mut arms: Vec<String> = Vec::with_capacity(n);
-        for (i, st) in both.iter().enumerate() {
-            let outs: Vec<usize> = step_io(st)
-                .1
+        let prof_gen = std::env::var_os("CARC_PROF_GEN").is_some();
+        let ios: Vec<(BTreeSet<String>, BTreeSet<String>)> =
+            both.iter().map(|st| step_io(st)).collect();
+        let mut cl_calls: Vec<String> = Vec::with_capacity(ncl);
+        for c in 0..ncl {
+            let lo = c * cs;
+            let hi = ((c + 1) * cs).min(n);
+            // variables the cluster writes, in a stable order
+            let mut written: BTreeSet<usize> = BTreeSet::new();
+            for io in &ios[lo..hi] {
+                written.extend(io.1.iter().filter_map(|x| var_of(x)));
+            }
+            let outs: Vec<usize> = written
                 .iter()
-                .filter_map(|x| var_of(x))
-                .filter(|v| !marks_for(*v, Some(i)).is_empty())
+                .copied()
+                .filter(|v| !marks_for(*v, Some(c)).is_empty())
                 .collect();
-            let body = steps(&[*st], &format!("dc{i}_"), &mut code, &mut functions);
             let mut a = String::new();
             for (j, v) in outs.iter().enumerate() {
                 if !is_arr(*v) {
                     let _ = write!(a, "let o{j} = s.v{v}; ");
                 }
             }
-            a.push_str(&body.replace('\n', " "));
+            for (i, st) in both.iter().enumerate().take(hi).skip(lo) {
+                let body = steps(&[*st], &format!("dc{i}_"), &mut code, &mut functions);
+                a.push_str(&body.replace('\n', " "));
+                a.push(' ');
+            }
             for (j, v) in outs.iter().enumerate() {
+                let mut m = marks_for(*v, Some(c));
+                // a reader of the cluster before a later writer of the variable inside it needs
+                // another pass over the cluster
+                if !is_arr(*v)
+                    && let Some(rs) = dirty_readers.as_ref().and_then(|r| r.get(v))
+                {
+                    let key = format!("s.v{v}");
+                    let last_w = (lo..hi).rev().find(|i| ios[*i].1.contains(&key));
+                    if let Some(lw) = last_w
+                        && rs.iter().any(|r| (lo..hi).contains(r) && *r < lw)
+                    {
+                        let _ = write!(m, " s.dm[{}] |= {:#x}u64;", c / 64, 1u64 << (c % 64));
+                    }
+                }
                 if is_arr(*v) {
-                    let _ = write!(a, " {}", marks_for(*v, Some(i)));
+                    let _ = write!(a, " {m}");
                 } else {
-                    let _ = write!(a, " if s.v{v} != o{j} {{ {} }}", marks_for(*v, Some(i)));
+                    let _ = write!(a, "if s.v{v} != o{j} {{ {m} }} ");
                 }
             }
-            arms.push(format!("            {} => {{ {a} }}", i % 64));
-        }
-        let prof_gen = std::env::var_os("CARC_PROF_GEN").is_some();
-        let cnt0 = if prof_gen {
-            "        k.counts[0] += 1;\n"
-        } else {
-            ""
-        };
-        for (w, chunk) in arms.chunks(64).enumerate() {
+            let cnt = if prof_gen {
+                format!("k.counts[0] += {}; ", hi - lo)
+            } else {
+                String::new()
+            };
             let _ = writeln!(
                 code,
-                "#[inline(never)]\nfn dw{w}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    let mut m = s.dm[{w}];\n    while m != 0 {{\n        let b = m.trailing_zeros();\n        s.dm[{w}] &= !(1u64 << b);\n{cnt0}        match b {{\n{}\n            _ => {{}}\n        }}\n        m = s.dm[{w}];\n    }}\n}}\n",
+                "#[inline(never)]\nfn dc{c}(s: &mut D{tdi}, k: &mut Kernel<World>) {{ {cnt}{a} }}\n"
+            );
+            functions += 1;
+            cl_calls.push(format!(
+                "    if s.dm[{}] & {:#x}u64 != 0 {{ s.dm[{}] &= !{:#x}u64; dc{c}(s, k); }}",
+                c / 64,
+                1u64 << (c % 64),
+                c / 64,
+                1u64 << (c % 64)
+            ));
+        }
+        for (w, chunk) in cl_calls.chunks(64).enumerate() {
+            let _ = writeln!(
+                code,
+                "#[inline(never)]\nfn dw{w}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n  while s.dm[{w}] != 0 {{\n{}\n  }}\n}}\n",
                 chunk.join("\n")
             );
             functions += 1;
@@ -2130,7 +2182,18 @@ fn plan_with(
     let mut save = String::new();
     let mut incr = String::new();
     let mut incr_comb = String::new();
-    for v in &watch {
+    // Arrays that event-driven code writes (a testbench loading a RAM model): there is no value
+    // to compare, the store's `k.dirty_in` is the change; both entry points consume it.
+    let mut arr_arms = String::new();
+    for v in watch.iter().filter(|v| is_arr(**v)) {
+        let call = if comb_in.contains(v) && dirty_readers.is_some() {
+            format!(" {}", marks_for(*v, None))
+        } else {
+            String::new()
+        };
+        let _ = writeln!(arr_arms, "            {v} => {{{call} s.pm = true; }}");
+    }
+    for v in watch.iter().filter(|v| !is_arr(**v)) {
         let _ = write!(save, " s.ip{v} = s.v{v};");
         let call = if comb_in.contains(v) && dirty_readers.is_some() {
             format!(" {}", marks_for(*v, None))
@@ -2163,12 +2226,22 @@ fn plan_with(
     } else {
         ""
     };
+    let arr_in = if arr_arms.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "        for v in k.take_dirty() {{\n            match v as usize {{\n{arr_arms}                _ => {{}}\n            }}\n        }}\n"
+        )
+    };
     let entry = format!(
-        "    if first {{{save}\n        eval_ico(s, k);\n        eval_comb(s, k);\n{np_init}    }} else {{\n{incr}    }}\n{rd_call}"
+        "    if first {{{save}\n        eval_ico(s, k);\n        eval_comb(s, k);\n{np_init}    }} else {{\n{arr_in}{incr}    }}\n{rd_call}"
     );
     // A watched variable the static units write too: its own commits are not input changes.
     let mut resync = String::new();
-    for v in comb_in.iter().filter(|v| top_written.contains(v)) {
+    for v in comb_in
+        .iter()
+        .filter(|v| top_written.contains(v) && !is_arr(**v))
+    {
         let _ = writeln!(resync, "    s.ip{v} = s.v{v};");
     }
     let phase1 = if notify.is_empty() {
@@ -2208,7 +2281,7 @@ fn plan_with(
     };
     let _ = write!(
         code,
-        "#[inline(never)]\npub fn static_comb(w: &mut World, k: &mut Kernel<World>) {{\n    let s = &mut w.sd;\n    if !s.init_done {{\n        return;\n    }}\n    for v in k.take_dirty() {{\n        match v as usize {{\n{incr_comb}            _ => {{}}\n        }}\n    }}\n{rd_call}{resync}{notify_c}}}\n\n"
+        "#[inline(never)]\npub fn static_comb(w: &mut World, k: &mut Kernel<World>) {{\n    let s = &mut w.sd;\n    if !s.init_done {{\n        return;\n    }}\n    for v in k.take_dirty() {{\n        match v as usize {{\n{incr_comb}{arr_arms}            _ => {{}}\n        }}\n    }}\n{rd_call}{resync}{notify_c}}}\n\n"
     );
     functions += 1;
     // `CARC_PROF_GEN=1`: the generated evaluation tells the kernel's SIGPROF sampler which part

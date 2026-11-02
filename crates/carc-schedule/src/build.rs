@@ -388,6 +388,129 @@ impl<'a> Sched<'a> {
         (&self.a.defs[self.d.insts[r.inst].def], r)
     }
 
+    /// The body of a unit (a process or a port connection).
+    fn unit_body(&self, i: usize) -> Option<&'a Body> {
+        let (da, r) = self.local(i);
+        let u = &da.units[r.unit];
+        let def = &self.d.defs[da.def];
+        Some(match u.origin {
+            UnitOrigin::Proc(p) => &def.bodies[def.procs[p].body],
+            UnitOrigin::Conn { body, .. } => &def.bodies[body],
+        })
+    }
+
+    /// Is the unit a plain copy (`Copy`) or a two-input AND (`And`) of one-bit variables?
+    fn gate_shape(&self, i: usize) -> Option<bool> {
+        let u = self.unit(i);
+        if !u.class.is_comb_like() || u.writes.iter().count() != 1 {
+            return None;
+        }
+        let one_bit = |a: &Access| a.hi - a.lo == 1;
+        if !u.writes.iter().all(one_bit) || !u.reads.iter().all(one_bit) {
+            return None;
+        }
+        let body = self.unit_body(i)?;
+        let (mut reads, mut ands, mut writes) = (0, 0, 0);
+        for v in body.values.iter() {
+            match &v.op {
+                Op::Read(Place::Var(_)) => reads += 1,
+                Op::Write {
+                    place: Place::Var(_),
+                    kind: WriteKind::Blocking,
+                    ..
+                } => writes += 1,
+                Op::Bin(BinOp::And | BinOp::LogAnd, ..) => ands += 1,
+                _ => return None,
+            }
+        }
+        match (reads, ands, writes, u.reads.iter().count()) {
+            (1, 0, 1, 1) => Some(false),
+            (2, 1, 1, 2) => Some(true),
+            _ => None,
+        }
+    }
+
+    /// The combinational writers of a cell (none: it is moved by event-driven or clocked code).
+    fn comb_writers(&self, a: &Access) -> Vec<usize> {
+        self.g
+            .drivers
+            .writers(a)
+            .filter(|e| self.unit(e.unit.index()).class.is_comb_like())
+            .map(|e| e.unit.index())
+            .collect()
+    }
+
+    /// The cell a chain of plain copies starts from.
+    fn copy_root(&self, a: &Access) -> CellId {
+        let mut a = *a;
+        for _ in 0..32 {
+            let ws = self.comb_writers(&a);
+            if ws.len() == 1
+                && self.gate_shape(ws[0]) == Some(false)
+                && let Some(src) = self.unit(ws[0]).reads.iter().next()
+            {
+                a = *src;
+            } else {
+                break;
+            }
+        }
+        a.slot
+    }
+
+    /// Does `a` only change when its clock source changes, never glitch on the way to its settled
+    /// value? True for a cell nothing combinational drives, a copy of such a cell, and the clock
+    /// gate `q = clk & en` whose `en` is a latch that is transparent only while `clk` is low
+    /// (`always @(clk or en) if (!clk) en = d`): `en` moves only while `q` is held low, so `q` has
+    /// exactly the edges of `clk`.
+    fn glitch_free_clock(&self, a: &Access, depth: u32) -> bool {
+        if depth > 32 {
+            return false;
+        }
+        let ws = self.comb_writers(a);
+        match ws.len() {
+            0 => true,
+            1 => {
+                let u = self.unit(ws[0]);
+                match self.gate_shape(ws[0]) {
+                    Some(false) => u
+                        .reads
+                        .iter()
+                        .next()
+                        .is_some_and(|src| self.glitch_free_clock(src, depth + 1)),
+                    Some(true) => {
+                        let r: Vec<Access> = u.reads.iter().copied().collect();
+                        [(0, 1), (1, 0)].iter().any(|&(c, e)| {
+                            self.glitch_free_clock(&r[c], depth + 1)
+                                && self.is_latch_of(&r[e], self.copy_root(&r[c]))
+                        })
+                    }
+                    None => false,
+                }
+            }
+            _ => false,
+        }
+    }
+
+    /// Is `a` written only by one level-sensitive latch whose path is decided by `clock` alone?
+    fn is_latch_of(&self, a: &Access, clock: CellId) -> bool {
+        let ws = self.comb_writers(a);
+        if ws.len() != 1 {
+            return false;
+        }
+        let u = self.unit(ws[0]);
+        let r = self.uref(ws[0]);
+        if !self.facts[self.d.insts[r.inst].def.index()].hazard[r.unit.index()]
+            || u.writes.iter().count() != 1
+        {
+            return false;
+        }
+        let Some(ctl) = u.control_reads.as_ref() else {
+            return false;
+        };
+        let ctl = ctl.subtract(&u.writes);
+        ctl.iter().count() == 1 && ctl.iter().all(|c| self.copy_root(c) == clock)
+    }
+
     fn cell_name(&self, c: CellId) -> String {
         match self.g.cells[c].kind {
             CellKind::Var(inst, v) => {
@@ -700,6 +823,112 @@ impl<'a> Sched<'a> {
         v
     }
 
+    /// Are all of `us` clocked bodies of one instance with the same clock and reset edge terms,
+    /// writing `slot` only non-blockingly?
+    fn same_edge_nba_writers(&self, us: &[&UnitId], slot: SlotId) -> bool {
+        let units = &self.g.units;
+        let Some(first) = us.first() else {
+            return false;
+        };
+        let key = |u: &UnitId| {
+            let un = &units[*u];
+            let edges = |v: &[carc_analyze::units::EdgeRef]| -> Vec<(Edge, AccessSet)> {
+                v.iter().map(|e| (e.edge, e.acc.clone())).collect()
+            };
+            (
+                self.uref(u.index()).inst,
+                edges(&un.clocks),
+                edges(&un.async_resets),
+            )
+        };
+        let k0 = key(first);
+        if k0.1.is_empty()
+            || !us.iter().all(|u| {
+                let un = &units[**u];
+                un.class == UnitClass::Clocked
+                    && key(u) == k0
+                    && un
+                        .writes
+                        .subtract(&un.writes_nba)
+                        .iter()
+                        .all(|a| a.slot != slot)
+            })
+        {
+            return false;
+        }
+        // Their stores must hit pairwise disjoint bits of an element whatever the addresses are
+        // (the lane writers of a RAM model, `mem[addr][8*i+7:8*i] <= ..`): then no two bodies can
+        // write the same bit in one cycle and the order the queued writes apply in is not
+        // observable. Writers that may collide (the same element bits under dynamic addresses)
+        // stay dynamic, where the interpreter's order applies (Verilator's differs).
+        let CellKind::Var(_, var) = self.g.cells[CellId::new(slot.index())].kind else {
+            return false;
+        };
+        let mut lanes: Vec<Vec<(u64, u64)>> = Vec::new();
+        for u in us {
+            match self.element_ranges(**u, var) {
+                Some(r) => lanes.push(r),
+                None => return false,
+            }
+        }
+        lanes.iter().enumerate().all(|(i, a)| {
+            lanes[i + 1..]
+                .iter()
+                .all(|b| a.iter().all(|x| b.iter().all(|y| x.1 <= y.0 || y.1 <= x.0)))
+        })
+    }
+
+    /// The bits of an element of array `var` that the process behind unit `u` stores to, all of
+    /// them constant part selects (`var[addr][lsb +: w]`); `None` when the body stores to the
+    /// variable any other way, or calls anything that could.
+    fn element_ranges(&self, u: UnitId, var: VarId) -> Option<Vec<(u64, u64)>> {
+        let r = self.uref(u.index());
+        let inst = &self.d.insts[r.inst];
+        let def = &self.d.defs[inst.def];
+        let UnitOrigin::Proc(p) = self.unit(u.index()).origin else {
+            return None;
+        };
+        let body = &def.bodies[def.procs[p].body];
+        let konst = |v: ValueId| match &body.values[v].op {
+            Op::Const(Const::Bits(b))
+                if b.unknown.iter().all(|x| *x == 0) && b.value.len() == 1 =>
+            {
+                Some(b.value[0])
+            }
+            _ => None,
+        };
+        let mut out = Vec::new();
+        for vd in body.values.iter() {
+            match &vd.op {
+                Op::Call { .. } | Op::DpiCall { .. } | Op::SysCall(..) => return None,
+                Op::Write { place, .. } => {
+                    let mut root = place;
+                    let mut sel = None;
+                    loop {
+                        match root {
+                            Place::Slice(b, lsb, w, SliceDir::Fixed | SliceDir::Up) => {
+                                if sel.is_some() {
+                                    return None;
+                                }
+                                sel = Some((konst(*lsb)?, u64::from(*w)));
+                                root = b;
+                            }
+                            Place::Index(b, _) | Place::Field(b, _) => root = b,
+                            Place::Concat(_) | Place::Hier(..) => return None,
+                            _ => break,
+                        }
+                    }
+                    if matches!(root, Place::Var(v) if *v == var) {
+                        let (lo, w) = sel?;
+                        out.push((lo, lo + w));
+                    }
+                }
+                _ => {}
+            }
+        }
+        (!out.is_empty()).then_some(out)
+    }
+
     fn run(&mut self, pkg_inits: Vec<(PkgId, VarId)>) -> Schedule {
         let (d, g, o) = (self.d, self.g, self.o);
         let units = &g.units;
@@ -797,6 +1026,15 @@ impl<'a> Sched<'a> {
                 if n_exempt == 1 && rest.len() == 1 && units[*rest[0]].class == UnitClass::Clocked {
                     continue;
                 }
+                // Several clocked bodies of one instance on the same clock edge that only
+                // write the variable non-blockingly, where the overlap is not proved bit for bit
+                // (a dynamic array address widens each store to the whole array, so the byte
+                // lane writers of a RAM model `mem[addr][8*i+7:8*i] <= ..` all overlap): their
+                // queued writes apply in unit order, which is the order the bodies run in.
+                // At most one exempt `initial` / stimulus writer may join them.
+                if n_exempt <= 1 && !c.precise && self.same_edge_nba_writers(&rest, c.slot) {
+                    continue;
+                }
             }
             for u in &c.units {
                 self.add(u.index(), DynReason::Conflict(c.kind));
@@ -866,8 +1104,13 @@ impl<'a> Sched<'a> {
                     .as_ref()
                     .unwrap_or(&u.reads)
                     .subtract(&u.writes);
+                // a latch decided only by clocks that cannot glitch (clock-gate cells) is exact
                 if self.o.strictness == Strictness::Exact
                     && rd.iter().any(|a| comb_written[a.slot.index()])
+                    && !rd
+                        .iter()
+                        .filter(|a| comb_written[a.slot.index()])
+                        .all(|a| self.glitch_free_clock(a, 0))
                 {
                     if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
                         let w: Vec<String> =

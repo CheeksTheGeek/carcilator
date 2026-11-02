@@ -233,6 +233,32 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         self.b.ret(None);
     }
 
+    /// Is `e` a `!==` against a constant with unknown bits of an operand that is two-state here?
+    /// Then it is true at every tick.
+    fn never_x_check(&mut self, e: Expression<'d>) -> bool {
+        if e.kind() != sv_lang_kinds::ExpressionKind::BinaryOp
+            || e.binary_op() != Some(sv_lang::BinaryOp::CaseInequality)
+        {
+            return false;
+        }
+        let mut v = self.expr(e);
+        let body = self.b.body();
+        while let carc_ir::Op::Cast(x) | carc_ir::Op::ZExt(x) = body.values[v].op {
+            v = x;
+        }
+        if std::env::var_os("CARC_SVA_DEBUG").is_some() {
+            eprintln!("never_x_check: {:?}", body.values[v].op);
+        }
+        let carc_ir::Op::Bin(carc_ir::BinOp::CaseNe, a, b) = body.values[v].op else {
+            return false;
+        };
+        let unknown_const = matches!(
+            &body.values[b].op,
+            carc_ir::Op::Const(carc_ir::Const::Bits(c)) if c.unknown.iter().any(|u| *u != 0)
+        );
+        unknown_const && !self.b.info(a).four_state
+    }
+
     /// Lower one concurrent assertion at a clock tick (the enclosing process is `always @(clock)`).
     pub(crate) fn concurrent_assert(&mut self, s: Statement<'d>) {
         let sp = s.source_range();
@@ -290,6 +316,17 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             action(s.assertion_if_true()),
             action(s.assertion_if_false()),
         );
+        // `assert property (@(posedge clk) x !== 1'bx)` on a value that has no X in this
+        // simulator (two-state storage) cannot fail: Verilator folds it to a constant and drops
+        // it. Without a pass action nothing of it is observable, so it is not built (a design with
+        // one X checker per flop would otherwise carry thousands of idle threads).
+        if !is_cover
+            && pass.is_none()
+            && let crate::sva_ast::Prop::Seq(crate::sva_ast::Seq::Bool(e)) = &root.prop
+            && self.never_x_check(*e)
+        {
+            return;
+        }
         let bt: TypeId = self.b.types().bits(1, false, false);
         let n = self.cx.samp.pasts.len() + self.cx.samp.vars.len();
         let zero = self.b.uint(1, 0);

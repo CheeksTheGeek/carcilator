@@ -823,6 +823,34 @@ impl<'a> Sched<'a> {
         v
     }
 
+    /// Are all of `us` clocked bodies of one instance with the same clock and reset edge terms,
+    /// writing `slot` only non-blockingly?
+    fn same_edge_nba_writers(&self, us: &[&UnitId], slot: SlotId) -> bool {
+        let units = &self.g.units;
+        let Some(first) = us.first() else {
+            return false;
+        };
+        let key = |u: &UnitId| {
+            let un = &units[*u];
+            let edges = |v: &[carc_analyze::units::EdgeRef]| -> Vec<(Edge, AccessSet)> {
+                v.iter().map(|e| (e.edge, e.acc.clone())).collect()
+            };
+            (self.uref(u.index()).inst, edges(&un.clocks), edges(&un.async_resets))
+        };
+        let k0 = key(first);
+        !k0.1.is_empty()
+            && us.iter().all(|u| {
+                let un = &units[**u];
+                un.class == UnitClass::Clocked
+                    && key(u) == k0
+                    && un
+                        .writes
+                        .subtract(&un.writes_nba)
+                        .iter()
+                        .all(|a| a.slot != slot)
+            })
+    }
+
     fn run(&mut self, pkg_inits: Vec<(PkgId, VarId)>) -> Schedule {
         let (d, g, o) = (self.d, self.g, self.o);
         let units = &g.units;
@@ -918,6 +946,15 @@ impl<'a> Sched<'a> {
                 let n_exempt = c.units.iter().filter(|u| exempt[u.index()]).count();
                 let rest: Vec<&UnitId> = c.units.iter().filter(|u| !exempt[u.index()]).collect();
                 if n_exempt == 1 && rest.len() == 1 && units[*rest[0]].class == UnitClass::Clocked {
+                    continue;
+                }
+                // Several clocked bodies of one instance on the same clock edge that only
+                // write the variable non-blockingly, where the overlap is not proved bit for bit
+                // (a dynamic array address widens each store to the whole array, so the byte
+                // lane writers of a RAM model `mem[addr][8*i+7:8*i] <= ..` all overlap): their
+                // queued writes apply in unit order, which is the order the bodies run in.
+                // At most one exempt `initial` / stimulus writer may join them.
+                if n_exempt <= 1 && !c.precise && self.same_edge_nba_writers(&rest, c.slot) {
                     continue;
                 }
             }

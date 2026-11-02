@@ -1152,7 +1152,9 @@ fn plan_with(
                 }
                 if def == top_def {
                     nat_arr.insert(i, a.ew);
-                    if watch.contains(&i) {
+                    // Flattened designs mark the readers of an array that event-driven code
+                    // stored to through the dirty list (`k.dirty_in`, no value to compare).
+                    if watch.contains(&i) && !dirty_ok {
                         return unsup("unpacked array moved by dynamic code and read by comb");
                     }
                 }
@@ -2180,7 +2182,18 @@ fn plan_with(
     let mut save = String::new();
     let mut incr = String::new();
     let mut incr_comb = String::new();
-    for v in &watch {
+    // Arrays that event-driven code writes (a testbench loading a RAM model): there is no value
+    // to compare, the store's `k.dirty_in` is the change; both entry points consume it.
+    let mut arr_arms = String::new();
+    for v in watch.iter().filter(|v| is_arr(**v)) {
+        let call = if comb_in.contains(v) && dirty_readers.is_some() {
+            format!(" {}", marks_for(*v, None))
+        } else {
+            String::new()
+        };
+        let _ = writeln!(arr_arms, "            {v} => {{{call} s.pm = true; }}");
+    }
+    for v in watch.iter().filter(|v| !is_arr(**v)) {
         let _ = write!(save, " s.ip{v} = s.v{v};");
         let call = if comb_in.contains(v) && dirty_readers.is_some() {
             format!(" {}", marks_for(*v, None))
@@ -2213,12 +2226,22 @@ fn plan_with(
     } else {
         ""
     };
+    let arr_in = if arr_arms.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "        for v in k.take_dirty() {{\n            match v as usize {{\n{arr_arms}                _ => {{}}\n            }}\n        }}\n"
+        )
+    };
     let entry = format!(
-        "    if first {{{save}\n        eval_ico(s, k);\n        eval_comb(s, k);\n{np_init}    }} else {{\n{incr}    }}\n{rd_call}"
+        "    if first {{{save}\n        eval_ico(s, k);\n        eval_comb(s, k);\n{np_init}    }} else {{\n{arr_in}{incr}    }}\n{rd_call}"
     );
     // A watched variable the static units write too: its own commits are not input changes.
     let mut resync = String::new();
-    for v in comb_in.iter().filter(|v| top_written.contains(v)) {
+    for v in comb_in
+        .iter()
+        .filter(|v| top_written.contains(v) && !is_arr(**v))
+    {
         let _ = writeln!(resync, "    s.ip{v} = s.v{v};");
     }
     let phase1 = if notify.is_empty() {
@@ -2258,7 +2281,7 @@ fn plan_with(
     };
     let _ = write!(
         code,
-        "#[inline(never)]\npub fn static_comb(w: &mut World, k: &mut Kernel<World>) {{\n    let s = &mut w.sd;\n    if !s.init_done {{\n        return;\n    }}\n    for v in k.take_dirty() {{\n        match v as usize {{\n{incr_comb}            _ => {{}}\n        }}\n    }}\n{rd_call}{resync}{notify_c}}}\n\n"
+        "#[inline(never)]\npub fn static_comb(w: &mut World, k: &mut Kernel<World>) {{\n    let s = &mut w.sd;\n    if !s.init_done {{\n        return;\n    }}\n    for v in k.take_dirty() {{\n        match v as usize {{\n{incr_comb}{arr_arms}            _ => {{}}\n        }}\n    }}\n{rd_call}{resync}{notify_c}}}\n\n"
     );
     functions += 1;
     // `CARC_PROF_GEN=1`: the generated evaluation tells the kernel's SIGPROF sampler which part

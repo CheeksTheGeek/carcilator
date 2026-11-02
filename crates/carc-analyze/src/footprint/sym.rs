@@ -624,3 +624,29 @@ fn eval_op(
     };
     (r.len() == w).then_some(r)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dag_simplifies_boolean_identities() {
+        let mut d = Dag::new();
+        let x = d.var(SlotId::new(0), 0);
+        let y = d.var(SlotId::new(0), 1);
+        let nx = d.not(x);
+        assert_eq!(d.not(nx), x);
+        assert_eq!(d.and(x, nx), FALSE);
+        assert_eq!(d.or(x, nx), TRUE);
+        assert_eq!(d.xor(x, x), FALSE);
+        assert_eq!(d.and(x, TRUE), x);
+        assert_eq!(d.or(x, FALSE), x);
+        assert_eq!(d.mux(TRUE, x, y), x);
+        assert_eq!(d.mux(y, x, x), x);
+        assert_eq!(d.mux(y, TRUE, FALSE), y);
+        // the same function is the same node
+        assert_eq!(d.and(x, y), d.and(y, x));
+        let m = d.mux(y, x, nx);
+        assert!(matches!(d.nodes[m as usize], Nd::Mux(..)));
+    }
+}

@@ -715,3 +715,21 @@ fn cross_coupled_nor_latch_stays_dynamic() {
         sh.reasons(q)
     );
 }
+
+/// A loop that is a cycle only until the Boolean identity `q & ~q = 0` is applied: the functions have no
+/// cycle at all, so the proof needs no case split and the loop stays static although it is fed by
+/// comb logic (`a`) and the bit-level data-flow check sees a real cycle.
+#[test]
+fn loop_that_cancels_by_a_boolean_identity_is_static() {
+    let mut s = Spec::new();
+    let src = s.var("src");
+    let a = s.net("a");
+    s.proc_(P::Cont(a, v(src)));
+    let p = s.net("p");
+    let q = s.net("q");
+    let pp = s.proc_(P::Cont(p, or(v(a), and(v(q), not(v(q))))));
+    let pq = s.proc_(P::Cont(q, v(p)));
+    let sh = Sh::new(&s);
+    assert_eq!(sh.place(pp), Placement::Comb, "{:?}", sh.reasons(pp));
+    assert_eq!(sh.place(pq), Placement::Comb, "{:?}", sh.reasons(pq));
+}

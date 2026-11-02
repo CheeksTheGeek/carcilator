@@ -36,7 +36,7 @@ pub(crate) use wide::PRELUDE_WIDE;
 pub(crate) type ChildMap = HashMap<DefId, Vec<DefId>>;
 
 /// Largest width of a wide native value (`[u64; K]` fields).
-pub(crate) const MAX_WIDE: u32 = 8192;
+pub(crate) const MAX_WIDE: u32 = 16384;
 
 thread_local! {
     /// Wide (more than 128 bits) variables and arrays `(Definition, variable)` that the plan keeps

@@ -671,7 +671,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 match (name.as_str(), named) {
                     ("$dumpfile", Some(v)) => v,
                     ("$dumpfile", None) => self.sys_emit(void, SysFn::Ignored(name.clone()), vec![]),
-                    _ => self.sys_emit(void, SysFn::DumpVars, vec![]),
+                    _ => {
+                        let trace = self.cx.mode.trace;
+                        self.sys_emit(void, SysFn::DumpVars { trace }, vec![])
+                    }
                 }
             }
             n if n.starts_with("$dump") || matches!(n, "$timeformat" | "$printtimescale") => {

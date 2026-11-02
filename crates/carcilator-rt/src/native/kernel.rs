@@ -840,19 +840,14 @@ impl<W> Kernel<W> {
     where
         W: 'static,
     {
-        if self.dumper.is_some() {
+        let Some(path) = self.ctx.dump_open_request() else {
             return;
-        }
-        if self.ctx.dumpfile.is_empty() {
-            self.ctx
-                .print(b"%Warning: $dumpvar ignored as not preceded by $dumpfile\n");
-            return;
-        }
+        };
         let (unit, prec) = (self.ctx.time_unit, self.ctx.time_precision);
-        match super::trace::Dumper::open(table, format, &self.ctx.dumpfile, unit, prec) {
+        match super::trace::Dumper::open(table, format, &path, unit, prec) {
             Ok(d) => self.dumper = Some(Box::new(d)),
             Err(e) => {
-                let msg = format!("%Error: Cannot open {}: {e}\n", self.ctx.dumpfile);
+                let msg = format!("%Error: Cannot open {path}: {e}\n");
                 eprint!("{msg}");
             }
         }

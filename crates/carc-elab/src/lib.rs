@@ -84,6 +84,9 @@ pub struct ElabOptions {
     /// The model's instance name and a dot (`top.`) when the run gives the model a name: `%m` of
     /// a subroutine that no instance prefixes (package function, class method) starts with it.
     pub model_prefix: &'static str,
+    /// `--trace`, `--trace-vcd`, `--trace-fst` or `--trace-saif`: `$dumpvars` opens the dumper.
+    /// Without it Verilator prints `-Info: $dumpvar ignored, as Verilated without --trace`.
+    pub trace: bool,
     /// `--coverage`: covergroups register in the coverage database and the run writes it.
     pub coverage: bool,
     /// `--coverage-user` (also implied by `--coverage`): the pass action of `cover` directives
@@ -111,6 +114,7 @@ impl Default for ElabOptions {
             no_assert: false,
             no_stop_fail: false,
             model_prefix: "",
+            trace: false,
             coverage: false,
             coverage_user: false,
             coverage_max_bins: 1024,

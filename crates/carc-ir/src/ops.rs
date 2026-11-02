@@ -561,7 +561,11 @@ pub enum SysFn {
     /// (`_traceDumpOpen`); the level and scope arguments are ignored, as Verilator ignores them
     /// (`V3EmitCFunc.h` `AstDumpCtl`). `$dumpon`/`$dumpoff`/`$dumpall`/`$dumpflush`/`$dumplimit`
     /// are `Ignored`, as in Verilator.
-    DumpVars,
+    DumpVars {
+        /// The model is built with `--trace*`; without it the call only prints
+        /// `-Info: <file>:<line>: $dumpvar ignored, as Verilated without --trace`.
+        trace: bool,
+    },
     /// Accepted and ignored (`$dumpon`, `$dumpoff`, `$dumpall`, `$dumpflush`, `$dumplimit`).
     Ignored(String),
     /// `process::self()`: the argument is a freshly allocated process object that becomes the

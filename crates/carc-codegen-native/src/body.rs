@@ -3427,16 +3427,17 @@ impl<'a, 'b> Em<'a, 'b> {
                     "k.ctx.dumpfile = String::from_utf8_lossy(&{name}).into_owned();"
                 );
             }
-            SysFn::DumpVars => match self.cx.trace_fmt {
+            SysFn::DumpVars { trace } => match (*trace, self.cx.trace_fmt) {
                 // `_traceDumpOpen`: the dumper opens on the first `$dumpvars` and dumps at the end
                 // of every eval from then on.
-                Some(fmt) => {
+                (true, Some(fmt)) => {
                     let _ = writeln!(
                         self.out,
                         "k.dump_vars(trace_table(), carcilator_rt::native::trace::Format::{fmt});"
                     );
                 }
-                None => {
+                (true, None) => return unsup("$dumpvars in a model built without a trace table"),
+                (false, _) => {
                     let msg = format!(
                         "-Info: {file}:{line}: $dumpvar ignored, as Verilated without --trace\n"
                     );

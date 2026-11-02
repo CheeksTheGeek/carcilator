@@ -123,6 +123,8 @@ pub struct Context {
     pub trace_ever_on: bool,
     /// `dumpfile()`: the name `$dumpfile` set, which the first `$dumpvars` opens.
     pub dumpfile: String,
+    /// The first `$dumpvars` ran (`__Vm_dumperp` exists): later ones do nothing.
+    pub dump_tried: bool,
     /// Assertion-control state (`$assertcontrol`, `+verilator+noassert`).
     pub assert: crate::assertctl::AssertState,
     pub(crate) files: crate::fileio::FileTable,
@@ -167,6 +169,7 @@ impl Context {
             threads: 1,
             trace_ever_on: false,
             dumpfile: String::new(),
+            dump_tried: false,
             assert: crate::assertctl::AssertState::default(),
             files: crate::fileio::FileTable::new(),
             cov: crate::cov::CovDb::new(),
@@ -209,6 +212,20 @@ impl Context {
             Sink::Stdout => crate::fileio::c_stdout_write(bytes),
             Sink::Capture(v) => v.extend_from_slice(bytes),
         }
+    }
+
+    /// The first `$dumpvars` (`_traceDumpOpen`): the file to open. Later calls give `None`, and so
+    /// does a call with no `$dumpfile` before it, which prints Verilator's warning
+    /// (`VerilatedContext::dumpfileCheck`).
+    pub fn dump_open_request(&mut self) -> Option<String> {
+        if std::mem::replace(&mut self.dump_tried, true) {
+            return None;
+        }
+        if self.dumpfile.is_empty() {
+            self.print(b"%Warning: $dumpvar ignored as not preceded by $dumpfile\n");
+            return None;
+        }
+        Some(self.dumpfile.clone())
     }
 
     /// `VerilatedContext::timeWithUnitString` (`verilated.cpp:3428`).

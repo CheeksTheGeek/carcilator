@@ -29,6 +29,10 @@ pub fn elaborate(
         no_timing: opts.timing == Some(false),
         no_assert: opts.flag_set("assert") == Some(false),
         no_stop_fail: opts.flag_set("stop-fail") == Some(false),
+        trace: opts.trace
+            || opts.trace_enabled_vcd
+            || opts.trace_enabled_fst
+            || opts.trace_enabled_saif,
         coverage: opts.flag("coverage") || opts.flag("coverage-user"),
         coverage_user: opts.flag("coverage-user"),
         lint_only: opts.lint_only,

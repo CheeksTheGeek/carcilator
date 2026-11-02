@@ -657,8 +657,14 @@ fn large_default_pattern_is_a_fill_loop() {
     let d = elab_ok("fill_pattern");
     let printed = carc_ir::print(&d);
     let writes = printed.matches("write[blocking] loc").count();
-    assert!(writes < 16, "{writes} element writes: not a loop\n{printed}");
+    assert!(
+        writes < 16,
+        "{writes} element writes: not a loop\n{printed}"
+    );
     let (st, out) = run("fill_pattern", &d);
-    assert!(matches!(st, ExitStatus::Finish | ExitStatus::Quiescent), "{st:?}");
+    assert!(
+        matches!(st, ExitStatus::Finish | ExitStatus::Quiescent),
+        "{st:?}"
+    );
     assert_eq!(out.lines().next(), Some("0 119 5 5 -6"), "{out}");
 }

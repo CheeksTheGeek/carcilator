@@ -673,7 +673,9 @@ impl<W> Kernel<W> {
         }
         let held = self.force_part(cell).map(|m| (base.clone(), m));
         if is_driver {
-            super::net::drive(drivers, dr, width, lb, &nv, res, strengths, base, four_state);
+            super::net::drive(
+                drivers, dr, width, lb, &nv, res, strengths, base, four_state,
+            );
         } else {
             match lb {
                 Some(l) => base.set_slice(l, &nv),

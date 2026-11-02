@@ -2115,7 +2115,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 // cleared by `'{default:'{default:8'h00}}` was 1.3 M lines of generated Rust).
                 if elems.len() >= FILL_LOOP_MIN
                     && elems.len() as u64 == u64::from(range.left.abs_diff(range.right)) + 1
-                    && elems.iter().all(|x| x.source_range() == elems[0].source_range())
+                    && elems
+                        .iter()
+                        .all(|x| x.source_range() == elems[0].source_range())
                     && elems[0].constant_value().is_some()
                 {
                     let el = if scalar {
@@ -2141,8 +2143,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     self.b.branch(c, body_blk, exit);
                     self.b.switch_to(body_blk);
                     let cur = self.b.read(Place::Local(ctr), int);
-                    self.b
-                        .write(BodyBuilder::index(Place::Local(l), cur), v, WriteKind::Blocking);
+                    self.b.write(
+                        BodyBuilder::index(Place::Local(l), cur),
+                        v,
+                        WriteKind::Blocking,
+                    );
                     let step = self.b.sint(32, dir as i64);
                     let next = self.b.bin(BinOp::Add, cur, step);
                     let next = self.fit(next, int);

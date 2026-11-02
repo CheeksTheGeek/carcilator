@@ -359,8 +359,8 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         build_body.push_str("    println!(\"cargo:rustc-link-arg-bins=-Wl,--export-dynamic\");\n");
     }
     // A design too big for one rustc: library crates cut along the reference graph (`crates.rs`).
-    let mut main_rs = tidy::split_state(&main_rs, tidy::STATE_SPLIT_FIELDS, tidy::STATE_GROUP)
-        .unwrap_or(main_rs);
+    let mut main_rs =
+        tidy::split_state(&main_rs, tidy::STATE_SPLIT_FIELDS, tidy::STATE_GROUP).unwrap_or(main_rs);
     let mut lib_names: Vec<String> = Vec::new();
     let split_min: usize = std::env::var("CARCILATOR_SPLIT_MIN")
         .ok()

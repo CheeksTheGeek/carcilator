@@ -268,7 +268,9 @@ fn alias_instance_types(chunks: &[&str]) -> String {
     let mut alias_of: HashMap<usize, usize> = HashMap::new(); // chunk index of the struct -> canonical number
     let mut dropped: std::collections::HashSet<usize> = std::collections::HashSet::new();
     for n in order {
-        let (Some(si), impls) = &by_inst[&n] else { continue };
+        let (Some(si), impls) = &by_inst[&n] else {
+            continue;
+        };
         let tag = format!("WI{n}");
         let mut key = chunks[*si].trim().replace(&tag, "WI#");
         for &ii in impls {
@@ -649,7 +651,11 @@ mod tests {
         let sp = split(&sample(), "t", 60, 100).expect("split");
         assert!(sp.libs.len() >= 2, "{}", sp.libs.len());
         // the type and its impl are in one crate, ahead of every function using it
-        let w = sp.libs.iter().position(|l| l.src.contains("pub struct W")).unwrap();
+        let w = sp
+            .libs
+            .iter()
+            .position(|l| l.src.contains("pub struct W"))
+            .unwrap();
         assert!(sp.libs[w].src.contains("impl W"));
         assert!(!sp.libs.iter().any(|l| l.src.contains("fn main")));
         assert!(sp.main_rs.contains("fn main"));
@@ -667,7 +673,11 @@ mod tests {
         }
         assert!(all.contains("pub static X"));
         // `use` with a brace group keeps its semicolon in every crate
-        assert!(sp.libs.iter().all(|l| l.src.contains("use std::{fmt, io};")));
+        assert!(
+            sp.libs
+                .iter()
+                .all(|l| l.src.contains("use std::{fmt, io};"))
+        );
     }
 
     #[test]
@@ -686,8 +696,14 @@ mod tests {
         let src = format!("{}{}{}{}", mk(1, 0), mk(2, 0), mk(3, 7), mk(4, 0));
         let ch = items(&src);
         let out = alias_instance_types(&ch);
-        assert!(out.contains("pub type WI2 = WI1;") && out.contains("pub type WI4 = WI1;"), "{out}");
-        assert!(out.contains("pub struct WI3"), "a different initialiser keeps its own type");
+        assert!(
+            out.contains("pub type WI2 = WI1;") && out.contains("pub type WI4 = WI1;"),
+            "{out}"
+        );
+        assert!(
+            out.contains("pub struct WI3"),
+            "a different initialiser keeps its own type"
+        );
         assert_eq!(out.matches("impl WI").count(), 2, "{out}");
     }
 
@@ -696,7 +712,10 @@ mod tests {
         let s = "struct W;\nthread_local! {\n    static WARNS: std::cell::RefCell<&'static str> = const { std::cell::RefCell::new(\"\") };\n}\nfn f() { WARNS.with(|w| {}); }\nfn g() { f(); }\nfn main() {}\n";
         let sp = split(s, "t", 10, 100).expect("split");
         let all: String = sp.libs.iter().map(|l| l.src.as_str()).collect();
-        assert!(all.contains("pub static WARNS") && all.contains("&'static str"), "{all}");
+        assert!(
+            all.contains("pub static WARNS") && all.contains("&'static str"),
+            "{all}"
+        );
         assert!(!sp.main_rs.contains("thread_local"));
     }
 

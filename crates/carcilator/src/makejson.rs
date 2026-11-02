@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! `--make json`: `<Mdir>/<prefix>.json`, a description of the build for other build tools.
+//!
+//! Verilator reads: `V3EmitMk.cpp` (`V3EmitMk::emitmk`, `--make json` writes `<prefix>.json`: the
+//! `version`, the generated sources and the flags the C++ build needs; CMake's `verilate()` consumes
+//! it). The Rust equivalent describes the cargo build instead: there are no object files to list.
+//!
+//! Fields: `version` (the driver's version), `prefix`, `top_module`, `mdir`, `sources` (the design
+//! files), `exe` (name of the executable the run installs, or null for a library or a verilation
+//! only), `lib_create` (library name or null), `build.tool` (`cargo`), `build.manifest` (the
+//! generated workspace's `Cargo.toml`, present once a run generated it), `build.package`,
+//! `build.profile`, `build.jobs` (`-j`/`--build-jobs`, null when not given), `trace` (a waveform
+//! format name or null), `vpi` and `timing` (booleans).
+
+use crate::options::Options;
+
+fn esc(s: &str) -> String {
+    let mut o = String::with_capacity(s.len() + 2);
+    o.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => o.push_str("\\\""),
+            '\\' => o.push_str("\\\\"),
+            '\n' => o.push_str("\\n"),
+            '\t' => o.push_str("\\t"),
+            c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)),
+            c => o.push(c),
+        }
+    }
+    o.push('"');
+    o
+}
+
+fn opt(s: &str) -> String {
+    if s.is_empty() {
+        "null".to_owned()
+    } else {
+        esc(s)
+    }
+}
+
+/// The JSON text for a run with `opts` and the prefix `prefix`.
+pub fn render(opts: &Options, prefix: &str) -> String {
+    let mdir = std::path::Path::new(&opts.mdir);
+    let manifest = mdir.join(format!(".{prefix}_rsn")).join("Cargo.toml");
+    let exe = if opts.binary || opts.exe || opts.main {
+        if opts.exe_name.is_empty() {
+            prefix.to_owned()
+        } else {
+            opts.exe_name.clone()
+        }
+    } else {
+        String::new()
+    };
+    let trace = if opts.trace_enabled_fst {
+        "fst"
+    } else if opts.trace_enabled_saif {
+        "saif"
+    } else if opts.trace_enabled_vcd || opts.trace {
+        "vcd"
+    } else {
+        ""
+    };
+    let sources = opts
+        .files
+        .iter()
+        .map(|f| esc(f))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let jobs = if opts.build_jobs_given {
+        opts.build_jobs.to_string()
+    } else {
+        "null".to_owned()
+    };
+    format!(
+        "{{\n  \"version\": {},\n  \"prefix\": {},\n  \"top_module\": {},\n  \"mdir\": {},\n  \"sources\": [{}],\n  \"exe\": {},\n  \"lib_create\": {},\n  \"build\": {{\n    \"tool\": \"cargo\",\n    \"manifest\": {},\n    \"package\": \"n_top\",\n    \"profile\": \"release\",\n    \"jobs\": {}\n  }},\n  \"trace\": {},\n  \"vpi\": {},\n  \"timing\": {}\n}}\n",
+        esc(&format!("Carcilator {}", env!("CARGO_PKG_VERSION"))),
+        esc(prefix),
+        opt(&opts.top_module),
+        esc(&opts.mdir),
+        sources,
+        opt(&exe),
+        opt(&opts.lib_create),
+        esc(&manifest.display().to_string()),
+        jobs,
+        opt(trace),
+        opts.flag("vpi"),
+        opts.timing == Some(true),
+    )
+}
+
+/// Write `<Mdir>/<prefix>.json` when `--make json` was given.
+///
+/// # Errors
+/// The `%Error` text of an I/O failure.
+pub fn write(opts: &Options, prefix: &str) -> Result<(), String> {
+    if opts.string("make") != "json" {
+        return Ok(());
+    }
+    let path = std::path::Path::new(&opts.mdir).join(format!("{prefix}.json"));
+    if let Some(d) = path.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    std::fs::write(&path, render(opts, prefix))
+        .map_err(|e| format!("%Error: Can't write file: {}: {e}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_has_version_and_cargo_build() {
+        let o = Options::parse(&[
+            "--make".into(),
+            "json".into(),
+            "--cc".into(),
+            "a\"b.v".into(),
+        ])
+        .expect("options");
+        let t = render(&o, "Va");
+        assert!(t.contains("\"version\": \"Carcilator "), "{t}");
+        assert!(t.contains("\"tool\": \"cargo\""), "{t}");
+        assert!(t.contains("a\\\"b.v"), "{t}");
+        assert!(t.contains("\"exe\": null"), "{t}");
+    }
+}

@@ -623,6 +623,17 @@ fn make_shim_root(
             symlink(ref_root.join(d), root.join(d)).map_err(|e| e.to_string())?;
         }
     }
+    // `find_package(verilator HINTS <root>)` (the driver's CMake flow) finds Carcilator's own
+    // package, whose `verilate()` runs the shim; the version file is the reference's.
+    fs::copy(
+        repo_root().join("tools/cmake/verilator-config.cmake"),
+        root.join("verilator-config.cmake"),
+    )
+    .map_err(|e| format!("tools/cmake/verilator-config.cmake: {e}"))?;
+    let ver = ref_root.join("verilator-config-version.cmake");
+    if ver.exists() {
+        symlink(ver, root.join("verilator-config-version.cmake")).map_err(|e| e.to_string())?;
+    }
     Ok(root)
 }
 

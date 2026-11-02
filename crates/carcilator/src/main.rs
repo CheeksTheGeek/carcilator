@@ -14,7 +14,7 @@ use carc_passes::{Ctx, Globals};
 use carc_util::Diag;
 use carcilator::options::Options;
 use carcilator::pipeline::Pipeline;
-use carcilator::{binary, default_prefix, stats};
+use carcilator::{binary, default_prefix, makejson, stats};
 
 /// Write the `--stats` file after a successful run, then exit with `code`.
 fn finish(opts: &Options, args: &[String], code: i32) -> ! {
@@ -24,7 +24,9 @@ fn finish(opts: &Options, args: &[String], code: i32) -> ! {
         } else {
             opts.prefix.clone()
         };
-        if let Err(e) = stats::write(opts, args, &prefix) {
+        if let Err(e) =
+            stats::write(opts, args, &prefix).and_then(|()| makejson::write(opts, &prefix))
+        {
             eprintln!("{e}");
             std::process::exit(1);
         }
@@ -63,6 +65,17 @@ fn main() {
     {
         eprintln!("%Error: Can't create directory {}: {e}", mdir.display());
         std::process::exit(1);
+    }
+
+    // `--no-verilate`: no parsing, elaboration or generation (`V3Options::m_verilate`); with
+    // `--build` the files an earlier run wrote are built again.
+    if !opts.flag("verilate") {
+        let code = if opts.build {
+            carcilator::rust_run::rebuild(&opts)
+        } else {
+            0
+        };
+        std::process::exit(code);
     }
 
     let mut diag = Diag::new();

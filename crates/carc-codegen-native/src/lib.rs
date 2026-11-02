@@ -24,6 +24,7 @@ mod crates;
 mod design;
 mod dpi;
 mod dpi_stat;
+mod evalsplit;
 mod fast;
 mod hier;
 mod model;

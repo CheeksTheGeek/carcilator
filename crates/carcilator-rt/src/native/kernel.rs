@@ -280,6 +280,10 @@ pub struct Thread<W> {
     pub rearm: bool,
     /// Bumped by [`Kernel::redirect`]: queued runs of an older generation are dropped.
     pub run_gen: u32,
+    /// Subscribed once by [`Kernel::subscribe_persistent`]: the waiter stays in place when it
+    /// fires (a combinational process waits on the same cells every time), so a run does not
+    /// build, sort in and sweep out a new one.
+    pub persist: bool,
 }
 
 /// The default region (comb or active, by [`Thread::comb`]).
@@ -388,6 +392,8 @@ pub struct Kernel<W> {
     heap: u32,
     /// The thread being run (`process::self()`).
     pub(crate) cur: u32,
+    /// `1 +` the thread whose body is running, 0 between runs.
+    running: u32,
     active: VecDeque<Item<W>>,
     comb: VecDeque<Item<W>>,
     comb_late: VecDeque<Item<W>>,
@@ -592,6 +598,7 @@ impl<W> Kernel<W> {
             status: None,
             fin_entry: false,
             cur: 0,
+            running: 0,
             activations: 0,
             stats: [0; 5],
             counts: [0; 4],
@@ -674,6 +681,7 @@ impl<W> Kernel<W> {
             comb_late: false,
             rearm: false,
             run_gen: 0,
+            persist: false,
         });
         (self.th.len() - 1) as u32
     }
@@ -896,6 +904,22 @@ impl<W> Kernel<W> {
         }
     }
 
+    /// Has the thread a persistent subscription (see [`Thread::persist`])?
+    #[inline(always)]
+    pub fn persisted(&self, tid: u32) -> bool {
+        self.th[tid as usize].persist
+    }
+
+    /// `subscribe` for a combinational process, once: the waiter then stays subscribed across
+    /// runs. A store the thread itself makes to a cell it waits on does not wake it (as the
+    /// subscription made at the end of a run, which the thread's own stores precede, did not),
+    /// and the terms' remembered values follow every change, so a later change is compared with
+    /// the value the thread last saw, exactly as a subscription made after the run would.
+    pub fn subscribe_persistent(&mut self, tid: u32, terms: Terms) {
+        self.th[tid as usize].persist = true;
+        self.subscribe(tid, terms);
+    }
+
     /// `subscribe` for a static `always @(list)` whose list could not be evaluated yet (a null
     /// class handle): when any of `terms` fires, the thread is woken only to arm itself again
     /// ([`Kernel::take_rearm`]), not to run its body.
@@ -1080,6 +1104,12 @@ impl<W> Kernel<W> {
         }
         if fire {
             let thread = w.thread;
+            if self.th[thread as usize].persist {
+                if self.running != thread + 1 {
+                    self.wake(thread);
+                }
+                return;
+            }
             self.waiters[wid as usize] = None;
             self.th[thread as usize].epoch += 1;
             self.free_waiters.push(wid);
@@ -1221,7 +1251,9 @@ impl<W> Kernel<W> {
         self.cur = tid;
         prof::CUR.store(tid, std::sync::atomic::Ordering::Relaxed);
         prof::set(1);
+        self.running = tid + 1;
         f(w, self, Tc { tid, inst });
+        self.running = 0;
         prof::set(0);
     }
 

@@ -826,7 +826,7 @@ fn emit_with(
                     } else {
                         let _ = writeln!(
                             c,
-                            "let mut terms = Terms::new();\n{terms}k.subscribe(tc.tid, terms);"
+                            "if !k.persisted(tc.tid) {{\nlet mut terms = Terms::new();\n{terms}k.subscribe_persistent(tc.tid, terms);\n}}"
                         );
                     }
                 }

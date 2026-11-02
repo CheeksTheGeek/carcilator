@@ -379,7 +379,9 @@ fn emit_proc<'a>(
                         );
                     }
                 }
-                format!("let mut terms = Terms::new();\n{terms}k.subscribe(tc.tid, terms);\n")
+                format!(
+                    "if !k.persisted(tc.tid) {{\nlet mut terms = Terms::new();\n{terms}k.subscribe_persistent(tc.tid, terms);\n}}\n"
+                )
             }
         }
     };

@@ -835,7 +835,11 @@ impl<'a> Sched<'a> {
             let edges = |v: &[carc_analyze::units::EdgeRef]| -> Vec<(Edge, AccessSet)> {
                 v.iter().map(|e| (e.edge, e.acc.clone())).collect()
             };
-            (self.uref(u.index()).inst, edges(&un.clocks), edges(&un.async_resets))
+            (
+                self.uref(u.index()).inst,
+                edges(&un.clocks),
+                edges(&un.async_resets),
+            )
         };
         let k0 = key(first);
         if k0.1.is_empty()
@@ -886,7 +890,9 @@ impl<'a> Sched<'a> {
         };
         let body = &def.bodies[def.procs[p].body];
         let konst = |v: ValueId| match &body.values[v].op {
-            Op::Const(Const::Bits(b)) if b.unknown.iter().all(|x| *x == 0) && b.value.len() == 1 => {
+            Op::Const(Const::Bits(b))
+                if b.unknown.iter().all(|x| *x == 0) && b.value.len() == 1 =>
+            {
                 Some(b.value[0])
             }
             _ => None,

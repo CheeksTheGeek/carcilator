@@ -12,6 +12,7 @@ build = "build.rs"
 [dependencies]
 carcilator-rt.workspace = true
 carcilator-dpi.workspace = true
+carcilator-trace.workspace = true
 libc = "0.2"
 
 [build-dependencies]

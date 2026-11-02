@@ -462,7 +462,14 @@ fn native_flow(
             ));
         }
         None if parts.cpp_main.is_some() => {
-            // The test's own C++ `main` drives the model through the shim (`carcilator_vpi::shim`).
+            // The test's own C++ `main` drives the model through the shim (`carcilator_vpi::shim`);
+            // `--vpi` adds that dependency itself.
+            if !opts.flag("vpi") {
+                gopts.extra_deps.push(format!(
+                    "carcilator-vpi = {{ path = {:?} }}",
+                    gopts.crates_root.join("carcilator-vpi").display().to_string()
+                ));
+            }
             gopts.testbench = Some(
                 "unsafe extern \"C\" {\n    fn carc_cxx_main(argc: i32, argv: *const *const std::ffi::c_char) -> i32;\n}\n\
                  fn testbench_pre(ctx: &ContextRef) {\n    \
@@ -558,7 +565,23 @@ fn native_flow(
     // DPI: a Rust module (`docs/dpi.md`) is compiled into the model; otherwise the user's C/C++
     // is archived and linked, with the header files written to -Mdir as for the interpreter.
     // A `--vpi` PLI source file is linked into the model too (its `vlog_startup_routines`).
-    if !d.imports.is_empty() || !d.exports.is_empty() || opts.flag("vpi") {
+    // `$c` text is compiled against the shim headers (`Verilated::`, `VL_PRINTF`), whose entry
+    // points live in carcilator-vpi.
+    if !d.inline_c.is_empty() && parts.cpp_main.is_none() && !opts.flag("vpi") {
+        gopts.extra_deps.push(format!(
+            "carcilator-vpi = {{ path = {:?} }}",
+            gopts.crates_root.join("carcilator-vpi").display().to_string()
+        ));
+        gopts.main_tail.push_str(
+            "\n#[used]\nstatic CARC_KEEP_SHIM: fn() -> usize = carcilator_vpi::force_link;\n",
+        );
+    }
+    if !d.imports.is_empty()
+        || !d.exports.is_empty()
+        || opts.flag("vpi")
+        || parts.cpp_main.is_some()
+        || !d.inline_c.is_empty()
+    {
         if let Some(src) = crate::dpi_lib::rust_module(opts) {
             gopts.dpi_rust = Some(src);
         } else {

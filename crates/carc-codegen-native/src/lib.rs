@@ -76,6 +76,8 @@ pub struct GenOptions {
     /// Extra `[dependencies]` lines (`name = { path = "..." }`) for the top crate, for a
     /// `testbench` that calls into them.
     pub extra_deps: Vec<String>,
+    /// Rust text appended to the generated `main.rs` (items that keep a linked-in crate used).
+    pub main_tail: String,
     /// Build a traceable model (`--trace*`, `$dumpvars`): the signal table `trace::table_code`
     /// emits. `None`: no tracing code at all.
     pub trace: Option<TraceOpts>,
@@ -106,6 +108,7 @@ impl Default for GenOptions {
             vpi_nonfatal: false,
             vpi_flat_scope: false,
             extra_deps: Vec::new(),
+            main_tail: String::new(),
             trace: None,
             x_initial_edge: false,
             no_drop_fields: 1024,
@@ -293,6 +296,7 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         toml.push('\n');
     }
     let mut main_rs = em.main_rs.clone();
+    main_rs.push_str(&opts.main_tail);
     let mut build_body = String::new();
     if em.uses_dpi || opts.dpi_archive.is_some() {
         let dpi_dep = format!(

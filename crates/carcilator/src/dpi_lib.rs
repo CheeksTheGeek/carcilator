@@ -354,6 +354,9 @@ const SV_VPI_USER_H: &str = include_str!("../../carcilator-vpi/include/sv_vpi_us
 const SHIM_VERILATED_H: &str = include_str!("../../carcilator-vpi/include/verilated.h");
 const SHIM_VERILATED_VPI_H: &str = include_str!("../../carcilator-vpi/include/verilated_vpi.h");
 const SHIM_VCD_H: &str = include_str!("../../carcilator-vpi/include/verilated_vcd_c.h");
+const SHIM_SAIF_H: &str = include_str!("../../carcilator-vpi/include/verilated_saif_c.h");
+const SHIM_COV_H: &str = include_str!("../../carcilator-vpi/include/verilated_cov.h");
+const SHIM_OS_H: &str = include_str!("../../carcilator-vpi/include/verilatedos.h");
 const SHIM_FST_H: &str = include_str!("../../carcilator-vpi/include/verilated_fst_c.h");
 const SVDPI_H: &str = include_str!("../../carcilator-dpi/include/svdpi.h");
 
@@ -443,37 +446,66 @@ fn cxx_ident(n: &str) -> String {
     s
 }
 
+/// C++ type of a port of `bits` bits (`V3EmitCModel.cpp` / `AstVar::cType`).
+fn port_ctype(bits: u32) -> String {
+    match bits {
+        0..=8 => "CData".to_owned(),
+        9..=16 => "SData".to_owned(),
+        17..=32 => "IData".to_owned(),
+        33..=64 => "QData".to_owned(),
+        _ => format!("VlWide<{}>", bits.div_ceil(32)),
+    }
+}
+
 /// `V<top>.h` for the C++ shim: the class whose public members are the top ports
-/// (`V3EmitCModel.cpp` `emitHeader`), each forwarding to the Rust model by name.
+/// (`V3EmitCModel.cpp` `emitHeader`). The members hold the values the test reads and writes;
+/// `CarcPorts` (verilated.h) moves them to and from the Rust model by name around `eval()`.
 pub(crate) fn model_header(prefix: &str, d: &Design) -> String {
-    let mut ports = Vec::new();
+    // (name, bits, is input)
+    let mut ports: Vec<(String, u32, bool)> = Vec::new();
     if let Some(&top) = d.tops.first() {
         for v in d.defs[d.insts[top].def].vars.iter() {
-            if matches!(v.kind, carc_ir::VarKind::Port { .. }) {
-                ports.push(v.name.to_string());
+            if let carc_ir::VarKind::Port { dir } = &v.kind {
+                let bits = d.types.bits_info(v.ty).map_or(64, |b| b.width.max(1));
+                ports.push((
+                    v.name.to_string(),
+                    bits,
+                    !matches!(dir, carc_ir::PortDir::Output),
+                ));
             }
         }
     }
     let mut members = String::new();
-    let mut inits = String::new();
-    for p in &ports {
+    let mut descs = String::new();
+    for (p, bits, input) in &ports {
         let id = cxx_ident(p);
-        members.push_str(&format!("    CarcPort {id};\n"));
-        inits.push_str(&format!(", {id}(\"{p}\")"));
+        members.push_str(&format!("    {} {id}{{}};\n", port_ctype(*bits)));
+        descs.push_str(&format!(
+            "        m_ports.add(\"{p}\", &{id}, sizeof({id}), {}, {input});\n",
+            (*bits as usize).div_ceil(64).max(1)
+        ));
     }
     format!(
         "#ifndef CARCILATOR_MODEL_H_{prefix}\n#define CARCILATOR_MODEL_H_{prefix}\n#include \"verilated.h\"\n\
 class {prefix} final : public VerilatedModel {{\npublic:\n{members}\
-    explicit {prefix}(VerilatedContext* contextp, const char* name = \"TOP\")\n        : VerilatedModel(*contextp){inits} {{ (void)name; }}\n\
-    explicit {prefix}(const char* name = \"TOP\") = delete;\n\
+    explicit {prefix}(VerilatedContext* contextp, const char* name = \"TOP\")\n        : VerilatedModel(*contextp), m_name(name) {{ init(); }}\n\
+    explicit {prefix}(const char* name = \"TOP\")\n        : VerilatedModel(*Verilated::defaultContextp()), m_name(name) {{ init(); }}\n\
+    {prefix}(const {prefix}&) = delete;\n    {prefix}& operator=(const {prefix}&) = delete;\n\
+    ~{prefix}() override {{ carc_shim_register_sync(nullptr, nullptr); }}\n\
     void eval() {{ carc_shim_eval(); }}\n    void eval_step() {{ carc_shim_eval_step(); }}\n\
     void eval_end_step() {{ carc_shim_eval_end_step(); }}\n    void final() {{ carc_shim_final(); }}\n\
-    bool eventsPending() {{ return carc_shim_events_pending() != 0; }}\n\
+    bool eventsPending() {{ m_ports.push(); return carc_shim_events_pending() != 0; }}\n\
     uint64_t nextTimeSlot() {{ return carc_shim_next_time_slot(); }}\n\
-    template <typename T> void trace(T*, int, int = 0) {{}}\n\
-    const char* name() const override {{ return \"TOP\"; }}\n\
-    const char* hierName() const override {{ return \"TOP\"; }}\n\
-    const char* modelName() const override {{ return \"{prefix}\"; }}\n}};\n#endif\n"
+    template <typename T> void trace(T* tfp, int levels, int = 0) {{ tfp->carcAttach(levels); }}\n\
+    const char* name() const override {{ return m_name.c_str(); }}\n\
+    const char* hierName() const override {{ return m_name.c_str(); }}\n\
+    const char* modelName() const override {{ return \"{prefix}\"; }}\n\
+private:\n    static {prefix}*& self() {{ static {prefix}* s = nullptr; return s; }}\n\
+    static void doPush() {{ if (self()) self()->m_ports.push(); }}\n\
+    static void doPull() {{ if (self()) self()->m_ports.pull(); }}\n\
+    void init() {{\n{descs}        self() = this; carc_shim_register_sync(&doPush, &doPull); m_ports.pull(); }}\n\
+    std::string m_name;\n    CarcPorts m_ports;\n\
+}};\n#endif\n"
     )
 }
 
@@ -625,15 +657,21 @@ pub(crate) fn prepare_native(
     w("verilated.h".to_owned(), VERILATED_H)?;
     w("vpi_user.h".to_owned(), VPI_USER_H)?;
     w("sv_vpi_user.h".to_owned(), SV_VPI_USER_H)?;
-    // A test's own C++ `main` is compiled against the shim view of `Verilated*` and `V<top>`.
-    if libs
+    // A test's own C++ `main`, and `$c` text, are compiled against the shim view of `Verilated*`
+    // and `V<top>`.
+    let has_main = libs
         .iter()
-        .any(|l| std::fs::read_to_string(l).is_ok_and(|t| defines_main(&t)))
-    {
+        .any(|l| std::fs::read_to_string(l).is_ok_and(|t| defines_main(&t)));
+    if has_main || !d.inline_c.is_empty() {
         w("verilated.h".to_owned(), SHIM_VERILATED_H)?;
         w("verilated_vpi.h".to_owned(), SHIM_VERILATED_VPI_H)?;
         w("verilated_vcd_c.h".to_owned(), SHIM_VCD_H)?;
         w("verilated_fst_c.h".to_owned(), SHIM_FST_H)?;
+        w("verilated_saif_c.h".to_owned(), SHIM_SAIF_H)?;
+        w("verilated_cov.h".to_owned(), SHIM_COV_H)?;
+        w("verilatedos.h".to_owned(), SHIM_OS_H)?;
+    }
+    if has_main {
         w(
             "carc_cxx_main.h".to_owned(),
             "extern \"C\" int carc_cxx_main(int, char**);\n",

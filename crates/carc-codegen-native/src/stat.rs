@@ -3256,6 +3256,7 @@ fn ctx_dpi_dynamic(d: &Design, top_def: carc_ir::DefId, skip: &BTreeSet<usize>) 
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn scan_refs(
     d: &Design,
     def: carc_ir::DefId,

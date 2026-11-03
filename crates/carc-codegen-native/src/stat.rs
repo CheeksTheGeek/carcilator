@@ -1547,6 +1547,19 @@ fn plan_with(
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(usize::MAX);
+    if std::env::var_os("CARC_LOOP_LOG").is_some() {
+        for st in &both {
+            if let CombStep::Loop { units, proven } = st
+                && units.len() >= 8
+            {
+                eprintln!(
+                    "LOOP size {} proven {proven} through_array {}",
+                    units.len(),
+                    through_array(units)
+                );
+            }
+        }
+    }
     let dsteps_owned: Vec<CombStep> = both
         .iter()
         .flat_map(|st| match st {

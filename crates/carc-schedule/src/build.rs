@@ -1520,18 +1520,40 @@ impl<'a> Sched<'a> {
                 // dynamic writer the loop's fixed point depends on) and the cycle holds no state
                 // and has one fixed point. `CARC_NO_PROVEN_LOOPS=1` records nothing (A/B runs).
                 let ci = cycle_of[topo[k - 1].index()];
-                // Only `Comb` members: a level-sensitive block (`always @(a or b)`) runs when its
-                // event terms changed and reads what it wrote last time, so its result depends on
-                // when it ran, not on the inputs alone (`t_order_multialways`).
+                // `Comb` members, and level-sensitive blocks (`always @(a or b)`) that do not read what
+                // they write: such a block runs when its event terms changed, and a read of its own
+                // earlier output makes the result depend on when it ran, not on the inputs alone
+                // (`t_order_multialways`: `h2 = g2; g2 = f2;`).
+                let stateless = |m: &UnitId| {
+                    let u = &units[*m];
+                    match u.class {
+                        UnitClass::Comb => true,
+                        UnitClass::Level => !u.reads.subtract(&u.temps).overlaps(&u.writes),
+                        _ => false,
+                    }
+                };
                 let proven = std::env::var_os("CARC_NO_PROVEN_LOOPS").is_none()
                     && ci.is_some_and(|ci| {
                         let cyc = &g.comb.cycles[ci];
                         members.len() == cyc.units.len()
-                            && members.iter().all(|m| units[*m].class == UnitClass::Comb)
+                            && members.iter().all(stateless)
                             && *proven_cycle[ci].get_or_insert_with(|| {
                                 self.false_loop(&cyc.units) || self.unique_fixpoint(&cyc.units)
                             })
                     });
+                if std::env::var_os("CARC_LOOP_LOG").is_some() && members.len() >= 8 {
+                    let ncomb = members
+                        .iter()
+                        .filter(|m| units[**m].class == UnitClass::Comb)
+                        .count();
+                    eprintln!(
+                        "SCHED-LOOPSTEP size {} cycle {:?} cycle-size {:?} comb-members {ncomb} proven-cached {:?} => proven {proven}",
+                        members.len(),
+                        ci,
+                        ci.map(|c| g.comb.cycles[c].units.len()),
+                        ci.and_then(|c| proven_cycle[c])
+                    );
+                }
                 let refs = if proven {
                     self.settle_order(&members)
                         .into_iter()

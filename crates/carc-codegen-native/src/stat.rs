@@ -2254,9 +2254,17 @@ fn plan_with(
     // the units of a fired group one after the other, then its commits (Verilator's
     // `_nba_sequent`). A design with skippable units keeps the dispatch, where a round runs the
     // few units with work. `CARC_OLD_STRAIGHT=1` (generation time) keeps the dispatch always.
+    // a unit that may suspend (`split_units`) hands its continuation to the kernel in the dispatch
+    // epilogue, which a straight-line group (holding `k.ctx` borrowed) cannot do: its group keeps
+    // the dispatch
+    let has_split = |us: &[UnitRef]| {
+        us.iter()
+            .any(|u| split_units.contains_key(&(insts[&u.inst].def.index(), u.unit.index())))
+    };
     let straight = use_disp
         && !clk_bit.is_empty()
         && clk_always.len() == clk_bit.len()
+        && !mgroups.iter().any(|(_, us)| has_split(us))
         && std::env::var_os("CARC_OLD_STRAIGHT").is_none();
     if straight {
         clk_bit.clear();
@@ -2284,7 +2292,7 @@ fn plan_with(
                 .filter_map(|u| clk_bit.get(&(insts[&u.inst].def.index(), u.unit.index())))
                 .copied()
                 .collect();
-            if !bits.is_empty() && bits.iter().all(|b| always.contains(b)) {
+            if !bits.is_empty() && bits.iter().all(|b| always.contains(b)) && !has_split(us) {
                 gdisp[gi] = false;
                 in_seg = false;
                 continue;

@@ -2182,6 +2182,9 @@ fn plan_with(
         }
     }
     let mut dropped: Vec<String> = Vec::new();
+    // Every variable written by both sides is reported in one plan: the replan moves all their
+    // static writers at once (flat OpenTitan needed one plan of 17 s per variable otherwise).
+    let mut both_written = false;
     for w in &dyn_writes {
         if written.contains(w) && dyn_writes_excl.contains(w) {
             // the static writers of the variable go to the event kernel (replan)
@@ -2196,7 +2199,8 @@ fn plan_with(
                     UNIT_FAILED.with(|c| c.borrow_mut().push((top_def.index(), u.unit.index())));
                 }
             }
-            return unsup("a variable written by both dynamic and static code");
+            both_written = true;
+            continue;
         }
         // A resolved net that dynamic code drives is the kernel's: the event-driven stores
         // resolve the drivers, which a native field cannot. It leaves the native fields; what
@@ -2230,6 +2234,9 @@ fn plan_with(
                 dd.vars[carc_ir::VarId::new(*w)].name.as_str()
             ));
         }
+    }
+    if both_written {
+        return unsup("a variable written by both dynamic and static code");
     }
     if !dropped.is_empty() {
         return unsup(format!(

@@ -498,7 +498,7 @@ pub(crate) struct Fast<'a> {
     /// Four-state values are `Q`s (a process that the plain typed emission refused).
     quad: bool,
     /// Non-native variables of the emitted instance a quad body may read.
-    cells: HashMap<usize, CellInfo>,
+    cells: std::rc::Rc<HashMap<usize, CellInfo>>,
 }
 
 use carc_analyze::footprint::static_locals_fresh;
@@ -561,12 +561,12 @@ impl<'a> Fast<'a> {
             fsig: None,
             pkg: None,
             quad: false,
-            cells: HashMap::new(),
+            cells: Default::default(),
         }
     }
 
     /// Hold four-state values as `Q`s; `cells` are the kernel cells the body may read.
-    pub fn with_quad(mut self, cells: HashMap<usize, CellInfo>) -> Self {
+    pub fn with_quad(mut self, cells: std::rc::Rc<HashMap<usize, CellInfo>>) -> Self {
         self.quad = true;
         self.cells = cells;
         self

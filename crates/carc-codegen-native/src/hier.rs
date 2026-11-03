@@ -188,6 +188,17 @@ fn collect_rw(cx: &Cx, inst: usize, own: Own, body: &Body, rw: &mut Rw) -> Res<(
     for vd in body.values.iter() {
         match &vd.op {
             Op::Read(pl) | Op::Triggered(pl) => {
+                // A native unpacked array has no event-kernel field to watch (`w.i0.s<v>`): the
+                // process waiting on it makes the plan take the array off the native fields.
+                if let (Some(Place::Var(v)), Own::Def) = (pl.root(), own)
+                    && inst == cx.cur
+                    && cx.native_arr.contains(&v.index())
+                {
+                    return unsup(format!(
+                        "event kernel access to a native unpacked array (NATARR:{})",
+                        v.index()
+                    ));
+                }
                 if let Some((c, f, bits)) = place_cell(cx, inst, own, pl) {
                     rw.reads.insert(c, (f, bits));
                 }

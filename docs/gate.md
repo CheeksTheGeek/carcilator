@@ -61,3 +61,44 @@ Switches: `CARC_NO_GATE=1` (same-binary A/B), `CARC_GATE_DUP`, `CARC_GATE_SINGLE
 `V3Gate.cpp` (`GateVarVertex`/`GateLogicVertex`, `consumeReaders`, the simple-wire inlining decision),
 `V3Dead.cpp` (`deadifyAll*`). Departures: eligibility comes from carc-schedule's static/dynamic
 classification instead of a dataflow-graph heuristic; four-state exact; observation rules above.
+
+## Census (before the pass; `CARC_GATE_CENSUS=1`, flattened design, generator run of this tree)
+
+| | E902 | C906 | EL2 |
+|---|---|---|---|
+| processes (units) | 14,810 | 47,714 | 18,793 |
+| variables | 14,826 | 44,400 | 31,949 |
+| variables with exactly one whole blocking writer (single-driver wires) | 4,977 | 18,333 | 9,873 |
+| their driver shapes: pure copy / constant / tiny (<=4 values) / straight-line / control flow | 1,045 / 580 / 1,833 / 1,517 / 2 | 3,996 / 1,011 / 6,866 / 6,446 / 14 | 272 / 250 / 3,690 / 5,644 / 17 |
+| kept: used as an event term or sensitivity (clock trees, resets) | 453 | 1,872 | 37 |
+| kept: too costly to duplicate (`CARC_GATE_DUP` 2) | 472 | 2,342 | 1,083 |
+| kept: driver not a static acyclic comb unit | 218 | 0 | 308 |
+| substituted (of which no reader at all) | 3,832 (431) | 14,112 (2,377) | 8,369 (1,132) |
+| further dead units (every written variable unread) | 467 | 996 | 91 |
+| processes removed | 4,299 | 15,108 | 8,460 |
+
+(Partial-select reads of a wire were rare: none of these designs lost a wire to them. Readers that
+write an input of the expression were the biggest EL2 loss, 2,148 wires, until the test was made
+bit precise and a non-blocking write stopped counting: they are `rvdff` flops whose output feeds the
+enable of their own input mux.)
+
+## Measured (same binary `CARC_NO_GATE=1` vs default, `perf stat`, short runs, CPU 14, stdout identical to the
+ungated build and, for E902, to Verilator's apart from the iteration count)
+
+| | static units | generated text | instructions | cycles | branch misses |
+|---|---|---|---|---|---|
+| E902 cmark x3 | 14,752 -> 10,470 (-29%) | 4.60 -> 4.17 MB (-9%) | 77.87 -> 77.80 G | 55.0 -> 54.1 G (noise +-20%) | 502 -> 370 M |
+| C906 memcpy x100 | 47,676 -> 32,568 (-32%) | 10.59 -> 9.35 MB (-12%) | 11.06 -> 11.22 G (+1.5%) | 14.30 -> 14.61 G | 185 -> 193 M |
+| EL2 dhry x100 | 18,744 -> 10,324 (-45%) | 6.04 -> 5.31 MB (-12%) | 22.64 -> 22.47 G (-0.8%) | 14.95 -> 15.94 G | 116 -> 137 M |
+
+Cycle counts on this shared machine moved by up to 20% between identical runs (E902 cmark: 54-60 G
+for the same binary), so only instructions are quoted as a result. The duplication limit was swept on
+E902 (instructions G, `CARC_GATE_DUP`): off 77.88, 0 75.51, 1 76.59, 2 76.23, 4 75.75, 8 75.64, 64
+81.7, unlimited 160.9: duplicating arithmetic into many readers is what costs, copies are free.
+
+What this says about the plan in `beat-verilator.md`: removing 29-45% of the units removes the
+functions, stores and dirty marks of cheap, mostly inactive units, but the instruction count does not
+move, because the units that ran every cycle keep the same snapshot/compare/mark bookkeeping and the
+folded readers now wake on any input of the folded expressions (the value-change cut-off at the wire
+is gone for expressions with arithmetic). The win is code size (-9..-12% text, fewer functions to
+compile), not run time. Run time needs the coarse gating of v8-cluster on top of this.

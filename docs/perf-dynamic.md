@@ -1476,3 +1476,13 @@ the sampling period), so only totals were trusted.
   pointer table saves ~5 of them (1 %); not built.
 * **T6 cone partitioning**: 54.5, a loss.
 * Copies as zero-cost aliases: v8-skip's copy forwarding (not merged into this branch).
+
+### 54.9 Final default build vs base (same compiler binary, `CARC_NO_REGION=1 CARC_NO_ANY_SKIP=1` = base; instructions G)
+| design | base | final | |
+|---|---|---|---|
+| E902 cmark x1 | 21.28 | 19.01 | -10.7 % (cycles min of interleaved runs 9.41 -> 7.34 .. 9.3, host noise) |
+| C906 memcpy x30 | 3.29 | 3.06 | -7.0 % (cycles min 2.78 -> 2.37, median 3.52 -> 3.08) |
+| EL2 dhry x3 | 4.29 | 4.11 | -4.2 % (cycles 1.50 -> 1.55 min, 1.51 -> 1.85 median: not better) |
+| E906 cmark x1 | 37.67 | 29.95 | -20.5 % (cycles min 18.2 -> 17.0, median 34 -> 20.9 in a noisy round) |
+Outputs identical to base in all four (stdout compared); full-length runs against the recorded Verilator stdout: see the
+hand-back.

@@ -339,11 +339,18 @@ impl Design {
     }
 
     fn vl_order_fresh(&self) -> Vec<InstId> {
+        // `count`: the cells that instantiate each definition (the in-edges of its module vertex
+        // in `V3Inline`'s graph), one per child of a definition's first instance. Elaborated
+        // instances would count a cell of a module that is itself instantiated n times n times.
         let mut count: std::collections::HashMap<DefId, u64> = std::collections::HashMap::new();
         let mut rep: std::collections::HashMap<DefId, InstId> = std::collections::HashMap::new();
         for (i, inst) in self.insts.iter_enumerated() {
-            *count.entry(inst.def).or_default() += 1;
             rep.entry(inst.def).or_insert(i);
+        }
+        for &r in rep.values() {
+            for &c in &self.insts[r].children {
+                *count.entry(self.insts[c].def).or_default() += 1;
+            }
         }
         let mut memo = std::collections::HashMap::new();
         let mut fan = |d: &Design, def: DefId| d.vl_fanout(def, &count, &rep, &mut memo);

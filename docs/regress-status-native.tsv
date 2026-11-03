@@ -315,7 +315,7 @@ t_ccache_report	semantic_sim	fail	-
 t_checker	semantic_sim	unsupported	-
 t_checker_top	lint_accept	pass	E
 t_checker_unsup	diag_text	fail	S
-t_clang_constructor_limit	semantic_sim	fail	-
+t_clang_constructor_limit	semantic_sim	pass	E
 t_class1	semantic_sim	unsupported	-
 t_class2	semantic_sim	pass	E
 t_class_assign_bad	diag_text	pass	T

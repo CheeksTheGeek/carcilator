@@ -1792,6 +1792,7 @@ impl<'a> Sched<'a> {
             comb: comb_steps,
             clocked,
             dynamic,
+            dead: Vec::new(),
         }
     }
 }

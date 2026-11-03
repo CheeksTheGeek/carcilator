@@ -146,6 +146,7 @@
 #![forbid(unsafe_code)]
 
 mod build;
+pub mod dead;
 pub mod flatten;
 mod model;
 pub use model::*;

@@ -271,6 +271,7 @@ fn with_empty_root(design: &Design) -> Design {
 
 pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<Emitted> {
     crate::ty::set_x_init(design.x_initial, lay.x_initial_edge);
+    crate::stat::set_observe_all(lay.trace.is_some() || lay.vpi);
     if design.tops.is_empty() {
         return emit(&with_empty_root(design), testbench, lay);
     }

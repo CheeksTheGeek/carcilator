@@ -1,0 +1,286 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Design-level wire substitution before the static plan (lane v8-gate).
+//!
+//! `carc_opt::gate` does the rewriting; this module decides what it may touch from the real
+//! analysis and schedule of the design: only statically scheduled, acyclic, stateless
+//! combinational drivers are removed, and only statically scheduled stateless combinational or
+//! clocked units receive their expressions. It runs on a single-instance design (a plain top
+//! module or a flattened hierarchy) just before `stat::plan`, so the plan sees fewer units.
+//!
+//! Why here and not in `carc-opt::optimize`: that pipeline runs per Definition before the
+//! hierarchy is flattened and has no schedule; whether a reader is event-driven (which decides
+//! whether a wire may disappear) is only known from `carc-schedule`. `CARC_NO_GATE=1` switches
+//! the pass off (same-binary A/B), `CARC_GATE_CENSUS=1` prints the census of the design.
+
+use crate::design::Layout;
+use carc_analyze::{UnitClass, UnitId};
+use carc_ir::*;
+use carc_schedule::{CombStep, Placement};
+use std::collections::HashSet;
+
+/// A gated design and where its processes came from.
+pub(crate) struct Gated {
+    pub design: Design,
+    /// New process index to the index in the design given to [`apply`].
+    pub proc_map: Vec<usize>,
+}
+
+thread_local! {
+    /// Processes of the top Definition the last plan left event-driven (schedule or emission).
+    static PLAN_DYN: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Called by the planner after scheduling: the dynamic units of the plan being made.
+pub(crate) fn note_dynamic(sch: &carc_schedule::Schedule, failed: &HashSet<(usize, usize)>) {
+    let mut v: Vec<usize> = sch.dynamic.iter().map(|d| d.unit.index()).collect();
+    v.extend(failed.iter().filter(|(d, _)| *d == 0).map(|(_, u)| *u));
+    PLAN_DYN.with(|c| *c.borrow_mut() = v);
+}
+
+/// Processes of the last plan that are event-driven.
+pub(crate) fn last_dynamic() -> Vec<usize> {
+    PLAN_DYN.with(|c| c.borrow().clone())
+}
+
+static CONFL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Off by default: measured on integ/v23 E902 cmark the substitution costs +22% instructions (the folded readers
+/// lose the value-change cutoff at the wire). `CARC_GATE=1` turns it on; `CARC_NO_GATE=1` still forces it off.
+pub(crate) fn enabled() -> bool {
+    std::env::var_os("CARC_GATE").is_some() && std::env::var_os("CARC_NO_GATE").is_none()
+}
+
+fn env_usize(k: &str, d: usize) -> usize {
+    std::env::var(k)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(d)
+}
+
+/// Units the schedule places statically, by process index.
+pub(crate) struct Facts {
+    pub reader_ok: Vec<bool>,
+    pub driver_ok: Vec<bool>,
+    pub rank: Vec<u32>,
+    pub writes: Vec<Vec<VarId>>,
+    pub dynamic: Vec<bool>,
+    /// Per process: what it reads and writes, for the bit-precise reader/driver conflict test.
+    pub reads_set: Vec<carc_analyze::AccessSet>,
+    pub writes_set: Vec<carc_analyze::AccessSet>,
+    /// Per process with non-blocking writes and no calls: the slots it writes *blocking*. A
+    /// non-blocking write lands after every read of the unit, so it cannot change what a
+    /// substituted expression reads. `None`: use every write.
+    pub blocking: Vec<Option<Vec<carc_analyze::SlotId>>>,
+}
+
+pub(crate) fn facts(design: &Design, lay: &Layout, frozen: &HashSet<usize>) -> Facts {
+    let _ = lay;
+    let d = design;
+    let an = carc_analyze::analyze_design(d, Default::default());
+    let mut opaque: HashSet<(usize, usize)> = Default::default();
+    for (di, def) in d.defs.iter_enumerated() {
+        for (vid, _) in def.vars.iter_enumerated() {
+            if crate::fast::nat_width(d, di, vid).is_none()
+                && crate::fast::nat_array(d, di, vid).is_none()
+            {
+                opaque.insert((di.index(), vid.index()));
+            }
+        }
+    }
+    let so = carc_schedule::SchedOptions {
+        boundary: std::env::var_os("CARC_NO_BOUNDARY").is_none(),
+        opaque,
+        ..Default::default()
+    };
+    let sch = carc_schedule::schedule(d, &an, &so);
+    let top = d.tops[0];
+    let da = &an.defs[d.insts[top].def];
+    let n = d.defs[DefId::new(0)].procs.len();
+    let mut f = Facts {
+        reader_ok: vec![false; n],
+        driver_ok: vec![false; n],
+        rank: vec![0; n],
+        writes: vec![Vec::new(); n],
+        dynamic: vec![false; n],
+        reads_set: Vec::with_capacity(n),
+        writes_set: Vec::with_capacity(n),
+        blocking: Vec::with_capacity(n),
+    };
+    let mut in_loop = vec![false; n];
+    let mut next = 0u32;
+    for s in sch.ico.iter().chain(sch.comb.iter()) {
+        for u in s.units() {
+            let i = u.unit.index();
+            if i < n {
+                f.rank[i] = next;
+                next += 1;
+                if matches!(s, CombStep::Loop { .. }) {
+                    in_loop[i] = true;
+                }
+            }
+        }
+    }
+    #[allow(clippy::needless_range_loop)]
+    for i in 0..n {
+        let uid = UnitId::new(i);
+        let u = &da.units[uid];
+        f.reads_set.push(u.reads.clone());
+        f.writes_set.push(u.writes.clone());
+        let body = &d.defs[DefId::new(0)].bodies[match u.origin {
+            carc_analyze::UnitOrigin::Proc(p) => d.defs[DefId::new(0)].procs[p].body,
+            carc_analyze::UnitOrigin::Conn { body, .. } => body,
+        }];
+        f.blocking.push(
+            if u.writes_nba.is_empty()
+                || body.values.iter().any(|v| {
+                    matches!(
+                        v.op,
+                        Op::Call { .. } | Op::DpiCall { .. } | Op::SysCall(..) | Op::Agg { .. }
+                    )
+                })
+            {
+                None
+            } else {
+                let mut v: Vec<carc_analyze::SlotId> = Vec::new();
+                for vd in body.values.iter() {
+                    if let Op::Write { place, kind, .. } = &vd.op
+                        && !matches!(kind, WriteKind::NonBlocking { .. })
+                    {
+                        carc_opt::util::place_vars(place, &mut |x| v.push(da.slots.var(x)));
+                    }
+                }
+                Some(v)
+            },
+        );
+        f.dynamic[i] = matches!(sch.placement(top, uid), Placement::Dynamic);
+        f.writes[i] = u
+            .writes
+            .iter()
+            .filter_map(|a| da.slots.as_var(a.slot))
+            .collect();
+        let stateless =
+            u.kind == Some(ProcKind::ContAssign) || u.writes.subtract(&u.must_writes).is_empty();
+        let pl = sch.placement(top, uid);
+        let comb = matches!(pl, Placement::Comb | Placement::Ico);
+        let clocked = matches!(pl, Placement::Clocked(_));
+        f.reader_ok[i] = !u.incomplete
+            && ((comb && u.class == UnitClass::Comb && stateless)
+                || (clocked && u.class == UnitClass::Clocked));
+        f.driver_ok[i] =
+            comb && !in_loop[i] && !u.incomplete && u.class == UnitClass::Comb && stateless;
+    }
+    for &i in frozen {
+        if i < n {
+            f.reader_ok[i] = false;
+            f.driver_ok[i] = false;
+        }
+    }
+    f
+}
+
+/// Substitute wires of `design`. `frozen`: processes (indices in `design`) the pass must not touch. `None` when the design is not eligible or nothing changed.
+pub(crate) fn apply(design: &Design, lay: &Layout, frozen: &HashSet<usize>) -> Option<Gated> {
+    if !enabled()
+        || design.insts.len() != 1
+        || design.defs.len() != 1
+        || design.tops.len() != 1
+        || lay.vpi
+        || crate::body::design_has_force(design)
+    {
+        return None;
+    }
+    let def = &design.defs[DefId::new(0)];
+    let census = std::env::var_os("CARC_GATE_CENSUS").is_some();
+    let f = facts(design, lay, frozen);
+    let observed: Vec<bool> = def
+        .vars
+        .iter()
+        .map(|v| {
+            v.init.is_some()
+                || v.attrs.public
+                || v.attrs.public_rd
+                || v.attrs.forceable
+                || (lay.trace.is_some() && !v.attrs.no_trace)
+                || match &v.kind {
+                    VarKind::Port { .. } | VarKind::Param { .. } => true,
+                    VarKind::Net { resolution, .. } => *resolution != Resolution::Wire,
+                    VarKind::Variable { .. } => false,
+                }
+                || design.types.bits_info(v.ty).is_none()
+        })
+        .collect();
+    let inp = carc_opt::gate::GateInput {
+        def: DefId::new(0),
+        reader_ok: &f.reader_ok,
+        driver_ok: &f.driver_ok,
+        rank: &f.rank,
+        writes: &f.writes,
+        conflict: &|r, p| {
+            let c = match &f.blocking[r] {
+                None => f.writes_set[r].overlaps(&f.reads_set[p]),
+                Some(v) => v.iter().any(|s| f.reads_set[p].touches(*s)),
+            };
+            if c && census && CONFL.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 12 {
+                let nm = |s: &carc_analyze::AccessSet| {
+                    s.iter()
+                        .take(4)
+                        .map(|a| {
+                            format!(
+                                "{}[{}..{}]{}",
+                                def.vars[VarId::new(a.slot.index())].name.as_str(),
+                                a.lo,
+                                a.hi,
+                                if a.exact { "" } else { "~" }
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                };
+                eprintln!(
+                    "carc-gate: conflict reader u{r} writes {:?} vs driver u{p} reads {:?}",
+                    nm(&f.writes_set[r]),
+                    nm(&f.reads_set[p])
+                );
+            }
+            c
+        },
+        observed: &observed,
+        max_dup: env_usize("CARC_GATE_DUP", 2),
+        max_single: env_usize("CARC_GATE_SINGLE", 200),
+        census_only: false,
+    };
+    let mut d2 = design.clone();
+    let res = carc_opt::gate::run(&mut d2, &inp);
+    if census {
+        let st = &res.stats;
+        let nd = f.dynamic.iter().filter(|x| **x).count();
+        eprintln!(
+            "carc-gate: procs {} (dynamic {nd}, reader_ok {}, driver_ok {}), vars {}, single-driver vars {}",
+            f.reader_ok.len(),
+            f.reader_ok.iter().filter(|x| **x).count(),
+            f.driver_ok.iter().filter(|x| **x).count(),
+            st.vars,
+            st.single_driver
+        );
+        eprintln!("carc-gate: driver shapes {:?}", st.shapes);
+        eprintln!("carc-gate: rejected {:?}", st.rejected);
+        eprintln!(
+            "carc-gate: substituted {} (dead {}), sites {}, cloned ops {}, other dead units {}, procs removed {}",
+            st.substituted, st.dead, st.sites, st.cloned_ops, st.dead_units, st.removed_procs
+        );
+    }
+    if res.stats.substituted == 0 && res.stats.dead_units == 0 {
+        return None;
+    }
+    // clean up the patched bodies (duplicate reads, folded selects)
+    carc_opt::optimize(
+        &mut d2,
+        &carc_opt::Options {
+            trace: lay.trace.is_some(),
+            ..carc_opt::Options::default()
+        },
+    );
+    Some(Gated {
+        design: d2,
+        proc_map: res.proc_map,
+    })
+}

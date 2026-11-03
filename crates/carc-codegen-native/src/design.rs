@@ -375,6 +375,59 @@ fn natarr_hits(msg: &str) -> Vec<usize> {
 }
 
 fn emit_planned_in(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<Emitted> {
+    // Wire substitution (lane v8-gate, `gate.rs`). The design is emitted as it is first; when the
+    // pass applies, a design with single-driver wires folded into their readers is emitted too
+    // and replaces it only if the plan leaves exactly the same surviving units event-driven. A
+    // unit that is event-driven now and was not (the substituted expression broke its emission,
+    // or the schedule of the rewritten design) is frozen, i.e. left untouched by the pass, and
+    // the pass runs again (a fixed point, at most 6 rounds); otherwise the original is kept.
+    let base = emit_planned_in2(design, testbench, lay);
+    if !matches!(&base, Ok(em) if em.static_units > 0) || !crate::gate::enabled() {
+        return base;
+    }
+    let d0: std::collections::HashSet<usize> = crate::gate::last_dynamic().into_iter().collect();
+    // units event-driven already (by the schedule or by a failed emission) are never touched
+    let mut frozen = d0.clone();
+    for _ in 0..6 {
+        let Some(g) = crate::gate::apply(design, lay, &frozen) else {
+            break;
+        };
+        let r = emit_planned_in2(&g.design, testbench, lay);
+        let survivors: std::collections::HashSet<usize> = g.proc_map.iter().copied().collect();
+        let d1: std::collections::HashSet<usize> = crate::gate::last_dynamic()
+            .into_iter()
+            .filter_map(|j| g.proc_map.get(j).copied())
+            .collect();
+        let s0: std::collections::HashSet<usize> = d0.intersection(&survivors).copied().collect();
+        if let Ok(em) = r
+            && em.static_units > 0
+            && d1 == s0
+        {
+            if std::env::var_os("CARC_GATE_CENSUS").is_some() {
+                eprintln!("carc-gate: accepted, {} units static", em.static_units);
+            }
+            return Ok(em);
+        }
+        if std::env::var_os("CARC_GATE_CENSUS").is_some() {
+            eprintln!(
+                "carc-gate: round rejected (dynamic now {}, before {} on the survivors)",
+                d1.len(),
+                s0.len()
+            );
+        }
+        let newly: Vec<usize> = d1.difference(&s0).copied().collect();
+        if newly.is_empty() || newly.iter().all(|u| frozen.contains(u)) {
+            break;
+        }
+        frozen.extend(newly);
+    }
+    if std::env::var_os("CARC_GATE_CENSUS").is_some() {
+        eprintln!("carc-gate: kept the original design");
+    }
+    base
+}
+
+fn emit_planned_in2(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<Emitted> {
     if design.tops.len() != 1 {
         return unsup("more than one top");
     }

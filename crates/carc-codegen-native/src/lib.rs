@@ -27,6 +27,7 @@ mod dpi_stat;
 mod evalsplit;
 mod fast;
 mod fuse;
+mod gate;
 mod hier;
 pub mod inline_rust;
 mod model;

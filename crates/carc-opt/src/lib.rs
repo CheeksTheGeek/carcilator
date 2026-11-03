@@ -62,6 +62,7 @@ pub mod cfg;
 pub mod dce;
 pub mod deadstore;
 pub mod fold;
+pub mod gate;
 pub mod gvn;
 pub mod kb;
 pub mod mem2reg;

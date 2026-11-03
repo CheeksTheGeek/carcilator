@@ -12,11 +12,11 @@ authors.workspace = true
 carc-ir = { workspace = true }
 carc-analyze = { workspace = true }
 carc-schedule = { workspace = true }
+carc-opt = { workspace = true }
 carc-codegen-rust = { workspace = true }
 
 [dev-dependencies]
 carc-interp = { workspace = true }
-carc-opt = { workspace = true }
 carcilator-rt = { workspace = true }
 carc-elab = { workspace = true }
 carc-options = { workspace = true }

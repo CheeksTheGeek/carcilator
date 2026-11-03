@@ -428,6 +428,7 @@ fn plan_with(
             eprintln!("carc-native: dead logic: {rep:?}");
         }
     }
+    crate::gate::note_dynamic(&sch, dynamic);
     if all_dynamic {
         sch.ico.clear();
         sch.comb.clear();

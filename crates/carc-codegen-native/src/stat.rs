@@ -1196,7 +1196,7 @@ fn plan_with(
         if def == top_def {
             fields.push_str(&tfields);
             fields.push_str(
-                "    pub init_done: bool,\n    pub again: bool,\n    pub ph1: bool,\n    pub pm: bool,\n",
+                "    pub init_done: bool,\n    pub tp_pre: bool,\n    pub again: bool,\n    pub ph1: bool,\n    pub pm: bool,\n",
             );
             for v in &watch {
                 if let Some(w) = nat_top.get(v) {
@@ -1219,7 +1219,7 @@ fn plan_with(
                 let _ = writeln!(inits, "            tp{ti}: {z},");
             }
             inits.push_str(
-                "            init_done: false,\n            again: false,\n            ph1: false,\n            pm: false,\n",
+                "            init_done: false,\n            tp_pre: false,\n            again: false,\n            ph1: false,\n            pm: false,\n",
             );
         }
         let _ = write!(
@@ -1457,10 +1457,21 @@ fn plan_with(
         })
     };
     let settle_list: Vec<&CombStep> = both.iter().copied().filter(pure_step).collect();
-    let settle_body = steps(&settle_list, "set", &mut code, &mut functions);
+    // The trigger terms' previous values are taken before the settle moves the nets they sample
+    // (V3SenExprBuilder `m_inits`: the `__Vtrigprevexpr` temporaries are initialised in the
+    // static initialisation, before `createSettle`'s region runs), so a net the settle computes
+    // away from its initial value is seen as an edge at time 0. Steps that read nothing are
+    // constants: Verilator folds them into the variable's initial value, so they run first and
+    // give no edge.
+    let (settle_const, settle_rest): (Vec<&CombStep>, Vec<&CombStep>) = settle_list
+        .iter()
+        .copied()
+        .partition(|st| step_io(st).0.is_empty());
+    let settle_const_body = steps(&settle_const, "setc", &mut code, &mut functions);
+    let settle_body = steps(&settle_rest, "set", &mut code, &mut functions);
     let _ = write!(
         code,
-        "#[inline(never)]\npub fn static_settle(w: &mut World, k: &mut Kernel<World>) {{\n    let s = &mut w.sd;\n{settle_body}\n}}\n\n"
+        "#[inline(never)]\npub fn static_settle(w: &mut World, k: &mut Kernel<World>) {{\n    let s = &mut w.sd;\n{settle_const_body}\n    trig_pre(s);\n{settle_body}\n}}\n\n"
     );
     functions += 1;
     let post_list = closure(&both, &clocked_w);
@@ -1856,6 +1867,11 @@ fn plan_with(
         }
     }
     sample.push_str("        xie = false;\n        tz = false;\n");
+    let _ = write!(
+        code,
+        "#[inline(never)]\nfn trig_pre(s: &mut D0) {{\n    s.tp_pre = true;\n{first}}}\n\n"
+    );
+    functions += 1;
     let mut gflags = String::new();
     let mut any_sys = false;
     let mut any = Vec::new();
@@ -2305,7 +2321,10 @@ fn plan_with(
     let s = &mut w.sd;
 {pre}    if !s.init_done {{
         s.init_done = true;
-{first}    }}
+        if !s.tp_pre {{
+            trig_pre(s);
+        }}
+    }}
 {p5}{entry}{p6}{phase1}    let mut iter = 0u32;
     while moved {{
         moved = {retrig};

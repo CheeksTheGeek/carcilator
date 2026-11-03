@@ -880,6 +880,10 @@ fn emit_with(
         let persist_completion = format!(
             "if k.finishing() {{ k.end(tc.tid); }} else if !k.persisted(tc.tid) {{ a{n}(w, k, tc.tid, None); }}\n"
         );
+        let split = plan.as_ref().and_then(|pl| pl.splits.get(&n));
+        if split.is_some() && self_retrigger {
+            return unsup("split unit that writes its own event control");
+        }
         if let Some(pl) = plan.as_ref().filter(|_| !self_retrigger) {
             let kids = crate::fast::ChildMap::new();
             let cfg = crate::fast::ProcCfg {
@@ -888,15 +892,23 @@ fn emit_with(
                 unit: i32::from(def.time_unit.0),
                 scope: cx.scope.clone(),
                 dirty: pl.inputs.clone(),
-                completion: if persist {
+                completion: if let Some(sp) = split {
+                    sp.completion.clone()
+                } else if persist {
                     persist_completion.clone()
                 } else {
                     completion.clone()
                 },
+                split: split.is_some(),
             };
             let fa = crate::fast::Fast::new(design, design.insts[inst].def, &kids, body, "w.sd")
                 .with_lazy(pl.lazy.clone());
             let mut res = fa.proc_function(cfg.clone());
+            if split.is_some()
+                && let Err(e) = &res
+            {
+                return unsup(format!("split continuation cannot be emitted: {e}"));
+            }
             if let Err(e) = &res
                 && !crate::fast::no_quad()
             {
@@ -993,7 +1005,9 @@ fn emit_with(
         }
 
         // Arming function of an explicit sensitivity list.
-        if let (Spawn::AlwaysSens, Sensitivity::Explicit(ev)) = (&sk, &p.sens) {
+        if split.is_none()
+            && let (Spawn::AlwaysSens, Sensitivity::Explicit(ev)) = (&sk, &p.sens)
+        {
             let mut em = Em::new(&mut cx, body, None);
             let mut a = format!("fn t{n}(w: &mut World) -> Terms {{\n");
             // Only constants are available when arming (as in the interpreter).
@@ -1018,6 +1032,15 @@ fn emit_with(
 
         let st = matches!(sk, Spawn::AlwaysSens);
         match sk {
+            // A split unit's thread is the continuation: created, never armed; the static
+            // evaluation resumes it (`Kernel::delay_cont` / `subscribe_cont`).
+            Spawn::AlwaysSens if split.is_some() => {
+                let sn = split.map_or(0, |x| x.n);
+                let _ = writeln!(
+                    spawns,
+                    "    {{ let t = k.new_thread(p{n}, 0, {st}); w.sd.sptid{sn} = t; }}"
+                );
+            }
             Spawn::Final => {
                 let _ = writeln!(spawns, "    k.new_final(p{n}, 0);");
             }

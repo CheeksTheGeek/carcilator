@@ -423,6 +423,7 @@ fn emit_proc<'a>(
             } else {
                 completion.clone()
             },
+            split: false,
         };
         let fa = crate::fast::Fast::new(d, d.insts[InstId::new(inst)].def, &kids, body, "w.sd");
         let mut res = fa.proc_function(cfg.clone());

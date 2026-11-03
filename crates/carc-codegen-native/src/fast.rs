@@ -447,6 +447,20 @@ pub(crate) struct ProcCfg {
     pub dirty: std::rc::Rc<BTreeSet<usize>>,
     /// Statements run when an iteration completes (after the frame reset).
     pub completion: String,
+    /// The first part of the process runs as a static unit (a split unit, `stat.rs`): the thread
+    /// starts at the block the kernel hands it (`Kernel::take_cont`), with the constants the
+    /// static part had in scope.
+    pub split: bool,
+}
+
+/// A static unit whose body suspends: it runs up to the first suspension and leaves the rest to
+/// the process's event-driven function (the continuation).
+#[derive(Clone)]
+pub(crate) struct SplitCfg {
+    /// Ordinal of the unit among the split units (`s.sp<n>`, `s.busy<n>`, ...).
+    pub n: usize,
+    /// Ticks per time unit of the Definition.
+    pub tf: u64,
 }
 
 pub(crate) struct Fast<'a> {
@@ -464,6 +478,8 @@ pub(crate) struct Fast<'a> {
     /// Native variables written: (prefix, variable, owner, non-blocking).
     pub wr: Vec<(String, usize, DefId, bool, bool)>,
     proc: Option<ProcCfg>,
+    /// This unit is split at its suspensions.
+    split: Option<SplitCfg>,
     spill: String,
     /// Four-state constants (case-item wildcards): value plane, unknown plane, width.
     wild: HashMap<ValueId, (u128, u128, u32)>,
@@ -612,6 +628,7 @@ impl<'a> Fast<'a> {
             rd: Vec::new(),
             wr: Vec::new(),
             proc: None,
+            split: None,
             spill: String::new(),
             wild: HashMap::new(),
             k4: std::collections::HashSet::new(),
@@ -714,6 +731,12 @@ impl<'a> Fast<'a> {
     /// Let a static unit print, finish and read the time (it then takes the context as `c`).
     pub fn with_sys(mut self, tf: u64, unit: i32, scope: Option<String>) -> Self {
         self.sys = Some((tf, unit, scope));
+        self
+    }
+
+    /// Split the unit at its suspensions (see [`SplitCfg`]).
+    pub fn with_split(mut self, c: SplitCfg) -> Self {
+        self.split = Some(c);
         self
     }
 
@@ -2218,6 +2241,48 @@ impl<'a> Fast<'a> {
     }
 
     fn emit_term(&mut self, blk: &Block, mode: FMode) -> Res<()> {
+        if mode == FMode::Unit
+            && let Some(sp) = self.split.clone()
+        {
+            match &blk.term {
+                Terminator::Delay { amount, resume } => {
+                    let (w, _) = self.vw(*amount)?;
+                    let n = Self::vn(*amount);
+                    let t = if w <= 64 {
+                        format!("({n} as u64).saturating_mul({}u64)", sp.tf)
+                    } else {
+                        format!(
+                            "u64::try_from({n}).unwrap_or(0).saturating_mul({}u64)",
+                            sp.tf
+                        )
+                    };
+                    let _ = writeln!(
+                        self.out,
+                        "s.spt{n_} = {t}; s.sp{n_} = {}; s.busy{n_} = true;",
+                        resume.index() + 1,
+                        n_ = sp.n
+                    );
+                    self.write_back();
+                    self.out.push_str("return;\n");
+                    return Ok(());
+                }
+                Terminator::Wait { event, resume } => {
+                    // the terms are built by the dispatch (`split_epilogue`); refuse here what it
+                    // cannot build
+                    self.proc_terms(event)?;
+                    let _ = writeln!(
+                        self.out,
+                        "s.sp{n_} = {}; s.busy{n_} = true;",
+                        resume.index() + 1,
+                        n_ = sp.n
+                    );
+                    self.write_back();
+                    self.out.push_str("return;\n");
+                    return Ok(());
+                }
+                _ => {}
+            }
+        }
         if mode == FMode::Proc {
             let Some(cfg) = &self.proc else {
                 return unsup("process mode without a configuration");
@@ -2530,7 +2595,13 @@ impl<'a> Fast<'a> {
                 "let mut blk: usize = {};\n'run: loop {{ match blk {{",
                 entry.index()
             );
+            // A split unit emits the part that runs before a suspension; the rest belongs to the
+            // continuation (its writes are not the unit's).
+            let reach = self.split.is_some().then(|| self.prefix_blocks(entry));
             for (bid, blk) in body.blocks.iter_enumerated() {
+                if reach.as_ref().is_some_and(|r| !r.contains(&bid)) {
+                    continue;
+                }
                 let _ = writeln!(self.out, "{} => {{", bid.index());
                 for v in &blk.ops {
                     self.emit_op(*v, &body.values[*v])?;
@@ -2564,6 +2635,77 @@ impl<'a> Fast<'a> {
             text = text.replacen("#[inline(never)]", "#[inline]", 1);
         }
         Ok((text, ops, self.rd, self.wr))
+    }
+
+    /// The blocks reachable from `entry` without passing a `#` or `@`.
+    fn prefix_blocks(&self, entry: BlockId) -> std::collections::HashSet<BlockId> {
+        let mut seen = std::collections::HashSet::new();
+        let mut work = vec![entry];
+        while let Some(b) = work.pop() {
+            if !seen.insert(b) {
+                continue;
+            }
+            match &self.body.blocks[b].term {
+                Terminator::Delay { .. } | Terminator::Wait { .. } => {}
+                t => work.extend(t.successors()),
+            }
+        }
+        seen
+    }
+
+    /// The blocks the continuation runs: everything reachable from the resume block of a
+    /// suspension that the prefix can reach.
+    pub fn continuation_blocks(&self) -> std::collections::HashSet<BlockId> {
+        let pre = self.prefix_blocks(self.body.entry);
+        let mut seen = std::collections::HashSet::new();
+        let mut work: Vec<BlockId> = Vec::new();
+        for b in &pre {
+            if let Terminator::Delay { resume, .. } | Terminator::Wait { resume, .. } =
+                &self.body.blocks[*b].term
+            {
+                work.push(*resume);
+            }
+        }
+        while let Some(b) = work.pop() {
+            if seen.insert(b) {
+                work.extend(self.body.blocks[b].term.successors());
+            }
+        }
+        seen
+    }
+
+    /// For each suspension of the prefix: its `sp` code (resume block + 1) and the statements
+    /// that start the continuation (run by the dispatch right after the unit, with `s` and the
+    /// kernel `k` in scope).
+    pub fn split_epilogue(&mut self, n: usize) -> Res<Vec<(usize, String)>> {
+        self.seed_consts();
+        let pre = self.prefix_blocks(self.body.entry);
+        let mut out = Vec::new();
+        let mut ids: Vec<BlockId> = pre.into_iter().collect();
+        ids.sort_by_key(|b| b.index());
+        for b in ids {
+            match self.body.blocks[b].term.clone() {
+                Terminator::Delay { resume, .. } => out.push((
+                    resume.index() + 1,
+                    format!(
+                        "k.delay_cont(s.sptid{n}, s.spt{n}, {});",
+                        resume.index()
+                    ),
+                )),
+                Terminator::Wait { event, resume } => {
+                    let terms = self.proc_terms(&event)?;
+                    out.push((
+                        resume.index() + 1,
+                        format!(
+                            "{{ {terms} k.subscribe_cont(s.sptid{n}, terms, {}); }}",
+                            resume.index()
+                        ),
+                    ));
+                }
+                _ => {}
+            }
+        }
+        Ok(out)
     }
 
     /// `let mut terms` for an event expression over top-level native variables.
@@ -2619,6 +2761,10 @@ impl<'a> Fast<'a> {
         let pid = cfg.pid;
         self.multi = true;
         // Values used outside their defining block, and all locals, live in the frame.
+        // A split process runs only the blocks after a suspension of its static prefix.
+        let live: Option<std::collections::HashSet<BlockId>> =
+            cfg.split.then(|| self.continuation_blocks());
+        let is_live = |b: BlockId| live.as_ref().is_none_or(|l| l.contains(&b));
         let mut def_blk: HashMap<ValueId, BlockId> = HashMap::new();
         for (bid, b) in body.blocks.iter_enumerated() {
             for v in &b.ops {
@@ -2627,6 +2773,9 @@ impl<'a> Fast<'a> {
         }
         let mut spilled: BTreeSet<usize> = BTreeSet::new();
         for (bid, b) in body.blocks.iter_enumerated() {
+            if !is_live(bid) {
+                continue;
+            }
             let mut visit = |u: ValueId| {
                 if def_blk.get(&u).is_some_and(|d| *d != bid) {
                     spilled.insert(u.index());
@@ -2666,7 +2815,27 @@ impl<'a> Fast<'a> {
             .iter()
             .map(|(n, _, _)| format!("w.f{pid}.{n} = {n}; "))
             .collect();
-        self.proc = Some(cfg);
+        // A split process starts where the kernel resumes it. What the static part had in scope
+        // is re-created: only constants are (anything live across the suspension keeps the unit
+        // event-driven).
+        let mut cont_pre = String::new();
+        if cfg.split {
+            if !body.locals.is_empty() {
+                return unsup("split unit with locals");
+            }
+            for i in &spilled {
+                let id = ValueId::new(*i);
+                let vd = &body.values[id];
+                if !matches!(vd.op, Op::Const(_)) || self.is_q(id) {
+                    return unsup("split unit with a value live across a suspension");
+                }
+                let saved = std::mem::take(&mut self.out);
+                let r = self.emit_op(id, vd);
+                cont_pre.push_str(&std::mem::replace(&mut self.out, saved));
+                r?;
+            }
+        }
+        self.proc = Some(cfg.clone());
         let mut text = format!(
             "fn p{pid}(w: &mut World, k: &mut Kernel<World>, tc: Tc) {{\nlet mut blk: usize = w.f{pid}.blk;\n"
         );
@@ -2677,7 +2846,10 @@ impl<'a> Fast<'a> {
             let _ = writeln!(text, "let mut {n} = w.f{pid}.{n};");
         }
         for (id, vd) in body.values.iter_enumerated() {
-            if matches!(vd.op, Op::Write { .. }) || spilled.contains(&id.index()) {
+            if matches!(vd.op, Op::Write { .. })
+                || spilled.contains(&id.index())
+                || def_blk.get(&id).is_some_and(|b| !is_live(*b))
+            {
                 continue;
             }
             if self.is_q(id) {
@@ -2701,9 +2873,18 @@ impl<'a> Fast<'a> {
             };
             let _ = writeln!(text, "let mut v{}: {} = 0;", id.index(), ty(w));
         }
+        if !cont_pre.is_empty() || self.proc.as_ref().is_some_and(|c| c.split) {
+            let _ = writeln!(
+                text,
+                "{{ let c = k.take_cont(tc.tid); if c != u32::MAX {{ blk = c as usize;\n{cont_pre}}} }}"
+            );
+        }
         text.push_str("'run: loop { match blk {\n");
         let mut ops = 0usize;
         for (bid, blk) in body.blocks.iter_enumerated() {
+            if !is_live(bid) {
+                continue;
+            }
             let _ = writeln!(self.out, "{} => {{", bid.index());
             for v in &blk.ops {
                 self.emit_op(*v, &body.values[*v])?;

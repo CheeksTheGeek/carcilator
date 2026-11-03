@@ -203,6 +203,9 @@ modes. The text below is the original report.
 
 ## BR-randseq-2: `randsequence` case production pairs items with the wrong production (lane v8-svlang)
 
+**Resolved in sv-lang rev b7f0424fe** (`createCaseProd` pushes one `ProdItem` per case item). The workaround in
+`case_prod` is removed; sv-tests and `t_randsequence` use the direct mapping. Original report:
+
 - Needed by: `case` productions (18.17.3) whose items list several expressions (`0, 1 : one;`).
 - Cause, `RandSeqProductionSymbol::createCaseProd` (`MemberSymbols.cpp`): the first loop pushes one `ProdItem`
   per *expression* (`for (auto es : sci.expressions) { expressions.push_back(es); prods.push_back(pi); }`), the
@@ -211,6 +214,5 @@ modes. The text below is the original report.
   unaffected.
 - Fix: push `pi` once per item (move `prods.push_back(pi)` out of the inner loop). `CaseItem.item` is then right
   and no binding change is needed.
-- Workaround (carc-elab `case_prod`): the production of item `k` is read at index `sum of the expression counts
-  before k`, which is only reachable while that index is below the item count; otherwise the case is
-  reported `%Error-UNSUPPORTED` instead of silently running the wrong production.
+- Workaround (removed at b7f0424fe): read item `k`'s production at the sum of the expression counts before it,
+  else report `%Error-UNSUPPORTED`.

@@ -164,12 +164,18 @@ Why this equals the interpreter (`carc-interp`) and the LRM:
    in `#d`/`@x` the process is not waiting on `ev`: an edge of `ev` in that interval starts nothing and is not remembered.
    The static trigger sampling still sees the edge (the group flag is raised), so the dispatch skips a unit whose
    `busy` is set. No catch-up run happens on completion.
-2. **Re-arm baseline (LRM 9.4.2: an edge needs the previous value as seen by the armed wait).** The interpreter arms
-   the wait when the body completes, taking the value of `ev` at that instant as the previous value. The static
-   trigger compares against the previous round's sample. The two differ only if `ev` changes between the last sample and
-   the completion in the same time step (a clock generator that ran before the continuation). The continuation therefore
-   records the current value of each term (`s.rb<N>_<k>`) and raises `s.rf<N>`; the first dispatch afterwards fires the
-   unit only if some term has an edge from the recorded value to the sampled one, and clears `rf`.
+2. **Re-arm baseline (LRM 9.4.2: an edge needs the previous value as seen by the armed wait).** Verilator arms the
+   wait when the body completes, taking the value of `ev` at that instant as the previous value (measured with
+   5.053; `carc-interp` compares against the value at the start of the activation and runs the body once more
+   in the step of the event, so the tests below use Verilator's output). The static trigger compares against the
+   previous round's sample. The two differ only if `ev` changes between the last sample and the completion in the
+   same time step (a clock generator that ran before the continuation). The continuation therefore records the current
+   value of each term (`s.rb<N>_<k>`) and raises `s.rf<N>`; the first round whose sampling follows (`s.rv<N>` = the flag
+   at the start of that round, `rf` is cleared by every round, also one in which no group fired) fires the unit only
+   if some term has an edge from the recorded value to the sampled one. Removing the check fails
+   `split_unit_is_armed_again_with_the_value_of_that_instant`; judging the flag only in rounds where a group fired
+   (first version) failed `boundary::monitor_reads_flop_and_comb_before_commit`: a body that always ends in `#1` ran
+   on every second edge.
 3. **Time-wheel position.** The interpreter's `#d` is pushed to the timed queue when the process runs, in the active
    region; the static prefix runs inside `static_eval`, after the active region drained, and pushes right after the unit
    call. Between the two points only other static units of the same round run: they push nothing to the timed queue
@@ -185,7 +191,122 @@ Why this equals the interpreter (`carc-interp`) and the LRM:
    included; otherwise the unit stays dynamic (the existing "written by both dynamic and static code" replan).
    Variables only the continuation writes behave as the stimulus processes' writes (precondition 1 of the equivalence
    rule): they land between static evaluations and tell the static readers (`dirty_in`).
-6. **Shadow commit.** A skipped (busy) unit must not commit its NBA shadow: `n` is stale and would overwrite a value
-   written since. The dispatch clears the unit's `rn` bit when it skips.
-7. **Prefix effects.** The prefix is the same CFG the interpreter runs up to the suspension; its blocking/NBA writes, system
+6. **Shadow commit.** A skipped (busy) unit must not commit a stale NBA shadow `n` over a value written since. The
+   unit is multi-block, so every store of it is "partial" and `n = v` is copied in before the unit is considered
+   (`ucopy`/`gcopy`): the commit of a skipped unit is `v = v`.
+7. **Order of the activations of one trigger.** A body with timing controls is a coroutine in Verilator's active
+   region: on one edge the coroutines run before the clocked logic of the NBA region, in reverse process order
+   (the event kernel's `static_always` order). Measured (`ord2.sv`: A plain, B and C with `#2`, D plain, all printing on
+   the same edge): Verilator prints C, B, A, D. The prefixes therefore take the lowest bits of the unit dispatch (`cm`
+   word order) in descending unit order, the plain clocked units follow in their usual order, and the continuations
+   are resumed in timed-queue order (the order the prefixes ran in), which is Verilator's reverse order again
+   (`split_units_run_their_prefixes_in_coroutine_order`, `d1`/`d2` of `split_units.sv`). `carc-interp` orders even
+   plain units in reverse; the tests keep prints of plain and split units apart for that reason.
+   A split unit never skips on unchanged inputs (`skip_rd`): the run that starts a delay is state.
+8. **Prefix effects.** The prefix is the same CFG the interpreter runs up to the suspension; its blocking/NBA writes, system
    tasks and `$finish` behave as in any static clocked unit (section 2, NbaInComb case A).
+
+### 4.1 What was built
+
+| piece | where |
+|---|---|
+| a clocked body whose extra suspensions are only `#d` and `@(..)` is no longer `Suspends` (only for an executor with a boundary; `CARC_NO_SPLIT=1` restores the old rule) | `carc-schedule/build.rs def_facts` |
+| `Kernel::delay_cont / subscribe_cont / take_cont`: a thread resumed at a block chosen by the static part | `carcilator-rt/native/kernel.rs` (3 small methods, one field) |
+| prefix emission: blocks reachable without crossing a suspension; `#d` stores the ticks, `@(..)` checks the terms are buildable; both set `s.sp<n>` (resume block + 1) and `s.busy<n>`, write back and return | `fast.rs` (`SplitCfg`, `prefix_blocks`, `split_epilogue`) |
+| continuation: `proc_function` over the blocks reachable from a resume block only; starts at `k.take_cont`, re-creates the constants the prefix had (anything else live across the suspension, or any local, keeps the unit event-driven) | `fast.rs proc_function` (`ProcCfg::split`) |
+| dispatch: `if !busy && (!rv || edge(rb -> tp)) { unit; start the continuation }`, bits in coroutine order, no `skip_rd`; per-round `rv = rf; rf = false`; thread completion records `rb`, sets `rf`, clears `busy` | `stat.rs` (4 places in the group loop and the sampling prelude; no change to the eval loop) |
+| the continuation thread is created and never armed | `design.rs`, `hier.rs` (the flattened-plan emitter used by every RTLMeter design: without this the body ran twice, once static and once armed) |
+| scan of the continuation's references (only the blocks after a suspension, plus the event terms) for `dyn_refs/dyn_writes/dyn_evt`, so the both-sides rule applies to the continuation only | `stat.rs scan_refs(live)` |
+
+Refused (the unit stays event-driven, replanned): a continuation that writes a variable a static unit also writes (the
+prefix included), locals or non-constant values live across a suspension, a trigger that is not a plain variable
+of at most 128 bits, a unit of a child instance, a non-flattened (`use_disp` off) evaluation, a unit that calls
+something the static emitter cannot take or whose continuation needs a call (the typed process emitter has none).
+
+### 4.2 Result
+
+Tests (`carc-codegen-native/tests/static_path.rs`, fixtures `tests/sv/split_*.sv`; each was red with
+`CARC_NO_SPLIT=1` and is green): parity with the interpreter for delays ending between edges and in the step of an edge,
+equal delays on one edge, an event control on event-driven data; Verilator's coroutine order; the re-arm baseline against
+Verilator's output (`split_rearm.expected`); the overlap case staying dynamic; the same inside a hierarchy (`hier.rs`).
+`boundary.rs` (a body ending in `#1`) caught the first version of the re-arm flag.
+
+Designs (RTLMeter, base = this lane's parent binary, same crate settings; stdout identical):
+
+| design | change | instructions |
+|---|---|---|
+| E902 / E906 / C906 | the console unit (`$write("%c")` ... `#10; $display("TEST PASSED"); $finish`) is a split unit: dynamic 53 -> 52 / 36 -> 35 / 35 -> 34; `retire_inst_in_period` (`#10` in the middle of a body that writes the same register) is refused | E902 hello 0.4173 G -> 0.4069 G |
+| EL2 | units 58 and 59 stay event-driven, see below | 22.26 G (unchanged), stdout md5 identical |
+
+EL2 unit 58 (`always @(negedge core_clk)` monitor, 12.5 % + 5 % cascade). Two obstacles, neither in the split itself:
+
+1. the prefix calls `dump_signature()` (`mem_signature_begin < mem_signature_end`), a task with static locals that reads
+   `lmem.mem` and the DCCM RAM arrays; those arrays are not native fields (the testbench loaders write them from
+   event-driven code, section 3 "Incomplete"), so no static code can contain the call;
+2. after `#15000; $finish;` the body continues into its common tail (`nmi_assert_int <= ...; soft_int <= 0; timer_int <= 0`),
+   so the continuation writes variables the prefix writes. Event-driven NBAs apply after the static commit; the
+   interpreter applies them in activation order. They differ exactly when the unit fires again in the time step in
+   which its continuation completes (an edge after the re-arm), so the rule of point 5 refuses it. An exact form needs
+   the kernel to apply earlier-queued event-driven NBAs before the static commit of the same step (a change of the
+   eval loop, v8-stateval's), or a per-variable "pending" cell.
+
+Upper bound, measured by removing both obstacles by hand (call commented out in a copy of `tb_top.sv`, overlap rule
+bypassed in a local build, not committed): unit 58 becomes static, the 13 units it dragged leave the dynamic set, stdout
+identical, EL2 dhry x100 **22.26 G -> 19.04 G instructions (-14.5 %)**, cycles 13.5 G -> 11.3 G.
+
+EL2 unit 59 (`always @(negedge core_clk or lsu_axi_bvalid or lsu_axi_rvalid or ifu_axi_rvalid or ifu_axi_rid)`) is `Hybrid`
+(edge and level terms), independent of the suspension. The static form fires it once per round in which a term moved;
+the interpreter wakes it at every change of a level term. That is exact only when no level term can move twice in a
+settle (flop outputs, boundary inputs); here they are `assign` chains from the AXI bridge's multiplexers
+(`mux_axi_bvalid` and others), which have no such proof, so the unit stays dynamic. The same obstruction as NbaInComb case B.
+
+## 5. SideEffectsInComb and the always_latch NbaInComb case (BlackParrot): measured, not implemented
+
+`CARC_SCHED_DEBUG=1` now prints, for every combinational unit that is `SideEffectsInComb` or `NbaInComb`, how many inputs
+it has and whether each has a comb writer (`SCHED-SIDEEFFECT`, `build.rs`). BlackParrot 1x1, final plan:
+
+| units | inputs | comb-driven inputs | what they are |
+|---|---|---|---|
+| 10 `SideEffectsInComb` | 0 | none | `always_comb assert final (...) else $warning(...)` of `bsg_circular_ptr` (the deferred final assertion's condition is not part of the sensitivity; the block runs once at time zero and never again) |
+| 8 `SideEffectsInComb` | 5 | all | the same assertion in `bsg_*` modules whose condition reads comb nets |
+| 2 `NbaInComb` (`always_latch`) | 2 | both | `core_lite posedge_latch/negedge_latch`: `if (clk) data_r <= data_i`, `clk` and `data_i` behind gates |
+
+The exact forms of section 2 need every input to be a flop output or an input nothing in the design writes (no comb
+writer, `Sched::glitch_free_clock(a, 0)`). That holds for the ten input-less units only. Their exact static form is a
+single run at time zero of a body that prints only when the assertion fails, which it never does in the RTLMeter
+runs. For the other ten the count of runs depends on the order of the comb units in the interpreter's queue
+(section 2), so they stay dynamic; they write nothing (`SideEffectsInComb`) or only a latch whose reader is dynamic
+anyway, so they drag no other unit.
+
+Not implemented, and why: (1) no design in the set has a unit with inputs that meets the premise, so the code would
+have no real beneficiary and could be tested only on a hand-made fixture; (2) it is not a small change. A clocked
+unit needs `Change` triggers the schedule would have to synthesise for a body that has no event control (the trigger
+list is built from the body's `Wait`/sensitivity), the unit would have to leave the comb steps, `always_comb` and
+`always_latch` need their time-zero run (`group` flags are judged on changes), and the print of a comb sink belongs to
+the comb region right after the NBA commit, before the active-region threads of the same step, which a clocked round
+that runs one sampling later cannot reproduce for prints; keeping the sink in a comb step would instead need the
+context in the comb clusters (`stat.rs` comb part, v8-stateval's). The census lines stay, so a design that does meet
+the premise shows up.
+
+## 6. Census after v8-static1 and v8-static2
+
+Same method as section 1 (`CARC_SCHED_WHY=1 CARC_NATIVE_LOG=1 CARCILATOR_NATIVE_CHECK=<file>`, final plan of the replan loop,
+first reason of each dynamic unit). Base = v8-static1 (`5af2b47`), this lane = HEAD.
+
+| design | dynamic / total | ReadsDynamic | FeedsDynamic | Incomplete (forced) | Suspends | Timed | Hybrid | LatchGlitch | NbaInComb | SideEffectsInComb | BlockingRace |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| EL2 base | 27 / 18793 | 12 | 6 | 4 | 3 | 1 | 1 | 0 | 0 | 0 | 0 |
+| EL2 | 27 / 18793 | 12 | 5 | 6 | 2 | 1 | 1 | 0 | 0 | 0 | 0 |
+| E902 base | 53 / 14810 | 0 | 8 | 35 | 5 | 2 | 0 | 3 | 0 | 0 | 0 |
+| E902 | 52 / 14810 | 0 | 8 | 36 | 3 | 2 | 0 | 3 | 0 | 0 | 0 |
+| E906 base | 36 / 35977 | 0 | 8 | 18 | 6 | 2 | 0 | 2 | 0 | 0 | 0 |
+| E906 | 35 / 35977 | 0 | 8 | 19 | 4 | 2 | 0 | 2 | 0 | 0 | 0 |
+| C906 base | 35 / 47714 | 0 | 8 | 20 | 5 | 2 | 0 | 0 | 0 | 0 | 0 |
+| C906 | 34 / 47714 | 0 | 8 | 21 | 3 | 2 | 0 | 0 | 0 | 0 | 0 |
+| E203 nodelay | 21 / 25099 | 0 | 0 | 1 | 1 | 4 | 0 | 15 | 0 | 0 | 0 |
+| BlackParrot 1x1 | 3723 / 63425 | 3149 | 333 | 58 | 1 | 1 | 0 | 159 | 2 | 18 | 2 |
+
+(`Incomplete (forced)` counts units the emitter sent back: in this lane's rows it includes the split units it refused,
+EL2 unit 58 and the `retire_inst_in_period` unit of the XuanTie benches, see section 4. The EL2 `Incomplete` line of
+the table in section 1 was 4 there; unit 59 is `Hybrid`, the dynamic `Timed` units are the clock generators.)
+OpenTitan and Caliptra are unchanged from section 1 (no flattened plan / no schedule).

@@ -2687,10 +2687,7 @@ impl<'a> Fast<'a> {
             match self.body.blocks[b].term.clone() {
                 Terminator::Delay { resume, .. } => out.push((
                     resume.index() + 1,
-                    format!(
-                        "k.delay_cont(s.sptid{n}, s.spt{n}, {});",
-                        resume.index()
-                    ),
+                    format!("k.delay_cont(s.sptid{n}, s.spt{n}, {});", resume.index()),
                 )),
                 Terminator::Wait { event, resume } => {
                     let terms = self.proc_terms(&event)?;

@@ -2419,11 +2419,7 @@ fn plan_with(
     {
         let mut pre = String::new();
         for su in split_units.values() {
-            let _ = writeln!(
-                pre,
-                "        s.rv{n} = s.rf{n}; s.rf{n} = false;",
-                n = su.n
-            );
+            let _ = writeln!(pre, "        s.rv{n} = s.rf{n}; s.rf{n} = false;", n = su.n);
         }
         sample.insert_str(0, &pre);
     }

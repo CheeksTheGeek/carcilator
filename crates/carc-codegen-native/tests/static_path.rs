@@ -1159,7 +1159,11 @@ fn continuation_that_shares_a_written_variable_stays_event_driven() {
     let got = run_generated(&d, "split_overlap");
     assert_eq!(want, got, "native differs from the interpreter");
     assert!(got.1.contains("resumed slow=5"), "{}", got.1);
-    assert_eq!(last_static_units(), 1, "only the plain clocked body is static");
+    assert_eq!(
+        last_static_units(),
+        1,
+        "only the plain clocked body is static"
+    );
 }
 
 /// Bodies with timing controls are coroutines of Verilator's active region: on one edge they run in
@@ -1175,7 +1179,11 @@ fn split_units_run_their_prefixes_in_coroutine_order() {
     let second = got.1.find("second y=").expect("second printed");
     let first = got.1.find("first  x=").expect("first printed");
     assert!(third < second && second < first, "{}", got.1);
-    assert!(last_static_units() >= 5, "static units: {}", last_static_units());
+    assert!(
+        last_static_units() >= 5,
+        "static units: {}",
+        last_static_units()
+    );
 }
 
 /// The unit is busy while its continuation waits for an event: the clock edge of the step in which
@@ -1195,7 +1203,11 @@ fn split_unit_is_armed_again_with_the_value_of_that_instant() {
         .map(|l| format!("{l}\n"))
         .collect();
     assert_eq!(want, body, "native differs from Verilator");
-    assert!(last_static_units() >= 5, "static units: {}", last_static_units());
+    assert!(
+        last_static_units() >= 5,
+        "static units: {}",
+        last_static_units()
+    );
 }
 
 /// The same inside a hierarchy: the flattened plan and the hierarchical emitter (`hier.rs`) create
@@ -1209,5 +1221,9 @@ fn split_units_in_a_hierarchy_run_beside_the_plan() {
     assert_eq!(want, got, "native differs from the interpreter");
     assert!(got.1.contains("top: resumed"), "{}", got.1);
     assert!(got.1.contains("child: resumed"), "{}", got.1);
-    assert!(last_static_units() >= 2, "static units: {}", last_static_units());
+    assert!(
+        last_static_units() >= 2,
+        "static units: {}",
+        last_static_units()
+    );
 }

@@ -2143,18 +2143,45 @@ fn plan_with(
     if dirty_ok {
         // only the outputs a writer marked changed are visited
         if om_words > 0 {
+            // One `match` of 89 000 arms (flat NVDLA) is more than rustc's borrow checker holds
+            // (SIGKILL at 20 GB): above `SYNC_ARMS` arms the match is cut into functions of that
+            // many arms and a short `match` on the quotient picks one.
+            const SYNC_ARMS: usize = 2048;
+            let chunked = om_idx.len() > SYNC_ARMS;
             let mut arms = String::new();
+            let mut parts: BTreeMap<usize, String> = BTreeMap::new();
             for (v, i) in &om_idx {
                 let w = nat_top[v];
-                let _ = writeln!(
-                    arms,
-                    "            {i} => {{ if s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; if k.watched({v}) {{ k.notify_u({v}, {w}, s.v{v} as u128); }} }} }}"
+                let arm = format!(
+                    "            {i} => {{ if s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; if k.watched({v}) {{ k.notify_u({v}, {w}, s.v{v} as u128); }} }} }}\n"
                 );
+                if chunked {
+                    parts.entry(*i / SYNC_ARMS).or_default().push_str(&arm);
+                } else {
+                    arms.push_str(&arm);
+                }
                 let _ = writeln!(np_init, "        s.np{v} = s.v{v};");
             }
+            let dispatch = if chunked {
+                let mut calls = String::new();
+                for (c, body) in &parts {
+                    let _ = write!(
+                        code,
+                        "#[inline(never)]\nfn sync_out_{c}(s: &mut D{tdi}, k: &mut Kernel<World>, i: usize) {{\n    match i {{\n{body}            _ => {{}}\n    }}\n}}\n\n"
+                    );
+                    functions += 1;
+                    let _ = writeln!(
+                        calls,
+                        "            {c} => sync_out_{c}(s, k, w * 64 + b),"
+                    );
+                }
+                format!("            match (w * 64 + b) / {SYNC_ARMS} {{\n{calls}            _ => {{}}\n            }}\n")
+            } else {
+                format!("            match w * 64 + b {{\n{arms}            _ => {{}}\n            }}\n")
+            };
             let _ = write!(
                 code,
-                "#[inline(never)]\nfn sync_out(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    for w in 0..{om_words}usize {{\n        let mut m = s.om[w];\n        if m == 0 {{\n            continue;\n        }}\n        s.om[w] = 0;\n        while m != 0 {{\n            let b = m.trailing_zeros() as usize;\n            m &= m - 1;\n            match w * 64 + b {{\n{arms}            _ => {{}}\n            }}\n        }}\n    }}\n}}\n\n"
+                "#[inline(never)]\nfn sync_out(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    for w in 0..{om_words}usize {{\n        let mut m = s.om[w];\n        if m == 0 {{\n            continue;\n        }}\n        s.om[w] = 0;\n        while m != 0 {{\n            let b = m.trailing_zeros() as usize;\n            m &= m - 1;\n{dispatch}        }}\n    }}\n}}\n\n"
             );
             functions += 1;
             sync_out.push_str("    sync_out(s, k);\n");

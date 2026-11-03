@@ -176,6 +176,18 @@ enum ChunkArgs {
     Kernel,
 }
 
+/// Close a segment of dispatching clocked groups: the flag masks of its groups, then a call of each
+/// `crun` word of the segment in order to `run`, and the commits of the targets of the units that
+/// ran to `commit`.
+fn flush_seg(run: &mut String, commit: &mut String, fw_set: &mut String, words: (usize, usize)) {
+    run.push_str(fw_set);
+    fw_set.clear();
+    for w in words.0..words.1 {
+        let _ = writeln!(run, "        if fw[{w}] != 0 {{ crun{w}(s, k, fw[{w}]); }}");
+        let _ = writeln!(commit, "        if s.rn[{w}] != 0 {{ ccm{w}(s); }}");
+    }
+}
+
 /// Split a long list of statements into functions of at most `n` statements; returns the
 /// functions' text and the statement calling them.
 fn chunked(
@@ -2131,6 +2143,8 @@ fn plan_with(
     let mut clk_readers: HashMap<usize, Vec<usize>> = HashMap::new();
     // bits of the units that run whenever their group fires (side effects, several writers)
     let mut clk_always: Vec<usize> = Vec::new();
+    // the number of bits including the gaps that start segments on a fresh word
+    let mut clk_bit_total = 0usize;
     if dirty_ok && std::env::var_os("CARC_NO_SKIP").is_none() {
         let mut writers: HashMap<usize, BTreeSet<(usize, usize)>> = HashMap::new();
         for u in &statics {
@@ -2249,7 +2263,72 @@ fn plan_with(
         clk_always.clear();
     }
     let use_disp = use_disp && !straight;
-    let clk_words = clk_bit.len().div_ceil(64);
+    // A group whose units all run whenever it fires needs no bit and no dispatch even beside groups
+    // that keep them (`gdisp[g]` false): it is emitted straight-line at its place in the run order.
+    // The groups that dispatch are numbered per segment of consecutive dispatching groups, each
+    // segment starting on a fresh `cm` word, so `crun` words never span a straight group and the
+    // run and commit order stay the order of the groups. `CARC_OLD_GROUPS=1` (generation time)
+    // keeps the rule per design for an A/B run.
+    let mut gdisp: Vec<bool> = vec![use_disp; mgroups.len()];
+    // for every group: the `cm` words of its segment, in order of the segments
+    let mut gseg: Vec<usize> = vec![0; mgroups.len()];
+    let mut seg_words: Vec<(usize, usize)> = Vec::new();
+    if use_disp && std::env::var_os("CARC_OLD_GROUPS").is_none() {
+        let always: BTreeSet<usize> = clk_always.iter().copied().collect();
+        let mut remap: HashMap<usize, usize> = HashMap::new();
+        let mut next = 0usize;
+        let mut in_seg = false;
+        for (gi, (_, us)) in mgroups.iter().enumerate() {
+            let bits: Vec<usize> = us
+                .iter()
+                .filter_map(|u| clk_bit.get(&(insts[&u.inst].def.index(), u.unit.index())))
+                .copied()
+                .collect();
+            if !bits.is_empty() && bits.iter().all(|b| always.contains(b)) {
+                gdisp[gi] = false;
+                in_seg = false;
+                continue;
+            }
+            if !in_seg {
+                next = next.div_ceil(64) * 64;
+                seg_words.push((next / 64, next / 64));
+                in_seg = true;
+            }
+            gseg[gi] = seg_words.len() - 1;
+            for b in bits {
+                if let std::collections::hash_map::Entry::Vacant(e) = remap.entry(b) {
+                    e.insert(next);
+                    next += 1;
+                }
+            }
+            let last = seg_words.last_mut().expect("segment");
+            last.1 = next.div_ceil(64).max(last.0);
+        }
+        if gdisp.iter().any(|d| !d) {
+            clk_bit.retain(|_, b| remap.contains_key(b));
+            for b in clk_bit.values_mut() {
+                *b = remap[b];
+            }
+            clk_always.retain(|b| remap.contains_key(b));
+            for b in &mut clk_always {
+                *b = remap[b];
+            }
+            clk_readers = clk_readers
+                .into_iter()
+                .filter_map(|(v, rs)| {
+                    let rs: Vec<usize> = rs.iter().filter_map(|r| remap.get(r).copied()).collect();
+                    (!rs.is_empty()).then_some((v, rs))
+                })
+                .collect();
+            clk_bit_total = next;
+        } else {
+            seg_words.clear();
+        }
+    }
+    let clk_words = clk_bit_total.max(clk_bit.len()).div_ceil(64);
+    if use_disp && seg_words.is_empty() {
+        seg_words.push((0, clk_words));
+    }
     let dirty_readers: Option<HashMap<usize, Vec<usize>>> = if dirty_ok {
         let mut readers: HashMap<usize, Vec<usize>> = HashMap::new();
         for (i, st) in dsteps.iter().enumerate() {
@@ -2269,15 +2348,17 @@ fn plan_with(
         .ok()
         .and_then(|v| v.parse().ok())
         .filter(|v: &usize| *v >= 1)
-        .unwrap_or(8);
+        .unwrap_or(32);
+    // Branch-free marks (a changed flag as a mask, one OR per dirty word) instead of one
+    // data-dependent branch per output: `CARC_OLD_MARKS=1` (generation time) keeps the branches.
+    let cl_bf = std::env::var_os("CARC_OLD_MARKS").is_none();
     let ncl = dsteps.len().div_ceil(cs);
     let dirty_nw = ncl.div_ceil(64);
-    // Statements setting the dirty bits of the readers of variable `v` (not of cluster `skip`,
-    // the writer's own; an array write marks only the clusters after the writer's).
-    let marks_for = |v: usize, skip: Option<usize>| -> String {
-        let mut out: Vec<String> = Vec::new();
+    // The bits a change of variable `v` sets, as (array, word) -> mask with the arrays `dm` (dirty
+    // clusters), `cm` (clocked units) and `om` (outputs event-driven code watches).
+    let marks_parts = |v: usize, skip: Option<usize>| -> BTreeMap<(&'static str, usize), u64> {
+        let mut out: BTreeMap<(&'static str, usize), u64> = BTreeMap::new();
         if let Some(rs) = dirty_readers.as_ref().and_then(|r| r.get(&v)) {
-            let mut words: BTreeMap<usize, u64> = BTreeMap::new();
             // An array write cannot tell which element changed and always marks its readers: only
             // the readers after the writer in the topological order, or two units touching
             // different elements of one array would mark each other for ever.
@@ -2290,28 +2371,44 @@ fn plan_with(
                     None => false,
                 };
                 if !skipped {
-                    *words.entry(r / 64).or_default() |= 1u64 << (r % 64);
+                    *out.entry(("dm", r / 64)).or_default() |= 1u64 << (r % 64);
                 }
-            }
-            for (w, m) in &words {
-                out.push(format!("s.dm[{w}] |= {m:#x}u64;"));
             }
         }
         if let Some(rs) = clk_readers.get(&v) {
-            let mut words: BTreeMap<usize, u64> = BTreeMap::new();
             for &r in rs {
-                *words.entry(r / 64).or_default() |= 1u64 << (r % 64);
+                *out.entry(("cm", r / 64)).or_default() |= 1u64 << (r % 64);
             }
-            out.extend(
-                words
-                    .iter()
-                    .map(|(w, m)| format!("s.cm[{w}] |= {m:#x}u64;")),
-            );
         }
         if let Some(i) = om_idx.get(&v) {
-            out.push(format!("s.om[{}] |= {:#x}u64;", i / 64, 1u64 << (i % 64)));
+            *out.entry(("om", i / 64)).or_default() |= 1u64 << (i % 64);
+        }
+        out
+    };
+    // Statements setting the dirty bits of the readers of variable `v` (not of cluster `skip`,
+    // the writer's own; an array write marks only the clusters after the writer's).
+    let marks_for = |v: usize, skip: Option<usize>| -> String {
+        let parts = marks_parts(v, skip);
+        let mut out: Vec<String> = Vec::new();
+        for kind in ["dm", "cm", "om"] {
+            out.extend(
+                parts
+                    .iter()
+                    .filter(|((k, _), _)| *k == kind)
+                    .map(|((k, w), m)| format!("s.{k}[{w}] |= {m:#x}u64;")),
+            );
         }
         out.join(" ")
+    };
+    // The statements setting the bits of `parts` when the flag `ch` (all ones or zero) is up.
+    let bf_marks = |parts: &BTreeMap<(&'static str, usize), u64>| -> String {
+        let mut out = String::new();
+        for kind in ["dm", "cm", "om"] {
+            for ((k, w), m) in parts.iter().filter(|((k, _), _)| *k == kind) {
+                let _ = write!(out, " s.{k}[{w}] |= ch & {m:#x}u64;");
+            }
+        }
+        out
     };
     let is_arr = |v: usize| nat_array(d, top_def, carc_ir::VarId::new(v)).is_some();
     if let Some(src) = def_code.get_mut(&tdi) {
@@ -2411,25 +2508,80 @@ fn plan_with(
                 a.push_str(&body.replace('\n', " "));
                 a.push(' ');
             }
-            for (j, v) in outs.iter().enumerate() {
-                let mut m = marks_for(*v, Some(c));
-                // a reader of the cluster before a later writer of the variable inside it needs
-                // another pass over the cluster
-                if !is_arr(*v)
-                    && let Some(rs) = dirty_readers.as_ref().and_then(|r| r.get(v))
-                {
-                    let key = format!("s.v{v}");
-                    let last_w = (lo..hi).rev().find(|i| ios[*i].1.contains(&key));
-                    if let Some(lw) = last_w
-                        && rs.iter().any(|r| (lo..hi).contains(r) && *r < lw)
-                    {
-                        let _ = write!(m, " s.dm[{}] |= {:#x}u64;", c / 64, 1u64 << (c % 64));
+            if cl_bf {
+                // Branch-free marks: the changed flags of the cluster's outputs are masks, and
+                // every dirty word the cluster can set is updated by one OR (no data-dependent
+                // branch per output, one read-modify-write per word instead of one per output).
+                let mut fixed: BTreeMap<(&str, usize), u64> = BTreeMap::new();
+                let mut terms: BTreeMap<(&str, usize), Vec<String>> = BTreeMap::new();
+                // outputs that set the same bits share one changed flag
+                let mut by_marks: BTreeMap<BTreeMap<(&str, usize), u64>, Vec<usize>> =
+                    BTreeMap::new();
+                for (j, v) in outs.iter().enumerate() {
+                    let mut parts = marks_parts(*v, Some(c));
+                    if !is_arr(*v) && self_remark(*v) {
+                        *parts.entry(("dm", c / 64)).or_default() |= 1u64 << (c % 64);
+                    }
+                    if is_arr(*v) {
+                        for (k, m) in parts {
+                            *fixed.entry(k).or_default() |= m;
+                        }
+                    } else {
+                        by_marks.entry(parts).or_default().push(j);
                     }
                 }
-                if is_arr(*v) {
-                    let _ = write!(a, " {m}");
-                } else {
-                    let _ = write!(a, "if s.v{v} != o{j} {{ {m} }} ");
+                for (gi, (parts, js)) in by_marks.into_iter().enumerate() {
+                    let diff: Vec<String> = js
+                        .iter()
+                        .map(|j| format!("(s.v{} != o{j})", outs[*j]))
+                        .collect();
+                    let _ = write!(
+                        a,
+                        "let c{gi} = (({}) as u64).wrapping_neg(); ",
+                        diff.join(" | ")
+                    );
+                    for (k, m) in parts {
+                        terms
+                            .entry(k)
+                            .or_default()
+                            .push(format!("(c{gi} & {m:#x}u64)"));
+                    }
+                }
+                let keys: BTreeSet<(&str, usize)> =
+                    fixed.keys().chain(terms.keys()).copied().collect();
+                for kind in ["dm", "cm", "om"] {
+                    for (k, w) in keys.iter().filter(|(k, _)| *k == kind) {
+                        let mut parts: Vec<String> = Vec::new();
+                        if let Some(m) = fixed.get(&(*k, *w)) {
+                            parts.push(format!("{m:#x}u64"));
+                        }
+                        if let Some(t) = terms.get(&(*k, *w)) {
+                            parts.extend(t.iter().cloned());
+                        }
+                        let _ = write!(a, "s.{k}[{w}] |= {}; ", parts.join(" | "));
+                    }
+                }
+            } else {
+                for (j, v) in outs.iter().enumerate() {
+                    let mut m = marks_for(*v, Some(c));
+                    // a reader of the cluster before a later writer of the variable inside it
+                    // needs another pass over the cluster
+                    if !is_arr(*v)
+                        && let Some(rs) = dirty_readers.as_ref().and_then(|r| r.get(v))
+                    {
+                        let key = format!("s.v{v}");
+                        let last_w = (lo..hi).rev().find(|i| ios[*i].1.contains(&key));
+                        if let Some(lw) = last_w
+                            && rs.iter().any(|r| (lo..hi).contains(r) && *r < lw)
+                        {
+                            let _ = write!(m, " s.dm[{}] |= {:#x}u64;", c / 64, 1u64 << (c % 64));
+                        }
+                    }
+                    if is_arr(*v) {
+                        let _ = write!(a, " {m}");
+                    } else {
+                        let _ = write!(a, "if s.v{v} != o{j} {{ {m} }} ");
+                    }
                 }
             }
             let cnt = if prof_gen {
@@ -2660,6 +2812,7 @@ fn plan_with(
     let mut run = String::new();
     let mut commit = String::new();
     let mut fw_set = String::new();
+    let mut open_seg: Option<usize> = None;
     let clk_words_n = clk_words;
     let mut arm_run: Vec<Vec<(usize, String)>> = vec![Vec::new(); clk_words_n];
     let mut arm_commit: Vec<Vec<(usize, String)>> = vec![Vec::new(); clk_words_n];
@@ -2685,6 +2838,13 @@ fn plan_with(
                     .collect::<Vec<_>>()
             );
         }
+        let gd = gdisp[gi];
+        if !gd && let Some(sg) = open_seg.take() {
+            flush_seg(&mut run, &mut commit, &mut fw_set, seg_words[sg]);
+        }
+        if gd {
+            open_seg = Some(gseg[gi]);
+        }
         let mut ucalls = Vec::new();
         let mut shadow_seen: BTreeSet<String> = BTreeSet::new();
         let mut partial_seen: BTreeSet<String> = BTreeSet::new();
@@ -2706,6 +2866,13 @@ fn plan_with(
                     }
                     if is_arr(*v) {
                         let _ = write!(wrap_post, " {m}");
+                    } else if cl_bf {
+                        let _ = write!(wrap_pre, "let b{v} = s.v{v}; ");
+                        let _ = write!(
+                            wrap_post,
+                            " {{ let ch = ((s.v{v} != b{v}) as u64).wrapping_neg();{} }}",
+                            bf_marks(&marks_parts(*v, None))
+                        );
                     } else {
                         let _ = write!(wrap_pre, "let b{v} = s.v{v}; ");
                         let _ = write!(wrap_post, " if s.v{v} != b{v} {{ {m} }}");
@@ -2746,7 +2913,7 @@ fn plan_with(
                 None => inner,
             };
             let mut pending_arm: Option<(usize, String, String)> = None;
-            if use_disp {
+            if gd {
                 // run from the dispatch of the unit's `cm` word; the unit's bit is cleared there
                 let b = clk_bit[&ukey];
                 let cdecl = if sys_units.contains(&ukey) {
@@ -2785,14 +2952,14 @@ fn plan_with(
                     if *nba {
                         let full = format!("{}{}", i.path, &pre[1..]);
                         let key = format!("{full}.{v}");
-                        let first = if use_disp {
+                        let first = if gd {
                             unit_seen.insert(key.clone())
                         } else {
                             shadow_seen.insert(key.clone())
                         };
                         if first {
                             let m = marks_for(*v, None);
-                            let out = if use_disp { &mut ucommit } else { &mut gcommit };
+                            let out = if gd { &mut ucommit } else { &mut gcommit };
                             if let Some(na) = nat_array(d, *owner, carc_ir::VarId::new(*v)) {
                                 let upd = if na.ew > 128 {
                                     "for k in 0..e.len() { e[k] = (e[k] & !m[k]) | (x[k] & m[k]); }"
@@ -2810,6 +2977,12 @@ fn plan_with(
                                     out,
                                     "            s.pcnt[3] += 1; if {full}.v{v} != {full}.n{v} {{ s.pcnt[2] += 1; {full}.v{v} = {full}.n{v}; {m} }}"
                                 );
+                            } else if cl_bf {
+                                let _ = writeln!(
+                                    out,
+                                    "            {{ let ch = (({full}.v{v} != {full}.n{v}) as u64).wrapping_neg(); {full}.v{v} = {full}.n{v};{} }}",
+                                    bf_marks(&marks_parts(*v, None))
+                                );
                             } else {
                                 let _ = writeln!(
                                     out,
@@ -2823,7 +2996,7 @@ fn plan_with(
                             // The only static writer of the variable copies it just before it runs
                             // (nothing else can leave `n` stale in between); several writers share
                             // one copy per group, before the first of them.
-                            if use_disp
+                            if gd
                                 && nwriters.get(&format!("{full}.v{v}")) == Some(&1)
                                 && std::env::var_os("CARC_OLD_COPYIN").is_none()
                             {
@@ -2838,7 +3011,7 @@ fn plan_with(
             if let Some((b, pre, inner)) = pending_arm.take() {
                 arm_run[b / 64].push((b % 64, format!("{{ {pre}{ucopy}{inner} }}")));
             }
-            if use_disp && !ucommit.is_empty() {
+            if gd && !ucommit.is_empty() {
                 let b = clk_bit[&ukey];
                 arm_commit[b / 64].push((b % 64, ucommit));
             }
@@ -2848,7 +3021,7 @@ fn plan_with(
             .iter()
             .any(|u| sys_units.contains(&(insts[&u.inst].def.index(), u.unit.index())));
         any_sys |= gsys;
-        if use_disp {
+        if gd {
             // the group's units become runnable when its flag is up: one branch-free OR per word
             let mut masks: BTreeMap<usize, u64> = BTreeMap::new();
             for b in &gbits {
@@ -2945,14 +3118,10 @@ fn plan_with(
             );
             functions += 1;
         }
-        let mut r = format!("        let mut fw = [0u64; {clk_words}];\n{fw_set}");
-        for w in 0..clk_words {
-            let _ = writeln!(r, "        if fw[{w}] != 0 {{ crun{w}(s, k, fw[{w}]); }}");
+        if let Some(sg) = open_seg.take() {
+            flush_seg(&mut run, &mut commit, &mut fw_set, seg_words[sg]);
         }
-        run = r;
-        for w in 0..clk_words {
-            let _ = writeln!(commit, "        if s.rn[{w}] != 0 {{ ccm{w}(s); }}");
-        }
+        run = format!("        let mut fw = [0u64; {clk_words}];\n{run}");
     }
     let any_expr = if any.is_empty() {
         "false".to_string()

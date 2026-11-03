@@ -288,6 +288,14 @@ impl Context {
         self.rand_seed
     }
 
+    /// Continue `from`'s random stream: the draws a model's initialisers made on its own
+    /// construction-time context (`int x = $random();`) must not be drawn again by the shared
+    /// context the model's steps run on.
+    pub fn adopt_rng(&mut self, from: &Context) {
+        self.rng = from.rng.clone();
+        self.rng_valid = from.rng_valid;
+    }
+
     /// `randSeed(int)`: sets the seed and makes the thread RNG reseed on next use.
     pub fn set_rand_seed(&mut self, seed: i32) {
         self.rand_seed = seed;

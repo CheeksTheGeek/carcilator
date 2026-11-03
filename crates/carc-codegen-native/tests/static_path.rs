@@ -947,13 +947,35 @@ fn clocked_units_of_a_group_share_a_dispatch_bit() {
     assert!(shared, "no dispatch arm runs more than one unit:\n{crun}");
 }
 
-/// A round samples only the trigger sources whose value changed (`tg` marks set by every store
-/// that changes a source: comb outputs, commits, blocking stores, event-driven writes), and the
-/// next-round check looks at the marked ones only. Native equals the interpreter. Red first:
-/// with `CARC_OLD_TRIG=1` every trigger is sampled by an inline statement and `trig_sample` is
-/// absent. The test also runs with `CARC_TG_CHECK=1` in `tg_check_*` below.
+/// A round samples only the trigger sources whose value changed (`CARC_TG=1`, off by default:
+/// measured a loss on C906): `tg` marks set by every store that changes a source (comb outputs,
+/// commits, blocking stores, event-driven writes), and the next-round check looks at the marked
+/// ones only. The test runs itself in a child process with the switch on and with the generation
+/// time self check (`CARC_TG_CHECK=1`: an unmarked source that disagrees with its recorded sample
+/// panics) and compares native with the interpreter. Red first: without `CARC_TG` every trigger
+/// is sampled by an inline statement and `trig_sample` is absent.
 #[test]
 fn triggers_are_sampled_from_the_marks() {
+    if std::env::var("CARC_TG").as_deref() != Ok("1") {
+        let exe = std::env::current_exe().expect("test binary");
+        let out = std::process::Command::new(exe)
+            .args([
+                "--exact",
+                "triggers_are_sampled_from_the_marks",
+                "--nocapture",
+            ])
+            .env("CARC_TG", "1")
+            .env("CARC_TG_CHECK", "1")
+            .output()
+            .expect("run the test binary");
+        assert!(
+            out.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        return;
+    }
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/trig_marks.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -964,6 +986,24 @@ fn triggers_are_sampled_from_the_marks() {
     assert!(
         src.contains("fn trig_sample(") && src.contains("fn trig_moved("),
         "the triggers are still sampled one by one"
+    );
+}
+
+/// A static unit whose control-flow graph is acyclic is emitted as nested labelled blocks (a jump
+/// forward is a `break 'lN`), not as a `loop { match blk }` dispatch. Native equals the interpreter.
+/// Red first: with `CARC_OLD_CFG=1` the source has the dispatch and no label.
+#[test]
+fn acyclic_units_are_labelled_blocks() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/cfg_blocks.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "cfg_blocks");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("sum="), "{}", got.1);
+    let src = last_source();
+    assert!(
+        src.contains("'l1: {") && src.contains("break 'l"),
+        "no unit is emitted as labelled blocks"
     );
 }
 

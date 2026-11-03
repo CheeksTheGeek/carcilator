@@ -1571,11 +1571,12 @@ fn plan_with(
     // Trigger sources whose changes are marked (`tg`): a variable some trigger samples, that no
     // event-driven code writes unseen (a watched input, or a static-only variable). A round
     // samples only the marked ones (an unmarked source did not change since the last sample, so
-    // it has no edge): not every trigger of the design. `CARC_OLD_TRIG=1` (generation time)
-    // samples every trigger in every round.
+    // it has no edge): not every trigger of the design. Off by default (`CARC_TG=1` at generation
+    // time turns it on): measured a loss on C906, where nearly every gated clock follows the clock
+    // and so is marked in every round (docs/perf-dynamic.md).
     let mut tg_bit: BTreeMap<usize, usize> = BTreeMap::new();
     if dirty_ok
-        && std::env::var_os("CARC_OLD_TRIG").is_none()
+        && std::env::var_os("CARC_TG").is_some()
         && std::env::var_os("CARC_OLD_STATEVAL").is_none()
         && sch.triggers.len() + mgroups.len() <= crate::evalsplit::MIN_GROUPS
     {

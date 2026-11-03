@@ -2585,7 +2585,11 @@ impl<'a> Fast<'a> {
         text.push_str("}\n\n");
         // Small units are inlined into their callers (the per-call overhead dominates them);
         // large ones stay separate functions so no single function grows past a few thousand ops.
-        if ops <= INLINE_OPS && (!multi || structured) {
+        let inline_ops = std::env::var("CARC_INLINE_OPS")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(INLINE_OPS);
+        if ops <= inline_ops && (!multi || structured) {
             text = text.replacen("#[inline(never)]", "#[inline]", 1);
         }
         Ok((text, ops, self.rd, self.wr))

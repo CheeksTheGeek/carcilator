@@ -2125,7 +2125,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     && bt.canonical().is_class()
                     && let Some(c) = f
                         .constant_value()
-                        .and_then(|cv| crate::types::const_of(&cv, &t))
+                        .and_then(|cv| crate::types::const_of(&cv, t))
                 {
                     return self.b.konst(ty, c);
                 }

@@ -162,7 +162,7 @@ fn loop_that_exists_only_across_instances_is_a_settle_loop() {
     let l = steps
         .iter()
         .find_map(|st| match st {
-            CombStep::Loop(us) => Some(us),
+            CombStep::Loop { units: us, .. } => Some(us),
             _ => None,
         })
         .unwrap_or_else(|| panic!("no settle loop: {steps:?}"));

@@ -526,6 +526,67 @@ impl<'a> Sched<'a> {
         }
     }
 
+    /// The members of a settle loop in a reverse post-order of the dependence graph restricted to
+    /// the loop (writer unit -> signal stretch -> reader unit): a feedback edge is the only kind that
+    /// makes an activity-driven pass visit a member twice. DFS roots are the members with the fewest
+    /// predecessors inside the loop, lowest id first, so the order is deterministic.
+    fn settle_order(&self, members: &[UnitId]) -> Vec<UnitId> {
+        let comb = &self.g.comb;
+        let n = comb.nunits;
+        let idx: HashMap<usize, usize> = members
+            .iter()
+            .enumerate()
+            .map(|(i, m)| (m.index(), i))
+            .collect();
+        // unit successors inside the loop
+        let mut succ: Vec<Vec<usize>> = vec![Vec::new(); members.len()];
+        let mut indeg = vec![0usize; members.len()];
+        for (i, m) in members.iter().enumerate() {
+            let mut out: Vec<usize> = Vec::new();
+            for &seg in comb.fwd.succ(m.index() as u32) {
+                for &r in comb.fwd.succ(seg) {
+                    if (r as usize) < n
+                        && let Some(&j) = idx.get(&(r as usize))
+                        && j != i
+                    {
+                        out.push(j);
+                    }
+                }
+            }
+            out.sort_unstable();
+            out.dedup();
+            for &j in &out {
+                indeg[j] += 1;
+            }
+            succ[i] = out;
+        }
+        let mut roots: Vec<usize> = (0..members.len()).collect();
+        roots.sort_by_key(|&i| (indeg[i], members[i]));
+        let mut seen = vec![false; members.len()];
+        let mut post: Vec<usize> = Vec::with_capacity(members.len());
+        for &r in &roots {
+            if seen[r] {
+                continue;
+            }
+            seen[r] = true;
+            let mut stack: Vec<(usize, usize)> = vec![(r, 0)];
+            while let Some((v, at)) = stack.last_mut() {
+                let v = *v;
+                if let Some(&w) = succ[v].get(*at) {
+                    *at += 1;
+                    if !seen[w] {
+                        seen[w] = true;
+                        stack.push((w, 0));
+                    }
+                } else {
+                    post.push(v);
+                    stack.pop();
+                }
+            }
+        }
+        post.iter().rev().map(|&i| members[i]).collect()
+    }
+
     /// Is the loop of `members` free of bit-level feedback, and are all its members stateless?
     /// Then it only looks cyclic because a unit groups several outputs (or a bus is one slot):
     /// the bits it computes have exactly one value for given inputs, whichever order they are
@@ -1132,6 +1193,9 @@ impl<'a> Sched<'a> {
 
         // ---- loops ---------------------------------------------------------------------
         let mut cycle_of: Vec<Option<usize>> = vec![None; n];
+        // Per cycle: is it stateless with exactly one fixed point for every input (filled when
+        // the question was asked: the glitch rule below, or the placement of the step)?
+        let mut proven_cycle: Vec<Option<bool>> = vec![None; g.comb.cycles.len()];
         for (ci, c) in g.comb.cycles.iter().enumerate() {
             for u in &c.units {
                 cycle_of[u.index()] = Some(ci);
@@ -1166,13 +1230,13 @@ impl<'a> Sched<'a> {
                     c.units.len()
                 );
             }
-            if glitchy
-                && self.o.strictness == Strictness::Exact
-                && !self.false_loop(&c.units)
-                && !self.unique_fixpoint(&c.units)
-            {
-                for u in &c.units {
-                    self.add(u.index(), DynReason::LatchGlitch);
+            if glitchy && self.o.strictness == Strictness::Exact {
+                let ok = self.false_loop(&c.units) || self.unique_fixpoint(&c.units);
+                proven_cycle[ci] = Some(ok);
+                if !ok {
+                    for u in &c.units {
+                        self.add(u.index(), DynReason::LatchGlitch);
+                    }
                 }
             }
         }
@@ -1452,7 +1516,30 @@ impl<'a> Sched<'a> {
             }
             let refs: Vec<UnitRef> = members.iter().map(|m| g.unit_ref(*m)).collect();
             let step = if is_loop {
-                CombStep::Loop(refs)
+                // Proven: every member of the cycle is static (a member left out would be a
+                // dynamic writer the loop's fixed point depends on) and the cycle holds no state
+                // and has one fixed point. `CARC_NO_PROVEN_LOOPS=1` records nothing (A/B runs).
+                let ci = cycle_of[topo[k - 1].index()];
+                let proven = std::env::var_os("CARC_NO_PROVEN_LOOPS").is_none()
+                    && ci.is_some_and(|ci| {
+                        let cyc = &g.comb.cycles[ci];
+                        members.len() == cyc.units.len()
+                            && *proven_cycle[ci].get_or_insert_with(|| {
+                                self.false_loop(&cyc.units) || self.unique_fixpoint(&cyc.units)
+                            })
+                    });
+                let refs = if proven {
+                    self.settle_order(&members)
+                        .into_iter()
+                        .map(|m| g.unit_ref(m))
+                        .collect()
+                } else {
+                    refs
+                };
+                CombStep::Loop {
+                    units: refs,
+                    proven,
+                }
             } else {
                 CombStep::Unit(refs[0])
             };

@@ -1040,7 +1040,7 @@ fn plan_with(
     for st in ico_steps.iter().chain(comb_steps.iter()) {
         let us: Vec<&UnitRef> = match st {
             CombStep::Unit(u) => vec![u],
-            CombStep::Loop(us) => us.iter().collect(),
+            CombStep::Loop { units: us, .. } => us.iter().collect(),
         };
         for u in us {
             if u.inst == top
@@ -1289,7 +1289,7 @@ fn plan_with(
         for (si, st) in list.iter().enumerate() {
             match st {
                 CombStep::Unit(u) => stmts.push(call(u)),
-                CombStep::Loop(us) => {
+                CombStep::Loop { units: us, .. } => {
                     // Settle loop: iterate until the variables the members write stop changing.
                     let mut snap = Vec::new();
                     for u in us {
@@ -1338,7 +1338,7 @@ fn plan_with(
     let step_io = |st: &CombStep| -> (BTreeSet<String>, BTreeSet<String>) {
         let us: Vec<&UnitRef> = match st {
             CombStep::Unit(u) => vec![u],
-            CombStep::Loop(us) => us.iter().collect(),
+            CombStep::Loop { units: us, .. } => us.iter().collect(),
         };
         let (mut r, mut w) = (BTreeSet::new(), BTreeSet::new());
         for u in us {
@@ -1432,6 +1432,23 @@ fn plan_with(
         order.into_iter().map(|i| all[i].clone()).collect()
     };
     let both: Vec<&CombStep> = both_owned.iter().collect();
+    // The activity-driven evaluation runs the members of a *proven* settle loop (stateless, one
+    // fixed point for every input: `CombStep::Loop::proven`) as ordinary steps in the loop's
+    // order. A member runs only when something it reads changed, the passes of `run_dirty` repeat
+    // until no mark is left, and a proven loop cannot oscillate, so neither the iteration limit
+    // nor the snapshot comparison of the settle loop is needed. An unproved loop stays one step.
+    // `CARC_NO_PROVEN_LOOPS=1` (generation time) keeps every loop as a settle loop for an A/B run.
+    let dsteps_owned: Vec<CombStep> = both
+        .iter()
+        .flat_map(|st| match st {
+            CombStep::Loop {
+                units,
+                proven: true,
+            } if dirty_ok => units.iter().map(|u| CombStep::Unit(*u)).collect(),
+            st => vec![(*st).clone()],
+        })
+        .collect();
+    let dsteps: Vec<&CombStep> = dsteps_owned.iter().collect();
     let ico_body = steps(&both, "ico", &mut code, &mut functions);
     let comb_body = String::new();
     // Time-0 settle: pure continuous assignments and port connections evaluate before any
@@ -1562,7 +1579,7 @@ fn plan_with(
     let clk_words = clk_bit.len().div_ceil(64);
     let dirty_readers: Option<HashMap<usize, Vec<usize>>> = if dirty_ok {
         let mut readers: HashMap<usize, Vec<usize>> = HashMap::new();
-        for (i, st) in both.iter().enumerate() {
+        for (i, st) in dsteps.iter().enumerate() {
             for x in step_io(st).0 {
                 if let Some(v) = var_of(&x) {
                     readers.entry(v).or_default().push(i);
@@ -1580,7 +1597,7 @@ fn plan_with(
         .and_then(|v| v.parse().ok())
         .filter(|v: &usize| *v >= 1)
         .unwrap_or(8);
-    let ncl = both.len().div_ceil(cs);
+    let ncl = dsteps.len().div_ceil(cs);
     let dirty_nw = ncl.div_ceil(64);
     // Statements setting the dirty bits of the readers of variable `v` (not of cluster `skip`,
     // the writer's own; an array write marks only the clusters after the writer's).
@@ -1664,10 +1681,10 @@ fn plan_with(
     }
     let mut in_fns = String::new();
     if dirty_readers.is_some() {
-        let n = both.len();
+        let n = dsteps.len();
         let prof_gen = std::env::var_os("CARC_PROF_GEN").is_some();
         let ios: Vec<(BTreeSet<String>, BTreeSet<String>)> =
-            both.iter().map(|st| step_io(st)).collect();
+            dsteps.iter().map(|st| step_io(st)).collect();
         let mut cl_calls: Vec<String> = Vec::with_capacity(ncl);
         for c in 0..ncl {
             let lo = c * cs;
@@ -1688,7 +1705,7 @@ fn plan_with(
                     let _ = write!(a, "let o{j} = s.v{v}; ");
                 }
             }
-            for (i, st) in both.iter().enumerate().take(hi).skip(lo) {
+            for (i, st) in dsteps.iter().enumerate().take(hi).skip(lo) {
                 let body = steps(&[*st], &format!("dc{i}_"), &mut code, &mut functions);
                 a.push_str(&body.replace('\n', " "));
                 a.push(' ');

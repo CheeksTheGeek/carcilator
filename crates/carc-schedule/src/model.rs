@@ -105,7 +105,16 @@ pub enum CombStep {
     Unit(UnitRef),
     /// A combinational loop: re-evaluate the members in order until nothing changes, at most
     /// `SchedOptions::converge_limit` times, then report `DIDNOTCONVERGE`.
-    Loop(Vec<UnitRef>),
+    Loop {
+        /// The members. For a proven loop, in the order that needs the fewest passes (a reverse
+        /// post-order of the dependence graph inside the loop).
+        units: Vec<UnitRef>,
+        /// The loop is stateless and has exactly one fixed point for every value of its inputs
+        /// (bit-level acyclic, or three-valued simulation with case splits, `build/proof.rs`):
+        /// any activity-driven evaluation order reaches it, so the members may run as ordinary
+        /// dirty-driven steps with no iteration limit and no snapshot comparison.
+        proven: bool,
+    },
 }
 
 impl CombStep {
@@ -113,7 +122,7 @@ impl CombStep {
     pub fn units(&self) -> &[UnitRef] {
         match self {
             CombStep::Unit(u) => std::slice::from_ref(u),
-            CombStep::Loop(us) => us,
+            CombStep::Loop { units, .. } => units,
         }
     }
 }

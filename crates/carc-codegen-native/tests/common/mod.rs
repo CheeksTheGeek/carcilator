@@ -145,6 +145,7 @@ mod native_run {
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
             .collect();
+        let own = format!("{prefix}_");
         let opts = carc_codegen_native::GenOptions {
             crate_prefix: prefix,
             testbench: testbench.map(str::to_string),
@@ -184,7 +185,19 @@ mod native_run {
             LAST_STATIC.with(|c| c.set(rep.static_units));
             LAST_SRC.with(|c| {
                 let mut src = String::new();
-                read_sources(&rep.workspace, &mut src);
+                // The workspace is shared by every test of the binary (one crate set per
+                // design under `c/`): only this design's crates are its source.
+                let crates = rep.workspace.join("c");
+                match std::fs::read_dir(&crates) {
+                    Ok(rd) => {
+                        for e in rd.flatten() {
+                            if e.file_name().to_string_lossy().starts_with(&own) {
+                                read_sources(&e.path(), &mut src);
+                            }
+                        }
+                    }
+                    Err(_) => read_sources(&rep.workspace, &mut src),
+                }
                 *c.borrow_mut() = src;
             });
             LAST_GROUPS.with(|c| c.set(rep.groups.len()));

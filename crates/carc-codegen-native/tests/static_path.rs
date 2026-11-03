@@ -838,6 +838,57 @@ fn logically_acyclic_handshake_loop_runs_static() {
     );
 }
 
+/// Settle-loop functions of the activity-driven evaluation in generated source (`fn dc<N>_loop<M>`).
+fn dirty_settle_loops(src: &str) -> usize {
+    src.lines()
+        .filter(|l| l.starts_with("fn dc") && l.contains("_loop"))
+        .count()
+}
+
+/// A settle loop the schedule proved stateless with one fixed point (`CombStep::Loop::proven`) runs
+/// in the activity-driven evaluation as ordinary dirty-driven steps: once per trigger, no
+/// iteration limit and no snapshot comparison, so the source holds no `dc*_loop*` function.
+/// Red first: with `CARC_NO_PROVEN_LOOPS=1` the loop is one settle-loop function.
+#[test]
+fn proven_acyclic_loop_runs_as_dirty_driven_steps() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/handshake_flat.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "handshake_proven");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("sum="), "{}", got.1);
+    let src = last_source();
+    assert!(
+        dirty_settle_loops(&src) == 0,
+        "the proven loop is still a settle-loop function: {:?}",
+        src.lines()
+            .filter(|l| l.starts_with("fn ") && l.contains("loop"))
+            .collect::<Vec<_>>()
+    );
+}
+
+/// A loop that holds state (a NOR latch from two assigns, fed by flops so it is not glitch-fed)
+/// is not proven: it stays an iterated settle loop in the dirty-driven evaluation too.
+#[test]
+fn state_holding_loop_stays_a_settle_loop() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/sr_nor_loop.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "sr_nor_loop");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("sum="), "{}", got.1);
+    let src = last_source();
+    assert!(
+        dirty_settle_loops(&src) >= 1,
+        "the NOR latch must keep its settle loop"
+    );
+    assert!(
+        last_static_units() >= 3,
+        "the latch went dynamic: {} static units",
+        last_static_units()
+    );
+}
+
 /// A `case` that names every value of a two-state selector has no path that skips the
 /// assignment: the level-sensitive block is not a latch and stays static (`docs/perf-dynamic.md`
 /// section 28).

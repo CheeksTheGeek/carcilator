@@ -321,6 +321,10 @@ struct Tick<W> {
     period: u64,
     /// The first run only arms the timer (the thread's `#d` at time zero).
     armed: bool,
+    /// When the next toggle is due and its place in the timed queue's insertion order
+    /// (`u64::MAX`: not waiting; the toggle is queued as an item or finishing).
+    at: u64,
+    seq: u64,
 }
 
 /// Per-thread kernel state.
@@ -1686,6 +1690,8 @@ impl<W> Kernel<W> {
             toggle,
             period,
             armed: false,
+            at: u64::MAX,
+            seq: 0,
         });
         let i = (self.ticks.len() - 1) as u32;
         self.active.push_back(Item::Tick(i));
@@ -1753,6 +1759,48 @@ impl<W> Kernel<W> {
                 }
             }),
         );
+    }
+
+    /// The earliest waiting clock-generator toggle: (time, order, index).
+    #[inline]
+    fn tick_min(&self) -> Option<(u64, u64, usize)> {
+        let mut best: Option<(u64, u64, usize)> = None;
+        for (i, t) in self.ticks.iter().enumerate() {
+            if t.at != u64::MAX && best.is_none_or(|b| (t.at, t.seq) < (b.0, b.1)) {
+                best = Some((t.at, t.seq, i));
+            }
+        }
+        best
+    }
+
+    /// Time of the earliest timed entry (heap or clock generator).
+    #[inline]
+    fn peek_time(&self) -> Option<u64> {
+        let h = self.timeq.peek().map(|e| e.t);
+        match (h, self.tick_min()) {
+            (Some(a), Some(b)) => Some(a.min(b.0)),
+            (a, b) => a.or(b.map(|b| b.0)),
+        }
+    }
+
+    /// Remove the earliest timed entry: the heap's or a clock generator's, by (time, insertion).
+    #[inline]
+    fn pop_timed(&mut self) -> Option<Timed<W>> {
+        let tk = self.tick_min();
+        let h = self.timeq.peek().map(|e| (e.t, e.seq));
+        match (h, tk) {
+            (Some(a), Some(b)) if (b.0, b.1) < a => {}
+            (Some(_), _) => return self.timeq.pop(),
+            (None, None) => return None,
+            (None, Some(_)) => {}
+        }
+        let (t, seq, i) = tk?;
+        self.ticks[i].at = u64::MAX;
+        Some(Timed {
+            t,
+            seq,
+            item: Item::Tick(i as u32),
+        })
     }
 
     fn push_timed(&mut self, t: u64, item: Item<W>) {
@@ -1998,8 +2046,12 @@ impl<W> Kernel<W> {
                 }
                 // as the thread's `if k.finishing() { end } else { #d again }`
                 if !self.finishing() {
-                    let at = self.ctx.time + period;
-                    self.push_timed(at, Item::Tick(i));
+                    // kept beside the heap, not in it: same (time, insertion) order, no heap work
+                    self.timeq_seq += 1;
+                    let (at, seq) = (self.ctx.time + period, self.timeq_seq);
+                    let t = &mut self.ticks[i as usize];
+                    t.at = at;
+                    t.seq = seq;
                 }
             }
         }
@@ -2135,7 +2187,7 @@ impl<W> Kernel<W> {
 
     /// Time of the earliest delayed event, if any (`nextTimeSlot()` of a model).
     pub fn next_time(&self) -> Option<u64> {
-        self.timeq.peek().map(|e| e.t)
+        self.peek_time()
     }
 
     /// A model's `eval()` under an external clock: release the delayed events due at or before
@@ -2184,12 +2236,12 @@ impl<W> Kernel<W> {
                 break;
             }
             let now = self.ctx.time;
-            if !self.timeq.peek().is_some_and(|e| e.t <= now) {
+            if !self.peek_time().is_some_and(|x| x <= now) {
                 break;
             }
             self.activations = 0;
-            while self.timeq.peek().is_some_and(|e| e.t <= now) {
-                let Some(e) = self.timeq.pop() else { break };
+            while self.peek_time().is_some_and(|x| x <= now) {
+                let Some(e) = self.pop_timed() else { break };
                 match e.item {
                     Item::Run(tid, g) => {
                         if self.th[tid as usize].run_gen == g {
@@ -2267,8 +2319,8 @@ impl<W> Kernel<W> {
             let now = self.ctx.time;
             self.activations = 0;
             self.run_preponed(w);
-            while self.timeq.peek().is_some_and(|e| e.t <= now) {
-                let Some(e) = self.timeq.pop() else { break };
+            while self.peek_time().is_some_and(|x| x <= now) {
+                let Some(e) = self.pop_timed() else { break };
                 match e.item {
                     Item::Run(tid, g) => {
                         if self.th[tid as usize].run_gen == g {
@@ -2287,7 +2339,7 @@ impl<W> Kernel<W> {
             if self.ctx.got_finish || self.status.is_some() {
                 break;
             }
-            let Some(next) = self.timeq.peek().map(|e| e.t) else {
+            let Some(next) = self.peek_time() else {
                 break;
             };
             self.ctx.time = next.min((hooks.deadline)()).max(now);
@@ -2341,14 +2393,14 @@ impl<W> Kernel<W> {
             if self.status.is_some() {
                 break;
             }
-            let Some(t) = self.timeq.peek().map(|e| e.t) else {
+            let Some(t) = self.peek_time() else {
                 break;
             };
             self.ctx.time = t;
             self.activations = 0;
             self.run_preponed(w);
-            while self.timeq.peek().is_some_and(|e| e.t == t) {
-                let Some(e) = self.timeq.pop() else { break };
+            while self.peek_time().is_some_and(|x| x == t) {
+                let Some(e) = self.pop_timed() else { break };
                 match e.item {
                     Item::Run(tid, g) => {
                         if self.th[tid as usize].run_gen == g {

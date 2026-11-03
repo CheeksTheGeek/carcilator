@@ -1,0 +1,39 @@
+10 else cyc=1 n=0
+20 f resumed clk=0 done=0
+20 else cyc=2 n=1
+30 wait ack cyc=3
+40 ack seen done=0
+50 else cyc=5 n=2
+60 f resumed clk=0 done=1
+60 else cyc=6 n=3
+70 else cyc=7 n=4
+80 else cyc=8 n=5
+90 else cyc=9 n=6
+100 f resumed clk=0 done=2
+100 wait ack cyc=10
+110 ack seen done=1
+120 else cyc=12 n=7
+130 else cyc=13 n=8
+140 f resumed clk=0 done=3
+140 else cyc=14 n=9
+150 else cyc=15 n=10
+160 else cyc=16 n=11
+170 wait ack cyc=17
+180 f resumed clk=0 done=4
+180 ack seen done=2
+190 else cyc=19 n=12
+200 else cyc=20 n=13
+210 else cyc=21 n=14
+220 f resumed clk=0 done=5
+220 else cyc=22 n=15
+230 else cyc=23 n=16
+240 wait ack cyc=24
+250 ack seen done=3
+260 f resumed clk=0 done=6
+260 else cyc=26 n=17
+270 else cyc=27 n=18
+280 else cyc=28 n=19
+290 else cyc=29 n=20
+300 f resumed clk=0 done=7
+300 else cyc=30 n=21
+end n=22 done=4 f=44/8

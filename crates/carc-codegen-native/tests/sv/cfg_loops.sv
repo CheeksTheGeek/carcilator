@@ -16,6 +16,10 @@ module t;
   integer cyc = 0;
   reg [31:0] sum = 0;
   reg [31:0] kk = 0;
+  reg [7:0] ix;
+  reg [15:0] cnt2;
+  reg [7:0] kb = 0;
+  reg [31:0] jfin, jhit;
   reg [19:0] sel_a, sel_b, sel_c;
   always #5 clk = ~clk;
   initial begin
@@ -72,6 +76,17 @@ module t;
       if (kk == j) sel_c = 20'(j) + 20'd1000;
     end
   end
+  // not scans: the body writes the scanned variable (the match chains on), and the loop
+  // variable is read after the loop (its final value is observed)
+  always @* begin
+    automatic int jj;
+    ix = ia;
+    cnt2 = 0;
+    for (int j = 0; j < 256; j++) if (ix == 8'(j)) begin ix = ix + 1; cnt2 = cnt2 + 1; end
+    jhit = 0;
+    for (jj = 0; jj < 64; jj++) if (kb == 8'(jj)) jhit = jhit + jj + 1;
+    jfin = jj;
+  end
   // a register file read by index: each iteration reads the 992-bit variable
   always @* begin
     rd0 = 0;
@@ -91,10 +106,11 @@ module t;
     ia <= lfsr[7:0];
     ib <= lfsr[15:8];
     kk <= {26'd0, lfsr[5:0]} + (cyc[4:0] < 5'd3 ? 32'd0 : lfsr[31:6]);
+    kb <= lfsr[13:6];
     cyc <= cyc + 1;
-    sum <= sum * 31 + {12'd0, sel_a} + {12'd0, sel_b} + {12'd0, sel_c} + rd0 + rd1 + acc + nest + wh + t + ra + rb + first;
+    sum <= sum * 31 + {16'd0, cnt2} + jfin + jhit + {12'd0, sel_a} + {12'd0, sel_b} + {12'd0, sel_c} + rd0 + rd1 + acc + nest + wh + t + ra + rb + first;
     if (cyc == 300) begin
-      $display("sum=%h sel=%h/%h/%h rd0=%h rd1=%h acc=%h nest=%h wh=%0d ra=%h rb=%h first=%0d", sum, sel_a, sel_b, sel_c, rd0, rd1, acc, nest, wh, ra, rb, first);
+      $display("cnt2=%0d jfin=%0d jhit=%0d sum=%h sel=%h/%h/%h rd0=%h rd1=%h acc=%h nest=%h wh=%0d ra=%h rb=%h first=%0d", cnt2, jfin, jhit, sum, sel_a, sel_b, sel_c, rd0, rd1, acc, nest, wh, ra, rb, first);
       $finish;
     end
   end

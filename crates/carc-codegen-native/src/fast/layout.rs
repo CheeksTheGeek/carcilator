@@ -87,10 +87,10 @@ pub(crate) fn structured(entry: usize, succ: &dyn Fn(usize) -> Vec<usize>) -> Op
         m.insert(h);
         let mut work = vec![u];
         while let Some(x) = work.pop() {
-            if m.insert(x) {
-                if let Some(ps) = preds.get(&x) {
-                    work.extend(ps.iter().copied());
-                }
+            if m.insert(x)
+                && let Some(ps) = preds.get(&x)
+            {
+                work.extend(ps.iter().copied());
             }
         }
     }

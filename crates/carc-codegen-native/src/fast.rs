@@ -2241,6 +2241,10 @@ impl<'a> Fast<'a> {
                 let mut parts = Vec::new();
                 for v in vals {
                     let (w, signed) = self.vwd(*v)?;
+                    if self.strs.contains_key(v) {
+                        // a string literal operand (`%s` of a file name) has no local
+                        return unsup("string literal argument in the static path");
+                    }
                     let bits = if w > 128 {
                         // a wide value: its limbs, no unknown bits
                         format!(

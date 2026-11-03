@@ -1391,3 +1391,58 @@ alternative is a per-term change mark (the term's writer already compares), i.e.
   without lengthening dependence chains) or per-cluster measured activity would change that; cone order and larger clusters
   were measured and lose.
 * Wide (> 128 bit) variables and arrays are never locals.
+
+## 54. (v8-track) Lane v8-track: change tracking by contiguous blocks, Level memo gate, cluster size
+
+All numbers: `perf stat` instructions (cycles are +-30 % between runs on the shared host; min and median of interleaved runs
+are given where they matter), same compiler binary, generation-time switches. Verilator code read: none.
+
+### 54.1 Where the instructions were (E902 cmark x1, base = lane/v8-fuse head, `CARC_NO_REGION=1`)
+21.27 G instructions, 1.309 G evaluated comb steps (`CARC_PROF_GEN` `comb_steps_run`) = 16.2 per evaluated unit. A
+line-table profile (instruction event, sampled by frequency; fixed-count sampling aliases with the cycle loop and mis-places
+samples around the `dw` jump table) classified by source statement:
+dc logic 4.55 G (3.5 / unit), dc snapshot/compare 2.03 G (1.55), dc mark masks 1.35 G (1.03), Level memo (`lp*`) 1.63 G
+(1.25), dw dispatch 1.45 G (1.1), crun 1.1 G, static_eval 0.7 G, ccm 0.35 G. So change tracking inside the cluster and the
+Level wrappers was 5.0 G = 3.8 per unit (not 7; the 7 of the brief counted dispatch and events too).
+
+### 54.2 T1 built: cluster outputs in contiguous blocks, vector snapshot and compare (`region.rs`, `carcilator-rt/native/track.rs`)
+* The outputs of a cluster (non-array variables of at most 128 bits it writes that something reads elsewhere, or itself earlier)
+  are moved to the front of the state struct in blocks of at most 64 bytes, sorted by descending size (no padding inside) and
+  padded to a multiple of 16 bytes with an explicit array; the struct is `#[repr(C)]` (`region::reorder`; `tidy::split_state`
+  keeps a block `rs<k>`..`re<k>` inside one group and gives group structs `repr(C)`). A variable that is an output of several
+  clusters lives in the block of the first one; the others compare it as a scalar (late snapshot) as before.
+* The cluster function copies each block at entry (`track::snap`, an unaligned read of the bytes from its first field) and
+  compares at the end with SSE2 (`track::diff`: `pcmpeqb` + `pmovmskb` per 16 bytes, one u64 byte mask per block); a mark group
+  whose outputs sit in the block gets its flag from `mask & group-bytes != 0`, and the existing branch-free mask arithmetic
+  follows. No per-output snapshot lives (spilled) across the cluster. Exact: byte equality of the stored value.
+* Test `static_path.rs::cluster_outputs_are_compared_as_blocks` (`tests/sv/region_blocks.sv`: wires of 1/3/9/17/33/65/100 bits
+  read by clocked units across two clusters; native = interpreter; block code and `repr(C)` markers in the source); red with
+  `CARC_NO_REGION=1`. `track.rs` and `region.rs` have unit tests.
+
+### 54.3 Measured (instructions G, same binary, `CARC_NO_REGION=1` = base; output identical to base in every run)
+| design | base | blocks (cluster 32, default) | + `CARC_CLUSTER=16` |
+|---|---|---|---|
+| E902 cmark x1 | 21.28 | 19.79 (-7.0 %) | 18.50 (-13.1 %) |
+| C906 memcpy x30 | 3.29 | 3.12 (-5.2 %) | 3.02 (-8.2 %) |
+| EL2 dhry x3 | 4.29 | 4.17 (-2.8 %) | 3.76 (-12.4 %) |
+| E906 cmark x1 | 37.66 | 33.89 (-10.0 %) | 30.45 (-19.1 %) |
+Cycles (min of interleaved runs): E902 9.41 -> 9.29 -> 8.36; C906 2.94 -> 3.07 -> 3.21 (noise: min 2.72 in an earlier round);
+EL2 1.72 -> 2.01 -> 2.23 (medians 2.38 / 2.27 / 2.26); E906 median 28.6 -> 27.2. Branch misses are unchanged at cluster 16
+(0.020 G on E902); at cluster 8 they rise (0.030 G) and cycles worsen (min 11.7 G), as v8-skip also found: the block compare and
+the branch-free marks make finer clusters cheap in instructions, the dispatch (`dw` indirect jump) makes them dear in
+mispredicts, so 16 is the knee for E902. Cluster 4/8/12/16/24 on E902: 19.44 / 18.24 / 18.49 / 18.53 / 19.15 G.
+**Cluster 16 is not the default**: on E906 it cuts instructions 19 % but raises branch misses 0.098 -> 0.159 G and cycles 20.3 -> 24.2 G (min of 3, order-reversed run; base 20.8), so the default stays 32 (`CARC_CLUSTER` selects).
+
+### 54.4 T2 tried and rejected: mark-driven Level memo (`CARC_LM=1`)
+A Level unit (`always @(a or b ...)`, 209 on E902, 57 M calls) compares every term against its `lp` copy on each call (~28
+instructions, 1.63 G). Built: one `s.lm` bit per cluster set by the writers' marks of the unit's term variables (clocked
+commits and dirty scan included), the unit called through `lg<i>(s, flag)` which compares only when the bit was up or a term
+is written inside the cluster. Exact (clear bit = no term changed since the unit last compared). Measured: the Level memo
+cost fell 1.63 -> 0.98 G but the extra mark terms split the mark groups (a variable's mark set gains a bit), which cost
+more: total +0.1 G (21.27 -> 21.40). Off by default, kept behind `CARC_LM=1`. A vector compare of the memo needs the term
+variables contiguous, which conflicts with their writers' output blocks (a variable has one place).
+
+### 54.5 T6 (cone partitioning) measured, not adopted
+`CARC_FUSE_ORDER=2` (cone order) with blocks: 21.6 G vs 19.8 G and 1.649 G evaluated steps vs 1.309 G: grouping a producer
+with its consumer puts steps of different activity into one cluster, so 26 % more steps run; locals rise (1580 -> 2070) but
+that does not pay. A useful partition has to group by co-activity (profile-guided), not by fan-out.

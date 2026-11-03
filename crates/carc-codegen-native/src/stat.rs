@@ -2603,6 +2603,7 @@ fn plan_with(
     } else {
         Vec::new()
     };
+    let any_skip = std::env::var_os("CARC_NO_ANY_SKIP").is_none();
     let region_on = dirty_readers.is_some()
         && cl_bf
         && !crate::fuse::disabled()
@@ -3164,6 +3165,7 @@ fn plan_with(
                 // every dirty word the cluster can set is updated by one OR (no data-dependent
                 // branch per output, one read-modify-write per word instead of one per output).
                 let mut terms: BTreeMap<(&str, usize), Vec<String>> = BTreeMap::new();
+                let marks_at = a.len();
                 for (gi, (parts, js)) in groups.iter().enumerate() {
                     if late {
                         let _ = write!(a, "let c{gi} = (f{gi} as u64).wrapping_neg(); ");
@@ -3197,6 +3199,20 @@ fn plan_with(
                             parts.extend(t.iter().cloned());
                         }
                         let _ = write!(a, "s.{k}[{w}] |= {}; ", parts.join(" | "));
+                    }
+                }
+                // when no output changed (`CARC_NO_ANY_SKIP=1` keeps the arithmetic), the mask arithmetic is skipped
+                if any_skip && late && !cl_blocks[c].is_empty() {
+                    // the groups with a scalar-compared member are flags of their own
+                    let mut conds: Vec<String> = cl_blocks[c].iter().map(|k| format!("rm{k} != 0")).collect();
+                    for (gi, (_, js)) in groups.iter().enumerate() {
+                        if js.iter().any(|j| !in_region(outs[*j])) {
+                            conds.push(format!("f{gi}"));
+                        }
+                    }
+                    if fixed.is_empty() && groups.len() > 1 {
+                        let tail = a.split_off(marks_at);
+                        let _ = write!(a, "if {} {{ {tail} }} ", conds.join(" || "));
                     }
                 }
             } else {

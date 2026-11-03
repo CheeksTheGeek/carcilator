@@ -188,6 +188,19 @@ fn flush_seg(run: &mut String, commit: &mut String, fw_set: &mut String, words: 
     }
 }
 
+/// The arms of one `cm` word in bit order, the bodies of the units sharing a bit one after the
+/// other (a cluster of clocked units).
+fn merge_arms(arms: &[(usize, String)]) -> Vec<(usize, String)> {
+    let mut out: Vec<(usize, String)> = Vec::new();
+    for (b, t) in arms {
+        match out.iter_mut().find(|(ob, _)| ob == b) {
+            Some((_, ot)) => ot.push_str(t),
+            None => out.push((*b, t.clone())),
+        }
+    }
+    out
+}
+
 /// Split a long list of statements into functions of at most `n` statements; returns the
 /// functions' text and the statement calling them.
 fn chunked(
@@ -1555,6 +1568,31 @@ fn plan_with(
         }
     }
     let watch: BTreeSet<usize> = comb_in.union(&trig_top).copied().collect();
+    // Trigger sources whose changes are marked (`tg`): a variable some trigger samples, that no
+    // event-driven code writes unseen (a watched input, or a static-only variable). A round
+    // samples only the marked ones (an unmarked source did not change since the last sample, so
+    // it has no edge): not every trigger of the design. `CARC_OLD_TRIG=1` (generation time)
+    // samples every trigger in every round.
+    let mut tg_bit: BTreeMap<usize, usize> = BTreeMap::new();
+    if dirty_ok
+        && std::env::var_os("CARC_OLD_TRIG").is_none()
+        && std::env::var_os("CARC_OLD_STATEVAL").is_none()
+        && sch.triggers.len() + mgroups.len() <= crate::evalsplit::MIN_GROUPS
+    {
+        for cur in &trig_cur {
+            if let Some(v) = cur
+                .strip_prefix("s.v")
+                .and_then(|n| n.parse::<usize>().ok())
+                && is_plain(cur)
+                && nat_array(d, top_def, carc_ir::VarId::new(v)).is_none()
+                && (trig_top.contains(&v) || (top_written.contains(&v) && !dyn_writes.contains(&v)))
+            {
+                let n = tg_bit.len();
+                tg_bit.entry(v).or_insert(n);
+            }
+        }
+    }
+    let tg_words = tg_bit.len().div_ceil(64);
     // Input-change detection. Every store the event-driven side makes to a variable the static
     // part reads calls `k.dirty_in` (the dirty list), a store of a model API (the `push_in` of
     // the port shadows) does not. With the dirty list the entry of `static_eval` and `static_comb`
@@ -2145,6 +2183,13 @@ fn plan_with(
     let mut clk_always: Vec<usize> = Vec::new();
     // the number of bits including the gaps that start segments on a fresh word
     let mut clk_bit_total = 0usize;
+    // the bits handed out (units of a cluster share one)
+    let mut clk_nbits = 0usize;
+    let clcl: usize = std::env::var("CARC_CLCLK")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|v: &usize| *v >= 1)
+        .unwrap_or(1);
     if dirty_ok && std::env::var_os("CARC_NO_SKIP").is_none() {
         let mut writers: HashMap<usize, BTreeSet<(usize, usize)>> = HashMap::new();
         for u in &statics {
@@ -2201,7 +2246,7 @@ fn plan_with(
                 skip_rd.insert(key, rd.iter().map(|(_, v, _)| *v).collect());
             }
         }
-        let order: Vec<&UnitRef> = if use_disp {
+        let order: Vec<(usize, &UnitRef, bool)> = if use_disp {
             // A body with timing controls is a coroutine in Verilator's active region: it runs
             // before the clocked logic of the NBA region, and the coroutines of one trigger in
             // reverse process order (what the event kernel does for `static_always` threads).
@@ -2214,17 +2259,48 @@ fn plan_with(
                 .filter(|u| is_split(u))
                 .collect();
             sp.sort_by_key(|u| std::cmp::Reverse((u.inst.index(), u.unit.index())));
-            sp.extend(
-                mgroups
-                    .iter()
-                    .flat_map(|(_, us)| us.iter())
-                    .filter(|u| !is_split(u)),
-            );
-            sp
+            let mut o: Vec<(usize, &UnitRef, bool)> =
+                sp.into_iter().map(|u| (usize::MAX, u, true)).collect();
+            for (gi, (_, us)) in mgroups.iter().enumerate() {
+                // a split unit between two plain ones breaks a cluster: the bits of the group
+                // are numbered in the order of its units
+                let mut barrier = false;
+                for u in us {
+                    if is_split(u) {
+                        barrier = true;
+                    } else {
+                        o.push((gi, u, barrier));
+                        barrier = false;
+                    }
+                }
+            }
+            o
         } else {
-            sch.clocked.iter().flat_map(|g| g.units.iter()).collect()
+            sch.clocked
+                .iter()
+                .flat_map(|g| g.units.iter())
+                .map(|u| (usize::MAX, u, true))
+                .collect()
         };
-        for u in order {
+        // Consecutive units of one group that run on the same terms (skippable, or all always)
+        // share a bit of `cm`: one dispatch for `CARC_CLCLK` units (1 keeps one bit per unit).
+        // Running a clean unit again is a no-op (it is skippable because nothing it reads moved),
+        // so the cluster runs whenever any member is dirty. A split unit keeps its own bit.
+        let mut open: Option<(usize, bool, usize, usize)> = None;
+        let dbg_g: Option<usize> = std::env::var("CARC_CLCLK_G")
+            .ok()
+            .and_then(|v| v.parse().ok());
+        let dbg_ok = |gi: usize, _n: usize| dbg_g.is_none_or(|g| g == gi);
+        // (a unit in several groups would run with the others' fire flags: it keeps its own bit)
+        let mut seen_in: HashMap<(usize, usize), usize> = HashMap::new();
+        for (_, us) in &mgroups {
+            for u in us {
+                *seen_in
+                    .entry((insts[&u.inst].def.index(), u.unit.index()))
+                    .or_default() += 1;
+            }
+        }
+        for (gi, u, barrier) in order {
             let key = (insts[&u.inst].def.index(), u.unit.index());
             if clk_bit.contains_key(&key) {
                 continue;
@@ -2233,7 +2309,30 @@ fn plan_with(
             if rd.is_none() && !use_disp {
                 continue;
             }
-            let idx = clk_bit.len();
+            let always = rd.is_none();
+            let splitu =
+                split_units.contains_key(&key) || seen_in.get(&key).is_some_and(|n| *n > 1);
+            let idx = match open {
+                Some((g, a, b, n))
+                    if use_disp
+                        && !splitu
+                        && !barrier
+                        && g == gi
+                        && a == always
+                        && n < clcl
+                        && clcl > 1
+                        && dbg_ok(gi, n) =>
+                {
+                    open = Some((g, a, b, n + 1));
+                    b
+                }
+                _ => {
+                    let b = clk_nbits;
+                    clk_nbits += 1;
+                    open = (!splitu && gi != usize::MAX).then_some((gi, always, b, 1));
+                    b
+                }
+            };
             clk_bit.insert(key, idx);
             match rd {
                 Some(rd) => {
@@ -2244,7 +2343,11 @@ fn plan_with(
                         }
                     }
                 }
-                None => clk_always.push(idx),
+                None => {
+                    if !clk_always.contains(&idx) {
+                        clk_always.push(idx);
+                    }
+                }
             }
         }
     }
@@ -2263,7 +2366,7 @@ fn plan_with(
     };
     let straight = use_disp
         && !clk_bit.is_empty()
-        && clk_always.len() == clk_bit.len()
+        && clk_always.len() == clk_nbits
         && !mgroups.iter().any(|(_, us)| has_split(us))
         && std::env::var_os("CARC_OLD_STRAIGHT").is_none();
     if straight {
@@ -2333,7 +2436,7 @@ fn plan_with(
             seg_words.clear();
         }
     }
-    let clk_words = clk_bit_total.max(clk_bit.len()).div_ceil(64);
+    let clk_words = clk_bit_total.max(clk_nbits).div_ceil(64);
     if use_disp && seg_words.is_empty() {
         seg_words.push((0, clk_words));
     }
@@ -2391,6 +2494,9 @@ fn plan_with(
         if let Some(i) = om_idx.get(&v) {
             *out.entry(("om", i / 64)).or_default() |= 1u64 << (i % 64);
         }
+        if let Some(i) = tg_bit.get(&v) {
+            *out.entry(("tg", i / 64)).or_default() |= 1u64 << (i % 64);
+        }
         out
     };
     // Statements setting the dirty bits of the readers of variable `v` (not of cluster `skip`,
@@ -2398,7 +2504,7 @@ fn plan_with(
     let marks_for = |v: usize, skip: Option<usize>| -> String {
         let parts = marks_parts(v, skip);
         let mut out: Vec<String> = Vec::new();
-        for kind in ["dm", "cm", "om"] {
+        for kind in ["dm", "cm", "om", "tg"] {
             out.extend(
                 parts
                     .iter()
@@ -2411,7 +2517,7 @@ fn plan_with(
     // The statements setting the bits of `parts` when the flag `ch` (all ones or zero) is up.
     let bf_marks = |parts: &BTreeMap<(&'static str, usize), u64>| -> String {
         let mut out = String::new();
-        for kind in ["dm", "cm", "om"] {
+        for kind in ["dm", "cm", "om", "tg"] {
             for ((k, w), m) in parts.iter().filter(|((k, _), _)| *k == kind) {
                 let _ = write!(out, " s.{k}[{w}] |= ch & {m:#x}u64;");
             }
@@ -2441,6 +2547,18 @@ fn plan_with(
             *src = src.replacen(
                 "            init_done: false,",
                 "            pcnt: [0; 4],\n            init_done: false,",
+                1,
+            );
+        }
+        if tg_words > 0 {
+            *src = src.replacen(
+                "    pub init_done: bool,",
+                &format!("    pub tg: [u64; {tg_words}],\n    pub init_done: bool,"),
+                1,
+            );
+            *src = src.replacen(
+                "            init_done: false,",
+                &format!("            tg: [!0; {tg_words}],\n            init_done: false,"),
                 1,
             );
         }
@@ -2557,7 +2675,7 @@ fn plan_with(
                 }
                 let keys: BTreeSet<(&str, usize)> =
                     fixed.keys().chain(terms.keys()).copied().collect();
-                for kind in ["dm", "cm", "om"] {
+                for kind in ["dm", "cm", "om", "tg"] {
                     for (k, w) in keys.iter().filter(|(k, _)| *k == kind) {
                         let mut parts: Vec<String> = Vec::new();
                         if let Some(m) = fixed.get(&(*k, *w)) {
@@ -2701,6 +2819,12 @@ fn plan_with(
     let mut first = String::new();
     let mut first_post = String::new();
     let mut leader: HashMap<(Edge, String), usize> = HashMap::new();
+    // the triggers sampled from the marks (`tg`): per source bit the statements sampling them, the
+    // checks a round that may be due again runs, and the trigger set per word of the fired bits
+    let mut tg_arms: BTreeMap<usize, String> = BTreeMap::new();
+    let mut tg_chk: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+    let mut tg_moved: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+    let mut tg_trig: BTreeSet<usize> = BTreeSet::new();
     for (ti, t) in sch.triggers.iter().enumerate() {
         if t.iff.is_some() {
             // the units that wait on it stay on the event kernel (replanned)
@@ -2710,7 +2834,9 @@ fn plan_with(
         let cur = trig_cur[ti].clone();
         let key = (t.edge, cur.clone());
         if let Some(&lead) = leader.get(&key) {
-            let _ = writeln!(sample, "        let t{ti} = t{lead};");
+            if !tg_trig.contains(&lead) {
+                let _ = writeln!(sample, "        let t{ti} = t{lead};");
+            }
             continue;
         }
         leader.insert(key, ti);
@@ -2746,12 +2872,47 @@ fn plan_with(
         } else {
             format!("((({cur}) & 1) as u8)")
         };
+        let ne = if t.edge == Edge::Change {
+            format!("({cur} != s.tp{ti})")
+        } else {
+            format!("({lsb_cur} != s.tp{ti})")
+        };
+        let tgb = cur
+            .strip_prefix("s.v")
+            .and_then(|n| n.parse::<usize>().ok())
+            .and_then(|v| tg_bit.get(&v).copied());
         if moved_by_static.iter().any(|k| mentions(&cur, k)) {
-            round_checks.push(if t.edge == Edge::Change {
-                format!("({cur} != s.tp{ti})")
-            } else {
-                format!("({lsb_cur} != s.tp{ti})")
-            });
+            match tgb {
+                Some(b) => tg_moved.entry(b).or_default().push(ne.clone()),
+                None => round_checks.push(ne.clone()),
+            }
+        }
+        if let Some(b) = tgb {
+            let stmt = match t.edge {
+                Edge::Pos => format!(
+                    "{{ let c = {lsb_cur}; let t = (s.tp{ti} == 0 && c == 1 && !dfr) || xie; if !dfr {{ s.tp{ti} = c; }} tf[{}] |= u64::from(t) << {}; }} ",
+                    ti / 64,
+                    ti % 64
+                ),
+                Edge::Neg => format!(
+                    "{{ let c = {lsb_cur}; let t = (s.tp{ti} == 1 && c == 0 && !dfr) || xie; if !dfr {{ s.tp{ti} = c; }} tf[{}] |= u64::from(t) << {}; }} ",
+                    ti / 64,
+                    ti % 64
+                ),
+                Edge::Change => format!(
+                    "{{ let c = {cur}; let t = s.tp{ti} != c || xie; s.tp{ti} = c; tf[{}] |= u64::from(t) << {}; }} ",
+                    ti / 64,
+                    ti % 64
+                ),
+                Edge::Event => {
+                    fail_trigger_users(&sch, ti, &insts);
+                    return unsup("named event trigger");
+                }
+            };
+            tg_arms.entry(b).or_default().push_str(&stmt);
+            tg_chk.entry(b).or_default().push(ne);
+            tg_trig.insert(ti);
+            continue;
         }
         match t.edge {
             Edge::Pos => {
@@ -2777,6 +2938,61 @@ fn plan_with(
                 return unsup("named event trigger");
             }
         }
+    }
+    if !tg_arms.is_empty() {
+        // one pass over the marked sources fills `tf`, the fired triggers; the flags of the groups
+        // read it
+        let tfw = sch.triggers.len().div_ceil(64);
+        let mut arms = String::new();
+        for (b, st) in &tg_arms {
+            let _ = writeln!(arms, "                {b} => {{ {st}}}");
+        }
+        let chk = if std::env::var_os("CARC_TG_CHECK").is_some() {
+            // generation-time self check: an unmarked source must agree with its recorded sample
+            let mut c = String::new();
+            for (b, ne) in &tg_chk {
+                let _ = writeln!(
+                    c,
+                    "    if s.tg[{}] & {:#x}u64 == 0 && ({}) {{ panic!(\"trigger source {b} moved without a mark\"); }}",
+                    b / 64,
+                    1u64 << (b % 64),
+                    ne.join(" || ")
+                );
+            }
+            c
+        } else {
+            String::new()
+        };
+        let _ = write!(
+            code,
+            "#[inline(never)]\nfn trig_sample(s: &mut D{tdi}, tf: &mut [u64; {tfw}], dfr: bool, xie: bool) {{\n{chk}    for w in 0..{tg_words}usize {{\n        let mut m = s.tg[w];\n        if m == 0 {{\n            continue;\n        }}\n        s.tg[w] = 0;\n        while m != 0 {{\n            let b = m.trailing_zeros() as usize;\n            m &= m - 1;\n            match w * 64 + b {{\n{arms}                _ => {{}}\n            }}\n        }}\n    }}\n    if dfr {{\n        s.tg = [!0u64; {tg_words}];\n    }}\n}}\n\n"
+        );
+        functions += 1;
+        // has a source that static code moves changed since the sample (its recorded value differs)?
+        let mut mm = vec![0u64; tg_words];
+        let mut marms = String::new();
+        for (b, ne) in &tg_moved {
+            mm[b / 64] |= 1u64 << (b % 64);
+            let _ = writeln!(
+                marms,
+                "                {b} => {{ if {} {{ return true; }} }}",
+                ne.join(" || ")
+            );
+        }
+        if !tg_moved.is_empty() {
+            let mmc: Vec<String> = mm.iter().map(|m| format!("{m:#x}u64")).collect();
+            let _ = write!(
+                code,
+                "#[inline(never)]\nfn trig_moved(s: &D{tdi}) -> bool {{\n    const MM: [u64; {tg_words}] = [{}];\n    for w in 0..{tg_words}usize {{\n        let mut m = s.tg[w] & MM[w];\n        while m != 0 {{\n            let b = m.trailing_zeros() as usize;\n            m &= m - 1;\n            match w * 64 + b {{\n{marms}                _ => {{}}\n            }}\n        }}\n    }}\n    false\n}}\n\n",
+                mmc.join(", ")
+            );
+            functions += 1;
+            round_checks.push("trig_moved(s)".to_string());
+        }
+        let _ = writeln!(
+            sample,
+            "        let mut tf = [0u64; {tfw}];\n        trig_sample(s, &mut tf, dfr, xie);"
+        );
     }
     sample.push_str("        xie = false;\n");
     // A split unit re-armed by its continuation compares the first sample after that with the value
@@ -2825,7 +3041,22 @@ fn plan_with(
     let mut arm_run: Vec<Vec<(usize, String)>> = vec![Vec::new(); clk_words_n];
     let mut arm_commit: Vec<Vec<(usize, String)>> = vec![Vec::new(); clk_words_n];
     for (gi, (gtrigs, gunits)) in mgroups.iter().enumerate() {
-        let cond: Vec<String> = gtrigs.iter().map(|t| format!("t{t}")).collect();
+        let mut cond: Vec<String> = gtrigs
+            .iter()
+            .filter(|t| !tg_trig.contains(t))
+            .map(|t| format!("t{t}"))
+            .collect();
+        let mut tfm: BTreeMap<usize, u64> = BTreeMap::new();
+        for t in gtrigs.iter().filter(|t| tg_trig.contains(t)) {
+            *tfm.entry(*t / 64).or_default() |= 1u64 << (*t % 64);
+        }
+        if !tfm.is_empty() {
+            let m: Vec<String> = tfm
+                .iter()
+                .map(|(w, m)| format!("(tf[{w}] & {m:#x}u64)"))
+                .collect();
+            cond.insert(0, format!("(({}) != 0)", m.join(" | ")));
+        }
         let _ = writeln!(
             gflags,
             "        let g{gi} = {};",
@@ -3102,9 +3333,9 @@ fn plan_with(
             })
             .collect();
         for w in 0..clk_words {
-            let arms: String = arm_run[w]
+            let arms: String = merge_arms(&arm_run[w])
                 .iter()
-                .map(|(b, t)| format!("            {b} => {t}\n"))
+                .map(|(b, t)| format!("            {b} => {{ {t} }}\n"))
                 .collect();
             let or_always = if always[w] != 0 {
                 format!("    s.cm[{w}] |= {:#x}u64;\n", always[w])
@@ -3116,7 +3347,7 @@ fn plan_with(
                 "#[inline(never)]\nfn crun{w}(s: &mut D{tdi}, k: &mut Kernel<World>, fw: u64) {{\n{or_always}    let mut pos = 0u32;\n    loop {{\n        let m = s.cm[{w}] & fw & (u64::MAX << pos);\n        if m == 0 {{\n            break;\n        }}\n        let b = m.trailing_zeros();\n        let bit = 1u64 << b;\n        s.cm[{w}] &= !bit;\n        s.rn[{w}] |= bit;\n        match b {{\n{arms}            _ => {{}}\n        }}\n        if b == 63 {{\n            break;\n        }}\n        pos = b + 1;\n    }}\n}}\n\n"
             );
             functions += 1;
-            let arms: String = arm_commit[w]
+            let arms: String = merge_arms(&arm_commit[w])
                 .iter()
                 .map(|(b, t)| format!("            {b} => {{\n{t}            }}\n"))
                 .collect();
@@ -3322,7 +3553,7 @@ fn plan_with(
     // to compare, the store's `k.dirty_in` is the change; both entry points consume it.
     let mut arr_arms = String::new();
     for v in watch.iter().filter(|v| is_arr(**v)) {
-        let call = if comb_in.contains(v) && dirty_readers.is_some() {
+        let call = if (comb_in.contains(v) || tg_bit.contains_key(v)) && dirty_readers.is_some() {
             format!(" {}", marks_for(*v, None))
         } else {
             String::new()
@@ -3330,7 +3561,7 @@ fn plan_with(
         let _ = writeln!(arr_arms, "            {v} => {{{call} s.pm = true; }}");
     }
     for v in watch.iter().filter(|v| !is_arr(**v)) {
-        let call = if comb_in.contains(v) && dirty_readers.is_some() {
+        let call = if (comb_in.contains(v) || tg_bit.contains_key(v)) && dirty_readers.is_some() {
             format!(" {}", marks_for(*v, None))
         } else if comb_in.contains(v) {
             format!(" ein{v}(s, k);")

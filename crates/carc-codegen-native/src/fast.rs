@@ -479,6 +479,8 @@ pub(crate) struct Fast<'a> {
     pub out: String,
     consts: HashMap<ValueId, (u128, u32)>,
     multi: bool,
+    /// Structured control flow of a unit whose blocks form a DAG: block index -> its label.
+    lbl: Option<HashMap<usize, usize>>,
     /// Native variables read: (instance path prefix, variable, owner Definition).
     pub rd: Vec<(String, usize, DefId)>,
     /// Native variables written: (prefix, variable, owner, non-blocking).
@@ -631,6 +633,7 @@ impl<'a> Fast<'a> {
             out: String::new(),
             consts: HashMap::new(),
             multi: body.blocks.len() > 1,
+            lbl: None,
             rd: Vec::new(),
             wr: Vec::new(),
             proc: None,
@@ -2121,6 +2124,23 @@ impl<'a> Fast<'a> {
         format!("blk = {}; continue 'run;", b.index())
     }
 
+    /// The jump to block `b` as the leaf of an expression: the block number the `loop`/`match`
+    /// form assigns to `blk`, or a `break` out of the label of the block (structured form).
+    fn jleaf(&self, b: BlockId) -> String {
+        match &self.lbl {
+            Some(m) => format!("break 'l{}", m[&b.index()]),
+            None => b.index().to_string(),
+        }
+    }
+
+    /// The statement ending a jump whose targets are leaves of `expr`.
+    fn jstmt(&self, expr: &str) -> String {
+        match &self.lbl {
+            Some(_) => format!("{expr};"),
+            None => format!("blk = {expr}; continue 'run;"),
+        }
+    }
+
     fn emit_term(&mut self, blk: &Block, mode: FMode) -> Res<()> {
         if mode == FMode::Unit
             && let Some(sp) = self.split.clone()
@@ -2220,7 +2240,11 @@ impl<'a> Fast<'a> {
         }
         match &blk.term {
             Terminator::Jump(t) => {
-                let _ = writeln!(self.out, "{}", Self::goto(*t));
+                let g = match &self.lbl {
+                    Some(_) => self.jstmt(&self.jleaf(*t)),
+                    None => Self::goto(*t),
+                };
+                let _ = writeln!(self.out, "{g}");
             }
             Terminator::Branch {
                 cond,
@@ -2234,13 +2258,14 @@ impl<'a> Fast<'a> {
             Terminator::Branch {
                 cond, then_, else_, ..
             } => {
-                let _ = writeln!(
-                    self.out,
-                    "blk = if {} != 0 {{ {} }} else {{ {} }}; continue 'run;",
+                let e = format!(
+                    "if {} != 0 {{ {} }} else {{ {} }}",
                     Self::vn(*cond),
-                    then_.index(),
-                    else_.index()
+                    self.jleaf(*then_),
+                    self.jleaf(*else_)
                 );
+                let st = self.jstmt(&e);
+                let _ = writeln!(self.out, "{st}");
             }
             Terminator::Switch {
                 value,
@@ -2249,7 +2274,7 @@ impl<'a> Fast<'a> {
                 mode: cm,
                 check,
             } => {
-                let mut s = String::from("blk = ");
+                let mut s = String::new();
                 let quad_sw = self.switch_q(*value, cases);
                 for (label, target) in cases {
                     let mut conds = Vec::new();
@@ -2265,7 +2290,7 @@ impl<'a> Fast<'a> {
                     } else {
                         conds.join(" || ")
                     };
-                    let _ = write!(s, "if {cond} {{ {} }} else ", target.index());
+                    let _ = write!(s, "if {cond} {{ {} }} else ", self.jleaf(*target));
                 }
                 let warn = if matches!(check, UniqPrio::Unique | UniqPrio::Priority) {
                     let file = self.d.files.file_name(blk.term_loc).to_string();
@@ -2283,8 +2308,9 @@ impl<'a> Fast<'a> {
                 } else {
                     String::new()
                 };
-                let _ = writeln!(s, "{{ {warn}{} }}; continue 'run;", default.index());
-                self.out.push_str(&s);
+                let _ = write!(s, "{{ {warn}{} }}", self.jleaf(*default));
+                let st = self.jstmt(&s);
+                let _ = writeln!(self.out, "{st}");
             }
             Terminator::Return(v) => match (mode, v) {
                 (FMode::Func, v) => {
@@ -2375,6 +2401,7 @@ impl<'a> Fast<'a> {
     )> {
         let body = self.body;
         let multi = self.multi;
+        let mut structured = false;
         let mut ops = 0usize;
         // Entry: skip a pure leading wait (the single entry event control of a clocked unit).
         let entry = {
@@ -2471,27 +2498,73 @@ impl<'a> Fast<'a> {
                 };
                 let _ = writeln!(text, "let mut v{}: {} = {};", id.index(), tyd(w), zero(w));
             }
-            let _ = writeln!(
-                text,
-                "let mut blk: usize = {};\n'run: loop {{ match blk {{",
-                entry.index()
-            );
             // A split unit emits the part that runs before a suspension; the rest belongs to the
             // continuation (its writes are not the unit's).
             let reach = self.split.is_some().then(|| self.prefix_blocks(entry));
+            // A unit whose blocks form a DAG is emitted as nested labelled blocks (forward jumps
+            // are `break`s), not as a `loop { match blk }` dispatch. `CARC_OLD_CFG=1`
+            // (generation time) keeps the dispatch for an A/B run.
+            let order = if mode == FMode::Unit && std::env::var_os("CARC_OLD_CFG").is_none() {
+                self.dag_order(entry, reach.as_ref())
+            } else {
+                None
+            };
+            if let Some(order) = &order {
+                self.lbl = Some(
+                    order
+                        .iter()
+                        .enumerate()
+                        .map(|(q, b)| (b.index(), q))
+                        .collect(),
+                );
+            } else {
+                let _ = writeln!(
+                    text,
+                    "let mut blk: usize = {};\n'run: loop {{ match blk {{",
+                    entry.index()
+                );
+            }
+            let mut texts: HashMap<usize, String> = HashMap::new();
             for (bid, blk) in body.blocks.iter_enumerated() {
                 if reach.as_ref().is_some_and(|r| !r.contains(&bid)) {
                     continue;
                 }
-                let _ = writeln!(self.out, "{} => {{", bid.index());
+                if order.as_ref().is_some_and(|o| !o.contains(&bid)) {
+                    continue;
+                }
+                let start = self.out.len();
+                if order.is_none() {
+                    let _ = writeln!(self.out, "{} => {{", bid.index());
+                }
                 for v in &blk.ops {
                     self.emit_op(*v, &body.values[*v])?;
                     ops += 1;
                 }
                 self.emit_term(blk, mode)?;
-                self.out.push_str("}\n");
+                if order.is_none() {
+                    self.out.push_str("}\n");
+                } else {
+                    texts.insert(bid.index(), self.out.split_off(start));
+                }
             }
-            self.out.push_str("_ => unreachable!(),\n} }\n");
+            match &order {
+                None => self.out.push_str("_ => unreachable!(),\n} }\n"),
+                Some(order) => {
+                    // block `q` of the order sits after the end of label `'l{q}`; every jump goes to
+                    // a later block
+                    let n = order.len();
+                    for q in (1..n).rev() {
+                        let _ = writeln!(self.out, "'l{q}: {{");
+                    }
+                    for (q, b) in order.iter().enumerate() {
+                        self.out.push_str(&texts[&b.index()]);
+                        if q + 1 < n {
+                            self.out.push_str("}\n");
+                        }
+                    }
+                    structured = true;
+                }
+            }
         } else {
             let blk = &body.blocks[entry];
             for (j, v) in blk.ops.iter().enumerate() {
@@ -2512,10 +2585,65 @@ impl<'a> Fast<'a> {
         text.push_str("}\n\n");
         // Small units are inlined into their callers (the per-call overhead dominates them);
         // large ones stay separate functions so no single function grows past a few thousand ops.
-        if ops <= INLINE_OPS && !multi {
+        if ops <= INLINE_OPS && (!multi || structured) {
             text = text.replacen("#[inline(never)]", "#[inline]", 1);
         }
         Ok((text, ops, self.rd, self.wr))
+    }
+
+    /// The blocks of a unit in an order where every edge goes forward, entry first (`None` when the
+    /// graph has a cycle). Only the jumps of `Jump`/`Branch`/`Switch` count: any other terminator
+    /// of a unit ends it.
+    fn dag_order(
+        &self,
+        entry: BlockId,
+        reach: Option<&std::collections::HashSet<BlockId>>,
+    ) -> Option<Vec<BlockId>> {
+        let succ = |b: BlockId| -> Vec<BlockId> {
+            match &self.body.blocks[b].term {
+                t @ (Terminator::Jump(_)
+                | Terminator::Branch { .. }
+                | Terminator::Switch { .. }) => t.successors(),
+                _ => Vec::new(),
+            }
+        };
+        // blocks reachable from the entry
+        let mut seen: std::collections::HashSet<BlockId> = std::collections::HashSet::new();
+        let mut work = vec![entry];
+        while let Some(b) = work.pop() {
+            if reach.is_some_and(|r| !r.contains(&b)) || !seen.insert(b) {
+                continue;
+            }
+            work.extend(succ(b));
+        }
+        // Kahn over the reachable blocks, taking the lowest index first
+        let mut indeg: HashMap<BlockId, usize> = seen.iter().map(|b| (*b, 0)).collect();
+        for b in &seen {
+            for t in succ(*b) {
+                if let Some(c) = indeg.get_mut(&t) {
+                    *c += 1;
+                }
+            }
+        }
+        if indeg[&entry] != 0 {
+            return None;
+        }
+        let mut ready: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
+        ready.insert(entry.index());
+        let mut out: Vec<BlockId> = Vec::new();
+        while let Some(i) = ready.pop_first() {
+            let b = BlockId::new(i);
+            out.push(b);
+            for t in succ(b) {
+                if let Some(c) = indeg.get_mut(&t) {
+                    *c -= 1;
+                    if *c == 0 {
+                        ready.insert(t.index());
+                    }
+                }
+            }
+        }
+        (out.len() == seen.len()).then_some(out)
     }
 
     /// The blocks reachable from `entry` without passing a `#` or `@`.

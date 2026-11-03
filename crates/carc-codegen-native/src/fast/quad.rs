@@ -267,13 +267,13 @@ impl Fast<'_> {
             XBranch::Else => else_,
             XBranch::Then => then_,
         };
-        format!(
-            "blk = match {}.truth() {{ Bit::One => {}, Bit::Zero => {}, _ => {} }}; continue 'run;",
+        self.jstmt(&format!(
+            "match {}.truth() {{ Bit::One => {}, Bit::Zero => {}, _ => {} }}",
             Self::vn(cond),
-            then_.index(),
-            else_.index(),
-            x.index()
-        )
+            self.jleaf(then_),
+            self.jleaf(else_),
+            self.jleaf(x)
+        ))
     }
 }
 

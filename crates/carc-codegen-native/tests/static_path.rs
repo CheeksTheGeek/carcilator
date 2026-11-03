@@ -903,6 +903,70 @@ fn a_group_without_skippable_units_is_straight_beside_dispatched_groups() {
     );
 }
 
+/// Consecutive clocked units of one group share a bit of the dispatch word (`CARC_CLCLK=<n>`, off
+/// by default: measured no gain on E902): `crun` runs the whole cluster when any member is dirty and
+/// `ccm` commits all their targets. The test runs itself in a child process with the switch on
+/// (the switch is read at generation time) and there checks that native equals the interpreter and
+/// that a dispatch arm runs several units. Red first: with `CARC_CLCLK=1` every unit has its arm.
+#[test]
+fn clocked_units_of_a_group_share_a_dispatch_bit() {
+    if std::env::var("CARC_CLCLK").as_deref() != Ok("8") {
+        let exe = std::env::current_exe().expect("test binary");
+        let out = std::process::Command::new(exe)
+            .args([
+                "--exact",
+                "clocked_units_of_a_group_share_a_dispatch_bit",
+                "--nocapture",
+            ])
+            .env("CARC_CLCLK", "8")
+            .output()
+            .expect("run the test binary");
+        assert!(
+            out.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        return;
+    }
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/clk_cluster.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "clk_cluster");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("sum="), "{}", got.1);
+    let src = last_source();
+    let crun = src
+        .split("fn crun0(")
+        .nth(1)
+        .and_then(|t| t.split("fn ccm0(").next())
+        .expect("crun0 in the source");
+    let shared = crun
+        .lines()
+        .any(|l| l.contains("=> {") && l.matches("u0_").count() >= 2);
+    assert!(shared, "no dispatch arm runs more than one unit:\n{crun}");
+}
+
+/// A round samples only the trigger sources whose value changed (`tg` marks set by every store
+/// that changes a source: comb outputs, commits, blocking stores, event-driven writes), and the
+/// next-round check looks at the marked ones only. Native equals the interpreter. Red first:
+/// with `CARC_OLD_TRIG=1` every trigger is sampled by an inline statement and `trig_sample` is
+/// absent. The test also runs with `CARC_TG_CHECK=1` in `tg_check_*` below.
+#[test]
+fn triggers_are_sampled_from_the_marks() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/trig_marks.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "trig_marks");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("sum="), "{}", got.1);
+    let src = last_source();
+    assert!(
+        src.contains("fn trig_sample(") && src.contains("fn trig_moved("),
+        "the triggers are still sampled one by one"
+    );
+}
+
 /// The dirty marks of a comb cluster's outputs and of the clocked commits are branch-free (a
 /// changed flag as a mask ORed into the dirty word), not one data-dependent branch per output.
 /// Native equals the interpreter. Red first: with `CARC_OLD_MARKS=1` the source branches.
@@ -985,17 +1049,18 @@ fn clock_copies_by_continuous_assignment_share_one_trigger() {
     let got = run_generated(&d, "cont_alias_clock");
     assert_eq!(want, got, "native differs from the interpreter");
     assert!(got.1.contains("sum="), "{}", got.1);
-    // a trigger on the same source and edge as an earlier one is sampled once (`let t3 = t0;`)
-    let shared = last_source()
-        .lines()
-        .map(str::trim)
-        .filter(|l| {
-            l.starts_with("let t") && l.ends_with(';') && !l.contains('{') && l.contains(" = t")
-        })
-        .count();
+    // a trigger on the same source and edge as an earlier one is sampled once: one sampling
+    // statement (a marked source's, or the inline `let t0; { let c = ..`) for the five triggers
+    let src = last_source();
+    let sampled = src.matches("u64::from(t) <<").count()
+        + src
+            .lines()
+            .map(str::trim)
+            .filter(|l| l.starts_with("let t") && l.contains("{ let c = "))
+            .count();
     assert_eq!(
-        shared, 4,
-        "{shared} triggers share another one's sample (expected 4)"
+        sampled, 1,
+        "{sampled} sampling statements for the five triggers (expected 1: the other four share it)"
     );
 }
 
@@ -1118,7 +1183,8 @@ fn derived_clock_chain_samples_again_only_when_a_source_moved() {
     assert!(last_static_units() > 0, "static path not taken");
     let src = last_source();
     assert!(
-        src.contains("eval_post(s, k);\n        moved = (")
+        (src.contains("eval_post(s, k);\n        moved = (")
+            || src.contains("eval_post(s, k);\n        moved = trig_moved("))
             && !src.contains("moved = true;\n        iter"),
         "the loop does not end on the check of the trigger sources"
     );

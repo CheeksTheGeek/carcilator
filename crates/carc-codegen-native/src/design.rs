@@ -271,6 +271,11 @@ fn with_empty_root(design: &Design) -> Design {
 
 pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<Emitted> {
     crate::ty::set_x_init(design.x_initial, lay.x_initial_edge);
+    // Native two-plane variables are reached by static units only: not by a signal table, VPI,
+    // a C++ or Rust testbench model (which address variables as kernel cells or typed ports).
+    crate::fast::set_quad_static_ok(
+        lay.trace.is_none() && !lay.vpi && !lay.cxx_main && testbench.is_none(),
+    );
     if design.tops.is_empty() {
         return emit(&with_empty_root(design), testbench, lay);
     }

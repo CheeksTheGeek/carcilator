@@ -126,10 +126,69 @@ pub(crate) fn zero(w: u32) -> String {
     }
 }
 
+thread_local! {
+    /// Four-state variables `(Definition, variable)` of at most [`MAX_QUAD`] bits that the plan keeps
+    /// as native two-plane fields (`stat.rs quad_native_set`): only static units touch them.
+    static QUAD_NATIVE: RefCell<std::collections::HashSet<(usize, usize)>> =
+        RefCell::new(Default::default());
+    /// Static two-plane variables are allowed for the design being emitted (no trace, VPI,
+    /// testbench model or driver main reaches variables by their `World` cells).
+    static QUAD_STATIC_OK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Widest four-state variable held as a native two-plane field: both planes pack into a `u128`.
+pub(crate) const MAX_QUAD: u32 = 64;
+
+/// Replace the set of native two-plane variables.
+pub(crate) fn set_quad_native(s: std::collections::HashSet<(usize, usize)>) {
+    QUAD_NATIVE.with(|c| *c.borrow_mut() = s);
+}
+
+/// Allow (or forbid) native two-plane variables for the design about to be emitted.
+pub(crate) fn set_quad_static_ok(ok: bool) {
+    QUAD_STATIC_OK.with(|c| c.set(ok));
+}
+
+/// May this design hold four-state variables as native two-plane fields? (`CARC_NO_Q4STATIC=1`
+/// turns it off at generation time, for an A/B run of one binary.)
+pub(crate) fn quad_static_ok() -> bool {
+    QUAD_STATIC_OK.with(|c| c.get()) && std::env::var_os("CARC_NO_Q4STATIC").is_none()
+}
+
+/// Logical width of a variable held as a native two-plane field (see [`nat_width`] for its
+/// storage), or `None` when it is not one.
+pub(crate) fn quad_w(d: &Design, def: DefId, v: VarId) -> Option<u32> {
+    if !QUAD_NATIVE.with(|c| c.borrow().contains(&(def.index(), v.index()))) {
+        return None;
+    }
+    d.types.bits_info(d.defs[def].vars[v].ty).map(|i| i.width)
+}
+
+/// Width of a four-state variable that could be a native two-plane field.
+pub(crate) fn quad_candidate(d: &Design, def: DefId, v: VarId) -> Option<u32> {
+    let var = &d.defs[def].vars[v];
+    if matches!(var.kind, VarKind::Param { .. }) || is_excluded(def.index(), v.index()) {
+        return None;
+    }
+    let i = d.types.bits_info(var.ty)?;
+    (i.four_state && (1..=MAX_QUAD).contains(&i.width)).then_some(i.width)
+}
+
 /// Width of a variable stored as a native field, or `None` when it is not (parameters are
-/// inlined; arrays, reals, strings and four-state variables are not native; wide ones are only
-/// when the plan decided so, see [`set_wide_native`]).
+/// inlined; arrays, reals and strings are not native; wide ones are only when the plan decided
+/// so, see [`set_wide_native`]). A native two-plane variable ([`quad_w`]) is one field of twice
+/// its width: the value plane in the low half, the unknown plane above it (`(v, u)` per bit as
+/// `carcilator_rt::native::quad::Q`: 0 is (0,0), 1 is (1,0), X is (0,1), Z is (1,1)); the
+/// returned width is that of the field.
 pub(crate) fn nat_width(d: &Design, def: DefId, v: VarId) -> Option<u32> {
+    if let Some(w) = quad_w(d, def, v) {
+        return Some(2 * w);
+    }
+    nat_width_2s(d, def, v)
+}
+
+/// [`nat_width`] of a two-state variable (a two-plane one is not one).
+pub(crate) fn nat_width_2s(d: &Design, def: DefId, v: VarId) -> Option<u32> {
     let var = &d.defs[def].vars[v];
     if matches!(var.kind, VarKind::Param { .. }) {
         return None;
@@ -344,6 +403,10 @@ enum Root {
     Arr(String, usize, DefId, Off),
     /// A `Q` expression of a kernel cell (four-state body, read only).
     Cell(String),
+    /// A native two-plane variable `<prefix>.v<var>` (shadow `<prefix>.n<var>`): `root_w` is its
+    /// logical width, the field packs the value plane in the low `root_w` bits and the unknown
+    /// plane above them (see [`nat_width`]). Read as a `Q`, written whole as a `Q`.
+    QF(String, usize, DefId),
 }
 
 /// A bit offset.
@@ -928,6 +991,18 @@ impl<'a> Fast<'a> {
                 pty: Pty::T(var.ty),
             });
         }
+        if let Some(qw) = quad_w(self.d, def, v) {
+            if !self.quad {
+                return unsup("four-state value in the static path");
+            }
+            return Ok(Loc {
+                root: Root::QF(st.to_string(), v.index(), def),
+                root_w: qw,
+                off: Off::Const(0),
+                w: qw,
+                pty: Pty::T(var.ty),
+            });
+        }
         let Some(w) = nat_width(self.d, def, v) else {
             if self.quad
                 && def == self.def
@@ -1019,6 +1094,13 @@ impl<'a> Fast<'a> {
             }
             Root::Local(n) => n.clone(),
             Root::Cell(_) => "CELL_MISUSE".to_string(),
+            Root::QF(p, v, _) => {
+                if shadow {
+                    format!("{p}.n{v}")
+                } else {
+                    format!("{p}.v{v}")
+                }
+            }
             Root::Const(c) => lit(*c, 128),
             Root::Arr(p, v, _, off) => match off {
                 Off::Never => "0".to_string(),
@@ -1041,8 +1123,8 @@ impl<'a> Fast<'a> {
         if self.whole_array(&l) {
             return unsup("whole unpacked array read");
         }
-        if matches!(l.root, Root::Cell(_)) {
-            let e = self.cell_q(&l, vw, false)?;
+        if matches!(l.root, Root::Cell(_) | Root::QF(..)) {
+            let e = self.place_q(&l, vw, false)?;
             return Ok(format!("(({e}).to_int({vw}) as {})", ty(vw)));
         }
         if let Root::Field(pre, v, o) | Root::Arr(pre, v, o, _) = &l.root {
@@ -1086,6 +1168,9 @@ impl<'a> Fast<'a> {
         let l = self.resolve(p)?;
         if matches!(l.root, Root::Cell(_)) {
             return unsup("write to a kernel cell");
+        }
+        if matches!(l.root, Root::QF(..)) {
+            return unsup("write of a four-state variable that is not a whole-variable store");
         }
         if matches!(l.root, Root::Const(_)) {
             return unsup("write to a parameter");
@@ -1327,6 +1412,14 @@ impl<'a> Fast<'a> {
                     WriteKind::NonBlocking { delay: None } => true,
                     _ => return unsup("delayed non-blocking write, force or deassign"),
                 };
+                if !matches!(place, Place::Concat(_))
+                    && let Ok(l) = self.resolve(place)
+                    && matches!(l.root, Root::QF(..))
+                {
+                    let s = self.store_qf(&l, *value, nba)?;
+                    self.out.push_str(&s);
+                    return Ok(());
+                }
                 let (vw, val) = if self.is_q(*value) {
                     let (w, _, _) = self.qinfo(*value)?;
                     (
@@ -2411,6 +2504,9 @@ impl<'a> Fast<'a> {
                 ""
             }
         );
+        if self.quad {
+            text.push_str("use carcilator_rt::native::quad::Q;\n");
+        }
         if !self.multi {
             self.plan_sink(&body.blocks[entry].ops);
         }
@@ -2459,6 +2555,11 @@ impl<'a> Fast<'a> {
                         && (matches!(vd.op, Op::SysCall(..) | Op::Call { .. })
                             || matches!(vd.op, Op::Const(Const::Str(_)))))
                 {
+                    continue;
+                }
+                if self.is_q(id) {
+                    let (w, _, _) = self.qinfo(id)?;
+                    let _ = writeln!(text, "let mut v{}: Q = Q::new({w}, 0, 0);", id.index());
                     continue;
                 }
                 // Four-state typed values are declared by width; using one is judged at the use.
@@ -2914,6 +3015,14 @@ impl<'a> Fast<'a> {
 
     pub fn trigger_read(&mut self, p: &Place) -> Res<(String, u32)> {
         let l = self.resolve(p)?;
+        // A whole two-plane variable is sampled as its packed field (a change of either plane is
+        // a change); parts of it and edges are the caller's to refuse.
+        if let Root::QF(pre, v, _) = &l.root {
+            if !(matches!(l.off, Off::Const(0)) && l.w == l.root_w) {
+                return unsup("trigger on a part of a four-state variable");
+            }
+            return Ok((format!("{pre}.v{v}"), 2 * l.root_w));
+        }
         let base = match &l.root {
             Root::Const(_) => return unsup("trigger on a parameter"),
             Root::Arr(pre, v, owner, Off::Const(0)) if self.whole_array(&l) => {

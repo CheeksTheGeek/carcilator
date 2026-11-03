@@ -20,8 +20,8 @@
 //! so a pulse shorter than one time step is not seen by the static part, as in Verilator.
 
 use crate::fast::{
-    ChildMap, FMode, Fast, Funcs, TRIG_ARR, nat_array, nat_width, needs_ctx, tbits, ttyd, ty, tyd,
-    tzero, zero,
+    ChildMap, FMode, Fast, Funcs, TRIG_ARR, nat_array, nat_width, needs_ctx, quad_w, tbits, ttyd,
+    ty, tyd, tzero, zero,
 };
 use crate::ty::{Res, unsup};
 use carc_analyze::units::UnitOrigin;
@@ -357,6 +357,9 @@ pub(crate) fn plan(
     }
 }
 
+/// The message of the two-state emitter's refusal of a four-state value or two-plane variable.
+const Q_RETRY: &str = "four-state value in the static path";
+
 thread_local! {
     /// A variable left the native fields during the plan being made: plan again.
     static NATIVE_CHANGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -418,6 +421,7 @@ fn plan_with(
     walk(d, top, "s".into(), &mut insts, &mut kids)?;
     let top_def = d.insts[top].def;
     crate::fast::set_wide_native(wide_native_set(d, &an, &sch, top, top_def, &kids));
+    crate::fast::set_quad_native(quad_native_set(d, &an, &sch, top, top_def, &kids));
 
     // ---- which units are static ------------------------------------------------------------
     let mut statics: Vec<UnitRef> = Vec::new();
@@ -531,6 +535,8 @@ fn plan_with(
     // functions called by the units, generated once each
     let fsink: Funcs = Funcs::default();
     let mut failed_units = false;
+    // units emitted by the two-plane emitter (four-state values or two-plane variables)
+    let mut quad_units: BTreeSet<(usize, usize)> = BTreeSet::new();
     let mut split_units: BTreeMap<(usize, usize), SplitUnit> = BTreeMap::new();
     for &(di, ui) in &uniq {
         let def = carc_ir::DefId::new(di);
@@ -542,9 +548,20 @@ fn plan_with(
         };
         let body = &d.defs[def].bodies[bid];
         let warn_ok = clocked_units.contains(&(di, ui)) && !other_units.contains(&(di, ui));
-        let mut f = Fast::new(d, def, &kids, body, "s")
-            .with_warn(warn_ok)
-            .with_funcs(fsink.clone());
+        // The emitter of this unit: the two-state one, or (`quad`) the one that also holds
+        // four-state values as `Q`s and reads and writes the native two-plane variables.
+        let mk = |quad: bool| {
+            let f = Fast::new(d, def, &kids, body, "s")
+                .with_warn(warn_ok)
+                .with_funcs(fsink.clone());
+            if quad {
+                f.with_quad(Default::default())
+            } else {
+                f
+            }
+        };
+        let mut f = mk(false);
+        let mut cfgs: Vec<Box<dyn Fn(Fast<'_>) -> Fast<'_> + '_>> = Vec::new();
         // A clocked unit that suspends inside its body: prefix here, continuation event-driven.
         let split_pid = match unit.origin {
             UnitOrigin::Proc(p)
@@ -562,10 +579,17 @@ fn plan_with(
                 failed_units = true;
                 continue;
             }
+            let tf0 = sys_cfg(di).0;
             f = f.with_split(crate::fast::SplitCfg {
                 n: split_n,
-                tf: sys_cfg(di).0,
+                tf: tf0,
             });
+            cfgs.push(Box::new(move |f| {
+                f.with_split(crate::fast::SplitCfg {
+                    n: split_n,
+                    tf: tf0,
+                })
+            }));
             let _ = p;
         }
         if needs_ctx(d, def, None, body) {
@@ -576,11 +600,27 @@ fn plan_with(
                 continue;
             }
             let (tf, unit, scope) = sys_cfg(di);
-            f = f.with_sys(tf, unit, scope);
+            f = f.with_sys(tf, unit, scope.clone());
+            cfgs.push(Box::new(move |f| f.with_sys(tf, unit, scope.clone())));
             sys_units.insert((di, ui));
         }
         let name = format!("u{di}_{ui}");
-        let (mut text, n, mut rd, wr) = match f.function_io(&name, FMode::Unit, None) {
+        let mut emitted = f.function_io(&name, FMode::Unit, None);
+        // A unit over four-state values or native two-plane variables is emitted again with the
+        // two-plane emitter (the two-state one refuses them with this message).
+        if let Err(crate::GenError::Unsupported(m)) = &emitted
+            && m.contains(Q_RETRY)
+        {
+            let mut fq = mk(true);
+            for c in &cfgs {
+                fq = c(fq);
+            }
+            emitted = fq.function_io(&name, FMode::Unit, None);
+            if emitted.is_ok() {
+                quad_units.insert((di, ui));
+            }
+        }
+        let (mut text, n, mut rd, wr) = match emitted {
             Ok(x) => x,
             Err(e) => {
                 if std::env::var_os("CARC_NATIVE_LOG").is_some() {
@@ -742,7 +782,9 @@ fn plan_with(
             let w0 = nat_width(d, wr[0].2, carc_ir::VarId::new(wr[0].1));
             // (a continuous-assignment copy is aliased only for one-bit signals: clocks and resets)
             let cont = matches!(unit.origin, UnitOrigin::Proc(_));
-            if w0.is_some() && wd(&rd[0]) == w0 && (!cont || w0 == Some(1)) {
+            let same_planes = quad_w(d, rd[0].2, carc_ir::VarId::new(rd[0].1))
+                == quad_w(d, wr[0].2, carc_ir::VarId::new(wr[0].1));
+            if w0.is_some() && wd(&rd[0]) == w0 && same_planes && (!cont || w0 == Some(1)) {
                 alias_ok.insert((di, ui));
                 if cont {
                     alias_cont.insert((di, ui));
@@ -1421,6 +1463,10 @@ fn plan_with(
                         .iter()
                         .find(|w| w.0 == pre && w.1 == v)
                         .map(|w| w.2)?;
+                    // a two-plane variable is stored whole from the unit's `Q` (no local copy)
+                    if quad_w(d, owner, carc_ir::VarId::new(v)).is_some() {
+                        return None;
+                    }
                     nat_width(d, owner, carc_ir::VarId::new(v)).map(|w| (pre, v, w))
                 })
                 .collect();
@@ -1443,6 +1489,9 @@ fn plan_with(
             if sys_units.contains(&(di, ui)) {
                 let (tf, unit, scope) = sys_cfg(di);
                 f = f.with_sys(tf, unit, scope);
+            }
+            if quad_units.contains(&(di, ui)) {
+                f = f.with_quad(Default::default());
             }
             let (text, n, rd, wr) = f.function_io(&format!("u{di}_{ui}"), FMode::Unit, None)?;
             unit_text.insert((di, ui), (text, n));
@@ -1770,8 +1819,19 @@ fn plan_with(
             if let Some(w) = nat_width(d, def, vid) {
                 let i = vid.index();
                 let _ = writeln!(fields, "    pub v{i}: {},", tyd(w));
+                // A two-plane variable starts as X (`--x-initial` default of a four-state variable,
+                // LRM 6.8) or 0, as the `BitVec` cell would (`ty::storage`): the unknown plane
+                // sits above the value plane.
+                let qinit = quad_w(d, def, vid).map(|qw| {
+                    if crate::ty::x_init() {
+                        format!("0x{:x}{}", ((1u128 << qw) - 1) << qw, ty(w))
+                    } else {
+                        zero(w)
+                    }
+                });
                 // An undriven `tri1`/`supply1` net reads all ones (a `tri0` zero, the default).
                 let init = match &var.kind {
+                    _ if qinit.is_some() => qinit.unwrap_or_default(),
                     carc_ir::VarKind::Net {
                         resolution: carc_ir::Resolution::Tri1,
                         ..
@@ -3863,14 +3923,17 @@ fn level_terms(
         let Some(v) = root(&t.place) else {
             return unsup("level term on something other than a variable");
         };
-        let mut f = Fast::new(d, def, kids, body, "s");
+        let mut f = Fast::new(d, def, kids, body, "s").with_quad(Default::default());
         f.seed_consts();
         let (e, w) = f.trigger_read(&t.place).map_err(|e| match e {
-            crate::GenError::Unsupported(m) => crate::GenError::Unsupported(format!(
-                "{m} (level term `{}` of {})",
-                d.defs[def].vars[carc_ir::VarId::new(v)].name.as_str(),
-                d.defs[def].name.as_str()
-            )),
+            crate::GenError::Unsupported(m) => {
+                refuse_quad(d, def, v);
+                crate::GenError::Unsupported(format!(
+                    "{m} (level term `{}` of {})",
+                    d.defs[def].vars[carc_ir::VarId::new(v)].name.as_str(),
+                    d.defs[def].name.as_str()
+                ))
+            }
             e => e,
         })?;
         out.push((e, w, v));
@@ -3914,16 +3977,46 @@ fn trigger_expr(
     if !plain(&t.place) {
         return unsup("trigger on something other than a variable");
     }
-    let mut f = Fast::new(d, inst.def, kids, body, inst.path.clone());
+    let root = t.place.root().and_then(|r| match r {
+        Place::Var(v) | Place::Hier(_, v) => Some(v.index()),
+        _ => None,
+    });
+    // An edge of a two-plane variable (`0 -> X` and `X -> 1` are edges) is not sampled here: the
+    // variable leaves the native fields and the plan is made again.
+    if let Some(v) = root
+        && t.edge != Edge::Change
+        && quad_w(d, inst.def, carc_ir::VarId::new(v)).is_some()
+    {
+        refuse_quad(d, inst.def, v);
+        return unsup("edge trigger on a four-state variable");
+    }
+    let mut f = Fast::new(d, inst.def, kids, body, inst.path.clone()).with_quad(Default::default());
     f.seed_consts();
-    f.trigger_read(&t.place).map_err(|e| match (e, &t.place) {
-        (crate::GenError::Unsupported(m), Place::Var(v)) => crate::GenError::Unsupported(format!(
-            "{m} (clock trigger `{}` of {})",
-            d.defs[inst.def].vars[*v].name.as_str(),
-            d.defs[inst.def].name.as_str()
-        )),
-        (e, _) => e,
+    f.trigger_read(&t.place).map_err(|e| {
+        if let Some(v) = root {
+            refuse_quad(d, inst.def, v);
+        }
+        match (e, &t.place) {
+            (crate::GenError::Unsupported(m), Place::Var(v)) => {
+                crate::GenError::Unsupported(format!(
+                    "{m} (clock trigger `{}` of {})",
+                    d.defs[inst.def].vars[*v].name.as_str(),
+                    d.defs[inst.def].name.as_str()
+                ))
+            }
+            (e, _) => e,
+        }
     })
+}
+
+/// A two-plane variable that a trigger or level term cannot sample leaves the native two-plane
+/// fields and the plan is made again (its users then run event-driven).
+fn refuse_quad(d: &Design, def: carc_ir::DefId, v: usize) {
+    if quad_w(d, def, carc_ir::VarId::new(v)).is_some()
+        && crate::fast::exclude_native(def.index(), v)
+    {
+        NATIVE_CHANGED.with(|c| c.set(true));
+    }
 }
 
 #[allow(dead_code)]
@@ -4045,6 +4138,148 @@ fn wide_native_set(
         if !touched.contains(&v) {
             out.insert((top_def.index(), v));
         }
+    }
+    out
+}
+
+/// Four-state variables (of at most [`crate::fast::MAX_QUAD`] bits) of the top Definition that
+/// become native two-plane fields (`fast::nat_width`): no code outside the static units touches
+/// them, so no kernel interface (cells, notification, `BitVec` conversion) is needed. Only a design
+/// flattened into one instance takes them. A net or port has one writer unit (a second one is a
+/// driver the kernel resolves), a variable with a declaration initialiser, a `public`, `forceable`
+/// or `proc_tri` one is the kernel's. Like [`wide_native_set`] the set is made from the schedule
+/// of this plan; a unit that then fails to emit runs dynamic, and the plan is made again without
+/// the variables it touches. `CARC_NO_Q4STATIC=1` empties the set.
+fn quad_native_set(
+    d: &Design,
+    an: &carc_analyze::Analysis,
+    sch: &Schedule,
+    top: InstId,
+    top_def: carc_ir::DefId,
+    kids: &ChildMap,
+) -> std::collections::HashSet<(usize, usize)> {
+    use carc_ir::{Resolution, VarKind};
+    let mut out = std::collections::HashSet::new();
+    if !crate::fast::quad_static_ok()
+        || d.insts.len() != 1
+        || kids.get(&top_def).is_some_and(|k| !k.is_empty())
+    {
+        return out;
+    }
+    let dd = &d.defs[top_def];
+    // units writing each variable (any unit, static or not)
+    let mut writers: HashMap<usize, usize> = HashMap::new();
+    for (_, unit) in an.defs[top_def].units.iter_enumerated() {
+        let mut seen: BTreeSet<usize> = BTreeSet::new();
+        for a in unit.writes.iter() {
+            seen.insert(a.slot.index());
+        }
+        for v in seen {
+            *writers.entry(v).or_default() += 1;
+        }
+    }
+    let mut cand: BTreeSet<usize> = BTreeSet::new();
+    for (vid, var) in dd.vars.iter_enumerated() {
+        if var.init.is_some()
+            || var.attrs.public
+            || var.attrs.public_rd
+            || var.attrs.forceable
+            || var.attrs.proc_tri
+        {
+            continue;
+        }
+        match &var.kind {
+            VarKind::Variable { .. } => {}
+            VarKind::Net {
+                resolution: Resolution::Wire,
+                ..
+            } if writers.get(&vid.index()).copied().unwrap_or(0) <= 1 => {}
+            VarKind::Port { .. }
+                if var.name.as_str().contains('.')
+                    && writers.get(&vid.index()).copied().unwrap_or(0) <= 1 => {}
+            _ => continue,
+        }
+        if crate::fast::quad_candidate(d, top_def, vid).is_some() {
+            cand.insert(vid.index());
+        }
+    }
+    if cand.is_empty() {
+        return out;
+    }
+    let is_static = |u: carc_analyze::UnitId| {
+        matches!(
+            sch.placement(top, u),
+            Placement::Ico | Placement::Comb | Placement::Clocked(_)
+        )
+    };
+    let mut touched: BTreeSet<usize> = BTreeSet::new();
+    let scan = |body: &carc_ir::Body, touched: &mut BTreeSet<usize>| {
+        let (mut w, mut ev) = (BTreeSet::new(), BTreeSet::new());
+        scan_refs(
+            d,
+            top_def,
+            body,
+            None,
+            touched,
+            &mut w,
+            &mut ev,
+            &mut BTreeSet::new(),
+        );
+        touched.extend(w);
+        touched.extend(ev);
+    };
+    for (pid, p) in dd.procs.iter_enumerated() {
+        let unit = sch.defs[top_def]
+            .proc_unit
+            .get(pid.index())
+            .copied()
+            .flatten();
+        if unit.is_some_and(is_static) {
+            continue;
+        }
+        scan(&dd.bodies[p.body], &mut touched);
+        if let carc_ir::Sensitivity::Explicit(ev) = &p.sens {
+            for t in &ev.terms {
+                if let Some(c) = var_cell(&t.place) {
+                    touched.insert(c);
+                }
+            }
+        }
+    }
+    for var in dd.vars.iter() {
+        if let Some(b) = var.init {
+            scan(&dd.bodies[b], &mut touched);
+        }
+    }
+    for (uid, unit) in an.defs[top_def].units.iter_enumerated() {
+        if let UnitOrigin::Conn { body, .. } = unit.origin
+            && !is_static(uid)
+        {
+            scan(&dd.bodies[body], &mut touched);
+        }
+    }
+    // DPI exports run as event-driven code
+    for e in &d.exports {
+        if e.pkg.is_none() && e.def == Some(top_def) {
+            scan(&dd.bodies[dd.funcs[e.func].body], &mut touched);
+        }
+    }
+    let log = std::env::var_os("CARC_NATIVE_LOG").is_some();
+    for v in cand {
+        if !touched.contains(&v) {
+            out.insert((top_def.index(), v));
+        } else if log {
+            eprintln!(
+                "carc-native: two-plane candidate `{}` is touched by event-driven code",
+                dd.vars[carc_ir::VarId::new(v)].name.as_str()
+            );
+        }
+    }
+    if log {
+        eprintln!(
+            "carc-native: {} native two-plane variables",
+            out.len()
+        );
     }
     out
 }

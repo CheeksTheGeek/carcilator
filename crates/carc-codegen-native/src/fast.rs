@@ -2138,10 +2138,19 @@ impl<'a> Fast<'a> {
                 };
                 let mut parts = Vec::new();
                 for v in vals {
-                    let (w, signed) = self.vw(*v)?;
+                    let (w, signed) = self.vwd(*v)?;
+                    let bits = if w > 128 {
+                        // a wide value: its limbs, no unknown bits
+                        format!(
+                            "BitVec::from_planes({w}, &{}, &[0u64; {}])",
+                            self.vn(*v),
+                            kw(w)
+                        )
+                    } else {
+                        format!("bv({w}, {} as u128)", self.vn(*v))
+                    };
                     parts.push(format!(
-                        "FmtArg {{ value: FmtVal::Bits(&bv({w}, {} as u128)), signed: {signed} }}",
-                        self.vn(*v)
+                        "FmtArg {{ value: FmtVal::Bits(&{bits}), signed: {signed} }}"
                     ));
                 }
                 let nl = if *kind == carc_ir::DisplayKind::Display {

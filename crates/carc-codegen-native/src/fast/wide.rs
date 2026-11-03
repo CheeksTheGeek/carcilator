@@ -526,11 +526,8 @@ pub(super) fn sel_expr_w(base: &str, rw: u32, off: &Off, w: u32) -> String {
         if w > 128 {
             format!("w_sel::<{}>(&{base}, {rw}, {l}, {w})", kw(w))
         } else {
-            format!(
-                "(w_lo(&w_sel::<{}>(&{base}, {rw}, {l}, {w})) as {})",
-                kw(w),
-                ty(w)
-            )
+            // at most three limbs, no intermediate array (`w_get`)
+            format!("(w_get(&{base}, {rw}, {l}, {w}) as {})", ty(w))
         }
     };
     match off {
@@ -692,6 +689,23 @@ pub fn w_limb(a: &[u64], wv: u32, s: i64) -> u64 {
         lo | hi
     } else {
         a[0] << ((-s) as u32)
+    }
+}
+/// Bits `[l +: w]` of a canonical `wv`-bit value, `w <= 128`; bits outside read 0 (`w_lo(&w_sel(..))`
+/// without the array: a select inside the vector reads at most three limbs).
+#[inline(always)]
+pub fn w_get(a: &[u64], wv: u32, l: i64, w: u32) -> u128 {
+    if l >= 0 && l + i64::from(w) <= i64::from(wv) {
+        let q = (l >> 6) as usize;
+        let b = (l & 63) as u32;
+        let l0 = u128::from(a[q]);
+        let l1 = if q + 1 < a.len() { u128::from(a[q + 1]) } else { 0 };
+        let mut r = (l0 | (l1 << 64)) >> b;
+        if b != 0 && w + b > 128 && q + 2 < a.len() { r |= u128::from(a[q + 2]) << (128 - b); }
+        if w < 128 { r &= (1u128 << w) - 1; }
+        r
+    } else {
+        w_lo(&w_sel::<2>(a, wv, l, w))
     }
 }
 #[inline(always)]

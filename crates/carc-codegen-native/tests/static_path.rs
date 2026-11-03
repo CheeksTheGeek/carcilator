@@ -1056,6 +1056,20 @@ fn wide_functions_run_static() {
     );
 }
 
+/// Variable and constant part-selects of 1..=128 bits of a 300-bit register (`w_get`: at most three
+/// limbs, no intermediate array). Native equals the interpreter.
+#[test]
+fn wide_part_selects_match_the_interpreter() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/wide_selects.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "wide_selects");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("acc="), "{}", got.1);
+    let src = last_source();
+    assert!(src.contains("w_get(&"), "the selects do not use w_get");
+}
+
 /// The dirty marks of a comb cluster's outputs and of the clocked commits are branch-free (a
 /// changed flag as a mask ORed into the dirty word), not one data-dependent branch per output.
 /// Native equals the interpreter. Red first: with `CARC_OLD_MARKS=1` the source branches.

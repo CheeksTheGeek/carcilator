@@ -439,7 +439,7 @@ pub struct Kernel<W> {
     /// examined, waiters sorted, static evaluations).
     stats: [u64; 5],
     /// Counters the generated code bumps (`CARC_PROF_GEN=1`): comb steps run, clocked unit calls.
-    pub counts: [u64; 4],
+    pub counts: [u64; 8],
     /// Zero-delay loop guard (0 = 50 million).
     pub max_activations: u64,
     /// Threads of `final` blocks.
@@ -503,8 +503,40 @@ mod prof {
     ];
     pub static PH: [AtomicU32; 12] = [const { AtomicU32::new(0) }; 12];
     pub static TH: [AtomicU32; 1 << 16] = [const { AtomicU32::new(0) }; 1 << 16];
+    /// Activations per thread (`CARC_RT_PROF=1`).
+    pub static ACT: [AtomicU32; 1 << 16] = [const { AtomicU32::new(0) }; 1 << 16];
 
-    extern "C" fn handler(_: libc::c_int) {
+    /// `CARC_RT_PC=1`: also histogram the sampled program counter (16-byte buckets, open
+    /// addressing); `report` prints the hottest ones for `nm -n` / `addr2line`.
+    pub static PC_ON: AtomicU8 = AtomicU8::new(0);
+    const PCN: usize = 1 << 16;
+    pub static PCK: [std::sync::atomic::AtomicU64; PCN] =
+        [const { std::sync::atomic::AtomicU64::new(0) }; PCN];
+    pub static PCC: [AtomicU32; PCN] = [const { AtomicU32::new(0) }; PCN];
+
+    extern "C" fn handler(_: libc::c_int, _: *mut libc::siginfo_t, uc: *mut libc::c_void) {
+        if PC_ON.load(Relaxed) == 1 && !uc.is_null() {
+            // SAFETY: the kernel passes a valid ucontext_t to an SA_SIGINFO handler.
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            {
+                let pc = unsafe {
+                    (*(uc as *mut libc::ucontext_t)).uc_mcontext.gregs[libc::REG_RIP as usize]
+                } as u64
+                    >> 4;
+                let mut i = (pc.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 48) as usize % PCN;
+                for _ in 0..64 {
+                    let k = PCK[i].load(Relaxed);
+                    if k == pc + 1
+                        || (k == 0 && PCK[i].compare_exchange(0, pc + 1, Relaxed, Relaxed).is_ok())
+                        || PCK[i].load(Relaxed) == pc + 1
+                    {
+                        PCC[i].fetch_add(1, Relaxed);
+                        break;
+                    }
+                    i = (i + 1) % PCN;
+                }
+            }
+        }
         let p = PHASE.load(Relaxed) as usize;
         PH[p.min(11)].fetch_add(1, Relaxed);
         if p == 1 {
@@ -517,7 +549,11 @@ mod prof {
             return;
         }
         unsafe {
-            libc::signal(libc::SIGPROF, handler as *const () as libc::sighandler_t);
+            PC_ON.store(u8::from(std::env::var_os("CARC_RT_PC").is_some()), Relaxed);
+            let mut sa: libc::sigaction = std::mem::zeroed();
+            sa.sa_sigaction = handler as *const () as usize;
+            sa.sa_flags = libc::SA_SIGINFO | libc::SA_RESTART;
+            libc::sigaction(libc::SIGPROF, &sa, std::ptr::null_mut());
             let it = libc::itimerval {
                 it_interval: libc::timeval {
                     tv_sec: 0,
@@ -546,13 +582,35 @@ mod prof {
         for (i, n) in PHASES.iter().enumerate() {
             eprintln!("  phase {n}: {}", PH[i].load(Relaxed));
         }
+        if PC_ON.load(Relaxed) == 1 {
+            let mut pcs: Vec<(u32, u64)> = (0..PCN)
+                .filter(|i| PCK[*i].load(Relaxed) != 0)
+                .map(|i| (PCC[i].load(Relaxed), (PCK[i].load(Relaxed) - 1) << 4))
+                .collect();
+            pcs.sort_by(|a, b| b.cmp(a));
+            let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
+            let exe = std::fs::read_link("/proc/self/exe").unwrap_or_default();
+            let base = maps
+                .lines()
+                .find(|l| l.ends_with(exe.to_string_lossy().as_ref()))
+                .and_then(|l| u64::from_str_radix(l.split('-').next()?, 16).ok())
+                .unwrap_or(0);
+            eprintln!("  pc-base {base:#x}");
+            for (n, pc) in pcs.into_iter().take(70000) {
+                eprintln!("  pc {pc:#x}: {n}");
+            }
+        }
         let mut v: Vec<(u32, usize)> = (0..1 << 16)
             .map(|i| (TH[i].load(Relaxed), i))
             .filter(|x| x.0 > 0)
             .collect();
         v.sort_by(|a, b| b.cmp(a));
         for (n, t) in v.into_iter().take(15) {
-            eprintln!("  thread {t} (inst {}): {n}", inst_of(t));
+            eprintln!(
+                "  thread {t} (inst {}): {n} samples, {} activations",
+                inst_of(t),
+                ACT[t & 0xffff].load(Relaxed)
+            );
         }
     }
 }
@@ -573,8 +631,8 @@ impl<W> Drop for Kernel<W> {
             );
             if self.counts.iter().any(|c| *c != 0) {
                 eprintln!(
-                    "CARC_RT_STATS counts comb_steps_run={} run_dirty_passes={} evals_with_fire={}",
-                    self.counts[0], self.counts[1], self.counts[3]
+                    "CARC_RT_STATS counts comb_steps_run={} run_dirty_passes={} evals_with_fire={} groups_fired={}",
+                    self.counts[0], self.counts[1], self.counts[3], self.counts[4]
                 );
             }
         }
@@ -618,7 +676,7 @@ impl<W> Kernel<W> {
             running: 0,
             activations: 0,
             stats: [0; 5],
-            counts: [0; 4],
+            counts: [0; 8],
             max_activations: 50_000_000,
             finals: Vec::new(),
             time0: Vec::new(),
@@ -1344,6 +1402,9 @@ impl<W> Kernel<W> {
         }
         self.activations += 1;
         self.stats[0] += 1;
+        if prof::ON.load(std::sync::atomic::Ordering::Relaxed) == 1 {
+            prof::ACT[tid as usize & 0xffff].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         let limit = if self.max_activations == 0 {
             50_000_000
         } else {

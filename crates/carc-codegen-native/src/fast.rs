@@ -1033,14 +1033,43 @@ impl<'a> Fast<'a> {
         self.wr.push((pre.to_string(), v, o, nba, false));
         let mut after = String::new();
         if let Some(cfg) = &self.proc {
-            if nba || pre != self.st {
-                return unsup("non-blocking or child-instance write by a dynamic process");
+            if pre != self.st {
+                return unsup("child-instance write by a dynamic process");
             }
             if cfg.dirty.contains(&v) {
                 let _ = writeln!(after, "k.dirty_in({v});");
             }
         }
         let (rw, nv) = (l.root_w, conv(val, vw, l.w));
+        if nba && self.proc.is_some() {
+            // A dynamic process: the position and value are captured now, the element is merged
+            // when the kernel runs the non-blocking queue (the static commit pass does not see
+            // writes of event-driven code).
+            let (mask, nv) = match &l.off {
+                Off::Const(0) if l.w == rw => (mask_u128(!0, rw), nv),
+                Off::Const(c) if *c >= 0 && (*c as u64) + u64::from(l.w) <= u64::from(rw) => (
+                    mask_u128(!0, l.w) << c,
+                    format!("(({nv} as {}) << {c})", ty(rw)),
+                ),
+                Off::Never => (0, nv),
+                _ => return unsup("non-blocking write to a dynamic part of an array element"),
+            };
+            let closure = |p: &str| {
+                let m = lit(mask, rw);
+                format!(
+                    "{{ let nv = ({nv}) as {t}; k.nba(Box::new(move |w: &mut World, k: &mut Kernel<World>| {{ let ex = &mut {pre}.v{v}[{p}]; *ex = (*ex & !{m}) | (nv & {m});\n{after}let _ = &k; }})); }}\n",
+                    t = ty(rw)
+                )
+            };
+            return Ok(match &lin {
+                Off::Never => String::new(),
+                Off::Const(p) => closure(&format!("{p}usize")),
+                Off::Dyn(e) => format!(
+                    "if let Some(p) = {e} {{ let p = p as usize; {} }}\n",
+                    closure("p")
+                ),
+            });
+        }
         let stmt = if nba {
             let (mask, nv) = match &l.off {
                 Off::Const(0) if l.w == rw => (mask_u128(!0, rw), nv),

@@ -628,3 +628,72 @@ A static form would be exact only with a proof that `enb1` is constant 0 or that
 * Tried and dropped: a "changed?" guard around the notify/`dirty_in` of a dynamic store (E203 static evals stay at 2.23 M
   because the evaluation is due to the clock edge, not the unchanged enable) and a persistent subscription for explicit
   `always @(list)` threads (E902 thread bodies -2%: their cost is the four-state `BitVec` body, not the arming).
+
+---
+
+# Lane v8-speed4: edge events on selects, non-blocking array stores in dynamic processes (2026-11-02)
+
+Start: lane/v8-speed3 `b0ac8e3`. Host CPUs 16-31, shared with other lanes (wall times +-15%). Stdout is compared with
+Verilator's (`-` lines removed).
+
+## 32. C906: what the schedule said
+
+`CARC_FAST_LOG=1 CARC_SCHED_DEBUG=1` on the C906 build: 290 units were `Incomplete` with "event term is not a variable or
+constant select": every PLIC / APB-matrix flop is `always @(posedge claim_clk[i] or negedge rst_b)` on one bit of a
+comb-driven clock vector. `build.rs` only let a *level* unit wait on a constant select; the edge path wanted a whole
+variable. Two of the units then also hit the second cause named in section 31: the typed emitter rejected a non-blocking
+array store by a dynamic process (`store_arr`), which took `hart_mclaim_flop`/`hart_sclaim_flop` out of the native fields and
+the rest of the cascade with them.
+
+## 33. What changed
+
+| change | where | effect |
+|---|---|---|
+| a Clocked unit may wait on a constant bit/part select of a variable (`posedge gclk[3]`): the trigger samples the select of the unit's own body (`trigger_expr` resolves the constant index with that body) | `carc-schedule build.rs`, `stat.rs trigger_expr` | C906: 290 `Incomplete` units static |
+| a non-blocking store to an unpacked-array element by a dynamic process is queued in the kernel's NBA list (position and value captured, element merged by mask when the queue runs, `dirty_in` after) | `fast.rs store_arr` | arrays stay native fields |
+
+Test (`static_path.rs clock_vector_bit_events_with_array_flops_run_static`, fixture `clk_select_array.sv`): red first (5 static
+units of 21 before, 19 after), native == interpreter.
+
+## 34. Numbers (CPUs 16-31, other lanes and a regress running beside; +-15%)
+
+| design | before (v8-speed3) | after |
+|---|---|---|
+| C906 dynamic units | 124 of 47714 (20 forced) | 35 of 47714 (20 forced; the rest are the gpio pads) |
+| C906 hello | | 0.13 s, stdout identical |
+| C906 memcpy (Verilator 34 s) | 613 s | 297 s, stdout identical |
+| C906 cmark (+iterations=9, Verilator 35 s) | 608 s | 259 s, stdout identical |
+| E902 / E906 / E203 / EL2 plans | | identical to the base binary (same static/dynamic counts: 14752/53, 35936/36, 25075/21, 18744/45), so the generated code and the times are unchanged (E902 cmark 1350 s under load, stdout identical; v8-speed3 measured 1288 s) |
+
+C906 is now 94% `static-eval` (`CARC_RT_PROF`: 12334 of 13132 samples on memcpy +iterations=300): the PLIC/APB-matrix thread
+bodies (44% before) are gone. memcpy runs 27 M cycles at 90 kcycles/s (11 us per cycle) against Verilator's 1.3 us.
+
+## 35. Step 3 (E906 static evaluation) and step 2 (four-state): what the profile says, what was tried
+
+`CARC_RT_PROF=1 CARC_RT_PC=1` (new: a program-counter histogram in the SIGPROF sampler, `nm -n` to name the functions) and
+`CARC_PROF_GEN=1` on E906 cmark `+iterations=1`:
+
+* 0.31 M cycles took 21-25 s (70-80 us per cycle). The kernel runs **8 static evaluations per cycle** (2.49 M evals for 0.31 M
+  cycles; 2.58 M thread activations, so about one evaluation per activation; not attributed further), 5.2 of them
+  with a clocked group firing, 16 `run_dirty` passes, 6200 comb units run (18% of 33473) and 645 clocked group fires per cycle.
+* By function: `static_eval` 42% (flat over its 356 KB: 613 trigger samples, 638 group flags, the three group sections),
+  cluster functions `dcN` 22%, unit functions 19%, `dwN` dirty-word dispatch 8.5%. Phases: copy-in+run 37%, post 30%,
+  sample 8%, commit 8%.
+* Tried and measured, no gain (reverted): comb cluster size 2 (+20% slower) and 24 (flat) via `CARC_CLUSTER`; opt-level 3 for the
+  generated crate (-8%, inside the noise); fired-group bitset (`fm`) with each group's copy-in/run/commit in its own function
+  and a `match` jump table (+25% samples: indirect-branch mispredicts), then the same with branch-free trigger masks and
+  per-word skipped tests (-15% samples in the profiled build, but 21.5 s vs 21.0 s in the plain build); dirty-word loops that
+  keep the word in a register (flat). The cost is the straight-line work of the 645 group fires per cycle, not the guards.
+* **E902 (cmark +iterations=2): thread bodies 32%, notify 7%, kernel+nba 4%, static-eval 57%.** The hot threads are the JTAG
+  state machines, `always @(posedge tclk or negedge trst_b)` over four-state state registers, `cr_had_jtag2` (`sm2_*`) and the
+  pmu `tap2_sm` (`tap2_cur_st`, `tap2_nxt_st`, `tap2_rst_cnt`, `sm2_rs`...): 12 threads x 160 k activations per iteration
+  (one per `tclk` rising edge), 1.3-5 us each through the general `BitVec` emitter (`tms_i` comes from the undriven `tb.jtg_tms`,
+  so the whole Definition is four-state). Moving them to the static path is the remaining lever for E902 (up to about 1.7x);
+  it needs the two-plane (value, unknown) representation in `fast.rs`, which touches every typed op, the state
+  fields, edge detection from X/Z, `tri` resolution of the gpio pads and the boundary to two-state Definitions. Not started: the
+  work does not fit one lane step, and a partial version that falls back per unit would keep the same dynamic cost.
+
+Regress over the scheduling filter plus `t_(x_|four|case|unopt)` (483 tests, `-j 2`, final binary): native (hybrid allowed) 319 pass,
+native-only 319 pass, interpreter unchanged; no pass -> fail against `docs/regress-status-native.tsv` / `regress-status-v2.tsv` in any
+of the three, 8 native tests gained since the baseline TSVs. E203 full cmark 391 s (402 s) and EL2 dhry 701 s (754 s)
+with stdout identical to Verilator's (plans identical to the base binary; the differences are load noise).

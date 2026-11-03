@@ -610,3 +610,15 @@ output until it suspends.
   interpreter's event mode still wakes per store (the scheduled interpreter keeps the glitching
   units dynamic too, and BlackParrot does not loop there): that is the interpreter's divergence
   from Verilator, not the native kernel's.
+* **Edges the time-0 settle makes (native only, matches Verilator's variables, not its inlining)**:
+  Verilator initialises each trigger term's `__Vtrigprevexpr` temporary in the static
+  initialisation, before the settle region (`V3SenExprBuilder.h` `m_inits`; the posedge of a net
+  that continuous logic drives from 0 to 1 therefore fires in the first act iteration, after the
+  `initial` blocks of time 0). Native does the same for a net whose `posedge`/`negedge`/change
+  terms are two or more (`bsg_nonsynth_reset_gen`'s `async_reset_o`: BlackParrot prints the "0->1"
+  banner), samples the settled value for a net with a lone term (Verilator inlines it into the
+  trigger: measured with 5.053, `@(posedge w)` alone prints no time-0 edge, with `@(negedge w)`
+  next to it it does), and treats a net only constants drive as its initial value (no edge). The
+  heuristic counts terms, not Verilator's gate-inlining decisions, so a net it keeps as a
+  variable for another reason (several readers) can still differ. The CIR interpreter fires none
+  of these edges.

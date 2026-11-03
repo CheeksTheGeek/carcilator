@@ -94,6 +94,20 @@ fn var_cell(p: &Place) -> Option<usize> {
     }
 }
 
+/// The cells a store to `p` writes: one for a plain place, every member for a concatenation
+/// lvalue (`{a[1], b} = ...`), whose [`Place::root`] is `None`. A planner that counted only the
+/// first kind left the members of a concatenation looking unwritten by event-driven code.
+pub(crate) fn written_cells(p: &Place, out: &mut impl FnMut(usize)) {
+    match p {
+        Place::Concat(ps) => ps.iter().for_each(|q| written_cells(q, out)),
+        _ => {
+            if let Some(c) = var_cell(p) {
+                out(c);
+            }
+        }
+    }
+}
+
 /// Cells a body (and the functions it calls) reads and writes.
 fn collect_rw(
     def: &carc_ir::Definition,
@@ -110,9 +124,9 @@ fn collect_rw(
                 }
             }
             Op::Write { place, .. } | Op::Trigger(place) | Op::NbTrigger(place) => {
-                if let Some(c) = var_cell(place) {
+                written_cells(place, &mut |c| {
                     writes.insert(c);
-                }
+                });
             }
             // package code names no variable of the Definition
             Op::Call {

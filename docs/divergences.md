@@ -597,3 +597,30 @@ output until it suspends.
   follow in cell order. Only `initial` blocks follow this order. Triggered `always` blocks of
   different instances still use the interpreter's older "last defined first" rule, which differs
   from the reference (`always @(posedge clk)` in two inlined children, `o3` in the lane notes).
+* **Combinational processes report a net change (not a divergence from Verilator)**
+  (native kernel, `Kernel::defer_notes`): an event-driven `always_comb` / `always @*` / continuous
+  assignment tells its readers about a cell once, when the process ends, with the final value; a
+  store that is overwritten back to the starting value in the same run (`y = 0; if (c) y = 1;`,
+  `y` already 1) wakes nobody. Verilator behaves the same way: it never wakes a reader on a
+  write, it compares the trigger expression's current value with the value saved at the previous
+  evaluation (`V3SenExprBuilder.h`: the `m_prev` / `m_curr` "previous value" temporaries
+  `__Vtrigprevexpr*`, change = `curr != prev`), so a transient the process overwrites before it
+  ends is invisible. Reading one event per store out of the LRM instead lets two such blocks that
+  feed each other wake each other forever (BlackParrot `bp_cce_fsm` and `bsg_cache`). The flush
+  runs with the process still marked as running, so its own stores update the terms it waits on
+  without waking it (the persistent-waiter rule of `Kernel::subscribe_persistent`). The CIR
+  interpreter's event mode still wakes per store (the scheduled interpreter keeps the glitching
+  units dynamic too, and BlackParrot does not loop there): that is the interpreter's divergence
+  from Verilator, not the native kernel's.
+* **Edges the time-0 settle makes (native only, matches Verilator's variables, not its inlining)**:
+  Verilator initialises each trigger term's `__Vtrigprevexpr` temporary in the static
+  initialisation, before the settle region (`V3SenExprBuilder.h` `m_inits`; the posedge of a net
+  that continuous logic drives from 0 to 1 therefore fires in the first act iteration, after the
+  `initial` blocks of time 0). Native does the same for a net whose `posedge`/`negedge`/change
+  terms are two or more (`bsg_nonsynth_reset_gen`'s `async_reset_o`: BlackParrot prints the "0->1"
+  banner), samples the settled value for a net with a lone term (Verilator inlines it into the
+  trigger: measured with 5.053, `@(posedge w)` alone prints no time-0 edge, with `@(negedge w)`
+  next to it it does), and treats a net only constants drive as its initial value (no edge). The
+  heuristic counts terms, not Verilator's gate-inlining decisions, so a net it keeps as a
+  variable for another reason (several readers) can still differ. The CIR interpreter fires none
+  of these edges.

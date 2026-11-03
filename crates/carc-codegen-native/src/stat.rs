@@ -710,6 +710,8 @@ fn plan_with(
     let mut dyn_writes: BTreeSet<usize> = BTreeSet::new();
     // How many dynamic bodies write each variable (a net with one writer needs no resolution).
     let mut dyn_writers: HashMap<usize, usize> = HashMap::new();
+    // How many dynamic bodies wait on each variable.
+    let mut dyn_readers: HashMap<usize, usize> = HashMap::new();
     // Writes that may overlap static writes of the same variable: those of a stimulus-like
     // process (the schedule kept it out of any conflict: reasons only `Timed`/`Suspends`) and of
     // variable initialisers run away from the static instants (precondition 1 of the equivalence
@@ -722,15 +724,20 @@ fn plan_with(
         }
         let mut w = BTreeSet::new();
         let mut proc_refs: BTreeSet<usize> = BTreeSet::new();
+        let mut proc_evt: BTreeSet<usize> = BTreeSet::new();
         scan_refs(
             d,
             top_def,
             &dd.bodies[p.body],
             &mut proc_refs,
             &mut w,
-            &mut dyn_evt,
+            &mut proc_evt,
             &mut BTreeSet::new(),
         );
+        for v in &proc_evt {
+            *dyn_readers.entry(*v).or_default() += 1;
+        }
+        dyn_evt.extend(proc_evt.iter().copied());
         // Native unpacked arrays are reached by the typed fast emitter only. A process it cannot
         // take (the general emitter has no access to them) must not touch one: take the arrays
         // it references out of the native fields now rather than after a failed emission.
@@ -804,6 +811,7 @@ fn plan_with(
                 if let Some(c) = var_cell(&t.place) {
                     dyn_refs.insert(c);
                     dyn_evt.insert(c);
+                    *dyn_readers.entry(c).or_default() += 1;
                 }
             }
         }
@@ -1036,6 +1044,28 @@ fn plan_with(
             }
         }
     }
+    // How many edge/change terms wait on each top variable. Verilator inlines a net with a lone
+    // trigger term into it (`@(posedge w)` alone samples the expression that drives `w`: no
+    // edge at time 0, measured with 5.053), so only a net with several terms (`posedge` and
+    // `negedge`, as `bsg_nonsynth_reset_gen`) stays a variable whose `__Vtrigprevexpr`
+    // temporary starts at the value before the time-0 settle.
+    let mut readers: HashMap<usize, usize> = dyn_readers.clone();
+    // The same per trigger source, whatever its path (a child's variable reads `s.c0.v3`).
+    let mut trig_terms: HashMap<String, usize> = HashMap::new();
+    {
+        let mut seen: std::collections::HashSet<(Edge, &str)> = std::collections::HashSet::new();
+        for (t, cur) in sch.triggers.iter().zip(&trig_cur) {
+            if seen.insert((t.edge, cur.as_str())) {
+                *trig_terms.entry(cur.clone()).or_default() += 1;
+                if let Some(c) = cur
+                    .strip_prefix("s.v")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    *readers.entry(c).or_default() += 1;
+                }
+            }
+        }
+    }
     let mut comb_in: BTreeSet<usize> = BTreeSet::new();
     for st in ico_steps.iter().chain(comb_steps.iter()) {
         let us: Vec<&UnitRef> = match st {
@@ -1196,7 +1226,7 @@ fn plan_with(
         if def == top_def {
             fields.push_str(&tfields);
             fields.push_str(
-                "    pub init_done: bool,\n    pub again: bool,\n    pub ph1: bool,\n    pub pm: bool,\n",
+                "    pub init_done: bool,\n    pub rp0: bool,\n    pub tp_pre: bool,\n    pub again: bool,\n    pub ph1: bool,\n    pub pm: bool,\n",
             );
             for v in &watch {
                 if let Some(w) = nat_top.get(v) {
@@ -1210,6 +1240,15 @@ fn plan_with(
                     let _ = writeln!(inits, "            np{v}: 0,");
                 }
             }
+            for v in np_vars
+                .iter()
+                .filter(|v| dyn_evt.contains(v) && readers.get(v).copied().unwrap_or(0) >= 2)
+            {
+                if let Some(w) = nat_top.get(v) {
+                    let _ = writeln!(fields, "    pub ps{v}: {},", ty(*w));
+                    let _ = writeln!(inits, "            ps{v}: 0,");
+                }
+            }
             for (ti, t) in sch.triggers.iter().enumerate() {
                 let z = if t.edge == Edge::Change {
                     tzero(trigger_width(d, &an, &insts, &kids, t)?)
@@ -1219,7 +1258,7 @@ fn plan_with(
                 let _ = writeln!(inits, "            tp{ti}: {z},");
             }
             inits.push_str(
-                "            init_done: false,\n            again: false,\n            ph1: false,\n            pm: false,\n",
+                "            init_done: false,\n            rp0: false,\n            tp_pre: false,\n            again: false,\n            ph1: false,\n            pm: false,\n",
             );
         }
         let _ = write!(
@@ -1457,10 +1496,21 @@ fn plan_with(
         })
     };
     let settle_list: Vec<&CombStep> = both.iter().copied().filter(pure_step).collect();
-    let settle_body = steps(&settle_list, "set", &mut code, &mut functions);
+    // The trigger terms' previous values are taken before the settle moves the nets they sample
+    // (V3SenExprBuilder `m_inits`: the `__Vtrigprevexpr` temporaries are initialised in the
+    // static initialisation, before `createSettle`'s region runs), so a net the settle computes
+    // away from its initial value is seen as an edge at time 0. Steps that read nothing are
+    // constants: Verilator folds them into the variable's initial value, so they run first and
+    // give no edge.
+    let (settle_const, settle_rest): (Vec<&CombStep>, Vec<&CombStep>) = settle_list
+        .iter()
+        .copied()
+        .partition(|st| step_io(st).0.is_empty());
+    let settle_const_body = steps(&settle_const, "setc", &mut code, &mut functions);
+    let settle_body = steps(&settle_rest, "set", &mut code, &mut functions);
     let _ = write!(
         code,
-        "#[inline(never)]\npub fn static_settle(w: &mut World, k: &mut Kernel<World>) {{\n    let s = &mut w.sd;\n{settle_body}\n}}\n\n"
+        "#[inline(never)]\npub fn static_settle(w: &mut World, k: &mut Kernel<World>) {{\n    let s = &mut w.sd;\n{settle_const_body}\n    trig_pre(s);\n{settle_body}\n}}\n\n"
     );
     functions += 1;
     let post_list = closure(&both, &clocked_w);
@@ -1797,6 +1847,7 @@ fn plan_with(
     // Triggers and groups.
     let mut sample = String::new();
     let mut first = String::new();
+    let mut first_post = String::new();
     let mut leader: HashMap<(Edge, String), usize> = HashMap::new();
     for (ti, t) in sch.triggers.iter().enumerate() {
         if t.iff.is_some() {
@@ -1818,13 +1869,26 @@ fn plan_with(
         }
         // an edge samples bit 0 of the value (of word 0 of a wide one)
         let lsb = if tw > 128 { "c[0]" } else { "c" };
-        let _ = writeln!(first, "    {{ let c = {cur}; s.tp{ti} = {}; }}", {
-            if t.edge == Edge::Change {
-                "c".to_string()
-            } else {
-                format!("({lsb} & 1) as u8")
+        // Only a variable with several consumers keeps its previous value from before the
+        // settle; a lone trigger term samples the settled value (see `readers`).
+        let lone = match cur
+            .strip_prefix("s.v")
+            .and_then(|n| n.parse::<usize>().ok())
+        {
+            Some(c) => readers.get(&c).copied().unwrap_or(0) < 2,
+            None => is_plain(&cur) && trig_terms.get(&cur).copied().unwrap_or(0) < 2,
+        };
+        let _ = writeln!(
+            if lone { &mut first_post } else { &mut first },
+            "    {{ let c = {cur}; s.tp{ti} = {}; }}",
+            {
+                if t.edge == Edge::Change {
+                    "c".to_string()
+                } else {
+                    format!("({lsb} & 1) as u8")
+                }
             }
-        });
+        );
         let lsb_cur = if tw > 128 {
             format!("((({cur})[0] & 1) as u8)")
         } else {
@@ -1834,13 +1898,13 @@ fn plan_with(
             Edge::Pos => {
                 let _ = writeln!(
                     sample,
-                    "        let t{ti}; {{ let c = {lsb_cur}; t{ti} = s.tp{ti} == 0 && c == 1 || xie; s.tp{ti} = c; }}"
+                    "        let t{ti}; {{ let c = {lsb_cur}; t{ti} = (s.tp{ti} == 0 && c == 1 && !dfr) || xie; if !dfr {{ s.tp{ti} = c; }} }}"
                 );
             }
             Edge::Neg => {
                 let _ = writeln!(
                     sample,
-                    "        let t{ti}; {{ let c = {lsb_cur}; t{ti} = s.tp{ti} == 1 && c == 0 || xie; s.tp{ti} = c; }}"
+                    "        let t{ti}; {{ let c = {lsb_cur}; t{ti} = (s.tp{ti} == 1 && c == 0 && !dfr) || xie; if !dfr {{ s.tp{ti} = c; }} }}"
                 );
             }
             Edge::Change => {
@@ -1856,6 +1920,31 @@ fn plan_with(
         }
     }
     sample.push_str("        xie = false;\n        tz = false;\n");
+    // Dynamic waiters on a static net subscribe after the time-0 settle moved it: they are told
+    // the move once the `initial` blocks have run (`Kernel::replay_change`).
+    let mut ps_save = String::new();
+    let mut ps_replay = String::new();
+    for v in np_vars
+        .iter()
+        .filter(|v| dyn_evt.contains(v) && readers.get(v).copied().unwrap_or(0) >= 2)
+    {
+        if let Some(w) = nat_top.get(v) {
+            let _ = writeln!(ps_save, "    s.ps{v} = s.v{v};");
+            let _ = writeln!(
+                ps_replay,
+                "        if s.ps{v} != s.v{v} && k.watched({v}) {{ k.replay_change({v}, {w}, s.ps{v} as u128, s.v{v} as u128); }}"
+            );
+        }
+    }
+    let _ = write!(
+        code,
+        "#[inline(never)]\nfn trig_post(s: &mut D0) {{\n{first_post}}}\n\n"
+    );
+    let _ = write!(
+        code,
+        "#[inline(never)]\nfn trig_pre(s: &mut D0) {{\n    s.tp_pre = true;\n    s.rp0 = true;\n{first}{ps_save}}}\n\n"
+    );
+    functions += 1;
     let mut gflags = String::new();
     let mut any_sys = false;
     let mut any = Vec::new();
@@ -2220,7 +2309,7 @@ fn plan_with(
     for cur in &trig_cur {
         retrig |= moved_by_static.iter().any(|k| mentions(cur, k));
     }
-    let pre = "    let first = !s.init_done;\n    let mut moved = first || s.again || std::mem::take(&mut s.pm);\n    s.again = false;\n    let resumed = std::mem::take(&mut s.ph1);\n    let mut xie = first && k.x_initial_edge;\n    // value-change triggers fire once at time zero (`always @(a) ...`, see carc-interp `fires_at_time0`)\n    let mut tz = first;\n".to_string();
+    let pre = "    let first = !s.init_done;\n    let mut moved = first || s.again || std::mem::take(&mut s.pm);\n    s.again = false;\n    let resumed = std::mem::take(&mut s.ph1);\n    let mut xie = first && k.x_initial_edge;\n    // An edge the time-0 settle made waits for the first activation of the `initial` blocks, as in\n    // Verilator (`_eval_initial`, then `_eval_settle`, then the act region): the previous values\n    // stay as they were and a second evaluation (`Kernel::late_static`) fires it.\n    let dfr = first && !k.x_initial_edge;\n    // value-change triggers fire once at time zero (`always @(a) ...`, see carc-interp `fires_at_time0`)\n    let mut tz = first;\n".to_string() + &format!("    if s.rp0 && !first {{\n        s.rp0 = false;\n{ps_replay}    }}\n");
     let rd_call = if dirty_readers.is_some() {
         "    run_dirty(s, k);\n"
     } else {
@@ -2305,7 +2394,11 @@ fn plan_with(
     let s = &mut w.sd;
 {pre}    if !s.init_done {{
         s.init_done = true;
-{first}    }}
+        if !s.tp_pre {{
+            trig_pre(s);
+        }}
+        trig_post(s);
+    }}
 {p5}{entry}{p6}{phase1}    let mut iter = 0u32;
     while moved {{
         moved = {retrig};
@@ -2318,7 +2411,11 @@ fn plan_with(
             break;
         }}
 {one_round}    }}
-{p6}{resync}{notify}    drain_warns(k);
+{p6}{resync}{notify}    if dfr {{
+        s.pm = true;
+        k.late_static = true;
+    }}
+    drain_warns(k);
 }}
 
 "#
@@ -2451,9 +2548,9 @@ fn scan_refs(
                 }
             }
             Op::Write { place, .. } => {
-                if let Some(c) = var_cell(place) {
+                crate::design::written_cells(place, &mut |c| {
                     writes.insert(c);
-                }
+                });
             }
             Op::SysCall(_, args) | Op::Call { args, .. } | Op::DpiCall { args, .. } => {
                 for a in args {

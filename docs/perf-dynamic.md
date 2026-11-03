@@ -856,7 +856,7 @@ not fail without the guard**, the fixture's array elements are separate segments
 the argument that an array write marks no reader before the writer), and the existing `t_order_multialways` stand-in
 (`hier.rs comb_blocks_with_read_before_write_order` went red with level-sensitive members and fixed the `Comb`-only rule).
 `common/mod.rs last_source` now reads only the crates of its own design (the workspace is shared by every test of the binary).
-| an `initial` that sets the clock plus `always #5 clk = ~clk;` (waits before its first write) are no driver conflict | `carc-schedule build.rs delays_first` | the micro below: 195 dynamic units -> 1 |
+Also: an `initial` that sets the clock plus `always #5 clk = ~clk;` (waits before its first write) are no driver conflict (`carc-schedule build.rs delays_first`, test `clock_generator_beside_an_initial_keeps_the_flops_static`, fixture `clkgen_initial.sv`, red with `CARC_NO_CLKGEN_RULE=1`): the micro below goes from 195 dynamic units to 1.
 
 ## 43. Numbers (stdout identical to Verilator's; CPU time, back-to-back A/B of one binary)
 

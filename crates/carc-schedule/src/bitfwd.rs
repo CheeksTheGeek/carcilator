@@ -69,6 +69,17 @@ impl BitCopies {
         self.links.is_empty()
     }
 
+    /// The copy units, each with the variable it writes.
+    pub fn units(&self) -> HashMap<UnitRef, usize> {
+        let mut m = HashMap::new();
+        for ((c, _), (_, u)) in &self.links {
+            if let Some(&v) = self.cell_var.get(c) {
+                m.insert(*u, v);
+            }
+        }
+        m
+    }
+
     /// Width in bits of top variable `v` as the footprint layout counts it.
     pub fn var_bits(&self, v: usize) -> Option<u64> {
         self.var_bits.get(&v).copied()

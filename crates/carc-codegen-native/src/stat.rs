@@ -1255,6 +1255,7 @@ fn plan_with(
     // clock network, `carc_schedule::bitfwd`) sample the source: same value at every sampling
     // point, so the same edges, and the clocked groups they start merge with the source's.
     let mut bit_alias_n = 0usize;
+    let mut bit_units: HashMap<UnitRef, usize> = HashMap::new();
     if insts.len() == 1
         && carc_schedule::bitfwd::enabled()
         && std::env::var_os("CARC_NO_DIRTY").is_none()
@@ -1266,6 +1267,7 @@ fn plan_with(
             eprintln!("BITCOPY links {}", bcs.len());
         }
         if !bcs.is_empty() {
+            bit_units = bcs.units();
             let tdef = &d.defs[top_def];
             for (ti, t) in sch.triggers.iter().enumerate() {
                 if !matches!(t.edge, Edge::Pos | Edge::Neg) {
@@ -1725,6 +1727,74 @@ fn plan_with(
                 lazy.insert(v, canon(src));
                 dead.insert(*u);
             }
+        }
+    }
+    // Bit copies (`carc_schedule::bitfwd`): the clock-network units whose destination nothing
+    // reads any more once the triggers sample the source. A variable dies when no static unit
+    // that stays reads it, no trigger samples it, no event-driven code touches it and every
+    // static writer of it is a bit copy; its copy units then stop reading their sources, which
+    // can free the next link of the chain. Nothing observes a dropped variable (the tracing and
+    // VPI planners keep every unit: `OBSERVE_ALL`).
+    if !bit_units.is_empty() && !OBSERVE_ALL.with(|c| c.get()) && bit_alias_n > 0 {
+        let key = |u: &UnitRef| (u.inst.index(), u.unit.index());
+        let mut by_dst: BTreeMap<usize, Vec<UnitRef>> = BTreeMap::new();
+        for (u, v) in &bit_units {
+            by_dst.entry(*v).or_default().push(*u);
+        }
+        // readers per variable among the units that stay
+        let reads_of = |u: &UnitRef| -> BTreeSet<String> {
+            let i = &insts[&u.inst];
+            fn_io
+                .get(&(i.def.index(), u.unit.index()))
+                .map(|(rd, _)| rd.iter().map(|(pre, v, _)| fullp(i, pre, *v)).collect())
+                .unwrap_or_default()
+        };
+        let mut rd_cnt: HashMap<String, usize> = HashMap::new();
+        for u in &statics {
+            if dead.contains(&key(u)) {
+                continue;
+            }
+            for p in reads_of(u) {
+                *rd_cnt.entry(p).or_default() += 1;
+            }
+        }
+        let mut changed = true;
+        let mut killed = 0usize;
+        while changed {
+            changed = false;
+            for (v, us) in &by_dst {
+                let w = format!("s.v{v}");
+                if us.iter().all(|u| dead.contains(&key(u)))
+                    || rd_cnt.get(&w).copied().unwrap_or(0) > 0
+                    || nwriters.get(&w).copied().unwrap_or(0) != us.len()
+                    || trig_cur
+                        .iter()
+                        .any(|t| *t == w || (!is_plain(t) && mentions(t, &w)))
+                    || dyn_refs.contains(v)
+                    || dyn_evt.contains(v)
+                    || dyn_writes.contains(v)
+                    || init_refs.contains(v)
+                {
+                    continue;
+                }
+                for u in us {
+                    if dead.insert(key(u)) {
+                        killed += 1;
+                        for p in reads_of(u) {
+                            if let Some(c) = rd_cnt.get_mut(&p) {
+                                *c = c.saturating_sub(1);
+                            }
+                        }
+                    }
+                }
+                changed = true;
+            }
+        }
+        if std::env::var_os("CARC_TRIG_LOG").is_some() {
+            eprintln!(
+                "BITCOPY dead copy units {killed} of {}",
+                bit_units.len()
+            );
         }
     }
     let live = |st: &&CombStep| !matches!(st, CombStep::Unit(u) if dead.contains(&(u.inst.index(), u.unit.index())));

@@ -1870,6 +1870,21 @@ fn plan_with(
             }
         }
     }
+    // Every clocked unit runs whenever its group fires (nothing is skippable: the units write
+    // variables event-driven code also writes, or have side effects): the dirty bits, the
+    // dispatch loop and the second commit loop only cost. The groups are then straight-line:
+    // the units of a fired group one after the other, then its commits (Verilator's
+    // `_nba_sequent`). A design with skippable units keeps the dispatch, where a round runs the
+    // few units with work. `CARC_OLD_STRAIGHT=1` (generation time) keeps the dispatch always.
+    let straight = use_disp
+        && !clk_bit.is_empty()
+        && clk_always.len() == clk_bit.len()
+        && std::env::var_os("CARC_OLD_STRAIGHT").is_none();
+    if straight {
+        clk_bit.clear();
+        clk_always.clear();
+    }
+    let use_disp = use_disp && !straight;
     let clk_words = clk_bit.len().div_ceil(64);
     let dirty_readers: Option<HashMap<usize, Vec<usize>>> = if dirty_ok {
         let mut readers: HashMap<usize, Vec<usize>> = HashMap::new();

@@ -1111,3 +1111,23 @@ fn input_change_detection_visits_only_the_dirty_variables() {
     assert_eq!(compares, 0, "static_eval compares {compares} variables:\n{body}");
     assert!(src.contains("fn dirty_scan("), "no dirty-list scan");
 }
+
+/// Clocked units that all run whenever their group fires (nothing skippable) are emitted
+/// straight-line: no dispatch loop over the `cm` bits and no second loop over the `rn` bits.
+/// Native equals the interpreter. Red first: with `CARC_OLD_STRAIGHT=1` the groups keep the
+/// dispatch (`crun0`, `ccm0`).
+#[test]
+fn clocked_groups_without_skippable_units_are_straight_line() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/stateval.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "stateval_straight");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("a="), "{}", got.1);
+    assert!(last_static_units() > 0, "static path not taken");
+    let src = last_source();
+    assert!(
+        !src.contains("fn crun0(") && !src.contains("fn ccm0("),
+        "the clocked group keeps the bit dispatch"
+    );
+}

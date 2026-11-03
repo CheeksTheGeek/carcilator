@@ -65,6 +65,9 @@ pub(crate) struct Layout<'a> {
     pub x_initial_edge: bool,
     /// See `GenOptions::no_drop_fields`.
     pub no_drop_fields: usize,
+    /// `GenOptions::main_tail` is set: it is written against the `V<top>` model class (the
+    /// `--lib-create` glue), which a flattened design's emission may not carry.
+    pub needs_model: bool,
 }
 
 /// Kinds of thread a process becomes (mirrors `carc-interp`'s spawn).
@@ -379,6 +382,11 @@ fn natarr_hits(msg: &str) -> Vec<usize> {
     v
 }
 
+/// Does the emission carry the `V<top>` model class the caller's `main_tail` needs?
+fn has_model(em: &Emitted, lay: &Layout) -> bool {
+    !lay.needs_model || em.main_rs.contains("impl VerilatedModel for ")
+}
+
 fn emit_planned_in(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<Emitted> {
     // Wire substitution (lane v8-gate, `gate.rs`). The design is emitted as it is first; when the
     // pass applies, a design with single-driver wires folded into their readers is emitted too
@@ -456,9 +464,12 @@ fn emit_planned_in2(design: &Design, testbench: Option<&str>, lay: &Layout) -> R
     // flattener over designs the per-Definition plan would take (regress runs find its bugs).
     if design.insts.len() > 1
         && lay.inline_hier
+        // a flat model has no `--public-flat-rw` variables of the instances it removed
+        && !lay.vpi
         && std::env::var_os("CARCILATOR_FORCE_FLATTEN").is_some()
         && let Ok(f) = carc_schedule::flatten::flatten(design)
         && let Ok(em) = emit_planned(&f.design, testbench, lay)
+        && has_model(&em, lay)
     {
         return Ok(em);
     }
@@ -571,10 +582,11 @@ fn emit_planned_in2(design: &Design, testbench: Option<&str>, lay: &Layout) -> R
             };
             // Nothing outside the model calls its DPI exports when there is no import, no C++
             // `main`, no VPI and no testbench: flatten then drops the exports it cannot place.
-            // Opt-in (`CARCILATOR_FLATTEN_DROP_EXPORTS=1`): the flat OpenTitan model is not yet
-            // shown to reproduce Verilator's `hello` (docs/spikes/v8-size4.md section 1c), so a
-            // design that only the export gate keeps from flattening runs hierarchically.
-            let exports_unreachable = std::env::var_os("CARCILATOR_FLATTEN_DROP_EXPORTS").is_some()
+            // On unless `CARCILATOR_FLATTEN_DROP_EXPORTS=0`: the flat OpenTitan model reproduces
+            // Verilator's `hello` (docs/spikes/v8-ot.md); a design that only the export gate
+            // keeps from flattening used to run hierarchically (an hour per 450 us of OpenTitan).
+            let exports_unreachable = std::env::var_os("CARCILATOR_FLATTEN_DROP_EXPORTS")
+                .is_none_or(|v| v != "0")
                 && design.imports.is_empty()
                 && testbench.is_none()
                 && !lay.cxx_main
@@ -587,6 +599,13 @@ fn emit_planned_in2(design: &Design, testbench: Option<&str>, lay: &Layout) -> R
                 })
                 .map_err(|e| e.to_string())
                 .and_then(|f| emit_planned(&f.design, testbench, lay).map_err(|e| e.to_string()))
+                .and_then(|em| {
+                    if has_model(&em, lay) {
+                        Ok(em)
+                    } else {
+                        Err("the flat model has no V<top> class for the library glue".into())
+                    }
+                })
             } else {
                 Err("not tried".to_string())
             };

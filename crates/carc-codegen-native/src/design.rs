@@ -490,10 +490,11 @@ fn emit_planned_in(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
             };
             // Nothing outside the model calls its DPI exports when there is no import, no C++
             // `main`, no VPI and no testbench: flatten then drops the exports it cannot place.
-            // Opt-in (`CARCILATOR_FLATTEN_DROP_EXPORTS=1`): the flat OpenTitan model is not yet
-            // shown to reproduce Verilator's `hello` (docs/spikes/v8-size4.md section 1c), so a
-            // design that only the export gate keeps from flattening runs hierarchically.
-            let exports_unreachable = std::env::var_os("CARCILATOR_FLATTEN_DROP_EXPORTS").is_some()
+            // On unless `CARCILATOR_FLATTEN_DROP_EXPORTS=0`: the flat OpenTitan model reproduces
+            // Verilator's `hello` (docs/spikes/v8-ot.md); a design that only the export gate
+            // keeps from flattening used to run hierarchically (an hour per 450 us of OpenTitan).
+            let exports_unreachable = std::env::var_os("CARCILATOR_FLATTEN_DROP_EXPORTS")
+                .is_none_or(|v| v != "0")
                 && design.imports.is_empty()
                 && testbench.is_none()
                 && !lay.cxx_main

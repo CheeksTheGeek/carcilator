@@ -382,16 +382,6 @@ fn emit_planned_in(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
         && let Ok(f) = carc_schedule::flatten::flatten(design)
         && let Ok(em) = emit_planned(&f.design, testbench, lay)
     {
-        if let Some(log) = std::env::var_os("CARC_FLATLOG")
-            && let Ok(mut fh) = std::fs::OpenOptions::new()
-                .append(true)
-                .create(true)
-                .open(log)
-        {
-            use std::io::Write;
-            let args: Vec<String> = std::env::args().skip(1).collect();
-            let _ = writeln!(fh, "{}\t{}", f.inlined, args.join(" "));
-        }
         return Ok(em);
     }
     // `force`/`release` need every store to go through the kernel's force state: no static
@@ -500,8 +490,14 @@ fn emit_planned_in(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
             };
             // Nothing outside the model calls its DPI exports when there is no import, no C++
             // `main`, no VPI and no testbench: flatten then drops the exports it cannot place.
-            let exports_unreachable =
-                design.imports.is_empty() && testbench.is_none() && !lay.cxx_main && !lay.vpi;
+            // Opt-in (`CARCILATOR_FLATTEN_DROP_EXPORTS=1`): the flat OpenTitan model is not yet
+            // shown to reproduce Verilator's `hello` (docs/spikes/v8-size4.md section 1c), so a
+            // design that only the export gate keeps from flattening runs hierarchically.
+            let exports_unreachable = std::env::var_os("CARCILATOR_FLATTEN_DROP_EXPORTS").is_some()
+                && design.imports.is_empty()
+                && testbench.is_none()
+                && !lay.cxx_main
+                && !lay.vpi;
             let flat = if lay.inline_hier {
                 (if exports_unreachable {
                     carc_schedule::flatten::flatten_unreachable_exports(design)

@@ -793,7 +793,7 @@ and covered by a test above).
   (needs a proof that no blocking, initial or dynamic writer touches the variable) and not measured.
 * **Typed processes that store to cells** (the 24 gpio pad processes, `p2706`, `p3008/3009`), `inside`, calls and system tasks with
   four-state operands stay on the `BitVec` emitter.
-* `tests/ops.rs` (two-state operation matrices, ~40 min) was run last on the final binary; see the hand-back.
+* Crate tests on the final binary: `tests/ops.rs` 17/17 (16 min), `static_path.rs` 29/29, the other `carc-codegen-native` and `carcilator-rt` test targets pass.
 
 ## 40. Divergence, Verilator code read
 

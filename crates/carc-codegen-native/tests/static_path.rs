@@ -1308,6 +1308,24 @@ fn delayed_always_keeps_one_persistent_waiter() {
     );
 }
 
+/// A split unit whose continuation always ends the run may write what its prefix writes (the
+/// RTLMeter testbench watchdog): both bodies run static plus continuation, parity with the
+/// interpreter.
+#[test]
+fn split_unit_whose_continuation_finishes_runs_static() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/split_finish.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "split_finish");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("TEST FAILED"), "{}", got.1);
+    assert_eq!(
+        last_static_units(),
+        2,
+        "the watchdog unit stayed event-driven"
+    );
+}
+
 /// Bodies with timing controls are coroutines of Verilator's active region: on one edge they run in
 /// reverse process order; their prefixes are static units run in that order.
 #[test]

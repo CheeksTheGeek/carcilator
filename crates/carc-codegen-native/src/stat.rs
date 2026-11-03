@@ -165,6 +165,52 @@ fn fail_trigger_users(sch: &Schedule, ti: usize, insts: &HashMap<InstId, Inst>) 
     }
 }
 
+/// Does every path of the continuation `live` (the blocks after a suspension) that ends the
+/// process pass a `$finish` first? (A cycle without an exit never ends and counts as finishing.)
+fn continuation_always_finishes(
+    body: &carc_ir::Body,
+    live: &std::collections::HashSet<carc_ir::BlockId>,
+) -> bool {
+    let entries: Vec<carc_ir::BlockId> = live
+        .iter()
+        .copied()
+        .filter(|b| {
+            !live
+                .iter()
+                .any(|o| body.blocks[*o].term.successors().contains(b))
+        })
+        .collect();
+    if entries.is_empty() {
+        return false;
+    }
+    fn go(
+        body: &carc_ir::Body,
+        b: carc_ir::BlockId,
+        seen: &mut std::collections::HashSet<carc_ir::BlockId>,
+    ) -> bool {
+        if !seen.insert(b) {
+            return true;
+        }
+        let blk = &body.blocks[b];
+        if blk.ops.iter().any(|v| {
+            matches!(
+                body.values[*v].op,
+                carc_ir::Op::SysCall(carc_ir::SysFn::Finish { .. }, _)
+            )
+        }) {
+            return true;
+        }
+        let succ = blk.term.successors();
+        if succ.is_empty() {
+            return false;
+        }
+        succ.into_iter().all(|n| go(body, n, seen))
+    }
+    entries
+        .into_iter()
+        .all(|e| go(body, e, &mut std::collections::HashSet::new()))
+}
+
 /// What the functions made by [`chunked_c`] take besides the state.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ChunkArgs {
@@ -835,8 +881,40 @@ fn plan_with(
                 unit.and_then(|u| sch.reasons(top, u))
             );
         }
+        // A split unit whose continuation always ends the run (`#10; $display(..); $finish;`) may
+        // write what its own prefix writes. The overlap rule exists because an event-driven NBA of
+        // the continuation lands after the static commit of a later round, where the interpreter
+        // applies the two in activation order; that needs the unit to run again, or another static
+        // unit to write the variable, after the continuation. The unit is busy until the
+        // continuation completes and `static_eval` starts no round once the run is finishing, so
+        // the prefix cannot write again, and no other static unit writes the variable (checked).
+        let mut exempt: BTreeSet<usize> = BTreeSet::new();
+        if is_split
+            && !stimulus
+            && live
+                .as_ref()
+                .is_some_and(|l| continuation_always_finishes(&dd.bodies[p.body], l))
+            && std::env::var_os("CARC_NO_FIN_SPLIT").is_none()
+        {
+            for v in &w {
+                let own_only = statics.iter().all(|u| {
+                    u.inst != top
+                        || !fn_io
+                            .get(&(top_def.index(), u.unit.index()))
+                            .is_some_and(|(_, wr)| {
+                                wr.iter().any(|x| x.0 == "s" && x.1 == *v && x.2 == top_def)
+                            })
+                        || split_units
+                            .get(&(top_def.index(), u.unit.index()))
+                            .is_some_and(|su| su.pid == pid.index())
+                });
+                if own_only {
+                    exempt.insert(*v);
+                }
+            }
+        }
         if !stimulus {
-            dyn_writes_excl.extend(w.iter().copied());
+            dyn_writes_excl.extend(w.iter().copied().filter(|v| !exempt.contains(v)));
         }
         for v in &w {
             *dyn_writers.entry(*v).or_default() += 1;

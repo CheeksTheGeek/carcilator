@@ -146,6 +146,7 @@
 #![forbid(unsafe_code)]
 
 mod build;
+pub mod bitfwd;
 pub mod dead;
 pub mod flatten;
 pub mod fwd;

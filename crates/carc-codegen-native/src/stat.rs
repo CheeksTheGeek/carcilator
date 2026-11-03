@@ -1251,6 +1251,108 @@ fn plan_with(
             trig_cur.push(raw);
         }
     }
+    // Triggers on a bit that is a copy of a one-bit source (the gate cells and replications of a
+    // clock network, `carc_schedule::bitfwd`) sample the source: same value at every sampling
+    // point, so the same edges, and the clocked groups they start merge with the source's.
+    let mut bit_alias_n = 0usize;
+    if insts.len() == 1
+        && carc_schedule::bitfwd::enabled()
+        && std::env::var_os("CARC_NO_DIRTY").is_none()
+        && !all_dynamic
+    {
+        let bcs = carc_schedule::bitfwd::bit_copies(&sch, d, &an);
+        let log = std::env::var_os("CARC_TRIG_LOG").is_some();
+        if log {
+            eprintln!("BITCOPY links {}", bcs.len());
+        }
+        if !bcs.is_empty() {
+            let tdef = &d.defs[top_def];
+            for (ti, t) in sch.triggers.iter().enumerate() {
+                if !matches!(t.edge, Edge::Pos | Edge::Neg) {
+                    continue;
+                }
+                let inst = &insts[&t.unit.inst];
+                let Some(body) = (match an.defs[inst.def].units[t.unit.unit].origin {
+                    UnitOrigin::Proc(p) => Some(&d.defs[inst.def].bodies[d.defs[inst.def].procs[p].body]),
+                    UnitOrigin::Conn { .. } => None,
+                }) else {
+                    continue;
+                };
+                if log && trig_cur[ti] != "s.v0" && bit_alias_n < 12 {
+                    eprintln!("BITTRY t{ti} {} place {:?}", trig_cur[ti], t.place);
+                }
+                let (v, bit) = match &t.place {
+                    Place::Var(v) if bcs.var_bits(v.index()) == Some(1) => (v.index(), 0u64),
+                    Place::Slice(b, i, 1, _) | Place::Index(b, i) => {
+                        let Place::Var(v) = &**b else { continue };
+                        let plain = matches!(
+                            d.types.get(tdef.vars[*v].ty),
+                            carc_ir::Type::Bits { view: None, .. }
+                        );
+                        let Some(c) = carc_schedule::bitfwd::const_value(d, inst.def, body, *i)
+                        else {
+                            continue;
+                        };
+                        if !plain || c < 0 || bcs.var_bits(v.index()).is_none_or(|w| c as u64 >= w) {
+                            continue;
+                        }
+                        (v.index(), c as u64)
+                    }
+                    _ => continue,
+                };
+                let Some(r) = bcs.resolve(v, bit) else {
+                    if log && trig_cur[ti] != "s.v0" && bit_alias_n < 12 {
+                        eprintln!("BITMISS t{ti} {} var {v} bit {bit}", trig_cur[ti]);
+                    }
+                    continue;
+                };
+                if log && bcs.var_bits(r.var) != Some(1) && bit_alias_n < 12 {
+                    eprintln!("BITWIDE t{ti} var {v} -> var {} bit {} bits {:?} chain {}", r.var, r.bit, bcs.var_bits(r.var), r.units.len());
+                }
+                if bcs.var_bits(r.var) != Some(1)
+                    || r.vars
+                        .iter()
+                        .any(|x| quad_w(d, top_def, carc_ir::VarId::new(*x)).is_some())
+                {
+                    continue;
+                }
+                let new = canon(&format!("s.v{}", r.var));
+                if new != trig_cur[ti] {
+                    if log && bit_alias_n < 8 {
+                        eprintln!("BITALIAS t{ti} {} -> {new}", trig_cur[ti]);
+                    }
+                    trig_cur[ti] = new;
+                    bit_alias_n += 1;
+                }
+            }
+        }
+        if log {
+            eprintln!("BITCOPY triggers aliased {bit_alias_n}");
+        }
+    }
+    if std::env::var_os("CARC_TRIG_LOG").is_some() {
+        for (ti, t) in sch.triggers.iter().enumerate() {
+            let inst = &insts[&t.unit.inst];
+            let root = t.place.root().and_then(|r| match r {
+                Place::Var(v) | Place::Hier(_, v) => Some(v.index()),
+                _ => None,
+            });
+            let name = root.map_or("?".to_string(), |v| {
+                d.defs[inst.def].vars[carc_ir::VarId::new(v)]
+                    .name
+                    .as_str()
+                    .to_string()
+            });
+            eprintln!(
+                "TRIG t{ti} {:?} cur {} src {}.{} def {}",
+                t.edge,
+                trig_cur[ti],
+                inst.path,
+                name,
+                d.defs[inst.def].name.as_str()
+            );
+        }
+    }
     // Clocked groups whose triggers are the same after aliasing run under one flag (`mgroups`, in
     // the order they run). The trigger aliases are decided first because the bits of the units
     // below follow this order.

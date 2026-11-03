@@ -1086,3 +1086,21 @@ fn always_that_waits_inside_its_body_keeps_its_own_arming() {
     assert_eq!(want, got, "native differs from the interpreter");
     assert!(got.1.contains("a1="), "{}", got.1);
 }
+
+/// `always_ff @(clk)` (a change-triggered block) that writes non-blocking and uses a loop counter
+/// and a package-free function drawing `$urandom`: a clocked unit with a value-change trigger, not
+/// combinational logic (it fires on both edges, `$urandom` draws in program order). Red before:
+/// the block was `NbaInComb`/`SideEffectsInComb`, dynamic.
+#[test]
+fn change_triggered_nba_block_with_random_runs_static() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/level_nba_temp.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "level_nba_temp");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(last_static_units() >= 3, "static units: {}", last_static_units());
+    assert!(
+        !last_source().contains("fn u0_0") || last_source().contains("random_i"),
+        "block not emitted statically"
+    );
+}

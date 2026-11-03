@@ -247,10 +247,18 @@ pub fn analyze_proc(env: Env<'_>, sums: &Summaries, p: &Process, id: ProcId) -> 
         Sensitivity::None => entry_wait(body).is_some(),
         Sensitivity::Implicit => false,
     };
+    // Bits the body only uses as private temporaries (a loop counter `for (ii = 0; ..)`): its
+    // blocking writes to them are not observable, so they do not make the block combinational.
+    let temps = private_temps(
+        env,
+        Ctx::Def,
+        body,
+        &fp.reads_fn.union(&fp.reads_task).union(&fp.writes_callee),
+    );
     let class = if class == UnitClass::Level
         && waits_only_at_entry
         && !fp.writes_n.is_empty()
-        && fp.writes_b.is_empty()
+        && fp.writes_b.subtract(&temps).is_empty()
         && fp.forced.is_empty()
     {
         UnitClass::Clocked
@@ -273,7 +281,7 @@ pub fn analyze_proc(env: Env<'_>, sums: &Summaries, p: &Process, id: ProcId) -> 
         Some(&p.sens),
     );
     unit.must_writes = must;
-    unit.temps = private_temps(env, Ctx::Def, body);
+    unit.temps = temps;
     if class.is_comb_like() {
         set_deps(&mut unit, write_deps(env, Ctx::Def, body));
     }

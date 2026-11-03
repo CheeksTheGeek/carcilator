@@ -657,6 +657,16 @@ impl<'d> P1<'d> {
             self.infos[di].time_exp = d.time_unit.0;
             d.time_precision = TimeUnit(time_exp(ts.precision.unit, ts.precision.magnitude));
         }
+        // `--timescale-override` replaces what the definition says (V3LinkLevel.cpp:132).
+        let (ou, op) = self.mode.time_override;
+        if let Some(u) = ou {
+            let d = &mut self.out.defs[carc_ir::id::<DefId>(di)];
+            d.time_unit = TimeUnit(u);
+            self.infos[di].time_exp = u;
+        }
+        if let Some(pr) = op {
+            self.out.defs[carc_ir::id::<DefId>(di)].time_precision = TimeUnit(pr);
+        }
         let did: DefId = carc_ir::id(di);
         for (m, prefix) in members {
             let name = format!("{prefix}{}", m.name());
@@ -1329,6 +1339,7 @@ pub(crate) fn elaborate(design: &sv_lang::Design, opts: ElabOptions) -> (Design,
         cov_max_bins: opts.coverage_max_bins,
         cov_merge: opts.coverage_merge_instances,
         code_cov: opts.code_cov,
+        time_override: opts.time_override,
         nets4: false,
         z: None,
     };

@@ -44,6 +44,8 @@ pub(crate) struct Mode {
     pub cov_merge: bool,
     /// Code coverage kinds (see `ElabOptions::code_cov`).
     pub code_cov: crate::codecov::CodeCov,
+    /// `--timescale-override` (see `ElabOptions::time_override`).
+    pub time_override: (Option<i8>, Option<i8>),
     /// Two-state mode, but the design resolves tri-state drivers (a `tri*` net, an `inout` port or
     /// a literal with a Z bit): nets and `inout` ports keep their four-state type so Z survives
     /// resolution; everything read from them is converted to two-state.

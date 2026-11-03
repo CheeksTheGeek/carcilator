@@ -522,6 +522,9 @@ pub struct Kernel<W> {
     loop_hist: std::collections::HashMap<u32, u64>,
     /// Threads of `final` blocks.
     pub finals: Vec<u32>,
+    /// Threads of `always @(change)` blocks Verilator makes combinational: they run once after the
+    /// first settle (`carc_ir::runs_at_time0`); `run` wakes them.
+    pub time0: Vec<u32>,
     /// The statically scheduled part of the design (one evaluation of the generated schedule),
     /// run when the active and inactive regions have drained, before the NBA region (the order
     /// of `carc-interp`'s scheduled mode, `sched.rs` `pending_static`).
@@ -791,6 +794,7 @@ impl<W> Kernel<W> {
             pending: Vec::new(),
             loop_hist: std::collections::HashMap::new(),
             finals: Vec::new(),
+            time0: Vec::new(),
             x_initial_edge: false,
             initial_edges_done: false,
             static_eval: None,
@@ -2042,6 +2046,13 @@ impl<W> Kernel<W> {
             f(w, self);
         }
         self.static_dirty = true;
+        // `always @(change)` blocks run once after the first settle, as in [`Self::run`].
+        if !self.time0.is_empty() {
+            self.settle(w);
+            for t in std::mem::take(&mut self.time0) {
+                self.wake(t);
+            }
+        }
         self.fire_initial_edges(w);
         loop {
             self.run_preponed(w);
@@ -2119,6 +2130,12 @@ impl<W> Kernel<W> {
             self.static_dirty = false;
             f(w, self);
         }
+        if !self.time0.is_empty() {
+            self.settle(w);
+            for t in std::mem::take(&mut self.time0) {
+                self.wake(t);
+            }
+        }
         (hooks.start)();
         while !self.ctx.got_finish && self.status.is_none() {
             (hooks.before_eval)();
@@ -2175,6 +2192,12 @@ impl<W> Kernel<W> {
         {
             self.static_dirty = false;
             f(w, self);
+        }
+        if !self.time0.is_empty() {
+            self.settle(w);
+            for t in std::mem::take(&mut self.time0) {
+                self.wake(t);
+            }
         }
         self.fire_initial_edges(w);
         if std::mem::take(&mut self.late_static) {

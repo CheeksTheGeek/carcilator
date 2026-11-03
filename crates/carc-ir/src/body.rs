@@ -442,3 +442,81 @@ impl Terminator {
         }
     }
 }
+
+/// Does `always @(ev) body` run once at time 0, as Verilator runs it? Verilator turns a clocked
+/// process into a combinational one when every sensitivity is a plain change, nothing in it waits
+/// or schedules (no non-blocking write, `force`, event trigger or task), and every variable it
+/// reads before writing is in the sensitivity list or is a parameter (`V3Active.cpp`
+/// `m_canBeComb`, which master keeps after #8911: only such a process fires at initialisation).
+/// Any other `always @(x)` waits for a change (LRM 9.4.2). `task_call` says whether a call is to
+/// a task (or to anything that may wait).
+pub fn runs_at_time0(
+    def: &crate::design::Definition,
+    body: &Body,
+    ev: &crate::ops::EventExpr,
+    task_call: impl Fn(&crate::ops::Callee) -> bool,
+) -> bool {
+    use crate::design::{VarId, VarKind};
+    use crate::ops::{Edge, WriteKind};
+    use crate::place::Place;
+    if ev.terms.is_empty() || ev.terms.iter().any(|t| t.edge != Edge::Change) || body.may_suspend()
+    {
+        return false;
+    }
+    let var_of = |p: &Place| -> Option<VarId> {
+        match p.root() {
+            Some(Place::Var(v)) => Some(*v),
+            _ => None,
+        }
+    };
+    let sens: Vec<VarId> = ev.terms.iter().filter_map(|t| var_of(&t.place)).collect();
+    let mut written: Vec<VarId> = Vec::new();
+    for blk in body.blocks.iter() {
+        if matches!(blk.term, Terminator::Finish(_) | Terminator::Assert { .. }) {
+            return false;
+        }
+        for &v in &blk.ops {
+            match &body.values[v].op {
+                Op::Call { callee, .. } if task_call(callee) => return false,
+                Op::Trigger(_) | Op::NbTrigger(_) | Op::Dpi(..) | Op::DpiCall { .. } => {
+                    return false;
+                }
+                // An impure node (`$display`, `$finish`, file and random calls) keeps the process
+                // from being combinational (`if (!nodep->isPure()) m_canBeComb = false`).
+                Op::SysCall(f, _) => {
+                    use crate::ops::SysFn as F;
+                    if !matches!(
+                        f,
+                        F::Time
+                            | F::STime
+                            | F::RealTime
+                            | F::Clog2
+                            | F::CountOnes
+                            | F::OneHot
+                            | F::OneHot0
+                            | F::IsUnknown
+                    ) {
+                        return false;
+                    }
+                }
+                Op::Write { kind, place, .. } => match kind {
+                    WriteKind::Blocking => written.extend(var_of(place)),
+                    _ => return false,
+                },
+                Op::Read(p) => {
+                    if let Some(x) = var_of(p) {
+                        let var = &def.vars[x];
+                        // A declaration initialiser does not count: Verilator turns it into an
+                        // `initial` assignment, so only a parameter has a fixed value.
+                        let fixed = matches!(var.kind, VarKind::Param { .. });
+                        if !written.contains(&x) && !sens.contains(&x) && !fixed {
+                            return false;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    true
+}

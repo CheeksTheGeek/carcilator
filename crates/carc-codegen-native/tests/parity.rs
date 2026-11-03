@@ -409,7 +409,13 @@ endmodule
     );
     // The `1 -> 0` change is the one the bug dropped. `x` keeps the 1 the first evaluation gave it
     // (Verilator master since #8911 prints no time-0 line; 5.053 printed `0 x=1` for it).
-    assert!(out.contains("35 x=0\n"), "{out}");
+    assert_eq!(
+        out.lines()
+            .filter(|l| l.contains(" x="))
+            .collect::<Vec<_>>(),
+        ["35 x=0"],
+        "{out}"
+    );
 }
 
 /// Three `always @*` blocks that share one module-level loop variable (HummingbirdV2-E203

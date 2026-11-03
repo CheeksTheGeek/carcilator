@@ -2216,7 +2216,22 @@ impl<'d> Interp<'d> {
                 break;
             }
         }
+        for tid in std::mem::take(&mut self.time0_fire) {
+            self.wake(tid);
+        }
         Ok(())
+    }
+
+    /// Whether `always @(ev) body` runs once at time 0 (divergences.md, "Value-change event
+    /// controls at time 0"): Verilator makes it combinational (`carc_ir::runs_at_time0`); every
+    /// other `always @(x)` waits for a change (LRM 9.4.2).
+    fn fires_at_time0(&self, def: DefId, body: &Body, ev: &EventExpr) -> bool {
+        let d = self.d;
+        carc_ir::runs_at_time0(&d.defs[def], body, ev, |callee| match callee {
+            Callee::Func(f) => d.defs[def].funcs[*f].kind == FuncKind::Task,
+            Callee::Pkg(p, f) => d.packages[*p].funcs[*f].kind == FuncKind::Task,
+            _ => true,
+        })
     }
 
     /// A process's driver id carries [`PROC_DRIVER`]: its stores count as drivers only for a
@@ -2289,6 +2304,9 @@ impl<'d> Interp<'d> {
                 self.meta[tid].alive = false;
                 self.finals.push(tid);
                 self.meta[tid].proc_info = Some(pi);
+            }
+            (ProcKindX::Always, Some(ev)) if self.fires_at_time0(def, body, ev) => {
+                self.time0_fire.push(tid);
             }
             (ProcKindX::Always, Some(ev)) => self.arm_explicit(tid, &pi, ev)?,
             _ => self.wake(tid),

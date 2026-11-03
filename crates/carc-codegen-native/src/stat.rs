@@ -547,15 +547,28 @@ fn plan_with(
                 diff.push(format!("c{k} != s.lp{ui}_{k}"));
                 let _ = write!(upd, " s.lp{ui}_{k} = c{k};");
             }
-            // The first call only records the terms: they are the values the process starts
-            // waiting on (LRM 9.4.2), so it runs for a later change, not at time 0.
+            // The first call runs the body only for a process Verilator makes combinational
+            // (`carc_ir::runs_at_time0`) or under `--x-initial-edge`; any other `always @(x)`
+            // just records its terms and waits for a change (LRM 9.4.2, Verilator #8911).
+            let ev = match (sens, &body.blocks[body.entry].term) {
+                (Some(carc_ir::Sensitivity::Explicit(ev)), _) => Some(ev),
+                (_, carc_ir::Terminator::Wait { event, .. }) => Some(event),
+                _ => None,
+            };
+            let comb0 = ev.is_none_or(|ev| {
+                carc_ir::runs_at_time0(&d.defs[def], body, ev, |c| match c {
+                    carc_ir::Callee::Func(f) => {
+                        d.defs[def].funcs[*f].kind == carc_ir::FuncKind::Task
+                    }
+                    _ => true,
+                })
+            });
             let cond = if diff.is_empty() {
                 "false".to_string()
             } else {
                 diff.join(" || ")
             };
-            // `--x-initial-edge`: the first call runs the body too.
-            let first_run = if crate::ty::x_init_edge() {
+            let first_run = if comb0 || crate::ty::x_init_edge() {
                 format!("\n        {inner}(s);")
             } else {
                 String::new()

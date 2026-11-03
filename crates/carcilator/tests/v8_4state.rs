@@ -182,3 +182,9 @@ fn unknown_condition_of_conditional_operator_evaluates_both_arms() {
         "f1100 f1010 r=1xx0\nf0110 f0110 r=0110\nf0001 r=0001\nf1110 r=1110\n",
     );
 }
+
+#[test]
+fn combinational_always_on_change_still_runs_at_time_zero() {
+    // Verilator master (#8911) keeps this: V3Active makes the process combinational.
+    check("change_comb_time0.sv", &[], "y=4 n=0 z=0 m=4\n");
+}

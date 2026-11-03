@@ -375,6 +375,22 @@ fn emit_planned_in(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
     if design.tops.len() != 1 {
         return unsup("more than one top");
     }
+    if lay.vpi {
+        // The VPI table reaches a variable through its `World` field (`w.s{i}`): an array it
+        // registers must not live in the native fields, where event-driven code (typed access)
+        // would read and write a copy the table never sees.
+        let mut ex = crate::fast::excluded_arrays();
+        for (di, def) in design.defs.iter_enumerated() {
+            for (vid, var) in def.vars.iter_enumerated() {
+                if (var.attrs.public || var.attrs.forceable)
+                    && crate::fast::nat_array(design, di, vid).is_some()
+                {
+                    ex.insert((di.index(), vid.index()));
+                }
+            }
+        }
+        crate::fast::set_excluded_arrays(ex);
+    }
     // `force`/`release` need every store to go through the kernel's force state: no static
     // partition (its stores are unguarded). One instance runs on the plain kernel layout, a
     // hierarchy on the hierarchical emitter.

@@ -91,4 +91,68 @@ nothing in OpenTitan's RTLMeter build can call them: no DPI import, no C++ main,
 when `design.imports.is_empty() && testbench.is_none() && !cxx_main && !vpi`. A design that can reach its exports keeps the old
 refusal (hier path). Test: `exports_outside_the_top_are_dropped_when_unreachable` (carc-schedule `tests/flatten.rs`).
 
-OpenTitan results: see the hand-back numbers (filled in below).
+### 3.1 Flat OpenTitan: what else had to change (three planner/emitter costs found by building it)
+
+Dropping the exports let `flatten` succeed, and then the flat design hit three costs the hierarchical path never reached:
+
+1. **One variable per replan** (`stat.rs`): "a variable written by both dynamic and static code" returned at the first
+   conflicting variable, so each replan (a 228 274-unit schedule, 17-34 s) moved one variable. It now collects every
+   conflict of the plan and returns once (the `dropped` list already did). 29 replans in 9 minutes had not converged;
+   the plan now ends after 12.
+2. **`quad_cells` rebuilt per process** (`fast/quad.rs`): the four-state fallback built the 400 000-variable cell map
+   (a `format!` per variable) for each of 58 000 dynamic processes; gdb on the generator showed `var_loc`/`quad_cells` in
+   every sample after the last plan (16 minutes without finishing). The map depends only on the instance: it is
+   memoised in `Cx::quad_memo` and shared (`Rc`). Plan to emitted source: 6 minutes.
+3. **Wait terms of a process that reads a native array** (`hier.rs` `collect_rw`): the persistent waiter named
+   `w.i0.s<v>`, a field that does not exist for a native unpacked array (rustc E0609, 15 errors, 5 arrays). The read
+   now reports the `NATARR:<v>` marker the replan already understands, so the array leaves the native fields.
+
+OpenTitan, `CARCILATOR_CODEGEN=native`, RTLMeter flags, 20 GB scope, CPUs 16-31 shared with another lane:
+
+| | v8-size2 (hier path) | here (flat, static path) |
+|---|---|---|
+| generated source | 424 MB, 55 crates | 173 MB |
+| generate + cargo build | 1 755 s (under load) | 1 049 s (17.5 min) |
+| schedule | event kernel | 169 642 static units, 58 582 of 228 274 dynamic (2 269 forced dynamic) |
+| hello | not finished in 2 400 s, simulated time 453 k | **not finished in 1 800 s, and prints nothing** |
+
+The flat model's progress (`CARC_RT_STATS=1`): simulated time 1.49 M after 380 s (37.7 M activations), i.e. well past
+the 1 027 085 where Verilator prints `SW TEST PASSED` and finishes, yet no line of the reference output (the first one is at
+765 125) appears although the build uses `--autoflush`. So the flat OpenTitan is faster than the hierarchical one by
+more than 3x in simulated time per second but **functionally wrong or stuck** (the CPU does not get through the boot ROM, or the
+status monitor never fires); it was not investigated further in this lane. Flattening therefore moves OpenTitan from
+"slow" to "fast and diverging": until that is understood a user is better served by the old refusal.
+`CARC_NATIVE_LOG=1` shows the reason for the flat path (`flatten: 169642 static units`). The previous
+hierarchical result can be had by disabling the flatten with `inline_hier=false`.
+
+## 4. Verification
+
+Binary `carcilator` at HEAD, regress over the scheduling filter plus `t_(time|urandom|random|dpi|flag_timescale)`
+(610 tests):
+
+| run | pass | baseline pass on the same tests | pass->fail | fail->pass |
+|---|---|---|---|---|
+| interp (`--simulator carcilator-interp`) vs `docs/regress-status-v2.tsv` | 313 | 309 | none | `t_flag_timescale`, `t_flag_timescale_override`, `t_flag_timescale_override2`, `t_timescale_default` |
+| native (`CARCILATOR_CODEGEN=native`) vs `docs/regress-status-native.tsv` | 344 | 340 | none | the three `t_flag_timescale*`, `t_dpi_accessors` |
+| native-only (`CARCILATOR_CODEGEN=native-only`) | 343 | 340 | none | the three `t_flag_timescale*` |
+
+(The interp run was made before the three native-only changes of section 3.1, which do not touch the interpreter.)
+`cargo test --release` of carc-schedule, carc-elab, carc-front, carc-codegen-native and the new `timescale_option`
+tests: all pass; `cargo clippy --workspace -D warnings` (the brief's exclusions) clean.
+
+## 5. Not done, and why
+
+* Caliptra `hello` stdout parity: section 1b (three Verilator behaviours that the simulator does not model).
+* Per-instance code sharing: section 2.
+* The scope-keyed `export "DPI-C"` table: section 3 (dropping unreachable exports instead).
+* OpenTitan `hello`: section 3.1 (builds, runs fast, does not terminate).
+
+## 6. Edits outside the owned files
+
+| file | edit |
+|---|---|
+| `crates/carc-codegen-native/src/stat.rs` (v8-speed6) | batch the "written by both" conflicts into one replan (8 lines) |
+| `crates/carc-codegen-native/src/fast.rs`, `fast/quad.rs` (v8-speed6) | `quad_cells` returns an `Rc` memoised per instance; `Fast::cells` is an `Rc<HashMap>` |
+| `crates/carc-codegen-native/src/body.rs` | `Cx::quad_memo` field; `$printtimescale` prints the definition name |
+| `crates/carc-interp/src/sys.rs` | `$printtimescale` prints the definition name |
+| `crates/carc-front/src/compile.rs`, `crates/carc-elab/src/{lib,types,defs}.rs`, `crates/carcilator/src/interp_run.rs` | `--timescale` / `--timescale-override` |

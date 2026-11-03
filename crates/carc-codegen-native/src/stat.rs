@@ -419,6 +419,8 @@ fn plan_with(
         (tf, i32::from(def.time_unit.0), scope)
     };
     let mut alias_ok: BTreeSet<(usize, usize)> = BTreeSet::new();
+    // the alias units that are continuous assignments (not port connections)
+    let mut alias_cont: BTreeSet<(usize, usize)> = BTreeSet::new();
     for u in &statics {
         uniq.insert((insts[&u.inst].def.index(), u.unit.index()));
     }
@@ -564,8 +566,13 @@ fn plan_with(
             let wd =
                 |t: &(String, usize, carc_ir::DefId)| nat_width(d, t.2, carc_ir::VarId::new(t.1));
             let w0 = nat_width(d, wr[0].2, carc_ir::VarId::new(wr[0].1));
-            if w0.is_some() && wd(&rd[0]) == w0 {
+            // (a continuous-assignment copy is aliased only for one-bit signals: clocks and resets)
+            let cont = matches!(unit.origin, UnitOrigin::Proc(_));
+            if w0.is_some() && wd(&rd[0]) == w0 && (!cont || w0 == Some(1)) {
                 alias_ok.insert((di, ui));
+                if cont {
+                    alias_cont.insert((di, ui));
+                }
             }
         }
         fn_io.insert((di, ui), (rd, wr));
@@ -903,6 +910,10 @@ fn plan_with(
         }
     }
     let mut alias: HashMap<String, String> = HashMap::new();
+    let mut cont_taken = 0usize;
+    // targets of aliases that are continuous assignments: their copy stays (the readers that are
+    // not triggers, dynamic code among them, read it); only the triggers sample the source
+    let mut cont_targets: BTreeSet<String> = BTreeSet::new();
     let mut alias_unit: HashMap<String, (usize, usize)> = HashMap::new();
     for u in &statics {
         let i = &insts[&u.inst];
@@ -912,7 +923,44 @@ fn plan_with(
         }
         let (rd, wr) = &fn_io[&key];
         let (wp, rp) = (fullp(i, &wr[0].0, wr[0].1), fullp(i, &rd[0].0, rd[0].1));
+        // A copy by continuous assignment aliases a plain variable or a single-driver wire that no
+        // event-driven code writes, and only when no event-driven code touches the copy: reading
+        // through a resolved net (pads, `tri`, `inout`) or through something dynamic code drives or
+        // watches would make the readers depend on the kernel (`b_pad_gpio_porta` of the XuanTie
+        // gpio left the native fields and the whole plan was refused).
+        if alias_cont.contains(&key) {
+            let src = &d.defs[rd[0].2].vars[carc_ir::VarId::new(rd[0].1)];
+            let plain = match &src.kind {
+                carc_ir::VarKind::Net { resolution, .. } => {
+                    *resolution == carc_ir::Resolution::Wire
+                }
+                _ => true,
+            };
+            if !plain
+                || (rd[0].2 == top_def && dyn_writes.contains(&rd[0].1))
+                || (wr[0].2 == top_def && dyn_refs.contains(&wr[0].1))
+            {
+                continue;
+            }
+        }
+        if alias_cont.contains(&key) {
+            // bisect knob for a plan that fails with aliases: accept only the first N
+            let lim: usize = std::env::var("CARC_ALIAS_LIMIT")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(usize::MAX);
+            if cont_taken >= lim {
+                continue;
+            }
+            cont_taken += 1;
+            if std::env::var_os("CARC_ALIAS_LOG").is_some() && cont_taken <= 5 {
+                eprintln!("ALIAS taken #{cont_taken}: {wp} <- {rp}");
+            }
+        }
         if wp != rp && nwriters.get(&wp) == Some(&1) {
+            if alias_cont.contains(&key) {
+                cont_targets.insert(wp.clone());
+            }
             alias.insert(wp.clone(), rp);
             alias_unit.insert(wp, (u.inst.index(), u.unit.index()));
         }
@@ -928,11 +976,28 @@ fn plan_with(
         for u in &statics {
             let i = &insts[&u.inst];
             let key = (i.def.index(), u.unit.index());
-            if shown < 6 && alias_ok.contains(&key) {
+            if alias_ok.contains(&key)
+                && (shown < 6 || {
+                    let (rd, wr) = &fn_io[&key];
+                    fullp(i, &wr[0].0, wr[0].1).contains("pad")
+                        || fullp(i, &rd[0].0, rd[0].1).contains("pad")
+                })
+            {
                 let (rd, wr) = &fn_io[&key];
                 let (wp, rp) = (fullp(i, &wr[0].0, wr[0].1), fullp(i, &rd[0].0, rd[0].1));
+                let nm = |t: &(String, usize, carc_ir::DefId)| {
+                    d.defs[t.2].vars[carc_ir::VarId::new(t.1)]
+                        .name
+                        .as_str()
+                        .to_string()
+                };
                 eprintln!(
-                    "ALIAS unit {key:?}: {wp} <- {rp} nwriters {:?}",
+                    "ALIAS unit {key:?}: {wp} <- {rp} ({} <- {}) cont {} nwriters {:?}",
+                    d.defs[wr[0].2].vars[carc_ir::VarId::new(wr[0].1)]
+                        .name
+                        .as_str(),
+                    nm(&rd[0]),
+                    alias_cont.contains(&key),
                     nwriters.get(&wp)
                 );
                 shown += 1;
@@ -993,6 +1058,7 @@ fn plan_with(
                 continue;
             };
             if !reads_all.contains(w)
+                && !cont_targets.contains(w)
                 && !dyn_evt.contains(&v)
                 && !dyn_writes.contains(&v)
                 && !init_refs.contains(&v)

@@ -3992,6 +3992,68 @@ fn plan_with(
     let clk_words_n = clk_words;
     let mut arm_run: Vec<Vec<(usize, String)>> = vec![Vec::new(); clk_words_n];
     let mut arm_commit: Vec<Vec<(usize, String)>> = vec![Vec::new(); clk_words_n];
+    // Array targets committed by the end of their writer's own dispatch arm instead of the second
+    // pass (`ccm`): the array has one writer unit, which is the only clocked unit reading it, and
+    // no event-driven code writes it. The queue still holds the writes until the unit returns, so
+    // its own reads see the old contents; no other clocked unit runs between the unit and the
+    // pass, and comb logic runs after both, so nothing can tell the commit moved. The marks the
+    // commit sets (the unit's own bit, the comb readers) are only consumed after the run phase.
+    // `CARC_NO_INLINE_ARR=1` (generation time) keeps the pass, for an A/B run.
+    let mut inline_arr: BTreeSet<((usize, usize), usize)> = BTreeSet::new();
+    if use_disp && std::env::var_os("CARC_NO_INLINE_ARR").is_none() {
+        let mut in_groups: HashMap<(usize, usize), usize> = HashMap::new();
+        for (_, us) in &mgroups {
+            for u in us {
+                *in_groups
+                    .entry((insts[&u.inst].def.index(), u.unit.index()))
+                    .or_default() += 1;
+            }
+        }
+        let mut wr_u: HashMap<String, BTreeSet<(usize, usize)>> = HashMap::new();
+        let mut rd_u: HashMap<String, BTreeSet<(usize, usize)>> = HashMap::new();
+        for u in &statics {
+            let i = &insts[&u.inst];
+            let key = (i.def.index(), u.unit.index());
+            let Some((rd, wr)) = fn_io.get(&key) else {
+                continue;
+            };
+            for (pre, v, _, _, _) in wr {
+                wr_u.entry(fullp(i, pre, *v)).or_default().insert(key);
+            }
+            if clocked_units.contains(&key) {
+                for (pre, v, _) in rd {
+                    rd_u.entry(fullp(i, pre, *v)).or_default().insert(key);
+                }
+            }
+        }
+        for (_, us) in &mgroups {
+            for u in us {
+                let i = &insts[&u.inst];
+                let key = (i.def.index(), u.unit.index());
+                let Some((_, wr)) = fn_io.get(&key) else {
+                    continue;
+                };
+                for (pre, v, owner, nba, _) in wr {
+                    if !*nba
+                        || nat_array(d, *owner, carc_ir::VarId::new(*v)).is_none()
+                        || in_groups.get(&key) != Some(&1)
+                        || (pre == "s" && *owner == top_def && dyn_writes.contains(v))
+                    {
+                        continue;
+                    }
+                    let full = fullp(i, pre, *v);
+                    let only_me = |m: Option<&BTreeSet<(usize, usize)>>| {
+                        m.is_none_or(|m| m.iter().all(|k| *k == key))
+                    };
+                    if wr_u.get(&full).is_some_and(|w| w.len() == 1 && w.contains(&key))
+                        && only_me(rd_u.get(&full))
+                    {
+                        inline_arr.insert((key, *v));
+                    }
+                }
+            }
+        }
+    }
     for (gi, (gtrigs, gunits)) in mgroups.iter().enumerate() {
         let mut cond: Vec<String> = gtrigs
             .iter()
@@ -4136,6 +4198,7 @@ fn plan_with(
             }
             // the commit of the unit's non-blocking targets (use_disp: run for the units that ran)
             let mut ucommit = String::new();
+            let mut uinline = String::new();
             let mut ucopy = String::new();
             let mut unit_seen: BTreeSet<String> = BTreeSet::new();
             if let Some((_, wr)) = fn_io.get(&ukey) {
@@ -4150,7 +4213,15 @@ fn plan_with(
                         };
                         if first {
                             let m = marks_for(*v, None);
-                            let out = if gd { &mut ucommit } else { &mut gcommit };
+                            let out = if gd {
+                                if inline_arr.contains(&(ukey, *v)) {
+                                    &mut uinline
+                                } else {
+                                    &mut ucommit
+                                }
+                            } else {
+                                &mut gcommit
+                            };
                             if let Some(na) = nat_array(d, *owner, carc_ir::VarId::new(*v)) {
                                 let upd = if na.ew > 128 {
                                     "for k in 0..e.len() { e[k] = (e[k] & !m[k]) | (x[k] & m[k]); }"
@@ -4200,7 +4271,7 @@ fn plan_with(
                 }
             }
             if let Some((b, pre, inner)) = pending_arm.take() {
-                arm_run[b / 64].push((b % 64, format!("{{ {pre}{ucopy}{inner} }}")));
+                arm_run[b / 64].push((b % 64, format!("{{ {pre}{ucopy}{inner}{uinline} }}")));
             }
             if gd && !ucommit.is_empty() {
                 let b = clk_bit[&ukey];
@@ -4289,6 +4360,13 @@ fn plan_with(
                 .iter()
                 .map(|(b, t)| format!("            {b} => {{ {t} }}\n"))
                 .collect();
+            // only the units with a commit left for the second pass leave a bit for it
+            let rn_mask = arm_commit[w].iter().fold(0u64, |m, (b, _)| m | (1u64 << b));
+            let rn_line = if rn_mask != 0 {
+                format!("        s.rn[{w}] |= bit & {rn_mask:#x}u64;\n")
+            } else {
+                String::new()
+            };
             let or_always = if always[w] != 0 {
                 format!("    s.cm[{w}] |= {:#x}u64;\n", always[w])
             } else {
@@ -4296,7 +4374,7 @@ fn plan_with(
             };
             let _ = write!(
                 code,
-                "#[inline(never)]\nfn crun{w}(s: &mut D{tdi}, k: &mut Kernel<World>, fw: u64) {{\n{or_always}    let mut pos = 0u32;\n    loop {{\n        let m = s.cm[{w}] & fw & (u64::MAX << pos);\n        if m == 0 {{\n            break;\n        }}\n        let b = m.trailing_zeros();\n        let bit = 1u64 << b;\n        s.cm[{w}] &= !bit;\n        s.rn[{w}] |= bit;\n        match b {{\n{arms}            _ => {{}}\n        }}\n        if b == 63 {{\n            break;\n        }}\n        pos = b + 1;\n    }}\n}}\n\n"
+                "#[inline(never)]\nfn crun{w}(s: &mut D{tdi}, k: &mut Kernel<World>, fw: u64) {{\n{or_always}    let mut pos = 0u32;\n    loop {{\n        let m = s.cm[{w}] & fw & (u64::MAX << pos);\n        if m == 0 {{\n            break;\n        }}\n        let b = m.trailing_zeros();\n        let bit = 1u64 << b;\n        s.cm[{w}] &= !bit;\n{rn_line}        match b {{\n{arms}            _ => {{}}\n        }}\n        if b == 63 {{\n            break;\n        }}\n        pos = b + 1;\n    }}\n}}\n\n"
             );
             functions += 1;
             let arms: String = merge_arms(&arm_commit[w])

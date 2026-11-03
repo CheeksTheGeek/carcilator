@@ -1636,3 +1636,48 @@ fn clock_bit_copies_share_the_root_trigger() {
     assert!(on <= 4, "{on} clocked groups with bit copies (expected the root's, the gated clock's)");
     assert!(off > on + 4, "{off} groups without, {on} with");
 }
+
+/// A clocked unit that is the only writer and the only clocked reader of an array commits its
+/// queue at the end of its own dispatch arm: the array leaves the second pass (`ccm`). An array
+/// another clocked unit reads, or two units write, keeps it. Red first: with
+/// `CARC_NO_INLINE_ARR=1` every queue is drained in `ccm`.
+#[test]
+fn array_commit_moves_into_the_writers_arm_when_nothing_else_reads_it() {
+    static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/array_inline_commit.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    // drains inside the `ccm` functions of the generated source
+    let in_ccm = |src: &str| {
+        let mut n = 0;
+        let mut inside = false;
+        for l in src.lines() {
+            if l.starts_with("pub(crate) fn ccm") || l.starts_with("fn ccm") {
+                inside = true;
+            } else if l.starts_with("}") {
+                inside = false;
+            }
+            if inside && l.contains(".drain(..)") {
+                n += 1;
+            }
+        }
+        n
+    };
+    let total = |src: &str| src.matches(".drain(..)").count();
+    // SAFETY: serialised by ENV.
+    unsafe { std::env::remove_var("CARC_NO_INLINE_ARR") };
+    let got = run_generated(&d, "array_inline");
+    let (on, on_total) = (in_ccm(&last_source()), total(&last_source()));
+    unsafe { std::env::set_var("CARC_NO_INLINE_ARR", "1") };
+    let got_off = run_generated(&d, "array_inline_off");
+    let (off, off_total) = (in_ccm(&last_source()), total(&last_source()));
+    unsafe { std::env::remove_var("CARC_NO_INLINE_ARR") };
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert_eq!(want, got_off, "native (switch off) differs from the interpreter");
+    assert!(got.1.contains("sum="), "{}", got.1);
+    assert_eq!(on_total, off_total, "same queues either way");
+    assert!(off >= 2, "{off} drains in ccm without the switch (ram and shared)");
+    assert!(on + 1 <= off, "{on} drains in ccm with, {off} without: the RAM did not move");
+    assert!(on >= 1, "`shared` must keep the second pass: {on} drains in ccm");
+}

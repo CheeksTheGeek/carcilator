@@ -985,3 +985,9 @@ shadow commits), the kernel's clock-generator path 35 % (settle 8 %, run_thread 
 its coroutine resume. Not done: a cheaper clock-generator path (kernel work, outside this lane's owned files) and a minimum
 feedback-arc ordering instead of the DFS heuristic. `perf record -e instructions:u` misattributes samples to stalled stores
 (`push_back_mut` showed 12 % at ~245 instructions per call, impossible for 30 instructions); the table above uses IBS.
+
+Regress (final binary, scheduling filter plus `t_(x_|four|case|unopt)`, 484 tests, `-j 2`): native 339 pass in `regress-status-native.tsv`'s
+rows, 339 now with one gain (`t_timing_osc`) and one loss (`t_timing_timescale`); interp 322 against 324, losses `t_scheduling_2` and
+`t_timing_timescale`. Both losses reproduce on the unchanged base integ/v22 (d42a9c6: interp fails both, native fails
+`t_timing_timescale`), so they come from earlier work on the integration branch, not from this lane (the interpreter does not run
+any of the changed code).

@@ -1,0 +1,597 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Two-plane (value, unknown) four-state values of at most 128 bits held in registers.
+//!
+//! [`Q`] is a `Copy` counterpart of [`BitVec`] for the generated code of the typed emitter
+//! (`carc-codegen-native` `fast.rs`): per bit `(v, u)`: `(0,0)` is 0, `(1,0)` is 1, `(0,1)` is X,
+//! `(1,1)` is Z; bits at and above the width are zero in both planes. Every operation here equals
+//! the corresponding [`ops`] function on [`BitVec`] bit for bit (including the canonical form of
+//! the unknown bits: bitwise operators turn Z into X, a resize keeps Z); `tests/quad_diff.rs`
+//! compares them over random four-state operands. Operations that are not worth a register
+//! version (division, modulus, power) convert to [`BitVec`] and back, so they are exact too.
+
+use super::bitvec::{Bit, BitVec};
+use super::ops::{self, Bop, Uop};
+
+/// A four-state value of `w <= 128` bits.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Q {
+    pub w: u32,
+    pub v: u128,
+    pub u: u128,
+}
+
+/// Mask of the low `w` bits.
+#[inline(always)]
+const fn mk(w: u32) -> u128 {
+    if w >= 128 { !0 } else { (1u128 << w) - 1 }
+}
+
+/// `x << n`, zero when `n` is 128 or more.
+#[inline(always)]
+const fn shl_z(x: u128, n: u32) -> u128 {
+    if n >= 128 { 0 } else { x << n }
+}
+
+impl Q {
+    /// From planes; bits at and above `w` are dropped.
+    #[inline(always)]
+    pub const fn new(w: u32, v: u128, u: u128) -> Q {
+        let m = mk(w);
+        Q {
+            w,
+            v: v & m,
+            u: u & m,
+        }
+    }
+    /// A known value.
+    #[inline(always)]
+    pub const fn int(w: u32, x: u128) -> Q {
+        Q::new(w, x, 0)
+    }
+    /// Every bit X.
+    #[inline(always)]
+    pub const fn all_x(w: u32) -> Q {
+        Q {
+            w,
+            v: 0,
+            u: mk(w),
+        }
+    }
+    #[inline(always)]
+    fn bit1(b: Bit) -> Q {
+        match b {
+            Bit::Zero => Q { w: 1, v: 0, u: 0 },
+            Bit::One => Q { w: 1, v: 1, u: 0 },
+            _ => Q { w: 1, v: 0, u: 1 },
+        }
+    }
+    /// From a vector of at most 128 bits.
+    #[inline]
+    pub fn from_bv(b: &BitVec) -> Q {
+        let (v, u) = (b.val_plane(), b.unk_plane());
+        let hi = |p: &[u64]| p.get(1).copied().unwrap_or(0) as u128;
+        Q {
+            w: b.width(),
+            v: v[0] as u128 | (hi(v) << 64),
+            u: u[0] as u128 | (hi(u) << 64),
+        }
+    }
+    /// As a vector.
+    #[inline]
+    pub fn to_bv(self) -> BitVec {
+        BitVec::from_planes(
+            self.w,
+            &[self.v as u64, (self.v >> 64) as u64],
+            &[self.u as u64, (self.u >> 64) as u64],
+        )
+    }
+    /// The value of a two-state type of width `w`: truncated or zero-extended, X/Z read as 0
+    /// (`ops::fit` with `four_state = false`).
+    #[inline(always)]
+    pub const fn to_int(self, w: u32) -> u128 {
+        (self.v & !self.u) & mk(w)
+    }
+    /// `ops::fit`.
+    #[inline(always)]
+    pub fn fit(self, w: u32, four: bool) -> Q {
+        let r = self.resize(w);
+        if !four && r.u != 0 {
+            Q {
+                w,
+                v: r.v & !r.u,
+                u: 0,
+            }
+        } else {
+            r
+        }
+    }
+    /// Truncate or zero-extend.
+    #[inline(always)]
+    pub const fn resize(self, w: u32) -> Q {
+        Q::new(w, self.v, self.u)
+    }
+    /// `BitVec::sext`: extend repeating the MSB (also X and Z).
+    #[inline(always)]
+    pub const fn sext(self, w: u32) -> Q {
+        if w > self.w && self.w > 0 {
+            let m = self.w - 1;
+            let extra = mk(w) & !mk(self.w);
+            let (fv, fu) = ((self.v >> m) & 1, (self.u >> m) & 1);
+            Q {
+                w,
+                v: self.v | if fv == 1 { extra } else { 0 },
+                u: self.u | if fu == 1 { extra } else { 0 },
+            }
+        } else {
+            self.resize(w)
+        }
+    }
+    #[inline(always)]
+    pub const fn extend(self, w: u32, signed: bool) -> Q {
+        if signed { self.sext(w) } else { self.resize(w) }
+    }
+    /// Bit `i`; out of range reads X.
+    pub fn bit(self, i: u32) -> Bit {
+        if i >= self.w {
+            return Bit::X;
+        }
+        match ((self.v >> i) & 1, (self.u >> i) & 1) {
+            (0, 0) => Bit::Zero,
+            (1, 0) => Bit::One,
+            (0, _) => Bit::X,
+            _ => Bit::Z,
+        }
+    }
+    /// Any X or Z bit.
+    #[inline(always)]
+    pub const fn has_unknown(self) -> bool {
+        self.u != 0
+    }
+    /// `BitVec::truth`: One if any bit is 1, Zero if all bits are 0, else X.
+    #[inline(always)]
+    pub fn truth(self) -> Bit {
+        if self.v & !self.u != 0 {
+            Bit::One
+        } else if self.u != 0 {
+            Bit::X
+        } else {
+            Bit::Zero
+        }
+    }
+    /// Does a branch on this value take the true side (`truth() == One`)?
+    #[inline(always)]
+    pub const fn is_one(self) -> bool {
+        self.v & !self.u != 0
+    }
+
+    // ---- unary ----------------------------------------------------------------------------
+
+    #[inline(always)]
+    pub const fn not(self) -> Q {
+        Q {
+            w: self.w,
+            v: !self.v & !self.u & mk(self.w),
+            u: self.u,
+        }
+    }
+    #[inline(always)]
+    fn neg(self) -> Q {
+        if self.u != 0 {
+            Q::all_x(self.w)
+        } else {
+            Q::new(self.w, (!self.v).wrapping_add(1), 0)
+        }
+    }
+    #[inline(always)]
+    fn red_and(self) -> Q {
+        let any_zero = self.w > 0 && (!self.v & !self.u) & mk(self.w) != 0;
+        Q::bit1(if any_zero {
+            Bit::Zero
+        } else if self.u != 0 {
+            Bit::X
+        } else {
+            Bit::One
+        })
+    }
+    #[inline(always)]
+    fn red_xor(self) -> Q {
+        if self.u != 0 {
+            return Q::bit1(Bit::X);
+        }
+        Q::bit1(if self.v.count_ones() % 2 == 1 {
+            Bit::One
+        } else {
+            Bit::Zero
+        })
+    }
+    #[inline(always)]
+    fn log_not(self) -> Q {
+        Q::bit1(match self.truth() {
+            Bit::One => Bit::Zero,
+            Bit::Zero => Bit::One,
+            _ => Bit::X,
+        })
+    }
+    /// `ops::un`.
+    #[inline(always)]
+    pub fn un(op: Uop, a: Q, w: u32, four: bool) -> Q {
+        let r = match op {
+            Uop::Neg => a.neg(),
+            Uop::Not => a.not(),
+            Uop::RedAnd => a.red_and(),
+            Uop::RedOr => Q::bit1(a.truth()),
+            Uop::RedXor => a.red_xor(),
+            Uop::RedNand => a.red_and().not(),
+            Uop::RedNor => Q::bit1(a.truth()).not(),
+            Uop::RedXnor => a.red_xor().not(),
+            Uop::LogNot => a.log_not(),
+        };
+        r.fit(w, four)
+    }
+
+    // ---- binary ---------------------------------------------------------------------------
+
+    #[inline(always)]
+    fn and(self, o: Q) -> Q {
+        let w = self.w.max(o.w);
+        let (a, b) = (self.resize(w), o.resize(w));
+        let a0 = !a.v & !a.u;
+        let b0 = !b.v & !b.u;
+        let one = a.v & !a.u & b.v & !b.u;
+        let zero = a0 | b0;
+        Q::new(w, one, !(one | zero))
+    }
+    #[inline(always)]
+    fn or(self, o: Q) -> Q {
+        let w = self.w.max(o.w);
+        let (a, b) = (self.resize(w), o.resize(w));
+        let one = (a.v & !a.u) | (b.v & !b.u);
+        let zero = !a.v & !a.u & !b.v & !b.u;
+        Q::new(w, one, !(one | zero))
+    }
+    #[inline(always)]
+    fn xor(self, o: Q) -> Q {
+        let w = self.w.max(o.w);
+        let (a, b) = (self.resize(w), o.resize(w));
+        let u = a.u | b.u;
+        Q::new(w, (a.v ^ b.v) & !u, u)
+    }
+    #[inline(always)]
+    fn eq(self, o: Q) -> Q {
+        let w = self.w.max(o.w);
+        let (a, b) = (self.resize(w), o.resize(w));
+        let known = !a.u & !b.u;
+        if (a.v ^ b.v) & known != 0 {
+            Q::bit1(Bit::Zero)
+        } else if a.u | b.u != 0 {
+            Q::bit1(Bit::X)
+        } else {
+            Q::bit1(Bit::One)
+        }
+    }
+    #[inline(always)]
+    fn case_eq(self, o: Q) -> Q {
+        let w = self.w.max(o.w);
+        let (a, b) = (self.resize(w), o.resize(w));
+        Q::bit1(if a == b { Bit::One } else { Bit::Zero })
+    }
+    fn wild_eq(self, o: Q) -> Q {
+        let w = self.w.max(o.w);
+        let (a, b) = (self.resize(w), o.resize(w));
+        let rel = !b.u & mk(w);
+        let bad_x = rel & a.u;
+        let bad_d = rel & !a.u & (a.v ^ b.v);
+        let bad = bad_x | bad_d;
+        if bad == 0 {
+            return Q::bit1(Bit::One);
+        }
+        let low = bad & bad.wrapping_neg();
+        Q::bit1(if bad_x & low != 0 { Bit::X } else { Bit::Zero })
+    }
+    /// Known-value ordering of two vectors of equal width: -1, 0, 1.
+    #[inline(always)]
+    fn rel(self, o: Q, signed: bool, f: impl Fn(i8) -> bool) -> Q {
+        if self.u != 0 || o.u != 0 {
+            return Q::bit1(Bit::X);
+        }
+        let w = self.w.max(o.w);
+        let (a, b) = (self.extend(w, signed), o.extend(w, signed));
+        let c = if signed && w > 0 {
+            let sh = 128 - w;
+            let (x, y) = (((a.v << sh) as i128) >> sh, ((b.v << sh) as i128) >> sh);
+            (x > y) as i8 - (x < y) as i8
+        } else {
+            (a.v > b.v) as i8 - (a.v < b.v) as i8
+        };
+        Q::bit1(if f(c) { Bit::One } else { Bit::Zero })
+    }
+    #[inline(always)]
+    fn log_and(self, o: Q) -> Q {
+        Q::bit1(match (self.truth(), o.truth()) {
+            (Bit::Zero, _) | (_, Bit::Zero) => Bit::Zero,
+            (Bit::One, Bit::One) => Bit::One,
+            _ => Bit::X,
+        })
+    }
+    #[inline(always)]
+    fn log_or(self, o: Q) -> Q {
+        Q::bit1(match (self.truth(), o.truth()) {
+            (Bit::One, _) | (_, Bit::One) => Bit::One,
+            (Bit::Zero, Bit::Zero) => Bit::Zero,
+            _ => Bit::X,
+        })
+    }
+    /// Shift amount: `None` when unknown, `u32::MAX as usize` when it does not fit.
+    #[inline(always)]
+    fn amount(o: Q) -> Option<usize> {
+        if o.u != 0 {
+            None
+        } else if o.v > u128::from(u32::MAX) {
+            Some(usize::MAX)
+        } else {
+            Some(o.v as usize)
+        }
+    }
+    #[inline(always)]
+    fn shl(self, n: Q) -> Q {
+        let Some(n) = Q::amount(n) else {
+            return Q::all_x(self.w);
+        };
+        if n < self.w as usize {
+            Q::new(self.w, self.v << n, self.u << n)
+        } else {
+            Q::new(self.w, 0, 0)
+        }
+    }
+    #[inline(always)]
+    fn shr(self, n: Q) -> Q {
+        let Some(n) = Q::amount(n) else {
+            return Q::all_x(self.w);
+        };
+        if n < self.w as usize {
+            Q::new(self.w, self.v >> n, self.u >> n)
+        } else {
+            Q::new(self.w, 0, 0)
+        }
+    }
+    #[inline(always)]
+    fn shrs(self, n: Q, signed: bool) -> Q {
+        if !signed {
+            return self.shr(n);
+        }
+        let Some(n) = Q::amount(n) else {
+            return Q::all_x(self.w);
+        };
+        let (fv, fu) = if self.w == 0 {
+            (0, 1)
+        } else {
+            ((self.v >> (self.w - 1)) & 1, (self.u >> (self.w - 1)) & 1)
+        };
+        let m = mk(self.w);
+        let n = n.min(self.w as usize);
+        let low = mk(self.w - n as u32);
+        let top = m & !low;
+        let (sv, su) = if n >= 128 {
+            (0, 0)
+        } else {
+            (self.v >> n, self.u >> n)
+        };
+        Q::new(
+            self.w,
+            (sv & low) | if fv == 1 { top } else { 0 },
+            (su & low) | if fu == 1 { top } else { 0 },
+        )
+    }
+    /// `ops::bin`.
+    #[inline(always)]
+    pub fn bin(op: Bop, a: Q, sa: bool, b: Q, sb: bool, w: u32, four: bool) -> Q {
+        let signed = sa && sb;
+        let shift_or_pow = matches!(op, Bop::Shl | Bop::Shr | Bop::AShr | Bop::Pow);
+        let logical = matches!(
+            op,
+            Bop::LogAnd | Bop::LogOr | Bop::LogImpl | Bop::LogEquiv
+        );
+        let (x, y) = if !shift_or_pow && !logical {
+            let m = a.w.max(b.w);
+            (a.extend(m, sa && signed), b.extend(m, sb && signed))
+        } else {
+            (a, b)
+        };
+        let r = match op {
+            Bop::Add => {
+                let w = x.w.max(y.w);
+                if x.u | y.u != 0 {
+                    Q::all_x(w)
+                } else {
+                    Q::new(w, x.v.wrapping_add(y.v), 0)
+                }
+            }
+            Bop::Sub => {
+                let w = x.w.max(y.w);
+                if x.u | y.u != 0 {
+                    Q::all_x(w)
+                } else {
+                    Q::new(w, x.v.wrapping_sub(y.v), 0)
+                }
+            }
+            Bop::Mul => {
+                let w = x.w.max(y.w);
+                if x.u | y.u != 0 {
+                    Q::all_x(w)
+                } else {
+                    Q::new(w, x.v.wrapping_mul(y.v), 0)
+                }
+            }
+            Bop::Div | Bop::Mod | Bop::Pow => {
+                return Q::from_bv(&ops::bin(op, &a.to_bv(), sa, &b.to_bv(), sb, w, four));
+            }
+            Bop::And => x.and(y),
+            Bop::Or => x.or(y),
+            Bop::Xor => x.xor(y),
+            Bop::Xnor => x.xor(y).not(),
+            Bop::Shl => x.shl(y),
+            Bop::Shr => x.shr(y),
+            Bop::AShr => x.shrs(y, sa),
+            Bop::Eq => x.eq(y),
+            Bop::Ne => x.eq(y).log_not(),
+            Bop::CaseEq => x.case_eq(y),
+            Bop::CaseNe => x.case_eq(y).log_not(),
+            Bop::WildEq => x.wild_eq(y),
+            Bop::WildNe => x.wild_eq(y).log_not(),
+            Bop::Lt => x.rel(y, signed, |c| c < 0),
+            Bop::Le => x.rel(y, signed, |c| c <= 0),
+            Bop::Gt => x.rel(y, signed, |c| c > 0),
+            Bop::Ge => x.rel(y, signed, |c| c >= 0),
+            Bop::LogAnd => x.log_and(y),
+            Bop::LogOr => x.log_or(y),
+            Bop::LogImpl => x.log_not().log_or(y),
+            Bop::LogEquiv => {
+                let (p, q) = (x.log_not().log_or(y), y.log_not().log_or(x));
+                p.log_and(q)
+            }
+        };
+        r.fit(w, four)
+    }
+
+    // ---- selection, concatenation, conditional ---------------------------------------------
+
+    /// `BitVec::sel`: bits `[lsb +: width]`; bits outside the source read X.
+    #[inline]
+    pub fn sel(self, lsb: i64, width: u32) -> Q {
+        if width == 0 {
+            return Q::new(0, 0, 0);
+        }
+        if lsb >= 0 && (lsb as u64) + u64::from(width) <= u64::from(self.w) {
+            return Q::new(width, self.v >> lsb, self.u >> lsb);
+        }
+        let (mut v, mut u) = (0u128, 0u128);
+        for i in 0..width {
+            let src = lsb.saturating_add(i64::from(i));
+            let b = if src < 0 {
+                Bit::X
+            } else {
+                self.bit(src.min(i64::from(u32::MAX)) as u32)
+            };
+            let (bv, bu) = match b {
+                Bit::Zero => (0, 0),
+                Bit::One => (1, 0),
+                Bit::X => (0, 1),
+                Bit::Z => (1, 1),
+            };
+            v |= bv << i;
+            u |= bu << i;
+        }
+        Q::new(width, v, u)
+    }
+    /// `ops::extract`.
+    #[inline]
+    pub fn extract(self, lsb: Option<i64>, width: u32, w: u32, four: bool) -> Q {
+        match lsb {
+            Some(l) => self.sel(l, width).fit(w, four),
+            None => Q::all_x(width).fit(w, four),
+        }
+    }
+    /// `BitVec::set_slice` (out-of-range bits are dropped).
+    #[inline]
+    pub fn set_slice(self, lsb: i64, src: Q) -> Q {
+        if src.w == 0 {
+            return self;
+        }
+        if lsb >= 0 && (lsb as u64) + u64::from(src.w) <= u64::from(self.w) {
+            let m = mk(src.w) << lsb;
+            return Q {
+                w: self.w,
+                v: (self.v & !m) | (src.v << lsb),
+                u: (self.u & !m) | (src.u << lsb),
+            };
+        }
+        let (mut v, mut u) = (self.v, self.u);
+        for i in 0..src.w {
+            let d = lsb.saturating_add(i64::from(i));
+            if d >= 0 && d < i64::from(self.w) {
+                let m = 1u128 << d;
+                v = (v & !m) | (((src.v >> i) & 1) << d);
+                u = (u & !m) | (((src.u >> i) & 1) << d);
+            }
+        }
+        Q {
+            w: self.w,
+            v,
+            u,
+        }
+    }
+    /// `ops::concat`: the first part is the most significant.
+    #[inline]
+    pub fn concat(parts: &[Q], w: u32, four: bool) -> Q {
+        let (mut v, mut u, mut at) = (0u128, 0u128, 0u32);
+        for p in parts.iter().rev() {
+            v |= shl_z(p.v, at);
+            u |= shl_z(p.u, at);
+            at += p.w;
+        }
+        Q::new(at, v, u).fit(w, four)
+    }
+    /// `ops::replicate`.
+    #[inline]
+    pub fn replicate(self, n: u32, w: u32, four: bool) -> Q {
+        let (mut v, mut u) = (0u128, 0u128);
+        for k in 0..n {
+            v |= shl_z(self.v, k * self.w);
+            u |= shl_z(self.u, k * self.w);
+        }
+        Q::new(self.w * n, v, u).fit(w, four)
+    }
+    /// `ops::sext`.
+    #[inline(always)]
+    pub fn sext_fit(self, w: u32, four: bool) -> Q {
+        self.sext(w).fit(w, four)
+    }
+    /// `ops::mux` (the known-selector arms return the operand unchanged).
+    #[inline]
+    pub fn mux(c: Q, a: Q, b: Q, w: u32, four: bool) -> Q {
+        match c.truth() {
+            Bit::One => a,
+            Bit::Zero => b,
+            _ => {
+                let m = a.w.max(b.w);
+                let (x, y) = (a.resize(m), b.resize(m));
+                let u = ((x.v ^ y.v) | (x.u ^ y.u) | x.u) & mk(m);
+                Q::new(m, x.v & !u, u).fit(w, four)
+            }
+        }
+    }
+    /// `ops::index`.
+    #[inline]
+    pub fn index(self, signed: bool) -> Option<i64> {
+        if self.u != 0 {
+            return None;
+        }
+        if signed && self.w > 0 && (self.v >> (self.w - 1)) & 1 == 1 {
+            let mag = (!self.v).wrapping_add(1) & mk(self.w);
+            return if mag <= 1 << 63 {
+                Some((mag as i64).wrapping_neg())
+            } else {
+                None
+            };
+        }
+        i64::try_from(self.v).ok()
+    }
+    /// `ops::case_match` (`mode`: 0 case, 1 casez, 2 casex, 3 inside).
+    #[inline]
+    pub fn case_match(mode: u8, v: Q, item: Q) -> bool {
+        let w = v.w.max(item.w);
+        let (a, b) = (v.resize(w), item.resize(w));
+        let m = mk(w);
+        let diff = ((a.v ^ b.v) | (a.u ^ b.u)) & m;
+        match mode {
+            0 => diff == 0,
+            1 => diff & !(a.v & a.u) & !(b.v & b.u) == 0,
+            2 => diff & !a.u & !b.u == 0,
+            _ => !b.u & m & (a.u | (a.v ^ b.v)) == 0,
+        }
+    }
+    /// `ops::case_range`.
+    pub fn case_range(v: Q, lo: Q, hi: Q, signed: bool) -> bool {
+        ops::case_range(&v.to_bv(), &lo.to_bv(), &hi.to_bv(), signed)
+    }
+}

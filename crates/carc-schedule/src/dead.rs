@@ -30,11 +30,25 @@
 //! side effect, suspension, force, DPI, opaque call or non-blocking write, no access to package,
 //! class or unresolved storage, and a body with no function call, system call or `Triggered`
 //! operation (a call may have effects the footprint does not show; `$random` advances a stream).
-//! A settle loop is removed or kept whole.
+//! A settle loop is removed or kept whole. Coverage points are `SysFn::Cov` calls, so a unit that
+//! contains one is never a candidate and what it reads stays needed.
 //!
 //! The pass is a backward liveness: cells needed by observers, a candidate step that writes a
 //! needed cell is live and its reads become needed, to a fixpoint; the other candidates are dead.
 //! Cell granularity (not bits): coarser than necessary, never unsound.
+//!
+//! # Verilator code read
+//!
+//! `V3Dead.cpp` (header comment, `DeadVertex`): removes unreferenced modules and *variables* by a
+//! reference graph. That is the static half of this pass; it works on variables, so the
+//! assignment that drives an unreferenced variable goes with the variable. Departures: the
+//! graph here is over combinational *steps* and cells of the schedule (a step is removed when
+//! nothing it writes is needed, transitively), and the roots are named above (Verilator's are
+//! its public/port/trace flags). Not done here: the dynamic half of the design note (logic whose
+//! observers are switched off at run time: `$dumpoff`, a disabled assertion, a VPI callback not
+//! registered); that needs a live/dead bit per step tested on the hot path. The switch
+//! `CARC_NO_DEAD` is read at generation time for the same reason (a run-time switch would cost
+//! what the pass saves).
 //!
 //! The interpreter (`carc-interp`) ignores the result: it keeps evaluating every process as the
 //! event-driven oracle, so interpreter and native output equal exactly when the removal is

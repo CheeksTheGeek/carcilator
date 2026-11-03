@@ -26,6 +26,9 @@ pub fn route(d: &Diagnostic) -> Option<Option<Routed>> {
         }));
     }
     let src = d.source.as_deref()?;
+    if d.code == diag::EnumValueSizeMismatch {
+        return Some(enum_item_width(d, src));
+    }
     let coded = |severity, code, message: &str| {
         Some(Some(Routed {
             severity,
@@ -505,4 +508,53 @@ mod virtual_tests {
             "addr"
         ));
     }
+}
+
+/// A sized literal enum value of the wrong width (6.19): Verilator's WIDTHTRUNC / WIDTHEXPAND on
+/// the item (V3Width.cpp `Operator ENUMITEM`), `None` (dropped, as before) for any other
+/// expression, whose text Verilator prints as a node dump.
+fn enum_item_width(d: &Diagnostic, src: &str) -> Option<Routed> {
+    let nums: Vec<u32> = d
+        .message
+        .split(|c: char| !c.is_ascii_digit())
+        .filter_map(|w| w.parse().ok())
+        .collect();
+    let (got, want) = (*nums.first()?, *nums.get(1)?);
+    let text = src.get(d.byte_offset..d.byte_offset + d.byte_len)?.trim();
+    // `W'h2`, `4'b0011`, `'sd5`: the digits and base after the quote.
+    let (size, rest) = text.split_once('\'')?;
+    let size: u32 = size.trim().parse().ok()?;
+    if size != got {
+        return None;
+    }
+    let rest = rest.trim_start_matches(['s', 'S']);
+    let (base, digits) = rest.split_at(1);
+    let radix = match base.to_ascii_lowercase().as_str() {
+        "b" => 2,
+        "o" => 8,
+        "d" => 10,
+        "h" => 16,
+        _ => return None,
+    };
+    let value = u128::from_str_radix(&digits.replace('_', ""), radix).ok()?;
+    // The item name: the identifier before the `=` that precedes the value.
+    let before = src.get(..d.byte_offset)?.trim_end();
+    let before = before.strip_suffix('=')?.trim_end();
+    let end = before.len();
+    let start = before
+        .bytes()
+        .rposition(|b| !is_ident_byte(b))
+        .map_or(0, |i| i + 1);
+    let name = &before[start..end];
+    if name.is_empty() {
+        return None;
+    }
+    let (code, ) = (if got > want { Code::WIDTHTRUNC } else { Code::WIDTHEXPAND },);
+    Some(Routed {
+        severity: Severity::Warning,
+        code: Some(code),
+        message: format!(
+            "Operator ENUMITEM '{name}' expects {want} bits on the Enum value, but Enum value's CONST '{got}'h{value:x}' generates {got} bits."
+        ),
+    })
 }

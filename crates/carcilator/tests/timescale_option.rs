@@ -72,3 +72,18 @@ fn timescale_override_replaces_an_explicit_timescale() {
         "{out}"
     );
 }
+
+/// `$printtimescale` names the module, not the instance path (`V3LinkParse.cpp:1049`), and the
+/// precision is the design's finest: the t_flag_timescale expectation.
+#[test]
+fn printtimescale_prints_the_module_name() {
+    let sv = "module t; sub s(); initial begin $write(\"t: \"); $printtimescale; s.pts(); $finish; end endmodule
+`timescale 1s / 1s
+module sub; task pts; $write(\"sub: \"); $printtimescale; endtask endmodule
+";
+    let out = run("pts", &["--timescale", "1ms/1us", "-Wno-TIMESCALEMOD"], sv);
+    assert!(
+        out.starts_with("t: Time scale of t is 1ms / 1us\nsub: Time scale of sub is 1s / 1us\n"),
+        "{out}"
+    );
+}

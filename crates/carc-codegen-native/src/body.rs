@@ -3453,7 +3453,8 @@ impl<'a, 'b> Em<'a, 'b> {
             SysFn::PrintTimescale => {
                 let text = format!(
                     "Time scale of {} is {} / {}\n",
-                    self.cx.scope.rsplit('.').next().unwrap_or_default(),
+                    // the module's own name (V3LinkParse.cpp:1049: `nodep->name(m_modp->name())`)
+                    self.cx.def().name.as_str(),
                     scale_str(unit),
                     scale_str(i32::from(self.cx.d.timescale.precision.0)),
                 );

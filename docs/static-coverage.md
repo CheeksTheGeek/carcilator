@@ -267,14 +267,13 @@ it has and whether each has a comb writer (`SCHED-SIDEEFFECT`, `build.rs`). Blac
 
 | units | inputs | comb-driven inputs | what they are |
 |---|---|---|---|
-| 10 `SideEffectsInComb` | 0 | none | `always_comb assert final (...) else $warning(...)` of `bsg_circular_ptr` (the deferred final assertion's condition is not part of the sensitivity; the block runs once at time zero and never again) |
-| 8 `SideEffectsInComb` | 5 | all | the same assertion in `bsg_*` modules whose condition reads comb nets |
+| 10 `SideEffectsInComb` | 0 | none | `bsg_mem_1rw_sync_mask_write_byte`: `always_comb assert (data_width_p % 8 == 0) else $error(...)`, a condition of parameters only (the block runs once at time zero and never again) |
+| 8 `SideEffectsInComb` | 5 | all | `bsg_circular_ptr`: `always_comb assert final (ptr_n < slots_p || ...) else $warning(...)`, `ptr_n` and `ptr_wrap` are comb nets of a flop and `add_i` |
 | 2 `NbaInComb` (`always_latch`) | 2 | both | `core_lite posedge_latch/negedge_latch`: `if (clk) data_r <= data_i`, `clk` and `data_i` behind gates |
 
 The exact forms of section 2 need every input to be a flop output or an input nothing in the design writes (no comb
 writer, `Sched::glitch_free_clock(a, 0)`). That holds for the ten input-less units only. Their exact static form is a
-single run at time zero of a body that prints only when the assertion fails, which it never does in the RTLMeter
-runs. For the other ten the count of runs depends on the order of the comb units in the interpreter's queue
+single run at time zero of an immediate assertion on parameters, which never fails in the RTLMeter runs. For the other ten the count of runs depends on the order of the comb units in the interpreter's queue
 (section 2), so they stay dynamic; they write nothing (`SideEffectsInComb`) or only a latch whose reader is dynamic
 anyway, so they drag no other unit.
 

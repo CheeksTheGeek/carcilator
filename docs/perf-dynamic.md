@@ -693,3 +693,7 @@ bodies (44% before) are gone. memcpy runs 27 M cycles at 90 kcycles/s (11 us per
   fields, edge detection from X/Z, `tri` resolution of the gpio pads and the boundary to two-state Definitions. Not started: the
   work does not fit one lane step, and a partial version that falls back per unit would keep the same dynamic cost.
 
+Regress over the scheduling filter plus `t_(x_|four|case|unopt)` (483 tests, `-j 2`, final binary): native (hybrid allowed) 319 pass,
+native-only 319 pass, interpreter unchanged; no pass -> fail against `docs/regress-status-native.tsv` / `regress-status-v2.tsv` in any
+of the three, 8 native tests gained since the baseline TSVs. E203 full cmark 391 s (402 s) and EL2 dhry 701 s (754 s)
+with stdout identical to Verilator's (plans identical to the base binary; the differences are load noise).

@@ -65,9 +65,21 @@ SystemVerilog reproducer: eight shapes of "dynamic assignment reads a static out
 evaluation" all computed the right value, so the trigger depends on the planner's dirty-list layout of a design
 this size.
 
-### 1c. Result
+### 1c. Result: OpenTitan hello is NOT demonstrated; flattening with dropped exports is opt-in again
 
-See section 5 for the OpenTitan hello and the flat/hierarchical comparison.
+With 1a alone (flat4) the model passes the ROM check and runs on; with 1a + 1b (flat7) the probes agree with
+Verilator up to 780 us (flat5, 1a only, same HB lines; the 1b-only symptom is the `auipc` trap at 361 us) and the CPU
+now executes real code. But no `hello` line was produced: sim time stopped advancing at 518 565 for more than 30 minutes
+at 100 % CPU (killed after 75 min, the first reference line is at 765 125). Statistics lines (one per 4.2 M activations)
+came every 3-6 minutes before and none after 518 565; `gdb` samples sat in `run_thread -> flush_notes ->
+notify_now_inner -> check_waiter -> Vec<Value>::clone`, the per-waiter clone cost already named in v8-size2 section 5.
+I could not tell a livelock from a quadratic notify cost. flat4 (without 1b) reached 2.8 M in 45 min only because
+its CPU had trapped and parked.
+
+Because the gate (hello identical to Verilator) is not met, `flatten_unreachable_exports` is **opt-in**:
+`CARCILATOR_FLATTEN_DROP_EXPORTS=1` (`design.rs`). Without it OpenTitan takes the hierarchical emitter again, which has
+bugs 1a and 1b too, now fixed, but runs at about 453 k simulated time in 40 minutes (v8-size2) so its `hello` was not
+run either. The integrator can switch the default back once the notify cost is handled (v8-speed's area).
 
 ### 1d. Flatten audit by forcing it on the Verilator suite
 
@@ -128,3 +140,49 @@ OpenTitan and NVDLA takes 15-30 minutes per build. Measured before this lane (v8
 functions have 38 554 distinct shapes, OpenTitan 387 849 have 61 094. Sizes and build times today (this lane, native,
 RTLMeter flags, 20 GB scope): OpenTitan flat 994-1 140 s to build; Caliptra hierarchical 896-936 s. C910 and NVDLA
 were not rebuilt.
+
+## 4. Verification
+
+Final binary (`d998d55` plus nothing else), regress over the scheduling filter plus
+`t_(time|urandom|random|dpi|flag_timescale|initial|force)` (687 tests; the brief's `order` is in the filter):
+
+| run | pass | baseline pass on the same tests | pass->fail | fail->pass |
+|---|---|---|---|---|
+| interp (`carcilator-interp`) vs `regress-status-v2.tsv` | 346 | 342 | none | `t_flag_timescale`, `_override`, `_override2`, `t_timescale_default` |
+| native (`CARCILATOR_CODEGEN=native`) vs `regress-status-native.tsv` | 388 | 384 | none | the three `t_flag_timescale*`, `t_dpi_accessors` |
+| native-only | 387 | 384 | none | the three `t_flag_timescale*` |
+
+(the fail->pass are v8-size3's `--timescale` work, which this branch carries.) That run used the binary of commit
+`1cbd3d7`; the last commit only moves the OpenTitan flatten gate behind an environment variable and removes a debug
+hook, so `t_(dpi|export|vpi)` native-only (129 tests, 52 pass = baseline, no pass->fail) was run on the final binary.
+`t_(x_rand_stability|assert_ctl_immediate)` (the tests `vl_order` was derived from, outside the filter), interp and
+native: same status as the baselines (`t_assert_ctl_immediate_noinl` is a native fail and an interp unsupported in both).
+
+`cargo test --release` of carc-ir, carc-schedule, carc-interp, carc-codegen-native (40 test binaries): all pass;
+new tests `initial_order` (3), `comb_partial_write` (2), `fanout_counts_instantiating_cells_not_instances`,
+`ibex_static_start` (needs `OPENTITAN_SRC`; green on the final binary, red on the binary before 1cbd3d7). `cargo clippy` with the brief's exclusions and
+`cargo fmt --check`: clean.
+
+Hello gate, native, RTLMeter flags, final binary: **EL2 identical** (0.24 s), **C906 identical** (0.13 s);
+**Caliptra** identical except the `BrkPoint` branch (section 2c); **OpenTitan** not demonstrated (1c); C910 not
+rebuilt (a 20-30 minute build per attempt and no change to its definitions' timing or flattening).
+
+## 5. Edits outside the owned files
+
+| file | edit | why |
+|---|---|---|
+| `crates/carc-ir/src/body.rs` | `Body::comb_uncovered_reads`, `const_value` | 1a (always_comb sensitivity) |
+| `crates/carc-ir/src/design.rs` | `process_is_timed`, `FnKey`, `vl_initial_slots`, fanout count | 2a, 2b (owned: vl_order) |
+| `crates/carc-interp/src/sched.rs` | `spawn`: keep partially written variables in an `always_comb` sensitivity list | 1a |
+| `crates/carc-codegen-native/src/hier.rs` | comb sensitivity (1a), `start` runs the static evaluation first (1b), initial order | owned file; behaviour change for every hierarchical-emitter design with a plan |
+| `crates/carc-codegen-native/src/design.rs` | comb sensitivity (1a), initial order, `CARCILATOR_FORCE_FLATTEN`, `CARCILATOR_FLATTEN_DROP_EXPORTS` | owned file |
+
+`stat.rs`, `fast.rs`, `kernel.rs` (v8-speed6, v8-4state) are not touched by this lane.
+
+## 6. Not done, and why
+
+* OpenTitan `hello` (1c): the flat model does not reach the first reference line in 75 minutes (stalled at 518 565).
+* Per-instance code sharing (3).
+* Caliptra BrkPoint branch (2c); `VforceRHS` (c) not implemented, the draw index was not re-traced.
+* The three `t_x_rand_stability*` flatten differences (1d) and the `--lib-create` `ContextRef` error under a forced
+  flatten are flatten bugs of modes the default never reaches; not fixed.

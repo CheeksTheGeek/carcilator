@@ -1520,10 +1520,14 @@ impl<'a> Sched<'a> {
                 // dynamic writer the loop's fixed point depends on) and the cycle holds no state
                 // and has one fixed point. `CARC_NO_PROVEN_LOOPS=1` records nothing (A/B runs).
                 let ci = cycle_of[topo[k - 1].index()];
+                // Only `Comb` members: a level-sensitive block (`always @(a or b)`) runs when its
+                // event terms changed and reads what it wrote last time, so its result depends on
+                // when it ran, not on the inputs alone (`t_order_multialways`).
                 let proven = std::env::var_os("CARC_NO_PROVEN_LOOPS").is_none()
                     && ci.is_some_and(|ci| {
                         let cyc = &g.comb.cycles[ci];
                         members.len() == cyc.units.len()
+                            && members.iter().all(|m| units[*m].class == UnitClass::Comb)
                             && *proven_cycle[ci].get_or_insert_with(|| {
                                 self.false_loop(&cyc.units) || self.unique_fixpoint(&cyc.units)
                             })

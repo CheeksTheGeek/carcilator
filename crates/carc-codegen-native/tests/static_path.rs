@@ -892,6 +892,38 @@ fn proven_acyclic_loop_runs_as_dirty_driven_steps() {
     );
 }
 
+/// A chain through the elements of one unpacked wire array (the C906 PLIC read-data chains) is a
+/// proven loop at bit level, but an array write marks no reader before the writer: it stays one
+/// iterated settle loop, and equals the interpreter. Red first: expanded into dirty-driven steps the
+/// chain written against the data flow settled in the wrong order.
+#[test]
+fn proven_loop_through_an_array_keeps_its_settle_loop() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/array_chain_loop.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "array_chain_loop");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("sum="), "{}", got.1);
+}
+
+/// A loop whose members run as separate steps in one cluster has a backward edge there (a reader of
+/// the vector before the member that writes the bit it reads) and no reader of the vector outside the
+/// cluster to mark: the cluster must still repeat when the vector changed. Red first: without the
+/// self-mark for variables with no outside reader `y` kept a stale bit.
+#[test]
+fn backward_edge_inside_a_cluster_repeats_the_pass() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/split_vector_loop.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "split_vector_loop");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("sum="), "{}", got.1);
+    assert!(
+        dirty_settle_loops(&last_source()) == 0,
+        "the loop should run as dirty-driven steps"
+    );
+}
+
 /// A loop that holds state (a NOR latch from two assigns, fed by flops so it is not glitch-fed)
 /// is not proven: it stays an iterated settle loop in the dirty-driven evaluation too.
 #[test]

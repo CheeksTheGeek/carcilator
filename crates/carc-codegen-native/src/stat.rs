@@ -1243,6 +1243,29 @@ fn plan_with(
         }
     }
     let watch: BTreeSet<usize> = comb_in.union(&trig_top).copied().collect();
+    // Input-change detection. Every store the event-driven side makes to a variable the static
+    // part reads calls `k.dirty_in` (the dirty list), a store of a model API (the `push_in` of
+    // the port shadows) does not. With the dirty list the entry of `static_eval` and `static_comb`
+    // visit only the variables stored to since the last visit (`dirty_scan`); the one mechanism
+    // replaces the compare of every watched variable against its `ip` shadow on every
+    // evaluation. A variable the static units write too is not compared (the compare would need
+    // the `ip` shadow resynchronised after each commit): a store to it marks its readers
+    // unconditionally. `CARC_OLD_STATEVAL=1` (generation time) keeps the compare of every
+    // variable for an A/B run of one binary.
+    let new_entry = dirty_ok && std::env::var_os("CARC_OLD_STATEVAL").is_none();
+    // Variables compared against an `ip` shadow, and the ones compared at the entry of
+    // `static_eval` even when the dirty list is used (ports: a model API store is no `dirty_in`).
+    let ipvars: BTreeSet<usize> = watch
+        .iter()
+        .copied()
+        .filter(|v| !new_entry || !top_written.contains(v))
+        .collect();
+    let port_in = |v: usize| {
+        matches!(
+            d.defs[top_def].vars[carc_ir::VarId::new(v)].kind,
+            carc_ir::VarKind::Port { dir } if dir != carc_ir::PortDir::Output
+        )
+    };
     // Reads of a top variable through a child's port-connection unit use the child's path:
     // rather than track them, any unit outside the top instance reading outside its own state
     // is covered because connections are units of the parent (def of `u.inst`).
@@ -1345,7 +1368,7 @@ fn plan_with(
             fields.push_str(
                 "    pub init_done: bool,\n    pub rp0: bool,\n    pub tp_pre: bool,\n    pub again: bool,\n    pub ph1: bool,\n    pub pm: bool,\n",
             );
-            for v in &watch {
+            for v in &ipvars {
                 if let Some(w) = nat_top.get(v) {
                     let _ = writeln!(fields, "    pub ip{v}: {},", ty(*w));
                     let _ = writeln!(inits, "            ip{v}: 0,");
@@ -2713,7 +2736,6 @@ fn plan_with(
         let _ = writeln!(arr_arms, "            {v} => {{{call} s.pm = true; }}");
     }
     for v in watch.iter().filter(|v| !is_arr(**v)) {
-        let _ = write!(save, " s.ip{v} = s.v{v};");
         let call = if comb_in.contains(v) && dirty_readers.is_some() {
             format!(" {}", marks_for(*v, None))
         } else if comb_in.contains(v) {
@@ -2721,10 +2743,18 @@ fn plan_with(
         } else {
             String::new()
         };
-        let _ = writeln!(
-            incr,
-            "        if s.v{v} != s.ip{v} {{ s.ip{v} = s.v{v};{call} moved = true; }}"
-        );
+        if !ipvars.contains(v) {
+            // written by static units too: a store marks the readers, no value to compare
+            let _ = writeln!(incr_comb, "            {v} => {{{call} s.pm = true; }}");
+            continue;
+        }
+        let _ = write!(save, " s.ip{v} = s.v{v};");
+        if !new_entry || port_in(*v) {
+            let _ = writeln!(
+                incr,
+                "        if s.v{v} != s.ip{v} {{ s.ip{v} = s.v{v};{call} moved = true; }}"
+            );
+        }
         let _ = writeln!(
             incr_comb,
             "            {v} => {{ if s.v{v} != s.ip{v} {{ s.ip{v} = s.v{v};{call} s.pm = true; }} }}"
@@ -2760,14 +2790,20 @@ fn plan_with(
             "        for v in k.take_dirty() {{\n            match v as usize {{\n{arr_arms}                _ => {{}}\n            }}\n        }}\n"
         )
     };
-    let entry = format!(
-        "    if first {{{save}\n        eval_ico(s, k);\n        eval_comb(s, k);\n{np_init}    }} else {{\n{arr_in}{incr}    }}\n{rd_call}"
-    );
+    let entry = if new_entry {
+        format!(
+            "    if first {{{save}\n        eval_ico(s, k);\n        eval_comb(s, k);\n{np_init}    }} else {{\n        dirty_scan(s, k);\n{incr}        if std::mem::take(&mut s.pm) {{ moved = true; }}\n    }}\n{rd_call}"
+        )
+    } else {
+        format!(
+            "    if first {{{save}\n        eval_ico(s, k);\n        eval_comb(s, k);\n{np_init}    }} else {{\n{arr_in}{incr}    }}\n{rd_call}"
+        )
+    };
     // A watched variable the static units write too: its own commits are not input changes.
     let mut resync = String::new();
     for v in comb_in
         .iter()
-        .filter(|v| top_written.contains(v) && !is_arr(**v))
+        .filter(|v| top_written.contains(v) && !is_arr(**v) && ipvars.contains(v))
     {
         let _ = writeln!(resync, "    s.ip{v} = s.v{v};");
     }
@@ -2806,10 +2842,22 @@ fn plan_with(
         }
         t
     };
-    let _ = write!(
-        code,
-        "#[inline(never)]\npub fn static_comb(w: &mut World, k: &mut Kernel<World>) {{\n    let s = &mut w.sd;\n    if !s.init_done {{\n        return;\n    }}\n    for v in k.take_dirty() {{\n        match v as usize {{\n{incr_comb}{arr_arms}            _ => {{}}\n        }}\n    }}\n{rd_call}{resync}{notify_c}}}\n\n"
-    );
+    if new_entry {
+        let _ = write!(
+            code,
+            "#[inline(never)]\nfn dirty_scan(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    if k.dirty_vars.is_empty() {{\n        return;\n    }}\n    let dv = k.take_dirty();\n    for &v in &dv {{\n        match v as usize {{\n{incr_comb}{arr_arms}            _ => {{}}\n        }}\n    }}\n    k.recycle_dirty(dv);\n}}\n\n"
+        );
+        let _ = write!(
+            code,
+            "#[inline(never)]\npub fn static_comb(w: &mut World, k: &mut Kernel<World>) {{\n    let s = &mut w.sd;\n    if !s.init_done {{\n        return;\n    }}\n    dirty_scan(s, k);\n{rd_call}{resync}{notify_c}}}\n\n"
+        );
+        functions += 1;
+    } else {
+        let _ = write!(
+            code,
+            "#[inline(never)]\npub fn static_comb(w: &mut World, k: &mut Kernel<World>) {{\n    let s = &mut w.sd;\n    if !s.init_done {{\n        return;\n    }}\n    for v in k.take_dirty() {{\n        match v as usize {{\n{incr_comb}{arr_arms}            _ => {{}}\n        }}\n    }}\n{rd_call}{resync}{notify_c}}}\n\n"
+        );
+    }
     functions += 1;
     // `CARC_PROF_GEN=1`: the generated evaluation tells the kernel's SIGPROF sampler which part
     // it is in (`CARC_RT_PROF=1` then splits the static-eval time).

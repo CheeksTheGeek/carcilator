@@ -1086,3 +1086,28 @@ fn always_that_waits_inside_its_body_keeps_its_own_arming() {
     assert_eq!(want, got, "native differs from the interpreter");
     assert!(got.1.contains("a1="), "{}", got.1);
 }
+
+/// Input-change detection of a flat design uses one mechanism, the dirty list: `static_eval` does
+/// not compare every watched variable against its `ip` shadow on every evaluation (the
+/// registers an `initial` block writes once are stored to by static units afterwards, and only
+/// `clk` is written by event-driven code). Native equals the interpreter. Red first: with
+/// `CARC_OLD_STATEVAL=1` the entry compares every watched variable.
+#[test]
+fn input_change_detection_visits_only_the_dirty_variables() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/stateval.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "stateval");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("a="), "{}", got.1);
+    assert!(last_static_units() > 0, "static path not taken");
+    let src = last_source();
+    let body = src
+        .split("pub fn static_eval(")
+        .nth(1)
+        .and_then(|t| t.split("\n}\n").next())
+        .expect("static_eval");
+    let compares = body.matches("!= s.ip").count();
+    assert_eq!(compares, 0, "static_eval compares {compares} variables:\n{body}");
+    assert!(src.contains("fn dirty_scan("), "no dirty-list scan");
+}

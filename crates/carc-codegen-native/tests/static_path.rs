@@ -1604,3 +1604,35 @@ fn cluster_outputs_are_compared_as_blocks() {
         "state struct layout"
     );
 }
+
+/// Triggers on bits that are copies of the root clock (gate cells driving elements of an array of
+/// vectors, a replication, a flop taking one bit) are samples of the root: the flops form one
+/// clocked group, and the really gated clock stays its own. Red first: `CARC_NO_BIT_COPIES=1`
+/// leaves a trigger and a group per copy.
+#[test]
+fn clock_bit_copies_share_the_root_trigger() {
+    static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/bit_copy_clock.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let groups = |src: &str| {
+        src.lines()
+            .map(str::trim)
+            .filter(|l| l.starts_with("let g") && l.contains(" = "))
+            .count()
+    };
+    // SAFETY: serialised by ENV.
+    unsafe { std::env::remove_var("CARC_NO_BIT_COPIES") };
+    let got = run_generated(&d, "bit_copy_clock");
+    let on = groups(&last_source());
+    unsafe { std::env::set_var("CARC_NO_BIT_COPIES", "1") };
+    let got_off = run_generated(&d, "bit_copy_clock_off");
+    let off = groups(&last_source());
+    unsafe { std::env::remove_var("CARC_NO_BIT_COPIES") };
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert_eq!(want, got_off, "native (switch off) differs from the interpreter");
+    assert!(got.1.contains("sum="), "{}", got.1);
+    assert!(on <= 4, "{on} clocked groups with bit copies (expected the root's, the gated clock's)");
+    assert!(off > on + 4, "{off} groups without, {on} with");
+}

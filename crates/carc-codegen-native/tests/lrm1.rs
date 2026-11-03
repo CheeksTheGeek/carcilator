@@ -421,3 +421,25 @@ endmodule
         &["v1=140 v2=12", "v1=131 v2=3"],
     );
 }
+
+#[test]
+fn class_parameter_read_through_a_handle() {
+    same(
+        "lrm1_classparam",
+        r#"
+module t;
+  class test_cls #(parameter a = 12);
+  endclass
+  test_cls #(34) test_obj;
+  test_cls other;
+  initial begin
+    test_obj = new;
+    other = new;
+    $display("a=%0d b=%0d", test_obj.a, other.a);
+    $finish;
+  end
+endmodule
+"#,
+        &["a=34 b=12"],
+    );
+}

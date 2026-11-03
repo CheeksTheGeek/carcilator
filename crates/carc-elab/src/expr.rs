@@ -2100,6 +2100,15 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 if bt.canonical().is_virtual_interface() && f.kind() == YK::Instance {
                     return self.vif_sub_handle(base, f, ty, sp);
                 }
+                // `obj.P` of a class parameter (8.25): its value in that specialization.
+                if f.kind() == YK::Parameter
+                    && bt.canonical().is_class()
+                    && let Some(c) = f
+                        .constant_value()
+                        .and_then(|cv| crate::types::const_of(&cv, &t))
+                {
+                    return self.b.konst(ty, c);
+                }
                 if !((bt.canonical().is_struct() || bt.canonical().is_union())
                     && bt.canonical().is_integral())
                 {

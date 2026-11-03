@@ -147,3 +147,45 @@ change-triggered NBA block with private-temp blocking writes.
 Tests: `carc-codegen-native/tests/static_path.rs change_triggered_nba_block_with_random_runs_static` (fixture
 `tests/sv/level_nba_temp.sv`: both clock edges, loop counter, function drawing `$urandom`, native == interpreter and
 at least three static units; red before: 2 static units).
+
+## 4. Static units that suspend (lane v8-static2): the exactness argument
+
+Form: `always @(negedge clk) begin A; if (c) begin B; #d; D; end C; end` (or `@(x)` instead of `#d`) is split at its
+suspensions. The **prefix** (entry to the first `#`/`@`, along every path) runs as an ordinary static clocked unit.
+Reaching a suspension the unit stores a request (`s.sp<N>`, `s.spt<N>` ticks or the event terms), sets `s.busy<N>`, and
+returns. Right after the unit call, in the dispatch (which owns `k`), the request becomes a kernel action: `k.delay`
+or `k.subscribe` of the **continuation thread**, the process's ordinary event-driven function (`Fast::proc_function`)
+entered at the resume block. The continuation runs to the end of the activation (further suspensions are the thread's
+own) and then clears `busy`; it does not re-arm: the static trigger takes over again.
+
+Why this equals the interpreter (`carc-interp`) and the LRM:
+
+1. **Busy skip (LRM 9.2.2.1, 9.4.2).** An `always` is a loop `forever begin @(ev); body end`. While the body is suspended
+   in `#d`/`@x` the process is not waiting on `ev`: an edge of `ev` in that interval starts nothing and is not remembered.
+   The static trigger sampling still sees the edge (the group flag is raised), so the dispatch skips a unit whose
+   `busy` is set. No catch-up run happens on completion.
+2. **Re-arm baseline (LRM 9.4.2: an edge needs the previous value as seen by the armed wait).** The interpreter arms
+   the wait when the body completes, taking the value of `ev` at that instant as the previous value. The static
+   trigger compares against the previous round's sample. The two differ only if `ev` changes between the last sample and
+   the completion in the same time step (a clock generator that ran before the continuation). The continuation therefore
+   records the current value of each term (`s.rb<N>_<k>`) and raises `s.rf<N>`; the first dispatch afterwards fires the
+   unit only if some term has an edge from the recorded value to the sampled one, and clears `rf`.
+3. **Time-wheel position.** The interpreter's `#d` is pushed to the timed queue when the process runs, in the active
+   region; the static prefix runs inside `static_eval`, after the active region drained, and pushes right after the unit
+   call. Between the two points only other static units of the same round run: they push nothing to the timed queue
+   of this unit (a unit does at most one suspension per activation), and threads woken by the same edge ran before (the
+   event kernel wakes `static_always` threads last, `wake_verilator_order`). The queue order against other delays
+   of the same absolute time is therefore the order of the activations, as in the interpreter.
+4. **Event continuation (`@x`).** The terms are built in the dispatch immediately after the unit returned, from the
+   current values: nothing ran in between, so the subscription sees the values the interpreter's `subscribe` sees.
+5. **Writes of the continuation.** The continuation is event-driven code: its blocking writes land in the active
+   region, its NBAs in the kernel NBA queue, applied after the static commit. A static unit writing the same bits in the
+   same step would be ordered the other way round by the interpreter (activation order). So a variable the
+   continuation (the blocks reachable from a resume block) writes must not be written by any static unit, the prefix
+   included; otherwise the unit stays dynamic (the existing "written by both dynamic and static code" replan).
+   Variables only the continuation writes behave as the stimulus processes' writes (precondition 1 of the equivalence
+   rule): they land between static evaluations and tell the static readers (`dirty_in`).
+6. **Shadow commit.** A skipped (busy) unit must not commit its NBA shadow: `n` is stale and would overwrite a value
+   written since. The dispatch clears the unit's `rn` bit when it skips.
+7. **Prefix effects.** The prefix is the same CFG the interpreter runs up to the suspension; its blocking/NBA writes, system
+   tasks and `$finish` behave as in any static clocked unit (section 2, NbaInComb case A).

@@ -1197,3 +1197,17 @@ fn split_unit_is_armed_again_with_the_value_of_that_instant() {
     assert_eq!(want, body, "native differs from Verilator");
     assert!(last_static_units() >= 4, "static units: {}", last_static_units());
 }
+
+/// The same inside a hierarchy: the flattened plan and the hierarchical emitter (`hier.rs`) create
+/// the continuation thread of the top-level body and leave the child's body event-driven.
+#[test]
+fn split_units_in_a_hierarchy_run_beside_the_plan() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/split_hier.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "split_hier");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("top: resumed"), "{}", got.1);
+    assert!(got.1.contains("child: resumed"), "{}", got.1);
+    assert!(last_static_units() >= 2, "static units: {}", last_static_units());
+}

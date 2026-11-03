@@ -2799,7 +2799,10 @@ fn plan_with(
                     UNIT_FAILED.with(|c| c.borrow_mut().push((top_def.index(), u.unit.index())));
                 }
             }
-            return unsup("a variable written by both dynamic and static code");
+            return unsup(format!(
+                "a variable written by both dynamic and static code (`{}`)",
+                dd.vars[carc_ir::VarId::new(*w)].name.as_str()
+            ));
         }
         // A resolved net that dynamic code drives is the kernel's: the event-driven stores
         // resolve the drivers, which a native field cannot. It leaves the native fields; what

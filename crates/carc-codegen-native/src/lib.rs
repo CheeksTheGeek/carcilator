@@ -199,6 +199,7 @@ pub fn check(design: &Design, opts: &GenOptions) -> Result<(), GenError> {
         trace: opts.trace.as_ref(),
         x_initial_edge: opts.x_initial_edge,
         no_drop_fields: opts.no_drop_fields,
+        needs_model: !opts.main_tail.is_empty(),
     };
     design::emit(design, opts.testbench.as_deref(), &lay).map(|_| ())
 }
@@ -221,6 +222,7 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         trace: opts.trace.as_ref(),
         x_initial_edge: opts.x_initial_edge,
         no_drop_fields: opts.no_drop_fields,
+        needs_model: !opts.main_tail.is_empty(),
     };
     let em = design::emit(design, opts.testbench.as_deref(), &lay)?;
     let name = format!("{}_top", opts.crate_prefix);

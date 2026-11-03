@@ -891,7 +891,7 @@ processes, 9.85 M activations per 50 k cycles).
 E906 after the dispatch (`CARC_RT_PC`, 15 682 samples against 21 250): `dcN` clusters 26 %, unit functions 23.5 %, `static_eval` 14 %,
 `dwN` 10.5 %, `crunN` 9.4 %, `ccmN` 5.6 %. Triggers sampled per round fell from 614 to 22.
 
-Regress (final binary, scheduling filter plus `t_(x_|four|case|unopt)`, 483 tests): see the hand-back.
+Regress (final binary, scheduling filter plus `t_(x_|four|case|unopt)`, 483 tests, `-j 2`): native-only 319 pass (baseline `regress-status-native.tsv` 311, 8 gained from earlier lanes), hybrid (`CARCILATOR_CODEGEN=native`) 319, interpreter 309 (= `regress-status-v2.tsv`); no pass -> fail in any of the three.
 
 ## 44. What is not done, with the measured reason
 

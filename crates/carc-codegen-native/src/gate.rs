@@ -23,8 +23,6 @@ pub(crate) struct Gated {
     pub design: Design,
     /// New process index to the index in the design given to [`apply`].
     pub proc_map: Vec<usize>,
-    /// Processes of the input design the schedule left event-driven.
-    pub dynamic: Vec<bool>,
 }
 
 thread_local! {
@@ -73,7 +71,7 @@ pub(crate) struct Facts {
     pub blocking: Vec<Option<Vec<carc_analyze::SlotId>>>,
 }
 
-pub(crate) fn facts(design: &Design, lay: &Layout, forbid: &HashSet<usize>) -> Facts {
+pub(crate) fn facts(design: &Design, lay: &Layout, frozen: &HashSet<usize>) -> Facts {
     let _ = lay;
     let d = design;
     let an = carc_analyze::analyze_design(d, Default::default());
@@ -88,7 +86,6 @@ pub(crate) fn facts(design: &Design, lay: &Layout, forbid: &HashSet<usize>) -> F
         }
     }
     let so = carc_schedule::SchedOptions {
-        dynamic: forbid.iter().map(|p| (0, *p)).collect(),
         boundary: std::env::var_os("CARC_NO_BOUNDARY").is_none(),
         opaque,
         ..Default::default()
@@ -121,6 +118,7 @@ pub(crate) fn facts(design: &Design, lay: &Layout, forbid: &HashSet<usize>) -> F
             }
         }
     }
+    #[allow(clippy::needless_range_loop)]
     for i in 0..n {
         let uid = UnitId::new(i);
         let u = &da.units[uid];
@@ -169,12 +167,17 @@ pub(crate) fn facts(design: &Design, lay: &Layout, forbid: &HashSet<usize>) -> F
         f.driver_ok[i] =
             comb && !in_loop[i] && !u.incomplete && u.class == UnitClass::Comb && stateless;
     }
+    for &i in frozen {
+        if i < n {
+            f.reader_ok[i] = false;
+            f.driver_ok[i] = false;
+        }
+    }
     f
 }
 
-/// Substitute wires of `design`. `forbid`: processes (indices in `design`) that must be treated as
-/// event-driven. `None` when the design is not eligible or nothing changed.
-pub(crate) fn apply(design: &Design, lay: &Layout, forbid: &HashSet<usize>) -> Option<Gated> {
+/// Substitute wires of `design`. `frozen`: processes (indices in `design`) the pass must not touch. `None` when the design is not eligible or nothing changed.
+pub(crate) fn apply(design: &Design, lay: &Layout, frozen: &HashSet<usize>) -> Option<Gated> {
     if !enabled()
         || design.insts.len() != 1
         || design.defs.len() != 1
@@ -186,7 +189,7 @@ pub(crate) fn apply(design: &Design, lay: &Layout, forbid: &HashSet<usize>) -> O
     }
     let def = &design.defs[DefId::new(0)];
     let census = std::env::var_os("CARC_GATE_CENSUS").is_some();
-    let f = facts(design, lay, forbid);
+    let f = facts(design, lay, frozen);
     let observed: Vec<bool> = def
         .vars
         .iter()
@@ -277,6 +280,5 @@ pub(crate) fn apply(design: &Design, lay: &Layout, forbid: &HashSet<usize>) -> O
     Some(Gated {
         design: d2,
         proc_map: res.proc_map,
-        dynamic: f.dynamic,
     })
 }

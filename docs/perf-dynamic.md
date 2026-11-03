@@ -800,3 +800,120 @@ and covered by a test above).
 None of the changes alters a result: `Q` equals the `BitVec` operations bit for bit (differential test), a skipped sampling round is
 one that cannot fire, a persistent waiter follows the same remembered values as a re-arm. No Verilator code was read in this lane
 (Verilator has no four-state values; the semantics are those of `carc-interp`/`BitVec`, LRM clause 11).
+
+
+---
+
+# Lane v8-speed6: proven loops as dirty steps, unit-driven clocked rounds (2026-11-03)
+
+Start: lane/v8-speed5 `27ad3e5`. Host CPUs 16-31, shared with other lanes, so every number below is the **CPU time**
+(`getrusage` user+sys of the simulation process) of a back-to-back A/B on one binary, the generation-time switches off
+against on (`CARC_NO_PROVEN_LOOPS=1 CARC_OLD_RUN=1 CARC_OLD_DW=1 CARC_OLD_COPYIN=1` = the v8-speed5 code paths). Wall times
+were useless: another lane's regress and a stray 100 %-CPU simulation of mine (found and killed late) shared the cores. Stdout
+is compared with the switches-off run and, for the full runs, with Verilator's (`-` lines removed).
+
+## 41. What the profile said
+
+* **E902** (`CARC_RT_PROF=1 CARC_RT_PC=1`, cmark `+iterations=2`, 12 843 samples): `dc11288_loop0`, the 692-unit logically
+  acyclic loop, was 11.4 % (1467 samples) beside the 14 % `dcN` clusters and 20 % unit functions: every re-evaluation ran all
+  692 members twice and compared ~800 variables.
+* **E906** (cmark `+iterations=1`, 21 250 samples): `static_eval` itself 41.7 %, the `dcN` clusters 21.7 %, unit functions 18.8 %,
+  `dwN` 9.1 %. A copy of the generated crate built with `debug = "line-tables-only"` and `addr2line` over the sampled addresses
+  attributed the 13 982 samples inside `static_eval` to its sections: trigger sampling 6.8 % of all samples, group flags 0.6 %,
+  the shadow copy-in 1.9 %, the **run section 31.9 %**, the **commit section 11.6 %**, 10.3 % without a line. The counters of
+  `CARC_PROF_GEN=1` (new: units run/skipped, commit variables examined/changed) for the 1.6 M rounds that fire: 125 groups fire
+  per round, only **50 units run and 350 are skipped** by their dirty bit, **62 commit variables are examined and 1.85 change**.
+  The generated `static_eval` is 394 KB of machine code and each round walks all of it (`if g<n>` over 638 groups three times),
+  to find ~50 units with work: about 15 000 instructions at an IPC near 0.4 (8.6 us), i.e. front-end bound, not compute.
+* Verilator for the same design (`--Mdir` of the RTLMeter compile, `Vsim___024root__0.cpp`): **one 64-bit trigger word**
+  (`__VactTriggered[0]`), `_act_comb__TOP__0` runs only when the `clk` bit is set. Ours had 614 triggers: the 3266 hierarchy
+  copies of one clock (`gated_clk_cell`: `assign clk_out = clk_in;`, 3273 copy units in E906) were each their own trigger.
+
+## 42. What changed
+
+| change | where | effect |
+|---|---|---|
+| the schedule records on `CombStep::Loop` whether its loop is **proven**: members `Comb`, or level-sensitive without an exposed read of their own output (a first version admitted all level blocks and broke `t_order_multialways`; `Comb` only left E902's 692-unit loop unproved: 686 of its members are `Comb`), every member static, `false_loop` (bit-level acyclic) or `unique_fixpoint` (three-valued simulation) holds, for loops no glitch rule asked about too; members in a reverse post-order of the dependence graph inside the loop (`settle_order`) | `carc-schedule build.rs`, `model.rs` | |
+| the activity-driven evaluation runs the members of a proven loop as **ordinary dirty-driven steps** (no snapshot comparison, no iteration limit); an unproved loop, a loop through an unpacked array (an array write marks no reader before the writer) and a non-flattened design keep the settle loop | `stat.rs dsteps` | E902 `dc_loop` 11.4 % -> 0 |
+| a variable written in a cluster and read earlier in it (a backward edge, which only a loop run as separate steps has) is a cluster output even without an outside reader, so the pass repeats | `stat.rs self_remark` | found by C906 hello (below) |
+| **unit-driven clocked rounds**: every clocked unit of a flattened design has a bit of `s.cm` (in the order of the merged groups); a round ORs each fired group's mask into `fw[w]` branch-free and visits the set bits of `cm & fw` in order through a `match` (`crun<w>`); the non-blocking targets are committed for the units that ran (`rn`, `ccm<w>`) | `stat.rs use_disp` | E906 -35 % |
+| dirty words visited by their set bits (`trailing_zeros`, `match`) instead of a 64-bit test scan | `stat.rs dw<w>` | |
+| partial-NBA copy-in of a variable with one static writer moves from the group (`if g { n = v }`) into that unit's arm | `stat.rs` | |
+| continuous-assignment copies of a plain one-bit source (`assign clk_out = clk_in;`) are aliases like copy-only port connections: a trigger samples the source, equal triggers share one sample and merge their groups; the copy itself stays (its readers, dynamic code and the Rust API among them, still read it) | `stat.rs alias_cont` | E906 triggers 614 -> 22, groups 638 -> 21 (C906 748 -> 324, EL2 38 -> 10) |
+
+Switches (generation time, for A/B runs): `CARC_NO_PROVEN_LOOPS`, `CARC_OLD_RUN`, `CARC_OLD_DW`, `CARC_OLD_COPYIN`,
+`CARC_NO_CONT_ALIAS`; debugging: `CARC_PROVEN_MIN/MAX` (expand only loops of that size), `CARC_ALIAS_LIMIT` / `CARC_ALIAS_LOG`;
+`CARC_PROF_GEN=1` now also counts clocked units run/skipped and commit variables examined/changed.
+
+Tests (red first): `schedule shape.rs` (handshake loop recorded as `proven`), `static_path.rs`
+`proven_acyclic_loop_runs_as_dirty_driven_steps` (fixture `handshake_flat.sv`; red with `CARC_NO_PROVEN_LOOPS=1`),
+`state_holding_loop_stays_a_settle_loop` (`sr_nor_loop.sv`: a NOR latch fed by flops is not proven), `clocked_units_run_from_the_dirty_mask`
+(`unit_rounds.sv`: gated clock, holding flop, two writers of one register, array flop, prints; red with `CARC_OLD_RUN=1`),
+`backward_edge_inside_a_cluster_repeats_the_pass` (`split_vector_loop.sv`: two halves of a vector that read each other's
+bit; red without the cluster self-mark, `y` kept a stale bit), `clock_copies_by_continuous_assignment_share_one_trigger`
+(`cont_alias_clock.sv`, red with `CARC_NO_CONT_ALIAS=1`), `proven_loop_through_an_array_keeps_its_settle_loop` (guard; **it does
+not fail without the guard**, the fixture's array elements are separate segments so the chain is no loop: the guard rests on
+the argument that an array write marks no reader before the writer), and the existing `t_order_multialways` stand-in
+(`hier.rs comb_blocks_with_read_before_write_order` went red with level-sensitive members and fixed the `Comb`-only rule).
+`common/mod.rs last_source` now reads only the crates of its own design (the workspace is shared by every test of the binary).
+| an `initial` that sets the clock plus `always #5 clk = ~clk;` (waits before its first write) are no driver conflict | `carc-schedule build.rs delays_first` | the micro below: 195 dynamic units -> 1 |
+
+## 43. Numbers (stdout identical to Verilator's; CPU time, back-to-back A/B of one binary)
+
+Short runs, CPU seconds, the three/two runs of each side (switches off = v8-speed5 code paths -> default):
+
+| design / test | before | after | |
+|---|---|---|---|
+| E902 cmark `+iterations=6` | 38.0, 42.5, 37.1 | 32.1, 36.1, 32.9 | -14 % |
+| E906 cmark `+iterations=1` | 22.0, 21.6 | 12.7, 12.6 | -42 % |
+| C906 memcpy `+iterations=300` | 12.7, 11.9 | 9.1, 9.1 | -27 % |
+| E203:nodelay cmark `+iterations=10` | 76.4 | 76.7 | 0 |
+
+Full runs (Verilator in brackets; the v8-speed5 column is that lane's measurement, taken on a quieter machine; the last
+column ran beside a regress and other lanes, E902 as an off/on pair at the same time: 856 s -> 729 s CPU):
+
+| design / test | v8-speed5 | v8-speed6 | vs Verilator |
+|---|---|---|---|
+| E902 cmark (167 s) | 734 s | 730 s (switches off at the same time: 859 s) | 4.4x |
+| E906 cmark (105 s) | 990 s | 628 s | 6.0x |
+| C906 memcpy (34 s) | 283 s | 245 s | 7.2x |
+| C906 cmark (35 s) | 254 s | 191 s | 5.5x |
+| EL2:default dhry (50 s) | 701 s | 681 s | 13.6x |
+| E203:nodelay cmark (47 s) | 427 s | 414 s | 8.8x |
+
+Testbench micro `perf192_32.sv` (one module, `initial` sets the clock and 192 registers, `always #5 clk = ~clk`, 192 flops, 1 M cycles,
+two-state native-only): before 59.3 s, after **1.98 s** (sum identical); Verilator 5.053 `-O3 --binary --timing` 0.61 s (3.2x; was 97x).
+Cause (`CARC_SCHED_WHY=1`): `clk` has two writers, the `initial` (`clk = 0`) and the generator; the conflict rule exempts one
+`initial`/timed writer beside a clocked one but not two, so both went dynamic and the `initial`, which also writes every register
+the flops write, made `a variable written by both dynamic and static code` push the flops onto the kernel one by one (195
+processes, 9.85 M activations per 50 k cycles).
+
+E906 after the dispatch (`CARC_RT_PC`, 15 682 samples against 21 250): `dcN` clusters 26 %, unit functions 23.5 %, `static_eval` 14 %,
+`dwN` 10.5 %, `crunN` 9.4 %, `ccmN` 5.6 %. Triggers sampled per round fell from 614 to 22.
+
+Regress (final binary, scheduling filter plus `t_(x_|four|case|unopt)`, 483 tests): see the hand-back.
+
+## 44. What is not done, with the measured reason
+
+* **Dropping the copy-in entirely (step 2).** On E906 the group-level copy-in was 1.9 % of the samples before the dispatch (15 partial
+  variables, 750 generated lines scanned per round); the sole-writer case now copies inside the unit's arm. The remaining
+  group-level copies are variables with several static writers, where `n == v` needs the proof the brief asks for (every writer
+  kind: comb, dynamic process, force, API store, VPI/DPI) for a bound of about 1 % of E906's time.
+* **The copies themselves.** After the trigger aliasing, E906 still evaluates its 3266 clock copies as comb steps on every edge. Dropping
+  them (like the child-variable `dead`/`lazy` path) made the E906 plan fail: with a non-empty `lazy` map `design.rs` emits a net
+  (`b_pad_gpio_porta`) it cannot hold and returns that error instead of planning again without lazy copies. Not in the owned area.
+* **EL2** (13.6x): 44 % of its samples are event-driven thread bodies on the `BitVec` path (one thread 13 %, 13 us per activation): the
+  testbench's `Gen_dccm_enable`/`Gen_iccm_enable` ECC bit-flip blocks (`NbaInComb`, `SideEffectsInComb`, `LatchGlitch`) and the
+  `ReadsDynamic` memory comb units. Unchanged by this lane.
+* **E902** is 40 % event-driven (JTAG/pad threads, kernel, smallvec), the static part is what the loop work removed.
+* Sampling only the triggers whose source changed, and a per-step (not per-cluster) dirty bit, were not tried: the trigger count fell
+  to 22 and the comb steps (1239 per round on E906, ~600 of them the clock copies) are now the largest block.
+* A loop through an unpacked array stays a settle loop; its guard test does not fail without the guard (no fixture found).
+
+## 45. Divergence, Verilator code read
+
+No result changes: the dirty-driven loop reaches the unique fixed point the settle loop reaches (proof in section 29, plus the
+`Comb`/level rule above), the dispatch visits the same units in the same order as the scan, trigger aliases sample the same value
+(the copy is evaluated before every sampling point). Verilator read: the `--Mdir` output of the RTLMeter E906 compile
+(`Vsim___024root__0.cpp`, `eval_act`, `eval_nba`: one 64-bit trigger vector, `_act_comb__TOP__0` only when the clock bit is set), which
+showed the 614-against-1 trigger gap; `V3Inline.cpp` (cited in section 29) for the alias rule.

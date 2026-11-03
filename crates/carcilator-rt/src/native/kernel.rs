@@ -777,11 +777,41 @@ impl<W> Kernel<W> {
             self.force_shadow_put(cell, nv);
             return;
         }
-        let held = self.force_part(cell).map(|m| (slot.clone(), m));
+        let part = self.force_part(cell);
+        if part.is_none() && *slot == nv {
+            return; // unchanged: nothing to notify
+        }
+        let held = part.map(|m| (slot.clone(), m));
         *slot = nv;
         if let Some((h, m)) = &held {
             *slot = slot.merge_masked(h, m);
         }
+        if self.watched(cell) {
+            self.notify(cell, slot);
+        }
+    }
+
+    /// The store the generator emits for a plain bit-vector cell: the value is assigned and the
+    /// waiters notified only when it changed (a store of the value already held cannot fire any
+    /// term, and a waiter subscribed later reads the current value).
+    #[inline]
+    pub fn store_c(&mut self, cell: u32, slot: &mut BitVec, nv: BitVec) {
+        if *slot == nv {
+            return;
+        }
+        *slot = nv;
+        if self.watched(cell) {
+            self.notify(cell, slot);
+        }
+    }
+
+    /// [`Kernel::store_c`] for a bit select: `nv` lands at bit `lb` of `slot`.
+    #[inline]
+    pub fn store_cs(&mut self, cell: u32, slot: &mut BitVec, lb: i64, nv: &BitVec) {
+        if slot.sel_eq(lb, nv) {
+            return;
+        }
+        slot.set_slice(lb, nv);
         if self.watched(cell) {
             self.notify(cell, slot);
         }
@@ -836,7 +866,11 @@ impl<W> Kernel<W> {
         if self.force_whole(cell) {
             return;
         }
-        let held = self.force_part(cell).map(|m| (slot.clone(), m));
+        let part = self.force_part(cell);
+        if part.is_none() && slot.sel_eq(lb, nv) {
+            return; // unchanged: nothing to notify
+        }
+        let held = part.map(|m| (slot.clone(), m));
         slot.set_slice(lb, nv);
         if let Some((h, m)) = &held {
             *slot = slot.merge_masked(h, m);

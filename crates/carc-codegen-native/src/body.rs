@@ -1070,16 +1070,31 @@ impl<'a, 'b> Em<'a, 'b> {
     /// discards the write (a net driver's value is still kept, so a release re-resolves to the
     /// current drivers), a partly forced one gets the forced bits put back.
     fn store_core(&self, pr: &PRes, nv: &str) -> String {
-        let Some(c) = pr
-            .notify
-            .filter(|_| self.cx.has_force && pr.native.is_none())
-        else {
-            return self.store_core_in(pr, nv, CoreMode::Plain);
-        };
         let can_part = !pr.val
             && !pr.nonbit
             && pr.elems.is_empty()
             && !matches!(pr.pty, Pty::T(t) if matches!(self.rtv(t), Ok(Rt::Dyn)));
+        let Some(c) = pr
+            .notify
+            .filter(|_| self.cx.has_force && pr.native.is_none())
+        else {
+            // A plain bit-vector cell (no force, net, element or dirty marking): one call that
+            // assigns and notifies only when the value changed.
+            if let Some(c) = pr.notify
+                && can_part
+                && pr.native.is_none()
+                && pr.net.is_none()
+                && pr.dsteps.is_empty()
+                && !self.cx.dirty.contains(&(c as usize))
+                && nv.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            {
+                return match &pr.lsb {
+                    None => format!("k.store_c({c}, &mut {}, {nv});\n", pr.root),
+                    Some(_) => format!("k.store_cs({c}, &mut {}, lb, &{nv});\n", pr.root),
+                };
+            }
+            return self.store_core_in(pr, nv, CoreMode::Plain);
+        };
         let drv_only = match &pr.net {
             Some((df, _, wd, _)) => {
                 let lbo = if pr.lsb.is_some() { "Some(lb)" } else { "None" };

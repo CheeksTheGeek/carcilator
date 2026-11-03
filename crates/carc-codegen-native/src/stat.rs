@@ -1275,7 +1275,9 @@ fn plan_with(
                 }
                 let inst = &insts[&t.unit.inst];
                 let Some(body) = (match an.defs[inst.def].units[t.unit.unit].origin {
-                    UnitOrigin::Proc(p) => Some(&d.defs[inst.def].bodies[d.defs[inst.def].procs[p].body]),
+                    UnitOrigin::Proc(p) => {
+                        Some(&d.defs[inst.def].bodies[d.defs[inst.def].procs[p].body])
+                    }
                     UnitOrigin::Conn { .. } => None,
                 }) else {
                     continue;
@@ -1295,7 +1297,8 @@ fn plan_with(
                         else {
                             continue;
                         };
-                        if !plain || c < 0 || bcs.var_bits(v.index()).is_none_or(|w| c as u64 >= w) {
+                        if !plain || c < 0 || bcs.var_bits(v.index()).is_none_or(|w| c as u64 >= w)
+                        {
                             continue;
                         }
                         (v.index(), c as u64)
@@ -1309,7 +1312,13 @@ fn plan_with(
                     continue;
                 };
                 if log && bcs.var_bits(r.var) != Some(1) && bit_alias_n < 12 {
-                    eprintln!("BITWIDE t{ti} var {v} -> var {} bit {} bits {:?} chain {}", r.var, r.bit, bcs.var_bits(r.var), r.units.len());
+                    eprintln!(
+                        "BITWIDE t{ti} var {v} -> var {} bit {} bits {:?} chain {}",
+                        r.var,
+                        r.bit,
+                        bcs.var_bits(r.var),
+                        r.units.len()
+                    );
                 }
                 if bcs.var_bits(r.var) != Some(1)
                     || r.vars
@@ -1791,10 +1800,7 @@ fn plan_with(
             }
         }
         if std::env::var_os("CARC_TRIG_LOG").is_some() {
-            eprintln!(
-                "BITCOPY dead copy units {killed} of {}",
-                bit_units.len()
-            );
+            eprintln!("BITCOPY dead copy units {killed} of {}", bit_units.len());
         }
     }
     let live = |st: &&CombStep| !matches!(st, CombStep::Unit(u) if dead.contains(&(u.inst.index(), u.unit.index())));
@@ -4045,7 +4051,9 @@ fn plan_with(
                     let only_me = |m: Option<&BTreeSet<(usize, usize)>>| {
                         m.is_none_or(|m| m.iter().all(|k| *k == key))
                     };
-                    if wr_u.get(&full).is_some_and(|w| w.len() == 1 && w.contains(&key))
+                    if wr_u
+                        .get(&full)
+                        .is_some_and(|w| w.len() == 1 && w.contains(&key))
                         && only_me(rd_u.get(&full))
                     {
                         inline_arr.insert((key, *v));

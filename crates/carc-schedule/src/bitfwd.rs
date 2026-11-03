@@ -317,8 +317,7 @@ pub fn bit_copies(sch: &Schedule, d: &Design, a: &Analysis) -> BitCopies {
         }
     }
     for v in d.defs[def].vars.indices() {
-        out.var_cell
-            .insert(v.index(), g.var_cell(inst, v).index());
+        out.var_cell.insert(v.index(), g.var_cell(inst, v).index());
     }
     // every write interval per cell
     let mut wr_iv: HashMap<usize, Vec<(usize, u64, u64)>> = HashMap::new();
@@ -429,9 +428,14 @@ pub fn bit_copies(sch: &Schedule, d: &Design, a: &Analysis) -> BitCopies {
     }
     if log {
         eprintln!("BITCOPY units: {why:?}");
-        for vs in std::env::var("CARC_BITCOPY_VARS").unwrap_or_default().split(',') {
+        for vs in std::env::var("CARC_BITCOPY_VARS")
+            .unwrap_or_default()
+            .split(',')
+        {
             let Ok(v) = vs.parse::<usize>() else { continue };
-            let Some(&c) = out.var_cell.get(&v) else { continue };
+            let Some(&c) = out.var_cell.get(&v) else {
+                continue;
+            };
             eprintln!("BITVAR v{v} cell {c} bits {:?}", out.var_bits.get(&v));
             for (gid, u) in g.units.iter_enumerated() {
                 if u.writes.iter().any(|w| w.slot.index() == c) {

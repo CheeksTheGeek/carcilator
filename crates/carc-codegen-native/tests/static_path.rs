@@ -1631,9 +1631,15 @@ fn clock_bit_copies_share_the_root_trigger() {
     let off = groups(&last_source());
     unsafe { std::env::remove_var("CARC_NO_BIT_COPIES") };
     assert_eq!(want, got, "native differs from the interpreter");
-    assert_eq!(want, got_off, "native (switch off) differs from the interpreter");
+    assert_eq!(
+        want, got_off,
+        "native (switch off) differs from the interpreter"
+    );
     assert!(got.1.contains("sum="), "{}", got.1);
-    assert!(on <= 4, "{on} clocked groups with bit copies (expected the root's, the gated clock's)");
+    assert!(
+        on <= 4,
+        "{on} clocked groups with bit copies (expected the root's, the gated clock's)"
+    );
     assert!(off > on + 4, "{off} groups without, {on} with");
 }
 
@@ -1674,10 +1680,22 @@ fn array_commit_moves_into_the_writers_arm_when_nothing_else_reads_it() {
     let (off, off_total) = (in_ccm(&last_source()), total(&last_source()));
     unsafe { std::env::remove_var("CARC_NO_INLINE_ARR") };
     assert_eq!(want, got, "native differs from the interpreter");
-    assert_eq!(want, got_off, "native (switch off) differs from the interpreter");
+    assert_eq!(
+        want, got_off,
+        "native (switch off) differs from the interpreter"
+    );
     assert!(got.1.contains("sum="), "{}", got.1);
     assert_eq!(on_total, off_total, "same queues either way");
-    assert!(off >= 2, "{off} drains in ccm without the switch (ram and shared)");
-    assert!(on + 1 <= off, "{on} drains in ccm with, {off} without: the RAM did not move");
-    assert!(on >= 1, "`shared` must keep the second pass: {on} drains in ccm");
+    assert!(
+        off >= 2,
+        "{off} drains in ccm without the switch (ram and shared)"
+    );
+    assert!(
+        on + 1 <= off,
+        "{on} drains in ccm with, {off} without: the RAM did not move"
+    );
+    assert!(
+        on >= 1,
+        "`shared` must keep the second pass: {on} drains in ccm"
+    );
 }

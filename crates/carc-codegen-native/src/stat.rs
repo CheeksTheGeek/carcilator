@@ -329,6 +329,14 @@ thread_local! {
     static NATIVE_CHANGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The `(Definition, unit)` whose emission failed in the plan being made.
     static UNIT_FAILED: std::cell::RefCell<Vec<(usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Tracing or VPI is on: every variable is an observer, no logic is dead
+    /// (`carc_schedule::dead`).
+    static OBSERVE_ALL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Make every variable an observer (a traced or VPI model): dead-logic elimination is off.
+pub(crate) fn set_observe_all(on: bool) {
+    OBSERVE_ALL.with(|c| c.set(on));
 }
 
 fn plan_with(
@@ -365,6 +373,15 @@ fn plan_with(
         ..Default::default()
     };
     let mut sch: Schedule = carc_schedule::schedule(d, &an, &so);
+    // Logic nothing observes is not evaluated (docs/skipping.md, trick 2). `CARC_NO_DEAD=1` keeps it.
+    if carc_schedule::dead::enabled() && !all_dynamic {
+        let rep = carc_schedule::dead::prune_dead(&mut sch, d, &an, OBSERVE_ALL.with(|c| c.get()));
+        if std::env::var_os("CARC_NATIVE_LOG").is_some()
+            || std::env::var_os("CARC_SCHED_DEBUG").is_some()
+        {
+            eprintln!("carc-native: dead logic: {rep:?}");
+        }
+    }
     if all_dynamic {
         sch.ico.clear();
         sch.comb.clear();
@@ -493,6 +510,23 @@ fn plan_with(
             other_units.insert((insts[&u.inst].def.index(), u.unit.index()));
         }
     }
+    // Static readers of a plain copy read its source (docs/skipping.md; `CARC_NO_FWD=1` keeps the
+    // reads). Single-instance designs only: the variable numbers are those of the top Definition.
+    let cfwd = if insts.len() == 1
+        && std::env::var_os("CARC_NO_DIRTY").is_none()
+        && !all_dynamic
+        && !OBSERVE_ALL.with(|c| c.get())
+        && carc_schedule::fwd::enabled()
+    {
+        carc_schedule::fwd::copy_forwards(&sch, d, &an)
+    } else {
+        Default::default()
+    };
+    if std::env::var_os("CARC_NATIVE_LOG").is_some()
+        || std::env::var_os("CARC_SCHED_DEBUG").is_some()
+    {
+        eprintln!("carc-native: copy forwarding: {} variables", cfwd.map.len());
+    }
     let mut unit_text: BTreeMap<(usize, usize), (String, usize)> = BTreeMap::new();
     let mut level_fields: BTreeMap<usize, (String, String)> = BTreeMap::new();
     // functions called by the units, generated once each
@@ -512,6 +546,9 @@ fn plan_with(
         let mut f = Fast::new(d, def, &kids, body, "s")
             .with_warn(warn_ok)
             .with_funcs(fsink.clone());
+        if def == top_def && !cfwd.map.is_empty() {
+            f = f.with_fwd(cfwd.map.clone());
+        }
         // A clocked unit that suspends inside its body: prefix here, continuation event-driven.
         let split_pid = match unit.origin {
             UnitOrigin::Proc(p)
@@ -1375,6 +1412,10 @@ fn plan_with(
                 .with_warn(warn_ok)
                 .with_funcs(fsink.clone())
                 .with_direct(direct);
+            // (the same forwarding as the first emission: the copy may be gone)
+            if def == top_def && !cfwd.map.is_empty() {
+                f = f.with_fwd(cfwd.map.clone());
+            }
             if sys_units.contains(&(di, ui)) {
                 let (tf, unit, scope) = sys_cfg(di);
                 f = f.with_sys(tf, unit, scope);
@@ -1402,6 +1443,28 @@ fn plan_with(
     }
 
     let mut dead: BTreeSet<(usize, usize)> = BTreeSet::new();
+    // A forwarded copy nothing reads any more (no emitted read, trigger or event-driven use)
+    for (b, u) in &cfwd.unit {
+        let w = format!("s.v{b}");
+        let trig_use = trig_cur
+            .iter()
+            .any(|t| *t == w || (!is_plain(t) && mentions(t, &w)));
+        if !reads_all.contains(&w)
+            && !trig_use
+            && !dyn_refs.contains(b)
+            && !dyn_evt.contains(b)
+            && !dyn_writes.contains(b)
+            && !init_refs.contains(b)
+        {
+            dead.insert((u.inst.index(), u.unit.index()));
+        }
+    }
+    // The alias rules below (a copy dead when no unit reads its target, dynamic reads redirected to
+    // the source) were decided for designs whose static units read the copy: keep deciding them as
+    // if the forwarded reads were still there.
+    for b in &cfwd.was_read {
+        reads_all.insert(format!("s.v{b}"));
+    }
     for (w, u) in &alias_unit {
         // Top variables may be read by dynamic code, so only child variables can die.
         if !reads_all.contains(w) && w.contains(".c") {
@@ -2816,6 +2879,8 @@ fn plan_with(
         let ios: Vec<(BTreeSet<String>, BTreeSet<String>)> =
             dsteps.iter().map(|st| step_io(st)).collect();
         let mut cl_calls: Vec<String> = Vec::with_capacity(ncl);
+        let mut skip_masks_out: Option<String> =
+            std::env::var_os("CARC_SKIP_MASKS").map(|_| String::new());
         #[allow(clippy::needless_range_loop)]
         for c in 0..ncl {
             let lo = c * cs;
@@ -2846,6 +2911,46 @@ fn plan_with(
                 .copied()
                 .filter(|v| !marks_for(*v, Some(c)).is_empty() || self_remark(*v))
                 .collect();
+            // `CARC_SKIP_MASKS=<file>` (measurement only, docs/skipping.md): one line per cluster
+            // with the bit intervals of every variable its units read (`v<var>:<lo>-<hi>`, a `*`
+            // marks an inexact interval) and the variables it writes.
+            if skip_masks_out.is_some() {
+                let mut line = format!("c {c} units {}", hi - lo);
+                let mut rd: BTreeMap<usize, Vec<(u64, u64, bool)>> = BTreeMap::new();
+                for st in &dsteps[lo..hi] {
+                    for u in st.units() {
+                        let def = insts[&u.inst].def;
+                        let da = &an.defs[def];
+                        let un = &da.units[u.unit];
+                        for acc in un.reads.iter().chain(un.trigger.iter()) {
+                            if let carc_analyze::slots::SlotKind::Var(v) =
+                                &da.slots.slots[acc.slot].kind
+                            {
+                                rd.entry(v.index())
+                                    .or_default()
+                                    .push((acc.lo, acc.hi, acc.exact));
+                            }
+                        }
+                    }
+                }
+                line.push_str(" r");
+                for (v, ivs) in &rd {
+                    let mut ivs = ivs.clone();
+                    ivs.sort_unstable();
+                    ivs.dedup();
+                    for (l, h, ex) in ivs {
+                        let _ = write!(line, " v{v}:{l}-{h}{}", if ex { "" } else { "*" });
+                    }
+                }
+                line.push_str(" w");
+                for v in &written {
+                    let _ = write!(line, " v{v}");
+                }
+                if let Some(o) = skip_masks_out.as_mut() {
+                    o.push_str(&line);
+                    o.push('\n');
+                }
+            }
             let mut a = String::new();
             // Late snapshots (cluster fusion): the value before the first writer of an output is
             // the value at the cluster's entry, so the snapshot is taken right before that step and
@@ -3020,6 +3125,9 @@ fn plan_with(
                 c / 64,
                 1u64 << (c % 64)
             ));
+        }
+        if let (Some(o), Some(p)) = (skip_masks_out.as_ref(), std::env::var_os("CARC_SKIP_MASKS")) {
+            let _ = std::fs::write(p, o);
         }
         // A word of dirty bits: visit the set bits in ascending order, a bit set by a cluster at a
         // higher position in the same pass is seen in that pass, one at a lower position in the next

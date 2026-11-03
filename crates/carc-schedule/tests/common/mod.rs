@@ -82,6 +82,7 @@ pub enum VK {
     Var,
     Net,
     Input,
+    Output,
 }
 
 #[derive(Clone, Debug)]
@@ -146,6 +147,11 @@ impl Spec {
     /// 8-bit net.
     pub fn net(&mut self, name: &str) -> usize {
         self.vars.push((name.into(), 8, VK::Net));
+        self.vars.len() - 1
+    }
+    /// 8-bit output port (a net: the host reads it).
+    pub fn output(&mut self, name: &str) -> usize {
+        self.vars.push((name.into(), 8, VK::Output));
         self.vars.len() - 1
     }
     /// 8-bit input port.
@@ -344,6 +350,9 @@ fn declare(
             },
             VK::Input => VarKind::Port {
                 dir: PortDir::Input,
+            },
+            VK::Output => VarKind::Port {
+                dir: PortDir::Output,
             },
         };
         ids.push(def.vars.push(mkvar(name, ty, vk)));

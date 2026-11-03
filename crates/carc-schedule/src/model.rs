@@ -288,6 +288,9 @@ pub struct Schedule {
     pub clocked: Vec<ClockedGroup>,
     /// What stays event-driven.
     pub dynamic: Vec<DynamicUnit>,
+    /// Combinational units removed from `ico`/`comb` because nothing observes them
+    /// ([`crate::dead::prune_dead`]; empty until the pass runs). Their placement is unchanged.
+    pub dead: Vec<UnitRef>,
 }
 
 impl Schedule {

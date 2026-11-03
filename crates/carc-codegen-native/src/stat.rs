@@ -318,6 +318,7 @@ fn plan_with(
         ..Default::default()
     };
     let mut sch: Schedule = carc_schedule::schedule(d, &an, &so);
+    crate::gate::note_dynamic(&sch, dynamic);
     if all_dynamic {
         sch.ico.clear();
         sch.comb.clear();

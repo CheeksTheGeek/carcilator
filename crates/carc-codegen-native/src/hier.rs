@@ -718,6 +718,8 @@ pub(crate) fn emit_planned(
         cx.dirty = p.inputs.clone();
         cx.native_arr = p.nat_arr.keys().copied().collect();
         cx.flat_names = true;
+        // beside a static plan the crate has the integer helpers (`bv`, `ub`, `selb`, `setb`)
+        cx.typed = crate::fast::typed_threads();
     }
     let native_of = |v: usize| plan.and_then(|p| p.nat.get(&v)).copied();
     let ty = &design.types;

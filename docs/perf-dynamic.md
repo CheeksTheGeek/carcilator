@@ -991,3 +991,77 @@ rows, 339 now with one gain (`t_timing_osc`) and one loss (`t_timing_timescale`)
 `t_timing_timescale`. Both losses reproduce on the unchanged base integ/v22 (d42a9c6: interp fails both, native fails
 `t_timing_timescale`), so they come from earlier work on the integration branch, not from this lane (the interpreter does not run
 any of the changed code).
+
+# Lane v8-typed: integer values and typed NBA entries in event-driven process code (2026-11-03)
+
+Start: integ/v22 `11c37b6`. Every number is a `perf stat` count of one binary, generation switch `CARC_TYPED=0` (the v22 code
+paths: BitVec values, boxed NBAs, arrays that a process the typed emitter refuses take out of the native fields) against the
+default. CPU 14, other lanes and a regress beside, so cycles and wall time move by +-20 %; instructions do not.
+Generation of EL2 and E902 uses the RTLMeter `args.txt` of `/mnt/bulk/carc-tmp/v5-perf4/<design>`.
+
+## 47. (v8-typed) What the profile said (v8-prof, repeated here for the files)
+
+Two emitters write event-driven process bodies. `fast.rs proc_function` (integers, `Q` for four-state) takes a process when
+every value it uses is native; when it refuses (`FAST-FALLBACK`: a call whose value is not native, a wide value, a variable
+that is not a native field) `body.rs` writes the process over `BitVec`: every value a `SmallVec` field of the frame, every
+operator `ops::bin(Bop::..)`, every branch `.truth()`, every non-blocking write a `Box<dyn FnOnce>`. EL2 `p58` (the testbench
+monitor, 595 k activations) is such a process: it calls a function, so `fast.rs` refuses it. `FAST-ARRAY-PROC p58/p62` then
+took the testbench-touched arrays out of the native fields, which made the ICCM/DCCM RAM units (18767-18781) dynamic.
+
+## 48. (v8-typed) What changed
+
+| change | where | effect |
+|---|---|---|
+| two-state SSA values of 1..=128 bits are `uN` fields of the frame / locals (`Em::tv`); `vn` stays the `BitVec` view (a temporary `bv(w, x as u128)`) so every unported op still works; `assign` converts a `BitVec` result with `ub` | `body.rs` | |
+| typed `Const`, `Un`, `Bin`, `Concat`, `Replicate`, `Extract`, `ZExt/Trunc/Cast`, `SExt`, `Mux`; branch / assert on `x != 0`; `case` of integer items as `==`; indices as `Option<i64>` straight from the integer | `body.rs emit_typed`, `fast.rs bin_expr/un_expr` (the static emitter's operator code, now shared) | |
+| a read of a native variable (whole or bit-selected) is `w.sd.v<i>` plus `selb`, not `bv(..).clone()` | `body.rs read_typed` | |
+| a store of an integer into a native variable (whole, bit, element) is integer code; a **non-blocking** one is `k.nba_t(fn, value, lsb)`: a capture-free function pointer, the value and the offset in the queue entry, no allocation. Same queue as the boxed entries, so issue order (LRM 10.4.2) is kept, also across processes and for indexed targets | `body.rs emit_store_typed`, `kernel.rs Item::WriteT / nba_t` (the only kernel edit) | |
+| the same typed entry in `fast.rs` processes (scalar field, bit select, array element) | `fast.rs store / store_arr` | |
+| the frame is not rebuilt per activation: `F<n>::reset()` re-initialises the block and the locals; an integer value is always written before it is read | `design.rs` | `F583::new` 3.7 % and `SmallVec::drop` 16 % of p58 |
+| element read / write of a **native unpacked array** by the general emitter (`PRes::narr`; one dimension, two-state elements of at most 128 bits; no event control on an element) | `body.rs native_elem / resolve` | the RAM arrays stay native |
+| `FAST-ARRAY-PROC` no longer excludes the arrays of a process the typed emitter refuses when the general emitter can take them; a `NATARR:` failure still replans | `stat.rs` (3 lines) | RAM units static: 4 forced-dynamic -> 0 |
+| `{N{b}}`: one bit is a select of all ones (wide: `w_mask`), narrow is a multiply by the repeating pattern, not N shifted terms or N `w_ins` calls (EL2 `u0_18448` `{142{b}}` was a 142-iteration `w_ins` loop) | `fast.rs rep_expr`, `fast/wide.rs` | |
+
+Switch: `CARC_TYPED=0` (generation time). Enabled where the crate has `bv`/`ub` (single-instance emitter, hierarchical emitter
+beside a static plan); the plain hierarchical emitter is unchanged.
+
+Tests (`crates/carc-codegen-native/tests/typed.rs`, native == interpreter on each, and the generated source checked; red with
+`CARC_TYPED=0`): `monitor_process_is_typed_and_equals_interpreter` (no `ops::bin` / boxed NBA in any `pN`, `k.nba_t` present),
+`native_variables_typed_reads_and_nba` (static counter + delayed negedge monitor: native reads are `w.sd.v..`, no `bv(1, w.sd`),
+`switch_off_keeps_the_bitvec_shapes` (the A/B switch discriminates), `replication_is_a_mask_or_multiply`,
+`native_array_element_access_from_event_code` (a generate-block RAM, a delayed preload task through a hierarchical name, a
+function call in the monitor; the array is one native field and its clocked readers are static; with `CARC_TYPED=0` the field is
+gone).
+
+## 49. (v8-typed) Numbers (stdout identical to the `CARC_TYPED=0` run and to Verilator's; the `$finish` path text differs only by directory)
+
+| design | | instructions | cycles | wall s | branch-miss % |
+|---|---|---|---|---|---|
+| EL2 dhry x1700 | main b422d32 (v8-prof) | 377.2 G | 211.0 G | 58.5 | 4.6 |
+| | `CARC_TYPED=0` (this binary) | 194.2 G | 149.9 G | 41.0 | 4.3 |
+| | default | **107.9 G** | **72.9 G** | **19.9** | 4.9 |
+| | Verilator 5.053 (v8-prof) | 50.2 G | 18.3 G | 5.1 | |
+| E902 cmark x12 | `CARC_TYPED=0` | 256.6 G | 162.7 G (load) | 44.3 | 3.4 |
+| | default | 252.2 G | 185.4 G (load) | 50.8 | 3.7 |
+| | Verilator 5.053 -O3 (v8-prof) | 175.7 G | 61.0 G | 16.7 | |
+
+EL2: 1.80x fewer instructions and 2.06x fewer cycles than the same binary's v22 shapes; cycles are now 72.9 / 18.3 = 4.0x
+Verilator's (11.5x in v8-prof). E902: -1.7 % instructions (its threads are the clock
+generators and the retire monitor, 12 % of cycles, mostly kernel); cycles in this row are not comparable (a regress and cargo
+tests ran on the neighbouring cores during the default run).
+
+EL2 schedule: `37 of 18793` dynamic units and `0 forced dynamic` (was `45` and `4 forced` with the RAM units 18775-18781 dynamic).
+The attribution between the integer values, the typed entries and the arrays staying native is not separable with one switch;
+the RAM units were about 6 % of cycles with their cascade (v8-static1), `p58` 9.7 %.
+
+## 50. (v8-typed) What is not done, with the reason
+
+* `Inside`, `case` ranges and four-state `case` items still go through `BitVec` (the integer value is converted on the way in and
+  out); none is hot in the three designs.
+* A native array of more than one dimension, or of elements wider than 128 bits, or an event control on an element, still fails
+  with `NATARR:` and is replanned out of the native fields as before.
+* Delayed non-blocking writes (`<= #d`) and writes to nets keep the boxed entry (they carry a driver id / inertial key).
+* Values wider than 128 bits and four-state values in the general emitter stay `BitVec` (`fast.rs` handles four-state processes
+  with `Q`; the general emitter is only the fallback).
+* `p58`-like processes still pay the kernel's subscribe / notify per activation (`notify_now` 2.3 %, `subscribe` 1.1 % in the
+  EL2 profile after the change); the process body itself is no longer a hot spot (`pN` below 0.5 % each).

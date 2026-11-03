@@ -683,7 +683,11 @@ fn plan_with(
             {
                 eprintln!("FAST-ARRAY-PROC p{}: {e}", pid.index());
             }
-            if r.is_err() {
+            // The general emitter reaches native array elements itself (`body.rs`, typed
+            // threads): a process the typed emitter refuses does not take its arrays out of the
+            // native fields. When that emitter cannot either, emission fails with `NATARR:<var>`
+            // and `design.rs` replans without the array.
+            if r.is_err() && !crate::fast::typed_threads() {
                 for v in proc_refs.iter().chain(w.iter()) {
                     if nat_array(d, top_def, carc_ir::VarId::new(*v)).is_some()
                         && crate::fast::exclude_native(top_def.index(), *v)

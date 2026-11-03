@@ -1195,7 +1195,7 @@ fn split_unit_is_armed_again_with_the_value_of_that_instant() {
         .map(|l| format!("{l}\n"))
         .collect();
     assert_eq!(want, body, "native differs from Verilator");
-    assert!(last_static_units() >= 4, "static units: {}", last_static_units());
+    assert!(last_static_units() >= 5, "static units: {}", last_static_units());
 }
 
 /// The same inside a hierarchy: the flattened plan and the hierarchical emitter (`hier.rs`) create

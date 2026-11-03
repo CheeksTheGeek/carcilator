@@ -1497,11 +1497,11 @@ fn plan_with(
                 let n = su.n;
                 let _ = writeln!(
                     fields,
-                    "    pub busy{n}: bool,\n    pub sp{n}: u32,\n    pub spt{n}: u64,\n    pub sptid{n}: u32,\n    pub rf{n}: bool,"
+                    "    pub busy{n}: bool,\n    pub sp{n}: u32,\n    pub spt{n}: u64,\n    pub sptid{n}: u32,\n    pub rf{n}: bool,\n    pub rv{n}: bool,"
                 );
                 let _ = writeln!(
                     inits,
-                    "            busy{n}: false,\n            sp{n}: 0,\n            spt{n}: 0,\n            sptid{n}: 0,\n            rf{n}: false,"
+                    "            busy{n}: false,\n            sp{n}: 0,\n            spt{n}: 0,\n            sptid{n}: 0,\n            rf{n}: false,\n            rv{n}: false,"
                 );
                 for (k, &ti) in split_trigs[key].iter().enumerate() {
                     let t = &sch.triggers[ti];
@@ -2414,6 +2414,19 @@ fn plan_with(
         }
     }
     sample.push_str("        xie = false;\n");
+    // A split unit re-armed by its continuation compares the first sample after that with the value
+    // the continuation recorded (`rv`: the flag as of the start of this round).
+    {
+        let mut pre = String::new();
+        for su in split_units.values() {
+            let _ = writeln!(
+                pre,
+                "        s.rv{n} = s.rf{n}; s.rf{n} = false;",
+                n = su.n
+            );
+        }
+        sample.insert_str(0, &pre);
+    }
     // Dynamic waiters on a static net subscribe after the time-0 settle moved it: they are told
     // the move once the `initial` blocks have run (`Kernel::replay_change`).
     let mut ps_save = String::new();
@@ -2525,7 +2538,7 @@ fn plan_with(
                         let _ = write!(arms, "{code} => {{ {stmt} }} ");
                     }
                     format!(
-                        "if !s.busy{n} && (!s.rf{n} || {}) {{ {inner} let r = std::mem::take(&mut s.sp{n}); match r {{ {arms}_ => {{}} }} }}",
+                        "if !s.busy{n} && (!s.rv{n} || {}) {{ {inner} let r = std::mem::take(&mut s.sp{n}); match r {{ {arms}_ => {{}} }} }}",
                         edge_ok.join(" || ")
                     )
                 }
@@ -2734,9 +2747,6 @@ fn plan_with(
         let mut r = format!("        let mut fw = [0u64; {clk_words}];\n{fw_set}");
         for w in 0..clk_words {
             let _ = writeln!(r, "        if fw[{w}] != 0 {{ crun{w}(s, k, fw[{w}]); }}");
-        }
-        for su in split_units.values() {
-            let _ = writeln!(r, "        s.rf{} = false;", su.n);
         }
         run = r;
         for w in 0..clk_words {

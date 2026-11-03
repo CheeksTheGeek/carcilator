@@ -36,5 +36,14 @@ module top;
     end
   end
 
-  initial begin #305 $display("end n=%0d done=%0d f=%0d/%0d", n, done, f_n, f_done); $finish; end
+  // A body that always ends in a short delay: every posedge is seen again once the delay is over
+  // (the first sample after the re-arm must not be judged against a stale value).
+  int g = 0;
+  always @(posedge clk) begin
+    $display("%0t g=%0d clk=%b", $time, g, clk);
+    g <= g + 1;
+    #1;
+  end
+
+  initial begin #303 $display("end n=%0d done=%0d f=%0d/%0d", n, done, f_n, f_done); $finish; end
 endmodule

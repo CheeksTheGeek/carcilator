@@ -243,10 +243,25 @@ impl BitVec {
     pub fn sext(&self, w: u32) -> BitVec {
         let mut r = self.resize(w);
         if w > self.w && self.w > 0 {
-            let m = self.msb();
-            for i in self.w..w {
-                r.set_bit(i, m);
+            let (v, u) = match self.msb() {
+                Bit::Zero => (false, false),
+                Bit::One => (true, false),
+                Bit::X => (false, true),
+                Bit::Z => (true, true),
+            };
+            // Limb-wise fill of the new bits `[self.w, w)` (a loop per bit before).
+            let first = (self.w / 64) as usize;
+            for l in first..r.val.len() {
+                let lo = (64 * l as u32).max(self.w) - 64 * l as u32;
+                let m = !0u64 << lo;
+                if v {
+                    r.val[l] |= m;
+                }
+                if u {
+                    r.unk[l] |= m;
+                }
             }
+            r.mask();
         }
         r
     }
@@ -258,11 +273,21 @@ impl BitVec {
     /// Bits `[lsb +: width]`; bits outside the source read X.
     pub fn sel(&self, lsb: i64, width: u32) -> BitVec {
         let mut r = BitVec::zero(width);
-        if lsb >= 0 && lsb as u64 + width as u64 <= self.w as u64 && lsb.rem_euclid(64) == 0 {
-            let s = (lsb / 64) as usize;
+        if width > 0 && lsb >= 0 && lsb as u64 + width as u64 <= self.w as u64 {
+            // In range: limb-wise shifted copy (an extract of a wide vector cost a loop per bit).
+            let lsb = lsb as usize;
+            let n = self.val.len();
             for i in 0..r.val.len() {
-                r.val[i] = self.val[s + i];
-                r.unk[i] = self.unk[s + i];
+                let o = lsb + 64 * i;
+                let (l, sh) = (o / 64, (o % 64) as u32);
+                let mut v = self.val[l] >> sh;
+                let mut u = self.unk[l] >> sh;
+                if sh > 0 && l + 1 < n {
+                    v |= self.val[l + 1] << (64 - sh);
+                    u |= self.unk[l + 1] << (64 - sh);
+                }
+                r.val[i] = v;
+                r.unk[i] = u;
             }
             r.mask();
             return r;
@@ -335,6 +360,29 @@ impl BitVec {
     }
     /// Overwrite bits `[lsb +: src.width()]` with `src`; out-of-range bits are dropped.
     pub fn set_slice(&mut self, lsb: i64, src: &BitVec) {
+        if src.w > 0 && lsb >= 0 && lsb as u64 + src.w as u64 <= self.w as u64 {
+            // In range: limb-wise masked merge of every source limb.
+            let lsb = lsb as usize;
+            for i in 0..src.val.len() {
+                let bits = (src.w as usize - 64 * i).min(64);
+                let m = if bits == 64 {
+                    !0u64
+                } else {
+                    (1u64 << bits) - 1
+                };
+                let (sv, su) = (src.val[i] & m, src.unk[i] & m);
+                let p = lsb + 64 * i;
+                let (l, sh) = (p / 64, (p % 64) as u32);
+                self.val[l] = (self.val[l] & !(m << sh)) | (sv << sh);
+                self.unk[l] = (self.unk[l] & !(m << sh)) | (su << sh);
+                if sh > 0 && sh as usize + bits > 64 {
+                    let (mh, vh, uh) = (m >> (64 - sh), sv >> (64 - sh), su >> (64 - sh));
+                    self.val[l + 1] = (self.val[l + 1] & !mh) | vh;
+                    self.unk[l + 1] = (self.unk[l + 1] & !mh) | uh;
+                }
+            }
+            return;
+        }
         for i in 0..src.w {
             let d = lsb.saturating_add(i as i64);
             if d >= 0 && d < self.w as i64 {
@@ -1039,6 +1087,68 @@ mod sel_tests {
                     let mut d = BitVec::zero(width);
                     a.sel_into(lsb, &mut d);
                     assert_eq!(d, s, "w={w} lsb={lsb} width={width}");
+                }
+            }
+        }
+    }
+
+    /// `sel` and `set_slice` agree with the bit-by-bit definition for every alignment, in range
+    /// and partly out of range.
+    #[test]
+    fn sel_and_set_slice_match_bitwise() {
+        for (w, ext) in [
+            (1u32, 70u32),
+            (5, 5),
+            (5, 64),
+            (63, 65),
+            (64, 130),
+            (70, 200),
+            (130, 131),
+        ] {
+            for b in [Bit::Zero, Bit::One, Bit::X, Bit::Z] {
+                let mut a = pattern(w, 11);
+                a.set_bit(w - 1, b);
+                let got = a.sext(ext);
+                for i in 0..ext {
+                    let want = if i < w { a.bit(i) } else { b };
+                    assert_eq!(got.bit(i), want, "sext {w}->{ext} bit {i} msb {b:?}");
+                }
+            }
+        }
+        for (w, seed) in [(1, 5), (5, 1), (64, 2), (65, 6), (130, 3), (300, 4)] {
+            let a = pattern(w, seed);
+            for lsb in [
+                -70i64,
+                -3,
+                0,
+                1,
+                7,
+                63,
+                64,
+                65,
+                100,
+                w as i64 - 3,
+                w as i64,
+                w as i64 + 5,
+            ] {
+                for width in [1u32, 2, 3, 63, 64, 65, 127, 128, 130, 200] {
+                    let mut want = BitVec::zero(width);
+                    for i in 0..width {
+                        let src = lsb + i as i64;
+                        want.set_bit(i, if src < 0 { Bit::X } else { a.bit(src as u32) });
+                    }
+                    assert_eq!(a.sel(lsb, width), want, "sel w={w} lsb={lsb} width={width}");
+                    let src = pattern(width, seed + 99);
+                    let mut got = a.clone();
+                    got.set_slice(lsb, &src);
+                    let mut exp = a.clone();
+                    for i in 0..width {
+                        let d = lsb + i as i64;
+                        if d >= 0 && d < w as i64 {
+                            exp.set_bit(d as u32, src.bit(i));
+                        }
+                    }
+                    assert_eq!(got, exp, "set_slice w={w} lsb={lsb} width={width}");
                 }
             }
         }

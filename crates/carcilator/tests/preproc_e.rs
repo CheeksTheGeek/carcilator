@@ -61,3 +61,14 @@ fn preprocessing_does_not_elaborate() {
     assert_eq!(rc, 0, "{err}");
     assert!(out.contains("assign x = y;"), "{out}");
 }
+
+#[test]
+fn preproczero_warning_still_fails_e() {
+    // `ifdef ( ZERO )` with ZERO defined as 0: Verilator's PREPROCZERO, fatal as a warning.
+    let (rc, _out, err) = run_e(
+        "pzero",
+        "`define ZERO 0\n`ifdef ( ZERO )\n`endif\nmodule top; endmodule\n",
+    );
+    assert_eq!(rc, 1, "{err}");
+    assert!(err.contains("PREPROCZERO"), "{err}");
+}

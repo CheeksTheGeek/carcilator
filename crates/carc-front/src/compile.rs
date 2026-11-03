@@ -294,6 +294,7 @@ pub fn preprocess_only(opts: &Options, diag: &mut Diag) -> bool {
         }
     };
     let _ = std::io::stdout().flush();
+    crate::own_lints::run_preprocessor(opts, &resolved_files(opts), diag);
     ok
 }
 

@@ -51,6 +51,15 @@ pub fn set_replay(on: bool) {
 
 /// Emit the findings for the user files of `opts` into `diag`.
 pub fn run(opts: &Options, files: &[String], diag: &mut Diag) {
+    run_filtered(opts, files, diag, |_| true);
+}
+
+/// [`run`] for `-E`, which stops after preprocessing: only the preprocessor's own findings.
+pub fn run_preprocessor(opts: &Options, files: &[String], diag: &mut Diag) {
+    run_filtered(opts, files, diag, |c| c == Code::PREPROCZERO);
+}
+
+fn run_filtered(opts: &Options, files: &[String], diag: &mut Diag, keep: impl Fn(Code) -> bool) {
     if REPLAY.load(std::sync::atomic::Ordering::Relaxed) {
         return;
     }
@@ -74,6 +83,7 @@ pub fn run(opts: &Options, files: &[String], diag: &mut Diag) {
                     !(opts.lint_only && f.message.starts_with("Support for disable by name"))
                 }),
         );
+        findings.retain(|f| keep(f.code));
         findings.sort_by_key(|f| f.offset);
         if findings.is_empty() {
             continue;

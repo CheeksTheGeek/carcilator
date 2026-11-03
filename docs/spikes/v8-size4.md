@@ -124,12 +124,12 @@ match, the lines of the reference's `Breakpoint not set; skipping BOOTFSM_GO ste
 `Polling Flow Status...`, `Ready for Fuses deasserted after polling 1 times`, `Writing BootGo register`
 (`BootFSM_BrkPoint = $urandom_range(1,0)` takes the other value).
 
-(c), the hoisting of `force x = $urandom()` to time 0 (`VforceRHS`), is **not** implemented. I tested whether the draw
-index is the whole story by inserting `repeat (46) void'($urandom());` before the `BrkPoint` draw (the 46
-hoisted draws of v8-size3's table), so that the draw is the 58th as in Verilator: the branch did not change (same
-diff, 30 min run). So the 58th draw alone does not explain it and an implementation of (c) would be a guess; it would
-also need Verilator's unrolling of the generate loops and constant pruning of `slot_id == 23` to get the count of 46,
-which has no counterpart in a procedural-loop IR. Left open, nothing is added to `docs/divergences.md`.
+(c), the hoisting of `force x = $urandom()` to time 0 (`VforceRHS`), is **not** implemented. Experiment: inserting
+`repeat (46) void'($urandom());` before the `BrkPoint` draw (the 46 hoisted draws of v8-size3's table) left the branch
+unchanged (same diff, 30 min run). I did not re-trace the draw index (v8-size3 used gdb on the reference and a counter in
+the interpreter), so this does not show whether the draw number or something else differs; an implementation of (c) would
+be a guess. It would also need Verilator's unrolling of the generate loops and constant pruning of `slot_id == 23` to get
+the count of 46, which has no counterpart in a procedural-loop IR. Left open, nothing is added to `docs/divergences.md`.
 
 ## 3. Per-instance code sharing: not done
 

@@ -852,6 +852,7 @@ fn emit_with(
         // One persistent waiter instead of a re-arm after every run (see hier.rs).
         let persist = !self_retrigger
             && !crate::fast::no_quad()
+            && !body.may_suspend()
             && matches!(&p.sens, Sensitivity::Explicit(ev) if matches!(sk, Spawn::AlwaysSens)
                 && !Em::terms_use_handle(ev)
                 && ev.terms.iter().all(|t| t.iff.is_none() && matches!(t.place, Place::Var(_))));

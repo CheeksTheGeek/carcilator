@@ -397,6 +397,7 @@ fn emit_proc<'a>(
     // every change, as a subscription made after the run would see them); only for a typed
     // process, whose body no longer dwarfs the arming.
     let persist = !crate::fast::no_quad()
+        && !body.may_suspend()
         && matches!((sk, sens), (Spawn::AlwaysSens, Sensitivity::Explicit(ev))
         if snap.1.is_empty()
             && !Em::terms_use_handle(ev)

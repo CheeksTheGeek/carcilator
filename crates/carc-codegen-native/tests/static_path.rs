@@ -921,3 +921,16 @@ fn derived_clock_chain_samples_again_only_when_a_source_moved() {
         "the loop does not end on the check of the trigger sources"
     );
 }
+
+/// A typed `always @(list)` keeps one persistent waiter only when its body never waits for
+/// another event: `always @(posedge a) @(posedge b) ..` would be woken by `a` while it waits for
+/// `b` (regress `t_timing_sched_nba`). Native equals the interpreter.
+#[test]
+fn always_that_waits_inside_its_body_keeps_its_own_arming() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/suspending_always.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "suspending_always");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("a1="), "{}", got.1);
+}

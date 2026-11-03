@@ -28,15 +28,16 @@ fn run_with(d: &carc_ir::Design, name: &str, gate: bool) -> ((i32, String), usiz
     let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
     // SAFETY: serialised by ENV; no other thread of this test binary reads the variable meanwhile.
     unsafe {
+        std::env::remove_var("CARC_NO_GATE");
         if gate {
-            std::env::remove_var("CARC_NO_GATE");
+            std::env::set_var("CARC_GATE", "1");
         } else {
-            std::env::set_var("CARC_NO_GATE", "1");
+            std::env::remove_var("CARC_GATE");
         }
     }
     let r = run_generated(d, name);
     let n = last_static_units();
-    unsafe { std::env::remove_var("CARC_NO_GATE") };
+    unsafe { std::env::remove_var("CARC_GATE") };
     (r, n)
 }
 

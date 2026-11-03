@@ -44,8 +44,10 @@ pub(crate) fn last_dynamic() -> Vec<usize> {
 
 static CONFL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// Off by default: measured on integ/v23 E902 cmark the substitution costs +22% instructions (the folded readers
+/// lose the value-change cutoff at the wire). `CARC_GATE=1` turns it on; `CARC_NO_GATE=1` still forces it off.
 pub(crate) fn enabled() -> bool {
-    std::env::var_os("CARC_NO_GATE").is_none()
+    std::env::var_os("CARC_GATE").is_some() && std::env::var_os("CARC_NO_GATE").is_none()
 }
 
 fn env_usize(k: &str, d: usize) -> usize {

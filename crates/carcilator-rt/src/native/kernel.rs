@@ -462,6 +462,11 @@ pub struct Kernel<W> {
     pub static_eval: Option<fn(&mut W, &mut Kernel<W>)>,
     /// Set by dynamic code when it writes something the static part reads.
     pub static_dirty: bool,
+    /// The first `static_eval` left edges of the time-0 settle for a second evaluation that must
+    /// wait until the `initial` blocks of time 0 have run (Verilator: `_eval_initial`, then
+    /// `_eval_settle`, then the act region). [`Kernel::run`] and the model's `eval` turn it into
+    /// `static_dirty` once the start-up has spawned and run them.
+    pub late_static: bool,
     /// Combinational-only part of the static evaluation, run ahead of a thread that may read
     /// what it computes (comb logic is ahead of the active region in the interpreter).
     pub static_comb: Option<fn(&mut W, &mut Kernel<W>)>,
@@ -639,6 +644,7 @@ impl<W> Kernel<W> {
             initial_edges_done: false,
             static_eval: None,
             static_dirty: false,
+            late_static: false,
             static_comb: None,
             comb_dirty: false,
             dirty_vars: Vec::new(),
@@ -1534,6 +1540,10 @@ impl<W> Kernel<W> {
         self.activations = 0;
         self.static_dirty = true;
         self.settle(w);
+        if std::mem::take(&mut self.late_static) {
+            self.static_dirty = true;
+            self.settle(w);
+        }
     }
 
     /// Time of the earliest delayed event, if any (`nextTimeSlot()` of a model).
@@ -1716,6 +1726,9 @@ impl<W> Kernel<W> {
             }
         }
         self.fire_initial_edges(w);
+        if std::mem::take(&mut self.late_static) {
+            self.static_dirty = true;
+        }
         loop {
             self.settle(w);
             self.postponed(w);

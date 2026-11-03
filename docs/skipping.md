@@ -267,31 +267,56 @@ units run per posedge of 3,573; 2,520 units run on under 1% of the posedges (2.2
 1-10%, 660 on 10-50% (170 per posedge), 254 on 50-90% (171), 82 on at least 90% (84). Groups: the two big
 ones run 279 and 107. So the gating is worth it for the cold 2,520 and the hot ~1,000 pay the dispatch.
 
-Results, as-shipped builds (no frame pointers), `perf stat` pinned to one CPU, five interleaved rounds,
-stdout identical between base and new in every row (the `$finish` line differs from Verilator's only in the
-source path):
+Built (`stat.rs`, an existing knob turned on): clusters of consecutive clocked units. `CARC_CLCLK=<n>` (default
+was 1) lets up to n consecutive units of one group that run on the same terms (all skippable, or all
+always) share one `cm` bit: `crun` runs the cluster when any member is dirty, `ccm` commits all their
+targets. Exact for the reason skipping is: a skippable unit with nothing changed in its reads and a single
+writer for each of its targets recomputes what it stored last time. The fire data above says why it pays on
+C906: 429 arms per posedge dispatched through one `match` whose target is the mispredicted indirect jump;
+four units per arm cut the branch misses from 91 M to 44 M. Sweep of n (as-shipped builds, best of 5-6
+interleaved rounds, G cycles; the box was shared, so only same-run comparisons count):
 
-| run | base cycles G / instr G | new cycles G / instr G | Verilator default | Verilator -O3 |
+| n | C906 memcpy x300 | E902 cmark x1 | EL2 dhry x100 | E906 cmark x2 |
 |---|---|---|---|---|
-| C906 memcpy x300 | 12.11-12.39 / 16.15 | 9.10-10.17 / 11.88 | 6.85-7.78 / 14.32 | 15.23-16.22 / 13.46 |
-| E902 cmark x1 | 5.09-5.30 / 13.87 | 4.97-5.07 / 13.54 | 5.81-6.45 / 16.26 | 5.49-5.74 / 16.19 |
-| EL2 dhry x100 | 3.24-3.30 / 9.41 | 3.15-3.18 / 9.38 | 1.58-1.84 / 4.30 | 2.00-2.08 / 4.33 |
-| E906 cmark x2 | 19.74-21.02 / 39.53 | 17.12-17.51 / 38.03 | 16.79-18.89 / 42.45 | - |
+| 1 | 9.92 | 4.996 | 3.096 | 16.90 |
+| 2 | 8.04 | 4.788 | 3.142 | - |
+| 4 | **6.22** | 4.753 | 3.071 | **15.16** |
+| 8 | 6.39 | **4.704** | 3.017 | 15.35 |
+| 16 | 6.60 | 4.791 | **2.948** | 16.17 |
 
-(The box carried a regress and crate tests during these runs, which is the spread of the cycles; the
-instructions are exact.) C906 steps, frame-pointer builds of one binary: base 16.45 G instructions,
-trigger change 12.65 G, + dead copies 12.64 G, + inline array commit 12.16 G; cycles 12.5-13.8 -> 10.7 -> 10.2 -> 8.7-9.1.
-Branch misses 119 M -> 77 M (Verilator 31-33 M), L1d misses 272 M -> 257 M (Verilator 158-161 M). What is left on
-C906 (cycles): unit bodies 27.5%, comb clusters (`dc` wrapper) 22.7%, `crun` 20.4% (the dispatch loop, the
-wrapper compares and the inline commits), `dw` 3.1%, `static_eval` 1.7%, `ccm` 1.4%; mispredicts: unit bodies
-43% (write-enable branches, the bounds test of the array index), `crun` 22%, runtime `track.rs` 8.6%, `dc` 7.3%.
-Full runs at the RTLMeter iteration counts (new binaries, stdout identical to Verilator's reference):
-C906 memcpy x7000 55 s, EL2 dhry x17500 91 s, E902 cmark x120 146 s, E906 cmark x48 105 s.
+Default 4. Instructions fall too (C906 11.88 -> 11.52 G, E902 13.55 -> 13.34 G). `CARC_CLCLK=1` restores a
+bit per unit. Test: `static_path.rs::clocked_units_of_a_group_share_a_dispatch_bit` (`sv/clk_cluster.sv`,
+equal to the interpreter, an arm runs several units; with `CARC_CLCLK=1` in a child process none does).
+
+Results, as-shipped builds (no frame pointers), `perf stat` pinned to one CPU, 6-7 interleaved rounds,
+stdout identical between base and new in every row (the `$finish` line differs from Verilator's only in the
+source path). Cycles are G, min-max over the rounds; instructions G. The box carried a regress and crate
+tests during these runs, so only the interleaved ratios mean something.
+
+| run | base (meas/v25c) | new | Verilator default | Verilator -O3 |
+|---|---|---|---|---|
+| C906 memcpy x300 | 12.03-12.80 / 16.15 | **6.03-6.37 / 11.52** | 6.81-7.68 / 14.32 | 14.95-15.48 / 13.46 |
+| E902 cmark x1 | 5.08-5.49 / 13.87 | 4.68-4.81 / 13.34 | 5.79-6.04 / 16.26 | 5.48-5.89 / 16.19 |
+| EL2 dhry x100 | 3.26-3.45 / 9.41 | 3.06-3.21 / 9.35 | 1.59-1.83 / 4.30 | 2.04-2.32 / 4.33 |
+| E906 cmark x2 | 19.51-20.70 / 39.54 | 14.97-15.51 / 37.58 | 16.89-18.73 / 42.46 | - |
+
+C906 is now 0.88x of Verilator's default build (was 1.73x slower) and 0.40x of -O3; E902 0.81x, E906 0.89x;
+EL2 stays 1.9x slower (the wide-value and out-of-line-unit lane's area). C906 steps (frame-pointer builds of
+one binary, before the clusters): base 16.45 G instructions, trigger change 12.65 G, + dead copies 12.64 G,
++ inline array commit 12.16 G; cycles 12.5-13.8 -> 10.7 -> 10.2 -> 8.7-9.1 -> (clusters) 6.2. Branch misses
+119 M -> 77 M -> 44 M (Verilator 31-33 M), L1d misses 272 M -> 257 M (Verilator 158-161 M). Before the
+clusters, what was left on C906 (cycles): unit bodies 27.5%, comb clusters (`dc` wrapper) 22.7%, `crun` 20.4%
+(the dispatch loop, the wrapper compares and the inline commits), `dw` 3.1%, `static_eval` 1.7%, `ccm` 1.4%;
+mispredicts: unit bodies 43% (write-enable branches, the bounds test of the array index), `crun` 22%,
+runtime `track.rs` 8.6%, `dc` 7.3%.
+Full runs at the RTLMeter iteration counts (final binaries, stdout identical to Verilator's reference):
+C906 memcpy x7000 40 s, EL2 dhry x17500 90 s, E902 cmark x120 145 s, E906 cmark x48 190 s (loaded box).
 
 Not built, with the reason: sampling the enable of a latch-based ICG instead of the gated net (C906's and the
 other XuanTie gate cells are `assign clk_out = clk_in`, so every gate is a copy; the real gates left, `clk & en`,
 are single triggers already); running the hot units (>= 50% of the posedges) without the dirty gate (exact, but
-the dispatch jump remains and the 10-50% class would pay about 18 k extra instructions per posedge); a
+the dispatch jump remains and the 10-50% class would pay about 18 k extra instructions per posedge; the
+clusters took the same mispredicts out more cheaply); clustering by similar read sets instead of by position; a
 bit-level read forwarding for the data-bus copies (17,109 copy units are found, only 339 become dead).
 
 ## 6. Tools

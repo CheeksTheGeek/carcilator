@@ -903,6 +903,110 @@ fn a_group_without_skippable_units_is_straight_beside_dispatched_groups() {
     );
 }
 
+/// Consecutive clocked units of one group share a bit of the dispatch word (`CARC_CLCLK=<n>`, off
+/// by default: measured no gain on E902): `crun` runs the whole cluster when any member is dirty and
+/// `ccm` commits all their targets. The test runs itself in a child process with the switch on
+/// (the switch is read at generation time) and there checks that native equals the interpreter and
+/// that a dispatch arm runs several units. Red first: with `CARC_CLCLK=1` every unit has its arm.
+#[test]
+fn clocked_units_of_a_group_share_a_dispatch_bit() {
+    if std::env::var("CARC_CLCLK").as_deref() != Ok("8") {
+        let exe = std::env::current_exe().expect("test binary");
+        let out = std::process::Command::new(exe)
+            .args([
+                "--exact",
+                "clocked_units_of_a_group_share_a_dispatch_bit",
+                "--nocapture",
+            ])
+            .env("CARC_CLCLK", "8")
+            .output()
+            .expect("run the test binary");
+        assert!(
+            out.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        return;
+    }
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/clk_cluster.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "clk_cluster");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("sum="), "{}", got.1);
+    let src = last_source();
+    let crun = src
+        .split("fn crun0(")
+        .nth(1)
+        .and_then(|t| t.split("fn ccm0(").next())
+        .expect("crun0 in the source");
+    let shared = crun
+        .lines()
+        .any(|l| l.contains("=> {") && l.matches("u0_").count() >= 2);
+    assert!(shared, "no dispatch arm runs more than one unit:\n{crun}");
+}
+
+/// A round samples only the trigger sources whose value changed (`CARC_TG=1`, off by default:
+/// measured a loss on C906): `tg` marks set by every store that changes a source (comb outputs,
+/// commits, blocking stores, event-driven writes), and the next-round check looks at the marked
+/// ones only. The test runs itself in a child process with the switch on and with the generation
+/// time self check (`CARC_TG_CHECK=1`: an unmarked source that disagrees with its recorded sample
+/// panics) and compares native with the interpreter. Red first: without `CARC_TG` every trigger
+/// is sampled by an inline statement and `trig_sample` is absent.
+#[test]
+fn triggers_are_sampled_from_the_marks() {
+    if std::env::var("CARC_TG").as_deref() != Ok("1") {
+        let exe = std::env::current_exe().expect("test binary");
+        let out = std::process::Command::new(exe)
+            .args([
+                "--exact",
+                "triggers_are_sampled_from_the_marks",
+                "--nocapture",
+            ])
+            .env("CARC_TG", "1")
+            .env("CARC_TG_CHECK", "1")
+            .output()
+            .expect("run the test binary");
+        assert!(
+            out.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        return;
+    }
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/trig_marks.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "trig_marks");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("sum="), "{}", got.1);
+    let src = last_source();
+    assert!(
+        src.contains("fn trig_sample(") && src.contains("fn trig_moved("),
+        "the triggers are still sampled one by one"
+    );
+}
+
+/// A static unit whose control-flow graph is acyclic is emitted as nested labelled blocks (a jump
+/// forward is a `break 'lN`), not as a `loop { match blk }` dispatch. Native equals the interpreter.
+/// Red first: with `CARC_OLD_CFG=1` the source has the dispatch and no label.
+#[test]
+fn acyclic_units_are_labelled_blocks() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/cfg_blocks.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "cfg_blocks");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("sum="), "{}", got.1);
+    let src = last_source();
+    assert!(
+        src.contains("'l1: {") && src.contains("break 'l"),
+        "no unit is emitted as labelled blocks"
+    );
+}
+
 /// The dirty marks of a comb cluster's outputs and of the clocked commits are branch-free (a
 /// changed flag as a mask ORed into the dirty word), not one data-dependent branch per output.
 /// Native equals the interpreter. Red first: with `CARC_OLD_MARKS=1` the source branches.
@@ -985,17 +1089,18 @@ fn clock_copies_by_continuous_assignment_share_one_trigger() {
     let got = run_generated(&d, "cont_alias_clock");
     assert_eq!(want, got, "native differs from the interpreter");
     assert!(got.1.contains("sum="), "{}", got.1);
-    // a trigger on the same source and edge as an earlier one is sampled once (`let t3 = t0;`)
-    let shared = last_source()
-        .lines()
-        .map(str::trim)
-        .filter(|l| {
-            l.starts_with("let t") && l.ends_with(';') && !l.contains('{') && l.contains(" = t")
-        })
-        .count();
+    // a trigger on the same source and edge as an earlier one is sampled once: one sampling
+    // statement (a marked source's, or the inline `let t0; { let c = ..`) for the five triggers
+    let src = last_source();
+    let sampled = src.matches("u64::from(t) <<").count()
+        + src
+            .lines()
+            .map(str::trim)
+            .filter(|l| l.starts_with("let t") && l.contains("{ let c = "))
+            .count();
     assert_eq!(
-        shared, 4,
-        "{shared} triggers share another one's sample (expected 4)"
+        sampled, 1,
+        "{sampled} sampling statements for the five triggers (expected 1: the other four share it)"
     );
 }
 
@@ -1118,7 +1223,8 @@ fn derived_clock_chain_samples_again_only_when_a_source_moved() {
     assert!(last_static_units() > 0, "static path not taken");
     let src = last_source();
     assert!(
-        src.contains("eval_post(s, k);\n        moved = (")
+        (src.contains("eval_post(s, k);\n        moved = (")
+            || src.contains("eval_post(s, k);\n        moved = trig_moved("))
             && !src.contains("moved = true;\n        iter"),
         "the loop does not end on the check of the trigger sources"
     );
@@ -1360,4 +1466,46 @@ fn free_running_clock_generators_are_kernel_ticks() {
         last_source().matches("new_tick(").count() >= 3,
         "clock generators still run as threads"
     );
+}
+
+/// Cluster fusion (`fuse.rs`): the wires only the comb units of one cluster read are locals of the
+/// cluster function (no store into the state, no snapshot, no mark); what a clocked unit reads, or a
+/// block that keeps its old value on some path (a latch), stays stored. Native equals the
+/// interpreter. Red first: with `CARC_NO_FUSE=1` no unit is inlined and no local exists.
+#[test]
+fn cluster_internal_wires_are_locals() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/fuse_internal.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "fuse_internal");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("sum="), "{}", got.1);
+    let src = last_source();
+    // w1, w2 and t: w3 and r are read by the flop, `lat` is a latch
+    assert_eq!(src.matches("let mut fv").count(), 3, "cluster locals");
+}
+
+/// A wire a clocked process prints (`$display` argument) keeps its storage and its marks: the
+/// design of `cluster_internal_wires_are_locals` with `w2` printed has one local fewer.
+#[test]
+fn a_wire_read_by_display_stays_stored() {
+    let src_sv = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/fuse_internal.sv"),
+    )
+    .expect("sv");
+    let sv = src_sv.replace(
+        "    cyc <= cyc + 1;",
+        "    cyc <= cyc + 1;\n    if (cyc % 9 == 0) $display(\"w2=%h\", w2);",
+    );
+    let dir = tmp();
+    std::fs::create_dir_all(&dir).expect("tmp");
+    let path = dir.join("fuse_display.sv");
+    std::fs::write(&path, sv).expect("write");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "fuse_display");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("w2="), "{}", got.1);
+    let src = last_source();
+    assert_eq!(src.matches("let mut fv").count(), 2, "cluster locals");
 }

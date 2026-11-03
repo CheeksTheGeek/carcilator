@@ -1145,3 +1145,249 @@ bodies (snapshot/compare/mark, 30 %), then the event-driven clock generators/mon
 * Profile-guided per-cluster gating choice; code-size work (fewer larger functions, INLINE_OPS) was not measured.
 * No Verilator source was read for this lane (the design follows the reference's straight-line `nba_sequent` only by the
   measurements above).
+
+## 52. (v8-cluster2) Lane v8-cluster2: structured control flow in units, clocked clusters, trigger marks
+
+All numbers: `perf stat` on CPU 16, same compiler binary, generation-time env switches, runs interleaved (3 rounds, minimum
+cycles; the host load average was 9-20 because regress runs shared the machine, so only ratios inside one table mean
+anything). Verilator 5.053 is the better of `-O3 --threads 1` and the default build per design (minimum of 3 runs of each,
+same session). Base = integ/v23 (`75aceba`).
+
+### 52.1 The result that mattered: a unit's CFG as labelled blocks instead of `loop { match blk }` (`fast.rs`)
+
+Not on the brief's list; found while reading why `crun` and the unit bodies carry 21 % and 33 % of the branch misses. A unit
+with control flow was `let mut blk = 0; 'run: loop { match blk { 0 => {..; blk = if c { 1 } else { 2 }; continue 'run;} .. } }`;
+LLVM leaves a jump table (an indirect branch per block transition) wherever the next block is a runtime value. E902's generated
+crate has 1 043 units emitted this way below and 70 `'run: loop` left (units with loops, functions, processes). `Fast::dag_order` orders the blocks of such a unit topologically (entry
+first, lowest index first among the ready ones; any cycle keeps the old form), and the unit is emitted as nested labelled
+blocks: `'l3: { 'l2: { 'l1: { <block 0> } <block 1> } <block 2> } <block 3>`, a jump to the block at position `q` is
+`break 'lq` (`jleaf`/`jstmt` replace the `blk = N; continue 'run;` the three terminator emitters and `quad.rs::branch_q`
+wrote). Only `FMode::Unit`; functions, values and processes keep the dispatch. Exactness: nothing but the order of the
+blocks' text changes, every block is the same text, every jump goes to the same block, no loop exists; stdout identical
+(below). A unit that now has no dispatch loop and at most `INLINE_OPS` ops is `#[inline]` like a single-block one (the
+threshold itself, `CARC_INLINE_OPS` 15 / 40 / 100 / 300, changes nothing: E902 16.86 / 16.09 / 16.14 / 16.44 G cycles).
+`CARC_OLD_CFG=1` (generation time) keeps the dispatch. Test `acyclic_units_are_labelled_blocks` (`cfg_blocks.sv`: a case
+with default, an else-if chain, nested ifs writing different registers per path, comb and clocked; native equals the
+interpreter; red with `CARC_OLD_CFG=1`: no label in the source); every other `static_path.rs`, `split.rs` and `boundary.rs`
+test with a branching unit runs the new form too.
+
+| design / run | variant | instr G | cycles G | branch miss G | text MB | Verilator best (cycles, instr) |
+|---|---|---|---|---|---|---|
+| E902 cmark x2 | dispatch (base) | 49.40 | 22.20 | 0.073 | 4.56 | |
+| | **structured** | 44.96 | **17.77** | 0.037 | 4.39 | 11.19 G, 30.7 G: **1.59x** (was 2.0x in the same table) |
+| C906 memcpy x30 | dispatch (base) | 3.81 | 3.23 | 0.029 | 9.59 | |
+| | **structured** | 3.46 | **2.18** | 0.015 | 8.91 | 1.66 G (default build), 3.23 G instr: **1.32x** |
+| EL2 dhry x3 | dispatch | 4.54 | 1.63 | 0.004 | 5.07 | |
+| | **structured** | 4.44 | **1.54** | 0.003 | 4.94 | 0.65 G, 1.51 G: **2.37x** |
+| E906 cmark x1 | dispatch | 45.79 | 26.86 | 0.192 | 9.68 | |
+| | **structured** | 42.34 | **18.70** | 0.082 | 9.17 | 9.22 G, 21.9 G: **2.03x** |
+
+(The cycle ratios of section 51 were 2.4x / 3.1x / 6.2x / 3.5x; EL2's and E906's other improvements came from the lanes
+merged into integ/v23 since, E902 and C906's from this change: E902 -20 %, C906 -33 %, E906 -30 %, EL2 -5 %.)
+
+Full runs, stdout against Verilator's `_execute/stdout.log` (timestamps stripped, `- ` lines dropped, `bench.py`):
+EL2 dhry `identical True` (114 s wall, 1 190 G instructions, 415 G cycles, loaded host; Verilator 50 s), E902 cmark
+`identical True` (304 s wall, 2 549 G instructions; Verilator 167 s). **C906 memcpy is not identical, and was not before
+this lane**: the console unit prints the three banner lines once more after `$finish` (`*** simulation finished
+successfully ***` at the end, `identical False`); the `base` binary of this table prints the same extra lines
+(`+iterations=1`), so it is in integ/v23 (a split unit's continuation: banner, `#10`, `$finish`, and a second activation in
+the step of the `$finish`), a small `always @(posedge clk) if (c == 5) begin $display; #10; $display; $finish; end`
+does not reproduce it and matches Verilator. Not investigated further here.
+
+### 52.2 Clocked clusters under one `cm` bit (item 1): implemented, measured, off (`CARC_CLCLK=<n>`)
+
+Consecutive units of one group with the same kind (skippable, or always) share a bit of `cm`; `crun` runs the cluster when any
+member is dirty (a clean skippable unit re-run is a no-op: it is skippable because nothing it reads moved), `ccm` commits
+the targets of all of them (`merge_arms`). A split unit, a unit in several groups and the plain unit after a split unit in
+the group's order (`barrier`) start a new cluster. The barrier was found by the first measurement: with 4 units per bit E902
+cmark printed `0xff` bytes, because the group's bits are renumbered in group order and a cluster spanning a split unit ran
+its second half before the coroutine prefix. Test `clocked_units_of_a_group_share_a_dispatch_bit` (re-runs itself with
+`CARC_CLCLK=8`; red with 1).
+
+| E902 cmark x2 | base | 2 | 4 | 8 | 16 | 32 |
+|---|---|---|---|---|---|---|
+| instr G | 49.39 | 49.33 | 49.55 | 50.86 | 51.98 | 55.00 |
+| cycles G (min of 3) | 20.62 | 21.21 | 20.29 | 21.25 | 22.73 | 25.82 |
+| branch miss G | 0.072 | 0.071 | 0.063 | 0.065 | 0.072 | 0.105 |
+
+No cluster size wins beyond noise (4: -1.6 %, within the 3 % spread of the medians) and instructions grow with the size: the 34
+units that run per round are spread over the groups' words, a cluster adds the units that did not need to run, and the
+indirect branch of `crun` is paid once per cluster instead of once per unit but the cluster's own body is longer. Default 1.
+
+### 52.3 Trigger sampling from marks (item 2): implemented, measured, off (`CARC_TG=1`)
+
+`tg` is a third mark array (beside `dm`, `cm`, `om`): every store that changes a trigger source (comb cluster outputs, clocked
+commits, blocking stores of units, event-driven stores through `dirty_scan`) sets the source's bit with the same
+branch-free `ch & mask`; `trig_sample` visits the marked sources (`ctz` + `match`) and fills the fired-trigger bits `tf`;
+group flags are `(tf[w] & m) != 0`; the "another round" check `trig_moved` looks at the marked sources that static code
+can move. `dfr` (deferred first edges) re-marks everything for the second evaluation, `xie` finds every source marked
+(`tg` starts all ones). `CARC_TG_CHECK=1` makes `trig_sample` panic when an unmarked source disagrees with its recorded
+sample: it ran clean over the test and over E902 cmark and C906 memcpy (no missed mark). Test
+`triggers_are_sampled_from_the_marks` (child process with `CARC_TG=1 CARC_TG_CHECK=1`, `trig_marks.sv`: divider, gated and
+XOR clocks, a source with both edges, an asynchronous reset driven by an `initial`).
+
+| | instr G | cycles G | branch miss G |
+|---|---|---|---|
+| E902 cmark x2 base / tg | 49.41 / 49.55 | 21.40 / 21.90 | 0.076 / 0.075 |
+| C906 memcpy x30 base / tg | 3.81 / 3.97 | 3.34 / 3.87 | 0.031 / 0.038 |
+
+A loss on C906 (+16 % cycles). Profile (C906): `static_eval` 12.96 % -> 7.89 % of the cycles, but the new `trig_sample` is in
+"other" (10.5 % -> 18.2 %): almost every one of the 400 sources is a gated clock that follows the clock, so every source is
+marked in every round and the marks (the compares and ORs in the writers, the per-source `match`) are pure extra work. The
+samples inside `static_eval` are spread evenly over its 55 KB (a histogram of the instruction addresses), i.e. the cost is the
+straight-line O(groups) code of a round, not one expression. The 400-term OR is not the cost. What would help C906 is not
+skipping triggers but rounds: the falling-edge round samples all sources and fires nothing. Verilator also evaluates every
+trigger per `eval` iteration (`_eval_triggers__act`), so there is no per-trigger-word saving to copy. Left off; useful only
+for designs whose clocks are mostly quiet.
+
+### 52.4 Cluster snapshots (item 3): measured upper bound, not implemented
+
+The `dc` function of E902 cluster 433 (32 units, 10 output snapshots) disassembled: the units are inlined, the snapshots are
+byte loads held in registers or stack slots, the marks are 15 read-modify-writes. Over all 435 `dc` functions (197 294
+instructions): 11 745 (6.0 %) address a stack slot, 10 869 are calls of units that are not inlined. So avoiding every
+snapshot spill is worth at most 6 % of `dc` code = about 2 % of the cycles (dc is 30-40 % of the run); a store-path
+comparison (the unit returns whether it changed the output) moves the same load and compare, saves the spill and costs a
+change of every unit emitter. Not done.
+
+### 52.5 Eval-loop NBA order (item 4): not done; two obstacles that are not the kernel's
+
+The exactness argument (a continuation's earlier-queued NBAs apply before the static commit of the same step: a unit
+that fires in the step in which its continuation completed was re-armed after the continuation's last statement, so in
+the interpreter's issue order (LRM 10.4.2: NBA updates apply in the order the assignments were executed) the
+continuation's NBA precedes the prefix's) holds only if the commit knows which bits the prefix wrote: a path-dependent
+(partial) prefix store commits `n` copied before the run, which would overwrite the continuation's bits applied in between.
+That needs a written-bit mask per overlapping variable (two shadows, `n` and `!v`, give `!(n ^ m)` for free) in the
+NBA store emitter of `fast.rs`, a `Kernel::apply_nba` call before the commit with the borrow of `s` released, and a
+kind-aware (NBA only) scan of the continuation for the refusal rule. And EL2 unit 58 is not reached: with
+`CARC_NATIVE_LOG=1` the plan says `static unit u0_58 ... cannot be emitted: static function keeps a local between calls`
+(`dump_signature`, section 4 of static-coverage.md, obstacle 1) and `u0_18735 ... variable lmem.mem is not a native
+field`, so the overlap rule is never consulted for it. Without the call emitted the -14.5 % measured by v8-static2 cannot
+appear, and the NBA change alone would be unmeasurable on EL2. Not implemented; not measured.
+
+### 52.6 Code size (item 5)
+
+Text: E902 4.56 -> 4.39 MB, C906 9.59 -> 8.91, E906 9.68 -> 9.17, EL2 5.07 -> 4.94 (structured units; Verilator E902: 0.58 MB).
+Most of E902's text is cold: 2.0 MB in 385 functions of start-up code (`wi0_init_*`, `icochunk_*`, `setchunk_*`). The hot text
+is small: the functions with samples (99 % of the samples) total 0.34 MB (0.36 MB with all sampled functions), against
+Verilator's 0.58 MB for everything, so the "target ~1 MB hot text" is already met; L1i misses 0.12-0.15 G vs Verilator's 0.04 G
+(+4 % of cycles at 10 cycles per miss). INLINE_OPS is not a lever (above). Larger `dc` clusters: section 51 (32 is best).
+
+### 52.7 Where the cycles go now (E902 cmark, quiet CPU, structured)
+
+`dc` (cluster functions with the units inlined) 41.7 %, event kernel + BitVec + threads 19.9 %, `crun` 9.7 %, out-of-line
+units 8.7 %, other 7.7 %, `dw` 3.5 %, `static_eval` 3.1 %, `ccm` 3.0 %, `sync_out`/`dirty_scan` 2.1 %. EL2 dhry: out-of-line
+unit bodies 33 % (two units, `u0_896` 7.2 % and `u0_1957` 4.8 %, are the largest), `dc` 29 %, event kernel + BitVec 23 %.
+**Next cause by share: the event-driven testbench code (BitVec/kernel 20-23 % on E902 and EL2: the clock generators'
+neighbours and the monitors, v8-typed's and v8-static2's area), then the `dc` bodies themselves (the comb logic of 14.8 k
+units; fewer, cheaper units needs the wire-substitution lane), then `crun` dispatch (9.7 %, 34 units per round)** .
+
+### 52.8 Not done
+* Item 4 (above). Item 3 (bounded above). The Verilator source was not read for this lane.
+* C906 memcpy stdout differs from Verilator's by a repeated banner after `$finish` (pre-existing, 52.1).
+
+### 52.9 Cluster fusion (integrator's added item): not done in this lane
+
+Requested: inside a comb cluster keep the intermediate values in locals and store/compare/mark only values that leave the
+cluster. What it needs, read from the code: units are emitted as separate functions (`u0_N(s)`, `fast.rs`) that read and write
+`s.vK` and are inlined into `dcN` by LLVM only afterwards, so a value that never leaves the cluster is still stored (LLVM cannot
+drop a store into `s`). Fusion therefore needs (a) the unit bodies available as text/IR at cluster emission, (b) a per-variable
+"leaves the cluster" set (readers in other clusters, clocked units, triggers, `om` outputs, model/trace/VPI visibility, arrays,
+several writers, backward edges) and (c) a unit emitter mode that names those variables as locals. That is a change of the unit
+emitter and of `stat.rs` cluster emission together, with an exactness rule on every visibility class; it was not attempted
+here and nothing was measured for it. Instructions per evaluated unit are not measured by this lane (no unit counter in the
+binary); derived only from the integrator's v23 figure of 14.4 instructions per evaluated unit (7.6 body + 6.8 tracking): the
+structured-CFG change lowers total instructions by 9 % on E902 (49.40 -> 44.96 G), i.e. about 13.1 per unit if the evaluated-unit
+count is unchanged (it is: the schedule did not change).
+
+## 53. (v8-fuse) Lane v8-fuse: cluster fusion (locals inside a comb cluster)
+
+All numbers: `perf stat` instructions (load independent; the host ran other lanes, so cycles moved by +-30 % between runs and
+are not used), same compiler binary, generation-time switches (`CARC_NO_FUSE=1` = base). Counters: `CARC_PROF_GEN=1` (comb
+steps run, as in `prof2/inst-e902`) and `perf record -e instructions:u` over the generated binary. Verilator code read: none
+(V3Gate substitutes wires design-wide; this keeps the value-change cutoff at the cluster boundary).
+
+### 53.1 What was built (`fuse.rs`, `stat.rs` cluster emission, `fast.rs` one-bit logic)
+
+1. **Unit bodies inline in the cluster function.** The text of each plain comb unit (`pub fn u0_N(s: &mut D0)`, at most
+   `CARC_FUSE_OPS`=40 ops, not Level, not sys/split, no call that takes `s`, only `s.v<N>` accesses: `fuse::state_vars`) is
+   placed into `dc<c>` as a labelled block `'u<i>: { .. }` (`return;` becomes `break 'u<i>;`). The standalone `u0_N` stay for
+   `static_settle`/`eval_ico`.
+2. **Cluster-local variables.** A top variable becomes a Rust local `fv<N>` (no store, no reload through the state, no
+   snapshot, compare or mark) when ALL hold (`stat.rs`, "cluster fusion"): exactly one static writer, an inlined unit of this
+   cluster, that defines it on every path before any read or partial write (`fuse::defined_vars`, a must-analysis over the
+   unit's CFG; a latch-like block that keeps the old value on some path is not a local: test `fuse_internal.sv`, `lat`); every
+   static reader (comb or clocked, from `fn_io`, callee reads included) is an inlined unit of the same cluster at or after the
+   writer; no mark would be set (no reader in another cluster, clocked unit, `om`, `tg`); not a port or `public`, not in
+   `dyn_refs`/`dyn_writes`/`init_refs`/`dyn_evt`/`watch`/`np_vars`/`ipvars`/`lazy`, not named by any trigger expression; at most
+   128 bits, not an array. Off for a model with `--trace`/`--vpi` (`fuse::set_observed`; today those use the hierarchical
+   emitter anyway) and when the design has DPI exports or `context` imports.
+3. **Late snapshots.** An output that leaves the cluster is snapshotted right before its first writer (the value there is the
+   value at cluster entry: only this cluster's steps write it in between) and compared right after its last writer into the
+   `f<g>` flag of its mark group, instead of one snapshot per output at entry kept (and spilled) across the cluster. An output
+   read before a later writer (`self_remark`) keeps the entry snapshot.
+4. **One-bit logic is bitwise** (`fast.rs::bin_expr/un_expr`, `CARC_OLD_BOOL=1` keeps the old form): canonical one-bit
+   operands are 0 or 1, so `a && b` is `a & b`, `!a` is `a ^ 1` (was two compares, two flag reads and a combine).
+5. `CARC_FUSE_ORDER=2`: cone order of the steps (`fuse::cone_order`, DFS over producers, every conflicting pair keeps its
+   order: RAW/WAR/WAW), to make more wires cluster-internal. Off: measured worse (below). `CARC_FUSE_LOG=1` prints the census.
+
+Tests (`static_path.rs`, red with `CARC_NO_FUSE=1`: 0 locals): `cluster_internal_wires_are_locals` (chain of wires, an
+if/else `always_comb`, a latch-like block; exactly the 3 pure wires are locals, native = interpreter),
+`a_wire_read_by_display_stays_stored` (a wire printed by a clocked process keeps its storage: 2 locals, not 3);
+`trace.rs::a_traced_model_keeps_every_wire_stored` (guards the `set_observed` switch; a traced model has no `dc` today, so
+this cannot be red yet); `fuse.rs` unit tests (state-variable scan, rewrite, unit-body extraction, cone order keeps
+conflicting pairs).
+
+### 53.2 Census (how much is internal), E902, 32 units per cluster
+
+13 894 steps, 13 678 inlined; 7 724 variables written by the clusters; 4 963 of them are defined-before-read by a single
+unit; **1 580 become locals (20 %)**, 3 224 are rejected because a reader sits in another cluster, 124 because a reader is
+not inlinable (Level wrappers). Cone order raises it to 2 070 (27 %); cluster 64 / 128 / 256 to 1 676 / 1 746 / 1 814
+(order 0). Most wires are cross-cluster: the levelised order puts a producer and its fan-out far apart.
+
+### 53.3 Measured (instructions, G; E902 cmark x1, C906 memcpy x30, EL2 dhry x3, E906 cmark x1)
+
+| E902 cmark x1 | instr G | vs base |
+|---|---|---|
+| base (`CARC_NO_FUSE=1`) | 23.66 | |
+| + inline, locals | 22.98 | -2.9 % |
+| + bitwise one-bit logic | 22.22 | -6.1 % |
+| + late snapshots (**default**) | **21.28** | **-10.1 %** |
+| cone order (`CARC_FUSE_ORDER=2`, before late snapshots) | 24.60 | +4.0 % |
+| cluster 64 / 128 / 256 (before late snapshots) | 24.4 / 30.3 / 38.1 | +3 / +28 / +61 % |
+| `CARC_FUSE_OPS` 150 / 100000 | 21.24 / 21.22 | 0 (what stays out of line is Level wrappers, below) |
+
+| design | base | fused | |
+|---|---|---|---|
+| E902 cmark x1 | 23.66 | 21.28 | -10.1 % |
+| C906 memcpy x30 | 3.437 | 3.279 | -4.6 % |
+| EL2 dhry x3 | 4.446 | 4.277 | -3.8 % |
+| E906 cmark x1 | 41.54 | 37.67 | -9.3 % |
+
+Instructions per evaluated comb step (E902 x1: 1.309 G steps run, `comb_steps_run`): all-in 18.1 -> 16.3; comb side (`dc` +
+`dw` + out-of-line units, from the instruction profile) 10.9 -> 9.1. **The brief's target (well under 7) is not met**: the
+estimate of 4 instructions per unit assumed the stores/reloads/tracking were most of the 14 per unit; the measurement shows
+LLVM already forwarded the loads inside `dc` and dropped little, so inlining + locals alone is -3 %.
+
+### 53.4 Profile after (E902 cmark, instructions): the next cause
+
+| share | where |
+|---|---|
+| 39.4 % | `dc` cluster functions (alu 36 %, stores to state 14 % = marks and cross-cluster values, loads 14 %, setcc 10 %, spill/reload 5.8 % (was 12 %)) |
+| 21.3 % | event kernel, std collections, BitVec (testbench clock generators and monitors: v8-static2/typed) |
+| **10.9 %** | **209 Level-sensitive `always @(a or b ...)` wrappers (`u0_13774`, `u0_14202`, ... 17-term compare of every input against its `lp` copy on every cluster run), not inlined** |
+| 8.4 % | `crun` clocked dispatch |
+| 6.2 % | `static_eval` and trigger code |
+| 5.4 % | `dw` dirty-word dispatch |
+| 2.5 % | `ccm` |
+
+**Next cause by share: after the event machinery (another lane), the Level wrappers (10.9 %): one wrapper costs ~60
+instructions because it compares all its terms although the cluster only ran because some input changed; the exact
+alternative is a per-term change mark (the term's writer already compares), i.e. wrapper = `if mark_bits {body}`.** Then the
+`dc` boundary stores (marks).
+
+### 53.5 Not done
+* Level wrappers are neither inlined nor made mark-driven (above); loops (`dc*_loop*`) are not inlined.
+* Cross-cluster wires (80 % of the written variables) still go through the state: only a better partition (fan-out cones
+  without lengthening dependence chains) or per-cluster measured activity would change that; cone order and larger clusters
+  were measured and lose.
+* Wide (> 128 bit) variables and arrays are never locals.

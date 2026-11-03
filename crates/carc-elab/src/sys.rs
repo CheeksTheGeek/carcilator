@@ -3,7 +3,7 @@
 
 use crate::expr::Lower;
 use carc_ir::{
-    Arg, DisplayKind, FinishKind, Idx as _, Op, RealBinOp, RealUnOp, Severity, StrOp, SysFn,
+    Arg, BinOp, DisplayKind, DistKind, FinishKind, Idx as _, Op, RealBinOp, RealUnOp, Severity, StrOp, SysFn,
     Terminator, TypeId, ValueId, WriteKind,
 };
 use std::collections::HashMap;
@@ -39,6 +39,19 @@ fn c_operands<'d>(e: Expression<'d>) -> Vec<Expression<'d>> {
         }
     }
     ops
+}
+
+/// The value of a `$countbits` control argument (`'0`, `'1`, `'x`, `'z`, or a constant bit).
+fn ctrl_bit(e: Expression<'_>) -> Option<sv_lang::Bit> {
+    let mut e = e;
+    while e.kind() == EK::Conversion {
+        e = e.conversion_operand()?;
+    }
+    if let Some(b) = e.unbased_unsized_literal_bit() {
+        return Some(b);
+    }
+    let cv = e.constant_value()?;
+    cv.as_integer()?.bits().first().copied()
 }
 
 /// The text of a constant string argument: a literal or any constant-folded value.
@@ -454,6 +467,64 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             "$urandom_range" => {
                 let a: Vec<Arg> = args.iter().map(|x| Arg::Val(self.expr(*x))).collect();
                 self.sys_emit(ty, SysFn::UrandomRange, a)
+            }
+            "$countbits" => {
+                let mut set = 0u8;
+                for c in args.iter().skip(1) {
+                    match ctrl_bit(*c) {
+                        Some(sv_lang::Bit::Zero) => set |= 1,
+                        Some(sv_lang::Bit::One) => set |= 2,
+                        Some(sv_lang::Bit::X) => set |= 4,
+                        Some(sv_lang::Bit::Z) => set |= 8,
+                        None => {
+                            self.unsup(sp, "$countbits control bit that is not constant");
+                            return self.poison(ty);
+                        }
+                    }
+                }
+                let Some(v) = args.first() else {
+                    return self.poison(ty);
+                };
+                let v = self.expr(*v);
+                self.sys_emit(ty, SysFn::CountBits { set }, vec![Arg::Val(v)])
+            }
+            "$dist_uniform" | "$dist_normal" | "$dist_exponential" | "$dist_poisson"
+            | "$dist_chi_square" | "$dist_t" | "$dist_erlang" => {
+                let kind = match name.as_str() {
+                    "$dist_uniform" => DistKind::Uniform,
+                    "$dist_normal" => DistKind::Normal,
+                    "$dist_exponential" => DistKind::Exponential,
+                    "$dist_poisson" => DistKind::Poisson,
+                    "$dist_chi_square" => DistKind::ChiSquare,
+                    "$dist_t" => DistKind::T,
+                    _ => DistKind::Erlang,
+                };
+                let Some(seed) = args.first() else {
+                    return self.poison(ty);
+                };
+                let Some((place, pty)) = self.place(*seed) else {
+                    return self.poison(ty);
+                };
+                let u = self.b.types().bits(32, false, false);
+                let u64t = self.b.types().bits(64, false, false);
+                let sv = self.b.read(place.clone(), pty);
+                let mut a = vec![Arg::Val(self.convert(sv, u))];
+                for x in args[1..].iter().take(2) {
+                    let v = self.expr(*x);
+                    a.push(Arg::Val(self.convert(v, u)));
+                }
+                while a.len() < 3 {
+                    let z = self.b.uint(32, 0);
+                    a.push(Arg::Val(z));
+                }
+                let packed = self.sys_emit(u64t, SysFn::Dist(kind), a);
+                let res = self.b.trunc(packed, 32);
+                let c32 = self.b.uint(32, 32);
+                let hi = self.b.bin(BinOp::Shr, packed, c32);
+                let new_seed = self.b.trunc(hi, 32);
+                let new_seed = self.fit(new_seed, pty);
+                self.b.write(place, new_seed, WriteKind::Blocking);
+                self.fit(res, ty)
             }
             "$clog2" | "$countones" | "$onehot" | "$onehot0" | "$isunknown" => {
                 let f = match name.as_str() {

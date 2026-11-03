@@ -3224,6 +3224,21 @@ impl<'a, 'b> Em<'a, 'b> {
                 );
                 self.assign(vid, &e);
             }
+            SysFn::Dist(kind) => {
+                let arg = |i: usize| {
+                    vals.get(i).map_or("0u32".to_string(), |v| {
+                        format!("({}.to_u64().unwrap_or(0) as u32)", self.vn(*v))
+                    })
+                };
+                let e = format!(
+                    "BitVec::from_u64({out_w}, carcilator_rt::probdist::dist_packed({}u8, {}, {}, {}))",
+                    kind.code(),
+                    arg(0),
+                    arg(1),
+                    arg(2)
+                );
+                self.assign(vid, &e);
+            }
             SysFn::Finish { .. } | SysFn::Stop { .. } => {
                 let stop = matches!(f, SysFn::Stop { .. });
                 // In a loop Verilator leaves the loop (it tests `gotFinish`), so the process
@@ -3290,6 +3305,16 @@ impl<'a, 'b> Em<'a, 'b> {
                     Some(v) => format!("{}.clog2().resize({out_w})", self.vn(*v)),
                     None => format!("BitVec::from_u64({out_w}, 0)"),
                 };
+                self.assign(vid, &e);
+            }
+            SysFn::CountBits { set } => {
+                let Some(v) = vals.first() else {
+                    return unsup("$countbits without an argument");
+                };
+                let e = format!(
+                    "BitVec::from_u64({out_w}, u64::from({}.count_bits({set}u8)))",
+                    self.vn(*v)
+                );
                 self.assign(vid, &e);
             }
             SysFn::CountOnes | SysFn::OneHot | SysFn::OneHot0 | SysFn::IsUnknown => {

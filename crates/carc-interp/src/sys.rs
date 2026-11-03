@@ -237,6 +237,15 @@ impl<'d> Interp<'d> {
                 let lo = int_arg(1).unwrap_or(0) as u32;
                 Value::u(out_w, u64::from(self.ctx.urandom_range_i(hi, lo)))
             }
+            SysFn::Dist(kind) => {
+                let seed = int_arg(0).unwrap_or(0) as u32;
+                let a = int_arg(1).unwrap_or(0) as u32;
+                let b = int_arg(2).unwrap_or(0) as u32;
+                Value::u(
+                    out_w,
+                    carcilator_rt::probdist::dist_packed(kind.code(), seed, a, b),
+                )
+            }
             SysFn::Finish { level } => {
                 self.do_finish(vd.loc, *level, false);
                 Value::Void
@@ -270,6 +279,10 @@ impl<'d> Interp<'d> {
             SysFn::CountOnes => {
                 let b = fr.vals[ids[0].index()].bits()?;
                 Value::u(out_w, u64::from(b.count_ones()))
+            }
+            SysFn::CountBits { set } => {
+                let b = fr.vals[ids[0].index()].bits()?;
+                Value::u(out_w, u64::from(b.count_bits(*set)))
             }
             SysFn::OneHot => Value::bit(bit_of(fr.vals[ids[0].index()].bits()?.onehot())),
             SysFn::OneHot0 => Value::bit(bit_of(fr.vals[ids[0].index()].bits()?.onehot0())),

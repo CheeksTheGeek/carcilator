@@ -99,3 +99,58 @@ endmodule
         &["a=0 both=1", "sum=200"],
     );
 }
+
+#[test]
+fn dist_functions_follow_verilated_probdist_and_update_the_seed() {
+    // Reference values from the reference Verilator's verilated_probdist.cpp (seed 1234).
+    same(
+        "lrm1_dist",
+        r#"
+module t;
+  integer s;
+  initial begin
+    s = 1234; $display("uniform %0d seed=%0d", $dist_uniform(s, 0, 100), s);
+    s = 1234; $display("uniform2 %0d", $dist_uniform(s, -50, 50));
+    s = 1234; $display("normal %0d seed=%0d", $dist_normal(s, 0, 100), s);
+    s = 1234; $display("exp %0d", $dist_exponential(s, 100));
+    s = 1234; $display("poisson %0d seed=%0d", $dist_poisson(s, 10), s);
+    s = 1234; $display("chi %0d", $dist_chi_square(s, 5));
+    s = 1234; $display("t %0d", $dist_t(s, 5));
+    s = 1234; $display("erlang %0d seed=%0d", $dist_erlang(s, 3, 100), s);
+    $finish;
+  end
+endmodule
+"#,
+        &[
+            "uniform 2 seed=85231147",
+            "uniform2 -48",
+            "normal -10 seed=-1570070672",
+            "exp 392",
+            "poisson 6 seed=1711925773",
+            "chi 8",
+            "t 0",
+            "erlang 223 seed=418012337",
+        ],
+    );
+}
+
+#[test]
+fn countbits_counts_each_control_value() {
+    same(
+        "lrm1_countbits",
+        r#"
+module t;
+  logic [31:0] val = 32'h70008421;
+  logic [7:0] u = 8'b1x0z1xz0;
+  initial begin
+    $display("a=%0d b=%0d c=%0d d=%0d e=%0d", $countbits(val, '1), $countbits(val, '0),
+             $countbits(val, '0, '1), $countbits(val, 'x, 'z), $countbits(val, 1'b1));
+    $display("f=%0d g=%0d h=%0d i=%0d", $countbits(u, 'x), $countbits(u, 'z), $countbits(u, 'x, 'z), $countbits(u, '1, '0));
+    $finish;
+  end
+endmodule
+"#,
+        // Two-state, as in Verilator: x and z literals read as 0.
+        &["a=7 b=25 c=32 d=0 e=7", "f=0 g=0 h=0 i=8"],
+    );
+}

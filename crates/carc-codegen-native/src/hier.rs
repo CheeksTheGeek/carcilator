@@ -175,6 +175,19 @@ fn place_cell(cx: &Cx, inst: usize, own: Own, pl: &Place) -> Option<(u32, String
     Some((loc.cell, format!("w.{}", loc.field), loc.bits))
 }
 
+/// The variable of the current instance's native unpacked array `pl` reads, if it does.
+fn native_arr_root(cx: &Cx, inst: usize, own: Own, pl: &Place) -> Option<usize> {
+    if cx.native_arr.is_empty() || inst != cx.cur {
+        return None;
+    }
+    let v = match pl.root()? {
+        Place::Var(v) if !matches!(own, Own::Pkg(_)) => v.index(),
+        Place::Hier(path, v) if cx.walk(inst, path) == Some(cx.cur) => v.index(),
+        _ => return None,
+    };
+    cx.native_arr.contains(&v).then_some(v)
+}
+
 /// Cells `body` (owned by `own`, running in instance `inst`) and the functions it calls read and
 /// write. As `carc-interp`'s `collect_rw`: package, static and method calls are followed; reads
 /// through a class handle and calls whose target is chosen at run time (`Virtual`) are not
@@ -184,6 +197,13 @@ fn collect_rw(cx: &Cx, inst: usize, own: Own, body: &Body, rw: &mut Rw) -> Res<(
     for vd in body.values.iter() {
         match &vd.op {
             Op::Read(pl) | Op::Triggered(pl) => {
+                // A native unpacked array has no `World` field to subscribe to: event-driven code
+                // that reads one takes it out of the native fields (replanned).
+                if let Some(v) = native_arr_root(cx, inst, own, pl) {
+                    return unsup(format!(
+                        "event kernel subscription to a native unpacked array (NATARR:{v})"
+                    ));
+                }
                 if let Some((c, f, bits)) = place_cell(cx, inst, own, pl) {
                     rw.reads.insert(c, (f, bits));
                 }

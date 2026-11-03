@@ -322,3 +322,50 @@ fn native_array_element_access_from_event_code() {
         "the A/B switch does not discriminate"
     );
 }
+
+/// A chain of child instances over an unpacked wire array of the parent (`t_opt_inline_cfuncs`).
+/// The children's units are event-driven and their persistent subscriptions are built from the
+/// cells they read: the array must leave the native fields (`NATARR` replan) rather than the
+/// subscription naming a `w.i0.s<var>` field that does not exist. With a clock input only: the
+/// generated crate must compile.
+const WIRE_ARRAY_CHAIN: &str = r#"
+module t (input clk);
+  integer cyc = 0;
+  parameter CNT = 8;
+  wire [31:0] w[CNT:0];
+  reg [31:0] w0;
+  assign w[0] = w0;
+  generate
+    for (genvar g = 0; g < CNT; g++) begin : gen_sub
+      sub sub_inst (.clk(clk), .i(w[g]), .z(w[g+1]));
+    end
+  endgenerate
+  always @(posedge clk) begin
+    cyc <= cyc + 1;
+    if (cyc == 0) w0 <= 32'h10;
+    else if (cyc == 10) begin
+      if (w[CNT] !== 32'h18) $write("%%Error: w[CNT]=%0x\n", w[CNT]);
+      $write("*-* All Finished *-*\n");
+      $finish;
+    end
+  end
+endmodule
+module sub (input clk, input [31:0] i, output reg [31:0] z);
+  reg [7:0] local_a;
+  reg [7:0] local_b;
+  always @(posedge clk) begin
+    local_a <= i[7:0];
+    local_b <= 8'd1;
+    z <= i + {24'b0, local_b};
+  end
+endmodule
+"#;
+
+#[test]
+fn array_wire_read_by_child_instance_runs_natively() {
+    let _g = lock();
+    let d = elaborate_src("typed_wire_chain", WIRE_ARRAY_CHAIN);
+    let want = interp(&d);
+    let got = run_generated(&d, "typed_wire_chain");
+    assert_eq!(want, got, "native differs from the interpreter");
+}

@@ -553,6 +553,8 @@ pub(crate) struct Fast<'a> {
     /// Whole unpacked arrays read by the body and not written in it: value -> (prefix, variable,
     /// owner). A write of such a value copies the array (`emit_agg`).
     aggs: HashMap<ValueId, (String, usize, DefId)>,
+    /// Constant aggregates (`'{default: 0}`): value -> the literal of every element in storage order.
+    aggc: HashMap<ValueId, Vec<String>>,
     /// Variables (prefix, variable) the body writes, any part of them (`plan_written`).
     written: Option<std::collections::HashSet<(String, usize)>>,
     /// Guarded scans of the unit (`scan.rs`) and the block being emitted.
@@ -733,6 +735,7 @@ impl<'a> Fast<'a> {
             alias: HashMap::new(),
             scans: Vec::new(),
             aggs: HashMap::new(),
+            aggc: HashMap::new(),
             written: None,
             cur_blk: 0,
             rd: Vec::new(),
@@ -970,6 +973,85 @@ impl<'a> Fast<'a> {
                 }
                 self.rd.push((pre.clone(), v, o));
                 self.aggs.insert(vid, (pre, v, o));
+                Ok(true)
+            }
+            Op::Const(Const::Aggregate(items))
+                if matches!(self.d.types.get(vd.ty), Type::Unpacked { .. }) =>
+            {
+                let mut flat: Vec<&carc_ir::ConstBits> = Vec::new();
+                let mut work: Vec<&Const> = items.iter().rev().collect();
+                while let Some(c) = work.pop() {
+                    match c {
+                        Const::Bits(b) => flat.push(b),
+                        Const::Aggregate(xs) => work.extend(xs.iter().rev()),
+                        _ => return unsup("aggregate constant with a non-bit element"),
+                    }
+                }
+                let mut lits = Vec::with_capacity(flat.len());
+                for b in flat {
+                    if b.unknown.iter().any(|u| *u != 0) {
+                        return unsup("aggregate constant with unknown bits");
+                    }
+                    let w = b.width;
+                    if w > MAX_WIDE {
+                        return unsup("aggregate constant element too wide");
+                    }
+                    lits.push(if w > 128 {
+                        let n = kw(w) as usize;
+                        let mut words: Vec<String> = (0..n)
+                            .map(|i| format!("{:#x}u64", b.value.get(i).copied().unwrap_or(0)))
+                            .collect();
+                        if w % 64 != 0
+                            && let Some(l) = words.last_mut()
+                        {
+                            let top =
+                                b.value.get(n - 1).copied().unwrap_or(0) & ((1u64 << (w % 64)) - 1);
+                            *l = format!("{top:#x}u64");
+                        }
+                        format!("[{}]", words.join(", "))
+                    } else {
+                        lit(mask_u128(const_u128(&b.value), w), w)
+                    });
+                }
+                self.aggc.insert(vid, lits);
+                Ok(true)
+            }
+            Op::Write { place, value, kind } if self.aggc.contains_key(value) => {
+                let nba = match kind {
+                    WriteKind::Blocking | WriteKind::ProcAssign => false,
+                    WriteKind::NonBlocking { delay: None } => true,
+                    _ => return unsup("delayed non-blocking write, force or deassign"),
+                };
+                let lits = self.aggc[value].clone();
+                let l = self.resolve(place)?;
+                let Root::Arr(dpre, dv, dd, Off::Const(0)) = l.root.clone() else {
+                    return unsup("write of an aggregate constant to a part of an array");
+                };
+                let ok = nat_array(self.d, dd, VarId::new(dv)).is_some_and(|a| a.len == lits.len());
+                if !ok || !matches!(l.pty, Pty::T(t) if t == self.body.values[*value].ty) {
+                    return unsup("aggregate constant of another shape than the array");
+                }
+                if (self.fsig.is_some() && nba) || lits.len() > 4096 {
+                    return unsup("aggregate constant store this emitter does not take");
+                }
+                self.wr.push((dpre.clone(), dv, dd, nba, false));
+                let ew = nat_array(self.d, dd, VarId::new(dv)).map_or(1, |a| a.ew);
+                let m = if ew > 128 {
+                    format!("w_mask([!0u64; {}], {ew})", kw(ew))
+                } else {
+                    lit(mask_u128(!0, ew), ew)
+                };
+                if !nba && lits.windows(2).all(|w| w[0] == w[1]) {
+                    let _ = writeln!(self.out, "{dpre}.v{dv}.fill({});", lits[0]);
+                } else {
+                    for (i, x) in lits.iter().enumerate() {
+                        if nba {
+                            let _ = writeln!(self.out, "{dpre}.q{dv}.push(({i}usize, {x}, {m}));");
+                        } else {
+                            let _ = writeln!(self.out, "{dpre}.v{dv}[{i}] = {x};");
+                        }
+                    }
+                }
                 Ok(true)
             }
             Op::Write { place, value, kind } if self.aggs.contains_key(value) => {

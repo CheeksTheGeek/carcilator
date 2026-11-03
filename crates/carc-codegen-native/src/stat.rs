@@ -316,6 +316,14 @@ thread_local! {
     static NATIVE_CHANGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The `(Definition, unit)` whose emission failed in the plan being made.
     static UNIT_FAILED: std::cell::RefCell<Vec<(usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Tracing or VPI is on: every variable is an observer, no logic is dead
+    /// (`carc_schedule::dead`).
+    static OBSERVE_ALL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Make every variable an observer (a traced or VPI model): dead-logic elimination is off.
+pub(crate) fn set_observe_all(on: bool) {
+    OBSERVE_ALL.with(|c| c.set(on));
 }
 
 fn plan_with(
@@ -352,6 +360,15 @@ fn plan_with(
         ..Default::default()
     };
     let mut sch: Schedule = carc_schedule::schedule(d, &an, &so);
+    // Logic nothing observes is not evaluated (docs/skipping.md, trick 2). `CARC_NO_DEAD=1` keeps it.
+    if carc_schedule::dead::enabled() && !all_dynamic {
+        let rep = carc_schedule::dead::prune_dead(&mut sch, d, &an, OBSERVE_ALL.with(|c| c.get()));
+        if std::env::var_os("CARC_NATIVE_LOG").is_some()
+            || std::env::var_os("CARC_SCHED_DEBUG").is_some()
+        {
+            eprintln!("carc-native: dead logic: {rep:?}");
+        }
+    }
     if all_dynamic {
         sch.ico.clear();
         sch.comb.clear();

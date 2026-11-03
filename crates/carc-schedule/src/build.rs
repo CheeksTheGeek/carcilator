@@ -50,7 +50,22 @@ fn def_facts<'d>(d: &'d Design, da: &DefAnalysis) -> DefFacts<'d> {
                 // the entry wait is the only suspension a clocked or level unit may have
                 if let Some((pr, body)) = proc_body(d, da.def, u) {
                     let extra = match &pr.sens {
-                        Sensitivity::Explicit(_) => body.may_suspend(),
+                        // A clocked body whose only extra suspensions are `#d` and `@(..)` is
+                        // split by the code generator into a static prefix and an event-driven
+                        // continuation (`docs/static-coverage.md` section 4); the generator
+                        // sends the unit back to the event kernel when it cannot.
+                        Sensitivity::Explicit(_) => {
+                            body.may_suspend()
+                                && !(u.class == UnitClass::Clocked
+                                    && split_units_enabled()
+                                    && body.blocks.iter().all(|b| {
+                                        !b.term.is_suspending()
+                                            || matches!(
+                                                b.term,
+                                                Terminator::Delay { .. } | Terminator::Wait { .. }
+                                            )
+                                    }))
+                        }
                         _ => {
                             body.blocks
                                 .iter()
@@ -199,6 +214,11 @@ fn def_facts<'d>(d: &'d Design, da: &DefAnalysis) -> DefFacts<'d> {
         events,
         hazard,
     }
+}
+
+/// `CARC_NO_SPLIT=1` keeps clocked bodies that suspend on the event kernel (A/B runs).
+fn split_units_enabled() -> bool {
+    std::env::var_os("CARC_NO_SPLIT").is_none()
 }
 
 fn proc_body<'d>(d: &'d Design, def: DefId, u: &Unit) -> Option<(&'d Process, &'d Body)> {

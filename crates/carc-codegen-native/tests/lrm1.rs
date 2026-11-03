@@ -398,3 +398,26 @@ endmodule
         &["hi=a lo=5 n=7"],
     );
 }
+
+#[test]
+fn unpacked_union_of_vectors_shares_storage() {
+    same(
+        "lrm1_union",
+        r#"
+module t;
+  union {
+    bit [7:0] v1;
+    bit [3:0] v2;
+  } un;
+  initial begin
+    un.v1 = 8'd140;
+    $display("v1=%0d v2=%0d", un.v1, un.v2);
+    un.v2 = 4'd3;
+    $display("v1=%0d v2=%0d", un.v1, un.v2);
+    $finish;
+  end
+endmodule
+"#,
+        &["v1=140 v2=12", "v1=131 v2=3"],
+    );
+}

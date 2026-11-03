@@ -229,6 +229,35 @@ pub(crate) fn lower_type(
                 lower_type(types, &ft, four, cl)?,
             ));
         }
+        // An unpacked union of vectors shares one storage like a packed union (7.3): all members
+        // start at bit 0, the widest decides the width, a narrower member leaves the upper bits.
+        if t.is_unpacked_union() {
+            let infos: Vec<_> = fields
+                .iter()
+                .map(|(_, ty)| types.bits_info(*ty))
+                .collect::<Option<Vec<_>>>()
+                .unwrap_or_default();
+            if !infos.is_empty() && infos.len() == fields.len() {
+                let width = infos.iter().map(|i| i.width).max().unwrap_or(1);
+                let four_state = infos.iter().any(|i| i.four_state);
+                let view = carc_ir::PackedView::Union(
+                    fields
+                        .iter()
+                        .map(|(name, ty)| carc_ir::PackedField {
+                            name: name.clone(),
+                            ty: *ty,
+                            lsb: 0,
+                        })
+                        .collect(),
+                );
+                return Ok(types.intern(carc_ir::Type::Bits {
+                    width,
+                    signed: false,
+                    four_state,
+                    view: Some(view),
+                }));
+            }
+        }
         return Ok(types.intern(if t.is_unpacked_struct() {
             carc_ir::Type::Struct { fields }
         } else {

@@ -1714,6 +1714,15 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         name: &str,
         span: SourceSpan,
     ) -> Option<(Place, TypeId)> {
+        // An unpacked union of vectors is one storage with a member view (`lower_type`).
+        if let carc_ir::Type::Bits {
+            view: Some(carc_ir::PackedView::Union(fs)),
+            ..
+        } = self.b.types().get(bty).clone()
+        {
+            let i = fs.iter().position(|f| f.name.as_str() == name)?;
+            return Some((Place::Field(Box::new(bp), i as u32), fs[i].ty));
+        }
         let (carc_ir::Type::Struct { fields } | carc_ir::Type::Union { fields }) =
             self.b.types().get(bty).clone()
         else {

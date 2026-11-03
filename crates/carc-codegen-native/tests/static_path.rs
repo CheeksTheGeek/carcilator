@@ -1007,6 +1007,25 @@ fn acyclic_units_are_labelled_blocks() {
     );
 }
 
+/// A static unit with loops is emitted as `loop`s and labelled blocks (a backward jump is a
+/// `continue 'L<h>`), not as a `loop { match blk }` dispatch, so the dispatch no longer runs on
+/// every block of every iteration. Native equals the interpreter. Red first: with `CARC_OLD_CFG=1`
+/// the source has the dispatch and no `continue 'L`.
+#[test]
+fn units_with_loops_are_structured_loops() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/cfg_loops.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "cfg_loops");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("sum="), "{}", got.1);
+    let src = last_source();
+    assert!(
+        src.contains("continue 'L"),
+        "no loop is emitted as a structured loop"
+    );
+}
+
 /// The dirty marks of a comb cluster's outputs and of the clocked commits are branch-free (a
 /// changed flag as a mask ORed into the dirty word), not one data-dependent branch per output.
 /// Native equals the interpreter. Red first: with `CARC_OLD_MARKS=1` the source branches.

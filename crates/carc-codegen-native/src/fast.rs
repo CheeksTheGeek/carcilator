@@ -29,6 +29,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::rc::Rc;
 
+mod layout;
 mod quad;
 mod wide;
 pub(crate) use quad::{CellInfo, no_quad, quad_cells};
@@ -542,8 +543,10 @@ pub(crate) struct Fast<'a> {
     pub out: String,
     consts: HashMap<ValueId, (u128, u32)>,
     multi: bool,
-    /// Structured control flow of a unit whose blocks form a DAG: block index -> its label.
-    lbl: Option<HashMap<usize, usize>>,
+    /// Structured control flow of a unit (labelled blocks, `loop`s): the layout of its blocks.
+    lbl: Option<layout::Layout>,
+    /// Position (in `lbl`) of the block being emitted.
+    cur_pos: usize,
     /// Native variables read: (instance path prefix, variable, owner Definition).
     pub rd: Vec<(String, usize, DefId)>,
     /// Native variables written: (prefix, variable, owner, non-blocking).
@@ -699,6 +702,7 @@ impl<'a> Fast<'a> {
             consts: HashMap::new(),
             multi: body.blocks.len() > 1,
             lbl: None,
+            cur_pos: 0,
             rd: Vec::new(),
             wr: Vec::new(),
             proc: None,
@@ -2238,7 +2242,14 @@ impl<'a> Fast<'a> {
     /// form assigns to `blk`, or a `break` out of the label of the block (structured form).
     fn jleaf(&self, b: BlockId) -> String {
         match &self.lbl {
-            Some(m) => format!("break 'l{}", m[&b.index()]),
+            Some(l) => {
+                let q = l.pos[&b.index()];
+                if l.is_back(self.cur_pos, q) {
+                    format!("continue 'L{q}")
+                } else {
+                    format!("break 'l{q}")
+                }
+            }
             None => b.index().to_string(),
         }
     }
@@ -2619,22 +2630,18 @@ impl<'a> Fast<'a> {
             // A split unit emits the part that runs before a suspension; the rest belongs to the
             // continuation (its writes are not the unit's).
             let reach = self.split.is_some().then(|| self.prefix_blocks(entry));
-            // A unit whose blocks form a DAG is emitted as nested labelled blocks (forward jumps
-            // are `break`s), not as a `loop { match blk }` dispatch. `CARC_OLD_CFG=1`
-            // (generation time) keeps the dispatch for an A/B run.
+            // A unit whose blocks form a reducible graph is emitted as labelled blocks (a forward
+            // jump is a `break`) and `loop`s (a backward jump is a `continue`), not as a
+            // `loop { match blk }` dispatch (`layout.rs`). `CARC_OLD_CFG=1` (generation time)
+            // keeps the dispatch for an A/B run.
             let order = if mode == FMode::Unit && std::env::var_os("CARC_OLD_CFG").is_none() {
-                self.dag_order(entry, reach.as_ref())
+                self.block_layout(entry, reach.as_ref())
             } else {
                 None
             };
-            if let Some(order) = &order {
-                self.lbl = Some(
-                    order
-                        .iter()
-                        .enumerate()
-                        .map(|(q, b)| (b.index(), q))
-                        .collect(),
-                );
+            let structured_layout = order.is_some();
+            if let Some(l) = order {
+                self.lbl = Some(l);
             } else {
                 let _ = writeln!(
                     text,
@@ -2647,11 +2654,14 @@ impl<'a> Fast<'a> {
                 if reach.as_ref().is_some_and(|r| !r.contains(&bid)) {
                     continue;
                 }
-                if order.as_ref().is_some_and(|o| !o.contains(&bid)) {
-                    continue;
+                if let Some(l) = &self.lbl {
+                    match l.pos.get(&bid.index()) {
+                        Some(q) => self.cur_pos = *q,
+                        None => continue,
+                    }
                 }
                 let start = self.out.len();
-                if order.is_none() {
+                if !structured_layout {
                     let _ = writeln!(self.out, "{} => {{", bid.index());
                 }
                 for v in &blk.ops {
@@ -2659,26 +2669,52 @@ impl<'a> Fast<'a> {
                     ops += 1;
                 }
                 self.emit_term(blk, mode)?;
-                if order.is_none() {
+                if !structured_layout {
                     self.out.push_str("}\n");
                 } else {
                     texts.insert(bid.index(), self.out.split_off(start));
                 }
             }
-            match &order {
+            match &self.lbl {
                 None => self.out.push_str("_ => unreachable!(),\n} }\n"),
-                Some(order) => {
-                    // block `q` of the order sits after the end of label `'l{q}`; every jump goes to
-                    // a later block
-                    let n = order.len();
-                    for q in (1..n).rev() {
-                        let _ = writeln!(self.out, "'l{q}: {{");
-                    }
-                    for (q, b) in order.iter().enumerate() {
-                        self.out.push_str(&texts[&b.index()]);
-                        if q + 1 < n {
+                Some(l) => {
+                    // block `q` of the order sits after the end of label `'l{q}`; every forward
+                    // jump is a `break` of such a label, every backward one a `continue` of the
+                    // loop of its header
+                    let n = l.order.len();
+                    let open = |out: &mut String, scope: Option<usize>| {
+                        let mut qs: Vec<usize> = l
+                            .labels
+                            .iter()
+                            .filter(|(_, sc)| *sc == scope)
+                            .map(|(q, _)| *q)
+                            .collect();
+                        qs.sort_unstable_by(|a, b| b.cmp(a));
+                        for q in qs {
+                            let _ = writeln!(out, "'l{q}: {{");
+                        }
+                    };
+                    open(&mut self.out, None);
+                    for (q, b) in l.order.iter().enumerate() {
+                        // loops that end before `q` close first, then the label of `q`, then a
+                        // loop that starts at `q` opens (with the labels of its body)
+                        let mut ends: Vec<&(usize, usize)> =
+                            l.loops.iter().filter(|x| x.1 + 1 == q).collect();
+                        ends.sort_by_key(|x| x.1 - x.0);
+                        for _ in ends {
                             self.out.push_str("}\n");
                         }
+                        if l.labels.iter().any(|(t, _)| *t == q) {
+                            self.out.push_str("}\n");
+                        }
+                        if l.loops.iter().any(|x| x.0 == q) {
+                            let _ = writeln!(self.out, "'L{q}: loop {{");
+                            open(&mut self.out, Some(q));
+                        }
+                        self.out.push_str(&texts[b]);
+                    }
+                    for _ in l.loops.iter().filter(|x| x.1 + 1 == n) {
+                        self.out.push_str("}\n");
                     }
                     structured = true;
                 }
@@ -2713,59 +2749,27 @@ impl<'a> Fast<'a> {
         Ok((text, ops, self.rd, self.wr))
     }
 
-    /// The blocks of a unit in an order where every edge goes forward, entry first (`None` when the
-    /// graph has a cycle). Only the jumps of `Jump`/`Branch`/`Switch` count: any other terminator
-    /// of a unit ends it.
-    fn dag_order(
+    /// The layout of the blocks of a unit (`layout.rs`; `None` when the graph is irreducible).
+    /// Only the jumps of `Jump`/`Branch`/`Switch` count: any other terminator of a unit ends it.
+    fn block_layout(
         &self,
         entry: BlockId,
         reach: Option<&std::collections::HashSet<BlockId>>,
-    ) -> Option<Vec<BlockId>> {
-        let succ = |b: BlockId| -> Vec<BlockId> {
-            match &self.body.blocks[b].term {
+    ) -> Option<layout::Layout> {
+        let succ = |b: usize| -> Vec<usize> {
+            match &self.body.blocks[BlockId::new(b)].term {
                 t @ (Terminator::Jump(_)
                 | Terminator::Branch { .. }
-                | Terminator::Switch { .. }) => t.successors(),
+                | Terminator::Switch { .. }) => t
+                    .successors()
+                    .into_iter()
+                    .filter(|x| reach.is_none_or(|r| r.contains(x)))
+                    .map(|x| x.index())
+                    .collect(),
                 _ => Vec::new(),
             }
         };
-        // blocks reachable from the entry
-        let mut seen: std::collections::HashSet<BlockId> = std::collections::HashSet::new();
-        let mut work = vec![entry];
-        while let Some(b) = work.pop() {
-            if reach.is_some_and(|r| !r.contains(&b)) || !seen.insert(b) {
-                continue;
-            }
-            work.extend(succ(b));
-        }
-        // Kahn over the reachable blocks, taking the lowest index first
-        let mut indeg: HashMap<BlockId, usize> = seen.iter().map(|b| (*b, 0)).collect();
-        for b in &seen {
-            for t in succ(*b) {
-                if let Some(c) = indeg.get_mut(&t) {
-                    *c += 1;
-                }
-            }
-        }
-        if indeg[&entry] != 0 {
-            return None;
-        }
-        let mut ready: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
-        ready.insert(entry.index());
-        let mut out: Vec<BlockId> = Vec::new();
-        while let Some(i) = ready.pop_first() {
-            let b = BlockId::new(i);
-            out.push(b);
-            for t in succ(b) {
-                if let Some(c) = indeg.get_mut(&t) {
-                    *c -= 1;
-                    if *c == 0 {
-                        ready.insert(t.index());
-                    }
-                }
-            }
-        }
-        (out.len() == seen.len()).then_some(out)
+        layout::structured(entry.index(), &succ)
     }
 
     /// The blocks reachable from `entry` without passing a `#` or `@`.

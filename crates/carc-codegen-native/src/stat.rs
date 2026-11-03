@@ -67,6 +67,28 @@ pub(crate) struct Plan {
     /// Exports with a static entry (`dpi_stat::export_*`): non-empty when a `context` import is
     /// called from static code.
     pub dpi_exports: BTreeSet<usize>,
+    /// Processes of the top Definition that run as a static prefix plus an event-driven
+    /// continuation, by process index. They are not in `skip`: their thread exists but is never
+    /// armed.
+    pub splits: BTreeMap<usize, SplitProc>,
+}
+
+/// A static unit whose body suspends (`always @(negedge clk) begin A; #d; B end`): the prefix runs
+/// in the static evaluation, the rest as the process's event-driven function (`docs/static-coverage.md`
+/// section 4).
+#[derive(Clone)]
+pub(crate) struct SplitProc {
+    /// Ordinal among the split units (state fields `busy<n>`, `sp<n>`, ...).
+    pub n: usize,
+    /// Statements the thread runs when the activation completes (it does not re-arm).
+    pub completion: String,
+}
+
+struct SplitUnit {
+    n: usize,
+    pid: usize,
+    /// (`sp` code, statements) per suspension of the prefix.
+    epilogue: Vec<(usize, String)>,
 }
 
 struct Inst {
@@ -451,6 +473,7 @@ fn plan_with(
     // functions called by the units, generated once each
     let fsink: Funcs = Funcs::default();
     let mut failed_units = false;
+    let mut split_units: BTreeMap<(usize, usize), SplitUnit> = BTreeMap::new();
     for &(di, ui) in &uniq {
         let def = carc_ir::DefId::new(di);
         let uid = carc_analyze::UnitId::new(ui);
@@ -464,6 +487,29 @@ fn plan_with(
         let mut f = Fast::new(d, def, &kids, body, "s")
             .with_warn(warn_ok)
             .with_funcs(fsink.clone());
+        // A clocked unit that suspends inside its body: prefix here, continuation event-driven.
+        let split_pid = match unit.origin {
+            UnitOrigin::Proc(p)
+                if body.may_suspend()
+                    && matches!(d.defs[def].procs[p].sens, carc_ir::Sensitivity::Explicit(_)) =>
+            {
+                Some(p)
+            }
+            _ => None,
+        };
+        let split_n = split_units.len();
+        if let Some(p) = split_pid {
+            if di != top_def.index() || !clocked_units.contains(&(di, ui)) {
+                UNIT_FAILED.with(|c| c.borrow_mut().push((di, ui)));
+                failed_units = true;
+                continue;
+            }
+            f = f.with_split(crate::fast::SplitCfg {
+                n: split_n,
+                tf: sys_cfg(di).0,
+            });
+            let _ = p;
+        }
         if needs_ctx(d, def, None, body) {
             if !warn_ok {
                 // the unit stays on the event kernel (replanned)
@@ -500,6 +546,46 @@ fn plan_with(
                 continue;
             }
         };
+        if let Some(p) = split_pid {
+            // The continuation must be expressible as the plain typed process function and the
+            // resumption (delay or event terms) buildable from the static state; else the unit
+            // stays event-driven (replanned).
+            let (tf, tunit, _) = sys_cfg(di);
+            let cfg = crate::fast::ProcCfg {
+                pid: p.index(),
+                tf,
+                unit: tunit,
+                scope: String::new(),
+                dirty: Default::default(),
+                completion: String::new(),
+                split: true,
+            };
+            let trial = Fast::new(d, def, &kids, body, "w.sd").proc_function(cfg);
+            let epi = Fast::new(d, def, &kids, body, "s").split_epilogue(split_n);
+            match (trial, epi) {
+                (Ok(_), Ok(epilogue)) if !epilogue.is_empty() => {
+                    split_units.insert(
+                        (di, ui),
+                        SplitUnit {
+                            n: split_n,
+                            pid: p.index(),
+                            epilogue,
+                        },
+                    );
+                }
+                (t, e) => {
+                    if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+                        eprintln!(
+                            "carc-native: split unit {name} stays event-driven: {:?}",
+                            t.err().or(e.err())
+                        );
+                    }
+                    UNIT_FAILED.with(|c| c.borrow_mut().push((di, ui)));
+                    failed_units = true;
+                    continue;
+                }
+            }
+        }
         if matches!(
             unit.class,
             carc_analyze::UnitClass::Comb | carc_analyze::UnitClass::Latch
@@ -677,6 +763,9 @@ fn plan_with(
             }
         }
         for ((di, ui), vars) in elig {
+            if split_units.contains_key(&(di, ui)) {
+                continue;
+            }
             let direct: Vec<(String, usize, u32)> = vars
                 .into_iter()
                 .filter(|(_, ok)| *ok)
@@ -743,6 +832,11 @@ fn plan_with(
             skip.insert(pid.index());
         }
     }
+    // A split unit's process keeps its thread (the continuation); only its prefix is static.
+    let split_pids: BTreeSet<usize> = split_units.values().map(|u| u.pid).collect();
+    for p in &split_pids {
+        skip.remove(p);
+    }
     // Variables referenced by the threads that stay dynamic.
     let mut dyn_refs: BTreeSet<usize> = BTreeSet::new();
     // Top variables dynamic code waits on, and (further down) those a variable initialiser reads.
@@ -766,10 +860,17 @@ fn plan_with(
         let mut w = BTreeSet::new();
         let mut proc_refs: BTreeSet<usize> = BTreeSet::new();
         let mut proc_evt: BTreeSet<usize> = BTreeSet::new();
+        let is_split = split_pids.contains(&pid.index());
+        // a split unit: the thread runs the blocks after a suspension, and waits on the event
+        // terms of its suspensions
+        let live = is_split.then(|| {
+            Fast::new(d, top_def, &kids, &dd.bodies[p.body], "w.sd").continuation_blocks()
+        });
         scan_refs(
             d,
             top_def,
             &dd.bodies[p.body],
+            live.as_ref(),
             &mut proc_refs,
             &mut w,
             &mut proc_evt,
@@ -795,6 +896,7 @@ fn plan_with(
                 scope: String::new(),
                 dirty: Default::default(),
                 completion: String::new(),
+                split: false,
             };
             let fa = Fast::new(d, top_def, &kids, &dd.bodies[p.body], "w.sd");
             let r = fa.proc_function(cfg);
@@ -847,7 +949,7 @@ fn plan_with(
             *dyn_writers.entry(*v).or_default() += 1;
         }
         dyn_writes.extend(w);
-        if let carc_ir::Sensitivity::Explicit(ev) = &p.sens {
+        if !is_split && let carc_ir::Sensitivity::Explicit(ev) = &p.sens {
             for t in &ev.terms {
                 if let Some(c) = var_cell(&t.place) {
                     dyn_refs.insert(c);
@@ -864,6 +966,7 @@ fn plan_with(
                 d,
                 top_def,
                 &dd.bodies[b],
+                None,
                 &mut init_refs,
                 &mut iw,
                 &mut dyn_evt,
@@ -913,6 +1016,7 @@ fn plan_with(
             d,
             top_def,
             &dd.bodies[fb],
+            None,
             &mut dyn_refs,
             &mut w,
             &mut dyn_evt,
@@ -1247,6 +1351,53 @@ fn plan_with(
     // rather than track them, any unit outside the top instance reading outside its own state
     // is covered because connections are units of the parent (def of `u.inst`).
 
+    // ---- split units: the triggers that arm them again --------------------------------------
+    // (the leaders of the group's triggers, as the sampling below names them)
+    let mut split_trigs: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
+    let use_disp_ok = dirty_ok
+        && std::env::var_os("CARC_NO_SKIP").is_none()
+        && std::env::var_os("CARC_OLD_RUN").is_none();
+    if !split_units.is_empty() {
+        let mut el: HashMap<(Edge, String), usize> = HashMap::new();
+        for (ti, t) in sch.triggers.iter().enumerate() {
+            el.entry((t.edge, trig_cur[ti].clone())).or_insert(ti);
+        }
+        let mut bad = false;
+        for g in &sch.clocked {
+            for u in &g.units {
+                let key = (insts[&u.inst].def.index(), u.unit.index());
+                if !split_units.contains_key(&key) {
+                    continue;
+                }
+                let mut lead: Vec<usize> = g
+                    .triggers
+                    .iter()
+                    .map(|t| el[&(sch.triggers[t.index()].edge, trig_cur[t.index()].clone())])
+                    .collect();
+                lead.sort_unstable();
+                lead.dedup();
+                // the re-arm records the value of each term when the continuation completes: a
+                // plain variable of at most 128 bits, sampled as the trigger does
+                let ok = lead.iter().all(|&ti| {
+                    is_plain(&trig_cur[ti])
+                        && trigger_width(d, &an, &insts, &kids, &sch.triggers[ti])
+                            .is_ok_and(|w| w <= 128)
+                });
+                if !ok {
+                    UNIT_FAILED.with(|c| c.borrow_mut().push(key));
+                    bad = true;
+                }
+                split_trigs.insert(key, lead);
+            }
+        }
+        if bad || !use_disp_ok {
+            for key in split_units.keys() {
+                UNIT_FAILED.with(|c| c.borrow_mut().push(*key));
+            }
+            return unsup("a split unit the static evaluation cannot re-arm (replanned)");
+        }
+    }
+
     // ---- state structs ------------------------------------------------------------------------
     let mut defs_seen: BTreeSet<usize> = BTreeSet::new();
     for i in insts.values() {
@@ -1342,6 +1493,28 @@ fn plan_with(
         }
         if def == top_def {
             fields.push_str(&tfields);
+            for (key, su) in &split_units {
+                let n = su.n;
+                let _ = writeln!(
+                    fields,
+                    "    pub busy{n}: bool,\n    pub sp{n}: u32,\n    pub spt{n}: u64,\n    pub sptid{n}: u32,\n    pub rf{n}: bool,"
+                );
+                let _ = writeln!(
+                    inits,
+                    "            busy{n}: false,\n            sp{n}: 0,\n            spt{n}: 0,\n            sptid{n}: 0,\n            rf{n}: false,"
+                );
+                for (k, &ti) in split_trigs[key].iter().enumerate() {
+                    let t = &sch.triggers[ti];
+                    if t.edge == Edge::Change {
+                        let tw = trigger_width(d, &an, &insts, &kids, t)?;
+                        let _ = writeln!(fields, "    pub rb{n}_{k}: {},", ttyd(tw));
+                        let _ = writeln!(inits, "            rb{n}_{k}: {},", tzero(tw));
+                    } else {
+                        let _ = writeln!(fields, "    pub rb{n}_{k}: u8,");
+                        let _ = writeln!(inits, "            rb{n}_{k}: 0,");
+                    }
+                }
+            }
             fields.push_str(
                 "    pub init_done: bool,\n    pub rp0: bool,\n    pub tp_pre: bool,\n    pub again: bool,\n    pub ph1: bool,\n    pub pm: bool,\n",
             );
@@ -1797,7 +1970,13 @@ fn plan_with(
         for g in &sch.clocked {
             for u in &g.units {
                 let key = (insts[&u.inst].def.index(), u.unit.index());
-                if skip_rd.contains_key(&key) || sys_units.contains(&key) || impure(key.0, key.1) {
+                // (a split unit has state of its own: a run that starts a delay is not repeated by
+                // skipping the next one)
+                if skip_rd.contains_key(&key)
+                    || sys_units.contains(&key)
+                    || split_units.contains_key(&key)
+                    || impure(key.0, key.1)
+                {
                     continue;
                 }
                 let Some((rd, wr)) = fn_io.get(&key) else {
@@ -1819,7 +1998,25 @@ fn plan_with(
             }
         }
         let order: Vec<&UnitRef> = if use_disp {
-            mgroups.iter().flat_map(|(_, us)| us.iter()).collect()
+            // A body with timing controls is a coroutine in Verilator's active region: it runs
+            // before the clocked logic of the NBA region, and the coroutines of one trigger in
+            // reverse process order (what the event kernel does for `static_always` threads).
+            let is_split = |u: &UnitRef| {
+                split_units.contains_key(&(insts[&u.inst].def.index(), u.unit.index()))
+            };
+            let mut sp: Vec<&UnitRef> = mgroups
+                .iter()
+                .flat_map(|(_, us)| us.iter())
+                .filter(|u| is_split(u))
+                .collect();
+            sp.sort_by_key(|u| std::cmp::Reverse((u.inst.index(), u.unit.index())));
+            sp.extend(
+                mgroups
+                    .iter()
+                    .flat_map(|(_, us)| us.iter())
+                    .filter(|u| !is_split(u)),
+            );
+            sp
         } else {
             sch.clocked.iter().flat_map(|g| g.units.iter()).collect()
         };
@@ -2308,6 +2505,32 @@ fn plan_with(
             };
             let prof_gen = std::env::var_os("CARC_PROF_GEN").is_some();
             let ukey = (i.def.index(), u.unit.index());
+            // A split unit: skipped while its continuation runs (it is not waiting on its event
+            // control); run once, then the suspension it reached becomes a kernel action.
+            let inner = match split_units.get(&ukey) {
+                Some(su) => {
+                    let n = su.n;
+                    let trigs = &split_trigs[&ukey];
+                    let edge_ok: Vec<String> = trigs
+                        .iter()
+                        .enumerate()
+                        .map(|(k, &ti)| match sch.triggers[ti].edge {
+                            Edge::Pos => format!("(s.rb{n}_{k} == 0 && s.tp{ti} == 1)"),
+                            Edge::Neg => format!("(s.rb{n}_{k} == 1 && s.tp{ti} == 0)"),
+                            _ => format!("(s.rb{n}_{k} != s.tp{ti})"),
+                        })
+                        .collect();
+                    let mut arms = String::new();
+                    for (code, stmt) in &su.epilogue {
+                        let _ = write!(arms, "{code} => {{ {stmt} }} ");
+                    }
+                    format!(
+                        "if !s.busy{n} && (!s.rf{n} || {}) {{ {inner} let r = std::mem::take(&mut s.sp{n}); match r {{ {arms}_ => {{}} }} }}",
+                        edge_ok.join(" || ")
+                    )
+                }
+                None => inner,
+            };
             let mut pending_arm: Option<(usize, String, String)> = None;
             if use_disp {
                 // run from the dispatch of the unit's `cm` word; the unit's bit is cleared there
@@ -2511,6 +2734,9 @@ fn plan_with(
         let mut r = format!("        let mut fw = [0u64; {clk_words}];\n{fw_set}");
         for w in 0..clk_words {
             let _ = writeln!(r, "        if fw[{w}] != 0 {{ crun{w}(s, k, fw[{w}]); }}");
+        }
+        for su in split_units.values() {
+            let _ = writeln!(r, "        s.rf{} = false;", su.n);
         }
         run = r;
         for w in 0..clk_words {
@@ -2896,6 +3122,27 @@ fn plan_with(
 "#
     );
     functions += 1;
+    // The thread of a split unit: when the activation completes it hands the trigger back to the
+    // static evaluation (no re-arm), recording what the event control holds now (the value an
+    // armed wait would have taken as its previous value).
+    let mut splits: BTreeMap<usize, SplitProc> = BTreeMap::new();
+    for (key, su) in &split_units {
+        let n = su.n;
+        let mut c = String::new();
+        for (k, &ti) in split_trigs[key].iter().enumerate() {
+            let cur = format!("w.sd.{}", &trig_cur[ti][2..]);
+            if sch.triggers[ti].edge == Edge::Change {
+                let _ = writeln!(c, "w.sd.rb{n}_{k} = {cur};");
+            } else {
+                let _ = writeln!(c, "w.sd.rb{n}_{k} = ((({cur}) & 1) as u8);");
+            }
+        }
+        let _ = writeln!(
+            c,
+            "w.sd.rf{n} = true;\nw.sd.busy{n} = false;\nif k.finishing() {{ k.end(tc.tid); }}"
+        );
+        splits.insert(su.pid, SplitProc { n, completion: c });
+    }
     let deps: BTreeMap<usize, Vec<usize>> = kids
         .iter()
         .map(|(k, v)| (k.index(), v.iter().map(|c| c.index()).collect()))
@@ -2916,6 +3163,7 @@ fn plan_with(
         lazy,
         dpi_imports: fsink.borrow().dpi.clone(),
         dpi_exports: fsink.borrow().exports.clone(),
+        splits,
     }))
 }
 
@@ -3003,13 +3251,24 @@ fn scan_refs(
     d: &Design,
     def: carc_ir::DefId,
     body: &carc_ir::Body,
+    live: Option<&std::collections::HashSet<carc_ir::BlockId>>,
     reads: &mut BTreeSet<usize>,
     writes: &mut BTreeSet<usize>,
     evt: &mut BTreeSet<usize>,
     seen: &mut BTreeSet<usize>,
 ) {
     let dd = &d.defs[def];
-    for vd in body.values.iter() {
+    // `live`: only the operations of these blocks (the event terms of every wait count anyway)
+    let ops: Vec<&carc_ir::ValueDef> = match live {
+        None => body.values.iter().collect(),
+        Some(l) => body
+            .blocks
+            .iter_enumerated()
+            .filter(|(b, _)| l.contains(b))
+            .flat_map(|(_, b)| b.ops.iter().map(|v| &body.values[*v]))
+            .collect(),
+    };
+    for vd in ops {
         match &vd.op {
             Op::Read(pl) => {
                 if let Some(c) = var_cell(pl) {
@@ -3048,6 +3307,7 @@ fn scan_refs(
                         d,
                         def,
                         &dd.bodies[dd.funcs[*f].body],
+                        None,
                         reads,
                         writes,
                         evt,
@@ -3241,6 +3501,7 @@ fn wide_native_set(
             d,
             top_def,
             body,
+            None,
             touched,
             &mut w,
             &mut ev,

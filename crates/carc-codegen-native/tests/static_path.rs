@@ -845,6 +845,31 @@ fn dirty_settle_loops(src: &str) -> usize {
         .count()
 }
 
+/// The clocked units of a flattened design run from the set bits of the dirty-unit mask of the
+/// fired groups (`crun<w>`), in the order of the merged groups, and commit their non-blocking targets
+/// only when they ran (`ccm<w>`): equal to the interpreter on a design with a gated clock, a holding
+/// flop, two writers of one register, an array flop and prints in groups that merge.
+/// Red first: with `CARC_OLD_RUN=1` the source holds the scan over all groups and no `crun`.
+#[test]
+fn clocked_units_run_from_the_dirty_mask() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/unit_rounds.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "unit_rounds");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("sum="), "{}", got.1);
+    assert!(
+        got.1.contains("G cyc="),
+        "the gated domain never ran: {}",
+        got.1
+    );
+    let src = last_source();
+    assert!(
+        src.contains("fn crun0(") && src.contains("fn ccm0("),
+        "the unit-driven dispatch is missing"
+    );
+}
+
 /// A settle loop the schedule proved stateless with one fixed point (`CombStep::Loop::proven`) runs
 /// in the activity-driven evaluation as ordinary dirty-driven steps: once per trigger, no
 /// iteration limit and no snapshot comparison, so the source holds no `dc*_loop*` function.

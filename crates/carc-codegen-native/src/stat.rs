@@ -1518,8 +1518,48 @@ fn plan_with(
     // Clocked units that run only when dirty: a unit with side effects, or one that writes a
     // variable another unit or event-driven code also writes (a re-run would restore its value),
     // always runs.
+    // Clocked groups whose triggers are the same after aliasing run under one flag (`mgroups`, in
+    // the order they run). The trigger aliases are decided first because the bits of the units
+    // below follow this order.
+    let mut early_leader: HashMap<(Edge, String), usize> = HashMap::new();
+    for (ti, t) in sch.triggers.iter().enumerate() {
+        early_leader
+            .entry((t.edge, trig_cur[ti].clone()))
+            .or_insert(ti);
+    }
+    let mut mgroups: Vec<(Vec<usize>, Vec<UnitRef>)> = Vec::new();
+    {
+        let mut gmap: HashMap<Vec<usize>, usize> = HashMap::new();
+        for g in &sch.clocked {
+            let mut lead: Vec<usize> = g
+                .triggers
+                .iter()
+                .map(|t| early_leader[&(sch.triggers[t.index()].edge, trig_cur[t.index()].clone())])
+                .collect();
+            lead.sort_unstable();
+            lead.dedup();
+            match gmap.get(&lead) {
+                Some(&i) => mgroups[i].1.extend(g.units.iter().cloned()),
+                None => {
+                    gmap.insert(lead.clone(), mgroups.len());
+                    mgroups.push((lead, g.units.clone()));
+                }
+            }
+        }
+    }
+    // Unit-driven clocked rounds (`use_disp`): every clocked unit of a flattened design has a bit of
+    // `s.cm`; the units to run in a round are the set bits of `cm & fired-groups`, visited in bit
+    // order (= the order of the groups and of the units in them) through a `match`, and the
+    // non-blocking targets are committed for the units that ran (`s.rn`) only. The scan over all
+    // groups of every round, which touched the whole 400 KB of code of a large design to find the
+    // few units with work, is gone. `CARC_OLD_RUN=1` (generation time) keeps the scan for an A/B run.
+    let use_disp = dirty_ok
+        && std::env::var_os("CARC_NO_SKIP").is_none()
+        && std::env::var_os("CARC_OLD_RUN").is_none();
     let mut clk_bit: HashMap<(usize, usize), usize> = HashMap::new();
     let mut clk_readers: HashMap<usize, Vec<usize>> = HashMap::new();
+    // bits of the units that run whenever their group fires (side effects, several writers)
+    let mut clk_always: Vec<usize> = Vec::new();
     if dirty_ok && std::env::var_os("CARC_NO_SKIP").is_none() {
         let mut writers: HashMap<usize, BTreeSet<(usize, usize)>> = HashMap::new();
         for u in &statics {
@@ -1544,10 +1584,12 @@ fn plan_with(
                 )
             })
         };
+        // the clocked units that may be skipped when nothing they read changed, with what they read
+        let mut skip_rd: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
         for g in &sch.clocked {
             for u in &g.units {
                 let key = (insts[&u.inst].def.index(), u.unit.index());
-                if clk_bit.contains_key(&key) || sys_units.contains(&key) || impure(key.0, key.1) {
+                if skip_rd.contains_key(&key) || sys_units.contains(&key) || impure(key.0, key.1) {
                     continue;
                 }
                 let Some((rd, wr)) = fn_io.get(&key) else {
@@ -1565,14 +1607,35 @@ fn plan_with(
                 }) {
                     continue;
                 }
-                let idx = clk_bit.len();
-                clk_bit.insert(key, idx);
-                for (_, v, _) in rd {
-                    let e = clk_readers.entry(*v).or_default();
-                    if !e.contains(&idx) {
-                        e.push(idx);
+                skip_rd.insert(key, rd.iter().map(|(_, v, _)| *v).collect());
+            }
+        }
+        let order: Vec<&UnitRef> = if use_disp {
+            mgroups.iter().flat_map(|(_, us)| us.iter()).collect()
+        } else {
+            sch.clocked.iter().flat_map(|g| g.units.iter()).collect()
+        };
+        for u in order {
+            let key = (insts[&u.inst].def.index(), u.unit.index());
+            if clk_bit.contains_key(&key) {
+                continue;
+            }
+            let rd = skip_rd.get(&key);
+            if rd.is_none() && !use_disp {
+                continue;
+            }
+            let idx = clk_bit.len();
+            clk_bit.insert(key, idx);
+            match rd {
+                Some(rd) => {
+                    for v in rd {
+                        let e = clk_readers.entry(*v).or_default();
+                        if !e.contains(&idx) {
+                            e.push(idx);
+                        }
                     }
                 }
+                None => clk_always.push(idx),
             }
         }
     }
@@ -1654,6 +1717,18 @@ fn plan_with(
                 1,
             );
         }
+        if std::env::var_os("CARC_PROF_GEN").is_some() {
+            *src = src.replacen(
+                "    pub init_done: bool,",
+                "    pub pcnt: [u64; 4],\n    pub init_done: bool,",
+                1,
+            );
+            *src = src.replacen(
+                "            init_done: false,",
+                "            pcnt: [0; 4],\n            init_done: false,",
+                1,
+            );
+        }
         if om_words > 0 {
             *src = src.replacen(
                 "    pub init_done: bool,",
@@ -1669,12 +1744,12 @@ fn plan_with(
         if clk_words > 0 {
             *src = src.replacen(
                 "    pub init_done: bool,",
-                &format!("    pub cm: [u64; {clk_words}],\n    pub init_done: bool,"),
+                &format!("    pub cm: [u64; {clk_words}],\n    pub rn: [u64; {clk_words}],\n    pub init_done: bool,"),
                 1,
             );
             *src = src.replacen(
                 "            init_done: false,",
-                &format!("            cm: [!0u64; {clk_words}],\n            init_done: false,"),
+                &format!("            cm: [!0u64; {clk_words}],\n            rn: [0; {clk_words}],\n            init_done: false,"),
                 1,
             );
         }
@@ -1895,25 +1970,10 @@ fn plan_with(
     let mut copyin = String::new();
     let mut run = String::new();
     let mut commit = String::new();
-    // Groups whose triggers are the same after aliasing run under one flag.
-    let mut gmap: HashMap<Vec<usize>, usize> = HashMap::new();
-    let mut mgroups: Vec<(Vec<usize>, Vec<UnitRef>)> = Vec::new();
-    for g in &sch.clocked {
-        let mut lead: Vec<usize> = g
-            .triggers
-            .iter()
-            .map(|t| leader[&(sch.triggers[t.index()].edge, trig_cur[t.index()].clone())])
-            .collect();
-        lead.sort_unstable();
-        lead.dedup();
-        match gmap.get(&lead) {
-            Some(&i) => mgroups[i].1.extend(g.units.iter().cloned()),
-            None => {
-                gmap.insert(lead.clone(), mgroups.len());
-                mgroups.push((lead, g.units.clone()));
-            }
-        }
-    }
+    let mut fw_set = String::new();
+    let clk_words_n = clk_words;
+    let mut arm_run: Vec<Vec<(usize, String)>> = vec![Vec::new(); clk_words_n];
+    let mut arm_commit: Vec<Vec<(usize, String)>> = vec![Vec::new(); clk_words_n];
     for (gi, (gtrigs, gunits)) in mgroups.iter().enumerate() {
         let cond: Vec<String> = gtrigs.iter().map(|t| format!("t{t}")).collect();
         let _ = writeln!(
@@ -1940,6 +2000,7 @@ fn plan_with(
         let mut shadow_seen: BTreeSet<String> = BTreeSet::new();
         let mut partial_seen: BTreeSet<String> = BTreeSet::new();
         let (mut gcopy, mut gcommit) = (String::new(), String::new());
+        let mut gbits: Vec<usize> = Vec::new();
         for u in gunits {
             let i = &insts[&u.inst];
             // Blocking (and direct) stores of the unit that comb steps read set their dirty bits.
@@ -1967,23 +2028,54 @@ fn plan_with(
             } else {
                 format!("{{ {wrap_pre}{}{wrap_post} }}", call(u))
             };
-            match clk_bit.get(&(i.def.index(), u.unit.index())) {
-                Some(b) => ucalls.push(format!(
-                    "if s.cm[{}] & {:#x}u64 != 0 {{ s.cm[{}] &= !{:#x}u64; {inner} }}",
-                    b / 64,
-                    1u64 << (b % 64),
-                    b / 64,
-                    1u64 << (b % 64)
-                )),
-                None => ucalls.push(inner),
+            let prof_gen = std::env::var_os("CARC_PROF_GEN").is_some();
+            let ukey = (i.def.index(), u.unit.index());
+            if use_disp {
+                // run from the dispatch of the unit's `cm` word; the unit's bit is cleared there
+                let b = clk_bit[&ukey];
+                let cdecl = if sys_units.contains(&ukey) {
+                    "let c = &mut k.ctx; "
+                } else {
+                    ""
+                };
+                let cnt = if prof_gen { "s.pcnt[0] += 1; " } else { "" };
+                arm_run[b / 64].push((b % 64, format!("{{ {cdecl}{cnt}{inner} }}")));
+                gbits.push(b);
+            } else {
+                match clk_bit.get(&ukey) {
+                    Some(b) if prof_gen => ucalls.push(format!(
+                        "if s.cm[{}] & {:#x}u64 != 0 {{ s.cm[{}] &= !{:#x}u64; s.pcnt[0] += 1; {inner} }} else {{ s.pcnt[1] += 1; }}",
+                        b / 64,
+                        1u64 << (b % 64),
+                        b / 64,
+                        1u64 << (b % 64)
+                    )),
+                    Some(b) => ucalls.push(format!(
+                        "if s.cm[{}] & {:#x}u64 != 0 {{ s.cm[{}] &= !{:#x}u64; {inner} }}",
+                        b / 64,
+                        1u64 << (b % 64),
+                        b / 64,
+                        1u64 << (b % 64)
+                    )),
+                    None => ucalls.push(inner),
+                }
             }
-            if let Some((_, wr)) = fn_io.get(&(i.def.index(), u.unit.index())) {
+            // the commit of the unit's non-blocking targets (use_disp: run for the units that ran)
+            let mut ucommit = String::new();
+            let mut unit_seen: BTreeSet<String> = BTreeSet::new();
+            if let Some((_, wr)) = fn_io.get(&ukey) {
                 for (pre, v, owner, nba, partial) in wr {
                     if *nba {
                         let full = format!("{}{}", i.path, &pre[1..]);
                         let key = format!("{full}.{v}");
-                        if shadow_seen.insert(key.clone()) {
+                        let first = if use_disp {
+                            unit_seen.insert(key.clone())
+                        } else {
+                            shadow_seen.insert(key.clone())
+                        };
+                        if first {
                             let m = marks_for(*v, None);
+                            let out = if use_disp { &mut ucommit } else { &mut gcommit };
                             if let Some(na) = nat_array(d, *owner, carc_ir::VarId::new(*v)) {
                                 let upd = if na.ew > 128 {
                                     "for k in 0..e.len() { e[k] = (e[k] & !m[k]) | (x[k] & m[k]); }"
@@ -1991,14 +2083,19 @@ fn plan_with(
                                     "*e = (*e & !m) | (x & m);"
                                 };
                                 let _ = writeln!(
-                                    gcommit,
+                                    out,
                                     "            if !{full}.q{v}.is_empty() {{ for (p, x, m) in {full}.q{v}.drain(..) {{ let e = &mut {full}.v{v}[p]; {upd} }} {m} }}"
                                 );
                             } else if m.is_empty() {
-                                let _ = writeln!(gcommit, "            {full}.v{v} = {full}.n{v};");
+                                let _ = writeln!(out, "            {full}.v{v} = {full}.n{v};");
+                            } else if prof_gen {
+                                let _ = writeln!(
+                                    out,
+                                    "            s.pcnt[3] += 1; if {full}.v{v} != {full}.n{v} {{ s.pcnt[2] += 1; {full}.v{v} = {full}.n{v}; {m} }}"
+                                );
                             } else {
                                 let _ = writeln!(
-                                    gcommit,
+                                    out,
                                     "            if {full}.v{v} != {full}.n{v} {{ {full}.v{v} = {full}.n{v}; {m} }}"
                                 );
                             }
@@ -2011,28 +2108,51 @@ fn plan_with(
                     }
                 }
             }
+            if use_disp && !ucommit.is_empty() {
+                let b = clk_bit[&ukey];
+                arm_commit[b / 64].push((b % 64, ucommit));
+            }
         }
         let mut gfns = 0;
         let gsys = gunits
             .iter()
             .any(|u| sys_units.contains(&(insts[&u.inst].def.index(), u.unit.index())));
         any_sys |= gsys;
-        let body = chunked_c(
-            &format!("grp{gi}"),
-            tdi,
-            &ucalls,
-            &mut code,
-            &mut gfns,
-            if gsys {
-                ChunkArgs::Context
+        if use_disp {
+            // the group's units become runnable when its flag is up: one branch-free OR per word
+            let mut masks: BTreeMap<usize, u64> = BTreeMap::new();
+            for b in &gbits {
+                *masks.entry(b / 64).or_default() |= 1u64 << (b % 64);
+            }
+            for (w, m) in masks {
+                let _ = writeln!(
+                    fw_set,
+                    "        fw[{w}] |= (g{gi} as u64).wrapping_neg() & {m:#x}u64;"
+                );
+            }
+        } else {
+            let body = chunked_c(
+                &format!("grp{gi}"),
+                tdi,
+                &ucalls,
+                &mut code,
+                &mut gfns,
+                if gsys {
+                    ChunkArgs::Context
+                } else {
+                    ChunkArgs::State
+                },
+                max_ops,
+            );
+            functions += gfns;
+            let cdecl = if gsys { "let c = &mut k.ctx; " } else { "" };
+            let gcnt = if std::env::var_os("CARC_PROF_GEN").is_some() {
+                "k.counts[4] += 1; "
             } else {
-                ChunkArgs::State
-            },
-            max_ops,
-        );
-        functions += gfns;
-        let cdecl = if gsys { "let c = &mut k.ctx; " } else { "" };
-        let _ = writeln!(run, "        if g{gi} {{ {cdecl}\n{body}\n        }}");
+                ""
+            };
+            let _ = writeln!(run, "        if g{gi} {{ {gcnt}{cdecl}\n{body}\n        }}");
+        }
         // One statement per line; long lists become functions so no function grows past the
         // cap of docs/spikes/s1-build-time.md.
         let lines = |t: &str| -> Vec<String> { t.lines().map(str::to_string).collect() };
@@ -2057,6 +2177,51 @@ fn plan_with(
                 max_ops,
             );
             let _ = writeln!(commit, "        if g{gi} {{\n{b}\n        }}");
+        }
+    }
+    if use_disp {
+        // one function per `cm` word: run the dirty units of the fired groups in bit order, then
+        // (a second function) commit the targets of the units that ran
+        let always: Vec<u64> = (0..clk_words)
+            .map(|w| {
+                clk_always
+                    .iter()
+                    .filter(|b| *b / 64 == w)
+                    .fold(0u64, |m, b| m | (1u64 << (b % 64)))
+            })
+            .collect();
+        for w in 0..clk_words {
+            let arms: String = arm_run[w]
+                .iter()
+                .map(|(b, t)| format!("            {b} => {t}\n"))
+                .collect();
+            let or_always = if always[w] != 0 {
+                format!("    s.cm[{w}] |= {:#x}u64;\n", always[w])
+            } else {
+                String::new()
+            };
+            let _ = write!(
+                code,
+                "#[inline(never)]\nfn crun{w}(s: &mut D{tdi}, k: &mut Kernel<World>, fw: u64) {{\n{or_always}    let mut pos = 0u32;\n    loop {{\n        let m = s.cm[{w}] & fw & (u64::MAX << pos);\n        if m == 0 {{\n            break;\n        }}\n        let b = m.trailing_zeros();\n        let bit = 1u64 << b;\n        s.cm[{w}] &= !bit;\n        s.rn[{w}] |= bit;\n        match b {{\n{arms}            _ => {{}}\n        }}\n        if b == 63 {{\n            break;\n        }}\n        pos = b + 1;\n    }}\n}}\n\n"
+            );
+            functions += 1;
+            let arms: String = arm_commit[w]
+                .iter()
+                .map(|(b, t)| format!("            {b} => {{\n{t}            }}\n"))
+                .collect();
+            let _ = write!(
+                code,
+                "#[inline(never)]\nfn ccm{w}(s: &mut D{tdi}) {{\n    let mut m = s.rn[{w}];\n    s.rn[{w}] = 0;\n    while m != 0 {{\n        let b = m.trailing_zeros();\n        m &= m - 1;\n        match b {{\n{arms}            _ => {{}}\n        }}\n    }}\n}}\n\n"
+            );
+            functions += 1;
+        }
+        let mut r = format!("        let mut fw = [0u64; {clk_words}];\n{fw_set}");
+        for w in 0..clk_words {
+            let _ = writeln!(r, "        if fw[{w}] != 0 {{ crun{w}(s, k, fw[{w}]); }}");
+        }
+        run = r;
+        for w in 0..clk_words {
+            let _ = writeln!(commit, "        if s.rn[{w}] != 0 {{ ccm{w}(s); }}");
         }
     }
     let any_expr = if any.is_empty() {
@@ -2344,6 +2509,11 @@ fn plan_with(
     } else {
         ""
     };
+    let pcn = if std::env::var_os("CARC_PROF_GEN").is_some() {
+        "    k.counts[8] = s.pcnt[0];\n    k.counts[9] = s.pcnt[1];\n    k.counts[10] = s.pcnt[2];\n    k.counts[11] = s.pcnt[3];\n"
+    } else {
+        ""
+    };
     let (p5, p6, p7, p8, p9, p10) = (pf(5), pf(6), pf(7), pf(8), pf(9), pf(10));
     let _ = write!(
         code,
@@ -2365,7 +2535,7 @@ fn plan_with(
             break;
         }}
 {one_round}    }}
-{citer}{p6}{resync}{notify}    drain_warns(k);
+{citer}{pcn}{p6}{resync}{notify}    drain_warns(k);
 }}
 
 "#

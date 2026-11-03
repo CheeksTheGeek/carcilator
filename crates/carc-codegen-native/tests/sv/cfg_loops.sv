@@ -15,6 +15,8 @@ module t;
   reg [4:0] wa;
   integer cyc = 0;
   reg [31:0] sum = 0;
+  reg [31:0] kk = 0;
+  reg [19:0] sel_a, sel_b, sel_c;
   always #5 clk = ~clk;
   initial begin
     for (int k = 0; k < 32; k++) tab[k] = k * 32'h9e3779b1;
@@ -57,6 +59,19 @@ module t;
       if (ib == 8'(j)) rb = wide[j];
     end
   end
+  // the guard compared at the width of the loop variable (32 bits), with and without a zero extension
+  always @* begin
+    sel_a = '0; sel_b = '0; sel_c = '0;
+    for (int j = 0; j < 40; j++) begin
+      if (kk[5:0] == j) sel_a = {j[9:0], kk[19:10]};
+    end
+    for (int j = 0; j < 40; j++) begin
+      if (ib == j) sel_b = sel_b + j;
+    end
+    for (int j = 0; j < 64; j++) begin
+      if (kk == j) sel_c = 20'(j) + 20'd1000;
+    end
+  end
   // a register file read by index: each iteration reads the 992-bit variable
   always @* begin
     rd0 = 0;
@@ -75,10 +90,11 @@ module t;
     lfsr <= {lfsr[30:0], lfsr[31] ^ lfsr[21] ^ lfsr[1] ^ lfsr[0]};
     ia <= lfsr[7:0];
     ib <= lfsr[15:8];
+    kk <= {26'd0, lfsr[5:0]} + (cyc[4:0] < 5'd3 ? 32'd0 : lfsr[31:6]);
     cyc <= cyc + 1;
-    sum <= sum * 31 + rd0 + rd1 + acc + nest + wh + t + ra + rb + first;
+    sum <= sum * 31 + {12'd0, sel_a} + {12'd0, sel_b} + {12'd0, sel_c} + rd0 + rd1 + acc + nest + wh + t + ra + rb + first;
     if (cyc == 300) begin
-      $display("sum=%h rd0=%h rd1=%h acc=%h nest=%h wh=%0d ra=%h rb=%h first=%0d", sum, rd0, rd1, acc, nest, wh, ra, rb, first);
+      $display("sum=%h sel=%h/%h/%h rd0=%h rd1=%h acc=%h nest=%h wh=%0d ra=%h rb=%h first=%0d", sum, sel_a, sel_b, sel_c, rd0, rd1, acc, nest, wh, ra, rb, first);
       $finish;
     end
   end

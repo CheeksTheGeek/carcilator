@@ -1026,8 +1026,9 @@ fn units_with_loops_are_structured_loops() {
     );
     // `for (j) if (idx == j) ra = wide[j]` starts at the match (`fast/scan.rs`)
     assert!(
-        src.contains("let xs = ("),
-        "the guarded scans still run all 256 iterations"
+        src.matches("let xs = (").count() >= 4,
+        "the guarded scans still run every iteration: {} start statements",
+        src.matches("let xs = (").count()
     );
     // the 992-bit register file is read in place, not copied into a `[u64; 16]` local per read
     assert!(
@@ -1068,6 +1069,7 @@ fn wide_part_selects_match_the_interpreter() {
     assert!(got.1.contains("acc="), "{}", got.1);
     let src = last_source();
     assert!(src.contains("w_get(&"), "the selects do not use w_get");
+    assert!(src.contains("w_put(&mut"), "the inserts do not use w_put");
 }
 
 /// The dirty marks of a comb cluster's outputs and of the clocked commits are branch-free (a

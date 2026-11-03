@@ -548,6 +548,11 @@ fn bits_stmt_w(x: &str, off: &Off, w: u32, rw: u32, nv: &str, sunk: bool) -> Str
         Off::Never => String::new(),
         Off::Const(_) if sunk => format!("let {x} = {nv};\n"),
         Off::Const(0) if w == rw => format!("{x} = {nv};\n"),
+        // at most 128 bits: `w_put` writes up to three limbs directly
+        Off::Const(o) if w <= 128 => format!("w_put(&mut {x}, {rw}, {o}, {w}, ({nv}) as u128);\n"),
+        Off::Dyn(e) if w <= 128 => {
+            format!("if let Some(lb) = {e} {{ w_put(&mut {x}, {rw}, lb, {w}, ({nv}) as u128); }}\n")
+        }
         Off::Const(o) => format!("w_ins(&mut {x}, {rw}, {o}, {w}, &{});\n", as_arr(nv, w)),
         Off::Dyn(e) => format!(
             "if let Some(lb) = {e} {{ w_ins(&mut {x}, {rw}, lb, {w}, &{}); }}\n",
@@ -713,6 +718,28 @@ pub fn w_sel<const N: usize>(a: &[u64], wv: u32, l: i64, w: u32) -> [u64; N] {
     let mut r = [0u64; N];
     for i in 0..N { r[i] = w_limb(a, wv, l.saturating_add(64 * i as i64)); }
     w_mask(r, w)
+}
+/// `w_ins` of the low `w <= 128` bits of `v`: a write inside the vector touches at most three limbs
+/// directly; bits outside the vector are ignored (the general path).
+#[inline(always)]
+pub fn w_put(dst: &mut [u64], wv: u32, l: i64, w: u32, v: u128) {
+    if l >= 0 && l + i64::from(w) <= i64::from(wv) {
+        let q = (l >> 6) as usize;
+        let b = (l & 63) as u32;
+        let m: u128 = if w >= 128 { !0 } else { (1u128 << w) - 1 };
+        let v = v & m;
+        let win = m << b;
+        let cur = u128::from(dst[q]) | if q + 1 < dst.len() { u128::from(dst[q + 1]) << 64 } else { 0 };
+        let nw = (cur & !win) | ((v << b) & win);
+        dst[q] = nw as u64;
+        if q + 1 < dst.len() { dst[q + 1] = (nw >> 64) as u64; }
+        if b != 0 && w + b > 128 {
+            let (m3, v3) = ((m >> (128 - b)) as u64, (v >> (128 - b)) as u64);
+            dst[q + 2] = (dst[q + 2] & !m3) | (v3 & m3);
+        }
+    } else {
+        w_ins(dst, wv, l, w, &w_from::<2>(v));
+    }
 }
 /// Replace bits `[l +: w]` of `dst` (a `wv`-bit value) by the low `w` bits of `src`; bits outside the
 /// vector are ignored.

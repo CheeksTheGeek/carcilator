@@ -210,12 +210,30 @@ impl Fast<'_> {
             (Some(_), None) => (*eb, *ea),
             _ => return None,
         };
+        // `X` itself: a read of a variable behind width-preserving casts and zero extensions
+        let mut xin = xv;
+        let mut widened = false;
+        loop {
+            match &body.values[xin].op {
+                Op::Cast(a) => xin = *a,
+                Op::ZExt(a) => {
+                    widened = true;
+                    xin = *a;
+                }
+                _ => break,
+            }
+        }
+        // the narrowest width the loop variable passes through (its own width when nothing
+        // truncates it): `f` is injective on `[a, n)` when `n` fits, and a zero-extended `X` is
+        // compared with an untruncated variable only (the patterns then agree on every bit)
         let (fl, minw) = self.scan_local_of(fv)?;
-        if fl != local || minw == u32::MAX || minw > 127 || n > (1u64 << minw.min(63)) {
+        let lim = if minw == u32::MAX { wi } else { minw };
+        if fl != local || lim > 127 || n > (1u64 << lim.min(63)) || (widened && minw != u32::MAX) {
             return None;
         }
-        let (xw, _) = self.vwd(xv).ok()?;
-        if self.vwd(fv).ok()?.0 != xw || xw > 64 || self.is_q(xv) {
+        let (xw_outer, _) = self.vwd(xv).ok()?;
+        let (xw, _) = self.vwd(xin).ok()?;
+        if self.vwd(fv).ok()?.0 != xw_outer || xw > 64 || self.is_q(xin) {
             return None;
         }
         // `X` is one read of a whole variable; the guard computes nothing else
@@ -223,7 +241,7 @@ impl Fast<'_> {
         for v in &blk(g).ops {
             match &body.values[*v].op {
                 Op::Read(Place::Local(l)) if l.index() == local => {}
-                Op::Read(p @ Place::Var(_)) if *v == xv && x_place.is_none() => {
+                Op::Read(p @ Place::Var(_)) if *v == xin && x_place.is_none() => {
                     x_place = Some(p.clone());
                 }
                 Op::Const(_) | Op::Cast(_) | Op::ZExt(_) | Op::Trunc(_) => {}

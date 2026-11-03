@@ -1274,6 +1274,16 @@ pub(crate) fn emit_planned(
     } else {
         ""
     };
+    // The static units settle before the pass-1 threads run, as `Kernel::run` does before its
+    // `initial` blocks: `settle` takes the active threads first, so a continuous assignment the
+    // event kernel runs would read the pre-evaluation value of a static output, and the first
+    // static evaluation, which takes the snapshot the waiters are told changes against, would
+    // never tell it (OpenTitan's ibex `alu_op_b_mux_sel` stayed 0, `auipc` lost its immediate).
+    let static_first = if plan.is_some() {
+        "    if k.static_dirty {\n        k.static_dirty = false;\n        static_eval(w, k);\n    }\n"
+    } else {
+        ""
+    };
     let dpi_init = if uses_dpi && !lay.dpi_rust {
         "    carcilator_dpi::native::line_buffer_stdout();\n    std::hint::black_box(carcilator_dpi::force_link());\n    dpi_register();\n"
     } else if uses_dpi {
@@ -1293,7 +1303,7 @@ pub(crate) fn emit_planned(
 
 /// Time-0 start-up, in `carc-interp`'s order (`drive.rs` `start`).
 fn start(w: &mut World, k: &mut Kernel<World>) {{
-{init_calls}{static_start}{p0}{p1}    k.run_preponed(w);
+{init_calls}{static_start}{p0}{p1}{static_first}    k.run_preponed(w);
     k.settle(w);
 {p2}    k.drain(w);
     for t in std::mem::take(&mut w.time0) {{

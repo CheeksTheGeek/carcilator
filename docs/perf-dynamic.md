@@ -1284,3 +1284,17 @@ units; fewer, cheaper units needs the wire-substitution lane), then `crun` dispa
 ### 52.8 Not done
 * Item 4 (above). Item 3 (bounded above). The Verilator source was not read for this lane.
 * C906 memcpy stdout differs from Verilator's by a repeated banner after `$finish` (pre-existing, 52.1).
+
+### 52.9 Cluster fusion (integrator's added item): not done in this lane
+
+Requested: inside a comb cluster keep the intermediate values in locals and store/compare/mark only values that leave the
+cluster. What it needs, read from the code: units are emitted as separate functions (`u0_N(s)`, `fast.rs`) that read and write
+`s.vK` and are inlined into `dcN` by LLVM only afterwards, so a value that never leaves the cluster is still stored (LLVM cannot
+drop a store into `s`). Fusion therefore needs (a) the unit bodies available as text/IR at cluster emission, (b) a per-variable
+"leaves the cluster" set (readers in other clusters, clocked units, triggers, `om` outputs, model/trace/VPI visibility, arrays,
+several writers, backward edges) and (c) a unit emitter mode that names those variables as locals. That is a change of the unit
+emitter and of `stat.rs` cluster emission together, with an exactness rule on every visibility class; it was not attempted
+here and nothing was measured for it. Instructions per evaluated unit are not measured by this lane (no unit counter in the
+binary); derived only from the integrator's v23 figure of 14.4 instructions per evaluated unit (7.6 body + 6.8 tracking): the
+structured-CFG change lowers total instructions by 9 % on E902 (49.40 -> 44.96 G), i.e. about 13.1 per unit if the evaluated-unit
+count is unchanged (it is: the schedule did not change).

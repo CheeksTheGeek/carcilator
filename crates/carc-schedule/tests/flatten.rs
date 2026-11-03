@@ -280,3 +280,25 @@ fn second_driver_keeps_the_connection() {
     assert_eq!(plain.merged_copies, 3);
     assert_eq!(driven.merged_copies, 2, "the output connection stays");
 }
+
+/// Definitions under another `timescale` flatten when nothing in them depends on the unit (NVDLA's
+/// `10ps/1ps` standard cells under a `1ns/1ns` top): the flat design prints what the hierarchy
+/// prints.
+#[test]
+fn other_time_units_flatten_when_the_child_has_no_timing() {
+    for seed in 1..=20 {
+        let defs = gen_h(seed);
+        let mut b = build_h(&defs, 0);
+        let top = b.d.insts[b.d.tops[0]].def;
+        for (i, d) in b.d.defs.iter_mut().enumerate() {
+            if i != top.index() {
+                d.time_unit = carc_ir::TimeUnit(-9);
+            }
+        }
+        let f = flatten(&b.d).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
+        let a = run_default(&b.d, carc_interp::RtOptions::default());
+        let c = run_default(&f.design, carc_interp::RtOptions::default());
+        assert_eq!(a.status, c.status, "seed {seed}: status");
+        assert_eq!(a.out, c.out, "seed {seed}: output");
+    }
+}

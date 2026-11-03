@@ -99,6 +99,10 @@ impl Cx<'_, '_> {
 /// First placeholder body id of a pending `wait` condition.
 pub(crate) const WAIT_BODY_BASE: usize = 0x4000_0000;
 
+/// An assignment pattern repeating one constant expression over at least this many elements is
+/// lowered to a fill loop.
+const FILL_LOOP_MIN: usize = 16;
+
 impl<'a, 'd> Cx<'a, 'd> {
     pub(crate) fn info(&self) -> &'a DefInfo<'d> {
         &self.all[self.me]
@@ -2109,6 +2113,52 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             carc_ir::Type::Unpacked { range, elem } => {
                 let dir = if range.left >= range.right { -1 } else { 1 };
                 let scalar = self.b.types().bits_info(elem).is_some();
+                // `'{default: v}` / `'{N{v}}`: one constant expression repeated over a large array
+                // becomes one loop of N writes instead of N unrolled ones (a 65536-entry RAM
+                // cleared by `'{default:'{default:8'h00}}` was 1.3 M lines of generated Rust).
+                if elems.len() >= FILL_LOOP_MIN
+                    && elems.len() as u64 == u64::from(range.left.abs_diff(range.right)) + 1
+                    && elems
+                        .iter()
+                        .all(|x| x.source_range() == elems[0].source_range())
+                    && elems[0].constant_value().is_some()
+                {
+                    let el = if scalar {
+                        Self::recursive_default_leaf(e, elems[0], &elems).unwrap_or(elems[0])
+                    } else {
+                        elems[0]
+                    };
+                    let v = self.expr(el);
+                    let v = if scalar { self.fit(v, elem) } else { v };
+                    self.set_loc(sp);
+                    let int = self.b.types().bits(32, true, false);
+                    let ctr = self.b.local("$fill", int);
+                    let start = self.b.sint(32, range.left as i64);
+                    self.b.write(Place::Local(ctr), start, WriteKind::Blocking);
+                    let (cond_blk, body_blk, exit) =
+                        (self.b.new_block(), self.b.new_block(), self.b.new_block());
+                    self.b.jump(cond_blk);
+                    self.b.switch_to(cond_blk);
+                    let cur = self.b.read(Place::Local(ctr), int);
+                    let last = self.b.sint(32, range.right as i64);
+                    let op = if dir < 0 { BinOp::Ge } else { BinOp::Le };
+                    let c = self.b.bin(op, cur, last);
+                    self.b.branch(c, body_blk, exit);
+                    self.b.switch_to(body_blk);
+                    let cur = self.b.read(Place::Local(ctr), int);
+                    self.b.write(
+                        BodyBuilder::index(Place::Local(l), cur),
+                        v,
+                        WriteKind::Blocking,
+                    );
+                    let step = self.b.sint(32, dir);
+                    let next = self.b.bin(BinOp::Add, cur, step);
+                    let next = self.fit(next, int);
+                    self.b.write(Place::Local(ctr), next, WriteKind::Blocking);
+                    self.b.jump(cond_blk);
+                    self.b.switch_to(exit);
+                    return self.b.read(Place::Local(l), ty);
+                }
                 for (i, el) in elems.iter().enumerate() {
                     let el = if scalar {
                         Self::recursive_default_leaf(e, *el, &elems).unwrap_or(*el)

@@ -2299,6 +2299,32 @@ fn plan_with(
         ""
     };
     let (p5, p6, p7, p8, p9, p10) = (pf(5), pf(6), pf(7), pf(8), pf(9), pf(10));
+    // thousands of clocked groups: the flags move into arrays and the sections into functions
+    // (`evalsplit.rs`), so no single function holds the whole schedule
+    let (sample, gflags, copyin, run, commit, any_expr) = match crate::evalsplit::split(
+        tdi,
+        sch.triggers.len(),
+        mgroups.len(),
+        &sample,
+        &gflags,
+        &copyin,
+        &run,
+        &commit,
+    ) {
+        Some(sp) => {
+            code.push_str(&sp.code);
+            functions += sp.functions;
+            (
+                sp.sample,
+                sp.gflags,
+                sp.copyin,
+                sp.run,
+                sp.commit,
+                sp.any_expr,
+            )
+        }
+        None => (sample, gflags, copyin, run, commit, any_expr),
+    };
     let _ = write!(
         code,
         r#"pub fn static_eval(w: &mut World, k: &mut Kernel<World>) {{

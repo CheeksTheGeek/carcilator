@@ -114,7 +114,13 @@ impl<'a> Flattener<'a> {
             if df.kind == DefKind::Program {
                 return Err("a program instance".into());
             }
-            if df.time_unit != tdef.time_unit || df.time_precision != tdef.time_precision {
+            // A definition under another `timescale` flattens as long as nothing in it depends on
+            // the unit: its delays are in its own unit (`Cx::enter` scales them per instance, a
+            // flat body has the top's), and `$time`/`%t` print in it. NVDLA's standard cells are
+            // `10ps/1ps` under a `1ns/1ns` top and carry no timing; C910 mixes two units the same way.
+            if (df.time_unit != tdef.time_unit || df.time_precision != tdef.time_precision)
+                && uses_time(df)
+            {
                 return Err("instances with different time units".into());
             }
             if df.four_state != tdef.four_state {
@@ -678,6 +684,53 @@ impl<'a> Flattener<'a> {
 }
 
 /// Highest named-block scope number used by `df`, plus one.
+/// Does anything of `df` depend on its time unit: a delay (`#n`, an intra-assignment delay) or a
+/// time function or `%t`?
+fn uses_time(df: &Definition) -> bool {
+    df.bodies.iter().any(|b| {
+        b.blocks
+            .iter()
+            .any(|bl| matches!(bl.term, Terminator::Delay { .. }))
+            || b.values.iter().any(|v| match &v.op {
+                Op::Write {
+                    kind: WriteKind::NonBlocking { delay: Some(_) },
+                    ..
+                } => true,
+                Op::SysCall(f, _) => match f {
+                    SysFn::Time
+                    | SysFn::STime
+                    | SysFn::RealTime
+                    | SysFn::Timeformat
+                    | SysFn::PrintTimescale => true,
+                    SysFn::Display { fmt, .. }
+                    | SysFn::SFormatF { fmt }
+                    | SysFn::Severity { fmt, .. } => has_time_spec(fmt),
+                    _ => false,
+                },
+                _ => false,
+            })
+    })
+}
+
+/// Does a format string contain `%t` / `%T` (any flags or width between)?
+fn has_time_spec(fmt: &str) -> bool {
+    let b = fmt.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            i += 1;
+            while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'-' || b[i] == b'.') {
+                i += 1;
+            }
+            if i < b.len() && (b[i] == b't' || b[i] == b'T') {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
 fn scope_count(df: &Definition) -> u32 {
     let mut n = 0u32;
     for b in df.bodies.iter() {

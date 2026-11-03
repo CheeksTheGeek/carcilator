@@ -710,6 +710,86 @@ impl<W> Kernel<W> {
         *cur != before
     }
 
+    /// The store the generator emits for a model that uses `force`, in one call: a wholly forced
+    /// `cell` discards `nv` (keeping it as the shadow for a release), a partly forced one gets its forced bits put back, then the waiters
+    /// are notified. Generated code spells this out per store (about 450 bytes); with it Caliptra's
+    /// force-aware stores are 110 MB smaller.
+    #[inline]
+    pub fn store_f(&mut self, cell: u32, slot: &mut BitVec, nv: BitVec) {
+        if self.force_whole(cell) {
+            // Keep the driver's value for the release (`force_shadow_put`).
+            self.force_shadow_put(cell, nv);
+            return;
+        }
+        let held = self.force_part(cell).map(|m| (slot.clone(), m));
+        *slot = nv;
+        if let Some((h, m)) = &held {
+            *slot = slot.merge_masked(h, m);
+        }
+        if self.watched(cell) {
+            self.notify(cell, slot);
+        }
+    }
+
+    /// [`Kernel::store_f`] for a net: a driver's store keeps its per-driver value and re-resolves the
+    /// net (`net::drive`), a wholly forced net only keeps the driver's value (`net::drive_only`).
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    pub fn store_net_f(
+        &mut self,
+        cell: u32,
+        is_driver: bool,
+        drivers: &mut Vec<(usize, BitVec)>,
+        dr: usize,
+        width: u32,
+        lb: Option<i64>,
+        nv: BitVec,
+        res: u8,
+        strengths: &super::net::Strengths,
+        base: &mut BitVec,
+        four_state: bool,
+    ) {
+        if self.force_whole(cell) {
+            if is_driver {
+                super::net::drive_only(drivers, dr, width, lb, &nv);
+            }
+            return;
+        }
+        let held = self.force_part(cell).map(|m| (base.clone(), m));
+        if is_driver {
+            super::net::drive(
+                drivers, dr, width, lb, &nv, res, strengths, base, four_state,
+            );
+        } else {
+            match lb {
+                Some(l) => base.set_slice(l, &nv),
+                None => *base = nv,
+            }
+        }
+        if let Some((h, m)) = &held {
+            *base = base.merge_masked(h, m);
+        }
+        if self.watched(cell) {
+            self.notify(cell, base);
+        }
+    }
+
+    /// [`Kernel::store_f`] for a bit select: `nv` lands at bit `lb` of `slot`.
+    #[inline]
+    pub fn store_fs(&mut self, cell: u32, slot: &mut BitVec, lb: i64, nv: &BitVec) {
+        if self.force_whole(cell) {
+            return;
+        }
+        let held = self.force_part(cell).map(|m| (slot.clone(), m));
+        slot.set_slice(lb, nv);
+        if let Some((h, m)) = &held {
+            *slot = slot.merge_masked(h, m);
+        }
+        if self.watched(cell) {
+            self.notify(cell, slot);
+        }
+    }
+
     /// `force` of `cell`: `region` is the selected bits of a bit vector, `None` for anything
     /// else (the whole cell). A whole force stays whole (`sched.rs` `force_loc`).
     pub fn force_mark(&mut self, cell: u32, region: Option<BitVec>) {

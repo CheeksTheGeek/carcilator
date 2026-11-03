@@ -56,8 +56,16 @@ pub struct Term {
     /// A whole two-state variable of at most 128 bits, tracked as a plain integer in `lv`
     /// (no `BitVec` is built for it).
     pub fast: bool,
-    /// Value at the last check of a `fast` term.
+    /// Value at the last check of a `fast` term (the value plane of an `n4` term).
     pub lv: u128,
+    /// A narrow (1 to 64 bit) four-state select of a bit vector: `lv` and `lu` hold its value and
+    /// unknown planes at the last check and `last` is not kept up to date (no `BitVec` is built
+    /// or compared per notification).
+    pub n4: bool,
+    /// The unknown plane of an `n4` term at the last check.
+    pub lu: u64,
+    /// Width of the select of an `n4` term.
+    pub nw: u32,
     /// Value at the last check of a whole non-bit variable (a real, string, array or
     /// composite), compared as a [`Value`] like `carc-interp`'s `subscribe_cells`.
     pub lval: Option<Value>,
@@ -101,7 +109,10 @@ pub fn term_cell(cell: u32, edge: Edge, now: &BitVec) -> Term {
         edge,
         last: now.clone(),
         fast: false,
-        lv: 0,
+        lv: u128::from(now.val_plane().first().copied().unwrap_or(0)),
+        n4: now.width() > 0 && now.width() <= 64,
+        lu: now.unk_plane().first().copied().unwrap_or(0),
+        nw: now.width(),
         lval: None,
         steps: None,
         get: None,
@@ -118,6 +129,9 @@ pub fn term_u(cell: u32, edge: Edge, now: u128) -> Term {
         last: BitVec::placeholder(),
         fast: true,
         lv: now,
+        n4: false,
+        lu: 0,
+        nw: 0,
         lval: None,
         steps: None,
         get: None,
@@ -134,6 +148,9 @@ pub fn term_val(cell: u32, now: Value) -> Term {
         last: BitVec::placeholder(),
         fast: false,
         lv: 0,
+        n4: false,
+        lu: 0,
+        nw: 0,
         lval: Some(now),
         steps: None,
         get: None,
@@ -155,6 +172,9 @@ pub fn term_member(cell: u32, edge: Edge, now: &Value, steps: Vec<super::dynv::S
         last,
         fast: false,
         lv: 0,
+        n4: false,
+        lu: 0,
+        nw: 0,
         lval: None,
         steps: Some(steps),
         get: None,
@@ -163,14 +183,21 @@ pub fn term_member(cell: u32, edge: Edge, now: &Value, steps: Vec<super::dynv::S
 
 /// A watched bit range.
 pub fn term_bits(cell: u32, edge: Edge, now: &BitVec, lsb: i64, width: u32) -> Term {
+    let sel = now.sel(lsb, width);
     Term {
         cell,
         lsb,
         width,
         edge,
-        last: now.sel(lsb, width),
+        last: sel.clone(),
         fast: false,
-        lv: 0,
+        lv: u128::from(sel.val_plane()[0]),
+        n4: width > 0
+            && width <= 64
+            && lsb >= 0
+            && lsb as u64 + u64::from(width) <= u64::from(now.width()),
+        lu: sel.unk_plane()[0],
+        nw: width,
         lval: None,
         steps: None,
         get: None,
@@ -189,9 +216,38 @@ pub fn term_loc(cell: u32, edge: Edge, now: Value, get: Getter) -> Term {
         last: BitVec::placeholder(),
         fast: false,
         lv: 0,
+        n4: false,
+        lu: 0,
+        nw: 0,
         lval: Some(now),
         steps: None,
         get: Some(get),
+    }
+}
+
+/// Bits `[lsb +: width]` (1 to 64, inside the vector) of a limb plane.
+#[inline(always)]
+fn plane_bits(p: &[u64], lsb: usize, width: u32) -> u64 {
+    let (l, sh) = (lsb / 64, (lsb % 64) as u32);
+    let mut v = p[l] >> sh;
+    if sh > 0 && sh + width > 64 {
+        v |= p[l + 1] << (64 - sh);
+    }
+    if width < 64 {
+        v & ((1u64 << width) - 1)
+    } else {
+        v
+    }
+}
+
+/// The four-state value of bit 0 of the planes `(v, u)`.
+#[inline(always)]
+fn plane_bit0(v: u64, u: u64) -> Bit {
+    match (v & 1, u & 1) {
+        (0, 0) => Bit::Zero,
+        (1, 0) => Bit::One,
+        (0, _) => Bit::X,
+        _ => Bit::Z,
     }
 }
 
@@ -1285,6 +1341,49 @@ impl<W> Kernel<W> {
                 };
                 continue;
             }
+            if t.n4 {
+                let lsb = if t.width == 0 { 0 } else { t.lsb };
+                let w = u64::from(t.nw);
+                let got = match now {
+                    Now::Big(b) if lsb >= 0 && lsb as u64 + w <= u64::from(b.width()) => Some((
+                        plane_bits(b.val_plane(), lsb as usize, t.nw),
+                        plane_bits(b.unk_plane(), lsb as usize, t.nw),
+                    )),
+                    Now::Small(sw, v) if lsb >= 0 && lsb as u64 + w <= u64::from(sw) => {
+                        let m = if t.nw >= 64 {
+                            u64::MAX
+                        } else {
+                            (1u64 << t.nw) - 1
+                        };
+                        Some((((v >> lsb) as u64) & m, 0))
+                    }
+                    _ => None,
+                };
+                if let Some((nv, nu)) = got {
+                    let (ov, ou) = (t.lv as u64, t.lu);
+                    if (nv, nu) != (ov, ou) {
+                        let (o, n) = (plane_bit0(ov, ou), plane_bit0(nv, nu));
+                        fire |= match t.edge {
+                            Edge::Change => true,
+                            Edge::Pos => {
+                                (o == Bit::Zero && n != Bit::Zero)
+                                    || (n == Bit::One && o != Bit::One)
+                            }
+                            Edge::Neg => {
+                                (o == Bit::One && n != Bit::One)
+                                    || (n == Bit::Zero && o != Bit::Zero)
+                            }
+                        };
+                        t.lv = u128::from(nv);
+                        t.lu = nu;
+                    }
+                    continue;
+                }
+                // not inside the vector (cannot happen for a bit vector): the general path, with
+                // `last` rebuilt from the planes
+                t.last = BitVec::from_planes(t.nw, &[t.lv as u64], &[t.lu]);
+                t.n4 = false;
+            }
             let bigv = now.big();
             let now: &BitVec = &bigv;
             // Compare in place: the new value is built (cloned or sliced) only when it differs
@@ -1890,5 +1989,73 @@ impl<W> Kernel<W> {
             }
         }
         self.status.clone().unwrap_or(Exit::Quiescent)
+    }
+}
+
+#[cfg(test)]
+mod term_tests {
+    use super::*;
+
+    fn nop(_: &mut (), _: &mut Kernel<()>, _: Tc) {}
+
+    /// Notify `cell` with each value of `seq` and report, per step, whether a thread watching
+    /// `term_of(initial)` was woken (and re-armed with the same terms afterwards).
+    fn run(initial: &BitVec, term_of: impl Fn(&BitVec) -> Term, seq: &[BitVec]) -> Vec<bool> {
+        let mut k: Kernel<()> = Kernel::new(Context::new(), 1);
+        let t = k.new_thread(nop, 0, false);
+        k.subscribe_persistent(t, smallvec::smallvec![term_of(initial)]);
+        let mut out = Vec::new();
+        for v in seq {
+            k.th[t as usize].queued = false;
+            k.active.clear();
+            k.notify(0, v);
+            out.push(k.th[t as usize].queued);
+        }
+        out
+    }
+
+    fn bv(w: u32, v: u64, u: u64) -> BitVec {
+        BitVec::from_planes(w, &[v], &[u])
+    }
+
+    /// The narrow four-state path agrees with the general one (`n4` off) on every edge kind, for
+    /// a whole cell and for a select, including X and Z transitions.
+    #[test]
+    fn narrow_terms_fire_like_the_general_path() {
+        let init = bv(12, 0b1010_1010, 0);
+        let seq = [
+            bv(12, 0b1010_1010, 0),     // same
+            bv(12, 0b1010_1011, 0),     // bit 0 rises
+            bv(12, 0b1010_1011, 0b1),   // bit 0 becomes X
+            bv(12, 0b1010_1010, 0b1),   // X -> Z
+            bv(12, 0b1010_1010, 0),     // Z -> 0
+            bv(12, 0b1111_1010, 0),     // only upper bits move
+            bv(12, 0b0000_0000, 0b100), // bit 2 X
+        ];
+        for edge in [Edge::Change, Edge::Pos, Edge::Neg] {
+            for (lsb, width) in [(0i64, 0u32), (0, 4), (1, 3), (2, 6), (4, 8)] {
+                let make = |n4: bool| {
+                    move |b: &BitVec| {
+                        let mut t = if width == 0 {
+                            term_cell(0, edge, b)
+                        } else {
+                            term_bits(0, edge, b, lsb, width)
+                        };
+                        t.n4 = n4 && t.n4;
+                        t
+                    }
+                };
+                let fast = run(&init, make(true), &seq);
+                let slow = run(&init, make(false), &seq);
+                assert_eq!(fast, slow, "edge {edge:?} lsb {lsb} width {width}");
+                if edge == Edge::Change && width == 0 {
+                    assert_eq!(fast, [false, true, true, true, true, true, true]);
+                }
+            }
+        }
+        // the narrow path is actually taken
+        assert!(term_bits(0, Edge::Change, &init, 1, 3).n4);
+        assert!(term_cell(0, Edge::Change, &init).n4);
+        assert!(!term_bits(0, Edge::Change, &BitVec::zero(100), 0, 70).n4);
     }
 }

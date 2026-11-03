@@ -2451,9 +2451,9 @@ fn scan_refs(
                 }
             }
             Op::Write { place, .. } => {
-                if let Some(c) = var_cell(place) {
+                crate::design::written_cells(place, &mut |c| {
                     writes.insert(c);
-                }
+                });
             }
             Op::SysCall(_, args) | Op::Call { args, .. } | Op::DpiCall { args, .. } => {
                 for a in args {

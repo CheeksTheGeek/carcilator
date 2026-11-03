@@ -182,7 +182,11 @@ fn native_variables_typed_reads_and_nba() {
     let _g = lock();
     let d = elaborate_src("typed_native", NATIVE);
     let want = interp(&d);
+    // the monitor must stay a thread for this test: with v8-static2's split its prefix (and its
+    // non-blocking write) runs statically
+    unsafe { std::env::set_var("CARC_NO_SPLIT", "1") };
     let got = run_generated(&d, "typed_native");
+    unsafe { std::env::remove_var("CARC_NO_SPLIT") };
     assert_eq!(want, got, "native differs from the interpreter");
     assert!(got.1.contains("done cnt="), "{}", got.1);
     assert!(

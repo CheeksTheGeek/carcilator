@@ -1175,3 +1175,139 @@ fn clocked_units_run_readers_first_so_writers_store_in_place() {
     let commits = src.matches(" = s.n").count();
     assert!(commits < 5, "{commits} shadow commits (5 registers)");
 }
+
+/// A clocked `always` whose body suspends (`#d`, `@(x)`) on a rare path runs its prefix as a static
+/// unit and the rest as a kernel continuation (`docs/static-coverage.md` section 4). Native equals
+/// the interpreter on: a delay ending between edges, one ending in the step of an edge (the unit is
+/// armed again before the clock generator toggles), an event produced in the step of the edge the
+/// unit missed, two bodies with the same delay, an event control on something event-driven code
+/// writes. Red before: only the two plain units were static and nothing resumed a thread.
+#[test]
+fn clocked_bodies_that_suspend_run_as_prefix_plus_continuation() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/split_units.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "split_units");
+    assert_eq!(want, got, "native differs from the interpreter");
+    for needle in ["a: resumed", "b: resumed", "d1 resumed", "e: go seen"] {
+        assert!(got.1.contains(needle), "{needle} missing: {}", got.1);
+    }
+    assert!(
+        last_static_units() >= 6,
+        "static units: {}",
+        last_static_units()
+    );
+    let src = last_source();
+    assert!(
+        src.contains("delay_cont") && src.contains("subscribe_cont"),
+        "no continuation was started by the static evaluation"
+    );
+}
+
+/// The simplest form: `if (c) begin ..; #23; ..; end` in an edge-triggered body.
+#[test]
+fn clocked_body_with_a_rare_delay_runs_its_prefix_static() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/split_delay.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "split_delay");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("resumed slow=5"), "{}", got.1);
+    assert_eq!(last_static_units(), 2, "the delaying body is not static");
+}
+
+/// The continuation writes a variable the prefix also writes: no exact static form (the NBA of
+/// the continuation would land after the static commit), the unit stays event-driven.
+#[test]
+fn continuation_that_shares_a_written_variable_stays_event_driven() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/split_overlap.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "split_overlap");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("resumed slow=5"), "{}", got.1);
+    assert_eq!(
+        last_static_units(),
+        1,
+        "only the plain clocked body is static"
+    );
+}
+
+/// Bodies with timing controls are coroutines of Verilator's active region: on one edge they run in
+/// reverse process order; their prefixes are static units run in that order.
+#[test]
+fn split_units_run_their_prefixes_in_coroutine_order() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/split_order.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "split_order");
+    assert_eq!(want, got, "native differs from the interpreter");
+    let third = got.1.find("third  z=").expect("third printed");
+    let second = got.1.find("second y=").expect("second printed");
+    let first = got.1.find("first  x=").expect("first printed");
+    assert!(third < second && second < first, "{}", got.1);
+    assert!(
+        last_static_units() >= 5,
+        "static units: {}",
+        last_static_units()
+    );
+}
+
+/// The unit is busy while its continuation waits for an event: the clock edge of the step in which
+/// the event arrives (made by an NBA after that edge) is not seen when it is armed again. The
+/// expected output is Verilator's; `carc-interp` runs the body once more there (it compares against
+/// the value at the start of the activation).
+#[test]
+fn split_unit_is_armed_again_with_the_value_of_that_instant() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/split_rearm.sv");
+    let d = elaborate_file(&path);
+    let got = run_generated(&d, "split_rearm");
+    let want = std::fs::read_to_string(path.with_extension("expected")).unwrap();
+    let body: String = got
+        .1
+        .lines()
+        .filter(|l| !l.starts_with("- "))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    assert_eq!(want, body, "native differs from Verilator");
+    assert!(
+        last_static_units() >= 5,
+        "static units: {}",
+        last_static_units()
+    );
+}
+
+/// The same inside a hierarchy: the flattened plan and the hierarchical emitter (`hier.rs`) create
+/// the continuation thread of the top-level body and leave the child's body event-driven.
+#[test]
+fn split_units_in_a_hierarchy_run_beside_the_plan() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/split_hier.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "split_hier");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("top: resumed"), "{}", got.1);
+    assert!(got.1.contains("child: resumed"), "{}", got.1);
+    assert!(
+        last_static_units() >= 2,
+        "static units: {}",
+        last_static_units()
+    );
+}
+
+/// `always #d c = ~c;` (also a fractional delay, and a clock an `initial` writes too) is a timed
+/// kernel event instead of a thread: native equals the interpreter and the source has no thread
+/// for the generators.
+#[test]
+fn free_running_clock_generators_are_kernel_ticks() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/tick_clocks.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "tick_clocks");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("both high"), "{}", got.1);
+    assert!(
+        last_source().matches("new_tick(").count() >= 3,
+        "clock generators still run as threads"
+    );
+}

@@ -1,0 +1,69 @@
+5 g=0 clk=1
+10 else cyc=1 n=0
+15 g=1 clk=1
+20 f resumed clk=0 done=0
+20 else cyc=2 n=1
+25 g=2 clk=1
+30 wait ack cyc=3
+35 g=3 clk=1
+40 ack seen done=0
+45 g=4 clk=1
+50 else cyc=5 n=2
+55 g=5 clk=1
+60 f resumed clk=0 done=1
+60 else cyc=6 n=3
+65 g=6 clk=1
+70 else cyc=7 n=4
+75 g=7 clk=1
+80 else cyc=8 n=5
+85 g=8 clk=1
+90 else cyc=9 n=6
+95 g=9 clk=1
+100 f resumed clk=0 done=2
+100 wait ack cyc=10
+105 g=10 clk=1
+110 ack seen done=1
+115 g=11 clk=1
+120 else cyc=12 n=7
+125 g=12 clk=1
+130 else cyc=13 n=8
+135 g=13 clk=1
+140 f resumed clk=0 done=3
+140 else cyc=14 n=9
+145 g=14 clk=1
+150 else cyc=15 n=10
+155 g=15 clk=1
+160 else cyc=16 n=11
+165 g=16 clk=1
+170 wait ack cyc=17
+175 g=17 clk=1
+180 f resumed clk=0 done=4
+180 ack seen done=2
+185 g=18 clk=1
+190 else cyc=19 n=12
+195 g=19 clk=1
+200 else cyc=20 n=13
+205 g=20 clk=1
+210 else cyc=21 n=14
+215 g=21 clk=1
+220 f resumed clk=0 done=5
+220 else cyc=22 n=15
+225 g=22 clk=1
+230 else cyc=23 n=16
+235 g=23 clk=1
+240 wait ack cyc=24
+245 g=24 clk=1
+250 ack seen done=3
+255 g=25 clk=1
+260 f resumed clk=0 done=6
+260 else cyc=26 n=17
+265 g=26 clk=1
+270 else cyc=27 n=18
+275 g=27 clk=1
+280 else cyc=28 n=19
+285 g=28 clk=1
+290 else cyc=29 n=20
+295 g=29 clk=1
+300 f resumed clk=0 done=7
+300 else cyc=30 n=21
+end n=22 done=4 f=44/8

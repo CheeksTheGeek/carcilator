@@ -311,6 +311,16 @@ pub enum Item<W> {
     Write(WriteFn<W>),
     /// Apply a typed non-blocking write (`write(w, k, value, lsb)`): no allocation.
     WriteT(WriteT<W>, u128, i64),
+    /// A free-running clock generator's toggle (`Kernel::new_tick`).
+    Tick(u32),
+}
+
+/// `always #d c = ~c;` lowered to a timed event: no thread, frame or subscription.
+struct Tick<W> {
+    toggle: fn(&mut W, &mut Kernel<W>),
+    period: u64,
+    /// The first run only arms the timer (the thread's `#d` at time zero).
+    armed: bool,
 }
 
 /// Per-thread kernel state.
@@ -346,6 +356,9 @@ pub struct Thread<W> {
     /// fires (a combinational process waits on the same cells every time), so a run does not
     /// build, sort in and sweep out a new one.
     pub persist: bool,
+    /// Block a thread whose first part ran as a static unit resumes at (`u32::MAX`: none); set
+    /// by [`Kernel::delay_cont`] / [`Kernel::subscribe_cont`], read once by the thread function.
+    pub cont: u32,
 }
 
 /// The default region (comb or active, by [`Thread::comb`]).
@@ -453,6 +466,8 @@ impl<W: 'static> Dump<W> for super::trace::Dumper<W> {
 
 /// The event kernel.
 pub struct Kernel<W> {
+    /// Free-running clock generators (`new_tick`).
+    ticks: Vec<Tick<W>>,
     /// Simulation context: time, output, `$finish` state, random.
     pub ctx: Context,
     /// Open files (`$fopen`).
@@ -765,6 +780,7 @@ impl<W> Kernel<W> {
             ctx,
             files: super::fileio::Files::new(),
             dumper: None,
+            ticks: Vec::new(),
             th: Vec::new(),
             waiters: Vec::new(),
             free_waiters: Vec::new(),
@@ -1060,6 +1076,7 @@ impl<W> Kernel<W> {
             rearm: false,
             run_gen: 0,
             persist: false,
+            cont: u32::MAX,
         });
         (self.th.len() - 1) as u32
     }
@@ -1640,6 +1657,37 @@ impl<W> Kernel<W> {
         }
     }
 
+    /// Register `always #period c = ~c;` as a timed event whose action is `toggle`; it starts as
+    /// the thread would (woken in the active region at time zero, then `#period` before each toggle).
+    pub fn new_tick(&mut self, toggle: fn(&mut W, &mut Kernel<W>), period: u64) {
+        self.ticks.push(Tick {
+            toggle,
+            period,
+            armed: false,
+        });
+        let i = (self.ticks.len() - 1) as u32;
+        self.active.push_back(Item::Tick(i));
+    }
+
+    /// `#ticks` for a thread whose first part ran as a static unit: resume it at block `blk`.
+    pub fn delay_cont(&mut self, tid: u32, ticks: u64, blk: u32) {
+        self.th[tid as usize].cont = blk;
+        self.delay(tid, ticks);
+    }
+
+    /// `subscribe` for a thread whose first part ran as a static unit: resume it at block `blk`.
+    pub fn subscribe_cont(&mut self, tid: u32, terms: Terms, blk: u32) {
+        self.th[tid as usize].cont = blk;
+        self.subscribe(tid, terms);
+    }
+
+    /// The block set by `delay_cont` / `subscribe_cont` (`u32::MAX` when the thread resumes from
+    /// its own frame); read once.
+    #[inline]
+    pub fn take_cont(&mut self, tid: u32) -> u32 {
+        std::mem::replace(&mut self.th[tid as usize].cont, u32::MAX)
+    }
+
     /// A non-blocking write, applied in the NBA region.
     pub fn nba(&mut self, f: WriteFn<W>) {
         self.nba.push_back(Item::Write(f));
@@ -1911,6 +1959,27 @@ impl<W> Kernel<W> {
                 f(w, self, v, l);
                 prof::set(0);
             }
+            Item::Tick(i) => {
+                if self.comb_dirty
+                    && let Some(f) = self.static_comb
+                {
+                    self.comb_dirty = false;
+                    f(w, self);
+                }
+                self.activations += 1;
+                self.stats[0] += 1;
+                let t = &mut self.ticks[i as usize];
+                let (toggle, period, armed) = (t.toggle, t.period, t.armed);
+                t.armed = true;
+                if armed {
+                    toggle(w, self);
+                }
+                // as the thread's `if k.finishing() { end } else { #d again }`
+                if !self.finishing() {
+                    let at = self.ctx.time + period;
+                    self.push_timed(at, Item::Tick(i));
+                }
+            }
         }
     }
 
@@ -2107,6 +2176,7 @@ impl<W> Kernel<W> {
                     }
                     Item::Write(f) => self.nba.push_back(Item::Write(f)),
                     Item::WriteT(f, v, l) => self.nba.push_back(Item::WriteT(f, v, l)),
+                    Item::Tick(i) => self.active.push_back(Item::Tick(i)),
                 }
             }
         }
@@ -2185,6 +2255,7 @@ impl<W> Kernel<W> {
                     }
                     Item::Write(f) => self.nba.push_back(Item::Write(f)),
                     Item::WriteT(f, v, l) => self.nba.push_back(Item::WriteT(f, v, l)),
+                    Item::Tick(i) => self.active.push_back(Item::Tick(i)),
                 }
             }
             self.settle(w);
@@ -2264,6 +2335,7 @@ impl<W> Kernel<W> {
                     }
                     Item::Write(f) => self.nba.push_back(Item::Write(f)),
                     Item::WriteT(f, v, l) => self.nba.push_back(Item::WriteT(f, v, l)),
+                    Item::Tick(i) => self.active.push_back(Item::Tick(i)),
                 }
             }
         }

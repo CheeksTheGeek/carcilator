@@ -292,6 +292,7 @@ fn emit_proc<'a>(
     exclude_writes: bool,
     driver: usize,
     region: ProcKind,
+    split: Option<&crate::stat::SplitProc>,
 ) -> Res<String> {
     let tag = cx.tag();
     let d = cx.d;
@@ -380,12 +381,45 @@ fn emit_proc<'a>(
             }
         }
     };
+    // A split unit's thread is the continuation of its static prefix: it hands the trigger back to
+    // the static evaluation when the activation completes and is never armed.
+    let completion = match split {
+        Some(sp) => sp.completion.clone(),
+        None => completion,
+    };
     if matches!(sk, Spawn::Preponed | Spawn::Postponed) && body.may_suspend() {
         return unsup("a suspending preponed/postponed process");
     }
     let asy = cx.body_async(inst, Own::Def, body, false);
     if asy && sk == Spawn::Final {
         return unsup("fork or task call that suspends in a final block");
+    }
+    // `always #d c = ~c;`: a timed event of the kernel, no thread (`Kernel::new_tick`).
+    if cx.flat_names
+        && !asy
+        && sk == Spawn::AlwaysFree
+        && split.is_none()
+        && std::env::var_os("CARC_NO_TICK").is_none()
+    {
+        let kids = crate::fast::ChildMap::new();
+        let cfg = crate::fast::ProcCfg {
+            pid: n,
+            tf: cx.tf,
+            unit: cx.unit,
+            scope: cx.scope.clone(),
+            dirty: cx.dirty.clone(),
+            completion: String::new(),
+            split: false,
+        };
+        let fa = crate::fast::Fast::new(d, d.insts[InstId::new(inst)].def, &kids, body, "w.sd");
+        if let Ok(Some(text)) = fa.clock_gen(cfg) {
+            let text = text
+                .replace(&format!("tkp{n}"), &format!("tkp{tag}{n}"))
+                .replace(&format!("tk{n}("), &format!("tk{tag}{n}("));
+            out.funcs.push_str(&text);
+            cx.functions += 2;
+            return Ok(format!("    k.new_tick(tk{tag}{n}, tkp{tag}{n}());\n"));
+        }
     }
     // A static `always @(list)` of plain variables that cannot retrigger itself keeps one
     // persistent waiter instead of re-arming after every run (the terms' remembered values follow
@@ -403,6 +437,9 @@ fn emit_proc<'a>(
     // Beside a static plan the typed fast emitter takes the process when it can (it reaches the
     // natively held variables and arrays); the general emitter below is the fallback.
     let mut fast_done = false;
+    if split.is_some() && (!cx.flat_names || asy || !snap.1.is_empty()) {
+        return unsup("split unit whose thread the typed emitter cannot take");
+    }
     if cx.flat_names
         && !asy
         && snap.1.is_empty()
@@ -423,9 +460,15 @@ fn emit_proc<'a>(
             } else {
                 completion.clone()
             },
+            split: split.is_some(),
         };
         let fa = crate::fast::Fast::new(d, d.insts[InstId::new(inst)].def, &kids, body, "w.sd");
         let mut res = fa.proc_function(cfg.clone());
+        if split.is_some()
+            && let Err(e) = &res
+        {
+            return unsup(format!("split continuation cannot be emitted: {e}"));
+        }
         if let Err(e) = &res
             && !crate::fast::no_quad()
         {
@@ -450,6 +493,9 @@ fn emit_proc<'a>(
             cx.functions += 1;
             fast_done = true;
         }
+    }
+    if split.is_some() && !fast_done {
+        return unsup("split unit whose thread the typed emitter cannot take");
     }
     let frame = (body.may_suspend() && !asy).then_some(n);
     if !fast_done {
@@ -515,7 +561,9 @@ fn emit_proc<'a>(
         }
     }
     let mut time0 = false;
-    if let (Spawn::AlwaysSens, Sensitivity::Explicit(ev)) = (sk, sens) {
+    if split.is_none()
+        && let (Spawn::AlwaysSens, Sensitivity::Explicit(ev)) = (sk, sens)
+    {
         time0 = fires_at_time0(&d.defs[d.insts[InstId::new(inst)].def], body, ev);
         let mut em = Em::new(cx, body, None);
         em.term_init = true;
@@ -574,6 +622,12 @@ fn emit_proc<'a>(
             Spawn::Comb => format!("    {{ {} k.wake(t); }}\n", mk(false, true)),
             _ => format!("    {{ {} k.wake(t); }}\n", mk(false, false)),
         });
+    }
+    if let Some(sp) = split {
+        return Ok(format!(
+            "    {{ let t = k.new_thread(p{tag}{n}, {i}, true); w.sd.sptid{} = t; }}\n",
+            sp.n
+        ));
     }
     Ok(match sk {
         Spawn::Preponed => format!("    k.new_preponed(p{tag}{n}, {i});\n"),
@@ -971,6 +1025,11 @@ pub(crate) fn emit_planned(
                 p.kind == ProcKind::AlwaysComb,
                 driver,
                 p.kind,
+                plan.and_then(|pl| {
+                    (iid == design.tops[0])
+                        .then(|| pl.splits.get(&pid.index()))
+                        .flatten()
+                }),
             ) {
                 Ok(c) => c,
                 // collect every array the event kernel reaches; the caller replans without them
@@ -1024,6 +1083,7 @@ pub(crate) fn emit_planned(
                 false,
                 next_driver,
                 ProcKind::ContAssign,
+                None,
             )?;
             cx.enter(i);
             out.spawns.push(SpawnStmt {

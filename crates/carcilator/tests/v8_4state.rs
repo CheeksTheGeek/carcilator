@@ -173,3 +173,12 @@ fn unknown_left_operand_of_logical_and_or_evaluates_the_right_operand() {
         "x\n0\nr=0\nx\n1\nr=x\n1\nz\nr=x\n0\nr=0\nx\n1\nr=1\nz\n0\nr=x\n1\nr=1\n",
     );
 }
+
+#[test]
+fn unknown_condition_of_conditional_operator_evaluates_both_arms() {
+    check(
+        "cond_unknown_arms.sv",
+        &["--four-state"],
+        "f1100 f1010 r=1xx0\nf0110 f0110 r=0110\nf0001 r=0001\nf1110 r=1110\n",
+    );
+}

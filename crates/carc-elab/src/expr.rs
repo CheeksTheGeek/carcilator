@@ -2064,7 +2064,30 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let l = self.b.local("$cond", ty);
         let (tb, eb, join) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
         self.set_loc(sp);
-        self.b.branch(c, tb, eb);
+        // An X or Z condition of a bit-vector `?:` evaluates both arms and merges them bit by bit
+        // (LRM 11.4.11): equal bits are kept, the others are X.
+        let unknown_cond = self.is_bits(ty) && self.bi(c).is_some_and(|i| i.four_state);
+        if unknown_cond {
+            let (xb, other) = (self.b.new_block(), self.b.new_block());
+            let one = self.b.konst(self.b.ty(c), Const::uint(1, 1));
+            let is_one = self.b.bin(BinOp::CaseEq, c, one);
+            self.b.branch(is_one, tb, other);
+            self.b.switch_to(other);
+            let zero = self.b.konst(self.b.ty(c), Const::uint(1, 0));
+            let is_zero = self.b.bin(BinOp::CaseEq, c, zero);
+            self.b.branch(is_zero, eb, xb);
+            self.b.switch_to(xb);
+            let va = self.expr(a);
+            let va = self.fit(va, ty);
+            let vb = self.expr(b);
+            let vb = self.fit(vb, ty);
+            self.set_loc(sp);
+            let m = self.b.mux(c, va, vb);
+            self.b.write(Place::Local(l), m, WriteKind::Blocking);
+            self.b.jump(join);
+        } else {
+            self.b.branch(c, tb, eb);
+        }
         for (blk, arm, kind) in [
             (tb, a, crate::codecov::SiteKind::CondThen),
             (eb, b, crate::codecov::SiteKind::CondElse),

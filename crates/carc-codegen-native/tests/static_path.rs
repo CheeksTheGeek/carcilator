@@ -1691,7 +1691,7 @@ fn array_commit_moves_into_the_writers_arm_when_nothing_else_reads_it() {
         "{off} drains in ccm without the switch (ram and shared)"
     );
     assert!(
-        on + 1 <= off,
+        on < off,
         "{on} drains in ccm with, {off} without: the RAM did not move"
     );
     assert!(

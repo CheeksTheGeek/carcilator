@@ -448,15 +448,12 @@ fn emit_proc<'a>(
                 Err(_) => {}
             }
         }
-        match res {
-            Ok((fs, text, _ops)) => {
-                out.frames.push_str(&fs);
-                out.funcs.push_str(&text);
-                out.frame_names.push(format!("{tag}{n}"));
-                cx.functions += 1;
-                fast_done = true;
-            }
-            Err(_) => {}
+        if let Ok((fs, text, _ops)) = res {
+            out.frames.push_str(&fs);
+            out.funcs.push_str(&text);
+            out.frame_names.push(format!("{tag}{n}"));
+            cx.functions += 1;
+            fast_done = true;
         }
     }
     let frame = (body.may_suspend() && !asy).then_some(n);

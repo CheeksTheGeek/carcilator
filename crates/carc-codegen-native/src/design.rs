@@ -895,15 +895,12 @@ fn emit_with(
                     Err(_) => {}
                 }
             }
-            match res {
-                Ok((fs, text, _ops)) => {
-                    frames.push_str(&fs);
-                    funcs.push_str(&text);
-                    fast_procs.insert(n);
-                    cx.functions += 1;
-                    fast_done = true;
-                }
-                Err(_) => {}
+            if let Ok((fs, text, _ops)) = res {
+                frames.push_str(&fs);
+                funcs.push_str(&text);
+                fast_procs.insert(n);
+                cx.functions += 1;
+                fast_done = true;
             }
         }
         if !fast_done && plan.as_ref().is_some_and(|pl| !pl.lazy.is_empty()) {

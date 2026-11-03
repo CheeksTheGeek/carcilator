@@ -3,7 +3,7 @@
 //! same planes as the vector operation, over random four-state operands (all of 0, 1, X, Z in
 //! every position), widths 1..=128, both signednesses and result types.
 
-use carcilator_rt::native::bitvec::{Bit, BitVec};
+use carcilator_rt::native::bitvec::Bit;
 use carcilator_rt::native::ops::{self, Bop, Uop};
 use carcilator_rt::native::quad::Q;
 

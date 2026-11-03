@@ -242,14 +242,30 @@ pub fn copy_forwards(sch: &Schedule, d: &Design, a: &Analysis) -> CopyFwd {
     }
     // resolve chains (`c = b`, `b = a`), guarding cycles
     for (&bc, &(ac, ur)) in &ok_set {
+        // the cells the chain passes through: a reader of `bc` may write none of them (it would
+        // read the new value of the cell it forwards to; the check above only saw the first link)
+        let mut chain = vec![ac];
         let mut src = ac;
         for _ in 0..64 {
             match ok_set.get(&src) {
-                Some(&(next, _)) => src = next,
+                Some(&(next, _)) => {
+                    src = next;
+                    chain.push(next);
+                }
                 None => break,
             }
         }
-        if src == bc {
+        if src == bc || chain.contains(&bc) {
+            continue;
+        }
+        let me = g.gid(ur).index();
+        if readers[bc].iter().any(|&r| {
+            r != me
+                && g.units[carc_analyze::global::GUnitId::new(r)]
+                    .writes
+                    .iter()
+                    .any(|w| chain.contains(&w.slot.index()))
+        }) {
             continue;
         }
         let (Some(bv), Some(sv)) = (var_of(bc), var_of(src)) else {

@@ -80,3 +80,17 @@ fn observable_targets_and_two_driver_targets_are_not_forwarded() {
     );
     assert!(!m.contains_key(&vi(&bl, two)), "two writers: {m:?}");
 }
+
+#[test]
+fn a_reader_that_writes_the_root_of_a_chain_blocks_the_forwarding() {
+    let mut s = Spec::new();
+    let a = s.var("a");
+    let b = s.net("b");
+    let c = s.net("c");
+    s.proc_(P::Cont(b, v(a)));
+    s.proc_(P::Cont(c, v(b)));
+    // reads c, writes a: c would be forwarded to the root `a`
+    s.proc_(P::Star(vec![St::Blk(a, inc(v(c)))]));
+    let (bl, m) = fwd_of(&s);
+    assert!(!m.contains_key(&vi(&bl, c)), "{m:?}");
+}

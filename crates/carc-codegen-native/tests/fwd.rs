@@ -93,10 +93,23 @@ fn forwarded_copies_keep_event_order_across_domains_icg_and_inputs() {
     let got_off = run_generated(&d, "fwd_order_off");
     let off = calls(&last_source());
     unsafe { std::env::remove_var("CARC_NO_FWD") };
-    assert_eq!(want, got, "native (copies forwarded) differs from the interpreter");
-    assert_eq!(want, got_off, "native (switch off) differs from the interpreter");
-    assert!(on > 0 && off > 0, "static path taken: {on} {off} unit calls");
+    assert_eq!(
+        want, got,
+        "native (copies forwarded) differs from the interpreter"
+    );
+    assert_eq!(
+        want, got_off,
+        "native (switch off) differs from the interpreter"
+    );
+    assert!(
+        on > 0 && off > 0,
+        "static path taken: {on} {off} unit calls"
+    );
     let lines: std::collections::BTreeSet<&str> = got.1.lines().collect();
-    assert!(lines.len() >= 15, "the fixture prints varying values: {}", got.1);
+    assert!(
+        lines.len() >= 15,
+        "the fixture prints varying values: {}",
+        got.1
+    );
     eprintln!("fwd_order: {on} unit calls with forwarding, {off} without");
 }

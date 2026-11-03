@@ -31,7 +31,7 @@ struct DefFacts<'d> {
     hazard: Vec<bool>,
 }
 
-fn def_facts<'d>(d: &'d Design, da: &DefAnalysis) -> DefFacts<'d> {
+fn def_facts<'d>(d: &'d Design, da: &DefAnalysis, split: bool) -> DefFacts<'d> {
     let n = da.units.len();
     let mut why: Vec<Vec<DynReason>> = vec![Vec::new(); n];
     let mut events: Vec<Option<&EventExpr>> = vec![None; n];
@@ -53,11 +53,12 @@ fn def_facts<'d>(d: &'d Design, da: &DefAnalysis) -> DefFacts<'d> {
                         // A clocked body whose only extra suspensions are `#d` and `@(..)` is
                         // split by the code generator into a static prefix and an event-driven
                         // continuation (`docs/static-coverage.md` section 4); the generator
-                        // sends the unit back to the event kernel when it cannot.
+                        // sends the unit back to the event kernel when it cannot. Only an
+                        // executor with a boundary (the native one) can resume a continuation.
                         Sensitivity::Explicit(_) => {
                             body.may_suspend()
                                 && !(u.class == UnitClass::Clocked
-                                    && split_units_enabled()
+                                    && split
                                     && body.blocks.iter().all(|b| {
                                         !b.term.is_suspending()
                                             || matches!(
@@ -237,7 +238,7 @@ pub(crate) fn schedule_design(d: &Design, a: &Analysis, o: &SchedOptions) -> Sch
         .iter()
         .collect::<Vec<_>>()
         .par_iter()
-        .map(|da| def_facts(d, da))
+        .map(|da| def_facts(d, da, o.boundary && split_units_enabled()))
         .collect();
     let mut pkg_inits = Vec::new();
     for (pid, p) in d.packages.iter_enumerated() {
@@ -1199,6 +1200,27 @@ impl<'a> Sched<'a> {
             for (i, j) in hits {
                 self.add(i, DynReason::BlockingRace);
                 self.add(j, DynReason::BlockingRace);
+            }
+        }
+
+        // ---- census: side-effect / NBA comb units whose inputs cannot glitch ---------------------
+        if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+            for (uid, u) in units.iter_enumerated() {
+                let i = uid.index();
+                if !(self.why[i].contains(&DynReason::SideEffectsInComb)
+                    || self.why[i].contains(&DynReason::NbaInComb))
+                {
+                    continue;
+                }
+                let rd: Vec<&Access> = u.trigger.iter().collect();
+                let ok = rd.iter().all(|a| self.glitch_free_clock(a, 0));
+                let atom = rd.iter().all(|a| self.comb_writers(a).is_empty());
+                eprintln!(
+                    "SCHED-SIDEEFFECT unit {i} {:?} inputs {} atomic(no comb writer) {atom} glitch-free {ok} reasons {:?}",
+                    u.kind,
+                    rd.len(),
+                    self.why[i]
+                );
             }
         }
 

@@ -87,7 +87,8 @@ fn ram_lane_writers_testbench_load_and_x_compare_run_static() {
     assert!(got.1.contains("rd 15"), "{}", got.1);
     assert_eq!(
         last_static_units(),
-        22,
+        // 22 before wire substitution folded two single-driver wires into their readers
+        20,
         "only the clock generator and the stimulus stay dynamic"
     );
 }

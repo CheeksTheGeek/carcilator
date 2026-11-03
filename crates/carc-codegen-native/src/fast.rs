@@ -454,8 +454,10 @@ struct Loc {
     pty: Pty,
 }
 
-/// Units of at most this many ops are `#[inline]`.
-const INLINE_OPS: usize = 40;
+/// Units of at most this many ops are `#[inline]` (and, in `stat.rs`, fused into their cluster).
+/// 120 instead of 40 (lane v8-el2, interleaved cycles, one core): EL2 dhry -5 %, C906 memcpy -5.6 %,
+/// E902 cmark -1.5 %, instructions -3.3 / -0.9 / -0.1 %; 400 is worse on EL2 (+4 % cycles: code size).
+const INLINE_OPS: usize = 120;
 
 /// The functions generated for calls in static code, shared by every emitter of one plan:
 /// (Definition, function) -> text, native variables read and written.

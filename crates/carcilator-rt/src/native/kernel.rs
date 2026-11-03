@@ -1287,13 +1287,39 @@ impl<W> Kernel<W> {
             }
             let bigv = now.big();
             let now: &BitVec = &bigv;
-            let cur = if t.width == 0 {
-                now.clone()
+            // Compare in place: the new value is built (cloned or sliced) only when it differs
+            // from the last one seen; an unchanged term costs no allocation (a wide cell was
+            // cloned once per waiter per store).
+            let whole = t.width == 0;
+            let same = if whole {
+                t.last == *now
             } else {
-                now.sel(t.lsb, t.width)
+                t.last.width() == t.width && now.sel_eq(t.lsb, &t.last)
             };
-            let last = std::mem::replace(&mut t.last, cur.clone());
-            fire |= bit_edge(t.edge, &last, &cur);
+            if same {
+                continue;
+            }
+            let bit0 = |v: &BitVec| if v.width() > 0 { v.bit(0) } else { Bit::X };
+            let o = bit0(&t.last);
+            let n = if whole {
+                bit0(now)
+            } else if t.lsb < 0 {
+                Bit::X
+            } else {
+                now.bit(t.lsb.min(i64::from(u32::MAX)) as u32)
+            };
+            fire |= match t.edge {
+                Edge::Change => true,
+                Edge::Pos => (o == Bit::Zero && n != Bit::Zero) || (n == Bit::One && o != Bit::One),
+                Edge::Neg => (o == Bit::One && n != Bit::One) || (n == Bit::Zero && o != Bit::Zero),
+            };
+            if whole {
+                t.last.clone_from(now);
+            } else if t.last.width() == t.width {
+                now.sel_into(t.lsb, &mut t.last);
+            } else {
+                t.last = now.sel(t.lsb, t.width);
+            }
         }
         if fire {
             let thread = w.thread;

@@ -279,6 +279,60 @@ impl BitVec {
         }
         r
     }
+    /// Is `self.sel(lsb, other.width())` equal to `other`? Builds nothing.
+    pub fn sel_eq(&self, lsb: i64, other: &BitVec) -> bool {
+        let width = other.w;
+        if width > 0
+            && lsb >= 0
+            && lsb as u64 + width as u64 <= self.w as u64
+            && lsb.rem_euclid(64) == 0
+        {
+            let s = (lsb / 64) as usize;
+            let n = other.val.len();
+            let rem = width % 64;
+            for i in 0..n {
+                let m = if i + 1 == n && rem != 0 {
+                    (1u64 << rem) - 1
+                } else {
+                    !0
+                };
+                if (self.val[s + i] ^ other.val[i]) & m != 0
+                    || (self.unk[s + i] ^ other.unk[i]) & m != 0
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+        (0..width).all(|i| {
+            let src = lsb.saturating_add(i as i64);
+            let b = if src < 0 {
+                Bit::X
+            } else {
+                self.bit(src.min(u32::MAX as i64) as u32)
+            };
+            b == other.bit(i)
+        })
+    }
+
+    /// `*dst = self.sel(lsb, dst.width())`, reusing `dst`'s storage.
+    pub fn sel_into(&self, lsb: i64, dst: &mut BitVec) {
+        let width = dst.w;
+        if width > 0
+            && lsb >= 0
+            && lsb as u64 + width as u64 <= self.w as u64
+            && lsb.rem_euclid(64) == 0
+        {
+            let s = (lsb / 64) as usize;
+            for i in 0..dst.val.len() {
+                dst.val[i] = self.val[s + i];
+                dst.unk[i] = self.unk[s + i];
+            }
+            dst.mask();
+        } else {
+            *dst = self.sel(lsb, width);
+        }
+    }
     /// Overwrite bits `[lsb +: src.width()]` with `src`; out-of-range bits are dropped.
     pub fn set_slice(&mut self, lsb: i64, src: &BitVec) {
         for i in 0..src.w {
@@ -939,5 +993,50 @@ impl BitVec {
 impl std::fmt::Display for BitVec {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}'b{}", self.w, self.to_bit_string())
+    }
+}
+
+#[cfg(test)]
+mod sel_tests {
+    use super::*;
+
+    fn pattern(w: u32, seed: u64) -> BitVec {
+        let mut v = BitVec::zero(w);
+        let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        for i in 0..w {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            v.set_bit(
+                i,
+                match x % 7 {
+                    0 => Bit::X,
+                    1 => Bit::Z,
+                    2 | 3 => Bit::One,
+                    _ => Bit::Zero,
+                },
+            );
+        }
+        v
+    }
+
+    /// `sel_eq` and `sel_into` agree with `sel` for aligned, unaligned and out-of-range selects.
+    #[test]
+    fn sel_eq_and_into_match_sel() {
+        for (w, seed) in [(5, 1), (64, 2), (130, 3), (300, 4)] {
+            let a = pattern(w, seed);
+            let b = pattern(w, seed + 10);
+            for lsb in [-3i64, 0, 1, 7, 64, 65, 128, w as i64 - 3, w as i64] {
+                for width in [1u32, 3, 63, 64, 65, 130] {
+                    let s = a.sel(lsb, width);
+                    assert!(a.sel_eq(lsb, &s), "w={w} lsb={lsb} width={width}");
+                    let other = b.sel(lsb, width);
+                    assert_eq!(a.sel_eq(lsb, &other), s == other, "w={w} lsb={lsb} width={width}");
+                    let mut d = BitVec::zero(width);
+                    a.sel_into(lsb, &mut d);
+                    assert_eq!(d, s, "w={w} lsb={lsb} width={width}");
+                }
+            }
+        }
     }
 }

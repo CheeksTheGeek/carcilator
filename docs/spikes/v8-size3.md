@@ -34,6 +34,11 @@ Tests: `crates/carcilator/tests/timescale_option.rs` (default for a module witho
 `t_flag_timescale`, `t_flag_timescale_override`, `t_flag_timescale_override2` were fails in both baselines and are
 in the regress below.
 
+Caliptra `hello` with the fix (native, built in 1 508 s, run 1 476 s, Verilator 3.4 s): the `%0t` lines
+(`435900 - ---...`, `453100 - Hello World from VeeR EL2 ICCM   !!`) are now identical to the reference. The only
+differences left in the diff are the two of 1b (the order of the `Randomized mode` line and the BrkPoint branch). EL2 and
+C906 hello (same binary): identical to Verilator apart from the report footer.
+
 ### 1b. `$urandom_range(1,0)` takes the other branch (root cause measured, NOT fixed)
 
 Not a seed problem. `$urandom` is bit-identical: a small test (`$urandom`, `$urandom_range(1,0)`, `$urandom_range(10,3)`,

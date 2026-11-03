@@ -494,7 +494,8 @@ mod prof {
     /// addressing); `report` prints the hottest ones for `nm -n` / `addr2line`.
     pub static PC_ON: AtomicU8 = AtomicU8::new(0);
     const PCN: usize = 1 << 16;
-    pub static PCK: [std::sync::atomic::AtomicU64; PCN] = [const { std::sync::atomic::AtomicU64::new(0) }; PCN];
+    pub static PCK: [std::sync::atomic::AtomicU64; PCN] =
+        [const { std::sync::atomic::AtomicU64::new(0) }; PCN];
     pub static PCC: [AtomicU32; PCN] = [const { AtomicU32::new(0) }; PCN];
 
     extern "C" fn handler(_: libc::c_int, _: *mut libc::siginfo_t, uc: *mut libc::c_void) {
@@ -502,11 +503,17 @@ mod prof {
             // SAFETY: the kernel passes a valid ucontext_t to an SA_SIGINFO handler.
             #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
             {
-                let pc = unsafe { (*(uc as *mut libc::ucontext_t)).uc_mcontext.gregs[libc::REG_RIP as usize] } as u64 >> 4;
+                let pc = unsafe {
+                    (*(uc as *mut libc::ucontext_t)).uc_mcontext.gregs[libc::REG_RIP as usize]
+                } as u64
+                    >> 4;
                 let mut i = (pc.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 48) as usize % PCN;
                 for _ in 0..64 {
                     let k = PCK[i].load(Relaxed);
-                    if k == pc + 1 || (k == 0 && PCK[i].compare_exchange(0, pc + 1, Relaxed, Relaxed).is_ok()) || PCK[i].load(Relaxed) == pc + 1 {
+                    if k == pc + 1
+                        || (k == 0 && PCK[i].compare_exchange(0, pc + 1, Relaxed, Relaxed).is_ok())
+                        || PCK[i].load(Relaxed) == pc + 1
+                    {
                         PCC[i].fetch_add(1, Relaxed);
                         break;
                     }

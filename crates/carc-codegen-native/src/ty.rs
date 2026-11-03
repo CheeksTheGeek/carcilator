@@ -11,9 +11,20 @@ thread_local! {
     static X_INIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Record the initial-value rule of the design about to be emitted (`design::emit`).
-pub(crate) fn set_x_init(x: bool) {
+thread_local! {
+    /// `--x-initial-edge` of the design being emitted: every sensitivity fires once at time 0.
+    static X_INIT_EDGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Record the initial-value rules of the design about to be emitted (`design::emit`).
+pub(crate) fn set_x_init(x: bool, edge: bool) {
     X_INIT.set(x);
+    X_INIT_EDGE.set(edge);
+}
+
+/// Does every sensitivity fire once at time 0 (`--x-initial-edge`)?
+pub(crate) fn x_init_edge() -> bool {
+    X_INIT_EDGE.get()
 }
 
 /// Do four-state variables nothing wrote start as X (LRM 6.8)?

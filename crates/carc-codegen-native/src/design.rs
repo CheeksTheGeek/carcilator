@@ -270,7 +270,7 @@ fn with_empty_root(design: &Design) -> Design {
 }
 
 pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<Emitted> {
-    crate::ty::set_x_init(design.x_initial);
+    crate::ty::set_x_init(design.x_initial, lay.x_initial_edge);
     if design.tops.is_empty() {
         return emit(&with_empty_root(design), testbench, lay);
     }
@@ -988,15 +988,6 @@ fn emit_with(
         match sk {
             Spawn::Final => {
                 let _ = writeln!(spawns, "    k.new_final(p{n}, 0);");
-            }
-            Spawn::AlwaysSens
-                if matches!(&p.sens, Sensitivity::Explicit(ev)
-                    if crate::hier::fires_at_time0(def, body, ev)) =>
-            {
-                let _ = writeln!(
-                    spawns,
-                    "    {{ let t = k.new_thread(p{n}, 0, {st}); k.time0.push(t); }}"
-                );
             }
             Spawn::AlwaysSens => {
                 let _ = writeln!(

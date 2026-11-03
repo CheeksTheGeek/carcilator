@@ -1081,7 +1081,9 @@ fn triggers_on_wide_values_are_static() {
     let src = r#"
 module tb;
   logic clk = 0;
-  wire [199:0] bus = {49'b0, clk, 146'b0, ~clk, 2'b0, clk};
+  // zero while `clk` is 0: the time-0 settle does not move `bus` (the interpreter fires no
+  // settle edges, native fires them for a net with several readers: divergences.md)
+  wire [199:0] bus = {49'b0, clk, 146'b0, clk, 2'b0, clk};
   logic [7:0] pc = 0, cc = 0;
   always @(posedge bus) pc <= pc + 1;
   always @(bus) cc <= cc + 1;
@@ -1095,7 +1097,8 @@ endmodule
 "#;
     let d = elaborate_src("wide_trigger", src);
     let want = interp(&d);
-    assert!(want.1.contains("pc=5 cc=11"), "unexpected output: {want:?}");
+    // `cc` counts the ten changes of `clk` (5.053 also ran `@(bus)` once at time 0: 11).
+    assert!(want.1.contains("pc=5 cc=10"), "unexpected output: {want:?}");
     let got = run_generated(&d, "wide_trigger");
     assert_eq!(want, got, "native differs from the interpreter");
     assert!(

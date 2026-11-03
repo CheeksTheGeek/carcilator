@@ -10,8 +10,9 @@
 //!   threads of the *parent* instance). The class is 0 for a continuous assignment that reads
 //!   nothing, 1 for one that calls nothing, 2 for the rest (every non-continuous process).
 //!   `settle()` runs after pass 1 so an `initial` block at time 0 reads settled nets;
-//! - a drain of the comb, active and inactive regions (no NBA), then the `always @(...)` blocks
-//!   that fire at time 0 (`fires_at_time0`, `divergences.md` "Value-change event controls at time 0").
+//! - a drain of the comb, active and inactive regions (no NBA). An `always @(...)` block arms at
+//!   spawn, before any `initial` block runs, so only a real change fires it at time 0
+//!   (LRM 9.4.2, `divergences.md` "Value-change event controls at time 0").
 //!
 //! Storage follows the interpreter's cells: one World field per (instance, variable), a port that
 //! aliases parent storage shares the target's field and kernel cell (`build_cells`, eagerly in
@@ -35,7 +36,7 @@ use crate::body::{Cx, Em, Hier, Mode, Own, funref, key_tag};
 use crate::design::{Emitted, HEADER, Layout};
 use crate::ty::{Res, Rt, bits_expr, rt, storage, unsup};
 use carc_ir::{
-    Body, Const, DefKind, Design, FuncKind, Idx, InstId, Op, Place, PortBinding, PortDir, ProcKind,
+    Body, Const, DefKind, Design, Idx, InstId, Op, Place, PortBinding, PortDir, ProcKind,
     Resolution, Sensitivity, VarKind,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -91,24 +92,6 @@ fn calls_nothing(b: &Body) -> bool {
             vd.op,
             Op::Triggered(_) | Op::Call { .. } | Op::SysCall(..) | Op::DpiCall { .. }
         )
-    })
-}
-
-/// `sched.rs` `fires_at_time0`.
-pub(crate) fn fires_at_time0(
-    def: &carc_ir::Definition,
-    body: &Body,
-    ev: &carc_ir::EventExpr,
-) -> bool {
-    if !ev.terms.iter().any(|t| t.edge == carc_ir::Edge::Change) || body.may_suspend() {
-        return false;
-    }
-    !body.values.iter().any(|vd| match &vd.op {
-        Op::Call { callee, .. } => match callee {
-            carc_ir::Callee::Func(f) => def.funcs[*f].kind == FuncKind::Task,
-            _ => true,
-        },
-        _ => false,
     })
 }
 
@@ -300,7 +283,6 @@ fn emit_proc<'a>(
     let tag = cx.tag();
     let d = cx.d;
     let ty = &d.types;
-    let def = &d.defs[d.insts[InstId::new(inst)].def];
     // A static `always @(list)` that runs to completion and writes one of its own sensitivity
     // variables re-triggers itself (`sched.rs` `arm_explicit`: the re-arm compares against the
     // values the terms had when the activation began). `snap` is (the argument passed to the
@@ -491,9 +473,7 @@ fn emit_proc<'a>(
             cx.functions += 1;
         }
     }
-    let mut time0 = false;
     if let (Spawn::AlwaysSens, Sensitivity::Explicit(ev)) = (sk, sens) {
-        time0 = fires_at_time0(def, body, ev);
         let mut em = Em::new(cx, body, None);
         em.term_init = true;
         let mut a = format!(
@@ -532,9 +512,6 @@ fn emit_proc<'a>(
             )
         };
         return Ok(match sk {
-            Spawn::AlwaysSens if time0 => {
-                format!("    {{ {} w.time0.push(t); }}\n", mk(true, false))
-            }
             Spawn::AlwaysSens => {
                 format!("    {{ {} a{tag}{n}(w, k, t, None); }}\n", mk(true, false))
             }
@@ -546,11 +523,6 @@ fn emit_proc<'a>(
         Spawn::Preponed => format!("    k.new_preponed(p{tag}{n}, {i});\n"),
         Spawn::Postponed => format!("    k.new_postponed(p{tag}{n}, {i});\n"),
         Spawn::Final => format!("    k.new_final(p{tag}{n}, {i});\n"),
-        Spawn::AlwaysSens if time0 => {
-            format!(
-                "    {{ let t = k.new_thread(p{tag}{n}, {i}, true); {reg} w.time0.push(t); }}\n"
-            )
-        }
         Spawn::AlwaysSens => {
             format!(
                 "    {{ let t = k.new_thread(p{tag}{n}, {i}, true); {reg} a{tag}{n}(w, k, t, None); }}\n"
@@ -1111,8 +1083,7 @@ pub(crate) fn emit_planned(
     let all_inits = format!("{inits}{frame_inits}{st_inits}");
     let sd_new = plan.map(|p| format!("D{}::new()", p.top_def));
     let strn_init = format!("vec![{strn_table}]");
-    let mut extras: Vec<(&str, &str)> =
-        vec![("drv", "0"), ("time0", "Vec::new()"), ("strn", &strn_init)];
+    let mut extras: Vec<(&str, &str)> = vec![("drv", "0"), ("strn", &strn_init)];
     if let Some(e) = &sd_new {
         extras.push(("sd", e));
     }
@@ -1120,7 +1091,7 @@ pub(crate) fn emit_planned(
     let sd_field = plan.map_or(String::new(), |p| format!("    pub sd: D{},\n", p.top_def));
     let _ = write!(
         s,
-        "pub struct World {{\n{fields}    pub k: Vec<BitVec>,\n    pub drv: usize,\n    pub strn: Vec<(usize, u8, u8)>,\n    pub time0: Vec<u32>,\n{sd_field}{frame_fields}{st_fields}}}\n\n{new_fn}{init_fns}{}\n{fn_structs}\n{}{}\n{inst_structs}{start_fns}",
+        "pub struct World {{\n{fields}    pub k: Vec<BitVec>,\n    pub drv: usize,\n    pub strn: Vec<(usize, u8, u8)>,\n{sd_field}{frame_fields}{st_fields}}}\n\n{new_fn}{init_fns}{}\n{fn_structs}\n{}{}\n{inst_structs}{start_fns}",
         out.frames, out.funcs, cx.extra_funcs
     );
     let uses_dpi = !cx.imports.is_empty() || (lay.cxx_main && !design.exports.is_empty());
@@ -1165,9 +1136,6 @@ fn start(w: &mut World, k: &mut Kernel<World>) {{
 {init_calls}{static_start}{p0}{p1}    k.run_preponed(w);
     k.settle(w);
 {p2}    k.drain(w);
-    for t in std::mem::take(&mut w.time0) {{
-        k.wake(t);
-    }}
 }}
 
 fn real_main() -> i32 {{

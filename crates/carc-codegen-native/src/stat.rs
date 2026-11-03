@@ -502,11 +502,11 @@ fn plan_with(
             });
         }
         if unit.class == carc_analyze::UnitClass::Level {
-            // `always @(a or b)` runs once at the first evaluation and then once per change of
-            // its event terms; the static evaluation calls every unit whose reads moved, so the
-            // body is gated on the previous value of the terms (per instance: the fields live in
-            // the Definition's struct). Verilator: V3Sched turns the terms into change triggers
-            // on `__Vtrigprevexpr_*`, which fire on the first act iteration (`__VactDidInit`).
+            // `always @(a or b)` runs once per change of its event terms (not at time 0 without
+            // one, LRM 9.4.2, Verilator #8911); the static evaluation calls every unit whose
+            // reads moved, so the body is gated on the previous value of the terms (per
+            // instance: the fields live in the Definition's struct). Verilator: V3Sched turns
+            // the terms into change triggers on `__Vtrigprevexpr_*`.
             if sys_units.contains(&(di, ui)) {
                 UNIT_FAILED.with(|c| c.borrow_mut().push((di, ui)));
                 failed_units = true;
@@ -538,14 +538,22 @@ fn plan_with(
                 diff.push(format!("c{k} != s.lp{ui}_{k}"));
                 let _ = write!(upd, " s.lp{ui}_{k} = c{k};");
             }
+            // The first call only records the terms: they are the values the process starts
+            // waiting on (LRM 9.4.2), so it runs for a later change, not at time 0.
             let cond = if diff.is_empty() {
-                "!s.lvi".to_string() + &ui.to_string()
+                "false".to_string()
             } else {
-                format!("!s.lvi{ui} || {}", diff.join(" || "))
+                diff.join(" || ")
+            };
+            // `--x-initial-edge`: the first call runs the body too.
+            let first_run = if crate::ty::x_init_edge() {
+                format!("\n        {inner}(s);")
+            } else {
+                String::new()
             };
             let _ = write!(
                 text,
-                "#[inline(never)]\npub fn {name}(s: &mut D{di}) {{\n{cur}    if {cond} {{\n        s.lvi{ui} = true;{upd}\n        {inner}(s);\n    }}\n}}\n"
+                "#[inline(never)]\npub fn {name}(s: &mut D{di}) {{\n{cur}    if !s.lvi{ui} {{\n        s.lvi{ui} = true;{upd}{first_run}\n    }} else if {cond} {{\n        {upd}\n        {inner}(s);\n    }}\n}}\n"
             );
         }
         unit_text.insert((di, ui), (text, n));
@@ -1910,7 +1918,7 @@ fn plan_with(
             Edge::Change => {
                 let _ = writeln!(
                     sample,
-                    "        let t{ti}; {{ let c = {cur}; t{ti} = s.tp{ti} != c || xie || tz; s.tp{ti} = c; }}"
+                    "        let t{ti}; {{ let c = {cur}; t{ti} = s.tp{ti} != c || xie; s.tp{ti} = c; }}"
                 );
             }
             Edge::Event => {
@@ -1919,7 +1927,7 @@ fn plan_with(
             }
         }
     }
-    sample.push_str("        xie = false;\n        tz = false;\n");
+    sample.push_str("        xie = false;\n");
     // Dynamic waiters on a static net subscribe after the time-0 settle moved it: they are told
     // the move once the `initial` blocks have run (`Kernel::replay_change`).
     let mut ps_save = String::new();
@@ -2309,7 +2317,7 @@ fn plan_with(
     for cur in &trig_cur {
         retrig |= moved_by_static.iter().any(|k| mentions(cur, k));
     }
-    let pre = "    let first = !s.init_done;\n    let mut moved = first || s.again || std::mem::take(&mut s.pm);\n    s.again = false;\n    let resumed = std::mem::take(&mut s.ph1);\n    let mut xie = first && k.x_initial_edge;\n    // An edge the time-0 settle made waits for the first activation of the `initial` blocks, as in\n    // Verilator (`_eval_initial`, then `_eval_settle`, then the act region): the previous values\n    // stay as they were and a second evaluation (`Kernel::late_static`) fires it.\n    let dfr = first && !k.x_initial_edge;\n    // value-change triggers fire once at time zero (`always @(a) ...`, see carc-interp `fires_at_time0`)\n    let mut tz = first;\n".to_string() + &format!("    if s.rp0 && !first {{\n        s.rp0 = false;\n{ps_replay}    }}\n");
+    let pre = "    let first = !s.init_done;\n    let mut moved = first || s.again || std::mem::take(&mut s.pm);\n    s.again = false;\n    let resumed = std::mem::take(&mut s.ph1);\n    let mut xie = first && k.x_initial_edge;\n    // An edge the time-0 settle made waits for the first activation of the `initial` blocks, as in\n    // Verilator (`_eval_initial`, then `_eval_settle`, then the act region): the previous values\n    // stay as they were and a second evaluation (`Kernel::late_static`) fires it.\n    let dfr = first && !k.x_initial_edge;\n".to_string() + &format!("    if s.rp0 && !first {{\n        s.rp0 = false;\n{ps_replay}    }}\n");
     let rd_call = if dirty_readers.is_some() {
         "    run_dirty(s, k);\n"
     } else {

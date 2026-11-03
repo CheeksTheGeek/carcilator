@@ -85,3 +85,28 @@ fn x_initial_zero_keeps_verilators_default() {
     let zero = "a=0 i=00000000000000000000000000000000 r=0000 b=0 j=0 w=z w2=zz t1=1 arr0=0000\nps=0000 us.f=00 us.g=0\nsl=0 al=0 dl=0\nnoret=xxxx loc=x\nblk bl=0 bs=0\n";
     check("x_initial.sv", &["--four-state", "--x-initial", "0"], zero);
 }
+
+#[test]
+fn change_event_does_not_fire_at_time_zero_without_a_change() {
+    let want = "t=1: ch=0 ps=0 ng=0 cb=0\nt=2: ch=1 ps=1 ng=0 cb=1\n";
+    check("change_time0.sv", &[], want);
+    check("change_time0.sv", &["--four-state"], want);
+}
+
+#[test]
+fn change_event_fires_for_a_change_made_at_time_zero() {
+    check(
+        "change_time0_real.sv",
+        &[],
+        "n=1 same=0 m=1\nn=1 same=1 m=2\n",
+    );
+}
+
+#[test]
+fn x_initial_edge_fires_each_sensitivity_once_at_time_zero() {
+    check(
+        "change_time0.sv",
+        &["--x-initial-edge"],
+        "t=1: ch=1 ps=1 ng=1 cb=1\nt=2: ch=2 ps=2 ng=1 cb=2\n",
+    );
+}

@@ -23,7 +23,7 @@
 | Associative array key order (`VlAssocArray`, `std::map<T_Key,...>` over the unsigned `T_Key`) | `int a[int]` with key `-3` iterates after `100` (0, 5, 100, -3); `prev` from there misbehaves (observed with 5.053) | numeric and signed for signed key types: -3, 0, 5, 100 | LRM 7.8 orders by the index data type; Verilator compares the two's-complement bits as unsigned |
 | `shuffle()` (`VlQueue::shuffle`, `std::shuffle(..., VlURNG{})`) | permutation from the C++ library's algorithm | Fisher-Yates driven by the design's `$urandom` stream | LRM 7.12.2 allows any permutation; matching `std::shuffle` is not portable |
 | Net delay (`assign #d`, `wire #d w = e`) when a reader wakes in the same time step as the update | the delayed value is visible to a process resuming at that very time (race resolved in the active region) | delayed update is a non-blocking write: visible after the NBA region, so a process that wakes at the same time sees the old value; only the first (rise) delay of a 3-value delay is used | transport semantics via `NonBlocking{delay}`; the same-time order is a race in the LRM |
-| Value-change event controls at time 0 (`always @(x) stmt`, `x` plain logic/int/wire) | the body runs once at time 0 (`V3SenExprBuilder.h` `createTerm`: `ET_CHANGED`/`ET_HYBRID` return `firedAtInitialization = true`; `V3SchedTrigger.cpp:693-705` sets the trigger bit on the first evaluation) unless the body suspends, edge controls, named events and `@(*)` | same: a non-suspending `always @(change terms)` is run once, after all other processes were queued, so it sees what `initial` blocks wrote | LRM 9.4.2 fires only on a value change (an X to 0 change of a four-state variable counts, a two-state `int` never changes at time 0); matching Verilator keeps its testbenches' output; fixture `tests/interp/change_event_time0` |
+| Value-change event controls at time 0 (`always @(x) stmt`, `x` plain logic/int/wire) | Verilator 5.053 (the reference build in `/mnt/bulk/carc-ref`) runs the body once at time 0 (`V3SenExprBuilder.h` `createTerm`: `ET_CHANGED`/`ET_HYBRID` return `firedAtInitialization = true`). Verilator master since #8911 (2026-10-27) does not: only `ET_HYBRID` (the implicit `@*` list) fires at initialization | no unconditional time-0 run: the process is waiting before any `initial` block runs, so a change made at time 0 (`logic clk = 0; initial clk = 1;`) fires it and a variable that keeps its value does not; `--x-initial-edge` still fires every sensitivity once | LRM 9.4.2: the event control waits for a value change. Master and iverilog agree (checked on `always @(foo)`, `@(bar)` of a vector, `@(k or clk)`). **Goldens recorded from 5.053 encode the old behaviour**: `tests/interp/change_event_time0.out` (the `b or posedge clk2` line at time 0 is gone), and the `.out`/`.log` files of Verilator tests whose design has an `always @(x)` that nothing changes at time 0 (#8911 itself changed `t_clocking_sched*`, `t_cover_fsm_two_proc_multi`, `t_cover_line`, `t_ast_dump_patterns`). `carc-sched` (the V3Sched port used by the tree diff) still emits the 5.053 trigger shape |
 
 ## Front end: warning policy and slang compatibility (lane fc-compat)
 
@@ -129,8 +129,9 @@
   four-state) is not emulated.
 - Deferred immediate assertions (`assert #0`, `assert final`) run in place, not in the Observed
   region; `cover` immediates are dropped.
-- Verilator fires every `always @(x)` (value-change, no edge) once at time 0; the interpreter does
-  not (about a dozen virtual-interface and event tests differ only by those lines).
+- Verilator 5.053 fires every `always @(x)` (value-change, no edge) once at time 0; since #8911 it no
+  longer does, and neither do the interpreter or the native code (see "Value-change event controls at
+  time 0" in the first table).
 - Preponed sampling: `$sampled`/`$past`/`$rose`/`$fell`/`$stable`/`$changed` use shadow variables
   and NBA past chains built at elaboration; the interpreter runs `ProcKind::Preponed` processes
   before each time step. `carc-codegen-native` reports Unsupported for them.
@@ -354,7 +355,7 @@ before initials and before clocked logic samples them (`noalias_ports`, `concat_
 | `$readmem` into an associative array | `VL_READMEM_N` for `VlAssocArray` | `memio::readmem(.., assoc = true)`: lsb 0, no bounds check, elements stored through `dynv::key_step` | oracle equality |
 | `$readmem` x/z digits | four-state cells keep them | stored as scanned into two-state elements | same as the interpreter |
 | `$test$plusargs` / `$value$plusargs` | `VL_VALUEPLUSARGS_IN*` | read `ctx.command_args` (`native/scanio.rs`) | oracle equality |
-| `always @(change)` blocks in a single-definition design | fire once at time 0 | `Kernel.time0` wakes them after the first settle (`Kernel::run`) | the interpreter has the same time-0 fire; the design.rs path lacked it |
+| `always @(change)` blocks in a single-definition design | fire once at time 0 (5.053), only on a change (master, #8911) | armed at spawn like the interpreter; a static level unit records its terms on its first call and runs on a later change | LRM 9.4.2 (the `Kernel.time0` wake was removed) |
 | Processes with index values in their explicit event list (carc-opt) | n/a | `sens_pinned` leaves the body unoptimised: the `EventExpr` index `ValueId`s live outside the body and DCE renumbered them | avoids `cannot find value vN` in the arming function (XuanTie-E902) |
 | Computed constant event-list indices | n/a | the arming function evaluates only constant arithmetic (as `prefill_consts`); non-constant indices fail like the interpreter ("expected a bit vector, found Void") | oracle equality |
 

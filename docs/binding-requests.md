@@ -176,3 +176,19 @@ expression on the declaration symbol).
 - Workaround in use (`carc_front::compile`, tested by `analysis_abort_on_nested_specialization_is_survived`):
   for designs that declare a class, run `Design::analyze` once in a forked child; if the child dies, skip the
   analysis (it only feeds lints). Cost: the analysis runs twice on designs with classes.
+
+## BR-randseq-1: no accessor for the body of a `randsequence` code block (lane v8-lrm1)
+
+- Needed by: lowering `randsequence` (18.17) to CIR; 12 sv-tests (18.17 x11, plus one more that uses it) that
+  Verilator passes. Productions, rules, weights, `if`/`case`/`repeat` productions, `rand join`, arguments and
+  return types are all readable (`Symbol::randseq_*`, `RandSeqProd::*`), but the statements inside a
+  `{ ... }` code block are not.
+- Observed: `RandSeqProd::code_block_block()` returns the rule's `StatementBlockSymbol`. Its statement is
+  `StatementBlockSymbol::tryGetStatement()` in C++ (the only way slang's own serializer reads it,
+  `MemberSymbols.cpp` `writeCodeBlock`). `slang_symbol_body` handles only `ProceduralBlock` and `Subroutine`
+  (`CApiAst.cpp:4373`), and `RandSequenceStatement` has no generic children, so the generic `children()` walk
+  does not reach it either. I checked all three.
+- Request: `Symbol::statement_block_body() -> Option<Statement>` (C API: extend `slang_symbol_body` with
+  `SymbolKind::StatementBlock` -> `tryGetStatement()`), forced by the freeze sweep like the other memos.
+- Workaround: none that is sound (re-parsing the syntax would bypass binding). `randsequence` stays
+  `Unsupported in carcilator: RandSequence statement`; `randcase` (same lane) is implemented.

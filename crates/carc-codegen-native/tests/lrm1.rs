@@ -74,3 +74,28 @@ endmodule
         &["sub:abc 5 10"],
     );
 }
+
+#[test]
+fn randcase_picks_only_nonzero_weights_and_reports_all_zero() {
+    same(
+        "lrm1_randcase",
+        r#"
+module t;
+  int a, b, c, n;
+  initial begin
+    for (int i = 0; i < 200; i++)
+      randcase
+        0: a++;
+        3: b++;
+        1 + 1: begin c++; end
+      endcase
+    n = a;
+    $display("a=%0d both=%0d", a, (b > 0 && c > 0) ? 1 : 0);
+    $display("sum=%0d", b + c);
+    $finish;
+  end
+endmodule
+"#,
+        &["a=0 both=1", "sum=200"],
+    );
+}

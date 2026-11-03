@@ -468,6 +468,21 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let a: Vec<Arg> = args.iter().map(|x| Arg::Val(self.expr(*x))).collect();
                 self.sys_emit(ty, SysFn::UrandomRange, a)
             }
+            "$ferror" => {
+                let (Some(fd), Some(dst)) = (args.first(), args.get(1)) else {
+                    return self.poison(ty);
+                };
+                let Some((p, pty)) = self.place(*dst) else {
+                    self.unsup(sp, "$ferror destination");
+                    return self.poison(ty);
+                };
+                let fd = self.expr(*fd);
+                let st = self.b.types().string();
+                let msg = self.sys_emit(st, SysFn::FerrorMsg, vec![Arg::Val(fd)]);
+                let msg = self.fit(msg, pty);
+                self.b.write(p, msg, WriteKind::Blocking);
+                self.sys_emit(ty, SysFn::Ferror, vec![Arg::Val(fd)])
+            }
             "$monitoron" | "$monitoroff" => {
                 let f = if name == "$monitoron" {
                     SysFn::MonitorOn

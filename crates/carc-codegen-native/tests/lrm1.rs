@@ -198,3 +198,54 @@ endmodule
         &["r=0 c=123"],
     );
 }
+
+#[test]
+fn ferror_reports_the_most_recent_file_error_and_its_text() {
+    same(
+        "lrm1_ferror",
+        r#"
+module t;
+  int fd, errno;
+  string str;
+  initial begin
+    fd = $fopen("lrm1_ferror.tmp", "w");
+    errno = $ferror(fd, str);
+    $display("%0d [%s]", errno, str);
+    fd = $fopen("/nonexistent-dir/x", "r");
+    errno = $ferror(fd, str);
+    $display("%0d [%s] fd=%0d", errno, str, fd);
+    $finish;
+  end
+endmodule
+"#,
+        &["0 [Success]", "2 [No such file or directory] fd=0"],
+    );
+}
+
+#[test]
+fn fread_into_a_scalar_reads_big_endian_bytes() {
+    same(
+        "lrm1_fread",
+        r#"
+module t;
+  int fd, n, c;
+  logic [11:0] w;
+  initial begin
+    fd = $fopen("lrm1_fread.tmp", "w");
+    $fwrite(fd, "ABCDEF");
+    $fclose(fd);
+    fd = $fopen("lrm1_fread.tmp", "r");
+    n = $fread(c, fd);
+    $display("n=%0d c=%h", n, c);
+    n = $fread(w, fd);
+    $display("n=%0d w=%h", n, w);
+    n = $fread(c, fd);
+    $display("n=%0d eof=%0d", n, $feof(fd));
+    $fclose(fd);
+    $finish;
+  end
+endmodule
+"#,
+        &["n=4 c=41424344", "n=2 w=546", "n=0 eof=1"],
+    );
+}

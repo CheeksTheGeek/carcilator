@@ -539,6 +539,10 @@ pub enum SysFn {
     WriteMem {
         hex: bool,
     },
+    /// `$ferror(fd, str)`, split in two pure functions of the descriptor: the most recent file
+    /// error number (`errno` of the last failed `$fopen`; 0 if none) and its `strerror` text.
+    Ferror,
+    FerrorMsg,
     /// `$monitoron` / `$monitoroff` (LRM 21.2.3). Turning it on prints once at the end of the
     /// current time step.
     MonitorOn,

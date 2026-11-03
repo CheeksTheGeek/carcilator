@@ -14,6 +14,8 @@ pub struct Files {
     eof: HashSet<u32>,
     /// Characters pushed back by `$ungetc`, last in first out (C `ungetc`).
     unget: HashMap<u32, Vec<u8>>,
+    /// `errno` of the most recent failed open (`$ferror`; IEEE: "most recent error").
+    pub last_errno: i32,
 }
 
 impl Files {
@@ -24,6 +26,7 @@ impl Files {
             next_fd: 3,
             eof: HashSet::new(),
             unget: HashMap::new(),
+            last_errno: 0,
         }
     }
 
@@ -46,7 +49,10 @@ impl Files {
                 self.files.insert(n, fh);
                 n
             }
-            Err(_) => 0,
+            Err(e) => {
+                self.last_errno = e.raw_os_error().unwrap_or(0);
+                0
+            }
         }
     }
 
@@ -156,6 +162,19 @@ impl Files {
         line
     }
 
+    /// `$fread` into a scalar: up to `n` bytes; a short result marks the end of the file.
+    pub fn read_bytes(&mut self, fd: u32, n: usize) -> Vec<u8> {
+        let mut out = Vec::with_capacity(n);
+        for _ in 0..n {
+            let c = self.fgetc(fd);
+            if c < 0 {
+                break;
+            }
+            out.push(c as u8);
+        }
+        out
+    }
+
     /// The rest of the file and the offset it starts at (for `$fscanf`).
     pub fn rest(&mut self, fd: u32) -> (Vec<u8>, u64) {
         let mut rest = Vec::new();
@@ -176,4 +195,12 @@ impl Files {
             }
         }
     }
+}
+
+/// The C library's `strerror` text for `errno` (`$ferror`'s string).
+pub fn strerror(errno: i32) -> String {
+    // SAFETY: strerror returns a valid NUL-terminated string.
+    unsafe { std::ffi::CStr::from_ptr(libc::strerror(errno)) }
+        .to_string_lossy()
+        .into_owned()
 }

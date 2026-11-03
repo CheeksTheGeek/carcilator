@@ -175,6 +175,8 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     /// Function result local and the block that returns it.
     pub ret: Option<(LocalId, TypeId)>,
     pub exit_blk: Option<BlockId>,
+    /// The `randsequence` productions being expanded, innermost last (recursion is unsupported).
+    pub randseq_active: Vec<SymbolId>,
     /// Enclosing named sequential blocks of this thread and their exit blocks (`disable name`).
     pub named_blocks: Vec<(SymbolId, BlockId, bool)>,
     /// The label of the `cover` directive about to be lowered (a named block holding only it).
@@ -255,6 +257,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             loops: Vec::new(),
             ret: None,
             exit_blk: None,
+            randseq_active: Vec::new(),
             named_blocks: Vec::new(),
             cover_label: None,
             m_path: Vec::new(),

@@ -143,6 +143,10 @@ expression on the declaration symbol).
 
 ## BR-freeze-1: freeze sweep misses bodies of nested class specializations (lane v8-lrm1)
 
+**Resolved in sv-lang rev ef2df4364** (the sweep now reaches nested class specializations to a fixpoint).
+`carc_front::compile` runs `Design::analyze` directly; the fork probe is gone. All 104 sv-tests UVM tests
+analyse without an abort. The text below is the original report.
+
 - Symptom: `Design::analyze` aborts the process (SIGABRT) on 101 of the 104 sv-tests UVM tests
   (any design that includes `uvm_pkg.sv`). Message: `Assertion 'blocks.empty()' failed` in
   `StatementContext::~StatementContext()`, called from `SubroutineSymbol::getBody()` in
@@ -179,6 +183,10 @@ expression on the declaration symbol).
 
 ## BR-randseq-1: no accessor for the body of a `randsequence` code block (lane v8-lrm1)
 
+**Resolved in sv-lang rev ef2df4364** (`Symbol::statement_block_body()`; `Symbol::body()` answers for
+StatementBlock). `carc-elab/src/randseq.rs` lowers `randsequence`; sv-tests 18.17: 4 of 16 -> 16 of 16 in both
+modes. The text below is the original report.
+
 - Needed by: lowering `randsequence` (18.17) to CIR; 12 sv-tests (18.17 x11, plus one more that uses it) that
   Verilator passes. Productions, rules, weights, `if`/`case`/`repeat` productions, `rand join`, arguments and
   return types are all readable (`Symbol::randseq_*`, `RandSeqProd::*`), but the statements inside a
@@ -192,3 +200,19 @@ expression on the declaration symbol).
   `SymbolKind::StatementBlock` -> `tryGetStatement()`), forced by the freeze sweep like the other memos.
 - Workaround: none that is sound (re-parsing the syntax would bypass binding). `randsequence` stays
   `Unsupported in carcilator: RandSequence statement`; `randcase` (same lane) is implemented.
+
+## BR-randseq-2: `randsequence` case production pairs items with the wrong production (lane v8-svlang)
+
+**Resolved in sv-lang rev b7f0424fe** (`createCaseProd` pushes one `ProdItem` per case item). The workaround in
+`case_prod` is removed; sv-tests and `t_randsequence` use the direct mapping. Original report:
+
+- Needed by: `case` productions (18.17.3) whose items list several expressions (`0, 1 : one;`).
+- Cause, `RandSeqProductionSymbol::createCaseProd` (`MemberSymbols.cpp`): the first loop pushes one `ProdItem`
+  per *expression* (`for (auto es : sci.expressions) { expressions.push_back(es); prods.push_back(pi); }`), the
+  second loop builds one `CaseItem` per *item* and takes `*prodIt++` once per item. With
+  `case (s) 0,1 : a; 3 : b; 2 : c;` item 1 (`3`) gets `a` and item 2 (`2`) gets `b`. Single-expression items are
+  unaffected.
+- Fix: push `pi` once per item (move `prods.push_back(pi)` out of the inner loop). `CaseItem.item` is then right
+  and no binding change is needed.
+- Workaround (removed at b7f0424fe): read item `k`'s production at the sum of the expression counts before it,
+  else report `%Error-UNSUPPORTED`.

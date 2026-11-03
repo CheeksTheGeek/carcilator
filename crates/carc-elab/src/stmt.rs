@@ -292,6 +292,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.dead_block();
             }
             SK::RandCase => self.randcase(s),
+            SK::RandSequence => self.randsequence(s),
             SK::Timed => self.timed(s),
             SK::EventTrigger => self.event_trigger(s),
             SK::ProceduralAssign => self.proc_assign(s),
@@ -854,7 +855,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     /// slang widens case subjects and items to a common type, sign-extending signed operands even
     /// when that type is unsigned; the LRM extends by the propagated type's signedness. Look
     /// through such a widening so the case can be sized by its own rule.
-    fn peel_widening(&mut self, e: Expression<'d>) -> Expression<'d> {
+    pub(crate) fn peel_widening(&mut self, e: Expression<'d>) -> Expression<'d> {
         if e.kind() != EK::Conversion {
             return e;
         }
@@ -870,7 +871,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     }
 
     /// Extend `v` to `t` using the signedness of `t` (not of `v`) to pick sign/zero extension.
-    fn convert_as(&mut self, v: ValueId, t: carc_ir::TypeId) -> ValueId {
+    pub(crate) fn convert_as(&mut self, v: ValueId, t: carc_ir::TypeId) -> ValueId {
         let (vi, ti) = (self.b.info(v), self.b.types().bits_info(t));
         let v = match ti {
             Some(ti) if vi.signed != ti.signed && ti.width > vi.width => {
@@ -1331,11 +1332,27 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let items = s.randcase_items();
         let sp = s.source_range();
         let u = self.b.types().bits(32, false, false);
-        let mut cum = Vec::new();
-        let mut sum = self.b.uint(32, 0);
+        let mut ws = Vec::new();
         for it in &items {
             let w = self.expr(it.expr());
-            let w = self.convert(w, u);
+            ws.push(self.convert(w, u));
+        }
+        self.weighted_pick(sp, &ws, &mut |l, i| l.stmt(items[i].stmt()));
+    }
+
+    /// Runs `body(i)` for one index `i` drawn with probability `weights[i] / sum` (`u32` values;
+    /// shared by `randcase` and multi-rule `randsequence` productions). An all-zero sum is the
+    /// `randcase` error and runs nothing.
+    pub(crate) fn weighted_pick(
+        &mut self,
+        sp: sv_lang::SourceSpan,
+        weights: &[ValueId],
+        body: &mut dyn FnMut(&mut Self, usize),
+    ) {
+        let u = self.b.types().bits(32, false, false);
+        let mut cum = Vec::new();
+        let mut sum = self.b.uint(32, 0);
+        for &w in weights {
             sum = self.b.bin(BinOp::Add, sum, w);
             sum = self.convert(sum, u);
             cum.push(sum);
@@ -1360,12 +1377,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let hi = self.b.bin(BinOp::Sub, sum, one);
         let hi = self.convert(hi, u);
         let r = self.sys_emit(u, SysFn::UrandomRange, vec![Arg::Val(hi), Arg::Val(zero)]);
-        for (it, &c) in items.iter().zip(&cum) {
+        for (i, &c) in cum.iter().enumerate() {
             let lt = self.b.bin(BinOp::Lt, r, c);
             let (hit, next) = (self.b.new_block(), self.b.new_block());
             self.b.branch(lt, hit, next);
             self.b.switch_to(hit);
-            self.stmt(it.stmt());
+            body(self, i);
             self.b.jump(join);
             self.b.switch_to(next);
         }

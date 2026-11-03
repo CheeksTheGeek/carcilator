@@ -41,6 +41,7 @@ mod fsmcov;
 mod loc;
 mod prim;
 pub mod randinit;
+mod randseq;
 mod sampled;
 mod stdclass;
 mod stmt;

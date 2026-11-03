@@ -40,6 +40,10 @@ You build Carcilator's own architecture (`docs/design-v2.md`), not a port of Ver
 - Work only in your worktree (`/root/carcilator/.claude/worktrees/<lane>`). Use absolute paths, never `cd` elsewhere.
 - `export CARGO_TARGET_DIR=/mnt/bulk/carc-target/<lane> TMPDIR=/dev/shm/carc-tmp-<lane>`; `mkdir -p` the latter.
   Never delete or modify any other `/mnt/bulk` directory.
+- Build slang once, not per target dir: `export SLANG_C_LIB_DIR=/mnt/bulk/carc-slang/<sv-lang rev>/lib` (a
+  directory holding `libslang-c.a` and `slang-c.stamp`, built from exactly the pinned `sv-lang` rev; the build
+  panics on a mismatched stamp). With it no C++ is compiled (`cargo build -p carc-front` from scratch: about 10 s);
+  without it `sv-lang-sys` compiles slang from source (about 3 minutes with 4 jobs). Current rev `b7f0424fe` (`/mnt/bulk/carc-slang/b7f0424fe/lib`).
 - Never modify `/root/verilator-og-reference`, `/root/lab/slang`, `~/.cargo/registry` or `/root/sv-sim`.
 - Commit after each coherent step: `git -c user.name="Chaitanya Sharma" -c user.email="39400946+CheeksTheGeek@users.noreply.github.com" commit`.
   No AI attribution, never push, no `git stash`.

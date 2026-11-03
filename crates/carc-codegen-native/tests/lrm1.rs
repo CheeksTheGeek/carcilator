@@ -522,3 +522,211 @@ endmodule
         &["All randcase items had 0 weights", "after"],
     );
 }
+
+/// 18.17: sequential productions, code blocks (`statement_block_body`), weights (a weight of 0 is
+/// never picked, and a single rule with weight 0 is skipped), and production arguments.
+#[test]
+fn randsequence_sequence_weights_and_arguments() {
+    same(
+        "lrm1_randseq_basic",
+        r#"
+function int F();
+  int x;
+  randsequence (main)
+    main : first second done;
+    first : { x = x + 1; };
+    second : add(10) add(20);
+    done : { x = x + 3; };
+    void add(int y) : { x = x + y; };
+  endsequence
+  return x;
+endfunction
+module t;
+  int a, b, s;
+  initial begin
+    $display("seq=%0d", F());
+    for (int i = 0; i < 100; i++)
+      randsequence (w)
+        w : p := 0 | q := 3 | r := 1;
+        p : { a = a + 1000; };
+        q : { b = b + 1; };
+        r : { s = s + 1; };
+      endsequence
+    $display("zero=%0d both=%0d total=%0d", a, (b > 0 && s > 0) ? 1 : 0, b + s);
+    randsequence (one)
+      one : skipped := 0;
+      skipped : { $display("never"); };
+    endsequence
+    $display("after");
+    $finish;
+  end
+endmodule
+"#,
+        &["seq=34", "zero=0 both=1 total=100", "after"],
+    );
+}
+
+/// 18.17.2-18.17.4: `if`/`else`, `case` and `repeat` productions.
+#[test]
+fn randsequence_if_case_repeat() {
+    same(
+        "lrm1_randseq_ctl",
+        r#"
+module t;
+  int x, sel;
+  function automatic int run(int c);
+    int r;
+    sel = c;
+    randsequence (main)
+      main : pick rep;
+      pick : case (sel)
+               2 : two;
+               0, 1 : one;
+               default : other;
+             endcase;
+      one : { r = r + 1; };
+      two : { r = r + 20; };
+      other : { r = r + 300; };
+      rep : if (sel > 1) rep3 else rep0;
+      rep3 : repeat (sel + 1) inc;
+      rep0 : { r = r + 5000; };
+      inc : { r = r + 1000; };
+    endsequence
+    return r;
+  endfunction
+  initial begin
+    $display("c0=%0d c1=%0d c2=%0d c5=%0d", run(0), run(1), run(2), run(5));
+    $finish;
+  end
+endmodule
+"#,
+        &["c0=5001 c1=5001 c2=3020 c5=6300"],
+    );
+}
+
+/// 18.17.6: `return` leaves the production, `break` leaves the whole randsequence (also from a
+/// nested production), and a `break` of a loop inside a code block still breaks that loop.
+#[test]
+fn randsequence_return_and_break() {
+    same(
+        "lrm1_randseq_abort",
+        r#"
+module t;
+  int x, y, z;
+  initial begin
+    randsequence (main)
+      main : first second third;
+      first : { x = x + 20; };
+      second : { if (x == 20) return; x = x + 1000; } deep;
+      third : { x = x + 5; };
+      deep : { x = x + 10000; };
+    endsequence
+    randsequence (main)
+      main : a b c;
+      a : { y = y + 1; };
+      b : mid;
+      mid : { y = y + 10; break; };
+      c : { y = y + 100; };
+    endsequence
+    randsequence (main)
+      main : k;
+      k : { for (int i = 0; i < 10; i++) begin if (i == 3) break; z = z + 1; end z = z + 100; };
+    endsequence
+    $display("x=%0d y=%0d z=%0d", x, y, z);
+    $finish;
+  end
+endmodule
+"#,
+        &["x=25 y=11 z=103"],
+    );
+}
+
+/// 18.17.5: `rand join` runs every listed production's steps exactly once, each production's own
+/// steps in order, and the interleaving varies (the same under native and the interpreter).
+#[test]
+fn randsequence_rand_join_keeps_each_order() {
+    same(
+        "lrm1_randseq_join",
+        r#"
+module t;
+  string s;
+  int bad, mixed;
+  initial begin
+    for (int i = 0; i < 40; i++) begin
+      s = "";
+      randsequence (main)
+        main : rand join (0.5) lx ly lz;
+        lx : a b c;
+        ly : d e;
+        lz : f;
+        a : { s = {s, "a"}; };
+        b : { s = {s, "b"}; };
+        c : { s = {s, "c"}; };
+        d : { s = {s, "d"}; };
+        e : { s = {s, "e"}; };
+        f : { s = {s, "f"}; };
+      endsequence
+      if (s.len() != 6) bad++;
+      if (s.substr(0, 0) != "a" || s.substr(5, 5) != "c") mixed++;
+      begin
+        int pa, pb, pc, pd, pe;
+        for (int k = 0; k < 6; k++) begin
+          begin
+            if (s[k] == "a") pa = k;
+            if (s[k] == "b") pb = k;
+            if (s[k] == "c") pc = k;
+            if (s[k] == "d") pd = k;
+            if (s[k] == "e") pe = k;
+          end
+        end
+        if (!(pa < pb && pb < pc && pd < pe)) bad++;
+      end
+    end
+    $display("bad=%0d varied=%0d", bad, mixed > 0 ? 1 : 0);
+    $finish;
+  end
+endmodule
+"#,
+        &["bad=0 varied=1"],
+    );
+}
+
+/// 18.17.3: a multi-expression case item before the last one picks its own production
+/// (BR-randseq-2: slang before b7f0424fe paired items with the wrong production).
+#[test]
+fn randsequence_case_multi_expression_item_before_last() {
+    same(
+        "lrm1_randseq_case_multi",
+        r#"
+module t;
+  int r, sel;
+  initial begin
+    for (sel = 0; sel < 5; sel++) begin
+      r = 0;
+      randsequence (main)
+        main : case (sel)
+                 0, 1 : a;
+                 3 : b;
+                 2 : c;
+                 default : d;
+               endcase;
+        a : { r = 1; };
+        b : { r = 2; };
+        c : { r = 3; };
+        d : { r = 4; };
+      endsequence
+      $display("sel=%0d r=%0d", sel, r);
+    end
+    $finish;
+  end
+endmodule
+"#,
+        &[
+            "sel=0 r=1",
+            "sel=1 r=1",
+            "sel=2 r=3",
+            "sel=3 r=2",
+            "sel=4 r=4",
+        ],
+    );
+}

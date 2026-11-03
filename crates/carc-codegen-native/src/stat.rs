@@ -3516,10 +3516,7 @@ fn plan_with(
         trig_post(s);
     }}
 {p5}{entry}{p6}{phase1}    let mut iter = 0u32;
-    // a run that is already finishing (an event-driven thread's `$finish` earlier in this time
-    // step) starts no clocked activation: the edge that comes with it is not evaluated
-    let fin0 = k.finishing();
-    while moved && !fin0 {{
+    while moved {{
         moved = false;
 {p7}{sample}{gflags}        if !({any_expr}) {{ break; }}
         k.static_nba = true;
@@ -3543,7 +3540,9 @@ fn plan_with(
     functions += 1;
     // The thread of a split unit: when the activation completes it hands the trigger back to the
     // static evaluation (no re-arm), recording what the event control holds now (the value an
-    // armed wait would have taken as its previous value).
+    // armed wait would have taken as its previous value). A thread that ends the run (`$finish`
+    // in its continuation) ends: the unit stays busy and does not start again on the edge that
+    // coincides with the finish (the interpreter's process is gone).
     let mut splits: BTreeMap<usize, SplitProc> = BTreeMap::new();
     for (key, su) in &split_units {
         let n = su.n;
@@ -3558,7 +3557,7 @@ fn plan_with(
         }
         let _ = writeln!(
             c,
-            "w.sd.rf{n} = true;\nw.sd.busy{n} = false;\nif k.finishing() {{ k.end(tc.tid); }}"
+            "w.sd.rf{n} = true;\nif k.finishing() {{ k.end(tc.tid); }} else {{ w.sd.busy{n} = false; }}"
         );
         splits.insert(su.pid, SplitProc { n, completion: c });
     }

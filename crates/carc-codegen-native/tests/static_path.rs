@@ -1467,3 +1467,45 @@ fn free_running_clock_generators_are_kernel_ticks() {
         "clock generators still run as threads"
     );
 }
+
+/// Cluster fusion (`fuse.rs`): the wires only the comb units of one cluster read are locals of the
+/// cluster function (no store into the state, no snapshot, no mark); what a clocked unit reads, or a
+/// block that keeps its old value on some path (a latch), stays stored. Native equals the
+/// interpreter. Red first: with `CARC_NO_FUSE=1` no unit is inlined and no local exists.
+#[test]
+fn cluster_internal_wires_are_locals() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/fuse_internal.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "fuse_internal");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("sum="), "{}", got.1);
+    let src = last_source();
+    // w1, w2 and t: w3 and r are read by the flop, `lat` is a latch
+    assert_eq!(src.matches("let mut fv").count(), 3, "cluster locals");
+}
+
+/// A wire a clocked process prints (`$display` argument) keeps its storage and its marks: the
+/// design of `cluster_internal_wires_are_locals` with `w2` printed has one local fewer.
+#[test]
+fn a_wire_read_by_display_stays_stored() {
+    let src_sv = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/fuse_internal.sv"),
+    )
+    .expect("sv");
+    let sv = src_sv.replace(
+        "    cyc <= cyc + 1;",
+        "    cyc <= cyc + 1;\n    if (cyc % 9 == 0) $display(\"w2=%h\", w2);",
+    );
+    let dir = tmp();
+    std::fs::create_dir_all(&dir).expect("tmp");
+    let path = dir.join("fuse_display.sv");
+    std::fs::write(&path, sv).expect("write");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "fuse_display");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("w2="), "{}", got.1);
+    let src = last_source();
+    assert_eq!(src.matches("let mut fv").count(), 2, "cluster locals");
+}

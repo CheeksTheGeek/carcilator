@@ -2588,6 +2588,185 @@ fn plan_with(
             );
         }
     }
+    // ---- cluster fusion (`fuse.rs`): which unit bodies are inlined into their cluster function and
+    // which variables become locals of it. `CARC_NO_FUSE=1` (generation time) keeps every unit a
+    // call and every variable stored.
+    let mut fuse_unit: HashMap<usize, crate::fuse::UnitBody> = HashMap::new();
+    let mut fuse_locals: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); ncl];
+    if dirty_readers.is_some()
+        && !crate::fuse::disabled()
+        && !crate::fuse::observed()
+        && d.exports.is_empty()
+        && !d.imports.iter().any(|i| i.context)
+    {
+        let fuse_ops: usize = std::env::var("CARC_FUSE_OPS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(40);
+        let tdef = top_def.index();
+        // the units whose text is inlined
+        for (i, st) in dsteps.iter().enumerate() {
+            let CombStep::Unit(u) = st else { continue };
+            if u.inst != top {
+                continue;
+            }
+            let key = (tdef, u.unit.index());
+            let unit = &an.defs[top_def].units[u.unit];
+            if unit.class == carc_analyze::UnitClass::Level
+                || sys_units.contains(&key)
+                || split_units.contains_key(&key)
+            {
+                continue;
+            }
+            let Some((text, n)) = unit_text.get(&key) else {
+                continue;
+            };
+            if *n > fuse_ops {
+                continue;
+            }
+            if let Some(b) = crate::fuse::unit_body(text, &format!("u{tdef}_{}", key.1), tdef) {
+                fuse_unit.insert(i, b);
+            }
+        }
+        // variables something other than comb units reads or writes, or storage observes
+        let mut blocked: BTreeSet<usize> = BTreeSet::new();
+        for set in [
+            &dyn_refs, &dyn_writes, &dyn_writes_excl, &init_refs, &dyn_evt, &watch, &np_vars,
+            &ipvars,
+        ] {
+            blocked.extend(set.iter().copied());
+        }
+        blocked.extend(lazy.keys().copied());
+        blocked.extend(tg_bit.keys().copied());
+        blocked.extend(om_idx.keys().copied());
+        for cur in &trig_cur {
+            // every `s.v<N>` the trigger expression names
+            let mut rest = cur.as_str();
+            while let Some(p) = rest.find("s.v") {
+                rest = &rest[p + 3..];
+                let n: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+                if let Ok(v) = n.parse::<usize>() {
+                    blocked.insert(v);
+                }
+            }
+        }
+        for (vid, var) in d.defs[top_def].vars.iter_enumerated() {
+            if matches!(var.kind, carc_ir::VarKind::Port { .. }) || var.attrs.public {
+                blocked.insert(vid.index());
+            }
+        }
+        // every static unit that reads or writes a top variable
+        let mut rd_units: HashMap<usize, BTreeSet<(usize, usize)>> = HashMap::new();
+        let mut wr_units: HashMap<usize, BTreeSet<(usize, usize)>> = HashMap::new();
+        for u in &statics {
+            let key = (insts[&u.inst].def.index(), u.unit.index());
+            let Some((rd, wr)) = fn_io.get(&key) else {
+                continue;
+            };
+            let at = (u.inst.index(), u.unit.index());
+            for (pre, v, o) in rd {
+                if pre == "s" && *o == top_def && insts[&u.inst].path == "s" {
+                    rd_units.entry(*v).or_default().insert(at);
+                } else if *o == top_def {
+                    // a child's path: not a top variable access of this kind, stay safe
+                    blocked.insert(*v);
+                }
+            }
+            for (pre, v, o, _, _) in wr {
+                if pre == "s" && *o == top_def && insts[&u.inst].path == "s" {
+                    wr_units.entry(*v).or_default().insert(at);
+                } else if *o == top_def {
+                    blocked.insert(*v);
+                }
+            }
+        }
+        let mut stats = [0usize; 5];
+        let mut defined: HashMap<usize, BTreeSet<usize>> = HashMap::new();
+        for c in 0..ncl {
+            let lo = c * cs;
+            let hi = ((c + 1) * cs).min(dsteps.len());
+            // step position of each inlined unit of the cluster
+            let mut pos: HashMap<(usize, usize), usize> = HashMap::new();
+            for i in lo..hi {
+                if fuse_unit.contains_key(&i)
+                    && let CombStep::Unit(u) = dsteps[i]
+                {
+                    pos.insert((u.inst.index(), u.unit.index()), i);
+                }
+            }
+            let mut cand: BTreeSet<usize> = BTreeSet::new();
+            for i in lo..hi {
+                let CombStep::Unit(u) = dsteps[i] else {
+                    continue;
+                };
+                if !fuse_unit.contains_key(&i) {
+                    continue;
+                }
+                let key = (u.inst.index(), u.unit.index());
+                let dv = defined.entry(key.1).or_insert_with(|| {
+                    let unit = &an.defs[top_def].units[u.unit];
+                    let bid = match unit.origin {
+                        UnitOrigin::Proc(p) => d.defs[top_def].procs[p].body,
+                        UnitOrigin::Conn { body, .. } => body,
+                    };
+                    crate::fuse::defined_vars(&d.defs[top_def].bodies[bid])
+                });
+                for v in dv.iter() {
+                    cand.insert(*v);
+                }
+                stats[0] += 1;
+            }
+            for v in cand {
+                stats[1] += 1;
+                if blocked.contains(&v)
+                    || nat_top.get(&v).is_none_or(|w| *w > 128)
+                    || is_arr(v)
+                    || lazy.contains_key(&v)
+                    || !marks_for(v, Some(c)).is_empty()
+                {
+                    continue;
+                }
+                let (Some(ws), rs) = (wr_units.get(&v), rd_units.get(&v)) else {
+                    continue;
+                };
+                // one writer, an inlined unit of this cluster that names the variable itself
+                if ws.len() != 1 {
+                    continue;
+                }
+                let w = *ws.iter().next().expect("one writer");
+                let Some(&wp) = pos.get(&w) else { continue };
+                if !fuse_unit[&wp].vars.contains(&v) {
+                    continue;
+                }
+                stats[2] += 1;
+                // every reader: an inlined unit of this cluster at or after the writer
+                let ok = rs.is_none_or(|rs| {
+                    rs.iter().all(|r| {
+                        pos.get(r).is_some_and(|&rp| {
+                            rp >= wp && fuse_unit[&rp].vars.contains(&v)
+                        })
+                    })
+                });
+                if ok {
+                    fuse_locals[c].insert(v);
+                    stats[3] += 1;
+                }
+            }
+        }
+        if std::env::var_os("CARC_FUSE_LOG").is_some() {
+            let written: BTreeSet<usize> = wr_units.keys().copied().collect();
+            eprintln!(
+                "FUSE steps {} inlined {} (units in clusters {}), written vars {}, candidates {}, one-writer-in-cluster {}, locals {}",
+                dsteps.len(),
+                fuse_unit.len(),
+                stats[0],
+                written.len(),
+                stats[1],
+                stats[2],
+                stats[3]
+            );
+        }
+    }
     let mut in_fns = String::new();
     if dirty_readers.is_some() {
         let n = dsteps.len();
@@ -2630,7 +2809,24 @@ fn plan_with(
                     let _ = write!(a, "let o{j} = s.v{v}; ");
                 }
             }
+            // variables that live in this function only
+            let locals: HashMap<usize, String> = fuse_locals[c]
+                .iter()
+                .map(|v| (*v, format!("fv{v}")))
+                .collect();
+            for v in &fuse_locals[c] {
+                let w = nat_top[v];
+                let _ = write!(a, "let mut fv{v}: {} = {}; ", tyd(w), zero(w));
+            }
             for (i, st) in dsteps.iter().enumerate().take(hi).skip(lo) {
+                if let Some(ub) = fuse_unit.get(&i) {
+                    let _ = writeln!(
+                        a,
+                        "'u{i}: {{\n{}}}",
+                        crate::fuse::rewrite(&ub.text, &locals, &format!("u{i}"))
+                    );
+                    continue;
+                }
                 let body = steps(&[*st], &format!("dc{i}_"), &mut code, &mut functions);
                 a.push_str(&body.replace('\n', " "));
                 a.push(' ');
@@ -2718,7 +2914,7 @@ fn plan_with(
             };
             let _ = writeln!(
                 code,
-                "#[inline(never)]\nfn dc{c}(s: &mut D{tdi}, k: &mut Kernel<World>) {{ {cnt}{a} }}\n"
+                "#[inline(never)]\n#[allow(unused_variables, unused_assignments, unused_mut)]\nfn dc{c}(s: &mut D{tdi}, k: &mut Kernel<World>) {{ {cnt}{a} }}\n"
             );
             functions += 1;
             cl_calls.push(format!(

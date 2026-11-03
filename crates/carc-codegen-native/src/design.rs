@@ -352,6 +352,8 @@ fn emit_inner(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<Emi
 fn emit_planned(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<Emitted> {
     // arrays kept out of the native fields are per design (a flattened design has its own numbers)
     let saved = crate::fast::set_excluded_arrays(Default::default());
+    // a traced or VPI model reads the storage of every variable: no cluster-local variables
+    crate::fuse::set_observed(lay.trace.is_some() || lay.vpi);
     let r = emit_planned_in(design, testbench, lay);
     crate::fast::set_excluded_arrays(saved);
     r

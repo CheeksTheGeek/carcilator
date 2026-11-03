@@ -161,3 +161,34 @@ fn model_without_trace_option_has_no_trace_table() {
     }
     assert!(!found, "trace table emitted without --trace");
 }
+
+/// A traced model reads the storage of every variable: no cluster-local variables (`fuse.rs`). Today a
+/// traced model uses the hierarchical emitter (no static partition, no `dc` cluster), so this guards
+/// the `fuse::set_observed` switch against a traced static plan appearing later.
+#[test]
+fn a_traced_model_keeps_every_wire_stored() {
+    let sv = std::fs::read_to_string(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/fuse_internal.sv"),
+    )
+    .expect("sv")
+    .replace("module t;", "module t(input clk, output [31:0] osum);\n  assign osum = sum;")
+    .replace("  reg clk = 0;\n  always #5 clk = ~clk;\n", "");
+    let dir = std::env::temp_dir().join("carc-cn-fuse-trace");
+    std::fs::create_dir_all(&dir).expect("tmp");
+    let path = dir.join("fuse_traced.sv");
+    std::fs::write(&path, sv).expect("write");
+    let opts = carc_options::options::Options::parse(&[
+        "--binary".to_string(),
+        path.display().to_string(),
+    ])
+    .expect("options");
+    let mut diag = carc_util::Diag::new_buffered();
+    let sd = carc_front::compile(&opts, &mut diag).expect("slang design");
+    let mut d = carc_elab::elaborate(&sd, &mut diag);
+    carc_opt::optimize(&mut d, &carc_opt::Options::default());
+    let tb = "fn testbench<M: VerilatedModel + PortAccess>(_top: &mut M) -> i32 { 0 }\n";
+    let (code, out) = common::run_generated_trace_tb(&d, "fuse_traced", tb);
+    assert_eq!(code, 0, "{out}");
+    let src = common::last_source();
+    assert_eq!(src.matches("let mut fv").count(), 0, "a traced wire became a local");
+}

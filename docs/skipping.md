@@ -181,15 +181,16 @@ Full runs at the RTLMeter iteration counts (forwarding and dead logic on, native
 * **Trick 4b (taken-path sensitivity) and per-unit sparse evaluation inside clusters.** The cluster size
   is the existing knob for wake precision (`CARC_CLUSTER`, default 32). E902 cmark x1, instructions, dead
   logic and forwarding on: cs1 24.99 G, cs2 22.32 G, cs4 21.36 G, cs8 21.61 G, cs16 22.71 G, cs32 24.35 G,
-  cs64 27.05 G (stdout equal). Finer clusters cut instructions by up to 12% (cs4-8 against cs32), so wake
-  precision is worth real work, but cs1 (the old per-unit tracking) is worse than cs32, so the per-unit
-  bookkeeping a sparse scheme adds costs about what it saves. Cycles did not follow in a usable way: the
-  box was shared with other lanes and the same binary measured 13-18 G cycles in repeats. The previous
-  lane chose 32 for cycles; this table says the instruction optimum is 4-8. The decision needs a quiet
-  box (and branch-miss counts); recorded for v8-cluster2/v8-fuse. A taken-path mechanism (mark predicates
-  `b` -> reader only while the select chooses `b`) would add a load and a test per mark; its realised
-  gain is bounded by the 13-19% of the perturbation test minus value masking, which is unmeasured, and it
-  lives in the mark emission of `stat.rs` that v8-cluster2 owns.
+  cs64 27.05 G (stdout equal). Finer clusters cut instructions by up to 12% (cs4-8 against cs32), but cs1 (the old
+  per-unit tracking) is worse than cs32, so the bookkeeping a sparse scheme adds costs about what it saves. Cycles do not follow the instructions: best
+  of eight interleaved runs pinned to four CPUs (`cycles:u`, `branch-misses:u`): cs32 13.42 G cycles /
+  24.32 G instructions / 35.1 M branch misses; cs8 13.17 G (-1.9%) / 21.58 G (-11.3%) / 54.1 M (+54%); cs4
+  14.28 G (+6.4%) / 21.32 G / 74.7 M. Finer wake precision turns instructions into branch misses and the
+  cycles stay flat, so a per-unit or taken-path scheme (which adds data-dependent branches) is not built;
+  the default cluster size stays 32 (the previous lane's choice for cycles is confirmed within noise).
+  A taken-path mechanism (mark predicates `b` -> reader only while the select chooses `b`) would add a
+  load and a test per mark; its realised gain is bounded by the 13-19% of the perturbation test minus value
+  masking (unmeasured), and it lives in the mark emission of `stat.rs` that v8-cluster2 owns.
 * **Trick 5.** Bounded by the static consumer class at 1.0-5.1% of cluster evaluations.
 * **Unit-level bound for context.** 30% (E902), 47% (EL2), 48% (C906) of unit evaluations have every
   input equal to the value at the previous run; 29% of E902's unit evaluations are pure copies and a third of

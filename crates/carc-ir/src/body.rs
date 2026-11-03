@@ -97,7 +97,7 @@ impl Body {
 
     /// Small constant folding for select offsets: constants and `+ - * & | << >>`, zero-extension
     /// and truncation of them (slang leaves `1 - 1` style offsets of a `[N:0]` range unfolded).
-    fn const_value(&self, v: ValueId) -> Option<u64> {
+    pub fn const_value(&self, v: ValueId) -> Option<u64> {
         use crate::ops::{BinOp, Op};
         match &self.values[v].op {
             Op::Const(crate::types::Const::Bits(b)) if b.unknown.iter().all(|u| *u == 0) => {

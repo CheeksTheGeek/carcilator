@@ -136,6 +136,10 @@ pub(crate) fn term_cells(code: &str) -> Vec<u32> {
 struct Rw {
     /// Cell id -> (expression of the value, is a bit vector).
     reads: BTreeMap<u32, (String, bool)>,
+    /// Cell id of an unpacked array -> (expression of the value, the positions of the elements
+    /// the body reads at constant indices). A cell that is also in `reads` (read whole) is not
+    /// watched per element.
+    elems: BTreeMap<u32, (String, BTreeSet<usize>)>,
     writes: BTreeSet<u32>,
     /// Functions already visited: (owner kind, owner index, instance, function).
     seen: BTreeSet<(u8, usize, usize, usize)>,
@@ -145,6 +149,7 @@ impl Rw {
     fn new() -> Self {
         Rw {
             reads: BTreeMap::new(),
+            elems: BTreeMap::new(),
             writes: BTreeSet::new(),
             seen: BTreeSet::new(),
         }
@@ -179,6 +184,76 @@ fn place_cell(cx: &Cx, inst: usize, own: Own, pl: &Place) -> Option<(u32, String
     Some((loc.cell, format!("w.{}", loc.field), loc.bits))
 }
 
+/// `arr[k]` with a constant `k` of a non-bit unpacked-array variable of the definition: the cell,
+/// the expression of the whole array and the position of the element (`ops::upos`).
+fn elem_read(
+    cx: &Cx,
+    inst: usize,
+    own: Own,
+    body: &Body,
+    pl: &Place,
+) -> Option<(u32, String, usize)> {
+    let Place::Index(b, iv) = pl else {
+        return None;
+    };
+    let Place::Var(v) = &**b else {
+        return None;
+    };
+    if !matches!(own, Own::Def) {
+        return None;
+    }
+    let (c, f, bits) = place_cell(cx, inst, own, b)?;
+    if bits {
+        return None;
+    }
+    let k = i64::try_from(body.const_value(*iv)?).ok()?;
+    let (ti, tv) = match &cx.hier {
+        Some(h) => h
+            .alias
+            .get(&(inst, v.index()))
+            .copied()
+            .unwrap_or((inst, v.index())),
+        None => (inst, v.index()),
+    };
+    let def = &cx.d.defs[cx.d.insts[InstId::new(ti)].def];
+    let ty = def.vars[carc_ir::VarId::new(tv)].ty;
+    let carc_ir::Type::Unpacked { range, .. } = cx.d.types.get(ty) else {
+        return None;
+    };
+    let (l, r) = (i64::from(range.left), i64::from(range.right));
+    let d = (k - l) * if l >= r { -1 } else { 1 };
+    ((0..=(l - r).abs()).contains(&d)).then_some((c, f, d as usize))
+}
+
+/// Statements pushing the terms of `rw`: a change of every cell read whole, of every element
+/// read at a constant index (LRM 10.3: `assign o = a[3]` is sensitive to `a[3]` only; a
+/// generate loop of 256 such readers of one array no longer wakes all of them per store).
+fn rw_terms(rw: &Rw) -> String {
+    let mut terms = String::new();
+    for (c, (f, bits)) in &rw.reads {
+        if *bits {
+            let _ = writeln!(terms, "terms.push(term_cell({c}, KEdge::Change, &{f}));");
+        } else {
+            let _ = writeln!(
+                terms,
+                "terms.push(term_val({c}, dynv::ToVal::to_val(&{f})));"
+            );
+        }
+    }
+    for (c, (f, pos)) in &rw.elems {
+        if rw.reads.contains_key(c) {
+            continue;
+        }
+        for p in pos {
+            let _ = writeln!(
+                terms,
+                "{{ let st: Vec<Step> = vec![Step::Elem({p})]; let base = dynv::ToVal::to_val(&{f}); let now = dynv::get_steps(&base, &st).unwrap_or(Value::Void); terms.push(term_loc({c}, KEdge::Change, now, Getter::new(move |v| dynv::get_steps(v.unwrap_or(&Value::Void), &st).unwrap_or(Value::Void)))); }}"
+            );
+        }
+    }
+    terms
+}
+
 /// Cells `body` (owned by `own`, running in instance `inst`) and the functions it calls read and
 /// write. As `carc-interp`'s `collect_rw`: package, static and method calls are followed; reads
 /// through a class handle and calls whose target is chosen at run time (`Virtual`) are not
@@ -198,6 +273,16 @@ fn collect_rw(cx: &Cx, inst: usize, own: Own, body: &Body, rw: &mut Rw) -> Res<(
                         "event kernel access to a native unpacked array (NATARR:{})",
                         v.index()
                     ));
+                }
+                if let Op::Read(_) = &vd.op
+                    && let Some((c, f, p)) = elem_read(cx, inst, own, body, pl)
+                {
+                    rw.elems
+                        .entry(c)
+                        .or_insert_with(|| (f, BTreeSet::new()))
+                        .1
+                        .insert(p);
+                    continue;
                 }
                 if let Some((c, f, bits)) = place_cell(cx, inst, own, pl) {
                     rw.reads.insert(c, (f, bits));
@@ -259,16 +344,7 @@ pub(crate) fn read_terms(cx: &Cx, inst: usize, body: &Body) -> Res<String> {
     let mut rw = Rw::new();
     collect_rw(cx, inst, cx.own, body, &mut rw)?;
     let mut terms = String::from("let mut terms = Terms::new();\n");
-    for (c, (f, bits)) in &rw.reads {
-        if *bits {
-            let _ = writeln!(terms, "terms.push(term_cell({c}, KEdge::Change, &{f}));");
-        } else {
-            let _ = writeln!(
-                terms,
-                "terms.push(term_val({c}, dynv::ToVal::to_val(&{f})));"
-            );
-        }
-    }
+    terms.push_str(&rw_terms(&rw));
     Ok(terms)
 }
 
@@ -383,23 +459,14 @@ fn emit_proc<'a>(
                 for v in body.written_first_vars() {
                     if let Some((c, _, _)) = place_cell(cx, inst, cx.own, &Place::Var(v)) {
                         rw.reads.remove(&c);
+                        rw.elems.remove(&c);
                     }
                 }
             }
-            if rw.reads.is_empty() {
+            if rw.reads.is_empty() && rw.elems.is_empty() {
                 "k.end(tc.tid);\n".to_string()
             } else {
-                let mut terms = String::new();
-                for (c, (f, bits)) in &rw.reads {
-                    if *bits {
-                        let _ = writeln!(terms, "terms.push(term_cell({c}, KEdge::Change, &{f}));");
-                    } else {
-                        let _ = writeln!(
-                            terms,
-                            "terms.push(term_val({c}, dynv::ToVal::to_val(&{f})));"
-                        );
-                    }
-                }
+                let terms = rw_terms(&rw);
                 format!(
                     "if !k.persisted(tc.tid) {{\nlet mut terms = Terms::new();\n{terms}k.subscribe_persistent(tc.tid, terms);\n}}\n"
                 )

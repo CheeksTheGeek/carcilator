@@ -249,3 +249,33 @@ endmodule
         &["n=4 c=41424344", "n=2 w=546", "n=0 eof=1"],
     );
 }
+
+#[test]
+fn dumpports_family_accepts_a_string_variable_file_name() {
+    same(
+        "lrm1_dumpports",
+        r#"
+module top;
+  integer i;
+  string fname = "lrm1_out.vcd";
+  initial begin
+    $dumpports(top, fname);
+    $dumpportslimit(1024 * 1024, fname);
+    i = 1;
+    #100 i = 2;
+    #200 $dumpportsoff(fname);
+    i = 3;
+    #800 $dumpportson(fname);
+    i = 4;
+    #100 $dumpportsflush(fname);
+    i = 5;
+    #300 $dumpportsall(fname);
+    i = 6;
+    $display("i=%0d", i);
+    $finish;
+  end
+endmodule
+"#,
+        &["i=6"],
+    );
+}

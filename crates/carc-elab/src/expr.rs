@@ -1984,6 +1984,18 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.b.konst(ty, Const::Bits(c))
             }
             EK::ArbitrarySymbol if t.canonical().is_virtual_interface() => self.vif_handle(e, ty),
+            // A variable named where slang binds a symbol instead of a value
+            // (`$dumpports(top, fname)`): read it like a name.
+            EK::ArbitrarySymbol
+                if e.referenced_symbol()
+                    .is_some_and(|s| matches!(s.kind(), YK::Variable | YK::Net)) =>
+            {
+                let sym = e.referenced_symbol().expect("checked");
+                match self.sym_place(sym, sp) {
+                    Some((p, pty)) => self.b.read(p, pty),
+                    None => self.poison(ty),
+                }
+            }
             EK::NewClass => {
                 if e.new_class_is_super_class() == Some(true) {
                     self.super_new(e)

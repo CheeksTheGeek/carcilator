@@ -1108,3 +1108,70 @@ fn change_triggered_nba_block_with_random_runs_static() {
         "block not emitted statically"
     );
 }
+
+/// Input-change detection of a flat design uses one mechanism, the dirty list: `static_eval` does
+/// not compare every watched variable against its `ip` shadow on every evaluation (the
+/// registers an `initial` block writes once are stored to by static units afterwards, and only
+/// `clk` is written by event-driven code). Native equals the interpreter. Red first: with
+/// `CARC_OLD_STATEVAL=1` the entry compares every watched variable.
+#[test]
+fn input_change_detection_visits_only_the_dirty_variables() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/stateval.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "stateval");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("a="), "{}", got.1);
+    assert!(last_static_units() > 0, "static path not taken");
+    let src = last_source();
+    let body = src
+        .split("pub fn static_eval(")
+        .nth(1)
+        .and_then(|t| t.split("\n}\n").next())
+        .expect("static_eval");
+    let compares = body.matches("!= s.ip").count();
+    assert_eq!(
+        compares, 0,
+        "static_eval compares {compares} variables:\n{body}"
+    );
+    assert!(src.contains("fn dirty_scan("), "no dirty-list scan");
+}
+
+/// Clocked units that all run whenever their group fires (nothing skippable) are emitted
+/// straight-line: no dispatch loop over the `cm` bits and no second loop over the `rn` bits.
+/// Native equals the interpreter. Red first: with `CARC_OLD_STRAIGHT=1` the groups keep the
+/// dispatch (`crun0`, `ccm0`).
+#[test]
+fn clocked_groups_without_skippable_units_are_straight_line() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/stateval.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "stateval_straight");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("a="), "{}", got.1);
+    assert!(last_static_units() > 0, "static path not taken");
+    let src = last_source();
+    assert!(
+        !src.contains("fn crun0(") && !src.contains("fn ccm0("),
+        "the clocked group keeps the bit dispatch"
+    );
+}
+
+/// Flops that read each other's old values: the clocked units run in an order that puts the readers
+/// of a register before its writer (the printing unit reads all of them and moves to the front),
+/// so the writers whose readers all ran store in place, without an `n` shadow and a commit.
+/// Native equals the interpreter. Red first: with `CARC_OLD_DIRECT=1` every register keeps its
+/// shadow.
+#[test]
+fn clocked_units_run_readers_first_so_writers_store_in_place() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/stateval.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "stateval_direct");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("a="), "{}", got.1);
+    assert!(last_static_units() > 0, "static path not taken");
+    let src = last_source();
+    let commits = src.matches(" = s.n").count();
+    assert!(commits < 5, "{commits} shadow commits (5 registers)");
+}

@@ -543,6 +543,7 @@ pub struct Kernel<W> {
     pub comb_dirty: bool,
     /// Inputs stored since the combinational logic last settled (each once).
     pub dirty_vars: Vec<u32>,
+    dirty_spare: Vec<u32>,
     dirty_seen: Vec<bool>,
     /// `CARC_RT_WHY`: cause of the pending static evaluation (cell + 1; 0 = generated code), histogram.
     why_cur: u32,
@@ -807,6 +808,7 @@ impl<W> Kernel<W> {
             static_comb: None,
             comb_dirty: false,
             dirty_vars: Vec::new(),
+            dirty_spare: Vec::new(),
             dirty_seen: vec![false; ncells],
             why_cur: 0,
             why_hist: std::collections::HashMap::new(),
@@ -1843,11 +1845,18 @@ impl<W> Kernel<W> {
 
     /// The inputs stored since the last call (`static_comb`).
     pub fn take_dirty(&mut self) -> Vec<u32> {
-        let v = std::mem::take(&mut self.dirty_vars);
+        let spare = std::mem::take(&mut self.dirty_spare);
+        let v = std::mem::replace(&mut self.dirty_vars, spare);
         for x in &v {
             self.dirty_seen[*x as usize] = false;
         }
         v
+    }
+
+    /// Hand the list `take_dirty` returned back, so the next one needs no allocation.
+    pub fn recycle_dirty(&mut self, mut v: Vec<u32>) {
+        v.clear();
+        self.dirty_spare = v;
     }
 
     /// Is an active-region item (a woken thread, a comb process) queued?

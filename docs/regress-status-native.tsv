@@ -2207,7 +2207,7 @@ t_interface_update	semantic_sim	pass	E
 t_interface_virtual	semantic_sim	fail	-
 t_interface_virtual_bad	diag_text	fail	S
 t_interface_virtual_cond	semantic_sim	pass	E
-t_interface_virtual_controlflow	semantic_sim	pass	E
+t_interface_virtual_controlflow	semantic_sim	fail	-
 t_interface_virtual_do_while	semantic_sim	pass	E
 t_interface_virtual_for	semantic_sim	pass	E
 t_interface_virtual_func_module_call	semantic_sim	pass	E
@@ -2223,15 +2223,15 @@ t_interface_virtual_nocell	semantic_sim	pass	E
 t_interface_virtual_opt	semantic_sim	pass	E
 t_interface_virtual_param	semantic_sim	unsupported	-
 t_interface_virtual_port_bad	diag_text	pass	T
-t_interface_virtual_sched_act	semantic_sim	pass	E
-t_interface_virtual_sched_ico	semantic_sim	pass	E
-t_interface_virtual_sched_nba	semantic_sim	pass	E
+t_interface_virtual_sched_act	semantic_sim	fail	-
+t_interface_virtual_sched_ico	semantic_sim	fail	-
+t_interface_virtual_sched_nba	semantic_sim	fail	-
 t_interface_virtual_sub_iface	semantic_sim	fail	-
 t_interface_virtual_sub_iface_method	semantic_sim	pass	E
 t_interface_virtual_task_timing	semantic_sim	pass	E
 t_interface_virtual_task_timing_noinl	semantic_sim	pass	E
 t_interface_virtual_task_timing_unsup	diag_text	fail	-
-t_interface_virtual_timing	semantic_sim	pass	E
+t_interface_virtual_timing	semantic_sim	fail	-
 t_interface_virtual_unnamed	semantic_sim	fail	-
 t_interface_virtual_unused	semantic_sim	pass	E
 t_interface_virtual_unused2	semantic_sim	unsupported	-
@@ -3838,7 +3838,7 @@ t_timing_nba_1	semantic_sim	pass	E
 t_timing_nba_2	semantic_sim	pass	E
 t_timing_nested_assignment_on_lhs	semantic_sim	fail	-
 t_timing_off	semantic_sim	fail	-
-t_timing_osc	semantic_sim	fail	-
+t_timing_osc	semantic_sim	pass	E
 t_timing_pong	semantic_sim	pass	E
 t_timing_protect	semantic_sim	fail	-
 t_timing_reentry	semantic_sim	pass	E
@@ -3851,7 +3851,7 @@ t_timing_split	semantic_sim	fail	-
 t_timing_strobe	semantic_sim	pass	E
 t_timing_suspend_two_retrigger	semantic_sim	pass	E
 t_timing_suspendable_deep	semantic_sim	pass	E
-t_timing_timescale	semantic_sim	pass	E
+t_timing_timescale	semantic_sim	fail	-
 t_timing_unset1	diag_text	fail	S
 t_timing_unset2	diag_text	fail	-
 t_timing_unset3	diag_text	fail	-

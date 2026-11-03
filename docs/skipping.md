@@ -219,6 +219,81 @@ and `random_rust_equals_interp` suites included) and the new `carc-schedule` `de
 `cargo fmt --all --check` and `cargo clippy --workspace --exclude carc-passes --exclude carc-ast
 --exclude carc-emit --exclude carc-sched --all-targets --release -- -D warnings` are clean.
 
+## 5b. Triggers and clocked dispatch on C906 (lane v8-c906)
+
+Measured on C906 memcpy x300 (generated build of meas/v25c, frame pointers, `perf record`): the clock network
+has 773 trigger terms. 411 are the root clock (already one sample, `let tN = t0`), 67 are resets and real
+gates, **295 are singleton `Pos` terms on one-bit copies of the clock reached through *bits***: a gate cell
+(`assign clk_out = clk_in`) drives an element of an unpacked array of vectors (`ie_wr_clk[i][j]`), a
+replication `{32{kids_regs_clk[g]}}` fans a clock out, a flop's `.clk` takes one bit. The whole-variable
+`alias` of `stat.rs` and `fwd` do not see a bit copy, so each was its own trigger sample and its own clocked
+group: 321 groups for 3,573 clocked units, `static_eval` 12.0% of the cycles (sampling 3.8%, the `moved =`
+round check 1.1%, group flags and the `fw` masks 1.8%, std helpers 3.6%), about 9 cycles per distinct
+trigger on each of the 540 k evaluations. Verilator builds one 64-bit word `__VactTriggered[0]` from 29
+`__Vtrigprevexpr_*` compares in one expression (`Vsim___024root__0.cpp`, `_eval_triggers_vec__act`) and runs
+the flops of a trigger set as straight-line `_nba_sequent__TOP__N` bodies (59 functions), no per-process gate.
+
+Built (`carc_schedule::bitfwd`, `stat.rs`): bit copies. A unit is a bit copy when it is a plain `Comb`
+unit whose whole body is `dst[range] = src[k..k+n]` or `dst[range] = {n{src[k]}}` (constants and index
+arithmetic aside; the footprint gives the exact ranges), the destination is plain two-state storage
+(no port, `public`, `forceable`, initialiser) and **no other unit writes any bit of the range** (event-driven
+code and forces included). Then at every sampling point the destination bit equals the source bit (the copy
+has run on the settled source: the same argument as `fwd`), so a `Pos`/`Neg` trigger on the destination
+samples the end of the chain instead (accepted only when the end is a one-bit variable and every variable of
+the chain is two-state). 116 k bits of C906 are such copies; 328 triggers move; the clocked groups with
+equal triggers merge by the existing `mgroups` rule: **321 groups -> 18**, 773 trigger terms -> 25 distinct.
+A copy whose destination nothing reads any more (no static reader that stays, no trigger, no event-driven
+use, every writer a bit copy) leaves the schedule, chains included (339 units on C906; the other copies
+feed data logic). Switch `CARC_NO_BIT_COPIES=1`; logs `CARC_TRIG_LOG=1` (`BITALIAS`, `BITCOPY`),
+`CARC_BITCOPY_LOG=1` (why each unit was refused), `CARC_BITCOPY_VARS=n,..`.
+Test: `static_path.rs::clock_bit_copies_share_the_root_trigger` (`sv/bit_copy_clock.sv`; array-of-vector gate
+cell, replication, bit of a bit, and a true `clk & en` gate that must stay its own group; 11 groups without
+the switch, at most 4 with, output equal to the interpreter both ways).
+
+Built (`stat.rs`): array queues committed in the writer's own dispatch arm. 625 array targets of C906 (the
+SRAM models) were committed in `ccm`, a second `rn`-driven pass with its own indirect `match`: 26% of the
+branch mispredicts and 10.7% of the cycles after the trigger change. An array with one writer unit that is
+also the only *clocked* reader of it, not written by event-driven code, drains its queue right after the
+unit in the `crun` arm (the queue still holds the writes until the unit returns, so its own reads see the old
+contents; no other clocked unit runs between the arm and the old pass, and comb logic runs after both; the
+marks the commit sets are only consumed after the run phase). `crun` leaves an `rn` bit only for the units
+that still have a second-pass commit (`bit & mask`). `ccm` fell from 10.7% to 1.4% of the cycles. Switch
+`CARC_NO_INLINE_ARR=1`. Test: `static_path.rs::array_commit_moves_into_the_writers_arm_when_nothing_else_reads_it`
+(`sv/array_inline_commit.sv`: RAM read in the writing unit, an array a second clocked unit reads, an array two
+units write; equal to the interpreter, drains in `ccm` fewer with than without).
+
+Dispatch data (`CARC_PROF_UNITS=1` counts every dispatch bit; C906 memcpy, 135 k posedges): 429 clocked
+units run per posedge of 3,573; 2,520 units run on under 1% of the posedges (2.2 runs per posedge), 56 on
+1-10%, 660 on 10-50% (170 per posedge), 254 on 50-90% (171), 82 on at least 90% (84). Groups: the two big
+ones run 279 and 107. So the gating is worth it for the cold 2,520 and the hot ~1,000 pay the dispatch.
+
+Results, as-shipped builds (no frame pointers), `perf stat` pinned to one CPU, five interleaved rounds,
+stdout identical between base and new in every row (the `$finish` line differs from Verilator's only in the
+source path):
+
+| run | base cycles G / instr G | new cycles G / instr G | Verilator default | Verilator -O3 |
+|---|---|---|---|---|
+| C906 memcpy x300 | 12.11-12.39 / 16.15 | 9.10-10.17 / 11.88 | 6.85-7.78 / 14.32 | 15.23-16.22 / 13.46 |
+| E902 cmark x1 | 5.09-5.30 / 13.87 | 4.97-5.07 / 13.54 | 5.81-6.45 / 16.26 | 5.49-5.74 / 16.19 |
+| EL2 dhry x100 | 3.24-3.30 / 9.41 | 3.15-3.18 / 9.38 | 1.58-1.84 / 4.30 | 2.00-2.08 / 4.33 |
+| E906 cmark x2 | 19.74-21.02 / 39.53 | 17.12-17.51 / 38.03 | 16.79-18.89 / 42.45 | - |
+
+(The box carried a regress and crate tests during these runs, which is the spread of the cycles; the
+instructions are exact.) C906 steps, frame-pointer builds of one binary: base 16.45 G instructions,
+trigger change 12.65 G, + dead copies 12.64 G, + inline array commit 12.16 G; cycles 12.5-13.8 -> 10.7 -> 10.2 -> 8.7-9.1.
+Branch misses 119 M -> 77 M (Verilator 31-33 M), L1d misses 272 M -> 257 M (Verilator 158-161 M). What is left on
+C906 (cycles): unit bodies 27.5%, comb clusters (`dc` wrapper) 22.7%, `crun` 20.4% (the dispatch loop, the
+wrapper compares and the inline commits), `dw` 3.1%, `static_eval` 1.7%, `ccm` 1.4%; mispredicts: unit bodies
+43% (write-enable branches, the bounds test of the array index), `crun` 22%, runtime `track.rs` 8.6%, `dc` 7.3%.
+Full runs at the RTLMeter iteration counts (new binaries, stdout identical to Verilator's reference):
+C906 memcpy x7000 55 s, EL2 dhry x17500 91 s, E902 cmark x120 146 s, E906 cmark x48 105 s.
+
+Not built, with the reason: sampling the enable of a latch-based ICG instead of the gated net (C906's and the
+other XuanTie gate cells are `assign clk_out = clk_in`, so every gate is a copy; the real gates left, `clk & en`,
+are single triggers already); running the hot units (>= 50% of the posedges) without the dirty gate (exact, but
+the dispatch jump remains and the 10-50% class would pay about 18 k extra instructions per posedge); a
+bit-level read forwarding for the vector copies (17 k of the 116 k bits are data buses whose readers stay).
+
 ## 6. Tools
 
 `tools/skip/inst_skip.py` (instrument a generated crate), `summarize.py`, `clocknet.py`, `run.sh`,

@@ -31,6 +31,7 @@ mod hier;
 pub mod inline_rust;
 mod model;
 mod modsplit;
+mod region;
 mod stat;
 mod tidy;
 mod trace;

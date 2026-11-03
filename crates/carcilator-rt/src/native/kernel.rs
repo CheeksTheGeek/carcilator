@@ -764,6 +764,10 @@ impl<W> Drop for Kernel<W> {
                     self.counts[7]
                 );
                 eprintln!(
+                    "CARC_RT_STATS lm calls={} bit_set={}",
+                    self.counts[13], self.counts[14]
+                );
+                eprintln!(
                     "CARC_RT_STATS counts2 clocked_units_run={} clocked_units_skipped={} commits_changed={} commits_examined={}",
                     self.counts[8], self.counts[9], self.counts[10], self.counts[11]
                 );

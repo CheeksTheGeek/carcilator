@@ -17,6 +17,7 @@ pub mod ops;
 pub mod quad;
 pub mod scanio;
 pub mod strops;
+pub mod track;
 pub mod trace;
 pub mod vpi;
 

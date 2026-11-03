@@ -1845,13 +1845,13 @@ fn plan_with(
             Edge::Pos => {
                 let _ = writeln!(
                     sample,
-                    "        let t{ti}; {{ let c = {lsb_cur}; t{ti} = s.tp{ti} == 0 && c == 1 || xie; s.tp{ti} = c; }}"
+                    "        let t{ti}; {{ let c = {lsb_cur}; t{ti} = (s.tp{ti} == 0 && c == 1 && !dfr) || xie; if !dfr {{ s.tp{ti} = c; }} }}"
                 );
             }
             Edge::Neg => {
                 let _ = writeln!(
                     sample,
-                    "        let t{ti}; {{ let c = {lsb_cur}; t{ti} = s.tp{ti} == 1 && c == 0 || xie; s.tp{ti} = c; }}"
+                    "        let t{ti}; {{ let c = {lsb_cur}; t{ti} = (s.tp{ti} == 1 && c == 0 && !dfr) || xie; if !dfr {{ s.tp{ti} = c; }} }}"
                 );
             }
             Edge::Change => {
@@ -2236,7 +2236,7 @@ fn plan_with(
     for cur in &trig_cur {
         retrig |= moved_by_static.iter().any(|k| mentions(cur, k));
     }
-    let pre = "    let first = !s.init_done;\n    let mut moved = first || s.again || std::mem::take(&mut s.pm);\n    s.again = false;\n    let resumed = std::mem::take(&mut s.ph1);\n    let mut xie = first && k.x_initial_edge;\n    // value-change triggers fire once at time zero (`always @(a) ...`, see carc-interp `fires_at_time0`)\n    let mut tz = first;\n".to_string();
+    let pre = "    let first = !s.init_done;\n    let mut moved = first || s.again || std::mem::take(&mut s.pm);\n    s.again = false;\n    let resumed = std::mem::take(&mut s.ph1);\n    let mut xie = first && k.x_initial_edge;\n    // An edge the time-0 settle made waits for the first activation of the `initial` blocks, as in\n    // Verilator (`_eval_initial`, then `_eval_settle`, then the act region): the previous values\n    // stay as they were and a second evaluation, queued below, fires it.\n    let dfr = first && !k.x_initial_edge;\n    // value-change triggers fire once at time zero (`always @(a) ...`, see carc-interp `fires_at_time0`)\n    let mut tz = first;\n".to_string();
     let rd_call = if dirty_readers.is_some() {
         "    run_dirty(s, k);\n"
     } else {
@@ -2337,7 +2337,11 @@ fn plan_with(
             break;
         }}
 {one_round}    }}
-{p6}{resync}{notify}    drain_warns(k);
+{p6}{resync}{notify}    if dfr {{
+        s.pm = true;
+        k.static_dirty = true;
+    }}
+    drain_warns(k);
 }}
 
 "#

@@ -3,7 +3,8 @@
 //! `__Vtrigprevexpr` temporaries in the static initialisation, ahead of the settle region), so a
 //! net that continuous logic drives away from its initial value is a posedge at time 0
 //! (`bsg_nonsynth_reset_gen`'s `async_reset_o`: BlackParrot prints its reset banner "0->1").
-//! A net that only a constant drives is folded into its initial value and gives no edge.
+//! A net that only a constant drives is folded into its initial value and gives no edge. The edge
+//! fires after the `initial` blocks of time 0 ran (`_eval_initial`, `_eval_settle`, act region).
 mod common;
 use common::*;
 use std::path::PathBuf;
@@ -49,6 +50,7 @@ fn net_moved_by_the_time0_settle_is_an_edge_but_a_constant_net_is_not() {
   always @(negedge w) $display("neg w at %0t", $time);
   wire w2 = 1'b1;
   always @(posedge w2) $display("pos w2 at %0t", $time);
+  initial $display("init");
   initial begin #1 ctr = 1; #1 ctr = 0; #1 $finish; end
 endmodule
 "#,
@@ -56,8 +58,8 @@ endmodule
     // Verilator 5.053: no "pos w2".
     assert_eq!(rc, 0, "{out}");
     assert_eq!(
-        out.lines().take(3).collect::<Vec<_>>(),
-        ["pos w at 0", "neg w at 1", "pos w at 2"],
+        out.lines().take(4).collect::<Vec<_>>(),
+        ["init", "pos w at 0", "neg w at 1", "pos w at 2"],
         "{out}"
     );
 }

@@ -870,6 +870,35 @@ fn clocked_units_run_from_the_dirty_mask() {
     );
 }
 
+/// A clocked group whose units all run when it fires is emitted straight-line even when other
+/// groups of the design keep the bit dispatch: `unit_rounds.sv` has a gated domain whose only unit
+/// prints (always runs) beside a domain with skippable flops. The dispatch stays for the second,
+/// the first is an `if g<N> { .. }` block of `static_eval` with its unit called in place and no
+/// `cm` bit. Native equals the interpreter. Red first: with `CARC_OLD_GROUPS=1` (the rule per
+/// design) both domains dispatch.
+#[test]
+fn a_group_without_skippable_units_is_straight_beside_dispatched_groups() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/unit_rounds.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "unit_rounds_groups");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("G cyc="), "the gated domain never ran: {}", got.1);
+    let src = last_source();
+    assert!(
+        src.contains("fn crun0(") && src.contains("fn ccm0("),
+        "the skippable group lost its dispatch"
+    );
+    let eval = src
+        .split("pub fn static_eval(")
+        .nth(1)
+        .expect("static_eval in the source");
+    assert!(
+        eval.contains("let c = &mut k.ctx;"),
+        "the printing group is not straight-line in static_eval"
+    );
+}
+
 /// A settle loop the schedule proved stateless with one fixed point (`CombStep::Loop::proven`) runs
 /// in the activity-driven evaluation as ordinary dirty-driven steps: once per trigger, no
 /// iteration limit and no snapshot comparison, so the source holds no `dc*_loop*` function.

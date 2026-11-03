@@ -21,6 +21,15 @@
 //! * no block falls through into the next one: every terminator ends in a jump or a return, so a
 //!   loop body never reaches its closing brace.
 //!
+//! Verilator code read: `V3EmitCFunc.h` `visit(AstLoop)` (lines 1311-1342) prints a loop from a tree
+//! node as `while (cond) {..}`, `do {..} while (cond)` or `while (true) {.. break ..}`; `V3Unroll.cpp`
+//! (`UnrollOneVisitor`, lines ~148-420) replaces a loop with a constant trip count up to
+//! `--unroll-count` by its copies. Departures: CIR is a CFG, so the loops have to be recovered from
+//! the graph (natural loops of the back edges, a block order that keeps each loop contiguous)
+//! instead of being kept from the source tree; and a loop is not unrolled here (the BTB read mux
+//! of VeeR EL2 is 256 iterations, `--unroll-count` 512 would unroll it into 256 compares): the
+//! guarded scans of `scan.rs` start it at the match instead.
+//!
 //! Only a reducible graph is accepted (checked, not assumed): an edge into the middle of a loop,
 //! two partly overlapping loops or a loop whose blocks cannot be made contiguous give `None`, and
 //! the caller keeps the `match blk` dispatch for that unit.

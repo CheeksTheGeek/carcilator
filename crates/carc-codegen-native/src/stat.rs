@@ -46,7 +46,7 @@ pub(crate) struct Plan {
     /// width): only fast-emitted dynamic code may touch them.
     pub nat_arr: HashMap<usize, u32>,
     /// Top variables the static part reads: a dynamic write sets `static_dirty`.
-    pub inputs: BTreeSet<usize>,
+    pub inputs: std::rc::Rc<BTreeSet<usize>>,
     /// Processes of the top Definition run by the static part (not spawned as threads).
     pub skip: BTreeSet<usize>,
     /// Top Definition id.
@@ -117,6 +117,15 @@ fn var_cell(p: &Place) -> Option<usize> {
     match p.root() {
         Some(Place::Var(v)) => Some(v.index()),
         _ => None,
+    }
+}
+
+/// The variable cells a place stores to or reads: [`var_cell`] of the place, or of every member of
+/// an lvalue concatenation `{a, b} = ..` (which has no single root).
+fn var_cells(p: &Place, out: &mut Vec<usize>) {
+    match p {
+        Place::Concat(ps) => ps.iter().for_each(|q| var_cells(q, out)),
+        _ => out.extend(var_cell(p)),
     }
 }
 
@@ -760,7 +769,7 @@ fn plan_with(
                 tf: 1,
                 unit: 0,
                 scope: String::new(),
-                dirty: BTreeSet::new(),
+                dirty: Default::default(),
                 completion: String::new(),
             };
             let fa = Fast::new(d, top_def, &kids, &dd.bodies[p.body], "w.sd");
@@ -1852,6 +1861,15 @@ fn plan_with(
     code.push_str(&ico_fn);
     functions += 2;
 
+    // The variables the static units themselves write (clocked commits, comb steps after them): a
+    // trigger that reads one can fire in the round after the one that wrote it.
+    let mut moved_by_static: BTreeSet<String> = clocked_w.clone();
+    for st in &post_list {
+        moved_by_static.extend(step_io(st).1);
+    }
+    // Per trigger source that static code can move: has it changed since the sample? Only then is
+    // another round of sampling due (a round that cannot fire anything is skipped).
+    let mut round_checks: Vec<String> = Vec::new();
     // Triggers and groups.
     let mut sample = String::new();
     let mut first = String::new();
@@ -1902,6 +1920,13 @@ fn plan_with(
         } else {
             format!("((({cur}) & 1) as u8)")
         };
+        if moved_by_static.iter().any(|k| mentions(&cur, k)) {
+            round_checks.push(if t.edge == Edge::Change {
+                format!("({cur} != s.tp{ti})")
+            } else {
+                format!("({lsb_cur} != s.tp{ti})")
+            });
+        }
         match t.edge {
             Edge::Pos => {
                 let _ = writeln!(
@@ -2231,18 +2256,46 @@ fn plan_with(
     if dirty_ok {
         // only the outputs a writer marked changed are visited
         if om_words > 0 {
+            // One `match` of 89 000 arms (flat NVDLA) is more than rustc's borrow checker holds
+            // (SIGKILL at 20 GB): above `SYNC_ARMS` arms the match is cut into functions of that
+            // many arms and a short `match` on the quotient picks one.
+            const SYNC_ARMS: usize = 2048;
+            let chunked = om_idx.len() > SYNC_ARMS;
             let mut arms = String::new();
+            let mut parts: BTreeMap<usize, String> = BTreeMap::new();
             for (v, i) in &om_idx {
                 let w = nat_top[v];
-                let _ = writeln!(
-                    arms,
-                    "            {i} => {{ if s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; if k.watched({v}) {{ k.notify_u({v}, {w}, s.v{v} as u128); }} }} }}"
+                let arm = format!(
+                    "            {i} => {{ if s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; if k.watched({v}) {{ k.notify_u({v}, {w}, s.v{v} as u128); }} }} }}\n"
                 );
+                if chunked {
+                    parts.entry(*i / SYNC_ARMS).or_default().push_str(&arm);
+                } else {
+                    arms.push_str(&arm);
+                }
                 let _ = writeln!(np_init, "        s.np{v} = s.v{v};");
             }
+            let dispatch = if chunked {
+                let mut calls = String::new();
+                for (c, body) in &parts {
+                    let _ = write!(
+                        code,
+                        "#[inline(never)]\nfn sync_out_{c}(s: &mut D{tdi}, k: &mut Kernel<World>, i: usize) {{\n    match i {{\n{body}            _ => {{}}\n    }}\n}}\n\n"
+                    );
+                    functions += 1;
+                    let _ = writeln!(calls, "            {c} => sync_out_{c}(s, k, w * 64 + b),");
+                }
+                format!(
+                    "            match (w * 64 + b) / {SYNC_ARMS} {{\n{calls}            _ => {{}}\n            }}\n"
+                )
+            } else {
+                format!(
+                    "            match w * 64 + b {{\n{arms}            _ => {{}}\n            }}\n"
+                )
+            };
             let _ = write!(
                 code,
-                "#[inline(never)]\nfn sync_out(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    for w in 0..{om_words}usize {{\n        let mut m = s.om[w];\n        if m == 0 {{\n            continue;\n        }}\n        s.om[w] = 0;\n        while m != 0 {{\n            let b = m.trailing_zeros() as usize;\n            m &= m - 1;\n            match w * 64 + b {{\n{arms}            _ => {{}}\n            }}\n        }}\n    }}\n}}\n\n"
+                "#[inline(never)]\nfn sync_out(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    for w in 0..{om_words}usize {{\n        let mut m = s.om[w];\n        if m == 0 {{\n            continue;\n        }}\n        s.om[w] = 0;\n        while m != 0 {{\n            let b = m.trailing_zeros() as usize;\n            m &= m - 1;\n{dispatch}        }}\n    }}\n}}\n\n"
             );
             functions += 1;
             sync_out.push_str("    sync_out(s, k);\n");
@@ -2309,15 +2362,23 @@ fn plan_with(
         );
     }
     // Can the static units themselves move a trigger source (derived clocks)?
-    let mut moved_by_static: BTreeSet<String> = clocked_w.clone();
-    for st in &post_list {
-        moved_by_static.extend(step_io(st).1);
-    }
-    let mut retrig = false;
-    for cur in &trig_cur {
-        retrig |= moved_by_static.iter().any(|k| mentions(cur, k));
-    }
-    let pre = "    let first = !s.init_done;\n    let mut moved = first || s.again || std::mem::take(&mut s.pm);\n    s.again = false;\n    let resumed = std::mem::take(&mut s.ph1);\n    let mut xie = first && k.x_initial_edge;\n    // An edge the time-0 settle made waits for the first activation of the `initial` blocks, as in\n    // Verilator (`_eval_initial`, then `_eval_settle`, then the act region): the previous values\n    // stay as they were and a second evaluation (`Kernel::late_static`) fires it.\n    let dfr = first && !k.x_initial_edge;\n".to_string() + &format!("    if s.rp0 && !first {{\n        s.rp0 = false;\n{ps_replay}    }}\n");
+    // `CARC_OLD_ROUNDS=1`: sample again after every round that can move a trigger source, whether
+    // or not one moved (the behaviour before the precise check), for an A/B run of one binary.
+    let round_check = if round_checks.is_empty() {
+        "false".to_string()
+    } else if std::env::var_os("CARC_OLD_ROUNDS").is_some() {
+        "true".to_string()
+    } else {
+        round_checks.join(" || ")
+    };
+    let why_cnt = if std::env::var_os("CARC_PROF_GEN").is_some() {
+        "    k.counts[5] += u64::from(s.again);\n    k.counts[6] += u64::from(s.ph1);\n"
+    } else {
+        ""
+    };
+    let pre = format!(
+        "    let first = !s.init_done;\n{why_cnt}    let mut moved = first || s.again || std::mem::take(&mut s.pm);\n    s.again = false;\n    let resumed = std::mem::take(&mut s.ph1);\n    let mut xie = first && k.x_initial_edge;\n    // An edge the time-0 settle made waits for the first activation of the `initial` blocks, as in\n    // Verilator (`_eval_initial`, then `_eval_settle`, then the act region): the previous values\n    // stay as they were and a second evaluation (`Kernel::late_static`) fires it.\n    let dfr = first && !k.x_initial_edge;\n    if s.rp0 && !first {{\n        s.rp0 = false;\n{ps_replay}    }}\n"
+    );
     let rd_call = if dirty_readers.is_some() {
         "    run_dirty(s, k);\n"
     } else {
@@ -2395,7 +2456,38 @@ fn plan_with(
     } else {
         ""
     };
+    let citer = if std::env::var_os("CARC_PROF_GEN").is_some() {
+        "    k.counts[7] += u64::from(iter);\n"
+    } else {
+        ""
+    };
     let (p5, p6, p7, p8, p9, p10) = (pf(5), pf(6), pf(7), pf(8), pf(9), pf(10));
+    // thousands of clocked groups: the flags move into arrays and the sections into functions
+    // (`evalsplit.rs`), so no single function holds the whole schedule
+    let (sample, gflags, copyin, run, commit, any_expr) = match crate::evalsplit::split(
+        tdi,
+        sch.triggers.len(),
+        mgroups.len(),
+        &sample,
+        &gflags,
+        &copyin,
+        &run,
+        &commit,
+    ) {
+        Some(sp) => {
+            code.push_str(&sp.code);
+            functions += sp.functions;
+            (
+                sp.sample,
+                sp.gflags,
+                sp.copyin,
+                sp.run,
+                sp.commit,
+                sp.any_expr,
+            )
+        }
+        None => (sample, gflags, copyin, run, commit, any_expr),
+    };
     let _ = write!(
         code,
         r#"pub fn static_eval(w: &mut World, k: &mut Kernel<World>) {{
@@ -2409,17 +2501,18 @@ fn plan_with(
     }}
 {p5}{entry}{p6}{phase1}    let mut iter = 0u32;
     while moved {{
-        moved = {retrig};
+        moved = false;
 {p7}{sample}{gflags}        if !({any_expr}) {{ break; }}
         k.static_nba = true;
 {c3}{p8}{copyin}{run}{p9}{commit}{fin}{p10}        eval_post(s, k);
+        moved = {round_check};
         iter += 1;
         if iter >= {lim} {{
             k.fail("DIDNOTCONVERGE: clocked logic did not converge after '--converge-limit' of {lim} tries".to_string());
             break;
         }}
 {one_round}    }}
-{p6}{resync}{notify}    if dfr {{
+{citer}{p6}{resync}{notify}    if dfr {{
         s.pm = true;
         k.late_static = true;
     }}
@@ -2439,7 +2532,7 @@ fn plan_with(
         deps,
         nat: nat_top,
         nat_arr,
-        inputs,
+        inputs: std::rc::Rc::new(inputs),
         skip,
         top_def: tdi,
         units: statics.len(),
@@ -2562,11 +2655,13 @@ fn scan_refs(
             }
             Op::SysCall(_, args) | Op::Call { args, .. } | Op::DpiCall { args, .. } => {
                 for a in args {
-                    if let carc_ir::Arg::Place(p) = a
-                        && let Some(c) = var_cell(p)
-                    {
-                        reads.insert(c);
-                        writes.insert(c);
+                    if let carc_ir::Arg::Place(p) = a {
+                        let mut cs = Vec::new();
+                        var_cells(p, &mut cs);
+                        for c in cs {
+                            reads.insert(c);
+                            writes.insert(c);
+                        }
                     }
                 }
                 if let Op::Call {

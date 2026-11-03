@@ -14,6 +14,7 @@ pub mod kernel;
 pub mod memio;
 pub mod net;
 pub mod ops;
+pub mod quad;
 pub mod scanio;
 pub mod strops;
 pub mod trace;

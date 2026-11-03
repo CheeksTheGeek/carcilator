@@ -374,6 +374,19 @@ fn emit_proc<'a>(
     if asy && sk == Spawn::Final {
         return unsup("fork or task call that suspends in a final block");
     }
+    // A static `always @(list)` of plain variables that cannot retrigger itself keeps one
+    // persistent waiter instead of re-arming after every run (the terms' remembered values follow
+    // every change, as a subscription made after the run would see them); only for a typed
+    // process, whose body no longer dwarfs the arming.
+    let persist = !crate::fast::no_quad()
+        && !body.may_suspend()
+        && matches!((sk, sens), (Spawn::AlwaysSens, Sensitivity::Explicit(ev))
+        if snap.1.is_empty()
+            && !Em::terms_use_handle(ev)
+            && ev.terms.iter().all(|t| t.iff.is_none() && matches!(t.place, Place::Var(_))));
+    let persist_completion = format!(
+        "if k.finishing() {{ k.end(tc.tid); }} else if !k.persisted(tc.tid) {{ a{tag}{n}(w, k, tc.tid, None); }}\n"
+    );
     // Beside a static plan the typed fast emitter takes the process when it can (it reaches the
     // natively held variables and arrays); the general emitter below is the fallback.
     let mut fast_done = false;
@@ -392,22 +405,37 @@ fn emit_proc<'a>(
             unit: cx.unit,
             scope: cx.scope.clone(),
             dirty: cx.dirty.clone(),
-            completion: completion.clone(),
+            completion: if persist {
+                persist_completion.clone()
+            } else {
+                completion.clone()
+            },
         };
         let fa = crate::fast::Fast::new(d, d.insts[InstId::new(inst)].def, &kids, body, "w.sd");
-        match fa.proc_function(cfg) {
-            Ok((fs, text, _ops)) => {
-                out.frames.push_str(&fs);
-                out.funcs.push_str(&text);
-                out.frame_names.push(format!("{tag}{n}"));
-                cx.functions += 1;
-                fast_done = true;
+        let mut res = fa.proc_function(cfg.clone());
+        if let Err(e) = &res
+            && !crate::fast::no_quad()
+        {
+            if std::env::var_os("CARC_FAST_LOG").is_some() {
+                eprintln!("FAST-FALLBACK p{n}: {e}");
             }
-            Err(e) => {
-                if std::env::var_os("CARC_FAST_LOG").is_some() {
-                    eprintln!("FAST-FALLBACK p{n}: {e}");
+            // four-state values as two-plane registers (`fast/quad.rs`)
+            let fq = crate::fast::Fast::new(d, d.insts[InstId::new(inst)].def, &kids, body, "w.sd")
+                .with_quad(crate::fast::quad_cells(cx, inst));
+            match fq.proc_function(cfg) {
+                Ok(r) => res = Ok(r),
+                Err(e) if std::env::var_os("CARC_FAST_LOG").is_some() => {
+                    eprintln!("FAST-QUAD-FALLBACK p{n}: {e}");
                 }
+                Err(_) => {}
             }
+        }
+        if let Ok((fs, text, _ops)) = res {
+            out.frames.push_str(&fs);
+            out.funcs.push_str(&text);
+            out.frame_names.push(format!("{tag}{n}"));
+            cx.functions += 1;
+            fast_done = true;
         }
     }
     let frame = (body.may_suspend() && !asy).then_some(n);
@@ -479,16 +507,26 @@ fn emit_proc<'a>(
         let mut a = format!(
             "fn t{tag}{n}(w: &mut World, k: &mut Kernel<World>) -> Result<Terms, Terms> {{\nlet _ = &k;\n"
         );
-        for (name, t, init) in em.slots()? {
+        let slots = em.slots()?;
+        let consts = em.const_defs(Em::terms_use_handle(ev))?;
+        let terms_code = em.terms_code(ev)?;
+        // Only what the terms read: the whole body's values and constants were declared here (a
+        // 2 500-arm ROM `case` made this function 363 KB for two terms).
+        let (slots, consts) = prune_terms_fn(slots, &consts, &terms_code);
+        for (name, t, init) in slots {
             let _ = writeln!(a, "let mut {name}: {t} = {init};");
         }
-        let consts = em.const_defs(Em::terms_use_handle(ev))?;
         a.push_str(&consts);
-        a.push_str(&em.terms_code(ev)?);
+        a.push_str(&terms_code);
         a.push_str("Ok(terms)\n}\n\n");
+        let arm = if persist && fast_done {
+            "k.subscribe_persistent(tid, terms)"
+        } else {
+            "match snap {\n            Some(s) => k.rearm(tid, terms, s),\n            None => k.subscribe(tid, terms),\n        }"
+        };
         let _ = write!(
             a,
-            "fn a{tag}{n}(w: &mut World, k: &mut Kernel<World>, tid: u32, snap: Option<Terms>) {{\n    match t{tag}{n}(w, k) {{\n        Ok(terms) => match snap {{\n            Some(s) => k.rearm(tid, terms, s),\n            None => k.subscribe(tid, terms),\n        }},\n        Err(wait) => k.subscribe_rearm(tid, wait),\n    }}\n}}\n\n"
+            "fn a{tag}{n}(w: &mut World, k: &mut Kernel<World>, tid: u32, snap: Option<Terms>) {{\n    match t{tag}{n}(w, k) {{\n        Ok(terms) => {arm},\n        Err(wait) => k.subscribe_rearm(tid, wait),\n    }}\n}}\n\n"
         );
         out.funcs.push_str(&a);
     }
@@ -538,6 +576,74 @@ fn emit_proc<'a>(
         }
         _ => format!("    {{ let t = k.new_thread(p{tag}{n}, {i}, false); {reg} k.wake(t); }}\n"),
     })
+}
+
+/// Identifier-like words of `s`.
+fn words(s: &str) -> std::collections::HashSet<&str> {
+    let b = s.as_bytes();
+    let mut out = std::collections::HashSet::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i].is_ascii_alphabetic() || b[i] == b'_' {
+            let st = i;
+            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+                i += 1;
+            }
+            out.insert(&s[st..i]);
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Keep, of a terms function's slots and constant assignments, only the ones the terms code
+/// reaches. Constants are one-line `v<n> = <expr>;` statements; any other shape leaves everything
+/// in place.
+fn prune_terms_fn(
+    slots: Vec<(String, String, String)>,
+    consts: &str,
+    terms: &str,
+) -> (Vec<(String, String, String)>, String) {
+    let lines: Vec<&str> = consts.lines().collect();
+    let lhs = |l: &str| -> Option<String> {
+        let (a, _) = l.split_once(" = ")?;
+        let n = a.strip_prefix('v')?;
+        (!n.is_empty() && n.bytes().all(|c| c.is_ascii_digit())).then(|| a.to_string())
+    };
+    let simple = lines.iter().all(|l| {
+        let d = |o: char, c: char| l.matches(o).count() == l.matches(c).count();
+        lhs(l).is_some() && l.ends_with(';') && d('(', ')') && d('{', '}') && d('[', ']')
+    });
+    if !simple {
+        return (slots, consts.to_string());
+    }
+    let mut used = words(terms);
+    let mut keep = vec![false; lines.len()];
+    loop {
+        let mut grew = false;
+        for (i, l) in lines.iter().enumerate() {
+            if !keep[i] && lhs(l).is_some_and(|n| used.contains(n.as_str())) {
+                keep[i] = true;
+                grew = true;
+                used.extend(words(l));
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    let consts: String = lines
+        .iter()
+        .zip(&keep)
+        .filter(|(_, k)| **k)
+        .map(|(l, _)| format!("{l}\n"))
+        .collect();
+    let slots = slots
+        .into_iter()
+        .filter(|(n, _, _)| !n.starts_with('v') || used.contains(n.as_str()))
+        .collect();
+    (slots, consts)
 }
 
 pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<Emitted> {

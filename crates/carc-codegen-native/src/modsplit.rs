@@ -22,7 +22,7 @@ const KEEP: [&str; 6] = ["main", "real_main", "sim_main", "make", "testbench", "
 /// Split `src` into top-level items: each ends at a `;` or at a `}` that returns every bracket
 /// depth to zero. (`static X: T = T { .. };` becomes `static X: T = T { .. }` and a lone `;`,
 /// which is harmless: only function items are ever moved.)
-fn items(src: &str) -> Vec<&str> {
+pub(crate) fn items(src: &str) -> Vec<&str> {
     let b = src.as_bytes();
     let n = b.len();
     let mut out = Vec::new();
@@ -159,7 +159,7 @@ fn skip_char_or_lifetime(src: &str, i: usize) -> usize {
 
 /// Skip leading whitespace, comments and attributes; returns the rest and whether an attribute
 /// forbids moving the item.
-fn strip_prefix_attrs(mut t: &str) -> (&str, bool) {
+pub(crate) fn strip_prefix_attrs(mut t: &str) -> (&str, bool) {
     let mut pinned = false;
     loop {
         t = t.trim_start();

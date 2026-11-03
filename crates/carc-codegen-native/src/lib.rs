@@ -20,9 +20,11 @@
 
 mod asyn;
 mod body;
+mod crates;
 mod design;
 mod dpi;
 mod dpi_stat;
+mod evalsplit;
 mod fast;
 mod hier;
 pub mod inline_rust;
@@ -358,6 +360,91 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         // the executable.
         build_body.push_str("    println!(\"cargo:rustc-link-arg-bins=-Wl,--export-dynamic\");\n");
     }
+    // A design too big for one rustc: library crates cut along the reference graph (`crates.rs`).
+    let mut main_rs =
+        tidy::split_state(&main_rs, tidy::STATE_SPLIT_FIELDS, tidy::STATE_GROUP).unwrap_or(main_rs);
+    let mut lib_names: Vec<String> = Vec::new();
+    let split_min: usize = std::env::var("CARCILATOR_SPLIT_MIN")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(SPLIT_MIN_BYTES);
+    let budget: usize = std::env::var("CARCILATOR_CRATE_BYTES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(CRATE_BYTES);
+    if main_rs.len() >= split_min
+        && em.pre_rs.is_none()
+        && em.groups.is_empty()
+        && !em.uses_dpi
+        && !opts.vpi
+        && opts.main_tail.is_empty()
+        && opts.extra_deps.is_empty()
+        && opts.dpi_rust.is_none()
+        && opts.dpi_archive.is_none()
+        && build_body.is_empty()
+        && let Some(sp) = crates::split(&main_rs, &opts.crate_prefix, budget, 20_000)
+    {
+        for (k, l) in sp.libs.iter().enumerate() {
+            let n = format!("{}_c{k}", opts.crate_prefix);
+            let d = out_dir.join("c").join(&n);
+            let mut t = format!("{}[dependencies]\n{rt_dep}", pkg(&n));
+            for dep in &l.deps {
+                let _ = writeln!(
+                    t,
+                    "{0}_c{dep} = {{ path = \"../{0}_c{dep}\" }}",
+                    opts.crate_prefix
+                );
+            }
+            write_if_changed(&d.join("Cargo.toml"), t.as_bytes(), &mut files)?;
+            write_if_changed(
+                &d.join("src/lib.rs"),
+                tidy::strip_assign_parens(&l.src).as_bytes(),
+                &mut files,
+            )?;
+            lib_names.push(n);
+        }
+        for dep in &sp.main_deps {
+            let _ = writeln!(
+                toml,
+                "{0}_c{dep} = {{ path = \"../{0}_c{dep}\" }}",
+                opts.crate_prefix
+            );
+        }
+        main_rs = sp.main_rs;
+        // A split design is too big to build at -O2 in reasonable time (rustc/LLVM time is
+        // proportional to the bytes: an 8 MB crate took 257 s at -O1 against more than 10 minutes
+        // at -O2); the event-kernel code it holds is dominated by `BitVec` calls either way.
+        let opt: u32 = std::env::var("CARCILATOR_SPLIT_OPT")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(SPLIT_OPT_LEVEL);
+        write_if_changed(
+            &out_dir.join("Cargo.toml"),
+            {
+                let huge_opt: u32 = std::env::var("CARCILATOR_HUGE_OPT")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(HUGE_FN_OPT_LEVEL);
+                let mut t = format!(
+                    "{}\n[profile.release.package.carcilator-rt]\nopt-level = 2\n",
+                    WORKSPACE_TOML.replace("opt-level = 2", &format!("opt-level = {opt}"))
+                );
+                for (k, l) in sp.libs.iter().enumerate() {
+                    if l.huge || l.cold {
+                        let _ = write!(
+                            t,
+                            "\n[profile.release.package.{}_c{k}]\nopt-level = {huge_opt}\n",
+                            opts.crate_prefix
+                        );
+                    }
+                }
+                t
+            }
+            .as_bytes(),
+            &mut files,
+        )?;
+    }
+    group_names.extend(lib_names);
     if !build_body.is_empty() {
         let build = format!("fn main() {{\n{build_body}}}\n");
         write_if_changed(&dir.join("build.rs"), build.as_bytes(), &mut files)?;
@@ -370,11 +457,7 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
     write_if_changed(&dir.join("Cargo.toml"), toml.as_bytes(), &mut files)?;
     write_if_changed(
         &dir.join("src/main.rs"),
-        tidy::strip_assign_parens(
-            &tidy::split_state(&main_rs, tidy::STATE_SPLIT_FIELDS, tidy::STATE_GROUP)
-                .unwrap_or(main_rs.clone()),
-        )
-        .as_bytes(),
+        tidy::strip_assign_parens(&main_rs).as_bytes(),
         &mut files,
     )?;
     Ok(GenReport {
@@ -390,6 +473,19 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         max_fn_ops: em.max_fn_ops,
     })
 }
+
+/// A generated source at least this big is cut into library crates (`crates.rs`); below it one
+/// crate builds fine and keeps cross-function inlining.
+const SPLIT_MIN_BYTES: usize = 64 << 20;
+
+/// `opt-level` of a design that was split into crates.
+const SPLIT_OPT_LEVEL: u32 = 1;
+
+/// `opt-level` of a split-design crate that holds a function of a megabyte or more.
+const HUGE_FN_OPT_LEVEL: u32 = 0;
+
+/// Target size of one library crate's source (rustc needs ~190 bytes of memory per byte).
+const CRATE_BYTES: usize = 8 << 20;
 
 const WORKSPACE_TOML: &str = "[workspace]\nresolver = \"3\"\nmembers = [\"c/*\"]\n\n[profile.release]\nopt-level = 2\ncodegen-units = 16\nlto = \"off\"\ndebug = false\nincremental = false\n";
 
@@ -419,6 +515,12 @@ pub fn build(report: &GenReport, target_dir: &Path) -> std::io::Result<PathBuf> 
         .arg("--manifest-path")
         .arg(report.workspace.join("Cargo.toml"))
         .env("CARGO_TARGET_DIR", target_dir)
+        // rustc recurses on nested expressions and blocks; a generated unit nests deeper than the
+        // default 8 MB thread stack allows (XuanTie-C910: SIGSEGV in a 100 MB crate).
+        .env(
+            "RUST_MIN_STACK",
+            std::env::var("RUST_MIN_STACK").unwrap_or_else(|_| "1073741824".to_string()),
+        )
         .output()?;
     if !out.status.success() {
         return Err(std::io::Error::other(format!(

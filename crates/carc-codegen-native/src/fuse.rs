@@ -30,6 +30,78 @@ pub(crate) fn disabled() -> bool {
     std::env::var_os("CARC_NO_FUSE").is_some()
 }
 
+/// `CARC_FUSE_ORDER`: 0 keeps the schedule's step order, 1 (default) and 2 are the cone orders.
+pub(crate) fn order_mode() -> u32 {
+    std::env::var("CARC_FUSE_ORDER")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1)
+}
+
+/// A topological order of the steps that keeps the relative order of every two steps that share
+/// a variable (one writes what the other reads or writes, in the original order: RAW, WAR, WAW),
+/// and places the producers of a step (depth first over the dependences) right before it, so a
+/// wire read by one step tends to be written next to it. `rw[i]` = (variables read, written) of
+/// step `i`, in the original order; the result lists the step indices.
+pub(crate) fn cone_order(rw: &[(Vec<usize>, Vec<usize>)], nvars: usize) -> Vec<usize> {
+    let n = rw.len();
+    let mut preds: Vec<Vec<usize>> = vec![Vec::new(); n];
+    // per variable: the last writer and the readers since it
+    let mut last_w: Vec<Option<usize>> = vec![None; nvars];
+    let mut readers: Vec<Vec<usize>> = vec![Vec::new(); nvars];
+    for (i, (r, w)) in rw.iter().enumerate() {
+        for &v in r {
+            if let Some(a) = last_w[v] {
+                preds[i].push(a);
+            }
+        }
+        for &v in w {
+            if let Some(a) = last_w[v] {
+                preds[i].push(a);
+            }
+            preds[i].extend(readers[v].iter().copied());
+        }
+        for &v in r {
+            readers[v].push(i);
+        }
+        for &v in w {
+            last_w[v] = Some(i);
+            readers[v].clear();
+        }
+        preds[i].retain(|a| *a != i);
+        preds[i].sort_unstable();
+        preds[i].dedup();
+    }
+    let mut seen = vec![false; n];
+    let mut out = Vec::with_capacity(n);
+    let roots: Vec<usize> = if order_mode() == 2 {
+        (0..n).rev().collect()
+    } else {
+        (0..n).collect()
+    };
+    for r in roots {
+        if seen[r] {
+            continue;
+        }
+        // iterative post-order over the predecessors
+        let mut stack: Vec<(usize, usize)> = vec![(r, 0)];
+        seen[r] = true;
+        while let Some((x, k)) = stack.pop() {
+            if k < preds[x].len() {
+                stack.push((x, k + 1));
+                let p = preds[x][k];
+                if !seen[p] {
+                    seen[p] = true;
+                    stack.push((p, 0));
+                }
+            } else {
+                out.push(x);
+            }
+        }
+    }
+    out
+}
+
 thread_local! {
     /// The model's variables are observed by something that reads their storage (a trace, VPI).
     static OBSERVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -326,6 +398,24 @@ mod tests {
         assert!(state_vars("s.dm[0] |= 1;").is_none());
         assert!(state_vars("let x = s.v1x;").is_none());
         assert!(state_vars("let x = w.s.v1;").is_some());
+    }
+
+    #[test]
+    fn cone_order_keeps_conflicting_pairs_in_order() {
+        // 0 writes a; 1 writes b; 2 reads a (+ writes c); 3 reads b, c; 4 rewrites a
+        let rw = vec![
+            (vec![], vec![0]),
+            (vec![], vec![1]),
+            (vec![0], vec![2]),
+            (vec![1, 2], vec![3]),
+            (vec![], vec![0]),
+        ];
+        let o = cone_order(&rw, 4);
+        let at = |x: usize| o.iter().position(|y| *y == x).unwrap();
+        assert_eq!(o.len(), 5);
+        assert!(at(0) < at(2) && at(2) < at(3) && at(1) < at(3));
+        // the second writer of `a` stays after the reader of the first value (WAR) and the first writer (WAW)
+        assert!(at(2) < at(4) && at(0) < at(4));
     }
 
     #[test]

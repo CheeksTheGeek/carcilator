@@ -3136,6 +3136,17 @@ pub(crate) fn bin_expr(
         };
         return Ok(conv(&e, ew, w));
     }
+    if logical && wa == 1 && wb == 1 && std::env::var_os("CARC_OLD_BOOL").is_none() {
+        // canonical one-bit operands are 0 or 1: the logical operators are bitwise (one
+        // instruction instead of two compares, two flag reads and a combine)
+        let e = match op {
+            B::LogAnd => format!("({xa} & {xb})"),
+            B::LogOr => format!("({xa} | {xb})"),
+            B::LogImpl => format!("(({xa} ^ 1) | {xb})"),
+            _ => format!("(({xa} ^ {xb}) ^ 1)"),
+        };
+        return Ok(conv(&e, 1, w));
+    }
     if logical {
         let (ta, tb) = (format!("({xa} != 0)"), format!("({xb} != 0)"));
         let e = match op {
@@ -3230,6 +3241,9 @@ pub(crate) fn un_expr(op: carc_ir::UnOp, x: &str, wa: u32, w: u32) -> String {
         U::RedNand => (format!("(({x} != {}) as u8)", lit(full, wa)), 1),
         U::RedNor => (format!("(({x} == 0) as u8)"), 1),
         U::RedXnor => (format!("((({x}).count_ones() & 1 == 0) as u8)"), 1),
+        U::LogNot if wa == 1 && std::env::var_os("CARC_OLD_BOOL").is_none() => {
+            (format!("({x} ^ 1)"), 1)
+        }
         U::LogNot => (format!("(({x} == 0) as u8)"), 1),
     };
     conv(&e, ew, w)

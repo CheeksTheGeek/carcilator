@@ -2088,6 +2088,29 @@ fn plan_with(
             st => vec![(*st).clone()],
         })
         .collect();
+    // Cluster fusion keeps a wire a local only when its readers sit in its writer's cluster:
+    // the steps are put in another topological order, one that keeps every pair that shares a
+    // variable in the order it had (so the evaluation is the same) and places the cone of
+    // producers of a step right before it (`fuse::cone_order`).
+    let dsteps_owned = if dirty_ok && !crate::fuse::disabled() && crate::fuse::order_mode() != 0 {
+        let ios: Vec<(BTreeSet<String>, BTreeSet<String>)> =
+            dsteps_owned.iter().map(|st| step_io(st)).collect();
+        let mut ids: HashMap<String, usize> = HashMap::new();
+        let mut rw: Vec<(Vec<usize>, Vec<usize>)> = Vec::with_capacity(ios.len());
+        for (r, w) in &ios {
+            let mut id = |k: &String| {
+                let n = ids.len();
+                *ids.entry(k.clone()).or_insert(n)
+            };
+            let rr: Vec<usize> = r.iter().map(&mut id).collect();
+            let ww: Vec<usize> = w.iter().map(&mut id).collect();
+            rw.push((rr, ww));
+        }
+        let order = crate::fuse::cone_order(&rw, ids.len());
+        order.into_iter().map(|i| dsteps_owned[i].clone()).collect()
+    } else {
+        dsteps_owned
+    };
     let dsteps: Vec<&CombStep> = dsteps_owned.iter().collect();
     let ico_body = steps(&both, "ico", &mut code, &mut functions);
     let comb_body = String::new();
@@ -2591,14 +2614,14 @@ fn plan_with(
     // ---- cluster fusion (`fuse.rs`): which unit bodies are inlined into their cluster function and
     // which variables become locals of it. `CARC_NO_FUSE=1` (generation time) keeps every unit a
     // call and every variable stored.
-    let mut fuse_unit: HashMap<usize, crate::fuse::UnitBody> = HashMap::new();
-    let mut fuse_locals: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); ncl];
-    if dirty_readers.is_some()
+    let fuse_on = dirty_readers.is_some()
         && !crate::fuse::disabled()
         && !crate::fuse::observed()
         && d.exports.is_empty()
-        && !d.imports.iter().any(|i| i.context)
-    {
+        && !d.imports.iter().any(|i| i.context);
+    let mut fuse_unit: HashMap<usize, crate::fuse::UnitBody> = HashMap::new();
+    let mut fuse_locals: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); ncl];
+    if fuse_on {
         let fuse_ops: usize = std::env::var("CARC_FUSE_OPS")
             .ok()
             .and_then(|v| v.parse().ok())
@@ -2680,7 +2703,7 @@ fn plan_with(
                 }
             }
         }
-        let mut stats = [0usize; 5];
+        let mut stats = [0usize; 12];
         let mut defined: HashMap<usize, BTreeSet<usize>> = HashMap::new();
         for c in 0..ncl {
             let lo = c * cs;
@@ -2722,8 +2745,12 @@ fn plan_with(
                     || nat_top.get(&v).is_none_or(|w| *w > 128)
                     || is_arr(v)
                     || lazy.contains_key(&v)
-                    || !marks_for(v, Some(c)).is_empty()
                 {
+                    stats[5] += 1;
+                    continue;
+                }
+                if !marks_for(v, Some(c)).is_empty() {
+                    stats[6] += 1;
                     continue;
                 }
                 let (Some(ws), rs) = (wr_units.get(&v), rd_units.get(&v)) else {
@@ -2731,6 +2758,7 @@ fn plan_with(
                 };
                 // one writer, an inlined unit of this cluster that names the variable itself
                 if ws.len() != 1 {
+                    stats[7] += 1;
                     continue;
                 }
                 let w = *ws.iter().next().expect("one writer");
@@ -2750,20 +2778,26 @@ fn plan_with(
                 if ok {
                     fuse_locals[c].insert(v);
                     stats[3] += 1;
+                } else {
+                    stats[8] += 1;
                 }
             }
         }
         if std::env::var_os("CARC_FUSE_LOG").is_some() {
             let written: BTreeSet<usize> = wr_units.keys().copied().collect();
             eprintln!(
-                "FUSE steps {} inlined {} (units in clusters {}), written vars {}, candidates {}, one-writer-in-cluster {}, locals {}",
+                "FUSE steps {} inlined {} (units in clusters {}), written vars {}, candidates {}, one-writer-in-cluster {}, locals {}; rejected: blocked/wide {} marks {} writers {} reader-outside {}",
                 dsteps.len(),
                 fuse_unit.len(),
                 stats[0],
                 written.len(),
                 stats[1],
                 stats[2],
-                stats[3]
+                stats[3],
+                stats[5],
+                stats[6],
+                stats[7],
+                stats[8]
             );
         }
     }
@@ -2804,39 +2838,18 @@ fn plan_with(
                 .filter(|v| !marks_for(*v, Some(c)).is_empty() || self_remark(*v))
                 .collect();
             let mut a = String::new();
-            for (j, v) in outs.iter().enumerate() {
-                if !is_arr(*v) {
-                    let _ = write!(a, "let o{j} = s.v{v}; ");
-                }
-            }
-            // variables that live in this function only
-            let locals: HashMap<usize, String> = fuse_locals[c]
-                .iter()
-                .map(|v| (*v, format!("fv{v}")))
-                .collect();
-            for v in &fuse_locals[c] {
-                let w = nat_top[v];
-                let _ = write!(a, "let mut fv{v}: {} = {}; ", tyd(w), zero(w));
-            }
-            for (i, st) in dsteps.iter().enumerate().take(hi).skip(lo) {
-                if let Some(ub) = fuse_unit.get(&i) {
-                    let _ = writeln!(
-                        a,
-                        "'u{i}: {{\n{}}}",
-                        crate::fuse::rewrite(&ub.text, &locals, &format!("u{i}"))
-                    );
-                    continue;
-                }
-                let body = steps(&[*st], &format!("dc{i}_"), &mut code, &mut functions);
-                a.push_str(&body.replace('\n', " "));
-                a.push(' ');
-            }
+            // Late snapshots (cluster fusion): the value before the first writer of an output is
+            // the value at the cluster's entry, so the snapshot is taken right before that step and
+            // compared right after the last writer into a flag of the output's mark group: no
+            // snapshot lives across the cluster (it was spilled to the stack). An output read
+            // before a later writer (`self_remark`) keeps the entry snapshot.
+            let late = cl_bf && fuse_on;
+            let mut pre: HashMap<usize, String> = HashMap::new();
+            let mut post: HashMap<usize, String> = HashMap::new();
+            let mut group_of: HashMap<usize, usize> = HashMap::new();
+            let mut groups: Vec<(BTreeMap<(&str, usize), u64>, Vec<usize>)> = Vec::new();
+            let mut fixed: BTreeMap<(&str, usize), u64> = BTreeMap::new();
             if cl_bf {
-                // Branch-free marks: the changed flags of the cluster's outputs are masks, and
-                // every dirty word the cluster can set is updated by one OR (no data-dependent
-                // branch per output, one read-modify-write per word instead of one per output).
-                let mut fixed: BTreeMap<(&str, usize), u64> = BTreeMap::new();
-                let mut terms: BTreeMap<(&str, usize), Vec<String>> = BTreeMap::new();
                 // outputs that set the same bits share one changed flag
                 let mut by_marks: BTreeMap<BTreeMap<(&str, usize), u64>, Vec<usize>> =
                     BTreeMap::new();
@@ -2854,18 +2867,91 @@ fn plan_with(
                     }
                 }
                 for (gi, (parts, js)) in by_marks.into_iter().enumerate() {
-                    let diff: Vec<String> = js
-                        .iter()
-                        .map(|j| format!("(s.v{} != o{j})", outs[*j]))
-                        .collect();
-                    let _ = write!(
+                    for j in &js {
+                        group_of.insert(*j, gi);
+                    }
+                    groups.push((parts, js));
+                }
+            }
+            let mut end_cmp = String::new();
+            for (j, v) in outs.iter().enumerate() {
+                if is_arr(*v) {
+                    continue;
+                }
+                let key = format!("s.v{v}");
+                let first = (lo..hi).find(|i| ios[*i].1.contains(&key));
+                let last = (lo..hi).rev().find(|i| ios[*i].1.contains(&key));
+                match (late && !self_remark(*v), first, last) {
+                    (true, Some(f), Some(l)) => {
+                        let gi = group_of[&j];
+                        let _ = write!(pre.entry(f).or_default(), "let o{j} = s.v{v}; ");
+                        let _ = write!(post.entry(l).or_default(), "f{gi} |= s.v{v} != o{j}; ");
+                    }
+                    _ => {
+                        let _ = write!(a, "let o{j} = s.v{v}; ");
+                        if late {
+                            let gi = group_of[&j];
+                            let _ = write!(end_cmp, "f{gi} |= s.v{v} != o{j}; ");
+                        }
+                    }
+                }
+            }
+            if late {
+                for gi in 0..groups.len() {
+                    let _ = write!(a, "let mut f{gi} = false; ");
+                }
+            }
+            // variables that live in this function only
+            let locals: HashMap<usize, String> = fuse_locals[c]
+                .iter()
+                .map(|v| (*v, format!("fv{v}")))
+                .collect();
+            for v in &fuse_locals[c] {
+                let w = nat_top[v];
+                let _ = write!(a, "let mut fv{v}: {} = {}; ", tyd(w), zero(w));
+            }
+            for (i, st) in dsteps.iter().enumerate().take(hi).skip(lo) {
+                if let Some(t) = pre.get(&i) {
+                    a.push_str(t);
+                }
+                if let Some(ub) = fuse_unit.get(&i) {
+                    let _ = writeln!(
                         a,
-                        "let c{gi} = (({}) as u64).wrapping_neg(); ",
-                        diff.join(" | ")
+                        "'u{i}: {{\n{}}}",
+                        crate::fuse::rewrite(&ub.text, &locals, &format!("u{i}"))
                     );
+                } else {
+                    let body = steps(&[*st], &format!("dc{i}_"), &mut code, &mut functions);
+                    a.push_str(&body.replace('\n', " "));
+                    a.push(' ');
+                }
+                if let Some(t) = post.get(&i) {
+                    a.push_str(t);
+                }
+            }
+            a.push_str(&end_cmp);
+            if cl_bf {
+                // Branch-free marks: the changed flags of the cluster's outputs are masks, and
+                // every dirty word the cluster can set is updated by one OR (no data-dependent
+                // branch per output, one read-modify-write per word instead of one per output).
+                let mut terms: BTreeMap<(&str, usize), Vec<String>> = BTreeMap::new();
+                for (gi, (parts, js)) in groups.iter().enumerate() {
+                    if late {
+                        let _ = write!(a, "let c{gi} = (f{gi} as u64).wrapping_neg(); ");
+                    } else {
+                        let diff: Vec<String> = js
+                            .iter()
+                            .map(|j| format!("(s.v{} != o{j})", outs[*j]))
+                            .collect();
+                        let _ = write!(
+                            a,
+                            "let c{gi} = (({}) as u64).wrapping_neg(); ",
+                            diff.join(" | ")
+                        );
+                    }
                     for (k, m) in parts {
                         terms
-                            .entry(k)
+                            .entry(*k)
                             .or_default()
                             .push(format!("(c{gi} & {m:#x}u64)"));
                     }

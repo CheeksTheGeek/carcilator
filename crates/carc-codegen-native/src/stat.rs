@@ -2220,7 +2220,12 @@ fn plan_with(
     for cur in &trig_cur {
         retrig |= moved_by_static.iter().any(|k| mentions(cur, k));
     }
-    let pre = "    let first = !s.init_done;\n    let mut moved = first || s.again || std::mem::take(&mut s.pm);\n    s.again = false;\n    let resumed = std::mem::take(&mut s.ph1);\n    let mut xie = first && k.x_initial_edge;\n    // value-change triggers fire once at time zero (`always @(a) ...`, see carc-interp `fires_at_time0`)\n    let mut tz = first;\n".to_string();
+    let why_cnt = if std::env::var_os("CARC_PROF_GEN").is_some() {
+        "    k.counts[5] += u64::from(s.again);\n    k.counts[6] += u64::from(s.ph1);\n"
+    } else {
+        ""
+    };
+    let pre = format!("    let first = !s.init_done;\n{why_cnt}    let mut moved = first || s.again || std::mem::take(&mut s.pm);\n    s.again = false;\n    let resumed = std::mem::take(&mut s.ph1);\n    let mut xie = first && k.x_initial_edge;\n    // value-change triggers fire once at time zero (`always @(a) ...`, see carc-interp `fires_at_time0`)\n    let mut tz = first;\n");
     let rd_call = if dirty_readers.is_some() {
         "    run_dirty(s, k);\n"
     } else {
@@ -2298,6 +2303,11 @@ fn plan_with(
     } else {
         ""
     };
+    let citer = if std::env::var_os("CARC_PROF_GEN").is_some() {
+        "    k.counts[7] += u64::from(iter);\n"
+    } else {
+        ""
+    };
     let (p5, p6, p7, p8, p9, p10) = (pf(5), pf(6), pf(7), pf(8), pf(9), pf(10));
     let _ = write!(
         code,
@@ -2318,7 +2328,7 @@ fn plan_with(
             break;
         }}
 {one_round}    }}
-{p6}{resync}{notify}    drain_warns(k);
+{citer}{p6}{resync}{notify}    drain_warns(k);
 }}
 
 "#

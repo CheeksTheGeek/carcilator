@@ -426,6 +426,14 @@ fn f_options() {
 }
 
 #[test]
+fn fourstate_is_verilators_spelling_of_four_state() {
+    assert!(parse("--fourstate t.v").flag("four-state"));
+    assert!(parse("--four-state t.v").flag("four-state"));
+    assert!(!parse("--fourstate --no-fourstate t.v").flag("four-state"));
+    assert!(!parse("t.v").flag("four-state"));
+}
+
+#[test]
 fn x_assign_and_x_initial() {
     let o = parse("--x-assign 0 --x-initial fast");
     assert_eq!((o.x_assign.as_str(), o.x_initial.as_str()), ("0", "fast"));

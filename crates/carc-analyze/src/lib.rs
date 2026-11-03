@@ -31,6 +31,7 @@ pub mod graph;
 pub mod layout;
 pub mod slots;
 pub mod units;
+pub mod xfree;
 
 pub use access::{Access, AccessBuf, AccessSet, SlotId};
 pub use design::{Analysis, AnalysisOptions, DefAnalysis, analyze_def, analyze_design};

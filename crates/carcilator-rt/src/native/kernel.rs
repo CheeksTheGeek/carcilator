@@ -522,8 +522,8 @@ pub struct Kernel<W> {
     loop_hist: std::collections::HashMap<u32, u64>,
     /// Threads of `final` blocks.
     pub finals: Vec<u32>,
-    /// Threads of `always @(change)` blocks that run once after the first settle (`sched.rs`
-    /// `time0_fire`); `run` wakes them.
+    /// Threads of `always @(change)` blocks Verilator makes combinational: they run once after the
+    /// first settle (`carc_ir::runs_at_time0`); `run` wakes them.
     pub time0: Vec<u32>,
     /// The statically scheduled part of the design (one evaluation of the generated schedule),
     /// run when the active and inactive regions have drained, before the NBA region (the order

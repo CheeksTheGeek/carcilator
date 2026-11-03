@@ -10,8 +10,9 @@
 //!   threads of the *parent* instance). The class is 0 for a continuous assignment that reads
 //!   nothing, 1 for one that calls nothing, 2 for the rest (every non-continuous process).
 //!   `settle()` runs after pass 1 so an `initial` block at time 0 reads settled nets;
-//! - a drain of the comb, active and inactive regions (no NBA), then the `always @(...)` blocks
-//!   that fire at time 0 (`fires_at_time0`, `divergences.md` "Value-change event controls at time 0").
+//! - a drain of the comb, active and inactive regions (no NBA). An `always @(...)` block arms at
+//!   spawn, before any `initial` block runs, so only a real change fires it at time 0
+//!   (LRM 9.4.2, `divergences.md` "Value-change event controls at time 0").
 //!
 //! Storage follows the interpreter's cells: one World field per (instance, variable), a port that
 //! aliases parent storage shares the target's field and kernel cell (`build_cells`, eagerly in
@@ -94,21 +95,16 @@ fn calls_nothing(b: &Body) -> bool {
     })
 }
 
-/// `sched.rs` `fires_at_time0`.
+/// `sched.rs` `fires_at_time0`: Verilator runs the process once at time 0 when it is
+/// combinational (`carc_ir::runs_at_time0`); any other `always @(x)` waits for a change.
 pub(crate) fn fires_at_time0(
     def: &carc_ir::Definition,
     body: &Body,
     ev: &carc_ir::EventExpr,
 ) -> bool {
-    if !ev.terms.iter().any(|t| t.edge == carc_ir::Edge::Change) || body.may_suspend() {
-        return false;
-    }
-    !body.values.iter().any(|vd| match &vd.op {
-        Op::Call { callee, .. } => match callee {
-            carc_ir::Callee::Func(f) => def.funcs[*f].kind == FuncKind::Task,
-            _ => true,
-        },
-        _ => false,
+    carc_ir::runs_at_time0(def, body, ev, |callee| match callee {
+        carc_ir::Callee::Func(f) => def.funcs[*f].kind == FuncKind::Task,
+        _ => true,
     })
 }
 
@@ -300,7 +296,6 @@ fn emit_proc<'a>(
     let tag = cx.tag();
     let d = cx.d;
     let ty = &d.types;
-    let def = &d.defs[d.insts[InstId::new(inst)].def];
     // A static `always @(list)` that runs to completion and writes one of its own sensitivity
     // variables re-triggers itself (`sched.rs` `arm_explicit`: the re-arm compares against the
     // values the terms had when the activation began). `snap` is (the argument passed to the
@@ -521,7 +516,7 @@ fn emit_proc<'a>(
     }
     let mut time0 = false;
     if let (Spawn::AlwaysSens, Sensitivity::Explicit(ev)) = (sk, sens) {
-        time0 = fires_at_time0(def, body, ev);
+        time0 = fires_at_time0(&d.defs[d.insts[InstId::new(inst)].def], body, ev);
         let mut em = Em::new(cx, body, None);
         em.term_init = true;
         let mut a = format!(

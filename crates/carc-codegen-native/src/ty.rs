@@ -6,6 +6,32 @@ use carc_ir::{ConstBits, Type, TypeId, TypeTable};
 
 pub(crate) type Res<T> = Result<T, GenError>;
 
+thread_local! {
+    /// `Design::x_initial` of the design being emitted: four-state storage starts as X, not 0.
+    static X_INIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+thread_local! {
+    /// `--x-initial-edge` of the design being emitted: every sensitivity fires once at time 0.
+    static X_INIT_EDGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Record the initial-value rules of the design about to be emitted (`design::emit`).
+pub(crate) fn set_x_init(x: bool, edge: bool) {
+    X_INIT.set(x);
+    X_INIT_EDGE.set(edge);
+}
+
+/// Does every sensitivity fire once at time 0 (`--x-initial-edge`)?
+pub(crate) fn x_init_edge() -> bool {
+    X_INIT_EDGE.get()
+}
+
+/// Do four-state variables nothing wrote start as X (LRM 6.8)?
+pub(crate) fn x_init() -> bool {
+    X_INIT.get()
+}
+
 /// Report a construct the native generator does not emit yet.
 pub(crate) fn unsup<T>(msg: impl Into<String>) -> Res<T> {
     Err(GenError::Unsupported(msg.into()))
@@ -75,7 +101,12 @@ pub(crate) fn bits_expr(c: &ConstBits) -> String {
 /// Rust type and default-value expression of a storage type (a variable or local).
 pub(crate) fn storage(t: &TypeTable, ty: TypeId) -> Res<(String, String)> {
     if let Some(i) = t.bits_info(ty) {
-        return Ok(("BitVec".into(), format!("BitVec::zero({})", i.width)));
+        let init = if i.four_state && x_init() {
+            format!("BitVec::all_x({})", i.width)
+        } else {
+            format!("BitVec::zero({})", i.width)
+        };
+        return Ok(("BitVec".into(), init));
     }
     match t.get(ty) {
         Type::Real(_) => Ok(("f64".into(), "0.0f64".into())),
@@ -95,7 +126,7 @@ pub(crate) fn storage(t: &TypeTable, ty: TypeId) -> Res<(String, String)> {
         | Type::Event
         | Type::Chandle
         | Type::Class(_)
-        | Type::Null => Ok(("Value".into(), dflt(t, ty, false))),
+        | Type::Null => Ok(("Value".into(), dflt(t, ty, x_init()))),
         other => unsup(format!("storage of type {other:?}")),
     }
 }

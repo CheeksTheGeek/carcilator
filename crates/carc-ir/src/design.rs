@@ -83,6 +83,11 @@ pub struct Design {
     /// reaches it through the DPI import of the same name.
     #[serde(default)]
     pub inline_c: Vec<InlineC>,
+    /// Four-state variables that nothing wrote start as X (`--four-state`, LRM 6.8) instead of 0
+    /// (`--x-initial 0|fast`, and every two-state design, whose types hold no X anyway). Set by
+    /// the driver after elaboration; every back end reads it, so they agree.
+    #[serde(default)]
+    pub x_initial: bool,
 }
 
 /// One `$c("...")` / `$cN("...")` whose C++ text the host compiles: the text pieces and the
@@ -142,6 +147,7 @@ impl Design {
             no_inline: Vec::new(),
             vl_rank: Vec::new(),
             inline_c: Vec::new(),
+            x_initial: false,
         }
     }
 

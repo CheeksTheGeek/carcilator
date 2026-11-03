@@ -316,7 +316,7 @@ pub struct Interp<'d> {
     pub(crate) schedule: Option<carc_schedule::Schedule>,
     /// Woken statically scheduled units, in schedule order (scheduled mode).
     pub(crate) pending_static: BTreeMap<(u8, u32, u32, u32), usize>,
-    /// `always @(x)` threads that fire once at time 0 instead of arming (see `spawn`).
+    /// `always @(x)` threads that run once at time 0 instead of arming (see `spawn`).
     pub(crate) time0_fire: Vec<usize>,
     /// `ProcKind::Preponed` processes (instance, body), run before the first event of every time
     /// step.

@@ -2273,7 +2273,30 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let l = self.b.local("$cond", ty);
         let (tb, eb, join) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
         self.set_loc(sp);
-        self.b.branch(c, tb, eb);
+        // An X or Z condition of a bit-vector `?:` evaluates both arms and merges them bit by bit
+        // (LRM 11.4.11): equal bits are kept, the others are X.
+        let unknown_cond = self.is_bits(ty) && self.bi(c).is_some_and(|i| i.four_state);
+        if unknown_cond {
+            let (xb, other) = (self.b.new_block(), self.b.new_block());
+            let one = self.b.konst(self.b.ty(c), Const::uint(1, 1));
+            let is_one = self.b.bin(BinOp::CaseEq, c, one);
+            self.b.branch(is_one, tb, other);
+            self.b.switch_to(other);
+            let zero = self.b.konst(self.b.ty(c), Const::uint(1, 0));
+            let is_zero = self.b.bin(BinOp::CaseEq, c, zero);
+            self.b.branch(is_zero, eb, xb);
+            self.b.switch_to(xb);
+            let va = self.expr(a);
+            let va = self.fit(va, ty);
+            let vb = self.expr(b);
+            let vb = self.fit(vb, ty);
+            self.set_loc(sp);
+            let m = self.b.mux(c, va, vb);
+            self.b.write(Place::Local(l), m, WriteKind::Blocking);
+            self.b.jump(join);
+        } else {
+            self.b.branch(c, tb, eb);
+        }
         for (blk, arm, kind) in [
             (tb, a, crate::codecov::SiteKind::CondThen),
             (eb, b, crate::codecov::SiteKind::CondElse),
@@ -2708,13 +2731,14 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let res = self.b.local("$sc", t);
         let (eval, skip, join) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
         self.set_loc(sp);
-        // `a` true: `||` is decided; `&&` and `->` need `r`.
-        let (on_true, on_false) = if op == BinaryOp::LogicalOr {
-            (skip, eval)
-        } else {
-            (eval, skip)
-        };
-        self.b.branch(a, on_true, on_false);
+        // `r` is skipped only when `l` is a known value that decides the result: 1 for `||`, 0
+        // for `&&` and `->`. An X or Z `l` decides nothing (`x && 0` is 0, `x && 1` is x), so `r`
+        // runs and its side effects happen (LRM 11.4.7).
+        let decides = self
+            .b
+            .konst(t, Const::uint(1, u64::from(op == BinaryOp::LogicalOr)));
+        let skip_if = self.b.bin(BinOp::CaseEq, a, decides);
+        self.b.branch(skip_if, skip, eval);
         self.b.switch_to(eval);
         let bv = self.expr(r);
         let bv = self.cond_bit(bv);
@@ -3487,6 +3511,15 @@ fn calls_stateful(e: Expression<'_>) -> bool {
     {
         return true;
     }
+    // slang folds a call of constant arguments even when the body prints (`$display` in a
+    // constant function is legal): the output of every run-time call must still appear.
+    if e.kind() == EK::Call
+        && e.is_system_call() != Some(true)
+        && e.call_subroutine()
+            .is_some_and(|s| body_has_effects(s, &mut HashSet::new()))
+    {
+        return true;
+    }
     // A string-valued user function may format `%m`: slang folds it to the declaration path,
     // while the run-time name also has the model's instance name in front (`top.t.f`).
     if e.kind() == EK::Call
@@ -3496,6 +3529,36 @@ fn calls_stateful(e: Expression<'_>) -> bool {
         return true;
     }
     e.operands().iter().any(|o| calls_stateful(*o))
+}
+
+/// Does the body of subroutine `sub`, or of a function it calls, run a system task (output,
+/// `$finish`, file I/O, ...)? Such a call has an effect that constant folding would lose.
+/// A system function counts only when it returns `void`.
+fn body_has_effects<'d>(sub: Symbol<'d>, seen: &mut HashSet<SymbolId>) -> bool {
+    if !seen.insert(sub.id()) {
+        return false;
+    }
+    let Some(body) = sub.body() else {
+        return false;
+    };
+    let mut stack = vec![body.as_sem_node()];
+    while let Some(n) = stack.pop() {
+        if let Some(e) = n.as_expression()
+            && e.kind() == EK::Call
+        {
+            if e.is_system_call() == Some(true) {
+                if e.expr_type().is_none_or(|t| t.canonical().is_void()) {
+                    return true;
+                }
+            } else if let Some(callee) = e.call_subroutine()
+                && body_has_effects(callee, seen)
+            {
+                return true;
+            }
+        }
+        stack.extend(n.children());
+    }
+    false
 }
 
 /// `$typename` of a class or covergroup somewhere in `e`: slang folds it with its own spelling,

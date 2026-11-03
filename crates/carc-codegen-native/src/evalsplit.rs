@@ -136,10 +136,10 @@ pub(crate) fn split(
     if n_trig + n_grp < MIN_GROUPS {
         return None;
     }
-    // the sampling lines, then the two statements that clear `xie` and `tz`
+    // the sampling lines, then the statement that clears `xie`
     let mut lines: Vec<&str> = sample.lines().collect();
-    let tail_start = lines.len().checked_sub(2)?;
-    if lines[tail_start].trim() != "xie = false;" || lines[tail_start + 1].trim() != "tz = false;" {
+    let tail_start = lines.len().checked_sub(1)?;
+    if lines[tail_start].trim() != "xie = false;" {
         return None;
     }
     lines.truncate(tail_start);
@@ -160,10 +160,8 @@ pub(crate) fn split(
     let d = format!("D{defn}");
     let tcalls = chunk_fns(
         "evs",
-        &format!(
-            "s: &mut {d}, k: &mut Kernel<World>, xie: bool, tz: bool, tv: &mut [bool; {n_trig}]"
-        ),
-        "s, k, xie, tz, &mut tv",
+        &format!("s: &mut {d}, k: &mut Kernel<World>, xie: bool, tv: &mut [bool; {n_trig}]"),
+        "s, k, xie, &mut tv",
         &tstmts,
         &mut code,
         &mut functions,
@@ -181,9 +179,7 @@ pub(crate) fn split(
     let copy_calls = chunk_fns("evc", &gp, "s, k, &gv", &cb, &mut code, &mut functions);
     let commit_calls = chunk_fns("evm", &gp, "s, k, &gv", &mb, &mut code, &mut functions);
     Some(Split {
-        sample: format!(
-            "        let mut tv = [false; {n_trig}];\n{tcalls}        xie = false;\n        tz = false;\n"
-        ),
+        sample: format!("        let mut tv = [false; {n_trig}];\n{tcalls}        xie = false;\n"),
         gflags: format!("        let mut gv = [false; {n_grp}];\n{gcalls}"),
         copyin: copy_calls,
         run: run_calls,
@@ -236,7 +232,7 @@ mod tests {
             gflags.push_str(&format!("        let g{i} = t{i};\n"));
             run.push_str(&format!("        if g{i} {{ \nu_{i}(s);\n        }}\n"));
         }
-        sample.push_str("        xie = false;\n        tz = false;\n");
+        sample.push_str("        xie = false;\n");
         assert!(split(0, n, n, &sample, &gflags, "", &run, "").is_some());
         assert!(split(0, 10, 10, "", "", "", "", "").is_none());
         let sp = split(0, n, n, &sample, &gflags, "", &run, "").expect("split");

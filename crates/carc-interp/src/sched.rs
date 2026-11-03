@@ -2223,22 +2223,14 @@ impl<'d> Interp<'d> {
     }
 
     /// Whether `always @(ev) body` runs once at time 0 (divergences.md, "Value-change event
-    /// controls at time 0"): the event list has a plain value-change term and the body never
-    /// suspends. `V3SenExprBuilder.h:createTerm` reports `ET_CHANGED`/`ET_HYBRID` terms as firing at
-    /// initialization (`V3SchedTrigger.cpp:693-705` sets the trigger bit once); a body with
-    /// timing is a coroutine whose entry wait is not that trigger.
+    /// controls at time 0"): Verilator makes it combinational (`carc_ir::runs_at_time0`); every
+    /// other `always @(x)` waits for a change (LRM 9.4.2).
     fn fires_at_time0(&self, def: DefId, body: &Body, ev: &EventExpr) -> bool {
-        if !ev.terms.iter().any(|t| t.edge == Edge::Change) || body.may_suspend() {
-            return false;
-        }
         let d = self.d;
-        !body.values.iter().any(|vd| match &vd.op {
-            Op::Call { callee, .. } => match callee {
-                Callee::Func(f) => d.defs[def].funcs[*f].kind == FuncKind::Task,
-                Callee::Pkg(p, f) => d.packages[*p].funcs[*f].kind == FuncKind::Task,
-                _ => true,
-            },
-            _ => false,
+        carc_ir::runs_at_time0(&d.defs[def], body, ev, |callee| match callee {
+            Callee::Func(f) => d.defs[def].funcs[*f].kind == FuncKind::Task,
+            Callee::Pkg(p, f) => d.packages[*p].funcs[*f].kind == FuncKind::Task,
+            _ => true,
         })
     }
 

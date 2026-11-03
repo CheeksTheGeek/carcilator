@@ -1,5 +1,4 @@
 [0] a=1
-[0] b or posedge clk2 b=0 clk2=0
 [2] i=6 start
 [3] i=6 end
 [3] a=0

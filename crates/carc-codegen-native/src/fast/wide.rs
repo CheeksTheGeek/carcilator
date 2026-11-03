@@ -37,7 +37,7 @@ impl Fast<'_> {
     }
 
     /// Does a place have a wide root or select?
-    fn place_wide(&mut self, p: &Place) -> bool {
+    pub(super) fn place_wide(&mut self, p: &Place) -> bool {
         match self.resolve(p) {
             Ok(l) => l.root_w > 128 || l.w > 128,
             Err(_) => false,
@@ -158,7 +158,10 @@ impl Fast<'_> {
             Op::Read(p) => {
                 let (w, _) = self.vwd(vid)?;
                 let e = self.read_place_w(p, w)?;
-                self.set(vid, &e);
+                // a read taken in place (`plan_alias`) has no local: its uses name the field
+                if !self.alias.contains_key(&vid) {
+                    self.set(vid, &e);
+                }
             }
             Op::Write { place, value, kind } => {
                 let nba = match kind {
@@ -167,14 +170,14 @@ impl Fast<'_> {
                     _ => return unsup("delayed non-blocking write, force or deassign"),
                 };
                 let (vw, _) = self.vwd(*value)?;
-                let s = self.store_w(place, &Self::vn(*value), vw, nba)?;
+                let s = self.store_w(place, &self.vn(*value), vw, nba)?;
                 self.out.push_str(&s);
             }
             Op::Un(op, a) => {
                 use carc_ir::UnOp as U;
                 let (w, _) = self.vwd(vid)?;
                 let (wa, _) = self.vwd(*a)?;
-                let x = Self::vn(*a);
+                let x = self.vn(*a);
                 let (e, ew) = match op {
                     U::Not => (masked(&format!("w_not(&{x})"), wa), wa),
                     U::RedAnd => (format!("(w_all(&{x}, {wa}) as u8)"), 1),
@@ -204,7 +207,7 @@ impl Fast<'_> {
                 let mut sh = tot;
                 for (v, x) in vs.iter().zip(&ws) {
                     sh -= x;
-                    let arr = as_arr(&Self::vn(*v), *x);
+                    let arr = as_arr(&self.vn(*v), *x);
                     let _ = write!(s, "w_ins(&mut r, {tot}, {sh}, {x}, &{arr}); ");
                 }
                 s.push_str("r }");
@@ -217,7 +220,7 @@ impl Fast<'_> {
                 if tot == 0 || tot > MAX_WIDE {
                     return unsup("replication of unsupported width");
                 }
-                let arr = as_arr(&Self::vn(*a), wa);
+                let arr = as_arr(&self.vn(*a), wa);
                 let s = if wa == 1 {
                     // `{n{b}}` of one bit: all ones or all zeros, no per-copy insert
                     format!(
@@ -237,9 +240,9 @@ impl Fast<'_> {
                 let (wv, _) = self.vwd(*value)?;
                 let off = self.index_of(*lsb)?;
                 let base = if wv > 128 {
-                    Self::vn(*value)
+                    self.vn(*value)
                 } else {
-                    conv(&Self::vn(*value), wv, wv.max(129))
+                    conv(&self.vn(*value), wv, wv.max(129))
                 };
                 let rw = wv.max(129);
                 let e = sel_expr_w(&base, rw, &off, *width);
@@ -248,15 +251,15 @@ impl Fast<'_> {
             Op::ZExt(a) | Op::Trunc(a) | Op::Cast(a) => {
                 let (w, _) = self.vwd(vid)?;
                 let (wa, _) = self.vwd(*a)?;
-                self.set(vid, &conv(&Self::vn(*a), wa, w));
+                self.set(vid, &conv(&self.vn(*a), wa, w));
             }
             Op::SExt(a) => {
                 let (w, _) = self.vwd(vid)?;
                 let (wa, _) = self.vwd(*a)?;
                 if w <= wa {
-                    self.set(vid, &conv(&Self::vn(*a), wa, w));
+                    self.set(vid, &conv(&self.vn(*a), wa, w));
                 } else {
-                    self.set(vid, &self.wext(&Self::vn(*a), wa, w, true));
+                    self.set(vid, &self.wext(&self.vn(*a), wa, w, true));
                 }
             }
             Op::Mux(c, a, b) => {
@@ -268,12 +271,13 @@ impl Fast<'_> {
                     vid,
                     &format!(
                         "(if {} {{ {} }} else {{ {} }})",
-                        Self::truth(&Self::vn(*c), wc),
-                        conv(&Self::vn(*a), wa, w),
-                        conv(&Self::vn(*b), wb, w)
+                        Self::truth(&self.vn(*c), wc),
+                        conv(&self.vn(*a), wa, w),
+                        conv(&self.vn(*b), wb, w)
                     ),
                 );
             }
+            Op::Call { callee, args } => self.emit_call(vid, vd, callee, args)?,
             other => return unsup(format!("wide operation {other:?} in the static path")),
         }
         Ok(())
@@ -292,7 +296,7 @@ impl Fast<'_> {
         let (wa, sa) = self.vwd(a)?;
         let (wb, sb) = self.vwd(b)?;
         let _ = vd;
-        let (xa, xb) = (Self::vn(a), Self::vn(b));
+        let (xa, xb) = (self.vn(a), self.vn(b));
         match op {
             B::LogAnd | B::LogOr | B::LogImpl | B::LogEquiv => {
                 let (ta, tb) = (Self::truth(&xa, wa), Self::truth(&xb, wb));
@@ -368,7 +372,8 @@ impl Fast<'_> {
                     zero(rw)
                 ),
             },
-            _ => return unsup("wide local or parameter"),
+            Root::Local(n) => n.clone(),
+            _ => return unsup("wide parameter"),
         })
     }
 
@@ -422,8 +427,11 @@ impl Fast<'_> {
             return Ok(out);
         }
         let l = self.resolve(p)?;
-        if matches!(l.root, Root::Const(_) | Root::Local(_)) {
-            return unsup("write to a wide local or parameter");
+        if matches!(l.root, Root::Const(_)) {
+            return unsup("write to a wide parameter");
+        }
+        if nba && matches!(l.root, Root::Local(_)) {
+            return unsup("non-blocking write to a local");
         }
         if nba && self.fsig.is_some() {
             return unsup("non-blocking write in a called function");

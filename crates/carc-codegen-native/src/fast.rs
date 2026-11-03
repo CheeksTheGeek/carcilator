@@ -31,6 +31,7 @@ use std::rc::Rc;
 
 mod layout;
 mod quad;
+mod scan;
 mod wide;
 pub(crate) use quad::{CellInfo, no_quad, quad_cells};
 pub(crate) use wide::PRELUDE_WIDE;
@@ -547,6 +548,11 @@ pub(crate) struct Fast<'a> {
     lbl: Option<layout::Layout>,
     /// Position (in `lbl`) of the block being emitted.
     cur_pos: usize,
+    /// Values read in place (`plan_alias`).
+    alias: HashMap<ValueId, String>,
+    /// Guarded scans of the unit (`scan.rs`) and the block being emitted.
+    scans: Vec<scan::ScanPlan>,
+    cur_blk: usize,
     /// Native variables read: (instance path prefix, variable, owner Definition).
     pub rd: Vec<(String, usize, DefId)>,
     /// Native variables written: (prefix, variable, owner, non-blocking).
@@ -684,6 +690,22 @@ fn w_of(d: &Design, t: carc_ir::TypeId) -> Res<(u32, bool)> {
     }
 }
 
+/// As [`w_of`], also admitting a two-state vector wider than 128 bits (a `[u64; K]` local,
+/// parameter or result of a function).
+fn wl_of(d: &Design, t: carc_ir::TypeId) -> Res<(u32, bool)> {
+    match d.types.bits_info(t) {
+        // `CARC_NO_WIDE_FUNC=1` (generation time) restores the 128-bit limit for an A/B run
+        Some(i)
+            if !i.four_state
+                && (1..=MAX_WIDE).contains(&i.width)
+                && (i.width <= 128 || std::env::var_os("CARC_NO_WIDE_FUNC").is_none()) =>
+        {
+            Ok((i.width, i.signed))
+        }
+        _ => w_of(d, t),
+    }
+}
+
 impl<'a> Fast<'a> {
     pub fn new(
         d: &'a Design,
@@ -703,6 +725,9 @@ impl<'a> Fast<'a> {
             multi: body.blocks.len() > 1,
             lbl: None,
             cur_pos: 0,
+            alias: HashMap::new(),
+            scans: Vec::new(),
+            cur_blk: 0,
             rd: Vec::new(),
             wr: Vec::new(),
             proc: None,
@@ -866,8 +891,94 @@ impl<'a> Fast<'a> {
         }
     }
 
-    fn vn(v: ValueId) -> String {
-        format!("v{}", v.index())
+    /// Name of a value: its local, or (a wide read that needs no copy, `plan_alias`) the storage
+    /// expression it reads.
+    fn vn(&self, v: ValueId) -> String {
+        match self.alias.get(&v) {
+            Some(e) => e.clone(),
+            None => format!("v{}", v.index()),
+        }
+    }
+
+    /// Values that are the read of a whole wide variable the body never writes, mapped to the
+    /// storage expression. Such a value is the same wherever it is used inside the body, so it
+    /// needs no copy (a `[u64; K]` local) at the read: every use reads the field in place. A
+    /// loop that reads a 1,000-bit register file per iteration copied 128 bytes per read.
+    /// Only for a body of plain operations (a call or system task may write the variable).
+    fn plan_alias(&mut self) {
+        if self.proc.is_some() || std::env::var_os("CARC_NO_ALIAS").is_some() {
+            return;
+        }
+        let body = self.body;
+        let plain = body.values.iter().all(|vd| {
+            matches!(
+                vd.op,
+                Op::Read(_)
+                    | Op::Write { .. }
+                    | Op::Const(_)
+                    | Op::Un(..)
+                    | Op::Bin(..)
+                    | Op::Inside(..)
+                    | Op::Concat(_)
+                    | Op::Replicate(..)
+                    | Op::Extract { .. }
+                    | Op::ZExt(_)
+                    | Op::SExt(_)
+                    | Op::Trunc(_)
+                    | Op::Cast(_)
+                    | Op::Mux(..)
+            )
+        });
+        if !plain {
+            return;
+        }
+        let mut written: std::collections::HashSet<(String, usize)> = Default::default();
+        for vd in body.values.iter() {
+            if let Op::Write { place, .. } = &vd.op {
+                let mut ps = vec![place];
+                while let Some(p) = ps.pop() {
+                    match p {
+                        Place::Concat(qs) => ps.extend(qs.iter()),
+                        p => match self.resolve(p) {
+                            Ok(Loc {
+                                root: Root::Field(pre, v, _) | Root::QF(pre, v, _),
+                                ..
+                            }) => {
+                                written.insert((pre, v));
+                            }
+                            Ok(_) => {}
+                            // a write this emitter cannot place: no value is safe to share
+                            Err(_) => return,
+                        },
+                    }
+                }
+            }
+        }
+        for (id, vd) in body.values.iter_enumerated() {
+            let Op::Read(p) = &vd.op else { continue };
+            let wide = self
+                .d
+                .types
+                .bits_info(vd.ty)
+                .is_some_and(|i| !i.four_state && i.width > 128);
+            if !wide {
+                continue;
+            }
+            if let Ok(Loc {
+                root: Root::Field(pre, v, _),
+                root_w,
+                off: Off::Const(0),
+                w,
+                ..
+            }) = self.resolve(p)
+                && w == root_w
+                && root_w > 128
+                && !written.contains(&(pre.clone(), v))
+                && self.vwd(id).is_ok_and(|(vw, _)| vw == w)
+            {
+                self.alias.insert(id, format!("{pre}.v{v}"));
+            }
+        }
     }
 
     /// Resolve a place to its storage, offset and width.
@@ -892,7 +1003,7 @@ impl<'a> Fast<'a> {
             }
             Place::Local(l) => {
                 let t = self.body.locals[*l].ty;
-                let (w, _) = w_of(self.d, t)?;
+                let (w, _) = wl_of(self.d, t)?;
                 Loc {
                     root: Root::Local(format!("l{}", l.index())),
                     root_w: w,
@@ -1044,7 +1155,7 @@ impl<'a> Fast<'a> {
     fn index_of(&mut self, v: ValueId) -> Res<Off> {
         if self.is_q(v) {
             let (_, signed, _) = self.qinfo(v)?;
-            return Ok(Off::Dyn(format!("{}.index({signed})", Self::vn(v))));
+            return Ok(Off::Dyn(format!("{}.index({signed})", self.vn(v))));
         }
         let (w, signed) = self.vw(v)?;
         if let Some((c, _)) = self.consts.get(&v) {
@@ -1059,7 +1170,7 @@ impl<'a> Fast<'a> {
             };
             return Ok(Off::Const(x));
         }
-        let n = Self::vn(v);
+        let n = self.vn(v);
         Ok(Off::Dyn(if signed {
             if w <= 64 {
                 format!("Some({} as i64)", sx(&n, w, 64))
@@ -1367,9 +1478,9 @@ impl<'a> Fast<'a> {
             .unwrap_or(64);
         let t = tyd(wd);
         if self.multi {
-            let _ = writeln!(self.out, "{} = {e};", Self::vn(v));
+            let _ = writeln!(self.out, "{} = {e};", self.vn(v));
         } else {
-            let _ = writeln!(self.out, "let {}: {t} = {e};", Self::vn(v));
+            let _ = writeln!(self.out, "let {}: {t} = {e};", self.vn(v));
         }
     }
 
@@ -1446,12 +1557,9 @@ impl<'a> Fast<'a> {
                 }
                 let (vw, val) = if self.is_q(*value) {
                     let (w, _, _) = self.qinfo(*value)?;
-                    (
-                        w,
-                        format!("({}.to_int({w}) as {})", Self::vn(*value), ty(w)),
-                    )
+                    (w, format!("({}.to_int({w}) as {})", self.vn(*value), ty(w)))
                 } else {
-                    (self.vw(*value)?.0, Self::vn(*value))
+                    (self.vw(*value)?.0, self.vn(*value))
                 };
                 let s = self.store(place, &val, vw, nba)?;
                 self.out.push_str(&s);
@@ -1459,7 +1567,7 @@ impl<'a> Fast<'a> {
             Op::Un(op, a) => {
                 let (w, _) = w_of(self.d, vd.ty)?;
                 let (wa, _) = self.vw(*a)?;
-                self.set(vid, &un_expr(*op, &Self::vn(*a), wa, w));
+                self.set(vid, &un_expr(*op, &self.vn(*a), wa, w));
             }
             Op::Bin(op, a, b) => self.emit_bin(vid, vd, *op, *a, *b)?,
             Op::Concat(vs) => {
@@ -1478,7 +1586,7 @@ impl<'a> Fast<'a> {
                 let mut sh = tot;
                 for (v, x) in vs.iter().zip(&ws) {
                     sh -= x;
-                    parts.push(format!("(({} as {}) << {sh})", Self::vn(*v), ty(tot)));
+                    parts.push(format!("(({} as {}) << {sh})", self.vn(*v), ty(tot)));
                 }
                 let e = if parts.is_empty() {
                     "0".to_string()
@@ -1494,28 +1602,28 @@ impl<'a> Fast<'a> {
                 if tot == 0 || tot > 128 {
                     return unsup("replication wider than 128 bits");
                 }
-                self.set(vid, &conv(&rep_expr(&Self::vn(*a), wa, *n), tot, w));
+                self.set(vid, &conv(&rep_expr(&self.vn(*a), wa, *n), tot, w));
             }
             Op::Extract { value, lsb, width } => {
                 let (w, _) = w_of(self.d, vd.ty)?;
                 let (wv, _) = self.vw(*value)?;
                 let off = self.index_of(*lsb)?;
-                let e = self.sel_expr(&Self::vn(*value), wv, &off, *width);
+                let e = self.sel_expr(&self.vn(*value), wv, &off, *width);
                 self.set(vid, &conv(&e, *width, w));
             }
             Op::ZExt(a) | Op::Trunc(a) | Op::Cast(a) => {
                 let (w, _) = self.conv_w(vid, vd.ty, &[*a])?;
                 let (wa, _) = self.vw(*a)?;
-                self.set(vid, &conv(&Self::vn(*a), wa, w));
+                self.set(vid, &conv(&self.vn(*a), wa, w));
             }
             Op::SExt(a) => {
                 let (w, _) = self.conv_w(vid, vd.ty, &[*a])?;
                 let (wa, _) = self.vw(*a)?;
                 if w <= wa {
-                    self.set(vid, &conv(&Self::vn(*a), wa, w));
+                    self.set(vid, &conv(&self.vn(*a), wa, w));
                 } else {
                     let m = w.max(wa);
-                    let s = sx(&Self::vn(*a), wa, m);
+                    let s = sx(&self.vn(*a), wa, m);
                     self.set(vid, &masked(&format!("({s} as {})", ty(w)), w));
                 }
             }
@@ -1529,9 +1637,9 @@ impl<'a> Fast<'a> {
                     vid,
                     &format!(
                         "(if {} != 0 {{ {} }} else {{ {} }})",
-                        Self::vn(*c),
-                        conv(&Self::vn(*a), wa, w),
-                        conv(&Self::vn(*b), wb, w)
+                        self.vn(*c),
+                        conv(&self.vn(*a), wa, w),
+                        conv(&self.vn(*b), wb, w)
                     ),
                 );
             }
@@ -1595,7 +1703,7 @@ impl<'a> Fast<'a> {
         );
         let name = format!("f{}_{}", key.0, key.1);
         let ret_w = match d.types.bits_info(func.ret) {
-            Some(_) => Some(w_of(d, func.ret)?.0),
+            Some(_) => Some(wl_of(d, func.ret)?.0),
             None if matches!(d.types.get(func.ret), Type::Void) => None,
             None => return unsup("function returning a non-bit value"),
         };
@@ -1606,7 +1714,7 @@ impl<'a> Fast<'a> {
             if dir == ArgDir::Ref {
                 return unsup("ref argument in the static path");
             }
-            params.push((p.index(), dir, w_of(d, l.ty)?.0));
+            params.push((p.index(), dir, wl_of(d, l.ty)?.0));
         }
         if func.lifetime == Lifetime::Static && !static_locals_fresh(&d.types, cbody) {
             return unsup("static function keeps a local between calls");
@@ -1677,17 +1785,23 @@ impl<'a> Fast<'a> {
             let (_, dir, pw) = params[k];
             match (a, dir) {
                 (Arg::Val(v), ArgDir::Input) => {
-                    let (wv, _) = self.vw(*v)?;
-                    call_args.push(conv(&Self::vn(*v), wv, pw));
+                    let (wv, _) = self.vwd(*v)?;
+                    call_args.push(conv(&self.vn(*v), wv, pw));
                 }
                 (Arg::Place(p), ArgDir::Output | ArgDir::Inout) => {
                     let t = format!("ct{}_{k}", vid.index());
                     let init = if dir == ArgDir::Inout {
-                        self.read_place(p, pw)?
+                        if pw > 128 {
+                            self.read_place_w(p, pw)?
+                        } else {
+                            self.read_place(p, pw)?
+                        }
+                    } else if pw > 128 {
+                        zero(pw)
                     } else {
                         format!("0{}", ty(pw))
                     };
-                    let _ = writeln!(self.out, "let mut {t}: {} = {init};", ty(pw));
+                    let _ = writeln!(self.out, "let mut {t}: {} = {init};", tyd(pw));
                     call_args.push(format!("&mut {t}"));
                     copy_out.push((p.clone(), t, pw));
                 }
@@ -1704,11 +1818,15 @@ impl<'a> Fast<'a> {
             call_args.join(", ")
         );
         for (p, t, pw) in copy_out {
-            let stmt = self.store(&p, &t, pw, false)?;
+            let stmt = if pw > 128 || self.place_wide(&p) {
+                self.store_w(&p, &t, pw, false)?
+            } else {
+                self.store(&p, &t, pw, false)?
+            };
             self.out.push_str(&stmt);
         }
         if let Some(rw) = ret_w {
-            let (vw, _) = self.vw(vid)?;
+            let (vw, _) = self.vwd(vid)?;
             self.set(vid, &conv(&r, rw, vw));
         }
         let _ = vd;
@@ -1761,7 +1879,7 @@ impl<'a> Fast<'a> {
             match (a, dir) {
                 (Arg::Val(v), ArgDir::Input) => {
                     let (wv, _) = self.vw(*v)?;
-                    call_args.push(conv(&Self::vn(*v), wv, pw));
+                    call_args.push(conv(&self.vn(*v), wv, pw));
                 }
                 (Arg::Place(p), ArgDir::Output | ArgDir::Inout) => {
                     let t = format!("ct{}_{k}", vid.index());
@@ -1896,7 +2014,7 @@ impl<'a> Fast<'a> {
                 None => Ok(None),
                 Some(Arg::Val(x)) => {
                     let (w, _) = self.vw(*x)?;
-                    let e = Self::vn(*x);
+                    let e = self.vn(*x);
                     Ok(Some(format!(
                         "((({e} as u128) << {}) as i128 >> {}) as i64",
                         128 - w,
@@ -2006,7 +2124,7 @@ impl<'a> Fast<'a> {
                     let Some(first) = vals.first() else {
                         return unsup("file display without a descriptor");
                     };
-                    (Some(format!("{} as u32", Self::vn(*first))), &vals[1..])
+                    (Some(format!("{} as u32", self.vn(*first))), &vals[1..])
                 } else {
                     (None, &vals[..])
                 };
@@ -2023,7 +2141,7 @@ impl<'a> Fast<'a> {
                     let (w, signed) = self.vw(*v)?;
                     parts.push(format!(
                         "FmtArg {{ value: FmtVal::Bits(&bv({w}, {} as u128)), signed: {signed} }}",
-                        Self::vn(*v)
+                        self.vn(*v)
                     ));
                 }
                 let nl = if *kind == carc_ir::DisplayKind::Display {
@@ -2061,7 +2179,7 @@ impl<'a> Fast<'a> {
             SysFn::AssertCtl { directives } => {
                 let arg = |i: usize| {
                     vals.get(i)
-                        .map_or("0u32".to_string(), |v| format!("({} as u32)", Self::vn(*v)))
+                        .map_or("0u32".to_string(), |v| format!("({} as u32)", self.vn(*v)))
                 };
                 let _ = writeln!(
                     self.out,
@@ -2140,7 +2258,7 @@ impl<'a> Fast<'a> {
                 };
                 match vals.first() {
                     Some(fd) => {
-                        let _ = writeln!(self.out, "{cx}.{m}({} as u32);", Self::vn(*fd));
+                        let _ = writeln!(self.out, "{cx}.{m}({} as u32);", self.vn(*fd));
                     }
                     None if m == "fflush" => {
                         let _ = writeln!(self.out, "{cx}.fflush_all();");
@@ -2164,7 +2282,7 @@ impl<'a> Fast<'a> {
         let (w, _) = w_of(self.d, vd.ty)?;
         let (wa, sa) = self.vw(a)?;
         let (wb, sb) = self.vw(b)?;
-        let e = bin_expr(op, &Self::vn(a), wa, sa, &Self::vn(b), wb, sb, w)?;
+        let e = bin_expr(op, &self.vn(a), wa, sa, &self.vn(b), wb, sb, w)?;
         self.set(vid, &e);
         Ok(())
     }
@@ -2176,7 +2294,7 @@ impl<'a> Fast<'a> {
     /// `casex_match`, `wild_eq`).
     fn case_cond(&self, value: ValueId, it: &CaseItem, mode: CaseMode) -> Res<String> {
         let (wv, sv) = self.vw(value)?;
-        let xv = Self::vn(value);
+        let xv = self.vn(value);
         match it {
             CaseItem::Value(i) => {
                 let (val, unk, wi) = match self.wild.get(i) {
@@ -2187,7 +2305,7 @@ impl<'a> Fast<'a> {
                         return Ok(format!(
                             "{} == {}",
                             conv(&xv, wv, wv.max(wi)),
-                            conv(&Self::vn(*i), wi, wv.max(wi))
+                            conv(&self.vn(*i), wi, wv.max(wi))
                         ));
                     }
                 };
@@ -2224,11 +2342,7 @@ impl<'a> Fast<'a> {
                         conv(x, wx, m)
                     }
                 };
-                let (v, l, h) = (
-                    ext(&xv, wv),
-                    ext(&Self::vn(*lo), wl),
-                    ext(&Self::vn(*hi), wh),
-                );
+                let (v, l, h) = (ext(&xv, wv), ext(&self.vn(*lo), wl), ext(&self.vn(*hi), wh));
                 Ok(format!("({v} >= {l} && {v} <= {h})"))
             }
         }
@@ -2241,6 +2355,15 @@ impl<'a> Fast<'a> {
     /// The jump to block `b` as the leaf of an expression: the block number the `loop`/`match`
     /// form assigns to `blk`, or a `break` out of the label of the block (structured form).
     fn jleaf(&self, b: BlockId) -> String {
+        // a jump of a guarded scan's body to its latch leaves the loop (`scan.rs`)
+        let b = match self
+            .scans
+            .iter()
+            .find(|p| b.index() == p.latch && p.hit.contains(&self.cur_blk))
+        {
+            Some(p) => BlockId::new(p.exit),
+            None => b,
+        };
         match &self.lbl {
             Some(l) => {
                 let q = l.pos[&b.index()];
@@ -2269,7 +2392,7 @@ impl<'a> Fast<'a> {
             match &blk.term {
                 Terminator::Delay { amount, resume } => {
                     let (w, _) = self.vw(*amount)?;
-                    let n = Self::vn(*amount);
+                    let n = self.vn(*amount);
                     let t = if w <= 64 {
                         format!("({n} as u64).saturating_mul({}u64)", sp.tf)
                     } else {
@@ -2313,7 +2436,7 @@ impl<'a> Fast<'a> {
             match &blk.term {
                 Terminator::Delay { amount, resume } => {
                     let (w, _) = self.vw(*amount)?;
-                    let n = Self::vn(*amount);
+                    let n = self.vn(*amount);
                     let t = if w <= 64 {
                         format!("({n} as u64).saturating_mul({tf}u64)")
                     } else {
@@ -2381,7 +2504,7 @@ impl<'a> Fast<'a> {
             } => {
                 let e = format!(
                     "if {} != 0 {{ {} }} else {{ {} }}",
-                    Self::vn(*cond),
+                    self.vn(*cond),
                     self.jleaf(*then_),
                     self.jleaf(*else_)
                 );
@@ -2448,11 +2571,15 @@ impl<'a> Fast<'a> {
                     }
                     match (ret, v) {
                         (Some(rw), Some(v)) => {
-                            let (wv, _) = self.vw(*v)?;
-                            let _ = writeln!(self.out, "return {};", conv(&Self::vn(*v), wv, rw));
+                            let (wv, _) = self.vwd(*v)?;
+                            let _ = writeln!(self.out, "return {};", conv(&self.vn(*v), wv, rw));
                         }
                         (Some(rw), None) => {
-                            let _ = writeln!(self.out, "return 0{};", ty(rw));
+                            if rw > 128 {
+                                let _ = writeln!(self.out, "return {};", zero(rw));
+                            } else {
+                                let _ = writeln!(self.out, "return 0{};", ty(rw));
+                            }
                         }
                         (None, _) => self.out.push_str("return;\n"),
                     }
@@ -2463,7 +2590,7 @@ impl<'a> Fast<'a> {
                     self.out.push_str("return;\n");
                 }
                 (FMode::Value, Some(v)) => {
-                    let _ = writeln!(self.out, "return {};", Self::vn(*v));
+                    let _ = writeln!(self.out, "return {};", self.vn(*v));
                 }
                 (FMode::Value, None) => return unsup("initialiser without a value"),
             },
@@ -2533,14 +2660,14 @@ impl<'a> Fast<'a> {
             }
         };
         let mut text = String::new();
-        let rty = ret_w.map_or(String::new(), |w| format!(" -> {}", ty(w)));
+        let rty = ret_w.map_or(String::new(), |w| format!(" -> {}", tyd(w)));
         let mut extra = String::new();
         if let Some(sig) = &self.fsig {
             for (l, dir, w) in &sig.params {
                 if *dir == ArgDir::Input {
-                    let _ = write!(extra, ", a{l}: {}", ty(*w));
+                    let _ = write!(extra, ", a{l}: {}", tyd(*w));
                 } else {
-                    let _ = write!(extra, ", o{l}: &mut {}", ty(*w));
+                    let _ = write!(extra, ", o{l}: &mut {}", tyd(*w));
                 }
             }
         }
@@ -2562,12 +2689,13 @@ impl<'a> Fast<'a> {
         if self.quad {
             text.push_str("use carcilator_rt::native::quad::Q;\n");
         }
+        self.plan_alias();
         if !self.multi {
             self.plan_sink(&body.blocks[entry].ops);
         }
         for (id, l) in body.locals.iter_enumerated() {
-            let (w, _) = w_of(self.d, l.ty)?;
-            let _ = writeln!(text, "let mut l{}: {} = 0;", id.index(), ty(w));
+            let (w, _) = wl_of(self.d, l.ty)?;
+            let _ = writeln!(text, "let mut l{}: {} = {};", id.index(), tyd(w), zero(w));
         }
         if let Some(sig) = &self.fsig {
             for (l, dir, _) in &sig.params {
@@ -2595,7 +2723,7 @@ impl<'a> Fast<'a> {
         }
         if self.multi {
             for (id, vd) in body.values.iter_enumerated() {
-                if matches!(vd.op, Op::Write { .. }) {
+                if matches!(vd.op, Op::Write { .. }) || self.alias.contains_key(&id) {
                     continue;
                 }
                 // System tasks have no value; string constants are used by name.
@@ -2634,13 +2762,14 @@ impl<'a> Fast<'a> {
             // jump is a `break`) and `loop`s (a backward jump is a `continue`), not as a
             // `loop { match blk }` dispatch (`layout.rs`). `CARC_OLD_CFG=1` (generation time)
             // keeps the dispatch for an A/B run.
-            let order = if mode == FMode::Unit && std::env::var_os("CARC_OLD_CFG").is_none() {
+            let order = if mode != FMode::Proc && std::env::var_os("CARC_OLD_CFG").is_none() {
                 self.block_layout(entry, reach.as_ref())
             } else {
                 None
             };
             let structured_layout = order.is_some();
             if let Some(l) = order {
+                self.scans = self.find_scans(&l);
                 self.lbl = Some(l);
             } else {
                 let _ = writeln!(
@@ -2661,12 +2790,22 @@ impl<'a> Fast<'a> {
                     }
                 }
                 let start = self.out.len();
+                self.cur_blk = bid.index();
                 if !structured_layout {
                     let _ = writeln!(self.out, "{} => {{", bid.index());
                 }
                 for v in &blk.ops {
                     self.emit_op(*v, &body.values[*v])?;
                     ops += 1;
+                }
+                for p in self.scans.clone().iter().filter(|p| p.pre == bid.index()) {
+                    // the loop starts at the one iteration that can match (`scan.rs`)
+                    let x = self.read_place(&p.x_place, p.xw)?;
+                    let _ = writeln!(
+                        self.out,
+                        "{{ let xs = ({x}) as u128; l{} = if xs >= {}u128 && xs < {}u128 {{ xs as {} }} else {{ {} }}; }}",
+                        p.local, p.a, p.n, p.lty, p.n
+                    );
                 }
                 self.emit_term(blk, mode)?;
                 if !structured_layout {
@@ -2967,7 +3106,7 @@ impl<'a> Fast<'a> {
                 r.to_bits()
             )));
         }
-        let n = Self::vn(amount);
+        let n = self.vn(amount);
         Ok(Some(format!(
             "fn tkp{pid}() -> u64 {{\n{decl}{head}({n} as u64).saturating_mul({tf}u64)\n}}\n\nfn tk{pid}(w: &mut World, k: &mut Kernel<World>) {{\n{decl}{head}{toggle}}}\n\n"
         )))

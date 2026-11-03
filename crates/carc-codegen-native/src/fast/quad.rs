@@ -53,9 +53,9 @@ impl Fast<'_> {
     fn qx(&self, v: ValueId) -> Res<String> {
         let (w, _, _) = self.qinfo(v)?;
         if self.is_q(v) {
-            Ok(Self::vn(v))
+            Ok(self.vn(v))
         } else {
-            Ok(format!("Q::int({w}, {} as u128)", Self::vn(v)))
+            Ok(format!("Q::int({w}, {} as u128)", self.vn(v)))
         }
     }
 
@@ -75,9 +75,9 @@ impl Fast<'_> {
         let (w, _, four) = self.qinfo(vid)?;
         if four {
             if self.multi {
-                let _ = writeln!(self.out, "{} = {e};", Self::vn(vid));
+                let _ = writeln!(self.out, "{} = {e};", self.vn(vid));
             } else {
-                let _ = writeln!(self.out, "let {}: Q = {e};", Self::vn(vid));
+                let _ = writeln!(self.out, "let {}: Q = {e};", self.vn(vid));
             }
         } else {
             self.set(vid, &format!("(({e}).to_int({w}) as {})", ty(w)));
@@ -319,7 +319,7 @@ impl Fast<'_> {
         };
         self.jstmt(&format!(
             "match {}.truth() {{ Bit::One => {}, Bit::Zero => {}, _ => {} }}",
-            Self::vn(cond),
+            self.vn(cond),
             self.jleaf(then_),
             self.jleaf(else_),
             self.jleaf(x)

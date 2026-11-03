@@ -9,12 +9,16 @@ module t;
   reg [21:0] ra, rb;
   reg [31:0] acc, nest, wh;
   reg [4:0] first;
+  reg [31:1][31:0] gpr;
+  reg [31:0] rd0, rd1;
+  wire [31:1][31:0] gpr_out = gpr;
+  reg [4:0] wa;
   integer cyc = 0;
   reg [31:0] sum = 0;
   always #5 clk = ~clk;
   initial begin
     for (int k = 0; k < 32; k++) tab[k] = k * 32'h9e3779b1;
-    for (int k = 0; k < 256; k++) wide[k] = 22'(k * 22'h2f1b3 + 7);
+    wa = 0;
   end
   // counted loop with an early `break`
   always @* begin
@@ -53,16 +57,28 @@ module t;
       if (ib == 8'(j)) rb = wide[j];
     end
   end
+  // a register file read by index: each iteration reads the 992-bit variable
+  always @* begin
+    rd0 = 0;
+    rd1 = 0;
+    for (int j = 1; j < 32; j++) begin
+      rd0 |= {32{ia[4:0] == 5'(j)}} & gpr_out[j][31:0];
+      rd1 |= {32{ib[4:0] == 5'(j)}} & gpr_out[j][31:0];
+    end
+  end
   always @(posedge clk) begin
     automatic logic [31:0] t = 0;
+    if (wa != 0) gpr[wa] <= lfsr ^ {cyc[15:0], 16'h5a5a};
+    wide[cyc[7:0]] <= 22'(cyc * 22'h2f1b3 + 7);
+    wa <= lfsr[20:16];
     for (int i = 0; i < 8; i++) t = t + (lfsr >> i);
     lfsr <= {lfsr[30:0], lfsr[31] ^ lfsr[21] ^ lfsr[1] ^ lfsr[0]};
     ia <= lfsr[7:0];
     ib <= lfsr[15:8];
     cyc <= cyc + 1;
-    sum <= sum * 31 + acc + nest + wh + t + ra + rb + first;
+    sum <= sum * 31 + rd0 + rd1 + acc + nest + wh + t + ra + rb + first;
     if (cyc == 300) begin
-      $display("sum=%h acc=%h nest=%h wh=%0d ra=%h rb=%h first=%0d", sum, acc, nest, wh, ra, rb, first);
+      $display("sum=%h rd0=%h rd1=%h acc=%h nest=%h wh=%0d ra=%h rb=%h first=%0d", sum, rd0, rd1, acc, nest, wh, ra, rb, first);
       $finish;
     end
   end

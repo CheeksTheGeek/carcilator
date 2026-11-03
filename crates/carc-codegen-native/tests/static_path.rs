@@ -1024,6 +1024,36 @@ fn units_with_loops_are_structured_loops() {
         src.contains("continue 'L"),
         "no loop is emitted as a structured loop"
     );
+    // `for (j) if (idx == j) ra = wide[j]` starts at the match (`fast/scan.rs`)
+    assert!(
+        src.contains("let xs = ("),
+        "the guarded scans still run all 256 iterations"
+    );
+    // the 992-bit register file is read in place, not copied into a `[u64; 16]` local per read
+    assert!(
+        !src.lines()
+            .any(|l| l.starts_with("let v") && l.contains(": [u64; 16] = s.")),
+        "a whole wide variable is copied into a local at every read"
+    );
+}
+
+/// A Keccak round written as functions over a 1,600-bit packed value (OpenTitan's `box_t`): wide
+/// parameters, locals and results in static functions. Native equals the interpreter and the
+/// units run in the static evaluation.
+#[test]
+fn wide_functions_run_static() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/wide_funcs.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "wide_funcs");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("digest="), "{}", got.1);
+    let n = last_static_units();
+    eprintln!("static units: {n}");
+    assert!(
+        n >= 2,
+        "{n} static units: the Keccak round stayed event-driven"
+    );
 }
 
 /// The dirty marks of a comb cluster's outputs and of the clocked commits are branch-free (a

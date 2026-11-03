@@ -29,7 +29,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::rc::Rc;
 
+mod quad;
 mod wide;
+pub(crate) use quad::{CellInfo, no_quad, quad_cells};
 pub(crate) use wide::PRELUDE_WIDE;
 
 /// Children (Definition per child position) of every Definition that has instances.
@@ -334,6 +336,8 @@ enum Root {
     /// far. While the location's type is still unpacked the whole (sub)array is meant; once it
     /// is an element type, `root_w` is the element width and the position is the element.
     Arr(String, usize, DefId, Off),
+    /// A `Q` expression of a kernel cell (four-state body, read only).
+    Cell(String),
 }
 
 /// A bit offset.
@@ -429,6 +433,7 @@ pub(crate) enum FMode {
 }
 
 /// Configuration of a dynamic process body.
+#[derive(Clone)]
 pub(crate) struct ProcCfg {
     /// Process index (frame `w.f<pid>`, function `p<pid>`).
     pub pid: usize,
@@ -490,6 +495,10 @@ pub(crate) struct Fast<'a> {
     fsig: Option<FuncSig>,
     /// The package whose function this emitter generates (its calls name that package's functions).
     pkg: Option<carc_ir::PkgId>,
+    /// Four-state values are `Q`s (a process that the plain typed emission refused).
+    quad: bool,
+    /// Non-native variables of the emitted instance a quad body may read.
+    cells: HashMap<usize, CellInfo>,
 }
 
 use carc_analyze::footprint::static_locals_fresh;
@@ -551,7 +560,16 @@ impl<'a> Fast<'a> {
             strs: HashMap::new(),
             fsig: None,
             pkg: None,
+            quad: false,
+            cells: HashMap::new(),
         }
+    }
+
+    /// Hold four-state values as `Q`s; `cells` are the kernel cells the body may read.
+    pub fn with_quad(mut self, cells: HashMap<usize, CellInfo>) -> Self {
+        self.quad = true;
+        self.cells = cells;
+        self
     }
 
     /// Let the body call user functions; they are generated into `f`.
@@ -817,6 +835,12 @@ impl<'a> Fast<'a> {
             });
         }
         let Some(w) = nat_width(self.d, def, v) else {
+            if self.quad
+                && def == self.def
+                && let Some(l) = self.cell_loc(v)
+            {
+                return Ok(l);
+            }
             return unsup(format!(
                 "variable `{}` is not a native field",
                 var.name.as_str()
@@ -833,6 +857,10 @@ impl<'a> Fast<'a> {
 
     /// Index operand as an offset (a constant when known).
     fn index_of(&mut self, v: ValueId) -> Res<Off> {
+        if self.is_q(v) {
+            let (_, signed, _) = self.qinfo(v)?;
+            return Ok(Off::Dyn(format!("{}.index({signed})", Self::vn(v))));
+        }
         let (w, signed) = self.vw(v)?;
         if let Some((c, _)) = self.consts.get(&v) {
             let x = if signed {
@@ -896,6 +924,7 @@ impl<'a> Fast<'a> {
                 }
             }
             Root::Local(n) => n.clone(),
+            Root::Cell(_) => "CELL_MISUSE".to_string(),
             Root::Const(c) => lit(*c, 128),
             Root::Arr(p, v, _, off) => match off {
                 Off::Never => "0".to_string(),
@@ -917,6 +946,10 @@ impl<'a> Fast<'a> {
         let l = self.resolve(p)?;
         if self.whole_array(&l) {
             return unsup("whole unpacked array read");
+        }
+        if matches!(l.root, Root::Cell(_)) {
+            let e = self.cell_q(&l, vw, false)?;
+            return Ok(format!("(({e}).to_int({vw}) as {})", ty(vw)));
         }
         if let Root::Field(pre, v, o) | Root::Arr(pre, v, o, _) = &l.root {
             self.rd.push((pre.clone(), *v, *o));
@@ -957,6 +990,9 @@ impl<'a> Fast<'a> {
             return Ok(out);
         }
         let l = self.resolve(p)?;
+        if matches!(l.root, Root::Cell(_)) {
+            return unsup("write to a kernel cell");
+        }
         if matches!(l.root, Root::Const(_)) {
             return unsup("write to a parameter");
         }
@@ -1117,6 +1153,9 @@ impl<'a> Fast<'a> {
     }
 
     fn emit_op(&mut self, vid: ValueId, vd: &ValueDef) -> Res<()> {
+        if self.q_involved(vid, vd) {
+            return self.emit_op_q(vid, vd);
+        }
         if self.wide_op(vd) {
             return self.emit_wide(vid, vd);
         }
@@ -1164,6 +1203,7 @@ impl<'a> Fast<'a> {
             Op::Const(Const::Str(t)) => {
                 self.strs.insert(vid, t.clone());
             }
+            Op::Read(p) if self.is_q(vid) => self.read_q(vid, p)?,
             Op::Read(p) => {
                 let (w, _) = w_of(self.d, vd.ty)?;
                 let e = self.read_place(p, w)?;
@@ -1175,8 +1215,16 @@ impl<'a> Fast<'a> {
                     WriteKind::NonBlocking { delay: None } => true,
                     _ => return unsup("delayed non-blocking write, force or deassign"),
                 };
-                let (vw, _) = self.vw(*value)?;
-                let s = self.store(place, &Self::vn(*value), vw, nba)?;
+                let (vw, val) = if self.is_q(*value) {
+                    let (w, _, _) = self.qinfo(*value)?;
+                    (
+                        w,
+                        format!("({}.to_int({w}) as {})", Self::vn(*value), ty(w)),
+                    )
+                } else {
+                    (self.vw(*value)?.0, Self::vn(*value))
+                };
+                let s = self.store(place, &val, vw, nba)?;
                 self.out.push_str(&s);
             }
             Op::Un(op, a) => {
@@ -2153,6 +2201,15 @@ impl<'a> Fast<'a> {
                 let _ = writeln!(self.out, "{}", Self::goto(*t));
             }
             Terminator::Branch {
+                cond,
+                then_,
+                else_,
+                x_is,
+            } if self.is_q(*cond) => {
+                let s = self.branch_q(*cond, *then_, *else_, x_is);
+                let _ = writeln!(self.out, "{s}");
+            }
+            Terminator::Branch {
                 cond, then_, else_, ..
             } => {
                 let _ = writeln!(
@@ -2171,10 +2228,15 @@ impl<'a> Fast<'a> {
                 check,
             } => {
                 let mut s = String::from("blk = ");
+                let quad_sw = self.switch_q(*value, cases);
                 for (label, target) in cases {
                     let mut conds = Vec::new();
                     for it in &label.items {
-                        conds.push(self.case_cond(*value, it, *cm)?);
+                        conds.push(if quad_sw {
+                            self.case_cond_q(*value, it, *cm)?
+                        } else {
+                            self.case_cond(*value, it, *cm)?
+                        });
                     }
                     let cond = if conds.is_empty() {
                         "false".to_string()
@@ -2499,29 +2561,52 @@ impl<'a> Fast<'a> {
             }
             b.term.operands(&mut visit);
         }
-        let mut fields: Vec<(String, &'static str)> = Vec::new();
+        // (name, Rust type, initial value)
+        let mut fields: Vec<(String, String, String)> = Vec::new();
         for (id, l) in body.locals.iter_enumerated() {
             let (w, _) = w_of(self.d, l.ty)?;
-            fields.push((format!("l{}", id.index()), ty(w)));
+            fields.push((
+                format!("l{}", id.index()),
+                ty(w).to_string(),
+                "0".to_string(),
+            ));
         }
         for i in &spilled {
-            let vd = &body.values[ValueId::new(*i)];
+            let id = ValueId::new(*i);
+            let vd = &body.values[id];
+            if self.is_q(id) {
+                let (w, _, _) = self.qinfo(id)?;
+                fields.push((
+                    format!("v{i}"),
+                    "carcilator_rt::native::quad::Q".to_string(),
+                    format!("carcilator_rt::native::quad::Q::new({w}, 0, 0)"),
+                ));
+                continue;
+            }
             let (w, _) = w_of(self.d, vd.ty)?;
-            fields.push((format!("v{i}"), ty(w)));
+            fields.push((format!("v{i}"), ty(w).to_string(), "0".to_string()));
         }
         self.spill = fields
             .iter()
-            .map(|(n, _)| format!("w.f{pid}.{n} = {n}; "))
+            .map(|(n, _, _)| format!("w.f{pid}.{n} = {n}; "))
             .collect();
         self.proc = Some(cfg);
         let mut text = format!(
             "fn p{pid}(w: &mut World, k: &mut Kernel<World>, tc: Tc) {{\nlet mut blk: usize = w.f{pid}.blk;\n"
         );
-        for (n, _) in &fields {
+        if self.quad {
+            text.push_str("use carcilator_rt::native::quad::Q;\n");
+        }
+        for (n, _, _) in &fields {
             let _ = writeln!(text, "let mut {n} = w.f{pid}.{n};");
         }
         for (id, vd) in body.values.iter_enumerated() {
             if matches!(vd.op, Op::Write { .. }) || spilled.contains(&id.index()) {
+                continue;
+            }
+            if self.is_q(id) {
+                let (w, _, _) = self.qinfo(id)?;
+                let _ = writeln!(text, "let mut v{}: Q = Q::new({w}, 0, 0);", id.index());
                 continue;
             }
             let Ok((w, _)) = w_of(self.d, vd.ty) else {
@@ -2560,9 +2645,9 @@ impl<'a> Fast<'a> {
             "impl F{pid} {{\n    pub fn new() -> Self {{\n        F{pid} {{\n            blk: {},\n",
             body.entry.index()
         );
-        for (n, t) in &fields {
+        for (n, t, init) in &fields {
             let _ = writeln!(fr, "    pub {n}: {t},");
-            let _ = writeln!(fi, "            {n}: 0,");
+            let _ = writeln!(fi, "            {n}: {init},");
         }
         fr.push_str("}\n");
         fi.push_str("        }\n    }\n}\n");

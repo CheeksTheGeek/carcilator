@@ -488,6 +488,10 @@ pub struct Kernel<W> {
     /// Inputs stored since the combinational logic last settled (each once).
     pub dirty_vars: Vec<u32>,
     dirty_seen: Vec<bool>,
+    /// `CARC_RT_WHY`: cause of the pending static evaluation (cell + 1; 0 = generated code), histogram.
+    why_cur: u32,
+    why_hist: std::collections::HashMap<u32, u64>,
+    why_on: bool,
     /// The last static evaluation committed clocked state (the static part's share of the NBA
     /// region): the event-driven non-blocking writes of the step are applied right after it, in
     /// the same region, before the threads it woke run.
@@ -645,6 +649,20 @@ mod prof {
 impl<W> Drop for Kernel<W> {
     fn drop(&mut self) {
         prof::report(|t| self.th.get(t).map_or(0, |m| m.inst));
+        if self.why_on {
+            let mut v: Vec<_> = self.why_hist.iter().collect();
+            v.sort_by_key(|x| std::cmp::Reverse(*x.1));
+            for (c, n) in v.iter().take(30) {
+                eprintln!(
+                    "CARC_RT_WHY evals={n} cause={}",
+                    if **c == 0 {
+                        "generated(again/ph1/other)".to_string()
+                    } else {
+                        format!("dirty_in cell {}", **c - 1)
+                    }
+                );
+            }
+        }
         if std::env::var_os("CARC_RT_STATS").is_some() {
             let s = &self.stats;
             eprintln!(
@@ -658,8 +676,14 @@ impl<W> Drop for Kernel<W> {
             );
             if self.counts.iter().any(|c| *c != 0) {
                 eprintln!(
-                    "CARC_RT_STATS counts comb_steps_run={} run_dirty_passes={} evals_with_fire={} groups_fired={}",
-                    self.counts[0], self.counts[1], self.counts[3], self.counts[4]
+                    "CARC_RT_STATS counts comb_steps_run={} run_dirty_passes={} evals_with_fire={} groups_fired={} again_entries={} ph1_entries={} loop_iters={}",
+                    self.counts[0],
+                    self.counts[1],
+                    self.counts[3],
+                    self.counts[4],
+                    self.counts[5],
+                    self.counts[6],
+                    self.counts[7]
                 );
             }
         }
@@ -724,6 +748,9 @@ impl<W> Kernel<W> {
             comb_dirty: false,
             dirty_vars: Vec::new(),
             dirty_seen: vec![false; ncells],
+            why_cur: 0,
+            why_hist: std::collections::HashMap::new(),
+            why_on: std::env::var_os("CARC_RT_WHY").is_some(),
             static_nba: false,
             forced: std::collections::HashMap::new(),
             any_forced: false,
@@ -1553,6 +1580,9 @@ impl<W> Kernel<W> {
     /// logic downstream of the input must settle before the next thread runs.
     #[inline(always)]
     pub fn dirty_in(&mut self, v: usize) {
+        if self.why_on && !self.static_dirty {
+            self.why_cur = v as u32 + 1;
+        }
         self.static_dirty = true;
         self.comb_dirty = true;
         if let Some(s) = self.dirty_seen.get_mut(v)
@@ -1648,6 +1678,12 @@ impl<W> Kernel<W> {
             } else if self.static_dirty && self.static_eval.is_some() {
                 self.static_dirty = false;
                 self.comb_dirty = false;
+                if self.why_on {
+                    *self
+                        .why_hist
+                        .entry(std::mem::take(&mut self.why_cur))
+                        .or_insert(0) += 1;
+                }
                 if let Some(f) = self.static_eval {
                     self.stats[4] += 1;
                     if self.stats[4].is_multiple_of(1_000_000)
@@ -1696,6 +1732,16 @@ impl<W> Kernel<W> {
         self.initial_edges_done = true;
         self.settle(w);
         for wid in 0..self.waiters.len() {
+            if let Some(wt) = &self.waiters[wid]
+                && self.th[wt.thread as usize].persist
+            {
+                // a persistent waiter stays subscribed: only the wake is due
+                let t = wt.thread;
+                if self.th[t as usize].alive {
+                    self.wake(t);
+                }
+                continue;
+            }
             let Some(wt) = self.waiters[wid].take() else {
                 continue;
             };

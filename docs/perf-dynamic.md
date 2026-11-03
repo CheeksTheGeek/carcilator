@@ -697,3 +697,110 @@ Regress over the scheduling filter plus `t_(x_|four|case|unopt)` (483 tests, `-j
 native-only 319 pass, interpreter unchanged; no pass -> fail against `docs/regress-status-native.tsv` / `regress-status-v2.tsv` in any
 of the three, 8 native tests gained since the baseline TSVs. E203 full cmark 391 s (402 s) and EL2 dhry 701 s (754 s)
 with stdout identical to Verilator's (plans identical to the base binary; the differences are load noise).
+
+---
+
+# Lane v8-speed5: four-state values in typed processes, sampling rounds that can fire (2026-11-02)
+
+Start: lane/v8-speed4 `4d36b28`. Host CPUs 16-31, shared with other lanes and with the two regress runs of this lane (wall
+times +-15%). Stdout is compared with Verilator's (`-` lines removed); every row below is `identical`.
+
+## 36. What the profile said
+
+* **E902 thread bodies (33% of the +iterations=2 run) were not the static path's problem.** The 11 hot `always @(posedge tclk
+  or negedge trst_b)` threads (JTAG `sm2_*`, pmu `tap2_sm`; 304 k activations each per iteration) write *native two-state*
+  fields; what kept them off the typed emitter was that they read *kernel cells* of four-state nets (the undriven `jtg_tms`,
+  the gpio pad `s2952`), so `proc_function` refused with "non-native value in a dynamic process" and the `BitVec` emitter ran
+  them (1.3-5 us each). The ops they use, by count over the 46 `BitVec` processes of the design: `fit` 183, `index` 130,
+  `extract` 45, `case_match` 18, `LogNot` 12, `Sub` 12, `mux` 9, `Eq` 8, `concat` 4, `LogAnd`/`Xor`/`Lt`/`Add` 2-3, `Ne`, `LogOr`,
+  `Gt`, `Not` 1 each. Nothing wide, no real/string, no calls.
+* **After they were typed the cost moved to the arming** (`CARC_RT_PC`): `BitVec::clone`, `SmallVec::drop`, `extend`,
+  `from_u64`, `Kernel::subscribe` and the `t<N>` term builders were ~15% of all samples: every activation of a static
+  `always @(list)` re-subscribes (`Terms::new()`, one `BitVec` per term, a sorted insert).
+* **E906 runs 8 static evaluations per cycle (section 35); the cause, by `CARC_RT_WHY=1` / `CARC_PROF_GEN=1`** (E906 cmark
+  `+iterations=1`, 0.31 M cycles): 2.49 M evaluations = 0.89 M started by a testbench store (`dirty_in`: 0.67 M on cell 0 =
+  `clk`, 0.22 M on cell 1 = the second testbench clock) + 1.60 M "again" entries (the evaluation yields to the kernel after each
+  round that wrote a trigger source, because event-driven code watches the static outputs). The rounds that fire are 1.60 M
+  (5.2 per cycle, 1.8 per clock edge: the edge, then 0.8 derived-clock rounds per edge, which the event semantics require:
+  a flop-driven clock changes after the NBA commit). The other 0.89 M evaluations are the last round of each edge, which
+  samples all 613 triggers, finds none fired and ends: the loop re-sampled after every round whenever *any* static unit can
+  write *some* trigger source (`retrig`, a constant), not when one did.
+
+## 37. What changed
+
+| change | where | effect |
+|---|---|---|
+| `Q`: a `Copy` two-plane (value, unknown) four-state value of up to 128 bits with `un`/`bin`/`mux`/`concat`/`replicate`/`sel`/`set_slice`/`index`/`case_match`/`fit`/`sext`; division, modulus and power go through `BitVec`, so they are exact too | `carcilator-rt native/quad.rs` | differential test against `ops::*` on `BitVec` (see below) |
+| a dynamic process the plain typed emission refused is emitted again with four-state values as `Q`: reads of the kernel cells of its own instance (`Q::from_bv`, port views and aliases as the general emitter resolves them), stores to native two-state fields as the value plane (`Q::to_int`, equal to `ops::fit(.., false)`), branch with the `x_is` side, `Switch` with `Q::case_match`/`case_range`, spilled `Q` values in the frame. A store to a cell, a net or a four-state local, a system task, a call, `inside` still fall back to the `BitVec` emitter | `carc-codegen-native fast/quad.rs`, `fast.rs`, call sites in `design.rs`/`hier.rs` | E902: 11 of the 12 hot threads typed |
+| a typed `always @(list)` of plain variables whose body never waits and cannot retrigger itself keeps one persistent waiter (`subscribe_persistent`) instead of re-arming after each run; `fire_initial_edges` keeps persistent waiters in place | `design.rs`, `hier.rs`, `kernel.rs` | thread-body samples 6235 -> 1677 on E902 (`+iterations=2`) |
+| the sampling loop ends on "has a trigger source that static code writes changed since it was sampled" (`(<lsb of source> != s.tp<N>) || ..` over those sources) instead of the constant "some static unit can write one" | `stat.rs` | E906: 2.49 M -> 1.60 M evaluations per 0.31 M cycles, fired rounds and comb steps unchanged (1.60 M, 1.93 G) |
+| `CARC_RT_WHY=1` (cause histogram of the static evaluations), `CARC_PROF_GEN=1` counters for re-entries and rounds; `CARC_NO_QUAD=1` / `CARC_OLD_ROUNDS=1` (generation-time switches for an A/B run of one binary) | `kernel.rs`, `stat.rs`, `fast/quad.rs` | |
+
+Tests (all red first): `carcilator-rt/tests/quad_diff.rs` (4 tests, ~700 k random operands over widths 1..128, all of 0/1/X/Z,
+both signednesses, every `Bop`/`Uop`, extract/set_slice/concat/replicate/mux/index/case modes; breaking `Q::not` to keep Z
+fails two of them), `static_path.rs` `four_state_processes_run_as_two_plane_registers` (fixture `quad_tap.sv`: pads
+and a partly-Z bus read by clocked and level blocks, native == interpreter and at least three processes on the `Q` path; with
+`CARC_NO_QUAD=1` the second assertion fails), `derived_clock_chain_samples_again_only_when_a_source_moved` (fixture `clk_chain.sv`:
+divider chain, gated and XOR clocks, native == interpreter; with `CARC_OLD_ROUNDS=1` the source assertion fails),
+`always_that_waits_inside_its_body_keeps_its_own_arming` (fixture `suspending_always.sv`; the regress test
+`t_timing_sched_nba` found the first version of the persistent waiter waking `always @(posedge a) @(posedge b)` on `a` while
+it waited for `b`: `b1=4` against the interpreter's `b1=2`; red before the `may_suspend` guard).
+
+## 38. Numbers (stdout identical to Verilator's; CPUs 16-31, other lanes and two regress runs beside, +-15%)
+
+Same binary, the two generation-time switches off/on (`CARC_NO_QUAD=1 CARC_OLD_ROUNDS=1` against the default), two runs each,
+wall seconds, shorter runs so that the pair is back to back:
+
+| design / test | switches off (before) | default (after) | ratio |
+|---|---|---|---|
+| E902 cmark `+iterations=6` | 61.0, 57.1 | 35.5, 32.1 | 1.7x |
+| E906 cmark `+iterations=3` | 70.1, 67.3 | 61.8, 62.0 | 1.11x |
+| E203:nodelay cmark `+iterations=10` | 82.2, 81.7 | 77.3, 77.0 | 1.06x |
+
+Full runs, final binary (the third column is the lane v8-speed4 number, measured with different load; Verilator in brackets):
+
+| design / test | v8-speed4 | v8-speed5 |
+|---|---|---|
+| E902 cmark (167 s) | 1300 s (1288-1350) | 734 s |
+| E906 cmark (105 s) | 1071 s | 990 s (908 s in an earlier run beside the regress) |
+| C906 memcpy (34 s) | 297 s | 283 s (256 s earlier) |
+| C906 cmark (35 s) | 259 s | 254 s (223 s earlier) |
+| EL2:default dhry (50 s) | ~700 s | 701 s |
+| E203:nodelay full cmark (47 s) | 391 s | 427 s beside the regress and the A/B runs; 6% faster in the A/B above |
+
+E902 `+iterations=2` profile (`CARC_RT_PROF=1`, samples): thread bodies 6235 -> 1677, total 19002 -> 16544. E906 `+iterations=1`
+(`CARC_PROF_GEN=1 CARC_RT_WHY=1`): static evaluations 2 494 938 -> 1 603 883 (re-entries 1 603 878 -> 712 823; started by the testbench
+clocks 891 k, unchanged), rounds that fire 1 603 877 (unchanged), comb steps run 1 933 523 131 (unchanged), program output identical.
+E902 gains 1.7x; the others 1.0-1.1x. On the full runs E902 is now 4.4x Verilator's time (734 s against 167 s) and E906 9.4x
+(990 s against 105 s); what is left of both is the static schedule itself (section 39).
+
+Regress (final binary, filter = the scheduling filter plus `t_(x_|four|case|unopt)`, 483 tests): native-only 319 pass against 311
+in `docs/regress-status-native.tsv` (8 more from earlier lanes, none lost); interpreter 309 = 309 in `docs/regress-status-v2.tsv`.
+The first native run had one pass -> fail, `t_timing_sched_nba` (the persistent waiter on a process that waits inside its body, fixed
+and covered by a test above).
+
+## 39. What is not done, with the measured reason
+
+* **Four-state *storage* (native value/unknown field pairs) on the static path.** Not started, and the measurement no longer asks for it:
+  after the typed processes E902's remaining dynamic work is the gpio pad driver processes (they write resolved nets: a kernel cell
+  plus the driver list; threads 29/30 of the profile, 139 + 47 of 16544 samples). Thread bodies are 10% of the E902 samples now
+  (1677 of 16544), mostly the testbench clock processes (threads 35/36, 609 + 849 samples); static evaluation is about 75%. A store to a cell from a typed process (net resolution) is the first thing a pad needs.
+* **E902 settle loops.** `dc11288_loop0` (the 692-unit logically acyclic loop, section 29) is the largest single function in the E902
+  profile (2009 of 20546 PC samples, 10%): each re-evaluation runs every member twice and compares a snapshot of ~800 variables. The
+  dirty-bit machinery could run the members as ordinary steps (`run_dirty` already iterates to a fixed point) for loops *proved* to have a
+  unique fixed point; `CombStep::Loop` does not record whether the proof ran, and an unproved loop must keep the `DIDNOTCONVERGE` limit.
+* **E906/C906/EL2 static schedule.** The 8 evaluations per cycle were 5.2 rounds that fire + 2.8 re-entries; 0.9 of the re-entries were
+  the no-fire verification round (removed), the 1.8 fire rounds per clock edge are the edge itself and 0.8 derived-clock rounds that the
+  event semantics need (a flop-driven or gated clock changes after the NBA commit). The cost per round is the 125 group fires and 1200
+  comb steps in it (13 us), not the count. Copy-in of the non-blocking shadows (`n = v`) is redundant for a variable that only clocked
+  units write non-blockingly (`n == v` holds after every commit), which would remove one of the three passes over each group; not done
+  (needs a proof that no blocking, initial or dynamic writer touches the variable) and not measured.
+* **Typed processes that store to cells** (the 24 gpio pad processes, `p2706`, `p3008/3009`), `inside`, calls and system tasks with
+  four-state operands stay on the `BitVec` emitter.
+* Crate tests on the final binary: `tests/ops.rs` 17/17 (16 min), `static_path.rs` 29/29, the other `carc-codegen-native` and `carcilator-rt` test targets pass.
+
+## 40. Divergence, Verilator code read
+
+None of the changes alters a result: `Q` equals the `BitVec` operations bit for bit (differential test), a skipped sampling round is
+one that cannot fire, a persistent waiter follows the same remembered values as a re-arm. No Verilator code was read in this lane
+(Verilator has no four-state values; the semantics are those of `carc-interp`/`BitVec`, LRM clause 11).

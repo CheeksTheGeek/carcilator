@@ -1844,6 +1844,15 @@ fn plan_with(
     code.push_str(&ico_fn);
     functions += 2;
 
+    // The variables the static units themselves write (clocked commits, comb steps after them): a
+    // trigger that reads one can fire in the round after the one that wrote it.
+    let mut moved_by_static: BTreeSet<String> = clocked_w.clone();
+    for st in &post_list {
+        moved_by_static.extend(step_io(st).1);
+    }
+    // Per trigger source that static code can move: has it changed since the sample? Only then is
+    // another round of sampling due (a round that cannot fire anything is skipped).
+    let mut round_checks: Vec<String> = Vec::new();
     // Triggers and groups.
     let mut sample = String::new();
     let mut first = String::new();
@@ -1894,6 +1903,13 @@ fn plan_with(
         } else {
             format!("((({cur}) & 1) as u8)")
         };
+        if moved_by_static.iter().any(|k| mentions(&cur, k)) {
+            round_checks.push(if t.edge == Edge::Change {
+                format!("({cur} != s.tp{ti})")
+            } else {
+                format!("({lsb_cur} != s.tp{ti})")
+            });
+        }
         match t.edge {
             Edge::Pos => {
                 let _ = writeln!(
@@ -2301,15 +2317,23 @@ fn plan_with(
         );
     }
     // Can the static units themselves move a trigger source (derived clocks)?
-    let mut moved_by_static: BTreeSet<String> = clocked_w.clone();
-    for st in &post_list {
-        moved_by_static.extend(step_io(st).1);
-    }
-    let mut retrig = false;
-    for cur in &trig_cur {
-        retrig |= moved_by_static.iter().any(|k| mentions(cur, k));
-    }
-    let pre = "    let first = !s.init_done;\n    let mut moved = first || s.again || std::mem::take(&mut s.pm);\n    s.again = false;\n    let resumed = std::mem::take(&mut s.ph1);\n    let mut xie = first && k.x_initial_edge;\n    // An edge the time-0 settle made waits for the first activation of the `initial` blocks, as in\n    // Verilator (`_eval_initial`, then `_eval_settle`, then the act region): the previous values\n    // stay as they were and a second evaluation (`Kernel::late_static`) fires it.\n    let dfr = first && !k.x_initial_edge;\n    // value-change triggers fire once at time zero (`always @(a) ...`, see carc-interp `fires_at_time0`)\n    let mut tz = first;\n".to_string() + &format!("    if s.rp0 && !first {{\n        s.rp0 = false;\n{ps_replay}    }}\n");
+    // `CARC_OLD_ROUNDS=1`: sample again after every round that can move a trigger source, whether
+    // or not one moved (the behaviour before the precise check), for an A/B run of one binary.
+    let round_check = if round_checks.is_empty() {
+        "false".to_string()
+    } else if std::env::var_os("CARC_OLD_ROUNDS").is_some() {
+        "true".to_string()
+    } else {
+        round_checks.join(" || ")
+    };
+    let why_cnt = if std::env::var_os("CARC_PROF_GEN").is_some() {
+        "    k.counts[5] += u64::from(s.again);\n    k.counts[6] += u64::from(s.ph1);\n"
+    } else {
+        ""
+    };
+    let pre = format!(
+        "    let first = !s.init_done;\n{why_cnt}    let mut moved = first || s.again || std::mem::take(&mut s.pm);\n    s.again = false;\n    let resumed = std::mem::take(&mut s.ph1);\n    let mut xie = first && k.x_initial_edge;\n    // An edge the time-0 settle made waits for the first activation of the `initial` blocks, as in\n    // Verilator (`_eval_initial`, then `_eval_settle`, then the act region): the previous values\n    // stay as they were and a second evaluation (`Kernel::late_static`) fires it.\n    let dfr = first && !k.x_initial_edge;\n    // value-change triggers fire once at time zero (`always @(a) ...`, see carc-interp `fires_at_time0`)\n    let mut tz = first;\n    if s.rp0 && !first {{\n        s.rp0 = false;\n{ps_replay}    }}\n"
+    );
     let rd_call = if dirty_readers.is_some() {
         "    run_dirty(s, k);\n"
     } else {
@@ -2387,6 +2411,11 @@ fn plan_with(
     } else {
         ""
     };
+    let citer = if std::env::var_os("CARC_PROF_GEN").is_some() {
+        "    k.counts[7] += u64::from(iter);\n"
+    } else {
+        ""
+    };
     let (p5, p6, p7, p8, p9, p10) = (pf(5), pf(6), pf(7), pf(8), pf(9), pf(10));
     let _ = write!(
         code,
@@ -2401,17 +2430,18 @@ fn plan_with(
     }}
 {p5}{entry}{p6}{phase1}    let mut iter = 0u32;
     while moved {{
-        moved = {retrig};
+        moved = false;
 {p7}{sample}{gflags}        if !({any_expr}) {{ break; }}
         k.static_nba = true;
 {c3}{p8}{copyin}{run}{p9}{commit}{fin}{p10}        eval_post(s, k);
+        moved = {round_check};
         iter += 1;
         if iter >= {lim} {{
             k.fail("DIDNOTCONVERGE: clocked logic did not converge after '--converge-limit' of {lim} tries".to_string());
             break;
         }}
 {one_round}    }}
-{p6}{resync}{notify}    if dfr {{
+{citer}{p6}{resync}{notify}    if dfr {{
         s.pm = true;
         k.late_static = true;
     }}

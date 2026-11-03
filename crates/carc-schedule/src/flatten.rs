@@ -54,7 +54,19 @@ type Res<T> = Result<T, String>;
 /// # Errors
 /// A reason (see the module doc) when the design cannot be flattened; `d` is not changed.
 pub fn flatten(d: &Design) -> Res<Flat> {
-    Flattener::new(d)?.run()
+    Flattener::new(d, false)?.run()
+}
+
+/// [`flatten`] for a design nothing outside the model can call into (no DPI import, no C++ main,
+/// no testbench): a DPI export of another definition or of a package has no caller, so it is
+/// dropped instead of refusing the flatten. OpenTitan declares `export "DPI-C"` in
+/// `prim_util_memload` and `ibex_if_stage`, one per instance, for a C++ harness the model is not
+/// built with.
+///
+/// # Errors
+/// As [`flatten`].
+pub fn flatten_unreachable_exports(d: &Design) -> Res<Flat> {
+    Flattener::new(d, true)?.run()
 }
 
 struct Flattener<'a> {
@@ -77,10 +89,12 @@ struct Flattener<'a> {
     pmap: HashMap<(InstId, ProcId), ProcId>,
     queue: Vec<(InstId, BodyId)>,
     scope_off: HashMap<InstId, u32>,
+    /// Exports outside the top definition are dropped (no caller can reach them).
+    drop_exports: bool,
 }
 
 impl<'a> Flattener<'a> {
-    fn new(d: &'a Design) -> Res<Self> {
+    fn new(d: &'a Design, drop_exports: bool) -> Res<Self> {
         if d.tops.len() != 1 {
             return Err("more than one top".into());
         }
@@ -131,7 +145,7 @@ impl<'a> Flattener<'a> {
             return Err("a context DPI import in a hierarchy".into());
         }
         for e in &d.exports {
-            if e.pkg.is_some() || e.def.is_some_and(|x| x != d.insts[top].def) {
+            if !drop_exports && (e.pkg.is_some() || e.def.is_some_and(|x| x != d.insts[top].def)) {
                 return Err("DPI export outside the top definition".into());
             }
         }
@@ -169,6 +183,7 @@ impl<'a> Flattener<'a> {
             pmap: HashMap::new(),
             queue: Vec::new(),
             scope_off: off,
+            drop_exports,
         })
     }
 
@@ -385,7 +400,13 @@ impl<'a> Flattener<'a> {
             }
         }
         // exports
-        let mut exports = d.exports.clone();
+        let top_def = d.insts[self.top].def;
+        let mut exports: Vec<DpiExport> = d
+            .exports
+            .iter()
+            .filter(|e| !self.drop_exports || (e.pkg.is_none() && e.def.is_none_or(|x| x == top_def)))
+            .cloned()
+            .collect();
         for e in &mut exports {
             e.def = e.def.map(|_| DefId::new(0));
             e.func = self.request_func(self.top, e.func);

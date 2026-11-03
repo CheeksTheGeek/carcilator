@@ -478,9 +478,19 @@ fn emit_planned_in(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
                 Err(GenError::Unsupported(m)) => m,
                 Err(e) => e.to_string(),
             };
+            // Nothing outside the model calls its DPI exports when there is no import, no C++
+            // `main`, no VPI and no testbench: flatten then drops the exports it cannot place.
+            let exports_unreachable = design.imports.is_empty()
+                && testbench.is_none()
+                && !lay.cxx_main
+                && !lay.vpi;
             let flat = if lay.inline_hier {
-                carc_schedule::flatten::flatten(design)
-                    .map_err(|e| e.to_string())
+                (if exports_unreachable {
+                    carc_schedule::flatten::flatten_unreachable_exports(design)
+                } else {
+                    carc_schedule::flatten::flatten(design)
+                })
+                .map_err(|e| e.to_string())
                     .and_then(|f| {
                         emit_planned(&f.design, testbench, lay).map_err(|e| e.to_string())
                     })

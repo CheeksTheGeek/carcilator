@@ -1368,7 +1368,7 @@ t_flag_f_bad_getenvend	diag_text	pass	FE
 t_flag_fi	semantic_sim	pass	FE
 t_flag_future	lint_accept	pass	FE
 t_flag_future_bad	diag_text	fail	false-accept
-t_flag_generate_key	internal_inspect	fail	false-reject
+t_flag_generate_key	internal_inspect	pass	FE
 t_flag_getenv	internal_inspect	skip	norun
 t_flag_hier0_bad	diag_text	fail	false-accept
 t_flag_hier1_bad	diag_text	pass	FE
@@ -1817,7 +1817,7 @@ t_hier_block0_bad	diag_text	pass	FE
 t_hier_block1_bad	diag_text	pass	FE
 t_hier_block_binary	internal_inspect	skip	norun
 t_hier_block_chained	internal_inspect	fail	false-accept
-t_hier_block_cmake	internal_inspect	skip	norun
+t_hier_block_cmake	internal_inspect	pass	FE
 t_hier_block_cmake_symlink	other	skip	norun
 t_hier_block_import	internal_inspect	fail	false-accept
 t_hier_block_import_cmake	internal_inspect	skip	norun
@@ -3257,7 +3257,7 @@ t_public_flat_rw_large_offset	semantic_sim	pass	FE
 t_public_seq	semantic_sim	pass	FE
 t_public_unpacked_port	semantic_sim	pass	FE
 t_pull_bitsel	semantic_sim	skip	norun
-t_pull_bitsel_conflict_bad	diag_text	fail	false-accept
+t_pull_bitsel_conflict_bad	diag_text	pass	FE
 t_pull_bitsel_whole	semantic_sim	pass	FE
 t_queue	semantic_sim	pass	FE
 t_queue_access	semantic_sim	pass	FE
@@ -3631,7 +3631,7 @@ t_stream_unpacked_array_struct	semantic_sim	pass	FE
 t_stream_unpacked_struct	semantic_sim	fail	false-reject
 t_stream_unpacked_struct_bad	diag_text	pass	FE
 t_stream_unpacked_struct_port	semantic_sim	pass	FE
-t_strength_2_uneq_assign	diag_text	fail	false-accept
+t_strength_2_uneq_assign	diag_text	pass	FE
 t_strength_assignments_constants	semantic_sim	pass	FE
 t_strength_buf_not	semantic_sim	skip	norun
 t_strength_equal_strength	semantic_sim	pass	FE
@@ -4082,7 +4082,7 @@ t_tri_array_bufif	semantic_sim	pass	FE
 t_tri_array_pull	semantic_sim	pass	FE
 t_tri_assigndly_nba	semantic_sim	pass	FE
 t_tri_clocking	semantic_sim	pass	FE
-t_tri_compass_bad	diag_text	fail	false-accept
+t_tri_compass_bad	diag_text	pass	FE
 t_tri_cond_eqcase_with_1	semantic_sim	pass	FE
 t_tri_dangle	semantic_sim	pass	FE
 t_tri_eqcase	semantic_sim	pass	FE
@@ -4104,7 +4104,7 @@ t_tri_gate_pmos	semantic_sim	pass	FE
 t_tri_gate_pmos_pins_inout	semantic_sim	pass	FE
 t_tri_gen	semantic_sim	pass	FE
 t_tri_graph	semantic_sim	pass	FE
-t_tri_hier_ref_unsup	diag_text	fail	false-accept
+t_tri_hier_ref_unsup	diag_text	pass	FE
 t_tri_iface_eqcase_modport_bad	diag_text	pass	FE
 t_tri_iface_port	semantic_sim	pass	FE
 t_tri_iface_semantics	semantic_sim	skip	norun
@@ -4119,8 +4119,8 @@ t_tri_proc_reassign	semantic_sim	pass	FE
 t_tri_proc_reassign_timing	semantic_sim	skip	norun
 t_tri_public	semantic_sim	pass	FE
 t_tri_pull01	semantic_sim	pass	FE
-t_tri_pull2_bad	diag_text	fail	false-accept
-t_tri_pull_bad	diag_text	fail	false-accept
+t_tri_pull2_bad	diag_text	pass	FE
+t_tri_pull_bad	diag_text	pass	FE
 t_tri_pull_implicit	semantic_sim	pass	FE
 t_tri_pull_unsup	diag_text	pass	FE
 t_tri_pullup	semantic_sim	pass	FE

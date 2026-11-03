@@ -275,13 +275,20 @@ pub fn preprocess_only(opts: &Options, diag: &mut Diag) -> bool {
     use std::io::Write;
     apply_warning_options(opts, diag);
     let args = driver_args(opts, diag, false);
-    let run = || -> Result<bool, sv_lang::Error> {
+    let run = |args: Vec<String>| -> Result<bool, sv_lang::Error> {
         let mut driver = Driver::new()?;
         driver.parse_args(std::iter::once("slang".to_string()).chain(args))?;
         driver.process_options()?;
         driver.run_preprocessor(sv_lang::PreprocessFlags::NONE)
     };
-    let ok = match run() {
+    // slang prints the text itself, to C stdout; capture it to drop what Verilator does not print:
+    // the blank lines left by directives before the first line of text, and everything when
+    // nothing but directives and comments remain (t_preproc_ttempty).
+    let (result, text) = match capture_stdout(|| run(args.clone())) {
+        Some(r) => r,
+        None => (run(args), Vec::new()),
+    };
+    let ok = match result {
         Ok(ok) => ok,
         Err(e) => {
             diag.emit(
@@ -293,9 +300,49 @@ pub fn preprocess_only(opts: &Options, diag: &mut Diag) -> bool {
             false
         }
     };
+    let start = text
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .map_or(text.len(), |first| {
+            text[..first]
+                .iter()
+                .rposition(|&b| b == b'\n')
+                .map_or(0, |nl| nl + 1)
+        });
+    let _ = std::io::stdout().write_all(&text[start..]);
     let _ = std::io::stdout().flush();
     crate::own_lints::run_preprocessor(opts, &resolved_files(opts), diag);
     ok
+}
+
+/// Run `f` with the process's stdout (fd 1) redirected to a memory file; the bytes written and
+/// `f`'s result. `None` if the redirection could not be set up (nothing was run).
+fn capture_stdout<T>(f: impl FnOnce() -> T) -> Option<(T, Vec<u8>)> {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    use std::os::fd::FromRawFd;
+    let _ = std::io::stdout().flush();
+    // SAFETY: plain fd plumbing on descriptors this function creates and closes.
+    unsafe {
+        libc::fflush(std::ptr::null_mut());
+        let mem = libc::memfd_create(c"carc-preproc".as_ptr(), 0);
+        if mem < 0 {
+            return None;
+        }
+        let saved = libc::dup(1);
+        if saved < 0 || libc::dup2(mem, 1) < 0 {
+            libc::close(mem);
+            return None;
+        }
+        let r = f();
+        libc::fflush(std::ptr::null_mut());
+        libc::dup2(saved, 1);
+        libc::close(saved);
+        let mut file = std::fs::File::from_raw_fd(mem);
+        let mut out = Vec::new();
+        let _ = file.seek(SeekFrom::Start(0));
+        let _ = file.read_to_end(&mut out);
+        Some((r, out))
+    }
 }
 
 /// A post-analysis lint hook: sees the frozen design and slang's analysis diagnostics, emits

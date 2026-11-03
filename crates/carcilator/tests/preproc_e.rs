@@ -72,3 +72,13 @@ fn preproczero_warning_still_fails_e() {
     assert_eq!(rc, 1, "{err}");
     assert!(err.contains("PREPROCZERO"), "{err}");
 }
+
+#[test]
+fn directive_only_file_prints_nothing_and_leading_blank_lines_are_dropped() {
+    let (rc, out, err) = run_e("empty", "// comment\n`define X 1\n\n");
+    assert_eq!(rc, 0, "{err}");
+    assert_eq!(out, "", "{err}");
+    let (rc, out, err) = run_e("lead", "`define X 1\n\nmodule top; endmodule\n");
+    assert_eq!(rc, 0, "{err}");
+    assert!(out.starts_with("module top; endmodule"), "{out:?}");
+}

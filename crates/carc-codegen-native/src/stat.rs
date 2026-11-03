@@ -20,8 +20,8 @@
 //! so a pulse shorter than one time step is not seen by the static part, as in Verilator.
 
 use crate::fast::{
-    ChildMap, FMode, Fast, Funcs, TRIG_ARR, nat_array, nat_width, needs_ctx, tbits, ttyd, ty, tyd,
-    tzero, zero,
+    ChildMap, FMode, Fast, Funcs, TRIG_ARR, nat_array, nat_width, needs_ctx, quad_w, tbits, ttyd,
+    ty, tyd, tzero, zero,
 };
 use crate::ty::{Res, unsup};
 use carc_analyze::units::UnitOrigin;
@@ -370,6 +370,12 @@ pub(crate) fn plan(
     }
 }
 
+/// A setting of a unit's emitter (split, system tasks) applied again to the two-plane emitter.
+type UnitCfg<'a> = Box<dyn Fn(Fast<'a>) -> Fast<'a> + 'a>;
+
+/// The message of the two-state emitter's refusal of a four-state value or two-plane variable.
+const Q_RETRY: &str = "four-state value in the static path";
+
 thread_local! {
     /// A variable left the native fields during the plan being made: plan again.
     static NATIVE_CHANGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -449,6 +455,7 @@ fn plan_with(
     walk(d, top, "s".into(), &mut insts, &mut kids)?;
     let top_def = d.insts[top].def;
     crate::fast::set_wide_native(wide_native_set(d, &an, &sch, top, top_def, &kids));
+    crate::fast::set_quad_native(quad_native_set(d, &an, &sch, top, top_def, &kids));
 
     // ---- which units are static ------------------------------------------------------------
     let mut statics: Vec<UnitRef> = Vec::new();
@@ -576,9 +583,14 @@ fn plan_with(
     }
     let mut unit_text: BTreeMap<(usize, usize), (String, usize)> = BTreeMap::new();
     let mut level_fields: BTreeMap<usize, (String, String)> = BTreeMap::new();
+    // the event terms of every Level unit: (expression, width, root variable)
+    #[allow(clippy::type_complexity)]
+    let mut level_info: BTreeMap<(usize, usize), Vec<(String, u32, usize)>> = BTreeMap::new();
     // functions called by the units, generated once each
     let fsink: Funcs = Funcs::default();
     let mut failed_units = false;
+    // units emitted by the two-plane emitter (four-state values or two-plane variables)
+    let mut quad_units: BTreeSet<(usize, usize)> = BTreeSet::new();
     let mut split_units: BTreeMap<(usize, usize), SplitUnit> = BTreeMap::new();
     for &(di, ui) in &uniq {
         let def = carc_ir::DefId::new(di);
@@ -590,12 +602,23 @@ fn plan_with(
         };
         let body = &d.defs[def].bodies[bid];
         let warn_ok = clocked_units.contains(&(di, ui)) && !other_units.contains(&(di, ui));
-        let mut f = Fast::new(d, def, &kids, body, "s")
-            .with_warn(warn_ok)
-            .with_funcs(fsink.clone());
-        if def == top_def && !cfwd.map.is_empty() {
-            f = f.with_fwd(cfwd.map.clone());
-        }
+        // The emitter of this unit: the two-state one, or (`quad`) the one that also holds
+        // four-state values as `Q`s and reads and writes the native two-plane variables.
+        let mk = |quad: bool| {
+            let mut f = Fast::new(d, def, &kids, body, "s")
+                .with_warn(warn_ok)
+                .with_funcs(fsink.clone());
+            if def == top_def && !cfwd.map.is_empty() {
+                f = f.with_fwd(cfwd.map.clone());
+            }
+            if quad {
+                f.with_quad(Default::default())
+            } else {
+                f
+            }
+        };
+        let mut f = mk(false);
+        let mut cfgs: Vec<UnitCfg<'_>> = Vec::new();
         // A clocked unit that suspends inside its body: prefix here, continuation event-driven.
         let split_pid = match unit.origin {
             UnitOrigin::Proc(p)
@@ -613,10 +636,17 @@ fn plan_with(
                 failed_units = true;
                 continue;
             }
+            let tf0 = sys_cfg(di).0;
             f = f.with_split(crate::fast::SplitCfg {
                 n: split_n,
-                tf: sys_cfg(di).0,
+                tf: tf0,
             });
+            cfgs.push(Box::new(move |f| {
+                f.with_split(crate::fast::SplitCfg {
+                    n: split_n,
+                    tf: tf0,
+                })
+            }));
             let _ = p;
         }
         if needs_ctx(d, def, None, body) {
@@ -627,11 +657,27 @@ fn plan_with(
                 continue;
             }
             let (tf, unit, scope) = sys_cfg(di);
-            f = f.with_sys(tf, unit, scope);
+            f = f.with_sys(tf, unit, scope.clone());
+            cfgs.push(Box::new(move |f| f.with_sys(tf, unit, scope.clone())));
             sys_units.insert((di, ui));
         }
         let name = format!("u{di}_{ui}");
-        let (mut text, n, mut rd, wr) = match f.function_io(&name, FMode::Unit, None) {
+        let mut emitted = f.function_io(&name, FMode::Unit, None);
+        // A unit over four-state values or native two-plane variables is emitted again with the
+        // two-plane emitter (the two-state one refuses them with this message).
+        if let Err(crate::GenError::Unsupported(m)) = &emitted
+            && m.contains(Q_RETRY)
+        {
+            let mut fq = mk(true);
+            for c in &cfgs {
+                fq = c(fq);
+            }
+            emitted = fq.function_io(&name, FMode::Unit, None);
+            if emitted.is_ok() {
+                quad_units.insert((di, ui));
+            }
+        }
+        let (mut text, n, mut rd, wr) = match emitted {
             Ok(x) => x,
             Err(e) => {
                 if std::env::var_os("CARC_NATIVE_LOG").is_some() {
@@ -733,6 +779,7 @@ fn plan_with(
             }
             let inner = format!("{name}_b");
             text = text.replacen(&format!("pub fn {name}("), &format!("fn {inner}("), 1);
+            level_info.insert((di, ui), terms.clone());
             let (fl, il) = level_fields.entry(di).or_default();
             let _ = writeln!(fl, "    pub lvi{ui}: bool,");
             let _ = writeln!(il, "            lvi{ui}: false,");
@@ -793,7 +840,9 @@ fn plan_with(
             let w0 = nat_width(d, wr[0].2, carc_ir::VarId::new(wr[0].1));
             // (a continuous-assignment copy is aliased only for one-bit signals: clocks and resets)
             let cont = matches!(unit.origin, UnitOrigin::Proc(_));
-            if w0.is_some() && wd(&rd[0]) == w0 && (!cont || w0 == Some(1)) {
+            let same_planes = quad_w(d, rd[0].2, carc_ir::VarId::new(rd[0].1))
+                == quad_w(d, wr[0].2, carc_ir::VarId::new(wr[0].1));
+            if w0.is_some() && wd(&rd[0]) == w0 && same_planes && (!cont || w0 == Some(1)) {
                 alias_ok.insert((di, ui));
                 if cont {
                     alias_cont.insert((di, ui));
@@ -1472,6 +1521,10 @@ fn plan_with(
                         .iter()
                         .find(|w| w.0 == pre && w.1 == v)
                         .map(|w| w.2)?;
+                    // a two-plane variable is stored whole from the unit's `Q` (no local copy)
+                    if quad_w(d, owner, carc_ir::VarId::new(v)).is_some() {
+                        return None;
+                    }
                     nat_width(d, owner, carc_ir::VarId::new(v)).map(|w| (pre, v, w))
                 })
                 .collect();
@@ -1498,6 +1551,9 @@ fn plan_with(
             if sys_units.contains(&(di, ui)) {
                 let (tf, unit, scope) = sys_cfg(di);
                 f = f.with_sys(tf, unit, scope);
+            }
+            if quad_units.contains(&(di, ui)) {
+                f = f.with_quad(Default::default());
             }
             let (text, n, rd, wr) = f.function_io(&format!("u{di}_{ui}"), FMode::Unit, None)?;
             unit_text.insert((di, ui), (text, n));
@@ -1873,8 +1929,19 @@ fn plan_with(
             if let Some(w) = nat_width(d, def, vid) {
                 let i = vid.index();
                 let _ = writeln!(fields, "    pub v{i}: {},", tyd(w));
+                // A two-plane variable starts as X (`--x-initial` default of a four-state variable,
+                // LRM 6.8) or 0, as the `BitVec` cell would (`ty::storage`): the unknown plane
+                // sits above the value plane.
+                let qinit = quad_w(d, def, vid).map(|qw| {
+                    if crate::ty::x_init() {
+                        format!("0x{:x}{}", ((1u128 << qw) - 1) << qw, ty(w))
+                    } else {
+                        zero(w)
+                    }
+                });
                 // An undriven `tri1`/`supply1` net reads all ones (a `tri0` zero, the default).
                 let init = match &var.kind {
+                    _ if qinit.is_some() => qinit.unwrap_or_default(),
                     carc_ir::VarKind::Net {
                         resolution: carc_ir::Resolution::Tri1,
                         ..
@@ -2631,6 +2698,39 @@ fn plan_with(
     let cl_bf = std::env::var_os("CARC_OLD_MARKS").is_none();
     let ncl = dsteps.len().div_ceil(cs);
     let dirty_nw = ncl.div_ceil(64);
+    // Level units (`always @(a or b)`) called from a cluster get a bit of `s.lm`: a change of one of
+    // their event terms sets it (the writers' marks, like the cluster's own `dm` bit), and the
+    // unit's memo compare of every term runs only when the bit is up (or a term is written inside
+    // the unit's own cluster, which marks nothing). A clear bit means no term variable changed
+    // since the unit last ran, so the compare could not find a difference: exact.
+    // Off by default (measured: the mark groups it adds cost more than the compares it skips); `CARC_LM=1` (generation time) turns it on.
+    let mut lm_bit: HashMap<usize, usize> = HashMap::new();
+    let mut lm_vars: HashMap<usize, BTreeSet<usize>> = HashMap::new();
+    let lm_min: usize = std::env::var("CARC_LM_MIN")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1);
+    if dirty_ok && std::env::var_os("CARC_LM").is_some() {
+        for (i, st) in dsteps.iter().enumerate() {
+            let CombStep::Unit(u) = st else { continue };
+            if u.inst != top {
+                continue;
+            }
+            let key = (top_def.index(), u.unit.index());
+            if let Some(t) = level_info.get(&key)
+                && !sys_units.contains(&key)
+                && t.len() >= lm_min
+            {
+                lm_bit.insert(i, i / cs);
+                lm_vars.insert(i, t.iter().map(|x| x.2).collect());
+            }
+        }
+    }
+    let lm_words = if lm_bit.is_empty() {
+        0
+    } else {
+        ncl.div_ceil(64)
+    };
     // The bits a change of variable `v` sets, as (array, word) -> mask with the arrays `dm` (dirty
     // clusters), `cm` (clocked units) and `om` (outputs event-driven code watches).
     let marks_parts = |v: usize, skip: Option<usize>| -> BTreeMap<(&'static str, usize), u64> {
@@ -2649,6 +2749,21 @@ fn plan_with(
                 };
                 if !skipped {
                     *out.entry(("dm", r / 64)).or_default() |= 1u64 << (r % 64);
+                }
+            }
+            for &r in rs {
+                if let Some(&b) = lm_bit.get(&r)
+                    && lm_vars[&r].contains(&v)
+                {
+                    let rc = r / cs;
+                    let skipped = match skip {
+                        Some(i) if arr => rc <= i,
+                        Some(i) => rc == i,
+                        None => false,
+                    };
+                    if !skipped {
+                        *out.entry(("lm", b / 64)).or_default() |= 1u64 << (b % 64);
+                    }
                 }
             }
         }
@@ -2670,7 +2785,7 @@ fn plan_with(
     let marks_for = |v: usize, skip: Option<usize>| -> String {
         let parts = marks_parts(v, skip);
         let mut out: Vec<String> = Vec::new();
-        for kind in ["dm", "cm", "om", "tg"] {
+        for kind in ["dm", "lm", "cm", "om", "tg"] {
             out.extend(
                 parts
                     .iter()
@@ -2683,7 +2798,7 @@ fn plan_with(
     // The statements setting the bits of `parts` when the flag `ch` (all ones or zero) is up.
     let bf_marks = |parts: &BTreeMap<(&'static str, usize), u64>| -> String {
         let mut out = String::new();
-        for kind in ["dm", "cm", "om", "tg"] {
+        for kind in ["dm", "lm", "cm", "om", "tg"] {
             for ((k, w), m) in parts.iter().filter(|((k, _), _)| *k == kind) {
                 let _ = write!(out, " s.{k}[{w}] |= ch & {m:#x}u64;");
             }
@@ -2691,6 +2806,73 @@ fn plan_with(
         out
     };
     let is_arr = |v: usize| nat_array(d, top_def, carc_ir::VarId::new(v)).is_some();
+    // ---- contiguous output blocks (`region.rs`): the cluster compares one block of bytes instead
+    // of a scalar snapshot per output. `CARC_NO_REGION=1` (generation time) keeps the scalars.
+    let ios: Vec<(BTreeSet<String>, BTreeSet<String>)> = if dirty_readers.is_some() {
+        dsteps.iter().map(|st| step_io(st)).collect()
+    } else {
+        Vec::new()
+    };
+    let any_skip = std::env::var_os("CARC_NO_ANY_SKIP").is_none();
+    let region_on = dirty_readers.is_some()
+        && cl_bf
+        && !crate::fuse::disabled()
+        && !crate::fuse::observed()
+        && d.exports.is_empty()
+        && !d.imports.iter().any(|i| i.context)
+        && std::env::var_os("CARC_NO_REGION").is_none();
+    // outputs of a cluster: the variables it writes that something reads elsewhere (or itself
+    // earlier: `self_remark`, a backward edge)
+    let cluster_outs = |c: usize| -> Vec<usize> {
+        let lo = c * cs;
+        let hi = ((c + 1) * cs).min(dsteps.len());
+        let mut written: BTreeSet<usize> = BTreeSet::new();
+        for io in &ios[lo..hi] {
+            written.extend(io.1.iter().filter_map(|x| var_of(x)));
+        }
+        let self_remark = |v: usize| -> bool {
+            if is_arr(v) {
+                return false;
+            }
+            let key = format!("s.v{v}");
+            let Some(lw) = (lo..hi).rev().find(|i| ios[*i].1.contains(&key)) else {
+                return false;
+            };
+            dirty_readers
+                .as_ref()
+                .and_then(|r| r.get(&v))
+                .is_some_and(|rs| rs.iter().any(|r| (lo..hi).contains(r) && *r < lw))
+        };
+        written
+            .iter()
+            .copied()
+            .filter(|v| !marks_for(*v, Some(c)).is_empty() || self_remark(*v))
+            .collect()
+    };
+    let mut blocks: Vec<crate::region::Block> = Vec::new();
+    let mut cl_blocks: Vec<Vec<usize>> = vec![Vec::new(); ncl];
+    // variable -> (block, byte offset in it)
+    let mut var_block: HashMap<usize, (usize, u32)> = HashMap::new();
+    if region_on {
+        for (c, cb) in cl_blocks.iter_mut().enumerate() {
+            let cand: Vec<(usize, u32)> = cluster_outs(c)
+                .into_iter()
+                .filter(|v| !is_arr(*v) && !var_block.contains_key(v))
+                .filter_map(|v| {
+                    let w = *nat_top.get(&v)?;
+                    (w <= 128).then(|| (v, crate::fast::tbits(w) / 8))
+                })
+                .collect();
+            for b in crate::region::blocks_of(cand) {
+                let k = blocks.len();
+                for (v, off, _) in b.offsets() {
+                    var_block.insert(v, (k, off));
+                }
+                cb.push(k);
+                blocks.push(b);
+            }
+        }
+    }
     if let Some(src) = def_code.get_mut(&tdi) {
         if dirty_readers.is_some() {
             *src = src.replacen(
@@ -2701,6 +2883,29 @@ fn plan_with(
             *src = src.replacen(
                 "            init_done: false,",
                 &format!("            dm: [0; {dirty_nw}],\n            init_done: false,"),
+                1,
+            );
+        }
+        if !blocks.is_empty() {
+            match crate::region::reorder(src, tdi, &blocks) {
+                Some(n) => *src = n,
+                None => {
+                    // the struct text is not in the expected format: keep the scalars
+                    blocks.clear();
+                    cl_blocks.iter_mut().for_each(Vec::clear);
+                    var_block.clear();
+                }
+            }
+        }
+        if lm_words > 0 {
+            *src = src.replacen(
+                "    pub init_done: bool,",
+                &format!("    pub lm: [u64; {lm_words}],\n    pub init_done: bool,"),
+                1,
+            );
+            *src = src.replacen(
+                "            init_done: false,",
+                &format!("            lm: [!0u64; {lm_words}],\n            init_done: false,"),
                 1,
             );
         }
@@ -2955,8 +3160,6 @@ fn plan_with(
     if dirty_readers.is_some() {
         let n = dsteps.len();
         let prof_gen = std::env::var_os("CARC_PROF_GEN").is_some();
-        let ios: Vec<(BTreeSet<String>, BTreeSet<String>)> =
-            dsteps.iter().map(|st| step_io(st)).collect();
         let mut cl_calls: Vec<String> = Vec::with_capacity(ncl);
         let mut skip_masks_out: Option<String> =
             std::env::var_os("CARC_SKIP_MASKS").map(|_| String::new());
@@ -3037,6 +3240,19 @@ fn plan_with(
             // snapshot lives across the cluster (it was spilled to the stack). An output read
             // before a later writer (`self_remark`) keeps the entry snapshot.
             let late = cl_bf && fuse_on;
+            if (lo..hi).any(|i| lm_bit.contains_key(&i)) {
+                // the Level units' memo compares run only when a term changed outside this
+                // cluster (the bit is cleared here: every Level unit below compares or is skipped
+                // knowing its terms are unchanged)
+                let _ = write!(
+                    a,
+                    "let lmf = s.lm[{}] & {:#x}u64 != 0; s.lm[{}] &= !{:#x}u64; ",
+                    c / 64,
+                    1u64 << (c % 64),
+                    c / 64,
+                    1u64 << (c % 64)
+                );
+            }
             let mut pre: HashMap<usize, String> = HashMap::new();
             let mut post: HashMap<usize, String> = HashMap::new();
             let mut group_of: HashMap<usize, usize> = HashMap::new();
@@ -3068,8 +3284,36 @@ fn plan_with(
                 }
             }
             let mut end_cmp = String::new();
+            // outputs that live in one of this cluster's contiguous blocks: one snapshot of the
+            // block at entry, one compare at the end (`carcilator_rt::native::track`)
+            let in_region = |v: usize| -> bool {
+                late && var_block
+                    .get(&v)
+                    .is_some_and(|(k, _)| cl_blocks[c].contains(k))
+            };
+            // (group, block) -> bytes of the group's outputs in the block
+            let mut gb: BTreeMap<(usize, usize), u64> = BTreeMap::new();
             for (j, v) in outs.iter().enumerate() {
-                if is_arr(*v) {
+                if in_region(*v) {
+                    let (k, off) = var_block[v];
+                    let n = u64::from(crate::fast::tbits(nat_top[v]) / 8);
+                    let bits = ((1u64 << n) - 1) << off;
+                    *gb.entry((group_of[&j], k)).or_default() |= bits;
+                }
+            }
+            for &k in &cl_blocks[c] {
+                if late {
+                    let b = &blocks[k];
+                    let first = b.vars[0].0;
+                    let _ = write!(
+                        a,
+                        "let rb{k}: [u8; {}] = carcilator_rt::native::track::snap(&s.v{first}); ",
+                        b.size()
+                    );
+                }
+            }
+            for (j, v) in outs.iter().enumerate() {
+                if is_arr(*v) || in_region(*v) {
                     continue;
                 }
                 let key = format!("s.v{v}");
@@ -3114,6 +3358,32 @@ fn plan_with(
                         "'u{i}: {{\n{}}}",
                         crate::fuse::rewrite(&ub.text, &locals, &format!("u{i}"))
                     );
+                } else if let (Some(&_b), CombStep::Unit(u)) = (lm_bit.get(&i), st) {
+                    // a Level unit: the memo compare only when a term changed outside this
+                    // cluster (`lm` bit) or a term is written inside it
+                    let key = (top_def.index(), u.unit.index());
+                    let ui = u.unit.index();
+                    let hot: Vec<String> = level_info[&key]
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, t)| {
+                            let k = format!("s.v{}", t.2);
+                            (lo..hi).any(|j| ios[j].1.contains(&k))
+                        })
+                        .map(|(k, t)| format!("({} != s.lp{ui}_{k})", t.0))
+                        .collect();
+                    let mut cond = "f".to_string();
+                    for h in &hot {
+                        let _ = write!(cond, " || {h}");
+                    }
+                    let lc = if prof_gen { "k.counts[13] += 1; " } else { "" };
+                    let _ = writeln!(
+                        code,
+                        "#[inline(never)]\nfn lg{i}(s: &mut D{tdi}, f: bool) {{ if {cond} {{ {} }} }}\n",
+                        call(u)
+                    );
+                    functions += 1;
+                    let _ = write!(a, "{lc}lg{i}(s, lmf); ");
                 } else {
                     let body = steps(&[*st], &format!("dc{i}_"), &mut code, &mut functions);
                     a.push_str(&body.replace('\n', " "));
@@ -3124,11 +3394,26 @@ fn plan_with(
                 }
             }
             a.push_str(&end_cmp);
+            if late {
+                for &k in &cl_blocks[c] {
+                    let b = &blocks[k];
+                    let first = b.vars[0].0;
+                    let _ = write!(
+                        a,
+                        "let rm{k} = carcilator_rt::native::track::diff(&rb{k}, &carcilator_rt::native::track::snap::<_, {}>(&s.v{first})); ",
+                        b.size()
+                    );
+                }
+                for ((gi, k), bits) in &gb {
+                    let _ = write!(a, "f{gi} |= (rm{k} & {bits:#x}u64) != 0; ");
+                }
+            }
             if cl_bf {
                 // Branch-free marks: the changed flags of the cluster's outputs are masks, and
                 // every dirty word the cluster can set is updated by one OR (no data-dependent
                 // branch per output, one read-modify-write per word instead of one per output).
                 let mut terms: BTreeMap<(&str, usize), Vec<String>> = BTreeMap::new();
+                let marks_at = a.len();
                 for (gi, (parts, js)) in groups.iter().enumerate() {
                     if late {
                         let _ = write!(a, "let c{gi} = (f{gi} as u64).wrapping_neg(); ");
@@ -3152,7 +3437,7 @@ fn plan_with(
                 }
                 let keys: BTreeSet<(&str, usize)> =
                     fixed.keys().chain(terms.keys()).copied().collect();
-                for kind in ["dm", "cm", "om", "tg"] {
+                for kind in ["dm", "lm", "cm", "om", "tg"] {
                     for (k, w) in keys.iter().filter(|(k, _)| *k == kind) {
                         let mut parts: Vec<String> = Vec::new();
                         if let Some(m) = fixed.get(&(*k, *w)) {
@@ -3162,6 +3447,21 @@ fn plan_with(
                             parts.extend(t.iter().cloned());
                         }
                         let _ = write!(a, "s.{k}[{w}] |= {}; ", parts.join(" | "));
+                    }
+                }
+                // when no output changed (`CARC_NO_ANY_SKIP=1` keeps the arithmetic), the mask arithmetic is skipped
+                if any_skip && late && !cl_blocks[c].is_empty() {
+                    // the groups with a scalar-compared member are flags of their own
+                    let mut conds: Vec<String> =
+                        cl_blocks[c].iter().map(|k| format!("rm{k} != 0")).collect();
+                    for (gi, (_, js)) in groups.iter().enumerate() {
+                        if js.iter().any(|j| !in_region(outs[*j])) {
+                            conds.push(format!("f{gi}"));
+                        }
+                    }
+                    if fixed.is_empty() && groups.len() > 1 {
+                        let tail = a.split_off(marks_at);
+                        let _ = write!(a, "if {} {{ {tail} }} ", conds.join(" || "));
                     }
                 }
             } else {
@@ -4496,14 +4796,17 @@ fn level_terms(
         let Some(v) = root(&t.place) else {
             return unsup("level term on something other than a variable");
         };
-        let mut f = Fast::new(d, def, kids, body, "s");
+        let mut f = Fast::new(d, def, kids, body, "s").with_quad(Default::default());
         f.seed_consts();
         let (e, w) = f.trigger_read(&t.place).map_err(|e| match e {
-            crate::GenError::Unsupported(m) => crate::GenError::Unsupported(format!(
-                "{m} (level term `{}` of {})",
-                d.defs[def].vars[carc_ir::VarId::new(v)].name.as_str(),
-                d.defs[def].name.as_str()
-            )),
+            crate::GenError::Unsupported(m) => {
+                refuse_quad(d, def, v);
+                crate::GenError::Unsupported(format!(
+                    "{m} (level term `{}` of {})",
+                    d.defs[def].vars[carc_ir::VarId::new(v)].name.as_str(),
+                    d.defs[def].name.as_str()
+                ))
+            }
             e => e,
         })?;
         out.push((e, w, v));
@@ -4547,16 +4850,46 @@ fn trigger_expr(
     if !plain(&t.place) {
         return unsup("trigger on something other than a variable");
     }
-    let mut f = Fast::new(d, inst.def, kids, body, inst.path.clone());
+    let root = t.place.root().and_then(|r| match r {
+        Place::Var(v) | Place::Hier(_, v) => Some(v.index()),
+        _ => None,
+    });
+    // An edge of a two-plane variable (`0 -> X` and `X -> 1` are edges) is not sampled here: the
+    // variable leaves the native fields and the plan is made again.
+    if let Some(v) = root
+        && t.edge != Edge::Change
+        && quad_w(d, inst.def, carc_ir::VarId::new(v)).is_some()
+    {
+        refuse_quad(d, inst.def, v);
+        return unsup("edge trigger on a four-state variable");
+    }
+    let mut f = Fast::new(d, inst.def, kids, body, inst.path.clone()).with_quad(Default::default());
     f.seed_consts();
-    f.trigger_read(&t.place).map_err(|e| match (e, &t.place) {
-        (crate::GenError::Unsupported(m), Place::Var(v)) => crate::GenError::Unsupported(format!(
-            "{m} (clock trigger `{}` of {})",
-            d.defs[inst.def].vars[*v].name.as_str(),
-            d.defs[inst.def].name.as_str()
-        )),
-        (e, _) => e,
+    f.trigger_read(&t.place).map_err(|e| {
+        if let Some(v) = root {
+            refuse_quad(d, inst.def, v);
+        }
+        match (e, &t.place) {
+            (crate::GenError::Unsupported(m), Place::Var(v)) => {
+                crate::GenError::Unsupported(format!(
+                    "{m} (clock trigger `{}` of {})",
+                    d.defs[inst.def].vars[*v].name.as_str(),
+                    d.defs[inst.def].name.as_str()
+                ))
+            }
+            (e, _) => e,
+        }
     })
+}
+
+/// A two-plane variable that a trigger or level term cannot sample leaves the native two-plane
+/// fields and the plan is made again (its users then run event-driven).
+fn refuse_quad(d: &Design, def: carc_ir::DefId, v: usize) {
+    if quad_w(d, def, carc_ir::VarId::new(v)).is_some()
+        && crate::fast::exclude_native(def.index(), v)
+    {
+        NATIVE_CHANGED.with(|c| c.set(true));
+    }
 }
 
 #[allow(dead_code)]
@@ -4678,6 +5011,145 @@ fn wide_native_set(
         if !touched.contains(&v) {
             out.insert((top_def.index(), v));
         }
+    }
+    out
+}
+
+/// Four-state variables (of at most [`crate::fast::MAX_QUAD`] bits) of the top Definition that
+/// become native two-plane fields (`fast::nat_width`): no code outside the static units touches
+/// them, so no kernel interface (cells, notification, `BitVec` conversion) is needed. Only a design
+/// flattened into one instance takes them. A net or port has one writer unit (a second one is a
+/// driver the kernel resolves), a variable with a declaration initialiser, a `public`, `forceable`
+/// or `proc_tri` one is the kernel's. Like [`wide_native_set`] the set is made from the schedule
+/// of this plan; a unit that then fails to emit runs dynamic, and the plan is made again without
+/// the variables it touches. `CARC_NO_Q4STATIC=1` empties the set.
+fn quad_native_set(
+    d: &Design,
+    an: &carc_analyze::Analysis,
+    sch: &Schedule,
+    top: InstId,
+    top_def: carc_ir::DefId,
+    kids: &ChildMap,
+) -> std::collections::HashSet<(usize, usize)> {
+    use carc_ir::{Resolution, VarKind};
+    let mut out = std::collections::HashSet::new();
+    if !crate::fast::quad_static_ok()
+        || d.insts.len() != 1
+        || kids.get(&top_def).is_some_and(|k| !k.is_empty())
+    {
+        return out;
+    }
+    let dd = &d.defs[top_def];
+    // units writing each variable (any unit, static or not)
+    let mut writers: HashMap<usize, usize> = HashMap::new();
+    for (_, unit) in an.defs[top_def].units.iter_enumerated() {
+        let mut seen: BTreeSet<usize> = BTreeSet::new();
+        for a in unit.writes.iter() {
+            seen.insert(a.slot.index());
+        }
+        for v in seen {
+            *writers.entry(v).or_default() += 1;
+        }
+    }
+    let mut cand: BTreeSet<usize> = BTreeSet::new();
+    for (vid, var) in dd.vars.iter_enumerated() {
+        if var.init.is_some()
+            || var.attrs.public
+            || var.attrs.public_rd
+            || var.attrs.forceable
+            || var.attrs.proc_tri
+        {
+            continue;
+        }
+        match &var.kind {
+            VarKind::Variable { .. } => {}
+            VarKind::Net {
+                resolution: Resolution::Wire,
+                ..
+            } if writers.get(&vid.index()).copied().unwrap_or(0) <= 1 => {}
+            VarKind::Port { .. }
+                if var.name.as_str().contains('.')
+                    && writers.get(&vid.index()).copied().unwrap_or(0) <= 1 => {}
+            _ => continue,
+        }
+        if crate::fast::quad_candidate(d, top_def, vid).is_some() {
+            cand.insert(vid.index());
+        }
+    }
+    if cand.is_empty() {
+        return out;
+    }
+    let is_static = |u: carc_analyze::UnitId| {
+        matches!(
+            sch.placement(top, u),
+            Placement::Ico | Placement::Comb | Placement::Clocked(_)
+        )
+    };
+    let mut touched: BTreeSet<usize> = BTreeSet::new();
+    let scan = |body: &carc_ir::Body, touched: &mut BTreeSet<usize>| {
+        let (mut w, mut ev) = (BTreeSet::new(), BTreeSet::new());
+        scan_refs(
+            d,
+            top_def,
+            body,
+            None,
+            touched,
+            &mut w,
+            &mut ev,
+            &mut BTreeSet::new(),
+        );
+        touched.extend(w);
+        touched.extend(ev);
+    };
+    for (pid, p) in dd.procs.iter_enumerated() {
+        let unit = sch.defs[top_def]
+            .proc_unit
+            .get(pid.index())
+            .copied()
+            .flatten();
+        if unit.is_some_and(is_static) {
+            continue;
+        }
+        scan(&dd.bodies[p.body], &mut touched);
+        if let carc_ir::Sensitivity::Explicit(ev) = &p.sens {
+            for t in &ev.terms {
+                if let Some(c) = var_cell(&t.place) {
+                    touched.insert(c);
+                }
+            }
+        }
+    }
+    for var in dd.vars.iter() {
+        if let Some(b) = var.init {
+            scan(&dd.bodies[b], &mut touched);
+        }
+    }
+    for (uid, unit) in an.defs[top_def].units.iter_enumerated() {
+        if let UnitOrigin::Conn { body, .. } = unit.origin
+            && !is_static(uid)
+        {
+            scan(&dd.bodies[body], &mut touched);
+        }
+    }
+    // DPI exports run as event-driven code
+    for e in &d.exports {
+        if e.pkg.is_none() && e.def == Some(top_def) {
+            scan(&dd.bodies[dd.funcs[e.func].body], &mut touched);
+        }
+    }
+    let log = std::env::var_os("CARC_NATIVE_LOG").is_some();
+    for v in cand {
+        if !touched.contains(&v) {
+            out.insert((top_def.index(), v));
+        } else if log {
+            eprintln!(
+                "carc-native: two-plane candidate `{}` is touched by event-driven code",
+                dd.vars[carc_ir::VarId::new(v)].name.as_str()
+            );
+        }
+    }
+    if log {
+        eprintln!("carc-native: {} native two-plane variables", out.len());
     }
     out
 }

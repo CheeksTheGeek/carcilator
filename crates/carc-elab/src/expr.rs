@@ -3199,6 +3199,15 @@ fn calls_stateful(e: Expression<'_>) -> bool {
     {
         return true;
     }
+    // slang folds a call of constant arguments even when the body prints (`$display` in a
+    // constant function is legal): the output of every run-time call must still appear.
+    if e.kind() == EK::Call
+        && e.is_system_call() != Some(true)
+        && e.call_subroutine()
+            .is_some_and(|s| body_has_effects(s, &mut HashSet::new()))
+    {
+        return true;
+    }
     // A string-valued user function may format `%m`: slang folds it to the declaration path,
     // while the run-time name also has the model's instance name in front (`top.t.f`).
     if e.kind() == EK::Call
@@ -3208,6 +3217,36 @@ fn calls_stateful(e: Expression<'_>) -> bool {
         return true;
     }
     e.operands().iter().any(|o| calls_stateful(*o))
+}
+
+/// Does the body of subroutine `sub`, or of a function it calls, run a system task (output,
+/// `$finish`, file I/O, ...)? Such a call has an effect that constant folding would lose.
+/// A system function counts only when it returns `void`.
+fn body_has_effects<'d>(sub: Symbol<'d>, seen: &mut HashSet<SymbolId>) -> bool {
+    if !seen.insert(sub.id()) {
+        return false;
+    }
+    let Some(body) = sub.body() else {
+        return false;
+    };
+    let mut stack = vec![body.as_sem_node()];
+    while let Some(n) = stack.pop() {
+        if let Some(e) = n.as_expression()
+            && e.kind() == EK::Call
+        {
+            if e.is_system_call() == Some(true) {
+                if e.expr_type().is_none_or(|t| t.canonical().is_void()) {
+                    return true;
+                }
+            } else if let Some(callee) = e.call_subroutine()
+                && body_has_effects(callee, seen)
+            {
+                return true;
+            }
+        }
+        stack.extend(n.children());
+    }
+    false
 }
 
 /// `$typename` of a class or covergroup somewhere in `e`: slang folds it with its own spelling,

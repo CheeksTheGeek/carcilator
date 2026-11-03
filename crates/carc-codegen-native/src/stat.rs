@@ -2147,16 +2147,17 @@ fn plan_with(
         .ok()
         .and_then(|v| v.parse().ok())
         .filter(|v: &usize| *v >= 1)
-        .unwrap_or(8);
-    let cl_nocmp = std::env::var_os("CARC_CL_NOCMP").is_some();
+        .unwrap_or(32);
+    // Branch-free marks (a changed flag as a mask, one OR per dirty word) instead of one
+    // data-dependent branch per output: `CARC_OLD_MARKS=1` (generation time) keeps the branches.
+    let cl_bf = std::env::var_os("CARC_OLD_MARKS").is_none();
     let ncl = dsteps.len().div_ceil(cs);
     let dirty_nw = ncl.div_ceil(64);
-    // Statements setting the dirty bits of the readers of variable `v` (not of cluster `skip`,
-    // the writer's own; an array write marks only the clusters after the writer's).
-    let marks_for = |v: usize, skip: Option<usize>| -> String {
-        let mut out: Vec<String> = Vec::new();
+    // The bits a change of variable `v` sets, as (array, word) -> mask with the arrays `dm` (dirty
+    // clusters), `cm` (clocked units) and `om` (outputs event-driven code watches).
+    let marks_parts = |v: usize, skip: Option<usize>| -> BTreeMap<(&'static str, usize), u64> {
+        let mut out: BTreeMap<(&'static str, usize), u64> = BTreeMap::new();
         if let Some(rs) = dirty_readers.as_ref().and_then(|r| r.get(&v)) {
-            let mut words: BTreeMap<usize, u64> = BTreeMap::new();
             // An array write cannot tell which element changed and always marks its readers: only
             // the readers after the writer in the topological order, or two units touching
             // different elements of one array would mark each other for ever.
@@ -2169,28 +2170,44 @@ fn plan_with(
                     None => false,
                 };
                 if !skipped {
-                    *words.entry(r / 64).or_default() |= 1u64 << (r % 64);
+                    *out.entry(("dm", r / 64)).or_default() |= 1u64 << (r % 64);
                 }
-            }
-            for (w, m) in &words {
-                out.push(format!("s.dm[{w}] |= {m:#x}u64;"));
             }
         }
         if let Some(rs) = clk_readers.get(&v) {
-            let mut words: BTreeMap<usize, u64> = BTreeMap::new();
             for &r in rs {
-                *words.entry(r / 64).or_default() |= 1u64 << (r % 64);
+                *out.entry(("cm", r / 64)).or_default() |= 1u64 << (r % 64);
             }
-            out.extend(
-                words
-                    .iter()
-                    .map(|(w, m)| format!("s.cm[{w}] |= {m:#x}u64;")),
-            );
         }
         if let Some(i) = om_idx.get(&v) {
-            out.push(format!("s.om[{}] |= {:#x}u64;", i / 64, 1u64 << (i % 64)));
+            *out.entry(("om", i / 64)).or_default() |= 1u64 << (i % 64);
+        }
+        out
+    };
+    // Statements setting the dirty bits of the readers of variable `v` (not of cluster `skip`,
+    // the writer's own; an array write marks only the clusters after the writer's).
+    let marks_for = |v: usize, skip: Option<usize>| -> String {
+        let parts = marks_parts(v, skip);
+        let mut out: Vec<String> = Vec::new();
+        for kind in ["dm", "cm", "om"] {
+            out.extend(
+                parts
+                    .iter()
+                    .filter(|((k, _), _)| *k == kind)
+                    .map(|((k, w), m)| format!("s.{k}[{w}] |= {m:#x}u64;")),
+            );
         }
         out.join(" ")
+    };
+    // The statements setting the bits of `parts` when the flag `ch` (all ones or zero) is up.
+    let bf_marks = |parts: &BTreeMap<(&'static str, usize), u64>| -> String {
+        let mut out = String::new();
+        for kind in ["dm", "cm", "om"] {
+            for ((k, w), m) in parts.iter().filter(|((k, _), _)| *k == kind) {
+                let _ = write!(out, " s.{k}[{w}] |= ch & {m:#x}u64;");
+            }
+        }
+        out
     };
     let is_arr = |v: usize| nat_array(d, top_def, carc_ir::VarId::new(v)).is_some();
     if let Some(src) = def_code.get_mut(&tdi) {
@@ -2280,18 +2297,8 @@ fn plan_with(
                 .filter(|v| !marks_for(*v, Some(c)).is_empty() || self_remark(*v))
                 .collect();
             let mut a = String::new();
-            // `CARC_CL_NOCMP=1`: an output that no earlier step of its cluster reads marks its
-            // readers whenever the cluster runs, without the snapshot and the compare
-            let nocmp = |v: usize| {
-                cl_nocmp
-                    && !self_remark(v)
-                    && dirty_readers
-                        .as_ref()
-                        .and_then(|r| r.get(&v))
-                        .is_none_or(|rs| rs.iter().all(|r| r / cs >= c))
-            };
             for (j, v) in outs.iter().enumerate() {
-                if !is_arr(*v) && !nocmp(*v) {
+                if !is_arr(*v) {
                     let _ = write!(a, "let o{j} = s.v{v}; ");
                 }
             }
@@ -2300,25 +2307,80 @@ fn plan_with(
                 a.push_str(&body.replace('\n', " "));
                 a.push(' ');
             }
-            for (j, v) in outs.iter().enumerate() {
-                let mut m = marks_for(*v, Some(c));
-                // a reader of the cluster before a later writer of the variable inside it needs
-                // another pass over the cluster
-                if !is_arr(*v)
-                    && let Some(rs) = dirty_readers.as_ref().and_then(|r| r.get(v))
-                {
-                    let key = format!("s.v{v}");
-                    let last_w = (lo..hi).rev().find(|i| ios[*i].1.contains(&key));
-                    if let Some(lw) = last_w
-                        && rs.iter().any(|r| (lo..hi).contains(r) && *r < lw)
-                    {
-                        let _ = write!(m, " s.dm[{}] |= {:#x}u64;", c / 64, 1u64 << (c % 64));
+            if cl_bf {
+                // Branch-free marks: the changed flags of the cluster's outputs are masks, and
+                // every dirty word the cluster can set is updated by one OR (no data-dependent
+                // branch per output, one read-modify-write per word instead of one per output).
+                let mut fixed: BTreeMap<(&str, usize), u64> = BTreeMap::new();
+                let mut terms: BTreeMap<(&str, usize), Vec<String>> = BTreeMap::new();
+                // outputs that set the same bits share one changed flag
+                let mut by_marks: BTreeMap<BTreeMap<(&str, usize), u64>, Vec<usize>> =
+                    BTreeMap::new();
+                for (j, v) in outs.iter().enumerate() {
+                    let mut parts = marks_parts(*v, Some(c));
+                    if !is_arr(*v) && self_remark(*v) {
+                        *parts.entry(("dm", c / 64)).or_default() |= 1u64 << (c % 64);
+                    }
+                    if is_arr(*v) {
+                        for (k, m) in parts {
+                            *fixed.entry(k).or_default() |= m;
+                        }
+                    } else {
+                        by_marks.entry(parts).or_default().push(j);
                     }
                 }
-                if is_arr(*v) || nocmp(*v) {
-                    let _ = write!(a, " {m}");
-                } else {
-                    let _ = write!(a, "if s.v{v} != o{j} {{ {m} }} ");
+                for (gi, (parts, js)) in by_marks.into_iter().enumerate() {
+                    let diff: Vec<String> = js
+                        .iter()
+                        .map(|j| format!("(s.v{} != o{j})", outs[*j]))
+                        .collect();
+                    let _ = write!(
+                        a,
+                        "let c{gi} = (({}) as u64).wrapping_neg(); ",
+                        diff.join(" | ")
+                    );
+                    for (k, m) in parts {
+                        terms
+                            .entry(k)
+                            .or_default()
+                            .push(format!("(c{gi} & {m:#x}u64)"));
+                    }
+                }
+                let keys: BTreeSet<(&str, usize)> =
+                    fixed.keys().chain(terms.keys()).copied().collect();
+                for kind in ["dm", "cm", "om"] {
+                    for (k, w) in keys.iter().filter(|(k, _)| *k == kind) {
+                        let mut parts: Vec<String> = Vec::new();
+                        if let Some(m) = fixed.get(&(*k, *w)) {
+                            parts.push(format!("{m:#x}u64"));
+                        }
+                        if let Some(t) = terms.get(&(*k, *w)) {
+                            parts.extend(t.iter().cloned());
+                        }
+                        let _ = write!(a, "s.{k}[{w}] |= {}; ", parts.join(" | "));
+                    }
+                }
+            } else {
+                for (j, v) in outs.iter().enumerate() {
+                    let mut m = marks_for(*v, Some(c));
+                    // a reader of the cluster before a later writer of the variable inside it
+                    // needs another pass over the cluster
+                    if !is_arr(*v)
+                        && let Some(rs) = dirty_readers.as_ref().and_then(|r| r.get(v))
+                    {
+                        let key = format!("s.v{v}");
+                        let last_w = (lo..hi).rev().find(|i| ios[*i].1.contains(&key));
+                        if let Some(lw) = last_w
+                            && rs.iter().any(|r| (lo..hi).contains(r) && *r < lw)
+                        {
+                            let _ = write!(m, " s.dm[{}] |= {:#x}u64;", c / 64, 1u64 << (c % 64));
+                        }
+                    }
+                    if is_arr(*v) {
+                        let _ = write!(a, " {m}");
+                    } else {
+                        let _ = write!(a, "if s.v{v} != o{j} {{ {m} }} ");
+                    }
                 }
             }
             let cnt = if prof_gen {
@@ -2594,6 +2656,13 @@ fn plan_with(
                     }
                     if is_arr(*v) {
                         let _ = write!(wrap_post, " {m}");
+                    } else if cl_bf {
+                        let _ = write!(wrap_pre, "let b{v} = s.v{v}; ");
+                        let _ = write!(
+                            wrap_post,
+                            " {{ let ch = ((s.v{v} != b{v}) as u64).wrapping_neg();{} }}",
+                            bf_marks(&marks_parts(*v, None))
+                        );
                     } else {
                         let _ = write!(wrap_pre, "let b{v} = s.v{v}; ");
                         let _ = write!(wrap_post, " if s.v{v} != b{v} {{ {m} }}");
@@ -2671,6 +2740,12 @@ fn plan_with(
                                 let _ = writeln!(
                                     out,
                                     "            s.pcnt[3] += 1; if {full}.v{v} != {full}.n{v} {{ s.pcnt[2] += 1; {full}.v{v} = {full}.n{v}; {m} }}"
+                                );
+                            } else if cl_bf {
+                                let _ = writeln!(
+                                    out,
+                                    "            {{ let ch = (({full}.v{v} != {full}.n{v}) as u64).wrapping_neg(); {full}.v{v} = {full}.n{v};{} }}",
+                                    bf_marks(&marks_parts(*v, None))
                                 );
                             } else {
                                 let _ = writeln!(

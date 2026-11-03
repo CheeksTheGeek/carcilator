@@ -883,7 +883,11 @@ fn a_group_without_skippable_units_is_straight_beside_dispatched_groups() {
     let want = interp(&d);
     let got = run_generated(&d, "unit_rounds_groups");
     assert_eq!(want, got, "native differs from the interpreter");
-    assert!(got.1.contains("G cyc="), "the gated domain never ran: {}", got.1);
+    assert!(
+        got.1.contains("G cyc="),
+        "the gated domain never ran: {}",
+        got.1
+    );
     let src = last_source();
     assert!(
         src.contains("fn crun0(") && src.contains("fn ccm0("),
@@ -896,6 +900,23 @@ fn a_group_without_skippable_units_is_straight_beside_dispatched_groups() {
     assert!(
         eval.contains("let c = &mut k.ctx;"),
         "the printing group is not straight-line in static_eval"
+    );
+}
+
+/// The dirty marks of a comb cluster's outputs and of the clocked commits are branch-free (a
+/// changed flag as a mask ORed into the dirty word), not one data-dependent branch per output.
+/// Native equals the interpreter. Red first: with `CARC_OLD_MARKS=1` the source branches.
+#[test]
+fn dirty_marks_are_branch_free() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/unit_rounds.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "unit_rounds_marks");
+    assert_eq!(want, got, "native differs from the interpreter");
+    let src = last_source();
+    assert!(
+        src.contains(".wrapping_neg(); ") && src.contains("|= ch & "),
+        "the commit marks still branch"
     );
 }
 

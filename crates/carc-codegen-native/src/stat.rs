@@ -120,6 +120,15 @@ fn var_cell(p: &Place) -> Option<usize> {
     }
 }
 
+/// The variable cells a place stores to or reads: [`var_cell`] of the place, or of every member of
+/// an lvalue concatenation `{a, b} = ..` (which has no single root).
+fn var_cells(p: &Place, out: &mut Vec<usize>) {
+    match p {
+        Place::Concat(ps) => ps.iter().for_each(|q| var_cells(q, out)),
+        _ => out.extend(var_cell(p)),
+    }
+}
+
 /// Record the units of the clocked groups that wait on trigger `ti` as unable to run statically.
 fn fail_trigger_users(sch: &Schedule, ti: usize, insts: &HashMap<InstId, Inst>) {
     for g in &sch.clocked {
@@ -2477,17 +2486,21 @@ fn scan_refs(
                 }
             }
             Op::Write { place, .. } => {
-                if let Some(c) = var_cell(place) {
-                    writes.insert(c);
-                }
+                // A `{a, b} = ..` store (no root) writes each member: a wide native variable
+                // stored this way by dynamic code must leave the native fields.
+                let mut cs = Vec::new();
+                var_cells(place, &mut cs);
+                writes.extend(cs);
             }
             Op::SysCall(_, args) | Op::Call { args, .. } | Op::DpiCall { args, .. } => {
                 for a in args {
-                    if let carc_ir::Arg::Place(p) = a
-                        && let Some(c) = var_cell(p)
-                    {
-                        reads.insert(c);
-                        writes.insert(c);
+                    if let carc_ir::Arg::Place(p) = a {
+                        let mut cs = Vec::new();
+                        var_cells(p, &mut cs);
+                        for c in cs {
+                            reads.insert(c);
+                            writes.insert(c);
+                        }
                     }
                 }
                 if let Op::Call {

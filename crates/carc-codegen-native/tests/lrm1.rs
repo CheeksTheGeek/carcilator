@@ -462,3 +462,21 @@ endmodule
         &["2 one five 3 2"],
     );
 }
+
+#[test]
+fn assoc_exists_is_an_int_not_a_sign_extended_bit() {
+    same(
+        "lrm1_exists",
+        r#"
+module t;
+  int m [string];
+  initial begin
+    m["a"] = 1;
+    $display("e=%0d n=%0d t=%0d", m.exists("a"), m.exists("b"), m.exists("a") + m.exists("a"));
+    $finish;
+  end
+endmodule
+"#,
+        &["e=1 n=0 t=2"],
+    );
+}

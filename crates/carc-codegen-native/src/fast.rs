@@ -224,13 +224,13 @@ pub(crate) fn param_value(d: &Design, def: DefId, v: VarId) -> Option<u128> {
     Some(mask_u128(const_u128(&b.value), i.width))
 }
 
-fn const_u128(words: &[u64]) -> u128 {
+pub(crate) fn const_u128(words: &[u64]) -> u128 {
     let lo = u128::from(words.first().copied().unwrap_or(0));
     let hi = u128::from(words.get(1).copied().unwrap_or(0));
     lo | (hi << 64)
 }
 
-fn mask_u128(v: u128, w: u32) -> u128 {
+pub(crate) fn mask_u128(v: u128, w: u32) -> u128 {
     if w >= 128 { v } else { v & ((1u128 << w) - 1) }
 }
 
@@ -272,7 +272,7 @@ pub(crate) fn lit(v: u128, w: u32) -> String {
 }
 
 /// Mask `e` (an expression of the type for `w`) to `w` bits when `w` is not the type's width.
-fn masked(e: &str, w: u32) -> String {
+pub(crate) fn masked(e: &str, w: u32) -> String {
     if w == tbits(w) {
         e.to_string()
     } else if w > 128 {
@@ -283,7 +283,7 @@ fn masked(e: &str, w: u32) -> String {
 }
 
 /// Fit an expression of width `from` to width `to` (zero extension or truncation).
-fn conv(e: &str, from: u32, to: u32) -> String {
+pub(crate) fn conv(e: &str, from: u32, to: u32) -> String {
     if from > 128 || to > 128 {
         let (kf, kt) = (kw(from), kw(to));
         return match (from > 128, to > 128) {
@@ -303,7 +303,7 @@ fn conv(e: &str, from: u32, to: u32) -> String {
 }
 
 /// `e` of width `w` extended to width `m` (sign-extended when `signed`).
-fn extend_to(e: &str, w: u32, m: u32, signed: bool) -> String {
+pub(crate) fn extend_to(e: &str, w: u32, m: u32, signed: bool) -> String {
     if w == m {
         e.to_string()
     } else if signed {
@@ -314,7 +314,7 @@ fn extend_to(e: &str, w: u32, m: u32, signed: bool) -> String {
 }
 
 /// `e` (width `w`, canonical) sign-extended into the signed domain of width `m`.
-fn sx(e: &str, w: u32, m: u32) -> String {
+pub(crate) fn sx(e: &str, w: u32, m: u32) -> String {
     let (dom, db) = if m <= 64 { ("i64", 64) } else { ("i128", 128) };
     if w == db {
         format!("(({e}) as {dom})")
@@ -1046,6 +1046,24 @@ impl<'a> Fast<'a> {
         }
         let sunk =
             matches!(&l.root, Root::Field(pre, v, _) if self.sunk.contains(&(pre.clone(), *v)));
+        if proc_nba && !sunk && !is_direct {
+            // A typed queue entry (`Kernel::nba_t`): a capture-free function, the value and the
+            // resolved bit offset travel in the entry, no allocation.
+            let tn = ty(l.w);
+            let (off, pre) = match &l.off {
+                Off::Never => return Ok(String::new()),
+                Off::Dyn(_) => (Off::Dyn("Some(lb)".to_string()), "lb"),
+                Off::Const(c) => (Off::Const(*c), "0i64"),
+            };
+            let stmt = bits_stmt(&x, &off, l.w, rw, "nvv", false);
+            let call = format!(
+                "k.nba_t(|w: &mut World, k: &mut Kernel<World>, nvu: u128, lb: i64| {{ let nvv = nvu as {tn}; {stmt}{after} }}, ({nv}) as u128, {pre});\n"
+            );
+            return Ok(match &l.off {
+                Off::Dyn(e) => format!("if let Some(lb) = {e} {{ {call} }}\n"),
+                _ => call,
+            });
+        }
         let stmt = bits_stmt(&x, &l.off, l.w, rw, &nv, sunk);
         if proc_nba {
             return Ok(format!(
@@ -1093,7 +1111,7 @@ impl<'a> Fast<'a> {
             let closure = |p: &str| {
                 let m = lit(mask, rw);
                 format!(
-                    "{{ let nv = ({nv}) as {t}; k.nba(Box::new(move |w: &mut World, k: &mut Kernel<World>| {{ let ex = &mut {pre}.v{v}[{p}]; *ex = (*ex & !{m}) | (nv & {m});\n{after}let _ = &k; }})); }}\n",
+                    "k.nba_t(|w: &mut World, k: &mut Kernel<World>, nvu: u128, p: i64| {{ let nv = nvu as {t}; let ex = &mut {pre}.v{v}[p as usize]; *ex = (*ex & !{m}) | (nv & {m});\n{after}let _ = &k; }}, ({nv}) as u128, {p} as i64);\n",
                     t = ty(rw)
                 )
             };
@@ -1228,23 +1246,9 @@ impl<'a> Fast<'a> {
                 self.out.push_str(&s);
             }
             Op::Un(op, a) => {
-                use carc_ir::UnOp as U;
                 let (w, _) = w_of(self.d, vd.ty)?;
                 let (wa, _) = self.vw(*a)?;
-                let x = Self::vn(*a);
-                let full = mask_u128(!0, wa);
-                let (e, ew) = match op {
-                    U::Neg => (masked(&format!("{x}.wrapping_neg()"), wa), wa),
-                    U::Not => (masked(&format!("!{x}"), wa), wa),
-                    U::RedAnd => (format!("(({x} == {}) as u8)", lit(full, wa)), 1),
-                    U::RedOr => (format!("(({x} != 0) as u8)"), 1),
-                    U::RedXor => (format!("((({x}).count_ones() & 1) as u8)"), 1),
-                    U::RedNand => (format!("(({x} != {}) as u8)", lit(full, wa)), 1),
-                    U::RedNor => (format!("(({x} == 0) as u8)"), 1),
-                    U::RedXnor => (format!("((({x}).count_ones() & 1 == 0) as u8)"), 1),
-                    U::LogNot => (format!("(({x} == 0) as u8)"), 1),
-                };
-                self.set(vid, &conv(&e, ew, w));
+                self.set(vid, &un_expr(*op, &Self::vn(*a), wa, w));
             }
             Op::Bin(op, a, b) => self.emit_bin(vid, vd, *op, *a, *b)?,
             Op::Concat(vs) => {
@@ -1938,137 +1942,11 @@ impl<'a> Fast<'a> {
         a: ValueId,
         b: ValueId,
     ) -> Res<()> {
-        use carc_ir::BinOp as B;
         let (w, _) = w_of(self.d, vd.ty)?;
         let (wa, sa) = self.vw(a)?;
         let (wb, sb) = self.vw(b)?;
-        let (xa, xb) = (Self::vn(a), Self::vn(b));
-        let both = sa && sb;
-        let shift = matches!(op, B::Shl | B::Shr | B::AShr);
-        let logical = matches!(op, B::LogAnd | B::LogOr | B::LogImpl | B::LogEquiv);
-        if matches!(op, B::Pow) {
-            let e = format!(
-                "powu({xa} as u128, {wa}, {xb} as u128, {wb}, {sa}, {sb}) as {}",
-                ty(wa)
-            );
-            self.set(vid, &conv(&format!("({e})"), wa, w));
-            return Ok(());
-        }
-        if shift {
-            let amount_ok = format!("{xb} < {}", lit(u128::from(wa), wb));
-            let (e, ew) = match op {
-                B::Shl => (
-                    format!(
-                        "(if {amount_ok} {{ {} }} else {{ 0 }})",
-                        masked(&format!("({xa} << ({xb} as u32))"), wa)
-                    ),
-                    wa,
-                ),
-                B::Shr => (
-                    format!("(if {amount_ok} {{ {xa} >> ({xb} as u32) }} else {{ 0 }})"),
-                    wa,
-                ),
-                _ => {
-                    if sa {
-                        let dom = if wa <= 64 { 64 } else { 128 };
-                        let s = sx(&xa, wa, wa);
-                        let amt = format!(
-                            "(if {xb} < {} {{ {xb} as u32 }} else {{ {} }})",
-                            lit(u128::from(wa - 1), wb),
-                            wa - 1
-                        );
-                        let _ = dom;
-                        (masked(&format!("(({s} >> {amt}) as {})", ty(wa)), wa), wa)
-                    } else {
-                        (
-                            format!("(if {amount_ok} {{ {xa} >> ({xb} as u32) }} else {{ 0 }})"),
-                            wa,
-                        )
-                    }
-                }
-            };
-            self.set(vid, &conv(&e, ew, w));
-            return Ok(());
-        }
-        if logical {
-            let (ta, tb) = (format!("({xa} != 0)"), format!("({xb} != 0)"));
-            let e = match op {
-                B::LogAnd => format!("({ta} && {tb})"),
-                B::LogOr => format!("({ta} || {tb})"),
-                B::LogImpl => format!("(!{ta} || {tb})"),
-                _ => format!("({ta} == {tb})"),
-            };
-            self.set(vid, &conv(&format!("({e} as u8)"), 1, w));
-            return Ok(());
-        }
-        // Extend both operands to m.
-        let m = wa.max(wb);
-        let ext = |x: &str, wx: u32, sgn: bool| -> String {
-            if wx == m {
-                x.to_string()
-            } else if sgn && both {
-                masked(&format!("({} as {})", sx(x, wx, m), ty(m)), m)
-            } else {
-                conv(x, wx, m)
-            }
-        };
-        let (ea, eb) = (ext(&xa, wa, sa), ext(&xb, wb, sb));
-        let sgn = |x: &str, wx: u32| sx(&ext(x, wx, true), m, m);
-        let (e, ew) = match op {
-            B::Add => (masked(&format!("{ea}.wrapping_add({eb})"), m), m),
-            B::Sub => (masked(&format!("{ea}.wrapping_sub({eb})"), m), m),
-            B::Mul => (masked(&format!("{ea}.wrapping_mul({eb})"), m), m),
-            B::Div | B::Mod => {
-                let (uop, sop) = if matches!(op, B::Div) {
-                    ("/", "wrapping_div")
-                } else {
-                    ("%", "wrapping_rem")
-                };
-                if both {
-                    (
-                        masked(
-                            &format!(
-                                "(if {eb} == 0 {{ 0 }} else {{ ({}.{sop}({}) as {}) }})",
-                                sgn(&xa, wa),
-                                sgn(&xb, wb),
-                                ty(m)
-                            ),
-                            m,
-                        ),
-                        m,
-                    )
-                } else {
-                    (
-                        format!("(if {eb} == 0 {{ 0 }} else {{ {ea} {uop} {eb} }})"),
-                        m,
-                    )
-                }
-            }
-            B::And => (format!("({ea} & {eb})"), m),
-            B::Or => (format!("({ea} | {eb})"), m),
-            B::Xor => (format!("({ea} ^ {eb})"), m),
-            B::Xnor => (masked(&format!("!({ea} ^ {eb})"), m), m),
-            B::Eq | B::CaseEq | B::WildEq => (format!("(({ea} == {eb}) as u8)"), 1),
-            B::Ne | B::CaseNe | B::WildNe => (format!("(({ea} != {eb}) as u8)"), 1),
-            B::Lt | B::Le | B::Gt | B::Ge => {
-                let c = match op {
-                    B::Lt => "<",
-                    B::Le => "<=",
-                    B::Gt => ">",
-                    _ => ">=",
-                };
-                if both {
-                    (
-                        format!("(({} {c} {}) as u8)", sgn(&xa, wa), sgn(&xb, wb)),
-                        1,
-                    )
-                } else {
-                    (format!("(({ea} {c} {eb}) as u8)"), 1)
-                }
-            }
-            _ => return unsup(format!("binary op {op:?} in the static path")),
-        };
-        self.set(vid, &conv(&e, ew, w));
+        let e = bin_expr(op, &Self::vn(a), wa, sa, &Self::vn(b), wb, sb, w)?;
+        self.set(vid, &e);
         Ok(())
     }
 
@@ -2722,6 +2600,166 @@ impl<'a> Fast<'a> {
 
 /// Storage position of the index `idx` in the unpacked dimension `r` (position 0 is the `left`
 /// element); statically or dynamically out of range gives `Never` or `None`.
+/// Rust expression (of the type for `w`) of the two-state binary operation `op` on the canonical
+/// operands `xa` (width `wa`, signedness `sa`) and `xb`, fitted to the result width `w`. Shared
+/// by the static emitter and the thread emitter (`body.rs`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn bin_expr(
+    op: carc_ir::BinOp,
+    xa: &str,
+    wa: u32,
+    sa: bool,
+    xb: &str,
+    wb: u32,
+    sb: bool,
+    w: u32,
+) -> Res<String> {
+    use carc_ir::BinOp as B;
+    let (xa, xb) = (xa.to_string(), xb.to_string());
+    let both = sa && sb;
+    let shift = matches!(op, B::Shl | B::Shr | B::AShr);
+    let logical = matches!(op, B::LogAnd | B::LogOr | B::LogImpl | B::LogEquiv);
+    if matches!(op, B::Pow) {
+        let e = format!(
+            "powu({xa} as u128, {wa}, {xb} as u128, {wb}, {sa}, {sb}) as {}",
+            ty(wa)
+        );
+        return Ok(conv(&format!("({e})"), wa, w));
+    }
+    if shift {
+        let amount_ok = format!("{xb} < {}", lit(u128::from(wa), wb));
+        let (e, ew) = match op {
+            B::Shl => (
+                format!(
+                    "(if {amount_ok} {{ {} }} else {{ 0 }})",
+                    masked(&format!("({xa} << ({xb} as u32))"), wa)
+                ),
+                wa,
+            ),
+            B::Shr => (
+                format!("(if {amount_ok} {{ {xa} >> ({xb} as u32) }} else {{ 0 }})"),
+                wa,
+            ),
+            _ => {
+                if sa {
+                    let dom = if wa <= 64 { 64 } else { 128 };
+                    let s = sx(&xa, wa, wa);
+                    let amt = format!(
+                        "(if {xb} < {} {{ {xb} as u32 }} else {{ {} }})",
+                        lit(u128::from(wa - 1), wb),
+                        wa - 1
+                    );
+                    let _ = dom;
+                    (masked(&format!("(({s} >> {amt}) as {})", ty(wa)), wa), wa)
+                } else {
+                    (
+                        format!("(if {amount_ok} {{ {xa} >> ({xb} as u32) }} else {{ 0 }})"),
+                        wa,
+                    )
+                }
+            }
+        };
+        return Ok(conv(&e, ew, w));
+    }
+    if logical {
+        let (ta, tb) = (format!("({xa} != 0)"), format!("({xb} != 0)"));
+        let e = match op {
+            B::LogAnd => format!("({ta} && {tb})"),
+            B::LogOr => format!("({ta} || {tb})"),
+            B::LogImpl => format!("(!{ta} || {tb})"),
+            _ => format!("({ta} == {tb})"),
+        };
+        return Ok(conv(&format!("({e} as u8)"), 1, w));
+    }
+    // Extend both operands to m.
+    let m = wa.max(wb);
+    let ext = |x: &str, wx: u32, sgn: bool| -> String {
+        if wx == m {
+            x.to_string()
+        } else if sgn && both {
+            masked(&format!("({} as {})", sx(x, wx, m), ty(m)), m)
+        } else {
+            conv(x, wx, m)
+        }
+    };
+    let (ea, eb) = (ext(&xa, wa, sa), ext(&xb, wb, sb));
+    let sgn = |x: &str, wx: u32| sx(&ext(x, wx, true), m, m);
+    let (e, ew) = match op {
+        B::Add => (masked(&format!("{ea}.wrapping_add({eb})"), m), m),
+        B::Sub => (masked(&format!("{ea}.wrapping_sub({eb})"), m), m),
+        B::Mul => (masked(&format!("{ea}.wrapping_mul({eb})"), m), m),
+        B::Div | B::Mod => {
+            let (uop, sop) = if matches!(op, B::Div) {
+                ("/", "wrapping_div")
+            } else {
+                ("%", "wrapping_rem")
+            };
+            if both {
+                (
+                    masked(
+                        &format!(
+                            "(if {eb} == 0 {{ 0 }} else {{ ({}.{sop}({}) as {}) }})",
+                            sgn(&xa, wa),
+                            sgn(&xb, wb),
+                            ty(m)
+                        ),
+                        m,
+                    ),
+                    m,
+                )
+            } else {
+                (
+                    format!("(if {eb} == 0 {{ 0 }} else {{ {ea} {uop} {eb} }})"),
+                    m,
+                )
+            }
+        }
+        B::And => (format!("({ea} & {eb})"), m),
+        B::Or => (format!("({ea} | {eb})"), m),
+        B::Xor => (format!("({ea} ^ {eb})"), m),
+        B::Xnor => (masked(&format!("!({ea} ^ {eb})"), m), m),
+        B::Eq | B::CaseEq | B::WildEq => (format!("(({ea} == {eb}) as u8)"), 1),
+        B::Ne | B::CaseNe | B::WildNe => (format!("(({ea} != {eb}) as u8)"), 1),
+        B::Lt | B::Le | B::Gt | B::Ge => {
+            let c = match op {
+                B::Lt => "<",
+                B::Le => "<=",
+                B::Gt => ">",
+                _ => ">=",
+            };
+            if both {
+                (
+                    format!("(({} {c} {}) as u8)", sgn(&xa, wa), sgn(&xb, wb)),
+                    1,
+                )
+            } else {
+                (format!("(({ea} {c} {eb}) as u8)"), 1)
+            }
+        }
+        _ => return unsup(format!("binary op {op:?} in the static path")),
+    };
+    Ok(conv(&e, ew, w))
+}
+
+/// Rust expression (of the type for `w`) of the two-state unary operation `op` on the canonical
+/// operand `x` of width `wa`.
+pub(crate) fn un_expr(op: carc_ir::UnOp, x: &str, wa: u32, w: u32) -> String {
+    use carc_ir::UnOp as U;
+    let full = mask_u128(!0, wa);
+    let (e, ew) = match op {
+        U::Neg => (masked(&format!("{x}.wrapping_neg()"), wa), wa),
+        U::Not => (masked(&format!("!{x}"), wa), wa),
+        U::RedAnd => (format!("(({x} == {}) as u8)", lit(full, wa)), 1),
+        U::RedOr => (format!("(({x} != 0) as u8)"), 1),
+        U::RedXor => (format!("((({x}).count_ones() & 1) as u8)"), 1),
+        U::RedNand => (format!("(({x} != {}) as u8)", lit(full, wa)), 1),
+        U::RedNor => (format!("(({x} == 0) as u8)"), 1),
+        U::RedXnor => (format!("((({x}).count_ones() & 1 == 0) as u8)"), 1),
+        U::LogNot => (format!("(({x} == 0) as u8)"), 1),
+    };
+    conv(&e, ew, w)
+}
+
 fn upos(idx: Off, r: &carc_ir::Range) -> Off {
     match idx {
         Off::Never => Off::Never,

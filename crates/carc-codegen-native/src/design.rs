@@ -701,6 +701,7 @@ fn emit_with(
     let scope = design.insts[inst].name.as_str().to_string();
     let mut cx = Cx::new(design, scope, i32::from(def.time_unit.0), tf);
     cx.trace_fmt = lay.trace.map(|o| o.format.rt_name());
+    cx.typed = std::env::var("CARC_TYPED").map_or(true, |v| v != "0");
     if let Some(p) = &plan {
         cx.dirty = p.inputs.clone();
         cx.native = p.nat.clone();
@@ -966,7 +967,21 @@ fn emit_with(
                     let _ = writeln!(fi, "            {name}: {init},");
                 }
                 fs.push_str("}\n");
-                fi.push_str("        }\n    }\n}\n");
+                // `reset` re-initialises what a new activation reads before writing: the block
+                // and the locals. An integer SSA value is always written before it is read.
+                let _ = write!(
+                    fi,
+                    "        }}\n    }}\n    pub fn reset(&mut self) {{\n        self.blk = {};\n",
+                    body.entry.index()
+                );
+                for (name, t, init) in &slots {
+                    let int_val = name.starts_with('v')
+                        && matches!(t.as_str(), "u8" | "u16" | "u32" | "u64" | "u128");
+                    if !int_val {
+                        let _ = writeln!(fi, "        self.{name} = {init};");
+                    }
+                }
+                fi.push_str("    }\n}\n");
                 frames.push_str(&fs);
                 frames.push_str(&fi);
                 start = format!("let mut blk: usize = w.f{n}.blk;");
@@ -981,7 +996,7 @@ fn emit_with(
 
             // Completion of one iteration.
             let reset = if frame.is_some() {
-                format!("w.f{n} = F{n}::new();\n")
+                format!("w.f{n}.reset();\n")
             } else {
                 String::new()
             };
@@ -1229,7 +1244,14 @@ fn emit_with(
     }
     let (groups, pre_rs) = match &plan {
         Some(p) => push_static(&mut s, p, design, lay)?,
-        None => (Vec::new(), None),
+        None => {
+            if cx.typed {
+                // the integer helpers of the typed thread bodies (`bv`, `ub`, `selb`, `setb`)
+                s.push_str(crate::fast::PRELUDE_PURE);
+                s.push_str(crate::fast::PRELUDE_TOP);
+            }
+            (Vec::new(), None)
+        }
     };
     let (static_init, static_hook) = match &plan {
         Some(_) => (

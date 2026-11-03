@@ -128,6 +128,10 @@ pub(crate) struct Cx<'a> {
     pub unwinds: bool,
     /// Tasks (definition index, function index) some `disable <task>` names.
     pub disabled_funcs: std::collections::BTreeSet<(usize, usize)>,
+    /// Two-state SSA values of at most 128 bits are held as fixed-width integers (`uN`), not
+    /// `BitVec` (lane v8-typed). Off for the hierarchical emitter (no `bv`/`ub` helpers there) and
+    /// with `CARC_TYPED=0`.
+    pub typed: bool,
 }
 
 /// Does the design have scoped blocks or `disable` of a block or task? Also the tasks that
@@ -268,6 +272,7 @@ impl<'a> Cx<'a> {
             has_force: design_has_force(d),
             async_memo: HashMap::new(),
             heap_terms: crate::asyn::watches_heap(d),
+            typed: false,
         }
     }
 
@@ -582,7 +587,44 @@ impl<'a, 'b> Em<'a, 'b> {
     // Names and types
     // ---------------------------------------------------------------------------------
 
+    /// `Some((width, signed))` when SSA value `v` is held as a fixed-width integer (`uN`, bits
+    /// above the width zero): a two-state bit vector of 1..=128 bits (`Cx::typed`).
+    pub(crate) fn tv(&self, v: ValueId) -> Option<(u32, bool)> {
+        if !self.cx.typed || matches!(self.body.values[v].op, Op::Write { .. }) {
+            return None;
+        }
+        match self.rtv(self.body.values[v].ty) {
+            Ok(Rt::Bits {
+                w,
+                signed,
+                four: false,
+            }) if (1..=128).contains(&w) => Some((w, signed)),
+            _ => None,
+        }
+    }
+
+    /// The expression of `v` as a `BitVec` (a temporary for an integer value).
     pub fn vn(&self, v: ValueId) -> String {
+        match self.tv(v) {
+            Some((w, _)) => format!("bv({w}, {} as u128)", self.fld(v)),
+            None => self.fld(v),
+        }
+    }
+
+    /// `v` as an integer expression of type `crate::fast::ty(width)`, canonical (an integer value
+    /// is its field; any other two-state-or-not bit vector goes through `ub`).
+    pub(crate) fn tx(&self, v: ValueId) -> String {
+        match self.tv(v) {
+            Some(_) => self.fld(v),
+            None => {
+                let w = self.vinfo(v).width.clamp(1, 128);
+                format!("(ub(&{}) as {})", self.fld(v), crate::fast::ty(w))
+            }
+        }
+    }
+
+    /// The storage name of SSA value `v` (a field of the frame, a local or `vs.v<n>`).
+    pub fn fld(&self, v: ValueId) -> String {
         if self.asyn {
             return format!("vs.v{}", v.index());
         }
@@ -680,6 +722,14 @@ impl<'a, 'b> Em<'a, 'b> {
             if matches!(vd.op, Op::Write { .. }) {
                 continue;
             }
+            if let Some((w, _)) = self.tv(id) {
+                v.push((
+                    format!("v{}", id.index()),
+                    crate::fast::ty(w).into(),
+                    "0".into(),
+                ));
+                continue;
+            }
             let (ty, init) = match self.rtv(vd.ty) {
                 Ok(Rt::Bits { .. }) => ("BitVec", "BitVec::placeholder()"),
                 Ok(Rt::Real) => ("f64", "0.0f64"),
@@ -703,7 +753,37 @@ impl<'a, 'b> Em<'a, 'b> {
     // Places
     // ---------------------------------------------------------------------------------
 
+    /// The `Option<i64>` expression of an index operand.
     fn idx_expr(&self, v: ValueId) -> String {
+        if let Some((w, signed)) = self.tv(v) {
+            if let Op::Const(Const::Bits(b)) = &self.body.values[v].op {
+                let c = crate::fast::mask_u128(crate::fast::const_u128(&b.value), w);
+                let x = if signed {
+                    let s = 128 - w;
+                    Some((((c << s) as i128) >> s) as i64)
+                } else {
+                    i64::try_from(c).ok()
+                };
+                if b.unknown.iter().all(|u| *u == 0) {
+                    return match x {
+                        Some(x) => format!("Some({x}i64)"),
+                        None => "None".to_string(),
+                    };
+                }
+            }
+            let n = self.fld(v);
+            return if signed {
+                if w <= 64 {
+                    format!("Some({} as i64)", crate::fast::sx(&n, w, 64))
+                } else {
+                    format!("i64::try_from({}).ok()", crate::fast::sx(&n, w, 128))
+                }
+            } else if w <= 63 {
+                format!("Some({n} as i64)")
+            } else {
+                format!("i64::try_from({n}).ok()")
+            };
+        }
         format!("ops::index(&{}, {})", self.vn(v), self.vinfo(v).signed)
     }
 
@@ -1384,9 +1464,26 @@ impl<'a, 'b> Em<'a, 'b> {
     // Ops
     // ---------------------------------------------------------------------------------
 
+    /// `v = rhs` where `rhs` is a `BitVec` expression (or the value's own Rust type).
     fn assign(&mut self, v: ValueId, rhs: &str) {
-        let n = self.vn(v);
-        let _ = writeln!(self.out, "{n} = {rhs};");
+        let n = self.fld(v);
+        if self.tv(v).is_some() {
+            let _ = writeln!(self.out, "{n} = {};", self.int_of(v, rhs));
+        } else {
+            let _ = writeln!(self.out, "{n} = {rhs};");
+        }
+    }
+
+    /// Integer expression of the `BitVec` expression `rhs` for the integer value `v`.
+    fn int_of(&self, v: ValueId, rhs: &str) -> String {
+        let (w, _) = self.tv(v).unwrap_or((1, false));
+        format!("(ub(&{rhs}) as {})", crate::fast::ty(w))
+    }
+
+    /// `v = e` where `e` is an expression of the integer type of `v`.
+    fn assign_t(&mut self, v: ValueId, e: &str) {
+        let n = self.fld(v);
+        let _ = writeln!(self.out, "{n} = {e};");
     }
 
     fn fmt_args(&self, vals: &[ValueId]) -> Res<String> {
@@ -1499,7 +1596,7 @@ impl<'a, 'b> Em<'a, 'b> {
             if slot_of(*i).is_none() {
                 return unsup("$strobe/$monitor argument without a value slot");
             }
-            let o = self.vn(ValueId::new(*i));
+            let o = self.fld(ValueId::new(*i));
             let _ = writeln!(pre, "let v{i} = {o}.clone();");
         }
         for i in &need {
@@ -1551,7 +1648,187 @@ impl<'a, 'b> Em<'a, 'b> {
         Ok(())
     }
 
+    /// Replicate `a` (width `wa`) `n` times into a `tot`-bit integer: a multiply by the repeating
+    /// pattern (the copies cannot overlap), not `n` shifted terms.
+    fn rep_expr(x: &str, wa: u32, n: u32) -> String {
+        let tot = wa * n;
+        let t = crate::fast::ty(tot);
+        if wa == 1 {
+            let full = crate::fast::mask_u128(!0, tot);
+            return format!(
+                "(if {x} != 0 {{ {} }} else {{ 0 }})",
+                crate::fast::lit(full, tot)
+            );
+        }
+        let mut pat = 0u128;
+        for i in 0..n {
+            pat |= 1u128 << (i * wa);
+        }
+        format!(
+            "(({x} as {t}).wrapping_mul({}))",
+            crate::fast::lit(pat, tot)
+        )
+    }
+
+    /// Emit `vid` as an integer computation when it and its operands are integer values. `false`:
+    /// not handled, the `BitVec` path emits it.
+    fn emit_typed(&mut self, vid: ValueId, vd: &ValueDef) -> Res<bool> {
+        use crate::fast::{bin_expr, conv, lit, mask_u128, masked, sx, ty as tyn, un_expr};
+        let Some((w, _)) = self.tv(vid) else {
+            return Ok(false);
+        };
+        let e = match &vd.op {
+            Op::Const(Const::Bits(b)) => {
+                let unk = crate::fast::const_u128(&b.unknown);
+                let val = crate::fast::const_u128(&b.value) & !unk;
+                lit(mask_u128(val, w), w)
+            }
+            Op::Read(p) => match self.read_typed(p, w)? {
+                Some(e) => e,
+                None => return Ok(false),
+            },
+            Op::Un(op, a) => {
+                let Some((wa, _)) = self.tv(*a) else {
+                    return Ok(false);
+                };
+                un_expr(*op, &self.fld(*a), wa, w)
+            }
+            Op::Bin(op, a, b) => {
+                let (Some((wa, sa)), Some((wb, sb))) = (self.tv(*a), self.tv(*b)) else {
+                    return Ok(false);
+                };
+                match bin_expr(*op, &self.fld(*a), wa, sa, &self.fld(*b), wb, sb, w) {
+                    Ok(e) => e,
+                    Err(_) => return Ok(false),
+                }
+            }
+            Op::Concat(vs) => {
+                let mut ws = Vec::new();
+                for v in vs {
+                    let Some((x, _)) = self.tv(*v) else {
+                        return Ok(false);
+                    };
+                    ws.push(x);
+                }
+                let tot: u32 = ws.iter().sum();
+                if tot == 0 || tot > 128 {
+                    return Ok(false);
+                }
+                let mut sh = tot;
+                let mut parts = Vec::new();
+                for (v, x) in vs.iter().zip(&ws) {
+                    sh -= x;
+                    parts.push(format!("(({} as {}) << {sh})", self.fld(*v), tyn(tot)));
+                }
+                conv(&format!("({})", parts.join(" | ")), tot, w)
+            }
+            Op::Replicate(a, n) => {
+                let Some((wa, _)) = self.tv(*a) else {
+                    return Ok(false);
+                };
+                let tot = wa * *n;
+                if tot == 0 || tot > 128 {
+                    return Ok(false);
+                }
+                conv(&Self::rep_expr(&self.fld(*a), wa, *n), tot, w)
+            }
+            Op::Extract { value, lsb, width } => {
+                let (Some((wv, _)), Some(_)) = (self.tv(*value), self.tv(*lsb)) else {
+                    return Ok(false);
+                };
+                let sel = Self::sel_typed(&self.fld(*value), wv, &self.idx_expr(*lsb), *width);
+                conv(&sel, *width, w)
+            }
+            Op::ZExt(a) | Op::Trunc(a) | Op::Cast(a) => {
+                let Some((wa, _)) = self.tv(*a) else {
+                    return Ok(false);
+                };
+                conv(&self.fld(*a), wa, w)
+            }
+            Op::SExt(a) => {
+                let Some((wa, _)) = self.tv(*a) else {
+                    return Ok(false);
+                };
+                if w <= wa {
+                    conv(&self.fld(*a), wa, w)
+                } else {
+                    masked(&format!("({} as {})", sx(&self.fld(*a), wa, w), tyn(w)), w)
+                }
+            }
+            Op::Mux(c, a, b) => {
+                let (Some(_), Some((wa, _)), Some((wb, _))) =
+                    (self.tv(*c), self.tv(*a), self.tv(*b))
+                else {
+                    return Ok(false);
+                };
+                format!(
+                    "(if {} != 0 {{ {} }} else {{ {} }})",
+                    self.fld(*c),
+                    conv(&self.fld(*a), wa, w),
+                    conv(&self.fld(*b), wb, w)
+                )
+            }
+            _ => return Ok(false),
+        };
+        self.assign_t(vid, &e);
+        Ok(true)
+    }
+
+    /// Bits `[idx +: width]` of the `wv`-bit integer `base` (`idx` an `Option<i64>` expression);
+    /// bits outside read 0.
+    fn sel_typed(base: &str, wv: u32, idx: &str, width: u32) -> String {
+        let t = crate::fast::ty(width);
+        if let Some(l) = idx
+            .strip_prefix("Some(")
+            .and_then(|r| r.strip_suffix("i64)"))
+            .and_then(|r| r.parse::<i64>().ok())
+        {
+            if l >= 0 && (l as u64) + u64::from(width) <= u64::from(wv) {
+                if l == 0 && width == wv {
+                    return base.to_string();
+                }
+                let sh = if l == 0 {
+                    base.to_string()
+                } else {
+                    format!("(({base}) >> {l})")
+                };
+                return crate::fast::conv(&sh, wv, width);
+            }
+            return format!("(selb({base} as u128, {wv}, {l}, {width}) as {t})");
+        }
+        if idx == "None" {
+            return format!("0{t}");
+        }
+        format!(
+            "(match {idx} {{ Some(lb) => selb({base} as u128, {wv}, lb, {width}) as {t}, None => 0 }})"
+        )
+    }
+
+    /// An integer read of a place of type width `w`: only a whole or bit-selected native
+    /// variable, otherwise `None` (the `BitVec` read is converted).
+    fn read_typed(&mut self, p: &Place, w: u32) -> Res<Option<String>> {
+        let pr = self.resolve(p)?;
+        let Some((i, vw)) = pr.native else {
+            return Ok(None);
+        };
+        if pr.val || !pr.elems.is_empty() || !pr.dsteps.is_empty() || !pr.pre.is_empty() {
+            return Ok(None);
+        }
+        let base = format!("w.sd.v{i}");
+        let e = match &pr.lsb {
+            None => crate::fast::conv(&base, vw, w),
+            Some(l) => {
+                let sel = Self::sel_typed(&base, vw, l, pr.width);
+                crate::fast::conv(&sel, pr.width, w)
+            }
+        };
+        Ok(Some(e))
+    }
+
     fn emit_op(&mut self, vid: ValueId, vd: &ValueDef) -> Res<()> {
+        if self.emit_typed(vid, vd)? {
+            return Ok(());
+        }
         let ty = vd.ty;
         match &vd.op {
             Op::Read(p) => {
@@ -2260,7 +2537,108 @@ impl<'a, 'b> Em<'a, 'b> {
         Ok(())
     }
 
+    /// A store of an integer value to a native variable (whole or bit-selected): direct integer
+    /// code, and for a non-blocking write a typed queue entry (`Kernel::nba_t`) instead of a boxed
+    /// closure. `false`: not this shape.
+    fn emit_store_typed(&mut self, place: &Place, value: ValueId, kind: WriteKind) -> Res<bool> {
+        use crate::fast::{conv, ty as tyn};
+        let Some((vw, _)) = self.tv(value) else {
+            return Ok(false);
+        };
+        let nba = match kind {
+            WriteKind::Blocking | WriteKind::ProcAssign => false,
+            WriteKind::NonBlocking { delay: None } => true,
+            _ => return Ok(false),
+        };
+        if matches!(place, Place::Concat(_)) {
+            return Ok(false);
+        }
+        let pr = self.resolve(place)?;
+        if pr.val
+            || !pr.elems.is_empty()
+            || !pr.dsteps.is_empty()
+            || !pr.pre.is_empty()
+            || pr.net.is_some()
+            || pr.plain_local
+            || pr.nonbit
+        {
+            return Ok(false);
+        }
+        let Some((i, nw)) = pr.native else {
+            // A plain bit-vector cell: the generic store of a `BitVec` built from the integer.
+            let Some(bi) = self.pty_bits(pr.pty) else {
+                return Ok(false);
+            };
+            let sw = if pr.lsb.is_some() { pr.width } else { bi.width };
+            if sw == 0 || sw > 128 || pr.notify.is_none() {
+                return Ok(false);
+            }
+            let nvt = crate::fast::conv(&self.fld(value), vw, sw);
+            let l = format!("p{}", self.next_label());
+            let lines = pr.resolve_lines(&l);
+            let core = self.store_core(&pr, "nv");
+            let lbv = if pr.lsb.is_some() { "lb" } else { "0i64" };
+            if nba {
+                let _ = writeln!(
+                    self.out,
+                    "'{l}: {{ {lines} k.nba_t(|w: &mut World, k: &mut Kernel<World>, nv: u128, lb: i64| {{ let nv = bv({sw}, nv); {core} }}, {nvt} as u128, {lbv}); }}"
+                );
+            } else {
+                let _ = writeln!(
+                    self.out,
+                    "'{l}: {{ {lines} let nv = bv({sw}, {nvt} as u128); {core} }}"
+                );
+            }
+            return Ok(true);
+        };
+        let Some(c) = pr.notify else {
+            return Ok(false);
+        };
+        let sw = if pr.lsb.is_some() { pr.width } else { nw };
+        if sw == 0 || sw > 128 {
+            return Ok(false);
+        }
+        let tn = tyn(nw);
+        let nvt = conv(&self.fld(value), vw, sw);
+        let l = format!("p{}", self.next_label());
+        let lines = pr.resolve_lines(&l);
+        let dirty = if self.cx.dirty.contains(&(c as usize)) {
+            format!(" k.dirty_in({c});")
+        } else {
+            String::new()
+        };
+        let tail = format!(
+            "w.sd.v{i} = cur; if k.watched({c}) {{ k.notify({c}, &bv({nw}, cur as u128)); }}{dirty}"
+        );
+        if nba {
+            let merge = if pr.lsb.is_some() {
+                format!("setb(w.sd.v{i} as u128, {nw}, lb, {sw}, nv) as {tn}")
+            } else {
+                format!("nv as {tn}")
+            };
+            let lbv = if pr.lsb.is_some() { "lb" } else { "0i64" };
+            let _ = writeln!(
+                self.out,
+                "'{l}: {{ {lines} k.nba_t(|w: &mut World, k: &mut Kernel<World>, nv: u128, lb: i64| {{ let cur: {tn} = {merge}; {tail} }}, {nvt} as u128, {lbv}); }}"
+            );
+        } else {
+            let merge = if pr.lsb.is_some() {
+                format!("setb(w.sd.v{i} as u128, {nw}, lb, {sw}, {nvt} as u128) as {tn}")
+            } else {
+                nvt
+            };
+            let _ = writeln!(
+                self.out,
+                "'{l}: {{ {lines} let cur: {tn} = {merge}; {tail} }}"
+            );
+        }
+        Ok(true)
+    }
+
     fn emit_write(&mut self, place: &Place, value: ValueId, kind: WriteKind) -> Res<()> {
+        if self.emit_store_typed(place, value, kind)? {
+            return Ok(());
+        }
         let v = self.vn(value);
         self.emit_store(place, &v, kind)
     }
@@ -2674,8 +3052,7 @@ impl<'a, 'b> Em<'a, 'b> {
         if let Some(vd) = vd {
             match (self.rtv(vd.ty)?, self.rtv(func.ret)?) {
                 (Rt::Bits { w, four, .. }, Rt::Bits { .. }) => {
-                    let n = self.vn(vid);
-                    let _ = writeln!(self.out, "{n} = ops::fit(r, {w}, {four});");
+                    self.assign(vid, &format!("ops::fit(r, {w}, {four})"));
                 }
                 (Rt::Real, Rt::Real) | (Rt::Dyn, Rt::Dyn) | (Rt::Str, Rt::Str) => {
                     let n = self.vn(vid);
@@ -2860,8 +3237,7 @@ impl<'a, 'b> Em<'a, 'b> {
         }
         match (self.rtv(vd.ty)?, rret) {
             (Rt::Bits { w, four, .. }, Rt::Bits { .. }) => {
-                let n = self.vn(vid);
-                let _ = writeln!(self.out, "{n} = ops::fit(r, {w}, {four});");
+                self.assign(vid, &format!("ops::fit(r, {w}, {four})"));
             }
             (Rt::Real, Rt::Real) | (Rt::Str, Rt::Str) => {
                 let n = self.vn(vid);
@@ -2895,17 +3271,25 @@ impl<'a, 'b> Em<'a, 'b> {
                 None => return unsup("$value$plusargs into a non-vector"),
             },
         };
-        let n = self.vn(vid);
+        let n = self.fld(vid);
+        let (yes, no) = if self.tv(vid).is_some() {
+            (
+                self.int_of(vid, "ops::flag(true)"),
+                self.int_of(vid, "ops::flag(false)"),
+            )
+        } else {
+            (
+                "ops::flag(true)".to_string(),
+                "ops::flag(false)".to_string(),
+            )
+        };
         let _ = writeln!(
             self.out,
             "match carcilator_rt::native::scanio::value_plusargs(k, {}) {{ Some((text, conv)) => {{ let _ = conv; let sv = {conv};",
             rust_str(fmt)
         );
         self.emit_store(p, "sv", WriteKind::Blocking)?;
-        let _ = writeln!(
-            self.out,
-            "{n} = ops::flag(true); }} None => {{ {n} = ops::flag(false); }} }}"
-        );
+        let _ = writeln!(self.out, "{n} = {yes}; }} None => {{ {n} = {no}; }} }}");
         Ok(())
     }
 
@@ -3658,14 +4042,24 @@ impl<'a, 'b> Em<'a, 'b> {
                     XBranch::Else => else_,
                     XBranch::Then => then_,
                 };
-                let _ = writeln!(
-                    self.out,
-                    "blk = match {}.truth() {{ Bit::One => {}, Bit::Zero => {}, _ => {} }}; continue 'run;",
-                    self.vn(*cond),
-                    then_.index(),
-                    else_.index(),
-                    x.index()
-                );
+                if self.tv(*cond).is_some() {
+                    let _ = writeln!(
+                        self.out,
+                        "blk = if {} != 0 {{ {} }} else {{ {} }}; continue 'run;",
+                        self.fld(*cond),
+                        then_.index(),
+                        else_.index()
+                    );
+                } else {
+                    let _ = writeln!(
+                        self.out,
+                        "blk = match {}.truth() {{ Bit::One => {}, Bit::Zero => {}, _ => {} }}; continue 'run;",
+                        self.vn(*cond),
+                        then_.index(),
+                        else_.index(),
+                        x.index()
+                    );
+                }
             }
             Terminator::Switch {
                 value,
@@ -3681,13 +4075,43 @@ impl<'a, 'b> Em<'a, 'b> {
                     CaseMode::Inside => 3,
                 };
                 let signed = self.vinfo(*value).signed;
-                let v = self.vn(*value);
-                let mut s = String::from("blk = ");
+                // An integer selector against integer items: plain comparisons (a two-state item
+                // has no wildcard bits, so every case mode is an equality of the zero-extended
+                // values).
+                let all_int = self.tv(*value).is_some()
+                    && cases.iter().all(|(label, _)| {
+                        label
+                            .items
+                            .iter()
+                            .all(|it| matches!(it, CaseItem::Value(i) if self.tv(*i).is_some()))
+                    });
+                let v = if all_int {
+                    self.fld(*value)
+                } else if self.tv(*value).is_some() {
+                    "sel_".to_string()
+                } else {
+                    self.vn(*value)
+                };
+                let mut s = if self.tv(*value).is_some() && !all_int {
+                    format!("let sel_ = {}; blk = ", self.vn(*value))
+                } else {
+                    String::from("blk = ")
+                };
                 for (label, target) in cases {
                     let conds: Vec<String> = label
                         .items
                         .iter()
                         .map(|it| match it {
+                            CaseItem::Value(i) if all_int => {
+                                let (wv, _) = self.tv(*value).unwrap_or((1, false));
+                                let (wi, _) = self.tv(*i).unwrap_or((1, false));
+                                let mw = wv.max(wi);
+                                format!(
+                                    "{} == {}",
+                                    crate::fast::conv(&v, wv, mw),
+                                    crate::fast::conv(&self.fld(*i), wi, mw)
+                                )
+                            }
                             CaseItem::Value(i) => {
                                 format!("ops::case_match({m}, &{v}, &{})", self.vn(*i))
                             }
@@ -3794,13 +4218,23 @@ impl<'a, 'b> Em<'a, 'b> {
             Terminator::Assert {
                 cond, pass, fail, ..
             } => {
-                let _ = writeln!(
-                    self.out,
-                    "blk = if {}.truth() == Bit::One {{ {} }} else {{ {} }}; continue 'run;",
-                    self.vn(*cond),
-                    pass.index(),
-                    fail.index()
-                );
+                if self.tv(*cond).is_some() {
+                    let _ = writeln!(
+                        self.out,
+                        "blk = if {} != 0 {{ {} }} else {{ {} }}; continue 'run;",
+                        self.fld(*cond),
+                        pass.index(),
+                        fail.index()
+                    );
+                } else {
+                    let _ = writeln!(
+                        self.out,
+                        "blk = if {}.truth() == Bit::One {{ {} }} else {{ {} }}; continue 'run;",
+                        self.vn(*cond),
+                        pass.index(),
+                        fail.index()
+                    );
+                }
             }
             Terminator::Unreachable => {
                 let (f, l) = self.fileline(loc);

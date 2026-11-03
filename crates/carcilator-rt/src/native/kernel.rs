@@ -299,12 +299,18 @@ pub type ThreadFn<W> = fn(&mut W, &mut Kernel<W>, Tc);
 /// A deferred action (a non-blocking write).
 pub type WriteFn<W> = Box<dyn FnOnce(&mut W, &mut Kernel<W>)>;
 
+/// A typed non-blocking write: a plain function (no captures), the value (at most 128 bits) and
+/// the signed bit offset it lands at.
+pub type WriteT<W> = fn(&mut W, &mut Kernel<W>, u128, i64);
+
 /// A queue entry.
 pub enum Item<W> {
     /// Run a thread.
     Run(u32, u32),
     /// Apply a non-blocking write.
     Write(WriteFn<W>),
+    /// Apply a typed non-blocking write (`write(w, k, value, lsb)`): no allocation.
+    WriteT(WriteT<W>, u128, i64),
 }
 
 /// Per-thread kernel state.
@@ -1637,6 +1643,13 @@ impl<W> Kernel<W> {
         self.nba.push_back(Item::Write(f));
     }
 
+    /// A typed non-blocking write of a value of at most 128 bits, applied in the NBA region in
+    /// issue order together with the boxed writes.
+    #[inline]
+    pub fn nba_t(&mut self, f: WriteT<W>, v: u128, lsb: i64) {
+        self.nba.push_back(Item::WriteT(f, v, lsb));
+    }
+
     /// A non-blocking write with a delay.
     pub fn nba_after(&mut self, ticks: u64, f: WriteFn<W>) {
         if ticks == 0 {
@@ -1884,6 +1897,11 @@ impl<W> Kernel<W> {
                 f(w, self);
                 prof::set(0);
             }
+            Item::WriteT(f, v, l) => {
+                prof::set(3);
+                f(w, self, v, l);
+                prof::set(0);
+            }
         }
     }
 
@@ -2079,6 +2097,7 @@ impl<W> Kernel<W> {
                         }
                     }
                     Item::Write(f) => self.nba.push_back(Item::Write(f)),
+                    Item::WriteT(f, v, l) => self.nba.push_back(Item::WriteT(f, v, l)),
                 }
             }
         }
@@ -2156,6 +2175,7 @@ impl<W> Kernel<W> {
                         }
                     }
                     Item::Write(f) => self.nba.push_back(Item::Write(f)),
+                    Item::WriteT(f, v, l) => self.nba.push_back(Item::WriteT(f, v, l)),
                 }
             }
             self.settle(w);
@@ -2234,6 +2254,7 @@ impl<W> Kernel<W> {
                         }
                     }
                     Item::Write(f) => self.nba.push_back(Item::Write(f)),
+                    Item::WriteT(f, v, l) => self.nba.push_back(Item::WriteT(f, v, l)),
                 }
             }
         }

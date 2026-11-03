@@ -1841,6 +1841,12 @@ fn build_def<'d>(
             .initializer()
             .or_else(|| info.port_inits.get(&carc_ir::id::<VarId>(vi)).copied())
         else {
+            // An unpacked struct whose members have default values (7.2.2: `bit [3:0] lo = c;`)
+            // starts with them.
+            let ty = info.var_ty[vi];
+            if let Some(body) = struct_member_defaults(&mut cx, &mut types, *vs, ty) {
+                def.vars[carc_ir::id::<VarId>(vi)].init = Some(def.bodies.push(body));
+            }
             continue;
         };
         let ty = info.var_ty[vi];
@@ -1952,6 +1958,42 @@ fn build_def<'d>(
         pkg_calls: std::mem::take(&mut cx.pkg_calls),
         msgs: cx.msgs,
     }
+}
+
+/// The initialiser body of a variable of an unpacked struct type with default member values:
+/// the struct with each such member set, the others at their type's default.
+fn struct_member_defaults<'d>(
+    cx: &mut Cx<'_, 'd>,
+    types: &mut TypeTable,
+    vs: SSym<'d>,
+    ty: carc_ir::TypeId,
+) -> Option<carc_ir::Body> {
+    let st = vs.declared_type().or_else(|| vs.value_type())?.canonical();
+    let fields: Vec<SSym<'d>> = st.fields().collect();
+    if !fields.iter().any(|f| f.initializer().is_some()) {
+        return None;
+    }
+    let carc_ir::Type::Struct { fields: ir_fields } = types.get(ty).clone() else {
+        return None;
+    };
+    if ir_fields.len() != fields.len() {
+        return None;
+    }
+    let b = BodyBuilder::new(types);
+    let mut lw = Lower::new(cx, b);
+    let tmp = lw.b.local("$sinit", ty);
+    for (i, f) in fields.iter().enumerate() {
+        let Some(init) = f.initializer() else {
+            continue;
+        };
+        let v = lw.expr(init);
+        let v = lw.fit(v, ir_fields[i].1);
+        let p = Place::Field(Box::new(Place::Local(tmp)), i as u32);
+        lw.b.write(p, v, WriteKind::Blocking);
+    }
+    let v = lw.b.read(Place::Local(tmp), ty);
+    lw.b.ret(Some(v));
+    Some(lw.b.finish())
 }
 
 /// Build the condition bodies of the `wait (cond)` statements lowered into `bodies` and point

@@ -990,6 +990,21 @@ impl BitVec {
             .map(|(&v, &u)| (v & !u).count_ones())
             .sum()
     }
+    /// `$countbits`: the bits equal to one of the control values in `set` (bit 0 `'0`, bit 1
+    /// `'1`, bit 2 `'x`, bit 3 `'z`).
+    pub fn count_bits(&self, set: u8) -> u32 {
+        (0..self.w)
+            .filter(|&i| {
+                let b = match self.bit(i) {
+                    Bit::Zero => 0,
+                    Bit::One => 1,
+                    Bit::X => 2,
+                    Bit::Z => 3,
+                };
+                set >> b & 1 != 0
+            })
+            .count() as u32
+    }
     /// `$onehot`: exactly one bit is 1.
     pub fn onehot(&self) -> bool {
         self.count_ones() == 1

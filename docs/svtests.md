@@ -1,0 +1,100 @@
+# sv-tests conformance (chipsalliance/sv-tests)
+
+How Carcilator does on the in-tree sv-tests (1028 `.sv` files), against the reference Verilator 5.053. Measured by
+lane v8-lrm1; the first columns of the baseline come from `/mnt/bulk/carc-scratch-ia/svtests-report.md`
+(lane v8-svtests, main b4b52ab).
+
+## How to run
+
+`tools/svtests/` holds the runners and drivers. The runners subclass sv-tests' stock `tools/runners/Verilator.py`
+(identical command line and modes; only the executable changes) and are copied to `<sv-tests>/tools/runners/`:
+
+* `Carcilator_native.py`: `CARCILATOR_CODEGEN=native-only` (no hybrid, no interpreter linked into the model);
+* `Carcilator_interp.py`: `--interp`.
+
+```
+CARCILATOR_BIN=<target>/release/carcilator SVT_PY=<sv-tests venv python> \
+  python3 tools/svtests/run_suite.py <sv-tests> Carcilator_native <outdir> 8 ['<test regex>']
+```
+
+The driver runs the stock `tools/runner` per test and recomputes the stock verdict (`rc < 126` and
+`should_fail == (rc != 0)`, plus `logparser.parseLog` for simulation tests). Preprocessing tests run
+`carcilator -P -E`, parse/elab tests `--lint-only`, simulation tests `--binary` and then the model.
+`tools/svtests/analyze.py` builds the comparison tables. The UVM tests need the submodule `third_party/tests/uvm`.
+
+## Result
+
+Tests passed per chapter. "before" is main b4b52ab (852 of 1028 in both modes); "after" is the final binary of this
+lane (native-only and interpreter agree on all 1028 verdicts).
+
+| chapter | tests | Verilator | native before | native after | interp before | interp after |
+|---|---|---|---|---|---|---|
+| chapter-5 | 50 | 50 | 50 | 50 | 50 | 50 |
+| chapter-6 | 84 | 79 | 81 | 82 | 81 | 82 |
+| chapter-7 | 104 | 101 | 83 | 101 | 82 | 101 |
+| chapter-8 | 53 | 49 | 52 | 53 | 52 | 53 |
+| chapter-9 | 46 | 42 | 46 | 46 | 46 | 46 |
+| chapter-10 | 10 | 10 | 10 | 10 | 10 | 10 |
+| chapter-11 | 88 | 82 | 86 | 86 | 86 | 86 |
+| chapter-12 | 27 | 22 | 27 | 27 | 27 | 27 |
+| chapter-13 | 15 | 15 | 15 | 15 | 15 | 15 |
+| chapter-14 | 5 | 5 | 5 | 5 | 5 | 5 |
+| chapter-15 | 5 | 5 | 5 | 5 | 5 | 5 |
+| chapter-16 | 52 | 24 | 25 | 25 | 25 | 25 |
+| chapter-18 | 134 | 134 | 57 | 122 | 57 | 122 |
+| chapter-20 | 47 | 46 | 38 | 46 | 38 | 46 |
+| chapter-21 | 29 | 29 | 24 | 29 | 25 | 29 |
+| chapter-22 | 75 | 75 | 56 | 75 | 56 | 75 |
+| chapter-23 | 3 | 3 | 3 | 3 | 3 | 3 |
+| chapter-24 | 1 | 1 | 1 | 1 | 1 | 1 |
+| chapter-25 | 1 | 1 | 1 | 1 | 1 | 1 |
+| chapter-26 | 2 | 2 | 2 | 2 | 2 | 2 |
+| generic | 184 | 184 | 184 | 184 | 184 | 184 |
+| sanity.sv | 1 | 1 | 1 | 1 | 1 | 1 |
+| testbenches | 11 | 1 | 0 | 0 | 0 | 0 |
+| uvm | 1 | 1 | 0 | 1 | 0 | 1 |
+| TOTAL | 1028 | 962 | 852 | 970 | 852 | 970 |
+
+| kind | tests | Verilator | native | interp |
+|---|---|---|---|---|
+| lint/elab/parse (should pass) | 578 | 560 | 578 | 578 |
+| lint/elab/parse (should_fail) | 13 | 13 | 13 | 13 |
+| preprocessing (should pass) | 77 | 77 | 77 | 77 |
+| preprocessing (should_fail) | 13 | 13 | 13 | 13 |
+| simulation (should pass) | 294 | 252 | 239 | 239 |
+| simulation (should_fail) | 53 | 47 | 50 | 50 |
+
+
+Native-only and interpreter: 970 each, up from 852 (Verilator: 962). No test went from pass to fail.
+
+"lint/elab/parse (should pass)" counts the 64 UVM elaboration tests, which now pass because the compile no longer
+aborts. 25 of the 77 should-pass preprocessing tests print nothing because they only define macros (Verilator: 31
+of 77), so those verdicts are real now (before, `-P -E` printed nothing for any test).
+
+## What changed (by cause)
+
+| tests | cause | fix |
+|---|---|---|
+| 64 | UVM: the process aborted (SIGABRT) in slang's analysis pass on every design that includes `uvm_pkg.sv` | slang's freeze sweep misses a method body of a class specialization first created inside another specialization; the analysis then binds it on the frozen compilation and the second assertion during unwinding is `std::terminate`. Not our call order and not a debug-assert slang. Written up with a reproducer as `BR-freeze-1` in `docs/binding-requests.md`; here the analysis (it only feeds lints) runs once in a forked child first and is skipped when the child died (`carc_front::compile`). `extern` class methods (`extern virtual function ...;` plus `function uvm_object::get_name`) were not methods at all: fixed in `carc-elab/src/class.rs`. |
+| 19 | `-P -E` | `-E` now preprocesses only (slang preprocessor), prints the text, does not parse or elaborate: empty macro arguments (22.5.1), unknown pragmas (22.11), `` `define define`` is an error, PREPROCZERO still reported |
+| 2 | `randcase` | cumulative weights, `$urandom_range`, error when all weights are zero |
+| 7 | `$dist_*` | exact port of `verilated_probdist.cpp` (`carcilator-rt/src/probdist.rs`), seed written back |
+| 7 | array locators with `with` (`find`, `find_index`, `find_first[_index]`, `find_last[_index]`) and `sum/product/and/or/xor with` | expanded in place to a loop; `item`, `item.index` and enclosing locals are visible (`carc-elab/src/agg.rs`, `locator_loop`) |
+| 7 | unpacked and queue range selects | `q[a:b]` (clamped), `arr_b[5:3] = arr_a[2:0]`, `[b +: w]`, queue retyping between bounds |
+| 2 | `==`/`!=` on unpacked arrays and slices | element-wise (integral and string elements) |
+| 1 each | `$countbits`, `$monitoron/off`, `$ferror` (errno of the last failed open + `strerror`), `$ungetc` (push-back, `$fgetc` returns it), `$fread` into a scalar in native, `$dumpports` with a string variable file name, unpacked struct member default values, unpacked unions of vectors (one shared storage, interpreter and native), class parameter read through a handle (`obj.P`), keyed associative pattern literals, `$realtobits`/`$bitstoreal`, 6.19 sized enum literal of the wrong width (WIDTHTRUNC/WIDTHEXPAND, an error under `-Werror-WIDTH`) | see the commits |
+| 1 | interpreter `exists()` printed -1 | the 1-bit result was not converted to the call's `int` type (`carc-interp/src/agg.rs`) |
+
+## Remaining gaps (tests Verilator passes and we fail: 17 of 1028)
+
+| tests | cause | why it is not done |
+|---|---|---|
+| 12 (18.17 x12) | `randsequence`: `Unsupported in carcilator: RandSequence statement` | the statements of a `{ ... }` code block are not reachable through sv-lang (`StatementBlockSymbol::tryGetStatement` has no C API; `slang_symbol_body` handles only procedural blocks and subroutines; the generic children walk skips it). `BR-randseq-1` in `docs/binding-requests.md`. Productions, rules, weights, `if`/`case`/`repeat` productions, `rand join` and arguments are all readable, so the lowering is a small job once the accessor exists. |
+| 3 | UVM simulation (16.9 sequence-past-uvm, sequence-stable-uvm, testbenches/uvm_test_run_test) | the model now elaborates but needs, in the order they are reported: `get_randstate/set_randstate/srandom` (built-in class methods, 14+14+1 uses), `to_string` calls, `foreach` over a class-typed or associative-of-class container ("foreach over this type", 2), `uvm_callback_iter#(...)` and `uvm_object_registry#(...,"<unknown>")` class types, `next/first/get_next` on those, one `element select of this type`, one `class member outside a method`. The 34 UVM simulation tests that Verilator fails too are also still red. |
+| 1 | 7 arrays/associative/literals: `'{default: "hello"}` | an associative array's default value (the value read for a missing key) is a property of the container that the container model (`Value::Map`, `dynv`) does not have; keyed literals `'{1: "a"}` work |
+| 1 | 16.10 sequence-local-var-fail | a should-fail simulation test. We run it, it fails at run time as intended, but the stock `parseLog` marks the printed failing assert line as a failure; Verilator only passes it through a syntax error. Runner semantics, not a simulator gap. |
+
+Also not done (no sv-tests verdict depends on them): `sort/rsort/min/max/unique ... with` (the `with` clause is expanded for
+the locator and reduction methods only), `$fread` into a memory in native (interpreter has it), the original text of
+`` `pragma`` lines in `-E` output (slang prints directives only together with all other directives), and
+`-E` output formatting identical to Verilator's (whitespace and line breaks differ; the verdict is the exit code).

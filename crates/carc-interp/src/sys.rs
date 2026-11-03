@@ -237,6 +237,15 @@ impl<'d> Interp<'d> {
                 let lo = int_arg(1).unwrap_or(0) as u32;
                 Value::u(out_w, u64::from(self.ctx.urandom_range_i(hi, lo)))
             }
+            SysFn::Dist(kind) => {
+                let seed = int_arg(0).unwrap_or(0) as u32;
+                let a = int_arg(1).unwrap_or(0) as u32;
+                let b = int_arg(2).unwrap_or(0) as u32;
+                Value::u(
+                    out_w,
+                    carcilator_rt::probdist::dist_packed(kind.code(), seed, a, b),
+                )
+            }
             SysFn::Finish { level } => {
                 self.do_finish(vd.loc, *level, false);
                 Value::Void
@@ -271,6 +280,10 @@ impl<'d> Interp<'d> {
                 let b = fr.vals[ids[0].index()].bits()?;
                 Value::u(out_w, u64::from(b.count_ones()))
             }
+            SysFn::CountBits { set } => {
+                let b = fr.vals[ids[0].index()].bits()?;
+                Value::u(out_w, u64::from(b.count_bits(*set)))
+            }
             SysFn::OneHot => Value::bit(bit_of(fr.vals[ids[0].index()].bits()?.onehot())),
             SysFn::OneHot0 => Value::bit(bit_of(fr.vals[ids[0].index()].bits()?.onehot0())),
             SysFn::IsUnknown => Value::bit(bit_of(fr.vals[ids[0].index()].bits()?.has_unknown())),
@@ -300,13 +313,23 @@ impl<'d> Interp<'d> {
                         self.files.insert(n, fh);
                         Value::u(out_w, u64::from(n))
                     }
-                    Err(_) => Value::u(out_w, 0),
+                    Err(e) => {
+                        self.last_errno = e.raw_os_error().unwrap_or(0);
+                        Value::u(out_w, 0)
+                    }
                 }
+            }
+            SysFn::Ferror => {
+                Value::Bits(BitVec::from_i64(out_w.max(1), i64::from(self.last_errno)))
+            }
+            SysFn::FerrorMsg => {
+                Value::Str(carcilator_rt::native::fileio::strerror(self.last_errno).into_bytes())
             }
             SysFn::Fclose => {
                 if let Some(n) = int_arg(0) {
                     self.files.remove(&(n as u32));
                     self.eof.remove(&(n as u32));
+                    self.unget.remove(&(n as u32));
                 }
                 Value::Void
             }
@@ -319,6 +342,9 @@ impl<'d> Interp<'d> {
             }
             SysFn::Fgetc => {
                 let fd = int_arg(0).unwrap_or(0) as u32;
+                if let Some(c) = self.unget.get_mut(&fd).and_then(Vec::pop) {
+                    return Ok(Value::Bits(BitVec::from_i64(out_w.max(1), i64::from(c))));
+                }
                 let mut byte = [0u8];
                 let got = self
                     .files
@@ -332,12 +358,13 @@ impl<'d> Interp<'d> {
                 }
             }
             SysFn::Ungetc => {
-                // `$ungetc(c, fd)`: only pushing back the byte just read is supported.
+                // `$ungetc(c, fd)`: pushed back for the next read, as C `ungetc` does.
                 let fd = int_arg(1).unwrap_or(0) as u32;
-                let ok = self
-                    .files
-                    .get_mut(&fd)
-                    .is_some_and(|fh| fh.seek(std::io::SeekFrom::Current(-1)).is_ok());
+                let c = int_arg(0).unwrap_or(0) as u8;
+                let ok = self.files.contains_key(&fd);
+                if ok {
+                    self.unget.entry(fd).or_default().push(c);
+                }
                 self.eof.remove(&fd);
                 Value::Bits(BitVec::from_i64(out_w.max(1), if ok { 0 } else { -1 }))
             }
@@ -422,6 +449,13 @@ impl<'d> Interp<'d> {
                 if let Some(fh) = self.files.get_mut(&fd) {
                     let mut byte = [0u8];
                     loop {
+                        if let Some(c) = self.unget.get_mut(&fd).and_then(Vec::pop) {
+                            line.push(c);
+                            if c == b'\n' {
+                                break;
+                            }
+                            continue;
+                        }
                         if fh.read(&mut byte).unwrap_or(0) != 1 {
                             self.eof.insert(fd);
                             break;

@@ -422,6 +422,25 @@ pub enum AssertQuery {
 }
 
 /// System functions and tasks (a closed set; unknown names are an elaboration diagnostic).
+/// The distribution of a [`SysFn::Dist`].
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum DistKind {
+    Uniform,
+    Normal,
+    Exponential,
+    Poisson,
+    ChiSquare,
+    T,
+    Erlang,
+}
+
+impl DistKind {
+    /// The code `carcilator_rt::probdist::DistKind::from_code` takes.
+    pub fn code(self) -> u8 {
+        self as u8
+    }
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq, Hash, Debug)]
 pub enum SysFn {
     /// `$display`/`$write`/`$strobe`/`$monitor`. `fmt` is the Verilator-style format; arguments
@@ -446,6 +465,15 @@ pub enum SysFn {
     Urandom,
     /// `$urandom_range(max, min)`.
     UrandomRange,
+    /// `$countbits(v, ctrl...)` (20.9): the number of bits of `v` equal to a control value.
+    /// `set` has bit 0 for `'0`, bit 1 for `'1`, bit 2 for `'x`, bit 3 for `'z`.
+    CountBits {
+        set: u8,
+    },
+    /// `$dist_*` (20.15) as a pure function: operands `(seed, a[, b])` as 32-bit values, result
+    /// a 64-bit value `{new_seed, result}` (`carcilator_rt::probdist`). The elaborator writes
+    /// the new seed back to the seed variable.
+    Dist(DistKind),
     /// The reset value of a variable under `--x-initial unique` / `--x-assign unique`
     /// (`VL_SCOPED_RAND_RESET_*`, `verilated.cpp:599-660`): no operands, the result type gives the
     /// width. The generator is seeded with `randSeed ^ H(scope) ^ salt`, where `H` is
@@ -511,6 +539,10 @@ pub enum SysFn {
     WriteMem {
         hex: bool,
     },
+    /// `$ferror(fd, str)`, split in two pure functions of the descriptor: the most recent file
+    /// error number (`errno` of the last failed `$fopen`; 0 if none) and its `strerror` text.
+    Ferror,
+    FerrorMsg,
     /// `$monitoron` / `$monitoroff` (LRM 21.2.3). Turning it on prints once at the end of the
     /// current time step.
     MonitorOn,

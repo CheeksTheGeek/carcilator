@@ -26,6 +26,7 @@ pub mod model;
 pub mod native;
 pub mod ops;
 pub mod plusargs;
+pub mod probdist;
 pub mod rand;
 pub mod readmem;
 pub mod scanf;

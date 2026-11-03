@@ -9,6 +9,7 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+libc = "0.2"
 sv-lang.workspace = true
 sv-lang-kinds.workspace = true
 carc-util.workspace = true

@@ -29,5 +29,7 @@ pub mod trace_spec;
 pub mod vlt_config;
 
 pub use build::build_netlist;
-pub use compile::{AnalysisHook, ItemFilter, compile, compile_with, compile_with_filter};
+pub use compile::{
+    AnalysisHook, ItemFilter, compile, compile_with, compile_with_filter, preprocess_only,
+};
 pub use diag_router::{DiagRouter, RoutePolicy};

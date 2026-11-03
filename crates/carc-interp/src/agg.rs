@@ -227,7 +227,11 @@ impl<'d> Interp<'d> {
                     }
                     _ => false,
                 };
-                Ok(Value::Bits(BitVec::from_u64(1, u64::from(hit))))
+                Ok(coerce(
+                    types,
+                    vd.ty,
+                    Value::Bits(BitVec::from_u64(1, u64::from(hit))),
+                ))
             }
             AggOp::FirstKey | AggOp::LastKey | AggOp::NextKey | AggOp::PrevKey => {
                 let Value::Map(m) = &cur else {

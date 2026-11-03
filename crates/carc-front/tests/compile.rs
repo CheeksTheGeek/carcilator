@@ -835,3 +835,45 @@ fn hierarchical_type_reference_compiles_and_leaves_sources_alone() {
     assert!(!out.contains("__carc_tv_"), "dummy names leaked:\n{out}");
     assert_eq!(std::fs::read_to_string("t.v").unwrap(), src);
 }
+
+/// A class specialization first created inside the body of another specialization, with a labeled
+/// statement in its method, makes slang's analysis pass call `SubroutineSymbol::getBody()` on an
+/// unbound body of the frozen compilation: `SLANG_ASSERT(!isFrozen())` throws, the
+/// `StatementContext` destructor's `SLANG_ASSERT(blocks.empty())` throws during unwinding and the
+/// process aborts (101 of 104 sv-tests UVM tests; docs/binding-requests.md BR-freeze-1).
+/// The front end must survive it.
+#[test]
+fn analysis_abort_on_nested_specialization_is_survived() {
+    let sb = Sandbox::new("nested-spec");
+    sb.write(
+        "t.sv",
+        "class B #(type T=int, int K=1);\n  function void h(); lbl: if (1) ; endfunction\nendclass\n\
+         class A #(type T=int);\n  function void f(); B#(T,3) b; endfunction\nendclass\n\
+         module top; A#(shortint) a; endmodule\n",
+    );
+    let (design, diag, out) = run("--lint-only t.sv");
+    assert!(design.is_some());
+    assert_eq!(diag.error_count(), 0, "output:\n{out}");
+}
+
+/// 6.19: a sized literal enum value of a different width is Verilator's WIDTHTRUNC (an error
+/// under `-Werror-WIDTH`), not silently accepted (sv-tests 6.19--enum_value_inv).
+#[test]
+fn enum_item_with_wrong_sized_literal_is_widthtrunc() {
+    let sb = Sandbox::new("enumwidth");
+    sb.write(
+        "t.sv",
+        "module top;\n  enum logic [2:0] {\n    Global = 4'h2,\n    Local = 4'h3\n  } myenum;\nendmodule\n",
+    );
+    let (_d, diag, out) = run("--lint-only -Werror-WIDTH t.sv");
+    assert_eq!(diag.error_count(), 2, "output:\n{out}");
+    assert!(
+        out.contains(
+            "%Error-WIDTHTRUNC: t.sv:3:14: Operator ENUMITEM 'Global' expects 3 bits on the Enum value, but Enum value's CONST '4'h2' generates 4 bits."
+        ),
+        "output:\n{out}"
+    );
+    let (_d, diag, out) = run("--lint-only t.sv");
+    assert_eq!(diag.error_count(), 0, "output:\n{out}");
+    assert_eq!(diag.warn_count(), 2, "output:\n{out}");
+}

@@ -9,7 +9,8 @@ use crate::codecov::SiteKind;
 use crate::expr::Lower;
 use carc_ir::BodyBuilder;
 use carc_ir::{
-    BinOp, CaseItem, CaseLabel, CaseMode, Const, Place, Terminator, UniqPrio, ValueId, WriteKind,
+    Arg, BinOp, CaseItem, CaseLabel, CaseMode, Const, Place, Severity, SysFn, Terminator, UniqPrio,
+    ValueId, WriteKind,
 };
 use std::collections::HashSet;
 use sv_lang::{CaseStatementCondition, Expression, Statement, SymbolId, UniquePriorityCheck};
@@ -290,6 +291,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 }
                 self.dead_block();
             }
+            SK::RandCase => self.randcase(s),
             SK::Timed => self.timed(s),
             SK::EventTrigger => self.event_trigger(s),
             SK::ProceduralAssign => self.proc_assign(s),
@@ -1320,6 +1322,55 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
         let Some(body) = s.body() else { return };
         self.loop_shape(s.condition(), Some(s.for_loop_steps()), body, false, None);
+    }
+
+    /// `randcase` (18.16): `r = $urandom_range(sum - 1)` picks the item whose cumulative weight
+    /// first exceeds `r`, so a zero weight is never chosen; all-zero weights are an error
+    /// (`V3Randomize.cpp` `visit(AstRandCase*)`, which counts from 1 with `<=`; same distribution).
+    fn randcase(&mut self, s: Statement<'d>) {
+        let items = s.randcase_items();
+        let sp = s.source_range();
+        let u = self.b.types().bits(32, false, false);
+        let mut cum = Vec::new();
+        let mut sum = self.b.uint(32, 0);
+        for it in &items {
+            let w = self.expr(it.expr());
+            let w = self.convert(w, u);
+            sum = self.b.bin(BinOp::Add, sum, w);
+            sum = self.convert(sum, u);
+            cum.push(sum);
+        }
+        let join = self.b.new_block();
+        let (pick, none) = (self.b.new_block(), self.b.new_block());
+        let zero = self.b.uint(32, 0);
+        let nz = self.b.bin(BinOp::Ne, sum, zero);
+        self.b.branch(nz, pick, none);
+        self.b.switch_to(none);
+        // A bare error display, no `$stop` after it (`V3Randomize.cpp` builds a `DT_ERROR`).
+        self.fire_message_stop(
+            sp,
+            Severity::Error,
+            "All randcase items had 0 weights (IEEE 1800-2023 18.16)",
+            Vec::new(),
+            false,
+        );
+        self.b.jump(join);
+        self.b.switch_to(pick);
+        let one = self.b.uint(32, 1);
+        let hi = self.b.bin(BinOp::Sub, sum, one);
+        let hi = self.convert(hi, u);
+        let r = self.sys_emit(u, SysFn::UrandomRange, vec![Arg::Val(hi), Arg::Val(zero)]);
+        for (it, &c) in items.iter().zip(&cum) {
+            let lt = self.b.bin(BinOp::Lt, r, c);
+            let (hit, next) = (self.b.new_block(), self.b.new_block());
+            self.b.branch(lt, hit, next);
+            self.b.switch_to(hit);
+            self.stmt(it.stmt());
+            self.b.jump(join);
+            self.b.switch_to(next);
+        }
+        self.b.jump(join);
+        self.b.switch_to(join);
     }
 
     fn repeat(&mut self, s: Statement<'d>) {

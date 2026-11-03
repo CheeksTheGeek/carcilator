@@ -140,3 +140,55 @@ const Scope&)`, which the Rust bindings do not expose, and the `DefaultDisableDe
 accessor for its expression. Carcilator therefore ignores the default, so assertions in such scopes fire during
 reset (see docs/sva-triage.md). Wanted: `Compilation::default_disable(scope) -> Option<Expression>` (or the
 expression on the declaration symbol).
+
+## BR-freeze-1: freeze sweep misses bodies of nested class specializations (lane v8-lrm1)
+
+- Symptom: `Design::analyze` aborts the process (SIGABRT) on 101 of the 104 sv-tests UVM tests
+  (any design that includes `uvm_pkg.sv`). Message: `Assertion 'blocks.empty()' failed` in
+  `StatementContext::~StatementContext()`, called from `SubroutineSymbol::getBody()` in
+  `AnalysisManager::analyzeSubroutine` (a worker thread).
+- Cause (found with `gdb -ex "catch throw"` and a breakpoint on `slang::assert::assertFailed`): the first
+  exception is `SLANG_ASSERT(!isFrozen())` thrown by `Compilation::emplace` inside
+  `Statement::bindScopeInitializers`, reached from `bindItems` from `getBody()`. The analysis pass asks for the
+  body of a method that was never bound before `Compilation::freeze()`; its binding allocates on the frozen
+  arena. The exception unwinds through `StatementContext` whose destructor asserts `blocks.empty()` (blocks
+  were handed over and not consumed), a second throw during unwinding, `std::terminate`. A debug-assert build of
+  slang is not the cause: the assertions are `SLANG_ASSERT`s that are always on in this build, and the second
+  throw cannot be caught from Rust. Our call order is not the cause either: `design.analyze` is the first thing
+  that touches the design after `compile()`.
+- So the freeze sweep (`FreezeVisitor` in CApiAst.cpp) does not reach the method bodies of a class
+  specialization that is created for the first time inside the body of another specialization
+  (a fixpoint is missing: elaborating `A#(T)::f` creates `B#(T,3)`, whose methods are not swept).
+- Minimal reproducer (`carcilator --lint-only t.sv` aborts; deleting `lbl:` or making the inner parameter list
+  not depend on the outer type parameter removes the abort):
+
+  ```systemverilog
+  class B #(type T=int, int K=1);
+    function void h(); lbl: if (1) ; endfunction
+  endclass
+  class A #(type T=int);
+    function void f(); B#(T,3) b; endfunction
+  endclass
+  module top; A#(shortint) a; endmodule
+  ```
+- Request (slang or sv-lang): make the sweep iterate to a fixpoint over class specializations created while
+  sweeping (or have `getBody()` on a frozen compilation return an `InvalidStatement` instead of binding).
+- Workaround in use (`carc_front::compile`, tested by `analysis_abort_on_nested_specialization_is_survived`):
+  for designs that declare a class, run `Design::analyze` once in a forked child; if the child dies, skip the
+  analysis (it only feeds lints). Costs: the analysis runs twice on designs with classes; the wait for the child is bounded (120 s, then SIGKILL and skip) because a child forked while another thread holds a slang lock could hang.
+
+## BR-randseq-1: no accessor for the body of a `randsequence` code block (lane v8-lrm1)
+
+- Needed by: lowering `randsequence` (18.17) to CIR; 12 sv-tests (18.17 x11, plus one more that uses it) that
+  Verilator passes. Productions, rules, weights, `if`/`case`/`repeat` productions, `rand join`, arguments and
+  return types are all readable (`Symbol::randseq_*`, `RandSeqProd::*`), but the statements inside a
+  `{ ... }` code block are not.
+- Observed: `RandSeqProd::code_block_block()` returns the rule's `StatementBlockSymbol`. Its statement is
+  `StatementBlockSymbol::tryGetStatement()` in C++ (the only way slang's own serializer reads it,
+  `MemberSymbols.cpp` `writeCodeBlock`). `slang_symbol_body` handles only `ProceduralBlock` and `Subroutine`
+  (`CApiAst.cpp:4373`), and `RandSequenceStatement` has no generic children, so the generic `children()` walk
+  does not reach it either. I checked all three.
+- Request: `Symbol::statement_block_body() -> Option<Statement>` (C API: extend `slang_symbol_body` with
+  `SymbolKind::StatementBlock` -> `tryGetStatement()`), forced by the freeze sweep like the other memos.
+- Workaround: none that is sound (re-parsing the syntax would bypass binding). `randsequence` stays
+  `Unsupported in carcilator: RandSequence statement`; `randcase` (same lane) is implemented.

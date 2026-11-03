@@ -85,6 +85,12 @@ fn main() {
     }
 
     let mut diag = Diag::new();
+    // `-E`: the preprocessed text only (Verilator does not parse or elaborate either).
+    if opts.flag("E") {
+        let ok = carc_front::preprocess_only(&opts, &mut diag);
+        diag.abort_if_warnings();
+        finish(&opts, &args, if ok { 0 } else { 1 });
+    }
     let design = carc_front::compile_with_filter(
         &opts,
         &mut diag,

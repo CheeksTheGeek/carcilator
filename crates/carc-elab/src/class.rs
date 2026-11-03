@@ -283,7 +283,9 @@ impl<'d> ClassSet<'d> {
                         props.push(m);
                     }
                 }
-                YK::MethodPrototype if m.method_prototype_flags().contains(MethodFlags::PURE) => {
+                // `pure virtual` (a stub) and `extern` (the body is the out-of-block definition,
+                // `method_prototype_subroutine`) prototypes are methods of this class.
+                YK::MethodPrototype => {
                     methods.push(Some(m));
                 }
                 YK::Subroutine => {
@@ -346,7 +348,9 @@ impl<'d> ClassSet<'d> {
                 if let Some(s) = ov {
                     vtable[s as usize] = (cid, func);
                     slot = Some(s);
-                } else if proto || m.subroutine_is_virtual() {
+                } else if proto && m.method_prototype_flags().contains(MethodFlags::VIRTUAL)
+                    || !proto && m.subroutine_is_virtual()
+                {
                     slot = Some(vtable.len() as u32);
                     vtable.push((cid, func));
                 }
@@ -449,7 +453,12 @@ pub(crate) fn build_class<'d>(
         };
         let (mut func, body) = match *ms {
             Some(sym) if sym.kind() == YK::MethodPrototype => {
-                abstract_method(&mut cx, &mut types, ci, sym)
+                match sym.method_prototype_subroutine() {
+                    Some(imp) if !sym.method_prototype_flags().contains(MethodFlags::PURE) => {
+                        crate::defs::lower_func(&mut cx, &mut types, imp, Some(&mcx))
+                    }
+                    _ => abstract_method(&mut cx, &mut types, ci, sym),
+                }
             }
             Some(sym) => crate::defs::lower_func(&mut cx, &mut types, sym, Some(&mcx)),
             None => default_ctor(&mut cx, &mut types, ci),

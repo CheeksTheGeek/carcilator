@@ -160,6 +160,8 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     pub b: BodyBuilder<'t>,
     pub cx: &'x mut Cx<'a, 'd>,
     pub locals: HashMap<SymbolId, (LocalId, TypeId)>,
+    /// Inside the expansion of a `with` clause: the local holding `item.index`.
+    pub with_index: Option<(LocalId, TypeId)>,
     pub inited: HashSet<SymbolId>,
     /// Compound assignment: the current value of the left-hand side, for `LValueReference`.
     pub lv_stack: Vec<(Place, TypeId, ValueId)>,
@@ -245,6 +247,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             b,
             cx,
             locals: HashMap::new(),
+            with_index: None,
             inited: HashSet::new(),
             lv_stack: Vec::new(),
             clamp_mid: false,
@@ -375,6 +378,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             {
                 self.unpacked_convert(v, se, sr, ty, de, dr)
             }
+            // A queue of one bound assigned to a queue or dynamic array of another (`q = q[1:$]`
+            // with `int q[$:5]`): the elements, spread into a value of the target type.
+            (
+                carc_ir::Type::Queue { elem: se, .. } | carc_ir::Type::Dynamic { elem: se },
+                carc_ir::Type::Queue { elem: de, .. } | carc_ir::Type::Dynamic { elem: de },
+            ) if se == de => self.b.emit(ty, Op::Build(vec![(v, true)])),
             _ => v,
         }
     }
@@ -540,7 +549,141 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     /// Bit offset (lsb) and width of a packed select of `base_ty`; `None` after reporting.
     /// The value of `a[l:r]` of a fixed-size unpacked array with constant bounds: the selected
     /// elements copied, left to right, into a temporary of the slice type `ty` (LRM 7.4.6).
-    fn unpacked_slice(
+    /// `a == b` / `a != b` of two fixed-size unpacked arrays of integral or string elements
+    /// (7.6, 11.4.5): the elements are compared in order and combined with `&&`. `None` when the
+    /// operands are not such arrays of the same length.
+    fn unpacked_compare(
+        &mut self,
+        a: ValueId,
+        b: ValueId,
+        ne: bool,
+        ty: TypeId,
+    ) -> Option<ValueId> {
+        let (at, bt) = (self.b.ty(a), self.b.ty(b));
+        let (
+            carc_ir::Type::Unpacked {
+                elem: ea,
+                range: ra,
+            },
+            carc_ir::Type::Unpacked {
+                elem: eb,
+                range: rb,
+            },
+        ) = (
+            self.b.types().get(at).clone(),
+            self.b.types().get(bt).clone(),
+        )
+        else {
+            return None;
+        };
+        if ra.len() != rb.len() || ra.len() > 4096 {
+            return None;
+        }
+        let strings = matches!(self.b.types().get(ea), carc_ir::Type::String)
+            && matches!(self.b.types().get(eb), carc_ir::Type::String);
+        if !strings && !(self.is_bits(ea) && self.is_bits(eb)) {
+            return None;
+        }
+        let (la, lb) = (self.b.local("cmp_a", at), self.b.local("cmp_b", bt));
+        self.b.write(Place::Local(la), a, WriteKind::Blocking);
+        self.b.write(Place::Local(lb), b, WriteKind::Blocking);
+        let bit = self.b.types().bits(1, false, false);
+        let mut all: Option<ValueId> = None;
+        for k in 0..i64::from(ra.len()) {
+            let da = if ra.left >= ra.right { -k } else { k };
+            let db = if rb.left >= rb.right { -k } else { k };
+            let ia = self.b.sint(32, i64::from(ra.left) + da);
+            let ib = self.b.sint(32, i64::from(rb.left) + db);
+            let x = self.b.read(BodyBuilder::index(Place::Local(la), ia), ea);
+            let y = self.b.read(BodyBuilder::index(Place::Local(lb), ib), eb);
+            let eq = if strings {
+                self.b.emit(bit, Op::Str(StrOp::Eq, vec![x, y]))
+            } else {
+                self.b.bin(BinOp::Eq, x, y)
+            };
+            all = Some(match all {
+                None => eq,
+                Some(acc) => self.b.bin(BinOp::LogAnd, acc, eq),
+            });
+        }
+        let all = match all {
+            Some(v) => v,
+            None => self.b.uint(1, 1),
+        };
+        let r = if ne {
+            self.b.un(UnOp::LogNot, all)
+        } else {
+            all
+        };
+        Some(self.convert(r, ty))
+    }
+
+    /// The constant `(first, last)` indices a range select picks out of an unpacked array whose
+    /// declared range is `range`, in the written direction (`[a:b]`, `[b +: w]`, `[b -: w]`).
+    fn slice_bounds(e: Expression<'d>, range: carc_ir::Range) -> Option<(i64, i64)> {
+        let (lv, rv) = (e.range_left()?, e.range_right()?);
+        let desc = range.left >= range.right;
+        match e.range_selection_kind().unwrap_or(0) {
+            0 => Some((Self::const_i64(lv)?, Self::const_i64(rv)?)),
+            k => {
+                let (base, w) = (Self::const_i64(lv)?, Self::const_i64(rv)?);
+                Some(match (k, desc) {
+                    (1, true) => (base + w - 1, base),
+                    (1, false) => (base, base + w - 1),
+                    (_, true) => (base, base - w + 1),
+                    (_, false) => (base - w + 1, base),
+                })
+            }
+        }
+    }
+
+    /// `arr_b[5:3] = arr_a[2:0];` of fixed-size unpacked arrays: element by element, the value
+    /// first (the two sides may overlap).
+    fn unpacked_slice_assign(
+        &mut self,
+        lhs: Expression<'d>,
+        rhs: Expression<'d>,
+    ) -> Option<ValueId> {
+        if lhs.kind() != EK::RangeSelect {
+            return None;
+        }
+        let base = lhs.select_value()?;
+        if !base.expr_type()?.canonical().is_unpacked_array() {
+            return None;
+        }
+        let (bp, bty) = self.place(base)?;
+        let carc_ir::Type::Unpacked { elem, range } = self.b.types().get(bty).clone() else {
+            return None;
+        };
+        let (a, b) = Self::slice_bounds(lhs, range)?;
+        let n = a.abs_diff(b) + 1;
+        let v = self.expr(rhs);
+        let vt = self.b.ty(v);
+        let carc_ir::Type::Unpacked { range: rr, .. } = self.b.types().get(vt).clone() else {
+            return None;
+        };
+        if u64::from(rr.len()) != n {
+            return None;
+        }
+        let tmp = self.b.local("slice_src", vt);
+        self.b.write(Place::Local(tmp), v, WriteKind::Blocking);
+        let (da, dr) = (
+            if a >= b { -1 } else { 1 },
+            if rr.left >= rr.right { -1 } else { 1 },
+        );
+        for k in 0..n as i64 {
+            let si = self.b.sint(32, i64::from(rr.left) + k * dr);
+            let x = self.b.read(BodyBuilder::index(Place::Local(tmp), si), elem);
+            let di = self.b.sint(32, a + k * da);
+            self.b
+                .write(BodyBuilder::index(bp.clone(), di), x, WriteKind::Blocking);
+        }
+        Some(v)
+    }
+
+    /// `q[a:b]` of a queue or dynamic array (7.10.1): a new queue of the elements `a..b`, clamped
+    /// to the array; `$` in the bounds is the last index.
+    fn queue_slice(
         &mut self,
         e: Expression<'d>,
         base: Expression<'d>,
@@ -549,17 +692,48 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         if e.range_selection_kind().unwrap_or(0) != 0 {
             return None;
         }
-        let (a, b) = (
-            Self::const_i64(e.range_left()?)?,
-            Self::const_i64(e.range_right()?)?,
-        );
+        let (bp, bty) = self.place(base)?;
+        if !matches!(
+            self.b.types().get(bty),
+            carc_ir::Type::Queue { .. } | carc_ir::Type::Dynamic { .. }
+        ) {
+            return None;
+        }
+        let (lv, rv) = (e.range_left()?, e.range_right()?);
+        let int = self.b.types().bits(32, true, false);
+        self.queue_stack.push(bp.clone());
+        let (lo, hi) = (self.expr(lv), self.expr(rv));
+        self.queue_stack.pop();
+        let (lo, hi) = (self.convert(lo, int), self.convert(hi, int));
+        self.set_loc(e.source_range());
+        Some(self.b.emit(
+            ty,
+            Op::Agg {
+                op: carc_ir::AggOp::Slice,
+                target: bp,
+                args: vec![lo, hi],
+                with: None,
+            },
+        ))
+    }
+
+    fn unpacked_slice(
+        &mut self,
+        e: Expression<'d>,
+        base: Expression<'d>,
+        ty: TypeId,
+    ) -> Option<ValueId> {
         let carc_ir::Type::Unpacked { elem, range } = self.b.types().get(ty).clone() else {
             return None;
         };
+        let (bp, bty) = self.place(base)?;
+        let carc_ir::Type::Unpacked { range: brange, .. } = self.b.types().get(bty).clone() else {
+            return None;
+        };
+        let (a, b) = Self::slice_bounds(e, brange)?;
         if u64::from(range.len()) != a.abs_diff(b) + 1 {
             return None;
         }
-        let (bp, _) = self.place(base)?;
         let sp = e.source_range();
         self.set_loc(sp);
         let tmp = self.b.local("slice", ty);
@@ -1564,6 +1738,15 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         name: &str,
         span: SourceSpan,
     ) -> Option<(Place, TypeId)> {
+        // An unpacked union of vectors is one storage with a member view (`lower_type`).
+        if let carc_ir::Type::Bits {
+            view: Some(carc_ir::PackedView::Union(fs)),
+            ..
+        } = self.b.types().get(bty).clone()
+        {
+            let i = fs.iter().position(|f| f.name.as_str() == name)?;
+            return Some((Place::Field(Box::new(bp), i as u32), fs[i].ty));
+        }
         let (carc_ir::Type::Struct { fields } | carc_ir::Type::Union { fields }) =
             self.b.types().get(bty).clone()
         else {
@@ -1916,6 +2099,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 {
                     return v;
                 }
+                if bt.canonical().is_unpacked_array()
+                    && let Some(v) = self.queue_slice(e, base, ty)
+                {
+                    return v;
+                }
                 if !bt.canonical().is_integral() {
                     self.unsup(sp, "range select of this type");
                     return self.poison(ty);
@@ -1935,6 +2123,15 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 };
                 if bt.canonical().is_virtual_interface() && f.kind() == YK::Instance {
                     return self.vif_sub_handle(base, f, ty, sp);
+                }
+                // `obj.P` of a class parameter (8.25): its value in that specialization.
+                if f.kind() == YK::Parameter
+                    && bt.canonical().is_class()
+                    && let Some(c) = f
+                        .constant_value()
+                        .and_then(|cv| crate::types::const_of(&cv, t))
+                {
+                    return self.b.konst(ty, c);
                 }
                 if !((bt.canonical().is_struct() || bt.canonical().is_union())
                     && bt.canonical().is_integral())
@@ -1988,6 +2185,18 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.b.konst(ty, Const::Bits(c))
             }
             EK::ArbitrarySymbol if t.canonical().is_virtual_interface() => self.vif_handle(e, ty),
+            // A variable named where slang binds a symbol instead of a value
+            // (`$dumpports(top, fname)`): read it like a name.
+            EK::ArbitrarySymbol
+                if e.referenced_symbol()
+                    .is_some_and(|s| matches!(s.kind(), YK::Variable | YK::Net)) =>
+            {
+                let sym = e.referenced_symbol().expect("checked");
+                match self.sym_place(sym, sp) {
+                    Some((p, pty)) => self.b.read(p, pty),
+                    None => self.poison(ty),
+                }
+            }
             EK::NewClass => {
                 if e.new_class_is_super_class() == Some(true) {
                     self.super_new(e)
@@ -2192,6 +2401,24 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.set_loc(sp);
                 let v = self.b.concat(&vs);
                 return self.fit(v, ty);
+            }
+            // `'{"a": 1, "b": 2}`: the keyed elements (7.9.11). A `default:` value is a property of
+            // the array (read of a missing key) that the container model does not have.
+            carc_ir::Type::Assoc { elem, key } => {
+                if e.structured_pattern_default_setter().is_some() {
+                    self.unsup(sp, "associative array literal with a default value");
+                    return self.poison(ty);
+                }
+                for st in e.structured_pattern_index_setters() {
+                    let k = self.expr(st.index());
+                    let k = match key {
+                        Some(kt) => self.fit(k, kt),
+                        None => k,
+                    };
+                    let v = self.expr(st.expr());
+                    let v = self.fit(v, elem);
+                    writes.push((BodyBuilder::index(Place::Local(l), k), v));
+                }
             }
             _ => {
                 self.unsup(sp, "assignment pattern for this type");
@@ -2596,6 +2823,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         if let Some(v) = self.string_binary(op, a, b, ty) {
             return v;
         }
+        if matches!(op, BinaryOp::Equality | BinaryOp::Inequality)
+            && let Some(v) = self.unpacked_compare(a, b, op == BinaryOp::Inequality, ty)
+        {
+            return v;
+        }
         if !self.is_bits(at) || !self.is_bits(bt) {
             self.unsup(
                 sp,
@@ -2784,6 +3016,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return v;
         }
         if let Some(v) = self.cov_option_assign(lhs, rhs, ty) {
+            return v;
+        }
+        if e.assignment_op().is_none()
+            && e.is_nonblocking() != Some(true)
+            && let Some(v) = self.unpacked_slice_assign(lhs, rhs)
+        {
             return v;
         }
         let multi = self.vif_multi(lhs);

@@ -12,6 +12,10 @@ pub struct Files {
     files: HashMap<u32, std::fs::File>,
     next_fd: u32,
     eof: HashSet<u32>,
+    /// Characters pushed back by `$ungetc`, last in first out (C `ungetc`).
+    unget: HashMap<u32, Vec<u8>>,
+    /// `errno` of the most recent failed open (`$ferror`; IEEE: "most recent error").
+    pub last_errno: i32,
 }
 
 impl Files {
@@ -21,6 +25,8 @@ impl Files {
             files: HashMap::new(),
             next_fd: 3,
             eof: HashSet::new(),
+            unget: HashMap::new(),
+            last_errno: 0,
         }
     }
 
@@ -43,7 +49,10 @@ impl Files {
                 self.files.insert(n, fh);
                 n
             }
-            Err(_) => 0,
+            Err(e) => {
+                self.last_errno = e.raw_os_error().unwrap_or(0);
+                0
+            }
         }
     }
 
@@ -51,6 +60,7 @@ impl Files {
     pub fn close(&mut self, fd: u32) {
         self.files.remove(&fd);
         self.eof.remove(&fd);
+        self.unget.remove(&fd);
     }
 
     /// `$feof`.
@@ -60,6 +70,9 @@ impl Files {
 
     /// `$fgetc`: the byte, -1 at the end of the file.
     pub fn fgetc(&mut self, fd: u32) -> i64 {
+        if let Some(c) = self.unget.get_mut(&fd).and_then(Vec::pop) {
+            return i64::from(c);
+        }
         let mut byte = [0u8];
         let got = self
             .files
@@ -73,14 +86,15 @@ impl Files {
         }
     }
 
-    /// `$ungetc`: only the byte just read can be pushed back. 0 on success, -1 otherwise.
-    pub fn ungetc(&mut self, fd: u32) -> i64 {
-        let ok = self
-            .files
-            .get_mut(&fd)
-            .is_some_and(|fh| fh.seek(std::io::SeekFrom::Current(-1)).is_ok());
+    /// `$ungetc(c, fd)`: pushes the character back for the next read (as C `ungetc`, even on a
+    /// stream opened for writing). 0 on success, -1 for a descriptor that is not open.
+    pub fn ungetc(&mut self, fd: u32, c: u32) -> i64 {
+        if !self.files.contains_key(&fd) {
+            return -1;
+        }
+        self.unget.entry(fd).or_default().push(c as u8);
         self.eof.remove(&fd);
-        if ok { 0 } else { -1 }
+        0
     }
 
     /// `$ftell`.
@@ -128,6 +142,13 @@ impl Files {
         if let Some(fh) = self.files.get_mut(&fd) {
             let mut byte = [0u8];
             loop {
+                if let Some(c) = self.unget.get_mut(&fd).and_then(Vec::pop) {
+                    line.push(c);
+                    if c == b'\n' {
+                        break;
+                    }
+                    continue;
+                }
                 if fh.read(&mut byte).unwrap_or(0) != 1 {
                     self.eof.insert(fd);
                     break;
@@ -139,6 +160,19 @@ impl Files {
             }
         }
         line
+    }
+
+    /// `$fread` into a scalar: up to `n` bytes; a short result marks the end of the file.
+    pub fn read_bytes(&mut self, fd: u32, n: usize) -> Vec<u8> {
+        let mut out = Vec::with_capacity(n);
+        for _ in 0..n {
+            let c = self.fgetc(fd);
+            if c < 0 {
+                break;
+            }
+            out.push(c as u8);
+        }
+        out
     }
 
     /// The rest of the file and the offset it starts at (for `$fscanf`).
@@ -161,4 +195,12 @@ impl Files {
             }
         }
     }
+}
+
+/// The C library's `strerror` text for `errno` (`$ferror`'s string).
+pub fn strerror(errno: i32) -> String {
+    // SAFETY: strerror returns a valid NUL-terminated string.
+    unsafe { std::ffi::CStr::from_ptr(libc::strerror(errno)) }
+        .to_string_lossy()
+        .into_owned()
 }

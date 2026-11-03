@@ -2966,6 +2966,37 @@ impl<'a, 'b> Em<'a, 'b> {
         Ok(())
     }
 
+    /// `$fread(var, fd)` into a scalar: `ceil(width / 8)` bytes, first byte most significant; a
+    /// short read stores what came and fills the rest with zeros (`carc-interp`: `fread`). An
+    /// unpacked-array destination (`$fread(mem, fd, start, count)`) is not generated natively.
+    fn emit_fread(&mut self, vid: ValueId, args: &[Arg]) -> Res<()> {
+        let (Some(Arg::Place(p)), Some(Arg::Val(fd))) = (args.first(), args.get(1)) else {
+            return unsup("$fread without a destination and a file");
+        };
+        if args.len() > 2 {
+            return unsup("$fread with a start or count");
+        }
+        let pr = self.resolve(p)?;
+        let Some(info) = (match pr.pty {
+            Pty::T(t) if !pr.val => self.types().bits_info(t),
+            _ => None,
+        }) else {
+            return unsup("$fread into a memory or a non-vector");
+        };
+        let nb = info.width.div_ceil(8) as usize;
+        let e = self.scan_value_expr(p, "$fread", "b's'", "&bytes")?;
+        let fd = format!("({}.to_u64().unwrap_or(0) as u32)", self.vn(*fd));
+        let r = format!("fr{}", vid.index());
+        let _ = writeln!(
+            self.out,
+            "let {r} = {{ let mut bytes = k.files.read_bytes({fd}, {nb}); let n = bytes.len() as i64; if n > 0 {{ bytes.resize({nb}, 0); let sv = {e};"
+        );
+        self.emit_store(p, "sv", WriteKind::Blocking)?;
+        self.out.push_str(" } n };\n");
+        self.assign_i64(vid, &r);
+        Ok(())
+    }
+
     /// `$fscanf(fd, fmt, places...)` and `$sscanf(str, fmt, places...)`: one scan of the input,
     /// each converted item stored into its place; the result counts the assignments, -1 when
     /// none was made and only blanks remain (`carc-interp`: `Fscanf`/`Sscanf`).
@@ -3185,6 +3216,7 @@ impl<'a, 'b> Em<'a, 'b> {
         }
         match f {
             SysFn::Fgets => return self.emit_fgets(vid, args),
+            SysFn::Fread => return self.emit_fread(vid, args),
             SysFn::Fscanf { fmt } => return self.emit_scanf(vid, fmt, true, args),
             SysFn::Sscanf { fmt } => return self.emit_scanf(vid, fmt, false, args),
             _ => {}
@@ -3259,6 +3291,21 @@ impl<'a, 'b> Em<'a, 'b> {
                 );
                 self.assign(vid, &e);
             }
+            SysFn::Dist(kind) => {
+                let arg = |i: usize| {
+                    vals.get(i).map_or("0u32".to_string(), |v| {
+                        format!("({}.to_u64().unwrap_or(0) as u32)", self.vn(*v))
+                    })
+                };
+                let e = format!(
+                    "BitVec::from_u64({out_w}, carcilator_rt::probdist::dist_packed({}u8, {}, {}, {}))",
+                    kind.code(),
+                    arg(0),
+                    arg(1),
+                    arg(2)
+                );
+                self.assign(vid, &e);
+            }
             SysFn::Finish { .. } | SysFn::Stop { .. } => {
                 let stop = matches!(f, SysFn::Stop { .. });
                 // In a loop Verilator leaves the loop (it tests `gotFinish`), so the process
@@ -3327,6 +3374,16 @@ impl<'a, 'b> Em<'a, 'b> {
                 };
                 self.assign(vid, &e);
             }
+            SysFn::CountBits { set } => {
+                let Some(v) = vals.first() else {
+                    return unsup("$countbits without an argument");
+                };
+                let e = format!(
+                    "BitVec::from_u64({out_w}, u64::from({}.count_bits({set}u8)))",
+                    self.vn(*v)
+                );
+                self.assign(vid, &e);
+            }
             SysFn::CountOnes | SysFn::OneHot | SysFn::OneHot0 | SysFn::IsUnknown => {
                 let Some(v) = vals.first() else {
                     return unsup("system function without an argument");
@@ -3379,6 +3436,20 @@ impl<'a, 'b> Em<'a, 'b> {
                 );
                 self.assign(vid, &e);
             }
+            SysFn::Ferror => {
+                let e = format!(
+                    "ops::fit(BitVec::from_i64({}, i64::from(k.files.last_errno)), {}, false)",
+                    out_w.max(1),
+                    out_w.max(1)
+                );
+                self.assign(vid, &e);
+            }
+            SysFn::FerrorMsg => {
+                self.assign(
+                    vid,
+                    "carcilator_rt::native::fileio::strerror(k.files.last_errno).into_bytes()",
+                );
+            }
             SysFn::Fclose | SysFn::Fflush => {
                 if let Some(fd) = vals.first() {
                     let m = if matches!(f, SysFn::Fclose) {
@@ -3408,7 +3479,7 @@ impl<'a, 'b> Em<'a, 'b> {
                     SysFn::Feof => format!("i64::from(k.files.feof({}))", ia(0)),
                     SysFn::Fgetc => format!("k.files.fgetc({})", ia(0)),
                     SysFn::Ftell => format!("k.files.ftell({})", ia(0)),
-                    SysFn::Ungetc => format!("k.files.ungetc({})", ia(1)),
+                    SysFn::Ungetc => format!("k.files.ungetc({}, {})", ia(1), ia(0)),
                     SysFn::Rewind => format!("k.files.fseek({}, 0, Some(0))", ia(0)),
                     _ => {
                         let off = vals.get(1).map_or("0i64".to_string(), |v| {

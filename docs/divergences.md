@@ -595,11 +595,18 @@ output until it suspends.
   follow in cell order. Only `initial` blocks follow this order. Triggered `always` blocks of
   different instances still use the interpreter's older "last defined first" rule, which differs
   from the reference (`always @(posedge clk)` in two inlined children, `o3` in the lane notes).
-* **Combinational processes report a net change** (native kernel, `Kernel::defer_notes`): an
-  event-driven `always_comb` / `always @*` / continuous assignment tells its readers about a cell
-  once, when the process ends, with the final value; a store that is overwritten back to the
-  starting value in the same run (`y = 0; if (c) y = 1;`, `y` already 1) wakes nobody. The LRM
-  reads as one event per store, which lets two such blocks that feed each other wake each other
-  forever (BlackParrot `bp_cce_fsm` and `bsg_cache`); Verilator, which compares trigger values,
-  settles. The CIR interpreter's event mode still wakes per store (the scheduled interpreter
-  keeps the glitching units dynamic too, and BlackParrot does not loop there).
+* **Combinational processes report a net change (not a divergence from Verilator)**
+  (native kernel, `Kernel::defer_notes`): an event-driven `always_comb` / `always @*` / continuous
+  assignment tells its readers about a cell once, when the process ends, with the final value; a
+  store that is overwritten back to the starting value in the same run (`y = 0; if (c) y = 1;`,
+  `y` already 1) wakes nobody. Verilator behaves the same way: it never wakes a reader on a
+  write, it compares the trigger expression's current value with the value saved at the previous
+  evaluation (`V3SenExprBuilder.h`: the `m_prev` / `m_curr` "previous value" temporaries
+  `__Vtrigprevexpr*`, change = `curr != prev`), so a transient the process overwrites before it
+  ends is invisible. Reading one event per store out of the LRM instead lets two such blocks that
+  feed each other wake each other forever (BlackParrot `bp_cce_fsm` and `bsg_cache`). The flush
+  runs with the process still marked as running, so its own stores update the terms it waits on
+  without waking it (the persistent-waiter rule of `Kernel::subscribe_persistent`). The CIR
+  interpreter's event mode still wakes per store (the scheduled interpreter keeps the glitching
+  units dynamic too, and BlackParrot does not loop there): that is the interpreter's divergence
+  from Verilator, not the native kernel's.

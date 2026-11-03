@@ -68,7 +68,10 @@ pub(crate) fn reorder(src: &str, di: usize, blocks: &[Block]) -> Option<String> 
         vec![Default::default(); blocks.len()];
     let mut rest = String::with_capacity(body.len());
     for l in body.lines() {
-        let name = l.trim().strip_prefix("pub ").and_then(|f| f.split(':').next());
+        let name = l
+            .trim()
+            .strip_prefix("pub ")
+            .and_then(|f| f.split(':').next());
         match name.and_then(|n| want.get(n).map(|k| (n, *k))) {
             Some((n, k)) => {
                 lines_of[k].insert(n.to_string(), l);
@@ -96,11 +99,17 @@ pub(crate) fn reorder(src: &str, di: usize, blocks: &[Block]) -> Option<String> 
     let mut lit = String::new();
     for (k, b) in blocks.iter().enumerate() {
         let pad = b.size() - b.used();
-        lit.push_str(&format!("            rs{k}: [0; 0],\n            re{k}: [0; {pad}],\n"));
+        lit.push_str(&format!(
+            "            rs{k}: [0; 0],\n            re{k}: [0; {pad}],\n"
+        ));
     }
     let mut out = String::with_capacity(src.len() + new_body.len());
     let derive = "#[derive(Clone)]\n";
-    let at = if src[..h].ends_with(derive) { h } else { return None };
+    let at = if src[..h].ends_with(derive) {
+        h
+    } else {
+        return None;
+    };
     out.push_str(&src[..at]);
     out.push_str("#[repr(C)]\n");
     out.push_str(&src[at..body_start]);
@@ -120,7 +129,9 @@ mod tests {
 
     #[test]
     fn blocks_sort_by_size_and_cut_at_64_bytes() {
-        let cand: Vec<(usize, u32)> = (0..10).map(|i| (i, if i % 2 == 0 { 8 } else { 1 })).collect();
+        let cand: Vec<(usize, u32)> = (0..10)
+            .map(|i| (i, if i % 2 == 0 { 8 } else { 1 }))
+            .collect();
         let b = blocks_of(cand);
         assert_eq!(b.len(), 1);
         assert_eq!(b[0].vars[0].1, 8);
@@ -140,6 +151,11 @@ mod tests {
         let blocks = blocks_of(vec![(1, 1), (2, 4), (3, 1)]);
         let out = reorder(src, 0, &blocks).expect("reorder");
         assert!(out.contains("#[repr(C)]\npub struct D0 {\n    pub rs0: [u8; 0],\n    pub v2: u32,\n    pub v1: u8,\n    pub v3: u8,\n    pub re0: [u8; 10],\n    pub init_done: bool,\n}"), "{out}");
-        assert!(out.contains("D0 {\n            rs0: [0; 0],\n            re0: [0; 10],\n            v1: 0,"), "{out}");
+        assert!(
+            out.contains(
+                "D0 {\n            rs0: [0; 0],\n            re0: [0; 10],\n            v1: 0,"
+            ),
+            "{out}"
+        );
     }
 }

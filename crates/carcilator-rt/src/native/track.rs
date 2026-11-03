@@ -60,7 +60,14 @@ mod tests {
 
     #[test]
     fn snap_and_diff_find_the_changed_bytes() {
-        let mut s = S { a: 1, b: 2, c: 3, d: 4, e: 5, f: [0] };
+        let mut s = S {
+            a: 1,
+            b: 2,
+            c: 3,
+            d: 4,
+            e: 5,
+            f: [0],
+        };
         let before: [u8; 32] = snap(&s.a);
         assert_eq!(diff(&before, &snap(&s.a)), 0);
         s.c = 0x0100_0000;

@@ -80,12 +80,14 @@ fn is_ident(b: u8) -> bool {
 /// and triggers (`ip<N>`, `np<N>`, `tp<N>`). A flattened NVDLA has 405 000 of the latter kinds:
 /// left in the one struct they made `#[derive(Clone)]` more than rustc could hold in 24 GB.
 fn movable(name: &str) -> bool {
-    ["lvi", "lp", "ip", "np", "tp", "rs", "re", "v", "n"].iter().any(|p| {
-        name.strip_prefix(p).is_some_and(|r| {
-            r.as_bytes().first().is_some_and(u8::is_ascii_digit)
-                && r.bytes().all(|c| c.is_ascii_digit() || c == b'_')
+    ["lvi", "lp", "ip", "np", "tp", "rs", "re", "v", "n"]
+        .iter()
+        .any(|p| {
+            name.strip_prefix(p).is_some_and(|r| {
+                r.as_bytes().first().is_some_and(u8::is_ascii_digit)
+                    && r.bytes().all(|c| c.is_ascii_digit() || c == b'_')
+            })
         })
-    })
 }
 
 /// Group the fields of a very large state struct `pub struct D<k> { pub v1: u8, .. }` into
@@ -231,7 +233,9 @@ pub(crate) fn split_state(src: &str, min_fields: usize, per: usize) -> Option<St
     }
     let mut group_structs = String::new();
     for (g, fs) in groups.iter().enumerate() {
-        group_structs.push_str(&format!("#[derive(Clone)]\n#[repr(C)]\npub struct D{k}g{g} {{\n"));
+        group_structs.push_str(&format!(
+            "#[derive(Clone)]\n#[repr(C)]\npub struct D{k}g{g} {{\n"
+        ));
         for l in fs {
             group_structs.push_str(l);
             group_structs.push('\n');

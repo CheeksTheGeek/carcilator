@@ -1525,7 +1525,12 @@ fn cluster_outputs_are_compared_as_blocks() {
     let src = last_source();
     assert!(
         src.contains("track::snap") && src.contains("track::diff"),
-        "no block compare in the cluster function: {}", src.lines().filter(|l| l.contains("fn dc")).take(3).collect::<Vec<_>>().join("\n")
+        "no block compare in the cluster function: {}",
+        src.lines()
+            .filter(|l| l.contains("fn dc"))
+            .take(3)
+            .collect::<Vec<_>>()
+            .join("\n")
     );
     assert!(
         src.contains("#[repr(C)]") && src.contains("pub rs0: [u8; 0],"),

@@ -496,6 +496,7 @@ fn plan_with(
     let mut unit_text: BTreeMap<(usize, usize), (String, usize)> = BTreeMap::new();
     let mut level_fields: BTreeMap<usize, (String, String)> = BTreeMap::new();
     // the event terms of every Level unit: (expression, width, root variable)
+    #[allow(clippy::type_complexity)]
     let mut level_info: BTreeMap<(usize, usize), Vec<(String, u32, usize)>> = BTreeMap::new();
     // functions called by the units, generated once each
     let fsink: Funcs = Funcs::default();
@@ -2520,7 +2521,11 @@ fn plan_with(
             }
         }
     }
-    let lm_words = if lm_bit.is_empty() { 0 } else { ncl.div_ceil(64) };
+    let lm_words = if lm_bit.is_empty() {
+        0
+    } else {
+        ncl.div_ceil(64)
+    };
     // The bits a change of variable `v` sets, as (array, word) -> mask with the arrays `dm` (dirty
     // clusters), `cm` (clocked units) and `om` (outputs event-driven code watches).
     let marks_parts = |v: usize, skip: Option<usize>| -> BTreeMap<(&'static str, usize), u64> {
@@ -3124,11 +3129,7 @@ fn plan_with(
                     for h in &hot {
                         let _ = write!(cond, " || {h}");
                     }
-                    let lc = if prof_gen {
-                        "k.counts[13] += 1; "
-                    } else {
-                        ""
-                    };
+                    let lc = if prof_gen { "k.counts[13] += 1; " } else { "" };
                     let _ = writeln!(
                         code,
                         "#[inline(never)]\nfn lg{i}(s: &mut D{tdi}, f: bool) {{ if {cond} {{ {} }} }}\n",
@@ -3204,7 +3205,8 @@ fn plan_with(
                 // when no output changed (`CARC_NO_ANY_SKIP=1` keeps the arithmetic), the mask arithmetic is skipped
                 if any_skip && late && !cl_blocks[c].is_empty() {
                     // the groups with a scalar-compared member are flags of their own
-                    let mut conds: Vec<String> = cl_blocks[c].iter().map(|k| format!("rm{k} != 0")).collect();
+                    let mut conds: Vec<String> =
+                        cl_blocks[c].iter().map(|k| format!("rm{k} != 0")).collect();
                     for (gi, (_, js)) in groups.iter().enumerate() {
                         if js.iter().any(|j| !in_region(outs[*j])) {
                             conds.push(format!("f{gi}"));

@@ -181,7 +181,11 @@ fn select_concat_mux_index_case() {
         let s = rand_q(&mut r, sw);
         let mut bv = a.to_bv();
         bv.set_slice(lsb, &s.to_bv());
-        assert_eq!(a.set_slice(lsb, s).to_bv(), bv, "set_slice {a:?} {lsb} {s:?}");
+        assert_eq!(
+            a.set_slice(lsb, s).to_bv(),
+            bv,
+            "set_slice {a:?} {lsb} {s:?}"
+        );
         // concat (total at most 128)
         let (w1, w2) = (1 + (r.next() % 60) as u32, 1 + (r.next() % 60) as u32);
         let (p, q) = (rand_q(&mut r, w1), rand_q(&mut r, w2));
@@ -210,7 +214,11 @@ fn select_concat_mux_index_case() {
         );
         // index
         for signed in [false, true] {
-            assert_eq!(a.index(signed), ops::index(&a.to_bv(), signed), "index {a:?}");
+            assert_eq!(
+                a.index(signed),
+                ops::index(&a.to_bv(), signed),
+                "index {a:?}"
+            );
         }
         // case
         let it = rq(&mut r);

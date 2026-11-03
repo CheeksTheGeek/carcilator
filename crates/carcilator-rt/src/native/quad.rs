@@ -51,11 +51,7 @@ impl Q {
     /// Every bit X.
     #[inline(always)]
     pub const fn all_x(w: u32) -> Q {
-        Q {
-            w,
-            v: 0,
-            u: mk(w),
-        }
+        Q { w, v: 0, u: mk(w) }
     }
     #[inline(always)]
     fn bit1(b: Bit) -> Q {
@@ -387,10 +383,7 @@ impl Q {
     pub fn bin(op: Bop, a: Q, sa: bool, b: Q, sb: bool, w: u32, four: bool) -> Q {
         let signed = sa && sb;
         let shift_or_pow = matches!(op, Bop::Shl | Bop::Shr | Bop::AShr | Bop::Pow);
-        let logical = matches!(
-            op,
-            Bop::LogAnd | Bop::LogOr | Bop::LogImpl | Bop::LogEquiv
-        );
+        let logical = matches!(op, Bop::LogAnd | Bop::LogOr | Bop::LogImpl | Bop::LogEquiv);
         let (x, y) = if !shift_or_pow && !logical {
             let m = a.w.max(b.w);
             (a.extend(m, sa && signed), b.extend(m, sb && signed))
@@ -514,11 +507,7 @@ impl Q {
                 u = (u & !m) | (((src.u >> i) & 1) << d);
             }
         }
-        Q {
-            w: self.w,
-            v,
-            u,
-        }
+        Q { w: self.w, v, u }
     }
     /// `ops::concat`: the first part is the most significant.
     #[inline]

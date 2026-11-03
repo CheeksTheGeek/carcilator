@@ -610,7 +610,14 @@ impl<W> Drop for Kernel<W> {
             let mut v: Vec<_> = self.why_hist.iter().collect();
             v.sort_by_key(|x| std::cmp::Reverse(*x.1));
             for (c, n) in v.iter().take(30) {
-                eprintln!("CARC_RT_WHY evals={n} cause={}", if **c == 0 { "generated(again/ph1/other)".to_string() } else { format!("dirty_in cell {}", **c - 1) });
+                eprintln!(
+                    "CARC_RT_WHY evals={n} cause={}",
+                    if **c == 0 {
+                        "generated(again/ph1/other)".to_string()
+                    } else {
+                        format!("dirty_in cell {}", **c - 1)
+                    }
+                );
             }
         }
         if std::env::var_os("CARC_RT_STATS").is_some() {
@@ -627,7 +634,13 @@ impl<W> Drop for Kernel<W> {
             if self.counts.iter().any(|c| *c != 0) {
                 eprintln!(
                     "CARC_RT_STATS counts comb_steps_run={} run_dirty_passes={} evals_with_fire={} groups_fired={} again_entries={} ph1_entries={} loop_iters={}",
-                    self.counts[0], self.counts[1], self.counts[3], self.counts[4], self.counts[5], self.counts[6], self.counts[7]
+                    self.counts[0],
+                    self.counts[1],
+                    self.counts[3],
+                    self.counts[4],
+                    self.counts[5],
+                    self.counts[6],
+                    self.counts[7]
                 );
             }
         }
@@ -1441,7 +1454,10 @@ impl<W> Kernel<W> {
                 self.static_dirty = false;
                 self.comb_dirty = false;
                 if self.why_on {
-                    *self.why_hist.entry(std::mem::take(&mut self.why_cur)).or_insert(0) += 1;
+                    *self
+                        .why_hist
+                        .entry(std::mem::take(&mut self.why_cur))
+                        .or_insert(0) += 1;
                 }
                 if let Some(f) = self.static_eval {
                     self.stats[4] += 1;
@@ -1491,6 +1507,16 @@ impl<W> Kernel<W> {
         self.initial_edges_done = true;
         self.settle(w);
         for wid in 0..self.waiters.len() {
+            if let Some(wt) = &self.waiters[wid]
+                && self.th[wt.thread as usize].persist
+            {
+                // a persistent waiter stays subscribed: only the wake is due
+                let t = wt.thread;
+                if self.th[t as usize].alive {
+                    self.wake(t);
+                }
+                continue;
+            }
             let Some(wt) = self.waiters[wid].take() else {
                 continue;
             };

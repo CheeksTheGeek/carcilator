@@ -874,3 +874,28 @@ fn clock_vector_bit_events_with_array_flops_run_static() {
         last_static_units()
     );
 }
+
+/// Processes over four-state values (an undriven pad, two drivers that disagree, a partly-Z bus
+/// feeding `if`/`case`/`casez`/`===`/`?:`/arithmetic/selects with an unknown index) run as typed
+/// code over two-plane `Q` registers instead of the `BitVec` emitter, and equal the interpreter.
+/// Red first: with `CARC_NO_QUAD=1` the processes stay on the general emitter and the source
+/// holds no `Q` code.
+#[test]
+fn four_state_processes_run_as_two_plane_registers() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/quad_tap.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "quad_tap");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("t=69"), "{}", got.1);
+    let src = last_source();
+    let q_procs = src.matches("use carcilator_rt::native::quad::Q;").count();
+    assert!(
+        q_procs >= 3,
+        "{q_procs} processes on the two-plane path (expected the pad readers)"
+    );
+    assert!(
+        src.contains("Q::bin(") || src.contains(".truth()"),
+        "no Q operations"
+    );
+}

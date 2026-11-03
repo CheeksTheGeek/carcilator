@@ -24,6 +24,12 @@ pub fn last_static_units() -> usize {
     native_run::LAST_STATIC.with(|c| c.get())
 }
 
+/// The generated Rust source (every `.rs` file of the workspace except the runtime's) of the most
+/// recent `run_generated` on this thread.
+pub fn last_source() -> String {
+    native_run::LAST_SRC.with(|c| c.borrow().clone())
+}
+
 /// Like [`run_generated`], with hierarchy inlining off: a hierarchy the per-Definition static plan
 /// refuses runs through the event-kernel hierarchy emitter (`hier.rs`).
 pub fn run_generated_hier(d: &Design, name: &str) -> (i32, String) {
@@ -78,6 +84,25 @@ mod native_run {
         pub static MAX_OPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         pub static TRACE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         pub static NO_INLINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        pub static LAST_SRC: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+    }
+
+    fn read_sources(dir: &std::path::Path, out: &mut String) {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                if p.file_name().is_some_and(|n| n != "target") {
+                    read_sources(&p, out);
+                }
+            } else if p.extension().is_some_and(|x| x == "rs")
+                && let Ok(t) = std::fs::read_to_string(&p)
+            {
+                out.push_str(&t);
+            }
+        }
     }
 
     /// Designs the native generator rejects on purpose (milestone 1), each run by the hybrid
@@ -157,6 +182,11 @@ mod native_run {
                 );
             }
             LAST_STATIC.with(|c| c.set(rep.static_units));
+            LAST_SRC.with(|c| {
+                let mut src = String::new();
+                read_sources(&rep.workspace, &mut src);
+                *c.borrow_mut() = src;
+            });
             LAST_GROUPS.with(|c| c.set(rep.groups.len()));
             carc_codegen_native::build(&rep, &target).unwrap_or_else(|e| panic!("{name}: {e}"))
         };

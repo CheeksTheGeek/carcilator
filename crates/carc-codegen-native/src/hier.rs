@@ -392,6 +392,18 @@ fn emit_proc<'a>(
     if asy && sk == Spawn::Final {
         return unsup("fork or task call that suspends in a final block");
     }
+    // A static `always @(list)` of plain variables that cannot retrigger itself keeps one
+    // persistent waiter instead of re-arming after every run (the terms' remembered values follow
+    // every change, as a subscription made after the run would see them); only for a typed
+    // process, whose body no longer dwarfs the arming.
+    let persist = !crate::fast::no_quad()
+        && matches!((sk, sens), (Spawn::AlwaysSens, Sensitivity::Explicit(ev))
+        if snap.1.is_empty()
+            && !Em::terms_use_handle(ev)
+            && ev.terms.iter().all(|t| t.iff.is_none() && matches!(t.place, Place::Var(_))));
+    let persist_completion = format!(
+        "if k.finishing() {{ k.end(tc.tid); }} else if !k.persisted(tc.tid) {{ a{tag}{n}(w, k, tc.tid, None); }}\n"
+    );
     // Beside a static plan the typed fast emitter takes the process when it can (it reaches the
     // natively held variables and arrays); the general emitter below is the fallback.
     let mut fast_done = false;
@@ -410,10 +422,32 @@ fn emit_proc<'a>(
             unit: cx.unit,
             scope: cx.scope.clone(),
             dirty: cx.dirty.clone(),
-            completion: completion.clone(),
+            completion: if persist {
+                persist_completion.clone()
+            } else {
+                completion.clone()
+            },
         };
         let fa = crate::fast::Fast::new(d, d.insts[InstId::new(inst)].def, &kids, body, "w.sd");
-        match fa.proc_function(cfg) {
+        let mut res = fa.proc_function(cfg.clone());
+        if let Err(e) = &res
+            && !crate::fast::no_quad()
+        {
+            if std::env::var_os("CARC_FAST_LOG").is_some() {
+                eprintln!("FAST-FALLBACK p{n}: {e}");
+            }
+            // four-state values as two-plane registers (`fast/quad.rs`)
+            let fq = crate::fast::Fast::new(d, d.insts[InstId::new(inst)].def, &kids, body, "w.sd")
+                .with_quad(crate::fast::quad_cells(cx, inst));
+            match fq.proc_function(cfg) {
+                Ok(r) => res = Ok(r),
+                Err(e) if std::env::var_os("CARC_FAST_LOG").is_some() => {
+                    eprintln!("FAST-QUAD-FALLBACK p{n}: {e}");
+                }
+                Err(_) => {}
+            }
+        }
+        match res {
             Ok((fs, text, _ops)) => {
                 out.frames.push_str(&fs);
                 out.funcs.push_str(&text);
@@ -421,11 +455,7 @@ fn emit_proc<'a>(
                 cx.functions += 1;
                 fast_done = true;
             }
-            Err(e) => {
-                if std::env::var_os("CARC_FAST_LOG").is_some() {
-                    eprintln!("FAST-FALLBACK p{n}: {e}");
-                }
-            }
+            Err(_) => {}
         }
     }
     let frame = (body.may_suspend() && !asy).then_some(n);
@@ -506,9 +536,14 @@ fn emit_proc<'a>(
         a.push_str(&consts);
         a.push_str(&em.terms_code(ev)?);
         a.push_str("Ok(terms)\n}\n\n");
+        let arm = if persist && fast_done {
+            "k.subscribe_persistent(tid, terms)"
+        } else {
+            "match snap {\n            Some(s) => k.rearm(tid, terms, s),\n            None => k.subscribe(tid, terms),\n        }"
+        };
         let _ = write!(
             a,
-            "fn a{tag}{n}(w: &mut World, k: &mut Kernel<World>, tid: u32, snap: Option<Terms>) {{\n    match t{tag}{n}(w, k) {{\n        Ok(terms) => match snap {{\n            Some(s) => k.rearm(tid, terms, s),\n            None => k.subscribe(tid, terms),\n        }},\n        Err(wait) => k.subscribe_rearm(tid, wait),\n    }}\n}}\n\n"
+            "fn a{tag}{n}(w: &mut World, k: &mut Kernel<World>, tid: u32, snap: Option<Terms>) {{\n    match t{tag}{n}(w, k) {{\n        Ok(terms) => {arm},\n        Err(wait) => k.subscribe_rearm(tid, wait),\n    }}\n}}\n\n"
         );
         out.funcs.push_str(&a);
     }

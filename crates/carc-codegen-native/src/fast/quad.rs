@@ -1,0 +1,340 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Four-state values of at most 128 bits in the typed emitter of a dynamic process.
+//!
+//! A value of a four-state type is a `Q` (`carcilator_rt::native::quad`: value plane, unknown
+//! plane, width) instead of an integer. The operations are the calls of `Q::un`, `Q::bin`,
+//! `Q::mux`, ... that equal `carcilator_rt::native::ops` on `BitVec` bit for bit (differential
+//! test `carcilator-rt/tests/quad_diff.rs`); the emission mirrors the general emitter
+//! (`body.rs`) operation by operation, so the process computes what the `BitVec` code computed.
+//! Two-state operands of such an operation enter as `Q::int(w, x)`; a two-state result is the
+//! value plane (`Q::to_int`: the result of `ops::fit(.., four = false)`).
+//!
+//! What it reads: native two-state fields (as before) and the kernel cells (`BitVec` fields of
+//! the instance, `w.i<inst>.s<var>`) of the process's own instance, converted with `Q::from_bv`.
+//! What it writes: native two-state fields only (the value plane, as `ub(&ops::fit(v, w, false))`
+//! does); a store to a cell, a resolved net or a four-state local makes the process fall back to
+//! the general emitter, as does every operation not listed here (system tasks, calls, `inside`).
+//! The mode is only tried for a process the plain typed emission refused, so processes that
+//! already run typed keep their code.
+
+use super::*;
+use carc_ir::XBranch;
+
+/// Where a non-native variable of the emitted instance lives: the `World` field of its kernel
+/// cell, the bit range of that cell the variable names (a port that aliases part of a net) and
+/// the width of the variable.
+#[derive(Clone)]
+pub(crate) struct CellInfo {
+    pub field: String,
+    pub view: Option<(u32, u32)>,
+    pub w: u32,
+}
+
+impl Fast<'_> {
+    /// Is `v` held as a `Q` (a four-state value of 1..=128 bits in quad mode)?
+    pub(super) fn is_q(&self, v: ValueId) -> bool {
+        self.quad
+            && self
+                .d
+                .types
+                .bits_info(self.body.values[v].ty)
+                .is_some_and(|i| i.four_state && (1..=128).contains(&i.width))
+    }
+
+    /// Width, signedness and four-stateness of a bit-vector value of 1..=128 bits.
+    pub(super) fn qinfo(&self, v: ValueId) -> Res<(u32, bool, bool)> {
+        match self.d.types.bits_info(self.body.values[v].ty) {
+            Some(i) if (1..=128).contains(&i.width) => Ok((i.width, i.signed, i.four_state)),
+            _ => unsup("value that is not a bit vector of 1..=128 bits in a four-state body"),
+        }
+    }
+
+    /// The value as a `Q` expression.
+    fn qx(&self, v: ValueId) -> Res<String> {
+        let (w, _, _) = self.qinfo(v)?;
+        if self.is_q(v) {
+            Ok(Self::vn(v))
+        } else {
+            Ok(format!("Q::int({w}, {} as u128)", Self::vn(v)))
+        }
+    }
+
+    /// Does the operation take or give a `Q`? (Reads and writes decide for themselves.)
+    pub(super) fn q_involved(&self, vid: ValueId, vd: &ValueDef) -> bool {
+        if !self.quad || matches!(vd.op, Op::Read(_) | Op::Write { .. }) {
+            return false;
+        }
+        let mut any = self.is_q(vid);
+        vd.op.operands(&mut |u| any |= self.is_q(u));
+        any
+    }
+
+    /// Store the `Q` expression `e` as the value of `vid` (a `Q`, or the value plane of a
+    /// two-state result).
+    fn setq(&mut self, vid: ValueId, e: &str) -> Res<()> {
+        let (w, _, four) = self.qinfo(vid)?;
+        if !self.multi {
+            return unsup("four-state value outside a process");
+        }
+        if four {
+            let _ = writeln!(self.out, "{} = {e};", Self::vn(vid));
+        } else {
+            self.set(vid, &format!("(({e}).to_int({w}) as {})", ty(w)));
+        }
+        Ok(())
+    }
+
+    /// The operations of a body with four-state values (see the module doc).
+    pub(super) fn emit_op_q(&mut self, vid: ValueId, vd: &ValueDef) -> Res<()> {
+        let (w, _, four) = self.qinfo(vid)?;
+        match &vd.op {
+            Op::Const(Const::Bits(b)) => {
+                let (v, u) = (
+                    mask_u128(const_u128(&b.value), w),
+                    mask_u128(const_u128(&b.unknown), w),
+                );
+                let u = if four { u } else { 0 };
+                self.setq(vid, &format!("Q::new({w}, {v:#x}u128, {u:#x}u128)"))?;
+            }
+            Op::Un(op, a) => {
+                let e = format!("Q::un(Uop::{op:?}, {}, {w}, {four})", self.qx(*a)?);
+                self.setq(vid, &e)?;
+            }
+            Op::Bin(op, a, b) => {
+                let (_, sa, _) = self.qinfo(*a)?;
+                let (_, sb, _) = self.qinfo(*b)?;
+                let e = format!(
+                    "Q::bin(Bop::{op:?}, {}, {sa}, {}, {sb}, {w}, {four})",
+                    self.qx(*a)?,
+                    self.qx(*b)?
+                );
+                self.setq(vid, &e)?;
+            }
+            Op::Concat(vs) => {
+                let mut parts = Vec::new();
+                let mut tot = 0u32;
+                for v in vs {
+                    parts.push(self.qx(*v)?);
+                    tot += self.qinfo(*v)?.0;
+                }
+                if tot == 0 || tot > 128 {
+                    return unsup("concatenation wider than 128 bits");
+                }
+                let e = format!("Q::concat(&[{}], {w}, {four})", parts.join(", "));
+                self.setq(vid, &e)?;
+            }
+            Op::Replicate(a, n) => {
+                if self.qinfo(*a)?.0 * *n > 128 {
+                    return unsup("replication wider than 128 bits");
+                }
+                let e = format!("{}.replicate({n}, {w}, {four})", self.qx(*a)?);
+                self.setq(vid, &e)?;
+            }
+            Op::Extract { value, lsb, width } => {
+                let (_, sl, _) = self.qinfo(*lsb)?;
+                let e = format!(
+                    "{}.extract({}.index({sl}), {width}, {w}, {four})",
+                    self.qx(*value)?,
+                    self.qx(*lsb)?
+                );
+                self.setq(vid, &e)?;
+            }
+            Op::ZExt(a) | Op::Trunc(a) | Op::Cast(a) => {
+                let e = format!("{}.fit({w}, {four})", self.qx(*a)?);
+                self.setq(vid, &e)?;
+            }
+            Op::SExt(a) => {
+                let e = format!("{}.sext_fit({w}, {four})", self.qx(*a)?);
+                self.setq(vid, &e)?;
+            }
+            Op::Mux(c, a, b) => {
+                let e = format!(
+                    "Q::mux({}, {}, {}, {w}, {four})",
+                    self.qx(*c)?,
+                    self.qx(*a)?,
+                    self.qx(*b)?
+                );
+                self.setq(vid, &e)?;
+            }
+            other => return unsup(format!("op {other:?} on four-state values")),
+        }
+        Ok(())
+    }
+
+    /// `Q` expression of the bits a cell location selects; `w`/`four` are those of the value that
+    /// reads them (an out-of-range select reads X of a four-state type, 0 of a two-state one).
+    pub(super) fn cell_q(&self, l: &Loc, w: u32, four: bool) -> Res<String> {
+        let Root::Cell(c) = &l.root else {
+            return unsup("not a cell");
+        };
+        let unk = if four {
+            format!("Q::all_x({w})")
+        } else {
+            format!("Q::int({w}, 0)")
+        };
+        let e = match &l.off {
+            Off::Never => unk,
+            Off::Const(0) if l.w == l.root_w => c.clone(),
+            Off::Const(o) => format!("{c}.sel({o}, {})", l.w),
+            Off::Dyn(e) => {
+                format!(
+                    "(match {e} {{ Some(lb) => {c}.sel(lb, {}), None => {unk} }})",
+                    l.w
+                )
+            }
+        };
+        Ok(if l.w == w {
+            e
+        } else {
+            format!("{e}.fit({w}, {four})")
+        })
+    }
+
+    /// A read of a four-state value.
+    pub(super) fn read_q(&mut self, vid: ValueId, p: &Place) -> Res<()> {
+        if !self.multi {
+            return unsup("four-state value outside a process");
+        }
+        let (w, _, four) = self.qinfo(vid)?;
+        let l = self.resolve(p)?;
+        if !matches!(l.root, Root::Cell(_)) {
+            return unsup("four-state read of a place that is not a kernel cell");
+        }
+        let e = self.cell_q(&l, w, four)?;
+        self.setq(vid, &e)
+    }
+
+    /// The storage of a variable of the emitted instance that is not a native field, when the
+    /// process may read it as a cell.
+    pub(super) fn cell_loc(&self, v: VarId) -> Option<Loc> {
+        let ci = self.cells.get(&v.index())?;
+        let var = &self.d.defs[self.def].vars[v];
+        let base = format!("Q::from_bv(&{})", ci.field);
+        let root = match ci.view {
+            Some((l, w)) => format!("{base}.sel({l}, {w})"),
+            None => base,
+        };
+        Some(Loc {
+            root: Root::Cell(root),
+            root_w: ci.w,
+            off: Off::Const(0),
+            w: ci.w,
+            pty: Pty::T(var.ty),
+        })
+    }
+
+    /// Condition of one case item over four-state values: `Q::case_match` (mode 0 case, 1 casez,
+    /// 2 casex, 3 inside) or `Q::case_range`, as the general emitter writes them.
+    pub(super) fn case_cond_q(&self, value: ValueId, it: &CaseItem, mode: CaseMode) -> Res<String> {
+        let m = match mode {
+            CaseMode::Case => 0,
+            CaseMode::CaseZ => 1,
+            CaseMode::CaseX => 2,
+            CaseMode::Inside => 3,
+        };
+        let (_, signed, _) = self.qinfo(value)?;
+        let v = self.qx(value)?;
+        Ok(match it {
+            CaseItem::Value(i) => format!("Q::case_match({m}, {v}, {})", self.qx(*i)?),
+            CaseItem::Range(lo, hi) => format!(
+                "Q::case_range({v}, {}, {}, {signed})",
+                self.qx(*lo)?,
+                self.qx(*hi)?
+            ),
+        })
+    }
+
+    /// Does a `Switch` need the four-state form?
+    pub(super) fn switch_q(&self, value: ValueId, cases: &[(carc_ir::CaseLabel, BlockId)]) -> bool {
+        self.is_q(value)
+            || cases.iter().any(|(label, _)| {
+                label.items.iter().any(|it| match it {
+                    CaseItem::Value(i) => self.is_q(*i),
+                    CaseItem::Range(lo, hi) => self.is_q(*lo) || self.is_q(*hi),
+                })
+            })
+    }
+
+    /// The branch of a four-state condition: one takes `then_`, zero `else_`, X/Z the `x_is` side.
+    pub(super) fn branch_q(
+        &self,
+        cond: ValueId,
+        then_: BlockId,
+        else_: BlockId,
+        x_is: &XBranch,
+    ) -> String {
+        let x = match x_is {
+            XBranch::Else => else_,
+            XBranch::Then => then_,
+        };
+        format!(
+            "blk = match {}.truth() {{ Bit::One => {}, Bit::Zero => {}, _ => {} }}; continue 'run;",
+            Self::vn(cond),
+            then_.index(),
+            else_.index(),
+            x.index()
+        )
+    }
+}
+
+/// The kernel cells of instance `inst` a four-state process may read: the bit-vector variables of
+/// at most 128 bits that are not parameters, with the cell they live in (a port names the storage
+/// of what it aliases, or a bit range of it). Variables whose storage does not match their
+/// declared width are left out (the process then falls back to the general emitter).
+pub(crate) fn quad_cells(cx: &crate::body::Cx<'_>, inst: usize) -> HashMap<usize, CellInfo> {
+    let d = cx.d;
+    let mut m = HashMap::new();
+    // `CARC_NO_QUAD=1` turns the four-state typed processes (and the persistent waiters that go
+    // with them) off, for an A/B run of one binary.
+    if cx.has_force || no_quad() {
+        return m;
+    }
+    let def = &d.defs[d.insts[carc_ir::InstId::new(inst)].def];
+    for (vid, var) in def.vars.iter_enumerated() {
+        let v = vid.index();
+        if matches!(var.kind, VarKind::Param { .. }) {
+            continue;
+        }
+        let Some(di) = d.types.bits_info(var.ty) else {
+            continue;
+        };
+        if !(1..=128).contains(&di.width) {
+            continue;
+        }
+        let loc = cx.var_loc(inst, v);
+        if !loc.bits {
+            continue;
+        }
+        let sdef = &d.defs[d.insts[carc_ir::InstId::new(loc.inst)].def];
+        let Some(si) = d
+            .types
+            .bits_info(sdef.vars[VarId::new(loc.var)].ty)
+            .filter(|i| (1..=128).contains(&i.width))
+        else {
+            continue;
+        };
+        let view = cx
+            .hier
+            .as_ref()
+            .and_then(|h| h.view.get(&(inst, v)).copied());
+        match view {
+            Some((_, w)) if w != di.width => continue,
+            None if si.width != di.width => continue,
+            _ => {}
+        }
+        m.insert(
+            v,
+            CellInfo {
+                field: format!("w.{}", loc.field),
+                view,
+                w: di.width,
+            },
+        );
+    }
+    m
+}
+
+/// `CARC_NO_QUAD` is set.
+pub(crate) fn no_quad() -> bool {
+    std::env::var_os("CARC_NO_QUAD").is_some()
+}

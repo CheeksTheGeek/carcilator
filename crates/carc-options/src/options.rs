@@ -1380,6 +1380,10 @@ impl Options {
                 self.flags.insert("assert".into(), flag);
                 self.flags.insert("assert-case".into(), flag);
             }
+            // Verilator's spelling (V3Options.cpp:1494) of this simulator's `--four-state`.
+            "-fourstate" => {
+                self.flags.insert("four-state".into(), flag);
+            }
             "-bbox-unsup" => {
                 self.flags.insert("bbox-unsup".into(), flag);
                 push_unique(&mut self.warn_off, "UNSUPPORTED");

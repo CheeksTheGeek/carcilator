@@ -290,6 +290,26 @@ pub fn get_steps(v: &Value, steps: &[Step]) -> Option<Value> {
     }
 }
 
+/// Run `f` on the value `steps` reach inside `v` without cloning it (`get_steps` clones the leaf);
+/// `None` when a step does not apply.
+pub fn peek_steps<R>(v: &Value, steps: &[Step], f: impl FnOnce(&Value) -> R) -> Option<R> {
+    let Some((s, rest)) = steps.split_first() else {
+        return Some(f(v));
+    };
+    match (s, v) {
+        (Step::Elem(i), Value::Handle(Some(o))) => peek_steps(o.fields.borrow().get(*i)?, rest, f),
+        (Step::Elem(i) | Step::QElem(i), Value::Array(a)) => peek_steps(a.get(*i)?, rest, f),
+        (Step::Key { key, signed, .. }, Value::Map(m)) => {
+            peek_steps(&m[map_find(m, key, *signed).ok()?].1, rest, f)
+        }
+        (Step::Bits(l, w), Value::Bits(b)) => {
+            let sel = Value::Bits(b.sel(*l, *w));
+            peek_steps(&sel, rest, f)
+        }
+        _ => None,
+    }
+}
+
 /// Write through the steps; out-of-range bits are dropped.
 pub fn set_steps(v: &mut Value, steps: &[Step], new: Value) {
     let Some((s, rest)) = steps.split_first() else {

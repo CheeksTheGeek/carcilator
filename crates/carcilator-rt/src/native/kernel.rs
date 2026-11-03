@@ -1472,27 +1472,45 @@ impl<W> Kernel<W> {
                 continue;
             }
             if let (Now::Val(v), Some(steps)) = (now, &t.steps) {
-                let Some(Value::Bits(cur)) = super::dynv::get_steps(v, steps) else {
-                    continue;
-                };
-                let last = std::mem::replace(&mut t.last, cur.clone());
-                fire |= bit_edge(t.edge, &last, &cur);
+                // Compared in place: a leaf equal to the remembered one costs no allocation.
+                let (edge, last) = (t.edge, &mut t.last);
+                let hit = super::dynv::peek_steps(v, steps, |leaf| {
+                    let Value::Bits(cur) = leaf else {
+                        return false;
+                    };
+                    if *last == *cur {
+                        return false;
+                    }
+                    let h = bit_edge(edge, last, cur);
+                    last.clone_from(cur);
+                    h
+                });
+                fire |= hit.unwrap_or(false);
                 continue;
             }
             if let Now::Val(v) = now {
-                let cur = match &t.get {
-                    Some(g) => (g.0)(Some(v)),
-                    None => v.clone(),
+                // A whole non-bit variable, or a location inside one (`get`): the notified value
+                // is compared with the remembered one in place and is copied only when it differs
+                // (a composite was cloned twice per waiter per store).
+                let got;
+                let cur: &Value = match &t.get {
+                    Some(g) => {
+                        got = (g.0)(Some(v));
+                        &got
+                    }
+                    None => v,
                 };
-                let last = t.lval.replace(cur.clone());
+                if t.lval.as_ref() == Some(cur) {
+                    continue;
+                }
                 fire |= match t.edge {
-                    Edge::Change => last.as_ref() != Some(&cur),
+                    Edge::Change => true,
                     e => {
                         let bit0 = |v: &Value| match v {
                             Value::Bits(b) if b.width() > 0 => b.bit(0),
                             _ => Bit::X,
                         };
-                        let (o, n) = (last.as_ref().map_or(Bit::X, bit0), bit0(&cur));
+                        let (o, n) = (t.lval.as_ref().map_or(Bit::X, bit0), bit0(cur));
                         if e == Edge::Pos {
                             (o == Bit::Zero && n != Bit::Zero) || (n == Bit::One && o != Bit::One)
                         } else {
@@ -1500,6 +1518,10 @@ impl<W> Kernel<W> {
                         }
                     }
                 };
+                match &mut t.lval {
+                    Some(l) => l.clone_from(cur),
+                    None => t.lval = Some(cur.clone()),
+                }
                 continue;
             }
             if t.fast {

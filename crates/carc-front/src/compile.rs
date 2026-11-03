@@ -267,6 +267,36 @@ pub fn compile(opts: &Options, diag: &mut Diag) -> Option<sv_lang::Design> {
     compile_with(opts, diag, None)
 }
 
+/// `-E`: print the preprocessed text of `opts.files` to stdout and nothing else (no parse, no
+/// elaboration, so constructs the later stages do not support still preprocess). Returns `false`
+/// when preprocessing failed; slang has already printed why. `-P` needs no work: slang emits no
+/// line directives.
+pub fn preprocess_only(opts: &Options, diag: &mut Diag) -> bool {
+    use std::io::Write;
+    apply_warning_options(opts, diag);
+    let args = driver_args(opts, diag, false);
+    let run = || -> Result<bool, sv_lang::Error> {
+        let mut driver = Driver::new()?;
+        driver.parse_args(std::iter::once("slang".to_string()).chain(args))?;
+        driver.process_options()?;
+        driver.run_preprocessor(sv_lang::PreprocessFlags::NONE)
+    };
+    let ok = match run() {
+        Ok(ok) => ok,
+        Err(e) => {
+            diag.emit(
+                Severity::Error,
+                None,
+                FileLineId::NONE,
+                &format!("slang rejected the command line: {e}"),
+            );
+            false
+        }
+    };
+    let _ = std::io::stdout().flush();
+    ok
+}
+
 /// A post-analysis lint hook: sees the frozen design and slang's analysis diagnostics, emits
 /// its own Verilator-format diagnostics into `diag`, and returns the analysis diagnostics it
 /// did not take over (those are routed as usual). Used by `carc-lint`, which sits above this

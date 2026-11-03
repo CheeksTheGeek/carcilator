@@ -235,6 +235,23 @@ where
 pub fn cmp_keys(a: &Value, b: &Value, signed: bool) -> Ordering {
     match (a, b) {
         (Value::Bits(x), Value::Bits(y)) => {
+            // Two-state keys of at most 64 bits (every `[7:0] mem[bit [31:0]]` model): compared as
+            // machine integers, as the numbers the extended vectors would be (zero-extended
+            // unsigned, sign-extended signed), with no vector built.
+            let (wx, wy) = (x.width(), y.width());
+            if (1..=64).contains(&wx)
+                && (1..=64).contains(&wy)
+                && !x.has_unknown()
+                && !y.has_unknown()
+            {
+                let (a, b) = (x.val_plane()[0], y.val_plane()[0]);
+                return if signed {
+                    let sx = |v: u64, w: u32| ((v << (64 - w)) as i64) >> (64 - w);
+                    sx(a, wx).cmp(&sx(b, wy))
+                } else {
+                    a.cmp(&b)
+                };
+            }
             let w = x.width().max(y.width());
             x.extend(w, signed)
                 .cmp_known(&y.extend(w, signed), signed)
@@ -927,5 +944,71 @@ pub fn fit_val(v: Value, w: u32, four: bool) -> Value {
     match v {
         Value::Bits(b) => Value::Bits(super::ops::fit(b, w, four)),
         o => o,
+    }
+}
+
+#[cfg(test)]
+mod key_order_tests {
+    use super::*;
+
+    /// The order the extended vectors give (the code `cmp_keys` had before its machine-integer
+    /// path), the reference of the fast path.
+    fn reference(a: &Value, b: &Value, signed: bool) -> Ordering {
+        match (a, b) {
+            (Value::Bits(x), Value::Bits(y)) => {
+                let w = x.width().max(y.width());
+                x.extend(w, signed)
+                    .cmp_known(&y.extend(w, signed), signed)
+                    .unwrap_or(Ordering::Equal)
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    /// Two-state integral keys of 1..=64 bits order as the extended vectors do, signed or not, for
+    /// equal and unequal widths; a key with an unknown bit keeps the vector path.
+    #[test]
+    fn integral_keys_order_like_the_extended_vectors() {
+        let widths = [1u32, 2, 7, 8, 31, 32, 33, 63, 64];
+        let vals = [
+            0u64,
+            1,
+            2,
+            0x7f,
+            0x80,
+            0xff,
+            0x7fff_ffff,
+            0x8000_0000,
+            u64::MAX,
+            1 << 62,
+            1 << 63,
+        ];
+        let mut n = 0;
+        for &wa in &widths {
+            for &wb in &widths {
+                for &va in &vals {
+                    for &vb in &vals {
+                        let (a, b) = (
+                            Value::Bits(BitVec::from_u64(wa, va)),
+                            Value::Bits(BitVec::from_u64(wb, vb)),
+                        );
+                        for signed in [false, true] {
+                            assert_eq!(
+                                cmp_keys(&a, &b, signed),
+                                reference(&a, &b, signed),
+                                "w{wa}={va:#x} vs w{wb}={vb:#x}, signed={signed}"
+                            );
+                            n += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(n > 1000);
+        // an unknown bit: the vector path (unknown keys compare equal)
+        let mut u = BitVec::from_u64(8, 3);
+        u.set_bit(0, Bit::X);
+        let (a, b) = (Value::Bits(u), Value::Bits(BitVec::from_u64(8, 9)));
+        assert_eq!(cmp_keys(&a, &b, false), reference(&a, &b, false));
     }
 }

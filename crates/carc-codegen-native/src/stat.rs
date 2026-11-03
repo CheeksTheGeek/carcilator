@@ -1209,7 +1209,8 @@ fn plan_with(
                     let _ = writeln!(fields, "    pub np{v}: {},", ty(*w));
                     let _ = writeln!(inits, "            np{v}: 0,");
                 }
-            }            for v in np_vars.iter().filter(|v| dyn_evt.contains(v)) {
+            }
+            for v in np_vars.iter().filter(|v| dyn_evt.contains(v)) {
                 if let Some(w) = nat_top.get(v) {
                     let _ = writeln!(fields, "    pub ps{v}: {},", ty(*w));
                     let _ = writeln!(inits, "            ps{v}: 0,");

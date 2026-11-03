@@ -87,7 +87,12 @@ endmodule
     assert_eq!(rc, 0, "{out}");
     assert_eq!(
         out.lines().take(4).collect::<Vec<_>>(),
-        ["init", "pos w at          0", "neg w at 1", "pos w at          2"],
+        [
+            "init",
+            "pos w at          0",
+            "neg w at 1",
+            "pos w at          2"
+        ],
         "{out}"
     );
 }

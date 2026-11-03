@@ -921,3 +921,67 @@ No result changes: the dirty-driven loop reaches the unique fixed point the sett
 (the copy is evaluated before every sampling point). Verilator read: the `--Mdir` output of the RTLMeter E906 compile
 (`Vsim___024root__0.cpp`, `eval_act`, `eval_nba`: one 64-bit trigger vector, `_act_comb__TOP__0` only when the clock bit is set), which
 showed the 614-against-1 trigger gap; `V3Inline.cpp` (cited in section 29) for the alias rule.
+
+## 46. Lane v8-stateval: the static path's per-evaluation cost (perf192_32)
+
+Instruction counts (`perf stat -e instructions,cycles`, pinned, one run each; `perf192_32.sv`, 1 M clock cycles, same output
+`sum=76ff3c29` in every row). Each row is the same compiler binary with one generation-time switch, so the rows differ only in the
+generated code. Verilator 5.053 `--binary -O3 --timing` measured in the same session.
+
+| generated code | instructions | cycles | IPC | wall |
+|---|---|---|---|---|
+| speed6 behaviour (`CARC_OLD_STATEVAL=1 CARC_OLD_STRAIGHT=1 CARC_OLD_DIRECT=1`) | 12.03 G | 6.2-6.8 G | 1.8-1.9 | 1.58-1.86 s |
+| + input changes by the dirty list only (step 1) | 8.93 G | 4.23 G | 2.11 | 1.15 s |
+| + clocked groups straight-line (step 2a) | 3.84 G | 1.23 G | 3.11 | 0.34 s |
+| + readers-first run order, in-place stores (step 2b) | **3.64 G** | 1.01 G | 3.61 | 0.28 s |
+| Verilator 5.053 -O3 | 3.89 G | 1.59 G | 2.45 | 0.43 s |
+
+Instructions per design cycle before: 12.0 k (`static_eval` 985 per evaluation of the `ip*` compares, dispatch `crun*` 4.1 k, commit
+`ccm*` 2.8 k, `static_comb` 520 per call); after: 3.6 k, Verilator 3.9 k.
+
+What changed (all in `carc-codegen-native` `stat.rs`, plus `Kernel::take_dirty`/`recycle_dirty` in `kernel.rs`):
+
+1. **Input-change detection, one mechanism.** For a flat design (`dirty_ok`) every store the event-driven side makes to a variable the
+   static part reads calls `k.dirty_in`. `static_eval`'s entry and `static_comb` now both call `dirty_scan`, which visits only the
+   variables in the dirty list. The compare of all watched variables against their `ip*` shadows is gone, and so is the `resync` list
+   (`s.ipN = s.vN` for every variable a static unit also writes, run at the end of every evaluation): a variable static units write
+   too has no `ip` shadow, a store to it marks its readers unconditionally. Variables whose changes arrive without `dirty_in` (the
+   input ports a model API stores into, `model.rs` `push_in`) keep the compare, and only those: `port_in`. `take_dirty` returned a
+   fresh `Vec` per call (malloc and free on every evaluation); `recycle_dirty` hands the buffer back and `dirty_scan` returns at once
+   on an empty list. `CARC_OLD_STATEVAL=1` keeps the old entry. Exactness: a write from any other writer is seen because every
+   dynamic store path (`body.rs` `notify_code`, `fast.rs` `store_bits`/`store_arr`/`$readmem`) and VPI put emit `dirty_in` for the
+   variables in `Plan::inputs`, which contain everything the static part reads; designs that are not `dirty_ok` keep the full compare.
+2. **Straight-line clocked groups.** When no clocked unit is skippable (each writes something event-driven code also writes, or prints:
+   `clk_always.len() == clk_bit.len()`), the per-unit `cm`/`rn` bitmask dispatch (`crunN`) and the second commit loop (`ccmN`) only
+   cost. The groups are emitted as before the dispatch existed (`grpN` calls in order, one commit list), and the units inline into
+   `static_eval`. A design with a skippable unit keeps the dispatch (the rule is per design, not per group, because the dispatch
+   order is the group order and a straight group between two dispatched groups would reorder them). `CARC_OLD_STRAIGHT=1` keeps the
+   dispatch.
+3. **In-place stores.** The existing `direct` rule (no `n` shadow when no other clocked unit reads the variable) is extended: a
+   writer may store in place when every other clocked reader of the variable runs earlier in the run order. The units of one group
+   read pre-edge values, so inside a run of units that have no call and store only non-blocking (or blocking to a variable nobody else
+   reads, such as the `sum` of the printing unit) the order is free; the run is sorted by reverse postorder of the reader-to-writer
+   graph, with the printing/blocking units chained in their original order. A cycle of registers (192 flops reading each other in a
+   ring plus random taps) leaves a feedback set that still uses `n`: 96 of 193 shadows remain on perf192. The mgroups and the direct
+   decision moved before the comb-step closures so that the order the decision assumed is the order that is emitted. `CARC_OLD_DIRECT=1`
+   keeps the schedule order and the old rule.
+
+RTLMeter designs, same binary with the three switches (old) against the new default, and Verilator (`prof/vlt`, best of its two
+builds), instructions only (stdout identical to Verilator's in every run):
+
+| design (workload) | old | new | Verilator | new / Verilator |
+|---|---|---|---|---|
+| E902 cmark, +iterations=3 | 77.88 G | 76.17 G | 45.18 G | 1.69 |
+| C906 memcpy, +iterations=100 | 11.06 G | 10.89 G | 5.89 G | 1.85 |
+| EL2 dhry, +iterations=3 | 8.63 G | 8.59 G | 1.52 G | 5.7 |
+
+These designs have skippable units and large event-driven parts, so steps 2 and 3 do not apply (the dispatch stays) and step 1 saves
+under 2 %: their cost is the per-unit dirty bookkeeping and mispredicts that `docs/perf-profile.md` ranks first (coarse levelised
+clusters, fewer functions), the false-loop snapshots and the thread bodies, none of which this lane owns.
+
+What remains on perf192, from an IBS op profile (`perf record -a -C`, `ibs_op`): `static_eval` 59 % of ops (units plus the 96 remaining
+shadow commits), the kernel's clock-generator path 35 % (settle 8 %, run_thread 7 %, VecDeque pop/push 6.8 %, the timed heap 3 %, then
+`take_dirty`/`dirty_scan`/`recycle_dirty` 4.7 %, `take_warns` 1 %): about 1.1 k instructions per cycle against Verilator's 0.45 k for
+its coroutine resume. Not done: a cheaper clock-generator path (kernel work, outside this lane's owned files) and a minimum
+feedback-arc ordering instead of the DFS heuristic. `perf record -e instructions:u` misattributes samples to stalled stores
+(`push_back_mut` showed 12 % at ~245 instructions per call, impossible for 30 instructions); the table above uses IBS.

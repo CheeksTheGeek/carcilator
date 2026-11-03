@@ -369,3 +369,35 @@ fn array_wire_read_by_child_instance_runs_natively() {
     let got = run_generated(&d, "typed_wire_chain");
     assert_eq!(want, got, "native differs from the interpreter");
 }
+
+/// A clocked unit that suspends (`#10`) and calls `$finish` resumes at the same time as the next
+/// clock edge (period 10): once the run is finishing, the static evaluation of that edge starts no
+/// new activation (the banner is printed once; RTLMeter XuanTie-C906 printed it twice).
+const FINISH_AT_EDGE: &str = r#"
+module t;
+  reg clk = 0;
+  always #5 clk = ~clk;
+  reg [63:0] v0 = 0;
+  integer c = 0;
+  always @(posedge clk) begin c <= c + 1; v0 <= (c >= 3) ? 64'h444333222 : 0; end
+  always @(posedge clk) begin
+    if (v0 == 64'h444333222) begin
+      $display("***banner***");
+      #10;
+      $display("TEST PASSED");
+      $finish;
+    end
+  end
+  initial #1000 $finish;
+endmodule
+"#;
+
+#[test]
+fn finish_after_delay_at_a_clock_edge_starts_no_new_activation() {
+    let _g = lock();
+    let d = elaborate_src("typed_finish_edge", FINISH_AT_EDGE);
+    let want = interp(&d);
+    assert_eq!(want.1.matches("***banner***").count(), 1, "{}", want.1);
+    let got = run_generated(&d, "typed_finish_edge");
+    assert_eq!(want, got, "native differs from the interpreter");
+}

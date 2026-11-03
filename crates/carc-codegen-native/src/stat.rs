@@ -3516,7 +3516,10 @@ fn plan_with(
         trig_post(s);
     }}
 {p5}{entry}{p6}{phase1}    let mut iter = 0u32;
-    while moved {{
+    // a run that is already finishing (an event-driven thread's `$finish` earlier in this time
+    // step) starts no clocked activation: the edge that comes with it is not evaluated
+    let fin0 = k.finishing();
+    while moved && !fin0 {{
         moved = false;
 {p7}{sample}{gflags}        if !({any_expr}) {{ break; }}
         k.static_nba = true;

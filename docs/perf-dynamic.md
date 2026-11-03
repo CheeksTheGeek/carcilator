@@ -1446,3 +1446,33 @@ variables contiguous, which conflicts with their writers' output blocks (a varia
 `CARC_FUSE_ORDER=2` (cone order) with blocks: 21.6 G vs 19.8 G and 1.649 G evaluated steps vs 1.309 G: grouping a producer
 with its consumer puts steps of different activity into one cluster, so 26 % more steps run; locals rise (1580 -> 2070) but
 that does not pay. A useful partition has to group by co-activity (profile-guided), not by fan-out.
+
+### 54.6 Mark arithmetic skipped when nothing changed (default; `CARC_NO_ANY_SKIP=1` keeps it)
+When every block compare of a cluster finds no changed byte (and no scalar-compared group flag is up), the cluster skips the
+mask arithmetic (`neg`/`and`/`or` per group and word); 35 % of cluster runs change nothing on E902. E902 cmark x1 19.78 ->
+18.99 G (-4.0 %), branch misses 0.023 -> 0.022 G; E906 33.86 -> 29.94 G (-11.6 %), branch misses 0.087 -> 0.106 G, cycles
+min 18.07 -> 17.68 G, median 20.4 -> 18.1 G. Default cluster size stays 32. Output identical to base on E902/E906/C906/EL2.
+
+### 54.7 Instructions per evaluated unit, E902 cmark x1 (`comb_steps_run` = 1.309 G, unchanged by this lane)
+| | base (v8-fuse) | now |
+|---|---|---|
+| total instructions | 21.27 G | 19.01 G (-10.6 %) |
+| per evaluated unit, all-in | 16.2 | 14.5 |
+| change tracking inside `dc` (snapshot, compare, marks) | ~3.4 G = 2.6 | ~1.1 G = ~0.85 (derived: the total fell 2.26 G and nothing else changed) |
+| Level memo `lp*` | 1.63 G = 1.25 | unchanged (1.25) |
+| `dw` dispatch | ~1.3 G = ~1.0 | unchanged (~1.0; see below) |
+The target of at most 1.5 instructions of tracking per unit is met for the cluster tracking (0.85) and not for the sum with the
+Level memo (2.1). The "after" split is derived, not profiled: after the change the instruction-event samples no longer map to
+source lines cleanly (the compare is inlined runtime code, and fixed-count sampling shows `dw` at 5 % or 0.4 % depending on
+the sampling period), so only totals were trusted.
+
+### 54.8 Not done, with the reason
+* **Level memo** (1.6 G, the largest remaining tracking item): per-term / per-cluster change marks (54.4) lose to the cost of
+  the extra mark terms; a vector compare needs the term variables contiguous and a variable has only one place in the layout
+  (its writer's output block). Making a Level unit a plain unit when it is a pure function of its event terms was tried
+  (needs Verilator's time-0 run, whole-variable terms, reads within the terms, every write defined on every path): 1 of 209
+  E902 units qualified (the rest are `case`/`if` without a default path, i.e. real latches in the analysis), reverted.
+* **`dw` replacement**: the jump-table dispatch is ~15 instructions per cluster run (about 1 per evaluated unit); a function
+  pointer table saves ~5 of them (1 %); not built.
+* **T6 cone partitioning**: 54.5, a loss.
+* Copies as zero-cost aliases: v8-skip's copy forwarding (not merged into this branch).

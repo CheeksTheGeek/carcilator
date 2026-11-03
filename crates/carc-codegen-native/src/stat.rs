@@ -2095,8 +2095,8 @@ fn plan_with(
             }
             gseg[gi] = seg_words.len() - 1;
             for b in bits {
-                if !remap.contains_key(&b) {
-                    remap.insert(b, next);
+                if let std::collections::hash_map::Entry::Vacant(e) = remap.entry(b) {
+                    e.insert(next);
                     next += 1;
                 }
             }

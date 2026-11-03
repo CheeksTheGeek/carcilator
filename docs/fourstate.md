@@ -50,11 +50,26 @@ partition and the typed emitter handle at their usual speed. The proof is delibe
 Not applied with waves, VPI, coverage, `--public`, `--x-initial`; `CARC_XFREE=0` turns it off for A/B
 runs and `CARC_XFREE_WHY=1` prints the reason a design kept its planes.
 
-### Measured (192 registers x 32 bit and 192 x 64, 96 x 128; 50,000 cycles; min user seconds of 2 runs; machine load 25-30)
+### Measured
 
-See the table at the end of this section (filled in by the lane report); `CARC_XFREE=0` is the
-"before", the same binary. The same micro with one undriven register read into one update stays on
-the planes and costs what it did.
+Synthetic micro of lane v8-vlt4s (`gen2.py`: N independent `always @(posedge clk) rK <= f(neighbours)`
+registers beside an `always #5 clk = ~clk`), 50,000 cycles, native-only, min user seconds of 2 runs,
+machine load 25-30 (two-state figures of one binary vary 0.95-1.5 s between runs). "Before" is the
+same binary with `CARC_XFREE=0` (planes kept). Verilator 7193 `--fourstate` on the same files, same load.
+
+| registers | Carcilator two-state | four-state before | four-state after | four-state with an X source | Verilator 7193 `--fourstate` |
+|---|---|---|---|---|---|
+| 192 x 32 bit | 0.95-1.5 s | 9.9 s (6.6-10x) | 1.4 s (1.0x) | 11.3 s | 0.04 s |
+| 192 x 64 bit | 1.0-1.3 s | 9.9 s | 1.05 s (1.0x) | 9.5 s | 0.05 s |
+| 96 x 128 bit | 0.5-0.6 s | 4.6 s | 0.57 s (1.0x) | 4.6 s | 0.12 s |
+
+* Four-state cost relative to our own two-state: 10x before, 1.0x after, for a design the proof
+  covers (the target was under 2x). The "after" binary runs the same generated code as two-state.
+* Not met: "under Verilator 7193's numbers". Our two-state code on this micro is 25x slower than
+  Verilator's (195 processes, 9.85M process activations in 50k cycles in both modes), so no four-state
+  scheme can reach 0.04 s from here; that is the two-state scheduler's cost (lane v8-speed6), not four-state's.
+* A design that can hold X keeps the planes: the same micro with one never-written register read into
+  one update (`_x.sv` files) runs at the old cost (11.3 s, 9.5 s, 4.6 s).
 
 ### Why the general case is not done
 

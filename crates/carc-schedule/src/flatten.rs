@@ -404,7 +404,9 @@ impl<'a> Flattener<'a> {
         let mut exports: Vec<DpiExport> = d
             .exports
             .iter()
-            .filter(|e| !self.drop_exports || (e.pkg.is_none() && e.def.is_none_or(|x| x == top_def)))
+            .filter(|e| {
+                !self.drop_exports || (e.pkg.is_none() && e.def.is_none_or(|x| x == top_def))
+            })
             .cloned()
             .collect();
         for e in &mut exports {

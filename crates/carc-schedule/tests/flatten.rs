@@ -311,7 +311,12 @@ fn exports_outside_the_top_are_dropped_when_unreachable() {
     let defs = gen_h(3);
     let mut b = build_h(&defs, 0);
     let top = b.d.insts[b.d.tops[0]].def;
-    let child = b.d.defs.iter_enumerated().map(|(i, _)| i).find(|&i| i != top).unwrap();
+    let child =
+        b.d.defs
+            .iter_enumerated()
+            .map(|(i, _)| i)
+            .find(|&i| i != top)
+            .unwrap();
     let mk = |def| carc_ir::DpiExport {
         c_name: carc_ir::Symbol::new("simutil_get_mem"),
         pkg: None,

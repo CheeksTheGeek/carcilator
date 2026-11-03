@@ -1098,7 +1098,11 @@ fn change_triggered_nba_block_with_random_runs_static() {
     let want = interp(&d);
     let got = run_generated(&d, "level_nba_temp");
     assert_eq!(want, got, "native differs from the interpreter");
-    assert!(last_static_units() >= 3, "static units: {}", last_static_units());
+    assert!(
+        last_static_units() >= 3,
+        "static units: {}",
+        last_static_units()
+    );
     assert!(
         !last_source().contains("fn u0_0") || last_source().contains("random_i"),
         "block not emitted statically"

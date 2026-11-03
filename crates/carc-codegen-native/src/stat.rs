@@ -20,7 +20,7 @@
 //! so a pulse shorter than one time step is not seen by the static part, as in Verilator.
 
 use crate::fast::{
-    ChildMap, FMode, Fast, Funcs, TRIG_ARR, needs_ctx, nat_array, nat_width, tbits, ttyd, ty, tyd,
+    ChildMap, FMode, Fast, Funcs, TRIG_ARR, nat_array, nat_width, needs_ctx, tbits, ttyd, ty, tyd,
     tzero, zero,
 };
 use crate::ty::{Res, unsup};

@@ -551,13 +551,7 @@ pub(crate) fn only_random(
 /// a function (of the Definition `def`, or of package `pkg` when the body is a package function)
 /// that needs it. Static functions take the context as an extra argument exactly then.
 pub(crate) fn needs_ctx(d: &Design, def: DefId, pkg: Option<carc_ir::PkgId>, body: &Body) -> bool {
-    fn go(
-        d: &Design,
-        def: DefId,
-        pkg: Option<carc_ir::PkgId>,
-        body: &Body,
-        depth: u32,
-    ) -> bool {
+    fn go(d: &Design, def: DefId, pkg: Option<carc_ir::PkgId>, body: &Body, depth: u32) -> bool {
         if has_sys(body) {
             return true;
         }

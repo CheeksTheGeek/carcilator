@@ -1131,3 +1131,22 @@ fn clocked_groups_without_skippable_units_are_straight_line() {
         "the clocked group keeps the bit dispatch"
     );
 }
+
+/// Flops that read each other's old values: the clocked units run in an order that puts the readers
+/// of a register before its writer (the printing unit reads all of them and moves to the front),
+/// so the writers whose readers all ran store in place, without an `n` shadow and a commit.
+/// Native equals the interpreter. Red first: with `CARC_OLD_DIRECT=1` every register keeps its
+/// shadow.
+#[test]
+fn clocked_units_run_readers_first_so_writers_store_in_place() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/stateval.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "stateval_direct");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("a="), "{}", got.1);
+    assert!(last_static_units() > 0, "static path not taken");
+    let src = last_source();
+    let commits = src.matches(" = s.n").count();
+    assert!(commits < 5, "{commits} shadow commits (5 registers)");
+}

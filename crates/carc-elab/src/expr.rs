@@ -2332,6 +2332,24 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let v = self.b.concat(&vs);
                 return self.fit(v, ty);
             }
+            // `'{"a": 1, "b": 2}`: the keyed elements (7.9.11). A `default:` value is a property of
+            // the array (read of a missing key) that the container model does not have.
+            carc_ir::Type::Assoc { elem, key } => {
+                if e.structured_pattern_default_setter().is_some() {
+                    self.unsup(sp, "associative array literal with a default value");
+                    return self.poison(ty);
+                }
+                for st in e.structured_pattern_index_setters() {
+                    let k = self.expr(st.index());
+                    let k = match key {
+                        Some(kt) => self.fit(k, kt),
+                        None => k,
+                    };
+                    let v = self.expr(st.expr());
+                    let v = self.fit(v, elem);
+                    writes.push((BodyBuilder::index(Place::Local(l), k), v));
+                }
+            }
             _ => {
                 self.unsup(sp, "assignment pattern for this type");
                 return self.poison(ty);

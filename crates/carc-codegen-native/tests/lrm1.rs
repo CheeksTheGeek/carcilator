@@ -443,3 +443,22 @@ endmodule
         &["a=34 b=12"],
     );
 }
+
+#[test]
+fn associative_array_keyed_pattern_literal() {
+    same(
+        "lrm1_assocpat",
+        r#"
+module t;
+  string words [int] = '{1: "one", 5: "five"};
+  int m [string];
+  initial begin
+    m = '{"a": 1, "b": 2};
+    $display("%0d %s %s %0d %0d", words.size, words[1], words[5], m["a"] + m["b"], m.size);
+    $finish;
+  end
+endmodule
+"#,
+        &["2 one five 3 2"],
+    );
+}

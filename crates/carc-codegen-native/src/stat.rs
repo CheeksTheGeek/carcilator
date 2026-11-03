@@ -576,6 +576,9 @@ fn plan_with(
     }
     let mut unit_text: BTreeMap<(usize, usize), (String, usize)> = BTreeMap::new();
     let mut level_fields: BTreeMap<usize, (String, String)> = BTreeMap::new();
+    // the event terms of every Level unit: (expression, width, root variable)
+    #[allow(clippy::type_complexity)]
+    let mut level_info: BTreeMap<(usize, usize), Vec<(String, u32, usize)>> = BTreeMap::new();
     // functions called by the units, generated once each
     let fsink: Funcs = Funcs::default();
     let mut failed_units = false;
@@ -733,6 +736,7 @@ fn plan_with(
             }
             let inner = format!("{name}_b");
             text = text.replacen(&format!("pub fn {name}("), &format!("fn {inner}("), 1);
+            level_info.insert((di, ui), terms.clone());
             let (fl, il) = level_fields.entry(di).or_default();
             let _ = writeln!(fl, "    pub lvi{ui}: bool,");
             let _ = writeln!(il, "            lvi{ui}: false,");
@@ -2631,6 +2635,39 @@ fn plan_with(
     let cl_bf = std::env::var_os("CARC_OLD_MARKS").is_none();
     let ncl = dsteps.len().div_ceil(cs);
     let dirty_nw = ncl.div_ceil(64);
+    // Level units (`always @(a or b)`) called from a cluster get a bit of `s.lm`: a change of one of
+    // their event terms sets it (the writers' marks, like the cluster's own `dm` bit), and the
+    // unit's memo compare of every term runs only when the bit is up (or a term is written inside
+    // the unit's own cluster, which marks nothing). A clear bit means no term variable changed
+    // since the unit last ran, so the compare could not find a difference: exact.
+    // Off by default (measured: the mark groups it adds cost more than the compares it skips); `CARC_LM=1` (generation time) turns it on.
+    let mut lm_bit: HashMap<usize, usize> = HashMap::new();
+    let mut lm_vars: HashMap<usize, BTreeSet<usize>> = HashMap::new();
+    let lm_min: usize = std::env::var("CARC_LM_MIN")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1);
+    if dirty_ok && std::env::var_os("CARC_LM").is_some() {
+        for (i, st) in dsteps.iter().enumerate() {
+            let CombStep::Unit(u) = st else { continue };
+            if u.inst != top {
+                continue;
+            }
+            let key = (top_def.index(), u.unit.index());
+            if let Some(t) = level_info.get(&key)
+                && !sys_units.contains(&key)
+                && t.len() >= lm_min
+            {
+                lm_bit.insert(i, i / cs);
+                lm_vars.insert(i, t.iter().map(|x| x.2).collect());
+            }
+        }
+    }
+    let lm_words = if lm_bit.is_empty() {
+        0
+    } else {
+        ncl.div_ceil(64)
+    };
     // The bits a change of variable `v` sets, as (array, word) -> mask with the arrays `dm` (dirty
     // clusters), `cm` (clocked units) and `om` (outputs event-driven code watches).
     let marks_parts = |v: usize, skip: Option<usize>| -> BTreeMap<(&'static str, usize), u64> {
@@ -2649,6 +2686,21 @@ fn plan_with(
                 };
                 if !skipped {
                     *out.entry(("dm", r / 64)).or_default() |= 1u64 << (r % 64);
+                }
+            }
+            for &r in rs {
+                if let Some(&b) = lm_bit.get(&r)
+                    && lm_vars[&r].contains(&v)
+                {
+                    let rc = r / cs;
+                    let skipped = match skip {
+                        Some(i) if arr => rc <= i,
+                        Some(i) => rc == i,
+                        None => false,
+                    };
+                    if !skipped {
+                        *out.entry(("lm", b / 64)).or_default() |= 1u64 << (b % 64);
+                    }
                 }
             }
         }
@@ -2670,7 +2722,7 @@ fn plan_with(
     let marks_for = |v: usize, skip: Option<usize>| -> String {
         let parts = marks_parts(v, skip);
         let mut out: Vec<String> = Vec::new();
-        for kind in ["dm", "cm", "om", "tg"] {
+        for kind in ["dm", "lm", "cm", "om", "tg"] {
             out.extend(
                 parts
                     .iter()
@@ -2683,7 +2735,7 @@ fn plan_with(
     // The statements setting the bits of `parts` when the flag `ch` (all ones or zero) is up.
     let bf_marks = |parts: &BTreeMap<(&'static str, usize), u64>| -> String {
         let mut out = String::new();
-        for kind in ["dm", "cm", "om", "tg"] {
+        for kind in ["dm", "lm", "cm", "om", "tg"] {
             for ((k, w), m) in parts.iter().filter(|((k, _), _)| *k == kind) {
                 let _ = write!(out, " s.{k}[{w}] |= ch & {m:#x}u64;");
             }
@@ -2691,6 +2743,73 @@ fn plan_with(
         out
     };
     let is_arr = |v: usize| nat_array(d, top_def, carc_ir::VarId::new(v)).is_some();
+    // ---- contiguous output blocks (`region.rs`): the cluster compares one block of bytes instead
+    // of a scalar snapshot per output. `CARC_NO_REGION=1` (generation time) keeps the scalars.
+    let ios: Vec<(BTreeSet<String>, BTreeSet<String>)> = if dirty_readers.is_some() {
+        dsteps.iter().map(|st| step_io(st)).collect()
+    } else {
+        Vec::new()
+    };
+    let any_skip = std::env::var_os("CARC_NO_ANY_SKIP").is_none();
+    let region_on = dirty_readers.is_some()
+        && cl_bf
+        && !crate::fuse::disabled()
+        && !crate::fuse::observed()
+        && d.exports.is_empty()
+        && !d.imports.iter().any(|i| i.context)
+        && std::env::var_os("CARC_NO_REGION").is_none();
+    // outputs of a cluster: the variables it writes that something reads elsewhere (or itself
+    // earlier: `self_remark`, a backward edge)
+    let cluster_outs = |c: usize| -> Vec<usize> {
+        let lo = c * cs;
+        let hi = ((c + 1) * cs).min(dsteps.len());
+        let mut written: BTreeSet<usize> = BTreeSet::new();
+        for io in &ios[lo..hi] {
+            written.extend(io.1.iter().filter_map(|x| var_of(x)));
+        }
+        let self_remark = |v: usize| -> bool {
+            if is_arr(v) {
+                return false;
+            }
+            let key = format!("s.v{v}");
+            let Some(lw) = (lo..hi).rev().find(|i| ios[*i].1.contains(&key)) else {
+                return false;
+            };
+            dirty_readers
+                .as_ref()
+                .and_then(|r| r.get(&v))
+                .is_some_and(|rs| rs.iter().any(|r| (lo..hi).contains(r) && *r < lw))
+        };
+        written
+            .iter()
+            .copied()
+            .filter(|v| !marks_for(*v, Some(c)).is_empty() || self_remark(*v))
+            .collect()
+    };
+    let mut blocks: Vec<crate::region::Block> = Vec::new();
+    let mut cl_blocks: Vec<Vec<usize>> = vec![Vec::new(); ncl];
+    // variable -> (block, byte offset in it)
+    let mut var_block: HashMap<usize, (usize, u32)> = HashMap::new();
+    if region_on {
+        for (c, cb) in cl_blocks.iter_mut().enumerate() {
+            let cand: Vec<(usize, u32)> = cluster_outs(c)
+                .into_iter()
+                .filter(|v| !is_arr(*v) && !var_block.contains_key(v))
+                .filter_map(|v| {
+                    let w = *nat_top.get(&v)?;
+                    (w <= 128).then(|| (v, crate::fast::tbits(w) / 8))
+                })
+                .collect();
+            for b in crate::region::blocks_of(cand) {
+                let k = blocks.len();
+                for (v, off, _) in b.offsets() {
+                    var_block.insert(v, (k, off));
+                }
+                cb.push(k);
+                blocks.push(b);
+            }
+        }
+    }
     if let Some(src) = def_code.get_mut(&tdi) {
         if dirty_readers.is_some() {
             *src = src.replacen(
@@ -2701,6 +2820,29 @@ fn plan_with(
             *src = src.replacen(
                 "            init_done: false,",
                 &format!("            dm: [0; {dirty_nw}],\n            init_done: false,"),
+                1,
+            );
+        }
+        if !blocks.is_empty() {
+            match crate::region::reorder(src, tdi, &blocks) {
+                Some(n) => *src = n,
+                None => {
+                    // the struct text is not in the expected format: keep the scalars
+                    blocks.clear();
+                    cl_blocks.iter_mut().for_each(Vec::clear);
+                    var_block.clear();
+                }
+            }
+        }
+        if lm_words > 0 {
+            *src = src.replacen(
+                "    pub init_done: bool,",
+                &format!("    pub lm: [u64; {lm_words}],\n    pub init_done: bool,"),
+                1,
+            );
+            *src = src.replacen(
+                "            init_done: false,",
+                &format!("            lm: [!0u64; {lm_words}],\n            init_done: false,"),
                 1,
             );
         }
@@ -2955,8 +3097,6 @@ fn plan_with(
     if dirty_readers.is_some() {
         let n = dsteps.len();
         let prof_gen = std::env::var_os("CARC_PROF_GEN").is_some();
-        let ios: Vec<(BTreeSet<String>, BTreeSet<String>)> =
-            dsteps.iter().map(|st| step_io(st)).collect();
         let mut cl_calls: Vec<String> = Vec::with_capacity(ncl);
         let mut skip_masks_out: Option<String> =
             std::env::var_os("CARC_SKIP_MASKS").map(|_| String::new());
@@ -3037,6 +3177,19 @@ fn plan_with(
             // snapshot lives across the cluster (it was spilled to the stack). An output read
             // before a later writer (`self_remark`) keeps the entry snapshot.
             let late = cl_bf && fuse_on;
+            if (lo..hi).any(|i| lm_bit.contains_key(&i)) {
+                // the Level units' memo compares run only when a term changed outside this
+                // cluster (the bit is cleared here: every Level unit below compares or is skipped
+                // knowing its terms are unchanged)
+                let _ = write!(
+                    a,
+                    "let lmf = s.lm[{}] & {:#x}u64 != 0; s.lm[{}] &= !{:#x}u64; ",
+                    c / 64,
+                    1u64 << (c % 64),
+                    c / 64,
+                    1u64 << (c % 64)
+                );
+            }
             let mut pre: HashMap<usize, String> = HashMap::new();
             let mut post: HashMap<usize, String> = HashMap::new();
             let mut group_of: HashMap<usize, usize> = HashMap::new();
@@ -3068,8 +3221,36 @@ fn plan_with(
                 }
             }
             let mut end_cmp = String::new();
+            // outputs that live in one of this cluster's contiguous blocks: one snapshot of the
+            // block at entry, one compare at the end (`carcilator_rt::native::track`)
+            let in_region = |v: usize| -> bool {
+                late && var_block
+                    .get(&v)
+                    .is_some_and(|(k, _)| cl_blocks[c].contains(k))
+            };
+            // (group, block) -> bytes of the group's outputs in the block
+            let mut gb: BTreeMap<(usize, usize), u64> = BTreeMap::new();
             for (j, v) in outs.iter().enumerate() {
-                if is_arr(*v) {
+                if in_region(*v) {
+                    let (k, off) = var_block[v];
+                    let n = u64::from(crate::fast::tbits(nat_top[v]) / 8);
+                    let bits = ((1u64 << n) - 1) << off;
+                    *gb.entry((group_of[&j], k)).or_default() |= bits;
+                }
+            }
+            for &k in &cl_blocks[c] {
+                if late {
+                    let b = &blocks[k];
+                    let first = b.vars[0].0;
+                    let _ = write!(
+                        a,
+                        "let rb{k}: [u8; {}] = carcilator_rt::native::track::snap(&s.v{first}); ",
+                        b.size()
+                    );
+                }
+            }
+            for (j, v) in outs.iter().enumerate() {
+                if is_arr(*v) || in_region(*v) {
                     continue;
                 }
                 let key = format!("s.v{v}");
@@ -3114,6 +3295,32 @@ fn plan_with(
                         "'u{i}: {{\n{}}}",
                         crate::fuse::rewrite(&ub.text, &locals, &format!("u{i}"))
                     );
+                } else if let (Some(&_b), CombStep::Unit(u)) = (lm_bit.get(&i), st) {
+                    // a Level unit: the memo compare only when a term changed outside this
+                    // cluster (`lm` bit) or a term is written inside it
+                    let key = (top_def.index(), u.unit.index());
+                    let ui = u.unit.index();
+                    let hot: Vec<String> = level_info[&key]
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, t)| {
+                            let k = format!("s.v{}", t.2);
+                            (lo..hi).any(|j| ios[j].1.contains(&k))
+                        })
+                        .map(|(k, t)| format!("({} != s.lp{ui}_{k})", t.0))
+                        .collect();
+                    let mut cond = "f".to_string();
+                    for h in &hot {
+                        let _ = write!(cond, " || {h}");
+                    }
+                    let lc = if prof_gen { "k.counts[13] += 1; " } else { "" };
+                    let _ = writeln!(
+                        code,
+                        "#[inline(never)]\nfn lg{i}(s: &mut D{tdi}, f: bool) {{ if {cond} {{ {} }} }}\n",
+                        call(u)
+                    );
+                    functions += 1;
+                    let _ = write!(a, "{lc}lg{i}(s, lmf); ");
                 } else {
                     let body = steps(&[*st], &format!("dc{i}_"), &mut code, &mut functions);
                     a.push_str(&body.replace('\n', " "));
@@ -3124,11 +3331,26 @@ fn plan_with(
                 }
             }
             a.push_str(&end_cmp);
+            if late {
+                for &k in &cl_blocks[c] {
+                    let b = &blocks[k];
+                    let first = b.vars[0].0;
+                    let _ = write!(
+                        a,
+                        "let rm{k} = carcilator_rt::native::track::diff(&rb{k}, &carcilator_rt::native::track::snap::<_, {}>(&s.v{first})); ",
+                        b.size()
+                    );
+                }
+                for ((gi, k), bits) in &gb {
+                    let _ = write!(a, "f{gi} |= (rm{k} & {bits:#x}u64) != 0; ");
+                }
+            }
             if cl_bf {
                 // Branch-free marks: the changed flags of the cluster's outputs are masks, and
                 // every dirty word the cluster can set is updated by one OR (no data-dependent
                 // branch per output, one read-modify-write per word instead of one per output).
                 let mut terms: BTreeMap<(&str, usize), Vec<String>> = BTreeMap::new();
+                let marks_at = a.len();
                 for (gi, (parts, js)) in groups.iter().enumerate() {
                     if late {
                         let _ = write!(a, "let c{gi} = (f{gi} as u64).wrapping_neg(); ");
@@ -3152,7 +3374,7 @@ fn plan_with(
                 }
                 let keys: BTreeSet<(&str, usize)> =
                     fixed.keys().chain(terms.keys()).copied().collect();
-                for kind in ["dm", "cm", "om", "tg"] {
+                for kind in ["dm", "lm", "cm", "om", "tg"] {
                     for (k, w) in keys.iter().filter(|(k, _)| *k == kind) {
                         let mut parts: Vec<String> = Vec::new();
                         if let Some(m) = fixed.get(&(*k, *w)) {
@@ -3162,6 +3384,21 @@ fn plan_with(
                             parts.extend(t.iter().cloned());
                         }
                         let _ = write!(a, "s.{k}[{w}] |= {}; ", parts.join(" | "));
+                    }
+                }
+                // when no output changed (`CARC_NO_ANY_SKIP=1` keeps the arithmetic), the mask arithmetic is skipped
+                if any_skip && late && !cl_blocks[c].is_empty() {
+                    // the groups with a scalar-compared member are flags of their own
+                    let mut conds: Vec<String> =
+                        cl_blocks[c].iter().map(|k| format!("rm{k} != 0")).collect();
+                    for (gi, (_, js)) in groups.iter().enumerate() {
+                        if js.iter().any(|j| !in_region(outs[*j])) {
+                            conds.push(format!("f{gi}"));
+                        }
+                    }
+                    if fixed.is_empty() && groups.len() > 1 {
+                        let tail = a.split_off(marks_at);
+                        let _ = write!(a, "if {} {{ {tail} }} ", conds.join(" || "));
                     }
                 }
             } else {

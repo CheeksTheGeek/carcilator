@@ -1391,3 +1391,98 @@ alternative is a per-term change mark (the term's writer already compares), i.e.
   without lengthening dependence chains) or per-cluster measured activity would change that; cone order and larger clusters
   were measured and lose.
 * Wide (> 128 bit) variables and arrays are never locals.
+
+## 54. (v8-track) Lane v8-track: change tracking by contiguous blocks, Level memo gate, cluster size
+
+All numbers: `perf stat` instructions (cycles are +-30 % between runs on the shared host; min and median of interleaved runs
+are given where they matter), same compiler binary, generation-time switches. Verilator code read: none.
+
+### 54.1 Where the instructions were (E902 cmark x1, base = lane/v8-fuse head, `CARC_NO_REGION=1`)
+21.27 G instructions, 1.309 G evaluated comb steps (`CARC_PROF_GEN` `comb_steps_run`) = 16.2 per evaluated unit. A
+line-table profile (instruction event, sampled by frequency; fixed-count sampling aliases with the cycle loop and mis-places
+samples around the `dw` jump table) classified by source statement:
+dc logic 4.55 G (3.5 / unit), dc snapshot/compare 2.03 G (1.55), dc mark masks 1.35 G (1.03), Level memo (`lp*`) 1.63 G
+(1.25), dw dispatch 1.45 G (1.1), crun 1.1 G, static_eval 0.7 G, ccm 0.35 G. So change tracking inside the cluster and the
+Level wrappers was 5.0 G = 3.8 per unit (not 7; the 7 of the brief counted dispatch and events too).
+
+### 54.2 T1 built: cluster outputs in contiguous blocks, vector snapshot and compare (`region.rs`, `carcilator-rt/native/track.rs`)
+* The outputs of a cluster (non-array variables of at most 128 bits it writes that something reads elsewhere, or itself earlier)
+  are moved to the front of the state struct in blocks of at most 64 bytes, sorted by descending size (no padding inside) and
+  padded to a multiple of 16 bytes with an explicit array; the struct is `#[repr(C)]` (`region::reorder`; `tidy::split_state`
+  keeps a block `rs<k>`..`re<k>` inside one group and gives group structs `repr(C)`). A variable that is an output of several
+  clusters lives in the block of the first one; the others compare it as a scalar (late snapshot) as before.
+* The cluster function copies each block at entry (`track::snap`, an unaligned read of the bytes from its first field) and
+  compares at the end with SSE2 (`track::diff`: `pcmpeqb` + `pmovmskb` per 16 bytes, one u64 byte mask per block); a mark group
+  whose outputs sit in the block gets its flag from `mask & group-bytes != 0`, and the existing branch-free mask arithmetic
+  follows. No per-output snapshot lives (spilled) across the cluster. Exact: byte equality of the stored value.
+* Test `static_path.rs::cluster_outputs_are_compared_as_blocks` (`tests/sv/region_blocks.sv`: wires of 1/3/9/17/33/65/100 bits
+  read by clocked units across two clusters; native = interpreter; block code and `repr(C)` markers in the source); red with
+  `CARC_NO_REGION=1`. `track.rs` and `region.rs` have unit tests.
+
+### 54.3 Measured (instructions G, same binary, `CARC_NO_REGION=1` = base; output identical to base in every run)
+| design | base | blocks (cluster 32, default) | + `CARC_CLUSTER=16` |
+|---|---|---|---|
+| E902 cmark x1 | 21.28 | 19.79 (-7.0 %) | 18.50 (-13.1 %) |
+| C906 memcpy x30 | 3.29 | 3.12 (-5.2 %) | 3.02 (-8.2 %) |
+| EL2 dhry x3 | 4.29 | 4.17 (-2.8 %) | 3.76 (-12.4 %) |
+| E906 cmark x1 | 37.66 | 33.89 (-10.0 %) | 30.45 (-19.1 %) |
+Cycles (min of interleaved runs): E902 9.41 -> 9.29 -> 8.36; C906 2.94 -> 3.07 -> 3.21 (noise: min 2.72 in an earlier round);
+EL2 1.72 -> 2.01 -> 2.23 (medians 2.38 / 2.27 / 2.26); E906 median 28.6 -> 27.2. Branch misses are unchanged at cluster 16
+(0.020 G on E902); at cluster 8 they rise (0.030 G) and cycles worsen (min 11.7 G), as v8-skip also found: the block compare and
+the branch-free marks make finer clusters cheap in instructions, the dispatch (`dw` indirect jump) makes them dear in
+mispredicts, so 16 is the knee for E902. Cluster 4/8/12/16/24 on E902: 19.44 / 18.24 / 18.49 / 18.53 / 19.15 G.
+**Cluster 16 is not the default**: on E906 it cuts instructions 19 % but raises branch misses 0.098 -> 0.159 G and cycles 20.3 -> 24.2 G (min of 3, order-reversed run; base 20.8), so the default stays 32 (`CARC_CLUSTER` selects).
+
+### 54.4 T2 tried and rejected: mark-driven Level memo (`CARC_LM=1`)
+A Level unit (`always @(a or b ...)`, 209 on E902, 57 M calls) compares every term against its `lp` copy on each call (~28
+instructions, 1.63 G). Built: one `s.lm` bit per cluster set by the writers' marks of the unit's term variables (clocked
+commits and dirty scan included), the unit called through `lg<i>(s, flag)` which compares only when the bit was up or a term
+is written inside the cluster. Exact (clear bit = no term changed since the unit last compared). Measured: the Level memo
+cost fell 1.63 -> 0.98 G but the extra mark terms split the mark groups (a variable's mark set gains a bit), which cost
+more: total +0.1 G (21.27 -> 21.40). Off by default, kept behind `CARC_LM=1`. A vector compare of the memo needs the term
+variables contiguous, which conflicts with their writers' output blocks (a variable has one place).
+
+### 54.5 T6 (cone partitioning) measured, not adopted
+`CARC_FUSE_ORDER=2` (cone order) with blocks: 21.6 G vs 19.8 G and 1.649 G evaluated steps vs 1.309 G: grouping a producer
+with its consumer puts steps of different activity into one cluster, so 26 % more steps run; locals rise (1580 -> 2070) but
+that does not pay. A useful partition has to group by co-activity (profile-guided), not by fan-out.
+
+### 54.6 Mark arithmetic skipped when nothing changed (default; `CARC_NO_ANY_SKIP=1` keeps it)
+When every block compare of a cluster finds no changed byte (and no scalar-compared group flag is up), the cluster skips the
+mask arithmetic (`neg`/`and`/`or` per group and word); 35 % of cluster runs change nothing on E902. E902 cmark x1 19.78 ->
+18.99 G (-4.0 %), branch misses 0.023 -> 0.022 G; E906 33.86 -> 29.94 G (-11.6 %), branch misses 0.087 -> 0.106 G, cycles
+min 18.07 -> 17.68 G, median 20.4 -> 18.1 G. Default cluster size stays 32. Output identical to base on E902/E906/C906/EL2.
+
+### 54.7 Instructions per evaluated unit, E902 cmark x1 (`comb_steps_run` = 1.309 G, unchanged by this lane)
+| | base (v8-fuse) | now |
+|---|---|---|
+| total instructions | 21.27 G | 19.01 G (-10.6 %) |
+| per evaluated unit, all-in | 16.2 | 14.5 |
+| change tracking inside `dc` (snapshot, compare, marks) | ~3.4 G = 2.6 | ~1.1 G = ~0.85 (derived: the total fell 2.26 G and nothing else changed) |
+| Level memo `lp*` | 1.63 G = 1.25 | unchanged (1.25) |
+| `dw` dispatch | ~1.3 G = ~1.0 | unchanged (~1.0; see below) |
+The target of at most 1.5 instructions of tracking per unit is met for the cluster tracking (0.85) and not for the sum with the
+Level memo (2.1). The "after" split is derived, not profiled: after the change the instruction-event samples no longer map to
+source lines cleanly (the compare is inlined runtime code, and fixed-count sampling shows `dw` at 5 % or 0.4 % depending on
+the sampling period), so only totals were trusted.
+
+### 54.8 Not done, with the reason
+* **Level memo** (1.6 G, the largest remaining tracking item): per-term / per-cluster change marks (54.4) lose to the cost of
+  the extra mark terms; a vector compare needs the term variables contiguous and a variable has only one place in the layout
+  (its writer's output block). Making a Level unit a plain unit when it is a pure function of its event terms was tried
+  (needs Verilator's time-0 run, whole-variable terms, reads within the terms, every write defined on every path): 1 of 209
+  E902 units qualified (the rest are `case`/`if` without a default path, i.e. real latches in the analysis), reverted.
+* **`dw` replacement**: the jump-table dispatch is ~15 instructions per cluster run (about 1 per evaluated unit); a function
+  pointer table saves ~5 of them (1 %); not built.
+* **T6 cone partitioning**: 54.5, a loss.
+* Copies as zero-cost aliases: v8-skip's copy forwarding (not merged into this branch).
+
+### 54.9 Final default build vs base (same compiler binary, `CARC_NO_REGION=1 CARC_NO_ANY_SKIP=1` = base; instructions G)
+| design | base | final | |
+|---|---|---|---|
+| E902 cmark x1 | 21.28 | 19.01 | -10.7 % (cycles min of interleaved runs 9.41 -> 7.34 .. 9.3, host noise) |
+| C906 memcpy x30 | 3.29 | 3.06 | -7.0 % (cycles min 2.78 -> 2.37, median 3.52 -> 3.08) |
+| EL2 dhry x3 | 4.29 | 4.11 | -4.2 % (cycles 1.50 -> 1.55 min, 1.51 -> 1.85 median: not better) |
+| E906 cmark x1 | 37.67 | 29.95 | -20.5 % (cycles min 18.2 -> 17.0, median 34 -> 20.9 in a noisy round) |
+Outputs identical to base in all four (stdout compared); full-length runs against the recorded Verilator stdout: see the
+hand-back.

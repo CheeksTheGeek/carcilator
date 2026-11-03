@@ -80,12 +80,14 @@ fn is_ident(b: u8) -> bool {
 /// and triggers (`ip<N>`, `np<N>`, `tp<N>`). A flattened NVDLA has 405 000 of the latter kinds:
 /// left in the one struct they made `#[derive(Clone)]` more than rustc could hold in 24 GB.
 fn movable(name: &str) -> bool {
-    ["lvi", "lp", "ip", "np", "tp", "v", "n"].iter().any(|p| {
-        name.strip_prefix(p).is_some_and(|r| {
-            r.as_bytes().first().is_some_and(u8::is_ascii_digit)
-                && r.bytes().all(|c| c.is_ascii_digit() || c == b'_')
+    ["lvi", "lp", "ip", "np", "tp", "rs", "re", "v", "n"]
+        .iter()
+        .any(|p| {
+            name.strip_prefix(p).is_some_and(|r| {
+                r.as_bytes().first().is_some_and(u8::is_ascii_digit)
+                    && r.bytes().all(|c| c.is_ascii_digit() || c == b'_')
+            })
         })
-    })
 }
 
 /// Group the fields of a very large state struct `pub struct D<k> { pub v1: u8, .. }` into
@@ -126,14 +128,21 @@ pub(crate) fn split_state(src: &str, min_fields: usize, per: usize) -> Option<St
     // movable fields in order, with their group
     let mut group_of: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
     let mut groups: Vec<Vec<&str>> = Vec::new();
+    // a block of contiguous outputs (`rs<k>` .. `re<k>`, `region.rs`) stays in one group
+    let mut in_block = false;
     for l in body.lines() {
         let f = l.trim().strip_prefix("pub ")?;
         let name = f.split(':').next()?;
         if !movable(name) {
             continue;
         }
-        if groups.last().is_none_or(|g| g.len() >= per) {
+        if groups.last().is_none_or(|g| g.len() >= per) && !in_block {
             groups.push(Vec::new());
+        }
+        if name.starts_with("rs") {
+            in_block = true;
+        } else if name.starts_with("re") {
+            in_block = false;
         }
         group_of.insert(name, groups.len() - 1);
         groups.last_mut()?.push(l);
@@ -224,7 +233,9 @@ pub(crate) fn split_state(src: &str, min_fields: usize, per: usize) -> Option<St
     }
     let mut group_structs = String::new();
     for (g, fs) in groups.iter().enumerate() {
-        group_structs.push_str(&format!("#[derive(Clone)]\npub struct D{k}g{g} {{\n"));
+        group_structs.push_str(&format!(
+            "#[derive(Clone)]\n#[repr(C)]\npub struct D{k}g{g} {{\n"
+        ));
         for l in fs {
             group_structs.push_str(l);
             group_structs.push('\n');
@@ -233,12 +244,10 @@ pub(crate) fn split_state(src: &str, min_fields: usize, per: usize) -> Option<St
     }
     // assemble: everything before the struct (its `#[derive]` line stays attached), the group
     // structs, the new struct, the text between struct and literal, the new literal, the rest
-    let derive = "#[derive(Clone)]\n";
-    let head_with_attr = if src[..head].ends_with(derive) {
-        head - derive.len()
-    } else {
-        head
-    };
+    let head_with_attr = ["#[derive(Clone)]\n#[repr(C)]\n", "#[derive(Clone)]\n"]
+        .iter()
+        .find(|d| src[..head].ends_with(**d))
+        .map_or(head, |d| head - d.len());
     if lit_start < body_end {
         return None;
     }

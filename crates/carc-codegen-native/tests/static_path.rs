@@ -1552,3 +1552,31 @@ fn a_wire_read_by_display_stays_stored() {
     let src = last_source();
     assert_eq!(src.matches("let mut fv").count(), 2, "cluster locals");
 }
+
+/// Contiguous output blocks (`region.rs`, `carcilator_rt::native::track`): the cross-cluster outputs
+/// of mixed widths are snapshotted and compared as one block, and the marks they set still reach
+/// every reader (native equals the interpreter, the block code is in the source and the state
+/// struct is `repr(C)` with the block markers).
+#[test]
+fn cluster_outputs_are_compared_as_blocks() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/region_blocks.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "region_blocks");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("h="), "{}", got.1);
+    let src = last_source();
+    assert!(
+        src.contains("track::snap") && src.contains("track::diff"),
+        "no block compare in the cluster function: {}",
+        src.lines()
+            .filter(|l| l.contains("fn dc"))
+            .take(3)
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    assert!(
+        src.contains("#[repr(C)]") && src.contains("pub rs0: [u8; 0],"),
+        "state struct layout"
+    );
+}

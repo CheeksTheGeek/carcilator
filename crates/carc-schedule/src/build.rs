@@ -1198,6 +1198,26 @@ impl<'a> Sched<'a> {
                 }
             }
             for (i, j) in hits {
+                if std::env::var_os("CARC_SCHED_WHY").is_some() {
+                    // which blocking write of the clocked unit `i` the unit `j` sees
+                    let slots: Vec<String> = units[UnitId::new(i)]
+                        .writes
+                        .subtract(&units[UnitId::new(i)].writes_nba)
+                        .iter()
+                        .filter(|w| {
+                            all_accesses(&units[UnitId::new(j)])
+                                .chain(
+                                    units[UnitId::new(j)]
+                                        .watches
+                                        .iter()
+                                        .flat_map(|x| x.acc.iter()),
+                                )
+                                .any(|a| a.slot == w.slot && overlaps(w, a))
+                        })
+                        .map(|w| self.cell_name(w.slot))
+                        .collect();
+                    eprintln!("SCHED-RACE unit {i} blocking-writes {slots:?} seen by unit {j}");
+                }
                 self.add(i, DynReason::BlockingRace);
                 self.add(j, DynReason::BlockingRace);
             }

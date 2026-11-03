@@ -250,41 +250,46 @@ endmodule
     );
 }
 
-/// A RAM model with a clocked reader and a testbench task that preloads it through a
-/// hierarchical name (event-driven code writing a native array), then a delayed writer.
+/// A RAM in a generate block with a clocked reader, and event-driven code that preloads it through
+/// a hierarchical name (a task with delays) and calls a function (so the typed process emitter
+/// refuses it and the general emitter must reach the array).
 const RAM: &str = r#"
-module ram(input bit clk, input bit [3:0] ra, output bit [31:0] rd);
-  bit [31:0] mem [0:15];
-  bit [31:0] last;
-  always @(posedge clk) begin
-    rd <= mem[ra];
-    last <= mem[ra] + 1;
-  end
-endmodule
 module t;
   bit clk = 0;
   bit [3:0] ra = 0;
   bit [31:0] rd;
-  ram r(.clk(clk), .ra(ra), .rd(rd));
+  generate begin : g
+    bit [31:0] mem [0:15];
+    bit [31:0] last;
+    always @(posedge clk) begin
+      rd <= mem[ra];
+      last <= mem[ra] + 1;
+    end
+  end endgenerate
   always #5 clk = ~clk;
+  function automatic integer fi(input integer a); return a + 1; endfunction
   task preload(input integer n);
     integer i;
     for (i = 0; i < n; i = i + 1) begin
-      r.mem[i] = 32'h1000 + i * 7;
+      g.mem[i] = 32'h1000 + i * 7;
       #1;
     end
   endtask
   always @(negedge clk) begin
-    ra <= ra + 1;
-    if (ra == 4'd9) r.mem[3] <= 32'hdead_beef;
-    $display("%0t ra=%0d rd=%h last=%h", $time, ra, rd, r.last);
+    ra <= 4'(ra + fi(0));
+    if (ra == 4'd9) g.mem[3] <= 32'hdead_beef;
+    $display("%0t ra=%0d rd=%h last=%h", $time, ra, rd, g.last);
   end
   initial begin
     preload(16);
-    #100 $finish;
+    #220 $finish;
   end
 endmodule
 "#;
+
+fn native_array_fields(src: &str) -> usize {
+    src.matches(": Vec<u32>,").count() - src.matches("pub time0: Vec<u32>,").count()
+}
 
 #[test]
 fn native_array_element_access_from_event_code() {
@@ -294,11 +299,22 @@ fn native_array_element_access_from_event_code() {
     let got = run_generated(&d, "typed_ram");
     assert_eq!(want, got, "native differs from the interpreter");
     assert!(got.1.contains("rd=000010"), "{}", got.1);
-    let src = last_source();
-    assert!(last_static_units() > 0, "no static plan");
-    assert!(
-        src.contains("Vec<u32>"),
-        "the RAM left the native fields (replanned):\n{}",
-        src.lines().take(60).collect::<Vec<_>>().join("\n")
+    assert!(got.1.contains("rd=dead"), "{}", got.1);
+    assert_eq!(
+        native_array_fields(&last_source()),
+        1,
+        "the RAM left the native fields"
+    );
+    assert!(last_static_units() > 0, "the RAM readers are not static");
+
+    // the switch off: the array is taken out of the native fields and the units go dynamic
+    unsafe { std::env::set_var("CARC_TYPED", "0") };
+    let off = run_generated(&d, "typed_ram_off");
+    unsafe { std::env::remove_var("CARC_TYPED") };
+    assert_eq!(want, off, "untyped native differs from the interpreter");
+    assert_eq!(
+        native_array_fields(&last_source()),
+        0,
+        "the A/B switch does not discriminate"
     );
 }

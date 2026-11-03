@@ -261,7 +261,6 @@ fn rw_terms(rw: &Rw) -> String {
         }
     }
     terms
->>>>>>> lane/v8-ot
 }
 
 /// Cells `body` (owned by `own`, running in instance `inst`) and the functions it calls read and
@@ -352,6 +351,18 @@ pub(crate) fn read_terms(cx: &Cx, inst: usize, body: &Body) -> Res<String> {
     let mut terms = String::from("let mut terms = Terms::new();\n");
     terms.push_str(&rw_terms(&rw));
     Ok(terms)
+}
+
+/// Does `body` suspend only on `#d` (or not at all)? A thread of such a body that waits on a
+/// constant event control keeps one persistent waiter for its whole life: while it sits in the
+/// delay it is queued (`Kernel::wake` ignores it), so an edge that arrives then only updates the
+/// terms' remembered values, which is what a subscription made at completion would have read.
+/// Any other suspension (`@(..)`, `wait`, `join`) re-subscribes the thread and so retires the
+/// persistent waiter (`epoch`).
+pub(crate) fn delay_only(body: &Body) -> bool {
+    body.blocks
+        .iter()
+        .all(|b| !b.term.is_suspending() || matches!(b.term, carc_ir::Terminator::Delay { .. }))
 }
 
 /// One spawn statement with the interpreter's ordering key.
@@ -524,7 +535,8 @@ fn emit_proc<'a>(
     // every change, as a subscription made after the run would see them); only for a typed
     // process, whose body no longer dwarfs the arming.
     let persist = !crate::fast::no_quad()
-        && !body.may_suspend()
+        && delay_only(body)
+        && split.is_none()
         && matches!((sk, sens), (Spawn::AlwaysSens, Sensitivity::Explicit(ev))
         if snap.1.is_empty()
             && !Em::terms_use_handle(ev)

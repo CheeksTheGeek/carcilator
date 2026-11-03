@@ -1283,6 +1283,31 @@ fn continuation_that_shares_a_written_variable_stays_event_driven() {
     );
 }
 
+/// An event-driven `always @(edges)` whose body only suspends on `#d` keeps one waiter for its whole
+/// life (the sensitivity is constant): no per-activation re-arm. Edges that arrive while the body
+/// is suspended are missed, as with a subscription made at completion.
+#[test]
+fn delayed_always_keeps_one_persistent_waiter() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/persist_delay.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "persist_delay");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("edges="), "{}", got.1);
+    let src = last_source();
+    assert!(
+        src.contains("subscribe_persistent"),
+        "the delayed always blocks still re-arm after every activation"
+    );
+    // the event-kernel hierarchy emitter (`hier.rs`) has its own copy of the rule
+    let got = run_generated_hier(&d, "persist_delay_hier");
+    assert_eq!(want, got, "hierarchy emitter differs from the interpreter");
+    assert!(
+        last_source().contains("subscribe_persistent"),
+        "the hierarchy emitter still re-arms the delayed always blocks"
+    );
+}
+
 /// Bodies with timing controls are coroutines of Verilator's active region: on one edge they run in
 /// reverse process order; their prefixes are static units run in that order.
 #[test]

@@ -1450,6 +1450,12 @@ impl<W> Kernel<W> {
         }
         self.activations += 1;
         self.stats[0] += 1;
+        if self.stats[0].is_multiple_of(1 << 22) && std::env::var_os("CARC_RT_STATS").is_some() {
+            eprintln!(
+                "CARC_RT_STATS progress activations={} notifies={} waiters_on_notified={} time={}",
+                self.stats[0], self.stats[1], self.stats[2], self.ctx.time
+            );
+        }
         let limit = if self.max_activations == 0 {
             50_000_000
         } else {

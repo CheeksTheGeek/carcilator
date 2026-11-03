@@ -383,7 +383,10 @@ fn emit_planned_in(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
         && let Ok(em) = emit_planned(&f.design, testbench, lay)
     {
         if let Some(log) = std::env::var_os("CARC_FLATLOG")
-            && let Ok(mut fh) = std::fs::OpenOptions::new().append(true).create(true).open(log)
+            && let Ok(mut fh) = std::fs::OpenOptions::new()
+                .append(true)
+                .create(true)
+                .open(log)
         {
             use std::io::Write;
             let args: Vec<String> = std::env::args().skip(1).collect();
@@ -844,8 +847,12 @@ fn emit_with(
                     let mut seen = BTreeSet::new();
                     collect_rw(def, body, &mut reads, &mut writes, &mut seen)?;
                     if p.kind == ProcKind::AlwaysComb {
+                        // a read of another part of a variable the block writes stays sensitive
+                        let keep = body.comb_uncovered_reads();
                         for c in &writes {
-                            reads.remove(c);
+                            if !keep.contains(&carc_ir::VarId::new(*c)) {
+                                reads.remove(c);
+                            }
                         }
                     } else {
                         // as in the interpreter: a variable assigned before anything reads it

@@ -364,8 +364,16 @@ fn emit_proc<'a>(
                 // prefix: a written element of an unpacked array does not exclude the other
                 // elements the block reads, so an aggregate stays sensitive (a rerun that changes
                 // nothing ends the loop).
+                // A read of another part of a vector or packed array the block writes keeps the
+                // variable (`v[1] = v[0]`, LRM 9.2.2.2.1: only an expression it also writes is left out).
+                let keep: std::collections::BTreeSet<u32> = body
+                    .comb_uncovered_reads()
+                    .into_iter()
+                    .filter_map(|v| place_cell(cx, inst, cx.own, &Place::Var(v)))
+                    .map(|(c, _, _)| c)
+                    .collect();
                 for c in &rw.writes {
-                    if rw.reads.get(c).is_some_and(|(_, bits)| *bits) {
+                    if !keep.contains(c) && rw.reads.get(c).is_some_and(|(_, bits)| *bits) {
                         rw.reads.remove(c);
                     }
                 }

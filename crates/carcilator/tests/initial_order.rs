@@ -17,7 +17,8 @@ fn run(tag: &str, mode: &str, env: &[(&str, &str)], sv: &str) -> String {
     std::fs::create_dir_all(&tmp).unwrap();
     std::fs::write(tmp.join("t.sv"), sv).unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_carcilator"));
-    cmd.current_dir(&tmp).args(["--binary", "--timing", "-Mdir", "obj"]);
+    cmd.current_dir(&tmp)
+        .args(["--binary", "--timing", "-Mdir", "obj"]);
     if mode == "interp" {
         cmd.arg("--interp");
     } else {

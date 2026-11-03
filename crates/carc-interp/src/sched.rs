@@ -2271,7 +2271,13 @@ impl<'d> Interp<'d> {
                 // written element of an unpacked aggregate does not exclude the other
                 // elements the block reads, so aggregates stay in the sensitivity list.
                 r.retain(|c| !w.contains(c) || matches!(self.cells[*c].value, Value::Array(_)));
-                r.retain(|c| !w.contains(c) || matches!(self.cells[*c].value, Value::Array(_)));
+                // ... and so does a read of another part of a vector or packed array the block
+                // writes (`v[1] = v[0]`): only an expression it also writes is left out.
+                for v in body.comb_uncovered_reads() {
+                    if let Some(c) = self.root_cell_of(inst, None, &Place::Var(v)) {
+                        r.insert(c);
+                    }
+                }
             } else {
                 // `always @*` includes a variable it writes (IEEE 1800-2023 9.4.2.2), but one it
                 // assigns before anything reads it cannot change what it computes. Without this,

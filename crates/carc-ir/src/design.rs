@@ -245,7 +245,12 @@ impl Design {
         memo: &mut std::collections::HashMap<FnKey, bool>,
     ) -> bool {
         let def = self.insts[inst].def;
-        self.body_is_timed(FnOwner::Def(def), Some(inst), &self.defs[def].bodies[self.defs[def].procs[p].body], memo)
+        self.body_is_timed(
+            FnOwner::Def(def),
+            Some(inst),
+            &self.defs[def].bodies[self.defs[def].procs[p].body],
+            memo,
+        )
     }
 
     fn body_is_timed(
@@ -281,9 +286,9 @@ impl Design {
                 crate::ops::Callee::Virtual(_, slot) => {
                     // any implementation of the slot may wait
                     return self.classes.iter().any(|c| {
-                        c.vtable.get(*slot as usize).is_some_and(|&(cls, f)| {
-                            self.func_is_timed(FnKey::Class(cls, f), memo)
-                        })
+                        c.vtable
+                            .get(*slot as usize)
+                            .is_some_and(|&(cls, f)| self.func_is_timed(FnKey::Class(cls, f), memo))
                     });
                 }
             };
@@ -291,11 +296,7 @@ impl Design {
         })
     }
 
-    fn func_is_timed(
-        &self,
-        key: FnKey,
-        memo: &mut std::collections::HashMap<FnKey, bool>,
-    ) -> bool {
+    fn func_is_timed(&self, key: FnKey, memo: &mut std::collections::HashMap<FnKey, bool>) -> bool {
         if let Some(&r) = memo.get(&key) {
             return r;
         }
@@ -312,7 +313,10 @@ impl Design {
             }
             FnKey::Class(c, f) => {
                 let cl = &self.classes[c];
-                (FnOwner::Class(c), cl.funcs.get(f).map(|x| &cl.bodies[x.body]))
+                (
+                    FnOwner::Class(c),
+                    cl.funcs.get(f).map(|x| &cl.bodies[x.body]),
+                )
             }
         };
         let r = body.is_some_and(|b| self.body_is_timed(owner, None, b, memo));

@@ -1081,7 +1081,8 @@ fn plan_with(
                 }) {
                     return None;
                 }
-                if sys_units.contains(&fk) || ops.iter().any(|vd| matches!(vd.op, Op::SysCall(..))) {
+                if sys_units.contains(&fk) || ops.iter().any(|vd| matches!(vd.op, Op::SysCall(..)))
+                {
                     chained = true;
                 }
                 Some(chained)
@@ -1151,19 +1152,19 @@ fn plan_with(
                             }
                         }
                         for &j in post.iter().rev() {
-                            out.push(seg[j].clone());
+                            out.push(seg[j]);
                         }
                     } else {
-                        out.extend(seg.iter().cloned());
+                        out.extend(seg.iter().copied());
                     }
                     seg.clear();
                 };
                 for u in us.iter() {
                     if permutable(u) {
-                        seg.push(u.clone());
+                        seg.push(*u);
                     } else {
                         flush(&mut seg, &mut out);
-                        out.push(u.clone());
+                        out.push(*u);
                     }
                 }
                 flush(&mut seg, &mut out);
@@ -1198,9 +1199,10 @@ fn plan_with(
                         r.iter().all(|k| {
                             *k == key
                                 || (ordered
-                                    && pos_last.get(k).zip(pos_first.get(&key)).is_some_and(
-                                        |(rl, wf)| rl < wf,
-                                    ))
+                                    && pos_last
+                                        .get(k)
+                                        .zip(pos_first.get(&key))
+                                        .is_some_and(|(rl, wf)| rl < wf))
                         })
                     });
                 let e = elig

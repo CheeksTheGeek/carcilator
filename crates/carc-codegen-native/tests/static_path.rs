@@ -1108,7 +1108,10 @@ fn input_change_detection_visits_only_the_dirty_variables() {
         .and_then(|t| t.split("\n}\n").next())
         .expect("static_eval");
     let compares = body.matches("!= s.ip").count();
-    assert_eq!(compares, 0, "static_eval compares {compares} variables:\n{body}");
+    assert_eq!(
+        compares, 0,
+        "static_eval compares {compares} variables:\n{body}"
+    );
     assert!(src.contains("fn dirty_scan("), "no dirty-list scan");
 }
 

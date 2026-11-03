@@ -690,3 +690,43 @@ endmodule
         &["bad=0 varied=1"],
     );
 }
+
+/// 18.17.3: a multi-expression case item before the last one picks its own production
+/// (BR-randseq-2: slang before b7f0424fe paired items with the wrong production).
+#[test]
+fn randsequence_case_multi_expression_item_before_last() {
+    same(
+        "lrm1_randseq_case_multi",
+        r#"
+module t;
+  int r, sel;
+  initial begin
+    for (sel = 0; sel < 5; sel++) begin
+      r = 0;
+      randsequence (main)
+        main : case (sel)
+                 0, 1 : a;
+                 3 : b;
+                 2 : c;
+                 default : d;
+               endcase;
+        a : { r = 1; };
+        b : { r = 2; };
+        c : { r = 3; };
+        d : { r = 4; };
+      endsequence
+      $display("sel=%0d r=%0d", sel, r);
+    end
+    $finish;
+  end
+endmodule
+"#,
+        &[
+            "sel=0 r=1",
+            "sel=1 r=1",
+            "sel=2 r=3",
+            "sel=3 r=2",
+            "sel=4 r=4",
+        ],
+    );
+}

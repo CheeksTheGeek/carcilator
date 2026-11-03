@@ -238,21 +238,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let sv = self.convert_as(sv, ct);
         let mut cases = Vec::new();
         let mut arms = Vec::new();
-        // slang bug (docs/binding-requests.md BR-randseq-2): `createCaseProd` keeps one production
-        // per expression but hands item `k` the `k`'th, so the production of item `k` is the one
-        // at the number of expressions before it, readable only while that index is below `n`.
-        let mut first_expr = 0u32;
         for k in 0..n {
             let mut items = Vec::new();
-            let prod_at = first_expr;
-            first_expr += item.case_item_expressions(k).count() as u32;
-            if prod_at >= n {
-                self.unsup(
-                    sp,
-                    "randsequence case with a multi-expression item before the last item (slang binds the wrong production)",
-                );
-                return;
-            }
             for e in item.case_item_expressions(k) {
                 let v = self.expr_wild(e);
                 let v = if self.is_bits(self.b.ty(v)) {
@@ -264,7 +251,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
             let blk = self.b.new_block();
             cases.push((CaseLabel { items }, blk));
-            arms.push((blk, item.case_item_item(prod_at)));
+            arms.push((blk, item.case_item_item(k)));
         }
         let default = if item.case_has_default_item() {
             self.b.new_block()

@@ -899,3 +899,25 @@ fn four_state_processes_run_as_two_plane_registers() {
         "no Q operations"
     );
 }
+
+/// A chain of derived clocks (flop outputs clocking the next stage, a gated clock, an XOR clock)
+/// takes one more sampling round exactly while a trigger source moved: the evaluation loop ends
+/// on the check of those sources (`moved = (..)`), not on the constant "a static unit can move a
+/// source". Native equals the interpreter. Red first: with `CARC_OLD_ROUNDS=1` the loop keeps the
+/// constant (`moved = true`).
+#[test]
+fn derived_clock_chain_samples_again_only_when_a_source_moved() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/clk_chain.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "clk_chain");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("t=89"), "{}", got.1);
+    assert!(last_static_units() > 0, "static path not taken");
+    let src = last_source();
+    assert!(
+        src.contains("eval_post(s, k);\n        moved = (")
+            && !src.contains("moved = true;\n        iter"),
+        "the loop does not end on the check of the trigger sources"
+    );
+}

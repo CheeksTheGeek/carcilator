@@ -1794,6 +1794,15 @@ fn plan_with(
     code.push_str(&ico_fn);
     functions += 2;
 
+    // The variables the static units themselves write (clocked commits, comb steps after them): a
+    // trigger that reads one can fire in the round after the one that wrote it.
+    let mut moved_by_static: BTreeSet<String> = clocked_w.clone();
+    for st in &post_list {
+        moved_by_static.extend(step_io(st).1);
+    }
+    // Per trigger source that static code can move: has it changed since the sample? Only then is
+    // another round of sampling due (a round that cannot fire anything is skipped).
+    let mut round_checks: Vec<String> = Vec::new();
     // Triggers and groups.
     let mut sample = String::new();
     let mut first = String::new();
@@ -1830,6 +1839,13 @@ fn plan_with(
         } else {
             format!("((({cur}) & 1) as u8)")
         };
+        if moved_by_static.iter().any(|k| mentions(&cur, k)) {
+            round_checks.push(if t.edge == Edge::Change {
+                format!("({cur} != s.tp{ti})")
+            } else {
+                format!("({lsb_cur} != s.tp{ti})")
+            });
+        }
         match t.edge {
             Edge::Pos => {
                 let _ = writeln!(
@@ -2212,14 +2228,15 @@ fn plan_with(
         );
     }
     // Can the static units themselves move a trigger source (derived clocks)?
-    let mut moved_by_static: BTreeSet<String> = clocked_w.clone();
-    for st in &post_list {
-        moved_by_static.extend(step_io(st).1);
-    }
-    let mut retrig = false;
-    for cur in &trig_cur {
-        retrig |= moved_by_static.iter().any(|k| mentions(cur, k));
-    }
+    // `CARC_OLD_ROUNDS=1`: sample again after every round that can move a trigger source, whether
+    // or not one moved (the behaviour before the precise check), for an A/B run of one binary.
+    let round_check = if round_checks.is_empty() {
+        "false".to_string()
+    } else if std::env::var_os("CARC_OLD_ROUNDS").is_some() {
+        "true".to_string()
+    } else {
+        round_checks.join(" || ")
+    };
     let why_cnt = if std::env::var_os("CARC_PROF_GEN").is_some() {
         "    k.counts[5] += u64::from(s.again);\n    k.counts[6] += u64::from(s.ph1);\n"
     } else {
@@ -2320,10 +2337,11 @@ fn plan_with(
 {first}    }}
 {p5}{entry}{p6}{phase1}    let mut iter = 0u32;
     while moved {{
-        moved = {retrig};
+        moved = false;
 {p7}{sample}{gflags}        if !({any_expr}) {{ break; }}
         k.static_nba = true;
 {c3}{p8}{copyin}{run}{p9}{commit}{fin}{p10}        eval_post(s, k);
+        moved = {round_check};
         iter += 1;
         if iter >= {lim} {{
             k.fail("DIDNOTCONVERGE: clocked logic did not converge after '--converge-limit' of {lim} tries".to_string());

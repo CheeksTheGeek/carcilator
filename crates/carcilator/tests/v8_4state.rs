@@ -8,6 +8,11 @@ static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new
 
 /// Build `tests/sv/v8_4state/<file>` with `flags` and run it; the stdout without report lines.
 fn run(file: &str, native: bool, flags: &[&str]) -> String {
+    run_env(file, native, flags, &[]).0
+}
+
+/// [`run`] with extra environment; also the build's stderr.
+fn run_env(file: &str, native: bool, flags: &[&str], env: &[(&str, &str)]) -> (String, String) {
     let tmp = std::env::var_os("TMPDIR")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
@@ -24,7 +29,9 @@ fn run(file: &str, native: bool, flags: &[&str]) -> String {
         .join("tests/sv/v8_4state")
         .join(file);
     let mut c = Command::new(env!("CARGO_BIN_EXE_carcilator"));
-    c.current_dir(&tmp).env("LC_ALL", "C");
+    c.current_dir(&tmp)
+        .env("LC_ALL", "C")
+        .envs(env.iter().copied());
     if native {
         c.env("CARCILATOR_CODEGEN", "native-only");
     } else {
@@ -59,7 +66,7 @@ fn run(file: &str, native: bool, flags: &[&str]) -> String {
         .map(|l| format!("{l}\n"))
         .collect();
     let _ = std::fs::remove_dir_all(&tmp);
-    out
+    (out, text)
 }
 
 /// Interpreter and native agree with `want`.
@@ -109,4 +116,51 @@ fn x_initial_edge_fires_each_sensitivity_once_at_time_zero() {
         &["--x-initial-edge"],
         "t=1: ch=1 ps=1 ng=1 cb=1\nt=2: ch=2 ps=2 ng=1 cb=2\n",
     );
+}
+
+/// The note `CARC_XFREE_WHY` makes the driver print: elided or kept (with the reason).
+fn xfree_note(file: &str, native: bool, off: bool) -> (String, String) {
+    let env: &[(&str, &str)] = if off {
+        &[("CARC_XFREE_WHY", "1"), ("CARC_XFREE", "0")]
+    } else {
+        &[("CARC_XFREE_WHY", "1")]
+    };
+    let (out, err) = run_env(file, native, &["--four-state"], env);
+    (out, err)
+}
+
+#[test]
+fn x_free_design_runs_as_two_state_with_the_same_output() {
+    for native in [false, true] {
+        let (on, note) = xfree_note("xfree_pos.sv", native, false);
+        assert!(
+            note.contains("four-state elided"),
+            "native={native}: {note}"
+        );
+        let (off, note) = xfree_note("xfree_pos.sv", native, true);
+        assert!(
+            !note.contains("four-state elided"),
+            "native={native}: {note}"
+        );
+        assert_eq!(on, off, "native={native}");
+        assert!(on.starts_with("a="), "{on}");
+    }
+}
+
+#[test]
+fn design_that_can_hold_x_keeps_its_planes() {
+    for (file, why, want) in [
+        ("xfree_x_read.sv", "still X", "w=xxxx\nw=0011\n"),
+        ("xfree_div.sv", "division", "q=xxxx\nq=1001\nq=0100\n"),
+        ("xfree_negedge.sv", "negedge", "n=2\n"),
+    ] {
+        for native in [false, true] {
+            let (out, note) = xfree_note(file, native, false);
+            assert!(
+                note.contains("four-state kept") && note.contains(why),
+                "{file} native={native}: {note}"
+            );
+            assert_eq!(out, want, "{file} native={native}");
+        }
+    }
 }

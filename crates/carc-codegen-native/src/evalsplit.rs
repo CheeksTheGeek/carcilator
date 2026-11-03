@@ -160,9 +160,7 @@ pub(crate) fn split(
     let d = format!("D{defn}");
     let tcalls = chunk_fns(
         "evs",
-        &format!(
-            "s: &mut {d}, k: &mut Kernel<World>, xie: bool, tv: &mut [bool; {n_trig}]"
-        ),
+        &format!("s: &mut {d}, k: &mut Kernel<World>, xie: bool, tv: &mut [bool; {n_trig}]"),
         "s, k, xie, &mut tv",
         &tstmts,
         &mut code,
@@ -181,9 +179,7 @@ pub(crate) fn split(
     let copy_calls = chunk_fns("evc", &gp, "s, k, &gv", &cb, &mut code, &mut functions);
     let commit_calls = chunk_fns("evm", &gp, "s, k, &gv", &mb, &mut code, &mut functions);
     Some(Split {
-        sample: format!(
-            "        let mut tv = [false; {n_trig}];\n{tcalls}        xie = false;\n"
-        ),
+        sample: format!("        let mut tv = [false; {n_trig}];\n{tcalls}        xie = false;\n"),
         gflags: format!("        let mut gv = [false; {n_grp}];\n{gcalls}"),
         copyin: copy_calls,
         run: run_calls,

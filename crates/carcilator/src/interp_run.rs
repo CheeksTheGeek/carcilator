@@ -15,6 +15,26 @@ use carcilator_rt::context::Context;
 use carcilator_rt::driver_main::{DriverMain, apply_context, run_driver_main};
 use std::path::Path;
 
+/// May a `--four-state` design that cannot hold X or Z be run as a two-state one? Not when the
+/// run shows or lets the outside write the variables it would have started as X (waves, VPI,
+/// coverage, `--x-initial`), and not when `CARC_XFREE=0` turns it off (A/B runs).
+fn xfree_allowed(opts: &Options) -> bool {
+    std::env::var_os("CARC_XFREE").is_none_or(|v| v != "0")
+        && !(opts.trace
+            || opts.trace_enabled_vcd
+            || opts.trace_enabled_fst
+            || opts.trace_enabled_saif
+            || opts.flag("vpi")
+            || opts.flag("coverage")
+            || opts.flag("coverage-line")
+            || opts.flag("coverage-toggle")
+            || opts.flag("coverage-user")
+            || opts.flag("public-flat-rw")
+            || opts.flag("public")
+            || opts.x_initial_set
+            || opts.lint_only)
+}
+
 /// Elaborate `design`, converting a panic inside the elaborator to a located-free
 /// `%Error-CARC-INTERNAL` rather than a crash.
 pub fn elaborate(
@@ -128,6 +148,40 @@ pub fn elaborate(
     }));
     match r {
         Ok(mut d) => {
+            let xfree = if eo.four_state && xfree_allowed(opts) {
+                let r = carc_analyze::xfree::analyze(&d);
+                if let Err(why) = &r
+                    && std::env::var_os("CARC_XFREE_WHY").is_some()
+                {
+                    eprintln!("%Info: carcilator: four-state kept: {why}");
+                }
+                r.is_ok()
+            } else {
+                false
+            };
+            if xfree {
+                // No bit of the design can be X or Z: elaborate it as the two-state design it is,
+                // which the static path and the typed emitter handle (`carc_analyze::xfree`).
+                let mut scratch = Diag::new_buffered();
+                let eo2 = carc_elab::ElabOptions {
+                    four_state: false,
+                    ..eo
+                };
+                let again = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    carc_elab::elaborate_with(design, &mut scratch, eo2)
+                }));
+                if let Ok(d2) = again
+                    && scratch.error_count() == 0
+                {
+                    d = d2;
+                    crate::stats::count("Four-state, designs proved X-free (planes elided)", 1);
+                    if std::env::var_os("CARC_XFREE_WHY").is_some() {
+                        eprintln!(
+                            "%Info: carcilator: four-state elided: the design cannot hold X or Z"
+                        );
+                    }
+                }
+            }
             // `--x-assign unique` variables, and with an explicit `--x-initial unique` every
             // variable, start at a value seeded by scope and name (`carc_elab::randinit`).
             let no_inline = carc_front::inline_spec::no_inline_modules(opts);

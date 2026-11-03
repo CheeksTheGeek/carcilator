@@ -844,7 +844,7 @@ fn didnotconverge_true_oscillating_loop() {
     assert!(
         ds.comb
             .iter()
-            .any(|c| matches!(c, carc_schedule::CombStep::Loop(us) if us.len() == 2)),
+            .any(|c| matches!(c, carc_schedule::CombStep::Loop { units: us, .. } if us.len() == 2)),
         "expected a two-unit settle loop, got {:?}",
         ds.comb
     );

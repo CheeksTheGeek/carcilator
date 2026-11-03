@@ -838,6 +838,158 @@ fn logically_acyclic_handshake_loop_runs_static() {
     );
 }
 
+/// Settle-loop functions of the activity-driven evaluation in generated source (`fn dc<N>_loop<M>`).
+fn dirty_settle_loops(src: &str) -> usize {
+    src.lines()
+        .filter(|l| l.starts_with("fn dc") && l.contains("_loop"))
+        .count()
+}
+
+/// The clocked units of a flattened design run from the set bits of the dirty-unit mask of the
+/// fired groups (`crun<w>`), in the order of the merged groups, and commit their non-blocking targets
+/// only when they ran (`ccm<w>`): equal to the interpreter on a design with a gated clock, a holding
+/// flop, two writers of one register, an array flop and prints in groups that merge.
+/// Red first: with `CARC_OLD_RUN=1` the source holds the scan over all groups and no `crun`.
+#[test]
+fn clocked_units_run_from_the_dirty_mask() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/unit_rounds.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "unit_rounds");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("sum="), "{}", got.1);
+    assert!(
+        got.1.contains("G cyc="),
+        "the gated domain never ran: {}",
+        got.1
+    );
+    let src = last_source();
+    assert!(
+        src.contains("fn crun0(") && src.contains("fn ccm0("),
+        "the unit-driven dispatch is missing"
+    );
+}
+
+/// A settle loop the schedule proved stateless with one fixed point (`CombStep::Loop::proven`) runs
+/// in the activity-driven evaluation as ordinary dirty-driven steps: once per trigger, no
+/// iteration limit and no snapshot comparison, so the source holds no `dc*_loop*` function.
+/// Red first: with `CARC_NO_PROVEN_LOOPS=1` the loop is one settle-loop function.
+#[test]
+fn proven_acyclic_loop_runs_as_dirty_driven_steps() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/handshake_flat.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "handshake_proven");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("sum="), "{}", got.1);
+    let src = last_source();
+    assert!(
+        dirty_settle_loops(&src) == 0,
+        "the proven loop is still a settle-loop function: {:?}",
+        src.lines()
+            .filter(|l| l.starts_with("fn ") && l.contains("loop"))
+            .collect::<Vec<_>>()
+    );
+}
+
+/// A chain through the elements of one unpacked wire array (the C906 PLIC read-data chains) is a
+/// proven loop at bit level, but an array write marks no reader before the writer: it stays one
+/// iterated settle loop, and equals the interpreter. Red first: expanded into dirty-driven steps the
+/// chain written against the data flow settled in the wrong order.
+#[test]
+fn proven_loop_through_an_array_keeps_its_settle_loop() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/array_chain_loop.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "array_chain_loop");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("sum="), "{}", got.1);
+}
+
+/// A loop whose members run as separate steps in one cluster has a backward edge there (a reader of
+/// the vector before the member that writes the bit it reads) and no reader of the vector outside the
+/// cluster to mark: the cluster must still repeat when the vector changed. Red first: without the
+/// self-mark for variables with no outside reader `y` kept a stale bit.
+#[test]
+fn backward_edge_inside_a_cluster_repeats_the_pass() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/split_vector_loop.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "split_vector_loop");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("sum="), "{}", got.1);
+    assert!(
+        dirty_settle_loops(&last_source()) == 0,
+        "the loop should run as dirty-driven steps"
+    );
+}
+
+/// Clock edges through chains of continuous-assignment copies are one trigger on the source (the
+/// copy is an alias of it, as a copy-only port connection is). Red first: with
+/// `CARC_NO_CONT_ALIAS=1` each copy samples its own previous value (five triggers, none shared).
+#[test]
+fn clock_copies_by_continuous_assignment_share_one_trigger() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/cont_alias_clock.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "cont_alias_clock");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("sum="), "{}", got.1);
+    // a trigger on the same source and edge as an earlier one is sampled once (`let t3 = t0;`)
+    let shared = last_source()
+        .lines()
+        .map(str::trim)
+        .filter(|l| {
+            l.starts_with("let t") && l.ends_with(';') && !l.contains('{') && l.contains(" = t")
+        })
+        .count();
+    assert_eq!(
+        shared, 4,
+        "{shared} triggers share another one's sample (expected 4)"
+    );
+}
+
+/// `initial clk = 0; ... always #5 clk = ~clk;` with flops on the clock: the generator waits before
+/// its first write, so the two writers of `clk` are ordered and every flop stays a static unit
+/// (it used to drag the `initial` and, through the shared registers, all the flops onto the event
+/// kernel: 97x slower than Verilator on 192 flops). Red first: `CARC_NO_CLKGEN_RULE=1`.
+#[test]
+fn clock_generator_beside_an_initial_keeps_the_flops_static() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/clkgen_initial.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "clkgen_initial");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("sum="), "{}", got.1);
+    assert!(
+        last_static_units() >= 5,
+        "the flops went dynamic: {} static units",
+        last_static_units()
+    );
+}
+
+/// A loop that holds state (a NOR latch from two assigns, fed by flops so it is not glitch-fed)
+/// is not proven: it stays an iterated settle loop in the dirty-driven evaluation too.
+#[test]
+fn state_holding_loop_stays_a_settle_loop() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/sr_nor_loop.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "sr_nor_loop");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("sum="), "{}", got.1);
+    let src = last_source();
+    assert!(
+        dirty_settle_loops(&src) >= 1,
+        "the NOR latch must keep its settle loop"
+    );
+    assert!(
+        last_static_units() >= 3,
+        "the latch went dynamic: {} static units",
+        last_static_units()
+    );
+}
+
 /// A `case` that names every value of a two-state selector has no path that skips the
 /// assignment: the level-sensitive block is not a latch and stays static (`docs/perf-dynamic.md`
 /// section 28).

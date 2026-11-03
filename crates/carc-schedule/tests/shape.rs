@@ -267,7 +267,7 @@ fn comb_loop_becomes_settle_loop() {
     let sh = Sh::new(&s);
     let steps: Vec<&CombStep> = sh.ds().comb.iter().collect();
     assert_eq!(steps.len(), 2, "{steps:?}");
-    let CombStep::Loop(us) = steps[0] else {
+    let CombStep::Loop { units: us, .. } = steps[0] else {
         panic!("loop must come first: {steps:?}")
     };
     assert!(us.contains(&sh.r(pp)) && us.contains(&sh.r(pq)) && us.len() == 2);
@@ -695,10 +695,17 @@ fn logically_acyclic_handshake_loop_is_one_static_settle_loop() {
         .ds()
         .comb
         .iter()
-        .filter(|st| matches!(st, CombStep::Loop(_)))
+        .filter(|st| matches!(st, CombStep::Loop { .. }))
         .collect();
     assert_eq!(loops.len(), 1, "{:?}", sh.ds().comb);
     assert!(loops[0].units().contains(&sh.r(full)));
+    // the proof is recorded on the step, so that code generation may run its members once per
+    // trigger as ordinary dirty-driven steps
+    assert!(
+        matches!(loops[0], CombStep::Loop { proven: true, .. }),
+        "{:?}",
+        loops[0]
+    );
     assert!(sh.ds().dynamic.is_empty(), "{:?}", sh.ds().dynamic);
 }
 

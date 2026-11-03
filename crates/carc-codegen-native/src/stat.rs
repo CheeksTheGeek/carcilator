@@ -428,6 +428,8 @@ fn plan_with(
         (tf, i32::from(def.time_unit.0), scope)
     };
     let mut alias_ok: BTreeSet<(usize, usize)> = BTreeSet::new();
+    // the alias units that are continuous assignments (not port connections)
+    let mut alias_cont: BTreeSet<(usize, usize)> = BTreeSet::new();
     for u in &statics {
         uniq.insert((insts[&u.inst].def.index(), u.unit.index()));
     }
@@ -579,19 +581,28 @@ fn plan_with(
             );
         }
         unit_text.insert((di, ui), (text, n));
-        // A port connection that only copies one variable to an equally wide one is an alias.
-        if matches!(unit.origin, UnitOrigin::Conn { .. })
-            && n == 2
-            && rd.len() == 1
-            && wr.len() == 1
-            && !wr[0].3
-            && !wr[0].4
-        {
+        // A port connection that only copies one variable to an equally wide one is an alias; so is
+        // a continuous assignment that does (`assign clk_out = clk_in;`, the gate cells of the
+        // XuanTie cores). Verilator inlines both, after which they are one name.
+        // `CARC_NO_CONT_ALIAS=1` (generation time) keeps the assignments out, for an A/B run.
+        let copy_origin = match unit.origin {
+            UnitOrigin::Conn { .. } => true,
+            UnitOrigin::Proc(_) => {
+                unit.kind == Some(carc_ir::ProcKind::ContAssign)
+                    && std::env::var_os("CARC_NO_CONT_ALIAS").is_none()
+            }
+        };
+        if copy_origin && n == 2 && rd.len() == 1 && wr.len() == 1 && !wr[0].3 && !wr[0].4 {
             let wd =
                 |t: &(String, usize, carc_ir::DefId)| nat_width(d, t.2, carc_ir::VarId::new(t.1));
             let w0 = nat_width(d, wr[0].2, carc_ir::VarId::new(wr[0].1));
-            if w0.is_some() && wd(&rd[0]) == w0 {
+            // (a continuous-assignment copy is aliased only for one-bit signals: clocks and resets)
+            let cont = matches!(unit.origin, UnitOrigin::Proc(_));
+            if w0.is_some() && wd(&rd[0]) == w0 && (!cont || w0 == Some(1)) {
                 alias_ok.insert((di, ui));
+                if cont {
+                    alias_cont.insert((di, ui));
+                }
             }
         }
         fn_io.insert((di, ui), (rd, wr));
@@ -937,6 +948,10 @@ fn plan_with(
         }
     }
     let mut alias: HashMap<String, String> = HashMap::new();
+    let mut cont_taken = 0usize;
+    // targets of aliases that are continuous assignments: their copy stays (the readers that are
+    // not triggers, dynamic code among them, read it); only the triggers sample the source
+    let mut cont_targets: BTreeSet<String> = BTreeSet::new();
     let mut alias_unit: HashMap<String, (usize, usize)> = HashMap::new();
     for u in &statics {
         let i = &insts[&u.inst];
@@ -946,9 +961,80 @@ fn plan_with(
         }
         let (rd, wr) = &fn_io[&key];
         let (wp, rp) = (fullp(i, &wr[0].0, wr[0].1), fullp(i, &rd[0].0, rd[0].1));
+        // A copy by continuous assignment aliases a plain variable or a single-driver wire (a resolved
+        // net - pads, `tri`, `inout` - is no native field a trigger could sample), and only a target
+        // that no event-driven code writes (a forced or deposited copy differs from its source).
+        if alias_cont.contains(&key) {
+            let src = &d.defs[rd[0].2].vars[carc_ir::VarId::new(rd[0].1)];
+            let plain = match &src.kind {
+                carc_ir::VarKind::Net { resolution, .. } => {
+                    *resolution == carc_ir::Resolution::Wire
+                }
+                _ => true,
+            };
+            if !plain || (wr[0].2 == top_def && dyn_writes.contains(&wr[0].1)) {
+                continue;
+            }
+        }
+        if alias_cont.contains(&key) {
+            // bisect knob for a plan that fails with aliases: accept only the first N
+            let lim: usize = std::env::var("CARC_ALIAS_LIMIT")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(usize::MAX);
+            if cont_taken >= lim {
+                continue;
+            }
+            cont_taken += 1;
+            if std::env::var_os("CARC_ALIAS_LOG").is_some() && cont_taken <= 5 {
+                eprintln!("ALIAS taken #{cont_taken}: {wp} <- {rp}");
+            }
+        }
         if wp != rp && nwriters.get(&wp) == Some(&1) {
+            if alias_cont.contains(&key) {
+                cont_targets.insert(wp.clone());
+            }
             alias.insert(wp.clone(), rp);
             alias_unit.insert(wp, (u.inst.index(), u.unit.index()));
+        }
+    }
+    if std::env::var_os("CARC_ALIAS_LOG").is_some() {
+        eprintln!(
+            "ALIAS alias_ok units {} aliases {} nwriters entries {}",
+            alias_ok.len(),
+            alias.len(),
+            nwriters.len()
+        );
+        let mut shown = 0;
+        for u in &statics {
+            let i = &insts[&u.inst];
+            let key = (i.def.index(), u.unit.index());
+            if alias_ok.contains(&key)
+                && (shown < 6 || {
+                    let (rd, wr) = &fn_io[&key];
+                    fullp(i, &wr[0].0, wr[0].1).contains("pad")
+                        || fullp(i, &rd[0].0, rd[0].1).contains("pad")
+                })
+            {
+                let (rd, wr) = &fn_io[&key];
+                let (wp, rp) = (fullp(i, &wr[0].0, wr[0].1), fullp(i, &rd[0].0, rd[0].1));
+                let nm = |t: &(String, usize, carc_ir::DefId)| {
+                    d.defs[t.2].vars[carc_ir::VarId::new(t.1)]
+                        .name
+                        .as_str()
+                        .to_string()
+                };
+                eprintln!(
+                    "ALIAS unit {key:?}: {wp} <- {rp} ({} <- {}) cont {} nwriters {:?}",
+                    d.defs[wr[0].2].vars[carc_ir::VarId::new(wr[0].1)]
+                        .name
+                        .as_str(),
+                    nm(&rd[0]),
+                    alias_cont.contains(&key),
+                    nwriters.get(&wp)
+                );
+                shown += 1;
+            }
         }
     }
     let canon = |x: &str| -> String {
@@ -1005,6 +1091,7 @@ fn plan_with(
                 continue;
             };
             if !reads_all.contains(w)
+                && !cont_targets.contains(w)
                 && !dyn_evt.contains(&v)
                 && !dyn_writes.contains(&v)
                 && !init_refs.contains(&v)
@@ -1100,7 +1187,7 @@ fn plan_with(
     for st in ico_steps.iter().chain(comb_steps.iter()) {
         let us: Vec<&UnitRef> = match st {
             CombStep::Unit(u) => vec![u],
-            CombStep::Loop(us) => us.iter().collect(),
+            CombStep::Loop { units: us, .. } => us.iter().collect(),
         };
         for u in us {
             if u.inst == top
@@ -1358,7 +1445,7 @@ fn plan_with(
         for (si, st) in list.iter().enumerate() {
             match st {
                 CombStep::Unit(u) => stmts.push(call(u)),
-                CombStep::Loop(us) => {
+                CombStep::Loop { units: us, .. } => {
                     // Settle loop: iterate until the variables the members write stop changing.
                     let mut snap = Vec::new();
                     for u in us {
@@ -1407,7 +1494,7 @@ fn plan_with(
     let step_io = |st: &CombStep| -> (BTreeSet<String>, BTreeSet<String>) {
         let us: Vec<&UnitRef> = match st {
             CombStep::Unit(u) => vec![u],
-            CombStep::Loop(us) => us.iter().collect(),
+            CombStep::Loop { units: us, .. } => us.iter().collect(),
         };
         let (mut r, mut w) = (BTreeSet::new(), BTreeSet::new());
         for u in us {
@@ -1501,6 +1588,64 @@ fn plan_with(
         order.into_iter().map(|i| all[i].clone()).collect()
     };
     let both: Vec<&CombStep> = both_owned.iter().collect();
+    // The activity-driven evaluation runs the members of a *proven* settle loop (stateless, one
+    // fixed point for every input: `CombStep::Loop::proven`) as ordinary steps in the loop's
+    // order. A member runs only when something it reads changed, the passes of `run_dirty` repeat
+    // until no mark is left, and a proven loop cannot oscillate, so neither the iteration limit
+    // nor the snapshot comparison of the settle loop is needed. An unproved loop stays one step.
+    // `CARC_NO_PROVEN_LOOPS=1` (generation time) keeps every loop as a settle loop for an A/B run.
+    // A loop through an unpacked array stays a settle loop: an array write marks only the readers
+    // after the writer (a reader before it would be marked for ever by units that touch other
+    // elements), so a backward edge through an array would not be iterated.
+    let through_array = |units: &[UnitRef]| -> bool {
+        let (mut rd, mut wr): (BTreeSet<usize>, BTreeSet<usize>) = Default::default();
+        for u in units {
+            let (r, w) = step_io(&CombStep::Unit(*u));
+            let var = |x: &String| x.strip_prefix("s.v").and_then(|n| n.parse::<usize>().ok());
+            rd.extend(r.iter().filter_map(var));
+            wr.extend(w.iter().filter_map(var));
+        }
+        rd.intersection(&wr)
+            .any(|v| nat_array(d, top_def, carc_ir::VarId::new(*v)).is_some())
+    };
+    let dbg_min: usize = std::env::var("CARC_PROVEN_MIN")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let dbg_max: usize = std::env::var("CARC_PROVEN_MAX")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(usize::MAX);
+    if std::env::var_os("CARC_LOOP_LOG").is_some() {
+        for st in &both {
+            if let CombStep::Loop { units, proven } = st
+                && units.len() >= 8
+            {
+                eprintln!(
+                    "LOOP size {} proven {proven} through_array {}",
+                    units.len(),
+                    through_array(units)
+                );
+            }
+        }
+    }
+    let dsteps_owned: Vec<CombStep> = both
+        .iter()
+        .flat_map(|st| match st {
+            CombStep::Loop {
+                units,
+                proven: true,
+            } if dirty_ok
+                && !through_array(units)
+                && units.len() >= dbg_min
+                && units.len() <= dbg_max =>
+            {
+                units.iter().map(|u| CombStep::Unit(*u)).collect()
+            }
+            st => vec![(*st).clone()],
+        })
+        .collect();
+    let dsteps: Vec<&CombStep> = dsteps_owned.iter().collect();
     let ico_body = steps(&both, "ico", &mut code, &mut functions);
     let comb_body = String::new();
     // Time-0 settle: pure continuous assignments and port connections evaluate before any
@@ -1581,8 +1726,48 @@ fn plan_with(
     // Clocked units that run only when dirty: a unit with side effects, or one that writes a
     // variable another unit or event-driven code also writes (a re-run would restore its value),
     // always runs.
+    // Clocked groups whose triggers are the same after aliasing run under one flag (`mgroups`, in
+    // the order they run). The trigger aliases are decided first because the bits of the units
+    // below follow this order.
+    let mut early_leader: HashMap<(Edge, String), usize> = HashMap::new();
+    for (ti, t) in sch.triggers.iter().enumerate() {
+        early_leader
+            .entry((t.edge, trig_cur[ti].clone()))
+            .or_insert(ti);
+    }
+    let mut mgroups: Vec<(Vec<usize>, Vec<UnitRef>)> = Vec::new();
+    {
+        let mut gmap: HashMap<Vec<usize>, usize> = HashMap::new();
+        for g in &sch.clocked {
+            let mut lead: Vec<usize> = g
+                .triggers
+                .iter()
+                .map(|t| early_leader[&(sch.triggers[t.index()].edge, trig_cur[t.index()].clone())])
+                .collect();
+            lead.sort_unstable();
+            lead.dedup();
+            match gmap.get(&lead) {
+                Some(&i) => mgroups[i].1.extend(g.units.iter().cloned()),
+                None => {
+                    gmap.insert(lead.clone(), mgroups.len());
+                    mgroups.push((lead, g.units.clone()));
+                }
+            }
+        }
+    }
+    // Unit-driven clocked rounds (`use_disp`): every clocked unit of a flattened design has a bit of
+    // `s.cm`; the units to run in a round are the set bits of `cm & fired-groups`, visited in bit
+    // order (= the order of the groups and of the units in them) through a `match`, and the
+    // non-blocking targets are committed for the units that ran (`s.rn`) only. The scan over all
+    // groups of every round, which touched the whole 400 KB of code of a large design to find the
+    // few units with work, is gone. `CARC_OLD_RUN=1` (generation time) keeps the scan for an A/B run.
+    let use_disp = dirty_ok
+        && std::env::var_os("CARC_NO_SKIP").is_none()
+        && std::env::var_os("CARC_OLD_RUN").is_none();
     let mut clk_bit: HashMap<(usize, usize), usize> = HashMap::new();
     let mut clk_readers: HashMap<usize, Vec<usize>> = HashMap::new();
+    // bits of the units that run whenever their group fires (side effects, several writers)
+    let mut clk_always: Vec<usize> = Vec::new();
     if dirty_ok && std::env::var_os("CARC_NO_SKIP").is_none() {
         let mut writers: HashMap<usize, BTreeSet<(usize, usize)>> = HashMap::new();
         for u in &statics {
@@ -1607,10 +1792,12 @@ fn plan_with(
                 )
             })
         };
+        // the clocked units that may be skipped when nothing they read changed, with what they read
+        let mut skip_rd: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
         for g in &sch.clocked {
             for u in &g.units {
                 let key = (insts[&u.inst].def.index(), u.unit.index());
-                if clk_bit.contains_key(&key) || sys_units.contains(&key) || impure(key.0, key.1) {
+                if skip_rd.contains_key(&key) || sys_units.contains(&key) || impure(key.0, key.1) {
                     continue;
                 }
                 let Some((rd, wr)) = fn_io.get(&key) else {
@@ -1628,21 +1815,42 @@ fn plan_with(
                 }) {
                     continue;
                 }
-                let idx = clk_bit.len();
-                clk_bit.insert(key, idx);
-                for (_, v, _) in rd {
-                    let e = clk_readers.entry(*v).or_default();
-                    if !e.contains(&idx) {
-                        e.push(idx);
+                skip_rd.insert(key, rd.iter().map(|(_, v, _)| *v).collect());
+            }
+        }
+        let order: Vec<&UnitRef> = if use_disp {
+            mgroups.iter().flat_map(|(_, us)| us.iter()).collect()
+        } else {
+            sch.clocked.iter().flat_map(|g| g.units.iter()).collect()
+        };
+        for u in order {
+            let key = (insts[&u.inst].def.index(), u.unit.index());
+            if clk_bit.contains_key(&key) {
+                continue;
+            }
+            let rd = skip_rd.get(&key);
+            if rd.is_none() && !use_disp {
+                continue;
+            }
+            let idx = clk_bit.len();
+            clk_bit.insert(key, idx);
+            match rd {
+                Some(rd) => {
+                    for v in rd {
+                        let e = clk_readers.entry(*v).or_default();
+                        if !e.contains(&idx) {
+                            e.push(idx);
+                        }
                     }
                 }
+                None => clk_always.push(idx),
             }
         }
     }
     let clk_words = clk_bit.len().div_ceil(64);
     let dirty_readers: Option<HashMap<usize, Vec<usize>>> = if dirty_ok {
         let mut readers: HashMap<usize, Vec<usize>> = HashMap::new();
-        for (i, st) in both.iter().enumerate() {
+        for (i, st) in dsteps.iter().enumerate() {
             for x in step_io(st).0 {
                 if let Some(v) = var_of(&x) {
                     readers.entry(v).or_default().push(i);
@@ -1660,7 +1868,7 @@ fn plan_with(
         .and_then(|v| v.parse().ok())
         .filter(|v: &usize| *v >= 1)
         .unwrap_or(8);
-    let ncl = both.len().div_ceil(cs);
+    let ncl = dsteps.len().div_ceil(cs);
     let dirty_nw = ncl.div_ceil(64);
     // Statements setting the dirty bits of the readers of variable `v` (not of cluster `skip`,
     // the writer's own; an array write marks only the clusters after the writer's).
@@ -1717,6 +1925,18 @@ fn plan_with(
                 1,
             );
         }
+        if std::env::var_os("CARC_PROF_GEN").is_some() {
+            *src = src.replacen(
+                "    pub init_done: bool,",
+                "    pub pcnt: [u64; 4],\n    pub init_done: bool,",
+                1,
+            );
+            *src = src.replacen(
+                "            init_done: false,",
+                "            pcnt: [0; 4],\n            init_done: false,",
+                1,
+            );
+        }
         if om_words > 0 {
             *src = src.replacen(
                 "    pub init_done: bool,",
@@ -1732,22 +1952,22 @@ fn plan_with(
         if clk_words > 0 {
             *src = src.replacen(
                 "    pub init_done: bool,",
-                &format!("    pub cm: [u64; {clk_words}],\n    pub init_done: bool,"),
+                &format!("    pub cm: [u64; {clk_words}],\n    pub rn: [u64; {clk_words}],\n    pub init_done: bool,"),
                 1,
             );
             *src = src.replacen(
                 "            init_done: false,",
-                &format!("            cm: [!0u64; {clk_words}],\n            init_done: false,"),
+                &format!("            cm: [!0u64; {clk_words}],\n            rn: [0; {clk_words}],\n            init_done: false,"),
                 1,
             );
         }
     }
     let mut in_fns = String::new();
     if dirty_readers.is_some() {
-        let n = both.len();
+        let n = dsteps.len();
         let prof_gen = std::env::var_os("CARC_PROF_GEN").is_some();
         let ios: Vec<(BTreeSet<String>, BTreeSet<String>)> =
-            both.iter().map(|st| step_io(st)).collect();
+            dsteps.iter().map(|st| step_io(st)).collect();
         let mut cl_calls: Vec<String> = Vec::with_capacity(ncl);
         for c in 0..ncl {
             let lo = c * cs;
@@ -1757,10 +1977,26 @@ fn plan_with(
             for io in &ios[lo..hi] {
                 written.extend(io.1.iter().filter_map(|x| var_of(x)));
             }
+            // A reader of the variable before its last writer inside the cluster needs another
+            // pass over the cluster when the variable changed (a backward edge, which only a
+            // loop whose members run as separate steps has).
+            let self_remark = |v: usize| -> bool {
+                if is_arr(v) {
+                    return false;
+                }
+                let key = format!("s.v{v}");
+                let Some(lw) = (lo..hi).rev().find(|i| ios[*i].1.contains(&key)) else {
+                    return false;
+                };
+                dirty_readers
+                    .as_ref()
+                    .and_then(|r| r.get(&v))
+                    .is_some_and(|rs| rs.iter().any(|r| (lo..hi).contains(r) && *r < lw))
+            };
             let outs: Vec<usize> = written
                 .iter()
                 .copied()
-                .filter(|v| !marks_for(*v, Some(c)).is_empty())
+                .filter(|v| !marks_for(*v, Some(c)).is_empty() || self_remark(*v))
                 .collect();
             let mut a = String::new();
             for (j, v) in outs.iter().enumerate() {
@@ -1768,7 +2004,7 @@ fn plan_with(
                     let _ = write!(a, "let o{j} = s.v{v}; ");
                 }
             }
-            for (i, st) in both.iter().enumerate().take(hi).skip(lo) {
+            for (i, st) in dsteps.iter().enumerate().take(hi).skip(lo) {
                 let body = steps(&[*st], &format!("dc{i}_"), &mut code, &mut functions);
                 a.push_str(&body.replace('\n', " "));
                 a.push(' ');
@@ -1812,12 +2048,27 @@ fn plan_with(
                 1u64 << (c % 64)
             ));
         }
+        // A word of dirty bits: visit the set bits in ascending order, a bit set by a cluster at a
+        // higher position in the same pass is seen in that pass, one at a lower position in the next
+        // (what a scan over the 64 bits did, without testing the clear ones). `CARC_OLD_DW=1`
+        // (generation time) keeps the scan for an A/B run.
+        let old_dw = std::env::var_os("CARC_OLD_DW").is_some();
         for (w, chunk) in cl_calls.chunks(64).enumerate() {
-            let _ = writeln!(
-                code,
-                "#[inline(never)]\nfn dw{w}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n  while s.dm[{w}] != 0 {{\n{}\n  }}\n}}\n",
-                chunk.join("\n")
-            );
+            if old_dw {
+                let _ = writeln!(
+                    code,
+                    "#[inline(never)]\nfn dw{w}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n  while s.dm[{w}] != 0 {{\n{}\n  }}\n}}\n",
+                    chunk.join("\n")
+                );
+            } else {
+                let arms: String = (0..chunk.len())
+                    .map(|b| format!("        {b} => dc{}(s, k),\n", w * 64 + b))
+                    .collect();
+                let _ = writeln!(
+                    code,
+                    "#[inline(never)]\nfn dw{w}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    while s.dm[{w}] != 0 {{\n        let mut pos = 0u32;\n        loop {{\n            let m = s.dm[{w}] & (u64::MAX << pos);\n            if m == 0 {{\n                break;\n            }}\n            let b = m.trailing_zeros();\n            s.dm[{w}] &= !(1u64 << b);\n            match b {{\n{arms}                _ => {{}}\n            }}\n            if b == 63 {{\n                break;\n            }}\n            pos = b + 1;\n        }}\n    }}\n}}\n"
+                );
+            }
             functions += 1;
         }
         let cnt1 = if prof_gen {
@@ -1997,25 +2248,10 @@ fn plan_with(
     let mut copyin = String::new();
     let mut run = String::new();
     let mut commit = String::new();
-    // Groups whose triggers are the same after aliasing run under one flag.
-    let mut gmap: HashMap<Vec<usize>, usize> = HashMap::new();
-    let mut mgroups: Vec<(Vec<usize>, Vec<UnitRef>)> = Vec::new();
-    for g in &sch.clocked {
-        let mut lead: Vec<usize> = g
-            .triggers
-            .iter()
-            .map(|t| leader[&(sch.triggers[t.index()].edge, trig_cur[t.index()].clone())])
-            .collect();
-        lead.sort_unstable();
-        lead.dedup();
-        match gmap.get(&lead) {
-            Some(&i) => mgroups[i].1.extend(g.units.iter().cloned()),
-            None => {
-                gmap.insert(lead.clone(), mgroups.len());
-                mgroups.push((lead, g.units.clone()));
-            }
-        }
-    }
+    let mut fw_set = String::new();
+    let clk_words_n = clk_words;
+    let mut arm_run: Vec<Vec<(usize, String)>> = vec![Vec::new(); clk_words_n];
+    let mut arm_commit: Vec<Vec<(usize, String)>> = vec![Vec::new(); clk_words_n];
     for (gi, (gtrigs, gunits)) in mgroups.iter().enumerate() {
         let cond: Vec<String> = gtrigs.iter().map(|t| format!("t{t}")).collect();
         let _ = writeln!(
@@ -2042,6 +2278,7 @@ fn plan_with(
         let mut shadow_seen: BTreeSet<String> = BTreeSet::new();
         let mut partial_seen: BTreeSet<String> = BTreeSet::new();
         let (mut gcopy, mut gcommit) = (String::new(), String::new());
+        let mut gbits: Vec<usize> = Vec::new();
         for u in gunits {
             let i = &insts[&u.inst];
             // Blocking (and direct) stores of the unit that comb steps read set their dirty bits.
@@ -2069,23 +2306,56 @@ fn plan_with(
             } else {
                 format!("{{ {wrap_pre}{}{wrap_post} }}", call(u))
             };
-            match clk_bit.get(&(i.def.index(), u.unit.index())) {
-                Some(b) => ucalls.push(format!(
-                    "if s.cm[{}] & {:#x}u64 != 0 {{ s.cm[{}] &= !{:#x}u64; {inner} }}",
-                    b / 64,
-                    1u64 << (b % 64),
-                    b / 64,
-                    1u64 << (b % 64)
-                )),
-                None => ucalls.push(inner),
+            let prof_gen = std::env::var_os("CARC_PROF_GEN").is_some();
+            let ukey = (i.def.index(), u.unit.index());
+            let mut pending_arm: Option<(usize, String, String)> = None;
+            if use_disp {
+                // run from the dispatch of the unit's `cm` word; the unit's bit is cleared there
+                let b = clk_bit[&ukey];
+                let cdecl = if sys_units.contains(&ukey) {
+                    "let c = &mut k.ctx; "
+                } else {
+                    ""
+                };
+                let cnt = if prof_gen { "s.pcnt[0] += 1; " } else { "" };
+                pending_arm = Some((b, format!("{cdecl}{cnt}"), inner.clone()));
+                gbits.push(b);
+            } else {
+                match clk_bit.get(&ukey) {
+                    Some(b) if prof_gen => ucalls.push(format!(
+                        "if s.cm[{}] & {:#x}u64 != 0 {{ s.cm[{}] &= !{:#x}u64; s.pcnt[0] += 1; {inner} }} else {{ s.pcnt[1] += 1; }}",
+                        b / 64,
+                        1u64 << (b % 64),
+                        b / 64,
+                        1u64 << (b % 64)
+                    )),
+                    Some(b) => ucalls.push(format!(
+                        "if s.cm[{}] & {:#x}u64 != 0 {{ s.cm[{}] &= !{:#x}u64; {inner} }}",
+                        b / 64,
+                        1u64 << (b % 64),
+                        b / 64,
+                        1u64 << (b % 64)
+                    )),
+                    None => ucalls.push(inner),
+                }
             }
-            if let Some((_, wr)) = fn_io.get(&(i.def.index(), u.unit.index())) {
+            // the commit of the unit's non-blocking targets (use_disp: run for the units that ran)
+            let mut ucommit = String::new();
+            let mut ucopy = String::new();
+            let mut unit_seen: BTreeSet<String> = BTreeSet::new();
+            if let Some((_, wr)) = fn_io.get(&ukey) {
                 for (pre, v, owner, nba, partial) in wr {
                     if *nba {
                         let full = format!("{}{}", i.path, &pre[1..]);
                         let key = format!("{full}.{v}");
-                        if shadow_seen.insert(key.clone()) {
+                        let first = if use_disp {
+                            unit_seen.insert(key.clone())
+                        } else {
+                            shadow_seen.insert(key.clone())
+                        };
+                        if first {
                             let m = marks_for(*v, None);
+                            let out = if use_disp { &mut ucommit } else { &mut gcommit };
                             if let Some(na) = nat_array(d, *owner, carc_ir::VarId::new(*v)) {
                                 let upd = if na.ew > 128 {
                                     "for k in 0..e.len() { e[k] = (e[k] & !m[k]) | (x[k] & m[k]); }"
@@ -2093,14 +2363,19 @@ fn plan_with(
                                     "*e = (*e & !m) | (x & m);"
                                 };
                                 let _ = writeln!(
-                                    gcommit,
+                                    out,
                                     "            if !{full}.q{v}.is_empty() {{ for (p, x, m) in {full}.q{v}.drain(..) {{ let e = &mut {full}.v{v}[p]; {upd} }} {m} }}"
                                 );
                             } else if m.is_empty() {
-                                let _ = writeln!(gcommit, "            {full}.v{v} = {full}.n{v};");
+                                let _ = writeln!(out, "            {full}.v{v} = {full}.n{v};");
+                            } else if prof_gen {
+                                let _ = writeln!(
+                                    out,
+                                    "            s.pcnt[3] += 1; if {full}.v{v} != {full}.n{v} {{ s.pcnt[2] += 1; {full}.v{v} = {full}.n{v}; {m} }}"
+                                );
                             } else {
                                 let _ = writeln!(
-                                    gcommit,
+                                    out,
                                     "            if {full}.v{v} != {full}.n{v} {{ {full}.v{v} = {full}.n{v}; {m} }}"
                                 );
                             }
@@ -2108,10 +2383,27 @@ fn plan_with(
                         // A shadow needs the old value only when some store leaves bits or
                         // paths unwritten.
                         if *partial && partial_seen.insert(key) {
-                            let _ = writeln!(gcopy, "            {full}.n{v} = {full}.v{v};");
+                            // The only static writer of the variable copies it just before it runs
+                            // (nothing else can leave `n` stale in between); several writers share
+                            // one copy per group, before the first of them.
+                            if use_disp
+                                && nwriters.get(&format!("{full}.v{v}")) == Some(&1)
+                                && std::env::var_os("CARC_OLD_COPYIN").is_none()
+                            {
+                                let _ = write!(ucopy, "{full}.n{v} = {full}.v{v}; ");
+                            } else {
+                                let _ = writeln!(gcopy, "            {full}.n{v} = {full}.v{v};");
+                            }
                         }
                     }
                 }
+            }
+            if let Some((b, pre, inner)) = pending_arm.take() {
+                arm_run[b / 64].push((b % 64, format!("{{ {pre}{ucopy}{inner} }}")));
+            }
+            if use_disp && !ucommit.is_empty() {
+                let b = clk_bit[&ukey];
+                arm_commit[b / 64].push((b % 64, ucommit));
             }
         }
         let mut gfns = 0;
@@ -2119,22 +2411,41 @@ fn plan_with(
             .iter()
             .any(|u| sys_units.contains(&(insts[&u.inst].def.index(), u.unit.index())));
         any_sys |= gsys;
-        let body = chunked_c(
-            &format!("grp{gi}"),
-            tdi,
-            &ucalls,
-            &mut code,
-            &mut gfns,
-            if gsys {
-                ChunkArgs::Context
+        if use_disp {
+            // the group's units become runnable when its flag is up: one branch-free OR per word
+            let mut masks: BTreeMap<usize, u64> = BTreeMap::new();
+            for b in &gbits {
+                *masks.entry(b / 64).or_default() |= 1u64 << (b % 64);
+            }
+            for (w, m) in masks {
+                let _ = writeln!(
+                    fw_set,
+                    "        fw[{w}] |= (g{gi} as u64).wrapping_neg() & {m:#x}u64;"
+                );
+            }
+        } else {
+            let body = chunked_c(
+                &format!("grp{gi}"),
+                tdi,
+                &ucalls,
+                &mut code,
+                &mut gfns,
+                if gsys {
+                    ChunkArgs::Context
+                } else {
+                    ChunkArgs::State
+                },
+                max_ops,
+            );
+            functions += gfns;
+            let cdecl = if gsys { "let c = &mut k.ctx; " } else { "" };
+            let gcnt = if std::env::var_os("CARC_PROF_GEN").is_some() {
+                "k.counts[4] += 1; "
             } else {
-                ChunkArgs::State
-            },
-            max_ops,
-        );
-        functions += gfns;
-        let cdecl = if gsys { "let c = &mut k.ctx; " } else { "" };
-        let _ = writeln!(run, "        if g{gi} {{ {cdecl}\n{body}\n        }}");
+                ""
+            };
+            let _ = writeln!(run, "        if g{gi} {{ {gcnt}{cdecl}\n{body}\n        }}");
+        }
         // One statement per line; long lists become functions so no function grows past the
         // cap of docs/spikes/s1-build-time.md.
         let lines = |t: &str| -> Vec<String> { t.lines().map(str::to_string).collect() };
@@ -2159,6 +2470,51 @@ fn plan_with(
                 max_ops,
             );
             let _ = writeln!(commit, "        if g{gi} {{\n{b}\n        }}");
+        }
+    }
+    if use_disp {
+        // one function per `cm` word: run the dirty units of the fired groups in bit order, then
+        // (a second function) commit the targets of the units that ran
+        let always: Vec<u64> = (0..clk_words)
+            .map(|w| {
+                clk_always
+                    .iter()
+                    .filter(|b| *b / 64 == w)
+                    .fold(0u64, |m, b| m | (1u64 << (b % 64)))
+            })
+            .collect();
+        for w in 0..clk_words {
+            let arms: String = arm_run[w]
+                .iter()
+                .map(|(b, t)| format!("            {b} => {t}\n"))
+                .collect();
+            let or_always = if always[w] != 0 {
+                format!("    s.cm[{w}] |= {:#x}u64;\n", always[w])
+            } else {
+                String::new()
+            };
+            let _ = write!(
+                code,
+                "#[inline(never)]\nfn crun{w}(s: &mut D{tdi}, k: &mut Kernel<World>, fw: u64) {{\n{or_always}    let mut pos = 0u32;\n    loop {{\n        let m = s.cm[{w}] & fw & (u64::MAX << pos);\n        if m == 0 {{\n            break;\n        }}\n        let b = m.trailing_zeros();\n        let bit = 1u64 << b;\n        s.cm[{w}] &= !bit;\n        s.rn[{w}] |= bit;\n        match b {{\n{arms}            _ => {{}}\n        }}\n        if b == 63 {{\n            break;\n        }}\n        pos = b + 1;\n    }}\n}}\n\n"
+            );
+            functions += 1;
+            let arms: String = arm_commit[w]
+                .iter()
+                .map(|(b, t)| format!("            {b} => {{\n{t}            }}\n"))
+                .collect();
+            let _ = write!(
+                code,
+                "#[inline(never)]\nfn ccm{w}(s: &mut D{tdi}) {{\n    let mut m = s.rn[{w}];\n    s.rn[{w}] = 0;\n    while m != 0 {{\n        let b = m.trailing_zeros();\n        m &= m - 1;\n        match b {{\n{arms}            _ => {{}}\n        }}\n    }}\n}}\n\n"
+            );
+            functions += 1;
+        }
+        let mut r = format!("        let mut fw = [0u64; {clk_words}];\n{fw_set}");
+        for w in 0..clk_words {
+            let _ = writeln!(r, "        if fw[{w}] != 0 {{ crun{w}(s, k, fw[{w}]); }}");
+        }
+        run = r;
+        for w in 0..clk_words {
+            let _ = writeln!(commit, "        if s.rn[{w}] != 0 {{ ccm{w}(s); }}");
         }
     }
     let any_expr = if any.is_empty() {
@@ -2474,6 +2830,11 @@ fn plan_with(
     } else {
         ""
     };
+    let pcn = if std::env::var_os("CARC_PROF_GEN").is_some() {
+        "    k.counts[8] = s.pcnt[0];\n    k.counts[9] = s.pcnt[1];\n    k.counts[10] = s.pcnt[2];\n    k.counts[11] = s.pcnt[3];\n"
+    } else {
+        ""
+    };
     let (p5, p6, p7, p8, p9, p10) = (pf(5), pf(6), pf(7), pf(8), pf(9), pf(10));
     // thousands of clocked groups: the flags move into arrays and the sections into functions
     // (`evalsplit.rs`), so no single function holds the whole schedule
@@ -2525,7 +2886,7 @@ fn plan_with(
             break;
         }}
 {one_round}    }}
-{citer}{p6}{resync}{notify}    if dfr {{
+{citer}{pcn}{p6}{resync}{notify}    if dfr {{
         s.pm = true;
         k.late_static = true;
     }}

@@ -502,7 +502,7 @@ pub struct Kernel<W> {
     /// examined, waiters sorted, static evaluations).
     stats: [u64; 5],
     /// Counters the generated code bumps (`CARC_PROF_GEN=1`): comb steps run, clocked unit calls.
-    pub counts: [u64; 8],
+    pub counts: [u64; 16],
     /// Zero-delay loop guard (0 = 50 million).
     pub max_activations: u64,
     /// `CARC_RT_LOOPDIAG`: histogram of the thread activations of the last 100000 before the
@@ -741,6 +741,10 @@ impl<W> Drop for Kernel<W> {
                     self.counts[6],
                     self.counts[7]
                 );
+                eprintln!(
+                    "CARC_RT_STATS counts2 clocked_units_run={} clocked_units_skipped={} commits_changed={} commits_examined={}",
+                    self.counts[8], self.counts[9], self.counts[10], self.counts[11]
+                );
             }
         }
     }
@@ -783,7 +787,7 @@ impl<W> Kernel<W> {
             running: 0,
             activations: 0,
             stats: [0; 5],
-            counts: [0; 8],
+            counts: [0; 16],
             max_activations: std::env::var("CARC_RT_MAXACT")
                 .ok()
                 .and_then(|v| v.parse().ok())

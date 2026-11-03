@@ -497,6 +497,23 @@ fn plan_with(
             other_units.insert((insts[&u.inst].def.index(), u.unit.index()));
         }
     }
+    // Static readers of a plain copy read its source (docs/skipping.md; `CARC_NO_FWD=1` keeps the
+    // reads). Single-instance designs only: the variable numbers are those of the top Definition.
+    let cfwd = if insts.len() == 1
+        && std::env::var_os("CARC_NO_DIRTY").is_none()
+        && !all_dynamic
+        && !OBSERVE_ALL.with(|c| c.get())
+        && carc_schedule::fwd::enabled()
+    {
+        carc_schedule::fwd::copy_forwards(&sch, d, &an)
+    } else {
+        Default::default()
+    };
+    if std::env::var_os("CARC_NATIVE_LOG").is_some()
+        || std::env::var_os("CARC_SCHED_DEBUG").is_some()
+    {
+        eprintln!("carc-native: copy forwarding: {} variables", cfwd.map.len());
+    }
     let mut unit_text: BTreeMap<(usize, usize), (String, usize)> = BTreeMap::new();
     let mut level_fields: BTreeMap<usize, (String, String)> = BTreeMap::new();
     // functions called by the units, generated once each
@@ -516,6 +533,9 @@ fn plan_with(
         let mut f = Fast::new(d, def, &kids, body, "s")
             .with_warn(warn_ok)
             .with_funcs(fsink.clone());
+        if def == top_def && !cfwd.map.is_empty() {
+            f = f.with_fwd(cfwd.map.clone());
+        }
         // A clocked unit that suspends inside its body: prefix here, continuation event-driven.
         let split_pid = match unit.origin {
             UnitOrigin::Proc(p)
@@ -1379,6 +1399,10 @@ fn plan_with(
                 .with_warn(warn_ok)
                 .with_funcs(fsink.clone())
                 .with_direct(direct);
+            // (the same forwarding as the first emission: the copy may be gone)
+            if def == top_def && !cfwd.map.is_empty() {
+                f = f.with_fwd(cfwd.map.clone());
+            }
             if sys_units.contains(&(di, ui)) {
                 let (tf, unit, scope) = sys_cfg(di);
                 f = f.with_sys(tf, unit, scope);
@@ -1406,6 +1430,28 @@ fn plan_with(
     }
 
     let mut dead: BTreeSet<(usize, usize)> = BTreeSet::new();
+    // A forwarded copy nothing reads any more (no emitted read, trigger or event-driven use)
+    for (b, u) in &cfwd.unit {
+        let w = format!("s.v{b}");
+        let trig_use = trig_cur
+            .iter()
+            .any(|t| *t == w || (!is_plain(t) && mentions(t, &w)));
+        if !reads_all.contains(&w)
+            && !trig_use
+            && !dyn_refs.contains(b)
+            && !dyn_evt.contains(b)
+            && !dyn_writes.contains(b)
+            && !init_refs.contains(b)
+        {
+            dead.insert((u.inst.index(), u.unit.index()));
+        }
+    }
+    // The alias rules below (a copy dead when no unit reads its target, dynamic reads redirected to
+    // the source) were decided for designs whose static units read the copy: keep deciding them as
+    // if the forwarded reads were still there.
+    for b in &cfwd.was_read {
+        reads_all.insert(format!("s.v{b}"));
+    }
     for (w, u) in &alias_unit {
         // Top variables may be read by dynamic code, so only child variables can die.
         if !reads_all.contains(w) && w.contains(".c") {

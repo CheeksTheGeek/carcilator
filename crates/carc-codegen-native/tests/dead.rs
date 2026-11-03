@@ -40,8 +40,14 @@ fn unobserved_logic_is_not_in_the_static_schedule() {
     let got_off = run_generated(&d, "dead_off");
     let off = last_static_units();
     unsafe { std::env::remove_var("CARC_NO_DEAD") };
-    assert_eq!(want, got, "native (dead logic removed) differs from the interpreter");
-    assert_eq!(want, got_off, "native (switch off) differs from the interpreter");
+    assert_eq!(
+        want, got,
+        "native (dead logic removed) differs from the interpreter"
+    );
+    assert_eq!(
+        want, got_off,
+        "native (switch off) differs from the interpreter"
+    );
     assert!(on > 0 && off > 0, "static path taken: {on} {off}");
     // unused1..3, the unread child outputs (copy of the clock, dead_y) and their connections
     assert!(

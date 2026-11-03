@@ -506,6 +506,8 @@ pub(crate) struct Fast<'a> {
     sink_at: HashMap<usize, Vec<(String, usize)>>,
     /// Top variables a dynamic process reads from their canonical source path (see the plan).
     lazy: HashMap<usize, String>,
+    /// Copy forwarding (`carc_schedule::fwd`): a static unit reads top variable `.0` from `.1`.
+    fwd: HashMap<usize, usize>,
     /// A static (clocked) unit may print and finish: ticks per time unit, time unit exponent and
     /// the `%m` scope (`None` below the top: `%m` is refused). Such a unit takes `c: &mut Context`.
     sys: Option<(u64, i32, Option<String>)>,
@@ -643,6 +645,7 @@ impl<'a> Fast<'a> {
             sunk: std::collections::HashSet::new(),
             sink_at: HashMap::new(),
             lazy: HashMap::new(),
+            fwd: HashMap::new(),
             sys: None,
             funcs: None,
             strs: HashMap::new(),
@@ -663,6 +666,12 @@ impl<'a> Fast<'a> {
     /// Let the body call user functions; they are generated into `f`.
     pub fn with_funcs(mut self, f: Funcs) -> Self {
         self.funcs = Some(f);
+        self
+    }
+
+    /// Static units read these top variables (copy targets) from their sources.
+    pub fn with_fwd(mut self, f: HashMap<usize, usize>) -> Self {
+        self.fwd = f;
         self
     }
 
@@ -1037,7 +1046,15 @@ impl<'a> Fast<'a> {
     }
 
     fn read_place(&mut self, p: &Place, vw: u32) -> Res<String> {
-        let l = self.resolve(p)?;
+        let mut l = self.resolve(p)?;
+        if self.proc.is_none()
+            && !self.fwd.is_empty()
+            && let Root::Field(pre, v, _) = &mut l.root
+            && *pre == self.st
+            && let Some(src) = self.fwd.get(v)
+        {
+            *v = *src;
+        }
         if self.whole_array(&l) {
             return unsup("whole unpacked array read");
         }

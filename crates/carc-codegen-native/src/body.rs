@@ -88,7 +88,7 @@ pub(crate) struct Cx<'a> {
     /// Static-lifetime functions (their locals live in the world).
     pub statics: std::collections::BTreeSet<usize>,
     /// Variables the static partition reads: a dynamic store to one sets `k.static_dirty`.
-    pub dirty: std::collections::BTreeSet<usize>,
+    pub dirty: std::rc::Rc<std::collections::BTreeSet<usize>>,
     /// Top variables stored as native fields of `w.sd` (index to width): reached through
     /// `bv`/`ub` conversions by this BitVec emitter.
     pub native: HashMap<usize, u32>,
@@ -253,7 +253,7 @@ impl<'a> Cx<'a> {
             need: Vec::new(),
             seen: std::collections::BTreeSet::new(),
             statics: std::collections::BTreeSet::new(),
-            dirty: std::collections::BTreeSet::new(),
+            dirty: Default::default(),
             native: HashMap::new(),
             native_arr: std::collections::BTreeSet::new(),
             flat_names: false,

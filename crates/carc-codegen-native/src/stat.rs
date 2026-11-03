@@ -46,7 +46,7 @@ pub(crate) struct Plan {
     /// width): only fast-emitted dynamic code may touch them.
     pub nat_arr: HashMap<usize, u32>,
     /// Top variables the static part reads: a dynamic write sets `static_dirty`.
-    pub inputs: BTreeSet<usize>,
+    pub inputs: std::rc::Rc<BTreeSet<usize>>,
     /// Processes of the top Definition run by the static part (not spawned as threads).
     pub skip: BTreeSet<usize>,
     /// Top Definition id.
@@ -745,7 +745,7 @@ fn plan_with(
                 tf: 1,
                 unit: 0,
                 scope: String::new(),
-                dirty: BTreeSet::new(),
+                dirty: Default::default(),
                 completion: String::new(),
             };
             let fa = Fast::new(d, top_def, &kids, &dd.bodies[p.body], "w.sd");
@@ -2360,7 +2360,7 @@ fn plan_with(
         deps,
         nat: nat_top,
         nat_arr,
-        inputs,
+        inputs: std::rc::Rc::new(inputs),
         skip,
         top_def: tdi,
         units: statics.len(),

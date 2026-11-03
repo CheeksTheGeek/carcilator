@@ -439,7 +439,7 @@ pub(crate) struct ProcCfg {
     /// `%m` scope.
     pub scope: String,
     /// Variables the static partition reads: a store sets `k.static_dirty`.
-    pub dirty: BTreeSet<usize>,
+    pub dirty: std::rc::Rc<BTreeSet<usize>>,
     /// Statements run when an iteration completes (after the frame reset).
     pub completion: String,
 }

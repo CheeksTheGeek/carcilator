@@ -1031,7 +1031,11 @@ mod sel_tests {
                     let s = a.sel(lsb, width);
                     assert!(a.sel_eq(lsb, &s), "w={w} lsb={lsb} width={width}");
                     let other = b.sel(lsb, width);
-                    assert_eq!(a.sel_eq(lsb, &other), s == other, "w={w} lsb={lsb} width={width}");
+                    assert_eq!(
+                        a.sel_eq(lsb, &other),
+                        s == other,
+                        "w={w} lsb={lsb} width={width}"
+                    );
                     let mut d = BitVec::zero(width);
                     a.sel_into(lsb, &mut d);
                     assert_eq!(d, s, "w={w} lsb={lsb} width={width}");

@@ -2476,6 +2476,8 @@ fn plan_with(
         let ios: Vec<(BTreeSet<String>, BTreeSet<String>)> =
             dsteps.iter().map(|st| step_io(st)).collect();
         let mut cl_calls: Vec<String> = Vec::with_capacity(ncl);
+        let mut skip_masks_out: Option<String> =
+            std::env::var_os("CARC_SKIP_MASKS").map(|_| String::new());
         for c in 0..ncl {
             let lo = c * cs;
             let hi = ((c + 1) * cs).min(n);
@@ -2505,6 +2507,46 @@ fn plan_with(
                 .copied()
                 .filter(|v| !marks_for(*v, Some(c)).is_empty() || self_remark(*v))
                 .collect();
+            // `CARC_SKIP_MASKS=<file>` (measurement only, docs/skipping.md): one line per cluster
+            // with the bit intervals of every variable its units read (`v<var>:<lo>-<hi>`, a `*`
+            // marks an inexact interval) and the variables it writes.
+            if skip_masks_out.is_some() {
+                let mut line = format!("c {c} units {}", hi - lo);
+                let mut rd: BTreeMap<usize, Vec<(u64, u64, bool)>> = BTreeMap::new();
+                for st in &dsteps[lo..hi] {
+                    for u in st.units() {
+                        let def = insts[&u.inst].def;
+                        let da = &an.defs[def];
+                        let un = &da.units[u.unit];
+                        for acc in un.reads.iter().chain(un.trigger.iter()) {
+                            if let carc_analyze::slots::SlotKind::Var(v) =
+                                &da.slots.slots[acc.slot].kind
+                            {
+                                rd.entry(v.index())
+                                    .or_default()
+                                    .push((acc.lo, acc.hi, acc.exact));
+                            }
+                        }
+                    }
+                }
+                line.push_str(" r");
+                for (v, ivs) in &rd {
+                    let mut ivs = ivs.clone();
+                    ivs.sort_unstable();
+                    ivs.dedup();
+                    for (l, h, ex) in ivs {
+                        let _ = write!(line, " v{v}:{l}-{h}{}", if ex { "" } else { "*" });
+                    }
+                }
+                line.push_str(" w");
+                for v in &written {
+                    let _ = write!(line, " v{v}");
+                }
+                if let Some(o) = skip_masks_out.as_mut() {
+                    o.push_str(&line);
+                    o.push('\n');
+                }
+            }
             let mut a = String::new();
             for (j, v) in outs.iter().enumerate() {
                 if !is_arr(*v) {
@@ -2609,6 +2651,9 @@ fn plan_with(
                 c / 64,
                 1u64 << (c % 64)
             ));
+        }
+        if let (Some(o), Some(p)) = (skip_masks_out.as_ref(), std::env::var_os("CARC_SKIP_MASKS")) {
+            let _ = std::fs::write(p, o);
         }
         // A word of dirty bits: visit the set bits in ascending order, a bit set by a cluster at a
         // higher position in the same pass is seen in that pass, one at a lower position in the next

@@ -949,6 +949,25 @@ fn clock_copies_by_continuous_assignment_share_one_trigger() {
     );
 }
 
+/// `initial clk = 0; ... always #5 clk = ~clk;` with flops on the clock: the generator waits before
+/// its first write, so the two writers of `clk` are ordered and every flop stays a static unit
+/// (it used to drag the `initial` and, through the shared registers, all the flops onto the event
+/// kernel: 97x slower than Verilator on 192 flops). Red first: `CARC_NO_CLKGEN_RULE=1`.
+#[test]
+fn clock_generator_beside_an_initial_keeps_the_flops_static() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/clkgen_initial.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "clkgen_initial");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("sum="), "{}", got.1);
+    assert!(
+        last_static_units() >= 5,
+        "the flops went dynamic: {} static units",
+        last_static_units()
+    );
+}
+
 /// A loop that holds state (a NOR latch from two assigns, fed by flops so it is not glitch-fed)
 /// is not proven: it stays an iterated settle loop in the dirty-driven evaluation too.
 #[test]

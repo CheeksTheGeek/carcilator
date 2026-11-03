@@ -833,6 +833,31 @@ impl<'a> Sched<'a> {
                 .all(|r| matches!(r, DynReason::Timed | DynReason::Suspends | DynReason::Forks))
     }
 
+    /// Does the process wait for a delay before it writes anything (`always #5 ...`)?
+    fn delays_first(&self, i: usize) -> bool {
+        let (da, r) = self.local(i);
+        let Some((_, body)) = proc_body(self.d, da.def, &da.units[r.unit]) else {
+            return false;
+        };
+        let mut b = body.entry;
+        for _ in 0..4 {
+            let blk = &body.blocks[b];
+            if blk
+                .ops
+                .iter()
+                .any(|v| !matches!(body.values[*v].op, Op::Read(_) | Op::Const(_)))
+            {
+                return false;
+            }
+            match &blk.term {
+                Terminator::Delay { .. } => return true,
+                Terminator::Jump(t) => b = *t,
+                _ => return false,
+            }
+        }
+        false
+    }
+
     /// Storage a dynamic unit's correctness depends on being up to date when it runs.
     fn needs(&self, i: usize) -> Vec<Access> {
         let u = self.unit(i);
@@ -1085,6 +1110,22 @@ impl<'a> Sched<'a> {
                 let n_exempt = c.units.iter().filter(|u| exempt[u.index()]).count();
                 let rest: Vec<&UnitId> = c.units.iter().filter(|u| !exempt[u.index()]).collect();
                 if n_exempt == 1 && rest.len() == 1 && units[*rest[0]].class == UnitClass::Clocked {
+                    continue;
+                }
+                // The usual clock generator: a one-shot `initial` sets `clk = 0` at time zero, and
+                // `always #5 clk = ~clk;` first waits, so its writes come strictly after the
+                // `initial` body ran to its end (the interpreter runs a time step's processes to
+                // their first wait before time advances). Nothing else writes the bits.
+                if rest.is_empty()
+                    && std::env::var_os("CARC_NO_CLKGEN_RULE").is_none()
+                    && c.units.len() == 2
+                    && c.units.iter().any(|u| {
+                        units[*u].class == UnitClass::Initial && self.why[u.index()].is_empty()
+                    })
+                    && c.units.iter().any(|u| {
+                        units[*u].class == UnitClass::Timed && self.delays_first(u.index())
+                    })
+                {
                     continue;
                 }
                 // Several clocked bodies of one instance on the same clock edge that only

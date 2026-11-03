@@ -156,6 +156,20 @@ Measured (same binary, switch on/off, `perf stat` instructions; "off" = dead log
 | C906 memcpy x400 | 2,597 | 27.093 G -> 26.472 G (-2.3%) |
 | EL2 dhry x100 | 177 | 10.848 G -> 10.528 G (-3.0%) |
 
+Cycles. The box was shared with other lanes, so single runs of one binary spread over 12.6-18 G cycles and
+no cycle number from them is reported. With the run pinned to four CPUs, the best of eight interleaved runs
+(E902 cmark x1, `perf stat -e cycles:u,instructions:u,branch-misses:u`): forwarding off 14.06 G cycles,
+26.00 G instructions, 48.9 M branch misses; forwarding on 12.94 G cycles (-7.9%), 24.32 G instructions
+(-6.5%), 49.4 M branch misses (unchanged). C906 and EL2 cycles were not measured this way.
+
+Full runs at the RTLMeter iteration counts (forwarding and dead logic on, native-only binary):
+
+| run | stdout vs Verilator's reference | wall (shared box) | instructions |
+|---|---|---|---|
+| E902 cmark x120 | identical | 362 s | 2.615 T |
+| EL2 dhry x17500 | identical | 143 s | 1.125 T |
+| C906 memcpy x7000 | identical except one extra `simulation finished successfully` banner after `TEST PASSED`, printed by the baseline too (see below) | 146 s | 0.432 T |
+
 ## 4. Not built, with the numbers
 
 * **Symbolic clock-network evaluation (ICG / gate / mux nets per edge).** The clock network proper is

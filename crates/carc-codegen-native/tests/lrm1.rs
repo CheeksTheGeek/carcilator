@@ -375,3 +375,26 @@ endmodule
         ],
     );
 }
+
+#[test]
+fn unpacked_struct_member_defaults_apply_to_the_variable() {
+    same(
+        "lrm1_structdef",
+        r#"
+module t;
+  parameter c = 4'h5;
+  struct {
+    bit [3:0] lo = c;
+    bit [3:0] hi;
+    int n = 7;
+  } p1;
+  initial begin
+    p1.hi = 4'ha;
+    $display("hi=%h lo=%h n=%0d", p1.hi, p1.lo, p1.n);
+    $finish;
+  end
+endmodule
+"#,
+        &["hi=a lo=5 n=7"],
+    );
+}

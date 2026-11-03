@@ -106,12 +106,81 @@ pub fn resolved_files(opts: &Options) -> Vec<String> {
 
 /// The slang argument vector (without a program name) for `opts`.
 /// `allow_use_before_declare` adds slang's `--allow-use-before-declare`.
+/// Exponent (a power of ten of a second) of one `<1|10|100><unit>` word of `--timescale`
+/// (`VTimescale::VTimescale(const string&)`), or `None` when it is not one.
+fn timescale_word(w: &str) -> Option<i8> {
+    let w = w.trim();
+    let digits = w.bytes().take_while(u8::is_ascii_digit).count();
+    let mag = match &w[..digits] {
+        "1" => 0,
+        "10" => 1,
+        "100" => 2,
+        _ => return None,
+    };
+    let base = match &w[digits..] {
+        "s" => 0,
+        "ms" => -3,
+        "us" => -6,
+        "ns" => -9,
+        "ps" => -12,
+        "fs" => -15,
+        "as" => -18,
+        _ => return None,
+    };
+    Some(base + mag)
+}
+
+/// The unit and precision exponents `text` (`unit`, `unit/prec` or, for the override, `/prec`)
+/// names (`VTimescale::parseSlashed`, V3Options.cpp:231). A malformed word is `None`.
+pub fn parse_timescale(text: &str) -> (Option<i8>, Option<i8>) {
+    let (u, p) = text.split_once('/').unwrap_or((text, ""));
+    (timescale_word(u), timescale_word(p))
+}
+
+fn exp_word(e: i8) -> String {
+    let (unit, mag) = match e.rem_euclid(3) {
+        0 => (e, "1"),
+        1 => (e - 1, "10"),
+        _ => (e - 2, "100"),
+    };
+    let u = match unit {
+        0 => "s",
+        -3 => "ms",
+        -6 => "us",
+        -9 => "ns",
+        -12 => "ps",
+        -15 => "fs",
+        _ => "as",
+    };
+    format!("{mag}{u}")
+}
+
+/// The default time unit and precision of a module without `timescale`: `--timescale-override`
+/// wins over `--timescale` (V3Options.cpp:1878-1898), a missing half is Verilator's 1ps
+/// (`VTimescale::TS_DEFAULT`). `None` when neither option is given (slang's own default).
+pub fn default_timescale(opts: &Options) -> Option<String> {
+    let (tu, tp) = parse_timescale(&opts.timescale);
+    let (ou, op) = parse_timescale(&opts.timescale_override);
+    let unit = ou.or(tu);
+    let prec = op.or(tp);
+    if unit.is_none() && prec.is_none() {
+        return None;
+    }
+    let unit = unit.unwrap_or(-12);
+    let prec = prec.unwrap_or(-12).min(unit);
+    Some(format!("{}/{}", exp_word(unit), exp_word(prec)))
+}
+
 pub fn driver_args(opts: &Options, diag: &Diag, allow_use_before_declare: bool) -> Vec<String> {
     let mut a: Vec<String> = Vec::new();
     let mut push = |s: &str| a.push(s.to_string());
 
     push("--std");
     push(slang_std(&opts.default_language));
+    if let Some(ts) = default_timescale(opts) {
+        push("--timescale");
+        push(&ts);
+    }
 
     // Verilator feeds every source file (command-line, `-v`, `-y`) through one preprocessor, so
     // `define`s persist from file to file (`V3PreShell.cpp` `s_preprocp`, created once in `boot`,

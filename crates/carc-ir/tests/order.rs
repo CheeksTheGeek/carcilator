@@ -94,3 +94,45 @@ fn deeper_sub_hierarchies_go_first() {
         );
     }
 }
+
+/// The fanout of a module counts the *cells* that instantiate it (`V3Graph::orderDFSIterate`
+/// counts in-edges of the module vertex), not its elaborated instances. Reference (Verilator
+/// 5.053, `%m` in an `initial` of each module) for `t: p1..p4 (P: a (A: l (L))), q (Q: l1 l2 l3
+/// (L2))`: `t t.q t.q.l3 t.q.l2 t.q.l1 t.p4 t.p4.a t.p4.a.l t.p3 ...`. Counting instances made `P`
+/// (4 instances, 4 `L`) outweigh `Q` and put `p4` first.
+#[test]
+fn fanout_counts_instantiating_cells_not_instances() {
+    let mut d = Design::new();
+    let dt = d.defs.push(Definition::new("t", DefKind::Module));
+    let dp = d.defs.push(Definition::new("P", DefKind::Module));
+    let da = d.defs.push(Definition::new("A", DefKind::Module));
+    let dl = d.defs.push(Definition::new("L", DefKind::Module));
+    let dq = d.defs.push(Definition::new("Q", DefKind::Module));
+    let dl2 = d.defs.push(Definition::new("L2", DefKind::Module));
+    let t = add(&mut d, dt, "t", None);
+    d.tops.push(t);
+    let mut names = std::collections::HashMap::new();
+    names.insert(t, "t".to_string());
+    for p in ["p1", "p2", "p3", "p4"] {
+        let pi = add(&mut d, dp, p, Some(t));
+        let ai = add(&mut d, da, "a", Some(pi));
+        let li = add(&mut d, dl, "l", Some(ai));
+        names.insert(pi, format!("t.{p}"));
+        names.insert(ai, format!("t.{p}.a"));
+        names.insert(li, format!("t.{p}.a.l"));
+    }
+    let q = add(&mut d, dq, "q", Some(t));
+    names.insert(q, "t.q".to_string());
+    for l in ["l1", "l2", "l3"] {
+        let li = add(&mut d, dl2, l, Some(q));
+        names.insert(li, format!("t.q.{l}"));
+    }
+    let got: Vec<&str> = d.vl_order().iter().map(|i| names[i].as_str()).collect();
+    assert_eq!(
+        got,
+        [
+            "t", "t.q", "t.q.l3", "t.q.l2", "t.q.l1", "t.p4", "t.p4.a", "t.p4.a.l", "t.p3",
+            "t.p3.a", "t.p3.a.l", "t.p2", "t.p2.a", "t.p2.a.l", "t.p1", "t.p1.a", "t.p1.a.l"
+        ]
+    );
+}

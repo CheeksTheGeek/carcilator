@@ -281,7 +281,23 @@ impl Fast<'_> {
 /// at most 128 bits that are not parameters, with the cell they live in (a port names the storage
 /// of what it aliases, or a bit range of it). Variables whose storage does not match their
 /// declared width are left out (the process then falls back to the general emitter).
-pub(crate) fn quad_cells(cx: &crate::body::Cx<'_>, inst: usize) -> HashMap<usize, CellInfo> {
+///
+/// The map depends on the instance only, and a flat design has one instance holding every variable
+/// (flat OpenTitan: 58 000 four-state processes each building the map of 400 000 variables), so
+/// it is built once per instance and shared.
+pub(crate) fn quad_cells(
+    cx: &crate::body::Cx<'_>,
+    inst: usize,
+) -> std::rc::Rc<HashMap<usize, CellInfo>> {
+    if let Some(m) = cx.quad_memo.borrow().get(&inst) {
+        return m.clone();
+    }
+    let m = std::rc::Rc::new(quad_cells_build(cx, inst));
+    cx.quad_memo.borrow_mut().insert(inst, m.clone());
+    m
+}
+
+fn quad_cells_build(cx: &crate::body::Cx<'_>, inst: usize) -> HashMap<usize, CellInfo> {
     let d = cx.d;
     let mut m = HashMap::new();
     // `CARC_NO_QUAD=1` turns the four-state typed processes (and the persistent waiters that go

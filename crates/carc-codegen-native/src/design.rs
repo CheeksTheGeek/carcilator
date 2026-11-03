@@ -394,6 +394,16 @@ fn emit_planned_in(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
         }
         crate::fast::set_excluded_arrays(ex);
     }
+    // Developer knob (`CARCILATOR_FORCE_FLATTEN=1`): flatten every hierarchy first, to run the
+    // flattener over designs the per-Definition plan would take (regress runs find its bugs).
+    if design.insts.len() > 1
+        && lay.inline_hier
+        && std::env::var_os("CARCILATOR_FORCE_FLATTEN").is_some()
+        && let Ok(f) = carc_schedule::flatten::flatten(design)
+        && let Ok(em) = emit_planned(&f.design, testbench, lay)
+    {
+        return Ok(em);
+    }
     // `force`/`release` need every store to go through the kernel's force state: no static
     // partition (its stores are unguarded). One instance runs on the plain kernel layout, a
     // hierarchy on the hierarchical emitter.
@@ -501,12 +511,24 @@ fn emit_planned_in(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
                 Err(GenError::Unsupported(m)) => m,
                 Err(e) => e.to_string(),
             };
+            // Nothing outside the model calls its DPI exports when there is no import, no C++
+            // `main`, no VPI and no testbench: flatten then drops the exports it cannot place.
+            // Opt-in (`CARCILATOR_FLATTEN_DROP_EXPORTS=1`): the flat OpenTitan model is not yet
+            // shown to reproduce Verilator's `hello` (docs/spikes/v8-size4.md section 1c), so a
+            // design that only the export gate keeps from flattening runs hierarchically.
+            let exports_unreachable = std::env::var_os("CARCILATOR_FLATTEN_DROP_EXPORTS").is_some()
+                && design.imports.is_empty()
+                && testbench.is_none()
+                && !lay.cxx_main
+                && !lay.vpi;
             let flat = if lay.inline_hier {
-                carc_schedule::flatten::flatten(design)
-                    .map_err(|e| e.to_string())
-                    .and_then(|f| {
-                        emit_planned(&f.design, testbench, lay).map_err(|e| e.to_string())
-                    })
+                (if exports_unreachable {
+                    carc_schedule::flatten::flatten_unreachable_exports(design)
+                } else {
+                    carc_schedule::flatten::flatten(design)
+                })
+                .map_err(|e| e.to_string())
+                .and_then(|f| emit_planned(&f.design, testbench, lay).map_err(|e| e.to_string()))
             } else {
                 Err("not tried".to_string())
             };
@@ -789,6 +811,11 @@ fn emit_with(
     let mut fast_procs: BTreeSet<usize> = BTreeSet::new();
     let mut tick_procs: BTreeSet<usize> = BTreeSet::new();
     let mut spawns = String::new();
+    // `initial` blocks start untimed first, then timed (Verilator's `_eval_initial` before its
+    // coroutines): the spawn lines are cut at the first `initial` and the blocks re-sorted.
+    let mut initial_lines: Vec<(bool, usize, String)> = Vec::new();
+    let mut initial_marks: Vec<usize> = Vec::new();
+    let mut timed_memo = std::collections::HashMap::new();
     for (pid, p) in def.procs.iter_enumerated() {
         let n = pid.index();
         if matches!(
@@ -841,8 +868,12 @@ fn emit_with(
                     let mut seen = BTreeSet::new();
                     collect_rw(def, body, &mut reads, &mut writes, &mut seen)?;
                     if p.kind == ProcKind::AlwaysComb {
+                        // a read of another part of a variable the block writes stays sensitive
+                        let keep = body.comb_uncovered_reads();
                         for c in &writes {
-                            reads.remove(c);
+                            if !keep.contains(&carc_ir::VarId::new(*c)) {
+                                reads.remove(c);
+                            }
                         }
                     } else {
                         // as in the interpreter: a variable assigned before anything reads it
@@ -922,7 +953,8 @@ fn emit_with(
         // One persistent waiter instead of a re-arm after every run (see hier.rs).
         let persist = !self_retrigger
             && !crate::fast::no_quad()
-            && !body.may_suspend()
+            && crate::hier::delay_only(body)
+            && plan.as_ref().is_none_or(|pl| !pl.splits.contains_key(&n))
             && matches!(&p.sens, Sensitivity::Explicit(ev) if matches!(sk, Spawn::AlwaysSens)
                 && !Em::terms_use_handle(ev)
                 && ev.terms.iter().all(|t| t.iff.is_none() && matches!(t.place, Place::Var(_))));
@@ -1133,12 +1165,30 @@ fn emit_with(
                 let _ = writeln!(spawns, "    {{ let t = k.{ctor}(p{n}, 0); k.wake(t); }}");
             }
             _ => {
-                let _ = writeln!(
-                    spawns,
-                    "    {{ let t = k.new_thread(p{n}, 0, {st}); k.wake(t); }}"
-                );
+                let line = format!("    {{ let t = k.new_thread(p{n}, 0, {st}); k.wake(t); }}\n");
+                if matches!(sk, Spawn::Initial) {
+                    let timed = design.process_is_timed(inst, pid, &mut timed_memo);
+                    initial_marks.push(spawns.len());
+                    initial_lines.push((timed, n, line));
+                } else {
+                    spawns.push_str(&line);
+                }
             }
         }
+    }
+    // put the `initial` lines back into the slots they were cut from, untimed ones first
+    if !initial_lines.is_empty() {
+        let mut order: Vec<usize> = (0..initial_lines.len()).collect();
+        order.sort_by_key(|&k| (initial_lines[k].0, initial_lines[k].1));
+        let mut out = String::new();
+        let mut at = 0;
+        for (slot, &mark) in initial_marks.iter().enumerate() {
+            out.push_str(&spawns[at..mark]);
+            out.push_str(&initial_lines[order[slot]].2);
+            at = mark;
+        }
+        out.push_str(&spawns[at..]);
+        spawns = out;
     }
 
     // ---- functions (worklist: calls request their callees) -----------------------------------

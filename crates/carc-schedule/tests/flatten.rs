@@ -302,3 +302,34 @@ fn other_time_units_flatten_when_the_child_has_no_timing() {
         assert_eq!(a.out, c.out, "seed {seed}: output");
     }
 }
+
+/// A DPI export of a child definition: `flatten` refuses (the export dispatch of the flat design
+/// knows the top scope only), `flatten_unreachable_exports` drops it, which is what a design
+/// without any foreign caller needs (OpenTitan's `prim_util_memload`).
+#[test]
+fn exports_outside_the_top_are_dropped_when_unreachable() {
+    let defs = gen_h(3);
+    let mut b = build_h(&defs, 0);
+    let top = b.d.insts[b.d.tops[0]].def;
+    let child =
+        b.d.defs
+            .iter_enumerated()
+            .map(|(i, _)| i)
+            .find(|&i| i != top)
+            .unwrap();
+    let mk = |def| carc_ir::DpiExport {
+        c_name: carc_ir::Symbol::new("simutil_get_mem"),
+        pkg: None,
+        def: Some(def),
+        func: carc_ir::FuncId::new(0),
+        arg_c: vec![],
+        ret_c: Default::default(),
+        arg_names: vec![],
+        dirs: vec![],
+        arg_w: vec![],
+    };
+    b.d.exports.push(mk(child));
+    assert!(flatten(&b.d).is_err(), "reachable: refused");
+    let f = carc_schedule::flatten::flatten_unreachable_exports(&b.d).expect("flatten");
+    assert!(f.design.exports.is_empty(), "the export has no caller");
+}

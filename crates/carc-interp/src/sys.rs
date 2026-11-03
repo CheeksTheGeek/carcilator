@@ -622,7 +622,8 @@ impl<'d> Interp<'d> {
             SysFn::PrintTimescale => {
                 let s = format!(
                     "Time scale of {} is {} / {}\n",
-                    scope,
+                    // the module's own name (V3LinkParse.cpp:1049: `nodep->name(m_modp->name())`)
+                    self.d.defs[self.d.insts[fr.inst].def].name.as_str(),
                     scale_str(unit),
                     scale_str(i32::from(self.d.timescale.precision.0)),
                 );

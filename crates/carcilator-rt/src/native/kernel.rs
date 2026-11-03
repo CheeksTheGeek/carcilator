@@ -340,6 +340,9 @@ pub struct Thread<W> {
     /// fires (a combinational process waits on the same cells every time), so a run does not
     /// build, sort in and sweep out a new one.
     pub persist: bool,
+    /// Block a thread whose first part ran as a static unit resumes at (`u32::MAX`: none); set
+    /// by [`Kernel::delay_cont`] / [`Kernel::subscribe_cont`], read once by the thread function.
+    pub cont: u32,
 }
 
 /// The default region (comb or active, by [`Thread::comb`]).
@@ -1052,6 +1055,7 @@ impl<W> Kernel<W> {
             rearm: false,
             run_gen: 0,
             persist: false,
+            cont: u32::MAX,
         });
         (self.th.len() - 1) as u32
     }
@@ -1630,6 +1634,25 @@ impl<W> Kernel<W> {
             let t = self.ctx.time + ticks;
             self.push_timed(t, it);
         }
+    }
+
+    /// `#ticks` for a thread whose first part ran as a static unit: resume it at block `blk`.
+    pub fn delay_cont(&mut self, tid: u32, ticks: u64, blk: u32) {
+        self.th[tid as usize].cont = blk;
+        self.delay(tid, ticks);
+    }
+
+    /// `subscribe` for a thread whose first part ran as a static unit: resume it at block `blk`.
+    pub fn subscribe_cont(&mut self, tid: u32, terms: Terms, blk: u32) {
+        self.th[tid as usize].cont = blk;
+        self.subscribe(tid, terms);
+    }
+
+    /// The block set by `delay_cont` / `subscribe_cont` (`u32::MAX` when the thread resumes from
+    /// its own frame); read once.
+    #[inline]
+    pub fn take_cont(&mut self, tid: u32) -> u32 {
+        std::mem::replace(&mut self.th[tid as usize].cont, u32::MAX)
     }
 
     /// A non-blocking write, applied in the NBA region.

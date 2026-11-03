@@ -1207,6 +1207,30 @@ fn four_state_processes_run_as_two_plane_registers() {
     );
 }
 
+/// Four-state nets (Z pads, a net two drivers fight over, a partly-Z bus and their continuous-assign
+/// copies) that only static units touch are native two-plane fields: the clocked, level-sensitive
+/// and continuous units that read them run in the static evaluation and equal the interpreter.
+/// Red first: before, every unit reading such a net failed with "four-state value in the static
+/// path" and ran as a thread (`CARC_NO_Q4STATIC=1` restores that for an A/B run).
+#[test]
+fn four_state_nets_read_by_static_units_are_native_two_plane_fields() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/quad_static.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "quad_static");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("t=89"), "{}", got.1);
+    let n = last_static_units();
+    assert!(
+        n >= Q4_STATIC_MIN_UNITS,
+        "{n} static units: the units over four-state nets stayed event-driven"
+    );
+}
+
+/// Static units of `quad_static.sv` when its four-state nets are native: every process but the
+/// clock generator and the stimulus (2 static units without, 14 with).
+const Q4_STATIC_MIN_UNITS: usize = 14;
+
 /// A chain of derived clocks (flop outputs clocking the next stage, a gated clock, an XOR clock)
 /// takes one more sampling round exactly while a trigger source moved: the evaluation loop ends
 /// on the check of those sources (`moved = (..)`), not on the constant "a static unit can move a

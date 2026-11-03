@@ -359,3 +359,55 @@ E902 cmark x1, instructions (same binary, switch-free A/B by generated-crate reb
   "four-state value in the static path" (they are `reg`s without reset, X until `trst_b`); the static path takes
   two-state values only. That is lane v8-4state's (two-plane static values). Sync_out already notifies only variables with
   a live waiter (`k.watched`), and a tick with no waiter on its clock runs no notify.
+
+## 8. Four-state values on the static path (v8-q4static)
+
+A four-state variable of 1..=64 bits is a native two-plane field when only static units touch it
+(`stat.rs quad_native_set`, `fast.rs nat_width/quad_w`): one integer of twice the width, the value plane
+in the low half and the unknown plane above it (`(v,u)` per bit as `carcilator_rt::native::quad::Q`: 0 is
+(0,0), 1 is (1,0), X is (0,1), Z is (1,1)). Because it is one field, the generic machinery of `stat.rs`
+(dirty marks, output compares, shadows and commit, `lp`/`tp` previous-value fields, aliases, the settle
+loops) needs no second plane: a change of either plane is a change, which is the LRM rule for a value
+change. The field starts as X when `Design::x_initial` says four-state variables start as X (LRM 6.8),
+else 0, as the `BitVec` cell would (`ty::storage`).
+
+* Units that read or write such a field are emitted by the typed emitter in its `Q` mode (`fast/quad.rs`,
+  the mode of the thread emitter, now also for single-block unit bodies: `let vN: Q`): a read is
+  `Q::new(w, f, f >> w)`, a whole-variable store is `(q.v | q.u << w)`, blocking or non-blocking (into the
+  shadow `n<var>`). The two-state emitter refuses them ("four-state value in the static path") and the unit
+  is emitted again in `Q` mode, so units without four-state values keep their code.
+* Level terms (`always @(a or tms)`) sample the whole packed field.
+* Refused (the variable then leaves the native fields and the plan is made again, its users run
+  event-driven as before): any reference by event-driven code (processes, initialisers, DPI exports,
+  `Conn` units that stay dynamic), declaration initialisers, `public`/`forceable`/`proc_tri` variables,
+  nets or ports with more than one writer unit (the kernel resolves drivers), partial or concatenation
+  stores, edge triggers (`0 -> X` and `X -> 1` are edges; the sampler is two-state), parts of a variable
+  as a level term, four-state locals, direct/sunk non-blocking targets, four-state arguments of calls and
+  system tasks. Only designs flattened into one instance take them (as the wide natives), and not with
+  waves, VPI, a C++/Rust testbench model (`design.rs emit`). `CARC_NO_Q4STATIC=1` (generation time) turns
+  the feature off for same-binary A/B runs; `CARC_NATIVE_LOG=1` prints the native two-plane variables.
+
+Test: `four_state_nets_read_by_static_units_are_native_two_plane_fields` (`tests/sv/quad_static.sv`: Z pad,
+partly-Z bus, continuous-assign copies, level and clocked readers with `if`/`case`/`casez`/`===`/`?:`/
+reductions/dynamic selects; native equals the interpreter and 14 of 16 units are static, 2 without).
+
+E902 cmark x1, same binary, `CARC_NO_Q4STATIC=1` versus default, interleaved x3, stdout identical to
+Verilator's (cmark, hello, memcpy full runs):
+
+| | off | on |
+|---|---|---|
+| instructions | 24.588 G | 21.690 G (-11.8 %) |
+| cycles (machine loaded) | 10.46 / 10.87 / 10.74 G | 8.81 / 8.70 / 8.84 G |
+| dynamic units (final plan) | 51 | 34 (8 before the GPIO cascade) |
+| threads / thread activations | 56 / 3.10 M | 39 / 1.34 M |
+| kernel notifies | 1.38 M | 40 |
+
+The 12 `tap2_sm`/`cr_had_jtag2` threads and their `tms`/`tdi` copy chain (`tb.jtg_tms` is an undriven net
+carrying Z) are static. What remains dynamic on E902/C906 is the GPIO pad (`b_pad_gpio_porta`, an `inout`
+resolved by the kernel from several drivers, and the units reading it): a multi-driver net in the static
+path is not done. EL2 and C906 dhry/memcpy: instructions unchanged (4.531 G vs 4.531 G; 3.717 G vs 3.715 G)
+because neither has a TAP-like reader of a four-state net.
+
+Item 2 of the brief (drop the unknown plane where a variable is provably never X/Z): not done, with the
+reason measured here. The planes of the E902 variables are sources of Z (an undriven net), so the proof
+fails exactly where the planes matter; `xfree` already covers designs with no X source at all.

@@ -73,11 +73,12 @@ impl Fast<'_> {
     /// two-state result).
     fn setq(&mut self, vid: ValueId, e: &str) -> Res<()> {
         let (w, _, four) = self.qinfo(vid)?;
-        if !self.multi {
-            return unsup("four-state value outside a process");
-        }
         if four {
-            let _ = writeln!(self.out, "{} = {e};", Self::vn(vid));
+            if self.multi {
+                let _ = writeln!(self.out, "{} = {e};", Self::vn(vid));
+            } else {
+                let _ = writeln!(self.out, "let {}: Q = {e};", Self::vn(vid));
+            }
         } else {
             self.set(vid, &format!("(({e}).to_int({w}) as {})", ty(w)));
         }
@@ -192,16 +193,65 @@ impl Fast<'_> {
 
     /// A read of a four-state value.
     pub(super) fn read_q(&mut self, vid: ValueId, p: &Place) -> Res<()> {
-        if !self.multi {
-            return unsup("four-state value outside a process");
-        }
         let (w, _, four) = self.qinfo(vid)?;
         let l = self.resolve(p)?;
-        if !matches!(l.root, Root::Cell(_)) {
-            return unsup("four-state read of a place that is not a kernel cell");
-        }
-        let e = self.cell_q(&l, w, four)?;
+        let e = self.place_q(&l, w, four)?;
         self.setq(vid, &e)
+    }
+
+    /// `Q` expression of the bits a place of a kernel cell or a native two-plane variable selects
+    /// (see [`Fast::cell_q`]; a variable read is recorded).
+    pub(super) fn place_q(&mut self, l: &Loc, w: u32, four: bool) -> Res<String> {
+        match &l.root {
+            Root::Cell(_) => self.cell_q(l, w, four),
+            Root::QF(pre, v, o) => {
+                self.rd.push((pre.clone(), *v, *o));
+                let base = format!(
+                    "Q::new({}, {pre}.v{v} as u128, ({pre}.v{v} >> {}) as u128)",
+                    l.root_w, l.root_w
+                );
+                let cl = Loc {
+                    root: Root::Cell(base),
+                    root_w: l.root_w,
+                    off: l.off.clone(),
+                    w: l.w,
+                    pty: l.pty,
+                };
+                self.cell_q(&cl, w, four)
+            }
+            _ => unsup(
+                "four-state read of a place that is not a kernel cell or a two-plane variable",
+            ),
+        }
+    }
+
+    /// Statement storing the value `value` into the whole native two-plane variable `l` (a
+    /// blocking store, or a non-blocking one into the shadow `n<var>`). A two-state value enters as
+    /// `Q::int`; a value of another width is resized as the assignment does. Partial stores,
+    /// stores of a unit that keeps the variable in a local (`direct`, `sunk`) and stores of
+    /// dynamic processes or functions are refused (the unit then stays event-driven).
+    pub(super) fn store_qf(&mut self, l: &Loc, value: ValueId, nba: bool) -> Res<String> {
+        let Root::QF(pre, v, o) = &l.root else {
+            return unsup("not a two-plane variable");
+        };
+        if !matches!(l.off, Off::Const(0)) || l.w != l.root_w {
+            return unsup("partial write of a four-state variable");
+        }
+        if self.proc.is_some()
+            || (nba && self.fsig.is_some())
+            || self.direct.iter().any(|(p, i, _)| p == pre && i == v)
+            || self.sunk.contains(&(pre.clone(), *v))
+        {
+            return unsup("four-state variable stored by a process, function or direct unit");
+        }
+        self.wr.push((pre.clone(), *v, *o, nba, self.multi));
+        let w = l.root_w;
+        let t = ty(2 * w);
+        let q = self.qx(value)?;
+        let x = self.root_expr(&l.root, nba);
+        Ok(format!(
+            "{{ let q = ({q}).fit({w}, true); {x} = (q.v as {t}) | ((q.u as {t}) << {w}); }}\n"
+        ))
     }
 
     /// The storage of a variable of the emitted instance that is not a native field, when the

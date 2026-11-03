@@ -336,3 +336,26 @@ Measured (same crate settings, stdout identical; instructions are load independe
 | perf192 micro (192 flops, `always #5 clk`) | 12.11 G | 9.97 G (-17.7 %) |
 | E902 memcpy | 1.522 G (1.475 G with section 4) | 1.443 G |
 | E902 hello | 0.4173 G (0.4069 G) | 0.3996 G |
+
+## 7. Event machinery for clocked testbenches (v8-evt)
+
+E902 cmark x1, instructions (same binary, switch-free A/B by generated-crate rebuild; stdout identical):
+
+| step | instructions | where |
+|---|---|---|
+| base (integ/v23 + v8-ot) | 26.04 G | |
+| persistent waiter for a body that suspends only on `#d` | 25.25 G | `hier.rs delay_only`, `design.rs` |
+| split unit whose continuation always ends the run may overlap its own prefix's writes | 24.68 G | `stat.rs continuation_always_finishes` (`CARC_NO_FIN_SPLIT=1` restores the old refusal) |
+| clock-generator toggles beside the timed heap | 24.60 G | `kernel.rs tick_min/pop_timed` |
+
+* Persistent waiter: a `#d` leaves the thread queued (`Kernel::delay` sets `queued`, `wake` ignores a queued thread), so
+  an edge that arrives while the body sleeps only updates the term's remembered value, which is what the
+  subscription made at completion read. `@(..)`, `wait`, `join` re-subscribe (epoch bump), so they keep the old path.
+* Overlap rule: the event-driven NBA of a continuation lands after a later static commit only if the unit runs again
+  or another static unit writes the variable after the continuation. The unit is `busy` until the continuation
+  completes, `static_eval` starts no round once the run is finishing, and the writers are checked to be only the
+  unit itself. RTLMeter `retire_inst_in_period` (E902/E906/C906 tb.v) is now static.
+* Not done: the TAP/JTAG state machines (`tap2_sm`, `cr_had_jtag2`: 12 threads x 160 k activations each) fail with
+  "four-state value in the static path" (they are `reg`s without reset, X until `trst_b`); the static path takes
+  two-state values only. That is lane v8-4state's (two-plane static values). Sync_out already notifies only variables with
+  a live waiter (`k.watched`), and a tick with no waiter on its clock runs no notify.

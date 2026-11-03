@@ -241,7 +241,7 @@ code and forces included). Then at every sampling point the destination bit equa
 has run on the settled source: the same argument as `fwd`), so a `Pos`/`Neg` trigger on the destination
 samples the end of the chain instead (accepted only when the end is a one-bit variable and every variable of
 the chain is two-state). 116 k bits of C906 are such copies; 328 triggers move; the clocked groups with
-equal triggers merge by the existing `mgroups` rule: **321 groups -> 18**, 773 trigger terms -> 25 distinct.
+equal triggers merge by the existing `mgroups` rule: **321 groups -> 18**, 773 trigger terms -> 21 distinct.
 A copy whose destination nothing reads any more (no static reader that stays, no trigger, no event-driven
 use, every writer a bit copy) leaves the schedule, chains included (339 units on C906; the other copies
 feed data logic). Switch `CARC_NO_BIT_COPIES=1`; logs `CARC_TRIG_LOG=1` (`BITALIAS`, `BITCOPY`),
@@ -292,7 +292,7 @@ Not built, with the reason: sampling the enable of a latch-based ICG instead of 
 other XuanTie gate cells are `assign clk_out = clk_in`, so every gate is a copy; the real gates left, `clk & en`,
 are single triggers already); running the hot units (>= 50% of the posedges) without the dirty gate (exact, but
 the dispatch jump remains and the 10-50% class would pay about 18 k extra instructions per posedge); a
-bit-level read forwarding for the vector copies (17 k of the 116 k bits are data buses whose readers stay).
+bit-level read forwarding for the data-bus copies (17,109 copy units are found, only 339 become dead).
 
 ## 6. Tools
 

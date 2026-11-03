@@ -95,6 +95,138 @@ impl Body {
         self.blocks.iter().any(|b| b.term.is_suspending())
     }
 
+    /// Small constant folding for select offsets: constants and `+ - * & | << >>`, zero-extension
+    /// and truncation of them (slang leaves `1 - 1` style offsets of a `[N:0]` range unfolded).
+    pub fn const_value(&self, v: ValueId) -> Option<u64> {
+        use crate::ops::{BinOp, Op};
+        match &self.values[v].op {
+            Op::Const(crate::types::Const::Bits(b)) if b.unknown.iter().all(|u| *u == 0) => {
+                (b.value.len() <= 1 && b.width <= 64).then(|| b.value.first().copied().unwrap_or(0))
+            }
+            Op::ZExt(a) | Op::Cast(a) | Op::Trunc(a) => self.const_value(*a),
+            Op::Bin(op, a, b) => {
+                let (x, y) = (self.const_value(*a)?, self.const_value(*b)?);
+                match op {
+                    BinOp::Add => Some(x.wrapping_add(y)),
+                    BinOp::Sub => Some(x.wrapping_sub(y)),
+                    BinOp::Mul => Some(x.wrapping_mul(y)),
+                    BinOp::And => Some(x & y),
+                    BinOp::Or => Some(x | y),
+                    BinOp::Shl if y < 64 => Some(x << y),
+                    BinOp::Shr if y < 64 => Some(x >> y),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Variables an `always_comb` body reads through bits that none of its writes covers. LRM
+    /// 9.2.2.2.1 leaves out of the implicit sensitivity list only the expressions the block also
+    /// writes (by longest static prefix): a block that writes `v[1]` still wakes when `v[0]`
+    /// changes (`prim_arbiter_fixed` is a tree of such blocks over one `req_tree`). A write is a
+    /// constant part-select of a plain variable (`v[k]`, `v[k +: w]`) or the whole variable; a read
+    /// is an `Extract` of a constant offset from a read of the variable, or the whole variable.
+    /// Anything else (a call, a dynamic offset, an element or member select, a hierarchical
+    /// place) keeps the variable excluded, as before.
+    pub fn comb_uncovered_reads(&self) -> std::collections::BTreeSet<crate::design::VarId> {
+        use crate::ops::{Arg, Op};
+        use crate::place::Place;
+        use std::collections::{BTreeMap, BTreeSet};
+        type Ranges = Vec<(u64, u64)>;
+        let mut wr: BTreeMap<crate::design::VarId, Ranges> = BTreeMap::new();
+        let mut whole: BTreeSet<crate::design::VarId> = BTreeSet::new();
+        let mut note = |me: &Self, p: &Place, wr: &mut BTreeMap<_, Ranges>| {
+            let mut stack = vec![p];
+            while let Some(p) = stack.pop() {
+                match p {
+                    Place::Concat(ps) => stack.extend(ps.iter()),
+                    Place::Slice(b, lsb, w, _) if matches!(**b, Place::Var(_)) => {
+                        let Place::Var(v) = **b else { unreachable!() };
+                        match me.const_value(*lsb) {
+                            Some(k) => wr.entry(v).or_default().push((k, k + u64::from(*w))),
+                            None => {
+                                whole.insert(v);
+                            }
+                        }
+                    }
+                    other => {
+                        if let Some(Place::Var(v)) = other.root() {
+                            whole.insert(*v);
+                        }
+                    }
+                }
+            }
+        };
+        for vd in self.values.iter() {
+            match &vd.op {
+                Op::Write { place, .. } => note(self, place, &mut wr),
+                Op::Agg { target, .. } => note(self, target, &mut wr),
+                Op::Call { args, .. } | Op::SysCall(_, args) | Op::DpiCall { args, .. } => {
+                    for a in args {
+                        if let Arg::Place(p) = a {
+                            note(self, p, &mut wr);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        // how each `Read(Var v)` value is used
+        let mut uses: BTreeMap<ValueId, Vec<Option<(u64, u64)>>> = BTreeMap::new();
+        for vd in self.values.iter() {
+            match &vd.op {
+                Op::Extract { value, lsb, width } => {
+                    let r = self.const_value(*lsb).map(|k| (k, k + u64::from(*width)));
+                    uses.entry(*value).or_default().push(r);
+                }
+                op => op.operands(&mut |x| uses.entry(x).or_default().push(None)),
+            }
+        }
+        // a value used by an `Extract` as its `lsb` operand is not a read of the variable's bits
+        // either; `operands` is not consulted for `Extract` above, so count its `lsb` here
+        for vd in self.values.iter() {
+            if let Op::Extract { lsb, .. } = &vd.op {
+                uses.entry(*lsb).or_default().push(None);
+            }
+        }
+        let mut out = BTreeSet::new();
+        for (id, vd) in self.values.iter_enumerated() {
+            let Op::Read(Place::Var(v)) = &vd.op else {
+                continue;
+            };
+            if whole.contains(v) {
+                continue;
+            }
+            let Some(w) = wr.get(v) else { continue };
+            let mut merged = w.clone();
+            merged.sort_unstable();
+            let mut m: Ranges = Vec::new();
+            for (lo, hi) in merged {
+                match m.last_mut() {
+                    Some(l) if lo <= l.1 => l.1 = l.1.max(hi),
+                    _ => m.push((lo, hi)),
+                }
+            }
+            let covered = |(lo, hi): (u64, u64)| m.iter().any(|&(a, b)| a <= lo && hi <= b);
+            let u = uses.get(&id).map(Vec::as_slice).unwrap_or(&[]);
+            if u.is_empty() {
+                continue;
+            }
+            let all_parts = u.iter().all(Option::is_some);
+            let uncovered = if all_parts {
+                u.iter().flatten().any(|r| !covered(*r))
+            } else {
+                // a read of the whole variable, or of an unknown part, is not a write's expression
+                true
+            };
+            if uncovered {
+                out.insert(*v);
+            }
+        }
+        out
+    }
+
     /// Variables the body assigns as a whole, with a blocking assignment in its entry block, before
     /// anything in the body can read them (no earlier read of the variable, no call before the
     /// write). Every later read sees the body's own value, so the variable's old value, and a

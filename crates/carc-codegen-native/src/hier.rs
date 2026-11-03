@@ -132,6 +132,10 @@ pub(crate) fn term_cells(code: &str) -> Vec<u32> {
 struct Rw {
     /// Cell id -> (expression of the value, is a bit vector).
     reads: BTreeMap<u32, (String, bool)>,
+    /// Cell id of an unpacked array -> (expression of the value, the positions of the elements
+    /// the body reads at constant indices). A cell that is also in `reads` (read whole) is not
+    /// watched per element.
+    elems: BTreeMap<u32, (String, BTreeSet<usize>)>,
     writes: BTreeSet<u32>,
     /// Functions already visited: (owner kind, owner index, instance, function).
     seen: BTreeSet<(u8, usize, usize, usize)>,
@@ -141,6 +145,7 @@ impl Rw {
     fn new() -> Self {
         Rw {
             reads: BTreeMap::new(),
+            elems: BTreeMap::new(),
             writes: BTreeSet::new(),
             seen: BTreeSet::new(),
         }
@@ -188,6 +193,77 @@ fn native_arr_root(cx: &Cx, inst: usize, own: Own, pl: &Place) -> Option<usize> 
     cx.native_arr.contains(&v).then_some(v)
 }
 
+/// `arr[k]` with a constant `k` of a non-bit unpacked-array variable of the definition: the cell,
+/// the expression of the whole array and the position of the element (`ops::upos`).
+fn elem_read(
+    cx: &Cx,
+    inst: usize,
+    own: Own,
+    body: &Body,
+    pl: &Place,
+) -> Option<(u32, String, usize)> {
+    let Place::Index(b, iv) = pl else {
+        return None;
+    };
+    let Place::Var(v) = &**b else {
+        return None;
+    };
+    if !matches!(own, Own::Def) {
+        return None;
+    }
+    let (c, f, bits) = place_cell(cx, inst, own, b)?;
+    if bits {
+        return None;
+    }
+    let k = i64::try_from(body.const_value(*iv)?).ok()?;
+    let (ti, tv) = match &cx.hier {
+        Some(h) => h
+            .alias
+            .get(&(inst, v.index()))
+            .copied()
+            .unwrap_or((inst, v.index())),
+        None => (inst, v.index()),
+    };
+    let def = &cx.d.defs[cx.d.insts[InstId::new(ti)].def];
+    let ty = def.vars[carc_ir::VarId::new(tv)].ty;
+    let carc_ir::Type::Unpacked { range, .. } = cx.d.types.get(ty) else {
+        return None;
+    };
+    let (l, r) = (i64::from(range.left), i64::from(range.right));
+    let d = (k - l) * if l >= r { -1 } else { 1 };
+    ((0..=(l - r).abs()).contains(&d)).then_some((c, f, d as usize))
+}
+
+/// Statements pushing the terms of `rw`: a change of every cell read whole, of every element
+/// read at a constant index (LRM 10.3: `assign o = a[3]` is sensitive to `a[3]` only; a
+/// generate loop of 256 such readers of one array no longer wakes all of them per store).
+fn rw_terms(rw: &Rw) -> String {
+    let mut terms = String::new();
+    for (c, (f, bits)) in &rw.reads {
+        if *bits {
+            let _ = writeln!(terms, "terms.push(term_cell({c}, KEdge::Change, &{f}));");
+        } else {
+            let _ = writeln!(
+                terms,
+                "terms.push(term_val({c}, dynv::ToVal::to_val(&{f})));"
+            );
+        }
+    }
+    for (c, (f, pos)) in &rw.elems {
+        if rw.reads.contains_key(c) {
+            continue;
+        }
+        for p in pos {
+            let _ = writeln!(
+                terms,
+                "{{ let st: Vec<Step> = vec![Step::Elem({p})]; let base = dynv::ToVal::to_val(&{f}); let now = dynv::get_steps(&base, &st).unwrap_or(Value::Void); terms.push(term_loc({c}, KEdge::Change, now, Getter::new(move |v| dynv::get_steps(v.unwrap_or(&Value::Void), &st).unwrap_or(Value::Void)))); }}"
+            );
+        }
+    }
+    terms
+>>>>>>> lane/v8-ot
+}
+
 /// Cells `body` (owned by `own`, running in instance `inst`) and the functions it calls read and
 /// write. As `carc-interp`'s `collect_rw`: package, static and method calls are followed; reads
 /// through a class handle and calls whose target is chosen at run time (`Virtual`) are not
@@ -203,6 +279,16 @@ fn collect_rw(cx: &Cx, inst: usize, own: Own, body: &Body, rw: &mut Rw) -> Res<(
                     return unsup(format!(
                         "event kernel subscription to a native unpacked array (NATARR:{v})"
                     ));
+                }
+                if let Op::Read(_) = &vd.op
+                    && let Some((c, f, p)) = elem_read(cx, inst, own, body, pl)
+                {
+                    rw.elems
+                        .entry(c)
+                        .or_insert_with(|| (f, BTreeSet::new()))
+                        .1
+                        .insert(p);
+                    continue;
                 }
                 if let Some((c, f, bits)) = place_cell(cx, inst, own, pl) {
                     rw.reads.insert(c, (f, bits));
@@ -264,16 +350,7 @@ pub(crate) fn read_terms(cx: &Cx, inst: usize, body: &Body) -> Res<String> {
     let mut rw = Rw::new();
     collect_rw(cx, inst, cx.own, body, &mut rw)?;
     let mut terms = String::from("let mut terms = Terms::new();\n");
-    for (c, (f, bits)) in &rw.reads {
-        if *bits {
-            let _ = writeln!(terms, "terms.push(term_cell({c}, KEdge::Change, &{f}));");
-        } else {
-            let _ = writeln!(
-                terms,
-                "terms.push(term_val({c}, dynv::ToVal::to_val(&{f})));"
-            );
-        }
-    }
+    terms.push_str(&rw_terms(&rw));
     Ok(terms)
 }
 
@@ -287,6 +364,8 @@ struct SpawnStmt {
     code: String,
     /// An `initial` block (its place may be taken by another instance's, see `vl_initials`).
     initial: bool,
+    /// An `initial` block that contains timing control (`Design::process_is_timed`).
+    timed: bool,
 }
 
 /// Everything accumulated while emitting.
@@ -367,8 +446,16 @@ fn emit_proc<'a>(
                 // prefix: a written element of an unpacked array does not exclude the other
                 // elements the block reads, so an aggregate stays sensitive (a rerun that changes
                 // nothing ends the loop).
+                // A read of another part of a vector or packed array the block writes keeps the
+                // variable (`v[1] = v[0]`, LRM 9.2.2.2.1: only an expression it also writes is left out).
+                let keep: std::collections::BTreeSet<u32> = body
+                    .comb_uncovered_reads()
+                    .into_iter()
+                    .filter_map(|v| place_cell(cx, inst, cx.own, &Place::Var(v)))
+                    .map(|(c, _, _)| c)
+                    .collect();
                 for c in &rw.writes {
-                    if rw.reads.get(c).is_some_and(|(_, bits)| *bits) {
+                    if !keep.contains(c) && rw.reads.get(c).is_some_and(|(_, bits)| *bits) {
                         rw.reads.remove(c);
                     }
                 }
@@ -378,23 +465,14 @@ fn emit_proc<'a>(
                 for v in body.written_first_vars() {
                     if let Some((c, _, _)) = place_cell(cx, inst, cx.own, &Place::Var(v)) {
                         rw.reads.remove(&c);
+                        rw.elems.remove(&c);
                     }
                 }
             }
-            if rw.reads.is_empty() {
+            if rw.reads.is_empty() && rw.elems.is_empty() {
                 "k.end(tc.tid);\n".to_string()
             } else {
-                let mut terms = String::new();
-                for (c, (f, bits)) in &rw.reads {
-                    if *bits {
-                        let _ = writeln!(terms, "terms.push(term_cell({c}, KEdge::Change, &{f}));");
-                    } else {
-                        let _ = writeln!(
-                            terms,
-                            "terms.push(term_val({c}, dynv::ToVal::to_val(&{f})));"
-                        );
-                    }
-                }
+                let terms = rw_terms(&rw);
                 format!(
                     "if !k.persisted(tc.tid) {{\nlet mut terms = Terms::new();\n{terms}k.subscribe_persistent(tc.tid, terms);\n}}\n"
                 )
@@ -987,6 +1065,7 @@ pub(crate) fn emit_planned(
     // Non-default drive strengths by driver id, as `carcilator_rt::native::net::Strengths`.
     let mut strn_table = String::new();
     let mut array_hits: Vec<String> = Vec::new();
+    let mut timed_memo = std::collections::HashMap::new();
     for (iid, inst) in design.insts.iter_enumerated() {
         let i = iid.index();
         let def = &design.defs[inst.def];
@@ -1066,6 +1145,8 @@ pub(crate) fn emit_planned(
                 seq: pid.index(),
                 code,
                 initial: p.kind == ProcKind::Initial,
+                timed: p.kind == ProcKind::Initial
+                    && design.process_is_timed(iid, pid, &mut timed_memo),
             });
         }
         for pb in &inst.ports {
@@ -1113,6 +1194,7 @@ pub(crate) fn emit_planned(
                 seq: conn.index(),
                 code,
                 initial: false,
+                timed: false,
             });
         }
     }
@@ -1326,6 +1408,16 @@ pub(crate) fn emit_planned(
     } else {
         ""
     };
+    // The static units settle before the pass-1 threads run, as `Kernel::run` does before its
+    // `initial` blocks: `settle` takes the active threads first, so a continuous assignment the
+    // event kernel runs would read the pre-evaluation value of a static output, and the first
+    // static evaluation, which takes the snapshot the waiters are told changes against, would
+    // never tell it (OpenTitan's ibex `alu_op_b_mux_sel` stayed 0, `auipc` lost its immediate).
+    let static_first = if plan.is_some() {
+        "    if k.static_dirty {\n        k.static_dirty = false;\n        static_eval(w, k);\n    }\n"
+    } else {
+        ""
+    };
     let dpi_init = if uses_dpi && !lay.dpi_rust {
         "    carcilator_dpi::native::line_buffer_stdout();\n    std::hint::black_box(carcilator_dpi::force_link());\n    dpi_register();\n"
     } else if uses_dpi {
@@ -1345,7 +1437,7 @@ pub(crate) fn emit_planned(
 
 /// Time-0 start-up, in `carc-interp`'s order (`drive.rs` `start`).
 fn start(w: &mut World, k: &mut Kernel<World>) {{
-{init_calls}{static_start}{p0}{p1}    k.run_preponed(w);
+{init_calls}{static_start}{p0}{p1}{static_first}    k.run_preponed(w);
     k.settle(w);
 {p2}    k.drain(w);
     for t in std::mem::take(&mut w.time0) {{
@@ -1568,8 +1660,9 @@ pub(crate) fn param_init(ty: &carc_ir::TypeTable, t: carc_ir::TypeId, c: &Const)
 }
 
 /// `initial` blocks of different instances run in Verilator's order (`Design::vl_order`), as in
-/// the interpreter's `spawn_all`: the n-th `initial` in spawn order is replaced by the n-th in
-/// Verilator order, so every other process keeps its position.
+/// the interpreter's `spawn_all`: the untimed blocks first, then the timed ones, each group in
+/// Verilator order. The n-th `initial` in spawn order is replaced by the n-th in that sequence, so
+/// every other process keeps its position.
 fn vl_initials(design: &Design, spawns: &mut [SpawnStmt]) {
     let slots: Vec<usize> = (0..spawns.len()).filter(|&k| spawns[k].initial).collect();
     let rank: std::collections::HashMap<usize, usize> = design
@@ -1581,6 +1674,7 @@ fn vl_initials(design: &Design, spawns: &mut [SpawnStmt]) {
     let mut order = slots.clone();
     order.sort_by_key(|&k| {
         (
+            spawns[k].timed,
             rank.get(&spawns[k].inst).copied().unwrap_or(usize::MAX),
             spawns[k].seq,
         )

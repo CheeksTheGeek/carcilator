@@ -105,6 +105,10 @@ pub struct ElabOptions {
     /// `--inline-rust`: the text of `$c`/`$cpure` is Rust, not C++. The calls become imports
     /// flagged `inline_rust` whose operands keep their natural types (`docs/rust-api.md`).
     pub inline_rust: bool,
+    /// `--timescale-override`: the time unit and precision exponents (powers of ten of a second)
+    /// every definition takes whatever its own `timescale` says (`V3LinkLevel.cpp:132`,
+    /// `V3Options::timeComputeUnit`/`timeComputePrec`); `None` leaves that one alone.
+    pub time_override: (Option<i8>, Option<i8>),
 }
 
 impl Default for ElabOptions {
@@ -126,6 +130,7 @@ impl Default for ElabOptions {
             code_cov: CodeCov::default(),
             lint_only: false,
             inline_rust: false,
+            time_override: (None, None),
         }
     }
 }

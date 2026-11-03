@@ -119,6 +119,9 @@ pub(crate) struct Cx<'a> {
     /// The design has `force`/`release`: every store to a variable cell checks the kernel's
     /// force state.
     pub has_force: bool,
+    /// Memo of `fast::quad_cells` (instance to the kernel cells a four-state process may read).
+    pub quad_memo:
+        std::cell::RefCell<HashMap<usize, std::rc::Rc<HashMap<usize, crate::fast::CellInfo>>>>,
     /// Memo of [`Cx::func_async`] (function key to "is generated as an async machine").
     pub async_memo: HashMap<usize, bool>,
     /// Some event control watches a class field: stores to the heap notify (`Kernel::notify_heap`).
@@ -270,6 +273,7 @@ impl<'a> Cx<'a> {
             extra_funcs: String::new(),
             wait_conds: 0,
             has_force: design_has_force(d),
+            quad_memo: Default::default(),
             async_memo: HashMap::new(),
             heap_terms: crate::asyn::watches_heap(d),
             typed: false,
@@ -4007,7 +4011,8 @@ impl<'a, 'b> Em<'a, 'b> {
             SysFn::PrintTimescale => {
                 let text = format!(
                     "Time scale of {} is {} / {}\n",
-                    self.cx.scope.rsplit('.').next().unwrap_or_default(),
+                    // the module's own name (V3LinkParse.cpp:1049: `nodep->name(m_modp->name())`)
+                    self.cx.def().name.as_str(),
                     scale_str(unit),
                     scale_str(i32::from(self.cx.d.timescale.precision.0)),
                 );

@@ -309,3 +309,30 @@ first reason of each dynamic unit). Base = v8-static1 (`5af2b47`), this lane = H
 EL2 unit 58 and the `retire_inst_in_period` unit of the XuanTie benches, see section 4. The EL2 `Incomplete` line of
 the table in section 1 was 4 there; unit 59 is `Hybrid`, the dynamic `Timed` units are the clock generators.)
 OpenTitan and Caliptra are unchanged from section 1 (no flattened plan / no schedule).
+
+## 7. Free-running clock generators as kernel ticks (integrator's added item)
+
+`always #d c = ~c;` (a body of two blocks: constants and `#d`, then straight-line reads/operations, one blocking write,
+return; `d` an integer or a real constant such as `#16.5`) no longer runs as a thread. `Fast::clock_gen` emits `tkp<pid>()`
+(the period in ticks, `(d * ticks per unit).round()` for a real) and `tk<pid>(w, k)` (the same statements the thread
+ran in its second block: store, `k.notify` when watched, `k.dirty_in` when the static part reads it);
+`Kernel::new_tick` registers them. Disable with `CARC_NO_TICK=1` (generation time) for an A/B run.
+
+Exactness: the thread is created at spawn and woken into the active region at time zero; there it runs `#d`, which queues a
+timed entry `(now + d, seq)`; when that entry is released the thread is queued in the active region (`push_run`) and, once run,
+toggles and queues the next `#d` before anything else of this activation. The tick is queued in the active region at the same
+spawn position, its first run only queues the timer, each timed entry is released into the active region at the same
+point of `eval_timed`/`run`, and its run is "static_comb if dirty, toggle, queue the next entry" (no `$finish` re-arm after
+`k.finishing()`, as the thread's completion). The sequence numbers of the timed queue are consumed in the same order, so
+ties with other delays of the same time break as before. What disappears is the frame, the `blk` dispatch, the
+`queued`/epoch bookkeeping and the thread-function call. No condition on other writers of `c` is needed: the writes are the
+thread's own statements at the same instants (an `initial` that also writes `c` is another thread, ordered as before).
+
+Test: `free_running_clock_generators_are_kernel_ticks` (integer and real delays, three generators, coinciding edges).
+Measured (same crate settings, stdout identical; instructions are load independent):
+
+| | before | after |
+|---|---|---|
+| perf192 micro (192 flops, `always #5 clk`) | 12.11 G | 9.97 G (-17.7 %) |
+| E902 memcpy | 1.522 G (1.475 G with section 4) | 1.443 G |
+| E902 hello | 0.4173 G (0.4069 G) | 0.3996 G |

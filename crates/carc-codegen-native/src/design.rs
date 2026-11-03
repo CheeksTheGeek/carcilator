@@ -764,6 +764,7 @@ fn emit_with(
     let mut funcs = String::new();
     let mut frames = String::new();
     let mut fast_procs: BTreeSet<usize> = BTreeSet::new();
+    let mut tick_procs: BTreeSet<usize> = BTreeSet::new();
     let mut spawns = String::new();
     for (pid, p) in def.procs.iter_enumerated() {
         let n = pid.index();
@@ -854,6 +855,31 @@ fn emit_with(
             }
             c
         };
+        // `always #d c = ~c;`: a timed event of the kernel, no thread (`Kernel::new_tick`).
+        if let Some(pl) = plan.as_ref()
+            && matches!(sk, Spawn::AlwaysFree)
+            && std::env::var_os("CARC_NO_TICK").is_none()
+        {
+            let kids = crate::fast::ChildMap::new();
+            let cfg = crate::fast::ProcCfg {
+                pid: n,
+                tf,
+                unit: i32::from(def.time_unit.0),
+                scope: cx.scope.clone(),
+                dirty: pl.inputs.clone(),
+                completion: String::new(),
+                split: false,
+            };
+            let fa = crate::fast::Fast::new(design, design.insts[inst].def, &kids, body, "w.sd")
+                .with_lazy(pl.lazy.clone());
+            if let Ok(Some(text)) = fa.clock_gen(cfg) {
+                funcs.push_str(&text);
+                cx.functions += 2;
+                let _ = writeln!(spawns, "    k.new_tick(tk{n}, tkp{n}());");
+                tick_procs.insert(n);
+                continue;
+            }
+        }
         let mut fast_done = false;
         // The static fast path has no re-arm snapshot: a process that writes its own explicit
         // sensitivity variable (`sched.rs` `arm_explicit`) takes the general emitter.
@@ -1198,7 +1224,9 @@ fn emit_with(
     let mut frame_fields = String::new();
     let mut frame_inits = String::new();
     for (pid, p) in def.procs.iter_enumerated() {
-        if def.bodies[p.body].may_suspend() || fast_procs.contains(&pid.index()) {
+        if (def.bodies[p.body].may_suspend() || fast_procs.contains(&pid.index()))
+            && !tick_procs.contains(&pid.index())
+        {
             let n = pid.index();
             let _ = writeln!(frame_fields, "    pub f{n}: F{n},");
             let _ = writeln!(frame_inits, "            f{n}: F{n}::new(),");

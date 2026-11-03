@@ -1227,3 +1227,20 @@ fn split_units_in_a_hierarchy_run_beside_the_plan() {
         last_static_units()
     );
 }
+
+/// `always #d c = ~c;` (also a fractional delay, and a clock an `initial` writes too) is a timed
+/// kernel event instead of a thread: native equals the interpreter and the source has no thread
+/// for the generators.
+#[test]
+fn free_running_clock_generators_are_kernel_ticks() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/tick_clocks.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "tick_clocks");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("both high"), "{}", got.1);
+    assert!(
+        last_source().matches("new_tick(").count() >= 3,
+        "clock generators still run as threads"
+    );
+}

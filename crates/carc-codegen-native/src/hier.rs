@@ -394,6 +394,33 @@ fn emit_proc<'a>(
     if asy && sk == Spawn::Final {
         return unsup("fork or task call that suspends in a final block");
     }
+    // `always #d c = ~c;`: a timed event of the kernel, no thread (`Kernel::new_tick`).
+    if cx.flat_names
+        && !asy
+        && sk == Spawn::AlwaysFree
+        && split.is_none()
+        && std::env::var_os("CARC_NO_TICK").is_none()
+    {
+        let kids = crate::fast::ChildMap::new();
+        let cfg = crate::fast::ProcCfg {
+            pid: n,
+            tf: cx.tf,
+            unit: cx.unit,
+            scope: cx.scope.clone(),
+            dirty: cx.dirty.clone(),
+            completion: String::new(),
+            split: false,
+        };
+        let fa = crate::fast::Fast::new(d, d.insts[InstId::new(inst)].def, &kids, body, "w.sd");
+        if let Ok(Some(text)) = fa.clock_gen(cfg) {
+            let text = text
+                .replace(&format!("tkp{n}"), &format!("tkp{tag}{n}"))
+                .replace(&format!("tk{n}("), &format!("tk{tag}{n}("));
+            out.funcs.push_str(&text);
+            cx.functions += 2;
+            return Ok(format!("    k.new_tick(tk{tag}{n}, tkp{tag}{n}());\n"));
+        }
+    }
     // A static `always @(list)` of plain variables that cannot retrigger itself keeps one
     // persistent waiter instead of re-arming after every run (the terms' remembered values follow
     // every change, as a subscription made after the run would see them); only for a typed

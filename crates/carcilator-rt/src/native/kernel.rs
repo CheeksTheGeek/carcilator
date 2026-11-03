@@ -305,6 +305,16 @@ pub enum Item<W> {
     Run(u32, u32),
     /// Apply a non-blocking write.
     Write(WriteFn<W>),
+    /// A free-running clock generator's toggle (`Kernel::new_tick`).
+    Tick(u32),
+}
+
+/// `always #d c = ~c;` lowered to a timed event: no thread, frame or subscription.
+struct Tick<W> {
+    toggle: fn(&mut W, &mut Kernel<W>),
+    period: u64,
+    /// The first run only arms the timer (the thread's `#d` at time zero).
+    armed: bool,
 }
 
 /// Per-thread kernel state.
@@ -450,6 +460,8 @@ impl<W: 'static> Dump<W> for super::trace::Dumper<W> {
 
 /// The event kernel.
 pub struct Kernel<W> {
+    /// Free-running clock generators (`new_tick`).
+    ticks: Vec<Tick<W>>,
     /// Simulation context: time, output, `$finish` state, random.
     pub ctx: Context,
     /// Open files (`$fopen`).
@@ -761,6 +773,7 @@ impl<W> Kernel<W> {
             ctx,
             files: super::fileio::Files::new(),
             dumper: None,
+            ticks: Vec::new(),
             th: Vec::new(),
             waiters: Vec::new(),
             free_waiters: Vec::new(),
@@ -1636,6 +1649,18 @@ impl<W> Kernel<W> {
         }
     }
 
+    /// Register `always #period c = ~c;` as a timed event whose action is `toggle`; it starts as
+    /// the thread would (woken in the active region at time zero, then `#period` before each toggle).
+    pub fn new_tick(&mut self, toggle: fn(&mut W, &mut Kernel<W>), period: u64) {
+        self.ticks.push(Tick {
+            toggle,
+            period,
+            armed: false,
+        });
+        let i = (self.ticks.len() - 1) as u32;
+        self.active.push_back(Item::Tick(i));
+    }
+
     /// `#ticks` for a thread whose first part ran as a static unit: resume it at block `blk`.
     pub fn delay_cont(&mut self, tid: u32, ticks: u64, blk: u32) {
         self.th[tid as usize].cont = blk;
@@ -1907,6 +1932,27 @@ impl<W> Kernel<W> {
                 f(w, self);
                 prof::set(0);
             }
+            Item::Tick(i) => {
+                if self.comb_dirty
+                    && let Some(f) = self.static_comb
+                {
+                    self.comb_dirty = false;
+                    f(w, self);
+                }
+                self.activations += 1;
+                self.stats[0] += 1;
+                let t = &mut self.ticks[i as usize];
+                let (toggle, period, armed) = (t.toggle, t.period, t.armed);
+                t.armed = true;
+                if armed {
+                    toggle(w, self);
+                }
+                // as the thread's `if k.finishing() { end } else { #d again }`
+                if !self.finishing() {
+                    let at = self.ctx.time + period;
+                    self.push_timed(at, Item::Tick(i));
+                }
+            }
         }
     }
 
@@ -2102,6 +2148,7 @@ impl<W> Kernel<W> {
                         }
                     }
                     Item::Write(f) => self.nba.push_back(Item::Write(f)),
+                    Item::Tick(i) => self.active.push_back(Item::Tick(i)),
                 }
             }
         }
@@ -2179,6 +2226,7 @@ impl<W> Kernel<W> {
                         }
                     }
                     Item::Write(f) => self.nba.push_back(Item::Write(f)),
+                    Item::Tick(i) => self.active.push_back(Item::Tick(i)),
                 }
             }
             self.settle(w);
@@ -2257,6 +2305,7 @@ impl<W> Kernel<W> {
                         }
                     }
                     Item::Write(f) => self.nba.push_back(Item::Write(f)),
+                    Item::Tick(i) => self.active.push_back(Item::Tick(i)),
                 }
             }
         }

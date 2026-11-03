@@ -2752,6 +2752,92 @@ impl<'a> Fast<'a> {
         Ok(s)
     }
 
+    /// `always #d c = ~c;`-shaped process (a delay of constants, then straight-line operations
+    /// and a return): the text of `tkp<pid>() -> u64` (the period in ticks) and
+    /// `tk<pid>(w, k)` (the toggle, stores as the thread's), for `Kernel::new_tick`. `None` when
+    /// the body is not of that shape.
+    pub fn clock_gen(mut self, cfg: ProcCfg) -> Res<Option<String>> {
+        let body = self.body;
+        let pid = cfg.pid;
+        if body.blocks.len() != 2 || !body.locals.is_empty() {
+            return Ok(None);
+        }
+        let b0 = &body.blocks[body.entry];
+        let Terminator::Delay { amount, resume } = b0.term else {
+            return Ok(None);
+        };
+        let b1 = &body.blocks[resume];
+        if !matches!(b1.term, Terminator::Return(None))
+            || b0
+                .ops
+                .iter()
+                .any(|v| !matches!(body.values[*v].op, Op::Const(_)))
+            || !b0.ops.contains(&amount)
+        {
+            return Ok(None);
+        }
+        let mut writes = 0;
+        for v in &b1.ops {
+            match &body.values[*v].op {
+                Op::Write {
+                    kind: WriteKind::Blocking,
+                    ..
+                } => writes += 1,
+                Op::Read(_) | Op::Const(_) | Op::Un(..) | Op::Bin(..) => {}
+                _ => return Ok(None),
+            }
+        }
+        if writes != 1 {
+            return Ok(None);
+        }
+        let tf = cfg.tf;
+        // a real delay (`#16.5`): the interpreter's `(r * ticks per unit).round()`, once
+        let real = match &body.values[amount].op {
+            Op::Const(Const::Real(r)) if b0.ops.len() == 1 => Some(*r),
+            _ => None,
+        };
+        if real.is_none() {
+            let (aw, _) = self.vw(amount)?;
+            if aw > 64 {
+                return Ok(None);
+            }
+        }
+        self.multi = true;
+        self.proc = Some(cfg);
+        let mut decl = String::new();
+        let b0_ops: &[ValueId] = if real.is_some() { &[] } else { &b0.ops };
+        for v in b0_ops.iter().chain(&b1.ops) {
+            let vd = &body.values[*v];
+            if matches!(vd.op, Op::Write { .. }) {
+                continue;
+            }
+            if self.is_q(*v) {
+                return Ok(None);
+            }
+            let (w, _) = w_of(self.d, vd.ty)?;
+            let _ = writeln!(decl, "let mut v{}: {} = 0;", v.index(), ty(w));
+        }
+        let mut head = String::new();
+        for v in b0_ops {
+            self.emit_op(*v, &body.values[*v])?;
+        }
+        head.push_str(&std::mem::take(&mut self.out));
+        for v in &b1.ops {
+            self.emit_op(*v, &body.values[*v])?;
+        }
+        let toggle = std::mem::take(&mut self.out);
+        if let Some(r) = real {
+            return Ok(Some(format!(
+                "fn tkp{pid}() -> u64 {{\n(f64::from_bits({:#x}u64) * {tf}u64 as f64).round().max(0.0) as u64\n}}\n\nfn tk{pid}(w: &mut World, k: &mut Kernel<World>) {{\n{decl}{toggle}}}\n\n",
+                r.to_bits()
+            )));
+        }
+        let n = Self::vn(amount);
+        Ok(Some(format!(
+            "fn tkp{pid}() -> u64 {{\n{decl}{head}({n} as u64).saturating_mul({tf}u64)\n}}\n\nfn tk{pid}(w: &mut World, k: &mut Kernel<World>) {{\n{decl}{head}{toggle}}}\n\n"
+        )))
+    }
+
     /// A dynamic process: `(frame struct and impl, function text, ops)`.
     pub fn proc_function(mut self, cfg: ProcCfg) -> Res<(String, String, usize)> {
         let body = self.body;

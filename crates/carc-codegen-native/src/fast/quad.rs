@@ -219,7 +219,9 @@ impl Fast<'_> {
                 };
                 self.cell_q(&cl, w, four)
             }
-            _ => unsup("four-state read of a place that is not a kernel cell or a two-plane variable"),
+            _ => unsup(
+                "four-state read of a place that is not a kernel cell or a two-plane variable",
+            ),
         }
     }
 

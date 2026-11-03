@@ -357,6 +357,9 @@ pub(crate) fn plan(
     }
 }
 
+/// A setting of a unit's emitter (split, system tasks) applied again to the two-plane emitter.
+type UnitCfg<'a> = Box<dyn Fn(Fast<'a>) -> Fast<'a> + 'a>;
+
 /// The message of the two-state emitter's refusal of a four-state value or two-plane variable.
 const Q_RETRY: &str = "four-state value in the static path";
 
@@ -561,7 +564,7 @@ fn plan_with(
             }
         };
         let mut f = mk(false);
-        let mut cfgs: Vec<Box<dyn Fn(Fast<'_>) -> Fast<'_> + '_>> = Vec::new();
+        let mut cfgs: Vec<UnitCfg<'_>> = Vec::new();
         // A clocked unit that suspends inside its body: prefix here, continuation event-driven.
         let split_pid = match unit.origin {
             UnitOrigin::Proc(p)
@@ -4276,10 +4279,7 @@ fn quad_native_set(
         }
     }
     if log {
-        eprintln!(
-            "carc-native: {} native two-plane variables",
-            out.len()
-        );
+        eprintln!("carc-native: {} native two-plane variables", out.len());
     }
     out
 }

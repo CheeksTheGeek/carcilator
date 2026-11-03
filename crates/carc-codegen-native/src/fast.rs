@@ -550,6 +550,11 @@ pub(crate) struct Fast<'a> {
     cur_pos: usize,
     /// Values read in place (`plan_alias`).
     alias: HashMap<ValueId, String>,
+    /// Whole unpacked arrays read by the body and not written in it: value -> (prefix, variable,
+    /// owner). A write of such a value copies the array (`emit_agg`).
+    aggs: HashMap<ValueId, (String, usize, DefId)>,
+    /// Variables (prefix, variable) the body writes, any part of them (`plan_written`).
+    written: Option<std::collections::HashSet<(String, usize)>>,
     /// Guarded scans of the unit (`scan.rs`) and the block being emitted.
     scans: Vec<scan::ScanPlan>,
     cur_blk: usize,
@@ -727,6 +732,8 @@ impl<'a> Fast<'a> {
             cur_pos: 0,
             alias: HashMap::new(),
             scans: Vec::new(),
+            aggs: HashMap::new(),
+            written: None,
             cur_blk: 0,
             rd: Vec::new(),
             wr: Vec::new(),
@@ -900,6 +907,117 @@ impl<'a> Fast<'a> {
         }
     }
 
+    /// The variables the body writes (any part of them, blocking or not), computed once; `None`
+    /// when a write cannot be placed (then no value read from a variable may be shared).
+    fn plan_written(&mut self) -> Option<std::collections::HashSet<(String, usize)>> {
+        if let Some(w) = &self.written {
+            return Some(w.clone());
+        }
+        let body = self.body;
+        let mut written: std::collections::HashSet<(String, usize)> = Default::default();
+        for vd in body.values.iter() {
+            if let Op::Write { place, .. } = &vd.op {
+                let mut ps = vec![place];
+                while let Some(p) = ps.pop() {
+                    match p {
+                        Place::Concat(qs) => ps.extend(qs.iter()),
+                        p => match self.resolve(p) {
+                            Ok(Loc {
+                                root:
+                                    Root::Field(pre, v, _)
+                                    | Root::QF(pre, v, _)
+                                    | Root::Arr(pre, v, _, _),
+                                ..
+                            }) => {
+                                written.insert((pre, v));
+                            }
+                            Ok(_) => {}
+                            Err(_) => return None,
+                        },
+                    }
+                }
+            }
+        }
+        self.written = Some(written.clone());
+        Some(written)
+    }
+
+    /// Whole unpacked arrays of bits as values (a port or `assign` copy `a = b`, `state_o =
+    /// storage`): a read names the array in place when the body never writes it, and a write of
+    /// that value copies element for element (a blocking write at once, a non-blocking one as one
+    /// queue entry per element, as the stores of single elements do). Returns whether `vd` was
+    /// handled. Only for static code over a whole native array variable of the same shape.
+    fn emit_agg(&mut self, vid: ValueId, vd: &ValueDef) -> Res<bool> {
+        if self.proc.is_some() || std::env::var_os("CARC_NO_AGG").is_some() {
+            return Ok(false);
+        }
+        match &vd.op {
+            Op::Read(p) if matches!(self.d.types.get(vd.ty), Type::Unpacked { .. }) => {
+                let l = self.resolve(p)?;
+                let Root::Arr(pre, v, o, Off::Const(0)) = l.root.clone() else {
+                    return unsup("read of a part of an unpacked array");
+                };
+                if !matches!(l.pty, Pty::T(t) if t == vd.ty)
+                    || nat_array(self.d, o, VarId::new(v)).is_none()
+                {
+                    return unsup("read of an unpacked array that is not a native array");
+                }
+                let Some(w) = self.plan_written() else {
+                    return unsup("unpacked array read in a body with an unplaceable write");
+                };
+                if w.contains(&(pre.clone(), v)) {
+                    return unsup("unpacked array read and written in one body");
+                }
+                self.rd.push((pre.clone(), v, o));
+                self.aggs.insert(vid, (pre, v, o));
+                Ok(true)
+            }
+            Op::Write { place, value, kind } if self.aggs.contains_key(value) => {
+                let nba = match kind {
+                    WriteKind::Blocking | WriteKind::ProcAssign => false,
+                    WriteKind::NonBlocking { delay: None } => true,
+                    _ => return unsup("delayed non-blocking write, force or deassign"),
+                };
+                let (spre, sv, so) = self.aggs[value].clone();
+                let l = self.resolve(place)?;
+                let Root::Arr(dpre, dv, dd, Off::Const(0)) = l.root.clone() else {
+                    return unsup("write of an unpacked array to a part of an array");
+                };
+                let (si, di) = (
+                    nat_array(self.d, so, VarId::new(sv)),
+                    nat_array(self.d, dd, VarId::new(dv)),
+                );
+                let ok = matches!((&si, &di), (Some(a), Some(b)) if a.ew == b.ew && a.len == b.len);
+                if !ok || !matches!(l.pty, Pty::T(t) if t == self.body.values[*value].ty) {
+                    return unsup("copy between unpacked arrays of different shapes");
+                }
+                if self.fsig.is_some() && nba {
+                    return unsup("non-blocking write in a called function");
+                }
+                let ew = di.expect("checked").ew;
+                self.wr.push((dpre.clone(), dv, dd, nba, false));
+                if nba {
+                    let (x, m) = if ew > 128 {
+                        (
+                            "*e".to_string(),
+                            format!("w_mask([!0u64; {}], {ew})", kw(ew)),
+                        )
+                    } else {
+                        ("*e".to_string(), lit(mask_u128(!0, ew), ew))
+                    };
+                    let _ = writeln!(
+                        self.out,
+                        "for (i, e) in {spre}.v{sv}.iter().enumerate() {{ {dpre}.q{dv}.push((i, {x}, {m})); }}"
+                    );
+                } else if (spre.as_str(), sv) != (dpre.as_str(), dv) {
+                    let _ = writeln!(self.out, "{dpre}.v{dv}.copy_from_slice(&{spre}.v{sv});");
+                }
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
     /// Values that are the read of a whole wide variable the body never writes, mapped to the
     /// storage expression. Such a value is the same wherever it is used inside the body, so it
     /// needs no copy (a `[u64; K]` local) at the read: every use reads the field in place. A
@@ -932,28 +1050,9 @@ impl<'a> Fast<'a> {
         if !plain {
             return;
         }
-        let mut written: std::collections::HashSet<(String, usize)> = Default::default();
-        for vd in body.values.iter() {
-            if let Op::Write { place, .. } = &vd.op {
-                let mut ps = vec![place];
-                while let Some(p) = ps.pop() {
-                    match p {
-                        Place::Concat(qs) => ps.extend(qs.iter()),
-                        p => match self.resolve(p) {
-                            Ok(Loc {
-                                root: Root::Field(pre, v, _) | Root::QF(pre, v, _),
-                                ..
-                            }) => {
-                                written.insert((pre, v));
-                            }
-                            Ok(_) => {}
-                            // a write this emitter cannot place: no value is safe to share
-                            Err(_) => return,
-                        },
-                    }
-                }
-            }
-        }
+        let Some(written) = self.plan_written() else {
+            return;
+        };
         for (id, vd) in body.values.iter_enumerated() {
             let Op::Read(p) = &vd.op else { continue };
             let wide = self
@@ -1485,6 +1584,9 @@ impl<'a> Fast<'a> {
     }
 
     fn emit_op(&mut self, vid: ValueId, vd: &ValueDef) -> Res<()> {
+        if self.emit_agg(vid, vd)? {
+            return Ok(());
+        }
         if self.q_involved(vid, vd) {
             return self.emit_op_q(vid, vd);
         }
@@ -2742,6 +2844,10 @@ impl<'a> Fast<'a> {
                         .types
                         .bits_info(vd.ty)
                         .is_some_and(|i| !i.four_state && i.width <= MAX_WIDE);
+                // a whole unpacked array value is the array itself (`emit_agg`): no local
+                if matches!(self.d.types.get(vd.ty), Type::Unpacked { .. }) {
+                    continue;
+                }
                 if (is_wide_const(self.d, vd) && !numeric_wide)
                     || (self.d.types.bits_info(vd.ty).is_none()
                         && (matches!(vd.op, Op::SysCall(..) | Op::Call { .. })

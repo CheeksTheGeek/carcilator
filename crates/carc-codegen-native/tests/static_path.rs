@@ -1072,6 +1072,25 @@ fn wide_part_selects_match_the_interpreter() {
     assert!(src.contains("w_put(&mut"), "the inserts do not use w_put");
 }
 
+/// Whole unpacked arrays of bits (wide and narrow elements) copied as values by a continuous assignment,
+/// a port connection and a non-blocking assignment run in the static evaluation (`emit_agg`) and equal
+/// the interpreter. Red first: before, every unit that read a whole unpacked array stayed event-driven.
+#[test]
+fn whole_unpacked_array_copies_run_static() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/agg_copy.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "agg_copy");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("c="), "{}", got.1);
+    let n = last_static_units();
+    eprintln!("static units: {n}");
+    assert!(
+        n >= 4,
+        "{n} static units: the array copies stayed event-driven"
+    );
+}
+
 /// The dirty marks of a comb cluster's outputs and of the clocked commits are branch-free (a
 /// changed flag as a mask ORed into the dirty word), not one data-dependent branch per output.
 /// Native equals the interpreter. Red first: with `CARC_OLD_MARKS=1` the source branches.

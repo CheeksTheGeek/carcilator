@@ -319,10 +319,12 @@ impl<'d> Interp<'d> {
                     }
                 }
             }
-            SysFn::Ferror => Value::Bits(BitVec::from_i64(out_w.max(1), i64::from(self.last_errno))),
-            SysFn::FerrorMsg => Value::Str(
-                carcilator_rt::native::fileio::strerror(self.last_errno).into_bytes(),
-            ),
+            SysFn::Ferror => {
+                Value::Bits(BitVec::from_i64(out_w.max(1), i64::from(self.last_errno)))
+            }
+            SysFn::FerrorMsg => {
+                Value::Str(carcilator_rt::native::fileio::strerror(self.last_errno).into_bytes())
+            }
             SysFn::Fclose => {
                 if let Some(n) = int_arg(0) {
                     self.files.remove(&(n as u32));

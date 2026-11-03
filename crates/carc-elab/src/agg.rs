@@ -174,16 +174,44 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         use carc_ir::Place;
         #[derive(Clone, Copy, PartialEq)]
         enum Mode {
-            Find { index: bool, first: bool, last: bool },
+            Find {
+                index: bool,
+                first: bool,
+                last: bool,
+            },
             Fold(BinOp),
         }
         let mode = match name {
-            "find" => Mode::Find { index: false, first: false, last: false },
-            "find_index" => Mode::Find { index: true, first: false, last: false },
-            "find_first" => Mode::Find { index: false, first: true, last: false },
-            "find_first_index" => Mode::Find { index: true, first: true, last: false },
-            "find_last" => Mode::Find { index: false, first: false, last: true },
-            "find_last_index" => Mode::Find { index: true, first: false, last: true },
+            "find" => Mode::Find {
+                index: false,
+                first: false,
+                last: false,
+            },
+            "find_index" => Mode::Find {
+                index: true,
+                first: false,
+                last: false,
+            },
+            "find_first" => Mode::Find {
+                index: false,
+                first: true,
+                last: false,
+            },
+            "find_first_index" => Mode::Find {
+                index: true,
+                first: true,
+                last: false,
+            },
+            "find_last" => Mode::Find {
+                index: false,
+                first: false,
+                last: true,
+            },
+            "find_last_index" => Mode::Find {
+                index: true,
+                first: false,
+                last: true,
+            },
             "sum" => Mode::Fold(BinOp::Add),
             "product" => Mode::Fold(BinOp::Mul),
             "and" => Mode::Fold(BinOp::And),
@@ -274,7 +302,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let c = match (&range, assoc) {
             (Some(r), _) => {
                 let rt = self.b.sint(32, r.right as i64);
-                let op = if r.left >= r.right { BinOp::Ge } else { BinOp::Le };
+                let op = if r.left >= r.right {
+                    BinOp::Ge
+                } else {
+                    BinOp::Le
+                };
                 self.b.bin(op, cur, rt)
             }
             (None, false) => {
@@ -303,7 +335,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.b.branch(c, body_blk, exit);
         self.b.switch_to(body_blk);
         let at = self.b.read(var.clone(), vty);
-        let ev = self.b.read(carc_ir::BodyBuilder::index(base.clone(), at), elem);
+        let ev = self
+            .b
+            .read(carc_ir::BodyBuilder::index(base.clone(), at), elem);
         self.b.write(Place::Local(item_l), ev, WriteKind::Blocking);
         let saved = (
             self.locals.insert(iter.id(), (item_l, elem)),

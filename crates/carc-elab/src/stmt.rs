@@ -9,7 +9,8 @@ use crate::codecov::SiteKind;
 use crate::expr::Lower;
 use carc_ir::BodyBuilder;
 use carc_ir::{
-    Arg, BinOp, CaseItem, CaseLabel, CaseMode, Const, Place, Severity, SysFn, Terminator, UniqPrio, ValueId, WriteKind,
+    Arg, BinOp, CaseItem, CaseLabel, CaseMode, Const, Place, Severity, SysFn, Terminator, UniqPrio,
+    ValueId, WriteKind,
 };
 use std::collections::HashSet;
 use sv_lang::{CaseStatementCondition, Expression, Statement, SymbolId, UniquePriorityCheck};

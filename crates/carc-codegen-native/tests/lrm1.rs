@@ -480,3 +480,24 @@ endmodule
         &["e=1 n=0 t=2"],
     );
 }
+
+#[test]
+fn realtobits_and_bitstoreal_round_trip() {
+    same(
+        "lrm1_realbits",
+        r#"
+module t;
+  real r = 1.5;
+  logic [63:0] b;
+  initial begin
+    b = $realtobits(r);
+    $display("%h", b);
+    $display("%f", $bitstoreal(b));
+    $display("%f", $bitstoreal(64'h4000000000000000));
+    $finish;
+  end
+endmodule
+"#,
+        &["3ff8000000000000", "1.500000", "2.000000"],
+    );
+}

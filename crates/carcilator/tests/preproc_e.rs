@@ -47,7 +47,10 @@ fn unknown_pragma_is_accepted() {
 
 #[test]
 fn redefining_a_directive_is_an_error() {
-    let (rc, _out, err) = run_e("redef", "`define define \"illegal\"\nmodule top; endmodule\n");
+    let (rc, _out, err) = run_e(
+        "redef",
+        "`define define \"illegal\"\nmodule top; endmodule\n",
+    );
     assert_eq!(rc, 1, "{err}");
 }
 

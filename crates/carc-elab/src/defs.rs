@@ -1983,7 +1983,9 @@ fn struct_member_defaults<'d>(
     let mut lw = Lower::new(cx, b);
     let tmp = lw.b.local("$sinit", ty);
     for (i, f) in fields.iter().enumerate() {
-        let Some(init) = f.initializer() else { continue };
+        let Some(init) = f.initializer() else {
+            continue;
+        };
         let v = lw.expr(init);
         let v = lw.fit(v, ir_fields[i].1);
         let p = Place::Field(Box::new(Place::Local(tmp)), i as u32);

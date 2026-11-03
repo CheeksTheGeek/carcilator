@@ -3402,11 +3402,18 @@ impl<'a, 'b> Em<'a, 'b> {
                 self.assign(vid, &e);
             }
             SysFn::Ferror => {
-                let e = format!("ops::fit(BitVec::from_i64({}, i64::from(k.files.last_errno)), {}, false)", out_w.max(1), out_w.max(1));
+                let e = format!(
+                    "ops::fit(BitVec::from_i64({}, i64::from(k.files.last_errno)), {}, false)",
+                    out_w.max(1),
+                    out_w.max(1)
+                );
                 self.assign(vid, &e);
             }
             SysFn::FerrorMsg => {
-                self.assign(vid, "carcilator_rt::native::fileio::strerror(k.files.last_errno).into_bytes()");
+                self.assign(
+                    vid,
+                    "carcilator_rt::native::fileio::strerror(k.files.last_errno).into_bytes()",
+                );
             }
             SysFn::Fclose | SysFn::Fflush => {
                 if let Some(fd) = vals.first() {

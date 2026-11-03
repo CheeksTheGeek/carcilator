@@ -518,7 +518,10 @@ fn analysis_may_abort(design: &sv_lang::Design) -> bool {
         if found {
             return sv_lang::Walk::Skip;
         }
-        if matches!(m.kind(), SymbolKind::ClassType | SymbolKind::GenericClassDef) {
+        if matches!(
+            m.kind(),
+            SymbolKind::ClassType | SymbolKind::GenericClassDef
+        ) {
             found = true;
             return sv_lang::Walk::Skip;
         }

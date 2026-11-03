@@ -549,7 +549,11 @@ fn enum_item_width(d: &Diagnostic, src: &str) -> Option<Routed> {
     if name.is_empty() {
         return None;
     }
-    let (code, ) = (if got > want { Code::WIDTHTRUNC } else { Code::WIDTHEXPAND },);
+    let (code,) = (if got > want {
+        Code::WIDTHTRUNC
+    } else {
+        Code::WIDTHEXPAND
+    },);
     Some(Routed {
         severity: Severity::Warning,
         code: Some(code),

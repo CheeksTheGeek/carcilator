@@ -3,8 +3,8 @@
 
 use crate::expr::Lower;
 use carc_ir::{
-    Arg, BinOp, DisplayKind, DistKind, FinishKind, Idx as _, Op, RealBinOp, RealUnOp, Severity, StrOp, SysFn,
-    Terminator, TypeId, ValueId, WriteKind,
+    Arg, BinOp, DisplayKind, DistKind, FinishKind, Idx as _, Op, RealBinOp, RealUnOp, Severity,
+    StrOp, SysFn, Terminator, TypeId, ValueId, WriteKind,
 };
 use std::collections::HashMap;
 use sv_lang::{Expression, SourceSpan};
@@ -482,6 +482,19 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let msg = self.fit(msg, pty);
                 self.b.write(p, msg, WriteKind::Blocking);
                 self.sys_emit(ty, SysFn::Ferror, vec![Arg::Val(fd)])
+            }
+            "$realtobits" | "$bitstoreal" if args.len() == 1 => {
+                let v = self.expr(args[0]);
+                self.set_loc(sp);
+                if name == "$realtobits" {
+                    let u64t = self.b.types().bits(64, false, false);
+                    let v = self.b.emit(u64t, Op::RealToBits(v));
+                    self.fit(v, ty)
+                } else {
+                    let u64t = self.b.types().bits(64, false, false);
+                    let v = self.convert(v, u64t);
+                    self.b.emit(ty, Op::BitsToReal(v))
+                }
             }
             "$monitoron" | "$monitoroff" => {
                 let f = if name == "$monitoron" {

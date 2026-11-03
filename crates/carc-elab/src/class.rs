@@ -452,12 +452,14 @@ pub(crate) fn build_class<'d>(
             is_ctor: fi == 0,
         };
         let (mut func, body) = match *ms {
-            Some(sym) if sym.kind() == YK::MethodPrototype => match sym.method_prototype_subroutine() {
-                Some(imp) if !sym.method_prototype_flags().contains(MethodFlags::PURE) => {
-                    crate::defs::lower_func(&mut cx, &mut types, imp, Some(&mcx))
+            Some(sym) if sym.kind() == YK::MethodPrototype => {
+                match sym.method_prototype_subroutine() {
+                    Some(imp) if !sym.method_prototype_flags().contains(MethodFlags::PURE) => {
+                        crate::defs::lower_func(&mut cx, &mut types, imp, Some(&mcx))
+                    }
+                    _ => abstract_method(&mut cx, &mut types, ci, sym),
                 }
-                _ => abstract_method(&mut cx, &mut types, ci, sym),
-            },
+            }
             Some(sym) => crate::defs::lower_func(&mut cx, &mut types, sym, Some(&mcx)),
             None => default_ctor(&mut cx, &mut types, ci),
         };

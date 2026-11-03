@@ -201,7 +201,10 @@ mod tests {
         };
         use DistKind::*;
         assert_eq!(run(Uniform, 1234, 0, 100), (2, 85231147));
-        assert_eq!(run(Uniform, 1234, (-50i32) as u32, 50), (4294967248, 85231147));
+        assert_eq!(
+            run(Uniform, 1234, (-50i32) as u32, 50),
+            (4294967248, 85231147)
+        );
         assert_eq!(run(Normal, 1234, 0, 100), (4294967286, 2724896624));
         assert_eq!(run(Exponential, 1234, 100, 0), (392, 85231147));
         assert_eq!(run(Poisson, 1234, 10, 0), (6, 1711925773));
@@ -210,7 +213,10 @@ mod tests {
         assert_eq!(run(Erlang, 1234, 3, 100), (223, 418012337));
         assert_eq!(run(Uniform, 0, 0, 100), (57, 2450862598));
         assert_eq!(run(Uniform, 77, 5, 0x7fff_ffff), (2659333, 5318314));
-        assert_eq!(run(Uniform, 77, 0x8000_0000, 0x7fff_ffff), (2152802304, 5318314));
+        assert_eq!(
+            run(Uniform, 77, 0x8000_0000, 0x7fff_ffff),
+            (2152802304, 5318314)
+        );
         assert_eq!(run(Uniform, 77, 0x8000_0000, 5), (2150142976, 5318314));
     }
 }

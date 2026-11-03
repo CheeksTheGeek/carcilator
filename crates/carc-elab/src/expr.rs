@@ -556,8 +556,19 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         ty: TypeId,
     ) -> Option<ValueId> {
         let (at, bt) = (self.b.ty(a), self.b.ty(b));
-        let (carc_ir::Type::Unpacked { elem: ea, range: ra }, carc_ir::Type::Unpacked { elem: eb, range: rb }) =
-            (self.b.types().get(at).clone(), self.b.types().get(bt).clone())
+        let (
+            carc_ir::Type::Unpacked {
+                elem: ea,
+                range: ra,
+            },
+            carc_ir::Type::Unpacked {
+                elem: eb,
+                range: rb,
+            },
+        ) = (
+            self.b.types().get(at).clone(),
+            self.b.types().get(bt).clone(),
+        )
         else {
             return None;
         };
@@ -624,7 +635,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
 
     /// `arr_b[5:3] = arr_a[2:0];` of fixed-size unpacked arrays: element by element, the value
     /// first (the two sides may overlap).
-    fn unpacked_slice_assign(&mut self, lhs: Expression<'d>, rhs: Expression<'d>) -> Option<ValueId> {
+    fn unpacked_slice_assign(
+        &mut self,
+        lhs: Expression<'d>,
+        rhs: Expression<'d>,
+    ) -> Option<ValueId> {
         if lhs.kind() != EK::RangeSelect {
             return None;
         }
@@ -664,7 +679,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
 
     /// `q[a:b]` of a queue or dynamic array (7.10.1): a new queue of the elements `a..b`, clamped
     /// to the array; `$` in the bounds is the last index.
-    fn queue_slice(&mut self, e: Expression<'d>, base: Expression<'d>, ty: TypeId) -> Option<ValueId> {
+    fn queue_slice(
+        &mut self,
+        e: Expression<'d>,
+        base: Expression<'d>,
+        ty: TypeId,
+    ) -> Option<ValueId> {
         if e.range_selection_kind().unwrap_or(0) != 0 {
             return None;
         }

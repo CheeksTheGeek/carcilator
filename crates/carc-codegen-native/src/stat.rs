@@ -4175,7 +4175,14 @@ fn plan_with(
                     ""
                 };
                 let cnt = if prof_gen { "s.pcnt[0] += 1; " } else { "" };
-                pending_arm = Some((b, format!("{cdecl}{cnt}"), inner.clone()));
+                // `CARC_PROF_UNITS=1`: a counter per dispatch bit (dumped at exit as `UFIRE`)
+                let ucnt = if std::env::var_os("CARC_PROF_UNITS").is_some() {
+                    eprintln!("UBIT {b} u{}_{} g{gi}", ukey.0, ukey.1);
+                    format!("unsafe {{ UFIRE[{b}] += 1; }} ")
+                } else {
+                    String::new()
+                };
+                pending_arm = Some((b, format!("{cdecl}{cnt}{ucnt}"), inner.clone()));
                 gbits.push(b);
             } else {
                 match clk_bit.get(&ukey) {
@@ -4769,6 +4776,15 @@ fn plan_with(
         }
         None => (sample, gflags, copyin, run, commit, any_expr),
     };
+    let ufire_reg = if std::env::var_os("CARC_PROF_UNITS").is_some() {
+        code.push_str(&format!(
+            "pub static mut UFIRE: [u64; {n}] = [0; {n}];\nunsafe extern \"C\" {{ fn atexit(cb: extern \"C\" fn()) -> i32; }}\nextern \"C\" fn ufire_dump() {{ unsafe {{ for i in 0..{n}usize {{ if UFIRE[i] > 0 {{ eprintln!(\"UFIRE {{}} {{}}\", i, UFIRE[i]); }} }} }} }}\n",
+            n = clk_nbits.max(1)
+        ));
+        "        unsafe { atexit(ufire_dump); }\n"
+    } else {
+        ""
+    };
     let _ = write!(
         code,
         r#"pub fn static_eval(w: &mut World, k: &mut Kernel<World>) {{
@@ -4779,7 +4795,7 @@ fn plan_with(
             trig_pre(s);
         }}
         trig_post(s);
-    }}
+{ufire_reg}    }}
 {p5}{entry}{p6}{phase1}    let mut iter = 0u32;
     while moved {{
         moved = false;

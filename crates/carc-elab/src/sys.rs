@@ -258,7 +258,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.fire_message_stop(sp, Severity::Error, fmt, Vec::new(), stop)
     }
 
-    fn fire_message_stop(
+    pub(crate) fn fire_message_stop(
         &mut self,
         sp: SourceSpan,
         sev: Severity,

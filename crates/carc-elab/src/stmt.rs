@@ -1346,11 +1346,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let nz = self.b.bin(BinOp::Ne, sum, zero);
         self.b.branch(nz, pick, none);
         self.b.switch_to(none);
-        self.fire_message(
+        // A bare error display, no `$stop` after it (`V3Randomize.cpp` builds a `DT_ERROR`).
+        self.fire_message_stop(
             sp,
             Severity::Error,
             "All randcase items had 0 weights (IEEE 1800-2023 18.16)",
             Vec::new(),
+            false,
         );
         self.b.jump(join);
         self.b.switch_to(pick);

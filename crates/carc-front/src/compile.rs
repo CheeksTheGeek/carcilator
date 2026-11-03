@@ -556,9 +556,22 @@ fn analysis_survives(design: &sv_lang::Design) -> bool {
             let r = design.analyze(sv_lang::AnalysisFlags::CHECK_UNUSED, 0);
             libc::_exit(if r.is_ok() { 0 } else { 1 });
         }
+        // The child can only hang if another thread held a lock at the fork; give it a bound.
         let mut status = 0;
-        if libc::waitpid(pid, &mut status, 0) != pid {
-            return true;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        loop {
+            match libc::waitpid(pid, &mut status, libc::WNOHANG) {
+                0 if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+                0 => {
+                    libc::kill(pid, libc::SIGKILL);
+                    libc::waitpid(pid, &mut status, 0);
+                    return false;
+                }
+                r if r == pid => break,
+                _ => return true,
+            }
         }
         libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0
     }

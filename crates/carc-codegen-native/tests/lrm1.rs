@@ -76,7 +76,7 @@ endmodule
 }
 
 #[test]
-fn randcase_picks_only_nonzero_weights_and_reports_all_zero() {
+fn randcase_picks_only_nonzero_weights() {
     same(
         "lrm1_randcase",
         r#"
@@ -499,5 +499,26 @@ module t;
 endmodule
 "#,
         &["3ff8000000000000", "1.500000", "2.000000"],
+    );
+}
+
+#[test]
+fn randcase_with_all_zero_weights_reports_an_error_and_continues() {
+    same(
+        "lrm1_randcase0",
+        r#"
+module t;
+  int z = 0;
+  initial begin
+    randcase
+      z: $display("never");
+      0: $display("never");
+    endcase
+    $display("after");
+    $finish;
+  end
+endmodule
+"#,
+        &["All randcase items had 0 weights", "after"],
     );
 }

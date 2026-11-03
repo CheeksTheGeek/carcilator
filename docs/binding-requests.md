@@ -175,7 +175,7 @@ expression on the declaration symbol).
   sweeping (or have `getBody()` on a frozen compilation return an `InvalidStatement` instead of binding).
 - Workaround in use (`carc_front::compile`, tested by `analysis_abort_on_nested_specialization_is_survived`):
   for designs that declare a class, run `Design::analyze` once in a forked child; if the child dies, skip the
-  analysis (it only feeds lints). Cost: the analysis runs twice on designs with classes.
+  analysis (it only feeds lints). Costs: the analysis runs twice on designs with classes; the wait for the child is bounded (120 s, then SIGKILL and skip) because a child forked while another thread holds a slang lock could hang.
 
 ## BR-randseq-1: no accessor for the body of a `randsequence` code block (lane v8-lrm1)
 

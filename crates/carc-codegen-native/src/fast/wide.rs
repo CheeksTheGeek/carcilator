@@ -218,10 +218,18 @@ impl Fast<'_> {
                     return unsup("replication of unsupported width");
                 }
                 let arr = as_arr(&Self::vn(*a), wa);
-                let s = format!(
-                    "{{ let a = {arr}; let mut r = [0u64; {}]; for i in 0..{n}u32 {{ w_ins(&mut r, {tot}, i64::from(i) * {wa}, {wa}, &a); }} r }}",
-                    kw(tot)
-                );
+                let s = if wa == 1 {
+                    // `{n{b}}` of one bit: all ones or all zeros, no per-copy insert
+                    format!(
+                        "{{ let a = {arr}; if a[0] & 1 != 0 {{ w_mask::<{k}>([!0u64; {k}], {tot}) }} else {{ [0u64; {k}] }} }}",
+                        k = kw(tot)
+                    )
+                } else {
+                    format!(
+                        "{{ let a = {arr}; let mut r = [0u64; {}]; for i in 0..{n}u32 {{ w_ins(&mut r, {tot}, i64::from(i) * {wa}, {wa}, &a); }} r }}",
+                        kw(tot)
+                    )
+                };
                 self.set(vid, &conv(&s, tot, w));
             }
             Op::Extract { value, lsb, width } => {

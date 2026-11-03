@@ -8,6 +8,13 @@ mod common;
 use common::*;
 use std::path::PathBuf;
 
+/// The tests share the process environment (`CARC_TYPED`): one at a time.
+static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn lock() -> std::sync::MutexGuard<'static, ()> {
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn elaborate_src(name: &str, src: &str) -> carc_ir::Design {
     let dir = std::env::var_os("TMPDIR")
         .map(PathBuf::from)
@@ -136,6 +143,7 @@ fn process_fns(src: &str) -> String {
 
 #[test]
 fn monitor_process_is_typed_and_equals_interpreter() {
+    let _g = lock();
     let d = elaborate_src("typed_monitor", MONITOR);
     let want = interp(&d);
     let got = run_generated(&d, "typed_monitor");
@@ -152,6 +160,7 @@ fn monitor_process_is_typed_and_equals_interpreter() {
 
 #[test]
 fn switch_off_keeps_the_bitvec_shapes() {
+    let _g = lock();
     // The A/B switch: the same design with CARC_TYPED=0 generates the old code and the same output.
     let d = elaborate_src("typed_monitor_off", MONITOR);
     let want = interp(&d);
@@ -170,6 +179,7 @@ fn switch_off_keeps_the_bitvec_shapes() {
 
 #[test]
 fn native_variables_typed_reads_and_nba() {
+    let _g = lock();
     let d = elaborate_src("typed_native", NATIVE);
     let want = interp(&d);
     let got = run_generated(&d, "typed_native");
@@ -195,5 +205,100 @@ fn native_variables_typed_reads_and_nba() {
     assert!(
         !procs.contains("bv(1, w.sd"),
         "a native read still builds a BitVec:\n{procs}"
+    );
+}
+
+#[test]
+fn replication_is_a_mask_or_multiply() {
+    let _g = lock();
+    // `{N{x}}` of one bit and of narrow values, narrow (<= 128 bits) and wide (142 bits), in a
+    // static clocked design: equal to the interpreter, and no per-copy shifts or inserts in the
+    // source for the 1-bit forms.
+    let src = r#"
+module t;
+  bit clk = 0;
+  bit [7:0] cnt = 0;
+  bit [141:0] r142 = 0;
+  bit [127:0] r128 = 0;
+  bit [39:0] r5x8 = 0;
+  bit [14:0] r5x3 = 0;
+  bit [31:0] r16x2 = 0;
+  bit [3:0] r4 = 0;
+  always #5 clk = ~clk;
+  always @(posedge clk) begin
+    cnt <= cnt + 8'd37;
+    r142 <= {142{cnt[0]}} ^ {134'b0, cnt};
+    r128 <= {128{cnt[1]}} ^ {120'b0, cnt};
+    r5x8 <= {5{cnt}};
+    r5x3 <= {5{cnt[2:0]}};
+    r16x2 <= {16{cnt[4:3]}};
+    r4 <= {4{cnt[7]}};
+    $display("%0t %h %h %h %h %h %h", $time, r142, r128, r5x8, r5x3, r16x2, r4);
+  end
+  initial begin #200 $finish; end
+endmodule
+"#;
+    let d = elaborate_src("typed_rep", src);
+    let want = interp(&d);
+    let got = run_generated(&d, "typed_rep");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.lines().count() > 10, "{}", got.1);
+    let all = last_source();
+    assert!(
+        !all.contains("for i in 0..142u32"),
+        "a 1-bit wide replicate still loops over w_ins"
+    );
+}
+
+/// A RAM model with a clocked reader and a testbench task that preloads it through a
+/// hierarchical name (event-driven code writing a native array), then a delayed writer.
+const RAM: &str = r#"
+module ram(input bit clk, input bit [3:0] ra, output bit [31:0] rd);
+  bit [31:0] mem [0:15];
+  bit [31:0] last;
+  always @(posedge clk) begin
+    rd <= mem[ra];
+    last <= mem[ra] + 1;
+  end
+endmodule
+module t;
+  bit clk = 0;
+  bit [3:0] ra = 0;
+  bit [31:0] rd;
+  ram r(.clk(clk), .ra(ra), .rd(rd));
+  always #5 clk = ~clk;
+  task preload(input integer n);
+    integer i;
+    for (i = 0; i < n; i = i + 1) begin
+      r.mem[i] = 32'h1000 + i * 7;
+      #1;
+    end
+  endtask
+  always @(negedge clk) begin
+    ra <= ra + 1;
+    if (ra == 4'd9) r.mem[3] <= 32'hdead_beef;
+    $display("%0t ra=%0d rd=%h last=%h", $time, ra, rd, r.last);
+  end
+  initial begin
+    preload(16);
+    #100 $finish;
+  end
+endmodule
+"#;
+
+#[test]
+fn native_array_element_access_from_event_code() {
+    let _g = lock();
+    let d = elaborate_src("typed_ram", RAM);
+    let want = interp(&d);
+    let got = run_generated(&d, "typed_ram");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("rd=000010"), "{}", got.1);
+    let src = last_source();
+    assert!(last_static_units() > 0, "no static plan");
+    assert!(
+        src.contains("Vec<u32>"),
+        "the RAM left the native fields (replanned):\n{}",
+        src.lines().take(60).collect::<Vec<_>>().join("\n")
     );
 }

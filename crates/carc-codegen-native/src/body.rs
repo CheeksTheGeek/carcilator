@@ -405,6 +405,9 @@ struct PRes {
     nonbit: bool,
     /// Native top variable (index, width): the root is a `bv(..)` temporary.
     native: Option<(usize, u32)>,
+    /// With `native`: the variable is a native unpacked array (`w.sd.v<i>: Vec<uN>`) and the
+    /// stored element is `w.sd.v<i>[e0]` (`elems` holds the position).
+    narr: bool,
     /// Net storage: (driver-list field, resolution kind, width, four-state).
     net: Option<(String, u8, u32, bool)>,
     /// With `net`: the variable is driven by processes too (`VarLoc::proc_tri`).
@@ -801,6 +804,7 @@ impl<'a, 'b> Em<'a, 'b> {
     fn blank(&self, root: String, ty: carc_ir::TypeId, plain_local: bool) -> PRes {
         PRes {
             native: None,
+            narr: false,
             net: None,
             net_proc: false,
             root,
@@ -903,7 +907,27 @@ impl<'a, 'b> Em<'a, 'b> {
             }
             Place::Local(l) => self.blank(self.ln(l.index()), self.body.locals[*l].ty, true),
             Place::Index(b, i) => {
-                let mut r = self.resolve(b)?;
+                let mut r = match &**b {
+                    Place::Var(v) if self.cx.native_arr.contains(&v.index()) => {
+                        self.native_elem(v.index())?
+                    }
+                    Place::Hier(path, v)
+                        if self.cx.native_arr.contains(&v.index())
+                            && self.cx.walk(self.cx.cur, path) == Some(self.cx.cur) =>
+                    {
+                        self.native_elem(v.index())?
+                    }
+                    b => self.resolve(b)?,
+                };
+                if r.narr
+                    && matches!(r.pty, Pty::T(t) if matches!(types.get(t), Type::Unpacked { .. }))
+                    && !r.elems.is_empty()
+                {
+                    return unsup(format!(
+                        "event kernel access to a multi-dimensional native array (NATARR:{})",
+                        r.native.map_or(0, |n| n.0)
+                    ));
+                }
                 if let Pty::T(t) = r.pty
                     && let Type::Assoc { elem, key } = types.get(t)
                 {
@@ -1003,6 +1027,35 @@ impl<'a, 'b> Em<'a, 'b> {
         })
     }
 
+    /// The place of a native unpacked array `v` (`w.sd.v<v>`) before its element is selected. The
+    /// elements are two-state integers of at most 128 bits; anything else keeps the failure that
+    /// replans the array out of the native fields.
+    fn native_elem(&self, v: usize) -> Res<PRes> {
+        let types = self.types();
+        let decl = &self.cx.d.defs[self.cx.d.insts[carc_ir::InstId::new(self.cx.cur)].def].vars
+            [carc_ir::VarId::new(v)];
+        let ew = match types.get(decl.ty) {
+            Type::Unpacked { elem, .. } => types.bits_info(*elem).map(|i| i.width),
+            _ => None,
+        };
+        let loc = self.cx.var_loc(self.cx.cur, v);
+        let (Some(ew), true) = (
+            ew.filter(|w| (1..=128).contains(w)),
+            self.cx.typed && loc.net.is_none(),
+        ) else {
+            return unsup(format!(
+                "event kernel access to a native unpacked array element of unsupported shape (width {ew:?}, net {}) (NATARR:{v})",
+                loc.net.is_some()
+            ));
+        };
+        let mut pr = self.blank(format!("w.sd.v{v}"), decl.ty, false);
+        pr.val = false;
+        pr.native = Some((v, ew));
+        pr.narr = true;
+        pr.notify = Some(loc.cell);
+        Ok(pr)
+    }
+
     /// Package variable `v` of package `pk`.
     fn pkg_res(&self, pk: usize, v: usize) -> PRes {
         let ty = self.cx.d.packages[carc_ir::PkgId::new(pk)].vars[carc_ir::VarId::new(v)].ty;
@@ -1049,6 +1102,7 @@ impl<'a, 'b> Em<'a, 'b> {
                 None => format!("w.{}", loc.field),
             },
             native,
+            narr: false,
             net,
             net_proc: loc.proc_tri,
             notify: Some(loc.cell),
@@ -1071,6 +1125,29 @@ impl<'a, 'b> Em<'a, 'b> {
     fn read_expr(&mut self, p: &Place, ty: carc_ir::TypeId) -> Res<String> {
         let pr = self.resolve(p)?;
         let r = self.rtv(ty)?;
+        if pr.narr {
+            // An element of a native array: the `BitVec` of `w.sd.v<i>[e0]` (out of range: zero,
+            // the array is two-state).
+            let (Some((i, ew)), Rt::Bits { .. }) = (pr.native, r) else {
+                return unsup(format!("NATARR:{}", pr.native.map_or(0, |n| n.0)));
+            };
+            if pr.elems.len() != 1 {
+                return unsup(format!("NATARR:{i}"));
+            }
+            let l = format!("p{}", self.next_label());
+            let lines = pr.resolve_lines(&l);
+            let lines = lines.replace(
+                &format!("break '{l} }}"),
+                &format!("break '{l} bv({}, 0) }}", pr.width.max(ew)),
+            );
+            let el = format!("bv({ew}, w.sd.v{i}[e0] as u128)");
+            let fin = if pr.lsb.is_some() {
+                format!("{el}.sel(lb, {})", pr.width)
+            } else {
+                el
+            };
+            return Ok(format!("'{l}: {{ {lines} {fin} }}"));
+        }
         let (unk, copy) = match r {
             Rt::Bits { w, four, .. } => (format!("ops::unknown({w}, {four})"), false),
             Rt::Real => ("0.0f64".to_string(), true),
@@ -1236,8 +1313,15 @@ impl<'a, 'b> Em<'a, 'b> {
             pr.base()
         };
         let mut s = String::new();
+        let nat = |i: usize| {
+            if pr.narr {
+                format!("w.sd.v{i}[e0]")
+            } else {
+                format!("w.sd.v{i}")
+            }
+        };
         if let Some((i, w)) = pr.native {
-            let _ = writeln!(s, "let mut cur = bv({w}, w.sd.v{i} as u128);");
+            let _ = writeln!(s, "let mut cur = bv({w}, {} as u128);", nat(i));
         }
         let flat_dyn = !pr.val && matches!(pr.pty, Pty::T(t) if matches!(self.rtv(t), Ok(Rt::Dyn)));
         let direct = if pr.val {
@@ -1278,7 +1362,7 @@ impl<'a, 'b> Em<'a, 'b> {
             CoreMode::Plain => {}
         }
         let cell = if let Some((i, w)) = pr.native {
-            let _ = writeln!(s, "w.sd.v{i} = ub(&cur) as {};", crate::fast::ty(w));
+            let _ = writeln!(s, "{} = ub(&cur) as {};", nat(i), crate::fast::ty(w));
             "cur".to_string()
         } else {
             pr.root.clone()
@@ -1293,7 +1377,9 @@ impl<'a, 'b> Em<'a, 'b> {
             s.push_str("k.notify_heap();\n");
         }
         if let Some(c) = pr.notify {
-            if pr.nonbit {
+            if pr.narr {
+                // waiters cannot watch a native array element (`loc_term`)
+            } else if pr.nonbit {
                 let _ = writeln!(
                     s,
                     "if k.watched({c}) {{ k.notify_val({c}, &dynv::ToVal::to_val(&{cell})); }}"
@@ -1344,6 +1430,12 @@ impl<'a, 'b> Em<'a, 'b> {
     /// `term_loc` (nothing is pushed when an index is out of range). `None` for the places the
     /// plain terms cover.
     fn loc_term(&mut self, pr: &PRes, edge: &str, place: &Place) -> Res<Option<String>> {
+        if pr.narr {
+            return unsup(format!(
+                "event control on a native array element (NATARR:{})",
+                pr.native.map_or(0, |n| n.0)
+            ));
+        }
         let heap = matches!(place.root(), Some(Place::ClassField(..)));
         // A local variable of an async machine is watched like a heap location: every store to
         // a local notifies the heap cell, and the getter reads the shared locals (`Lc`) later.
@@ -1648,28 +1740,6 @@ impl<'a, 'b> Em<'a, 'b> {
         Ok(())
     }
 
-    /// Replicate `a` (width `wa`) `n` times into a `tot`-bit integer: a multiply by the repeating
-    /// pattern (the copies cannot overlap), not `n` shifted terms.
-    fn rep_expr(x: &str, wa: u32, n: u32) -> String {
-        let tot = wa * n;
-        let t = crate::fast::ty(tot);
-        if wa == 1 {
-            let full = crate::fast::mask_u128(!0, tot);
-            return format!(
-                "(if {x} != 0 {{ {} }} else {{ 0 }})",
-                crate::fast::lit(full, tot)
-            );
-        }
-        let mut pat = 0u128;
-        for i in 0..n {
-            pat |= 1u128 << (i * wa);
-        }
-        format!(
-            "(({x} as {t}).wrapping_mul({}))",
-            crate::fast::lit(pat, tot)
-        )
-    }
-
     /// Emit `vid` as an integer computation when it and its operands are integer values. `false`:
     /// not handled, the `BitVec` path emits it.
     fn emit_typed(&mut self, vid: ValueId, vd: &ValueDef) -> Res<bool> {
@@ -1730,7 +1800,7 @@ impl<'a, 'b> Em<'a, 'b> {
                 if tot == 0 || tot > 128 {
                     return Ok(false);
                 }
-                conv(&Self::rep_expr(&self.fld(*a), wa, *n), tot, w)
+                conv(&crate::fast::rep_expr(&self.fld(*a), wa, *n), tot, w)
             }
             Op::Extract { value, lsb, width } => {
                 let (Some((wv, _)), Some(_)) = (self.tv(*value), self.tv(*lsb)) else {
@@ -1811,8 +1881,29 @@ impl<'a, 'b> Em<'a, 'b> {
         let Some((i, vw)) = pr.native else {
             return Ok(None);
         };
-        if pr.val || !pr.elems.is_empty() || !pr.dsteps.is_empty() || !pr.pre.is_empty() {
+        if pr.val
+            || (!pr.elems.is_empty() && !pr.narr)
+            || !pr.dsteps.is_empty()
+            || !pr.pre.is_empty()
+        {
             return Ok(None);
+        }
+        if pr.narr {
+            if pr.elems.len() != 1 {
+                return unsup(format!("NATARR:{i}"));
+            }
+            let l = format!("p{}", self.next_label());
+            let lines = pr.resolve_lines(&l);
+            let lines = lines.replace(&format!("break '{l} }}"), &format!("break '{l} 0 }}"));
+            let base = format!("w.sd.v{i}[e0]");
+            let e = match &pr.lsb {
+                None => crate::fast::conv(&base, vw, w),
+                Some(lsb) => {
+                    let sel = Self::sel_typed(&base, vw, lsb, pr.width);
+                    crate::fast::conv(&sel, pr.width, w)
+                }
+            };
+            return Ok(Some(format!("'{l}: {{ {lines} {e} }}")));
         }
         let base = format!("w.sd.v{i}");
         let e = match &pr.lsb {
@@ -2555,13 +2646,17 @@ impl<'a, 'b> Em<'a, 'b> {
         }
         let pr = self.resolve(place)?;
         if pr.val
-            || !pr.elems.is_empty()
+            || (!pr.elems.is_empty() && !pr.narr)
             || !pr.dsteps.is_empty()
             || !pr.pre.is_empty()
             || pr.net.is_some()
             || pr.plain_local
             || pr.nonbit
         {
+            return Ok(false);
+        }
+        if pr.narr && (pr.elems.len() != 1 || (nba && pr.lsb.is_some())) {
+            // the generic store handles a bit of an element queued for the NBA region
             return Ok(false);
         }
         let Some((i, nw)) = pr.native else {
@@ -2607,10 +2702,26 @@ impl<'a, 'b> Em<'a, 'b> {
         } else {
             String::new()
         };
-        let tail = format!(
-            "w.sd.v{i} = cur; if k.watched({c}) {{ k.notify({c}, &bv({nw}, cur as u128)); }}{dirty}"
-        );
-        if nba {
+        // the stored cell: `w.sd.v<i>`, or the array element `w.sd.v<i>[e0]`
+        let cellx = if pr.narr {
+            format!("w.sd.v{i}[e0]")
+        } else {
+            format!("w.sd.v{i}")
+        };
+        let tail = if pr.narr {
+            format!("{cellx} = cur;{dirty}")
+        } else {
+            format!(
+                "{cellx} = cur; if k.watched({c}) {{ k.notify({c}, &bv({nw}, cur as u128)); }}{dirty}"
+            )
+        };
+        if nba && pr.narr {
+            let tail = format!("w.sd.v{i}[ix as usize] = cur;{dirty}");
+            let _ = writeln!(
+                self.out,
+                "'{l}: {{ {lines} k.nba_t(|w: &mut World, k: &mut Kernel<World>, nv: u128, ix: i64| {{ let cur: {tn} = nv as {tn}; {tail} }}, {nvt} as u128, e0 as i64); }}"
+            );
+        } else if nba {
             let merge = if pr.lsb.is_some() {
                 format!("setb(w.sd.v{i} as u128, {nw}, lb, {sw}, nv) as {tn}")
             } else {
@@ -2623,7 +2734,7 @@ impl<'a, 'b> Em<'a, 'b> {
             );
         } else {
             let merge = if pr.lsb.is_some() {
-                format!("setb(w.sd.v{i} as u128, {nw}, lb, {sw}, {nvt} as u128) as {tn}")
+                format!("setb({cellx} as u128, {nw}, lb, {sw}, {nvt} as u128) as {tn}")
             } else {
                 nvt
             };

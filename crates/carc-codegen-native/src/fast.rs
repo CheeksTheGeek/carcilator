@@ -168,6 +168,12 @@ thread_local! {
         std::cell::RefCell::new(Default::default());
 }
 
+/// Do event-driven bodies of the general emitter use integer values and reach native arrays
+/// (`CARC_TYPED=0` switches it off for A/B runs)?
+pub(crate) fn typed_threads() -> bool {
+    std::env::var("CARC_TYPED").map_or(true, |v| v != "0")
+}
+
 /// Keep a variable out of the native fields (a resolved net the kernel must resolve). Returns
 /// whether it was not excluded before.
 pub(crate) fn exclude_native(def: usize, v: usize) -> bool {
@@ -1283,10 +1289,7 @@ impl<'a> Fast<'a> {
                 if tot == 0 || tot > 128 {
                     return unsup("replication wider than 128 bits");
                 }
-                let parts: Vec<String> = (0..*n)
-                    .map(|i| format!("(({} as {}) << {})", Self::vn(*a), ty(tot), i * wa))
-                    .collect();
-                self.set(vid, &conv(&format!("({})", parts.join(" | ")), tot, w));
+                self.set(vid, &conv(&rep_expr(&Self::vn(*a), wa, *n), tot, w));
             }
             Op::Extract { value, lsb, width } => {
                 let (w, _) = w_of(self.d, vd.ty)?;
@@ -2758,6 +2761,25 @@ pub(crate) fn un_expr(op: carc_ir::UnOp, x: &str, wa: u32, w: u32) -> String {
         U::LogNot => (format!("(({x} == 0) as u8)"), 1),
     };
     conv(&e, ew, w)
+}
+
+/// `{n{x}}` of the canonical `wa`-bit integer `x` as an integer of `wa * n` (at most 128) bits: a
+/// select of all ones for one bit, else a multiply by the repeating pattern (the copies cannot
+/// overlap), instead of `n` shifted terms.
+pub(crate) fn rep_expr(x: &str, wa: u32, n: u32) -> String {
+    let tot = wa * n;
+    let t = ty(tot);
+    if wa == 1 {
+        return format!(
+            "(if {x} != 0 {{ {} }} else {{ 0 }})",
+            lit(mask_u128(!0, tot), tot)
+        );
+    }
+    let mut pat = 0u128;
+    for i in 0..n {
+        pat |= 1u128 << (i * wa);
+    }
+    format!("(({x} as {t}).wrapping_mul({}))", lit(pat, tot))
 }
 
 fn upos(idx: Off, r: &carc_ir::Range) -> Off {

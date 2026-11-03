@@ -434,6 +434,9 @@ fn emit_planned_in(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
             let r = emit_with_plan(design, p, testbench, lay);
             if let Err(GenError::Unsupported(m)) = &r {
                 let hits = natarr_hits(m);
+                if !hits.is_empty() && std::env::var_os("CARC_NATIVE_LOG").is_some() {
+                    eprintln!("carc-native: native array left the fields: {m}");
+                }
                 if !hits.is_empty() && excluded_rounds < 8 {
                     excluded_rounds += 1;
                     let mut ex = crate::fast::excluded_arrays();
@@ -701,7 +704,7 @@ fn emit_with(
     let scope = design.insts[inst].name.as_str().to_string();
     let mut cx = Cx::new(design, scope, i32::from(def.time_unit.0), tf);
     cx.trace_fmt = lay.trace.map(|o| o.format.rt_name());
-    cx.typed = std::env::var("CARC_TYPED").map_or(true, |v| v != "0");
+    cx.typed = crate::fast::typed_threads();
     if let Some(p) = &plan {
         cx.dirty = p.inputs.clone();
         cx.native = p.nat.clone();

@@ -923,11 +923,9 @@ fn plan_with(
         }
         let (rd, wr) = &fn_io[&key];
         let (wp, rp) = (fullp(i, &wr[0].0, wr[0].1), fullp(i, &rd[0].0, rd[0].1));
-        // A copy by continuous assignment aliases a plain variable or a single-driver wire that no
-        // event-driven code writes, and only when no event-driven code touches the copy: reading
-        // through a resolved net (pads, `tri`, `inout`) or through something dynamic code drives or
-        // watches would make the readers depend on the kernel (`b_pad_gpio_porta` of the XuanTie
-        // gpio left the native fields and the whole plan was refused).
+        // A copy by continuous assignment aliases a plain variable or a single-driver wire (a resolved
+        // net - pads, `tri`, `inout` - is no native field a trigger could sample), and only a target
+        // that no event-driven code writes (a forced or deposited copy differs from its source).
         if alias_cont.contains(&key) {
             let src = &d.defs[rd[0].2].vars[carc_ir::VarId::new(rd[0].1)];
             let plain = match &src.kind {
@@ -936,10 +934,7 @@ fn plan_with(
                 }
                 _ => true,
             };
-            if !plain
-                || (rd[0].2 == top_def && dyn_writes.contains(&rd[0].1))
-                || (wr[0].2 == top_def && dyn_refs.contains(&wr[0].1))
-            {
+            if !plain || (wr[0].2 == top_def && dyn_writes.contains(&wr[0].1)) {
                 continue;
             }
         }

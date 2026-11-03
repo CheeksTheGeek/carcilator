@@ -45,7 +45,11 @@ pub fn run(blob: &[u8], code: &[&[CodeEntry]]) -> i32 {
     let design: &'static carc_ir::Design = Box::leak(Box::new(design));
     let code: Vec<CodeEntry> = code.iter().flat_map(|c| c.iter().copied()).collect();
     let opts = RtOptions {
-        x_initial: XInitial::Zero,
+        x_initial: if design.x_initial {
+            XInitial::X
+        } else {
+            XInitial::Zero
+        },
         plusargs: args
             .iter()
             .filter(|a| a.starts_with('+'))

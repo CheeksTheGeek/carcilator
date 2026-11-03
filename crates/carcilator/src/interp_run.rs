@@ -139,6 +139,7 @@ pub fn elaborate(
                 _ => String::new(),
             };
             d.no_inline = no_inline;
+            d.x_initial = x_initial_is_x(opts);
             d.compute_vl_rank();
             carc_elab::randinit::apply(
                 &mut d,
@@ -161,14 +162,19 @@ pub fn elaborate(
     }
 }
 
+/// Do four-state variables nothing wrote start as X? LRM 6.8 says so; two-state types never hold
+/// X, so it only matters with `--four-state`, and `--x-initial 0|fast` selects 0 as in Verilator.
+pub fn x_initial_is_x(opts: &Options) -> bool {
+    opts.flag("four-state") && !matches!(opts.x_initial.as_str(), "0" | "fast")
+}
+
 /// Run `d`; returns the process exit status.
 fn run(d: &carc_ir::Design, plusargs: &[String], copts: &Options, dpi: Option<&str>) -> i32 {
     let dpi = dpi.map(str::to_owned);
     let sched = want_sched(copts);
     // Two-state types never hold X, so the initial value only matters with `--four-state`, where
     // the LRM says X; `--x-initial 0|fast` selects 0 as in Verilator.
-    let x_initial = if copts.flag("four-state") && !matches!(copts.x_initial.as_str(), "0" | "fast")
-    {
+    let x_initial = if x_initial_is_x(copts) {
         XInitial::X
     } else {
         XInitial::Zero
@@ -285,8 +291,7 @@ fn run_driver(
     let dpi = dpi.map(str::to_owned);
     let d: &'static carc_ir::Design = Box::leak(Box::new(d.clone()));
     let sched = want_sched(copts);
-    let x_initial = if copts.flag("four-state") && !matches!(copts.x_initial.as_str(), "0" | "fast")
-    {
+    let x_initial = if x_initial_is_x(copts) {
         XInitial::X
     } else {
         XInitial::Zero
@@ -341,7 +346,11 @@ fn run_tb(
     let d: &'static carc_ir::Design = Box::leak(Box::new(d.clone()));
     let sched = want_sched(copts);
     let rt = RtOptions {
-        x_initial: XInitial::Zero,
+        x_initial: if d.x_initial {
+            XInitial::X
+        } else {
+            XInitial::Zero
+        },
         plusargs: plusargs
             .iter()
             .filter(|a| a.starts_with('+'))

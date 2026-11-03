@@ -835,7 +835,7 @@ impl<'a, 'b> Em<'a, 'b> {
                     let signed = key
                         .and_then(|k| types.bits_info(k))
                         .is_some_and(|i| i.signed);
-                    let default = dflt(types, *elem, false);
+                    let default = dflt(types, *elem, crate::ty::x_init());
                     r.dsteps
                         .push(format!("dynv::key_step({kv}, {kw}, {signed}, {default})"));
                     r.pty = Pty::T(*elem);
@@ -1738,7 +1738,7 @@ impl<'a, 'b> Em<'a, 'b> {
                     };
                     let e = format!(
                         "dynv::new_dynamic({n}, {src}, {})",
-                        dflt(self.types(), *elem, false)
+                        dflt(self.types(), *elem, crate::ty::x_init())
                     );
                     self.assign(vid, &e);
                 }
@@ -1948,7 +1948,7 @@ impl<'a, 'b> Em<'a, 'b> {
         let fields: Vec<String> = d
             .class_fields(cid)
             .iter()
-            .map(|(_, t)| dflt(&d.types, *t, false))
+            .map(|(_, t)| dflt(&d.types, *t, crate::ty::x_init()))
             .collect();
         let n = self.vn(vid);
         let _ = writeln!(
@@ -3073,7 +3073,7 @@ impl<'a, 'b> Em<'a, 'b> {
                 };
                 let signed = ki.is_some_and(|i| i.signed);
                 let kbits = ki.map_or(32, |i| i.width);
-                let default = dflt(types, elem, false);
+                let default = dflt(types, elem, crate::ty::x_init());
                 pr.dsteps.push(format!(
                     "dynv::key_step(Value::Bits(BitVec::from_i64({kbits}, ma{n})), {kw}, {signed}, {default})"
                 ));

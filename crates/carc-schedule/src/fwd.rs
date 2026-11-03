@@ -183,7 +183,15 @@ pub fn copy_forwards(sch: &Schedule, d: &Design, a: &Analysis) -> CopyFwd {
             Some(VarKind::Variable { .. }) => true,
             _ => false,
         };
-        if !plain_net(bi) || !plain_net(ai) {
+        // (a top input is plain storage the host writes: a fine source)
+        let src_ok = plain_net(ai)
+            || matches!(
+                ai.var_kind,
+                Some(VarKind::Port {
+                    dir: PortDir::Input
+                })
+            );
+        if !plain_net(bi) || !src_ok {
             continue;
         }
         // the body is exactly `b = a` (constants aside)

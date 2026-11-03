@@ -324,3 +324,54 @@ endmodule
         ],
     );
 }
+
+#[test]
+fn unpacked_slices_equality_and_queue_slices() {
+    same(
+        "lrm1_slices",
+        r#"
+module t;
+  bit arr_a [7:0];
+  bit arr_b [7:0];
+  bit arr_c [7:0];
+  int q[$:5];
+  int r[$];
+  parameter integer c = 3;
+  initial begin
+    arr_a = '{1, 1, 1, 1, 0, 0, 0, 0};
+    arr_b = '{0, 0, 0, 0, 1, 1, 1, 1};
+    arr_c = arr_a;
+    $display("eq %0d %0d %0d", arr_a == arr_c, arr_a != arr_c, arr_a == arr_b);
+    $display("seq %0d %0d", arr_a[7:4] == arr_b[3:0], arr_a[7:4] != arr_b[3:0]);
+    arr_b = '{0, 0, 0, 0, 0, 0, 0, 0};
+    arr_c = '{1, 1, 1, 1, 1, 1, 1, 1};
+    arr_b[5:3] = arr_c[2:0];
+    $display("%b%b%b%b_%b%b%b%b", arr_b[7], arr_b[6], arr_b[5], arr_b[4], arr_b[3], arr_b[2], arr_b[1], arr_b[0]);
+    arr_b = '{0, 0, 0, 0, 0, 0, 0, 0};
+    arr_b[4+:c] = arr_c[1+:c];
+    $display("%b%b%b%b_%b%b%b%b", arr_b[7], arr_b[6], arr_b[5], arr_b[4], arr_b[3], arr_b[2], arr_b[1], arr_b[0]);
+    for (int i = 0; i < 6; i++) q.push_back(i);
+    r = q[2:4];  $display("q24 %0d %0d", r.size, r[0]);
+    r = q[4:2];  $display("q42 %0d", r.size);
+    r = q[-2:2]; $display("qm2 %0d", r.size);
+    r = q[2:10]; $display("q210 %0d", r.size);
+    q = q[1:$];  $display("qd %0d %0d", q.size, q[0]);
+    q = {q[0:1], 10, q[2:$]};  $display("qi %0d %0d %0d", q.size, q[2], q[4]);
+    $finish;
+  end
+endmodule
+"#,
+        &[
+            "eq 1 0 0",
+            "seq 1 0",
+            "0011_1000",
+            "0111_0000",
+            "q24 3 2",
+            "q42 0",
+            "qm2 3",
+            "q210 4",
+            "qd 5 1",
+            "qi 6 10 4",
+        ],
+    );
+}

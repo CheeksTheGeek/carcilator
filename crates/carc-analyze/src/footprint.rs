@@ -970,15 +970,22 @@ pub struct CombDeps {
 
 /// Bits `body` uses as private temporaries: assigned (blocking, statically known bits) and never
 /// read before being assigned on the same path, so no activation sees a value left by another
-/// activation or by another process, and the body does not suspend or call out. The loop
-/// counter `integer i` that several `always` blocks of a module share is the usual case.
-/// Empty when the body contains anything the analysis does not follow (calls, aggregates,
-/// suspension, `output`-style arguments).
-pub fn private_temps(env: Env<'_>, ctx: Ctx, body: &Body) -> AccessSet {
+/// activation or by another process, and the body does not suspend. The loop counter `integer i`
+/// that several `always` blocks of a module share is the usual case.
+///
+/// A call with input-only arguments is allowed when `callee` (everything the called functions
+/// read or write, `Footprint::reads_fn | reads_task | writes_callee`) does not touch the
+/// candidate: the callee then neither sees nor changes the temporary, so the call cannot make it
+/// observable. Empty when the body contains anything the analysis does not follow (a DPI call,
+/// aggregates, suspension, `output`-style arguments).
+pub fn private_temps(env: Env<'_>, ctx: Ctx, body: &Body, callee: &AccessSet) -> AccessSet {
     let sc = Scan::new(env, ctx, body);
     for vd in body.values.iter() {
         match &vd.op {
-            Op::Call { .. } | Op::DpiCall { .. } | Op::Dpi(..) | Op::Agg { .. } => {
+            Op::Call { args, .. } if args.iter().any(|a| matches!(a, Arg::Place(_))) => {
+                return AccessSet::new();
+            }
+            Op::DpiCall { .. } | Op::Dpi(..) | Op::Agg { .. } => {
                 return AccessSet::new();
             }
             Op::SysCall(_, args) if args.iter().any(|a| matches!(a, Arg::Place(_))) => {
@@ -995,7 +1002,12 @@ pub fn private_temps(env: Env<'_>, ctx: Ctx, body: &Body) -> AccessSet {
     if body.may_suspend() {
         return AccessSet::new();
     }
-    must::temps(&sc)
+    let t = must::temps(&sc);
+    if callee.is_empty() {
+        t
+    } else {
+        t.subtract(callee)
+    }
 }
 
 /// What one store of a combinational body depends on.

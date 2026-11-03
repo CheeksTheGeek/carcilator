@@ -20,7 +20,7 @@
 //! so a pulse shorter than one time step is not seen by the static part, as in Verilator.
 
 use crate::fast::{
-    ChildMap, FMode, Fast, Funcs, TRIG_ARR, has_sys, nat_array, nat_width, tbits, ttyd, ty, tyd,
+    ChildMap, FMode, Fast, Funcs, TRIG_ARR, nat_array, nat_width, needs_ctx, tbits, ttyd, ty, tyd,
     tzero, zero,
 };
 use crate::ty::{Res, unsup};
@@ -464,7 +464,7 @@ fn plan_with(
         let mut f = Fast::new(d, def, &kids, body, "s")
             .with_warn(warn_ok)
             .with_funcs(fsink.clone());
-        if has_sys(body) {
+        if needs_ctx(d, def, None, body) {
             if !warn_ok {
                 // the unit stays on the event kernel (replanned)
                 UNIT_FAILED.with(|c| c.borrow_mut().push((di, ui)));

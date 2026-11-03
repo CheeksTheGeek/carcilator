@@ -351,7 +351,7 @@ enum Off {
 }
 
 /// Name, parameters (variable, direction, width) and result width of a generated function.
-type EnsuredFn = (String, Vec<(usize, ArgDir, u32)>, Option<u32>);
+type EnsuredFn = (String, Vec<(usize, ArgDir, u32)>, Option<u32>, bool);
 
 impl Off {
     fn add(self, o: Off) -> Off {
@@ -512,6 +512,71 @@ fn is_wide_const(d: &Design, vd: &ValueDef) -> bool {
 /// Does the body call a system task or function?
 pub(crate) fn has_sys(body: &Body) -> bool {
     body.values.iter().any(|v| matches!(v.op, Op::SysCall(..)))
+}
+
+/// Are all system tasks reachable from `body` draws of the random generator (which depend on no
+/// Definition's time scale or scope)?
+pub(crate) fn only_random(
+    d: &Design,
+    def: DefId,
+    pkg: Option<carc_ir::PkgId>,
+    body: &Body,
+) -> bool {
+    fn go(d: &Design, def: DefId, pkg: Option<carc_ir::PkgId>, body: &Body, depth: u32) -> bool {
+        if depth > 16 {
+            return false;
+        }
+        body.values.iter().all(|v| match &v.op {
+            Op::SysCall(f, _) => matches!(f, carc_ir::SysFn::Random | carc_ir::SysFn::Urandom),
+            Op::Call { callee, .. } => {
+                let (p, f) = match (callee, pkg) {
+                    (Callee::Func(f), None) => (None, f),
+                    (Callee::Func(f), Some(p)) => (Some(p), f),
+                    (Callee::Pkg(p, f), _) => (Some(*p), f),
+                    _ => return true,
+                };
+                let (func, bodies) = match p {
+                    None => (&d.defs[def].funcs[*f], &d.defs[def].bodies),
+                    Some(p) => (&d.packages[p].funcs[*f], &d.packages[p].bodies),
+                };
+                go(d, def, p, &bodies[func.body], depth + 1)
+            }
+            _ => true,
+        })
+    }
+    go(d, def, pkg, body, 0)
+}
+
+/// Does running `body` need the simulation context (`c`): a system task of its own, or a call of
+/// a function (of the Definition `def`, or of package `pkg` when the body is a package function)
+/// that needs it. Static functions take the context as an extra argument exactly then.
+pub(crate) fn needs_ctx(d: &Design, def: DefId, pkg: Option<carc_ir::PkgId>, body: &Body) -> bool {
+    fn go(d: &Design, def: DefId, pkg: Option<carc_ir::PkgId>, body: &Body, depth: u32) -> bool {
+        if has_sys(body) {
+            return true;
+        }
+        if depth > 16 {
+            // deeper than any real call chain (a recursive function is refused anyway)
+            return true;
+        }
+        body.values.iter().any(|v| {
+            let Op::Call { callee, .. } = &v.op else {
+                return false;
+            };
+            let (p, f) = match (callee, pkg) {
+                (Callee::Func(f), None) => (None, f),
+                (Callee::Func(f), Some(p)) => (Some(p), f),
+                (Callee::Pkg(p, f), _) => (Some(*p), f),
+                _ => return false,
+            };
+            let (func, bodies) = match p {
+                None => (&d.defs[def].funcs[*f], &d.defs[def].bodies),
+                Some(p) => (&d.packages[p].funcs[*f], &d.packages[p].bodies),
+            };
+            go(d, def, p, &bodies[func.body], depth + 1)
+        })
+    }
+    go(d, def, pkg, body, 0)
 }
 
 fn dname(pre: &str, v: usize) -> String {
@@ -1399,6 +1464,13 @@ impl<'a> Fast<'a> {
         if func.lifetime == Lifetime::Static && !static_locals_fresh(&d.types, cbody) {
             return unsup("static function keeps a local between calls");
         }
+        // A function that prints, draws random numbers or calls one that does takes the context
+        // as an extra argument; only a static unit that has the context can call it, and a
+        // package function (shared by every Definition) cannot bake one Definition's time scale in.
+        let ctx = needs_ctx(d, self.def, pkg, cbody);
+        if ctx && (self.sys.is_none() || (pkg.is_some() && !only_random(d, self.def, pkg, cbody))) {
+            return unsup("system task in a function called from this static code");
+        }
         let known = sink.borrow().done.contains_key(&key);
         if !known {
             if !sink.borrow_mut().active.insert(key) {
@@ -1407,6 +1479,9 @@ impl<'a> Fast<'a> {
             let mut cf = Fast::new(d, self.def, self.kids, cbody, self.st.clone());
             cf.funcs = Some(sink.clone());
             cf.pkg = pkg;
+            if ctx {
+                cf.sys = self.sys.clone();
+            }
             cf.fsig = Some(FuncSig {
                 params: params.clone(),
                 ret: ret_w,
@@ -1423,7 +1498,7 @@ impl<'a> Fast<'a> {
                 .into_iter()
                 .map(|(a, b, c, e, f)| (a, b, c, e, f || self.multi)),
         );
-        Ok((name, params, ret_w))
+        Ok((name, params, ret_w, ctx))
     }
 
     /// A call of a function or task of the same Definition. The callee becomes one Rust function
@@ -1448,7 +1523,7 @@ impl<'a> Fast<'a> {
         if self.st != "s" {
             return unsup("function call outside a unit");
         }
-        let (name, params, ret_w) = self.ensure_func(&sink, pkg, *fid, Some(args.len()))?;
+        let (name, params, ret_w, ctx) = self.ensure_func(&sink, pkg, *fid, Some(args.len()))?;
         let mut call_args = Vec::new();
         let mut copy_out = Vec::new();
         for (k, a) in args.iter().enumerate() {
@@ -1475,8 +1550,9 @@ impl<'a> Fast<'a> {
         let r = format!("cr{}", vid.index());
         let _ = writeln!(
             self.out,
-            "let {r} = {name}({}{}{});",
+            "let {r} = {name}({}{}{}{});",
             self.st,
+            if ctx { ", c" } else { "" },
             if call_args.is_empty() { "" } else { ", " },
             call_args.join(", ")
         );
@@ -1868,12 +1944,12 @@ impl<'a> Fast<'a> {
                 let e = format!("(({cx}.time + {tf}u64 / 2) / {tf}u64)");
                 self.set(vid, &conv(&e, 64, w));
             }
-            SysFn::Random | SysFn::Urandom if in_unit => {
-                return unsup("$random in the static path");
-            }
             SysFn::Random | SysFn::Urandom => {
+                // One draw of the shared generator, in program order, like the event-driven
+                // body (`body.rs`): a static unit runs only when it is due (it is a unit with a
+                // system task, so the dirty-bit skipping never elides a run).
                 let (w, _) = w_of(self.d, vd.ty)?;
-                self.set(vid, &conv("u64::from(k.ctx.random_i())", 64, w));
+                self.set(vid, &conv(&format!("u64::from({cx}.random_i())"), 64, w));
             }
             SysFn::RandReset {
                 scope,
@@ -2383,7 +2459,7 @@ impl<'a> Fast<'a> {
             text,
             "#[allow(unused_variables)]\n#[inline(never)]\npub fn {name}{generic}({}: &mut {state_ty}{}{extra}){rty} {{",
             self.st,
-            if self.sys.is_some() && has_sys(body) {
+            if self.sys.is_some() && needs_ctx(self.d, self.def, self.pkg, body) {
                 ", c: &mut Context"
             } else {
                 ""

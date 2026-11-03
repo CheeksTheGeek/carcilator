@@ -372,6 +372,35 @@ fn natarr_hits(msg: &str) -> Vec<usize> {
 }
 
 fn emit_planned_in(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<Emitted> {
+    // Wire substitution (lane v8-gate, `gate.rs`): plan a design whose single-driver wires are
+    // folded into their readers. A unit the schedule or the emitter leaves event-driven that was
+    // static before makes the substitution unsound for its wires: treat it as event-driven from
+    // the start and substitute again (a fixed point, at most a few rounds); otherwise, or when
+    // the result is not a static plan, the original design is emitted.
+    let mut forbid: std::collections::HashSet<usize> = Default::default();
+    for _ in 0..6 {
+        let Some(g) = crate::gate::apply(design, lay, &forbid) else {
+            break;
+        };
+        let r = emit_planned_in2(&g.design, testbench, lay);
+        let dynamic = crate::gate::last_dynamic();
+        let newly: Vec<usize> = dynamic
+            .iter()
+            .filter_map(|&j| g.proc_map.get(j).copied())
+            .filter(|&old| !g.dynamic.get(old).copied().unwrap_or(true) && !forbid.contains(&old))
+            .collect();
+        if newly.is_empty() {
+            match r {
+                Ok(em) if em.static_units > 0 => return Ok(em),
+                _ => break,
+            }
+        }
+        forbid.extend(newly);
+    }
+    emit_planned_in2(design, testbench, lay)
+}
+
+fn emit_planned_in2(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<Emitted> {
     if design.tops.len() != 1 {
         return unsup("more than one top");
     }

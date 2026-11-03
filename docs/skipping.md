@@ -168,7 +168,7 @@ Full runs at the RTLMeter iteration counts (forwarding and dead logic on, native
 |---|---|---|---|
 | E902 cmark x120 | identical | 362 s | 2.615 T |
 | EL2 dhry x17500 | identical | 143 s | 1.125 T |
-| C906 memcpy x7000 | identical except one extra `simulation finished successfully` banner after `TEST PASSED`, printed by the baseline too (see below) | 146 s | 0.432 T |
+| C906 memcpy x7000 | identical except one extra `simulation finished successfully` banner after `TEST PASSED`, printed by the unmodified integ/v23 binary too (checked: two banners in its output) | 146 s | 0.432 T |
 
 ## 4. Not built, with the numbers
 

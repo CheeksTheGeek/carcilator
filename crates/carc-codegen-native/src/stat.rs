@@ -2600,7 +2600,7 @@ fn plan_with(
         .ok()
         .and_then(|v| v.parse().ok())
         .filter(|v: &usize| *v >= 1)
-        .unwrap_or(1);
+        .unwrap_or(4);
     if dirty_ok && std::env::var_os("CARC_NO_SKIP").is_none() {
         let mut writers: HashMap<usize, BTreeSet<(usize, usize)>> = HashMap::new();
         for u in &statics {
@@ -2694,9 +2694,12 @@ fn plan_with(
                 .collect()
         };
         // Consecutive units of one group that run on the same terms (skippable, or all always)
-        // share a bit of `cm`: one dispatch for `CARC_CLCLK` units (1 keeps one bit per unit).
-        // Running a clean unit again is a no-op (it is skippable because nothing it reads moved),
-        // so the cluster runs whenever any member is dirty. A split unit keeps its own bit.
+        // share a bit of `cm`: one dispatch for `CARC_CLCLK` units (default 4; 1 keeps one bit per
+        // unit). Running a clean unit again is a no-op (it is skippable because nothing it reads
+        // moved), so the cluster runs whenever any member is dirty. A split unit keeps its own bit.
+        // Measured (docs/skipping.md 5b): C906 memcpy 10.2 -> 6.2 G cycles (the dispatch `match` is
+        // the mispredicted indirect jump; one arm per cluster halves the branch misses), E906 -10%,
+        // E902 -5%, EL2 -1%; 8 and 16 are within noise of 4 except on E906, where 16 loses.
         let mut open: Option<(usize, bool, usize, usize)> = None;
         let dbg_g: Option<usize> = std::env::var("CARC_CLCLK_G")
             .ok()

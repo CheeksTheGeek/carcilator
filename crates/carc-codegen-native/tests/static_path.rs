@@ -903,48 +903,63 @@ fn a_group_without_skippable_units_is_straight_beside_dispatched_groups() {
     );
 }
 
-/// Consecutive clocked units of one group share a bit of the dispatch word (`CARC_CLCLK=<n>`, off
-/// by default: measured no gain on E902): `crun` runs the whole cluster when any member is dirty and
-/// `ccm` commits all their targets. The test runs itself in a child process with the switch on
-/// (the switch is read at generation time) and there checks that native equals the interpreter and
-/// that a dispatch arm runs several units. Red first: with `CARC_CLCLK=1` every unit has its arm.
+/// Consecutive clocked units of one group share a bit of the dispatch word (`CARC_CLCLK=<n>`, 4 by
+/// default; 1 keeps a bit per unit): `crun` runs the whole cluster when any member is dirty and
+/// `ccm` commits all their targets. Native equals the interpreter and a dispatch arm runs several
+/// units. Red first: with `CARC_CLCLK=1` (a child process: the switch is read at generation time)
+/// every unit has its arm.
 #[test]
 fn clocked_units_of_a_group_share_a_dispatch_bit() {
-    if std::env::var("CARC_CLCLK").as_deref() != Ok("8") {
-        let exe = std::env::current_exe().expect("test binary");
-        let out = std::process::Command::new(exe)
-            .args([
-                "--exact",
-                "clocked_units_of_a_group_share_a_dispatch_bit",
-                "--nocapture",
-            ])
-            .env("CARC_CLCLK", "8")
-            .output()
-            .expect("run the test binary");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/clk_cluster.sv");
+    let arm_runs_several = |src: &str| {
+        let crun = src
+            .split("fn crun0(")
+            .nth(1)
+            .and_then(|t| t.split("fn ccm0(").next())
+            .expect("crun0 in the source");
+        crun.lines()
+            .any(|l| l.contains("=> {") && l.matches("u0_").count() >= 2)
+    };
+    if std::env::var("CARC_CLCLK").as_deref() == Ok("1") {
+        let d = elaborate_file(&path);
+        let want = interp(&d);
+        let got = run_generated(&d, "clk_cluster_off");
+        assert_eq!(
+            want, got,
+            "native (switch off) differs from the interpreter"
+        );
         assert!(
-            out.status.success(),
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
+            !arm_runs_several(&last_source()),
+            "CARC_CLCLK=1 still shares dispatch bits"
         );
         return;
     }
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/clk_cluster.sv");
+    let exe = std::env::current_exe().expect("test binary");
+    let out = std::process::Command::new(exe)
+        .args([
+            "--exact",
+            "clocked_units_of_a_group_share_a_dispatch_bit",
+            "--nocapture",
+        ])
+        .env("CARC_CLCLK", "1")
+        .output()
+        .expect("run the test binary");
+    assert!(
+        out.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
     let d = elaborate_file(&path);
     let want = interp(&d);
     let got = run_generated(&d, "clk_cluster");
     assert_eq!(want, got, "native differs from the interpreter");
     assert!(got.1.contains("sum="), "{}", got.1);
     let src = last_source();
-    let crun = src
-        .split("fn crun0(")
-        .nth(1)
-        .and_then(|t| t.split("fn ccm0(").next())
-        .expect("crun0 in the source");
-    let shared = crun
-        .lines()
-        .any(|l| l.contains("=> {") && l.matches("u0_").count() >= 2);
-    assert!(shared, "no dispatch arm runs more than one unit:\n{crun}");
+    assert!(
+        arm_runs_several(&src),
+        "no dispatch arm runs more than one unit"
+    );
 }
 
 /// A round samples only the trigger sources whose value changed (`CARC_TG=1`, off by default:

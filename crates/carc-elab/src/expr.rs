@@ -2481,13 +2481,14 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let res = self.b.local("$sc", t);
         let (eval, skip, join) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
         self.set_loc(sp);
-        // `a` true: `||` is decided; `&&` and `->` need `r`.
-        let (on_true, on_false) = if op == BinaryOp::LogicalOr {
-            (skip, eval)
-        } else {
-            (eval, skip)
-        };
-        self.b.branch(a, on_true, on_false);
+        // `r` is skipped only when `l` is a known value that decides the result: 1 for `||`, 0
+        // for `&&` and `->`. An X or Z `l` decides nothing (`x && 0` is 0, `x && 1` is x), so `r`
+        // runs and its side effects happen (LRM 11.4.7).
+        let decides = self
+            .b
+            .konst(t, Const::uint(1, u64::from(op == BinaryOp::LogicalOr)));
+        let skip_if = self.b.bin(BinOp::CaseEq, a, decides);
+        self.b.branch(skip_if, skip, eval);
         self.b.switch_to(eval);
         let bv = self.expr(r);
         let bv = self.cond_bit(bv);

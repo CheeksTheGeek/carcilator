@@ -164,3 +164,12 @@ fn design_that_can_hold_x_keeps_its_planes() {
         }
     }
 }
+
+#[test]
+fn unknown_left_operand_of_logical_and_or_evaluates_the_right_operand() {
+    check(
+        "logic_unknown_lhs.sv",
+        &["--four-state"],
+        "x\n0\nr=0\nx\n1\nr=x\n1\nz\nr=x\n0\nr=0\nx\n1\nr=1\nz\n0\nr=x\n1\nr=1\n",
+    );
+}

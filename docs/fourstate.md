@@ -1,0 +1,68 @@
+# Four-state: defaults, semantics, cost (lane v8-4state)
+
+## Defaults that follow the LRM
+
+| Rule | Where | Test |
+|---|---|---|
+| LRM 6.8: a four-state variable nothing wrote starts as X, a net with no driver as Z, a two-state variable as 0. `--x-initial 0\|fast` selects 0 as in Verilator. | `Design::x_initial` (set by `interp_run::x_initial_is_x`) is read by the interpreter, the native generator (`ty::storage`, `ty::x_init`) and the hybrid runtime (`carc-codegen-rt`). Before, native and hybrid hard-coded 0. | `v8_4state four_state_variables_start_as_x`, `x_initial_zero_keeps_verilators_default` |
+| A function that never assigns its return value returns X; a function local starts as X. With `--x-initial 0` both stay X in interpreter and native alike (a `Void` local reads as `unknown_value`): recorded, not Verilator's 0. | interpreter `read_place`, native `dflt(.., true)` | same |
+| LRM 9.4.2: `always @(x)` waits for a change; it does not run at time 0 without one. A change made at time 0 (`logic clk = 0; initial clk = 1;`) fires it. `--x-initial-edge` still fires every sensitivity once. | interpreter `spawn` arms like any process; native: no `time0` wake, a static level unit records its terms on the first call. Verilator master did the same in #8911 (2026-10-27); 5.053, the reference build, still runs the body once at time 0. | `change_event_*`, `x_initial_edge_*`, `tests/interp/change_event_time0` |
+| `$display` in a function called with constant arguments is not constant-folded away. | `carc-elab` `calls_stateful` / `body_has_effects` | `side_effecting_call_with_constant_arguments_is_not_folded` |
+| `--fourstate` / `--no-fourstate` (Verilator's spelling) are `--four-state`. | `carc-options` | `fourstate_is_verilators_spelling_of_four_state` |
+
+Goldens that encoded the 5.053 time-0 fire and were changed (checked against Verilator master and
+iverilog, which agree): `tests/interp/change_event_time0.out` (the `b or posedge clk2` line at time 0),
+`tests/interp/clocking_sched.out` (`b=0` now precedes `cb.a`/`cb.b`, `cb.b=1`; the same change #8911
+made to `t_clocking_sched*`), `tests/interp/event_partselect_bounds.out` (133 to 122: two of the
+three time-0 runs were not changes), native `parity waiter_first_change` (no `0 x=1` line), and
+`hier triggers_on_wide_values_are_static` (the net no longer starts moving at the settle).
+
+Known difference that stays: a net a continuous assignment moves during the time-0 settle
+(`wire w = f(v)`, 0 to a value) is a change for native when the variable has two or more trigger
+terms (Verilator keeps `__Vtrigprevexpr` from before the settle, `stat.rs` `trig_pre`) and not for the
+interpreter, which arms after the settle; Verilator master and iverilog fire it. The interpreter fires
+no settle edges (`divergences.md`).
+
+## Cost: unknown planes proved zero (`carc_analyze::xfree`)
+
+Upstream Verilator 7193 splits every four-state value into two two-state values and pays about 2x
+over its own two-state code on known data (`/mnt/bulk/carc-scratch-ia/vlt4s-report.md`). Carcilator's
+dynamic four-state path paid about 10x, because a four-state design never took the static
+partition: `fast::nat_width` and every emitter in `fast.rs`/`stat.rs` are two-state (a four-state
+variable is "not native"), so each process ran on the event kernel over `BitVec` cells
+(`static_evals=0`, one activation per process per cycle).
+
+`xfree::analyze` proves that **no bit of the whole design can be X or Z**. The driver
+(`interp_run::elaborate`) then elaborates the design again as a two-state one, which the static
+partition and the typed emitter handle at their usual speed. The proof is deliberately small
+(see the module doc for the argument):
+
+* only operations that map known operands to a known result: no `**`, no division unless the divisor
+  is a non-zero constant, constant in-range bit selects only, no `inside`, reals, strings, calls,
+  DPI, classes, arrays, structs, nets, ports, tasks, continuous assignments, `final`;
+* no literal with an X/Z bit;
+* the initial X of a four-state variable that is read must be dead: a blocking whole write
+  dominates every read in each reading process (R_A), or exactly one `initial` can run at time 0
+  before waiting and writes the variable in its straight-line prefix (R_B);
+* a `negedge`/change term needs a declaration initialiser on a four-state variable (`X -> 0` is a
+  negedge only in four-state); `posedge` agrees in both.
+
+Not applied with waves, VPI, coverage, `--public`, `--x-initial`; `CARC_XFREE=0` turns it off for A/B
+runs and `CARC_XFREE_WHY=1` prints the reason a design kept its planes.
+
+### Measured (192 registers x 32 bit and 192 x 64, 96 x 128; 50,000 cycles; min user seconds of 2 runs; machine load 25-30)
+
+See the table at the end of this section (filled in by the lane report); `CARC_XFREE=0` is the
+"before", the same binary. The same micro with one undriven register read into one update stays on
+the planes and costs what it did.
+
+### Why the general case is not done
+
+A design that can hold X (any reset-driven design, any testbench with an uninitialised read) keeps
+the dynamic path, about 10x its two-state cost. A static four-state path needs: two native fields per
+variable, the `Q` (`carcilator_rt::native::quad`) operations in `fast.rs`'s static units (the
+typed-process `Q` mode of `fast/quad.rs` reads kernel cells and writes two-state fields only), X-aware
+edge sampling in `stat.rs`, the unknown plane through `sync_out`/`take_dirty`/`np` (the static/dynamic
+boundary), and a guarded fast variant per unit for the known case. That is a rewrite of the two-state
+assumptions of `fast.rs` (2.9k lines) and `stat.rs` (2.9k lines), which lane v8-speed6 is changing at
+the same time; it was not attempted here.

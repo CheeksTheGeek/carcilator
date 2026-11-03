@@ -985,3 +985,83 @@ shadow commits), the kernel's clock-generator path 35 % (settle 8 %, run_thread 
 its coroutine resume. Not done: a cheaper clock-generator path (kernel work, outside this lane's owned files) and a minimum
 feedback-arc ordering instead of the DFS heuristic. `perf record -e instructions:u` misattributes samples to stalled stores
 (`push_back_mut` showed 12 % at ~245 instructions per call, impossible for 30 instructions); the table above uses IBS.
+
+## 47. Lane v8-cluster: per-group straight-line, cluster size curve, branch-free dirty marks
+
+All numbers: `perf stat`, same compiler binary, generation-time env switches, runs interleaved (3 rounds, minimum cycles
+reported; the host load average was 25-30, so cycles move by +-20 % between sessions while instructions do not; ratios inside
+one table are comparable, tables are not). stdout of the A/B variants identical to the base run. Verilator 5.053 is the better
+of `-O3 --threads 1` and the default (`-Os`) build per design (E906 built here).
+
+### What changed (all `carc-codegen-native/src/stat.rs`)
+
+1. **Straight-line per group.** A clocked group whose units all run when it fires (side effects, several writers) no longer
+   follows the per-design rule: it is an `if g<N> { ... }` block at its place in the run order while other groups keep the
+   `crun`/`ccm` dispatch. Dispatching groups are numbered per segment of consecutive dispatching groups, each segment on a fresh
+   `cm` word, so a `crun` word never spans a straight group and the run and commit order stay the group order. `CARC_OLD_GROUPS=1`
+   keeps the per-design rule. Test `a_group_without_skippable_units_is_straight_beside_dispatched_groups` (`unit_rounds.sv`; red
+   with `CARC_OLD_GROUPS=1`). Real designs have almost no such group, so no measured effect there (perf192-like designs keep their
+   3.64 G).
+2. **Branch-free dirty marks.** The comb cluster's output compare `if s.vK != oJ { s.dm[..] |= ..; s.dm[..] |= .. }` became
+   `let cG = ((s.vK != oJ) | ..) as u64).wrapping_neg(); s.dm[w] |= cG & MASK | ..` one OR per dirty word, outputs with equal
+   mark sets share one flag; the same for the clocked commit (`ccm`) and the blocking-store wrapper of clocked units.
+   `CARC_OLD_MARKS=1` keeps the branches. Test `dirty_marks_are_branch_free` (red with `CARC_OLD_MARKS=1`).
+3. **Cluster size 8 -> 32** (`CARC_CLUSTER`, existing switch) with 2.
+
+### The curve (E902 cmark, +iterations=3 unless noted; cycles G, min of interleaved runs)
+
+| variant | instr G | cycles G | branch miss G | L1i miss G |
+|---|---|---|---|---|
+| cluster 8, branches (v8-stateval) | 76.1 | 50.7 | 0.42 | 0.25 |
+| 32, branches | 85.6 | 50.4 | 0.38 | 0.19 |
+| 128, branches (quiet run) | 110.7 | 53.0 | 0.33 | 0.34 |
+| 512, branches (quiet run) | 163.2 | 82.8 | 0.51 | 0.29 |
+| 8, branch-free cluster marks | 79.2 | 44.4 | 0.24 | 0.17 |
+| 32, branch-free cluster marks | 92.4 | 40.2 | 0.14 | 0.15 |
+| 16 / 32 / 64, all marks branch-free | 84.6 / 92.9 / 102.3 | 41.7 / **36.1** / 45.6 | 0.18 / 0.11 / 0.10 | |
+| **32, all branch-free, equal marks merged (default)** | 91.5 | **39.7** (same session as 36.1) | 0.13 | 0.16 |
+| `+iterations=1`: 32 / 128 / 1024 / one cluster for the whole region | 32.7 / 43.0 / 76.4 / **459** | 18.2 / 21.2 / 38.3 / **245** | .06/.05/.06/.15 | |
+
+Reading: per-unit gating (8) and coarse gating (32) cost the same cycles with branches, because bigger clusters run units
+whose inputs did not change (instructions +12 % at 32, +45 % at 128, 2x at 512) while saving dispatch; the mispredicts of the
+per-output compare branch are what branch-free removes (-35 % to -60 % misses) and that is worth 20-30 % of cycles at 16-32.
+Whole-region straight-line (no gating, `CARC_CLUSTER=100000`) is 13x worse than 32: E902 evaluates 2.8 fire rounds per design
+cycle and the cone of 14.8 k units is far more than the 17 % that change; it only pays once the units are fewer and cheaper
+(the wire-substitution lane). A "mark without compare" variant (outputs mark their readers whenever the cluster runs) was tried
+and is a dead end: E902 cluster 8 ran 6x more work (killed after 129 s against 12 s; 458 G instructions in a third of the run).
+The optimum for this unit mix is 16-32; per-cluster choice by measured activity (profile-guided) was not tried.
+
+### Four designs, base (v8-stateval) against the new default, against Verilator
+
+| design / run | | instr G | cycles G | branch miss G |
+|---|---|---|---|---|
+| E902 cmark x3 | base | 76.1 | 58.0 | 0.49 |
+| | new | 91.5 | **51.9** (quiet host: 36-40) | 0.17 |
+| | Verilator -O3 / -Os | 45.2 / 45.4 | 21.7 / 24.0 | 0.03 |
+| C906 memcpy x100 | base | 10.86 | 14.03 | 0.19 |
+| | new | 12.69 | **11.30** | 0.09 |
+| | Verilator -O3 / -Os | 5.89 / 6.28 | 8.5 / 3.6 | 0.14 / 0.01 |
+| EL2 dhry x3 | base | 8.60 | 5.56 | 0.046 |
+| | new | 9.90 | **5.05** | 0.020 |
+| | Verilator -O3 / -Os | 1.51 / 1.50 | 0.95 / 0.82 | 0.01 |
+| E906 cmark x1 | base | 37.4 | 54.0 | 0.79 |
+| | new | 70.0 | **38.0** | 0.24 |
+| | Verilator -O3 / -Os | 21.9 / 22.6 | 11.6 / 10.8 | 0.08 / 0.02 |
+
+Cycle ratios to the better Verilator build, new (base): E902 2.4x (2.7x), C906 3.1x (3.9x), EL2 6.2x (6.8x), E906 3.5x (5.0x).
+Text: E902 4.59 -> 4.80 MB, C906 10.56 -> 10.15 MB (cluster 32; the 10 MB vs Verilator's 2.4 MB is not addressed).
+
+### Profile after (E902, cluster 32 branch-free, cycles / IBS ops / branch misses)
+
+Dirty-word dispatch `dw` fell 19.5 % -> 4.5 % of cycles. Now: cluster functions `dc` 30 % of cycles (33 % of ops), out-of-line
+units 19 % (22 % of ops, 33 % of branch misses: data-dependent branches inside unit bodies), event kernel/BitVec/threads 29 %,
+clocked dispatch `crun` 9.5 % (21 % of misses; 34 clocked units run per fire round of 1.28 M rounds per iteration), `ccm` 2 %.
+The cluster compare itself stores ~25 snapshots per cluster on the stack (register pressure). Next cause by share: the `dc`
+bodies (snapshot/compare/mark, 30 %), then the event-driven clock generators/monitors (v8-static2/v8-typed).
+
+### Not done
+* Clustering the clocked units under one `cm` bit (only 34 units run per round on E902; C906's `crun` 14 % of misses is the
+  candidate) and the 400-term trigger OR in C906 `static_eval`.
+* Profile-guided per-cluster gating choice; code-size work (fewer larger functions, INLINE_OPS) was not measured.
+* No Verilator source was read for this lane (the design follows the reference's straight-line `nba_sequent` only by the
+  measurements above).

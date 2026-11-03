@@ -196,7 +196,30 @@ Full runs at the RTLMeter iteration counts (forwarding and dead logic on, native
   input equal to the value at the previous run; 29% of E902's unit evaluations are pure copies and a third of
   those are in that set.
 
-## 5. Tools
+## 5. Acceptance runs
+
+Regress with a copy of the final binary (`CARCILATOR_BIN`), Verilator's suite via `xtask regress -j 2`, filter
+= the scheduling filter plus `t_(x_|four|case|unopt|vpi|trace)` (756 tests; `clk|gate` are in the scheduling
+filter), baselines `docs/regress-status-native.tsv` / `-v2.tsv` and `lanes-v8/sched_{n,i}.tsv`:
+
+| mode | tests | baseline pass among them | now pass | pass -> fail |
+|---|---|---|---|---|
+| native-only | 756 | 429 (docs, integ/v12) | 427 | 2: `t_vpi_get_value_array`, `t_vpi_memory` (pre-existing, see below) |
+| native-only, scheduling subset | 405 | 275 (sched_n.tsv) | 427 on the 756 | 0 |
+| hybrid (native + fallback), scheduling filter | 401 | 283 | 283 | 0 |
+| interpreter | 757 | 343 (docs) | 343 | 0 |
+
+`t_vpi_get_value_array` and `t_vpi_memory` fail at the base commit as well: a build of 75aceba alone
+generates byte-identical Rust for `t_vpi_memory` (`--vpi`, `w.sd.v1` array layout, VPI reads 0), and they
+passed with the older integ-v23 binary, so a commit between that binary and 75aceba broke them, not this
+lane (a lane that owns VPI should fix them).
+
+Crate tests: `cargo test --release -p carc-schedule -p carc-codegen-native` (the long `matrix_w100/w128`
+and `random_rust_equals_interp` suites included) and the new `carc-schedule` `dead`/`fwd` tests;
+`cargo fmt --all --check` and `cargo clippy --workspace --exclude carc-passes --exclude carc-ast
+--exclude carc-emit --exclude carc-sched --all-targets --release -- -D warnings` are clean.
+
+## 6. Tools
 
 `tools/skip/inst_skip.py` (instrument a generated crate), `summarize.py`, `clocknet.py`, `run.sh`,
 `ab.sh` (same-stdout check and `perf stat` of several binaries), `full.sh` (default iteration count against

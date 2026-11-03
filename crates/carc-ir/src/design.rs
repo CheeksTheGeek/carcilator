@@ -119,6 +119,25 @@ pub enum InlinePart {
     Arg(usize),
 }
 
+/// Who owns a subroutine (for [`Design::process_is_timed`]).
+#[derive(Clone, Copy)]
+enum FnOwner {
+    Def(DefId),
+    Pkg(PkgId),
+    Class(ClassId),
+}
+
+/// A subroutine of a definition, package or class.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum FnKey {
+    /// Function of a definition.
+    Def(DefId, FuncId),
+    /// Function of a package.
+    Pkg(PkgId, FuncId),
+    /// Method of a class.
+    Class(ClassId, FuncId),
+}
+
 impl Default for Design {
     fn default() -> Self {
         Self::new()
@@ -189,8 +208,11 @@ impl Design {
     }
 
     /// Where each `initial` block is started: slot (the process the walk over instances in index
-    /// order reaches n-th) to the process that takes the slot (the n-th in [`Design::vl_order`]).
-    /// Every other process keeps its position. Empty when the two orders disagree on the count.
+    /// order reaches n-th) to the process that takes the slot. Verilator runs every untimed
+    /// `initial` (`_eval_initial`) before any timed one (the coroutines `Vtiming__<n>` that
+    /// `_eval_initial` starts last), each group in [`Design::vl_order`]; the n-th block in that
+    /// sequence takes the n-th slot, and every other process keeps its position. Empty when the
+    /// two sequences disagree on the count.
     pub fn vl_initial_slots(&self) -> std::collections::HashMap<(InstId, usize), (InstId, usize)> {
         let initials = |iid: InstId| {
             self.defs[self.insts[iid].def]
@@ -201,11 +223,119 @@ impl Design {
                 .collect::<Vec<_>>()
         };
         let slots: Vec<_> = self.insts.indices().flat_map(initials).collect();
-        let order: Vec<_> = self.vl_order().into_iter().flat_map(initials).collect();
+        let mut order: Vec<_> = self.vl_order().into_iter().flat_map(initials).collect();
         if slots.len() != order.len() {
             return Default::default();
         }
+        let mut memo = std::collections::HashMap::new();
+        let timed: std::collections::HashMap<(InstId, usize), bool> = order
+            .iter()
+            .map(|&(i, p)| ((i, p), self.process_is_timed(i, ProcId::new(p), &mut memo)))
+            .collect();
+        order.sort_by_key(|k| timed[k]); // stable: false (untimed) first
         slots.into_iter().zip(order).collect()
+    }
+
+    /// Does process `p` of instance `inst` contain timing control, directly or through a task it
+    /// calls (Verilator turns such a process into a coroutine, `V3Timing`)?
+    pub fn process_is_timed(
+        &self,
+        inst: InstId,
+        p: ProcId,
+        memo: &mut std::collections::HashMap<FnKey, bool>,
+    ) -> bool {
+        let def = self.insts[inst].def;
+        self.body_is_timed(FnOwner::Def(def), Some(inst), &self.defs[def].bodies[self.defs[def].procs[p].body], memo)
+    }
+
+    fn body_is_timed(
+        &self,
+        owner: FnOwner,
+        at: Option<InstId>,
+        body: &Body,
+        memo: &mut std::collections::HashMap<FnKey, bool>,
+    ) -> bool {
+        if body.may_suspend() {
+            return true;
+        }
+        body.values.iter().any(|v| {
+            let crate::ops::Op::Call { callee, .. } = &v.op else {
+                return false;
+            };
+            let key = match callee {
+                crate::ops::Callee::Func(f) => match owner {
+                    FnOwner::Def(d) => FnKey::Def(d, *f),
+                    FnOwner::Pkg(p) => FnKey::Pkg(p, *f),
+                    FnOwner::Class(c) => FnKey::Class(c, *f),
+                },
+                crate::ops::Callee::Pkg(p, f) => FnKey::Pkg(*p, *f),
+                crate::ops::Callee::Method(_, c, f) | crate::ops::Callee::Static(c, f) => {
+                    FnKey::Class(*c, *f)
+                }
+                crate::ops::Callee::Hier(path, f) => {
+                    match at.and_then(|a| self.resolve_hier(a, path)) {
+                        Some(t) => FnKey::Def(self.insts[t].def, *f),
+                        None => return false,
+                    }
+                }
+                crate::ops::Callee::Virtual(_, slot) => {
+                    // any implementation of the slot may wait
+                    return self.classes.iter().any(|c| {
+                        c.vtable.get(*slot as usize).is_some_and(|&(cls, f)| {
+                            self.func_is_timed(FnKey::Class(cls, f), memo)
+                        })
+                    });
+                }
+            };
+            self.func_is_timed(key, memo)
+        })
+    }
+
+    fn func_is_timed(
+        &self,
+        key: FnKey,
+        memo: &mut std::collections::HashMap<FnKey, bool>,
+    ) -> bool {
+        if let Some(&r) = memo.get(&key) {
+            return r;
+        }
+        // recursion: assume it does not wait while it is being decided
+        memo.insert(key, false);
+        let (owner, body) = match key {
+            FnKey::Def(d, f) => {
+                let df = &self.defs[d];
+                (FnOwner::Def(d), df.funcs.get(f).map(|x| &df.bodies[x.body]))
+            }
+            FnKey::Pkg(p, f) => {
+                let pk = &self.packages[p];
+                (FnOwner::Pkg(p), pk.funcs.get(f).map(|x| &pk.bodies[x.body]))
+            }
+            FnKey::Class(c, f) => {
+                let cl = &self.classes[c];
+                (FnOwner::Class(c), cl.funcs.get(f).map(|x| &cl.bodies[x.body]))
+            }
+        };
+        let r = body.is_some_and(|b| self.body_is_timed(owner, None, b, memo));
+        memo.insert(key, r);
+        r
+    }
+
+    fn resolve_hier(&self, at: InstId, p: &crate::place::HierPath) -> Option<InstId> {
+        use crate::place::HierRoot;
+        let mut cur = match p.root {
+            HierRoot::Up(n) => {
+                let mut c = at;
+                for _ in 0..n {
+                    c = self.insts[c].parent?;
+                }
+                c
+            }
+            HierRoot::Top(k) => *self.tops.get(k as usize)?,
+        };
+        for &s in &p.steps {
+            cur = *self.insts[cur].children.get(s as usize)?;
+        }
+        Some(cur)
     }
 
     fn vl_order_fresh(&self) -> Vec<InstId> {

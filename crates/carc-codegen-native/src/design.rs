@@ -374,6 +374,23 @@ fn emit_planned_in(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
     if design.tops.len() != 1 {
         return unsup("more than one top");
     }
+    // Developer knob (`CARCILATOR_FORCE_FLATTEN=1`): flatten every hierarchy first, to run the
+    // flattener over designs the per-Definition plan would take (regress runs find its bugs).
+    if design.insts.len() > 1
+        && lay.inline_hier
+        && std::env::var_os("CARCILATOR_FORCE_FLATTEN").is_some()
+        && let Ok(f) = carc_schedule::flatten::flatten(design)
+        && let Ok(em) = emit_planned(&f.design, testbench, lay)
+    {
+        if let Some(log) = std::env::var_os("CARC_FLATLOG")
+            && let Ok(mut fh) = std::fs::OpenOptions::new().append(true).create(true).open(log)
+        {
+            use std::io::Write;
+            let args: Vec<String> = std::env::args().skip(1).collect();
+            let _ = writeln!(fh, "{}\t{}", f.inlined, args.join(" "));
+        }
+        return Ok(em);
+    }
     // `force`/`release` need every store to go through the kernel's force state: no static
     // partition (its stores are unguarded). One instance runs on the plain kernel layout, a
     // hierarchy on the hierarchical emitter.
@@ -770,6 +787,11 @@ fn emit_with(
     let mut frames = String::new();
     let mut fast_procs: BTreeSet<usize> = BTreeSet::new();
     let mut spawns = String::new();
+    // `initial` blocks start untimed first, then timed (Verilator's `_eval_initial` before its
+    // coroutines): the spawn lines are cut at the first `initial` and the blocks re-sorted.
+    let mut initial_lines: Vec<(bool, usize, String)> = Vec::new();
+    let mut initial_marks: Vec<usize> = Vec::new();
+    let mut timed_memo = std::collections::HashMap::new();
     for (pid, p) in def.procs.iter_enumerated() {
         let n = pid.index();
         if matches!(
@@ -1052,12 +1074,30 @@ fn emit_with(
                 let _ = writeln!(spawns, "    {{ let t = k.{ctor}(p{n}, 0); k.wake(t); }}");
             }
             _ => {
-                let _ = writeln!(
-                    spawns,
-                    "    {{ let t = k.new_thread(p{n}, 0, {st}); k.wake(t); }}"
-                );
+                let line = format!("    {{ let t = k.new_thread(p{n}, 0, {st}); k.wake(t); }}\n");
+                if matches!(sk, Spawn::Initial) {
+                    let timed = design.process_is_timed(inst, pid, &mut timed_memo);
+                    initial_marks.push(spawns.len());
+                    initial_lines.push((timed, n, line));
+                } else {
+                    spawns.push_str(&line);
+                }
             }
         }
+    }
+    // put the `initial` lines back into the slots they were cut from, untimed ones first
+    if !initial_lines.is_empty() {
+        let mut order: Vec<usize> = (0..initial_lines.len()).collect();
+        order.sort_by_key(|&k| (initial_lines[k].0, initial_lines[k].1));
+        let mut out = String::new();
+        let mut at = 0;
+        for (slot, &mark) in initial_marks.iter().enumerate() {
+            out.push_str(&spawns[at..mark]);
+            out.push_str(&initial_lines[order[slot]].2);
+            at = mark;
+        }
+        out.push_str(&spawns[at..]);
+        spawns = out;
     }
 
     // ---- functions (worklist: calls request their callees) -----------------------------------

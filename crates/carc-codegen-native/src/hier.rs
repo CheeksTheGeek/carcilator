@@ -282,6 +282,8 @@ struct SpawnStmt {
     code: String,
     /// An `initial` block (its place may be taken by another instance's, see `vl_initials`).
     initial: bool,
+    /// An `initial` block that contains timing control (`Design::process_is_timed`).
+    timed: bool,
 }
 
 /// Everything accumulated while emitting.
@@ -927,6 +929,7 @@ pub(crate) fn emit_planned(
     // Non-default drive strengths by driver id, as `carcilator_rt::native::net::Strengths`.
     let mut strn_table = String::new();
     let mut array_hits: Vec<String> = Vec::new();
+    let mut timed_memo = std::collections::HashMap::new();
     for (iid, inst) in design.insts.iter_enumerated() {
         let i = iid.index();
         let def = &design.defs[inst.def];
@@ -1001,6 +1004,8 @@ pub(crate) fn emit_planned(
                 seq: pid.index(),
                 code,
                 initial: p.kind == ProcKind::Initial,
+                timed: p.kind == ProcKind::Initial
+                    && design.process_is_timed(iid, pid, &mut timed_memo),
             });
         }
         for pb in &inst.ports {
@@ -1047,6 +1052,7 @@ pub(crate) fn emit_planned(
                 seq: conn.index(),
                 code,
                 initial: false,
+                timed: false,
             });
         }
     }
@@ -1502,8 +1508,9 @@ pub(crate) fn param_init(ty: &carc_ir::TypeTable, t: carc_ir::TypeId, c: &Const)
 }
 
 /// `initial` blocks of different instances run in Verilator's order (`Design::vl_order`), as in
-/// the interpreter's `spawn_all`: the n-th `initial` in spawn order is replaced by the n-th in
-/// Verilator order, so every other process keeps its position.
+/// the interpreter's `spawn_all`: the untimed blocks first, then the timed ones, each group in
+/// Verilator order. The n-th `initial` in spawn order is replaced by the n-th in that sequence, so
+/// every other process keeps its position.
 fn vl_initials(design: &Design, spawns: &mut [SpawnStmt]) {
     let slots: Vec<usize> = (0..spawns.len()).filter(|&k| spawns[k].initial).collect();
     let rank: std::collections::HashMap<usize, usize> = design
@@ -1515,6 +1522,7 @@ fn vl_initials(design: &Design, spawns: &mut [SpawnStmt]) {
     let mut order = slots.clone();
     order.sort_by_key(|&k| {
         (
+            spawns[k].timed,
             rank.get(&spawns[k].inst).copied().unwrap_or(usize::MAX),
             spawns[k].seq,
         )

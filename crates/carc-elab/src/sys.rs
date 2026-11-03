@@ -821,6 +821,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             {
                 self.inline_c(sp, e, ty, n == "$cpure")
             }
+            // `item.index` inside a `with` clause (7.12.1).
+            "index" if self.with_index.is_some() => {
+                let (l, t) = self.with_index.expect("checked");
+                let v = self.b.read(carc_ir::Place::Local(l), t);
+                self.fit(v, ty)
+            }
             _ => {
                 if let Some(v) = self.array_query(&name, e, ty) {
                     return v;

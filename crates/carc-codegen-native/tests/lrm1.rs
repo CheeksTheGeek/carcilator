@@ -279,3 +279,48 @@ endmodule
         &["i=6"],
     );
 }
+
+#[test]
+fn array_locator_methods_with_clause() {
+    same(
+        "lrm1_locators",
+        r#"
+module t;
+  string s[] = '{ "hello", "sad", "hello", "world" };
+  string qs[$];
+  int arr[] = '{ 0, 1, 3, 3 };
+  int q[$], qi[$];
+  int m[string];
+  int th;
+  initial begin
+    qs = s.find with (item == "sad");
+    $display("find %0d %s", qs.size, qs[0]);
+    qi = s.find_first_index with (item == "hello");
+    $display("ffi %0d %0d", qi.size, qi[0]);
+    qi = s.find_last_index with (item == "hello");
+    $display("fli %0d %0d", qi.size, qi[0]);
+    q = arr.find with (item == item.index);
+    $display("idx %0d %0d %0d %0d", q.size, q[0], q[1], q[2]);
+    th = 2;
+    q = arr.find_first with (item > th);
+    $display("cap %0d %0d", q.size, q[0]);
+    m["a"] = 5; m["b"] = 7; m["c"] = 9;
+    qi.delete();
+    q = m.find with (item > 6);
+    $display("assoc %0d %0d", q.size, q[0]);
+    $display("sum %0d", arr.sum with (item * 2));
+    $finish;
+  end
+endmodule
+"#,
+        &[
+            "find 1 sad",
+            "ffi 1 0",
+            "fli 1 2",
+            "idx 3 0 1 3",
+            "cap 1 3",
+            "assoc 2 7",
+            "sum 14",
+        ],
+    );
+}

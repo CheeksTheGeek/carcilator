@@ -57,10 +57,10 @@ fn dbase_uniform(seed: &mut u32, start: i32, end: i32) -> f64 {
 }
 
 fn dbase_normal(seed: &mut u32, mean: i32, deviation: i32) -> f64 {
-    let (mut v1, mut v2, mut s) = (0.0f64, 0.0f64, 1.0f64);
+    let (mut v1, mut s) = (0.0f64, 1.0f64);
     while s >= 1.0 || s == 0.0 {
         v1 = dbase_uniform(seed, -1, 1);
-        v2 = dbase_uniform(seed, -1, 1);
+        let v2 = dbase_uniform(seed, -1, 1);
         s = v1 * v1 + v2 * v2;
     }
     s = v1 * (-2.0 * s.ln() / s).sqrt();

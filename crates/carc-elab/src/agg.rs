@@ -19,7 +19,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         ty: TypeId,
     ) -> Option<ValueId> {
         let sp = e.source_range();
-        let args = e.operands();
+        // slang lists the `with` expression among the operands of an iterator method.
+        let with_expr = e.iterator_expr();
+        let args: Vec<Expression<'d>> = e
+            .operands()
+            .into_iter()
+            .filter(|a| with_expr.is_none_or(|w| a.source_range() != w.source_range()))
+            .collect();
         let recv = *args.first()?;
         if !recv.expr_type()?.canonical().is_unpacked_array() {
             return None;
@@ -34,7 +40,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             | Type::Assoc { elem, .. } => *elem,
             _ => return None,
         };
-        if e.iterator_expr().is_some() {
+        // The `with` clause of an array locator or reduction method (7.12) is expanded in place
+        // into a loop over the array (`locator_loop`).
+        if let Some(we) = with_expr {
+            if let Some(v) = self.locator_loop(name, e, we, target.clone(), bty, ty) {
+                return Some(v);
+            }
             self.unsup(sp, &format!("'{name}' with a 'with' clause"));
             return Some(self.poison(ty));
         }
@@ -143,6 +154,259 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             _ => return None,
         };
         Some(v)
+    }
+
+    /// `arr.find... with (e)` and `arr.sum/product/and/or/xor with (e)` as an inline loop over
+    /// the elements in index order (7.12.1, 7.12.3): `item` and `item.index` are locals the
+    /// clause reads, so the clause may name the enclosing body's locals too. `find`, `find_index`
+    /// build a queue of the elements or indices for which `e` is true; the `_first`/`_last`
+    /// forms keep the first/last such one. The reductions fold `e` (or the element) over the
+    /// array; an empty array reduces to 0. `None` for methods this does not cover.
+    fn locator_loop(
+        &mut self,
+        name: &str,
+        call: Expression<'d>,
+        we: Expression<'d>,
+        base: carc_ir::Place,
+        bty: TypeId,
+        ty: TypeId,
+    ) -> Option<ValueId> {
+        use carc_ir::Place;
+        #[derive(Clone, Copy, PartialEq)]
+        enum Mode {
+            Find { index: bool, first: bool, last: bool },
+            Fold(BinOp),
+        }
+        let mode = match name {
+            "find" => Mode::Find { index: false, first: false, last: false },
+            "find_index" => Mode::Find { index: true, first: false, last: false },
+            "find_first" => Mode::Find { index: false, first: true, last: false },
+            "find_first_index" => Mode::Find { index: true, first: true, last: false },
+            "find_last" => Mode::Find { index: false, first: false, last: true },
+            "find_last_index" => Mode::Find { index: true, first: false, last: true },
+            "sum" => Mode::Fold(BinOp::Add),
+            "product" => Mode::Fold(BinOp::Mul),
+            "and" => Mode::Fold(BinOp::And),
+            "or" => Mode::Fold(BinOp::Or),
+            "xor" => Mode::Fold(BinOp::Xor),
+            _ => return None,
+        };
+        let iter = call.iterator_var()?;
+        let sp = call.source_range();
+        let cty = self.b.types().get(bty).clone();
+        let int = self.b.types().bits(32, true, false);
+        let bit = self.b.types().bits(1, false, false);
+        let void = self.b.types().void();
+        // (element type, index type, fixed range, associative)
+        let (elem, vty, range, assoc) = match &cty {
+            Type::Unpacked { elem, range } => (*elem, int, Some(*range), false),
+            Type::Dynamic { elem } | Type::Queue { elem, .. } => (*elem, int, None, false),
+            Type::Assoc { elem, key } => (*elem, key.unwrap_or(int), None, true),
+            _ => return None,
+        };
+        if assoc && !self.is_bits(vty) && !matches!(self.b.types().get(vty), Type::String) {
+            return None;
+        }
+        let item_l = self.b.local("item", elem);
+        let var_l = self.b.local("index", vty);
+        let var = Place::Local(var_l);
+        let acc_l = self.b.local("acc", ty);
+        let seen_l = self.b.local("seen", bit);
+        // Result and accumulator start.
+        let res_elem = match self.b.types().get(ty).clone() {
+            Type::Queue { elem, .. } | Type::Dynamic { elem } => Some(elem),
+            _ => None,
+        };
+        match mode {
+            Mode::Find { .. } => {
+                res_elem?;
+                self.set_loc(sp);
+                self.b.emit(
+                    void,
+                    Op::Agg {
+                        op: AggOp::DeleteAll,
+                        target: Place::Local(acc_l),
+                        args: vec![],
+                        with: None,
+                    },
+                );
+            }
+            Mode::Fold(_) => {
+                let z = self.b.sint(32, 0);
+                let z = self.fit(z, ty);
+                self.b.write(Place::Local(acc_l), z, WriteKind::Blocking);
+                let f = self.b.uint(1, 0);
+                self.b.write(Place::Local(seen_l), f, WriteKind::Blocking);
+            }
+        }
+        let (cond_blk, body_blk, step_blk, exit) = (
+            self.b.new_block(),
+            self.b.new_block(),
+            self.b.new_block(),
+            self.b.new_block(),
+        );
+        match (&range, assoc) {
+            (Some(r), _) => {
+                let l = self.b.sint(32, r.left as i64);
+                self.b.write(var.clone(), l, WriteKind::Blocking);
+            }
+            (None, false) => {
+                let z = self.b.sint(32, 0);
+                self.b.write(var.clone(), z, WriteKind::Blocking);
+            }
+            (None, true) => {
+                let cur = self.b.read(var.clone(), vty);
+                let first = self.b.emit(
+                    vty,
+                    Op::Agg {
+                        op: AggOp::FirstKey,
+                        target: base.clone(),
+                        args: vec![cur],
+                        with: None,
+                    },
+                );
+                self.b.write(var.clone(), first, WriteKind::Blocking);
+            }
+        }
+        self.b.jump(cond_blk);
+        self.b.switch_to(cond_blk);
+        let cur = self.b.read(var.clone(), vty);
+        let c = match (&range, assoc) {
+            (Some(r), _) => {
+                let rt = self.b.sint(32, r.right as i64);
+                let op = if r.left >= r.right { BinOp::Ge } else { BinOp::Le };
+                self.b.bin(op, cur, rt)
+            }
+            (None, false) => {
+                let size = self.b.emit(
+                    int,
+                    Op::Agg {
+                        op: AggOp::Size,
+                        target: base.clone(),
+                        args: vec![],
+                        with: None,
+                    },
+                );
+                self.b.bin(BinOp::Lt, cur, size)
+            }
+            (None, true) => self.b.emit(
+                bit,
+                Op::Agg {
+                    op: AggOp::Exists,
+                    target: base.clone(),
+                    args: vec![cur],
+                    with: None,
+                },
+            ),
+        };
+        self.set_loc(sp);
+        self.b.branch(c, body_blk, exit);
+        self.b.switch_to(body_blk);
+        let at = self.b.read(var.clone(), vty);
+        let ev = self.b.read(carc_ir::BodyBuilder::index(base.clone(), at), elem);
+        self.b.write(Place::Local(item_l), ev, WriteKind::Blocking);
+        let saved = (
+            self.locals.insert(iter.id(), (item_l, elem)),
+            self.with_index.replace((var_l, vty)),
+        );
+        let w = self.expr(we);
+        match saved.0 {
+            Some(old) => self.locals.insert(iter.id(), old),
+            None => self.locals.remove(&iter.id()),
+        };
+        self.with_index = saved.1;
+        match mode {
+            Mode::Find { index, first, last } => {
+                let truth = self.cond_bit(w);
+                let (hit, next) = (self.b.new_block(), step_blk);
+                self.b.branch(truth, hit, next);
+                self.b.switch_to(hit);
+                if last {
+                    self.b.emit(
+                        void,
+                        Op::Agg {
+                            op: AggOp::DeleteAll,
+                            target: Place::Local(acc_l),
+                            args: vec![],
+                            with: None,
+                        },
+                    );
+                }
+                let pushed = if index {
+                    let i = self.b.read(var.clone(), vty);
+                    self.fit(i, res_elem?)
+                } else {
+                    let it = self.b.read(Place::Local(item_l), elem);
+                    self.fit(it, res_elem?)
+                };
+                self.b.emit(
+                    void,
+                    Op::Agg {
+                        op: AggOp::PushBack,
+                        target: Place::Local(acc_l),
+                        args: vec![pushed],
+                        with: None,
+                    },
+                );
+                if first {
+                    self.b.jump(exit);
+                } else {
+                    self.b.jump(step_blk);
+                }
+            }
+            Mode::Fold(op) => {
+                let w = self.fit(w, ty);
+                let acc = self.b.read(Place::Local(acc_l), ty);
+                let seen = self.b.read(Place::Local(seen_l), bit);
+                let combined = self.b.bin(op, acc, w);
+                let combined = self.fit(combined, ty);
+                // The first element is the start value (matters for `and`, `product`).
+                let v = self.b.mux(seen, combined, w);
+                self.b.write(Place::Local(acc_l), v, WriteKind::Blocking);
+                let t = self.b.uint(1, 1);
+                self.b.write(Place::Local(seen_l), t, WriteKind::Blocking);
+                self.b.jump(step_blk);
+            }
+        }
+        self.b.switch_to(step_blk);
+        let cur = self.b.read(var.clone(), vty);
+        match (&range, assoc) {
+            (Some(r), _) => {
+                let d = if r.left >= r.right { -1 } else { 1 };
+                let one = self.b.sint(32, d);
+                let n = self.b.bin(BinOp::Add, cur, one);
+                let n = self.fit(n, vty);
+                self.b.write(var, n, WriteKind::Blocking);
+                self.b.jump(cond_blk);
+            }
+            (None, false) => {
+                let one = self.b.sint(32, 1);
+                let n = self.b.bin(BinOp::Add, cur, one);
+                let n = self.fit(n, vty);
+                self.b.write(var, n, WriteKind::Blocking);
+                self.b.jump(cond_blk);
+            }
+            (None, true) => {
+                let next = self.b.emit(
+                    vty,
+                    Op::Agg {
+                        op: AggOp::NextKey,
+                        target: base,
+                        args: vec![cur],
+                        with: None,
+                    },
+                );
+                let moved = if self.is_bits(vty) {
+                    self.b.bin(BinOp::Ne, next, cur)
+                } else {
+                    self.b.emit(bit, Op::Str(StrOp::Ne, vec![next, cur]))
+                };
+                self.b.write(var, next, WriteKind::Blocking);
+                self.b.branch(moved, cond_blk, exit);
+            }
+        }
+        self.b.switch_to(exit);
+        Some(self.b.read(Place::Local(acc_l), ty))
     }
 
     /// `$size/$left/$right/$low/$high/$increment` of a dynamic array or queue (first dimension;

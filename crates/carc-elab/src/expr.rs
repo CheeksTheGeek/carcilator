@@ -156,6 +156,8 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     pub b: BodyBuilder<'t>,
     pub cx: &'x mut Cx<'a, 'd>,
     pub locals: HashMap<SymbolId, (LocalId, TypeId)>,
+    /// Inside the expansion of a `with` clause: the local holding `item.index`.
+    pub with_index: Option<(LocalId, TypeId)>,
     pub inited: HashSet<SymbolId>,
     /// Compound assignment: the current value of the left-hand side, for `LValueReference`.
     pub lv_stack: Vec<(Place, TypeId, ValueId)>,
@@ -241,6 +243,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             b,
             cx,
             locals: HashMap::new(),
+            with_index: None,
             inited: HashSet::new(),
             lv_stack: Vec::new(),
             clamp_mid: false,

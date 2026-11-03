@@ -614,18 +614,6 @@ impl<'a, 'b> Em<'a, 'b> {
         }
     }
 
-    /// `v` as an integer expression of type `crate::fast::ty(width)`, canonical (an integer value
-    /// is its field; any other two-state-or-not bit vector goes through `ub`).
-    pub(crate) fn tx(&self, v: ValueId) -> String {
-        match self.tv(v) {
-            Some(_) => self.fld(v),
-            None => {
-                let w = self.vinfo(v).width.clamp(1, 128);
-                format!("(ub(&{}) as {})", self.fld(v), crate::fast::ty(w))
-            }
-        }
-    }
-
     /// The storage name of SSA value `v` (a field of the frame, a local or `vs.v<n>`).
     pub fn fld(&self, v: ValueId) -> String {
         if self.asyn {

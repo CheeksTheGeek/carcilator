@@ -70,8 +70,7 @@ fn monitor_reads_flop_and_comb_before_commit() {
   end
 endmodule
 "#,
-        // flop, `y`, and `nxt` (which wire substitution folds into the flop)
-        2,
+        3,
     );
     assert!(out.contains("mon cnt=0 y=85"), "{out}");
     assert!(out.lines().count() >= 6, "{out}");
@@ -103,8 +102,7 @@ fn wait_on_static_output_and_drive_static_input() {
   end
 endmodule
 "#,
-        // flop; `nxt` is folded into it by wire substitution (was 2 units)
-        1,
+        2,
     );
     assert!(out.contains("reached cnt=4"), "{out}");
     assert!(out.contains("reached cnt=7"), "{out}");

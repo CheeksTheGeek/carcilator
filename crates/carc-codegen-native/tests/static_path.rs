@@ -924,6 +924,31 @@ fn backward_edge_inside_a_cluster_repeats_the_pass() {
     );
 }
 
+/// Clock edges through chains of continuous-assignment copies are one trigger on the source (the
+/// copy is an alias of it, as a copy-only port connection is). Red first: with
+/// `CARC_NO_CONT_ALIAS=1` each copy samples its own previous value (five triggers, none shared).
+#[test]
+fn clock_copies_by_continuous_assignment_share_one_trigger() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/cont_alias_clock.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "cont_alias_clock");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("sum="), "{}", got.1);
+    // a trigger on the same source and edge as an earlier one is sampled once (`let t3 = t0;`)
+    let shared = last_source()
+        .lines()
+        .map(str::trim)
+        .filter(|l| {
+            l.starts_with("let t") && l.ends_with(';') && !l.contains('{') && l.contains(" = t")
+        })
+        .count();
+    assert_eq!(
+        shared, 4,
+        "{shared} triggers share another one's sample (expected 4)"
+    );
+}
+
 /// A loop that holds state (a NOR latch from two assigns, fed by flops so it is not glitch-fed)
 /// is not proven: it stays an iterated settle loop in the dirty-driven evaluation too.
 #[test]

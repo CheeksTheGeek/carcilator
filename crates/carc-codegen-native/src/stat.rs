@@ -549,14 +549,18 @@ fn plan_with(
             );
         }
         unit_text.insert((di, ui), (text, n));
-        // A port connection that only copies one variable to an equally wide one is an alias.
-        if matches!(unit.origin, UnitOrigin::Conn { .. })
-            && n == 2
-            && rd.len() == 1
-            && wr.len() == 1
-            && !wr[0].3
-            && !wr[0].4
-        {
+        // A port connection that only copies one variable to an equally wide one is an alias; so is
+        // a continuous assignment that does (`assign clk_out = clk_in;`, the gate cells of the
+        // XuanTie cores). Verilator inlines both, after which they are one name.
+        // `CARC_NO_CONT_ALIAS=1` (generation time) keeps the assignments out, for an A/B run.
+        let copy_origin = match unit.origin {
+            UnitOrigin::Conn { .. } => true,
+            UnitOrigin::Proc(_) => {
+                unit.kind == Some(carc_ir::ProcKind::ContAssign)
+                    && std::env::var_os("CARC_NO_CONT_ALIAS").is_none()
+            }
+        };
+        if copy_origin && n == 2 && rd.len() == 1 && wr.len() == 1 && !wr[0].3 && !wr[0].4 {
             let wd =
                 |t: &(String, usize, carc_ir::DefId)| nat_width(d, t.2, carc_ir::VarId::new(t.1));
             let w0 = nat_width(d, wr[0].2, carc_ir::VarId::new(wr[0].1));
@@ -911,6 +915,28 @@ fn plan_with(
         if wp != rp && nwriters.get(&wp) == Some(&1) {
             alias.insert(wp.clone(), rp);
             alias_unit.insert(wp, (u.inst.index(), u.unit.index()));
+        }
+    }
+    if std::env::var_os("CARC_ALIAS_LOG").is_some() {
+        eprintln!(
+            "ALIAS alias_ok units {} aliases {} nwriters entries {}",
+            alias_ok.len(),
+            alias.len(),
+            nwriters.len()
+        );
+        let mut shown = 0;
+        for u in &statics {
+            let i = &insts[&u.inst];
+            let key = (i.def.index(), u.unit.index());
+            if shown < 6 && alias_ok.contains(&key) {
+                let (rd, wr) = &fn_io[&key];
+                let (wp, rp) = (fullp(i, &wr[0].0, wr[0].1), fullp(i, &rd[0].0, rd[0].1));
+                eprintln!(
+                    "ALIAS unit {key:?}: {wp} <- {rp} nwriters {:?}",
+                    nwriters.get(&wp)
+                );
+                shown += 1;
+            }
         }
     }
     let canon = |x: &str| -> String {

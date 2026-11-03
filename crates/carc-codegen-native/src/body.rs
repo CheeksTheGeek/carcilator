@@ -3398,7 +3398,7 @@ impl<'a, 'b> Em<'a, 'b> {
                     SysFn::Feof => format!("i64::from(k.files.feof({}))", ia(0)),
                     SysFn::Fgetc => format!("k.files.fgetc({})", ia(0)),
                     SysFn::Ftell => format!("k.files.ftell({})", ia(0)),
-                    SysFn::Ungetc => format!("k.files.ungetc({})", ia(1)),
+                    SysFn::Ungetc => format!("k.files.ungetc({}, {})", ia(1), ia(0)),
                     SysFn::Rewind => format!("k.files.fseek({}, 0, Some(0))", ia(0)),
                     _ => {
                         let off = vals.get(1).map_or("0i64".to_string(), |v| {

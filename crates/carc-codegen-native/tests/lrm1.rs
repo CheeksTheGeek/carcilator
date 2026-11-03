@@ -154,3 +154,47 @@ endmodule
         &["a=7 b=25 c=32 d=0 e=7", "f=0 g=0 h=0 i=8"],
     );
 }
+
+#[test]
+fn monitoroff_silences_monitor_and_monitoron_resumes_it() {
+    same(
+        "lrm1_monitoronoff",
+        r#"
+module t;
+  int a;
+  initial begin
+    $monitor("a=%0d", a);
+    #1 a = 1;
+    #1 $monitoroff;
+    #1 a = 2;
+    #1 a = 3;
+    #1 $monitoron;
+    #1 a = 4;
+    #1 $finish;
+  end
+endmodule
+"#,
+        &["a=0", "a=1", "a=3", "a=4"],
+    );
+}
+
+#[test]
+fn ungetc_pushes_back_a_character_for_fgetc() {
+    same(
+        "lrm1_ungetc",
+        r#"
+module t;
+  int fd, r, c;
+  initial begin
+    fd = $fopen("lrm1_unget.tmp", "w");
+    r = $ungetc(123, fd);
+    c = $fgetc(fd);
+    $display("r=%0d c=%0d", r, c);
+    $fclose(fd);
+    $finish;
+  end
+endmodule
+"#,
+        &["r=0 c=123"],
+    );
+}

@@ -468,6 +468,14 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let a: Vec<Arg> = args.iter().map(|x| Arg::Val(self.expr(*x))).collect();
                 self.sys_emit(ty, SysFn::UrandomRange, a)
             }
+            "$monitoron" | "$monitoroff" => {
+                let f = if name == "$monitoron" {
+                    SysFn::MonitorOn
+                } else {
+                    SysFn::MonitorOff
+                };
+                self.sys_emit(void, f, Vec::new())
+            }
             "$countbits" => {
                 let mut set = 0u8;
                 for c in args.iter().skip(1) {

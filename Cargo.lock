@@ -124,6 +124,7 @@ dependencies = [
  "carc-options",
  "carc-treediff",
  "carc-util",
+ "libc",
  "sv-lang",
  "sv-lang-kinds",
 ]

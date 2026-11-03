@@ -441,7 +441,13 @@ pub fn compile_with_filter(
     // analysis on the frozen design and route its diagnostics too. Skipped
     // when the design already has errors, as slang's own driver does.
     if diag.error_count() == 0 {
-        let analysis = design.analyze(sv_lang::AnalysisFlags::CHECK_UNUSED, 0);
+        let analysis = if analysis_may_abort(&design) && !analysis_survives(&design) {
+            Err(sv_lang::Error::Internal(
+                "slang's analysis pass aborts on this design (docs/binding-requests.md BR-freeze-1)".into(),
+            ))
+        } else {
+            design.analyze(sv_lang::AnalysisFlags::CHECK_UNUSED, 0)
+        };
         let items = match &analysis {
             Ok(analysis) => Some(analysis.diagnostics().items().to_vec()),
             // slang's analysis pass only feeds lints; a crash inside it is not a design error
@@ -471,6 +477,57 @@ pub fn compile_with_filter(
         DiagRouter::route_items(&items, diag, policy);
     }
     Some(design)
+}
+
+/// True when the design declares a class: the only designs on which slang's analysis pass has been
+/// seen to abort (BR-freeze-1), so every other design skips the probe of [`analysis_survives`].
+fn analysis_may_abort(design: &sv_lang::Design) -> bool {
+    use sv_lang::kinds::SymbolKind;
+    let mut found = false;
+    design.root().visit(|m| {
+        if found {
+            return sv_lang::Walk::Skip;
+        }
+        if matches!(m.kind(), SymbolKind::ClassType | SymbolKind::GenericClassDef) {
+            found = true;
+            return sv_lang::Walk::Skip;
+        }
+        sv_lang::Walk::Continue
+    });
+    found
+}
+
+/// Runs slang's analysis pass on the frozen design in a forked child and reports whether the child
+/// finished normally.
+///
+/// slang's freeze sweep misses a method body of a class specialization that is first created inside
+/// another specialization's body; the analysis pass then binds it on the frozen compilation,
+/// `SLANG_ASSERT(!isFrozen())` throws, and the `StatementContext` destructor's second assertion
+/// throws during unwinding, which is `std::terminate` (SIGABRT, 101 of 104 sv-tests UVM tests).
+/// Nothing in the process can catch that, so the analysis, which only feeds lints, runs once in a
+/// child first and is skipped when the child died. See docs/binding-requests.md BR-freeze-1.
+fn analysis_survives(design: &sv_lang::Design) -> bool {
+    // SAFETY: the child only runs slang's analysis (fresh worker threads, glibc's atfork-safe
+    // malloc) and leaves through `_exit`; the parent only waits for it.
+    unsafe {
+        let pid = libc::fork();
+        if pid < 0 {
+            return true;
+        }
+        if pid == 0 {
+            let null = libc::open(c"/dev/null".as_ptr(), libc::O_WRONLY);
+            if null >= 0 {
+                libc::dup2(null, 2);
+            }
+            let r = design.analyze(sv_lang::AnalysisFlags::CHECK_UNUSED, 0);
+            libc::_exit(if r.is_ok() { 0 } else { 1 });
+        }
+        let mut status = 0;
+        if libc::waitpid(pid, &mut status, 0) != pid {
+            return true;
+        }
+        libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0
+    }
 }
 
 /// Removes the shadow sources when the compile ends.

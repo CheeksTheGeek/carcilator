@@ -835,3 +835,23 @@ fn hierarchical_type_reference_compiles_and_leaves_sources_alone() {
     assert!(!out.contains("__carc_tv_"), "dummy names leaked:\n{out}");
     assert_eq!(std::fs::read_to_string("t.v").unwrap(), src);
 }
+
+/// A class specialization first created inside the body of another specialization, with a labeled
+/// statement in its method, makes slang's analysis pass call `SubroutineSymbol::getBody()` on an
+/// unbound body of the frozen compilation: `SLANG_ASSERT(!isFrozen())` throws, the
+/// `StatementContext` destructor's `SLANG_ASSERT(blocks.empty())` throws during unwinding and the
+/// process aborts (101 of 104 sv-tests UVM tests; docs/binding-requests.md BR-freeze-1).
+/// The front end must survive it.
+#[test]
+fn analysis_abort_on_nested_specialization_is_survived() {
+    let sb = Sandbox::new("nested-spec");
+    sb.write(
+        "t.sv",
+        "class B #(type T=int, int K=1);\n  function void h(); lbl: if (1) ; endfunction\nendclass\n\
+         class A #(type T=int);\n  function void f(); B#(T,3) b; endfunction\nendclass\n\
+         module top; A#(shortint) a; endmodule\n",
+    );
+    let (design, diag, out) = run("--lint-only t.sv");
+    assert!(design.is_some());
+    assert_eq!(diag.error_count(), 0, "output:\n{out}");
+}

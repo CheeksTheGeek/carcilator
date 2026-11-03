@@ -30,12 +30,13 @@ pub(crate) fn disabled() -> bool {
     std::env::var_os("CARC_NO_FUSE").is_some()
 }
 
-/// `CARC_FUSE_ORDER`: 0 keeps the schedule's step order, 1 (default) and 2 are the cone orders.
+/// `CARC_FUSE_ORDER`: 0 (default) keeps the schedule's step order, 2 is the cone order (measured
+/// +4 % instructions on E902: the better locality does not pay for the longer dependence chains).
 pub(crate) fn order_mode() -> u32 {
     std::env::var("CARC_FUSE_ORDER")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(1)
+        .unwrap_or(0)
 }
 
 /// A topological order of the steps that keeps the relative order of every two steps that share

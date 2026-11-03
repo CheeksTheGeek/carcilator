@@ -1298,3 +1298,96 @@ here and nothing was measured for it. Instructions per evaluated unit are not me
 binary); derived only from the integrator's v23 figure of 14.4 instructions per evaluated unit (7.6 body + 6.8 tracking): the
 structured-CFG change lowers total instructions by 9 % on E902 (49.40 -> 44.96 G), i.e. about 13.1 per unit if the evaluated-unit
 count is unchanged (it is: the schedule did not change).
+
+## 53. (v8-fuse) Lane v8-fuse: cluster fusion (locals inside a comb cluster)
+
+All numbers: `perf stat` instructions (load independent; the host ran other lanes, so cycles moved by +-30 % between runs and
+are not used), same compiler binary, generation-time switches (`CARC_NO_FUSE=1` = base). Counters: `CARC_PROF_GEN=1` (comb
+steps run, as in `prof2/inst-e902`) and `perf record -e instructions:u` over the generated binary. Verilator code read: none
+(V3Gate substitutes wires design-wide; this keeps the value-change cutoff at the cluster boundary).
+
+### 53.1 What was built (`fuse.rs`, `stat.rs` cluster emission, `fast.rs` one-bit logic)
+
+1. **Unit bodies inline in the cluster function.** The text of each plain comb unit (`pub fn u0_N(s: &mut D0)`, at most
+   `CARC_FUSE_OPS`=40 ops, not Level, not sys/split, no call that takes `s`, only `s.v<N>` accesses: `fuse::state_vars`) is
+   placed into `dc<c>` as a labelled block `'u<i>: { .. }` (`return;` becomes `break 'u<i>;`). The standalone `u0_N` stay for
+   `static_settle`/`eval_ico`.
+2. **Cluster-local variables.** A top variable becomes a Rust local `fv<N>` (no store, no reload through the state, no
+   snapshot, compare or mark) when ALL hold (`stat.rs`, "cluster fusion"): exactly one static writer, an inlined unit of this
+   cluster, that defines it on every path before any read or partial write (`fuse::defined_vars`, a must-analysis over the
+   unit's CFG; a latch-like block that keeps the old value on some path is not a local: test `fuse_internal.sv`, `lat`); every
+   static reader (comb or clocked, from `fn_io`, callee reads included) is an inlined unit of the same cluster at or after the
+   writer; no mark would be set (no reader in another cluster, clocked unit, `om`, `tg`); not a port or `public`, not in
+   `dyn_refs`/`dyn_writes`/`init_refs`/`dyn_evt`/`watch`/`np_vars`/`ipvars`/`lazy`, not named by any trigger expression; at most
+   128 bits, not an array. Off for a model with `--trace`/`--vpi` (`fuse::set_observed`; today those use the hierarchical
+   emitter anyway) and when the design has DPI exports or `context` imports.
+3. **Late snapshots.** An output that leaves the cluster is snapshotted right before its first writer (the value there is the
+   value at cluster entry: only this cluster's steps write it in between) and compared right after its last writer into the
+   `f<g>` flag of its mark group, instead of one snapshot per output at entry kept (and spilled) across the cluster. An output
+   read before a later writer (`self_remark`) keeps the entry snapshot.
+4. **One-bit logic is bitwise** (`fast.rs::bin_expr/un_expr`, `CARC_OLD_BOOL=1` keeps the old form): canonical one-bit
+   operands are 0 or 1, so `a && b` is `a & b`, `!a` is `a ^ 1` (was two compares, two flag reads and a combine).
+5. `CARC_FUSE_ORDER=2`: cone order of the steps (`fuse::cone_order`, DFS over producers, every conflicting pair keeps its
+   order: RAW/WAR/WAW), to make more wires cluster-internal. Off: measured worse (below). `CARC_FUSE_LOG=1` prints the census.
+
+Tests (`static_path.rs`, red with `CARC_NO_FUSE=1`: 0 locals): `cluster_internal_wires_are_locals` (chain of wires, an
+if/else `always_comb`, a latch-like block; exactly the 3 pure wires are locals, native = interpreter),
+`a_wire_read_by_display_stays_stored` (a wire printed by a clocked process keeps its storage: 2 locals, not 3);
+`trace.rs::a_traced_model_keeps_every_wire_stored` (guards the `set_observed` switch; a traced model has no `dc` today, so
+this cannot be red yet); `fuse.rs` unit tests (state-variable scan, rewrite, unit-body extraction, cone order keeps
+conflicting pairs).
+
+### 53.2 Census (how much is internal), E902, 32 units per cluster
+
+13 894 steps, 13 678 inlined; 7 724 variables written by the clusters; 4 963 of them are defined-before-read by a single
+unit; **1 580 become locals (20 %)**, 3 224 are rejected because a reader sits in another cluster, 124 because a reader is
+not inlinable (Level wrappers). Cone order raises it to 2 070 (27 %); cluster 64 / 128 / 256 to 1 676 / 1 746 / 1 814
+(order 0). Most wires are cross-cluster: the levelised order puts a producer and its fan-out far apart.
+
+### 53.3 Measured (instructions, G; E902 cmark x1, C906 memcpy x30, EL2 dhry x3, E906 cmark x1)
+
+| E902 cmark x1 | instr G | vs base |
+|---|---|---|
+| base (`CARC_NO_FUSE=1`) | 23.66 | |
+| + inline, locals | 22.98 | -2.9 % |
+| + bitwise one-bit logic | 22.22 | -6.1 % |
+| + late snapshots (**default**) | **21.28** | **-10.1 %** |
+| cone order (`CARC_FUSE_ORDER=2`, before late snapshots) | 24.60 | +4.0 % |
+| cluster 64 / 128 / 256 (before late snapshots) | 24.4 / 30.3 / 38.1 | +3 / +28 / +61 % |
+| `CARC_FUSE_OPS` 150 / 100000 | 21.24 / 21.22 | 0 (what stays out of line is Level wrappers, below) |
+
+| design | base | fused | |
+|---|---|---|---|
+| E902 cmark x1 | 23.66 | 21.28 | -10.1 % |
+| C906 memcpy x30 | 3.437 | 3.279 | -4.6 % |
+| EL2 dhry x3 | 4.446 | 4.277 | -3.8 % |
+| E906 cmark x1 | 41.54 | 37.67 | -9.3 % |
+
+Instructions per evaluated comb step (E902 x1: 1.309 G steps run, `comb_steps_run`): all-in 18.1 -> 16.3; comb side (`dc` +
+`dw` + out-of-line units, from the instruction profile) 10.9 -> 9.1. **The brief's target (well under 7) is not met**: the
+estimate of 4 instructions per unit assumed the stores/reloads/tracking were most of the 14 per unit; the measurement shows
+LLVM already forwarded the loads inside `dc` and dropped little, so inlining + locals alone is -3 %.
+
+### 53.4 Profile after (E902 cmark, instructions): the next cause
+
+| share | where |
+|---|---|
+| 39.4 % | `dc` cluster functions (alu 36 %, stores to state 14 % = marks and cross-cluster values, loads 14 %, setcc 10 %, spill/reload 5.8 % (was 12 %)) |
+| 21.3 % | event kernel, std collections, BitVec (testbench clock generators and monitors: v8-static2/typed) |
+| **10.9 %** | **209 Level-sensitive `always @(a or b ...)` wrappers (`u0_13774`, `u0_14202`, ... 17-term compare of every input against its `lp` copy on every cluster run), not inlined** |
+| 8.4 % | `crun` clocked dispatch |
+| 6.2 % | `static_eval` and trigger code |
+| 5.4 % | `dw` dirty-word dispatch |
+| 2.5 % | `ccm` |
+
+**Next cause by share: after the event machinery (another lane), the Level wrappers (10.9 %): one wrapper costs ~60
+instructions because it compares all its terms although the cluster only ran because some input changed; the exact
+alternative is a per-term change mark (the term's writer already compares), i.e. wrapper = `if mark_bits {body}`.** Then the
+`dc` boundary stores (marks).
+
+### 53.5 Not done
+* Level wrappers are neither inlined nor made mark-driven (above); loops (`dc*_loop*`) are not inlined.
+* Cross-cluster wires (80 % of the written variables) still go through the state: only a better partition (fan-out cones
+  without lengthening dependence chains) or per-cluster measured activity would change that; cone order and larger clusters
+  were measured and lose.
+* Wide (> 128 bit) variables and arrays are never locals.

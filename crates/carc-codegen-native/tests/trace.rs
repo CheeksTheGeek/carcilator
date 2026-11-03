@@ -171,7 +171,10 @@ fn a_traced_model_keeps_every_wire_stored() {
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/fuse_internal.sv"),
     )
     .expect("sv")
-    .replace("module t;", "module t(input clk, output [31:0] osum);\n  assign osum = sum;")
+    .replace(
+        "module t;",
+        "module t(input clk, output [31:0] osum);\n  assign osum = sum;",
+    )
     .replace("  reg clk = 0;\n  always #5 clk = ~clk;\n", "");
     let dir = std::env::temp_dir().join("carc-cn-fuse-trace");
     std::fs::create_dir_all(&dir).expect("tmp");
@@ -190,5 +193,9 @@ fn a_traced_model_keeps_every_wire_stored() {
     let (code, out) = common::run_generated_trace_tb(&d, "fuse_traced", tb);
     assert_eq!(code, 0, "{out}");
     let src = common::last_source();
-    assert_eq!(src.matches("let mut fv").count(), 0, "a traced wire became a local");
+    assert_eq!(
+        src.matches("let mut fv").count(),
+        0,
+        "a traced wire became a local"
+    );
 }

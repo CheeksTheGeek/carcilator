@@ -2094,7 +2094,7 @@ fn plan_with(
     // producers of a step right before it (`fuse::cone_order`).
     let dsteps_owned = if dirty_ok && !crate::fuse::disabled() && crate::fuse::order_mode() != 0 {
         let ios: Vec<(BTreeSet<String>, BTreeSet<String>)> =
-            dsteps_owned.iter().map(|st| step_io(st)).collect();
+            dsteps_owned.iter().map(&step_io).collect();
         let mut ids: HashMap<String, usize> = HashMap::new();
         let mut rw: Vec<(Vec<usize>, Vec<usize>)> = Vec::with_capacity(ios.len());
         for (r, w) in &ios {
@@ -2654,7 +2654,13 @@ fn plan_with(
         // variables something other than comb units reads or writes, or storage observes
         let mut blocked: BTreeSet<usize> = BTreeSet::new();
         for set in [
-            &dyn_refs, &dyn_writes, &dyn_writes_excl, &init_refs, &dyn_evt, &watch, &np_vars,
+            &dyn_refs,
+            &dyn_writes,
+            &dyn_writes_excl,
+            &init_refs,
+            &dyn_evt,
+            &watch,
+            &np_vars,
             &ipvars,
         ] {
             blocked.extend(set.iter().copied());
@@ -2705,11 +2711,13 @@ fn plan_with(
         }
         let mut stats = [0usize; 12];
         let mut defined: HashMap<usize, BTreeSet<usize>> = HashMap::new();
+        #[allow(clippy::needless_range_loop)]
         for c in 0..ncl {
             let lo = c * cs;
             let hi = ((c + 1) * cs).min(dsteps.len());
             // step position of each inlined unit of the cluster
             let mut pos: HashMap<(usize, usize), usize> = HashMap::new();
+            #[allow(clippy::needless_range_loop)]
             for i in lo..hi {
                 if fuse_unit.contains_key(&i)
                     && let CombStep::Unit(u) = dsteps[i]
@@ -2718,6 +2726,7 @@ fn plan_with(
                 }
             }
             let mut cand: BTreeSet<usize> = BTreeSet::new();
+            #[allow(clippy::needless_range_loop)]
             for i in lo..hi {
                 let CombStep::Unit(u) = dsteps[i] else {
                     continue;
@@ -2770,9 +2779,8 @@ fn plan_with(
                 // every reader: an inlined unit of this cluster at or after the writer
                 let ok = rs.is_none_or(|rs| {
                     rs.iter().all(|r| {
-                        pos.get(r).is_some_and(|&rp| {
-                            rp >= wp && fuse_unit[&rp].vars.contains(&v)
-                        })
+                        pos.get(r)
+                            .is_some_and(|&rp| rp >= wp && fuse_unit[&rp].vars.contains(&v))
                     })
                 });
                 if ok {
@@ -2808,6 +2816,7 @@ fn plan_with(
         let ios: Vec<(BTreeSet<String>, BTreeSet<String>)> =
             dsteps.iter().map(|st| step_io(st)).collect();
         let mut cl_calls: Vec<String> = Vec::with_capacity(ncl);
+        #[allow(clippy::needless_range_loop)]
         for c in 0..ncl {
             let lo = c * cs;
             let hi = ((c + 1) * cs).min(n);
@@ -2847,6 +2856,7 @@ fn plan_with(
             let mut pre: HashMap<usize, String> = HashMap::new();
             let mut post: HashMap<usize, String> = HashMap::new();
             let mut group_of: HashMap<usize, usize> = HashMap::new();
+            #[allow(clippy::type_complexity)]
             let mut groups: Vec<(BTreeMap<(&str, usize), u64>, Vec<usize>)> = Vec::new();
             let mut fixed: BTreeMap<(&str, usize), u64> = BTreeMap::new();
             if cl_bf {

@@ -527,12 +527,17 @@ fn emit_proc<'a>(
         let mut a = format!(
             "fn t{tag}{n}(w: &mut World, k: &mut Kernel<World>) -> Result<Terms, Terms> {{\nlet _ = &k;\n"
         );
-        for (name, t, init) in em.slots()? {
+        let slots = em.slots()?;
+        let consts = em.const_defs(Em::terms_use_handle(ev))?;
+        let terms_code = em.terms_code(ev)?;
+        // Only what the terms read: the whole body's values and constants were declared here (a
+        // 2 500-arm ROM `case` made this function 363 KB for two terms).
+        let (slots, consts) = prune_terms_fn(slots, &consts, &terms_code);
+        for (name, t, init) in slots {
             let _ = writeln!(a, "let mut {name}: {t} = {init};");
         }
-        let consts = em.const_defs(Em::terms_use_handle(ev))?;
         a.push_str(&consts);
-        a.push_str(&em.terms_code(ev)?);
+        a.push_str(&terms_code);
         a.push_str("Ok(terms)\n}\n\n");
         let arm = if persist && fast_done {
             "k.subscribe_persistent(tid, terms)"
@@ -599,6 +604,74 @@ fn emit_proc<'a>(
         }
         _ => format!("    {{ let t = k.new_thread(p{tag}{n}, {i}, false); {reg} k.wake(t); }}\n"),
     })
+}
+
+/// Identifier-like words of `s`.
+fn words(s: &str) -> std::collections::HashSet<&str> {
+    let b = s.as_bytes();
+    let mut out = std::collections::HashSet::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i].is_ascii_alphabetic() || b[i] == b'_' {
+            let st = i;
+            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+                i += 1;
+            }
+            out.insert(&s[st..i]);
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Keep, of a terms function's slots and constant assignments, only the ones the terms code
+/// reaches. Constants are one-line `v<n> = <expr>;` statements; any other shape leaves everything
+/// in place.
+fn prune_terms_fn(
+    slots: Vec<(String, String, String)>,
+    consts: &str,
+    terms: &str,
+) -> (Vec<(String, String, String)>, String) {
+    let lines: Vec<&str> = consts.lines().collect();
+    let lhs = |l: &str| -> Option<String> {
+        let (a, _) = l.split_once(" = ")?;
+        let n = a.strip_prefix('v')?;
+        (!n.is_empty() && n.bytes().all(|c| c.is_ascii_digit())).then(|| a.to_string())
+    };
+    let simple = lines.iter().all(|l| {
+        let d = |o: char, c: char| l.matches(o).count() == l.matches(c).count();
+        lhs(l).is_some() && l.ends_with(';') && d('(', ')') && d('{', '}') && d('[', ']')
+    });
+    if !simple {
+        return (slots, consts.to_string());
+    }
+    let mut used = words(terms);
+    let mut keep = vec![false; lines.len()];
+    loop {
+        let mut grew = false;
+        for (i, l) in lines.iter().enumerate() {
+            if !keep[i] && lhs(l).is_some_and(|n| used.contains(n.as_str())) {
+                keep[i] = true;
+                grew = true;
+                used.extend(words(l));
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    let consts: String = lines
+        .iter()
+        .zip(&keep)
+        .filter(|(_, k)| **k)
+        .map(|(l, _)| format!("{l}\n"))
+        .collect();
+    let slots = slots
+        .into_iter()
+        .filter(|(n, _, _)| !n.starts_with('v') || used.contains(n.as_str()))
+        .collect();
+    (slots, consts)
 }
 
 pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<Emitted> {

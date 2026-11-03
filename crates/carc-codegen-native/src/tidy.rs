@@ -75,6 +75,19 @@ fn is_ident(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
+/// The state fields [`split_state`] moves into groups: variables (`v<N>`, `n<N>`), the previous
+/// values of level-sensitive units (`lvi<N>`, `lp<N>_<K>`) and of inputs, non-blocking outputs
+/// and triggers (`ip<N>`, `np<N>`, `tp<N>`). A flattened NVDLA has 405 000 of the latter kinds:
+/// left in the one struct they made `#[derive(Clone)]` more than rustc could hold in 24 GB.
+fn movable(name: &str) -> bool {
+    ["lvi", "lp", "ip", "np", "tp", "v", "n"].iter().any(|p| {
+        name.strip_prefix(p).is_some_and(|r| {
+            r.as_bytes().first().is_some_and(u8::is_ascii_digit)
+                && r.bytes().all(|c| c.is_ascii_digit() || c == b'_')
+        })
+    })
+}
+
 /// Group the fields of a very large state struct `pub struct D<k> { pub v1: u8, .. }` into
 /// sub-structs of `per` fields (`pub g<j>: D<k>g<j>`), and rewrite the accesses `s.v<N>`,
 /// `s.n<N>` and `w.sd.v<N>` to `s.g<j>.v<N>`.
@@ -116,8 +129,7 @@ pub(crate) fn split_state(src: &str, min_fields: usize, per: usize) -> Option<St
     for l in body.lines() {
         let f = l.trim().strip_prefix("pub ")?;
         let name = f.split(':').next()?;
-        let n = name.strip_prefix(['v', 'n']).unwrap_or("");
-        if n.is_empty() || !n.bytes().all(|c| c.is_ascii_digit()) {
+        if !movable(name) {
             continue;
         }
         if groups.last().is_none_or(|g| g.len() >= per) {
@@ -245,22 +257,20 @@ pub(crate) fn split_state(src: &str, min_fields: usize, per: usize) -> Option<St
     let mut last = 0;
     let mut i = 0;
     while i + 3 < b.len() {
-        // `s.v<N>` / `s.n<N>`, or `w.sd.v<N>` / `w.sd.n<N>`
-        if b[i] == b'.' && (b[i + 1] == b'v' || b[i + 1] == b'n') {
+        // `s.v<N>` / `s.lp<N>_<K>` / ..., or `w.sd.v<N>` / ...
+        if b[i] == b'.' && matches!(b[i + 1], b'v' | b'n' | b'l' | b'i' | b't') {
             let recv_ok = (i >= 1
                 && b[i - 1] == b's'
                 && (i < 2 || !(is_ident(b[i - 2]) || b[i - 2] == b'.')))
                 // `w.sd.v3`, `self.w.sd.v3`, `(*w).sd.v3`: the state of the world, whoever holds it
                 || (i >= 3 && &b[i - 3..i] == b".sd");
             if recv_ok {
-                let d = b[i + 2..].iter().take_while(|c| c.is_ascii_digit()).count();
-                if d > 0 && b.get(i + 2 + d).is_none_or(|c| !is_ident(*c)) {
-                    let name = &out[i + 1..i + 2 + d];
-                    if let Some(g) = group_of.get(name) {
-                        res.push_str(&out[last..=i]);
-                        res.push_str(&format!("g{g}."));
-                        last = i + 1;
-                    }
+                let d = b[i + 1..].iter().take_while(|c| is_ident(**c)).count();
+                let name = &out[i + 1..i + 1 + d];
+                if let Some(g) = group_of.get(name) {
+                    res.push_str(&out[last..=i]);
+                    res.push_str(&format!("g{g}."));
+                    last = i + 1;
                 }
             }
         }
@@ -344,5 +354,21 @@ mod tests {
         assert!(split_state(src, 10, 2).is_none());
         let two = format!("{src}\npub struct D1 {{\n    pub v1: u8,\n}}\n");
         assert!(split_state(&two, 3, 2).is_none());
+    }
+
+    #[test]
+    fn groups_the_level_input_and_trigger_fields_too() {
+        let src = "#[derive(Clone)]\npub struct D0 {\n    pub v1: u8,\n    pub lvi7: bool,\n    pub lp7_0: u8,\n    pub ip3: u16,\n    pub np3: u16,\n    pub tp0: u8,\n    pub init_done: bool,\n    pub q9: Vec<(usize, u8, u8)>,\n}\n\nimpl D0 {\n    pub fn new() -> Self {\n        D0 {\n            v1: 0,\n            lvi7: false,\n            lp7_0: 0,\n            ip3: 0,\n            np3: 0,\n            tp0: 0,\n            init_done: false,\n            q9: Vec::new(),\n        }\n    }\n}\n\npub fn u(s: &mut D0, w: &mut World) { s.lvi7 = true; s.lp7_0 = s.v1; w.sd.ip3 = w.sd.np3; let t = s.tp0; s.init_done = false; s.q9.clear(); s.lp7_0.max(1); }\n";
+        let out = split_state(src, 3, 4).expect("split");
+        assert!(out.contains("pub struct D0g0 {\n    pub v1: u8,\n    pub lvi7: bool,\n    pub lp7_0: u8,\n    pub ip3: u16,\n}"), "{out}");
+        assert!(
+            out.contains("pub struct D0g1 {\n    pub np3: u16,\n    pub tp0: u8,\n}"),
+            "{out}"
+        );
+        assert!(out.contains("s.g0.lvi7 = true; s.g0.lp7_0 = s.g0.v1; w.sd.g0.ip3 = w.sd.g1.np3; let t = s.g1.tp0; s.init_done = false; s.q9.clear(); s.g0.lp7_0.max(1);"), "{out}");
+        assert!(
+            out.contains("    pub init_done: bool,\n    pub q9: Vec<(usize, u8, u8)>,"),
+            "{out}"
+        );
     }
 }

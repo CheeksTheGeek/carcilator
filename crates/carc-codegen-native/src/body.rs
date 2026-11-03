@@ -88,7 +88,7 @@ pub(crate) struct Cx<'a> {
     /// Static-lifetime functions (their locals live in the world).
     pub statics: std::collections::BTreeSet<usize>,
     /// Variables the static partition reads: a dynamic store to one sets `k.static_dirty`.
-    pub dirty: std::collections::BTreeSet<usize>,
+    pub dirty: std::rc::Rc<std::collections::BTreeSet<usize>>,
     /// Top variables stored as native fields of `w.sd` (index to width): reached through
     /// `bv`/`ub` conversions by this BitVec emitter.
     pub native: HashMap<usize, u32>,
@@ -253,7 +253,7 @@ impl<'a> Cx<'a> {
             need: Vec::new(),
             seen: std::collections::BTreeSet::new(),
             statics: std::collections::BTreeSet::new(),
-            dirty: std::collections::BTreeSet::new(),
+            dirty: Default::default(),
             native: HashMap::new(),
             native_arr: std::collections::BTreeSet::new(),
             flat_names: false,
@@ -1070,25 +1070,36 @@ impl<'a, 'b> Em<'a, 'b> {
     /// discards the write (a net driver's value is still kept, so a release re-resolves to the
     /// current drivers), a partly forced one gets the forced bits put back.
     fn store_core(&self, pr: &PRes, nv: &str) -> String {
-        let Some(c) = pr
-            .notify
-            .filter(|_| self.cx.has_force && pr.native.is_none())
-        else {
-            return self.store_core_in(pr, nv, CoreMode::Plain);
-        };
         let can_part = !pr.val
             && !pr.nonbit
             && pr.elems.is_empty()
             && !matches!(pr.pty, Pty::T(t) if matches!(self.rtv(t), Ok(Rt::Dyn)));
+        let Some(c) = pr
+            .notify
+            .filter(|_| self.cx.has_force && pr.native.is_none())
+        else {
+            // A plain bit-vector cell (no force, net, element or dirty marking): one call that
+            // assigns and notifies only when the value changed.
+            if let Some(c) = pr.notify
+                && can_part
+                && pr.native.is_none()
+                && pr.net.is_none()
+                && pr.dsteps.is_empty()
+                && !self.cx.dirty.contains(&(c as usize))
+                && nv.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            {
+                return match &pr.lsb {
+                    None => format!("k.store_c({c}, &mut {}, {nv});\n", pr.root),
+                    Some(_) => format!("k.store_cs({c}, &mut {}, lb, &{nv});\n", pr.root),
+                };
+            }
+            return self.store_core_in(pr, nv, CoreMode::Plain);
+        };
         let drv_only = match &pr.net {
             Some((df, _, wd, _)) => {
-                let upd = if pr.lsb.is_some() {
-                    format!("w.{df}[pos].1.set_slice(lb, &{nv});")
-                } else {
-                    format!("w.{df}[pos].1 = {nv};")
-                };
+                let lbo = if pr.lsb.is_some() { "Some(lb)" } else { "None" };
                 format!(
-                    "if {} {{ let pos = match w.{df}.iter().position(|d| d.0 == dr) {{ Some(p) => p, None => {{ w.{df}.push((dr, BitVec::all_z({wd}))); w.{df}.len() - 1 }} }}; {upd} }}",
+                    "if {} {{ net::drive_only(&mut w.{df}, dr, {wd}, {lbo}, &{nv}); }}",
                     pr.is_driver()
                 )
             }
@@ -1098,6 +1109,34 @@ impl<'a, 'b> Em<'a, 'b> {
             }
             None => String::new(),
         };
+        // The common shape (a plain bit-vector variable, whole or a bit select, no net) is one
+        // runtime call instead of five lines: Caliptra's force-aware stores were 110 MB of Rust.
+        if can_part
+            && pr.net.is_none()
+            && pr.elems.is_empty()
+            && pr.dsteps.is_empty()
+            && !self.cx.dirty.contains(&(c as usize))
+            && nv.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            return match &pr.lsb {
+                None => format!("k.store_f({c}, &mut {}, {nv});\n", pr.root),
+                Some(_) => format!("k.store_fs({c}, &mut {}, lb, &{nv});\n", pr.root),
+            };
+        }
+        if can_part
+            && let Some((df, res, wd, four)) = &pr.net
+            && pr.elems.is_empty()
+            && pr.dsteps.is_empty()
+            && !self.cx.dirty.contains(&(c as usize))
+            && nv.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            let lbo = if pr.lsb.is_some() { "Some(lb)" } else { "None" };
+            return format!(
+                "{{ let df_ = std::ptr::addr_of_mut!(w.{df}); let b_ = std::ptr::addr_of_mut!({}); unsafe {{ k.store_net_f({c}, {}, &mut *df_, dr, {wd}, {lbo}, {nv}, {res}, &w.strn, &mut *b_, {four}); }} }}\n",
+                pr.root,
+                pr.is_driver()
+            );
+        }
         let landed = if can_part {
             let held = self.store_core_in(pr, nv, CoreMode::Held);
             format!(
@@ -1135,14 +1174,10 @@ impl<'a, 'b> Em<'a, 'b> {
             // (`carc-interp` `store_cell`; `dr` is the process's driver, 0 for a plain process).
             // A `force` sets the value directly.
             Some((df, res, wd, four)) if mode != CoreMode::Force => {
-                let upd = if pr.lsb.is_some() {
-                    format!("w.{df}[pos].1.set_slice(lb, &{nv});")
-                } else {
-                    format!("w.{df}[pos].1 = {nv};")
-                };
+                let lbo = if pr.lsb.is_some() { "Some(lb)" } else { "None" };
                 let _ = writeln!(
                     s,
-                    "if {} {{ let pos = match w.{df}.iter().position(|d| d.0 == dr) {{ Some(p) => p, None => {{ w.{df}.push((dr, BitVec::all_z({wd}))); w.{df}.len() - 1 }} }}; {upd} let r = net::resolve_net({res}, &w.{df}, &w.strn, &{base}); {base} = ops::fit(r, {wd}, {four}); }} else {{ {direct} }}",
+                    "if {} {{ let df_ = std::ptr::addr_of_mut!(w.{df}); let b_ = std::ptr::addr_of_mut!({base}); unsafe {{ net::drive(&mut *df_, dr, {wd}, {lbo}, &{nv}, {res}, &w.strn, &mut *b_, {four}); }} }} else {{ {direct} }}",
                     pr.is_driver()
                 );
             }

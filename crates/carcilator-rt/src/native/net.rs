@@ -38,6 +38,60 @@ pub type Strengths = [(usize, u8, u8)];
 /// Verilator's tristate lowering computes (`(en0 & d0) | (en1 & d1)`).
 pub const TWO_STATE: u8 = 0x80;
 
+/// [`drive`] without the re-resolution: a wholly forced net keeps its value but the driver's
+/// stays current.
+#[inline]
+pub fn drive_only(
+    drivers: &mut Vec<(usize, BitVec)>,
+    dr: usize,
+    width: u32,
+    lb: Option<i64>,
+    nv: &BitVec,
+) {
+    let pos = match drivers.iter().position(|d| d.0 == dr) {
+        Some(p) => p,
+        None => {
+            drivers.push((dr, BitVec::all_z(width)));
+            drivers.len() - 1
+        }
+    };
+    match lb {
+        Some(l) => drivers[pos].1.set_slice(l, nv),
+        None => drivers[pos].1 = nv.clone(),
+    }
+}
+
+/// A driver's store into a net, as the generator used to spell it out per store (about 500
+/// bytes): keep `nv` as driver `dr`'s value (the whole value, or the bits at `lb`), re-resolve the
+/// net into `base`.
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub fn drive(
+    drivers: &mut Vec<(usize, BitVec)>,
+    dr: usize,
+    width: u32,
+    lb: Option<i64>,
+    nv: &BitVec,
+    res: u8,
+    strengths: &Strengths,
+    base: &mut BitVec,
+    four_state: bool,
+) {
+    let pos = match drivers.iter().position(|d| d.0 == dr) {
+        Some(p) => p,
+        None => {
+            drivers.push((dr, BitVec::all_z(width)));
+            drivers.len() - 1
+        }
+    };
+    match lb {
+        Some(l) => drivers[pos].1.set_slice(l, nv),
+        None => drivers[pos].1 = nv.clone(),
+    }
+    let r = resolve_net(res, drivers, strengths, base);
+    *base = super::ops::fit(r, width, four_state);
+}
+
 /// Resolve the drivers of a net bit by bit; `prev` is the net's current value (the width, and
 /// the held value of a `trireg`). `strengths` lists the drivers with a non-default strength.
 pub fn resolve_net(

@@ -1196,7 +1196,7 @@ fn plan_with(
         if def == top_def {
             fields.push_str(&tfields);
             fields.push_str(
-                "    pub init_done: bool,\n    pub tp_pre: bool,\n    pub again: bool,\n    pub ph1: bool,\n    pub pm: bool,\n",
+                "    pub init_done: bool,\n    pub rp0: bool,\n    pub tp_pre: bool,\n    pub again: bool,\n    pub ph1: bool,\n    pub pm: bool,\n",
             );
             for v in &watch {
                 if let Some(w) = nat_top.get(v) {
@@ -1209,6 +1209,11 @@ fn plan_with(
                     let _ = writeln!(fields, "    pub np{v}: {},", ty(*w));
                     let _ = writeln!(inits, "            np{v}: 0,");
                 }
+            }            for v in np_vars.iter().filter(|v| dyn_evt.contains(v)) {
+                if let Some(w) = nat_top.get(v) {
+                    let _ = writeln!(fields, "    pub ps{v}: {},", ty(*w));
+                    let _ = writeln!(inits, "            ps{v}: 0,");
+                }
             }
             for (ti, t) in sch.triggers.iter().enumerate() {
                 let z = if t.edge == Edge::Change {
@@ -1219,7 +1224,7 @@ fn plan_with(
                 let _ = writeln!(inits, "            tp{ti}: {z},");
             }
             inits.push_str(
-                "            init_done: false,\n            tp_pre: false,\n            again: false,\n            ph1: false,\n            pm: false,\n",
+                "            init_done: false,\n            rp0: false,\n            tp_pre: false,\n            again: false,\n            ph1: false,\n            pm: false,\n",
             );
         }
         let _ = write!(
@@ -1867,9 +1872,22 @@ fn plan_with(
         }
     }
     sample.push_str("        xie = false;\n        tz = false;\n");
+    // Dynamic waiters on a static net subscribe after the time-0 settle moved it: they are told
+    // the move once the `initial` blocks have run (`Kernel::replay_change`).
+    let mut ps_save = String::new();
+    let mut ps_replay = String::new();
+    for v in np_vars.iter().filter(|v| dyn_evt.contains(v)) {
+        if let Some(w) = nat_top.get(v) {
+            let _ = writeln!(ps_save, "    s.ps{v} = s.v{v};");
+            let _ = writeln!(
+                ps_replay,
+                "        if s.ps{v} != s.v{v} && k.watched({v}) {{ k.replay_change({v}, {w}, s.ps{v} as u128, s.v{v} as u128); }}"
+            );
+        }
+    }
     let _ = write!(
         code,
-        "#[inline(never)]\nfn trig_pre(s: &mut D0) {{\n    s.tp_pre = true;\n{first}}}\n\n"
+        "#[inline(never)]\nfn trig_pre(s: &mut D0) {{\n    s.tp_pre = true;\n    s.rp0 = true;\n{first}{ps_save}}}\n\n"
     );
     functions += 1;
     let mut gflags = String::new();
@@ -2236,7 +2254,7 @@ fn plan_with(
     for cur in &trig_cur {
         retrig |= moved_by_static.iter().any(|k| mentions(cur, k));
     }
-    let pre = "    let first = !s.init_done;\n    let mut moved = first || s.again || std::mem::take(&mut s.pm);\n    s.again = false;\n    let resumed = std::mem::take(&mut s.ph1);\n    let mut xie = first && k.x_initial_edge;\n    // An edge the time-0 settle made waits for the first activation of the `initial` blocks, as in\n    // Verilator (`_eval_initial`, then `_eval_settle`, then the act region): the previous values\n    // stay as they were and a second evaluation, queued below, fires it.\n    let dfr = first && !k.x_initial_edge;\n    // value-change triggers fire once at time zero (`always @(a) ...`, see carc-interp `fires_at_time0`)\n    let mut tz = first;\n".to_string();
+    let pre = "    let first = !s.init_done;\n    let mut moved = first || s.again || std::mem::take(&mut s.pm);\n    s.again = false;\n    let resumed = std::mem::take(&mut s.ph1);\n    let mut xie = first && k.x_initial_edge;\n    // An edge the time-0 settle made waits for the first activation of the `initial` blocks, as in\n    // Verilator (`_eval_initial`, then `_eval_settle`, then the act region): the previous values\n    // stay as they were and a second evaluation, queued below, fires it.\n    let dfr = first && !k.x_initial_edge;\n    // value-change triggers fire once at time zero (`always @(a) ...`, see carc-interp `fires_at_time0`)\n    let mut tz = first;\n".to_string() + &format!("    if s.rp0 && !first {{\n        s.rp0 = false;\n{ps_replay}    }}\n");
     let rd_call = if dirty_readers.is_some() {
         "    run_dirty(s, k);\n"
     } else {

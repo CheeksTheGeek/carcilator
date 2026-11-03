@@ -446,6 +446,9 @@ pub struct Kernel<W> {
     /// default: waking readers on the transient value makes two such blocks that feed each
     /// other wake each other forever, where Verilator (value-compared triggers) settles.
     defer_notes: bool,
+    /// Set by [`Kernel::replay_change`]: waiters take the value as their remembered one but do
+    /// not wake.
+    quiet: bool,
     pending: Vec<(u32, Pending)>,
     loop_hist: std::collections::HashMap<u32, u64>,
     /// Threads of `final` blocks.
@@ -627,6 +630,7 @@ impl<W> Kernel<W> {
                 .unwrap_or(50_000_000),
             loop_diag: std::env::var_os("CARC_RT_LOOPDIAG").is_some(),
             defer_notes: false,
+            quiet: false,
             pending: Vec::new(),
             loop_hist: std::collections::HashMap::new(),
             finals: Vec::new(),
@@ -1009,6 +1013,17 @@ impl<W> Kernel<W> {
         self.notify_now(cell, Now::Small(width, now));
     }
 
+    /// A net the time-0 settle moved from `pre` to `post` before any waiter existed: the waiters
+    /// that subscribed since (with `post`) are taken back to `pre` and then told the change, so an
+    /// edge of the settle fires them as it fires Verilator's triggers, whose previous values are
+    /// initialised ahead of the settle (`V3SenExprBuilder.h` `m_inits`).
+    pub fn replay_change(&mut self, cell: u32, width: u32, pre: u128, post: u128) {
+        self.quiet = true;
+        self.notify_u(cell, width, pre);
+        self.quiet = false;
+        self.notify_u(cell, width, post);
+    }
+
     fn notify_now(&mut self, cell: u32, now: Now<'_>) {
         if self.defer_notes {
             let p = match now {
@@ -1141,6 +1156,9 @@ impl<W> Kernel<W> {
             fire |= bit_edge(t.edge, &last, &cur);
         }
         if fire {
+            if self.quiet {
+                return;
+            }
             let thread = w.thread;
             if self.th[thread as usize].persist {
                 if self.running != thread + 1 {

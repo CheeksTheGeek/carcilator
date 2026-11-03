@@ -63,3 +63,31 @@ endmodule
         "{out}"
     );
 }
+
+/// The same edge for a waiter that stays an event-driven thread (`$stime` keeps the block out of
+/// the static part): the thread subscribes after the settle, with the value it moved to, and is
+/// told the move once the `initial` blocks have run.
+#[test]
+fn net_moved_by_the_time0_settle_wakes_a_dynamic_waiter() {
+    let (rc, out) = native(
+        "settle_edge_dyn",
+        r#"module top;
+  bit [1:0] ctr;
+  wire p1 = (ctr == 2'd0);
+  wire p2 = (ctr == 2'd3);
+  wire w = p1 ^ p2;
+  always @(posedge w) $display("pos w at ", $stime);
+  always @(negedge w) $display("neg w at %0t", $time);
+  initial $display("init");
+  initial begin #1 ctr = 1; #1 ctr = 0; #1 $finish; end
+endmodule
+"#,
+    );
+    // Verilator 5.053: "init", then the time-0 edge.
+    assert_eq!(rc, 0, "{out}");
+    assert_eq!(
+        out.lines().take(4).collect::<Vec<_>>(),
+        ["init", "pos w at          0", "neg w at 1", "pos w at          2"],
+        "{out}"
+    );
+}

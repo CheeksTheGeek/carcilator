@@ -1,0 +1,188 @@
+# Exact activity skipping beyond Verilator (lane v8-skip)
+
+Design: `/mnt/bulk/carc-scratch-ia/aggressive-skipping.md` (the LRM argument, tricks 1-8). This file
+holds what was **measured**, what was **built**, the **exactness argument** of each built mechanism and
+what was **not built and why**. Numbers are from integ/v23 (75aceba) + this lane, instrumented generated
+crates (E902 coremark x1, 512 k design cycles; C906 memcpy x20; EL2 dhrystone x100), `perf stat`
+instructions (load-independent) for the A/B runs. Cycle counts on this box were taken while other lanes
+ran and are not reported as results.
+
+## 1. Measurements (step 1)
+
+Method (`tools/skip/`): `CARC_SKIP_MASKS=<file>` makes the generator write, per comb cluster, the bit
+intervals of every variable its units read (from the analysis access sets) and the variables it writes;
+`inst_skip.py` rewrites the generated crate (`dc<N>` wrapped, `u0_<N>` prologue) and the run dumps
+counters at exit; `summarize.py` / `clocknet.py` print the tables. Every rewrite keeps the semantics (the
+output is compared with the uninstrumented binary's).
+
+Per cluster evaluation three flags are recorded: *tv* (a read variable differs from its value at the
+cluster's previous exit), *tb* (a read **bit** differs), *ch* (an output changed).
+
+| quantity | E902 | EL2 | C906 |
+|---|---|---|---|
+| cluster evaluations / design cycle | 80.5 | n/a | n/a |
+| evaluations that change no output | 34.7% | 42.8% | 50.8% |
+| 4a: no read variable changed (stale mark) | 0.0% | 0.3% | 0.2% |
+| 4a: no read **bit** changed | 0.0% | 0.3% | 0.2% |
+| 4b (upper bound, see below): single-input independent | 19.2% | 14.8% | 12.7% |
+| clusters that feed nothing (dead), share of evaluations | 2.5% | 0% | 21.6% |
+| clusters feeding only clocked units (trick 5 bound) | 1.0% | 5.1% | 1.9% |
+| unit evaluations whose every input equals its value at the unit's previous run | 29.6% | 46.6% | 47.7% |
+| of the unit evaluations: pure copies (`b = a`) | 28.6% | | |
+| of the unit evaluations: clock network proper (path root clock -> trigger source) | 1.6% | 0.0% | 3.6% |
+
+Reading them:
+
+* **4a (bit masks) is worth nothing.** The marks are set only when a variable's value changed, so a stale
+  mark cannot happen; and the read bits of a changed variable are the whole variable in 99.7-100% of the
+  evaluations. Not built.
+* **4b is an upper bound, and a loose one.** The perturbation test applies each changed input alone
+  (all other changed inputs reverted) and re-runs the cluster on a copy; "independent" means no single
+  input moved an output. That also counts *value masking* (`a & b` with `b = 0`, a comparison that stays
+  false), which a taken-path mechanism cannot exploit (it only sees `?:`, `if`/`case`, `&&`/`||`). The true
+  path-sensitive fraction is unmeasured and smaller than the 13-19%. Testable clusters (scalar inputs and
+  outputs) cover 92% (E902), 40% (EL2), 66% (C906) of the no-change evaluations; the other clusters are
+  not in the estimate.
+* **Per-unit sparse evaluation inside a cluster** (a dirty bit per unit in a register): 30-48% of the unit
+  evaluations have unchanged inputs, but a unit body is 7.6 instructions and a test + the change
+  propagation costs about as much; see section 4 for the cluster-size experiment, which is the direct
+  measurement of that trade.
+* **Trick 5 is bounded, not measured dynamically.** The static consumer class says how many cluster
+  evaluations feed *only* clocked units (the only candidates for "load enable low"): <= 1.0% (E902),
+  5.1% (EL2), 1.9% (C906) of cluster evaluations. Whether the flop's enable is low in a given cycle is not
+  measured; the bound alone ranks it last.
+* **The "clock network" of the design note (17% of unit evaluations on E902) is copies.** The four clusters
+  (dc8, dc9, dc431, dc433) are woken by every clock edge because their units are copies of the clock
+  (`child.clk = parent.clk`, `v13833 = v0`), not gates: the path root clock -> trigger source holds 13
+  units on E902 (1.6% of unit evaluations). 28.6% of E902's unit evaluations are pure copies of any
+  variable.
+
+### Ranking of tricks 2-5 by measured gain
+
+| rank | trick | measured | built |
+|---|---|---|---|
+| 1 | 3 as realised: copy forwarding (clock copies and every other plain copy) | E902 -6.5%, C906 -2.3%, EL2 -3.0% instructions | yes |
+| 2 | 2: dead logic by observer reachability | E902 -0.10%, C906 -0.16%, EL2 -3.7% instructions (best on EL2) | yes |
+| 3 | 4b taken-path sensitivity | bound 13-19% of cluster evaluations, realised fraction unmeasured | no (section 4) |
+| 4 | 5 demand-driven cones | bound <= 5% | no |
+| 5 | 4a bit masks | 0.0-0.3% | no |
+
+
+## 2. Built: dead logic by observer reachability (trick 2)
+
+`carc_schedule::dead::prune_dead` (called from `stat.rs` right after scheduling, in the analysis side: no
+change to the cluster emission). A combinational step none of whose written cells is *needed* is removed
+from `Schedule::ico`/`comb` and listed in `Schedule::dead`. Needed = read, triggered on or watched by a
+unit that is not itself a removal candidate or that is live, plus the roots below, to a fixpoint (backward
+liveness over cells).
+
+Roots (observers): ports of the top instance, `public`/`public_flat_rd`/`forceable` variables, package
+variables, class storage, unresolved hierarchical places and variant slots.
+The pass is **off** (nothing removed) when something can observe state the access sets do not show: a DPI
+export or inline `$c`, a unit with incomplete access sets or a DPI/hierarchical/method call, `$dumpvars` or
+`$dumpfile`, and tracing or VPI (`design.rs::emit` sets `stat::set_observe_all`: with tracing every
+variable is an observer again, so the logic returns).
+Candidates are pure combinational units: class `Comb`, no side effect, suspension, force, DPI, opaque
+call, non-blocking write; storage local to the instance; a body without function call, system call or
+`Triggered` (a call may have effects the footprint does not show, `$random` advances a stream). A settle
+loop is removed or kept whole. Coverage points are `SysFn::Cov` calls, so a unit containing one is never a
+candidate and what it reads stays needed.
+
+Exactness. LRM 10.3.2 asks for the value an observer sees; an unobserved cell has none. The removed step
+is a pure function of its inputs, so not running it cannot change what any other step computes, and every
+step that reads a cell it writes is itself removed (the fixpoint) or kept with the cell needed. The
+interpreter ignores the pass (it keeps running every process, the oracle): interpreter and native output
+are equal exactly when the removal is unobservable. Verilator: `V3Dead.cpp` (unreferenced variables; the
+assignment goes with its variable) is the static half; the dynamic half of the design note (logic whose
+observers are switched off at run time) is **not** done: it needs a live bit per step tested on the hot
+path, and the three designs have no such observers.
+
+Switch: `CARC_NO_DEAD=1` at generation time (a run-time switch would cost what the pass saves).
+
+Measured (same binary, switch on/off, `perf stat` instructions, stdout equal after dropping the
+`- Verilator:` report lines): the final plans differ only in the dead count (E902: 14,753 -> 13,455 static
+units, same 52 dynamic, 36 forced).
+
+| design | units removed | instructions off -> on |
+|---|---|---|
+| E902 cmark x1 | 1,298 of 13,481 | 26.065 G -> 26.040 G (-0.10%) |
+| C906 memcpy x400 | 4,194 of 40,697 | 27.137 G -> 27.093 G (-0.16%) |
+| EL2 dhry x100 | 1,623 of 15,816 | 11.267 G -> 10.848 G (-3.7%) |
+
+The design note's "2.5% of unit evaluations" is a *count*; on E902 and C906 the removed units are mostly
+copies of one load and one store, so the instruction share is a tenth of a percent; on EL2 (arithmetic
+unread by the testbench) it is 3.7%. Trick 2 ranks below copy forwarding on E902 and C906 and above it on EL2.
+
+## 3. Built: copy forwarding (trick 3 as the measurements shaped it)
+
+The 17% of E902's unit evaluations that the design note attributes to clock-network gating are copies of
+the clock; the real clock network is 13 units. The existing `alias` machinery of `stat.rs` redirects only
+*trigger* sources of a one-bit copy and drops the copy when nothing static reads it. Copy forwarding
+(`carc_schedule::fwd::copy_forwards`, `Fast::with_fwd`) lets every **static reader** of a plain copy
+`assign b = a;` read `a`, and `stat.rs` drops the copy when no emitted read, trigger or event-driven use of
+`b` is left.
+
+Conditions (all checked on the analysis, per copy): one-instance design (a plain top or a flattened
+hierarchy); the unit is a `Comb` unit whose body is exactly `Read(a); Write(b)` (constants aside), no
+flags, whole variables of equal width (at most 64 bits) and the very same `Bits` type; `b` has exactly one
+writer in the whole design (event-driven code included), is not a top port, not `public`/`forceable`, has
+no initialiser; both are plain variables or single-driver wires (`Resolution::Wire`), the source may also
+be a top input; every reader of `b` is a `Comb` or `Clocked` unit that neither suspends nor forks and does
+not write `a` (blocking or not). If any reader fails these, **no** reader of `b` is forwarded.
+Chains resolve to the root; a cycle is left alone.
+
+Exactness. At every instant a static reader `R` runs, the copy `U` has run on the settled `a` (the levelized
+order has the edge `a -> U -> b -> R` and the schedule is unchanged), so `b == a` bit for bit (equal types,
+no conversion; two- and four-state alike): reading `a` returns the same value. The change detection stays
+exact: `R` is a reader of `a` now, so it is marked when `a` changes, which is when `b` would have changed
+(the order of the dirty pass is topological, the mark arrives earlier but the cluster runs at its place).
+Excluded because the two reads could differ: a reader that writes `a` (inside one body the read of `b`
+sees the old value); an `initial`/`final` or level-sensitive reader (can read before the first settle,
+keeps previous terms); an event-driven reader (it keeps reading `b`, so the copy stays: `dyn_refs`). The
+existing alias rules (a copy dead when no unit reads its target, dynamic reads redirected to the source)
+were decided for designs whose static units read the copy, so they are still evaluated as if the
+forwarded reads were there (`CopyFwd::was_read`): a variable keeps the event-order behaviour it had.
+One trap found by bisecting a failing E902 build: the second emission of the units with direct
+non-blocking stores (`stat.rs`) builds its own `Fast`; it has to carry the forwarding too, else the unit
+reads a copy that was dropped. The order test `fwd_order.sv` fails without it (mutation checked).
+
+Switch: `CARC_NO_FWD=1` at generation time. Bisect knobs `CARC_FWD_LIMIT`/`CARC_FWD_FROM`, log `CARC_FWD_LOG`.
+
+Measured (same binary, switch on/off, `perf stat` instructions; "off" = dead logic on, forwarding off):
+
+| design | variables forwarded | instructions off -> on |
+|---|---|---|
+| E902 cmark x1 | 633 | 26.040 G -> 24.352 G (-6.5%) |
+| C906 memcpy x400 | 2,597 | 27.093 G -> 26.472 G (-2.3%) |
+| EL2 dhry x100 | 177 | 10.848 G -> 10.528 G (-3.0%) |
+
+## 4. Not built, with the numbers
+
+* **Symbolic clock-network evaluation (ICG / gate / mux nets per edge).** The clock network proper is
+  1.6% (E902), 0.0% (EL2) and 3.6% (C906) of the unit evaluations (`clocknet.py`; on C906 68.7% of them have
+  unchanged inputs); the rest of the "17%" was copies, which section 3 removes. A symbolic scheme needs an
+  expression-valued trigger (the trigger model is variable-place based) and per-pattern glitch proofs for
+  at most 3.6% of the work.
+* **Trick 4a (bit masks).** 0.0-0.3% measured: nothing to gain.
+* **Trick 4b (taken-path sensitivity) and per-unit sparse evaluation inside clusters.** The cluster size
+  is the existing knob for wake precision (`CARC_CLUSTER`, default 32). E902 cmark x1, instructions, dead
+  logic and forwarding on: cs1 24.99 G, cs2 22.32 G, cs4 21.36 G, cs8 21.61 G, cs16 22.71 G, cs32 24.35 G,
+  cs64 27.05 G (stdout equal). Finer clusters cut instructions by up to 12% (cs4-8 against cs32), so wake
+  precision is worth real work, but cs1 (the old per-unit tracking) is worse than cs32, so the per-unit
+  bookkeeping a sparse scheme adds costs about what it saves. Cycles did not follow in a usable way: the
+  box was shared with other lanes and the same binary measured 13-18 G cycles in repeats. The previous
+  lane chose 32 for cycles; this table says the instruction optimum is 4-8. The decision needs a quiet
+  box (and branch-miss counts); recorded for v8-cluster2/v8-fuse. A taken-path mechanism (mark predicates
+  `b` -> reader only while the select chooses `b`) would add a load and a test per mark; its realised
+  gain is bounded by the 13-19% of the perturbation test minus value masking, which is unmeasured, and it
+  lives in the mark emission of `stat.rs` that v8-cluster2 owns.
+* **Trick 5.** Bounded by the static consumer class at 1.0-5.1% of cluster evaluations.
+* **Unit-level bound for context.** 30% (E902), 47% (EL2), 48% (C906) of unit evaluations have every
+  input equal to the value at the previous run; 29% of E902's unit evaluations are pure copies and a third of
+  those are in that set.
+
+## 5. Tools
+
+`tools/skip/inst_skip.py` (instrument a generated crate), `summarize.py`, `clocknet.py`, `run.sh`,
+`ab.sh` (same-stdout check and `perf stat` of several binaries), `full.sh` (default iteration count against
+Verilator's reference stdout). Generator switches: `CARC_SKIP_MASKS=<file>`, `CARC_NO_DEAD`, `CARC_NO_FWD`.

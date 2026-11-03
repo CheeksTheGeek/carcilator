@@ -160,5 +160,66 @@ s = s.replace(
     "pub fn static_eval(w: &mut World, k: &mut Kernel<World>) { unsafe { SKSE += 1; }",
     1,
 )
+# ---- unit level: would a unit whose inputs equal the values at its last run have been skippable? ----
+# (the measure of intra-cluster sparse evaluation, trick 4: a pure unit with unchanged inputs gives
+# unchanged outputs, so a dirty bit per unit inside a cluster would not run it)
+unit_pat = re.compile(r"^pub fn u0_(\d+)\(s: &mut D0\) \{\n(.*?)\n\}\n", re.M | re.S)
+uextra = []
+unit_ids = []
+ref_pat = re.compile(r"s\.g(\d+)\.v(\d+)(\[)?")
+
+
+def unit_rw(m):
+    n = int(m.group(1))
+    body = m.group(2)
+    writes = set()
+    reads = []
+    unknown = False
+    for line in body.split("\n"):
+        w = re.match(r"\s*s\.g(\d+)\.v(\d+)(\[[^=]*\])? (?:[-+*|&^]|<<|>>)?= ", line)
+        wv = None
+        if w:
+            wv = int(w.group(2))
+            writes.add(wv)
+            rest = line[w.end() :]
+        else:
+            rest = line
+        for r in ref_pat.finditer(rest):
+            v = int(r.group(2))
+            if r.group(3):
+                unknown = True
+            reads.append(v)
+        if w and w.group(3):
+            unknown = True  # indexed write: array state
+    items = []
+    for v in sorted(set(reads) - writes):
+        if v not in vtype or vtype[v][1] not in SCAL:
+            unknown = True
+            continue
+        items.append(v)
+    k = len(items)
+    unit_ids.append(n)
+    uextra.append(f"static mut USH{n}: [u64; {max(k,1)}] = [0; {max(k,1)}];")
+    code = f"let mut __same = unsafe {{ UF[{n}] != 0 }} && !{str(unknown).lower()}; "
+    for i, v in enumerate(items):
+        g, ty = vtype[v]
+        code += f"{{ let x = s.g{g}.v{v} as u64; unsafe {{ if x != USH{n}[{i}] {{ __same = false; USH{n}[{i}] = x; }} }} }} "
+    code += f"unsafe {{ UF[{n}] = 1; UC[{n}][__same as usize] += 1; }}"
+    return f"pub fn u0_{n}(s: &mut D0) {{\n{code}\n{body}\n}}\n"
+
+
+s = unit_pat.sub(unit_rw, s)
+maxu = max(unit_ids) + 1 if unit_ids else 1
+s += f"""
+static mut UF: [u8; {maxu}] = [0; {maxu}];
+static mut UC: [[u64; 2]; {maxu}] = [[0; 2]; {maxu}];
+{chr(10).join(uextra)}
+"""
+s = s.replace(
+    "    let _ = std::fs::write(std::env::var(\"SKIP_OUT\")",
+    f"    for n in 0..{maxu} {{ if UC[n][0] + UC[n][1] > 0 {{ o += &format!(\"u {{}} {{}} {{}}\\n\", n, UC[n][0], UC[n][1]); }} }}\n    let _ = std::fs::write(std::env::var(\"SKIP_OUT\")",
+    1,
+)
+
 open(out_path, "w").write(s)
 print(f"rewrote {nrep} of {len(clusters)} clusters", file=sys.stderr)

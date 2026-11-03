@@ -2,12 +2,18 @@
 """summarize.py <skip-out> <design cycles>: numbers for docs/skipping.md from inst_skip.py's dump."""
 import sys
 p, cycles = sys.argv[1], float(sys.argv[2])
+if cycles <= 0:
+    cycles = float('nan')
 se = 0
 rows = []
 for l in open(p):
     t = l.split()
     if t[0] == "static_evals":
         se = int(t[1])
+    elif t[0] == "u":
+        us = globals().setdefault("us", [0, 0])
+        us[0] += int(t[2])
+        us[1] += int(t[3])
     else:
         rows.append((int(t[1]), int(t[3]), int(t[5]), [int(x) for x in t[6:14]], int(t[15]), int(t[16])))
 ev = ue = 0
@@ -57,8 +63,15 @@ for c, u, cl, m, p0, p1 in rows:
         tested_e += nch
         tested_u += nch * u
 print(f"4b perturbation test: {samp} sampled no-change evals, {indep} independent of every single changed input ({pct(indep,samp):.1f}%)")
+gfrac = indep / samp if samp else 0.0
+nonch = ev - chg
+nonch_u = ue - chu
+print(f"4b estimate (global fraction {pct(indep,samp):.1f}% applied to the testable no-change evals): {pct(tested_e*gfrac,ev):.1f}% of evals, {pct(tested_u*gfrac,ue):.1f}% of unit evals")
 print(f"4b estimate (scaled per cluster): taken-path-style skip bound {pct(est_e,ev):.1f}% of evals, {pct(est_u,ue):.1f}% of unit evals (testable clusters cover {pct(tested_e,ev-chg):.1f}% of the no-change evals)")
 names = {0: "feeds nothing", 1: "comb readers", 2: "clocked readers only", 3: "comb+clocked", 4: "observers only", 5: "comb+obs", 6: "clk+obs", 7: "all"}
 print("by consumer class (trick 5 bound: clocked-readers-only clusters):")
 for cl, b in sorted(bycls.items()):
     print(f"  {names.get(cl,cl):24s} evals {b[0]:>10} ({pct(b[0],ev):5.1f}%) unit evals {pct(b[1],ue):5.1f}%  with change {pct(b[2],b[0]):5.1f}%")
+if "us" in globals():
+    tot = us[0] + us[1]
+    print(f"unit level: {tot} unit evaluations, {us[0]} ({pct(us[0],tot):.1f}%) had every input equal to its value at the unit's previous run (skippable by a per-unit dirty bit)")

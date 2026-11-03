@@ -13,4 +13,6 @@ for EXE in "$@"; do
   echo "== $EXE"; grep -E "instructions|cycles|rc" $CD/perf.txt | cut -d, -f1,3,5 | tr '\n' ' '; echo
   i=$((i+1))
 done
-for j in $(seq 1 $((i-1))); do if cmp -s $OUT/r0/out.txt $OUT/r$j/out.txt; then echo "stdout r0 == r$j"; else echo "stdout r0 != r$j"; fi; done
+# the simulator's own "- Verilator: ..." report lines carry wall times: compare the rest
+for j in $(seq 0 $((i-1))); do grep -v '^- ' $OUT/r$j/out.txt > $OUT/r$j/out.cmp; done
+for j in $(seq 1 $((i-1))); do if cmp -s $OUT/r0/out.cmp $OUT/r$j/out.cmp; then echo "stdout (minus the '- ' report lines) r0 == r$j"; else echo "stdout r0 != r$j"; fi; done

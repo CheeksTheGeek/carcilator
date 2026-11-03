@@ -2170,14 +2170,15 @@ fn plan_with(
                         "#[inline(never)]\nfn sync_out_{c}(s: &mut D{tdi}, k: &mut Kernel<World>, i: usize) {{\n    match i {{\n{body}            _ => {{}}\n    }}\n}}\n\n"
                     );
                     functions += 1;
-                    let _ = writeln!(
-                        calls,
-                        "            {c} => sync_out_{c}(s, k, w * 64 + b),"
-                    );
+                    let _ = writeln!(calls, "            {c} => sync_out_{c}(s, k, w * 64 + b),");
                 }
-                format!("            match (w * 64 + b) / {SYNC_ARMS} {{\n{calls}            _ => {{}}\n            }}\n")
+                format!(
+                    "            match (w * 64 + b) / {SYNC_ARMS} {{\n{calls}            _ => {{}}\n            }}\n"
+                )
             } else {
-                format!("            match w * 64 + b {{\n{arms}            _ => {{}}\n            }}\n")
+                format!(
+                    "            match w * 64 + b {{\n{arms}            _ => {{}}\n            }}\n"
+                )
             };
             let _ = write!(
                 code,

@@ -220,6 +220,18 @@ fn def_facts<'d>(d: &'d Design, da: &DefAnalysis, split: bool) -> DefFacts<'d> {
 /// The dependence nodes of a loop (writes, reads) and the index in the member list of each node's unit.
 type LoopNodes = (Vec<(AccessSet, AccessSet)>, Vec<usize>);
 
+/// `CARC_NO_LATCH_RULE=1` (experiment, `docs/spikes/v8-settle.md`): no latch or loop is made
+/// dynamic by `LatchGlitch`; every one is placed statically.
+fn latch_rule_off() -> bool {
+    std::env::var_os("CARC_NO_LATCH_RULE").is_some()
+}
+
+/// `CARC_NO_SETTLE=1` (A/B switch): a latch or loop that can keep state and is fed by combinational
+/// logic is event-driven, as before the settle rule (`docs/spikes/v8-settle.md`).
+fn settle_enabled() -> bool {
+    std::env::var_os("CARC_NO_SETTLE").is_none()
+}
+
 /// `CARC_NO_LOOP_SPLIT=1` makes a glitching loop that cannot be proven dynamic as a whole (A/B runs).
 /// `CARC_ARRAY_LOOP_SETTLE=1` (generation time): a loop through an unpacked array is kept dynamic
 /// as a whole, as before the dirty-driven loop steps of the code generator (`stat.rs`).
@@ -238,8 +250,11 @@ struct CycleSplit {
     /// The group is stateless with one fixed point (`unique_fixpoint`): its members may run as
     /// ordinary dirty-driven steps.
     proved: Vec<bool>,
-    /// The group is static (proved, or it sees no glitching input).
+    /// The group is static (proved, settled, or it sees no glitching input).
     ok: Vec<bool>,
+    /// Every member of the group is stateless or an idempotent latch (`Sched::idempotent`): the
+    /// group may run as triggered, dirty-driven steps with no uniqueness proof.
+    idem: Vec<bool>,
 }
 
 /// `CARC_NO_SPLIT=1` keeps clocked bodies that suspend on the event kernel (A/B runs).
@@ -280,6 +295,7 @@ pub(crate) fn schedule_design(d: &Design, a: &Analysis, o: &SchedOptions) -> Sch
         o,
         facts: &facts,
         why: Vec::new(),
+        settled: Vec::new(),
         sym: Default::default(),
         layout: Default::default(),
     };
@@ -324,6 +340,8 @@ struct Sched<'a> {
     facts: &'a [DefFacts<'a>],
     /// Reasons per global unit.
     why: Vec<Vec<DynReason>>,
+    /// Units that the old latch/loop rule kept dynamic and the settle rule makes static.
+    settled: Vec<bool>,
     /// Symbolic forms of units, per `(Definition, unit)` (see `proof.rs`).
     sym: proof::SymCache,
     /// Type sizes, computed on first use (`proof.rs`).
@@ -583,6 +601,26 @@ impl<'a> Sched<'a> {
         a.slot
     }
 
+    /// Does evaluating the unit again on the inputs it last saw leave its outputs as they are?
+    /// A unit whose stores are functions of what it reads (its temporaries aside) does, whether
+    /// or not it keeps state on some path: a latch `if (en) q = d` stores `d` again, or nothing.
+    /// A unit that reads what it writes (`acc = acc ^ d`, a counter in `always_comb`) may not, and
+    /// an evaluation nothing triggered would change its result.
+    fn idempotent(&self, i: usize) -> bool {
+        let u = self.unit(i);
+        // per store: what decides it (through the unit's temporaries) is not something the unit
+        // writes, so two evaluations on the same inputs store the same bits (a unit that writes
+        // `v[1]` from `v[0]` of the same variable does not read what it writes)
+        let closed = u
+            .write_deps
+            .as_ref()
+            .and_then(|v| carc_analyze::footprint::inputs_through_temps(v, &u.temps));
+        if closed.is_some_and(|v| v.iter().all(|(_, r, _)| !r.overlaps(&u.writes))) {
+            return true;
+        }
+        !u.reads.subtract(&u.temps).overlaps(&u.writes)
+    }
+
     /// Does `a` only change when its clock source changes, never glitch on the way to its settled
     /// value? True for a cell nothing combinational drives, a copy of such a cell, and the clock
     /// gate `q = clk & en` whose `en` is a latch that is transparent only while `clk` is low
@@ -635,6 +673,114 @@ impl<'a> Sched<'a> {
         };
         let ctl = ctl.subtract(&u.writes);
         ctl.iter().count() == 1 && ctl.iter().all(|c| self.copy_root(c) == clock)
+    }
+
+    /// `CARC_SCHED_DEBUG`: one line per latch or feedback group the settle rule made static
+    /// (`docs/spikes/v8-settle.md` section 3): its size, members that keep state / read what they
+    /// write, and the leaves of the combinational cone that feeds it by kind of source: an input
+    /// (nothing writes it), a variable written non-blocking by a clocked body (`nba`), one a
+    /// clocked body also writes blocking (`blk`), one that event-driven code writes (`dyn`), and
+    /// how many of the leaves are event sources of some clocked body (`clk`).
+    fn settled_census(&self, what: &str, members: &[usize]) {
+        let mem: HashSet<usize> = members.iter().copied().collect();
+        let clock_slots: HashSet<CellId> = self
+            .g
+            .units
+            .iter()
+            .filter(|u| u.class == UnitClass::Clocked)
+            .flat_map(|u| u.trigger.iter().map(|t| t.slot))
+            .collect();
+        let mut seen_unit: HashSet<usize> = mem.clone();
+        let mut seen_cell: HashSet<(CellId, u64, u64)> = HashSet::new();
+        let mut work: Vec<Access> = Vec::new();
+        for m in members {
+            work.extend(self.unit(*m).reads.iter().copied());
+        }
+        let (mut input, mut nba, mut blk, mut dynw, mut clk) = (0, 0, 0, 0, 0);
+        let mut leaves = 0usize;
+        while let Some(a) = work.pop() {
+            if !seen_cell.insert((a.slot, a.lo, a.hi)) {
+                continue;
+            }
+            let ws: Vec<_> = self.g.drivers.writers(&a).collect();
+            let mut leaf = ws.is_empty();
+            let (mut hnba, mut hblk, mut hdyn) = (false, false, false);
+            for e in &ws {
+                let u = self.unit(e.unit.index());
+                if u.class.is_comb_like() {
+                    if seen_unit.insert(e.unit.index()) {
+                        work.extend(u.reads.iter().copied());
+                    }
+                } else {
+                    leaf = true;
+                    if u.class == UnitClass::Clocked {
+                        if u.writes.subtract(&u.writes_nba).overlaps_access(&a) {
+                            hblk = true;
+                        } else {
+                            hnba = true;
+                        }
+                    } else {
+                        hdyn = true;
+                    }
+                }
+            }
+            if leaf {
+                leaves += 1;
+                input += usize::from(ws.is_empty());
+                nba += usize::from(hnba);
+                blk += usize::from(hblk);
+                dynw += usize::from(hdyn);
+                clk += usize::from(clock_slots.contains(&a.slot));
+            }
+        }
+        let hazard = members
+            .iter()
+            .filter(|m| {
+                let r = self.uref(**m);
+                self.facts[self.d.insts[r.inst].def.index()].hazard[r.unit.index()]
+            })
+            .count();
+        let selfread = members.iter().filter(|m| !self.idempotent(**m)).count();
+        for m in members.iter().filter(|m| !self.idempotent(**m)).take(3) {
+            let u = self.unit(*m);
+            let exposed = u.reads.subtract(&u.temps);
+            let names: Vec<String> = exposed
+                .iter()
+                .filter(|a| u.writes.overlaps_access(a))
+                .take(3)
+                .map(|a| {
+                    format!(
+                        "{}[{}..{}{}]",
+                        self.cell_name(a.slot),
+                        a.lo,
+                        a.hi,
+                        if a.exact { "" } else { "~" }
+                    )
+                })
+                .collect();
+            eprintln!(
+                "SCHED-SELFREAD {what} unit {m} kind {:?} class {:?} write_deps {} reads-own {names:?}",
+                u.kind,
+                u.class,
+                u.write_deps.is_some()
+            );
+        }
+        let w: Vec<String> = members
+            .iter()
+            .take(2)
+            .filter_map(|m| {
+                self.unit(*m)
+                    .writes
+                    .iter()
+                    .next()
+                    .map(|a| self.cell_name(a.slot))
+            })
+            .collect();
+        eprintln!(
+            "SCHED-SETTLED {what} size {} hazard {hazard} selfread {selfread} cone-units {} leaves {leaves} input {input} nba {nba} blk {blk} dyn {dynw} clk {clk} e.g. {w:?}",
+            members.len(),
+            seen_unit.len() - mem.len()
+        );
     }
 
     /// `CARC_SCHED_DEBUG`: why a combinational loop that glitches stays dynamic. One line per
@@ -1460,6 +1606,7 @@ impl<'a> Sched<'a> {
         let units = &g.units;
         let n = units.len();
         self.why = vec![Vec::new(); n];
+        self.settled = vec![false; n];
         let comb_topo: HashSet<UnitId> = g.comb.topo.iter().copied().collect();
         let mut events: Vec<Option<&EventExpr>> = vec![None; n];
 
@@ -1689,6 +1836,7 @@ impl<'a> Sched<'a> {
                     .subtract(&u.writes);
                 // a latch decided only by clocks that cannot glitch (clock-gate cells) is exact
                 if self.o.strictness == Strictness::Exact
+                    && !latch_rule_off()
                     && rd.iter().any(|a| comb_written[a.slot.index()])
                     && !rd
                         .iter()
@@ -1708,7 +1856,22 @@ impl<'a> Sched<'a> {
                             u.kind
                         );
                     }
-                    self.add(i, DynReason::LatchGlitch);
+                    // The comb logic that feeds the latch may show it values that settle away
+                    // before the latch looks again. A legal execution (IEEE 1800-2023 4.7)
+                    // evaluates the latch only on the settled values, and that is what the
+                    // schedule does; a unit whose result depends on when it ran (it reads what
+                    // it writes) stays event-driven.
+                    if settle_enabled() && self.idempotent(i) {
+                        self.settled[i] = true;
+                        if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+                            self.settled_census("latch", &[i]);
+                        }
+                    } else {
+                        if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+                            self.settled_census("kept-latch", &[i]);
+                        }
+                        self.add(i, DynReason::LatchGlitch);
+                    }
                 }
             }
         }
@@ -1720,6 +1883,8 @@ impl<'a> Sched<'a> {
         let mut proven_cycle: Vec<Option<bool>> = vec![None; g.comb.cycles.len()];
         // Loops cut down to their bit-level feedback groups (`Sched::loop_groups`).
         let mut split: Vec<Option<CycleSplit>> = (0..g.comb.cycles.len()).map(|_| None).collect();
+        // Loops that are not cut down and are static by the settle rule (all members idempotent).
+        let mut cycle_settled: Vec<bool> = vec![false; g.comb.cycles.len()];
         for (ci, c) in g.comb.cycles.iter().enumerate() {
             for u in &c.units {
                 cycle_of[u.index()] = Some(ci);
@@ -1754,7 +1919,7 @@ impl<'a> Sched<'a> {
                     c.units.len()
                 );
             }
-            if glitchy && self.o.strictness == Strictness::Exact {
+            if glitchy && self.o.strictness == Strictness::Exact && !latch_rule_off() {
                 let ok = self.false_loop(&c.units) || self.unique_fixpoint(&c.units);
                 proven_cycle[ci] = Some(ok);
                 if !ok {
@@ -1763,9 +1928,10 @@ impl<'a> Sched<'a> {
                     }
                     // Only the units on a bit-level feedback path can hold the loop's state: the
                     // rest are ordinary combinational units whose own latch rule has been applied.
+                    let arr = self.through_array(&c.units);
                     let groups = if loop_split_enabled()
                         && c.units.len() >= 2
-                        && !(array_loop_settle() && self.through_array(&c.units))
+                        && (!arr || !array_loop_settle())
                     {
                         self.loop_groups(&c.units)
                     } else {
@@ -1777,6 +1943,7 @@ impl<'a> Sched<'a> {
                                 group_of: HashMap::new(),
                                 proved: Vec::new(),
                                 ok: Vec::new(),
+                                idem: Vec::new(),
                             };
                             for (gi, grp) in groups.iter().enumerate() {
                                 // a group only fed by itself (or by sequential logic) sees no glitch
@@ -1789,10 +1956,24 @@ impl<'a> Sched<'a> {
                                     })
                                 });
                                 let proved = self.unique_fixpoint(grp);
-                                let gok = !fed || proved;
+                                let idem = grp.iter().all(|m| self.idempotent(m.index()));
+                                let gok = !fed || proved || (settle_enabled() && idem);
+                                if fed && !proved && gok {
+                                    for u in grp {
+                                        self.settled[u.index()] = true;
+                                    }
+                                    if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+                                        let ms: Vec<usize> =
+                                            grp.iter().map(|u| u.index()).collect();
+                                        self.settled_census("group", &ms);
+                                    }
+                                }
                                 if !gok {
                                     if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
                                         self.loop_census(grp, "feedback-group");
+                                        let ms: Vec<usize> =
+                                            grp.iter().map(|u| u.index()).collect();
+                                        self.settled_census("kept-group", &ms);
                                     }
                                     for u in grp {
                                         self.add(u.index(), DynReason::LatchGlitch);
@@ -1803,6 +1984,7 @@ impl<'a> Sched<'a> {
                                 }
                                 sp.ok.push(gok);
                                 sp.proved.push(proved);
+                                sp.idem.push(idem);
                             }
                             if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
                                 eprintln!(
@@ -1822,8 +2004,32 @@ impl<'a> Sched<'a> {
                             split[ci] = Some(sp);
                         }
                         None => {
-                            for u in &c.units {
-                                self.add(u.index(), DynReason::LatchGlitch);
+                            // not cut down: the whole loop is one group
+                            if settle_enabled()
+                                && (!arr || !array_loop_settle())
+                                && c.units.iter().all(|m| self.idempotent(m.index()))
+                            {
+                                cycle_settled[ci] = true;
+                                for u in &c.units {
+                                    self.settled[u.index()] = true;
+                                }
+                                if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+                                    let ms: Vec<usize> =
+                                        c.units.iter().map(|u| u.index()).collect();
+                                    self.settled_census("loop", &ms);
+                                }
+                            } else {
+                                if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+                                    let ms: Vec<usize> =
+                                        c.units.iter().map(|u| u.index()).collect();
+                                    self.settled_census(
+                                        if arr { "kept-loop-array" } else { "kept-loop" },
+                                        &ms,
+                                    );
+                                }
+                                for u in &c.units {
+                                    self.add(u.index(), DynReason::LatchGlitch);
+                                }
                             }
                         }
                     }
@@ -2241,7 +2447,23 @@ impl<'a> Sched<'a> {
                         ci.and_then(|c| proven_cycle[c])
                     );
                 }
-                let refs = if proven {
+                // Settled: static only by the settle rule, every member stateless or an idempotent
+                // latch, so the members may run as triggered, dirty-driven steps (bounded).
+                let settled = !proven
+                    && ci.is_some_and(|ci| {
+                        let cyc = &g.comb.cycles[ci];
+                        members.iter().any(|m| self.settled[m.index()])
+                            && members
+                                .iter()
+                                .all(|m| stateless(m) || units[*m].class == UnitClass::Latch)
+                            && match &split[ci] {
+                                Some(sp) => members.iter().all(|m| {
+                                    sp.group_of.get(&m.index()).is_none_or(|gi| sp.idem[*gi])
+                                }),
+                                None => cycle_settled[ci] && members.len() == cyc.units.len(),
+                            }
+                    });
+                let refs = if proven || settled {
                     self.settle_order(&members)
                         .into_iter()
                         .map(|m| g.unit_ref(m))
@@ -2252,6 +2474,7 @@ impl<'a> Sched<'a> {
                 CombStep::Loop {
                     units: refs,
                     proven,
+                    settled,
                 }
             } else {
                 CombStep::Unit(refs[0])
@@ -2397,6 +2620,10 @@ impl<'a> Sched<'a> {
             clocked,
             dynamic,
             dead: Vec::new(),
+            settled: (0..n)
+                .filter(|i| self.settled[*i] && placement[*i] != Placement::Dynamic)
+                .map(|i| self.uref(i))
+                .collect(),
         }
     }
 }

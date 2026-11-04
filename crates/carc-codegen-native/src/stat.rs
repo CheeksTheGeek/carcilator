@@ -2805,7 +2805,7 @@ fn plan_with(
         .unwrap_or(usize::MAX);
     if std::env::var_os("CARC_LOOP_LOG").is_some() {
         for st in &both {
-            if let CombStep::Loop { units, proven } = st
+            if let CombStep::Loop { units, proven, .. } = st
                 && units.len() >= 2
             {
                 eprintln!(
@@ -2826,19 +2826,22 @@ fn plan_with(
     let mut dsteps_owned: Vec<CombStep> = Vec::new();
     for st in &both {
         match st {
-            CombStep::Loop { units, proven }
-                if (*proven || expand_unproven)
-                    && dirty_ok
-                    && units.len() >= dbg_min
-                    && units.len() <= dbg_max =>
+            CombStep::Loop {
+                units,
+                proven,
+                settled,
+            } if (*proven || *settled || expand_unproven)
+                && dirty_ok
+                && units.len() >= dbg_min
+                && units.len() <= dbg_max =>
             {
                 let la = loop_arrays_of(units);
-                if !*proven && la.is_empty() {
+                if !*proven && !*settled && la.is_empty() {
                     dsteps_owned.push((*st).clone());
                     continue;
                 }
-                if !la.is_empty() {
-                    if array_loop_settle {
+                if !la.is_empty() || *settled {
+                    if array_loop_settle && !la.is_empty() {
                         dsteps_owned.push((*st).clone());
                         continue;
                     }
@@ -2858,7 +2861,15 @@ fn plan_with(
                         })
                         .unwrap_or_default();
                     array_loop_names.push((
-                        format!("{} units through {name}", units.len()),
+                        format!(
+                            "{} units {} {name}",
+                            units.len(),
+                            if la.is_empty() {
+                                "settled at"
+                            } else {
+                                "through"
+                            }
+                        ),
                         units
                             .iter()
                             .map(|u| (u.inst.index(), u.unit.index()))

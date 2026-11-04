@@ -536,7 +536,17 @@ fn emit_planned_in2(design: &Design, testbench: Option<&str>, lay: &Layout) -> R
             if let Err(GenError::Unsupported(m)) = &r {
                 let hits = natarr_hits(m);
                 if !hits.is_empty() && std::env::var_os("CARC_NATIVE_LOG").is_some() {
-                    eprintln!("carc-native: native array left the fields: {m}");
+                    let dd = &design.defs[carc_ir::DefId::new(p.top_def)];
+                    let names: Vec<&str> = hits
+                        .iter()
+                        .take(6)
+                        .filter_map(|v| dd.vars.get(carc_ir::VarId::new(*v)))
+                        .map(|v| v.name.as_str())
+                        .collect();
+                    eprintln!(
+                        "carc-native: native array left the fields: {} arrays, e.g. {names:?}: {m}",
+                        hits.len()
+                    );
                 }
                 // Each round can only move arrays out of the native fields, so the loop ends: it
                 // stops when a round names no array that is still native. A cascade (an excluded
@@ -546,6 +556,20 @@ fn emit_planned_in2(design: &Design, testbench: Option<&str>, lay: &Layout) -> R
                 let mut ex = crate::fast::excluded_arrays();
                 let before = ex.len();
                 ex.extend(hits.into_iter().map(|v| (p.top_def, v)));
+                let top_def = carc_ir::DefId::new(p.top_def);
+                let mut cascade: std::collections::HashSet<(usize, usize)> = ex.clone();
+                // `CARC_NO_ARRAY_CASCADE=1`: one plan per array of a chain (A/B switch)
+                let more = if std::env::var_os("CARC_NO_ARRAY_CASCADE").is_some() {
+                    0
+                } else {
+                    crate::stat::array_cascade(design, top_def, &mut cascade)
+                };
+                if more > 0 {
+                    if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+                        eprintln!("carc-native: replan cascade excludes {more} more arrays");
+                    }
+                    ex = cascade;
+                }
                 if ex.len() > before && excluded_rounds < MAX_REPLAN_ROUNDS {
                     excluded_rounds += 1;
                     crate::fast::set_excluded_arrays(ex);

@@ -1719,3 +1719,37 @@ fn pure_functions_called_from_event_driven_threads_run_typed() {
         "the threads did not call the typed functions"
     );
 }
+
+/// The replan loop is bounded (`MAX_REPLAN_ROUNDS`); a cascade of arrays longer than it is
+/// excluded in one step (`stat::array_cascade`). Stage k is an `assign` of one scalar reading
+/// elements of arrays k-1 and k: the timed initial takes array 0 out of the native fields, the
+/// `assign` that touches it then runs on the kernel and subscribes to array 1, and so on.
+#[test]
+fn array_replan_cascade_longer_than_the_round_limit_stays_static() {
+    let n = 90;
+    let mut sv = String::from(
+        "module top;\n  logic clk = 0;\n  always #5 clk = ~clk;\n  logic [7:0] cnt = 0;\n  always @(posedge clk) cnt <= cnt + 8'd3;\n  logic [7:0] src [0:3];\n",
+    );
+    for i in 0..=n {
+        let _ = writeln!(sv, "  logic [7:0] x{i} [0:3];");
+        let _ = writeln!(sv, "  logic [7:0] s{i};");
+    }
+    sv.push_str("  initial begin\n    for (int j = 0; j < 4; j++) src[j] = 8'(j + 1);\n    for (int j = 0; j < 4; j++) x1[j] = 8'(j + 2);\n    for (int j = 0; j < 4; j++) x2[j] = 8'(j + 3);\n    #1; x0 = src;\n  end\n");
+    for i in 1..=n {
+        let _ = writeln!(sv, "  assign s{i} = x{}[1] + x{i}[2];", i - 1);
+    }
+    let _ = writeln!(
+        sv,
+        "  initial begin #44; $display(\"%0d %0d %0d\", s1, s{n}, cnt); $finish; end\nendmodule"
+    );
+    let dir = tmp();
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("natarr_chain90.sv");
+    std::fs::write(&path, sv).unwrap();
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    assert!(want.1.contains(" "), "interpreter output: {}", want.1);
+    let got = run_generated(&d, "natarr_chain90");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(last_static_units() > 0, "replan gave up: nothing static");
+}

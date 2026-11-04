@@ -105,6 +105,9 @@ enum Writer {
     Clocked,
     /// `always_comb` computing the variable from the step counter
     Comb,
+    /// both sides write the variable: a clocked block stores another bit while an `initial`
+    /// toggles the watched one
+    Both,
 }
 
 struct Rng(u64);
@@ -229,6 +232,21 @@ fn gen_design(w: u32, store: Store, writer: Writer, seed: u64) -> String {
             let _ = writeln!(s, "  initial begin\n    #1;");
             let _ = writeln!(s, "    #{};", steps * 10 + 20);
         }
+        Writer::Both => {
+            let _ = writeln!(
+                s,
+                "  always @(posedge clk) begin\n    step <= step + 1;\n    case (step)"
+            );
+            for i in 0..steps {
+                let _ = writeln!(s, "      {i}: {tgt}[{o}] <= 1'b{};", rng.next() & 1);
+            }
+            let _ = writeln!(s, "      default: ;\n    endcase\n  end");
+            let _ = writeln!(s, "  initial begin\n    #3;");
+            for (i, tb) in pat.iter().enumerate().take(steps) {
+                let _ = writeln!(s, "    {tgt}[{t}] = 1'b{tb}; #10; // {i}");
+            }
+            let _ = writeln!(s, "    #20;");
+        }
         Writer::Comb => {
             let _ = writeln!(s, "  always_ff @(posedge clk) step <= step + 1;");
             let _ = writeln!(s, "  always_comb begin");
@@ -305,9 +323,116 @@ fn edge_select_sweep() {
         sweep(
             &[1, 32, 63, 64, 65, 128, 200],
             &[Var, Arr, Net, Tri],
-            &[Initial, InitialNba, Clocked, Comb],
+            &[Initial, InitialNba, Clocked, Comb, Both],
         );
     } else {
-        sweep(&[1, 64, 200], &[Var, Arr, Net, Tri], &[Initial, Clocked]);
+        sweep(
+            &[1, 64, 200],
+            &[Var, Arr, Net, Tri],
+            &[Initial, Clocked, Both],
+        );
     }
+}
+
+/// `@(edge flag[1])` on an element of a 1-bit unpacked array (v8-arrwake saw nf=0 against 1) and
+/// on a four-state array; the element is written by an initial, a clocked block or a comb block.
+#[test]
+fn edge_of_a_one_bit_array_element() {
+    let mut fails = Vec::new();
+    for (ty, wr) in [
+        ("bit", "init"),
+        ("bit", "nba"),
+        ("bit", "clocked"),
+        ("bit", "comb"),
+        ("logic", "init"),
+        ("logic", "clocked"),
+        ("logic", "comb"),
+    ] {
+        let writer = match wr {
+            "init" => "initial begin #1; flag[1] = 1; #3; flag[1] = 0; #3; flag[1] = 1; #3; flag[1] = 1; #3; flag[1] = 0; end".to_string(),
+            "nba" => "initial begin #1; flag[1] <= 1; #3; flag[1] <= 0; #3; flag[1] <= 1; #3; flag[1] <= 1; #3; flag[1] <= 0; end".to_string(),
+            "clocked" => "always_ff @(posedge clk) begin step <= step + 1; flag[1] <= (step == 0 || step == 2 || step == 3); end".to_string(),
+            _ => "always_comb flag[1] = (step == 1 || step == 3 || step == 4);".to_string(),
+        };
+        let init = if wr == "comb" {
+            ""
+        } else {
+            "initial flag[0] = 0;"
+        };
+        let src = format!(
+            r#"
+module top;
+  bit clk = 0;
+  always #5 clk = ~clk;
+  int step = 0;
+  int ix = 1;
+  {ty} flag [2];
+  {init}
+  {}
+  int p = 0, n = 0, e = 0, pv = 0, dp = 0, dn = 0, de = 0;
+  always_ff @(posedge flag[1]) p <= p + 1;
+  always_ff @(negedge flag[1]) n <= n + 1;
+  always_ff @(edge flag[1]) e <= e + 1;
+  always_ff @(posedge flag[ix]) pv <= pv + 1;
+  always @(posedge flag[1]) dp = dp + 1;
+  always @(negedge flag[1]) dn = dn + 1;
+  always @(edge flag[1]) de = de + 1;
+  initial begin
+    #80;
+    $display("p=%0d n=%0d e=%0d pv=%0d dp=%0d dn=%0d de=%0d", p, n, e, pv, dp, dn, de);
+    $finish;
+  end
+endmodule
+"#,
+            if wr == "comb" || wr == "clocked" {
+                "always_ff @(posedge clk) step <= step + 1;".to_string()
+            } else {
+                String::new()
+            } + &writer
+        );
+        let src = if wr == "clocked" {
+            src.replacen(
+                "always_ff @(posedge clk) step <= step + 1;always_ff",
+                "always_ff",
+                1,
+            )
+        } else {
+            src
+        };
+        if let Err(e) = compare(&format!("edges_flag_{ty}_{wr}"), &src) {
+            fails.push(e);
+        }
+    }
+    assert!(fails.is_empty(), "{}", fails.join("\n===\n"));
+}
+
+/// A variable written by a static unit (a clocked non-blocking store) and by an `initial`, watched
+/// through a run-time select by event-driven code: the static part's copy of what it told the
+/// kernel must follow the `initial`'s stores, or the clocked store back to the old value is not
+/// reported and the next edge is lost.
+#[test]
+fn select_waiter_on_a_variable_written_by_static_and_event_driven_code() {
+    let src = r#"
+module top;
+  bit clk = 0;
+  always #5 clk = ~clk;
+  int step = 0;
+  int ix = 0;
+  logic [0:0] sel = 0;
+  int a = 0, b = 0;
+  always @(posedge sel[ix]) a = a + 1;
+  always @(negedge sel[ix]) b = b + 1;
+  always @(posedge clk) begin step <= step + 1; if (step == 0) sel <= 0; end
+  initial begin
+    #3 sel = 1;
+    #10 sel = 1;
+    #20 $display("a=%0d b=%0d", a, b);
+    $finish;
+  end
+endmodule
+"#;
+    let d = elaborate_src("edges_np", src);
+    let want = interp(&d);
+    assert!(want.1.contains("a=2 b=1"), "interpreter: {}", want.1);
+    assert_eq!(want, run_generated(&d, "edges_np"));
 }

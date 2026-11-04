@@ -506,6 +506,28 @@ thread_local! {
         std::cell::RefCell::new(Default::default());
 }
 
+thread_local! {
+    /// Native scalars `(Definition, variable)` that a static unit writes and that event-driven
+    /// code watches: the static part keeps the last value it told the kernel (`np<var>`,
+    /// `stat.rs` `sync_out`), so a store by event-driven code, which tells the kernel itself, must
+    /// move that copy too (otherwise the next static store back to the old value is not reported).
+    static NP_SYNC: std::cell::RefCell<std::collections::HashSet<(usize, usize)>> =
+        std::cell::RefCell::new(Default::default());
+}
+
+/// Replace the set of told-copy variables; returns the previous set.
+pub(crate) fn set_np_sync(
+    s: std::collections::HashSet<(usize, usize)>,
+) -> std::collections::HashSet<(usize, usize)> {
+    NP_SYNC.with(|c| std::mem::replace(&mut *c.borrow_mut(), s))
+}
+
+/// Does the native scalar `(def, v)` have a told copy `np<v>` in the static state?
+pub(crate) fn np_synced(def: usize, v: usize) -> bool {
+    std::env::var_os("CARC_NO_NP_SYNC").is_none()
+        && NP_SYNC.with(|c| c.borrow().contains(&(def, v)))
+}
+
 /// Replace the set of waited-on native arrays; returns the previous set.
 pub(crate) fn set_sync_arrays(
     s: std::collections::HashSet<(usize, usize)>,
@@ -2310,7 +2332,7 @@ impl<'a> Fast<'a> {
         let nv = conv(val, vw, l.w);
         let mut after = String::new();
         if let Some(cfg) = &self.proc
-            && let Root::Field(pre, v, _) = &l.root
+            && let Root::Field(pre, v, o) = &l.root
         {
             if *pre != self.st {
                 return unsup("child-instance write by a dynamic process");
@@ -2319,6 +2341,9 @@ impl<'a> Fast<'a> {
                 after,
                 "if k.watched({v}) {{ k.notify_u({v}, {rw}, {x} as u128); }}"
             );
+            if np_synced(o.index(), *v) {
+                let _ = writeln!(after, "{pre}.np{v} = {pre}.v{v};");
+            }
             if cfg.dirty.contains(v) {
                 let _ = writeln!(after, "k.dirty_in({v});");
             }

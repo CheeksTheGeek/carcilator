@@ -1413,6 +1413,17 @@ impl<'a, 'b> Em<'a, 'b> {
             } else {
                 let _ = writeln!(s, "if k.watched({c}) {{ k.notify({c}, &{cell}); }}");
             }
+            if let Some((i, _)) = pr.native
+                && !pr.narr
+                && crate::fast::np_synced(
+                    self.cx.d.insts[carc_ir::InstId::new(self.cx.cur)]
+                        .def
+                        .index(),
+                    i,
+                )
+            {
+                let _ = writeln!(s, "w.sd.np{i} = w.sd.v{i};");
+            }
             if self.cx.dirty.contains(&(c as usize)) {
                 let _ = writeln!(s, "k.dirty_in({c});");
             }
@@ -4745,10 +4756,6 @@ impl<'a, 'b> Em<'a, 'b> {
     /// Statements assigning every constant value of the body (for arming event lists). With
     /// `reads`, the reads of module and package variables too (`prefill_reads`): the handle of a
     /// term through a class field.
-    pub fn const_defs(&mut self, reads: bool) -> Res<String> {
-        self.const_defs_for(reads, None)
-    }
-
     /// The values the places of `ev` compute their addresses from (an index `v[ix]`), with every
     /// value those depend on: what arming the wait has to know. A run-time index is read when the
     /// thread arms, as `prefill_reads` does in the interpreter.

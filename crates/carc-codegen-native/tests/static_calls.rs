@@ -97,17 +97,18 @@ endmodule
     );
 }
 
-/// A static function whose local carries a value from one call to the next is not taken (its
-/// local would have to live in the state), and a function that assigns each local first is. Both
-/// must print what the interpreter prints.
+/// A static function whose local carries a value from one call to the next keeps it in the state of
+/// the static code (LRM 13.3.1; `CARC_NO_STATIC_STATE=1` refuses such a function), and a function
+/// that assigns each local first needs no state. Both run static and must print what the
+/// interpreter prints.
 #[test]
 fn static_function_locals_between_calls() {
     for (name, body, taken) in [
-        // `c` is read before it is written: it keeps counting across calls.
+        // `c` is read before it is written: it keeps counting across calls (state of the unit).
         (
             "calls_static_keep",
             "logic [7:0] c; c = c + 8'd1; return c ^ a;",
-            false,
+            true,
         ),
         // `c` is assigned first: nothing survives a call.
         (

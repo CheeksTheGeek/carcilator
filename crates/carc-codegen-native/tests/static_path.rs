@@ -1538,6 +1538,22 @@ fn static_task_with_flow_initialised_locals_and_file_io_runs_static() {
     assert_eq!(last_static_units(), 1, "the calling body is not static");
 }
 
+/// Static tasks that read a local before assigning it keep it between calls, in the state of the static code
+/// (LRM 13.3.1). `bump` is only called from clocked bodies and runs static; `shared_task` is also called by an
+/// `initial` block, so its callers stay event-driven (one copy of the locals). Native equals the interpreter.
+/// Red before: both tasks were refused ("static function keeps a local between calls").
+#[test]
+fn static_task_locals_kept_between_calls_live_in_the_static_state() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/static_state.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "static_state");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("neg bump="), "{}", got.1);
+    let src = last_source();
+    assert!(src.contains(".sl"), "no kept local in the static state");
+}
+
 /// The continuation writes a variable the prefix also writes: no exact static form (the NBA of
 /// the continuation would land after the static commit), the unit stays event-driven.
 #[test]

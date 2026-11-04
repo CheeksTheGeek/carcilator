@@ -523,6 +523,9 @@ pub(crate) struct FuncSink {
 #[derive(Clone)]
 pub(crate) struct FuncOut {
     pub text: String,
+    /// Locals of a static function that live in the state between calls (LRM 13.3.1): the state
+    /// field `sl<function>_<local>` and the width of each.
+    pub persist: Vec<(String, u32)>,
     pub rd: Vec<(String, usize, DefId)>,
     pub wr: Vec<(String, usize, DefId, bool, bool)>,
 }
@@ -655,6 +658,11 @@ pub(crate) struct Fast<'a> {
     cells: std::rc::Rc<HashMap<usize, CellInfo>>,
     /// How associative arrays are reached.
     assoc: AssocMode,
+    /// Locals of the function being generated that keep their value between calls: they are loaded
+    /// from the state fields `s.sl<function>_<local>` on entry and stored back at every return.
+    persist: Vec<usize>,
+    /// Name of the function being generated.
+    fname: String,
 }
 
 use carc_analyze::footprint::static_locals_fresh_in;
@@ -810,6 +818,8 @@ impl<'a> Fast<'a> {
             quad: false,
             cells: Default::default(),
             assoc: AssocMode::Off,
+            persist: Vec::new(),
+            fname: String::new(),
         }
     }
 
@@ -1435,6 +1445,11 @@ impl<'a> Fast<'a> {
         Ok((format!("((({n}) as u64) & {mask})"), ()))
     }
 
+    /// The function index of the generated function's name (`f<def>_<function>`).
+    fn fid_of_name(&self) -> &str {
+        self.fname.rsplit('_').next().unwrap_or("0")
+    }
+
     /// Index operand as an offset (a constant when known).
     fn index_of(&mut self, v: ValueId) -> Res<Off> {
         if self.is_q(v) {
@@ -2035,8 +2050,18 @@ impl<'a> Fast<'a> {
             }
             params.push((p.index(), dir, wl_of(d, l.ty)?.0));
         }
+        // A static function whose locals may be read before they are assigned keeps them in the
+        // state of the instance (LRM 13.3.1). `CARC_NO_STATIC_STATE=1` refuses it as before.
+        let mut persist: Vec<usize> = Vec::new();
         if func.lifetime == Lifetime::Static && !static_locals_fresh_in(d, self.def, pkg, cbody) {
-            return unsup("static function keeps a local between calls");
+            if pkg.is_some() || std::env::var_os("CARC_NO_STATIC_STATE").is_some() {
+                return unsup("static function keeps a local between calls");
+            }
+            for (id, l) in cbody.locals.iter_enumerated() {
+                if l.dir.is_none() && !cbody.params.contains(&id) {
+                    persist.push(id.index());
+                }
+            }
         }
         // A function that prints, draws random numbers or calls one that does takes the context
         // as an extra argument; only a static unit that has the context can call it, and a
@@ -2054,6 +2079,7 @@ impl<'a> Fast<'a> {
             cf.funcs = Some(sink.clone());
             cf.pkg = pkg;
             cf.assoc = self.assoc.clone();
+            cf.persist = persist.clone();
             if ctx {
                 cf.sys = self.sys.clone();
             }
@@ -2064,7 +2090,20 @@ impl<'a> Fast<'a> {
             let (text, _, rd, wr) = cf.function_io(&name, FMode::Func, ret_w)?;
             let mut s = sink.borrow_mut();
             s.active.remove(&key);
-            s.done.insert(key, FuncOut { text, rd, wr });
+            let mut fields = Vec::new();
+            for l in &persist {
+                let (w, _) = wl_of(d, cbody.locals[carc_ir::LocalId::new(*l)].ty)?;
+                fields.push((format!("sl{}_{l}", key.1), w));
+            }
+            s.done.insert(
+                key,
+                FuncOut {
+                    text,
+                    persist: fields,
+                    rd,
+                    wr,
+                },
+            );
         }
         let out = sink.borrow().done[&key].clone();
         self.rd.extend(out.rd);
@@ -2936,6 +2975,10 @@ impl<'a> Fast<'a> {
                     for l in outs {
                         let _ = writeln!(self.out, "*o{l} = l{l};");
                     }
+                    let fid = self.fid_of_name().to_string();
+                    for l in self.persist.clone() {
+                        let _ = writeln!(self.out, "{}.sl{fid}_{l} = l{l};", self.st);
+                    }
                     match (ret, v) {
                         (Some(rw), Some(v)) => {
                             let (wv, _) = self.vwd(*v)?;
@@ -3060,8 +3103,21 @@ impl<'a> Fast<'a> {
         if !self.multi {
             self.plan_sink(&body.blocks[entry].ops);
         }
+        self.fname = name.to_string();
         for (id, l) in body.locals.iter_enumerated() {
             let (w, _) = wl_of(self.d, l.ty)?;
+            if self.persist.contains(&id.index()) {
+                let _ = writeln!(
+                    text,
+                    "let mut l{}: {} = {}.sl{}_{};",
+                    id.index(),
+                    tyd(w),
+                    self.st,
+                    self.fid_of_name(),
+                    id.index()
+                );
+                continue;
+            }
             let _ = writeln!(text, "let mut l{}: {} = {};", id.index(), tyd(w), zero(w));
         }
         if let Some(sig) = &self.fsig {

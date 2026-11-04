@@ -373,6 +373,72 @@ pub(crate) fn plan(
     }
 }
 
+/// The static units that call function `fid` of Definition `di` (directly or through other
+/// functions of the Definition) when anything that is not a static unit also calls it: an
+/// event-driven process, a variable initialiser, a hierarchical call. Empty when every caller is
+/// static. The kept locals of such a function are state of the static code only.
+fn persist_callers_not_static(
+    d: &Design,
+    an: &carc_analyze::Analysis,
+    di: usize,
+    fid: usize,
+    statics: &BTreeSet<(usize, usize)>,
+) -> Vec<(usize, usize)> {
+    use carc_ir::{Callee, FuncId};
+    let def = carc_ir::DefId::new(di);
+    let dd = &d.defs[def];
+    let calls = |b: &carc_ir::Body, set: &BTreeSet<usize>| {
+        b.values.iter().any(|v| {
+            matches!(&v.op, Op::Call { callee: Callee::Func(f), .. } if set.contains(&f.index()))
+        })
+    };
+    // the function and the functions of the Definition that call it
+    let mut fs: BTreeSet<usize> = BTreeSet::from([fid]);
+    loop {
+        let before = fs.len();
+        for (f, func) in dd.funcs.iter_enumerated() {
+            if calls(&dd.bodies[func.body], &fs) {
+                fs.insert(f.index());
+            }
+        }
+        if fs.len() == before {
+            break;
+        }
+    }
+    // a call through a hierarchical path from anywhere resolves to some Definition: refuse
+    let hier_call = d.defs.iter().any(|x| {
+        x.bodies.iter().any(|b| {
+            b.values.iter().any(|v| {
+                matches!(&v.op, Op::Call { callee: Callee::Hier(_, f), .. } if fs.contains(&f.index()))
+            })
+        })
+    });
+    let func_body = |b: carc_ir::BodyId| dd.funcs.iter().any(|f| f.body == b);
+    let mut users: Vec<(usize, usize)> = Vec::new();
+    let mut outside = hier_call;
+    for (bid, b) in dd.bodies.iter_enumerated() {
+        if !calls(b, &fs) {
+            continue;
+        }
+        if func_body(bid) {
+            continue;
+        }
+        let unit = an.defs[def]
+            .units
+            .iter_enumerated()
+            .find(|(_, u)| match u.origin {
+                UnitOrigin::Proc(p) => dd.procs[p].body == bid,
+                UnitOrigin::Conn { body, .. } => body == bid,
+            });
+        match unit {
+            Some((u, _)) if statics.contains(&(di, u.index())) => users.push((di, u.index())),
+            _ => outside = true,
+        }
+    }
+    let _: Option<FuncId> = None;
+    if outside { users } else { Vec::new() }
+}
+
 /// A setting of a unit's emitter (split, system tasks) applied again to the two-plane emitter.
 type UnitCfg<'a> = Box<dyn Fn(Fast<'a>) -> Fast<'a> + 'a>;
 
@@ -1897,6 +1963,28 @@ fn plan_with(
         }
     }
 
+    // ---- static functions that keep locals ---------------------------------------------------
+    // The kept locals live in the state of the static code: every call of the function must be
+    // static, or the event-driven side would use a second copy. Else the static callers go to the
+    // event kernel (replan).
+    {
+        let mut bad: Vec<(usize, usize)> = Vec::new();
+        for ((fdi, fid), out) in fsink.borrow().done.iter() {
+            if out.persist.is_empty() || *fdi >= crate::fast::PKG_KEY {
+                continue;
+            }
+            bad.extend(persist_callers_not_static(d, &an, *fdi, *fid, &uniq));
+        }
+        if !bad.is_empty() {
+            for k in bad {
+                UNIT_FAILED.with(|c| c.borrow_mut().push(k));
+            }
+            return unsup(
+                "a static function with kept locals is also called by event-driven code (replanned)",
+            );
+        }
+    }
+
     // ---- state structs ------------------------------------------------------------------------
     let mut defs_seen: BTreeSet<usize> = BTreeSet::new();
     for i in insts.values() {
@@ -1991,6 +2079,16 @@ fn plan_with(
                 if def == top_def {
                     nat_top.insert(i, w);
                 }
+            }
+        }
+        // locals of static functions that keep their value between calls
+        for ((fdi, _), out) in &fsink.borrow().done {
+            if *fdi != di {
+                continue;
+            }
+            for (name, w) in &out.persist {
+                let _ = writeln!(fields, "    pub {name}: {},", tyd(*w));
+                let _ = writeln!(inits, "            {name}: {},", zero(*w));
             }
         }
         for (vid, _) in d.defs[def].vars.iter_enumerated() {

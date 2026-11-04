@@ -127,3 +127,42 @@ endmodule
     let got = run_generated(&d, "al_same");
     assert_eq!(want, got);
 }
+
+/// Caliptra's `kv_reg_hwif_in`: several `always_comb` blocks write different fields of one struct,
+/// the big one in counted loops (`hwif.ctrl[e].we = ..`, `hwif.ent[e][d].we = ..`). The run-time loop
+/// counters used to widen each store to the whole struct, so the blocks overlapped and every one of
+/// them (and everything reading the struct) was dynamic (`Conflict(SingleWriterViolation)`).
+#[test]
+fn counted_loops_write_their_own_fields_of_a_struct() {
+    let src = format!(
+        r#"
+typedef struct packed {{ logic we; logic [7:0] next; logic hclr; }} fld_t;
+typedef struct packed {{ logic rst; fld_t [3:0] ctrl; fld_t [1:0][2:0] ent; }} hwif_t;
+module top;
+  {TB}
+  hwif_t hwif; logic [3:0] n = 0; logic [9:0] sum; logic [7:0] qr; assign q = qr;
+  always @(posedge clk) n <= n + 1;
+  always_comb begin
+    for (int e = 0; e < 4; e++) begin
+      hwif.ctrl[e].we = n[e];
+      hwif.ctrl[e].next = 8'(e) + {{4'h0, n}};
+    end
+    for (int e = 0; e < 2; e++)
+      for (int d = 0; d < 3; d++) begin
+        hwif.ent[e][d].we = n[0] ^ d[0];
+        hwif.ent[e][d].next = 8'(e * 3 + d) + {{4'h0, n}};
+        hwif.ent[e][d].hclr = n[3];
+      end
+  end
+  always_comb hwif.rst = ~n[2];
+  always_comb for (int e = 0; e < 4; e++) hwif.ctrl[e].hclr = 1'b0;
+  always @(posedge clk) begin
+    sum <= '0;
+    for (int e = 0; e < 4; e++) if (hwif.ctrl[e].we) sum <= sum + 10'(hwif.ctrl[e].next);
+    qr <= 8'(sum) ^ {{7'h0, hwif.rst}};
+  end
+endmodule
+"#
+    );
+    check("al_loops", &src, "q=", 2);
+}

@@ -1265,8 +1265,19 @@ pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footp
         Vec::new()
     };
 
+    // the stores of counted loops, per value of the counter (`must::loop_may_writes`)
+    let lw = must::loop_may_writes(&sc);
+    if let Some(l) = &lw {
+        bufs.writes_b.extend_set(&l.blocking);
+        bufs.writes_n.extend_set(&l.nba);
+    }
+
     for (id, vd) in body.values.iter_enumerated() {
         match &vd.op {
+            Op::Write {
+                kind: WriteKind::Blocking | WriteKind::NonBlocking { .. },
+                ..
+            } if lw.as_ref().is_some_and(|l| l.covered[id.index()]) => {}
             Op::Read(p) => {
                 let mut tmp = AccessBuf::default();
                 sc.place_into(p, &mut tmp);

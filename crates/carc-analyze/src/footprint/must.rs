@@ -394,6 +394,162 @@ pub(super) fn run(sc: &Scan<'_>) -> AccessSet {
     m.solve(&all, sc.body.entry)
 }
 
+/// The stores of counted loops with the loop counter replaced by each value it takes (lane
+/// v8-cal3): `for (e = 0; e < 24; e++) hwif.KEY_CTRL[e].x.we = ..` writes the 24 exact fields, not
+/// the hull of the whole variable that a run-time index gives. Two always_comb blocks that write
+/// other fields of one struct then do not conflict (LRM 9.2.2: one always_comb per variable's
+/// longest static prefix). Returns the values of the blocking and non-blocking stores covered
+/// (the caller skips their hull) and the bits they write, never exact (a store may be guarded).
+/// A loop nest that is not counted, has too many trips or runs out of the budget is left to the
+/// hull. `CARC_NO_LOOP_WRITES=1` keeps the hull everywhere (A/B switch).
+pub(super) struct LoopWrites {
+    pub covered: Vec<bool>,
+    pub blocking: AccessSet,
+    pub nba: AccessSet,
+}
+
+pub(super) fn loop_may_writes(sc: &Scan<'_>) -> Option<LoopWrites> {
+    if std::env::var_os("CARC_NO_LOOP_WRITES").is_some() {
+        return None;
+    }
+    let m = setup(sc);
+    let body = sc.body;
+    if m.canon.iter().all(|c| c.is_none()) {
+        return None;
+    }
+    let n = body.blocks.len();
+    // inner[b]: the loop headers whose region holds block b
+    let heads: Vec<usize> = (0..n).filter(|i| m.canon[*i].is_some()).collect();
+    let mut owner: Vec<Option<usize>> = vec![None; n]; // innermost canonical loop of each block
+    let mut size: Vec<usize> = vec![usize::MAX; n];
+    for &h in &heads {
+        let c = m.canon[h].as_ref()?;
+        for b in c.region.iter().chain(std::iter::once(&c.head)) {
+            if c.region.len() + 1 < size[b.index()] {
+                size[b.index()] = c.region.len() + 1;
+                owner[b.index()] = Some(h);
+            }
+        }
+    }
+    // the innermost canonical loop strictly around each canonical loop header
+    let mut parent: Vec<Option<usize>> = vec![None; n];
+    let mut psize: Vec<usize> = vec![usize::MAX; n];
+    for &h in &heads {
+        for &o in &heads {
+            let Some(c) = m.canon[o].as_ref().filter(|_| o != h) else {
+                continue;
+            };
+            if c.region.iter().any(|b| b.index() == h) && c.region.len() < psize[h] {
+                psize[h] = c.region.len();
+                parent[h] = Some(o);
+            }
+        }
+    }
+    let in_other = |h: usize| parent[h].is_some();
+    let mut out = LoopWrites {
+        covered: vec![false; body.values.len()],
+        blocking: AccessSet::new(),
+        nba: AccessSet::new(),
+    };
+    let mut any = false;
+    for &h in heads.iter().filter(|h| !in_other(**h)) {
+        let mut buf = (AccessBuf::default(), AccessBuf::default(), Vec::new());
+        if m.expand(h, &owner, &parent, &mut buf) {
+            let inexact = |s: AccessBuf| {
+                AccessSet::from_raw(
+                    s.finish()
+                        .iter()
+                        .map(|a| Access { exact: false, ..*a })
+                        .collect(),
+                )
+            };
+            out.blocking = out.blocking.union(&inexact(buf.0));
+            out.nba = out.nba.union(&inexact(buf.1));
+            for v in buf.2 {
+                out.covered[v.index()] = true;
+            }
+            any = true;
+        }
+    }
+    any.then_some(out)
+}
+
+impl Must<'_, '_> {
+    /// The stores of the blocks `owner` assigns to loop `head`, for every value of its counter,
+    /// recursing into the counted loops nested in it. False when a trip count is not constant
+    /// or the budget is gone (nothing recorded is then to be used).
+    fn expand(
+        &self,
+        head: usize,
+        owner: &[Option<usize>],
+        parent: &[Option<usize>],
+        out: &mut (AccessBuf, AccessBuf, Vec<ValueId>),
+    ) -> bool {
+        let Some(c) = &self.canon[head] else {
+            return false;
+        };
+        let Some((trips, _)) = self.trips(c) else {
+            return false;
+        };
+        let body = self.sc.body;
+        let own: Vec<BlockId> = c
+            .region
+            .iter()
+            .copied()
+            .filter(|b| owner[b.index()] == Some(head))
+            .collect();
+        let inner: Vec<usize> = c
+            .region
+            .iter()
+            .map(|b| b.index())
+            .filter(|b| self.canon[*b].is_some() && parent[*b] == Some(head))
+            .collect();
+        for k in trips {
+            if self.budget.get() < c.region.len() as u64 {
+                return false;
+            }
+            self.budget
+                .set(self.budget.get().saturating_sub(c.region.len() as u64));
+            self.sc.subst.borrow_mut().push((c.iv.clone(), k));
+            let mut ok = true;
+            for b in &own {
+                for v in &body.blocks[*b].ops {
+                    if let Op::Write { place, kind, .. } = &body.values[*v].op {
+                        match kind {
+                            WriteKind::Blocking => self.sc.place_into_w(place, &mut out.0),
+                            WriteKind::NonBlocking { .. } => {
+                                self.sc.place_into_w(place, &mut out.1)
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            // an inner loop whose own header has no constant bounds under this value of the
+            // outer counter is not expanded: the whole nest is left to the hull
+            for &i in &inner {
+                ok &= self.expand(i, owner, parent, out);
+            }
+            self.sc.subst.borrow_mut().pop();
+            if !ok {
+                return false;
+            }
+        }
+        for b in &own {
+            for v in &body.blocks[*b].ops {
+                if let Op::Write {
+                    kind: WriteKind::Blocking | WriteKind::NonBlocking { .. },
+                    ..
+                } = &body.values[*v].op
+                {
+                    out.2.push(*v);
+                }
+            }
+        }
+        true
+    }
+}
+
 /// See [`super::private_temps`] (the caller has excluded calls and suspension).
 pub(super) fn temps(sc: &Scan<'_>) -> (AccessSet, AccessSet) {
     let m = setup(sc);

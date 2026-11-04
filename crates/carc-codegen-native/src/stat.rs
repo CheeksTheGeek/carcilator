@@ -3691,6 +3691,9 @@ fn plan_with(
         len: usize,
         ty: String,
         zero: String,
+        /// the array is a fixed `[T; N]` field of the state, so is its snapshot (`CARC_SN_VEC=1`
+        /// keeps a `Vec` snapshot, the entry copy of which is a call of `memcpy`)
+        inline: bool,
         /// offsets into `ents` per element (`len + 1`)
         offs: Vec<u32>,
         ents: Vec<(u32, u64)>,
@@ -3778,6 +3781,7 @@ fn plan_with(
                 len,
                 ty: tyd(info.ew),
                 zero: zero(info.ew),
+                inline: crate::fast::inline_array(&info) && std::env::var_os("CARC_SN_VEC").is_none(),
                 offs,
                 ents,
                 common: common.into_iter().map(|((k, w), m)| (k, w, m)).collect(),
@@ -3931,17 +3935,25 @@ fn plan_with(
             );
         }
         for (v, la) in &loop_arr {
+            let (sty, sinit) = if la.inline {
+                (
+                    format!("[{}; {}]", la.ty, la.len),
+                    format!("[{}; {}]", la.zero, la.len),
+                )
+            } else {
+                (
+                    format!("Vec<{}>", la.ty),
+                    format!("vec![{}; {}]", la.zero, la.len),
+                )
+            };
             *src = src.replacen(
                 "    pub init_done: bool,",
-                &format!("    pub sn{v}: Vec<{}>,\n    pub init_done: bool,", la.ty),
+                &format!("    pub sn{v}: {sty},\n    pub init_done: bool,"),
                 1,
             );
             *src = src.replacen(
                 "            init_done: false,",
-                &format!(
-                    "            sn{v}: vec![{}; {}],\n            init_done: false,",
-                    la.zero, la.len
-                ),
+                &format!("            sn{v}: {sinit},\n            init_done: false,"),
                 1,
             );
         }
@@ -4306,7 +4318,11 @@ fn plan_with(
             }
             let mut a = String::new();
             for v in &la_c {
-                let _ = write!(a, "s.sn{v}.copy_from_slice(&s.v{v}); ");
+                if loop_arr[v].inline {
+                    let _ = write!(a, "s.sn{v} = s.v{v}; ");
+                } else {
+                    let _ = write!(a, "s.sn{v}.copy_from_slice(&s.v{v}); ");
+                }
             }
             // Late snapshots (cluster fusion): the value before the first writer of an output is
             // the value at the cluster's entry, so the snapshot is taken right before that step and

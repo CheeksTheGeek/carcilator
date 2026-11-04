@@ -1195,6 +1195,27 @@ fn array_loops_with_dynamic_indices_and_wide_elements_equal_the_interpreter() {
     assert!(got.1.contains("sum="), "{}", got.1);
 }
 
+/// The change snapshot of a loop array (`snN`) is a fixed `[T; N]` like the array (lane v8-dispatch):
+/// the entry copy is `s.snN = s.vN` (no `memcpy` call of a `Vec`); `CARC_SN_VEC=1` keeps the `Vec`.
+/// Both equal the interpreter.
+#[test]
+fn loop_array_snapshot_is_an_inline_array() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/array_dyn_loop.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "sn_inline");
+    let src = last_source();
+    assert_eq!(want, got, "native (inline snapshot) differs");
+    assert!(!src.contains(".copy_from_slice(&s.v"), "a Vec snapshot is left");
+    assert!(src.contains(".sn"), "no loop array snapshot at all");
+    unsafe { std::env::set_var("CARC_SN_VEC", "1") };
+    let got = run_generated(&d, "sn_vec");
+    let src = last_source();
+    unsafe { std::env::remove_var("CARC_SN_VEC") };
+    assert_eq!(want, got, "native (Vec snapshot) differs");
+    assert!(src.contains(".copy_from_slice(&s.v"), "CARC_SN_VEC keeps the Vec");
+}
+
 /// The same loops with one step per dirty cluster (`CARC_CLUSTER=1`, generation time) and with two:
 /// every element mark crosses clusters, in both directions, and the result equals the interpreter.
 #[test]

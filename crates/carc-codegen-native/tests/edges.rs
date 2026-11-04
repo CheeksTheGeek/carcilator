@@ -194,8 +194,8 @@ fn gen_design(w: u32, store: Store, writer: Writer, seed: u64) -> String {
     }
     // the step program: (kind, text)
     let mut prog: Vec<String> = Vec::new();
-    for i in 0..steps {
-        let tb = pat[i] == 1;
+    for (i, p) in pat.iter().enumerate().take(steps) {
+        let tb = *p == 1;
         // alternate: vector store, bit-T store, other-bit store
         match i % 3 {
             0 => prog.push(format!("{tgt} = {};", vec_lit(w, t, tb, &mut rng))),
@@ -274,7 +274,7 @@ fn gen_design(w: u32, store: Store, writer: Writer, seed: u64) -> String {
     for k in 0..3 {
         let _ = write!(disp, "cs{k}=%0d cv{k}=%0d ds{k}=%0d dv{k}=%0d ");
     }
-    disp.push_str("\"");
+    disp.push('"');
     for k in 0..3 {
         let _ = write!(disp, ", cs{k}, cv{k}, ds{k}, dv{k}");
     }

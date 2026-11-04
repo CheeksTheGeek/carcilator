@@ -515,6 +515,11 @@ fn plan_with(
     dynamic: &std::collections::HashSet<(usize, usize)>,
 ) -> Res<Option<Plan>> {
     let d = design;
+    // `CARC_DUMP_CIR=<file>`: the design the plan is made over, in the textual form (for mapping the
+    // variable and unit numbers of the generated code back to SystemVerilog names).
+    if let Some(path) = std::env::var_os("CARC_DUMP_CIR") {
+        let _ = std::fs::write(path, carc_ir::print::print(d));
+    }
     crate::fast::set_wide_native(Default::default());
     if d.tops.len() != 1 {
         return unsup("more than one top");

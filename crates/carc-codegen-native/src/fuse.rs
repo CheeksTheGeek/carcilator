@@ -46,6 +46,40 @@ pub(crate) fn order_mode() -> u32 {
 /// step `i`, in the original order; the result lists the step indices.
 pub(crate) fn cone_order(rw: &[(Vec<usize>, Vec<usize>)], nvars: usize) -> Vec<usize> {
     let n = rw.len();
+    let preds = step_preds(rw, nvars);
+    let mut seen = vec![false; n];
+    let mut out = Vec::with_capacity(n);
+    let roots: Vec<usize> = if order_mode() == 2 {
+        (0..n).rev().collect()
+    } else {
+        (0..n).collect()
+    };
+    for r in roots {
+        if seen[r] {
+            continue;
+        }
+        // iterative post-order over the predecessors
+        let mut stack: Vec<(usize, usize)> = vec![(r, 0)];
+        seen[r] = true;
+        while let Some((x, k)) = stack.pop() {
+            if k < preds[x].len() {
+                stack.push((x, k + 1));
+                let p = preds[x][k];
+                if !seen[p] {
+                    seen[p] = true;
+                    stack.push((p, 0));
+                }
+            } else {
+                out.push(x);
+            }
+        }
+    }
+    out
+}
+
+/// The steps a step must run after (RAW, WAR and WAW against the earlier steps of `rw`).
+fn step_preds(rw: &[(Vec<usize>, Vec<usize>)], nvars: usize) -> Vec<Vec<usize>> {
+    let n = rw.len();
     let mut preds: Vec<Vec<usize>> = vec![Vec::new(); n];
     // per variable: the last writer and the readers since it
     let mut last_w: Vec<Option<usize>> = vec![None; nvars];
@@ -73,30 +107,95 @@ pub(crate) fn cone_order(rw: &[(Vec<usize>, Vec<usize>)], nvars: usize) -> Vec<u
         preds[i].sort_unstable();
         preds[i].dedup();
     }
-    let mut seen = vec![false; n];
-    let mut out = Vec::with_capacity(n);
-    let roots: Vec<usize> = if order_mode() == 2 {
-        (0..n).rev().collect()
-    } else {
-        (0..n).collect()
-    };
-    for r in roots {
-        if seen[r] {
+    preds
+}
+
+/// `CARC_PGO=<file>`: a profile of the comb steps, one `u<def>_<unit> <wakes>` line per step (the
+/// first unit names it; the wake count is how often the step's cluster ran in a profiling build
+/// with `CARC_CLUSTER=1 CARC_PROF_CL=<map>`, joined by `tools/pgo_profile.py`).
+pub(crate) fn pgo_profile() -> Option<HashMap<(usize, usize), u64>> {
+    let path = std::env::var_os("CARC_PGO")?;
+    let text = std::fs::read_to_string(&path).ok()?;
+    let mut m = HashMap::new();
+    for l in text.lines() {
+        let mut it = l.split_whitespace();
+        let (Some(k), Some(n)) = (it.next(), it.next()) else {
             continue;
+        };
+        let Some((d, u)) = k.strip_prefix('u').and_then(|k| k.split_once('_')) else {
+            continue;
+        };
+        if let (Ok(d), Ok(u), Ok(n)) = (d.parse(), u.parse(), n.parse()) {
+            m.insert((d, u), n);
         }
-        // iterative post-order over the predecessors
-        let mut stack: Vec<(usize, usize)> = vec![(r, 0)];
-        seen[r] = true;
-        while let Some((x, k)) = stack.pop() {
-            if k < preds[x].len() {
-                stack.push((x, k + 1));
-                let p = preds[x][k];
-                if !seen[p] {
-                    seen[p] = true;
-                    stack.push((p, 0));
+    }
+    Some(m)
+}
+
+/// Activity class of a step from its wake count: 0 never woken, then one class per power of two.
+pub(crate) fn activity_class(wakes: u64) -> u32 {
+    if wakes == 0 { 0 } else { 1 + wakes.ilog2() }
+}
+
+/// Another topological order of the steps (same dependences as [`cone_order`]) that fills each
+/// cluster of `cs` consecutive steps with steps of one activity class (`class[i]`): a cluster
+/// runs whenever any of its steps has something new to read, and runs them all, so a rarely
+/// woken step next to a hot one costs a run per wake of the hot one. Greedy list scheduling: a
+/// cluster is started by the ready step that comes first in the original order and filled with
+/// the ready steps of its class, the nearest class when none is ready, steps of one class
+/// in the original order.
+pub(crate) fn activity_order(
+    rw: &[(Vec<usize>, Vec<usize>)],
+    nvars: usize,
+    class: &[u32],
+    cs: usize,
+) -> Vec<usize> {
+    use std::collections::BTreeSet;
+    let n = rw.len();
+    let preds = step_preds(rw, nvars);
+    let mut succs: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut missing: Vec<usize> = preds.iter().map(Vec::len).collect();
+    for (i, ps) in preds.iter().enumerate() {
+        for &p in ps {
+            succs[p].push(i);
+        }
+    }
+    // ready steps per class, ordered by original index
+    let mut ready: std::collections::BTreeMap<u32, BTreeSet<usize>> = Default::default();
+    let mut first_ready: BTreeSet<usize> = BTreeSet::new();
+    for (i, m) in missing.iter().enumerate() {
+        if *m == 0 {
+            ready.entry(class[i]).or_default().insert(i);
+            first_ready.insert(i);
+        }
+    }
+    let mut out = Vec::with_capacity(n);
+    while out.len() < n {
+        let Some(&head) = first_ready.iter().next() else {
+            break;
+        };
+        let want = class[head];
+        for _ in 0..cs {
+            if first_ready.is_empty() {
+                break;
+            }
+            // the nearest class with a ready step
+            let cls = ready
+                .iter()
+                .filter(|(_, s)| !s.is_empty())
+                .min_by_key(|(c, _)| (c.abs_diff(want), **c))
+                .map(|(c, _)| *c)
+                .expect("a ready step");
+            let i = *ready[&cls].iter().next().expect("non-empty");
+            ready.get_mut(&cls).map(|s| s.remove(&i));
+            first_ready.remove(&i);
+            out.push(i);
+            for &s in &succs[i] {
+                missing[s] -= 1;
+                if missing[s] == 0 {
+                    ready.entry(class[s]).or_default().insert(s);
+                    first_ready.insert(s);
                 }
-            } else {
-                out.push(x);
             }
         }
     }
@@ -399,6 +498,36 @@ mod tests {
         assert!(state_vars("s.dm[0] |= 1;").is_none());
         assert!(state_vars("let x = s.v1x;").is_none());
         assert!(state_vars("let x = w.s.v1;").is_some());
+    }
+
+    #[test]
+    fn activity_order_groups_classes_and_keeps_dependences() {
+        // two interleaved chains: hot steps 0,2,4,6 (class 9) read the previous one, cold steps
+        // 1,3,5,7 (class 1) likewise; with clusters of 4 each cluster holds one class
+        let mut rw = Vec::new();
+        for i in 0..8usize {
+            let prev = if i >= 2 { vec![i - 2] } else { vec![] };
+            rw.push((prev, vec![i]));
+        }
+        let class: Vec<u32> = (0..8).map(|i| if i % 2 == 0 { 9 } else { 1 }).collect();
+        let o = activity_order(&rw, 8, &class, 4);
+        assert_eq!(o.len(), 8);
+        let at = |x: usize| o.iter().position(|y| *y == x).unwrap();
+        for i in 2..8 {
+            assert!(at(i - 2) < at(i), "dependence {} -> {}", i - 2, i);
+        }
+        assert!(o[..4].iter().all(|i| class[*i] == class[o[0]]), "{o:?}");
+        assert!(o[4..].iter().all(|i| class[*i] == class[o[4]]), "{o:?}");
+        // the original order interleaves them
+        let o0 = cone_order(&rw, 8);
+        assert!(!o0[..4].iter().all(|i| class[*i] == class[o0[0]]));
+    }
+
+    #[test]
+    fn activity_class_is_logarithmic() {
+        assert_eq!(activity_class(0), 0);
+        assert_eq!(activity_class(1), 1);
+        assert_eq!(activity_class(1000), 10);
     }
 
     #[test]

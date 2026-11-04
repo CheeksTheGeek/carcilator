@@ -2964,7 +2964,14 @@ fn plan_with(
     // the steps are put in another topological order, one that keeps every pair that shares a
     // variable in the order it had (so the evaluation is the same) and places the cone of
     // producers of a step right before it (`fuse::cone_order`).
-    let dsteps_owned = if dirty_ok && !crate::fuse::disabled() && crate::fuse::order_mode() != 0 {
+    let pgo = if dirty_ok {
+        crate::fuse::pgo_profile()
+    } else {
+        None
+    };
+    let dsteps_owned = if dirty_ok
+        && (pgo.is_some() || (!crate::fuse::disabled() && crate::fuse::order_mode() != 0))
+    {
         let ios: Vec<(BTreeSet<String>, BTreeSet<String>)> =
             dsteps_owned.iter().map(&step_io).collect();
         let mut ids: HashMap<String, usize> = HashMap::new();
@@ -2978,7 +2985,28 @@ fn plan_with(
             let ww: Vec<usize> = w.iter().map(&mut id).collect();
             rw.push((rr, ww));
         }
-        let order = crate::fuse::cone_order(&rw, ids.len());
+        let order = if let Some(pgo) = &pgo {
+            // activity classes from the profile (`CARC_PGO`), cluster size as below
+            let cs: usize = std::env::var("CARC_CLUSTER")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .filter(|v: &usize| *v >= 1)
+                .unwrap_or(32);
+            let class: Vec<u32> = dsteps_owned
+                .iter()
+                .map(|st| {
+                    let wakes = st.units().first().map_or(0, |u| {
+                        pgo.get(&(insts[&u.inst].def.index(), u.unit.index()))
+                            .copied()
+                            .unwrap_or(0)
+                    });
+                    crate::fuse::activity_class(wakes)
+                })
+                .collect();
+            crate::fuse::activity_order(&rw, ids.len(), &class, cs)
+        } else {
+            crate::fuse::cone_order(&rw, ids.len())
+        };
         order.into_iter().map(|i| dsteps_owned[i].clone()).collect()
     } else {
         dsteps_owned
@@ -3972,6 +4000,12 @@ fn plan_with(
     if dirty_readers.is_some() {
         let n = dsteps.len();
         let prof_gen = std::env::var_os("CARC_PROF_GEN").is_some();
+        // `CARC_PROF_CL=<file>` (generation time, measurement only): per-cluster run and
+        // changed-output counts, written to `<file>.counts` at exit; `<file>` gets the map of
+        // clusters to steps/units/written variables.
+        let prof_cl_path = std::env::var_os("CARC_PROF_CL");
+        let prof_cl = prof_cl_path.is_some() && cl_bf;
+        let mut cl_map = String::new();
         let mut cl_calls: Vec<String> = Vec::with_capacity(ncl);
         let mut skip_masks_out: Option<String> =
             std::env::var_os("CARC_SKIP_MASKS").map(|_| String::new());
@@ -4303,6 +4337,29 @@ fn plan_with(
                         let _ = write!(a, "s.{k}[{w}] |= {}; ", parts.join(" | "));
                     }
                 }
+                if prof_cl && late {
+                    // `CARC_PROF_CL=1`: runs of this cluster in which an output changed
+                    let mut conds: Vec<String> =
+                        cl_blocks[c].iter().map(|k| format!("rm{k} != 0")).collect();
+                    for (gi, (_, js)) in groups.iter().enumerate() {
+                        if js.iter().any(|j| !in_region(outs[*j])) {
+                            conds.push(format!("f{gi}"));
+                        }
+                    }
+                    if !fixed.is_empty() {
+                        conds.push("true".to_string());
+                    }
+                    if conds.is_empty() {
+                        conds.push("false".to_string());
+                    }
+                    let _ = write!(
+                        a,
+                        "CCNT[{}].store(CCNT[{}].load(Ordering::Relaxed) + u64::from({}), Ordering::Relaxed); ",
+                        2 * c + 1,
+                        2 * c + 1,
+                        conds.join(" || ")
+                    );
+                }
                 // when no output changed (`CARC_NO_ANY_SKIP=1` keeps the arithmetic), the mask arithmetic is skipped
                 if any_skip && late && !cl_blocks[c].is_empty() {
                     // the groups with a scalar-compared member are flags of their own
@@ -4341,11 +4398,36 @@ fn plan_with(
                     }
                 }
             }
-            let cnt = if prof_gen {
+            let mut cnt = if prof_gen {
                 format!("k.counts[0] += {}; ", hi - lo)
             } else {
                 String::new()
             };
+            if prof_cl {
+                let _ = write!(
+                    cnt,
+                    "CCNT[{}].store(CCNT[{}].load(Ordering::Relaxed) + 1, Ordering::Relaxed); ",
+                    2 * c,
+                    2 * c
+                );
+                let mut line = format!("c {c} steps {lo}-{hi}");
+                for st in &dsteps[lo..hi] {
+                    for u in st.units() {
+                        let def = insts[&u.inst].def;
+                        let _ = write!(line, " u{}_{}", def.index(), u.unit.index());
+                    }
+                }
+                let _ = write!(line, " w");
+                for v in &written {
+                    let _ = write!(
+                        line,
+                        " {}",
+                        d.defs[top_def].vars[carc_ir::VarId::new(*v)].name
+                    );
+                }
+                cl_map.push_str(&line);
+                cl_map.push('\n');
+            }
             let _ = writeln!(
                 code,
                 "#[inline(never)]\n#[allow(unused_variables, unused_assignments, unused_mut)]\nfn dc{c}(s: &mut D{tdi}, k: &mut Kernel<World>) {{ {cnt}{a} }}\n"
@@ -4358,6 +4440,16 @@ fn plan_with(
                 c / 64,
                 1u64 << (c % 64)
             ));
+        }
+        if let (true, Some(p)) = (prof_cl, prof_cl_path.as_ref()) {
+            let _ = std::fs::write(p, &cl_map);
+            let out = format!("{}.counts", p.to_string_lossy());
+            let _ = writeln!(
+                code,
+                "use std::sync::atomic::{{AtomicU64, Ordering}};\nstatic CCNT: [AtomicU64; {}] = [const {{ AtomicU64::new(0) }}; {}];\nstatic CCREG: AtomicU64 = AtomicU64::new(0);\nunsafe extern \"C\" {{ fn atexit(cb: extern \"C\" fn()) -> i32; }}\nextern \"C\" fn ccdump() {{\n    let mut o = String::new();\n    for c in 0..{ncl} {{ o.push_str(&format!(\"{{c}} {{}} {{}}\\n\", CCNT[2 * c].load(Ordering::Relaxed), CCNT[2 * c + 1].load(Ordering::Relaxed))); }}\n    let _ = std::fs::write({out:?}, o);\n}}\nfn cc_reg() {{ if CCREG.swap(1, Ordering::Relaxed) == 0 {{ unsafe {{ atexit(ccdump); }} }} }}\n",
+                2 * ncl,
+                2 * ncl
+            );
         }
         if let (Some(o), Some(p)) = (skip_masks_out.as_ref(), std::env::var_os("CARC_SKIP_MASKS")) {
             let _ = std::fs::write(p, o);
@@ -4430,6 +4522,7 @@ fn plan_with(
         } else {
             ""
         };
+        let ccreg = if prof_cl { "    cc_reg();\n" } else { "" };
         let mut pass = String::new();
         for w in 0..dirty_nw {
             let _ = writeln!(
@@ -4447,7 +4540,7 @@ fn plan_with(
         };
         let _ = writeln!(
             code,
-            "#[inline(never)]\nfn run_dirty(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{cnt1}{rd}    loop {{\n        #[allow(unused_mut)] let mut any = false;\n{pass}        if !any {{ break; }}\n{rc}    }}\n}}\n"
+            "#[inline(never)]\nfn run_dirty(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{cnt1}{rd}{ccreg}    loop {{\n        #[allow(unused_mut)] let mut any = false;\n{pass}        if !any {{ break; }}\n{rc}    }}\n}}\n"
         );
         functions += 1;
         let _ = writeln!(
@@ -5571,7 +5664,7 @@ fn plan_with(
     };
     let ufire_reg = if std::env::var_os("CARC_PROF_UNITS").is_some() {
         code.push_str(&format!(
-            "pub static mut UFIRE: [u64; {n}] = [0; {n}];\nunsafe extern \"C\" {{ fn atexit(cb: extern \"C\" fn()) -> i32; }}\nextern \"C\" fn ufire_dump() {{ unsafe {{ for i in 0..{n}usize {{ if UFIRE[i] > 0 {{ eprintln!(\"UFIRE {{}} {{}}\", i, UFIRE[i]); }} }} }} }}\n",
+            "pub static mut UFIRE: [u64; {n}] = [0; {n}];\nunsafe unsafe extern \"C\" {{ fn atexit(cb: extern \"C\" fn()) -> i32; }}\nextern \"C\" fn ufire_dump() {{ unsafe {{ for i in 0..{n}usize {{ if UFIRE[i] > 0 {{ eprintln!(\"UFIRE {{}} {{}}\", i, UFIRE[i]); }} }} }} }}\n",
             n = clk_nbits.max(1)
         ));
         "        unsafe { atexit(ufire_dump); }\n"

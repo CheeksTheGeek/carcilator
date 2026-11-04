@@ -1934,6 +1934,30 @@ fn cluster_internal_wires_are_locals() {
     assert_eq!(src.matches("let mut fv").count(), 3, "cluster locals");
 }
 
+/// `CARC_PGO=<profile>` reorders the comb steps by wake count into clusters of similar activity;
+/// the model still equals the interpreter (any profile, here one that gives every other step a
+/// different class, and one that names nothing).
+#[test]
+fn profile_guided_step_order_keeps_the_result() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/fuse_internal.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let dir = tmp();
+    std::fs::create_dir_all(&dir).expect("tmp");
+    let prof = dir.join("pgo.txt");
+    let mut text = String::new();
+    for u in 0..64 {
+        text.push_str(&format!("u0_{u} {}\n", if u % 2 == 0 { 100000 } else { 3 }));
+    }
+    for (name, body) in [("pgo_alt", text.as_str()), ("pgo_empty", "")] {
+        std::fs::write(&prof, body).expect("write");
+        unsafe { std::env::set_var("CARC_PGO", &prof) };
+        let got = run_generated(&d, name);
+        unsafe { std::env::remove_var("CARC_PGO") };
+        assert_eq!(want, got, "native with profile {name} differs");
+    }
+}
+
 /// A wire a clocked process prints (`$display` argument) keeps its storage and its marks: the
 /// design of `cluster_internal_wires_are_locals` with `w2` printed has one local fewer.
 #[test]

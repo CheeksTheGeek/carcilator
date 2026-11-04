@@ -310,3 +310,66 @@ fn program_units_stay_dynamic_at_any_depth() {
             .is_some_and(|r| r.contains(&DynReason::Program))
     );
 }
+
+#[test]
+fn opposite_edges_of_a_clock_passed_through_a_port_do_not_race() {
+    // child: input clk (a copy of the parent's clock, not an alias); `always_ff @(posedge clk)
+    // t = t + 1` (a blocking write). top: `always_ff @(negedge clk) r <= c.t`. The two clocks are
+    // different cells joined by a plain copy, so they have the same edges: the posedge writer and
+    // the negedge reader never run in one time step (LRM 4.4, 9.4.2), whatever the order.
+    let mut cs = Spec::new();
+    let clk = cs.input_bit("clk");
+    let t = cs.var("t");
+    cs.proc_(P::Ff(vec![(Edge::Pos, clk)], vec![St::Blk(t, inc(v(t)))]));
+    let mut sp = Spec::new();
+    let tclk = sp.bit("clk");
+    let r = sp.var("r");
+    sp.proc_(P::Ff(vec![(Edge::Neg, tclk)], vec![St::Nba(r, E::H(0, 1))]));
+    sp.proc_(P::ClockGen(tclk, 5));
+    sp.watch_all();
+    sp.stim = vec![S::At(33), S::Show("a"), S::At(52), S::Show("b"), S::Finish];
+    let mut top = HDef::new("top", sp);
+    top.kid(1, "c", vec![Conn::In(0, v(tclk))]);
+    let b = build_h(&[top, HDef::new("ctr", cs)], 0);
+    let (s, _) = same_h("opposite_alias", &b);
+    let a = analysis(&b.d);
+    let writer = pu(&a, &b, 1, 0);
+    let reader = pu(&a, &b, 0, 0);
+    for (inst, u) in [(b.inst_of(1, 0), writer), (b.inst_of(0, 0), reader)] {
+        assert!(
+            matches!(placement(&s, &b, inst, u), Placement::Clocked(_)),
+            "{:?}",
+            dynamic_units(&s)
+        );
+    }
+}
+
+#[test]
+fn same_edge_of_a_clock_passed_through_a_port_still_races() {
+    // the same design, but both bodies wait on the rising edge: the read sees an order-dependent value
+    let mut cs = Spec::new();
+    let clk = cs.input_bit("clk");
+    let t = cs.var("t");
+    cs.proc_(P::Ff(vec![(Edge::Pos, clk)], vec![St::Blk(t, inc(v(t)))]));
+    let mut sp = Spec::new();
+    let tclk = sp.bit("clk");
+    let r = sp.var("r");
+    sp.proc_(P::Ff(vec![(Edge::Pos, tclk)], vec![St::Nba(r, E::H(0, 1))]));
+    sp.proc_(P::ClockGen(tclk, 5));
+    sp.watch_all();
+    sp.stim = vec![S::At(33), S::Show("a"), S::Finish];
+    let mut top = HDef::new("top", sp);
+    top.kid(1, "c", vec![Conn::In(0, v(tclk))]);
+    let b = build_h(&[top, HDef::new("ctr", cs)], 0);
+    let (s, _) = same_h("same_edge_alias", &b);
+    let a = analysis(&b.d);
+    let reader = pu(&a, &b, 0, 0);
+    assert!(
+        s.dynamic
+            .iter()
+            .any(|d| d.reasons.contains(&DynReason::BlockingRace)),
+        "{:?} {:?}",
+        dynamic_units(&s),
+        reader
+    );
+}

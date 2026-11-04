@@ -159,6 +159,11 @@ impl Spec {
         self.vars.push((name.into(), 8, VK::Input));
         self.vars.len() - 1
     }
+    /// 1-bit input port.
+    pub fn input_bit(&mut self, name: &str) -> usize {
+        self.vars.push((name.into(), 1, VK::Input));
+        self.vars.len() - 1
+    }
     pub fn proc_(&mut self, p: P) -> usize {
         self.procs.push(p);
         self.procs.len() - 1

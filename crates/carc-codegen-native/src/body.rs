@@ -544,6 +544,9 @@ pub(crate) struct Em<'a, 'b> {
     cur_block: usize,
     /// The block being emitted can reach itself (a `$finish` there ends a process at once).
     on_cycle: bool,
+    /// The block being emitted is inside a fork branch (before the join block): a `$finish` there
+    /// ends the branch without its `done()` (Verilator `AstFinishFork`).
+    in_fork: bool,
     /// The body is generated as an async machine (`asyn.rs`): SSA values live in `vs`, the
     /// locals behind `lcr`, suspension is `await`.
     pub asyn: bool,
@@ -587,6 +590,7 @@ impl<'a, 'b> Em<'a, 'b> {
             mode: Mode::Process,
             cur_block: 0,
             on_cycle: false,
+            in_fork: false,
             asyn: false,
             mid: String::new(),
             term_init: false,
@@ -3997,7 +4001,20 @@ impl<'a, 'b> Em<'a, 'b> {
                 let stop = matches!(f, SysFn::Stop { .. });
                 // In a loop Verilator leaves the loop (it tests `gotFinish`), so the process
                 // ends at once; elsewhere the straight-line code after `$finish` still runs.
-                if self.on_cycle && matches!(self.mode, Mode::Process) {
+                if self.asyn
+                    && self.in_fork
+                    && !stop
+                    && matches!(self.mode, Mode::Process)
+                    && std::env::var_os("CARC_NO_FORK_FINISH").is_none()
+                {
+                    // the branch ends here and does not count for its `join`
+                    let _ = writeln!(
+                        self.out,
+                        "k.finish({}, {line}, false); k.finish_in_fork(tc.tid); k.end(tc.tid); {}",
+                        rust_str(&file),
+                        self.bail()
+                    );
+                } else if self.on_cycle && matches!(self.mode, Mode::Process) {
                     let _ = writeln!(
                         self.out,
                         "if k.finish({}, {line}, {stop}) {{ k.end(tc.tid); return; }}",
@@ -4507,7 +4524,11 @@ impl<'a, 'b> Em<'a, 'b> {
                 let _ = writeln!(self.out, "k.finish({}, {l}, {stop});", rust_str(&f));
                 if self.asyn {
                     // The thread ends here, wherever in the call chain it is (callers test it).
-                    let _ = writeln!(self.out, "k.end(tc.tid); {}", self.bail());
+                    let _ = writeln!(
+                        self.out,
+                        "k.finish_in_fork(tc.tid); k.end(tc.tid); {}",
+                        self.bail()
+                    );
                     return Ok(());
                 }
                 match mode {
@@ -4781,6 +4802,7 @@ impl<'a, 'b> Em<'a, 'b> {
         self.mode = mode;
         let body = self.body;
         self.out.push_str(start);
+        let fork_set = fork_branch_blocks(body);
         if self.asyn {
             let _ = write!(
                 self.out,
@@ -4794,6 +4816,7 @@ impl<'a, 'b> Em<'a, 'b> {
         for (bid, blk) in body.blocks.iter_enumerated() {
             let _ = writeln!(self.out, "{} => {{", bid.index());
             self.on_cycle = block_on_cycle(body, bid);
+            self.in_fork = fork_set[bid.index()];
             for v in &blk.ops {
                 let vd = &body.values[*v];
                 self.emit_op(*v, vd)?;
@@ -4849,6 +4872,28 @@ fn elem_of(t: &carc_ir::TypeTable, ty: carc_ir::TypeId) -> Option<carc_ir::TypeI
         Type::Queue { elem, .. } | Type::Dynamic { elem } => Some(*elem),
         _ => None,
     }
+}
+
+/// The blocks inside a fork branch: reachable from a branch start without passing the fork's
+/// join block (`resume`).
+fn fork_branch_blocks(body: &carc_ir::Body) -> Vec<bool> {
+    let mut inside = vec![false; body.blocks.len()];
+    for (_, blk) in body.blocks.iter_enumerated() {
+        let carc_ir::Terminator::Fork {
+            branches, resume, ..
+        } = &blk.term
+        else {
+            continue;
+        };
+        let mut stack: Vec<carc_ir::BlockId> = branches.clone();
+        while let Some(b) = stack.pop() {
+            if b == *resume || std::mem::replace(&mut inside[b.index()], true) {
+                continue;
+            }
+            stack.extend(body.successors(b));
+        }
+    }
+    inside
 }
 
 /// True when `start` can reach itself through the control-flow graph of `body`

@@ -1423,6 +1423,66 @@ fn field_read_not_covered_by_a_write_before_it_is_not_a_temporary() {
     }
 }
 
+/// `esc = sy; for (k = 0; k < 3; k++) begin if (c) esc[k] = x; y |= esc[k]; end` over a four-element
+/// array (otp_ctrl `lc_escalate_en`): the footprint reads the hull of `esc` (the index is the
+/// counter), the loop reads three elements, all assigned by the whole-array write before it. The
+/// fourth element is written and never read: not a temporary (a signal), but covered, and the unit
+/// does not read what it writes.
+#[test]
+fn counted_loop_reading_part_of_an_array_assigned_whole_is_covered() {
+    for whole_first in [true, false] {
+        let mut m = module("t");
+        let t8 = m.ty(8);
+        let ta = m.d.types.unpacked(t8, Range { left: 0, right: 3 });
+        let esc = m.var_of("esc", ta);
+        let sy = m.var_of("sy", ta);
+        let ti = m.d.types.bits(32, true, true);
+        let i = m.var_of("i", ti);
+        let (x, _) = m.var("x", 8);
+        let (y, _) = m.var("y", 8);
+        let (c, tc) = m.var("c", 1);
+        let p = m.comb(|bb| {
+            if whole_first {
+                let v = bb.read(Place::Var(sy), ta);
+                bb.assign(Place::Var(esc), v);
+            }
+            counted_loop(bb, i, ti, (0, BinOp::Lt, 3, 1), |bb| {
+                let (yes, join) = (bb.new_block(), bb.new_block());
+                let cv = rd(bb, c, tc);
+                bb.branch(cv, yes, join);
+                bb.switch_to(yes);
+                let iv = rd(bb, i, ti);
+                let v = rd(bb, x, t8);
+                bb.assign(BodyBuilder::index(Place::Var(esc), iv), v);
+                bb.jump(join);
+                bb.switch_to(join);
+                let iv = rd(bb, i, ti);
+                let r = bb.read(BodyBuilder::index(Place::Var(esc), iv), t8);
+                bb.assign(Place::Var(y), r);
+            });
+        });
+        let (d, def) = m.finish();
+        let da = analyze(&d, def);
+        let u = &da.units[unit(&da, p)];
+        let selfread = u.reads.subtract(&u.covered).overlaps(&u.writes);
+        if whole_first {
+            assert_eq!(
+                names(&da, &d, &u.temps),
+                vec![n("esc", 0, 24), n("i", 0, 32)]
+            );
+            assert!(
+                !selfread,
+                "reads {:?} covered {:?}",
+                names(&da, &d, &u.reads),
+                names(&da, &d, &u.covered)
+            );
+        } else {
+            // without the whole-array write the loop reads elements it only wrote under a condition
+            assert!(selfread, "covered {:?}", names(&da, &d, &u.covered));
+        }
+    }
+}
+
 #[test]
 fn counted_loop_reading_before_writing_is_not_private() {
     // for (i = 0; i < 4; i++) begin a[i] = t[i]; t[i] = x; end : the read sees the last activation

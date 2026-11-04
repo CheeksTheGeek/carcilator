@@ -395,7 +395,7 @@ pub(super) fn run(sc: &Scan<'_>) -> AccessSet {
 }
 
 /// See [`super::private_temps`] (the caller has excluded calls and suspension).
-pub(super) fn temps(sc: &Scan<'_>) -> AccessSet {
+pub(super) fn temps(sc: &Scan<'_>) -> (AccessSet, AccessSet) {
     let m = setup(sc);
     let body = sc.body;
     let all: Vec<BlockId> = (0..body.blocks.len()).map(BlockId::new).collect();
@@ -403,7 +403,7 @@ pub(super) fn temps(sc: &Scan<'_>) -> AccessSet {
     // the fixed point first with throw-away collectors, then one pass over the settled states
     m.fsolve(&all, body.entry, AccessSet::new(), &mut col, true);
     if m.overflow.get() {
-        return AccessSet::new();
+        return (AccessSet::new(), AccessSet::new());
     }
     // only bits the body really uses (reads back after assigning) are temporaries; a variable
     // that is just written is a signal whoever else looks at it
@@ -413,7 +413,14 @@ pub(super) fn temps(sc: &Scan<'_>) -> AccessSet {
     if std::env::var_os("CARC_TEMPS_DEBUG").is_some() {
         eprintln!("TEMPS wrote {:?}\n used {:?}\n bad {:?}", w, u, bad);
     }
-    w.subtract(&w.subtract(&u)).subtract(&bad)
+    let temps = w.subtract(&w.subtract(&u)).subtract(&bad);
+    // every bit the body writes whose reads (if there are any) are all preceded by a write
+    let covered = if std::env::var_os("CARC_NO_COVERED").is_some() {
+        temps.clone()
+    } else {
+        w.subtract(&bad)
+    };
+    (temps, covered)
 }
 
 impl Must<'_, '_> {

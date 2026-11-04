@@ -994,7 +994,8 @@ pub struct CombDeps {
 /// read or write, `Footprint::reads_fn | reads_task | writes_callee`) does not touch the
 /// candidate: the callee then neither sees nor changes the temporary, so the call cannot make it
 /// observable. Empty when the body contains anything the analysis does not follow (a DPI call,
-/// aggregates, suspension, `output`-style arguments). `calls_followed`: no call of the body is
+/// aggregates, suspension, `output`-style arguments). The second set is the unit's `covered` bits
+/// (see `Unit::covered`). `calls_followed`: no call of the body is
 /// opaque (`Flags::opaque_calls` clear), so `callee` is everything the calls touch.
 pub fn private_temps(
     env: Env<'_>,
@@ -1002,7 +1003,7 @@ pub fn private_temps(
     body: &Body,
     callee: &AccessSet,
     calls_followed: bool,
-) -> AccessSet {
+) -> (AccessSet, AccessSet) {
     let mut sc = Scan::new(env, ctx, body);
     // with every call resolved, a counted loop may contain calls with input-only arguments that
     // do not touch the counter (`region_match[i] = ... f(cfg[i])`): they stay in the loop
@@ -1012,30 +1013,30 @@ pub fn private_temps(
     for vd in body.values.iter() {
         match &vd.op {
             Op::Call { args, .. } if args.iter().any(|a| matches!(a, Arg::Place(_))) => {
-                return AccessSet::new();
+                return (AccessSet::new(), AccessSet::new());
             }
             Op::DpiCall { .. } | Op::Dpi(..) | Op::Agg { .. } => {
-                return AccessSet::new();
+                return (AccessSet::new(), AccessSet::new());
             }
             Op::SysCall(_, args) if args.iter().any(|a| matches!(a, Arg::Place(_))) => {
-                return AccessSet::new();
+                return (AccessSet::new(), AccessSet::new());
             }
             Op::Write { kind, .. }
                 if !matches!(kind, WriteKind::Blocking | WriteKind::NonBlocking { .. }) =>
             {
-                return AccessSet::new();
+                return (AccessSet::new(), AccessSet::new());
             }
             _ => {}
         }
     }
     if body.may_suspend() {
-        return AccessSet::new();
+        return (AccessSet::new(), AccessSet::new());
     }
-    let t = must::temps(&sc);
+    let (t, c) = must::temps(&sc);
     if callee.is_empty() {
-        t
+        (t, c)
     } else {
-        t.subtract(callee)
+        (t.subtract(callee), c.subtract(callee))
     }
 }
 

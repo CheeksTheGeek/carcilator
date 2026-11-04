@@ -1170,10 +1170,12 @@ fn needed_bits(
     buf.finish()
 }
 
-/// `CARC_NO_NARROW_READS=1`: record a constant field select of a variable as a read of the whole
-/// variable (the behaviour before v8-temps).
+/// `CARC_NARROW_READS=1`: record a constant field select of a variable as a read of only those
+/// bits. Off by default: the finer read sets reorder the comb schedule and cost 19 % (EL2 dhry)
+/// and 17 % (OpenTitan hello) more instructions, and the idempotence check it was added for
+/// (v8-temps, `a_abstractcs`) is covered by `Unit::covered` without it.
 fn narrow_reads() -> bool {
-    std::env::var_os("CARC_NO_NARROW_READS").is_none()
+    std::env::var_os("CARC_NARROW_READS").is_some()
 }
 
 pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footprint {

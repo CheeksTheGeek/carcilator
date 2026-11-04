@@ -1352,7 +1352,7 @@ fn settled_loop_and_latch_run_as_dirty_driven_steps() {
 /// The two halves of a cross-coupled latch use private temporaries (a packed struct assigned `'0`
 /// and set by field; a module-level array written and read back in a counted loop next to a pure
 /// function call). Both are temporaries, so both are idempotent and the loop is settled and static.
-/// Red first: with `CARC_NO_NARROW_READS=1` / `CARC_NO_TEMPS_CALLS=1` (the old analysis) the
+/// Red first: with `CARC_NO_TEMPS_CALLS=1` (the old analysis; narrowed reads are opt-in) the
 /// members look like they read what they write and stay event-driven. Equal to the interpreter.
 #[test]
 fn loop_members_with_private_temporaries_are_settled_and_static() {

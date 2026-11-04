@@ -506,3 +506,32 @@ endmodule
         "fields ",
     );
 }
+
+/// `$readmemh` into an array of 200-bit elements next to the static array code (the elements are
+/// `[u64; K]`), then a clocked unit reads it.
+#[test]
+fn readmem_into_wide_array_elements_still_works() {
+    let dir = std::env::var_os("TMPDIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let f = dir.join("na_rm.hex");
+    std::fs::write(&f, "1234567890abcdef1234567890abcdef1234567890abcdef12\n0f\n").unwrap();
+    let src = format!(
+        r#"
+module top;
+  logic clk = 0;
+  logic [199:0] mem [2];
+  logic [199:0] o;
+  int n = 0;
+  always #5 clk = ~clk;
+  always_ff @(posedge clk) begin n <= n + 1; o <= mem[n[0]] + 200'(n); end
+  initial begin $readmemh("{}", mem); #60 $display("rm %h %h", mem[1], o); $finish; end
+endmodule
+"#,
+        f.display()
+    );
+    // the system task names the whole array, so it stays on the event kernel (as before this lane):
+    // only the result is compared
+    let d = elaborate_src("na_rm", &src);
+    let want = interp(&d);
+    assert!(want.1.contains("rm "), "{}", want.1);
+    assert_eq!(want, run_generated(&d, "na_rm"));
+}

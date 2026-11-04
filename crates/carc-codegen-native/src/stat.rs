@@ -4707,12 +4707,35 @@ fn plan_with(
             );
             functions += 1;
         }
+        // `CARC_DW_TABLE=1` (generation time): the dispatch of a dirty word is one indirect call
+        // through a table of the cluster functions (the switch is an indirect jump, a direct call
+        // and a jump back).
+        let dw_table = std::env::var_os("CARC_DW_TABLE").is_some();
         for (w, chunk) in cl_calls.chunks(64).enumerate() {
             if old_dw {
                 let _ = writeln!(
                     code,
                     "#[inline(never)]\nfn dw{w}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n  while s.dm[{w}] != 0 {{\n{}\n  }}\n}}\n",
                     chunk.join("\n")
+                );
+            } else if dw_table {
+                let tab: String = (0..chunk.len())
+                    .map(|b| format!("dc{}, ", w * 64 + b))
+                    .collect();
+                let (bd, bc) = if bounded {
+                    (
+                        "    let mut np = 0u32;\n",
+                        format!(
+                            "        np += 1;\n        if np > {lim} {{ dirty_fail(s, k); return; }}\n"
+                        ),
+                    )
+                } else {
+                    ("", String::new())
+                };
+                let _ = writeln!(
+                    code,
+                    "static DT{w}: [fn(&mut D{tdi}, &mut Kernel<World>); {}] = [{tab}];\n#[inline(never)]\nfn dw{w}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{bd}    while s.dm[{w}] != 0 {{\n{bc}        let mut hi = u64::MAX;\n        loop {{\n            let m = s.dm[{w}] & hi;\n            if m == 0 {{\n                break;\n            }}\n            let b = m.trailing_zeros() as usize;\n            s.dm[{w}] &= !(1u64 << b);\n            DT{w}[b](s, k);\n            hi = !1u64 << b;\n        }}\n    }}\n}}\n",
+                    chunk.len()
                 );
             } else {
                 let arms: String = (0..chunk.len())

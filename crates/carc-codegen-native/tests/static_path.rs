@@ -1983,6 +1983,36 @@ fn wake_domain_clusters_keep_the_result() {
     }
 }
 
+/// `CARC_DW_TABLE=1` (lane v8-dispatch): the dirty words dispatch through a table of the cluster
+/// functions (an indirect call) instead of a `match`; the result is the interpreter's, also with
+/// clusters of one to three steps (many words' worth of bits, bit 63 included by the loop form).
+#[test]
+fn dirty_word_table_dispatch_keeps_the_result() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/fuse_internal.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    for dom in [false, true] {
+        unsafe {
+            std::env::set_var("CARC_DW_TABLE", "1");
+            if dom {
+                std::env::set_var("CARC_DOMAIN", "4");
+                std::env::set_var("CARC_DOM_MIN", "1");
+                std::env::set_var("CARC_DOM_MAX", "2");
+            }
+        }
+        let got = run_generated(&d, &format!("dw_table_{dom}"));
+        let src = last_source();
+        unsafe {
+            std::env::remove_var("CARC_DW_TABLE");
+            std::env::remove_var("CARC_DOMAIN");
+            std::env::remove_var("CARC_DOM_MIN");
+            std::env::remove_var("CARC_DOM_MAX");
+        }
+        assert_eq!(want, got, "native with CARC_DW_TABLE=1 (domain {dom}) differs");
+        assert!(src.contains("static DT0:"), "the dispatch table is emitted");
+    }
+}
+
 /// The sequential constant pass (lane v8-seqconst, on by default, `CARC_NO_SEQCONST=1` off): flops that
 /// never leave their initial value and wires tied to constants are folded away; the result equals the
 /// interpreter's and the static part is smaller. The reset-1 register `ones` (initial 0, reset 1) is not

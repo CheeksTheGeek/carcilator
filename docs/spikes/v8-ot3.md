@@ -165,11 +165,13 @@ count; the kernel work (section 2) was the part that moved the wall time.
 
 ## 4. Verification
 
-Frozen binary `808f3d1` (the later commits are documentation); `-j 2`, CPUs 16-19. Filter: scheduling filter plus
-`t_(x_|four|wide|func|latch|event|timing|wait|fork|hier|vpi|assoc)`, 713 tests (`t_fork_finish` excluded: with this
-simulator and every earlier lane head back to aa22e5d it prints `*-* All Finished *-*` forever after `$finish` inside
-`forever fork ... join_any` — 1.5 GB of output in two minutes natively; baseline TSV says native pass and interp fail; I did not
-chase it, it is not caused by this lane: the binary of aa22e5d does the same):
+Frozen binary `808f3d1`; the later commit `2f2d073` is behaviour-neutral (a type alias for the loop nodes in
+`carc-schedule/src/build.rs`, `cargo fmt` of `kernel.rs`/`design.rs`) and was checked by rerunning the `carc-schedule`,
+`carc-analyze` and `carcilator-rt` tests and `cargo clippy` (clean) on it. Regress `-j 2`, CPUs 16-19. Filter: scheduling filter plus
+`t_(x_|four|wide|func|latch|event|timing|wait|fork|hier|vpi|assoc)`, 713 tests (`t_fork_finish` excluded: it is a
+pass -> fail **inherited at aa22e5d**, not caused by this lane — the aa22e5d binary prints `*-* All Finished *-*` forever after
+`$finish` inside `forever fork ... join_any` (1.5 GB of output in two minutes natively; `regress-status-native.tsv` says pass,
+`regress-status-v2.tsv` fail), and the output would fill the disk; I did not chase the cause):
 
 | run | pass | baseline pass on the same tests | pass -> fail | fail -> pass |
 |---|---|---|---|---|

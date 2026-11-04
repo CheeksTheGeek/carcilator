@@ -62,10 +62,12 @@ pub(crate) fn set_comb_levels(m: std::collections::HashMap<(usize, usize), u32>)
     COMB_LEVEL.with(|c| *c.borrow_mut() = m);
 }
 
-/// `k.set_level(t, L);` for a combinational process, or nothing when its depth is unknown or 0
-/// (`CARC_NO_COMB_LEVELS=1` switches the ordering off).
+/// `k.set_level(t, L);` for a combinational process, or nothing when its depth is unknown or 0.
+/// Off unless `CARC_COMB_LEVELS=1` (generation time): on OpenTitan it cut activations by 4 % and
+/// changed the wall time by nothing measurable, and VeeR C906 `memcpy` ran 0-9 % slower with it
+/// (`docs/spikes/v8-ot3.md` section 2.3).
 pub(crate) fn comb_level_stmt(inst: usize, n: usize) -> String {
-    if std::env::var_os("CARC_NO_COMB_LEVELS").is_some() {
+    if std::env::var_os("CARC_COMB_LEVELS").is_none() {
         return String::new();
     }
     match COMB_LEVEL.with(|c| c.borrow().get(&(inst, n)).copied()) {

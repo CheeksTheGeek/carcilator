@@ -22,8 +22,11 @@ const PE: usize = 11;
 const NE: usize = 12;
 const PC: usize = 13;
 const NC: usize = 14;
-const NAMES: [&str; 15] = [
+const QG: usize = 15;
+const QH: usize = 16;
+const NAMES: [&str; 17] = [
     "clk", "rst", "d", "tie0", "hi", "qa", "qb", "qc", "qd", "qe", "qf", "pe", "ne", "pc", "nc",
+    "qg", "qh",
 ];
 
 fn proc_of(def: &mut Definition, kind: ProcKind, sens: Sensitivity, b: Body) {
@@ -202,6 +205,22 @@ fn dut() -> Design {
             b.ret(None);
             proc_of(def, ProcKind::AlwaysFF, edge(e, w), b.finish());
         }
+        // qg[3:0] <= 0 (never changes); qh[3:0] <= 0, qh[7:4] <= d[3:0] (does)
+        {
+            let mut b = BodyBuilder::new(&mut d.types);
+            let z = b.uint(4, 0);
+            let lo = b.uint(32, 0);
+            b.nba(BodyBuilder::slice(v(QG), lo, 4, SliceDir::Fixed), z);
+            let lo2 = b.uint(32, 0);
+            b.nba(BodyBuilder::slice(v(QH), lo2, 4, SliceDir::Fixed), z);
+            let dd = b.read(v(D), t8);
+            let z32 = b.uint(32, 0);
+            let low = b.extract(dd, z32, 4);
+            let hi = b.uint(32, 4);
+            b.nba(BodyBuilder::slice(v(QH), hi, 4, SliceDir::Fixed), low);
+            b.ret(None);
+            proc_of(def, ProcKind::AlwaysFF, edge(Edge::Pos, CLK), b.finish());
+        }
         // #100: print everything, finish
         {
             let mut b = BodyBuilder::new(&mut d.types);
@@ -252,6 +271,9 @@ fn classifies_the_flops_and_wires() {
     // qa never changes (its enable is the tied-off wire); qe holds 0 through reset 0 and enable 0
     assert!(names.contains(&"qa"), "{c:?}");
     assert!(names.contains(&"qe"), "{c:?}");
+    // a variable written only through a constant part select of its initial bits
+    assert!(names.contains(&"qg"), "{c:?}");
+    assert!(!names.contains(&"qh"), "{c:?}");
     // reset value 1 differs from the initial 0: a clock edge before reset keeps 0, then 1
     assert!(!names.contains(&"qb"), "{c:?}");
     // toggling, stimulus-written, enabled by a wire that is 1, driven by a varying input
@@ -282,6 +304,14 @@ fn removes_the_writes_and_folds_the_readers() {
                     } => {
                         writes.insert(x.index());
                     }
+                    Op::Write {
+                        place: Place::Slice(base, ..),
+                        ..
+                    } => {
+                        if let Place::Var(x) = **base {
+                            writes.insert(x.index());
+                        }
+                    }
                     Op::Read(Place::Var(x)) => {
                         reads.insert(x.index());
                     }
@@ -290,10 +320,10 @@ fn removes_the_writes_and_folds_the_readers() {
             }
         }
     }
-    for gone in [QA, QE, TIE0, HI, NE] {
+    for gone in [QA, QE, TIE0, HI, NE, QG] {
         assert!(!writes.contains(&gone), "{} is still written", NAMES[gone]);
     }
-    for kept in [QB, QC, QD, QF, PE, CLK, RST, D] {
+    for kept in [QB, QC, QD, QF, PE, CLK, RST, D, QH] {
         assert!(writes.contains(&kept), "{} lost its writer", NAMES[kept]);
     }
     assert!(!reads.contains(&HI), "reads of hi are folded");

@@ -89,6 +89,11 @@ pub struct Report {
     pub k_const: usize,
     /// Constant variables with an unknown (x/z) bit that were not used.
     pub skipped_unknown: usize,
+    /// Variables of an eligible type left out: partial or unusual writes, kind, attributes.
+    pub skipped_bad: usize,
+    pub skipped_kind: usize,
+    /// Initial value not a constant.
+    pub skipped_init: usize,
     /// Writes deleted.
     pub writes_removed: usize,
     /// Reads replaced by constants.
@@ -133,9 +138,36 @@ fn hex(c: &Cv) -> String {
 struct BodyEval {
     /// Every whole-variable write of a candidate variable in the evaluated body: the variable
     /// and the constant written, if the written value folded to one.
-    writes: Vec<(usize, Option<Cv>, bool)>,
+    writes: Vec<WriteRec>,
     /// One block ending in `Return` with no effect besides the writes.
     straight: bool,
+}
+
+/// One write to a candidate variable found in an evaluated body.
+#[derive(Clone, Debug)]
+struct WriteRec {
+    var: usize,
+    /// The constant written, if the value folded to one.
+    val: Option<Cv>,
+    /// A non-blocking write with an intra-assignment delay.
+    delayed: bool,
+    /// A constant part select `(lsb, width)`; `None`: the whole variable.
+    part: Option<(u32, u32)>,
+}
+
+/// Bits `[off +: w]` of `c`.
+fn slice_bits(c: &Cv, off: u32, w: u32) -> Option<Cv> {
+    if w == 0 || off.checked_add(w)? > c.width {
+        return None;
+    }
+    let mut out = Cv::zero(w);
+    for i in 0..w {
+        let (li, bi) = (((off + i) / 64) as usize, (off + i) % 64);
+        let (lo, bo) = ((i / 64) as usize, i % 64);
+        out.value[lo] |= ((c.value[li] >> bi) & 1) << bo;
+        out.unknown[lo] |= ((c.unknown[li] >> bi) & 1) << bo;
+    }
+    Some(out)
 }
 
 #[derive(Default)]
@@ -145,6 +177,8 @@ struct Scan {
     nwrites: Vec<u32>,
     /// A use that disqualifies the variable.
     bad: Vec<bool>,
+    /// Written by constant part selects (not a K candidate).
+    partial: Vec<bool>,
     /// Bodies reading each variable (any place rooted at it).
     readers: Vec<Vec<usize>>,
     /// Edge terms watching the whole variable; any other watcher.
@@ -169,6 +203,7 @@ fn scan(def: &Definition) -> Scan {
         writers: vec![Vec::new(); nv],
         nwrites: vec![0; nv],
         bad: vec![false; nv],
+        partial: vec![false; nv],
         readers: vec![Vec::new(); nv],
         watched: vec![Vec::new(); nv],
         watched_other: vec![false; nv],
@@ -221,6 +256,23 @@ fn scan(def: &Definition) -> Scan {
                                 }
                             } else {
                                 s.bad[v.index()] = true;
+                            }
+                        }
+                        Place::Slice(base, lsb, _, _)
+                            if matches!(**base, Place::Var(_))
+                                && b.const_value(*lsb).is_some()
+                                && matches!(
+                                    kind,
+                                    WriteKind::Blocking | WriteKind::NonBlocking { .. }
+                                ) =>
+                        {
+                            let Place::Var(v) = **base else {
+                                unreachable!()
+                            };
+                            s.nwrites[v.index()] += 1;
+                            s.partial[v.index()] = true;
+                            if s.writers[v.index()].last() != Some(&bi.index()) {
+                                s.writers[v.index()].push(bi.index());
                             }
                         }
                         p => place_vars(p, &mut |v| s.bad[v.index()] = true),
@@ -306,22 +358,36 @@ fn eval_body(
         for &vid in &blk.ops {
             let vd = &body.values[vid];
             match &vd.op {
-                Op::Write {
-                    place: Place::Var(v),
-                    value,
-                    kind,
-                } if cand[v.index()] => {
+                Op::Write { place, value, kind } => {
+                    let (v, part, known) = match place {
+                        Place::Var(v) => (*v, None, true),
+                        Place::Slice(base, lsb, w, _) => match **base {
+                            Place::Var(v) => match body.const_value(*lsb) {
+                                Some(o) if o <= u32::MAX as u64 => (v, Some((o as u32, *w)), true),
+                                // not resolvable any more: counts as a write of an unknown value
+                                _ => (v, None, false),
+                            },
+                            _ => continue,
+                        },
+                        _ => continue,
+                    };
+                    if !cand[v.index()] {
+                        continue;
+                    }
+                    let vw = types.bits_info(def.vars[v].ty).map_or(0, |i| i.width);
+                    let w = part.map_or(vw, |(_, w)| w);
                     let c = match &body.values[*value].op {
-                        Op::Const(Const::Bits(cb)) => {
-                            let w = types.bits_info(def.vars[*v].ty).map_or(0, |i| i.width);
-                            (cb.width == w).then(|| norm(cb))
-                        }
+                        Op::Const(Const::Bits(cb)) if known => (cb.width == w).then(|| norm(cb)),
                         _ => None,
                     };
                     let delayed = matches!(kind, WriteKind::NonBlocking { delay: Some(_) });
-                    ev.writes.push((v.index(), c, delayed));
+                    ev.writes.push(WriteRec {
+                        var: v.index(),
+                        val: c,
+                        delayed,
+                        part,
+                    });
                 }
-                Op::Write { .. } => {}
                 op => {
                     if op.has_effect() {
                         pure = false;
@@ -476,13 +542,15 @@ pub fn run(d: &Design, opts: &Options) -> Option<Out> {
             }
             VarKind::Variable { .. } => true,
         };
-        if !kind_ok
-            || sc.bad[i]
-            || v.attrs.public
-            || v.attrs.public_rd
-            || v.attrs.forceable
-            || v.attrs.proc_tri
-        {
+        if !kind_ok {
+            rep.skipped_kind += 1;
+            continue;
+        }
+        if sc.bad[i] {
+            rep.skipped_bad += 1;
+            continue;
+        }
+        if v.attrs.public || v.attrs.public_rd || v.attrs.forceable || v.attrs.proc_tri {
             continue;
         }
         let c = match v.init {
@@ -504,6 +572,9 @@ pub fn run(d: &Design, opts: &Options) -> Option<Out> {
                 }
             }
         };
+        if c.is_none() {
+            rep.skipped_init += 1;
+        }
         if let Some(c) = c {
             if c.has_unknown() {
                 rep.skipped_unknown += 1;
@@ -521,6 +592,7 @@ pub fn run(d: &Design, opts: &Options) -> Option<Out> {
             cand[i]
                 && !sc.writers[i].is_empty()
                 && sc.writers[i].iter().all(|&b| sc.body_comb[b])
+                && !sc.partial[i]
                 && !sc.watched_other[i]
         })
         .collect();
@@ -583,12 +655,12 @@ pub fn run(d: &Design, opts: &Options) -> Option<Out> {
             .collect();
         let mut touched: Vec<usize> = Vec::new();
         for (b, ev) in results {
-            for (v, _, _) in &ev.writes {
-                touched.push(*v);
+            for w in &ev.writes {
+                touched.push(w.var);
             }
             if let Some(old) = &contrib[b] {
-                for (v, _, _) in &old.writes {
-                    touched.push(*v);
+                for w in &old.writes {
+                    touched.push(w.var);
                 }
             }
             contrib[b] = Some(ev);
@@ -608,16 +680,20 @@ pub fn run(d: &Design, opts: &Options) -> Option<Out> {
                 if !ev.straight {
                     k_ok = false;
                 }
-                for (x, c, delayed) in &ev.writes {
-                    if *x != v {
+                for w in &ev.writes {
+                    if w.var != v {
                         continue;
                     }
-                    if *delayed {
+                    if w.delayed || w.part.is_some() {
                         k_ok = false;
                     }
-                    match c {
+                    match &w.val {
                         Some(c) => {
-                            if c != ini {
+                            let want = match w.part {
+                                None => Some(ini.clone()),
+                                Some((o, n)) => slice_bits(ini, o, n),
+                            };
+                            if want.as_ref() != Some(c) {
                                 all_init = false;
                             }
                             match &kc {
@@ -700,9 +776,12 @@ pub fn run(d: &Design, opts: &Options) -> Option<Out> {
     }
     if opts.log {
         eprintln!(
-            "carc-seqconst: vars {}, eligible {} (x/z skipped {}), proved constant {} (F {}, K {}), {} body evals in {} batches",
+            "carc-seqconst: vars {}, eligible {} (left out: partial/other writes {}, kind {}, init {}, x/z {}), proved constant {} (F {}, K {}), {} body evals in {} batches",
             rep.vars,
             rep.eligible,
+            rep.skipped_bad,
+            rep.skipped_kind,
+            rep.skipped_init,
             rep.skipped_unknown,
             consts.len(),
             rep.f_const,
@@ -738,6 +817,9 @@ pub fn run(d: &Design, opts: &Options) -> Option<Out> {
                     blk.ops.retain(|&v| {
                         !matches!(&values[v].op,
                             Op::Write { place: Place::Var(x), .. } if is_const[x.index()])
+                            && !matches!(&values[v].op,
+                            Op::Write { place: Place::Slice(base, ..), .. }
+                                if matches!(**base, Place::Var(x) if is_const[x.index()]))
                     });
                     rm += before - blk.ops.len();
                 }

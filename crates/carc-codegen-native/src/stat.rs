@@ -436,6 +436,20 @@ fn plan_with(
         ..Default::default()
     };
     let mut sch: Schedule = carc_schedule::schedule(d, &an, &so);
+    // `CARC_ATTR=1`: global unit id -> process number, to join `SCHED-ATTR` with the profile
+    if std::env::var_os("CARC_ATTR").is_some() {
+        for (iid, inst) in d.insts.iter_enumerated() {
+            for (uid, u) in an.defs[inst.def].units.iter_enumerated() {
+                if let carc_analyze::UnitOrigin::Proc(p) = u.origin {
+                    let g = an.global.gid(carc_analyze::global::UnitRef {
+                        inst: iid,
+                        unit: uid,
+                    });
+                    eprintln!("CARC-GID {} p{} {:?}", g.index(), p.index(), u.kind);
+                }
+            }
+        }
+    }
     {
         // depth of each combinational process, for the event kernel's comb queue
         let mut lv: std::collections::HashMap<(usize, usize), u32> = Default::default();

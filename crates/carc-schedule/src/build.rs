@@ -1957,6 +1957,49 @@ impl<'a> Sched<'a> {
                     *count.entry(root(i)).or_default() += 1;
                 }
             }
+            // one line per dynamic unit: its seed (root of the drag chain), reasons, loop group
+            let mut gsize: HashMap<(usize, usize), usize> = HashMap::new();
+            for (ci, sp) in split.iter().enumerate() {
+                if let Some(sp) = sp {
+                    for gi in sp.group_of.values() {
+                        *gsize.entry((ci, *gi)).or_default() += 1;
+                    }
+                }
+            }
+            for i in 0..n {
+                if self.why[i].is_empty() {
+                    continue;
+                }
+                let r = root(i);
+                let grp = cycle_of[r]
+                    .and_then(|ci| {
+                        let sp = split[ci].as_ref()?;
+                        let gi = sp.group_of.get(&r)?;
+                        Some(format!(
+                            "cyc{}:{}",
+                            g.comb.cycles[ci].units.len(),
+                            gsize[&(ci, *gi)]
+                        ))
+                    })
+                    .or_else(|| {
+                        cycle_of[r].map(|ci| format!("cyc{}:whole", g.comb.cycles[ci].units.len()))
+                    })
+                    .unwrap_or_default();
+                let w = units[UnitId::new(r)]
+                    .writes
+                    .iter()
+                    .next()
+                    .map_or_else(String::new, |a| self.cell_name(a.slot));
+                let own = units[UnitId::new(i)]
+                    .writes
+                    .iter()
+                    .next()
+                    .map_or_else(String::new, |a| self.cell_name(a.slot));
+                eprintln!(
+                    "SCHED-ATTR u={i} root={r} why={:?} rootwhy={:?} grp={grp} rootw={w} own={own}",
+                    self.why[i], self.why[r]
+                );
+            }
             let mut top: Vec<(usize, usize)> = count.into_iter().collect();
             top.sort_by_key(|x| std::cmp::Reverse(x.1));
             for (r, c) in top.into_iter().take(12) {

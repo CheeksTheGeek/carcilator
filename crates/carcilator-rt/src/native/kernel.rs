@@ -832,6 +832,25 @@ mod prof {
 impl<W> Drop for Kernel<W> {
     fn drop(&mut self) {
         prof::report(|t| self.th.get(t).map_or(0, |m| m.inst));
+        // `CARC_RT_THDUMP=1` with `CARC_RT_PROF=1`: every thread's run function (offset from the
+        // executable's load address, for `nm`), activations and samples
+        if prof::ON.load(std::sync::atomic::Ordering::Relaxed) == 1
+            && std::env::var_os("CARC_RT_THDUMP").is_some()
+        {
+            let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
+            let exe = std::fs::read_link("/proc/self/exe").unwrap_or_default();
+            let base = maps
+                .lines()
+                .find(|l| l.ends_with(exe.to_string_lossy().as_ref()))
+                .and_then(|l| u64::from_str_radix(l.split('-').next()?, 16).ok())
+                .unwrap_or(0);
+            eprintln!("THD-BASE {base:#x}");
+            for (t, m) in self.th.iter().enumerate() {
+                let a = prof::ACT[t & 0xffff].load(std::sync::atomic::Ordering::Relaxed);
+                let sm = prof::TH[t & 0xffff].load(std::sync::atomic::Ordering::Relaxed);
+                eprintln!("THD {t} {:#x} {a} {sm} {}", m.run as usize as u64, m.comb);
+            }
+        }
         if self.why_on {
             let mut v: Vec<_> = self.why_hist.iter().collect();
             v.sort_by_key(|x| std::cmp::Reverse(*x.1));

@@ -2106,7 +2106,14 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     fn std_randomize(&mut self, e: Expression<'d>, ops: &[Expression<'d>], ty: TypeId) -> ValueId {
         let sp = e.source_range();
         let mut pb = Pb::new(VarTab::default());
-        let mut targets: Vec<(Place, TypeId, u32)> = Vec::new();
+        // what to write back, in the order of the result: a scalar, the size variable of an
+        // array (skipped: the array comes back whole) or an array
+        enum T {
+            Scalar(Place, TypeId, u32),
+            Size,
+            Array(Place, TypeId, u32, u32),
+        }
+        let mut targets: Vec<T> = Vec::new();
         for a in ops {
             let target = if a.kind() == EK::Assignment {
                 a.left().unwrap_or(*a)
@@ -2116,6 +2123,75 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             let Some(tt) = target.expr_type() else {
                 continue;
             };
+            // a queue or dynamic array of integral elements
+            let tc = tt.canonical();
+            if (tc.is_queue() || tc.is_dynamically_sized_array())
+                && !tc.is_associative_array()
+                && let Some(el) = tc.element_type()
+                && let Some((aw, asg)) = geom(&el)
+                && aw <= MAXW
+                && let Some(sym) = target.referenced_symbol()
+                && target.kind() == EK::NamedValue
+                && let Some((place, pty)) = self.place(target)
+            {
+                let cur = self.b.read(place.clone(), pty);
+                pb.prog
+                    .args
+                    .push((aw | carcilator_rt::solve::ARG_ARRAY, asg));
+                pb.args.push(cur);
+                let arr_arg = (pb.args.len() - 1) as u32;
+                let int_ty = self.b.types().bits(32, true, false);
+                let size = self.b.emit(
+                    int_ty,
+                    Op::Agg {
+                        op: carc_ir::AggOp::Size,
+                        target: place.clone(),
+                        args: Vec::new(),
+                        with: None,
+                    },
+                );
+                let size_arg = self.state_arg(&mut pb, size, 32, false);
+                let K::Arg(size_cur) = size_arg.k else {
+                    unreachable!()
+                };
+                let kvar = pb.prog.vars.len() as u32;
+                let karr = pb.tab.arrays.len() as u32;
+                pb.prog.vars.push(VarDecl {
+                    w: 32,
+                    s: false,
+                    randc: false,
+                    cur: size_cur,
+                    mode: None,
+                    size_of: Some(karr),
+                });
+                pb.prog.arrays.push(carcilator_rt::solve::ArrDecl {
+                    w: aw,
+                    s: asg,
+                    size_var: kvar,
+                    cur: arr_arg,
+                    mode: None,
+                });
+                pb.tab.arrays.push(RArr {
+                    prop: sym,
+                    pidx: 0,
+                    w: aw,
+                    signed: asg,
+                    size_var: kvar,
+                });
+                pb.tab.props.insert(
+                    sym.id(),
+                    RProp {
+                        first: kvar,
+                        dyn_arr: Some(karr),
+                        dims: Vec::new(),
+                        w: aw,
+                        signed: asg,
+                    },
+                );
+                targets.push(T::Size);
+                targets.push(T::Array(place, pty, karr, aw));
+                continue;
+            }
             let Some((w, s)) = geom(&tt) else {
                 self.unsup(
                     target.source_range(),
@@ -2152,7 +2228,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             {
                 pb.locals.insert(sym.id(), (k, w, s));
             }
-            targets.push((place, pty, w));
+            targets.push(T::Scalar(place, pty, w));
         }
         let mut cons = Vec::new();
         if let Some(inline) = e.randomize_inline_constraints() {
@@ -2195,16 +2271,29 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.b.branch(ok, okb, done);
         self.b.switch_to(okb);
         let mut off = 0u32;
-        for (place, pty, w) in targets {
-            let vt = self.b.types().bits(w, false, false);
-            let v = self.sys_emit(
-                vt,
-                SysFn::RandOut(RandOut::Val { off, w }),
-                vec![Arg::Val(res)],
-            );
-            off += w.div_ceil(8).max(1);
-            let v = self.convert(v, pty);
-            self.b.write(place, v, WriteKind::Blocking);
+        for t in targets {
+            match t {
+                T::Scalar(place, pty, w) => {
+                    let vt = self.b.types().bits(w, false, false);
+                    let v = self.sys_emit(
+                        vt,
+                        SysFn::RandOut(RandOut::Val { off, w }),
+                        vec![Arg::Val(res)],
+                    );
+                    off += w.div_ceil(8).max(1);
+                    let v = self.convert(v, pty);
+                    self.b.write(place, v, WriteKind::Blocking);
+                }
+                T::Size => off += 4,
+                T::Array(place, pty, idx, w) => {
+                    let v = self.sys_emit(
+                        pty,
+                        SysFn::RandOut(RandOut::Arr { idx, w }),
+                        vec![Arg::Val(res)],
+                    );
+                    self.b.write(place, v, WriteKind::Blocking);
+                }
+            }
         }
         self.b.jump(done);
         self.b.switch_to(done);

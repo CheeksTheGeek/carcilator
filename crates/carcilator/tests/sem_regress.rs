@@ -213,3 +213,13 @@ fn random_stability_of_objects() {
 fn dynamic_streaming_operators() {
     check("stream_dynamic.sv");
 }
+
+#[test]
+fn randomization_of_dynamic_arrays_and_queues() {
+    check("rand_dynarray.sv");
+}
+
+#[test]
+fn class_constructs_uvm_needs() {
+    check("class_uvm_fixes.sv");
+}

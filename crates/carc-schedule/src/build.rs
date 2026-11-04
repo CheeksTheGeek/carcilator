@@ -221,6 +221,12 @@ fn def_facts<'d>(d: &'d Design, da: &DefAnalysis, split: bool) -> DefFacts<'d> {
 type LoopNodes = (Vec<(AccessSet, AccessSet)>, Vec<usize>);
 
 /// `CARC_NO_LOOP_SPLIT=1` makes a glitching loop that cannot be proven dynamic as a whole (A/B runs).
+/// `CARC_ARRAY_LOOP_SETTLE=1` (generation time): a loop through an unpacked array is kept dynamic
+/// as a whole, as before the dirty-driven loop steps of the code generator (`stat.rs`).
+fn array_loop_settle() -> bool {
+    std::env::var_os("CARC_ARRAY_LOOP_SETTLE").is_some()
+}
+
 fn loop_split_enabled() -> bool {
     std::env::var_os("CARC_NO_LOOP_SPLIT").is_none()
 }
@@ -937,13 +943,12 @@ impl<'a> Sched<'a> {
         Some((refined, rowner))
     }
 
-    /// Do the units of a loop read and write one unpacked array? The code generator keeps such a
-    /// loop one settle step (an array write marks only the readers after the writer, so a backward
-    /// edge through an array is not iterated by dirty-driven steps, `stat.rs through_array`): a
-    /// cut-down loop of thousands of static members would then run all of them, twice, on every
-    /// evaluation that touches one, which costs more than the event kernel did (OpenTitan: three
-    /// loops of about 6000 units through the OTBN register file, +50 s). Such a loop stays
-    /// dynamic as a whole.
+    /// Do the units of a loop read and write one unpacked array? Only consulted with
+    /// `CARC_ARRAY_LOOP_SETTLE=1`: the code generator used to keep such a loop one settle step
+    /// (a cut-down loop of thousands of static members then ran all of them, twice, on every
+    /// evaluation that touched one: OpenTitan, three loops of about 6000 units through the OTBN
+    /// register file, +50 s), so it stayed dynamic as a whole. Since the loop steps are
+    /// dirty-driven per element (`stat.rs loop_arr`) that is the A/B switch only.
     fn through_array(&self, members: &[UnitId]) -> bool {
         let mut written: HashSet<CellId> = HashSet::new();
         for m in members {
@@ -1760,7 +1765,7 @@ impl<'a> Sched<'a> {
                     // rest are ordinary combinational units whose own latch rule has been applied.
                     let groups = if loop_split_enabled()
                         && c.units.len() >= 2
-                        && !self.through_array(&c.units)
+                        && !(array_loop_settle() && self.through_array(&c.units))
                     {
                         self.loop_groups(&c.units)
                     } else {

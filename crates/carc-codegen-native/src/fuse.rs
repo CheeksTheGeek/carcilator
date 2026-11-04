@@ -781,13 +781,8 @@ mod tests {
         let d = wake_domains(&rw, 6);
         assert_ne!(d[0], d[1]);
         assert_eq!(d[3], d[0], "a reader of a only wakes with a's root");
-        for k in 0..DOM_WORDS {
-            assert_eq!(
-                d[2][k],
-                d[0][k] | d[1][k],
-                "a reader of both wakes with either"
-            );
-        }
+        let union: Vec<u64> = d[0].iter().zip(&d[1]).map(|(a, b)| a | b).collect();
+        assert_eq!(d[2].to_vec(), union, "a reader of both wakes with either");
     }
 
     #[test]

@@ -57,6 +57,9 @@ pub(crate) struct ClassTable {
     pub own: HashMap<(ClassId, String), SymbolId>,
     /// Built-in `std::mailbox` / `std::semaphore` specializations (see `stdclass.rs`).
     pub std: HashMap<ClassId, crate::stdclass::StdInfo>,
+    /// The hidden `__Vm_rng` property (the per-object RNG state string, IEEE 1800-2023 18.14.3)
+    /// of a base-most class; derived classes inherit it.
+    pub rng: HashMap<ClassId, FieldId>,
     /// Embedded covergroup type to the synthesised `sample` method that evaluates its
     /// coverpoints with `this` (see `covergroup.rs`).
     pub cov: HashMap<SymbolId, (ClassId, FuncId)>,
@@ -74,6 +77,14 @@ impl ClassTable {
             }
             None => Err(format!("class type '{}'", t.to_sv_string())),
         }
+    }
+
+    /// The hidden RNG property of the base-most class above `c`.
+    pub(crate) fn rng_field(&self, mut c: ClassId) -> Option<FieldId> {
+        while let Some(b) = self.base[c.index()] {
+            c = b;
+        }
+        self.rng.get(&c).copied()
     }
 
     pub(crate) fn class_of(&self, t: &Type<'_>) -> Option<ClassId> {
@@ -342,6 +353,17 @@ impl<'d> ClassSet<'d> {
                 next_field += 1;
             }
             self.table.std.insert(cid, info);
+        }
+        // The per-object RNG (`srandom`, `get_randstate`, `set_randstate`): one hidden string
+        // property of every base-most class. `CARC_NO_CLASS_RNG=1` leaves it out.
+        if base.is_none()
+            && !self.table.std.contains_key(&cid)
+            && std::env::var_os("CARC_NO_CLASS_RNG").is_none()
+        {
+            let f = FieldId::new(next_field as usize);
+            next_field += 1;
+            fields.push((Symbol::new("__Vm_rng"), out.types.string()));
+            self.table.rng.insert(cid, f);
         }
         self.nfields[cid.index()] = next_field;
         let mut vtable = base.map_or_else(Vec::new, |b| out.classes[b].vtable.clone());
@@ -729,6 +751,65 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     }
 
     /// The place of the class property `f` of the object `h` (`None`: not a property).
+    /// `srandom(seed)`, `get_randstate()` and `set_randstate(s)` of a class object (IEEE 1800-2023
+    /// 18.13.3-18.13.5): they act on the hidden RNG property of the object's base-most class.
+    pub(crate) fn rng_method(
+        &mut self,
+        e: Expression<'d>,
+        sub: SSym<'d>,
+        ty: TypeId,
+    ) -> Option<carc_ir::ValueId> {
+        use carc_ir::{Arg, SysFn, WriteKind};
+        let name = sub.name();
+        if !matches!(name, "srandom" | "get_randstate" | "set_randstate") {
+            return None;
+        }
+        let sp = e.source_range();
+        let formals = sub.subroutine_arguments().count();
+        let mut args = e.operands();
+        let recv = match e.call_this_class() {
+            Some(te) => {
+                if args.len() > formals {
+                    args.remove(0);
+                }
+                self.expr(te)
+            }
+            None => self.this_value(sp)?,
+        };
+        let rty = self.b.ty(recv);
+        let cid = match self.b.types().get(rty) {
+            carc_ir::Type::Class(c) => *c,
+            _ => return None,
+        };
+        let fid = self.cx.classes.rng_field(cid)?;
+        let st = self.b.types().string();
+        let place = Place::ClassField(recv, fid);
+        self.set_loc(sp);
+        let v = match name {
+            "get_randstate" => {
+                let cur = self.b.read(place.clone(), st);
+                let s = self.sys_emit(st, SysFn::RngEnsure, vec![Arg::Val(cur)]);
+                self.b.write(place, s, WriteKind::Blocking);
+                s
+            }
+            "set_randstate" => {
+                let cur = self.b.read(place.clone(), st);
+                let new = self.expr(*args.first()?);
+                let s = self.sys_emit(st, SysFn::RngSet, vec![Arg::Val(cur), Arg::Val(new)]);
+                self.b.write(place, s, WriteKind::Blocking);
+                return Some(self.b.uint(1, 0));
+            }
+            _ => {
+                let seed = self.expr(*args.first()?);
+                let s = self.sys_emit(st, SysFn::RngSeed, vec![Arg::Val(seed)]);
+                self.b.write(place, s, WriteKind::Blocking);
+                return Some(self.b.uint(1, 0));
+            }
+        };
+        let _ = ty;
+        Some(v)
+    }
+
     pub(crate) fn property_place(
         &mut self,
         h: Option<carc_ir::ValueId>,

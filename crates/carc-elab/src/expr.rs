@@ -3296,6 +3296,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
         if sub
             .subroutine_flags()
+            .contains(sv_lang::MethodFlags::BUILT_IN)
+            && let Some(v) = self.rng_method(e, sub, ty)
+        {
+            return v;
+        }
+        if sub
+            .subroutine_flags()
             .contains(sv_lang::MethodFlags::DPI_IMPORT)
         {
             return self.dpi_call(e, sub, ty);

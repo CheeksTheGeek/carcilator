@@ -163,3 +163,8 @@ fn class_specialization_named_only_in_a_method_body() {
 fn foreach_over_a_string_and_string_element_assignment() {
     check("string_foreach_putc.sv");
 }
+
+#[test]
+fn per_object_rng_srandom_get_and_set_randstate() {
+    check("class_randstate.sv");
+}

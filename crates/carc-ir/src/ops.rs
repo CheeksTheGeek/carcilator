@@ -465,6 +465,13 @@ pub enum SysFn {
     Urandom,
     /// `$urandom_range(max, min)`.
     UrandomRange,
+    /// The per-object RNG of a class instance, held in a hidden string property as its
+    /// `get_randstate` text (empty: not seeded yet). `RngEnsure(state) -> string` seeds an
+    /// empty state from the thread RNG; `RngSeed(seed) -> string` is `srandom`;
+    /// `RngSet(old, new) -> string` is `set_randstate` (keeps `old` and warns on a bad string).
+    RngEnsure,
+    RngSeed,
+    RngSet,
     /// `$countbits(v, ctrl...)` (20.9): the number of bits of `v` equal to a control value.
     /// `set` has bit 0 for `'0`, bit 1 for `'1`, bit 2 for `'x`, bit 3 for `'z`.
     CountBits {

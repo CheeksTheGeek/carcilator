@@ -4148,6 +4148,30 @@ impl<'a, 'b> Em<'a, 'b> {
                 let e = format!("BitVec::from_u64({out_w}, u64::from(k.ctx.random_i()))");
                 self.assign(vid, &e);
             }
+            SysFn::RngEnsure => {
+                let Some(a) = vals.first() else {
+                    return unsup("rng_ensure without a state");
+                };
+                let a = self.str_bytes(*a)?;
+                self.assign(vid, &format!("k.ctx.rng_ensure(&{a})"));
+            }
+            SysFn::RngSet => {
+                let (Some(a), Some(b)) = (vals.first(), vals.get(1)) else {
+                    return unsup("rng_set without states");
+                };
+                let (a, b) = (self.str_bytes(*a)?, self.str_bytes(*b)?);
+                self.assign(vid, &format!("k.ctx.rng_set(&{a}, &{b})"));
+            }
+            SysFn::RngSeed => {
+                let Some(a) = vals.first() else {
+                    return unsup("rng_seed without a seed");
+                };
+                let e = format!(
+                    "carcilator_rt::Context::rng_seed({}.to_u64().unwrap_or(0) as u32 as i32)",
+                    self.vn(*a)
+                );
+                self.assign(vid, &e);
+            }
             SysFn::RandReset {
                 scope,
                 salt,

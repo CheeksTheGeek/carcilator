@@ -469,6 +469,9 @@ impl Printer<'_> {
                 format!("{}{kind:?}({fmt:?})", if *fd { "f" } else { "" }).to_lowercase()
             }
             SysFn::SFormatF { fmt } => format!("sformatf({fmt:?})"),
+            SysFn::RngEnsure => "rng_ensure".into(),
+            SysFn::RngSeed => "rng_seed".into(),
+            SysFn::RngSet => "rng_set".into(),
             SysFn::Finish { level } => format!("finish({level})"),
             SysFn::Stop { level } => format!("stop({level})"),
             SysFn::Severity { sev, fmt } => format!("{sev:?}({fmt:?})").to_lowercase(),

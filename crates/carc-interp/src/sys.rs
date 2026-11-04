@@ -234,6 +234,20 @@ impl<'d> Interp<'d> {
                 Value::Real(self.ctx.time as f64 / self.tfactor(fr.inst).max(1) as f64)
             }
             SysFn::Random | SysFn::Urandom => Value::u(out_w, u64::from(self.ctx.random_i())),
+            SysFn::RngEnsure | SysFn::RngSet => {
+                let bytes = |k: usize| match ids.get(k).map(|v| &fr.vals[v.index()]) {
+                    Some(Value::Str(b)) => b.clone(),
+                    _ => Vec::new(),
+                };
+                Value::Str(if *f == SysFn::RngEnsure {
+                    self.ctx.rng_ensure(&bytes(0))
+                } else {
+                    self.ctx.rng_set(&bytes(0), &bytes(1))
+                })
+            }
+            SysFn::RngSeed => Value::Str(carcilator_rt::Context::rng_seed(
+                int_arg(0).unwrap_or(0) as u32 as i32,
+            )),
             SysFn::RandReset {
                 scope,
                 salt,

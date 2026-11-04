@@ -609,6 +609,16 @@ impl<'a> Sched<'a> {
     /// an evaluation nothing triggered would change its result.
     fn idempotent(&self, i: usize) -> bool {
         let u = self.unit(i);
+        // per store: what decides it (through the unit's temporaries) is not something the unit
+        // writes, so two evaluations on the same inputs store the same bits (a unit that writes
+        // `v[1]` from `v[0]` of the same variable does not read what it writes)
+        let closed = u
+            .write_deps
+            .as_ref()
+            .and_then(|v| carc_analyze::footprint::inputs_through_temps(v, &u.temps));
+        if closed.is_some_and(|v| v.iter().all(|(_, r, _)| !r.overlaps(&u.writes))) {
+            return true;
+        }
         !u.reads.subtract(&u.temps).overlaps(&u.writes)
     }
 
@@ -732,6 +742,30 @@ impl<'a> Sched<'a> {
             })
             .count();
         let selfread = members.iter().filter(|m| !self.idempotent(**m)).count();
+        for m in members.iter().filter(|m| !self.idempotent(**m)).take(3) {
+            let u = self.unit(*m);
+            let exposed = u.reads.subtract(&u.temps);
+            let names: Vec<String> = exposed
+                .iter()
+                .filter(|a| u.writes.overlaps_access(a))
+                .take(3)
+                .map(|a| {
+                    format!(
+                        "{}[{}..{}{}]",
+                        self.cell_name(a.slot),
+                        a.lo,
+                        a.hi,
+                        if a.exact { "" } else { "~" }
+                    )
+                })
+                .collect();
+            eprintln!(
+                "SCHED-SELFREAD {what} unit {m} kind {:?} class {:?} write_deps {} reads-own {names:?}",
+                u.kind,
+                u.class,
+                u.write_deps.is_some()
+            );
+        }
         let w: Vec<String> = members
             .iter()
             .take(2)

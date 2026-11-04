@@ -776,7 +776,7 @@ fn assert_settled_loop(sh: &Sh, members: &[usize]) {
     }
 }
 
-/// A feedback group with a member that reads what it writes (`u = u | ...` kept while `sel`) is
+/// A feedback group with a member that reads what it writes (`u[3:0] = u[3:0] ^ x` while `sel`) is
 /// not idempotent: re-evaluating it on unchanged inputs would change it. It stays event-driven
 /// with its partner.
 #[test]
@@ -791,7 +791,7 @@ fn feedback_member_that_reads_what_it_writes_stays_dynamic() {
     let copy = s.proc_(P::Star(vec![St::Blk(t, v(u))]));
     let acc = s.proc_(P::Comb(vec![St::If(
         v(sel),
-        vec![St::Slc(u, 0, 4, v(t)), St::Slc(u, 4, 4, xor(v(u), v(x)))],
+        vec![St::Slc(u, 4, 4, v(t)), St::Slc(u, 0, 4, xor(v(u), v(x)))],
         vec![],
     )]));
     let sh = Sh::new(&s);

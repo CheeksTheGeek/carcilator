@@ -170,6 +170,26 @@ impl<'d> Interp<'d> {
         let old = (!self.cells[c].waiters.is_empty()).then(|| self.cells[c].value.clone());
         let cell = &mut self.cells[c];
         if cell.forced && cell.force_mask.is_none() {
+            // A net driver's value is still kept (the forced value stays): a release re-resolves
+            // to what the drivers drove meanwhile (Verilator `__VforceRd`).
+            if let (Some(drv), Some(net), Value::Bits(cur)) = (driver, cell.net.as_mut(), &cell.value)
+                && !matches!(net.resolution, Resolution::User(_))
+                && steps.iter().all(|s| matches!(s, Step::Bits(..)))
+            {
+                let w = cur.width();
+                let pos = match net.drivers.iter().position(|d| d.0 == drv) {
+                    Some(p) => p,
+                    None => {
+                        net.drivers.push((drv, BitVec::all_z(w)));
+                        net.drivers.len() - 1
+                    }
+                };
+                let mut sv = Value::Bits(net.drivers[pos].1.clone());
+                set_steps(&mut sv, steps, v.clone());
+                if let Value::Bits(b) = sv {
+                    net.drivers[pos].1 = b;
+                }
+            }
             let cur = cell.value.clone();
             set_steps(cell.shadow.get_or_insert(cur), steps, v);
             return;

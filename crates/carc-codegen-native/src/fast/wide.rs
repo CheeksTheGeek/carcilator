@@ -809,6 +809,32 @@ pub fn w_ins(dst: &mut [u64], wv: u32, l: i64, w: u32, src: &[u64]) {
 #[inline(always)]
 pub fn w_shl<const N: usize>(a: &[u64; N], amt: u128, w: u32) -> [u64; N] {
     if amt >= u128::from(w) { return [0u64; N]; }
+    let (q, b) = ((amt >> 6) as usize, (amt & 63) as u32);
+    let mut r = [0u64; N];
+    for i in q..N {
+        let lo = if b != 0 && i > q { a[i - q - 1] >> (64 - b) } else { 0 };
+        r[i] = (a[i - q] << b) | lo;
+    }
+    w_mask(r, w)
+}
+#[inline(always)]
+pub fn w_shr<const N: usize>(a: &[u64; N], amt: u128, w: u32) -> [u64; N] {
+    if amt >= u128::from(w) { return [0u64; N]; }
+    let (q, b) = ((amt >> 6) as usize, (amt & 63) as u32);
+    let mut r = [0u64; N];
+    for i in 0..N - q {
+        let hi = if b != 0 && i + q + 1 < N { a[i + q + 1] << (64 - b) } else { 0 };
+        r[i] = (a[i + q] >> b) | hi;
+    }
+    r
+}
+"#;
+
+/// The old shifts of [`PRELUDE_WIDE`]: one `w_sel` window gather per limb, a compare ladder per limb
+/// on a run-time amount (`CARC_OLD_WSHIFT=1` at generation time, for an A/B run).
+const OLD_SHIFTS: &str = r#"#[inline(always)]
+pub fn w_shl<const N: usize>(a: &[u64; N], amt: u128, w: u32) -> [u64; N] {
+    if amt >= u128::from(w) { return [0u64; N]; }
     w_sel::<N>(a, w, -(amt as i64), w)
 }
 #[inline(always)]
@@ -817,3 +843,34 @@ pub fn w_shr<const N: usize>(a: &[u64; N], amt: u128, w: u32) -> [u64; N] {
     w_sel::<N>(a, w, amt as i64, w)
 }
 "#;
+
+/// The wide helpers as emitted (honours `CARC_OLD_WSHIFT`).
+pub(crate) fn prelude_wide() -> String {
+    if std::env::var_os("CARC_OLD_WSHIFT").is_none() {
+        return PRELUDE_WIDE.to_string();
+    }
+    let at = PRELUDE_WIDE
+        .find("#[inline(always)]\npub fn w_shl<")
+        .expect("w_shl in the prelude");
+    format!("{}{}", &PRELUDE_WIDE[..at], OLD_SHIFTS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_shifts_move_limbs_instead_of_gathering_windows() {
+        let at = PRELUDE_WIDE.find("pub fn w_shl<").unwrap();
+        assert!(!PRELUDE_WIDE[at..].contains("w_sel"), "w_shl/w_shr still use w_sel");
+    }
+
+    #[test]
+    fn the_old_shifts_are_kept_for_the_ab_switch() {
+        // (the env var is process-wide: only read here, never set)
+        let old = format!("{}{}", &PRELUDE_WIDE[..PRELUDE_WIDE.find("#[inline(always)]\npub fn w_shl<").unwrap()], OLD_SHIFTS);
+        assert!(old.contains("w_sel::<N>(a, w, -(amt as i64), w)"));
+        assert!(old.ends_with("}\n"));
+    }
+}
+

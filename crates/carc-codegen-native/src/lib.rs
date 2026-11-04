@@ -26,6 +26,7 @@ mod dpi;
 mod dpi_stat;
 mod evalsplit;
 mod fast;
+mod fieldorder;
 mod fuse;
 mod gate;
 mod hier;

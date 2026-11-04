@@ -869,7 +869,7 @@ pub(crate) fn push_static(
         pre_rs = Some(format!(
             "{HEADER}{}{}",
             crate::fast::PRELUDE_PURE,
-            crate::fast::PRELUDE_WIDE
+            crate::fast::prelude_wide()
         ));
         let _ = writeln!(s, "use {}_pre::*;", lay.prefix);
         for g in 0..groups.len() {
@@ -877,7 +877,7 @@ pub(crate) fn push_static(
         }
     } else {
         s.push_str(crate::fast::PRELUDE_PURE);
-        s.push_str(crate::fast::PRELUDE_WIDE);
+        s.push_str(&crate::fast::prelude_wide());
         for c in p.def_code.values() {
             s.push_str(c);
         }

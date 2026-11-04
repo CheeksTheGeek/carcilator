@@ -3670,6 +3670,56 @@ fn plan_with(
             }
         }
     }
+    // ---- use-ordered field layout (`fieldorder.rs`), `CARC_LAYOUT=use` (generation time) ----
+    // rank of a variable: the cluster that writes it, else the first that reads it, else the first
+    // static unit (a clocked one) that touches it, else it is cold
+    let layout_rank: HashMap<usize, usize> =
+        if dirty_readers.is_some() && std::env::var("CARC_LAYOUT").is_ok_and(|v| v == "use") {
+            let mut wr_at: HashMap<usize, usize> = HashMap::new();
+            let mut rd_at: HashMap<usize, usize> = HashMap::new();
+            for (i, io) in ios.iter().enumerate() {
+                for v in io.1.iter().filter_map(|x| var_of(x)) {
+                    wr_at.entry(v).or_insert(i / cs);
+                }
+                for v in io.0.iter().filter_map(|x| var_of(x)) {
+                    rd_at.entry(v).or_insert(i / cs);
+                }
+            }
+            let mut other: HashMap<usize, usize> = HashMap::new();
+            for (n, u) in statics.iter().enumerate() {
+                if u.inst != top {
+                    continue;
+                }
+                if let Some((rd, wr)) = fn_io.get(&(top_def.index(), u.unit.index())) {
+                    for (pre, v, o) in rd.iter().map(|t| (&t.0, t.1, t.2)) {
+                        if pre == "s" && o == top_def {
+                            other.entry(v).or_insert(ncl + n);
+                        }
+                    }
+                    for (pre, v, o) in wr.iter().map(|t| (&t.0, t.1, t.2)) {
+                        if pre == "s" && o == top_def {
+                            other.entry(v).or_insert(ncl + n);
+                        }
+                    }
+                }
+            }
+            let mut all: HashMap<usize, usize> = other;
+            for (v, c) in rd_at {
+                all.insert(v, c);
+            }
+            for (v, c) in wr_at {
+                all.insert(v, c);
+            }
+            all
+        } else {
+            HashMap::new()
+        };
+    if !layout_rank.is_empty()
+        && let Some(src) = def_code.get_mut(&tdi)
+        && let Some(n) = crate::fieldorder::sort_fields(src, tdi, &layout_rank)
+    {
+        *src = n;
+    }
     if let Some(src) = def_code.get_mut(&tdi) {
         if dirty_readers.is_some() {
             *src = src.replacen(

@@ -34,7 +34,7 @@ mod quad;
 mod scan;
 mod wide;
 pub(crate) use quad::{CellInfo, no_quad, quad_cells};
-pub(crate) use wide::PRELUDE_WIDE;
+pub(crate) use wide::prelude_wide;
 
 /// Children (Definition per child position) of every Definition that has instances.
 pub(crate) type ChildMap = HashMap<DefId, Vec<DefId>>;
@@ -293,8 +293,9 @@ pub(crate) fn pure_module(sink: &Funcs) -> String {
     if body.is_empty() {
         return String::new();
     }
+    let prelude = prelude_wide();
     format!(
-        "#[allow(dead_code, unused, non_snake_case, clippy::all)]\npub mod pf {{\nuse super::*;\n{PRELUDE_WIDE}\n{body}}}\n"
+        "#[allow(dead_code, unused, non_snake_case, clippy::all)]\npub mod pf {{\nuse super::*;\n{prelude}\n{body}}}\n"
     )
 }
 

@@ -168,6 +168,89 @@ fn unit_failed(key: (usize, usize), why: &str) {
     UNIT_FAILED.with(|c| c.borrow_mut().push(key));
 }
 
+/// Do the dynamic and the static writers of top variable `v` write disjoint bits, so that the
+/// two sides can share its native field? Every dynamic writer needs a unit with exact bit
+/// footprints (`dyn_units` as long as `ndyn`: writers without a unit, such as DPI exports and
+/// initialisers, count against it), every static writer too, none of the static writers queues a
+/// non-blocking write (its shadow commit would take the other side's bits along), and no
+/// interval of one side meets one of the other. Writes of different bits commute, and the waiters
+/// of the field are told the whole value by whichever side changed it.
+#[allow(clippy::too_many_arguments)]
+fn bit_disjoint_writers(
+    an: &carc_analyze::Analysis,
+    top_def: carc_ir::DefId,
+    v: usize,
+    dyn_units: Option<&[Option<usize>]>,
+    ndyn: usize,
+    statics: &[UnitRef],
+    top: InstId,
+    fn_io: &BTreeMap<
+        (usize, usize),
+        (
+            Vec<(String, usize, carc_ir::DefId)>,
+            Vec<(String, usize, carc_ir::DefId, bool, bool)>,
+        ),
+    >,
+) -> bool {
+    if std::env::var_os("CARC_NO_DISJOINT_WRITERS").is_some() {
+        return false;
+    }
+    let da = &an.defs[top_def];
+    let var = carc_ir::VarId::new(v);
+    let bits = |unit: usize| -> Option<Vec<(u64, u64)>> {
+        let mut out = Vec::new();
+        for a in da.units[carc_analyze::UnitId::new(unit)].writes.iter() {
+            if da.slots.as_var(a.slot) == Some(var) {
+                if !a.exact {
+                    return None;
+                }
+                out.push((a.lo, a.hi));
+            }
+        }
+        (!out.is_empty()).then_some(out)
+    };
+    let Some(dyn_units) = dyn_units else {
+        return false;
+    };
+    if dyn_units.len() != ndyn {
+        return false;
+    }
+    let mut dbits: Vec<(u64, u64)> = Vec::new();
+    for u in dyn_units {
+        let Some(u) = u else { return false };
+        let Some(b) = bits(*u) else { return false };
+        dbits.extend(b);
+    }
+    for st in statics {
+        if st.inst != top {
+            continue;
+        }
+        let Some((_, wr)) = fn_io.get(&(top_def.index(), st.unit.index())) else {
+            continue;
+        };
+        let mine: Vec<_> = wr
+            .iter()
+            .filter(|x| x.0 == "s" && x.1 == v && x.2 == top_def)
+            .collect();
+        if mine.is_empty() {
+            continue;
+        }
+        if mine.iter().any(|x| x.3) {
+            return false;
+        }
+        let Some(sb) = bits(st.unit.index()) else {
+            return false;
+        };
+        if sb
+            .iter()
+            .any(|(lo, hi)| dbits.iter().any(|(dlo, dhi)| lo < dhi && dlo < hi))
+        {
+            return false;
+        }
+    }
+    true
+}
+
 /// Record the units of the clocked groups that wait on trigger `ti` as unable to run statically.
 fn fail_trigger_users(sch: &Schedule, ti: usize, insts: &HashMap<InstId, Inst>) {
     for g in &sch.clocked {
@@ -1093,6 +1176,9 @@ fn plan_with(
     let mut dyn_writes: BTreeSet<usize> = BTreeSet::new();
     // How many dynamic bodies write each variable (a net with one writer needs no resolution).
     let mut dyn_writers: HashMap<usize, usize> = HashMap::new();
+    // The unit of each dynamic writer of a variable (`None`: no unit known), one entry per count
+    // of `dyn_writers` that has a unit: the bits a static writer may share with it.
+    let mut dyn_wunits: HashMap<usize, Vec<Option<usize>>> = HashMap::new();
     // How many dynamic bodies wait on each variable.
     let mut dyn_readers: HashMap<usize, usize> = HashMap::new();
     // Writes that may overlap static writes of the same variable: those of a stimulus-like
@@ -1231,6 +1317,10 @@ fn plan_with(
         }
         for v in &w {
             *dyn_writers.entry(*v).or_default() += 1;
+            dyn_wunits
+                .entry(*v)
+                .or_default()
+                .push(unit.map(|u| u.index()));
         }
         dyn_writes.extend(w);
         if !is_split && let carc_ir::Sensitivity::Explicit(ev) = &p.sens {
@@ -1258,6 +1348,7 @@ fn plan_with(
             );
             for v in &iw {
                 *dyn_writers.entry(*v).or_default() += 1;
+                dyn_wunits.entry(*v).or_default().push(None);
             }
             dyn_writes.extend(iw);
             let _ = vid;
@@ -4711,7 +4802,19 @@ fn plan_with(
     // static writers at once (flat OpenTitan needed one plan of 17 s per variable otherwise).
     let mut both_written = false;
     for w in &dyn_writes {
-        if written.contains(w) && dyn_writes_excl.contains(w) {
+        if written.contains(w)
+            && dyn_writes_excl.contains(w)
+            && !bit_disjoint_writers(
+                &an,
+                top_def,
+                *w,
+                dyn_wunits.get(w).map(Vec::as_slice),
+                dyn_writers.get(w).copied().unwrap_or(0),
+                &statics,
+                top,
+                &fn_io,
+            )
+        {
             // the static writers of the variable go to the event kernel (replan)
             for u in &statics {
                 if u.inst == top

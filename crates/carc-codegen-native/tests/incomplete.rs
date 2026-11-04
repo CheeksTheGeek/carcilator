@@ -32,6 +32,11 @@ fn elaborate_src(name: &str, src: &str) -> carc_ir::Design {
 
 /// Native equals the interpreter, the static path is taken and nothing is forced dynamic.
 fn check(name: &str, src: &str, expect: &str) {
+    check_forced(name, src, expect, 0);
+}
+
+/// As [`check`], with exactly `forced` units the emitter still cannot express.
+fn check_forced(name: &str, src: &str, expect: &str, forced: usize) {
     let d = elaborate_src(name, src);
     let want = interp(&d);
     assert!(
@@ -44,7 +49,7 @@ fn check(name: &str, src: &str, expect: &str) {
     assert!(last_static_units() > 0, "{name}: nothing static");
     assert_eq!(
         last_forced_dynamic(),
-        0,
+        forced,
         "{name}: units the emitter could not express stayed on the event kernel"
     );
 }
@@ -248,5 +253,37 @@ module top;
 endmodule
 "#,
         "oob ",
+    );
+}
+
+/// One vector written bit by bit by continuous assignments, one of them event-driven (a `real`
+/// operand keeps it, and the `real` register's clocked update, on the kernel): the static writers of the other bits stay static, the two
+/// sides share the native field (they used to follow the dynamic writer, `written by both`).
+#[test]
+fn static_writers_of_other_bits_share_a_field_with_a_dynamic_writer() {
+    check_forced(
+        "inc_bitshare",
+        r#"
+module top;
+  logic clk = 0;
+  real r = 0.0;
+  logic [7:0] v;
+  int n = 0;
+  always #5 clk = ~clk;
+  always @(posedge clk) begin n <= n + 1; r <= r + 1.5; end
+  assign v[0] = 1'($rtoi(r) & 1);
+  assign v[1] = n[0];
+  assign v[2] = n[1] ^ n[0];
+  assign v[7:3] = 5'(n);
+  logic [7:0] w;
+  always @(v) w = v ^ 8'h5a;
+  initial begin
+    #93 $display("bitshare %h %h %0d", v, w, n);
+    $finish;
+  end
+endmodule
+"#,
+        "bitshare ",
+        2,
     );
 }

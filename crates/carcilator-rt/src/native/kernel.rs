@@ -24,7 +24,7 @@
 //! event `iff` guards.
 
 use super::bitvec::{Bit, BitVec};
-use super::dynv::Value;
+use super::dynv::{Step, Value};
 use crate::context::Context;
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, VecDeque};
@@ -363,6 +363,59 @@ pub struct Thread<W> {
     /// Block a thread whose first part ran as a static unit resumes at (`u32::MAX`: none); set
     /// by [`Kernel::delay_cont`] / [`Kernel::subscribe_cont`], read once by the thread function.
     pub cont: u32,
+    /// Depth of a combinational thread in the design's combinational network (longest chain of
+    /// combinational units ahead of it, [`Kernel::set_level`]); the comb queues run the
+    /// shallowest woken thread first.
+    pub level: u32,
+}
+
+/// The comb regions' queue: woken threads by level, first in first out within a level. A thread
+/// whose inputs are computed by other woken threads then runs after them (once, on the settled
+/// inputs) instead of in wake-up order, where it ran once per input that arrived late.
+struct LevelQ<W> {
+    b: Vec<VecDeque<Item<W>>>,
+    /// No bucket below this one holds an item.
+    lo: usize,
+    n: usize,
+}
+
+/// Deepest level kept apart (deeper threads share the last bucket).
+const MAX_LEVEL: usize = 8191;
+
+impl<W> LevelQ<W> {
+    fn new() -> Self {
+        LevelQ {
+            b: Vec::new(),
+            lo: usize::MAX,
+            n: 0,
+        }
+    }
+    fn push(&mut self, level: u32, it: Item<W>) {
+        let l = (level as usize).min(MAX_LEVEL);
+        if l >= self.b.len() {
+            self.b.resize_with(l + 1, VecDeque::new);
+        }
+        self.b[l].push_back(it);
+        self.lo = self.lo.min(l);
+        self.n += 1;
+    }
+    fn pop(&mut self) -> Option<Item<W>> {
+        if self.n == 0 {
+            return None;
+        }
+        while self.b[self.lo].is_empty() {
+            self.lo += 1;
+        }
+        self.n -= 1;
+        let it = self.b[self.lo].pop_front();
+        if self.n == 0 {
+            self.lo = usize::MAX;
+        }
+        it
+    }
+    fn is_empty(&self) -> bool {
+        self.n == 0
+    }
 }
 
 /// The default region (comb or active, by [`Thread::comb`]).
@@ -386,6 +439,52 @@ struct Waiter {
     thread: u32,
     epoch: u64,
     terms: Terms,
+}
+
+/// A cell's list entry: the waiter that wants to hear about the cell, and, when its only term on
+/// the cell is a plain value comparison, a copy of that term's state, so that a notification
+/// that changes nothing the term watches is dismissed from the list alone, without touching the
+/// waiter (a 100-bit variable with 48 bit-select waiters took 48 cache misses per store, of
+/// which two fired).
+#[derive(Clone, Copy)]
+struct Ent {
+    /// Notification order, see [`Kernel::wkey`].
+    key: u64,
+    /// The value (kind 1: low half, `b` the high half) or value plane (kind 2) the term last
+    /// saw, and the unknown plane (kind 2).
+    a: u64,
+    b: u64,
+    wid: u32,
+    /// The entry belongs to the waiter in slot `wid` while `wgen[wid]` equals this.
+    wver: u32,
+    /// Element (kind 3).
+    idx: u32,
+    /// 0: no filter; 1: a whole two-state variable of at most 128 bits (`Term::fast`); 2: a
+    /// narrow select (`Term::n4`); 3: one element of an array variable, a two-state value of at
+    /// most 128 bits (`a`, `b` as for kind 1).
+    kind: u8,
+    /// Select (kind 2): offset and width.
+    lsb: u8,
+    nw: u8,
+}
+
+impl Ent {
+    fn new(key: u64, wid: u32, wver: u32) -> Self {
+        Ent {
+            key,
+            a: 0,
+            b: 0,
+            wid,
+            wver,
+            idx: 0,
+            kind: 0,
+            lsb: 0,
+            nw: 0,
+        }
+    }
+    fn lv(&self) -> u128 {
+        u128::from(self.a) | (u128::from(self.b) << 64)
+    }
 }
 
 /// A timed queue entry: ordered by time, then by insertion.
@@ -483,21 +582,21 @@ pub struct Kernel<W> {
     waiters: Vec<Option<Waiter>>,
     /// Vacated `waiters` slots, reused by `subscribe`.
     free_waiters: Vec<u32>,
-    /// Per waiter slot, how many `cell_waiters` entries name it (live or stale), so that
-    /// `subscribe` only searches a cell's list for a duplicate when a stale entry can exist.
-    in_lists: Vec<u32>,
+    /// Per waiter slot, a number that changes whenever the slot's waiter is vacated: an entry
+    /// of an older number is stale (see [`Ent::wver`]).
+    wgen: Vec<u32>,
     /// Per cell, the waiters sorted by notification order: `(key, waiter slot)`, see
     /// [`Kernel::wkey`]. The key of a slot's current thread is fixed, so the list is kept sorted
     /// on insertion instead of sorting a copy on every notification.
-    cell_waiters: Vec<Vec<(u64, u32)>>,
+    cell_waiters: Vec<Vec<Ent>>,
     heap: u32,
     /// The thread being run (`process::self()`).
     pub(crate) cur: u32,
     /// `1 +` the thread whose body is running, 0 between runs.
     running: u32,
     active: VecDeque<Item<W>>,
-    comb: VecDeque<Item<W>>,
-    comb_late: VecDeque<Item<W>>,
+    comb: LevelQ<W>,
+    comb_late: LevelQ<W>,
     inactive: VecDeque<Item<W>>,
     nba: VecDeque<Item<W>>,
     /// Observed and Reactive regions (`carc-interp` `regions.observed`/`regions.reactive`).
@@ -526,6 +625,8 @@ pub struct Kernel<W> {
     /// `CARC_RT_STATS`: counters over the whole run (thread activations, notifications, waiters
     /// examined, waiters sorted, static evaluations).
     stats: [u64; 5],
+    /// `CARC_RT_STATS=cells`: per cell, notifications, waiter checks and waiters that fired.
+    cell_stats: Vec<[u64; 3]>,
     /// Counters the generated code bumps (`CARC_PROF_GEN=1`): comb steps run, clocked unit calls.
     pub counts: [u64; 16],
     /// Zero-delay loop guard (0 = 50 million).
@@ -731,6 +832,25 @@ mod prof {
 impl<W> Drop for Kernel<W> {
     fn drop(&mut self) {
         prof::report(|t| self.th.get(t).map_or(0, |m| m.inst));
+        // `CARC_RT_THDUMP=1` with `CARC_RT_PROF=1`: every thread's run function (offset from the
+        // executable's load address, for `nm`), activations and samples
+        if prof::ON.load(std::sync::atomic::Ordering::Relaxed) == 1
+            && std::env::var_os("CARC_RT_THDUMP").is_some()
+        {
+            let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
+            let exe = std::fs::read_link("/proc/self/exe").unwrap_or_default();
+            let base = maps
+                .lines()
+                .find(|l| l.ends_with(exe.to_string_lossy().as_ref()))
+                .and_then(|l| u64::from_str_radix(l.split('-').next()?, 16).ok())
+                .unwrap_or(0);
+            eprintln!("THD-BASE {base:#x}");
+            for (t, m) in self.th.iter().enumerate() {
+                let a = prof::ACT[t & 0xffff].load(std::sync::atomic::Ordering::Relaxed);
+                let sm = prof::TH[t & 0xffff].load(std::sync::atomic::Ordering::Relaxed);
+                eprintln!("THD {t} {:#x} {a} {sm} {}", m.run as usize as u64, m.comb);
+            }
+        }
         if self.why_on {
             let mut v: Vec<_> = self.why_hist.iter().collect();
             v.sort_by_key(|x| std::cmp::Reverse(*x.1));
@@ -756,6 +876,30 @@ impl<W> Drop for Kernel<W> {
                 s[3],
                 s[4]
             );
+            if !self.cell_stats.is_empty() {
+                let mut v: Vec<(usize, [u64; 3])> = self
+                    .cell_stats
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .filter(|(_, c)| c[0] != 0)
+                    .collect();
+                v.sort_by_key(|x| std::cmp::Reverse(x.1[1]));
+                let total: u64 = v.iter().map(|x| x.1[1]).sum();
+                eprintln!(
+                    "CARC_RT_STATS cells with notifications {} checks {total}",
+                    v.len()
+                );
+                for (c, st) in v.iter().take(40) {
+                    eprintln!(
+                        "CARC_RT_STATS cell {c} notifies={} checks={} fires={} waiters_now={}",
+                        st[0],
+                        st[1],
+                        st[2],
+                        self.cell_waiters[*c].len()
+                    );
+                }
+            }
             if self.counts.iter().any(|c| *c != 0) {
                 eprintln!(
                     "CARC_RT_STATS counts comb_steps_run={} run_dirty_passes={} evals_with_fire={} groups_fired={} again_entries={} ph1_entries={} loop_iters={}",
@@ -792,13 +936,13 @@ impl<W> Kernel<W> {
             th: Vec::new(),
             waiters: Vec::new(),
             free_waiters: Vec::new(),
-            in_lists: Vec::new(),
+            wgen: Vec::new(),
             // One more cell than the model has: the heap cell (`Kernel::heap_cell`).
             cell_waiters: (0..=ncells).map(|_| Vec::new()).collect(),
             heap: ncells as u32,
             active: VecDeque::new(),
-            comb: VecDeque::new(),
-            comb_late: VecDeque::new(),
+            comb: LevelQ::new(),
+            comb_late: LevelQ::new(),
             inactive: VecDeque::new(),
             nba: VecDeque::new(),
             observed: VecDeque::new(),
@@ -818,6 +962,11 @@ impl<W> Kernel<W> {
             running: 0,
             activations: 0,
             stats: [0; 5],
+            cell_stats: if std::env::var("CARC_RT_STATS").is_ok_and(|v| v == "cells") {
+                vec![[0; 3]; ncells + 1]
+            } else {
+                Vec::new()
+            },
             counts: [0; 16],
             max_activations: std::env::var("CARC_RT_MAXACT")
                 .ok()
@@ -1085,6 +1234,7 @@ impl<W> Kernel<W> {
             run_gen: 0,
             persist: false,
             cont: u32::MAX,
+            level: 0,
         });
         (self.th.len() - 1) as u32
     }
@@ -1103,6 +1253,11 @@ impl<W> Kernel<W> {
         t
     }
 
+    /// Set the depth of a combinational thread (see [`Thread::level`]); 0 when unknown.
+    pub fn set_level(&mut self, tid: u32, level: u32) {
+        self.th[tid as usize].level = level;
+    }
+
     /// Queue a runnable thread in the region its kind runs in.
     fn push_run(&mut self, tid: u32) {
         let m = &self.th[tid as usize];
@@ -1110,8 +1265,8 @@ impl<W> Kernel<W> {
         match m.region {
             REGION_OBSERVED => self.observed.push_back(it),
             REGION_REACTIVE => self.reactive.push_back(it),
-            _ if m.comb_late => self.comb_late.push_back(it),
-            _ if m.comb => self.comb.push_back(it),
+            _ if m.comb_late => self.comb_late.push(m.level, it),
+            _ if m.comb => self.comb.push(m.level, it),
             _ => self.active.push_back(it),
         }
     }
@@ -1310,11 +1465,10 @@ impl<W> Kernel<W> {
         m.epoch += 1;
         let epoch = m.epoch;
         let wid = self.free_waiters.pop().unwrap_or(self.waiters.len() as u32);
-        if wid as usize >= self.in_lists.len() {
-            self.in_lists.resize(wid as usize + 1, 0);
+        if wid as usize >= self.wgen.len() {
+            self.wgen.resize(wid as usize + 1, 0);
         }
-        // a recycled slot may still be listed (stale) where it was not swept since
-        let listed_before = self.in_lists[wid as usize] != 0;
+        let wver = self.wgen[wid as usize];
         let key = Self::wkey(&self.th, tid);
         let mut done: smallvec::SmallVec<[u32; 4]> = smallvec::SmallVec::new();
         for t in &terms {
@@ -1322,16 +1476,52 @@ impl<W> Kernel<W> {
                 continue;
             }
             done.push(t.cell);
-            let l = &mut self.cell_waiters[t.cell as usize];
-            if listed_before {
-                // a stale entry of the recycled slot (another thread's key) moves to its new place
-                let before = l.len();
-                l.retain(|e| e.1 != wid);
-                self.in_lists[wid as usize] -= (before - l.len()) as u32;
+            let mut e = Ent::new(key, wid, wver);
+            // a value filter only for a waiter with exactly one term on the cell
+            if terms.iter().filter(|u| u.cell == t.cell).count() == 1 && t.lval.is_none() {
+                if t.fast && t.steps.is_none() && t.get.is_none() {
+                    e.kind = 1;
+                    e.a = t.lv as u64;
+                    e.b = (t.lv >> 64) as u64;
+                } else if t.n4
+                    && t.steps.is_none()
+                    && t.get.is_none()
+                    && (0..=127).contains(&t.lsb)
+                    && t.nw <= 64
+                {
+                    e.kind = 2;
+                    e.lsb = if t.width == 0 { 0 } else { t.lsb as u8 };
+                    e.nw = t.nw as u8;
+                    e.a = t.lv as u64;
+                    e.b = t.lu;
+                }
             }
-            let pos = l.partition_point(|e| e.0 < key);
-            l.insert(pos, (key, wid));
-            self.in_lists[wid as usize] += 1;
+            // one element of an array variable (`always @*` reading `a[3]`)
+            if e.kind == 0
+                && terms.iter().filter(|u| u.cell == t.cell).count() == 1
+                && t.lval.is_none()
+                && let Some([Step::Elem(i)]) = t.steps.as_deref()
+                && t.get.is_none()
+                && t.last.width() <= 128
+                && !t.last.has_unknown()
+                && u32::try_from(*i).is_ok()
+            {
+                let p = t.last.val_plane();
+                e.kind = 3;
+                e.idx = *i as u32;
+                e.a = p[0];
+                e.b = p.get(1).copied().unwrap_or(0);
+            }
+            let wg = &self.wgen;
+            let l = &mut self.cell_waiters[t.cell as usize];
+            let pos = l.partition_point(|x| x.key < key);
+            // The thread's own entry of an earlier, vacated waiter (every re-arming thread leaves
+            // one) is overwritten in place: inserting would shift the whole list.
+            if pos < l.len() && l[pos].key == key && wg[l[pos].wid as usize] != l[pos].wver {
+                l[pos] = e;
+            } else {
+                l.insert(pos, e);
+            }
         }
         let wt = Waiter {
             thread: tid,
@@ -1343,6 +1533,12 @@ impl<W> Kernel<W> {
         } else {
             self.waiters.push(Some(wt));
         }
+    }
+
+    /// The waiter in slot `wid` is gone: its entries are stale from now on.
+    fn vacate(&mut self, wid: u32) {
+        self.waiters[wid as usize] = None;
+        self.wgen[wid as usize] = self.wgen[wid as usize].wrapping_add(1);
     }
 
     /// Has the thread a persistent subscription (see [`Thread::persist`])?
@@ -1458,17 +1654,97 @@ impl<W> Kernel<W> {
         self.stats[1] += 1;
         self.stats[2] += self.cell_waiters[cell as usize].len() as u64;
         let n = self.cell_waiters[cell as usize].len();
+        if !self.cell_stats.is_empty() {
+            let c = &mut self.cell_stats[cell as usize];
+            c[0] += 1;
+            c[1] += n as u64;
+        }
         if n > 1 {
             self.stats[3] += n as u64;
         }
         // Resumed coroutines first, in creation order, then the statically triggered
         // `always @(...)` blocks, last-defined first (the order the list is kept in). Checking
         // a waiter only wakes threads, so the list is not modified while it is walked.
+        let mut stale = 0usize;
         for i in 0..n {
-            let w = self.cell_waiters[cell as usize][i].1;
-            self.check_waiter(w, cell, now);
+            let e = self.cell_waiters[cell as usize][i];
+            if self.wgen[e.wid as usize] != e.wver {
+                stale += 1;
+                continue;
+            }
+            // The waiter's only term is a plain comparison: when the new value leaves what it
+            // watches as it was, the waiter has nothing to do and is not looked at.
+            let mut refresh: Option<(u64, u64)> = None;
+            match (e.kind, now) {
+                (1, Now::Small(_, v)) => {
+                    if v == e.lv() {
+                        continue;
+                    }
+                    refresh = Some((v as u64, (v >> 64) as u64));
+                }
+                (1, Now::Big(b)) => {
+                    let p = b.val_plane();
+                    let v = u128::from(p[0]) | p.get(1).map_or(0, |h| u128::from(*h) << 64);
+                    if v == e.lv() {
+                        continue;
+                    }
+                    refresh = Some((v as u64, (v >> 64) as u64));
+                }
+                (2, _) => {
+                    let w = u64::from(e.nw);
+                    let lsb = usize::from(e.lsb);
+                    let got = match now {
+                        Now::Big(b) if lsb as u64 + w <= u64::from(b.width()) => Some((
+                            plane_bits(b.val_plane(), lsb, u32::from(e.nw)),
+                            plane_bits(b.unk_plane(), lsb, u32::from(e.nw)),
+                        )),
+                        Now::Small(sw, v) if lsb as u64 + w <= u64::from(sw) => {
+                            let m = if e.nw >= 64 {
+                                u64::MAX
+                            } else {
+                                (1u64 << e.nw) - 1
+                            };
+                            Some((((v >> lsb) as u64) & m, 0))
+                        }
+                        _ => None,
+                    };
+                    if let Some((nv, nu)) = got {
+                        if (nv, nu) == (e.a, e.b) {
+                            continue;
+                        }
+                        refresh = Some((nv, nu));
+                    }
+                }
+                (3, Now::Val(Value::Array(arr))) => match arr.get(e.idx as usize) {
+                    // out of range: the term sees no change (`peek_steps` is `None`)
+                    None => continue,
+                    Some(Value::Bits(cur)) if cur.width() <= 128 && !cur.has_unknown() => {
+                        let p = cur.val_plane();
+                        let x = (p[0], p.get(1).copied().unwrap_or(0));
+                        if x == (e.a, e.b) {
+                            continue;
+                        }
+                        refresh = Some(x);
+                    }
+                    // unknown bits or another shape: the waiter's own comparison from now on
+                    _ => self.cell_waiters[cell as usize][i].kind = 0,
+                },
+                _ => {}
+            }
+            if self.check_waiter(e.wid, cell, now) {
+                stale += 1;
+            } else if let Some((a, b)) = refresh {
+                // the term took the new value (`check_waiter` keeps its own copy the same way)
+                let ent = &mut self.cell_waiters[cell as usize][i];
+                ent.a = a;
+                ent.b = b;
+            }
         }
-        self.sweep(cell);
+        // Stale entries stay (a re-arming thread overwrites its own) until they are half the list;
+        // a list of nothing else is emptied at once, so that the cell reads as unwatched.
+        if stale * 2 >= n && stale > 0 {
+            self.sweep(cell);
+        }
     }
 
     /// Notification order key of the waiter of thread `tid`.
@@ -1480,28 +1756,22 @@ impl<W> Kernel<W> {
         }
     }
 
-    /// Drop the ids of vacated waiters from a cell's list and recycle their slots.
+    /// Drop the entries of vacated waiters from a cell's list.
     fn sweep(&mut self, cell: u32) {
-        let ws = &self.waiters;
-        let il = &mut self.in_lists;
-        self.cell_waiters[cell as usize].retain(|e| {
-            let live = ws[e.1 as usize].is_some();
-            if !live {
-                il[e.1 as usize] -= 1;
-            }
-            live
-        });
+        let wg = &self.wgen;
+        self.cell_waiters[cell as usize].retain(|e| wg[e.wid as usize] == e.wver);
     }
 
-    fn check_waiter(&mut self, wid: u32, cell: u32, now: Now<'_>) {
+    /// Look at the waiter in slot `wid` after a store to `cell`; true if it was vacated.
+    fn check_waiter(&mut self, wid: u32, cell: u32, now: Now<'_>) -> bool {
         let Some(w) = self.waiters[wid as usize].as_mut() else {
-            return;
+            return true;
         };
         let m = &self.th[w.thread as usize];
         if !m.alive || m.epoch != w.epoch {
-            self.waiters[wid as usize] = None;
+            self.vacate(wid);
             self.free_waiters.push(wid);
-            return;
+            return true;
         }
         let mut fire = false;
         for t in &mut w.terms {
@@ -1659,20 +1929,25 @@ impl<W> Kernel<W> {
         }
         if fire {
             if self.quiet {
-                return;
+                return false;
+            }
+            if !self.cell_stats.is_empty() {
+                self.cell_stats[cell as usize][2] += 1;
             }
             let thread = w.thread;
             if self.th[thread as usize].persist {
                 if self.running != thread + 1 {
                     self.wake(thread);
                 }
-                return;
+                return false;
             }
-            self.waiters[wid as usize] = None;
+            self.vacate(wid);
             self.th[thread as usize].epoch += 1;
             self.free_waiters.push(wid);
             self.wake(thread);
+            return true;
         }
+        false
     }
 
     /// `#ticks` (already scaled to the time precision): resume the thread later.
@@ -2001,8 +2276,8 @@ impl<W> Kernel<W> {
 
     fn pop_active(&mut self) -> Option<Item<W>> {
         self.comb
-            .pop_front()
-            .or_else(|| self.comb_late.pop_front())
+            .pop()
+            .or_else(|| self.comb_late.pop())
             .or_else(|| self.active.pop_front())
     }
 
@@ -2168,6 +2443,7 @@ impl<W> Kernel<W> {
             let Some(wt) = self.waiters[wid].take() else {
                 continue;
             };
+            self.wgen[wid] = self.wgen[wid].wrapping_add(1);
             if !self.th[wt.thread as usize].alive || self.th[wt.thread as usize].epoch != wt.epoch {
                 continue;
             }
@@ -2501,5 +2777,217 @@ mod term_tests {
         assert!(term_bits(0, Edge::Change, &init, 1, 3).n4);
         assert!(term_cell(0, Edge::Change, &init).n4);
         assert!(!term_bits(0, Edge::Change, &BitVec::zero(100), 0, 70).n4);
+    }
+}
+
+#[cfg(test)]
+mod list_tests {
+    use super::*;
+
+    fn nop(_: &mut (), _: &mut Kernel<()>, _: Tc) {}
+
+    fn bv(w: u32, v: u64) -> BitVec {
+        BitVec::from_u64(w, v)
+    }
+
+    /// Forty-eight select waiters on one 48-bit cell, one per bit: a store wakes exactly the
+    /// waiters whose bit changed, whichever way the entry was filtered, across many stores.
+    #[test]
+    fn select_waiters_on_one_cell_wake_only_their_bit() {
+        let mut k: Kernel<()> = Kernel::new(Context::new(), 2);
+        let mut ts = Vec::new();
+        let mut cur = 0u64;
+        for i in 0..48u32 {
+            let t = k.new_thread(nop, 0, false);
+            k.subscribe_persistent(
+                t,
+                smallvec::smallvec![term_bits(0, Edge::Change, &bv(48, cur), i64::from(i), 1)],
+            );
+            ts.push(t);
+        }
+        let mut rng = 0x9e3779b97f4a7c15u64;
+        for _ in 0..500 {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            let next = rng & ((1u64 << 48) - 1);
+            for t in &ts {
+                k.th[*t as usize].queued = false;
+            }
+            k.active.clear();
+            k.notify(0, &bv(48, next));
+            for (i, t) in ts.iter().enumerate() {
+                let want = (cur ^ next) >> i & 1 == 1;
+                assert_eq!(
+                    k.th[*t as usize].queued, want,
+                    "bit {i} {cur:#x} -> {next:#x}"
+                );
+            }
+            cur = next;
+        }
+    }
+
+    /// Waiters on the elements of one array variable, one each: a store that changes one element
+    /// wakes only the waiter of that element, as when every waiter is compared (an element that
+    /// holds an unknown bit falls back to the general comparison and still wakes correctly).
+    #[test]
+    fn element_waiters_on_one_array_wake_only_their_element() {
+        let arr = |v: &[u64]| Value::Array(v.iter().map(|x| Value::Bits(bv(70, *x))).collect());
+        let mut k: Kernel<()> = Kernel::new(Context::new(), 2);
+        let mut cur = vec![0u64; 6];
+        let mut ts = Vec::new();
+        for i in 0..6usize {
+            let t = k.new_thread(nop, 0, false);
+            let term = term_member(0, Edge::Change, &arr(&cur), vec![Step::Elem(i)]);
+            k.subscribe_persistent(t, smallvec::smallvec![term]);
+            ts.push(t);
+        }
+        let mut rng = 0x2545f4914f6cdd1du64;
+        for round in 0..300 {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            let mut next = cur.clone();
+            next[(rng % 6) as usize] = (rng >> 8) % 4;
+            if round % 50 == 49 {
+                next = cur.clone(); // nothing changes
+            }
+            for t in &ts {
+                k.th[*t as usize].queued = false;
+            }
+            k.active.clear();
+            let mut now = arr(&next);
+            if round == 120 {
+                // an unknown bit in element 2
+                if let Value::Array(a) = &mut now {
+                    a[2] = Value::Bits(BitVec::from_planes(70, &[1], &[2]));
+                }
+            }
+            k.notify_val(0, &now);
+            for (i, t) in ts.iter().enumerate() {
+                let want = cur[i] != next[i] || (round == 120 && i == 2);
+                assert_eq!(k.th[*t as usize].queued, want, "round {round} element {i}");
+            }
+            if round == 120 {
+                // return to the two-state value: element 2 changes back from X
+                cur = next.clone();
+                for t in &ts {
+                    k.th[*t as usize].queued = false;
+                }
+                k.active.clear();
+                k.notify_val(0, &arr(&cur));
+                assert!(k.th[ts[2] as usize].queued);
+                continue;
+            }
+            cur = next;
+        }
+    }
+
+    /// A slot vacated by a firing waiter and taken by a waiter on another cell leaves a stale
+    /// entry behind in the first cell's list: it must not wake, or be taken for, the new waiter.
+    #[test]
+    fn stale_entry_of_a_recycled_slot_is_ignored() {
+        let mut k: Kernel<()> = Kernel::new(Context::new(), 2);
+        let a = k.new_thread(nop, 0, false);
+        let b = k.new_thread(nop, 0, false);
+        k.subscribe(
+            a,
+            smallvec::smallvec![term_cell(0, Edge::Change, &bv(8, 0))],
+        );
+        k.notify(0, &bv(8, 1)); // a fires, its slot is vacated
+        assert!(k.th[a as usize].queued);
+        k.th[a as usize].queued = false;
+        k.active.clear();
+        // the slot is reused by a waiter on cell 1
+        k.subscribe(
+            b,
+            smallvec::smallvec![term_cell(1, Edge::Change, &bv(8, 0))],
+        );
+        k.notify(0, &bv(8, 2));
+        assert!(
+            !k.th[b as usize].queued,
+            "stale entry woke the waiter of another cell"
+        );
+        assert!(!k.th[a as usize].queued, "a fired once and is gone");
+        k.notify(1, &bv(8, 3));
+        assert!(k.th[b as usize].queued);
+        // the first cell's list was cleaned
+        assert!(!k.watched(0));
+    }
+}
+
+#[cfg(test)]
+mod level_tests {
+    use super::*;
+
+    fn note(w: &mut Vec<u32>, _: &mut Kernel<Vec<u32>>, tc: Tc) {
+        w.push(tc.tid);
+    }
+
+    /// Run the comb threads of `levels` (woken in index order) and report the order they ran in.
+    fn order(levels: &[Option<u32>], late: &[usize]) -> Vec<u32> {
+        let mut k: Kernel<Vec<u32>> = Kernel::new(Context::new(), 1);
+        let mut ts = Vec::new();
+        for (i, l) in levels.iter().enumerate() {
+            let t = if late.contains(&i) {
+                k.new_late_comb_thread(note, 0)
+            } else {
+                k.new_comb_thread(note, 0)
+            };
+            if let Some(l) = l {
+                k.set_level(t, *l);
+            }
+            ts.push(t);
+        }
+        for t in &ts {
+            k.wake(*t);
+        }
+        let mut w = Vec::new();
+        k.drain(&mut w);
+        w
+    }
+
+    /// A comb thread runs after the shallower threads woken in the same step, first in first out
+    /// within a level; threads without a level keep wake-up order (level 0 runs first).
+    #[test]
+    fn comb_threads_run_shallowest_first() {
+        assert_eq!(
+            order(&[Some(2), Some(1), Some(1), Some(3), Some(0)], &[]),
+            [4, 1, 2, 0, 3]
+        );
+        assert_eq!(order(&[None, None, None], &[]), [0, 1, 2]);
+        // the late combinational region (`always_comb` kept on the kernel) runs after the others,
+        // levelized among itself
+        assert_eq!(
+            order(&[Some(5), Some(2), Some(3), Some(1)], &[0, 3]),
+            [1, 2, 3, 0]
+        );
+    }
+
+    /// A thread woken at a shallower level while a deeper one is queued runs first.
+    #[test]
+    fn shallower_wake_during_the_drain_goes_first() {
+        fn wake_low(w: &mut Vec<u32>, k: &mut Kernel<Vec<u32>>, tc: Tc) {
+            w.push(tc.tid);
+            if tc.tid == 1 {
+                k.wake(3);
+            }
+        }
+        let mut k: Kernel<Vec<u32>> = Kernel::new(Context::new(), 1);
+        let a = k.new_comb_thread(note, 0);
+        let b = k.new_comb_thread(wake_low, 0);
+        let c = k.new_comb_thread(note, 0);
+        let d = k.new_comb_thread(note, 0);
+        k.set_level(a, 4);
+        k.set_level(b, 1);
+        k.set_level(c, 6);
+        k.set_level(d, 2);
+        k.wake(a);
+        k.wake(b);
+        k.wake(c);
+        let mut w = Vec::new();
+        k.drain(&mut w);
+        // b (1) runs, wakes d (2) which goes ahead of a (4) and c (6)
+        assert_eq!(w, [1, 3, 0, 2]);
     }
 }

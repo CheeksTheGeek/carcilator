@@ -217,6 +217,25 @@ fn def_facts<'d>(d: &'d Design, da: &DefAnalysis, split: bool) -> DefFacts<'d> {
     }
 }
 
+/// The dependence nodes of a loop (writes, reads) and the index in the member list of each node's unit.
+type LoopNodes = (Vec<(AccessSet, AccessSet)>, Vec<usize>);
+
+/// `CARC_NO_LOOP_SPLIT=1` makes a glitching loop that cannot be proven dynamic as a whole (A/B runs).
+fn loop_split_enabled() -> bool {
+    std::env::var_os("CARC_NO_LOOP_SPLIT").is_none()
+}
+
+/// A loop cut down to the units on bit-level feedback paths (`Sched::loop_groups`).
+struct CycleSplit {
+    /// Group of each unit (by global unit index) that lies on a feedback path.
+    group_of: HashMap<usize, usize>,
+    /// The group is stateless with one fixed point (`unique_fixpoint`): its members may run as
+    /// ordinary dirty-driven steps.
+    proved: Vec<bool>,
+    /// The group is static (proved, or it sees no glitching input).
+    ok: Vec<bool>,
+}
+
 /// `CARC_NO_SPLIT=1` keeps clocked bodies that suspend on the event kernel (A/B runs).
 fn split_units_enabled() -> bool {
     std::env::var_os("CARC_NO_SPLIT").is_none()
@@ -612,6 +631,67 @@ impl<'a> Sched<'a> {
         ctl.iter().count() == 1 && ctl.iter().all(|c| self.copy_root(c) == clock)
     }
 
+    /// `CARC_SCHED_DEBUG`: why a combinational loop that glitches stays dynamic. One line per
+    /// distinct member kind (definition and source line), by instances in the loop:
+    /// hazard (keeps state on a path), reads what it writes, or other.
+    fn loop_census(&self, members: &[UnitId], what: &str) {
+        let mut by: HashMap<(usize, u32, &'static str), (usize, String)> = HashMap::new();
+        for m in members {
+            let u = self.unit(m.index());
+            let r = self.uref(m.index());
+            let def = self.d.insts[r.inst].def;
+            let (_, rr) = self.local(m.index());
+            let hazard = self.facts[def.index()].hazard[r.unit.index()];
+            let selfread = u.reads.subtract(&u.temps).overlaps(&u.writes);
+            let kind = if hazard {
+                "hazard"
+            } else if selfread {
+                "self-read"
+            } else if !matches!(u.class, UnitClass::Comb) {
+                "not-comb"
+            } else {
+                "plain"
+            };
+            let loc = match u.origin {
+                UnitOrigin::Proc(p) => self.d.defs[def].procs[p].loc,
+                _ => SrcLoc::NONE,
+            };
+            let e = by
+                .entry((def.index(), loc.line, kind))
+                .or_insert_with(|| (0, String::new()));
+            e.0 += 1;
+            if e.1.is_empty() {
+                let left: Vec<String> = u
+                    .writes
+                    .subtract(&u.must_writes)
+                    .iter()
+                    .take(3)
+                    .map(|a| format!("{}[{}..{}]", self.cell_name(a.slot), a.lo, a.hi))
+                    .collect();
+                let w: Vec<String> = u
+                    .writes
+                    .iter()
+                    .take(2)
+                    .map(|a| self.cell_name(a.slot))
+                    .collect();
+                e.1 = format!(
+                    "{}:{} {:?} writes {w:?} unwritten-on-a-path {left:?}",
+                    self.d.files.file_name(loc),
+                    loc.line,
+                    rr.unit.index()
+                );
+            }
+        }
+        let mut v: Vec<_> = by.into_iter().collect();
+        v.sort_by_key(|x| std::cmp::Reverse(x.1.0));
+        for ((_, _, kind), (n, ex)) in v.into_iter().take(12) {
+            eprintln!(
+                "SCHED-LOOPCENSUS {what} size {} {kind} x{n}: {ex}",
+                members.len()
+            );
+        }
+    }
+
     fn cell_name(&self, c: CellId) -> String {
         match self.g.cells[c].kind {
             CellKind::Var(inst, v) => {
@@ -696,16 +776,30 @@ impl<'a> Sched<'a> {
     /// without per-store dependencies is one node reading what it does not write itself (the
     /// LRM sensitivity of `always_comb`).
     fn false_loop(&self, members: &[UnitId]) -> bool {
+        let Some((nodes, _)) = self.loop_nodes(members, false) else {
+            return false;
+        };
+        self.nodes_acyclic(members.len(), &nodes)
+    }
+
+    /// The dependence nodes of a loop (see [`Sched::false_loop`]) and, per node, the index in
+    /// `members` of its unit. With `conservative` a member that keeps state, or reads what it
+    /// writes, is one node of its writes and its exposed reads (a self-edge where they overlap)
+    /// instead of ending the analysis: the loop's bit-level feedback is then found by
+    /// [`Sched::loop_groups`], and the member's state is the business of the latch rule.
+    fn loop_nodes(&self, members: &[UnitId], conservative: bool) -> Option<LoopNodes> {
         let mut nodes: Vec<(AccessSet, AccessSet)> = Vec::new();
         let mut meta: Vec<Option<carc_analyze::footprint::WriteDep>> = Vec::new();
-        for m in members {
+        let mut owner: Vec<usize> = Vec::new();
+        for (mi, m) in members.iter().enumerate() {
             let u = &self.g.units[*m];
             let r = self.uref(m.index());
-            if self.facts[self.d.insts[r.inst].def.index()].hazard[r.unit.index()] {
+            if !conservative && self.facts[self.d.insts[r.inst].def.index()].hazard[r.unit.index()]
+            {
                 if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
                     eprintln!("SCHED-FALSELOOP size {} no: stateful member", members.len());
                 }
-                return false;
+                return None;
             }
             // What the unit assigns before it reads it (`temps`) is not an input: its value in this
             // activation comes from the unit's own stores.
@@ -718,13 +812,14 @@ impl<'a> Sched<'a> {
                     for (w, r, d) in v {
                         nodes.push((w, r));
                         meta.push(Some(d));
+                        owner.push(mi);
                     }
                 }
                 // a unit that reads what it also writes may read the previous activation's value
                 // (`h2 = g2; g2 = f2;`): its result depends on history, not on the inputs alone
                 _ => {
                     let exposed = u.reads.subtract(&u.temps);
-                    if exposed.overlaps(&u.writes) {
+                    if exposed.overlaps(&u.writes) && !conservative {
                         if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
                             let w: Vec<String> = u
                                 .writes
@@ -754,10 +849,11 @@ impl<'a> Sched<'a> {
                                 u.write_deps.is_some()
                             );
                         }
-                        return false;
+                        return None;
                     }
                     nodes.push((u.writes.clone(), exposed));
                     meta.push(None);
+                    owner.push(mi);
                 }
             }
         }
@@ -773,13 +869,15 @@ impl<'a> Sched<'a> {
             }
         }
         let mut refined: Vec<(AccessSet, AccessSet)> = Vec::new();
-        for ((w, r), m) in nodes.into_iter().zip(meta) {
+        let mut rowner: Vec<usize> = Vec::new();
+        for (((w, r), m), ow) in nodes.into_iter().zip(meta).zip(owner) {
             let one = match (&m, w.as_slice()) {
                 (Some(d), [a]) if !d.aligned.is_empty() && a.exact => Some((d, *a)),
                 _ => None,
             };
             let Some((d, a)) = one else {
                 refined.push((w, r));
+                rowner.push(ow);
                 continue;
             };
             let mut pts: std::collections::BTreeSet<u64> = [a.lo, a.hi].into_iter().collect();
@@ -798,6 +896,7 @@ impl<'a> Sched<'a> {
             }
             if pts.len() > 129 {
                 refined.push((w, r));
+                rowner.push(ow);
                 continue;
             }
             let pts: Vec<u64> = pts.into_iter().collect();
@@ -820,8 +919,10 @@ impl<'a> Sched<'a> {
                 }
                 if !ok {
                     refined.push((w.clone(), r.clone()));
+                    rowner.push(ow);
                     continue;
                 }
+                rowner.push(ow);
                 refined.push((
                     AccessSet::from_raw(vec![Access {
                         slot: a.slot,
@@ -833,7 +934,240 @@ impl<'a> Sched<'a> {
                 ));
             }
         }
-        let nodes = refined;
+        Some((refined, rowner))
+    }
+
+    /// Do the units of a loop read and write one unpacked array? The code generator keeps such a
+    /// loop one settle step (an array write marks only the readers after the writer, so a backward
+    /// edge through an array is not iterated by dirty-driven steps, `stat.rs through_array`): a
+    /// cut-down loop of thousands of static members would then run all of them, twice, on every
+    /// evaluation that touches one, which costs more than the event kernel did (OpenTitan: three
+    /// loops of about 6000 units through the OTBN register file, +50 s). Such a loop stays
+    /// dynamic as a whole.
+    fn through_array(&self, members: &[UnitId]) -> bool {
+        let mut written: HashSet<CellId> = HashSet::new();
+        for m in members {
+            for a in self.unit(m.index()).writes.iter() {
+                written.insert(a.slot);
+            }
+        }
+        members.iter().any(|m| {
+            self.unit(m.index()).reads.iter().any(|a| {
+                written.contains(&a.slot)
+                    && matches!(
+                        self.g.cells[a.slot].kind,
+                        CellKind::Var(inst, v)
+                            if matches!(
+                                self.d.types.get(self.d.defs[self.d.insts[inst].def].vars[v].ty),
+                                Type::Unpacked { .. }
+                            )
+                    )
+            })
+        })
+    }
+
+    /// The members of `members` that lie on a bit-level cycle, grouped: the strongly connected
+    /// components of the dependence graph of [`Sched::loop_nodes`] (conservative nodes), with the
+    /// units of one component, and the units sharing a component through different stores, in
+    /// one group. A member in no group is not on any feedback path: it only looks cyclic
+    /// because the loop is found on units and slots. `None` when the nodes cannot be built.
+    fn loop_groups(&self, members: &[UnitId]) -> Option<Vec<Vec<UnitId>>> {
+        let (nodes, owner) = self.loop_nodes(members, true)?;
+        let n = nodes.len();
+        let mut readers: HashMap<SlotId, Vec<(usize, u64, u64)>> = HashMap::new();
+        for (i, (_, rd)) in nodes.iter().enumerate() {
+            for a in rd.iter() {
+                readers.entry(a.slot).or_default().push((i, a.lo, a.hi));
+            }
+        }
+        let mut succ: Vec<Vec<u32>> = vec![Vec::new(); n];
+        for (i, (wr, _)) in nodes.iter().enumerate() {
+            let mut seen = HashSet::new();
+            for a in wr.iter() {
+                for (j, lo, hi) in readers.get(&a.slot).into_iter().flatten() {
+                    if a.lo < *hi && *lo < a.hi && seen.insert(*j) {
+                        succ[i].push(*j as u32);
+                    }
+                }
+            }
+        }
+        // Tarjan, iterative
+        const NONE: u32 = u32::MAX;
+        let mut index = vec![NONE; n];
+        let mut low = vec![0u32; n];
+        let mut on = vec![false; n];
+        let mut comp = vec![NONE; n];
+        let mut ncomp = 0u32;
+        let mut stack: Vec<u32> = Vec::new();
+        let mut next = 0u32;
+        let mut work: Vec<(u32, u32)> = Vec::new();
+        for root in 0..n as u32 {
+            if index[root as usize] != NONE {
+                continue;
+            }
+            index[root as usize] = next;
+            low[root as usize] = next;
+            next += 1;
+            stack.push(root);
+            on[root as usize] = true;
+            work.push((root, 0));
+            while let Some(top) = work.len().checked_sub(1) {
+                let (v, at) = work[top];
+                let vi = v as usize;
+                if let Some(&w) = succ[vi].get(at as usize) {
+                    work[top].1 += 1;
+                    let wi = w as usize;
+                    if index[wi] == NONE {
+                        index[wi] = next;
+                        low[wi] = next;
+                        next += 1;
+                        stack.push(w);
+                        on[wi] = true;
+                        work.push((w, 0));
+                    } else if on[wi] {
+                        low[vi] = low[vi].min(index[wi]);
+                    }
+                } else {
+                    if low[vi] == index[vi] {
+                        while let Some(x) = stack.pop() {
+                            on[x as usize] = false;
+                            comp[x as usize] = ncomp;
+                            if x == v {
+                                break;
+                            }
+                        }
+                        ncomp += 1;
+                    }
+                    work.pop();
+                    if let Some(&(p, _)) = work.last() {
+                        low[p as usize] = low[p as usize].min(low[vi]);
+                    }
+                }
+            }
+        }
+        let mut size = vec![0u32; ncomp as usize];
+        for c in &comp {
+            size[*c as usize] += 1;
+        }
+        let mut cyclic = vec![false; ncomp as usize];
+        for c in 0..ncomp as usize {
+            cyclic[c] = size[c] > 1;
+        }
+        for (i, s) in succ.iter().enumerate() {
+            if s.contains(&(i as u32)) {
+                cyclic[comp[i] as usize] = true;
+            }
+        }
+        // `CARC_SCHED_DEBUG`: one shortest cycle through the first node of each large component
+        if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+            let mut shown = vec![false; ncomp as usize];
+            for start in 0..n {
+                let c = comp[start] as usize;
+                if !cyclic[c] || size[c] < 100 || shown[c] {
+                    continue;
+                }
+                shown[c] = true;
+                // BFS inside the component from `start` back to `start`
+                let mut prev = vec![u32::MAX; n];
+                let mut q = std::collections::VecDeque::new();
+                q.push_back(start as u32);
+                let mut found = None;
+                'bfs: while let Some(v) = q.pop_front() {
+                    for &w in &succ[v as usize] {
+                        if comp[w as usize] as usize != c {
+                            continue;
+                        }
+                        if w as usize == start {
+                            found = Some(v);
+                            break 'bfs;
+                        }
+                        if prev[w as usize] == u32::MAX {
+                            prev[w as usize] = v;
+                            q.push_back(w);
+                        }
+                    }
+                }
+                let Some(mut v) = found else { continue };
+                let mut path = vec![v];
+                while v as usize != start {
+                    v = prev[v as usize];
+                    path.push(v);
+                }
+                path.reverse();
+                eprintln!(
+                    "SCHED-CYCLE component of {} nodes, shortest cycle {} nodes:",
+                    size[c],
+                    path.len()
+                );
+                for v in path.iter().take(40) {
+                    let nm = |s: &AccessSet| -> String {
+                        s.iter()
+                            .take(3)
+                            .map(|a| {
+                                format!(
+                                    "{}[{}..{}]{}",
+                                    self.cell_name(CellId::new(a.slot.index())),
+                                    a.lo,
+                                    a.hi,
+                                    if a.exact { "" } else { "~" }
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                            .join(",")
+                    };
+                    let (w, r) = &nodes[*v as usize];
+                    let m = members[owner[*v as usize]];
+                    eprintln!(
+                        "SCHED-CYCLE   unit {} writes [{}] reads [{}]",
+                        m.index(),
+                        nm(w),
+                        nm(r)
+                    );
+                }
+            }
+        }
+        // units that share a cyclic component are one group
+        let mut uf: Vec<usize> = (0..members.len()).collect();
+        fn find(uf: &mut [usize], mut x: usize) -> usize {
+            while uf[x] != x {
+                uf[x] = uf[uf[x]];
+                x = uf[x];
+            }
+            x
+        }
+        let mut first_owner: Vec<Option<usize>> = vec![None; ncomp as usize];
+        let mut in_group = vec![false; members.len()];
+        for (i, c) in comp.iter().enumerate() {
+            let c = *c as usize;
+            if !cyclic[c] {
+                continue;
+            }
+            in_group[owner[i]] = true;
+            match first_owner[c] {
+                None => first_owner[c] = Some(owner[i]),
+                Some(f) => {
+                    let (a, b) = (find(&mut uf, f), find(&mut uf, owner[i]));
+                    uf[a] = b;
+                }
+            }
+        }
+        let mut by_root: HashMap<usize, Vec<UnitId>> = HashMap::new();
+        for (mi, m) in members.iter().enumerate() {
+            if in_group[mi] {
+                let r = find(&mut uf, mi);
+                by_root.entry(r).or_default().push(*m);
+            }
+        }
+        let mut groups: Vec<Vec<UnitId>> = by_root.into_values().collect();
+        for g in &mut groups {
+            g.sort();
+        }
+        groups.sort();
+        Some(groups)
+    }
+
+    /// Is the dependence graph of `nodes` (writes to reads, bit ranges) free of cycles?
+    fn nodes_acyclic(&self, nmembers: usize, nodes: &[(AccessSet, AccessSet)]) -> bool {
         let mut readers: HashMap<SlotId, Vec<(usize, u64, u64)>> = HashMap::new();
         for (i, (_, rd)) in nodes.iter().enumerate() {
             for a in rd.iter() {
@@ -913,7 +1247,7 @@ impl<'a> Sched<'a> {
         if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
             eprintln!(
                 "SCHED-FALSELOOP size {} nodes {n} {}",
-                members.len(),
+                nmembers,
                 if done == n {
                     "yes".to_string()
                 } else {
@@ -1379,6 +1713,8 @@ impl<'a> Sched<'a> {
         // Per cycle: is it stateless with exactly one fixed point for every input (filled when
         // the question was asked: the glitch rule below, or the placement of the step)?
         let mut proven_cycle: Vec<Option<bool>> = vec![None; g.comb.cycles.len()];
+        // Loops cut down to their bit-level feedback groups (`Sched::loop_groups`).
+        let mut split: Vec<Option<CycleSplit>> = (0..g.comb.cycles.len()).map(|_| None).collect();
         for (ci, c) in g.comb.cycles.iter().enumerate() {
             for u in &c.units {
                 cycle_of[u.index()] = Some(ci);
@@ -1417,8 +1753,74 @@ impl<'a> Sched<'a> {
                 let ok = self.false_loop(&c.units) || self.unique_fixpoint(&c.units);
                 proven_cycle[ci] = Some(ok);
                 if !ok {
-                    for u in &c.units {
-                        self.add(u.index(), DynReason::LatchGlitch);
+                    if std::env::var_os("CARC_SCHED_DEBUG").is_some() && c.units.len() >= 8 {
+                        self.loop_census(&c.units, "glitchy-loop");
+                    }
+                    // Only the units on a bit-level feedback path can hold the loop's state: the
+                    // rest are ordinary combinational units whose own latch rule has been applied.
+                    let groups = if loop_split_enabled()
+                        && c.units.len() >= 2
+                        && !self.through_array(&c.units)
+                    {
+                        self.loop_groups(&c.units)
+                    } else {
+                        None
+                    };
+                    match groups {
+                        Some(groups) => {
+                            let mut sp = CycleSplit {
+                                group_of: HashMap::new(),
+                                proved: Vec::new(),
+                                ok: Vec::new(),
+                            };
+                            for (gi, grp) in groups.iter().enumerate() {
+                                // a group only fed by itself (or by sequential logic) sees no glitch
+                                let fed = grp.iter().any(|m| {
+                                    units[*m].reads.iter().any(|a| {
+                                        g.drivers.writers(a).any(|e| {
+                                            units[e.unit].class.is_comb_like()
+                                                && !grp.contains(&e.unit)
+                                        })
+                                    })
+                                });
+                                let proved = self.unique_fixpoint(grp);
+                                let gok = !fed || proved;
+                                if !gok {
+                                    if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+                                        self.loop_census(grp, "feedback-group");
+                                    }
+                                    for u in grp {
+                                        self.add(u.index(), DynReason::LatchGlitch);
+                                    }
+                                }
+                                for u in grp {
+                                    sp.group_of.insert(u.index(), gi);
+                                }
+                                sp.ok.push(gok);
+                                sp.proved.push(proved);
+                            }
+                            if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+                                eprintln!(
+                                    "SCHED-LOOPSPLIT size {} groups {} (units {}) bad groups {} (units {})",
+                                    c.units.len(),
+                                    groups.len(),
+                                    groups.iter().map(Vec::len).sum::<usize>(),
+                                    sp.ok.iter().filter(|o| !**o).count(),
+                                    groups
+                                        .iter()
+                                        .zip(&sp.ok)
+                                        .filter(|(_, o)| !**o)
+                                        .map(|(g, _)| g.len())
+                                        .sum::<usize>()
+                                );
+                            }
+                            split[ci] = Some(sp);
+                        }
+                        None => {
+                            for u in &c.units {
+                                self.add(u.index(), DynReason::LatchGlitch);
+                            }
+                        }
                     }
                 }
             }
@@ -1467,6 +1869,11 @@ impl<'a> Sched<'a> {
             }
         }
         let mut deferred: HashMap<usize, usize> = HashMap::new();
+        // `CARC_SCHED_DEBUG`: the cells through which `ReadsDynamic` spreads (they cannot cross)
+        let mut reads_dyn_tally: Option<HashMap<CellId, usize>> =
+            std::env::var_os("CARC_SCHED_DEBUG")
+                .is_some()
+                .then(HashMap::new);
         while let Some(i) = queue.pop() {
             if relaxed && !self.timed_only(i) {
                 for a in units[UnitId::new(i)].writes.iter() {
@@ -1499,7 +1906,21 @@ impl<'a> Sched<'a> {
                 continue;
             }
             if let Some(ci) = cycle_of[i] {
-                for m in &g.comb.cycles[ci].units {
+                // a cut-down loop: only the feedback group of `i` goes along with it
+                let cut = split[ci].as_ref();
+                let grp: Vec<UnitId> = match cut {
+                    None => g.comb.cycles[ci].units.clone(),
+                    Some(sp) => match sp.group_of.get(&i) {
+                        Some(gi) => g.comb.cycles[ci]
+                            .units
+                            .iter()
+                            .copied()
+                            .filter(|m| sp.group_of.get(&m.index()) == Some(gi))
+                            .collect(),
+                        None => Vec::new(),
+                    },
+                };
+                for m in &grp {
                     if self.why[m.index()].is_empty() {
                         self.add(m.index(), DynReason::FeedsDynamic);
                         queue.push(m.index());
@@ -1524,6 +1945,9 @@ impl<'a> Sched<'a> {
                             )
                             && overlaps(a, ra)
                         {
+                            if let Some(t) = reads_dyn_tally.as_mut() {
+                                *t.entry(a.slot).or_default() += 1;
+                            }
                             self.add(*r, DynReason::ReadsDynamic);
                             parent[*r] = i;
                             queue.push(*r);
@@ -1576,6 +2000,29 @@ impl<'a> Sched<'a> {
             }
         }
 
+        if let Some(t) = reads_dyn_tally.take() {
+            let mut v: Vec<(CellId, usize)> = t.into_iter().collect();
+            v.sort_by_key(|x| std::cmp::Reverse(x.1));
+            let total: usize = v.iter().map(|x| x.1).sum();
+            eprintln!("SCHED-READSDYN total {total} over {} cells", v.len());
+            for (c, n) in v.into_iter().take(25) {
+                let info = &self.g.cells[c];
+                let why = match (&info.kind, &info.var_kind) {
+                    (CellKind::Var(inst, vid), vk) => {
+                        let def = self.d.insts[*inst].def;
+                        if self.o.opaque.contains(&(def.index(), vid.index())) {
+                            "opaque".to_string()
+                        } else if matches!(vk, Some(VarKind::Net { .. })) {
+                            format!("net/{} drivers", self.g.drivers.of_slot(c).len())
+                        } else {
+                            "?".to_string()
+                        }
+                    }
+                    _ => "other".to_string(),
+                };
+                eprintln!("SCHED-READSDYN {n} {} [{why}]", self.cell_name(c));
+            }
+        }
         if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
             // which seed (a unit dynamic for an intrinsic reason) drags in how many units
             let root = |mut i: usize| {
@@ -1589,6 +2036,49 @@ impl<'a> Sched<'a> {
                 if *p != i {
                     *count.entry(root(i)).or_default() += 1;
                 }
+            }
+            // one line per dynamic unit: its seed (root of the drag chain), reasons, loop group
+            let mut gsize: HashMap<(usize, usize), usize> = HashMap::new();
+            for (ci, sp) in split.iter().enumerate() {
+                if let Some(sp) = sp {
+                    for gi in sp.group_of.values() {
+                        *gsize.entry((ci, *gi)).or_default() += 1;
+                    }
+                }
+            }
+            for i in 0..n {
+                if self.why[i].is_empty() {
+                    continue;
+                }
+                let r = root(i);
+                let grp = cycle_of[r]
+                    .and_then(|ci| {
+                        let sp = split[ci].as_ref()?;
+                        let gi = sp.group_of.get(&r)?;
+                        Some(format!(
+                            "cyc{}:{}",
+                            g.comb.cycles[ci].units.len(),
+                            gsize[&(ci, *gi)]
+                        ))
+                    })
+                    .or_else(|| {
+                        cycle_of[r].map(|ci| format!("cyc{}:whole", g.comb.cycles[ci].units.len()))
+                    })
+                    .unwrap_or_default();
+                let w = units[UnitId::new(r)]
+                    .writes
+                    .iter()
+                    .next()
+                    .map_or_else(String::new, |a| self.cell_name(a.slot));
+                let own = units[UnitId::new(i)]
+                    .writes
+                    .iter()
+                    .next()
+                    .map_or_else(String::new, |a| self.cell_name(a.slot));
+                eprintln!(
+                    "SCHED-ATTR u={i} root={r} why={:?} rootwhy={:?} grp={grp} rootw={w} own={own}",
+                    self.why[i], self.why[r]
+                );
             }
             let mut top: Vec<(usize, usize)> = count.into_iter().collect();
             top.sort_by_key(|x| std::cmp::Reverse(x.1));
@@ -1718,11 +2208,20 @@ impl<'a> Sched<'a> {
                 let proven = std::env::var_os("CARC_NO_PROVEN_LOOPS").is_none()
                     && ci.is_some_and(|ci| {
                         let cyc = &g.comb.cycles[ci];
-                        members.len() == cyc.units.len()
-                            && members.iter().all(stateless)
-                            && *proven_cycle[ci].get_or_insert_with(|| {
-                                self.false_loop(&cyc.units) || self.unique_fixpoint(&cyc.units)
-                            })
+                        if let Some(sp) = &split[ci] {
+                            // a cut-down loop: the members off every feedback path run like
+                            // acyclic units; a feedback group must be proved
+                            members.iter().all(stateless)
+                                && members.iter().all(|m| {
+                                    sp.group_of.get(&m.index()).is_none_or(|gi| sp.proved[*gi])
+                                })
+                        } else {
+                            members.len() == cyc.units.len()
+                                && members.iter().all(stateless)
+                                && *proven_cycle[ci].get_or_insert_with(|| {
+                                    self.false_loop(&cyc.units) || self.unique_fixpoint(&cyc.units)
+                                })
+                        }
                     });
                 if std::env::var_os("CARC_LOOP_LOG").is_some() && members.len() >= 8 {
                     let ncomb = members

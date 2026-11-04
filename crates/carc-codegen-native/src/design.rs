@@ -1272,7 +1272,11 @@ fn emit_with(
                 } else {
                     "new_comb_thread"
                 };
-                let _ = writeln!(spawns, "    {{ let t = k.{ctor}(p{n}, 0); k.wake(t); }}");
+                let lv = crate::fast::comb_level_stmt(0, n);
+                let _ = writeln!(
+                    spawns,
+                    "    {{ let t = k.{ctor}(p{n}, 0);{lv} k.wake(t); }}"
+                );
             }
             _ => {
                 let line = format!("    {{ let t = k.new_thread(p{n}, 0, {st}); k.wake(t); }}\n");

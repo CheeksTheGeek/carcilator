@@ -663,6 +663,66 @@ fn unit_level_loop_that_is_acyclic_per_bit_range_stays_static() {
     assert_eq!(sh.place(cat), Placement::Comb, "{:?}", sh.reasons(cat));
 }
 
+/// The same pair, but the concatenation is an `always_comb` that assigns only while `sel` holds (it
+/// keeps state on the other path). The loop is fed by comb logic (`x`), and a stateful member used to
+/// make the whole loop dynamic. The state is not on a feedback path (bit by bit it is a chain), so the
+/// latch rule alone decides the unit, and `sel` is not computed by comb logic: both stay static, and the
+/// loop is proven, so the codegen may run its members as ordinary steps.
+#[test]
+fn stateful_member_off_every_feedback_path_does_not_make_its_loop_dynamic() {
+    let mut s = Spec::new();
+    let y = s.var("y");
+    let x = s.net("x");
+    s.proc_(P::Cont(x, inc(v(y))));
+    let sel = s.var("sel");
+    let t = s.var("t");
+    let u = s.var("u");
+    let copy = s.proc_(P::Star(vec![St::Blk(t, v(u))]));
+    let cat = s.proc_(P::Comb(vec![St::If(
+        v(sel),
+        vec![St::Slc(u, 0, 4, v(x)), St::Slc(u, 4, 4, v(t))],
+        vec![],
+    )]));
+    let sh = Sh::new(&s);
+    assert_eq!(sh.place(copy), Placement::Comb, "{:?}", sh.reasons(copy));
+    assert_eq!(sh.place(cat), Placement::Comb, "{:?}", sh.reasons(cat));
+    let loops: Vec<&CombStep> = sh
+        .ds()
+        .comb
+        .iter()
+        .filter(|st| matches!(st, CombStep::Loop { .. }))
+        .collect();
+    assert!(
+        loops
+            .iter()
+            .all(|st| matches!(st, CombStep::Loop { proven: true, .. })),
+        "{loops:?}"
+    );
+}
+
+/// A stateful member on a real feedback path (`u[3:0] = t[3:0]` while `t = u`, kept when `sel` is
+/// clear) is a latch inside a loop fed by comb logic: dynamic, with its partner.
+#[test]
+fn stateful_member_on_a_feedback_path_stays_dynamic() {
+    let mut s = Spec::new();
+    let y = s.var("y");
+    let x = s.net("x");
+    s.proc_(P::Cont(x, inc(v(y))));
+    let sel = s.var("sel");
+    let t = s.var("t");
+    let u = s.var("u");
+    let copy = s.proc_(P::Star(vec![St::Blk(t, v(u))]));
+    let cat = s.proc_(P::Comb(vec![St::If(
+        v(sel),
+        vec![St::Slc(u, 0, 4, v(t)), St::Slc(u, 4, 4, v(x))],
+        vec![],
+    )]));
+    let sh = Sh::new(&s);
+    assert_eq!(sh.place(copy), Placement::Dynamic);
+    assert_eq!(sh.place(cat), Placement::Dynamic);
+    assert!(sh.reasons(cat).contains(&DynReason::LatchGlitch));
+}
+
 /// The same pair with a real loop at bit level (`u[3:0] = t[3:0]` while `t = u`) stays dynamic.
 #[test]
 fn unit_level_loop_with_a_real_bit_cycle_stays_dynamic() {

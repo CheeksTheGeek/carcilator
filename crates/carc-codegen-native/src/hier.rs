@@ -759,7 +759,8 @@ fn emit_proc<'a>(
             } else {
                 "new_comb_thread"
             };
-            format!("    {{ let t = k.{ctor}(p{tag}{n}, {i}); {reg} k.wake(t); }}\n")
+            let lv = crate::fast::comb_level_stmt(i, n);
+            format!("    {{ let t = k.{ctor}(p{tag}{n}, {i});{lv} {reg} k.wake(t); }}\n")
         }
         _ => format!("    {{ let t = k.new_thread(p{tag}{n}, {i}, false); {reg} k.wake(t); }}\n"),
     })

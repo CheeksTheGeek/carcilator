@@ -525,6 +525,17 @@ fn plan_with(
         return unsup("more than one top");
     }
     let top = d.tops[0];
+    // `CARC_CELL_NAMES=325122,312575`: the variables of a flattened design behind the cell
+    // numbers `CARC_RT_STATS=cells` reports
+    if let Ok(l) = std::env::var("CARC_CELL_NAMES") {
+        let dd = &d.defs[d.insts[top].def];
+        for x in l.split(',').filter_map(|x| x.trim().parse::<usize>().ok()) {
+            if let Some(v) = dd.vars.get(carc_ir::VarId::new(x)) {
+                let w = d.types.bits_info(v.ty).map_or(0, |i| i.width);
+                eprintln!("carc-native: cell {x} is `{}` ({w} bits)", v.name.as_str());
+            }
+        }
+    }
     let an = carc_analyze::analyze_design(d, Default::default());
     #[allow(unused_mut)]
     // `CARC_RELAXED=1` (read by `SchedOptions::default`) selects `Strictness::Relaxed`.
@@ -549,6 +560,45 @@ fn plan_with(
         ..Default::default()
     };
     let mut sch: Schedule = carc_schedule::schedule(d, &an, &so);
+    // `CARC_ATTR=1`: global unit id -> process number, to join `SCHED-ATTR` with the profile
+    if std::env::var_os("CARC_ATTR").is_some() {
+        for (iid, inst) in d.insts.iter_enumerated() {
+            for (uid, u) in an.defs[inst.def].units.iter_enumerated() {
+                if let carc_analyze::UnitOrigin::Proc(p) = u.origin {
+                    let g = an.global.gid(carc_analyze::global::UnitRef {
+                        inst: iid,
+                        unit: uid,
+                    });
+                    eprintln!("CARC-GID {} p{} {:?}", g.index(), p.index(), u.kind);
+                }
+            }
+        }
+    }
+    {
+        // depth of each combinational process, for the event kernel's comb queue
+        let mut lv: std::collections::HashMap<(usize, usize), u32> = Default::default();
+        for (iid, inst) in d.insts.iter_enumerated() {
+            for (uid, u) in an.defs[inst.def].units.iter_enumerated() {
+                let n = match u.origin {
+                    carc_analyze::UnitOrigin::Proc(p) => p.index(),
+                    carc_analyze::UnitOrigin::Conn { body, .. } => {
+                        d.defs[inst.def].procs.len() + body.index()
+                    }
+                };
+                let g = an.global.gid(carc_analyze::global::UnitRef {
+                    inst: iid,
+                    unit: uid,
+                });
+                if let Some(l) = an.global.comb.level.get(g.index()).copied()
+                    && l != u32::MAX
+                    && l > 0
+                {
+                    lv.insert((iid.index(), n), l);
+                }
+            }
+        }
+        crate::fast::set_comb_levels(lv);
+    }
     // Logic nothing observes is not evaluated (docs/skipping.md, trick 2). `CARC_NO_DEAD=1` keeps it.
     if carc_schedule::dead::enabled() && !all_dynamic {
         let rep = carc_schedule::dead::prune_dead(&mut sch, d, &an, OBSERVE_ALL.with(|c| c.get()));

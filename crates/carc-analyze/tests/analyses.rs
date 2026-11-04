@@ -1299,6 +1299,59 @@ fn counted_loop_reading_before_writing_is_not_private() {
 }
 
 #[test]
+fn dynamic_index_store_over_bits_already_assigned_keeps_a_temporary() {
+    // t = q; t[k] = b; y = t : `t` is assigned whole before the store at an unknown index and
+    // before the read, so no activation sees a stale value of it (keymgr_ctrl's
+    // `key_state_d = key_state_q; key_state_d[cdi_sel_o] = ...`)
+    let mut m = module("t");
+    let (t, t8) = m.var("t", 8);
+    let (q, _) = m.var("q", 8);
+    let (y, _) = m.var("y", 8);
+    let (bit, tb) = m.var("b", 1);
+    let ti = m.d.types.bits(32, true, true);
+    let k = m.var_of("k", ti);
+    let p = m.comb(|bb| {
+        let qv = rd(bb, q, t8);
+        bb.assign(Place::Var(t), qv);
+        let kv = rd(bb, k, ti);
+        let bv = rd(bb, bit, tb);
+        bb.assign(BodyBuilder::index(Place::Var(t), kv), bv);
+        let tv = rd(bb, t, t8);
+        bb.assign(Place::Var(y), tv);
+    });
+    let (d, def) = m.finish();
+    let da = analyze(&d, def);
+    let u = &da.units[unit(&da, p)];
+    assert_eq!(names(&da, &d, &u.temps), vec![n("t", 0, 8)]);
+}
+
+#[test]
+fn dynamic_index_store_over_bits_not_assigned_is_not_a_temporary_beyond_the_assigned_ones() {
+    // t[0] = b; t[k] = b; y = t : the store at an unknown index may leave t[7:1] from the
+    // previous activation (only t[0], assigned and read back, is private)
+    let mut m = module("t");
+    let (t, t8) = m.var("t", 8);
+    let (y, _) = m.var("y", 8);
+    let (bit, tb) = m.var("b", 1);
+    let ti = m.d.types.bits(32, true, true);
+    let k = m.var_of("k", ti);
+    let p = m.comb(|bb| {
+        let zero = bb.sint(32, 0);
+        let bv = rd(bb, bit, tb);
+        bb.assign(BodyBuilder::index(Place::Var(t), zero), bv);
+        let kv = rd(bb, k, ti);
+        let bv = rd(bb, bit, tb);
+        bb.assign(BodyBuilder::index(Place::Var(t), kv), bv);
+        let tv = rd(bb, t, t8);
+        bb.assign(Place::Var(y), tv);
+    });
+    let (d, def) = m.finish();
+    let da = analyze(&d, def);
+    let u = &da.units[unit(&da, p)];
+    assert_eq!(names(&da, &d, &u.temps), vec![n("t", 0, 1)]);
+}
+
+#[test]
 fn store_depends_only_on_the_conditions_that_decide_it() {
     // y = a;  if (c) z = b;   => y does not depend on c, z does
     let mut m = module("t");

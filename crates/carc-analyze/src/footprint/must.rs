@@ -454,9 +454,13 @@ impl Must<'_, '_> {
                         col.wrote.push(*a);
                     }
                     cur = cur.union(&buf.finish());
-                    // an inexact store may leave bits unwritten: it makes them non-temporary
+                    // an inexact store may leave bits unwritten: it makes them non-temporary,
+                    // unless they were assigned on every path before it (a store at an unknown
+                    // index into bits `x = y;` already wrote keeps them assigned)
                     for a in set.iter().filter(|a| !a.exact) {
-                        col.bad.push(*a);
+                        for r in AccessSet::from_raw(vec![*a]).subtract(&cur).iter() {
+                            col.bad.push(*r);
+                        }
                     }
                 }
                 Op::Write { place, .. } => {

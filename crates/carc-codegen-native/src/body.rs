@@ -1390,7 +1390,15 @@ impl<'a, 'b> Em<'a, 'b> {
         }
         if let Some(c) = pr.notify {
             if pr.narr {
-                // waiters cannot watch a native array element (`loc_term`)
+                // the waiters of a waited-on array are told which element changed
+                if let Some((i, _)) = pr.native
+                    && crate::fast::arr_synced(
+                        self.cx.d.insts[carc_ir::InstId::new(self.cx.cur)].def.index(),
+                        i,
+                    )
+                {
+                    let _ = writeln!(s, "arr_sync{i}(&mut w.sd, k);");
+                }
             } else if pr.nonbit {
                 let _ = writeln!(
                     s,
@@ -1443,6 +1451,21 @@ impl<'a, 'b> Em<'a, 'b> {
     /// plain terms cover.
     fn loc_term(&mut self, pr: &PRes, edge: &str, place: &Place) -> Res<Option<String>> {
         if pr.narr {
+            // One element of a waited-on array (`arr_sync`, `stat.rs`): the index is read now,
+            // the term follows that element; out of range, nothing is watched.
+            if let (Some((i, ew)), Some(c)) = (pr.native, pr.notify)
+                && crate::fast::arr_synced(self.cx.d.insts[carc_ir::InstId::new(self.cx.cur)].def.index(), i)
+                && pr.elems.len() == 1
+                && pr.lsb.is_none()
+                && pr.dsteps.is_empty()
+                && pr.pre.is_empty()
+            {
+                let l = format!("p{}", self.next_label());
+                let lines = pr.resolve_lines(&l);
+                return Ok(Some(format!(
+                    "'{l}: {{ {lines} terms.push(term_nelem({c}, {edge}, e0 as u32, {ew}, w.sd.v{i}[e0] as u128)); }}\n"
+                )));
+            }
             return unsup(format!(
                 "event control on a native array element (NATARR:{})",
                 pr.native.map_or(0, |n| n.0)
@@ -2720,15 +2743,25 @@ impl<'a, 'b> Em<'a, 'b> {
         } else {
             format!("w.sd.v{i}")
         };
+        // the waiters of a waited-on array are told which element changed (`arr_sync`)
+        let sync = if pr.narr
+            && crate::fast::arr_synced(
+                self.cx.d.insts[carc_ir::InstId::new(self.cx.cur)].def.index(),
+                i,
+            ) {
+            format!(" arr_sync{i}(&mut w.sd, k);")
+        } else {
+            String::new()
+        };
         let tail = if pr.narr {
-            format!("{cellx} = cur;{dirty}")
+            format!("{cellx} = cur;{dirty}{sync}")
         } else {
             format!(
                 "{cellx} = cur; if k.watched({c}) {{ k.notify({c}, &bv({nw}, cur as u128)); }}{dirty}"
             )
         };
         if nba && pr.narr {
-            let tail = format!("w.sd.v{i}[ix as usize] = cur;{dirty}");
+            let tail = format!("w.sd.v{i}[ix as usize] = cur;{dirty}{sync}");
             let _ = writeln!(
                 self.out,
                 "'{l}: {{ {lines} k.nba_t(|w: &mut World, k: &mut Kernel<World>, nv: u128, ix: i64| {{ let cur: {tn} = nv as {tn}; {tail} }}, {nvt} as u128, e0 as i64); }}"

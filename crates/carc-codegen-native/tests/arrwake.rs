@@ -100,7 +100,7 @@ module top;
   logic [7:0] arr [4];
   logic [1:0] sel = 0;
   int cnt = 0;
-  int nrun = 0, nall = 0;
+  int ncst = 0, nrun = 0, nall = 0;
   always #5 clk = ~clk;
   always_ff @(posedge clk) begin
     ac[3] <= 8'(cnt * 7);
@@ -108,12 +108,14 @@ module top;
     cnt <= cnt + 1;
     sel <= sel + 1;
   end
-  always @* $display("ac3=%0d", ac[3]);
-  always @* begin nrun++; $display("sel=%0d arr[sel]=%0d", sel, arr[sel]); end
-  always @* begin nall++; $display("sum=%0d", arr[0] + arr[1] + arr[2] + arr[3]); end
+  // the prints never happen (the three blocks wake in the same time step in no defined order);
+  // the system call keeps the blocks event-driven and the counters show every wake
+  always @* begin ncst++; if (ac[3] == 8'd250) $display("ac3=%0d", ac[3]); end
+  always @* begin nrun++; if (arr[sel] == 8'd250) $display("sel=%0d", arr[sel]); end
+  always @* begin nall++; if (arr[0] + arr[1] + arr[2] + arr[3] == 8'd251) $display("sum"); end
   initial begin
     for (int i = 0; i < 4; i++) begin arr[i] = 0; ac[i] = 0; end
-    #120 $display("done nrun=%0d nall=%0d", nrun, nall);
+    #120 $display("done nrun=%0d nall=%0d ncst=%0d", nrun, nall, ncst);
     $finish;
   end
 endmodule

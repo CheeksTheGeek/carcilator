@@ -174,3 +174,44 @@ endmodule
         "pattern ",
     );
 }
+
+/// `aes_mvm(data_i, A2X)`: a function with an unpacked array input, called with a package
+/// parameter array and with a variable array.
+#[test]
+fn functions_taking_unpacked_array_inputs_run_statically() {
+    check(
+        "inc_fnarr",
+        r#"
+package pk;
+  localparam logic [7:0] A2X [8] = '{8'h98, 8'hf3, 8'hf2, 8'h48, 8'h09, 8'h81, 8'ha9, 8'hff};
+  function automatic logic [7:0] mvm(logic [7:0] vec_b, logic [7:0] mat_a [8]);
+    logic [7:0] vec_c;
+    vec_c = '0;
+    for (int i = 0; i < 8; i++) begin
+      for (int j = 0; j < 8; j++) begin
+        vec_c[i] = vec_c[i] ^ (mat_a[j][i] & vec_b[7-j]);
+      end
+    end
+    return vec_c;
+  endfunction
+endpackage
+module top;
+  logic clk = 0;
+  logic [7:0] din, dout;
+  logic [7:0] tab [8];
+  logic [7:0] dout2;
+  assign dout = pk::mvm(din, pk::A2X);
+  assign dout2 = pk::mvm(din, tab);
+  int n = 0;
+  always #5 clk = ~clk;
+  always @(posedge clk) begin
+    n <= n + 1;
+    din <= 8'(n * 29 + 3);
+    for (int i = 0; i < 8; i++) tab[i] <= 8'(n + i * 5);
+  end
+  initial begin #120 $display("fnarr %h %h %h", din, dout, dout2); $finish; end
+endmodule
+"#,
+        "fnarr ",
+    );
+}

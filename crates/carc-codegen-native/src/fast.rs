@@ -1386,7 +1386,14 @@ impl<'a> Fast<'a> {
                 continue;
             }
             uses += 1;
-            let ok = matches!(&vd.op, Op::Write { value, .. } if *value == vid);
+            let ok = match &vd.op {
+                Op::Write { value, .. } => *value == vid,
+                // a called function takes its own copy of an array argument
+                Op::Call { args, .. } => args
+                    .iter()
+                    .any(|a| matches!(a, carc_ir::Arg::Val(x) if *x == vid)),
+                _ => false,
+            };
             let Some(j) = blk.ops.iter().position(|o| *o == id) else {
                 return false;
             };
@@ -1430,6 +1437,14 @@ impl<'a> Fast<'a> {
         let (pre, v, owner, lin, local) = match &l.root {
             Root::Arr(pre, v, owner, lin) => (pre, *v, *owner, lin, None),
             Root::LArr(name, lin) => (name, usize::MAX, self.def, lin, Some(name.clone())),
+            // a parameter array: the elements of a `const`, read only
+            Root::PArr(decl, lin) => (
+                decl,
+                usize::MAX,
+                self.def,
+                lin,
+                Some(format!("{{ {decl} A }}")),
+            ),
             _ => return None,
         };
         let Pty::T(t) = l.pty else { return None };
@@ -2673,6 +2688,15 @@ impl<'a> Fast<'a> {
             if dir == ArgDir::Ref {
                 return unsup("ref argument in the static path");
             }
+            if matches!(d.types.get(l.ty), Type::Unpacked { .. }) {
+                // an unpacked array input: width 0, passed as `&[T; N]`
+                if dir != ArgDir::Input {
+                    return unsup("unpacked array output argument in the static path");
+                }
+                local_array(d, l.ty)?;
+                params.push((p.index(), dir, 0));
+                continue;
+            }
             params.push((p.index(), dir, wl_of(d, l.ty)?.0));
         }
         // A static function whose locals may be read before they are assigned keeps them in the
@@ -2781,6 +2805,35 @@ impl<'a> Fast<'a> {
         for (k, a) in args.iter().enumerate() {
             let (_, dir, pw) = params[k];
             match (a, dir) {
+                (Arg::Val(v), ArgDir::Input) if pw == 0 => {
+                    // an array argument: the array in place (`emit_agg`), copied by the callee
+                    if let Some(lits) = self.aggc.get(v) {
+                        // a constant array (a parameter folded to its value)
+                        let (ew, n) = local_array(self.d, self.body.values[*v].ty)?;
+                        if lits.len() != n || lits.iter().any(|x| !x.ends_with(ty(ew))) {
+                            return unsup("constant array argument of another shape");
+                        }
+                        call_args.push(format!("&[{}]", lits.join(", ")));
+                        continue;
+                    }
+                    let Some(a) = self.aggs.get(v).cloned() else {
+                        return unsup("array argument that is not an array in place");
+                    };
+                    let Off::Const(s0) = a.start else {
+                        return unsup("array argument at a run time row");
+                    };
+                    // a copy: the array may be a field of the state the callee takes `&mut`
+                    let base = a.base();
+                    let t = format!("ca{}_{k}", vid.index());
+                    let _ = writeln!(
+                        self.out,
+                        "let {t}: [{}; {}] = ({base}[{s0}..{s0} + {}]).try_into().unwrap();",
+                        ty(a.ew),
+                        a.n,
+                        a.n
+                    );
+                    call_args.push(format!("&{t}"));
+                }
                 (Arg::Val(v), ArgDir::Input) => {
                     let (wv, _) = self.vwd(*v)?;
                     call_args.push(conv(&self.vn(*v), wv, pw));
@@ -3712,7 +3765,11 @@ impl<'a> Fast<'a> {
         let mut extra = String::new();
         if let Some(sig) = &self.fsig {
             for (l, dir, w) in &sig.params {
-                if *dir == ArgDir::Input {
+                if *w == 0 {
+                    let lt = body.locals[carc_ir::LocalId::new(*l)].ty;
+                    let (ew, n) = local_array(self.d, lt)?;
+                    let _ = write!(extra, ", a{l}: &[{}; {n}]", ty(ew));
+                } else if *dir == ArgDir::Input {
                     let _ = write!(extra, ", a{l}: {}", tyd(*w));
                 } else {
                     let _ = write!(extra, ", o{l}: &mut {}", tyd(*w));
@@ -3777,7 +3834,11 @@ impl<'a> Fast<'a> {
             for (l, dir, _) in &sig.params {
                 match dir {
                     ArgDir::Input => {
-                        let _ = writeln!(text, "l{l} = a{l};");
+                        let arr = matches!(
+                            self.d.types.get(body.locals[carc_ir::LocalId::new(*l)].ty),
+                            Type::Unpacked { .. }
+                        );
+                        let _ = writeln!(text, "l{l} = {}a{l};", if arr { "*" } else { "" });
                     }
                     ArgDir::Inout => {
                         let _ = writeln!(text, "l{l} = *o{l};");

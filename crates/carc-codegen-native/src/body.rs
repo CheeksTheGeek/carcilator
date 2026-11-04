@@ -1393,7 +1393,9 @@ impl<'a, 'b> Em<'a, 'b> {
                 // the waiters of a waited-on array are told which element changed
                 if let Some((i, _)) = pr.native
                     && crate::fast::arr_synced(
-                        self.cx.d.insts[carc_ir::InstId::new(self.cx.cur)].def.index(),
+                        self.cx.d.insts[carc_ir::InstId::new(self.cx.cur)]
+                            .def
+                            .index(),
                         i,
                     )
                 {
@@ -1454,7 +1456,12 @@ impl<'a, 'b> Em<'a, 'b> {
             // One element of a waited-on array (`arr_sync`, `stat.rs`): the index is read now,
             // the term follows that element; out of range, nothing is watched.
             if let (Some((i, ew)), Some(c)) = (pr.native, pr.notify)
-                && crate::fast::arr_synced(self.cx.d.insts[carc_ir::InstId::new(self.cx.cur)].def.index(), i)
+                && crate::fast::arr_synced(
+                    self.cx.d.insts[carc_ir::InstId::new(self.cx.cur)]
+                        .def
+                        .index(),
+                    i,
+                )
                 && pr.elems.len() == 1
                 && pr.lsb.is_none()
                 && pr.dsteps.is_empty()
@@ -2777,7 +2784,9 @@ impl<'a, 'b> Em<'a, 'b> {
         // the waiters of a waited-on array are told which element changed (`arr_sync`)
         let sync = if pr.narr
             && crate::fast::arr_synced(
-                self.cx.d.insts[carc_ir::InstId::new(self.cx.cur)].def.index(),
+                self.cx.d.insts[carc_ir::InstId::new(self.cx.cur)]
+                    .def
+                    .index(),
                 i,
             ) {
             format!(" arr_sync{i}(&mut w.sd, k);")

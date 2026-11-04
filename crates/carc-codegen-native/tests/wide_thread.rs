@@ -30,7 +30,10 @@ fn check(name: &str, src: &str) -> (String, String) {
     let d = elaborate_src(name, src);
     let want = interp(&d);
     let got = run_generated(&d, name);
-    assert_eq!(want, got, "{name}: native differs from the interpreter\n{src}");
+    assert_eq!(
+        want, got,
+        "{name}: native differs from the interpreter\n{src}"
+    );
     (got.1, last_source())
 }
 

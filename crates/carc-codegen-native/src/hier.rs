@@ -190,7 +190,11 @@ fn place_cell(cx: &Cx, inst: usize, own: Own, pl: &Place) -> Option<(u32, String
         && let Some(w) = cx.native.get(&v)
     {
         // held by the static partition
-        return Some((loc.cell, crate::fast::bv_of(*w, &format!("w.sd.v{v}")), loc.bits));
+        return Some((
+            loc.cell,
+            crate::fast::bv_of(*w, &format!("w.sd.v{v}")),
+            loc.bits,
+        ));
     }
     Some((loc.cell, format!("w.{}", loc.field), loc.bits))
 }
@@ -271,15 +275,14 @@ fn nat_wait(cx: &Cx, body: &Body, pl: &Place, v: usize) -> Option<(u32, u32, Opt
     let ew = cx.d.types.bits_info(leaf)?.width;
     let cell = cx.var_loc(cx.cur, v).cell;
     let pos = match pl {
-        Place::Index(b, iv) if one_dim && matches!(&**b, Place::Var(_)) => {
-            body.const_value(*iv)
-                .and_then(|k| i64::try_from(k).ok())
-                .and_then(|k| {
-                    let (l, r) = (i64::from(range.left), i64::from(range.right));
-                    let d = (k - l) * if l >= r { -1 } else { 1 };
-                    ((0..=(l - r).abs()).contains(&d)).then_some(d as usize)
-                })
-        }
+        Place::Index(b, iv) if one_dim && matches!(&**b, Place::Var(_)) => body
+            .const_value(*iv)
+            .and_then(|k| i64::try_from(k).ok())
+            .and_then(|k| {
+                let (l, r) = (i64::from(range.left), i64::from(range.right));
+                let d = (k - l) * if l >= r { -1 } else { 1 };
+                ((0..=(l - r).abs()).contains(&d)).then_some(d as usize)
+            }),
         _ => None,
     };
     Some((cell, ew, pos))

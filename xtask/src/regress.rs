@@ -727,15 +727,13 @@ pub fn run(opts: &Opts) -> Result<ExitCode, String> {
         Simulator::Carcilator => "carcilator",
         Simulator::Verilator => "verilator",
     };
-    let work = regress_root()
-        .join(&opts.tag)
-        .join(if opts.frontend_only {
-            "carcilator-fe"
-        } else if opts.interp {
-            "carcilator-interp"
-        } else {
-            sim_name
-        });
+    let work = regress_root().join(&opts.tag).join(if opts.frontend_only {
+        "carcilator-fe"
+    } else if opts.interp {
+        "carcilator-interp"
+    } else {
+        sim_name
+    });
     if opts.frontend_only {
         if opts.simulator != Simulator::Carcilator {
             return Err("--frontend-only needs --simulator carcilator".into());

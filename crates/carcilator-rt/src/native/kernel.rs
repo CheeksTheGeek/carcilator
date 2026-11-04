@@ -2997,7 +2997,10 @@ mod list_tests {
             let mut elems = Vec::new();
             for i in 0..4u32 {
                 let t = k.new_thread(nop, 0, false);
-                k.subscribe_persistent(t, smallvec::smallvec![term_nelem(0, Edge::Change, i, 100, 0)]);
+                k.subscribe_persistent(
+                    t,
+                    smallvec::smallvec![term_nelem(0, Edge::Change, i, 100, 0)],
+                );
                 elems.push(t);
             }
             let up = k.new_thread(nop, 0, false);
@@ -3019,12 +3022,24 @@ mod list_tests {
                 k.defer_notes = false;
                 k.flush_notes();
             }
-            assert!([q(&k, elems[0]), q(&k, elems[1]), q(&k, elems[2]), q(&k, elems[3]), q(&k, up), q(&k, any)] == [false, true, false, false, false, true]);
+            assert!(
+                [
+                    q(&k, elems[0]),
+                    q(&k, elems[1]),
+                    q(&k, elems[2]),
+                    q(&k, elems[3]),
+                    q(&k, up),
+                    q(&k, any)
+                ] == [false, true, false, false, false, true]
+            );
             clear(&mut k);
             // the same value again: no element waiter (the whole-array term trusts the caller to
             // report changes only)
             k.notify_elem(0, 1, 100, (1u128 << 99) | 5);
-            assert!(!elems.iter().chain([&up]).any(|t| q(&k, *t)), "persist {persist}");
+            assert!(
+                !elems.iter().chain([&up]).any(|t| q(&k, *t)),
+                "persist {persist}"
+            );
             clear(&mut k);
             // element 2 to 1 (a rising bit 0, but the waiters on it are 100 bit and 1 bit wide)
             k.notify_elem(0, 2, 1, 1);

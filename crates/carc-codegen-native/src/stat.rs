@@ -4687,9 +4687,7 @@ fn plan_with(
                 ps_replay,
                 "        if s.ps{v} != s.v{v} && k.watched({v}) {{ {} }}",
                 if *w > 128 {
-                    format!(
-                        "k.replay_change_bv({v}, &bvw({w}, &s.ps{v}), &bvw({w}, &s.v{v}));"
-                    )
+                    format!("k.replay_change_bv({v}, &bvw({w}, &s.ps{v}), &bvw({w}, &s.v{v}));")
                 } else {
                     format!("k.replay_change({v}, {w}, s.ps{v} as u128, s.v{v} as u128);")
                 }
@@ -6345,13 +6343,17 @@ fn wide_threads_enabled(d: &Design) -> bool {
 
 /// The wide (> 128 bit) variables and arrays of the top Definition that can be native fields:
 /// the plan decides before the schedule, not after it ([`wide_threads_enabled`]).
-fn wide_candidates(d: &Design, top_def: carc_ir::DefId) -> std::collections::HashSet<(usize, usize)> {
+fn wide_candidates(
+    d: &Design,
+    top_def: carc_ir::DefId,
+) -> std::collections::HashSet<(usize, usize)> {
     use carc_ir::{Resolution, VarKind};
     let mut out = std::collections::HashSet::new();
     for (vid, var) in d.defs[top_def].vars.iter_enumerated() {
         // a scalar's declaration initialiser is stored by the dynamic initialisers (`ubw`); an
         // initialised array is not a native field
-        let init_arr = var.init.is_some() && matches!(d.types.get(var.ty), carc_ir::Type::Unpacked { .. });
+        let init_arr =
+            var.init.is_some() && matches!(d.types.get(var.ty), carc_ir::Type::Unpacked { .. });
         if init_arr || crate::fast::is_excluded(top_def.index(), vid.index()) {
             continue;
         }

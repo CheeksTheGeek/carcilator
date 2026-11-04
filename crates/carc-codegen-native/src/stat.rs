@@ -4343,11 +4343,19 @@ fn plan_with(
         // A resolved net that dynamic code drives is the kernel's: the event-driven stores
         // resolve the drivers, which a native field cannot. It leaves the native fields; what
         // static code touches it then goes to the event kernel (replan).
+        // Procedural writes of a net share one driver (last write wins, `PROC_DRIVER`), so a wire
+        // that static clocked code writes and only stimulus-like dynamic code (an `initial` body
+        // that runs once before any edge) also writes behaves as a variable does: the native field
+        // takes both. (`output reg` ports of a flattened bus model: `arready = 1` at time zero,
+        // `arready <= ..` on the clock.) `CARC_NO_NET_STIM=1` restores the old rule.
+        let net_stim = written.contains(w)
+            && !dyn_writes_excl.contains(w)
+            && std::env::var_os("CARC_NO_NET_STIM").is_none();
         let nd = matches!(
             dd.vars[carc_ir::VarId::new(*w)].kind,
             carc_ir::VarKind::Net { resolution, .. }
-                if !(!written.contains(w)
-                    && dyn_writers.get(w).copied().unwrap_or(0) <= 1
+                if !((!written.contains(w) || net_stim)
+                    && (dyn_writers.get(w).copied().unwrap_or(0) <= 1 || net_stim)
                     && resolution == carc_ir::Resolution::Wire)
         );
         if nd && nat_top.contains_key(w) {
@@ -4361,7 +4369,8 @@ fn plan_with(
             continue;
         }
         // A net with one dynamic driver and no static one resolves to that driver's value.
-        let single = !written.contains(w) && dyn_writers.get(w).copied().unwrap_or(0) <= 1;
+        let single =
+            (!written.contains(w) && dyn_writers.get(w).copied().unwrap_or(0) <= 1) || net_stim;
         if matches!(
             dd.vars[carc_ir::VarId::new(*w)].kind,
             carc_ir::VarKind::Net { resolution, .. }

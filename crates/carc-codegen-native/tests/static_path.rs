@@ -1554,6 +1554,29 @@ fn static_task_locals_kept_between_calls_live_in_the_static_state() {
     assert!(src.contains(".sl"), "no kept local in the static state");
 }
 
+/// A net written by a clocked body and by a start-up `initial` block alone (the `output reg` ports of a bus
+/// model) stays a native field: the clocked bodies run in the static evaluation. With a further event-driven
+/// writer it keeps the kernel's access. Native equals the interpreter in both; `CARC_NO_NET_STIM=1` is red on
+/// the static count of the first.
+#[test]
+fn net_written_by_static_clocked_code_and_a_startup_block_stays_native() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv");
+    let d = elaborate_file(&dir.join("net_stim.sv"));
+    let want = interp(&d);
+    let got = run_generated(&d, "net_stim");
+    assert_eq!(want, got, "net_stim: native differs from the interpreter");
+    assert!(got.1.contains("cyc=10 req="), "{}", got.1);
+    let stim = last_static_units();
+    assert!(
+        stim >= 3,
+        "net_stim: {stim} static units (the slave's clocked body is event-driven)"
+    );
+    let d = elaborate_file(&dir.join("net_dyn.sv"));
+    let want = interp(&d);
+    let got = run_generated(&d, "net_dyn");
+    assert_eq!(want, got, "net_dyn: native differs from the interpreter");
+}
+
 /// The continuation writes a variable the prefix also writes: no exact static form (the NBA of
 /// the continuation would land after the static commit), the unit stays event-driven.
 #[test]

@@ -50,6 +50,59 @@ thread_local! {
 }
 
 thread_local! {
+    /// Variables `(Definition, variable)` that a `force` names and that stay native fields with a
+    /// force mask (`fa`/`fe`/`fv` beside `v`, lane v8-cal3): every blocking store of static code
+    /// puts the forced bits back, a `force`/`release` statement sets and clears the mask.
+    static FORCED_NATIVE: RefCell<std::collections::HashSet<(usize, usize)>> =
+        RefCell::new(Default::default());
+}
+
+/// Replace the set of forced native variables; returns the previous set.
+pub(crate) fn set_forced_native(
+    s: std::collections::HashSet<(usize, usize)>,
+) -> std::collections::HashSet<(usize, usize)> {
+    FORCED_NATIVE.with(|c| std::mem::replace(&mut *c.borrow_mut(), s))
+}
+
+/// Does a `force` name this variable while it is a native field (with a force mask)?
+pub(crate) fn is_forced_native(def: usize, v: usize) -> bool {
+    FORCED_NATIVE.with(|c| c.borrow().contains(&(def, v)))
+}
+
+/// The statement that puts the forced bits of the native variable `{pre}.v{v}` (width `rw`) back
+/// after a blocking store: `fa` is set while any bit is forced, `fe` holds the forced bits and
+/// `fv` their values (`carc-interp` `store_cell`: a write to a forced bit is discarded).
+pub(crate) fn force_fix(pre: &str, v: usize, rw: u32) -> String {
+    if rw > 128 {
+        format!(
+            "if {pre}.fa{v} {{ for i in 0..{} {{ {pre}.v{v}[i] = ({pre}.v{v}[i] & !{pre}.fe{v}[i]) | ({pre}.fv{v}[i] & {pre}.fe{v}[i]); }} }}\n",
+            kw(rw)
+        )
+    } else {
+        format!(
+            "if {pre}.fa{v} {{ {pre}.v{v} = ({pre}.v{v} & !{pre}.fe{v}) | ({pre}.fv{v} & {pre}.fe{v}); }}\n"
+        )
+    }
+}
+
+/// Is the variable one a `force` can name while it stays a native field? A two-state bit vector
+/// that is a plain variable (no resolved net, no initialiser: the forced value has no other
+/// home). `CARC_NO_FORCE_NATIVE=1` keeps every forced variable in a kernel cell (A/B switch).
+pub(crate) fn force_native_candidate(d: &Design, def: DefId, v: VarId) -> bool {
+    if std::env::var_os("CARC_NO_FORCE_NATIVE").is_some() {
+        return false;
+    }
+    let var = &d.defs[def].vars[v];
+    if !matches!(var.kind, VarKind::Variable { .. }) || var.init.is_some() || var.attrs.forceable {
+        return false;
+    }
+    match d.types.bits_info(var.ty) {
+        Some(i) => !i.four_state && (1..=MAX_WIDE).contains(&i.width),
+        None => false,
+    }
+}
+
+thread_local! {
     /// Depth in the combinational network of each combinational process `(instance, process or
     /// connection number)` (`stat.rs`, from the schedule's analysis); the event kernel's comb
     /// queue runs a woken thread after the shallower ones.
@@ -2330,6 +2383,17 @@ impl<'a> Fast<'a> {
         let is_direct = nba
             && matches!(&l.root, Root::Field(pre, v, _)
                 if self.direct.iter().any(|(p, i, _)| p == pre && i == v));
+        // A forced native variable: the blocking store puts the forced bits back
+        // (`force_fix`); a non-blocking one would need the commit pass to do it too.
+        let fix = match &l.root {
+            Root::Field(pre, v, o) if is_forced_native(o.index(), *v) => {
+                if nba || self.sunk.contains(&(pre.clone(), *v)) {
+                    return unsup("non-blocking write of a forced variable");
+                }
+                force_fix(pre, *v, l.root_w)
+            }
+            _ => String::new(),
+        };
         if let Root::Field(pre, v, o) = &l.root {
             self.wr.push((
                 pre.clone(),
@@ -2392,7 +2456,7 @@ impl<'a> Fast<'a> {
                 "k.nba(Box::new(move |w: &mut World, k: &mut Kernel<World>| {{ {stmt}{after} }}));\n"
             ));
         }
-        Ok(format!("{stmt}{after}"))
+        Ok(format!("{stmt}{fix}{after}"))
     }
 
     /// Store into an element (or bits of an element) of an unpacked array. A non-blocking store

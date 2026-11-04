@@ -805,11 +805,12 @@ impl<'a> Scan<'a> {
         let lay = self.env.layout;
         let LTy::Ty(t) = l.ty else {
             return match (l.ty, c) {
-                (LTy::Raw, Some(i)) if Self::narrowable(&l) => (i >= 0 && (i as u64) < l.size).then(|| Loc {
-                    lo: l.lo + i as u64,
-                    size: 1,
-                    ..l
-                }),
+                (LTy::Raw, Some(i)) if Self::narrowable(&l) => (i >= 0 && (i as u64) < l.size)
+                    .then(|| Loc {
+                        lo: l.lo + i as u64,
+                        size: 1,
+                        ..l
+                    }),
                 (LTy::Raw, None) => Some(Self::hull(l)),
                 _ => Some(Self::hull(l)),
             };

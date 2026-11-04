@@ -1384,8 +1384,15 @@ fn plan_with(
                 }
             }
         }
+        // `force`/`release` of a forced native variable is the force mask's business, not a second
+        // writer of the value (`fast::force_fix`)
+        let force_only = forced_only_cells(top_def, &dd.bodies[p.body]);
         if !stimulus {
-            dyn_writes_excl.extend(w.iter().copied().filter(|v| !exempt.contains(v)));
+            dyn_writes_excl.extend(
+                w.iter()
+                    .copied()
+                    .filter(|v| !exempt.contains(v) && !force_only.contains(v)),
+            );
         }
         for v in &w {
             *dyn_writers.entry(*v).or_default() += 1;
@@ -2642,6 +2649,26 @@ fn plan_with(
                     let _ = writeln!(fields, "    pub np{v}: {},", tyd(*w));
                     let _ = writeln!(inits, "            np{v}: {},", zero(*w));
                 }
+            }
+            // the force mask of a forced native variable (`fast::force_fix`)
+            let mut forced_nat: Vec<(&usize, &u32)> = nat_top
+                .iter()
+                .filter(|(v, _)| crate::fast::is_forced_native(top_def.index(), **v))
+                .collect();
+            forced_nat.sort();
+            for (v, w) in forced_nat {
+                let _ = writeln!(
+                    fields,
+                    "    pub fa{v}: bool,\n    pub fe{v}: {},\n    pub fv{v}: {},",
+                    tyd(*w),
+                    tyd(*w)
+                );
+                let _ = writeln!(
+                    inits,
+                    "            fa{v}: false,\n            fe{v}: {},\n            fv{v}: {},",
+                    zero(*w),
+                    zero(*w)
+                );
             }
             for (v, a) in &sync_arrs {
                 let _ = writeln!(fields, "    pub np{v}: Vec<{}>,", tyd(a.ew));
@@ -6093,6 +6120,30 @@ pub(crate) fn array_cascade(
 /// They stay in the schedule's `opaque` set (the closure rules still apply to a wide variable a
 /// dynamic unit uses, which then keeps all its users dynamic); here they are the ones left
 /// without any dynamic user. Only a design flattened into one instance takes them.
+/// The forced native variables `body` only `force`s or `release`s (no other store names them).
+fn forced_only_cells(def: carc_ir::DefId, body: &carc_ir::Body) -> BTreeSet<usize> {
+    let (mut forces, mut plain) = (BTreeSet::new(), BTreeSet::new());
+    for vd in body.values.iter() {
+        if let Op::Write { place, kind, .. } = &vd.op {
+            let into = if matches!(
+                kind,
+                carc_ir::WriteKind::Force | carc_ir::WriteKind::Release
+            ) {
+                &mut forces
+            } else {
+                &mut plain
+            };
+            crate::design::written_cells(place, &mut |c| {
+                into.insert(c);
+            });
+        }
+    }
+    forces
+        .into_iter()
+        .filter(|c| !plain.contains(c) && crate::fast::is_forced_native(def.index(), *c))
+        .collect()
+}
+
 fn wide_native_set(
     d: &Design,
     an: &carc_analyze::Analysis,

@@ -263,7 +263,8 @@ impl Fast<'_> {
                     Some(e) => e,
                     None => {
                         let e = sel_expr_w(&base, rw, &off, *width);
-                        self.note_extract(vid, &base, wv, &off, *width, &e);
+                        let stable = self.alias.contains_key(value);
+                        self.note_extract(vid, &base, wv, &off, *width, &e, stable);
                         e
                     }
                 };
@@ -433,12 +434,21 @@ impl Fast<'_> {
     }
 
     /// Remember a select of a wide SSA value `base` (`v<n>`) for `fuse_select`.
-    fn note_extract(&mut self, vid: ValueId, base: &str, wv: u32, off: &Off, w: u32, e: &str) {
-        if wv <= 128
-            || base.len() < 2
-            || !base.starts_with('v')
-            || !base[1..].bytes().all(|b| b.is_ascii_digit())
-        {
+    #[allow(clippy::too_many_arguments)]
+    fn note_extract(
+        &mut self,
+        vid: ValueId,
+        base: &str,
+        wv: u32,
+        off: &Off,
+        w: u32,
+        e: &str,
+        stable: bool,
+    ) {
+        let ssa = base.len() >= 2
+            && base.starts_with('v')
+            && base[1..].bytes().all(|b| b.is_ascii_digit());
+        if wv <= 128 || !(ssa || stable) {
             return;
         }
         let Some(off) = Self::off_opt(off) else { return };

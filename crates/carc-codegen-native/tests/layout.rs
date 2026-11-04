@@ -144,8 +144,40 @@ endmodule
 "#;
     check("ly_chain", src, "");
     let text = last_source();
-    std::fs::write(std::env::temp_dir().join("ly_chain.rs"), &text).unwrap();
     if std::env::var_os("CARC_NO_SEL_FUSE").is_none() {
         assert!(text.contains("&& matches!("), "the chain of selects was not fused");
     }
+}
+
+/// A wide function argument that the body only reads is read in place: the loop over its bits
+/// does not copy it (`vN = l0;`) on every iteration, and the result is the interpreter's.
+#[test]
+fn a_wide_argument_that_is_only_read_is_not_copied_per_use() {
+    let src = r#"
+module top;
+  logic clk = 0;
+  always #5 clk = ~clk;
+  function automatic logic [299:0] rev(logic [299:0] a);
+    logic [299:0] r;
+    for (int i = 0; i < 300; i++) r[i] = a[299 - i];
+    return r;
+  endfunction
+  logic [299:0] a, b;
+  int n = 0;
+  initial #125 $finish;
+  always @(posedge clk) begin
+    n <= n + 1;
+    a <= {5{60'(n) * 60'h123456789abcdef}} ^ 300'(n);
+  end
+  assign b = rev(a);
+  always @(posedge clk) if (n > 0) $display("%h", b);
+endmodule
+"#;
+    check("ly_arg", src, "");
+    let text = last_source();
+    let copies = text
+        .lines()
+        .filter(|l| l.starts_with('v') && l.trim_end().ends_with("= l0;"))
+        .count();
+    assert_eq!(copies, 0, "the argument is copied to a value");
 }

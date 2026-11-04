@@ -1855,6 +1855,28 @@ impl<'a> Fast<'a> {
         let Some(written) = self.plan_written() else {
             return;
         };
+        // The locals the body writes (a parameter that is only read keeps its entry value).
+        let mut wlocals: std::collections::HashSet<String> = Default::default();
+        for vd in body.values.iter() {
+            if let Op::Write { place, .. } = &vd.op {
+                let mut ps = vec![place];
+                while let Some(p) = ps.pop() {
+                    match p {
+                        Place::Concat(qs) => ps.extend(qs.iter()),
+                        p => {
+                            if let Ok(Loc {
+                                root: Root::Local(n),
+                                ..
+                            }) = self.resolve(p)
+                            {
+                                wlocals.insert(n);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let local_alias = std::env::var_os("CARC_NO_LOCAL_ALIAS").is_none();
         // `CARC_NO_ARR_ALIAS=1` (generation time) keeps the copy of an array element
         if std::env::var_os("CARC_NO_ARR_ALIAS").is_none() {
             self.alias_written = Some(written.clone());
@@ -1882,6 +1904,22 @@ impl<'a> Fast<'a> {
                 && self.vwd(id).is_ok_and(|(vw, _)| vw == w)
             {
                 self.alias.insert(id, format!("{pre}.v{v}"));
+            } else if local_alias
+                && let Ok(Loc {
+                    root: Root::Local(n),
+                    root_w,
+                    off: Off::Const(0),
+                    w,
+                    ..
+                }) = self.resolve(p)
+                && w == root_w
+                && root_w > 128
+                && !wlocals.contains(&n)
+                && self.vwd(id).is_ok_and(|(vw, _)| vw == w)
+            {
+                // a wide parameter or local nothing writes: every use reads it in place (a loop
+                // over the 1 600 bits of a Keccak state copied 200 bytes per bit)
+                self.alias.insert(id, n);
             }
         }
     }

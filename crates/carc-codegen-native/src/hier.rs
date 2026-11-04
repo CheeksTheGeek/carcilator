@@ -1125,6 +1125,29 @@ pub(crate) fn emit_planned(
                 next_driver += 1;
                 next_driver | PROC_DRIVER
             };
+            // `CARC_NATIVE_PROCS=148296,...`: where these processes are (a profile names threads
+            // by their process number)
+            if std::env::var("CARC_NATIVE_PROCS").is_ok_and(|l| {
+                l.split(',')
+                    .any(|x| x.trim().parse::<usize>().is_ok_and(|n| n == pid.index()))
+            }) {
+                let mut names: Vec<String> = Vec::new();
+                for vd in body.values.iter() {
+                    if let carc_ir::Op::Write { place, .. } = &vd.op {
+                        crate::design::written_cells(place, &mut |c| {
+                            let n = def.vars[carc_ir::VarId::new(c)].name.as_str().to_string();
+                            if !names.contains(&n) && names.len() < 4 {
+                                names.push(n);
+                            }
+                        });
+                    }
+                }
+                eprintln!(
+                    "carc-native: proc p{} {:?} writes {names:?}",
+                    pid.index(),
+                    p.kind
+                );
+            }
             // A process names the first array it cannot reach and stops: with that array out of
             // the native fields in this emission it is emitted again, which names the next one.
             // The caller replans without all of them (one plan per array of a pipeline of forty
